@@ -1,0 +1,204 @@
+/**
+ * Who may see and do what: the one place for role rules (GM Puja Agarwal, 28-11-2026: Production role).
+ *
+ * Pure module (no server imports): used by proxy.ts, server actions, pages, client components and tests.
+ *
+ *  - Admin       everything.
+ *  - User        view everything, edit everything except Admin-only masters / approvals.
+ *  - Viewer      view everything (read-only).
+ *  - Production  production in-charge (Satya Nayak): edits the shop-floor records only, sees orders
+ *                without money, no quotation / costing / billing / audit log / users.
+ *  - Guest       not signed in. Viewing is public (src/proxy.ts), so a guest sees what a Viewer sees.
+ *
+ * Writes default to Admin + User (write() in src/lib/actionResult.ts): an action opens to Production
+ * only when it passes `roles: rolesWith('<capability>')`.
+ */
+import type { Role } from './session';
+
+export type AppRole = Role | 'Guest';
+
+const ALL: readonly AppRole[] = ['Admin', 'User', 'Viewer', 'Production', 'Guest'];
+const NOT_PRODUCTION: readonly AppRole[] = ['Admin', 'User', 'Viewer', 'Guest'];
+const EDITORS: readonly AppRole[] = ['Admin', 'User'];
+const SHOP_FLOOR: readonly AppRole[] = ['Admin', 'User', 'Production'];
+const ADMIN: readonly AppRole[] = ['Admin'];
+
+export const CAPABILITIES = {
+  // ---- viewing
+  'overview.view': ALL, // Control Tower (money columns follow money.view)
+  'orders.view': ALL, // order summary, BOM, drawings, delivery dates
+  'bom.view': ALL,
+  'drawings.view': ALL, // Approved Drawing Library
+  'sections.view': ALL, // GTP sections
+  'indent.view': ALL, // RM indent
+  'receipt.view': ALL,
+  'stock.view': ALL,
+  'production.view': ALL, // machine plan, daily production
+  'machines.view': ALL,
+  'registers.view': ALL, // stage, galvanising, inspection / MC, DI, dispatch
+  'settings.view': ALL, // planning settings
+  'money.view': NOT_PRODUCTION, // PO value, rates, prices, billed / collected / outstanding
+  'po.view': NOT_PRODUCTION, // PO details tab, PO intake, received POs (values and rates)
+  'dockets.view': NOT_PRODUCTION, // dockets, items, enquiries, offers, quotation lines, terms & conditions
+  'costing.view': NOT_PRODUCTION, // costing master, item / docket costing, rates
+  'billing.view': NOT_PRODUCTION, // billing & collection (invoices, collections, PBG / LC)
+  'logs.view': NOT_PRODUCTION, // audit log
+
+  // ---- shop floor (Production may do these)
+  'production.edit': SHOP_FLOOR, // routing, machine plan, job cards, start production, daily entries
+  'stock.edit': SHOP_FLOOR, // store stock: add, correct, return remnants, mark short
+  'receipt.edit': SHOP_FLOOR, // RM receipt: enter lots, re-plan on received RM
+  'stage.edit': SHOP_FLOOR, // stage inspection
+  'galv.edit': SHOP_FLOOR, // galvanising register (send / receive)
+  'inspectionCall.raise': SHOP_FLOOR, // raise an inspection call
+  'inspection.edit': SHOP_FLOOR, // inspection / MC results
+  'machines.status': SHOP_FLOOR, // machine status / availability (not rates)
+
+  // ---- office editors
+  'lot.decide': EDITORS, // lot accept / reject / debit note (Production can only request)
+  'orders.edit': EDITORS,
+  'po.edit': EDITORS,
+  'bom.edit': EDITORS,
+  'indent.edit': EDITORS, // generate / issue / cancel indents
+  'drawings.edit': EDITORS,
+  'di.edit': EDITORS,
+  'dispatch.edit': EDITORS,
+  'dockets.edit': EDITORS,
+  'costing.edit': EDITORS,
+  'billing.edit': EDITORS,
+
+  // ---- Admin only (approvals Production can only request)
+  'machines.edit': ADMIN, // machine master incl. rates
+  'settings.edit': ADMIN,
+  'sections.edit': ADMIN,
+  'users.manage': ADMIN,
+  'orders.cancel': ADMIN, // cancellation / qty reduction
+  'sections.substitute': ADMIN,
+  'reservedBars.use': ADMIN, // "Not to be cut" bars, re-plan of reserved bars
+} as const satisfies Record<string, readonly AppRole[]>;
+
+export type Capability = keyof typeof CAPABILITIES;
+
+export function can(role: string | null | undefined, cap: Capability): boolean {
+  return (CAPABILITIES[cap] as readonly string[]).includes(role || 'Guest');
+}
+
+/** Signed-in roles holding `cap`, for write(fn, { roles }) / requireUser(roles). */
+export function rolesWith(cap: Capability): Role[] {
+  return CAPABILITIES[cap].filter((r): r is Role => r !== 'Guest');
+}
+
+// ---- registers (keys of src/modules/registers/columns.ts)
+const REGISTER_CAPS: Record<string, { view: Capability; edit: Capability }> = {
+  stage: { view: 'registers.view', edit: 'stage.edit' },
+  galv: { view: 'registers.view', edit: 'galv.edit' },
+  inspection: { view: 'registers.view', edit: 'inspection.edit' },
+  di: { view: 'registers.view', edit: 'di.edit' },
+  dispatch: { view: 'registers.view', edit: 'dispatch.edit' },
+  invoice: { view: 'billing.view', edit: 'billing.edit' },
+  collection: { view: 'billing.view', edit: 'billing.edit' },
+  security: { view: 'billing.view', edit: 'billing.edit' },
+};
+export const registerViewCap = (key: string): Capability => REGISTER_CAPS[key]?.view ?? 'billing.view';
+export const registerEditCap = (key: string): Capability => REGISTER_CAPS[key]?.edit ?? 'billing.edit';
+export const canViewRegister = (role: string | null | undefined, key: string) => can(role, registerViewCap(key));
+export const canEditRegister = (role: string | null | undefined, key: string) => can(role, registerEditCap(key));
+
+// ---- order page tabs (OrderTab in src/lib/opsSlice.ts)
+const ORDER_TAB_CAPS: Record<string, Capability> = {
+  po: 'po.view',
+  billing: 'billing.view',
+  quotation: 'dockets.view',
+  invoice: 'billing.view',
+  collection: 'billing.view',
+  security: 'billing.view',
+};
+export const canViewOrderTab = (role: string | null | undefined, tab: string) => can(role, ORDER_TAB_CAPS[tab] ?? 'orders.view');
+
+// ---- sidebar (NavItem.key in src/lib/navigation.ts)
+const NAV_CAPS: Record<string, Capability> = {
+  overview: 'overview.view',
+  dockets: 'dockets.view',
+  enquiries: 'dockets.view',
+  terms: 'dockets.view',
+  orders: 'orders.view',
+  'rm-indent': 'indent.view',
+  'rm-receipt': 'receipt.view',
+  'store-stock': 'stock.view',
+  'production-plan': 'production.view',
+  production: 'production.view',
+  execution: 'registers.view',
+  billing: 'billing.view',
+  'costing-master': 'costing.view',
+  drawings: 'drawings.view',
+  sections: 'sections.view',
+  machines: 'machines.view',
+  'plan-settings': 'settings.view',
+  logs: 'logs.view',
+};
+export const canSeeNav = (role: string | null | undefined, key: string) => (NAV_CAPS[key] ? can(role, NAV_CAPS[key]) : true);
+
+// ---- pages (checked in src/proxy.ts; API GETs answer 403, pages redirect to PRODUCTION_HOME)
+const PAGE_CAPS: [prefix: string, cap: Capability][] = [
+  ['/quotation', 'dockets.view'],
+  ['/dockets', 'dockets.view'],
+  ['/items', 'dockets.view'],
+  ['/iteam-table', 'dockets.view'],
+  ['/terms', 'dockets.view'],
+  ['/logs', 'logs.view'],
+  ['/costing', 'costing.view'], // enquiries, item / docket costing, draft offers
+  ['/admin/costing', 'costing.view'],
+  ['/billing', 'billing.view'],
+  ['/orders/new', 'po.view'],
+  ['/api/dockets', 'dockets.view'],
+  ['/api/items', 'dockets.view'],
+  ['/api/quotation', 'dockets.view'],
+  ['/api/terms', 'dockets.view'],
+  ['/api/logs', 'logs.view'],
+];
+/** Capability a page / API path needs, or null. `/` (the quotation dashboard) needs dockets.view. */
+export function pathCapability(pathname: string): Capability | null {
+  if (pathname === '/') return 'dockets.view';
+  for (const [prefix, cap] of PAGE_CAPS) {
+    if (pathname === prefix || pathname.startsWith(prefix + '/')) return cap;
+  }
+  return null;
+}
+/** Where a Production user lands instead of a page they may not open. */
+export const PRODUCTION_HOME = '/production';
+
+// ---- machines: fields Production may change (status / availability; rates stay read-only)
+export const MACHINE_STATUS_FIELDS = ['active', 'shiftsPerDay', 'hoursPerShift', 'utilisationPct', 'remarks'] as const;
+/** The machine fields `role` may change: all for machines.edit, status fields for machines.status, else none. */
+export function machineFieldsFor(role: string | null | undefined): 'all' | readonly string[] {
+  if (can(role, 'machines.edit')) return 'all';
+  return can(role, 'machines.status') ? MACHINE_STATUS_FIELDS : [];
+}
+
+// ---- money
+const MONEY_KEYS = new Set([
+  'contractValue',
+  'price',
+  'rate',
+  'amount',
+  'taxableAmount',
+  'totalAmount',
+  'billed',
+  'collected',
+  'outstanding',
+  'overdue',
+  'retention',
+  'activeAmount',
+  'totalValue',
+  'poValue',
+]);
+/** True for money fields / columns (PO value, rates, Rs amounts). */
+export function isMoneyKey(key: string): boolean {
+  return MONEY_KEYS.has(key) || /Rs$/.test(key) || /(Value|Rate|Price|Amount)$/.test(key);
+}
+/** Copy of `obj` with every money field set to null (server-side redaction for roles without money.view). */
+export function redactMoney<T extends object>(obj: T): T {
+  const out: Record<string, unknown> = { ...(obj as Record<string, unknown>) };
+  for (const k of Object.keys(out)) if (isMoneyKey(k)) out[k] = null;
+  return out as T;
+}

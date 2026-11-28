@@ -1,0 +1,132 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  CAPABILITIES,
+  can,
+  canEditRegister,
+  canSeeNav,
+  canViewOrderTab,
+  canViewRegister,
+  isMoneyKey,
+  machineFieldsFor,
+  pathCapability,
+  redactMoney,
+  rolesWith,
+  type Capability,
+} from '../src/lib/auth/permissions';
+import { ROLES } from '../src/lib/auth/session';
+
+test('Production role exists', () => {
+  assert.ok((ROLES as readonly string[]).includes('Production'));
+});
+
+test('Production: full access to the shop-floor records', () => {
+  const full: Capability[] = [
+    'stock.edit',
+    'receipt.edit',
+    'production.edit',
+    'stage.edit',
+    'galv.edit',
+    'inspectionCall.raise',
+    'inspection.edit',
+    'machines.status',
+  ];
+  for (const cap of full) assert.ok(can('Production', cap), cap);
+  for (const cap of full) assert.ok(rolesWith(cap).includes('Production'), cap);
+});
+
+test('Production: view only (no edits) on orders, drawings, sections, indent, DI / dispatch, settings, control tower', () => {
+  const views: Capability[] = ['orders.view', 'bom.view', 'drawings.view', 'sections.view', 'indent.view', 'registers.view', 'settings.view', 'overview.view', 'machines.view'];
+  for (const cap of views) assert.ok(can('Production', cap), cap);
+  const edits: Capability[] = ['orders.edit', 'bom.edit', 'drawings.edit', 'sections.edit', 'indent.edit', 'di.edit', 'dispatch.edit', 'settings.edit', 'machines.edit', 'po.edit'];
+  for (const cap of edits) assert.ok(!can('Production', cap), cap);
+});
+
+test('Production: no access to quotation, costing, billing, money, audit log, users', () => {
+  const none: Capability[] = ['dockets.view', 'dockets.edit', 'costing.view', 'costing.edit', 'billing.view', 'billing.edit', 'money.view', 'po.view', 'logs.view', 'users.manage'];
+  for (const cap of none) assert.ok(!can('Production', cap), cap);
+});
+
+test('Admin-only approvals Production can only request', () => {
+  for (const cap of ['orders.cancel', 'sections.substitute', 'reservedBars.use', 'machines.edit', 'users.manage', 'settings.edit'] as Capability[]) {
+    assert.deepEqual(rolesWith(cap), ['Admin'], cap);
+    assert.ok(!can('Production', cap) && !can('User', cap), cap);
+  }
+  assert.ok(!can('Production', 'lot.decide'));
+  assert.ok(can('User', 'lot.decide'));
+});
+
+test('existing roles keep their access', () => {
+  for (const cap of Object.keys(CAPABILITIES) as Capability[]) assert.ok(can('Admin', cap), `Admin ${cap}`);
+  for (const cap of Object.keys(CAPABILITIES) as Capability[]) {
+    if (cap.endsWith('.view')) {
+      assert.ok(can('User', cap), `User ${cap}`);
+      assert.ok(can('Viewer', cap), `Viewer ${cap}`);
+      assert.ok(can('Guest', cap) && can(null, cap), `Guest ${cap}`); // viewing is public
+    } else {
+      assert.ok(!can('Viewer', cap), `Viewer ${cap}`);
+      assert.ok(!can('Guest', cap), `Guest ${cap}`);
+    }
+  }
+  for (const cap of ['orders.edit', 'bom.edit', 'indent.edit', 'dockets.edit', 'billing.edit', 'production.edit', 'stock.edit'] as Capability[]) {
+    assert.ok(can('User', cap), `User ${cap}`);
+  }
+  assert.ok(!rolesWith('production.edit').includes('Viewer'));
+  assert.ok(!(rolesWith('orders.view') as string[]).includes('Guest'));
+});
+
+test('registers: Production edits stage / galvanising / inspection, views DI / dispatch, no billing', () => {
+  for (const k of ['stage', 'galv', 'inspection']) assert.ok(canEditRegister('Production', k), k);
+  for (const k of ['di', 'dispatch']) {
+    assert.ok(canViewRegister('Production', k), k);
+    assert.ok(!canEditRegister('Production', k), k);
+    assert.ok(canEditRegister('User', k), k);
+  }
+  for (const k of ['invoice', 'collection', 'security', 'unknown']) {
+    assert.ok(!canViewRegister('Production', k), k);
+    assert.ok(!canEditRegister('Production', k), k);
+  }
+  assert.ok(canViewRegister('Viewer', 'invoice') && !canEditRegister('Viewer', 'stage'));
+});
+
+test('order tabs and sidebar for Production', () => {
+  for (const t of ['summary', 'bom', 'indent', 'receipt', 'production', 'stage', 'galv', 'inspection', 'di', 'dispatch']) assert.ok(canViewOrderTab('Production', t), t);
+  for (const t of ['po', 'billing', 'quotation']) {
+    assert.ok(!canViewOrderTab('Production', t), t);
+    assert.ok(canViewOrderTab('User', t), t);
+  }
+  for (const k of ['dockets', 'enquiries', 'terms', 'billing', 'costing-master', 'logs']) assert.ok(!canSeeNav('Production', k), k);
+  for (const k of ['overview', 'orders', 'rm-indent', 'rm-receipt', 'store-stock', 'production-plan', 'production', 'execution', 'drawings', 'sections', 'machines', 'plan-settings']) {
+    assert.ok(canSeeNav('Production', k), k);
+  }
+  assert.ok(canSeeNav('Viewer', 'billing'));
+});
+
+test('page routes Production cannot open', () => {
+  const blocked = ['/', '/dockets', '/terms', '/logs', '/quotation/12', '/costing/enquiries', '/costing/5', '/costing/docket/3', '/admin/costing', '/billing', '/orders/new', '/api/dockets', '/api/logs', '/api/items'];
+  for (const p of blocked) {
+    const cap = pathCapability(p);
+    assert.ok(cap && !can('Production', cap), p);
+    assert.ok(cap && can('User', cap), p);
+  }
+  for (const p of ['/production', '/orders', '/orders/7', '/overview', '/planning/store-stock', '/admin/machines', '/admin/drawings', '/execution', '/change-password', '/billingx']) {
+    const cap = pathCapability(p);
+    assert.ok(!cap || can('Production', cap), p);
+  }
+});
+
+test('machines: Production changes status / availability only', () => {
+  assert.equal(machineFieldsFor('Admin'), 'all');
+  const f = machineFieldsFor('Production');
+  assert.ok(Array.isArray(f));
+  for (const k of ['active', 'shiftsPerDay', 'hoursPerShift', 'utilisationPct', 'remarks']) assert.ok((f as readonly string[]).includes(k), k);
+  for (const k of ['ratePerHour', 'rateUnit', 'rateConfirmed', 'name', 'operation', 'units', 'sortOrder']) assert.ok(!(f as readonly string[]).includes(k), k);
+  assert.deepEqual(machineFieldsFor('Viewer'), []);
+});
+
+test('money redaction', () => {
+  for (const k of ['contractValue', 'price', 'billedRs', 'collectedRs', 'outstandingRs', 'overdueRs', 'retentionRs', 'totalAmount', 'amount', 'totalValue']) assert.ok(isMoneyKey(k), k);
+  for (const k of ['quotedMt', 'bomMt', 'ratePerHour', 'poNumber', 'deliveryDue', 'status', 'orderedKg']) assert.ok(!isMoneyKey(k), k);
+  const r = redactMoney({ id: 1, poNumber: 'PO1', quotedMt: 12.5, contractValue: 1000, billedRs: 5, outstandingRs: 3 });
+  assert.deepEqual(r, { id: 1, poNumber: 'PO1', quotedMt: 12.5, contractValue: null, billedRs: null, outstandingRs: null });
+});

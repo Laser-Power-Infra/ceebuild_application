@@ -1,5 +1,6 @@
 'use client';
 
+import { can } from '@/lib/auth/permissions';
 import { useCallback, useEffect, useState } from 'react';
 import { FilePlus2, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react';
 import { Kpi, fmtNum } from '@/components/ServerTable';
@@ -45,7 +46,7 @@ function previewStatus(l: LotDraft, tol: number): 'OK' | 'SHORT' | 'OVER_TOL' | 
 
 /** RM received (measured lengths) + re-plan of the order on what actually arrived. */
 export function ReceiptTab({ orderId, role, onChanged }: { orderId: number; role: string; onChanged?: () => void }) {
-  const canEdit = role === 'Admin' || role === 'User';
+  const canEdit = can(role, 'receipt.edit');
   const [receipts, setReceipts] = useState<ReceiptView[] | null>(null);
   const [plan, setPlan] = useState<CuttingPlanView | null>(null);
   const [opts, setOpts] = useState<ReceiptOptions | null>(null);
@@ -161,7 +162,7 @@ export function ReceiptTab({ orderId, role, onChanged }: { orderId: number; role
                     <Badge tone={DECISION_TONE[l.decision]}>{DECISION_LABELS[l.decision]}</Badge>
                     {l.debitNoteNo && <span className="text-xs text-slate-500">DN {l.debitNoteNo}</span>}
                   </span>,
-                  canEdit ? (
+                  can(role, 'lot.decide') ? (
                     <button key="e" type="button" aria-label="Change decision" className="rounded p-1 text-slate-400 hover:text-blue-700" onClick={() => setEditLot(l)}>
                       <Pencil className="h-3.5 w-3.5" />
                     </button>
@@ -222,7 +223,7 @@ export function ReceiptTab({ orderId, role, onChanged }: { orderId: number; role
                 {plan.supplementaryIndentNo ? (
                   <span className="text-xs font-semibold text-slate-700">Indent {plan.supplementaryIndentNo} made (see RM Indent tab)</span>
                 ) : (
-                  canEdit &&
+                  can(role, 'indent.edit') &&
                   res.supplementary &&
                   !plan.stale && (
                     <Button disabled={busy} onClick={() => void run(() => createSupplementaryIndentAction(plan.id), 'Supplementary indent created as a draft on the RM Indent tab.')}>

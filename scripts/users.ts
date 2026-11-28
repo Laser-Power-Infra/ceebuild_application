@@ -5,10 +5,10 @@
  *
  * Commands
  *   list
- *   add <username> --name "Full Name" [--email <email>] [--role Admin|User|Viewer] [--password <pw>]
+ *   add <username> --name "Full Name" [--email <email>] [--role Admin|User|Viewer|Production] [--password <pw>] [--temp]
  *   set-email <username> <email>      (users sign in with their email)
- *   set-password <username> [--password <pw>]
- *   set-role <username> <Admin|User|Viewer>
+ *   set-password <username> [--password <pw>] [--temp]
+ *   set-role <username> <Admin|User|Viewer|Production>
  *   disable <username>
  *   enable <username>
  *   sync <file.json> [--disable-missing]
@@ -25,6 +25,9 @@
  *   - updates name/role of existing users,
  *   - with --disable-missing, disables active users that are not in the file.
  *
+ * --temp marks the password as temporary: the user must change it at the next sign-in
+ * (users.must_change_password; the app opens /change-password until it is changed).
+ *
  * Changing a password or role, or disabling a user, bumps session_version so existing
  * logins of that user stop working immediately.
  *
@@ -34,7 +37,7 @@ import { PrismaClient } from './db';
 import * as fs from 'fs';
 import { hashPassword, generatePassword, MIN_PASSWORD_LENGTH } from '../src/lib/auth/password';
 
-const ROLES = ['Admin', 'User', 'Viewer'] as const;
+const ROLES = ['Admin', 'User', 'Viewer', 'Production'] as const;
 type Role = (typeof ROLES)[number];
 
 const prisma = new PrismaClient();
@@ -45,10 +48,10 @@ function usage(msg?: string): never {
     [
       'Usage: npm run users -- <command> [args]',
       '  list',
-      '  add <username> --name "Full Name" [--email <email>] [--role Admin|User|Viewer] [--password <pw>]',
+      '  add <username> --name "Full Name" [--email <email>] [--role Admin|User|Viewer|Production] [--password <pw>] [--temp]',
       '  set-email <username> <email>',
-      '  set-password <username> [--password <pw>]',
-      '  set-role <username> <Admin|User|Viewer>',
+      '  set-password <username> [--password <pw>] [--temp]',
+      '  set-role <username> <Admin|User|Viewer|Production>',
       '  disable <username>',
       '  enable <username>',
       '  sync <file.json> [--disable-missing]',
@@ -140,9 +143,9 @@ async function main() {
       if (email && (await prisma.user.findUnique({ where: { email } }))) usage(`email "${email}" is already used`);
       const { password, generated } = resolvePassword(flags.password);
       const created = await prisma.user.create({
-        data: { username, email, name, role, passwordHash: await hashPassword(password) },
+        data: { username, email, name, role, passwordHash: await hashPassword(password), mustChangePassword: flags.temp === true },
       });
-      console.log(`Created user #${created.id} "${username}" (${name}) with role ${role}.`);
+      console.log(`Created user #${created.id} "${username}" (${name}) with role ${role}${flags.temp === true ? ' (temporary password: change at first sign-in)' : ''}.`);
       printPassword(username, password, generated);
       break;
     }
@@ -154,7 +157,7 @@ async function main() {
       const { password, generated } = resolvePassword(flags.password);
       await prisma.user.update({
         where: { id: user.id },
-        data: { passwordHash: await hashPassword(password), sessionVersion: { increment: 1 } },
+        data: { passwordHash: await hashPassword(password), mustChangePassword: flags.temp === true, sessionVersion: { increment: 1 } },
       });
       console.log(`Password updated for "${username}" (existing sessions signed out).`);
       printPassword(username, password, generated);

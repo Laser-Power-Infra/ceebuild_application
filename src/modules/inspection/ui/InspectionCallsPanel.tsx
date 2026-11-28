@@ -1,5 +1,7 @@
 'use client';
 
+import { can } from '@/lib/auth/permissions';
+
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, FileDown, FileSpreadsheet, Plus, Send, XCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -45,7 +47,7 @@ const td = 'border-b border-slate-100 px-2 py-1 text-xs text-slate-800';
 
 /** Inspection calls of one order (Inspection / MC tab, above the MC register). */
 export function InspectionCallsPanel({ orderId, role, onChanged }: { orderId: number; role: string; onChanged?: () => void }) {
-  const canEdit = role === 'Admin' || role === 'User';
+  const canEdit = can(role, 'inspectionCall.raise');
   const isAdmin = role === 'Admin';
   const [view, setView] = useState<OrderInspectionView | null>(null);
   const [error, setError] = useState('');

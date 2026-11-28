@@ -19,6 +19,7 @@ import {
   startProductionAction,
 } from '@/app/actions/production';
 import type { StartOption } from '../jobTypes';
+import { can } from '@/lib/auth/permissions';
 import { FEATURE_KINDS, FEATURE_LABELS } from '@/lib/planning/jobSteps';
 import { Badge, Card, Notice, type Tone } from '@/modules/rm/ui/parts';
 import { JOB_STATUS_LABELS, type JobLineView, type JobStatus, type JobView, type ProductionPlanView as PlanView } from '../jobTypes';
@@ -54,7 +55,7 @@ function printJobCard(plan: PlanView, jobs: JobView[]) {
 }
 
 export function ProductionPlanView({ orderId, role, onChanged }: { orderId: number; role: string; onChanged?: () => void }) {
-  const canEdit = role === 'Admin' || role === 'User';
+  const canEdit = can(role, 'production.edit');
   const [plan, setPlan] = useState<PlanView | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');

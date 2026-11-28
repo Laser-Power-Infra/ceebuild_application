@@ -1,10 +1,10 @@
-import { currentRole } from '@/lib/useCanEdit';
+import { pageRequires } from '@/lib/useCanEdit';
 import { BillingTab } from '@/modules/billing/ui/BillingTab';
 
 export const metadata = { title: 'Billing & Collection · Ceebuild' };
 
 export default async function Page() {
-  const role = await currentRole();
+  const role = await pageRequires('billing.view');
   return (
     <div className="flex flex-col gap-4">
       <div>

@@ -2,6 +2,8 @@
 
 import { read, write, cleanQuery, toId, UserError } from '@/lib/actionResult';
 import { ADMIN_ROLES } from '@/lib/auth/server';
+import { can, canViewRegister, registerEditCap, rolesWith } from '@/lib/auth/permissions';
+import { currentRole } from '@/lib/useCanEdit';
 import { isRegisterKey, listRegister, listRegisterFacet, registerOptions } from '@/modules/registers/server/query';
 import { addRegisterEntry, deleteRegisterEntry, updateSecurityStatus } from '@/modules/registers/server/mutations';
 
@@ -9,25 +11,41 @@ function keyOf(v: unknown) {
   if (!isRegisterKey(v)) throw new UserError('Unknown register.');
   return v;
 }
+/** Register key the current user may view (billing registers are not for Production). */
+async function viewableKey(v: unknown) {
+  const key = keyOf(v);
+  if (!canViewRegister(await currentRole(), key)) throw new UserError('Your account cannot view this.');
+  return key;
+}
 const orderOf = (v: unknown) => (v === undefined || v === null || v === '' ? null : toId(v, 'order'));
 
 export async function listRegisterAction(query: unknown) {
   const q = cleanQuery(query);
-  return read(async () => listRegister(keyOf(q.extra?.register), orderOf(q.extra?.orderId), q));
+  return read(async () => listRegister(await viewableKey(q.extra?.register), orderOf(q.extra?.orderId), q));
 }
 
 export async function listRegisterFacetAction(field: unknown, query: unknown) {
   const q = cleanQuery(query);
-  return read(async () => listRegisterFacet(keyOf(q.extra?.register), orderOf(q.extra?.orderId), String(field), q));
+  return read(async () => listRegisterFacet(await viewableKey(q.extra?.register), orderOf(q.extra?.orderId), String(field), q));
 }
 
 export async function registerOptionsAction(orderId: unknown) {
-  return read(() => registerOptions(toId(orderId, 'order')));
+  return read(async () => {
+    const opts = await registerOptions(toId(orderId, 'order'));
+    if (can(await currentRole(), 'billing.view')) return opts;
+    return { ...opts, invoices: [] }; // Production: no invoices / outstanding amounts in the pick lists
+  });
 }
 
 export async function addRegisterEntryAction(register: unknown, orderId: unknown, input: unknown) {
-  return write((user) =>
-    addRegisterEntry(keyOf(register), toId(orderId, 'order'), (input && typeof input === 'object' ? input : {}) as Record<string, unknown>, user),
+  // Shop-floor registers (stage, galvanising, inspection) are open to Production; DI, dispatch and billing are not.
+  return write(
+    (user) => {
+      const key = keyOf(register);
+      if (!can(user.role, registerEditCap(key))) throw new UserError('Your account cannot make this change.');
+      return addRegisterEntry(key, toId(orderId, 'order'), (input && typeof input === 'object' ? input : {}) as Record<string, unknown>, user);
+    },
+    { roles: rolesWith('stage.edit') },
   );
 }
 
@@ -37,5 +55,5 @@ export async function deleteRegisterEntryAction(register: unknown, id: unknown) 
 
 /** Inline status change of a PBG / LC / retention entry (Editors). */
 export async function updateSecurityStatusAction(id: unknown, status: unknown) {
-  return write((user) => updateSecurityStatus(toId(id, 'entry'), status, user));
+  return write((user) => updateSecurityStatus(toId(id, 'entry'), status, user), { roles: rolesWith('billing.edit') });
 }

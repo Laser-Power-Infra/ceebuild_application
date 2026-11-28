@@ -1,5 +1,6 @@
 'use client';
 
+import { can } from '@/lib/auth/permissions';
 import { useState } from 'react';
 import { EntriesTable } from './EntriesTable';
 import { MachinePlanView } from './MachinePlanView';
@@ -25,7 +26,7 @@ export function OrderProductionTab({ orderId, role, onChanged }: { orderId: numb
     setToken((n) => n + 1);
     onChanged?.();
   };
-  const canEdit = role === 'Admin' || role === 'User';
+  const canEdit = can(role, 'production.edit');
 
   return (
     <div className="flex flex-col gap-4">

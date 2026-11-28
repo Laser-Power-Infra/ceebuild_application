@@ -64,6 +64,8 @@ declare module 'next-auth' {
     username: string;
     role: Role;
     sv: number;
+    /** users.must_change_password at sign-in: src/proxy.ts sends the user to /change-password. */
+    mcp?: boolean;
   }
   interface Session {
     user: { id: number; username: string; name: string; role: Role; sv: number };
@@ -76,6 +78,7 @@ declare module 'next-auth/jwt' {
     username: string;
     role: Role;
     sv: number; // users.session_version at login time
+    mcp?: boolean; // users.must_change_password at login time
   }
 }
 
@@ -133,7 +136,7 @@ const providers: Provider[] = [
         failures.delete(key);
         await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
 
-        return { id: String(user.id), name: user.name, username: user.username, role: user.role, sv: user.sessionVersion };
+        return { id: String(user.id), name: user.name, username: user.username, role: user.role, sv: user.sessionVersion, mcp: user.mustChangePassword };
       },
     }),
 ];
@@ -161,7 +164,7 @@ if (CF_ACCESS_ENABLED) {
         const user = await findOrCreateGoogleUser(email, email.split('@')[0], 'Cloudflare Access (Google) sign-in');
         if (!user) throw new Error('This account is disabled. Contact the administrator.');
         await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
-        return { id: String(user.id), name: user.name, username: user.username, role: user.role as Role, sv: user.sessionVersion };
+        return { id: String(user.id), name: user.name, username: user.username, role: user.role as Role, sv: user.sessionVersion, mcp: user.mustChangePassword };
       },
     })
   );
@@ -207,6 +210,7 @@ export const authOptions: NextAuthOptions = {
           token.username = dbUser.username;
           token.role = dbUser.role as Role;
           token.sv = dbUser.sessionVersion;
+          token.mcp = dbUser.mustChangePassword;
           token.name = dbUser.name;
         }
         return token;
@@ -216,6 +220,7 @@ export const authOptions: NextAuthOptions = {
         token.username = user.username;
         token.role = user.role;
         token.sv = user.sv;
+        token.mcp = user.mcp === true;
       }
       return token;
     },

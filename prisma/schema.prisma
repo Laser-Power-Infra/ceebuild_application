@@ -114,12 +114,14 @@ model User {
   // Sign-in email. Self sign-ups always have one; older accounts get it via `npm run users -- set-email`.
   email          String?   @unique
   name           String
-  // 'Admin' | 'User' | 'Viewer'
+  // 'Admin' | 'User' | 'Viewer' | 'Production' (src/lib/auth/permissions.ts)
   role           String    @default("User")
   passwordHash   String    @map("password_hash")
   isActive       Boolean   @default(true) @map("is_active")
   // Bumped on password/role change or disable to invalidate existing sessions
   sessionVersion Int       @default(1) @map("session_version")
+  // Account made with a temporary password: the app sends the user to /change-password until it is changed.
+  mustChangePassword Boolean @default(false) @map("must_change_password")
   // M14: named technical user who may add drawings to the Approved Drawing Library (Admin approves).
   drawingEditor  Boolean   @default(false) @map("drawing_editor")
   lastLoginAt    DateTime? @map("last_login_at")

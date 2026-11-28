@@ -41,6 +41,8 @@ export async function write<T>(
   const auth = await requireUser(opts.roles ?? EDITOR_ROLES);
   if (auth.error) {
     const status = auth.error.status;
+    const body = (await auth.error.json().catch(() => ({}))) as { error?: string };
+    if (status === 403 && body.error?.includes('temporary password')) return { success: false, error: body.error };
     return {
       success: false,
       error: status === 401 ? 'Please sign in to make changes.' : status === 403 ? 'Your account cannot make this change.' : 'Authentication unavailable.',

@@ -1,5 +1,6 @@
 'use client';
 
+import { can, MACHINE_STATUS_FIELDS } from '@/lib/auth/permissions';
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, Pencil, Plus, Trash2 } from 'lucide-react';
 import { Kpi, fmtNum } from '@/components/ServerTable';
@@ -60,7 +61,9 @@ const toForm = (m: MachineRow): Form => ({
 
 /** Ceebuild List of Machinery with editable rates, shifts and utilisation (Admin edits). */
 export function MachinesPage({ role }: { role: string }) {
-  const isAdmin = role === 'Admin';
+  const isAdmin = can(role, 'machines.edit');
+  // Production: status / availability only; rates and the master stay read-only.
+  const statusOnly = !isAdmin && can(role, 'machines.status');
   const [rows, setRows] = useState<MachineRow[] | null>(null);
   const [error, setError] = useState('');
   const [editing, setEditing] = useState<{ id: number | null; form: Form } | null>(null);
@@ -82,7 +85,8 @@ export function MachinesPage({ role }: { role: string }) {
     setSaving(true);
     setFormError('');
     const { code, ...rest } = editing.form;
-    const r = editing.id ? await updateMachineAction(editing.id, rest) : await createMachineAction({ code, ...rest });
+    const changes = statusOnly ? Object.fromEntries(MACHINE_STATUS_FIELDS.map((k) => [k, rest[k]])) : rest;
+    const r = editing.id ? await updateMachineAction(editing.id, changes) : await createMachineAction({ code, ...rest });
     setSaving(false);
     if (!r.success) return setFormError(r.error);
     setEditing(null);
@@ -113,7 +117,7 @@ export function MachinesPage({ role }: { role: string }) {
             <Plus /> Add machine
           </Button>
         ) : (
-          <span className="text-xs text-slate-500">Only Admin can change machines</span>
+          <span className="text-xs text-slate-500">{statusOnly ? 'You can change status / availability; rates stay with Admin' : 'Only Admin can change machines'}</span>
         )}
       </div>
       <FormError error={error} />
@@ -148,7 +152,7 @@ export function MachinesPage({ role }: { role: string }) {
                 <th className="px-3 py-2">Rate</th>
                 <th className="px-3 py-2">Status</th>
                 <th className="px-3 py-2 text-right">Entries</th>
-                {isAdmin && <th className="px-3 py-2" />}
+                {(isAdmin || statusOnly) && <th className="px-3 py-2" />}
               </tr>
             </thead>
             <tbody>
@@ -170,12 +174,12 @@ export function MachinesPage({ role }: { role: string }) {
                       </td>
                       <td className="px-3 py-2 text-xs">{m.active ? 'Active' : 'Inactive'}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{m.entries}</td>
-                      {isAdmin && (
+                      {(isAdmin || statusOnly) && (
                         <td className="whitespace-nowrap px-3 py-2 text-right">
                           <button type="button" aria-label={`Edit ${m.code}`} className="rounded p-1 text-slate-400 hover:text-slate-700" onClick={() => { setFormError(''); setEditing({ id: m.id, form: toForm(m) }); }}>
                             <Pencil className="h-4 w-4" />
                           </button>
-                          {m.entries === 0 && (
+                          {isAdmin && m.entries === 0 && (
                             <button type="button" aria-label={`Delete ${m.code}`} className="rounded p-1 text-slate-400 hover:text-rose-600" onClick={() => void remove(m)}>
                               <Trash2 className="h-4 w-4" />
                             </button>
@@ -204,7 +208,7 @@ export function MachinesPage({ role }: { role: string }) {
                   id="m-op"
                   className={fieldCls}
                   value={editing.form.operation}
-                  disabled={!!editing.id && (rows?.find((r) => r.id === editing.id)?.entries ?? 0) > 0}
+                  disabled={statusOnly || (!!editing.id && (rows?.find((r) => r.id === editing.id)?.entries ?? 0) > 0)}
                   onChange={(e) => {
                     const op = e.target.value as Operation;
                     setEditing((s) => (s ? { ...s, form: { ...s.form, operation: op, rateUnit: OP_UNIT[op] } } : s));
@@ -217,15 +221,15 @@ export function MachinesPage({ role }: { role: string }) {
               </div>
               <div className="col-span-2">
                 <label className={labelCls} htmlFor="m-name">Name</label>
-                <input id="m-name" className={fieldCls} required maxLength={120} value={editing.form.name} onChange={set('name')} />
+                <input id="m-name" className={fieldCls} required disabled={statusOnly} maxLength={120} value={editing.form.name} onChange={set('name')} />
               </div>
               <div>
                 <label className={labelCls} htmlFor="m-rate">Rate per hour</label>
-                <input id="m-rate" className={fieldCls} required inputMode="decimal" value={editing.form.ratePerHour} onChange={set('ratePerHour')} />
+                <input id="m-rate" className={fieldCls} required disabled={statusOnly} inputMode="decimal" value={editing.form.ratePerHour} onChange={set('ratePerHour')} />
               </div>
               <div>
                 <label className={labelCls} htmlFor="m-unit">Rate unit</label>
-                <select id="m-unit" className={fieldCls} value={editing.form.rateUnit} onChange={set('rateUnit')}>
+                <select id="m-unit" className={fieldCls} disabled={statusOnly} value={editing.form.rateUnit} onChange={set('rateUnit')}>
                   {RATE_UNITS.map((u) => (
                     <option key={u} value={u}>{u}</option>
                   ))}
@@ -233,7 +237,7 @@ export function MachinesPage({ role }: { role: string }) {
               </div>
               <div>
                 <label className={labelCls} htmlFor="m-units">Identical units</label>
-                <input id="m-units" className={fieldCls} required inputMode="numeric" value={editing.form.units} onChange={set('units')} />
+                <input id="m-units" className={fieldCls} required disabled={statusOnly} inputMode="numeric" value={editing.form.units} onChange={set('units')} />
               </div>
               <div>
                 <label className={labelCls} htmlFor="m-shifts">Shifts per day (0-3)</label>
@@ -249,11 +253,11 @@ export function MachinesPage({ role }: { role: string }) {
               </div>
               <div>
                 <label className={labelCls} htmlFor="m-sort">Sort order</label>
-                <input id="m-sort" className={fieldCls} inputMode="numeric" value={editing.form.sortOrder} onChange={set('sortOrder')} />
+                <input id="m-sort" className={fieldCls} disabled={statusOnly} inputMode="numeric" value={editing.form.sortOrder} onChange={set('sortOrder')} />
               </div>
               <div className="flex flex-col justify-end gap-2 text-sm">
                 <label className="inline-flex items-center gap-2">
-                  <input type="checkbox" className="h-4 w-4 accent-blue-600" checked={editing.form.rateConfirmed} onChange={set('rateConfirmed')} /> Rate confirmed by plant
+                  <input type="checkbox" className="h-4 w-4 accent-blue-600" disabled={statusOnly} checked={editing.form.rateConfirmed} onChange={set('rateConfirmed')} /> Rate confirmed by plant
                 </label>
                 <label className="inline-flex items-center gap-2">
                   <input type="checkbox" className="h-4 w-4 accent-blue-600" checked={editing.form.active} onChange={set('active')} /> Active
