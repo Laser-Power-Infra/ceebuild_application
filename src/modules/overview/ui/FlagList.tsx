@@ -7,6 +7,7 @@ const TAB_LABEL: Record<string, string> = {
   bom: 'BOM',
   receipt: 'RM Receipt',
   galv: 'Galvanising',
+  inspection: 'Inspection / MC',
   di: 'DI',
   dispatch: 'Dispatch',
   billing: 'Billing',

@@ -138,6 +138,75 @@ export function flagsSql(cfg: PlanSettingsValues): Prisma.Sql {
     AND CURRENT_DATE - ri.issued_at::date > ${INDENT_RECEIPT_ALERT_DAYS}::int
     AND NOT EXISTS (SELECT 1 FROM rm_receipts rr WHERE rr.indent_id = ri.id
                     OR (rr.order_id = ri.order_id AND rr.receipt_date >= ri.issued_at::date))
+
+  UNION ALL
+  ${inspectionFlagsSql()}
+  `;
+}
+
+/**
+ * Inspection call flags (Puja 28-11-2026):
+ *  11. Inspection call due: ready pieces (min of stage-accepted, galvanised IN and BOM qty per mark,
+ *      less pieces offered in non-cancelled calls and less pieces cleared in the MC register without
+ *      a call) not offered yet, or a draft / approved call whose readiness - lead days has come.
+ *      Same rule as readyByMark in src/lib/inspection/core.ts.
+ *  12. Call sent, awaiting date: SENT for 3+ days without a confirmed date (reminder at 3, high at 7).
+ *  13. Inspection overdue: confirmed date later than readiness + 2 days, or the date passed with no result.
+ */
+function inspectionFlagsSql(): Prisma.Sql {
+  return sql`
+  SELECT o.id AS order_id, 'INSP_CALL_DUE' AS code,
+         CASE WHEN dc.n > 0 AND dc.ready < CURRENT_DATE THEN 'high' ELSE 'medium' END AS severity,
+         'Inspection call due' AS title,
+         concat_ws(' ',
+           CASE WHEN ra.avail > 0 THEN ra.avail || ' ready piece(s) not offered in any inspection call.' END,
+           CASE WHEN dc.n > 0 THEN dc.n || ' call(s) not sent; readiness ' || to_char(dc.ready, 'DD-Mon-YYYY') || ', lead ' || ld.lead || ' days.' END) AS detail,
+         CASE WHEN dc.n > 0 THEN least(dc.ready - ld.lead, CURRENT_DATE) ELSE CURRENT_DATE END AS since, 'inspection' AS tab
+  FROM orders o
+  CROSS JOIN LATERAL (SELECT coalesce(o.inspection_lead_days, (SELECT s.default_lead_days FROM inspection_settings s WHERE s.id = 1), 10)::int AS lead) ld
+  LEFT JOIN LATERAL (
+    SELECT greatest(coalesce(sum(greatest(least(coalesce(st.acc, 0), coalesce(gv.pcs, 0), m.bom_qty) - coalesce(cl.pcs, 0), 0)), 0)
+             - (SELECT coalesce(sum(i.pieces_cleared), 0) FROM inspections i
+                WHERE i.order_id = o.id AND NOT EXISTS (SELECT 1 FROM inspection_calls c WHERE c.inspection_id = i.id)), 0)::int AS avail
+    FROM (SELECT upper(p.mark_no) AS mark, sum(coalesce(p.total_qty, 0)) AS bom_qty FROM bom_pieces p
+          WHERE p.upload_id = ${LATEST_UPLOAD} AND coalesce(p.mark_no, '') <> '' GROUP BY 1) m
+    LEFT JOIN LATERAL (
+      SELECT coalesce(max(ss.acc) FILTER (WHERE ss.fin), max(ss.acc)) AS acc
+      FROM (SELECT s.stage ILIKE 'final%' AS fin, sum(s.pieces_accepted) AS acc FROM stage_inspections s
+            WHERE s.order_id = o.id AND upper(s.mark_no) = m.mark GROUP BY s.stage) ss) st ON TRUE
+    LEFT JOIN LATERAL (
+      SELECT sum(l.pieces) AS pcs FROM galv_challan_lines l JOIN galv_challans c ON c.id = l.challan_id
+      WHERE c.order_id = o.id AND c.direction = 'IN' AND upper(l.mark_no) = m.mark) gv ON TRUE
+    LEFT JOIN LATERAL (
+      SELECT sum(coalesce(cl.accepted_qty, cl.insp_qty)) AS pcs FROM inspection_call_lines cl JOIN inspection_calls ic ON ic.id = cl.call_id
+      WHERE ic.order_id = o.id AND ic.status <> 'CANCELLED' AND upper(cl.mark_no) = m.mark) cl ON TRUE
+  ) ra ON TRUE
+  LEFT JOIN LATERAL (
+    SELECT count(*)::int AS n, min(coalesce(ic.readiness_date, CURRENT_DATE)) AS ready FROM inspection_calls ic
+    WHERE ic.order_id = o.id AND ic.status IN ('DRAFT', 'APPROVED')
+      AND coalesce(ic.readiness_date, CURRENT_DATE) - ld.lead <= CURRENT_DATE
+  ) dc ON TRUE
+  WHERE o.cancel_status IS NULL AND (ra.avail > 0 OR dc.n > 0)
+
+  UNION ALL
+  SELECT ic.order_id, 'INSP_CALL_NO_DATE', CASE WHEN CURRENT_DATE - ic.sent_date >= 7 THEN 'high' ELSE 'medium' END,
+         'Call sent – awaiting date',
+         'Call ' || coalesce(ic.call_no, '#' || ic.id) || ' sent ' || to_char(ic.sent_date, 'DD-Mon-YYYY') || '; no inspection date confirmed. ' ||
+           CASE WHEN CURRENT_DATE - ic.sent_date >= 7 THEN 'Second reminder due (7 days).' ELSE 'Reminder due (3 days).' END,
+         (ic.sent_date + 3), 'inspection'
+  FROM inspection_calls ic JOIN orders o ON o.id = ic.order_id
+  WHERE o.cancel_status IS NULL AND ic.status = 'SENT' AND ic.sent_date IS NOT NULL AND CURRENT_DATE - ic.sent_date >= 3
+
+  UNION ALL
+  SELECT ic.order_id, 'INSP_OVERDUE', 'high', 'Inspection overdue',
+         'Call ' || coalesce(ic.call_no, '#' || ic.id) || ': ' ||
+           CASE WHEN ic.scheduled_date < CURRENT_DATE
+                THEN 'inspection date ' || to_char(ic.scheduled_date, 'DD-Mon-YYYY') || ' passed with no result.'
+                ELSE 'confirmed date ' || to_char(ic.scheduled_date, 'DD-Mon-YYYY') || ' is more than 2 days after readiness ' || to_char(ic.readiness_date, 'DD-Mon-YYYY') || '.' END,
+         CASE WHEN ic.scheduled_date < CURRENT_DATE THEN ic.scheduled_date ELSE ic.readiness_date + 2 END, 'inspection'
+  FROM inspection_calls ic JOIN orders o ON o.id = ic.order_id
+  WHERE o.cancel_status IS NULL AND ic.status IN ('SCHEDULED', 'INSPECTED') AND ic.scheduled_date IS NOT NULL
+    AND (ic.scheduled_date < CURRENT_DATE OR (ic.readiness_date IS NOT NULL AND ic.scheduled_date > ic.readiness_date + 2))
   `;
 }
 

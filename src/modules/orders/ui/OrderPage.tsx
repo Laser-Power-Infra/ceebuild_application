@@ -23,6 +23,7 @@ import { HOLD_STATUS, ORDER_STATUSES } from '../columns';
 import { OrderPoTab } from '@/modules/poIntake/ui/OrderPoTab';
 import { ChangeDocket } from './ChangeDocket';
 import { CancelOrder } from './CancelOrder';
+import { InspectionCallsPanel } from '@/modules/inspection/ui/InspectionCallsPanel';
 
 // Business-process order: plan -> make -> inspect/galvanise -> ship -> bill.
 const TABS: { key: OrderTab; label: string }[] = [
@@ -49,6 +50,8 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
   const tab = useAppSelector((s) => s.ops.orderTab);
   const [order, setOrder] = useState(initial);
   const [error, setError] = useState('');
+  // Bumped when an inspection call result adds an Inspection / MC register entry.
+  const [inspTick, setInspTick] = useState(0);
 
   // Status and totals change with BOM and register entries.
   const reloadOrder = useCallback(async () => {
@@ -176,8 +179,18 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
         {tab === 'indent' &&<IndentTab orderId={order.id} role={role} onChanged={reloadOrder} />}
         {tab === 'receipt' && <ReceiptTab orderId={order.id} role={role} onChanged={reloadOrder} />}
         {tab === 'production' && <OrderProductionTab orderId={order.id} role={role} onChanged={reloadOrder} />}
+        {tab === 'inspection' && (
+          <InspectionCallsPanel
+            orderId={order.id}
+            role={role}
+            onChanged={() => {
+              setInspTick((n) => n + 1);
+              reloadOrder();
+            }}
+          />
+        )}
         {REGISTER_TABS.includes(tab) && (
-          <RegisterTable key={tab} register={tab as RegisterKey} orderId={order.id} role={role} onChanged={reloadOrder} />
+          <RegisterTable key={tab === 'inspection' ? `${tab}-${inspTick}` : tab} register={tab as RegisterKey} orderId={order.id} role={role} onChanged={reloadOrder} />
         )}
         {tab === 'billing' && <BillingTab orderId={order.id} role={role} onChanged={reloadOrder} />}
         {tab === 'quotation' && (
