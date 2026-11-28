@@ -1,0 +1,118 @@
+{
+  "template_id": "QAP-GI-STRUCTURES",
+  "template_version": "1.0",
+  "description": "Standard QAP stage library for hot-dip galvanised fabricated steel structures (Ceebuild). Text in {braces} is filled from the order record. A row or standard with \"when\" is printed only when that order flag is yes.",
+  "standards": [
+    ["IS 2062:2011 E250 Grade B*", "Structural steel sections and plates"],
+    ["IS 808 / IS 1852", "Section dimensions and rolling tolerances"],
+    ["IS 1239 (Part 1)", "MS pipes, medium class", "has_pipes"],
+    ["IS 800:2007*", "Design basis; minimum weld sizes"],
+    ["IS 7215", "Tolerances for fabrication of steel structures"],
+    ["IS 7205", "Safety code for erection of structural steelwork"],
+    ["IS 816:1969 / IS 814", "Metal arc welding and covered electrodes"],
+    ["IS 817 (Part 1) / IS 822", "Welder qualification; inspection of welds"],
+    ["IS 2629* / ISO 1461* / IS 4759*", "Hot-dip galvanizing of fabricated steel"],
+    ["IS 2633 / IS 6745", "Uniformity (Preece) test and mass of zinc coating"],
+    ["IS 209", "Zinc ingots for galvanizing"],
+    ["IS 1363 / IS 1367 / IS 2016", "Hex bolts and nuts (Grade 4.6), properties, washers"],
+    ["IS 1573* / ASTM B633*", "Electro-plated zinc coating on fasteners"],
+    ["IS 5624", "Foundation bolts", "has_foundation_bolts"],
+    ["IS 3658", "Dye penetrant testing"],
+    ["IS 2500 (Part 1)", "Sampling plans"]
+  ],
+  "sections": [
+    {
+      "no": 1,
+      "title": "Raw material and bought-out items",
+      "rows": [
+        {"sl": "1.1", "comp": "Structural steel: {steel_sections}", "char": "Chemical composition and mechanical properties; make", "cls": "CR", "check": "Review of mill test certificate; heat no. correlation; make against {approved_make_clause}", "qty": "100% of heats", "norms": "IS 2062:2011 E250 Gr. B: C ≤ 0.22%, Mn ≤ 1.50%, S ≤ 0.045%, P ≤ 0.045%, CE ≤ 0.41; UTS ≥ 410 MPa; YS ≥ 250 MPa (< 20 mm), ≥ 240 MPa (20–40 mm); elongation ≥ 23%", "rec": "Mill TC; approved-make list", "m": "P", "c": "V"},
+        {"sl": "1.2", "comp": "Structural steel (stock, offcut, untraceable or doubtful lots)", "char": "Chemical and mechanical properties; make", "cls": "CR", "check": "Lab test at NABL lab. Stock steel is used only if its heat no. is traceable to a mill TC and its make is approved; otherwise it is tested", "qty": "1 sample per section size per heat", "norms": "As 1.1. Stock pieces are tagged by order and kept separate from other orders", "rec": "Lab test report; stock issue slip", "m": "P", "c": "W/V"},
+        {"sl": "1.3", "comp": "Structural steel", "char": "Dimensions, unit weight, surface (laminations, pitting, cracks, heavy rust)", "cls": "MA", "check": "Visual and measurement", "qty": "Sampling per IS 2500 Pt 1", "norms": "IS 808, IS 1852 tolerances; unit weight per BOM ({unit_weights})", "rec": "Incoming inspection report", "m": "P", "c": "V"},
+        {"sl": "1.4", "when": "has_pipes", "comp": "MS pipes {pipe_sizes}", "char": "Dimensions, wall thickness, TC, make", "cls": "MA", "check": "Measurement; TC review", "qty": "10% per lot", "norms": "IS 1239 Pt 1, medium class", "rec": "TC, inspection report", "m": "P", "c": "V"},
+        {"sl": "1.5", "comp": "Welding consumables", "char": "Make, IS 814 classification (or wire and shielding gas for the approved WPS), batch TC, storage and baking", "cls": "MA", "check": "Review and visual", "qty": "Each batch", "norms": "IS 814; compatible with E250 parent metal; baking per maker's instructions", "rec": "Consumable register, TC", "m": "P", "c": "V"},
+        {"sl": "1.6", "comp": "Bolts, nuts, washers, Grade 4.6", "char": "Grade marking, dimensions, proof load, tensile, hardness", "cls": "CR", "check": "Review of TC; sample tests", "qty": "Sampling per IS 1367 / IS 2500", "norms": "IS 1363, IS 1367 (property class 4.6 / nut class 4), IS 2016", "rec": "Maker's TC, test report", "m": "P", "c": "W/V"},
+        {"sl": "1.7", "when": "has_foundation_bolts", "comp": "Foundation bolts: {foundation_bolts}", "char": "Material, length, thread length, anchor plate size, anchor plate weld; coating as per PO", "cls": "MA", "check": "Measurement and visual", "qty": "10% per lot", "norms": "Approved drawing (anchor schedule); IS 5624; Grade 4.6", "rec": "Inspection report", "m": "P", "c": "V"},
+        {"sl": "1.8", "comp": "Zinc for galvanizing", "char": "Purity", "cls": "MA", "check": "Review of TC", "qty": "Each lot", "norms": "IS 209 / ISO 1461 (total impurities ≤ 1.5%)", "rec": "Galvanizer's TC", "m": "V", "c": "V"},
+        {"sl": "1.9", "when": "has_foundation_bolts", "comp": "Foundation-bolt templates (if supplied)", "char": "Hole pitch, hole diameter, plate size", "cls": "CR", "check": "Measurement against drawing; each bolt group fitted to its template", "qty": "100%", "norms": "Approved drawing; pitch within ±1 mm unless the drawing states otherwise", "rec": "Template inspection report", "m": "P", "c": "V"}
+      ]
+    },
+    {
+      "no": 2,
+      "title": "Pre-fabrication and fabrication",
+      "rows": [
+        {"sl": "2.1", "comp": "Shop drawings and cutting list", "char": "Conformity to approved drawing and BOM", "cls": "CR", "check": "Document review; cutting list checked against the approved BOM before cutting starts", "qty": "100%", "norms": "{drawing_no}; {bom_ref}", "rec": "Approved shop drawings", "m": "P", "c": "V"},
+        {"sl": "2.2", "comp": "Full-scale layout", "char": "Cut length of members and shape/size of gusset plates", "cls": "MA", "check": "Layout on shop floor and measurement", "qty": "First piece of each mark", "norms": "Approved drawing", "rec": "Layout record", "m": "P", "c": "W"},
+        {"sl": "2.3", "comp": "Marking and cutting", "char": "Cut length, squareness, edge finish; heat no. and order tag transferred to cut pieces", "cls": "MA", "check": "Measurement and visual", "qty": "100% (main members), 10% (others)", "norms": "Drawing; IS 7215 tolerances; edges free of burrs and notches", "rec": "Cutting report", "m": "P", "c": "V"},
+        {"sl": "2.4", "comp": "Drilling / punching", "char": "Hole diameter, pitch, gauge, edge distance, burrs", "cls": "CR", "check": "Measurement with template", "qty": "100% (base plates, splices), 10% (others)", "norms": "Drawing (hole diameters per bolt size); IS 7215", "rec": "Inspection report", "m": "P", "c": "V"},
+        {"sl": "2.5", "comp": "Drain and vent holes", "char": "Drain holes at the bottom of columns as per drawing; vent/drain holes in pipes and closed sections", "cls": "MA", "check": "Visual and measurement", "qty": "100% of columns and hollow members", "norms": "Drawing; IS 4759 / IS 2629 (venting of hollow sections)", "rec": "Inspection report", "m": "P", "c": "V"},
+        {"sl": "2.6", "comp": "Fit-up", "char": "Alignment, root gap, gusset/cleat orientation, base plate squareness to column", "cls": "MA", "check": "Visual and measurement", "qty": "100%", "norms": "Drawing; IS 7215", "rec": "Fit-up report", "m": "P", "c": "W (first of each type)"},
+        {"sl": "2.7", "when": "has_jb_post", "comp": "Junction-box support post", "char": "{jb_post_detail}", "cls": "MA", "check": "Measurement", "qty": "100%", "norms": "{jb_post_ref}", "rec": "Inspection report", "m": "P", "c": "W"}
+      ]
+    },
+    {
+      "no": 3,
+      "title": "Welding",
+      "rows": [
+        {"sl": "3.1", "comp": "WPS / PQR and welder qualification", "char": "Procedure and welder approval for the process used ({welding_process}); welder ID marked on joints", "cls": "CR", "check": "Document review; WPS, PQR and welder test records are sent with this QAP", "qty": "Each WPS and welder", "norms": "IS 816, IS 817 Pt 1", "rec": "WPS, PQR, WQT", "m": "P", "c": "H", "hold": "WPS and welder approval"},
+        {"sl": "3.2", "comp": "Fillet welds", "char": "Weld size and length", "cls": "MA", "check": "Weld gauge", "qty": "100% visual, 10% gauged", "norms": "Fillet size per drawing; not below the IS 800:2007 minimum size for the plate thickness", "rec": "Weld inspection report", "m": "P", "c": "W"},
+        {"sl": "3.3", "comp": "All welds", "char": "Cracks, porosity, undercut, overlap, incomplete fusion, slag, spatter", "cls": "CR", "check": "Visual", "qty": "100%", "norms": "IS 816, IS 822; no cracks; slag and spatter fully removed", "rec": "Weld inspection report", "m": "P", "c": "W"},
+        {"sl": "3.4", "comp": "Base plate to column welds", "char": "Surface defects", "cls": "CR", "check": "Dye penetrant test", "qty": "5% of joints, random", "norms": "IS 3658; no linear indications", "rec": "DPT report", "m": "P", "c": "W"}
+      ]
+    },
+    {
+      "no": 4,
+      "title": "Final dimensional inspection before galvanizing",
+      "rows": [
+        {"sl": "4.1", "comp": "Fabricated members and assemblies", "char": "Overall length, straightness, twist, hole positions, gusset positions; no oil, paint or weld slag; vent and drain holes in hollow members", "cls": "CR", "check": "Measurement and visual", "qty": "100% (main members), 10% (others)", "norms": "Drawing; IS 7215; straightness ≤ L/1000", "rec": "Dimensional report", "m": "P", "c": "H", "hold": "release for galvanizing"},
+        {"sl": "4.2", "comp": "Trial assembly", "char": "Fit of members, bolt holes matching, overall geometry", "cls": "CR", "check": "Shop trial assembly", "qty": "One set of each type ({assembly_list})", "norms": "Approved drawing", "rec": "Trial assembly report", "m": "P", "c": "W"},
+        {"sl": "4.3", "comp": "Piece marking", "char": "Hard punched piece mark per BOM item no.", "cls": "MA", "check": "Visual", "qty": "100%", "norms": "BOM; legible after galvanizing", "rec": "Inspection report", "m": "P", "c": "V"},
+        {"sl": "4.4", "comp": "Fabricated weight", "char": "Lot weight (black) vs BOM theoretical", "cls": "MI", "check": "Weighment", "qty": "Each lot", "norms": "BOM; recorded for reconciliation", "rec": "Weighbridge slip", "m": "P", "c": "V"}
+      ]
+    },
+    {
+      "no": 5,
+      "title": "Hot-dip galvanizing of structures",
+      "intro": "Stage 5 is carried out at the galvanizer's works ({galvaniser}). A Ceebuild QA representative is present, and the Purchaser or TPI may witness. Laboratory tests (Preece, stripping) are done by the galvanizer's laboratory or a NABL laboratory.",
+      "rows": [
+        {"sl": "5.1", "comp": "Surface preparation", "char": "Degreasing, pickling, rinsing, fluxing", "cls": "MA", "check": "Visual and process log", "qty": "Each batch", "norms": "IS 2629; free of oil, scale and rust", "rec": "Galvanizer's log", "m": "P", "c": "V"},
+        {"sl": "5.2", "comp": "Galvanizing process", "char": "Bath temperature, immersion time", "cls": "MA", "check": "Process log", "qty": "Each batch", "norms": "IS 2629", "rec": "Galvanizer's log", "m": "P", "c": "V"},
+        {"sl": "5.3", "comp": "Appearance", "char": "Bare spots, lumps, runs, flux and ash inclusions, dross, blisters", "cls": "CR", "check": "Visual", "qty": "100%", "norms": "IS 2629, IS 4759, ISO 1461; smooth, continuous coating", "rec": "Inspection report", "m": "P", "c": "W"},
+        {"sl": "5.4", "comp": "Coating mass / thickness", "char": "Average zinc mass and local minimum", "cls": "CR", "check": "Magnetic thickness gauge; stripping test on test piece", "qty": "Per ISO 1461 control sample; stripping 1 per lot", "norms": "Average {coating_mean}; local minimum per ISO 1461 Table 2 for the steel thickness; IS 6745 for stripping method", "rec": "Test report", "m": "P", "c": "W"},
+        {"sl": "5.5", "comp": "Uniformity of coating", "char": "Preece test", "cls": "CR", "check": "Lab test", "qty": "Sampling per IS 4759", "norms": "IS 2633; 6 dips of 1 min for members without copper deposit", "rec": "Test report", "m": "P", "c": "W"},
+        {"sl": "5.6", "comp": "Adhesion", "char": "Coating adhesion", "cls": "MA", "check": "Knife test / pivoted hammer test", "qty": "Sampling per IS 4759", "norms": "IS 2629; no peeling or flaking", "rec": "Test report", "m": "P", "c": "W"},
+        {"sl": "5.7", "comp": "Post-galvanizing condition", "char": "Distortion, holes free of zinc, straightness", "cls": "MA", "check": "Visual and measurement", "qty": "100% visual, 10% measured", "norms": "Drawing; IS 7215; holes cleared without damaging coating", "rec": "Inspection report", "m": "P", "c": "V"},
+        {"sl": "5.8", "comp": "Repair of uncoated areas", "char": "Area and repair thickness", "cls": "MA", "check": "Visual and measurement", "qty": "100% of repaired areas", "norms": "ISO 1461: total uncoated area ≤ 0.5% of surface, each ≤ 10 cm²; zinc-rich repair ≥ 30 µm over local requirement", "rec": "Inspection report", "m": "P", "c": "V"},
+        {"sl": "5.9", "comp": "Galvanized weight", "char": "Lot weight after galvanizing; zinc pick-up vs fabricated weight", "cls": "MI", "check": "Weighment", "qty": "Each lot", "norms": "Recorded for reconciliation with 4.4 and PO quantities", "rec": "Weighbridge slip", "m": "P", "c": "V"}
+      ]
+    },
+    {
+      "no": 6,
+      "title": "Fasteners and foundation bolts: coating and final check",
+      "rows": [
+        {"sl": "6.1", "comp": "Bolts, nuts, washers (structural and mounting)", "char": "Electro-plated zinc thickness", "cls": "MA", "check": "Coating thickness gauge", "qty": "Sampling per IS 1367", "norms": "{fastener_coating}", "rec": "Test report", "m": "P", "c": "W"},
+        {"sl": "6.2", "comp": "Bolts and nuts", "char": "Free running of nut after coating, 4.6 head marking", "cls": "MA", "check": "Hand assembly and visual", "qty": "Sampling per IS 1367", "norms": "IS 1363, IS 1367", "rec": "Inspection report", "m": "P", "c": "W"},
+        {"sl": "6.3", "when": "has_foundation_bolts", "comp": "Foundation bolts", "char": "Hot-dip galvanized coating; thread protection; nut runs freely after galvanizing", "cls": "MA", "check": "Visual and coating thickness", "qty": "100%", "norms": "Purchase order; IS 2629 / IS 4759; approved drawing", "rec": "Inspection report", "m": "P", "c": "V"},
+        {"sl": "6.4", "comp": "All fasteners", "char": "Quantity by size and assembly", "cls": "MI", "check": "Count", "qty": "100%", "norms": "{fastener_counts}; fastener schedule on the drawing; BOM", "rec": "Packing list", "m": "P", "c": "V"}
+      ]
+    },
+    {
+      "no": 7,
+      "title": "Final inspection, marking, packing and dispatch",
+      "rows": [
+        {"sl": "7.1", "comp": "Finished structures", "char": "Quantity, piece marks, visual condition vs BOM and packing list", "cls": "CR", "check": "Visual and count", "qty": "100%", "norms": "BOM; approved drawing. Material is not dispatched without the Dispatch Clearance Certificate issued by the Purchaser or Client", "rec": "Final inspection report; Dispatch Clearance Certificate / MDCC", "m": "P", "c": "H", "hold": "dispatch clearance"},
+        {"sl": "7.2", "comp": "Packing", "char": "Bundling by assembly, spacers to prevent white rust, fasteners in labelled bags by size; each bundle marked with PO no., assembly, quantity, weight and lot", "cls": "MA", "check": "Visual", "qty": "100%", "norms": "Purchase order; good practice", "rec": "Packing list", "m": "P", "c": "V"},
+        {"sl": "7.3", "comp": "Weighment and billing quantity", "char": "Dispatch weight per consignment vs PO item quantities", "cls": "MA", "check": "Weighbridge; reconciliation of 4.4, 5.9 and PO quantities", "qty": "Each consignment", "norms": "{po_quantities}. Any variance from PO quantities is declared to the Purchaser before dispatch", "rec": "Weighbridge slip; reconciliation sheet", "m": "P", "c": "W"},
+        {"sl": "7.4", "comp": "Invoice and challan", "char": "PO no., item description, HSN, quantity, gross and net weight, site", "cls": "MI", "check": "Review", "qty": "Each consignment", "norms": "Purchase order (delivery challan and invoice requirements)", "rec": "Invoice, challan", "m": "P", "c": "V"},
+        {"sl": "7.5", "comp": "Documentation", "char": "Complete QA dossier", "cls": "MA", "check": "Review", "qty": "Each consignment", "norms": "MTCs, lab and galvanizing reports, inspection reports, WPS/WQT, calibration certificates, NCR log, packing list", "rec": "QA dossier", "m": "P", "c": "V"}
+      ]
+    }
+  ],
+  "general_provisions": [
+    ["8.1 Inspection call", "Ceebuild gives {notice_days} working days' written notice of each witness (W) or hold (H) point to the Purchaser and the TPI. If neither attends by the notice date, work proceeds and the records are sent to the Purchaser. This does not apply to the Dispatch Clearance Certificate at 7.1, which is mandatory."],
+    ["8.2 Place of inspection", "Stages 1–4 and 6–7: Ceebuild factory, Dhulagarh. Stage 5: galvanizer's works ({galvaniser})."],
+    ["8.3 Calibration", "Measuring tapes, weld gauges and thickness gauges are in calibration. Certificates are in the QA dossier."],
+    ["8.4 Non-conformance", "A non-conformance is recorded on an NCR and the item is marked and kept apart. Concession is given only by the Purchaser or TPI. Items that fail the coating checks are stripped and re-galvanized once, then re-inspected."],
+    ["8.5 Sub-suppliers", "The galvanizer and any outside laboratory are selected by Ceebuild and their works are open to the Purchaser and TPI."],
+    ["8.6 Records and revisions", "The QA dossier is kept for at least 5 years. This QAP is revised for any change in drawing or BOM revision and the revision history is kept below."]
+  ]
+}

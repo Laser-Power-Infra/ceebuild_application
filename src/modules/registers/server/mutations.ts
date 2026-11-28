@@ -5,6 +5,7 @@ import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { UserError } from '@/lib/actionResult';
 import { toNum } from '@/lib/bom/parse';
 import { getPlanSettings } from '@/modules/settings/server';
+import { assertDispatchCleared } from '@/modules/qap/server/guard';
 import { COLLECTION_MODES, SECURITY_KINDS, SECURITY_STATUSES, type RegisterKey } from '../columns';
 
 type Input = Record<string, unknown>;
@@ -128,6 +129,8 @@ async function addDi(tx: Tx, orderId: number, i: Input, user: AuthUser) {
 }
 
 async function addDispatch(tx: Tx, orderId: number, i: Input, user: AuthUser) {
+  // QAP hold point 7.1: no dispatch before the dispatch clearance is released (orders with a QAP).
+  await assertDispatchCleared(tx, orderId);
   let diId: number | null = null;
   if (i.diId !== null && i.diId !== undefined && i.diId !== '') {
     const wanted = Number(i.diId);
