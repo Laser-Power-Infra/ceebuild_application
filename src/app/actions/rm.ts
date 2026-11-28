@@ -2,6 +2,7 @@
 
 import { read, write, cleanQuery, toId } from '@/lib/actionResult';
 import { ADMIN_ROLES } from '@/lib/auth/server';
+import { rolesWith } from '@/lib/auth/permissions';
 import { cancelIndent, deleteIndent, generateIndent, issueIndent, listIndents, listIndentsFacet, listOrderIndents } from '@/modules/rm/server/indents';
 import { exportIndentExcel } from '@/modules/rm/server/indentExport';
 import {
@@ -54,10 +55,11 @@ export async function receiptOptionsAction(orderId: unknown) {
   return read(() => receiptOptions(toId(orderId, 'order')));
 }
 export async function addReceiptAction(orderId: unknown, input: unknown) {
-  return write((user) => addReceipt(toId(orderId, 'order'), obj(input), user));
+  return write((user) => addReceipt(toId(orderId, 'order'), obj(input), user), { roles: rolesWith('receipt.edit') });
 }
+/** Lot accept / reject / debit note: office decision (Production enters lots and can only request it). */
 export async function updateLotAction(lotId: unknown, input: unknown) {
-  return write((user) => updateLot(toId(lotId, 'lot'), obj(input), user));
+  return write((user) => updateLot(toId(lotId, 'lot'), obj(input), user), { roles: rolesWith('lot.decide') });
 }
 export async function deleteReceiptAction(id: unknown) {
   return write((user) => deleteReceipt(toId(id, 'receipt'), user), { roles: ADMIN_ROLES });
@@ -66,7 +68,7 @@ export async function latestCuttingPlanAction(orderId: unknown) {
   return read(() => latestCuttingPlan(toId(orderId, 'order')));
 }
 export async function runReplanAction(orderId: unknown) {
-  return write((user) => runReplan(toId(orderId, 'order'), user), { fallback: 'Re-plan failed' });
+  return write((user) => runReplan(toId(orderId, 'order'), user), { roles: rolesWith('receipt.edit'), fallback: 'Re-plan failed' });
 }
 export async function createSupplementaryIndentAction(planId: unknown) {
   return write((user) => createSupplementaryIndent(toId(planId, 'plan'), user));

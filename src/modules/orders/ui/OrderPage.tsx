@@ -1,5 +1,6 @@
 'use client';
 
+import { canViewOrderTab } from '@/lib/auth/permissions';
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Trash2 } from 'lucide-react';
@@ -44,9 +45,12 @@ const REGISTER_TABS: OrderTab[] = ['stage', 'galv', 'inspection', 'di', 'dispatc
 export function OrderPage({ initial, role }: { initial: OrderDetail; role: string }) {
   const router = useRouter();
   const dispatch = useAppDispatch();
-  const tab = useAppSelector((s) => s.ops.orderTab);
+  const storedTab = useAppSelector((s) => s.ops.orderTab);
   const [order, setOrder] = useState(initial);
   const [error, setError] = useState('');
+  // Role rules (src/lib/auth/permissions.ts): e.g. Production has no PO details, billing or quotation lines.
+  const tabs = TABS.filter((t) => canViewOrderTab(role, t.key));
+  const tab = tabs.some((t) => t.key === storedTab) ? storedTab : 'summary';
 
   // Status and totals change with BOM and register entries.
   const reloadOrder = useCallback(async () => {
@@ -57,9 +61,9 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
   // Deep links (flags, alerts) open a tab with ?tab=<key>.
   useEffect(() => {
     const wanted = new URLSearchParams(window.location.search).get('tab');
-    const match = TABS.find((t) => t.key === wanted);
+    const match = TABS.find((t) => t.key === wanted && canViewOrderTab(role, t.key));
     if (match) dispatch(opsActions.setOrderTab(match.key));
-  }, [dispatch]);
+  }, [dispatch, role]);
 
   const step = ORDER_STATUSES.indexOf(order.status as (typeof ORDER_STATUSES)[number]);
   // The hold is a pause, not a step: shown in the bar only while the order is on hold.
@@ -124,7 +128,7 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
       {order.onHold && (
         <button
           type="button"
-          onClick={() => dispatch(opsActions.setOrderTab('po'))}
+          onClick={() => canViewOrderTab(role, 'po') && dispatch(opsActions.setOrderTab('po'))}
           className="rounded-lg border border-amber-400 bg-amber-50 px-3 py-2 text-left text-xs font-bold text-amber-900"
         >
           {HOLD_STATUS}{order.holdReason ? `: ${order.holdReason}` : ''} (open PO details to release)
@@ -133,7 +137,7 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
       {!order.onHold && order.jobStatus && order.jobStatus !== 'INDENT_DRAFTED' && (
         <button
           type="button"
-          onClick={() => dispatch(opsActions.setOrderTab('po'))}
+          onClick={() => canViewOrderTab(role, 'po') && dispatch(opsActions.setOrderTab('po'))}
           className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-left text-xs text-slate-700"
         >
           Indent job: {order.jobNote?.split(/\r?\n/)[0]}
@@ -147,7 +151,7 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
       </div>
 
       <div role="tablist" aria-label="Order sections" className="flex gap-1 overflow-x-auto border-b border-slate-200">
-        {TABS.map((t) => (
+        {tabs.map((t) => (
           <button
             key={t.key}
             role="tab"

@@ -1,5 +1,6 @@
 'use client';
 
+import { can } from '@/lib/auth/permissions';
 import { useCallback, useEffect, useState } from 'react';
 import { OrderNeeds } from '@/modules/orders/ui/OrderNeeds';
 import { Pencil } from 'lucide-react';
@@ -15,7 +16,8 @@ import { PipelineBars, rupees } from './PipelineBars';
 
 /** Order page "Summary": weight pipeline, money, red flags, bottleneck, contract terms. */
 export function OrderSummaryTab({ order, role, onChanged }: { order: OrderDetail; role: string; onChanged?: () => void }) {
-  const canEdit = role === 'Admin' || role === 'User';
+  const canEdit = can(role, 'orders.edit');
+  const money = can(role, 'money.view');
   const [data, setData] = useState<OrderSummary | null>(null);
   const [error, setError] = useState('');
   const [editing, setEditing] = useState(false);
@@ -44,11 +46,15 @@ export function OrderSummaryTab({ order, role, onChanged }: { order: OrderDetail
       <FormError error={error} />
 
       <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm">
-        <div>
-          <span className="text-slate-500">Contract value </span>
-          <span className="font-semibold tabular-nums text-slate-900">{order.contractValue === null ? '–' : rupees(order.contractValue)}</span>
-        </div>
-        <span className="text-slate-300">|</span>
+        {money && (
+          <>
+            <div>
+              <span className="text-slate-500">Contract value </span>
+              <span className="font-semibold tabular-nums text-slate-900">{order.contractValue === null ? '–' : rupees(order.contractValue)}</span>
+            </div>
+            <span className="text-slate-300">|</span>
+          </>
+        )}
         <div>
           <span className="text-slate-500">Delivery due </span>
           <span className="font-semibold text-slate-900">{order.deliveryDue ?? '–'}</span>
@@ -87,6 +93,7 @@ export function OrderSummaryTab({ order, role, onChanged }: { order: OrderDetail
         )}
       </section>
 
+      {money && (
       <div className="flex flex-wrap gap-3">
         <Kpi label="Billed (Rs)" value={p ? fmtNum(p.billedRs, 0) : '–'} />
         <Kpi label="Collected (Rs)" value={p ? fmtNum(p.collectedRs, 0) : '–'} tone="green" />
@@ -97,6 +104,7 @@ export function OrderSummaryTab({ order, role, onChanged }: { order: OrderDetail
           value={p && p.contractValue ? `${fmtNum((p.billedRs / p.contractValue) * 100, 1)}%` : '–'}
         />
       </div>
+      )}
 
       <section className="rounded-xl border border-slate-200 bg-white p-4">
         <h2 className="mb-3 text-sm font-semibold text-slate-900">Red flags</h2>

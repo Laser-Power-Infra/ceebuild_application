@@ -1,5 +1,6 @@
 'use client';
 
+import { can } from '@/lib/auth/permissions';
 import { useMemo, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { ServerTable, Kpi, fmtNum } from '@/components/ServerTable';
@@ -11,7 +12,7 @@ import { EntryForm } from './EntryForm';
 
 /** Daily production entries, for one order (orderId) or across all orders. */
 export function EntriesTable({ orderId, role, onChanged }: { orderId?: number; role: string; onChanged?: () => void }) {
-  const canEdit = role === 'Admin' || role === 'User';
+  const canEdit = can(role, 'production.edit');
   const [adding, setAdding] = useState(false);
   const [reload, setReload] = useState(0);
   const [notice, setNotice] = useState<{ tone: 'red' | 'green'; text: string } | null>(null);

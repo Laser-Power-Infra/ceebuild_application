@@ -1,5 +1,6 @@
 'use client';
 
+import { can, isMoneyKey } from '@/lib/auth/permissions';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { ServerTable, Kpi, fmtNum } from '@/components/ServerTable';
@@ -36,7 +37,8 @@ const COLUMNS: DataColumn<OverviewRow>[] = [
 ];
 
 /** M14 home: every open order, its stage, its MT pipeline, money and red flags. */
-export function OverviewPage() {
+export function OverviewPage({ role = 'Guest' }: { role?: string }) {
+  const money = can(role, 'money.view'); // Production: no Rs columns / totals (the server sends them empty too)
   const dispatch = useAppDispatch();
   const st = useAppSelector((s) => s.ops.tables[TABLE_ID]) ?? initialTable;
   const [stats, setStats] = useState<OverviewStats | null>(null);
@@ -56,7 +58,7 @@ export function OverviewPage() {
 
   const columns = useMemo(
     () =>
-      COLUMNS.map((c) => {
+      COLUMNS.filter((c) => money || !isMoneyKey(c.key)).map((c) => {
         if (c.key === 'poNumber') return { ...c, render: (r: OverviewRow) => <a href={`/orders/${r.id}`} className="font-semibold text-blue-700 hover:underline">{r.poNumber}</a> };
         if (c.key === 'flags')
           return {
@@ -98,10 +100,14 @@ export function OverviewPage() {
         <Kpi label="Open orders" value={stats ? fmtNum(stats.openOrders, 0) : '–'} />
         <Kpi label="MT in pipeline" value={stats ? fmtNum(stats.pipelineMt, 1) : '–'} />
         <Kpi label="MT dispatched this month" value={stats ? fmtNum(stats.dispatchedThisMonthMt, 1) : '–'} tone="green" />
-        <Kpi label="Billed (Rs)" value={stats ? fmtNum(stats.billedRs, 0) : '–'} />
-        <Kpi label="Collected (Rs)" value={stats ? fmtNum(stats.collectedRs, 0) : '–'} tone="green" />
-        <Kpi label="Outstanding (Rs)" value={stats ? fmtNum(stats.outstandingRs, 0) : '–'} tone="amber" />
-        <Kpi label="Overdue (Rs)" value={stats ? fmtNum(stats.overdueRs, 0) : '–'} tone={stats?.overdueRs ? 'red' : undefined} />
+        {money && (
+          <>
+            <Kpi label="Billed (Rs)" value={stats ? fmtNum(stats.billedRs, 0) : '–'} />
+            <Kpi label="Collected (Rs)" value={stats ? fmtNum(stats.collectedRs, 0) : '–'} tone="green" />
+            <Kpi label="Outstanding (Rs)" value={stats ? fmtNum(stats.outstandingRs, 0) : '–'} tone="amber" />
+            <Kpi label="Overdue (Rs)" value={stats ? fmtNum(stats.overdueRs, 0) : '–'} tone={stats?.overdueRs ? 'red' : undefined} />
+          </>
+        )}
         <Kpi
           label="Red flags"
           value={stats ? `${fmtNum(stats.flags, 0)}${stats.highFlags ? ` · ${stats.highFlags} high` : ''}` : '–'}
@@ -162,8 +168,8 @@ export function OverviewPage() {
         searchPlaceholder="Search PO, client, docket, stage"
         header={({ meta, total }) => (
           <p className="text-xs text-slate-500">
-            {fmtNum(total, 0)} {showClosed ? 'orders' : 'open orders'} · {fmtNum(meta?.orderedMt, 1)} MT ordered · {fmtNum(meta?.dispatchedMt, 1)} MT dispatched ·
-            Rs {fmtNum(meta?.outstandingRs, 0)} outstanding
+            {fmtNum(total, 0)} {showClosed ? 'orders' : 'open orders'} · {fmtNum(meta?.orderedMt, 1)} MT ordered · {fmtNum(meta?.dispatchedMt, 1)} MT dispatched
+            {money ? ` · Rs ${fmtNum(meta?.outstandingRs, 0)} outstanding` : ''}
           </p>
         )}
       />

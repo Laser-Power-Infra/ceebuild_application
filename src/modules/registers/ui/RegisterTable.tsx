@@ -1,5 +1,6 @@
 'use client';
 
+import { canEditRegister } from '@/lib/auth/permissions';
 import { useMemo, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { ServerTable, Kpi, fmtNum } from '@/components/ServerTable';
@@ -11,7 +12,7 @@ import { RegisterForm } from './RegisterForm';
 
 /** One register as a server-paged table: per order (orderId) or across all orders. */
 export function RegisterTable({ register, orderId, role, onChanged }: { register: RegisterKey; orderId?: number; role: string; onChanged?: () => void }) {
-  const canEdit = role === 'Admin' || role === 'User';
+  const canEdit = canEditRegister(role, register);
   const [adding, setAdding] = useState(false);
   const [reload, setReload] = useState(0);
   const [notice, setNotice] = useState<{ tone: 'red' | 'amber'; text: string } | null>(null);

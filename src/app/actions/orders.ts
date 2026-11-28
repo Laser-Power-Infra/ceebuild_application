@@ -4,11 +4,12 @@ import { read, write, cleanQuery, toId, UserError } from '@/lib/actionResult';
 import { prisma } from '@/lib/prisma';
 import { normalizeDocketNo } from '@/lib/dockets';
 import { ADMIN_ROLES } from '@/lib/auth/server';
+import { moneySafeOrder, withoutMoney } from '@/lib/useCanEdit';
 import { getOrder, listOrders, listOrdersFacet, searchDockets } from '@/modules/orders/server/query';
 import { createOrder, changeOrderDocket, deleteOrder, updateOrderTerms, cancelOrder, reopenOrder, setCancelledMt } from '@/modules/orders/server/mutations';
 
 export async function listOrdersAction(query: unknown) {
-  return read(() => listOrders(cleanQuery(query)));
+  return read(() => withoutMoney(cleanQuery(query), listOrders));
 }
 
 export async function listOrdersFacetAction(key: unknown, query: unknown) {
@@ -16,7 +17,7 @@ export async function listOrdersFacetAction(key: unknown, query: unknown) {
 }
 
 export async function getOrderAction(id: unknown) {
-  return read(() => getOrder(toId(id, 'order')));
+  return read(async () => moneySafeOrder(await getOrder(toId(id, 'order'))));
 }
 
 export async function searchDocketsAction(q: unknown) {

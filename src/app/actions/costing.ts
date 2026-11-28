@@ -18,6 +18,8 @@ import {
   updateDrawingField,
 } from '@/modules/costing/server/drawings';
 import { getSessionUser } from '@/lib/auth/server';
+import { assertCan } from '@/lib/useCanEdit';
+import { can } from '@/lib/auth/permissions';
 import {
   addBomLine,
   addBomToLibrary,
@@ -47,7 +49,7 @@ const optNum = (v: unknown) => (v === null || v === undefined || v === '' ? null
 // ---- Costing Master (Admin only for changes) ----
 
 export async function costingMasterAction() {
-  return read(async () => ({ purchaseItems: await listPurchaseItems(), rates: await listRates() }));
+  return read(async () => (await assertCan('costing.view'), { purchaseItems: await listPurchaseItems(), rates: await listRates() }));
 }
 export async function upsertPurchaseItemAction(input: unknown) {
   return write((user) => upsertPurchaseItem(obj(input), user), { roles: ADMIN_ROLES });
@@ -64,7 +66,7 @@ export async function deleteRateAction(id: unknown) {
 export async function listDrawingsAction() {
   return read(async () => {
     const user = await getSessionUser().catch(() => null);
-    return { drawings: await listDrawings(), canAdd: user ? await canAddDrawings(user) : false };
+    return { drawings: await listDrawings(), canAdd: user && can(user.role, 'drawings.edit') ? await canAddDrawings(user) : false };
   });
 }
 export async function approveDrawingAction(id: unknown) {
@@ -129,6 +131,7 @@ export async function archiveDrawingAction(form: FormData) {
 
 export async function itemCostingAction(itemId: unknown) {
   return read(async () => {
+    await assertCan('costing.view');
     const id = toId(itemId, 'item');
     const { item, docket } = await loadItem(id);
     const bom = await currentBom(id);
@@ -146,6 +149,7 @@ export async function itemCostingAction(itemId: unknown) {
 
 export async function suggestDrawingsAction(itemId: unknown, structureType: unknown) {
   return read(async () => {
+    await assertCan('costing.view');
     const { docket } = await loadItem(toId(itemId, 'item'));
     return suggestDrawings(String(structureType ?? '').trim() || null, docketInfo(docket));
   });
@@ -218,7 +222,7 @@ function optDiscount(v: unknown): DiscountInput | null {
 
 export async function previewCostingAction(bomId: unknown, opts: unknown) {
   const o = obj(opts);
-  return read(() => previewCosting(toId(bomId, 'BOM'), { vaPct: optNum(o.vaPct), quoteDate: typeof o.quoteDate === 'string' ? o.quoteDate : null, discount: optDiscount(o.discount) }));
+  return read(async () => (await assertCan('costing.view'), previewCosting(toId(bomId, 'BOM'), { vaPct: optNum(o.vaPct), quoteDate: typeof o.quoteDate === 'string' ? o.quoteDate : null, discount: optDiscount(o.discount) })));
 }
 
 export async function saveCostingAction(bomId: unknown, opts: unknown) {
@@ -229,17 +233,17 @@ export async function saveCostingAction(bomId: unknown, opts: unknown) {
 }
 
 export async function costingDetailAction(id: unknown) {
-  return read(() => costingDetail(toId(id, 'costing')));
+  return read(async () => (await assertCan('costing.view'), costingDetail(toId(id, 'costing'))));
 }
 
 export async function docketCostingAction(docketId: unknown) {
-  return read(() => docketCosting(toId(docketId, 'docket')));
+  return read(async () => (await assertCan('costing.view'), docketCosting(toId(docketId, 'docket'))));
 }
 
 // ---- Rev 2 §11: frozen quotation snapshots + costing history ----
 
 export async function quotationHistoryAction(docketId: unknown) {
-  return read(() => quotationHistory(toId(docketId, 'docket')));
+  return read(async () => (await assertCan('costing.view'), quotationHistory(toId(docketId, 'docket'))));
 }
 export async function freezeQuotationAction(docketId: unknown, input: unknown) {
   const o = obj(input);

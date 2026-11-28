@@ -1,5 +1,6 @@
 'use client';
 
+import { can, isMoneyKey } from '@/lib/auth/permissions';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Plus } from 'lucide-react';
@@ -11,13 +12,15 @@ import { NewOrderDialog } from './NewOrderDialog';
 import { ReceivedPos } from './ReceivedPos';
 import { OrderNeeds } from './OrderNeeds';
 
-const canEditRole = (role: string) => role === 'Admin' || role === 'User';
+const canEditRole = (role: string) => can(role, 'orders.edit');
 
 export function OrdersPage({ role }: { role: string }) {
   const router = useRouter();
   const [creating, setCreating] = useState(false);
   const [tableKey, setTableKey] = useState(0);
-  const columns = ORDER_COLUMNS.map((c) =>
+  const money = can(role, 'money.view');
+  // Production: no Rs columns (the server sends them empty too).
+  const columns = ORDER_COLUMNS.filter((c) => money || !isMoneyKey(c.key)).map((c) =>
     c.key === 'poNumber'
       ? { ...c, render: (r: OrderRow) => <a href={`/orders/${r.id}`} className="font-bold text-blue-700 hover:underline">{r.poNumber}</a> }
       : c,
@@ -29,7 +32,7 @@ export function OrdersPage({ role }: { role: string }) {
         <h1 className="text-xl font-semibold text-slate-900">Orders</h1>
         <p className="text-xs text-slate-500">An order starts when an offer becomes a PO. Open an order for its BOM and execution registers.</p>
       </div>
-      <ReceivedPos canEdit={canEditRole(role)} onCreated={() => setTableKey((k) => k + 1)} />
+      {can(role, 'po.view') && <ReceivedPos canEdit={canEditRole(role)} onCreated={() => setTableKey((k) => k + 1)} />}
       <OrderNeeds canEdit={canEditRole(role)} />
       <ServerTable<OrderRow, OrdersMeta>
         key={tableKey}
@@ -45,8 +48,8 @@ export function OrdersPage({ role }: { role: string }) {
             <Kpi label="Quoted MT" value={fmtNum(meta?.quotedMt, 1)} />
             <Kpi label="BOM MT" value={fmtNum(meta?.bomMt, 1)} />
             <Kpi label="Dispatched MT" value={fmtNum(meta?.dispatchedMt, 1)} tone="green" />
-            <Kpi label="Billed (Rs)" value={fmtNum(meta?.billedRs, 0)} />
-            <Kpi label="Outstanding (Rs)" value={fmtNum(meta?.outstandingRs, 0)} tone="amber" />
+            {money && <Kpi label="Billed (Rs)" value={fmtNum(meta?.billedRs, 0)} />}
+            {money && <Kpi label="Outstanding (Rs)" value={fmtNum(meta?.outstandingRs, 0)} tone="amber" />}
           </div>
         )}
         toolbar={
@@ -63,7 +66,7 @@ export function OrdersPage({ role }: { role: string }) {
               )}
             </div>
           ) : (
-            <span className="text-xs text-slate-500">Sign in to create orders</span>
+            <span className="text-xs text-slate-500">{role === 'Guest' ? 'Sign in to create orders' : 'View only'}</span>
           )
         }
       />

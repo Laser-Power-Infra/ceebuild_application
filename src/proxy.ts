@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { getToken } from 'next-auth/jwt';
+import { can, pathCapability, PRODUCTION_HOME } from '@/lib/auth/permissions';
 
 /**
  * Gatekeeper for API writes. Viewing is public: every page and every GET works without login.
@@ -33,6 +34,22 @@ export async function proxy(req: NextRequest) {
   // No redirect away from /login or /signup when a cookie exists: the cookie may be stale (user
   // disabled, password/role changed, cookie from another server), and the user must be able to
   // sign in again. Pages decide "signed in" with the database check in getSessionUser().
+
+  // Forced password change (temporary password): every page goes to /change-password until it is changed.
+  // Server actions and API writes are refused by requireUser() (database check), so only GET pages here.
+  if (session?.mcp && !pathname.startsWith('/api/') && SAFE_METHODS.has(method) && pathname !== '/change-password') {
+    return NextResponse.redirect(new URL('/change-password', req.url));
+  }
+
+  // Role rules for whole pages / API reads (src/lib/auth/permissions.ts), e.g. Production has no quotation,
+  // costing, billing or audit log. Guests are not limited here: viewing is public.
+  if (session?.role) {
+    const cap = pathCapability(pathname);
+    if (cap && !can(session.role, cap)) {
+      if (pathname.startsWith('/api/')) return jsonError('Forbidden for your role', 403);
+      return NextResponse.redirect(new URL(PRODUCTION_HOME, req.url));
+    }
+  }
 
   // Public read access: pages and safe methods need no login.
   if (!pathname.startsWith('/api/') || SAFE_METHODS.has(method)) return NextResponse.next();

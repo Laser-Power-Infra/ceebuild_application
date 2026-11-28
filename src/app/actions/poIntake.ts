@@ -1,6 +1,7 @@
 'use server';
 
 import { read, write, toId, UserError } from '@/lib/actionResult';
+import { assertCan } from '@/lib/useCanEdit';
 import { geminiConfigured, geminiVia, getGeminiModel } from '@/lib/gemini';
 import { mailDbConfigured } from '@/lib/mailDb';
 import { n8nConfigured } from '@/lib/n8n';
@@ -87,11 +88,11 @@ export async function startIntakeFromMailAction(messageId: unknown, picks: unkno
 }
 
 export async function getIntakeReviewAction(id: unknown) {
-  return read(() => getIntakeReview(toId(id, 'intake')));
+  return read(async () => (await assertCan('po.view'), getIntakeReview(toId(id, 'intake'))));
 }
 
 export async function checkDuplicateAction(customer: unknown, poNumber: unknown) {
-  return read(() => checkDuplicate(customer ? String(customer).slice(0, 200) : null, poNumber ? String(poNumber).slice(0, 100) : null));
+  return read(async () => (await assertCan('po.view'), checkDuplicate(customer ? String(customer).slice(0, 200) : null, poNumber ? String(poNumber).slice(0, 100) : null)));
 }
 
 export async function confirmIntakeAction(id: unknown, input: unknown) {
@@ -121,7 +122,7 @@ export async function rereadIntakeAction(id: unknown) {
 
 /** Excel / CSV preview of an attached file (BOM) for the review screen. */
 export async function sheetPreviewAction(documentId: unknown) {
-  return read(() => sheetPreview(toId(documentId, 'file')));
+  return read(async () => (await assertCan('po.view'), sheetPreview(toId(documentId, 'file'))));
 }
 
 export async function discardIntakeAction(id: unknown) {
@@ -129,7 +130,7 @@ export async function discardIntakeAction(id: unknown) {
 }
 
 export async function getOrderPoAction(orderId: unknown) {
-  return read(() => getOrderPo(toId(orderId, 'order')));
+  return read(async () => (await assertCan('po.view'), getOrderPo(toId(orderId, 'order'))));
 }
 
 export async function updateOrderPoFieldAction(orderId: unknown, key: unknown, value: unknown) {
@@ -151,12 +152,12 @@ export async function runIndentJobAction(orderId: unknown) {
 // ---------------------------------------------------------------- mail archive + n8n
 
 export async function pendingIntakesAction() {
-  return read(() => pendingIntakes());
+  return read(async () => (await assertCan('po.view'), pendingIntakes()));
 }
 
 /** Orders page: POs received by mail that are not orders yet. */
 export async function receivedPosAction() {
-  return read(() => receivedPosNotOrders());
+  return read(async () => (await assertCan('po.view'), receivedPosNotOrders()));
 }
 
 /** Orders page button: make orders now from the received PO mails where that is safe. */
@@ -184,5 +185,5 @@ export async function requestMailReadAction(threadId: unknown, picks: unknown) {
 }
 
 export async function intakeForThreadAction(threadId: unknown, since: unknown) {
-  return read(() => intakeForThread(String(threadId ?? '').slice(0, 100), since ? String(since).slice(0, 40) : null));
+  return read(async () => (await assertCan('po.view'), intakeForThread(String(threadId ?? '').slice(0, 100), since ? String(since).slice(0, 40) : null)));
 }

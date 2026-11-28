@@ -1,5 +1,5 @@
 import { notFound } from 'next/navigation';
-import { currentRole } from '@/lib/useCanEdit';
+import { currentRole, moneySafeOrder } from '@/lib/useCanEdit';
 import { getOrder } from '@/modules/orders/server/query';
 import { OrderPage } from '@/modules/orders/ui/OrderPage';
 
@@ -11,5 +11,5 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   if (!Number.isInteger(n) || n <= 0) notFound();
   const [order, role] = await Promise.all([getOrder(n), currentRole()]);
   if (!order) notFound();
-  return <OrderPage initial={order} role={role} />;
+  return <OrderPage initial={await moneySafeOrder(order)} role={role} />;
 }

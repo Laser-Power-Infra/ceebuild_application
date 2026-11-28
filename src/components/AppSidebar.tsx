@@ -1,5 +1,6 @@
 'use client';
 
+import { canSeeNav } from '@/lib/auth/permissions';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -71,7 +72,7 @@ export function AppSidebar({
     });
   };
 
-  const visible = (n: NavItem) => !n.roles || (user && n.roles.includes(user.role));
+  const visible = (n: NavItem) => (!n.roles || (user && n.roles.includes(user.role))) && canSeeNav(user?.role, n.key);
   const isActive = (n: NavItem) => {
     if (n.soon) return false;
     if (n.tab) return pathname === '/' && activeTab === n.tab;

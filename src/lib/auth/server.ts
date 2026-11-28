@@ -19,6 +19,8 @@ export interface AuthUser {
   username: string;
   name: string;
   role: Role;
+  /** Signed in with a temporary password: only /change-password works until it is changed. */
+  mustChangePassword?: boolean;
 }
 
 export async function getSessionUser(): Promise<AuthUser | null> {
@@ -35,7 +37,7 @@ export async function getSessionUser(): Promise<AuthUser | null> {
   const user = await prisma.user.findUnique({ where: { id: session.user.id } });
   if (!user || !user.isActive || user.sessionVersion !== session.user.sv || !isRole(user.role)) return null;
 
-  return { id: user.id, username: user.username, name: user.name, role: user.role };
+  return { id: user.id, username: user.username, name: user.name, role: user.role, mustChangePassword: user.mustChangePassword };
 }
 
 type AuthResult = { user: AuthUser; error?: undefined } | { user?: undefined; error: NextResponse };
@@ -57,6 +59,9 @@ export async function requireUser(allowedRoles?: Role[]): Promise<AuthResult> {
   if (!user) {
     return { error: NextResponse.json({ error: 'Not authenticated' }, { status: 401 }) };
   }
+  if (user.mustChangePassword) {
+    return { error: NextResponse.json({ error: 'Change your temporary password first (/change-password).' }, { status: 403 }) };
+  }
   if (allowedRoles && !allowedRoles.includes(user.role)) {
     return {
       error: NextResponse.json(
@@ -68,7 +73,8 @@ export async function requireUser(allowedRoles?: Role[]): Promise<AuthResult> {
   return { user };
 }
 
-/** Roles allowed to create / edit records. Viewers are read-only. */
+/** Roles allowed to create / edit records. Viewers are read-only; Production edits only the shop-floor
+ *  records that pass rolesWith(...) from ./permissions. */
 export const EDITOR_ROLES: Role[] = ['Admin', 'User'];
 /** Roles allowed to delete records and manage master dropdowns. */
 export const ADMIN_ROLES: Role[] = ['Admin'];
