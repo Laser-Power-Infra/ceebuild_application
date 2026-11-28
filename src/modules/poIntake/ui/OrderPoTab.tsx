@@ -8,6 +8,7 @@ import { PO_FIELDS, needsReview, type PoFieldKey } from '@/lib/po/fields';
 import { getOrderPoAction, runIndentJobAction, setHoldAction, updateOrderPoFieldAction, updatePoLineAction } from '@/app/actions/poIntake';
 import type { OrderPoView } from '../types';
 import { ChecksPanel, DocViewer, GROUP_LABELS, PoField, PoLinesTable } from './shared';
+import { PoProgressSection } from './PoProgressSection';
 
 const JOB_LABEL: Record<string, string> = {
   ON_HOLD: 'On hold',
@@ -205,6 +206,7 @@ export function OrderPoTab({ orderId, role, onChanged }: { orderId: number; role
           </section>
         </div>
       </div>
+      {role === 'Admin' && <PoProgressSection orderId={orderId} />}
     </div>
   );
 }

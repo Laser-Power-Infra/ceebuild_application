@@ -12,6 +12,7 @@ import { initialTable } from '@/lib/opsSlice';
 import { listFlagsAction, listOverviewAction, listOverviewFacetAction, overviewStatsAction } from '@/app/actions/overview';
 import type { OrderFlag, OverviewMeta, OverviewRow, OverviewStats } from '../types';
 import { FlagList } from './FlagList';
+import { PoProfitPanel } from './PoProfitPanel';
 
 const TABLE_ID = 'overview';
 
@@ -36,7 +37,7 @@ const COLUMNS: DataColumn<OverviewRow>[] = [
 ];
 
 /** M14 home: every open order, its stage, its MT pipeline, money and red flags. */
-export function OverviewPage() {
+export function OverviewPage({ role }: { role?: string } = {}) {
   const dispatch = useAppDispatch();
   const st = useAppSelector((s) => s.ops.tables[TABLE_ID]) ?? initialTable;
   const [stats, setStats] = useState<OverviewStats | null>(null);
@@ -167,6 +168,8 @@ export function OverviewPage() {
           </p>
         )}
       />
+
+      {role === 'Admin' && <PoProfitPanel reloadToken={reload} />}
 
       <section className="rounded-xl border border-slate-200 bg-white p-4">
         <h2 className="mb-1 text-sm font-semibold text-slate-900">Red flags</h2>

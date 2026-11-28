@@ -1,0 +1,225 @@
+import 'server-only';
+import { Prisma } from '@prisma/client';
+import { prisma } from '@/lib/prisma';
+import { UserError } from '@/lib/actionResult';
+import { toNum } from '@/lib/bom/parse';
+import type { CostResult } from '@/lib/costing/calc';
+import { computePoProgress, toProfitRow, type PoProfitRow, type PoProgressInput, type PoProgressResult, type QtyEntryIn } from '@/lib/costing/poProgress';
+import { allRates } from '@/modules/costing/server/master';
+import { getPlanSettings } from '@/modules/settings/server';
+import { ORDER_STATS, STATUS_SQL } from '@/modules/orders/server/query';
+
+// Live cost progress / interest / net profit per PO (Puja 28-11-2026). Reads the entries of each
+// order and hands them to the pure calculator (src/lib/costing/poProgress.ts). Nothing is stored:
+// every figure is recomputed on each load from the entries and the Costing Master.
+
+const sql = Prisma.sql;
+const dec = (d: Prisma.Decimal | null | undefined) => (d === null || d === undefined ? null : d.toNumber());
+const ymd = (d: Date) => d.toISOString().slice(0, 10);
+const today = () => new Date().toISOString().slice(0, 10);
+const up = (s: string | null | undefined) => String(s ?? '').trim().toUpperCase();
+/** Cutting operations: pieces cut = pieces produced (same rule as the Control Tower pipeline). */
+const CUT_OPS = ['CROPPING', 'SHEARING'];
+
+/** Order-level figures taken from the applied quotation costings of the order's items. */
+interface CostingFacts {
+  fabPerKg: { value: number; ref: string } | null;
+  boPerKg: { value: number; ref: string } | null;
+  quotedVaPct: number | null;
+  vaByItem: Map<number, number>;
+  galvanised: boolean | null;
+}
+
+async function costingFacts(itemIdsByOrder: Map<number, number[]>): Promise<Map<number, CostingFacts>> {
+  const all = [...new Set([...itemIdsByOrder.values()].flat())];
+  const rows = all.length
+    ? await prisma.itemCosting.findMany({
+        where: { itemId: { in: all }, applied: true },
+        orderBy: { id: 'desc' },
+        select: { id: true, itemId: true, vaPct: true, sellTotal: true, detail: true, flags: true, bom: { select: { galvanised: true } } },
+      })
+    : [];
+  const latest = new Map<number, (typeof rows)[number]>();
+  for (const r of rows) if (!latest.has(r.itemId)) latest.set(r.itemId, r);
+  const out = new Map<number, CostingFacts>();
+  for (const [orderId, ids] of itemIdsByOrder) {
+    const cs = [...new Set(ids)].map((i) => latest.get(i)).filter((c): c is NonNullable<typeof c> => !!c);
+    let fab = 0;
+    let bo = 0;
+    let black = 0;
+    let vaW = 0;
+    let sellW = 0;
+    const vaByItem = new Map<number, number>();
+    for (const c of cs) {
+      const res = (c.detail as unknown as { result?: CostResult } | null)?.result;
+      const flags = c.flags as unknown as { effectiveVaPct?: number } | null;
+      const va = typeof flags?.effectiveVaPct === 'number' ? flags.effectiveVaPct : c.vaPct.toNumber();
+      vaByItem.set(c.itemId, va);
+      const sell = c.sellTotal.toNumber();
+      vaW += va * sell;
+      sellW += sell;
+      for (const l of res?.lines ?? []) {
+        if (l.status !== 'COSTED') continue;
+        if (l.category === 'STRUCTURE') {
+          fab += l.fab * l.sets;
+          black += l.blackWtKg * l.sets;
+        } else bo += l.rm * l.sets;
+      }
+    }
+    const ref = cs.map((c) => `costing #${c.id}`).join(', ');
+    out.set(orderId, {
+      fabPerKg: black > 0 ? { value: fab / black, ref } : null,
+      boPerKg: black > 0 && bo > 0 ? { value: bo / black, ref } : null,
+      quotedVaPct: sellW > 0 ? vaW / sellW : null,
+      vaByItem,
+      galvanised: cs.length ? cs.some((c) => c.bom.galvanised) : null,
+    });
+  }
+  return out;
+}
+
+/** Everything the calculator needs for a set of orders, in a fixed number of queries. */
+async function loadInputs(orderIds: number[]): Promise<Map<number, { order: { orderId: number; poNumber: string; client: string | null }; input: PoProgressInput }>> {
+  const out = new Map<number, { order: { orderId: number; poNumber: string; client: string | null }; input: PoProgressInput }>();
+  if (!orderIds.length) return out;
+  const where = { orderId: { in: orderIds } };
+  const [orders, sections, rates, settings, uploads] = await Promise.all([
+    prisma.order.findMany({
+      where: { id: { in: orderIds } },
+      select: {
+        id: true, poNumber: true, client: true, deliveryDue: true, creditDays: true, state: true, contractValue: true, basicValue: true, gstPct: true,
+        docket: { select: { partyName: true, state: true, deliveryState: true } },
+        poLines: { orderBy: { lineNo: 'asc' } },
+        lines: { select: { sourceItemId: true, qty: true, price: true } },
+      },
+    }),
+    prisma.sectionMaster.findMany({ select: { sectionKey: true, kgPerM: true } }),
+    allRates(),
+    getPlanSettings(),
+    prisma.bomUpload.groupBy({ by: ['orderId'], where, _max: { id: true } }),
+  ]);
+  const uploadIds = uploads.map((u) => u._max.id).filter((x): x is number => x !== null);
+  const [pieces, lots, pulls, entries, challans, dispatches, invoices] = await Promise.all([
+    prisma.bomPiece.findMany({ where: { uploadId: { in: uploadIds } }, select: { orderId: true, sectionKey: true, markNo: true, totalQty: true, totalWtKg: true } }),
+    prisma.rmReceiptLot.findMany({
+      where: { receipt: { orderId: { in: orderIds } } },
+      select: { id: true, sectionKey: true, decision: true, wtKg: true, measuredLengthMm: true, nos: true, debitAmount: true, receipt: { select: { orderId: true, receiptNo: true, receiptDate: true } } },
+    }),
+    prisma.productionJobBooking.findMany({
+      where: { barsPulled: { gt: 0 }, jobLine: { job: { orderId: { in: orderIds }, sourceType: 'STOCK' } } },
+      select: { id: true, entryDate: true, barsPulled: true, jobLine: { select: { job: { select: { orderId: true, jobNo: true, sectionKey: true, barLengthMm: true } } } } },
+    }),
+    prisma.productionEntry.findMany({ where: { ...where, operation: { in: CUT_OPS } }, select: { id: true, orderId: true, entryDate: true, markNo: true, pieces: true } }),
+    prisma.galvChallan.findMany({ where, select: { orderId: true, challanNo: true, direction: true, challanDate: true, blackWtKg: true, galvWtKg: true, lines: { select: { markNo: true, pieces: true } } } }),
+    prisma.dispatch.findMany({ where, select: { id: true, orderId: true, dispatchDate: true, wtKg: true, invoiceNo: true } }),
+    prisma.invoice.findMany({ where, select: { orderId: true, invoiceNo: true, invoiceDate: true, taxableAmount: true, totalAmount: true, wtKg: true } }),
+  ]);
+  const sectionKgm = Object.fromEntries(sections.map((s) => [s.sectionKey, s.kgPerM.toNumber()]));
+
+  // Items quoted for each order: PO lines' quoted item, else the order lines' docket items.
+  const itemIdsByOrder = new Map<number, number[]>();
+  for (const o of orders) {
+    const ids = [...o.poLines.map((l) => l.quotedItemId), ...o.lines.map((l) => l.sourceItemId)].filter((x): x is number => x !== null);
+    itemIdsByOrder.set(o.id, ids);
+  }
+  const facts = await costingFacts(itemIdsByOrder);
+  const asOf = today();
+
+  for (const o of orders) {
+    const f = facts.get(o.id);
+    const zinc = (rates.filter((r) => r.kind === 'ZINC_PCT' && r.effectiveFrom <= asOf).sort((a, b) => (a.effectiveFrom < b.effectiveFrom ? 1 : -1))[0]?.value ?? 0) / 100;
+    const galvanised = f?.galvanised ?? true;
+    const myPieces = pieces.filter((p) => p.orderId === o.id);
+    // BOM unit weight per mark (kg/piece).
+    const unit = new Map<string, { kg: number; qty: number }>();
+    for (const p of myPieces) {
+      const u = unit.get(up(p.markNo)) ?? { kg: 0, qty: 0 };
+      u.kg += dec(p.totalWtKg) ?? 0;
+      u.qty += dec(p.totalQty) ?? 0;
+      unit.set(up(p.markNo), u);
+    }
+    const unitWt = (mark: string) => {
+      const u = unit.get(up(mark));
+      return u && u.qty > 0 ? u.kg / u.qty : 0;
+    };
+    const planned = new Map<string, number>();
+    for (const p of myPieces) if (p.sectionKey) planned.set(p.sectionKey, (planned.get(p.sectionKey) ?? 0) + (dec(p.totalWtKg) ?? 0));
+
+    // Quoted kg when there is no BOM yet (PO lines in MT / KG).
+    const wt = (u: string | null) => (/^(MT|MTS|TON|TONS|TONNE|TONNES)$/.test(up(u).replace(/[.\s]/g, '')) ? 1000 : /^(KG|KGS)$/.test(up(u).replace(/[.\s]/g, '')) ? 1 : 0);
+    const quotedKg = o.poLines.reduce((a, l) => a + (dec(l.qty) ?? 0) * wt(l.unit), 0);
+
+    const galvOut: QtyEntryIn[] = [];
+    const galvIn: QtyEntryIn[] = [];
+    for (const c of challans.filter((x) => x.orderId === o.id)) {
+      const blackFromLines = c.lines.reduce((a, l) => a + l.pieces * unitWt(l.markNo), 0);
+      if (c.direction === 'OUT') galvOut.push({ ref: `Galv challan ${c.challanNo} (OUT)`, date: ymd(c.challanDate), kg: dec(c.blackWtKg) ?? blackFromLines });
+      else galvIn.push({ ref: `Galv challan ${c.challanNo} (IN)`, date: ymd(c.challanDate), kg: dec(c.galvWtKg) ?? blackFromLines * (1 + zinc) });
+    }
+    const gst = dec(o.gstPct) ?? 18;
+    const fallbackPoValue = dec(o.basicValue) ?? (o.lines.reduce((a, l) => a + (toNum(l.qty) ?? 0) * (toNum(l.price) ?? 0), 0) || (dec(o.contractValue) ?? null));
+
+    out.set(o.id, {
+      order: { orderId: o.id, poNumber: o.poNumber, client: o.client || o.docket.partyName },
+      input: {
+        asOf,
+        rates,
+        galvanised,
+        destState: o.docket.deliveryState || o.docket.state || o.state || null,
+        planned: [...planned].map(([sectionKey, kg]) => ({ sectionKey, kg })),
+        plannedFallbackKg: galvanised ? quotedKg / (1 + zinc) : quotedKg,
+        sectionKgm,
+        receipts: lots
+          .filter((l) => l.receipt.orderId === o.id)
+          .map((l) => ({ lotId: l.id, receiptNo: l.receipt.receiptNo, date: ymd(l.receipt.receiptDate), sectionKey: l.sectionKey, decision: l.decision, wtKg: dec(l.wtKg), measuredLengthMm: l.measuredLengthMm, nos: l.nos, debitAmount: dec(l.debitAmount) })),
+        stockPulls: pulls
+          .filter((b) => b.jobLine.job.orderId === o.id)
+          .map((b) => ({ bookingId: b.id, jobNo: b.jobLine.job.jobNo, date: ymd(b.entryDate), sectionKey: b.jobLine.job.sectionKey, barLengthMm: b.jobLine.job.barLengthMm ?? 0, barsPulled: b.barsPulled })),
+        produced: entries.filter((e) => e.orderId === o.id).map((e) => ({ ref: `Production entry #${e.id} (${e.markNo} x ${e.pieces})`, date: ymd(e.entryDate), kg: e.pieces * unitWt(e.markNo) })),
+        galvOut,
+        galvIn,
+        dispatches: dispatches.filter((d) => d.orderId === o.id).map((d) => ({ ref: `Dispatch #${d.id}${d.invoiceNo ? ` (inv ${d.invoiceNo})` : ''}`, date: ymd(d.dispatchDate), kg: dec(d.wtKg) ?? 0 })),
+        // Taxable value; an invoice without it: total / (1 + GST %).
+        invoices: invoices
+          .filter((i) => i.orderId === o.id)
+          .map((i) => ({ invoiceNo: i.invoiceNo, date: ymd(i.invoiceDate), amount: dec(i.taxableAmount) ?? i.totalAmount.toNumber() / (1 + gst / 100), wtKg: dec(i.wtKg) })),
+        fabPerKg: f?.fabPerKg ?? null,
+        boPerKg: f?.boPerKg ?? null,
+        quotedVaPct: f?.quotedVaPct ?? null,
+        poLines: o.poLines.map((l) => ({
+          id: l.id,
+          lineNo: l.lineNo,
+          description: l.description,
+          unit: l.unit,
+          qty: dec(l.qty),
+          rate: dec(l.unitRate),
+          value: dec(l.lineValue),
+          quotedVaPct: l.quotedItemId !== null ? (f?.vaByItem.get(l.quotedItemId) ?? null) : null,
+        })),
+        fallbackPoValue,
+        deliveryDue: o.deliveryDue ? ymd(o.deliveryDue) : null,
+        paymentTermsDays: o.creditDays ?? settings.paymentTermsDays,
+      },
+    });
+  }
+  return out;
+}
+
+/** Cost progress, interest and net profit of one order (PO details tab, Admin only). */
+export async function getPoProgress(orderId: number): Promise<PoProgressResult> {
+  const m = await loadInputs([orderId]);
+  const x = m.get(orderId);
+  if (!x) throw new UserError('Order not found.');
+  return computePoProgress(x.input);
+}
+
+/** Net profit of every open PO (not cancelled / superseded, not closed) for the Control Tower. */
+export async function listPoProfit(): Promise<PoProfitRow[]> {
+  const ids = await prisma.$queryRaw<{ id: number }[]>(sql`SELECT o.id FROM orders o ${ORDER_STATS}
+    WHERE o.cancel_status IS NULL AND ${STATUS_SQL} <> 'Closed' ORDER BY o.po_date, o.id`);
+  const m = await loadInputs(ids.map((r) => r.id));
+  return ids
+    .map((r) => m.get(r.id))
+    .filter((x): x is NonNullable<typeof x> => !!x)
+    .map((x) => toProfitRow(x.order, computePoProgress(x.input)));
+}
