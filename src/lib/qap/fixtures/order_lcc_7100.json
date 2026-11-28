@@ -1,0 +1,77 @@
+{
+  "qap_no": "CB/QAP/MSDSS/001",
+  "rev": "1",
+  "date": "28-11-2026",
+  "status": "DRAFT – INTERNAL REVIEW",
+  "template_id": "QAP-GI-STRUCTURES",
+  "header_subtitle": "Steel Supporting Structures for 33/11.5 kV MSDSS – Chheligada Irrigation Project",
+  "document_control": [
+    ["QAP No. / Rev.", "CB/QAP/MSDSS/001 · Rev. 1"],
+    ["Project", "Chheligada Irrigation Project – 33/11.5 kV MSDSS (PO project name: Chelligada; project code 7100)"],
+    ["Client", "Govt. of Odisha, Department of Water Resources"],
+    ["Main contractor", "LCC Projects Ltd., Ahmedabad"],
+    ["Purchaser (PO issuer)", "LCC Engineering Pvt. Ltd. – PO No. 42008150 dated 01-10-2026, Rev. 0"],
+    ["Proof consultant", "MaRS Planning & Engineering Services Pvt. Ltd."],
+    ["Manufacturer / Supplier", "Ceebuild Company Private Limited, 307 Swaika Centre, Pollock Street, Kolkata 700001. Factory: Clipcon Complex, NH-6, Dhulagarh, Sankrail, Howrah 711302"],
+    ["Item", "Steel supporting structures for MSDSS: 4-pole, 8-pole (33 kV incoming), Transformer LA and Lightning Spike structures, with fasteners, foundation bolts and PT junction-box post"],
+    ["Reference drawing", "LCC-IRP-GJM-CHHELIGADA-MSDSS-RC-01, Rev. R0, Sheets 01–07 (approved, CE & BM, RBVN Basin, Berhampur, 11-05-2026)"],
+    ["Reference BOM", "MSDSS Detailed BOM Rev. 1 with Junction Boxes"],
+    ["Design basis (per drawing)", "IS 800:2007"]
+  ],
+  "revision_history": [
+    ["0", "28-11-2026", "First draft", "Ceebuild"],
+    ["1", "28-11-2026", "PO reference, WRD-approved make, inspection call and deemed release, galvanizer stages, foundation bolts as GI per PO, weighment and billing quantity, calibration, NCR, clarifications revised", "Ceebuild"]
+  ],
+  "scope_intro": "The scope covers 11,764.98 kg (11.765 MT) of hot-dip galvanized structural steel across four assemblies, per the weights printed on the approved drawing BOMs. This equals PO items 1–3: structures 11,605.82 kg plus 50 NB pipe 61 kg and 25 NB pipe 98 kg (about 0.16 kg rounding). The pipes are included in the assembly weights below and priced separately in the PO.",
+  "assemblies": [
+    ["4-Pole supporting structure (per set)", "02", "ISMC 200/125/100/75, L 90×90×6, L 75×75×6, L 50×50×6, 50 NB (M) pipe, plates 3–25 mm", "4,119.10"],
+    ["8-Pole supporting structure, 33 kV incoming", "03–05", "ISMC 150/100, L 75×75×6, 25 NB pipe, plates 3–25 mm", "6,905.15"],
+    ["Transformer LA structure (per set)", "06", "ISMC 150/125/100, L 75×75×6, plates 8–25 mm", "381.51"],
+    ["LA structure of Lightning Spike (per set)", "06", "ISMC 200, 50 NB pipe, plates 3–25 mm", "359.22"]
+  ],
+  "assembly_total": "11,764.98",
+  "boughtouts_intro": "Bought-out items in scope (PO Annexure I):",
+  "boughtouts": [
+    "Structural fasteners, Grade 4.6, with nuts and washers: M12 × 50 (20 nos), M14 × 50 (24 nos), M16 × 50 (118 nos). Total 162 nos.",
+    "Mounting fasteners for surge monitor, PT, CT, isolator, ISO box and spike: M10 × 60 (24), M10 × 80 (24), M12 × 60 (8), M12 × 80 (12), M14 × 80 (12), M16 × 100 (6). Total 86 nos.",
+    "Foundation bolts M20 × 615 mm with 60×60×10 anchor plate, hot-dip galvanized (PO item 4): 24 nos (4-pole 16, LA 4, Lightning Spike 4); M16 × 515 mm with 50×50×10 where called up.",
+    "PT junction-box support post (hot-dip galvanized) with 4 nos. M8 fixing; ISO box fixing for 2 locations on the 4-pole structure."
+  ],
+  "fill": {
+    "steel_sections": "ISMC 75/100/125/150/200, angles 50/75/90, plates 3–25 mm",
+    "unit_weights": "ISMC 200 = 22.3, ISMC 150 = 16.8, ISMC 125 = 13.1, ISMC 100 = 9.56, ISMC 75 = 7.14 kg/m",
+    "has_pipes": "yes",
+    "pipe_sizes": "25 NB, 50 NB (M)",
+    "has_foundation_bolts": "yes",
+    "foundation_bolts": "M20 × 615 (anchor plate 60×60×10) and M16 × 515 (50×50×10) where called up; hot-dip galvanized (PO item 4)",
+    "has_jb_post": "yes",
+    "jb_post_detail": "PT junction-box post: 415 W × 488 H fixing envelope, 4 × 10 Ø holes for M8, mounting level 1831 mm",
+    "jb_post_ref": "Drawing sheet 05 PT JB fixing detail and approval remark",
+    "approved_make_clause": "the WRD Odisha approved make list (PO special note 2)",
+    "drawing_no": "Drawing LCC-IRP-GJM-CHHELIGADA-MSDSS-RC-01 R0, Sheets 01–07",
+    "bom_ref": "BOM Rev. 1",
+    "welding_process": "SMAW, or MIG/FCAW if the approved WPS covers it",
+    "assembly_list": "4-pole, 8-pole bay, Transformer LA, Lightning Spike",
+    "galvaniser": "M/s Sinha",
+    "coating_mean": "610 g/m² (≈ 86 µm)",
+    "fastener_coating": "IS 1573 / ASTM B633, Fe/Zn 8 (min. 8 µm) unless the Purchaser asks for hot-dip galvanized fasteners",
+    "fastener_counts": "PO Annexure I: structural fasteners 162 nos, mounting fasteners 86 nos (248 nos), foundation bolts 24 nos",
+    "po_quantities": "PO items: structures 11,605.82 kg, pipes 61 kg (50 NB) and 98 kg (25 NB), foundation bolts 46 kg, mounting fasteners 33 kg",
+    "notice_days": "3"
+  },
+  "clarifications_intro": "Unless advised within 3 working days of this QAP, Ceebuild will proceed on the assumptions stated below.",
+  "clarifications": [
+    ["WRD Odisha approved make", "PO special note 2 requires all structural material of WRD Odisha approved make. Please share the approved make list, or confirm the makes Ceebuild will submit before procurement."],
+    ["Zinc coating on thin plates", "Note 12 calls for 610 g/m² average on all members, while note 15 ties 86 µm to plates over 5 mm. Please confirm whether the 3 mm and 6 mm plates follow 610 g/m² or the ISO 1461 values for their thickness. Assumed: ISO 1461 values for the thickness."],
+    ["8-pole BOM items", "Plate thickness is unclear in the scan for items 6, 11 and 15, and dimensions need confirmation for items 28 and 31 (sheet 05), unless already covered by the clarification sheet of 08-10-2026."],
+    ["Junction boxes", "Enclosure size, IP rating and gland plate for the ISO box (2 nos.) and PT junction box are not on the drawing; only fixing arrangements are in this QAP. Vendor GA is required."],
+    ["Electrical fixing details", "Per drawing important note 1, equipment mounting holes are finalised after receipt of vendor documents; any change will be incorporated before shop drawing approval (2.1)."],
+    ["Fastener coating", "The drawing allows electro-plated or hot-dip galvanized fasteners. Assumed: electro-plated to ASTM B633 Fe/Zn 8 for structural and mounting fasteners; hot-dip galvanized available on request. Foundation bolts are hot-dip galvanized as per PO item 4."],
+    ["QAP format", "The PO allows Ceebuild to accept a QAP provided by the Purchaser. If the Department has its own format, Ceebuild will transpose this plan into it."]
+  ],
+  "approval": {
+    "prepared": "Ceebuild (Manufacturer)",
+    "reviewed": "LCC Engineering Pvt. Ltd. / LCC Projects Ltd. (Purchaser)",
+    "approved": "Client / Consultant"
+  }
+}

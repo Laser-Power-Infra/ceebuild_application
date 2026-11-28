@@ -238,6 +238,8 @@ model Order {
   inspections          Inspection[]
   dispatchInstructions DispatchInstruction[]
   dispatches           Dispatch[]
+  // QAP (quality assurance plan) of the order, see src/modules/qap.
+  qap                  OrderQap?
 
   @@index([docketId])
   @@map("orders")
@@ -1480,4 +1482,97 @@ model SectionSubstitution {
   createdAt     DateTime  @default(now()) @map("created_at")
 
   @@map("section_substitutions")
+// ---- QAP per order (Puja, M28). The stage library is a versioned template; an order's QAP keeps
+// the template version it was generated with. See src/lib/qap and src/modules/qap.
+model QapTemplate {
+  id            Int        @id @default(autoincrement())
+  // e.g. QAP-GI-STRUCTURES
+  templateId    String     @map("template_id")
+  version       String
+  body          Json
+  note          String?
+  createdByName String?    @map("created_by_name")
+  createdAt     DateTime   @default(now()) @map("created_at")
+  qaps          OrderQap[]
+
+  @@unique([templateId, version])
+  @@map("qap_templates")
+}
+
+model OrderQap {
+  id               Int                  @id @default(autoincrement())
+  orderId          Int                  @unique @map("order_id")
+  order            Order                @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  templateRowId    Int                  @map("template_row_id")
+  template         QapTemplate          @relation(fields: [templateRowId], references: [id], onDelete: Restrict)
+  // CB/QAP/<order short code>/<serial>; the serial is never reused.
+  qapNo            String               @unique @map("qap_no")
+  serial           Int                  @unique
+  shortCode        String               @map("short_code")
+  rev              Int                  @default(0)
+  // DRAFT | INTERNAL_REVIEW | SENT | COMMENTS_RECEIVED | REVISED | APPROVED
+  status           String               @default("DRAFT")
+  // Admin fill / narrative overrides over the auto-derived record (only the changed fields).
+  overrides        Json?
+  // Placeholder keys / narrative without a value at the last generation.
+  missing          Json?
+  // The purchaser wants the QAP in their own format (upload not built yet).
+  clientFormat     Boolean              @default(false) @map("client_format")
+  clientFormatNote String?              @map("client_format_note")
+  createdByName    String?              @map("created_by_name")
+  createdAt        DateTime             @default(now()) @map("created_at")
+  updatedAt        DateTime             @updatedAt @map("updated_at")
+  revisions        OrderQapRevision[]
+  checkpoints      OrderQapCheckpoint[]
+
+  @@map("order_qaps")
+}
+
+// One QAP revision: the printed record and its PDF. The revision-history table comes from these rows.
+model OrderQapRevision {
+  id             Int       @id @default(autoincrement())
+  qapId          Int       @map("qap_id")
+  qap            OrderQap  @relation(fields: [qapId], references: [id], onDelete: Cascade)
+  rev            Int
+  status         String
+  changeNote     String    @map("change_note")
+  // The order record as printed (the template is the QAP's template version).
+  record         Json
+  pdf            Bytes
+  pdfAt          DateTime  @default(now()) @map("pdf_at")
+  sentDate       DateTime? @map("sent_date") @db.Date
+  sentTo         String?   @map("sent_to")
+  commentsDate   DateTime? @map("comments_date") @db.Date
+  comments       String?
+  approvedDate   DateTime? @map("approved_date") @db.Date
+  approvedByName String?   @map("approved_by_name")
+  createdByName  String?   @map("created_by_name")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  @@unique([qapId, rev])
+  @@map("order_qap_revisions")
+}
+
+// A hold (H) or witness (W) row of the order's QAP: inspection call and release tracking.
+model OrderQapCheckpoint {
+  id            Int       @id @default(autoincrement())
+  qapId         Int       @map("qap_id")
+  qap           OrderQap  @relation(fields: [qapId], references: [id], onDelete: Cascade)
+  sl            String
+  // H | W
+  kind          String
+  title         String
+  holdName      String?   @map("hold_name")
+  code          String
+  plannedDate   DateTime? @map("planned_date") @db.Date
+  callDate      DateTime? @map("call_date") @db.Date
+  response      String?
+  responseDate  DateTime? @map("response_date") @db.Date
+  releasedDate  DateTime? @map("released_date") @db.Date
+  recordsNote   String?   @map("records_note")
+  updatedByName String?   @map("updated_by_name")
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  @@unique([qapId, sl])
+  @@map("order_qap_checkpoints")
 }
