@@ -1493,6 +1493,8 @@ model SectionSubstitution {
   createdAt     DateTime  @default(now()) @map("created_at")
 
   @@map("section_substitutions")
+}
+
 // ---- QAP per order (Puja, M28). The stage library is a versioned template; an order's QAP keeps
 // the template version it was generated with. See src/lib/qap and src/modules/qap.
 model QapTemplate {
@@ -1586,6 +1588,9 @@ model OrderQapCheckpoint {
 
   @@unique([qapId, sl])
   @@map("order_qap_checkpoints")
+}
+
+// ---------------------------------------------------------------------------
 // Inspection call process (GM Puja Agarwal, 28-11-2026). A call offers a lot (marks + qty) of
 // ready material to the client / TPIA. Status: DRAFT -> APPROVED (Admin) -> SENT -> SCHEDULED ->
 // INSPECTED -> ACCEPTED | REWORK -> MICC_RECEIVED, or CANCELLED. See src/modules/inspection.
