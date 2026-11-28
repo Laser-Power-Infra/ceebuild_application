@@ -5,7 +5,20 @@ import { Plus, Printer, RefreshCw, Trash2 } from 'lucide-react';
 import { Kpi, fmtNum } from '@/components/ServerTable';
 import { Modal, FormError, fieldCls, labelCls } from '@/components/Modal';
 import { Button } from '@/components/ui/button';
-import { bookJobLineAction, generateProductionPlanAction, orderProductionPlanAction, releaseLineHoldAction, scheduleJobAction, setMarkOperationsAction } from '@/app/actions/production';
+import {
+  bookJobLineAction,
+  closeCardAction,
+  generateProductionPlanAction,
+  markStockShortAction,
+  orderProductionPlanAction,
+  releaseLineHoldAction,
+  replanProductionAction,
+  scheduleJobAction,
+  setMarkOperationsAction,
+  startOptionsAction,
+  startProductionAction,
+} from '@/app/actions/production';
+import type { StartOption } from '../jobTypes';
 import { FEATURE_KINDS, FEATURE_LABELS } from '@/lib/planning/jobSteps';
 import { Badge, Card, Notice, type Tone } from '@/modules/rm/ui/parts';
 import { JOB_STATUS_LABELS, type JobLineView, type JobStatus, type JobView, type ProductionPlanView as PlanView } from '../jobTypes';
@@ -60,13 +73,14 @@ export function ProductionPlanView({ orderId, role, onChanged }: { orderId: numb
     void load();
   }, [load]);
 
-  const generate = async () => {
+  const generate = async (replan: boolean) => {
+    if (replan && !window.confirm('Re-plan reserved bars? Every reservation without a job card / booking is planned again (Admin-approved re-plan).')) return;
     setBusy(true);
     setError('');
-    const r = await generateProductionPlanAction(orderId);
+    const r = replan ? await replanProductionAction(orderId) : await generateProductionPlanAction(orderId);
     setBusy(false);
     if (!r.success) return setError(r.error);
-    setNotice(`Plan made: ${r.data.fromStock} pcs from store stock, ${r.data.fromReceipts} pcs from RM received, ${r.data.pendingNewRm} pcs pending new RM${r.data.kept ? ` (${r.data.kept} booked job(s) kept)` : ''}.`);
+    setNotice(`${replan ? 'Re-planned' : 'Reserved'}: ${r.data.fromStock} pcs from store stock, ${r.data.fromReceipts} pcs from RM received; ${r.data.pendingNewRm} pcs pending new RM (${r.data.kept} reservation(s) kept).`);
     await load();
     onChanged?.();
   };
@@ -102,16 +116,76 @@ export function ProductionPlanView({ orderId, role, onChanged }: { orderId: numb
       <FormError error={error} />
       {notice && <Notice tone="green">{notice}</Notice>}
 
+      {canEdit && <StartProductionCard onStarted={async (msg) => { setNotice(msg); await load(); onChanged?.(); }} />}
+
+      <Card title={`Job cards (${plan.cards.filter((c) => c.status === 'IN_PROGRESS').length} in progress)`}>
+        {plan.cards.length === 0 ? (
+          <p className="text-sm text-slate-600">No job card yet. Start production on reserved bars above.</p>
+        ) : (
+          <table className="min-w-full text-xs">
+            <thead className="text-left text-slate-500">
+              <tr>
+                {['Card', 'Job', 'Bars', 'Machine', 'Started', 'Status', ''].map((h) => (
+                  <th key={h} className="px-2 py-1 font-bold">{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {plan.cards.map((c) => (
+                <tr key={c.id} className="border-t border-slate-100">
+                  <td className="px-2 py-1">
+                    <a className="font-semibold text-blue-700 underline" href={`/job-card/${c.id}`} target="_blank" rel="noreferrer">
+                      {c.cardNo}
+                    </a>
+                  </td>
+                  <td className="px-2 py-1">{c.jobNo}</td>
+                  <td className="px-2 py-1">{c.bars}</td>
+                  <td className="px-2 py-1">{c.machineCode ?? '–'}</td>
+                  <td className="px-2 py-1">{new Date(c.startedAt).toLocaleString('en-IN')} · {c.startedBy ?? ''}</td>
+                  <td className="px-2 py-1">
+                    <Badge tone={c.status === 'IN_PROGRESS' ? 'blue' : 'slate'}>{c.status === 'IN_PROGRESS' ? 'In progress' : 'Closed'}</Badge>
+                    {c.closeNote ? <span className="ml-1 text-slate-500">{c.closeNote}</span> : null}
+                  </td>
+                  <td className="px-2 py-1">
+                    {canEdit && c.status === 'IN_PROGRESS' && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={async () => {
+                          const note = window.prompt('Close this job card (done or part-done)? Note:');
+                          if (note === null) return;
+                          const r = await closeCardAction(c.id, note);
+                          if (!r.success) setError(r.error);
+                          else setNotice(r.data.barsBack ? `${r.data.barsBack} bar(s) not pulled stay reserved on the plan.` : 'Job card closed.');
+                          await load();
+                        }}
+                      >
+                        Close
+                      </Button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Card>
+
       <Card
         title="Production plan (stock → member, cuts and drawing operations)"
         actions={
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" onClick={() => printJobCard(plan, plan.jobs)} disabled={!plan.jobs.length}>
-              <Printer /> Job card
+              <Printer /> Print plan
             </Button>
             {canEdit && (
-              <Button onClick={() => void generate()} disabled={busy}>
-                <RefreshCw /> {busy ? 'Planning…' : plan.jobs.length ? 'Re-generate' : 'Generate plan'}
+              <Button onClick={() => void generate(false)} disabled={busy}>
+                <RefreshCw /> {busy ? 'Planning…' : plan.jobs.length ? 'Reserve new material' : 'Generate plan'}
+              </Button>
+            )}
+            {role === 'Admin' && plan.jobs.length > 0 && (
+              <Button variant="outline" onClick={() => void generate(true)} disabled={busy}>
+                Re-plan (Admin)
               </Button>
             )}
           </div>
@@ -212,9 +286,25 @@ export function ProductionPlanView({ orderId, role, onChanged }: { orderId: numb
                     </td>
                     <td className="px-2 py-1 text-slate-500">{line.lastUpdate ? `${line.lastUpdate.date} ${line.lastUpdate.shift} · ${line.lastUpdate.by ?? ''}` : '–'}</td>
                     <td className="px-2 py-1">
-                      {canEdit && !line.holdReason && line.status !== 'DONE' && (
+                      {canEdit && !line.holdReason && line.status !== 'DONE' && plan.cards.some((c) => c.jobId === job.id && c.status === 'IN_PROGRESS') && (
                         <Button size="sm" variant="outline" onClick={() => setBooking({ job, line })}>
                           Book
+                        </Button>
+                      )}
+                      {canEdit && job.sourceType === 'STOCK' && job.lines[0]?.id === line.id && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={async () => {
+                            const found = window.prompt(`Stock short? Bars actually found in store for ${job.sourceRef}:`);
+                            if (found === null) return;
+                            const r = await markStockShortAction(job.id, found);
+                            if (!r.success) setError(r.error);
+                            else setNotice('Stock corrected; the reservation was released and the plan re-reserved what it could.');
+                            await load();
+                          }}
+                        >
+                          Stock short
                         </Button>
                       )}
                       {role === 'Admin' && line.holdReason && /review/.test(line.holdReason) && (
@@ -238,6 +328,60 @@ export function ProductionPlanView({ orderId, role, onChanged }: { orderId: numb
               </tbody>
             </table>
           </div>
+        )}
+      </Card>
+
+      <Card title="BOM items: reserved bars vs balance">
+        <details>
+          <summary className="cursor-pointer text-xs text-slate-600">
+            {plan.coverage.filter((c) => c.balance > 0).length} of {plan.coverage.length} BOM items not fully covered by reserved bars (show)
+          </summary>
+          <div className="mt-2 max-h-96 overflow-auto">
+            <table className="min-w-full text-xs">
+              <thead className="text-left text-slate-500">
+                <tr>{['Mark', 'Section', 'Length', 'Required', 'Covered', 'Balance', 'Reserved on'].map((h) => <th key={h} className="px-2 py-1">{h}</th>)}</tr>
+              </thead>
+              <tbody>
+                {plan.coverage.map((c) => (
+                  <tr key={`${c.markNo}|${c.lengthMm}`} className="border-t border-slate-100">
+                    <td className="px-2 py-1">{c.markNo}</td>
+                    <td className="px-2 py-1">{c.sectionLabel}</td>
+                    <td className="px-2 py-1">{c.lengthMm}</td>
+                    <td className="px-2 py-1">{c.required}</td>
+                    <td className="px-2 py-1 text-emerald-700">{c.covered}</td>
+                    <td className={`px-2 py-1 ${c.balance ? 'font-semibold text-rose-700' : ''}`}>{c.balance}</td>
+                    <td className="px-2 py-1 text-slate-500">{c.refs}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      </Card>
+
+      <Card title={`Not to be cut (${plan.notToBeCut.reduce((a, n) => a + n.nos, 0)} bars with no planned job)`}>
+        {plan.notToBeCut.length === 0 ? (
+          <p className="text-sm text-slate-600">All material of these sections is reserved.</p>
+        ) : (
+          <>
+            <p className="mb-2 text-xs text-slate-500">Leave these in store. Any change in their use only through a re-plan approved by Admin.</p>
+            <table className="min-w-full text-xs">
+              <thead className="text-left text-slate-500">
+                <tr>{['Source', 'Section', 'Length (mm)', 'Nos', 'Location'].map((h) => <th key={h} className="px-2 py-1">{h}</th>)}</tr>
+              </thead>
+              <tbody>
+                {plan.notToBeCut.map((n) => (
+                  <tr key={`${n.source}|${n.lengthMm}`} className="border-t border-slate-100">
+                    <td className="px-2 py-1">{n.source}</td>
+                    <td className="px-2 py-1">{n.section}</td>
+                    <td className="px-2 py-1">{n.lengthMm}</td>
+                    <td className="px-2 py-1">{n.nos}</td>
+                    <td className="px-2 py-1">{n.location ?? '–'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>
         )}
       </Card>
 
@@ -266,6 +410,81 @@ export function ProductionPlanView({ orderId, role, onChanged }: { orderId: numb
         />
       )}
     </div>
+  );
+}
+
+/** Start production: section → bar length (reserved bars only) → nos; shows every job of that length, then makes the job card(s). */
+function StartProductionCard({ onStarted }: { onStarted: (msg: string) => void }) {
+  const [opts, setOpts] = useState<StartOption[] | null>(null);
+  const [section, setSection] = useState('');
+  const [len, setLen] = useState('');
+  const [nos, setNos] = useState('');
+  const [machine, setMachine] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    void startOptionsAction().then((r) => (r.success ? setOpts(r.data) : setError(r.error)));
+  }, []);
+  const sections = [...new Map((opts ?? []).map((o) => [o.sectionKey, o.sectionLabel])).entries()];
+  const lengths = (opts ?? []).filter((o) => o.sectionKey === section);
+  const chosen = lengths.find((o) => String(o.barLengthMm) === len);
+  return (
+    <Card title="Start production (reserved bars only)">
+      <div className="flex flex-wrap items-end gap-2 text-xs">
+        <label className="flex flex-col">
+          Section
+          <select className="rounded border border-slate-300 px-1 py-1" value={section} onChange={(e) => { setSection(e.target.value); setLen(''); }}>
+            <option value="">Choose…</option>
+            {sections.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+          </select>
+        </label>
+        <label className="flex flex-col">
+          Bar length
+          <select className="rounded border border-slate-300 px-1 py-1" value={len} onChange={(e) => setLen(e.target.value)} disabled={!section}>
+            <option value="">Choose…</option>
+            {lengths.map((o) => <option key={o.barLengthMm} value={o.barLengthMm}>{o.barLengthMm} mm ({o.freeBars} reserved, free)</option>)}
+          </select>
+        </label>
+        <label className="flex flex-col">
+          Nos taken up now
+          <input className="w-24 rounded border border-slate-300 px-1 py-1" inputMode="numeric" value={nos} onChange={(e) => setNos(e.target.value)} />
+        </label>
+        <label className="flex flex-col">
+          Machine
+          <input className="w-24 rounded border border-slate-300 px-1 py-1" value={machine} onChange={(e) => setMachine(e.target.value)} placeholder="e.g. UP-1" />
+        </label>
+        <Button
+          disabled={busy || !chosen}
+          onClick={async () => {
+            setBusy(true);
+            setError('');
+            const r = await startProductionAction({ sectionKey: section, barLengthMm: len, nos, machineCode: machine });
+            setBusy(false);
+            if (!r.success) return setError(r.error);
+            for (const c of r.data.cards) window.open(`/job-card/${c.id}`, '_blank');
+            onStarted(`Started: ${r.data.cards.map((c) => `${c.cardNo} (${c.jobNo}, PO ${c.poNumber}, ${c.bars} bars${c.holdLines ? `, ${c.holdLines} line(s) on hold` : ''})`).join('; ')}.`);
+            const o = await startOptionsAction();
+            if (o.success) setOpts(o.data);
+          }}
+        >
+          Start &amp; print job card
+        </Button>
+      </div>
+      {opts && opts.length === 0 && <p className="mt-2 text-xs text-slate-600">No reserved bars free to start. Unplanned bars are NOT TO BE CUT.</p>}
+      {chosen && (
+        <div className="mt-2 text-xs">
+          <p className="mb-1 text-slate-600">Planned use of {chosen.barLengthMm} mm bars (all open orders, oldest PO first):</p>
+          <ul className="list-disc pl-5">
+            {chosen.jobs.map((j) => (
+              <li key={j.jobId}>
+                <b>{j.jobNo}</b> PO {j.poNumber} · {j.freeBars} bar(s) · {j.pattern.join(' + ')}{j.remnantMm ? ` · remnant ${j.remnantMm}` : ''} · {j.marks.join(', ')}{j.location ? ` · at ${j.location}` : ''}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <FormError error={error} />
+    </Card>
   );
 }
 

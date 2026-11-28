@@ -333,7 +333,7 @@ export async function updateLot(lotId: number, i: Input, user: AuthUser) {
     }
     await tx.rmReceipt.update({ where: { id: lot.receipt.id }, data: { updatedAt: new Date() } });
     await remapOrder(tx, lot.receipt.orderId);
-    return { id: lotId };
+    return { id: lotId, orderId: lot.receipt.orderId };
   }, PLAN_TX);
 }
 

@@ -19,6 +19,9 @@ import {
   type CalledRow,
   type CheckItem,
   type MarkReadiness,
+  FACTORY_EDITABLE,
+  FIXED_CC,
+  reminderDue,
 } from '@/lib/inspection/core';
 import { annexureXlsx, renderCallLetterPdf, type CallLetterData } from '@/lib/inspection/callLetter';
 import { getInspectionSettings, todayIst } from './settings';
@@ -436,6 +439,9 @@ export async function updateCall(id: number, input: Input, user: AuthUser) {
   return prisma.$transaction(async (tx) => {
     const call = await lockCall(tx, id);
     mustBe(call.status, ['DRAFT'], 'Editing');
+    // The factory (non-Admin) may change only the inspection date, lot qty and contact person; the rest is locked.
+    const allowed = user.role === 'Admin' ? null : new Set<string>(FACTORY_EDITABLE);
+    if (allowed) for (const k of Object.keys(input)) if (!allowed.has(k)) delete input[k];
     const data = headerData(input);
     const changed: string[] = [];
     for (const [k, v] of Object.entries(data)) {
@@ -487,7 +493,10 @@ async function allocateCallNo(tx: Tx, today: string) {
   return next.callNo;
 }
 
-/** Admin (Puja) approval. All checklist items green, or an override remark (audited). */
+/**
+ * Release the call (Puja 28-11: raised by the factory, no separate approval). Allowed only when the
+ * pre-call checklist is all green; an Admin may override red items with a remark (audited).
+ */
 export async function approveCall(id: number, overrideNote: unknown, user: AuthUser) {
   const note = str(overrideNote, 1000);
   return prisma.$transaction(async (tx) => {
@@ -701,11 +710,12 @@ export async function sendCall(id: number, user: AuthUser) {
   const { data, call, order } = await letterData(id);
   if (call.status !== 'APPROVED') throw new UserError(`Only an approved call can be sent (this one is ${call.status}).`);
   const to = splitEmails(call.toEmails);
-  const cc = splitEmails(call.ccEmails);
+  // Fixed cc (cannot be removed): Soumitra, Puja and the person raising the call.
+  const cc = [...new Set([...splitEmails(call.ccEmails), ...FIXED_CC, ...splitEmails(user.username)])].filter((x) => !to.includes(x));
   if (!to.length) throw new UserError('No "To" mail address on the call. Add the inspection contacts first (or mark it as sent manually).');
   if (!n8nConfigured()) throw new UserError('Mail is not set up on the server (n8n). The call stays Approved: mail it by hand and use "Mark as sent".');
   const client = order.client || order.docket.partyName || '';
-  const subject = `CEEBUILD : ${client} : ${data.project} : Inspection Call – ${order.poNumber}`;
+  const subject = `CEEBUILD : ${client} : ${data.project} : Inspection Call – ${order.poNumber} – ${call.callNo}`;
   const body = [
     'Dear Sir,',
     '',
@@ -746,4 +756,56 @@ export async function sendCall(id: number, user: AuthUser) {
     await audit(tx, user, id, 'sent', null, `N8N to ${to.join(', ')}${cc.length ? ` cc ${cc.join(', ')}` : ''}${res?.messageId ? ` (${res.messageId})` : ''}`);
   });
   return { id, to, cc };
+}
+
+/** Approve (release) then mail the call in one step: the factory's "Raise inspection call" → Send. */
+export async function raiseCall(id: number, overrideNote: unknown, user: AuthUser) {
+  const call = await prisma.inspectionCall.findUnique({ where: { id }, select: { status: true } });
+  if (!call) throw new UserError('Call not found.');
+  if (call.status === 'DRAFT') await approveCall(id, overrideNote, user);
+  if (!n8nConfigured()) return { id, sent: false, note: 'Call raised and numbered. Mail is not set up on the server (n8n): mail it by hand and use "Mark as sent".' };
+  const r = await sendCall(id, user);
+  return { id, sent: true, note: `Call mailed to ${r.to.join(', ')} (cc ${r.cc.join(', ')}).` };
+}
+
+/**
+ * Daily (n8n cron → /api/n8n/inspection-reminders): calls SENT with no inspection date confirmed get
+ * a reminder at 3 days and again at 7 days, to the same To and cc, with the letter attached again.
+ */
+export async function sendInspectionReminders() {
+  const calls = await prisma.inspectionCall.findMany({ where: { status: 'SENT', sentDate: { not: null }, scheduledDate: null }, select: { id: true, sentDate: true, remindersSent: true, callNo: true, toEmails: true, ccEmails: true, sentByName: true } });
+  const today = Date.parse(`${todayIst()}T00:00:00Z`);
+  const out: { callNo: string | null; reminder: number; ok: boolean; error?: string }[] = [];
+  for (const c of calls) {
+    const days = Math.floor((today - c.sentDate!.getTime()) / 86400000);
+    const due = reminderDue(days, c.remindersSent);
+    if (!due) continue;
+    try {
+      const { data, order } = await letterData(c.id);
+      const to = splitEmails(c.toEmails);
+      const cc = [...new Set([...splitEmails(c.ccEmails), ...FIXED_CC])].filter((x) => !to.includes(x));
+      const client = order.client || order.docket.partyName || '';
+      const pdf = await renderCallLetterPdf(data);
+      const res = await callN8n<{ ok?: boolean; error?: string }>(
+        'ceebuild-send-mail',
+        {
+          from: MAIL_FROM,
+          to,
+          cc,
+          subject: `Reminder ${due}: CEEBUILD : ${client} : ${data.project} : Inspection Call – ${order.poNumber} – ${c.callNo}`,
+          body: ['Dear Sir,', '', `This is a reminder for our inspection call ${c.callNo} dated ${data.callDate.split('-').reverse().join('-')} against your PO No. ${order.poNumber} (letter attached again).`, 'Kindly forward it to the department concerned and confirm the inspection date.', '', 'Thanking you,', 'For Ceebuild Company Private Limited'].join('\n'),
+          attachments: [{ fileName: `${fileBase(c.callNo, c.id)}.pdf`, mimeType: 'application/pdf', base64: Buffer.from(pdf).toString('base64') }],
+          ref: { kind: 'INSPECTION_CALL_REMINDER', callId: c.id, callNo: c.callNo, reminder: due },
+        },
+        AbortSignal.timeout(60_000),
+      );
+      if (res?.ok === false) throw new Error(res.error ?? 'n8n refused');
+      await prisma.inspectionCall.update({ where: { id: c.id }, data: { remindersSent: due, lastReminderAt: new Date() } });
+      await prisma.editLog.create({ data: { tableName: 'inspection_calls', recordId: c.id, fieldName: 'reminder', oldValue: String(c.remindersSent), newValue: `reminder ${due} mailed to ${to.join(', ')}`, userName: 'n8n (inspection reminders)' } as never });
+      out.push({ callNo: c.callNo, reminder: due, ok: true });
+    } catch (e) {
+      out.push({ callNo: c.callNo, reminder: due, ok: false, error: (e as Error).message.slice(0, 200) });
+    }
+  }
+  return { checked: calls.length, sent: out.filter((x) => x.ok).length, results: out };
 }

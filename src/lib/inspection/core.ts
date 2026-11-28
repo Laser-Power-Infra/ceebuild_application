@@ -282,6 +282,19 @@ export function approvalBlock(items: CheckItem[], override: { isAdmin: boolean; 
   return `Checklist not complete: ${red.map((c) => c.label).join('; ')}. ${override.isAdmin ? 'Give an override remark (5+ characters) to approve anyway.' : 'An Admin can approve with an override remark.'}`;
 }
 
+/** Always in cc of an inspection call and its reminders (Puja 28-11-2026): Soumitra and Puja; the raiser is added too. */
+export const FIXED_CC = ['techsupport@laserpowerinfra.com', 'puja.agarwal@laserpowerinfra.com'] as const;
+
+/** Fields a non-Admin (factory) may change on a call: inspection date, lot qty, contact person. */
+export const FACTORY_EDITABLE = ['proposedDate', 'contactPerson', 'contactMobile', 'lines'] as const;
+
+/** Reminder due for a SENT call with no date confirmed: 1st at 3 days, 2nd at 7 days. */
+export function reminderDue(sentDays: number, remindersSent: number): 1 | 2 | null {
+  if (sentDays >= 7 && remindersSent < 2) return 2;
+  if (sentDays >= 3 && remindersSent < 1) return 1;
+  return null;
+}
+
 /** Split "a@x.com; b@y.com, c@z" into clean addresses. */
 export function splitEmails(s: string | null | undefined): string[] {
   return String(s ?? '')

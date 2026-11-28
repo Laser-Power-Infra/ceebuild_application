@@ -30,7 +30,8 @@ export const ORDER_STATS = sql`LEFT JOIN LATERAL (
               FROM order_lines l WHERE l.order_id = o.id) END - coalesce(o.cancelled_mt, 0) AS quoted_mt,
     EXISTS (SELECT 1 FROM rm_indents ri WHERE ri.order_id = o.id AND ri.status = 'ISSUED') AS indent_issued,
     EXISTS (SELECT 1 FROM rm_receipts rr JOIN rm_receipt_lots rl ON rl.receipt_id = rr.id WHERE rr.order_id = o.id) AS rm_received,
-    EXISTS (SELECT 1 FROM production_entries pe WHERE pe.order_id = o.id) AS in_production,
+    (EXISTS (SELECT 1 FROM production_entries pe WHERE pe.order_id = o.id)
+      OR EXISTS (SELECT 1 FROM production_cards pc JOIN production_jobs pj ON pj.id = pc.job_id WHERE pj.order_id = o.id)) AS in_production,
     EXISTS (SELECT 1 FROM stage_inspections si WHERE si.order_id = o.id) AS stage_inspected,
     EXISTS (SELECT 1 FROM galv_challans g WHERE g.order_id = o.id AND g.direction = 'OUT') AS galv_out,
     EXISTS (SELECT 1 FROM galv_challans g WHERE g.order_id = o.id AND g.direction = 'IN') AS galv_in,

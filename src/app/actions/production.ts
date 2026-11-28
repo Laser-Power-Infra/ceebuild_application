@@ -7,7 +7,19 @@ import { createMachine, deleteMachine, listMachines, updateMachine } from '@/mod
 import { listRouting, orderProgress, resetRouting, saveRoutings } from '@/modules/production/server/routing';
 import { orderMachinePlan, shopMachinePlan } from '@/modules/production/server/plan';
 import { addEntry, deleteEntry, entryOptions, listEntries, listEntriesFacet, searchOrders } from '@/modules/production/server/entries';
-import { bookJobLine, generateProductionPlan, orderProductionPlan, releaseLineHold, scheduleJob, setMarkOperations } from '@/modules/production/server/jobs';
+import {
+  bookJobLine,
+  closeCard,
+  generateProductionPlan,
+  jobCardPrint,
+  markStockShort,
+  orderProductionPlan,
+  releaseLineHold,
+  scheduleJob,
+  setMarkOperations,
+  startOptions,
+  startProduction,
+} from '@/modules/production/server/jobs';
 import type { FeatureInput } from '@/modules/production/jobTypes';
 
 const obj = (v: unknown) => (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
@@ -79,8 +91,28 @@ export async function deleteEntryAction(id: unknown) {
 export async function orderProductionPlanAction(orderId: unknown) {
   return read(() => orderProductionPlan(toId(orderId, 'order')));
 }
+/** Reserve new material to uncovered BOM items (existing reservations stay). */
 export async function generateProductionPlanAction(orderId: unknown) {
-  return write((user) => generateProductionPlan(toId(orderId, 'order'), user), { fallback: 'Could not make the production plan' });
+  return write((user) => generateProductionPlan(toId(orderId, 'order'), user, 'INCREMENTAL'), { fallback: 'Could not make the production plan' });
+}
+/** Re-plan of reserved bars: Admin only (Puja 28-11). Jobs with cards / bookings stay. */
+export async function replanProductionAction(orderId: unknown) {
+  return write((user) => generateProductionPlan(toId(orderId, 'order'), user, 'REPLAN'), { roles: ADMIN_ROLES, fallback: 'Re-plan failed' });
+}
+export async function startOptionsAction() {
+  return read(() => startOptions());
+}
+export async function startProductionAction(input: unknown) {
+  return write((user) => startProduction(obj(input), user));
+}
+export async function closeCardAction(cardId: unknown, note: unknown) {
+  return write((user) => closeCard(toId(cardId, 'job card'), String(note ?? ''), user));
+}
+export async function markStockShortAction(jobId: unknown, found: unknown) {
+  return write((user) => markStockShort(toId(jobId, 'job'), found, user));
+}
+export async function jobCardPrintAction(cardId: unknown) {
+  return read(() => jobCardPrint(toId(cardId, 'job card')));
 }
 export async function bookJobLineAction(lineId: unknown, input: unknown) {
   return write((user) => bookJobLine(toId(lineId, 'job line'), obj(input), user));

@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { FormError, Modal, fieldCls, labelCls } from '@/components/Modal';
 import {
   approveInspectionCallAction,
+  raiseInspectionCallAction,
   cancelInspectionCallAction,
   createInspectionCallAction,
   getOrderInspectionAction,
@@ -323,8 +324,20 @@ function CallCard({ call: c, canEdit, isAdmin, n8n, run }: { call: CallView; can
               <FileSpreadsheet className="h-3.5 w-3.5" /> Annexure-A Excel
             </a>
             {canEdit && draft && <Button size="sm" variant="outline" onClick={() => setDialog('edit')}>Edit details / checklist</Button>}
-            {draft && isAdmin && <Button size="sm" onClick={() => setDialog('approve')}>Approve</Button>}
-            {draft && !isAdmin && canEdit && <span className="self-center text-[11px] text-slate-500">Approval: Admin (GM)</span>}
+            {draft && canEdit && (
+              <Button
+                size="sm"
+                disabled={red.length > 0 && !isAdmin}
+                title={red.length ? 'Enabled when the lot is ready and the pre-call checklist is green' : 'Numbers the call and mails letter + Annexure-A (cc Soumitra, Puja and you)'}
+                onClick={() => {
+                  if (red.length) return setDialog('approve');
+                  if (window.confirm(`Raise and send this inspection call to ${c.toEmails ?? '(no address)'}? Preview the PDF first. Cc always: techsupport@laserpowerinfra.com, puja.agarwal@laserpowerinfra.com and you.`)) run(raiseInspectionCallAction(c.id, null), 'Inspection call raised.');
+                }}
+              >
+                <Send /> Raise inspection call
+              </Button>
+            )}
+            {draft && red.length > 0 && !isAdmin && <span className="self-center text-[11px] text-rose-700">Checklist must be green to raise the call</span>}
             {c.status === 'APPROVED' && canEdit && (
               <>
                 <Button

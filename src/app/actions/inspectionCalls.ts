@@ -4,6 +4,7 @@ import { read, write, toId } from '@/lib/actionResult';
 import { ADMIN_ROLES } from '@/lib/auth/server';
 import {
   approveCall,
+  raiseCall,
   cancelCall,
   createCall,
   getOrderInspection,
@@ -35,9 +36,13 @@ export async function updateInspectionCallAction(id: unknown, input: unknown) {
 export async function updateInspectionCallLineAction(lineId: unknown, input: unknown) {
   return write((user) => updateCallLine(toId(lineId, 'line'), obj(input), user));
 }
-/** Puja's approval: Admin only (override remark when the checklist is not all green). */
+/** Release (no Admin approval since 28-11): checklist all green; Admin may override red items with a remark. */
 export async function approveInspectionCallAction(id: unknown, overrideNote: unknown) {
-  return write((user) => approveCall(toId(id, 'call'), overrideNote, user), { roles: ADMIN_ROLES });
+  return write((user) => approveCall(toId(id, 'call'), overrideNote, user));
+}
+/** Factory: "Raise inspection call" → release + auto-send (fixed cc). */
+export async function raiseInspectionCallAction(id: unknown, overrideNote: unknown) {
+  return write((user) => raiseCall(toId(id, 'call'), overrideNote, user), { fallback: 'Could not raise the call' });
 }
 export async function moveInspectionCallAction(id: unknown, to: unknown, input: unknown) {
   return write((user) => moveCall(toId(id, 'call'), String(to ?? ''), obj(input), user));

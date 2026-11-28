@@ -75,6 +75,64 @@ export interface ProductionPlanView {
   summary: PlanSummary;
   /** Marks held for drawing detail, with what is known about their drawing (for the operations editor). */
   heldMarks: { markNo: string; drawingNo: string | null; drawingMark: string | null; drawingId: number | null; reason: string }[];
+  /** Per BOM item: required, covered by reserved bars (job refs), balance not yet covered. */
+  coverage: { markNo: string; sectionLabel: string; lengthMm: number; required: number; covered: number; balance: number; refs: string }[];
+  /** Bars with no planned job in these sections: leave in store. */
+  notToBeCut: NotToBeCut[];
+  cards: CardView[];
+}
+
+export interface NotToBeCut {
+  source: string;
+  sectionKey: string;
+  section: string;
+  lengthMm: number;
+  nos: number;
+  location: string | null;
+}
+
+export interface CardView {
+  id: number;
+  cardNo: string;
+  jobId: number;
+  jobNo: string;
+  bars: number;
+  status: 'IN_PROGRESS' | 'CLOSED';
+  machineCode: string | null;
+  startedBy: string | null;
+  startedAt: string;
+  closedAt: string | null;
+  closeNote: string | null;
+}
+
+export interface StartOption {
+  sectionKey: string;
+  sectionLabel: string;
+  barLengthMm: number;
+  freeBars: number;
+  jobs: { jobId: number; jobNo: string; poNumber: string; source: string; location: string | null; freeBars: number; pattern: number[]; remnantMm: number; marks: string[] }[];
+}
+
+export interface JobCardPrint {
+  cardNo: string;
+  status: string;
+  startedAt: string;
+  startedBy: string | null;
+  machineCode: string | null;
+  poNumber: string;
+  client: string | null;
+  jobNo: string;
+  source: string | null;
+  location: string | null;
+  section: string;
+  barLengthMm: number | null;
+  bars: number;
+  pattern: number[];
+  cutsPerBar: number;
+  cutMethod: string | null;
+  remnantMm: number;
+  scrapMm: number;
+  lines: { markNo: string; drawingNo: string | null; drawingRev: string | null; memberName: string | null; lengthMm: number | null; pieces: number; steps: JobStep[]; holdReason: string | null }[];
 }
 
 export interface FeatureInput {

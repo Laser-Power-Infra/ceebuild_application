@@ -1436,6 +1436,7 @@ model ProductionJob {
   createdAt     DateTime  @default(now()) @map("created_at")
 
   lines ProductionJobLine[]
+  cards ProductionCard[]
 
   @@index([orderId])
   @@map("production_jobs")
@@ -1473,6 +1474,8 @@ model ProductionJobBooking {
   stepsDone        Json              @default("{}") @map("steps_done")
   barsPulled       Int               @default(0) @map("bars_pulled")
   remnantsReturned Int               @default(0) @map("remnants_returned")
+  cardId           Int?              @map("card_id")
+  card             ProductionCard?   @relation(fields: [cardId], references: [id], onDelete: SetNull)
   remarks          String?
   bookedByName     String?           @map("booked_by_name")
   createdAt        DateTime          @default(now()) @map("created_at")
@@ -1648,6 +1651,8 @@ model InspectionCall {
   sentMode             String?   @map("sent_mode")
   sentDate             DateTime? @map("sent_date") @db.Date
   sentByName           String?   @map("sent_by_name")
+  remindersSent        Int       @default(0) @map("reminders_sent")
+  lastReminderAt       DateTime? @map("last_reminder_at")
   scheduledDate        DateTime? @map("scheduled_date") @db.Date
   inspector            String?
   inspectedDate        DateTime? @map("inspected_date") @db.Date
@@ -1692,4 +1697,25 @@ model InspectionCallLine {
 
   @@index([callId])
   @@map("inspection_call_lines")
+}
+
+// Job card: the factory started production on the given number of reserved bars of a job (Puja 28-11-2026).
+model ProductionCard {
+  id            Int           @id @default(autoincrement())
+  cardNo        String        @unique @map("card_no")
+  jobId         Int           @map("job_id")
+  job           ProductionJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  bars          Int
+  // IN_PROGRESS | CLOSED (done or closed part-done; the balance stays pending on the plan)
+  status        String        @default("IN_PROGRESS")
+  machineCode   String?       @map("machine_code")
+  startedByName String?       @map("started_by_name")
+  startedAt     DateTime      @default(now()) @map("started_at")
+  closedAt      DateTime?     @map("closed_at")
+  closeNote     String?       @map("close_note")
+
+  bookings ProductionJobBooking[]
+
+  @@index([jobId])
+  @@map("production_cards")
 }

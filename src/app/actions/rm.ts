@@ -17,6 +17,7 @@ import {
   runReplan,
   updateLot,
 } from '@/modules/rm/server/receipts';
+import { generateProductionPlan } from '@/modules/production/server/jobs';
 
 const obj = (v: unknown) => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {});
 
@@ -57,11 +58,29 @@ export async function receiptMappingAction(orderId: unknown) {
 export async function receiptOptionsAction(orderId: unknown) {
   return read(() => receiptOptions(toId(orderId, 'order')));
 }
+/** Material in the plant is reserved to BOM items right after the mapping (Puja 28-11). */
+async function reserve(orderId: number, user: Parameters<typeof generateProductionPlan>[1]) {
+  try {
+    await generateProductionPlan(orderId, user, 'INCREMENTAL');
+    return null;
+  } catch (e) {
+    return `Reservation to BOM items not updated: ${(e as Error).message}`;
+  }
+}
 export async function addReceiptAction(orderId: unknown, input: unknown) {
-  return write((user) => addReceipt(toId(orderId, 'order'), obj(input), user));
+  return write(async (user) => {
+    const id = toId(orderId, 'order');
+    const r = await addReceipt(id, obj(input), user);
+    const w = await reserve(id, user);
+    return { ...r, warning: [r.warning, w].filter(Boolean).join(' ') || null };
+  });
 }
 export async function updateLotAction(lotId: unknown, input: unknown) {
-  return write((user) => updateLot(toId(lotId, 'lot'), obj(input), user));
+  return write(async (user) => {
+    const r = await updateLot(toId(lotId, 'lot'), obj(input), user);
+    await reserve(r.orderId, user);
+    return r;
+  });
 }
 export async function deleteReceiptAction(id: unknown) {
   return write((user) => deleteReceipt(toId(id, 'receipt'), user), { roles: ADMIN_ROLES });

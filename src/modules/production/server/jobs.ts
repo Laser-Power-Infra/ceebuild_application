@@ -9,7 +9,7 @@ import { getPlanSettings } from '@/modules/settings/server';
 import { audit, loadPlanningInput, lockOrder, type Tx } from '@/modules/rm/server/common';
 import { lotInputs } from '@/modules/rm/server/receipts';
 import { USABLE_DECISIONS } from '@/modules/rm/columns';
-import type { FeatureInput, JobLineView, JobStatus, JobView, PlanSummary, ProductionPlanView, StepProgress } from '../jobTypes';
+import type { FeatureInput, JobCardPrint, JobLineView, JobStatus, JobView, NotToBeCut, PlanSummary, ProductionPlanView, StartOption, StepProgress } from '../jobTypes';
 
 // Stock-based production plan (Puja 28-11-2026): store stock first, then accepted receipt lots,
 // then new RM. Each job = one source bar size with its cutting pattern; job lines = marks with the
@@ -69,15 +69,26 @@ async function markInfos(tx: Tx | typeof prisma, orderId: number, uploadId: numb
   return out;
 }
 
-/** Regenerate the plan: jobs with bookings stay; the rest is planned again on stock, receipts, new RM. */
-export async function generateProductionPlan(orderId: number, user: AuthUser) {
+/**
+ * Reserve material to BOM items (Puja 28-11-2026: bars are reserved as soon as the material is in
+ * the plant). INCREMENTAL (automatic, after a receipt / stock change): existing reservations stay;
+ * only reservations whose source is gone (lot rejected / deleted, stock line short) are released,
+ * and new material is reserved to the uncovered BOM items. REPLAN (Admin-approved re-plan): every
+ * reservation without bookings or job cards is planned again.
+ */
+export async function generateProductionPlan(orderId: number, user: AuthUser, mode: 'INCREMENTAL' | 'REPLAN' = 'INCREMENTAL') {
   return prisma.$transaction(async (tx) => {
     await lockOrder(tx, orderId);
     const input = await loadPlanningInput(tx, orderId);
     const settings = await getPlanSettings();
     const order = await tx.order.findUnique({ where: { id: orderId }, select: { poNumber: true } });
-    const existing = await tx.productionJob.findMany({ where: { orderId }, include: { lines: { include: { _count: { select: { bookings: true } } } } } });
-    const keep = existing.filter((j) => j.lines.some((l) => l._count.bookings > 0));
+    const existing = await tx.productionJob.findMany({ where: { orderId }, include: { cards: { select: { id: true } }, lines: { include: { _count: { select: { bookings: true } } } } } });
+    const usableLotIds = new Set((await tx.rmReceiptLot.findMany({ where: { receipt: { orderId }, decision: { in: [...USABLE_DECISIONS] } }, select: { id: true } })).map((l) => l.id));
+    const stockNow = new Map((await tx.rmStoreStock.findMany({ where: { id: { in: existing.filter((j) => j.sourceType === 'STOCK' && j.sourceId).map((j) => j.sourceId!) } }, select: { id: true, qty: true, active: true } })).map((s) => [s.id, s]));
+    const busy = (j: (typeof existing)[number]) => j.cards.length > 0 || j.lines.some((l) => l._count.bookings > 0);
+    const sourceGone = (j: (typeof existing)[number]) =>
+      (j.sourceType === 'RECEIPT' && (!j.sourceId || !usableLotIds.has(j.sourceId))) || (j.sourceType === 'STOCK' && (!j.sourceId || !stockNow.get(j.sourceId)?.active));
+    const keep = existing.filter((j) => busy(j) || (mode === 'INCREMENTAL' && j.sourceType !== 'NEW_RM' && !sourceGone(j)));
     const drop = existing.filter((j) => !keep.includes(j)).map((j) => j.id);
     if (drop.length) await tx.productionJob.deleteMany({ where: { id: { in: drop } } });
 
@@ -151,8 +162,11 @@ export async function generateProductionPlan(orderId: number, user: AuthUser) {
     const stock = keys.length
       ? await tx.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, sectionKey: { in: keys } }, orderBy: [{ kind: 'desc' }, { lengthMm: 'desc' }, { id: 'asc' }] })
       : [];
+    // Bars already reserved (this order's kept jobs and every other order's jobs) are not free.
     const pendingStockBars = new Map<number, number>();
-    for (const j of keep) if (j.sourceType === 'STOCK' && j.sourceId) pendingStockBars.set(j.sourceId, (pendingStockBars.get(j.sourceId) ?? 0) + j.bars - j.barsPulled);
+    const reservedElsewhere = await tx.productionJob.findMany({ where: { sourceType: 'STOCK', orderId: { not: orderId } }, select: { sourceId: true, bars: true, barsPulled: true } });
+    for (const j of [...keep, ...reservedElsewhere]) if (j.sourceId) pendingStockBars.set(j.sourceId, (pendingStockBars.get(j.sourceId) ?? 0) + j.bars - j.barsPulled);
+    const keptStockBars = (sec: string, len: number) => keep.filter((j) => j.sourceType === 'STOCK' && j.sectionKey === sec && j.barLengthMm === len).reduce((a, j) => a + j.bars, 0);
     // When the order's indent already decided its store-stock reuse (Rev 4 / Satya mapping), only that
     // stock is used, for the piece length decided. Otherwise any free stock of the section.
     const ind = await tx.rmIndent.findFirst({ where: { orderId, status: { not: 'CANCELLED' }, kind: 'PRIMARY' }, orderBy: { id: 'desc' }, select: { indentNo: true, plan: true } });
@@ -160,8 +174,14 @@ export async function generateProductionPlan(orderId: number, user: AuthUser) {
     const candidates: { s: (typeof stock)[number]; nos: number; forLen: number | null; why: string }[] = [];
     if (uses.length) {
       const left = new Map(stock.map((s) => [s.id, s.qty - (pendingStockBars.get(s.id) ?? 0)]));
+      const already = new Map<string, number>();
       for (const u of uses) {
-        let need = u.barsUsed;
+        const k = `${u.sectionKey}|${u.lengthMm}`;
+        if (!already.has(k)) already.set(k, keptStockBars(u.sectionKey, u.lengthMm));
+        const covered = Math.min(u.barsUsed, already.get(k)!);
+        already.set(k, already.get(k)! - covered);
+        let need = u.barsUsed - covered;
+        if (need <= 0) continue;
         for (const s of stock.filter((x) => x.sectionKey === u.sectionKey && x.lengthMm === u.lengthMm)) {
           const n = Math.min(need, left.get(s.id) ?? 0);
           if (n <= 0) continue;
@@ -170,6 +190,13 @@ export async function generateProductionPlan(orderId: number, user: AuthUser) {
           candidates.push({ s, nos: n, forLen: u.forLengthMm ?? s.forPieceLengthMm ?? null, why: `as decided in ${ind!.indentNo}` });
           if (need <= 0) break;
         }
+      }
+      // Stock reserved to this order's indent after it was made (e.g. Rev 4 additions).
+      const inUse = new Set(candidates.map((c) => c.s.id));
+      for (const s of stock) {
+        if (inUse.has(s.id) || !s.reservedIndentNo?.startsWith(`IND-${orderId}-`)) continue;
+        const nos = s.qty - (pendingStockBars.get(s.id) ?? 0);
+        if (nos > 0) candidates.push({ s, nos, forLen: s.forPieceLengthMm, why: `reserved to ${s.reservedIndentNo}` });
       }
     } else {
       for (const s of stock) {
@@ -185,7 +212,9 @@ export async function generateProductionPlan(orderId: number, user: AuthUser) {
       const rest = forLen ? all.filter((p) => p.lengthMm !== forLen) : [];
       if (!want.length) continue;
       const lot: MapLotInput = { id: s.id, sectionKey: s.sectionKey, sectionLabel: label(s.sectionKey), orderedLengthMm: s.lengthMm, measuredLengthMm: s.lengthMm, nos, kgPerM: input.sections[s.sectionKey]?.kgPerM ?? null, plannedCuts: null, ratePerKg: null, overrideDecision: 'ACCEPTED' };
-      const r = mapLots([lot], { [s.sectionKey]: want }, ms);
+      // Pieces already cut to the wanted length (e.g. 1737 from UPCL bracing bars) need no trim or kerf.
+      const preCut = !!forLen && s.lengthMm >= forLen && s.lengthMm < forLen * 2;
+      const r = mapLots([lot], { [s.sectionKey]: want }, preCut ? { ...ms, endAllowanceMm: 0, kerfMm: 0 } : ms);
       const m = r.lots[0];
       if (!m.patterns.length) continue;
       await saveJob({ type: 'STOCK', id: s.id, ref: `Store stock #${s.id} ${s.kind === 'FULL' ? 'bar' : 'offcut'} ${s.lengthMm} mm × ${nos} (${why})`, location: s.location }, m);
@@ -378,7 +407,54 @@ export async function orderProductionPlan(orderId: number): Promise<ProductionPl
     if (!held.has(k)) held.set(k, { markNo: l.markNo, drawingNo: l.drawingNo, drawingMark: l.drawingMark, drawingId: dwg.find((d) => d.drawingNo === l.drawingNo)?.id ?? null, reason: l.holdReason! });
   }
   const first = jobs[0];
-  return { orderId, poNumber: order.poNumber, generatedAt: first ? first.createdAt.toISOString() : null, generatedBy: first?.createdByName ?? null, jobs: views, summary, heldMarks: [...held.values()] };
+  // Coverage of every BOM item by reserved bars, and the material with no planned job (not to be cut).
+  const input = await loadPlanningInput(prisma, orderId).catch(() => null);
+  const coverage: ProductionPlanView['coverage'] = [];
+  if (input) {
+    const cov = new Map<string, { pcs: number; refs: Set<string> }>();
+    for (const j of views)
+      if (j.sourceType !== 'NEW_RM')
+        for (const l of j.lines) {
+          const k = `${l.markNo}|${l.lengthMm}`;
+          const c = cov.get(k) ?? { pcs: 0, refs: new Set<string>() };
+          c.pcs += l.piecesPlanned;
+          c.refs.add(`${j.jobNo} (${j.sourceType === 'STOCK' ? 'stock' : 'lot'} ${j.barLengthMm} mm)`);
+          cov.set(k, c);
+        }
+    for (const p of input.pieces) {
+      const c = cov.get(`${p.markNo}|${p.lengthMm}`);
+      const covered = Math.min(p.qty, c?.pcs ?? 0);
+      if (c) c.pcs -= covered;
+      coverage.push({ markNo: p.markNo, sectionLabel: input.sections[p.sectionKey]?.label ?? p.sectionKey, lengthMm: p.lengthMm, required: p.qty, covered, balance: p.qty - covered, refs: [...(c?.refs ?? [])].join(', ') });
+    }
+  }
+  const keys = [...new Set([...jobs.map((j) => j.sectionKey), ...(input?.pieces.map((p) => p.sectionKey) ?? [])])];
+  const notToBeCut = keys.length ? await notToBeCutList(keys) : [];
+  const cards = await prisma.productionCard.findMany({ where: { job: { orderId } }, orderBy: { id: 'desc' }, include: { job: { select: { jobNo: true } } } });
+  return {
+    orderId,
+    poNumber: order.poNumber,
+    generatedAt: first ? first.createdAt.toISOString() : null,
+    generatedBy: first?.createdByName ?? null,
+    jobs: views,
+    summary,
+    heldMarks: [...held.values()],
+    coverage,
+    notToBeCut,
+    cards: cards.map((c) => ({
+      id: c.id,
+      cardNo: c.cardNo,
+      jobId: c.jobId,
+      jobNo: c.job.jobNo,
+      bars: c.bars,
+      status: c.status as 'IN_PROGRESS' | 'CLOSED',
+      machineCode: c.machineCode,
+      startedBy: c.startedByName,
+      startedAt: c.startedAt.toISOString(),
+      closedAt: c.closedAt?.toISOString() ?? null,
+      closeNote: c.closeNote,
+    })),
+  };
 }
 
 const int = (v: unknown, label: string, max = 1_000_000) => {
@@ -400,6 +476,11 @@ export async function bookJobLine(lineId: number, i: Input, user: AuthUser) {
     await lockOrder(tx, line.job.orderId);
     const hold = line.holdReason ?? (line.job.sourceType === 'NEW_RM' ? line.job.holdReason : null);
     if (hold) throw new UserError(`This line is on hold: ${hold}.`);
+    // Booking is done against a started job card of this job (Puja 28-11-2026).
+    const cardId = Number(i.cardId) || 0;
+    const card = cardId ? await tx.productionCard.findUnique({ where: { id: cardId } }) : await tx.productionCard.findFirst({ where: { jobId: line.jobId, status: 'IN_PROGRESS' }, orderBy: { id: 'asc' } });
+    if (!card || card.jobId !== line.jobId) throw new UserError('Start production (job card) for this job first; bookings are made against the job card.');
+    if (card.status !== 'IN_PROGRESS') throw new UserError(`Job card ${card.cardNo} is closed.`);
     const date = String(i.date ?? '');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new UserError('Date is required.');
     const shift = ['A', 'B', 'C'].includes(String(i.shift)) ? String(i.shift) : 'A';
@@ -444,7 +525,7 @@ export async function bookJobLine(lineId: number, i: Input, user: AuthUser) {
       await audit(tx, user, 'rm_store_stock', st.id, 'ALL_FIELDS', 'NONE (New Record)', { remnantOf: line.job.jobNo, lengthMm: line.job.remnantMm, qty: remnantsReturned });
     }
     const b = await tx.productionJobBooking.create({
-      data: { jobLineId: lineId, entryDate: new Date(`${date}T00:00:00Z`), shift, piecesCut, stepsDone, barsPulled, remnantsReturned, remarks: String(i.remarks ?? '').slice(0, 500) || null, bookedByName: user.name },
+      data: { jobLineId: lineId, cardId: card.id, entryDate: new Date(`${date}T00:00:00Z`), shift, piecesCut, stepsDone, barsPulled, remnantsReturned, remarks: String(i.remarks ?? '').slice(0, 500) || null, bookedByName: user.name },
     });
     // Feed the machine-wise production entries (order stage and progress use them).
     const machines = await tx.machine.findMany({ where: { active: true }, orderBy: { sortOrder: 'asc' } });
@@ -527,4 +608,190 @@ export async function releaseLineHold(lineId: number, remark: string, user: Auth
     await audit(tx, user, 'production_job_lines', lineId, 'hold released', l.holdReason, remark.trim().slice(0, 500));
   });
   return { id: lineId };
+}
+
+// ------------------------------------------------------------- reservations, start production, job cards
+
+/** Bars of a job already taken by job cards: open cards hold all their bars, closed ones what was pulled. */
+function barsInCards(cards: { status: string; bars: number; bookings: { barsPulled: number }[] }[]) {
+  return cards.reduce((a, c) => a + (c.status === 'IN_PROGRESS' ? c.bars : Math.min(c.bars, c.bookings.reduce((b, x) => b + x.barsPulled, 0))), 0);
+}
+
+/** Store stock and received bars with no planned job: they stay in store, "Not to be cut". */
+export async function notToBeCutList(sectionKeys?: string[]): Promise<NotToBeCut[]> {
+  const where = sectionKeys ? { sectionKey: { in: sectionKeys } } : {};
+  const [stock, stockJobs, lots, lotJobs] = await Promise.all([
+    prisma.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, ...where }, orderBy: [{ sectionKey: 'asc' }, { lengthMm: 'desc' }] }),
+    prisma.productionJob.findMany({ where: { sourceType: 'STOCK', ...where }, select: { sourceId: true, bars: true, barsPulled: true } }),
+    prisma.rmReceiptLot.findMany({ where: { decision: { in: [...USABLE_DECISIONS] }, receipt: { order: { cancelStatus: null } }, ...where }, include: { receipt: { select: { receiptNo: true, order: { select: { poNumber: true } } } } } }),
+    prisma.productionJob.findMany({ where: { sourceType: 'RECEIPT', ...where }, select: { sourceId: true, bars: true } }),
+  ]);
+  const out: NotToBeCut[] = [];
+  for (const s of stock) {
+    const reserved = stockJobs.filter((j) => j.sourceId === s.id).reduce((a, j) => a + j.bars - j.barsPulled, 0);
+    if (s.qty - reserved > 0) out.push({ source: `Store stock #${s.id}`, sectionKey: s.sectionKey, section: s.section, lengthMm: s.lengthMm, nos: s.qty - reserved, location: s.location });
+  }
+  for (const l of lots) {
+    const reserved = lotJobs.filter((j) => j.sourceId === l.id).reduce((a, j) => a + j.bars, 0);
+    if (l.nos - reserved > 0) out.push({ source: `GRN ${l.receipt.receiptNo} (PO ${l.receipt.order.poNumber})`, sectionKey: l.sectionKey, section: l.sectionLabel ?? l.sectionKey, lengthMm: l.measuredLengthMm, nos: l.nos - reserved, location: null });
+  }
+  return out;
+}
+
+/** Sections and bar lengths the factory can start: only bars reserved in the plan of open orders. */
+export async function startOptions(): Promise<StartOption[]> {
+  const jobs = await prisma.productionJob.findMany({
+    where: { sourceType: { in: ['STOCK', 'RECEIPT'] }, order: { cancelStatus: null } },
+    include: {
+      order: { select: { poNumber: true, poDate: true } },
+      lines: { select: { markNo: true, piecesPlanned: true, holdReason: true } },
+      cards: { include: { bookings: { select: { barsPulled: true } } } },
+    },
+    orderBy: [{ order: { poDate: 'asc' } }, { id: 'asc' }],
+  });
+  const map = new Map<string, StartOption>();
+  for (const j of jobs) {
+    const free = j.bars - barsInCards(j.cards);
+    if (free <= 0 || !j.barLengthMm) continue;
+    const k = `${j.sectionKey}|${j.barLengthMm}`;
+    const o = map.get(k) ?? { sectionKey: j.sectionKey, sectionLabel: j.sectionLabel ?? j.sectionKey, barLengthMm: j.barLengthMm, freeBars: 0, jobs: [] };
+    o.freeBars += free;
+    o.jobs.push({
+      jobId: j.id,
+      jobNo: j.jobNo,
+      poNumber: j.order.poNumber,
+      source: j.sourceRef ?? '',
+      location: j.location,
+      freeBars: free,
+      pattern: (j.pattern as number[] | null) ?? [],
+      remnantMm: j.remnantMm,
+      marks: j.lines.map((l) => `${l.markNo} × ${l.piecesPlanned}${l.holdReason ? ' (HOLD)' : ''}`),
+    });
+    map.set(k, o);
+  }
+  return [...map.values()].sort((a, b) => a.sectionLabel.localeCompare(b.sectionLabel) || b.barLengthMm - a.barLengthMm);
+}
+
+async function nextCardNo(tx: Tx) {
+  const d = new Date();
+  const p = `JC-${String(d.getFullYear()).slice(2)}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}-`;
+  const last = await tx.productionCard.findMany({ where: { cardNo: { startsWith: p } }, select: { cardNo: true } });
+  const n = last.reduce((m, c) => Math.max(m, Number(c.cardNo.slice(p.length)) || 0), 0);
+  return (k: number) => `${p}${String(n + k).padStart(2, '0')}`;
+}
+
+/**
+ * Start production: section, bar length and nos taken up now. Only bars reserved in the plan can be
+ * started ("NOT TO BE CUT" otherwise). Bars are taken job by job (oldest PO first); one job card per
+ * job portion, status In progress. The reservation itself does not change.
+ */
+export async function startProduction(i: Input, user: AuthUser) {
+  const sectionKey = String(i.sectionKey ?? '').trim();
+  const barLengthMm = Number(i.barLengthMm);
+  const nos = int(i.nos, 'Nos', 100000);
+  if (!sectionKey || !Number.isInteger(barLengthMm) || barLengthMm <= 0) throw new UserError('Choose the section and the bar length.');
+  if (nos <= 0) throw new UserError('Give the nos of bars taken up now.');
+  const machineCode = String(i.machineCode ?? '').trim().slice(0, 30) || null;
+  const onlyJob = Number(i.jobId) || null;
+  return prisma.$transaction(async (tx) => {
+    const jobs = await tx.productionJob.findMany({
+      where: { sourceType: { in: ['STOCK', 'RECEIPT'] }, sectionKey, barLengthMm, order: { cancelStatus: null }, ...(onlyJob ? { id: onlyJob } : {}) },
+      include: { order: { select: { id: true, poNumber: true } }, cards: { include: { bookings: { select: { barsPulled: true } } } }, lines: { select: { holdReason: true } } },
+      orderBy: [{ order: { poDate: 'asc' } }, { id: 'asc' }],
+    });
+    const free = jobs.map((j) => ({ j, free: j.bars - barsInCards(j.cards) })).filter((x) => x.free > 0);
+    if (!free.length) throw new UserError(`NOT TO BE CUT – no planned job for ${sectionKey} ${barLengthMm} mm. These bars stay in store; any change of use needs a re-plan approved by Admin.`);
+    const total = free.reduce((a, x) => a + x.free, 0);
+    if (nos > total) throw new UserError(`Only ${total} bar(s) of ${barLengthMm} mm are reserved in the plan; the rest is NOT TO BE CUT.`);
+    const cardNo = await nextCardNo(tx);
+    let left = nos;
+    let k = 0;
+    const made: { id: number; cardNo: string; jobNo: string; poNumber: string; bars: number; holdLines: number }[] = [];
+    for (const { j, free: f } of free) {
+      if (left <= 0) break;
+      const take = Math.min(left, f);
+      const c = await tx.productionCard.create({ data: { cardNo: cardNo(++k), jobId: j.id, bars: take, machineCode, startedByName: user.name } });
+      await audit(tx, user, 'production_cards', c.id, 'STARTED', null, { card: c.cardNo, job: j.jobNo, po: j.order.poNumber, section: sectionKey, barLengthMm, bars: take, machineCode });
+      made.push({ id: c.id, cardNo: c.cardNo, jobNo: j.jobNo, poNumber: j.order.poNumber, bars: take, holdLines: j.lines.filter((l) => l.holdReason).length });
+      left -= take;
+    }
+    return { cards: made };
+  });
+}
+
+/** Close a job card (done or part-done). Bars not pulled go back to the job (pending on the plan). */
+export async function closeCard(cardId: number, note: string, user: AuthUser) {
+  return prisma.$transaction(async (tx) => {
+    const c = await tx.productionCard.findUnique({ where: { id: cardId }, include: { bookings: true } });
+    if (!c) throw new UserError('Job card not found.');
+    if (c.status !== 'IN_PROGRESS') throw new UserError('This job card is already closed.');
+    const pulled = c.bookings.reduce((a, b) => a + b.barsPulled, 0);
+    await tx.productionCard.update({ where: { id: cardId }, data: { status: 'CLOSED', closedAt: new Date(), closeNote: note.trim().slice(0, 500) || null } });
+    await audit(tx, user, 'production_cards', cardId, 'CLOSED', 'IN_PROGRESS', { pulled, of: c.bars, note });
+    return { id: cardId, barsBack: c.bars - pulled };
+  });
+}
+
+/**
+ * Stock line found short at the time of cutting: correct the store qty; the reservation on the
+ * missing bars is released and the plan re-reserves what it can (affected BOM items show uncovered).
+ */
+export async function markStockShort(jobId: number, found: unknown, user: AuthUser) {
+  const job = await prisma.productionJob.findUnique({ where: { id: jobId } });
+  if (!job || job.sourceType !== 'STOCK' || !job.sourceId) throw new UserError('Only a store-stock job can be marked short.');
+  const n = int(found, 'Bars actually found');
+  const st = await prisma.rmStoreStock.findUnique({ where: { id: job.sourceId } });
+  if (!st) throw new UserError('Stock line not found.');
+  if (n >= st.qty) throw new UserError(`The stock line shows ${st.qty}; enter fewer bars than that if it is short.`);
+  await prisma.$transaction(async (tx) => {
+    await tx.rmStoreStock.update({ where: { id: st.id }, data: { qty: n, active: n > 0, updatedByName: user.name } });
+    await audit(tx, user, 'rm_store_stock', st.id, 'qty (found short at cutting)', st.qty, n);
+    const cards = await tx.productionCard.count({ where: { jobId } });
+    if (cards === 0) await tx.productionJob.delete({ where: { id: jobId } });
+    else await tx.productionJob.update({ where: { id: jobId }, data: { bars: Math.max(job.barsPulled, Math.min(job.bars, n)) } });
+  });
+  const r = await generateProductionPlan(job.orderId, user, 'INCREMENTAL');
+  return { released: true, ...r };
+}
+
+/** One job card for printing: order, drawing, bars to pull, pattern, steps per mark, remnant. */
+export async function jobCardPrint(cardId: number): Promise<JobCardPrint> {
+  const c = await prisma.productionCard.findUnique({
+    where: { id: cardId },
+    include: { job: { include: { order: { select: { poNumber: true, client: true } }, lines: { orderBy: { id: 'asc' } } } } },
+  });
+  if (!c) throw new UserError('Job card not found.');
+  const j = c.job;
+  const share = j.bars ? c.bars / j.bars : 0;
+  return {
+    cardNo: c.cardNo,
+    status: c.status,
+    startedAt: c.startedAt.toISOString(),
+    startedBy: c.startedByName,
+    machineCode: c.machineCode,
+    poNumber: j.order.poNumber,
+    client: j.order.client,
+    jobNo: j.jobNo,
+    source: j.sourceRef,
+    location: j.location,
+    section: j.sectionLabel ?? j.sectionKey,
+    barLengthMm: j.barLengthMm,
+    bars: c.bars,
+    pattern: (j.pattern as number[] | null) ?? [],
+    cutsPerBar: j.cutsPerBar,
+    cutMethod: j.cutMethod,
+    remnantMm: j.remnantMm,
+    scrapMm: j.scrapMm,
+    lines: j.lines.map((l) => ({
+      markNo: l.markNo,
+      drawingNo: l.drawingNo,
+      drawingRev: l.drawingRev,
+      memberName: l.memberName,
+      lengthMm: l.lengthMm,
+      // Pieces this card's bars give (share of the job), whole pieces.
+      pieces: Math.round(l.piecesPlanned * share),
+      steps: (l.steps as unknown as JobStep[]) ?? [],
+      holdReason: l.holdReason,
+    })),
+  };
 }
