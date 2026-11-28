@@ -29,7 +29,7 @@ export function PoProfitPanel({ reloadToken }: { reloadToken?: number }) {
     void load();
   }, [load, reloadToken]);
 
-  const bad = useMemo(() => (rows ?? []).filter((r) => r.loss || r.belowMinVa), [rows]);
+  const bad = useMemo(() => (rows ?? []).filter((r) => !r.incomplete && (r.loss || r.belowMinVa)), [rows]);
   const shown = useMemo(() => {
     const xs = onlyBad ? bad : (rows ?? []);
     return [...xs].sort((a, b) => (a[sort] ?? -Infinity) - (b[sort] ?? -Infinity));
@@ -114,7 +114,7 @@ export function PoProfitPanel({ reloadToken }: { reloadToken?: number }) {
                     <td className={td}>{fmtNum(r.interestToDate, 0)}</td>
                     <td className={td}>{fmtNum(r.projectedInterest, 0)}</td>
                     <td className={`${td} ${r.loss ? 'font-bold text-rose-700' : r.belowMinVa ? 'font-semibold text-rose-600' : 'text-emerald-700'}`}>{fmtNum(r.net, 0)}</td>
-                    <td className={`${td} ${r.belowMinVa ? 'font-semibold text-rose-700' : ''}`}>{r.netPct === null ? '–' : `${fmtNum(r.netPct, 1)}%`}</td>
+                    <td className={`${td} ${r.belowMinVa ? 'font-semibold text-rose-700' : ''}`}>{r.incomplete ? <span className="text-amber-700" title="No BOM / costing / RM booked yet: cost estimate incomplete">no cost basis</span> : r.netPct === null ? '–' : `${fmtNum(r.netPct, 1)}%`}</td>
                     <td className={td}>{fmtNum(r.netPerKg, 2)}</td>
                     <td className={td}>{r.quotedVaPct === null ? '–' : `${fmtNum(r.quotedVaPct, 1)}%`}</td>
                     <td className={`${td} ${r.variancePct !== null && r.variancePct < 0 ? 'text-rose-700' : ''}`}>{r.variancePct === null ? '–' : `${r.variancePct > 0 ? '+' : ''}${fmtNum(r.variancePct, 1)} pp`}</td>

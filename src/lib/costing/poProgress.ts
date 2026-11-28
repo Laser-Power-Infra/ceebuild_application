@@ -578,7 +578,12 @@ export interface PoProfitRow {
   producedPct: number;
   galvanisedPct: number;
   dispatchedPct: number;
+  /** No cost basis (no BOM / costing / RM booked): projected cost is far below revenue, net % is not meaningful. */
+  incomplete: boolean;
 }
+
+/** Fabricated steel never costs under half its selling value: below that the estimate is missing data. */
+export const MIN_COST_SHARE = 0.5;
 
 export const toProfitRow = (o: { orderId: number; poNumber: string; client: string | null }, r: PoProgressResult): PoProfitRow => ({
   ...o,
@@ -600,4 +605,5 @@ export const toProfitRow = (o: { orderId: number; poNumber: string; client: stri
   producedPct: r.progress.producedPct,
   galvanisedPct: r.progress.galvanisedPct,
   dispatchedPct: r.progress.dispatchedPct,
+  incomplete: r.total.revenue > 0 && r.total.projectedCost < r.total.revenue * MIN_COST_SHARE,
 });
