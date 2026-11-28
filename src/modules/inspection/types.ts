@@ -1,0 +1,119 @@
+/** Client-safe types of the inspection call process (src/modules/inspection). */
+import type { CheckItem, MarkReadiness } from '@/lib/inspection/core';
+
+export type { CheckItem, MarkReadiness };
+
+export interface InspectionSettingsValues {
+  contactPerson: string | null;
+  contactMobile: string | null;
+  place: string;
+  lastCallNo: number;
+  lastCallFy: string | null;
+  defaultLeadDays: number;
+  /** What the next approved call will be numbered (today's FY). */
+  nextCallNo: string;
+  updatedByName: string | null;
+  updatedAt: string | null;
+}
+
+/** Inspection fields kept on the order. */
+export interface OrderInspectionFields {
+  inspectionLeadDays: number | null;
+  inspectionAddressee: string | null;
+  inspectionAddress: string | null;
+  inspectionAgency: string | null;
+  inspectionTo: string | null;
+  inspectionCc: string | null;
+}
+
+export interface CallLineView {
+  id: number;
+  markNo: string;
+  drawingNo: string | null;
+  drawingRev: string | null;
+  section: string | null;
+  rmType: string | null;
+  lengthMm: number | null;
+  unitWtKg: number | null;
+  bomQty: number | null;
+  bomKg: number | null;
+  inspQty: number;
+  inspKg: number | null;
+  acceptedQty: number | null;
+  reworkQty: number | null;
+  reworkReason: string | null;
+}
+
+export interface CallView {
+  id: number;
+  callNo: string | null;
+  callDate: string | null;
+  status: string;
+  readinessDate: string | null;
+  proposedDate: string | null;
+  leadDays: number | null;
+  place: string | null;
+  contactPerson: string | null;
+  contactMobile: string | null;
+  addresseeName: string | null;
+  addresseeAddress: string | null;
+  agency: string | null;
+  toEmails: string | null;
+  ccEmails: string | null;
+  planningNo: string | null;
+  checkQap: boolean;
+  checkCalibration: boolean;
+  calibrationValidTill: string | null;
+  checkPacking: boolean;
+  overrideNote: string | null;
+  approvedByName: string | null;
+  approvedAt: string | null;
+  sentMode: string | null;
+  sentDate: string | null;
+  sentByName: string | null;
+  scheduledDate: string | null;
+  inspector: string | null;
+  inspectedDate: string | null;
+  resultRemarks: string | null;
+  inspectionId: number | null;
+  miccNo: string | null;
+  miccDate: string | null;
+  cancelReason: string | null;
+  remarks: string | null;
+  createdByName: string | null;
+  createdAt: string;
+  lines: CallLineView[];
+  totalQty: number;
+  totalKg: number;
+  /** Checklist with today's data (only meaningful before SENT). */
+  checklist: CheckItem[];
+  allGreen: boolean;
+}
+
+export interface OrderInspectionView {
+  orderId: number;
+  poNumber: string;
+  client: string | null;
+  project: string | null;
+  fields: OrderInspectionFields;
+  /** Defaults a new call takes (order fields, else PO / docket data, else settings). */
+  defaults: {
+    addresseeName: string | null;
+    addresseeAddress: string | null;
+    agency: string | null;
+    toEmails: string | null;
+    ccEmails: string | null;
+    leadDays: number;
+    planningNo: string | null;
+    place: string;
+    contactPerson: string | null;
+    contactMobile: string | null;
+  };
+  /** Marks of the latest BOM with ready / called / available qty. */
+  marks: MarkReadiness[];
+  /** Pieces in the Inspection / MC register entered without a call (not split by mark). */
+  clearedOutsideCalls: number;
+  bomMissing: boolean;
+  calls: CallView[];
+  n8nConfigured: boolean;
+}

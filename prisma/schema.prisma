@@ -218,6 +218,16 @@ model Order {
   cancelledByName  String?   @map("cancelled_by_name")
   // Partial cancellation: MT taken off the order; the balance stays open.
   cancelledMt      Decimal?  @map("cancelled_mt") @db.Decimal(12, 3)
+  // Inspection call (Puja 28-11-2026): days the client needs between the call and the inspection
+  // (e.g. LaNarsy 10), who the call letter is addressed to and who the mail goes to.
+  inspectionLeadDays  Int?    @map("inspection_lead_days")
+  inspectionAddressee String? @map("inspection_addressee")
+  inspectionAddress   String? @map("inspection_address")
+  // Utility / TPIA that inspects (named in the letter body).
+  inspectionAgency    String? @map("inspection_agency")
+  // Mail recipients, comma / semicolon separated.
+  inspectionTo        String? @map("inspection_to")
+  inspectionCc        String? @map("inspection_cc")
 
   poLines              OrderPoLine[]
   documents            OrderDocument[]
@@ -237,6 +247,7 @@ model Order {
   inspections          Inspection[]
   dispatchInstructions DispatchInstruction[]
   dispatches           Dispatch[]
+  inspectionCalls      InspectionCall[]
 
   @@index([docketId])
   @@map("orders")
@@ -1377,4 +1388,108 @@ model DrawingFeature {
   @@index([itemBomId], map: "drawing_features_item_bom_idx")
   @@index([drawingId, markNo], map: "drawing_features_drawing_idx")
   @@map("drawing_features")
+}
+
+// ---------------------------------------------------------------------------
+// Inspection call process (GM Puja Agarwal, 28-11-2026). A call offers a lot (marks + qty) of
+// ready material to the client / TPIA. Status: DRAFT -> APPROVED (Admin) -> SENT -> SCHEDULED ->
+// INSPECTED -> ACCEPTED | REWORK -> MICC_RECEIVED, or CANCELLED. See src/modules/inspection.
+// ---------------------------------------------------------------------------
+
+// Single row (id = 1): letter defaults and the CCPL running number.
+model InspectionSettings {
+  id              Int      @id @default(1)
+  contactPerson   String?  @map("contact_person")
+  contactMobile   String?  @map("contact_mobile")
+  place           String?
+  // Last CCPL/<nnnn>/<FY> number used (also by hand); the next call takes +1, from 1 in a new FY.
+  lastCallNo      Int      @default(0) @map("last_call_no")
+  lastCallFy      String?  @map("last_call_fy")
+  // Lead days when the order has none.
+  defaultLeadDays Int      @default(10) @map("default_lead_days")
+  updatedByName   String?  @map("updated_by_name")
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@map("inspection_settings")
+}
+
+model InspectionCall {
+  id                   Int       @id @default(autoincrement())
+  orderId              Int       @map("order_id")
+  order                Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  // CCPL/0034/2026-27, given on approval (a cancelled draft burns no number).
+  callNo               String?   @unique @map("call_no")
+  callDate             DateTime? @map("call_date") @db.Date
+  // DRAFT | APPROVED | SENT | SCHEDULED | INSPECTED | ACCEPTED | REWORK | MICC_RECEIVED | CANCELLED
+  status               String    @default("DRAFT")
+  // Projected date the lot is ready (editable) and the date offered in the letter.
+  readinessDate        DateTime? @map("readiness_date") @db.Date
+  proposedDate         DateTime? @map("proposed_date") @db.Date
+  leadDays             Int?      @map("lead_days")
+  place                String?
+  contactPerson        String?   @map("contact_person")
+  contactMobile        String?   @map("contact_mobile")
+  addresseeName        String?   @map("addressee_name")
+  addresseeAddress     String?   @map("addressee_address")
+  agency               String?
+  toEmails             String?   @map("to_emails")
+  ccEmails             String?   @map("cc_emails")
+  planningNo           String?   @map("planning_no")
+  // Manual checklist ticks.
+  checkQap             Boolean   @default(false) @map("check_qap")
+  checkCalibration     Boolean   @default(false) @map("check_calibration")
+  calibrationValidTill DateTime? @map("calibration_valid_till") @db.Date
+  checkPacking         Boolean   @default(false) @map("check_packing")
+  // Admin approved with a red checklist item: the remark (audited).
+  overrideNote         String?   @map("override_note")
+  approvedByName       String?   @map("approved_by_name")
+  approvedAt           DateTime? @map("approved_at")
+  // N8N (mailed from the dashboard) | MANUAL (mailed by hand)
+  sentMode             String?   @map("sent_mode")
+  sentDate             DateTime? @map("sent_date") @db.Date
+  sentByName           String?   @map("sent_by_name")
+  scheduledDate        DateTime? @map("scheduled_date") @db.Date
+  inspector            String?
+  inspectedDate        DateTime? @map("inspected_date") @db.Date
+  resultRemarks        String?   @map("result_remarks")
+  // Entry made in the Inspection / MC register for the accepted qty.
+  inspectionId         Int?      @map("inspection_id")
+  miccNo               String?   @map("micc_no")
+  miccDate             DateTime? @map("micc_date") @db.Date
+  cancelReason         String?   @map("cancel_reason")
+  remarks              String?
+  createdById          Int?      @map("created_by_id")
+  createdByName        String?   @map("created_by_name")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  lines InspectionCallLine[]
+
+  @@index([orderId])
+  @@map("inspection_calls")
+}
+
+model InspectionCallLine {
+  id           Int            @id @default(autoincrement())
+  callId       Int            @map("call_id")
+  call         InspectionCall @relation(fields: [callId], references: [id], onDelete: Cascade)
+  markNo       String         @map("mark_no")
+  drawingNo    String?        @map("drawing_no")
+  drawingRev   String?        @map("drawing_rev")
+  section      String?
+  sectionKey   String?        @map("section_key")
+  rmType       String?        @map("rm_type")
+  lengthMm     Int?           @map("length_mm")
+  unitWtKg     Decimal?       @map("unit_wt_kg") @db.Decimal(14, 3)
+  bomQty       Int?           @map("bom_qty")
+  bomKg        Decimal?       @map("bom_kg") @db.Decimal(16, 3)
+  inspQty      Int            @map("insp_qty")
+  inspKg       Decimal?       @map("insp_kg") @db.Decimal(16, 3)
+  // After the inspection.
+  acceptedQty  Int?           @map("accepted_qty")
+  reworkQty    Int?           @map("rework_qty")
+  reworkReason String?        @map("rework_reason")
+
+  @@index([callId])
+  @@map("inspection_call_lines")
 }
