@@ -12,15 +12,26 @@ import {
   latestCuttingPlanAction,
   listOrderReceiptsAction,
   receiptOptionsAction,
+  receiptMappingAction,
   runReplanAction,
   updateLotAction,
 } from '@/app/actions/rm';
-import { DECISION_LABELS, LENGTH_STATUS_LABELS, LOT_DECISIONS, type CuttingPlanView, type LotDecision, type ReceiptLotView, type ReceiptOptions, type ReceiptView } from '../columns';
+import {
+  DECISION_LABELS,
+  LENGTH_STATUS_LABELS,
+  OVERRIDE_DECISIONS,
+  USABLE_DECISIONS,
+  type CuttingPlanView,
+  type ReceiptLotView,
+  type ReceiptMappingView,
+  type ReceiptOptions,
+  type ReceiptView,
+} from '../columns';
 import { Badge, Card, Notice, PatternTable, SimpleTable, type Tone } from './parts';
+import { DECISION_TONE, LotMappingPanel } from './LotMappingPanel';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const LEN_TONE: Record<string, Tone> = { OK: 'green', SHORT: 'red', OVER_TOL: 'amber' };
-const DEC_TONE: Record<LotDecision, Tone> = { ACCEPTED: 'green', REJECTED: 'red', DEBIT_NOTE: 'amber' };
 
 type LotDraft = { section: string; orderedLengthMm: string; measuredLengthMm: string; nos: string; wtKg: string; heatNo: string };
 const emptyLot = (): LotDraft => ({ section: '', orderedLengthMm: '', measuredLengthMm: '', nos: '', wtKg: '', heatNo: '' });
@@ -38,6 +49,7 @@ export function ReceiptTab({ orderId, role, onChanged }: { orderId: number; role
   const [receipts, setReceipts] = useState<ReceiptView[] | null>(null);
   const [plan, setPlan] = useState<CuttingPlanView | null>(null);
   const [opts, setOpts] = useState<ReceiptOptions | null>(null);
+  const [mapping, setMapping] = useState<ReceiptMappingView | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
@@ -45,7 +57,8 @@ export function ReceiptTab({ orderId, role, onChanged }: { orderId: number; role
   const [editLot, setEditLot] = useState<ReceiptLotView | null>(null);
 
   const load = useCallback(async () => {
-    const [r, p, o] = await Promise.all([listOrderReceiptsAction(orderId), latestCuttingPlanAction(orderId), receiptOptionsAction(orderId)]);
+    const [r, p, o, m] = await Promise.all([listOrderReceiptsAction(orderId), latestCuttingPlanAction(orderId), receiptOptionsAction(orderId), receiptMappingAction(orderId)]);
+    if (m.success) setMapping(m.data);
     if (r.success) setReceipts(r.data);
     else setError(r.error);
     if (p.success) setPlan(p.data);
@@ -70,7 +83,7 @@ export function ReceiptTab({ orderId, role, onChanged }: { orderId: number; role
   if (receipts === null) return <p className="text-sm text-slate-500">Loading receipts…</p>;
 
   const allLots = receipts.flatMap((r) => r.lots);
-  const usable = allLots.filter((l) => l.decision !== 'REJECTED');
+  const usable = allLots.filter((l) => (USABLE_DECISIONS as readonly string[]).includes(l.decision));
   const res = plan?.result;
 
   return (
@@ -99,8 +112,8 @@ export function ReceiptTab({ orderId, role, onChanged }: { orderId: number; role
         }
       >
         <p className="mb-3 text-xs text-slate-500">
-          Enter the actual measured length and nos of every lot. A lot below the ordered length is short (no negative tolerance): reject it, or accept it on a debit note.
-          Rejected lots are not used in the re-plan.
+          Enter only what actually came, lot by lot: section, measured length, nos (heat no and weight optional). Nothing is rejected at entry: every lot is auto-mapped
+          against the open demand and decided as a whole lot (Accept / Accept – re-planned with a debit note / Reject). Admin can override with a remark.
         </p>
         {receipts.length === 0 && <p className="text-sm text-slate-600">No RM received yet.</p>}
         <div className="flex flex-col gap-4">
@@ -145,7 +158,7 @@ export function ReceiptTab({ orderId, role, onChanged }: { orderId: number; role
                     {LENGTH_STATUS_LABELS[l.lengthStatus]}
                   </Badge>,
                   <span key="c" className="flex flex-wrap items-center gap-1">
-                    <Badge tone={DEC_TONE[l.decision]}>{DECISION_LABELS[l.decision]}</Badge>
+                    <Badge tone={DECISION_TONE[l.decision]}>{DECISION_LABELS[l.decision]}</Badge>
                     {l.debitNoteNo && <span className="text-xs text-slate-500">DN {l.debitNoteNo}</span>}
                   </span>,
                   canEdit ? (
@@ -159,6 +172,8 @@ export function ReceiptTab({ orderId, role, onChanged }: { orderId: number; role
           ))}
         </div>
       </Card>
+
+      <LotMappingPanel receipts={receipts} mapping={mapping} />
 
       <Card
         title="Cutting plan on RM received (re-plan)"
@@ -282,6 +297,7 @@ export function ReceiptTab({ orderId, role, onChanged }: { orderId: number; role
       {editLot && (
         <LotDecisionModal
           lot={editLot}
+          role={role}
           onClose={() => setEditLot(null)}
           onSaved={() => {
             setEditLot(null);
@@ -415,7 +431,7 @@ function AddReceiptModal({ orderId, opts, onClose, onSaved }: { orderId: number;
             <Plus /> Add lot
           </Button>
           {lots.some((l) => previewStatus(l, opts.tolPlusMm) === 'SHORT') && (
-            <p className="mt-2 text-xs font-medium text-rose-700">Short lots are saved as Rejected; change them to "Accepted on debit note" afterwards if you keep the bars.</p>
+            <p className="mt-2 text-xs font-medium text-amber-800">Short lots are not rejected at entry: they are re-nested against the open demand and decided as a whole lot on save.</p>
           )}
         </div>
         <FormError error={error} />
@@ -428,12 +444,15 @@ function AddReceiptModal({ orderId, opts, onClose, onSaved }: { orderId: number;
   );
 }
 
-function LotDecisionModal({ lot, onClose, onSaved }: { lot: ReceiptLotView; onClose: () => void; onSaved: () => void }) {
-  const [decision, setDecision] = useState<LotDecision>(lot.decision);
+function LotDecisionModal({ lot, role, onClose, onSaved }: { lot: ReceiptLotView; role: string; onClose: () => void; onSaved: () => void }) {
+  const isAdmin = role === 'Admin';
+  const [decision, setDecision] = useState<string>(lot.overrideRemark ? lot.decision : 'AUTO');
+  const [remark, setRemark] = useState(lot.overrideRemark ?? '');
   const [dn, setDn] = useState(lot.debitNoteNo ?? '');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const shortLot = lot.lengthStatus === 'SHORT';
+  const overriding = decision !== 'AUTO' && decision !== lot.decision;
   return (
     <Modal title={`Lot: ${lot.sectionLabel ?? lot.sectionKey} · ${lot.measuredLengthMm}/${lot.orderedLengthMm} mm · ${lot.nos} nos`} onClose={onClose}>
       <form
@@ -441,30 +460,42 @@ function LotDecisionModal({ lot, onClose, onSaved }: { lot: ReceiptLotView; onCl
         onSubmit={async (e) => {
           e.preventDefault();
           setSaving(true);
-          const r = await updateLotAction(lot.id, { decision, debitNoteNo: dn });
+          const r = await updateLotAction(lot.id, { decision, remark, debitNoteNo: dn });
           setSaving(false);
           if (r.success) onSaved();
           else setError(r.error);
         }}
       >
-        <div>
-          <label className={labelCls} htmlFor="lot-dec">Decision</label>
-          <select id="lot-dec" className={fieldCls} value={decision} onChange={(e) => setDecision(e.target.value as LotDecision)}>
-            {LOT_DECISIONS.map((d) => (
-              <option key={d} value={d} disabled={shortLot && d === 'ACCEPTED'}>
-                {DECISION_LABELS[d]}
-                {shortLot && d === 'ACCEPTED' ? ' (not allowed: short)' : ''}
-              </option>
-            ))}
-          </select>
-        </div>
-        {decision === 'DEBIT_NOTE' && (
+        <p className="text-xs text-slate-600">
+          Auto decision: <strong>{lot.autoDecision ? DECISION_LABELS[lot.autoDecision] : 'pending'}</strong>. {lot.decisionReason}
+        </p>
+        {isAdmin && (
           <div>
-            <label className={labelCls} htmlFor="lot-dn">Debit note no</label>
+            <label className={labelCls} htmlFor="lot-dec">Decision (whole lot)</label>
+            <select id="lot-dec" className={fieldCls} value={decision} onChange={(e) => setDecision(e.target.value)}>
+              <option value="AUTO">Auto (as mapped)</option>
+              {OVERRIDE_DECISIONS.map((d) => (
+                <option key={d} value={d} disabled={shortLot && d === 'ACCEPTED'}>
+                  Override: {DECISION_LABELS[d]}
+                  {shortLot && d === 'ACCEPTED' ? ' (not allowed: short)' : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+        {isAdmin && decision !== 'AUTO' && (
+          <div>
+            <label className={labelCls} htmlFor="lot-rm">Override remark (goes to the Audit Log)</label>
+            <input id="lot-rm" maxLength={1000} required={overriding} className={fieldCls} value={remark} onChange={(e) => setRemark(e.target.value)} />
+          </div>
+        )}
+        {(lot.decision === 'ACCEPTED_REPLANNED' || lot.decision === 'DEBIT_NOTE' || decision === 'ACCEPTED_REPLANNED') && (
+          <div>
+            <label className={labelCls} htmlFor="lot-dn">Debit note no{lot.debitKg ? ` (${lot.debitKg} kg${lot.debitAmount !== null ? `, Rs ${lot.debitAmount}` : ''})` : ''}</label>
             <input id="lot-dn" maxLength={100} className={fieldCls} value={dn} onChange={(e) => setDn(e.target.value)} />
           </div>
         )}
-        <p className="text-xs text-slate-500">Accepted and debit-note lots are used in the re-plan; rejected lots are not.</p>
+        {!isAdmin && <p className="text-xs text-slate-500">Only an Admin can override the lot decision.</p>}
         <FormError error={error} />
         <div className="flex justify-end gap-2">
           <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>

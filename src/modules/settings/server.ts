@@ -14,6 +14,7 @@ const DEFAULTS: PlanSettingsValues = {
   kerfMm: 0,
   tolPlusMm: 20,
   bufferPct: 0,
+  replanScrapLimitPct: 2,
   minOffcutMm: 300,
   customMinBars: 5,
   customMinMetres: 0,
@@ -40,6 +41,7 @@ export async function getPlanSettings(): Promise<PlanSettingsValues> {
     kerfMm: row.kerfMm,
     tolPlusMm: row.tolPlusMm,
     bufferPct: row.bufferPct.toNumber(),
+    replanScrapLimitPct: row.replanScrapLimitPct.toNumber(),
     minOffcutMm: row.minOffcutMm,
     customMinBars: row.customMinBars,
     customMinMetres: row.customMinMetres,
@@ -85,6 +87,11 @@ export async function updatePlanSettings(input: Record<string, unknown>, user: A
     const n = Number(input.bufferPct);
     if (!Number.isFinite(n) || n < 0 || n > 50) throw new UserError('Buffer % must be between 0 and 50.');
     data.bufferPct = Math.round(n * 100) / 100;
+  }
+  if ('replanScrapLimitPct' in input) {
+    const n = Number(input.replanScrapLimitPct);
+    if (!Number.isFinite(n) || n < 0 || n > 20) throw new UserError('Re-plan scrap limit % must be between 0 and 20.');
+    data.replanScrapLimitPct = Math.round(n * 100) / 100;
   }
   if ('confirmed' in input) data.confirmed = input.confirmed === true;
   const merged = { ...(await getPlanSettings()), ...data };

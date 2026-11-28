@@ -3,9 +3,33 @@ import type { BarPattern, IndentLine, PlanComparison, ReplanResult, CutSettings 
 
 export const INDENT_STATUSES = ['DRAFT', 'ISSUED', 'CANCELLED'] as const;
 export type IndentStatus = (typeof INDENT_STATUSES)[number];
-export const LOT_DECISIONS = ['ACCEPTED', 'REJECTED', 'DEBIT_NOTE'] as const;
+/** Lot decision per size lot (Puja 28-11): set by the auto-mapping, Admin can override. DEBIT_NOTE = older entries. */
+export const LOT_DECISIONS = ['PENDING', 'ACCEPTED', 'ACCEPTED_REPLANNED', 'REJECTED', 'DEBIT_NOTE'] as const;
 export type LotDecision = (typeof LOT_DECISIONS)[number];
-export const DECISION_LABELS: Record<LotDecision, string> = { ACCEPTED: 'Accepted', REJECTED: 'Rejected', DEBIT_NOTE: 'Accepted on debit note' };
+/** Decisions an Admin can set by override. */
+export const OVERRIDE_DECISIONS = ['ACCEPTED', 'ACCEPTED_REPLANNED', 'REJECTED'] as const;
+export const DECISION_LABELS: Record<LotDecision, string> = {
+  PENDING: 'Received – pending mapping',
+  ACCEPTED: 'Accept',
+  ACCEPTED_REPLANNED: 'Accept – re-planned',
+  REJECTED: 'Reject (whole lot)',
+  DEBIT_NOTE: 'Accepted on debit note',
+};
+/** Decisions whose bars feed the cutting plan. */
+export const USABLE_DECISIONS = ['ACCEPTED', 'ACCEPTED_REPLANNED', 'DEBIT_NOTE'] as const;
+
+export interface ReceiptMappingView {
+  /** Mapping could not run (e.g. BOM not correct). */
+  error: string | null;
+  scrapLimitPct: number;
+  rejected: { sectionLabel: string; lengthMm: number; nos: number; wtKg: number | null }[];
+  debitNotes: { lotId: number; sectionLabel: string; orderedLengthMm: number; measuredLengthMm: number; nos: number; kg: number; amount: number | null }[];
+  /** This order's pieces still uncut after all accepted lots. */
+  shortfall: { sectionKey: string; sectionLabel: string; markNo: string; lengthMm: number; qty: number }[];
+  /** Proposed supplementary indent for the shortfall (exact order lengths, same rules as the main indent). */
+  proposed: { sectionLabel: string; barLengthMm: number; lineType: string; forMark: string | null; bars: number; wtKg: number }[];
+  proposedWtKg: number;
+}
 export const LENGTH_STATUS_LABELS: Record<string, string> = { OK: 'OK', SHORT: 'Short', OVER_TOL: 'Over tolerance' };
 
 export interface IndentSettingsSnapshot extends CutSettings {
@@ -44,6 +68,13 @@ export interface ReceiptLotView {
   heatNo: string | null;
   lengthStatus: 'OK' | 'SHORT' | 'OVER_TOL';
   decision: LotDecision;
+  autoDecision: LotDecision | null;
+  decisionReason: string | null;
+  overrideRemark: string | null;
+  overrideByName: string | null;
+  mapping: import('@/lib/planning/lotMapping').LotMapping | null;
+  debitKg: number | null;
+  debitAmount: number | null;
   debitNoteNo: string | null;
   remarks: string | null;
 }

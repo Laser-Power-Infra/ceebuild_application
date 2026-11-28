@@ -6,6 +6,8 @@ export interface PlanSettingsValues {
   kerfMm: number;
   tolPlusMm: number;
   bufferPct: number;
+  /** RM receipt re-plan: max extra scrap % over the planned pattern for "Accept – re-planned" (Puja 28-11: 2). */
+  replanScrapLimitPct: number;
   minOffcutMm: number;
   customMinBars: number;
   /** Rev 2 §10 rule: custom bar per piece length when it needs >= this many metres (0 = per-mark rule). */

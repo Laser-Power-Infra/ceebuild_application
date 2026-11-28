@@ -226,6 +226,7 @@ model Order {
   rmReceipts           RmReceipt[]
   cuttingPlans         CuttingPlan[]
   pieceRoutings        PieceRouting[]
+  productionJobs       ProductionJob[]
   productionEntries    ProductionEntry[]
   stageInspections     StageInspection[]
   invoices             Invoice[]
@@ -533,6 +534,8 @@ model PlanSettings {
   // Supply tolerance on ordered length: +0 / +tolPlusMm. Never negative.
   tolPlusMm        Int      @default(20) @map("tol_plus_mm")
   bufferPct        Decimal  @default(0) @map("buffer_pct") @db.Decimal(6, 2)
+  // RM receipt re-plan: max extra scrap % (vs planned pattern) for "Accept – re-planned".
+  replanScrapLimitPct Decimal @default(2) @map("replan_scrap_limit_pct") @db.Decimal(5, 2)
   minOffcutMm      Int      @default(300) @map("min_offcut_mm")
   // A mark gets its own custom bar length only when it needs at least this many such bars.
   customMinBars    Int      @default(5) @map("custom_min_bars")
@@ -644,8 +647,16 @@ model RmReceiptLot {
   heatNo           String?   @map("heat_no")
   // OK | SHORT (below ordered: reject/debit note) | OVER_TOL (above ordered + tolerance)
   lengthStatus     String    @map("length_status")
-  // ACCEPTED | REJECTED | DEBIT_NOTE. Only ACCEPTED lots feed the re-plan.
-  decision         String    @default("ACCEPTED")
+  // PENDING (received, pending mapping) | ACCEPTED | ACCEPTED_REPLANNED | REJECTED | DEBIT_NOTE (old).
+  // Decided per lot by the auto-mapping, Admin can override with a remark.
+  decision         String    @default("PENDING")
+  autoDecision     String?   @map("auto_decision")
+  decisionReason   String?   @map("decision_reason")
+  overrideRemark   String?   @map("override_remark")
+  overrideByName   String?   @map("override_by_name")
+  mapping          Json?
+  debitKg          Decimal?  @map("debit_kg") @db.Decimal(14, 3)
+  debitAmount      Decimal?  @map("debit_amount") @db.Decimal(14, 2)
   debitNoteNo      String?   @map("debit_note_no")
   remarks          String?
 
@@ -1377,4 +1388,96 @@ model DrawingFeature {
   @@index([itemBomId], map: "drawing_features_item_bom_idx")
   @@index([drawingId, markNo], map: "drawing_features_drawing_idx")
   @@map("drawing_features")
+}
+
+// ---------------------------------------------------------------------------
+// Stock-based production plan (Puja 28-11-2026): source bar -> cutting pattern -> marks, with the
+// operations of each mark read from its approved drawing; done / pending per job line.
+// ---------------------------------------------------------------------------
+
+model ProductionJob {
+  id            Int       @id @default(autoincrement())
+  orderId       Int       @map("order_id")
+  order         Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  jobNo         String    @map("job_no")
+  // STOCK (store offcut / spare bar) | RECEIPT (accepted RM lot) | NEW_RM (material still to come)
+  sourceType    String    @map("source_type")
+  sourceId      Int?      @map("source_id")
+  sourceRef     String?   @map("source_ref")
+  sectionKey    String    @map("section_key")
+  sectionLabel  String?   @map("section_label")
+  barLengthMm   Int?      @map("bar_length_mm")
+  bars          Int       @default(0)
+  barsPulled    Int       @default(0) @map("bars_pulled")
+  // Cut lengths of one bar.
+  pattern       Json?
+  cutsPerBar    Int       @default(0) @map("cuts_per_bar")
+  remnantMm     Int       @default(0) @map("remnant_mm")
+  scrapMm       Int       @default(0) @map("scrap_mm")
+  cutMethod     String?   @map("cut_method")
+  location      String?
+  plannedDate   DateTime? @map("planned_date") @db.Date
+  shift         String?
+  holdReason    String?   @map("hold_reason")
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  lines ProductionJobLine[]
+
+  @@index([orderId])
+  @@map("production_jobs")
+}
+
+model ProductionJobLine {
+  id            Int           @id @default(autoincrement())
+  jobId         Int           @map("job_id")
+  job           ProductionJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  markNo        String        @map("mark_no")
+  drawingNo     String?       @map("drawing_no")
+  drawingRev    String?       @map("drawing_rev")
+  drawingMark   String?       @map("drawing_mark")
+  memberName    String?       @map("member_name")
+  lengthMm      Int?          @map("length_mm")
+  piecesPlanned Int           @map("pieces_planned")
+  // JobStep[] from the drawing (lib/planning/jobSteps.ts).
+  steps         Json          @default("[]")
+  holdReason    String?       @map("hold_reason")
+
+  bookings ProductionJobBooking[]
+
+  @@index([jobId])
+  @@map("production_job_lines")
+}
+
+model ProductionJobBooking {
+  id               Int               @id @default(autoincrement())
+  jobLineId        Int               @map("job_line_id")
+  jobLine          ProductionJobLine @relation(fields: [jobLineId], references: [id], onDelete: Cascade)
+  entryDate        DateTime          @map("entry_date") @db.Date
+  shift            String            @default("A")
+  piecesCut        Int               @default(0) @map("pieces_cut")
+  // step key -> units done (holes, bends, ... ; marking in pieces).
+  stepsDone        Json              @default("{}") @map("steps_done")
+  barsPulled       Int               @default(0) @map("bars_pulled")
+  remnantsReturned Int               @default(0) @map("remnants_returned")
+  remarks          String?
+  bookedByName     String?           @map("booked_by_name")
+  createdAt        DateTime          @default(now()) @map("created_at")
+
+  @@index([jobLineId])
+  @@map("production_job_bookings")
+}
+
+// Approved section substitutions (e.g. Lanarsy 65x65x6 -> 75x75x6 accepted 21-11-2026). order_id null = all orders.
+model SectionSubstitution {
+  id            Int       @id @default(autoincrement())
+  orderId       Int?      @map("order_id")
+  fromKey       String    @map("from_key")
+  toKey         String    @map("to_key")
+  note          String?
+  approvedOn    DateTime? @map("approved_on") @db.Date
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  @@map("section_substitutions")
 }

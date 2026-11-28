@@ -1,0 +1,86 @@
+// Client-safe types of the stock-based production plan (Puja 28-11-2026).
+import type { JobStep } from '@/lib/planning/jobSteps';
+
+export type JobStatus = 'NOT_STARTED' | 'IN_PROGRESS' | 'DONE' | 'ON_HOLD';
+export const JOB_STATUS_LABELS: Record<JobStatus, string> = { NOT_STARTED: 'Not started', IN_PROGRESS: 'In progress', DONE: 'Done', ON_HOLD: 'On hold' };
+
+export interface StepProgress extends JobStep {
+  planned: number;
+  done: number;
+  machineCode: string | null;
+  hours: number | null;
+}
+
+export interface JobLineView {
+  id: number;
+  markNo: string;
+  drawingNo: string | null;
+  drawingRev: string | null;
+  drawingMark: string | null;
+  memberName: string | null;
+  lengthMm: number | null;
+  piecesPlanned: number;
+  piecesCut: number;
+  steps: StepProgress[];
+  holdReason: string | null;
+  status: JobStatus;
+  lastUpdate: { date: string; shift: string; by: string | null } | null;
+}
+
+export interface JobView {
+  id: number;
+  jobNo: string;
+  sourceType: 'STOCK' | 'RECEIPT' | 'NEW_RM';
+  sourceRef: string | null;
+  sectionKey: string;
+  sectionLabel: string | null;
+  barLengthMm: number | null;
+  bars: number;
+  barsPulled: number;
+  pattern: number[];
+  cutsPerBar: number;
+  cutsPlanned: number;
+  cutsDone: number;
+  remnantMm: number;
+  scrapMm: number;
+  cutMethod: string | null;
+  location: string | null;
+  plannedDate: string | null;
+  shift: string | null;
+  holdReason: string | null;
+  status: JobStatus;
+  lines: JobLineView[];
+}
+
+export interface PlanSummary {
+  piecesTotal: number;
+  piecesDone: number;
+  cutsTotal: number;
+  cutsDone: number;
+  holes: { label: string; planned: number; done: number }[];
+  stockLines: { fullyUsed: number; partlyUsed: number; notPulled: number };
+  piecesFromStock: number;
+  piecesFromReceipts: number;
+  piecesPendingNewRm: number;
+  machineHours: { op: string; machineCode: string | null; hours: number }[];
+  marksOnHold: number;
+}
+
+export interface ProductionPlanView {
+  orderId: number;
+  poNumber: string;
+  generatedAt: string | null;
+  generatedBy: string | null;
+  jobs: JobView[];
+  summary: PlanSummary;
+  /** Marks held for drawing detail, with what is known about their drawing (for the operations editor). */
+  heldMarks: { markNo: string; drawingNo: string | null; drawingMark: string | null; drawingId: number | null; reason: string }[];
+}
+
+export interface FeatureInput {
+  kind: string;
+  diaMm?: number | null;
+  count?: number | null;
+  bendAngle?: number | null;
+  note?: string | null;
+}

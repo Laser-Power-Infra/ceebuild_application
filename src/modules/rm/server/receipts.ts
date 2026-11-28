@@ -5,11 +5,24 @@ import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
 import { sectionKey as toSectionKey } from '@/lib/bom/parse';
 import { fetchFacet, fetchPage, plain, type FieldSql, type TableSpec } from '@/lib/serverTable';
-import { replan, type CutSettings, type ReplanResult } from '@/lib/planning/cutting';
+import { planIndent, type CutSettings, type IndentPlan, type ReplanResult } from '@/lib/planning/cutting';
+import { mapLots, type DemandPiece, type LotMapping, type MapLotInput, type MapResult } from '@/lib/planning/lotMapping';
+import { familyOf, pickRate } from '@/lib/costing/calc';
+import { allRates } from '@/modules/costing/server/master';
 import { getPlanSettings } from '@/modules/settings/server';
 import type { TablePage, TableQuery } from '@/components/data-table/types';
-import { LOT_DECISIONS, type CuttingPlanView, type LotDecision, type LotRow, type LotsMeta, type ReceiptOptions, type ReceiptView } from '../columns';
-import { audit, loadPlanningInput, lockOrder, type Tx } from './common';
+import {
+  OVERRIDE_DECISIONS,
+  USABLE_DECISIONS,
+  type CuttingPlanView,
+  type LotDecision,
+  type LotRow,
+  type LotsMeta,
+  type ReceiptMappingView,
+  type ReceiptOptions,
+  type ReceiptView,
+} from '../columns';
+import { audit, loadPlanningInput, lockOrder, type PlanningInput, type Tx } from './common';
 import { saveIndent } from './indents';
 
 const sql = Prisma.sql;
@@ -73,7 +86,145 @@ export async function receiptOptions(orderId: number): Promise<ReceiptOptions> {
   };
 }
 
-/** GRN with its lots. Length status is computed here; a SHORT lot defaults to REJECTED. */
+// ------------------------------------------------------------- auto-mapping (Puja 28-11-2026)
+
+interface MappingRun {
+  input: PlanningInput;
+  result: MapResult;
+  scrapLimitPct: number;
+}
+
+type LotRowDb = Awaited<ReturnType<typeof prisma.rmReceiptLot.findMany>>[number];
+
+/**
+ * Mapping input of the order's lots: kg/m, the planned pattern of the ordered length (latest
+ * primary indent), the RM rate for the debit note, and any Admin override / old debit-note decision.
+ */
+export async function lotInputs(tx: Tx | typeof prisma, orderId: number, input: PlanningInput, lots: LotRowDb[]): Promise<MapLotInput[]> {
+  const keys = [...new Set(lots.map((l) => l.sectionKey))];
+  const indent = await tx.rmIndent.findFirst({ where: { orderId, status: { not: 'CANCELLED' }, kind: 'PRIMARY' }, orderBy: { id: 'desc' }, select: { plan: true } });
+  const patterns = ((indent?.plan as unknown as IndentPlan | null)?.patterns ?? []).filter((p) => p.lineType !== 'STOCK');
+  const plannedFor = (key: string, len: number) => {
+    const m = patterns.filter((p) => p.sectionKey === key && p.barLengthMm === len).sort((a, b) => b.count - a.count)[0];
+    return m ? m.cuts.map((c) => c.lengthMm) : null;
+  };
+  const rates = await allRates();
+  const t = new Date().toISOString().slice(0, 10);
+  const rateOf = (key: string) => (pickRate(rates, 'RM_RATE', key, t, false) ?? pickRate(rates, 'RM_RATE', familyOf(key), t, false))?.value ?? null;
+  const kgm = new Map((await tx.sectionMaster.findMany({ where: { sectionKey: { in: keys } }, select: { sectionKey: true, kgPerM: true } })).map((s) => [s.sectionKey, s.kgPerM.toNumber()]));
+  return lots.map((l) => ({
+    id: l.id,
+    sectionKey: l.sectionKey,
+    sectionLabel: l.sectionLabel ?? l.sectionKey,
+    orderedLengthMm: l.orderedLengthMm,
+    measuredLengthMm: l.measuredLengthMm,
+    nos: l.nos,
+    kgPerM: input.sections[l.sectionKey]?.kgPerM ?? kgm.get(l.sectionKey) ?? null,
+    plannedCuts: plannedFor(l.sectionKey, l.orderedLengthMm),
+    ratePerKg: rateOf(l.sectionKey),
+    // An Admin override (remark set) keeps its decision; old DEBIT_NOTE entries keep theirs too.
+    overrideDecision: l.overrideRemark || l.decision === 'DEBIT_NOTE' ? (l.decision as LotDecision) : null,
+  }));
+}
+
+/**
+ * Map every lot of the order against the open demand of its section: this order's BOM pieces
+ * first, then the other open orders (✓ Correct BOM, not cancelled) using that section. Returns
+ * an error text instead when the order cannot be planned yet (no / draft BOM).
+ */
+async function computeMapping(tx: Tx | typeof prisma, orderId: number): Promise<MappingRun | { error: string }> {
+  const lots = await tx.rmReceiptLot.findMany({ where: { receipt: { orderId } }, orderBy: { id: 'asc' } });
+  let input: PlanningInput;
+  try {
+    input = await loadPlanningInput(tx, orderId);
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+  const settings = await getPlanSettings();
+  const order = await tx.order.findUnique({ where: { id: orderId }, select: { poNumber: true } });
+  const demand: Record<string, DemandPiece[]> = {};
+  for (const p of input.pieces) (demand[p.sectionKey] ??= []).push({ orderId, poNumber: order?.poNumber ?? '', markNo: p.markNo, lengthMm: p.lengthMm, qty: p.qty, sectionKey: p.sectionKey });
+  const keys = [...new Set(lots.map((l) => l.sectionKey))];
+  if (keys.length) {
+    const other = await tx.$queryRaw<{ orderId: number; poNumber: string; markNo: string | null; sectionKey: string; lengthMm: number; qty: number }[]>(sql`
+      SELECT o.id AS "orderId", o.po_number AS "poNumber", p.mark_no AS "markNo", p.section_key AS "sectionKey", p.length_mm AS "lengthMm", round(p.total_qty)::int AS qty
+      FROM orders o
+      JOIN bom_uploads u ON u.id = (SELECT max(x.id) FROM bom_uploads x WHERE x.order_id = o.id) AND u.status = 'CORRECT'
+      JOIN bom_pieces p ON p.upload_id = u.id
+      WHERE o.id <> ${orderId} AND o.cancel_status IS NULL AND p.section_key IN (${Prisma.join(keys)}) AND p.length_mm > 0 AND p.total_qty > 0
+      ORDER BY o.po_date, o.id, p.row_no`);
+    for (const p of other) (demand[p.sectionKey] ??= []).push({ orderId: p.orderId, poNumber: p.poNumber, markNo: (p.markNo ?? '').toUpperCase(), lengthMm: p.lengthMm, qty: p.qty, sectionKey: p.sectionKey });
+  }
+  const mapIn = await lotInputs(tx, orderId, input, lots);
+  const result = mapLots(mapIn, demand, {
+    kerfMm: settings.kerfMm,
+    endAllowanceMm: settings.endAllowanceMm,
+    minOffcutMm: settings.minOffcutMm,
+    scrapLimitPct: settings.replanScrapLimitPct,
+    ownOrderId: orderId,
+  });
+  return { input, result, scrapLimitPct: settings.replanScrapLimitPct };
+}
+
+/** Re-run the mapping and store each lot's decision, reason, mapping and debit note value. */
+async function remapOrder(tx: Tx, orderId: number) {
+  const run = await computeMapping(tx, orderId);
+  if ('error' in run) return run;
+  for (const m of run.result.lots) {
+    await tx.rmReceiptLot.update({
+      where: { id: m.lotId },
+      data: {
+        decision: m.decision,
+        autoDecision: m.autoDecision,
+        decisionReason: m.reason.slice(0, 2000),
+        mapping: m as unknown as Prisma.InputJsonValue,
+        debitKg: m.debitKg || null,
+        debitAmount: m.debitAmount,
+      },
+    });
+  }
+  return run;
+}
+
+/** Result screen data: rejected lengths, shortfall after mapping (+ proposed indent), debit notes. */
+export async function receiptMapping(orderId: number): Promise<ReceiptMappingView> {
+  const settings = await getPlanSettings();
+  const empty: ReceiptMappingView = { error: null, scrapLimitPct: settings.replanScrapLimitPct, rejected: [], debitNotes: [], shortfall: [], proposed: [], proposedWtKg: 0 };
+  const n = await prisma.rmReceiptLot.count({ where: { receipt: { orderId } } });
+  if (n === 0) return empty;
+  const run = await computeMapping(prisma, orderId);
+  if ('error' in run) return { ...empty, error: run.error };
+  const own = run.result.shortfall.filter((p) => p.orderId === orderId);
+  const label = (k: string) => run.input.sections[k]?.label ?? k;
+  const byMark = new Map<string, ReceiptMappingView['shortfall'][number]>();
+  for (const p of own) {
+    const sk = p.sectionKey ?? '';
+    const id = `${sk}|${p.markNo}|${p.lengthMm}`;
+    const cur = byMark.get(id);
+    if (cur) cur.qty += p.qty;
+    else byMark.set(id, { sectionKey: sk, sectionLabel: label(sk), markNo: p.markNo, lengthMm: p.lengthMm, qty: p.qty });
+  }
+  const shortfall = [...byMark.values()].sort((a, b) => a.sectionLabel.localeCompare(b.sectionLabel) || b.lengthMm - a.lengthMm);
+  let proposed: ReceiptMappingView['proposed'] = [];
+  let proposedWtKg = 0;
+  if (shortfall.length) {
+    try {
+      const plan = planIndent(
+        shortfall.map((s) => ({ markNo: s.markNo, sectionKey: s.sectionKey, lengthMm: s.lengthMm, qty: s.qty })),
+        run.input.sections,
+        run.input.settings,
+        'MIXED',
+      );
+      proposed = plan.lines.map((l) => ({ sectionLabel: l.sectionLabel, barLengthMm: l.barLengthMm, lineType: l.lineType, forMark: l.forMark, bars: l.bars + l.bufferBars, wtKg: l.wtKg }));
+      proposedWtKg = plan.totals.wtKg;
+    } catch (e) {
+      return { ...empty, rejected: run.result.rejected, debitNotes: run.result.debitNotes, shortfall, error: `Shortfall indent: ${(e as Error).message}` };
+    }
+  }
+  return { error: null, scrapLimitPct: run.scrapLimitPct, rejected: run.result.rejected, debitNotes: run.result.debitNotes, shortfall, proposed, proposedWtKg };
+}
+
+/** GRN with its lots. Every lot is saved as "Received – pending mapping", then auto-mapped (no rejection at entry). */
 export async function addReceipt(orderId: number, i: Input, user: AuthUser) {
   const settings = await getPlanSettings();
   return prisma.$transaction(async (tx) => {
@@ -104,8 +255,6 @@ export async function addReceipt(orderId: number, i: Input, user: AuthUser) {
         const measured = int(l.measuredLengthMm, `${label}: measured length (mm)`, 100, 20000);
         const nos = int(l.nos, `${label}: nos`, 1, 1_000_000);
         const status = lengthStatusOf(ordered, measured, settings.tolPlusMm);
-        const wanted = String(l.decision ?? '').toUpperCase();
-        const decision: LotDecision = (LOT_DECISIONS as readonly string[]).includes(wanted) ? (wanted as LotDecision) : status === 'SHORT' ? 'REJECTED' : 'ACCEPTED';
         return {
           sectionKey: key,
           sectionLabel: sections.get(key) ?? key,
@@ -115,8 +264,8 @@ export async function addReceipt(orderId: number, i: Input, user: AuthUser) {
           wtKg: optKg(l.wtKg, `${label}: wt`),
           heatNo: str(l.heatNo, 50),
           lengthStatus: status,
-          decision,
-          debitNoteNo: decision === 'DEBIT_NOTE' ? str(l.debitNoteNo, 100) : null,
+          decision: 'PENDING',
+          debitNoteNo: null,
           remarks: str(l.remarks, 500),
         };
       });
@@ -140,32 +289,52 @@ export async function addReceipt(orderId: number, i: Input, user: AuthUser) {
     await audit(tx, user, 'rm_receipts', receipt.id, 'ALL_FIELDS', 'NONE (New Record)', { orderId, receiptNo, indentId, lots });
 
     const notes: string[] = [];
-    const short = lots.filter((l) => l.lengthStatus === 'SHORT');
+    const run = await remapOrder(tx, orderId);
+    if ('error' in run) notes.push(`Lots saved as "Received – pending mapping": ${run.error}`);
+    else {
+      const newIds = new Set((await tx.rmReceiptLot.findMany({ where: { receiptId: receipt.id }, select: { id: true } })).map((l) => l.id));
+      const mine = run.result.lots.filter((m) => newIds.has(m.lotId));
+      const rp = mine.filter((m) => m.decision === 'ACCEPTED_REPLANNED');
+      const rj = mine.filter((m) => m.decision === 'REJECTED');
+      if (rp.length) notes.push(`${rp.length} short lot(s) accepted re-planned (debit note for the short length).`);
+      if (rj.length) notes.push(`${rj.length} lot(s) rejected in whole: ${rj.map((m) => `${m.sectionLabel} ${m.measuredLengthMm} mm x ${m.nos}`).join(', ')}. See the reason on the lot.`);
+    }
     const over = lots.filter((l) => l.lengthStatus === 'OVER_TOL');
-    if (short.length) notes.push(`${short.length} lot(s) below the ordered length (${short.map((l) => `${l.sectionLabel} ${l.measuredLengthMm}/${l.orderedLengthMm} mm`).join(', ')}): reject or raise a debit note.`);
     if (over.length) notes.push(`${over.length} lot(s) longer than ordered + ${settings.tolPlusMm} mm: accepted, check the supplier's invoice weight.`);
     return { id: receipt.id, warning: notes.length ? notes.join(' ') : null };
   });
 }
 
-/** Change a lot's decision (and debit note no). Short lots can never be marked plain "Accepted". */
+/**
+ * Lot decision change. "AUTO" (or the same decision) only sets the debit note no; "AUTO" also
+ * clears an override. Any other decision is an Admin override of the WHOLE lot with a remark (audited).
+ */
 export async function updateLot(lotId: number, i: Input, user: AuthUser) {
   return prisma.$transaction(async (tx) => {
     const lot = await tx.rmReceiptLot.findUnique({ where: { id: lotId }, include: { receipt: { select: { id: true, orderId: true } } } });
     if (!lot) throw new UserError('Lot not found.');
     await lockOrder(tx, lot.receipt.orderId);
-    const wanted = String(i.decision ?? '').toUpperCase();
-    if (!(LOT_DECISIONS as readonly string[]).includes(wanted)) throw new UserError('Choose Accepted, Rejected or Accepted on debit note.');
-    const decision = wanted as LotDecision;
-    if (lot.lengthStatus === 'SHORT' && decision === 'ACCEPTED') {
-      throw new UserError('A short lot cannot be accepted as is (no negative tolerance). Reject it or accept it on a debit note.');
+    const wanted = String(i.decision ?? 'AUTO').toUpperCase();
+    const debitNoteNo = str(i.debitNoteNo, 100);
+    const remark = str(i.remark, 1000);
+    if (wanted === 'AUTO' || wanted === lot.decision) {
+      const clear = wanted === 'AUTO' && !!lot.overrideRemark;
+      if (clear && user.role !== 'Admin') throw new UserError('Only an Admin can clear an override.');
+      await tx.rmReceiptLot.update({ where: { id: lotId }, data: { debitNoteNo, ...(clear ? { overrideRemark: null, overrideByName: null, decision: 'PENDING' } : {}) } });
+      if (debitNoteNo !== lot.debitNoteNo) await audit(tx, user, 'rm_receipt_lots', lotId, 'debit_note_no', lot.debitNoteNo, debitNoteNo);
+      if (clear) await audit(tx, user, 'rm_receipt_lots', lotId, 'override', `${lot.decision}: ${lot.overrideRemark}`, 'cleared (auto decision)');
+    } else {
+      if (user.role !== 'Admin') throw new UserError('Only an Admin can override the lot decision.');
+      if (!(OVERRIDE_DECISIONS as readonly string[]).includes(wanted)) throw new UserError('Choose Accept, Accept – re-planned or Reject.');
+      if (!remark) throw new UserError('Give the reason for the override (remark).');
+      if (lot.lengthStatus === 'SHORT' && wanted === 'ACCEPTED') throw new UserError('A short lot cannot be accepted as is (no negative tolerance). Use Accept – re-planned (debit note) or Reject.');
+      await tx.rmReceiptLot.update({ where: { id: lotId }, data: { decision: wanted, overrideRemark: remark, overrideByName: user.name, debitNoteNo } });
+      await audit(tx, user, 'rm_receipt_lots', lotId, 'decision (Admin override)', `${lot.decision} (auto ${lot.autoDecision ?? '–'})`, `${wanted}: ${remark}`);
     }
-    const debitNoteNo = decision === 'DEBIT_NOTE' ? str(i.debitNoteNo, 100) : null;
-    await tx.rmReceiptLot.update({ where: { id: lotId }, data: { decision, debitNoteNo } });
     await tx.rmReceipt.update({ where: { id: lot.receipt.id }, data: { updatedAt: new Date() } });
-    await audit(tx, user, 'rm_receipt_lots', lotId, 'decision', `${lot.decision}${lot.debitNoteNo ? ` (${lot.debitNoteNo})` : ''}`, `${decision}${debitNoteNo ? ` (${debitNoteNo})` : ''}`);
+    await remapOrder(tx, lot.receipt.orderId);
     return { id: lotId };
-  });
+  }, PLAN_TX);
 }
 
 /** Admin: delete a receipt with its lots. */
@@ -209,6 +378,13 @@ export async function listOrderReceipts(orderId: number): Promise<ReceiptView[]>
       heatNo: l.heatNo,
       lengthStatus: l.lengthStatus as 'OK' | 'SHORT' | 'OVER_TOL',
       decision: l.decision as LotDecision,
+      autoDecision: (l.autoDecision as LotDecision | null) ?? null,
+      decisionReason: l.decisionReason,
+      overrideRemark: l.overrideRemark,
+      overrideByName: l.overrideByName,
+      mapping: (l.mapping as unknown as LotMapping | null) ?? null,
+      debitKg: n(l.debitKg),
+      debitAmount: n(l.debitAmount),
       debitNoteNo: l.debitNoteNo,
       remarks: l.remarks,
     })),
@@ -223,10 +399,10 @@ interface StoredPlanSettings extends CutSettings {
   lotsSignature: string;
 }
 
-/** Usable lots: ACCEPTED, or accepted on a DEBIT_NOTE (bars are in the yard, paid less). REJECTED lots go back. */
+/** Usable lots: Accept, Accept – re-planned (debit note) and old debit-note lots. Rejected / pending lots are not cut. */
 async function usableLots(tx: Tx | typeof prisma, orderId: number) {
   const lots = await tx.rmReceiptLot.findMany({
-    where: { receipt: { orderId }, decision: { in: ['ACCEPTED', 'DEBIT_NOTE'] } },
+    where: { receipt: { orderId }, decision: { in: [...USABLE_DECISIONS] } },
     select: { sectionKey: true, measuredLengthMm: true, nos: true },
     orderBy: [{ sectionKey: 'asc' }, { measuredLengthMm: 'asc' }, { id: 'asc' }],
   });
@@ -234,16 +410,77 @@ async function usableLots(tx: Tx | typeof prisma, orderId: number) {
   return { lots: lots.map((l) => ({ sectionKey: l.sectionKey, lengthMm: l.measuredLengthMm, nos: l.nos })), signature };
 }
 
+/**
+ * Cutting plan from the lot mapping: patterns of the usable lots, marks balance of this order,
+ * store remnants, and the shortfall as a supplementary indent in exact order lengths (MIXED rules).
+ * Pieces cut for another open order are shown with "PO <no> /" before the mark (transfer).
+ */
+function replanFromMapping(run: MappingRun, orderId: number): ReplanResult {
+  const usable = run.result.lots.filter((m) => (USABLE_DECISIONS as readonly string[]).includes(m.decision));
+  const patterns: ReplanResult['patterns'] = [];
+  const offcuts = new Map<string, ReplanResult['offcuts'][number]>();
+  const unusedBars: ReplanResult['unusedBars'] = [];
+  const label = (k: string) => run.input.sections[k]?.label ?? k;
+  const warnings: string[] = [];
+  for (const m of usable) {
+    for (const p of m.patterns) {
+      patterns.push({
+        sectionKey: m.sectionKey,
+        sectionLabel: label(m.sectionKey),
+        barLengthMm: m.measuredLengthMm,
+        lineType: 'STANDARD',
+        cuts: p.cuts.map((c) => ({ markNo: c.orderId === orderId ? c.markNo : `PO ${c.poNumber} / ${c.markNo}`, lengthMm: c.lengthMm })),
+        count: p.bars,
+        offcutMm: p.remnantMm,
+        source: m.method === 'AS_PLANNED' ? 'EXACT' : 'BEST_FIT',
+      });
+      if (p.remnantMm > 0) {
+        const k = `${m.sectionKey}|${p.remnantMm}`;
+        const cur = offcuts.get(k);
+        if (cur) cur.count += p.bars;
+        else offcuts.set(k, { sectionKey: m.sectionKey, sectionLabel: label(m.sectionKey), lengthMm: p.remnantMm, count: p.bars });
+      }
+      const other = p.takes.filter((t) => t.orderId !== orderId);
+      if (other.length) warnings.push(`${label(m.sectionKey)} ${m.measuredLengthMm} mm: ${other.reduce((a, t) => a + t.qty, 0)} pcs cut for other orders (${[...new Set(other.map((t) => t.poNumber))].join(', ')}) – transfer.`);
+    }
+    if (m.unusedBars > 0) unusedBars.push({ sectionKey: m.sectionKey, sectionLabel: label(m.sectionKey), lengthMm: m.measuredLengthMm, count: m.unusedBars });
+  }
+  const short = new Map<string, number>();
+  for (const p of run.result.shortfall) if (p.orderId === orderId) short.set(`${p.markNo}|${p.lengthMm}`, (short.get(`${p.markNo}|${p.lengthMm}`) ?? 0) + p.qty);
+  const marks: ReplanResult['marks'] = run.input.pieces.map((p) => {
+    const s = Math.min(p.qty, short.get(`${p.markNo}|${p.lengthMm}`) ?? 0);
+    short.set(`${p.markNo}|${p.lengthMm}`, (short.get(`${p.markNo}|${p.lengthMm}`) ?? 0) - s);
+    return { sectionKey: p.sectionKey, sectionLabel: label(p.sectionKey), markNo: p.markNo, lengthMm: p.lengthMm, required: p.qty, planned: p.qty - s, short: s };
+  });
+  const shortPieces = marks.filter((m) => m.short > 0).map((m) => ({ markNo: m.markNo, sectionKey: m.sectionKey, lengthMm: m.lengthMm, qty: m.short }));
+  const supplementary = shortPieces.length ? planIndent(shortPieces, run.input.sections, run.input.settings, 'MIXED') : null;
+  return {
+    patterns,
+    marks,
+    offcuts: [...offcuts.values()],
+    unusedBars,
+    piecesPlanned: marks.reduce((a, m) => a + m.planned, 0),
+    piecesShort: marks.reduce((a, m) => a + m.short, 0),
+    supplementary,
+    warnings,
+  };
+}
+
 /** Plan the BOM on the RM actually received (accepted lots) and save it as the order's current cutting plan. */
 export async function runReplan(orderId: number, user: AuthUser) {
   return prisma.$transaction(async (tx) => {
     await lockOrder(tx, orderId);
+    // Latest receipts and the open demand decide every lot first (Puja 28-11).
+    await remapOrder(tx, orderId);
     const input = await loadPlanningInput(tx, orderId);
     const { lots, signature } = await usableLots(tx, orderId);
-    if (lots.length === 0) throw new UserError('No accepted RM lots yet. Enter the RM receipt first.');
+    if (lots.length === 0) throw new UserError('No accepted RM lots: every lot is rejected or pending. See the reason on each lot.');
+    // The cutting plan follows the lot mapping (same patterns the decision was taken on).
+    const run = await computeMapping(tx, orderId);
+    if ('error' in run) throw new UserError(run.error);
     let result: ReplanResult;
     try {
-      result = replan(lots, input.pieces, input.sections, input.settings);
+      result = replanFromMapping(run, orderId);
     } catch (e) {
       throw new UserError(`Re-plan failed: ${(e as Error).message}`);
     }
@@ -348,7 +585,7 @@ const LOT_SPEC: TableSpec = {
     wtKg: { text: sql`l.wt_kg::text`, raw: sql`l.wt_kg::float`, kind: 'number', searchable: false },
     heatNo: txt(sql`l.heat_no`),
     lengthStatus: txt(sql`(CASE l.length_status WHEN 'SHORT' THEN 'Short' WHEN 'OVER_TOL' THEN 'Over tolerance' ELSE 'OK' END)`),
-    decision: txt(sql`(CASE l.decision WHEN 'REJECTED' THEN 'Rejected' WHEN 'DEBIT_NOTE' THEN 'Accepted on debit note' ELSE 'Accepted' END)`),
+    decision: txt(sql`(CASE l.decision WHEN 'REJECTED' THEN 'Reject (whole lot)' WHEN 'DEBIT_NOTE' THEN 'Accepted on debit note' WHEN 'ACCEPTED_REPLANNED' THEN 'Accept – re-planned' WHEN 'PENDING' THEN 'Pending mapping' ELSE 'Accept' END)`),
     debitNoteNo: txt(sql`l.debit_note_no`),
   },
 };

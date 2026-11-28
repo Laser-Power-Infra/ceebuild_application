@@ -12,6 +12,7 @@ import {
   listLots,
   listLotsFacet,
   listOrderReceipts,
+  receiptMapping,
   receiptOptions,
   runReplan,
   updateLot,
@@ -49,6 +50,9 @@ export async function listIndentsFacetAction(key: unknown, query: unknown) {
 // ---- receipts + re-plan
 export async function listOrderReceiptsAction(orderId: unknown) {
   return read(() => listOrderReceipts(toId(orderId, 'order')));
+}
+export async function receiptMappingAction(orderId: unknown) {
+  return read(() => receiptMapping(toId(orderId, 'order')));
 }
 export async function receiptOptionsAction(orderId: unknown) {
   return read(() => receiptOptions(toId(orderId, 'order')));

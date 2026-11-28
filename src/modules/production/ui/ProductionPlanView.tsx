@@ -1,0 +1,417 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Plus, Printer, RefreshCw, Trash2 } from 'lucide-react';
+import { Kpi, fmtNum } from '@/components/ServerTable';
+import { Modal, FormError, fieldCls, labelCls } from '@/components/Modal';
+import { Button } from '@/components/ui/button';
+import { bookJobLineAction, generateProductionPlanAction, orderProductionPlanAction, releaseLineHoldAction, scheduleJobAction, setMarkOperationsAction } from '@/app/actions/production';
+import { FEATURE_KINDS, FEATURE_LABELS } from '@/lib/planning/jobSteps';
+import { Badge, Card, Notice, type Tone } from '@/modules/rm/ui/parts';
+import { JOB_STATUS_LABELS, type JobLineView, type JobStatus, type JobView, type ProductionPlanView as PlanView } from '../jobTypes';
+
+const TONE: Record<JobStatus, Tone> = { NOT_STARTED: 'slate', IN_PROGRESS: 'blue', DONE: 'green', ON_HOLD: 'amber' };
+const SRC: Record<JobView['sourceType'], string> = { STOCK: 'Store stock', RECEIPT: 'RM receipt', NEW_RM: 'New RM' };
+const today = () => new Date().toISOString().slice(0, 10);
+const esc = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+
+/** Printable job card for the factory: what to pull, how to cut, holes by size, next operations, remnant. */
+function printJobCard(plan: PlanView, jobs: JobView[]) {
+  const w = window.open('', '_blank');
+  if (!w) return;
+  const rows = jobs
+    .filter((j) => j.sourceType !== 'NEW_RM')
+    .map((j) => {
+      const lines = j.lines
+        .map(
+          (l) =>
+            `<tr><td>${esc(l.markNo)}<br><small>${esc(l.drawingNo ?? '')} ${l.drawingRev ? `rev ${esc(l.drawingRev)}` : ''} ${esc(l.memberName ?? '')}</small></td><td>${l.lengthMm ?? ''}</td><td>${l.piecesPlanned}</td><td>${l.steps
+              .filter((s) => s.key !== 'CUT')
+              .map((s) => `${esc(s.label)}: ${s.perPiece}/pc = ${s.planned}`)
+              .join('<br>')}</td><td>${l.holdReason ? `<b>HOLD:</b> ${esc(l.holdReason)}` : ''}</td></tr>`,
+        )
+        .join('');
+      return `<h3>${esc(j.jobNo)} · ${esc(SRC[j.sourceType])}: ${esc(j.sourceRef)}${j.location ? ` · location ${esc(j.location)}` : ''}</h3>
+        <p>${esc(j.sectionLabel)} · pull <b>${j.bars - j.barsPulled}</b> bar(s) of ${j.barLengthMm} mm · pattern <b>${j.pattern.join(' + ')}</b> · ${j.cutsPerBar} cut(s)/bar, ${j.cutsPlanned} total · ${esc(j.cutMethod)} · remnant ${j.remnantMm >= 300 ? `${j.remnantMm} mm → return to store` : `${j.scrapMm} mm scrap`}${j.plannedDate ? ` · planned ${j.plannedDate} shift ${j.shift ?? ''}` : ''}</p>
+        <table><tr><th>Mark / drawing</th><th>Length</th><th>Pcs</th><th>Operations (from drawing)</th><th></th></tr>${lines}</table>`;
+    })
+    .join('');
+  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Job card ${esc(plan.poNumber)}</title><style>body{font:12px Arial;margin:16px}table{border-collapse:collapse;width:100%;margin-bottom:12px}td,th{border:1px solid #999;padding:3px 5px;text-align:left;vertical-align:top}h3{margin:14px 0 2px}p{margin:2px 0 6px}</style></head><body><h2>Ceebuild – Job card · PO ${esc(plan.poNumber)}</h2><p>Printed ${new Date().toLocaleString('en-IN')} · sequence: cutting → punching/drilling → notching/bending → welding → numbering</p>${rows || '<p>No job with material in hand.</p>'}<script>window.print()</script></body></html>`);
+  w.document.close();
+}
+
+export function ProductionPlanView({ orderId, role, onChanged }: { orderId: number; role: string; onChanged?: () => void }) {
+  const canEdit = role === 'Admin' || role === 'User';
+  const [plan, setPlan] = useState<PlanView | null>(null);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [group, setGroup] = useState<'source' | 'drawing'>('source');
+  const [showDone, setShowDone] = useState(false);
+  const [booking, setBooking] = useState<{ job: JobView; line: JobLineView } | null>(null);
+  const [ops, setOps] = useState<PlanView['heldMarks'][number] | null>(null);
+
+  const load = useCallback(async () => {
+    const r = await orderProductionPlanAction(orderId);
+    if (r.success) setPlan(r.data);
+    else setError(r.error);
+  }, [orderId]);
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const generate = async () => {
+    setBusy(true);
+    setError('');
+    const r = await generateProductionPlanAction(orderId);
+    setBusy(false);
+    if (!r.success) return setError(r.error);
+    setNotice(`Plan made: ${r.data.fromStock} pcs from store stock, ${r.data.fromReceipts} pcs from RM received, ${r.data.pendingNewRm} pcs pending new RM${r.data.kept ? ` (${r.data.kept} booked job(s) kept)` : ''}.`);
+    await load();
+    onChanged?.();
+  };
+
+  const rows = useMemo(() => {
+    if (!plan) return [];
+    const flat = plan.jobs.flatMap((j) => j.lines.map((l) => ({ job: j, line: l })));
+    const shown = showDone ? flat : flat.filter((x) => x.line.status !== 'DONE');
+    // Pending first; done at the bottom.
+    const rank = (s: JobStatus) => (s === 'DONE' ? 2 : s === 'ON_HOLD' ? 1 : 0);
+    return [...shown].sort((a, b) => {
+      if (group === 'drawing') return (a.line.drawingNo ?? '').localeCompare(b.line.drawingNo ?? '') || a.line.markNo.localeCompare(b.line.markNo) || rank(a.line.status) - rank(b.line.status);
+      return rank(a.line.status) - rank(b.line.status) || a.job.id - b.job.id;
+    });
+  }, [plan, group, showDone]);
+
+  if (!plan) return <p className="text-sm text-slate-500">{error || 'Loading production plan…'}</p>;
+  const s = plan.summary;
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap gap-3">
+        <Kpi label="Pieces done / total" value={`${fmtNum(s.piecesDone, 0)} / ${fmtNum(s.piecesTotal, 0)}`} tone="green" />
+        <Kpi label="Cuts done / total" value={`${fmtNum(s.cutsDone, 0)} / ${fmtNum(s.cutsTotal, 0)}`} />
+        {s.holes.map((h) => (
+          <Kpi key={h.label} label={`${h.label} done / total`} value={`${fmtNum(h.done, 0)} / ${fmtNum(h.planned, 0)}`} />
+        ))}
+        <Kpi label="Stock lines used / part / not pulled" value={`${s.stockLines.fullyUsed} / ${s.stockLines.partlyUsed} / ${s.stockLines.notPulled}`} />
+        <Kpi label="Pcs from stock / RM received" value={`${fmtNum(s.piecesFromStock, 0)} / ${fmtNum(s.piecesFromReceipts, 0)}`} />
+        <Kpi label="Pending from new RM" value={fmtNum(s.piecesPendingNewRm, 0)} tone={s.piecesPendingNewRm ? 'red' : undefined} />
+        <Kpi label="Marks on hold" value={fmtNum(s.marksOnHold, 0)} tone={s.marksOnHold ? 'red' : undefined} />
+      </div>
+      <FormError error={error} />
+      {notice && <Notice tone="green">{notice}</Notice>}
+
+      <Card
+        title="Production plan (stock → member, cuts and drawing operations)"
+        actions={
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" onClick={() => printJobCard(plan, plan.jobs)} disabled={!plan.jobs.length}>
+              <Printer /> Job card
+            </Button>
+            {canEdit && (
+              <Button onClick={() => void generate()} disabled={busy}>
+                <RefreshCw /> {busy ? 'Planning…' : plan.jobs.length ? 'Re-generate' : 'Generate plan'}
+              </Button>
+            )}
+          </div>
+        }
+      >
+        <p className="mb-2 text-xs text-slate-500">
+          Store stock (offcuts and spare bars) first, then accepted RM lots, then new RM. Operations of each mark come from its approved drawing; a mark without drawing detail is
+          held, never assumed. Re-generate keeps jobs that already have bookings. {plan.generatedAt ? `Made ${new Date(plan.generatedAt).toLocaleString('en-IN')} by ${plan.generatedBy ?? '–'}.` : ''}
+        </p>
+        {plan.heldMarks.length > 0 && (
+          <Notice tone="amber">
+            {plan.heldMarks.length} drawing mark(s) held – enter their operations from the approved drawing:{' '}
+            {plan.heldMarks.slice(0, 40).map((h) => (
+              <button key={`${h.drawingNo}|${h.drawingMark}`} type="button" className="mr-2 underline" disabled={!h.drawingId || !canEdit} onClick={() => setOps(h)} title={h.reason}>
+                {h.drawingNo}/{h.drawingMark}
+              </button>
+            ))}
+            {plan.heldMarks.length > 40 ? '…' : ''}
+          </Notice>
+        )}
+        {s.machineHours.length > 0 && (
+          <p className="my-2 text-xs text-slate-600">
+            Machine load: {s.machineHours.map((m) => `${m.op} ${m.machineCode ?? '(no machine)'} ${m.hours} h`).join(' · ')}
+          </p>
+        )}
+        <div className="my-2 flex flex-wrap items-center gap-3 text-xs">
+          <label className="flex items-center gap-1">
+            Group by
+            <select className="rounded border border-slate-300 px-1 py-0.5" value={group} onChange={(e) => setGroup(e.target.value as 'source' | 'drawing')}>
+              <option value="source">Source stock line</option>
+              <option value="drawing">Order / drawing</option>
+            </select>
+          </label>
+          <label className="flex items-center gap-1">
+            <input type="checkbox" checked={showDone} onChange={(e) => setShowDone(e.target.checked)} /> Show done lines
+          </label>
+        </div>
+        {plan.jobs.length === 0 ? (
+          <p className="text-sm text-slate-600">No plan yet. Click Generate plan (needs a ✓ Correct BOM).</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="min-w-full text-xs">
+              <thead className="text-left text-slate-500">
+                <tr>
+                  {['Job / source', 'Bar & pattern', 'Mark / drawing', 'Len', 'Pieces plan | cut | pending', 'Operations plan | done', 'Status', 'Last update', ''].map((h) => (
+                    <th key={h} className="px-2 py-1 font-bold">{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map(({ job, line }) => (
+                  <tr key={line.id} className="border-t border-slate-100 align-top">
+                    <td className="px-2 py-1">
+                      <strong>{job.jobNo}</strong>
+                      <div className="text-slate-500">{SRC[job.sourceType]}</div>
+                      <div className="max-w-[14rem] text-slate-500">{job.sourceRef}</div>
+                      {job.location && <div className="text-slate-500">at {job.location}</div>}
+                    </td>
+                    <td className="px-2 py-1">
+                      {job.barLengthMm ? (
+                        <>
+                          <div>
+                            {job.sectionLabel} · {job.barLengthMm} mm × {job.bars} (pulled {job.barsPulled})
+                          </div>
+                          <div className="font-semibold">{job.pattern.join(' + ')}</div>
+                          <div className="text-slate-500">
+                            {job.cutsPerBar} cut/bar · cuts {job.cutsDone}/{job.cutsPlanned} · {job.cutMethod} · {job.remnantMm ? `remnant ${job.remnantMm} → store` : `scrap ${job.scrapMm} mm`}
+                          </div>
+                          {canEdit && <ScheduleCell job={job} onSaved={load} />}
+                        </>
+                      ) : (
+                        <span className="text-slate-500">{job.sectionLabel} · material to come</span>
+                      )}
+                    </td>
+                    <td className="px-2 py-1">
+                      <div className="font-semibold">{line.markNo}</div>
+                      <div className="text-slate-500">
+                        {line.drawingNo ?? '–'} {line.drawingRev ? `rev ${line.drawingRev}` : ''} · {line.memberName ?? ''}
+                      </div>
+                    </td>
+                    <td className="px-2 py-1 tabular-nums">{line.lengthMm}</td>
+                    <td className="px-2 py-1 tabular-nums">
+                      {line.piecesPlanned} | {line.piecesCut} | {line.piecesPlanned - line.piecesCut}
+                    </td>
+                    <td className="px-2 py-1">
+                      {line.steps
+                        .filter((st) => st.key !== 'CUT')
+                        .map((st) => (
+                          <div key={st.key} className={st.done >= st.planned ? 'text-emerald-700' : ''}>
+                            {st.label}: {st.done}/{st.planned}
+                            {st.machineCode ? <span className="text-slate-400"> · {st.machineCode}{st.hours ? ` ${st.hours} h` : ''}</span> : null}
+                          </div>
+                        ))}
+                    </td>
+                    <td className="px-2 py-1">
+                      <Badge tone={TONE[line.status]}>{JOB_STATUS_LABELS[line.status]}</Badge>
+                      {line.holdReason && <div className="mt-0.5 max-w-[14rem] text-amber-800">{line.holdReason}</div>}
+                    </td>
+                    <td className="px-2 py-1 text-slate-500">{line.lastUpdate ? `${line.lastUpdate.date} ${line.lastUpdate.shift} · ${line.lastUpdate.by ?? ''}` : '–'}</td>
+                    <td className="px-2 py-1">
+                      {canEdit && !line.holdReason && line.status !== 'DONE' && (
+                        <Button size="sm" variant="outline" onClick={() => setBooking({ job, line })}>
+                          Book
+                        </Button>
+                      )}
+                      {role === 'Admin' && line.holdReason && /review/.test(line.holdReason) && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={async () => {
+                            const remark = window.prompt('Pieces on the old drawing revision checked? Remark:');
+                            if (!remark) return;
+                            const r = await releaseLineHoldAction(line.id, remark);
+                            if (!r.success) setError(r.error);
+                            await load();
+                          }}
+                        >
+                          Release
+                        </Button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+
+      {booking && (
+        <BookingModal
+          job={booking.job}
+          line={booking.line}
+          onClose={() => setBooking(null)}
+          onSaved={async () => {
+            setBooking(null);
+            await load();
+            onChanged?.();
+          }}
+        />
+      )}
+      {ops && ops.drawingId && (
+        <OperationsModal
+          orderId={orderId}
+          held={ops}
+          onClose={() => setOps(null)}
+          onSaved={async (n) => {
+            setOps(null);
+            setNotice(`Operations saved from the drawing; ${n} job line(s) updated.`);
+            await load();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function ScheduleCell({ job, onSaved }: { job: JobView; onSaved: () => void }) {
+  const [d, setD] = useState(job.plannedDate ?? '');
+  const [sh, setSh] = useState(job.shift ?? '');
+  const save = async (nd: string, ns: string) => {
+    await scheduleJobAction(job.id, { plannedDate: nd, shift: ns });
+    onSaved();
+  };
+  return (
+    <div className="mt-1 flex items-center gap-1">
+      <input type="date" aria-label="Planned date" className="rounded border border-slate-300 px-1 py-0.5" value={d} onChange={(e) => { setD(e.target.value); void save(e.target.value, sh); }} />
+      <select aria-label="Shift" className="rounded border border-slate-300 px-1 py-0.5" value={sh} onChange={(e) => { setSh(e.target.value); void save(d, e.target.value); }}>
+        <option value="">Shift</option>
+        <option value="A">A</option>
+        <option value="B">B</option>
+        <option value="C">C</option>
+      </select>
+    </div>
+  );
+}
+
+function BookingModal({ job, line, onClose, onSaved }: { job: JobView; line: JobLineView; onClose: () => void; onSaved: () => void }) {
+  const [date, setDate] = useState(today());
+  const [shift, setShift] = useState('A');
+  const [cut, setCut] = useState('');
+  const [steps, setSteps] = useState<Record<string, string>>({});
+  const [bars, setBars] = useState('');
+  const [rem, setRem] = useState('');
+  const [remarks, setRemarks] = useState('');
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  return (
+    <Modal title={`Book: ${job.jobNo} · ${line.markNo}`} onClose={onClose}>
+      <form
+        className="flex flex-col gap-3"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setSaving(true);
+          const r = await bookJobLineAction(line.id, { date, shift, piecesCut: cut, stepsDone: steps, barsPulled: bars, remnantsReturned: rem, remarks });
+          setSaving(false);
+          if (r.success) onSaved();
+          else setError(r.error);
+        }}
+      >
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className={labelCls} htmlFor="bk-d">Date</label>
+            <input id="bk-d" type="date" className={fieldCls} value={date} onChange={(e) => setDate(e.target.value)} />
+          </div>
+          <div>
+            <label className={labelCls} htmlFor="bk-s">Shift</label>
+            <select id="bk-s" className={fieldCls} value={shift} onChange={(e) => setShift(e.target.value)}>
+              <option>A</option>
+              <option>B</option>
+              <option>C</option>
+            </select>
+          </div>
+          <div>
+            <label className={labelCls} htmlFor="bk-c">Pieces cut (pending {line.piecesPlanned - line.piecesCut})</label>
+            <input id="bk-c" inputMode="numeric" className={fieldCls} value={cut} onChange={(e) => setCut(e.target.value)} />
+          </div>
+          {job.barLengthMm ? (
+            <div>
+              <label className={labelCls} htmlFor="bk-b">Bars pulled (left {job.bars - job.barsPulled})</label>
+              <input id="bk-b" inputMode="numeric" className={fieldCls} value={bars} onChange={(e) => setBars(e.target.value)} />
+            </div>
+          ) : null}
+          {line.steps
+            .filter((st) => st.key !== 'CUT')
+            .map((st) => (
+              <div key={st.key}>
+                <label className={labelCls} htmlFor={`bk-${st.key}`}>
+                  {st.label} done (pending {st.planned - st.done})
+                </label>
+                <input id={`bk-${st.key}`} inputMode="numeric" className={fieldCls} value={steps[st.key] ?? ''} onChange={(e) => setSteps((x) => ({ ...x, [st.key]: e.target.value }))} />
+              </div>
+            ))}
+          {job.remnantMm >= 300 && (
+            <div>
+              <label className={labelCls} htmlFor="bk-r">Remnants returned ({job.remnantMm} mm)</label>
+              <input id="bk-r" inputMode="numeric" className={fieldCls} value={rem} onChange={(e) => setRem(e.target.value)} />
+            </div>
+          )}
+        </div>
+        <div>
+          <label className={labelCls} htmlFor="bk-m">Remarks</label>
+          <input id="bk-m" maxLength={500} className={fieldCls} value={remarks} onChange={(e) => setRemarks(e.target.value)} />
+        </div>
+        <FormError error={error} />
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+          <Button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Book'}</Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+type Row = { kind: string; diaMm: string; count: string; bendAngle: string; note: string };
+const emptyRow = (): Row => ({ kind: 'HOLE', diaMm: '', count: '', bendAngle: '', note: '' });
+
+function OperationsModal({ orderId, held, onClose, onSaved }: { orderId: number; held: PlanView['heldMarks'][number]; onClose: () => void; onSaved: (n: number) => void }) {
+  const [rows, setRows] = useState<Row[]>([emptyRow()]);
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  return (
+    <Modal title={`Operations from drawing ${held.drawingNo} · mark ${held.drawingMark}`} onClose={onClose}>
+      <form
+        className="flex flex-col gap-3"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setSaving(true);
+          const r = await setMarkOperationsAction(orderId, held.drawingId, held.drawingMark, rows);
+          setSaving(false);
+          if (r.success) onSaved(r.data.updated);
+          else setError(r.error);
+        }}
+      >
+        <p className="text-xs text-slate-600">Enter each operation exactly as the approved drawing shows it, in the drawing&apos;s sequence (count per piece). Nothing is assumed.</p>
+        {rows.map((r, i) => (
+          <div key={i} className="grid grid-cols-[9rem_5rem_5rem_5rem_1fr_auto] items-end gap-2">
+            <select aria-label="Operation" className={fieldCls} value={r.kind} onChange={(e) => setRows((x) => x.map((y, j) => (j === i ? { ...y, kind: e.target.value } : y)))}>
+              {FEATURE_KINDS.map((k) => (
+                <option key={k} value={k}>{FEATURE_LABELS[k]}</option>
+              ))}
+            </select>
+            <input aria-label="Dia mm" placeholder="Ø mm" className={fieldCls} value={r.diaMm} disabled={r.kind !== 'HOLE'} onChange={(e) => setRows((x) => x.map((y, j) => (j === i ? { ...y, diaMm: e.target.value } : y)))} />
+            <input aria-label="Count per piece" placeholder="Nos/pc" className={fieldCls} value={r.count} disabled={r.kind === 'NONE'} onChange={(e) => setRows((x) => x.map((y, j) => (j === i ? { ...y, count: e.target.value } : y)))} />
+            <input aria-label="Bend angle" placeholder="Angle°" className={fieldCls} value={r.bendAngle} disabled={r.kind !== 'BEND'} onChange={(e) => setRows((x) => x.map((y, j) => (j === i ? { ...y, bendAngle: e.target.value } : y)))} />
+            <input aria-label="Note" placeholder="Note (what is welded to what, slot size…)" className={fieldCls} value={r.note} onChange={(e) => setRows((x) => x.map((y, j) => (j === i ? { ...y, note: e.target.value } : y)))} />
+            <button type="button" aria-label="Remove" className="p-1 text-slate-400 hover:text-rose-600" onClick={() => setRows((x) => x.filter((_, j) => j !== i))}>
+              <Trash2 className="h-4 w-4" />
+            </button>
+          </div>
+        ))}
+        <Button type="button" variant="outline" onClick={() => setRows((x) => [...x, emptyRow()])}>
+          <Plus /> Add operation
+        </Button>
+        <FormError error={error} />
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
+          <Button type="submit" disabled={saving}>Save from drawing</Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}

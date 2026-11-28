@@ -5,9 +5,11 @@ import { EntriesTable } from './EntriesTable';
 import { MachinePlanView } from './MachinePlanView';
 import { ProgressView } from './ProgressView';
 import { RoutingEditor } from './RoutingEditor';
+import { ProductionPlanView } from './ProductionPlanView';
 
-type Sub = 'progress' | 'routing' | 'plan' | 'entries';
+type Sub = 'jobs' | 'progress' | 'routing' | 'plan' | 'entries';
 const SUBS: { key: Sub; label: string }[] = [
+  { key: 'jobs', label: 'Production plan (job card)' },
   { key: 'progress', label: 'Progress' },
   { key: 'routing', label: 'Routing' },
   { key: 'plan', label: 'Machine plan' },
@@ -16,7 +18,7 @@ const SUBS: { key: Sub; label: string }[] = [
 
 /** Production for one order: progress by mark, routing, machine load/bottleneck and daily entries. */
 export function OrderProductionTab({ orderId, role, onChanged }: { orderId: number; role: string; onChanged?: () => void }) {
-  const [sub, setSub] = useState<Sub>('progress');
+  const [sub, setSub] = useState<Sub>('jobs');
   // Routing or entries change the progress and the plan.
   const [token, setToken] = useState(0);
   const bump = () => {
@@ -42,6 +44,7 @@ export function OrderProductionTab({ orderId, role, onChanged }: { orderId: numb
         ))}
       </div>
       <div role="tabpanel">
+        {sub === 'jobs' && <ProductionPlanView orderId={orderId} role={role} onChanged={bump} />}
         {sub === 'progress' && <ProgressView orderId={orderId} reloadToken={token} />}
         {sub === 'routing' && <RoutingEditor orderId={orderId} canEdit={canEdit} onSaved={bump} />}
         {sub === 'plan' && <MachinePlanView orderId={orderId} reloadToken={token} />}

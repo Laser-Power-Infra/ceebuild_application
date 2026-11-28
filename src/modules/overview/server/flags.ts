@@ -119,13 +119,13 @@ export function flagsSql(cfg: PlanSettingsValues): Prisma.Sql {
     AND sc.expiry_date <= CURRENT_DATE + ${SECURITY_EXPIRY_ALERT_DAYS}::int
 
   UNION ALL
-  -- 9. RM lot below ordered length, still accepted or debit note without a number.
+  -- 9. Short RM lot accepted (re-planned / debit note) without a debit note no, or still pending mapping.
   SELECT rr.order_id, 'RM_SHORT_OPEN', 'medium', 'Short RM lot not settled',
-         count(*) || ' short lot(s) on GRN ' || string_agg(DISTINCT rr.receipt_no, ', ') || ' need reject / debit note.',
+         count(*) || ' short lot(s) on GRN ' || string_agg(DISTINCT rr.receipt_no, ', ') || ' pending mapping or need the debit note no.',
          min(rr.receipt_date), 'receipt'
   FROM rm_receipts rr JOIN rm_receipt_lots rl ON rl.receipt_id = rr.id
   WHERE rl.length_status = 'SHORT'
-    AND (rl.decision = 'ACCEPTED' OR (rl.decision = 'DEBIT_NOTE' AND coalesce(rl.debit_note_no, '') = ''))
+    AND (rl.decision IN ('PENDING', 'ACCEPTED') OR (rl.decision IN ('DEBIT_NOTE', 'ACCEPTED_REPLANNED') AND coalesce(rl.debit_note_no, '') = ''))
   GROUP BY rr.order_id
 
   UNION ALL
