@@ -1,3 +1,4 @@
+import { NOT_PO_OR_ENQUIRY_SUBJECT } from '@/lib/ai/budget';
 /**
  * Which way a PO mail goes. Only POs a party sent TO Ceebuild (received) become orders; the POs
  * Ceebuild's purchase team sends to its own suppliers ("P.O-125/Durga Trading Company/...",
@@ -28,6 +29,7 @@ export function mailSkipReason(subject: string | null | undefined, sender?: stri
   if (BOUNCE_SUBJECT.test(s) || BOUNCE_SENDER.test(from)) return { skip: true, reason: 'Bounce / auto-reply mail, not a PO.' };
   if (OUR_PO_SUBJECT.test(s) || PO_REQUIRED_SUBJECT.test(s)) return { skip: true, reason: 'Our own PO to a supplier (purchase), not a customer PO.' };
   if (INTERNAL_TASK_SUBJECT.test(s)) return { skip: true, reason: 'Internal task mail, not a customer PO.' };
+  if (NOT_PO_OR_ENQUIRY_SUBJECT.test(s)) return { skip: true, reason: 'Inspection call / packing list / ledger mail, not a customer PO.' };
   return { skip: false };
 }
 

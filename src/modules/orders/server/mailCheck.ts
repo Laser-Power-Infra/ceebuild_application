@@ -3,7 +3,9 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
-import { getGeminiModel, parseGeminiAnswer } from '@/lib/gemini';
+import { getGeminiLiteModel, parseGeminiAnswer } from '@/lib/gemini';
+import { probeLimit, threadFingerprint } from '@/lib/ai/budget';
+import { readAiServiceStatus } from '@/lib/ai/serviceStatusDb';
 import { callN8n, N8N_USER } from '@/lib/n8n';
 import { getMailThread, mailDbConfigured, searchMailThreads, type MailThread } from '@/lib/mailDb';
 import { splitThreadId } from '@/lib/po/multiPo';
@@ -24,7 +26,7 @@ import {
 // answer back (POST /api/n8n/order-status). The checklist (have / needs) is worked out here.
 
 const REFRESH_HOURS = 6;
-const MAX_TEXT = 24_000;
+const MAX_TEXT = 16_000;
 const ATTACH_KINDS = new Set(['MC', 'DI', 'DRAWING', 'BOM', 'INSPECTION', 'PO']);
 const ymd = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : null);
 const key = (s: string) => s.toUpperCase().replace(/[^0-9A-Z]/g, '');
@@ -60,19 +62,29 @@ const threadBlock = (t: MailThread) =>
   `=== Thread "${t.subject ?? ''}" (${t.date ?? ''}, ${t.msgCount} message(s))\nAttachments: ${t.files.map((f) => f.name).join('; ') || 'none'}\n${t.text}`;
 
 /** For n8n: open orders whose mails were not read in the last hours, with threads, files to attach and the Gemini request. */
-export async function orderMailsForN8n(limit: number, orderIds?: number[]) {
+export async function orderMailsForN8n(wanted: number, orderIds?: number[]) {
   if (!mailDbConfigured()) throw new UserError('MAIL_API_URL is not set (mail archive).');
+  const picked = !!orderIds?.length;
+  const limit = picked ? wanted : probeLimit((await readAiServiceStatus()).down, wanted);
   const since = new Date(Date.now() - REFRESH_HOURS * 3600_000);
+  // Scheduled run: open orders only (not cancelled / superseded). 'Check mails now' reads the picked ones.
   const orders = await prisma.order.findMany({
-    where: orderIds?.length ? { id: { in: orderIds } } : { OR: [{ mailStatusAt: null }, { mailStatusAt: { lt: since } }] },
+    where: picked ? { id: { in: orderIds } } : { cancelStatus: null, OR: [{ mailStatusAt: null }, { mailStatusAt: { lt: since } }] },
     orderBy: [{ mailStatusAt: { sort: 'asc', nulls: 'first' } }, { id: 'asc' }],
-    take: limit,
-    select: { id: true, poNumber: true, poDate: true, client: true, project: true, endClient: true, documents: { select: { fileName: true } } },
+    take: picked ? limit : limit * 5,
+    select: { id: true, poNumber: true, poDate: true, client: true, project: true, endClient: true, mailStatus: true, documents: { select: { fileName: true } } },
   });
   const today = ymd(new Date()) as string;
   const out = [];
   for (const o of orders) {
+    if (out.length >= limit) break;
     const threads = await orderThreads(o);
+    // No new mail since the last reading: no AI call, only mark it checked.
+    const prev = (o.mailStatus as { fingerprint?: string } | null)?.fingerprint;
+    if (!picked && prev && prev === threadFingerprint(threads)) {
+      await prisma.order.update({ where: { id: o.id }, data: { mailStatusAt: new Date() } });
+      continue;
+    }
     const intake = await prisma.poIntake.findFirst({ where: { orderId: o.id, source: 'N8N_MAIL' }, orderBy: { id: 'desc' }, select: { id: true } });
     const have = new Set(o.documents.map((d) => d.fileName.toLowerCase()));
     const seen = new Set<string>();
@@ -98,18 +110,21 @@ export async function orderMailsForN8n(limit: number, orderIds?: number[]) {
         : null,
     });
   }
-  return { model: getGeminiModel(), orders: out };
+  return { model: getGeminiLiteModel(), orders: out };
 }
 
 /** n8n posts Gemini's answer for one order (or that no mail thread was found). */
 export async function saveOrderMailStatus(p: { orderId?: unknown; threads?: unknown; model?: unknown; gemini?: { status?: unknown; text?: unknown } | null }) {
   const orderId = Number(p.orderId);
   if (!Number.isInteger(orderId) || orderId <= 0) throw new UserError('orderId is missing.');
-  const order = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true } });
+  const order = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, poNumber: true } });
   if (!order) throw new UserError('Order not found.');
-  const meta = { model: String(p.model ?? getGeminiModel()).slice(0, 80), at: new Date().toISOString(), threads: Number(p.threads) || 0 };
+  const meta = { model: String(p.model ?? getGeminiLiteModel()).slice(0, 80), at: new Date().toISOString(), threads: Number(p.threads) || 0 };
   const status: OrderMailStatus = p.gemini ? normaliseMailStatus(parseGeminiAnswer<unknown>(Number(p.gemini.status) || 0, String(p.gemini.text ?? '')), meta) : normaliseMailStatus({}, meta);
-  await prisma.order.update({ where: { id: orderId }, data: { mailStatus: status as unknown as Prisma.InputJsonValue, mailStatusAt: new Date() } });
+  // Fingerprint of the threads read, so the next run skips the AI when no new mail came (not after a failed reading).
+  const ok = !!p.gemini && Number(p.gemini.status) >= 200 && Number(p.gemini.status) < 300;
+  const fingerprint = ok ? threadFingerprint(await orderThreads(order).catch(() => [])) : undefined;
+  await prisma.order.update({ where: { id: orderId }, data: { mailStatus: { ...status, fingerprint } as unknown as Prisma.InputJsonValue, mailStatusAt: new Date() } });
   await prisma.editLog.create({
     data: { tableName: 'orders', recordId: orderId, fieldName: 'MAIL_CHECK', oldValue: null, newValue: JSON.stringify({ threads: meta.threads, pending: status.pending.length, latest: status.latest }).slice(0, 5000), ...auditUser(N8N_USER) },
   });

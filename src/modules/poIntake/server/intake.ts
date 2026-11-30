@@ -1,4 +1,6 @@
 import 'server-only';
+import { probeLimit } from '@/lib/ai/budget';
+import { readAiServiceStatus } from '@/lib/ai/serviceStatusDb';
 import { deriveState, normaliseClientName } from '@/lib/orders/clientRef';
 import { randomBytes } from 'crypto';
 import { Prisma } from '@prisma/client';
@@ -522,7 +524,8 @@ async function pendingPoParts(days: number, limit: number): Promise<N8nMail[]> {
 }
 
 /** For the n8n schedule: new customer-PO mails not read yet, plus the prompt / schema / model to read them with. */
-export async function n8nPoMails(days: number, limit: number) {
+export async function n8nPoMails(days: number, wanted: number) {
+  const limit = probeLimit((await readAiServiceStatus()).down, wanted);
   const cands = await poMailCandidates(days, 60);
   const done = await handledThreads(cands);
   const mails: N8nMail[] = cands

@@ -1,3 +1,4 @@
+import { NOT_PO_OR_ENQUIRY_SUBJECT } from '@/lib/ai/budget';
 // Rev 2 §2 (E1): first-pass classification of a mail to info@ceebuildcompany.com, and the duplicate
 // key of an enquiry's party. Pure (tests/costing.test.ts). The AI makes the final call; this only
 // picks which mails are worth sending to it.
@@ -40,6 +41,7 @@ export const isOwnMail = (subject: string | null) => OWN.test(String(subject ?? 
 /** Worth sending to the AI as a possible enquiry: a search word in subject / sender / file names, or an enquiry subject. */
 export function enquiryCandidate(subject: string | null, sender: string | null, fileNames: string | null): boolean {
   const s = String(subject ?? '');
+  if (NOT_PO_OR_ENQUIRY_SUBJECT.test(s)) return false; // no AI call for inspection-call / packing-list mails
   const hay = `${s} ${sender ?? ''} ${fileNames ?? ''}`.toLowerCase();
   return ENQUIRY_SEARCH_WORDS.some((w) => hay.includes(w.toLowerCase())) || ENQ.test(s) || REQ.test(s);
 }

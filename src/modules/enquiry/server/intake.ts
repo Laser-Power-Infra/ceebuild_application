@@ -1,4 +1,6 @@
 import 'server-only';
+import { probeLimit } from '@/lib/ai/budget';
+import { readAiServiceStatus } from '@/lib/ai/serviceStatusDb';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
@@ -133,7 +135,8 @@ const forN8n = (t: MailThread, cls: MailClass) => ({
 });
 
 /** For n8n: mails of the last `days` days that look like enquiries and were not read yet (oldest first). */
-export async function n8nEnquiryMails(days: number, limit: number, backfill = false) {
+export async function n8nEnquiryMails(days: number, wanted: number, backfill = false) {
+  const limit = probeLimit((await readAiServiceStatus()).down, wanted);
   const since = Date.now() - days * 86400000;
   // Every Ceebuild thread of the period, WITH OR WITHOUT attachments: many enquiries carry the BOQ in
   // the mail text only ("Tender Enquiry for Earthmat ...", "Require 33 KV line material").

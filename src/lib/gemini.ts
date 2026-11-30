@@ -16,6 +16,9 @@ export const N8N_MAX_INLINE_BYTES = 11 * 1024 * 1024;
 const clean = (v: string | undefined) => (v || '').replace(/^["']|["']$/g, '').trim();
 export const getGeminiApiKey = () => clean(process.env.GEMINI_API_KEY);
 export const getGeminiModel = () => clean(process.env.GEMINI_MODEL) || DEFAULT_GEMINI_MODEL;
+/** Cheaper model for text-only reading (order mail threads): GEMINI_MODEL_LITE, default gemini-2.5-flash-lite. */
+export const DEFAULT_GEMINI_LITE_MODEL = 'gemini-2.5-flash-lite';
+export const getGeminiLiteModel = () => clean(process.env.GEMINI_MODEL_LITE) || DEFAULT_GEMINI_LITE_MODEL;
 /**
  * Without a key on this server, Gemini is called through n8n ("Ceebuild – Gemini proxy" workflow),
  * which holds the paid Gemini credential. n8nConfigured() = N8N_WEBHOOK_URL + N8N_WEBHOOK_KEY set.
