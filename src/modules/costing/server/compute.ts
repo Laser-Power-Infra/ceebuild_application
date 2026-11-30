@@ -15,6 +15,7 @@ import { planSettingsAsOn, sectionsAsOn } from '@/modules/masterVersions/server'
 import { cutSettingsOf } from '@/modules/rm/server/common';
 import { allRates } from './master';
 import { loadItem } from './itemBom';
+import { BOM_BASIS_LABEL, bomBasis, bomWtPerSet, isStructureItem, offerBomBlocker, type BomBasis } from '@/lib/offerBom';
 import { bomFinishMismatch, bomFlagsFor, detectFinish, FINISH_LABEL, FINISH_NOT_SPECIFIED, isFinish, matchEnquiryLine, offerLineBlockers, type Finish } from '@/lib/finish';
 
 const dec = (d: Prisma.Decimal | null) => (d === null ? null : d.toNumber());
@@ -471,6 +472,25 @@ export interface DocketCostRow {
   finishBlockers: string[];
   /** Why this line stops the offer being finalised. */
   blockers: string[];
+  /** Offer stage (Puja 30-11, P2): which BOM / assembly the price is based on. */
+  offerBom: OfferBomStatus;
+}
+
+export interface OfferBomStatus {
+  /** Fabricated structure item (needs a BOM); bought-out / traded items do not. */
+  structure: boolean;
+  basis: BomBasis;
+  label: string;
+  bomStatus: string | null;
+  drawingRef: string | null;
+  wtPerSetKg: number | null;
+  /** Structure groups (mixed BOM) and marks. */
+  structures: number;
+  marks: number;
+  /** Latest item assembly drawing (offer-stage drawing capture), if any. */
+  assemblyDrawingId: number | null;
+  /** "Quoted without BOM – item not confirmed" (blocks the freeze unless an Admin overrides). */
+  blocker: string | null;
 }
 
 /**
@@ -520,6 +540,7 @@ export async function docketCosting(docketId: number) {
   const destState = docket.deliveryState || docket.state || null;
   const estimates = await estimateCosts(items.filter((i) => manual[i.id] && !latest.some((c) => c.itemId === i.id)), rates, quoteDate, destState);
   const refs = await enquiryRefs(docket.id, items);
+  const offerBoms = await offerBomStatuses(items, boms);
   const rows: DocketCostRow[] = items.map((i) => {
     const b = boms.find((x) => x.itemId === i.id) ?? null;
     const c = costings.find((x) => x.itemId === i.id) ?? null;
@@ -582,7 +603,8 @@ export async function docketCosting(docketId: number) {
       finishNote: i.finishNote,
       bomGalvanised: b ? b.galvanised : null,
       finishBlockers,
-      blockers,
+      blockers: offerBoms[i.id].blocker ? [...blockers, offerBoms[i.id].blocker!] : blockers,
+      offerBom: offerBoms[i.id],
     };
   });
   const total = r2(rows.reduce((a, r) => a + (r.sellTotal ?? 0), 0));
@@ -596,6 +618,48 @@ export async function docketCosting(docketId: number) {
     minVaPct,
     blocked: rows.filter((r) => r.blockers.length).map((r) => `#${r.itemId} ${(r.itemNameParty ?? '').slice(0, 40)}: ${r.blockers.join('; ')}`),
   };
+}
+
+/** Offer stage: the BOM / assembly behind each item's price (latest BOM per item), and the no-BOM blocker. */
+export async function offerBomStatuses(
+  items: { id: number; hsn: string | null; ourItemName: string | null; itemNameParty: string | null; ourItemNot: string | null; price: string | null }[],
+  boms: { id: number; itemId: number; source: string; drawingId: number | null; drawingRef: string | null; status: string }[],
+): Promise<Record<number, OfferBomStatus>> {
+  const latest = new Map<number, (typeof boms)[number]>();
+  for (const b of [...boms].sort((x, y) => y.id - x.id)) if (!latest.has(b.itemId)) latest.set(b.itemId, b);
+  const bomIds = [...latest.values()].map((b) => b.id);
+  const ids = items.map((i) => i.id);
+  const [lines, groups, captures, drawings, sections] = await Promise.all([
+    bomIds.length
+      ? prisma.itemBomLine.findMany({ where: { bomId: { in: bomIds } }, select: { bomId: true, markNo: true, category: true, scope: true, sectionKey: true, kgPerM: true, lengthMm: true, qtyPerSet: true, unitWtKg: true } })
+      : Promise.resolve([]),
+    bomIds.length ? prisma.itemBomGroup.groupBy({ by: ['bomId'], where: { bomId: { in: bomIds } }, _count: { _all: true } }) : Promise.resolve([]),
+    bomIds.length ? prisma.drawingCapture.findMany({ where: { itemBomId: { in: bomIds } }, select: { itemBomId: true } }) : Promise.resolve([]),
+    ids.length ? prisma.generatedDrawing.findMany({ where: { itemId: { in: ids }, kind: 'ASSEMBLY', status: { not: 'SUPERSEDED' } }, orderBy: { id: 'desc' }, select: { id: true, itemId: true } }) : Promise.resolve([]),
+    prisma.sectionMaster.findMany({ select: { sectionKey: true, kgPerM: true } }),
+  ]);
+  const kgm = Object.fromEntries(sections.map((x) => [x.sectionKey, x.kgPerM.toNumber()]));
+  const out: Record<number, OfferBomStatus> = {};
+  for (const i of items) {
+    const b = latest.get(i.id) ?? null;
+    const ls = b ? lines.filter((l) => l.bomId === b.id) : [];
+    const struct = ls.filter((l) => l.category === 'STRUCTURE');
+    const basis = bomBasis(b, !!b && captures.some((c) => c.itemBomId === b.id));
+    const structure = isStructureItem(i);
+    out[i.id] = {
+      structure,
+      basis,
+      label: BOM_BASIS_LABEL[basis],
+      bomStatus: b?.status ?? null,
+      drawingRef: b?.drawingRef ?? null,
+      wtPerSetKg: b ? bomWtPerSet(ls.map((l) => ({ ...l, kgPerM: dec(l.kgPerM), qtyPerSet: dec(l.qtyPerSet), unitWtKg: dec(l.unitWtKg) })), kgm) : null,
+      structures: b ? (groups.find((g) => g.bomId === b.id)?._count._all ?? 0) : 0,
+      marks: new Set(struct.map((l) => l.markNo ?? '').filter(Boolean)).size,
+      assemblyDrawingId: drawings.find((d) => d.itemId === i.id)?.id ?? null,
+      blocker: offerBomBlocker({ structure, price: i.price, bomLines: b ? struct.length : null }),
+    };
+  }
+  return out;
 }
 
 /** Section named in an item description, e.g. "GI Flat 50x6 mm Riser" -> FLAT50X6. */

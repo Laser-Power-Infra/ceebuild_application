@@ -15,7 +15,11 @@ export interface GeneratedDrawingView {
 
 export interface CaptureView {
   id: number;
-  orderId: number;
+  /** Order (after PO) or docket item (offer stage). */
+  orderId: number | null;
+  itemId: number | null;
+  /** Offer stage: the item BOM made from this capture. */
+  itemBomId: number | null;
   fileName: string;
   documentId: number | null;
   status: CaptureStatus;

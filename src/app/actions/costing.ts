@@ -248,7 +248,7 @@ export async function quotationHistoryAction(docketId: unknown) {
 }
 export async function freezeQuotationAction(docketId: unknown, input: unknown) {
   const o = obj(input);
-  return write((user) => freezeQuotation(toId(docketId, 'docket'), { quotedOn: o.quotedOn, status: o.status, note: o.note, sentTo: o.sentTo }, user), { roles: ADMIN_ROLES });
+  return write((user) => freezeQuotation(toId(docketId, 'docket'), { quotedOn: o.quotedOn, status: o.status, note: o.note, sentTo: o.sentTo, bomOverride: o.bomOverride }, user), { roles: ADMIN_ROLES });
 }
 
 // ---- Costing screen fix 1 (Puja 28-11): Admin Approve / Reject of manual prices, per line or in bulk ----

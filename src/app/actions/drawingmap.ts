@@ -2,7 +2,8 @@
 
 import { read, write, toId, UserError } from '@/lib/actionResult';
 import { rolesWith } from '@/lib/auth/permissions';
-import { assertCan } from '@/lib/useCanEdit';
+import { assertCan, currentCan } from '@/lib/useCanEdit';
+import { refreshQuoteCheck } from '@/modules/costing/server/quotedVsApproved';
 import { loadMapping } from '@/modules/drawingmap/server/load';
 import { orderDrawingDocs, uploadDrawingFile } from '@/modules/drawingmap/server/files';
 import { acceptLines, correctLine, resetLine, validationQueue } from '@/modules/drawingmap/server/validation';
@@ -62,4 +63,23 @@ export async function validationQueueAction() {
 /** Generate (and store, link) the production part drawings missing for the order's BOM lines. */
 export async function generateMissingDrawingsAction(orderId: unknown) {
   return write((user) => generateMissingPartDrawings(toId(orderId, 'order'), user), { roles: rolesWith('drawings.edit'), fallback: 'Could not generate the drawings' });
+}
+
+/**
+ * Quoted vs approved drawing (Puja 30-11, P2): the item BOM the offer was priced on vs the order's BOM
+ * from the approved drawing. Rs (quoted rates, price impact) are left out for roles without money.view.
+ */
+export async function quotedVsApprovedAction(orderId: unknown) {
+  return read(async () => {
+    await assertCan('orders.view');
+    const v = await refreshQuoteCheck(toId(orderId, 'order'));
+    if (await currentCan('money.view')) return { ...v, money: true };
+    const r = v.result;
+    return {
+      ...v,
+      money: false,
+      quoted: v.quoted.map((q) => ({ ...q, ratePerKg: null, rateBasis: null })),
+      result: r && { ...r, weightImpactRs: 0, sectionRateImpactRs: 0, priceImpactRs: 0, rows: r.rows.map((x) => ({ ...x, weightImpactRs: null, sectionRateImpactRs: null })) },
+    };
+  });
 }

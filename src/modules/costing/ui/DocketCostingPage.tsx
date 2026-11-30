@@ -201,7 +201,26 @@ export function DocketCostingPage({ docketId, isAdmin = false }: { docketId: num
                     )}
                   </td>
                   <td className={`${td} text-right`}>{r.qty ?? '–'} {r.uom ?? ''}</td>
-                  <td className={td}>{!r.bomId ? <Badge tone="red">No BOM</Badge> : r.bomStatus === 'CONFIRMED' ? <Badge tone="green">Confirmed</Badge> : <Badge tone="amber">Draft</Badge>}</td>
+                  <td className={`${td} text-xs`}>
+                    {/* Puja 30-11 (P2): the assembly / BOM this item is quoted on. */}
+                    {!r.bomId ? (
+                      r.offerBom.blocker ? <Badge tone="red">{r.offerBom.blocker}</Badge> : <Badge tone={r.offerBom.structure ? 'amber' : 'slate'}>{r.offerBom.structure ? 'No BOM' : 'Bought-out – no BOM needed'}</Badge>
+                    ) : (
+                      <>
+                        {r.bomStatus === 'CONFIRMED' ? <Badge tone="green">Confirmed</Badge> : <Badge tone="amber">Draft</Badge>}
+                        <div className="mt-0.5 text-slate-700">{r.offerBom.label}</div>
+                        <div className="text-slate-600">
+                          {r.offerBom.wtPerSetKg !== null ? `${inr(r.offerBom.wtPerSetKg, 2)} kg/set` : 'kg/set –'} · {r.offerBom.marks} mark(s)
+                          {r.offerBom.structures > 1 ? ` · ${r.offerBom.structures} structures` : ''}
+                        </div>
+                        {r.offerBom.assemblyDrawingId && (
+                          <a className="text-blue-800 underline" href={`/api/generated-drawings/${r.offerBom.assemblyDrawingId}`} target="_blank" rel="noreferrer">
+                            Assembly drawing
+                          </a>
+                        )}
+                      </>
+                    )}
+                  </td>
                   <td className={td}>
                     {r.drawingRef ?? '–'}
                     {r.matchLevel && <span className="ml-1"><Badge tone={r.matchLevel === 'ANY_ITEM' ? 'amber' : 'slate'}>{MATCH_LABELS[r.matchLevel as MatchLevel]}</Badge></span>}

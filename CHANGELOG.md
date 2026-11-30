@@ -1,0 +1,8 @@
+# Changelog
+
+## 2026-11-30 – Assembly / BOM at the offer stage; quoted vs approved drawing (Puja 30-11, P2)
+- **Offer stage.** Docket costing (`/costing/docket/<id>`), BOM column: which BOM each item is quoted on (approved drawing library / enquiry drawing / enquiry drawing–GTP auto-capture / typed), kg per set, marks, structures, and the item assembly drawing. Item costing page (`/costing/<item>`): "Assembly / BOM for this offer" strip and the drawing-capture panel for the enquiry drawing / GTP (one AI reading per file) → BOM per set → "Generate assembly drawing" → "Use as the item BOM (price basis)" (new item BOM version, draft, confirmed as usual).
+- Priced structure items (HSN 7308, not traded) without a BOM show "Quoted without BOM – item not confirmed" and block the quotation freeze; an Admin can freeze with an override remark (logged in edit_logs, kept on the snapshot items).
+- **After PO.** Order → "Drawings & mapping" tab: "Quoted vs approved drawing" panel – the item BOM behind the applied costing vs the order's latest non-quotation BOM: marks added / missing, section / length / qty-per-set changes, kg per set (per drawing), price impact (weight difference × quoted Rs/kg + RM rate change of a changed section from the Costing Master). Flags "Scope difference" / "Price difference" on the order and the Control Tower (Rs hidden from Production).
+- DB: migration `20261130190000_offer_bom_quoted_vs_approved` (drawing_captures / generated_drawings: order_id optional, item_id, item_bom_id; new quote_drawing_checks).
+- Test: `npm test` (tests/quotedVsApproved.test.ts); live run `node --env-file=.env --conditions=react-server --import tsx scripts/quoted-vs-approved.ts scratch/quoted_vs_approved.md`.
