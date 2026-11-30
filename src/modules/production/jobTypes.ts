@@ -91,6 +91,8 @@ export interface NotToBeCut {
   lengthMm: number;
   nos: number;
   location: string | null;
+  /** "No planned job", or the store's reason (e.g. "Not to be cut – not as per drawing (Satya)"). */
+  reason: string;
 }
 
 export interface CardView {

@@ -24,8 +24,11 @@ const DEFAULTS: PlanSettingsValues = {
   paymentTermsDays: 30,
   workDaysPerWeek: 6,
   leadTimeDays: 45,
-  supplierStepMm: 0,
-  supplierMaxBarMm: 0,
+  supplierStepMm: 10,
+  supplierMaxBarMm: 7000,
+  rmRouteSupplier: 'Aanchal',
+  rmLocalPurchaser: 'Avirup',
+  rmBlockedSuppliers: 'Sanjay Steel',
   confirmed: false,
   updatedByName: null,
   updatedAt: null,
@@ -55,6 +58,9 @@ export async function getPlanSettings(): Promise<PlanSettingsValues> {
     leadTimeDays: row.leadTimeDays,
     supplierStepMm: row.supplierStepMm,
     supplierMaxBarMm: row.supplierMaxBarMm,
+    rmRouteSupplier: row.rmRouteSupplier,
+    rmLocalPurchaser: row.rmLocalPurchaser,
+    rmBlockedSuppliers: row.rmBlockedSuppliers,
     confirmed: row.confirmed,
     updatedByName: row.updatedByName,
     updatedAt: row.updatedAt.toISOString(),
@@ -80,6 +86,8 @@ const INT_FIELDS: { key: keyof PlanSettingsValues; label: string; min: number; m
   { key: 'supplierMaxBarMm', label: 'Max bar length (mm)', min: 0, max: 20000 },
 ];
 
+const TEXT_FIELDS = ['rmRouteSupplier', 'rmLocalPurchaser', 'rmBlockedSuppliers'] as const;
+
 /** Admin-only update; every changed value goes to the audit log. */
 export async function updatePlanSettings(input: Record<string, unknown>, user: AuthUser): Promise<PlanSettingsValues> {
   const data: Record<string, number | boolean | string> = {};
@@ -98,6 +106,10 @@ export async function updatePlanSettings(input: Record<string, unknown>, user: A
     const n = Number(input.replanScrapLimitPct);
     if (!Number.isFinite(n) || n < 0 || n > 20) throw new UserError('Re-plan scrap limit % must be between 0 and 20.');
     data.replanScrapLimitPct = Math.round(n * 100) / 100;
+  }
+  for (const k of TEXT_FIELDS) {
+    if (!(k in input)) continue;
+    data[k] = String(input[k] ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
   }
   if ('confirmed' in input) data.confirmed = input.confirmed === true;
   const merged = { ...(await getPlanSettings()), ...data };

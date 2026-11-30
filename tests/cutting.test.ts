@@ -126,7 +126,7 @@ test('overlength pieces get one bar each and a warning', () => {
   assert.equal(plan.lines[0].lineType, 'OVERLENGTH');
   assert.equal(plan.lines[0].barLengthMm, 6400);
   assert.equal(plan.lines[0].bars, 4);
-  assert.match(plan.warnings[0], /special order or joint/);
+  assert.match(plan.warnings[0], /full-length member: ordered as single .* no joints/);
 });
 
 test('buffer rounds up per line', () => {

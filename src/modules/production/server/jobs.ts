@@ -85,10 +85,10 @@ export async function generateProductionPlan(orderId: number, user: AuthUser, mo
     const order = await tx.order.findUnique({ where: { id: orderId }, select: { poNumber: true } });
     const existing = await tx.productionJob.findMany({ where: { orderId }, include: { cards: { select: { id: true } }, lines: { include: { _count: { select: { bookings: true } } } } } });
     const usableLotIds = new Set((await tx.rmReceiptLot.findMany({ where: { receipt: { orderId }, decision: { in: [...USABLE_DECISIONS] } }, select: { id: true } })).map((l) => l.id));
-    const stockNow = new Map((await tx.rmStoreStock.findMany({ where: { id: { in: existing.filter((j) => j.sourceType === 'STOCK' && j.sourceId).map((j) => j.sourceId!) } }, select: { id: true, qty: true, active: true } })).map((s) => [s.id, s]));
+    const stockNow = new Map((await tx.rmStoreStock.findMany({ where: { id: { in: existing.filter((j) => j.sourceType === 'STOCK' && j.sourceId).map((j) => j.sourceId!) } }, select: { id: true, qty: true, active: true, notToCut: true } })).map((s) => [s.id, s]));
     const busy = (j: (typeof existing)[number]) => j.cards.length > 0 || j.lines.some((l) => l._count.bookings > 0);
     const sourceGone = (j: (typeof existing)[number]) =>
-      (j.sourceType === 'RECEIPT' && (!j.sourceId || !usableLotIds.has(j.sourceId))) || (j.sourceType === 'STOCK' && (!j.sourceId || !stockNow.get(j.sourceId)?.active));
+      (j.sourceType === 'RECEIPT' && (!j.sourceId || !usableLotIds.has(j.sourceId))) || (j.sourceType === 'STOCK' && (!j.sourceId || !stockNow.get(j.sourceId)?.active || !!stockNow.get(j.sourceId)?.notToCut));
     const keep = existing.filter((j) => busy(j) || (mode === 'INCREMENTAL' && j.sourceType !== 'NEW_RM' && !sourceGone(j)));
     const drop = existing.filter((j) => !keep.includes(j)).map((j) => j.id);
     if (drop.length) await tx.productionJob.deleteMany({ where: { id: { in: drop } } });
@@ -161,7 +161,7 @@ export async function generateProductionPlan(orderId: number, user: AuthUser, mo
     // 1. Store stock (offcuts first, then spare bars, longest first). Stock kept for another order's indent is skipped.
     const keys = Object.keys(demand);
     const stock = keys.length
-      ? await tx.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, sectionKey: { in: keys } }, orderBy: [{ kind: 'desc' }, { lengthMm: 'desc' }, { id: 'asc' }] })
+      ? await tx.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, notToCut: null, sectionKey: { in: keys } }, orderBy: [{ kind: 'desc' }, { lengthMm: 'desc' }, { id: 'asc' }] })
       : [];
     // Bars already reserved (this order's kept jobs and every other order's jobs) are not free.
     const pendingStockBars = new Map<number, number>();
@@ -633,11 +633,11 @@ export async function notToBeCutList(sectionKeys?: string[]): Promise<NotToBeCut
   const out: NotToBeCut[] = [];
   for (const s of stock) {
     const reserved = stockJobs.filter((j) => j.sourceId === s.id).reduce((a, j) => a + j.bars - j.barsPulled, 0);
-    if (s.qty - reserved > 0) out.push({ source: `Store stock #${s.id}`, sectionKey: s.sectionKey, section: s.section, lengthMm: s.lengthMm, nos: s.qty - reserved, location: s.location });
+    if (s.qty - reserved > 0) out.push({ source: `Store stock #${s.id}`, sectionKey: s.sectionKey, section: s.section, lengthMm: s.lengthMm, nos: s.qty - reserved, location: s.location, reason: s.notToCut ?? 'No planned job' });
   }
   for (const l of lots) {
     const reserved = lotJobs.filter((j) => j.sourceId === l.id).reduce((a, j) => a + j.bars, 0);
-    if (l.nos - reserved > 0) out.push({ source: `GRN ${l.receipt.receiptNo} (PO ${l.receipt.order.poNumber})`, sectionKey: l.sectionKey, section: l.sectionLabel ?? l.sectionKey, lengthMm: l.measuredLengthMm, nos: l.nos - reserved, location: null });
+    if (l.nos - reserved > 0) out.push({ source: `GRN ${l.receipt.receiptNo} (PO ${l.receipt.order.poNumber})`, sectionKey: l.sectionKey, section: l.sectionLabel ?? l.sectionKey, lengthMm: l.measuredLengthMm, nos: l.nos - reserved, location: null, reason: 'No planned job' });
   }
   return out;
 }

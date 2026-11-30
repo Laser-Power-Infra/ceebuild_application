@@ -388,7 +388,7 @@ export function ProductionPlanView({ orderId, role, onChanged }: { orderId: numb
             <p className="mb-2 text-xs text-slate-500">Leave these in store. Any change in their use only through a re-plan approved by Admin.</p>
             <table className="min-w-full text-xs">
               <thead className="text-left text-slate-500">
-                <tr>{['Source', 'Section', 'Length (mm)', 'Nos', 'Location'].map((h) => <th key={h} className="px-2 py-1">{h}</th>)}</tr>
+                <tr>{['Source', 'Section', 'Length (mm)', 'Nos', 'Location', 'Why'].map((h) => <th key={h} className="px-2 py-1">{h}</th>)}</tr>
               </thead>
               <tbody>
                 {plan.notToBeCut.map((n) => (
@@ -398,6 +398,7 @@ export function ProductionPlanView({ orderId, role, onChanged }: { orderId: numb
                     <td className="px-2 py-1">{n.lengthMm}</td>
                     <td className="px-2 py-1">{n.nos}</td>
                     <td className="px-2 py-1">{n.location ?? '–'}</td>
+                    <td className="px-2 py-1">{n.reason}</td>
                   </tr>
                 ))}
               </tbody>

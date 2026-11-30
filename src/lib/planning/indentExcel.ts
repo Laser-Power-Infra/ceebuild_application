@@ -84,7 +84,9 @@ export function defaultIndentNotes(settings: CutSettings): string[] {
   return [
     `Standard length ${settings.stdBarMm} mm. Custom lengths = exact multiple of one piece length, max ${settings.maxCustomMm} mm unless the section allows longer.`,
     `Custom lengths: tolerance +0 / +${settings.tolPlusMm} mm only. No negative tolerance accepted – any bar below ordered length to be rejected / debit note.`,
-    `End allowance ${settings.endAllowanceMm} mm per bar, cutting allowance ${settings.kerfMm} mm per cut${settings.endAllowanceMm === 0 ? ' (end-squaring not added; if the plant needs end trim, add it to custom order lengths before releasing)' : ''}.`,
+    settings.endAllowanceMm === 0
+      ? `No own cutting margin added (the supplier gives +20 to +30 mm); saw kerf ${settings.kerfMm} mm per cut.`
+      : `End allowance ${settings.endAllowanceMm} mm per bar, cutting allowance ${settings.kerfMm} mm per cut.`,
     settings.bufferPct > 0 ? `Indent buffer ${settings.bufferPct}% per line (rounded up).` : 'No indent buffer (bars = exact requirement).',
     'On receipt, enter actual lengths in the planning tool to finalise the cutting plan.',
   ];

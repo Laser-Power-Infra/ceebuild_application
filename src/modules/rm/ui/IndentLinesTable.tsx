@@ -6,7 +6,7 @@ import { fmtNum } from '@/components/ServerTable';
 import { Modal, FormError, fieldCls, labelCls } from '@/components/Modal';
 import { Button } from '@/components/ui/button';
 import { setIndentLinesOrderedAction } from '@/app/actions/rm';
-import { FULL_LENGTH_MM, LENGTH_TYPE_LABEL, ORDERED_TO_KINDS, ORDERED_TO_KIND_LABEL, ORDER_STATUS_LABEL, itemOfMark, lengthTypeOf, type OrderedToKind } from '@/lib/planning/indentView';
+import { FULL_LENGTH_MM, LENGTH_TYPE_LABEL, fullLengthFlag, ORDERED_TO_KINDS, ORDERED_TO_KIND_LABEL, ORDER_STATUS_LABEL, itemOfMark, lengthTypeOf, type OrderedToKind } from '@/lib/planning/indentView';
 import type { IndentDetail, IndentLineView } from '../columns';
 import { Badge, LINE_TYPE_LABEL } from './parts';
 import { FilterTable, type FtCol, type FtToggle } from './FilterTable';
@@ -89,9 +89,10 @@ export function IndentLinesTable({ ind, canOrder, onSaved }: { ind: IndentDetail
             value: (l) => l.supplierLengthMm,
             align: 'right',
             render: (l) => (
-              <span className={l.overMax ? 'font-semibold text-rose-700' : l.supplierLengthMm !== l.barLengthMm ? 'text-amber-700' : ''}>
+              <span className={l.overMax ? 'font-semibold text-rose-700' : l.fullLength ? 'font-semibold text-indigo-700' : l.supplierLengthMm !== l.barLengthMm ? 'text-amber-700' : ''}>
                 {fmtNum(l.supplierLengthMm, 0)}
-                {l.overMax && <span className="block text-[11px]">needs a longer bar</span>}
+                {l.overMax && <span className="block text-[11px]">longer than the max bar: re-plan</span>}
+                {l.fullLength && <span className="block text-[11px]">{fullLengthFlag(ind.rule.maxBarMm)}</span>}
               </span>
             ),
           },
@@ -99,9 +100,9 @@ export function IndentLinesTable({ ind, canOrder, onSaved }: { ind: IndentDetail
       : []),
   ];
   const toggles: FtToggle<IndentLineView>[] = [
-    { key: 'full', label: `Full length (> ${FULL_LENGTH_MM / 1000} m)`, test: (l) => l.barLengthMm > FULL_LENGTH_MM },
+    { key: 'full', label: `Full length (> ${(ind.rule.maxBarMm || FULL_LENGTH_MM) / 1000} m)`, test: (l) => l.fullLength || l.barLengthMm > (ind.rule.maxBarMm || FULL_LENGTH_MM) },
     { key: 'notOrdered', label: 'Not yet ordered', test: (l) => l.status === 'NOT_ORDERED' },
-    ...(ruleOn ? [{ key: 'overMax', label: 'Needs a longer bar', test: (l: IndentLineView) => l.overMax }] : []),
+    ...(ruleOn ? [{ key: 'overMax', label: 'Over max bar (re-plan)', test: (l: IndentLineView) => l.overMax }] : []),
   ];
 
   return (
@@ -119,7 +120,7 @@ export function IndentLinesTable({ ind, canOrder, onSaved }: { ind: IndentDetail
         cols={cols}
         toggles={toggles}
         rowKey={(l) => l.id}
-        fileName={`${ind.indentNo}-lines`}
+        fileName={`${ind.indentNo}-lines-INTERNAL`}
         select={canOrder && ind.status !== 'CANCELLED' ? { selected, onChange: setSelected, id: (l) => l.id } : undefined}
         expand={(l) => (
           <div className="text-xs text-slate-700">

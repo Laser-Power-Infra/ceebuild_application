@@ -81,6 +81,8 @@ export interface IndentLineView extends IndentLine {
   supplyFlag: import('@/lib/planning/indentView').SupplyFlag;
   supplierLengthMm: number;
   overMax: boolean;
+  /** Single full-length member above the max bar (Puja 30-11): allowed, flagged. */
+  fullLength: boolean;
   /** BOM marks cut from this line's bars. */
   marks: string[];
   orderedByName: string | null;

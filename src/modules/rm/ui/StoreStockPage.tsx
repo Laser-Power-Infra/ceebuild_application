@@ -6,7 +6,7 @@ import { listStoreStockAction, saveStoreStockAction, setStoreStockActiveAction }
 import type { StoreStockList } from '@/modules/rm/server/storeStock';
 import { Badge, card, cellInput, td, th } from '@/modules/costing/ui/shared';
 
-const EMPTY = { section: '', lengthMm: '', qty: '', kind: 'OFFCUT', forPieceLengthMm: '', location: '', note: '' };
+const EMPTY = { section: '', lengthMm: '', qty: '', kind: 'OFFCUT', forPieceLengthMm: '', location: '', note: '', notToCut: '' };
 
 /**
  * Rev 2 §10: store stock used before new bars are ordered. A new indent plan takes the active rows of
@@ -65,6 +65,7 @@ export function StoreStockPage({ canEdit }: { canEdit: boolean }) {
             {f('forPieceLengthMm', 'For piece mm (opt.)')}
             {f('location', 'Location')}
             {f('note', 'Note')}
+            {f('notToCut', 'Not to be cut – reason (opt.)', 'lg:col-span-2')}
           </div>
           <div className="mt-2 flex gap-2">
             <Button size="sm" disabled={busy} onClick={() => void save()}>{form.id ? 'Save' : 'Add'}</Button>
@@ -111,6 +112,7 @@ export function StoreStockPage({ canEdit }: { canEdit: boolean }) {
                 <td className={td}>{r.note ?? '–'}</td>
                 <td className={td}>
                   {r.active ? <Badge tone="green">In store</Badge> : <Badge tone="slate">Used / off</Badge>}
+                  {r.notToCut && <div className="mt-1"><Badge tone="red">Not to be cut</Badge><div className="text-[11px] text-rose-800">{r.notToCut}</div></div>}
                   {r.reservedIndentNo && <div className="text-[11px] text-slate-700">last used: {r.reservedIndentNo}</div>}
                 </td>
                 <td className={td}>
@@ -119,7 +121,7 @@ export function StoreStockPage({ canEdit }: { canEdit: boolean }) {
                       <button
                         className="text-xs text-blue-800 hover:underline"
                         onClick={() =>
-                          setForm({ id: r.id, section: r.section, lengthMm: String(r.lengthMm), qty: String(r.qty), kind: r.kind, forPieceLengthMm: r.forPieceLengthMm ? String(r.forPieceLengthMm) : '', location: r.location ?? '', note: r.note ?? '' })
+                          setForm({ id: r.id, section: r.section, lengthMm: String(r.lengthMm), qty: String(r.qty), kind: r.kind, forPieceLengthMm: r.forPieceLengthMm ? String(r.forPieceLengthMm) : '', location: r.location ?? '', note: r.note ?? '', notToCut: r.notToCut ?? '' })
                         }
                       >
                         Edit

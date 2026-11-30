@@ -60,10 +60,12 @@ test('receipts matched against the supplier order: short / excess / not on the i
 
 test('supplier rule: custom lengths round up to 100 mm, bars over 7 m flagged', () => {
   const rule = { stepMm: 100, maxBarMm: 7000 };
-  assert.deepEqual(supplierLength(5670, 'CUSTOM', rule), { lengthMm: 5700, extraMm: 30, overMax: false });
-  assert.deepEqual(supplierLength(6000, 'STANDARD', rule), { lengthMm: 6000, extraMm: 0, overMax: false });
-  assert.deepEqual(supplierLength(11010, 'OVERLENGTH', rule), { lengthMm: 11100, extraMm: 90, overMax: true });
-  assert.deepEqual(supplierLength(5670, 'CUSTOM', { stepMm: 0, maxBarMm: 0 }), { lengthMm: 5670, extraMm: 0, overMax: false });
+  assert.deepEqual(supplierLength(5670, 'CUSTOM', rule), { lengthMm: 5700, extraMm: 30, overMax: false, fullLength: false });
+  assert.deepEqual(supplierLength(6000, 'STANDARD', rule), { lengthMm: 6000, extraMm: 0, overMax: false, fullLength: false });
+  // Puja 30-11: a one-piece member over 7 m is a full-length single piece (allowed, flagged); a multi-piece bar over 7 m is overMax.
+  assert.deepEqual(supplierLength(11010, 'OVERLENGTH', rule), { lengthMm: 11100, extraMm: 90, overMax: false, fullLength: true });
+  assert.deepEqual(supplierLength(7050, 'CUSTOM', rule), { lengthMm: 7100, extraMm: 50, overMax: true, fullLength: false });
+  assert.deepEqual(supplierLength(5670, 'CUSTOM', { stepMm: 0, maxBarMm: 0 }), { lengthMm: 5670, extraMm: 0, overMax: false, fullLength: false });
 });
 
 test('applySupplierRule rounds custom lines and patterns, recomputes weight', () => {

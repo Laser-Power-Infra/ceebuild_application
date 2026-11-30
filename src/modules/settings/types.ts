@@ -23,6 +23,12 @@ export interface PlanSettingsValues {
   supplierStepMm: number;
   /** Longest bar the supplier delivers (Aanchal: 7000 mm); 0 = off. */
   supplierMaxBarMm: number;
+  /** Supplier routing (Puja 30-11): sections this supplier quoted are routed to it (e.g. Aanchal); '' = off. */
+  rmRouteSupplier: string;
+  /** Local purchase for the rest (e.g. Avirup). */
+  rmLocalPurchaser: string;
+  /** Comma-separated suppliers never routed to (e.g. Sanjay Steel). */
+  rmBlockedSuppliers: string;
   /** False until the plant signs the values off; UI shows "to confirm". */
   confirmed: boolean;
   updatedByName: string | null;

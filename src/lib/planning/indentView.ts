@@ -235,15 +235,40 @@ export interface SupplierLength {
   /** Length to order from the supplier. */
   lengthMm: number;
   extraMm: number;
-  /** Needs a bar longer than the supplier delivers (full length / multiple to agree). */
+  /** A bar (not a single full-length member) longer than the max bar: re-plan it shorter. */
   overMax: boolean;
+  /**
+   * Puja 30-11: a member longer than the max bar (7 m) is ordered as ONE full-length bar of its
+   * rounded length (no joints). Allowed, flagged "Full length > 7 m – single piece".
+   */
+  fullLength: boolean;
 }
 
-/** Custom (and over-length) bars round UP to the supplier step; any bar above the max is flagged. */
+/** Flag text of a full-length single-piece line. */
+export const fullLengthFlag = (maxBarMm: number) => `Full length > ${maxBarMm / 1000} m – single piece`;
+
+/**
+ * Custom and over-length bars round UP to the supplier step (no own cutting margin: the supplier
+ * gives +20 to +30 mm). A one-piece over-length bar above the max is a full-length member (allowed,
+ * flagged); any other bar above the max is overMax.
+ */
 export function supplierLength(barLengthMm: number, lineType: LineType, rule: SupplierRule): SupplierLength {
   const rounds = rule.stepMm > 0 && (lineType === 'CUSTOM' || lineType === 'OVERLENGTH');
   const lengthMm = rounds ? Math.ceil(barLengthMm / rule.stepMm) * rule.stepMm : barLengthMm;
-  return { lengthMm, extraMm: lengthMm - barLengthMm, overMax: rule.maxBarMm > 0 && lengthMm > rule.maxBarMm };
+  const over = rule.maxBarMm > 0 && lengthMm > rule.maxBarMm;
+  const fullLength = over && lineType === 'OVERLENGTH';
+  return { lengthMm, extraMm: lengthMm - barLengthMm, overMax: over && !fullLength, fullLength };
+}
+
+/**
+ * Sections' longest custom bar capped at the supplier's max bar, so custom (multi-piece) bars are
+ * never planned longer than it; with the max a multiple of the step, rounding keeps them <= max.
+ */
+export function capSectionsToMaxBar<T extends { maxBarMm?: number | null }>(sections: Record<string, T>, maxCustomMm: number, rule: SupplierRule): Record<string, T> {
+  if (!(rule.maxBarMm > 0)) return sections;
+  const out: Record<string, T> = {};
+  for (const [k, v] of Object.entries(sections)) out[k] = { ...v, maxBarMm: Math.min(v.maxBarMm ?? maxCustomMm, rule.maxBarMm) };
+  return out;
 }
 
 /**
@@ -255,7 +280,8 @@ export function applySupplierRule(plan: IndentPlan, rule: SupplierRule, sections
   const warnings = [...plan.warnings];
   const lines: IndentLine[] = plan.lines.map((l) => {
     const s = supplierLength(l.barLengthMm, l.lineType, rule);
-    if (s.overMax) warnings.push(`${l.sectionLabel} ${s.lengthMm} mm × ${l.bars + l.bufferBars} bars is longer than the supplier's ${rule.maxBarMm} mm: agree full length / a multiple.`);
+    if (s.fullLength) warnings.push(`${l.sectionLabel} ${s.lengthMm} mm × ${l.bars + l.bufferBars} bars (mark ${l.forMark ?? '–'}): ${fullLengthFlag(rule.maxBarMm)}, no joints.`);
+    else if (s.overMax) warnings.push(`${l.sectionLabel} ${s.lengthMm} mm × ${l.bars + l.bufferBars} bars is longer than the ${rule.maxBarMm} mm max bar: re-plan with shorter bars.`);
     if (!s.extraMm) return l;
     return { ...l, barLengthMm: s.lengthMm, wtKg: r3(kgOf(s.lengthMm, l.kgPerM) * (l.bars + l.bufferBars)) };
   });
@@ -298,14 +324,14 @@ export const LENGTH_TYPE_LABEL: Record<LengthType, string> = {
   STANDARD_6M: 'Standard 6 m',
   STANDARD_12M: 'Standard 12 m',
   STANDARD: 'Standard length',
-  FULL_LENGTH: 'Full length (>7 m)',
+  FULL_LENGTH: 'Full length (> max bar) – single piece',
   STORE_STOCK: 'Store stock length',
   OFFCUT: 'Offcut',
 };
 
-export function lengthTypeOf(lineType: LineType, barLengthMm: number, stockKind?: 'FULL' | 'OFFCUT'): LengthType {
+export function lengthTypeOf(lineType: LineType, barLengthMm: number, stockKind?: 'FULL' | 'OFFCUT', fullLengthMm = FULL_LENGTH_MM): LengthType {
   if (lineType === 'STOCK') return stockKind === 'FULL' ? 'STORE_STOCK' : 'OFFCUT';
-  if (barLengthMm > FULL_LENGTH_MM) return 'FULL_LENGTH';
+  if (barLengthMm > (fullLengthMm > 0 ? fullLengthMm : FULL_LENGTH_MM)) return 'FULL_LENGTH';
   if (lineType === 'STANDARD') return barLengthMm === 6000 ? 'STANDARD_6M' : barLengthMm === 12000 ? 'STANDARD_12M' : 'STANDARD';
   return 'CUSTOM';
 }
@@ -369,6 +395,7 @@ export interface LengthRow {
   /** Supplier rule: length to order, and the flag when longer than the supplier's max bar. */
   supplierLengthMm: number | null;
   overMax: boolean;
+  fullLength: boolean;
   marks: MarkRef[];
 }
 
@@ -500,7 +527,7 @@ export function summariseIndent(input: SummaryInput): IndentSummary {
       sectionKey: f.sectionKey,
       sectionLabel: f.sectionLabel,
       barLengthMm: f.barLengthMm,
-      lengthType: lengthTypeOf(f.lineType, f.barLengthMm),
+      lengthType: lengthTypeOf(f.lineType, f.barLengthMm, undefined, rule.maxBarMm),
       source: ls.every((l) => l.ordered.kind === 'STOCK') ? 'STOCK' : 'NEW',
       pcs,
       bars,
@@ -515,6 +542,7 @@ export function summariseIndent(input: SummaryInput): IndentSummary {
       lineIds: ls.map((l) => l.id),
       supplierLengthMm: sl.lengthMm,
       overMax: sl.overMax,
+      fullLength: sl.fullLength,
       marks: marksOf(ps),
     });
   }
@@ -556,6 +584,7 @@ export function summariseIndent(input: SummaryInput): IndentSummary {
       lineIds: [],
       supplierLengthMm: null,
       overMax: false,
+      fullLength: false,
       marks,
     });
   }

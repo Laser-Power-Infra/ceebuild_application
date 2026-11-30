@@ -3,7 +3,7 @@
 import { Fragment, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { fmtNum } from '@/components/ServerTable';
-import { LENGTH_TYPE_LABEL, ORDER_STATUS_LABEL, type IndentSummary, type LengthRow, type OrderStatus, type SupplierRule } from '@/lib/planning/indentView';
+import { LENGTH_TYPE_LABEL, ORDER_STATUS_LABEL, type IndentSummary, type LengthRow, type OrderStatus, type SupplierRule, fullLengthFlag } from '@/lib/planning/indentView';
 import { Badge, Card, SimpleTable, type Tone } from './parts';
 import { FilterTable, type FtCol } from './FilterTable';
 
@@ -86,7 +86,7 @@ export function IndentSummaryView({ summary, money, rule }: { summary: IndentSum
           </div>
         </div>
         <h4 className="mb-2 mt-4 text-xs font-semibold uppercase tracking-wide text-slate-500">Item-wise split (pieces: custom / standard / store stock)</h4>
-        <FilterTable rows={summary.items} cols={itemCols} rowKey={(r) => `${r.sectionKey}|${r.item}`} fileName="indent-item-wise" />
+        <FilterTable rows={summary.items} cols={itemCols} rowKey={(r) => `${r.sectionKey}|${r.item}`} fileName="indent-item-wise-INTERNAL" />
       </Card>
 
       <Card
@@ -212,9 +212,10 @@ function LengthTr({ r, money, rule, open, onToggle }: { r: LengthRow; money: boo
       </td>
       {money && <td className="px-3 py-2 text-right tabular-nums">{rs(r.orderValue)}</td>}
       {(rule.stepMm > 0 || rule.maxBarMm > 0) && (
-        <td className={`px-3 py-2 text-right tabular-nums ${r.overMax ? 'font-semibold text-rose-700' : ''}`}>
+        <td className={`px-3 py-2 text-right tabular-nums ${r.overMax ? 'font-semibold text-rose-700' : r.fullLength ? 'font-semibold text-indigo-700' : ''}`}>
           {r.supplierLengthMm === null ? '–' : fmtNum(r.supplierLengthMm, 0)}
-          {r.overMax && <div className="text-[11px]">longer than {fmtNum(rule.maxBarMm, 0)} mm</div>}
+          {r.overMax && <div className="text-[11px]">longer than {fmtNum(rule.maxBarMm, 0)} mm: re-plan</div>}
+          {r.fullLength && <div className="text-[11px]">{fullLengthFlag(rule.maxBarMm)}</div>}
         </td>
       )}
     </tr>

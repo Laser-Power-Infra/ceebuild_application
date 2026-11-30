@@ -8,22 +8,28 @@ import { updatePlanSettingsAction } from '@/app/actions/settings';
 import type { PlanSettingsValues } from '@/modules/settings/types';
 import { Card, Notice } from './parts';
 
-type Key = Exclude<keyof PlanSettingsValues, 'confirmed' | 'updatedByName' | 'updatedAt'>;
+type TextKey = 'rmRouteSupplier' | 'rmLocalPurchaser' | 'rmBlockedSuppliers';
+type Key = Exclude<keyof PlanSettingsValues, 'confirmed' | 'updatedByName' | 'updatedAt' | TextKey>;
 type Field = { key: Key; label: string; unit: string; help: string; placeholder?: boolean; step?: string };
 
 const CUTTING: Field[] = [
   { key: 'stdBarMm', label: 'Standard bar length', unit: 'mm', help: 'Mill standard length used for nesting.' },
   { key: 'maxCustomMm', label: 'Max custom length', unit: 'mm', help: 'Longest custom bar by default; a GTP section can allow more (e.g. ISMC 100x50 up to 6600).' },
-  { key: 'endAllowanceMm', label: 'End allowance per bar', unit: 'mm', help: 'Trim per bar (both ends together), added to k × piece length. Plant to confirm.', placeholder: true },
-  { key: 'kerfMm', label: 'Kerf per cut', unit: 'mm', help: 'Material lost per cut. 0 for shearing / cropping.', placeholder: true },
+  { key: 'endAllowanceMm', label: 'Own cutting margin per bar', unit: 'mm', help: 'Trim per bar added to k × piece length. Puja 30-11: none (0) – the supplier gives +20 to +30 mm.' },
+  { key: 'kerfMm', label: 'Kerf per cut', unit: 'mm', help: 'Saw kerf per cut (Puja 30-11: 3 mm).' },
   { key: 'tolPlusMm', label: 'Supply tolerance', unit: '+mm', help: 'Supply tolerance is +0 / +this. No negative tolerance: shorter bars are short.' },
   { key: 'bufferPct', label: 'Buffer', unit: '%', help: 'Extra bars per indent line, rounded up. Plant to confirm.', placeholder: true, step: '0.01' },
   { key: 'customMinBars', label: 'Custom length from', unit: 'bars', help: 'A mark gets its own exact-multiple length only if it fills at least this many bars.', placeholder: true },
   { key: 'customMinMetres', label: 'Custom length (Rev 2 rule) from', unit: 'm', help: 'Rev 2 rule: all marks of one piece length together get a custom bar when they need at least this many metres and 2+ pieces fit (Puja: 300). 0 = per-mark rule above.' },
   { key: 'replanScrapLimitPct', label: 'Re-plan scrap limit', unit: '%', help: 'RM receipt: a short lot is "Accept – re-planned" when re-nesting adds at most this much scrap over the planned pattern; above it the whole lot is rejected (Admin can override).', step: '0.01' },
   { key: 'minOffcutMm', label: 'Usable offcut from', unit: 'mm', help: 'Offcuts at least this long are listed for reuse.' },
-  { key: 'supplierStepMm', label: 'Supplier length step', unit: 'mm', help: 'Supplier cuts custom lengths only in steps of this (Aanchal: 100 mm, ±30 mm). New indents round custom bars up to it; existing indents show the effect. 0 = off.' },
-  { key: 'supplierMaxBarMm', label: 'Max bar length', unit: 'mm', help: 'Longest bar the supplier delivers (Aanchal: 7000 mm by lorry). Longer lines are flagged on the indent. 0 = off.' },
+  { key: 'supplierStepMm', label: 'Indent length step', unit: 'mm', help: 'Custom / over-length bars are rounded UP to this (Puja 30-11: 10 mm). New indents round; existing indents show the effect. 0 = off.' },
+  { key: 'supplierMaxBarMm', label: 'Max bar length', unit: 'mm', help: 'No bar longer than this (7000 mm), except a full-length member above it: one piece, no joints, flagged "Full length – single piece". 0 = off.' },
+];
+const ROUTING: { key: TextKey; label: string; help: string }[] = [
+  { key: 'rmRouteSupplier', label: 'Route quoted sections to', help: 'New indent lines of a section this supplier has quoted (Costing Master, RM rate, type Quote) are marked ordered to it at its dated rate. Empty = no routing.' },
+  { key: 'rmLocalPurchaser', label: 'Local purchase by', help: 'Sections it has not quoted: "Local purchase – <name> (rate awaited)".' },
+  { key: 'rmBlockedSuppliers', label: 'Never order to', help: 'Comma-separated suppliers no line is routed to.' },
 ];
 const ALERTS: Field[] = [
   { key: 'bomDueDays', label: 'BOM due after PO', unit: 'days', help: 'Flag an order with no ✓ Correct BOM this long after the PO date.' },
@@ -39,6 +45,7 @@ export function PlanningSettingsForm({ initial, role }: { initial: PlanSettingsV
   const isAdmin = role === 'Admin';
   const [values, setValues] = useState(initial);
   const [draft, setDraft] = useState<Record<string, string>>(() => Object.fromEntries([...CUTTING, ...ALERTS].map((f) => [f.key, String(initial[f.key])])));
+  const [text, setText] = useState<Record<TextKey, string>>(() => ({ rmRouteSupplier: initial.rmRouteSupplier, rmLocalPurchaser: initial.rmLocalPurchaser, rmBlockedSuppliers: initial.rmBlockedSuppliers }));
   const [confirmed, setConfirmed] = useState(initial.confirmed);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
@@ -49,7 +56,7 @@ export function PlanningSettingsForm({ initial, role }: { initial: PlanSettingsV
     setSaving(true);
     setError('');
     setSaved(false);
-    const r = await updatePlanSettingsAction({ ...Object.fromEntries(Object.entries(draft).map(([k, v]) => [k, Number(v)])), confirmed });
+    const r = await updatePlanSettingsAction({ ...Object.fromEntries(Object.entries(draft).map(([k, v]) => [k, Number(v)])), ...text, confirmed });
     setSaving(false);
     if (!r.success) return setError(r.error);
     setValues(r.data);
@@ -96,6 +103,19 @@ export function PlanningSettingsForm({ initial, role }: { initial: PlanSettingsV
         </Notice>
       )}
       <Card title="Cutting and RM indent">{renderFields(CUTTING)}</Card>
+      <Card title="Supplier routing of new indent lines">
+        <div className="grid gap-4 sm:grid-cols-3">
+          {ROUTING.map((f) => (
+            <div key={f.key}>
+              <label className={labelCls} htmlFor={`ps-${f.key}`}>
+                {f.label}
+              </label>
+              <input id={`ps-${f.key}`} type="text" maxLength={200} disabled={!isAdmin} className={fieldCls} value={text[f.key]} onChange={(e) => setText((t) => ({ ...t, [f.key]: e.target.value }))} />
+              <p className="mt-1 text-[11px] text-slate-500">{f.help}</p>
+            </div>
+          ))}
+        </div>
+      </Card>
       <Card title="Alerts and calendar">{renderFields(ALERTS)}</Card>
       <Card>
         <label className="flex items-center gap-2 text-sm">

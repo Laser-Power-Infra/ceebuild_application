@@ -5,7 +5,7 @@ import { Ban, CheckCircle2, Download, Play, Trash2 } from 'lucide-react';
 import { Kpi, fmtNum } from '@/components/ServerTable';
 import { Modal, FormError, fieldCls, labelCls } from '@/components/Modal';
 import { Button } from '@/components/ui/button';
-import { cancelIndentAction, deleteIndentAction, exportIndentExcelAction, generateIndentAction, issueIndentAction, listOrderIndentsAction } from '@/app/actions/rm';
+import { cancelIndentAction, deleteIndentAction, exportIndentExcelAction, exportIndentSupplierCopyAction, generateIndentAction, issueIndentAction, listOrderIndentsAction } from '@/app/actions/rm';
 import { getPlanSettingsAction } from '@/app/actions/settings';
 import type { PlanSettingsValues } from '@/modules/settings/types';
 import type { IndentDetail } from '../columns';
@@ -19,6 +19,7 @@ import { IndentDrawingPanel } from '@/modules/drawingmap/ui/IndentDrawingPanel';
 export const STATUS_TONE: Record<string, Tone> = { DRAFT: 'amber', ISSUED: 'green', CANCELLED: 'slate' };
 
 function downloadCsv(ind: IndentDetail) {
+  // INTERNAL (Ordered to / status); suppliers get the Supplier copy.
   const head = ['Indent no', 'Section', 'Bar length (mm)', 'Type', 'For mark', 'Pieces/bar', 'Bars', 'Buffer bars', 'Total bars', 'kg/m', 'Weight (kg)', 'Ordered to', 'Status'];
   const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const rows = ind.lines.map((l) =>
@@ -27,7 +28,7 @@ function downloadCsv(ind: IndentDetail) {
   const blob = new Blob([[head.map(esc).join(','), ...rows].join('\r\n')], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = `${ind.indentNo}.csv`;
+  a.download = `${ind.indentNo}-INTERNAL.csv`;
   a.click();
   URL.revokeObjectURL(a.href);
 }
@@ -147,13 +148,13 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
             <span className="text-xs text-slate-500">{ind.strategy === 'MIXED' ? 'Mixed (custom + 6 m)' : '6 m only'}</span>
             {ind.remarks && <span className="text-xs text-slate-500">· {ind.remarks}</span>}
             <div className="flex-1" />
-            <Button variant="outline" onClick={() => downloadCsv(ind)}>
-              <Download /> CSV
+            <Button variant="outline" onClick={() => downloadCsv(ind)} title="Internal: not for suppliers">
+              <Download /> CSV (internal)
             </Button>
             <Button
               variant="outline"
               disabled={busy}
-              title="Indent workbook: INDENT, SECTION SUMMARY, CHANGES-HOLD, OFFCUT USED, NOTES"
+              title="Internal indent workbook (client / PO shown): INDENT, SECTION SUMMARY, CHANGES-HOLD, OFFCUT USED, NOTES"
               onClick={async () => {
                 setBusy(true);
                 setError('');
@@ -163,8 +164,25 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
                 else setError(r.error);
               }}
             >
-              <Download /> Excel
+              <Download /> Excel (internal)
             </Button>
+            {ind.status !== 'CANCELLED' && (
+              <Button
+                variant="outline"
+                disabled={busy}
+                title="To send to suppliers: sections, lengths, nos, weight and terms only – no client, party, PO or project names"
+                onClick={async () => {
+                  setBusy(true);
+                  setError('');
+                  const r = await exportIndentSupplierCopyAction(ind.id);
+                  setBusy(false);
+                  if (r.success) downloadBase64(r.data.base64, r.data.fileName, XLSX_MIME);
+                  else setError(r.error);
+                }}
+              >
+                <Download /> Supplier copy
+              </Button>
+            )}
             {canEdit && ind.status === 'DRAFT' && (
               <Button
                 disabled={busy || (ind.kind === 'PRIMARY' && !!issuedPrimary)}

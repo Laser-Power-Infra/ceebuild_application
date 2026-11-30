@@ -27,6 +27,8 @@ export interface StoreStockRow {
   note: string | null;
   active: boolean;
   reservedIndentNo: string | null;
+  /** Set = never planned / cut, listed "Not to be cut" with this reason. */
+  notToCut: string | null;
   updatedByName: string | null;
   updatedAt: string;
   /** GTP kg/m (null = section not in the GTP list: no weight). */
@@ -74,6 +76,7 @@ export async function listStoreStock(): Promise<StoreStockList> {
     note: r.note,
     active: r.active,
     reservedIndentNo: r.reservedIndentNo,
+    notToCut: r.notToCut,
     updatedByName: r.updatedByName,
     updatedAt: r.updatedAt.toISOString(),
     kgPerM: k,
@@ -103,6 +106,7 @@ export async function saveStoreStock(input: Record<string, unknown>, user: AuthU
     forPieceLengthMm: input.forPieceLengthMm === '' || input.forPieceLengthMm === null || input.forPieceLengthMm === undefined ? null : int(input.forPieceLengthMm, 'For piece length (mm)', 50, 20000),
     location: String(input.location ?? '').trim().slice(0, 100) || null,
     note: String(input.note ?? '').trim().slice(0, 300) || null,
+    ...('notToCut' in input ? { notToCut: String(input.notToCut ?? '').trim().slice(0, 200) || null } : {}),
     updatedByName: user.name,
   };
   if (data.forPieceLengthMm && data.forPieceLengthMm > data.lengthMm) throw new UserError('The piece length cannot be longer than the stock length.');
@@ -126,10 +130,13 @@ export async function setStoreStockActive(id: number, active: boolean, user: Aut
   return { id };
 }
 
+/** Prisma filter: stock the planner may use ("Not to be cut" rows never). */
+export const PLANNABLE_STOCK = { active: true, qty: { gt: 0 }, notToCut: null } as const;
+
 /** Active, unreserved stock of these sections, as planner lots (the note carries store#id for the deduction on issue). */
 export async function stockLotsFor(tx: Tx, sectionKeys: string[]): Promise<StockLot[]> {
   if (!sectionKeys.length) return [];
-  const rows = await tx.rmStoreStock.findMany({ where: { active: true, sectionKey: { in: sectionKeys }, qty: { gt: 0 } }, orderBy: [{ lengthMm: 'desc' }] });
+  const rows = await tx.rmStoreStock.findMany({ where: { ...PLANNABLE_STOCK, sectionKey: { in: sectionKeys } }, orderBy: [{ lengthMm: 'desc' }] });
   return rows.map((r) => ({
     sectionKey: r.sectionKey,
     lengthMm: r.lengthMm,

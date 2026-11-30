@@ -23,6 +23,8 @@ import {
   type SupplierRule,
 } from '@/lib/planning/indentView';
 import { audit, loadPlanningInput, lockOrder, nextIndentNo, type Tx } from './common';
+import { routeIndentLine, type RoutingConfig } from '@/lib/planning/supplierRouting';
+import { capSectionsToMaxBar } from '@/lib/planning/indentView';
 
 const sql = Prisma.sql;
 /** Planning a large BOM can take longer than Prisma's 5 s default. */
@@ -44,6 +46,23 @@ export async function saveIndent(
   user: AuthUser,
 ) {
   const indentNo = await nextIndentNo(tx, orderId);
+  // Supplier routing (Puja 30-11): quoted sections to the route supplier at its dated rate, the rest local purchase.
+  const ps = await getPlanSettings();
+  const cfg: RoutingConfig = { routeSupplier: ps.rmRouteSupplier, localPurchaser: ps.rmLocalPurchaser, blockedSuppliers: ps.rmBlockedSuppliers };
+  const today = new Date().toISOString().slice(0, 10);
+  const quotes = cfg.routeSupplier.trim()
+    ? (await tx.costRate.findMany({ where: { kind: 'RM_RATE', rateType: 'QUOTE', supplier: { not: null } } })).map((q) => ({
+        id: q.id,
+        kind: q.kind,
+        rateType: q.rateType,
+        supplier: q.supplier,
+        subject: q.subject,
+        value: Number(q.value),
+        effectiveFrom: q.effectiveFrom.toISOString().slice(0, 10),
+      }))
+    : [];
+  const routed = plan.lines.map((l) => routeIndentLine(l.sectionKey, quotes, cfg, today));
+  const now = new Date();
   const stored: StoredPlan = { patterns: plan.patterns, warnings: plan.warnings, ...(plan.stock ? { stock: plan.stock } : {}) };
   const indent = await tx.rmIndent.create({
     data: {
@@ -62,7 +81,10 @@ export async function saveIndent(
       createdById: user.id,
       createdByName: user.name,
       lines: {
-        create: plan.lines.map((l) => ({
+        create: plan.lines.map((l, i) => ({
+          ...(routed[i].kind !== 'NOT_ORDERED'
+            ? { orderedToKind: routed[i].kind, orderedToName: routed[i].name, orderRate: routed[i].rate, orderNote: routed[i].note, orderedByName: 'Supplier routing rule', orderedAt: now }
+            : {}),
           sectionKey: l.sectionKey,
           sectionLabel: l.sectionLabel,
           barLengthMm: l.barLengthMm,
@@ -86,6 +108,12 @@ export async function saveIndent(
     bars: plan.totals.bars + plan.totals.bufferBars,
     wtKg: plan.totals.wtKg,
   });
+  const routedTo = routed.reduce<Record<string, number>>((a, o) => {
+    const k = o.kind === 'NOT_ORDERED' ? 'not routed' : `${o.kind === 'SUPPLIER' ? '' : 'Local purchase – '}${o.name}`;
+    a[k] = (a[k] ?? 0) + 1;
+    return a;
+  }, {});
+  if (routed.some((o) => o.kind !== 'NOT_ORDERED')) await audit(tx, user, 'rm_indents', indent.id, 'lines ordered_to (supplier routing rule)', 'NOT_ORDERED', routedTo);
   return indent;
 }
 
@@ -95,17 +123,20 @@ export async function generateIndent(orderId: number, strategyIn: unknown, remar
   return prisma.$transaction(async (tx) => {
     await lockOrder(tx, orderId);
     const input = await loadPlanningInput(tx, orderId);
+    const ps = await getPlanSettings();
+    const rule: SupplierRule = { stepMm: ps.supplierStepMm, maxBarMm: ps.supplierMaxBarMm };
     let result;
     try {
       // Store stock of the order's sections first (Rev 2 §10); deducted from the register on issue.
       const stock = await stockLotsFor(tx, Object.keys(input.sections));
-      result = planWithComparison(input.pieces, input.sections, input.settings, strategy, stock);
+      // Multi-piece custom bars never longer than the max bar (7 m).
+      result = planWithComparison(input.pieces, capSectionsToMaxBar(input.sections, input.settings.maxCustomMm, rule), input.settings, strategy, stock);
     } catch (e) {
       throw new UserError(`Plan failed: ${(e as Error).message}`);
     }
-    // Supplier length rule (plan settings, off by default): custom bars rounded up to the step.
-    const ps = await getPlanSettings();
-    const ruled = applySupplierRule(result.plan, { stepMm: ps.supplierStepMm, maxBarMm: ps.supplierMaxBarMm }, input.sections);
+    // Supplier length rule (plan settings): custom / over-length bars rounded up to the step; a
+    // full-length member above the max bar stays one piece (flagged), every other bar <= max bar.
+    const ruled = applySupplierRule(result.plan, rule, input.sections);
     const plan = { ...ruled, warnings: [...input.warnings, ...ruled.warnings] };
     return saveIndent(
       tx,
@@ -273,6 +304,7 @@ export async function listOrderIndents(orderId: number, money = true): Promise<I
         supplyFlag: rec.flag,
         supplierLengthMm: sl.lengthMm,
         overMax: sl.overMax,
+        fullLength: sl.fullLength,
         marks,
         orderedByName: l.orderedByName,
         orderedAt: l.orderedAt?.toISOString() ?? null,

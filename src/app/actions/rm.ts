@@ -5,7 +5,7 @@ import { ADMIN_ROLES } from '@/lib/auth/server';
 import { can, rolesWith } from '@/lib/auth/permissions';
 import { currentCan } from '@/lib/useCanEdit';
 import { cancelIndent, deleteIndent, generateIndent, issueIndent, listIndents, listIndentsFacet, listOrderIndents, setIndentLinesOrdered } from '@/modules/rm/server/indents';
-import { exportIndentExcel } from '@/modules/rm/server/indentExport';
+import { exportIndentExcel, exportIndentSupplierCopy } from '@/modules/rm/server/indentExport';
 import {
   addReceipt,
   createSupplementaryIndent,
@@ -62,6 +62,10 @@ export async function deleteIndentAction(id: unknown) {
 /** Indent as an .xlsx (base64): INDENT, SECTION SUMMARY, CHANGES-HOLD, OFFCUT USED, NOTES. */
 export async function exportIndentExcelAction(id: unknown) {
   return read(() => exportIndentExcel(toId(id, 'indent')), 'Could not make the Excel file');
+}
+/** Supplier copy (.xlsx, base64): no client / party / PO / project names (Puja 30-11). */
+export async function exportIndentSupplierCopyAction(id: unknown) {
+  return read(() => exportIndentSupplierCopy(toId(id, 'indent')), 'Could not make the supplier copy');
 }
 export async function listIndentsAction(query: unknown) {
   return read(() => listIndents(cleanQuery(query)));
