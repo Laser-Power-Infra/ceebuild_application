@@ -1,0 +1,729 @@
+// Indent views (GM Puja Agarwal, 28-11-2026 review with MD): section-wise length summary, item-wise
+// split, old stock used, "Ordered to" per indent line, receipt-vs-order matching and the supplier
+// length rule (Aanchal: 100 mm steps, max 7 m bars). Pure functions: no I/O, lengths in mm.
+
+import type { BarPattern, IndentLine, IndentPlan, LineType, SectionInfo, StockUse } from './cutting';
+
+/** Bars longer than this are "full length" (Aanchal's lorry limit: 7 m). */
+export const FULL_LENGTH_MM = 7000;
+
+const r3 = (n: number) => Math.round(n * 1000) / 1000;
+const r2 = (n: number) => Math.round(n * 100) / 100;
+const r1 = (n: number) => Math.round(n * 10) / 10;
+const kgOf = (lengthMm: number, kgPerM: number) => (lengthMm / 1000) * kgPerM;
+
+// ------------------------------------------------------------- Ordered to
+
+export const ORDERED_TO_KINDS = ['NOT_ORDERED', 'SUPPLIER', 'STOCK', 'QUOTE_AWAITED', 'LOCAL_PURCHASE'] as const;
+export type OrderedToKind = (typeof ORDERED_TO_KINDS)[number];
+export const ORDERED_TO_KIND_LABEL: Record<OrderedToKind, string> = {
+  NOT_ORDERED: 'Not yet ordered',
+  SUPPLIER: 'Ordered to supplier',
+  STOCK: 'From stock',
+  QUOTE_AWAITED: 'Quote awaited',
+  LOCAL_PURCHASE: 'Local purchase',
+};
+
+export interface OrderedTo {
+  kind: OrderedToKind;
+  /** Supplier (SUPPLIER / QUOTE_AWAITED) or purchaser (LOCAL_PURCHASE, e.g. Avirup). */
+  name: string | null;
+  ref: string | null;
+  /** yyyy-mm-dd */
+  date: string | null;
+  /** Rs/kg excl. GST; null = not known (e.g. rate awaited) or hidden. */
+  rate: number | null;
+  /** Ordered bars; null = the line's bars + buffer. */
+  bars: number | null;
+  /** Indent revision ordered against, e.g. "Rev 7". */
+  rev: string | null;
+  /** e.g. "awaiting confirmation", "rate awaited". */
+  note: string | null;
+}
+
+export const NOT_ORDERED: OrderedTo = { kind: 'NOT_ORDERED', name: null, ref: null, date: null, rate: null, bars: null, rev: null, note: null };
+
+const dmy = (ymd: string) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(ymd);
+  return m ? `${m[3]}-${m[2]}-${m[1]}` : ymd;
+};
+
+/**
+ * Label as Puja writes it: "Ordered to Aanchal (Rev 7, 28-11-2026, awaiting confirmation)",
+ * "Local purchase – Avirup (rate awaited)", "Quote awaited – Aanchal", "From stock", "Not yet ordered".
+ */
+export function orderedToLabel(o: OrderedTo): string {
+  const paren = (parts: (string | null)[]) => {
+    const p = parts.filter((x): x is string => !!x && !!x.trim());
+    return p.length ? ` (${p.join(', ')})` : '';
+  };
+  const name = o.name?.trim() || null;
+  switch (o.kind) {
+    case 'SUPPLIER':
+      return `Ordered to ${name ?? 'supplier'}${paren([o.rev, o.date ? dmy(o.date) : null, o.note])}`;
+    case 'LOCAL_PURCHASE':
+      return `Local purchase${name ? ` – ${name}` : ''}${paren([o.note])}`;
+    case 'QUOTE_AWAITED':
+      return `Quote awaited${name ? ` – ${name}` : ''}${paren([o.note])}`;
+    case 'STOCK':
+      return `From stock${paren([o.note])}`;
+    default:
+      return 'Not yet ordered';
+  }
+}
+
+/** Supplier / channel used for grouping and the "Supplier" filter. */
+export function supplierOf(o: OrderedTo): string {
+  if (o.kind === 'STOCK') return 'Old stock';
+  if (o.kind === 'NOT_ORDERED') return 'Not yet ordered';
+  if (o.kind === 'LOCAL_PURCHASE') return `Local purchase${o.name ? ` – ${o.name}` : ''}`;
+  return o.name?.trim() || 'Supplier not named';
+}
+
+export const ORDER_STATUSES = ['NOT_ORDERED', 'ORDERED', 'PARTLY_RECEIVED', 'RECEIVED', 'FROM_STOCK'] as const;
+export type OrderStatus = (typeof ORDER_STATUSES)[number];
+export const ORDER_STATUS_LABEL: Record<OrderStatus, string> = {
+  NOT_ORDERED: 'Not ordered',
+  ORDERED: 'Ordered',
+  PARTLY_RECEIVED: 'Partly received',
+  RECEIVED: 'Received',
+  FROM_STOCK: 'From stock',
+};
+
+/** Not ordered -> Ordered -> Partly received -> Received (received vs ordered bars). */
+export function orderStatus(kind: OrderedToKind, orderedBars: number, receivedBars: number): OrderStatus {
+  if (kind === 'STOCK') return 'FROM_STOCK';
+  if (kind === 'NOT_ORDERED' || kind === 'QUOTE_AWAITED') return receivedBars > 0 ? 'PARTLY_RECEIVED' : 'NOT_ORDERED';
+  if (receivedBars <= 0) return 'ORDERED';
+  return receivedBars >= orderedBars ? 'RECEIVED' : 'PARTLY_RECEIVED';
+}
+
+// ------------------------------------------------------------- receipt vs supplier order
+
+export interface MatchLine {
+  id: number;
+  sectionKey: string;
+  barLengthMm: number;
+  orderedBars: number;
+  kind: OrderedToKind;
+  supplier: string | null;
+}
+
+export interface MatchLot {
+  id: number;
+  sectionKey: string;
+  orderedLengthMm: number;
+  nos: number;
+  wtKg: number | null;
+  supplier: string | null;
+  decision: string;
+}
+
+export type SupplyFlag = 'OK' | 'SHORT' | 'EXCESS' | 'NOT_ON_INDENT';
+
+export interface LineReceipt {
+  receivedBars: number;
+  receivedKg: number;
+  lotIds: number[];
+  /** received - ordered (negative = still short). */
+  diffBars: number;
+  flag: SupplyFlag;
+}
+
+export interface LotMatch {
+  lineIds: number[];
+  /** Flag of the line(s) the lot was booked against. */
+  flag: SupplyFlag;
+  message: string;
+}
+
+const norm = (s: string | null | undefined) =>
+  String(s ?? '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, ' ')
+    .trim();
+/** "Aanchal" matches "Aanchal Ispat Limited" (first word of either). */
+export function sameSupplier(a: string | null, b: string | null): boolean {
+  const x = norm(a);
+  const y = norm(b);
+  if (!x || !y) return false;
+  return x === y || x.split(' ')[0] === y.split(' ')[0];
+}
+
+/**
+ * Book each received lot (not rejected) against the indent lines of the same section and ordered
+ * length, lines of the receipt's supplier first, filling each line up to its ordered bars; what is
+ * left goes on the last matching line (excess). Lots with no such line: "not on the indent".
+ */
+export function matchReceipts(lines: MatchLine[], lots: MatchLot[]): { byLine: Map<number, LineReceipt>; byLot: Map<number, LotMatch> } {
+  const byLine = new Map<number, LineReceipt>();
+  for (const l of lines) byLine.set(l.id, { receivedBars: 0, receivedKg: 0, lotIds: [], diffBars: -l.orderedBars, flag: 'OK' });
+  const lotLines = new Map<number, number[]>();
+  const orderable = lines.filter((l) => l.kind !== 'STOCK');
+  for (const lot of [...lots].sort((a, b) => a.id - b.id)) {
+    if (lot.decision === 'REJECTED') continue;
+    const cands = orderable
+      .filter((l) => l.sectionKey === lot.sectionKey && l.barLengthMm === lot.orderedLengthMm)
+      .sort((a, b) => Number(sameSupplier(b.supplier, lot.supplier)) - Number(sameSupplier(a.supplier, lot.supplier)) || a.id - b.id);
+    if (!cands.length) continue;
+    let left = lot.nos;
+    const used: number[] = [];
+    for (const c of cands) {
+      if (left <= 0) break;
+      const rec = byLine.get(c.id)!;
+      const room = Math.max(0, c.orderedBars - rec.receivedBars);
+      const take = Math.min(room, left);
+      if (take > 0) {
+        rec.receivedBars += take;
+        rec.receivedKg += lot.wtKg !== null ? (lot.wtKg * take) / lot.nos : 0;
+        left -= take;
+        used.push(c.id);
+      }
+    }
+    if (left > 0) {
+      const last = cands[cands.length - 1];
+      const rec = byLine.get(last.id)!;
+      rec.receivedBars += left;
+      rec.receivedKg += lot.wtKg !== null ? (lot.wtKg * left) / lot.nos : 0;
+      used.push(last.id);
+    }
+    for (const id of new Set(used)) byLine.get(id)!.lotIds.push(lot.id);
+    lotLines.set(lot.id, [...new Set(used)]);
+  }
+  for (const l of lines) {
+    const rec = byLine.get(l.id)!;
+    rec.receivedKg = r3(rec.receivedKg);
+    rec.diffBars = rec.receivedBars - l.orderedBars;
+    rec.flag = rec.receivedBars === 0 ? 'OK' : rec.diffBars > 0 ? 'EXCESS' : rec.diffBars < 0 ? 'SHORT' : 'OK';
+  }
+  const byLot = new Map<number, LotMatch>();
+  for (const lot of lots) {
+    if (lot.decision === 'REJECTED') {
+      byLot.set(lot.id, { lineIds: [], flag: 'OK', message: 'Rejected lot: not counted against the order' });
+      continue;
+    }
+    const ids = lotLines.get(lot.id) ?? [];
+    if (!ids.length) {
+      byLot.set(lot.id, { lineIds: [], flag: 'NOT_ON_INDENT', message: `No indent line for ${lot.sectionKey} ${lot.orderedLengthMm} mm` });
+      continue;
+    }
+    const recs = ids.map((id) => byLine.get(id)!);
+    const flag: SupplyFlag = recs.some((r) => r.flag === 'EXCESS') ? 'EXCESS' : recs.some((r) => r.flag === 'SHORT') ? 'SHORT' : 'OK';
+    const ordered = ids.reduce((a, id) => a + (lines.find((l) => l.id === id)?.orderedBars ?? 0), 0);
+    const received = recs.reduce((a, r) => a + r.receivedBars, 0);
+    const message =
+      flag === 'EXCESS'
+        ? `Excess: ${received} received vs ${ordered} ordered (+${received - ordered})`
+        : flag === 'SHORT'
+          ? `Short so far: ${received} received vs ${ordered} ordered (${ordered - received} to come)`
+          : `Complete: ${received} of ${ordered} ordered`;
+    byLot.set(lot.id, { lineIds: ids, flag, message });
+  }
+  return { byLine, byLot };
+}
+
+// ------------------------------------------------------------- supplier length rule
+
+export interface SupplierRule {
+  /** Custom lengths only in steps of this (mm); 0 = off. */
+  stepMm: number;
+  /** Longest bar delivered (mm); 0 = off. */
+  maxBarMm: number;
+}
+
+export interface SupplierLength {
+  /** Length to order from the supplier. */
+  lengthMm: number;
+  extraMm: number;
+  /** Needs a bar longer than the supplier delivers (full length / multiple to agree). */
+  overMax: boolean;
+}
+
+/** Custom (and over-length) bars round UP to the supplier step; any bar above the max is flagged. */
+export function supplierLength(barLengthMm: number, lineType: LineType, rule: SupplierRule): SupplierLength {
+  const rounds = rule.stepMm > 0 && (lineType === 'CUSTOM' || lineType === 'OVERLENGTH');
+  const lengthMm = rounds ? Math.ceil(barLengthMm / rule.stepMm) * rule.stepMm : barLengthMm;
+  return { lengthMm, extraMm: lengthMm - barLengthMm, overMax: rule.maxBarMm > 0 && lengthMm > rule.maxBarMm };
+}
+
+/**
+ * A new indent under the supplier rule: custom / over-length bars ordered at the rounded length
+ * (extra goes to the offcut), weights and totals recomputed, a warning per line above the max bar.
+ */
+export function applySupplierRule(plan: IndentPlan, rule: SupplierRule, sections: Record<string, SectionInfo>): IndentPlan {
+  if (!(rule.stepMm > 0) && !(rule.maxBarMm > 0)) return plan;
+  const warnings = [...plan.warnings];
+  const lines: IndentLine[] = plan.lines.map((l) => {
+    const s = supplierLength(l.barLengthMm, l.lineType, rule);
+    if (s.overMax) warnings.push(`${l.sectionLabel} ${s.lengthMm} mm × ${l.bars + l.bufferBars} bars is longer than the supplier's ${rule.maxBarMm} mm: agree full length / a multiple.`);
+    if (!s.extraMm) return l;
+    return { ...l, barLengthMm: s.lengthMm, wtKg: r3(kgOf(s.lengthMm, l.kgPerM) * (l.bars + l.bufferBars)) };
+  });
+  const patterns: BarPattern[] = plan.patterns.map((p) => {
+    const s = supplierLength(p.barLengthMm, p.lineType, rule);
+    return s.extraMm ? { ...p, barLengthMm: s.lengthMm, offcutMm: p.offcutMm + s.extraMm } : p;
+  });
+  if (rule.stepMm > 0 && lines.some((l, i) => l.barLengthMm !== plan.lines[i].barLengthMm)) {
+    warnings.push(`Custom bar lengths rounded up to the supplier's ${rule.stepMm} mm step; the extra is offcut.`);
+  }
+  const sectionsOut = plan.sections.map((sec) => {
+    const kgm = sections[sec.sectionKey]?.kgPerM ?? 0;
+    const sl = lines.filter((l) => l.sectionKey === sec.sectionKey);
+    const barWt = sl.reduce((a, l) => a + kgOf(l.barLengthMm, kgm) * l.bars, 0);
+    return {
+      ...sec,
+      wtKg: r3(sl.reduce((a, l) => a + l.wtKg, 0)),
+      barWtKg: r3(barWt),
+      scrapKg: r3(barWt - sec.netKg),
+      yieldPct: barWt > 0 ? r1((sec.netKg / barWt) * 100) : 0,
+    };
+  });
+  const t = sectionsOut.reduce((a, s) => ({ wtKg: a.wtKg + s.wtKg, barWtKg: a.barWtKg + s.barWtKg, netKg: a.netKg + s.netKg }), { wtKg: 0, barWtKg: 0, netKg: 0 });
+  return {
+    ...plan,
+    lines,
+    patterns,
+    sections: sectionsOut,
+    totals: { ...plan.totals, wtKg: r3(t.wtKg), barWtKg: r3(t.barWtKg), scrapKg: r3(t.barWtKg - t.netKg), yieldPct: t.barWtKg > 0 ? r1((t.netKg / t.barWtKg) * 100) : 0 },
+    warnings,
+  };
+}
+
+// ------------------------------------------------------------- section-wise / item-wise summary
+
+export const LENGTH_TYPES = ['CUSTOM', 'STANDARD_6M', 'STANDARD_12M', 'STANDARD', 'FULL_LENGTH', 'STORE_STOCK', 'OFFCUT'] as const;
+export type LengthType = (typeof LENGTH_TYPES)[number];
+export const LENGTH_TYPE_LABEL: Record<LengthType, string> = {
+  CUSTOM: 'Custom cut length',
+  STANDARD_6M: 'Standard 6 m',
+  STANDARD_12M: 'Standard 12 m',
+  STANDARD: 'Standard length',
+  FULL_LENGTH: 'Full length (>7 m)',
+  STORE_STOCK: 'Store stock length',
+  OFFCUT: 'Offcut',
+};
+
+export function lengthTypeOf(lineType: LineType, barLengthMm: number, stockKind?: 'FULL' | 'OFFCUT'): LengthType {
+  if (lineType === 'STOCK') return stockKind === 'FULL' ? 'STORE_STOCK' : 'OFFCUT';
+  if (barLengthMm > FULL_LENGTH_MM) return 'FULL_LENGTH';
+  if (lineType === 'STANDARD') return barLengthMm === 6000 ? 'STANDARD_6M' : barLengthMm === 12000 ? 'STANDARD_12M' : 'STANDARD';
+  return 'CUSTOM';
+}
+
+/** Item (drawing) of a BOM mark: "EPC-PD-2023-HT-022/911" -> "EPC-PD-2023-HT-022". */
+export function itemOfMark(mark: string): string {
+  const i = mark.lastIndexOf('/');
+  return i > 0 ? mark.slice(0, i).trim() : mark;
+}
+
+export interface SummaryLine extends IndentLine {
+  id: number;
+  ordered: OrderedTo;
+  receivedBars: number;
+}
+
+export interface SummaryStock extends StockUse {
+  /** rm_store_stock id (from the store#id tag). */
+  stockId: number | null;
+  kind: 'FULL' | 'OFFCUT';
+}
+
+export interface SummaryInput {
+  order: { orderId: number; poNumber: string; client: string | null };
+  lines: SummaryLine[];
+  patterns: BarPattern[];
+  stock: SummaryStock[];
+  sections: Record<string, { kgPerM: number }>;
+  rule: SupplierRule;
+}
+
+export interface MarkRef {
+  orderLabel: string;
+  markNo: string;
+  item: string;
+  pieceLengthMm: number;
+  pcs: number;
+}
+
+export interface LengthRow {
+  key: string;
+  sectionKey: string;
+  sectionLabel: string;
+  barLengthMm: number;
+  lengthType: LengthType;
+  source: 'NEW' | 'STOCK';
+  pcs: number;
+  bars: number;
+  kg: number;
+  /** Pieces per bar (one value) or the average (mixed nesting). */
+  piecesPerBar: number | null;
+  scrapKg: number;
+  scrapPct: number;
+  /** "Ordered to" labels of the indent lines (or the store refs). */
+  orderedTo: string[];
+  suppliers: string[];
+  statuses: OrderStatus[];
+  /** Ordered value (Rs) where a rate is known. */
+  orderValue: number | null;
+  lineIds: number[];
+  /** Supplier rule: length to order, and the flag when longer than the supplier's max bar. */
+  supplierLengthMm: number | null;
+  overMax: boolean;
+  marks: MarkRef[];
+}
+
+export interface SectionBlock {
+  sectionKey: string;
+  sectionLabel: string;
+  rows: LengthRow[];
+  pcs: number;
+  bars: number;
+  kg: number;
+  newKg: number;
+  stockKg: number;
+  scrapKg: number;
+  orderValue: number;
+  notOrderedKg: number;
+}
+
+export interface ItemRow {
+  sectionKey: string;
+  sectionLabel: string;
+  item: string;
+  pcsCustom: number;
+  pcsStandard: number;
+  pcsStock: number;
+  /** Custom pieces per bar seen for this item, e.g. [7]. */
+  customPerBar: number[];
+  netKg: number;
+  stockNetKg: number;
+  buyNetKg: number;
+}
+
+export interface SectionTonnage {
+  sectionKey: string;
+  sectionLabel: string;
+  /** Bars to buy + store bars used. */
+  requiredKg: number;
+  stockKg: number;
+  buyKg: number;
+  /** Weight of the pieces (BOM). */
+  netKg: number;
+}
+
+export interface StockUsedRow {
+  stockId: number | null;
+  ref: string;
+  sectionKey: string;
+  sectionLabel: string;
+  lengthMm: number;
+  kind: 'FULL' | 'OFFCUT';
+  barsUsed: number;
+  pieces: number;
+  kg: number;
+}
+
+export interface SupplierValue {
+  supplier: string;
+  kg: number;
+  /** null when no line of this supplier has a rate yet. */
+  value: number | null;
+  rateMissingKg: number;
+}
+
+export interface IndentSummary {
+  sections: SectionBlock[];
+  tonnage: SectionTonnage[];
+  items: ItemRow[];
+  stockUsed: StockUsedRow[];
+  stockUsedKg: number;
+  bySupplier: SupplierValue[];
+  totals: { requiredKg: number; stockKg: number; buyKg: number; netKg: number; orderValue: number };
+}
+
+const patternKey = (sectionKey: string, barLengthMm: number, lineType: LineType) => `${sectionKey}|${barLengthMm}|${lineType}`;
+
+export function orderedBarsOf(l: { bars: number; bufferBars: number; ordered: OrderedTo }): number {
+  return l.ordered.bars ?? l.bars + l.bufferBars;
+}
+/** Ordered weight: ordered bars x bar length x kg/m. */
+export function orderedKgOf(l: { bars: number; bufferBars: number; barLengthMm: number; kgPerM: number; ordered: OrderedTo }): number {
+  return r3(kgOf(l.barLengthMm, l.kgPerM) * orderedBarsOf(l));
+}
+
+/** The section-wise first view, item-wise split and old stock used, from one indent. */
+export function summariseIndent(input: SummaryInput): IndentSummary {
+  const { order, rule } = input;
+  const orderLabel = `${order.poNumber}${order.client ? ` · ${order.client}` : ''}`;
+  const kgm = (sectionKey: string, fallback = 0) => input.sections[sectionKey]?.kgPerM ?? fallback;
+
+  // Patterns per (section, bar length, line type).
+  const pats = new Map<string, BarPattern[]>();
+  for (const p of input.patterns) {
+    const k = patternKey(p.sectionKey, p.barLengthMm, p.lineType);
+    pats.set(k, [...(pats.get(k) ?? []), p]);
+  }
+  const marksOf = (ps: BarPattern[]): MarkRef[] => {
+    const m = new Map<string, MarkRef>();
+    for (const p of ps)
+      for (const c of p.cuts) {
+        const k = `${c.markNo}|${c.lengthMm}`;
+        const cur = m.get(k) ?? { orderLabel, markNo: c.markNo, item: itemOfMark(c.markNo), pieceLengthMm: c.lengthMm, pcs: 0 };
+        cur.pcs += p.count;
+        m.set(k, cur);
+      }
+    return [...m.values()].sort((a, b) => b.pcs - a.pcs || a.markNo.localeCompare(b.markNo));
+  };
+  const scrapOf = (ps: BarPattern[], k: number) => ps.reduce((a, p) => a + kgOf(p.offcutMm, k) * p.count, 0);
+
+  const rows: LengthRow[] = [];
+  // New purchase lines, grouped by section + bar length + line type.
+  const groups = new Map<string, SummaryLine[]>();
+  for (const l of input.lines) {
+    const k = patternKey(l.sectionKey, l.barLengthMm, l.lineType);
+    groups.set(k, [...(groups.get(k) ?? []), l]);
+  }
+  for (const [k, ls] of groups) {
+    const f = ls[0];
+    const ps = pats.get(k) ?? [];
+    const k1 = kgm(f.sectionKey, f.kgPerM);
+    const bars = ls.reduce((a, l) => a + l.bars + l.bufferBars, 0);
+    const pcs = ps.reduce((a, p) => a + p.cuts.length * p.count, 0);
+    const perBar = new Set(ps.map((p) => p.cuts.length));
+    const cutBars = ps.reduce((a, p) => a + p.count, 0);
+    const kg = ls.reduce((a, l) => a + l.wtKg, 0);
+    const scrap = scrapOf(ps, k1);
+    const priced = ls.filter((l) => l.ordered.rate !== null && l.ordered.kind !== 'STOCK');
+    const sl = supplierLength(f.barLengthMm, f.lineType, rule);
+    rows.push({
+      key: `N|${k}`,
+      sectionKey: f.sectionKey,
+      sectionLabel: f.sectionLabel,
+      barLengthMm: f.barLengthMm,
+      lengthType: lengthTypeOf(f.lineType, f.barLengthMm),
+      source: ls.every((l) => l.ordered.kind === 'STOCK') ? 'STOCK' : 'NEW',
+      pcs,
+      bars,
+      kg: r3(kg),
+      piecesPerBar: perBar.size === 1 ? [...perBar][0] : cutBars > 0 ? r1(pcs / cutBars) : (f.piecesPerBar ?? null),
+      scrapKg: r3(scrap),
+      scrapPct: kg > 0 ? r1((scrap / kg) * 100) : 0,
+      orderedTo: [...new Set(ls.map((l) => orderedToLabel(l.ordered)))],
+      suppliers: [...new Set(ls.map((l) => supplierOf(l.ordered)))],
+      statuses: [...new Set(ls.map((l) => orderStatus(l.ordered.kind, orderedBarsOf(l), l.receivedBars)))],
+      orderValue: priced.length ? r2(priced.reduce((a, l) => a + orderedKgOf(l) * (l.ordered.rate ?? 0), 0)) : null,
+      lineIds: ls.map((l) => l.id),
+      supplierLengthMm: sl.lengthMm,
+      overMax: sl.overMax,
+      marks: marksOf(ps),
+    });
+  }
+  // Old stock: grouped by section + length + kind.
+  const stockGroups = new Map<string, SummaryStock[]>();
+  for (const s of input.stock) {
+    if (!(s.barsUsed > 0)) continue;
+    const k = `${s.sectionKey}|${s.lengthMm}|${s.kind}`;
+    stockGroups.set(k, [...(stockGroups.get(k) ?? []), s]);
+  }
+  for (const [k, ss] of stockGroups) {
+    const f = ss[0];
+    const k1 = kgm(f.sectionKey);
+    const ps = pats.get(patternKey(f.sectionKey, f.lengthMm, 'STOCK')) ?? [];
+    const bars = ss.reduce((a, s) => a + s.barsUsed, 0);
+    const pcs = ss.reduce((a, s) => a + s.pieces, 0);
+    const kg = kgOf(f.lengthMm, k1) * bars;
+    const scrap = scrapOf(ps, k1);
+    const marks = marksOf(ps);
+    for (const s of ss)
+      if (s.forLengthMm && s.pieces > 0) marks.push({ orderLabel, markNo: `(${s.forLengthMm} mm pieces)`, item: '–', pieceLengthMm: s.forLengthMm, pcs: s.pieces });
+    rows.push({
+      key: `S|${k}`,
+      sectionKey: f.sectionKey,
+      sectionLabel: f.sectionLabel,
+      barLengthMm: f.lengthMm,
+      lengthType: lengthTypeOf('STOCK', f.lengthMm, f.kind),
+      source: 'STOCK',
+      pcs,
+      bars,
+      kg: r3(kg),
+      piecesPerBar: bars > 0 ? r1(pcs / bars) : null,
+      scrapKg: r3(scrap),
+      scrapPct: kg > 0 ? r1((scrap / kg) * 100) : 0,
+      orderedTo: ['From stock'],
+      suppliers: ['Old stock'],
+      statuses: ['FROM_STOCK'],
+      orderValue: null,
+      lineIds: [],
+      supplierLengthMm: null,
+      overMax: false,
+      marks,
+    });
+  }
+
+  // Section blocks.
+  const sectionMap = new Map<string, SectionBlock>();
+  for (const r of rows) {
+    const b = sectionMap.get(r.sectionKey) ?? { sectionKey: r.sectionKey, sectionLabel: r.sectionLabel, rows: [], pcs: 0, bars: 0, kg: 0, newKg: 0, stockKg: 0, scrapKg: 0, orderValue: 0, notOrderedKg: 0 };
+    b.rows.push(r);
+    b.pcs += r.pcs;
+    b.bars += r.bars;
+    b.kg += r.kg;
+    if (r.source === 'STOCK') b.stockKg += r.kg;
+    else b.newKg += r.kg;
+    b.scrapKg += r.scrapKg;
+    b.orderValue += r.orderValue ?? 0;
+    sectionMap.set(r.sectionKey, b);
+  }
+  for (const l of input.lines) {
+    if (l.ordered.kind === 'NOT_ORDERED' || l.ordered.kind === 'QUOTE_AWAITED') {
+      const b = sectionMap.get(l.sectionKey);
+      if (b) b.notOrderedKg += l.wtKg;
+    }
+  }
+  const typeOrder = (t: LengthType) => LENGTH_TYPES.indexOf(t);
+  const sections = [...sectionMap.values()]
+    .map((b) => ({
+      ...b,
+      rows: b.rows.sort((a, c) => Number(a.source === 'STOCK') - Number(c.source === 'STOCK') || typeOrder(a.lengthType) - typeOrder(c.lengthType) || c.barLengthMm - a.barLengthMm),
+      kg: r3(b.kg),
+      newKg: r3(b.newKg),
+      stockKg: r3(b.stockKg),
+      scrapKg: r3(b.scrapKg),
+      orderValue: r2(b.orderValue),
+      notOrderedKg: r3(b.notOrderedKg),
+    }))
+    .sort((a, b) => a.sectionLabel.localeCompare(b.sectionLabel));
+
+  // Item-wise split (pieces) from the patterns.
+  const items = new Map<string, ItemRow>();
+  const label = new Map<string, string>([...input.lines.map((l) => [l.sectionKey, l.sectionLabel] as const), ...input.stock.map((s) => [s.sectionKey, s.sectionLabel] as const)]);
+  for (const p of input.patterns) {
+    const k1 = kgm(p.sectionKey);
+    for (const c of p.cuts) {
+      const item = itemOfMark(c.markNo);
+      const key = `${p.sectionKey}|${item}`;
+      const it = items.get(key) ?? { sectionKey: p.sectionKey, sectionLabel: label.get(p.sectionKey) ?? p.sectionLabel, item, pcsCustom: 0, pcsStandard: 0, pcsStock: 0, customPerBar: [], netKg: 0, stockNetKg: 0, buyNetKg: 0 };
+      const kg = kgOf(c.lengthMm, k1) * p.count;
+      if (p.lineType === 'STOCK') {
+        it.pcsStock += p.count;
+        it.stockNetKg += kg;
+      } else {
+        if (p.lineType === 'CUSTOM') {
+          it.pcsCustom += p.count;
+          if (!it.customPerBar.includes(p.cuts.length)) it.customPerBar.push(p.cuts.length);
+        } else it.pcsStandard += p.count;
+        it.buyNetKg += kg;
+      }
+      it.netKg += kg;
+      items.set(key, it);
+    }
+  }
+  const itemRows = [...items.values()]
+    .map((i) => ({ ...i, netKg: r3(i.netKg), stockNetKg: r3(i.stockNetKg), buyNetKg: r3(i.buyNetKg), customPerBar: i.customPerBar.sort((a, b) => b - a) }))
+    .sort((a, b) => a.sectionLabel.localeCompare(b.sectionLabel) || a.item.localeCompare(b.item));
+
+  // Section tonnage: bars to buy + store bars used; net = pieces.
+  const tonnage: SectionTonnage[] = sections.map((s) => {
+    const net = itemRows.filter((i) => i.sectionKey === s.sectionKey).reduce((a, i) => a + i.netKg, 0);
+    return { sectionKey: s.sectionKey, sectionLabel: s.sectionLabel, requiredKg: r3(s.newKg + s.stockKg), stockKg: s.stockKg, buyKg: s.newKg, netKg: r3(net) };
+  });
+
+  const stockUsed: StockUsedRow[] = input.stock
+    .filter((s) => s.barsUsed > 0)
+    .map((s) => ({
+      stockId: s.stockId,
+      ref: s.stockId ? `Store #${s.stockId}` : (s.note ?? '–'),
+      sectionKey: s.sectionKey,
+      sectionLabel: s.sectionLabel,
+      lengthMm: s.lengthMm,
+      kind: s.kind,
+      barsUsed: s.barsUsed,
+      pieces: s.pieces,
+      kg: r3(kgOf(s.lengthMm, kgm(s.sectionKey)) * s.barsUsed),
+    }))
+    .sort((a, b) => a.sectionLabel.localeCompare(b.sectionLabel) || b.lengthMm - a.lengthMm);
+
+  // Ordered value per supplier.
+  const sup = new Map<string, SupplierValue>();
+  for (const l of input.lines) {
+    const name = supplierOf(l.ordered);
+    const v = sup.get(name) ?? { supplier: name, kg: 0, value: null, rateMissingKg: 0 };
+    const kg = orderedKgOf(l);
+    v.kg += kg;
+    if (l.ordered.rate !== null) v.value = (v.value ?? 0) + kg * l.ordered.rate;
+    else v.rateMissingKg += kg;
+    sup.set(name, v);
+  }
+  const bySupplier = [...sup.values()].map((v) => ({ ...v, kg: r3(v.kg), value: v.value === null ? null : r2(v.value), rateMissingKg: r3(v.rateMissingKg) })).sort((a, b) => b.kg - a.kg);
+
+  const totals = tonnage.reduce(
+    (a, t) => ({ requiredKg: a.requiredKg + t.requiredKg, stockKg: a.stockKg + t.stockKg, buyKg: a.buyKg + t.buyKg, netKg: a.netKg + t.netKg, orderValue: a.orderValue }),
+    { requiredKg: 0, stockKg: 0, buyKg: 0, netKg: 0, orderValue: r2(sections.reduce((a, s) => a + s.orderValue, 0)) },
+  );
+  return {
+    sections,
+    tonnage,
+    items: itemRows,
+    stockUsed,
+    stockUsedKg: r3(stockUsed.reduce((a, s) => a + s.kg, 0)),
+    bySupplier,
+    totals: { requiredKg: r3(totals.requiredKg), stockKg: r3(totals.stockKg), buyKg: r3(totals.buyKg), netKg: r3(totals.netKg), orderValue: totals.orderValue },
+  };
+}
+
+// ------------------------------------------------------------- store stock tonnage
+
+export interface StockTonnageRow {
+  sectionKey: string;
+  lengthMm: number;
+  qty: number;
+  reservedNos: number;
+  active: boolean;
+}
+
+/** kg of one stock line: length x nos x kg/m (0 when the section has no kg/m). */
+export const stockLineKg = (lengthMm: number, nos: number, kgPerM: number | null | undefined) => r3(kgOf(lengthMm, kgPerM ?? 0) * nos);
+
+/** Per section and overall: kg in store and kg reserved (active rows only). */
+export function stockTonnage(rows: StockTonnageRow[], kgm: Record<string, number>) {
+  const by = new Map<string, { sectionKey: string; inStoreKg: number; reservedKg: number; nos: number; reservedNos: number; noKgm: boolean }>();
+  for (const r of rows) {
+    if (!r.active || r.qty <= 0) continue;
+    const s = by.get(r.sectionKey) ?? { sectionKey: r.sectionKey, inStoreKg: 0, reservedKg: 0, nos: 0, reservedNos: 0, noKgm: !(kgm[r.sectionKey] > 0) };
+    const res = Math.min(r.qty, Math.max(0, r.reservedNos));
+    s.inStoreKg += kgOf(r.lengthMm, kgm[r.sectionKey] ?? 0) * r.qty;
+    s.reservedKg += kgOf(r.lengthMm, kgm[r.sectionKey] ?? 0) * res;
+    s.nos += r.qty;
+    s.reservedNos += res;
+    by.set(r.sectionKey, s);
+  }
+  const sections = [...by.values()].map((s) => ({ ...s, inStoreKg: r3(s.inStoreKg), reservedKg: r3(s.reservedKg) })).sort((a, b) => a.sectionKey.localeCompare(b.sectionKey));
+  return {
+    sections,
+    inStoreKg: r3(sections.reduce((a, s) => a + s.inStoreKg, 0)),
+    reservedKg: r3(sections.reduce((a, s) => a + s.reservedKg, 0)),
+  };
+}
+
+// ------------------------------------------------------------- ordered RM rate for costing
+
+export interface OrderedRateLine {
+  sectionKey: string;
+  kg: number;
+  rate: number | null;
+  ref: string;
+}
+
+/** Ordered Rs/kg per section (weighted by ordered kg) for PO costing; lines without a rate are skipped. */
+export function orderedRatesBySection(lines: OrderedRateLine[]): Record<string, { rate: number; ref: string }> {
+  const acc = new Map<string, { kg: number; amt: number; refs: Set<string> }>();
+  for (const l of lines) {
+    if (l.rate === null || !(l.rate > 0) || !(l.kg > 0)) continue;
+    const a = acc.get(l.sectionKey) ?? { kg: 0, amt: 0, refs: new Set<string>() };
+    a.kg += l.kg;
+    a.amt += l.kg * l.rate;
+    a.refs.add(l.ref);
+    acc.set(l.sectionKey, a);
+  }
+  return Object.fromEntries([...acc].map(([k, a]) => [k, { rate: r2(a.amt / a.kg), ref: [...a.refs].join(', ') }]));
+}

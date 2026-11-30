@@ -7,6 +7,7 @@ import type { CostResult } from '@/lib/costing/calc';
 import { computePoProgress, toProfitRow, type PoProfitRow, type PoProgressInput, type PoProgressResult, type QtyEntryIn } from '@/lib/costing/poProgress';
 import { allRates } from '@/modules/costing/server/master';
 import { getPlanSettings } from '@/modules/settings/server';
+import { orderedRatesBySection } from '@/lib/planning/indentView';
 import { ORDER_STATS, STATUS_SQL } from '@/modules/orders/server/query';
 
 // Live cost progress / interest / net profit per PO (Puja 28-11-2026). Reads the entries of each
@@ -99,7 +100,7 @@ async function loadInputs(orderIds: number[]): Promise<Map<number, { order: { or
     prisma.bomUpload.groupBy({ by: ['orderId'], where, _max: { id: true } }),
   ]);
   const uploadIds = uploads.map((u) => u._max.id).filter((x): x is number => x !== null);
-  const [pieces, lots, pulls, entries, challans, dispatches, invoices] = await Promise.all([
+  const [pieces, lots, pulls, entries, challans, dispatches, invoices, orderedLines] = await Promise.all([
     prisma.bomPiece.findMany({ where: { uploadId: { in: uploadIds } }, select: { orderId: true, sectionKey: true, markNo: true, totalQty: true, totalWtKg: true } }),
     prisma.rmReceiptLot.findMany({
       where: { receipt: { orderId: { in: orderIds } } },
@@ -113,6 +114,11 @@ async function loadInputs(orderIds: number[]): Promise<Map<number, { order: { or
     prisma.galvChallan.findMany({ where, select: { orderId: true, challanNo: true, direction: true, challanDate: true, blackWtKg: true, galvWtKg: true, lines: { select: { markNo: true, pieces: true } } } }),
     prisma.dispatch.findMany({ where, select: { id: true, orderId: true, dispatchDate: true, wtKg: true, invoiceNo: true } }),
     prisma.invoice.findMany({ where, select: { orderId: true, invoiceNo: true, invoiceDate: true, taxableAmount: true, totalAmount: true, wtKg: true } }),
+    // Indent lines with an ordered rate ("Ordered to", Puja 28-11): their rate is the RM cost.
+    prisma.rmIndentLine.findMany({
+      where: { orderRate: { not: null }, orderedToKind: { not: 'STOCK' }, indent: { orderId: { in: orderIds }, status: { not: 'CANCELLED' } } },
+      select: { sectionKey: true, barLengthMm: true, bars: true, bufferBars: true, orderedBars: true, kgPerM: true, orderRate: true, orderedToName: true, orderRev: true, indent: { select: { orderId: true, indentNo: true } } },
+    }),
   ]);
   const sectionKgm = Object.fromEntries(sections.map((s) => [s.sectionKey, s.kgPerM.toNumber()]));
 
@@ -169,6 +175,16 @@ async function loadInputs(orderIds: number[]): Promise<Map<number, { order: { or
         planned: [...planned].map(([sectionKey, kg]) => ({ sectionKey, kg })),
         plannedFallbackKg: galvanised ? quotedKg / (1 + zinc) : quotedKg,
         sectionKgm,
+        orderedRm: orderedRatesBySection(
+          orderedLines
+            .filter((l) => l.indent.orderId === o.id)
+            .map((l) => ({
+              sectionKey: l.sectionKey,
+              kg: (l.barLengthMm / 1000) * (l.orderedBars ?? l.bars + l.bufferBars) * (dec(l.kgPerM) ?? sectionKgm[l.sectionKey] ?? 0),
+              rate: dec(l.orderRate),
+              ref: `${l.indent.indentNo}${l.orderedToName ? ` ordered to ${l.orderedToName}` : ''}${l.orderRev ? ` ${l.orderRev}` : ''}`,
+            })),
+        ),
         receipts: lots
           .filter((l) => l.receipt.orderId === o.id)
           .map((l) => ({ lotId: l.id, receiptNo: l.receipt.receiptNo, date: ymd(l.receipt.receiptDate), sectionKey: l.sectionKey, decision: l.decision, wtKg: dec(l.wtKg), measuredLengthMm: l.measuredLengthMm, nos: l.nos, debitAmount: dec(l.debitAmount) })),

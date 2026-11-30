@@ -31,7 +31,7 @@ export async function orderMachinePlan(orderId: number, basis: PlanBasis): Promi
         ...base,
         hasBom: true,
         bomStatus: bom.status,
-        note: 'No cutting plan yet: record the RM received and run the re-plan (RM Receipt & Re-plan tab) to plan on cuttable pieces.',
+        note: 'No cutting plan yet: record the RM received and run the re-plan (RM Receipt (lengths) & Cutting Plan tab) to plan on cuttable pieces.',
         plan: computeMachinePlan([], machines, settings.workDaysPerWeek),
       };
     }

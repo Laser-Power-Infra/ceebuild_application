@@ -56,6 +56,8 @@ export const VERSIONED: Record<VersionedTable, { label: string; recordLabel: str
       { key: 'leadTimeDays', label: 'Standard lead time', kind: 'int', min: 1, max: 365, unit: 'days' },
       { key: 'paymentTermsDays', label: 'Payment terms', kind: 'int', min: 0, max: 365, unit: 'days' },
       { key: 'workDaysPerWeek', label: 'Working days per week', kind: 'int', min: 1, max: 7 },
+      { key: 'supplierStepMm', label: 'Supplier length step', kind: 'int', min: 0, max: 1000, unit: 'mm' },
+      { key: 'supplierMaxBarMm', label: 'Max bar length (supplier)', kind: 'int', min: 0, max: 20000, unit: 'mm' },
     ],
   },
 };

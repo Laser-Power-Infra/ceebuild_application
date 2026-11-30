@@ -24,6 +24,8 @@ const DEFAULTS: PlanSettingsValues = {
   paymentTermsDays: 30,
   workDaysPerWeek: 6,
   leadTimeDays: 45,
+  supplierStepMm: 0,
+  supplierMaxBarMm: 0,
   confirmed: false,
   updatedByName: null,
   updatedAt: null,
@@ -51,6 +53,8 @@ export async function getPlanSettings(): Promise<PlanSettingsValues> {
     paymentTermsDays: row.paymentTermsDays,
     workDaysPerWeek: row.workDaysPerWeek,
     leadTimeDays: row.leadTimeDays,
+    supplierStepMm: row.supplierStepMm,
+    supplierMaxBarMm: row.supplierMaxBarMm,
     confirmed: row.confirmed,
     updatedByName: row.updatedByName,
     updatedAt: row.updatedAt.toISOString(),
@@ -72,6 +76,8 @@ const INT_FIELDS: { key: keyof PlanSettingsValues; label: string; min: number; m
   { key: 'paymentTermsDays', label: 'Payment terms (days)', min: 0, max: 365 },
   { key: 'workDaysPerWeek', label: 'Working days per week', min: 1, max: 7 },
   { key: 'leadTimeDays', label: 'Standard lead time (days)', min: 1, max: 365 },
+  { key: 'supplierStepMm', label: 'Supplier length step (mm)', min: 0, max: 1000 },
+  { key: 'supplierMaxBarMm', label: 'Max bar length (mm)', min: 0, max: 20000 },
 ];
 
 /** Admin-only update; every changed value goes to the audit log. */

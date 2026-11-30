@@ -2,7 +2,7 @@
 
 import { can } from '@/lib/auth/permissions';
 import { useCallback, useEffect, useState } from 'react';
-import { FilePlus2, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react';
+import { FilePlus2, Plus, RefreshCw, Trash2, X } from 'lucide-react';
 import { Kpi, fmtNum } from '@/components/ServerTable';
 import { Modal, FormError, fieldCls, labelCls } from '@/components/Modal';
 import { Button } from '@/components/ui/button';
@@ -28,8 +28,9 @@ import {
   type ReceiptOptions,
   type ReceiptView,
 } from '../columns';
-import { Badge, Card, Notice, PatternTable, SimpleTable, type Tone } from './parts';
-import { DECISION_TONE, LotMappingPanel } from './LotMappingPanel';
+import { Badge, Card, Notice, SimpleTable, type Tone } from './parts';
+import { LotMappingPanel } from './LotMappingPanel';
+import { CuttingPlanTables, ReceiptLotsTable } from './ReceiptTables';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const LEN_TONE: Record<string, Tone> = { OK: 'green', SHORT: 'red', OVER_TOL: 'amber' };
@@ -117,61 +118,34 @@ export function ReceiptTab({ orderId, role, onChanged }: { orderId: number; role
           against the open demand and decided as a whole lot (Accept / Accept – re-planned with a debit note / Reject). Admin can override with a remark.
         </p>
         {receipts.length === 0 && <p className="text-sm text-slate-600">No RM received yet.</p>}
-        <div className="flex flex-col gap-4">
-          {receipts.map((r) => (
-            <div key={r.id} className="rounded-lg border border-slate-200">
-              <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 bg-slate-50 px-3 py-2 text-xs">
-                <strong className="text-sm text-slate-900">{r.receiptNo}</strong>
-                <span className="text-slate-600">{new Date(r.receiptDate).toLocaleDateString('en-IN')}</span>
-                {r.supplier && <span className="text-slate-600">· {r.supplier}</span>}
-                {r.invoiceNo && <span className="text-slate-600">· inv {r.invoiceNo}</span>}
-                {r.indentNo && <span className="text-slate-600">· against {r.indentNo}</span>}
-                {r.remarks && <span className="text-slate-500">· {r.remarks}</span>}
-                <div className="flex-1" />
+        {receipts.length > 0 && (
+          <div className="mb-3 flex flex-wrap gap-2 text-xs">
+            {receipts.map((r) => (
+              <span key={r.id} className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5">
+                <strong>{r.receiptNo}</strong>
+                <span className="text-slate-600">
+                  {new Date(r.receiptDate).toLocaleDateString('en-IN')}
+                  {r.supplier ? ` · ${r.supplier}` : ''}
+                  {r.invoiceNo ? ` · inv ${r.invoiceNo}` : ''}
+                  {r.indentNo ? ` · against ${r.indentNo}` : ''}
+                </span>
                 {role === 'Admin' && (
                   <button
                     type="button"
                     aria-label={`Delete receipt ${r.receiptNo}`}
-                    className="rounded p-1 text-slate-400 hover:text-rose-600"
+                    className="rounded p-0.5 text-slate-400 hover:text-rose-600"
                     onClick={() => {
                       if (window.confirm(`Delete receipt ${r.receiptNo} and its lots? It stays in the audit log.`)) void run(() => deleteReceiptAction(r.id));
                     }}
                   >
-                    <Trash2 className="h-4 w-4" />
+                    <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 )}
-              </div>
-              <SimpleTable
-                head={['Section', 'Ordered (mm)', 'Measured (mm)', 'Diff', 'Nos', 'Wt (kg)', 'Heat no', 'Length', 'Decision', '']}
-                align={['left', 'right', 'right', 'right', 'right', 'right', 'left', 'left', 'left', 'left']}
-                rows={r.lots.map((l) => [
-                  l.sectionLabel ?? l.sectionKey,
-                  fmtNum(l.orderedLengthMm, 0),
-                  fmtNum(l.measuredLengthMm, 0),
-                  <span key="d" className={l.measuredLengthMm < l.orderedLengthMm ? 'font-semibold text-rose-700' : ''}>
-                    {l.measuredLengthMm - l.orderedLengthMm > 0 ? '+' : ''}
-                    {l.measuredLengthMm - l.orderedLengthMm}
-                  </span>,
-                  fmtNum(l.nos, 0),
-                  fmtNum(l.wtKg, 1),
-                  l.heatNo ?? '–',
-                  <Badge key="s" tone={LEN_TONE[l.lengthStatus]}>
-                    {LENGTH_STATUS_LABELS[l.lengthStatus]}
-                  </Badge>,
-                  <span key="c" className="flex flex-wrap items-center gap-1">
-                    <Badge tone={DECISION_TONE[l.decision]}>{DECISION_LABELS[l.decision]}</Badge>
-                    {l.debitNoteNo && <span className="text-xs text-slate-500">DN {l.debitNoteNo}</span>}
-                  </span>,
-                  can(role, 'lot.decide') ? (
-                    <button key="e" type="button" aria-label="Change decision" className="rounded p-1 text-slate-400 hover:text-blue-700" onClick={() => setEditLot(l)}>
-                      <Pencil className="h-3.5 w-3.5" />
-                    </button>
-                  ) : null,
-                ])}
-              />
-            </div>
-          ))}
-        </div>
+              </span>
+            ))}
+          </div>
+        )}
+        {receipts.length > 0 && <ReceiptLotsTable receipts={receipts} kgm={opts?.sectionKgm ?? {}} canDecide={can(role, 'lot.decide')} onEdit={setEditLot} orderLabel={opts?.orderLabel ?? `Order ${orderId}`} />}
       </Card>
 
       <LotMappingPanel receipts={receipts} mapping={mapping} />
@@ -234,23 +208,7 @@ export function ReceiptTab({ orderId, role, onChanged }: { orderId: number; role
               </div>
             )}
 
-            <div>
-              <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Planned vs required per mark</h4>
-              <SimpleTable
-                head={['Section', 'Mark', 'Length (mm)', 'Required', 'Cuttable', 'Short']}
-                align={['left', 'left', 'right', 'right', 'right', 'right']}
-                rows={res.marks.map((m) => [
-                  m.sectionLabel,
-                  m.markNo,
-                  fmtNum(m.lengthMm, 0),
-                  fmtNum(m.required, 0),
-                  fmtNum(m.planned, 0),
-                  <span key="s" className={m.short ? 'font-semibold text-rose-700' : 'text-emerald-700'}>
-                    {fmtNum(m.short, 0)}
-                  </span>,
-                ])}
-              />
-            </div>
+            <CuttingPlanTables plan={plan} orderLabel={opts?.orderLabel ?? `Order ${orderId}`} />
 
             <div className="grid gap-4 lg:grid-cols-2">
               <div>
@@ -273,10 +231,6 @@ export function ReceiptTab({ orderId, role, onChanged }: { orderId: number; role
               </div>
             </div>
 
-            <div>
-              <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Cutting patterns</h4>
-              <PatternTable patterns={res.patterns} source />
-            </div>
           </div>
         )}
       </Card>

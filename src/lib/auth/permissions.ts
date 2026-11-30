@@ -56,6 +56,7 @@ export const CAPABILITIES = {
 
   // ---- office editors
   'lot.decide': EDITORS, // lot accept / reject / debit note (Production can only request)
+  'indent.order': EDITORS, // "Ordered to" on indent lines: supplier, order ref, rate (purchase)
   'orders.edit': EDITORS,
   'po.edit': EDITORS,
   'bom.edit': EDITORS,

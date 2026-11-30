@@ -22,6 +22,8 @@ const CUTTING: Field[] = [
   { key: 'customMinMetres', label: 'Custom length (Rev 2 rule) from', unit: 'm', help: 'Rev 2 rule: all marks of one piece length together get a custom bar when they need at least this many metres and 2+ pieces fit (Puja: 300). 0 = per-mark rule above.' },
   { key: 'replanScrapLimitPct', label: 'Re-plan scrap limit', unit: '%', help: 'RM receipt: a short lot is "Accept – re-planned" when re-nesting adds at most this much scrap over the planned pattern; above it the whole lot is rejected (Admin can override).', step: '0.01' },
   { key: 'minOffcutMm', label: 'Usable offcut from', unit: 'mm', help: 'Offcuts at least this long are listed for reuse.' },
+  { key: 'supplierStepMm', label: 'Supplier length step', unit: 'mm', help: 'Supplier cuts custom lengths only in steps of this (Aanchal: 100 mm, ±30 mm). New indents round custom bars up to it; existing indents show the effect. 0 = off.' },
+  { key: 'supplierMaxBarMm', label: 'Max bar length', unit: 'mm', help: 'Longest bar the supplier delivers (Aanchal: 7000 mm by lorry). Longer lines are flagged on the indent. 0 = off.' },
 ];
 const ALERTS: Field[] = [
   { key: 'bomDueDays', label: 'BOM due after PO', unit: 'days', help: 'Flag an order with no ✓ Correct BOM this long after the PO date.' },

@@ -10,14 +10,17 @@ import { getPlanSettingsAction } from '@/app/actions/settings';
 import type { PlanSettingsValues } from '@/modules/settings/types';
 import type { IndentDetail } from '../columns';
 import { Badge, Card, ComparisonTable, LINE_TYPE_LABEL, Notice, PatternTable, SettingsNote, SimpleTable, type Tone } from './parts';
+import { can } from '@/lib/auth/permissions';
+import { IndentSummaryView } from './IndentSummary';
+import { IndentLinesTable } from './IndentLinesTable';
 
 export const STATUS_TONE: Record<string, Tone> = { DRAFT: 'amber', ISSUED: 'green', CANCELLED: 'slate' };
 
 function downloadCsv(ind: IndentDetail) {
-  const head = ['Indent no', 'Section', 'Bar length (mm)', 'Type', 'For mark', 'Pieces/bar', 'Bars', 'Buffer bars', 'Total bars', 'kg/m', 'Weight (kg)'];
+  const head = ['Indent no', 'Section', 'Bar length (mm)', 'Type', 'For mark', 'Pieces/bar', 'Bars', 'Buffer bars', 'Total bars', 'kg/m', 'Weight (kg)', 'Ordered to', 'Status'];
   const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const rows = ind.lines.map((l) =>
-    [ind.indentNo, l.sectionLabel, l.barLengthMm, LINE_TYPE_LABEL[l.lineType], l.forMark ?? '', l.piecesPerBar ?? '', l.bars, l.bufferBars, l.bars + l.bufferBars, l.kgPerM, l.wtKg].map(esc).join(','),
+    [ind.indentNo, l.sectionLabel, l.barLengthMm, LINE_TYPE_LABEL[l.lineType], l.forMark ?? '', l.piecesPerBar ?? '', l.bars, l.bufferBars, l.bars + l.bufferBars, l.kgPerM, l.wtKg, l.orderedToLabel, l.status].map(esc).join(','),
   );
   const blob = new Blob([[head.map(esc).join(','), ...rows].join('\r\n')], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a');
@@ -211,29 +214,16 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
             )}
           </div>
 
+          <IndentSummaryView summary={ind.summary} money={ind.money} rule={ind.rule} />
+
           {ind.comparison && (
             <Card title="Mixed vs 6 m-only">
               <ComparisonTable comparison={ind.comparison} />
             </Card>
           )}
 
-          <Card title="Indent lines">
-            <SimpleTable
-              head={['Section', 'Bar length (mm)', 'Type', 'For mark', 'Pcs / bar', 'Bars', 'Buffer', 'Total bars', 'kg/m', 'Weight (kg)']}
-              align={['left', 'right', 'left', 'left', 'right', 'right', 'right', 'right', 'right', 'right']}
-              rows={ind.lines.map((l) => [
-                l.sectionLabel,
-                fmtNum(l.barLengthMm, 0),
-                LINE_TYPE_LABEL[l.lineType],
-                l.forMark ?? '–',
-                l.piecesPerBar ?? '–',
-                fmtNum(l.bars, 0),
-                fmtNum(l.bufferBars, 0),
-                <strong key="t">{fmtNum(l.bars + l.bufferBars, 0)}</strong>,
-                fmtNum(l.kgPerM, 3),
-                fmtNum(l.wtKg, 1),
-              ])}
-            />
+          <Card title="Indent lines – Ordered to">
+            <IndentLinesTable ind={ind} canOrder={can(role, 'indent.order')} onSaved={() => void load()} />
           </Card>
 
           <Card title="Bar cutting patterns">
