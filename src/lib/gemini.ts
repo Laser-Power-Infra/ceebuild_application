@@ -50,7 +50,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * One JSON answer from Gemini for the given files + prompt, shaped by `schema` (OpenAPI subset).
  * Retries twice on 429 / 5xx. Errors become UserErrors with a readable reason.
  */
-export async function geminiJson<T>(opts: { files: GeminiFile[]; prompt: string; schema: object; timeoutMs?: number; maxOutputTokens?: number }): Promise<{ data: T; model: string }> {
+export async function geminiJson<T>(opts: { files: GeminiFile[]; prompt: string; schema: object; timeoutMs?: number; maxOutputTokens?: number; /** Reasoning tokens (billed as output). 0 = off (default): extraction needs none. */ thinkingBudget?: number }): Promise<{ data: T; model: string }> {
   const key = getGeminiApiKey();
   const via = geminiVia();
   if (!via) throw new UserError('PO reading is not set up: set GEMINI_API_KEY, or N8N_WEBHOOK_URL + N8N_WEBHOOK_KEY (Gemini through n8n).');
@@ -76,6 +76,8 @@ export async function geminiJson<T>(opts: { files: GeminiFile[]; prompt: string;
       responseMimeType: 'application/json',
       responseSchema: opts.schema,
       maxOutputTokens: opts.maxOutputTokens ?? 65536,
+      // Cost: thinking off unless asked (27-11: thinking was ~2/3 of the billed output tokens).
+      thinkingConfig: { thinkingBudget: opts.thinkingBudget ?? 0 },
     },
   };
 

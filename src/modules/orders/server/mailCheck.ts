@@ -105,7 +105,7 @@ export async function orderMailsForN8n(wanted: number, orderIds?: number[]) {
       geminiBody: threads.length
         ? {
             contents: [{ role: 'user', parts: [{ text: `Mail threads:\n${text}` }, { text: orderMailPrompt({ poNumber: o.poNumber, client: o.client, project: o.project, endClient: o.endClient, poDate: ymd(o.poDate) as string }, today) }] }],
-            generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: ORDER_MAIL_SCHEMA, maxOutputTokens: 8192 },
+            generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: ORDER_MAIL_SCHEMA, maxOutputTokens: 8192, thinkingConfig: { thinkingBudget: 0 } },
           }
         : null,
     });

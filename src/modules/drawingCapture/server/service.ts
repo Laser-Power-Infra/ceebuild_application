@@ -85,7 +85,7 @@ export function aiFailureMessage(e: unknown): string {
 async function runAi(r: Row, bytes: Buffer, user: AuthUser) {
   const mime = r.mimeType || geminiMimeOf(r.fileName) || 'application/pdf';
   try {
-    const { data, model } = await geminiJson<unknown>({ files: [{ mimeType: mime, data: bytes, name: r.fileName }], prompt: CAPTURE_PROMPT, schema: CAPTURE_SCHEMA, timeoutMs: 240_000 });
+    const { data, model } = await geminiJson<unknown>({ files: [{ mimeType: mime, data: bytes, name: r.fileName }], prompt: CAPTURE_PROMPT, schema: CAPTURE_SCHEMA, timeoutMs: 240_000, thinkingBudget: 2048 });
     const capture = normaliseCapture(data);
     const template = isDtrFencing(capture) ? 'DTR_FENCING' : 'AI_TAKEOFF';
     const params = template === 'DTR_FENCING' ? dtrParamsFromCapture(capture.dimensions) : {};
