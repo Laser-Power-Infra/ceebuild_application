@@ -11,6 +11,12 @@ import { offerHsn } from './po/hsn';
 import { toNum } from './bom/parse';
 
 export const QUOTED_WITHOUT_BOM = 'Quoted without BOM – item not confirmed';
+/**
+ * Puja 30-11 item 25: an estimate ("same item last quoted", incl. the kg <-> m conversion) has no
+ * current RM rate, zinc / galvanising or freight. It is a grey reference only: the line is "Not costed –
+ * BOM required", is never applied as the item price and blocks the offer (snapshot / freeze).
+ */
+export const NOT_COSTED_BOM_REQUIRED = 'Not costed – BOM required';
 
 const SERVICE_RE = /\b(FREIGHT|TRANSPORT(ATION)?|CARTAGE|ERECTION|INSTALLATION|COMMISSIONING|SERVICES?|PACKING|FORWARDING|INSURANCE|LOADING|UNLOADING|INSPECTION\s+CHARGES?|TESTING\s+CHARGES?)\b/;
 

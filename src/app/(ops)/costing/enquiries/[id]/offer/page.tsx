@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { offerHsn } from '@/lib/po/hsn';
 import { FINISH_LABEL, FINISH_NOT_SPECIFIED, isFinish } from '@/lib/finish';
 import type { AutoCostResult } from '@/modules/enquiry/server/autoCost';
+import { NOT_COSTED_BOM_REQUIRED } from '@/lib/offerBom';
 import { card, td, th } from '@/modules/costing/ui/shared';
 
 export const metadata = { title: 'Draft offer · Ceebuild' };
@@ -75,9 +76,20 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
                   </td>
                   <td className={td}>{offerHsn(it)}</td>
                   <td className={`${td} text-right`}>{it.qty ?? '–'} {it.uom ?? ''}</td>
-                  <td className={`${td} text-right`}>{l?.rate ? `${inr(l.rate)} ${l.rateUnit === 'Rs/kg' ? '/kg' : '/set'}` : '–'}</td>
-                  <td className={`${td} text-right`}>{inr(l?.total ?? null, 0)}</td>
-                  <td className={`${td} text-[12px]`}>{l ? (l.basis === 'APPROVED_DRAWING' ? `Approved drawing ${l.drawing ?? ''}` : l.basis === 'LAST_QUOTED' ? 'ESTIMATE – last quoted' : 'Needs BOM / drawing') : 'Not costed yet'}</td>
+                  <td className={`${td} text-right`}>
+                    {l?.basis === 'LAST_QUOTED' ? (
+                      <>
+                        <span className="font-semibold text-rose-700">{NOT_COSTED_BOM_REQUIRED}</span>
+                        {l.rate ? <div className="text-[11px] italic text-slate-400">ref {inr(l.rate)} {l.rateUnit?.replace(/^Rs/, '') ?? ''} (estimate)</div> : null}
+                      </>
+                    ) : l?.rate ? (
+                      `${inr(l.rate)} ${l.rateUnit === 'Rs/kg' ? '/kg' : '/set'}`
+                    ) : (
+                      '–'
+                    )}
+                  </td>
+                  <td className={`${td} text-right`}>{l?.basis === 'LAST_QUOTED' ? '–' : inr(l?.total ?? null, 0)}</td>
+                  <td className={`${td} text-[12px]`}>{l ? (l.basis === 'APPROVED_DRAWING' ? `Approved drawing ${l.drawing ?? ''}` : l.basis === 'LAST_QUOTED' ? `${NOT_COSTED_BOM_REQUIRED} (estimate only)` : 'Needs BOM / drawing') : 'Not costed yet'}</td>
                 </tr>
               );
             })}

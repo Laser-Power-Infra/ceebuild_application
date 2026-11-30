@@ -59,9 +59,15 @@ export function detectFinish(text: string | null | undefined): Finish | null {
   return null;
 }
 
-/** BOM costing flags for a finish: galvanised only for HDG, painted for primer / painted, billed on black weight unless HDG. */
-export function bomFlagsFor(finish: Finish, galvBillingBasis: 'GALV' | 'BLACK' = 'GALV'): { galvanised: boolean; painted: boolean; billingBasis: 'GALV' | 'BLACK' } {
-  if (finish === 'HDG') return { galvanised: true, painted: false, billingBasis: galvBillingBasis };
+/**
+ * BOM costing flags for a finish: galvanised only for HDG, painted for primer / painted. Billed on the
+ * galvanised weight when HDG – always (Puja 30-11 item 25: galvanised items are priced on the
+ * galvanised weight, black + zinc, never on the black weight); black weight otherwise. The second
+ * argument is kept for older callers and ignored.
+ */
+export function bomFlagsFor(finish: Finish, _galvBillingBasis: 'GALV' | 'BLACK' = 'GALV'): { galvanised: boolean; painted: boolean; billingBasis: 'GALV' | 'BLACK' } {
+  void _galvBillingBasis;
+  if (finish === 'HDG') return { galvanised: true, painted: false, billingBasis: 'GALV' };
   if (finish === 'PRIMER_PAINTED') return { galvanised: false, painted: true, billingBasis: 'BLACK' };
   return { galvanised: false, painted: false, billingBasis: 'BLACK' };
 }
@@ -73,13 +79,14 @@ export function finishOfBom(b: { galvanised: boolean; painted: boolean }): Finis
 
 /**
  * Why a BOM's costing flags disagree with the item finish (null when they agree or the finish is
- * OTHER / not set). A galvanised BOM must bill on any basis; a non-galvanised one only on black weight.
+ * OTHER / not set). A galvanised BOM bills on the galvanised weight; a non-galvanised one on black weight.
  */
 export function bomFinishMismatch(finish: string | null | undefined, b: { galvanised: boolean; painted: boolean; billingBasis: string }): string | null {
   if (!isFinish(finish) || finish === 'OTHER') return null;
   const want = bomFlagsFor(finish);
   if (want.galvanised !== b.galvanised || want.painted !== b.painted) return `costing BOM is ${FINISH_LABEL[finishOfBom(b)].toLowerCase()}, line is ${FINISH_LABEL[finish]}`;
   if (!want.galvanised && b.billingBasis === 'GALV') return `costing BOM bills on galvanised weight, line is ${FINISH_LABEL[finish]}`;
+  if (want.galvanised && b.billingBasis !== 'GALV') return 'costing BOM bills a galvanised item on the black weight – galvanised items are priced on the galvanised weight';
   return null;
 }
 

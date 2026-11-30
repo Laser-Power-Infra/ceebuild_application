@@ -3,13 +3,14 @@ import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
-import { deriveLanes, stateFreight, type FoRow } from '@/lib/freight/lanes';
+import { deriveLanes, laneSourceText, laneSubject, stateFreight, truckClassLanes, type FoRow } from '@/lib/freight/lanes';
 
 // Rev 2 §5 / §8 daily feed: Power BI rows (Power Automate "Run a query against a dataset", or a
 // manual export) arrive through n8n and are upserted here. Incremental: a row is keyed by a hash of
 // its content (+ an occurrence count for identical rows in one batch), existing rows are skipped,
 // nothing is ever deleted. After each load the derived masters are refreshed: freight lanes ->
-// FREIGHT_MT / FREIGHT_TRIP per state, monthly RM PO rates (rate type PO).
+// FREIGHT_LANE per state and truck class (30-11, full-truck tonnage) + FREIGHT_MT / FREIGHT_TRIP per
+// state (fallback), monthly RM PO rates (rate type PO). Every new master row is written to edit_logs.
 
 export const ERP_SOURCES = ['PO', 'INDENT', 'FREIGHT'] as const;
 export type ErpSource = (typeof ERP_SOURCES)[number];
@@ -191,22 +192,49 @@ export async function importErpRows(source: ErpSource, rows: Row[], label: strin
 }
 
 /** Freight lanes (FREIGHT source) or monthly RM PO rates (PO source): new rate rows only where the value changed. */
-export async function refreshDerivedMasters(source: ErpSource, asOf = new Date().toISOString().slice(0, 10)) {
+export async function refreshDerivedMasters(source: ErpSource, asOf = new Date().toISOString().slice(0, 10), userName = 'n8n (Power BI feed)') {
   const eff = new Date(`${asOf}T00:00:00Z`);
   const rows: Prisma.CostRateCreateManyInput[] = [];
-  const who = { createdByName: 'n8n (Power BI feed)' };
+  const who = { createdByName: userName };
   if (source === 'FREIGHT') {
     const since = new Date(Date.UTC(new Date(eff).getUTCFullYear() - 3, 0, 1));
     const fo = await prisma.freightHistory.findMany({
       where: { fromLoc: { contains: 'DHULAGARH', mode: 'insensitive' }, OR: [{ docDate: { gte: since } }, { foDate: { gte: since } }] },
-      select: { fromLoc: true, toLoc: true, toPin: true, vehicleType: true, docDate: true, foDate: true, foRate: true },
+      select: { foNo: true, truckNo: true, fromLoc: true, toLoc: true, toPin: true, vehicleType: true, docDate: true, foDate: true, foRate: true, billAmount: true, netWeight: true },
     });
-    const foRows: FoRow[] = fo.map((x) => ({ fromLoc: x.fromLoc, toLoc: x.toLoc, toPin: x.toPin, vehicleType: x.vehicleType, date: ymd(x.docDate ?? x.foDate), tripRate: x.foRate ? x.foRate.toNumber() : null }));
-    for (const s of stateFreight(deriveLanes(foRows, asOf))) {
+    // One trip = one FO + truck (rows per invoice / multi-drop grouped), bill amount preferred (lanes.ts).
+    const foRows: FoRow[] = fo.map((x) => ({
+      foNo: x.foNo,
+      truckNo: x.truckNo,
+      fromLoc: x.fromLoc,
+      toLoc: x.toLoc,
+      toPin: x.toPin,
+      vehicleType: x.vehicleType,
+      date: ymd(x.docDate ?? x.foDate),
+      tripRate: x.foRate ? x.foRate.toNumber() : null,
+      billAmount: x.billAmount ? x.billAmount.toNumber() : null,
+      netWeight: x.netWeight ? x.netWeight.toNumber() : null,
+    }));
+    const lanes = deriveLanes(foRows, asOf);
+    // 30-11: one lane per state and truck class (trucks up to 25 MT, >= 2 trips) for the full-truck choice.
+    for (const l of truckClassLanes(lanes)) {
+      rows.push({
+        kind: 'FREIGHT_LANE',
+        subject: laneSubject(l.state, l.capacityMt),
+        value: l.tripRate,
+        unit: 'Rs/trip',
+        effectiveFrom: eff,
+        rateType: 'ACTUAL',
+        owner: 'Logistics',
+        updateFreqDays: 30,
+        source: laneSourceText(l),
+        ...who,
+      });
+    }
+    for (const s of stateFreight(lanes)) {
       const subject = s.state.toUpperCase();
-      const basis = s.trip.basis === 'LOWEST_6M' ? 'lowest of last 6 months' : 'older rate +5%';
-      rows.push({ kind: 'FREIGHT_MT', subject, value: s.perMt.ratePerMt, unit: 'Rs/MT', effectiveFrom: eff, rateType: 'ACTUAL', owner: 'Logistics', updateFreqDays: 30, source: `Freight history lanes: Dhulagarh -> ${s.state}, ${s.perMt.capacityMt} MT truck full load, ${basis} (${s.perMt.trips} trips, last ${s.perMt.lastDate})`, ...who });
-      rows.push({ kind: 'FREIGHT_TRIP', subject, value: s.trip.tripRate, unit: 'Rs/trip', effectiveFrom: eff, rateType: 'ACTUAL', owner: 'Logistics', updateFreqDays: 30, source: `Freight history lanes: Dhulagarh -> ${s.state}, ${s.trip.capacityMt} MT truck trip, ${basis} (${s.trip.trips} trips)`, ...who });
+      rows.push({ kind: 'FREIGHT_MT', subject, value: s.perMt.ratePerMt, unit: 'Rs/MT', effectiveFrom: eff, rateType: 'ACTUAL', owner: 'Logistics', updateFreqDays: 30, source: `State average (no truck lane): ${laneSourceText(s.perMt)}`, ...who });
+      rows.push({ kind: 'FREIGHT_TRIP', subject, value: s.trip.tripRate, unit: 'Rs/trip', effectiveFrom: eff, rateType: 'ACTUAL', owner: 'Logistics', updateFreqDays: 30, source: `State average (no truck lane): ${laneSourceText(s.trip)}`, ...who });
     }
   } else if (source === 'PO') {
     const fam = (name: string | null): string | null => {
@@ -244,11 +272,25 @@ export async function refreshDerivedMasters(source: ErpSource, asOf = new Date()
     const e = r.effectiveFrom as Date;
     const prev = current.find((c) => c.kind === r.kind && c.subject === r.subject && c.effectiveFrom <= e);
     if (!prev) return true;
-    if (prev.effectiveFrom.getTime() === e.getTime()) return false;
-    return Math.abs(prev.value.toNumber() - Number(r.value)) > 0.005;
+    const same = Math.abs(prev.value.toNumber() - Number(r.value)) <= 0.005;
+    // Same date: a new row (higher id wins on the date) only when the value or the reference changed
+    // (e.g. a rebuild with corrected rules); an older date: only when the value changed.
+    if (prev.effectiveFrom.getTime() === e.getTime()) return !same || (prev.source ?? '') !== (r.source ?? '');
+    return !same;
   });
-  const n = fresh.length ? (await prisma.costRate.createMany({ data: fresh })).count : 0;
-  return { rates: n };
+  if (!fresh.length) return { rates: 0 };
+  const created = await prisma.costRate.createManyAndReturn({ data: fresh, select: { id: true, kind: true, subject: true, value: true, unit: true, effectiveFrom: true, source: true } });
+  await prisma.editLog.createMany({
+    data: created.map((c) => ({
+      tableName: 'cost_rates',
+      recordId: c.id,
+      fieldName: 'ALL_FIELDS',
+      oldValue: 'NONE (New Record)',
+      newValue: JSON.stringify({ kind: c.kind, subject: c.subject, value: c.value.toNumber(), unit: c.unit, effectiveFrom: ymd(c.effectiveFrom), source: c.source }),
+      userName,
+    })),
+  });
+  return { rates: created.length };
 }
 
 /** Counts for the feed status (n8n run log / dashboard). */

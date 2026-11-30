@@ -9,16 +9,33 @@ import { computeCosting, pickRate, setsFromItem, wastageFromPlan, type BillingBa
 import { manualVa, offerRate, quoteUnit, ratePerSet, unitCheck, type OfferRate, type UnitCheck } from '@/lib/costing/units';
 import { manualPrices, type ManualPrice } from '@/lib/manualPrice';
 import { classifyFab } from '@/lib/costing/fab';
+import { freightOfItem, type ItemFreight } from '@/lib/freight/itemFreight';
+import { buildPlaceIndex, DEST_MISSING, destinationOf, isExWorksBasis, type Destination } from '@/lib/freight/destination';
 import { planIndent, type PlanPiece, type SectionInfo } from '@/lib/planning/cutting';
 import { getPlanSettings } from '@/modules/settings/server';
 import { planSettingsAsOn, sectionsAsOn } from '@/modules/masterVersions/server';
 import { cutSettingsOf } from '@/modules/rm/server/common';
 import { allRates } from './master';
 import { loadItem } from './itemBom';
-import { BOM_BASIS_LABEL, bomBasis, bomWtPerSet, isStructureItem, offerBomBlocker, type BomBasis } from '@/lib/offerBom';
+import { NOT_COSTED_BOM_REQUIRED, BOM_BASIS_LABEL, bomBasis, bomWtPerSet, isStructureItem, offerBomBlocker, type BomBasis } from '@/lib/offerBom';
 import { bomFinishMismatch, bomFlagsFor, detectFinish, FINISH_LABEL, FINISH_NOT_SPECIFIED, isFinish, matchEnquiryLine, offerLineBlockers, type Finish } from '@/lib/finish';
 
 const dec = (d: Prisma.Decimal | null) => (d === null ? null : d.toNumber());
+
+// Freight destination (Puja 30-11 item 25): the delivery destination, never the party's state.
+let placeCache: { at: number; idx: Map<string, string> } | null = null;
+async function placeIndex() {
+  if (placeCache && Date.now() - placeCache.at < 3_600_000) return placeCache.idx;
+  const rows = await prisma.freightHistory.findMany({ select: { toLoc: true, toPin: true } });
+  placeCache = { at: Date.now(), idx: buildPlaceIndex(rows) };
+  return placeCache.idx;
+}
+/** Freight destination of a docket: delivery state, else the state / PIN / place in the delivery location. */
+export async function freightDestination(d: { deliveryState?: string | null; deliveryLocation?: string | null } | null): Promise<Destination> {
+  const quick = destinationOf(d ?? {});
+  if (quick.state || !String(d?.deliveryLocation ?? '').trim()) return quick;
+  return destinationOf(d ?? {}, await placeIndex());
+}
 const today = () => new Date().toISOString().slice(0, 10);
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -32,6 +49,8 @@ export interface CostingPreview {
   /** SETS = given; WEIGHT = item kg / set weight; STRUCTURES = mixed BOM, each structure's own count. */
   setsBasis: 'SETS' | 'WEIGHT' | 'UNKNOWN' | 'STRUCTURES';
   destState: string | null;
+  /** How the freight destination was found (delivery state / location / PIN / place), or why not. */
+  destination: Destination;
   planNote: string | null;
   /** Net weight by section (all supplied structure pieces), for checking against a take-off. */
   sectionWeights: { key: string; label: string; kg: number; billableKg: number; inGtp: boolean; approved: boolean }[];
@@ -131,12 +150,14 @@ export async function previewCosting(bomId: number, opts: { vaPct?: number | nul
       fabCat: l.fabCat ?? classifyFab({ sectionKey: l.sectionKey, section: l.section, description: l.description, lengthMm: l.lengthMm, structureType: g?.name ?? bom.structureType }),
     };
   };
-  // Freight goes to the site: the delivery state when set (billing state stays for GST), else the state.
+  // Freight goes to the delivery destination (Puja 30-11): the delivery state, else the state / PIN /
+  // place in the delivery location – never the party's (billing) state.
+  const destination = await freightDestination(docket);
   const base = {
     galvanised: bom.galvanised,
     painted: bom.painted,
     billingBasis: bom.billingBasis as BillingBasis,
-    destState: docket?.deliveryState || docket?.state || null,
+    destState: destination.state,
     quoteDate,
     sectionKgm,
     purchaseItems,
@@ -272,6 +293,11 @@ export async function previewCosting(bomId: number, opts: { vaPct?: number | nul
         : `BLOCKED – ${FINISH_NOT_SPECIFIED}: set the finish on the docket item before applying a price.`,
     );
   }
+  if (!destination.state && !isExWorksBasis(docket?.price))
+    result.checks.messages.unshift(`FLAG – ${destination.note}: the price is ex-works although the price basis is not ex-works. Set the delivery state on the docket.`);
+  else if (!destination.state) result.checks.messages.push(`Price basis ex-works: no freight (${DEST_MISSING.toLowerCase()}).`);
+  else if (isExWorksBasis(docket?.price)) result.checks.messages.push(`Price basis is ex-works but freight to ${destination.state} is included – check the price basis.`);
+  else if (destination.source !== 'DELIVERY_STATE') result.checks.messages.push(`Freight destination: ${destination.note}.`);
   if (setsBasis === 'UNKNOWN') result.checks.messages.push('Item quantity is blank: totals are for 0 sets.');
   if (bom.status !== 'CONFIRMED') result.checks.messages.push('BOM is still a draft: confirm it before applying the price.');
   if (bom.matchLevel === 'ANY_ITEM') result.checks.messages.push('BOM is from a reference-only drawing (other utility/state): confirm with the client.');
@@ -291,7 +317,7 @@ export async function previewCosting(bomId: number, opts: { vaPct?: number | nul
     result.checks.ok = false;
     result.checks.messages.unshift(`BLOCKED – ${offer.mismatch.replace(/^unit/, 'Unit')}: set the enquiry unit / BOM set count before applying the price.`);
   } else if (offer.working) result.checks.messages.push(`Offer in the enquiry unit: ${offer.working}.`);
-  return { bomId, bomStatus: bom.status, quoteDate, itemQty: qty, itemUom: item.uom, setsBasis, destState: base.destState, planNote, sectionWeights, netKg, result, offer };
+  return { bomId, bomStatus: bom.status, quoteDate, itemQty: qty, itemUom: item.uom, setsBasis, destState: base.destState, destination, planNote, sectionWeights, netKg, result, offer };
 }
 
 export async function listCostings(itemId: number): Promise<SavedCosting[]> {
@@ -390,6 +416,8 @@ export async function saveCosting(
       weightPerPiece: String(billed),
       priceSource: 'COSTING',
       priceApprovedBy: null as string | null,
+      // 30-11: the costing is the single source of freight; the item shows its freight per kg (inside the price).
+      freightPerKg: String(r.freight.perKg ?? Math.round(r.freight.ratePerMt) / 1000),
     };
   })();
 
@@ -496,6 +524,11 @@ export interface DocketCostRow {
   blockers: string[];
   /** Offer stage (Puja 30-11, P2): which BOM / assembly the price is based on. */
   offerBom: OfferBomStatus;
+  /**
+   * Freight per kg (30-11): from the applied BOM costing (read-only, inside the price – never added
+   * again); a typed freightPerKg only on an item with no costing ("MANUAL").
+   */
+  freight: ItemFreight;
 }
 
 export interface OfferBomStatus {
@@ -559,7 +592,8 @@ export async function docketCosting(docketId: number) {
   const quoteDate = today();
   const minVa = pickRate(rates, 'MIN_VA_PCT', null, quoteDate);
   const minVaPct = minVa ? minVa.value : null;
-  const destState = docket.deliveryState || docket.state || null;
+  const destination = await freightDestination(docket);
+  const destState = destination.state;
   const estimates = await estimateCosts(items.filter((i) => manual[i.id] && !latest.some((c) => c.itemId === i.id)), rates, quoteDate, destState);
   const refs = await enquiryRefs(docket.id, items);
   const offerBoms = await offerBomStatuses(items, boms);
@@ -600,6 +634,8 @@ export async function docketCosting(docketId: number) {
           : null),
     });
     blockers.push(...finishBlockers);
+    // Item 25: no price yet (an estimate is only a reference) = not costed, blocks the offer.
+    if (!String(i.price ?? '').trim()) blockers.push(NOT_COSTED_BOM_REQUIRED);
     return {
       itemId: i.id,
       itemNameParty: i.itemNameParty,
@@ -633,6 +669,7 @@ export async function docketCosting(docketId: number) {
       finishBlockers,
       blockers: offerBoms[i.id].blocker ? [...blockers, offerBoms[i.id].blocker!] : blockers,
       offerBom: offerBoms[i.id],
+      freight: freightOfItem(i.priceSource === 'MANUAL' ? null : (c?.detail ?? null), i.freightPerKg),
     };
   });
   const total = r2(rows.reduce((a, r) => a + (r.sellTotal ?? 0), 0));
@@ -640,6 +677,10 @@ export async function docketCosting(docketId: number) {
   const offerTotal = r2(rows.reduce((a, r) => a + (r.unit.offerValue ?? 0), 0));
   return {
     docket: { id: docket.id, docketNo: docket.docketNoQtnNo, partyName: docket.partyName, utility: docket.utility, state: docket.state, deliveryLocation: docket.deliveryLocation, deliveryState: docket.deliveryState },
+    destination,
+    // Puja 30-11: no destination and the price basis is not ex-works = the offer would silently be ex-works.
+    freightFlag: !destination.state && !isExWorksBasis(docket.price) ? `${destination.note}. Set the delivery state on the docket – the offer is not ex-works.` : null,
+    priceExWorks: isExWorksBasis(docket.price),
     rows,
     total,
     offerTotal,

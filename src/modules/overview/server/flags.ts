@@ -2,7 +2,7 @@ import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { getPlanSettings, type PlanSettingsValues } from '@/modules/settings/server';
-import { STALE_RATE_DAYS, staleCurrentRates } from '@/lib/costing/calc';
+import { STALE_RATE_DAYS, staleCurrentRates, staleFreightRates } from '@/lib/costing/calc';
 import { allRates } from '@/modules/costing/server/master';
 import { refreshAllQuoteChecks } from '@/modules/costing/server/quotedVsApproved';
 import type { FlagSeverity, MasterFlag, OrderFlag } from '../types';
@@ -285,7 +285,8 @@ export async function listFlags(orderIds?: number[]): Promise<OrderFlag[]> {
  * for zinc and one for the steel rates (each rate named), shown on the Control Tower.
  */
 export async function masterFlags(today = new Date().toISOString().slice(0, 10)): Promise<MasterFlag[]> {
-  const stale = staleCurrentRates(await allRates(), today);
+  const rates = await allRates();
+  const stale = staleCurrentRates(rates, today);
   const out: MasterFlag[] = [];
   const zinc = stale.filter((r) => r.kind === 'ZINC_RATE');
   if (zinc.length)
@@ -303,6 +304,19 @@ export async function masterFlags(today = new Date().toISOString().slice(0, 10))
       severity: 'high',
       title: `${steel.length} steel RM rate(s) older than ${STALE_RATE_DAYS} days`,
       detail: steel.map((r) => `${r.subject} Rs ${r.value} (${r.effectiveFrom}, ${r.days} d)`).join('; '),
+      href: '/admin/costing',
+    });
+  // 30-11: freight rates older than their update frequency (30 days when none is set).
+  const freight = staleFreightRates(rates, today);
+  if (freight.length)
+    out.push({
+      code: 'FREIGHT_RATE_STALE',
+      severity: 'high',
+      title: `${freight.length} freight rate(s) older than their update frequency`,
+      detail: `${freight
+        .slice(0, 8)
+        .map((r) => `${r.kind === 'FREIGHT_LANE' ? 'lane' : r.kind === 'FREIGHT_MT' ? 'Rs/MT' : 'trip'} ${r.subject} (${r.effectiveFrom}, ${r.days} d > ${r.freq})`)
+        .join('; ')}${freight.length > 8 ? ' …' : ''} – rebuild the freight lanes from the freight history`,
       href: '/admin/costing',
     });
   return out;

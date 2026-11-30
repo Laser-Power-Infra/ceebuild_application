@@ -3,7 +3,8 @@ import { prisma } from '@/lib/prisma';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { UserError } from '@/lib/actionResult';
 import { sectionKey, toNum } from '@/lib/bom/parse';
-import { RATE_KINDS, RATE_META, RATE_TYPES, RM_FAMILIES, STALE_RATE_DAYS, normSubject, type RateKind, type RateRow } from '@/lib/costing/calc';
+import { parseLaneSubject } from '@/lib/freight/lanes';
+import { FREIGHT_DEFAULT_FREQ_DAYS, RATE_KINDS, RATE_META, RATE_TYPES, RM_FAMILIES, STALE_RATE_DAYS, isFreightKind, normSubject, type RateKind, type RateRow } from '@/lib/costing/calc';
 import { FAB_CAT_BY_CODE } from '@/lib/costing/fab';
 
 // Costing Master (Administration). Admin only: every change is a new, dated row plus an audit entry.
@@ -104,7 +105,15 @@ export async function listRates(): Promise<RateListRow[]> {
     const validTo = r.validTo ? ymd(r.validTo) : null;
     const current = currentIds.has(r.id);
     // C2 (Puja 28-11): zinc and steel RM rates are due weekly – older than 7 days is overdue (red).
-    const freq = r.updateFreqDays != null && r.updateFreqDays > 0 ? r.updateFreqDays : r.kind === 'ZINC_RATE' || r.kind === 'RM_RATE' ? STALE_RATE_DAYS : null;
+    // 30-11: freight rates (lanes, Rs/MT, Rs/trip) are due on their update frequency, 30 days when none is set.
+    const freq =
+      r.updateFreqDays != null && r.updateFreqDays > 0
+        ? r.updateFreqDays
+        : r.kind === 'ZINC_RATE' || r.kind === 'RM_RATE'
+          ? STALE_RATE_DAYS
+          : isFreightKind(r.kind)
+            ? FREIGHT_DEFAULT_FREQ_DAYS
+            : null;
     const overdue = current && ((freq !== null && addDays(eff, freq) < t) || (validTo !== null && validTo < t));
     return {
       id: r.id,
@@ -130,7 +139,7 @@ export async function listRates(): Promise<RateListRow[]> {
 /** All rates as plain rows for the calculator. */
 export async function allRates(): Promise<RateRow[]> {
   const rows = await prisma.costRate.findMany();
-  return rows.map((r) => ({ id: r.id, kind: r.kind, subject: r.subject, value: r.value.toNumber(), unit: r.unit, effectiveFrom: ymd(r.effectiveFrom), source: r.source, rateType: r.rateType }));
+  return rows.map((r) => ({ id: r.id, kind: r.kind, subject: r.subject, value: r.value.toNumber(), unit: r.unit, effectiveFrom: ymd(r.effectiveFrom), source: r.source, rateType: r.rateType, updateFreqDays: r.updateFreqDays }));
 }
 
 /** New version of a rate. Old versions are kept untouched. */
@@ -148,6 +157,10 @@ export async function addRate(input: Record<string, unknown>, user: AuthUser) {
     if (!item) throw new UserError('RM rate must be for an item on the RM purchase list. Add the item first.');
   }
   if (kind === 'BOUGHT_OUT' && subject === 'DEFAULT') throw new UserError('Give the bought-out item name.');
+  if (kind === 'FREIGHT_LANE') {
+    subject = subject.replace(/\s*\|\s*/g, '|').replace(/\s*MT$/, '');
+    if (!parseLaneSubject(subject)) throw new UserError('Freight lane subject is STATE|truck MT, e.g. BIHAR|10.');
+  }
   let unit = String(input.unit ?? meta.units[0]);
   if (kind === 'FAB_RATE') {
     // Keyed by the job-work chart category; the unit (Rs/kg or Rs/pc) is the category's own.

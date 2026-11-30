@@ -28,6 +28,13 @@ Read `AGENTS.md` first (Next.js 16 has breaking changes).
 - Default VA is 12% on total cost including zinc; minimum VA is 8%. VA % is shown on every line, including manually costed lines.
 - Zinc pick-up is 3.8%. Default galvaniser is Sinha at Rs 4.03/kg. GI transport is Rs 0.50/kg. Steel RM rates are updated daily. Zinc is LME-based. Finance: 45 days LC / MSME. Nuts and bolts are costed separately (rates from GMD / Laser purchase history).
 - Freight uses the Laser vehicle-type logic, on a full-truck-tonnage basis. Bulky items (e.g. DTR fencing) are costed by sets per truck. No trailers.
+- Freight (item 25, Puja 30-11): per lane (destination state + truck type) use the HIGHER of the latest actual trip rate and the highest rate paid on that lane in the last 6 months (same truck type), for Rs/MT and per trip; the master shows the source trip date. A lane with no trip in the last 6 months is flagged "Freight rate stale – confirm with logistics" (no +5 % mark-up). The despatch weight goes on the cheapest set of whole trucks (trucks up to 25 MT only); Rs/MT = trip cost / despatch MT, with the working shown.
+- Freight state = the DELIVERY DESTINATION, never the party's state (CEE-000540: West Bengal party, Badarpur → Assam freight). Use the delivery state, else derive it from the delivery location / PIN; if none is found, flag "Destination state missing – freight not included" (unless the price basis is ex-works).
+- Galvanised items are priced and freighted on the galvanised weight (black + zinc as per coating mass), never the black weight (e.g. 25x3 flat: black 0.589 kg/m, GI ≈ 0.61 kg/m).
+- Weights are standard, never typed: channels / angles from IS 808 (section master), flats / plates = width × thickness × 0.00785 kg/m (plates L × W × t × 7.85 kg/dm³), pipes from IS 1239 Pt 1 for the class. A typed kg/m never overrides the standard (flagged if it differs).
+- A section not in the RM purchase list cannot be BOM-costed: flag "Section not in RM list – cannot cost" (add it with its standard kg/m first; Flat 25x3 = 0.589 kg/m added 30-11).
+- Estimates ("same item last quoted", incl. kg ↔ m conversions) have no current RM rate, zinc / galvanising or freight: the line shows "Not costed – BOM required", is never applied as the item price and blocks the offer until costed from a BOM; the estimate stays only as a grey reference.
+- The applied costing is the single source of freight: an item's freight per kg shows the costing's figure (read-only, inside the price); a typed freight per kg is only for items without a costing ("manual") and is never added on top of a price.
 - Manual (not system-costed) lines need Admin approval (Approve / Reject with remarks, recording who and when) before the offer is final.
 
 ### Masters and naming

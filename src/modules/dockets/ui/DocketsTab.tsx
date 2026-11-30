@@ -874,7 +874,18 @@ const DocketGroup = memo(function DocketGroup({ doc, items, showAll, active, cha
     );
     // Price empty: show the automatic draft (M14 costing / enquiry draft / same-item estimate) in grey.
     // Puja's rule: it is not saved on the item until someone applies the costing or types the price.
-    const draft = (item as DocketItem & { draftPrice?: { price: number; unit: string; source: string; note: string } }).draftPrice;
+    const draft = (item as DocketItem & { draftPrice?: { price: number; unit: string; source: string; note: string; notCosted?: boolean } }).draftPrice;
+    // Item 25: an estimate (same item last quoted) is not a costing: "Not costed – BOM required", the rate only as a grey reference.
+    if (c.key === 'price' && !value && draft?.notCosted)
+      return (
+        <div className="flex flex-col">
+          {text}
+          <Link href={`/costing/${item.id}`} title={`${draft.note}. Create the BOM and cost it – an estimate never goes into the offer.`} className="px-2.5 pb-1 text-[11px] hover:underline">
+            <span className="font-semibold text-rose-700">Not costed – BOM required</span>
+            <span className="ml-1 italic text-slate-400">ref ₹{draft.price.toLocaleString('en-IN', { maximumFractionDigits: 2 })}/{draft.unit.toLowerCase()}</span>
+          </Link>
+        </div>
+      );
     if (c.key === 'price' && !value && draft)
       return (
         <div className="flex flex-col">

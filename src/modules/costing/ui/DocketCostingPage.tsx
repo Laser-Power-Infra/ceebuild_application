@@ -20,6 +20,9 @@ type Data = {
   offerTotal: number;
   minVaPct: number | null;
   blocked: string[];
+  destination?: { state: string | null; source: string | null; note: string };
+  freightFlag?: string | null;
+  priceExWorks?: boolean;
 };
 
 const UNIT_LABEL: Record<string, string> = { KG: 'kg', MT: 'MT', SET: 'set', NOS: 'no.', MTR: 'm' };
@@ -75,7 +78,7 @@ export function DocketCostingPage({ docketId, isAdmin = false }: { docketId: num
           <p className="text-xs text-slate-700">
             {docket.partyName} · {docket.utility ?? 'no utility'} · {docket.state ?? ''}
             {docket.deliveryLocation ? ` → ${docket.deliveryLocation}` : ''}
-            {docket.deliveryState && docket.deliveryState !== docket.state ? ` (delivery state ${docket.deliveryState}, freight)` : ''} · {done} of {rows.length} item(s) costed from a BOM
+            {data.destination?.state ? ` · freight to ${data.destination.state}` : ''} · {done} of {rows.length} item(s) costed from a BOM
             {manualRows.length ? ` · ${manualRows.length} manual line(s)` : ''}
           </p>
         </div>
@@ -84,6 +87,17 @@ export function DocketCostingPage({ docketId, isAdmin = false }: { docketId: num
         </Link>
       </div>
       <FormError error={error} />
+      {/* Puja 30-11: freight goes to the delivery destination; no destination must not make the offer silently ex-works. */}
+      {data.freightFlag && (
+        <div className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-900">
+          <b>Destination state missing – freight not included:</b> {data.freightFlag}
+        </div>
+      )}
+      {data.priceExWorks && data.destination?.state && (
+        <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          Price basis is ex-works, but freight to {data.destination.state} is in the costing – check the price basis or the delivery state.
+        </div>
+      )}
       {/* C2: zinc / steel rates older than 7 days are red-flagged on the costing screen. */}
       {stale.map((f) => (
         <div key={f.code} className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-900">
@@ -227,6 +241,12 @@ export function DocketCostingPage({ docketId, isAdmin = false }: { docketId: num
                   </td>
                   <td className={`${td} text-right`}>
                     {r.price ? `Rs ${r.price}/${r.uomOfQtn ?? r.uom ?? ''}` : '–'}
+                    {/* 30-11: freight per kg – from the costing (inside the price, read-only) or typed (manual, no costing). */}
+                    {r.freight.source && (
+                      <div className="text-[10px] text-slate-600" title={r.freight.note ?? ''}>
+                        freight Rs {r.freight.perKg ?? '–'}/kg · {r.freight.source === 'COSTING' ? 'from costing (in price)' : 'manual'}
+                      </div>
+                    )}
                     {m && (
                       <div className="mt-0.5 flex flex-col items-end gap-0.5">
                         <Badge tone={m.review === 'APPROVED' ? 'amber' : 'red'}>

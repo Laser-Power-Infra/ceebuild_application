@@ -8,6 +8,7 @@ import { convertRate, flatKgPerMetre, normUnit } from '@/lib/costing/unitAlias';
 import { createBomFromDrawing } from '@/modules/costing/server/itemBom';
 import { saveCosting } from '@/modules/costing/server/compute';
 import { detectFinish } from '@/lib/finish';
+import { NOT_COSTED_BOM_REQUIRED } from '@/lib/offerBom';
 
 // Rev 2 §2 E4-E5 (stage 2, first part): as soon as an enquiry docket exists, every item gets a draft
 // price the same day, without waiting for missing inputs:
@@ -84,9 +85,8 @@ export async function autoCostEnquiry(intakeId: number): Promise<AutoCostResult 
       }
       const last = await sameItemQuoted(it);
       if (last) {
-        const q = toNum(it.qty);
-        const unitMatch = (it.uom ?? '').trim().toUpperCase() === last.unit;
-        lines.push({ ...base, basis: 'LAST_QUOTED', rate: last.value, rateUnit: `Rs/${last.unit.toLowerCase()}`, total: q !== null && unitMatch ? Math.round(q * last.value * 100) / 100 : null, note: `ESTIMATE: same item last quoted Rs ${last.value}/${last.unit.toLowerCase()} (${last.ref}) – subject to drawing / BOM` });
+        // Item 25: reference only – no current RM / zinc / freight; not in the offer total, BOM required.
+        lines.push({ ...base, basis: 'LAST_QUOTED', rate: last.value, rateUnit: `Rs/${last.unit.toLowerCase()}`, total: null, ok: false, note: `${NOT_COSTED_BOM_REQUIRED}. Reference only (grey): same item last quoted Rs ${last.value}/${last.unit.toLowerCase()} (${last.ref}) – no current RM rate, zinc / galvanising or freight` });
         continue;
       }
       lines.push({ ...base, basis: 'NONE', note: 'No approved drawing or earlier price: BOM / drawing needed from the party' });
@@ -101,7 +101,7 @@ export async function autoCostEnquiry(intakeId: number): Promise<AutoCostResult 
     lines,
     budgetary: lines.some((l) => l.basis !== 'APPROVED_DRAWING' || !l.ok),
     total: totals.length ? Math.round(totals.reduce((a, b) => a + b, 0) * 100) / 100 : null,
-    needs: lines.filter((l) => l.basis === 'NONE').map((l) => `${l.description ?? 'item'}: BOM / drawing`),
+    needs: lines.filter((l) => l.basis === 'NONE' || l.basis === 'LAST_QUOTED').map((l) => `${l.description ?? 'item'}: BOM / drawing (${NOT_COSTED_BOM_REQUIRED.toLowerCase()})`),
   };
   await prisma.enquiryIntake.update({ where: { id: intakeId }, data: { autoCost: result as unknown as Prisma.InputJsonValue } });
   return result;
@@ -192,6 +192,8 @@ export interface DraftPrice {
   /** M14_DRAFT = unapplied BOM costing, ENQUIRY = enquiry draft, ESTIMATE = same item last quoted. */
   source: 'M14_DRAFT' | 'ENQUIRY' | 'ESTIMATE';
   note: string;
+  /** Item 25: an estimate is not a costing – "Not costed – BOM required", grey reference only. */
+  notCosted?: boolean;
 }
 
 /**
@@ -219,7 +221,8 @@ export async function draftPrices(items: { id: number; itemNameParty: string | n
     for (const r of intakes)
       for (const l of ((r.autoCost as unknown as AutoCostResult | null)?.lines ?? [])) {
         if (out[l.itemId] || !ids.includes(l.itemId) || !(typeof l.rate === 'number' && l.rate > 0)) continue;
-        out[l.itemId] = { price: l.rate, unit: String(l.rateUnit ?? '').replace(/^Rs\//i, '').toUpperCase() || 'KG', source: 'ENQUIRY', note: l.note };
+        const est = l.basis === 'LAST_QUOTED';
+        out[l.itemId] = { price: l.rate, unit: String(l.rateUnit ?? '').replace(/^Rs\//i, '').toUpperCase() || 'KG', source: est ? 'ESTIMATE' : 'ENQUIRY', notCosted: est || undefined, note: l.note };
       }
   }
   // 3. Same material + size last quoted, shown in the ENQUIRY's unit (Puja 30-11): the same unit, else
@@ -245,7 +248,7 @@ export async function draftPrices(items: { id: number; itemNameParty: string | n
       const mine = (h: { docket: string | null } | undefined) => !h || (h.docket && h.docket === it.docketNoQtnNo);
       const same = best.get(`${key}#${unit}`);
       if (!mine(same)) {
-        out[it.id] = { price: same!.price, unit, source: 'ESTIMATE', note: `ESTIMATE: same item last quoted in ${same!.ref} – subject to BOM / approval` };
+        out[it.id] = { price: same!.price, unit, source: 'ESTIMATE', notCosted: true, note: `${NOT_COSTED_BOM_REQUIRED}. Reference only: same item last quoted in ${same!.ref} – no current RM rate, zinc / galvanising or freight` };
         continue;
       }
       for (const from of ['KG', 'MT', 'M']) {
@@ -254,7 +257,7 @@ export async function draftPrices(items: { id: number; itemNameParty: string | n
         const rate = convertRate(h!.price, from, unit, kgPerM);
         if (rate === null) continue;
         const working = from === 'KG' && unit === 'M' ? ` × ${kgPerM} kg/m (black)` : from === 'M' && unit === 'KG' ? ` ÷ ${kgPerM} kg/m (black)` : '';
-        out[it.id] = { price: rate, unit, source: 'ESTIMATE', note: `ESTIMATE: Rs ${h!.price}/${from.toLowerCase()}${working} = Rs ${rate}/${unit.toLowerCase()} – same item last quoted in ${h!.ref}; subject to BOM / approval` };
+        out[it.id] = { price: rate, unit, source: 'ESTIMATE', notCosted: true, note: `${NOT_COSTED_BOM_REQUIRED}. Reference only: Rs ${h!.price}/${from.toLowerCase()}${working} = Rs ${rate}/${unit.toLowerCase()} – same item last quoted in ${h!.ref}; no current RM rate, zinc / galvanising or freight` };
         break;
       }
     }

@@ -87,7 +87,8 @@ test('structure line: weights, RM with cutting-plan wastage, fab, galv, freight,
   assert.equal(r.structure.blackWtKg, 382.4); // x 10 sets
   assert.equal(r.sets, 10);
   assert.equal(r.perSet?.blackWtKg, 38.24);
-  assert.ok(Math.abs(r.structure.sellPerKg - (cost * 1.1) / 38.24) < 0.01);
+  // Puja 30-11 item 25: galvanised = priced on the galvanised weight (40.152 kg/set), never black.
+  assert.ok(Math.abs(r.structure.sellPerKg - (cost * 1.1) / 40.152) < 0.01);
   assert.equal(r.checks.ok, true);
 });
 
@@ -161,23 +162,36 @@ test('Rev 2: ex-works (no destination) = no freight and no freight master needed
   assert.ok(r.checks.messages.some((m) => /ex-works/.test(m)));
 });
 
-test('Rev 2: RM lookup size row -> family row; off-list size costed at the family rate', () => {
+test('RM lookup size row -> family row; off-list section NOT costed (Puja 30-11 item 25)', () => {
   const rs = [...baseRates(), rate('RM_RATE', 50, 'Rs/kg', 'ANGLE'), rate('FAB_RATE', 1.6, 'Rs/kg', 'CH_ANG')];
-  const r = computeCosting(
-    input({
-      rates: rs,
-      sectionKgm: { ISMC100X50: 9.56, ISA65X65X6: 5.8 },
-      lines: [line(), line({ rowNo: 2, markNo: 'X', section: 'ISA 65x65x6', sectionKey: 'ISA65X65X6', lengthMm: 1000, qtyPerSet: 1 })],
-    }),
-  );
-  assert.equal(r.lines[0].rmRate, 55); // size row wins
-  assert.equal(r.lines[1].status, 'COSTED');
-  assert.equal(r.lines[1].rmRate, 50); // family row
-  assert.equal(r.checks.outsidePurchaseList.length, 0);
-  assert.ok(r.checks.messages.some((m) => /family RM rate/.test(m)));
-  // no family rate either -> still flagged
-  const none = computeCosting(input({ sectionKgm: { ISMC100X50: 9.56, ISA65X65X6: 5.8 }, lines: [line({ section: 'ISA 65x65x6', sectionKey: 'ISA65X65X6' })] }));
-  assert.equal(none.lines[0].status, 'FLAGGED');
+  const lines = [line(), line({ rowNo: 2, markNo: 'X', section: 'ISA 65x65x6', sectionKey: 'ISA65X65X6', lengthMm: 1000, qtyPerSet: 1 })];
+  // On the list, no size rate: the family rate.
+  const on = computeCosting(input({ rates: rs, sectionKgm: { ISMC100X50: 9.56, ISA65X65X6: 5.8 }, purchaseItems: { ISMC100X50: 'ISMC 100x50', ISA65X65X6: 'ISA 65x65x6' }, lines }));
+  assert.equal(on.lines[0].rmRate, 55); // size row wins
+  assert.equal(on.lines[1].status, 'COSTED');
+  assert.equal(on.lines[1].rmRate, 50); // family row
+  assert.ok(on.checks.messages.some((m) => /family RM rate/.test(m)));
+  // Off the RM purchase list: never costed, even with a family rate - a clear flag, blocked.
+  const off = computeCosting(input({ rates: rs, sectionKgm: { ISMC100X50: 9.56, ISA65X65X6: 5.8 }, lines }));
+  assert.equal(off.lines[1].status, 'FLAGGED');
+  assert.match(off.lines[1].note ?? '', /Section not in RM list – cannot cost/);
+  assert.equal(off.checks.outsidePurchaseList.length, 1);
+  assert.equal(off.checks.ok, false);
+  assert.ok(off.checks.messages.some((m) => /Section not in RM list – cannot cost/.test(m)));
+});
+
+test('standard weight wins over a typed kg/m; flats = w x t x 0.00785; GI 25x3 on the galvanised weight', async () => {
+  const { standardKgm } = await import('../src/lib/costing/calc');
+  assert.equal(standardKgm('FLAT25X3'), 0.589);
+  assert.equal(standardKgm('FLAT50X6'), 2.355);
+  assert.equal(standardKgm('ISA50X50X6'), null);
+  const flat = line({ section: 'Flat 25x3', sectionKey: 'FLAT25X3', lengthMm: 1000, qtyPerSet: 1, kgPerM: 0.7, fabCat: 'CH_ANG' });
+  const r = computeCosting(input({ lines: [flat], sectionKgm: {}, purchaseItems: { FLAT25X3: 'Flat 25x3' }, rates: [...baseRates(), rate('RM_RATE', 60, 'Rs/kg', 'FLAT25X3')] }));
+  assert.equal(r.lines[0].kgPerM, 0.589); // standard, not the typed 0.7
+  assert.equal(r.lines[0].blackWtKg, 0.589);
+  assert.equal(r.lines[0].galvWtKg, 0.618); // + 5% zinc pick-up in the test master
+  assert.ok(r.checks.messages.some((m) => /typed 0.7 kg\/m, standard 0.589/.test(m)));
+  assert.equal(r.structure.billedWtKg, 6.18); // 10 m galvanised: billed on the galvanised weight
 });
 
 test('Rev 2 §7: discount -> final price and effective VA (red below minimum VA)', () => {
@@ -211,7 +225,7 @@ test('non-billable: costed, weight not billed, cost carried on the billable kg',
   assert.equal(both.structure.billedWtKg, only.structure.billedWtKg);
   assert.ok(both.structure.sell > only.structure.sell);
   assert.ok(both.structure.sellPerKg > only.structure.sellPerKg);
-  assert.equal(both.structure.nonBillableWtKg, 95.6);
+  assert.equal(both.structure.nonBillableWtKg, 100.38); // galvanised weight (95.6 black x 1.05)
 });
 
 test('section outside the purchase list is flagged; blank rate blocks apply', () => {
@@ -452,7 +466,7 @@ test('25-11: pipe and wire-mesh families; channel thickness dropped from the key
   assert.equal(sectionKey('ISA 50X50X6'), 'ISA50X50X6');
 });
 
-test('freight lanes: PIN -> state, trucks only, <=6 months lowest, older +5%, outliers dropped', async () => {
+test('freight lanes (Puja 30-11): higher of latest / 6-month highest, stale = latest (no +5%), outliers dropped', async () => {
   const { stateOfPin, truckCapacityMt, deriveLanes, stateFreight } = await import('../src/lib/freight/lanes');
   assert.equal(stateOfPin('208001'), 'Uttar Pradesh');
   assert.equal(stateOfPin('821115'), 'Bihar');
@@ -477,14 +491,135 @@ test('freight lanes: PIN -> state, trucks only, <=6 months lowest, older +5%, ou
     '2026-11-25',
   );
   const up = lanes.find((l) => l.state === 'Uttar Pradesh')!;
-  assert.equal(up.tripRate, 43000);
-  assert.equal(up.basis, 'LOWEST_6M');
+  assert.equal(up.tripRate, 45000); // highest of 6 months (45,000, also the latest)
+  assert.equal(up.basis, 'MAX_LATEST_6M');
+  assert.equal(up.rateDate, '2026-10-01');
   assert.equal(up.outliers, 1);
   const br = lanes.find((l) => l.state === 'Bihar')!;
-  assert.equal(br.basis, 'OLDER_PLUS_5');
-  assert.equal(br.tripRate, 32550); // latest older (31,000) + 5%
+  assert.equal(br.basis, 'STALE'); // no trip in 6 months: latest rate, no mark-up, flagged
+  assert.equal(br.tripRate, 31000);
+  assert.equal(br.rateDate, '2025-02-01');
   const s = stateFreight(lanes);
-  assert.equal(s.find((x) => x.state === 'Uttar Pradesh')?.perMt.ratePerMt, Math.round((43000 / 16) * 100) / 100);
+  assert.equal(s.find((x) => x.state === 'Uttar Pradesh')?.perMt.ratePerMt, Math.round((45000 / 16) * 100) / 100);
+  // Latest trip above the 6-month highest is impossible; latest below it: the 6-month highest wins,
+  // and a latest trip that is the highest wins over older ones.
+  const l2 = deriveLanes([row('2026-11-20', 40000), row('2026-08-01', 47000), row('2026-06-15', 44000)], '2026-11-25')[0];
+  assert.equal(l2.tripRate, 47000);
+  assert.equal(l2.rateDate, '2026-08-01');
+  assert.equal(l2.lastDate, '2026-11-20');
+});
+
+test('freight trips: one FO + truck = one trip; repeated bill = the bill, split bills = the FO rate (Telangana FO23D-00220)', async () => {
+  const { tripsFromRows, deriveLanes } = await import('../src/lib/freight/lanes');
+  const base = { fromLoc: 'DHULAGARH', toLoc: 'SECUNDERABAD TELANGANA', toPin: '500061', vehicleType: 'TRUCK-16MT' };
+  // 8 rows of one truck (multi-drop): FO rate 8,290 per row, bill 9,000 per row -> one trip at 9,000.
+  const multi = Array.from({ length: 8 }, (_, i) => ({ ...base, foNo: 'FO23D-00220', truckNo: 'AP01X1', date: '2023-12-22', tripRate: 8290, billAmount: 9000, netWeight: i === 0 ? 17520 : 0 }));
+  const trips = tripsFromRows(multi);
+  assert.equal(trips.length, 1);
+  assert.equal(trips[0].tripRate, 9000);
+  assert.equal(trips[0].netWeight, 17520);
+  // Bill split over 2 invoices (28,396 + 34,604): the FO rate 63,000 is the trip.
+  const split = tripsFromRows([
+    { ...base, foNo: 'FO26O-00012', truckNo: 'HP72B2745', date: '2026-10-05', tripRate: 63000, billAmount: 28396.21, netWeight: 13430 },
+    { ...base, foNo: 'FO26O-00012', truckNo: 'HP72B2745', date: '2026-10-05', tripRate: 63000, billAmount: 34603.79, netWeight: 0 },
+  ]);
+  assert.equal(split.length, 1);
+  assert.equal(split[0].tripRate, 63000);
+  // One FO over many trucks = one trip per truck.
+  assert.equal(tripsFromRows([{ ...base, foNo: 'F1', truckNo: 'A', date: '2026-10-01', tripRate: 17200 }, { ...base, foNo: 'F1', truckNo: 'B', date: '2026-10-01', tripRate: 17200 }]).length, 2);
+  // Before the fix the 8 rows were 8 trips at 8,290 and the real 65,000 trip was dropped as an outlier.
+  const lanes = deriveLanes([...multi, { ...base, foNo: 'FO233-00095', truckNo: 'X', date: '2024-03-10', tripRate: 65000, billAmount: 65000, netWeight: 15140 }], '2026-11-30');
+  assert.equal(lanes[0].trips, 1); // 9,000 is the outlier now; 65,000 kept
+  assert.equal(lanes[0].tripRate, 65000);
+});
+
+test('truck-class lanes and full-truck tonnage: cheapest whole trucks, mixes allowed, no trailers', async () => {
+  const { chooseTrucks, truckPlanText, truckClassLanes, laneSubject, parseLaneSubject, laneSourceText, laneRefOf } = await import('../src/lib/freight/lanes');
+  // 9.2 MT to Bihar with 10 MT @ 26,000 and 16 MT @ 41,500 -> 1 x 10 MT.
+  const p = chooseTrucks(9.2, [{ capacityMt: 10, tripRate: 26000 }, { capacityMt: 16, tripRate: 41500 }])!;
+  assert.deepEqual(p.trucks.map((t) => [t.count, t.capacityMt]), [[1, 10]]);
+  assert.equal(p.total, 26000);
+  assert.equal(p.ratePerMt, Math.round((26000 / 9.2) * 100) / 100);
+  assert.equal(truckPlanText(p, 'Bihar'), '9.2 MT to Bihar: 1 x 10 MT truck @ Rs 26,000 = Rs 26,000 -> Rs 2,826/MT');
+  // 26 MT: 1 x 16 + 1 x 10 (67,500) beats 2 x 16 (83,000) and 3 x 10 (78,000).
+  const m = chooseTrucks(26, [{ capacityMt: 10, tripRate: 26000 }, { capacityMt: 16, tripRate: 41500 }])!;
+  assert.equal(m.total, 67500);
+  assert.equal(m.trips, 2);
+  // Whole trucks paid in full: 0.5 MT still costs one truck.
+  assert.equal(chooseTrucks(0.5, [{ capacityMt: 9, tripRate: 20000 }])!.total, 20000);
+  assert.equal(chooseTrucks(0, [{ capacityMt: 9, tripRate: 20000 }]), null);
+  // Class lanes: <= 25 MT, >= 2 trips, more trips kept than dropped.
+  const lane = (cap: number, trips: number, outliers = 0) => ({ state: 'Bihar', capacityMt: cap, tripRate: 1000 * cap, ratePerMt: 1000, basis: 'MAX_LATEST_6M' as const, trips, lastDate: '2026-11-01', rateDate: '2026-10-01', outliers });
+  assert.deepEqual(truckClassLanes([lane(10, 5), lane(30, 9), lane(16, 1), lane(25, 7, 23)]).map((l) => l.capacityMt), [10]);
+  assert.equal(laneSubject('Bihar', 10), 'BIHAR|10');
+  assert.deepEqual(parseLaneSubject('JAMMU & KASHMIR|9'), { state: 'JAMMU & KASHMIR', capacityMt: 9 });
+  assert.deepEqual(laneRefOf(laneSourceText(lane(10, 5))), { rateDate: '2026-10-01', lastDate: '2026-11-01' });
+});
+
+test('costing freight: truck lanes beat the state average; state average flagged; SPACE uses the chosen class; stale flags', () => {
+  const lane = (cap: number, trip: number, eff = '2026-11-20', last = '2026-11-01') => ({
+    ...rate('FREIGHT_LANE', trip, 'Rs/trip', `BIHAR|${cap}`, eff),
+    source: `Freight history lane: ...; rate trip ${last} (5 trips, last trip ${last})`,
+    updateFreqDays: 30,
+  });
+  // 10 sets x 40.152 kg = 401.52 kg galvanised -> 1 x 9 MT truck.
+  const rs = [...baseRates(), lane(9, 20000), lane(16, 41500)];
+  const r = computeCosting(input({ rates: rs }));
+  assert.equal(r.freight.source, 'TRUCK_LANE');
+  assert.equal(r.freight.plan?.trucks[0].capacityMt, 9);
+  assert.ok(Math.abs(r.freight.total - 20000) < 1);
+  assert.ok(Math.abs(r.freight.ratePerMt - 20000 / 0.40152) < 0.01);
+  assert.match(r.freight.working ?? '', /^0\.4 MT to Bihar: 1 x 9 MT truck @ Rs 20,000/);
+  assert.ok(r.ratesUsed.some((x) => x.kind === 'FREIGHT_LANE' && x.subject === 'BIHAR|9'));
+  assert.ok(!r.ratesUsed.some((x) => x.kind === 'FREIGHT_MT'));
+  // No lane: state average, flagged.
+  const avg = computeCosting(input());
+  assert.equal(avg.freight.source, 'STATE_AVERAGE');
+  assert.ok(avg.checks.messages.some((m) => /state average – no truck lane/.test(m)));
+  // SPACE: the trip rate of the chosen class (9 MT @ 20,000), not FREIGHT_TRIP.
+  const sp = computeCosting(input({ rates: rs, load: { basis: 'SPACE', setsPerTruck: 4 } }));
+  assert.equal(sp.freight.trips, 3);
+  assert.equal(sp.freight.tripRate, 20000);
+  assert.deepEqual(sp.checks.missingMasters, []);
+  // Overdue (older than 30 days) and stale (no trip in 6 months) lanes are flagged.
+  const old = computeCosting(input({ rates: [...baseRates(), lane(9, 20000, '2026-09-01', '2026-03-01')] }));
+  assert.ok(old.checks.staleFreight?.some((s) => /lane BIHAR\|9/.test(s)));
+  assert.ok(old.checks.staleFreight?.some((s) => /Freight rate stale – confirm with logistics/.test(s)));
+  // A lane withdrawn with 0 is not used.
+  const gone = computeCosting(input({ rates: [...baseRates(), lane(9, 20000), { ...lane(9, 0), id: 99999 }] }));
+  assert.equal(gone.freight.source, 'STATE_AVERAGE');
+});
+
+test('freight destination (Puja 30-11): delivery destination, never the party state', async () => {
+  const { destinationOf, buildPlaceIndex, stateInText, isExWorksBasis, DEST_MISSING } = await import('../src/lib/freight/destination');
+  assert.equal(destinationOf({ deliveryState: 'Assam', deliveryLocation: 'x' }).state, 'Assam');
+  assert.equal(destinationOf({ deliveryLocation: 'Badarpur(Assam)' }).state, 'Assam'); // CEE-000540
+  assert.equal(destinationOf({ deliveryLocation: 'Chhata, U.P.' }).state, 'Uttar Pradesh');
+  assert.equal(destinationOf({ deliveryLocation: 'Nalagarh, Himachal' }).state, 'Himachal Pradesh');
+  assert.equal(destinationOf({ deliveryLocation: 'Adhaura, Dist- Kaimur, Pin- 821102' }).state, 'Bihar');
+  assert.equal(destinationOf({ deliveryLocation: 'Paschim Burdwan, West Bengal' }).state, 'West Bengal');
+  assert.equal(stateInText('Andhra Pradesh'), 'Andhra Pradesh');
+  const places = buildPlaceIndex([
+    { toLoc: 'NAGAON, ASSAM', toPin: '782001' },
+    { toLoc: 'Nagaon', toPin: '782002' },
+    { toLoc: 'SASARAM', toPin: '821115' },
+  ]);
+  assert.equal(destinationOf({ deliveryLocation: 'Nagaon' }, places).state, 'Assam');
+  assert.equal(destinationOf({ deliveryLocation: 'Sasaram' }, places).state, null); // one trip only: not trusted
+  const none = destinationOf({ deliveryLocation: null });
+  assert.equal(none.state, null);
+  assert.equal(none.note, DEST_MISSING);
+  assert.equal(isExWorksBasis('Firm and Ex- Works Basis, valid till next 4 working days'), true);
+  assert.equal(isExWorksBasis('Firm and FOR Destination if destination Mentioned below'), false);
+});
+
+test('docket item freight: costing freight read-only, typed freight only without a costing', async () => {
+  const { freightOfItem } = await import('../src/lib/freight/itemFreight');
+  const detail = { result: { freight: { ratePerMt: 2826.09, perKg: 2.826, working: '9.2 MT to Bihar: ...', exWorks: false } } };
+  assert.deepEqual(freightOfItem(detail, '1.5'), { perKg: 2.826, source: 'COSTING', note: '9.2 MT to Bihar: ...' });
+  assert.equal(freightOfItem({ result: { freight: { ratePerMt: 544.03 } } }, null).perKg, 0.544); // older costings: Rs/MT / 1000
+  assert.deepEqual(freightOfItem(null, '1.5'), { perKg: 1.5, source: 'MANUAL', note: 'manual – typed on the item (no costing)' });
+  assert.equal(freightOfItem(null, '').source, null);
 });
 
 test('enquiry intake: mail class, party key and enquiry no. key', async () => {

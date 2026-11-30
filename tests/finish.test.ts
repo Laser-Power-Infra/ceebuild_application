@@ -44,7 +44,10 @@ test('BOM flags follow the finish: galvanised only for HDG, billed black unless 
   assert.deepEqual(bomFlagsFor('OTHER'), { galvanised: false, painted: false, billingBasis: 'BLACK' });
   assert.match(bomFinishMismatch('MS_BLACK', { galvanised: true, painted: false, billingBasis: 'GALV' }) ?? '', /galvanised/);
   assert.match(bomFinishMismatch('MS_BLACK', { galvanised: false, painted: false, billingBasis: 'GALV' }) ?? '', /galvanised weight/);
-  assert.equal(bomFinishMismatch('HDG', { galvanised: true, painted: false, billingBasis: 'BLACK' }), null);
+  // Puja 30-11 item 25: galvanised items are priced on the galvanised weight.
+  assert.match(bomFinishMismatch('HDG', { galvanised: true, painted: false, billingBasis: 'BLACK' }) ?? '', /galvanised weight/);
+  assert.equal(bomFinishMismatch('HDG', { galvanised: true, painted: false, billingBasis: 'GALV' }), null);
+  assert.deepEqual(bomFlagsFor('HDG', 'BLACK'), { galvanised: true, painted: false, billingBasis: 'GALV' });
   assert.equal(bomFinishMismatch(null, { galvanised: true, painted: false, billingBasis: 'GALV' }), null);
 });
 

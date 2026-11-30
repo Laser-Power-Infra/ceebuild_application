@@ -1,7 +1,10 @@
-// Freight Master lanes from the FREIGHT HISTORY RECORD (Rev 2 §5, Puja 25-11). Pure functions.
-// Rules: trucks only for Ceebuild (no trailer / container / courier); per destination state and
-// truck class, the lowest trip rate of the last 6 months, else the latest older rate + 5 %;
-// outliers (Rs/MT outside 0.5x-2x the lane median) dropped; full-load Rs/MT = trip rate / capacity.
+// Freight Master lanes from the FREIGHT HISTORY RECORD (Rev 2 §5; rate basis Puja 30-11 item 25).
+// Pure functions. Rules: trucks only for Ceebuild (no trailer / container / courier); per destination
+// state and truck class, the HIGHER of (a) the latest actual trip rate on the lane and (b) the highest
+// rate paid on the lane in the last 6 months (same truck class); a lane with no trip in the last 6
+// months keeps its latest rate (no mark-up) and is flagged "Freight rate stale – confirm with
+// logistics"; outliers (outside 0.5x-2x the lane median) dropped; full-load Rs/MT = trip rate / capacity.
+// (Before 30-11: lowest of the last 6 months, else the latest older rate + 5 % – withdrawn.)
 
 export interface FoRow {
   fromLoc: string | null;
@@ -10,8 +13,15 @@ export interface FoRow {
   vehicleType: string | null;
   /** yyyy-mm-dd (our document date, else the FO date). */
   date: string | null;
-  /** Rs per trip. */
+  /** Rs per trip (FO_RATE). */
   tripRate: number | null;
+  /** FO number: rows of one FO and one truck are ONE trip (multi-drop / one row per invoice). */
+  foNo?: string | null;
+  truckNo?: string | null;
+  /** TRNPT_BILL FREIGHT AMT of the row (the bill is split over the trip's invoices). */
+  billAmount?: number | null;
+  /** Net weight of the row, kg (0 on the extra rows of a multi-drop trip). */
+  netWeight?: number | null;
 }
 
 export interface Lane {
@@ -19,9 +29,12 @@ export interface Lane {
   capacityMt: number;
   tripRate: number;
   ratePerMt: number;
-  basis: 'LOWEST_6M' | 'OLDER_PLUS_5';
+  /** MAX_LATEST_6M = max(latest trip, highest of 6 months); STALE = no trip in 6 months (latest rate, flagged). */
+  basis: 'MAX_LATEST_6M' | 'STALE';
   trips: number;
   lastDate: string;
+  /** Date of the trip the rate was taken from (the reference shown in the master). */
+  rateDate: string;
   outliers: number;
 }
 
@@ -140,11 +153,51 @@ const median = (xs: number[]) => {
 };
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
-/** Lanes from `origin` (matched in FROM_LOC) as on `asOf` (yyyy-mm-dd). */
+/**
+ * One row per truck trip (Rev 2 §5: "one FO = one trip", zero-weight multi-drop rows excluded).
+ * The FO table has one row per invoice: an FO can carry many trucks (one row each) and one truck can
+ * carry several invoices (multi-drop, extra rows often with weight 0). Rows of the same FO and truck
+ * are one trip. Its rate is the transporter bill (TRNPT_BILL FREIGHT AMT, preferred) when the rows
+ * carry one bill value (one row, or the bill repeated on every row), else the FO rate (the bill is
+ * split over the invoices). The trip's state and vehicle come from its heaviest row; its date is the
+ * earliest.
+ * Before 30-11 every row was a trip at the FO rate: a multi-drop FO with a per-drop rate (Telangana
+ * FO23D-00220: 8 rows, one 17.5 MT truck, Rs 8,290 per row) became 8 "trips" at Rs 8,290, and the
+ * real Rs 65,000 trip on the lane was then dropped as an outlier (lane Rs 8,704 = Rs 544/MT).
+ * Rows without an FO number stay one trip each.
+ */
+export function tripsFromRows(rows: FoRow[]): FoRow[] {
+  const out: FoRow[] = [];
+  const groups = new Map<string, FoRow[]>();
+  for (const r of rows) {
+    const fo = String(r.foNo ?? '').trim().toUpperCase();
+    if (!fo) {
+      out.push(r);
+      continue;
+    }
+    const k = `${fo}|${String(r.truckNo ?? '').replace(/\s+/g, '').toUpperCase()}`;
+    const g = groups.get(k);
+    if (g) g.push(r);
+    else groups.set(k, [r]);
+  }
+  for (const g of groups.values()) {
+    const heaviest = [...g].sort((a, b) => (b.netWeight ?? 0) - (a.netWeight ?? 0))[0];
+    const bills = [...new Set(g.map((r) => r.billAmount ?? 0).filter((b) => b > 0))];
+    const fo = Math.max(0, ...g.map((r) => r.tripRate ?? 0));
+    const dates = g.map((r) => r.date).filter((d): d is string => !!d).sort();
+    // One bill value (one row, or the same bill repeated on every row) = the trip's bill. Different
+    // bills on the rows = the bill split over the invoices: the FO rate is the trip rate.
+    const rate = bills.length === 1 ? bills[0] : fo || bills.reduce((a, b) => a + b, 0);
+    out.push({ ...heaviest, date: dates[0] ?? null, tripRate: rate > 0 ? rate : null });
+  }
+  return out;
+}
+
+/** Lanes from `origin` (matched in FROM_LOC) as on `asOf` (yyyy-mm-dd). Rows are grouped into trips first. */
 export function deriveLanes(rows: FoRow[], asOf: string, origin = /DHULAGARH/i): Lane[] {
   const cutoff = addMonths(asOf, -6);
   const groups = new Map<string, { state: string; cap: number; rows: { date: string; rate: number }[] }>();
-  for (const r of rows) {
+  for (const r of tripsFromRows(rows)) {
     if (!r.fromLoc || !origin.test(r.fromLoc)) continue;
     const cap = truckCapacityMt(r.vehicleType);
     const state = stateOfPin(r.toPin);
@@ -159,21 +212,22 @@ export function deriveLanes(rows: FoRow[], asOf: string, origin = /DHULAGARH/i):
     const med = median(g.rows.map((x) => x.rate));
     const ok = g.rows.filter((x) => x.rate >= med * 0.5 && x.rate <= med * 2);
     if (!ok.length) continue;
+    // Latest trip (ties on a date: the higher rate); highest of the last 6 months; the higher of the two.
+    const latest = [...ok].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : b.rate - a.rate))[0];
     const recent = ok.filter((x) => x.date >= cutoff);
-    let trip: number;
-    let basis: Lane['basis'];
-    let last: string;
-    if (recent.length) {
-      trip = Math.min(...recent.map((x) => x.rate));
-      basis = 'LOWEST_6M';
-      last = recent.map((x) => x.date).sort().at(-1)!;
-    } else {
-      const latest = [...ok].sort((a, b) => (a.date < b.date ? 1 : -1))[0];
-      trip = latest.rate * 1.05;
-      basis = 'OLDER_PLUS_5';
-      last = latest.date;
-    }
-    out.push({ state: g.state, capacityMt: g.cap, tripRate: r2(trip), ratePerMt: r2(trip / g.cap), basis, trips: ok.length, lastDate: last, outliers: g.rows.length - ok.length });
+    const top = recent.length ? recent.reduce((a, b) => (b.rate > a.rate || (b.rate === a.rate && b.date > a.date) ? b : a)) : null;
+    const src = top && top.rate > latest.rate ? top : latest;
+    out.push({
+      state: g.state,
+      capacityMt: g.cap,
+      tripRate: r2(src.rate),
+      ratePerMt: r2(src.rate / g.cap),
+      basis: recent.length ? 'MAX_LATEST_6M' : 'STALE',
+      trips: ok.length,
+      lastDate: latest.date,
+      rateDate: src.date,
+      outliers: g.rows.length - ok.length,
+    });
   }
   return out.sort((a, b) => a.state.localeCompare(b.state) || a.capacityMt - b.capacityMt);
 }
@@ -194,4 +248,116 @@ export function stateFreight(lanes: Lane[]): { state: string; perMt: Lane; trip:
     out.push({ state: s, perMt: trip, trip });
   }
   return out;
+}
+
+// ---- Truck-class lanes and the full-truck-tonnage choice (Puja 30-11) ----
+// "Freight uses the Laser vehicle-type logic, on a full-truck-tonnage basis. No trailers."
+// The Freight Master keeps one lane per destination state AND truck class (cost_rates kind
+// FREIGHT_LANE, subject "STATE|<capacity MT>", value = trip rate, unit Rs/trip; the source text carries
+// the basis, Rs/MT, trips and last trip date). A costing's despatch weight to a state is carried on
+// the cheapest set of whole trucks (each truck paid in full); its Rs/MT = total trip cost / despatch MT.
+
+/**
+ * Trucks Ceebuild may book: sized trucks up to 25 MT. Trailers, containers, courier and the 30-40 MT
+ * multi-axle / LPT classes (trailer-type bodies, Rev 2 §5 "Ceebuild excludes TRAILER / 40 ft / LPT")
+ * are not used; the same upper bound as the state lane (stateFreight) since 25-11.
+ */
+export const CEEBUILD_MAX_TRUCK_MT = 25;
+/** A truck-class lane needs at least this many trips (after outliers): one trip is often a wrong PIN or a split FO. */
+export const MIN_CLASS_LANE_TRIPS = 2;
+
+/**
+ * Truck-class lanes for the Freight Master: trucks only, up to 25 MT, at least 2 trips, and more trips
+ * kept than dropped as outliers (a lane where most trips are outliers has no stable rate, e.g. West
+ * Bengal 25 MT: 7 kept at ~Rs 3,500, 23 dropped).
+ */
+export function truckClassLanes(lanes: Lane[], minTrips = MIN_CLASS_LANE_TRIPS, maxMt = CEEBUILD_MAX_TRUCK_MT): Lane[] {
+  return lanes.filter((l) => l.capacityMt > 0 && l.capacityMt <= maxMt && l.trips >= minTrips && l.outliers <= l.trips);
+}
+
+export const STALE_LANE_TEXT = 'Freight rate stale – confirm with logistics';
+
+/**
+ * Reference text of a lane row in the master (cost_rates.source): basis, the source trip date
+ * ("rate trip yyyy-mm-dd") and the last trip date ("last trip yyyy-mm-dd"); stale lanes carry the flag.
+ */
+export function laneSourceText(l: Lane): string {
+  const basis = l.basis === 'STALE' ? `latest trip rate, no trip in 6 months – ${STALE_LANE_TEXT}` : 'higher of latest trip / highest of last 6 months';
+  return `Freight history lane: Dhulagarh -> ${l.state}, ${l.capacityMt} MT truck, Rs ${l.ratePerMt}/MT full load, ${basis}; rate trip ${l.rateDate} (${l.trips} trips${l.outliers ? `, ${l.outliers} outlier(s) dropped` : ''}, last trip ${l.lastDate})`;
+}
+
+/** { rateDate, lastDate } read back from a lane's reference text (null when not there). */
+export function laneRefOf(source: string | null | undefined): { rateDate: string | null; lastDate: string | null } {
+  const s = String(source ?? '');
+  return { rateDate: s.match(/rate trip (\d{4}-\d{2}-\d{2})/)?.[1] ?? null, lastDate: s.match(/last trip (\d{4}-\d{2}-\d{2})/)?.[1] ?? null };
+}
+
+/** cost_rates subject of a truck-class lane: "BIHAR|10". */
+export const laneSubject = (state: string, capacityMt: number) => `${state.trim().toUpperCase()}|${capacityMt}`;
+/** { state, capacityMt } of a lane subject, or null. */
+export function parseLaneSubject(subject: string): { state: string; capacityMt: number } | null {
+  const m = String(subject ?? '').match(/^(.+)\|(\d+(?:\.\d+)?)$/);
+  return m ? { state: m[1].trim().toUpperCase(), capacityMt: Number(m[2]) } : null;
+}
+
+export interface TruckClass {
+  capacityMt: number;
+  /** Rs per trip. */
+  tripRate: number;
+}
+export interface TruckPlan {
+  weightMt: number;
+  trucks: (TruckClass & { count: number; cost: number })[];
+  trips: number;
+  total: number;
+  /** total / weight (Rs per despatched MT). */
+  ratePerMt: number;
+}
+
+/**
+ * Cheapest set of whole trucks that carries `weightMt`: trips per class with sum(count x capacity) >=
+ * weight, each truck paid in full (a part load is a full trip), mixes allowed. Ties: fewer trucks.
+ * Exact (unbounded covering knapsack in 10 kg steps). Null when there is no class or no weight.
+ */
+export function chooseTrucks(weightMt: number, classes: TruckClass[]): TruckPlan | null {
+  const cls = classes.filter((c) => c.capacityMt > 0 && c.tripRate > 0);
+  if (!cls.length || !(weightMt > 0)) return null;
+  const STEP_KG = 10;
+  const need = Math.ceil((weightMt * 1000) / STEP_KG - 1e-9);
+  const caps = cls.map((c) => Math.max(1, Math.round((c.capacityMt * 1000) / STEP_KG)));
+  const cost = new Float64Array(need + 1).fill(Infinity);
+  const count = new Int32Array(need + 1);
+  const pick = new Int32Array(need + 1).fill(-1);
+  cost[0] = 0;
+  for (let w = 1; w <= need; w++) {
+    for (let i = 0; i < cls.length; i++) {
+      const prev = Math.max(0, w - caps[i]);
+      const c = cost[prev] + cls[i].tripRate;
+      const n = count[prev] + 1;
+      if (c < cost[w] - 1e-6 || (Math.abs(c - cost[w]) <= 1e-6 && n < count[w])) {
+        cost[w] = c;
+        count[w] = n;
+        pick[w] = i;
+      }
+    }
+  }
+  const per = new Array<number>(cls.length).fill(0);
+  for (let w = need; w > 0; ) {
+    const i = pick[w];
+    per[i]++;
+    w = Math.max(0, w - caps[i]);
+  }
+  const trucks = cls
+    .map((c, i) => ({ capacityMt: c.capacityMt, tripRate: c.tripRate, count: per[i], cost: r2(per[i] * c.tripRate) }))
+    .filter((t) => t.count > 0)
+    .sort((a, b) => b.capacityMt - a.capacityMt);
+  const total = r2(trucks.reduce((a, t) => a + t.cost, 0));
+  return { weightMt: Math.round(weightMt * 1000) / 1000, trucks, trips: trucks.reduce((a, t) => a + t.count, 0), total, ratePerMt: r2(total / weightMt) };
+}
+
+const inr = (n: number) => Math.round(n).toLocaleString('en-IN');
+/** "9.2 MT to Bihar: 1 x 10 MT truck @ Rs 26,000 = Rs 26,000 -> Rs 2,826/MT". */
+export function truckPlanText(plan: TruckPlan, state: string): string {
+  const parts = plan.trucks.map((t) => `${t.count} x ${t.capacityMt} MT truck @ Rs ${inr(t.tripRate)}`).join(' + ');
+  return `${Math.round(plan.weightMt * 100) / 100} MT to ${state}: ${parts} = Rs ${inr(plan.total)} -> Rs ${inr(plan.ratePerMt)}/MT`;
 }

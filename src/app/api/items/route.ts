@@ -392,6 +392,10 @@ export async function PUT(req: Request) {
       const existing = await tx.itemTable.findUnique({ where: { id: Number(id) } });
       if (!existing) return null;
       if (data.finishSource === 'CONFIRMED' && !('finish' in data) && !existing.finish) throw new Error('NO_FINISH');
+      // Freight (30-11): the applied BOM costing is the single source of freight. Its freight per kg is
+      // written here when the costing is applied (read-only); a typed value is only for items with no
+      // costing ("manual") and is never added on top of a costed price.
+      if ('freightPerKg' in data && existing.priceSource === 'COSTING' && !('price' in data)) throw new Error('FREIGHT_FROM_COSTING');
       // The party's wording changed and no one set the finish by hand: read it again from the new wording.
       if ('itemNameParty' in data && !('finish' in data) && existing.finishSource !== 'CONFIRMED' && existing.finishSource !== 'MANUAL') {
         const f = detectFinish(String(data.itemNameParty ?? ''));
@@ -469,6 +473,7 @@ export async function PUT(req: Request) {
 
     return NextResponse.json(updated);
   } catch (error) {
+    if (error instanceof Error && error.message === 'FREIGHT_FROM_COSTING') return NextResponse.json({ error: 'Freight comes from the applied BOM costing (read-only). Re-cost the item to change it.' }, { status: 400 });
     if (error instanceof Error && error.message === 'NO_FINISH') return NextResponse.json({ error: 'Choose the finish before confirming it.' }, { status: 400 });
     console.error('Error updating item:', error);
     return NextResponse.json({ error: 'Failed to update item' }, { status: 500 });

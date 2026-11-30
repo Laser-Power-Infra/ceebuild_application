@@ -6,6 +6,7 @@ import { UserError } from '@/lib/actionResult';
 import { toNum } from '@/lib/bom/parse';
 import { normalizeDocketNo } from '@/lib/dockets';
 import { offerHsn } from '@/lib/po/hsn';
+import { NOT_COSTED_BOM_REQUIRED } from '@/lib/offerBom';
 import { pickRate, RATE_KINDS, type RateRow } from '@/lib/costing/calc';
 import { manualPrices } from '@/lib/manualPrice';
 import { allRates } from './master';
@@ -122,6 +123,11 @@ export async function freezeQuotation(
     );
   // Costing screen fix 3: the offer is assessed in the enquiry's unit; no conversion factor blocks it.
   const dc = await docketCosting(docketId);
+  // Item 25: a line with no price (only an estimate / nothing) is "Not costed – BOM required": an
+  // estimate never goes into the offer.
+  const unpriced = dc.rows.filter((r) => !String(r.price ?? '').trim() && !(input.prices && input.prices[r.itemId]));
+  if (unpriced.length)
+    throw new UserError(`${NOT_COSTED_BOM_REQUIRED}: ${unpriced.map((r) => `#${r.itemId} ${(r.itemNameParty ?? '').slice(0, 40)}`).join('; ')}. Create the BOM and cost it (an estimate is not a price).`);
   // Puja 30-11: finish must be specified and every offer line must match its enquiry line (material,
   // finish, section, unit, quantity). Not overridable here: correct the line or have an Admin confirm the finish.
   const finishBlocked = dc.rows

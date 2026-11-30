@@ -9,7 +9,10 @@
 //   galv      = GI cost per kg black (Rev 2 §4.3) = labour (GALV_RATE) + zinc issue % x zinc rate
 //               (ZINC_PCT x ZINC_RATE) + GI transport, all on the black wt (labour on galv wt when
 //               its unit is Rs/kg galv). Zinc is therefore inside the VA base (Rev 2 §4.6).
-//   freight   = despatch wt / 1000 x Rs/MT (destination state); no destination = ex-works (0)
+//   freight   = despatch wt / 1000 x Rs/MT (destination state); no destination = ex-works (0).
+//               Rs/MT (30-11, full-truck tonnage): the costing's total despatch weight to the state is
+//               carried on the cheapest set of whole trucks from the truck-class lanes (FREIGHT_LANE
+//               "STATE|MT"), Rs/MT = trip cost / despatch MT; no lane = state average FREIGHT_MT (flagged)
 //   inspection, packing = Rs/kg x billed wt
 //   LC/BG     = base x LC/BG %
 //   interest  = credit days / 30 x INTEREST_PCT (% per 30 days) of the SELLING value before GST
@@ -28,6 +31,8 @@
 // are listed but excluded. Non-billable lines are supplied, so they are costed, but their weight is
 // not billed: their cost is carried on the billable kg.
 
+import { STALE_LANE_TEXT, chooseTrucks, laneRefOf, parseLaneSubject, truckPlanText, type TruckPlan } from '../freight/lanes';
+
 export const RATE_KINDS = [
   'RM_RATE',
   'WASTAGE_PCT',
@@ -38,6 +43,7 @@ export const RATE_KINDS = [
   'GALV_TRANSPORT',
   'FREIGHT_MT',
   'FREIGHT_TRIP',
+  'FREIGHT_LANE',
   'PAINT_RATE',
   'INTEREST_PCT',
   'CREDIT_DAYS',
@@ -65,6 +71,7 @@ export const RATE_META: Record<RateKind, { label: string; units: string[]; subje
   GALV_TRANSPORT: { label: 'Transport to/from galvaniser', units: ['Rs/kg'], subject: 'DEFAULT', perSubject: false },
   FREIGHT_MT: { label: 'Freight (FOR)', units: ['Rs/MT'], subject: 'Destination state or DEFAULT', perSubject: true },
   FREIGHT_TRIP: { label: 'Freight per truck trip (load by space)', units: ['Rs/trip'], subject: 'Destination state or DEFAULT', perSubject: true },
+  FREIGHT_LANE: { label: 'Freight lane: trip rate per state and truck class', units: ['Rs/trip'], subject: 'STATE|truck MT (e.g. BIHAR|10)', perSubject: true },
   PAINT_RATE: { label: 'Painting (painted finish)', units: ['Rs/kg'], subject: 'DEFAULT', perSubject: false },
   INTEREST_PCT: { label: 'Interest % per 30 days (on selling value)', units: ['%'], subject: 'DEFAULT', perSubject: false },
   CREDIT_DAYS: { label: 'Credit days', units: ['days'], subject: 'DEFAULT', perSubject: false },
@@ -106,6 +113,8 @@ export interface RateRow {
   source?: string | null;
   /** ESTIMATE | QUOTE | PO | GRN | ACTUAL (Rev 2 §4.1). */
   rateType?: string | null;
+  /** Update frequency in days set on the master row (freight rates are flagged when older). */
+  updateFreqDays?: number | null;
 }
 
 export const RATE_TYPES = ['ESTIMATE', 'QUOTE', 'PO', 'GRN', 'ACTUAL'] as const;
@@ -209,6 +218,21 @@ export type LoadBasis = (typeof LOAD_BASES)[number];
 export interface FreightResult {
   basis: LoadBasis;
   exWorks: boolean;
+  /** Destination state (null = ex-works). */
+  state?: string | null;
+  /**
+   * TRUCK_LANE = cheapest whole trucks from the truck-class lanes; STATE_AVERAGE = state FREIGHT_MT /
+   * FREIGHT_TRIP (no truck lane, flagged); NONE = no freight rate (missing master); EX_WORKS.
+   */
+  source?: 'TRUCK_LANE' | 'STATE_AVERAGE' | 'NONE' | 'EX_WORKS';
+  /** Despatch weight (galvanised weight when galvanised), MT. */
+  despatchMt?: number;
+  /** Trucks chosen for the despatch weight (TRUCK_LANE). */
+  plan?: TruckPlan | null;
+  /** "9.2 MT to Bihar: 1 x 10 MT truck @ Rs 26,000 = Rs 26,000 -> Rs 2,826/MT". */
+  working?: string | null;
+  /** Freight per despatched kg (Rs/MT / 1000). */
+  perKg?: number;
   /** Rs/MT used on the lines (SPACE: the trip cost spread over the dispatched tonnes). */
   ratePerMt: number;
   setsPerTruck: number | null;
@@ -398,6 +422,8 @@ export interface CostResult {
     /** Lines priced with a provisional (INTERIM) RM rate. */
     interimLines: string[];
     staleRates?: string[];
+    /** Freight rates older than their update frequency (30 days when none is set). */
+    staleFreight?: string[];
     /** True when the price may be applied to the quotation. */
     ok: boolean;
     messages: string[];
@@ -411,6 +437,8 @@ const COSTED_SCOPES = new Set(['IN_SCOPE', 'BOUGHT_OUT']);
 
 export function computeCosting(input: CostInput): CostResult {
   const used = new Map<number, RateUsed>();
+  // Puja 30-11 item 25: a galvanised item is priced (and freighted) on the galvanised weight, never black.
+  const billingBasis: BillingBasis = input.galvanised ? 'GALV' : input.billingBasis;
   const take = (kind: RateKind, subject: string | null, fallbackDefault = true) => {
     const r = pickRate(input.rates, kind, subject, input.quoteDate, fallbackDefault);
     if (r)
@@ -443,30 +471,51 @@ export function computeCosting(input: CostInput): CostResult {
   // C5 (Puja 28-11): cutting wastage is credited back at the scrap rate (offcuts under 300 mm).
   const scrapRate = val(take('SCRAP_RATE', null));
   // No destination = ex-works: no freight.
-  const exWorks = !String(input.destState ?? '').trim();
+  const destState = String(input.destState ?? '').trim();
+  const exWorks = !destState;
   const loadBasis: LoadBasis = input.load?.basis === 'SPACE' ? 'SPACE' : 'WEIGHT';
   const setsPerTruck = input.load?.setsPerTruck && input.load.setsPerTruck > 0 ? input.load.setsPerTruck : null;
-  const tripRate = !exWorks && loadBasis === 'SPACE' ? take('FREIGHT_TRIP', input.destState) : null;
   const paintRate = input.painted && !input.galvanised ? val(take('PAINT_RATE', null)) : 0;
+  // Pre-pass: total despatch weight (structure, in scope; galvanised weight when galvanised) and sets.
+  const setsOf = new Map<string, number>();
+  let despatchKg = 0;
+  for (const l of input.lines) {
+    if (l.category !== 'STRUCTURE' || l.scope !== 'IN_SCOPE') continue;
+    const sets = l.sets !== null && l.sets > 0 ? l.sets : 0;
+    setsOf.set(l.group ?? '', sets);
+    const k = (l.sectionKey && input.sectionKgm[l.sectionKey]) || (l.kgPerM && l.kgPerM > 0 ? l.kgPerM : 0);
+    const black = ((l.qtyPerSet ?? 0) * (l.lengthMm ?? 0) * k) / 1000;
+    despatchKg += (input.galvanised ? black * (1 + zinc) : black) * sets;
+  }
+  // 30-11 full-truck tonnage: truck-class lanes of the state in force on the costing date, and the
+  // cheapest set of whole trucks for the despatch weight (trucks only, each truck paid in full).
+  const laneRows = exWorks ? [] : truckLanesOn(input.rates, destState, input.quoteDate);
+  const capOf = (r: RateRow) => parseLaneSubject(normSubject(r.subject))!.capacityMt;
+  const plan = laneRows.length && despatchKg > 0 ? chooseTrucks(despatchKg / 1000, laneRows.map((r) => ({ capacityMt: capOf(r), tripRate: r.value }))) : null;
+  if (plan) for (const t of plan.trucks) take('FREIGHT_LANE', laneRows.find((r) => capOf(r) === t.capacityMt)!.subject, false);
+  const hasLanes = laneRows.length > 0;
+  // SPACE (bulky, sets per truck): the trip rate of the truck class chosen for the weight (largest
+  // class of the plan); no truck lane = the state FREIGHT_TRIP.
+  const laneTrip = plan ? plan.trucks[0].tripRate : null;
+  const tripRate = !exWorks && loadBasis === 'SPACE' ? (laneTrip !== null ? { value: laneTrip } : hasLanes ? null : take('FREIGHT_TRIP', destState)) : null;
+  const stateMt = !exWorks && loadBasis === 'WEIGHT' && !hasLanes ? take('FREIGHT_MT', destState) : null;
+  // WEIGHT: Rs/MT = trip cost of the chosen trucks / despatch MT (state average when no truck lane).
   // SPACE: the truck fills by volume, so freight = trips x trip rate, spread over the dispatched
-  // tonnes (pre-pass on the structure weights) and charged per kg like the WEIGHT basis.
-  let freightMt = exWorks ? 0 : loadBasis === 'WEIGHT' ? val(take('FREIGHT_MT', input.destState)) : 0;
+  // tonnes and charged per kg like the WEIGHT basis.
+  let freightMt = exWorks ? 0 : loadBasis === 'WEIGHT' ? (plan ? plan.total / (despatchKg / 1000) : val(stateMt)) : 0;
+  const freightSource: NonNullable<FreightResult['source']> = exWorks
+    ? 'EX_WORKS'
+    : hasLanes
+      ? 'TRUCK_LANE'
+      : (loadBasis === 'WEIGHT' ? stateMt : tripRate)
+        ? 'STATE_AVERAGE'
+        : 'NONE';
   let spaceTrips: number | null = null;
   let spaceSets = 0;
   if (!exWorks && loadBasis === 'SPACE') {
-    const setsOf = new Map<string, number>();
-    let totalWt = 0;
-    for (const l of input.lines) {
-      if (l.category !== 'STRUCTURE' || l.scope !== 'IN_SCOPE') continue;
-      const sets = l.sets !== null && l.sets > 0 ? l.sets : 0;
-      setsOf.set(l.group ?? '', sets);
-      const k = (l.sectionKey && input.sectionKgm[l.sectionKey]) || (l.kgPerM && l.kgPerM > 0 ? l.kgPerM : 0);
-      const black = ((l.qtyPerSet ?? 0) * (l.lengthMm ?? 0) * k) / 1000;
-      totalWt += (input.galvanised ? black * (1 + zinc) : black) * sets;
-    }
     spaceSets = [...setsOf.values()].reduce((a, b) => a + b, 0);
     if (setsPerTruck && spaceSets > 0) spaceTrips = Math.ceil(spaceSets / setsPerTruck - 1e-9);
-    if (spaceTrips && tripRate && totalWt > 0) freightMt = (spaceTrips * tripRate.value) / (totalWt / 1000);
+    if (spaceTrips && tripRate && despatchKg > 0) freightMt = (spaceTrips * tripRate.value) / (despatchKg / 1000);
   }
   const inspection = val(take('INSPECTION', null));
   const packing = val(take('PACKING', null));
@@ -494,9 +543,9 @@ export function computeCosting(input: CostInput): CostResult {
     if (!pickRate(input.rates, kind, null, input.quoteDate)) pendingMasters.push(`${label} – pending, 0 used`);
   };
   if (input.vaPct === null && !vaDefault && !minVa) missingMasters.push('Default VA %');
-  if (!exWorks && loadBasis === 'WEIGHT') need('FREIGHT_MT', `Freight Rs/MT (${input.destState})`, input.destState);
+  if (!exWorks && loadBasis === 'WEIGHT' && !hasLanes) need('FREIGHT_MT', `Freight Rs/MT (${input.destState})`, input.destState);
   if (!exWorks && loadBasis === 'SPACE') {
-    need('FREIGHT_TRIP', `Freight Rs/trip (${input.destState})`, input.destState);
+    if (!hasLanes) need('FREIGHT_TRIP', `Freight Rs/trip (${input.destState})`, input.destState);
     if (!setsPerTruck) missingMasters.push('Sets per truck (BOM, load by space)');
   }
   if (input.painted && !input.galvanised) need('PAINT_RATE', 'Painting rate (painted finish)');
@@ -526,6 +575,7 @@ export function computeCosting(input: CostInput): CostResult {
   const nonBillable: string[] = [];
   const familyLines: string[] = [];
   const poRateLines: string[] = [];
+  const weightDiffs: string[] = [];
   const label =(l: CostLineInput) => `${l.group ? `${l.group}: ` : ''}row ${l.rowNo}${l.markNo ? ` (mark ${l.markNo})` : ''}`;
 
   const lines: LineResult[] = input.lines.map((l) => {
@@ -621,20 +671,25 @@ export function computeCosting(input: CostInput): CostResult {
       blank.push(`${label(l)}: section is blank`);
       return { ...base, status: 'FLAGGED', note: 'Section is blank' };
     }
-    // RM rate: size row, else family row (Rev 2 §4.1). A section off the purchase list is costed only
-    // when its family has a rate (flagged "family rate"); otherwise it stays flagged as before.
+    // RM rate: size row, else family row (Rev 2 §4.1). Puja 30-11 item 25: a section that is not on
+    // the RM purchase list cannot be BOM-costed at all ("Section not in RM list – cannot cost"), even
+    // when its family has a rate – add it to the list (with its standard kg/m) first.
     const fam = familyOf(key);
     const famRate = fam ? pickRate(input.rates, 'RM_RATE', fam, input.quoteDate, false) : null;
     const onList = !!input.purchaseItems[key];
-    if (!onList && !famRate) {
+    // Standard weight, never typed (item 25): the section master (IS 808 / IS 1239), else for a flat
+    // width x thickness x 0.00785 kg/m; the drawing's kg/m only when there is no standard at all.
+    const std = input.sectionKgm[key] ?? standardKgm(key);
+    const typed = l.kgPerM && l.kgPerM > 0 ? l.kgPerM : null;
+    if (!onList) {
       outside.push(`${label(l)}: ${l.section ?? key}`);
-      const k = input.sectionKgm[key] ?? (l.kgPerM && l.kgPerM > 0 ? l.kgPerM : null);
-      return { ...base, status: 'FLAGGED', note: `${l.section ?? key} is not in the RM purchase list and its family has no RM rate – not costed`, kgPerM: k, kgPerMSource: input.sectionKgm[key] ? 'GTP' : k ? 'DRAWING' : null };
+      const k = std ?? typed;
+      return { ...base, status: 'FLAGGED', note: `${SECTION_NOT_IN_RM_LIST}: ${l.section ?? key}`, kgPerM: k, kgPerMSource: std ? 'GTP' : k ? 'DRAWING' : null };
     }
     const itemLabel = input.purchaseItems[key] ?? l.section ?? key;
-    const gtp = input.sectionKgm[key];
-    const kgm = gtp ?? (l.kgPerM && l.kgPerM > 0 ? l.kgPerM : null);
-    const kgmSource = gtp ? 'GTP' : kgm ? 'DRAWING' : null;
+    const kgm = std ?? typed;
+    const kgmSource = std ? 'GTP' : kgm ? 'DRAWING' : null;
+    if (std && typed && Math.abs(typed - std) / std > 0.02) weightDiffs.push(`${label(l)}: ${l.section ?? key} typed ${typed} kg/m, standard ${std} kg/m used`);
     if (!kgm || !(l.lengthMm && l.lengthMm > 0)) {
       blank.push(`${label(l)}: ${!kgm ? 'kg/m (not in GTP sections)' : 'length'} is blank`);
       return { ...base, status: 'FLAGGED', note: !kgm ? 'kg/m blank – add the section to GTP Sections' : 'Length blank', kgPerM: kgm };
@@ -691,7 +746,7 @@ export function computeCosting(input: CostInput): CostResult {
       input.galvanised && galvRate ? galvRate.value * (galvRate.unit === 'Rs/kg galv' ? galvWt : black) + (zinc * zincRate + galvTransport) * black : 0;
     const freight = (galvWt / 1000) * freightMt;
     // Inspection / packing per kg of the weight handled (billed or not: the clamp is still packed).
-    const inspPack = (inspection + packing) * (input.billingBasis === 'GALV' ? galvWt : black);
+    const inspPack = (inspection + packing) * (billingBasis === 'GALV' ? galvWt : black);
     const paint = paintRate * black;
     const baseCost = rm + fab + galv + freight + inspPack + paint;
     const lc = baseCost * lcbg;
@@ -730,7 +785,7 @@ export function computeCosting(input: CostInput): CostResult {
   const struct = costed.filter((l) => l.category === 'STRUCTURE');
   const nb = costed.filter((l) => l.category === 'NUTS_BOLTS');
   const bo = costed.filter((l) => l.category === 'BOUGHT_OUT');
-  const billedOf = (l: LineResult) => (l.billable ? (input.billingBasis === 'GALV' ? l.galvWtKg : l.blackWtKg) : 0);
+  const billedOf = (l: LineResult) => (l.billable ? (billingBasis === 'GALV' ? l.galvWtKg : l.blackWtKg) : 0);
 
   // Per structure.
   const groupNames = [...new Set(input.lines.map((l) => l.group ?? ''))];
@@ -763,7 +818,7 @@ export function computeCosting(input: CostInput): CostResult {
     cost: r2(cost),
     sell: r2(sell),
     billedWtKg: r3(billedWt),
-    nonBillableWtKg: r3(tot(struct.filter((l) => !l.billable), (l) => (input.billingBasis === 'GALV' ? l.galvWtKg : l.blackWtKg))),
+    nonBillableWtKg: r3(tot(struct.filter((l) => !l.billable), (l) => (billingBasis === 'GALV' ? l.galvWtKg : l.blackWtKg))),
     sellPerKg: billedWt > 0 ? r2(sell / billedWt) : 0,
     costPerKg: billedWt > 0 ? r2(cost / billedWt) : 0,
   };
@@ -778,6 +833,9 @@ export function computeCosting(input: CostInput): CostResult {
 
   const messages: string[] = [];
   if (exWorks) messages.push('No destination: priced ex-works (no freight).');
+  const freightWorking = plan ? truckPlanText(plan, destState) : null;
+  if (freightWorking && loadBasis === 'WEIGHT') messages.push(`Freight (full-truck tonnage): ${freightWorking}.`);
+  if (freightSource === 'STATE_AVERAGE') messages.push(`Freight from state average – no truck lane for ${destState} (${loadBasis === 'WEIGHT' ? `Rs ${stateMt!.value}/MT` : `Rs ${tripRate!.value}/trip`}).`);
   let variancePct: number | null = null;
   if (input.lastPricePerKg && input.lastPricePerKg.value > 0 && structure.sellPerKg > 0) {
     variancePct = r2(((structure.sellPerKg - input.lastPricePerKg.value) / input.lastPricePerKg.value) * 100);
@@ -792,9 +850,33 @@ export function computeCosting(input: CostInput): CostResult {
     .filter((r) => (r.kind === 'ZINC_RATE' || r.kind === 'RM_RATE') && daysBetween(r.effectiveFrom, input.quoteDate) > STALE_RATE_DAYS)
     .map((r) => `${r.kind === 'ZINC_RATE' ? 'Zinc' : 'RM'} ${r.subject} Rs ${r.value} dated ${r.effectiveFrom} (${daysBetween(r.effectiveFrom, input.quoteDate)} days)`);
   if (staleRates.length) messages.push(`RED FLAG – rate older than ${STALE_RATE_DAYS} days: ${staleRates.join('; ')}. Update the Costing Master.`);
+  // 30-11: freight rates older than their update frequency (30 days when none is set).
+  const staleFreight = [...used.values()]
+    .filter((r) => FREIGHT_KINDS.has(r.kind))
+    .map((r) => ({ r, days: daysBetween(r.effectiveFrom, input.quoteDate), freq: freightFreqDays(input.rates.find((x) => x.id === r.id)) }))
+    .filter((x) => x.days > x.freq)
+    .map(({ r, days, freq }) => `${r.kind === 'FREIGHT_LANE' ? 'lane' : r.kind === 'FREIGHT_TRIP' ? 'trip' : 'Rs/MT'} ${r.subject} Rs ${r.value} dated ${r.effectiveFrom} (${days} days, due every ${freq})`);
+  if (staleFreight.length) messages.push(`Freight rate overdue: ${staleFreight.join('; ')}. Rebuild the freight lanes / update the Freight Master.`);
+  // Puja 30-11 item 25: a lane with no trip in the 6 months before the costing date is not marked up;
+  // it is flagged for logistics to confirm.
+  const sixMonthsBefore = (() => {
+    const d = new Date(`${input.quoteDate}T00:00:00Z`);
+    d.setUTCMonth(d.getUTCMonth() - 6);
+    return d.toISOString().slice(0, 10);
+  })();
+  const staleLanes = [...used.values()]
+    .filter((r) => FREIGHT_KINDS.has(r.kind))
+    .map((r) => ({ r, last: laneRefOf(r.source).lastDate }))
+    .filter((x) => x.last !== null && x.last < sixMonthsBefore)
+    .map(({ r, last }) => `${r.subject} (last trip ${last})`);
+  if (staleLanes.length) {
+    staleFreight.push(...staleLanes.map((s) => `${STALE_LANE_TEXT}: ${s}`));
+    messages.push(`${STALE_LANE_TEXT}: ${staleLanes.join('; ')}.`);
+  }
   if (interimLines.length) messages.push(`${interimLines.length} line(s) use an INTERIM RM rate (supplier quote) – replace with the PO/GRN rate when purchase sends it.`);
   if (blank.length) messages.push(`${blank.length} line(s) have a blank weight, rate or set count.`);
-  if (outside.length) messages.push(`${outside.length} line(s) use a section outside the RM purchase list (not costed).`);
+  if (outside.length) messages.push(`${SECTION_NOT_IN_RM_LIST} – ${outside.length} line(s): ${outside.slice(0, 5).join('; ')}${outside.length > 5 ? ' …' : ''}. Add the section to the RM purchase list (with its standard kg/m) first.`);
+  if (weightDiffs.length) messages.push(`Typed kg/m differs from the standard (standard used): ${weightDiffs.slice(0, 5).join('; ')}${weightDiffs.length > 5 ? ' …' : ''}.`);
   if (nonBillable.length) messages.push(`${nonBillable.length} non-billable line(s): supplied and costed, but their ${r3(structure.nonBillableWtKg / 1000)} MT is not billed – the cost is carried on the billable kg.`);
   const fractional = groups.filter((g) => g.sets > 0 && Math.abs(g.sets - Math.round(g.sets)) > 1e-6);
   if (fractional.length) messages.push(`Fractional set count: ${fractional.map((g) => `${g.name} ${g.sets}`).join('; ')}.`);
@@ -815,6 +897,12 @@ export function computeCosting(input: CostInput): CostResult {
   const freight: FreightResult = {
     basis: loadBasis,
     exWorks,
+    state: exWorks ? null : destState,
+    source: freightSource,
+    despatchMt: r3(despatchKg / 1000),
+    plan,
+    working: freightWorking,
+    perKg: Math.round(freightMt) / 1000,
     ratePerMt: r2(freightMt),
     setsPerTruck,
     trips: spaceTrips,
@@ -860,6 +948,7 @@ export function computeCosting(input: CostInput): CostResult {
       pendingMasters,
       interimLines,
       staleRates,
+      staleFreight,
       ok: blank.length === 0 && outside.length === 0 && missingMasters.length === 0 && totalSets > 0 && costed.length > 0 && !belowMinVa,
       messages,
     },
@@ -873,6 +962,42 @@ const PURCHASE_TYPES = new Set(['PO', 'GRN', 'ACTUAL']);
  */
 export function preferPurchaseRate(size: Pick<RateRow, 'effectiveFrom' | 'rateType'>, family: Pick<RateRow, 'effectiveFrom' | 'rateType'>): boolean {
   return PURCHASE_TYPES.has(String(family.rateType ?? '')) && !PURCHASE_TYPES.has(String(size.rateType ?? '')) && family.effectiveFrom > size.effectiveFrom;
+}
+
+export const SECTION_NOT_IN_RM_LIST = 'Section not in RM list – cannot cost';
+/** Steel density as kg/m per mm² of section (7.85 kg/dm³). */
+export const STEEL_KG_PER_M_PER_MM2 = 0.00785;
+/**
+ * Standard kg/m of a section key when it is not in the section master: flats / strips = width x
+ * thickness x 0.00785 (FLAT25X3 -> 0.589). Null for anything else (channels / angles from IS 808 and
+ * pipes from IS 1239 come from the section master).
+ */
+export function standardKgm(key: string | null | undefined): number | null {
+  const m = String(key ?? '').toUpperCase().match(/^FLAT(\d+(?:\.\d+)?)X(\d+(?:\.\d+)?)$/);
+  return m ? Math.round(Number(m[1]) * Number(m[2]) * STEEL_KG_PER_M_PER_MM2 * 1000) / 1000 : null;
+}
+
+const FREIGHT_KINDS = new Set(['FREIGHT_LANE', 'FREIGHT_MT', 'FREIGHT_TRIP']);
+/** Freight rates are due on the master's update frequency; 30 days when none is set (30-11). */
+export const FREIGHT_DEFAULT_FREQ_DAYS = 30;
+export const freightFreqDays = (r: { updateFreqDays?: number | null } | null | undefined) =>
+  r?.updateFreqDays != null && r.updateFreqDays > 0 ? r.updateFreqDays : FREIGHT_DEFAULT_FREQ_DAYS;
+export const isFreightKind = (kind: string) => FREIGHT_KINDS.has(kind);
+
+/**
+ * Truck-class lanes (FREIGHT_LANE "STATE|MT") of `state` in force on `date`: one row per class, the
+ * latest version on or before the date. A class whose latest row is 0 is dropped (lane withdrawn).
+ */
+export function truckLanesOn(rates: RateRow[], state: string, date: string): RateRow[] {
+  const st = normSubject(state);
+  const subjects = new Set(rates.filter((r) => r.kind === 'FREIGHT_LANE' && parseLaneSubject(normSubject(r.subject))?.state === st).map((r) => normSubject(r.subject)));
+  const out: RateRow[] = [];
+  for (const s of subjects) {
+    const r = pickRate(rates, 'FREIGHT_LANE', s, date, false);
+    if (r && r.value > 0) out.push(r);
+  }
+  const cap = (r: RateRow) => parseLaneSubject(normSubject(r.subject))!.capacityMt;
+  return out.sort((a, b) => cap(a) - cap(b));
 }
 
 /** Zinc / steel rates older than this many days are red-flagged (C2). */
@@ -911,6 +1036,24 @@ export function staleCurrentRates(rates: RateRow[], date: string): (RateRow & { 
       if (!r) continue;
       const days = daysBetween(r.effectiveFrom, date);
       if (days > STALE_RATE_DAYS) out.push({ ...r, days });
+    }
+  }
+  return out.sort((a, b) => b.days - a.days);
+}
+
+/**
+ * 30-11: freight rates in force on `date` (truck-class lanes, state Rs/MT and Rs/trip) older than their
+ * update frequency (30 days when none is set). Withdrawn lanes (value 0) are skipped. Oldest first.
+ */
+export function staleFreightRates(rates: RateRow[], date: string): (RateRow & { days: number; freq: number })[] {
+  const out: (RateRow & { days: number; freq: number })[] = [];
+  for (const kind of ['FREIGHT_LANE', 'FREIGHT_MT', 'FREIGHT_TRIP'] as const) {
+    for (const subject of new Set(rates.filter((r) => r.kind === kind).map((r) => normSubject(r.subject)))) {
+      const r = pickRate(rates, kind, subject, date, false);
+      if (!r || !(r.value > 0)) continue;
+      const days = daysBetween(r.effectiveFrom, date);
+      const freq = freightFreqDays(r);
+      if (days > freq) out.push({ ...r, days, freq });
     }
   }
   return out.sort((a, b) => b.days - a.days);
