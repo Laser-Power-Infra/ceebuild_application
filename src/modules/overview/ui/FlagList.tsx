@@ -5,6 +5,7 @@ import type { OrderFlag } from '../types';
 
 const TAB_LABEL: Record<string, string> = {
   bom: 'BOM',
+  mapping: 'Drawings & mapping',
   receipt: 'RM Receipt',
   galv: 'Galvanising',
   inspection: 'Inspection / MC',

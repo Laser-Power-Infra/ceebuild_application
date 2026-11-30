@@ -36,6 +36,8 @@ import type { CostingPreview, SavedCosting } from '../server/compute';
 import { Badge, DraftLinesEditor, DrawingExtractor, card, cellInput, inr, td, th } from './shared';
 import { FabDrawingsButton } from '@/modules/fabdrawings/ui/FabDrawingsButton';
 import { FabGeometryButtons } from '@/modules/fabdrawings/ui/FabGeometry';
+import { DrawingCapturePanel } from '@/modules/drawingCapture/ui/DrawingCapturePanel';
+import { bomWtPerSet, isStructureItem, QUOTED_WITHOUT_BOM } from '@/lib/offerBom';
 
 type Data = { item: ItemInfo; docket: DocketInfo | null; bom: ItemBomInfo | null; suggestions: DrawingSuggestion[]; costings: SavedCosting[] };
 
@@ -85,6 +87,8 @@ export function ItemCostingPage({ itemId, role }: { itemId: number; role: string
         </div>
       </div>
       <FormError error={error} />
+      <OfferBomStrip item={item} bom={bom} />
+      <DrawingCapturePanel itemId={item.id} role={role} onItemBom={() => void load()} />
 
       {!bom || creating ? (
         <CreateBom data={data} canEdit={canEdit} mode={creating} setMode={setCreating} onDone={() => { setCreating(null); void load(); }} onError={setError} />
@@ -94,6 +98,32 @@ export function ItemCostingPage({ itemId, role }: { itemId: number; role: string
           <CostingCard data={data} bom={bom} canEdit={canEdit} role={role} reload={load} onError={setError} />
         </>
       )}
+    </div>
+  );
+}
+
+/** Puja 30-11 (P2): which assembly / BOM this item is quoted on (shown before the price is given). */
+function OfferBomStrip({ item, bom }: { item: ItemInfo; bom: ItemBomInfo | null }) {
+  const structure = isStructureItem(item);
+  if (!bom) {
+    return (
+      <div className={`rounded-lg border px-3 py-2 text-xs ${structure ? 'border-rose-200 bg-rose-50 text-rose-900' : 'border-slate-200 bg-white text-slate-700'}`}>
+        <b>Assembly / BOM for this offer:</b>{' '}
+        {structure
+          ? `none yet – ${item.price ? QUOTED_WITHOUT_BOM : 'create it before quoting'} (from the approved drawing library, the enquiry drawing / GTP below, or typed). The offer freeze is blocked for structure items without a BOM.`
+          : 'bought-out / traded item – no BOM needed.'}
+      </div>
+    );
+  }
+  const struct = bom.lines.filter((l) => l.category === 'STRUCTURE');
+  const marks = [...new Set(struct.map((l) => l.markNo).filter((m): m is string => !!m))];
+  const wt = bomWtPerSet(bom.lines, {});
+  return (
+    <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800">
+      <b>Assembly / BOM for this offer:</b> {SOURCE_LABELS[bom.source] ?? bom.source}
+      {bom.drawingRef ? ` – ${bom.drawingRef}` : ''} · {bom.status === 'CONFIRMED' ? 'confirmed' : 'draft'} · {wt === null ? 'kg/set –' : `${inr(wt, 2)} kg/set`} · {struct.length} structure line(s)
+      {bom.groups.length > 1 ? ` in ${bom.groups.length} structures` : ''}
+      {marks.length > 0 && <div className="mt-0.5 text-slate-600">Marks: {marks.slice(0, 40).join(', ')}{marks.length > 40 ? ` … (+${marks.length - 40})` : ''}</div>}
     </div>
   );
 }

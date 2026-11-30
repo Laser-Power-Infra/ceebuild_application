@@ -22,6 +22,7 @@ export interface ItemInfo {
   itemNameParty: string | null;
   ourItemName: string | null;
   ourItemNot: string | null;
+  hsn: string | null;
   uom: string | null;
   qty: string | null;
   price: string | null;
@@ -137,6 +138,7 @@ export function itemInfo(item: Awaited<ReturnType<typeof loadItem>>['item']): It
     itemNameParty: item.itemNameParty,
     ourItemName: item.ourItemName,
     ourItemNot: item.ourItemNot,
+    hsn: item.hsn,
     uom: item.uom,
     qty: item.qty,
     price: item.price,

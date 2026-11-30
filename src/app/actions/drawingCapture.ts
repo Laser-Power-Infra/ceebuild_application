@@ -2,14 +2,28 @@
 
 import { read, write, toId, UserError } from '@/lib/actionResult';
 import { rolesWith } from '@/lib/auth/permissions';
-import { generateBom, generateDrawings, listCaptures, releaseCapture, rerunCapture, saveCaptureInput, updateBomLine, uploadDrawing, validateCapture } from '@/modules/drawingCapture/server/service';
+import { assertCan } from '@/lib/useCanEdit';
+import { applyCaptureToItem, generateBom, generateDrawings, listCaptures, releaseCapture, rerunCapture, saveCaptureInput, updateBomLine, uploadDrawing, validateCapture } from '@/modules/drawingCapture/server/service';
 
 const obj = (v: unknown) => (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
 const EDIT = { roles: rolesWith('drawingBom.edit') };
 const VALIDATE = { roles: rolesWith('drawingBom.validate') };
 
 export async function listCapturesAction(orderId: unknown) {
-  return read(() => listCaptures(toId(orderId, 'order')));
+  return read(() => listCaptures({ orderId: toId(orderId, 'order') }));
+}
+
+/** Offer stage: drawing captures of a docket item (the enquiry drawing / GTP). */
+export async function listItemCapturesAction(itemId: unknown) {
+  return read(async () => {
+    await assertCan('costing.view');
+    return listCaptures({ itemId: toId(itemId, 'item') });
+  });
+}
+
+/** Offer stage: the capture's DRAFT BOM becomes the docket item's BOM (new version, logged). */
+export async function applyCaptureToItemAction(id: unknown) {
+  return write((user) => applyCaptureToItem(toId(id, 'capture'), user), EDIT);
 }
 
 /** Upload an approved drawing / GTP (PDF or image) against an order; the AI reading runs right away. */
@@ -18,7 +32,8 @@ export async function uploadDrawingAction(form: FormData) {
     async (user) => {
       const file = form.get('file');
       if (!(file instanceof File)) throw new UserError('Choose the drawing / GTP file (PDF or image).');
-      return uploadDrawing(toId(form.get('orderId'), 'order'), { name: file.name, type: file.type, buffer: Buffer.from(await file.arrayBuffer()) }, user);
+      const target = form.get('itemId') ? { itemId: toId(form.get('itemId'), 'item') } : { orderId: toId(form.get('orderId'), 'order') };
+      return uploadDrawing(target, { name: file.name, type: file.type, buffer: Buffer.from(await file.arrayBuffer()) }, user);
     },
     { ...EDIT, fallback: 'Upload failed' },
   );

@@ -34,6 +34,12 @@ export interface SnapshotItem {
   costingId: number | null;
   vaPct: number | null;
   sellPerKg: number | null;
+  /** Which BOM the price is based on (Puja 30-11, P2); absent on older snapshots. */
+  bomBasis?: string | null;
+  bomId?: number | null;
+  wtPerSetKg?: number | null;
+  /** Admin override remark when a structure item was frozen without a BOM. */
+  bomOverride?: string | null;
 }
 
 export interface SnapshotPayload {
@@ -98,7 +104,7 @@ async function buildPayload(docketId: number, quotedOn: string, prices?: Record<
 /** Freeze the docket as quoted. Admin only (the quotation is Puja's call). */
 export async function freezeQuotation(
   docketId: number,
-  input: { quotedOn?: unknown; status?: unknown; note?: unknown; sentTo?: unknown; prices?: Record<number, string> },
+  input: { quotedOn?: unknown; status?: unknown; note?: unknown; sentTo?: unknown; prices?: Record<number, string>; bomOverride?: unknown },
   user: AuthUser,
 ) {
   if (user.role !== 'Admin') throw new UserError('Only an Admin can freeze a quotation.');
@@ -125,6 +131,21 @@ export async function freezeQuotation(
     throw new UserError(`Offer cannot be frozen: ${finishBlocked.map(({ r, b }) => `#${r.itemId} ${(r.itemNameParty ?? '').slice(0, 40)}: ${b.join('; ')}`).join(' | ')}`);
   const mismatch = dc.rows.filter((r) => r.unit.mismatch && !(input.prices && input.prices[r.itemId]));
   if (mismatch.length) throw new UserError(`Unit mismatch – conversion missing: ${mismatch.map((r) => `#${r.itemId} ${(r.itemNameParty ?? '').slice(0, 40)} (${r.unit.mismatch})`).join('; ')}. Give the weight per unit or quote in the enquiry's unit.`);
+  // Puja 30-11 (P2): structure items must be quoted on a BOM / assembly; an Admin may override with a remark (logged).
+  const noBom = dc.rows.filter((r) => r.offerBom.blocker);
+  const override = typeof input.bomOverride === 'string' ? input.bomOverride.trim().slice(0, 500) : '';
+  if (noBom.length && !override)
+    throw new UserError(
+      `${noBom[0].offerBom.blocker}: ${noBom.map((r) => `#${r.itemId} ${(r.itemNameParty ?? '').slice(0, 40)}`).join('; ')}. Create the BOM (library drawing, enquiry drawing / GTP, or typed) on the item costing page, or freeze with an Admin override remark.`,
+    );
+  for (const it of payload.items) {
+    const r = dc.rows.find((x) => x.itemId === it.itemId);
+    if (!r) continue;
+    it.bomBasis = r.offerBom.basis;
+    it.bomId = r.bomId;
+    it.wtPerSetKg = r.offerBom.wtPerSetKg;
+    if (r.offerBom.blocker) it.bomOverride = override;
+  }
   return prisma.$transaction(async (tx) => {
     const last = await tx.quotationSnapshot.findFirst({ where: { docketId }, orderBy: { rev: 'desc' }, select: { rev: true } });
     const rev = last ? last.rev + 1 : 0;
@@ -153,7 +174,18 @@ export async function freezeQuotation(
         ...auditUser(user),
       },
     });
-    return { id: s.id, rev };
+    if (noBom.length)
+      await tx.editLog.create({
+        data: {
+          tableName: 'quotation_snapshots',
+          recordId: s.id,
+          fieldName: 'BOM_OVERRIDE (quoted without BOM)',
+          oldValue: noBom.map((r) => `#${r.itemId} ${(r.itemNameParty ?? '').slice(0, 60)}`).join('; ').slice(0, 2000),
+          newValue: override,
+          ...auditUser(user),
+        },
+      });
+    return { id: s.id, rev, bomOverrides: noBom.length };
   });
 }
 

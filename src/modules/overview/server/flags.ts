@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { getPlanSettings, type PlanSettingsValues } from '@/modules/settings/server';
 import { STALE_RATE_DAYS, staleCurrentRates } from '@/lib/costing/calc';
 import { allRates } from '@/modules/costing/server/master';
+import { refreshAllQuoteChecks } from '@/modules/costing/server/quotedVsApproved';
 import type { FlagSeverity, MasterFlag, OrderFlag } from '../types';
 
 const sql = Prisma.sql;
@@ -143,6 +144,29 @@ export function flagsSql(cfg: PlanSettingsValues): Prisma.Sql {
 
   UNION ALL
   ${inspectionFlagsSql()}
+
+  UNION ALL
+  ${quoteCheckFlagsSql()}
+  `;
+}
+
+/**
+ * Quoted vs approved drawing (Puja 30-11, P2), from quote_drawing_checks (refreshed on the Control
+ * Tower / order panel): scope (marks added / missing, section, length, qty) and price differences.
+ * The price flag carries Rs, so roles without money.view do not see it.
+ */
+function quoteCheckFlagsSql(): Prisma.Sql {
+  return sql`
+  SELECT q.order_id, 'QUOTE_SCOPE_DIFF', 'high', 'Scope difference – quoted vs approved drawing',
+         q.summary || coalesce('; weight ' || CASE WHEN q.delta_kg > 0 THEN '+' ELSE '' END || round(q.delta_kg)::text || ' kg', ''),
+         q.computed_at::date, 'mapping'
+  FROM quote_drawing_checks q WHERE q.scope_diff
+
+  UNION ALL
+  SELECT q.order_id, 'QUOTE_PRICE_DIFF', CASE WHEN q.price_impact_rs > 0 THEN 'high' ELSE 'medium' END, 'Price difference – quoted vs approved drawing',
+         'Price impact Rs ' || CASE WHEN q.price_impact_rs > 0 THEN '+' ELSE '' END || round(q.price_impact_rs)::text || ' vs the quoted BOM (weight difference x quoted rate, section rate changes).',
+         q.computed_at::date, 'mapping'
+  FROM quote_drawing_checks q WHERE q.price_diff
   `;
 }
 
@@ -229,11 +253,20 @@ export function flagCountsSql(cfg: PlanSettingsValues): Prisma.Sql {
     FROM (${flagsSql(cfg)}) f JOIN orders co ON co.id = f.order_id AND co.cancel_status IS NULL GROUP BY f.order_id)`;
 }
 
+// One refresh at a time; repeated Control Tower loads within a minute reuse the last one.
+let quoteRefresh: { at: number; p: Promise<unknown> } | null = null;
+async function refreshQuoteChecksThrottled() {
+  if (!quoteRefresh || Date.now() - quoteRefresh.at > 60_000) quoteRefresh = { at: Date.now(), p: refreshAllQuoteChecks().catch((e) => console.error('quote checks', e)) };
+  await quoteRefresh.p;
+}
+
 const SEVERITY_RANK: Record<FlagSeverity, number> = { high: 0, medium: 1, low: 2 };
 
 /** All flags (optionally for some orders), most severe and oldest first. */
 export async function listFlags(orderIds?: number[]): Promise<OrderFlag[]> {
   const cfg = await getPlanSettings();
+  // Quoted vs approved drawing checks are refreshed with the Control Tower list (all orders).
+  if (!orderIds?.length) await refreshQuoteChecksThrottled();
   // A cancelled / superseded order raises no flag (nor the daily alert).
   const where = orderIds?.length ? sql`WHERE o.cancel_status IS NULL AND f.order_id IN (${Prisma.join(orderIds)})` : sql`WHERE o.cancel_status IS NULL`;
   const rows = await prisma.$queryRaw<

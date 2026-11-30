@@ -2016,7 +2016,11 @@ model ProductionLog {
 // -> part + assembly drawings -> validated by production -> released (BOM upload for the order).
 model DrawingCapture {
   id              Int       @id @default(autoincrement())
-  orderId         Int       @map("order_id")
+  // The order (after PO) or, at the offer stage, the docket item (itemId) the drawing / GTP is for.
+  orderId         Int?      @map("order_id")
+  itemId          Int?      @map("item_id")
+  // Offer stage: the docket item BOM made from this capture (latest).
+  itemBomId       Int?      @map("item_bom_id")
   documentId      Int?      @map("document_id")
   fileName        String    @map("file_name")
   s3Key           String?   @map("s3_key")
@@ -2048,6 +2052,7 @@ model DrawingCapture {
   updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at")
 
   @@index([orderId])
+  @@index([itemId])
   @@map("drawing_captures")
 }
 
@@ -2055,7 +2060,9 @@ model DrawingCapture {
 model GeneratedDrawing {
   id            Int       @id @default(autoincrement())
   captureId     Int       @map("capture_id")
-  orderId       Int       @map("order_id")
+  // Order drawings (after PO), or the docket item's assembly drawing at the offer stage (itemId).
+  orderId       Int?      @map("order_id")
+  itemId        Int?      @map("item_id")
   // PART | ASSEMBLY
   kind          String
   markNo        String?   @map("mark_no")
@@ -2071,5 +2078,25 @@ model GeneratedDrawing {
 
   @@index([orderId, markNo])
   @@index([captureId])
+  @@index([itemId])
   @@map("generated_drawings")
+}
+
+// Quoted vs approved drawing (Puja 30-11, P2): the item BOM the offer was priced on compared with the
+// order's BOM from the approved drawing (src/lib/quotedVsApproved.ts). One row per order, refreshed
+// when the order panel / Control Tower is opened; flags "Scope difference" / "Price difference".
+model QuoteDrawingCheck {
+  id               Int      @id @default(autoincrement())
+  orderId          Int      @unique @map("order_id")
+  approvedUploadId Int?     @map("approved_upload_id")
+  itemBomIds       Json     @map("item_bom_ids")
+  scopeDiff        Boolean  @default(false) @map("scope_diff")
+  priceDiff        Boolean  @default(false) @map("price_diff")
+  deltaKg          Decimal? @map("delta_kg") @db.Decimal(16, 3)
+  priceImpactRs    Decimal? @map("price_impact_rs") @db.Decimal(16, 2)
+  summary          String
+  result           Json
+  computedAt       DateTime @default(now()) @map("computed_at")
+
+  @@map("quote_drawing_checks")
 }

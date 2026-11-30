@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { freezeQuotationAction, quotationHistoryAction } from '@/app/actions/costing';
 import type { SnapshotItem, SnapshotRow } from '../server/snapshot';
 import { Badge, card, cellInput, inr, td, th } from './shared';
+import { QUOTED_WITHOUT_BOM } from '@/lib/offerBom';
 
 type History = { snapshots: SnapshotRow[]; live: SnapshotItem[]; liveTotal: number };
 
@@ -16,7 +17,7 @@ export function QuotationHistory({ docketId, isAdmin }: { docketId: number; isAd
   const [h, setH] = useState<History | null>(null);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
-  const [form, setForm] = useState({ quotedOn: today(), status: 'SENT', sentTo: '', note: '' });
+  const [form, setForm] = useState({ quotedOn: today(), status: 'SENT', sentTo: '', note: '', bomOverride: '' });
   const [open, setOpen] = useState<number | null>(null);
 
   const load = useCallback(() => {
@@ -56,6 +57,14 @@ export function QuotationHistory({ docketId, isAdmin }: { docketId: number; isAd
           <Button size="sm" disabled={busy} onClick={() => void freeze()}>
             <Lock /> Freeze as Rev {h?.snapshots.length ?? 0}
           </Button>
+          {(err.includes(QUOTED_WITHOUT_BOM) || form.bomOverride) && (
+            <input
+              className={`${cellInput} col-span-2 sm:col-span-5`}
+              placeholder="Admin override – remark for freezing structure items quoted without BOM (logged)"
+              value={form.bomOverride}
+              onChange={(e) => setForm({ ...form, bomOverride: e.target.value })}
+            />
+          )}
         </div>
       )}
       {!h ? (

@@ -7,9 +7,11 @@ import { can } from '@/lib/auth/permissions';
 import { DTR_PARAMS } from '@/lib/drawingCapture/dtrFencing';
 import { HEADER_FIELDS, LOW_CONFIDENCE, type Captured } from '@/lib/drawingCapture/types';
 import {
+  applyCaptureToItemAction,
   generateCaptureBomAction,
   generateCaptureDrawingsAction,
   listCapturesAction,
+  listItemCapturesAction,
   releaseCaptureAction,
   rerunCaptureAction,
   saveCaptureInputAction,
@@ -46,7 +48,9 @@ function Conf({ c }: { c: Captured<unknown> | undefined }) {
  * app reads it (AI), the governing dimensions make a DRAFT BOM (parametric template or AI take-off),
  * part + assembly drawings are generated, production validates, then the BOM is released.
  */
-export function DrawingCapturePanel({ orderId, role }: { orderId: number; role: string }) {
+export function DrawingCapturePanel({ orderId, itemId, role, onItemBom }: { orderId?: number; itemId?: number; role: string; onItemBom?: () => void }) {
+  // Offer stage (Puja 30-11, P2): the same capture against a docket item's enquiry drawing / GTP.
+  const offer = !!itemId;
   const canEdit = can(role, 'drawingBom.edit');
   const canValidate = can(role, 'drawingBom.validate');
   const [data, setData] = useState<CaptureList | null>(null);
@@ -57,10 +61,10 @@ export function DrawingCapturePanel({ orderId, role }: { orderId: number; role: 
   const [showOld, setShowOld] = useState(false);
 
   const load = useCallback(async () => {
-    const r = await listCapturesAction(orderId);
+    const r = itemId ? await listItemCapturesAction(itemId) : await listCapturesAction(orderId);
     if (r.success) setData(r.data);
     else setError(r.error);
-  }, [orderId]);
+  }, [orderId, itemId]);
   useEffect(() => {
     void load();
   }, [load]);
@@ -79,9 +83,10 @@ export function DrawingCapturePanel({ orderId, role }: { orderId: number; role: 
   const upload = async () => {
     if (!file) return;
     const fd = new FormData();
-    fd.set('orderId', String(orderId));
+    if (itemId) fd.set('itemId', String(itemId));
+    else fd.set('orderId', String(orderId));
     fd.set('file', file);
-    await run(() => uploadDrawingAction(fd), 'Uploaded and linked under PO documents.');
+    await run(() => uploadDrawingAction(fd), offer ? 'Uploaded and read (one AI reading per file).' : 'Uploaded and linked under PO documents.');
     setFile(null);
   };
 
@@ -89,11 +94,18 @@ export function DrawingCapturePanel({ orderId, role }: { orderId: number; role: 
   const old = (data?.captures ?? []).filter((c) => c.status === 'SUPERSEDED');
 
   return (
-    <Card title="Drawing → BOM (auto-capture from the approved drawing / GTP)">
-      <p className="mb-2 text-xs text-slate-500">
-        Upload the approved drawing / GTP (PDF, scan or photo). The app reads the drawing details, the GTP table and the governing dimensions, makes a DRAFT BOM, and the part and
-        assembly drawings. Low-confidence values are highlighted, never guessed. Production validates before the BOM is released.
-      </p>
+    <Card title={offer ? 'Assembly / BOM from the enquiry drawing / GTP' : 'Drawing → BOM (auto-capture from the approved drawing / GTP)'}>
+      {offer ? (
+        <p className="mb-2 text-xs text-slate-500">
+          Upload the drawing / GTP that came with the enquiry (PDF, scan or photo). The app reads it once, makes the BOM per set (marks, sections, lengths) and the item assembly drawing,
+          so the correct item is quoted. &quot;Use as the item BOM&quot; makes it the BOM the price is based on (confirm it below as usual).
+        </p>
+      ) : (
+        <p className="mb-2 text-xs text-slate-500">
+          Upload the approved drawing / GTP (PDF, scan or photo). The app reads the drawing details, the GTP table and the governing dimensions, makes a DRAFT BOM, and the part and
+          assembly drawings. Low-confidence values are highlighted, never guessed. Production validates before the BOM is released.
+        </p>
+      )}
       {canEdit && (
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp" aria-label="Drawing / GTP file" onChange={(e) => setFile(e.target.files?.[0] ?? null)} className="text-xs" />
@@ -110,7 +122,7 @@ export function DrawingCapturePanel({ orderId, role }: { orderId: number; role: 
       ) : live.length === 0 ? (
         <p className="text-sm text-slate-500">No drawing uploaded for auto-capture yet.</p>
       ) : (
-        live.map((c) => <CaptureCard key={c.id} c={c} canEdit={canEdit} canValidate={canValidate} busy={busy} run={run} />)
+        live.map((c) => <CaptureCard key={c.id} c={c} canEdit={canEdit} canValidate={canValidate && !offer} busy={busy} run={run} onItemBom={onItemBom} />)
       )}
       {old.length > 0 && (
         <div className="mt-2 text-xs">
@@ -135,7 +147,8 @@ export function DrawingCapturePanel({ orderId, role }: { orderId: number; role: 
 
 type Run = (fn: () => Promise<{ success: boolean; error?: string }>, ok: string) => Promise<void>;
 
-function CaptureCard({ c, canEdit, canValidate, busy, run }: { c: CaptureView; canEdit: boolean; canValidate: boolean; busy: boolean; run: Run }) {
+function CaptureCard({ c, canEdit, canValidate, busy, run, onItemBom }: { c: CaptureView; canEdit: boolean; canValidate: boolean; busy: boolean; run: Run; onItemBom?: () => void }) {
+  const offer = c.itemId !== null;
   const locked = c.status === 'RELEASED';
   const [params, setParams] = useState<Record<string, { value: string; confirm: boolean }>>(() =>
     Object.fromEntries(DTR_PARAMS.map((d) => [d.key, { value: c.params[d.key]?.value != null ? String(c.params[d.key].value) : '', confirm: false }])),
@@ -276,15 +289,31 @@ function CaptureCard({ c, canEdit, canValidate, busy, run }: { c: CaptureView; c
         </div>
       </div>
 
-      {c.bom && <BomTable c={c} canFix={canValidate && !locked} run={run} />}
+      {c.bom && <BomTable c={c} canFix={(canValidate || (offer && canEdit)) && !locked} run={run} />}
 
       {c.bom && (
         <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
           {canEdit && !locked && (
             <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(() => generateCaptureDrawingsAction(c.id), 'Part and assembly drawings generated; older ones superseded.')}>
-              {parts.length ? 'Regenerate part + assembly drawings' : 'Generate part + assembly drawings'}
+              {offer ? (assy ? 'Regenerate assembly drawing' : 'Generate assembly drawing') : parts.length ? 'Regenerate part + assembly drawings' : 'Generate part + assembly drawings'}
             </Button>
           )}
+          {offer && canEdit && (
+            <Button
+              size="sm"
+              disabled={busy}
+              onClick={() =>
+                void run(async () => {
+                  const r = await applyCaptureToItemAction(c.id);
+                  if (r.success) onItemBom?.();
+                  return r;
+                }, 'Item BOM made from the drawing (new BOM version, draft) – check and confirm it below.')
+              }
+            >
+              {c.itemBomId ? 'Use again as the item BOM (new version)' : 'Use as the item BOM (price basis)'}
+            </Button>
+          )}
+          {offer && c.itemBomId && <span className="text-emerald-700">Item BOM #{c.itemBomId} made from this drawing</span>}
           {assy && (
             <a className="font-semibold text-blue-700 underline" href={`/api/generated-drawings/${assy.id}`} target="_blank" rel="noreferrer">
               Assembly {assy.drawingNo} Rev {assy.rev} ({assy.status.toLowerCase()})
@@ -299,7 +328,7 @@ function CaptureCard({ c, canEdit, canValidate, busy, run }: { c: CaptureView; c
         </div>
       )}
 
-      {c.bom && !locked && (
+      {c.bom && !locked && !offer && (
         <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2 text-xs">
           {canValidate && c.status !== 'VALIDATED' && (
             <>
