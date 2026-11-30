@@ -81,7 +81,7 @@ export async function importBom(
   // Archive first (outside the transaction): a failed upload stops the import with nothing saved.
   const s3Key = await archiveFile(`bom/order-${orderId}`, file.name, file.buffer, file.type);
 
-  return prisma.$transaction(
+  const res = await prisma.$transaction(
     async (tx) => {
       // Same lock as confirmBom: a new version and a confirm of the previous one can't interleave.
       await lockOrderRow(tx, orderId);
@@ -132,13 +132,16 @@ export async function importBom(
     },
     { timeout: 60_000 },
   );
+  // Daily production entries typed by hand before the BOM was loaded ("Manual – to be mapped").
+  const mapped = await (await import('@/modules/production/server/dailyEntry')).mapAfterBomUpload(orderId, user);
+  return { ...res, manualMapped: mapped?.mapped ?? 0, manualLeft: mapped?.left ?? 0 };
 }
 
 /** Re-run the checks over a whole upload (mark/length clashes depend on other rows) and save changed flags. */
 export async function recheckUpload(tx: Tx, uploadId: number) {
   const rows = await tx.bomPiece.findMany({
     where: { uploadId },
-    select: { id: true, markNo: true, sectionKey: true, lengthMm: true, qtyPerSet: true, sets: true, totalQty: true, kgPerM: true, unitWtKg: true },
+    select: { id: true, markNo: true, sectionKey: true, lengthMm: true, qtyPerSet: true, sets: true, totalQty: true, kgPerM: true, unitWtKg: true, raw: true },
     orderBy: { id: 'asc' },
   });
   if (rows.length === 0) return;

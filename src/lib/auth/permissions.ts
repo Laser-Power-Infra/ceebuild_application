@@ -137,6 +137,8 @@ const NAV_CAPS: Record<string, Capability> = {
   'store-stock': 'stock.view',
   'production-plan': 'production.view',
   production: 'production.view',
+  'production-daily': 'production.view',
+  'part-codes': 'orders.view',
   execution: 'registers.view',
   billing: 'billing.view',
   'costing-master': 'costing.view',
@@ -175,7 +177,7 @@ export function pathCapability(pathname: string): Capability | null {
   return null;
 }
 /** Where a Production user lands instead of a page they may not open. */
-export const PRODUCTION_HOME = '/production';
+export const PRODUCTION_HOME = '/production/daily';
 
 // ---- machines: fields Production may change (status / availability; rates stay read-only)
 export const MACHINE_STATUS_FIELDS = ['active', 'shiftsPerDay', 'hoursPerShift', 'utilisationPct', 'remarks'] as const;

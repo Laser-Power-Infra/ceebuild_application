@@ -25,7 +25,9 @@ export async function orderDrawingDocsAction(orderId: unknown) {
     const m = await loadMapping(id);
     const nos = [...new Set(m.rows.flatMap((r) => [r.approvedNo, r.production?.drawingNo]).filter((x): x is string => !!x))];
     const boms = [...new Set(m.rows.map((r) => r.itemBomId).filter((x): x is number => !!x))];
-    return orderDrawingDocs(id, nos, boms);
+    const groups = await orderDrawingDocs(id, nos, boms);
+    // The PO copy carries PO values and rates: only for roles with po.view (not Production).
+    return (await currentCan('po.view')) ? groups : groups.filter((g) => g.kind !== 'PO');
   });
 }
 
