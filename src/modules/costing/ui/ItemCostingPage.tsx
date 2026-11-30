@@ -577,8 +577,10 @@ function CostingCard({ data, bom, canEdit, role, reload, onError }: { data: Data
 
   const res = p?.result;
   const basisLabel = bom.billingBasis === 'GALV' ? 'galvanised' : 'black';
-  const perKgPrice = p?.setsBasis === 'WEIGHT' || p?.setsBasis === 'STRUCTURES' || !p?.result.perSet;
-  const unitLabel = perKgPrice ? `per kg (${basisLabel})` : 'per set';
+  // Puja 30-11: the price goes on the offer in the enquiry's unit (per set / no. / kg / MT / m).
+  const offer = p?.offer ?? null;
+  const UNIT_WORD: Record<string, string> = { KG: 'kg', MT: 'MT', SET: 'set', NOS: 'no.', MTR: 'm' };
+  const unitLabel = offer?.unit ? `per ${UNIT_WORD[offer.unit]}${offer.unit === 'KG' || offer.unit === 'MT' ? ` (${basisLabel})` : ''}` : 'per ?';
 
   return (
     <section className={card}>
@@ -684,6 +686,22 @@ function CostingCard({ data, bom, canEdit, role, reload, onError }: { data: Data
             <Stat label="N&B + bought-out (separate)" value={`Rs ${inr(res.nutsBolts.sell + res.boughtOut.sell, 0)}`} />
             <Stat label="Item total (all sets)" value={`Rs ${inr(res.grandSell, 0)}`} strong />
           </div>
+          {/* Puja 30-11: the offer in the enquiry's unit, with the kg working beside it. */}
+          {offer && (
+            <div className={`mt-3 rounded border px-3 py-2 text-xs ${offer.mismatch ? 'border-rose-300 bg-rose-50 text-rose-800' : 'border-slate-200 bg-slate-50 text-slate-700'}`}>
+              {offer.mismatch ? (
+                <span className="font-semibold">{offer.mismatch.replace(/^unit/, 'Unit')} – offer blocked</span>
+              ) : (
+                <>
+                  <span className="font-semibold">
+                    Offer (enquiry unit {offer.unit ? UNIT_WORD[offer.unit] : '?'}): Rs {inr(offer.rate ?? 0)} {unitLabel}
+                    {offer.value !== null && <> · value Rs {inr(offer.value, 0)}</>}
+                  </span>
+                  {offer.working && <div>{offer.working}</div>}
+                </>
+              )}
+            </div>
+          )}
           {/* Rev 2 §7 build-up: cost base -> VA -> price before discount -> discount -> final -> effective VA */}
           <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
             <Stat label="Total cost (base)" value={`Rs ${inr(res.costTotal, 0)}`} />
@@ -833,7 +851,7 @@ function CostingCard({ data, bom, canEdit, role, reload, onError }: { data: Data
                 onClick={() => void save(true)}
                 title={!res.checks.ok ? 'Fix the flagged lines first' : p?.bomStatus !== 'CONFIRMED' ? 'Confirm the BOM first' : ''}
               >
-                <CheckCircle2 /> Save &amp; apply Rs {inr(perKgPrice || !res.perSet ? res.structure.sellPerKg : res.perSet.sell)} {unitLabel} to the quotation
+                <CheckCircle2 /> Save &amp; apply Rs {inr(offer?.rate ?? 0)} {unitLabel} to the quotation
               </Button>
               {res.checks.belowMinVa && <span className="text-xs text-rose-800">Below the minimum VA {res.minVaPct}%: blocked.</span>}
               {res.checks.vaNeedsApproval && role !== 'Admin' && <span className="text-xs text-amber-800">VA below the default: needs an Admin's approval with a reason.</span>}

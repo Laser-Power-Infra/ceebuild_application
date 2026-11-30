@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { manualVa, parseWeightPer, quoteUnit, unitCheck } from '../src/lib/costing/units';
+import { manualVa, offerRate, parseWeightPer, quoteUnit, ratePerSet, unitCheck } from '../src/lib/costing/units';
 import { computeCosting, preferPurchaseRate, staleCurrentRates, type CostInput, type RateRow } from '../src/lib/costing/calc';
 
 test('units are recognised', () => {
@@ -40,6 +40,40 @@ test('no conversion factor: unit mismatch – conversion missing', () => {
   assert.match(c.mismatch ?? '', /unit mismatch – conversion missing/);
   assert.equal(c.offerValue, null);
   assert.match(unitCheck({ qty: 1, enquiryUom: 'LOT', price: 5, quoteUom: 'KG' }).mismatch ?? '', /conversion missing/);
+});
+
+test('CEE-000533: enquiry in sets -> offer per set = Rs/kg x kg/set, value = qty x rate per set', () => {
+  // Mixed BOM, 22 + 14 = 36 sets, 726.06 kg galvanised billable, Rs 91.22/kg.
+  const o = offerRate({ qty: 36, enquiryUom: 'SET', ratePerKg: 91.22, billedWtKg: 726.06, sets: 36 });
+  assert.equal(o.unit, 'SET');
+  assert.equal(o.kgPerUnit, 20.168);
+  assert.equal(o.rate, 1839.72);
+  assert.equal(o.value, 66229.92);
+  assert.equal(o.value, Math.round(36 * o.rate! * 100) / 100);
+  assert.equal(o.mismatch, null);
+  assert.match(o.working ?? '', /20\.168 kg\/set x Rs 91\.22\/kg = Rs 1,839\.72\/set; 36 set x Rs 1,839\.72 = Rs 66,229\.92/);
+  assert.equal(ratePerSet(91.22, 726.06, 36), 1839.72);
+  assert.equal(ratePerSet(91.22, 726.06, 0), 0);
+});
+
+test('offer rate in kg / MT / nos / metre, and blocked when no conversion', () => {
+  assert.deepEqual([offerRate({ qty: 2550, enquiryUom: 'KG', ratePerKg: 85.904, billedWtKg: 2600, sets: 3 }).rate, offerRate({ qty: 2550, enquiryUom: 'KG', ratePerKg: 85.904, billedWtKg: 2600, sets: 3 }).working], [85.9, null]);
+  assert.equal(offerRate({ qty: 2.5, enquiryUom: 'MT', ratePerKg: 80, billedWtKg: 2500, sets: 1 }).rate, 80000);
+  assert.equal(offerRate({ qty: 4, enquiryUom: 'Nos', ratePerKg: 100, billedWtKg: 50, sets: 4 }).rate, 1250);
+  const m = offerRate({ qty: 100, enquiryUom: 'MTR', ratePerKg: 96, billedWtKg: 236, sets: 100 });
+  assert.equal(m.kgPerUnit, 2.36);
+  assert.equal(m.rate, 226.56);
+  assert.match(offerRate({ qty: 36, enquiryUom: 'SET', ratePerKg: 91.22, billedWtKg: 726.06, sets: 0 }).mismatch ?? '', /conversion missing/);
+  assert.match(offerRate({ qty: 1, enquiryUom: 'LOT', ratePerKg: 91.22, billedWtKg: 726.06, sets: 1 }).mismatch ?? '', /conversion missing/);
+  assert.equal(offerRate({ qty: 1, enquiryUom: null, ratePerKg: 91.22, billedWtKg: 726.06, sets: 1 }).rate, null);
+});
+
+test('quoted in the enquiry unit (set): kg working still shown', () => {
+  const c = unitCheck({ qty: 36, enquiryUom: 'SET', price: 1839.72, quoteUom: 'SET', kgPerSet: 20.168 });
+  assert.equal(c.same, true);
+  assert.equal(c.offerValue, 66229.92);
+  assert.equal(c.ratePerKg, 91.22);
+  assert.match(c.working ?? '', /20\.168 kg\/set x Rs 91\.22\/kg = Rs 1,839\.72\/set/);
 });
 
 test('VA % of a manual line and the minimum VA flag', () => {

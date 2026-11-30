@@ -205,8 +205,9 @@ export async function draftPrices(items: { id: number; itemNameParty: string | n
   for (const c of costs) {
     if (out[c.itemId]) continue;
     const it = open.find((i) => i.id === c.itemId)!;
-    const perKg = isKg(it.uomOfQtn || it.uom) || c.sellPerSet.toNumber() === 0;
-    out[c.itemId] = { price: perKg ? c.sellPerKg.toNumber() : c.sellPerSet.toNumber(), unit: perKg ? 'KG' : (it.uomOfQtn || it.uom || 'SET').toUpperCase(), source: 'M14_DRAFT', note: `M14 BOM costing #${c.id} (draft) – open the item costing and Apply` };
+    // Puja 30-11: the draft is shown in the enquiry's unit (per set for a set enquiry, CEE-000533).
+    const perKg = isKg(it.uom) || c.sellPerSet.toNumber() === 0;
+    out[c.itemId] = { price: perKg ? c.sellPerKg.toNumber() : c.sellPerSet.toNumber(), unit: perKg ? 'KG' : (it.uom || 'SET').toUpperCase(), source: 'M14_DRAFT', note: `M14 BOM costing #${c.id} (draft) – open the item costing and Apply` };
   }
   // 2. Enquiry draft (autoCost on the enquiry row).
   if (docketIds.length) {
