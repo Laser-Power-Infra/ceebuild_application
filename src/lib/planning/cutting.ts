@@ -406,7 +406,8 @@ export function planIndent(
 
     for (const p of overlength) {
       const barLen = p.lengthMm + allow;
-      if (barLen > maxBar) warnings.push(`Mark ${p.markNo} (${info.label}, ${p.lengthMm} mm) needs a ${barLen} mm bar, longer than the ${maxBar} mm the mill supplies: special order or joint needed.`);
+      // Full-length member (Puja 30-11): one piece per bar, no joints, even above the max bar.
+      if (barLen > maxBar) warnings.push(`Mark ${p.markNo} (${info.label}, ${p.lengthMm} mm) is a full-length member: ordered as single ${barLen} mm bars (longer than the ${maxBar} mm max), one piece each, no joints.`);
       else warnings.push(`Mark ${p.markNo} (${info.label}, ${p.lengthMm} mm) is longer than a standard bar: ordered as ${barLen} mm bars, one piece each.`);
       sectionLines.push({
         sectionKey: key,

@@ -5,11 +5,16 @@ import { UserError } from '@/lib/actionResult';
 import type { BarPattern, IndentLine, SectionInfo, StockUse } from '@/lib/planning/cutting';
 import { buildIndentWorkbook, defaultIndentNotes, writeIndentXlsx } from '@/lib/planning/indentExcel';
 import type { IndentSettingsSnapshot } from '../columns';
+import { buildSupplierIndentWorkbook, clientLeaks, workbookText } from '@/lib/planning/supplierCopy';
+import { getPlanSettings } from '@/modules/settings/server';
 
 const ddmmyyyy = (d: Date) => `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
 const num = (v: { toNumber(): number } | null) => (v === null ? 0 : v.toNumber());
 
-/** One indent as the Rev 2 Excel workbook (INDENT, SECTION SUMMARY, CHANGES-HOLD, OFFCUT USED, NOTES). */
+/**
+ * One indent as the Rev 2 Excel workbook (INDENT, SECTION SUMMARY, CHANGES-HOLD, OFFCUT USED, NOTES).
+ * INTERNAL: it carries the client / PO / project. Suppliers get exportIndentSupplierCopy.
+ */
 export async function exportIndentExcel(id: number): Promise<{ fileName: string; base64: string }> {
   const ind = await prisma.rmIndent.findUnique({
     where: { id },
@@ -75,7 +80,7 @@ export async function exportIndentExcel(id: number): Promise<{ fileName: string;
   ];
 
   const book = buildIndentWorkbook({
-    orderLine: `Order: ${party} PO No. ${ind.order.poNumber} dt ${ddmmyyyy(ind.order.poDate)}${ref ? ` · ${ref}` : ''}`,
+    orderLine: `INTERNAL – not for suppliers (send the Supplier copy) · Order: ${party} PO No. ${ind.order.poNumber} dt ${ddmmyyyy(ind.order.poDate)}${ref ? ` · ${ref}` : ''}`,
     revisionLine,
     plan: { lines, patterns: stored.patterns ?? [], stock: stored.stock },
     settings,
@@ -83,5 +88,51 @@ export async function exportIndentExcel(id: number): Promise<{ fileName: string;
     bom,
     notes,
   });
-  return { fileName: `${ind.indentNo}.xlsx`, base64: writeIndentXlsx(book, 'base64') };
+  return { fileName: `${ind.indentNo}-INTERNAL.xlsx`, base64: writeIndentXlsx(book, 'base64') };
+}
+
+/**
+ * Supplier copy of an indent (Puja 30-11): section, length to supply (supplier rule), nos, weight
+ * and terms only. Refused if any client / party / PO / project string of the order would appear.
+ */
+export async function exportIndentSupplierCopy(id: number): Promise<{ fileName: string; base64: string }> {
+  const ind = await prisma.rmIndent.findUnique({
+    where: { id },
+    include: {
+      lines: { orderBy: { id: 'asc' } },
+      order: { select: { poNumber: true, client: true, project: true, endClient: true, scheme: true, docket: { select: { partyName: true } } } },
+    },
+  });
+  if (!ind) throw new UserError('Indent not found.');
+  if (ind.status === 'CANCELLED') throw new UserError(`Indent ${ind.indentNo} is cancelled: nothing to send.`);
+  const settings = ind.settings as unknown as IndentSettingsSnapshot;
+  const ps = await getPlanSettings();
+  const lines: IndentLine[] = ind.lines.map((l) => ({
+    sectionKey: l.sectionKey,
+    sectionLabel: l.sectionLabel ?? l.sectionKey,
+    barLengthMm: l.barLengthMm,
+    lineType: l.lineType as IndentLine['lineType'],
+    forMark: l.forMark,
+    piecesPerBar: l.piecesPerBar,
+    bars: l.bars,
+    bufferBars: l.bufferBars,
+    kgPerM: num(l.kgPerM),
+    wtKg: num(l.wtKg),
+  }));
+  const masters = await prisma.sectionMaster.findMany({ where: { sectionKey: { in: [...new Set(lines.map((l) => l.sectionKey))] } }, select: { sectionKey: true, label: true, grade: true, kgPerM: true } });
+  const sections: Record<string, SectionInfo> = {};
+  for (const l of lines) sections[l.sectionKey] ??= { label: l.sectionLabel, kgPerM: l.kgPerM, maxBarMm: null };
+  for (const m of masters) sections[m.sectionKey] = { label: m.grade ? `${m.label} (${m.grade})` : m.label, kgPerM: sections[m.sectionKey]?.kgPerM ?? m.kgPerM.toNumber(), maxBarMm: null };
+  const book = buildSupplierIndentWorkbook({
+    ref: ind.indentNo,
+    date: ddmmyyyy(new Date()),
+    lines,
+    sections,
+    rule: { stepMm: ps.supplierStepMm, maxBarMm: ps.supplierMaxBarMm },
+    settings: { stdBarMm: settings.stdBarMm ?? ps.stdBarMm, tolPlusMm: settings.tolPlusMm ?? ps.tolPlusMm },
+  });
+  const o = ind.order;
+  const leaks = clientLeaks(workbookText(book), [o.client, o.docket.partyName, o.poNumber, o.project, o.endClient, o.scheme]);
+  if (leaks.length) throw new UserError(`Supplier copy not made: it would show ${leaks.join(', ')}.`);
+  return { fileName: `${ind.indentNo}-supplier-copy.xlsx`, base64: writeIndentXlsx(book, 'base64') };
 }

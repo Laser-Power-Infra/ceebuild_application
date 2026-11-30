@@ -577,8 +577,15 @@ model PlanSettings {
   leadTimeDays     Int      @default(45) @map("lead_time_days")
   // Supplier rule (Aanchal 28-11-2026): custom lengths only in steps of this many mm (0 = off) and
   // bars no longer than supplierMaxBarMm (0 = off). Shown on the indent; new indents round up.
-  supplierStepMm   Int      @default(0) @map("supplier_step_mm")
-  supplierMaxBarMm Int      @default(0) @map("supplier_max_bar_mm")
+  // Puja 30-11: rounded up to 10 mm, max 7 m (full-length members above it as single pieces).
+  supplierStepMm   Int      @default(10) @map("supplier_step_mm")
+  supplierMaxBarMm Int      @default(7000) @map("supplier_max_bar_mm")
+  // Supplier routing of new indent lines (Puja 30-11): sections rmRouteSupplier has quoted (Costing
+  // Master RM_RATE / QUOTE) go to it at its dated rate; the rest are local purchase by
+  // rmLocalPurchaser. rmBlockedSuppliers (comma-separated) are never routed to.
+  rmRouteSupplier    String @default("Aanchal") @map("rm_route_supplier")
+  rmLocalPurchaser   String @default("Avirup") @map("rm_local_purchaser")
+  rmBlockedSuppliers String @default("Sanjay Steel") @map("rm_blocked_suppliers")
   confirmed        Boolean  @default(false)
   updatedByName    String?  @map("updated_by_name")
   updatedAt        DateTime @default(now()) @updatedAt @map("updated_at")
@@ -1283,6 +1290,8 @@ model RmStoreStock {
   note             String?
   active           Boolean  @default(true)
   reservedIndentNo String?  @map("reserved_indent_no")
+  // Set = kept out of every plan and listed "Not to be cut" with this reason (e.g. not as per drawing).
+  notToCut         String?  @map("not_to_cut")
   createdByName    String?  @map("created_by_name")
   updatedByName    String?  @map("updated_by_name")
   createdAt        DateTime @default(now()) @map("created_at")
