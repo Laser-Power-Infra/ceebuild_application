@@ -82,6 +82,7 @@ export const CAPABILITIES = {
   'orders.cancel': ADMIN, // cancellation / qty reduction
   'sections.substitute': ADMIN,
   'reservedBars.use': ADMIN, // "Not to be cut" bars, re-plan of reserved bars
+  'finish.confirm': ADMIN, // confirm an offer line's finish (MS / painted / HDG) not stated in the enquiry or differing from it
   'indent.gateOverride': ADMIN, // issue an indent whose BOM lines lack drawing mapping / have mismatches (remark, audited)
 } as const satisfies Record<string, readonly AppRole[]>;
 

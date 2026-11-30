@@ -6,6 +6,7 @@ import { requireUser, auditUser, pickFields, EDITOR_ROLES, ADMIN_ROLES } from '@
 import { DOCKET_TYPES, isDocketType, normalizeDocketNo } from '@/lib/dockets';
 import { buildDocketWhere, buildItemWhere, docketNoIn } from '@/lib/docketWhere';
 import { AUTO_DOCKET_NO, nextDocketNumber, isUniqueViolation } from '@/lib/docketNumber';
+import { detectFinish, isFinish } from '@/lib/finish';
 
 // Fields a client may change through PUT /api/dockets (id, timestamps etc. are never writable).
 const EDITABLE_DOCKET_FIELDS = [
@@ -237,6 +238,10 @@ export async function POST(req: Request) {
           await tx.itemTable.createMany({
             data: validItems.map((it: any) => ({
               docketNoQtnNo: finalDocketNo,
+              // Finish from the party's wording (never defaulted to galvanised); staff-picked = MANUAL.
+              ...(isFinish(it.finish)
+                ? { finish: it.finish, finishSource: it.finish === detectFinish(it.itemNameParty) ? 'ENQUIRY' : 'MANUAL' }
+                : { finish: detectFinish(it.itemNameParty), finishSource: detectFinish(it.itemNameParty) ? 'ENQUIRY' : null }),
               itemNameParty: it.itemNameParty.trim(),
               uom: str(it.uom),
               qty: str(it.qty),

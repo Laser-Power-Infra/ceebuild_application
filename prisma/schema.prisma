@@ -36,6 +36,12 @@ model ItemTable {
   priceReview        String?   @map("price_review")
   priceReviewRemarks String?   @map("price_review_remarks")
   priceApprovedAt    DateTime? @map("price_approved_at")
+  // Finish (Puja 30-11): MS_BLACK | PRIMER_PAINTED | HDG | OTHER; null = not specified (offer blocked).
+  // Never defaulted to galvanised: read from the enquiry wording (src/lib/finish.ts) or confirmed by an Admin.
+  finish             String?
+  // ENQUIRY (read from the wording) | MANUAL (set by staff, Admin to confirm) | CONFIRMED (Admin)
+  finishSource       String?   @map("finish_source")
+  finishNote         String?   @map("finish_note")
   createdAt        DateTime @default(now()) @map("created_at")
   updatedAt        DateTime @updatedAt @map("updated_at")
 
@@ -1015,11 +1021,12 @@ model ItemBom {
   structureType   String?          @map("structure_type")
   // PLAIN_CUT | CLAMP_BENT | WELDED (fabrication / conversion rate)
   fabType         String           @default("PLAIN_CUT") @map("fab_type")
-  galvanised      Boolean          @default(true)
+  // Set from the item finish when the BOM is made (galvanised only for HDG); never defaulted to galvanised.
+  galvanised      Boolean          @default(false)
   // Painted finish (e.g. DTR fencing, two coats): PAINT_RATE Rs/kg black is added. Not with galvanised.
   painted         Boolean          @default(false)
   // BLACK | GALV: the weight the client is billed on
-  billingBasis    String           @default("GALV") @map("billing_basis")
+  billingBasis    String           @default("BLACK") @map("billing_basis")
   // WEIGHT (freight Rs/MT) | SPACE (bulky: trips = ROUNDUP(sets / sets per truck) x trip rate)
   loadBasis       String           @default("WEIGHT") @map("load_basis")
   setsPerTruck    Decimal?         @map("sets_per_truck") @db.Decimal(10, 2)

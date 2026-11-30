@@ -23,6 +23,10 @@ export interface DocketItem {
   a: string | null;
   freightPerKg: string | null;
   status: string | null;
+  /** MS_BLACK | PRIMER_PAINTED | HDG | OTHER; null = not specified (offer blocked). */
+  finish?: string | null;
+  /** ENQUIRY | MANUAL | CONFIRMED */
+  finishSource?: string | null;
   createdAt: string;
 }
 

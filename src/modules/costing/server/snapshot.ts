@@ -11,6 +11,7 @@ import { manualPrices } from '@/lib/manualPrice';
 import { allRates } from './master';
 import { docketCosting } from './compute';
 import { unitCheck } from '@/lib/costing/units';
+import { OFFER_DIFFERS } from '@/lib/finish';
 
 // Rev 2 §11: the quotation as quoted is frozen when it is sent or approved. A snapshot is never
 // changed; a new revision is a new row (Rev 0, 1, ...). Back-dated master changes never touch it.
@@ -21,6 +22,8 @@ export interface SnapshotItem {
   itemId: number;
   itemNameParty: string | null;
   ourItemName: string | null;
+  /** Finish offered (MS_BLACK | PRIMER_PAINTED | HDG | OTHER); absent on snapshots before 30-11-2026. */
+  finish?: string | null;
   hsn: string;
   qty: string | null;
   uom: string | null;
@@ -74,6 +77,7 @@ async function buildPayload(docketId: number, quotedOn: string, prices?: Record<
       itemId: i.id,
       itemNameParty: i.itemNameParty,
       ourItemName: i.ourItemName,
+      finish: i.finish,
       hsn: offerHsn(i),
       qty: i.qty,
       uom: i.uom,
@@ -111,7 +115,15 @@ export async function freezeQuotation(
       `Manual price(s) not approved by an Admin: ${pending.map((i) => `#${i.id} ${(i.itemNameParty ?? '').slice(0, 40)}${manual[i.id].review === 'REJECTED' ? ' (rejected)' : ''}`).join('; ')}. Approve them on the docket costing page first.`,
     );
   // Costing screen fix 3: the offer is assessed in the enquiry's unit; no conversion factor blocks it.
-  const mismatch = (await docketCosting(docketId)).rows.filter((r) => r.unit.mismatch && !(input.prices && input.prices[r.itemId]));
+  const dc = await docketCosting(docketId);
+  // Puja 30-11: finish must be specified and every offer line must match its enquiry line (material,
+  // finish, section, unit, quantity). Not overridable here: correct the line or have an Admin confirm the finish.
+  const finishBlocked = dc.rows
+    .map((r) => ({ r, b: r.finishBlockers.filter((x) => !(input.prices && input.prices[r.itemId] && x.startsWith(`${OFFER_DIFFERS}: unit`))) }))
+    .filter((x) => x.b.length);
+  if (finishBlocked.length)
+    throw new UserError(`Offer cannot be frozen: ${finishBlocked.map(({ r, b }) => `#${r.itemId} ${(r.itemNameParty ?? '').slice(0, 40)}: ${b.join('; ')}`).join(' | ')}`);
+  const mismatch = dc.rows.filter((r) => r.unit.mismatch && !(input.prices && input.prices[r.itemId]));
   if (mismatch.length) throw new UserError(`Unit mismatch – conversion missing: ${mismatch.map((r) => `#${r.itemId} ${(r.itemNameParty ?? '').slice(0, 40)} (${r.unit.mismatch})`).join('; ')}. Give the weight per unit or quote in the enquiry's unit.`);
   return prisma.$transaction(async (tx) => {
     const last = await tx.quotationSnapshot.findFirst({ where: { docketId }, orderBy: { rev: 'desc' }, select: { rev: true } });

@@ -1,6 +1,7 @@
 import { notFound } from 'next/navigation';
 import { prisma } from '@/lib/prisma';
 import { offerHsn } from '@/lib/po/hsn';
+import { FINISH_LABEL, FINISH_NOT_SPECIFIED, isFinish } from '@/lib/finish';
 import type { AutoCostResult } from '@/modules/enquiry/server/autoCost';
 import { card, td, th } from '@/modules/costing/ui/shared';
 
@@ -66,7 +67,12 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
               return (
                 <tr key={it.id} className={l?.basis === 'NONE' ? 'bg-rose-50' : l?.basis === 'LAST_QUOTED' ? 'bg-amber-50' : ''}>
                   <td className={td}>{i + 1}</td>
-                  <td className={td}>{it.itemNameParty ?? '–'}</td>
+                  <td className={td}>
+                    {it.itemNameParty ?? '–'}
+                    <div className={`text-[11px] font-semibold ${isFinish(it.finish) ? 'text-slate-700' : 'text-rose-700'}`}>
+                      {isFinish(it.finish) ? `Finish: ${FINISH_LABEL[it.finish]}` : FINISH_NOT_SPECIFIED}
+                    </div>
+                  </td>
                   <td className={td}>{offerHsn(it)}</td>
                   <td className={`${td} text-right`}>{it.qty ?? '–'} {it.uom ?? ''}</td>
                   <td className={`${td} text-right`}>{l?.rate ? `${inr(l.rate)} ${l.rateUnit === 'Rs/kg' ? '/kg' : '/set'}` : '–'}</td>

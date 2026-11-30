@@ -34,6 +34,7 @@ export const DOCKET_COLUMNS: DocketColumn[] = [
   { key: 'ourItemNot', label: 'Our Item / Not', width: 124, kind: 'choice' },
   { key: 'typeOfItem', label: 'Type of Item', width: 140, kind: 'text' },
   { key: 'ourItemName', label: 'Our Item Name', width: 156, kind: 'choice' },
+  { key: 'finish', label: 'Finish', width: 150, kind: 'choice' },
   { key: 'size', label: 'Size', width: 120, kind: 'text' },
   { key: 'weightPerPiece', label: 'Unit Wt', width: 92, kind: 'num' },
   { key: 'unitWtOfMemberKg', label: 'Member Wt (kg)', width: 124, kind: 'num' },

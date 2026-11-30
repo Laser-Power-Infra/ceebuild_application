@@ -10,6 +10,7 @@ import type { MasterFlag } from '@/modules/overview/types';
 import { MATCH_LABELS, type MatchLevel } from '@/lib/costing/drawings';
 import type { DocketCostRow } from '../server/compute';
 import { Badge, card, inr, td, th } from './shared';
+import { FINISH_LABEL, FINISH_NOT_SPECIFIED, isFinish } from '@/lib/finish';
 import { QuotationHistory } from './QuotationHistory';
 
 type Data = {
@@ -170,7 +171,35 @@ export function DocketCostingPage({ docketId, isAdmin = false }: { docketId: num
                     </td>
                   )}
                   <td className={`${td} font-semibold`}>{r.itemNameParty ?? '–'}</td>
-                  <td className={td}>{r.ourItemName ?? '–'}</td>
+                  <td className={td}>
+                    {r.ourItemName ?? '–'}
+                    {/* Puja 30-11: finish is mandatory; galvanising only when it is HDG. */}
+                    <div className="mt-0.5">
+                      <Badge tone={!isFinish(r.finish) ? 'red' : r.finishBlockers.length ? 'amber' : 'slate'}>
+                        {isFinish(r.finish) ? FINISH_LABEL[r.finish] : FINISH_NOT_SPECIFIED}
+                        {r.finishSource === 'CONFIRMED' ? ' · confirmed' : ''}
+                      </Badge>
+                      {r.bomGalvanised !== null && <div className="text-[10px] text-slate-600">BOM costed {r.bomGalvanised ? 'galvanised' : 'not galvanised'}</div>}
+                    </div>
+                    {isAdmin && isFinish(r.finish) && r.finishSource !== 'CONFIRMED' && r.finishBlockers.some((b) => b.includes('finish') || b.startsWith(FINISH_NOT_SPECIFIED)) && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        className="text-[11px] font-semibold text-blue-800 hover:underline"
+                        onClick={async () => {
+                          const note = window.prompt(`Confirm finish "${FINISH_LABEL[r.finish as keyof typeof FINISH_LABEL]}" with the party – note (e.g. mail of dd-mm)`);
+                          if (note === null) return;
+                          setBusy(true);
+                          const res = await fetch('/api/items', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: r.itemId, confirmFinish: true, finishNote: note }) });
+                          setBusy(false);
+                          if (!res.ok) setError((await res.json().catch(() => ({}))).error ?? 'Could not confirm the finish.');
+                          await load();
+                        }}
+                      >
+                        Confirm finish
+                      </button>
+                    )}
+                  </td>
                   <td className={`${td} text-right`}>{r.qty ?? '–'} {r.uom ?? ''}</td>
                   <td className={td}>{!r.bomId ? <Badge tone="red">No BOM</Badge> : r.bomStatus === 'CONFIRMED' ? <Badge tone="green">Confirmed</Badge> : <Badge tone="amber">Draft</Badge>}</td>
                   <td className={td}>

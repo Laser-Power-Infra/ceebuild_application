@@ -4,6 +4,7 @@ import React, { useEffect, useState, use, useRef } from 'react';
 import { Printer, ArrowLeft, Download, FileText, CheckCircle, Sparkles } from 'lucide-react';
 import Link from 'next/link';
 import { offerHsn } from '@/lib/po/hsn';
+import { FINISH_LABEL, FINISH_NOT_SPECIFIED, isFinish } from '@/lib/finish';
 
 interface Docket {
   id: number;
@@ -34,6 +35,10 @@ interface Item {
   uomOfQtn: string | null;
   unitWtOfMemberKg?: string | null;
   hsn?: string | null;
+  /** MS_BLACK | PRIMER_PAINTED | HDG | OTHER (null = not specified); absent on separate N&B / bought-out lines. */
+  finish?: string | null;
+  finishNote?: string | null;
+  separateLine?: boolean;
 }
 
 export default function QuotationPage({ params }: { params: Promise<{ id: string }> }) {
@@ -509,6 +514,12 @@ export default function QuotationPage({ params }: { params: Promise<{ id: string
                           </td>
                           <td className="p-1.5 border border-blue-300 text-left text-blue-900 font-bold leading-tight break-words">
                             {item.ourItemName || '-'}
+                            {/* Puja 30-11: the offer states the same finish as the enquiry. */}
+                            {!item.separateLine && (
+                              <div className={`text-[9.5px] font-semibold ${isFinish(item.finish) ? 'text-slate-700' : 'text-rose-700'}`}>
+                                {isFinish(item.finish) ? `Finish: ${FINISH_LABEL[item.finish]}${item.finish === 'OTHER' && item.finishNote ? ` – ${item.finishNote}` : ''}` : FINISH_NOT_SPECIFIED}
+                              </div>
+                            )}
                           </td>
                           <td className="p-1.5 border border-blue-300 text-center text-slate-700 whitespace-nowrap">{offerHsn(item)}</td>
                           <td className="p-1.5 border border-blue-300 text-center font-bold text-slate-800 whitespace-nowrap">

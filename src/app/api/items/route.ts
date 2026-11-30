@@ -5,6 +5,8 @@ import { autoDetectOurItemNot, autoDetectOurItemNotAsync, extractKeyPhrases } fr
 import { requireUser, auditUser, pickFields, EDITOR_ROLES, ADMIN_ROLES } from '@/lib/auth/server';
 import { normalizeDocketNo } from '@/lib/dockets';
 import { createdAtRange } from '@/lib/dateRange';
+import { detectFinish, isFinish, FINISHES } from '@/lib/finish';
+import { can } from '@/lib/auth/permissions';
 
 // Fields a client may change through PUT /api/items.
 const EDITABLE_ITEM_FIELDS = [
@@ -28,6 +30,8 @@ const EDITABLE_ITEM_FIELDS = [
   'freightPerKg',
   'status',
   'hsn',
+  'finish',
+  'finishNote',
 ] as const;
 
 function getFilterList(searchParams: URLSearchParams, key: string): string[] {
@@ -217,6 +221,8 @@ export async function GET(req: Request) {
       'Bird Guard',
       'OTHERS',
       'GI Pipe',
+      // Plain sections supplied as rolled (not fabricated), e.g. MS angle / flat / channel (CEE-000531).
+      'MS Sections',
     ];
 
     let uomOptionsList: string[] = [];
@@ -237,6 +243,7 @@ export async function GET(req: Request) {
       dropdowns: {
         ourItemNotOptions: ['MANUFACTURING', 'NO', 'TRADING'],
         ourItemNameOptions: uniqueOurItemNames,
+        finishOptions: FINISHES,
         statusOptions: ['Quoted', 'NOT Required'],
         uomOptions: uomOptionsList,
       },
@@ -271,6 +278,7 @@ export async function POST(req: Request) {
       price,
       uomOfQtn,
       status,
+      finish,
     } = body;
 
     if (!itemNameParty || !itemNameParty.trim()) {
@@ -280,9 +288,17 @@ export async function POST(req: Request) {
     // OUR ITEM/NOT automatic fill function is OFF (disabled per user request)
     const finalOurItemNot = (ourItemNot && ourItemNot.trim()) ? ourItemNot.trim() : null;
 
+    // Finish (Puja 30-11): given, else read from the party's wording; never defaulted to galvanised.
+    if (finish && !isFinish(finish)) return NextResponse.json({ error: 'Finish is MS_BLACK, PRIMER_PAINTED, HDG or OTHER.' }, { status: 400 });
+    const detected = detectFinish(itemNameParty);
+    const finishData = isFinish(finish)
+      ? { finish, finishSource: can(user.role, 'finish.confirm') ? 'CONFIRMED' : finish === detected ? 'ENQUIRY' : 'MANUAL' }
+      : { finish: detected, finishSource: detected ? 'ENQUIRY' : null };
+
     const created = await prisma.$transaction(async (tx) => {
      const item = await tx.itemTable.create({
       data: {
+        ...finishData,
         docketNoQtnNo: docketNoQtnNo ? normalizeDocketNo(docketNoQtnNo) : null,
         itemNameParty: itemNameParty.trim(),
         uom: uom ? uom.trim() : null,
@@ -307,7 +323,7 @@ export async function POST(req: Request) {
         recordId: item.id,
         fieldName: 'CREATE_ITEM',
         oldValue: null,
-        newValue: `Created Item: "${item.itemNameParty}" under Docket: ${item.docketNoQtnNo || 'N/A'}`,
+        newValue: `Created Item: "${item.itemNameParty}" under Docket: ${item.docketNoQtnNo || 'N/A'} (finish ${item.finish ?? 'not specified'}${item.finishSource ? `, ${item.finishSource}` : ''})`,
         ...auditUser(user),
       },
      });
@@ -353,6 +369,19 @@ export async function PUT(req: Request) {
       data.priceReview = 'APPROVED';
       data.priceApprovedAt = new Date();
     }
+    // Finish (Puja 30-11): staff may set it (MANUAL, an Admin confirms); an Admin's choice is CONFIRMED.
+    const confirmer = can(user.role, 'finish.confirm');
+    if ('finish' in data) {
+      const f = String(data.finish ?? '').trim();
+      if (f && !isFinish(f)) return NextResponse.json({ error: 'Finish is MS_BLACK, PRIMER_PAINTED, HDG or OTHER.' }, { status: 400 });
+      data.finish = f || null;
+      data.finishSource = f ? (confirmer ? 'CONFIRMED' : 'MANUAL') : null;
+    }
+    if (body?.confirmFinish === true) {
+      if (!confirmer) return NextResponse.json({ error: 'Only an Admin can confirm a finish.' }, { status: 403 });
+      data.finishSource = 'CONFIRMED';
+    }
+    if ('finishNote' in data) data.finishNote = String(data.finishNote ?? '').trim().slice(0, 300) || null;
     if (Object.keys(data).length === 0) {
       return NextResponse.json({ error: 'No editable fields supplied' }, { status: 400 });
     }
@@ -362,6 +391,13 @@ export async function PUT(req: Request) {
     const result = await prisma.$transaction(async (tx) => {
       const existing = await tx.itemTable.findUnique({ where: { id: Number(id) } });
       if (!existing) return null;
+      if (data.finishSource === 'CONFIRMED' && !('finish' in data) && !existing.finish) throw new Error('NO_FINISH');
+      // The party's wording changed and no one set the finish by hand: read it again from the new wording.
+      if ('itemNameParty' in data && !('finish' in data) && existing.finishSource !== 'CONFIRMED' && existing.finishSource !== 'MANUAL') {
+        const f = detectFinish(String(data.itemNameParty ?? ''));
+        data.finish = f;
+        data.finishSource = f ? 'ENQUIRY' : null;
+      }
 
       const updated = await tx.itemTable.update({
         where: { id: Number(id) },
@@ -433,6 +469,7 @@ export async function PUT(req: Request) {
 
     return NextResponse.json(updated);
   } catch (error) {
+    if (error instanceof Error && error.message === 'NO_FINISH') return NextResponse.json({ error: 'Choose the finish before confirming it.' }, { status: 400 });
     console.error('Error updating item:', error);
     return NextResponse.json({ error: 'Failed to update item' }, { status: 500 });
   }

@@ -10,6 +10,7 @@ import { missedMails, missedMailsText, type MissedMail } from '@/lib/mailCoverag
 import { countsAsFail } from '@/lib/po/threadHandled';
 import { nextDocketNumber, isUniqueViolation } from '@/lib/docketNumber';
 import { autoCostEnquiry } from './autoCost';
+import { detectFinish } from '@/lib/finish';
 import { classifyMail, enquiryCandidate, enquiryNoKey, MAIL_CLASSES, partyKey, type MailClass } from '@/lib/enquiry/classify';
 
 // Rev 2 §2 stage 1 (E1-E3, E6 tracker): n8n lists new mails of info@ that look like enquiries
@@ -372,13 +373,20 @@ export async function createDocketForIntake(intakeId: number, byName: string) {
         });
         if (items.length)
           await tx.itemTable.createMany({
-            data: items.map((i) => ({
+            data: items.map((i) => {
+              const itemNameParty = [str(i.description, 400), str(i.note, 200)].filter(Boolean).join(' – ');
+              // Finish from the enquiry wording; not stated = null (flagged, never defaulted to galvanised).
+              const finish = detectFinish(itemNameParty);
+              return {
               docketNoQtnNo: nextDocketNo,
-              itemNameParty: [str(i.description, 400), str(i.note, 200)].filter(Boolean).join(' – '),
+              itemNameParty,
+              finish,
+              finishSource: finish ? 'ENQUIRY' : null,
               uom: str(i.unit, 30),
               qty: qtyOf(i.qty),
               ourItemName: str(i.ourItem, 100),
-            })),
+              };
+            }),
           });
         await tx.enquiryIntake.update({ where: { id: intakeId }, data: { status: 'CREATED', docketId: d.id, docketNo: nextDocketNo } });
         await tx.editLog.create({

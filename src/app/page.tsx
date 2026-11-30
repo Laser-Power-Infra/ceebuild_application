@@ -317,6 +317,7 @@ export default function Dashboard() {
     'Bird Guard',
     'OTHERS',
     'GI Pipe',
+    'MS Sections',
   ];
 
   // Dockets

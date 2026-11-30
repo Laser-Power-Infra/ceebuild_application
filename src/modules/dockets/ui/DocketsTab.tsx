@@ -29,6 +29,7 @@ import { LoadingBar } from '@/components/data-table/LoadingBar';
 import { ResizeHandle } from '@/components/data-table/ResizeHandle';
 import { isDocketType } from '@/lib/dockets';
 import { cn } from '@/lib/utils';
+import { detectFinish, FINISHES, FINISH_LABEL, FINISH_NOT_SPECIFIED, isFinish } from '@/lib/finish';
 import { DOCKET_COLUMNS, ITEM_CAP, ITEM_COLUMN_KEYS, MIN_COLUMN_WIDTH, PAGE_SIZES, type DocketColumn } from '../columns';
 import {
   ITEM_FILTER_FIELDS,
@@ -798,6 +799,48 @@ const DocketGroup = memo(function DocketGroup({ doc, items, showAll, active, cha
     if (!item) return <div className="px-2.5 py-1.5 text-muted-foreground">{c.key === 'itemNameParty' && count === 0 ? 'No items' : '-'}</div>;
     const value = String(item[c.key] ?? '');
     const save = (next: string) => api.saveItem(doc, item, c.key, next);
+    if (c.key === 'finish') {
+      // Puja 30-11: finish is mandatory and never defaulted to galvanised. Red until it is specified;
+      // a finish not stated in the enquiry (or differing from it) waits for an Admin's confirmation.
+      const f = isFinish(item.finish) ? item.finish : null;
+      const said = detectFinish(item.itemNameParty);
+      const needsConfirm = !!f && item.finishSource !== 'CONFIRMED' && said !== f;
+      return (
+        <div className="flex flex-col">
+          <ChoiceCell
+            col="finish"
+            value={value}
+            options={FINISHES}
+            onSave={async (next) => {
+              const ok = await save(next);
+              if (ok) api.actions().refresh();
+              return ok;
+            }}
+            readOnly={!canEdit}
+            tone={f === 'HDG' ? undefined : f ? 'green' : 'red'}
+          />
+          <span className={cn('mx-2.5 mb-1 text-[10px] font-semibold', !f || needsConfirm ? 'text-rose-700' : 'text-slate-600')}>
+            {!f
+              ? FINISH_NOT_SPECIFIED
+              : needsConfirm
+                ? `${FINISH_LABEL[f]} – ${said ? `enquiry says ${FINISH_LABEL[said]}` : 'not stated in the enquiry'}; Admin to confirm`
+                : `${FINISH_LABEL[f]}${item.finishSource === 'CONFIRMED' ? ' · confirmed' : ''}`}
+          </span>
+          {ctx.isAdmin && needsConfirm && (
+            <button
+              type="button"
+              onClick={async () => {
+                const r = await fetch('/api/items', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: item.id, confirmFinish: true }) });
+                if (r.ok) api.actions().refresh();
+              }}
+              className="mx-2.5 mb-1 w-fit text-[11px] font-semibold text-[#0f62fe] hover:underline"
+            >
+              Confirm finish (party confirmed)
+            </button>
+          )}
+        </div>
+      );
+    }
     if (c.kind === 'choice') {
       const options = c.key === 'ourItemNot' ? OUR_ITEM_NOT : c.key === 'status' ? ctx.statuses : ctx.ourItemNames;
       const tone = c.key !== 'status' ? undefined : value === 'Quoted' ? 'green' : value === 'NOT Required' ? 'red' : undefined;

@@ -6,6 +6,7 @@ import { normalizeDocketNo } from '@/lib/dockets';
 import { toNum } from '@/lib/bom/parse';
 import { createBomFromDrawing } from '@/modules/costing/server/itemBom';
 import { saveCosting } from '@/modules/costing/server/compute';
+import { detectFinish } from '@/lib/finish';
 
 // Rev 2 §2 E4-E5 (stage 2, first part): as soon as an enquiry docket exists, every item gets a draft
 // price the same day, without waiting for missing inputs:
@@ -171,7 +172,10 @@ export function itemKey(name: string | null | undefined): string | null {
   const m = s.match(/(\d+(?:\.\d+)?)\s*(?:MM)?\s*[X\*]\s*(\d+(?:\.\d+)?)(?:\s*(?:MM)?\s*[X\*]\s*(\d+(?:\.\d+)?))?/);
   if (!m) return null;
   const dims = [m[1], m[2], m[3]].filter(Boolean).map((d) => String(Number(d)));
-  const coat = /\b(GI|GALV|GALVANI[SZ]ED|HDG)\b/.test(s) ? 'GI' : 'MS';
+  // Finish from the wording (G.I. / galvanised / HDG / zinc = GI, painted = PT, MS / black = MS). A line that does not
+  // say is never matched to an MS or GI price (CEE-000531: "MS FLAT 50x10" took the Rs 84 of "G.I Flat 50x10").
+  const f = detectFinish(String(name ?? ''));
+  const coat = f === 'HDG' ? 'GI' : f === 'PRIMER_PAINTED' ? 'PT' : f === 'MS_BLACK' ? 'MS' : f === 'OTHER' ? 'OT' : 'NA';
   // A line that is more than the bare section (with clamp, nuts & bolts, holding, support, assembly ...) is
   // a different product: "M.S. ANGLE 75X75X6 WITH HOLDING CLAMP, N & B" never prices a plain 75x75x6 angle.
   const extra = /\b(WITH|CLAMP|BOLT|BOLTS|NUT|NUTS|N\s*&\s*B|HOLDING|SUPPORT|ASSEMBL\w*|SET|STRUCTURE|FABRICATED)\b/.test(s.replace(shape, '')) ? '|+' : '';

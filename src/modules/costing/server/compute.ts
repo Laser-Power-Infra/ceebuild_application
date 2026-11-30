@@ -15,6 +15,7 @@ import { planSettingsAsOn, sectionsAsOn } from '@/modules/masterVersions/server'
 import { cutSettingsOf } from '@/modules/rm/server/common';
 import { allRates } from './master';
 import { loadItem } from './itemBom';
+import { bomFinishMismatch, bomFlagsFor, detectFinish, FINISH_LABEL, FINISH_NOT_SPECIFIED, isFinish, matchEnquiryLine, offerLineBlockers, type Finish } from '@/lib/finish';
 
 const dec = (d: Prisma.Decimal | null) => (d === null ? null : d.toNumber());
 const today = () => new Date().toISOString().slice(0, 10);
@@ -253,6 +254,16 @@ export async function previewCosting(bomId: number, opts: { vaPct?: number | nul
     (result.checks as { qtyMismatch?: string }).qtyMismatch = qtyMismatch;
     result.checks.messages.unshift(`BLOCKED – quantity check: ${qtyMismatch}. Differs by more than ${QTY_TOLERANCE_PCT}%: correct the set count or the item quantity before applying.`);
   }
+  // Finish (Puja 30-11): costed on the item's finish only; galvanising never by default.
+  const finishClash = bomFinishMismatch(item.finish, bom);
+  if (finishClash || !item.finish) {
+    result.checks.ok = false;
+    result.checks.messages.unshift(
+      finishClash
+        ? `BLOCKED – finish: ${finishClash}. Recompute (Save) sets the BOM to the item finish.`
+        : `BLOCKED – ${FINISH_NOT_SPECIFIED}: set the finish on the docket item before applying a price.`,
+    );
+  }
   if (setsBasis === 'UNKNOWN') result.checks.messages.push('Item quantity is blank: totals are for 0 sets.');
   if (bom.status !== 'CONFIRMED') result.checks.messages.push('BOM is still a draft: confirm it before applying the price.');
   if (bom.matchLevel === 'ANY_ITEM') result.checks.messages.push('BOM is from a reference-only drawing (other utility/state): confirm with the client.');
@@ -287,6 +298,27 @@ export async function costingDetail(id: number) {
 }
 
 /**
+ * Puja 30-11: the BOM is costed on the item's finish. When they disagree (e.g. an MS line on a BOM
+ * still marked galvanised), recomputing sets the BOM's galvanised / painted / billing basis from the
+ * item finish, logged. Nothing changes when the finish is not set or is OTHER.
+ */
+export async function syncBomFinish(bomId: number, user: AuthUser) {
+  const bom = await prisma.itemBom.findUnique({ where: { id: bomId }, select: { id: true, itemId: true, galvanised: true, painted: true, billingBasis: true } });
+  if (!bom) return false;
+  const item = await prisma.itemTable.findUnique({ where: { id: bom.itemId }, select: { finish: true } });
+  if (!isFinish(item?.finish) || item.finish === 'OTHER' || !bomFinishMismatch(item.finish, bom)) return false;
+  const want = bomFlagsFor(item.finish as Finish, bom.billingBasis === 'BLACK' ? 'BLACK' : 'GALV');
+  await prisma.$transaction(async (tx) => {
+    await tx.itemBom.update({ where: { id: bomId }, data: want });
+    const logs = (['galvanised', 'painted', 'billingBasis'] as const)
+      .filter((k) => String(bom[k]) !== String(want[k]))
+      .map((k) => ({ tableName: 'item_boms', recordId: bomId, fieldName: k, oldValue: String(bom[k]), newValue: `${want[k]} (item finish ${FINISH_LABEL[item.finish as Finish]})`, ...auditUser(user) }));
+    if (logs.length) await tx.editLog.createMany({ data: logs });
+  });
+  return true;
+}
+
+/**
  * Save the costing (rates snapshot + result). With `apply`, also write the selling price to the
  * quotation item so it flows into the offer PDF: per kg for KG/MT items, per set otherwise.
  * Applying needs a confirmed BOM and no blank weight/rate; below-minimum VA needs an Admin.
@@ -301,6 +333,7 @@ export async function saveCosting(
     if (user.role !== 'Admin') throw new UserError('Only an Admin can give a discount.');
     if (!opts.discount.reason?.trim()) throw new UserError('Give the reason for the discount.');
   }
+  await syncBomFinish(bomId, user);
   const p = await previewCosting(bomId, opts);
   const r = p.result;
   // Discount scales every price (per kg, per set, N&B, bought-out) to the final price.
@@ -429,8 +462,42 @@ export interface DocketCostRow {
   cost: { perKg: number | null; basis: 'COSTING' | 'ESTIMATE' | null; note: string | null };
   /** VA % of a manual line (offer rate vs cost), and below the minimum. */
   manualVa: { vaPct: number | null; belowMin: boolean } | null;
+  /** Finish of the line (null = not specified) and how it was set; BOM finish when a BOM exists. */
+  finish: string | null;
+  finishSource: string | null;
+  finishNote: string | null;
+  bomGalvanised: boolean | null;
+  /** Enquiry vs offer: finish not specified / "Offer differs from enquiry: ..." (subset of blockers). */
+  finishBlockers: string[];
   /** Why this line stops the offer being finalised. */
   blockers: string[];
+}
+
+/**
+ * Enquiry-vs-offer comparison inputs for items: the line as read from the enquiry mail (latest reading
+ * of the docket's enquiry intakes that has the same text) and the latest logged qty edit (a revision).
+ */
+export async function enquiryRefs(docketId: number | null, items: { id: number; itemNameParty: string | null }[]) {
+  const ids = items.map((i) => i.id);
+  const [intakes, qtyLogs] = await Promise.all([
+    docketId ? prisma.enquiryIntake.findMany({ where: { docketId }, orderBy: [{ mailDate: 'desc' }, { id: 'desc' }], select: { extracted: true } }) : Promise.resolve([]),
+    ids.length
+      ? prisma.editLog.findMany({ where: { tableName: 'iteam-table', recordId: { in: ids }, fieldName: 'qty' }, orderBy: { id: 'desc' }, select: { recordId: true, newValue: true, userName: true } })
+      : Promise.resolve([]),
+  ]);
+  type Line = { description?: string | null; qty?: unknown; unit?: string | null };
+  const readings = intakes.map((r) => ((r.extracted as { items?: Line[] } | null)?.items ?? []).filter((l) => l && typeof l === 'object'));
+  const out: Record<number, { enquiryLine: { qty: string | null; unit: string | null } | null; qtyRevision: { to: string | null; by: string | null } | null }> = {};
+  for (const i of items) {
+    let hit: Line | null = null;
+    for (const lines of readings) if ((hit = matchEnquiryLine(i.itemNameParty, lines))) break;
+    const log = qtyLogs.find((l) => l.recordId === i.id);
+    out[i.id] = {
+      enquiryLine: hit ? { qty: hit.qty === null || hit.qty === undefined ? null : String(hit.qty), unit: hit.unit ?? null } : null,
+      qtyRevision: log ? { to: log.newValue, by: log.userName } : null,
+    };
+  }
+  return out;
 }
 
 /** All items of a docket with their BOM and applied costing, for the docket summary. */
@@ -452,6 +519,7 @@ export async function docketCosting(docketId: number) {
   const minVaPct = minVa ? minVa.value : null;
   const destState = docket.deliveryState || docket.state || null;
   const estimates = await estimateCosts(items.filter((i) => manual[i.id] && !latest.some((c) => c.itemId === i.id)), rates, quoteDate, destState);
+  const refs = await enquiryRefs(docket.id, items);
   const rows: DocketCostRow[] = items.map((i) => {
     const b = boms.find((x) => x.itemId === i.id) ?? null;
     const c = costings.find((x) => x.itemId === i.id) ?? null;
@@ -468,7 +536,21 @@ export async function docketCosting(docketId: number) {
     const mva = m ? manualVa(unit.ratePerKg, cost.perKg, minVaPct) : null;
     const blockers: string[] = [];
     if (m && m.review !== 'APPROVED') blockers.push(m.review === 'REJECTED' ? `manual price rejected${m.remarks ? ` (${m.remarks})` : ''}` : 'manual price – Admin approval pending');
-    if (unit.mismatch) blockers.push(unit.mismatch);
+    // Puja 30-11: finish must be specified and the offer line must match the enquiry line.
+    const finishBlockers = offerLineBlockers({
+      enquiryText: i.itemNameParty,
+      finish: i.finish,
+      finishSource: i.finishSource,
+      ourItemName: i.ourItemName,
+      size: i.size,
+      qty: i.qty,
+      uom: i.uom,
+      bom: b,
+      enquiryLine: refs[i.id]?.enquiryLine ?? null,
+      qtyRevision: refs[i.id]?.qtyRevision ?? null,
+      unitMismatch: unit.mismatch,
+    });
+    blockers.push(...finishBlockers);
     return {
       itemId: i.id,
       itemNameParty: i.itemNameParty,
@@ -495,6 +577,11 @@ export async function docketCosting(docketId: number) {
       unit,
       cost,
       manualVa: mva,
+      finish: i.finish,
+      finishSource: i.finishSource,
+      finishNote: i.finishNote,
+      bomGalvanised: b ? b.galvanised : null,
+      finishBlockers,
       blockers,
     };
   });
@@ -522,7 +609,7 @@ export function sectionFromName(name: string | null | undefined): string | null 
  * RM rate, plain-cut fabrication, GI when the name says GI, freight to the docket's state) through the
  * normal costing. An estimate, shown as one, so the margin can be judged before approval.
  */
-async function estimateCosts(items: { id: number; itemNameParty: string | null }[], rates: RateRow[], quoteDate: string, destState: string | null) {
+async function estimateCosts(items: { id: number; itemNameParty: string | null; finish?: string | null }[], rates: RateRow[], quoteDate: string, destState: string | null) {
   const out: Record<number, DocketCostRow['cost']> = {};
   const keyed = items.map((i) => ({ i, key: sectionFromName(i.itemNameParty) })).filter((x): x is { i: (typeof items)[number]; key: string } => !!x.key);
   if (!keyed.length) return out;
@@ -537,7 +624,8 @@ async function estimateCosts(items: { id: number; itemNameParty: string | null }
     const flat = key.match(/^FLAT(\d+)X(\d+)$/);
     const k = kgm[key] ?? (flat ? r3((Number(flat[1]) * Number(flat[2]) * 7.85) / 1000) : null);
     if (!k) continue;
-    const galvanised = /\b(GI|G\.I\.|GALV)/i.test(i.itemNameParty ?? '');
+    // Galvanised only when the line's finish is HDG (Puja 30-11), never guessed for an MS / unstated line.
+    const galvanised = (isFinish(i.finish) ? i.finish : detectFinish(i.itemNameParty)) === 'HDG';
     const res = computeCosting({
       lines: [{ rowNo: 1, markNo: null, description: i.itemNameParty, section: key, sectionKey: key, lengthMm: 1000, qtyPerSet: 1, kgPerM: k, unitWtKg: null, category: 'STRUCTURE', scope: 'IN_SCOPE', nonBillable: false, rateKey: null, sets: 1, group: null, fabCat: classifyFab({ sectionKey: key, section: key, description: i.itemNameParty, lengthMm: 1000, structureType: null }) ?? 'CH_ANG' }],
       galvanised,

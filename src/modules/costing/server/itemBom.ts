@@ -10,6 +10,7 @@ import { classifyFab, isFabCat } from '@/lib/costing/fab';
 import { cleanLines, nbSize, rankDrawings, type BomLineDraft, type MatchLevel } from '@/lib/costing/drawings';
 import { resolveSection } from '@/lib/costing/mixedBom';
 import { createDrawing, lineData } from './drawings';
+import { bomFlagsFor, bomFinishMismatch, finishOfBom, isFinish, FINISH_LABEL } from '@/lib/finish';
 
 type Tx = Prisma.TransactionClient;
 const dec = (d: Prisma.Decimal | null) => (d === null ? null : d.toNumber());
@@ -315,9 +316,17 @@ async function newBom(
   groups: GroupDraft[],
   user: AuthUser,
 ) {
-  // Carry the costing choices over from the previous version.
+  // Carry the costing choices over from the previous version; the finish always comes from the item
+  // (Puja 30-11: galvanised only when the item finish is HDG, never by default).
   const prev = await tx.itemBom.findFirst({ where: { itemId }, orderBy: { id: 'desc' }, select: { fabType: true, galvanised: true, painted: true, billingBasis: true, loadBasis: true, setsPerTruck: true } });
-  const bom = await tx.itemBom.create({ data: { itemId, docketId, ...data, ...(prev ?? {}), createdById: user.id, createdByName: user.name } });
+  const item = await tx.itemTable.findUnique({ where: { id: itemId }, select: { finish: true } });
+  const finish = isFinish(item?.finish) && item.finish !== 'OTHER' ? item.finish : null;
+  const flags = finish
+    ? bomFlagsFor(finish, prev?.galvanised && prev.billingBasis === 'BLACK' ? 'BLACK' : 'GALV')
+    : prev
+      ? { galvanised: prev.galvanised, painted: prev.painted, billingBasis: prev.billingBasis }
+      : { galvanised: false, painted: false, billingBasis: 'BLACK' };
+  const bom = await tx.itemBom.create({ data: { itemId, docketId, ...data, ...(prev ?? {}), ...flags, createdById: user.id, createdByName: user.name } });
   const notes = await saveGroups(tx, bom.id, groups);
   if (notes.length) {
     await tx.itemBom.update({ where: { id: bom.id }, data: { extractNote: [data.extractNote, `Sections mapped: ${notes.join('; ')}.`].filter(Boolean).join(' ').slice(0, 2000) } });
@@ -586,6 +595,15 @@ export async function updateBomMeta(bomId: number, field: string, value: string,
   else throw new UserError('This field cannot be edited.');
   return prisma.$transaction(async (tx) => {
     const bom = await lockBom(tx, bomId);
+    // The BOM is costed on the item's finish: galvanising cannot be added to an MS / painted line (or removed from an HDG one) here.
+    if (field === 'galvanised' || field === 'painted' || field === 'billingBasis') {
+      const item = await tx.itemTable.findUnique({ where: { id: bom.itemId }, select: { finish: true } });
+      const next = { galvanised: (data.galvanised as boolean | undefined) ?? bom.galvanised, painted: (data.painted as boolean | undefined) ?? bom.painted, billingBasis: (data.billingBasis as string | undefined) ?? bom.billingBasis };
+      const clash = bomFinishMismatch(item?.finish, next);
+      if (clash)
+        throw new UserError(`The item finish is ${FINISH_LABEL[item!.finish as keyof typeof FINISH_LABEL]}: ${clash}. Change the item finish on the docket first (an Admin confirms it).`);
+      if (!item?.finish && finishOfBom(next) === 'HDG' && !bom.galvanised) throw new UserError('The item finish is not specified: set it on the docket (confirm with the party) before costing it as galvanised.');
+    }
     await tx.itemBom.update({ where: { id: bomId }, data });
     await tx.editLog.create({ data: { tableName: 'item_boms', recordId: bomId, fieldName: field, oldValue: String((bom as Record<string, unknown>)[field] ?? ''), newValue: v, ...auditUser(user) } });
     return { id: bomId };
