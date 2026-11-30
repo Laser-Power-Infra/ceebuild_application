@@ -27,6 +27,12 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           <div>
             PO <b>{c.poNumber}</b> · {c.client ?? ''} · Job {c.jobNo}
           </div>
+          {c.orders.length > 1 && <div className="font-bold">COMBINED CARD – {c.section} @ {c.barLengthMm} mm for {c.orders.length} orders (each piece tagged with its PO and mark)</div>}
+          {c.orders.map((o) => (
+            <div key={o.poNumber}>
+              {o.poNumber}: {o.client ?? '–'}{o.projectRef ? ` (${o.projectRef})` : ''}{o.state ? ` · ${o.state}` : ''}
+            </div>
+          ))}
           <div>
             Started {new Date(c.startedAt).toLocaleString('en-IN')} by {c.startedBy ?? '–'} · Machine {c.machineCode ?? '________'} · Status {c.status === 'IN_PROGRESS' ? 'In progress' : 'Closed'}
           </div>
@@ -66,7 +72,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
       <table className="mt-2 w-full border-collapse">
         <thead>
           <tr className="bg-gray-100">
-            {['Mark / drawing (rev)', 'Member', 'Length', 'Pcs', 'Step (from drawing)', 'Per pc', 'Total', 'Done qty', 'Date / shift', 'Operator', 'Sign'].map((h) => (
+            {['PO / mark / drawing (rev)', 'Member', 'Length', 'Pcs', 'Step (from drawing)', 'Per pc', 'Total', 'Done qty', 'Date / shift', 'Operator', 'Sign'].map((h) => (
               <th key={h} className={`${cell} text-left`}>{h}</th>
             ))}
           </tr>
@@ -74,12 +80,17 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
         <tbody>
           {c.lines.flatMap((l) =>
             l.steps.map((s, i) => (
-              <tr key={`${l.markNo}-${s.key}`}>
+              <tr key={`${l.cardNo}-${l.markNo}-${s.key}`}>
                 {i === 0 && (
                   <>
                     <td className={cell} rowSpan={l.steps.length}>
+                      <div>{l.poNumber}</div>
                       <b>{l.markNo}</b>
                       <div>{l.drawingNo ?? '–'} {l.drawingRev ? `rev ${l.drawingRev}` : ''}</div>
+                      <div className="no-print">
+                        {l.partDrawingId && <a className="text-blue-700 underline" href={`/api/generated-drawings/${l.partDrawingId}`}>part drg</a>}{' '}
+                        {l.assemblyDrawingId && <a className="text-blue-700 underline" href={`/api/generated-drawings/${l.assemblyDrawingId}`}>assembly drg</a>}
+                      </div>
                       {l.holdReason && <div className="font-bold">HOLD: {l.holdReason}</div>}
                     </td>
                     <td className={cell} rowSpan={l.steps.length}>{l.memberName}</td>

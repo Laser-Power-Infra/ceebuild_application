@@ -22,6 +22,7 @@ import {
   startProduction,
 } from '@/modules/production/server/jobs';
 import type { FeatureInput } from '@/modules/production/jobTypes';
+import { autoEntryOptions, previewAutoEntry, saveAutoEntry } from '@/modules/production/server/autoEntry';
 
 const obj = (v: unknown) => (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
 const orderOf = (v: unknown) => (v === undefined || v === null || v === '' ? null : toId(v, 'order'));
@@ -96,6 +97,17 @@ export async function addEntryAction(orderId: unknown, input: unknown) {
 }
 export async function deleteEntryAction(id: unknown) {
   return write((user) => deleteEntry(toId(id, 'entry'), user), { roles: ADMIN_ROLES });
+}
+
+// Shop-floor entry: machine + section + cut length + pieces, auto-mapped to the planned marks.
+export async function autoEntryOptionsAction(orderId: unknown) {
+  return read(() => autoEntryOptions(orderOf(orderId)));
+}
+export async function previewAutoEntryAction(input: unknown) {
+  return read(() => previewAutoEntry(obj(input)));
+}
+export async function saveAutoEntryAction(input: unknown) {
+  return write((user) => saveAutoEntry(obj(input), user), { roles: rolesWith('production.edit'), fallback: 'Could not save the production entry' });
 }
 
 // ---- Stock-based production plan (Puja 28-11-2026)

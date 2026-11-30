@@ -80,6 +80,8 @@ export interface ProductionPlanView {
   /** Bars with no planned job in these sections: leave in store. */
   notToBeCut: NotToBeCut[];
   cards: CardView[];
+  /** Auto part drawings (mark -> generated drawing id) and the item assembly drawing of the order. */
+  drawings: { parts: Record<string, number>; assembly: number | null };
 }
 
 export interface NotToBeCut {
@@ -103,6 +105,8 @@ export interface CardView {
   startedAt: string;
   closedAt: string | null;
   closeNote: string | null;
+  /** Combined card no (one card per section + bar length across orders). */
+  combinedNo: string | null;
 }
 
 export interface StartOption {
@@ -132,7 +136,10 @@ export interface JobCardPrint {
   cutMethod: string | null;
   remnantMm: number;
   scrapMm: number;
-  lines: { markNo: string; drawingNo: string | null; drawingRev: string | null; memberName: string | null; lengthMm: number | null; pieces: number; steps: JobStep[]; holdReason: string | null }[];
+  /** Combined card: one per section + bar length, with every order's pieces (each tagged PO + mark). */
+  combinedNo: string | null;
+  orders: { poNumber: string; client: string | null; projectRef: string | null; state: string | null }[];
+  lines: { poNumber: string; jobNo: string; cardNo: string; partDrawingId: number | null; assemblyDrawingId: number | null; markNo: string; drawingNo: string | null; drawingRev: string | null; memberName: string | null; lengthMm: number | null; pieces: number; steps: JobStep[]; holdReason: string | null }[];
 }
 
 export interface FeatureInput {

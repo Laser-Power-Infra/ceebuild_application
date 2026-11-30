@@ -1,5 +1,6 @@
 'use client';
 
+import { MoreList } from '@/components/MoreList';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { FileUp, Loader2, Mail, Search, CheckCircle2, PauseCircle, Paperclip, RefreshCw, CalendarCheck } from 'lucide-react';
@@ -476,8 +477,7 @@ function ReviewStep({
             )}
             {g === 'references' && review.libraryDrawings.length > 0 && (
               <p className="text-xs text-emerald-800">
-                In the Approved Drawing Library: {review.libraryDrawings.slice(0, 6).map((d) => `${d.drawingNo} R${d.revision}`).join(', ')}
-                {review.libraryDrawings.length > 6 ? ` and ${review.libraryDrawings.length - 6} more` : ''}.
+                In the Approved Drawing Library: <MoreList items={review.libraryDrawings.map((d) => `${d.drawingNo} R${d.revision}`)} limit={6} />.
               </p>
             )}
             {g === 'references' && ex.bomPieces.length > 0 && (

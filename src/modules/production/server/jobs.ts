@@ -431,6 +431,7 @@ export async function orderProductionPlan(orderId: number): Promise<ProductionPl
   const keys = [...new Set([...jobs.map((j) => j.sectionKey), ...(input?.pieces.map((p) => p.sectionKey) ?? [])])];
   const notToBeCut = keys.length ? await notToBeCutList(keys) : [];
   const cards = await prisma.productionCard.findMany({ where: { job: { orderId } }, orderBy: { id: 'desc' }, include: { job: { select: { jobNo: true } } } });
+  const drawings = await generatedDrawingLinks(orderId);
   return {
     orderId,
     poNumber: order.poNumber,
@@ -453,7 +454,9 @@ export async function orderProductionPlan(orderId: number): Promise<ProductionPl
       startedAt: c.startedAt.toISOString(),
       closedAt: c.closedAt?.toISOString() ?? null,
       closeNote: c.closeNote,
+      combinedNo: c.combinedNo,
     })),
+    drawings,
   };
 }
 
@@ -704,18 +707,20 @@ export async function startProduction(i: Input, user: AuthUser) {
     const total = free.reduce((a, x) => a + x.free, 0);
     if (nos > total) throw new UserError(`Only ${total} bar(s) of ${barLengthMm} mm are reserved in the plan; the rest is NOT TO BE CUT.`);
     const cardNo = await nextCardNo(tx);
+    // One combined job card per start (section + bar length): the portions of every order share its no.
+    const combinedNo = cardNo(1);
     let left = nos;
     let k = 0;
     const made: { id: number; cardNo: string; jobNo: string; poNumber: string; bars: number; holdLines: number }[] = [];
     for (const { j, free: f } of free) {
       if (left <= 0) break;
       const take = Math.min(left, f);
-      const c = await tx.productionCard.create({ data: { cardNo: cardNo(++k), jobId: j.id, bars: take, machineCode, startedByName: user.name } });
+      const c = await tx.productionCard.create({ data: { cardNo: cardNo(++k), jobId: j.id, bars: take, machineCode, startedByName: user.name, combinedNo } });
       await audit(tx, user, 'production_cards', c.id, 'STARTED', null, { card: c.cardNo, job: j.jobNo, po: j.order.poNumber, section: sectionKey, barLengthMm, bars: take, machineCode });
       made.push({ id: c.id, cardNo: c.cardNo, jobNo: j.jobNo, poNumber: j.order.poNumber, bars: take, holdLines: j.lines.filter((l) => l.holdReason).length });
       left -= take;
     }
-    return { cards: made };
+    return { cards: made, combinedNo };
   });
 }
 
@@ -754,44 +759,72 @@ export async function markStockShort(jobId: number, found: unknown, user: AuthUs
   return { released: true, ...r };
 }
 
-/** One job card for printing: order, drawing, bars to pull, pattern, steps per mark, remnant. */
+/** Latest (not superseded) auto part drawings of an order by mark, and its assembly drawing. */
+export async function generatedDrawingLinks(orderId: number): Promise<{ parts: Record<string, number>; assembly: number | null }> {
+  const rows = await prisma.generatedDrawing.findMany({ where: { orderId, status: { not: 'SUPERSEDED' } }, orderBy: { id: 'desc' }, select: { id: true, kind: true, markNo: true } });
+  const parts: Record<string, number> = {};
+  for (const r of rows) if (r.kind === 'PART' && r.markNo && !parts[r.markNo.toUpperCase()]) parts[r.markNo.toUpperCase()] = r.id;
+  return { parts, assembly: rows.find((r) => r.kind === 'ASSEMBLY')?.id ?? null };
+}
+
+/**
+ * One job card for printing: bars to pull, pattern, steps per mark, remnant. A combined card (one
+ * start of a section + bar length) prints the portions of every order together, each piece tagged
+ * with its PO and mark, with in-app links to the part and assembly drawings.
+ */
 export async function jobCardPrint(cardId: number): Promise<JobCardPrint> {
-  const c = await prisma.productionCard.findUnique({
-    where: { id: cardId },
-    include: { job: { include: { order: { select: { poNumber: true, client: true } }, lines: { orderBy: { id: 'asc' } } } } },
+  const first = await prisma.productionCard.findUnique({ where: { id: cardId }, select: { combinedNo: true } });
+  if (!first) throw new UserError('Job card not found.');
+  const cards = await prisma.productionCard.findMany({
+    where: first.combinedNo ? { combinedNo: first.combinedNo } : { id: cardId },
+    orderBy: { id: 'asc' },
+    include: { job: { include: { order: { select: { id: true, poNumber: true, client: true, project: true, state: true } }, lines: { orderBy: { id: 'asc' } } } } },
   });
-  if (!c) throw new UserError('Job card not found.');
+  const c = cards.find((x) => x.id === cardId) ?? cards[0];
   const j = c.job;
-  const share = j.bars ? c.bars / j.bars : 0;
+  const links = new Map<number, Awaited<ReturnType<typeof generatedDrawingLinks>>>();
+  for (const x of cards) if (!links.has(x.job.orderId)) links.set(x.job.orderId, await generatedDrawingLinks(x.job.orderId));
+  const orders = [...new Map(cards.map((x) => [x.job.order.id, x.job.order])).values()];
   return {
-    cardNo: c.cardNo,
-    status: c.status,
+    cardNo: c.combinedNo ?? c.cardNo,
+    status: cards.some((x) => x.status === 'IN_PROGRESS') ? 'IN_PROGRESS' : 'CLOSED',
     startedAt: c.startedAt.toISOString(),
     startedBy: c.startedByName,
     machineCode: c.machineCode,
-    poNumber: j.order.poNumber,
-    client: j.order.client,
-    jobNo: j.jobNo,
-    source: j.sourceRef,
+    poNumber: orders.map((o) => o.poNumber).join(' + '),
+    client: [...new Set(orders.map((o) => o.client).filter(Boolean))].join(' + ') || null,
+    jobNo: cards.map((x) => x.job.jobNo).join(', '),
+    source: [...new Set(cards.map((x) => x.job.sourceRef).filter(Boolean))].join('; ') || null,
     location: j.location,
     section: j.sectionLabel ?? j.sectionKey,
     barLengthMm: j.barLengthMm,
-    bars: c.bars,
+    bars: cards.reduce((a, x) => a + x.bars, 0),
     pattern: (j.pattern as number[] | null) ?? [],
     cutsPerBar: j.cutsPerBar,
     cutMethod: j.cutMethod,
     remnantMm: j.remnantMm,
     scrapMm: j.scrapMm,
-    lines: j.lines.map((l) => ({
-      markNo: l.markNo,
-      drawingNo: l.drawingNo,
-      drawingRev: l.drawingRev,
-      memberName: l.memberName,
-      lengthMm: l.lengthMm,
-      // Pieces this card's bars give (share of the job), whole pieces.
-      pieces: Math.round(l.piecesPlanned * share),
-      steps: (l.steps as unknown as JobStep[]) ?? [],
-      holdReason: l.holdReason,
-    })),
+    combinedNo: c.combinedNo,
+    orders: orders.map((o) => ({ poNumber: o.poNumber, client: o.client, projectRef: o.project, state: o.state })),
+    lines: cards.flatMap((x) => {
+      const share = x.job.bars ? x.bars / x.job.bars : 0;
+      const dl = links.get(x.job.orderId)!;
+      return x.job.lines.map((l) => ({
+        poNumber: x.job.order.poNumber,
+        jobNo: x.job.jobNo,
+        cardNo: x.cardNo,
+        partDrawingId: dl.parts[l.markNo.trim().toUpperCase()] ?? null,
+        assemblyDrawingId: dl.assembly,
+        markNo: l.markNo,
+        drawingNo: l.drawingNo,
+        drawingRev: l.drawingRev,
+        memberName: l.memberName,
+        lengthMm: l.lengthMm,
+        // Pieces this card's bars give (share of the job), whole pieces.
+        pieces: Math.round(l.piecesPlanned * share),
+        steps: (l.steps as unknown as JobStep[]) ?? [],
+        holdReason: l.holdReason,
+      }));
+    }),
   };
 }

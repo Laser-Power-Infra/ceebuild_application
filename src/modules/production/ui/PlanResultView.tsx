@@ -4,6 +4,7 @@ import { Fragment, useState } from 'react';
 import { AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react';
 import { Kpi, fmtNum } from '@/components/ServerTable';
 import { OPERATION_LABELS, type MachinePlanResult } from '@/lib/planning/machines';
+import { MarkLoadPanel } from './MarkLoadPanel';
 
 /** Load per operation as bars (bottleneck highlighted) with a per-machine breakdown on click. */
 export function PlanResultView({ plan, workDaysPerWeek }: { plan: MachinePlanResult; workDaysPerWeek: number }) {
@@ -113,29 +114,9 @@ export function PlanResultView({ plan, workDaysPerWeek }: { plan: MachinePlanRes
                                 ))}
                               </tbody>
                             </table>
-                            <table className="text-xs">
-                              <thead className="text-left text-slate-500">
-                                <tr>
-                                  <th className="py-1 pr-3 font-semibold">Mark</th>
-                                  <th className="py-1 pr-3 text-right font-semibold">Pieces</th>
-                                  <th className="py-1 text-right font-semibold">{o.unit}</th>
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {o.marks.slice(0, 50).map((m) => (
-                                  <tr key={m.markNo}>
-                                    <td className="py-1 pr-3">{m.markNo}</td>
-                                    <td className="py-1 pr-3 text-right tabular-nums">{fmtNum(m.pieces, 0)}</td>
-                                    <td className="py-1 text-right tabular-nums">{fmtNum(m.units, 0)}</td>
-                                  </tr>
-                                ))}
-                                {o.marks.length > 50 && (
-                                  <tr>
-                                    <td colSpan={3} className="py-1 text-slate-500">…and {o.marks.length - 50} more marks</td>
-                                  </tr>
-                                )}
-                              </tbody>
-                            </table>
+                          </div>
+                          <div className="mt-3">
+                            <MarkLoadPanel marks={o.marks} unit={o.unit} />
                           </div>
                         </td>
                       </tr>

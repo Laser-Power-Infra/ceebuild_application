@@ -762,6 +762,12 @@ model ProductionEntry {
   createdById   Int?     @map("created_by_id")
   createdByName String?  @map("created_by_name")
   createdAt     DateTime @default(now()) @map("created_at")
+  // Shop-floor entry (machine + section + cut length) this row was auto-mapped from (production_logs).
+  logId         Int?     @map("log_id")
+  jobLineId     Int?     @map("job_line_id")
+  sectionKey    String?  @map("section_key")
+  lengthMm      Int?     @map("length_mm")
+  autoMapped    Boolean  @default(false) @map("auto_mapped")
 
   @@index([orderId, markNo])
   @@index([entryDate])
@@ -1715,9 +1721,101 @@ model ProductionCard {
   startedAt     DateTime      @default(now()) @map("started_at")
   closedAt      DateTime?     @map("closed_at")
   closeNote     String?       @map("close_note")
+  // One combined card per start (section + bar length): cards of several orders share this no.
+  combinedNo    String?       @map("combined_no")
 
   bookings ProductionJobBooking[]
 
   @@index([jobId])
   @@map("production_cards")
+}
+
+// Daily production entry from the shop floor (Puja 28-11-2026): machine + section + cut length + pieces.
+// The app maps it to the planned marks (production_entries rows with log_id); excess is kept as stock.
+model ProductionLog {
+  id            Int      @id @default(autoincrement())
+  entryDate     DateTime @map("entry_date") @db.Date
+  shift         String   @default("A")
+  machineId     Int      @map("machine_id")
+  operation     String
+  sectionKey    String   @map("section_key")
+  sectionLabel  String?  @map("section_label")
+  lengthMm      Int      @map("length_mm")
+  pieces        Int
+  allocated     Int      @default(0)
+  // Pieces beyond the balance required ("Excess - not required"), kept as stock / WIP.
+  excess        Int      @default(0)
+  excessStockId Int?     @map("excess_stock_id")
+  // The split was changed by hand from the plan-priority split.
+  splitEdited   Boolean  @default(false) @map("split_edited")
+  operatorName  String?  @map("operator_name")
+  remarks       String?
+  createdById   Int?     @map("created_by_id")
+  createdByName String?  @map("created_by_name")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@index([entryDate])
+  @@map("production_logs")
+}
+
+// Drawing / GTP uploaded against an order, read by AI (or entered by hand) -> parametric / AI BOM draft
+// -> part + assembly drawings -> validated by production -> released (BOM upload for the order).
+model DrawingCapture {
+  id              Int       @id @default(autoincrement())
+  orderId         Int       @map("order_id")
+  documentId      Int?      @map("document_id")
+  fileName        String    @map("file_name")
+  s3Key           String?   @map("s3_key")
+  mimeType        String?   @map("mime_type")
+  // UPLOADED | AI_FAILED | CAPTURED | BOM_DRAFT | VALIDATED | RELEASED | SUPERSEDED
+  status          String    @default("UPLOADED")
+  // DTR_FENCING (parametric) | AI_TAKEOFF
+  template        String?
+  aiModel         String?   @map("ai_model")
+  aiError         String?   @map("ai_error")
+  // Header, GTP table, members, remarks as read: every value with its confidence.
+  capture         Json?
+  // Template parameters: { key: { value, confidence, source, note } }.
+  params          Json?
+  sets            Int?
+  // Draft BOM lines (mark, member, section, length, qty/set, weights, confidence, basis).
+  bom             Json?
+  rev             Int       @default(0)
+  supersededById  Int?      @map("superseded_by_id")
+  validatedByName String?   @map("validated_by_name")
+  validatedAt     DateTime? @map("validated_at")
+  validateRemarks String?   @map("validate_remarks")
+  releasedByName  String?   @map("released_by_name")
+  releasedAt      DateTime? @map("released_at")
+  bomUploadId     Int?      @map("bom_upload_id")
+  createdById     Int?      @map("created_by_id")
+  createdByName   String?   @map("created_by_name")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  @@index([orderId])
+  @@map("drawing_captures")
+}
+
+// Auto part drawing (one per mark) and item-wise assembly drawing made from a capture's BOM.
+model GeneratedDrawing {
+  id            Int       @id @default(autoincrement())
+  captureId     Int       @map("capture_id")
+  orderId       Int       @map("order_id")
+  // PART | ASSEMBLY
+  kind          String
+  markNo        String?   @map("mark_no")
+  drawingNo     String    @map("drawing_no")
+  rev           Int       @default(0)
+  // DRAFT | VALIDATED | RELEASED | SUPERSEDED
+  status        String    @default("DRAFT")
+  // The drawing model (rendered to PDF on request).
+  data          Json
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  supersededAt  DateTime? @map("superseded_at")
+
+  @@index([orderId, markNo])
+  @@index([captureId])
+  @@map("generated_drawings")
 }

@@ -21,12 +21,16 @@ const UNIT_WT = sql`LEFT JOIN LATERAL (SELECT max(p.unit_wt_kg) AS wt FROM bom_p
   WHERE p.upload_id = (SELECT max(u.id) FROM bom_uploads u WHERE u.order_id = e.order_id)
     AND upper(btrim(p.mark_no)) = e.mark_no) uw ON TRUE`;
 
+// Weight: pieces x cut length x kg/m for auto-mapped entries, else pieces x BOM unit weight of the mark.
+const WT = sql`CASE WHEN e.length_mm IS NOT NULL AND sm.kg_per_m IS NOT NULL THEN e.pieces * e.length_mm * sm.kg_per_m / 1000.0 ELSE e.pieces * uw.wt END`;
+
 const CUT_OPS_SQL = sql`e.operation IN ('CROPPING', 'SHEARING')`;
 
 function spec(orderId: number | null): TableSpec {
   return {
     from: sql`production_entries e JOIN orders o ON o.id = e.order_id JOIN "docket-party-name" d ON d.id = o.docket_id
-      JOIN machines m ON m.id = e.machine_id ${UNIT_WT}`,
+      JOIN machines m ON m.id = e.machine_id ${UNIT_WT}
+      LEFT JOIN section_master sm ON sm.section_key = e.section_key`,
     scope: orderId ? sql`e.order_id = ${orderId}` : undefined,
     fallbackOrder: sql`e.entry_date DESC, e.id DESC`,
     fields: {
@@ -40,7 +44,13 @@ function spec(orderId: number | null): TableSpec {
       operation: txt(sql`e.operation`),
       markNo: txt(sql`e.mark_no`),
       pieces: numf(sql`e.pieces`),
-      wtKg: numf(sql`e.pieces * uw.wt`),
+      wtKg: numf(WT),
+      autoMapped: txt(sql`CASE WHEN e.auto_mapped THEN 'Auto-mapped' ELSE 'Manual' END`),
+      sectionKey: txt(sql`e.section_key`),
+      lengthMm: { text: sql`e.length_mm::text`, raw: sql`e.length_mm`, kind: 'number', searchable: false },
+      projectRef: txt(sql`o.project`),
+      state: txt(sql`coalesce(o.state, d.delivery_state, d.state)`),
+      logId: { text: sql`e.log_id::text`, raw: sql`e.log_id`, kind: 'number', searchable: false },
       operatorName: txt(sql`e.operator_name`),
       remarks: txt(sql`e.remarks`),
       createdByName: txt(sql`e.created_by_name`),
@@ -50,7 +60,7 @@ function spec(orderId: number | null): TableSpec {
 
 const AGG = sql`count(*)::int AS total, coalesce(sum(e.pieces), 0)::float AS pieces,
   coalesce(sum(e.pieces) FILTER (WHERE e.entry_date = current_date), 0)::float AS "piecesToday",
-  coalesce(sum(e.pieces * uw.wt) FILTER (WHERE ${CUT_OPS_SQL}), 0)::float AS "cutKg"`;
+  coalesce(sum(${WT}) FILTER (WHERE ${CUT_OPS_SQL}), 0)::float AS "cutKg"`;
 
 export async function listEntries(orderId: number | null, query: TableQuery): Promise<TablePage<EntryRow, EntriesMeta>> {
   const { rows, agg } = await fetchPage<EntryRow, EntriesMeta & { total: number }>(spec(orderId), query, AGG);
@@ -197,6 +207,8 @@ export async function deleteEntry(id: number, user: AuthUser) {
   return prisma.$transaction(async (tx) => {
     const row = await tx.productionEntry.findUnique({ where: { id } });
     if (!row) throw new UserError('Entry not found.');
+    // An auto-mapped entry also booked the job line, consumed bars and may have made excess stock.
+    if (row.autoMapped) throw new UserError(`This entry was auto-mapped from production entry #${row.logId}; it also booked the job card and the bars, so it cannot be deleted here.`);
     await lockOrder(tx, row.orderId);
     await tx.productionEntry.delete({ where: { id } });
     await tx.editLog.create({

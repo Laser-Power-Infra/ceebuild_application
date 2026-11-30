@@ -9,11 +9,12 @@ import type { DataColumn } from '@/components/data-table/types';
 import { deleteEntryAction, listEntriesAction, listEntriesFacetAction } from '@/app/actions/production';
 import { entryColumns, type EntriesMeta, type EntryRow } from '../columns';
 import { EntryForm } from './EntryForm';
+import { AutoEntryForm } from './AutoEntryForm';
 
 /** Daily production entries, for one order (orderId) or across all orders. */
 export function EntriesTable({ orderId, role, onChanged }: { orderId?: number; role: string; onChanged?: () => void }) {
   const canEdit = can(role, 'production.edit');
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState<false | 'auto' | 'mark'>(false);
   const [reload, setReload] = useState(0);
   const [notice, setNotice] = useState<{ tone: 'red' | 'green'; text: string } | null>(null);
   const scope = useMemo(() => (orderId ? { orderId: String(orderId) } : undefined), [orderId]);
@@ -25,7 +26,21 @@ export function EntriesTable({ orderId, role, onChanged }: { orderId?: number; r
 
   const columns = useMemo(() => {
     const cols: DataColumn<EntryRow>[] = entryColumns(!orderId).map((c) =>
-      c.key === 'poNumber' ? { ...c, render: (r: EntryRow) => <a className="font-semibold text-blue-700 hover:underline" href={`/orders/${r.orderId}`}>{r.poNumber}</a> } : c,
+      c.key === 'poNumber'
+        ? { ...c, render: (r: EntryRow) => <a className="font-semibold text-blue-700 hover:underline" href={`/orders/${r.orderId}`}>{r.poNumber}</a> }
+        : c.key === 'autoMapped'
+          ? {
+              ...c,
+              render: (r: EntryRow) =>
+                r.autoMapped === 'Auto-mapped' ? (
+                  <span title={`Mapped from production entry #${r.logId} (machine + section + cut length); PO, client, mark and weight are read-only – changes are in the audit log`} className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-emerald-800">
+                    Auto-mapped
+                  </span>
+                ) : (
+                  <span className="text-[11px] text-slate-500">Manual</span>
+                ),
+            }
+          : c,
     );
     if (role === 'Admin') {
       cols.push({
@@ -81,15 +96,32 @@ export function EntriesTable({ orderId, role, onChanged }: { orderId?: number; r
         )}
         toolbar={
           canEdit ? (
-            <Button onClick={() => setAdding(true)}>
-              <Plus /> Add production
-            </Button>
+            <div className="flex gap-2">
+              <Button onClick={() => setAdding('auto')}>
+                <Plus /> Add production
+              </Button>
+              <Button variant="outline" onClick={() => setAdding('mark')} title="Older entry by mark no (operations outside the plan)">
+                By mark
+              </Button>
+            </div>
           ) : (
             <span className="text-xs text-slate-500">Sign in to add production</span>
           )
         }
       />
-      {adding && (
+      {adding === 'auto' && (
+        <AutoEntryForm
+          orderId={orderId}
+          role={role}
+          onClose={() => setAdding(false)}
+          onSaved={(text) => {
+            setAdding(false);
+            setNotice({ tone: 'green', text });
+            changed();
+          }}
+        />
+      )}
+      {adding === 'mark' && (
         <EntryForm
           orderId={orderId}
           onClose={() => setAdding(false)}
