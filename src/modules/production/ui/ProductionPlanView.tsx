@@ -282,6 +282,7 @@ export function ProductionPlanView({ orderId, role, onChanged }: { orderId: numb
                     </td>
                     <td className="px-2 py-1">
                       <div className="font-semibold">{line.markNo}</div>
+                      {line.partCode && <div className="text-[11px] text-indigo-700">Part {line.partCode}</div>}
                       <DrawingLinks mark={line.markNo} drawings={plan.drawings} />
                       <div className="text-slate-500">
                         <DrawingNoLink drawingNo={line.drawingNo} orderId={orderId} /> {line.drawingRev ? `rev ${line.drawingRev}` : ''} · {line.memberName ?? ''}

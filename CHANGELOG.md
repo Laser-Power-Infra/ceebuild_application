@@ -4,6 +4,11 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 
 ## 2026-11-30
 
+- **Common part codes for identical part drawings (item 24).**
+  - Geometry key per mark (section, grade from section master / drawing-standards material, cut length, holes with dia / positions / pitch / edge distance / face, notches / end cuts, bends, weld prep; marking left out, part turned end for end = same part). Marks without captured features are "Geometry incomplete – features not captured" and never suggested.
+  - Production → Part Codes (`/planning/part-codes`): "Compare geometry & suggest" across all open orders (SUGGESTED codes P-0001…), Satya confirms / rejects / splits / takes a mark out (reason, logged in edit_logs). A revised drawing (other rev / REVISED flag / changed features) detaches that mark to a new code. Confirming generates the one part drawing `CB/PC/P-xxxx` (S3, linked as a production drawing to every order using it).
+  - Done / pending by part code (cut, shop steps, through all shop steps) and by mark / PO (allocated in delivery-date priority, stamped, galvanised out / in). "Start cutting" by part code makes one combined job card for its jobs across orders; the job card print lists each part code with the mark / PO split; part code also shown on the order's production plan and Drawings & mapping tab.
+  - Migration `20261130200000_part_codes` (new tables part_codes, part_code_marks). Test: `tests/partCodes.test.ts`; live run `scratch/part_codes_run.md` (0 suggested – no drawing features captured yet; 113 groups / 428 marks held back).
 - **Assembly / BOM at the offer stage; quoted vs approved drawing (P2).**
   - Offer stage: docket costing BOM column and item costing "Assembly / BOM for this offer" strip show what each item is quoted on (library drawing / enquiry drawing / auto-capture / typed), kg per set, marks and the assembly drawing. Drawing capture also works on a docket item (enquiry drawing / GTP → BOM per set → assembly drawing → "Use as the item BOM").
   - Priced structure items (HSN 7308) without a BOM show "Quoted without BOM – item not confirmed" and block the freeze; Admin override with remark (logged).
