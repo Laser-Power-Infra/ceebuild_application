@@ -66,6 +66,13 @@ export function ProductionPlanView({ orderId, role, onChanged }: { orderId: numb
   const [showDone, setShowDone] = useState(false);
   const [booking, setBooking] = useState<{ job: JobView; line: JobLineView } | null>(null);
   const [ops, setOps] = useState<PlanView['heldMarks'][number] | null>(null);
+  const [allHeld, setAllHeld] = useState(false);
+  // Deep link from the machine load (?mark=): show that mark's lines.
+  const [markFilter, setMarkFilter] = useState('');
+  useEffect(() => {
+    const m = new URLSearchParams(window.location.search).get('mark');
+    if (m) setMarkFilter(m.toUpperCase());
+  }, []);
 
   const load = useCallback(async () => {
     const r = await orderProductionPlanAction(orderId);
@@ -91,14 +98,15 @@ export function ProductionPlanView({ orderId, role, onChanged }: { orderId: numb
   const rows = useMemo(() => {
     if (!plan) return [];
     const flat = plan.jobs.flatMap((j) => j.lines.map((l) => ({ job: j, line: l })));
-    const shown = showDone ? flat : flat.filter((x) => x.line.status !== 'DONE');
+    const byMark = markFilter ? flat.filter((x) => x.line.markNo.toUpperCase().includes(markFilter)) : flat;
+    const shown = showDone || markFilter ? byMark : byMark.filter((x) => x.line.status !== 'DONE');
     // Pending first; done at the bottom.
     const rank = (s: JobStatus) => (s === 'DONE' ? 2 : s === 'ON_HOLD' ? 1 : 0);
     return [...shown].sort((a, b) => {
       if (group === 'drawing') return (a.line.drawingNo ?? '').localeCompare(b.line.drawingNo ?? '') || a.line.markNo.localeCompare(b.line.markNo) || rank(a.line.status) - rank(b.line.status);
       return rank(a.line.status) - rank(b.line.status) || a.job.id - b.job.id;
     });
-  }, [plan, group, showDone]);
+  }, [plan, group, showDone, markFilter]);
 
   if (!plan) return <p className="text-sm text-slate-500">{error || 'Loading production plan…'}</p>;
   const s = plan.summary;
@@ -140,6 +148,7 @@ export function ProductionPlanView({ orderId, role, onChanged }: { orderId: numb
                     <a className="font-semibold text-blue-700 underline" href={`/job-card/${c.id}`} target="_blank" rel="noreferrer">
                       {c.cardNo}
                     </a>
+                    {c.combinedNo && c.combinedNo !== c.cardNo && <span className="ml-1 text-slate-500">(combined card {c.combinedNo})</span>}
                   </td>
                   <td className="px-2 py-1">{c.jobNo}</td>
                   <td className="px-2 py-1">{c.bars}</td>
@@ -201,12 +210,16 @@ export function ProductionPlanView({ orderId, role, onChanged }: { orderId: numb
         {plan.heldMarks.length > 0 && (
           <Notice tone="amber">
             {plan.heldMarks.length} drawing mark(s) held – enter their operations from the approved drawing:{' '}
-            {plan.heldMarks.slice(0, 40).map((h) => (
+            {(allHeld ? plan.heldMarks : plan.heldMarks.slice(0, 40)).map((h) => (
               <button key={`${h.drawingNo}|${h.drawingMark}`} type="button" className="mr-2 underline" disabled={!h.drawingId || !canEdit} onClick={() => setOps(h)} title={h.reason}>
                 {h.drawingNo}/{h.drawingMark}
               </button>
             ))}
-            {plan.heldMarks.length > 40 ? '…' : ''}
+            {plan.heldMarks.length > 40 && (
+              <button type="button" className="font-semibold underline" onClick={() => setAllHeld((x) => !x)}>
+                {allHeld ? 'show fewer' : `show all ${plan.heldMarks.length}`}
+              </button>
+            )}
           </Notice>
         )}
         {s.machineHours.length > 0 && (
@@ -224,6 +237,10 @@ export function ProductionPlanView({ orderId, role, onChanged }: { orderId: numb
           </label>
           <label className="flex items-center gap-1">
             <input type="checkbox" checked={showDone} onChange={(e) => setShowDone(e.target.checked)} /> Show done lines
+          </label>
+          <label className="flex items-center gap-1">
+            Mark
+            <input aria-label="Filter by mark" className="w-28 rounded border border-slate-300 px-1 py-0.5" value={markFilter} onChange={(e) => setMarkFilter(e.target.value.toUpperCase())} placeholder="all" />
           </label>
         </div>
         {plan.jobs.length === 0 ? (
@@ -265,6 +282,7 @@ export function ProductionPlanView({ orderId, role, onChanged }: { orderId: numb
                     </td>
                     <td className="px-2 py-1">
                       <div className="font-semibold">{line.markNo}</div>
+                      <DrawingLinks mark={line.markNo} drawings={plan.drawings} />
                       <div className="text-slate-500">
                         <DrawingNoLink drawingNo={line.drawingNo} orderId={orderId} /> {line.drawingRev ? `rev ${line.drawingRev}` : ''} · {line.memberName ?? ''}
                       </div>
@@ -635,5 +653,25 @@ function OperationsModal({ orderId, held, onClose, onSaved }: { orderId: number;
         </div>
       </form>
     </Modal>
+  );
+}
+
+/** In-app links to the auto part drawing of a mark and the item assembly drawing (latest revision). */
+export function DrawingLinks({ mark, drawings }: { mark: string; drawings: PlanView['drawings'] }) {
+  const part = drawings.parts[mark.trim().toUpperCase()];
+  if (!part && !drawings.assembly) return null;
+  return (
+    <div className="flex gap-2 text-[11px]">
+      {part && (
+        <a className="text-blue-700 underline" href={`/api/generated-drawings/${part}`} target="_blank" rel="noreferrer">
+          part drg
+        </a>
+      )}
+      {drawings.assembly && (
+        <a className="text-blue-700 underline" href={`/api/generated-drawings/${drawings.assembly}`} target="_blank" rel="noreferrer">
+          assembly drg
+        </a>
+      )}
+    </div>
   );
 }

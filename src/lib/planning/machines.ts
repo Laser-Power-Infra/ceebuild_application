@@ -130,6 +130,31 @@ export interface PlanMark {
   routing: Routing;
   /** Pieces already done per operation; subtracted when given (REMAINING basis). */
   produced?: Partial<Record<Operation, number>>;
+  /** Order of the mark (shop-level plans group marks by PO). */
+  po?: MarkPo;
+  /** Pieces done per operation, shown (not subtracted) on FULL / CUTTABLE plans. */
+  done?: Partial<Record<Operation, number>>;
+}
+
+export interface MarkPo {
+  orderId: number;
+  poNumber: string;
+  projectRef: string | null;
+  state: string | null;
+}
+
+export interface MarkLoad {
+  markNo: string;
+  /** Pieces of load (pending on the REMAINING basis). */
+  pieces: number;
+  units: number;
+  /** Machine hours of this mark on the operation (units / hourly capacity of its machines). */
+  hours: number | null;
+  /** Pieces done on the operation and the pieces required. */
+  done: number;
+  total: number;
+  status: 'DONE' | 'PENDING';
+  po: MarkPo | null;
 }
 
 export interface MachineLoad {
@@ -156,7 +181,8 @@ export interface OperationLoad {
   /** No in-house machine, but the operation goes to outside job work / Laser (does not block). */
   outside: boolean;
   machines: MachineLoad[];
-  marks: { markNo: string; pieces: number; units: number }[];
+  /** Every mark of the operation (done ones too, with 0 load), heaviest first. */
+  marks: MarkLoad[];
 }
 
 export interface MachinePlanResult {
@@ -178,19 +204,23 @@ export function computeMachinePlan(marks: PlanMark[], machines: PlanMachine[], w
   const operations: OperationLoad[] = [];
   let unconfirmed = false;
   for (const op of OPERATIONS) {
-    const markLoads: OperationLoad['marks'] = [];
+    const markLoads: MarkLoad[] = [];
     for (const m of marks) {
       const per = unitsPerPiece(m.routing, op);
       if (per <= 0) continue;
-      const pieces = Math.max(0, Math.floor(m.qty) - Math.max(0, m.produced?.[op] ?? 0));
-      if (pieces <= 0) continue;
-      markLoads.push({ markNo: m.markNo, pieces, units: pieces * per });
+      const total = Math.max(0, Math.floor(m.qty));
+      const doneN = Math.max(0, m.produced?.[op] ?? m.done?.[op] ?? 0);
+      const pieces = Math.max(0, total - Math.max(0, m.produced?.[op] ?? 0));
+      markLoads.push({ markNo: m.markNo, pieces, units: pieces * per, hours: null, done: Math.min(doneN, total), total, status: doneN >= total ? 'DONE' : 'PENDING', po: m.po ?? null });
     }
     const load = markLoads.reduce((s, x) => s + x.units, 0);
     if (load <= 0) continue;
     const opMachines = machines.filter((m) => m.operation === op && m.active);
     const caps = opMachines.map((m) => ({ m, cap: machineCapacityPerDay(m) })).filter((x) => x.cap > 0);
     const capacity = caps.reduce((s, x) => s + x.cap, 0);
+    // Units per machine-hour of the operation (all its machines working the shared load).
+    const perHour = caps.reduce((s, x) => s + x.m.ratePerHour * x.m.units * (x.m.utilisationPct / 100), 0);
+    for (const x of markLoads) x.hours = perHour > 0 ? round(x.units / perHour) : null;
     const days = capacity > 0 ? load / capacity : null;
     if (caps.some((x) => !x.m.rateConfirmed)) unconfirmed = true;
     operations.push({

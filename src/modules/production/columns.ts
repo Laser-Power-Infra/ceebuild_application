@@ -111,6 +111,13 @@ export interface EntryRow {
   operatorName: string | null;
   remarks: string | null;
   createdByName: string | null;
+  /** 'Auto-mapped' (from machine + section + cut length) or 'Manual'. */
+  autoMapped: string;
+  sectionKey: string | null;
+  lengthMm: number | null;
+  projectRef: string | null;
+  state: string | null;
+  logId: number | null;
 }
 
 export interface EntriesMeta {
@@ -122,6 +129,8 @@ export interface EntriesMeta {
 const ORDER_COLS: DataColumn<EntryRow>[] = [
   { key: 'poNumber', label: 'PO no', kind: 'text', sortable: true, filter: true, sticky: true, width: 140 },
   { key: 'client', label: 'Client', kind: 'text', sortable: true, filter: true, width: 180 },
+  { key: 'projectRef', label: 'Project ref.', kind: 'text', sortable: true, filter: true, width: 150 },
+  { key: 'state', label: 'State', kind: 'text', sortable: true, filter: true, width: 110 },
 ];
 
 const COLS: DataColumn<EntryRow>[] = [
@@ -129,7 +138,10 @@ const COLS: DataColumn<EntryRow>[] = [
   { key: 'shift', label: 'Shift', kind: 'text', sortable: true, filter: true, width: 80 },
   { key: 'machineCode', label: 'Machine', kind: 'text', sortable: true, filter: true, width: 110 },
   { key: 'operation', label: 'Operation', kind: 'text', sortable: true, filter: true, width: 120 },
+  { key: 'sectionKey', label: 'Section', kind: 'text', sortable: true, filter: true, width: 120 },
+  { key: 'lengthMm', label: 'Cut length', kind: 'number', sortable: true, align: 'right', width: 100 },
   { key: 'markNo', label: 'Mark no', kind: 'text', sortable: true, filter: true, width: 110 },
+  { key: 'autoMapped', label: 'Mapping', kind: 'text', sortable: true, filter: true, width: 120 },
   { key: 'pieces', label: 'Pieces', kind: 'number', sortable: true, align: 'right', width: 90 },
   { key: 'wtKg', label: 'Wt (kg)', kind: 'number', sortable: true, align: 'right', width: 100 },
   { key: 'operatorName', label: 'Operator', kind: 'text', sortable: true, filter: true, width: 140 },

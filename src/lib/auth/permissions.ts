@@ -57,6 +57,7 @@ export const CAPABILITIES = {
   'inspection.edit': SHOP_FLOOR, // inspection / MC results
   'machines.status': SHOP_FLOOR, // machine status / availability (not rates)
   'parts.validate': VALIDATORS, // part list validation before an indent is issued (Satya, MD review 28-11)
+  'drawingBom.validate': SHOP_FLOOR, // validate a drawing-captured BOM + auto drawings (Satya)
 
   // ---- office editors
   'lot.decide': EDITORS, // lot accept / reject / debit note (Production can only request)
@@ -66,6 +67,7 @@ export const CAPABILITIES = {
   'bom.edit': EDITORS,
   'indent.edit': EDITORS, // generate / issue / cancel indents
   'drawings.edit': EDITORS,
+  'drawingBom.edit': EDITORS, // upload drawing / GTP, AI capture, enter dimensions, BOM draft, release
   'di.edit': EDITORS,
   'dispatch.edit': EDITORS,
   'dockets.edit': EDITORS,

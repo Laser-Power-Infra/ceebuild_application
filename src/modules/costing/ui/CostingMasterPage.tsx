@@ -1,5 +1,6 @@
 'use client';
 
+import { MoreList } from '@/components/MoreList';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { History, Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -87,8 +88,7 @@ export function CostingMasterPage({ role }: { role: string }) {
       <FormError error={error} />
       {missing.length > 0 && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-          <b>Not set yet ({missing.length}):</b> {missing.slice(0, 12).join(' · ')}
-          {missing.length > 12 ? ` · and ${missing.length - 12} more` : ''}. Lines needing these are flagged and not costed.
+          <b>Not set yet ({missing.length}):</b> <MoreList items={missing} limit={12} sep=" · " />. Lines needing these are flagged and not costed.
         </div>
       )}
 

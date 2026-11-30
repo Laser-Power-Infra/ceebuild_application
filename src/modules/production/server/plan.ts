@@ -1,13 +1,20 @@
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { computeMachinePlan, type PlanMark } from '@/lib/planning/machines';
+import { computeMachinePlan, type MarkPo, type PlanMark } from '@/lib/planning/machines';
 import { getPlanSettings } from '@/modules/settings/server';
 import { cuttableByMark } from '@/modules/rm/server/cuttable';
 import type { OrderMachinePlan, PlanBasis, ShopPlan, ShopPlanOrder } from '../columns';
 import { loadBoms, loadPlanMachines, loadProduced, loadSavedRoutings, planMarks } from './data';
 
 const sql = Prisma.sql;
+
+/** PO, project ref. and state of orders (machine load groups marks by PO). */
+async function poInfo(ids: number[]): Promise<Map<number, MarkPo>> {
+  if (!ids.length) return new Map();
+  const rows = await prisma.order.findMany({ where: { id: { in: ids } }, select: { id: true, poNumber: true, project: true, state: true, docket: { select: { state: true, deliveryState: true } } } });
+  return new Map(rows.map((o) => [o.id, { orderId: o.id, poNumber: o.poNumber, projectRef: o.project, state: o.state ?? o.docket.deliveryState ?? o.docket.state ?? null }]));
+}
 
 /** Machine load, days and bottleneck for one order on the chosen basis. */
 export async function orderMachinePlan(orderId: number, basis: PlanBasis): Promise<OrderMachinePlan> {
@@ -42,6 +49,9 @@ export async function orderMachinePlan(orderId: number, basis: PlanBasis): Promi
   } else {
     marks = planMarks(bom, saved.get(orderId));
   }
+  // Every mark carries its PO and the pieces done per operation (done / pending filter).
+  const [po, produced] = await Promise.all([poInfo([orderId]), basis === 'REMAINING' ? Promise.resolve(null) : loadProduced([orderId])]);
+  marks = marks.map((m) => ({ ...m, po: po.get(orderId), done: produced?.get(orderId)?.get(m.markNo) ?? m.produced }));
   const plan = computeMachinePlan(marks, machines, settings.workDaysPerWeek);
   if (plan.operations.length === 0 && !note) note = basis === 'REMAINING' ? 'Nothing left to produce.' : 'No operations: every mark has an empty routing.';
   return { ...base, hasBom: true, bomStatus: bom.status, note, plan };
@@ -82,14 +92,15 @@ export async function shopMachinePlan(): Promise<ShopPlan> {
   const { perOrder, machines, workDaysPerWeek } = await remainingPlans(open.map((o) => o.id));
   const orders: ShopPlanOrder[] = [];
   const all: PlanMark[] = [];
+  const po = await poInfo(open.map((o) => o.id));
   for (const o of open) {
     const marks = perOrder.get(o.id);
     if (!marks) continue;
     const p = computeMachinePlan(marks, machines, workDaysPerWeek);
     const remaining = p.operations.reduce((max, op) => Math.max(max, op.pieces), 0);
     orders.push({ orderId: o.id, poNumber: o.poNumber, client: o.client, remainingPieces: remaining, bottleneck: p.bottleneck?.operation ?? null, days: p.totalDays });
-    // Prefix marks with the PO so the shop-level per-mark breakdown stays unambiguous.
-    all.push(...marks.map((m) => ({ ...m, markNo: `${o.poNumber} / ${m.markNo}` })));
+    // Each mark carries its PO (the breakdown groups marks by PO, with project ref. and state).
+    all.push(...marks.map((m) => ({ ...m, po: po.get(o.id) })));
   }
   return { workDaysPerWeek, plan: computeMachinePlan(all, machines, workDaysPerWeek), orders };
 }

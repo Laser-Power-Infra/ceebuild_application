@@ -1,0 +1,190 @@
+// AI reading of an approved drawing / GTP (Gemini): prompt, response schema, normalisation and
+// the AI take-off BOM for drawings without a parametric template. Pure (no I/O).
+
+import { DTR_PARAMS } from './dtrFencing';
+import { HEADER_FIELDS, LOW_CONFIDENCE, type Captured, type CaptureHeader, type CaptureResult, type DraftBom, type DraftBomLine } from './types';
+
+const DIM_KEYS = [...DTR_PARAMS.map((d) => d.key), 'MESH_SIZE', 'OTHER'];
+
+const cv = { type: 'object', properties: { value: { type: 'string', nullable: true }, confidence: { type: 'number' } }, required: ['value', 'confidence'] };
+
+export const CAPTURE_SCHEMA = {
+  type: 'object',
+  properties: {
+    rotationApplied: { type: 'integer', nullable: true },
+    header: { type: 'object', properties: Object.fromEntries(HEADER_FIELDS.map((f) => [f.key, cv])), required: HEADER_FIELDS.map((f) => f.key) },
+    productType: cv,
+    gtp: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { item: { type: 'string' }, section: { type: 'string' }, specification: { type: 'string' }, finish: { type: 'string' }, standard: { type: 'string' }, confidence: { type: 'number' } },
+        required: ['item', 'section', 'confidence'],
+      },
+    },
+    dimensions: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { key: { type: 'string', enum: DIM_KEYS }, label: { type: 'string' }, valueMm: { type: 'number', nullable: true }, confidence: { type: 'number' }, note: { type: 'string', nullable: true } },
+        required: ['key', 'label', 'valueMm', 'confidence'],
+      },
+    },
+    members: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          name: { type: 'string' },
+          section: { type: 'string', nullable: true },
+          lengthMm: { type: 'number', nullable: true },
+          qtyPerSet: { type: 'number', nullable: true },
+          governingDims: { type: 'string', nullable: true },
+          confidence: { type: 'number' },
+          note: { type: 'string', nullable: true },
+        },
+        required: ['name', 'confidence'],
+      },
+    },
+    remarks: {
+      type: 'array',
+      items: { type: 'object', properties: { text: { type: 'string' }, kind: { type: 'string', enum: ['HANDWRITTEN_CORRECTION', 'NOTE'] }, confidence: { type: 'number' } }, required: ['text', 'kind', 'confidence'] },
+    },
+  },
+  required: ['header', 'productType', 'gtp', 'dimensions', 'members', 'remarks'],
+};
+
+export const CAPTURE_PROMPT = `You read an approved engineering drawing / GTP (guaranteed technical particulars) of a steel structure for a fabrication shop.
+The PDF may be a scan or a photo: read it with OCR and vision. If a sheet is rotated or skewed, read it in its correct orientation and give the rotation you applied (0, 90, 180 or 270) in rotationApplied.
+IGNORE stamps, seals, signatures and initials. Do NOT read a dimension through a stamp or signature: if a value is covered or unclear, give valueMm null (or a low confidence) – never guess.
+Handwritten corrections made by the client (e.g. "Brick masonry 300 mm above the FGL") must be captured in remarks with kind HANDWRITTEN_CORRECTION, and the corrected value used in dimensions with a note.
+
+Capture:
+1. header: drawing no., revision, sheet, title, client, department, approval reference (approval letter no.) and approval date (DD-MM-YYYY), scale. Each as { value, confidence 0..1 }; null when not on the drawing.
+2. productType: "DTR_FENCING" when it is a distribution transformer (DTR) fencing / enclosure with posts, belting flats, mesh and a gate; else a short type name.
+3. gtp: every row of the GTP particulars table: item, section / size, specification, finish, standard, with confidence.
+4. dimensions (all in mm), with the keys:
+   PLAN_LENGTH (long side of the plan, outer), PLAN_WIDTH (short side), GATE_WIDTH (gate opening), PILLAR_SIZE (PCC / pillar size around a post),
+   FENCE_HEIGHT (height of the mesh / gate panel above the top of the brick wall – add the stacked elevation dimensions, e.g. 1200 + 300 = 1500, and say so in note),
+   WALL_ABOVE_GL (brick wall above ground level), EMBED_BELOW_GL (post / wall below ground level), BAR_PITCH (gate infill bar spacing c/c),
+   POST_SPACING (only when the plan shows intermediate posts), MESH_SIZE, OTHER (anything else that governs a member, explain in label).
+5. members: every steel member with its section, governing dimensions, and, only if the drawing gives them, cut length and qty per set.
+6. remarks: notes and handwritten corrections.
+Confidence: 1 = printed and clearly legible; 0.7-0.9 = legible but partly obscured; below 0.7 = unclear (the app will highlight it).`;
+
+const num = (v: unknown): number | null => {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(String(v).replace(/[^\d.\-]/g, ''));
+  return Number.isFinite(n) ? n : null;
+};
+const conf = (v: unknown) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.max(0, Math.min(1, n > 1 ? n / 100 : n)) : 0;
+};
+const s = (v: unknown, max = 300) => (v === null || v === undefined ? '' : String(v).trim().slice(0, max));
+const capS = (v: unknown): Captured => {
+  const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
+  const value = s(o.value) || null;
+  return { value, confidence: value ? conf(o.confidence) : 0, source: 'AI' };
+};
+
+/** Clean the AI answer (anything malformed is dropped or set to confidence 0). */
+export function normaliseCapture(raw: unknown): CaptureResult {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const h = (r.header && typeof r.header === 'object' ? r.header : {}) as Record<string, unknown>;
+  const header = Object.fromEntries(HEADER_FIELDS.map((f) => [f.key, capS(h[f.key])])) as unknown as CaptureHeader;
+  const arr = (v: unknown) => (Array.isArray(v) ? v : []) as Record<string, unknown>[];
+  return {
+    header,
+    productType: capS(r.productType),
+    gtp: arr(r.gtp).slice(0, 60).map((g) => ({ item: s(g.item), section: s(g.section), specification: s(g.specification, 500), finish: s(g.finish), standard: s(g.standard), confidence: conf(g.confidence) })),
+    dimensions: arr(r.dimensions)
+      .slice(0, 60)
+      .map((d) => ({ key: DIM_KEYS.includes(String(d.key)) ? String(d.key) : 'OTHER', label: s(d.label, 120), valueMm: num(d.valueMm), confidence: conf(d.confidence), note: s(d.note, 300) || null }))
+      .map((d) => (d.valueMm !== null && d.valueMm <= 0 ? { ...d, valueMm: null, confidence: 0 } : d)),
+    members: arr(r.members)
+      .slice(0, 200)
+      .map((m) => ({ name: s(m.name, 120), section: s(m.section, 60) || null, lengthMm: num(m.lengthMm), qtyPerSet: num(m.qtyPerSet), governingDims: s(m.governingDims, 300) || null, confidence: conf(m.confidence), note: s(m.note, 300) || null }))
+      .filter((m) => m.name),
+    remarks: arr(r.remarks)
+      .slice(0, 50)
+      .map((x) => ({ text: s(x.text, 500), kind: x.kind === 'HANDWRITTEN_CORRECTION' ? ('HANDWRITTEN_CORRECTION' as const) : ('NOTE' as const), confidence: conf(x.confidence) }))
+      .filter((x) => x.text),
+    rotationApplied: num(r.rotationApplied),
+  };
+}
+
+/** A blank capture (AI not available): every value to be entered by hand. */
+export function blankCapture(): CaptureResult {
+  const empty: Captured = { value: null, confidence: 0, source: 'MANUAL' };
+  return { header: Object.fromEntries(HEADER_FIELDS.map((f) => [f.key, { ...empty }])) as unknown as CaptureHeader, productType: { ...empty }, gtp: [], dimensions: [], members: [], remarks: [], rotationApplied: null };
+}
+
+export const isDtrFencing = (c: CaptureResult) => /DTR|TRANSFORMER\s*FENC|FENCING/i.test(`${c.productType.value ?? ''} ${c.header.title.value ?? ''}`);
+
+/** Prefix of an auto mark from the member name / section (P post, F flat, G gate, ...). */
+export function markPrefix(name: string, section: string | null): string {
+  const t = `${name} ${section ?? ''}`.toUpperCase();
+  if (/GATE/.test(t)) return 'G';
+  if (/POST|COLUMN|STANCHION/.test(t)) return 'P';
+  if (/MESH|WIRE/.test(t)) return 'MW';
+  if (/BRACE|BRACING/.test(t)) return 'BR';
+  if (/PLATE|CLEAT|GUSSET/.test(t)) return 'PL';
+  if (/FLAT|BELT|STRIP/.test(t)) return 'F';
+  if (/ANGLE|ISA|\bL\s*\d/.test(t)) return 'A';
+  if (/CHANNEL|ISMC/.test(t)) return 'C';
+  if (/BAR|ROD|ROUND|SQ/.test(t)) return 'B';
+  if (/PIPE/.test(t)) return 'PP';
+  return 'M';
+}
+
+/** Marks P1, P2, F1 ... in drawing order. */
+export function autoMarks(members: { name: string; section: string | null }[]): string[] {
+  const n = new Map<string, number>();
+  return members.map((m) => {
+    const p = markPrefix(m.name, m.section);
+    n.set(p, (n.get(p) ?? 0) + 1);
+    return `${p}${n.get(p)}`;
+  });
+}
+
+/**
+ * AI take-off BOM (drawings with no template): one line per captured member. Weight from the GTP
+ * Sections master kg/m. A member without length or qty stays in the BOM with qty / length blank and
+ * is flagged – it is never filled in by guessing.
+ */
+export function takeoffBom(capture: CaptureResult, sets: number, kgPerM: (section: string) => number | null): DraftBom {
+  const marks = autoMarks(capture.members);
+  const lines: DraftBomLine[] = capture.members.map((m, i) => {
+    const k = m.section ? kgPerM(m.section) : null;
+    const flags: string[] = [];
+    if (m.confidence < LOW_CONFIDENCE) flags.push(`Read with low confidence (${Math.round(m.confidence * 100)}%) – confirm against the drawing`);
+    if (!m.section) flags.push('Section not read – enter it');
+    if (m.lengthMm === null) flags.push('Cut length not on the drawing – derive and enter it');
+    if (m.qtyPerSet === null) flags.push('Qty per set not on the drawing – enter it');
+    if (m.section && k === null) flags.push(`kg/m of ${m.section} not in the GTP Sections master`);
+    const qty = m.qtyPerSet ?? 0;
+    const uw = k !== null && m.lengthMm !== null ? (k * m.lengthMm) / 1000 : null;
+    const r3 = (v: number) => Math.round(v * 1000 + 1e-6) / 1000;
+    return {
+      mark: marks[i],
+      member: m.name,
+      item: m.name,
+      section: m.section ?? '',
+      kgPerM: k,
+      lengthMm: m.lengthMm,
+      qtyPerSet: qty,
+      unitWtKg: uw === null ? null : r3(uw),
+      wtPerSetKg: uw === null ? null : r3(uw * qty),
+      totalQty: qty * sets,
+      totalWtKg: uw === null ? null : r3(uw * qty * sets),
+      category: 'STRUCTURE',
+      basis: m.governingDims ? `AI take-off: ${m.governingDims}` : 'AI take-off',
+      confidence: m.confidence,
+      flags,
+      group: markPrefix(m.name, m.section),
+    };
+  });
+  const wt = Math.round(lines.reduce((a, l) => a + (l.wtPerSetKg ?? 0), 0) * 1000) / 1000;
+  return { template: 'AI_TAKEOFF', sets, lines, wtPerSetKg: wt, totalWtKg: Math.round(wt * sets * 1000) / 1000, openPoints: lines.filter((l) => l.flags.length).map((l) => `${l.mark} ${l.member}: ${l.flags.join('; ')}`) };
+}

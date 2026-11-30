@@ -1,0 +1,397 @@
+import 'server-only';
+import { Prisma } from '@prisma/client';
+import { prisma } from '@/lib/prisma';
+import { UserError } from '@/lib/actionResult';
+import type { AuthUser } from '@/lib/auth/server';
+import { archiveFile, getObject } from '@/lib/s3';
+import { geminiConfigured, geminiJson, geminiMimeOf } from '@/lib/gemini';
+import { sectionKey } from '@/lib/bom/parse';
+import { blankCapture, CAPTURE_PROMPT, CAPTURE_SCHEMA, isDtrFencing, normaliseCapture, takeoffBom } from '@/lib/drawingCapture/capture';
+import { DTR_PARAMS, dtrFencingBom, dtrParamsFromCapture, dtrSectionsFromGtp, MissingParamError, type DtrParams } from '@/lib/drawingCapture/dtrFencing';
+import { HEADER_FIELDS, LOW_CONFIDENCE, type Captured, type CaptureResult, type DraftBom } from '@/lib/drawingCapture/types';
+import { assemblyDrawingNo, buildAssemblyModel, buildPartModels, partDrawingNo, renderGeneratedDrawingPdf, type AssemblyDrawingModel, type DrawingContext, type PartDrawingModel } from '@/lib/fabdrawing/partAssembly';
+import { recheckUpload } from '@/modules/bom/server/mutations';
+import { audit } from '@/modules/rm/server/common';
+import type { CaptureList, CaptureView, GeneratedDrawingView } from '../types';
+
+// Drawing / GTP -> BOM auto-capture and auto production drawings (Puja 28-11-2026, messages 10-11).
+// Flow: upload (linked under PO documents) -> AI capture (Gemini; or dimensions entered by hand when
+// AI is not available) -> DRAFT BOM (parametric template or AI take-off) -> part + assembly
+// drawings -> validated by production (Satya) -> released (BOM upload of the order: indent,
+// cutting plan, job cards). Every change is in the audit log.
+
+const MAX_BYTES = 14 * 1024 * 1024;
+const COMPANY = 'Ceebuild Company Pvt. Ltd.';
+type Row = NonNullable<Awaited<ReturnType<typeof prisma.drawingCapture.findUnique>>>;
+
+const json = (v: unknown) => v as Prisma.InputJsonValue;
+const todayIst = () => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date()).replace(/\//g, '-');
+
+function view(r: Row, drawings: GeneratedDrawingView[]): CaptureView {
+  return {
+    id: r.id,
+    orderId: r.orderId,
+    fileName: r.fileName,
+    documentId: r.documentId,
+    status: r.status as CaptureView['status'],
+    template: (r.template as CaptureView['template']) ?? null,
+    aiModel: r.aiModel,
+    aiError: r.aiError,
+    capture: (r.capture as unknown as CaptureResult) ?? blankCapture(),
+    params: (r.params as unknown as Record<string, Captured<number>>) ?? {},
+    sets: r.sets,
+    bom: (r.bom as unknown as DraftBom) ?? null,
+    rev: r.rev,
+    validatedBy: r.validatedByName,
+    validatedAt: r.validatedAt?.toISOString() ?? null,
+    validateRemarks: r.validateRemarks,
+    releasedBy: r.releasedByName,
+    releasedAt: r.releasedAt?.toISOString() ?? null,
+    bomUploadId: r.bomUploadId,
+    createdBy: r.createdByName,
+    createdAt: r.createdAt.toISOString(),
+    drawings,
+  };
+}
+
+export async function listCaptures(orderId: number): Promise<CaptureList> {
+  const rows = await prisma.drawingCapture.findMany({ where: { orderId }, orderBy: { id: 'desc' } });
+  const dw = rows.length ? await prisma.generatedDrawing.findMany({ where: { captureId: { in: rows.map((r) => r.id) } }, orderBy: [{ kind: 'asc' }, { id: 'asc' }] }) : [];
+  return {
+    orderSets: null,
+    aiConfigured: geminiConfigured(),
+    captures: rows.map((r) =>
+      view(
+        r,
+        dw.filter((d) => d.captureId === r.id).map((d) => ({ id: d.id, kind: d.kind as 'PART' | 'ASSEMBLY', markNo: d.markNo, drawingNo: d.drawingNo, rev: d.rev, status: d.status, createdAt: d.createdAt.toISOString() })),
+      ),
+    ),
+  };
+}
+
+async function load(id: number) {
+  const r = await prisma.drawingCapture.findUnique({ where: { id } });
+  if (!r) throw new UserError('Drawing capture not found.');
+  return r;
+}
+
+/** Readable reason when Gemini cannot read the drawing; the dimensions are then entered by hand. */
+export function aiFailureMessage(e: unknown): string {
+  const msg = e instanceof Error ? e.message : String(e);
+  const cap = /spend|quota|RESOURCE_EXHAUSTED|billing|exceeded|cap\b|429/i.test(msg);
+  return `${cap ? 'AI reading is not available now: the Gemini monthly spending cap has been reached' : `AI reading failed: ${msg}`}. Enter / confirm the drawing details and dimensions below – the parametric BOM works without AI.`;
+}
+
+async function runAi(r: Row, bytes: Buffer, user: AuthUser) {
+  const mime = r.mimeType || geminiMimeOf(r.fileName) || 'application/pdf';
+  try {
+    const { data, model } = await geminiJson<unknown>({ files: [{ mimeType: mime, data: bytes, name: r.fileName }], prompt: CAPTURE_PROMPT, schema: CAPTURE_SCHEMA, timeoutMs: 240_000 });
+    const capture = normaliseCapture(data);
+    const template = isDtrFencing(capture) ? 'DTR_FENCING' : 'AI_TAKEOFF';
+    const params = template === 'DTR_FENCING' ? dtrParamsFromCapture(capture.dimensions) : {};
+    await prisma.drawingCapture.update({ where: { id: r.id }, data: { status: 'CAPTURED', aiModel: model, aiError: null, capture: json(capture), template, params: json(params) } });
+    await audit(prisma, user, 'drawing_captures', r.id, 'AI_CAPTURE', null, { model, template, dims: capture.dimensions.length, members: capture.members.length, low: capture.dimensions.filter((d) => d.confidence < LOW_CONFIDENCE).length });
+  } catch (e) {
+    const aiError = aiFailureMessage(e);
+    await prisma.drawingCapture.update({ where: { id: r.id }, data: { status: 'AI_FAILED', aiError, capture: r.capture ?? json(blankCapture()), template: r.template ?? 'DTR_FENCING' } });
+    await audit(prisma, user, 'drawing_captures', r.id, 'AI_CAPTURE_FAILED', null, aiError);
+  }
+}
+
+/** Upload an approved drawing / GTP against the order (PO documents) and try the AI reading. */
+export async function uploadDrawing(orderId: number, file: { name: string; type: string; buffer: Buffer }, user: AuthUser) {
+  const order = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true } });
+  if (!order) throw new UserError('Order not found.');
+  const mime = geminiMimeOf(file.name);
+  if (!mime) throw new UserError('Upload the drawing / GTP as a PDF or an image (PNG / JPG).');
+  if (file.buffer.length === 0) throw new UserError('The file is empty.');
+  if (file.buffer.length > MAX_BYTES) throw new UserError(`The file is ${(file.buffer.length / 1048576).toFixed(1)} MB; the limit is 14 MB (scan at 150-200 dpi).`);
+  const s3Key = await archiveFile(`drawings/order-${orderId}`, file.name, file.buffer, mime);
+  const prev = await prisma.drawingCapture.findFirst({ where: { orderId }, orderBy: { rev: 'desc' }, select: { rev: true } });
+  const r = await prisma.$transaction(async (tx) => {
+    // The drawing / GTP is part of the PO documents.
+    const doc = await tx.orderDocument.create({ data: { orderId, kind: 'DRAWING', fileName: file.name.slice(0, 255), s3Key, mimeType: mime, sizeBytes: file.buffer.length, source: 'UPLOAD', uploadedByName: user.name } });
+    const c = await tx.drawingCapture.create({
+      data: { orderId, documentId: doc.id, fileName: file.name.slice(0, 255), s3Key, mimeType: mime, rev: prev ? prev.rev + 1 : 0, capture: json(blankCapture()), params: json({}), createdById: user.id, createdByName: user.name },
+    });
+    await audit(tx, user, 'drawing_captures', c.id, 'ALL_FIELDS', 'NONE (New Record)', { orderId, fileName: file.name, documentId: doc.id, rev: c.rev });
+    return c;
+  });
+  await runAi(r, file.buffer, user);
+  return { id: r.id };
+}
+
+/** Read the stored drawing again with AI (e.g. once Gemini is available again). */
+export async function rerunCapture(id: number, user: AuthUser) {
+  const r = await load(id);
+  if (['RELEASED', 'SUPERSEDED'].includes(r.status)) throw new UserError(`This capture is ${r.status.toLowerCase()}.`);
+  if (!r.s3Key) throw new UserError('The file was not stored (file storage not configured): upload it again.');
+  const obj = await getObject(r.s3Key);
+  if (!obj) throw new UserError('Stored file not found: upload it again.');
+  await runAi(r, Buffer.from(obj.body), user);
+  return { id };
+}
+
+const editable = (r: Row) => {
+  if (r.status === 'RELEASED') throw new UserError('This BOM is released to production; upload a revised drawing for changes.');
+  if (r.status === 'SUPERSEDED') throw new UserError('This capture is superseded by a newer drawing revision.');
+};
+
+/**
+ * Header / dimensions / template / sets entered or confirmed by hand. A value typed or confirmed by
+ * a person is MANUAL with confidence 1; untouched AI values keep their confidence.
+ */
+export async function saveCaptureInput(id: number, i: Record<string, unknown>, user: AuthUser) {
+  const r = await load(id);
+  editable(r);
+  const cap = ((r.capture as unknown as CaptureResult) ?? blankCapture()) as CaptureResult;
+  const params = { ...((r.params as unknown as DtrParams) ?? {}) } as DtrParams;
+  const before = { header: cap.header, params, template: r.template, sets: r.sets };
+  const pin = (i.params && typeof i.params === 'object' ? i.params : {}) as Record<string, { value?: unknown; confirm?: unknown }>;
+  for (const d of DTR_PARAMS) {
+    const x = pin[d.key];
+    if (!x) continue;
+    const raw = String(x.value ?? '').trim();
+    if (raw === '') {
+      delete params[d.key];
+      continue;
+    }
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n <= 0 || n > 100000) throw new UserError(`${d.label}: enter a number of mm.`);
+    const old = params[d.key];
+    params[d.key] = old && old.value === n && !x.confirm ? old : { value: n, confidence: 1, source: 'MANUAL', note: old && old.value !== n && old.source === 'AI' ? `AI read ${old.value}` : (old?.note ?? null) };
+  }
+  const hin = (i.header && typeof i.header === 'object' ? i.header : {}) as Record<string, unknown>;
+  const header = { ...cap.header };
+  for (const f of HEADER_FIELDS) {
+    if (!(f.key in hin)) continue;
+    const v = String(hin[f.key] ?? '').trim().slice(0, 200) || null;
+    if (v !== header[f.key]?.value) header[f.key] = { value: v, confidence: v ? 1 : 0, source: 'MANUAL' };
+  }
+  const template = i.template === 'AI_TAKEOFF' ? 'AI_TAKEOFF' : i.template === 'DTR_FENCING' ? 'DTR_FENCING' : r.template;
+  let sets = r.sets;
+  if (i.sets !== undefined && String(i.sets).trim() !== '') {
+    const n = Number(i.sets);
+    if (!Number.isInteger(n) || n <= 0 || n > 100000) throw new UserError('No. of sets must be a whole number.');
+    sets = n;
+  }
+  const after = { header, params, template, sets };
+  await prisma.$transaction(async (tx) => {
+    await tx.drawingCapture.update({ where: { id }, data: { capture: json({ ...cap, header }), params: json(params), template, sets } });
+    await audit(tx, user, 'drawing_captures', id, 'captured values (manual entry / confirmation)', before, after);
+  });
+  return { id };
+}
+
+/** kg/m from the GTP Sections master by section label (null when the section is not there). */
+async function kgLookup() {
+  const rows = await prisma.sectionMaster.findMany({ select: { sectionKey: true, kgPerM: true } });
+  const m = new Map(rows.map((r) => [r.sectionKey, r.kgPerM.toNumber()]));
+  return (label: string) => {
+    const k = sectionKey(label);
+    return k ? (m.get(k) ?? null) : null;
+  };
+}
+
+/** Make the DRAFT BOM: parametric template (DTR fencing) or AI take-off. Never guesses a missing value. */
+export async function generateBom(id: number, user: AuthUser) {
+  const r = await load(id);
+  editable(r);
+  if (!r.sets) throw new UserError('Enter the no. of sets (from the PO) first.');
+  const cap = (r.capture as unknown as CaptureResult) ?? blankCapture();
+  const kg = await kgLookup();
+  let bom: DraftBom;
+  if ((r.template ?? 'DTR_FENCING') === 'DTR_FENCING') {
+    const { sections, notes } = dtrSectionsFromGtp(cap.gtp);
+    const kgPerM: Record<string, number | null> = {};
+    for (const s of Object.values(sections)) kgPerM[s] = kg(s);
+    try {
+      bom = dtrFencingBom({ params: (r.params as unknown as DtrParams) ?? {}, sets: r.sets, sections, kgPerM: Object.fromEntries(Object.entries(kgPerM).filter(([, v]) => v !== null)) as Record<string, number> });
+    } catch (e) {
+      if (e instanceof MissingParamError) throw new UserError(`Cannot make the BOM – ${e.message}. These are never guessed.`);
+      throw e;
+    }
+    bom.openPoints.unshift(...notes);
+    for (const rm of cap.remarks.filter((x) => x.kind === 'HANDWRITTEN_CORRECTION')) bom.openPoints.push(`Client handwritten correction on the drawing: "${rm.text}" – check it is applied.`);
+  } else {
+    if (!cap.members.length) throw new UserError('No members captured from the drawing: AI take-off needs the AI reading (Gemini). Use the DTR fencing template or enter the BOM by hand (BOM tab).');
+    bom = takeoffBom(cap, r.sets, kg);
+  }
+  await prisma.$transaction(async (tx) => {
+    await tx.drawingCapture.update({ where: { id }, data: { bom: json(bom), status: 'BOM_DRAFT', validatedByName: null, validatedAt: null } });
+    await audit(tx, user, 'drawing_captures', id, 'BOM DRAFT GENERATED', r.bom ? (r.bom as unknown as DraftBom).wtPerSetKg : null, { template: bom.template, lines: bom.lines.length, wtPerSetKg: bom.wtPerSetKg, totalWtKg: bom.totalWtKg });
+  });
+  return { id, lines: bom.lines.length, wtPerSetKg: bom.wtPerSetKg };
+}
+
+const r3 = (v: number) => Math.round(v * 1000 + 1e-6) / 1000;
+
+/** Correct one BOM line (length / qty per set / section) – logged; the BOM goes back to draft. */
+export async function updateBomLine(id: number, mark: string, i: Record<string, unknown>, user: AuthUser) {
+  const r = await load(id);
+  editable(r);
+  const bom = r.bom as unknown as DraftBom | null;
+  if (!bom) throw new UserError('Generate the BOM first.');
+  const line = bom.lines.find((l) => l.mark === mark);
+  if (!line) throw new UserError(`Mark ${mark} is not in the BOM.`);
+  const before = { lengthMm: line.lengthMm, qtyPerSet: line.qtyPerSet, section: line.section };
+  if (i.lengthMm !== undefined) {
+    const n = Number(i.lengthMm);
+    if (!Number.isInteger(n) || n <= 0 || n > 20000) throw new UserError('Length must be a whole number of mm.');
+    line.lengthMm = n;
+  }
+  if (i.qtyPerSet !== undefined) {
+    const n = Number(i.qtyPerSet);
+    if (!Number.isInteger(n) || n < 0 || n > 10000) throw new UserError('Qty per set must be a whole number.');
+    line.qtyPerSet = n;
+  }
+  if (i.section !== undefined && String(i.section).trim()) {
+    line.section = String(i.section).trim().slice(0, 60);
+    line.kgPerM = (await kgLookup())(line.section) ?? line.kgPerM;
+  }
+  const uw = line.category === 'BOUGHT_OUT' && line.lengthMm === null ? line.kgPerM : line.kgPerM !== null && line.lengthMm !== null ? (line.kgPerM * line.lengthMm) / 1000 : null;
+  line.unitWtKg = uw === null ? null : r3(uw);
+  line.wtPerSetKg = uw === null ? null : r3(uw * line.qtyPerSet);
+  line.totalQty = line.qtyPerSet * bom.sets;
+  line.totalWtKg = uw === null ? null : r3(uw * line.qtyPerSet * bom.sets);
+  line.confidence = 1;
+  line.flags = [...line.flags.filter((f) => !f.startsWith('Low-confidence')), `Corrected by ${user.name}`];
+  bom.wtPerSetKg = r3(bom.lines.reduce((a, l) => a + (l.wtPerSetKg ?? 0), 0));
+  bom.totalWtKg = r3(bom.wtPerSetKg * bom.sets);
+  await prisma.$transaction(async (tx) => {
+    await tx.drawingCapture.update({ where: { id }, data: { bom: json(bom), status: 'BOM_DRAFT', validatedByName: null, validatedAt: null } });
+    await audit(tx, user, 'drawing_captures', id, `BOM line ${mark}`, before, { lengthMm: line.lengthMm, qtyPerSet: line.qtyPerSet, section: line.section });
+  });
+  return { id };
+}
+
+async function orderCtx(orderId: number, cap: CaptureResult, preparedBy: string): Promise<DrawingContext & { poNumber: string }> {
+  const o = await prisma.order.findUnique({ where: { id: orderId }, select: { poNumber: true, client: true, project: true, state: true, docket: { select: { partyName: true, state: true, deliveryState: true } } } });
+  if (!o) throw new UserError('Order not found.');
+  return {
+    company: COMPANY,
+    poNumber: o.poNumber,
+    client: o.client || o.docket.partyName || null,
+    projectRef: o.project,
+    state: o.state ?? o.docket.deliveryState ?? o.docket.state ?? null,
+    parent: { drawingNo: cap.header.drawingNo.value, revision: cap.header.revision.value, approvalRef: cap.header.approvalRef.value },
+    finish: cap.gtp.find((g) => g.finish)?.finish || 'As per GTP (steel primer + two coats synthetic enamel)',
+    date: todayIst(),
+    preparedBy,
+  };
+}
+
+/**
+ * Part drawings (one per mark) and the item assembly drawing from the BOM. Earlier drawings of the
+ * order (older revision / capture) are marked SUPERSEDED; links always open the latest.
+ */
+export async function generateDrawings(id: number, user: AuthUser) {
+  const r = await load(id);
+  editable(r);
+  const bom = r.bom as unknown as DraftBom | null;
+  if (!bom) throw new UserError('Generate the BOM first.');
+  const cap = (r.capture as unknown as CaptureResult) ?? blankCapture();
+  const ctx = await orderCtx(r.orderId, cap, user.name);
+  const base = `CB/O${r.orderId}/${r.template === 'AI_TAKEOFF' ? 'ITEM' : 'DTRF'}`;
+  const prev = await prisma.generatedDrawing.findMany({ where: { orderId: r.orderId }, select: { id: true, rev: true, drawingNo: true, status: true } });
+  const rev = prev.length ? Math.max(...prev.map((p) => p.rev)) + 1 : 0;
+  const status = 'DRAFT';
+  const parts: PartDrawingModel[] = buildPartModels(bom, base, (mark) => ({ drawingNo: partDrawingNo(base, mark), rev, status }), ctx);
+  const dims = Object.fromEntries(Object.entries((r.params as unknown as DtrParams) ?? {}).map(([k, v]) => [k, v?.value ?? null]));
+  const assy: AssemblyDrawingModel = buildAssemblyModel(bom, base, { drawingNo: assemblyDrawingNo(base), rev, status }, ctx, { title: cap.header.title.value || (r.template === 'DTR_FENCING' ? 'DTR fencing – 1 set' : 'Item'), dims });
+  await prisma.$transaction(async (tx) => {
+    const live = prev.filter((p) => p.status !== 'SUPERSEDED').map((p) => p.id);
+    if (live.length) await tx.generatedDrawing.updateMany({ where: { id: { in: live } }, data: { status: 'SUPERSEDED', supersededAt: new Date() } });
+    await tx.drawingCapture.updateMany({ where: { orderId: r.orderId, id: { not: id }, status: { notIn: ['SUPERSEDED'] } }, data: { status: 'SUPERSEDED', supersededById: id } });
+    for (const p of parts) await tx.generatedDrawing.create({ data: { captureId: id, orderId: r.orderId, kind: 'PART', markNo: p.mark.toUpperCase(), drawingNo: p.ref.drawingNo, rev, status, data: json(p), createdByName: user.name } });
+    await tx.generatedDrawing.create({ data: { captureId: id, orderId: r.orderId, kind: 'ASSEMBLY', markNo: null, drawingNo: assy.ref.drawingNo, rev, status, data: json(assy), createdByName: user.name } });
+    await tx.drawingCapture.update({ where: { id }, data: { status: 'BOM_DRAFT', validatedByName: null, validatedAt: null } });
+    await audit(tx, user, 'generated_drawings', id, 'GENERATED', live.length ? `${live.length} drawing(s) superseded` : null, { rev, parts: parts.length, assembly: assy.ref.drawingNo });
+  });
+  return { rev, parts: parts.length };
+}
+
+/** Production (Satya) validates the BOM and drawings against the approved drawing. */
+export async function validateCapture(id: number, remarks: string, user: AuthUser) {
+  const r = await load(id);
+  editable(r);
+  const bom = r.bom as unknown as DraftBom | null;
+  if (!bom) throw new UserError('Generate the BOM first.');
+  const dws = await prisma.generatedDrawing.count({ where: { captureId: id, status: { not: 'SUPERSEDED' } } });
+  if (!dws) throw new UserError('Generate the part and assembly drawings first.');
+  if (r.template !== 'AI_TAKEOFF') {
+    const params = (r.params as unknown as DtrParams) ?? {};
+    const low = DTR_PARAMS.filter((d) => params[d.key] && params[d.key]!.confidence < LOW_CONFIDENCE).map((d) => d.label);
+    if (low.length) throw new UserError(`Confirm the low-confidence dimensions first: ${low.join(', ')}.`);
+  }
+  const unset = bom.lines.filter((l) => l.category === 'STRUCTURE' && (l.lengthMm === null || l.qtyPerSet <= 0 || !l.section)).map((l) => l.mark);
+  if (unset.length) throw new UserError(`Length / qty / section missing for: ${unset.join(', ')}.`);
+  await prisma.$transaction(async (tx) => {
+    await tx.drawingCapture.update({ where: { id }, data: { status: 'VALIDATED', validatedByName: user.name, validatedAt: new Date(), validateRemarks: remarks.trim().slice(0, 1000) || null } });
+    await tx.generatedDrawing.updateMany({ where: { captureId: id, status: { not: 'SUPERSEDED' } }, data: { status: 'VALIDATED' } });
+    await audit(tx, user, 'drawing_captures', id, 'VALIDATED', 'BOM_DRAFT', { remarks, lines: bom.lines.length });
+  });
+  return { id };
+}
+
+/**
+ * Release to production: the validated BOM becomes the order's BOM upload (DRAFT, then confirmed on
+ * the BOM tab as usual) so the indent, cutting plan and job cards are made from it.
+ */
+export async function releaseCapture(id: number, replaceBom: boolean, user: AuthUser) {
+  const r = await load(id);
+  if (r.status !== 'VALIDATED') throw new UserError('Only a BOM validated by production can be released.');
+  const bom = r.bom as unknown as DraftBom;
+  const current = await prisma.bomUpload.findFirst({ where: { orderId: r.orderId }, orderBy: { id: 'desc' }, select: { id: true, status: true, fileName: true } });
+  if (current && !replaceBom) throw new UserError(`The order already has a BOM (${current.fileName}, ${current.status}). Confirm to replace it with this drawing BOM as the new version.`);
+  const dws = await prisma.generatedDrawing.findMany({ where: { captureId: id, kind: 'PART', status: { not: 'SUPERSEDED' } }, select: { markNo: true, drawingNo: true } });
+  return prisma.$transaction(
+    async (tx) => {
+      const up = await tx.bomUpload.create({
+        data: { orderId: r.orderId, fileName: `Drawing BOM – ${r.fileName}`.slice(0, 255), sheetName: null, columnMap: json({}), rowCount: bom.lines.length, uploadedById: user.id, uploadedByName: user.name, source: 'DRAWING_CAPTURE' },
+      });
+      await tx.bomPiece.createMany({
+        data: bom.lines.map((l, i) => ({
+          uploadId: up.id,
+          orderId: r.orderId,
+          rowNo: i + 1,
+          markNo: l.mark,
+          description: `${l.member} – ${l.item}`.slice(0, 300),
+          section: l.section,
+          sectionKey: l.category === 'BOUGHT_OUT' ? null : sectionKey(l.section),
+          lengthMm: l.lengthMm,
+          qtyPerSet: l.qtyPerSet,
+          sets: bom.sets,
+          totalQty: l.totalQty,
+          kgPerM: l.kgPerM,
+          unitWtKg: l.unitWtKg,
+          totalWtKg: l.totalWtKg,
+          raw: json({ Drawing: dws.find((d) => d.markNo === l.mark.toUpperCase())?.drawingNo ?? null, source: `drawing capture #${id}`, basis: l.basis }),
+        })),
+      });
+      await recheckUpload(tx, up.id);
+      await tx.drawingCapture.update({ where: { id }, data: { status: 'RELEASED', releasedByName: user.name, releasedAt: new Date(), bomUploadId: up.id } });
+      await tx.generatedDrawing.updateMany({ where: { captureId: id, status: 'VALIDATED' }, data: { status: 'RELEASED' } });
+      await audit(tx, user, 'drawing_captures', id, 'RELEASED', current ? `BOM upload #${current.id}` : null, { bomUploadId: up.id, lines: bom.lines.length, totalWtKg: bom.totalWtKg });
+      return { bomUploadId: up.id };
+    },
+    { timeout: 60_000 },
+  );
+}
+
+/** PDF of one generated drawing (in-app viewing only). */
+export async function generatedDrawingPdf(id: number) {
+  const d = await prisma.generatedDrawing.findUnique({ where: { id } });
+  if (!d) throw new UserError('Drawing not found.');
+  const model = d.data as unknown as PartDrawingModel | AssemblyDrawingModel;
+  // The stored status is shown on the sheet (SUPERSEDED / DRAFT / VALIDATED / RELEASED).
+  model.ref = { ...model.ref, status: d.status };
+  const bytes = await renderGeneratedDrawingPdf(model);
+  return { bytes, fileName: `${d.drawingNo.replace(/[^A-Za-z0-9-]+/g, '_')}_Rev${d.rev}.pdf` };
+}
+
+/** Latest part drawing of a mark on an order (the machine load / job card link). */
+export async function partDrawingIdFor(orderId: number, mark: string) {
+  const d = await prisma.generatedDrawing.findFirst({ where: { orderId, kind: 'PART', markNo: mark.trim().toUpperCase(), status: { not: 'SUPERSEDED' } }, orderBy: { id: 'desc' }, select: { id: true } });
+  return d?.id ?? null;
+}

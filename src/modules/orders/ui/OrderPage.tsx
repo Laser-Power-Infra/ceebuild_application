@@ -11,6 +11,7 @@ import { opsActions, type OrderTab } from '@/lib/opsSlice';
 import { useAppDispatch, useAppSelector } from '@/lib/store';
 import { deleteOrderAction, getOrderAction } from '@/app/actions/orders';
 import { BomTab } from '@/modules/bom/ui/BomTab';
+import { DrawingCapturePanel } from '@/modules/drawingCapture/ui/DrawingCapturePanel';
 import { QapTab } from '@/modules/qap/ui/QapTab';
 import { RegisterTable } from '@/modules/registers/ui/RegisterTable';
 import type { RegisterKey } from '@/modules/registers/columns';
@@ -194,7 +195,12 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
           </div>
         )}
         {tab === 'po' && <OrderPoTab orderId={order.id} role={role} onChanged={reloadOrder} />}
-        {tab === 'bom' && <BomTab orderId={order.id} role={role} quotedMt={order.quotedMt} onChanged={reloadOrder} />}
+        {tab === 'bom' && (
+          <div className="flex flex-col gap-4">
+            <DrawingCapturePanel orderId={order.id} role={role} />
+            <BomTab orderId={order.id} role={role} quotedMt={order.quotedMt} onChanged={reloadOrder} />
+          </div>
+        )}
         {tab === 'qap' && <QapTab orderId={order.id} role={role} />}
         {tab === 'mapping' && <MappingTab orderId={order.id} role={role} onChanged={reloadOrder} />}
         {tab === 'indent' &&<IndentTab orderId={order.id} role={role} onChanged={reloadOrder} />}
