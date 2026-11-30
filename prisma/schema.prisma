@@ -1926,6 +1926,7 @@ model RegisterImportRun {
 model DrawingFile {
   id                Int      @id @default(autoincrement())
   // APPROVED (party / department drawing) | PRODUCTION (part / item drawing) | GTP
+  // | FOR_APPROVAL (our GA drawing for the client's approval)
   kind              String
   // null = library file (any order of that drawing no.)
   orderId           Int?     @map("order_id")
@@ -1951,9 +1952,32 @@ model DrawingFile {
   uploadedByName    String?  @map("uploaded_by_name")
   createdAt         DateTime @default(now()) @map("created_at")
 
+  // ---- FOR_APPROVAL: our GA drawing submitted to the client for approval (30-11-2026). Never the
+  // approved drawing itself: the client's signed copy is uploaded as an APPROVED file (approvedFileId).
+  // Docket item (offer stage) / item BOM the drawing was made from.
+  itemId             Int?      @map("item_id")
+  itemBomId          Int?      @map("item_bom_id")
+  // Identity of the item / structure inside the order or docket item (its revisions share it).
+  itemKey            String?   @map("item_key")
+  // DRAFT | SUBMITTED | APPROVED | COMMENTS
+  approvalStatus     String?   @map("approval_status")
+  submittedAt        DateTime? @map("submitted_at")
+  submittedTo        String?   @map("submitted_to")
+  submittedByName    String?   @map("submitted_by_name")
+  clientApprovalRef  String?   @map("client_approval_ref")
+  clientApprovalDate DateTime? @map("client_approval_date") @db.Date
+  approvalRemarks    String?   @map("approval_remarks")
+  approvedFileId     Int?      @map("approved_file_id")
+  approvalByName     String?   @map("approval_by_name")
+  approvalAt         DateTime? @map("approval_at")
+  // Title, item label, totals and parts count as generated.
+  meta               Json?
+
   @@index([drawingNo])
   @@index([basisDrawingNo])
   @@index([orderId])
+  @@index([itemId])
+  @@index([kind, approvalStatus])
   @@map("drawing_files")
 }
 

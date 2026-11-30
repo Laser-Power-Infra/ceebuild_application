@@ -8,6 +8,14 @@ import { loadMapping } from '@/modules/drawingmap/server/load';
 import { orderDrawingDocs, uploadDrawingFile } from '@/modules/drawingmap/server/files';
 import { acceptLines, correctLine, resetLine, validationQueue } from '@/modules/drawingmap/server/validation';
 import { generateMissingPartDrawings } from '@/modules/drawingmap/server/autoDrawings';
+import {
+  generateApprovalDrawing,
+  generateApprovalDrawings,
+  listApprovalDrawings,
+  recordClientApproval,
+  recordClientComments,
+  submitApprovalDrawing,
+} from '@/modules/drawingmap/server/approvalDrawings';
 
 /** Item mapping of the order (BOM line -> approved drawing -> production drawing -> indent / job card). */
 export async function orderMappingAction(orderId: unknown, indentId?: unknown) {
@@ -84,4 +92,51 @@ export async function quotedVsApprovedAction(orderId: unknown) {
       result: r && { ...r, weightImpactRs: 0, sectionRateImpactRs: 0, priceImpactRs: 0, rows: r.rows.map((x) => ({ ...x, weightImpactRs: null, sectionRateImpactRs: null })) },
     };
   });
+}
+
+// ---- Drawings for approval (our GA drawing submitted to the client; never the approved drawing itself)
+
+const approvalScope = (orderId: unknown, itemId: unknown) =>
+  orderId ? ({ orderId: toId(orderId, 'order'), itemId: null } as const) : ({ orderId: null, itemId: toId(itemId, 'item') } as const);
+
+/** Items of the order (or docket item) with their drawing for approval, revision and status. */
+export async function approvalDrawingsAction(input: { orderId?: unknown; itemId?: unknown }) {
+  return read(async () => {
+    await assertCan(input?.orderId ? 'orders.view' : 'dockets.view');
+    return listApprovalDrawings(approvalScope(input?.orderId, input?.itemId));
+  });
+}
+/** Generate / regenerate (next revision) the drawing for approval of one item, or of every item (itemKey omitted). */
+export async function generateApprovalDrawingAction(input: { orderId?: unknown; itemId?: unknown; itemKey?: unknown; onlyMissing?: unknown }) {
+  return write(
+    async (user) => {
+      const scope = approvalScope(input?.orderId, input?.itemId);
+      if (typeof input?.itemKey === 'string' && input.itemKey) {
+        const d = await generateApprovalDrawing(scope, input.itemKey, user);
+        return { generated: 1, drawings: [d], skipped: [] as string[] };
+      }
+      return generateApprovalDrawings(scope, user, { onlyMissing: input?.onlyMissing === true });
+    },
+    { roles: rolesWith('drawings.edit'), fallback: 'Could not generate the drawing for approval' },
+  );
+}
+/** DRAFT / COMMENTS -> SUBMITTED: { submittedTo, submittedAt }. */
+export async function submitApprovalDrawingAction(id: unknown, input: unknown) {
+  const o = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+  return write((user) => submitApprovalDrawing(toId(id, 'drawing'), o, user), { roles: rolesWith('drawings.edit') });
+}
+/** Client comments { remarks }: status COMMENTS and the next revision generated with the remarks. */
+export async function clientCommentsAction(id: unknown, input: unknown) {
+  const o = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+  return write((user) => recordClientComments(toId(id, 'drawing'), o, user), { roles: rolesWith('drawings.edit'), fallback: 'Could not record the comments' });
+}
+/** FormData: id, approvalRef, approvalDate, remarks?, drawingNo?, file (the client's signed copy -> APPROVED drawing file). */
+export async function clientApprovalAction(form: FormData) {
+  return write(
+    async (user) => {
+      if (!(form instanceof FormData)) throw new UserError('No file.');
+      return recordClientApproval(form, user);
+    },
+    { roles: rolesWith('drawings.edit'), fallback: 'Could not record the approval' },
+  );
 }

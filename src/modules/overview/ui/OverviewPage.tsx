@@ -126,6 +126,11 @@ export function OverviewPage({ role = 'Guest' }: { role?: string } = {}) {
           tone={stats?.unmappedProduction ? 'amber' : undefined}
           onClick={() => window.location.assign('/production/daily')}
         />
+        <Kpi
+          label="Drawings awaiting client approval > 7 d"
+          value={stats ? fmtNum(stats.approvalOverdue, 0) : '–'}
+          tone={stats?.approvalOverdue ? 'amber' : undefined}
+        />
       </div>
 
       <section className="rounded-xl border border-slate-200 bg-white p-4">

@@ -9,6 +9,7 @@ import { Badge } from '@/modules/rm/ui/parts';
 import type { DrawingDocGroup } from '../types';
 import { DrawingLink } from './DrawingLink';
 import { UploadDrawingDialog } from './UploadDrawingDialog';
+import { ApprovalDrawingsPanel } from './ApprovalDrawingsPanel';
 
 /**
  * "PO documents" (Puja's mail 9, point 3): PO copy, GTP, approved drawings and production drawings,
@@ -73,6 +74,7 @@ export function PoDocumentsList({ orderId, role }: { orderId: number; role: stri
           </div>
         );
       })}
+      <ApprovalDrawingsPanel orderId={orderId} role={role} compact />
       {upload && (
         <UploadDrawingDialog
           orderId={orderId}

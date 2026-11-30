@@ -76,6 +76,8 @@ export interface OverviewStats {
   highFlags: number;
   /** Daily production entries "Manual – to be mapped" (BOM not loaded when entered). */
   unmappedProduction: number;
+  /** Drawings for approval submitted to the client and awaiting approval for more than 7 days. */
+  approvalOverdue: number;
   /** Orders per status, every status in ORDER_STATUSES order (0 included). */
   funnel: { status: string; orders: number; mt: number }[];
 }
