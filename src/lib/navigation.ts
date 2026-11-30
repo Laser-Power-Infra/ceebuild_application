@@ -2,6 +2,7 @@ import type { LucideIcon } from 'lucide-react';
 import {
   Building,
   Calculator,
+  ClipboardCheck,
   Cog,
   DraftingCompass,
   Library,
@@ -69,6 +70,7 @@ export const NAV_GROUPS: NavGroup[] = [
     label: 'Orders & Planning',
     items: [
       { key: 'orders', label: 'Orders', icon: Package, href: '/orders' },
+      { key: 'part-validation', label: 'Part Validation', icon: ClipboardCheck, href: '/planning/validation' },
       { key: 'rm-indent', label: 'RM Indent', icon: Ruler, href: '/planning/indent' },
       { key: 'rm-receipt', label: 'RM Receipt & Re-plan', icon: PackageCheck, href: '/planning/receipt' },
       { key: 'store-stock', label: 'Store Stock (offcuts)', icon: Layers, href: '/planning/store-stock' },

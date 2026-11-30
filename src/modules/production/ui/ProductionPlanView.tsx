@@ -5,6 +5,8 @@ import { Plus, Printer, RefreshCw, Trash2 } from 'lucide-react';
 import { Kpi, fmtNum } from '@/components/ServerTable';
 import { Modal, FormError, fieldCls, labelCls } from '@/components/Modal';
 import { Button } from '@/components/ui/button';
+import { latestLink } from '@/lib/drawingmap/links';
+import { DrawingNoLink } from '@/modules/drawingmap/ui/DrawingLink';
 import {
   bookJobLineAction,
   closeCardAction,
@@ -39,7 +41,7 @@ function printJobCard(plan: PlanView, jobs: JobView[]) {
       const lines = j.lines
         .map(
           (l) =>
-            `<tr><td>${esc(l.markNo)}<br><small>${esc(l.drawingNo ?? '')} ${l.drawingRev ? `rev ${esc(l.drawingRev)}` : ''} ${esc(l.memberName ?? '')}</small></td><td>${l.lengthMm ?? ''}</td><td>${l.piecesPlanned}</td><td>${l.steps
+            `<tr><td>${esc(l.markNo)}<br><small>${l.drawingNo ? `<a href="${esc(window.location.origin + latestLink('APPROVED', l.drawingNo))}">${esc(l.drawingNo)}</a>` : ''} ${l.drawingRev ? `rev ${esc(l.drawingRev)}` : ''} ${esc(l.memberName ?? '')}</small></td><td>${l.lengthMm ?? ''}</td><td>${l.piecesPlanned}</td><td>${l.steps
               .filter((s) => s.key !== 'CUT')
               .map((s) => `${esc(s.label)}: ${s.perPiece}/pc = ${s.planned}`)
               .join('<br>')}</td><td>${l.holdReason ? `<b>HOLD:</b> ${esc(l.holdReason)}` : ''}</td></tr>`,
@@ -264,7 +266,7 @@ export function ProductionPlanView({ orderId, role, onChanged }: { orderId: numb
                     <td className="px-2 py-1">
                       <div className="font-semibold">{line.markNo}</div>
                       <div className="text-slate-500">
-                        {line.drawingNo ?? '–'} {line.drawingRev ? `rev ${line.drawingRev}` : ''} · {line.memberName ?? ''}
+                        <DrawingNoLink drawingNo={line.drawingNo} orderId={orderId} /> {line.drawingRev ? `rev ${line.drawingRev}` : ''} · {line.memberName ?? ''}
                       </div>
                     </td>
                     <td className="px-2 py-1 tabular-nums">{line.lengthMm}</td>

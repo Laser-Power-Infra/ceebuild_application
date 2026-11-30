@@ -19,6 +19,7 @@ import {
   updateLot,
 } from '@/modules/rm/server/receipts';
 import { generateProductionPlan } from '@/modules/production/server/jobs';
+import { checkIndentGate } from '@/modules/drawingmap/server/validation';
 
 const obj = (v: unknown) => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {});
 
@@ -29,8 +30,14 @@ export async function listOrderIndentsAction(orderId: unknown) {
 export async function generateIndentAction(orderId: unknown, strategy: unknown, remarks: unknown) {
   return write((user) => generateIndent(toId(orderId, 'order'), strategy, remarks, user), { fallback: 'Could not generate the indent' });
 }
-export async function issueIndentAction(id: unknown) {
-  return write((user) => issueIndent(toId(id, 'indent'), user));
+/** Issue: drawing gate + production validation first (MD review 28-11); `override` = Admin remark for the drawing gate. */
+export async function issueIndentAction(id: unknown, override?: unknown) {
+  return write(async (user) => {
+    const gate = await checkIndentGate(toId(id, 'indent'), override, user);
+    const r = await issueIndent(toId(id, 'indent'), user);
+    await gate.log();
+    return r;
+  });
 }
 export async function cancelIndentAction(id: unknown, reason: unknown) {
   return write((user) => cancelIndent(toId(id, 'indent'), reason, user));

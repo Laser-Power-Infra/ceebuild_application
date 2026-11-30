@@ -9,6 +9,7 @@ import { getOrderPoAction, runIndentJobAction, setHoldAction, updateOrderPoField
 import type { OrderPoView } from '../types';
 import { ChecksPanel, DocViewer, GROUP_LABELS, PoField, PoLinesTable } from './shared';
 import { PoProgressSection } from './PoProgressSection';
+import { PoDocumentsList } from '@/modules/drawingmap/ui/PoDocumentsList';
 
 const JOB_LABEL: Record<string, string> = {
   ON_HOLD: 'On hold',
@@ -177,6 +178,7 @@ export function OrderPoTab({ orderId, role, onChanged }: { orderId: number; role
         <div className="flex flex-col gap-4">
           <section aria-label="PO documents" className="flex flex-col gap-2">
             <h2 className="text-sm font-semibold">PO copy and documents</h2>
+            <PoDocumentsList orderId={orderId} role={role} />
             {view.documents.length ? <DocViewer docs={view.documents} active={doc} onActive={setDoc} /> : <p className="text-xs text-slate-500">No documents stored.</p>}
           </section>
           <section aria-label="Edit log" className="flex flex-col gap-2">

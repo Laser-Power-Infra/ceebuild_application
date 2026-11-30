@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { UserError } from '@/lib/actionResult';
 import { classifyFab } from '@/lib/costing/fab';
+import { sectionKey } from '@/lib/bom/parse';
 import { buildFabModel, codeOf, itemCodeOf, type FabBom, type FabModel } from '@/lib/fabdrawing/model';
 import { renderFabPdf, sheetPlan } from '@/lib/fabdrawing/render';
 import { activeStandards } from './standards';
@@ -105,7 +106,9 @@ export async function generateFabDrawings(bomId: number, opts: { itemCode?: unkn
   const bytes = await renderFabPdf(model);
   const pageCount = sheetPlan(model).total;
   const hash = cuttingHash(model);
-  const snapshot = { standards, geometry: features, geometryReusedFromBom: reusedFrom, decisions: model.decisions, toConfirm: model.toConfirm, marks: [...new Set(model.cutting.flatMap((g) => g.rows.map((r) => r.markNo.toUpperCase())))] } as object;
+  const snapshot = { standards, geometry: features, geometryReusedFromBom: reusedFrom, decisions: model.decisions, toConfirm: model.toConfirm, marks: [...new Set(model.cutting.flatMap((g) => g.rows.map((r) => r.markNo.toUpperCase())))],
+    // Per-mark cut rows: the item mapping compares them with the order BOM (MD review 28-11).
+    cutting: model.cutting.flatMap((g) => g.rows.map((r) => ({ markNo: r.markNo.toUpperCase(), sectionKey: sectionKey(r.section), section: r.section, lengthMm: r.lengthMm, qtyPerSet: r.qtyPerSet }))) } as object;
 
   const data = {
     itemBomId: bom.id,

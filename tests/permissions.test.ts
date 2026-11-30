@@ -63,6 +63,9 @@ test('existing roles keep their access', () => {
       assert.ok(can('User', cap), `User ${cap}`);
       assert.ok(can('Viewer', cap), `Viewer ${cap}`);
       assert.ok(can('Guest', cap) && can(null, cap), `Guest ${cap}`); // viewing is public
+    } else if (cap === 'drawings.file') {
+      // Drawing files open inside the app for signed-in users only (MD review 28-11), Viewer included.
+      assert.ok(can('Viewer', cap) && can('Production', cap) && !can('Guest', cap), cap);
     } else {
       assert.ok(!can('Viewer', cap), `Viewer ${cap}`);
       assert.ok(!can('Guest', cap), `Guest ${cap}`);

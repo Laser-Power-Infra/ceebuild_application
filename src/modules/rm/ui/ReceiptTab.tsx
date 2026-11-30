@@ -30,6 +30,7 @@ import {
 } from '../columns';
 import { Badge, Card, Notice, PatternTable, SimpleTable, type Tone } from './parts';
 import { DECISION_TONE, LotMappingPanel } from './LotMappingPanel';
+import { MarkDrawingIndex } from '@/modules/drawingmap/ui/MarkDrawingIndex';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const LEN_TONE: Record<string, Tone> = { OK: 'green', SHORT: 'red', OVER_TOL: 'amber' };
@@ -175,6 +176,7 @@ export function ReceiptTab({ orderId, role, onChanged }: { orderId: number; role
       </Card>
 
       <LotMappingPanel receipts={receipts} mapping={mapping} />
+      <MarkDrawingIndex orderId={orderId} />
 
       <Card
         title="Cutting plan on RM received (re-plan)"

@@ -1,5 +1,6 @@
 'use client';
 
+import { latestLink } from '@/lib/drawingmap/links';
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { AlertTriangle, ArrowLeft, BookPlus, CheckCircle2, FileSpreadsheet, Library, Lock, Pencil, Plus, RefreshCw, Trash2, Unlock } from 'lucide-react';
@@ -340,8 +341,8 @@ function BomCard({ data, bom, canEdit, role, reload, onError, onNew }: { data: D
           </div>
           <p className="text-xs text-slate-700">
             Drawing: <b>{bom.drawingRef || bom.fileName || '–'}</b>
-            {bom.drawing?.fileLink && (
-              <a href={bom.drawing.fileLink} target="_blank" rel="noreferrer" className="ml-1 text-blue-800 underline">open</a>
+            {bom.drawing && (
+              <a href={latestLink('APPROVED', bom.drawing.drawingNo)} target="_blank" rel="noreferrer" className="ml-1 text-blue-800 underline">open</a>
             )}
             {bom.drawing?.status === 'SUPERSEDED' && <span className="ml-1 font-semibold text-rose-800">(drawing since superseded)</span>} · Structure type: <b>{bom.structureType ?? '–'}</b> · {counts.costed} structure/bought-out, {counts.nb} nuts &amp; bolts, {counts.excluded} excluded
           </p>
@@ -515,10 +516,6 @@ function BomCard({ data, bom, canEdit, role, reload, onError, onNew }: { data: D
               <div>
                 <label className={labelCls} htmlFor="l-date">Approval date</label>
                 <input id="l-date" type="date" className={fieldCls} value={lib.approvalDate} onChange={(e) => setLib({ ...lib, approvalDate: e.target.value })} />
-              </div>
-              <div>
-                <label className={labelCls} htmlFor="l-link">File link (Laser Drive)</label>
-                <input id="l-link" className={fieldCls} value={lib.fileLink} onChange={(e) => setLib({ ...lib, fileLink: e.target.value })} />
               </div>
             </div>
             <div className="flex justify-end gap-2">
