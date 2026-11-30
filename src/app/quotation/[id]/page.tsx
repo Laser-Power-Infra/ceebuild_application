@@ -148,6 +148,8 @@ export default function QuotationPage({ params }: { params: Promise<{ id: string
           letterRendering: true,
           scrollY: 0,
           scrollX: 0,
+          // Internal checks (manual price, unit mismatch, finish missing) are shown on screen only, never in the customer's PDF.
+          ignoreElements: (el: Element) => el.classList?.contains('pdf-hide'),
         },
         jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
         pagebreak: {
@@ -272,6 +274,21 @@ export default function QuotationPage({ params }: { params: Promise<{ id: string
           <span>{notification}</span>
         </div>
       )}
+
+      {/* Internal checks: on screen only (never in the PDF / print). */}
+      {(() => {
+        const manual = items.filter((i) => i.manualPrice && !i.manualPrice.approvedBy).length;
+        const unit = items.filter((i) => i.offer?.mismatch || (i.offer && !i.offer.same && i.offer.rate !== null)).length;
+        const finish = items.filter((i) => !i.separateLine && !isFinish(i.finish)).length;
+        if (!manual && !unit && !finish) return null;
+        return (
+          <div className="pdf-hide w-full max-w-4xl mb-3 rounded-xl border border-rose-300 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-800 print:hidden">
+            Internal check (not printed in the PDF):{manual ? ` ${manual} line(s) manual – Admin approval pending;` : ''}
+            {unit ? ` ${unit} line(s) not quoted in the enquiry unit;` : ''}
+            {finish ? ` ${finish} line(s) finish not specified;` : ''} confirm before sending this offer to the customer.
+          </div>
+        );
+      })()}
 
       {/* Top Action Bar (Hidden on Print) */}
       <div className="w-full max-w-4xl mb-6 flex flex-wrap items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-300 shadow-md print:hidden">
@@ -521,7 +538,7 @@ export default function QuotationPage({ params }: { params: Promise<{ id: string
                             {item.ourItemName || '-'}
                             {/* Puja 30-11: the offer states the same finish as the enquiry. */}
                             {!item.separateLine && (
-                              <div className={`text-[9.5px] font-semibold ${isFinish(item.finish) ? 'text-slate-700' : 'text-rose-700'}`}>
+                              <div className={`text-[9.5px] font-semibold ${isFinish(item.finish) ? 'text-slate-700' : 'pdf-hide print:hidden text-rose-700'}`}>
                                 {isFinish(item.finish) ? `Finish: ${FINISH_LABEL[item.finish]}${item.finish === 'OTHER' && item.finishNote ? ` – ${item.finishNote}` : ''}` : FINISH_NOT_SPECIFIED}
                               </div>
                             )}
@@ -536,11 +553,11 @@ export default function QuotationPage({ params }: { params: Promise<{ id: string
                           <td className="p-1.5 border border-blue-300 text-center font-extrabold text-blue-900">
                             {/* Puja 30-11: rate in the enquiry's unit; kg working beside it; never a silent per-kg rate. */}
                             {item.offer?.mismatch ? (
-                              <div className="text-[9px] font-semibold text-rose-700">Unit mismatch – conversion missing</div>
+                              <div className="pdf-hide print:hidden text-[9px] font-semibold text-rose-700">Unit mismatch – conversion missing</div>
                             ) : item.offer && !item.offer.same && item.offer.rate !== null ? (
                               <>
                                 {inr(item.offer.rate)}
-                                <div className="text-[9px] font-semibold text-rose-700">quoted per {item.uomOfQtn} – re-apply in {item.uom}</div>
+                                <div className="pdf-hide print:hidden text-[9px] font-semibold text-rose-700">quoted per {item.uomOfQtn} – re-apply in {item.uom}</div>
                               </>
                             ) : (
                               item.price || '-'
@@ -549,7 +566,7 @@ export default function QuotationPage({ params }: { params: Promise<{ id: string
                               <div className="text-[8.5px] font-medium text-slate-600 leading-tight">{item.offer.working.split(';')[0]}</div>
                             )}
                             {item.manualPrice && (
-                              <div className="text-[9px] font-semibold text-rose-700 print:text-rose-700">manual – not system costed</div>
+                              <div className="pdf-hide print:hidden text-[9px] font-semibold text-rose-700">manual – not system costed · Admin approval pending</div>
                             )}
                           </td>
                           <td className="p-1.5 border border-blue-300 text-center font-bold text-slate-700 whitespace-nowrap">
