@@ -1,0 +1,59 @@
+'use server';
+
+import { read, write, toId, UserError } from '@/lib/actionResult';
+import { rolesWith } from '@/lib/auth/permissions';
+import { assertCan } from '@/lib/useCanEdit';
+import { loadMapping } from '@/modules/drawingmap/server/load';
+import { orderDrawingDocs, uploadDrawingFile } from '@/modules/drawingmap/server/files';
+import { acceptLines, correctLine, resetLine, validationQueue } from '@/modules/drawingmap/server/validation';
+
+/** Item mapping of the order (BOM line -> approved drawing -> production drawing -> indent / job card). */
+export async function orderMappingAction(orderId: unknown, indentId?: unknown) {
+  return read(async () => {
+    await assertCan('orders.view');
+    return loadMapping(toId(orderId, 'order'), { indentId: indentId ? toId(indentId, 'indent') : undefined });
+  });
+}
+
+/** PO documents: PO copy, GTP, approved and production drawings (latest + superseded history). */
+export async function orderDrawingDocsAction(orderId: unknown) {
+  return read(async () => {
+    await assertCan('orders.view');
+    const id = toId(orderId, 'order');
+    const m = await loadMapping(id);
+    const nos = [...new Set(m.rows.flatMap((r) => [r.approvedNo, r.production?.drawingNo]).filter((x): x is string => !!x))];
+    const boms = [...new Set(m.rows.map((r) => r.itemBomId).filter((x): x is number => !!x))];
+    return orderDrawingDocs(id, nos, boms);
+  });
+}
+
+/** Upload an approved / production drawing or GTP (FormData, see uploadDrawingFile). */
+export async function uploadDrawingFileAction(form: FormData) {
+  return write(
+    async (user) => {
+      if (!(form instanceof FormData)) throw new UserError('No file.');
+      return uploadDrawingFile(form, user);
+    },
+    { roles: rolesWith('drawings.edit'), fallback: 'Could not store the drawing' },
+  );
+}
+
+/** Production accepts BOM lines of the part list. */
+export async function acceptPartLinesAction(orderId: unknown, pieceIds: unknown) {
+  return write((user) => acceptLines(toId(orderId, 'order'), pieceIds, user), { roles: rolesWith('parts.validate') });
+}
+/** Production corrects a BOM line (length / total qty) with a remark. */
+export async function correctPartLineAction(orderId: unknown, pieceId: unknown, input: unknown) {
+  const o = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+  return write((user) => correctLine(toId(orderId, 'order'), toId(pieceId, 'line'), o, user), { roles: rolesWith('parts.validate') });
+}
+export async function resetPartLineAction(orderId: unknown, pieceId: unknown) {
+  return write((user) => resetLine(toId(orderId, 'order'), toId(pieceId, 'line'), user), { roles: rolesWith('parts.validate') });
+}
+/** Orders whose part list waits for production's validation. */
+export async function validationQueueAction() {
+  return read(async () => {
+    await assertCan('orders.view');
+    return validationQueue();
+  });
+}

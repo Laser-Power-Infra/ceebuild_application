@@ -1893,3 +1893,69 @@ model RegisterImportRun {
 
   @@map("register_import_runs")
 }
+
+// ---- M14 item mapping (MD review 28-11-2026): drawing files linked automatically to BOM lines,
+// and production's line-by-line validation of the part list before an indent is issued.
+
+// One drawing file kept in the app (opened only through /api/drawings/open, signed in). Linked to
+// BOM lines by drawing no. / sheet / marks; a newer upload of the same drawing + sheet supersedes it.
+model DrawingFile {
+  id                Int      @id @default(autoincrement())
+  // APPROVED (party / department drawing) | PRODUCTION (part / item drawing) | GTP
+  kind              String
+  // null = library file (any order of that drawing no.)
+  orderId           Int?     @map("order_id")
+  approvedDrawingId Int?     @map("approved_drawing_id")
+  drawingNo         String   @map("drawing_no")
+  // PRODUCTION: the approved drawing it is made from.
+  basisDrawingNo    String?  @map("basis_drawing_no")
+  revision          String   @default("0")
+  sheet             String?
+  // Marks shown on this file, comma separated, upper case; null = whole drawing / item (assembly) drawing.
+  marks             String?
+  fileName          String   @map("file_name")
+  s3Key             String   @map("s3_key")
+  mimeType          String?  @map("mime_type")
+  sizeBytes         Int?     @map("size_bytes")
+  // CURRENT | SUPERSEDED
+  status            String   @default("CURRENT")
+  supersededById    Int?     @map("superseded_by_id")
+  // UPLOAD | ORDER_DOCUMENT (picked up from the PO mail / intake)
+  source            String   @default("UPLOAD")
+  orderDocumentId   Int?     @unique @map("order_document_id")
+  uploadedById      Int?     @map("uploaded_by_id")
+  uploadedByName    String?  @map("uploaded_by_name")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  @@index([drawingNo])
+  @@index([basisDrawingNo])
+  @@index([orderId])
+  @@map("drawing_files")
+}
+
+// Production's answer for one BOM line (part) of the order: ACCEPTED, or CORRECTION (BOM length / qty
+// changed, with remark). Valid while the line and the drawing revisions are as they were validated.
+model PartValidation {
+  id              Int      @id @default(autoincrement())
+  orderId         Int      @map("order_id")
+  bomUploadId     Int      @map("bom_upload_id")
+  bomPieceId      Int      @unique @map("bom_piece_id")
+  markNo          String?  @map("mark_no")
+  sectionKey      String?  @map("section_key")
+  lengthMm        Int?     @map("length_mm")
+  totalQty        Decimal? @map("total_qty") @db.Decimal(14, 3)
+  // ACCEPTED | CORRECTION
+  status          String
+  remark          String?
+  // CORRECTION: the values before, {lengthMm, totalQty}
+  before          Json?
+  // Drawing revisions seen when validated, e.g. "EPC-PD-2023-HT-015 r0 | CB/SBPDCL/HT015 r1"
+  drawingRefs     String?  @map("drawing_refs")
+  validatedById   Int?     @map("validated_by_id")
+  validatedByName String?  @map("validated_by_name")
+  validatedAt     DateTime @default(now()) @map("validated_at")
+
+  @@index([orderId])
+  @@index([bomUploadId])
+  @@map("part_validations")
+}

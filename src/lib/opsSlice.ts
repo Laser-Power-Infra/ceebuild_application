@@ -34,6 +34,7 @@ export type OrderTab =
   | 'summary'
   | 'po'
   | 'bom'
+  | 'mapping'
   | 'indent'
   | 'receipt'
   | 'production'

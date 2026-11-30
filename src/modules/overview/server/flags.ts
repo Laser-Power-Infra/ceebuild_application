@@ -209,6 +209,17 @@ function inspectionFlagsSql(): Prisma.Sql {
   FROM inspection_calls ic JOIN orders o ON o.id = ic.order_id
   WHERE o.cancel_status IS NULL AND ic.status IN ('SCHEDULED', 'INSPECTED') AND ic.scheduled_date IS NOT NULL
     AND (ic.scheduled_date < CURRENT_DATE OR (ic.readiness_date IS NOT NULL AND ic.scheduled_date > ic.readiness_date + 2))
+
+  UNION ALL
+  -- Part list to validate (MD review 28-11): a draft primary indent stays Unvalidated until production
+  -- (Satya) confirms every BOM line behind it. Shown to him in the Control Tower and the order summary.
+  SELECT r.order_id, 'PARTS_TO_VALIDATE', 'medium', 'Part list to validate (production)',
+         count(*)::int || ' BOM line(s) behind draft indent ' || r.indent_no || ' not yet validated by production.',
+         r.created_at::date, 'mapping'
+  FROM rm_indents r JOIN bom_pieces p ON p.upload_id = r.bom_upload_id
+  WHERE r.id = (SELECT max(x.id) FROM rm_indents x WHERE x.order_id = r.order_id AND x.status = 'DRAFT' AND x.kind = 'PRIMARY')
+    AND NOT EXISTS (SELECT 1 FROM part_validations v WHERE v.bom_piece_id = p.id)
+  GROUP BY r.order_id, r.indent_no, r.created_at
   `;
 }
 

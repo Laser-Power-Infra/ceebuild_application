@@ -1,0 +1,221 @@
+import 'server-only';
+import { Prisma } from '@prisma/client';
+import { prisma } from '@/lib/prisma';
+import { auditUser, type AuthUser } from '@/lib/auth/server';
+import { UserError } from '@/lib/actionResult';
+import { can } from '@/lib/auth/permissions';
+import { issueBlockers } from '@/lib/drawingmap/mapping';
+import { loadMapping } from './load';
+import type { ValidationQueueRow } from '../types';
+
+// Validation before issue (MD review 28-11, point 5): production (Satya) confirms the part list of the
+// order line by line – Accepted, or Correction with remark (the BOM line's length / qty is changed and
+// logged). A draft indent stays "Unvalidated" until every line is confirmed; only then can it be issued.
+
+const r3 = (n: number) => Math.round(n * 1000) / 1000;
+const dec = (d: Prisma.Decimal | null) => (d === null ? null : d.toNumber());
+
+async function issuedIndentOn(uploadId: number) {
+  return prisma.rmIndent.findFirst({ where: { bomUploadId: uploadId, status: 'ISSUED', kind: 'PRIMARY' }, select: { indentNo: true } });
+}
+
+/** Accept BOM lines (one or many). Lines with drawing flags must be resolved first. */
+export async function acceptLines(orderId: number, pieceIdsIn: unknown, user: AuthUser) {
+  const ids = [...new Set((Array.isArray(pieceIdsIn) ? pieceIdsIn : [pieceIdsIn]).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+  if (ids.length === 0) throw new UserError('Choose the lines to accept.');
+  const m = await loadMapping(orderId);
+  if (!m.bomUploadId) throw new UserError('This order has no BOM.');
+  const rows = m.rows.filter((r) => ids.includes(r.pieceId));
+  if (rows.length !== ids.length) throw new UserError('Some lines are not on the current BOM of this order: reload.');
+  const flagged = rows.filter((r) => r.blocking);
+  if (flagged.length) throw new UserError(`Resolve the drawing flags first (${flagged.slice(0, 5).map((r) => `${r.markNo}: ${r.flags.find((f) => f.blocking)?.text}`).join('; ')}).`);
+  const issued = await issuedIndentOn(m.bomUploadId);
+  if (issued) throw new UserError(`Indent ${issued.indentNo} is already issued on this BOM.`);
+  await prisma.$transaction(async (tx) => {
+    for (const r of rows) {
+      const data = {
+        orderId,
+        bomUploadId: m.bomUploadId!,
+        markNo: r.markNo,
+        sectionKey: r.sectionKey,
+        lengthMm: r.lengthMm,
+        totalQty: r.totalQty,
+        status: 'ACCEPTED',
+        remark: null,
+        before: Prisma.JsonNull,
+        drawingRefs: r.drawingRefs,
+        validatedById: user.id,
+        validatedByName: user.name,
+        validatedAt: new Date(),
+      };
+      const v = await tx.partValidation.upsert({ where: { bomPieceId: r.pieceId }, create: { ...data, bomPieceId: r.pieceId }, update: data });
+      await tx.editLog.create({
+        data: { tableName: 'part_validations', recordId: v.id, fieldName: 'status', oldValue: r.validation ? r.validation.status : 'PENDING', newValue: `ACCEPTED ${r.markNo} (${r.drawingRefs})`, ...auditUser(user) },
+      });
+    }
+  });
+  return { accepted: rows.length };
+}
+
+/**
+ * Correction with remark: production changes the BOM line's length and / or total qty. The BOM
+ * piece is updated (weights recalculated) and every change is logged; the line counts as validated
+ * with the new values. A draft indent made before the correction must be generated again.
+ */
+export async function correctLine(orderId: number, pieceId: number, input: { lengthMm?: unknown; totalQty?: unknown; remark?: unknown }, user: AuthUser) {
+  const remark = String(input.remark ?? '').trim().slice(0, 1000);
+  if (!remark) throw new UserError('Write the remark: what is wrong and what it should be.');
+  const len = input.lengthMm === '' || input.lengthMm === null || input.lengthMm === undefined ? null : Number(input.lengthMm);
+  const qty = input.totalQty === '' || input.totalQty === null || input.totalQty === undefined ? null : Number(input.totalQty);
+  if (len !== null && (!Number.isInteger(len) || len <= 0 || len > 30000)) throw new UserError('Length must be whole mm (1-30000).');
+  if (qty !== null && (!Number.isInteger(qty) || qty < 0)) throw new UserError('Total qty must be a whole number.');
+  const piece = await prisma.bomPiece.findUnique({ where: { id: pieceId } });
+  if (!piece || piece.orderId !== orderId) throw new UserError('BOM line not found on this order.');
+  const latest = await prisma.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true } });
+  if (latest?.id !== piece.uploadId) throw new UserError('This line is not on the current BOM of the order.');
+  const issued = await issuedIndentOn(piece.uploadId);
+  if (issued) throw new UserError(`Indent ${issued.indentNo} is already issued on this BOM: corrections go through a cancellation / new indent.`);
+
+  const newLen = len ?? piece.lengthMm;
+  const oldQty = dec(piece.totalQty);
+  const newQty = qty ?? oldQty;
+  const sets = dec(piece.sets);
+  const kgm = dec(piece.kgPerM);
+  const changes: [string, unknown, unknown][] = [];
+  const data: Prisma.BomPieceUpdateInput = {};
+  if (newLen !== piece.lengthMm) {
+    data.lengthMm = newLen;
+    changes.push(['length_mm', piece.lengthMm, newLen]);
+  }
+  if (newQty !== oldQty) {
+    data.totalQty = newQty;
+    changes.push(['total_qty', oldQty, newQty]);
+    if (sets && newQty !== null) {
+      data.qtyPerSet = r3(newQty / sets);
+      changes.push(['qty_per_set', dec(piece.qtyPerSet), r3(newQty / sets)]);
+    }
+  }
+  if (changes.length && kgm && newLen) {
+    data.unitWtKg = r3((kgm * newLen) / 1000);
+    if (newQty !== null) data.totalWtKg = r3((kgm * newLen * newQty) / 1000);
+  }
+
+  return prisma.$transaction(async (tx) => {
+    if (changes.length) {
+      await tx.bomPiece.update({ where: { id: pieceId }, data });
+      for (const [field, o, n] of changes) {
+        await tx.editLog.create({
+          data: { tableName: 'bom_pieces', recordId: pieceId, fieldName: field, oldValue: o === null ? null : String(o), newValue: `${n} (correction by production: ${remark})`, ...auditUser(user) },
+        });
+      }
+    }
+    // Drawing references as they are now (the correction itself does not change the drawings).
+    const m = await loadMapping(orderId, { sync: false, db: tx });
+    const row = m.rows.find((r) => r.pieceId === pieceId);
+    const vdata = {
+      orderId,
+      bomUploadId: piece.uploadId,
+      markNo: piece.markNo,
+      sectionKey: piece.sectionKey,
+      lengthMm: newLen,
+      totalQty: newQty,
+      status: 'CORRECTION',
+      remark,
+      before: { lengthMm: piece.lengthMm, totalQty: oldQty } as Prisma.InputJsonValue,
+      drawingRefs: row?.drawingRefs ?? null,
+      validatedById: user.id,
+      validatedByName: user.name,
+      validatedAt: new Date(),
+    };
+    const v = await tx.partValidation.upsert({ where: { bomPieceId: pieceId }, create: { ...vdata, bomPieceId: pieceId }, update: vdata });
+    await tx.editLog.create({
+      data: {
+        tableName: 'part_validations',
+        recordId: v.id,
+        fieldName: 'status',
+        oldValue: 'PENDING',
+        newValue: `CORRECTION ${piece.markNo ?? ''}: ${changes.length ? changes.map(([f, o, n]) => `${f} ${o} -> ${n}`).join(', ') : 'no value change'} – ${remark}`,
+        ...auditUser(user),
+      },
+    });
+    return { id: v.id, changed: changes.length };
+  }, { timeout: 30_000 });
+}
+
+/** Withdraw a line's validation (back to pending). */
+export async function resetLine(orderId: number, pieceId: number, user: AuthUser) {
+  const v = await prisma.partValidation.findUnique({ where: { bomPieceId: pieceId } });
+  if (!v || v.orderId !== orderId) throw new UserError('This line has no validation.');
+  if (await issuedIndentOn(v.bomUploadId)) throw new UserError('The indent on this BOM is already issued.');
+  await prisma.$transaction([
+    prisma.partValidation.delete({ where: { id: v.id } }),
+    prisma.editLog.create({ data: { tableName: 'part_validations', recordId: v.id, fieldName: 'DELETED', oldValue: JSON.stringify({ ...v, totalQty: dec(v.totalQty) }), newValue: 'PENDING (validation withdrawn)', ...auditUser(user) } }),
+  ]);
+  return { id: v.id };
+}
+
+// ------------------------------------------------------------------ issue gate
+
+/**
+ * Before a primary indent is issued: no BOM line flagged "Drawing mapping missing" / mismatched /
+ * revised (Admin may override with a remark, audited), and the indent validated by production
+ * (no override). Returns the audit to write once the issue went through.
+ */
+export async function checkIndentGate(indentId: number, overrideIn: unknown, user: AuthUser) {
+  const ind = await prisma.rmIndent.findUnique({ where: { id: indentId }, select: { id: true, orderId: true, kind: true, status: true, indentNo: true } });
+  if (!ind) throw new UserError('Indent not found.');
+  const none = { log: async () => undefined };
+  if (ind.kind !== 'PRIMARY' || ind.status !== 'DRAFT') return none;
+  const override = String(overrideIn ?? '').trim().slice(0, 500);
+  if (override && !can(user.role, 'indent.gateOverride')) throw new UserError('Only an Admin can override the drawing mapping gate.');
+  const m = await loadMapping(ind.orderId, { indentId, sync: false });
+  if (!m.indent) throw new UserError('Indent not found.');
+  const blockers = issueBlockers(m.rows, m.indent.validation, !!override);
+  if (blockers.length) throw new UserError(`${ind.indentNo} cannot be issued: ${blockers.join(' ')}${!override && m.totals.blocking && can(user.role, 'indent.gateOverride') ? ' (Admin: issue with override remark from the Drawing check panel.)' : ''}`);
+  const flagged = m.rows.filter((r) => r.blocking);
+  if (!override || flagged.length === 0) return none;
+  return {
+    log: async () => {
+      await prisma.editLog.create({
+        data: {
+          tableName: 'rm_indents',
+          recordId: indentId,
+          fieldName: 'GATE_OVERRIDE',
+          oldValue: `${flagged.length} flagged BOM line(s): ${flagged
+            .slice(0, 40)
+            .map((r) => `${r.markNo} [${r.flags.filter((f) => f.blocking).map((f) => f.code).join('/')}]`)
+            .join(', ')}`,
+          newValue: `Issued with Admin override: ${override}`,
+          ...auditUser(user),
+        },
+      });
+    },
+  };
+}
+
+// ------------------------------------------------------------------ Satya's queue
+
+/** Orders with a draft primary indent whose part list is not fully validated (the "Validation" view). */
+export async function validationQueue(): Promise<ValidationQueueRow[]> {
+  const rows = await prisma.$queryRaw<{ orderId: number; poNumber: string; client: string | null; indentNo: string; lines: number; done: number; since: Date }[]>(Prisma.sql`
+    SELECT o.id AS "orderId", o.po_number AS "poNumber", coalesce(nullif(o.client, ''), d.party_name) AS client, r.indent_no AS "indentNo",
+           count(p.id)::int AS lines, count(v.id)::int AS done, r.created_at AS since
+    FROM rm_indents r
+    JOIN orders o ON o.id = r.order_id AND o.cancel_status IS NULL
+    JOIN "docket-party-name" d ON d.id = o.docket_id
+    JOIN bom_pieces p ON p.upload_id = r.bom_upload_id
+    LEFT JOIN part_validations v ON v.bom_piece_id = p.id
+    WHERE r.id = (SELECT max(x.id) FROM rm_indents x WHERE x.order_id = r.order_id AND x.status = 'DRAFT' AND x.kind = 'PRIMARY')
+    GROUP BY o.id, o.po_number, o.client, d.party_name, r.indent_no, r.created_at
+    ORDER BY r.created_at`);
+  // Validations that no longer stand (line / drawing revised) count as re-check.
+  const out: ValidationQueueRow[] = [];
+  for (const r of rows) {
+    const m = await loadMapping(r.orderId, { sync: false }).catch(() => null);
+    const recheck = m ? m.rows.filter((x) => x.validationState === 'RECHECK').length : 0;
+    const done = m ? m.totals.validated : r.done;
+    if (done >= r.lines && recheck === 0) continue;
+    out.push({ orderId: r.orderId, poNumber: r.poNumber, client: r.client, indentNo: r.indentNo, lines: r.lines, done, recheck, since: r.since.toISOString() });
+  }
+  return out;
+}

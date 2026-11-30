@@ -22,6 +22,8 @@ const NOT_PRODUCTION: readonly AppRole[] = ['Admin', 'User', 'Viewer', 'Guest'];
 const EDITORS: readonly AppRole[] = ['Admin', 'User'];
 const SHOP_FLOOR: readonly AppRole[] = ['Admin', 'User', 'Production'];
 const ADMIN: readonly AppRole[] = ['Admin'];
+const SIGNED_IN: readonly AppRole[] = ['Admin', 'User', 'Viewer', 'Production'];
+const VALIDATORS: readonly AppRole[] = ['Admin', 'Production'];
 
 export const CAPABILITIES = {
   // ---- viewing
@@ -29,6 +31,7 @@ export const CAPABILITIES = {
   'orders.view': ALL, // order summary, BOM, drawings, delivery dates
   'bom.view': ALL,
   'drawings.view': ALL, // Approved Drawing Library
+  'drawings.file': SIGNED_IN, // open a drawing file (signed in only, /api/drawings/open)
   'sections.view': ALL, // GTP sections
   'indent.view': ALL, // RM indent
   'receipt.view': ALL,
@@ -53,6 +56,7 @@ export const CAPABILITIES = {
   'inspectionCall.raise': SHOP_FLOOR, // raise an inspection call
   'inspection.edit': SHOP_FLOOR, // inspection / MC results
   'machines.status': SHOP_FLOOR, // machine status / availability (not rates)
+  'parts.validate': VALIDATORS, // part list validation before an indent is issued (Satya, MD review 28-11)
 
   // ---- office editors
   'lot.decide': EDITORS, // lot accept / reject / debit note (Production can only request)
@@ -76,6 +80,7 @@ export const CAPABILITIES = {
   'orders.cancel': ADMIN, // cancellation / qty reduction
   'sections.substitute': ADMIN,
   'reservedBars.use': ADMIN, // "Not to be cut" bars, re-plan of reserved bars
+  'indent.gateOverride': ADMIN, // issue an indent whose BOM lines lack drawing mapping / have mismatches (remark, audited)
 } as const satisfies Record<string, readonly AppRole[]>;
 
 export type Capability = keyof typeof CAPABILITIES;
@@ -123,6 +128,7 @@ const NAV_CAPS: Record<string, Capability> = {
   enquiries: 'dockets.view',
   terms: 'dockets.view',
   orders: 'orders.view',
+  'part-validation': 'orders.view',
   'rm-indent': 'indent.view',
   'rm-receipt': 'receipt.view',
   'store-stock': 'stock.view',

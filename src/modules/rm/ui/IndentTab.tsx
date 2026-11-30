@@ -14,6 +14,7 @@ import { Badge, Card, ComparisonTable, LINE_TYPE_LABEL, Notice, PatternTable, Se
 import { can } from '@/lib/auth/permissions';
 import { IndentSummaryView } from './IndentSummary';
 import { IndentLinesTable } from './IndentLinesTable';
+import { IndentDrawingPanel } from '@/modules/drawingmap/ui/IndentDrawingPanel';
 
 export const STATUS_TONE: Record<string, Tone> = { DRAFT: 'amber', ISSUED: 'green', CANCELLED: 'slate' };
 
@@ -193,6 +194,7 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
             )}
           </div>
 
+          {ind.kind === 'PRIMARY' && ind.status !== 'CANCELLED' && <IndentDrawingPanel key={`${ind.id}-${ind.status}`} orderId={orderId} indentId={ind.id} role={role} onIssued={() => void load().then(() => onChanged?.())} />}
           {!ind.settings.confirmed && <Notice tone="amber">Made with planning settings not yet confirmed by the plant (end allowance, buffer %). Regenerate once they are confirmed.</Notice>}
           {ind.warnings.length > 0 && (
             <Notice tone="amber">

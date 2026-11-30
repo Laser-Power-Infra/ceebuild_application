@@ -16,6 +16,7 @@ import { RegisterTable } from '@/modules/registers/ui/RegisterTable';
 import type { RegisterKey } from '@/modules/registers/columns';
 import { OrderSummaryTab } from '@/modules/overview/ui/OrderSummaryTab';
 import { IndentTab } from '@/modules/rm/ui/IndentTab';
+import { MappingTab } from '@/modules/drawingmap/ui/MappingTab';
 import { ReceiptTab } from '@/modules/rm/ui/ReceiptTab';
 import { OrderProductionTab } from '@/modules/production/ui/OrderProductionTab';
 import { BillingTab } from '@/modules/billing/ui/BillingTab';
@@ -33,6 +34,7 @@ const TABS: { key: OrderTab; label: string }[] = [
   { key: 'po', label: 'PO details' },
   { key: 'bom', label: 'BOM' },
   { key: 'qap', label: 'QAP' },
+  { key: 'mapping', label: 'Drawings & mapping' },
   { key: 'indent', label: 'RM Indent' },
   { key: 'receipt', label: 'RM Receipt (lengths) & Cutting Plan' },
   { key: 'production', label: 'Production' },
@@ -194,6 +196,7 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
         {tab === 'po' && <OrderPoTab orderId={order.id} role={role} onChanged={reloadOrder} />}
         {tab === 'bom' && <BomTab orderId={order.id} role={role} quotedMt={order.quotedMt} onChanged={reloadOrder} />}
         {tab === 'qap' && <QapTab orderId={order.id} role={role} />}
+        {tab === 'mapping' && <MappingTab orderId={order.id} role={role} onChanged={reloadOrder} />}
         {tab === 'indent' &&<IndentTab orderId={order.id} role={role} onChanged={reloadOrder} />}
         {tab === 'receipt' && <ReceiptTab orderId={order.id} role={role} onChanged={reloadOrder} />}
         {tab === 'production' && <OrderProductionTab orderId={order.id} role={role} onChanged={reloadOrder} />}

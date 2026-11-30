@@ -1,7 +1,7 @@
 'use client';
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, ChevronDown, ChevronRight, ExternalLink, Plus, Trash2, Users } from 'lucide-react';
+import { CheckCircle2, ChevronDown, ChevronRight, Plus, Trash2, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { FormError, Modal, fieldCls, labelCls } from '@/components/Modal';
 import {
@@ -18,8 +18,11 @@ import { CATEGORY_LABELS, type Category } from '@/lib/costing/calc';
 import type { BomLineDraft } from '@/lib/costing/drawings';
 import type { DrawingLineRow, DrawingRow } from '../server/drawings';
 import { Badge, DraftLinesEditor, DrawingExtractor, card, inr, td, th } from './shared';
+import { latestLink } from '@/lib/drawingmap/links';
+import { DrawingLink } from '@/modules/drawingmap/ui/DrawingLink';
+import { UploadDrawingDialog } from '@/modules/drawingmap/ui/UploadDrawingDialog';
 
-const empty = { utility: '', state: '', itemType: '', drawingNo: '', revision: '0', approvalLetterNo: '', approvalDate: '', fileLink: '', remarks: '', supersedePrevious: true };
+const empty = { utility: '', state: '', itemType: '', drawingNo: '', revision: '0', approvalLetterNo: '', approvalDate: '', remarks: '', supersedePrevious: true };
 
 export function DrawingLibraryPage({ role }: { role: string }) {
   const isAdmin = role === 'Admin';
@@ -36,6 +39,7 @@ export function DrawingLibraryPage({ role }: { role: string }) {
   const [draft, setDraft] = useState<BomLineDraft[]>([]);
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
+  const [uploadFor, setUploadFor] = useState<DrawingRow | null>(null);
 
   const load = useCallback(async () => {
     const r = await listDrawingsAction();
@@ -194,16 +198,18 @@ export function DrawingLibraryPage({ role }: { role: string }) {
                   <td className={`${td} text-right`}>{inr(d.setWtKg, 3)}</td>
                   <td className={`${td} text-right`}>{d.usedBy}</td>
                   <td className={td}>
-                    {d.fileLink ? (
-                      <a href={d.fileLink} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-blue-800 hover:underline">
-                        Drive <ExternalLink className="h-3 w-3" />
-                      </a>
-                    ) : canEdit ? (
-                      <button type="button" className="text-xs text-blue-800 hover:underline" onClick={() => void edit(d, 'fileLink', d.fileLink, 'Laser Drive link of the drawing')}>
-                        add link
-                      </button>
+                    {d.fileCount > 0 ? (
+                      <DrawingLink href={latestLink('APPROVED', d.drawingNo)}>
+                        open{d.fileRev !== null ? ` (rev ${d.fileRev})` : ''}
+                        {d.fileCount > 1 ? ` · ${d.fileCount} sheets` : ''}
+                      </DrawingLink>
                     ) : (
-                      '–'
+                      <span className="text-xs text-slate-500">no file</span>
+                    )}
+                    {canEdit && (
+                      <button type="button" className="ml-1 text-xs text-blue-800 hover:underline" onClick={() => setUploadFor(d)}>
+                        upload
+                      </button>
                     )}
                   </td>
                   {isAdmin && (
@@ -265,6 +271,19 @@ export function DrawingLibraryPage({ role }: { role: string }) {
         </table>
       </div>
 
+      {uploadFor && (
+        <UploadDrawingDialog
+          approvedDrawingId={uploadFor.id}
+          drawingNo={uploadFor.drawingNo}
+          kinds={['APPROVED']}
+          onClose={() => setUploadFor(null)}
+          onSaved={() => {
+            setUploadFor(null);
+            void load();
+          }}
+        />
+      )}
+
       {form && (
         <Modal title="Add approved drawing" wide onClose={() => setForm(null)}>
           <div className="flex flex-col gap-3">
@@ -288,14 +307,11 @@ export function DrawingLibraryPage({ role }: { role: string }) {
                 <label className={labelCls} htmlFor="d-date">Approval date</label>
                 <input id="d-date" type="date" className={fieldCls} value={form.approvalDate} onChange={(e) => setForm({ ...form, approvalDate: e.target.value })} />
               </div>
-              <div>
-                <label className={labelCls} htmlFor="d-link">File link (Laser Drive)</label>
-                <input id="d-link" className={fieldCls} placeholder="https://drive.google.com/…" value={form.fileLink} onChange={(e) => setForm({ ...form, fileLink: e.target.value })} />
-              </div>
               <div className="col-span-2 sm:col-span-4">
                 <label className={labelCls} htmlFor="d-rem">Remarks</label>
                 <input id="d-rem" className={fieldCls} value={form.remarks} onChange={(e) => setForm({ ...form, remarks: e.target.value })} />
               </div>
+              <p className="col-span-2 text-[11px] text-slate-500 sm:col-span-4">The drawing file is uploaded after saving (File column → upload); no links are typed.</p>
               <label className="col-span-2 flex items-center gap-2 text-xs sm:col-span-4">
                 <input type="checkbox" checked={form.supersedePrevious} onChange={(e) => setForm({ ...form, supersedePrevious: e.target.checked })} /> Mark older revisions of this drawing no. as Superseded
               </label>

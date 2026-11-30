@@ -21,6 +21,9 @@ export interface DrawingRow {
   approvalDate: string | null;
   status: string;
   fileLink: string | null;
+  /** Uploaded drawing files (current revisions, all sheets) and the latest revision among them. */
+  fileCount: number;
+  fileRev: string | null;
   remarks: string | null;
   lineCount: number;
   setWtKg: number;
@@ -66,10 +69,13 @@ async function gtpMap() {
 }
 
 export async function listDrawings(): Promise<DrawingRow[]> {
-  const [rows, gtp] = await Promise.all([
+  const [rows, gtp, files] = await Promise.all([
     prisma.approvedDrawing.findMany({ include: { lines: true, _count: { select: { itemBoms: true } } }, orderBy: [{ status: 'asc' }, { itemType: 'asc' }, { approvalDate: 'desc' }] }),
     gtpMap(),
+    prisma.drawingFile.findMany({ where: { kind: 'APPROVED', status: 'CURRENT' }, select: { drawingNo: true, revision: true } }),
   ]);
+  const fkey = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const filesOf = (no: string) => files.filter((f) => fkey(f.drawingNo) === fkey(no));
   return rows.map((d) => ({
     id: d.id,
     utility: d.utility,
@@ -81,6 +87,8 @@ export async function listDrawings(): Promise<DrawingRow[]> {
     approvalDate: ymd(d.approvalDate),
     status: d.status,
     fileLink: d.fileLink,
+    fileCount: filesOf(d.drawingNo).length,
+    fileRev: filesOf(d.drawingNo).map((f) => f.revision).sort((a, b) => (Number(b) || 0) - (Number(a) || 0))[0] ?? null,
     remarks: d.remarks,
     lineCount: d.lines.length,
     setWtKg: r3(
@@ -126,8 +134,8 @@ export function drawingHeader(input: Record<string, unknown>): DrawingHeader {
   if (!drawingNo) throw new UserError('Drawing no. is required.');
   const date = t(input.approvalDate, 10);
   if (date && (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date)))) throw new UserError('Approval date must be a date.');
-  const link = t(input.fileLink, 1000);
-  if (link && !/^https?:\/\//i.test(link)) throw new UserError('File link must start with http:// or https:// (Laser Drive link).');
+  // No manual "add link" (Puja's mail 9, 28-11-2026): drawing files are uploaded and linked by the app.
+  const link = null;
   return {
     utility,
     state: t(input.state, 100),
@@ -240,7 +248,8 @@ export async function setDrawingEditor(userId: number, on: boolean, user: AuthUs
   });
 }
 
-const EDITABLE = ['utility', 'state', 'itemType', 'approvalLetterNo', 'approvalDate', 'fileLink', 'remarks', 'status'] as const;
+// fileLink is no longer editable: drawings are uploaded files linked by the app (Puja's mail 9).
+const EDITABLE = ['utility', 'state', 'itemType', 'approvalLetterNo', 'approvalDate', 'remarks', 'status'] as const;
 
 export async function updateDrawingField(id: number, field: string, value: string, user: AuthUser) {
   if (!(EDITABLE as readonly string[]).includes(field)) throw new UserError('This field cannot be edited.');
