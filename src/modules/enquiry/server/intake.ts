@@ -9,7 +9,7 @@ import { recentCeebuildThreads, type MailThread } from '@/lib/mailDb';
 import { missedMails, missedMailsText, type MissedMail } from '@/lib/mailCoverage';
 import { countsAsFail } from '@/lib/po/threadHandled';
 import { nextDocketNumber, isUniqueViolation } from '@/lib/docketNumber';
-import { autoCostEnquiry } from './autoCost';
+import { autoCostEnquiry, itemKey } from './autoCost';
 import { detectFinish } from '@/lib/finish';
 import { classifyMail, enquiryCandidate, enquiryNoKey, MAIL_CLASSES, partyKey, type MailClass } from '@/lib/enquiry/classify';
 
@@ -253,7 +253,18 @@ async function existingDocket(e: RawEnquiry, mailDate: Date | null, subject: str
     (sameState.length === 1 ? sameState[0] : undefined) ??
     // The party's only docket, unless it is clearly for another utility.
     (same.length === 1 && (!uKey || !same[0].utility) ? same[0] : undefined);
-  return hit?.id ?? null;
+  if (!hit) return null;
+  // Matched only on party / utility / state: a NEW enquiry with its own item list joins that docket only if
+  // at least one item is the same material + size (30-11: the Nagaon AIIB GI flat enquiry was put on the
+  // GI earthing-strip docket CEE-000540 because both came from Laser).
+  const asked = (e.items ?? []).map((i) => itemKey(i.description)).filter((k): k is string => !!k);
+  if (asked.length) {
+    const d = await prisma.dockerPartyName.findUnique({ where: { id: hit.id }, select: { docketNoQtnNo: true } });
+    const have = d?.docketNoQtnNo ? await prisma.itemTable.findMany({ where: { docketNoQtnNo: d.docketNoQtnNo }, select: { itemNameParty: true } }) : [];
+    const haveKeys = new Set(have.map((i) => itemKey(i.itemNameParty)).filter(Boolean));
+    if (have.length && !asked.some((k) => haveKeys.has(k))) return null;
+  }
+  return hit.id;
 }
 
 /** Re-check the link of rows already read (after the matching rules change). CREATED rows are left alone. */
@@ -323,6 +334,12 @@ export async function ingestEnquiry(p: N8nEnquiryPayload) {
   if (linkId) {
     const d = await prisma.dockerPartyName.findUnique({ where: { id: linkId }, select: { docketNoQtnNo: true } });
     const row = await prisma.enquiryIntake.create({ data: { ...common, status: 'LINKED', docketId: linkId, docketNo: d?.docketNoQtnNo ?? null } });
+    // Draft prices for the docket the mail was linked to (they were only made for new dockets before).
+    try {
+      await autoCostEnquiry(row.id);
+    } catch (err) {
+      console.error('[enquiry intake] auto cost of linked docket', d?.docketNoQtnNo, (err as Error).message);
+    }
     return { id: row.id, status: row.status, docketId: linkId, docketNo: d?.docketNoQtnNo ?? null };
   }
   // 90-day backfill (E1): list the old enquiry with no docket; no docket number is taken without approval.

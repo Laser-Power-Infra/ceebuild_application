@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import type { AuthUser } from '@/lib/auth/server';
 import { normalizeDocketNo } from '@/lib/dockets';
 import { toNum } from '@/lib/bom/parse';
+import { convertRate, flatKgPerMetre, normUnit } from '@/lib/costing/unitAlias';
 import { createBomFromDrawing } from '@/modules/costing/server/itemBom';
 import { saveCosting } from '@/modules/costing/server/compute';
 import { detectFinish } from '@/lib/finish';
@@ -169,7 +170,10 @@ export function itemKey(name: string | null | undefined): string | null {
   const s = String(name ?? '').toUpperCase().replace(/\(.*?\)/g, ' ');
   const shape = s.match(/\b(FLAT|ANGLE|CHANNEL|ROD|PIPE|BEAM|STRIP|PLATE|BOLT|NUT|WASHER|CLAMP|FENCING|MESH)\b/)?.[1];
   if (!shape) return null;
-  const m = s.match(/(\d+(?:\.\d+)?)\s*(?:MM)?\s*[X\*]\s*(\d+(?:\.\d+)?)(?:\s*(?:MM)?\s*[X\*]\s*(\d+(?:\.\d+)?))?/);
+  const SIZE = /(\d+(?:\.\d+)?)\s*(?:MM)?\s*[X\*]\s*(\d+(?:\.\d+)?)(?:\s*(?:MM)?\s*[X\*]\s*(\d+(?:\.\d+)?))?/;
+  // Size outside brackets first (inch equivalents are often in brackets); else the size in brackets:
+  // "G.I.Strip (25 X 3 mm)" (30-11).
+  const m = s.match(SIZE) ?? String(name ?? '').toUpperCase().match(SIZE);
   if (!m) return null;
   const dims = [m[1], m[2], m[3]].filter(Boolean).map((d) => String(Number(d)));
   // Finish from the wording (G.I. / galvanised / HDG / zinc = GI, painted = PT, MS / black = MS). A line that does not
@@ -218,22 +222,41 @@ export async function draftPrices(items: { id: number; itemNameParty: string | n
         out[l.itemId] = { price: l.rate, unit: String(l.rateUnit ?? '').replace(/^Rs\//i, '').toUpperCase() || 'KG', source: 'ENQUIRY', note: l.note };
       }
   }
-  // 3. Same material + size last quoted in the same unit.
+  // 3. Same material + size last quoted, shown in the ENQUIRY's unit (Puja 30-11): the same unit, else
+  //    converted per kg <-> per MT, or per kg <-> per metre for flats / strips (CEE-000540: GI strip 25x3
+  //    asked per metre, quoted before per kg).
   const rest = open.filter((i) => !out[i.id] && itemKey(i.itemNameParty));
   if (rest.length) {
     const priced = await prisma.itemTable.findMany({ where: { price: { not: null }, NOT: { price: '' } }, orderBy: { id: 'desc' }, take: 5000, select: { itemNameParty: true, price: true, uom: true, uomOfQtn: true, docketNoQtnNo: true } });
-    const best = new Map<string, { price: number; ref: string }>();
+    const best = new Map<string, { price: number; ref: string; docket: string | null }>();
     for (const p of priced) {
       const k = itemKey(p.itemNameParty);
       const v = toNum(p.price);
-      if (!k || !(v && v > 0)) continue;
-      const any = `${k}#${(p.uomOfQtn || p.uom || '').trim().toUpperCase()}`;
-      if (!best.has(any)) best.set(any, { price: v, ref: `${p.docketNoQtnNo ?? 'earlier docket'} "${String(p.itemNameParty).slice(0, 50)}"` });
+      const u = normUnit(p.uomOfQtn) ?? normUnit(p.uom);
+      if (!k || !u || !(v && v > 0)) continue;
+      const any = `${k}#${u}`;
+      if (!best.has(any)) best.set(any, { price: v, ref: `${p.docketNoQtnNo ?? 'earlier docket'} "${String(p.itemNameParty).slice(0, 50)}"`, docket: p.docketNoQtnNo });
     }
     for (const it of rest) {
-      const unit = (it.uomOfQtn || it.uom || '').trim().toUpperCase();
-      const hit = best.get(`${itemKey(it.itemNameParty)}#${unit}`);
-      if (hit && !String(hit.ref).startsWith(String(it.docketNoQtnNo))) out[it.id] = { price: hit.price, unit, source: 'ESTIMATE', note: `ESTIMATE: same item last quoted in ${hit.ref} – subject to BOM / approval` };
+      const key = itemKey(it.itemNameParty)!;
+      const unit = normUnit(it.uom) ?? normUnit(it.uomOfQtn);
+      if (!unit) continue;
+      const kgPerM = flatKgPerMetre(key);
+      const mine = (h: { docket: string | null } | undefined) => !h || (h.docket && h.docket === it.docketNoQtnNo);
+      const same = best.get(`${key}#${unit}`);
+      if (!mine(same)) {
+        out[it.id] = { price: same!.price, unit, source: 'ESTIMATE', note: `ESTIMATE: same item last quoted in ${same!.ref} – subject to BOM / approval` };
+        continue;
+      }
+      for (const from of ['KG', 'MT', 'M']) {
+        const h = best.get(`${key}#${from}`);
+        if (from === unit || mine(h)) continue;
+        const rate = convertRate(h!.price, from, unit, kgPerM);
+        if (rate === null) continue;
+        const working = from === 'KG' && unit === 'M' ? ` × ${kgPerM} kg/m (black)` : from === 'M' && unit === 'KG' ? ` ÷ ${kgPerM} kg/m (black)` : '';
+        out[it.id] = { price: rate, unit, source: 'ESTIMATE', note: `ESTIMATE: Rs ${h!.price}/${from.toLowerCase()}${working} = Rs ${rate}/${unit.toLowerCase()} – same item last quoted in ${h!.ref}; subject to BOM / approval` };
+        break;
+      }
     }
   }
   return out;
