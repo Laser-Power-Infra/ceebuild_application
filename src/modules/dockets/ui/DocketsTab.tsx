@@ -42,6 +42,7 @@ import {
   type ItemUpdate,
 } from '../types';
 import { ChoiceCell, TextCell } from './cells';
+import { AddItemsModal, type DocketOption } from './AddItemsModal';
 import { DocketDrawer } from './DocketDrawer';
 import { FilterBar } from './FilterBar';
 
@@ -141,6 +142,8 @@ interface Layout {
 /** Stable callbacks rows use; everything current is read through refs. */
 interface RowApi {
   openDrawer: (id: number) => void;
+  /** Opens the Add Item modal with this docket chosen. */
+  addItems: (doc: Docket) => void;
   showAll: (id: number) => void;
   saveItem: (doc: Docket, item: DocketItem, field: keyof DocketItem, value: string) => Promise<boolean>;
   paste: (doc: Docket, item: DocketItem, field: keyof DocketItem, text: string) => void;
@@ -173,6 +176,8 @@ export const DocketsTab = memo(function DocketsTab(props: DocketsTabProps) {
   const [toast, setToast] = useState<{ id: number; text: string; undo?: () => void } | null>(null);
   const [viewWidth, setViewWidth] = useState(0);
   const [tip, setTip] = useState<{ text: string; left: number; top: number } | null>(null);
+  // Add Item modal: undefined = closed; null = open with no docket chosen yet.
+  const [addItemsFor, setAddItemsFor] = useState<DocketOption | null | undefined>(undefined);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const tableRef = useRef<HTMLTableElement>(null);
@@ -259,6 +264,7 @@ export const DocketsTab = memo(function DocketsTab(props: DocketsTabProps) {
     return {
       actions,
       openDrawer: setDrawerId,
+      addItems: (doc) => setAddItemsFor(doc.docketNoQtnNo ? { docketNoQtnNo: doc.docketNoQtnNo, partyName: doc.partyName ?? null } : null),
       showAll: (id) => setShowAll((prev) => [...prev, id]),
       copy: (text) => {
         void navigator.clipboard?.writeText(text).then(
@@ -404,6 +410,13 @@ export const DocketsTab = memo(function DocketsTab(props: DocketsTabProps) {
     scrollRef.current?.focus();
   };
 
+  // ---- add items -----------------------------------------------------------------------------
+  // The docket open in the drawer, else the selected row, is chosen by default.
+  const openAddItems = () => {
+    const doc = drawerDoc ?? dockets.find((d) => d.id === activeId) ?? null;
+    setAddItemsFor(doc?.docketNoQtnNo ? { docketNoQtnNo: doc.docketNoQtnNo, partyName: doc.partyName ?? null } : null);
+  };
+
   const from = total === 0 ? 0 : (page - 1) * pageSize + 1;
   const to = Math.min(total, page * pageSize);
   const hasFilters = props.filterQuery !== '';
@@ -474,6 +487,12 @@ export const DocketsTab = memo(function DocketsTab(props: DocketsTabProps) {
             >
               <Plus size={15} />
               Add Docket
+            </button>
+          )}
+          {canEdit && (
+            <button type="button" onClick={openAddItems} className={neutralButton} title="Add items to a docket (type or paste from Excel)">
+              <Plus size={14} className="text-muted-foreground" />
+              Add Item
             </button>
           )}
         </div>
@@ -623,9 +642,14 @@ export const DocketsTab = memo(function DocketsTab(props: DocketsTabProps) {
               </button>
             ) : (
               canEdit && (
-                <button type="button" onClick={() => actionsRef.current.addDocket()} className={neutralButton}>
-                  <Plus size={14} /> Add Docket
-                </button>
+                <div className="flex items-center gap-2">
+                  <button type="button" onClick={() => actionsRef.current.addDocket()} className={neutralButton}>
+                    <Plus size={14} /> Add Docket
+                  </button>
+                  <button type="button" onClick={openAddItems} className={neutralButton}>
+                    <Plus size={14} /> Add Item
+                  </button>
+                </div>
               )
             )}
           </div>
@@ -665,6 +689,19 @@ export const DocketsTab = memo(function DocketsTab(props: DocketsTabProps) {
           uploading={props.uploading}
           actions={actionsRef.current}
           onClose={closeDrawer}
+        />
+      )}
+
+      {canEdit && addItemsFor !== undefined && (
+        <AddItemsModal
+          initial={addItemsFor}
+          ourItemNames={ctx.ourItemNames}
+          onClose={() => setAddItemsFor(undefined)}
+          onSaved={(no, count) => {
+            setAddItemsFor(undefined);
+            notify(`Added ${count} item${count === 1 ? '' : 's'} to ${no}`);
+            actionsRef.current.refresh();
+          }}
         />
       )}
 
@@ -1166,7 +1203,7 @@ function RowMenu({ doc, attachments, ctx }: { doc: Docket; attachments: number; 
               <Sparkles size={14} className="text-muted-foreground" />
               Autofill items by AI
             </button>
-            <button type="button" className={item} disabled={!no} onClick={run(() => actions().addItem(no))}>
+            <button type="button" className={item} disabled={!no} onClick={run(() => ctx.api.addItems(doc))}>
               <Plus size={14} className="text-muted-foreground" />
               Add item
             </button>

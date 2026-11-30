@@ -7,6 +7,7 @@ import { normalizeDocketNo } from '@/lib/dockets';
 import { createdAtRange } from '@/lib/dateRange';
 import { detectFinish, isFinish, FINISHES } from '@/lib/finish';
 import { can } from '@/lib/auth/permissions';
+import { AddItemsError, createDocketItems } from '@/modules/dockets/server/createItems';
 
 // Fields a client may change through PUT /api/items.
 const EDITABLE_ITEM_FIELDS = [
@@ -261,6 +262,16 @@ export async function POST(req: Request) {
 
   try {
     const body = await req.json();
+    // Several rows for one docket (Add Item on the Dockets screen).
+    if (Array.isArray(body?.items)) {
+      try {
+        const result = await createDocketItems(body.docketNoQtnNo, body.items, user);
+        return NextResponse.json(result, { status: 201 });
+      } catch (e) {
+        if (e instanceof AddItemsError) return NextResponse.json({ error: e.message }, { status: e.status });
+        throw e;
+      }
+    }
     const {
       docketNoQtnNo,
       itemNameParty,
