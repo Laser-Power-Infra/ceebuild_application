@@ -227,8 +227,20 @@ function renderPart(s: Sheet, p: PartDrawingModel) {
 
 function renderAssembly(s: Sheet, a: AssemblyDrawingModel) {
   titleBlock(s, a.ref, a.ctx, `ASSEMBLY DRAWING – ${a.title} (1 set)`);
-  const o = a.overall;
-  if (a.template === 'DTR_FENCING' && o.lengthMm && o.widthMm && o.heightMm) {
+  if (!(a.template === 'DTR_FENCING' && drawDtrSchematic(s, a.overall))) {
+    s.text('Arrangement: as per the approved drawing (no parametric schematic for this item).', 22, 250, { size: 9, color: GREY });
+  }
+  renderAssemblyTables(s, a);
+}
+
+/**
+ * DTR fencing template schematic (plan, gate-side elevation, exploded gate) in the top band of an A3
+ * sheet (y 190-280 mm). False (nothing drawn) when the overall dims are not known. Also used by the
+ * drawing for approval (src/lib/fabdrawing/approvalDrawing.ts).
+ */
+export function drawDtrSchematic(s: Sheet, o: AssemblyDrawingModel['overall']): boolean {
+  if (!(o.lengthMm && o.widthMm && o.heightMm)) return false;
+  {
     // Plan (schematic).
     const px = 34;
     const py = 205;
@@ -296,9 +308,11 @@ function renderAssembly(s: Sheet, a: AssemblyDrawingModel) {
     s.text('KIT-2', xx - 9, xy + 1, { size: 6 });
     for (let i = 0; i < 6; i++) s.line(xx + 6 + i * 9, xy + 12, xx + 6 + i * 9, xy + 54, { w: 0.4 });
     s.text('KIT-3 infill bars', xx + 30, xy + 48, { size: 6, align: 'center' });
-  } else {
-    s.text('Arrangement: as per the approved drawing (no parametric schematic for this item).', 22, 250, { size: 9, color: GREY });
   }
+  return true;
+}
+
+function renderAssemblyTables(s: Sheet, a: AssemblyDrawingModel) {
   // Parts table.
   const rows = a.parts.map((p) => ({ cells: [p.mark, `${p.member} – ${p.item}`, p.section, p.lengthMm === null ? '–' : String(p.lengthMm), String(p.qtyPerSet), p.partDrawingNo ?? 'bought-out'] }));
   const cols = [

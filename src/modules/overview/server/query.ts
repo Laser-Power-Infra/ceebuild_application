@@ -9,6 +9,7 @@ import { CLOSED_STATUSES, ORDER_STATUSES } from '@/modules/orders/columns';
 import { orderBottlenecks } from '@/modules/production/server/bottleneck';
 import { AGEING_SQL, INVOICE_OUTSTANDING } from '@/modules/registers/server/query';
 import { flagCountsSql, listFlags } from './flags';
+import { AWAITING_APPROVAL_DAYS } from '@/lib/fabdrawing/approvalStatus';
 import type { AgeingBucket, OrderSummary, OverviewMeta, OverviewRow, OverviewStats, Pipeline, StateSummaryRow } from '../types';
 
 const sql = Prisma.sql;
@@ -139,6 +140,10 @@ export async function overviewStats(): Promise<OverviewStats> {
     flags: flags.length,
     highFlags: flags.filter((f) => f.severity === 'high').length,
     unmappedProduction: await prisma.dailyProductionEntry.count({ where: { status: 'MANUAL' } }),
+    // Drawings for approval submitted to the client and not approved after 7 days.
+    approvalOverdue: await prisma.drawingFile.count({
+      where: { kind: 'FOR_APPROVAL', status: 'CURRENT', approvalStatus: 'SUBMITTED', submittedAt: { lt: new Date(Date.now() - AWAITING_APPROVAL_DAYS * 86400000) } },
+    }),
     funnel: ORDER_STATUSES.map((st) => ({ status: st, orders: map.get(st)?.orders ?? 0, mt: Math.max(0, map.get(st)?.mt ?? 0) })),
   };
 }
