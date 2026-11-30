@@ -1,0 +1,58 @@
+# Ceebuild app – working rules for Claude
+
+Read `AGENTS.md` first (Next.js 16 has breaking changes).
+
+## Stack
+- Next.js 16 (App Router, server actions), TypeScript, Tailwind. Prisma 7 + PrismaPg on PostgreSQL (192.168.1.190).
+- Files in S3 (`src/lib/s3.ts`). AI: Gemini through n8n (`src/lib/gemini.ts`, thinking off by default) – keep AI calls to the minimum.
+- n8n (cloud) reads PO / enquiry / order mails from the MySQL mail archive and posts to `/api/n8n/*`.
+- Deploy: push to `main` → GitHub Actions builds the Docker image and the self-hosted runner restarts the container on the server (`.github/workflows/deploy.yml`). There is no staging server yet: check locally (`npm run dev`, port 3001) before pushing.
+- Checks before every commit: `npm run typecheck`, `npm test`.
+
+## How to work
+- One task per branch. Plan first (current code, files, tables), then implement.
+- Acceptance tests from each "Done when"; test against real data (dockets 531, 533, 538, Lanarsy / UPCL POs).
+- No hard-coding: rates, VA %, zinc %, galvaniser charges, freight, tolerances, scrap % come from master tables with effective dates (`cost_rates`, `plan_settings`), never constants.
+- DB changes by hand-written migrations only (`prisma/migrations/<ts>_<name>/migration.sql`, additive, `IF NOT EXISTS`); take a DB backup before a migration or data import; dry-run imports with a reconciliation report first.
+- Every change to business data is written to `edit_logs`.
+- Never put passwords, API keys or the DB connection string in a prompt, the repo or a log. Use environment variables.
+- After each task add a short change note (what changed, which screens, how to test) to `CHANGELOG.md`.
+
+## Business rules (Puja Agarwal, GM – consolidated list 30-11-2026)
+
+### Costing / offer
+- Every enquiry gets an offer. Each docket's costing is stored with its quoted date. Date-wise rates come from masters.
+- Finish (MS/black, painted, hot-dip galvanised) is mandatory per line and taken from the enquiry wording. It is never defaulted to galvanised. If the enquiry does not state the finish, flag "Finish not specified – confirm with party" and block the offer. Galvanising cost, zinc pick-up and job-work charges apply only when finish = galvanised.
+- The unit of quote equals the unit of the enquiry (set / no. / kg / MT / m). If costing is in kg, show kg per set (from the BOM), rate per kg × kg per set = rate per set, and the offer value in the enquiry unit. If the conversion is missing, flag "Unit mismatch – conversion missing" and block the offer.
+- Before approval, compare each offer line with its enquiry line (material, finish, section, unit, qty). On any mismatch, show "Offer differs from enquiry" and block.
+- Default VA is 12% on total cost including zinc; minimum VA is 8%. VA % is shown on every line, including manually costed lines.
+- Zinc pick-up is 3.8%. Default galvaniser is Sinha at Rs 4.03/kg. GI transport is Rs 0.50/kg. Steel RM rates are updated daily. Zinc is LME-based. Finance: 45 days LC / MSME. Nuts and bolts are costed separately (rates from GMD / Laser purchase history).
+- Freight uses the Laser vehicle-type logic, on a full-truck-tonnage basis. Bulky items (e.g. DTR fencing) are costed by sets per truck. No trailers.
+- Manual (not system-costed) lines need Admin approval (Approve / Reject with remarks, recording who and when) before the offer is final.
+
+### Masters and naming
+- The client name comes from a master: "Laser Power & Infra Limited" (never "Pvt Ltd" / "Ltd."). For Laser POs, show (State – project ref.) in brackets. State is mandatory on every PO, taken from the PO / delivery address, and flagged if missing.
+- Supplier lists and indents sent outside must never show our client / party names.
+- The app DB is the only source of truth. Google Sheets are not linked or synced, and are retired after migration.
+
+### Drawings and BOM
+- Uploaded drawings and GTPs are auto-captured (OCR and AI vision, including scans): drawing no., revision, sheet, GTP table, member dimensions. The app auto-generates the BOM, part drawings (one per mark) and the item-wise assembly drawing, assigns marks, and shows a confidence flag on each value. The BOM stays a draft until Satya validates it.
+- Each BOM line is mapped to the PO item, the approved drawing, the production (part) drawing and the indent line. There is no indent for an unmapped line ("Drawing mapping missing").
+- Drawings show as links, attached automatically. There is no manual "add link" field. The PO copy, GTP, approved drawings and production drawings sit under PO documents. A link always opens the latest revision; older revisions are marked "Superseded".
+- The party / department approved drawing is the client's document: it is linked, never generated.
+
+### Indent and RM
+- Indent lengths are rounded up to the nearest 10 mm, with no own cutting margin. Aanchal supplies +20 to +30 mm; saw kerf is 3 mm per cut. Maximum bar length is 7 m, except full-length structural members over 7 m (single piece, no joints).
+- No negative tolerance is accepted on any size. Standard bar length is 6 m.
+- Supplier routing: any section Aanchal has quoted goes to Aanchal for all lengths (Rs 49.80/kg). Sections not quoted by Aanchal are local purchase through Avirup. Nothing is ordered to Sanjay Steel.
+- RM receipt: enter the lots (section, length, nos). The app auto-maps them to the required pieces. Rejection is per size lot in totality, never individual bars. The scrap limit for accepting a re-planned short lot is 2%.
+- Bars are reserved against BOM items at receipt. Unplanned bars show "Not to be cut".
+
+### Production, inspection, dispatch
+- Process steps per mark come from its drawing. Production starts by selecting section / bar length. Parallel job cards are allowed.
+- A daily production entry needs only machine name, section, cut length and pieces. Everything else is auto-mapped. No entry is allowed outside the cutting plan.
+- Inspection call: a letter to the client plus the BOM, raised by Satya from the app, with Soumitra (techsupport@laserpowerinfra.com) and Puja always in cc.
+
+### Roles
+- Production (Satya): shop-floor edits only; no money, rates, billing or dockets. Forced password change at first login.
+- Admin: approvals (manual prices, finish confirmation, lot overrides, re-plan, gate overrides).
