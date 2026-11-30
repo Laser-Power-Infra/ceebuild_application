@@ -9,6 +9,8 @@ import { offerHsn } from '@/lib/po/hsn';
 import { pickRate, RATE_KINDS, type RateRow } from '@/lib/costing/calc';
 import { manualPrices } from '@/lib/manualPrice';
 import { allRates } from './master';
+import { docketCosting } from './compute';
+import { unitCheck } from '@/lib/costing/units';
 
 // Rev 2 §11: the quotation as quoted is frozen when it is sent or approved. A snapshot is never
 // changed; a new revision is a new row (Rev 0, 1, ...). Back-dated master changes never touch it.
@@ -77,7 +79,8 @@ async function buildPayload(docketId: number, quotedOn: string, prices?: Record<
       uom: i.uom,
       price: price ?? null,
       uomOfQtn: i.uomOfQtn,
-      value: q !== null && pr !== null && (!i.uomOfQtn || !i.uom || i.uomOfQtn.toUpperCase() === i.uom.toUpperCase()) ? Math.round(q * pr * 100) / 100 : null,
+      // Offer value in the enquiry's unit (rate converted through kg per set / no. / metre when the units differ).
+      value: unitCheck({ qty: q, enquiryUom: i.uom, price: pr, quoteUom: i.uomOfQtn, kgPerSet: c && c.sets.toNumber() > 0 ? (c.billingBasis === 'GALV' ? c.galvWtKg : c.blackWtKg).toNumber() / c.sets.toNumber() : null, unitWeight: i.weightPerPiece }).offerValue,
       costingId: c?.id ?? null,
       vaPct: c ? c.vaPct.toNumber() : null,
       sellPerKg: c ? c.sellPerKg.toNumber() : null,
@@ -102,8 +105,14 @@ export async function freezeQuotation(
   // C6: a typed (manual, not system-costed) price must be approved by an Admin before the offer is frozen.
   const items = await prisma.itemTable.findMany({ where: { id: { in: payload.items.map((i) => i.itemId) } }, select: { id: true, price: true, priceSource: true, priceApprovedBy: true, itemNameParty: true } });
   const manual = await manualPrices(items);
-  const pending = items.filter((i) => manual[i.id] && !manual[i.id].approvedBy && !(input.prices && input.prices[i.id]));
-  if (pending.length) throw new UserError(`Manual price(s) not approved by an Admin: ${pending.map((i) => `#${i.id} ${(i.itemNameParty ?? '').slice(0, 40)}`).join('; ')}. Approve them on the docket first.`);
+  const pending = items.filter((i) => manual[i.id] && manual[i.id].review !== 'APPROVED' && !(input.prices && input.prices[i.id]));
+  if (pending.length)
+    throw new UserError(
+      `Manual price(s) not approved by an Admin: ${pending.map((i) => `#${i.id} ${(i.itemNameParty ?? '').slice(0, 40)}${manual[i.id].review === 'REJECTED' ? ' (rejected)' : ''}`).join('; ')}. Approve them on the docket costing page first.`,
+    );
+  // Costing screen fix 3: the offer is assessed in the enquiry's unit; no conversion factor blocks it.
+  const mismatch = (await docketCosting(docketId)).rows.filter((r) => r.unit.mismatch && !(input.prices && input.prices[r.itemId]));
+  if (mismatch.length) throw new UserError(`Unit mismatch – conversion missing: ${mismatch.map((r) => `#${r.itemId} ${(r.itemNameParty ?? '').slice(0, 40)} (${r.unit.mismatch})`).join('; ')}. Give the weight per unit or quote in the enquiry's unit.`);
   return prisma.$transaction(async (tx) => {
     const last = await tx.quotationSnapshot.findFirst({ where: { docketId }, orderBy: { rev: 'desc' }, select: { rev: true } });
     const rev = last ? last.rev + 1 : 0;

@@ -32,6 +32,10 @@ model ItemTable {
   // C6: COSTING (applied BOM costing) | MANUAL (typed: flagged, needs Admin approval). Null = older rows.
   priceSource      String?  @map("price_source")
   priceApprovedBy  String?  @map("price_approved_by")
+  // Admin review of a manual price: APPROVED | REJECTED (null = pending); remarks and when (who = priceApprovedBy).
+  priceReview        String?   @map("price_review")
+  priceReviewRemarks String?   @map("price_review_remarks")
+  priceApprovedAt    DateTime? @map("price_approved_at")
   createdAt        DateTime @default(now()) @map("created_at")
   updatedAt        DateTime @updatedAt @map("updated_at")
 

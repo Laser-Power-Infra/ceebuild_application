@@ -2,7 +2,9 @@ import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { getPlanSettings, type PlanSettingsValues } from '@/modules/settings/server';
-import type { FlagSeverity, OrderFlag } from '../types';
+import { STALE_RATE_DAYS, staleCurrentRates } from '@/lib/costing/calc';
+import { allRates } from '@/modules/costing/server/master';
+import type { FlagSeverity, MasterFlag, OrderFlag } from '../types';
 
 const sql = Prisma.sql;
 
@@ -232,4 +234,32 @@ export async function listFlags(orderIds?: number[]): Promise<OrderFlag[]> {
   return rows
     .map((r) => ({ ...r, since: r.since ? r.since.toISOString().slice(0, 10) : null, days: r.days === null ? null : Math.max(0, r.days) }))
     .sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || (a.since ?? '').localeCompare(b.since ?? '') || a.poNumber.localeCompare(b.poNumber));
+}
+
+/**
+ * C2 (Puja 28-11): zinc and steel RM rates in force today that are older than 7 days - one red flag
+ * for zinc and one for the steel rates (each rate named), shown on the Control Tower.
+ */
+export async function masterFlags(today = new Date().toISOString().slice(0, 10)): Promise<MasterFlag[]> {
+  const stale = staleCurrentRates(await allRates(), today);
+  const out: MasterFlag[] = [];
+  const zinc = stale.filter((r) => r.kind === 'ZINC_RATE');
+  if (zinc.length)
+    out.push({
+      code: 'ZINC_RATE_STALE',
+      severity: 'high',
+      title: 'Zinc rate not updated',
+      detail: zinc.map((r) => `Rs ${r.value}/kg dated ${r.effectiveFrom} (${r.days} days old, update weekly – LME based)`).join('; '),
+      href: '/admin/costing',
+    });
+  const steel = stale.filter((r) => r.kind === 'RM_RATE');
+  if (steel.length)
+    out.push({
+      code: 'RM_RATE_STALE',
+      severity: 'high',
+      title: `${steel.length} steel RM rate(s) older than ${STALE_RATE_DAYS} days`,
+      detail: steel.map((r) => `${r.subject} Rs ${r.value} (${r.effectiveFrom}, ${r.days} d)`).join('; '),
+      href: '/admin/costing',
+    });
+  return out;
 }

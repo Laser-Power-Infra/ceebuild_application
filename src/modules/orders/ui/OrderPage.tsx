@@ -24,6 +24,7 @@ import { HOLD_STATUS, ORDER_STATUSES } from '../columns';
 import { OrderPoTab } from '@/modules/poIntake/ui/OrderPoTab';
 import { ChangeDocket } from './ChangeDocket';
 import { CancelOrder } from './CancelOrder';
+import { clientLabel, orderRefFlags, projectRef } from '@/lib/orders/clientRef';
 import { InspectionCallsPanel } from '@/modules/inspection/ui/InspectionCallsPanel';
 
 // Business-process order: plan -> make -> inspect/galvanise -> ship -> bill.
@@ -70,6 +71,7 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
     if (match) dispatch(opsActions.setOrderTab(match.key));
   }, [dispatch, role]);
 
+  const refFlags = orderRefFlags(order);
   const step = ORDER_STATUSES.indexOf(order.status as (typeof ORDER_STATUSES)[number]);
   // The hold is a pause, not a step: shown in the bar only while the order is on hold.
   const steps = ORDER_STATUSES.map((s, i) => ({ s, i })).filter(({ s }) => s !== HOLD_STATUS || order.status === HOLD_STATUS);
@@ -82,8 +84,13 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
             <a href="/orders" className="hover:underline">Orders</a> / PO {order.poNumber}
           </p>
           <h1 className="text-xl font-semibold text-slate-900">
-            PO {order.poNumber} <span className="text-base font-bold text-slate-500">· {order.client}</span>
+            PO {order.poNumber} <span className="text-base font-bold text-slate-500">· {clientLabel(order)}</span>
           </h1>
+          <p className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
+            State: {order.state ?? <span className="rounded bg-rose-100 px-1.5 font-semibold text-rose-800">State missing</span>}
+            {' · '}Project ref.:{' '}
+            {refFlags.projectMissing ? <span className="rounded bg-rose-100 px-1.5 font-semibold text-rose-800">Project ref. missing</span> : (projectRef(order) ?? '–')}
+          </p>
           <p className="text-xs text-slate-500">
             PO date {order.poDate} · docket {order.docketNo ?? '–'}
             {order.utility ? ` · ${order.utility}` : ''} · created by {order.createdByName ?? '–'}

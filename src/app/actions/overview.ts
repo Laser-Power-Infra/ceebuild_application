@@ -1,11 +1,11 @@
 'use server';
 
 import { read, cleanQuery, toId } from '@/lib/actionResult';
-import { listFlags } from '@/modules/overview/server/flags';
+import { listFlags, masterFlags } from '@/modules/overview/server/flags';
 import { canViewOrderTab, can } from '@/lib/auth/permissions';
 import { assertCan, currentRole, moneySafe, withoutMoney } from '@/lib/useCanEdit';
 import type { OrderFlag } from '@/modules/overview/types';
-import { billingAgeing, listOverview, listOverviewFacet, orderSummary, overviewStats } from '@/modules/overview/server/query';
+import { billingAgeing, listOverview, listOverviewFacet, orderSummary, overviewStats, stateSummary } from '@/modules/overview/server/query';
 
 /** Flags fixed on a tab the role cannot open (billing for Production) are left out; they carry Rs amounts. */
 async function flagsForRole(flags: OrderFlag[]) {
@@ -27,6 +27,19 @@ export async function overviewStatsAction() {
 
 export async function listFlagsAction() {
   return read(async () => flagsForRole(await listFlags()));
+}
+
+/** C2: stale zinc / steel rate flags (masters, not orders). */
+export async function masterFlagsAction() {
+  return read(() => masterFlags());
+}
+
+/** State-wise orders in hand and dispatches; Rs left out for roles without money.view. */
+export async function stateSummaryAction() {
+  return read(async () => {
+    const [rows, role] = await Promise.all([stateSummary(), currentRole()]);
+    return can(role, 'money.view') ? rows : rows.map((r) => ({ ...r, billedRs: null }));
+  });
 }
 
 export async function orderSummaryAction(orderId: unknown) {

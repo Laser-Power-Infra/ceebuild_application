@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { fetchFacet, fetchPage, num, plain, type TableSpec } from '@/lib/serverTable';
 import type { TablePage, TableQuery } from '@/components/data-table/types';
+import { LASER_CLIENT } from '@/lib/orders/clientRef';
 import { HOLD_STATUS, type OrderRow, type OrdersMeta } from '../columns';
 
 const sql = Prisma.sql;
@@ -74,6 +75,12 @@ export const STATUS_SQL = sql`(CASE
   WHEN s.bom_status IS NOT NULL THEN 'BOM uploaded'
   ELSE 'PO received' END)`;
 
+/** Client with one master name for every Laser Power & Infra spelling (src/lib/orders/clientRef.ts). */
+export const CLIENT_SQL = sql`(CASE WHEN coalesce(nullif(o.client, ''), d.party_name) ~* 'laser[[:space:]]*power[[:space:]]*(&|and)?[[:space:]]*infra'
+  THEN ${LASER_CLIENT} ELSE coalesce(nullif(o.client, ''), d.party_name) END)`;
+/** Project ref. = project / end client / scheme (searchable). */
+export const PROJECT_REF_SQL = sql`nullif(concat_ws(' / ', nullif(btrim(o.project), ''), nullif(btrim(o.end_client), ''), nullif(btrim(o.scheme), '')), '')`;
+
 const mt = (e: Prisma.Sql) => ({ text: sql`round((${e})::numeric, 3)::text`, raw: sql`round((${e})::numeric, 3)::float` });
 const rs = (e: Prisma.Sql) => ({ text: sql`round((${e})::numeric, 0)::text`, raw: sql`round((${e})::numeric, 2)::float` });
 /** Invoiced minus collected minus retention held (retention is a separate receivable). */
@@ -87,7 +94,13 @@ const SPEC: TableSpec = {
     poNumber: { text: sql`o.po_number`, kind: 'text' },
     poDate: { text: sql`to_char(o.po_date, 'YYYY-MM-DD')`, raw: sql`o.po_date`, kind: 'date', searchable: false },
     docketNo: { text: sql`coalesce(d.docket_no_qtn_no, o.docket_no)`, kind: 'text' },
-    client: { text: sql`coalesce(nullif(o.client, ''), d.party_name)`, kind: 'text' },
+    client: { text: CLIENT_SQL, kind: 'text' },
+    // Puja 28-11 (msgs 5-6): State column + filter; project ref. searchable and filterable.
+    state: { text: sql`nullif(btrim(o.state), '')`, kind: 'text' },
+    projectRef: { text: PROJECT_REF_SQL, kind: 'text' },
+    project: { text: sql`o.project`, kind: 'text', searchable: false },
+    endClient: { text: sql`o.end_client`, kind: 'text', searchable: false },
+    scheme: { text: sql`o.scheme`, kind: 'text', searchable: false },
     utility: { text: sql`d.utility`, kind: 'text' },
     quotedMt: { ...mt(sql`s.quoted_mt`), kind: 'number', searchable: false },
     bomMt: { ...mt(sql`s.bom_wt / 1000`), kind: 'number', searchable: false },
@@ -125,6 +138,11 @@ export interface OrderDetail {
   client: string | null;
   utility: string | null;
   remarks: string | null;
+  state: string | null;
+  project: string | null;
+  endClient: string | null;
+  scheme: string | null;
+  deliveryAddress: string | null;
   status: string;
   quotedMt: number | null;
   bomMt: number | null;
@@ -153,8 +171,9 @@ export interface OrderDetail {
 export async function getOrder(id: number): Promise<OrderDetail | null> {
   const rows = await prisma.$queryRaw<Omit<OrderDetail, 'lines'>[]>(sql`SELECT o.id, o.docket_id AS "docketId",
       coalesce(d.docket_no_qtn_no, o.docket_no) AS "docketNo", o.po_number AS "poNumber",
-      to_char(o.po_date, 'YYYY-MM-DD') AS "poDate", coalesce(nullif(o.client, ''), d.party_name) AS client,
-      d.utility, o.remarks, ${STATUS_SQL} AS status,
+      to_char(o.po_date, 'YYYY-MM-DD') AS "poDate", ${CLIENT_SQL} AS client,
+      d.utility, o.remarks, nullif(btrim(o.state), '') AS state, o.project, o.end_client AS "endClient", o.scheme,
+      o.delivery_address AS "deliveryAddress", ${STATUS_SQL} AS status,
       round(s.quoted_mt::numeric, 3)::float AS "quotedMt", round((s.bom_wt / 1000)::numeric, 3)::float AS "bomMt",
       round((s.disp_wt / 1000)::numeric, 3)::float AS "dispatchedMt", s.bom_status AS "bomStatus",
       o.contract_value::float AS "contractValue", to_char(o.delivery_due, 'YYYY-MM-DD') AS "deliveryDue",

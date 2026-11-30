@@ -95,6 +95,8 @@ export interface OrderInspectionView {
   poNumber: string;
   client: string | null;
   project: string | null;
+  state: string | null;
+  projectRef: string | null;
   fields: OrderInspectionFields;
   /** Defaults a new call takes (order fields, else PO / docket data, else settings). */
   defaults: {

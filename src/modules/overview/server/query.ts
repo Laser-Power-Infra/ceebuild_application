@@ -9,7 +9,7 @@ import { CLOSED_STATUSES, ORDER_STATUSES } from '@/modules/orders/columns';
 import { orderBottlenecks } from '@/modules/production/server/bottleneck';
 import { AGEING_SQL, INVOICE_OUTSTANDING } from '@/modules/registers/server/query';
 import { flagCountsSql, listFlags } from './flags';
-import type { AgeingBucket, OrderSummary, OverviewMeta, OverviewRow, OverviewStats, Pipeline } from '../types';
+import type { AgeingBucket, OrderSummary, OverviewMeta, OverviewRow, OverviewStats, Pipeline, StateSummaryRow } from '../types';
 
 const sql = Prisma.sql;
 
@@ -177,4 +177,23 @@ export async function billingAgeing(orderId?: number): Promise<AgeingBucket[]> {
     WHERE ${INVOICE_OUTSTANDING} > 0 ${scope} GROUP BY 1`);
   const map = new Map(rows.map((r) => [r.bucket, r]));
   return AGEING_ORDER.map((b) => map.get(b) ?? { bucket: b, invoices: 0, amount: 0 });
+}
+
+/** State-wise orders in hand and dispatches; cancelled / superseded orders are left out. */
+export async function stateSummary(): Promise<StateSummaryRow[]> {
+  const closed = Prisma.join(CLOSED_STATUSES);
+  const rows = await prisma.$queryRaw<StateSummaryRow[]>(sql`SELECT x.state, count(*)::int AS orders,
+      count(*) FILTER (WHERE x.status NOT IN (${closed}))::int AS "openOrders",
+      coalesce(sum(greatest(x.ordered_kg - x.disp_kg, 0)) FILTER (WHERE x.status NOT IN (${closed})), 0)::float / 1000 AS "inHandMt",
+      coalesce(sum(x.disp_kg), 0)::float / 1000 AS "dispatchedMt",
+      coalesce(sum(x.month_kg), 0)::float / 1000 AS "dispatchedThisMonthMt",
+      coalesce(sum(x.billed), 0)::float AS "billedRs"
+    FROM (SELECT nullif(btrim(o.state), '') AS state, ${STATUS_SQL} AS status,
+            coalesce(nullif(s.bom_wt, 0), s.quoted_mt * 1000, 0) AS ordered_kg, coalesce(s.disp_wt, 0) AS disp_kg,
+            (SELECT coalesce(sum(d.wt_kg), 0) FROM dispatches d WHERE d.order_id = o.id
+               AND d.dispatch_date >= date_trunc('month', CURRENT_DATE)) AS month_kg,
+            coalesce(s.inv_total, 0) AS billed
+          FROM orders o ${ORDER_STATS} WHERE o.cancel_status IS NULL) x
+    GROUP BY x.state ORDER BY 4 DESC, 1 NULLS LAST`);
+  return plain(rows);
 }

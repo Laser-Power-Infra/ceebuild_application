@@ -1,7 +1,7 @@
 'use client';
 
 import { can, isMoneyKey } from '@/lib/auth/permissions';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { Plus } from 'lucide-react';
 import { ServerTable, Kpi, fmtNum } from '@/components/ServerTable';
@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { listOrdersAction, listOrdersFacetAction } from '@/app/actions/orders';
 import { ORDER_COLUMNS, type OrderRow, type OrdersMeta } from '../columns';
 import { NewOrderDialog } from './NewOrderDialog';
+import { clientLabel, orderRefFlags, projectRef } from '@/lib/orders/clientRef';
 import { ReceivedPos } from './ReceivedPos';
 import { OrderNeeds } from './OrderNeeds';
 
@@ -23,7 +24,17 @@ export function OrdersPage({ role }: { role: string }) {
   const columns = ORDER_COLUMNS.filter((c) => money || !isMoneyKey(c.key)).map((c) =>
     c.key === 'poNumber'
       ? { ...c, render: (r: OrderRow) => <a href={`/orders/${r.id}`} className="font-bold text-blue-700 hover:underline">{r.poNumber}</a> }
-      : c,
+      : c.key === 'client'
+        ? { ...c, render: (r: OrderRow) => <span title={r.client ?? ''}>{clientLabel(r)}</span> }
+        : c.key === 'state'
+          ? { ...c, render: (r: OrderRow) => r.state ?? <MissingBadge>State missing</MissingBadge> }
+          : c.key === 'projectRef'
+            ? {
+                ...c,
+                render: (r: OrderRow) =>
+                  orderRefFlags(r).projectMissing ? <MissingBadge>Project ref. missing</MissingBadge> : <span title={r.projectRef ?? ''}>{projectRef(r) ?? '–'}</span>,
+              }
+            : c,
   );
 
   return (
@@ -41,7 +52,7 @@ export function OrdersPage({ role }: { role: string }) {
         rowId={(r) => String(r.id)}
         fetchPage={listOrdersAction}
         fetchFacet={listOrdersFacetAction}
-        searchPlaceholder="Search PO, docket, client, status"
+        searchPlaceholder="Search PO, docket, client, state, project ref., status"
         header={({ meta, total }) => (
           <div className="flex flex-wrap gap-3">
             <Kpi label="Orders" value={fmtNum(total, 0)} />
@@ -78,4 +89,8 @@ export function OrdersPage({ role }: { role: string }) {
       )}
     </div>
   );
+}
+
+function MissingBadge({ children }: { children: ReactNode }) {
+  return <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[11px] font-semibold text-rose-800">{children}</span>;
 }

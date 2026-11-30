@@ -6,6 +6,11 @@ export interface OrderRow {
   poDate: string | null;
   docketNo: string | null;
   client: string | null;
+  state: string | null;
+  projectRef: string | null;
+  project: string | null;
+  endClient: string | null;
+  scheme: string | null;
   utility: string | null;
   quotedMt: number | null;
   bomMt: number | null;
@@ -58,7 +63,9 @@ export const ORDER_COLUMNS: DataColumn<OrderRow>[] = [
   { key: 'poNumber', label: 'PO no', kind: 'text', sortable: true, sticky: true, width: 150 },
   { key: 'poDate', label: 'PO date', kind: 'date', sortable: true, width: 120 },
   { key: 'docketNo', label: 'Docket', kind: 'text', sortable: true, filter: true, width: 130 },
-  { key: 'client', label: 'Client', kind: 'text', sortable: true, filter: true, width: 220 },
+  { key: 'client', label: 'Client', kind: 'text', sortable: true, filter: true, width: 300 },
+  { key: 'state', label: 'State', kind: 'text', sortable: true, filter: true, width: 120 },
+  { key: 'projectRef', label: 'Project ref.', kind: 'text', sortable: true, filter: true, width: 200 },
   { key: 'utility', label: 'Utility', kind: 'text', sortable: true, filter: true, width: 110 },
   { key: 'quotedMt', label: 'Quoted MT', kind: 'number', sortable: true, align: 'right', width: 110 },
   { key: 'bomMt', label: 'BOM MT', kind: 'number', sortable: true, align: 'right', width: 100 },

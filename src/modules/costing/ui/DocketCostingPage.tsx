@@ -1,26 +1,67 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, Calculator, FileText } from 'lucide-react';
+import { ArrowLeft, Calculator, Check, FileText, X } from 'lucide-react';
 import { FormError } from '@/components/Modal';
-import { docketCostingAction } from '@/app/actions/costing';
+import { docketCostingAction, reviewManualPricesAction } from '@/app/actions/costing';
+import { masterFlagsAction } from '@/app/actions/overview';
+import type { MasterFlag } from '@/modules/overview/types';
 import { MATCH_LABELS, type MatchLevel } from '@/lib/costing/drawings';
 import type { DocketCostRow } from '../server/compute';
 import { Badge, card, inr, td, th } from './shared';
 import { QuotationHistory } from './QuotationHistory';
 
-type Data = { docket: { id: number; docketNo: string | null; partyName: string | null; utility: string | null; state: string | null; deliveryLocation: string | null; deliveryState?: string | null }; rows: DocketCostRow[]; total: number };
+type Data = {
+  docket: { id: number; docketNo: string | null; partyName: string | null; utility: string | null; state: string | null; deliveryLocation: string | null; deliveryState?: string | null };
+  rows: DocketCostRow[];
+  total: number;
+  offerTotal: number;
+  minVaPct: number | null;
+  blocked: string[];
+};
+
+const UNIT_LABEL: Record<string, string> = { KG: 'kg', MT: 'MT', SET: 'set', NOS: 'no.', MTR: 'm' };
+const u = (x: string | null) => (x ? (UNIT_LABEL[x] ?? x.toLowerCase()) : '?');
 
 export function DocketCostingPage({ docketId, isAdmin = false }: { docketId: number; isAdmin?: boolean }) {
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState('');
+  const [picked, setPicked] = useState<Set<number>>(new Set());
+  const [remarks, setRemarks] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [stale, setStale] = useState<MasterFlag[]>([]);
   useEffect(() => {
-    void docketCostingAction(docketId).then((r) => (r.success ? setData(r.data) : setError(r.error)));
+    void masterFlagsAction().then((r) => r.success && setStale(r.data));
+  }, []);
+  const load = useCallback(async () => {
+    const r = await docketCostingAction(docketId);
+    if (r.success) setData(r.data);
+    else setError(r.error);
   }, [docketId]);
+  useEffect(() => {
+    void load();
+  }, [load]);
   if (!data) return <div className="p-6 text-sm text-slate-700">{error || 'Loading…'}</div>;
   const { docket, rows } = data;
   const done = rows.filter((r) => r.costingId).length;
+  const manualRows = rows.filter((r) => r.manual);
+  const reviewable = manualRows.filter((r) => r.manual?.review !== 'APPROVED');
+
+  const review = async (ids: number[], decision: 'APPROVED' | 'REJECTED', note: string) => {
+    if (decision === 'REJECTED' && !note.trim()) {
+      setError('Give the remarks for the rejection.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    const r = await reviewManualPricesAction(ids, decision, note);
+    setBusy(false);
+    if (!r.success) return setError(r.error);
+    setPicked(new Set());
+    setRemarks('');
+    await load();
+  };
 
   return (
     <div className="flex flex-col gap-4">
@@ -34,6 +75,7 @@ export function DocketCostingPage({ docketId, isAdmin = false }: { docketId: num
             {docket.partyName} · {docket.utility ?? 'no utility'} · {docket.state ?? ''}
             {docket.deliveryLocation ? ` → ${docket.deliveryLocation}` : ''}
             {docket.deliveryState && docket.deliveryState !== docket.state ? ` (delivery state ${docket.deliveryState}, freight)` : ''} · {done} of {rows.length} item(s) costed from a BOM
+            {manualRows.length ? ` · ${manualRows.length} manual line(s)` : ''}
           </p>
         </div>
         <Link href={`/quotation/${docket.id}`} target="_blank" className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-blue-600 px-3 text-sm font-semibold text-white hover:bg-blue-700">
@@ -41,16 +83,56 @@ export function DocketCostingPage({ docketId, isAdmin = false }: { docketId: num
         </Link>
       </div>
       <FormError error={error} />
+      {/* C2: zinc / steel rates older than 7 days are red-flagged on the costing screen. */}
+      {stale.map((f) => (
+        <div key={f.code} className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-900">
+          <b>RED FLAG – {f.title}:</b> {f.detail}.{' '}
+          <Link href={f.href} className="font-semibold text-blue-800 hover:underline">Update the Costing Master</Link>
+        </div>
+      ))}
+      {data.blocked.length > 0 && (
+        <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-900">
+          <b>The offer cannot be finalised yet:</b>
+          <ul className="mt-1 list-disc pl-5">
+            {data.blocked.map((b) => (
+              <li key={b}>{b}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {isAdmin && reviewable.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs">
+          <span className="font-semibold text-slate-800">Manual prices – {picked.size} of {reviewable.length} picked</span>
+          <button type="button" className="text-blue-800 hover:underline" onClick={() => setPicked(new Set(reviewable.map((r) => r.itemId)))}>
+            pick all
+          </button>
+          <input
+            aria-label="Remarks"
+            className="h-7 min-w-[240px] flex-1 rounded border border-slate-300 px-2"
+            placeholder="Remarks (needed to reject)"
+            value={remarks}
+            onChange={(e) => setRemarks(e.target.value)}
+          />
+          <button type="button" disabled={busy || !picked.size} onClick={() => void review([...picked], 'APPROVED', remarks)} className="inline-flex h-7 items-center gap-1 rounded bg-emerald-600 px-2 font-semibold text-white disabled:opacity-40">
+            <Check className="h-3.5 w-3.5" /> Approve picked
+          </button>
+          <button type="button" disabled={busy || !picked.size} onClick={() => void review([...picked], 'REJECTED', remarks)} className="inline-flex h-7 items-center gap-1 rounded bg-rose-600 px-2 font-semibold text-white disabled:opacity-40">
+            <X className="h-3.5 w-3.5" /> Reject picked
+          </button>
+        </div>
+      )}
       <div className={`${card} overflow-x-auto p-0`}>
-        <table className="w-full min-w-[1100px] border-collapse">
+        <table className="w-full min-w-[1300px] border-collapse">
           <thead>
             <tr>
+              {isAdmin && <th className={th} />}
               <th className={th}>Item (party)</th>
               <th className={th}>Our item</th>
               <th className={`${th} text-right`}>Qty</th>
               <th className={th}>BOM</th>
               <th className={th}>Drawing</th>
               <th className={`${th} text-right`}>Price on offer</th>
+              <th className={`${th} text-right`}>In the enquiry&apos;s unit</th>
               <th className={`${th} text-right`}>VA %</th>
               <th className={`${th} text-right`}>Rs / set</th>
               <th className={`${th} text-right`}>N&amp;B + bought-out</th>
@@ -62,44 +144,121 @@ export function DocketCostingPage({ docketId, isAdmin = false }: { docketId: num
           <tbody>
             {rows.length === 0 && (
               <tr>
-                <td className={`${td} py-6 text-center text-slate-700`} colSpan={12}>This docket has no items.</td>
+                <td className={`${td} py-6 text-center text-slate-700`} colSpan={14}>This docket has no items.</td>
               </tr>
             )}
-            {rows.map((r) => (
-              <tr key={r.itemId}>
-                <td className={`${td} font-semibold`}>{r.itemNameParty ?? '–'}</td>
-                <td className={td}>{r.ourItemName ?? '–'}</td>
-                <td className={`${td} text-right`}>{r.qty ?? '–'} {r.uom ?? ''}</td>
-                <td className={td}>{!r.bomId ? <Badge tone="red">No BOM</Badge> : r.bomStatus === 'CONFIRMED' ? <Badge tone="green">Confirmed</Badge> : <Badge tone="amber">Draft</Badge>}</td>
-                <td className={td}>
-                  {r.drawingRef ?? '–'}
-                  {r.matchLevel && <span className="ml-1"><Badge tone={r.matchLevel === 'ANY_ITEM' ? 'amber' : 'slate'}>{MATCH_LABELS[r.matchLevel as MatchLevel]}</Badge></span>}
-                </td>
-                <td className={`${td} text-right`}>
-                  {r.price ? `Rs ${r.price}/${r.uomOfQtn ?? r.uom ?? ''}` : '–'}
-                  {!r.costingId && r.price && <div className="text-xs text-amber-700">typed, not from BOM</div>}
-                </td>
-                <td className={`${td} text-right`}>{r.vaPct ?? '–'}</td>
-                <td className={`${td} text-right`}>{inr(r.sellPerSet)}</td>
-                <td className={`${td} text-right`}>{r.costingId ? inr((r.nbSellTotal ?? 0) + (r.boSellTotal ?? 0), 0) : '–'}</td>
-                <td className={`${td} text-right font-semibold`}>{r.sellTotal === null ? '–' : inr(r.sellTotal, 0)}</td>
-                <td className={td}>
-                  {r.flags?.belowMinVa && <Badge tone="red">below min VA</Badge>}
-                  {r.flags?.variancePct !== null && r.flags?.variancePct !== undefined && (
-                    <span className="ml-1"><Badge tone={Math.abs(r.flags.variancePct) > 10 ? 'amber' : 'slate'}>{r.flags.variancePct > 0 ? '+' : ''}{r.flags.variancePct}% vs last</Badge></span>
+            {rows.map((r) => {
+              const m = r.manual;
+              const canPick = isAdmin && m && m.review !== 'APPROVED';
+              return (
+                <tr key={r.itemId}>
+                  {isAdmin && (
+                    <td className={td}>
+                      {canPick && (
+                        <input
+                          type="checkbox"
+                          aria-label={`Pick item ${r.itemId}`}
+                          checked={picked.has(r.itemId)}
+                          onChange={(e) => {
+                            const n = new Set(picked);
+                            if (e.target.checked) n.add(r.itemId);
+                            else n.delete(r.itemId);
+                            setPicked(n);
+                          }}
+                        />
+                      )}
+                    </td>
                   )}
-                </td>
-                <td className={td}>
-                  <Link href={`/costing/${r.itemId}`} className="inline-flex items-center gap-1 text-xs font-semibold text-blue-800 hover:underline">
-                    <Calculator className="h-3.5 w-3.5" /> {r.bomId ? 'Open' : 'Create BOM'}
-                  </Link>
-                </td>
-              </tr>
-            ))}
+                  <td className={`${td} font-semibold`}>{r.itemNameParty ?? '–'}</td>
+                  <td className={td}>{r.ourItemName ?? '–'}</td>
+                  <td className={`${td} text-right`}>{r.qty ?? '–'} {r.uom ?? ''}</td>
+                  <td className={td}>{!r.bomId ? <Badge tone="red">No BOM</Badge> : r.bomStatus === 'CONFIRMED' ? <Badge tone="green">Confirmed</Badge> : <Badge tone="amber">Draft</Badge>}</td>
+                  <td className={td}>
+                    {r.drawingRef ?? '–'}
+                    {r.matchLevel && <span className="ml-1"><Badge tone={r.matchLevel === 'ANY_ITEM' ? 'amber' : 'slate'}>{MATCH_LABELS[r.matchLevel as MatchLevel]}</Badge></span>}
+                  </td>
+                  <td className={`${td} text-right`}>
+                    {r.price ? `Rs ${r.price}/${r.uomOfQtn ?? r.uom ?? ''}` : '–'}
+                    {m && (
+                      <div className="mt-0.5 flex flex-col items-end gap-0.5">
+                        <Badge tone={m.review === 'APPROVED' ? 'amber' : 'red'}>
+                          manual – not system costed ·{' '}
+                          {m.review === 'APPROVED' ? `approved by ${m.reviewedBy ?? '?'}` : m.review === 'REJECTED' ? `rejected by ${m.reviewedBy ?? '?'}` : 'Admin approval pending'}
+                        </Badge>
+                        {m.at && <span className="text-[10px] text-slate-600">{new Date(m.at).toLocaleString('en-IN')}{m.remarks ? ` – ${m.remarks}` : ''}</span>}
+                        {isAdmin && m.review !== 'APPROVED' && (
+                          <span className="flex gap-2 text-[11px] font-semibold">
+                            <button type="button" disabled={busy} className="text-emerald-700 hover:underline" onClick={() => void review([r.itemId], 'APPROVED', window.prompt('Remarks (optional)') ?? '')}>
+                              Approve
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              className="text-rose-700 hover:underline"
+                              onClick={() => {
+                                const note = window.prompt('Reason for rejecting this manual price');
+                                if (note !== null) void review([r.itemId], 'REJECTED', note);
+                              }}
+                            >
+                              Reject
+                            </button>
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </td>
+                  <td className={`${td} text-right text-xs`}>
+                    {r.unit.mismatch ? (
+                      <Badge tone="red">{r.unit.mismatch}</Badge>
+                    ) : r.unit.rateInEnquiryUnit === null ? (
+                      '–'
+                    ) : (
+                      <>
+                        <div className="font-semibold">
+                          Rs {inr(r.unit.rateInEnquiryUnit)}/{u(r.unit.enquiryUnit)} · Rs {inr(r.unit.offerValue ?? 0, 0)}
+                        </div>
+                        {!r.unit.same && r.unit.working && <div className="text-slate-600">{r.unit.working}</div>}
+                        {r.unit.ratePerKg !== null && r.unit.enquiryUnit !== 'KG' && <div className="text-slate-600">Rs {inr(r.unit.ratePerKg)}/kg{r.unit.kgPerEnquiryUnit && r.unit.enquiryUnit !== 'MT' ? ` · ${inr(r.unit.kgPerEnquiryUnit, 3)} kg/${u(r.unit.enquiryUnit)}` : ''}</div>}
+                      </>
+                    )}
+                  </td>
+                  <td className={`${td} text-right`}>
+                    {m ? (
+                      r.manualVa?.vaPct !== null && r.manualVa?.vaPct !== undefined ? (
+                        <span title={`Offer Rs ${r.unit.ratePerKg}/kg vs cost Rs ${r.cost.perKg}/kg (${r.cost.note ?? ''})`}>
+                          <Badge tone={r.manualVa.belowMin ? 'red' : 'slate'}>{r.manualVa.vaPct}%{r.manualVa.belowMin ? ` < min ${data.minVaPct}%` : ''}</Badge>
+                          <div className="text-[10px] text-slate-600">cost Rs {r.cost.perKg}/kg{r.cost.basis === 'ESTIMATE' ? ' (estimate)' : ''}</div>
+                        </span>
+                      ) : (
+                        <span className="text-[11px] text-amber-800" title={r.cost.note ?? ''}>no cost basis</span>
+                      )
+                    ) : (
+                      (r.vaPct ?? '–')
+                    )}
+                  </td>
+                  <td className={`${td} text-right`}>{inr(r.sellPerSet)}</td>
+                  <td className={`${td} text-right`}>{r.costingId ? inr((r.nbSellTotal ?? 0) + (r.boSellTotal ?? 0), 0) : '–'}</td>
+                  <td className={`${td} text-right font-semibold`}>{r.sellTotal === null ? '–' : inr(r.sellTotal, 0)}</td>
+                  <td className={td}>
+                    {r.flags?.belowMinVa && <Badge tone="red">below min VA</Badge>}
+                    {r.flags?.variancePct !== null && r.flags?.variancePct !== undefined && (
+                      <span className="ml-1"><Badge tone={Math.abs(r.flags.variancePct) > 10 ? 'amber' : 'slate'}>{r.flags.variancePct > 0 ? '+' : ''}{r.flags.variancePct}% vs last</Badge></span>
+                    )}
+                  </td>
+                  <td className={td}>
+                    <Link href={`/costing/${r.itemId}`} className="inline-flex items-center gap-1 text-xs font-semibold text-blue-800 hover:underline">
+                      <Calculator className="h-3.5 w-3.5" /> {r.bomId ? 'Open' : 'Create BOM'}
+                    </Link>
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
           <tfoot>
             <tr>
-              <td className={`${td} font-bold`} colSpan={9}>Docket total (items costed from BOM, incl. N&amp;B and bought-out lines)</td>
+              <td className={`${td} font-bold`} colSpan={isAdmin ? 7 : 6}>Offer value in the enquiry&apos;s units (every priced line)</td>
+              <td className={`${td} text-right font-bold`}>{inr(data.offerTotal, 0)}</td>
+              <td className={`${td} font-bold`} colSpan={3}>Items costed from BOM (incl. N&amp;B, bought-out)</td>
               <td className={`${td} text-right font-bold`}>{inr(data.total, 0)}</td>
               <td className={td} colSpan={2} />
             </tr>

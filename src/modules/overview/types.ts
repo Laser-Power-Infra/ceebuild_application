@@ -89,3 +89,26 @@ export interface AgeingBucket {
   invoices: number;
   amount: number;
 }
+
+/** A red flag on a master (not on one order), e.g. a stale zinc / steel rate (C2). */
+export interface MasterFlag {
+  code: string;
+  severity: FlagSeverity;
+  title: string;
+  detail: string;
+  /** Page that fixes it. */
+  href: string;
+}
+
+/** State-wise orders in hand and dispatches (Puja 28-11, msg 6). */
+export interface StateSummaryRow {
+  /** Order state; null = State missing. */
+  state: string | null;
+  orders: number;
+  openOrders: number;
+  /** Open orders: ordered (BOM, else quoted) less dispatched, MT. */
+  inHandMt: number;
+  dispatchedMt: number;
+  dispatchedThisMonthMt: number;
+  billedRs: number | null;
+}

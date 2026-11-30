@@ -3,9 +3,11 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { UserError } from '@/lib/actionResult';
-import { toNum } from '@/lib/bom/parse';
+import { sectionKey, toNum } from '@/lib/bom/parse';
 import { normalizeDocketNo } from '@/lib/dockets';
-import { computeCosting, setsFromItem, wastageFromPlan, type BillingBasis, type CostLineInput, type CostResult, type DiscountInput, type LoadBasis } from '@/lib/costing/calc';
+import { computeCosting, pickRate, setsFromItem, wastageFromPlan, type BillingBasis, type CostLineInput, type CostResult, type DiscountInput, type LoadBasis, type RateRow } from '@/lib/costing/calc';
+import { manualVa, unitCheck, type UnitCheck } from '@/lib/costing/units';
+import { manualPrices, type ManualPrice } from '@/lib/manualPrice';
 import { classifyFab } from '@/lib/costing/fab';
 import { planIndent, type PlanPiece, type SectionInfo } from '@/lib/planning/cutting';
 import { getPlanSettings } from '@/modules/settings/server';
@@ -419,6 +421,16 @@ export interface DocketCostRow {
   boSellTotal: number | null;
   vaPct: number | null;
   flags: { belowMinVa?: boolean; variancePct?: number | null; ok?: boolean } | null;
+  /** Typed price: review state (null = system costed). */
+  manual: ManualPrice | null;
+  /** Unit of quote vs unit of the enquiry (offer value in the client's unit). */
+  unit: UnitCheck;
+  /** Cost per kg the manual price is judged against: saved BOM costing, else an estimate from the item name. */
+  cost: { perKg: number | null; basis: 'COSTING' | 'ESTIMATE' | null; note: string | null };
+  /** VA % of a manual line (offer rate vs cost), and below the minimum. */
+  manualVa: { vaPct: number | null; belowMin: boolean } | null;
+  /** Why this line stops the offer being finalised. */
+  blockers: string[];
 }
 
 /** All items of a docket with their BOM and applied costing, for the docket summary. */
@@ -428,13 +440,35 @@ export async function docketCosting(docketId: number) {
   const no = docket.docketNoQtnNo ? normalizeDocketNo(docket.docketNoQtnNo) : '';
   const items = no ? await prisma.itemTable.findMany({ where: { docketNoQtnNo: { equals: no, mode: 'insensitive' } }, orderBy: { id: 'asc' } }) : [];
   const ids = items.map((i) => i.id);
-  const [boms, costings] = await Promise.all([
+  const [boms, costings, latest, manual, rates] = await Promise.all([
     prisma.itemBom.findMany({ where: { itemId: { in: ids } }, orderBy: { id: 'desc' } }),
     prisma.itemCosting.findMany({ where: { itemId: { in: ids }, applied: true }, orderBy: { id: 'desc' } }),
+    prisma.itemCosting.findMany({ where: { itemId: { in: ids } }, orderBy: { id: 'desc' }, select: { itemId: true, costTotal: true, blackWtKg: true, galvWtKg: true, billingBasis: true, sets: true, id: true } }),
+    manualPrices(items),
+    allRates(),
   ]);
+  const quoteDate = today();
+  const minVa = pickRate(rates, 'MIN_VA_PCT', null, quoteDate);
+  const minVaPct = minVa ? minVa.value : null;
+  const destState = docket.deliveryState || docket.state || null;
+  const estimates = await estimateCosts(items.filter((i) => manual[i.id] && !latest.some((c) => c.itemId === i.id)), rates, quoteDate, destState);
   const rows: DocketCostRow[] = items.map((i) => {
     const b = boms.find((x) => x.itemId === i.id) ?? null;
     const c = costings.find((x) => x.itemId === i.id) ?? null;
+    const lc = latest.find((x) => x.itemId === i.id) ?? null;
+    const m = manual[i.id] ?? null;
+    // kg per set (billing basis) from the saved costing; the item's unit weight otherwise.
+    const kgOf = (x: NonNullable<typeof lc>) => (x.billingBasis === 'GALV' ? x.galvWtKg : x.blackWtKg).toNumber();
+    const kgPerSet = lc && lc.sets.toNumber() > 0 ? r3(kgOf(lc) / lc.sets.toNumber()) : null;
+    const unit = unitCheck({ qty: toNum(i.qty), enquiryUom: i.uom, price: toNum(i.price), quoteUom: i.uomOfQtn, kgPerSet, unitWeight: i.weightPerPiece });
+    const cost: DocketCostRow['cost'] =
+      lc && kgOf(lc) > 0
+        ? { perKg: r2(lc.costTotal.toNumber() / kgOf(lc)), basis: 'COSTING', note: `BOM costing #${lc.id}` }
+        : estimates[i.id] ?? { perKg: null, basis: null, note: m ? 'No BOM and no section in the item name: VA % cannot be judged – create the BOM' : null };
+    const mva = m ? manualVa(unit.ratePerKg, cost.perKg, minVaPct) : null;
+    const blockers: string[] = [];
+    if (m && m.review !== 'APPROVED') blockers.push(m.review === 'REJECTED' ? `manual price rejected${m.remarks ? ` (${m.remarks})` : ''}` : 'manual price – Admin approval pending');
+    if (unit.mismatch) blockers.push(unit.mismatch);
     return {
       itemId: i.id,
       itemNameParty: i.itemNameParty,
@@ -457,12 +491,67 @@ export async function docketCosting(docketId: number) {
       boSellTotal: c ? c.boSellTotal.toNumber() : null,
       vaPct: c ? c.vaPct.toNumber() : null,
       flags: (c?.flags as DocketCostRow['flags']) ?? null,
+      manual: m,
+      unit,
+      cost,
+      manualVa: mva,
+      blockers,
     };
   });
   const total = r2(rows.reduce((a, r) => a + (r.sellTotal ?? 0), 0));
+  // Offer value in the client's unit, every priced line (costed or manual).
+  const offerTotal = r2(rows.reduce((a, r) => a + (r.unit.offerValue ?? 0), 0));
   return {
     docket: { id: docket.id, docketNo: docket.docketNoQtnNo, partyName: docket.partyName, utility: docket.utility, state: docket.state, deliveryLocation: docket.deliveryLocation, deliveryState: docket.deliveryState },
     rows,
     total,
+    offerTotal,
+    minVaPct,
+    blocked: rows.filter((r) => r.blockers.length).map((r) => `#${r.itemId} ${(r.itemNameParty ?? '').slice(0, 40)}: ${r.blockers.join('; ')}`),
   };
+}
+
+/** Section named in an item description, e.g. "GI Flat 50x6 mm Riser" -> FLAT50X6. */
+export function sectionFromName(name: string | null | undefined): string | null {
+  const m = String(name ?? '').toUpperCase().replace(/[×*]/g, 'X').match(/\b(FLAT|ISA|ANGLE|ISMC|CHANNEL|MC)\s*(\d+(?:\s*X\s*\d+){1,2})/);
+  return m ? sectionKey(`${m[1]} ${m[2]}`) : null;
+}
+
+/**
+ * Cost per kg of a typed-price line with no BOM: one metre of the section named in the item (family
+ * RM rate, plain-cut fabrication, GI when the name says GI, freight to the docket's state) through the
+ * normal costing. An estimate, shown as one, so the margin can be judged before approval.
+ */
+async function estimateCosts(items: { id: number; itemNameParty: string | null }[], rates: RateRow[], quoteDate: string, destState: string | null) {
+  const out: Record<number, DocketCostRow['cost']> = {};
+  const keyed = items.map((i) => ({ i, key: sectionFromName(i.itemNameParty) })).filter((x): x is { i: (typeof items)[number]; key: string } => !!x.key);
+  if (!keyed.length) return out;
+  const keys = [...new Set(keyed.map((x) => x.key))];
+  const [sections, purchase] = await Promise.all([
+    prisma.sectionMaster.findMany({ where: { sectionKey: { in: keys } }, select: { sectionKey: true, kgPerM: true } }),
+    prisma.rmPurchaseItem.findMany({ where: { active: true }, select: { sectionKey: true, label: true } }),
+  ]);
+  const kgm = Object.fromEntries(sections.map((s) => [s.sectionKey, s.kgPerM.toNumber()]));
+  for (const { i, key } of keyed) {
+    // Flats not in the GTP master: 7.85 kg/m per 1000 mm2 of cross-section.
+    const flat = key.match(/^FLAT(\d+)X(\d+)$/);
+    const k = kgm[key] ?? (flat ? r3((Number(flat[1]) * Number(flat[2]) * 7.85) / 1000) : null);
+    if (!k) continue;
+    const galvanised = /\b(GI|G\.I\.|GALV)/i.test(i.itemNameParty ?? '');
+    const res = computeCosting({
+      lines: [{ rowNo: 1, markNo: null, description: i.itemNameParty, section: key, sectionKey: key, lengthMm: 1000, qtyPerSet: 1, kgPerM: k, unitWtKg: null, category: 'STRUCTURE', scope: 'IN_SCOPE', nonBillable: false, rateKey: null, sets: 1, group: null, fabCat: classifyFab({ sectionKey: key, section: key, description: i.itemNameParty, lengthMm: 1000, structureType: null }) ?? 'CH_ANG' }],
+      galvanised,
+      billingBasis: galvanised ? 'GALV' : 'BLACK',
+      destState,
+      vaPct: 0,
+      quoteDate,
+      sectionKgm: { [key]: k },
+      purchaseItems: Object.fromEntries(purchase.map((p) => [p.sectionKey, p.label])),
+      planWastagePct: {},
+      rates,
+    });
+    if (res.structure.costPerKg > 0)
+      out[i.id] = { perKg: res.structure.costPerKg, basis: 'ESTIMATE', note: `estimate (no BOM): ${key} at Rs ${res.lines[0].rmRate ?? '?'}/kg RM, plain cut${galvanised ? ', GI' : ''}${destState ? `, freight to ${destState}` : ''}` };
+  }
+  return out;
 }

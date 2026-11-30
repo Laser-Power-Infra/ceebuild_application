@@ -1,4 +1,5 @@
 import 'server-only';
+import { clientLabel, projectRef } from '@/lib/orders/clientRef';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
@@ -758,7 +759,7 @@ export async function markStockShort(jobId: number, found: unknown, user: AuthUs
 export async function jobCardPrint(cardId: number): Promise<JobCardPrint> {
   const c = await prisma.productionCard.findUnique({
     where: { id: cardId },
-    include: { job: { include: { order: { select: { poNumber: true, client: true } }, lines: { orderBy: { id: 'asc' } } } } },
+    include: { job: { include: { order: { select: { poNumber: true, client: true, state: true, project: true, endClient: true, scheme: true } }, lines: { orderBy: { id: 'asc' } } } } },
   });
   if (!c) throw new UserError('Job card not found.');
   const j = c.job;
@@ -770,7 +771,10 @@ export async function jobCardPrint(cardId: number): Promise<JobCardPrint> {
     startedBy: c.startedByName,
     machineCode: c.machineCode,
     poNumber: j.order.poNumber,
-    client: j.order.client,
+    // Client with project ref. and State (Puja 28-11).
+    client: clientLabel(j.order),
+    state: j.order.state ?? null,
+    projectRef: projectRef(j.order),
     jobNo: j.jobNo,
     source: j.sourceRef,
     location: j.location,

@@ -3,11 +3,12 @@
 
 import { companyTokens, normUnit, parseDate, parseMoney, parsePct } from './normalise';
 import type { PoLineDraft } from './fields';
+import { isLaserClient } from '@/lib/orders/clientRef';
 
 export type CheckLevel = 'block' | 'flag' | 'info';
 export interface PoCheck {
   level: CheckLevel;
-  code: 'DUPLICATE' | 'LINE_TOTAL' | 'BASIC_TOTAL' | 'GST' | 'GRAND_TOTAL' | 'DELIVERY' | 'RATE' | 'NOT_IN_OFFER' | 'HSN' | 'REQUIRED' | 'NO_LINES';
+  code: 'STATE_MISSING' | 'PROJECT_REF_MISSING' | 'DUPLICATE' | 'LINE_TOTAL' | 'BASIC_TOTAL' | 'GST' | 'GRAND_TOTAL' | 'DELIVERY' | 'RATE' | 'NOT_IN_OFFER' | 'HSN' | 'REQUIRED' | 'NO_LINES';
   message: string;
   /** Field key or `line:<index>` the check points at. */
   target?: string;
@@ -102,6 +103,10 @@ export function runPoChecks(input: CheckInput): PoCheck[] {
   for (const [k, label] of [['customerName', 'Customer'], ['poNumber', 'PO no.'], ['poDate', 'PO date']] as const) {
     if (!f[k]) out.push({ level: 'block', code: 'REQUIRED', target: k, message: `${label} is required.` });
   }
+  // Puja 28-11 (msgs 5-6): State and, for Laser POs, the project ref. are filled once at PO entry.
+  if (!String(f.state ?? '').trim()) out.push({ level: 'flag', code: 'STATE_MISSING', target: 'state', message: 'State missing: enter the state of the project / delivery site.' });
+  if (isLaserClient(f.customerName) && !String(f.project ?? '').trim())
+    out.push({ level: 'flag', code: 'PROJECT_REF_MISSING', target: 'project', message: 'Project ref. missing: enter the Laser project / LOA reference from the PO.' });
   if (input.lines.length === 0) out.push({ level: 'flag', code: 'NO_LINES', message: 'No PO line items were read. Add them, or check the PO copy.' });
 
   input.lines.forEach((l, i) => {
