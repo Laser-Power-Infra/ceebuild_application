@@ -1,13 +1,13 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Check, PencilLine, RotateCcw, Upload } from 'lucide-react';
+import { Check, FileCog, PencilLine, RotateCcw, Upload } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Kpi, fmtNum } from '@/components/ServerTable';
 import { FormError, Modal, fieldCls, labelCls } from '@/components/Modal';
 import { can } from '@/lib/auth/permissions';
 import { latestLink } from '@/lib/drawingmap/links';
-import { acceptPartLinesAction, correctPartLineAction, orderMappingAction, resetPartLineAction } from '@/app/actions/drawingmap';
+import { acceptPartLinesAction, correctPartLineAction, generateMissingDrawingsAction, orderMappingAction, resetPartLineAction } from '@/app/actions/drawingmap';
 import { Badge, Card, LINE_TYPE_LABEL, Notice, type Tone } from '@/modules/rm/ui/parts';
 import type { OrderMapping } from '../server/load';
 import { STAGES, type MappingRow } from '../types';
@@ -108,9 +108,27 @@ export function MappingTab({ orderId, role, onChanged }: { orderId: number; role
         title="Item mapping: BOM → approved drawing → production drawing → indent / job card"
         actions={
           canUpload ? (
-            <Button size="sm" variant="outline" onClick={() => setUpload(true)}>
-              <Upload /> Upload drawing
-            </Button>
+            <div className="flex gap-2">
+              {m.rows.some((r) => !r.production) && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  title="Generates a part drawing (section, cut length, qty, parent approved drawing) for every BOM line without a production drawing, stores the PDF and links it"
+                  onClick={() =>
+                    act(async () => {
+                      const r = await generateMissingDrawingsAction(orderId);
+                      return r.success ? { success: true } : r;
+                    }, 'Missing part drawings generated, stored and linked.')
+                  }
+                >
+                  <FileCog /> Generate missing part drawings
+                </Button>
+              )}
+              <Button size="sm" variant="outline" onClick={() => setUpload(true)}>
+                <Upload /> Upload drawing
+              </Button>
+            </div>
           ) : null
         }
       >

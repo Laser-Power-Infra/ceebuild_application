@@ -6,6 +6,7 @@ import { assertCan } from '@/lib/useCanEdit';
 import { loadMapping } from '@/modules/drawingmap/server/load';
 import { orderDrawingDocs, uploadDrawingFile } from '@/modules/drawingmap/server/files';
 import { acceptLines, correctLine, resetLine, validationQueue } from '@/modules/drawingmap/server/validation';
+import { generateMissingPartDrawings } from '@/modules/drawingmap/server/autoDrawings';
 
 /** Item mapping of the order (BOM line -> approved drawing -> production drawing -> indent / job card). */
 export async function orderMappingAction(orderId: unknown, indentId?: unknown) {
@@ -56,4 +57,9 @@ export async function validationQueueAction() {
     await assertCan('orders.view');
     return validationQueue();
   });
+}
+
+/** Generate (and store, link) the production part drawings missing for the order's BOM lines. */
+export async function generateMissingDrawingsAction(orderId: unknown) {
+  return write((user) => generateMissingPartDrawings(toId(orderId, 'order'), user), { roles: rolesWith('drawings.edit'), fallback: 'Could not generate the drawings' });
 }

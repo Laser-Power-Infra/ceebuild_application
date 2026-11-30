@@ -126,6 +126,7 @@ export type FlagCode =
   | 'LENGTH_MISMATCH'
   | 'QTY_MISMATCH'
   | 'FILE_MISSING'
+  | 'ORDER_LEVEL'
   | 'REVISED';
 export interface MapFlag {
   code: FlagCode;
@@ -344,6 +345,19 @@ export function buildMapping(input: MappingInput): MappingResult {
         if (!file) flags.push({ code: 'FILE_MISSING', blocking: false, text: `Approved drawing ${d.drawingNo} file not uploaded` });
         else if (cmpRev(file.revision, d.revision) < 0)
           flags.push({ code: 'REVISED', blocking: true, text: `Drawing ${d.drawingNo} revised to Rev ${file.revision} (library BOM is Rev ${d.revision}): re-check the BOM line` });
+      }
+    }
+
+    // Not in the library: the approved drawing that came with the PO (order level, no marks on file),
+    // PDFs first. Linked, but the mark is not checked against it (30-11-2026).
+    if (!approved && !d) {
+      const orderLevel = approvedFiles
+        .filter((f) => f.orderId === input.orderId && f.marks.length === 0)
+        .sort((a, b) => (/\.pdf$/i.test(a.fileName) ? 0 : 1) - (/\.pdf$/i.test(b.fileName) ? 0 : 1) || cmpRev(a.revision, b.revision));
+      const file = orderLevel[0];
+      if (file) {
+        approved = { drawingId: 0, drawingNo: file.drawingNo, revision: file.revision, mark: dmark, section: null, sectionKey: null, lengthMm: null, qtyPerSet: null, file: { id: file.id, revision: file.revision, sheet: file.sheet, fileName: file.fileName } };
+        flags.push({ code: 'ORDER_LEVEL', blocking: false, text: `Approved drawing from the PO documents (${file.fileName}): mark ${dmark} not checked against it` });
       }
     }
 

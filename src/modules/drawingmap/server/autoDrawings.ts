@@ -1,0 +1,120 @@
+import 'server-only';
+import { PDFDocument } from 'pdf-lib';
+import { prisma } from '@/lib/prisma';
+import { UserError } from '@/lib/actionResult';
+import type { AuthUser } from '@/lib/auth/server';
+import { archiveFile, s3Configured } from '@/lib/s3';
+import { norm } from '@/lib/drawingmap/mapping';
+import { buildPartModels, renderGeneratedDrawingPdf, type DrawingContext } from '@/lib/fabdrawing/partAssembly';
+import type { DraftBom, DraftBomLine } from '@/lib/drawingCapture/types';
+import { clientLabel, projectRef } from '@/lib/orders/clientRef';
+import { loadMapping } from './load';
+import { saveDrawingFile } from './files';
+
+// Missing drawings (Minmoy 30-11-2026): "if the drawing is not present, generate it, store it and give
+// the link". Only OUR production (part) drawings are generated: one page per BOM mark (section, cut
+// length, qty, parent approved drawing, operations "to confirm" until the holes / bends are captured).
+// The party / department APPROVED drawing is the client's document and is never generated: it must
+// come from the client (PO documents are linked automatically, see files.ts syncOrderDocuments).
+
+const MAX_PAGES = 400;
+
+/** Production part drawings for every BOM line of the order that has none; one PDF, stored in S3, linked per mark. */
+export async function generateMissingPartDrawings(orderId: number, user: AuthUser | null) {
+  if (!s3Configured) throw new UserError('File storage (S3) is not configured on the server.');
+  const order = await prisma.order.findUnique({
+    where: { id: orderId },
+    select: { id: true, poNumber: true, docketNo: true, client: true, state: true, project: true, endClient: true, scheme: true, galvSpec: true },
+  });
+  if (!order) throw new UserError('Order not found.');
+  const m = await loadMapping(orderId);
+  const todo = m.rows.filter((r) => !r.production && r.section);
+  if (!todo.length) return { orderId, generated: 0, fileId: null as number | null, note: 'Every BOM line already has a production drawing.' };
+
+  // One part drawing per mark (repeated marks across items share it).
+  const seen = new Set<string>();
+  const lines: (DraftBomLine & { marks: string[]; parent: string | null; sets: number })[] = [];
+  for (const r of todo) {
+    const mk = norm(r.approved?.mark ?? r.markNo);
+    if (!mk || seen.has(mk)) continue;
+    seen.add(mk);
+    const qty = r.totalQty ?? 0;
+    const parent = r.approved?.drawingNo ?? r.approvedNo ?? null;
+    lines.push({
+      mark: r.approved?.mark ?? r.markNo,
+      member: r.description ?? r.markNo,
+      item: r.itemLabel,
+      section: r.section ?? '',
+      kgPerM: null,
+      lengthMm: r.lengthMm,
+      qtyPerSet: r.qtyPerSet ?? 0,
+      unitWtKg: r.totalWtKg && qty ? Math.round((r.totalWtKg / qty) * 1000) / 1000 : null,
+      wtPerSetKg: null,
+      totalQty: qty,
+      totalWtKg: r.totalWtKg,
+      category: 'STRUCTURE',
+      group: r.itemLabel,
+      basis: `Order BOM line ${r.rowNo}${parent ? ` · approved drawing ${parent}` : ''}`,
+      confidence: 1,
+      flags: [
+        r.production ? '' : `Holes / notches / bends: take from the approved drawing${parent ? ` ${parent}` : ''} (not captured yet) – production to confirm`,
+      ].filter(Boolean),
+      marks: [...new Set([norm(r.markNo), mk].filter(Boolean))],
+      parent,
+      sets: r.sets ?? (r.qtyPerSet ? Math.round((qty / r.qtyPerSet) * 1000) / 1000 : 1),
+    });
+    if (lines.length >= MAX_PAGES) break;
+  }
+
+  const base = `CB/${order.docketNo ?? `ORD-${order.id}`}/PD`;
+  // Each run is a new sheet (batch) of the same drawing no., so earlier batches stay current for their marks.
+  const rev = 0;
+  const batch = (await prisma.drawingFile.count({ where: { orderId, kind: 'PRODUCTION', source: 'GENERATED', drawingNo: base } })) + 1;
+  const ctx = (parent: string | null): DrawingContext => ({
+    company: 'Ceebuild Company Pvt. Ltd.',
+    poNumber: order.poNumber,
+    // Plain client: the renderer adds the project ref. in brackets itself.
+    client: order.client ?? clientLabel(order),
+    projectRef: projectRef(order),
+    state: order.state ?? null,
+    parent: { drawingNo: parent, revision: null, approvalRef: null },
+    finish: order.galvSpec || 'Hot-dip galvanised',
+    date: new Date().toISOString().slice(0, 10),
+    preparedBy: user?.name ?? 'system',
+  });
+
+  const out = await PDFDocument.create();
+  for (const l of lines) {
+    const bom: DraftBom = { template: 'AI_TAKEOFF', sets: l.sets, lines: [l], wtPerSetKg: 0, totalWtKg: l.totalWtKg ?? 0, openPoints: [] };
+    const [model] = buildPartModels(bom, base, () => ({ drawingNo: `${base}/P-${l.mark.replace(/\s+/g, '')}`, rev, status: 'DRAFT' }), ctx(l.parent));
+    if (!model) continue;
+    // Order BOM lines have no item / assembly drawing here: say so instead of naming one that does not exist.
+    model.assemblyDrawingNo = 'none (order BOM, no item drawing yet)';
+    const one = await PDFDocument.load(await renderGeneratedDrawingPdf(model));
+    for (const p of await out.copyPages(one, one.getPageIndices())) out.addPage(p);
+  }
+  const bytes = Buffer.from(await out.save());
+  const fileName = `${base.replace(/\//g, '_')}_Rev${rev}_Sh${batch}_part_drawings.pdf`;
+  const key = await archiveFile(`drawing-files/order-${orderId}`, fileName, bytes, 'application/pdf');
+  if (!key) throw new UserError('File storage is not configured on the server.');
+  const saved = await saveDrawingFile(
+    {
+      kind: 'PRODUCTION',
+      orderId,
+      approvedDrawingId: null,
+      drawingNo: base,
+      basisDrawingNo: null,
+      revision: String(rev),
+      sheet: String(batch),
+      marks: [...new Set(lines.flatMap((l) => l.marks))],
+      fileName,
+      s3Key: key,
+      mimeType: 'application/pdf',
+      sizeBytes: bytes.length,
+      source: 'GENERATED',
+      orderDocumentId: null,
+    },
+    user,
+  );
+  return { orderId, generated: lines.length, fileId: saved.id, note: `${lines.length} part drawing(s) generated as ${base} sheet ${batch} (${lines.length} page(s)).` };
+}

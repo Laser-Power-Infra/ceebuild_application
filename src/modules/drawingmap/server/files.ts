@@ -68,12 +68,12 @@ interface NewFile {
   s3Key: string;
   mimeType: string | null;
   sizeBytes: number | null;
-  source: 'UPLOAD' | 'ORDER_DOCUMENT';
+  source: 'UPLOAD' | 'ORDER_DOCUMENT' | 'GENERATED';
   orderDocumentId: number | null;
 }
 
 /** Store the file row; supersede older revisions of the same drawing + sheet (same order / library scope). */
-async function saveDrawingFile(f: NewFile, user: AuthUser | null) {
+export async function saveDrawingFile(f: NewFile, user: AuthUser | null) {
   return prisma.$transaction(async (tx) => {
     const same = (
       await tx.drawingFile.findMany({ where: { kind: f.kind, orderId: f.orderId, status: 'CURRENT' } })
@@ -117,10 +117,13 @@ export async function syncOrderDocuments(orderId: number) {
   let n = 0;
   for (const d of todo) {
     const p = parseDrawingFileName(d.fileName, known);
-    if (!p.drawingNo) continue;
+    // No known drawing no. in the name ("CEEBUILD APPROVED DRAWING.pdf"): still linked to the order as an
+    // order-level approved drawing (or GTP) under its file name, so it shows with a link (30-11-2026).
+    const gtp = !p.drawingNo && /\bGTP\b/i.test(d.fileName);
+    const drawingNo = p.drawingNo ?? d.fileName.replace(/\.[a-z0-9]+$/i, '').slice(0, 150);
     try {
       await saveDrawingFile(
-        { kind: 'APPROVED', orderId, approvedDrawingId: null, drawingNo: p.drawingNo, basisDrawingNo: null, revision: p.revision ?? '0', sheet: p.sheet, marks: [], fileName: d.fileName, s3Key: d.s3Key!, mimeType: d.mimeType, sizeBytes: d.sizeBytes, source: 'ORDER_DOCUMENT', orderDocumentId: d.id },
+        { kind: gtp ? 'GTP' : 'APPROVED', orderId, approvedDrawingId: null, drawingNo, basisDrawingNo: null, revision: p.revision ?? '0', sheet: p.sheet, marks: [], fileName: d.fileName, s3Key: d.s3Key!, mimeType: d.mimeType, sizeBytes: d.sizeBytes, source: 'ORDER_DOCUMENT', orderDocumentId: d.id },
         null,
       );
       n++;
