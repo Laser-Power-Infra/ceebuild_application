@@ -82,6 +82,13 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
           </p>
         </div>
         <div className="flex-1" />
+        <a
+          href={`/orders/${order.id}/register`}
+          className="self-center rounded-md border border-slate-300 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+          title="Samrat's planning register (snapshot 28-11-2026) for this order, read-only"
+        >
+          Planning register
+        </a>
         {role === 'Admin' && <CancelOrder order={order} onChanged={reloadOrder} />}
         {role === 'Admin' && (
           <Button

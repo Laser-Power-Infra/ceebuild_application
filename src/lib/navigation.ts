@@ -73,6 +73,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: 'rm-receipt', label: 'RM Receipt & Re-plan', icon: PackageCheck, href: '/planning/receipt' },
       { key: 'store-stock', label: 'Store Stock (offcuts)', icon: Layers, href: '/planning/store-stock' },
       { key: 'production-plan', label: 'Machine Plan', icon: Cog, href: '/planning/production' },
+      { key: 'planning-register', label: 'Planning Register (migrated)', icon: FileSpreadsheet, href: '/planning/register' },
     ],
   },
   {

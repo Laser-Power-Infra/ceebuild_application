@@ -1378,3 +1378,154 @@ model DrawingFeature {
   @@index([drawingId, markNo], map: "drawing_features_drawing_idx")
   @@map("drawing_features")
 }
+
+// ---------------------------------------------------------------------------
+// M14 (Puja 28-11): Samrat's planning register "CEEBUILD ORDER TO EXECUTION" / BOM AGAINST PLANING,
+// migrated once into the app (snapshot 28-11-2026). source = REGISTER_2811 marks every imported row so
+// the import can be re-run and Samrat's corrections applied as a one-time correction import.
+// order_id / bom_piece_id are plain ids (no FK) so the legacy rows never block an order change.
+// See docs/REGISTER_2811_IMPORT.md.
+// ---------------------------------------------------------------------------
+
+// One planning lot (PLANING NO) against one PO, with its MC.
+model RegisterPlanningLot {
+  id           Int       @id @default(autoincrement())
+  source       String    @default("REGISTER_2811")
+  planningNo   String    @map("planning_no")
+  poNumber     String    @map("po_number")
+  orderId      Int?      @map("order_id")
+  planningDate DateTime? @map("planning_date") @db.Date
+  planningQty  Decimal?  @map("planning_qty") @db.Decimal(16, 3)
+  uom          String?
+  poQty        Decimal?  @map("po_qty") @db.Decimal(16, 3)
+  mcNo         String?   @map("mc_no")
+  mcDate       DateTime? @map("mc_date") @db.Date
+  mcQty        Decimal?  @map("mc_qty") @db.Decimal(16, 3)
+  requireDate  DateTime? @map("require_date") @db.Date
+  client       String?
+  project      String?
+  state        String?
+  lineCount    Int       @default(0) @map("line_count")
+  // Qty split of a multi-PO cell is not clear (Samrat to confirm).
+  splitUnclear Boolean   @default(false) @map("split_unclear")
+  importedAt   DateTime  @default(now()) @map("imported_at")
+
+  lines RegisterLine[]
+
+  @@unique([source, planningNo, poNumber], map: "register_lots_key")
+  @@index([orderId], map: "register_lots_order_idx")
+  @@map("register_planning_lots")
+}
+
+// One sheet row (one BOM mark of one planning lot, for one PO after splitting multi-PO cells).
+model RegisterLine {
+  id                  Int                 @id @default(autoincrement())
+  source              String              @default("REGISTER_2811")
+  // Natural key: planning no | PO | BOM sl no | mark (+ #n for a repeat), stable across a corrected sheet.
+  rowKey              String              @map("row_key")
+  sheetRow            Int                 @map("sheet_row")
+  lotId               Int                 @map("lot_id")
+  lot                 RegisterPlanningLot @relation(fields: [lotId], references: [id], onDelete: Cascade)
+  orderId             Int?                @map("order_id")
+  // The app BOM piece this mark merged into (PO + mark match), or the draft piece made from it.
+  bomPieceId          Int?                @map("bom_piece_id")
+  poNumber            String              @map("po_number")
+  poNumberRaw         String              @map("po_number_raw")
+  splitIndex          Int                 @default(0) @map("split_index")
+  splitCount          Int                 @default(1) @map("split_count")
+  poDate              DateTime?           @map("po_date") @db.Date
+  partyItemCode       String?             @map("party_item_code")
+  partyItem           String?             @map("party_item")
+  tallyOrderNo        String?             @map("tally_order_no")
+  tallyItem           String?             @map("tally_item")
+  client              String?
+  clientRaw           String?             @map("client_raw")
+  project             String?
+  state               String?
+  workType            String?             @map("work_type")
+  delAddress          String?             @map("del_address")
+  giType              String?             @map("gi_type")
+  setNo               String?             @map("set_no")
+  bomSlNo             String?             @map("bom_sl_no")
+  itemDescription     String?             @map("item_description")
+  memberDescription   String?             @map("member_description")
+  markNo              String?             @map("mark_no")
+  rmType              String?             @map("rm_type")
+  section             String?
+  sectionKey          String?             @map("section_key")
+  lengthMm            Decimal?            @map("length_mm") @db.Decimal(12, 2)
+  unitWtKg            Decimal?            @map("unit_wt_kg") @db.Decimal(14, 3)
+  cuttingLengthMm     Decimal?            @map("cutting_length_mm") @db.Decimal(12, 2)
+  prodUnitWtKg        Decimal?            @map("prod_unit_wt_kg") @db.Decimal(14, 3)
+  rmIndentWtKg        Decimal?            @map("rm_indent_wt_kg") @db.Decimal(16, 3)
+  qtyPerSet           Decimal?            @map("qty_per_set") @db.Decimal(14, 3)
+  setsRequired        Decimal?            @map("sets_required") @db.Decimal(14, 3)
+  // This PO's share (null when a multi-PO split is not clear: see combined*).
+  reqNos              Decimal?            @map("req_nos") @db.Decimal(16, 3)
+  reqKg               Decimal?            @map("req_kg") @db.Decimal(16, 3)
+  combinedReqNos      Decimal?            @map("combined_req_nos") @db.Decimal(16, 3)
+  combinedReqKg       Decimal?            @map("combined_req_kg") @db.Decimal(16, 3)
+  // Process route from INVOLVE PROCESS (CUTTING, PUNCHING, ..., ANNEALING, GALVANISING, SEGREGATION).
+  route               String[]            @default([])
+  routeRaw            String?             @map("route_raw")
+  finalSfgStage       String?             @map("final_sfg_stage")
+  finalFgStage        String?             @map("final_fg_stage")
+  anlParty            String?             @map("anl_party")
+  giParty             String?             @map("gi_party")
+  // INDENT (CIND...), FROM_STOCK (OLD STOCK...), OTHER (free text), NONE
+  indentKind          String              @default("NONE") @map("indent_kind")
+  indentNo            String?             @map("indent_no")
+  indentNote          String?             @map("indent_note")
+  rmOrderLengthMm     Decimal?            @map("rm_order_length_mm") @db.Decimal(12, 2)
+  rmKgPerM            Decimal?            @map("rm_kg_per_m") @db.Decimal(10, 3)
+  rmOrderQty          Decimal?            @map("rm_order_qty") @db.Decimal(16, 3)
+  rmReceivedLength    Decimal?            @map("rm_received_length") @db.Decimal(12, 2)
+  rmReceivedQty       Decimal?            @map("rm_received_qty") @db.Decimal(16, 3)
+  rmKgPerMIs          Decimal?            @map("rm_kg_per_m_is") @db.Decimal(10, 3)
+  kgmDiffPct          Decimal?            @map("kgm_diff_pct") @db.Decimal(8, 2)
+  jobAllocatedDate    DateTime?           @map("job_allocated_date") @db.Date
+  jobAllocatedTo      String?             @map("job_allocated_to")
+  jobTargetDate       DateTime?           @map("job_target_date") @db.Date
+  jobActualReturnDate DateTime?           @map("job_actual_return_date") @db.Date
+  // Done per process as at the snapshot: {CUTTING: {nos, kg}, ...}; "TBC" where the sheet had #N/A.
+  processDone         Json?               @map("process_done")
+  // Job work out / in (annealing, galvanising): {ANL_OUT: {nos, kg}, ...}, "TBC" where #N/A.
+  jobWork             Json?               @map("job_work")
+  // YES | NOT_REQUIRED | TBC | null
+  inspectionOffer     String?             @map("inspection_offer")
+  inspectionDone      String?             @map("inspection_done")
+  diReceived          String?             @map("di_received")
+  drawingUrl          String?             @map("drawing_url")
+  actualFinishWtKg    Decimal?            @map("actual_finish_wt_kg") @db.Decimal(14, 3)
+  estFinishWtKg       Decimal?            @map("est_finish_wt_kg") @db.Decimal(14, 3)
+  // TBC | QTY_SPLIT_UNCLEAR | KGM_DIFF_IS | PO_REF_NOT_PO | NO_APP_ORDER | MERGED_APP_BOM | ...
+  flags               String[]            @default([])
+  // Columns that were #N/A / #REF! in the sheet: shown as "To be confirmed", never as zero.
+  tbcFields           String[]            @default([]) @map("tbc_fields")
+  raw                 Json?
+  // Correction import: when and what changed (previous values kept).
+  correctedAt         DateTime?           @map("corrected_at")
+  correction          Json?
+  importedAt          DateTime            @default(now()) @map("imported_at")
+
+  @@unique([source, rowKey], map: "register_lines_key")
+  @@index([orderId], map: "register_lines_order_idx")
+  @@index([poNumber], map: "register_lines_po_idx")
+  @@index([lotId], map: "register_lines_lot_idx")
+  @@map("register_lines")
+}
+
+// One run of the register import (first load, re-run or correction), with its counts.
+model RegisterImportRun {
+  id        Int      @id @default(autoincrement())
+  source    String   @default("REGISTER_2811")
+  // LOAD | CORRECTION
+  kind      String   @default("LOAD")
+  label     String?
+  file      String?
+  poFilter  String?  @map("po_filter")
+  counts    Json?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("register_import_runs")
+}
