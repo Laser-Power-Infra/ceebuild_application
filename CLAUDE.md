@@ -40,6 +40,8 @@ Read `AGENTS.md` first (Next.js 16 has breaking changes).
 - Each BOM line is mapped to the PO item, the approved drawing, the production (part) drawing and the indent line. There is no indent for an unmapped line ("Drawing mapping missing").
 - Drawings show as links, attached automatically. There is no manual "add link" field. The PO copy, GTP, approved drawings and production drawings sit under PO documents. A link always opens the latest revision; older revisions are marked "Superseded".
 - The party / department approved drawing is the client's document: it is linked, never generated.
+- Common part codes (item 24, Puja 30-11): when part drawings are auto-created, the app compares geometry across all marks and orders. A part is identical only if section, steel grade, cut length, end cuts / notches, every hole (dia, position, pitch, edge distance), bends and weld preparation all match exactly. Identical parts get one part code and one part drawing; each mark refers to its part code (e.g. P-0231 used by SC-1 on the Lanarsy PO and CL-12 on the UPCL PO). The app only suggests the match; Satya confirms before parts are merged.
+- A part code covers geometry only: finish (MS / galvanised), client mark and special stamping stay on the mark. If the drawing behind a mark is revised, that mark moves to a new part code; the others stay unchanged. Satya can undo a merge (split back to marks), with a log.
 
 ### Indent and RM
 - Indent lengths are rounded up to the nearest 10 mm, with no own cutting margin. Aanchal supplies +20 to +30 mm; saw kerf is 3 mm per cut. Maximum bar length is 7 m, except full-length structural members over 7 m (single piece, no joints).
@@ -50,6 +52,7 @@ Read `AGENTS.md` first (Next.js 16 has breaking changes).
 
 ### Production, inspection, dispatch
 - Process steps per mark come from its drawing. Production starts by selecting section / bar length. Parallel job cards are allowed.
+- Cutting, punching, drilling and bending are planned by part code, combining all marks and orders (one setup, better nesting, less scrap); the cutting plan and job card show the part code with the mark / PO split under it. From marking / stamping onwards it is by mark no.: pieces are allocated to marks and POs in delivery-date priority and stamped with the mark no.; galvanising, segregation, inspection, packing, dispatch and invoicing are tracked by mark and PO. Done / pending is shown at both levels (part code and mark).
 - A daily production entry needs only machine name, section, cut length and pieces. Everything else is auto-mapped. No entry is allowed outside the cutting plan.
 - Inspection call: a letter to the client plus the BOM, raised by Satya from the app, with Soumitra (techsupport@laserpowerinfra.com) and Puja always in cc.
 
