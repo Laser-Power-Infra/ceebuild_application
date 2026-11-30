@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, Calculator, Check, FileText, X } from 'lucide-react';
+import { ArrowLeft, Calculator, Check, FileDown, FileText, X } from 'lucide-react';
 import { FormError } from '@/components/Modal';
 import { docketCostingAction, reviewManualPricesAction } from '@/app/actions/costing';
 import { masterFlagsAction } from '@/app/actions/overview';
@@ -28,7 +28,7 @@ type Data = {
 const UNIT_LABEL: Record<string, string> = { KG: 'kg', MT: 'MT', SET: 'set', NOS: 'no.', MTR: 'm' };
 const u = (x: string | null) => (x ? (UNIT_LABEL[x] ?? x.toLowerCase()) : '?');
 
-export function DocketCostingPage({ docketId, isAdmin = false }: { docketId: number; isAdmin?: boolean }) {
+export function DocketCostingPage({ docketId, isAdmin = false, canPdf = false }: { docketId: number; isAdmin?: boolean; canPdf?: boolean }) {
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState('');
   const [picked, setPicked] = useState<Set<number>>(new Set());
@@ -82,9 +82,20 @@ export function DocketCostingPage({ docketId, isAdmin = false }: { docketId: num
             {manualRows.length ? ` · ${manualRows.length} manual line(s)` : ''}
           </p>
         </div>
-        <Link href={`/quotation/${docket.id}`} target="_blank" className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-blue-600 px-3 text-sm font-semibold text-white hover:bg-blue-700">
-          <FileText className="h-4 w-4" /> Offer PDF
-        </Link>
+        <div className="flex flex-wrap gap-2">
+          {canPdf && (
+            <a
+              href={`/api/costing/docket/${docket.id}/pdf?download=1`}
+              title="Internal costing sheet of every item (applied costing, else the latest saved) – not for the customer"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-800 hover:bg-slate-50"
+            >
+              <FileDown className="h-4 w-4" /> Download costing PDF (all items)
+            </a>
+          )}
+          <Link href={`/quotation/${docket.id}`} target="_blank" className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-blue-600 px-3 text-sm font-semibold text-white hover:bg-blue-700">
+            <FileText className="h-4 w-4" /> Offer PDF
+          </Link>
+        </div>
       </div>
       <FormError error={error} />
       {/* Puja 30-11: freight goes to the delivery destination; no destination must not make the offer silently ex-works. */}

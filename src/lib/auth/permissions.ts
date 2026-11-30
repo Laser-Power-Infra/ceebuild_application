@@ -166,6 +166,7 @@ const PAGE_CAPS: [prefix: string, cap: Capability][] = [
   ['/api/items', 'dockets.view'],
   ['/api/quotation', 'dockets.view'],
   ['/api/terms', 'dockets.view'],
+  ['/api/costing', 'costing.view'], // costing sheet PDFs (the route also refuses guests)
   ['/api/logs', 'logs.view'],
 ];
 /** Capability a page / API path needs, or null. `/` (the quotation dashboard) needs dockets.view. */

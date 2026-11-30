@@ -3,7 +3,7 @@
 import { latestLink } from '@/lib/drawingmap/links';
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { AlertTriangle, ArrowLeft, BookPlus, CheckCircle2, FileSpreadsheet, Library, Lock, Pencil, Plus, RefreshCw, Trash2, Unlock } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, BookPlus, CheckCircle2, FileDown, FileSpreadsheet, Library, Lock, Pencil, Plus, RefreshCw, Trash2, Unlock } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { FormError, Modal, fieldCls, labelCls } from '@/components/Modal';
 import {
@@ -378,6 +378,8 @@ function BomCard({ data, bom, canEdit, role, reload, onError, onNew }: { data: D
           </p>
           {bom.extractNote && <p className="rounded bg-blue-50 px-2 py-1 text-xs text-blue-900">{bom.extractNote}</p>}
         </div>
+        <div className="flex flex-wrap items-start gap-2">
+          <CostingPdfButton itemId={data.item.id} role={role} costings={data.costings} />
         {canEdit && (
           <div className="flex flex-wrap gap-2">
             {draft ? (
@@ -416,6 +418,7 @@ function BomCard({ data, bom, canEdit, role, reload, onError, onNew }: { data: D
             </Button>
           </div>
         )}
+        </div>
       </div>
 
       <div className="overflow-x-auto">
@@ -915,6 +918,7 @@ function CostingCard({ data, bom, canEdit, role, reload, onError }: { data: Data
                 <th className={`${th} text-right`}>Total</th>
                 <th className={th}>By</th>
                 <th className={th} />
+                <th className={th} />
               </tr>
             </thead>
             <tbody>
@@ -930,6 +934,11 @@ function CostingCard({ data, bom, canEdit, role, reload, onError }: { data: Data
                   <td className={`${td} text-right font-semibold`}>{inr(c.sellTotal, 0)}</td>
                   <td className={td}>{c.createdByName} · {c.createdAt.slice(0, 10)}</td>
                   <td className={td}>{c.applied ? <Badge tone="green">On quotation</Badge> : c.okToApply ? '' : <Badge tone="amber">had flags</Badge>}</td>
+                  <td className={td}>
+                    {role !== 'Guest' && (
+                      <a href={costingPdfHref(data.item.id, c.id)} className="text-xs text-blue-800 underline" title={`Download the costing sheet PDF of costing #${c.id}`}>PDF</a>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -937,6 +946,31 @@ function CostingCard({ data, bom, canEdit, role, reload, onError }: { data: Data
         </div>
       )}
     </section>
+  );
+}
+
+/** Internal costing sheet PDF (server-generated from the saved costing). */
+const costingPdfHref = (itemId: number, costingId?: number) => `/api/costing/${itemId}/pdf?download=1${costingId ? `&costing=${costingId}` : ''}`;
+
+/** BOM section: download the costing PDF (applied costing, else the latest saved). Not for guests (403). */
+function CostingPdfButton({ itemId, role, costings }: { itemId: number; role: string; costings: SavedCosting[] }) {
+  if (role === 'Guest') return null;
+  const pick = costings.find((c) => c.applied) ?? costings[0] ?? null;
+  if (!pick)
+    return (
+      <Button size="sm" variant="outline" disabled title="Save the costing first: the PDF is built from a saved costing">
+        <FileDown /> Download costing PDF
+      </Button>
+    );
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      onClick={() => window.location.assign(costingPdfHref(itemId, pick.id))}
+      title={`Costing #${pick.id} (${pick.applied ? 'applied' : 'draft'}, rates as on ${pick.quoteDate}) – internal, not for the customer`}
+    >
+      <FileDown /> Download costing PDF
+    </Button>
   );
 }
 
