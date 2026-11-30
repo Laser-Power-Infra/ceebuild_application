@@ -3,6 +3,8 @@ import { enquiryTracker } from '@/modules/enquiry/server/intake';
 import { Badge, card, td, th } from '@/modules/costing/ui/shared';
 import { currentRole } from '@/lib/useCanEdit';
 import { EnquiryActions } from '@/modules/enquiry/ui/EnquiryActions';
+import { readAiServiceStatus } from '@/lib/ai/serviceStatusDb';
+import { AiServiceBanner } from '@/modules/poIntake/ui/AiServiceBanner';
 
 export const metadata = { title: 'Enquiries · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -11,7 +13,7 @@ const fmt = (d: string | null) => (d ? `${d.slice(8, 10)}-${d.slice(5, 7)}-${d.s
 
 /** Rev 2 §2 E6: every enquiry read from info@ and where it stands (received -> docket -> BOM -> costed -> offer -> sent -> PO). */
 export default async function Page() {
-  const [rows, role] = await Promise.all([enquiryTracker(), currentRole()]);
+  const [rows, role, ai] = await Promise.all([enquiryTracker(), currentRole(), readAiServiceStatus().catch(() => null)]);
   const isAdmin = role === 'Admin';
   const open = rows.filter((r) => !r.outcome && !r.ordered && !r.sentOn);
   const late = open.filter((r) => r.daysToDue !== null && r.daysToDue <= 2);
@@ -24,6 +26,7 @@ export default async function Page() {
           {late.length ? ` · ${late.length} due within 2 days` : ''}. Every enquiry must get an offer; the only other exit is a Regret approved by Puja.
         </p>
       </div>
+      <AiServiceBanner status={ai} />
       <div className={`${card} overflow-x-auto p-0`}>
         <table className="w-full min-w-[1100px] border-collapse">
           <thead>

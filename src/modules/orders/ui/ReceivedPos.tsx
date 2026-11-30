@@ -3,7 +3,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Bot, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { autoCreateOrdersAction, receivedPosAction } from '@/app/actions/poIntake';
+import { aiServiceStatusAction, autoCreateOrdersAction, receivedPosAction } from '@/app/actions/poIntake';
+import { AiServiceBanner } from '@/modules/poIntake/ui/AiServiceBanner';
+import type { AiServiceStatus } from '@/lib/ai/serviceStatus';
 
 type Row = { intakeId: number; subject: string | null; customer: string | null; poNumber: string | null; poDate: string | null; totalValue: string | null; reason: string };
 type Made = { intakeId: number; created: boolean; orderId?: number; docketNo?: string | null; reason?: string; discarded?: boolean };
@@ -16,10 +18,13 @@ export function ReceivedPos({ canEdit, onCreated }: { canEdit: boolean; onCreate
   const [rows, setRows] = useState<Row[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
+  const [ai, setAi] = useState<AiServiceStatus | null>(null);
 
   const load = useCallback(async () => {
     const r = await receivedPosAction();
     setRows(r.success ? (r.data as Row[]) : []);
+    const s = await aiServiceStatusAction();
+    setAi(s.success ? (s.data as AiServiceStatus) : null);
   }, []);
   useEffect(() => {
     void load();
@@ -38,8 +43,10 @@ export function ReceivedPos({ canEdit, onCreated }: { canEdit: boolean; onCreate
     if (made.length) onCreated();
   };
 
-  if (!rows || rows.length === 0) return msg ? <p className="text-xs text-slate-600">{msg}</p> : null;
+  if (!rows || rows.length === 0) return ai?.down || msg ? (<>{<AiServiceBanner status={ai} />}{msg ? <p className="text-xs text-slate-600">{msg}</p> : null}</>) : null;
   return (
+    <>
+    <AiServiceBanner status={ai} />
     <section className="rounded-xl border border-blue-200 bg-blue-50/60 p-3" aria-label="Received POs not yet orders">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="flex items-center gap-1.5 text-xs font-bold text-blue-900">
@@ -71,5 +78,6 @@ export function ReceivedPos({ canEdit, onCreated }: { canEdit: boolean; onCreate
         ))}
       </ul>
     </section>
+    </>
   );
 }

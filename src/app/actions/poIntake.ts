@@ -5,6 +5,7 @@ import { assertCan } from '@/lib/useCanEdit';
 import { geminiConfigured, geminiVia, getGeminiModel } from '@/lib/gemini';
 import { mailDbConfigured } from '@/lib/mailDb';
 import { n8nConfigured } from '@/lib/n8n';
+import { readAiServiceStatus } from '@/lib/ai/serviceStatusDb';
 import { mailboxConfigured, mailboxName, searchMailbox, threadMails } from '@/lib/mailbox';
 import { s3Configured } from '@/lib/s3';
 import type { PoFieldKey, PoLineDraft } from '@/lib/po/fields';
@@ -158,6 +159,11 @@ export async function pendingIntakesAction() {
 /** Orders page: POs received by mail that are not orders yet. */
 export async function receivedPosAction() {
   return read(async () => (await assertCan('po.view'), receivedPosNotOrders()));
+}
+
+/** Orders / Enquiries pages: is the AI mail reading down (credits, quota)? */
+export async function aiServiceStatusAction() {
+  return read(async () => (await assertCan('po.view'), readAiServiceStatus()));
 }
 
 /** Orders page button: make orders now from the received PO mails where that is safe. */
