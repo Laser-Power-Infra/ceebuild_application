@@ -6,7 +6,7 @@ import { UserError } from '@/lib/actionResult';
 import { sectionKey, toNum } from '@/lib/bom/parse';
 import { normalizeDocketNo } from '@/lib/dockets';
 import { computeCosting, pickRate, setsFromItem, wastageFromPlan, type BillingBasis, type CostLineInput, type CostResult, type DiscountInput, type LoadBasis, type RateRow } from '@/lib/costing/calc';
-import { manualVa, unitCheck, type UnitCheck } from '@/lib/costing/units';
+import { manualVa, offerRate, quoteUnit, ratePerSet, unitCheck, type OfferRate, type UnitCheck } from '@/lib/costing/units';
 import { manualPrices, type ManualPrice } from '@/lib/manualPrice';
 import { classifyFab } from '@/lib/costing/fab';
 import { planIndent, type PlanPiece, type SectionInfo } from '@/lib/planning/cutting';
@@ -36,6 +36,8 @@ export interface CostingPreview {
   sectionWeights: { key: string; label: string; kg: number; billableKg: number; inGtp: boolean; approved: boolean }[];
   netKg: number;
   result: CostResult;
+  /** The offer in the enquiry's unit (Puja 30-11): kg per unit, Rs/kg, rate per unit, value = qty x rate. */
+  offer: OfferRate;
 }
 
 export interface SavedCosting {
@@ -249,6 +251,11 @@ export async function previewCosting(bomId: number, opts: { vaPct?: number | nul
     if (Math.abs(pct) > QTY_TOLERANCE_PCT) qtyMismatch = `BOM weight ${r3(netKg / 1000)} MT (black, all supplied pieces) vs item quantity ${r3(qtyKg / 1000)} MT (${pct > 0 ? '+' : ''}${pct}%)`;
     result.checks.messages.push(`BOM net weight ${r3(netKg / 1000)} MT (billable ${r3(result.structure.billedWtKg / 1000)} MT) vs item quantity ${r3(qtyKg / 1000)} MT (${pct > 0 ? '+' : ''}${pct}%).`);
   }
+  // A mixed BOM quoted in sets / nos: the structures' set counts must add up to the item quantity
+  // (the rate per set is the BOM weight / all sets).
+  const eu = quoteUnit(item.uom);
+  if (mixed && (eu === 'SET' || eu === 'NOS') && qty !== null && qty > 0 && Math.abs(result.totalSets - qty) > 1e-6)
+    qtyMismatch = `BOM set count ${result.totalSets} (all structures) vs item quantity ${qty} ${item.uom}`;
   if (qtyMismatch) {
     result.checks.ok = false;
     (result.checks as { qtyMismatch?: string }).qtyMismatch = qtyMismatch;
@@ -267,7 +274,23 @@ export async function previewCosting(bomId: number, opts: { vaPct?: number | nul
   if (setsBasis === 'UNKNOWN') result.checks.messages.push('Item quantity is blank: totals are for 0 sets.');
   if (bom.status !== 'CONFIRMED') result.checks.messages.push('BOM is still a draft: confirm it before applying the price.');
   if (bom.matchLevel === 'ANY_ITEM') result.checks.messages.push('BOM is from a reference-only drawing (other utility/state): confirm with the client.');
-  return { bomId, bomStatus: bom.status, quoteDate, itemQty: qty, itemUom: item.uom, setsBasis, destState: base.destState, planNote, sectionWeights, netKg, result };
+  // Puja 30-11 (CEE-000533): the offer is in the enquiry's unit. Rate per kg (final, after any
+  // discount; for a KG / MT item the structure total / the quoted kg so price x qty = the item total)
+  // x kg per unit. No conversion -> "unit mismatch – conversion missing", blocked.
+  const f = result.discount ? result.discount.factor : 1;
+  const qKg = qty && qty > 0 && (eu === 'KG' || eu === 'MT') ? (eu === 'MT' ? qty * 1000 : qty) : null;
+  const offer = offerRate({
+    qty,
+    enquiryUom: item.uom,
+    ratePerKg: qKg ? (result.structure.sell * f) / qKg : result.structure.sellPerKg * f,
+    billedWtKg: result.structure.billedWtKg,
+    sets: result.sets ?? result.totalSets,
+  });
+  if (offer.mismatch) {
+    result.checks.ok = false;
+    result.checks.messages.unshift(`BLOCKED – ${offer.mismatch.replace(/^unit/, 'Unit')}: set the enquiry unit / BOM set count before applying the price.`);
+  } else if (offer.working) result.checks.messages.push(`Offer in the enquiry unit: ${offer.working}.`);
+  return { bomId, bomStatus: bom.status, quoteDate, itemQty: qty, itemUom: item.uom, setsBasis, destState: base.destState, planNote, sectionWeights, netKg, result, offer };
 }
 
 export async function listCostings(itemId: number): Promise<SavedCosting[]> {
@@ -354,19 +377,15 @@ export async function saveCosting(
   const bom = await prisma.itemBom.findUnique({ where: { id: bomId }, select: { itemId: true, docketId: true, billingBasis: true } });
   const priceFields = (() => {
     if (!opts.apply) return null;
-    const u = String(p.itemUom ?? '').trim().toUpperCase();
-    const perMt = /^(MT|TON|TONNE|TONNES|MTS)$/.test(u);
-    // Per kg for weight items and mixed BOMs; per set only for a single structure quoted in sets.
-    // An item quoted in KG is always priced per kg (27-11: CEE-000535, 2,550 KG, got Rs 29 lakh "per SET").
-    const perKg = /^(KG|KGS)$/.test(u) || p.setsBasis === 'WEIGHT' || p.setsBasis === 'STRUCTURES' || !r.perSet;
-    // C1: for a weight-quoted item the per-kg price is the structure total / the quoted kg, so the
-    // docket value (price x quantity) is the same number as the item total.
-    const qKg = p.itemQty && p.itemQty > 0 ? (perMt ? p.itemQty * 1000 : /^(KG|KGS)$/.test(u) ? p.itemQty : null) : null;
-    const perKgPrice = qKg ? (r.structure.sell * f) / qKg : r.structure.sellPerKg * f;
-    const billed = r.perSet && !perKg ? (r.groups[0]?.billedWtPerSet ?? 0) : r.perSet ? (r.groups[0]?.billedWtPerSet ?? 0) : r.structure.billedWtKg;
+    // Puja 30-11 (CEE-000533): the quote unit is the enquiry unit, always – per kg / per MT / per set /
+    // per no. / per metre – with the rate converted through kg per unit (p.offer). Never per kg for an
+    // enquiry in sets. No conversion = blocked (checks.ok is false, so Apply was refused above).
+    const o = p.offer;
+    if (o.mismatch || o.rate === null || !o.unit) throw new UserError(`Cannot apply: ${o.mismatch ?? 'no rate in the enquiry unit'}.`);
+    const billed = o.unit === 'KG' || o.unit === 'MT' ? (r.perSet ? (r.groups[0]?.billedWtPerSet ?? 0) : r.structure.billedWtKg) : o.unit === 'MTR' ? `${o.kgPerUnit} KG/MTR` : o.kgPerUnit;
     return {
-      price: String(perMt ? r2(perKgPrice * 1000) : perKg ? r2(perKgPrice) : r2(r.perSet!.sell * f)),
-      uomOfQtn: perMt ? 'MT' : perKg ? 'KG' : 'SET',
+      price: String(o.rate),
+      uomOfQtn: o.unit,
       weightPerPiece: String(billed),
       priceSource: 'COSTING',
       priceApprovedBy: null as string | null,
@@ -389,7 +408,9 @@ export async function saveCosting(
         // Final (after discount) prices; the detail JSON keeps the price before discount and the discount.
         sellTotal: r.discount ? r.discount.finalPrice : r.grandSell,
         sellPerKg: r2(r.structure.sellPerKg * f),
-        sellPerSet: r2((r.perSet?.sell ?? 0) * f),
+        // Rate per set = rate per kg x kg per set (billing basis), mixed BOMs too (was 0 when there was
+        // more than one structure, CEE-000533); the offer rate when the enquiry is in sets / nos.
+        sellPerSet: (p.offer.unit === 'SET' || p.offer.unit === 'NOS') && p.offer.rate !== null ? p.offer.rate : ratePerSet(r.structure.sellPerKg * f, r.structure.billedWtKg, r.sets ?? r.totalSets),
         nbSellTotal: r2(r.nutsBolts.sell * f),
         boSellTotal: r2(r.boughtOut.sell * f),
         detail: { ...p, ratesUsed: r.ratesUsed } as unknown as Prisma.InputJsonValue,
@@ -411,6 +432,7 @@ export async function saveCosting(
           quoteDate: p.quoteDate,
           vaPct: r.vaPct,
           sellPerKg: r2(r.structure.sellPerKg * f),
+          offer: { unit: p.offer.unit, kgPerUnit: p.offer.kgPerUnit, rate: p.offer.rate, value: p.offer.value, mismatch: p.offer.mismatch },
           sellTotal: r.discount ? r.discount.finalPrice : r.grandSell,
           discount: r.discount ? { mode: r.discount.mode, value: r.discount.value, amount: r.discount.amount, reason: r.discount.reason, effectiveVaPct: r.discount.effectiveVaPct } : null,
           vaApproval,
@@ -548,7 +570,13 @@ export async function docketCosting(docketId: number) {
       bom: b,
       enquiryLine: refs[i.id]?.enquiryLine ?? null,
       qtyRevision: refs[i.id]?.qtyRevision ?? null,
-      unitMismatch: unit.mismatch,
+      // Puja 30-11 (CEE-000533): never quote per kg when the enquiry is per set – a priced line whose
+      // quote unit is not the enquiry unit is blocked even when it can be converted (re-apply the costing).
+      unitMismatch:
+        unit.mismatch ??
+        (toNum(i.price) !== null && unit.enquiryUnit && unit.quoteUnit && !unit.same
+          ? `quoted per ${unit.quoteUnit.toLowerCase()}, enquiry in ${unit.enquiryUnit.toLowerCase()} – quote in the enquiry unit${unit.rateInEnquiryUnit !== null ? ` (Rs ${unit.rateInEnquiryUnit}/${unit.enquiryUnit.toLowerCase()})` : ''}: re-apply the costing`
+          : null),
     });
     blockers.push(...finishBlockers);
     return {

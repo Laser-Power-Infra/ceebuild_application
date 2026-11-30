@@ -39,7 +39,11 @@ interface Item {
   finish?: string | null;
   finishNote?: string | null;
   separateLine?: boolean;
+  /** Puja 30-11: the offer in the enquiry's unit (rate, value = qty x rate, kg working; mismatch blocks). */
+  offer?: { same: boolean; rate: number | null; value: number | null; working: string | null; mismatch: string | null };
 }
+
+const inr = (n: number) => n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export default function QuotationPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -486,20 +490,21 @@ export default function QuotationPage({ params }: { params: Promise<{ id: string
                 <table className="w-full table-fixed border-collapse border border-blue-400 text-[10px] m-0 p-0 box-border">
                   <thead className="bg-[#e0f2fe] text-blue-900 font-extrabold uppercase text-[9.5px]">
                     <tr>
-                      <th className="w-[7%] p-1.5 border border-blue-400 text-center whitespace-nowrap font-extrabold">SL NO</th>
-                      <th className="w-[33%] p-1.5 border border-blue-400 text-left font-extrabold">PARTY ITEM NAME</th>
-                      <th className="w-[18%] p-1.5 border border-blue-400 text-left font-extrabold">OUR ITEM NAME</th>
+                      <th className="w-[5%] p-1.5 border border-blue-400 text-center whitespace-nowrap font-extrabold">SL NO</th>
+                      <th className="w-[27%] p-1.5 border border-blue-400 text-left font-extrabold">PARTY ITEM NAME</th>
+                      <th className="w-[16%] p-1.5 border border-blue-400 text-left font-extrabold">OUR ITEM NAME</th>
                       <th className="w-[6%] p-1.5 border border-blue-400 text-center whitespace-nowrap font-extrabold">HSN</th>
-                      <th className="w-[9%] p-1.5 border border-blue-400 text-center whitespace-nowrap font-extrabold">QTY</th>
-                      <th className="w-[7%] p-1.5 border border-blue-400 text-center whitespace-nowrap font-extrabold">UNIT</th>
-                      <th className="w-[10%] p-1.5 border border-blue-400 text-center whitespace-nowrap font-extrabold">RATE/UNIT</th>
-                      <th className="w-[10%] p-1.5 border border-blue-400 text-center font-extrabold leading-tight">UNIT OF QTN</th>
+                      <th className="w-[7%] p-1.5 border border-blue-400 text-center whitespace-nowrap font-extrabold">QTY</th>
+                      <th className="w-[6%] p-1.5 border border-blue-400 text-center whitespace-nowrap font-extrabold">UNIT</th>
+                      <th className="w-[13%] p-1.5 border border-blue-400 text-center whitespace-nowrap font-extrabold">RATE/UNIT</th>
+                      <th className="w-[7%] p-1.5 border border-blue-400 text-center font-extrabold leading-tight">UNIT OF QTN</th>
+                      <th className="w-[13%] p-1.5 border border-blue-400 text-center whitespace-nowrap font-extrabold">VALUE</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-blue-200 font-medium">
                     {chunk.length === 0 ? (
                       <tr>
-                        <td colSpan={8} className="p-6 text-center text-slate-500 font-semibold border border-blue-300">
+                        <td colSpan={9} className="p-6 text-center text-slate-500 font-semibold border border-blue-300">
                           No quotation items listed under offer #{docket.docketNoQtnNo}.
                         </td>
                       </tr>
@@ -528,14 +533,30 @@ export default function QuotationPage({ params }: { params: Promise<{ id: string
                           <td className="p-1.5 border border-blue-300 text-center text-slate-700 whitespace-nowrap">
                             {item.uom || '-'}
                           </td>
-                          <td className="p-1.5 border border-blue-300 text-center font-extrabold text-blue-900 whitespace-nowrap">
-                            {item.price || '-'}
+                          <td className="p-1.5 border border-blue-300 text-center font-extrabold text-blue-900">
+                            {/* Puja 30-11: rate in the enquiry's unit; kg working beside it; never a silent per-kg rate. */}
+                            {item.offer?.mismatch ? (
+                              <div className="text-[9px] font-semibold text-rose-700">Unit mismatch – conversion missing</div>
+                            ) : item.offer && !item.offer.same && item.offer.rate !== null ? (
+                              <>
+                                {inr(item.offer.rate)}
+                                <div className="text-[9px] font-semibold text-rose-700">quoted per {item.uomOfQtn} – re-apply in {item.uom}</div>
+                              </>
+                            ) : (
+                              item.price || '-'
+                            )}
+                            {item.offer?.working && !item.offer.mismatch && (
+                              <div className="text-[8.5px] font-medium text-slate-600 leading-tight">{item.offer.working.split(';')[0]}</div>
+                            )}
                             {item.manualPrice && (
                               <div className="text-[9px] font-semibold text-rose-700 print:text-rose-700">manual – not system costed</div>
                             )}
                           </td>
                           <td className="p-1.5 border border-blue-300 text-center font-bold text-slate-700 whitespace-nowrap">
-                            {item.unitWtOfMemberKg || '-'}
+                            {item.uomOfQtn || item.unitWtOfMemberKg || item.uom || '-'}
+                          </td>
+                          <td className="p-1.5 border border-blue-300 text-right font-bold text-slate-800 whitespace-nowrap">
+                            {item.offer?.value !== null && item.offer?.value !== undefined ? inr(item.offer.value) : '-'}
                           </td>
                         </tr>
                       ))

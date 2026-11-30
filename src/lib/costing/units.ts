@@ -86,7 +86,9 @@ export interface UnitCheck {
 }
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
+const r3 = (n: number) => Math.round(n * 1000) / 1000;
 const fmt = (n: number) => n.toLocaleString('en-IN', { maximumFractionDigits: 2 });
+const fmtKg = (n: number) => n.toLocaleString('en-IN', { maximumFractionDigits: 3 });
 const LABEL: Record<QuoteUnit, string> = { KG: 'kg', MT: 'MT', SET: 'set', NOS: 'no.', MTR: 'm' };
 
 export function unitCheck(i: UnitCheckInput): UnitCheck {
@@ -109,11 +111,13 @@ export function unitCheck(i: UnitCheckInput): UnitCheck {
     // Nothing priced yet: nothing to convert.
   } else if (same || (!eu && !qu)) {
     rate = i.price;
+    // Quoted in the enquiry unit: the kg working is still shown beside it (kg/set x Rs/kg = Rs/set).
+    if (eu && eu !== 'KG' && kE && i.price > 0) working = `${fmtKg(kE)} kg/${LABEL[eu]} x Rs ${fmt(r2(i.price / kE))}/kg = Rs ${fmt(i.price)}/${LABEL[eu]}`;
   } else if (!eu || !qu) {
     mismatch = `unit mismatch – conversion missing (${i.quoteUom || '?'} vs enquiry ${i.enquiryUom || '?'})`;
   } else if (kE && kQ) {
     rate = r2((i.price / kQ) * kE);
-    working = `Rs ${fmt(i.price)}/${LABEL[qu]}${qu === 'KG' ? '' : ` ÷ ${fmt(kQ)} kg/${LABEL[qu]} = Rs ${fmt(r2(i.price / kQ))}/kg`} x ${fmt(kE)} kg/${LABEL[eu]} = Rs ${fmt(rate)}/${LABEL[eu]}`;
+    working = `Rs ${fmt(i.price)}/${LABEL[qu]}${qu === 'KG' ? '' : ` ÷ ${fmtKg(kQ)} kg/${LABEL[qu]} = Rs ${fmt(r2(i.price / kQ))}/kg`} x ${fmtKg(kE)} kg/${LABEL[eu]} = Rs ${fmt(rate)}/${LABEL[eu]}`;
   } else {
     mismatch = `unit mismatch – conversion missing (price per ${LABEL[qu]}, enquiry in ${LABEL[eu]}: no kg per ${!kE ? LABEL[eu] : LABEL[qu]})`;
   }
@@ -129,6 +133,70 @@ export function unitCheck(i: UnitCheckInput): UnitCheck {
     mismatch,
     working,
   };
+}
+
+/**
+ * Rate per set from the BOM costing (Puja 30-11, CEE-000533): kg per set on the billing basis
+ * (billable structure weight / sets, 3 decimals) x rate per kg, 2 decimals. 0 when either is not known.
+ */
+export function ratePerSet(ratePerKg: number, billedWtKg: number, sets: number): number {
+  if (!(sets > 0) || !(billedWtKg > 0) || !(ratePerKg > 0)) return 0;
+  return r2(r2(ratePerKg) * r3(billedWtKg / sets));
+}
+
+export interface OfferRateInput {
+  /** The enquiry line's quantity and unit: the offer is always in this unit. */
+  qty: number | null;
+  enquiryUom: string | null | undefined;
+  /** Final structure selling rate, Rs per kg on the billing basis (after any discount). */
+  ratePerKg: number;
+  /** Billable structure weight of all sets, kg. */
+  billedWtKg: number;
+  /** Sets the BOM is costed for (all structures added up). */
+  sets: number;
+}
+
+export interface OfferRate {
+  unit: QuoteUnit | null;
+  /** kg in one enquiry unit (billing basis), null when it cannot be worked out. */
+  kgPerUnit: number | null;
+  ratePerKg: number;
+  /** Rate in the enquiry unit = rate per kg x kg per unit. */
+  rate: number | null;
+  /** qty x rate. */
+  value: number | null;
+  /** "unit mismatch – conversion missing (...)": the offer is blocked. */
+  mismatch: string | null;
+  /** e.g. "20.168 kg/set x Rs 91.22/kg = Rs 1,839.72/set; 36 set x Rs 1,839.72 = Rs 66,229.92". */
+  working: string | null;
+}
+
+/**
+ * Unit of quote = unit of the enquiry (Puja 30-11). The costing is per kg; the offer rate is turned
+ * into the enquiry's unit: kg as is, MT x 1000, set / no. x kg per set (BOM billable weight / sets),
+ * metre x kg per metre (BOM billable weight / quantity in metres). No factor: conversion missing (blocked).
+ */
+export function offerRate(i: OfferRateInput): OfferRate {
+  const unit = quoteUnit(i.enquiryUom);
+  const ratePerKg = r2(i.ratePerKg);
+  let kgPerUnit: number | null = null;
+  let mismatch: string | null = null;
+  if (!unit) mismatch = `unit mismatch – conversion missing (enquiry unit "${String(i.enquiryUom ?? '').trim() || 'blank'}" is not set / no. / kg / MT / m)`;
+  else if (unit === 'KG') kgPerUnit = 1;
+  else if (unit === 'MT') kgPerUnit = 1000;
+  else if (unit === 'SET' || unit === 'NOS') {
+    if (i.sets > 0 && i.billedWtKg > 0) kgPerUnit = r3(i.billedWtKg / i.sets);
+    else mismatch = `unit mismatch – conversion missing (enquiry in ${LABEL[unit]}: no kg per ${LABEL[unit]} – BOM set count or weight is blank)`;
+  } else if (i.qty !== null && i.qty > 0 && i.billedWtKg > 0) kgPerUnit = r3(i.billedWtKg / i.qty);
+  else mismatch = 'unit mismatch – conversion missing (enquiry in m: no kg per m – quantity or BOM weight is blank)';
+  const rate = kgPerUnit !== null && ratePerKg > 0 ? r2(ratePerKg * kgPerUnit) : null;
+  const value = rate !== null && i.qty !== null ? r2(i.qty * rate) : null;
+  const L = unit ? LABEL[unit] : '';
+  const working =
+    rate === null || unit === 'KG'
+      ? null
+      : `${fmtKg(kgPerUnit!)} kg/${L} x Rs ${fmt(ratePerKg)}/kg = Rs ${fmt(rate)}/${L}${value !== null ? `; ${fmt(i.qty!)} ${L} x Rs ${fmt(rate)} = Rs ${fmt(value)}` : ''}`;
+  return { unit, kgPerUnit, ratePerKg, rate, value, mismatch, working };
 }
 
 /**

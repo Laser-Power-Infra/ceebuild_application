@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { manualPrices } from '@/lib/manualPrice';
 import { normalizeDocketNo } from '@/lib/dockets';
+import { unitCheck } from '@/lib/costing/units';
+import { toNum } from '@/lib/bom/parse';
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -47,9 +49,19 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
         orderBy: { id: 'desc' },
       });
       const manual = await manualPrices(items);
+      // Puja 30-11 (CEE-000533): the offer is in the enquiry's unit, with the kg working beside the rate.
+      const latest = await prisma.itemCosting.findMany({
+        where: { itemId: { in: items.map((i) => i.id) } },
+        orderBy: { id: 'desc' },
+        select: { itemId: true, sets: true, blackWtKg: true, galvWtKg: true, billingBasis: true },
+      });
       const withExtras: any[] = [];
       for (const item of items) {
-        withExtras.push(manual[item.id] ? { ...item, manualPrice: manual[item.id] } : item);
+        const lc = latest.find((x) => x.itemId === item.id);
+        const kgPerSet = lc && lc.sets.toNumber() > 0 ? (lc.billingBasis === 'GALV' ? lc.galvWtKg : lc.blackWtKg).toNumber() / lc.sets.toNumber() : null;
+        const u = unitCheck({ qty: toNum(item.qty), enquiryUom: item.uom, price: toNum(item.price), quoteUom: item.uomOfQtn, kgPerSet: kgPerSet ? Math.round(kgPerSet * 1000) / 1000 : null, unitWeight: item.weightPerPiece });
+        const offer = { same: u.same, rate: u.rateInEnquiryUnit, value: u.offerValue, working: u.working, mismatch: u.mismatch };
+        withExtras.push(manual[item.id] ? { ...item, manualPrice: manual[item.id], offer } : { ...item, offer });
         const c = costings.find((x) => x.itemId === item.id);
         if (!c) continue;
         const sets = c.sets.toNumber();
@@ -66,6 +78,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
             uomOfQtn: 'SET',
             unitWtOfMemberKg: 'SET',
             separateLine: true,
+            offer: { same: true, rate: Math.round((total / setsShown) * 100) / 100, value: Math.round(Math.round((total / setsShown) * 100) * setsShown) / 100, working: null, mismatch: null },
           });
         };
         extra('nb', 'Nuts & Bolts (separate item)', c.nbSellTotal.toNumber());
