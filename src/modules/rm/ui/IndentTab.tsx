@@ -247,7 +247,7 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
             <IndentLinesTable ind={ind} canOrder={can(role, 'indent.order')} onSaved={() => void load()} />
           </Card>
 
-          <SupplierComparative indentId={ind.id} />
+          {can(role, 'money.view') && <SupplierComparative indentId={ind.id} />}
 
           <Card title="Bar cutting patterns">
             <PatternTable patterns={ind.patterns} />

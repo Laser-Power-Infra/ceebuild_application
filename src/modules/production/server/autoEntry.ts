@@ -128,7 +128,10 @@ async function parse(db: Db, i: Record<string, unknown>): Promise<Parsed> {
   const shift = String(i.shift ?? 'A').toUpperCase();
   if (!(SHIFTS as readonly string[]).includes(shift)) throw new UserError('Shift must be A, B or C.');
   const orderId = Number(i.orderId) > 0 ? Number(i.orderId) : null;
-  return { machine: { id: m.id, code: m.code, operation: m.operation }, sectionKey, lengthMm, pieces, date, shift, orderId };
+  // The operation follows the machine; the shop floor may change it (e.g. HYD-PRESS used for punching).
+  const op = i.operation ? String(i.operation).toUpperCase() : m.operation;
+  if (!isOperation(op)) throw new UserError(`Unknown operation ${op}.`);
+  return { machine: { id: m.id, code: m.code, operation: op }, sectionKey, lengthMm, pieces, date, shift, orderId };
 }
 
 async function candidates(db: Db, p: Parsed) {
@@ -185,12 +188,16 @@ export async function previewAutoEntry(i: Record<string, unknown>): Promise<Auto
 
 /** Save: bookings on the job lines, production entries per mark, bars consumed, excess to stock. */
 export async function saveAutoEntry(i: Record<string, unknown>, user: AuthUser) {
-  const pre = await parse(prisma, i);
-  const preCands = (await candidates(prisma, pre)).cands;
+  return prisma.$transaction((tx) => saveAutoEntryIn(tx, i, user), { timeout: 60_000, maxWait: 10_000 });
+}
+
+/** saveAutoEntry inside the caller's transaction (the daily entry screen saves its own row with it). */
+export async function saveAutoEntryIn(tx: Tx, i: Record<string, unknown>, user: AuthUser) {
+  const pre = await parse(tx, i);
+  const preCands = (await candidates(tx, pre)).cands;
   const orderIds = [...new Set(preCands.map((c) => c.orderId))].sort((a, b) => a - b);
   const overrideReason = String(i.overrideReason ?? '').trim();
-  return prisma.$transaction(
-    async (tx) => {
+  return (async () => {
       for (const id of orderIds) await lockOrder(tx, id);
       const p = await parse(tx, i);
       const { rows, cands } = await candidates(tx, p);
@@ -340,7 +347,30 @@ export async function saveAutoEntry(i: Record<string, unknown>, user: AuthUser) 
         await audit(tx, user, 'rm_store_stock', st.id, 'ALL_FIELDS', 'NONE (New Record)', { excessOf: log.id, sectionKey: p.sectionKey, lengthMm: p.lengthMm, qty: r.excess });
       }
       return { logId: log.id, allocated: r.allocated, excess: r.excess, excessStockId, marks: used.map((s) => `${s.poNumber} / ${s.markNo} × ${s.pieces}`) };
-    },
-    { timeout: 60_000, maxWait: 10_000 },
-  );
+  })();
+}
+
+/**
+ * Cutting-plan job lines of the order for this section + length needing the operation:
+ * OPEN = at least one line can take pieces, HELD = all on hold (reasons), NONE = no plan line.
+ */
+export async function planLineState(db: Db, orderId: number, sectionKey: string, lengthMm: number, op: string): Promise<{ state: 'OPEN' | 'HELD' | 'NONE'; holds: string[] }> {
+  const rows = await lineRows(db, { sectionKey, lengthMm, orderId });
+  const c = rows.map((l) => candidateOf(l, op)).filter((x): x is MapCandidate => x !== null);
+  if (!c.length) return { state: 'NONE', holds: [] };
+  if (c.some((x) => !x.holdReason && x.pending > 0)) return { state: 'OPEN', holds: [] };
+  if (c.every((x) => x.pending <= 0)) return { state: 'OPEN', holds: [] };
+  return { state: 'HELD', holds: [...new Set(c.filter((x) => x.holdReason).map((x) => `${x.markNo}: ${x.holdReason}`))] };
+}
+
+/** Pending pieces of the order's plan lines per section + length (for the cut-length dropdown). */
+export async function planLengths(orderId: number) {
+  const rows = await lineRows(prisma, { orderId });
+  const out = new Map<string, number>();
+  for (const l of rows) {
+    if (!l.lengthMm) continue;
+    const k = `${l.job.sectionKey}|${l.lengthMm}`;
+    out.set(k, (out.get(k) ?? 0) + Math.max(0, l.piecesPlanned - l.bookings.reduce((a, b) => a + b.piecesCut, 0)));
+  }
+  return out;
 }

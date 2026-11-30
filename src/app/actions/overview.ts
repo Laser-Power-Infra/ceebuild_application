@@ -3,7 +3,7 @@
 import { read, cleanQuery, toId } from '@/lib/actionResult';
 import { listFlags, masterFlags } from '@/modules/overview/server/flags';
 import { canViewOrderTab, can } from '@/lib/auth/permissions';
-import { assertCan, currentRole, moneySafe, withoutMoney } from '@/lib/useCanEdit';
+import { assertCan, currentCan, currentRole, moneySafe, withoutMoney } from '@/lib/useCanEdit';
 import type { OrderFlag } from '@/modules/overview/types';
 import { billingAgeing, listOverview, listOverviewFacet, orderSummary, overviewStats, stateSummary } from '@/modules/overview/server/query';
 
@@ -31,7 +31,8 @@ export async function listFlagsAction() {
 
 /** C2: stale zinc / steel rate flags (masters, not orders). */
 export async function masterFlagsAction() {
-  return read(() => masterFlags());
+  // The details carry Rs rates (zinc / steel): left out for roles without money.view.
+  return read(async () => ((await currentCan('money.view')) ? masterFlags() : []));
 }
 
 /** State-wise orders in hand and dispatches; Rs left out for roles without money.view. */

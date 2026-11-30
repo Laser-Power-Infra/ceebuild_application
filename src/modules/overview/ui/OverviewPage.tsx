@@ -120,6 +120,12 @@ export function OverviewPage({ role = 'Guest' }: { role?: string } = {}) {
           active={st.extra.flagged === '1'}
           onClick={() => dispatch(opsActions.setExtra({ id: TABLE_ID, key: 'flagged', value: st.extra.flagged === '1' ? null : '1' }))}
         />
+        <Kpi
+          label="Production entries to map"
+          value={stats ? fmtNum(stats.unmappedProduction, 0) : '–'}
+          tone={stats?.unmappedProduction ? 'amber' : undefined}
+          onClick={() => window.location.assign('/production/daily')}
+        />
       </div>
 
       <section className="rounded-xl border border-slate-200 bg-white p-4">

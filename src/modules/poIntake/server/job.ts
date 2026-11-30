@@ -68,7 +68,7 @@ async function saveBomPieces(orderId: number, pieces: PieceIn[], meta: { fileNam
     };
   });
   const flags = checkPieces(rows, master);
-  return prisma.$transaction(async (tx) => {
+  const res = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw(Prisma.sql`SELECT id FROM orders WHERE id = ${orderId} FOR UPDATE`);
     const upload = await tx.bomUpload.create({
       data: {
@@ -88,6 +88,9 @@ async function saveBomPieces(orderId: number, pieces: PieceIn[], meta: { fileNam
     });
     return { uploadId: upload.id, rows: rows.length, flagged: flags.filter((f) => f.issues).length };
   }, { timeout: 60_000 });
+  // Daily production entries typed by hand before the BOM was loaded ("Manual – to be mapped").
+  await (await import('@/modules/production/server/dailyEntry')).mapAfterBomUpload(orderId, user);
+  return res;
 }
 
 /** Mixed (structure-wise) BOM workbook -> pieces with each structure's set count. Null if not that layout. */

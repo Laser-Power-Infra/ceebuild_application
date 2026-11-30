@@ -74,6 +74,8 @@ export interface OverviewStats {
   overdueRs: number;
   flags: number;
   highFlags: number;
+  /** Daily production entries "Manual – to be mapped" (BOM not loaded when entered). */
+  unmappedProduction: number;
   /** Orders per status, every status in ORDER_STATUSES order (0 included). */
   funnel: { status: string; orders: number; mt: number }[];
 }

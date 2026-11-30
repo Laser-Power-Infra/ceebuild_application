@@ -27,10 +27,10 @@ export async function getOrderInspectionAction(orderId: unknown) {
   return read(() => getOrderInspection(toId(orderId, 'order')));
 }
 export async function updateOrderInspectionFieldsAction(orderId: unknown, input: unknown) {
-  return write((user) => updateOrderInspectionFields(toId(orderId, 'order'), obj(input), user));
+  return write((user) => updateOrderInspectionFields(toId(orderId, 'order'), obj(input), user), { roles: rolesWith('inspectionCall.raise') });
 }
 export async function createInspectionCallAction(orderId: unknown, input: unknown) {
-  return write((user) => createCall(toId(orderId, 'order'), obj(input), user), { fallback: 'Could not create the inspection call' });
+  return write((user) => createCall(toId(orderId, 'order'), obj(input), user), { roles: rolesWith('inspectionCall.raise'), fallback: 'Could not create the inspection call' });
 }
 export async function updateInspectionCallAction(id: unknown, input: unknown) {
   return write((user) => updateCall(toId(id, 'call'), obj(input), user), { roles: rolesWith('inspectionCall.raise') });

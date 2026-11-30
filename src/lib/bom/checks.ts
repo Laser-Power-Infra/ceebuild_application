@@ -9,6 +9,21 @@ export interface CheckPiece {
   totalQty: number | null;
   kgPerM: number | null;
   unitWtKg: number | null;
+  /** The spreadsheet row as read: a "Category" column of BOUGHT-OUT marks a non-fabricated line. */
+  raw?: unknown;
+}
+
+/**
+ * Bought-out / non-fabricated BOM line (bolts, nuts, washers, anchor bolts, junction boxes): the
+ * row's Category column says "Bought-out" (any spelling). It has no section or cut length, is not
+ * planned, cut or indented as RM, and is not flagged for a missing section.
+ */
+export function isBoughtOut(raw: unknown): boolean {
+  if (!raw || typeof raw !== 'object') return false;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (/^(category|type|item ?type|kind)$/i.test(k.trim()) && /bought|non[- ]?fab|^bo$/i.test(String(v ?? '').trim())) return true;
+  }
+  return false;
 }
 
 export interface SectionStd {
@@ -72,7 +87,7 @@ export function checkPieces(pieces: CheckPiece[], master: Map<string, SectionStd
 
     let flagKgm = false;
     let flagSection = false;
-    if (masterFilled) {
+    if (masterFilled && !isBoughtOut(p.raw)) {
       const std = p.sectionKey ? master.get(p.sectionKey) : undefined;
       if (!p.sectionKey) {
         flagSection = true;

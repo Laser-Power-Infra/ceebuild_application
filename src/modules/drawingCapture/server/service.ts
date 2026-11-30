@@ -472,7 +472,7 @@ export async function releaseCapture(id: number, replaceBom: boolean, user: Auth
   const current = await prisma.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true, status: true, fileName: true } });
   if (current && !replaceBom) throw new UserError(`The order already has a BOM (${current.fileName}, ${current.status}). Confirm to replace it with this drawing BOM as the new version.`);
   const dws = await prisma.generatedDrawing.findMany({ where: { captureId: id, kind: 'PART', status: { not: 'SUPERSEDED' } }, select: { markNo: true, drawingNo: true } });
-  return prisma.$transaction(
+  const res = await prisma.$transaction(
     async (tx) => {
       const up = await tx.bomUpload.create({
         data: { orderId, fileName: `Drawing BOM – ${r.fileName}`.slice(0, 255), sheetName: null, columnMap: json({}), rowCount: bom.lines.length, uploadedById: user.id, uploadedByName: user.name, source: 'DRAWING_CAPTURE' },
@@ -504,6 +504,9 @@ export async function releaseCapture(id: number, replaceBom: boolean, user: Auth
     },
     { timeout: 60_000 },
   );
+  // Daily production entries typed by hand before the BOM was loaded ("Manual – to be mapped").
+  await (await import('@/modules/production/server/dailyEntry')).mapAfterBomUpload(orderId, user);
+  return res;
 }
 
 /** PDF of one generated drawing (in-app viewing only). */

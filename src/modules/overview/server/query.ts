@@ -138,6 +138,7 @@ export async function overviewStats(): Promise<OverviewStats> {
     overdueRs: money[0]?.overdue ?? 0,
     flags: flags.length,
     highFlags: flags.filter((f) => f.severity === 'high').length,
+    unmappedProduction: await prisma.dailyProductionEntry.count({ where: { status: 'MANUAL' } }),
     funnel: ORDER_STATUSES.map((st) => ({ status: st, orders: map.get(st)?.orders ?? 0, mt: Math.max(0, map.get(st)?.mt ?? 0) })),
   };
 }

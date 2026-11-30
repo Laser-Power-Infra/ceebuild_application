@@ -2162,3 +2162,44 @@ model PartCodeMark {
   @@index([orderId, markNo])
   @@map("part_code_marks")
 }
+
+// Daily production entry from the shop floor phone screen (Puja 30-11, items 10 + 6).
+// MAPPED = split to marks (production_logs row log_id -> production_entries with that log_id);
+// MANUAL = the order's BOM was not loaded, mark + length typed: "Manual – to be mapped".
+model DailyProductionEntry {
+  id            Int       @id @default(autoincrement())
+  entryDate     DateTime  @map("entry_date") @db.Date
+  shift         String    @default("A")
+  machineId     Int       @map("machine_id")
+  operation     String
+  orderId       Int       @map("order_id")
+  sectionKey    String?   @map("section_key")
+  sectionLabel  String?   @map("section_label")
+  lengthMm      Int       @map("length_mm")
+  pieces        Int
+  // OLD_STOCK (store stock line) | NEW_BAR (new material bar)
+  source        String    @default("NEW_BAR")
+  stockId       Int?      @map("stock_id")
+  operatorName  String?   @map("operator_name")
+  remarks       String?
+  photoKey      String?   @map("photo_key")
+  photoName     String?   @map("photo_name")
+  // MAPPED | MANUAL
+  status        String    @default("MAPPED")
+  // PLAN (job lines of the cutting plan) | BOM (BOM lines, no plan line) | MANUAL
+  basis         String    @default("PLAN")
+  manualMarkNo  String?   @map("manual_mark_no")
+  logId         Int?      @map("log_id")
+  allocated     Int       @default(0)
+  excess        Int       @default(0)
+  mappedAt      DateTime? @map("mapped_at")
+  mappedByName  String?   @map("mapped_by_name")
+  mapNote       String?   @map("map_note")
+  createdById   Int?      @map("created_by_id")
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  @@index([entryDate])
+  @@index([orderId, status])
+  @@map("daily_production_entries")
+}

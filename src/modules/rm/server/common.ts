@@ -4,6 +4,7 @@ import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { getPlanSettings, type PlanSettingsValues } from '@/modules/settings/server';
 import type { CutSettings, PlanPiece, SectionInfo } from '@/lib/planning/cutting';
+import { isBoughtOut } from '@/lib/bom/checks';
 
 export type Tx = Prisma.TransactionClient;
 const sql = Prisma.sql;
@@ -56,12 +57,15 @@ export async function loadPlanningInput(tx: Tx | typeof import('@/lib/prisma').p
   if (!upload) throw new UserError('This order has no BOM yet. Upload the client BOM first.');
   if (upload.status !== 'CORRECT') throw new UserError('The BOM is still a draft. Clear its flags and mark it "✓ Correct BOM" before planning RM.');
 
-  const rows = await tx.bomPiece.findMany({
+  let rows = await tx.bomPiece.findMany({
     where: { uploadId: upload.id },
     orderBy: { rowNo: 'asc' },
-    select: { rowNo: true, markNo: true, section: true, sectionKey: true, lengthMm: true, totalQty: true, kgPerM: true },
+    select: { rowNo: true, markNo: true, section: true, sectionKey: true, lengthMm: true, totalQty: true, kgPerM: true, raw: true },
   });
   if (rows.length === 0) throw new UserError('The BOM has no pieces.');
+  // Bought-out lines (bolts, nuts, washers, anchor bolts, junction boxes) are not fabricated: no RM, no cutting.
+  rows = rows.filter((r) => !isBoughtOut(r.raw));
+  if (rows.length === 0) throw new UserError('The BOM has only bought-out lines: nothing to fabricate.');
 
   const keys = [...new Set(rows.map((r) => r.sectionKey).filter((k): k is string => !!k))];
   const masters = await tx.sectionMaster.findMany({ where: { sectionKey: { in: keys } }, select: { sectionKey: true, label: true, kgPerM: true, maxBarMm: true } });

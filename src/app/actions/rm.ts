@@ -76,10 +76,19 @@ export async function listIndentsFacetAction(key: unknown, query: unknown) {
 
 // ---- receipts + re-plan
 export async function listOrderReceiptsAction(orderId: unknown) {
-  return read(() => listOrderReceipts(toId(orderId, 'order')));
+  return read(async () => {
+    const rows = await listOrderReceipts(toId(orderId, 'order'));
+    // Debit-note amounts are Rs (RM rate): not for Production.
+    if (await currentCan('money.view')) return rows;
+    return rows.map((r) => ({ ...r, lots: r.lots.map((l) => ({ ...l, debitAmount: null })) }));
+  });
 }
 export async function receiptMappingAction(orderId: unknown) {
-  return read(() => receiptMapping(toId(orderId, 'order')));
+  return read(async () => {
+    const m = await receiptMapping(toId(orderId, 'order'));
+    if (await currentCan('money.view')) return m;
+    return { ...m, debitNotes: m.debitNotes.map((d) => ({ ...d, amount: null })) };
+  });
 }
 export async function receiptOptionsAction(orderId: unknown) {
   return read(() => receiptOptions(toId(orderId, 'order')));

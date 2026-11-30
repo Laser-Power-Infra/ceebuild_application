@@ -202,8 +202,12 @@ export async function generateProductionPlan(orderId: number, user: AuthUser, mo
         if (nos > 0) candidates.push({ s, nos, forLen: s.forPieceLengthMm, why: `reserved to ${s.reservedIndentNo}` });
       }
     } else {
+      // Stock mapped to this order by hand (lot plan, e.g. LCC 30-11): only that stock is used, so the
+      // plan does not take free stock proposed for other orders.
+      const mine = stock.some((s) => s.reservedIndentNo?.startsWith(`IND-${orderId}-`));
       for (const s of stock) {
         if (s.reservedIndentNo && !s.reservedIndentNo.startsWith(`IND-${orderId}-`)) continue;
+        if (mine && !s.reservedIndentNo) continue;
         candidates.push({ s, nos: s.qty - (pendingStockBars.get(s.id) ?? 0), forLen: s.forPieceLengthMm, why: 'free store stock' });
       }
     }
