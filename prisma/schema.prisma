@@ -2100,3 +2100,65 @@ model QuoteDrawingCheck {
 
   @@map("quote_drawing_checks")
 }
+
+// Common part codes (Puja 30-11, item 24): identical part geometry across marks and orders gets one
+// part code and one part drawing (src/lib/planning/partCodes.ts). The app only suggests; Satya
+// (parts.validate) confirms, rejects or splits. Geometry only: finish, client mark and stamping stay on the mark.
+model PartCode {
+  id              Int       @id @default(autoincrement())
+  // P-0001, P-0002, ...
+  code            String    @unique
+  geometryKey     String    @map("geometry_key")
+  sectionKey      String    @map("section_key")
+  section         String?
+  grade           String?
+  lengthMm        Int       @map("length_mm")
+  // Canonical geometry (holes, notches / end cuts, bends, weld prep) the key was built from.
+  features        Json      @default("[]")
+  // SUGGESTED | CONFIRMED | SPLIT
+  status          String    @default("SUGGESTED")
+  note            String?
+  // The one part drawing of the code (generated PDF; drawing_files PRODUCTION rows link it per order).
+  drawingFileId   Int?      @map("drawing_file_id")
+  drawingNo       String?   @map("drawing_no")
+  confirmedById   Int?      @map("confirmed_by_id")
+  confirmedByName String?   @map("confirmed_by_name")
+  confirmedAt     DateTime? @map("confirmed_at")
+  splitByName     String?   @map("split_by_name")
+  splitAt         DateTime? @map("split_at")
+  splitReason     String?   @map("split_reason")
+  createdByName   String?   @map("created_by_name")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  marks PartCodeMark[]
+
+  @@index([geometryKey])
+  @@index([status])
+  @@map("part_codes")
+}
+
+model PartCodeMark {
+  id              Int       @id @default(autoincrement())
+  partCodeId      Int       @map("part_code_id")
+  partCode        PartCode  @relation(fields: [partCodeId], references: [id], onDelete: Cascade)
+  orderId         Int       @map("order_id")
+  bomPieceId      Int?      @map("bom_piece_id")
+  markNo          String    @map("mark_no")
+  lengthMm        Int       @map("length_mm")
+  // Drawing behind the mark when it was assigned; a later revision detaches the mark to a new code.
+  drawingNo       String?   @map("drawing_no")
+  drawingRev      String?   @map("drawing_rev")
+  // SUGGESTED | CONFIRMED | REJECTED (split back / not the same part) | DETACHED (drawing revised)
+  status          String    @default("SUGGESTED")
+  reason          String?
+  confirmedByName String?   @map("confirmed_by_name")
+  confirmedAt     DateTime? @map("confirmed_at")
+  endedByName     String?   @map("ended_by_name")
+  endedAt         DateTime? @map("ended_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  @@index([partCodeId])
+  @@index([orderId, markNo])
+  @@map("part_code_marks")
+}

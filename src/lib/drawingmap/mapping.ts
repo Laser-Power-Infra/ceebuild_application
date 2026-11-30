@@ -199,7 +199,8 @@ export interface MappingRow {
   validation: ValidationRef | null;
   validationState: ValidationState;
   /** "<approved no> r<rev> | <production no> r<rev>": what a validation is valid against. */
-  drawingRefs: string;
+  drawingRefs: string;  /** Common part code of the mark (item 24), set by the loader: "P-0231" or "P-0231 (suggested)". */
+  partCode?: string | null;
 }
 
 export const STAGES = ['Approved drawing linked', 'Item drawing generated', 'Part drawings generated', 'Validated by factory'] as const;

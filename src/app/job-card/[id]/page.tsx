@@ -72,6 +72,28 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
         </tbody>
       </table>
 
+      {c.partCodes.length > 0 && (
+        <table className="mt-2 w-full border-collapse">
+          <thead>
+            <tr className="bg-gray-100">
+              {['Part code (cut / punch / drill / bend as one setup)', 'Length', 'Pcs', 'Mark / PO split (stamp each piece with its mark no.)'].map((h) => (
+                <th key={h} className={`${cell} text-left`}>{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {c.partCodes.map((p) => (
+              <tr key={p.code}>
+                <td className={cell}><b>{p.code}</b></td>
+                <td className={cell}>{p.lengthMm}</td>
+                <td className={cell}>{p.pieces}</td>
+                <td className={cell}>{p.split.map((s) => `${s.markNo} × ${s.pieces} (PO ${s.poNumber})`).join(' · ')}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
       <table className="mt-2 w-full border-collapse">
         <thead>
           <tr className="bg-gray-100">
@@ -89,6 +111,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
                     <td className={cell} rowSpan={l.steps.length}>
                       <div>{l.poNumber}</div>
                       <b>{l.markNo}</b>
+                      {l.partCode && <div>Part code <b>{l.partCode}</b></div>}
                       <div>{l.drawingNo ?? '–'} {l.drawingRev ? `rev ${l.drawingRev}` : ''}</div>
                       <div className="no-print">
                         {l.partDrawingId && <a className="text-blue-700 underline" href={`/api/generated-drawings/${l.partDrawingId}`}>part drg</a>}{' '}

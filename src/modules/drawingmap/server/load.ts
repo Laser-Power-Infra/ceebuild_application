@@ -16,6 +16,8 @@ import {
   type ValidationRef,
 } from '@/lib/drawingmap/mapping';
 import { syncOrderDocuments } from './files';
+import { activeCodesFor } from '@/modules/partcodes/server/partCodes';
+import { refId } from '@/lib/planning/partCodes';
 
 type Db = Prisma.TransactionClient | typeof prisma;
 const dec = (d: Prisma.Decimal | null) => (d === null ? null : d.toNumber());
@@ -197,6 +199,12 @@ export async function loadMapping(orderId: number, opts: { uploadId?: number; in
     validations,
     substitutions: subs,
   });
+  // Common part codes of the marks (item 24).
+  const codes = await activeCodesFor([orderId]).catch(() => new Map<string, { code: string; status: string; id: number }>());
+  for (const r of result.rows) {
+    const c = codes.get(refId(orderId, r.markNo, r.lengthMm));
+    r.partCode = c ? `${c.code}${c.status === 'CONFIRMED' ? '' : ' (suggested)'}` : null;
+  }
   return {
     orderId,
     bomUploadId: upload.id,

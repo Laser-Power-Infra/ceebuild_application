@@ -266,7 +266,14 @@ export function MappingTab({ orderId, role, onChanged }: { orderId: number; role
                     </td>
                   )}
                   <td className="max-w-[10rem] px-2 py-1 text-slate-600">{r.itemLabel}</td>
-                  <td className="whitespace-nowrap px-2 py-1 font-semibold">{r.markNo}</td>
+                  <td className="whitespace-nowrap px-2 py-1 font-semibold">
+                    {r.markNo}
+                    {r.partCode && (
+                      <a href="/planning/part-codes" className="block text-[11px] font-normal text-indigo-700 hover:underline" title="Common part code (geometry shared with other marks / orders)">
+                        Part {r.partCode}
+                      </a>
+                    )}
+                  </td>
                   <td className="max-w-[10rem] px-2 py-1">{r.description ?? '–'}</td>
                   <td className="whitespace-nowrap px-2 py-1">{r.section ?? r.sectionKey ?? '–'}</td>
                   <td className="px-2 py-1 text-right tabular-nums">{r.lengthMm ?? '–'}</td>

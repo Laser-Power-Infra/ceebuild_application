@@ -10,6 +10,8 @@ import { getPlanSettings } from '@/modules/settings/server';
 import { audit, loadPlanningInput, lockOrder, type Tx } from '@/modules/rm/server/common';
 import { lotInputs } from '@/modules/rm/server/receipts';
 import { USABLE_DECISIONS } from '@/modules/rm/columns';
+import { activeCodesFor } from '@/modules/partcodes/server/partCodes';
+import { refId } from '@/lib/planning/partCodes';
 import type { FeatureInput, JobCardPrint, JobLineView, JobStatus, JobView, NotToBeCut, PlanSummary, ProductionPlanView, StartOption, StepProgress } from '../jobTypes';
 
 // Stock-based production plan (Puja 28-11-2026): store stock first, then accepted receipt lots,
@@ -296,6 +298,7 @@ export async function orderProductionPlan(orderId: number): Promise<ProductionPl
     machineRates(),
   ]);
   if (!order) throw new UserError('Order not found.');
+  const codes = await activeCodesFor([orderId]);
   const views: JobView[] = jobs.map((j) => {
     const perBar = Array.isArray(j.pattern) ? (j.pattern as number[]).length : 0;
     const lines: JobLineView[] = j.lines.map((l) => {
@@ -330,6 +333,7 @@ export async function orderProductionPlan(orderId: number): Promise<ProductionPl
         holdReason: hold,
         status: statusOf(hold, total, did, l.bookings.length > 0),
         lastUpdate: last ? { date: day(last.entryDate), shift: last.shift, by: last.bookedByName } : null,
+        partCode: ((c) => (c ? `${c.code}${c.status === 'CONFIRMED' ? '' : ' (suggested)'}` : null))(codes.get(refId(orderId, l.markNo, l.lengthMm))),
       };
     });
     const piecesCut = lines.reduce((a, l) => a + l.piecesCut, 0);
@@ -697,9 +701,14 @@ export async function startProduction(i: Input, user: AuthUser) {
   if (nos <= 0) throw new UserError('Give the nos of bars taken up now.');
   const machineCode = String(i.machineCode ?? '').trim().slice(0, 30) || null;
   const onlyJob = Number(i.jobId) || null;
+  // Start by part code (item 24): only the jobs holding the code's confirmed marks, across orders.
+  const partCodeId = Number(i.partCodeId) || null;
+  const codeMarks = partCodeId ? await prisma.partCodeMark.findMany({ where: { partCodeId, status: 'CONFIRMED' }, select: { orderId: true, markNo: true, lengthMm: true } }) : [];
+  if (partCodeId && !codeMarks.length) throw new UserError('This part code has no confirmed marks.');
+  const codeFilter = partCodeId ? { OR: codeMarks.map((m) => ({ orderId: m.orderId, lines: { some: { markNo: m.markNo, lengthMm: m.lengthMm } } })) } : {};
   return prisma.$transaction(async (tx) => {
     const jobs = await tx.productionJob.findMany({
-      where: { sourceType: { in: ['STOCK', 'RECEIPT'] }, sectionKey, barLengthMm, order: { cancelStatus: null }, ...(onlyJob ? { id: onlyJob } : {}) },
+      where: { sourceType: { in: ['STOCK', 'RECEIPT'] }, sectionKey, barLengthMm, order: { cancelStatus: null }, ...(onlyJob ? { id: onlyJob } : {}), ...codeFilter },
       include: { order: { select: { id: true, poNumber: true } }, cards: { include: { bookings: { select: { barsPulled: true } } } }, lines: { select: { holdReason: true } } },
       orderBy: [{ order: { poDate: 'asc' } }, { id: 'asc' }],
     });
@@ -786,6 +795,41 @@ export async function jobCardPrint(cardId: number): Promise<JobCardPrint> {
   const links = new Map<number, Awaited<ReturnType<typeof generatedDrawingLinks>>>();
   for (const x of cards) if (!links.has(x.job.orderId)) links.set(x.job.orderId, await generatedDrawingLinks(x.job.orderId));
   const orders = [...new Map(cards.map((x) => [x.job.order.id, x.job.order])).values()];
+  // Confirmed part codes: one setup per code, the mark / PO split listed under it.
+  const codes = await activeCodesFor(orders.map((o) => o.id));
+  const codeOf = (orderId: number, markNo: string, lengthMm: number | null) => {
+    const c = codes.get(refId(orderId, markNo, lengthMm));
+    return c && c.status === 'CONFIRMED' ? c.code : null;
+  };
+  const lines = cards.flatMap((x) => {
+    const share = x.job.bars ? x.bars / x.job.bars : 0;
+    const dl = links.get(x.job.orderId)!;
+    return x.job.lines.map((l) => ({
+      poNumber: x.job.order.poNumber,
+      jobNo: x.job.jobNo,
+      cardNo: x.cardNo,
+      partDrawingId: dl.parts[l.markNo.trim().toUpperCase()] ?? null,
+      assemblyDrawingId: dl.assembly,
+      markNo: l.markNo,
+      drawingNo: l.drawingNo,
+      drawingRev: l.drawingRev,
+      memberName: l.memberName,
+      lengthMm: l.lengthMm,
+      // Pieces this card's bars give (share of the job), whole pieces.
+      pieces: Math.round(l.piecesPlanned * share),
+      steps: (l.steps as unknown as JobStep[]) ?? [],
+      holdReason: l.holdReason,
+      partCode: codeOf(x.job.orderId, l.markNo, l.lengthMm),
+    }));
+  });
+  const byCode = new Map<string, JobCardPrint['partCodes'][number]>();
+  for (const l of lines) {
+    if (!l.partCode) continue;
+    const g = byCode.get(l.partCode) ?? { code: l.partCode, lengthMm: l.lengthMm, pieces: 0, split: [] };
+    g.pieces += l.pieces;
+    g.split.push({ poNumber: l.poNumber, markNo: l.markNo, pieces: l.pieces });
+    byCode.set(l.partCode, g);
+  }
   return {
     cardNo: c.combinedNo ?? c.cardNo,
     status: cards.some((x) => x.status === 'IN_PROGRESS') ? 'IN_PROGRESS' : 'CLOSED',
@@ -810,25 +854,7 @@ export async function jobCardPrint(cardId: number): Promise<JobCardPrint> {
     scrapMm: j.scrapMm,
     combinedNo: c.combinedNo,
     orders: orders.map((o) => ({ poNumber: o.poNumber, client: clientLabel(o), projectRef: projectRef(o), state: o.state })),
-    lines: cards.flatMap((x) => {
-      const share = x.job.bars ? x.bars / x.job.bars : 0;
-      const dl = links.get(x.job.orderId)!;
-      return x.job.lines.map((l) => ({
-        poNumber: x.job.order.poNumber,
-        jobNo: x.job.jobNo,
-        cardNo: x.cardNo,
-        partDrawingId: dl.parts[l.markNo.trim().toUpperCase()] ?? null,
-        assemblyDrawingId: dl.assembly,
-        markNo: l.markNo,
-        drawingNo: l.drawingNo,
-        drawingRev: l.drawingRev,
-        memberName: l.memberName,
-        lengthMm: l.lengthMm,
-        // Pieces this card's bars give (share of the job), whole pieces.
-        pieces: Math.round(l.piecesPlanned * share),
-        steps: (l.steps as unknown as JobStep[]) ?? [],
-        holdReason: l.holdReason,
-      }));
-    }),
+    lines,
+    partCodes: [...byCode.values()],
   };
 }
