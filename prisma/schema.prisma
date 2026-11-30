@@ -565,6 +565,10 @@ model PlanSettings {
   workDaysPerWeek  Int      @default(6) @map("work_days_per_week")
   // M15: standard lead time; a PO delivery date earlier than today + this is flagged.
   leadTimeDays     Int      @default(45) @map("lead_time_days")
+  // Supplier rule (Aanchal 28-11-2026): custom lengths only in steps of this many mm (0 = off) and
+  // bars no longer than supplierMaxBarMm (0 = off). Shown on the indent; new indents round up.
+  supplierStepMm   Int      @default(0) @map("supplier_step_mm")
+  supplierMaxBarMm Int      @default(0) @map("supplier_max_bar_mm")
   confirmed        Boolean  @default(false)
   updatedByName    String?  @map("updated_by_name")
   updatedAt        DateTime @default(now()) @updatedAt @map("updated_at")
@@ -621,6 +625,19 @@ model RmIndentLine {
   bufferBars   Int      @default(0) @map("buffer_bars")
   kgPerM       Decimal? @map("kg_per_m") @db.Decimal(10, 3)
   wtKg         Decimal? @map("wt_kg") @db.Decimal(16, 3)
+  // "Ordered to" (Puja 28-11-2026): NOT_ORDERED | SUPPLIER | STOCK | QUOTE_AWAITED | LOCAL_PURCHASE
+  orderedToKind String    @default("NOT_ORDERED") @map("ordered_to_kind")
+  orderedToName String?   @map("ordered_to_name")
+  orderRef      String?   @map("order_ref")
+  orderDate     DateTime? @map("order_date") @db.Date
+  // Rs/kg excl. GST (hidden from Production).
+  orderRate     Decimal?  @map("order_rate") @db.Decimal(10, 2)
+  // Ordered bars (null = the line's bars + buffer).
+  orderedBars   Int?      @map("ordered_bars")
+  orderRev      String?   @map("order_rev")
+  orderNote     String?   @map("order_note")
+  orderedByName String?   @map("ordered_by_name")
+  orderedAt     DateTime? @map("ordered_at")
 
   @@index([indentId])
   @@map("rm_indent_lines")

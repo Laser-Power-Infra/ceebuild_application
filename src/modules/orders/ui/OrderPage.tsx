@@ -33,7 +33,7 @@ const TABS: { key: OrderTab; label: string }[] = [
   { key: 'bom', label: 'BOM' },
   { key: 'qap', label: 'QAP' },
   { key: 'indent', label: 'RM Indent' },
-  { key: 'receipt', label: 'RM Receipt & Re-plan' },
+  { key: 'receipt', label: 'RM Receipt (lengths) & Cutting Plan' },
   { key: 'production', label: 'Production' },
   { key: 'stage', label: 'Stage inspection' },
   { key: 'galv', label: 'Galvanising' },

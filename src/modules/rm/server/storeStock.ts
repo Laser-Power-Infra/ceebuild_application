@@ -4,6 +4,7 @@ import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { UserError } from '@/lib/actionResult';
 import { sectionKey } from '@/lib/bom/parse';
 import type { StockLot, StockUse } from '@/lib/planning/cutting';
+import { stockLineKg, stockTonnage } from '@/lib/planning/indentView';
 
 // Rev 2 §10 "offcut / stock first": the store's usable offcuts and spare full bars. The indent plan
 // takes active stock of the order's sections before ordering new bars (Excel sheet OFFCUT USED).
@@ -28,11 +29,40 @@ export interface StoreStockRow {
   reservedIndentNo: string | null;
   updatedByName: string | null;
   updatedAt: string;
+  /** GTP kg/m (null = section not in the GTP list: no weight). */
+  kgPerM: number | null;
+  /** length x nos x kg/m, computed on every read so it follows use / remnant returns / additions. */
+  kg: number;
+  /** Bars reserved to production jobs (planned, not yet pulled). */
+  reservedNos: number;
+  reservedKg: number;
 }
 
-export async function listStoreStock(): Promise<StoreStockRow[]> {
-  const rows = await prisma.rmStoreStock.findMany({ orderBy: [{ active: 'desc' }, { sectionKey: 'asc' }, { lengthMm: 'desc' }] });
-  return rows.map((r) => ({
+export interface StoreStockList {
+  rows: StoreStockRow[];
+  tonnage: ReturnType<typeof stockTonnage>;
+}
+
+/** Register with weights: kg per line, per section and overall, in store and reserved (Puja 28-11). */
+export async function listStoreStock(): Promise<StoreStockList> {
+  const [rows, masters, jobs] = await Promise.all([
+    prisma.rmStoreStock.findMany({ orderBy: [{ active: 'desc' }, { sectionKey: 'asc' }, { lengthMm: 'desc' }] }),
+    prisma.sectionMaster.findMany({ select: { sectionKey: true, kgPerM: true } }),
+    prisma.productionJob.findMany({ where: { sourceType: 'STOCK', sourceId: { not: null } }, select: { sourceId: true, bars: true, barsPulled: true } }),
+  ]);
+  const kgm: Record<string, number> = Object.fromEntries(masters.map((m) => [m.sectionKey, m.kgPerM.toNumber()]));
+  const reserved = new Map<number, number>();
+  for (const j of jobs) if (j.sourceId) reserved.set(j.sourceId, (reserved.get(j.sourceId) ?? 0) + Math.max(0, j.bars - j.barsPulled));
+  const out = rows.map((r) => {
+    const k = kgm[r.sectionKey] ?? null;
+    const res = r.active ? Math.min(r.qty, reserved.get(r.id) ?? 0) : 0;
+    return { r, k, res };
+  });
+  const tonnage = stockTonnage(
+    out.map(({ r, res }) => ({ sectionKey: r.sectionKey, lengthMm: r.lengthMm, qty: r.qty, reservedNos: res, active: r.active })),
+    kgm,
+  );
+  return { rows: out.map(({ r, k, res }) => ({
     id: r.id,
     sectionKey: r.sectionKey,
     section: r.section,
@@ -46,7 +76,11 @@ export async function listStoreStock(): Promise<StoreStockRow[]> {
     reservedIndentNo: r.reservedIndentNo,
     updatedByName: r.updatedByName,
     updatedAt: r.updatedAt.toISOString(),
-  }));
+    kgPerM: k,
+    kg: stockLineKg(r.lengthMm, r.qty, k),
+    reservedNos: res,
+    reservedKg: stockLineKg(r.lengthMm, res, k),
+  })), tonnage };
 }
 
 const int = (v: unknown, label: string, min: number, max: number) => {

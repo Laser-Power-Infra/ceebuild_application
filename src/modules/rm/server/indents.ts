@@ -7,7 +7,21 @@ import type { AuthUser } from '@/lib/auth/server';
 import { fetchFacet, fetchPage, plain, type FieldSql, type TableSpec } from '@/lib/serverTable';
 import { planWithComparison, type BarPattern, type IndentPlan, type PlanComparison, type StockUse, type Strategy } from '@/lib/planning/cutting';
 import type { TablePage, TableQuery } from '@/components/data-table/types';
-import type { IndentDetail, IndentRow, IndentSettingsSnapshot, IndentsMeta } from '../columns';
+import type { IndentDetail, IndentLineView, IndentRow, IndentSettingsSnapshot, IndentsMeta } from '../columns';
+import { getPlanSettings } from '@/modules/settings/server';
+import {
+  ORDERED_TO_KINDS,
+  applySupplierRule,
+  matchReceipts,
+  orderStatus,
+  orderedKgOf,
+  orderedToLabel,
+  summariseIndent,
+  supplierLength,
+  supplierOf,
+  type OrderedTo,
+  type SupplierRule,
+} from '@/lib/planning/indentView';
 import { audit, loadPlanningInput, lockOrder, nextIndentNo, type Tx } from './common';
 
 const sql = Prisma.sql;
@@ -89,7 +103,10 @@ export async function generateIndent(orderId: number, strategyIn: unknown, remar
     } catch (e) {
       throw new UserError(`Plan failed: ${(e as Error).message}`);
     }
-    const plan = { ...result.plan, warnings: [...input.warnings, ...result.plan.warnings] };
+    // Supplier length rule (plan settings, off by default): custom bars rounded up to the step.
+    const ps = await getPlanSettings();
+    const ruled = applySupplierRule(result.plan, { stepMm: ps.supplierStepMm, maxBarMm: ps.supplierMaxBarMm }, input.sections);
+    const plan = { ...ruled, warnings: [...input.warnings, ...ruled.warnings] };
     return saveIndent(
       tx,
       orderId,
@@ -166,11 +183,121 @@ export async function deleteIndent(id: number, user: AuthUser) {
 }
 
 const num = (v: Prisma.Decimal | null) => (v === null ? null : v.toNumber());
+const ymd = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
+const STORE_TAG = /store#(\d+)/;
 
-export async function listOrderIndents(orderId: number): Promise<IndentDetail[]> {
-  const rows = await prisma.rmIndent.findMany({ where: { orderId }, orderBy: { id: 'desc' }, include: { lines: { orderBy: { id: 'asc' } } } });
-  return rows.map((r) => {
-    const stored = (r.plan ?? { patterns: [], warnings: [] }) as unknown as StoredPlan;
+/** "Ordered to" of a stored line. */
+function orderedOf(l: { orderedToKind: string; orderedToName: string | null; orderRef: string | null; orderDate: Date | null; orderRate: Prisma.Decimal | null; orderedBars: number | null; orderRev: string | null; orderNote: string | null }): OrderedTo {
+  return {
+    kind: (ORDERED_TO_KINDS as readonly string[]).includes(l.orderedToKind) ? (l.orderedToKind as OrderedTo['kind']) : 'NOT_ORDERED',
+    name: l.orderedToName,
+    ref: l.orderRef,
+    date: ymd(l.orderDate),
+    rate: num(l.orderRate),
+    bars: l.orderedBars,
+    rev: l.orderRev,
+    note: l.orderNote,
+  };
+}
+
+/**
+ * Indents of an order with the section-wise summary, "Ordered to" per line and the receipts matched
+ * against each line's supplier order. `money` false (Production): rates and values are left out.
+ */
+export async function listOrderIndents(orderId: number, money = true): Promise<IndentDetail[]> {
+  const [rows, order, settings, receipts] = await Promise.all([
+    prisma.rmIndent.findMany({ where: { orderId }, orderBy: { id: 'desc' }, include: { lines: { orderBy: { id: 'asc' } } } }),
+    prisma.order.findUnique({ where: { id: orderId }, select: { id: true, poNumber: true, client: true, docket: { select: { partyName: true } } } }),
+    getPlanSettings(),
+    prisma.rmReceipt.findMany({ where: { orderId }, select: { indentId: true, supplier: true, lots: { select: { id: true, sectionKey: true, orderedLengthMm: true, nos: true, wtKg: true, decision: true } } } }),
+  ]);
+  const orderRef = { orderId, poNumber: order?.poNumber ?? String(orderId), client: order?.client || order?.docket.partyName || null };
+  const rule: SupplierRule = { stepMm: settings.supplierStepMm, maxBarMm: settings.supplierMaxBarMm };
+  // Receipts with no indent go against the current primary indent (issued, else the latest draft).
+  const current = rows.find((r) => r.kind === 'PRIMARY' && r.status === 'ISSUED') ?? rows.find((r) => r.kind === 'PRIMARY' && r.status === 'DRAFT');
+
+  const allPlans = rows.map((r) => (r.plan ?? { patterns: [], warnings: [] }) as unknown as StoredPlan);
+  const stockIds = [...new Set(allPlans.flatMap((p) => (p.stock ?? []).map((s) => Number(String(s.note ?? '').match(STORE_TAG)?.[1]))).filter((x) => x > 0))];
+  const sectionKeys = [...new Set(rows.flatMap((r) => r.lines.map((l) => l.sectionKey)).concat(allPlans.flatMap((p) => (p.stock ?? []).map((s) => s.sectionKey))))];
+  const [stockRows, masters] = await Promise.all([
+    stockIds.length ? prisma.rmStoreStock.findMany({ where: { id: { in: stockIds } }, select: { id: true, kind: true } }) : [],
+    prisma.sectionMaster.findMany({ where: { sectionKey: { in: sectionKeys } }, select: { sectionKey: true, kgPerM: true } }),
+  ]);
+  const stockKind = new Map(stockRows.map((s) => [s.id, s.kind === 'FULL' ? ('FULL' as const) : ('OFFCUT' as const)]));
+  const kgm: Record<string, { kgPerM: number }> = Object.fromEntries(masters.map((m) => [m.sectionKey, { kgPerM: m.kgPerM.toNumber() }]));
+
+  return rows.map((r, idx) => {
+    const stored = allPlans[idx];
+    for (const l of r.lines) if (!kgm[l.sectionKey] && l.kgPerM) kgm[l.sectionKey] = { kgPerM: l.kgPerM.toNumber() };
+    const lots = receipts.filter((x) => x.indentId === r.id || (x.indentId === null && current?.id === r.id)).flatMap((x) => x.lots.map((l) => ({ ...l, supplier: x.supplier })));
+    const base = r.lines.map((l) => {
+      const ordered = orderedOf(l);
+      return { l, ordered, orderedBars: ordered.bars ?? l.bars + l.bufferBars };
+    });
+    const { byLine } = matchReceipts(
+      base.map((b) => ({ id: b.l.id, sectionKey: b.l.sectionKey, barLengthMm: b.l.barLengthMm, orderedBars: b.orderedBars, kind: b.ordered.kind, supplier: b.ordered.name })),
+      lots.map((l) => ({ id: l.id, sectionKey: l.sectionKey, orderedLengthMm: l.orderedLengthMm, nos: l.nos, wtKg: num(l.wtKg), supplier: l.supplier, decision: l.decision })),
+    );
+    const patterns = stored.patterns ?? [];
+    const lines: IndentLineView[] = base.map(({ l, ordered, orderedBars }) => {
+      const rec = byLine.get(l.id)!;
+      const line = {
+        sectionKey: l.sectionKey,
+        sectionLabel: l.sectionLabel ?? l.sectionKey,
+        barLengthMm: l.barLengthMm,
+        lineType: l.lineType as IndentLineView['lineType'],
+        forMark: l.forMark,
+        piecesPerBar: l.piecesPerBar,
+        bars: l.bars,
+        bufferBars: l.bufferBars,
+        kgPerM: num(l.kgPerM) ?? 0,
+        wtKg: num(l.wtKg) ?? 0,
+      };
+      const orderedKg = orderedKgOf({ ...line, ordered });
+      const sl = supplierLength(l.barLengthMm, line.lineType, rule);
+      const marks = [...new Set(patterns.filter((p) => p.sectionKey === l.sectionKey && p.barLengthMm === l.barLengthMm && p.lineType === l.lineType).flatMap((p) => p.cuts.map((c) => c.markNo)))];
+      const rate = money ? ordered.rate : null;
+      return {
+        ...line,
+        id: l.id,
+        ordered: { ...ordered, rate },
+        orderedToLabel: orderedToLabel(ordered),
+        supplier: supplierOf(ordered),
+        status: orderStatus(ordered.kind, orderedBars, rec.receivedBars),
+        orderedBars,
+        orderedKg,
+        orderValue: rate !== null && ordered.kind !== 'STOCK' ? Math.round(orderedKg * rate * 100) / 100 : null,
+        receivedBars: rec.receivedBars,
+        receivedKg: rec.receivedKg,
+        receivedValue: rate !== null && rec.receivedKg > 0 ? Math.round(rec.receivedKg * rate * 100) / 100 : null,
+        supplyFlag: rec.flag,
+        supplierLengthMm: sl.lengthMm,
+        overMax: sl.overMax,
+        marks,
+        orderedByName: l.orderedByName,
+        orderedAt: l.orderedAt?.toISOString() ?? null,
+      };
+    });
+    const summary = summariseIndent({
+      order: orderRef,
+      lines,
+      patterns,
+      stock: (stored.stock ?? []).map((s) => {
+        const id = Number(String(s.note ?? '').match(STORE_TAG)?.[1]) || null;
+        const kind: 'FULL' | 'OFFCUT' = (id && stockKind.get(id)) || (String(s.note ?? '').includes('(full bars)') ? 'FULL' : 'OFFCUT');
+        return { ...s, stockId: id, kind };
+      }),
+      sections: kgm,
+      rule,
+    });
+    if (!money) {
+      for (const sec of summary.sections) {
+        sec.orderValue = 0;
+        for (const row of sec.rows) row.orderValue = null;
+      }
+      summary.bySupplier = summary.bySupplier.map((v) => ({ ...v, value: null }));
+      summary.totals.orderValue = 0;
+    }
     return {
       id: r.id,
       orderId: r.orderId,
@@ -180,21 +307,13 @@ export async function listOrderIndents(orderId: number): Promise<IndentDetail[]>
       status: (['DRAFT', 'ISSUED', 'CANCELLED'].includes(r.status) ? r.status : 'DRAFT') as IndentDetail['status'],
       settings: r.settings as unknown as IndentSettingsSnapshot,
       comparison: (r.comparison ?? null) as unknown as PlanComparison | null,
-      patterns: stored.patterns ?? [],
+      patterns,
       warnings: stored.warnings ?? [],
-      lines: r.lines.map((l) => ({
-        id: l.id,
-        sectionKey: l.sectionKey,
-        sectionLabel: l.sectionLabel ?? l.sectionKey,
-        barLengthMm: l.barLengthMm,
-        lineType: l.lineType as IndentDetail['lines'][number]['lineType'],
-        forMark: l.forMark,
-        piecesPerBar: l.piecesPerBar,
-        bars: l.bars,
-        bufferBars: l.bufferBars,
-        kgPerM: num(l.kgPerM) ?? 0,
-        wtKg: num(l.wtKg) ?? 0,
-      })),
+      lines,
+      summary,
+      rule,
+      order: orderRef,
+      money,
       totalBars: r.totalBars,
       totalWtKg: r.totalWtKg.toNumber(),
       remarks: r.remarks,
@@ -203,6 +322,79 @@ export async function listOrderIndents(orderId: number): Promise<IndentDetail[]>
       issuedByName: r.issuedByName,
       issuedAt: r.issuedAt?.toISOString() ?? null,
     };
+  });
+}
+
+// ------------------------------------------------------------- "Ordered to"
+
+const optStr = (v: unknown, max: number) => {
+  const s = String(v ?? '').trim();
+  return s ? s.slice(0, max) : null;
+};
+
+/** Parse + validate the "Ordered to" form. */
+export function parseOrderedTo(i: Record<string, unknown>): OrderedTo {
+  const kind = String(i.kind ?? '');
+  if (!(ORDERED_TO_KINDS as readonly string[]).includes(kind)) throw new UserError('Choose what the line is ordered to.');
+  const name = optStr(i.name, 120);
+  if ((kind === 'SUPPLIER' || kind === 'QUOTE_AWAITED' || kind === 'LOCAL_PURCHASE') && !name) throw new UserError(kind === 'LOCAL_PURCHASE' ? 'Give who buys it locally (e.g. Avirup).' : 'Give the supplier name.');
+  const dateS = optStr(i.date, 10);
+  if (dateS && !/^\d{4}-\d{2}-\d{2}$/.test(dateS)) throw new UserError('Order date must be a date.');
+  const rateS = String(i.rate ?? '').replace(/,/g, '').trim();
+  const rate = rateS ? Number(rateS) : null;
+  if (rate !== null && (!Number.isFinite(rate) || rate <= 0 || rate > 100000)) throw new UserError('Rate must be Rs/kg above 0.');
+  const barsS = String(i.bars ?? '').replace(/,/g, '').trim();
+  const bars = barsS ? Number(barsS) : null;
+  if (bars !== null && (!Number.isInteger(bars) || bars < 0 || bars > 1_000_000)) throw new UserError('Ordered bars must be a whole number.');
+  const clear = kind === 'NOT_ORDERED';
+  return {
+    kind: kind as OrderedTo['kind'],
+    name: clear || kind === 'STOCK' ? null : name,
+    ref: clear ? null : optStr(i.ref, 100),
+    date: clear ? null : dateS,
+    rate: clear || kind === 'STOCK' ? null : rate,
+    bars: clear ? null : bars,
+    rev: clear ? null : optStr(i.rev, 40),
+    note: clear ? null : optStr(i.note, 200),
+  };
+}
+
+/**
+ * Mark indent lines "Ordered to" (bulk). Every changed field is logged in edit_logs. `keepRate`: the
+ * caller cannot see money, so the stored rate stays as it is. Lines of a cancelled indent are locked.
+ */
+export async function setIndentLinesOrdered(lineIds: number[], input: Record<string, unknown>, user: AuthUser, opts: { keepRate: boolean }) {
+  const ids = [...new Set(lineIds.filter((x) => Number.isInteger(x) && x > 0))];
+  if (!ids.length) throw new UserError('Select the indent lines first.');
+  const o = parseOrderedTo(input);
+  return prisma.$transaction(async (tx) => {
+    const lines = await tx.rmIndentLine.findMany({ where: { id: { in: ids } }, include: { indent: { select: { status: true, indentNo: true } } } });
+    if (lines.length !== ids.length) throw new UserError('Some indent lines were not found.');
+    const cancelled = lines.find((l) => l.indent.status === 'CANCELLED');
+    if (cancelled) throw new UserError(`Indent ${cancelled.indent.indentNo} is cancelled.`);
+    const now = new Date();
+    for (const l of lines) {
+      const before = orderedOf(l);
+      await tx.rmIndentLine.update({
+        where: { id: l.id },
+        data: {
+          orderedToKind: o.kind,
+          orderedToName: o.name,
+          orderRef: o.ref,
+          orderDate: o.date ? new Date(`${o.date}T00:00:00Z`) : null,
+          ...(opts.keepRate ? {} : { orderRate: o.rate }),
+          orderedBars: o.bars,
+          orderRev: o.rev,
+          orderNote: o.note,
+          orderedByName: user.name,
+          orderedAt: now,
+        },
+      });
+      const after: OrderedTo = { ...o, rate: opts.keepRate ? before.rate : o.rate };
+      const changed = (Object.keys(after) as (keyof OrderedTo)[]).filter((k) => String(before[k] ?? '') !== String(after[k] ?? ''));
+      for (const k of changed) await audit(tx, user, 'rm_indent_lines', l.id, `ordered_${k}`, before[k], after[k]);
+    }
+    return { updated: lines.length };
   });
 }
 

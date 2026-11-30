@@ -19,6 +19,10 @@ export interface PlanSettingsValues {
   workDaysPerWeek: number;
   /** M15: standard lead time (days); a PO delivery date earlier than today + this is flagged. */
   leadTimeDays: number;
+  /** Supplier rule (Aanchal 28-11): custom bar lengths only in steps of this many mm; 0 = off. */
+  supplierStepMm: number;
+  /** Longest bar the supplier delivers (Aanchal: 7000 mm); 0 = off. */
+  supplierMaxBarMm: number;
   /** False until the plant signs the values off; UI shows "to confirm". */
   confirmed: boolean;
   updatedByName: string | null;

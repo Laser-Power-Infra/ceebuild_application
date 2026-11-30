@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { listStoreStockAction, saveStoreStockAction, setStoreStockActiveAction } from '@/app/actions/storeStock';
-import type { StoreStockRow } from '@/modules/rm/server/storeStock';
+import type { StoreStockList } from '@/modules/rm/server/storeStock';
 import { Badge, card, cellInput, td, th } from '@/modules/costing/ui/shared';
 
 const EMPTY = { section: '', lengthMm: '', qty: '', kind: 'OFFCUT', forPieceLengthMm: '', location: '', note: '' };
@@ -13,12 +13,13 @@ const EMPTY = { section: '', lengthMm: '', qty: '', kind: 'OFFCUT', forPieceLeng
  * its sections (OFFCUT USED sheet of the Excel indent); the rows are deducted when the indent is issued.
  */
 export function StoreStockPage({ canEdit }: { canEdit: boolean }) {
-  const [rows, setRows] = useState<StoreStockRow[] | null>(null);
+  const [data, setData] = useState<StoreStockList | null>(null);
+  const rows = data?.rows ?? null;
   const [form, setForm] = useState<typeof EMPTY & { id?: number }>(EMPTY);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const load = useCallback(() => {
-    void listStoreStockAction().then((r) => (r.success ? setRows(r.data) : setErr(r.error)));
+    void listStoreStockAction().then((r) => (r.success ? setData(r.data) : setErr(r.error)));
   }, []);
   useEffect(load, [load]);
 
@@ -71,13 +72,17 @@ export function StoreStockPage({ canEdit }: { canEdit: boolean }) {
           </div>
         </section>
       )}
+      {data && <TonnagePanel data={data} />}
       <section className={`${card} overflow-x-auto p-0`}>
-        <table className="w-full min-w-[900px] border-collapse">
+        <table className="w-full min-w-[1100px] border-collapse">
           <thead>
             <tr>
               <th className={th}>Section</th>
               <th className={`${th} text-right`}>Length (mm)</th>
               <th className={`${th} text-right`}>Nos</th>
+              <th className={`${th} text-right`}>kg/m</th>
+              <th className={`${th} text-right`}>Weight (kg)</th>
+              <th className={`${th} text-right`}>Reserved (nos / kg)</th>
               <th className={th}>Kind</th>
               <th className={`${th} text-right`}>For piece (mm)</th>
               <th className={th}>Location</th>
@@ -89,7 +94,7 @@ export function StoreStockPage({ canEdit }: { canEdit: boolean }) {
           <tbody>
             {rows?.length === 0 && (
               <tr>
-                <td colSpan={9} className={`${td} py-6 text-center text-slate-700`}>No store stock entered yet.</td>
+                <td colSpan={12} className={`${td} py-6 text-center text-slate-700`}>No store stock entered yet.</td>
               </tr>
             )}
             {rows?.map((r) => (
@@ -97,6 +102,9 @@ export function StoreStockPage({ canEdit }: { canEdit: boolean }) {
                 <td className={`${td} font-semibold`}>{r.section}</td>
                 <td className={`${td} text-right`}>{r.lengthMm}</td>
                 <td className={`${td} text-right`}>{r.qty}</td>
+                <td className={`${td} text-right`}>{r.kgPerM ?? <span className="text-rose-700">no kg/m</span>}</td>
+                <td className={`${td} text-right`}>{fmt(r.kg, 1)}</td>
+                <td className={`${td} text-right`}>{r.reservedNos ? `${r.reservedNos} / ${fmt(r.reservedKg, 1)}` : '–'}</td>
                 <td className={td}>{r.kind === 'FULL' ? 'Full bar' : 'Offcut'}</td>
                 <td className={`${td} text-right`}>{r.forPieceLengthMm ?? '–'}</td>
                 <td className={td}>{r.location ?? '–'}</td>
@@ -128,5 +136,57 @@ export function StoreStockPage({ canEdit }: { canEdit: boolean }) {
         </table>
       </section>
     </div>
+  );
+}
+
+const fmt = (n: number, d: number) => n.toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d });
+
+/** Tonnage: per section and overall, in store and reserved to production jobs (active rows). */
+function TonnagePanel({ data }: { data: StoreStockList }) {
+  const label = new Map(data.rows.map((r) => [r.sectionKey, r.section]));
+  const t = data.tonnage;
+  return (
+    <section className={`${card} overflow-x-auto`}>
+      <div className="mb-2 flex flex-wrap items-baseline gap-4">
+        <h2 className="text-sm font-semibold">Stock weight</h2>
+        <span className="text-sm">
+          In store <strong>{fmt(t.inStoreKg / 1000, 3)} MT</strong>
+        </span>
+        <span className="text-sm">
+          Reserved <strong>{fmt(t.reservedKg / 1000, 3)} MT</strong>
+        </span>
+        <span className="text-sm">
+          Free <strong>{fmt((t.inStoreKg - t.reservedKg) / 1000, 3)} MT</strong>
+        </span>
+        <span className="text-[11px] text-slate-700">kg = length × nos × kg/m (GTP Sections), worked out on every load, so it follows use, remnant returns and additions.</span>
+      </div>
+      <table className="w-full min-w-[640px] border-collapse">
+        <thead>
+          <tr>
+            <th className={th}>Section</th>
+            <th className={`${th} text-right`}>Nos in store</th>
+            <th className={`${th} text-right`}>In store (MT)</th>
+            <th className={`${th} text-right`}>Reserved nos</th>
+            <th className={`${th} text-right`}>Reserved (MT)</th>
+            <th className={`${th} text-right`}>Free (MT)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {t.sections.map((s) => (
+            <tr key={s.sectionKey}>
+              <td className={`${td} font-semibold`}>
+                {label.get(s.sectionKey) ?? s.sectionKey}
+                {s.noKgm && <span className="ml-1 text-[11px] text-rose-700">(no kg/m in GTP Sections)</span>}
+              </td>
+              <td className={`${td} text-right`}>{s.nos}</td>
+              <td className={`${td} text-right`}>{fmt(s.inStoreKg / 1000, 3)}</td>
+              <td className={`${td} text-right`}>{s.reservedNos || '–'}</td>
+              <td className={`${td} text-right`}>{fmt(s.reservedKg / 1000, 3)}</td>
+              <td className={`${td} text-right`}>{fmt((s.inStoreKg - s.reservedKg) / 1000, 3)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
   );
 }

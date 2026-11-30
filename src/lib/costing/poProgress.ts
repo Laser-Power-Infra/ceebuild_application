@@ -5,7 +5,9 @@
 // COST TO DATE (each cost item carries Rs, kg, date, source reference and the rate used):
 //   RM (receipts)   accepted lots (ACCEPTED / ACCEPTED_REPLANNED / DEBIT_NOTE) x Costing Master RM
 //                   rate in force on the receipt date (size row, else family row) - debit amount.
-//                   No GRN rate is stored, so the master rate is the book rate.
+//                   No GRN rate is stored, so the master rate is the book rate - except where the
+//                   indent line of the section carries an ordered rate ("Ordered to", Puja 28-11):
+//                   then that rate (e.g. Aanchal Rs 49.80/kg) on the weighment-slip weight.
 //   RM (stock)      store bars pulled for the order (STOCK jobs) x the RM rate on the booking date.
 //   Fabrication     kg cut (production entries) x fabrication Rs/kg of the order's applied costing,
 //                   else the FAB_RATE of FAB_FALLBACK_CAT.
@@ -141,6 +143,8 @@ export interface PoProgressInput {
   /** section key -> kg/m (GTP section master). */
   sectionKgm: Record<string, number>;
   receipts: ReceiptLotIn[];
+  /** Ordered Rs/kg per section from the indent's "Ordered to" lines; preferred over the master RM rate. */
+  orderedRm?: Record<string, { rate: number; ref: string }>;
   stockPulls: StockPullIn[];
   /** Pieces cut x BOM unit weight. */
   produced: QtyEntryIn[];
@@ -237,6 +241,12 @@ export function lotKg(lot: Pick<ReceiptLotIn, 'wtKg' | 'measuredLengthMm' | 'nos
   if (lot.wtKg !== null && lot.wtKg > 0) return lot.wtKg;
   const k = sectionKgm[lot.sectionKey] ?? 0;
   return (lot.measuredLengthMm / 1000) * lot.nos * k;
+}
+
+/** Ordered rate of the section (indent "Ordered to"), as a rate reference; null when none. */
+export function orderedRateRef(input: Pick<PoProgressInput, 'orderedRm'>, sectionKey: string, date: string): RateRef | null {
+  const o = input.orderedRm?.[sectionKey];
+  return o && o.rate > 0 ? { kind: 'ORDERED_RATE', subject: `${sectionKey} – ${o.ref}`, value: o.rate, unit: 'Rs/kg', effectiveFrom: date } : null;
 }
 
 /** RM rate in force on `date`: the section's own row, else its family row (calc.ts rule). */
@@ -342,18 +352,22 @@ export function computePoProgress(input: PoProgressInput): PoProgressResult {
     if (!(ACCEPTED_DECISIONS as readonly string[]).includes(lot.decision)) continue;
     const kg = lotKg(lot, input.sectionKgm);
     doneBySection.set(lot.sectionKey, (doneBySection.get(lot.sectionKey) ?? 0) + kg);
-    const rate = rmRateOn(rates, lot.sectionKey, lot.date);
-    if (!rate) missingRm.add(lot.sectionKey);
+    const ordered = orderedRateRef(input, lot.sectionKey, lot.date);
+    const rate = ordered ? null : rmRateOn(rates, lot.sectionKey, lot.date);
+    if (!rate && !ordered) missingRm.add(lot.sectionKey);
     const debit = lot.debitAmount ?? 0;
     push({
       category: 'RM',
       basis: 'ACTUAL',
       date: lot.date,
       kg: r3(kg),
-      amount: r2(kg * (rate?.value ?? 0) - debit),
+      amount: r2(kg * (ordered?.value ?? rate?.value ?? 0) - debit),
       ref: `Receipt ${lot.receiptNo} lot #${lot.lotId}`,
-      rates: rate ? [ref(rate)] : [],
-      note: [lot.wtKg && lot.wtKg > 0 ? null : 'weight = measured length x nos x kg/m', debit ? `debit note Rs ${r2(debit)} deducted` : null, rate ? null : 'no RM rate'].filter(Boolean).join('; ') || null,
+      rates: ordered ? [ordered] : rate ? [ref(rate)] : [],
+      note:
+        [lot.wtKg && lot.wtKg > 0 ? null : 'weight = measured length x nos x kg/m', ordered ? 'ordered rate (indent "Ordered to")' : null, debit ? `debit note Rs ${r2(debit)} deducted` : null, rate || ordered ? null : 'no RM rate']
+          .filter(Boolean)
+          .join('; ') || null,
     });
   }
   // ---- RM pulled from store stock.
@@ -426,9 +440,17 @@ export function computePoProgress(input: PoProgressInput): PoProgressResult {
       const need = kg * (1 + (w?.value ?? 0) / 100);
       const bal = Math.max(0, need - (doneBySection.get(key) ?? 0));
       if (bal <= 1e-6) continue;
-      const rate = rmRateOn(rates, key, asOf);
-      if (!rate) missingRm.add(key);
-      etc({ category: 'RM', kg: r3(bal), amount: r2(bal * (rate?.value ?? 0)), ref: `ETC ${key}`, rates: [rate, w].filter((x): x is RateRow => !!x).map(ref), note: `planned ${r3(kg)} kg + ${w?.value ?? 0}% wastage - ${r3(doneBySection.get(key) ?? 0)} kg received/pulled` });
+      const ordered = orderedRateRef(input, key, asOf);
+      const rate = ordered ? null : rmRateOn(rates, key, asOf);
+      if (!rate && !ordered) missingRm.add(key);
+      etc({
+        category: 'RM',
+        kg: r3(bal),
+        amount: r2(bal * (ordered?.value ?? rate?.value ?? 0)),
+        ref: `ETC ${key}`,
+        rates: [...(ordered ? [ordered] : []), ...[rate, w].filter((x): x is RateRow => !!x).map(ref)],
+        note: `planned ${r3(kg)} kg + ${w?.value ?? 0}% wastage - ${r3(doneBySection.get(key) ?? 0)} kg received/pulled${ordered ? '; at the ordered rate' : ''}`,
+      });
     }
   } else if (plannedBlackKg > 0) {
     // No BOM: average RM rate actually booked, else 0 (flagged).

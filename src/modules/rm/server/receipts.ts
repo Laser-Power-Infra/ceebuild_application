@@ -18,10 +18,12 @@ import {
   type LotDecision,
   type LotRow,
   type LotsMeta,
+  type ReceiptLotView,
   type ReceiptMappingView,
   type ReceiptOptions,
   type ReceiptView,
 } from '../columns';
+import { ORDERED_TO_KINDS, matchReceipts, orderedToLabel, type OrderedTo, type OrderedToKind } from '@/lib/planning/indentView';
 import { audit, loadPlanningInput, lockOrder, type PlanningInput, type Tx } from './common';
 import { saveIndent } from './indents';
 
@@ -71,10 +73,12 @@ async function bomSections(tx: Tx | typeof prisma, orderId: number) {
 }
 
 export async function receiptOptions(orderId: number): Promise<ReceiptOptions> {
-  const [sections, indents, settings] = await Promise.all([
+  const [sections, indents, settings, order, masters] = await Promise.all([
     bomSections(prisma, orderId),
     prisma.rmIndent.findMany({ where: { orderId, status: { not: 'CANCELLED' } }, orderBy: { id: 'desc' }, select: { id: true, indentNo: true, kind: true, status: true, lines: { select: { sectionKey: true, barLengthMm: true } } } }),
     getPlanSettings(),
+    prisma.order.findUnique({ where: { id: orderId }, select: { poNumber: true, client: true, docket: { select: { partyName: true } } } }),
+    prisma.sectionMaster.findMany({ select: { sectionKey: true, kgPerM: true } }),
   ]);
   const lengths = new Map<string, { sectionKey: string; barLengthMm: number }>();
   for (const i of indents) for (const l of i.lines) lengths.set(`${l.sectionKey}|${l.barLengthMm}`, l);
@@ -83,6 +87,8 @@ export async function receiptOptions(orderId: number): Promise<ReceiptOptions> {
     indents: indents.map((i) => ({ id: i.id, indentNo: i.indentNo, kind: i.kind, status: i.status })),
     orderedLengths: [...lengths.values()].sort((a, b) => a.sectionKey.localeCompare(b.sectionKey) || b.barLengthMm - a.barLengthMm),
     tolPlusMm: settings.tolPlusMm,
+    orderLabel: order ? `${order.poNumber}${order.client || order.docket.partyName ? ` · ${order.client || order.docket.partyName}` : ''}` : `Order ${orderId}`,
+    sectionKgm: Object.fromEntries(masters.map((m) => [m.sectionKey, m.kgPerM.toNumber()])),
   };
 }
 
@@ -352,12 +358,47 @@ export async function deleteReceipt(id: number, user: AuthUser) {
 const n = (v: Prisma.Decimal | null) => (v === null ? null : v.toNumber());
 const day = (d: Date) => d.toISOString().slice(0, 10);
 
+/**
+ * Each lot matched against the supplier order of its indent line (same section + ordered length):
+ * short / excess vs the ordered bars (Puja 28-11). Receipts without an indent go against the current
+ * primary indent (issued, else the latest draft).
+ */
+async function supplierOrderMatch(orderId: number, receipts: { id: number; indentId: number | null; supplier: string | null; lots: { id: number; sectionKey: string; orderedLengthMm: number; nos: number; wtKg: Prisma.Decimal | null; decision: string }[] }[]) {
+  const out = new Map<number, ReceiptLotView['orderMatch']>();
+  const indents = await prisma.rmIndent.findMany({
+    where: { orderId, status: { not: 'CANCELLED' } },
+    orderBy: { id: 'desc' },
+    select: { id: true, kind: true, status: true, lines: { select: { id: true, sectionKey: true, barLengthMm: true, bars: true, bufferBars: true, orderedBars: true, orderedToKind: true, orderedToName: true, orderRef: true, orderDate: true, orderRev: true, orderNote: true } } },
+  });
+  const current = indents.find((i) => i.kind === 'PRIMARY' && i.status === 'ISSUED') ?? indents.find((i) => i.kind === 'PRIMARY');
+  for (const ind of indents) {
+    const recs = receipts.filter((r) => r.indentId === ind.id || (r.indentId === null && current?.id === ind.id));
+    if (!recs.length) continue;
+    const ordered = new Map(
+      ind.lines.map((l) => [
+        l.id,
+        { kind: (ORDERED_TO_KINDS as readonly string[]).includes(l.orderedToKind) ? (l.orderedToKind as OrderedToKind) : 'NOT_ORDERED', name: l.orderedToName, ref: l.orderRef, date: l.orderDate ? day(l.orderDate) : null, rate: null, bars: l.orderedBars, rev: l.orderRev, note: l.orderNote } satisfies OrderedTo,
+      ]),
+    );
+    const { byLot } = matchReceipts(
+      ind.lines.map((l) => ({ id: l.id, sectionKey: l.sectionKey, barLengthMm: l.barLengthMm, orderedBars: l.orderedBars ?? l.bars + l.bufferBars, kind: ordered.get(l.id)!.kind, supplier: l.orderedToName })),
+      recs.flatMap((r) => r.lots.map((l) => ({ id: l.id, sectionKey: l.sectionKey, orderedLengthMm: l.orderedLengthMm, nos: l.nos, wtKg: n(l.wtKg), supplier: r.supplier, decision: l.decision }))),
+    );
+    for (const [lotId, m] of byLot) {
+      const labels = [...new Set(m.lineIds.map((id) => orderedToLabel(ordered.get(id)!)))];
+      out.set(lotId, { flag: m.flag, message: m.message, orderedTo: labels.join('; ') || null });
+    }
+  }
+  return out;
+}
+
 export async function listOrderReceipts(orderId: number): Promise<ReceiptView[]> {
   const rows = await prisma.rmReceipt.findMany({
     where: { orderId },
     orderBy: [{ receiptDate: 'desc' }, { id: 'desc' }],
     include: { lots: { orderBy: { id: 'asc' } }, indent: { select: { indentNo: true } } },
   });
+  const match = await supplierOrderMatch(orderId, rows);
   return rows.map((r) => ({
     id: r.id,
     receiptNo: r.receiptNo,
@@ -387,6 +428,7 @@ export async function listOrderReceipts(orderId: number): Promise<ReceiptView[]>
       debitAmount: n(l.debitAmount),
       debitNoteNo: l.debitNoteNo,
       remarks: l.remarks,
+      orderMatch: match.get(l.id) ?? null,
     })),
   }));
 }
@@ -512,11 +554,21 @@ export async function latestCuttingPlan(orderId: number): Promise<CuttingPlanVie
   const p = await prisma.cuttingPlan.findFirst({ where: { orderId }, orderBy: { id: 'desc' } });
   if (!p) return null;
   const settings = p.settings as unknown as StoredPlanSettings;
-  const [{ signature }, upload, sup] = await Promise.all([
+  const [{ signature }, upload, sup, jobLines, masters] = await Promise.all([
     usableLots(prisma, orderId),
     prisma.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true } }),
     p.supplementaryIndentId ? prisma.rmIndent.findUnique({ where: { id: p.supplementaryIndentId }, select: { indentNo: true } }) : null,
+    prisma.productionJobLine.findMany({ where: { job: { orderId } }, select: { markNo: true, piecesPlanned: true, bookings: { select: { piecesCut: true } } } }),
+    prisma.sectionMaster.findMany({ select: { sectionKey: true, kgPerM: true } }),
   ]);
+  // Reserved (production plan) and cut (bookings) pieces per mark, for the cutting plan status.
+  const markProgress: CuttingPlanView['markProgress'] = {};
+  for (const j of jobLines) {
+    const k = j.markNo.toUpperCase();
+    const m = (markProgress[k] ??= { reserved: 0, cut: 0 });
+    m.reserved += j.piecesPlanned;
+    m.cut += j.bookings.reduce((a, b) => a + b.piecesCut, 0);
+  }
   return {
     id: p.id,
     createdAt: p.createdAt.toISOString(),
@@ -526,6 +578,8 @@ export async function latestCuttingPlan(orderId: number): Promise<CuttingPlanVie
     supplementaryIndentId: p.supplementaryIndentId,
     supplementaryIndentNo: sup?.indentNo ?? null,
     stale: signature !== settings.lotsSignature || upload?.id !== settings.bomUploadId,
+    markProgress,
+    sectionKgm: Object.fromEntries(masters.map((m) => [m.sectionKey, m.kgPerM.toNumber()])),
   };
 }
 

@@ -2,8 +2,9 @@
 
 import { read, write, cleanQuery, toId } from '@/lib/actionResult';
 import { ADMIN_ROLES } from '@/lib/auth/server';
-import { rolesWith } from '@/lib/auth/permissions';
-import { cancelIndent, deleteIndent, generateIndent, issueIndent, listIndents, listIndentsFacet, listOrderIndents } from '@/modules/rm/server/indents';
+import { can, rolesWith } from '@/lib/auth/permissions';
+import { currentCan } from '@/lib/useCanEdit';
+import { cancelIndent, deleteIndent, generateIndent, issueIndent, listIndents, listIndentsFacet, listOrderIndents, setIndentLinesOrdered } from '@/modules/rm/server/indents';
 import { exportIndentExcel } from '@/modules/rm/server/indentExport';
 import {
   addReceipt,
@@ -24,7 +25,20 @@ const obj = (v: unknown) => (v && typeof v === 'object' ? (v as Record<string, u
 
 // ---- indents
 export async function listOrderIndentsAction(orderId: unknown) {
-  return read(() => listOrderIndents(toId(orderId, 'order')));
+  return read(async () => listOrderIndents(toId(orderId, 'order'), await currentCan('money.view')));
+}
+/** "Ordered to" on indent lines (bulk): Admin / purchase. A role without money.view cannot set the rate. */
+export async function setIndentLinesOrderedAction(lineIds: unknown, input: unknown) {
+  return write(
+    async (user) =>
+      setIndentLinesOrdered(
+        Array.isArray(lineIds) ? lineIds.map((x) => Number(x)) : [],
+        obj(input),
+        user,
+        { keepRate: !can(user.role, 'money.view') },
+      ),
+    { roles: rolesWith('indent.order') },
+  );
 }
 export async function generateIndentAction(orderId: unknown, strategy: unknown, remarks: unknown) {
   return write((user) => generateIndent(toId(orderId, 'order'), strategy, remarks, user), { fallback: 'Could not generate the indent' });

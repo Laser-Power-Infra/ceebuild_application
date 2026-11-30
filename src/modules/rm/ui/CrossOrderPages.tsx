@@ -73,7 +73,7 @@ export function LotsPage() {
   return (
     <div className="flex flex-col gap-4">
       <PageTitle
-        title="RM Receipt & Re-plan"
+        title="RM Receipt (lengths) & Cutting Plan"
         text="Every RM lot received with its measured length. Short lots must be rejected or taken on a debit note. Add receipts and re-plan from each order's RM Receipt tab."
       />
       <ServerTable<LotRow, LotsMeta>

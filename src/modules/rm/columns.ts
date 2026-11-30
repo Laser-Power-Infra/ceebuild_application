@@ -47,7 +47,14 @@ export interface IndentDetail {
   comparison: PlanComparison | null;
   patterns: BarPattern[];
   warnings: string[];
-  lines: (IndentLine & { id: number })[];
+  lines: IndentLineView[];
+  /** Section-wise first view, item-wise split, old stock used (Puja 28-11). */
+  summary: import('@/lib/planning/indentView').IndentSummary;
+  /** Supplier length rule in force now (plan settings). */
+  rule: import('@/lib/planning/indentView').SupplierRule;
+  order: { orderId: number; poNumber: string; client: string | null };
+  /** False for roles without money.view: rates and values are null. */
+  money: boolean;
   totalBars: number;
   totalWtKg: number;
   remarks: string | null;
@@ -55,6 +62,29 @@ export interface IndentDetail {
   createdAt: string;
   issuedByName: string | null;
   issuedAt: string | null;
+}
+
+export interface IndentLineView extends IndentLine {
+  id: number;
+  ordered: import('@/lib/planning/indentView').OrderedTo;
+  orderedToLabel: string;
+  supplier: string;
+  status: import('@/lib/planning/indentView').OrderStatus;
+  orderedBars: number;
+  orderedKg: number;
+  /** ordered kg x rate (null without a rate / money hidden). */
+  orderValue: number | null;
+  receivedBars: number;
+  receivedKg: number;
+  /** received kg (weighment) x rate. */
+  receivedValue: number | null;
+  supplyFlag: import('@/lib/planning/indentView').SupplyFlag;
+  supplierLengthMm: number;
+  overMax: boolean;
+  /** BOM marks cut from this line's bars. */
+  marks: string[];
+  orderedByName: string | null;
+  orderedAt: string | null;
 }
 
 export interface ReceiptLotView {
@@ -77,6 +107,8 @@ export interface ReceiptLotView {
   debitAmount: number | null;
   debitNoteNo: string | null;
   remarks: string | null;
+  /** Match against the indent line's supplier order (short / excess). */
+  orderMatch: { flag: import('@/lib/planning/indentView').SupplyFlag; message: string; orderedTo: string | null } | null;
 }
 
 export interface ReceiptView {
@@ -101,6 +133,10 @@ export interface CuttingPlanView {
   supplementaryIndentNo: string | null;
   /** Receipts/lots changed after this plan was made: re-plan again. */
   stale: boolean;
+  /** Production plan: pieces reserved to jobs and pieces cut, per mark (upper case). */
+  markProgress: Record<string, { reserved: number; cut: number }>;
+  /** GTP kg/m per section (MT columns). */
+  sectionKgm: Record<string, number>;
 }
 
 /** Options for the receipt form: sections of the BOM + issued indent lines. */
@@ -109,6 +145,9 @@ export interface ReceiptOptions {
   indents: { id: number; indentNo: string; kind: string; status: string }[];
   orderedLengths: { sectionKey: string; barLengthMm: number }[];
   tolPlusMm: number;
+  /** PO no · client (exports / filters). */
+  orderLabel: string;
+  sectionKgm: Record<string, number>;
 }
 
 // ------------------------------------------------------------- cross-order tables
