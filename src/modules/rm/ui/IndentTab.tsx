@@ -9,6 +9,7 @@ import { cancelIndentAction, deleteIndentAction, exportIndentExcelAction, genera
 import { getPlanSettingsAction } from '@/app/actions/settings';
 import type { PlanSettingsValues } from '@/modules/settings/types';
 import type { IndentDetail } from '../columns';
+import { SupplierComparative } from './SupplierComparative';
 import { Badge, Card, ComparisonTable, LINE_TYPE_LABEL, Notice, PatternTable, SettingsNote, SimpleTable, type Tone } from './parts';
 
 export const STATUS_TONE: Record<string, Tone> = { DRAFT: 'amber', ISSUED: 'green', CANCELLED: 'slate' };
@@ -235,6 +236,8 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
               ])}
             />
           </Card>
+
+          <SupplierComparative indentId={ind.id} />
 
           <Card title="Bar cutting patterns">
             <PatternTable patterns={ind.patterns} />
