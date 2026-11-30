@@ -121,6 +121,8 @@ export interface JobCardPrint {
   machineCode: string | null;
   poNumber: string;
   client: string | null;
+  state: string | null;
+  projectRef: string | null;
   jobNo: string;
   source: string | null;
   location: string | null;

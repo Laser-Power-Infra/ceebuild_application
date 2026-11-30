@@ -1,4 +1,5 @@
 import 'server-only';
+import { normaliseClientName } from '@/lib/orders/clientRef';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
@@ -29,7 +30,8 @@ export async function createOrder(input: NewOrderInput, user: AuthUser) {
  */
 export async function createOrderInTx(tx: Prisma.TransactionClient, input: NewOrderInput & { poSource?: string }, user: AuthUser) {
   const poNumber = input.poNumber.trim();
-  const client = input.client?.trim().slice(0, 200) || null;
+  // One master name for every Laser Power & Infra spelling (Puja 28-11).
+  const client = normaliseClientName(input.client?.slice(0, 200)) ?? null;
   const remarks = input.remarks?.trim().slice(0, 1000) || null;
   {
     const docket = await tx.dockerPartyName.findUnique({ where: { id: input.docketId } });
@@ -46,7 +48,7 @@ export async function createOrderInTx(tx: Prisma.TransactionClient, input: NewOr
         docketNo: docket.docketNoQtnNo,
         poNumber,
         poDate: new Date(`${input.poDate}T00:00:00Z`),
-        client: client ?? docket.partyName,
+        client: client ?? normaliseClientName(docket.partyName),
         remarks,
         poSource: input.poSource ?? 'MANUAL',
         createdById: user.id,

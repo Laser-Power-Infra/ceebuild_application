@@ -10,8 +10,8 @@ import type { DataColumn } from '@/components/data-table/types';
 import { opsActions } from '@/lib/opsSlice';
 import { useAppDispatch, useAppSelector } from '@/lib/store';
 import { initialTable } from '@/lib/opsSlice';
-import { listFlagsAction, listOverviewAction, listOverviewFacetAction, overviewStatsAction } from '@/app/actions/overview';
-import type { OrderFlag, OverviewMeta, OverviewRow, OverviewStats } from '../types';
+import { listFlagsAction, listOverviewAction, listOverviewFacetAction, masterFlagsAction, overviewStatsAction, stateSummaryAction } from '@/app/actions/overview';
+import type { MasterFlag, OrderFlag, OverviewMeta, OverviewRow, OverviewStats, StateSummaryRow } from '../types';
 import { FlagList } from './FlagList';
 import { PoProfitPanel } from './PoProfitPanel';
 
@@ -44,13 +44,17 @@ export function OverviewPage({ role = 'Guest' }: { role?: string } = {}) {
   const st = useAppSelector((s) => s.ops.tables[TABLE_ID]) ?? initialTable;
   const [stats, setStats] = useState<OverviewStats | null>(null);
   const [flags, setFlags] = useState<OrderFlag[] | null>(null);
+  const [masterFlags, setMasterFlags] = useState<MasterFlag[]>([]);
+  const [states, setStates] = useState<StateSummaryRow[] | null>(null);
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
 
   const load = useCallback(async () => {
-    const [s, f] = await Promise.all([overviewStatsAction(), listFlagsAction()]);
+    const [s, f, mf, st] = await Promise.all([overviewStatsAction(), listFlagsAction(), masterFlagsAction(), stateSummaryAction()]);
     if (s.success) setStats(s.data);
     if (f.success) setFlags(f.data);
+    if (mf.success) setMasterFlags(mf.data);
+    if (st.success) setStates(st.data);
     setError(!s.success ? s.error : !f.success ? f.error : '');
   }, []);
   useEffect(() => {
@@ -180,7 +184,55 @@ export function OverviewPage({ role = 'Guest' }: { role?: string } = {}) {
       <section className="rounded-xl border border-slate-200 bg-white p-4">
         <h2 className="mb-1 text-sm font-semibold text-slate-900">Red flags</h2>
         <p className="mb-2 text-xs text-slate-500">Thresholds are set on Planning Settings. The same list is sent by the daily alert.</p>
+        {masterFlags.length > 0 && (
+          <ul className="mb-2 divide-y divide-rose-100 rounded-lg border border-rose-200 bg-rose-50">
+            {masterFlags.map((f) => (
+              <li key={f.code} className="px-3 py-2 text-sm">
+                <span className="font-semibold text-rose-800">{f.title}</span>{' '}
+                <a href={f.href} className="text-xs font-medium text-blue-700 hover:underline">Costing Master</a>
+                <p className="text-xs text-rose-900">{f.detail}</p>
+              </li>
+            ))}
+          </ul>
+        )}
         {flags ? <FlagList flags={flags} empty="Nothing is overdue." /> : <p className="text-sm text-slate-500">Loading…</p>}
+      </section>
+
+      <section className="rounded-xl border border-slate-200 bg-white p-4">
+        <h2 className="mb-1 text-sm font-semibold text-slate-900">State-wise orders in hand and dispatches</h2>
+        <p className="mb-2 text-xs text-slate-500">State of the project / delivery on the order (cancelled and superseded orders left out).</p>
+        {!states ? (
+          <p className="text-sm text-slate-500">Loading…</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[640px] border-collapse text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 text-left text-xs text-slate-500">
+                  <th className="py-1.5 pr-3">State</th>
+                  <th className="py-1.5 pr-3 text-right">Orders</th>
+                  <th className="py-1.5 pr-3 text-right">Open</th>
+                  <th className="py-1.5 pr-3 text-right">In hand MT</th>
+                  <th className="py-1.5 pr-3 text-right">Dispatched MT</th>
+                  <th className="py-1.5 pr-3 text-right">This month MT</th>
+                  {money && <th className="py-1.5 text-right">Billed (Rs)</th>}
+                </tr>
+              </thead>
+              <tbody>
+                {states.map((r) => (
+                  <tr key={r.state ?? '-'} className="border-b border-slate-100">
+                    <td className="py-1.5 pr-3">{r.state ?? <span className="font-semibold text-rose-700">State missing</span>}</td>
+                    <td className="py-1.5 pr-3 text-right tabular-nums">{r.orders}</td>
+                    <td className="py-1.5 pr-3 text-right tabular-nums">{r.openOrders}</td>
+                    <td className="py-1.5 pr-3 text-right tabular-nums">{fmtNum(r.inHandMt, 2)}</td>
+                    <td className="py-1.5 pr-3 text-right tabular-nums">{fmtNum(r.dispatchedMt, 2)}</td>
+                    <td className="py-1.5 pr-3 text-right tabular-nums">{fmtNum(r.dispatchedThisMonthMt, 2)}</td>
+                    {money && <td className="py-1.5 text-right tabular-nums">{fmtNum(r.billedRs, 0)}</td>}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
     </div>
   );

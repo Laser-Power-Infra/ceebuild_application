@@ -1,4 +1,5 @@
 import 'server-only';
+import { clientLabel, isLaserClient, projectRef } from '@/lib/orders/clientRef';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import type { BarPattern, IndentLine, SectionInfo, StockUse } from '@/lib/planning/cutting';
@@ -14,7 +15,7 @@ export async function exportIndentExcel(id: number): Promise<{ fileName: string;
     where: { id },
     include: {
       lines: { orderBy: { id: 'asc' } },
-      order: { select: { poNumber: true, poDate: true, client: true, docket: { select: { partyName: true } } } },
+      order: { select: { poNumber: true, poDate: true, client: true, state: true, project: true, endClient: true, scheme: true, docket: { select: { partyName: true } } } },
     },
   });
   if (!ind) throw new UserError('Indent not found.');
@@ -52,7 +53,10 @@ export async function exportIndentExcel(id: number): Promise<{ fileName: string;
   // Section / specification column: GTP label with its grade.
   for (const m of masters) sections[m.sectionKey] = { label: m.grade ? `${m.label} (${m.grade})` : m.label, kgPerM: sections[m.sectionKey]?.kgPerM ?? m.kgPerM.toNumber(), maxBarMm: m.maxBarMm };
 
-  const party = ind.order.client?.trim() || ind.order.docket.partyName || '';
+  // Client with the project ref. and State (Puja 28-11): Laser POs read "LASER POWER & INFRA LIMITED (State – ref)".
+  const o = { ...ind.order, client: ind.order.client?.trim() || ind.order.docket.partyName || '' };
+  const party = clientLabel(o);
+  const ref = isLaserClient(o.client) ? '' : [o.state ? `State: ${o.state}` : 'State missing', projectRef(o) ? `Project: ${projectRef(o)}` : null].filter(Boolean).join(' · ');
   const status =
     ind.status === 'CANCELLED' ? 'CANCELLED – superseded, do not order' : ind.status === 'ISSUED' ? `Issued ${ind.issuedAt ? ddmmyyyy(ind.issuedAt) : ''}`.trim() : 'DRAFT – not issued';
   const revisionLine = [
@@ -71,7 +75,7 @@ export async function exportIndentExcel(id: number): Promise<{ fileName: string;
   ];
 
   const book = buildIndentWorkbook({
-    orderLine: `Order: ${party} PO No. ${ind.order.poNumber} dt ${ddmmyyyy(ind.order.poDate)}`,
+    orderLine: `Order: ${party} PO No. ${ind.order.poNumber} dt ${ddmmyyyy(ind.order.poDate)}${ref ? ` · ${ref}` : ''}`,
     revisionLine,
     plan: { lines, patterns: stored.patterns ?? [], stock: stored.stock },
     settings,

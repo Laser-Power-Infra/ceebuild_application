@@ -847,7 +847,7 @@ const DocketGroup = memo(function DocketGroup({ doc, items, showAll, active, cha
         </div>
       );
     // C6 (Puja 28-11): a typed price is flagged "manual – not system costed" until an Admin approves it.
-    const manual = (item as DocketItem & { manualPrice?: { approvedBy: string | null } }).manualPrice;
+    const manual = (item as DocketItem & { manualPrice?: { approvedBy: string | null; review?: string | null; reviewedBy?: string | null; remarks?: string | null } }).manualPrice;
     if (c.key === 'price' && value && manual)
       return (
         <div className="flex flex-col">
@@ -856,7 +856,12 @@ const DocketGroup = memo(function DocketGroup({ doc, items, showAll, active, cha
             title="Typed price, not from a BOM costing. Cost it on the costing page, or an Admin approves it."
             className={cn('mx-2.5 mb-1 w-fit rounded px-1.5 text-[10px] font-semibold', manual.approvedBy ? 'bg-amber-50 text-amber-800' : 'bg-rose-100 text-rose-800')}
           >
-            manual – not system costed{manual.approvedBy ? ` · approved by ${manual.approvedBy}` : ' · Admin approval pending'}
+            manual – not system costed
+            {manual.approvedBy
+              ? ` · approved by ${manual.approvedBy}`
+              : manual.review === 'REJECTED'
+                ? ` · rejected by ${manual.reviewedBy ?? 'Admin'}${manual.remarks ? ` – ${manual.remarks}` : ''}`
+                : ' · Admin approval pending'}
           </span>
           {ctx.isAdmin && !manual.approvedBy && (
             <button

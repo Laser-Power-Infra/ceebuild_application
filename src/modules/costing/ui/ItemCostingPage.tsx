@@ -713,7 +713,7 @@ function CostingCard({ data, bom, canEdit, role, reload, onError }: { data: Data
 
           <div className="mt-3 flex flex-col gap-1">
             {res.checks.messages.map((m, i) => (
-              <div key={i} className={`flex items-start gap-1.5 text-xs ${/below|blank|not in|zero|draft|No line|reference/.test(m) ? 'text-rose-800' : 'text-slate-700'}`}>
+              <div key={i} className={`flex items-start gap-1.5 text-xs ${/below|blank|not in|zero|draft|No line|reference|RED FLAG|BLOCKED|mismatch|default – confirm/.test(m) ? 'text-rose-800' : 'text-slate-700'}`}>
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {m}
               </div>
             ))}

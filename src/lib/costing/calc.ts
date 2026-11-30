@@ -506,6 +506,12 @@ export function computeCosting(input: CostInput): CostResult {
   pending('LC_BG_PCT', 'LC / BG charges %');
   pending('INSPECTION', 'Inspection cost');
   pending('PACKING', 'Packing cost');
+  // C4 (Puja 28-11): a default (ESTIMATE) value is used so quotes are not under-costed, but it is
+  // flagged "default – confirm" until Accounts confirm it from the Ceebuild cost sheets.
+  for (const [kind, lbl] of [['LC_BG_PCT', 'LC / BG charges'], ['INSPECTION', 'Inspection cost'], ['PACKING', 'Packing cost']] as const) {
+    const r = pickRate(input.rates, kind, null, input.quoteDate);
+    if (r && isInterim(r)) pendingMasters.push(`${lbl} ${r.value} ${r.unit} – default – confirm`);
+  }
   if (input.galvanised) {
     need('GALV_RATE', 'Galvanising labour (GI cost master)');
     need('ZINC_PCT', 'Zinc issue % (GI cost master)');
@@ -519,6 +525,7 @@ export function computeCosting(input: CostInput): CostResult {
   const outside: string[] = [];
   const nonBillable: string[] = [];
   const familyLines: string[] = [];
+  const poRateLines: string[] = [];
   const label =(l: CostLineInput) => `${l.group ? `${l.group}: ` : ''}row ${l.rowNo}${l.markNo ? ` (mark ${l.markNo})` : ''}`;
 
   const lines: LineResult[] = input.lines.map((l) => {
@@ -632,13 +639,18 @@ export function computeCosting(input: CostInput): CostResult {
       blank.push(`${label(l)}: ${!kgm ? 'kg/m (not in GTP sections)' : 'length'} is blank`);
       return { ...base, status: 'FLAGGED', note: !kgm ? 'kg/m blank – add the section to GTP Sections' : 'Length blank', kgPerM: kgm };
     }
-    const sizeRate = onList ? take('RM_RATE', key, false) : null;
+    // C3: once the purchase order / GRN is in, its rate wins over an older quote for the size
+    // (PO rates come in per family from the ERP feed, so a newer PO/GRN family rate is preferred).
+    const sizeRow = onList ? pickRate(input.rates, 'RM_RATE', key, input.quoteDate, false) : null;
+    const preferFam = !!sizeRow && !!famRate && preferPurchaseRate(sizeRow, famRate);
+    const sizeRate = onList && !preferFam ? take('RM_RATE', key, false) : null;
     const rmRate = sizeRate ?? (fam ? take('RM_RATE', fam, false) : null);
     if (!rmRate) {
       blank.push(`${label(l)}: no RM rate for ${itemLabel}`);
       return { ...base, status: 'FLAGGED', note: `No RM rate for ${itemLabel}`, kgPerM: kgm, kgPerMSource: kgmSource };
     }
-    if (!sizeRate) familyLines.push(`${label(l)}: ${itemLabel} at the ${fam} family rate`);
+    if (!sizeRate && !preferFam) familyLines.push(`${label(l)}: ${itemLabel} at the ${fam} family rate`);
+    if (preferFam) poRateLines.push(`${label(l)}: ${itemLabel} at the ${rmRate.rateType} rate ${rmRate.value} of ${rmRate.effectiveFrom}`);
     if (!l.fabCat) {
       blank.push(`${label(l)}: no fabrication category matches (set it on the line)`);
       return { ...base, status: 'FLAGGED', note: 'No fabrication category matches – not costed', kgPerM: kgm, kgPerMSource: kgmSource };
@@ -773,6 +785,7 @@ export function computeCosting(input: CostInput): CostResult {
   }
   if (missingMasters.length) messages.push(`Not yet in the masters (price cannot be applied): ${missingMasters.join('; ')}.`);
   if (familyLines.length) messages.push(`${familyLines.length} line(s) priced at the section-family RM rate (no rate for the exact size): ${familyLines.slice(0, 5).join('; ')}${familyLines.length > 5 ? ' …' : ''}.`);
+  if (poRateLines.length) messages.push(`${poRateLines.length} line(s) priced at the purchase order / GRN rate (newer than the size quote): ${poRateLines.slice(0, 3).join('; ')}${poRateLines.length > 3 ? ' …' : ''}.`);
   if (pendingMasters.length) messages.push(`Pending (flagged, costing not blocked): ${pendingMasters.join('; ')}.`);
   // C2 (Puja 28-11): zinc and steel rates older than 7 days on the costing date are red-flagged.
   const staleRates = [...used.values()]
@@ -853,6 +866,15 @@ export function computeCosting(input: CostInput): CostResult {
   };
 }
 
+const PURCHASE_TYPES = new Set(['PO', 'GRN', 'ACTUAL']);
+/**
+ * C3: true when the family row is a purchase rate (PO / GRN) newer than the size row and the size row
+ * is only a quote / estimate - the rate actually paid replaces the quote.
+ */
+export function preferPurchaseRate(size: Pick<RateRow, 'effectiveFrom' | 'rateType'>, family: Pick<RateRow, 'effectiveFrom' | 'rateType'>): boolean {
+  return PURCHASE_TYPES.has(String(family.rateType ?? '')) && !PURCHASE_TYPES.has(String(size.rateType ?? '')) && family.effectiveFrom > size.effectiveFrom;
+}
+
 /** Zinc / steel rates older than this many days are red-flagged (C2). */
 export const STALE_RATE_DAYS = 7;
 export const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
@@ -875,4 +897,21 @@ export function wastageFromPlan(sections: { sectionKey: string; netKg: number; s
   const out: Record<string, number> = {};
   for (const s of sections) if (s.netKg > 0 && (s.bars ?? Infinity) >= minBars) out[s.sectionKey] = r2((s.scrapKg / s.netKg) * 100);
   return out;
+}
+
+/**
+ * C2: zinc and steel RM rates in force on `date` that are older than STALE_RATE_DAYS (for the
+ * overview red flags and the costing screen). One row per kind + subject, oldest first.
+ */
+export function staleCurrentRates(rates: RateRow[], date: string): (RateRow & { days: number })[] {
+  const out: (RateRow & { days: number })[] = [];
+  for (const kind of ['ZINC_RATE', 'RM_RATE'] as const) {
+    for (const subject of new Set(rates.filter((r) => r.kind === kind).map((r) => normSubject(r.subject)))) {
+      const r = pickRate(rates, kind, subject, date, false);
+      if (!r) continue;
+      const days = daysBetween(r.effectiveFrom, date);
+      if (days > STALE_RATE_DAYS) out.push({ ...r, days });
+    }
+  }
+  return out.sort((a, b) => b.days - a.days);
 }

@@ -28,6 +28,9 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
             PO <b>{c.poNumber}</b> · {c.client ?? ''} · Job {c.jobNo}
           </div>
           <div>
+            State <b>{c.state ?? 'State missing'}</b> · Project ref. <b>{c.projectRef ?? 'Project ref. missing'}</b>
+          </div>
+          <div>
             Started {new Date(c.startedAt).toLocaleString('en-IN')} by {c.startedBy ?? '–'} · Machine {c.machineCode ?? '________'} · Status {c.status === 'IN_PROGRESS' ? 'In progress' : 'Closed'}
           </div>
         </div>

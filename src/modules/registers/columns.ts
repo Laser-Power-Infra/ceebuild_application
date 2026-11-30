@@ -30,6 +30,8 @@ export type RegisterRow = Record<string, string | number | null> & { id: number;
 const ORDER_COLS: DataColumn<RegisterRow>[] = [
   { key: 'poNumber', label: 'PO no', kind: 'text', sortable: true, filter: true, sticky: true, width: 140 },
   { key: 'client', label: 'Client', kind: 'text', sortable: true, filter: true, width: 180 },
+  { key: 'state', label: 'State', kind: 'text', sortable: true, filter: true, width: 120 },
+  { key: 'projectRef', label: 'Project ref.', kind: 'text', sortable: true, filter: true, width: 180 },
 ];
 
 const COLS: Record<RegisterKey, DataColumn<RegisterRow>[]> = {

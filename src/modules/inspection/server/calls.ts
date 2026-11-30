@@ -1,4 +1,5 @@
 import 'server-only';
+import { clientLabel, projectRef } from '@/lib/orders/clientRef';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
@@ -255,8 +256,11 @@ export async function getOrderInspection(orderId: number): Promise<OrderInspecti
   return {
     orderId: o.id,
     poNumber: o.poNumber,
-    client: o.client || o.docket.partyName,
+    // Client with project ref. and State (Puja 28-11).
+    client: clientLabel({ ...o, client: o.client || o.docket.partyName }),
     project: o.project,
+    state: o.state ?? null,
+    projectRef: projectRef(o),
     fields: {
       inspectionLeadDays: o.inspectionLeadDays,
       inspectionAddressee: o.inspectionAddressee,
@@ -666,7 +670,8 @@ async function letterData(id: number): Promise<{ data: CallLetterData; call: Cal
     addresseeAddress: call.addresseeAddress ?? '',
     poNo: o.poNumber,
     poDate: ymd(o.poDate),
-    project: o.project || o.scheme || o.endClient || o.docket.utility || '',
+    // Project ref. (project / end client / scheme) with the State, e.g. "AIIB BONGAIGAON / APDCL / RDSS (Assam)".
+    project: `${projectRef(o) || o.docket.utility || ''}${o.state ? ` (${o.state})` : ''}`,
     agency: call.agency,
     inspectionDate: ymd(call.proposedDate),
     place: call.place ?? '',

@@ -93,7 +93,7 @@ test('runPoChecks flags line, GST, total and delivery mismatches and blocks dupl
     { description: 'GI material', hsn: '7308', unit: 'MT', qty: 100, unitRate: 78000, lineValue: 7_900_000, qtyVarPct: null, confidence: 'high' as const },
   ];
   const checks = runPoChecks({
-    fields: { customerName: 'X', poNumber: 'P1', poDate: '2026-11-13', basicValue: '7800000', gstPct: '18', gstAmount: '1500000', totalValue: '9300000', completionDate: '2026-12-01' },
+    fields: { customerName: 'X', state: 'Bihar', poNumber: 'P1', poDate: '2026-11-13', basicValue: '7800000', gstPct: '18', gstAmount: '1500000', totalValue: '9300000', completionDate: '2026-12-01' },
     lines,
     today: '2026-11-23',
     leadTimeDays: 45,
@@ -104,7 +104,7 @@ test('runPoChecks flags line, GST, total and delivery mismatches and blocks dupl
   assert.equal(checks.find((c) => c.code === 'DUPLICATE')?.level, 'block');
 
   const clean = runPoChecks({
-    fields: { customerName: 'X', poNumber: 'P1', poDate: '2026-11-13', basicValue: '7800000', gstPct: '18', gstAmount: '1404000', totalValue: '9204000', completionDate: '2027-03-31' },
+    fields: { customerName: 'X', state: 'Bihar', poNumber: 'P1', poDate: '2026-11-13', basicValue: '7800000', gstPct: '18', gstAmount: '1404000', totalValue: '9204000', completionDate: '2027-03-31' },
     lines: [{ ...lines[0], lineValue: 7_800_000 }],
     today: '2026-11-23',
     leadTimeDays: 45,

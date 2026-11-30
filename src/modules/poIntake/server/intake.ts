@@ -1,4 +1,5 @@
 import 'server-only';
+import { deriveState, normaliseClientName } from '@/lib/orders/clientRef';
 import { randomBytes } from 'crypto';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -330,7 +331,12 @@ export async function confirmIntake(intakeId: number, input: ConfirmIntakeInput,
   const extraction = intake.extracted as unknown as PoExtraction;
 
   const { data, clean } = columnsFromFields(input.fields);
-  const customer = clean.customerName ?? null;
+  // Puja 28-11: State from the delivery address / project when the form left it blank.
+  if (!String(data.state ?? '').trim()) {
+    const st = deriveState(clean.deliveryAddress, clean.project, clean.scheme, clean.endClient);
+    if (st) data.state = st;
+  }
+  const customer = normaliseClientName(clean.customerName) ?? null;
   const poNumber = clean.poNumber as string;
   const poDate = clean.poDate as string;
   const dup = await findDuplicate(customer, poNumber);

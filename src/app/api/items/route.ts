@@ -340,11 +340,18 @@ export async function PUT(req: Request) {
     // C6 (Puja 28-11): a typed price is "manual – not system costed" and needs an Admin's approval.
     if ('price' in data) {
       data.priceSource = String(data.price ?? '').trim() ? 'MANUAL' : null;
-      data.priceApprovedBy = data.priceSource && user.role === 'Admin' ? user.name : null;
+      const self = !!data.priceSource && user.role === 'Admin';
+      data.priceApprovedBy = self ? user.name : null;
+      // A new typed price is reviewed again (an Admin typing it approves it).
+      data.priceReview = self ? 'APPROVED' : null;
+      data.priceReviewRemarks = self ? 'typed by an Admin' : null;
+      data.priceApprovedAt = self ? new Date() : null;
     }
     if (body?.approveManualPrice === true) {
       if (user.role !== 'Admin') return NextResponse.json({ error: 'Only an Admin can approve a manual price.' }, { status: 403 });
       data.priceApprovedBy = user.name;
+      data.priceReview = 'APPROVED';
+      data.priceApprovedAt = new Date();
     }
     if (Object.keys(data).length === 0) {
       return NextResponse.json({ error: 'No editable fields supplied' }, { status: 400 });

@@ -42,6 +42,7 @@ import {
 import { costingDetail, docketCosting, listCostings, previewCosting, saveCosting } from '@/modules/costing/server/compute';
 import { extractFromSheet, extractWithAi } from '@/modules/costing/server/extract';
 import { freezeQuotation, quotationHistory } from '@/modules/costing/server/snapshot';
+import { reviewManualPrices } from '@/modules/costing/server/manualReview';
 
 const obj = (v: unknown) => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {});
 const optNum = (v: unknown) => (v === null || v === undefined || v === '' ? null : toNum(v));
@@ -248,4 +249,17 @@ export async function quotationHistoryAction(docketId: unknown) {
 export async function freezeQuotationAction(docketId: unknown, input: unknown) {
   const o = obj(input);
   return write((user) => freezeQuotation(toId(docketId, 'docket'), { quotedOn: o.quotedOn, status: o.status, note: o.note, sentTo: o.sentTo }, user), { roles: ADMIN_ROLES });
+}
+
+// ---- Costing screen fix 1 (Puja 28-11): Admin Approve / Reject of manual prices, per line or in bulk ----
+export async function reviewManualPricesAction(itemIds: unknown, decision: unknown, remarks: unknown) {
+  const ids = Array.isArray(itemIds) ? itemIds.map((x) => Number(x)) : [];
+  const d = decision === 'REJECTED' ? 'REJECTED' : decision === 'APPROVED' ? 'APPROVED' : null;
+  return write(
+    (user) => {
+      if (!d) throw new UserError('Approve or reject?');
+      return reviewManualPrices(ids, d, typeof remarks === 'string' ? remarks : null, user);
+    },
+    { roles: ADMIN_ROLES },
+  );
 }

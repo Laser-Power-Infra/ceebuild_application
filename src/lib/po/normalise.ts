@@ -2,6 +2,7 @@
 // Every value becomes the string the review form shows; anything that cannot be read cleanly
 // keeps the raw text but drops to "low" confidence so it is highlighted for the user.
 
+import { LASER_CLIENT, canonicalState, deriveState, isLaserClient } from '@/lib/orders/clientRef';
 import {
   AI_DOC_TYPES,
   DRAWING_STATUSES,
@@ -381,6 +382,20 @@ export function normaliseExtraction(raw: RawExtraction, model: string, at = new 
     }
   }
 
+  // One master name for Laser Power & Infra (LTD. / PVT. LTD. / LIMITED -> Laser Power & Infra Limited).
+  if (fields.customerName.value && isLaserClient(fields.customerName.value) && fields.customerName.value !== LASER_CLIENT) {
+    fields.customerName = { ...fields.customerName, value: LASER_CLIENT, note: [fields.customerName.note, `master name (PO reads "${fields.customerName.value}")`].filter(Boolean).join('; ') };
+  }
+  // State as written -> the stored spelling; else from the delivery address / project (the site state),
+  // before the GSTIN (that is the buyer's billing state, e.g. Laser's West Bengal GSTIN on an Assam PO).
+  if (fields.state.value) {
+    const c = canonicalState(fields.state.value) ?? deriveState(fields.state.value);
+    if (c && c !== fields.state.value) fields.state = { ...fields.state, value: c };
+  }
+  if (!fields.state.value) {
+    const d = deriveState(fields.deliveryAddress.value, fields.project.value, fields.scheme.value, fields.endClient.value);
+    if (d) fields.state = { value: d, confidence: 'low', note: 'from the delivery address / project' };
+  }
   // State from the GSTIN when the AI left it out (the first two digits are the state code).
   const g = fields.customerGstin.value;
   if (!fields.state.value && g && GST_STATE_CODES[g.slice(0, 2)]) {
