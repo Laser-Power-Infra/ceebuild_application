@@ -61,7 +61,9 @@ function lanarsyRecord(): QapRecord {
 
 test('template is clean and generic (no corrupted glyphs, no LCC-specific text)', () => {
   assert.equal(TEMPLATE.template_id, 'QAP-GI-STRUCTURES');
-  assert.equal(TEMPLATE.template_version, '1.0');
+  assert.equal(TEMPLATE.template_version, '1.1');
+  // Puja 01-12-2026 (LCC Rev 3): steel make = standard makes as per IS 2062, never "client-approved make".
+  assert.ok(!/approved[- ]make/i.test(TEMPLATE_RAW), 'no approved-make wording');
   assert.ok(!TEMPLATE_RAW.includes('�'), 'no replacement characters');
   assert.ok(!/\d\?\d/.test(TEMPLATE_RAW), 'no "3?25" style lost dashes');
   for (const bad of ['LCC', 'Chheligada', 'M20 × 615', 'Drawing sheet 0', 'PT JB', 'sheets 02 and 06', 'PO item 4', 'note 12']) {

@@ -274,6 +274,7 @@ model Order {
   dispatches           Dispatch[]
   // QAP (quality assurance plan) of the order, see src/modules/qap.
   qap                  OrderQap?
+  qaRecords            QaRecord[]
   inspectionCalls      InspectionCall[]
 
   @@index([docketId])
@@ -1793,9 +1794,70 @@ model OrderQapRevision {
   approvedByName String?   @map("approved_by_name")
   createdByName  String?   @map("created_by_name")
   createdAt      DateTime  @default(now()) @map("created_at")
+  // Document no. / rev as issued when it differs from the app numbering (LCC: CB/QAP/MSDSS/001 Rev 3).
+  issuedRef      String?   @map("issued_ref")
 
   @@unique([qapId, rev])
   @@map("order_qap_revisions")
+}
+
+// ---- QA records (F-formats) and calibration register F-09 (Puja 01-12-2026, Satya's QC formats).
+// A missing test / record is flagged "TO BE ARRANGED" (derived, src/lib/qa/flags.ts), never a
+// production block; uploading the matching record closes the flag. See src/modules/qa.
+model QaRecord {
+  id            Int       @id @default(autoincrement())
+  // Null for a store-stock lot record (stock is not order-bound).
+  orderId       Int?      @map("order_id")
+  order         Order?    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  // RM_INCOMING | BOUGHT_OUT | MILL_TC | NABL_REPORT | STAGE | GALVANIZING | FINAL | DISPATCH_CLEARANCE
+  form          String
+  qapSl         String?   @map("qap_sl")
+  // RM_LOT (rm_receipt_lots.id) | STOCK (rm_store_stock.id) | FAB_LOT (galv challan OUT) |
+  // GALV_LOT (galv challan IN) | CONSIGNMENT (dispatches.id) | ORDER
+  lotType       String    @map("lot_type")
+  lotId         Int?      @map("lot_id")
+  lotLabel      String?   @map("lot_label")
+  // STAGE form: CUTTING | DRILLING | FIT_UP | WELDING | DPT
+  stage         String?
+  markNo        String?   @map("mark_no")
+  recordDate    DateTime  @map("record_date") @db.Date
+  reportNo      String?   @map("report_no")
+  // PASS | FAIL
+  result        String?
+  // { rows: [{...readings}], ... } per form (src/lib/qa/forms.ts)
+  data          Json      @default("{}")
+  remarks       String?
+  fileKey       String?   @map("file_key")
+  fileName      String?   @map("file_name")
+  voidedAt      DateTime? @map("voided_at")
+  voidReason    String?   @map("void_reason")
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  @@index([orderId])
+  @@index([lotType, lotId], map: "qa_records_lot_idx")
+  @@map("qa_records")
+}
+
+model QaInstrument {
+  id              Int       @id @default(autoincrement())
+  name            String
+  instrumentNo    String    @unique @map("instrument_no")
+  rangeText       String?   @map("range_text")
+  leastCount      String?   @map("least_count")
+  calibrationDate DateTime? @map("calibration_date") @db.Date
+  dueDate         DateTime? @map("due_date") @db.Date
+  agency          String?
+  certKey         String?   @map("cert_key")
+  certName        String?   @map("cert_name")
+  location        String?
+  active          Boolean   @default(true)
+  remarks         String?
+  updatedByName   String?   @map("updated_by_name")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  @@map("qa_instruments")
 }
 
 // A hold (H) or witness (W) row of the order's QAP: inspection call and release tracking.

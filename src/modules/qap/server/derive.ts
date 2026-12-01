@@ -15,7 +15,8 @@ export const QAP_DEFAULTS: Record<string, string> = {
   galvaniser: 'M/s Sinha',
   notice_days: '3',
   welding_process: 'SMAW, or MIG/FCAW if the approved WPS covers it',
-  approved_make_clause: 'the approved make list of the Purchaser / Client',
+  // Puja 01-12-2026 (LCC Rev 3): all QAP templates say "standard makes as per IS 2062".
+  approved_make_clause: 'standard makes as per IS 2062',
   fastener_coating: 'IS 1573 / ASTM B633, Fe/Zn 8 (min. 8 µm) unless the Purchaser asks for hot-dip galvanized fasteners',
   has_jb_post: 'no',
 };

@@ -5,6 +5,7 @@ import { UserError } from '@/lib/actionResult';
 import { sectionKey } from '@/lib/bom/parse';
 import type { StockLot, StockUse } from '@/lib/planning/cutting';
 import { stockLineKg, stockTonnage } from '@/lib/planning/indentView';
+import { nablOpenLots } from '@/modules/qa/server/service';
 
 // Rev 2 §10 "offcut / stock first": the store's usable offcuts and spare full bars. The indent plan
 // takes active stock of the order's sections before ordering new bars (Excel sheet OFFCUT USED).
@@ -29,6 +30,8 @@ export interface StoreStockRow {
   reservedIndentNo: string | null;
   /** Set = never planned / cut, listed "Not to be cut" with this reason. */
   notToCut: string | null;
+  /** No mill TC / NABL report on record: "NABL TEST TO BE ARRANGED" (QAP 1.2), not a block. */
+  nablFlag: boolean;
   updatedByName: string | null;
   updatedAt: string;
   /** GTP kg/m (null = section not in the GTP list: no weight). */
@@ -53,6 +56,8 @@ export async function listStoreStock(): Promise<StoreStockList> {
     prisma.productionJob.findMany({ where: { sourceType: 'STOCK', sourceId: { not: null } }, select: { sourceId: true, bars: true, barsPulled: true } }),
   ]);
   const kgm: Record<string, number> = Object.fromEntries(masters.map((m) => [m.sectionKey, m.kgPerM.toNumber()]));
+  // Puja 01-12-2026: stock without a mill TC / NABL report on record is flagged, never blocked.
+  const nabl = await nablOpenLots(prisma, { stockIds: rows.filter((r) => r.active).map((r) => r.id) });
   const reserved = new Map<number, number>();
   for (const j of jobs) if (j.sourceId) reserved.set(j.sourceId, (reserved.get(j.sourceId) ?? 0) + Math.max(0, j.bars - j.barsPulled));
   const out = rows.map((r) => {
@@ -77,6 +82,7 @@ export async function listStoreStock(): Promise<StoreStockList> {
     active: r.active,
     reservedIndentNo: r.reservedIndentNo,
     notToCut: r.notToCut,
+    nablFlag: nabl.stock.has(r.id),
     updatedByName: r.updatedByName,
     updatedAt: r.updatedAt.toISOString(),
     kgPerM: k,

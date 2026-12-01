@@ -26,6 +26,8 @@ import {
 } from '@/lib/inspection/core';
 import { annexureXlsx, renderCallLetterPdf, type CallLetterData } from '@/lib/inspection/callLetter';
 import { getInspectionSettings, todayIst } from './settings';
+import { orderQaFlags } from '@/modules/qa/server/service';
+import { blockingFlagsForCall, groupByLot } from '@/lib/qa/flags';
 import type { CallLineView, CallView, OrderInspectionFields, OrderInspectionView } from '../types';
 
 type Tx = Prisma.TransactionClient;
@@ -249,8 +251,29 @@ async function latestPlanningNo(orderId: number) {
   return ind?.indentNo ?? null;
 }
 
+/**
+ * Puja 01-12-2026: an inspection call / offer cannot be raised while a "TO BE ARRANGED" item (NABL
+ * report, TC, record, calibration) is open on a lot holding one of the called marks, or on the order.
+ * Never overridable. Production is not blocked by these flags.
+ */
+async function assertNothingToArrange(db: Db, orderId: number, marks: string[]) {
+  const { flags } = await orderQaFlags(db, orderId);
+  const open = blockingFlagsForCall(flags, marks);
+  if (!open.length) return;
+  const list = groupByLot(open).map((g) => `${g.lotLabel}: ${g.flags.map((x) => x.label).join(', ')}`);
+  throw new UserError(
+    `The inspection call cannot be raised: still to be arranged – ${list.slice(0, 6).join('; ')}${list.length > 6 ? ` (+${list.length - 6} more lots)` : ''}. Upload the records on the order's "QA records & compliance" tab.`,
+  );
+}
+
 export async function getOrderInspection(orderId: number): Promise<OrderInspectionView> {
-  const [o, settings, facts, planningNo] = await Promise.all([loadOrder(orderId), getInspectionSettings(), loadOrderFacts(prisma, orderId), latestPlanningNo(orderId)]);
+  const [o, settings, facts, planningNo, qa] = await Promise.all([
+    loadOrder(orderId),
+    getInspectionSettings(),
+    loadOrderFacts(prisma, orderId),
+    latestPlanningNo(orderId),
+    orderQaFlags(prisma, orderId),
+  ]);
   const marks: MarkReadiness[] = readyByMark({ bom: facts.bom, stage: facts.stage, galvIn: facts.galvIn, called: calledRows(facts), fabricated: facts.fabricated });
   const approved = drawingApproved(o);
   return {
@@ -286,6 +309,7 @@ export async function getOrderInspection(orderId: number): Promise<OrderInspecti
     bomMissing: !facts.hasBom,
     calls: facts.calls.map((c) => toView(c, facts, approved)),
     n8nConfigured: n8nConfigured(),
+    toBeArranged: groupByLot(qa.flags),
   };
 }
 
@@ -512,6 +536,7 @@ export async function approveCall(id: number, overrideNote: unknown, user: AuthU
     const items = checklistFor(call, facts, drawingApproved(o));
     const block = approvalBlock(items, { isAdmin: user.role === 'Admin', note });
     if (block) throw new UserError(block);
+    await assertNothingToArrange(tx, call.orderId, call.lines.map((l) => l.markNo));
     const red = items.filter((x) => !x.ok);
     const today = todayIst();
     const callNo = call.callNo ?? (await allocateCallNo(tx, today));
@@ -582,6 +607,7 @@ export async function markSentManually(id: number, date: unknown, user: AuthUser
   return prisma.$transaction(async (tx) => {
     const call = await lockCall(tx, id);
     mustBe(call.status, ['APPROVED'], 'Marking as sent');
+    await assertNothingToArrange(tx, call.orderId, call.lines.map((l) => l.markNo));
     await tx.inspectionCall.update({ where: { id }, data: { status: 'SENT', sentMode: 'MANUAL', sentDate: d, sentByName: user.name } });
     await audit(tx, user, id, 'status', call.status, 'SENT');
     await audit(tx, user, id, 'sent', null, `MANUAL ${ymd(d)}`);
@@ -714,6 +740,7 @@ export async function callAnnexureXlsx(id: number) {
 export async function sendCall(id: number, user: AuthUser) {
   const { data, call, order } = await letterData(id);
   if (call.status !== 'APPROVED') throw new UserError(`Only an approved call can be sent (this one is ${call.status}).`);
+  await assertNothingToArrange(prisma, call.orderId, call.lines.map((l) => l.markNo));
   const to = splitEmails(call.toEmails);
   // Fixed cc (cannot be removed): Soumitra, Puja and the person raising the call.
   const cc = [...new Set([...splitEmails(call.ccEmails), ...FIXED_CC, ...splitEmails(user.username)])].filter((x) => !to.includes(x));

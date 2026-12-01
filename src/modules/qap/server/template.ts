@@ -17,15 +17,19 @@ const SEED = GI_TEMPLATE as unknown as QapTemplateBody;
  */
 export async function latestTemplate(db: Db, templateId = DEFAULT_TEMPLATE_ID) {
   const rows = await db.qapTemplate.findMany({ where: { templateId }, select: { id: true, version: true, body: true } });
-  if (rows.length === 0) {
-    if (templateId !== DEFAULT_TEMPLATE_ID) throw new UserError(`QAP template ${templateId} not found.`);
+  rows.sort((a, b) => compareVersions(b.version, a.version));
+  // The bundled library is inserted when the DB has no version yet or only older ones (e.g. v1.1,
+  // Puja 01-12-2026: steel make "standard makes as per IS 2062"). Existing QAPs keep their version.
+  if (templateId === DEFAULT_TEMPLATE_ID && (rows.length === 0 || compareVersions(SEED.template_version, rows[0].version) > 0)) {
     await db.qapTemplate.createMany({
-      data: [{ templateId, version: SEED.template_version, body: SEED as unknown as Prisma.InputJsonValue, note: 'Seed (Puja, M28)' }],
+      data: [{ templateId, version: SEED.template_version, body: SEED as unknown as Prisma.InputJsonValue, note: rows.length ? 'Bundled library update' : 'Seed (Puja, M28)' }],
       skipDuplicates: true,
     });
-    return latestTemplate(db, templateId);
+    const again = await db.qapTemplate.findMany({ where: { templateId }, select: { id: true, version: true, body: true } });
+    again.sort((a, b) => compareVersions(b.version, a.version));
+    return { id: again[0].id, version: again[0].version, body: again[0].body as unknown as QapTemplateBody };
   }
-  rows.sort((a, b) => compareVersions(b.version, a.version));
+  if (rows.length === 0) throw new UserError(`QAP template ${templateId} not found.`);
   return { id: rows[0].id, version: rows[0].version, body: rows[0].body as unknown as QapTemplateBody };
 }
 

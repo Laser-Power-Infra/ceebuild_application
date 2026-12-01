@@ -56,6 +56,7 @@ export const CAPABILITIES = {
   'galv.edit': SHOP_FLOOR, // galvanising register (send / receive)
   'inspectionCall.raise': SHOP_FLOOR, // raise an inspection call
   'inspection.edit': SHOP_FLOOR, // inspection / MC results
+  'qa.edit': SHOP_FLOOR, // QA records (F-formats, TC / NABL uploads) and the F-09 calibration register
   'machines.status': SHOP_FLOOR, // machine status / availability (not rates)
   'parts.validate': VALIDATORS, // part list validation before an indent is issued (Satya, MD review 28-11)
   'drawingBom.validate': SHOP_FLOOR, // validate a drawing-captured BOM + auto drawings (Satya)
@@ -143,6 +144,7 @@ const NAV_CAPS: Record<string, Capability> = {
   'daily-plan': 'production.view',
   'part-codes': 'orders.view',
   execution: 'registers.view',
+  'qa-instruments': 'production.view',
   billing: 'billing.view',
   'costing-master': 'costing.view',
   drawings: 'drawings.view',

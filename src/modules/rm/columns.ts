@@ -101,6 +101,8 @@ export interface ReceiptLotView {
   nos: number;
   wtKg: number | null;
   heatNo: string | null;
+  /** No traceable mill TC / NABL report: "NABL TEST TO BE ARRANGED" (QAP 1.2), never a block. */
+  nablFlag?: boolean;
   lengthStatus: 'OK' | 'SHORT' | 'OVER_TOL';
   decision: LotDecision;
   autoDecision: LotDecision | null;

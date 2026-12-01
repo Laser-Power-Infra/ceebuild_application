@@ -64,6 +64,7 @@ Read `AGENTS.md` first (Next.js 16 has breaking changes).
 - Cutting, punching, drilling and bending are planned by part code, combining all marks and orders (one setup, better nesting, less scrap); the cutting plan and job card show the part code with the mark / PO split under it. From marking / stamping onwards it is by mark no.: pieces are allocated to marks and POs in delivery-date priority and stamped with the mark no.; galvanising, segregation, inspection, packing, dispatch and invoicing are tracked by mark and PO. Done / pending is shown at both levels (part code and mark).
 - A daily production entry needs only machine name, section, cut length and pieces. Everything else is auto-mapped. No entry is allowed outside the cutting plan.
 - Inspection call: a letter to the client plus the BOM, raised by Satya from the app, with Soumitra (techsupport@laserpowerinfra.com) and Puja always in cc.
+- QAP / QA (Puja 01-12-2026, `src/lib/qa`, `src/modules/qa`): steel make is "standard makes as per IS 2062" in every QAP. No QUARANTINE: a missing TC / NABL report / record / calibration is a "TO BE ARRANGED" flag (lot, job cards, order compliance view), never a production block; only hold points 4.1 (galvanising OUT) and 7.1 (dispatch) block. An inspection call cannot be raised while a flag is open on a lot holding a called mark or on the order; uploading the matching record closes the flag.
 
 ### Roles
 - Production (Satya): shop-floor edits only; no money, rates, billing or dockets. Forced password change at first login.

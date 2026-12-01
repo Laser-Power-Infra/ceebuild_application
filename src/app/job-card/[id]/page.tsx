@@ -50,6 +50,14 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
         </div>
       </div>
 
+      {c.qaFlags.length > 0 && (
+        <div className="mt-2 border-2 border-black bg-yellow-200 px-2 py-1 text-sm font-bold">
+          {c.qaFlags.map((f) => (
+            <div key={f}>⚠ {f}</div>
+          ))}
+          <div className="text-[10px] font-normal">Production may go on. Keep the pieces identified: they are not offered for inspection until the NABL report (QAP 1.2) is uploaded.</div>
+        </div>
+      )}
       <table className="mt-2 w-full border-collapse">
         <tbody>
           <tr>

@@ -12,6 +12,7 @@ import { lotInputs } from '@/modules/rm/server/receipts';
 import { USABLE_DECISIONS } from '@/modules/rm/columns';
 import { activeCodesFor } from '@/modules/partcodes/server/partCodes';
 import { refId } from '@/lib/planning/partCodes';
+import { nablOpenLots } from '@/modules/qa/server/service';
 import type { FeatureInput, JobCardPrint, JobLineView, JobStatus, JobView, NotToBeCut, PlanSummary, ProductionPlanView, StartOption, StepProgress } from '../jobTypes';
 
 // Stock-based production plan (Puja 28-11-2026): store stock first, then accepted receipt lots,
@@ -303,6 +304,10 @@ export async function orderProductionPlan(orderId: number): Promise<ProductionPl
   ]);
   if (!order) throw new UserError('Order not found.');
   const codes = await activeCodesFor([orderId]);
+  const nabl = await nablOpenLots(prisma, {
+    stockIds: jobs.filter((j) => j.sourceType === 'STOCK' && j.sourceId).map((j) => j.sourceId!),
+    rmLotIds: jobs.filter((j) => j.sourceType === 'RECEIPT' && j.sourceId).map((j) => j.sourceId!),
+  });
   const views: JobView[] = jobs.map((j) => {
     const perBar = Array.isArray(j.pattern) ? (j.pattern as number[]).length : 0;
     const lines: JobLineView[] = j.lines.map((l) => {
@@ -350,6 +355,7 @@ export async function orderProductionPlan(orderId: number): Promise<ProductionPl
       jobNo: j.jobNo,
       sourceType: j.sourceType as JobView['sourceType'],
       sourceRef: j.sourceRef,
+      nablFlag: !!j.sourceId && ((j.sourceType === 'STOCK' && nabl.stock.has(j.sourceId)) || (j.sourceType === 'RECEIPT' && nabl.rmLots.has(j.sourceId))),
       sectionKey: j.sectionKey,
       sectionLabel: j.sectionLabel,
       barLengthMm: j.barLengthMm,
@@ -834,7 +840,17 @@ export async function jobCardPrint(cardId: number): Promise<JobCardPrint> {
     g.split.push({ poNumber: l.poNumber, markNo: l.markNo, pieces: l.pieces });
     byCode.set(l.partCode, g);
   }
+  // Puja 01-12-2026: a card using a steel lot without a traceable TC shows "NABL TEST TO BE ARRANGED"
+  // (production is not blocked).
+  const nabl = await nablOpenLots(prisma, {
+    stockIds: cards.filter((x) => x.job.sourceType === 'STOCK' && x.job.sourceId).map((x) => x.job.sourceId!),
+    rmLotIds: cards.filter((x) => x.job.sourceType === 'RECEIPT' && x.job.sourceId).map((x) => x.job.sourceId!),
+  });
+  const qaFlags = cards
+    .filter((x) => x.job.sourceId && ((x.job.sourceType === 'STOCK' && nabl.stock.has(x.job.sourceId)) || (x.job.sourceType === 'RECEIPT' && nabl.rmLots.has(x.job.sourceId))))
+    .map((x) => `NABL TEST TO BE ARRANGED – ${x.job.sourceRef ?? `${x.job.sourceType.toLowerCase()} lot ${x.job.sourceId}`} (${x.job.order.poNumber})`);
   return {
+    qaFlags: [...new Set(qaFlags)],
     cardNo: c.combinedNo ?? c.cardNo,
     status: cards.some((x) => x.status === 'IN_PROGRESS') ? 'IN_PROGRESS' : 'CLOSED',
     startedAt: c.startedAt.toISOString(),

@@ -13,6 +13,7 @@ import { deleteOrderAction, getOrderAction } from '@/app/actions/orders';
 import { BomTab } from '@/modules/bom/ui/BomTab';
 import { DrawingCapturePanel } from '@/modules/drawingCapture/ui/DrawingCapturePanel';
 import { QapTab } from '@/modules/qap/ui/QapTab';
+import { QaComplianceTab } from '@/modules/qa/ui/QaComplianceTab';
 import { RegisterTable } from '@/modules/registers/ui/RegisterTable';
 import type { RegisterKey } from '@/modules/registers/columns';
 import { OrderSummaryTab } from '@/modules/overview/ui/OrderSummaryTab';
@@ -43,6 +44,7 @@ const TABS: { key: OrderTab; label: string }[] = [
   { key: 'production', label: 'Production' },
   { key: 'stage', label: 'Stage inspection' },
   { key: 'galv', label: 'Galvanising' },
+  { key: 'qa', label: 'QA records & compliance' },
   { key: 'inspection', label: 'Inspection / MC' },
   { key: 'di', label: 'DI' },
   { key: 'dispatch', label: 'Dispatch' },
@@ -238,6 +240,7 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
           </div>
         )}
         {tab === 'qap' && <QapTab orderId={order.id} role={role} />}
+        {tab === 'qa' && <QaComplianceTab orderId={order.id} role={role} />}
         {tab === 'mapping' && <MappingTab orderId={order.id} role={role} onChanged={reloadOrder} />}
         {tab === 'indent' &&<IndentTab orderId={order.id} role={role} onChanged={reloadOrder} />}
         {tab === 'receipt' && <ReceiptTab orderId={order.id} role={role} onChanged={reloadOrder} />}

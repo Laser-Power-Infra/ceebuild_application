@@ -23,6 +23,7 @@ import {
 } from '@/app/actions/inspectionCalls';
 import { CALL_STATUS_LABEL, type CallStatus } from '@/lib/inspection/core';
 import type { CallView, OrderInspectionView } from '../types';
+import { ToBeArrangedList } from '@/modules/qa/ui/ToBeArrangedList';
 
 type Result<T> = { success: true; data: T } | { success: false; error: string };
 
@@ -107,6 +108,13 @@ export function InspectionCallsPanel({ orderId, role, onChanged }: { orderId: nu
         </div>
       </div>
       {view.bomMissing && <p className="text-xs text-amber-700">No BOM on this order yet: calls are made from the BOM marks.</p>}
+      {view.toBeArranged.length > 0 && (
+        <ToBeArrangedList
+          groups={view.toBeArranged}
+          title="To be arranged before the next inspection offer"
+          note="A call cannot be approved or sent for marks from a lot listed here (order-level items stop every call). Close them on the order's QA records & compliance tab."
+        />
+      )}
       <FormError error={error} />
       {notice && <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800">{notice}</div>}
 

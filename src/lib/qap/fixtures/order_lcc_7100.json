@@ -47,7 +47,7 @@
     "has_jb_post": "yes",
     "jb_post_detail": "PT junction-box post: 415 W × 488 H fixing envelope, 4 × 10 Ø holes for M8, mounting level 1831 mm",
     "jb_post_ref": "Drawing sheet 05 PT JB fixing detail and approval remark",
-    "approved_make_clause": "the WRD Odisha approved make list (PO special note 2)",
+    "approved_make_clause": "standard makes as per IS 2062",
     "drawing_no": "Drawing LCC-IRP-GJM-CHHELIGADA-MSDSS-RC-01 R0, Sheets 01–07",
     "bom_ref": "BOM Rev. 1",
     "welding_process": "SMAW, or MIG/FCAW if the approved WPS covers it",
@@ -61,7 +61,6 @@
   },
   "clarifications_intro": "Unless advised within 3 working days of this QAP, Ceebuild will proceed on the assumptions stated below.",
   "clarifications": [
-    ["WRD Odisha approved make", "PO special note 2 requires all structural material of WRD Odisha approved make. Please share the approved make list, or confirm the makes Ceebuild will submit before procurement."],
     ["Zinc coating on thin plates", "Note 12 calls for 610 g/m² average on all members, while note 15 ties 86 µm to plates over 5 mm. Please confirm whether the 3 mm and 6 mm plates follow 610 g/m² or the ISO 1461 values for their thickness. Assumed: ISO 1461 values for the thickness."],
     ["8-pole BOM items", "Plate thickness is unclear in the scan for items 6, 11 and 15, and dimensions need confirmation for items 28 and 31 (sheet 05), unless already covered by the clarification sheet of 08-10-2026."],
     ["Junction boxes", "Enclosure size, IP rating and gland plate for the ISO box (2 nos.) and PT junction box are not on the drawing; only fixing arrangements are in this QAP. Vendor GA is required."],

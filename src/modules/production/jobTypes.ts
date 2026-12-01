@@ -34,6 +34,8 @@ export interface JobView {
   jobNo: string;
   sourceType: 'STOCK' | 'RECEIPT' | 'NEW_RM';
   sourceRef: string | null;
+  /** The source steel lot has no traceable TC / NABL report: "NABL TEST TO BE ARRANGED" (not a block). */
+  nablFlag?: boolean;
   sectionKey: string;
   sectionLabel: string | null;
   barLengthMm: number | null;
@@ -122,6 +124,8 @@ export interface StartOption {
 }
 
 export interface JobCardPrint {
+  /** Open "NABL TEST TO BE ARRANGED" flags of the steel lots this card uses (never a block). */
+  qaFlags: string[];
   cardNo: string;
   status: string;
   startedAt: string;

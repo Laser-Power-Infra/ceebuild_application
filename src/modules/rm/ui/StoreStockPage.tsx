@@ -112,6 +112,7 @@ export function StoreStockPage({ canEdit }: { canEdit: boolean }) {
                 <td className={td}>{r.note ?? '–'}</td>
                 <td className={td}>
                   {r.active ? <Badge tone="green">In store</Badge> : <Badge tone="slate">Used / off</Badge>}
+                  {r.nablFlag && <div className="mt-1"><span className="whitespace-nowrap rounded bg-amber-200 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">NABL TEST TO BE ARRANGED</span></div>}
                   {r.notToCut && <div className="mt-1"><Badge tone="red">Not to be cut</Badge><div className="text-[11px] text-rose-800">{r.notToCut}</div></div>}
                   {r.reservedIndentNo && <div className="text-[11px] text-slate-700">last used: {r.reservedIndentNo}</div>}
                 </td>
