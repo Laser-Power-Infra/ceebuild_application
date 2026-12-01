@@ -169,7 +169,7 @@ export function DailyPlanPage({ role }: { role: string }) {
                   <>
                     <button className={`${btn} bg-slate-100`} onClick={() => edit(p)}>Edit lines</button>
                     <button className={`${btn} bg-slate-100`} disabled={busy} onClick={() => run(generateCardsAction(p.id), (x) => `${x.cards} card(s) generated.${x.warnings.length ? ' ' + x.warnings.join(' ') : ''}${x.notes.length ? ' ' + x.notes.join(' ') : ''}`)}>Regenerate cards</button>
-                    <button className={`${btn} bg-green-600 text-white`} disabled={busy || !p.cards.length} onClick={() => run(releasePlanAction(p.id), (x) => `${x.planNo} released: ${x.operations} machine operation(s) logged.`)}>Release</button>
+                    <button className={`${btn} bg-green-600 text-white`} disabled={busy || !p.cards.length} onClick={() => run(releasePlanAction(p.id), (x) => `${x.planNo} released: ${x.operations} machine operation(s) logged.${x.outsideCards.length ? ` Outside job-work card(s): ${x.outsideCards.join(', ')}.` : ''}`)}>Release</button>
                     <button className={`${btn} bg-red-50 text-red-700`} disabled={busy} onClick={() => confirm('Discard this draft?') && run(closePlanAction(p.id), () => 'Draft discarded.')}>Discard</button>
                   </>
                 )}
@@ -223,7 +223,7 @@ export function DailyPlanPage({ role }: { role: string }) {
                           <td>{l.cutLengthMm}</td>
                           <td>{l.plannedPcs}</td>
                           <td>{kg(l.kg)}</td>
-                          <td>{l.route.map((r) => r.label).join(' → ')}{l.routeHold && <div className="text-amber-700">{l.routeHold}</div>}</td>
+                          <td>{l.route.map((r) => r.label).join(' → ')}{l.outsideProcess && <div className="font-semibold text-violet-700">→ outside job work after cutting: {l.outsideProcess} (<a className="underline" href="/production/outside">card at release</a>)</div>}{l.routeHold && <div className="text-amber-700">{l.routeHold}</div>}</td>
                           <td>
                             {l.partDrawingFileId ? <a className="text-blue-700 underline" href={`/api/drawings/open?id=${l.partDrawingFileId}`} target="_blank" rel="noreferrer">part drg</a> : <span className="text-amber-700">no part drg</span>}
                             <ApprovedDrawingCell a={l.approved} />

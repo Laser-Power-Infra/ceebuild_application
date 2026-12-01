@@ -61,6 +61,8 @@ export interface CardLineView {
   route: { op: string; label: string }[];
   routeSource: string | null;
   routeHold: string | null;
+  /** THREADING = outside job-work card (G.M. Dalui) after cutting. */
+  outsideProcess: string | null;
   priorityNote: string | null;
   status: string;
   made: Record<string, number>;
@@ -127,6 +129,10 @@ export interface EntryLine {
   lastAt: string | null;
   status: string;
   partDrawingFileId: number | null;
+  /** First (cutting) operation of the route: offcut / short end can be recorded. */
+  isCut: boolean;
+  /** Routed to outside job work after cutting (threading at G.M. Dalui): later stages take only cleared pieces. */
+  outside: { process: string; label: string; checkLabel: string; cards: string[]; cleared: number } | null;
 }
 
 export interface DayReport {

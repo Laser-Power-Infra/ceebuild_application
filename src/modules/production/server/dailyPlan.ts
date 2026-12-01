@@ -17,6 +17,8 @@ import { markInfos } from './jobs';
 import { approvedRefs, cardDrawingGaps, firstOffFor, pieceDrawingNo } from '@/modules/drawingmap/server/approvedRefs';
 import { drawingKey } from '@/lib/drawingmap/mapping';
 import { NOT_AVAILABLE, approvalRefText, gatedOpen, planCutLength } from '@/lib/drawingmap/approvedRef';
+import { checkNextStage } from '@/lib/outsideJob/rules';
+import { clearedForLine, createCardsForPlan, marksNeedingOutside, outsideInfoForLines, type MarkOutside } from '@/modules/outsideJob/server/service';
 import type { BarStock, CardLineView, CardView, DayReport, EntryLine, EntryMachine, ExceptionRow, PlanOptions, PlanSection, PlanView } from '../dailyPlanTypes';
 
 // Daily Plan -> production card -> entry per machine (Puja's build guide 01-12-2026).
@@ -295,6 +297,7 @@ export async function generateCards(planId: number, user: AuthUser, opts: { gene
       let n = await tx.planCard.count({ where: { cardNo: { startsWith: prefix } } });
       const infoCache = new Map<number, Awaited<ReturnType<typeof markInfos>>>();
       const regRoutes = new Map<string, string[]>();
+      const outsideCache = new Map<number, Map<string, MarkOutside>>();
       const taken = new Map<string, number>();
       const warnings: string[] = [];
       const cardIds: number[] = [];
@@ -343,6 +346,14 @@ export async function generateCards(planId: number, user: AuthUser, opts: { gene
             hold = mi?.hold ?? 'Drawing missing – link the approved drawing for this mark';
             if (!reg.length) hold = `${hold}; no process route in the planning register – cutting only`;
           }
+          // Threading is not done at Ceebuild (Puja 01-12-2026): threaded marks go to the outside job-work
+          // card (G.M. Dalui) after cutting; THREADING leaves the in-house route, later stages wait for the fit check.
+          if (!outsideCache.has(d.orderId)) {
+            const ms = dem.filter((x) => x.orderId === d.orderId).map((x) => ({ markNo: x.markNo, description: x.member }));
+            outsideCache.set(d.orderId, await marksNeedingOutside(tx, d.orderId, ms));
+          }
+          const outside = outsideCache.get(d.orderId)!.get(upper(d.markNo)) ?? null;
+          if (outside) route = route.filter((r, k) => k === 0 || r.op !== 'THREADING');
           const kg = d.unitWtKg !== null ? r3(d.unitWtKg * pcs) : null;
           if (d.lengthMm !== d.bomLengthMm) warnings.push(`${card.cardNo} ${d.markNo}: cut at the verified blank length ${d.lengthMm} mm (BOM ${d.bomLengthMm} mm).`);
           for (const r of route) {
@@ -370,6 +381,7 @@ export async function generateCards(planId: number, user: AuthUser, opts: { gene
               processRoute: route as unknown as Prisma.InputJsonValue,
               routeSource,
               routeHold: hold,
+              outsideProcess: outside?.process ?? null,
               priorityNote: [d.reservedRank === 0 ? 'old stock / reserved bar' : d.reservedRank === 1 ? 'reserved new bar' : null, d.priority !== null ? `priority ${d.priority}` : null, d.deliveryDue ? `due ${d.deliveryDue}` : 'no due date', d.planDate ? `planned ${d.planDate}` : null].filter(Boolean).join(' · '),
             },
           });
@@ -461,7 +473,9 @@ export async function releasePlan(planId: number, user: AuthUser) {
     const mp = plan.cards.flatMap((c) => c.ops.map((o) => `${o.machineCode}|${c.cardNo}|${o.operation}|#${o.sequence}|${o.plannedPcs} pcs|${num(o.plannedKg) ?? '?'} kg`));
     await audit(tx, user, 'daily_plan', planId, 'status', 'DRAFT', 'RELEASED');
     await audit(tx, user, 'daily_plan', planId, 'MACHINE PLAN (released)', null, mp);
-    return { planNo: plan.planNo, releasedAt: now.toISOString(), operations: mp.length };
+    // Outside job-work cards (threading at G.M. Dalui) for the card lines routed outside after cutting.
+    const outsideCards = await createCardsForPlan(tx, planId, user);
+    return { planNo: plan.planNo, releasedAt: now.toISOString(), operations: mp.length, outsideCards };
   });
 }
 
@@ -545,6 +559,7 @@ function cardView(c: CardRow, made: Awaited<ReturnType<typeof madeBy>>, refs: Re
           route,
           routeSource: l.routeSource,
           routeHold: l.routeHold,
+          outsideProcess: l.outsideProcess,
           priorityNote: l.priorityNote,
           status: l.status,
           made: Object.fromEntries(route.map((r) => [r.op, made.get(`${l.id}|${r.op}`)?.made ?? 0])),
@@ -627,6 +642,7 @@ export async function machineLines(machineId: number, cardNoQ?: string | null): 
   });
   const lines = ops.flatMap((o) => o.card.lines.map((l) => ({ o, l })));
   const made = await madeBy(prisma, lines.map((x) => x.l.id));
+  const outside = await outsideInfoForLines(lines.filter((x) => x.l.outsideProcess).map((x) => x.l.id));
   const today = istToday();
   const out: EntryLine[] = [];
   for (const { o, l } of lines) {
@@ -657,6 +673,11 @@ export async function machineLines(machineId: number, cardNoQ?: string | null): 
       lastAt: m?.lastAt?.toISOString() ?? null,
       status: l.status,
       partDrawingFileId: l.partDrawingFileId,
+      isCut: idx === 0,
+      outside: l.outsideProcess ? (() => {
+        const o = outside.get(l.id);
+        return { process: l.outsideProcess, label: o?.processLabel ?? l.outsideProcess, checkLabel: o?.checkLabel ?? '', cards: o?.cards ?? [], cleared: o?.cleared ?? 0 };
+      })() : null,
     });
   }
   return out;
@@ -692,6 +713,14 @@ export async function saveEntry(i: Record<string, unknown>, user: AuthUser) {
       const before = made.get(`${l.id}|${operation}`)?.made ?? 0;
       const prev = idx > 0 ? route[idx - 1].op : null;
       const lastOp = route[route.length - 1].op;
+      // Outside job work after cutting: stages after cutting take only pieces back and checked (thread fit).
+      if (idx > 0 && l.outsideProcess) {
+        const g = await clearedForLine(tx, l.id);
+        if (g) {
+          const err = checkNextStage({ madeAfter: before + qty, qty, cleared: g.cleared, processLabel: `${g.processLabel} ${g.cards.join(', ')}`, checkLabel: g.checkLabel });
+          if (err) throw new UserError(err);
+        } else if (qty > 0) throw new UserError(`Blocked: mark ${l.markNo} goes to outside job work (${l.outsideProcess}) after cutting – no outside job-work card yet.`);
+      }
       let ch;
       try {
         ch = checkEntry({ planned: l.plannedPcs, madeBefore: before, qty, remark, prevOpMade: prev ? (made.get(`${l.id}|${prev}`)?.made ?? 0) : null, prevOpLabel: prev ? opLabel(prev) : undefined, isLastOp: operation === lastOp, lastOpMadeAfter: made.get(`${l.id}|${lastOp}`)?.made ?? 0 });

@@ -6,6 +6,7 @@ import { sectionKey } from '@/lib/bom/parse';
 import type { StockLot, StockUse } from '@/lib/planning/cutting';
 import { stockLineKg, stockTonnage } from '@/lib/planning/indentView';
 import { nablOpenLots } from '@/modules/qa/server/service';
+import { addToBin, isSquareSection } from '@/modules/outsideJob/server/service';
 
 // Rev 2 §10 "offcut / stock first": the store's usable offcuts and spare full bars. The indent plan
 // takes active stock of the order's sections before ordering new bars (Excel sheet OFFCUT USED).
@@ -117,6 +118,12 @@ export async function saveStoreStock(input: Record<string, unknown>, user: AuthU
   };
   if (data.forPieceLengthMm && data.forPieceLengthMm > data.lengthMm) throw new UserError('The piece length cannot be longer than the stock length.');
   const id = input.id ? Number(input.id) : null;
+  // Square bar cut pieces are never scrap / store offcuts (Puja 01-12-2026): a new square bar offcut goes
+  // to the "Square bar – keyway (G.M. Dalui)" bin, which leaves only on a challan to G.M. Dalui.
+  if (!id && data.kind === 'OFFCUT' && (await isSquareSection(prisma, key))) {
+    const r = await prisma.$transaction((tx) => addToBin(tx, { sectionKey: key, lengthMm: data.lengthMm, pieces: data.qty, source: 'OFFCUT_ENTRY', ref: data.note ?? data.location }, user));
+    return { id: null as number | null, keywayBinMoveId: r.id, note: `Square bar: ${data.qty} piece(s) went to the keyway bin (G.M. Dalui), not to store stock / scrap.` };
+  }
   return prisma.$transaction(async (tx) => {
     const before = id ? await tx.rmStoreStock.findUnique({ where: { id } }) : null;
     if (id && !before) throw new UserError('Stock row not found.');
@@ -124,7 +131,7 @@ export async function saveStoreStock(input: Record<string, unknown>, user: AuthU
     await tx.editLog.create({
       data: { tableName: 'rm_store_stock', recordId: row.id, fieldName: id ? 'UPDATE' : 'ALL_FIELDS', oldValue: before ? JSON.stringify({ ...before, createdAt: undefined, updatedAt: undefined }) : 'NONE (New Record)', newValue: JSON.stringify(data), ...auditUser(user) },
     });
-    return { id: row.id };
+    return { id: row.id as number | null, keywayBinMoveId: null as number | null, note: null as string | null };
   });
 }
 
