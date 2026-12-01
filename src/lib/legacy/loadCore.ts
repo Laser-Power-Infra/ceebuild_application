@@ -92,10 +92,15 @@ export function tableName(prefix: string, tab: string) {
 /** Quote a Postgres identifier. */
 export const ident = (s: string) => `"${s.replace(/"/g, '""')}"`;
 
-/** CREATE VIEW text for a source: legacy row id, provenance, then every column as text. */
+/**
+ * CREATE VIEW text for a source: legacy row id, provenance, then every column as text.
+ * Excluded rows (lg_row_flags.excluded_reason: formula residue, …) and EXCLUDED sources (Puja's derived
+ * workbook) are not in the view: the rows stay in lg_row as-is (read-only), nothing downstream sees them.
+ */
 export function viewSql(table: string, sourceId: number, columns: string[]) {
   const cols = columns.map((c, i) => `r.vals->>${i} AS ${ident(c)}`).join(',\n  ');
-  return `CREATE OR REPLACE VIEW ${ident(table)} AS SELECT r.id AS lg_row_id, r.source_file, r.source_tab, r.source_row, r.loaded_on,\n  ${cols}\nFROM lg_row r WHERE r.source_id = ${Number(sourceId)}`;
+  const id = Number(sourceId);
+  return `CREATE OR REPLACE VIEW ${ident(table)} AS SELECT r.id AS lg_row_id, r.source_file, r.source_tab, r.source_row, r.loaded_on,\n  ${cols}\nFROM lg_row r WHERE r.source_id = ${id} AND NOT EXISTS (SELECT 1 FROM lg_row_flags f WHERE f.lg_row_id = r.id AND f.excluded_reason IS NOT NULL) AND EXISTS (SELECT 1 FROM lg_source s WHERE s.id = ${id} AND s.status = 'ACTIVE')`;
 }
 
 export interface RowCheck {

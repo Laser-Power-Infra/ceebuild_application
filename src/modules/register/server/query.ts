@@ -78,6 +78,8 @@ export interface RegisterLotView {
 
 export interface RegisterView {
   lots: RegisterLotView[];
+  /** Repeated lines (same planning no + PO + mark + item + qty) not shown and not counted (Puja 01-12-2026). */
+  hiddenDuplicates: number;
   lines: RegisterLineView[];
   client: string | null;
   project: string | null;
@@ -85,15 +87,17 @@ export interface RegisterView {
 }
 
 async function load(where: { orderId?: number; poNumber?: string }): Promise<RegisterView> {
-  const [lots, lines] = await Promise.all([
+  const [lots, lines, hiddenDuplicates] = await Promise.all([
     prisma.registerPlanningLot.findMany({ where: { source: REGISTER_SOURCE, ...where }, orderBy: [{ planningDate: 'asc' }, { planningNo: 'asc' }] }),
     prisma.registerLine.findMany({
-      where: { source: REGISTER_SOURCE, ...where },
+      where: { source: REGISTER_SOURCE, duplicateOfId: null, ...where },
       include: { lot: { select: { planningNo: true, planningDate: true, mcNo: true } } },
       orderBy: [{ sheetRow: 'asc' }, { splitIndex: 'asc' }],
     }),
+    prisma.registerLine.count({ where: { source: REGISTER_SOURCE, NOT: { duplicateOfId: null }, ...where } }),
   ]);
   return {
+    hiddenDuplicates,
     client: lines[0]?.client ?? null,
     project: lines[0]?.project ?? null,
     state: lines[0]?.state ?? null,
@@ -107,7 +111,8 @@ async function load(where: { orderId?: number; poNumber?: string }): Promise<Reg
       mcDate: ymd(l.mcDate),
       mcQty: n(l.mcQty),
       requireDate: ymd(l.requireDate),
-      lineCount: l.lineCount,
+      // Lines shown (repeats not counted).
+      lineCount: lines.filter((x) => x.lotId === l.id).length,
       splitUnclear: l.splitUnclear,
     })),
     lines: lines.map((l) => ({
@@ -204,7 +209,7 @@ export async function listRegisterPos(): Promise<RegisterPoRow[]> {
       count(*) FILTER (WHERE 'KGM_DIFF_IS' = ANY(l.flags)) AS kgm_diff,
       max(p.planning_date) AS last_planning
     FROM register_lines l JOIN register_planning_lots p ON p.id = l.lot_id
-    WHERE l.source = ${REGISTER_SOURCE}
+    WHERE l.source = ${REGISTER_SOURCE} AND l.duplicate_of_id IS NULL
     GROUP BY l.po_number
     ORDER BY max(p.planning_date) DESC NULLS LAST, l.po_number`;
   return rows.map((r) => ({

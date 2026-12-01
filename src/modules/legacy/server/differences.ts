@@ -39,8 +39,10 @@ export async function seedRules() {
 
 type ViewRow = Record<string, string | null> & { lg_row_id: bigint | number; source_row: number };
 async function view(table: string): Promise<ViewRow[]> {
-  const exists = await prisma.lgSource.findUnique({ where: { legacyTable: table }, select: { id: true } });
-  if (!exists) return [];
+  // EXCLUDED sources (Puja's derived workbook, 01-12-2026) feed no rule. The view itself also hides them and
+  // the excluded rows (lg_row_flags); the explicit check keeps that true if a view is ever rebuilt by hand.
+  const [src] = await prisma.$queryRaw<{ status: string }[]>(sql`SELECT status FROM lg_source WHERE legacy_table = ${table}`);
+  if (!src || src.status !== 'ACTIVE') return [];
   return prisma.$queryRawUnsafe<ViewRow[]>(`SELECT * FROM "${table}" ORDER BY source_row`);
 }
 const s = (r: ViewRow, k: string) => String(r[k] ?? '');
@@ -83,8 +85,15 @@ export async function runDifferences(runBy: string) {
       partyPo: s(r, 'PARTY PO NO'),
     };
   });
+  // Repeated planning lines (lg_row_flags.duplicate_of) are not lines of their own: requirement counted once.
+  const dupOf = new Map((await prisma.$queryRaw<{ id: bigint; kept: bigint }[]>(sql`SELECT lg_row_id AS id, duplicate_of AS kept FROM lg_row_flags WHERE duplicate_of IS NOT NULL`)).map((r) => [Number(r.id), Number(r.kept)]));
+  const dupRows = new Set(dupOf.keys());
+  // Movements booked on a repeated line's key (planning@BOM SL NO) count on the kept line.
+  const keyOfRow = new Map(s4.map((r) => [Number(r.lg_row_id), `${s(r, 'PLANING NO').trim()}@${s(r, 'BOM SLNO').trim()}`]));
+  const keptKey = new Map([...dupOf].map(([d, k]) => [keyOfRow.get(d) ?? '', keyOfRow.get(k) ?? '']));
+  for (const m of moves) if (keptKey.has(m.planKey)) m.planKey = keptKey.get(m.planKey)!;
   const lines: PlanLine[] = s4
-    .filter((r) => s(r, 'PLANING NO').trim())
+    .filter((r) => s(r, 'PLANING NO').trim() && !dupRows.has(Number(r.lg_row_id)))
     .map((r) => {
       const ls = legacySection(s(r, 'RM TYPE'), s(r, 'Section'));
       const cells: Record<string, string> = {};
@@ -179,7 +188,10 @@ export async function runDifferences(runBy: string) {
       out.push({ rule: 'X2', lgRowId: x.lgRowId === null ? null : Number(x.lgRowId), sourceCode: 'MASTER', entity: 'section', entityKey: x.sectionKey, field: 'kg/m', oldValue: String(cur), newValue: String(std), diff: `${p > 0 ? '+' : ''}${p}%`, diffPct: p, refRows: 1, details: { basis: x.stdBasis, source: x.source } });
     }
   }
-  if (active('X3')) {
+  // X3 compared the item master with the codes proposed in the derived workbook (tab 8b): no rule while
+  // that source is EXCLUDED.
+  const derivedActive = (await prisma.$queryRaw<{ n: number }[]>(sql`SELECT count(*)::int AS n FROM lg_source WHERE source_code = 'DERIVED' AND status = 'ACTIVE'`))[0]?.n > 0;
+  if (active('X3') && derivedActive) {
     const merged = await prisma.itemMaster.findMany({ where: { NOT: { altCodes: { isEmpty: true } } }, select: { itemCode: true, altCodes: true, descriptions: true, itemKey: true, lgRowId: true } });
     for (const i of merged)
       out.push({ rule: 'X3', lgRowId: i.lgRowId === null ? null : Number(i.lgRowId), sourceCode: 'DERIVED', entity: 'item', entityKey: i.itemCode, field: 'proposed codes (8b)', oldValue: [i.itemCode, ...i.altCodes].join(', '), newValue: i.itemCode, diff: `${i.altCodes.length + 1} codes for key ${i.itemKey}`, diffPct: null, refRows: i.altCodes.length + 1, details: { descriptions: i.descriptions } });
@@ -294,6 +306,8 @@ export async function sourceCounts(): Promise<SourceCountRow[]> {
     columns: Array.isArray(r.columns) ? r.columns.length : 0,
     exceptions: (r.exceptions as { reason: string; count: number }[]).map((e) => ({ reason: e.reason, count: e.count })),
     lastRunOn: r.lastRunOn.toISOString(),
+    status: r.status,
+    statusReason: r.statusReason,
   }));
 }
 

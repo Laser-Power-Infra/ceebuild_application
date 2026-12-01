@@ -129,8 +129,15 @@ export function LegacyPage({
             </thead>
             <tbody>
               {counts.map((c) => (
-                <tr key={c.id} className="border-t border-slate-100 align-top">
-                  <td className="px-3 py-2 font-semibold">{c.sourceCode}</td>
+                <tr key={c.id} className={`border-t border-slate-100 align-top ${c.status === 'EXCLUDED' ? 'bg-slate-50 text-slate-400' : ''}`}>
+                  <td className="px-3 py-2 font-semibold">
+                    {c.sourceCode}
+                    {c.status === 'EXCLUDED' && (
+                      <div className="mt-1 inline-block rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600" title={c.statusReason ?? ''}>
+                        EXCLUDED
+                      </div>
+                    )}
+                  </td>
                   <td className="px-3 py-2 text-xs">
                     {c.sourceFile}
                     <div className="text-slate-500">{c.sourceTab}</div>
@@ -148,7 +155,9 @@ export function LegacyPage({
             </tbody>
           </table>
           <p className="px-3 py-2 text-[11px] text-slate-500">
-            S5–S10 and Tally are loaded the same way when access is given: <code>scripts/legacy_load.ts</code> (dry-run first, then <code>--apply</code>). S11 (Power BI) is
+            EXCLUDED sources (Puja&apos;s derived workbook, 01-12-2026) stay stored but no view, difference rule or screen uses them; the app computes those
+            figures itself. Excluded rows (S4 formula residue / no planning no) are listed under exceptions and are not in the views.
+            S5–S8 and S10 (not S9) and Tally are loaded the same way when access is given: <code>scripts/legacy_load.ts</code> (dry-run first, then <code>--apply</code>). S11 (Power BI) is
             extracted automatically – see the &quot;S11 Power BI&quot; tab.
           </p>
         </div>

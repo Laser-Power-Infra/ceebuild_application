@@ -83,6 +83,11 @@ export function RegisterView({ data, title, orderLink }: { data: View; title: st
           <div className="flex flex-wrap gap-2 text-xs">
             <span className="rounded-lg border border-slate-200 px-3 py-2"><b>{lines.length}</b> BOM lines</span>
             <span className="rounded-lg border border-slate-200 px-3 py-2"><b>{lots.length}</b> planning lots</span>
+            {data.hiddenDuplicates > 0 && (
+              <span className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-amber-800" title="Same planning no + PO + mark + item + qty repeated in the sheet: the first line is kept, the repeats are not counted">
+                <b>{data.hiddenDuplicates}</b> repeated lines hidden
+              </span>
+            )}
             <span className="rounded-lg border border-slate-200 px-3 py-2"><b>{fmt(reqKg / 1000, 3)}</b> MT required (this PO&apos;s share)</span>
             <span className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2"><b>{count('TBC')}</b> To be confirmed</span>
             <span className="rounded-lg border border-red-300 bg-red-50 px-3 py-2"><b>{count('QTY_SPLIT_UNCLEAR')}</b> Qty split unclear</span>

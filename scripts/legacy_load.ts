@@ -12,7 +12,10 @@
 //        [--manifest=scripts/legacy/sources.json] [--only=S1,S4] [--apply] [--out=<report.json>]
 //   ad hoc (S5–S10 later):
 //   node ... scripts/legacy_load.ts --dir=<folder> --file=S5.xlsx --source=S5 --tab="DOMESTIC RM INDENT FORMAT CEEBUILD"
-//        --table=lg_indent_domestic [--header-row=1] [--snapshot="30-11-2026"] [--apply]
+//        --table=lg_indent_domestic [--header-row=1] [--snapshot="30-11-2026"] [--exclude=formula_residue] [--apply]
+// Exclusion rules (manifest "exclude": ["formula_residue"], S4): such rows are still loaded as-is but get
+// lg_row_flags.excluded_reason, so the lg_* views, difference rules and the planning import skip them.
+// Sources with "status": "EXCLUDED" (Puja's derived workbook) are never loaded.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -20,6 +23,8 @@ import { createHash } from 'node:crypto';
 import * as XLSX from 'xlsx';
 import { PrismaClient } from './db';
 import { checkRows, gridToSheet, jsonToSheet, rowHash, tableName, viewColumns, viewSql, type RowCheck, type SheetData } from '../src/lib/legacy/loadCore';
+import { EXCLUSION_LABELS, exclusionFor, type ExclusionRule } from '../src/lib/legacy/planningClean';
+import { writeRowFlags } from '../src/lib/legacy/planningCleanDb';
 
 interface SourceSpec {
   source: string;
@@ -32,6 +37,10 @@ interface SourceSpec {
   snapshot?: string;
   checks?: RowCheck[];
   kind?: string;
+  /** Row exclusion rules (rows still loaded as-is, flagged in lg_row_flags, hidden from the views). */
+  exclude?: ExclusionRule[];
+  /** "EXCLUDED": not source data (e.g. Puja's derived workbook) – never loaded again. */
+  status?: string;
 }
 
 const args = process.argv.slice(2);
@@ -45,11 +54,14 @@ function specs(): SourceSpec[] {
     const table = opt('table');
     if (!opt('source') || !opt('tab') || !table) throw new Error('--file needs --source, --tab and --table');
     if (!/^lg_[a-z0-9_]+$/.test(table)) throw new Error('--table must look like lg_<name> (lower case)');
-    return [{ source: opt('source')!, file: opt('file')!, tab: opt('tab')!, table, headerRow: Number(opt('header-row') ?? 1), snapshot: opt('snapshot') }];
+    const exclude = opt('exclude')?.split(',').map((x) => x.trim()) as ExclusionRule[] | undefined;
+    return [{ source: opt('source')!, file: opt('file')!, tab: opt('tab')!, table, headerRow: Number(opt('header-row') ?? 1), snapshot: opt('snapshot'), exclude }];
   }
   const manifest = JSON.parse(fs.readFileSync(opt('manifest') ?? path.join('scripts', 'legacy', 'sources.json'), 'utf8')) as { sources: SourceSpec[] };
   // "kind": "powerbi" entries (S11) are extracted by scripts/powerbi_s11.ts, not read from a file.
-  return manifest.sources.filter((s) => s.kind !== 'powerbi' && (!only || only.includes(s.source.toUpperCase())));
+  const picked = manifest.sources.filter((s) => s.kind !== 'powerbi' && (!only || only.includes(s.source.toUpperCase())));
+  for (const s of picked.filter((x) => x.status)) console.log(`skipped ${s.source}: ${s.status}${s.status === 'PENDING_ACCESS' ? ' (export the sheet into --dir, then remove "status" in the manifest)' : ''}`);
+  return picked.filter((s) => !s.status);
 }
 
 /** One entry per tab: the sheet data and the spec it came from. */
@@ -85,6 +97,7 @@ export interface TabResult {
   toInsert: number;
   inserted: number;
   changedNotOverwritten: number;
+  excluded: number;
   loadedTotal: number;
   columns: number;
   exceptions: { reason: string; count: number; rows: number[] }[];
@@ -98,6 +111,7 @@ async function loadTab(t: ReturnType<typeof readSource>[number]): Promise<TabRes
   const columns = viewColumns(sheet.header, width);
   const fileName = spec.originalName ? `${spec.file} (${spec.originalName})` : spec.file;
   const existingSrc = await prisma.lgSource.findUnique({ where: { sourceFile_sourceTab: { sourceFile: fileName, sourceTab: tab } } });
+  if (existingSrc?.status === 'EXCLUDED') throw new Error(`${fileName} / ${tab}: source is EXCLUDED (${existingSrc.statusReason ?? 'not source data'}) – not loaded.`);
   if (existingSrc && JSON.stringify(existingSrc.header) !== JSON.stringify(sheet.header)) {
     throw new Error(`${fileName} / ${tab}: header differs from the one already loaded – load it as a new source (new file name / table), legacy rows are never overwritten.`);
   }
@@ -118,6 +132,14 @@ async function loadTab(t: ReturnType<typeof readSource>[number]): Promise<TabRes
   const exceptions = checkRows(sheet, spec.checks ?? []).map((e) => ({ reason: `Loaded – ${e.reason}`, count: e.rows.length, rows: e.rows.slice(0, 50) }));
   if (sheet.blankRows) exceptions.unshift({ reason: 'Blank row inside the sheet – not loaded', count: sheet.blankRows, rows: [] });
   if (changed.length) exceptions.push({ reason: 'Row changed in this copy of the file – legacy row kept, not overwritten', count: changed.length, rows: changed.slice(0, 50) });
+  // Exclusion rules: the row is loaded as-is but flagged, so no view / rule / import uses it.
+  const excludedRows = new Map<string, number[]>();
+  for (const r of sheet.rows) {
+    const why = exclusionFor(spec.exclude, sheet.header, r.values);
+    if (why) excludedRows.set(why, [...(excludedRows.get(why) ?? []), r.row]);
+  }
+  for (const [why, rows] of excludedRows) exceptions.push({ reason: `Excluded – ${EXCLUSION_LABELS[why] ?? why}`, count: rows.length, rows: rows.slice(0, 50) });
+  const excludedCount = [...excludedRows.values()].reduce((a, r) => a + r.length, 0);
 
   let inserted = 0;
   let sourceId = existingSrc?.id ?? null;
@@ -151,6 +173,13 @@ async function loadTab(t: ReturnType<typeof readSource>[number]): Promise<TabRes
         part.map((p) => p.hash),
       );
     }
+    if (spec.exclude?.length) {
+      // lg_row is read-only: the flag goes to lg_row_flags (rows no longer excluded are cleared).
+      const ids = await prisma.lgRow.findMany({ where: { sourceId: src.id }, select: { id: true, sourceRow: true } });
+      const why = new Map<number, string>();
+      for (const [w, rows] of excludedRows) for (const r of rows) why.set(r, w);
+      await writeRowFlags(prisma, src.id, ids.filter((r) => why.has(r.sourceRow)).map((r) => ({ id: r.id, excludedReason: why.get(r.sourceRow)! })), 'scripts/legacy_load.ts', 'excluded_reason');
+    }
     const total = await prisma.lgRow.count({ where: { sourceId: src.id } });
     await prisma.lgSource.update({
       where: { id: src.id },
@@ -179,7 +208,7 @@ async function loadTab(t: ReturnType<typeof readSource>[number]): Promise<TabRes
         recordId: src.id,
         fieldName: 'LEGACY_LOAD',
         oldValue: existingSrc ? `${existing.size} rows` : 'NONE (New Record)',
-        newValue: JSON.stringify({ file: fileName, tab, table, rowsInFile: sheet.rows.length, inserted, alreadyLoaded: already, changedNotOverwritten: changed.length }),
+        newValue: JSON.stringify({ file: fileName, tab, table, rowsInFile: sheet.rows.length, inserted, alreadyLoaded: already, changedNotOverwritten: changed.length, excluded: excludedCount }),
         userName: 'legacy_load script',
       },
     });
@@ -197,6 +226,7 @@ async function loadTab(t: ReturnType<typeof readSource>[number]): Promise<TabRes
     toInsert: fresh.length,
     inserted,
     changedNotOverwritten: changed.length,
+    excluded: excludedCount,
     loadedTotal,
     columns: columns.length,
     exceptions,
@@ -207,9 +237,9 @@ async function loadTab(t: ReturnType<typeof readSource>[number]): Promise<TabRes
   const results: TabResult[] = [];
   for (const spec of specs()) for (const t of readSource(spec)) results.push(await loadTab(t));
   console.log(`${apply ? 'APPLIED' : 'DRY RUN (nothing written; add --apply)'} – legacy as-is load`);
-  console.log(['Source', 'Tab', 'Legacy table', 'Rows in file', 'Already loaded', apply ? 'Inserted' : 'To insert', 'Changed (kept)', 'Blank', 'Loaded total', 'Cols'].join(' | '));
+  console.log(['Source', 'Tab', 'Legacy table', 'Rows in file', 'Already loaded', apply ? 'Inserted' : 'To insert', 'Changed (kept)', 'Blank', 'Excluded', 'Loaded total', 'Cols'].join(' | '));
   for (const r of results) {
-    console.log([r.source, r.tab, r.table, r.rowsInFile, r.alreadyLoaded, apply ? r.inserted : r.toInsert, r.changedNotOverwritten, r.blankRows, r.loadedTotal, r.columns].join(' | '));
+    console.log([r.source, r.tab, r.table, r.rowsInFile, r.alreadyLoaded, apply ? r.inserted : r.toInsert, r.changedNotOverwritten, r.blankRows, r.excluded, r.loadedTotal, r.columns].join(' | '));
     for (const e of r.exceptions) console.log(`    exception: ${e.reason}: ${e.count}${e.rows.length ? ` (rows ${e.rows.slice(0, 10).join(', ')}${e.count > 10 ? ' …' : ''})` : ''}`);
   }
   const out = opt('out');

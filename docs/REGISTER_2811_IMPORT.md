@@ -40,3 +40,11 @@ are created: the sheet has running totals, not dated entries, and the job-work o
   no order in the app (`?po=`).
 
 Pure transform and its tests: `src/lib/register/transform.ts`, `tests/register.test.ts`.
+
+## Clean-up (Puja 01-12-2026)
+
+- Formula-residue rows and rows with no PLANING NO are excluded (872 + 2 = 874 of the 3,440 sheet rows): the importer
+  drops them before the transform, the legacy load flags them in `lg_row_flags` (lg_row stays read-only).
+- Repeated lines (same planning no + PO + mark + item + member + section + length + qty per set + sets + required nos,
+  BOM SL NO ignored) are kept but marked `register_lines.duplicate_of_id` (first line kept). Screens, draft BOMs and the
+  pending / stage figures ignore them. Re-mark at any time: `scripts/legacy_clean_planning.ts --apply`.

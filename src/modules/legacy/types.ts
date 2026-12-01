@@ -31,6 +31,9 @@ export interface SourceCountRow {
   columns: number;
   exceptions: { reason: string; count: number }[];
   lastRunOn: string;
+  /** ACTIVE | EXCLUDED (not source data – no view, rule or screen uses it). */
+  status: string;
+  statusReason: string | null;
 }
 
 export interface RuleSummaryRow {
