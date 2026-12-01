@@ -48,6 +48,59 @@
       "tab": "*",
       "tablePrefix": "lg_derived_",
       "snapshot": "30-11-2026"
+    },
+    {
+      "source": "S11",
+      "kind": "powerbi",
+      "_about": "Not a file: extracted from Power BI by src/lib/powerbi (scripts/powerbi_s11.ts, POST /api/n8n/powerbi-extract). Skipped by scripts/legacy_load.ts. See docs/S11_POWERBI.md.",
+      "name": "CEEBUILD ORDER TO EXECUTION",
+      "owner": "Samrat (Power BI report)",
+      "addedBy": "Puja Agarwal mail 01-12-2026",
+      "powerbi": {
+        "groupId": "3ef8693d-fe7a-4bb7-b92b-0e993f16fd87",
+        "reportId": "baa84200-60a0-429d-85c3-ba8b70c91c0b",
+        "datasetId": "d0866ff7-289f-4759-8347-a6f5bc9db7a2"
+      },
+      "tablePrefix": "lg_s11_",
+      "pages": [
+        "Progress Report",
+        "Lot No Wise Status",
+        "Debtors & Creditors",
+        "New Indent Process",
+        "Order vs Sale Tally",
+        "One Pager Execution",
+        "Trading Indent",
+        "Indent vs Purchase Detail",
+        "Ledger Balance",
+        "Ceebuild Stock",
+        "Zinc Due & Black Due",
+        "RM Delivery Schedule",
+        "Material Out Entry",
+        "Bal to Gal In",
+        "Bal to Anil In",
+        "Store and Consumable Purchase History",
+        "Store wise Bal to Sale",
+        "Contractor Bill",
+        "Machine Running Status",
+        "CB Sales Programme",
+        "PO Pending"
+      ],
+      "skipTablePrefixes": ["LocalDateTable_", "DateTableTemplate_"],
+      "limits": { "maxRows": 100000, "maxValues": 1000000, "safety": 0.9 },
+      "schedule": "daily 19:00 IST (13:30 UTC): n8n POST /api/n8n/powerbi-extract",
+      "alertTo": ["puja.agarwal@laserpowerinfra.com"],
+      "alertFrom": "info@ceebuildcompany.com",
+      "sheetName": "CEEBUILD POWER BI EXTRACT",
+      "ruleMap": [
+        { "what": "Receivables / payables", "pages": ["Debtors & Creditors", "Ledger Balance"], "rules": ["X4"] },
+        { "what": "Stock", "pages": ["Ceebuild Stock"], "rules": ["X5"] },
+        { "what": "Contractor / job work bills", "pages": ["Contractor Bill"], "rules": ["D16"] },
+        { "what": "Job worker / galvaniser balance", "pages": ["Zinc Due & Black Due", "Bal to Gal In", "Bal to Anil In"], "rules": ["D6"] },
+        { "what": "Indent / PO / receipt", "pages": ["Indent vs Purchase Detail", "PO Pending", "RM Delivery Schedule"], "rules": ["D15", "D25"] },
+        { "what": "Order status / sales", "pages": ["Order vs Sale Tally", "CB Sales Programme"], "rules": ["D7", "D28"] },
+        { "what": "Machine master", "pages": ["Machine Running Status"], "rules": ["X1"] },
+        { "what": "Non-RM purchases", "pages": ["Store and Consumable Purchase History"], "rules": ["X6"] }
+      ]
     }
   ]
 }

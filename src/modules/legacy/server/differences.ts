@@ -300,14 +300,24 @@ export async function sourceCounts(): Promise<SourceCountRow[]> {
 export async function ruleSummary() {
   const rules = await prisma.legacyDiffRule.findMany({ orderBy: { sortOrder: 'asc' } });
   const counts = await prisma.$queryRaw<{ rule_code: string; status: string; n: number }[]>(sql`SELECT rule_code, status, count(*)::int AS n FROM legacy_differences WHERE active GROUP BY 1, 2`);
+  // Extra sources mapped to a rule (S11 Power BI pages): "pending source S11" until data exists.
+  const feeds = await prisma.legacyRuleSource.findMany({ orderBy: { page: 'asc' } });
+  const feedNote = (code: string) => {
+    const f = feeds.filter((x) => x.ruleCode === code);
+    if (!f.length) return '';
+    const src = f[0].sourceCode;
+    const loaded = f.filter((x) => x.status === 'DATA_LOADED');
+    return `${src}: ${f.map((x) => x.page + (x.sourceTable && x.sourceTable !== x.page ? ` (${x.sourceTable})` : '')).join(', ')} – ${loaded.length ? `data loaded for ${loaded.length} of ${f.length}` : `pending source ${src}`}`;
+  };
   return rules.map((r) => {
     const by = (st: string) => counts.find((c) => c.rule_code === r.code && c.status === st)?.n ?? 0;
+    const feed = feedNote(r.code);
     return {
       code: r.code,
       title: r.title,
       flagWhen: r.flagWhen,
       status: r.status,
-      needs: r.needs,
+      needs: [r.needs, feed].filter(Boolean).join(' · ') || null,
       thresholdPct: r.thresholdPct === null ? null : Number(r.thresholdPct),
       thresholdDays: r.thresholdDays,
       lastRunAt: r.lastRunAt?.toISOString() ?? null,
