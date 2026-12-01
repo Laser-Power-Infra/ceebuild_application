@@ -33,7 +33,7 @@ async function main() {
       console.log(`${d.docketNoQtnNo}: would check${has ? ` (already ${has} run(s))` : ''}`);
       continue;
     }
-    const s = await runBomCheck(d.id, { trigger: 'ACTIVATION', triggerDetail: 'scripts/bom_check_activate.ts', byName: 'activation script' });
+    const s = await runBomCheck(d.id, { trigger: 'ACTIVATION', triggerDetail: 'scripts/bom_check_activate.ts', byName: 'activation script', skipOffer: true });
     console.log(`${d.docketNoQtnNo}: ${s.skipped ? 'unchanged, ' : ''}${s.status}${s.hardFail ? ' (hard fail)' : ''} run #${s.runId} mail ${s.mail ?? '–'}`);
   }
   process.exit(0);

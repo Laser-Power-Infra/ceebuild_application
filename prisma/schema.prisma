@@ -67,6 +67,10 @@ model DockerPartyName {
   approval         String?
   inspection       String?
   attachments      String?
+  // Offer auto-send (Puja 01-12-2026): hold this docket's offer for Puja; party mail (blank = enquiry sender).
+  offerHoldForPuja Boolean  @default(false) @map("offer_hold_for_puja")
+  offerHoldReason  String?  @map("offer_hold_reason")
+  offerEmail       String?  @map("offer_email")
   createdAt        DateTime @default(now()) @map("created_at")
   updatedAt        DateTime @updatedAt @map("updated_at")
 
@@ -240,6 +244,14 @@ model Order {
   // Mail recipients, comma / semicolon separated.
   inspectionTo        String? @map("inspection_to")
   inspectionCc        String? @map("inspection_cc")
+  // Rework order (Puja 30-11-2026): PO | REWORK. A rework order is made against a parent order; its
+  // cost is booked against the parent (src/modules/rework).
+  orderType           String  @default("PO") @map("order_type")
+  parentOrderId       Int?    @map("parent_order_id")
+  parentOrder         Order?  @relation("OrderParent", fields: [parentOrderId], references: [id], onDelete: Restrict)
+  childOrders         Order[] @relation("OrderParent")
+  rework              ReworkOrder?  @relation("ReworkSelf")
+  reworksOfThis       ReworkOrder[] @relation("ReworkParent")
 
   poLines              OrderPoLine[]
   documents            OrderDocument[]
@@ -266,6 +278,123 @@ model Order {
 
   @@index([docketId])
   @@map("orders")
+}
+
+// Rework order details (Puja 30-11-2026). Basis = the client's return / rejection mail (archive thread or upload).
+model ReworkOrder {
+  id              Int       @id @default(autoincrement())
+  orderId         Int       @unique @map("order_id")
+  order           Order     @relation("ReworkSelf", fields: [orderId], references: [id], onDelete: Cascade)
+  parentOrderId   Int       @map("parent_order_id")
+  parentOrder     Order     @relation("ReworkParent", fields: [parentOrderId], references: [id], onDelete: Restrict)
+  reworkNo        String    @unique @map("rework_no")
+  reason          String
+  // [{markNo, item, nos, kgEach, kg, note}]
+  items           Json      @default("[]")
+  totalWtKg       Decimal?  @map("total_wt_kg") @db.Decimal(14, 3)
+  operation       String?
+  // IN_HOUSE | JOB_WORK | TO_CONFIRM
+  whereDone       String    @default("TO_CONFIRM") @map("where_done")
+  whereNote       String?   @map("where_note")
+  jobWorker       String?   @map("job_worker")
+  targetDate      DateTime? @map("target_date") @db.Date
+  // AWAITING_RETURN | MATERIAL_RECEIVED | IN_REWORK | REWORK_DONE | DISPATCHED | CLOSED | CANCELLED
+  status          String    @default("AWAITING_RETURN")
+  statusNote      String?   @map("status_note")
+  // No billing by default (Rs 0).
+  billable        Boolean   @default(false)
+  // MAIL_ARCHIVE | UPLOAD | PENDING ("basis mail to be attached")
+  basisKind       String    @default("PENDING") @map("basis_kind")
+  basisThreadId   String?   @map("basis_thread_id")
+  basisSubject    String?   @map("basis_subject")
+  basisFrom       String?   @map("basis_from")
+  basisMailDate   DateTime? @map("basis_mail_date")
+  basisDocumentId Int?      @map("basis_document_id")
+  createdByName   String?   @map("created_by_name")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  receipts ReworkReceipt[]
+  costs    ReworkCost[]
+
+  @@index([parentOrderId], map: "rework_orders_parent_idx")
+  @@map("rework_orders")
+}
+
+model ReworkReceipt {
+  id            Int         @id @default(autoincrement())
+  reworkId      Int         @map("rework_id")
+  rework        ReworkOrder @relation(fields: [reworkId], references: [id], onDelete: Cascade)
+  receiptDate   DateTime    @map("receipt_date") @db.Date
+  challanNo     String?     @map("challan_no")
+  // [{markNo, nos, kg}]
+  items         Json        @default("[]")
+  wtKg          Decimal?    @map("wt_kg") @db.Decimal(14, 3)
+  remarks       String?
+  createdByName String?     @map("created_by_name")
+  createdAt     DateTime    @default(now()) @map("created_at")
+
+  @@index([reworkId], map: "rework_receipts_rework_idx")
+  @@map("rework_receipts")
+}
+
+model ReworkCost {
+  id            Int         @id @default(autoincrement())
+  reworkId      Int         @map("rework_id")
+  rework        ReworkOrder @relation(fields: [reworkId], references: [id], onDelete: Cascade)
+  // JOB_WORK | TRANSPORT_IN | TRANSPORT_OUT | OTHER
+  kind          String
+  costDate      DateTime    @map("cost_date") @db.Date
+  amount        Decimal     @db.Decimal(14, 2)
+  ref           String?
+  note          String?
+  createdByName String?     @map("created_by_name")
+  createdAt     DateTime    @default(now()) @map("created_at")
+
+  @@index([reworkId], map: "rework_costs_rework_idx")
+  @@map("rework_costs")
+}
+
+// Offer auto-send (Puja 01-12-2026): "Hold for Puja" for every docket of a party.
+model OfferPartyHold {
+  id            Int      @id @default(autoincrement())
+  partyKey      String   @unique @map("party_key")
+  partyName     String   @map("party_name")
+  reason        String?
+  createdByName String?  @map("created_by_name")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@map("offer_party_holds")
+}
+
+// Every offer generated for sending to the party: check report, PDF (S3), send result.
+model OfferSend {
+  id            Int       @id @default(autoincrement())
+  docketId      Int       @map("docket_id")
+  docketNo      String?   @map("docket_no")
+  partyName     String?   @map("party_name")
+  bomCheckRunId Int?      @map("bom_check_run_id")
+  // AUTO (all checks passed) | PUJA_APPROVED
+  mode          String
+  // SENT | WOULD_SEND (OFFER_AUTO_SEND off) | HELD | FAILED
+  status        String
+  reason        String?
+  toEmails      String?   @map("to_emails")
+  ccEmails      String?   @map("cc_emails")
+  fileName      String?   @map("file_name")
+  s3Key         String?   @map("s3_key")
+  contentHash   String?   @map("content_hash")
+  offerValue    Decimal?  @map("offer_value") @db.Decimal(16, 2)
+  checkReport   Json      @default("{}") @map("check_report")
+  messageId     String?   @map("message_id")
+  error         String?
+  decidedByName String?   @map("decided_by_name")
+  sentAt        DateTime? @map("sent_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  @@index([docketId, id], map: "offer_sends_docket_idx")
+  @@index([createdAt], map: "offer_sends_created_idx")
+  @@map("offer_sends")
 }
 
 // Snapshot of the quotation lines at PO time, so later quotation edits do not change the order.
@@ -599,6 +728,8 @@ model PlanSettings {
   rmBlockedSuppliers String @default("Sanjay Steel") @map("rm_blocked_suppliers")
   // BOM auto-check (Puja 01-12-2026): who gets the failed checks and approves them.
   bomCheckApproverEmail String @default("puja.agarwal@laserpowerinfra.com") @map("bom_check_approver_email")
+  // Offer auto-send (Puja 01-12-2026): OFF = offers are generated and logged as "would send", never mailed.
+  offerAutoSend    Boolean  @default(false) @map("offer_auto_send")
   confirmed        Boolean  @default(false)
   updatedByName    String?  @map("updated_by_name")
   updatedAt        DateTime @default(now()) @updatedAt @map("updated_at")

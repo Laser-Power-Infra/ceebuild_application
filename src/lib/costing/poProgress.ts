@@ -40,7 +40,7 @@ export const ACCEPTED_DECISIONS = ['ACCEPTED', 'ACCEPTED_REPLANNED', 'DEBIT_NOTE
 /** Dispatched share at or above which the order counts as fully dispatched. */
 export const FULL_DISPATCH_SHARE = 0.98;
 
-export const COST_CATEGORIES = ['RM', 'RM_STOCK', 'FAB', 'GALV', 'FREIGHT', 'INSP_PACK', 'BOUGHT_OUT'] as const;
+export const COST_CATEGORIES = ['RM', 'RM_STOCK', 'FAB', 'GALV', 'FREIGHT', 'INSP_PACK', 'BOUGHT_OUT', 'REWORK'] as const;
 export type CostCategory = (typeof COST_CATEGORIES)[number];
 export const COST_LABELS: Record<CostCategory, string> = {
   RM: 'Raw material (received)',
@@ -50,6 +50,7 @@ export const COST_LABELS: Record<CostCategory, string> = {
   FREIGHT: 'Freight out',
   INSP_PACK: 'Inspection + packing',
   BOUGHT_OUT: 'Bought-out / N&B',
+  REWORK: 'Rework (job work, transport)',
 };
 
 /** ACTUAL = quantity and value from an entry; STANDARD = actual quantity x master rate (no actual cost entry); ETC = estimate to complete. */
@@ -165,6 +166,16 @@ export interface PoProgressInput {
   fallbackPoValue: number | null;
   deliveryDue: string | null;
   paymentTermsDays: number;
+  /** Rework orders of this PO (Puja 30-11): job work, transport both ways – actual cost booked against this PO. */
+  reworkCosts?: ReworkCostIn[];
+}
+
+export interface ReworkCostIn {
+  /** e.g. "Rework RW-UA25Y-00013-1: job work". */
+  ref: string;
+  date: string;
+  amount: number;
+  note: string | null;
 }
 
 export interface Projection {
@@ -424,6 +435,13 @@ export function computePoProgress(input: PoProgressInput): PoProgressResult {
     }
   }
   if (exWorks) notes.push('No destination state: ex-works, no freight.');
+
+  // ---- Rework of this PO (Puja 30-11): actual cost of the rework orders, booked here (the rework order bills Rs 0).
+  for (const r of input.reworkCosts ?? []) {
+    if (!(r.amount > 0)) continue;
+    push({ category: 'REWORK', basis: 'ACTUAL', date: r.date, kg: 0, amount: r2(r.amount), ref: r.ref, rates: [], note: r.note });
+  }
+  if (input.reworkCosts?.length) notes.push(`Rework cost of Rs ${r2(sum(input.reworkCosts, (r) => Math.max(0, r.amount)))} booked against this PO (rework orders bill Rs 0).`);
   notes.push('Freight, inspection, packing and bought-out have no actual cost entry in the app: standard (master rate x dispatched kg).');
 
   // ---- Estimate to complete (Costing Master as on today).

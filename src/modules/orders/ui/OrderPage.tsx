@@ -28,6 +28,8 @@ import { ChangeDocket } from './ChangeDocket';
 import { CancelOrder } from './CancelOrder';
 import { clientLabel, orderRefFlags, projectRef } from '@/lib/orders/clientRef';
 import { InspectionCallsPanel } from '@/modules/inspection/ui/InspectionCallsPanel';
+import { ParentReworks, ReworkPanel } from '@/modules/rework/ui/ReworkPanel';
+import { REWORK_ORDER_STATUSES } from '../columns';
 
 // Business-process order: plan -> make -> inspect/galvanise -> ship -> bill.
 const TABS: { key: OrderTab; label: string }[] = [
@@ -48,6 +50,18 @@ const TABS: { key: OrderTab; label: string }[] = [
   { key: 'quotation', label: 'Quotation lines' },
 ];
 const REGISTER_TABS: OrderTab[] = ['stage', 'galv', 'inspection', 'di', 'dispatch'];
+/** Steps of a rework order: its own steps, then the normal execution steps (no BOM / RM / billing). */
+const REWORK_STEPS: readonly string[] = [
+  ...REWORK_ORDER_STATUSES.filter((x) => x !== 'Rework – cancelled'),
+  'In production',
+  'Stage inspected',
+  'At galvanising',
+  'Galvanised',
+  'Inspected',
+  'DI issued',
+  'Part dispatched',
+  'Dispatched',
+];
 
 export function OrderPage({ initial, role }: { initial: OrderDetail; role: string }) {
   const router = useRouter();
@@ -77,17 +91,29 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
   const refFlags = orderRefFlags(order);
   const step = ORDER_STATUSES.indexOf(order.status as (typeof ORDER_STATUSES)[number]);
   // The hold is a pause, not a step: shown in the bar only while the order is on hold.
-  const steps = ORDER_STATUSES.map((s, i) => ({ s, i })).filter(({ s }) => s !== HOLD_STATUS || order.status === HOLD_STATUS);
+  // Rework orders (Puja 30-11) show their rework steps; PO orders never do.
+  const rework = order.orderType === 'REWORK';
+  const steps = ORDER_STATUSES.map((s, i) => ({ s, i }))
+    .filter(({ s }) => s !== HOLD_STATUS || order.status === HOLD_STATUS)
+    .filter(({ s }) => (rework ? REWORK_STEPS.includes(s) || s === order.status : !REWORK_ORDER_STATUSES.includes(s)));
 
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-start gap-4">
         <div>
           <p className="text-xs font-bold text-slate-500">
-            <a href="/orders" className="hover:underline">Orders</a> / PO {order.poNumber}
+            <a href="/orders" className="hover:underline">Orders</a> / {rework ? `Rework ${order.poNumber}` : `PO ${order.poNumber}`}
           </p>
           <h1 className="text-xl font-semibold text-slate-900">
-            PO {order.poNumber} <span className="text-base font-bold text-slate-500">· {clientLabel(order)}</span>
+            {rework ? (
+              <>
+                <span className="mr-2 rounded bg-violet-600 px-2 py-0.5 align-middle text-xs font-bold text-white">Rework</span>
+                {order.poNumber} (PO {order.parentPo ?? '–'})
+              </>
+            ) : (
+              <>PO {order.poNumber}</>
+            )}{' '}
+            <span className="text-base font-bold text-slate-500">· {clientLabel(order)}</span>
           </h1>
           <p className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
             State: {order.state ?? <span className="rounded bg-rose-100 px-1.5 font-semibold text-rose-800">State missing</span>}
@@ -172,6 +198,9 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
           Indent job: {order.jobNote?.split(/\r?\n/)[0]}
         </button>
       )}
+
+      {rework && <ReworkPanel orderId={order.id} role={role} onChanged={reloadOrder} />}
+      {!rework && order.reworks.length > 0 && <ParentReworks orderId={order.id} role={role} />}
 
       <div className="flex flex-wrap gap-3">
         <Kpi label="Quoted MT" value={fmtNum(order.quotedMt, 3)} />

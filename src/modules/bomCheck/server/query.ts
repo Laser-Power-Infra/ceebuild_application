@@ -118,7 +118,7 @@ export async function decideBomCheck(runId: number, decision: 'APPROVE' | 'SEND_
     if (!r) throw new UserError('BOM check run not found.');
     return currentFingerprint(r.docketId);
   })();
-  return prisma.$transaction(async (tx) => {
+  const decided = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM bom_check_runs WHERE id = ${runId} FOR UPDATE`;
     const r = (await tx.bomCheckRun.findUnique({ where: { id: runId } }))!;
     const block = approveBlocker({ status: r.status, hardFail: decision === 'APPROVE' ? r.hardFail : false, stale: fp !== null && fp !== r.fingerprint, superseded: r.supersededById !== null });
@@ -127,6 +127,15 @@ export async function decideBomCheck(runId: number, decision: 'APPROVE' | 'SEND_
     await tx.bomCheckRun.update({ where: { id: runId }, data: { status, decidedByName: user.name, decidedAt: new Date(), decisionRemarks: rem || null } });
     await tx.editLog.create({ data: { tableName: 'bom_check_runs', recordId: runId, fieldName: 'status', oldValue: r.status, newValue: `${status}${rem ? ` – ${rem}` : ''}`, ...auditUser(user) } });
     if (status === 'APPROVED_PUJA') await confirmBoms(tx, (r.bomIds as number[]) ?? [], `${user.name} (BOM check)`, runId);
-    return { id: runId, status };
+    return { id: runId, status, docketId: r.docketId };
   });
+  // Puja 01-12: her Approve generates the offer and sends it to the party (OFFER_AUTO_SEND decides the mail).
+  let offer: string | null = null;
+  if (decided.status === 'APPROVED_PUJA') {
+    const { processOffer } = await import('@/modules/offer/server/send');
+    offer = await processOffer(decided.docketId, runId, 'PUJA_APPROVED', user.name)
+      .then((x) => (x.skipped ? `offer: ${x.skipped}` : `offer ${x.decision.action === 'SEND' ? 'sent' : x.decision.action === 'WOULD_SEND' ? 'generated – would send (auto-send OFF)' : 'held'}: ${x.decision.reason}`))
+      .catch((e: Error) => `offer not generated: ${e.message.slice(0, 200)}`);
+  }
+  return { id: decided.id, status: decided.status, offer };
 }
