@@ -144,8 +144,57 @@ async function fetchFile(url: string) {
   return r2;
 }
 
+// Raw SQL on purpose: the script then works with any generated Prisma client (the table is ours alone).
+interface Stored {
+  type: string;
+  legacyId: string;
+  project: string | null;
+  mark: string | null;
+  sourceUrl: string;
+  saveAs: string;
+  s3Key: string | null;
+  contentType: string | null;
+  bytes: number | null;
+  status: string;
+  failReason: string | null;
+  attempts: number;
+}
+
+function loadRows(one?: Row): Promise<Stored[]> {
+  const cols = `type, legacy_id AS "legacyId", project, mark, source_url AS "sourceUrl", save_as AS "saveAs", s3_key AS "s3Key", content_type AS "contentType", bytes, status, fail_reason AS "failReason", attempts`;
+  return one
+    ? prisma.$queryRawUnsafe<Stored[]>(`SELECT ${cols} FROM legacy_file_downloads WHERE type = $1 AND legacy_id = $2`, one.type, one.legacyId)
+    : prisma.$queryRawUnsafe<Stored[]>(`SELECT ${cols} FROM legacy_file_downloads ORDER BY type, project, legacy_id`);
+}
+
+interface Result {
+  project: string | null;
+  mark: string | null;
+  sourceUrl: string;
+  saveAs: string;
+  s3Key: string | null;
+  contentType: string | null;
+  bytes: number | null;
+  sha256: string | null;
+  status: string;
+  failReason: string | null;
+  attempts: number;
+  downloadedAt: Date | null;
+}
+
+async function saveRow(row: Row, d: Result) {
+  await prisma.$executeRawUnsafe(
+    `INSERT INTO legacy_file_downloads (type, legacy_id, project, mark, source_url, save_as, s3_key, content_type, bytes, sha256, status, fail_reason, attempts, downloaded_at, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW())
+     ON CONFLICT (type, legacy_id) DO UPDATE SET project = EXCLUDED.project, mark = EXCLUDED.mark, source_url = EXCLUDED.source_url, save_as = EXCLUDED.save_as,
+       s3_key = EXCLUDED.s3_key, content_type = EXCLUDED.content_type, bytes = EXCLUDED.bytes, sha256 = EXCLUDED.sha256, status = EXCLUDED.status,
+       fail_reason = EXCLUDED.fail_reason, attempts = EXCLUDED.attempts, downloaded_at = EXCLUDED.downloaded_at, updated_at = NOW()`,
+    row.type, row.legacyId, d.project, d.mark, d.sourceUrl, d.saveAs, d.s3Key, d.contentType, d.bytes, d.sha256, d.status, d.failReason, d.attempts, d.downloadedAt,
+  );
+}
+
 async function processRow(row: Row, stats: Record<string, number>) {
-  const prev = await prisma.legacyFileDownload.findUnique({ where: { type_legacyId: { type: row.type, legacyId: row.legacyId } } });
+  const prev = (await loadRows(row)).at(0);
   if (prev?.status === 'OK' && prev.sourceUrl === row.sourceUrl && prev.s3Key) {
     stats.skipped++;
     return;
@@ -165,7 +214,7 @@ async function processRow(row: Row, stats: Record<string, number>) {
         await putObject(key, r.body, det.contentType);
         const sha256 = crypto.createHash('sha256').update(r.body).digest('hex');
         const data = { ...base, s3Key: key, contentType: det.contentType, bytes: r.body.length, sha256, status: 'OK', failReason: null, attempts, downloadedAt: new Date() };
-        await prisma.legacyFileDownload.upsert({ where: { type_legacyId: { type: row.type, legacyId: row.legacyId } }, create: { type: row.type, legacyId: row.legacyId, ...data }, update: data });
+        await saveRow(row, data);
         stats.ok++;
         stats.bytes += r.body.length;
         return;
@@ -178,7 +227,7 @@ async function processRow(row: Row, stats: Record<string, number>) {
     }
   }
   const data = { ...base, status: 'FAILED', failReason: reason, attempts, s3Key: null, contentType: null, bytes: null, sha256: null, downloadedAt: null };
-  await prisma.legacyFileDownload.upsert({ where: { type_legacyId: { type: row.type, legacyId: row.legacyId } }, create: { type: row.type, legacyId: row.legacyId, ...data }, update: data });
+  await saveRow(row, data);
   stats.failed++;
   console.log(`FAILED ${row.type} ${row.legacyId} ${row.saveAs}: ${reason}`);
 }
@@ -210,7 +259,7 @@ async function run() {
 }
 
 async function report(dir: string) {
-  const all = await prisma.legacyFileDownload.findMany({ orderBy: [{ type: 'asc' }, { project: 'asc' }, { legacyId: 'asc' }] });
+  const all = await loadRows();
   const label = (t: string) => (t === 'DRAWING' ? 'Drawings' : 'Job cards');
   const mb = (b: number) => (b / 1048576).toFixed(1) + ' MB';
   const lines: string[] = ['# Step 14 – legacy drawings and job cards downloaded into app storage', '', `Generated ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC from table \`legacy_file_downloads\` (script \`scripts/legacy_download_files.ts\`).`, ''];
