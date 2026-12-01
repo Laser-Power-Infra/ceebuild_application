@@ -60,7 +60,7 @@ const logoBytes = (() => {
   };
 })();
 
-/** PDF lines exactly as the page prints them (internal flags dropped). */
+/** PDF lines exactly as the page prints them: the rate column shows the rate only (no working, no manual / unit warnings). */
 export function pdfLines(items: OfferLine[]): OfferPdfLine[] {
   const inr = (n: number) => n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   return items.map((i) => ({
@@ -71,7 +71,6 @@ export function pdfLines(items: OfferLine[]): OfferPdfLine[] {
     qty: i.qty || '-',
     uom: i.uom || '-',
     rate: i.offer && !i.offer.mismatch && !i.offer.same && i.offer.rate !== null ? inr(i.offer.rate) : i.price || '-',
-    working: i.offer?.working && !i.offer.mismatch ? i.offer.working.split(';')[0] : null,
     unitOfQtn: i.uomOfQtn || (i.unitWtOfMemberKg as string | null) || i.uom || '-',
     value: i.offer?.value ?? null,
   }));
@@ -88,6 +87,22 @@ export async function offerPdf(docketId: number) {
     logoPng: logoBytes(),
   });
   return { bytes, fileName: offerPdfName({ docketNo: d.docketNoQtnNo, id: d.id, partyName: d.partyName }), data };
+}
+
+/**
+ * Read-only: what the offer auto-send would do for a docket given a BOM check status (dry runs).
+ * Writes nothing, renders nothing, mails nothing.
+ */
+export async function previewOffer(docketId: number, checkStatus: string, mode: OfferMode = 'AUTO') {
+  const data = await loadOfferData(docketId);
+  if (!data) throw new UserError('Docket not found.');
+  const d = data.docket;
+  const pk = partyKey(d.partyName);
+  const [partyHold, globalOn, emails] = await Promise.all([pk ? prisma.offerPartyHold.findUnique({ where: { partyKey: pk } }) : null, offerAutoSendOn(), partyEmails(docketId, d.offerEmail)]);
+  const blockers = offerBlockers(data.items, isFinish);
+  const decision = decideOffer({ mode, checkStatus, checkCurrent: true, globalOn, docketHold: d.offerHoldForPuja ? { reason: d.offerHoldReason } : null, partyHold: partyHold ? { reason: partyHold.reason } : null, blockers, to: emails.to, mailGuard: offerMailGuard() });
+  const value = Math.round(data.items.reduce((a, i) => a + (i.offer?.value ?? 0), 0) * 100) / 100;
+  return { decision, blockers, to: emails.to, toSource: emails.source, value, lines: data.items.length, globalOn };
 }
 
 export interface ProcessResult {

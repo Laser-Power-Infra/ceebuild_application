@@ -29,9 +29,8 @@ export interface OfferPdfLine {
   hsn: string;
   qty: string;
   uom: string;
+  /** The rate only (as the page since 01-12: no working, no warnings). */
   rate: string;
-  /** kg working under the rate (first part only, as on the page). */
-  working: string | null;
   unitOfQtn: string;
   value: number | null;
 }
@@ -280,8 +279,7 @@ export async function renderOfferPdf(input: OfferPdfInput): Promise<Uint8Array> 
       }
       if (col.key === 'rate') {
         const main = wrap(a!, ln.rate || '-', w, size, true);
-        const wk = ln.working ? wrap(a!, ln.working, w, size - 1) : [];
-        return { lines: [...main, ...wk], bold: [...main.map(() => true), ...wk.map(() => false)] };
+        return { lines: main, bold: main.map(() => true) };
       }
       if (col.key === 'value') return { lines: [ln.value !== null ? inrPdf(ln.value) : '-'], bold: [true] };
       const v = String(ln[col.key as keyof OfferPdfLine] ?? '') || '-';
@@ -296,7 +294,7 @@ export async function renderOfferPdf(input: OfferPdfInput): Promise<Uint8Array> 
       const cl = cells[ci];
       cl.lines.forEach((l, li) => {
         const tx = col.align === 'center' ? x + col.w / 2 : col.align === 'right' ? x + col.w - 1 : x + 1;
-        const small = (col.key === 'ourItem' || col.key === 'rate') && !cl.bold[li];
+        const small = col.key === 'ourItem' && !cl.bold[li];
         a!.text(l, tx, y - 3.1 - li * lead, { size: small ? size - 0.8 : size, bold: cl.bold[li], color: col.key === 'ourItem' && cl.bold[li] ? NAVY : small ? GREYTXT : undefined, align: col.align });
       });
       x += col.w;
