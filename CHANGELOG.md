@@ -2,6 +2,15 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-01
+
+- **Legacy drawings and job cards downloaded into app storage (Puja 30-11, step 14).**
+  - Script `scripts/legacy_download_files.ts` reads the download list (tab "7 Downloads" of `Legacy_Load_Complete_Mapping_30-11.xlsx`: 1,312 drawings – WorkOnGrid object-storage / AppSheet links – and 1,089 job cards – register "Print Button" Google Drive links) and stores each file in S3 as `legacy/drawings/<Save as>.<ext>` / `legacy/jobcards/<Save as>.<ext>` (extension from magic bytes, else file name / content type). Drive links go through `uc?export=download` with the virus-scan confirm page; no user credentials are used ("Drive login required" / "Drive file not found (deleted)" are logged as failures). 4 at a time, polite delay, 60 s timeout, 2 retries on network / 5xx / 429. Re-runnable: a file already stored from the same link is skipped; failures are tried again. One edit_logs row per run. `--report <dir>` writes `report_step14_downloads.md` + `report_step14_failures.xlsx` from the table.
+  - New table `legacy_file_downloads` (type DRAWING / JOB_CARD, legacy id, project, mark, source URL, save-as, S3 key, content type, bytes, sha256, status OK / FAILED, fail reason, attempts, downloaded at). Migration `20261201100000_legacy_file_downloads`.
+  - Screen: Orders & Planning → Legacy Drawings & Job Cards (`/planning/legacy-files`): counts and size per type, failures by reason, filters (type, status, project, mark, search), app order link where an order has the same project, open the stored file (`/api/legacy-files/<id>`, signed in, drawings.file), old link for reference, xlsx export of the filtered list and of the failure log (`/api/legacy-files/export?status=FAILED`).
+  - TODO: copy to the Drive backup folder – needs server-side Drive credentials (none yet).
+  - Test: `tests/legacyFiles.test.ts`; open `/planning/legacy-files`, filter project "AIIB - NAGAON A - LOT I", open SC-1.
+
 ## 2026-11-30
 
 - **Drawings for approval (our GA drawing submitted to the client).**
