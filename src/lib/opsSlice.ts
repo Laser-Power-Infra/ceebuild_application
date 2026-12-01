@@ -45,7 +45,8 @@ export type OrderTab =
   | 'dispatch'
   | 'qap'
   | 'billing'
-  | 'quotation';
+  | 'quotation'
+  | 'mails';
 
 interface OpsState {
   tables: Record<string, TableState>;

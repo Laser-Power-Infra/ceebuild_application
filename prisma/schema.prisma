@@ -255,6 +255,7 @@ model Order {
 
   poLines              OrderPoLine[]
   documents            OrderDocument[]
+  mailThreads          OrderMailThread[]
   lines                OrderLine[]
   rmIndents            RmIndent[]
   rmReceipts           RmReceipt[]
@@ -701,12 +702,12 @@ model PlanSettings {
   // Supply tolerance on ordered length: +0 / +tolPlusMm. Never negative.
   tolPlusMm        Int      @default(20) @map("tol_plus_mm")
   bufferPct        Decimal  @default(0) @map("buffer_pct") @db.Decimal(6, 2)
-  // RM receipt re-plan: max extra scrap % (vs planned pattern) for "Accept – re-planned".
+  // RM receipt re-plan: max extra scrap % (vs planned pattern) for "Accept â€“ re-planned".
   replanScrapLimitPct Decimal @default(2) @map("replan_scrap_limit_pct") @db.Decimal(5, 2)
   minOffcutMm      Int      @default(300) @map("min_offcut_mm")
   // A mark gets its own custom bar length only when it needs at least this many such bars.
   customMinBars    Int      @default(5) @map("custom_min_bars")
-  // Rev 2 §10 length rule: a piece length (all marks together) gets a custom bar when it needs at
+  // Rev 2 Â§10 length rule: a piece length (all marks together) gets a custom bar when it needs at
   // least this many metres and 2+ pieces fit; 6000 mm exact multiples stay custom. 0 = old mark rule.
   customMinMetres  Int      @default(0) @map("custom_min_metres")
   // Red-flag thresholds (days) for the overview.
@@ -1114,14 +1115,14 @@ model CostRate {
   unit          String
   effectiveFrom DateTime @map("effective_from") @db.Date
   source        String?
-  // Rev 2 §4.1: ESTIMATE | QUOTE | PO | GRN | ACTUAL (null = not stated; legacy "INTERIM" source = ESTIMATE)
+  // Rev 2 Â§4.1: ESTIMATE | QUOTE | PO | GRN | ACTUAL (null = not stated; legacy "INTERIM" source = ESTIMATE)
   rateType      String?   @map("rate_type")
   supplier      String?
   // Optional end of validity; the next version's effective date ends it anyway.
   validTo       DateTime? @map("valid_to") @db.Date
   // Update frequency set by Puja (days, e.g. 7 weekly, 30 monthly); overdue = effective_from + freq < today.
   updateFreqDays Int?     @map("update_freq_days")
-  // Who keeps the rate up to date (e.g. Purchase – Baptu).
+  // Who keeps the rate up to date (e.g. Purchase â€“ Baptu).
   owner         String?
   createdById   Int?     @map("created_by_id")
   createdByName String?  @map("created_by_name")
@@ -1330,7 +1331,7 @@ model ItemCosting {
   @@map("item_costings")
 }
 
-// Rev 2 §11: frozen quotation as sent / approved. Never changed after it is written; a new revision
+// Rev 2 Â§11: frozen quotation as sent / approved. Never changed after it is written; a new revision
 // is a new row. Holds the docket, every item and price, the costings and the rates in force.
 model QuotationSnapshot {
   id            Int      @id @default(autoincrement())
@@ -1352,7 +1353,7 @@ model QuotationSnapshot {
   @@map("quotation_snapshots")
 }
 
-// Rev 2 §8 seed from the Power BI exports (later the daily Power Automate / n8n feed). Incremental:
+// Rev 2 Â§8 seed from the Power BI exports (later the daily Power Automate / n8n feed). Incremental:
 // rows are keyed by a hash of their content and never deleted.
 model ErpPoLine {
   id        Int       @id @default(autoincrement())
@@ -1395,7 +1396,7 @@ model ErpIndentLine {
   @@map("erp_indent_lines")
 }
 
-// FREIGHT HISTORY RECORD (FO table), the base of the Freight Master lanes (§5).
+// FREIGHT HISTORY RECORD (FO table), the base of the Freight Master lanes (Â§5).
 model FreightHistory {
   id           Int       @id @default(autoincrement())
   rowHash      String    @unique @map("row_hash")
@@ -1422,7 +1423,7 @@ model FreightHistory {
   @@map("freight_history")
 }
 
-// Rev 2 §2 (enquiry automation, stage 1): every mail to info@ read by n8n + Gemini. An ENQUIRY creates
+// Rev 2 Â§2 (enquiry automation, stage 1): every mail to info@ read by n8n + Gemini. An ENQUIRY creates
 // a docket (or links to the existing one); anything else is recorded so it is not read again.
 model EnquiryIntake {
   id             Int       @id @default(autoincrement())
@@ -1458,7 +1459,7 @@ model EnquiryIntake {
   @@map("enquiry_intakes")
 }
 
-// Rev 2 §10 store stock (usable offcuts, spare full bars) used before ordering new bars.
+// Rev 2 Â§10 store stock (usable offcuts, spare full bars) used before ordering new bars.
 // Deducted only when an indent is ISSUED (reservedIndentNo = that indent).
 model RmStoreStock {
   id               Int      @id @default(autoincrement())
@@ -1572,7 +1573,7 @@ model FabDrawingIssue {
   @@map("fab_drawing_issues")
 }
 
-// Rev 2 §6: a value of one field of a master record (section, machine, planning setting) from a date.
+// Rev 2 Â§6: a value of one field of a master record (section, machine, planning setting) from a date.
 // The master row holds today's value; "as on <date>" reads the latest version on or before the date.
 model MasterVersion {
   id            Int      @id @default(autoincrement())
@@ -2377,7 +2378,7 @@ model PartCodeMark {
 
 // Daily production entry from the shop floor phone screen (Puja 30-11, items 10 + 6).
 // MAPPED = split to marks (production_logs row log_id -> production_entries with that log_id);
-// MANUAL = the order's BOM was not loaded, mark + length typed: "Manual – to be mapped".
+// MANUAL = the order's BOM was not loaded, mark + length typed: "Manual â€“ to be mapped".
 model DailyProductionEntry {
   id            Int       @id @default(autoincrement())
   entryDate     DateTime  @map("entry_date") @db.Date
@@ -3123,4 +3124,38 @@ model VendorMessage {
   @@index([noticeId], map: "vendor_messages_notice_idx")
   @@index([status], map: "vendor_messages_status_idx")
   @@map("vendor_messages")
+}
+
+// Order -> Mail threads (Puja 01-12-2026): Gmail threads of an order, mapped by the matcher (PO no.,
+// docket no., project in the subject, client domain), by n8n (/api/n8n/order-mail-threads) or by hand.
+model OrderMailThread {
+  id             Int       @id @default(autoincrement())
+  orderId        Int       @map("order_id")
+  order          Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  threadId       String    @map("thread_id")
+  subject        String?
+  participants   String?
+  firstDate      DateTime? @map("first_date")
+  lastDate       DateTime? @map("last_date")
+  lastSender     String?   @map("last_sender")
+  msgCount       Int?      @map("msg_count")
+  // Enquiry/Offer | PO/Order | Drawings | QAP | Inspection | Dispatch | Billing | Supplier | Internal
+  category       String
+  categoryManual Boolean   @default(false) @map("category_manual")
+  // AUTO (matcher / script) | N8N | MANUAL (pasted link) | SEED
+  source         String
+  // PO, DOCKET, PROJECT, DOMAIN, MANUAL (comma list)
+  matchReason    String?   @map("match_reason")
+  note           String?
+  // "No reply needed" pressed: the awaiting-our-reply flag clears until a newer mail comes.
+  noReplyAt      DateTime? @map("no_reply_at")
+  // Removed by hand: hidden, and the matcher does not add it back.
+  removed        Boolean   @default(false)
+  createdByName  String?   @map("created_by_name")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  @@unique([orderId, threadId])
+  @@index([threadId])
+  @@map("order_mail_threads")
 }
