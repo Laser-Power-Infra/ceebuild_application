@@ -2437,6 +2437,7 @@ model PartyAlias {
 
   @@index([partyId], map: "party_aliases_party_idx")
   @@map("party_aliases")
+}
 
 // Legacy drawings / job cards copied from their old links into S3 (Puja 30-11, step 14).
 // Filled by scripts/legacy_download_files.ts; shown on /planning/legacy-files.
