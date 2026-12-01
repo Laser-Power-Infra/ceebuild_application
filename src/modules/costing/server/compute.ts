@@ -77,6 +77,9 @@ export interface SavedCosting {
   createdByName: string | null;
   createdAt: string;
   okToApply: boolean;
+  /** Rate in the enquiry unit (per m / set / no. / kg / MT) from the saved offer; null when not worked out. */
+  offerUnit: string | null;
+  offerRate: number | null;
 }
 
 /** Last quoted structure price per kg for the same item type on another docket (variance check). */
@@ -339,6 +342,8 @@ export async function listCostings(itemId: number): Promise<SavedCosting[]> {
     createdByName: c.createdByName,
     createdAt: c.createdAt.toISOString(),
     okToApply: !!(c.flags as { ok?: boolean } | null)?.ok,
+    offerUnit: (c.detail as { offer?: { unit?: string | null } } | null)?.offer?.unit ?? null,
+    offerRate: (c.detail as { offer?: { rate?: number | null } } | null)?.offer?.rate ?? null,
   }));
 }
 
