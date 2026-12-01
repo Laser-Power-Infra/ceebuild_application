@@ -303,12 +303,17 @@ export function costingSheetModel({ header: h, detail: d, bomLines }: SheetInput
   // ---- offer in the enquiry unit
   const f = res.discount ? res.discount.factor : 1;
   const o = d.offer ?? legacyOffer(d, h, f);
+  // Per set only when the enquiry is in sets / nos; an enquiry in m / kg / MT shows its own unit (CEE-000540).
+  const perSetUnit = !o?.unit || o.unit === "SET" || o.unit === "NOS";
   const offer: [string, string][] = [
-    ['Sets', `${num(sets, 3)}${d.setsBasis ? ` (${d.setsBasis.toLowerCase()})` : ''}`],
+    perSetUnit
+      ? ["Sets", `${num(sets, 3)}${d.setsBasis ? ` (${d.setsBasis.toLowerCase()})` : ""}`]
+      : ["Quantity", `${num(sets, 3)} ${UNIT_WORD[o!.unit as string] ?? ""}`.trim()],
     [`Selling Rs/kg (${basis})`, inrFmt(r2(res.structure.sellPerKg * f))],
-    ['Selling Rs/MT', inrFmt(r2(res.structure.sellPerKg * f * 1000), 0)],
-    ['Rs/set (structure)', res.perSet ? inrFmt(r2(res.perSet.sell * f)) : sets > 0 && kg > 0 ? inrFmt(r2(r2(res.structure.sellPerKg * f) * r3(kg / sets))) : '–'],
+    ["Selling Rs/MT", inrFmt(r2(res.structure.sellPerKg * f * 1000), 0)],
   ];
+  if (perSetUnit) offer.push(["Rs/set (structure)", res.perSet ? inrFmt(r2(res.perSet.sell * f)) : sets > 0 && kg > 0 ? inrFmt(r2(r2(res.structure.sellPerKg * f) * r3(kg / sets))) : "–"]);
+
   if (o) {
     if (o.mismatch) offer.push(['Offer (enquiry unit)', `BLOCKED – ${o.mismatch}`]);
     else {

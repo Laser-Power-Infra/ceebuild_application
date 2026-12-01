@@ -52,11 +52,26 @@ async function sheetFor(c: CostingRow): Promise<{ model: SheetModel; detail: She
   return { model, detail, docketNo: docket?.docketNoQtnNo ?? item.docketNoQtnNo };
 }
 
+/**
+ * The costing behind the price on the quotation: the applied one; else the latest saved costing whose
+ * offer rate equals the item's quoted price (CEE-000540: a later draft recost must not replace the
+ * quoted Rs 52.63/m in the PDF); else the latest saved.
+ */
+export async function quotedCosting(itemId: number) {
+  const applied = await prisma.itemCosting.findFirst({ where: { itemId, applied: true }, orderBy: { id: 'desc' } });
+  if (applied) return applied;
+  const [item, all] = await Promise.all([
+    prisma.itemTable.findUnique({ where: { id: itemId }, select: { price: true } }),
+    prisma.itemCosting.findMany({ where: { itemId }, orderBy: { id: 'desc' } }),
+  ]);
+  const price = Number(String(item?.price ?? '').replace(/,/g, ''));
+  const match = price > 0 ? all.find((x) => Math.abs(Number((x.detail as { offer?: { rate?: number | null } } | null)?.offer?.rate ?? NaN) - price) < 0.005) : undefined;
+  return match ?? all[0] ?? null;
+}
+
 /** Item costing PDF: ?costing=<id> (must be this item's), else the applied costing, else the latest saved. */
 export async function itemCostingPdf(itemId: number, costingId: number | null, by: string) {
-  const c = costingId
-    ? await prisma.itemCosting.findFirst({ where: { id: costingId, itemId } })
-    : ((await prisma.itemCosting.findFirst({ where: { itemId, applied: true }, orderBy: { id: 'desc' } })) ?? (await prisma.itemCosting.findFirst({ where: { itemId }, orderBy: { id: 'desc' } })));
+  const c = costingId ? await prisma.itemCosting.findFirst({ where: { id: costingId, itemId } }) : await quotedCosting(itemId);
   if (!c) return null;
   const { model, docketNo } = await sheetFor(c);
   const pdf = await renderCostingSheetPdf([model], { title: model.title, generatedBy: by, generatedAt: stamp() });
@@ -75,7 +90,13 @@ export async function docketCostingPdf(docketId: number, by: string) {
   const rows: DocketSummaryRow[] = [];
   let total = 0;
   for (const i of items) {
-    const c = costings.find((x) => x.itemId === i.id && x.applied) ?? costings.find((x) => x.itemId === i.id) ?? null;
+    const price = Number(String(i.price ?? '').replace(/,/g, ''));
+    const mine = costings.filter((x) => x.itemId === i.id);
+    const c =
+      mine.find((x) => x.applied) ??
+      (price > 0 ? mine.find((x) => Math.abs(Number((x.detail as { offer?: { rate?: number | null } } | null)?.offer?.rate ?? NaN) - price) < 0.005) : undefined) ??
+      mine[0] ??
+      null;
     const name = (i.itemNameParty || i.ourItemName || '').slice(0, 90);
     if (!c) {
       rows.push({ itemId: i.id, item: name, qty: `${i.qty ?? ''} ${i.uom ?? ''}`.trim(), costing: 'no BOM costing', ratePerKg: null, offerRate: i.price ? `${i.price} / ${i.uomOfQtn ?? '?'} (typed)` : '–', value: null });

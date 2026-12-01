@@ -995,8 +995,9 @@ function CostingPdfButton({ itemId, role, costings }: { itemId: number; role: st
     <Button
       size="sm"
       variant="outline"
-      onClick={() => window.location.assign(costingPdfHref(itemId, pick.id))}
-      title={`Costing #${pick.id} (${pick.applied ? 'applied' : 'draft'}, rates as on ${pick.quoteDate}) – internal, not for the customer`}
+      // No id: the server picks the costing behind the quoted price (applied, else the one matching the price).
+      onClick={() => window.location.assign(costingPdfHref(itemId))}
+      title="Costing behind the quoted price – internal, not for the customer"
     >
       <FileDown /> Download costing PDF
     </Button>
