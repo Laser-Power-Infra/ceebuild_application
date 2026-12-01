@@ -938,7 +938,7 @@ function CostingCard({ data, bom, canEdit, role, reload, onError }: { data: Data
                 <th className={`${th} text-right`}>VA %</th>
                 <th className={`${th} text-right`}>Sets</th>
                 <th className={`${th} text-right`}>Rs/kg</th>
-                <th className={`${th} text-right`}>Rs/set</th>
+                <th className={`${th} text-right`} title="Rate in the enquiry unit (same unit as the quotation)">Rate (enquiry unit)</th>
                 <th className={`${th} text-right`}>N&amp;B</th>
                 <th className={`${th} text-right`}>Total</th>
                 <th className={th}>By</th>
@@ -954,7 +954,11 @@ function CostingCard({ data, bom, canEdit, role, reload, onError }: { data: Data
                   <td className={`${td} text-right`}>{c.vaPct}</td>
                   <td className={`${td} text-right`}>{inr(c.sets, 3)}</td>
                   <td className={`${td} text-right`}>{inr(c.sellPerKg)}</td>
-                  <td className={`${td} text-right`}>{inr(c.sellPerSet)}</td>
+                  <td className={`${td} text-right`}>
+                    {c.offerRate !== null && c.offerUnit
+                      ? `${inr(c.offerRate)} /${UNIT_WORD[c.offerUnit as keyof typeof UNIT_WORD] ?? c.offerUnit}`
+                      : `${inr(c.sellPerSet)} /set`}
+                  </td>
                   <td className={`${td} text-right`}>{inr(c.nbSellTotal, 0)}</td>
                   <td className={`${td} text-right font-semibold`}>{inr(c.sellTotal, 0)}</td>
                   <td className={td}>{c.createdByName} · {c.createdAt.slice(0, 10)}</td>

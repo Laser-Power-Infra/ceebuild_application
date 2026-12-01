@@ -281,7 +281,8 @@ export default function QuotationPage({ params }: { params: Promise<{ id: string
 
       {/* Internal checks: on screen only (never in the PDF / print). */}
       {(() => {
-        const manual = items.filter((i) => i.manualPrice && !i.manualPrice.approvedBy).length;
+        // Manual-price approval is shown on the docket costing page only (user 01-12: rate only, no warning here).
+        const manual = 0;
         const unit = items.filter((i) => i.offer?.mismatch || (i.offer && !i.offer.same && i.offer.rate !== null)).length;
         const finish = items.filter((i) => !i.separateLine && !isFinish(i.finish)).length;
         if (!manual && !unit && !finish) return null;
@@ -565,22 +566,10 @@ export default function QuotationPage({ params }: { params: Promise<{ id: string
                           </td>
                           <td className="p-1.5 border border-blue-300 text-center font-extrabold text-blue-900">
                             {/* Puja 30-11: rate in the enquiry's unit; kg working beside it; never a silent per-kg rate. */}
-                            {item.offer?.mismatch ? (
-                              <div className="pdf-hide print:hidden text-[9px] font-semibold text-rose-700">Unit mismatch – conversion missing</div>
-                            ) : item.offer && !item.offer.same && item.offer.rate !== null ? (
-                              <>
-                                {inr(item.offer.rate)}
-                                <div className="pdf-hide print:hidden text-[9px] font-semibold text-rose-700">quoted per {item.uomOfQtn} – re-apply in {item.uom}</div>
-                              </>
-                            ) : (
-                              item.price || '-'
-                            )}
-                            {item.offer?.working && !item.offer.mismatch && (
-                              <div className="text-[8.5px] font-medium text-slate-600 leading-tight">{item.offer.working.split(';')[0]}</div>
-                            )}
-                            {item.manualPrice && (
-                              <div className="pdf-hide print:hidden text-[9px] font-semibold text-rose-700">manual – not system costed · Admin approval pending</div>
-                            )}
+                            {/* Rate column shows the rate only – no warnings / working (user 01-12). */}
+                            {item.offer && !item.offer.mismatch && !item.offer.same && item.offer.rate !== null
+                              ? inr(item.offer.rate)
+                              : item.price || '-'}
                           </td>
                           <td className="p-1.5 border border-blue-300 text-center font-bold text-slate-700 whitespace-nowrap">
                             {item.uomOfQtn || item.unitWtOfMemberKg || item.uom || '-'}

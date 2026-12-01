@@ -943,17 +943,6 @@ const DocketGroup = memo(function DocketGroup({ doc, items, showAll, active, cha
       return (
         <div className="flex flex-col">
           {text}
-          <span
-            title="Typed price, not from a BOM costing. Cost it on the costing page, or an Admin approves it."
-            className={cn('mx-2.5 mb-1 w-fit rounded px-1.5 text-[10px] font-semibold', manual.approvedBy ? 'bg-amber-50 text-amber-800' : 'bg-rose-100 text-rose-800')}
-          >
-            manual – not system costed
-            {manual.approvedBy
-              ? ` · approved by ${manual.approvedBy}`
-              : manual.review === 'REJECTED'
-                ? ` · rejected by ${manual.reviewedBy ?? 'Admin'}${manual.remarks ? ` – ${manual.remarks}` : ''}`
-                : ' · Admin approval pending'}
-          </span>
           {ctx.isAdmin && !manual.approvedBy && (
             <button
               type="button"
