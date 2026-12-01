@@ -65,3 +65,6 @@ export function dmy(d: Date | string | null | undefined): string {
 
 /** The dispatch-clearance hold point that blocks dispatch entries. */
 export const DISPATCH_CHECKPOINT = '7.1';
+
+/** The release-for-galvanizing hold point that blocks galvanising OUT challans (Puja 01-12-2026). */
+export const GALV_RELEASE_CHECKPOINT = '4.1';

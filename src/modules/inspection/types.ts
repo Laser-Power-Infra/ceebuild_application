@@ -1,5 +1,7 @@
 /** Client-safe types of the inspection call process (src/modules/inspection). */
 import type { CheckItem, MarkReadiness } from '@/lib/inspection/core';
+import type { QaFlag } from '@/lib/qa/flags';
+import type { QaLotType } from '@/lib/qa/forms';
 
 export type { CheckItem, MarkReadiness };
 
@@ -118,4 +120,6 @@ export interface OrderInspectionView {
   bomMissing: boolean;
   calls: CallView[];
   n8nConfigured: boolean;
+  /** Lot-wise open "TO BE ARRANGED" items (Puja 01-12-2026): block the call for lots holding its marks. */
+  toBeArranged: { key: string; lotType: QaLotType; lotId: number | null; lotLabel: string; flags: QaFlag[] }[];
 }

@@ -1,6 +1,6 @@
 {
   "template_id": "QAP-GI-STRUCTURES",
-  "template_version": "1.0",
+  "template_version": "1.1",
   "description": "Standard QAP stage library for hot-dip galvanised fabricated steel structures (Ceebuild). Text in {braces} is filled from the order record. A row or standard with \"when\" is printed only when that order flag is yes.",
   "standards": [
     ["IS 2062:2011 E250 Grade B*", "Structural steel sections and plates"],
@@ -25,8 +25,8 @@
       "no": 1,
       "title": "Raw material and bought-out items",
       "rows": [
-        {"sl": "1.1", "comp": "Structural steel: {steel_sections}", "char": "Chemical composition and mechanical properties; make", "cls": "CR", "check": "Review of mill test certificate; heat no. correlation; make against {approved_make_clause}", "qty": "100% of heats", "norms": "IS 2062:2011 E250 Gr. B: C ≤ 0.22%, Mn ≤ 1.50%, S ≤ 0.045%, P ≤ 0.045%, CE ≤ 0.41; UTS ≥ 410 MPa; YS ≥ 250 MPa (< 20 mm), ≥ 240 MPa (20–40 mm); elongation ≥ 23%", "rec": "Mill TC; approved-make list", "m": "P", "c": "V"},
-        {"sl": "1.2", "comp": "Structural steel (stock, offcut, untraceable or doubtful lots)", "char": "Chemical and mechanical properties; make", "cls": "CR", "check": "Lab test at NABL lab. Stock steel is used only if its heat no. is traceable to a mill TC and its make is approved; otherwise it is tested", "qty": "1 sample per section size per heat", "norms": "As 1.1. Stock pieces are tagged by order and kept separate from other orders", "rec": "Lab test report; stock issue slip", "m": "P", "c": "W/V"},
+        {"sl": "1.1", "comp": "Structural steel: {steel_sections}", "char": "Chemical composition and mechanical properties; make", "cls": "CR", "check": "Review of mill test certificate; heat no. correlation; make: {approved_make_clause}", "qty": "100% of heats", "norms": "IS 2062:2011 E250 Gr. B: C ≤ 0.22%, Mn ≤ 1.50%, S ≤ 0.045%, P ≤ 0.045%, CE ≤ 0.41; UTS ≥ 410 MPa; YS ≥ 250 MPa (< 20 mm), ≥ 240 MPa (20–40 mm); elongation ≥ 23%", "rec": "Mill TC", "m": "P", "c": "V"},
+        {"sl": "1.2", "comp": "Structural steel (stock, offcut, untraceable or doubtful lots)", "char": "Chemical and mechanical properties; make", "cls": "CR", "check": "Lab test at NABL lab. Stock steel is used only if its heat no. is traceable to a mill TC of a standard make as per IS 2062; otherwise it is tested. An untested lot may be issued to production, flagged \"NABL TEST TO BE ARRANGED\" until the report is uploaded; it is not offered for inspection before that", "qty": "1 sample per section size per heat", "norms": "As 1.1. Stock pieces are tagged by order and kept separate from other orders", "rec": "Lab test report; stock issue slip", "m": "P", "c": "W/V"},
         {"sl": "1.3", "comp": "Structural steel", "char": "Dimensions, unit weight, surface (laminations, pitting, cracks, heavy rust)", "cls": "MA", "check": "Visual and measurement", "qty": "Sampling per IS 2500 Pt 1", "norms": "IS 808, IS 1852 tolerances; unit weight per BOM ({unit_weights})", "rec": "Incoming inspection report", "m": "P", "c": "V"},
         {"sl": "1.4", "when": "has_pipes", "comp": "MS pipes {pipe_sizes}", "char": "Dimensions, wall thickness, TC, make", "cls": "MA", "check": "Measurement; TC review", "qty": "10% per lot", "norms": "IS 1239 Pt 1, medium class", "rec": "TC, inspection report", "m": "P", "c": "V"},
         {"sl": "1.5", "comp": "Welding consumables", "char": "Make, IS 814 classification (or wire and shielding gas for the approved WPS), batch TC, storage and baking", "cls": "MA", "check": "Review and visual", "qty": "Each batch", "norms": "IS 814; compatible with E250 parent metal; baking per maker's instructions", "rec": "Consumable register, TC", "m": "P", "c": "V"},

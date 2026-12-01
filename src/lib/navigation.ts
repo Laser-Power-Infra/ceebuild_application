@@ -98,6 +98,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: 'part-drawings', label: 'Part & Approved Drawings', icon: DraftingCompass, href: '/production/drawings' },
       { key: 'production', label: 'Daily Production', icon: Factory, href: '/production' },
       { key: 'execution', label: 'Inspection & Dispatch', icon: Truck, href: '/execution' },
+      { key: 'qa-instruments', label: 'Calibration Register (F-09)', icon: Ruler, href: '/production/instruments' },
     ],
   },
   {

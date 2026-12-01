@@ -213,7 +213,9 @@ export async function createQapRevision(orderId: number, note: unknown, user: Au
       const changeNote = optStr(note, 300);
       if (!changeNote) throw new UserError('A one-line change note is required.');
       const rev = q.rev + 1;
-      const tpl = q.template.body as unknown as QapTemplateBody;
+      // A new revision picks up the latest wording of its template (older revisions keep theirs).
+      const latest = await latestTemplate(tx, q.template.templateId);
+      const tpl = latest.body;
       const { record } = await effectiveRecord(tx, orderId, { ...q, rev });
       const rec: QapRecord = {
         ...record,
@@ -224,10 +226,55 @@ export async function createQapRevision(orderId: number, note: unknown, user: Au
       rec.status = QAP_STATUS_LABEL[status];
       const pdf = await render(tpl, rec);
       await tx.orderQapRevision.create({ data: { qapId: q.id, rev, status, changeNote, record: json(rec), pdf, createdByName: user.name } });
-      await tx.orderQap.update({ where: { id: q.id }, data: { rev, status, missing: json(missing) } });
+      await tx.orderQap.update({ where: { id: q.id }, data: { rev, status, missing: json(missing), templateRowId: latest.id } });
       await syncCheckpoints(tx, q.id, tpl, rec, user);
-      await audit(tx, user, TABLE, q.id, 'REVISION', q.rev, { rev, changeNote, status, missing });
+      await audit(tx, user, TABLE, q.id, 'REVISION', q.rev, { rev, changeNote, status, missing, template: `${q.template.templateId} v${latest.version}` });
       return { rev, status, missing };
+    },
+    { timeout: 30000 },
+  );
+}
+
+/**
+ * Admin / backfill: record a revision that was issued to the purchaser outside the app (e.g. LCC
+ * CB/QAP/MSDSS/001 Rev 3, 01-12-2026). It is stored as SENT with its own rev no. (may skip numbers),
+ * date, recipients and the issued document ref; rendered from current data + the latest template.
+ */
+export async function recordIssuedRevision(
+  orderId: number,
+  input: { rev: unknown; date: unknown; sentTo: unknown; changeNote: unknown; issuedRef: unknown },
+  user: AuthUser,
+) {
+  return prisma.$transaction(
+    async (tx) => {
+      await lockOrder(tx, orderId);
+      const q = await qapOf(tx, orderId);
+      const rev = Number(input.rev);
+      if (!Number.isInteger(rev) || rev <= q.rev) throw new UserError(`Revision must be a whole number above the current Rev. ${q.rev}.`);
+      const sentDate = reqDate(input.date, 'Issue date');
+      const sentTo = optStr(input.sentTo, 500);
+      if (!sentTo) throw new UserError('Recipients are required.');
+      const changeNote = optStr(input.changeNote, 300);
+      if (!changeNote) throw new UserError('A one-line change note is required.');
+      const issuedRef = optStr(input.issuedRef, 200);
+      const latest = await latestTemplate(tx, q.template.templateId);
+      const { record } = await effectiveRecord(tx, orderId, { ...q, rev });
+      const rec: QapRecord = {
+        ...record,
+        date: dmy(sentDate),
+        revision_history: revisionHistory([...q.revisions, { rev, changeNote, createdAt: sentDate }]),
+      };
+      if (issuedRef) rec.document_control = rec.document_control.map(([l, v]) => (l === 'QAP No. / Rev.' ? [l, `${v} (issued as ${issuedRef})`] : [l, v]));
+      const { missing } = fillQap(latest.body, rec);
+      rec.status = QAP_STATUS_LABEL.SENT;
+      const pdf = await render(latest.body, rec);
+      await tx.orderQapRevision.create({
+        data: { qapId: q.id, rev, status: 'SENT', changeNote, record: json(rec), pdf, sentDate, sentTo, issuedRef, createdByName: user.name, createdAt: sentDate },
+      });
+      await tx.orderQap.update({ where: { id: q.id }, data: { rev, status: 'SENT', missing: json(missing), templateRowId: latest.id } });
+      await syncCheckpoints(tx, q.id, latest.body, rec, user);
+      await audit(tx, user, TABLE, q.id, 'ISSUED_REVISION', q.rev, { rev, issuedRef, sentDate: ymd(sentDate), sentTo, changeNote, template: `${q.template.templateId} v${latest.version}`, missing });
+      return { rev, status: 'SENT' as const, missing };
     },
     { timeout: 30000 },
   );
@@ -308,7 +355,7 @@ export async function getOrderQap(orderId: number) {
           orderBy: { rev: 'desc' },
           select: {
             rev: true, status: true, changeNote: true, pdfAt: true, sentDate: true, sentTo: true, commentsDate: true, comments: true,
-            approvedDate: true, approvedByName: true, createdByName: true, createdAt: true,
+            approvedDate: true, approvedByName: true, createdByName: true, createdAt: true, issuedRef: true,
           },
         },
         checkpoints: { orderBy: { id: 'asc' } },

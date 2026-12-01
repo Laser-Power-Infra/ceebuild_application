@@ -37,7 +37,17 @@ export function ReceiptLotsTable({ receipts, kgm, canDecide, onEdit, orderLabel 
     },
     { key: 'nos', label: 'Bars', value: (l) => l.nos, align: 'right', total: true },
     { key: 'mt', label: 'MT', value: (l) => lotKg(l, kgm) / 1000, align: 'right', total: true, decimals: 3 },
-    { key: 'heatNo', label: 'Heat no', value: (l) => l.heatNo },
+    {
+      key: 'heatNo',
+      label: 'Heat no',
+      value: (l) => l.heatNo,
+      render: (l) => (
+        <span>
+          {l.heatNo ?? '–'}
+          {l.nablFlag && <span className="ml-1 whitespace-nowrap rounded bg-amber-200 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">NABL TEST TO BE ARRANGED</span>}
+        </span>
+      ),
+    },
     { key: 'length', label: 'Length', value: (l) => LENGTH_STATUS_LABELS[l.lengthStatus], filter: 'select', render: (l) => <Badge tone={LEN_TONE[l.lengthStatus]}>{LENGTH_STATUS_LABELS[l.lengthStatus]}</Badge> },
     {
       key: 'decision',

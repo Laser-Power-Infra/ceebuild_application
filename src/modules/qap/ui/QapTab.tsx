@@ -181,7 +181,10 @@ export function QapTab({ orderId, role }: { orderId: number; role: string }) {
                 <tr key={r.rev} className="border-t border-slate-100 align-top">
                   <td className="px-4 py-2 font-semibold">{r.rev}</td>
                   <td className="px-4 py-2">{QAP_STATUS_LABEL[r.status as QapStatus] ?? r.status}</td>
-                  <td className="max-w-xs px-4 py-2">{r.changeNote}</td>
+                  <td className="max-w-xs px-4 py-2">
+                    {r.changeNote}
+                    {r.issuedRef && <div className="text-xs font-semibold text-slate-500">Issued as {r.issuedRef}</div>}
+                  </td>
                   <td className="px-4 py-2 text-xs">{r.createdAt.slice(0, 10)} · {r.createdByName ?? '–'}</td>
                   <td className="px-4 py-2 text-xs">{r.sentDate ? `${r.sentDate} · ${r.sentTo ?? ''}` : '–'}</td>
                   <td className="max-w-xs px-4 py-2 text-xs">{r.comments ? `${r.commentsDate}: ${r.comments}` : '–'}</td>
@@ -313,7 +316,7 @@ function Checkpoints({ rows, isAdmin, onSaved }: { rows: Checkpoint[]; isAdmin: 
   return (
     <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
       <p className="px-4 pt-3 text-xs font-bold text-slate-500">
-        Hold (H) and witness (W) points · dispatch is blocked until 7.1 (dispatch clearance) is released
+        Hold (H) and witness (W) points · only two holds block: the galvanising OUT challan until 4.1 (release for galvanizing) and dispatch until 7.1 (dispatch clearance) are released. Missing tests / records are shown as TO BE ARRANGED on the QA records tab.
       </p>
       <table className="min-w-full text-sm">
         <thead className="text-left text-xs text-slate-500">

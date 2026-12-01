@@ -5,7 +5,7 @@ import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { UserError } from '@/lib/actionResult';
 import { toNum } from '@/lib/bom/parse';
 import { getPlanSettings } from '@/modules/settings/server';
-import { assertDispatchCleared } from '@/modules/qap/server/guard';
+import { assertDispatchCleared, assertGalvReleased } from '@/modules/qap/server/guard';
 import { requireVendor } from '@/modules/vendor/server/master';
 import { COLLECTION_MODES, SECURITY_KINDS, SECURITY_STATUSES, type RegisterKey } from '../columns';
 
@@ -66,6 +66,8 @@ async function galvTotals(tx: Tx, orderId: number, marks: string[]) {
 async function addGalv(tx: Tx, orderId: number, i: Input, user: AuthUser) {
   const direction = i.direction === 'IN' ? 'IN' : i.direction === 'OUT' ? 'OUT' : null;
   if (!direction) throw new UserError('Choose Out or In.');
+  // QAP hold point 4.1: nothing goes to the galvaniser before the release for galvanizing.
+  if (direction === 'OUT') await assertGalvReleased(tx, orderId);
   const lines = (Array.isArray(i.lines) ? i.lines : [])
     .map((l: Input) => ({ markNo: str(l?.markNo, 100), pieces: optInt(l?.pieces, 'Pieces') }))
     .filter((l) => l.markNo || l.pieces);

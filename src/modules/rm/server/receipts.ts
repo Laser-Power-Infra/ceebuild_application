@@ -27,6 +27,7 @@ import { ORDERED_TO_KINDS, matchReceipts, orderedToLabel, type OrderedTo, type O
 import { assertItemsVerified, audit, loadPlanningInput, lockOrder, type PlanningInput, type Tx } from './common';
 import { saveIndent } from './indents';
 import { requireVendor } from '@/modules/vendor/server/master';
+import { nablOpenLots } from '@/modules/qa/server/service';
 
 const sql = Prisma.sql;
 /** Planning a large BOM can take longer than Prisma's 5 s default. */
@@ -436,6 +437,7 @@ export async function listOrderReceipts(orderId: number): Promise<ReceiptView[]>
     include: { lots: { orderBy: { id: 'asc' } }, indent: { select: { indentNo: true } } },
   });
   const match = await supplierOrderMatch(orderId, rows);
+  const nabl = await nablOpenLots(prisma, { rmLotIds: rows.flatMap((r) => r.lots.filter((l) => l.decision !== 'REJECTED').map((l) => l.id)) });
   return rows.map((r) => ({
     id: r.id,
     receiptNo: r.receiptNo,
@@ -458,6 +460,7 @@ export async function listOrderReceipts(orderId: number): Promise<ReceiptView[]>
       nos: l.nos,
       wtKg: n(l.wtKg),
       heatNo: l.heatNo,
+      nablFlag: nabl.rmLots.has(l.id),
       lengthStatus: l.lengthStatus as 'OK' | 'SHORT' | 'OVER_TOL',
       decision: l.decision as LotDecision,
       autoDecision: (l.autoDecision as LotDecision | null) ?? null,

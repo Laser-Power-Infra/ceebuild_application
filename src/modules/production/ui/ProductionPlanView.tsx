@@ -262,6 +262,7 @@ export function ProductionPlanView({ orderId, role, onChanged }: { orderId: numb
                       <strong>{job.jobNo}</strong>
                       <div className="text-slate-500">{SRC[job.sourceType]}</div>
                       <div className="max-w-[14rem] text-slate-500">{job.sourceRef}</div>
+                      {job.nablFlag && <span className="whitespace-nowrap rounded bg-amber-200 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">NABL TEST TO BE ARRANGED</span>}
                       {job.location && <div className="text-slate-500">at {job.location}</div>}
                     </td>
                     <td className="px-2 py-1">
