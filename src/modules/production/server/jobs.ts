@@ -33,7 +33,7 @@ interface MarkInfo {
 }
 
 /** Drawing, member name, steps and hold of every mark of the order's current BOM. */
-async function markInfos(tx: Tx | typeof prisma, orderId: number, uploadId: number): Promise<Map<string, MarkInfo>> {
+export async function markInfos(tx: Tx | typeof prisma, orderId: number, uploadId: number): Promise<Map<string, MarkInfo>> {
   const rows = await tx.bomPiece.findMany({ where: { uploadId }, select: { markNo: true, description: true, sectionKey: true, lengthMm: true, raw: true } });
   const parts = rows
     .filter((r) => r.markNo && r.sectionKey)

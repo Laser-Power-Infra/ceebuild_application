@@ -138,6 +138,7 @@ const NAV_CAPS: Record<string, Capability> = {
   'production-plan': 'production.view',
   production: 'production.view',
   'production-daily': 'production.view',
+  'daily-plan': 'production.view',
   'part-codes': 'orders.view',
   execution: 'registers.view',
   billing: 'billing.view',

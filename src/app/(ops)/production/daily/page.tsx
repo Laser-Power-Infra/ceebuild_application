@@ -1,8 +1,10 @@
 import { currentRole } from '@/lib/useCanEdit';
-import { DailyEntryPage } from '@/modules/production/ui/DailyEntryPage';
+import { ProductionEntryPage } from '@/modules/production/ui/ProductionEntryPage';
 
-export const metadata = { title: 'Daily production entry · Ceebuild' };
+// Production Entry (Puja build guide 01-12-2026): replaces the order-first daily entry screen.
+// Earlier entries stay readable under /production/daily/old.
+export const metadata = { title: 'Production entry · Ceebuild' };
 
 export default async function Page() {
-  return <DailyEntryPage role={await currentRole()} />;
+  return <ProductionEntryPage role={await currentRole()} />;
 }

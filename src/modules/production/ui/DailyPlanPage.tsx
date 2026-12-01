@@ -1,0 +1,291 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+import {
+  clearExceptionAction,
+  closePlanAction,
+  dayReportAction,
+  entryMachinesAction,
+  generateCardsAction,
+  listExceptionsAction,
+  listPlansAction,
+  planOptionsAction,
+  releasePlanAction,
+  savePlanAction,
+  setOperationMachineAction,
+} from '@/app/actions/dailyPlan';
+import type { DayReport, EntryMachine, ExceptionRow, PlanOptions, PlanView } from '../dailyPlanTypes';
+
+// Daily Plan (Puja / Admin every morning) -> production cards -> release (Puja build guide 01-12-2026).
+// Production role: view cards, machine plan and reports. No money / rates on this screen.
+
+const today = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
+const kg = (v: number | null | undefined) => (v === null || v === undefined ? '–' : v.toLocaleString('en-IN', { maximumFractionDigits: 1 }));
+const tm = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : '–');
+const field = 'h-10 rounded border border-slate-300 bg-white px-2 text-sm';
+const btn = 'h-10 rounded px-3 text-sm font-semibold disabled:opacity-50';
+
+type Line = { item: string; sectionKey: string; barLengthMm: string; qtyBars: string; remarks: string };
+const EMPTY: Line = { item: '', sectionKey: '', barLengthMm: '', qtyBars: '', remarks: '' };
+
+export function DailyPlanPage({ role }: { role: string }) {
+  const admin = role === 'Admin';
+  const [tab, setTab] = useState<'plan' | 'report' | 'flags'>('plan');
+  const [date, setDate] = useState(today());
+  const [opts, setOpts] = useState<PlanOptions | null>(null);
+  const [plans, setPlans] = useState<PlanView[]>([]);
+  const [machines, setMachines] = useState<EntryMachine[]>([]);
+  const [lines, setLines] = useState<Line[]>([{ ...EMPTY }]);
+  const [editing, setEditing] = useState<number | null>(null);
+  const [msg, setMsg] = useState<{ tone: 'red' | 'green' | 'amber'; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [report, setReport] = useState<DayReport | null>(null);
+  const [flags, setFlags] = useState<ExceptionRow[]>([]);
+
+  const load = useCallback(() => {
+    void planOptionsAction().then((r) => (r.success ? setOpts(r.data) : setMsg({ tone: 'red', text: r.error })));
+    void listPlansAction(date).then((r) => (r.success ? setPlans(r.data) : setMsg({ tone: 'red', text: r.error })));
+    void entryMachinesAction().then((r) => r.success && setMachines(r.data));
+    void listExceptionsAction(false).then((r) => r.success && setFlags(r.data));
+  }, [date]);
+  useEffect(load, [load]);
+  useEffect(() => {
+    if (tab === 'report') void dayReportAction(date).then((r) => (r.success ? setReport(r.data) : setMsg({ tone: 'red', text: r.error })));
+  }, [tab, date]);
+
+  const run = async <T,>(p: Promise<{ success: true; data: T } | { success: false; error: string }>, ok: (d: T) => string) => {
+    setBusy(true);
+    setMsg(null);
+    const r = await p;
+    setBusy(false);
+    if (!r.success) return setMsg({ tone: 'red', text: r.error }), null;
+    setMsg({ tone: 'green', text: ok(r.data) });
+    load();
+    return r.data;
+  };
+
+  const setLine = (i: number, k: keyof Line, v: string) =>
+    setLines((ls) => ls.map((l, j) => (j !== i ? l : { ...l, [k]: v, ...(k === 'sectionKey' ? { barLengthMm: '' } : {}) })));
+
+  const save = async () => {
+    const d = await run(savePlanAction({ planId: editing, date, lines: lines.filter((l) => l.sectionKey) }), (x) => `Draft ${x.planNo} saved.`);
+    if (d) setEditing(d.planId);
+  };
+  const saveAndGenerate = async () => {
+    const d = await run(savePlanAction({ planId: editing, date, lines: lines.filter((l) => l.sectionKey) }), (x) => `Draft ${x.planNo} saved.`);
+    if (!d) return;
+    setEditing(d.planId);
+    await run(generateCardsAction(d.planId), (x) => `${x.cards} card(s) generated for ${x.planNo}.${x.warnings.length ? ' ' + x.warnings.join(' ') : ''}${x.notes.length ? ' ' + x.notes.join(' ') : ''}`);
+  };
+  const edit = (p: PlanView) => {
+    setEditing(p.id);
+    setLines(p.lines.map((l) => ({ item: l.item ?? '', sectionKey: l.sectionKey, barLengthMm: String(l.barLengthMm), qtyBars: String(l.qtyBars), remarks: l.remarks ?? '' })));
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-4 p-3 text-slate-900">
+      <div className="flex flex-wrap items-center gap-2">
+        <h1 className="mr-auto text-xl font-bold">Daily Plan &amp; Production Cards</h1>
+        <input type="date" className={field} value={date} onChange={(e) => setDate(e.target.value)} />
+        {(['plan', 'report', 'flags'] as const).map((t) => (
+          <button key={t} className={`${btn} ${tab === t ? 'bg-blue-600 text-white' : 'bg-slate-100'}`} onClick={() => setTab(t)}>
+            {t === 'plan' ? 'Plan & cards' : t === 'report' ? 'Machine day report' : `Flags to Puja (${flags.length})`}
+          </button>
+        ))}
+        <a className="text-sm text-blue-700 underline" href="/production/daily">Production Entry →</a>
+      </div>
+      {msg && <div className={`rounded p-2 text-sm ${msg.tone === 'red' ? 'bg-red-50 text-red-800' : msg.tone === 'amber' ? 'bg-amber-50 text-amber-900' : 'bg-green-50 text-green-800'}`}>{msg.text}</div>}
+
+      {tab === 'plan' && (
+        <>
+          {admin && (
+            <section className="rounded border bg-white p-3">
+              <h2 className="mb-2 font-semibold">{editing ? `Edit draft #${editing}` : 'New plan'} – {date}</h2>
+              {opts && opts.sections.length === 0 && <p className="text-sm text-amber-800">No section has open BOM balance (validated BOMs of open orders).</p>}
+              <div className="space-y-2">
+                {lines.map((l, i) => {
+                  const s = opts?.sections.find((x) => x.sectionKey === l.sectionKey);
+                  const b = s?.bars.find((x) => String(x.lengthMm) === l.barLengthMm);
+                  const kgLine = s?.kgPerM && l.barLengthMm && l.qtyBars ? Number(l.qtyBars) * (Number(l.barLengthMm) / 1000) * s.kgPerM : null;
+                  return (
+                    <div key={i} className="grid grid-cols-1 gap-2 rounded border border-slate-200 p-2 md:grid-cols-[1fr_1.5fr_1.3fr_0.6fr_1fr_auto]">
+                      <input className={field} placeholder="Item (optional)" value={l.item} onChange={(e) => setLine(i, 'item', e.target.value)} />
+                      <select className={field} value={l.sectionKey} onChange={(e) => setLine(i, 'sectionKey', e.target.value)}>
+                        <option value="">Section (open BOM balance)</option>
+                        {opts?.sections.map((x) => (
+                          <option key={x.sectionKey} value={x.sectionKey}>
+                            {x.label} – {x.openPieces} pcs{x.openKg !== null ? ` / ${kg(x.openKg)} kg` : ''}
+                          </option>
+                        ))}
+                      </select>
+                      <select className={field} value={l.barLengthMm} onChange={(e) => setLine(i, 'barLengthMm', e.target.value)} disabled={!s}>
+                        <option value="">Bar length (in stock / reserved)</option>
+                        {s?.bars.map((x) => (
+                          <option key={x.lengthMm} value={x.lengthMm} disabled={x.available <= 0}>
+                            {x.lengthMm} mm – {x.available} available ({x.source})
+                          </option>
+                        ))}
+                      </select>
+                      <input className={field} inputMode="numeric" placeholder="Bars" value={l.qtyBars} onChange={(e) => setLine(i, 'qtyBars', e.target.value.replace(/\D/g, ''))} />
+                      <input className={field} placeholder="Remarks" value={l.remarks} onChange={(e) => setLine(i, 'remarks', e.target.value)} />
+                      <button className={`${btn} bg-slate-100`} onClick={() => setLines((ls) => (ls.length > 1 ? ls.filter((_, j) => j !== i) : [{ ...EMPTY }]))}>✕</button>
+                      {s && (
+                        <div className="text-xs text-slate-600 md:col-span-6">
+                          Open BOM balance: <b>{s.openPieces} pcs</b>{s.openKg !== null && <> / {kg(s.openKg)} kg</>} ({s.orders.join(', ')}) · lengths {s.lengths.slice(0, 8).map((x) => `${x.lengthMm}×${x.open}`).join(', ')}
+                          {s.lengths.length > 8 && ' …'}
+                          {b && <> · bars available <b>{b.available}</b> of {b.nos}</>}
+                          {kgLine !== null && <> · plan ≈ <b>{kg(kgLine)} kg</b></>}
+                          {b && Number(l.qtyBars) > b.available && <span className="ml-2 font-semibold text-red-700">more bars than available</span>}
+                          {s.openKg !== null && kgLine !== null && kgLine > s.openKg * 1.05 && <span className="ml-2 font-semibold text-amber-700">more than the open BOM balance</span>}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <button className={`${btn} bg-slate-100`} onClick={() => setLines((ls) => [...ls, { ...EMPTY }])}>+ Add line</button>
+                <button className={`${btn} bg-slate-700 text-white`} disabled={busy} onClick={save}>Save draft</button>
+                <button className={`${btn} bg-blue-600 text-white`} disabled={busy} onClick={saveAndGenerate}>Generate cards</button>
+                {editing && <button className={`${btn} bg-slate-100`} onClick={() => (setEditing(null), setLines([{ ...EMPTY }]))}>New plan</button>}
+              </div>
+              {!!opts?.draftBoms.length && <p className="mt-2 text-xs text-slate-500">Not planned (BOM still draft, to be validated): {opts.draftBoms.join(', ')}</p>}
+            </section>
+          )}
+
+          {plans.length === 0 && <p className="text-sm text-slate-500">No plan for {date}.</p>}
+          {plans.map((p) => (
+            <section key={p.id} className="space-y-3 rounded border bg-white p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="mr-auto font-semibold">
+                  {p.planNo} · <span className={p.status === 'RELEASED' ? 'text-green-700' : p.status === 'DRAFT' ? 'text-amber-700' : 'text-slate-500'}>{p.status}</span>
+                  <span className="ml-2 text-xs font-normal text-slate-500">by {p.createdBy ?? '–'}{p.releasedAt && ` · released by ${p.releasedBy} ${new Date(p.releasedAt).toLocaleString('en-IN')}`}</span>
+                </h2>
+                {admin && p.status === 'DRAFT' && (
+                  <>
+                    <button className={`${btn} bg-slate-100`} onClick={() => edit(p)}>Edit lines</button>
+                    <button className={`${btn} bg-slate-100`} disabled={busy} onClick={() => run(generateCardsAction(p.id), (x) => `${x.cards} card(s) generated.${x.warnings.length ? ' ' + x.warnings.join(' ') : ''}${x.notes.length ? ' ' + x.notes.join(' ') : ''}`)}>Regenerate cards</button>
+                    <button className={`${btn} bg-green-600 text-white`} disabled={busy || !p.cards.length} onClick={() => run(releasePlanAction(p.id), (x) => `${x.planNo} released: ${x.operations} machine operation(s) logged.`)}>Release</button>
+                    <button className={`${btn} bg-red-50 text-red-700`} disabled={busy} onClick={() => confirm('Discard this draft?') && run(closePlanAction(p.id), () => 'Draft discarded.')}>Discard</button>
+                  </>
+                )}
+                {admin && p.status === 'RELEASED' && <button className={`${btn} bg-slate-100`} disabled={busy} onClick={() => confirm('Close the plan? Open card lines go back to open BOM balance.') && run(closePlanAction(p.id), () => 'Plan closed.')}>Close plan</button>}
+                {p.cards.length > 0 && <a className={`${btn} inline-flex items-center bg-slate-100`} href={`/api/production/cards/pdf?plan=${p.id}`} target="_blank" rel="noreferrer">Print cards</a>}
+              </div>
+              <table className="w-full text-sm">
+                <thead className="bg-slate-50 text-left text-xs text-slate-600"><tr><th className="p-1">#</th><th>Item</th><th>Section</th><th>Bar mm</th><th>Bars</th><th>Kg</th><th>Source</th><th>Remarks</th></tr></thead>
+                <tbody>{p.lines.map((l) => <tr key={l.id} className="border-t"><td className="p-1">{l.lineNo}</td><td>{l.item ?? ''}</td><td>{l.sectionLabel}</td><td>{l.barLengthMm}</td><td>{l.qtyBars}</td><td>{kg(l.qtyKg)}</td><td className="text-xs">{l.source}</td><td className="text-xs">{l.remarks}</td></tr>)}</tbody>
+              </table>
+              {p.cards.map((c) => (
+                <div key={c.id} className="rounded border border-slate-200 p-2">
+                  <div className="flex flex-wrap items-center gap-3 text-sm">
+                    <b className="text-base">{c.cardNo}</b>
+                    <span>{c.sectionLabel} · bar {c.barLengthMm} mm · {c.barsUsed} bar(s) · {c.pieces} pcs · scrap {c.scrapPct}% ({c.scrapMm} mm/bar)</span>
+                    <span className="text-xs text-slate-500">{c.status}</span>
+                    <a className="ml-auto text-blue-700 underline" href={`/api/production/cards/pdf?card=${c.id}`} target="_blank" rel="noreferrer">print</a>
+                  </div>
+                  <div className="mt-1 text-xs text-slate-700">Pattern: {c.pattern.map((x, k) => <span key={k} className="mr-3">{x.bars} bar(s) [{x.cuts.join(' + ')}] scrap {x.scrapPct}%</span>)}</div>
+                  <table className="mt-2 w-full text-xs">
+                    <thead className="bg-slate-50 text-left text-slate-600"><tr><th className="p-1">PO / client</th><th>Mark</th><th>Part code</th><th>BOM line</th><th>Cut mm</th><th>Pcs</th><th>Kg</th><th>Route</th><th>Drawing</th><th>Priority</th></tr></thead>
+                    <tbody>
+                      {c.lines.map((l) => (
+                        <tr key={l.id} className="border-t align-top">
+                          <td className="p-1">{l.poNumber}<div className="text-slate-500">{l.client}</div></td>
+                          <td className="font-semibold">{l.markNo}<div className="font-normal text-slate-500">{l.member}</div></td>
+                          <td>{l.partCode ?? '–'}</td>
+                          <td>#{l.bomLineId}</td>
+                          <td>{l.cutLengthMm}</td>
+                          <td>{l.plannedPcs}</td>
+                          <td>{kg(l.kg)}</td>
+                          <td>{l.route.map((r) => r.label).join(' → ')}{l.routeHold && <div className="text-amber-700">{l.routeHold}</div>}</td>
+                          <td>
+                            {l.partDrawingFileId ? <a className="text-blue-700 underline" href={`/api/drawings/open?id=${l.partDrawingFileId}`} target="_blank" rel="noreferrer">part drg</a> : <span className="text-amber-700">no part drg</span>}
+                            {l.approvedDrawingNo && <> · <a className="text-blue-700 underline" href={`/api/drawings/open?kind=APPROVED&no=${encodeURIComponent(l.approvedDrawingNo)}`} target="_blank" rel="noreferrer">approved</a></>}
+                          </td>
+                          <td className="text-slate-500">{l.priorityNote}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <div className="mt-2 flex flex-wrap gap-2 text-xs">
+                    {c.ops.map((o) => (
+                      <span key={o.id} className="rounded bg-slate-100 px-2 py-1">
+                        {o.sequence}. {o.opLabel}:{' '}
+                        {admin && p.status === 'DRAFT' ? (
+                          <select className="rounded border px-1" value={o.machineId ?? ''} onChange={(e) => run(setOperationMachineAction(o.id, e.target.value), (x) => `${c.cardNo} ${o.opLabel} → ${x.machineCode}`)}>
+                            <option value="">choose</option>
+                            {machines.filter((m) => m.operation === o.operation).map((m) => <option key={m.id} value={m.id}>{m.code}</option>)}
+                          </select>
+                        ) : (
+                          <b>{o.machineCode ?? '–'}</b>
+                        )}{' '}
+                        {o.made}/{o.plannedPcs} pcs · {kg(o.plannedKg)} kg
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ))}
+              {p.machinePlan.length > 0 && (
+                <details>
+                  <summary className="cursor-pointer text-sm font-semibold">Machine plan ({p.machinePlan.length})</summary>
+                  <table className="mt-1 w-full text-xs">
+                    <thead className="bg-slate-50 text-left"><tr><th className="p-1">Machine</th><th>Card</th><th>Seq</th><th>Operation</th><th>Planned pcs</th><th>Planned kg</th></tr></thead>
+                    <tbody>{p.machinePlan.map((m, k) => <tr key={k} className="border-t"><td className="p-1 font-semibold">{m.machineCode}</td><td>{m.cardNo}</td><td>{m.sequence}</td><td>{m.opLabel}</td><td>{m.plannedPcs}</td><td>{kg(m.plannedKg)}</td></tr>)}</tbody>
+                  </table>
+                </details>
+              )}
+            </section>
+          ))}
+        </>
+      )}
+
+      {tab === 'report' && report && (
+        <section className="space-y-3 rounded border bg-white p-3 text-sm">
+          <h2 className="font-semibold">Machine-wise day report – {report.date}</h2>
+          <table className="w-full text-xs">
+            <thead className="bg-slate-50 text-left"><tr><th className="p-1">Machine</th><th>Operation</th><th>Planned pcs</th><th>Made pcs</th><th>Planned kg</th><th>Made kg</th><th>First</th><th>Last</th><th>Longest gap</th><th>Entries</th></tr></thead>
+            <tbody>{report.machines.map((m, k) => <tr key={k} className="border-t"><td className="p-1 font-semibold">{m.machineCode}</td><td>{m.operation}</td><td>{m.plannedPcs}</td><td>{m.madePcs}</td><td>{kg(m.plannedKg)}</td><td>{kg(m.madeKg)}</td><td>{tm(m.firstAt)}</td><td>{tm(m.lastAt)}</td><td>{m.idleGapMin} min</td><td>{m.entries}</td></tr>)}</tbody>
+          </table>
+          <h3 className="font-semibold">Cards (planned / made / balance per operation, bars)</h3>
+          <table className="w-full text-xs">
+            <thead className="bg-slate-50 text-left"><tr><th className="p-1">Card</th><th>Status</th><th>Operations</th><th>Bars plan</th><th>Bars used (est.)</th><th>Scrap plan</th></tr></thead>
+            <tbody>{report.cards.map((c) => <tr key={c.cardNo} className="border-t"><td className="p-1">{c.cardNo}</td><td>{c.status}</td><td>{c.ops.map((o) => `${o.operation} ${o.made}/${o.planned} (bal ${o.balance})`).join(' · ')}</td><td>{c.barsUsed}</td><td>{c.barsConsumed}</td><td>{c.scrapPct}%</td></tr>)}</tbody>
+          </table>
+          <h3 className="font-semibold">Roll-up by order / mark</h3>
+          <table className="w-full text-xs">
+            <thead className="bg-slate-50 text-left"><tr><th className="p-1">PO</th><th>Mark</th><th>BOM line</th><th>Planned</th><th>Cut</th><th>Last operation</th><th>Status</th></tr></thead>
+            <tbody>{report.orders.map((o, k) => <tr key={k} className="border-t"><td className="p-1">{o.poNumber}</td><td>{o.markNo}</td><td>#{o.bomLineId}</td><td>{o.planned}</td><td>{o.cut}</td><td>{o.lastOp}</td><td>{o.status}</td></tr>)}</tbody>
+          </table>
+          <h3 className="font-semibold">Entries (server time)</h3>
+          <table className="w-full text-xs">
+            <thead className="bg-slate-50 text-left"><tr><th className="p-1">Time</th><th>Machine</th><th>Card</th><th>Mark</th><th>Operation</th><th>Qty</th><th>Remark</th><th>By</th></tr></thead>
+            <tbody>{report.entries.map((e) => <tr key={e.id} className={`border-t ${e.unplanned ? 'bg-amber-50' : ''}`}><td className="p-1">{tm(e.at)}</td><td>{e.machineCode}</td><td>{e.cardNo ?? 'Other'}</td><td>{e.markNo ?? ''}</td><td>{e.operation}</td><td>{e.qty}</td><td>{e.remark}</td><td>{e.by}</td></tr>)}</tbody>
+          </table>
+        </section>
+      )}
+
+      {tab === 'flags' && (
+        <section className="rounded border bg-white p-3 text-sm">
+          <h2 className="mb-2 font-semibold">Flags to Puja (over-production, Other – not planned)</h2>
+          {flags.length === 0 && <p className="text-slate-500">No open flags.</p>}
+          <table className="w-full text-xs">
+            <tbody>
+              {flags.map((f) => (
+                <tr key={f.id} className="border-t align-top">
+                  <td className="p-1">{new Date(f.createdAt).toLocaleString('en-IN')}</td>
+                  <td className={f.kind === 'OVERRUN' ? 'font-semibold text-red-700' : 'font-semibold text-amber-700'}>{f.kind === 'OVERRUN' ? 'More than planned' : 'Other (not planned)'}</td>
+                  <td>{f.machineCode} · {f.operation}</td>
+                  <td>{f.cardNo ?? ''} {f.sectionKey ?? ''} {f.lengthMm ? `${f.lengthMm} mm` : ''}</td>
+                  <td>{f.pieces} pcs</td>
+                  <td>{f.remark}</td>
+                  <td>{admin && <button className="text-blue-700 underline" onClick={() => { const n = prompt('Decision / note'); if (n) void run(clearExceptionAction(f.id, n), () => 'Flag cleared.'); }}>clear</button>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
+    </div>
+  );
+}

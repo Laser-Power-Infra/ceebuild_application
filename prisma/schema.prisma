@@ -2468,3 +2468,183 @@ model LegacyFileDownload {
   @@index([mark])
   @@map("legacy_file_downloads")
 }
+
+// ---------------------------------------------------------------- Daily Plan -> production card -> entry (Puja build guide 01-12-2026)
+// Table names as given by Puja. Pure rules (priority, first-fit-decreasing pattern, entry checks):
+// src/lib/planning/dailyPlan.ts. Server: src/modules/production/server/dailyPlan.ts.
+model DailyPlan {
+  id          Int       @id @default(autoincrement()) @map("plan_id")
+  planNo      String    @unique @map("plan_no")
+  planDate    DateTime  @map("plan_date") @db.Date
+  // DRAFT | RELEASED | CLOSED
+  status      String    @default("DRAFT")
+  note        String?
+  createdBy   String?   @map("created_by")
+  createdById Int?      @map("created_by_id")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  releasedBy  String?   @map("released_by")
+  releasedAt  DateTime? @map("released_at")
+  closedAt    DateTime? @map("closed_at")
+
+  lines DailyPlanLine[]
+  cards PlanCard[]
+
+  @@index([planDate])
+  @@map("daily_plan")
+}
+
+model DailyPlanLine {
+  id           Int       @id @default(autoincrement()) @map("line_id")
+  planId       Int       @map("plan_id")
+  plan         DailyPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+  lineNo       Int       @map("line_no")
+  item         String?
+  sectionKey   String    @map("section_key")
+  sectionLabel String?   @map("section_label")
+  barLengthMm  Int       @map("bar_length_mm")
+  qtyBars      Int       @map("qty_bars")
+  // bars x length x kg/m (section master)
+  qtyKg        Decimal?  @map("qty_kg") @db.Decimal(14, 3)
+  kgPerM       Decimal?  @map("kg_per_m") @db.Decimal(10, 3)
+  // auto: reserved new bar / old stock / offcut
+  source       String?
+  remarks      String?
+
+  cards PlanCard[]
+
+  @@index([planId])
+  @@map("daily_plan_line")
+}
+
+model PlanCard {
+  id             Int           @id @default(autoincrement()) @map("card_id")
+  cardNo         String        @unique @map("card_no")
+  planId         Int           @map("plan_id")
+  plan           DailyPlan     @relation(fields: [planId], references: [id], onDelete: Cascade)
+  planLineId     Int           @map("plan_line_id")
+  planLine       DailyPlanLine @relation(fields: [planLineId], references: [id], onDelete: Cascade)
+  cardDate       DateTime      @map("card_date") @db.Date
+  sectionKey     String        @map("section_key")
+  sectionLabel   String?       @map("section_label")
+  barLengthMm    Int           @map("bar_length_mm")
+  // [{cuts: number[], bars, scrapMm, scrapPct}]
+  cuttingPattern Json          @default("[]") @map("cutting_pattern")
+  barsUsed       Int           @default(0) @map("bars_used")
+  // Average scrap per bar used.
+  scrapMm        Int           @default(0) @map("scrap_mm")
+  scrapPct       Decimal       @default(0) @map("scrap_pct") @db.Decimal(6, 2)
+  pieces         Int           @default(0)
+  // OPEN | IN_PROGRESS | CLOSED
+  status         String        @default("OPEN")
+  createdAt      DateTime      @default(now()) @map("created_at")
+  closedAt       DateTime?     @map("closed_at")
+
+  lines PlanCardLine[]
+  ops   CardOperation[]
+
+  @@index([planId])
+  @@map("production_card")
+}
+
+model PlanCardLine {
+  id                Int       @id @default(autoincrement()) @map("card_line_id")
+  cardId            Int       @map("card_id")
+  card              PlanCard  @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  cardNo            String    @map("card_no")
+  orderId           Int       @map("order_id")
+  poNumber          String    @map("po_number")
+  client            String?
+  markNo            String    @map("mark_no")
+  // bom_pieces.id
+  bomLineId         Int?      @map("bom_line_id")
+  partCode          String?   @map("part_code")
+  member            String?
+  cutLengthMm       Int       @map("cut_length_mm")
+  plannedPcs        Int       @map("planned_pcs")
+  unitWtKg          Decimal?  @map("unit_wt_kg") @db.Decimal(14, 3)
+  // drawing_files.id of the current production (part) drawing of the mark
+  partDrawingFileId Int?      @map("part_drawing_file_id")
+  approvedDrawingNo String?   @map("approved_drawing_no")
+  // [{op, label, perPiece}] in sequence, cutting first
+  processRoute      Json      @default("[]") @map("process_route")
+  // DRAWING | REGISTER | CUT_ONLY
+  routeSource       String?   @map("route_source")
+  routeHold         String?   @map("route_hold")
+  priorityNote      String?   @map("priority_note")
+  // OPEN | CLOSED (last operation made = planned)
+  status            String    @default("OPEN")
+  closedAt          DateTime? @map("closed_at")
+
+  @@index([cardId])
+  @@index([orderId, markNo], map: "production_card_line_order_mark_idx")
+  @@map("production_card_line")
+}
+
+model CardOperation {
+  id          Int      @id @default(autoincrement())
+  cardId      Int      @map("card_id")
+  card        PlanCard @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  cardNo      String   @map("card_no")
+  operation   String
+  machineId   Int?     @map("machine_id")
+  machineCode String?  @map("machine_code")
+  sequence    Int
+  plannedPcs  Int      @map("planned_pcs")
+  plannedKg   Decimal? @map("planned_kg") @db.Decimal(14, 3)
+
+  @@index([cardId])
+  @@index([machineId])
+  @@map("card_operation")
+}
+
+// Every quantity typed on the Entry tab is a new row (never overwritten; corrections are negative rows).
+model CardEntry {
+  id                  Int      @id @default(autoincrement()) @map("entry_id")
+  cardId              Int?     @map("card_id")
+  cardNo              String?  @map("card_no")
+  cardLineId          Int?     @map("card_line_id")
+  operation           String
+  machineId           Int      @map("machine_id")
+  machineCode         String   @map("machine_code")
+  qtyMade             Int      @map("qty_made")
+  remark              String?
+  // Other (not planned): no card, remark mandatory, flagged
+  unplanned           Boolean  @default(false)
+  sectionKey          String?  @map("section_key")
+  lengthMm            Int?     @map("length_mm")
+  // production_entries row booked to the order / mark (feeds the order stage status)
+  productionEntriesId Int?     @map("production_entries_id")
+  enteredBy           String?  @map("entered_by")
+  enteredById         Int?     @map("entered_by_id")
+  enteredAt           DateTime @default(now()) @map("entered_at")
+  device              String?
+
+  @@index([cardLineId, operation], map: "production_entry_card_line_idx")
+  @@index([machineId, enteredAt], map: "production_entry_machine_at_idx")
+  @@map("production_entry")
+}
+
+// Flags to Puja from the Entry tab: OVERRUN (made more than planned) | UNPLANNED (Other (not planned)).
+model DailyException {
+  id            Int       @id @default(autoincrement())
+  kind          String
+  cardNo        String?   @map("card_no")
+  cardLineId    Int?      @map("card_line_id")
+  entryId       Int?      @map("entry_id")
+  machineCode   String?   @map("machine_code")
+  operation     String?
+  sectionKey    String?   @map("section_key")
+  lengthMm      Int?      @map("length_mm")
+  pieces        Int       @default(0)
+  remark        String?
+  // OPEN | CLEARED
+  status        String    @default("OPEN")
+  clearedByName String?   @map("cleared_by_name")
+  clearedAt     DateTime? @map("cleared_at")
+  clearNote     String?   @map("clear_note")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  @@index([status])
+  @@map("daily_exceptions")
+}
+

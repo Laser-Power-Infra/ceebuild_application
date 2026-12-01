@@ -1,0 +1,148 @@
+// Client-safe types of Daily Plan -> production card -> entry (Puja build guide 01-12-2026). No money / rates.
+
+export interface BarStock {
+  lengthMm: number;
+  nos: number;
+  /** Bars already on open daily plans (draft / released). */
+  onPlans: number;
+  available: number;
+  /** reserved new bar / old stock / offcut */
+  source: string;
+}
+
+export interface PlanSection {
+  sectionKey: string;
+  label: string;
+  kgPerM: number | null;
+  openPieces: number;
+  openKg: number | null;
+  orders: string[];
+  lengths: { lengthMm: number; open: number }[];
+  bars: BarStock[];
+}
+
+export interface PlanOptions {
+  date: string;
+  kerfMm: number;
+  endAllowanceMm: number;
+  sections: PlanSection[];
+  /** Orders whose BOM is still a draft (not validated by Satya): not planned. */
+  draftBoms: string[];
+}
+
+export interface CardOpView {
+  id: number;
+  operation: string;
+  opLabel: string;
+  machineId: number | null;
+  machineCode: string | null;
+  sequence: number;
+  plannedPcs: number;
+  plannedKg: number | null;
+  made: number;
+}
+
+export interface CardLineView {
+  id: number;
+  orderId: number;
+  poNumber: string;
+  client: string | null;
+  markNo: string;
+  bomLineId: number | null;
+  partCode: string | null;
+  member: string | null;
+  cutLengthMm: number;
+  plannedPcs: number;
+  kg: number | null;
+  partDrawingFileId: number | null;
+  approvedDrawingNo: string | null;
+  route: { op: string; label: string }[];
+  routeSource: string | null;
+  routeHold: string | null;
+  priorityNote: string | null;
+  status: string;
+  made: Record<string, number>;
+}
+
+export interface CardView {
+  id: number;
+  cardNo: string;
+  cardDate: string;
+  planNo: string;
+  planStatus: string;
+  sectionLabel: string;
+  barLengthMm: number;
+  pattern: { cuts: number[]; bars: number; scrapMm: number; scrapPct: number }[];
+  barsUsed: number;
+  scrapMm: number;
+  scrapPct: number;
+  pieces: number;
+  status: string;
+  lines: CardLineView[];
+  ops: CardOpView[];
+}
+
+export interface PlanView {
+  id: number;
+  planNo: string;
+  planDate: string;
+  status: string;
+  createdBy: string | null;
+  releasedBy: string | null;
+  releasedAt: string | null;
+  lines: { id: number; lineNo: number; item: string | null; sectionKey: string; sectionLabel: string; barLengthMm: number; qtyBars: number; qtyKg: number | null; source: string | null; remarks: string | null }[];
+  cards: CardView[];
+  machinePlan: { machineCode: string; operation: string; opLabel: string; cardNo: string; sequence: number; plannedPcs: number; plannedKg: number | null }[];
+}
+
+export interface EntryMachine {
+  id: number;
+  code: string;
+  name: string;
+  operation: string;
+  opLabel: string;
+  openLines: number;
+}
+
+export interface EntryLine {
+  cardLineId: number;
+  cardNo: string;
+  cardDate: string;
+  poNumber: string;
+  markNo: string;
+  partCode: string | null;
+  sectionLabel: string;
+  cutLengthMm: number;
+  operation: string;
+  opLabel: string;
+  plannedPcs: number;
+  made: number;
+  balance: number;
+  prevOp: string | null;
+  prevMade: number | null;
+  lastAt: string | null;
+  status: string;
+  partDrawingFileId: number | null;
+}
+
+export interface DayReport {
+  date: string;
+  machines: { machineCode: string; operation: string; plannedPcs: number; plannedKg: number | null; madePcs: number; madeKg: number | null; firstAt: string | null; lastAt: string | null; idleGapMin: number; entries: number }[];
+  entries: { id: number; at: string; machineCode: string; cardNo: string | null; markNo: string | null; operation: string; qty: number; unplanned: boolean; remark: string | null; by: string | null; device: string | null }[];
+  cards: { cardNo: string; status: string; ops: { operation: string; planned: number; made: number; balance: number }[]; barsUsed: number; barsConsumed: number; scrapPct: number }[];
+  orders: { poNumber: string; markNo: string; bomLineId: number | null; planned: number; cut: number; lastOp: number; status: string }[];
+}
+
+export interface ExceptionRow {
+  id: number;
+  kind: string;
+  createdAt: string;
+  machineCode: string | null;
+  operation: string | null;
+  cardNo: string | null;
+  sectionKey: string | null;
+  lengthMm: number | null;
+  pieces: number;
+  remark: string | null;
+  status: string;
+}

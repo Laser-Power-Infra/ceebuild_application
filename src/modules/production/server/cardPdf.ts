@@ -1,0 +1,84 @@
+import 'server-only';
+import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
+import { prisma } from '@/lib/prisma';
+import { getObject, s3Configured } from '@/lib/s3';
+import type { CardView } from '../dailyPlanTypes';
+import { printCards } from './dailyPlan';
+
+// Production card PDF (Puja build guide step 4): card no. (large; QR still to add), date, section, bar length, cutting
+// pattern, then per mark: order, mark, cut length, pieces, operations with machine; the part drawing
+// of each mark is appended (one copy per drawing file). No money / rates.
+
+// Standard PDF fonts only cover WinAnsi: replace the few typographic characters we use.
+const safe = (s: string) => s.replace(/[×]/g, 'x').replace(/[–—]/g, '-').replace(/[→]/g, '>').replace(/[·]/g, '|').replace(/[^\x20-\x7E]/g, '?');
+
+export async function cardPdf(q: { cardId?: number | null; planId?: number | null }): Promise<{ bytes: Uint8Array; fileName: string }> {
+  const cards = await printCards(q);
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+  const machineCodes = new Map<string, string>();
+  for (const c of cards) await drawCard(doc, c, font, bold, machineCodes);
+  // Part drawings (each file once), after the cards.
+  const fileIds = [...new Set(cards.flatMap((c) => c.lines.map((l) => l.partDrawingFileId).filter((x): x is number => !!x)))];
+  if (fileIds.length && s3Configured) {
+    const files = await prisma.drawingFile.findMany({ where: { id: { in: fileIds } }, select: { id: true, s3Key: true, fileName: true } });
+    for (const f of files) {
+      if (!/\.pdf$/i.test(f.fileName)) continue;
+      const obj = await getObject(f.s3Key).catch(() => null);
+      if (!obj) continue;
+      try {
+        const src = await PDFDocument.load(obj.body, { ignoreEncryption: true });
+        for (const p of await doc.copyPages(src, src.getPageIndices())) doc.addPage(p);
+      } catch {
+        /* unreadable drawing file: the card still lists its link */
+      }
+    }
+  }
+  const name = cards.length === 1 ? cards[0].cardNo : `${cards[0]?.planNo ?? 'cards'}`;
+  return { bytes: await doc.save(), fileName: `${name}.pdf` };
+}
+
+async function drawCard(doc: PDFDocument, c: CardView, font: PDFFont, bold: PDFFont, _m: Map<string, string>) {
+  let page: PDFPage = doc.addPage([842, 595]); // A4 landscape
+  let y = 560;
+  const text = (s: string, x: number, size = 9, f = font) => page.drawText(safe(s), { x, y, size, font: f, color: rgb(0, 0, 0) });
+  // Card no. in large type for the floor (QR code: no QR package in the app yet).
+  page.drawRectangle({ x: 640, y: 520, width: 180, height: 44, borderWidth: 2, borderColor: rgb(0, 0, 0) });
+  page.drawText(safe(c.cardNo), { x: 650, y: 535, size: 18, font: bold });
+  text(`PRODUCTION CARD ${c.cardNo}`, 30, 16, bold);
+  y -= 20;
+  text(`Date ${c.cardDate} | Plan ${c.planNo} (${c.planStatus}) | Section ${c.sectionLabel} | Bar ${c.barLengthMm} mm | Bars ${c.barsUsed} | Pieces ${c.pieces} | Scrap ${c.scrapPct}% (${c.scrapMm} mm/bar)`, 30, 10);
+  y -= 18;
+  text('Cutting pattern:', 30, 10, bold);
+  for (const p of c.pattern) {
+    y -= 13;
+    text(`${p.bars} bar(s): ${p.cuts.join(' + ')} mm  | scrap ${p.scrapMm} mm (${p.scrapPct}%)`, 40, 9);
+  }
+  y -= 16;
+  text('Operations:', 30, 10, bold);
+  y -= 13;
+  text(c.ops.map((o) => `${o.sequence}. ${o.opLabel} @ ${o.machineCode ?? '-'} (${o.plannedPcs} pcs)`).join('   '), 40, 9);
+  y -= 20;
+  const cols = [30, 190, 300, 360, 410, 450, 700];
+  const head = ['Order / client', 'Mark (part code)', 'BOM line', 'Cut mm', 'Pcs', 'Route', 'Part drawing'];
+  head.forEach((h, k) => text(h, cols[k], 9, bold));
+  for (const l of c.lines) {
+    y -= 14;
+    if (y < 40) {
+      page = doc.addPage([842, 595]);
+      y = 560;
+    }
+    text(`${l.poNumber}`.slice(0, 30), cols[0], 8);
+    text(`${l.markNo}${l.partCode ? ` (${l.partCode})` : ''}`.slice(0, 26), cols[1], 8);
+    text(l.bomLineId ? `#${l.bomLineId}` : '-', cols[2], 8);
+    text(String(l.cutLengthMm), cols[3], 8);
+    text(String(l.plannedPcs), cols[4], 8);
+    text(l.route.map((r) => r.label).join(' > ').slice(0, 55), cols[5], 8);
+    text(l.partDrawingFileId ? 'attached (after cards)' : 'MISSING', cols[6], 8);
+    if (l.client || l.routeHold) {
+      y -= 11;
+      text(`${(l.client ?? '').slice(0, 60)}${l.routeHold ? `   ! ${l.routeHold}` : ''}`.slice(0, 160), cols[0] + 6, 7);
+    }
+  }
+}
