@@ -9,6 +9,7 @@ import { allRates } from '@/modules/costing/server/master';
 import { getPlanSettings } from '@/modules/settings/server';
 import { orderedRatesBySection } from '@/lib/planning/indentView';
 import { ORDER_STATS, STATUS_SQL } from '@/modules/orders/server/query';
+import { REWORK_COST_LABELS, type ReworkCostKind } from '@/modules/rework/types';
 
 // Live cost progress / interest / net profit per PO (Puja 28-11-2026). Reads the entries of each
 // order and hands them to the pure calculator (src/lib/costing/poProgress.ts). Nothing is stored:
@@ -100,7 +101,7 @@ async function loadInputs(orderIds: number[]): Promise<Map<number, { order: { or
     prisma.bomUpload.groupBy({ by: ['orderId'], where, _max: { id: true } }),
   ]);
   const uploadIds = uploads.map((u) => u._max.id).filter((x): x is number => x !== null);
-  const [pieces, lots, pulls, entries, challans, dispatches, invoices, orderedLines] = await Promise.all([
+  const [pieces, lots, pulls, entries, challans, dispatches, invoices, orderedLines, reworkCosts] = await Promise.all([
     prisma.bomPiece.findMany({ where: { uploadId: { in: uploadIds } }, select: { orderId: true, sectionKey: true, markNo: true, totalQty: true, totalWtKg: true } }),
     prisma.rmReceiptLot.findMany({
       where: { receipt: { orderId: { in: orderIds } } },
@@ -118,6 +119,12 @@ async function loadInputs(orderIds: number[]): Promise<Map<number, { order: { or
     prisma.rmIndentLine.findMany({
       where: { orderRate: { not: null }, orderedToKind: { not: 'STOCK' }, indent: { orderId: { in: orderIds }, status: { not: 'CANCELLED' } } },
       select: { sectionKey: true, barLengthMm: true, bars: true, bufferBars: true, orderedBars: true, kgPerM: true, orderRate: true, orderedToName: true, orderRev: true, indent: { select: { orderId: true, indentNo: true } } },
+    }),
+    // Rework orders of these POs (Puja 30-11): their cost is booked against the parent PO.
+    prisma.reworkCost.findMany({
+      where: { rework: { parentOrderId: { in: orderIds } } },
+      orderBy: { costDate: 'asc' },
+      select: { id: true, kind: true, costDate: true, amount: true, ref: true, note: true, rework: { select: { parentOrderId: true, reworkNo: true } } },
     }),
   ]);
   const sectionKgm = Object.fromEntries(sections.map((s) => [s.sectionKey, s.kgPerM.toNumber()]));
@@ -215,6 +222,9 @@ async function loadInputs(orderIds: number[]): Promise<Map<number, { order: { or
         fallbackPoValue,
         deliveryDue: o.deliveryDue ? ymd(o.deliveryDue) : null,
         paymentTermsDays: o.creditDays ?? settings.paymentTermsDays,
+        reworkCosts: reworkCosts
+          .filter((c) => c.rework.parentOrderId === o.id)
+          .map((c) => ({ ref: `Rework ${c.rework.reworkNo}: ${REWORK_COST_LABELS[c.kind as ReworkCostKind] ?? c.kind}${c.ref ? ` (${c.ref})` : ''} #${c.id}`, date: ymd(c.costDate), amount: c.amount.toNumber(), note: c.note })),
       },
     });
   }
@@ -223,6 +233,8 @@ async function loadInputs(orderIds: number[]): Promise<Map<number, { order: { or
 
 /** Cost progress, interest and net profit of one order (PO details tab, Admin only). */
 export async function getPoProgress(orderId: number): Promise<PoProgressResult> {
+  const o = await prisma.order.findUnique({ where: { id: orderId }, select: { orderType: true, parentOrder: { select: { poNumber: true } } } });
+  if (o?.orderType === 'REWORK') throw new UserError(`Rework order: no billing and no profit of its own – its cost is booked against the parent PO ${o.parentOrder?.poNumber ?? ''} (see that PO's details).`);
   const m = await loadInputs([orderId]);
   const x = m.get(orderId);
   if (!x) throw new UserError('Order not found.');
@@ -232,7 +244,7 @@ export async function getPoProgress(orderId: number): Promise<PoProgressResult> 
 /** Net profit of every open PO (not cancelled / superseded, not closed) for the Control Tower. */
 export async function listPoProfit(): Promise<PoProfitRow[]> {
   const ids = await prisma.$queryRaw<{ id: number }[]>(sql`SELECT o.id FROM orders o ${ORDER_STATS}
-    WHERE o.cancel_status IS NULL AND ${STATUS_SQL} <> 'Closed' ORDER BY o.po_date, o.id`);
+    WHERE o.cancel_status IS NULL AND o.order_type <> 'REWORK' AND ${STATUS_SQL} <> 'Closed' ORDER BY o.po_date, o.id`);
   const m = await loadInputs(ids.map((r) => r.id));
   return ids
     .map((r) => m.get(r.id))

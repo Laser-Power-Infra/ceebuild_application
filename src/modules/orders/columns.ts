@@ -20,6 +20,10 @@ export interface OrderRow {
   collectedRs: number | null;
   outstandingRs: number | null;
   status: string;
+  /** PO | REWORK (Puja 30-11). */
+  orderType: string;
+  /** Rework order: the parent PO no. */
+  parentPo: string | null;
 }
 
 export interface OrdersMeta {
@@ -34,9 +38,25 @@ export interface OrdersMeta {
 /** M15: BOM/drawing waits for the client; set on the order (hold flag), shown instead of the BOM steps. */
 export const HOLD_STATUS = 'BOM/drawing on hold – awaiting client confirmation';
 
+/** Rework order (Puja 30-11) before production / inspection / dispatch: its own status (rework_orders.status). */
+export const REWORK_ORDER_STATUS: Record<string, string> = {
+  AWAITING_RETURN: 'Rework – awaiting return',
+  MATERIAL_RECEIVED: 'Rework – material received',
+  IN_REWORK: 'Rework – in rework',
+  REWORK_DONE: 'Rework – done',
+  DISPATCHED: 'Rework – dispatched back',
+  CLOSED: 'Rework – closed',
+  CANCELLED: 'Rework – cancelled',
+};
+export const REWORK_ORDER_STATUSES: readonly string[] = Object.values(REWORK_ORDER_STATUS);
+
 /** Order lifecycle, in sequence (derived in SQL: src/modules/orders/server/query.ts). */
 export const ORDER_STATUSES = [
   'PO received',
+  'Rework – awaiting return',
+  'Rework – material received',
+  'Rework – in rework',
+  'Rework – done',
   HOLD_STATUS,
   'BOM uploaded',
   'BOM correct',
@@ -54,9 +74,12 @@ export const ORDER_STATUSES = [
   'Closed',
   'Cancelled',
   'Superseded',
+  'Rework – dispatched back',
+  'Rework – closed',
+  'Rework – cancelled',
 ] as const;
 /** Statuses that are out of open orders, pipeline MT, flags and the daily alert. */
-export const CLOSED_STATUSES: readonly string[] = ['Closed', 'Cancelled', 'Superseded'];
+export const CLOSED_STATUSES: readonly string[] = ['Closed', 'Cancelled', 'Superseded', 'Rework – closed', 'Rework – cancelled'];
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
 
 export const ORDER_COLUMNS: DataColumn<OrderRow>[] = [

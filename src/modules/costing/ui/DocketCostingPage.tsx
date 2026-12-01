@@ -13,6 +13,7 @@ import { Badge, card, inr, td, th } from './shared';
 import { FINISH_LABEL, FINISH_NOT_SPECIFIED, isFinish } from '@/lib/finish';
 import { QuotationHistory } from './QuotationHistory';
 import { BomCheckPanel } from '@/modules/bomCheck/ui/BomCheckPanel';
+import { OfferAutoSendPanel } from '@/modules/offer/ui/OfferAutoSendPanel';
 
 type Data = {
   docket: { id: number; docketNo: string | null; partyName: string | null; utility: string | null; state: string | null; deliveryLocation: string | null; deliveryState?: string | null };
@@ -346,6 +347,7 @@ export function DocketCostingPage({ docketId, isAdmin = false, canPdf = false }:
         </table>
       </div>
       <BomCheckPanel docketId={docketId} isAdmin={isAdmin} canRun={canPdf} />
+      <OfferAutoSendPanel docketId={docketId} isAdmin={isAdmin} canEdit={canPdf} />
       <QuotationHistory docketId={docketId} isAdmin={isAdmin} />
     </div>
   );

@@ -21,6 +21,8 @@ export interface RunOptions {
   force?: boolean;
   /** Dry run: still allow AI (reading / explanation). */
   allowAi?: boolean;
+  /** Do not start the offer auto-send after the run (scripts). */
+  skipOffer?: boolean;
 }
 
 export interface RunSummary {
@@ -150,6 +152,13 @@ export async function runBomCheck(docketId: number, o: RunOptions): Promise<RunS
     const m = await mailPuja(run.id).catch((e: Error) => ({ status: 'FAILED', error: e.message }));
     mail = m.status;
     await prisma.bomCheckRun.update({ where: { id: run.id }, data: { mailStatus: m.status, mailError: 'error' in m ? (m.error ?? null) : null } });
+  }
+  // Puja 01-12 (amended point 1): all pass = the offer is generated and sent to the party automatically
+  // (OFFER_AUTO_SEND, holds and offer problems decide – src/lib/offer/autoSend.ts); a failed run logs the
+  // offer as held for Puja. Never blocks or fails the check.
+  if (!o.skipOffer) {
+    const { queueOffer } = await import('@/modules/offer/server/send');
+    queueOffer(docketId, run.id, 'AUTO', by);
   }
   return { docketId, docketNo: input.docketNo, runId: run.id, skipped: false, status: outcome.status, hardFail: outcome.hardFail, results: withExpl, aiCalls, aiDown: loaded.aiDown, fingerprint, mail };
 }

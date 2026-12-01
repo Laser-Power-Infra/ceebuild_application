@@ -4,7 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { fetchFacet, fetchPage, num, plain, type TableSpec } from '@/lib/serverTable';
 import type { TablePage, TableQuery } from '@/components/data-table/types';
 import { LASER_CLIENT } from '@/lib/orders/clientRef';
-import { HOLD_STATUS, type OrderRow, type OrdersMeta } from '../columns';
+import { HOLD_STATUS, REWORK_ORDER_STATUS, type OrderRow, type OrdersMeta } from '../columns';
 
 const sql = Prisma.sql;
 
@@ -54,10 +54,20 @@ const FULLY_DISPATCHED = sql`(s.disp_count > 0 AND coalesce(s.bom_wt, 0) > 0 AND
 /** Fully dispatched and every dispatch billed (by invoice weight, or every dispatch linked to an invoice). */
 const FULLY_BILLED = sql`(${FULLY_DISPATCHED} AND s.inv_count > 0 AND (coalesce(s.inv_wt, 0) >= s.disp_wt OR s.disp_unbilled = 0))`;
 
+const REWORK_STATUS_SQL = Prisma.raw(
+  `(SELECT CASE rw.status ${Object.entries(REWORK_ORDER_STATUS)
+    .map(([k, v]) => `WHEN '${k}' THEN '${v.replace(/'/g, "''")}'`)
+    .join(' ')} ELSE rw.status END FROM rework_orders rw WHERE rw.order_id = o.id)`,
+);
+
 /** Furthest step reached, derived from the data (never typed). See ORDER_STATUSES. */
 export const STATUS_SQL = sql`(CASE
   WHEN o.cancel_status = 'SUPERSEDED' THEN 'Superseded'
   WHEN o.cancel_status = 'CANCELLED' THEN 'Cancelled'
+  -- Rework order (Puja 30-11): its own status until production / inspection / dispatch data exists,
+  -- or once it is typed closed / cancelled.
+  WHEN o.order_type = 'REWORK' AND (EXISTS (SELECT 1 FROM rework_orders rw WHERE rw.order_id = o.id AND rw.status IN ('CLOSED', 'CANCELLED'))
+    OR NOT (s.in_production OR s.stage_inspected OR s.galv_out OR s.inspected OR s.di_issued OR s.disp_count > 0)) THEN ${REWORK_STATUS_SQL}
   WHEN ${FULLY_BILLED} AND coalesce(s.coll_total, 0) >= s.inv_total THEN 'Closed'
   WHEN ${FULLY_BILLED} THEN 'Billed'
   WHEN ${FULLY_DISPATCHED} THEN 'Dispatched'
@@ -110,6 +120,9 @@ const SPEC: TableSpec = {
     collectedRs: { ...rs(sql`s.coll_total`), kind: 'number', searchable: false },
     outstandingRs: { ...rs(OUTSTANDING_SQL), kind: 'number', searchable: false },
     status: { text: STATUS_SQL, kind: 'text' },
+    // Rework order (Puja 30-11): "Rework" tag with the parent PO no. in brackets.
+    orderType: { text: sql`o.order_type`, kind: 'text', searchable: false },
+    parentPo: { text: sql`(SELECT p.po_number FROM orders p WHERE p.id = o.parent_order_id)`, kind: 'text' },
   },
 };
 
@@ -165,11 +178,17 @@ export interface OrderDetail {
   replacedByPo: string | null;
   jobStatus: string | null;
   jobNote: string | null;
+  /** PO | REWORK (Puja 30-11). */
+  orderType: string;
+  parentOrderId: number | null;
+  parentPo: string | null;
+  /** Rework orders made against this order. */
+  reworks: { orderId: number; poNumber: string }[];
   lines: { id: number; itemName: string | null; ourItemName: string | null; uom: string | null; qty: string | null; price: string | null; weightPerPiece: string | null }[];
 }
 
 export async function getOrder(id: number): Promise<OrderDetail | null> {
-  const rows = await prisma.$queryRaw<Omit<OrderDetail, 'lines'>[]>(sql`SELECT o.id, o.docket_id AS "docketId",
+  const rows = await prisma.$queryRaw<Omit<OrderDetail, 'lines' | 'reworks'>[]>(sql`SELECT o.id, o.docket_id AS "docketId",
       coalesce(d.docket_no_qtn_no, o.docket_no) AS "docketNo", o.po_number AS "poNumber",
       to_char(o.po_date, 'YYYY-MM-DD') AS "poDate", ${CLIENT_SQL} AS client,
       d.utility, o.remarks, nullif(btrim(o.state), '') AS state, o.project, o.end_client AS "endClient", o.scheme,
@@ -182,7 +201,9 @@ export async function getOrder(id: number): Promise<OrderDetail | null> {
       o.job_status AS "jobStatus", o.job_note AS "jobNote",
       o.cancel_status AS "cancelStatus", o.cancel_reason AS "cancelReason", o.cancel_note AS "cancelNote",
       to_char(o.cancel_date, 'YYYY-MM-DD') AS "cancelDate", o.cancelled_by_name AS "cancelledByName", o.cancelled_mt::float AS "cancelledMt",
-      (SELECT r.po_number FROM orders r WHERE r.id = o.replaced_by_order_id) AS "replacedByPo"
+      (SELECT r.po_number FROM orders r WHERE r.id = o.replaced_by_order_id) AS "replacedByPo",
+      o.order_type AS "orderType", o.parent_order_id AS "parentOrderId",
+      (SELECT p.po_number FROM orders p WHERE p.id = o.parent_order_id) AS "parentPo"
     FROM orders o JOIN "docket-party-name" d ON d.id = o.docket_id ${ORDER_STATS}
     WHERE o.id = ${id}`);
   if (!rows[0]) return null;
@@ -191,7 +212,8 @@ export async function getOrder(id: number): Promise<OrderDetail | null> {
     orderBy: { id: 'asc' },
     select: { id: true, itemName: true, ourItemName: true, uom: true, qty: true, price: true, weightPerPiece: true },
   });
-  return { ...plain(rows)[0], lines };
+  const reworks = await prisma.order.findMany({ where: { parentOrderId: id }, orderBy: { id: 'asc' }, select: { id: true, poNumber: true } });
+  return { ...plain(rows)[0], lines, reworks: reworks.map((r) => ({ orderId: r.id, poNumber: r.poNumber })) };
 }
 
 /** Dockets for the "New order" picker: number or party contains `q`. */

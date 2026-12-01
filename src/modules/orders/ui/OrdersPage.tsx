@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { listOrdersAction, listOrdersFacetAction } from '@/app/actions/orders';
 import { ORDER_COLUMNS, type OrderRow, type OrdersMeta } from '../columns';
 import { NewOrderDialog } from './NewOrderDialog';
+import { NewReworkDialog } from '@/modules/rework/ui/NewReworkDialog';
 import { clientLabel, orderRefFlags, projectRef } from '@/lib/orders/clientRef';
 import { ReceivedPos } from './ReceivedPos';
 import { OrderNeeds } from './OrderNeeds';
@@ -18,12 +19,24 @@ const canEditRole = (role: string) => can(role, 'orders.edit');
 export function OrdersPage({ role }: { role: string }) {
   const router = useRouter();
   const [creating, setCreating] = useState(false);
+  const [reworking, setReworking] = useState(false);
   const [tableKey, setTableKey] = useState(0);
   const money = can(role, 'money.view');
   // Production: no Rs columns (the server sends them empty too).
   const columns = ORDER_COLUMNS.filter((c) => money || !isMoneyKey(c.key)).map((c) =>
     c.key === 'poNumber'
-      ? { ...c, render: (r: OrderRow) => <a href={`/orders/${r.id}`} className="font-bold text-blue-700 hover:underline">{r.poNumber}</a> }
+      ? {
+          ...c,
+          render: (r: OrderRow) =>
+            r.orderType === 'REWORK' ? (
+              // Puja 30-11: rework order = "Rework" tag with the parent PO no. in brackets.
+              <a href={`/orders/${r.id}`} className="font-bold text-blue-700 hover:underline" title={r.poNumber}>
+                <span className="mr-1 rounded bg-violet-600 px-1.5 py-0.5 text-[10px] font-bold text-white">Rework</span>({r.parentPo ?? '–'})
+              </a>
+            ) : (
+              <a href={`/orders/${r.id}`} className="font-bold text-blue-700 hover:underline">{r.poNumber}</a>
+            ),
+        }
       : c.key === 'client'
         ? { ...c, render: (r: OrderRow) => <span title={r.client ?? ''}>{clientLabel(r)}</span> }
         : c.key === 'state'
@@ -70,6 +83,9 @@ export function OrdersPage({ role }: { role: string }) {
               <Button onClick={() => router.push('/orders/new')}>
                 <Plus /> Add order (attach PO)
               </Button>
+              <Button variant="outline" onClick={() => setReworking(true)} title="Rework of an existing order: basis = the client's return / rejection mail">
+                <Plus /> Add rework order
+              </Button>
               {role === 'Admin' && (
                 <Button variant="outline" onClick={() => setCreating(true)}>
                   Manual entry
@@ -81,6 +97,7 @@ export function OrdersPage({ role }: { role: string }) {
           )
         }
       />
+      {reworking && <NewReworkDialog onClose={() => setReworking(false)} onCreated={(id) => router.push(`/orders/${id}`)} />}
       {creating && (
         <NewOrderDialog
           onClose={() => setCreating(false)}

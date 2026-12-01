@@ -31,6 +31,8 @@ export function BomCheckReport({ run, isAdmin, preset, onChanged }: { run: BomCh
     const r = await decideBomCheckAction(run.id, d, remarks);
     setBusy(false);
     if (!r.success) return setError(r.error);
+    // Puja 01-12: Approve also generates the offer and sends it to the party.
+    if (r.data.offer) window.alert(r.data.offer);
     setRemarks('');
     onChanged();
   };
@@ -161,7 +163,7 @@ export function BomCheckPanel({ docketId, isAdmin, canRun }: { docketId: number;
         )}
       </div>
       <p className="mb-2 text-xs text-slate-700">
-        Runs by itself whenever a BOM of this docket is created or changed. All checks pass = BOM confirmed &quot;Approved – auto&quot;; any failure goes to Puja by mail. Hard fails (finish, unit, drawing match, section missing) must be corrected. The offer cannot be generated until the BOM is approved.
+        Runs by itself whenever a BOM of this docket is created or changed. All checks pass = BOM confirmed &quot;Approved – auto&quot; and the offer goes to the party automatically (see below); any failure goes to Puja by mail and the offer is held until she approves (Approve = offer generated and sent). Hard fails (finish, unit, drawing match, section missing) must be corrected. The offer cannot be generated until the BOM is approved.
         {data && !data.gate.ok && data.gate.reason ? <b className="ml-1 text-rose-800">{data.gate.reason}</b> : null}
       </p>
       {error && <FormError error={error} />}

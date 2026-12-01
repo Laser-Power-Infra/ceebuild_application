@@ -84,7 +84,7 @@ async function main() {
     const { id } = await createBomFromLines(itemId, input, user);
     if (after) await after(id);
     const docketId = await docketIdFor({ bomId: id });
-    if (docketId) await runBomCheck(docketId, { trigger: 'SCRIPT', triggerDetail: 'm14_25nov_masters_dockets', byName: user.name });
+    if (docketId) await runBomCheck(docketId, { trigger: 'SCRIPT', triggerDetail: 'm14_25nov_masters_dockets', byName: user.name, skipOffer: true });
     log.push(`item ${itemId}: BOM ${id} created + checked (${input.structureType})`);
     return id;
   };
