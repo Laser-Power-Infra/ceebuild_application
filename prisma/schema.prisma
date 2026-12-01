@@ -765,6 +765,8 @@ model RmIndent {
   createdByName String?   @map("created_by_name")
   issuedByName  String?   @map("issued_by_name")
   issuedAt      DateTime? @map("issued_at")
+  /// Supplier's promised date for this indent's RM (home cockpit forecast).
+  supplierPromisedDate DateTime? @map("supplier_promised_date") @db.Date
   createdAt     DateTime  @default(now()) @map("created_at")
   updatedAt     DateTime  @updatedAt @map("updated_at")
 
@@ -3123,4 +3125,39 @@ model VendorMessage {
   @@index([noticeId], map: "vendor_messages_notice_idx")
   @@index([status], map: "vendor_messages_status_idx")
   @@map("vendor_messages")
+}
+
+/// Home cockpit (Puja 01-12-2026): every "Follow up" click on a follow-up line (mail / WhatsApp draft).
+model CockpitFollowupLog {
+  id           Int      @id @default(autoincrement())
+  itemKey      String   @map("item_key")
+  orderId      Int?     @map("order_id")
+  who          String?
+  what         String?
+  channel      String   @default("MAIL")
+  note         String?
+  byName       String?  @map("by_name")
+  followedUpAt DateTime @default(now()) @map("followed_up_at") @db.Timestamptz(6)
+
+  @@index([itemKey, followedUpAt(sort: Desc)], map: "cockpit_followup_log_key_idx")
+  @@map("cockpit_followup_log")
+}
+
+/// Home cockpit defaults (one row, id = 1): forecast fallbacks and flag thresholds.
+model CockpitSettings {
+  id                  Int      @id @default(1)
+  rmDefaultDays       Int      @default(15) @map("rm_default_days")
+  defaultDailyKg      Decimal  @default(5000) @map("default_daily_kg") @db.Decimal(12, 2)
+  galvDefaultDays     Int      @default(7) @map("galv_default_days")
+  inspectionNoticeWd  Int      @default(3) @map("inspection_notice_wd")
+  inspectionVisitDays Int      @default(1) @map("inspection_visit_days")
+  dispatchDays        Int      @default(1) @map("dispatch_days")
+  amberDays           Int      @default(3) @map("amber_days")
+  actionAmberDays     Int      @default(2) @map("action_amber_days")
+  followupFlagWd      Int      @default(2) @map("followup_flag_wd")
+  outputWindowDays    Int      @default(30) @map("output_window_days")
+  updatedByName       String?  @map("updated_by_name")
+  updatedAt           DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("cockpit_settings")
 }

@@ -12,7 +12,9 @@ import {
   FileText,
   Gauge,
   History,
+  Home,
   IndianRupee,
+  ListChecks,
   Layers,
   Package,
   PackageCheck,
@@ -57,7 +59,11 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     key: 'overview',
     label: 'Overview',
-    items: [{ key: 'overview', label: 'Control Tower', icon: Gauge, href: '/overview' }],
+    items: [
+      { key: 'home', label: 'Home', icon: Home, href: '/home' },
+      { key: 'pending-orders', label: 'Pending Orders (as on date)', icon: ListChecks, href: '/home/pending-orders' },
+      { key: 'overview', label: 'Control Tower', icon: Gauge, href: '/overview' },
+    ],
   },
   {
     key: 'quotation',

@@ -128,6 +128,8 @@ export const canViewOrderTab = (role: string | null | undefined, tab: string) =>
 
 // ---- sidebar (NavItem.key in src/lib/navigation.ts)
 const NAV_CAPS: Record<string, Capability> = {
+  home: 'overview.view',
+  'pending-orders': 'overview.view',
   overview: 'overview.view',
   dockets: 'dockets.view',
   enquiries: 'dockets.view',
