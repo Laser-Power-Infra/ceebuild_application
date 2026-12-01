@@ -2437,4 +2437,33 @@ model PartyAlias {
 
   @@index([partyId], map: "party_aliases_party_idx")
   @@map("party_aliases")
+
+// Legacy drawings / job cards copied from their old links into S3 (Puja 30-11, step 14).
+// Filled by scripts/legacy_download_files.ts; shown on /planning/legacy-files.
+model LegacyFileDownload {
+  id           Int       @id @default(autoincrement())
+  // DRAWING | JOB_CARD
+  type         String
+  legacyId     String    @map("legacy_id")
+  project      String?
+  mark         String?
+  sourceUrl    String    @map("source_url")
+  saveAs       String    @map("save_as")
+  s3Key        String?   @map("s3_key")
+  contentType  String?   @map("content_type")
+  bytes        Int?
+  sha256       String?
+  // OK | FAILED
+  status       String    @default("FAILED")
+  failReason   String?   @map("fail_reason")
+  attempts     Int       @default(0)
+  downloadedAt DateTime? @map("downloaded_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  @@unique([type, legacyId])
+  @@index([status])
+  @@index([project])
+  @@index([mark])
+  @@map("legacy_file_downloads")
 }

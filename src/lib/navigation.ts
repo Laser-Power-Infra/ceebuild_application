@@ -79,6 +79,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: 'production-plan', label: 'Machine Plan', icon: Cog, href: '/planning/production' },
       { key: 'part-codes', label: 'Part Codes', icon: Layers, href: '/planning/part-codes' },
       { key: 'planning-register', label: 'Planning Register (migrated)', icon: FileSpreadsheet, href: '/planning/register' },
+      { key: 'legacy-files', label: 'Legacy Drawings & Job Cards', icon: FileText, href: '/planning/legacy-files' },
     ],
   },
   {

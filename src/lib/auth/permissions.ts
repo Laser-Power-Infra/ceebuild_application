@@ -143,6 +143,7 @@ const NAV_CAPS: Record<string, Capability> = {
   billing: 'billing.view',
   'costing-master': 'costing.view',
   drawings: 'drawings.view',
+  'legacy-files': 'drawings.view',
   sections: 'sections.view',
   machines: 'machines.view',
   'plan-settings': 'settings.view',
