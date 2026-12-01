@@ -46,6 +46,7 @@ export const CAPABILITIES = {
   'costing.view': NOT_PRODUCTION, // costing master, item / docket costing, rates
   'billing.view': NOT_PRODUCTION, // billing & collection (invoices, collections, PBG / LC)
   'logs.view': NOT_PRODUCTION, // audit log
+  'vendors.view': SIGNED_IN, // vendor master (contacts; rates follow money.view – Production read-only, no rates)
 
   // ---- shop floor (Production may do these)
   'production.edit': SHOP_FLOOR, // routing, machine plan, job cards, start production, daily entries
@@ -77,6 +78,7 @@ export const CAPABILITIES = {
   // ---- Admin only (approvals Production can only request)
   'machines.edit': ADMIN, // machine master incl. rates
   'settings.edit': ADMIN,
+  'vendors.edit': ADMIN, // vendor master, rate contracts, vendor notification settings
   'sections.edit': ADMIN,
   'users.manage': ADMIN,
   'orders.cancel': ADMIN, // cancellation / qty reduction
@@ -147,6 +149,7 @@ const NAV_CAPS: Record<string, Capability> = {
   'legacy-files': 'drawings.view',
   sections: 'sections.view',
   machines: 'machines.view',
+  vendors: 'vendors.view',
   'plan-settings': 'settings.view',
   legacy: 'logs.view',
   logs: 'logs.view',
@@ -164,6 +167,8 @@ const PAGE_CAPS: [prefix: string, cap: Capability][] = [
   ['/costing', 'costing.view'], // enquiries, item / docket costing, draft offers
   ['/admin/costing', 'costing.view'],
   ['/admin/legacy', 'logs.view'], // legacy sheets incl. customer / dispatch data
+  ['/admin/vendors', 'vendors.view'],
+  ['/api/vendor-notices', 'money.view'], // debit note PDFs
   ['/billing', 'billing.view'],
   ['/orders/new', 'po.view'],
   ['/api/dockets', 'dockets.view'],

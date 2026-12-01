@@ -2,6 +2,8 @@
 
 import { can } from '@/lib/auth/permissions';
 import { useCallback, useEffect, useState } from 'react';
+import { VendorPicker } from '@/modules/vendor/ui/VendorPicker';
+import { VendorNoticesPanel } from '@/modules/vendor/ui/VendorNoticesPanel';
 import { FilePlus2, Plus, RefreshCw, Trash2, X } from 'lucide-react';
 import { Kpi, fmtNum } from '@/components/ServerTable';
 import { Modal, FormError, fieldCls, labelCls } from '@/components/Modal';
@@ -36,8 +38,9 @@ import { MarkDrawingIndex } from '@/modules/drawingmap/ui/MarkDrawingIndex';
 const today = () => new Date().toISOString().slice(0, 10);
 const LEN_TONE: Record<string, Tone> = { OK: 'green', SHORT: 'red', OVER_TOL: 'amber' };
 
-type LotDraft = { section: string; orderedLengthMm: string; measuredLengthMm: string; nos: string; wtKg: string; heatNo: string };
-const emptyLot = (): LotDraft => ({ section: '', orderedLengthMm: '', measuredLengthMm: '', nos: '', wtKg: '', heatNo: '' });
+type LotDraft = { indentLineId: string; section: string; orderedLengthMm: string; measuredLengthMm: string; nos: string; wtKg: string; heatNo: string };
+const emptyLot = (): LotDraft => ({ indentLineId: '', section: '', orderedLengthMm: '', measuredLengthMm: '', nos: '', wtKg: '', heatNo: '' });
+const RM_TYPES = ['RM_SUPPLIER', 'BOUGHT_OUT'];
 
 function previewStatus(l: LotDraft, tol: number): 'OK' | 'SHORT' | 'OVER_TOL' | null {
   const o = Number(l.orderedLengthMm);
@@ -129,6 +132,9 @@ export function ReceiptTab({ orderId, role, onChanged }: { orderId: number; role
                   {r.supplier ? ` · ${r.supplier}` : ''}
                   {r.invoiceNo ? ` · inv ${r.invoiceNo}` : ''}
                   {r.indentNo ? ` · against ${r.indentNo}` : ''}
+                  {r.vehicleNo ? ` · ${r.vehicleNo}` : ''}
+                  {` · mill TC ${r.millTc ? '✓' : '✗'}`}
+                  {r.photos ? ` · ${r.photos} photo(s)` : ''}
                 </span>
                 {role === 'Admin' && (
                   <button
@@ -149,6 +155,7 @@ export function ReceiptTab({ orderId, role, onChanged }: { orderId: number; role
         {receipts.length > 0 && <ReceiptLotsTable receipts={receipts} kgm={opts?.sectionKgm ?? {}} canDecide={can(role, 'lot.decide')} onEdit={setEditLot} orderLabel={opts?.orderLabel ?? `Order ${orderId}`} />}
       </Card>
 
+      <VendorNoticesPanel orderId={orderId} role={role} receipts={receipts} reload={receipts} />
       <LotMappingPanel receipts={receipts} mapping={mapping} />
       <MarkDrawingIndex orderId={orderId} />
 
@@ -241,6 +248,7 @@ export function ReceiptTab({ orderId, role, onChanged }: { orderId: number; role
         <AddReceiptModal
           orderId={orderId}
           opts={opts}
+          money={can(role, 'money.view')}
           onClose={() => setAdding(false)}
           onSaved={(warning) => {
             setAdding(false);
@@ -267,19 +275,49 @@ export function ReceiptTab({ orderId, role, onChanged }: { orderId: number; role
   );
 }
 
-function AddReceiptModal({ orderId, opts, onClose, onSaved }: { orderId: number; opts: ReceiptOptions; onClose: () => void; onSaved: (warning: string | null) => void }) {
-  const [v, setV] = useState({ receiptNo: '', date: today(), supplier: '', invoiceNo: '', indentId: opts.indents.find((i) => i.status === 'ISSUED')?.id ? String(opts.indents.find((i) => i.status === 'ISSUED')!.id) : '', remarks: '' });
+async function uploadReceiptFile(file: File): Promise<{ key: string; name: string }> {
+  const fd = new FormData();
+  fd.append('file', file);
+  const res = await fetch('/api/rm-receipts/upload', { method: 'POST', body: fd });
+  const body = (await res.json().catch(() => ({}))) as { key?: string; name?: string; error?: string };
+  if (!res.ok || !body.key) throw new Error(body.error ?? 'Upload failed');
+  return { key: body.key, name: body.name ?? file.name };
+}
+
+function AddReceiptModal({ orderId, opts, money, onClose, onSaved }: { orderId: number; opts: ReceiptOptions; money: boolean; onClose: () => void; onSaved: (warning: string | null) => void }) {
+  const [v, setV] = useState({ receiptNo: '', date: today(), vehicleNo: '', invoiceNo: '', invoiceRate: '', millTcMake: '', indentId: opts.indents.find((i) => i.status === 'ISSUED')?.id ? String(opts.indents.find((i) => i.status === 'ISSUED')!.id) : '', remarks: '' });
+  const [vendorId, setVendorId] = useState<number | null>(null);
+  const pickVendor = useCallback((id: number | null) => setVendorId(id), []);
+  const [photos, setPhotos] = useState<{ key: string; name: string }[]>([]);
+  const [millTc, setMillTc] = useState<{ key: string; name: string } | null>(null);
+  const [uploading, setUploading] = useState(false);
   const [lots, setLots] = useState<LotDraft[]>([emptyLot()]);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const set = (k: keyof typeof v) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setV((s) => ({ ...s, [k]: e.target.value }));
   const setLot = (i: number, k: keyof LotDraft, value: string) => setLots((ls) => ls.map((l, j) => (j === i ? { ...l, [k]: value } : l)));
+  const poLines = opts.poLines.filter((p) => !v.indentId || String(p.indentId) === v.indentId);
+  const upload = async (files: FileList | null, kind: 'photo' | 'tc') => {
+    if (!files?.length) return;
+    setUploading(true);
+    setError('');
+    try {
+      for (const f of Array.from(files)) {
+        const u = await uploadReceiptFile(f);
+        if (kind === 'tc') setMillTc(u);
+        else setPhotos((p) => [...p, u]);
+      }
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    setUploading(false);
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     setError('');
-    const r = await addReceiptAction(orderId, { ...v, lots });
+    const r = await addReceiptAction(orderId, { ...v, vendorId, photos, millTcKey: millTc?.key ?? '', millTcName: millTc?.name ?? '', invoiceRate: money ? v.invoiceRate : '', lots });
     setSaving(false);
     if (r.success) onSaved(r.data.warning);
     else setError(r.error);
@@ -298,12 +336,36 @@ function AddReceiptModal({ orderId, opts, onClose, onSaved }: { orderId: number;
             <input id="rc-date" type="date" required className={fieldCls} value={v.date} onChange={set('date')} />
           </div>
           <div>
-            <label className={labelCls} htmlFor="rc-sup">Supplier</label>
-            <input id="rc-sup" maxLength={200} className={fieldCls} value={v.supplier} onChange={set('supplier')} />
+            <label className={labelCls} htmlFor="rc-sup">Supplier (vendor master)</label>
+            <VendorPicker id="rc-sup" required types={RM_TYPES} value={vendorId} onChange={pickVendor} />
+          </div>
+          <div>
+            <label className={labelCls} htmlFor="rc-veh">Vehicle no</label>
+            <input id="rc-veh" maxLength={30} className={fieldCls} value={v.vehicleNo} onChange={set('vehicleNo')} />
           </div>
           <div>
             <label className={labelCls} htmlFor="rc-inv">Supplier invoice no</label>
             <input id="rc-inv" maxLength={100} className={fieldCls} value={v.invoiceNo} onChange={set('invoiceNo')} />
+          </div>
+          {money && (
+            <div>
+              <label className={labelCls} htmlFor="rc-rate">Invoice rate (Rs/kg)</label>
+              <input id="rc-rate" inputMode="decimal" className={fieldCls} value={v.invoiceRate} onChange={set('invoiceRate')} />
+            </div>
+          )}
+          <div>
+            <label className={labelCls} htmlFor="rc-tc">Mill TC (PDF / photo)</label>
+            <input id="rc-tc" type="file" accept="application/pdf,image/*" className="text-xs" onChange={(e) => void upload(e.target.files, 'tc')} />
+            {millTc && <span className="text-[11px] text-emerald-700">✓ {millTc.name}</span>}
+          </div>
+          <div>
+            <label className={labelCls} htmlFor="rc-make">Make on mill TC</label>
+            <input id="rc-make" maxLength={100} className={fieldCls} value={v.millTcMake} onChange={set('millTcMake')} />
+          </div>
+          <div>
+            <label className={labelCls} htmlFor="rc-ph">Photos of the material</label>
+            <input id="rc-ph" type="file" multiple accept="image/*" capture="environment" className="text-xs" onChange={(e) => void upload(e.target.files, 'photo')} />
+            {photos.length > 0 && <span className="text-[11px] text-emerald-700">{photos.length} photo(s)</span>}
           </div>
           <div>
             <label className={labelCls} htmlFor="rc-ind">Against indent</label>
@@ -331,7 +393,7 @@ function AddReceiptModal({ orderId, opts, onClose, onSaved }: { orderId: number;
             <table className="min-w-full text-sm">
               <thead>
                 <tr className="text-left text-xs text-slate-500">
-                  {['Section', 'Ordered (mm)', 'Measured (mm)', 'Nos', 'Wt (kg)', 'Heat no', 'Length', ''].map((h) => (
+                  {['PO line', 'Section', 'Ordered (mm)', 'Measured (mm)', 'Nos', 'Wt (kg)', 'Heat no', 'Length', ''].map((h) => (
                     <th key={h} className="px-1 pb-1 font-semibold">{h}</th>
                   ))}
                 </tr>
@@ -342,6 +404,22 @@ function AddReceiptModal({ orderId, opts, onClose, onSaved }: { orderId: number;
                   const lengths = opts.orderedLengths.filter((o) => o.sectionKey === l.section);
                   return (
                     <tr key={i}>
+                      <td className="px-1 py-1">
+                        <select
+                          aria-label={`Lot ${i + 1} PO line`}
+                          className={`${fieldCls} w-48`}
+                          value={l.indentLineId}
+                          onChange={(e) => {
+                            const p = opts.poLines.find((x) => String(x.id) === e.target.value);
+                            setLots((ls) => ls.map((x, j) => (j === i ? { ...x, indentLineId: e.target.value, ...(p ? { section: p.sectionKey, orderedLengthMm: String(p.barLengthMm) } : {}) } : x)));
+                          }}
+                        >
+                          <option value="">(match section + length)</option>
+                          {poLines.map((p) => (
+                            <option key={p.id} value={p.id}>{p.label}</option>
+                          ))}
+                        </select>
+                      </td>
                       <td className="px-1 py-1">
                         <select aria-label={`Lot ${i + 1} section`} className={fieldCls} value={l.section} onChange={(e) => setLot(i, 'section', e.target.value)}>
                           <option value="">Choose…</option>
@@ -394,7 +472,7 @@ function AddReceiptModal({ orderId, opts, onClose, onSaved }: { orderId: number;
         <FormError error={error} />
         <div className="flex justify-end gap-2">
           <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
-          <Button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save receipt'}</Button>
+          <Button type="submit" disabled={saving || uploading}>{saving ? 'Saving…' : uploading ? 'Uploading…' : 'Save receipt'}</Button>
         </div>
       </form>
     </Modal>

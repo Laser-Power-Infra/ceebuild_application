@@ -1,7 +1,10 @@
 'use client';
 
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { ShoppingCart } from 'lucide-react';
+import { VendorPicker } from '@/modules/vendor/ui/VendorPicker';
+
+const RM_TYPES = ['RM_SUPPLIER', 'BOUGHT_OUT'];
 import { fmtNum } from '@/components/ServerTable';
 import { Modal, FormError, fieldCls, labelCls } from '@/components/Modal';
 import { Button } from '@/components/ui/button';
@@ -162,7 +165,10 @@ function OrderedToModal({ lines, money, onClose, onSaved }: { lines: IndentLineV
     bars: '',
     rev: first?.rev ?? '',
     note: first?.note ?? '',
+    deliveryDate: lines[0]?.deliveryDate ?? '',
   });
+  const [vendorId, setVendorId] = useState<number | null>(lines[0]?.vendorId ?? null);
+  const pickVendor = useCallback((id: number | null) => setVendorId(id), []);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const set = (k: keyof typeof f, v: string) => setF((x) => ({ ...x, [k]: v }));
@@ -178,7 +184,7 @@ function OrderedToModal({ lines, money, onClose, onSaved }: { lines: IndentLineV
           setError('');
           const r = await setIndentLinesOrderedAction(
             lines.map((l) => l.id),
-            { ...f, rate: money ? f.rate : '', bars: lines.length === 1 ? f.bars : '' },
+            { ...f, vendorId, rate: money ? f.rate : '', bars: lines.length === 1 ? f.bars : '' },
           );
           setBusy(false);
           if (!r.success) return setError(r.error);
@@ -204,12 +210,28 @@ function OrderedToModal({ lines, money, onClose, onSaved }: { lines: IndentLineV
             ))}
           </select>
         </div>
-        {named && (
+        {named && f.kind !== 'LOCAL_PURCHASE' && (
           <div>
-            <label className={labelCls} htmlFor="ot-name">
-              {f.kind === 'LOCAL_PURCHASE' ? 'Bought by (purchase)' : 'Supplier'}
+            <label className={labelCls} htmlFor="ot-vendor">
+              Supplier (vendor master – score shown)
             </label>
-            <input id="ot-name" className={fieldCls} value={f.name} maxLength={120} placeholder={f.kind === 'LOCAL_PURCHASE' ? 'Avirup' : 'Aanchal'} onChange={(e) => set('name', e.target.value)} />
+            <VendorPicker id="ot-vendor" required types={RM_TYPES} value={vendorId} hint={first?.name} onChange={pickVendor} />
+          </div>
+        )}
+        {f.kind === 'LOCAL_PURCHASE' && (
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className={labelCls} htmlFor="ot-name">
+                Bought by (purchase)
+              </label>
+              <input id="ot-name" className={fieldCls} value={f.name} maxLength={120} placeholder="Avirup" onChange={(e) => set('name', e.target.value)} />
+            </div>
+            <div>
+              <label className={labelCls} htmlFor="ot-vendor">
+                From vendor (optional)
+              </label>
+              <VendorPicker id="ot-vendor" types={RM_TYPES} value={vendorId} onChange={pickVendor} />
+            </div>
           </div>
         )}
         {detail && (
@@ -248,6 +270,12 @@ function OrderedToModal({ lines, money, onClose, onSaved }: { lines: IndentLineV
                 <input id="ot-bars" inputMode="numeric" className={fieldCls} value={f.bars} placeholder={String(lines[0].bars + lines[0].bufferBars)} onChange={(e) => set('bars', e.target.value)} />
               </div>
             )}
+            <div>
+              <label className={labelCls} htmlFor="ot-dd">
+                Delivery date (schedule)
+              </label>
+              <input id="ot-dd" type="date" className={fieldCls} value={f.deliveryDate} onChange={(e) => set('deliveryDate', e.target.value)} />
+            </div>
             <div className="col-span-2">
               <label className={labelCls} htmlFor="ot-note">
                 Note

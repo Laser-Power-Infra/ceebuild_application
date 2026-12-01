@@ -87,6 +87,9 @@ export interface IndentLineView extends IndentLine {
   marks: string[];
   orderedByName: string | null;
   orderedAt: string | null;
+  /** Vendor master link of the PO line and its delivery date (yyyy-mm-dd). */
+  vendorId: number | null;
+  deliveryDate: string | null;
 }
 
 export interface ReceiptLotView {
@@ -122,6 +125,10 @@ export interface ReceiptView {
   indentNo: string | null;
   remarks: string | null;
   createdByName: string | null;
+  vendorId: number | null;
+  vehicleNo: string | null;
+  millTc: boolean;
+  photos: number;
   lots: ReceiptLotView[];
 }
 
@@ -150,6 +157,8 @@ export interface ReceiptOptions {
   /** PO no · client (exports / filters). */
   orderLabel: string;
   sectionKgm: Record<string, number>;
+  /** PO (indent) lines ordered to a supplier: the lot is received against one of them. */
+  poLines: { id: number; indentId: number; sectionKey: string; barLengthMm: number; label: string; vendorId: number | null }[];
 }
 
 // ------------------------------------------------------------- cross-order tables

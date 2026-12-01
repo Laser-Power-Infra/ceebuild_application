@@ -6,6 +6,7 @@ import { UserError } from '@/lib/actionResult';
 import { toNum } from '@/lib/bom/parse';
 import { getPlanSettings } from '@/modules/settings/server';
 import { assertDispatchCleared } from '@/modules/qap/server/guard';
+import { requireVendor } from '@/modules/vendor/server/master';
 import { COLLECTION_MODES, SECURITY_KINDS, SECURITY_STATUSES, type RegisterKey } from '../columns';
 
 type Input = Record<string, unknown>;
@@ -83,13 +84,16 @@ async function addGalv(tx: Tx, orderId: number, i: Input, user: AuthUser) {
       );
     }
   }
+  // Vendor master (Puja 01-12-2026): the galvaniser / job worker is picked from the master, never typed.
+  const vendor = await requireVendor(tx, i.vendorId, ['GALVANISER', 'JOB_WORKER'], 'Galvaniser');
   return tx.galvChallan.create({
     data: {
       orderId,
       challanNo: reqStr(i.challanNo, 'Challan no'),
       direction,
       challanDate: reqDate(i.date, 'Date'),
-      jobWorker: str(i.jobWorker),
+      jobWorker: vendor.name,
+      vendorId: vendor.id,
       blackWtKg: optNum(i.blackWtKg, 'Black wt'),
       galvWtKg: optNum(i.galvWtKg, 'Galv wt'),
       remarks: str(i.remarks, 1000),

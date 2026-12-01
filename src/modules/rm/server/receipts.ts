@@ -26,6 +26,7 @@ import {
 import { ORDERED_TO_KINDS, matchReceipts, orderedToLabel, type OrderedTo, type OrderedToKind } from '@/lib/planning/indentView';
 import { assertItemsVerified, audit, loadPlanningInput, lockOrder, type PlanningInput, type Tx } from './common';
 import { saveIndent } from './indents';
+import { requireVendor } from '@/modules/vendor/server/master';
 
 const sql = Prisma.sql;
 /** Planning a large BOM can take longer than Prisma's 5 s default. */
@@ -75,7 +76,11 @@ async function bomSections(tx: Tx | typeof prisma, orderId: number) {
 export async function receiptOptions(orderId: number): Promise<ReceiptOptions> {
   const [sections, indents, settings, order, masters] = await Promise.all([
     bomSections(prisma, orderId),
-    prisma.rmIndent.findMany({ where: { orderId, status: { not: 'CANCELLED' } }, orderBy: { id: 'desc' }, select: { id: true, indentNo: true, kind: true, status: true, lines: { select: { sectionKey: true, barLengthMm: true } } } }),
+    prisma.rmIndent.findMany({
+      where: { orderId, status: { not: 'CANCELLED' } },
+      orderBy: { id: 'desc' },
+      select: { id: true, indentNo: true, kind: true, status: true, lines: { orderBy: { id: 'asc' }, select: { id: true, sectionKey: true, sectionLabel: true, barLengthMm: true, orderedToKind: true, orderedToName: true, orderRef: true, orderedBars: true, bars: true, bufferBars: true, vendorId: true, orderNote: true } } },
+    }),
     getPlanSettings(),
     prisma.order.findUnique({ where: { id: orderId }, select: { poNumber: true, client: true, docket: { select: { partyName: true } } } }),
     prisma.sectionMaster.findMany({ select: { sectionKey: true, kgPerM: true } }),
@@ -89,6 +94,18 @@ export async function receiptOptions(orderId: number): Promise<ReceiptOptions> {
     tolPlusMm: settings.tolPlusMm,
     orderLabel: order ? `${order.poNumber}${order.client || order.docket.partyName ? ` · ${order.client || order.docket.partyName}` : ''}` : `Order ${orderId}`,
     sectionKgm: Object.fromEntries(masters.map((m) => [m.sectionKey, m.kgPerM.toNumber()])),
+    poLines: indents.flatMap((i) =>
+      i.lines
+        .filter((l) => l.orderedToKind === 'SUPPLIER' || l.orderedToKind === 'LOCAL_PURCHASE')
+        .map((l) => ({
+          id: l.id,
+          indentId: i.id,
+          sectionKey: l.sectionKey,
+          barLengthMm: l.barLengthMm,
+          vendorId: l.vendorId,
+          label: `${i.indentNo} · ${l.sectionLabel ?? l.sectionKey} ${l.barLengthMm} mm x ${l.orderedBars ?? l.bars + l.bufferBars}${l.orderedToName ? ` · ${l.orderedToName}` : ''}${l.orderRef ? ` PO ${l.orderRef}` : ''}${l.orderNote ? ` (${l.orderNote})` : ''}`,
+        })),
+    ),
   };
 }
 
@@ -247,6 +264,16 @@ export async function addReceipt(orderId: number, i: Input, user: AuthUser) {
       if (ind.status === 'CANCELLED') throw new UserError('That indent is cancelled.');
       indentId = ind.id;
     }
+    // Vendor master (Puja 01-12-2026): the supplier is picked from the master, never typed.
+    const vendor = await requireVendor(tx, i.vendorId, ['RM_SUPPLIER', 'BOUGHT_OUT'], 'Supplier');
+    const lineIds = new Set(indentId ? (await tx.rmIndentLine.findMany({ where: { indentId }, select: { id: true } })).map((l) => l.id) : []);
+    const photos = (Array.isArray(i.photos) ? i.photos : [])
+      .map((p) => (p && typeof p === 'object' ? (p as Input) : {}))
+      .filter((p) => /^rm-receipts\//.test(String(p.key ?? '')))
+      .slice(0, 20)
+      .map((p) => ({ key: String(p.key), name: String(p.name ?? '').slice(0, 200) }));
+    const millTcKey = /^rm-receipts\//.test(String(i.millTcKey ?? '')) ? String(i.millTcKey) : null;
+    const invoiceRate = optKg(i.invoiceRate, 'Invoice rate (Rs/kg)');
     const sections = await bomSections(tx, orderId);
     const rawLots = (Array.isArray(i.lots) ? i.lots : []) as Input[];
     const lots = rawLots
@@ -261,7 +288,10 @@ export async function addReceipt(orderId: number, i: Input, user: AuthUser) {
         const measured = int(l.measuredLengthMm, `${label}: measured length (mm)`, 100, 20000);
         const nos = int(l.nos, `${label}: nos`, 1, 1_000_000);
         const status = lengthStatusOf(ordered, measured, settings.tolPlusMm);
+        const lineId = Number(l.indentLineId) || null;
+        if (lineId && !lineIds.has(lineId)) throw new UserError(`${label}: that PO line is not on the chosen indent.`);
         return {
+          indentLineId: lineId,
           sectionKey: key,
           sectionLabel: sections.get(key) ?? key,
           orderedLengthMm: ordered,
@@ -283,8 +313,15 @@ export async function addReceipt(orderId: number, i: Input, user: AuthUser) {
         indentId,
         receiptNo,
         receiptDate: reqDate(i.date, 'Receipt date'),
-        supplier: str(i.supplier),
+        supplier: vendor.name,
+        vendorId: vendor.id,
+        vehicleNo: str(i.vehicleNo, 30)?.toUpperCase() ?? null,
         invoiceNo: str(i.invoiceNo, 100),
+        invoiceRate,
+        millTcKey,
+        millTcName: millTcKey ? str(i.millTcName, 200) : null,
+        millTcMake: str(i.millTcMake, 100),
+        photos,
         remarks: str(i.remarks, 1000),
         createdById: user.id,
         createdByName: user.name,
@@ -292,7 +329,7 @@ export async function addReceipt(orderId: number, i: Input, user: AuthUser) {
       },
       select: { id: true },
     });
-    await audit(tx, user, 'rm_receipts', receipt.id, 'ALL_FIELDS', 'NONE (New Record)', { orderId, receiptNo, indentId, lots });
+    await audit(tx, user, 'rm_receipts', receipt.id, 'ALL_FIELDS', 'NONE (New Record)', { orderId, receiptNo, indentId, vendorId: vendor.id, vendor: vendor.name, vehicleNo: i.vehicleNo ?? null, millTc: !!millTcKey, photos: photos.length, lots });
 
     const notes: string[] = [];
     const run = await remapOrder(tx, orderId);
@@ -408,6 +445,10 @@ export async function listOrderReceipts(orderId: number): Promise<ReceiptView[]>
     indentNo: r.indent?.indentNo ?? null,
     remarks: r.remarks,
     createdByName: r.createdByName,
+    vendorId: r.vendorId,
+    vehicleNo: r.vehicleNo,
+    millTc: !!r.millTcKey,
+    photos: Array.isArray(r.photos) ? r.photos.length : 0,
     lots: r.lots.map((l) => ({
       id: l.id,
       sectionKey: l.sectionKey,

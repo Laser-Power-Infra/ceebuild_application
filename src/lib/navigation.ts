@@ -107,6 +107,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: 'drawing-standards', label: 'Drawing Standards', icon: DraftingCompass, href: '/admin/drawing-standards', roles: ['Admin'] },
       { key: 'sections', label: 'GTP Sections', icon: Layers, href: '/admin/sections' },
       { key: 'machines', label: 'Machines', icon: Wrench, href: '/admin/machines' },
+      { key: 'vendors', label: 'Vendor Master', icon: Building, href: '/admin/vendors' },
       { key: 'plan-settings', label: 'Planning Settings', icon: Settings2, href: '/admin/planning' },
       { key: 'legacy', label: 'Legacy Data (past sheets)', icon: Archive, href: '/admin/legacy' },
       { key: 'master', label: 'Master Dropdowns', icon: Sliders, href: '/?tab=master', tab: 'master', roles: ['Admin'] },

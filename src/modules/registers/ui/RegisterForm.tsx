@@ -1,6 +1,9 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { VendorPicker } from '@/modules/vendor/ui/VendorPicker';
+
+const GALV_TYPES = ['GALVANISER', 'JOB_WORKER'];
 import { Plus, Trash2 } from 'lucide-react';
 import { Modal, FormError, fieldCls, labelCls } from '@/components/Modal';
 import { Button } from '@/components/ui/button';
@@ -43,6 +46,7 @@ export function RegisterForm({ register, orderId, onClose, onSaved }: { register
   useEffect(() => {
     void registerOptionsAction(orderId).then((r) => r.success && setOpts(r.data));
   }, [orderId]);
+  const setGalvaniser = useCallback((id: number | null) => setV((s) => ({ ...s, vendorId: id ? String(id) : '' })), []);
 
   const input = (key: string, props: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
     <input id={`f-${key}`} className={fieldCls} value={v[key] ?? ''} onChange={(e) => setV((s) => ({ ...s, [key]: e.target.value }))} {...props} />
@@ -83,7 +87,9 @@ export function RegisterForm({ register, orderId, onClose, onSaved }: { register
                 </select>
               </Field>
               <Field id="f-date" label="Challan date">{input('date', { type: 'date', required: true })}</Field>
-              <Field id="f-jobWorker" label="Galvaniser (job worker)">{input('jobWorker', { maxLength: 200 })}</Field>
+              <Field id="f-vendorId" label="Galvaniser (job worker) – vendor master">
+                <VendorPicker id="f-vendorId" required types={GALV_TYPES} value={v.vendorId ? Number(v.vendorId) : null} onChange={setGalvaniser} />
+              </Field>
               <Field id="f-blackWtKg" label="Black wt (kg)">{input('blackWtKg', { inputMode: 'decimal' })}</Field>
               <Field id="f-galvWtKg" label="Galvanised wt (kg)">{input('galvWtKg', { inputMode: 'decimal' })}</Field>
             </>

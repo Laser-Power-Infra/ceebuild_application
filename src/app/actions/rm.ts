@@ -21,6 +21,7 @@ import {
 } from '@/modules/rm/server/receipts';
 import { generateProductionPlan } from '@/modules/production/server/jobs';
 import { checkIndentGate } from '@/modules/drawingmap/server/validation';
+import { checkReceiptAndNotify } from '@/modules/vendor/server/notices';
 
 const obj = (v: unknown) => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {});
 
@@ -107,7 +108,15 @@ export async function addReceiptAction(orderId: unknown, input: unknown) {
     const id = toId(orderId, 'order');
     const r = await addReceipt(id, obj(input), user);
     const w = await reserve(id, user);
-    return { ...r, warning: [r.warning, w].filter(Boolean).join(' ') || null };
+    // Puja 01-12-2026: the 7 receipt checks against the PO line run at once; any failure notifies the vendor.
+    let v: string | null = null;
+    try {
+      const c = await checkReceiptAndNotify(r.id, user.name);
+      if (c.items) v = `Discrepancy notice raised (${c.items} check(s) failed)${c.sent ? `: e-mail ${c.sent.email.toLowerCase()}, WhatsApp ${c.sent.whatsapp.toLowerCase().replace(/_/g, ' ')}${c.sent.blocked ? ` – ${c.sent.blocked}` : ''}` : ''}. See "Vendor discrepancy notices".`;
+    } catch (e) {
+      v = `Receipt saved, but the vendor checks did not run: ${(e as Error).message}`;
+    }
+    return { ...r, warning: [r.warning, w, v].filter(Boolean).join(' ') || null };
   }, { roles: rolesWith('receipt.edit') });
 }
 /** Lot accept / reject / debit note: office decision (Production enters lots and can only request it). */

@@ -59,7 +59,10 @@ test('Admin-only approvals Production can only request', () => {
 test('existing roles keep their access', () => {
   for (const cap of Object.keys(CAPABILITIES) as Capability[]) assert.ok(can('Admin', cap), `Admin ${cap}`);
   for (const cap of Object.keys(CAPABILITIES) as Capability[]) {
-    if (cap.endsWith('.view')) {
+    if (cap === 'vendors.view') {
+      // Vendor master (contacts, GSTIN) for signed-in users only (Puja 01-12-2026); Production read-only.
+      assert.ok(can('User', cap) && can('Viewer', cap) && can('Production', cap) && !can('Guest', cap), cap);
+    } else if (cap.endsWith('.view')) {
       assert.ok(can('User', cap), `User ${cap}`);
       assert.ok(can('Viewer', cap), `Viewer ${cap}`);
       assert.ok(can('Guest', cap) && can(null, cap), `Guest ${cap}`); // viewing is public

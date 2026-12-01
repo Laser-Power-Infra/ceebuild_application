@@ -1,0 +1,39 @@
+{
+  "_about": "Vendor master seed for scripts/vendor_master.ts (Puja 01-12-2026). fields fill only empty columns of party_master; rate contracts are added once per item + effective date. fixes: spelling fixes on the compact party key.",
+  "fixes": {},
+  "vendors": [
+    {
+      "name": "Aanchal Ispat Limited",
+      "types": ["RM_SUPPLIER"],
+      "aliases": ["Aanchal", "Aanchal Ispat", "Anchal Ispat", "AANCHAL ISPAT LIMITED"],
+      "fields": { "itemsSupplied": "Channels, angles, flats – cut lengths (route supplier for quoted sections)", "state": "West Bengal" }
+    },
+    {
+      "name": "Sanjay Steel Corporation",
+      "types": ["RM_SUPPLIER"],
+      "aliases": ["Sanjay Steel", "SANJAY STEEL CORPORATION"],
+      "fields": { "itemsSupplied": "Standard 6 m bars", "vendorRemarks": "Blocked supplier in plan settings: nothing is ordered to Sanjay Steel (Puja 30-11)." }
+    },
+    {
+      "name": "Bineet Enterprise",
+      "types": ["RM_SUPPLIER"],
+      "aliases": ["BINEET ENTERPRISE", "Bineet Enterprises"],
+      "fields": {
+        "gstNo": "19ARJPS0782R1ZQ",
+        "panNo": "ARJPS0782R",
+        "address": "17/4 Ashu Bose Lane, Howrah 711101",
+        "factoryAddress": "94/2 C Road, Belgachia, Howrah 711105",
+        "state": "West Bengal",
+        "mobile": "9830376431",
+        "whatsapp": "9830376431",
+        "vendorRemarks": "Phones 9830376431 / 9674925294. Plates supplied cut to size (no further cutting at our end).",
+        "emailPo": "bineetenterprise1@gmail.com",
+        "emailQuality": "bineetenterprise1@gmail.com",
+        "itemsSupplied": "MS plates – cut to size pieces (3 / 6 / 8 / 10 / 12 / 25 mm)"
+      },
+      "rateContracts": [
+        { "item": "Plates – cut pieces", "rate": 70, "unit": "Rs/kg", "basis": "Actual weight x Rs 70/kg, supplied as cut pieces", "effectiveFrom": "2026-11-30", "remarks": "Puja 30-11-2026 (LCC Chelligada plates); excl. GST" }
+      ]
+    }
+  ]
+}

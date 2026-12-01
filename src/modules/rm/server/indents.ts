@@ -25,6 +25,7 @@ import {
 import { assertItemsVerified, audit, loadPlanningInput, lockOrder, nextIndentNo, type Tx } from './common';
 import { routeIndentLine, type RoutingConfig } from '@/lib/planning/supplierRouting';
 import { capSectionsToMaxBar } from '@/lib/planning/indentView';
+import { requireVendor, resolveVendorByName } from '@/modules/vendor/server/master';
 
 const sql = Prisma.sql;
 /** Planning a large BOM can take longer than Prisma's 5 s default. */
@@ -62,6 +63,9 @@ export async function saveIndent(
       }))
     : [];
   const routed = plan.lines.map((l) => routeIndentLine(l.sectionKey, quotes, cfg, today));
+  // Routed supplier -> vendor master (by alias); the purchaser of a local purchase is not a vendor.
+  const vendorOf = new Map<string, number | null>();
+  for (const r of routed) if (r.kind === 'SUPPLIER' && r.name && !vendorOf.has(r.name)) vendorOf.set(r.name, await resolveVendorByName(tx, r.name));
   const now = new Date();
   const stored: StoredPlan = { patterns: plan.patterns, warnings: plan.warnings, ...(plan.stock ? { stock: plan.stock } : {}) };
   const indent = await tx.rmIndent.create({
@@ -83,7 +87,7 @@ export async function saveIndent(
       lines: {
         create: plan.lines.map((l, i) => ({
           ...(routed[i].kind !== 'NOT_ORDERED'
-            ? { orderedToKind: routed[i].kind, orderedToName: routed[i].name, orderRate: routed[i].rate, orderNote: routed[i].note, orderedByName: 'Supplier routing rule', orderedAt: now }
+            ? { orderedToKind: routed[i].kind, orderedToName: routed[i].name, orderRate: routed[i].rate, orderNote: routed[i].note, orderedByName: 'Supplier routing rule', orderedAt: now, vendorId: routed[i].kind === 'SUPPLIER' && routed[i].name ? (vendorOf.get(routed[i].name!) ?? null) : null }
             : {}),
           sectionKey: l.sectionKey,
           sectionLabel: l.sectionLabel,
@@ -309,6 +313,8 @@ export async function listOrderIndents(orderId: number, money = true): Promise<I
         marks,
         orderedByName: l.orderedByName,
         orderedAt: l.orderedAt?.toISOString() ?? null,
+        vendorId: l.vendorId,
+        deliveryDate: ymd(l.deliveryDate),
       };
     });
     const summary = summariseIndent({
@@ -399,8 +405,20 @@ export function parseOrderedTo(i: Record<string, unknown>): OrderedTo {
 export async function setIndentLinesOrdered(lineIds: number[], input: Record<string, unknown>, user: AuthUser, opts: { keepRate: boolean }) {
   const ids = [...new Set(lineIds.filter((x) => Number.isInteger(x) && x > 0))];
   if (!ids.length) throw new UserError('Select the indent lines first.');
-  const o = parseOrderedTo(input);
+  const parsed = parseOrderedTo(input);
+  const dd = String(input.deliveryDate ?? '').trim();
+  if (dd && !/^\d{4}-\d{2}-\d{2}$/.test(dd)) throw new UserError('Delivery date must be a date.');
   return prisma.$transaction(async (tx) => {
+    // Vendor master (Puja 01-12-2026): a PO / quote line names a vendor from the master – no free text.
+    // Local purchase keeps the purchaser's name (e.g. Avirup); the vendor is optional there.
+    let vendorId: number | null = null;
+    let o = parsed;
+    if (parsed.kind === 'SUPPLIER' || parsed.kind === 'QUOTE_AWAITED' || (parsed.kind === 'LOCAL_PURCHASE' && input.vendorId)) {
+      const v = await requireVendor(tx, input.vendorId, ['RM_SUPPLIER', 'BOUGHT_OUT'], 'Supplier');
+      if (v.vendorStatus === 'ON_HOLD' && parsed.kind === 'SUPPLIER') throw new UserError(`${v.name} is ON HOLD in the vendor master: no new orders.`);
+      vendorId = v.id;
+      if (parsed.kind !== 'LOCAL_PURCHASE') o = { ...parsed, name: v.name };
+    }
     const lines = await tx.rmIndentLine.findMany({ where: { id: { in: ids } }, include: { indent: { select: { status: true, indentNo: true } } } });
     if (lines.length !== ids.length) throw new UserError('Some indent lines were not found.');
     const cancelled = lines.find((l) => l.indent.status === 'CANCELLED');
@@ -421,8 +439,12 @@ export async function setIndentLinesOrdered(lineIds: number[], input: Record<str
           orderNote: o.note,
           orderedByName: user.name,
           orderedAt: now,
+          vendorId,
+          deliveryDate: o.kind === 'NOT_ORDERED' || !dd ? null : new Date(`${dd}T00:00:00Z`),
         },
       });
+      if (l.vendorId !== vendorId) await audit(tx, user, 'rm_indent_lines', l.id, 'vendor_id', l.vendorId, vendorId);
+      if (ymd(l.deliveryDate) !== (o.kind === 'NOT_ORDERED' ? null : dd || null)) await audit(tx, user, 'rm_indent_lines', l.id, 'delivery_date', ymd(l.deliveryDate), dd || null);
       const after: OrderedTo = { ...o, rate: opts.keepRate ? before.rate : o.rate };
       const changed = (Object.keys(after) as (keyof OrderedTo)[]).filter((k) => String(before[k] ?? '') !== String(after[k] ?? ''));
       for (const k of changed) await audit(tx, user, 'rm_indent_lines', l.id, `ordered_${k}`, before[k], after[k]);

@@ -27,6 +27,8 @@ export async function proxy(req: NextRequest) {
   if (pathname.startsWith('/api/auth/')) return NextResponse.next();
   // n8n endpoints check their own API key (src/lib/n8n.ts).
   if (pathname.startsWith('/api/n8n/')) return NextResponse.next();
+  // Vendor acknowledgement link (no login): the route checks the random token of one notice.
+  if (pathname.startsWith('/api/vendor-ack/')) return NextResponse.next();
 
   // secureCookie: false = the plain cookie name set by authOptions.useSecureCookies (LAN http + https).
   const session = await getToken({ req, secret: process.env.AUTH_SECRET, secureCookie: false });

@@ -597,6 +597,8 @@ model GalvChallan {
   createdAt     DateTime @default(now()) @map("created_at")
   updatedAt     DateTime @updatedAt @map("updated_at")
 
+  vendorId      Int?     @map("vendor_id")
+
   lines GalvChallanLine[]
 
   @@unique([orderId, challanNo, direction])
@@ -802,6 +804,10 @@ model RmIndentLine {
   orderedByName String?   @map("ordered_by_name")
   orderedAt     DateTime? @map("ordered_at")
 
+  // Vendor master link (the PO / "Ordered to" vendor) and the delivery date of the line.
+  vendorId      Int?      @map("vendor_id")
+  deliveryDate  DateTime? @map("delivery_date") @db.Date
+
   @@index([indentId])
   @@map("rm_indent_lines")
 }
@@ -822,6 +828,17 @@ model RmReceipt {
   createdByName String?   @map("created_by_name")
   createdAt     DateTime  @default(now()) @map("created_at")
   updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  vendorId      Int?      @map("vendor_id")
+  vehicleNo     String?   @map("vehicle_no")
+  // Mill test certificate (S3 key + file name) and the make stated on it.
+  millTcKey     String?   @map("mill_tc_key")
+  millTcName    String?   @map("mill_tc_name")
+  millTcMake    String?   @map("mill_tc_make")
+  // [{ key, name }] photos of the material (S3).
+  photos        Json      @default("[]")
+  // Rs/kg on the supplier's invoice (rate difference vs the PO rate, D20).
+  invoiceRate   Decimal?  @map("invoice_rate") @db.Decimal(10, 2)
 
   lots RmReceiptLot[]
 
@@ -854,6 +871,9 @@ model RmReceiptLot {
   debitAmount      Decimal?  @map("debit_amount") @db.Decimal(14, 2)
   debitNoteNo      String?   @map("debit_note_no")
   remarks          String?
+
+  // PO (indent) line the lot was received against; null = matched on section + ordered length.
+  indentLineId     Int?      @map("indent_line_id")
 
   @@index([receiptId])
   @@map("rm_receipt_lots")
@@ -2564,6 +2584,26 @@ model PartyMaster {
   source     String?
   createdAt  DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt  DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  // Vendor master (Puja 01-12-2026): suppliers, job workers, galvanisers, transporters.
+  vendorCode     String?  @unique(map: "party_master_vendor_code_key") @map("vendor_code")
+  // RM_SUPPLIER | BOUGHT_OUT | JOB_WORKER | GALVANISER | TRANSPORTER
+  vendorTypes    String[] @default([]) @map("vendor_types")
+  // ACTIVE | ON_HOLD
+  vendorStatus   String   @default("ACTIVE") @map("vendor_status")
+  state          String?
+  factoryAddress String?  @map("factory_address")
+  contactPerson  String?  @map("contact_person")
+  mobile         String?
+  whatsapp       String?
+  emailPo        String?  @map("email_po")
+  emailQuality   String?  @map("email_quality")
+  itemsSupplied  String?  @map("items_supplied")
+  paymentTerms   String?  @map("payment_terms")
+  // Agreed plus tolerance on length (no negative); null = vendor_notify_settings default.
+  tolPlusMinMm   Int?     @map("tol_plus_min_mm")
+  tolPlusMaxMm   Int?     @map("tol_plus_max_mm")
+  vendorRemarks  String?  @map("vendor_remarks")
+  rateContracts  VendorRateContract[]
   aliases    PartyAlias[]
 
   @@map("party_master")
@@ -2946,4 +2986,141 @@ model DrawingAiExtract {
   createdAt     DateTime @default(now()) @map("created_at")
 
   @@map("drawing_ai_extracts")
+}
+
+/// Vendor rate contract with effective dates (e.g. Bineet Enterprise plates cut pieces Rs 70/kg from 30-11-2026).
+model VendorRateContract {
+  id            Int         @id @default(autoincrement())
+  partyId       Int         @map("party_id")
+  party         PartyMaster @relation(fields: [partyId], references: [id], onDelete: Cascade)
+  item          String
+  sectionKey    String?     @map("section_key")
+  rate          Decimal     @db.Decimal(12, 2)
+  unit          String      @default("Rs/kg")
+  basis         String?
+  effectiveFrom DateTime    @map("effective_from") @db.Date
+  validTo       DateTime?   @map("valid_to") @db.Date
+  remarks       String?
+  createdByName String?     @map("created_by_name")
+  createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([partyId], map: "vendor_rate_contracts_party_idx")
+  @@map("vendor_rate_contracts")
+}
+
+/// Vendor notification settings (single row id = 1). enabled defaults OFF; sending also needs env VENDOR_NOTIFY=on.
+model VendorNotifySettings {
+  id                  Int      @id @default(1)
+  enabled             Boolean  @default(false)
+  fromEmail           String?  @map("from_email")
+  purchaseCc          String?  @map("purchase_cc")
+  gmCc                String?  @map("gm_cc")
+  accountsEmail       String?  @map("accounts_email")
+  defaultTolPlusMinMm Int      @default(20) @map("default_tol_plus_min_mm")
+  defaultTolPlusMaxMm Int      @default(30) @map("default_tol_plus_max_mm")
+  qtyTolPct           Decimal  @default(2) @map("qty_tol_pct") @db.Decimal(6, 2)
+  underweightPct      Decimal  @default(2) @map("underweight_pct") @db.Decimal(6, 2)
+  reminderHours       Int      @default(24) @map("reminder_hours")
+  waTemplate          String   @default("material_discrepancy") @map("wa_template")
+  waReminderTemplate  String   @default("material_discrepancy_reminder") @map("wa_reminder_template")
+  waLang              String   @default("en") @map("wa_lang")
+  publicBaseUrl       String?  @map("public_base_url")
+  scoreWeights        Json     @map("score_weights")
+  updatedByName       String?  @map("updated_by_name")
+  updatedAt           DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("vendor_notify_settings")
+}
+
+/// Discrepancy notice to a vendor for one RM receipt (7 receipt checks, Puja 01-12-2026).
+model VendorNotice {
+  id             Int       @id @default(autoincrement())
+  noticeNo       String    @unique @map("notice_no")
+  vendorId       Int?      @map("vendor_id")
+  orderId        Int       @map("order_id")
+  receiptId      Int       @unique @map("receipt_id")
+  indentId       Int?      @map("indent_id")
+  token          String    @unique
+  // OPEN | ACKNOWLEDGED | CLOSED
+  status         String    @default("OPEN")
+  // REJECTED | ACCEPTED_DEBIT | ON_HOLD (worst of the items)
+  decision       String?
+  debitAmount    Decimal?  @map("debit_amount") @db.Decimal(14, 2)
+  // Vendor-safe facts the messages are rendered from (no client / project names).
+  facts          Json      @default("{}")
+  ackAt          DateTime? @map("ack_at") @db.Timestamptz(6)
+  ackName        String?   @map("ack_name")
+  vendorResponse String?   @map("vendor_response")
+  vendorReply    String?   @map("vendor_reply")
+  reminders      Int       @default(0)
+  lastReminderAt DateTime? @map("last_reminder_at") @db.Timestamptz(6)
+  flaggedAt      DateTime? @map("flagged_at") @db.Timestamptz(6)
+  // REPLACED | DEBIT_NOTE | ACCEPTED
+  outcome        String?
+  outcomeRemarks String?   @map("outcome_remarks")
+  outcomeByName  String?   @map("outcome_by_name")
+  outcomeAt      DateTime? @map("outcome_at") @db.Timestamptz(6)
+  debitNoteNo    String?   @map("debit_note_no")
+  debitNoteKey   String?   @map("debit_note_key")
+  createdByName  String?   @map("created_by_name")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  items    VendorNoticeItem[]
+  messages VendorMessage[]
+
+  @@index([vendorId], map: "vendor_notices_vendor_idx")
+  @@index([orderId], map: "vendor_notices_order_idx")
+  @@map("vendor_notices")
+}
+
+model VendorNoticeItem {
+  id               Int          @id @default(autoincrement())
+  noticeId         Int          @map("notice_id")
+  notice           VendorNotice @relation(fields: [noticeId], references: [id], onDelete: Cascade)
+  lotId            Int?         @map("lot_id")
+  indentLineId     Int?         @map("indent_line_id")
+  // LENGTH_SHORT | LENGTH_EXCESS | LENGTH_UNORDERED | QTY | SECTION | UNDERWEIGHT | NO_MILL_TC | RATE_DIFF
+  checkCode        String       @map("check_code")
+  sectionLabel     String?      @map("section_label")
+  orderedLengthMm  Int?         @map("ordered_length_mm")
+  receivedLengthMm Int?         @map("received_length_mm")
+  orderedQty       Decimal?     @map("ordered_qty") @db.Decimal(14, 3)
+  receivedQty      Decimal?     @map("received_qty") @db.Decimal(14, 3)
+  orderedKg        Decimal?     @map("ordered_kg") @db.Decimal(14, 3)
+  receivedKg       Decimal?     @map("received_kg") @db.Decimal(14, 3)
+  discrepancy      String
+  decision         String
+  debitAmount      Decimal?     @map("debit_amount") @db.Decimal(14, 2)
+  detail           Json?
+
+  @@index([noticeId], map: "vendor_notice_items_notice_idx")
+  @@map("vendor_notice_items")
+}
+
+/// Every vendor e-mail / WhatsApp (notice, reminder, debit note, flag to the GM) with its outcome.
+model VendorMessage {
+  id         Int           @id @default(autoincrement())
+  noticeId   Int?          @map("notice_id")
+  notice     VendorNotice? @relation(fields: [noticeId], references: [id], onDelete: Cascade)
+  vendorId   Int?          @map("vendor_id")
+  // EMAIL | WHATSAPP
+  channel    String
+  // NOTICE | REMINDER | FLAG | DEBIT_NOTE
+  kind       String
+  toAddr     String?       @map("to_addr")
+  cc         String?
+  subject    String?
+  body       String?
+  template   String?
+  // SENT | FAILED | BLOCKED (notify off / test) | PENDING_NOT_CONFIGURED | NO_ADDRESS
+  status     String
+  providerId String?       @map("provider_id")
+  error      String?
+  createdAt  DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  sentAt     DateTime?     @map("sent_at") @db.Timestamptz(6)
+
+  @@index([noticeId], map: "vendor_messages_notice_idx")
+  @@index([status], map: "vendor_messages_status_idx")
+  @@map("vendor_messages")
 }

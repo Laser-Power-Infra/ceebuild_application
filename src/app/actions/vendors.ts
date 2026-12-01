@@ -1,0 +1,68 @@
+'use server';
+
+import { read, write, toId } from '@/lib/actionResult';
+import { ADMIN_ROLES } from '@/lib/auth/server';
+import { rolesWith } from '@/lib/auth/permissions';
+import { assertCan, currentCan } from '@/lib/useCanEdit';
+import { addAlias, addRateContract, getVendor, listOrderNotices, listVendors, saveVendor, vendorOptions } from '@/modules/vendor/server/master';
+import { checkReceiptAndNotify, setNoticeOutcome } from '@/modules/vendor/server/notices';
+import { notifySettingsView, updateNotifySettings } from '@/modules/vendor/server/settings';
+
+const obj = (v: unknown) => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {});
+
+// ---- vendor master (signed in; rates / debit values only with money.view; edits Admin)
+export async function listVendorsAction() {
+  return read(async () => {
+    await assertCan('vendors.view');
+    return listVendors(await currentCan('money.view'));
+  });
+}
+export async function getVendorAction(id: unknown) {
+  return read(async () => {
+    await assertCan('vendors.view');
+    return getVendor(toId(id, 'vendor'), await currentCan('money.view'));
+  });
+}
+/** Picker options (PO / GRN / galvanising entries): names, types, status and score only. */
+export async function vendorOptionsAction(types?: unknown) {
+  return read(async () => {
+    await assertCan('vendors.view');
+    return vendorOptions(Array.isArray(types) ? types.map(String) : undefined);
+  });
+}
+export async function saveVendorAction(id: unknown, input: unknown) {
+  return write((user) => saveVendor(id === null || id === undefined || id === '' ? null : toId(id, 'vendor'), obj(input), user), { roles: ADMIN_ROLES });
+}
+export async function addVendorAliasAction(id: unknown, alias: unknown) {
+  return write((user) => addAlias(toId(id, 'vendor'), alias, user), { roles: ADMIN_ROLES });
+}
+export async function addRateContractAction(id: unknown, input: unknown) {
+  return write((user) => addRateContract(toId(id, 'vendor'), obj(input), user), { roles: ADMIN_ROLES });
+}
+
+// ---- notification settings (Admin)
+export async function notifySettingsAction() {
+  return read(async () => {
+    await assertCan('vendors.edit');
+    return notifySettingsView();
+  });
+}
+export async function updateNotifySettingsAction(input: unknown) {
+  return write((user) => updateNotifySettings(obj(input), user), { roles: ADMIN_ROLES });
+}
+
+// ---- discrepancy notices (receipt screen)
+export async function listOrderNoticesAction(orderId: unknown) {
+  return read(async () => {
+    await assertCan('vendors.view');
+    return listOrderNotices(toId(orderId, 'order'), await currentCan('money.view'));
+  });
+}
+/** Re-run the 7 checks of a receipt (after a correction); notifies only if not notified before. */
+export async function recheckReceiptAction(receiptId: unknown) {
+  return write((user) => checkReceiptAndNotify(toId(receiptId, 'receipt'), user.name), { roles: rolesWith('receipt.edit') });
+}
+/** Outcome: replaced / debit note raised (PDF to vendor + accounts) / accepted – office decision. */
+export async function setNoticeOutcomeAction(noticeId: unknown, input: unknown) {
+  return write((user) => setNoticeOutcome(toId(noticeId, 'notice'), obj(input), user), { roles: rolesWith('lot.decide') });
+}

@@ -6,7 +6,7 @@ import { indentSupplierComparativeAction } from '@/app/actions/rmComparative';
 import type { SupplierComparative as Comparative } from '@/lib/planning/supplierComparative';
 import { Card, LINE_TYPE_LABEL, Notice } from './parts';
 
-type Data = Comparative & { indentNo: string; date: string };
+type Data = Comparative & { indentNo: string; date: string; vendorScores?: Record<string, { vendorId: number; code: string | null; score: number | null; onHold: boolean }> };
 
 const ddmm = (d: string) => d.split('-').reverse().join('-');
 
@@ -56,6 +56,7 @@ export function SupplierComparative({ indentId }: { indentId: number }) {
                 <th key={s.key} className={`${th} text-center`} colSpan={2}>
                   {s.name}
                   <span className="block font-normal">quote {ddmm(s.quoteDate)}{s.standardOnly ? ' · 6 m bars only' : ''}</span>
+                  <span className="block font-normal">{data.vendorScores?.[s.key] ? `${data.vendorScores[s.key].code ?? ''} score ${data.vendorScores[s.key].score ?? '– (no receipts yet)'}${data.vendorScores[s.key].onHold ? ' · ON HOLD' : ''}` : 'not in vendor master'}</span>
                 </th>
               ))}
               <th className={th} rowSpan={2}>Lowest</th>
