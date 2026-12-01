@@ -247,5 +247,12 @@ export function idleGapMinutes(times: string[]): number {
   return Math.round(gap / 60000);
 }
 
+/** "113 × 50 + 2 × 120" for the cuts of one bar. */
+export function patternText(cuts: number[]): string {
+  const m = new Map<number, number>();
+  for (const c of cuts) m.set(c, (m.get(c) ?? 0) + 1);
+  return [...m.entries()].map(([len, n]) => (n > 1 ? `${n} × ${len}` : String(len))).join(' + ');
+}
+
 /** Card no. PC-YYMMDD-NNN. */
 export const cardNo = (date: string, n: number) => `PC-${date.slice(2, 4)}${date.slice(5, 7)}${date.slice(8, 10)}-${String(n).padStart(3, '0')}`;

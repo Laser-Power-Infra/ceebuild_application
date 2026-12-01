@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { getObject, s3Configured } from '@/lib/s3';
 import type { CardView } from '../dailyPlanTypes';
 import { printCards } from './dailyPlan';
+import { patternText } from '@/lib/planning/dailyPlan';
 
 // Production card PDF (Puja build guide step 4): card no. (large; QR still to add), date, section, bar length, cutting
 // pattern, then per mark: order, mark, cut length, pieces, operations with machine; the part drawing
@@ -44,8 +45,8 @@ async function drawCard(doc: PDFDocument, c: CardView, font: PDFFont, bold: PDFF
   let y = 560;
   const text = (s: string, x: number, size = 9, f = font) => page.drawText(safe(s), { x, y, size, font: f, color: rgb(0, 0, 0) });
   // Card no. in large type for the floor (QR code: no QR package in the app yet).
-  page.drawRectangle({ x: 640, y: 520, width: 180, height: 44, borderWidth: 2, borderColor: rgb(0, 0, 0) });
-  page.drawText(safe(c.cardNo), { x: 650, y: 535, size: 18, font: bold });
+  page.drawRectangle({ x: 640, y: 548, width: 180, height: 36, borderWidth: 2, borderColor: rgb(0, 0, 0) });
+  page.drawText(safe(c.cardNo), { x: 650, y: 559, size: 18, font: bold });
   text(`PRODUCTION CARD ${c.cardNo}`, 30, 16, bold);
   y -= 20;
   text(`Date ${c.cardDate} | Plan ${c.planNo} (${c.planStatus}) | Section ${c.sectionLabel} | Bar ${c.barLengthMm} mm | Bars ${c.barsUsed} | Pieces ${c.pieces} | Scrap ${c.scrapPct}% (${c.scrapMm} mm/bar)`, 30, 10);
@@ -53,14 +54,14 @@ async function drawCard(doc: PDFDocument, c: CardView, font: PDFFont, bold: PDFF
   text('Cutting pattern:', 30, 10, bold);
   for (const p of c.pattern) {
     y -= 13;
-    text(`${p.bars} bar(s): ${p.cuts.join(' + ')} mm  | scrap ${p.scrapMm} mm (${p.scrapPct}%)`, 40, 9);
+    text(`${p.bars} bar(s): ${patternText(p.cuts)} mm  | scrap ${p.scrapMm} mm (${p.scrapPct}%)`, 40, 9);
   }
   y -= 16;
   text('Operations:', 30, 10, bold);
   y -= 13;
   text(c.ops.map((o) => `${o.sequence}. ${o.opLabel} @ ${o.machineCode ?? '-'} (${o.plannedPcs} pcs)`).join('   '), 40, 9);
   y -= 20;
-  const cols = [30, 190, 300, 360, 410, 450, 700];
+  const cols = [30, 170, 335, 385, 425, 460, 700];
   const head = ['Order / client', 'Mark (part code)', 'BOM line', 'Cut mm', 'Pcs', 'Route', 'Part drawing'];
   head.forEach((h, k) => text(h, cols[k], 9, bold));
   for (const l of c.lines) {
@@ -69,8 +70,8 @@ async function drawCard(doc: PDFDocument, c: CardView, font: PDFFont, bold: PDFF
       page = doc.addPage([842, 595]);
       y = 560;
     }
-    text(`${l.poNumber}`.slice(0, 30), cols[0], 8);
-    text(`${l.markNo}${l.partCode ? ` (${l.partCode})` : ''}`.slice(0, 26), cols[1], 8);
+    text(`${l.poNumber}`.slice(0, 27), cols[0], 8);
+    text(`${l.markNo}${l.partCode ? ` (${l.partCode})` : ''}`.slice(0, 34), cols[1], 8);
     text(l.bomLineId ? `#${l.bomLineId}` : '-', cols[2], 8);
     text(String(l.cutLengthMm), cols[3], 8);
     text(String(l.plannedPcs), cols[4], 8);

@@ -14,6 +14,7 @@ import {
   savePlanAction,
   setOperationMachineAction,
 } from '@/app/actions/dailyPlan';
+import { patternText } from '@/lib/planning/dailyPlan';
 import type { DayReport, EntryMachine, ExceptionRow, PlanOptions, PlanView } from '../dailyPlanTypes';
 
 // Daily Plan (Puja / Admin every morning) -> production cards -> release (Puja build guide 01-12-2026).
@@ -185,7 +186,7 @@ export function DailyPlanPage({ role }: { role: string }) {
                     <span className="text-xs text-slate-500">{c.status}</span>
                     <a className="ml-auto text-blue-700 underline" href={`/api/production/cards/pdf?card=${c.id}`} target="_blank" rel="noreferrer">print</a>
                   </div>
-                  <div className="mt-1 text-xs text-slate-700">Pattern: {c.pattern.map((x, k) => <span key={k} className="mr-3">{x.bars} bar(s) [{x.cuts.join(' + ')}] scrap {x.scrapPct}%</span>)}</div>
+                  <div className="mt-1 text-xs text-slate-700">Pattern: {c.pattern.map((x, k) => <span key={k} className="mr-3">{x.bars} bar(s) [{patternText(x.cuts)}] scrap {x.scrapPct}%</span>)}</div>
                   <table className="mt-2 w-full text-xs">
                     <thead className="bg-slate-50 text-left text-slate-600"><tr><th className="p-1">PO / client</th><th>Mark</th><th>Part code</th><th>BOM line</th><th>Cut mm</th><th>Pcs</th><th>Kg</th><th>Route</th><th>Drawing</th><th>Priority</th></tr></thead>
                     <tbody>
