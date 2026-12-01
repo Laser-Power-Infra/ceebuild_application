@@ -316,7 +316,8 @@ export function DocketCostingPage({ docketId, isAdmin = false, canPdf = false }:
                       (r.vaPct ?? '–')
                     )}
                   </td>
-                  <td className={`${td} text-right`}>{inr(r.sellPerSet)}</td>
+                  {/* Per set only when the enquiry is in sets / nos (CEE-000540 is in m: shown in the enquiry-unit column). */}
+                  <td className={`${td} text-right`}>{r.unit.enquiryUnit === 'SET' || r.unit.enquiryUnit === 'NOS' ? inr(r.sellPerSet) : '–'}</td>
                   <td className={`${td} text-right`}>{r.costingId ? inr((r.nbSellTotal ?? 0) + (r.boSellTotal ?? 0), 0) : '–'}</td>
                   <td className={`${td} text-right font-semibold`}>{r.sellTotal === null ? '–' : inr(r.sellTotal, 0)}</td>
                   <td className={td}>
