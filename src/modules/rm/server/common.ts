@@ -5,6 +5,7 @@ import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { getPlanSettings, type PlanSettingsValues } from '@/modules/settings/server';
 import type { CutSettings, PlanPiece, SectionInfo } from '@/lib/planning/cutting';
 import { isBoughtOut } from '@/lib/bom/checks';
+import { itemKey } from '@/lib/legacy/masters';
 
 export type Tx = Prisma.TransactionClient;
 const sql = Prisma.sql;
@@ -18,6 +19,22 @@ export async function lockOrder(tx: Tx, orderId: number) {
 export function audit(tx: Tx, user: AuthUser, tableName: string, recordId: number, fieldName: string, oldValue: unknown, newValue: unknown) {
   const s = (v: unknown) => (v === null || v === undefined ? null : typeof v === 'string' ? v : JSON.stringify(v));
   return tx.editLog.create({ data: { tableName, recordId, fieldName, oldValue: s(oldValue), newValue: s(newValue), ...auditUser(user) } });
+}
+
+/**
+ * Legacy load step 5 (Puja 30-11): an item in the item master with status "To verify" (legacy weight
+ * MISMATCH or only the placeholder weight 1.0) cannot go on a new indent until it is confirmed.
+ * Matched on the item key mark + section + length.
+ */
+export async function assertItemsVerified(tx: Tx | typeof import('@/lib/prisma').prisma, pieces: Pick<PlanPiece, 'markNo' | 'sectionKey' | 'lengthMm'>[]) {
+  const keys = [...new Set(pieces.map((p) => itemKey(p.markNo, p.sectionKey, p.lengthMm)))];
+  if (!keys.length) return;
+  const blocked = await tx.itemMaster.findMany({ where: { itemKey: { in: keys }, status: 'TO_VERIFY' }, select: { itemCode: true, markNo: true, sectionLabel: true, lengthMm: true }, orderBy: { itemCode: 'asc' } });
+  if (!blocked.length) return;
+  const list = blocked.slice(0, 10).map((b) => `${b.itemCode} ${b.markNo} ${b.sectionLabel ?? ''} ${b.lengthMm ?? ''} mm`.replace(/\s+/g, ' '));
+  throw new UserError(
+    `Item master "To verify" – confirm these items (legacy weight mismatch / placeholder 1.0) before indenting: ${list.join('; ')}${blocked.length > 10 ? ` and ${blocked.length - 10} more` : ''}.`,
+  );
 }
 
 export function cutSettingsOf(s: PlanSettingsValues): CutSettings {

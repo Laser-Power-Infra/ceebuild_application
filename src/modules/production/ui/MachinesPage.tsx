@@ -172,7 +172,10 @@ export function MachinesPage({ role }: { role: string }) {
                       <td className="px-3 py-2 text-xs">
                         {m.rateConfirmed ? <span className="font-semibold text-emerald-700">Confirmed</span> : <span className="rounded bg-amber-50 px-1.5 py-0.5 font-semibold text-amber-800">To confirm</span>}
                       </td>
-                      <td className="px-3 py-2 text-xs">{m.active ? 'Active' : 'Inactive'}</td>
+                      <td className="px-3 py-2 text-xs">
+                        {m.active ? 'Active' : 'Inactive'}
+                        {m.machineStatus && <div className="text-[10px] text-slate-500">S3: {m.machineStatus}</div>}
+                      </td>
                       <td className="px-3 py-2 text-right tabular-nums">{m.entries}</td>
                       {(isAdmin || statusOnly) && (
                         <td className="whitespace-nowrap px-3 py-2 text-right">

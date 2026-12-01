@@ -1,0 +1,12 @@
+{
+  "_about": "Party master seed for scripts/legacy_masters.ts. fixes: spelling fixes applied to the compact party key (Puja: Sudarshan x2, DC Power x3, Sinha x2). names: master name for a party key (client name from the master: Laser Power & Infra Limited).",
+  "fixes": { "SUDHARSHAN": "SUDARSHAN", "SOLITAIRE": "SOLITARE" },
+  "names": {
+    "LASERPOWERINFRA": "Laser Power & Infra Limited",
+    "CEEBUILD": "Ceebuild Company Private Limited",
+    "DCPOWERPRODUCTS": "DC Power Products Private Limited",
+    "SINHAENTERPRISE": "Sinha Enterprise",
+    "SUDARSHANENTERPRISE": "Sudarshan Enterprise"
+  },
+  "ignore": ["0", "#N/A", "(party not entered)", "NA", "N/A", "-"]
+}

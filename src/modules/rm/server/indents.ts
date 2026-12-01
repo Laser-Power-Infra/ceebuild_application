@@ -22,7 +22,7 @@ import {
   type OrderedTo,
   type SupplierRule,
 } from '@/lib/planning/indentView';
-import { audit, loadPlanningInput, lockOrder, nextIndentNo, type Tx } from './common';
+import { assertItemsVerified, audit, loadPlanningInput, lockOrder, nextIndentNo, type Tx } from './common';
 import { routeIndentLine, type RoutingConfig } from '@/lib/planning/supplierRouting';
 import { capSectionsToMaxBar } from '@/lib/planning/indentView';
 
@@ -123,6 +123,7 @@ export async function generateIndent(orderId: number, strategyIn: unknown, remar
   return prisma.$transaction(async (tx) => {
     await lockOrder(tx, orderId);
     const input = await loadPlanningInput(tx, orderId);
+    await assertItemsVerified(tx, input.pieces);
     const ps = await getPlanSettings();
     const rule: SupplierRule = { stepMm: ps.supplierStepMm, maxBarMm: ps.supplierMaxBarMm };
     let result;

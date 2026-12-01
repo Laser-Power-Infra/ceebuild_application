@@ -146,6 +146,7 @@ const NAV_CAPS: Record<string, Capability> = {
   sections: 'sections.view',
   machines: 'machines.view',
   'plan-settings': 'settings.view',
+  legacy: 'logs.view',
   logs: 'logs.view',
 };
 export const canSeeNav = (role: string | null | undefined, key: string) => (NAV_CAPS[key] ? can(role, NAV_CAPS[key]) : true);
@@ -160,6 +161,7 @@ const PAGE_CAPS: [prefix: string, cap: Capability][] = [
   ['/logs', 'logs.view'],
   ['/costing', 'costing.view'], // enquiries, item / docket costing, draft offers
   ['/admin/costing', 'costing.view'],
+  ['/admin/legacy', 'logs.view'], // legacy sheets incl. customer / dispatch data
   ['/billing', 'billing.view'],
   ['/orders/new', 'po.view'],
   ['/api/dockets', 'dockets.view'],

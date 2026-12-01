@@ -24,7 +24,7 @@ import {
   type ReceiptView,
 } from '../columns';
 import { ORDERED_TO_KINDS, matchReceipts, orderedToLabel, type OrderedTo, type OrderedToKind } from '@/lib/planning/indentView';
-import { audit, loadPlanningInput, lockOrder, type PlanningInput, type Tx } from './common';
+import { assertItemsVerified, audit, loadPlanningInput, lockOrder, type PlanningInput, type Tx } from './common';
 import { saveIndent } from './indents';
 
 const sql = Prisma.sql;
@@ -597,6 +597,8 @@ export async function createSupplementaryIndent(planId: number, user: AuthUser) 
     if (signature !== settings.lotsSignature) throw new UserError('RM receipts changed after this plan. Re-plan first.');
     const result = latest.result as unknown as ReplanResult;
     if (!result.supplementary || result.piecesShort === 0) throw new UserError('Nothing is short: no supplementary indent needed.');
+    // Item master "To verify" items stay blocked from new indents (legacy load step 5).
+    await assertItemsVerified(tx, (await loadPlanningInput(tx, p.orderId)).pieces);
     const confirmed = (await getPlanSettings()).confirmed;
     const indent = await saveIndent(
       tx,

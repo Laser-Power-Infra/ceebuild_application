@@ -32,6 +32,7 @@ export async function listMachines(): Promise<MachineRow[]> {
       active: m.active,
       sortOrder: m.sortOrder,
       remarks: m.remarks,
+      machineStatus: m.machineStatus,
       entries: m._count.productionEntries,
     };
     return { ...plain, capacityPerDay: Math.round(machineCapacityPerDay(plain) * 100) / 100 } as MachineRow;

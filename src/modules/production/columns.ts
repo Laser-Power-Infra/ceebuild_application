@@ -31,6 +31,8 @@ export interface MachineRow {
   active: boolean;
   sortOrder: number;
   remarks: string | null;
+  /** S3 equipment master status: Working | Not working | To confirm (legacy load). */
+  machineStatus: string | null;
   entries: number;
 }
 

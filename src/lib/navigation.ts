@@ -1,5 +1,6 @@
 import type { LucideIcon } from 'lucide-react';
 import {
+  Archive,
   Building,
   Calculator,
   ClipboardCheck,
@@ -104,6 +105,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: 'sections', label: 'GTP Sections', icon: Layers, href: '/admin/sections' },
       { key: 'machines', label: 'Machines', icon: Wrench, href: '/admin/machines' },
       { key: 'plan-settings', label: 'Planning Settings', icon: Settings2, href: '/admin/planning' },
+      { key: 'legacy', label: 'Legacy Data (past sheets)', icon: Archive, href: '/admin/legacy' },
       { key: 'master', label: 'Master Dropdowns', icon: Sliders, href: '/?tab=master', tab: 'master', roles: ['Admin'] },
       { key: 'logs', label: 'Audit Log', icon: History, href: '/?tab=logs', tab: 'logs' },
     ],

@@ -2,6 +2,16 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-01
+
+- **Legacy data load – past Ceebuild sheets as-is, masters, difference reports (Puja 30-11 "past data – COMPLETE mapping", steps 2–7 + D1–D29 base).**
+  - As-is legacy store (read-only): `lg_source` (file, tab, legacy table, snapshot date, header, rows in file / loaded, exceptions) + `lg_row` (one row per sheet row, every cell as text in header order, source file / tab / row, loaded_on; UPDATE / DELETE rules make it read-only) + `lg_load_run`. One view per source tab with Puja's names: `lg_movement` (S1), `lg_drawing` (S2), `lg_equipment` (S3), `lg_planning_bom` (S4, 28-11 snapshot), `lg_derived_*` (Puja's derived workbook, 13 tabs). Loaded 26,147 of 26,147 rows.
+  - Generic re-runnable loader `scripts/legacy_load.ts` (manifest `scripts/legacy/sources.json`; dry-run by default, `--apply` to write; idempotent on file + tab + row, a changed row is never overwritten; ad hoc `--file --source --tab --table` for S5–S10 / Tally later).
+  - Masters `scripts/legacy_masters.ts` (dry-run / `--apply`): section master extended (type, basis, locked std kg/m, raw material yes/no, weight per piece, old kg/m for D2) – 53 sections added, existing kg/m untouched (GTP Sections now refuses typing over a locked kg/m); new `item_master` (key mark + section + length, CB codes from tab 8b, unit weight always calculated in view `item_master_std`, linked to its legacy rows) – "To verify" items are blocked from new indents (primary and supplementary) until an Admin confirms them; new `party_master` + `party_aliases` (26 parties, 59 spellings); machines: S3 details on the 21 matched codes, 39 S3 codes added inactive with S3 status ("To confirm" when blank), new operation OTHER for non-production equipment; `register_lines.lg_row_id` links the cleaned 28-11 register import to its as-is row.
+  - Differences: `legacy_diff_rules` (D1–D29 + X1 machine status, X2 section kg/m vs standard, X3 8b codes merged; thresholds in the table) and `legacy_differences` (old / new / diff, status open / accepted / corrected, reviewed by / at, remarks; re-runs keep the review). Computed now: D1, D2, D3, D5, D6, D7, D8, D9, D12, D14, D21, D22, D23, D24, X1–X3; D4, D10, D15–D20, D25–D29 are "pending source" (S5–S10 / Tally). Run: `scripts/legacy_diffs.ts` or the Re-run button.
+  - Screen: Administration → **Legacy Data (past sheets)** (`/admin/legacy`): count report, difference rules, differences (filter by rule / status; Admin sets status with remarks, logged to edit_logs), item master (Admin confirms "To verify" items). Machines screen shows the S3 status.
+  - Migration `20261201100000_legacy_load` (additive; `machines_chk` allows OTHER and rate 0 for inactive machines). Backups `section_master_bak_0112`, `machines_bak_0112`, `register_lines_bak_0112`. Tests: `tests/legacyMasters.test.ts`, `tests/legacyDiffs.test.ts`. Count report: `scratch/legacy/report_steps_1-7.md / .xlsx` (`scripts/legacy_report.ts`).
+
 ## 2026-11-30
 
 - **Drawings for approval (our GA drawing submitted to the client).**

@@ -10,7 +10,8 @@
 //  - Operations run in parallel (different machines), so the order takes as long as its slowest
 //    operation: the bottleneck.
 
-export const OPERATIONS = ['CROPPING', 'SHEARING', 'PUNCHING', 'NOTCHING', 'BENDING', 'WELDING', 'NUMBERING', 'THREADING', 'DRILLING', 'ANNEALING'] as const;
+// OTHER: equipment in the S3 machine master that is not a planned operation (testing, measuring, workshop, utilities).
+export const OPERATIONS = ['CROPPING', 'SHEARING', 'PUNCHING', 'NOTCHING', 'BENDING', 'WELDING', 'NUMBERING', 'THREADING', 'DRILLING', 'ANNEALING', 'OTHER'] as const;
 export type Operation = (typeof OPERATIONS)[number];
 
 export const CUT_OPS = ['CROPPING', 'SHEARING', 'NONE'] as const;
@@ -27,6 +28,7 @@ export const OPERATION_LABELS: Record<Operation, string> = {
   THREADING: 'Threading',
   DRILLING: 'Drilling',
   ANNEALING: 'Annealing',
+  OTHER: 'Other (not planned)',
 };
 
 /**
@@ -47,6 +49,7 @@ export const OP_UNIT: Record<Operation, string> = {
   THREADING: 'threads',
   DRILLING: 'holes',
   ANNEALING: 'pieces',
+  OTHER: 'pieces',
 };
 
 export const isOperation = (v: unknown): v is Operation => typeof v === 'string' && (OPERATIONS as readonly string[]).includes(v);
@@ -93,6 +96,7 @@ export function unitsPerPiece(r: Routing, op: Operation): number {
     // Not in the piece routing yet: listed in the machine master only.
     case 'DRILLING':
     case 'ANNEALING':
+    case 'OTHER':
       return 0;
   }
 }

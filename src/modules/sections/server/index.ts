@@ -41,6 +41,16 @@ function parseKgm(v: unknown) {
   return n;
 }
 
+/**
+ * Legacy load step 4 (Puja 30-11): a standard kg/m (IS 808 / IS 1239 / W x T x 0.00785 …) is locked and
+ * never typed over; a different value goes to the difference report, not into the master.
+ */
+function assertKgNotLocked(row: { kgLocked: boolean; kgPerM: Prisma.Decimal; label: string } | null, kgPerM: number) {
+  if (row?.kgLocked && Math.abs(row.kgPerM.toNumber() - kgPerM) > 1e-9) {
+    throw new UserError(`${row.label}: the standard kg/m ${row.kgPerM.toString()} is locked (IS / formula standard) and cannot be typed over.`);
+  }
+}
+
 /** Add or replace by match key; then (after commit) re-checks every draft BOM. */
 export async function upsertSection(input: Record<string, unknown>, user: AuthUser) {
   const label = String(input.label ?? '').trim().slice(0, 100);
@@ -55,6 +65,7 @@ export async function upsertSection(input: Record<string, unknown>, user: AuthUs
   };
   const result = await prisma.$transaction(async (tx) => {
     const before = await tx.sectionMaster.findUnique({ where: { sectionKey: key } });
+    assertKgNotLocked(before, data.kgPerM);
     const row = await tx.sectionMaster.upsert({ where: { sectionKey: key }, create: { sectionKey: key, ...data }, update: data });
     await recordMasterChanges(tx, 'section_master', key, before, data, user);
     await tx.editLog.create({
@@ -87,7 +98,10 @@ export async function updateSectionField(id: number, field: string, value: strin
       if (clash && clash.id !== id) throw new UserError(`${text} already exists.`);
       data.label = text.slice(0, 100);
       data.sectionKey = key;
-    } else if (field === 'kgPerM') data.kgPerM = parseKgm(text);
+    } else if (field === 'kgPerM') {
+      data.kgPerM = parseKgm(text);
+      assertKgNotLocked(row, data.kgPerM as number);
+    }
     else if (field === 'approved') data.approved = text === 'Yes';
     else if (field === 'grade') data.grade = text.slice(0, 50) || null;
     else data.source = text.slice(0, 200) || null;
@@ -156,6 +170,7 @@ export async function importSections(buffer: Buffer, fileName: string, user: Aut
     let updated = 0;
     for (const s of rows) {
       const exists = await tx.sectionMaster.findUnique({ where: { sectionKey: s.key } });
+      assertKgNotLocked(exists, s.kgPerM);
       const data = { label: s.label, kgPerM: s.kgPerM, grade: s.grade, approved: s.approved, source: fileName.slice(0, 200) };
       await tx.sectionMaster.upsert({ where: { sectionKey: s.key }, create: { sectionKey: s.key, ...data }, update: data });
       await recordMasterChanges(tx, 'section_master', s.key, exists, data, user, `Imported from ${fileName.slice(0, 100)}`);

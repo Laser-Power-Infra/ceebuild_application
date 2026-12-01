@@ -433,6 +433,17 @@ model SectionMaster {
   // e.g. ISMC 100x50 up to 6600 mm (3 x 2200).
   maxBarMm   Int?     @map("max_bar_mm")
   source     String?
+  // Legacy load step 4 (Puja 30-11): ANGLE / CHANNEL / FLAT / ROUND / SQUARE / PIPE / PLATE / BOUGHT_OUT,
+  // basis of the standard kg/m (IS 808 / IS 1239 / formula), locked = kg/m cannot be typed over.
+  sectionType   String?  @map("section_type")
+  stdBasis      String?  @map("std_basis")
+  kgLocked      Boolean  @default(false) @map("kg_locked")
+  isRawMaterial Boolean  @default(true) @map("is_raw_material")
+  // Bought-outs (bolts, nuts, washers, mesh) and sized plates: weight of one piece.
+  wtPerPieceKg  Decimal? @map("wt_per_piece_kg") @db.Decimal(12, 4)
+  // Old kg/m from the legacy sheets, kept only for difference rules D2 / D17.
+  legacyKgPerM  Decimal? @map("legacy_kg_per_m") @db.Decimal(10, 3)
+  lgRowId       BigInt?  @map("lg_row_id")
   createdAt  DateTime @default(now()) @map("created_at")
   updatedAt  DateTime @updatedAt @map("updated_at")
 
@@ -751,6 +762,18 @@ model Machine {
   sortOrder      Int      @default(0) @map("sort_order")
   remarks        String?
   updatedAt      DateTime @default(now()) @updatedAt @map("updated_at")
+  // S3 equipment master (legacy load step 7), keyed on EQPT CODE.
+  eqptName       String?  @map("eqpt_name")
+  eqptCode       String?  @map("eqpt_code")
+  capacity       String?
+  eqptType       String?  @map("eqpt_type")
+  operationType  String?  @map("operation_type")
+  companyMake    String?  @map("company_make")
+  // Working | Not working | To confirm
+  machineStatus  String?  @map("machine_status")
+  statusReason   String?  @map("status_reason")
+  statusDate     String?  @map("status_date")
+  lgRowId        BigInt?  @map("lg_row_id")
 
   productionEntries ProductionEntry[]
 
@@ -1895,6 +1918,8 @@ model RegisterLine {
   correctedAt         DateTime?           @map("corrected_at")
   correction          Json?
   importedAt          DateTime            @default(now()) @map("imported_at")
+  // As-is copy of the same sheet row in lg_planning_bom (legacy load, read-only).
+  lgRowId             BigInt?             @map("lg_row_id")
 
   @@unique([source, rowKey], map: "register_lines_key")
   @@index([orderId], map: "register_lines_order_idx")
@@ -2226,4 +2251,190 @@ model DailyProductionEntry {
   @@index([entryDate])
   @@index([orderId, status])
   @@map("daily_production_entries")
+}
+
+// ---------------------------------------------------------------- Legacy load (Puja 30-11)
+// Old sheets loaded AS-IS, read-only: one lg_row per source row (cells as text in header order).
+// Views lg_movement / lg_drawing / lg_equipment / lg_planning_bom / lg_derived_* are made by
+// scripts/legacy_load.ts from each source header.
+
+model LgSource {
+  id            Int      @id @default(autoincrement())
+  sourceCode    String   @map("source_code")
+  sourceFile    String   @map("source_file")
+  sourceTab     String   @map("source_tab")
+  legacyTable   String   @unique(map: "lg_source_table_key") @map("legacy_table")
+  snapshotDate  String?  @map("snapshot_date")
+  header        Json
+  columns       Json
+  headerRow     Int      @default(1) @map("header_row")
+  rowsInFile    Int      @default(0) @map("rows_in_file")
+  rowsLoaded    Int      @default(0) @map("rows_loaded")
+  blankRows     Int      @default(0) @map("blank_rows")
+  exceptions    Json     @default("[]")
+  fileSha256    String?  @map("file_sha256")
+  notes         String?
+  firstLoadedOn DateTime @default(now()) @map("first_loaded_on") @db.Timestamptz(6)
+  lastRunOn     DateTime @default(now()) @map("last_run_on") @db.Timestamptz(6)
+  rows          LgRow[]
+
+  @@unique([sourceFile, sourceTab], map: "lg_source_file_tab_key")
+  @@map("lg_source")
+}
+
+model LgRow {
+  id         BigInt   @id @default(autoincrement())
+  sourceId   Int      @map("source_id")
+  source     LgSource @relation(fields: [sourceId], references: [id])
+  sourceFile String   @map("source_file")
+  sourceTab  String   @map("source_tab")
+  sourceRow  Int      @map("source_row")
+  vals       Json
+  rowHash    String   @map("row_hash")
+  loadedOn   DateTime @default(now()) @map("loaded_on") @db.Timestamptz(6)
+
+  @@unique([sourceId, sourceRow], map: "lg_row_source_row_key")
+  @@map("lg_row")
+}
+
+model LgLoadRun {
+  id                    Int      @id @default(autoincrement())
+  sourceId              Int?     @map("source_id")
+  sourceFile            String   @map("source_file")
+  sourceTab             String   @map("source_tab")
+  mode                  String
+  rowsInFile            Int      @default(0) @map("rows_in_file")
+  inserted              Int      @default(0)
+  alreadyLoaded         Int      @default(0) @map("already_loaded")
+  changedNotOverwritten Int      @default(0) @map("changed_not_overwritten")
+  blankRows             Int      @default(0) @map("blank_rows")
+  exceptions            Json     @default("[]")
+  runBy                 String?  @map("run_by")
+  runOn                 DateTime @default(now()) @map("run_on") @db.Timestamptz(6)
+
+  @@map("lg_load_run")
+}
+
+model LegacyDiffRule {
+  code          String    @id
+  title         String
+  oldValue      String?   @map("old_value")
+  newLogic      String?   @map("new_logic")
+  flagWhen      String?   @map("flag_when")
+  thresholdPct  Decimal?  @map("threshold_pct") @db.Decimal(8, 2)
+  thresholdDays Int?      @map("threshold_days")
+  // ACTIVE (computed) | PENDING_SOURCE (needs S5-S10 / Tally) | MERGED
+  status        String    @default("PENDING_SOURCE")
+  needs         String?
+  sortOrder     Int       @default(0) @map("sort_order")
+  lastRunAt     DateTime? @map("last_run_at") @db.Timestamptz(6)
+  lastCount     Int?      @map("last_count")
+
+  @@map("legacy_diff_rules")
+}
+
+model LegacyDifference {
+  id         BigInt    @id @default(autoincrement())
+  ruleCode   String    @map("rule_code")
+  lgRowId    BigInt?   @map("lg_row_id")
+  sourceCode String?   @map("source_code")
+  entity     String
+  entityKey  String    @map("entity_key")
+  field      String
+  oldValue   String?   @map("old_value")
+  newValue   String?   @map("new_value")
+  diff       String?
+  diffPct    Decimal?  @map("diff_pct") @db.Decimal(12, 2)
+  refRows    Int       @default(1) @map("ref_rows")
+  details    Json?
+  // open | accepted | corrected
+  status     String    @default("open")
+  reviewedBy String?   @map("reviewed_by")
+  reviewedAt DateTime? @map("reviewed_at") @db.Timestamptz(6)
+  remarks    String?
+  // false when the last run no longer finds it (kept with its review)
+  active     Boolean   @default(true)
+  firstSeen  DateTime  @default(now()) @map("first_seen") @db.Timestamptz(6)
+  lastSeen   DateTime  @default(now()) @map("last_seen") @db.Timestamptz(6)
+
+  @@unique([ruleCode, entity, entityKey, field], map: "legacy_differences_key")
+  @@index([ruleCode, status], map: "legacy_differences_rule_status_idx")
+  @@map("legacy_differences")
+}
+
+/// Item master (legacy load step 5). Key = mark + section + length. The unit weight is never stored:
+/// view item_master_std = section kg/m x length / 1000.
+model ItemMaster {
+  id             Int              @id @default(autoincrement())
+  itemCode       String           @unique(map: "item_master_code_key") @map("item_code")
+  itemKey        String           @unique(map: "item_master_item_key") @map("item_key")
+  markNo         String           @map("mark_no")
+  rmType         String?          @map("rm_type")
+  sectionLabel   String?          @map("section_label")
+  sectionKey     String?          @map("section_key")
+  lengthMm       Decimal?         @map("length_mm") @db.Decimal(12, 2)
+  lengthRaw      String?          @map("length_raw")
+  description    String?
+  descriptions   String[]         @default([])
+  altCodes       String[]         @default([]) @map("alt_codes")
+  // ACTIVE | TO_VERIFY (blocked from new indents) | NO_STD_WEIGHT
+  status         String           @default("ACTIVE")
+  statusReason   String?          @map("status_reason")
+  legacyCheck    String?          @map("legacy_check")
+  legacyUnitWtKg Decimal?         @map("legacy_unit_wt_kg") @db.Decimal(14, 3)
+  hasDrawing     Boolean?         @map("has_drawing")
+  lgRowId        BigInt?          @map("lg_row_id")
+  confirmedBy    String?          @map("confirmed_by")
+  confirmedAt    DateTime?        @map("confirmed_at") @db.Timestamptz(6)
+  source         String?
+  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  links          ItemLegacyLink[]
+
+  @@index([status], map: "item_master_status_idx")
+  @@map("item_master")
+}
+
+model ItemLegacyLink {
+  itemId  Int        @map("item_id")
+  item    ItemMaster @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  lgRowId BigInt     @map("lg_row_id")
+  // ITEM_8B | MOVEMENT | PLANNING
+  role    String
+
+  @@id([itemId, lgRowId])
+  @@index([lgRowId], map: "item_legacy_links_row_idx")
+  @@map("item_legacy_links")
+}
+
+/// Party master (legacy load step 6): job workers, galvanisers, suppliers, customers.
+model PartyMaster {
+  id         Int          @id @default(autoincrement())
+  name       String
+  partyKey   String       @unique(map: "party_master_key") @map("party_key")
+  // Galvanising | Re-galvanising | ANIL | Job work | Supplier | Customer
+  partyTypes String[]     @default([]) @map("party_types")
+  gstNo      String?      @map("gst_no")
+  panNo      String?      @map("pan_no")
+  address    String?
+  active     Boolean      @default(true)
+  source     String?
+  createdAt  DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  aliases    PartyAlias[]
+
+  @@map("party_master")
+}
+
+model PartyAlias {
+  id         Int         @id @default(autoincrement())
+  partyId    Int         @map("party_id")
+  party      PartyMaster @relation(fields: [partyId], references: [id], onDelete: Cascade)
+  alias      String      @unique(map: "party_aliases_alias_key")
+  sources    String[]    @default([])
+  legacyRows Int         @default(0) @map("legacy_rows")
+  createdAt  DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([partyId], map: "party_aliases_party_idx")
+  @@map("party_aliases")
 }

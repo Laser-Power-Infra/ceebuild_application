@@ -1,0 +1,53 @@
+{
+  "_about": "Legacy sources loaded AS-IS by scripts/legacy_load.ts (Puja 30-11, tab 1 Sources). Add S5-S10 here (or pass --file/--source/--tab/--table) and re-run: rows already loaded are never overwritten.",
+  "sources": [
+    {
+      "source": "S1",
+      "file": "S1_MATERIAL_TRANSACTION_CEEBUILD.xlsx",
+      "originalName": "MATERIAL_TRANSACTION_CEEBUILD_1795530639.xlsx",
+      "tab": "Sheet1",
+      "table": "lg_movement",
+      "snapshot": "received 30-11-2026",
+      "checks": [
+        { "column": "CEEBUILD MATERIAL OUT ENTRY_material_out_purpose", "when": "blank", "reason": "Movement purpose blank" },
+        { "column": "PLANNING_BOM SLNO", "when": "blank", "reason": "No planning BOM key (PLANNING_BOM SLNO blank)" }
+      ]
+    },
+    {
+      "source": "S2",
+      "file": "S2_DRAWINGS.xlsx",
+      "originalName": "DRAWINGS_1795530311.xlsx",
+      "tab": "Sheet1",
+      "table": "lg_drawing",
+      "snapshot": "received 30-11-2026",
+      "checks": [{ "column": "Drg Mark No", "when": "blank", "reason": "Drawing mark blank" }]
+    },
+    {
+      "source": "S3",
+      "file": "S3_EQPT_MASTER.xlsx",
+      "originalName": "CEEBUILD eqpt master.xlsx",
+      "tab": "EQPT MASTER",
+      "table": "lg_equipment",
+      "snapshot": "status date 25-11-2026",
+      "checks": [{ "column": "MACHINE STATUS WOKING/NOT WORKING", "when": "blank", "reason": "Machine status blank - To confirm" }]
+    },
+    {
+      "source": "S4",
+      "file": "S4_planning_register_snapshot_2811.json",
+      "originalName": "Planning register 1ERTIcO4Ogm9VsWoSGYnmVt1hsJq7-0W4hdTGx6Xx5vA",
+      "tab": "BOM AGAINST PLANING",
+      "table": "lg_planning_bom",
+      "headerRow": 3,
+      "snapshot": "28-11-2026 (the 30-11 snapshot copy is not accessible yet)",
+      "checks": [{ "column": "PLANING NO", "when": "blank", "reason": "No PLANING NO - formula residue row below the register (not in Puja's 2,566)" }]
+    },
+    {
+      "source": "DERIVED",
+      "file": "Data_Derived_from_Samrat_30-11.xlsx",
+      "originalName": "Data_Derived_from_Samrat_30-11.xlsx (Puja)",
+      "tab": "*",
+      "tablePrefix": "lg_derived_",
+      "snapshot": "30-11-2026"
+    }
+  ]
+}
