@@ -189,6 +189,10 @@ export interface SheetModel {
   finish: string;
   status: SheetHeader['status'];
   bom: { rows: ({ group: string } | { cells: string[]; flagged: boolean })[]; total: string[] };
+  /** BOM column headers: per set, or per m when the enquiry is in metres (CEE-000540). */
+  bomCols: string[];
+  /** "sets" or "m" – the word for the costed quantity. */
+  qtyWord: string;
   buildUp: BuildUpRow[];
   offer: [string, string][];
   flags: string[];
@@ -210,6 +214,10 @@ export function costingSheetModel({ header: h, detail: d, bomLines }: SheetInput
   const basis = h.billingBasis === 'GALV' ? 'galv' : 'black';
   const sets = res.sets ?? res.totalSets;
   const descOf = new Map(bomLines.map((l) => [l.rowNo, l]));
+  // Enquiry in metres: one BOM "set" is one metre, so the columns say m, not set.
+  const perM = d.offer?.unit === "MTR";
+  const qtyWord = perM ? "m" : "sets";
+  const bomCols = perM ? ["#", "Mark", "Member", "Section", "Length mm", "Qty/m", "Qty (m)", "Black kg/m", "Galv kg/m"] : BOM_COLS;
 
   const header: [string, string][] = [
     ['Docket', h.docketNo ?? '–'],
@@ -227,7 +235,7 @@ export function costingSheetModel({ header: h, detail: d, bomLines }: SheetInput
   const rows: SheetModel['bom']['rows'] = [];
   let lastGroup: string | null = null;
   for (const l of res.lines) {
-    if (l.group && l.group !== lastGroup) rows.push({ group: `${l.group} · ${num(l.sets, 3)} sets` });
+    if (l.group && l.group !== lastGroup) rows.push({ group: `${l.group} · ${num(l.sets, 3)} ${qtyWord}` });
     lastGroup = l.group;
     const src = descOf.get(l.rowNo);
     const status = l.status === 'COSTED' ? (l.category !== 'STRUCTURE' ? ` [${CATEGORY_LABELS[l.category as Category] ?? l.category}]` : '') : ` [${l.note ?? l.status}]`;
@@ -246,7 +254,7 @@ export function costingSheetModel({ header: h, detail: d, bomLines }: SheetInput
       ],
     });
   }
-  const total = ['', '', 'Total, all sets (costed structure)', '', '', '', num(sets, 3), `${inrFmt(res.structure.blackWtKg, 3)} kg`, `${inrFmt(res.structure.galvWtKg, 3)} kg`];
+  const total = ['', '', `Total, all ${qtyWord} (costed structure)`, '', '', '', num(sets, 3), `${inrFmt(res.structure.blackWtKg, 3)} kg`, `${inrFmt(res.structure.galvWtKg, 3)} kg`];
 
   // ---- cost build-up (same heads as the costing screen)
   const r = (k: RateKind) => rateOf(rates, k);
@@ -348,6 +356,8 @@ export function costingSheetModel({ header: h, detail: d, bomLines }: SheetInput
     finish: h.finish,
     status: h.status,
     bom: { rows, total },
+    bomCols,
+    qtyWord,
     buildUp,
     offer,
     flags,
@@ -484,7 +494,7 @@ function drawSheet(w: Writer, m: SheetModel) {
   w.heading('BOM');
   w.table(
     [7, 14, 50, 26, 15, 14, 18, 21, 21],
-    BOM_COLS,
+    m.bomCols ?? BOM_COLS,
     [
       ...m.bom.rows.map((r) => ('group' in r ? { cells: [r.group], span: true, bold: true, fill: SHADE } : { cells: r.cells, fill: r.flagged ? PINK : undefined, align: ['left', 'left', 'left', 'left', 'right', 'right', 'right', 'right', 'right'] as Align[] })),
       { cells: m.bom.total, bold: true, align: ['left', 'left', 'left', 'left', 'right', 'right', 'right', 'right', 'right'] as Align[] },
@@ -492,7 +502,7 @@ function drawSheet(w: Writer, m: SheetModel) {
     { size: 6.8 },
   );
 
-  w.heading('Cost build-up (all sets)');
+  w.heading(`Cost build-up (all ${m.qtyWord ?? "sets"})`);
   w.table(
     [46, 92, 28, 20],
     ['Head', 'Basis / working', 'Rs', 'Rs/kg'],

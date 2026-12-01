@@ -687,7 +687,7 @@ function CostingCard({ data, bom, canEdit, role, reload, onError }: { data: Data
           <input id="c-date" type="date" className={fieldCls} value={date} onChange={(e) => setDate(e.target.value)} />
         </div>
         <div>
-          <span className={labelCls}>Sets</span>
+          <span className={labelCls}>{offer?.unit === 'MTR' ? 'Quantity (m)' : 'Sets'}</span>
           <div className="py-2 text-sm font-semibold">
             {res ? (res.sets !== null ? inr(res.sets, 3) : `${res.groups.length} structures`) : '–'}
             <span className="ml-1 text-xs font-normal text-slate-700">
@@ -936,7 +936,7 @@ function CostingCard({ data, bom, canEdit, role, reload, onError }: { data: Data
                 <th className={th}>#</th>
                 <th className={th}>Rates as on</th>
                 <th className={`${th} text-right`}>VA %</th>
-                <th className={`${th} text-right`}>Sets</th>
+                <th className={`${th} text-right`}>Qty (sets / m)</th>
                 <th className={`${th} text-right`}>Rs/kg</th>
                 <th className={`${th} text-right`} title="Rate in the enquiry unit (same unit as the quotation)">Rate (enquiry unit)</th>
                 <th className={`${th} text-right`}>N&amp;B</th>
@@ -952,7 +952,7 @@ function CostingCard({ data, bom, canEdit, role, reload, onError }: { data: Data
                   <td className={td}>{c.id}</td>
                   <td className={td}>{c.quoteDate}</td>
                   <td className={`${td} text-right`}>{c.vaPct}</td>
-                  <td className={`${td} text-right`}>{inr(c.sets, 3)}</td>
+                  <td className={`${td} text-right`}>{inr(c.sets, 3)} {c.offerUnit === 'MTR' ? 'm' : 'sets'}</td>
                   <td className={`${td} text-right`}>{inr(c.sellPerKg)}</td>
                   <td className={`${td} text-right`}>
                     {c.offerRate !== null && c.offerUnit
