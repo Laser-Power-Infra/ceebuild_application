@@ -1,0 +1,160 @@
+/** Client-safe types of the Home cockpit (Puja 01-12-2026, msgs 10-12). */
+import type { ForecastStage, RiskStatus } from '@/lib/cockpit/forecast';
+
+/** One KPI tile. value null = source not loaded (shown "–" with the reason as tooltip). */
+export interface CockpitKpi {
+  key: string;
+  label: string;
+  value: number | null;
+  unit: 'MT' | 'Rs' | '%' | 'count';
+  /** Second line, e.g. "Rs 12,34,000" for pending orders or "overdue Rs 4,00,000". */
+  sub?: string | null;
+  /** Tooltip: the source, or why it is missing. */
+  hint: string;
+  tone?: 'red' | 'amber' | 'green' | null;
+  money?: boolean;
+}
+
+export type Tone = 'red' | 'amber' | 'grey';
+
+/** Panel 1 – "Actions to be taken (by me)". */
+export interface ActionItem {
+  key: string;
+  orderId: number | null;
+  /** PO no / docket shown in the Order column. */
+  order: string;
+  client: string | null;
+  /** Verb first: Approve / Decide / Send / Reply / Arrange ... */
+  action: string;
+  detail: string;
+  due: string | null;
+  daysOverdue: number;
+  tone: Tone;
+  href: string;
+  button: string;
+  source: string;
+  /** Carries Rs amounts (hidden for roles without money.view). */
+  money?: boolean;
+}
+
+/** Panel 2 – "Follow-ups required (others owe us)". */
+export interface FollowUpItem {
+  key: string;
+  orderId: number | null;
+  order: string;
+  who: string;
+  /** Client / Supplier / Galvanizer / Satya / Vendor / Accounts / App team. */
+  whoType: string;
+  what: string;
+  sentOn: string | null;
+  daysPending: number | null;
+  lastFollowUp: string | null;
+  followUps: number;
+  /** No response within N working days of the last follow-up (or of sending). */
+  flagged: boolean;
+  email: string | null;
+  phone: string | null;
+  /** Gmail thread (opened instead of a blank mail when known). */
+  threadUrl: string | null;
+  href: string;
+  /** Draft text for the mail / WhatsApp. */
+  subject: string;
+  message: string;
+}
+
+/** Panel 3 – "Deliveries at risk". */
+export interface DeliveryRisk {
+  key: string;
+  orderId: number;
+  order: string;
+  client: string | null;
+  lot: string;
+  due: string | null;
+  forecast: string;
+  slipDays: number | null;
+  status: RiskStatus;
+  stage: ForecastStage | null;
+  steps: { stage: ForecastStage; days: number; end: string; note: string }[];
+  /** Latest issued indent (for the supplier promised date input), if any. */
+  indentId: number | null;
+  rmPromisedDate: string | null;
+}
+
+export interface OrderBoardRow {
+  orderId: number;
+  po: string;
+  client: string | null;
+  stage: string;
+  nextAction: string;
+  balanceMt: number | null;
+  due: string | null;
+  daysLate: number | null;
+  vaQuoted: number | null;
+  vaActual: number | null;
+}
+
+export interface FactoryMachine {
+  machineCode: string;
+  operation: string;
+  plannedPcs: number;
+  madePcs: number;
+  plannedKg: number | null;
+  madeKg: number | null;
+  pct: number | null;
+}
+
+export interface FactoryToday {
+  date: string;
+  machines: FactoryMachine[];
+  bottleneck: string | null;
+  /** Average daily output (kg/day) used by the forecast and where it came from. */
+  avgDailyKg: number | null;
+  avgSource: string;
+}
+
+export interface CockpitSettingsView {
+  rmDefaultDays: number;
+  defaultDailyKg: number;
+  galvDefaultDays: number;
+  inspectionNoticeWd: number;
+  inspectionVisitDays: number;
+  dispatchDays: number;
+  amberDays: number;
+  actionAmberDays: number;
+  followupFlagWd: number;
+  outputWindowDays: number;
+}
+
+export interface CockpitData {
+  today: string;
+  money: boolean;
+  kpis: CockpitKpi[];
+  actions: ActionItem[];
+  followUps: FollowUpItem[];
+  deliveries: DeliveryRisk[];
+  /** Open orders without a delivery due date (not forecast). */
+  noDueDate: number;
+  board: OrderBoardRow[];
+  factory: FactoryToday;
+  settings: CockpitSettingsView;
+  /** Sources that failed to load (shown as a note, never breaks the page). */
+  warnings: string[];
+}
+
+export interface PendingOrderRow {
+  key: string;
+  source: 'App' | 'Legacy' | 'App + legacy';
+  orderId: number | null;
+  po: string;
+  client: string | null;
+  project: string | null;
+  poDate: string | null;
+  plannedMt: number;
+  dispatchedMt: number;
+  balanceMt: number;
+  stage: string;
+  deliveryDate: string | null;
+  daysOverdue: number | null;
+  /** Legacy planning lines dropped as repeats (same planning no + mark + length + pcs). */
+  duplicateLines: number;
+}
