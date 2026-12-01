@@ -5,6 +5,8 @@
 // "Approved – auto"; any fail = "Pending – Puja" (mail). Hard fails (C2, C3, C4, C6 section missing)
 // cannot be approved: the BOM must be corrected. Puja's approval to SEND the offer is unchanged.
 
+import type { PickupContext } from '../costing/zinc';
+
 export const CHECK_CODES = ['C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C7', 'C8', 'C9', 'C10', 'C11', 'C12'] as const;
 export type CheckCode = (typeof CHECK_CODES)[number];
 
@@ -67,8 +69,11 @@ export interface Tolerances {
   /** Longest supply length (plan_settings.supplier_max_bar_mm, 7 m). */
   maxSupplyMm: number | null;
   minVaPct: number | null;
-  /** ZINC_PCT rows in force: subject DEFAULT or a thickness band "THK<=5" / "THK>5". */
-  zinc: { subject: string; value: number }[];
+  /**
+   * Item 26: zinc pick-up masters in force (coating masses, galvaniser efficiency, flat ZINC_PCT
+   * fallback) – the same zincPickup() as the costing. null = none in the master.
+   */
+  pickup: PickupContext | null;
 }
 
 export interface BomLineIn {
@@ -97,6 +102,8 @@ export interface BomIn {
   galvanised: boolean;
   painted: boolean;
   billingBasis: string;
+  /** Item 26: galvanising spec of the BOM (coating mass for the zinc pick-up); null = DEFAULT. */
+  galvSpec?: string | null;
   status: string;
   lines: BomLineIn[];
   groups: { id: number; name: string; sets: number | null; siteSets: Record<string, number> | null }[];

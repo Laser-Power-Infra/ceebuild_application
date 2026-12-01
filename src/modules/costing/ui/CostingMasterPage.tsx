@@ -17,7 +17,8 @@ const today = () => new Date().toISOString().slice(0, 10);
 const GROUPS: { title: string; kinds: RateKind[] }[] = [
   { title: 'Raw material', kinds: ['RM_RATE', 'WASTAGE_PCT'] },
   { title: 'Fabrication / conversion', kinds: ['FAB_RATE'] },
-  { title: 'Galvanising (GI cost master): labour + zinc issue % x zinc rate + transport', kinds: ['GALV_RATE', 'ZINC_PCT', 'ZINC_RATE', 'GALV_TRANSPORT'] },
+  { title: 'Galvanising (GI cost master): labour + zinc pick-up % x zinc rate + transport. Zinc rate = actual UIC purchase rate (UIC RM RATE sheet, via n8n); pick-up by section = surface m²/kg x coating g/m² x galvaniser efficiency (flat zinc % only when the section cannot be measured)', kinds: ['GALV_RATE', 'ZINC_RATE', 'COATING_GSM', 'GALV_EFFICIENCY', 'ZINC_PCT', 'GALV_TRANSPORT'] },
+  { title: 'Galvaniser data for reference (Satya 01-12-2026): contractual zinc consumption % per galvaniser and GI transport chart per route', kinds: ['GALV_ZINC_PCT', 'GALV_TRANSPORT_ROUTE'] },
   { title: 'Freight (FOR, by destination state; no destination = ex-works). Lanes: STATE|truck MT, trip rate = higher of latest / 6-month highest trip; reference shows the source trip date', kinds: ['FREIGHT_LANE', 'FREIGHT_MT', 'FREIGHT_TRIP'] },
   { title: 'Painting (painted finish, e.g. DTR fencing)', kinds: ['PAINT_RATE'] },
   { title: 'Finance and VA (interest = credit days ÷ 30 × % of selling value)', kinds: ['VA_PCT', 'MIN_VA_PCT', 'INTEREST_PCT', 'CREDIT_DAYS', 'LC_BG_PCT', 'INSPECTION', 'PACKING'] },
@@ -72,7 +73,7 @@ export function CostingMasterPage({ role }: { role: string }) {
       if (!i.inGtp) out.push(`kg/m for ${i.label} (GTP Sections)`);
     }
     for (const f of FAB_CATS) if (!has('FAB_RATE', f.code)) out.push(`Fabrication rate – ${f.label}`);
-    for (const k of ['GALV_RATE', 'ZINC_PCT', 'ZINC_RATE', 'GALV_TRANSPORT', 'VA_PCT', 'MIN_VA_PCT', 'FREIGHT_MT', 'INTEREST_PCT', 'CREDIT_DAYS', 'LC_BG_PCT', 'INSPECTION', 'PACKING'] as const) if (!has(k)) out.push(RATE_META[k].label);
+    for (const k of ['GALV_RATE', 'COATING_GSM', 'ZINC_RATE', 'GALV_TRANSPORT', 'VA_PCT', 'MIN_VA_PCT', 'FREIGHT_MT', 'INTEREST_PCT', 'CREDIT_DAYS', 'LC_BG_PCT', 'INSPECTION', 'PACKING'] as const) if (!has(k)) out.push(RATE_META[k].label);
     return out;
   }, [items, rates]);
 
@@ -197,7 +198,15 @@ export function CostingMasterPage({ role }: { role: string }) {
                   <tr key={r.id} className={r.current ? '' : 'text-slate-700'}>
                     <td className={td}>
                       {RATE_META[r.kind as RateKind]?.label ?? r.kind}{' '}
-                      {r.current ? <Badge tone="green">in force</Badge> : r.effectiveFrom > today() ? <Badge tone="blue">future</Badge> : <Badge tone="slate">old</Badge>}
+                      {r.withdrawnAt ? (
+                        <span title={r.withdrawnReason ?? ''}><Badge tone="red">withdrawn</Badge></span>
+                      ) : r.current ? (
+                        <Badge tone="green">in force</Badge>
+                      ) : r.effectiveFrom > today() ? (
+                        <Badge tone="blue">future</Badge>
+                      ) : (
+                        <Badge tone="slate">old</Badge>
+                      )}
                     </td>
                     <td className={td}>{labelOf(r.kind, r.subject)}</td>
                     <td className={`${td} text-right font-semibold`}>{inr(r.value, r.unit === 'days' ? 0 : 2)}</td>
@@ -205,7 +214,7 @@ export function CostingMasterPage({ role }: { role: string }) {
                     <td className={td}>{r.effectiveFrom}</td>
                     <td className={td}>
                       {r.rateType ? <Badge tone={r.rateType === 'ESTIMATE' || r.rateType === 'QUOTE' ? 'amber' : 'green'}>{r.rateType}</Badge> : isInterim(r) && <Badge tone="amber">ESTIMATE</Badge>}{' '}
-                      {r.overdue && <Badge tone="red">update overdue{r.owner ? ` – ${r.owner}` : ''}</Badge>}{' '}
+                      {r.overdue && <Badge tone="red">{r.kind === 'ZINC_RATE' ? 'Zinc rate too old (age limit in Planning Settings)' : 'update overdue'}{r.owner ? ` – ${r.owner}` : ''}</Badge>}{' '}
                       {r.current && r.kind.startsWith('FREIGHT') && /Freight rate stale/.test(r.source ?? '') && <Badge tone="amber">stale – confirm with logistics</Badge>} {r.supplier ? `${r.supplier} · ` : ''}
                       {r.source ?? ''}
                     </td>

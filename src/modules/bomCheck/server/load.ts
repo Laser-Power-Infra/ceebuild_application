@@ -3,7 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { normalizeDocketNo } from '@/lib/dockets';
 import { sectionKey, toNum } from '@/lib/bom/parse';
 import { isStructureItem } from '@/lib/offerBom';
-import { pickRate, type RateRow } from '@/lib/costing/calc';
+import { pickRate, pickupContextOn, type RateRow } from '@/lib/costing/calc';
 import { getObject } from '@/lib/s3';
 import { blankCapture } from '@/lib/drawingCapture/capture';
 import type { CaptureResult, DraftBom } from '@/lib/drawingCapture/types';
@@ -32,7 +32,7 @@ export interface LoadedDocket {
 export async function tolerances(rates: RateRow[], date: string): Promise<Tolerances> {
   const t = (subject: string) => pickRate(rates, 'BOM_CHECK', subject, date, false)?.value ?? null;
   const ps = await prisma.planSettings.findUnique({ where: { id: 1 }, select: { supplierMaxBarMm: true } });
-  const zincSubjects = [...new Set(rates.filter((r) => r.kind === 'ZINC_PCT').map((r) => r.subject))];
+  const hasPickup = rates.some((r) => (r.kind === 'COATING_GSM' || r.kind === 'ZINC_PCT') && r.effectiveFrom <= date);
   return {
     lenTolMm: t('LEN_TOL_MM'),
     wtTolPct: t('WT_TOL_PCT'),
@@ -42,7 +42,8 @@ export async function tolerances(rates: RateRow[], date: string): Promise<Tolera
     rateBandMonths: t('RATE_BAND_MONTHS'),
     maxSupplyMm: ps?.supplierMaxBarMm ? ps.supplierMaxBarMm : null,
     minVaPct: pickRate(rates, 'MIN_VA_PCT', null, date)?.value ?? null,
-    zinc: zincSubjects.map((s) => pickRate(rates, 'ZINC_PCT', s, date, false)).filter((r): r is RateRow => !!r).map((r) => ({ subject: r.subject, value: r.value })),
+    // Item 26: the same zinc pick-up masters as the costing (spec set per BOM in the rules).
+    pickup: hasPickup ? pickupContextOn(rates, date, null, null) : null,
   };
 }
 
@@ -140,6 +141,7 @@ export async function loadDocket(docketId: number, opts: { allowAi: boolean; by:
           galvanised: b.galvanised,
           painted: b.painted,
           billingBasis: b.billingBasis,
+          galvSpec: b.galvSpec,
           status: b.status,
           lines: b.lines.map((l) => ({ id: l.id, rowNo: l.rowNo, markNo: l.markNo, description: l.description, section: l.section, sectionKey: l.sectionKey, lengthMm: l.lengthMm, qtyPerSet: dec(l.qtyPerSet), kgPerM: dec(l.kgPerM), unitWtKg: dec(l.unitWtKg), category: l.category, scope: l.scope, rateKey: l.rateKey, groupId: l.groupId })),
           groups: b.groups.map((g) => ({ id: g.id, name: g.name, sets: dec(g.sets), siteSets: (g.siteSets as Record<string, number> | null) ?? null })),

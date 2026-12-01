@@ -3,6 +3,9 @@
 // Per structure line, for ONE set (totals are then x sets):
 //   black wt  = qty/set x length x kg/m (kg/m from the GTP section master)
 //   galv wt   = black wt x (1 + zinc pick-up %)           (black wt when not galvanised)
+//               Item 26 (Puja 30-11): pick-up % per section = surface m²/kg x coating g/m² (COATING_GSM,
+//               spec / ISO 1461 band) x galvaniser efficiency (GALV_EFFICIENCY) - src/lib/costing/zinc.ts;
+//               the flat ZINC_PCT DEFAULT only for a section that cannot be measured
 //   RM        = black wt x RM rate x (1 + wastage %)       (wastage: master override, else cutting plan)
 //   fab       = black wt x Rs/kg, or qty x Rs/pc: the rate of the line's own fabrication category
 //               (job-work chart, src/lib/costing/fab.ts); a line with no category is flagged
@@ -32,6 +35,7 @@
 // not billed: their cost is carried on the billable kg.
 
 import { STALE_LANE_TEXT, chooseTrucks, laneRefOf, parseLaneSubject, truckPlanText, type TruckPlan } from '../freight/lanes';
+import { zincPickup, type PickupContext } from './zinc';
 
 export const RATE_KINDS = [
   'RM_RATE',
@@ -58,6 +62,10 @@ export const RATE_KINDS = [
   'BO_MARGIN_PCT',
   'SCRAP_RATE',
   'BOM_CHECK',
+  'COATING_GSM',
+  'GALV_EFFICIENCY',
+  'GALV_ZINC_PCT',
+  'GALV_TRANSPORT_ROUTE',
 ] as const;
 export type RateKind = (typeof RATE_KINDS)[number];
 
@@ -66,9 +74,11 @@ export const RATE_META: Record<RateKind, { label: string; units: string[]; subje
   RM_RATE: { label: 'RM rate', units: ['Rs/kg'], subject: 'RM purchase item', perSubject: true },
   WASTAGE_PCT: { label: 'Wastage % (override of cutting plan)', units: ['%'], subject: 'RM purchase item or DEFAULT', perSubject: true },
   FAB_RATE: { label: 'Fabrication / conversion', units: ['Rs/kg', 'Rs/pc'], subject: 'Fabrication category (job-work chart)', perSubject: true },
-  GALV_RATE: { label: 'Galvanising labour', units: ['Rs/kg black', 'Rs/kg galv'], subject: 'DEFAULT', perSubject: false },
+  // Item 26: DEFAULT = the default galvaniser used by the costing (Sinha); other galvanisers as
+  // GALVANISER|CLASS (STRUCTURAL / THIN / PIPE / RE_GI) for reference and comparison.
+  GALV_RATE: { label: 'Galvanising labour', units: ['Rs/kg black', 'Rs/kg galv'], subject: 'DEFAULT (default galvaniser) or GALVANISER|CLASS, e.g. SOLITARE|STRUCTURAL', perSubject: true },
   // Costing uses DEFAULT; the BOM check (C9) uses a thickness band when given (THK<=5, THK>5 …), else DEFAULT.
-  ZINC_PCT: { label: 'Zinc issue % (pick-up)', units: ['%'], subject: 'DEFAULT, or thickness band THK<=N / THK>N (mm) for the BOM check', perSubject: true },
+  ZINC_PCT: { label: 'Zinc pick-up % – flat fallback (section not measurable)', units: ['%'], subject: 'DEFAULT', perSubject: true },
   ZINC_RATE: { label: 'Zinc rate', units: ['Rs/kg'], subject: 'DEFAULT', perSubject: false },
   GALV_TRANSPORT: { label: 'Transport to/from galvaniser', units: ['Rs/kg'], subject: 'DEFAULT', perSubject: false },
   FREIGHT_MT: { label: 'Freight (FOR)', units: ['Rs/MT'], subject: 'Destination state or DEFAULT', perSubject: true },
@@ -89,6 +99,12 @@ export const RATE_META: Record<RateKind, { label: string; units: string[]; subje
   BO_MARGIN_PCT: { label: 'Bought-out margin %', units: ['%'], subject: 'DEFAULT', perSubject: false },
   // BOM auto-check tolerances (Puja 01-12-2026): LEN_TOL_MM, WT_TOL_PCT, HIST_WT_PCT, KGM_TOL_PCT, RATE_BAND_PCT, RATE_BAND_MONTHS.
   BOM_CHECK: { label: 'BOM check tolerance', units: ['mm', '%', 'months'], subject: 'LEN_TOL_MM / WT_TOL_PCT / HIST_WT_PCT / KGM_TOL_PCT / RATE_BAND_PCT / RATE_BAND_MONTHS', perSubject: true },
+  // Item 26 (Puja 30-11): theoretical zinc pick-up = surface m²/kg x coating mass x galvaniser efficiency.
+  COATING_GSM: { label: 'Coating mass required (zinc pick-up)', units: ['g/m2'], subject: 'DEFAULT (610) or ISO1461|THK<1.5 / ISO1461|THK<=3 / ISO1461|THK<=6 / ISO1461|THK>6', perSubject: true },
+  GALV_EFFICIENCY: { label: 'Galvaniser efficiency (actual zinc / theoretical)', units: ['x'], subject: 'DEFAULT (default galvaniser, 1.0) or galvaniser name', perSubject: true },
+  // The galvanisers' own (contractual) zinc consumption %, kept beside the theoretical pick-up.
+  GALV_ZINC_PCT: { label: 'Galvaniser zinc consumption % (contract)', units: ['%'], subject: 'GALVANISER|ITEM|SPEC, e.g. SINHA|FLAT 3MM|IS', perSubject: true },
+  GALV_TRANSPORT_ROUTE: { label: 'GI transport per route (transporter chart)', units: ['Rs/MT', 'Rs/trip'], subject: 'TRANSPORTER|FROM>TO[|LOAD], e.g. SANJAY|CEEBUILD>SINHA', perSubject: true },
 };
 
 export const FAB_TYPES = ['PLAIN_CUT', 'CLAMP_BENT', 'WELDED'] as const;
@@ -213,6 +229,10 @@ export interface CostInput {
   load?: { basis: LoadBasis; setsPerTruck: number | null } | null;
   /** Painted finish: PAINT_RATE Rs/kg on the black weight (not with galvanised). */
   painted?: boolean;
+  /** Item 26: galvanising spec of the BOM ("ISO 1461", "610 g/m2", "86 micron"); null = COATING_GSM DEFAULT. */
+  galvSpec?: string | null;
+  /** Item 26: zinc rate older than this many days is flagged (plan_settings, 15); default STALE_RATE_DAYS. */
+  zincMaxAgeDays?: number;
 }
 
 export const LOAD_BASES = ['WEIGHT', 'SPACE'] as const;
@@ -332,6 +352,13 @@ export interface LineResult {
   scrapCredit?: number;
   fab: number;
   galv: number;
+  /** Item 26: zinc pick-up % of this line and how it was worked out (galvanised lines only). */
+  zincPct?: number | null;
+  zincBasis?: string | null;
+  /** Galvanising split, Rs per set: labour + zinc + GI transport = galv. */
+  galvLabour?: number;
+  galvZinc?: number;
+  galvTransport?: number;
   freight: number;
   inspPack: number;
   /** Painting, Rs per set (painted finish). */
@@ -468,7 +495,10 @@ export function computeCosting(input: CostInput): CostResult {
   const boMargin = take('BO_MARGIN_PCT', null);
 
   // Commercial and plant-wide factors (same for every line).
-  const zinc = val(take('ZINC_PCT', null)) / 100;
+  // Item 26: zinc pick-up per section (surface x coating x efficiency); flat ZINC_PCT only as fallback.
+  const pickCtx = pickupContextOn(input.rates, input.quoteDate, null, input.galvSpec ?? null);
+  const pickupOf = (key: string | null, kgm: number | null) => zincPickup(key, kgm, pickCtx);
+  const zincOf = (key: string | null, kgm: number | null) => (pickupOf(key, kgm)?.pct ?? 0) / 100;
   const galvRate = input.galvanised ? take('GALV_RATE', null) : null;
   const zincRate = input.galvanised ? val(take('ZINC_RATE', null)) : 0;
   const galvTransport = input.galvanised ? val(take('GALV_TRANSPORT', null)) : 0;
@@ -489,7 +519,7 @@ export function computeCosting(input: CostInput): CostResult {
     setsOf.set(l.group ?? '', sets);
     const k = (l.sectionKey && input.sectionKgm[l.sectionKey]) || (l.kgPerM && l.kgPerM > 0 ? l.kgPerM : 0);
     const black = ((l.qtyPerSet ?? 0) * (l.lengthMm ?? 0) * k) / 1000;
-    despatchKg += (input.galvanised ? black * (1 + zinc) : black) * sets;
+    despatchKg += (input.galvanised ? black * (1 + zincOf(l.sectionKey, k || null)) : black) * sets;
   }
   // 30-11 full-truck tonnage: truck-class lanes of the state in force on the costing date, and the
   // cheapest set of whole trucks for the despatch weight (trucks only, each truck paid in full).
@@ -567,7 +597,7 @@ export function computeCosting(input: CostInput): CostResult {
   }
   if (input.galvanised) {
     need('GALV_RATE', 'Galvanising labour (GI cost master)');
-    need('ZINC_PCT', 'Zinc issue % (GI cost master)');
+    if (!pickRate(input.rates, 'COATING_GSM', null, input.quoteDate)) need('ZINC_PCT', 'Coating mass (COATING_GSM) or flat zinc pick-up % (GI cost master)');
     need('ZINC_RATE', 'Zinc rate (GI cost master)');
     need('GALV_TRANSPORT', 'Galvaniser transport (GI cost master)');
   }
@@ -580,6 +610,8 @@ export function computeCosting(input: CostInput): CostResult {
   const familyLines: string[] = [];
   const poRateLines: string[] = [];
   const weightDiffs: string[] = [];
+  const flatZincLines: string[] = [];
+  if (input.galvanised && pickCtx.efficiency !== 1) take('GALV_EFFICIENCY', null);
   const label =(l: CostLineInput) => `${l.group ? `${l.group}: ` : ''}row ${l.rowNo}${l.markNo ? ` (mark ${l.markNo})` : ''}`;
 
   const lines: LineResult[] = input.lines.map((l) => {
@@ -725,6 +757,21 @@ export function computeCosting(input: CostInput): CostResult {
     }
 
     const black = (qty * l.lengthMm * kgm) / 1000;
+    const pick = input.galvanised ? pickupOf(key, kgm) : null;
+    if (input.galvanised && !pick) {
+      blank.push(`${label(l)}: no zinc pick-up (no coating mass / ZINC_PCT in the Costing Master)`);
+      return { ...base, status: 'FLAGGED', note: 'No zinc pick-up', kgPerM: kgm, kgPerMSource: kgmSource };
+    }
+    const zinc = pick ? pick.pct / 100 : 0;
+    if (pick) {
+      if (pick.source === 'FLAT') {
+        take('ZINC_PCT', null);
+        flatZincLines.push(`${label(l)}: ${l.section ?? key}`);
+      } else if (pick.coatingFrom) {
+        const subj = pick.coatingFrom === 'DEFAULT' ? 'DEFAULT' : pick.coatingFrom.startsWith('ISO 1461 ') ? `ISO1461|${pick.coatingFrom.slice(9)}` : null;
+        if (subj) take('COATING_GSM', subj, false);
+      }
+    }
     const galvWt = input.galvanised ? black * (1 + zinc) : black;
     const override = take('WASTAGE_PCT', key, false);
     let wastagePct: number;
@@ -746,8 +793,10 @@ export function computeCosting(input: CostInput): CostResult {
     const rmInterim = isInterim(rmRate);
     if (rmInterim) interimLines.push(label(l));
     // GI cost: labour + zinc issue % x zinc rate + transport (Rev 2 §4.3).
-    const galv =
-      input.galvanised && galvRate ? galvRate.value * (galvRate.unit === 'Rs/kg galv' ? galvWt : black) + (zinc * zincRate + galvTransport) * black : 0;
+    const galvLabour = input.galvanised && galvRate ? galvRate.value * (galvRate.unit === 'Rs/kg galv' ? galvWt : black) : 0;
+    const galvZinc = input.galvanised && galvRate ? zinc * zincRate * black : 0;
+    const galvTr = input.galvanised && galvRate ? galvTransport * black : 0;
+    const galv = galvLabour + galvZinc + galvTr;
     const freight = (galvWt / 1000) * freightMt;
     // Inspection / packing per kg of the weight handled (billed or not: the clamp is still packed).
     const inspPack = (inspection + packing) * (billingBasis === 'GALV' ? galvWt : black);
@@ -773,6 +822,11 @@ export function computeCosting(input: CostInput): CostResult {
       scrapCredit: r2(scrapCredit),
       fab: r2(fab),
       galv: r2(galv),
+      zincPct: pick ? r2(pick.pct) : null,
+      zincBasis: pick ? pick.basis : null,
+      galvLabour: r2(galvLabour),
+      galvZinc: r2(galvZinc),
+      galvTransport: r2(galvTr),
       freight: r2(freight),
       inspPack: r2(inspPack),
       paint: r2(paint),
@@ -849,11 +903,15 @@ export function computeCosting(input: CostInput): CostResult {
   if (familyLines.length) messages.push(`${familyLines.length} line(s) priced at the section-family RM rate (no rate for the exact size): ${familyLines.slice(0, 5).join('; ')}${familyLines.length > 5 ? ' …' : ''}.`);
   if (poRateLines.length) messages.push(`${poRateLines.length} line(s) priced at the purchase order / GRN rate (newer than the size quote): ${poRateLines.slice(0, 3).join('; ')}${poRateLines.length > 3 ? ' …' : ''}.`);
   if (pendingMasters.length) messages.push(`Pending (flagged, costing not blocked): ${pendingMasters.join('; ')}.`);
-  // C2 (Puja 28-11): zinc and steel rates older than 7 days on the costing date are red-flagged.
+  if (flatZincLines.length)
+    messages.push(`Zinc pick-up at the flat ${pickCtx.fallbackPct}% for ${flatZincLines.length} line(s) whose section cannot be measured: ${flatZincLines.slice(0, 5).join('; ')}${flatZincLines.length > 5 ? ' …' : ''}.`);
+  // C2 (Puja 28-11): steel rates older than 7 days on the costing date are red-flagged; item 26: the
+  // zinc rate older than the plan-settings age limit (15 days) – "Zinc rate older than 15 days".
+  const zincAge = input.zincMaxAgeDays ?? STALE_RATE_DAYS;
   const staleRates = [...used.values()]
-    .filter((r) => (r.kind === 'ZINC_RATE' || r.kind === 'RM_RATE') && daysBetween(r.effectiveFrom, input.quoteDate) > STALE_RATE_DAYS)
-    .map((r) => `${r.kind === 'ZINC_RATE' ? 'Zinc' : 'RM'} ${r.subject} Rs ${r.value} dated ${r.effectiveFrom} (${daysBetween(r.effectiveFrom, input.quoteDate)} days)`);
-  if (staleRates.length) messages.push(`RED FLAG – rate older than ${STALE_RATE_DAYS} days: ${staleRates.join('; ')}. Update the Costing Master.`);
+    .filter((r) => (r.kind === 'ZINC_RATE' && daysBetween(r.effectiveFrom, input.quoteDate) > zincAge) || (r.kind === 'RM_RATE' && daysBetween(r.effectiveFrom, input.quoteDate) > STALE_RATE_DAYS))
+    .map((r) => (r.kind === 'ZINC_RATE' ? `${zincStaleText(zincAge)}: Rs ${r.value}/kg dated ${r.effectiveFrom} (${daysBetween(r.effectiveFrom, input.quoteDate)} days)` : `RM ${r.subject} Rs ${r.value} dated ${r.effectiveFrom} (${daysBetween(r.effectiveFrom, input.quoteDate)} days)`));
+  if (staleRates.length) messages.push(`RED FLAG – rate too old: ${staleRates.join('; ')}. Update the Costing Master.`);
   // 30-11: freight rates older than their update frequency (30 days when none is set).
   const staleFreight = [...used.values()]
     .filter((r) => FREIGHT_KINDS.has(r.kind))
@@ -1004,8 +1062,23 @@ export function truckLanesOn(rates: RateRow[], state: string, date: string): Rat
   return out.sort((a, b) => cap(a) - cap(b));
 }
 
-/** Zinc / steel rates older than this many days are red-flagged (C2). */
+/** Steel rates older than this many days are red-flagged (C2); zinc uses plan_settings.zinc_rate_max_age_days. */
 export const STALE_RATE_DAYS = 7;
+/** Item 26 flag text. */
+export const zincStaleText = (days: number) => `Zinc rate older than ${days} days`;
+
+/**
+ * Item 26: zinc pick-up masters in force on `date` - coating masses (COATING_GSM, all subjects),
+ * galvaniser efficiency (GALV_EFFICIENCY of `galvaniser`, else DEFAULT, else 1.0) and the flat
+ * ZINC_PCT DEFAULT fallback.
+ */
+export function pickupContextOn(rates: RateRow[], date: string, galvaniser: string | null, spec: string | null): PickupContext {
+  const coatingSubjects = [...new Set(rates.filter((r) => r.kind === 'COATING_GSM').map((r) => normSubject(r.subject)))];
+  const coating = coatingSubjects.map((s) => pickRate(rates, 'COATING_GSM', s, date, false)).filter((r): r is RateRow => !!r).map((r) => ({ subject: normSubject(r.subject), value: r.value }));
+  const eff = pickRate(rates, 'GALV_EFFICIENCY', galvaniser, date);
+  const flat = pickRate(rates, 'ZINC_PCT', null, date);
+  return { coating, efficiency: eff && eff.value > 0 ? eff.value : 1, fallbackPct: flat ? flat.value : null, spec };
+}
 export const daysBetween = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 
 export function setsFromItem(qty: number | null, uom: string | null, setWtKg: number): { sets: number; basis: 'SETS' | 'WEIGHT' | 'UNKNOWN' } {
@@ -1032,14 +1105,14 @@ export function wastageFromPlan(sections: { sectionKey: string; netKg: number; s
  * C2: zinc and steel RM rates in force on `date` that are older than STALE_RATE_DAYS (for the
  * overview red flags and the costing screen). One row per kind + subject, oldest first.
  */
-export function staleCurrentRates(rates: RateRow[], date: string): (RateRow & { days: number })[] {
+export function staleCurrentRates(rates: RateRow[], date: string, zincMaxAgeDays = STALE_RATE_DAYS): (RateRow & { days: number })[] {
   const out: (RateRow & { days: number })[] = [];
   for (const kind of ['ZINC_RATE', 'RM_RATE'] as const) {
     for (const subject of new Set(rates.filter((r) => r.kind === kind).map((r) => normSubject(r.subject)))) {
       const r = pickRate(rates, kind, subject, date, false);
       if (!r) continue;
       const days = daysBetween(r.effectiveFrom, date);
-      if (days > STALE_RATE_DAYS) out.push({ ...r, days });
+      if (days > (kind === 'ZINC_RATE' ? zincMaxAgeDays : STALE_RATE_DAYS)) out.push({ ...r, days });
     }
   }
   return out.sort((a, b) => b.days - a.days);

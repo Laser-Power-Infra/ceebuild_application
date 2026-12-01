@@ -98,6 +98,8 @@ export interface ItemBomInfo {
   billingBasis: string;
   loadBasis: string;
   setsPerTruck: number | null;
+  /** Item 26: galvanising spec (coating mass for the zinc pick-up); null = Costing Master DEFAULT. */
+  galvSpec: string | null;
   status: string;
   extractNote: string | null;
   createdByName: string | null;
@@ -171,6 +173,7 @@ export async function currentBom(itemId: number): Promise<ItemBomInfo | null> {
     billingBasis: bom.billingBasis,
     loadBasis: bom.loadBasis,
     setsPerTruck: bom.setsPerTruck ? bom.setsPerTruck.toNumber() : null,
+    galvSpec: bom.galvSpec,
     status: bom.status,
     extractNote: bom.extractNote,
     createdByName: bom.createdByName,
@@ -321,7 +324,7 @@ async function newBom(
 ) {
   // Carry the costing choices over from the previous version; the finish always comes from the item
   // (Puja 30-11: galvanised only when the item finish is HDG, never by default).
-  const prev = await tx.itemBom.findFirst({ where: { itemId }, orderBy: { id: 'desc' }, select: { fabType: true, galvanised: true, painted: true, billingBasis: true, loadBasis: true, setsPerTruck: true } });
+  const prev = await tx.itemBom.findFirst({ where: { itemId }, orderBy: { id: 'desc' }, select: { fabType: true, galvanised: true, painted: true, billingBasis: true, loadBasis: true, setsPerTruck: true, galvSpec: true } });
   const item = await tx.itemTable.findUnique({ where: { id: itemId }, select: { finish: true } });
   const finish = isFinish(item?.finish) && item.finish !== 'OTHER' ? item.finish : null;
   const flags = finish
@@ -603,6 +606,8 @@ export async function updateBomMeta(bomId: number, field: string, value: string,
     data.setsPerTruck = n;
   }
   else if (field === 'structureType') data.structureType = v.slice(0, 200) || null;
+  // Item 26: galvanising spec ("IS 2629 610 g/m2", "ISO 1461", "86 micron") – coating mass of the zinc pick-up.
+  else if (field === 'galvSpec') data.galvSpec = v.slice(0, 200) || null;
   else throw new UserError('This field cannot be edited.');
   return prisma.$transaction(async (tx) => {
     const bom = await lockBom(tx, bomId);

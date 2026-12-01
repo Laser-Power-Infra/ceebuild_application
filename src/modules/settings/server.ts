@@ -24,6 +24,7 @@ const DEFAULTS: PlanSettingsValues = {
   paymentTermsDays: 30,
   workDaysPerWeek: 6,
   leadTimeDays: 45,
+  zincRateMaxAgeDays: 15,
   supplierStepMm: 10,
   supplierMaxBarMm: 7000,
   rmRouteSupplier: 'Aanchal',
@@ -56,6 +57,7 @@ export async function getPlanSettings(): Promise<PlanSettingsValues> {
     paymentTermsDays: row.paymentTermsDays,
     workDaysPerWeek: row.workDaysPerWeek,
     leadTimeDays: row.leadTimeDays,
+    zincRateMaxAgeDays: row.zincRateMaxAgeDays,
     supplierStepMm: row.supplierStepMm,
     supplierMaxBarMm: row.supplierMaxBarMm,
     rmRouteSupplier: row.rmRouteSupplier,
@@ -82,6 +84,7 @@ const INT_FIELDS: { key: keyof PlanSettingsValues; label: string; min: number; m
   { key: 'paymentTermsDays', label: 'Payment terms (days)', min: 0, max: 365 },
   { key: 'workDaysPerWeek', label: 'Working days per week', min: 1, max: 7 },
   { key: 'leadTimeDays', label: 'Standard lead time (days)', min: 1, max: 365 },
+  { key: 'zincRateMaxAgeDays', label: 'Zinc rate age limit (days)', min: 1, max: 365 },
   { key: 'supplierStepMm', label: 'Supplier length step (mm)', min: 0, max: 1000 },
   { key: 'supplierMaxBarMm', label: 'Max bar length (mm)', min: 0, max: 20000 },
 ];

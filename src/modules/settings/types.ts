@@ -19,6 +19,8 @@ export interface PlanSettingsValues {
   workDaysPerWeek: number;
   /** M15: standard lead time (days); a PO delivery date earlier than today + this is flagged. */
   leadTimeDays: number;
+  /** Item 26 (Puja 30-11): the zinc rate in force older than this many days is flagged (15). */
+  zincRateMaxAgeDays: number;
   /** Supplier rule (Aanchal 28-11): custom bar lengths only in steps of this many mm; 0 = off. */
   supplierStepMm: number;
   /** Longest bar the supplier delivers (Aanchal: 7000 mm); 0 = off. */

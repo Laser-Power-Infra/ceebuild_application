@@ -730,6 +730,8 @@ model PlanSettings {
   bomCheckApproverEmail String @default("puja.agarwal@laserpowerinfra.com") @map("bom_check_approver_email")
   // Offer auto-send (Puja 01-12-2026): OFF = offers are generated and logged as "would send", never mailed.
   offerAutoSend    Boolean  @default(false) @map("offer_auto_send")
+  // Item 26 (Puja 30-11): the zinc rate in force older than this many days is flagged.
+  zincRateMaxAgeDays Int @default(15) @map("zinc_rate_max_age_days")
   confirmed        Boolean  @default(false)
   updatedByName    String?  @map("updated_by_name")
   updatedAt        DateTime @default(now()) @updatedAt @map("updated_at")
@@ -1104,6 +1106,10 @@ model CostRate {
   createdById   Int?     @map("created_by_id")
   createdByName String?  @map("created_by_name")
   createdAt     DateTime @default(now()) @map("created_at")
+  // Item 26: a withdrawn version is kept (costings that used it still show it) but never used again.
+  withdrawnAt     DateTime? @map("withdrawn_at")
+  withdrawnReason String?   @map("withdrawn_reason")
+  withdrawnByName String?   @map("withdrawn_by_name")
 
   @@index([kind, subject, effectiveFrom])
   @@map("cost_rates")
@@ -1193,6 +1199,8 @@ model ItemBom {
   // WEIGHT (freight Rs/MT) | SPACE (bulky: trips = ROUNDUP(sets / sets per truck) x trip rate)
   loadBasis       String           @default("WEIGHT") @map("load_basis")
   setsPerTruck    Decimal?         @map("sets_per_truck") @db.Decimal(10, 2)
+  // Item 26: galvanising spec ("IS 2629 610 g/m2", "ISO 1461" ...) -> coating mass for the zinc pick-up.
+  galvSpec        String?          @map("galv_spec")
   // DRAFT | CONFIRMED
   status          String           @default("DRAFT")
   extractNote     String?          @map("extract_note")

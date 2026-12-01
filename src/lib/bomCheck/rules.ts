@@ -6,6 +6,7 @@ import { bomFinishMismatch, detectFinish, FINISH_LABEL, FINISH_NOT_SPECIFIED, is
 import { kgPerUnit, parseWeightPer, quoteUnit, type QuoteUnit } from '../costing/units';
 import { sectionKey as toSectionKey } from '../bom/parse';
 import { nbSize } from '../costing/drawings';
+import { zincPickup, type Pickup } from '../costing/zinc';
 import { CHECK_TITLE, type BomIn, type BomLineIn, type CheckCode, type CheckResult, type CheckStatus, type DocketCheckInput, type ItemIn, type SourceRef, type Tolerances } from './types';
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -43,8 +44,16 @@ export function sectionThickness(key: string | null): number | null {
   return null;
 }
 
-/** Zinc % for a thickness from the ZINC_PCT rows (subjects THK<=N / THK>N; DEFAULT otherwise). */
-export function zincFor(t: number | null, rows: Tolerances['zinc']): { value: number; subject: string } | null {
+/**
+ * Item 26: zinc pick-up of a BOM line's section - the same zincPickup() as the costing (surface per kg x
+ * coating mass of the BOM's spec x galvaniser efficiency; flat ZINC_PCT when the section cannot be measured).
+ */
+export function pickupOfLine(key: string | null, kgPerM: number | null, tol: Tolerances, spec: string | null | undefined): Pickup | null {
+  return tol.pickup ? zincPickup(key, kgPerM, { ...tol.pickup, spec: spec ?? null }) : null;
+}
+
+/** Zinc % for a thickness from thickness-banded rows (subjects THK<=N / THK>N; DEFAULT otherwise). Legacy helper. */
+export function zincFor(t: number | null, rows: { subject: string; value: number }[]): { value: number; subject: string } | null {
   const bands = rows
     .map((r) => ({ r, m: r.subject.toUpperCase().replace(/\s/g, '').match(/^THK(<=|>)(\d+(?:\.\d+)?)$/) }))
     .filter((x) => x.m)
@@ -181,7 +190,7 @@ export function bomTotals(i: ItemIn, inp: DocketCheckInput): { black: number; gi
     if (sets === null) return null;
     const b = ((m.kgPerM * l.lengthMm * l.qtyPerSet) / 1000) * sets;
     black += b;
-    gi += b * (1 + (zincFor(sectionThickness(k), inp.tol.zinc)?.value ?? 0) / 100);
+    gi += b * (1 + (pickupOfLine(k, m.kgPerM, inp.tol, i.bom.galvSpec)?.pct ?? 0) / 100);
   }
   return { black: r3(black), gi: r3(gi) };
 }
@@ -199,8 +208,8 @@ function billedKgPerSet(i: ItemIn, inp: DocketCheckInput): number | null {
   let gi = 0;
   for (const l of structLines(i.bom)) {
     const k = keyOf(l)!;
-    const z = zincFor(sectionThickness(k), inp.tol.zinc);
-    gi += ((inp.sections[k].kgPerM * l.lengthMm! * l.qtyPerSet!) / 1000) * (1 + (z?.value ?? 0) / 100);
+    const z = pickupOfLine(k, inp.sections[k].kgPerM, inp.tol, i.bom.galvSpec);
+    gi += ((inp.sections[k].kgPerM * l.lengthMm! * l.qtyPerSet!) / 1000) * (1 + (z?.pct ?? 0) / 100);
   }
   return r3(gi);
 }
@@ -532,7 +541,7 @@ export function c8BoughtOut(inp: DocketCheckInput): CheckResult {
 }
 
 // ---------------------------------------------------------------------------
-// C9 Galvanising: zinc % by thickness from the master; GI weight = black x (1 + zinc %).
+// C9 Galvanising: zinc pick-up by section (item 26, same function as the costing); GI weight = black x (1 + zinc %).
 // ---------------------------------------------------------------------------
 export function c9Galv(inp: DocketCheckInput): CheckResult {
   const parts: Part[] = [];
@@ -556,15 +565,15 @@ export function c9Galv(inp: DocketCheckInput): CheckResult {
         continue;
       }
       const t = sectionThickness(k);
-      const z = zincFor(t, inp.tol.zinc);
+      const z = pickupOfLine(k, m.kgPerM, inp.tol, i.bom.galvSpec);
       if (!z) {
-        d.push(`zinc % for ${k} (thickness ${t ?? '?'} mm) missing in the costing master`);
+        d.push(`zinc pick-up for ${k} cannot be worked out: no coating mass / ZINC_PCT in the costing master`);
         continue;
       }
       const b = (m.kgPerM * l.lengthMm * l.qtyPerSet) / 1000;
       black += b;
-      gi += b * (1 + z.value / 100);
-      rows.push({ row: l.rowNo, section: k, thicknessMm: t, zincPct: z.value, zincFrom: z.subject, blackKg: r3(b), giKg: r3(b * (1 + z.value / 100)) });
+      gi += b * (1 + z.pct / 100);
+      rows.push({ row: l.rowNo, section: k, thicknessMm: t, zincPct: r2(z.pct), zincFrom: z.source === 'FLAT' ? 'ZINC_PCT DEFAULT (flat)' : z.basis, blackKg: r3(b), giKg: r3(b * (1 + z.pct / 100)) });
     }
     const tot = bomTotals(i, inp);
     if (i.costing && weighable && tot && tot.black > 0 && i.costing.galvWtKg > 0) {
@@ -573,7 +582,7 @@ export function c9Galv(inp: DocketCheckInput): CheckResult {
     parts.push(
       d.length
         ? { item: i, status: 'FAIL', reason: d.join('; '), diffs: d, details: { blackKgPerSet: r3(black), giKgPerSet: r3(gi), rows } }
-        : { item: i, status: 'PASS', reason: `GI weight ${fmt(gi)} kg/set (black ${fmt(black)} + zinc by thickness)`, details: { blackKgPerSet: r3(black), giKgPerSet: r3(gi), rows } },
+        : { item: i, status: 'PASS', reason: `GI weight ${fmt(gi)} kg/set (black ${fmt(black)} + zinc pick-up by section)`, details: { blackKgPerSet: r3(black), giKgPerSet: r3(gi), rows } },
     );
   }
   return fold('C9', parts, 'No galvanised line on this docket.');

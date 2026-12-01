@@ -2,8 +2,8 @@ import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { getPlanSettings, type PlanSettingsValues } from '@/modules/settings/server';
-import { STALE_RATE_DAYS, staleCurrentRates, staleFreightRates } from '@/lib/costing/calc';
-import { allRates } from '@/modules/costing/server/master';
+import { STALE_RATE_DAYS, staleCurrentRates, staleFreightRates, zincStaleText } from '@/lib/costing/calc';
+import { allRates, zincMaxAgeDays } from '@/modules/costing/server/master';
 import { refreshAllQuoteChecks } from '@/modules/costing/server/quotedVsApproved';
 import type { FlagSeverity, MasterFlag, OrderFlag } from '../types';
 
@@ -285,16 +285,17 @@ export async function listFlags(orderIds?: number[]): Promise<OrderFlag[]> {
  * for zinc and one for the steel rates (each rate named), shown on the Control Tower.
  */
 export async function masterFlags(today = new Date().toISOString().slice(0, 10)): Promise<MasterFlag[]> {
-  const rates = await allRates();
-  const stale = staleCurrentRates(rates, today);
+  const [rates, zincAge] = await Promise.all([allRates(), zincMaxAgeDays()]);
+  // Item 26: zinc = actual UIC purchase rate (UIC RM RATE sheet via n8n); age limit from plan settings (15 days).
+  const stale = staleCurrentRates(rates, today, zincAge);
   const out: MasterFlag[] = [];
   const zinc = stale.filter((r) => r.kind === 'ZINC_RATE');
   if (zinc.length)
     out.push({
       code: 'ZINC_RATE_STALE',
       severity: 'high',
-      title: 'Zinc rate not updated',
-      detail: zinc.map((r) => `Rs ${r.value}/kg dated ${r.effectiveFrom} (${r.days} days old, update weekly – LME based)`).join('; '),
+      title: zincStaleText(zincAge),
+      detail: zinc.map((r) => `Rs ${r.value}/kg dated ${r.effectiveFrom} (${r.days} days old) – latest ZINC row of the UIC RM RATE sheet (Samrat) not received; check the n8n zinc-rate workflow`).join('; '),
       href: '/admin/costing',
     });
   const steel = stale.filter((r) => r.kind === 'RM_RATE');

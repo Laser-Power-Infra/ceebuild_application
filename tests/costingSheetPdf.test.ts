@@ -84,8 +84,8 @@ test('cost build-up heads add up to the stored structure cost (galvanising split
   assert.ok(bu.galv > 0);
   assert.ok(Math.abs(bu.galvLabour + bu.zinc + bu.galvTransport - bu.galv) < 0.02);
   // zinc = 3.8% x Rs 389 x black kg; transport = Rs 0.5 x black kg
-  assert.ok(Math.abs(bu.zinc - 0.038 * 389 * res.structure.blackWtKg) < 0.02);
-  assert.ok(Math.abs(bu.galvTransport - 0.5 * res.structure.blackWtKg) < 0.02);
+  assert.ok(Math.abs(bu.zinc - 0.038 * 389 * res.structure.blackWtKg) <= 0.01 * 1000); // per-line split, paise per set x 1000 sets
+  assert.ok(Math.abs(bu.galvTransport - 0.5 * res.structure.blackWtKg) <= 0.01 * 1000);
   assert.ok(Math.abs(bu.galvLabour - 4.03 * res.structure.blackWtKg) <= 0.01 * 1000); // galv / weights stored per set (paise, grams) x 1000 sets
   assert.ok(bu.freight > 0 && bu.interest > 0 && bu.lcbg > 0);
 });

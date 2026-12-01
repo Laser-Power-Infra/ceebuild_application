@@ -125,8 +125,10 @@ export function costBuildUp(res: CostResult, rates: RateUsed[]): CostBuildUp {
   const zp = rateOf(rates, 'ZINC_PCT')?.value ?? 0;
   const zr = rateOf(rates, 'ZINC_RATE')?.value ?? 0;
   const gt = rateOf(rates, 'GALV_TRANSPORT')?.value ?? 0;
-  const zinc = galv > 0 ? (zp / 100) * zr * black : 0;
-  const galvTransport = galv > 0 ? gt * black : 0;
+  // Item 26: each line carries its own zinc pick-up split (zinc by section); older costings do not.
+  const split = struct.some((l) => l.galvZinc !== undefined);
+  const zinc = galv > 0 ? (split ? tot((l) => l.galvZinc ?? 0) : (zp / 100) * zr * black) : 0;
+  const galvTransport = galv > 0 ? (split ? tot((l) => l.galvTransport ?? 0) : gt * black) : 0;
   const commercial = tot((l) => l.commercial);
   const interest = tot((l) => l.interest);
   const heads = {
@@ -260,7 +262,19 @@ export function costingSheetModel({ header: h, detail: d, bomLines }: SheetInput
   if (bu.galv > 0) {
     buildUp.push({ head: 'Galvanising (HDG)', working: 'labour + zinc + transport', amount: bu.galv, perKg: pk(bu.galv) });
     buildUp.push({ head: 'galvanising labour', working: galvRate ? `Rs ${galvRate.value} ${galvRate.unit}` : '–', amount: bu.galvLabour, perKg: pk(bu.galvLabour), sub: true });
-    buildUp.push({ head: 'zinc', working: `${r('ZINC_PCT')?.value ?? '–'}% pick-up x Rs ${r('ZINC_RATE')?.value ?? '–'}/kg zinc on the black kg`, amount: bu.zinc, perKg: pk(bu.zinc), sub: true });
+    // Item 26: pick-up by section – show the weighted average % (zinc kg / black kg).
+    const zr = r('ZINC_RATE')?.value ?? 0;
+    const byLine = res.lines.some((l) => l.zincPct !== undefined && l.zincPct !== null);
+    const avgPct = zr > 0 && res.structure.blackWtKg > 0 ? Math.round((bu.zinc / zr / res.structure.blackWtKg) * 10000) / 100 : 0;
+    buildUp.push({
+      head: 'zinc',
+      working: byLine
+        ? `pick-up by section (surface x coating x efficiency), average ${avgPct}% x Rs ${zr || '–'}/kg zinc on the black kg`
+        : `${r('ZINC_PCT')?.value ?? '–'}% pick-up x Rs ${zr || '–'}/kg zinc on the black kg`,
+      amount: bu.zinc,
+      perKg: pk(bu.zinc),
+      sub: true,
+    });
     buildUp.push({ head: 'transport to / from galvaniser', working: `Rs ${r('GALV_TRANSPORT')?.value ?? '–'}/kg black`, amount: bu.galvTransport, perKg: pk(bu.galvTransport), sub: true });
   } else buildUp.push({ head: 'Galvanising', working: 'not galvanised – no labour / zinc / GI transport', amount: 0, perKg: 0 });
   const freightWorking = fr.exWorks
