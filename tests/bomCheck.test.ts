@@ -102,7 +102,7 @@ const item = (o: Partial<ItemIn> = {}): ItemIn => ({
 });
 
 const SECTIONS = { ISA50X50X6: { kgPerM: 4.5, locked: true }, FLAT50X6: { kgPerM: 2.355, locked: true }, FLAT25X3: { kgPerM: 0.589, locked: true } };
-const TOL = { lenTolMm: 2, wtTolPct: 2, histWtPct: 5, kgmTolPct: 0.5, rateBandPct: 5, rateBandMonths: 6, maxSupplyMm: 7000, minVaPct: 8, zinc: [{ subject: 'DEFAULT', value: 3.8 }] };
+const TOL = { lenTolMm: 2, wtTolPct: 2, histWtPct: 5, kgmTolPct: 0.5, rateBandPct: 5, rateBandMonths: 6, maxSupplyMm: 7000, minVaPct: 8, pickup: { coating: [] as { subject: string; value: number }[], efficiency: 1, fallbackPct: 3.8 as number | null } };
 const input = (items: ItemIn[], o: Partial<DocketCheckInput> = {}): DocketCheckInput => ({ docketId: 1, docketNo: 'CEE-000999', items, orphanBoms: [], sections: SECTIONS, tol: TOL, ...o });
 
 // 4 x 2.5 m x 4.5 + 8 x 3 m x 2.355 = 45 + 56.52 = 101.52 kg per set
@@ -266,7 +266,11 @@ test('C9 galvanising: zinc % by thickness from the master, GI weight = black x (
   const ok = c9Galv(input([gi]));
   assert.equal(ok.status, 'PASS');
   assert.equal((ok.details.items as { giKgPerSet: number }[])[0].giKgPerSet, 105.378);
-  assert.equal(c9Galv(input([gi], { tol: { ...TOL, zinc: [] } })).status, 'FAIL');
+  assert.equal(c9Galv(input([gi], { tol: { ...TOL, pickup: null } })).status, 'FAIL');
+  // Item 26: with a coating mass in the master C9 uses the theoretical pick-up by section (zincPickup).
+  const th = c9Galv(input([gi], { tol: { ...TOL, pickup: { coating: [{ subject: 'DEFAULT', value: 610 }], efficiency: 1, fallbackPct: 3.8 } } }));
+  const rows = (th.details.items as { rows: { section: string; zincPct: number; zincFrom: string }[] }[])[0].rows;
+  assert.deepEqual(rows.map((r) => [r.section, r.zincPct]), [['ISA50X50X6', 2.71], ['FLAT50X6', 2.9]]);
   assert.match(c9Galv(input([{ ...gi, bom: bom({ galvanised: true, billingBasis: 'BLACK' }) }])).reason, /black weight/);
   const cost = { id: 9, sets: 10, blackWtKg: 1015.2, galvWtKg: 1015.2, billingBasis: 'GALV', vaPct: 12, sellPerKg: 90, applied: true };
   assert.match(c9Galv(input([{ ...gi, costing: cost }])).reason, /costing #9 GI weight/);

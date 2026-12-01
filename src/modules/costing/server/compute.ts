@@ -108,7 +108,7 @@ export async function lastQuoted(structureType: string | null, ourItemName: stri
 /** C1: BOM weight x sets vs the enquiry / PO quantity – more than this % apart blocks Apply. */
 export const QTY_TOLERANCE_PCT = 5;
 
-export async function previewCosting(bomId: number, opts: { vaPct?: number | null; quoteDate?: string | null; discount?: DiscountInput | null }): Promise<CostingPreview> {
+export async function previewCosting(bomId: number, opts: { vaPct?: number | null; quoteDate?: string | null; discount?: DiscountInput | null; /** What-if only (scripts): these rates instead of the Costing Master. */ rates?: RateRow[] }): Promise<CostingPreview> {
   const bom = await prisma.itemBom.findUnique({ where: { id: bomId }, include: { lines: { orderBy: { rowNo: 'asc' } }, groups: { orderBy: { seq: 'asc' } } } });
   if (!bom) throw new UserError('BOM not found.');
   const { item, docket } = await loadItem(bom.itemId);
@@ -118,7 +118,7 @@ export async function previewCosting(bomId: number, opts: { vaPct?: number | nul
   const [sections, purchase, rates, settingsToday] = await Promise.all([
     prisma.sectionMaster.findMany({ where: { sectionKey: { in: keys } }, select: { sectionKey: true, label: true, kgPerM: true, maxBarMm: true, approved: true } }),
     prisma.rmPurchaseItem.findMany({ where: { active: true }, select: { sectionKey: true, label: true } }),
-    allRates(),
+    opts.rates ? Promise.resolve(opts.rates) : allRates(),
     getPlanSettings(),
   ]);
   // Rev 2 §6: re-cost "as on" the costing date – section kg/m and settings as they were that day.
