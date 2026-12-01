@@ -6,6 +6,7 @@ import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { partyKey } from '@/lib/legacy/masters';
 import { vendorScore, type ScoreWeights, type VendorStats } from '@/lib/vendor/checks';
 import { CHECK_LABEL, type CheckCode } from '@/lib/vendor/checks';
+import { COMPLIANCE_DOC_TYPES, RATE_BASES, RATE_BASIS_UNIT, complianceStatus, type RateBasis } from '@/lib/vendor/contractor';
 import { VENDOR_STATUSES, VENDOR_TYPES, type NoticeView, type VendorDetail, type VendorOption, type VendorPerf, type VendorRow } from '../types';
 
 type Db = typeof prisma | Prisma.TransactionClient;
@@ -148,7 +149,15 @@ export async function vendorOptions(types?: string[]): Promise<VendorOption[]> {
 }
 
 export async function getVendor(id: number, money: boolean): Promise<VendorDetail> {
-  const r = await prisma.partyMaster.findUnique({ where: { id }, include: { aliases: { select: { alias: true } }, rateContracts: { orderBy: [{ effectiveFrom: 'desc' }, { id: 'desc' }] } } });
+  const r = await prisma.partyMaster.findUnique({
+    where: { id },
+    include: {
+      aliases: { select: { alias: true } },
+      rateContracts: { orderBy: [{ effectiveFrom: 'desc' }, { id: 'desc' }] },
+      workers: { orderBy: [{ active: 'desc' }, { name: 'asc' }] },
+      complianceDocs: { orderBy: [{ docType: 'asc' }, { validTo: 'desc' }] },
+    },
+  });
   if (!r || !r.vendorCode) throw new UserError('Vendor not found.');
   const [perf, s, notices] = await Promise.all([
     vendorPerformance([id]),
@@ -186,8 +195,35 @@ export async function getVendor(id: number, money: boolean): Promise<VendorDetai
     aliases: r.aliases.map((a) => a.alias),
     perf: money ? p : { ...p, debitValue: null },
     rateContracts: money
-      ? r.rateContracts.map((c) => ({ id: c.id, item: c.item, sectionKey: c.sectionKey, rate: c.rate.toNumber(), unit: c.unit, basis: c.basis, effectiveFrom: ymd(c.effectiveFrom)!, validTo: ymd(c.validTo), remarks: c.remarks }))
+      ? r.rateContracts.map((c) => ({
+          id: c.id,
+          item: c.item,
+          sectionKey: c.sectionKey,
+          rate: c.rate.toNumber(),
+          unit: c.unit,
+          basis: c.basis,
+          effectiveFrom: ymd(c.effectiveFrom)!,
+          validTo: ymd(c.validTo),
+          remarks: c.remarks,
+          process: c.process,
+          rateBasis: c.rateBasis,
+          sizeFromMm: num(c.sizeFromMm),
+          sizeToMm: num(c.sizeToMm),
+        }))
       : [],
+    billCycle: r.billCycle,
+    agreedDeductions: r.agreedDeductions,
+    workers: r.workers.map((w) => ({ id: w.id, name: w.name, processes: w.processes, machines: w.machines, active: w.active, remarks: w.remarks })),
+    complianceDocs: r.complianceDocs.map((d) => ({
+      id: d.id,
+      docType: d.docType,
+      docNo: d.docNo,
+      validFrom: ymd(d.validFrom),
+      validTo: ymd(d.validTo),
+      fileName: d.fileName,
+      remarks: d.remarks,
+      status: complianceStatus(ymd(d.validTo), new Date().toISOString().slice(0, 10)),
+    })),
     notices: notices.map((n) => ({ ...n, createdAt: n.createdAt.toISOString(), debitAmount: money ? num(n.debitAmount) : null })),
     money,
   };
@@ -195,7 +231,7 @@ export async function getVendor(id: number, money: boolean): Promise<VendorDetai
 
 // ---------------------------------------------------------------- edit (Admin)
 
-const TEXT_FIELDS = ['name', 'gstNo', 'panNo', 'address', 'factoryAddress', 'state', 'contactPerson', 'mobile', 'whatsapp', 'emailPo', 'emailQuality', 'itemsSupplied', 'paymentTerms', 'vendorRemarks'] as const;
+const TEXT_FIELDS = ['name', 'gstNo', 'panNo', 'address', 'factoryAddress', 'state', 'contactPerson', 'mobile', 'whatsapp', 'emailPo', 'emailQuality', 'itemsSupplied', 'paymentTerms', 'vendorRemarks', 'billCycle', 'agreedDeductions'] as const;
 const clip = (v: unknown, max = 500) => {
   const s = String(v ?? '').replace(/\s+/g, ' ').trim();
   return s ? s.slice(0, max) : null;
@@ -297,14 +333,32 @@ export async function addRateContract(partyId: number, input: Record<string, unk
   const from = String(input.effectiveFrom ?? '');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(from)) throw new UserError('Effective from date is required.');
   const to = String(input.validTo ?? '');
+  // Contractor lines (Puja 01-12-2026): process, unit basis and section-size band (largest dimension, mm).
+  const process = clip(input.process, 40)?.toUpperCase() ?? null;
+  const rateBasis = clip(input.rateBasis, 20)?.toUpperCase() ?? null;
+  if (rateBasis && !(RATE_BASES as readonly string[]).includes(rateBasis)) throw new UserError(`Unit is one of ${RATE_BASES.join(', ')}.`);
+  const band = (k: string) => {
+    const s = String(input[k] ?? '').trim();
+    if (!s) return null;
+    const n = Number(s);
+    if (!Number.isFinite(n) || n < 0) throw new UserError('Section-size band is a size in mm (0 or more).');
+    return n;
+  };
+  const sizeFromMm = band('sizeFromMm');
+  const sizeToMm = band('sizeToMm');
+  if (sizeFromMm !== null && sizeToMm !== null && sizeFromMm > sizeToMm) throw new UserError('Size band "from" cannot be above "to".');
   const c = await prisma.vendorRateContract.create({
     data: {
       partyId,
       item,
       sectionKey: clip(input.sectionKey, 60)?.toUpperCase() ?? null,
       rate,
-      unit: clip(input.unit, 20) ?? 'Rs/kg',
+      unit: clip(input.unit, 20) ?? (rateBasis ? RATE_BASIS_UNIT[rateBasis as RateBasis] : 'Rs/kg'),
       basis: clip(input.basis, 200),
+      process,
+      rateBasis,
+      sizeFromMm,
+      sizeToMm,
       effectiveFrom: new Date(`${from}T00:00:00Z`),
       validTo: /^\d{4}-\d{2}-\d{2}$/.test(to) ? new Date(`${to}T00:00:00Z`) : null,
       remarks: clip(input.remarks, 500),
@@ -316,6 +370,55 @@ export async function addRateContract(partyId: number, input: Record<string, unk
 }
 
 /** Rate contract in force on `date` for a vendor (+ section when given, else the general one). */
+// ---------------------------------------------------------------- contractor workers + compliance (Puja 01-12-2026)
+
+const list = (v: unknown) => (Array.isArray(v) ? v : String(v ?? '').split(/[,;]+/)).map((x) => String(x).trim().toUpperCase()).filter(Boolean).slice(0, 30);
+
+export async function addWorker(partyId: number, input: Record<string, unknown>, user: AuthUser) {
+  const name = clip(input.name, 120);
+  if (!name) throw new UserError('Worker name is required.');
+  const w = await prisma.contractorWorker.create({ data: { partyId, name, processes: list(input.processes), machines: list(input.machines), remarks: clip(input.remarks, 300), createdByName: user.name } });
+  await prisma.editLog.create({ data: { tableName: 'contractor_workers', recordId: w.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ partyId, name, processes: w.processes, machines: w.machines }), ...auditUser(user) } });
+  return { id: w.id };
+}
+
+/** Workers are never deleted: a worker who left is set inactive. */
+export async function setWorkerActive(workerId: number, active: boolean, user: AuthUser) {
+  const w = await prisma.contractorWorker.findUnique({ where: { id: workerId } });
+  if (!w) throw new UserError('Worker not found.');
+  await prisma.contractorWorker.update({ where: { id: workerId }, data: { active } });
+  await prisma.editLog.create({ data: { tableName: 'contractor_workers', recordId: workerId, fieldName: 'active', oldValue: String(w.active), newValue: String(active), ...auditUser(user) } });
+  return { id: workerId };
+}
+
+export async function addComplianceDoc(partyId: number, input: Record<string, unknown>, user: AuthUser) {
+  const docType = String(input.docType ?? '').toUpperCase();
+  if (!(COMPLIANCE_DOC_TYPES as readonly string[]).includes(docType)) throw new UserError('Choose the document type.');
+  const date = (k: string, label: string) => {
+    const s = String(input[k] ?? '').trim();
+    if (!s) return null;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) throw new UserError(`${label} must be a date.`);
+    return new Date(`${s}T00:00:00Z`);
+  };
+  const validFrom = date('validFrom', 'Valid from');
+  const validTo = date('validTo', 'Valid to');
+  if (docType !== 'WORK_ORDER' && docType !== 'OTHER' && !validTo) throw new UserError('Valid-to date is required (expiry is flagged).');
+  if (validFrom && validTo && validFrom > validTo) throw new UserError('Valid from cannot be after valid to.');
+  const d = await prisma.vendorComplianceDoc.create({
+    data: { partyId, docType, docNo: clip(input.docNo, 100), validFrom, validTo, fileKey: clip(input.fileKey, 300), fileName: clip(input.fileName, 200), remarks: clip(input.remarks, 300), createdByName: user.name },
+  });
+  await prisma.editLog.create({ data: { tableName: 'vendor_compliance_docs', recordId: d.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ partyId, docType, docNo: d.docNo, validTo: ymd(validTo) }), ...auditUser(user) } });
+  return { id: d.id };
+}
+
+/** Compliance documents expired or expiring (all fabrication contractors / job workers) – for flags. */
+export async function complianceAlerts(asOf = new Date().toISOString().slice(0, 10)) {
+  const docs = await prisma.vendorComplianceDoc.findMany({ where: { party: { vendorStatus: 'ACTIVE' } }, include: { party: { select: { id: true, name: true, vendorCode: true } } } });
+  return docs
+    .map((d) => ({ partyId: d.party.id, vendor: d.party.name, docType: d.docType, docNo: d.docNo, validTo: ymd(d.validTo), status: complianceStatus(ymd(d.validTo), asOf) }))
+    .filter((d) => d.status === 'EXPIRED' || d.status === 'EXPIRING');
+}
+
 export async function rateContractOn(db: Db, partyId: number, date: string, sectionKey?: string | null) {
   const rows = await db.vendorRateContract.findMany({ where: { partyId, effectiveFrom: { lte: new Date(`${date}T00:00:00Z`) } }, orderBy: [{ effectiveFrom: 'desc' }, { id: 'desc' }] });
   const live = rows.filter((r) => !r.validTo || ymd(r.validTo)! >= date);

@@ -23,6 +23,7 @@ const GROUPS: { title: string; kinds: RateKind[] }[] = [
   { title: 'Painting (painted finish, e.g. DTR fencing)', kinds: ['PAINT_RATE'] },
   { title: 'Finance and VA (interest = credit days ÷ 30 × % of selling value)', kinds: ['VA_PCT', 'MIN_VA_PCT', 'INTEREST_PCT', 'CREDIT_DAYS', 'LC_BG_PCT', 'INSPECTION', 'PACKING'] },
   { title: 'Nuts & bolts and bought-out items (separate offer lines; own margin %, else VA %)', kinds: ['NB_RATE', 'NB_MARGIN_PCT', 'BOUGHT_OUT', 'BO_MARGIN_PCT'] },
+  { title: 'Finance module – actual cost (not used in offers): consumables + factory overhead Rs/kg, one version per month (effective from the 1st)', kinds: ['OVERHEAD_PER_KG'] },
 ];
 
 interface RateForm {

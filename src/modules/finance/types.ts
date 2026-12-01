@@ -1,0 +1,143 @@
+// Financial module – client-safe types (Puja Agarwal, 01-12-2026).
+import type { AgeBucket, PayableGroup } from '@/lib/finance/ageing';
+import type { RollUpRow, VaFlag } from '@/lib/finance/profit';
+
+/** One number behind a figure: a Tally voucher line or an app entry, with the link to open it. */
+export interface DrillItem {
+  date: string;
+  ref: string;
+  party: string | null;
+  amount: number;
+  kg: number | null;
+  note: string | null;
+  href: string | null;
+  source: string;
+}
+
+export const HEAD_KEYS = ['RM', 'GALV', 'FAB_LABOUR', 'OVERHEAD', 'FREIGHT_IN', 'FREIGHT_OUT', 'TESTING', 'OTHER_PURCHASE', 'REWORK', 'INTEREST'] as const;
+export type HeadKey = (typeof HEAD_KEYS)[number];
+export const HEAD_LABEL: Record<HeadKey, string> = {
+  RM: 'Raw material (Tally purchase via indent / PO + stock issues at weighted average)',
+  GALV: 'Galvanizing & job work (Tally job-work charges via galv challan)',
+  FAB_LABOUR: 'Fabrication labour (contractor rate × kg produced)',
+  OVERHEAD: 'Consumables & factory overhead (Rs/kg of the month)',
+  FREIGHT_IN: 'Freight in',
+  FREIGHT_OUT: 'Freight out',
+  TESTING: 'Testing (NABL, inspection)',
+  OTHER_PURCHASE: 'Other purchases booked to the order (bought-out, N&B …)',
+  REWORK: 'Rework (job work, transport)',
+  INTEREST: 'Interest (cost × days blocked × rate)',
+};
+
+export interface CostHead {
+  key: HeadKey;
+  label: string;
+  /** null = not known ("–"); see note. */
+  amount: number | null;
+  source: string;
+  note: string | null;
+  items: DrillItem[];
+}
+
+/** A value that may be missing because a Tally report is not loaded. */
+export interface Fig {
+  value: number | null;
+  note: string | null;
+}
+
+export interface OrderProfit {
+  orderId: number;
+  poNumber: string;
+  client: string | null;
+  project: string | null;
+  asOf: string;
+  /** Tally reports this order's figures need that are empty, e.g. ["T01", "T05"]. */
+  tallyMissing: string[];
+  /** Other inputs missing (contractor rate, overhead Rs/kg …). */
+  incomplete: string[];
+  poValue: number | null;
+  billed: Fig;
+  collected: Fig;
+  billedItems: DrillItem[];
+  collectedItems: DrillItem[];
+  heads: CostHead[];
+  /** Sum of the heads, null while any head is unknown. */
+  actualCost: number | null;
+  /** Sum of the heads that are known (for reference while incomplete). */
+  knownCost: number;
+  interestToDate: number | null;
+  estimateToComplete: number;
+  projectedCost: number | null;
+  costOfDispatched: number | null;
+  earnedProfit: number | null;
+  projectedProfit: number | null;
+  earnedVaPct: number | null;
+  projectedVaPct: number | null;
+  quotedVaPct: number | null;
+  minVaPct: number;
+  flag: VaFlag | null;
+  kg: { planned: number; produced: number; dispatched: number };
+  receivable: Fig;
+  payable: Fig;
+  /** The app's own cost-progress estimate (Costing Master rates on app entries; not Tally). */
+  appEstimate: { costToDate: number; interestToDate: number; net: number; netPct: number | null };
+  collection: { date: string; basis: string };
+  trend: { month: string; billed: number; cost: number; collected: number; profit: number }[];
+}
+
+export interface FinanceOverview {
+  asOf: string;
+  tally: { code: string; label: string; rows: number; from: string | null; to: string | null; lastAt: string | null }[];
+  tallyMissing: string[];
+  orders: (Pick<OrderProfit, 'orderId' | 'poNumber' | 'client' | 'project' | 'poValue' | 'actualCost' | 'knownCost' | 'costOfDispatched' | 'earnedProfit' | 'projectedProfit' | 'earnedVaPct' | 'projectedVaPct' | 'quotedVaPct' | 'flag' | 'interestToDate' | 'incomplete' | 'tallyMissing'> & { billed: number | null; collected: number | null; appNet: number })[];
+  rollups: { project: RollUpRow[]; client: RollUpRow[]; company: RollUpRow[] } | null;
+  rollupNote: string | null;
+  trend: { month: string; billed: number; cost: number; collected: number; profit: number }[];
+  minVaPct: number;
+}
+
+export interface OutstandingRow {
+  id: string;
+  party: string;
+  billRef: string;
+  billDate: string | null;
+  dueDate: string | null;
+  amount: number;
+  overdueDays: number;
+  bucket: AgeBucket;
+  orderId: number | null;
+  poNumber: string | null;
+  href: string | null;
+}
+export interface ReceivableRow extends OutstandingRow {
+  retention: number | null;
+  expectedCollection: string | null;
+}
+export interface PayableRow extends OutstandingRow {
+  group: PayableGroup;
+  supplierPoRef: string | null;
+}
+export interface AgeingView {
+  total: number;
+  overdue: number;
+  dueSoon: number;
+  buckets: Record<AgeBucket, number>;
+}
+export interface ReceivablesSummary {
+  loaded: boolean;
+  note: string | null;
+  asOnDate: string | null;
+  ageing: AgeingView;
+  rows: ReceivableRow[];
+  byClient: { client: string; amount: number; overdue: number; retention: number; bills: number }[];
+  byOrder: { orderId: number | null; poNumber: string | null; client: string; amount: number; overdue: number }[];
+}
+export interface PayablesSummary {
+  loaded: boolean;
+  note: string | null;
+  asOnDate: string | null;
+  ageing: AgeingView;
+  rows: PayableRow[];
+  byGroup: { group: PayableGroup; label: string; amount: number; overdue: number; bills: number }[];
+  next7: PayableRow[];
+}

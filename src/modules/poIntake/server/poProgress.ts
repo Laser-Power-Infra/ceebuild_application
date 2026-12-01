@@ -241,6 +241,12 @@ export async function getPoProgress(orderId: number): Promise<PoProgressResult> 
   return computePoProgress(x.input);
 }
 
+/** Cost progress of several orders in one load (finance module, src/modules/finance). */
+export async function getPoProgressMany(orderIds: number[]): Promise<Map<number, PoProgressResult>> {
+  const m = await loadInputs(orderIds);
+  return new Map([...m].map(([id, x]) => [id, computePoProgress(x.input)]));
+}
+
 /** Net profit of every open PO (not cancelled / superseded, not closed) for the Control Tower. */
 export async function listPoProfit(): Promise<PoProfitRow[]> {
   const ids = await prisma.$queryRaw<{ id: number }[]>(sql`SELECT o.id FROM orders o ${ORDER_STATS}

@@ -4,7 +4,7 @@ import { read, write, toId } from '@/lib/actionResult';
 import { ADMIN_ROLES } from '@/lib/auth/server';
 import { rolesWith } from '@/lib/auth/permissions';
 import { assertCan, currentCan } from '@/lib/useCanEdit';
-import { addAlias, addRateContract, getVendor, listOrderNotices, listVendors, saveVendor, vendorOptions } from '@/modules/vendor/server/master';
+import { addAlias, addComplianceDoc, addRateContract, addWorker, getVendor, setWorkerActive, listOrderNotices, listVendors, saveVendor, vendorOptions } from '@/modules/vendor/server/master';
 import { checkReceiptAndNotify, setNoticeOutcome } from '@/modules/vendor/server/notices';
 import { notifySettingsView, updateNotifySettings } from '@/modules/vendor/server/settings';
 
@@ -38,6 +38,16 @@ export async function addVendorAliasAction(id: unknown, alias: unknown) {
 }
 export async function addRateContractAction(id: unknown, input: unknown) {
   return write((user) => addRateContract(toId(id, 'vendor'), obj(input), user), { roles: ADMIN_ROLES });
+}
+// ---- contractor billing master (Puja 01-12-2026): workers, compliance documents (Admin)
+export async function addWorkerAction(id: unknown, input: unknown) {
+  return write((user) => addWorker(toId(id, 'vendor'), obj(input), user), { roles: ADMIN_ROLES });
+}
+export async function setWorkerActiveAction(workerId: unknown, active: unknown) {
+  return write((user) => setWorkerActive(toId(workerId, 'worker'), active === true, user), { roles: ADMIN_ROLES });
+}
+export async function addComplianceDocAction(id: unknown, input: unknown) {
+  return write((user) => addComplianceDoc(toId(id, 'vendor'), obj(input), user), { roles: ADMIN_ROLES });
 }
 
 // ---- notification settings (Admin)

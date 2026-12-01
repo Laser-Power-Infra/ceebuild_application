@@ -2604,6 +2604,11 @@ model PartyMaster {
   tolPlusMaxMm   Int?     @map("tol_plus_max_mm")
   vendorRemarks  String?  @map("vendor_remarks")
   rateContracts  VendorRateContract[]
+  // Contractor billing (Puja 01-12-2026): FORTNIGHTLY | MONTHLY, deductions agreed (rejects, rework, scrap, advances, consumables).
+  billCycle        String? @map("bill_cycle")
+  agreedDeductions String? @map("agreed_deductions")
+  workers          ContractorWorker[]
+  complianceDocs   VendorComplianceDoc[]
   aliases    PartyAlias[]
 
   @@map("party_master")
@@ -3001,6 +3006,12 @@ model VendorRateContract {
   effectiveFrom DateTime    @map("effective_from") @db.Date
   validTo       DateTime?   @map("valid_to") @db.Date
   remarks       String?
+  // Contractor rate lines: process (CUTTING, PUNCHING ...), unit basis (KG | PIECE | HOLE | CUT | RM_WELD)
+  // and the section-size band (largest section dimension, mm) the rate applies to.
+  process       String?
+  rateBasis     String?     @map("rate_basis")
+  sizeFromMm    Decimal?    @map("size_from_mm") @db.Decimal(10, 2)
+  sizeToMm      Decimal?    @map("size_to_mm") @db.Decimal(10, 2)
   createdByName String?     @map("created_by_name")
   createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
 
@@ -3123,4 +3134,249 @@ model VendorMessage {
   @@index([noticeId], map: "vendor_messages_notice_idx")
   @@index([status], map: "vendor_messages_status_idx")
   @@map("vendor_messages")
+}
+
+// ---- Contractor billing master (Puja 01-12-2026, extends the vendor master)
+model ContractorWorker {
+  id            Int         @id @default(autoincrement())
+  partyId       Int         @map("party_id")
+  party         PartyMaster @relation(fields: [partyId], references: [id], onDelete: Cascade)
+  name          String
+  processes     String[]    @default([])
+  machines      String[]    @default([])
+  active        Boolean     @default(true)
+  remarks       String?
+  createdByName String?     @map("created_by_name")
+  createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([partyId], map: "contractor_workers_party_idx")
+  @@map("contractor_workers")
+}
+
+model VendorComplianceDoc {
+  id            Int         @id @default(autoincrement())
+  partyId       Int         @map("party_id")
+  party         PartyMaster @relation(fields: [partyId], references: [id], onDelete: Cascade)
+  // LABOUR_LICENCE | PF | ESI | INSURANCE | WORK_ORDER | OTHER
+  docType       String      @map("doc_type")
+  docNo         String?     @map("doc_no")
+  validFrom     DateTime?   @map("valid_from") @db.Date
+  validTo       DateTime?   @map("valid_to") @db.Date
+  fileKey       String?     @map("file_key")
+  fileName      String?     @map("file_name")
+  remarks       String?
+  createdByName String?     @map("created_by_name")
+  createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([partyId], map: "vendor_compliance_docs_party_idx")
+  @@map("vendor_compliance_docs")
+}
+
+// ---- Tally store (Puja 01-12-2026, T01-T18): as exported, read-only, from 01-04-2025. Written only by
+// src/modules/finance/server/tallyImport.ts (append by GUID, never deleted).
+model TlLoadRun {
+  id         Int       @id @default(autoincrement())
+  reportCode String    @map("report_code")
+  source     String    @default("FILE")
+  fileName   String?   @map("file_name")
+  asOnDate   DateTime? @map("as_on_date") @db.Date
+  rowsIn     Int       @default(0) @map("rows_in")
+  inserted   Int       @default(0)
+  updated    Int       @default(0)
+  skipped    Int       @default(0)
+  rejected   Int       @default(0)
+  errors     Json      @default("[]")
+  dryRun     Boolean   @default(false) @map("dry_run")
+  byName     String?   @map("by_name")
+  startedAt  DateTime  @default(now()) @map("started_at") @db.Timestamptz(6)
+  finishedAt DateTime? @map("finished_at") @db.Timestamptz(6)
+
+  @@index([reportCode, startedAt], map: "tl_load_run_report_idx")
+  @@map("tl_load_run")
+}
+
+model TlSales {
+  id           BigInt   @id @default(autoincrement())
+  guid         String
+  lineNo       Int      @default(0) @map("line_no")
+  alterId      BigInt?  @map("alter_id")
+  voucherNo    String?  @map("voucher_no")
+  voucherDate  DateTime @map("voucher_date") @db.Date
+  voucherType  String?  @map("voucher_type")
+  partyName    String?  @map("party_name")
+  partyGstin   String?  @map("party_gstin")
+  orderRef     String?  @map("order_ref")
+  dispatchRef  String?  @map("dispatch_ref")
+  itemName     String?  @map("item_name")
+  qty          Decimal? @db.Decimal(16, 3)
+  uom          String?
+  rate         Decimal? @db.Decimal(16, 4)
+  taxableValue Decimal? @map("taxable_value") @db.Decimal(16, 2)
+  taxAmount    Decimal? @map("tax_amount") @db.Decimal(16, 2)
+  voucherTotal Decimal? @map("voucher_total") @db.Decimal(16, 2)
+  narration    String?
+  raw          Json     @default("{}")
+  loadRunId    Int?     @map("load_run_id")
+  loadedAt     DateTime @default(now()) @map("loaded_at") @db.Timestamptz(6)
+
+  @@unique([guid, lineNo], map: "tl_sales_guid_line_key")
+  @@map("tl_sales")
+}
+
+model TlPurchase {
+  id                  BigInt    @id @default(autoincrement())
+  guid                String
+  lineNo              Int       @default(0) @map("line_no")
+  alterId             BigInt?   @map("alter_id")
+  voucherNo           String?   @map("voucher_no")
+  voucherDate         DateTime  @map("voucher_date") @db.Date
+  voucherType         String?   @map("voucher_type")
+  partyName           String?   @map("party_name")
+  partyGstin          String?   @map("party_gstin")
+  supplierInvoiceNo   String?   @map("supplier_invoice_no")
+  supplierInvoiceDate DateTime? @map("supplier_invoice_date") @db.Date
+  orderRef            String?   @map("order_ref")
+  ledgerName          String?   @map("ledger_name")
+  itemName            String?   @map("item_name")
+  qty                 Decimal?  @db.Decimal(16, 3)
+  uom                 String?
+  rate                Decimal?  @db.Decimal(16, 4)
+  amount              Decimal?  @db.Decimal(16, 2)
+  godown              String?
+  narration           String?
+  raw                 Json      @default("{}")
+  loadRunId           Int?      @map("load_run_id")
+  loadedAt            DateTime  @default(now()) @map("loaded_at") @db.Timestamptz(6)
+
+  @@unique([guid, lineNo], map: "tl_purchase_guid_line_key")
+  @@map("tl_purchase")
+}
+
+model TlJobwork {
+  id                BigInt   @id @default(autoincrement())
+  guid              String
+  lineNo            Int      @default(0) @map("line_no")
+  alterId           BigInt?  @map("alter_id")
+  voucherNo         String?  @map("voucher_no")
+  voucherDate       DateTime @map("voucher_date") @db.Date
+  voucherType       String?  @map("voucher_type")
+  partyName         String?  @map("party_name")
+  partyGstin        String?  @map("party_gstin")
+  supplierInvoiceNo String?  @map("supplier_invoice_no")
+  challanNo         String?  @map("challan_no")
+  orderRef          String?  @map("order_ref")
+  process           String?
+  itemName          String?  @map("item_name")
+  qtyKg             Decimal? @map("qty_kg") @db.Decimal(16, 3)
+  rate              Decimal? @db.Decimal(16, 4)
+  amount            Decimal? @db.Decimal(16, 2)
+  narration         String?
+  raw               Json     @default("{}")
+  loadRunId         Int?     @map("load_run_id")
+  loadedAt          DateTime @default(now()) @map("loaded_at") @db.Timestamptz(6)
+
+  @@unique([guid, lineNo], map: "tl_jobwork_guid_line_key")
+  @@map("tl_jobwork")
+}
+
+model TlReceipt {
+  id              BigInt   @id @default(autoincrement())
+  guid            String
+  lineNo          Int      @default(0) @map("line_no")
+  alterId         BigInt?  @map("alter_id")
+  voucherNo       String?  @map("voucher_no")
+  voucherDate     DateTime @map("voucher_date") @db.Date
+  voucherType     String?  @map("voucher_type")
+  partyName       String?  @map("party_name")
+  billRef         String?  @map("bill_ref")
+  orderRef        String?  @map("order_ref")
+  amount          Decimal? @db.Decimal(16, 2)
+  tdsAmount       Decimal? @map("tds_amount") @db.Decimal(16, 2)
+  retentionAmount Decimal? @map("retention_amount") @db.Decimal(16, 2)
+  mode            String?
+  narration       String?
+  raw             Json     @default("{}")
+  loadRunId       Int?     @map("load_run_id")
+  loadedAt        DateTime @default(now()) @map("loaded_at") @db.Timestamptz(6)
+
+  @@unique([guid, lineNo], map: "tl_receipts_guid_line_key")
+  @@map("tl_receipts")
+}
+
+model TlReceivable {
+  id              BigInt    @id @default(autoincrement())
+  asOnDate        DateTime  @map("as_on_date") @db.Date
+  partyName       String    @map("party_name")
+  billRef         String    @map("bill_ref")
+  billDate        DateTime? @map("bill_date") @db.Date
+  dueDate         DateTime? @map("due_date") @db.Date
+  orderRef        String?   @map("order_ref")
+  billAmount      Decimal?  @map("bill_amount") @db.Decimal(16, 2)
+  pendingAmount   Decimal?  @map("pending_amount") @db.Decimal(16, 2)
+  retentionAmount Decimal?  @map("retention_amount") @db.Decimal(16, 2)
+  creditDays      Int?      @map("credit_days")
+  raw             Json      @default("{}")
+  loadRunId       Int?      @map("load_run_id")
+  loadedAt        DateTime  @default(now()) @map("loaded_at") @db.Timestamptz(6)
+
+  @@unique([asOnDate, partyName, billRef], map: "tl_receivables_key")
+  @@map("tl_receivables")
+}
+
+model TlPayable {
+  id            BigInt    @id @default(autoincrement())
+  asOnDate      DateTime  @map("as_on_date") @db.Date
+  partyName     String    @map("party_name")
+  billRef       String    @map("bill_ref")
+  billDate      DateTime? @map("bill_date") @db.Date
+  dueDate       DateTime? @map("due_date") @db.Date
+  ledgerGroup   String?   @map("ledger_group")
+  orderRef      String?   @map("order_ref")
+  billAmount    Decimal?  @map("bill_amount") @db.Decimal(16, 2)
+  pendingAmount Decimal?  @map("pending_amount") @db.Decimal(16, 2)
+  creditDays    Int?      @map("credit_days")
+  raw           Json      @default("{}")
+  loadRunId     Int?      @map("load_run_id")
+  loadedAt      DateTime  @default(now()) @map("loaded_at") @db.Timestamptz(6)
+
+  @@unique([asOnDate, partyName, billRef], map: "tl_payables_key")
+  @@map("tl_payables")
+}
+
+model TlStockJournal {
+  id          BigInt   @id @default(autoincrement())
+  guid        String
+  lineNo      Int      @default(0) @map("line_no")
+  alterId     BigInt?  @map("alter_id")
+  voucherNo   String?  @map("voucher_no")
+  voucherDate DateTime @map("voucher_date") @db.Date
+  voucherType String?  @map("voucher_type")
+  direction   String?
+  itemName    String?  @map("item_name")
+  godown      String?
+  orderRef    String?  @map("order_ref")
+  qty         Decimal? @db.Decimal(16, 3)
+  uom         String?
+  rate        Decimal? @db.Decimal(16, 4)
+  amount      Decimal? @db.Decimal(16, 2)
+  narration   String?
+  raw         Json     @default("{}")
+  loadRunId   Int?     @map("load_run_id")
+  loadedAt    DateTime @default(now()) @map("loaded_at") @db.Timestamptz(6)
+
+  @@unique([guid, lineNo], map: "tl_stock_journal_guid_line_key")
+  @@map("tl_stock_journal")
+}
+
+model TlOrderLink {
+  id           Int      @id @default(autoincrement())
+  tlTable      String   @map("tl_table")
+  tlRowId      BigInt   @map("tl_row_id")
+  orderId      Int      @map("order_id")
+  share        Decimal  @default(1) @db.Decimal(8, 4)
+  linkedByName String?  @map("linked_by_name")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([tlTable, tlRowId, orderId], map: "tl_order_links_key")
+  @@map("tl_order_links")
 }

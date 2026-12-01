@@ -1,6 +1,6 @@
 // Vendor master – client-safe types and constants (Puja 01-12-2026).
 
-export const VENDOR_TYPES = ['RM_SUPPLIER', 'BOUGHT_OUT', 'JOB_WORKER', 'GALVANISER', 'TRANSPORTER'] as const;
+export const VENDOR_TYPES = ['RM_SUPPLIER', 'BOUGHT_OUT', 'JOB_WORKER', 'GALVANISER', 'TRANSPORTER', 'FAB_CONTRACTOR'] as const;
 export type VendorType = (typeof VENDOR_TYPES)[number];
 export const VENDOR_TYPE_LABEL: Record<VendorType, string> = {
   RM_SUPPLIER: 'RM supplier',
@@ -8,6 +8,8 @@ export const VENDOR_TYPE_LABEL: Record<VendorType, string> = {
   JOB_WORKER: 'Job worker',
   GALVANISER: 'Galvaniser',
   TRANSPORTER: 'Transporter',
+  // Contractor billing (Puja 01-12-2026): labour contractors working at the factory.
+  FAB_CONTRACTOR: 'Fabrication contractor',
 };
 export const VENDOR_STATUSES = ['ACTIVE', 'ON_HOLD'] as const;
 export type VendorStatus = (typeof VENDOR_STATUSES)[number];
@@ -50,9 +52,36 @@ export interface RateContractView {
   effectiveFrom: string;
   validTo: string | null;
   remarks: string | null;
+  process: string | null;
+  rateBasis: string | null;
+  sizeFromMm: number | null;
+  sizeToMm: number | null;
+}
+
+export interface WorkerView {
+  id: number;
+  name: string;
+  processes: string[];
+  machines: string[];
+  active: boolean;
+  remarks: string | null;
+}
+export interface ComplianceDocView {
+  id: number;
+  docType: string;
+  docNo: string | null;
+  validFrom: string | null;
+  validTo: string | null;
+  fileName: string | null;
+  remarks: string | null;
+  status: 'EXPIRED' | 'EXPIRING' | 'VALID' | 'NO_DATE';
 }
 
 export interface VendorDetail extends VendorRow {
+  billCycle: string | null;
+  agreedDeductions: string | null;
+  workers: WorkerView[];
+  complianceDocs: ComplianceDocView[];
   panNo: string | null;
   address: string | null;
   factoryAddress: string | null;
