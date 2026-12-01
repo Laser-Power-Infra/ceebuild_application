@@ -17,8 +17,10 @@ import {
 } from '@/app/actions/legacy';
 import { DIFF_COLUMNS, type DiffViewRow, type RuleSummaryRow, type SourceCountRow } from '../types';
 import type { ItemViewRow } from '../server/items';
+import { HIST_VIEWS } from '../historyViews';
+import { LegacyHistoryTable } from './LegacyHistoryTable';
 
-type Tab = 'counts' | 'rules' | 'diffs' | 'items';
+type Tab = string;
 
 const ITEM_COLUMNS: DataColumn<ItemViewRow>[] = [
   { key: 'itemCode', label: 'Item code', kind: 'text', sortable: true, sticky: true, width: 100 },
@@ -42,8 +44,10 @@ export function LegacyPage({
   counts,
   rules,
   masters,
+  history,
 }: {
   role: string;
+  history?: Record<string, number>;
   counts: SourceCountRow[];
   rules: RuleSummaryRow[];
   masters: { items: Record<string, number>; parties: number; aliases: number; machines: Record<string, number>; sections: { rawMaterial: boolean; locked: boolean; n: number }[] };
@@ -65,6 +69,7 @@ export function LegacyPage({
     ['rules', 'Difference rules'],
     ['diffs', 'Differences'],
     ['items', 'Item master'],
+    ...HIST_VIEWS.map((v): [Tab, string] => [v.key, v.label]),
   ];
 
   return (
@@ -85,8 +90,11 @@ export function LegacyPage({
         <Kpi label="Items (To verify)" value={`${fmtNum(Object.values(masters.items).reduce((a, b) => a + b, 0), 0)} (${fmtNum(masters.items.TO_VERIFY ?? 0, 0)})`} tone={masters.items.TO_VERIFY ? 'amber' : undefined} />
         <Kpi label="Parties / aliases" value={`${masters.parties} / ${masters.aliases}`} />
         <Kpi label="Open differences" value={fmtNum(rules.reduce((a, r) => a + r.open, 0), 0)} tone="amber" />
+        {history?.orders ? <Kpi label="Past orders (linked to app)" value={`${fmtNum(history.orders, 0)} (${fmtNum(history.linked ?? 0, 0)})`} /> : null}
+        {history?.dispatch ? <Kpi label="Dispatch lines – PO to be updated" value={`${fmtNum(history.dispatch, 0)} – ${fmtNum(history.po_to_update ?? 0, 0)}`} tone={history.po_to_update ? 'amber' : undefined} /> : null}
+        {history?.ob_provisional ? <Kpi label="JW opening balance provisional" value={fmtNum(history.ob_provisional, 0)} tone="amber" /> : null}
       </div>
-      <div className="flex gap-1 border-b border-slate-200">
+      <div className="flex flex-wrap gap-1 border-b border-slate-200">
         {tabs.map(([k, label]) => (
           <button
             key={k}
@@ -219,6 +227,8 @@ export function LegacyPage({
           )}
         />
       )}
+
+      {HIST_VIEWS.some((v) => v.key === tab) && <LegacyHistoryTable key={tab} viewKey={tab} isAdmin={isAdmin} />}
 
       {tab === 'items' && (
         <ServerTable<ItemViewRow>

@@ -9,6 +9,7 @@ import { RULES, DIFF_STATUSES } from '@/lib/legacy/rules';
 import { itemKey, planningMark } from '@/lib/legacy/masters';
 import { keyStandard, legacySection, legacyNum } from '@/lib/legacy/sectionWeights';
 import { d1Movement, d1Planning, d2, d3, d5, d6, d7, d8, d9, d14, d21, d22, d23, d24, parseLegacyDate, stageSums, type DiffRow, type MoveRow, type PlanLine, type StdItem } from '@/lib/legacy/diffRules';
+import { openingBalanceDecision } from '@/lib/legacy/history';
 import type { DiffViewRow, SourceCountRow } from '../types';
 
 const sql = Prisma.sql;
@@ -119,9 +120,24 @@ export async function runDifferences(runBy: string) {
   if (active('D2')) out.push(...d2(lines, kgm));
   if (active('D3')) out.push(...d3(lines, items, pct('D3', 2)));
   if (active('D5')) out.push(...d5(lines, pct('D5', 2)));
-  if (active('D6')) out.push(...d6(moves, partyOf, s1AsOf, days('D6', 60), legacyBal));
+  if (active('D6')) {
+    out.push(...d6(moves, partyOf, s1AsOf, days('D6', 60), legacyBal));
+    // Mark-wise opening balance (derived tab 17, 20-11-2026): negative lines are not loaded as opening balance.
+    for (const r of await view('lg_derived_17_balance_mark_wise')) {
+      const pcs = legacyNum(s(r, 'Balance pcs'));
+      const kg = legacyNum(s(r, 'Balance kg'));
+      const dec = openingBalanceDecision(pcs, kg);
+      if (dec.load || !/Negative/.test(dec.reason)) continue;
+      out.push({ rule: 'D6', lgRowId: Number(r.lg_row_id), sourceCode: 'DERIVED', entity: 'jw_balance_mark', entityKey: `${s(r, 'Process')}|${partyOf(s(r, 'Party'))}|${s(r, 'Planning no')}|${s(r, 'Mark no')}|row ${r.source_row}`, field: 'mark-wise balance 20-11-2026', oldValue: `${pcs} pcs / ${kg === null ? '' : Math.round(kg * 100) / 100} kg`, newValue: 'not loaded as opening balance', diff: 'negative – more received back than sent, check physically', diffPct: null, refRows: 1, details: { po: s(r, 'Party PO no'), section: s(r, 'Section'), length: s(r, 'Length (mm)') } });
+    }
+  }
   if (active('D7')) out.push(...d7(lines, sums));
-  if (active('D8')) out.push(...d8(moves, planPo));
+  if (active('D8')) {
+    // Dispatch status from the step 13 load (lg_dispatch): matched order or "PO to be updated".
+    const dl = await prisma.$queryRaw<{ lg_row_id: bigint; status: string; label: string | null }[]>(sql`SELECT d.lg_row_id, d.status, o.label FROM lg_dispatch d LEFT JOIN lg_order o ON o.id = d.lg_order_id`).catch(() => []);
+    const dmap = new Map(dl.map((x) => [Number(x.lg_row_id), x]));
+    out.push(...d8(moves, planPo).map((d) => ({ ...d, details: { ...d.details, dispatchStatus: dmap.get(d.lgRowId ?? 0)?.status ?? null, order: dmap.get(d.lgRowId ?? 0)?.label ?? null } })));
+  }
   if (active('D9')) {
     const parties = await prisma.partyMaster.findMany({ include: { aliases: true } });
     out.push(...d9(parties.map((p) => ({ name: p.name, aliases: p.aliases.map((a) => ({ alias: a.alias, rows: a.legacyRows, sources: a.sources })) }))));

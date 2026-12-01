@@ -108,6 +108,13 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
         >
           Planning register
         </a>
+        <a
+          href={`/orders/${order.id}/legacy`}
+          className="self-center rounded-md border border-slate-300 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+          title="Past data of this PO from the legacy sheets (dispatches, stages, job cards, movements), read-only"
+        >
+          Legacy history
+        </a>
         {role === 'Admin' && <CancelOrder order={order} onChanged={reloadOrder} />}
         {role === 'Admin' && (
           <Button
