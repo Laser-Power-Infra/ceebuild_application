@@ -1,4 +1,5 @@
 import 'server-only';
+import { requestBomCheck } from '@/modules/bomCheck/server/trigger';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
@@ -76,6 +77,9 @@ export interface SavedCosting {
   createdByName: string | null;
   createdAt: string;
   okToApply: boolean;
+  /** Rate in the enquiry unit (per m / set / no. / kg / MT) from the saved offer; null when not worked out. */
+  offerUnit: string | null;
+  offerRate: number | null;
 }
 
 /** Last quoted structure price per kg for the same item type on another docket (variance check). */
@@ -338,6 +342,8 @@ export async function listCostings(itemId: number): Promise<SavedCosting[]> {
     createdByName: c.createdByName,
     createdAt: c.createdAt.toISOString(),
     okToApply: !!(c.flags as { ok?: boolean } | null)?.ok,
+    offerUnit: (c.detail as { offer?: { unit?: string | null } } | null)?.offer?.unit ?? null,
+    offerRate: (c.detail as { offer?: { rate?: number | null } } | null)?.offer?.rate ?? null,
   }));
 }
 
@@ -393,7 +399,7 @@ export async function saveCosting(
   const vaApproval =
     r.checks.vaNeedsApproval && opts.vaApprovalReason?.trim() ? { reason: opts.vaApprovalReason.trim().slice(0, 300), by: user.name, at: new Date().toISOString() } : null;
   if (opts.apply) {
-    if (p.bomStatus !== 'CONFIRMED') throw new UserError('Confirm the BOM before applying the price.');
+    if (p.bomStatus !== 'CONFIRMED') throw new UserError('The BOM is not approved yet: the automatic BOM check (docket costing page) must pass, or Puja must approve it, before the price is applied.');
     if (r.checks.belowMinVa) throw new UserError(`VA ${r.checks.effectiveVaPct}% is below the minimum ${r.minVaPct}%: blocked.`);
     if (!r.checks.ok) throw new UserError(`Cannot apply: ${r.checks.messages.join(' ')}`);
     if (r.checks.vaNeedsApproval) {
@@ -479,6 +485,8 @@ export async function saveCosting(
         .map((k) => ({ tableName: 'iteam-table', recordId: bom!.itemId, fieldName: k, oldValue: item?.[k] ?? null, newValue: `${priceFields[k]} (BOM costing #${c.id})`, ...auditUser(user) }));
       if (logs.length) await tx.editLog.createMany({ data: logs });
     }
+    // Puja 01-12: the costing is part of the BOM check (C3 / C9 / C12) – re-check the docket.
+    requestBomCheck({ bomId }, priceFields ? 'COSTING_APPLIED' : 'COSTING_SAVED', `costing #${c.id} of BOM #${bomId}`, user);
     return { id: c.id, applied: !!priceFields };
   });
 }

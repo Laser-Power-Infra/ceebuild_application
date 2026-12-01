@@ -12,6 +12,7 @@ import type { DocketCostRow } from '../server/compute';
 import { Badge, card, inr, td, th } from './shared';
 import { FINISH_LABEL, FINISH_NOT_SPECIFIED, isFinish } from '@/lib/finish';
 import { QuotationHistory } from './QuotationHistory';
+import { BomCheckPanel } from '@/modules/bomCheck/ui/BomCheckPanel';
 
 type Data = {
   docket: { id: number; docketNo: string | null; partyName: string | null; utility: string | null; state: string | null; deliveryLocation: string | null; deliveryState?: string | null };
@@ -315,7 +316,8 @@ export function DocketCostingPage({ docketId, isAdmin = false, canPdf = false }:
                       (r.vaPct ?? '–')
                     )}
                   </td>
-                  <td className={`${td} text-right`}>{inr(r.sellPerSet)}</td>
+                  {/* Per set only when the enquiry is in sets / nos (CEE-000540 is in m: shown in the enquiry-unit column). */}
+                  <td className={`${td} text-right`}>{r.unit.enquiryUnit === 'SET' || r.unit.enquiryUnit === 'NOS' ? inr(r.sellPerSet) : '–'}</td>
                   <td className={`${td} text-right`}>{r.costingId ? inr((r.nbSellTotal ?? 0) + (r.boSellTotal ?? 0), 0) : '–'}</td>
                   <td className={`${td} text-right font-semibold`}>{r.sellTotal === null ? '–' : inr(r.sellTotal, 0)}</td>
                   <td className={td}>
@@ -344,6 +346,7 @@ export function DocketCostingPage({ docketId, isAdmin = false, canPdf = false }:
           </tfoot>
         </table>
       </div>
+      <BomCheckPanel docketId={docketId} isAdmin={isAdmin} canRun={canPdf} />
       <QuotationHistory docketId={docketId} isAdmin={isAdmin} />
     </div>
   );

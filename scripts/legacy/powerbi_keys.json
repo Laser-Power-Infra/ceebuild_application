@@ -1,0 +1,26 @@
+{
+  "_about": "S11 Power BI: append-only key per Power BI table (Puja 01-12-2026). \"TBD\" = key not decided yet: rows are then matched on their whole content (an identical row is never loaded twice, a changed row loads as a new row). After the first discovery (scripts/powerbi_s11.ts discover) the report proposes keys (a column or column combination whose distinct count equals the row count). When Puja confirms, put the column list here, e.g. \"PO Pending\": [\"PO No\", \"Item Code\"], and redeploy. Table names below are the report page names (guesses until discovery); a discovered table not listed here is TBD.",
+  "keys": {
+    "Progress Report": "TBD",
+    "Lot No Wise Status": "TBD",
+    "Debtors & Creditors": "TBD",
+    "New Indent Process": "TBD",
+    "Order vs Sale Tally": "TBD",
+    "One Pager Execution": "TBD",
+    "Trading Indent": "TBD",
+    "Indent vs Purchase Detail": "TBD",
+    "Ledger Balance": "TBD",
+    "Ceebuild Stock": "TBD",
+    "Zinc Due & Black Due": "TBD",
+    "RM Delivery Schedule": "TBD",
+    "Material Out Entry": "TBD",
+    "Bal to Gal In": "TBD",
+    "Bal to Anil In": "TBD",
+    "Store and Consumable Purchase History": "TBD",
+    "Store wise Bal to Sale": "TBD",
+    "Contractor Bill": "TBD",
+    "Machine Running Status": "TBD",
+    "CB Sales Programme": "TBD",
+    "PO Pending": "TBD"
+  }
+}

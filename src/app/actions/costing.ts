@@ -26,7 +26,6 @@ import {
   addGroupFromDrawing,
   deleteGroup,
   updateGroup,
-  confirmItemBom,
   createBomFromDrawing,
   createBomFromLines,
   currentBom,
@@ -200,9 +199,6 @@ export async function deleteBomLineAction(lineId: unknown) {
 }
 export async function updateBomMetaAction(bomId: unknown, field: unknown, value: unknown) {
   return write((user) => updateBomMeta(toId(bomId, 'BOM'), String(field), String(value ?? ''), user));
-}
-export async function confirmItemBomAction(bomId: unknown) {
-  return write((user) => confirmItemBom(toId(bomId, 'BOM'), user));
 }
 export async function reopenItemBomAction(bomId: unknown) {
   return write((user) => reopenItemBom(toId(bomId, 'BOM'), user));

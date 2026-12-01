@@ -597,6 +597,8 @@ model PlanSettings {
   rmRouteSupplier    String @default("Aanchal") @map("rm_route_supplier")
   rmLocalPurchaser   String @default("Avirup") @map("rm_local_purchaser")
   rmBlockedSuppliers String @default("Sanjay Steel") @map("rm_blocked_suppliers")
+  // BOM auto-check (Puja 01-12-2026): who gets the failed checks and approves them.
+  bomCheckApproverEmail String @default("puja.agarwal@laserpowerinfra.com") @map("bom_check_approver_email")
   confirmed        Boolean  @default(false)
   updatedByName    String?  @map("updated_by_name")
   updatedAt        DateTime @default(now()) @updatedAt @map("updated_at")
@@ -2095,6 +2097,8 @@ model DrawingCapture {
   releasedByName  String?   @map("released_by_name")
   releasedAt      DateTime? @map("released_at")
   bomUploadId     Int?      @map("bom_upload_id")
+  // SHA-256 of the file: the AI reading is cached by it (drawing_ai_extracts).
+  fileSha256      String?   @map("file_sha256")
   createdById     Int?      @map("created_by_id")
   createdByName   String?   @map("created_by_name")
   createdAt       DateTime  @default(now()) @map("created_at")
@@ -2648,3 +2652,159 @@ model DailyException {
   @@map("daily_exceptions")
 }
 
+
+// ---------------------------------------------------------------- S11 Power BI (Puja 01-12-2026)
+// "CEEBUILD ORDER TO EXECUTION" extracted into the legacy store (src/modules/powerbi/server/run.ts).
+
+model PowerbiRun {
+  id          Int       @id @default(autoincrement())
+  // EXTRACT | DISCOVER
+  kind        String    @default("EXTRACT")
+  // RUNNING | OK | PARTIAL | FAILED | NOT_CONFIGURED
+  status      String    @default("RUNNING")
+  startedAt   DateTime  @default(now()) @map("started_at") @db.Timestamptz(6)
+  finishedAt  DateTime? @map("finished_at") @db.Timestamptz(6)
+  triggeredBy String?   @map("triggered_by")
+  rows        Json      @default("{}")
+  errors      Json      @default("[]")
+  datasources Json?
+  notes       String?
+
+  @@index([startedAt(sort: Desc)], map: "powerbi_runs_started_idx")
+  @@map("powerbi_runs")
+}
+
+model PowerbiTable {
+  tableName       String    @id @map("table_name")
+  legacyTable     String?   @map("legacy_table")
+  sourceId        Int?      @map("source_id")
+  rowCount        Int?      @map("row_count")
+  columns         Json      @default("[]")
+  header          Json?
+  paging          Json?
+  keyUsed         Json?     @map("key_used")
+  proposedKey     Json?     @map("proposed_key")
+  reportPage      String?   @map("report_page")
+  lastExtractRows Int?      @map("last_extract_rows")
+  lastInserted    Int?      @map("last_inserted")
+  lastVersions    Int?      @map("last_versions")
+  lastRefresh     DateTime? @map("last_refresh") @db.Timestamptz(6)
+  lastRunId       Int?      @map("last_run_id")
+  lastError       String?   @map("last_error")
+  discoveredAt    DateTime  @default(now()) @map("discovered_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("powerbi_tables")
+}
+
+model PowerbiSnapshot {
+  tableName String   @map("table_name")
+  rowNo     Int      @map("row_no")
+  vals      Json
+  runId     Int?     @map("run_id")
+  loadedOn  DateTime @default(now()) @map("loaded_on") @db.Timestamptz(6)
+
+  @@id([tableName, rowNo])
+  @@map("powerbi_snapshot")
+}
+
+/// Insert-only (DB rules ignore UPDATE / DELETE).
+model PowerbiRowKey {
+  id        BigInt   @id @default(autoincrement())
+  sourceId  Int      @map("source_id")
+  keySpec   String   @map("key_spec")
+  rowKey    String   @map("row_key")
+  version   Int      @default(1)
+  lgRowId   BigInt   @map("lg_row_id")
+  rowHash   String   @map("row_hash")
+  runId     Int?     @map("run_id")
+  firstSeen DateTime @default(now()) @map("first_seen") @db.Timestamptz(6)
+
+  @@unique([sourceId, keySpec, rowKey, version], map: "powerbi_row_keys_key")
+  @@map("powerbi_row_keys")
+}
+
+model LegacyRuleSource {
+  id          Int      @id @default(autoincrement())
+  ruleCode    String   @map("rule_code")
+  sourceCode  String   @map("source_code")
+  what        String?
+  page        String
+  sourceTable String?  @map("source_table")
+  match       String?
+  rows        Int      @default(0)
+  // PENDING_SOURCE | DATA_LOADED
+  status      String   @default("PENDING_SOURCE")
+  updatedAt   DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([ruleCode, sourceCode, page], map: "legacy_rule_sources_key")
+  @@map("legacy_rule_sources")
+}
+
+// Automated BOM check per docket (Puja 01-12-2026, src/lib/bomCheck): one run per BOM version
+// (fingerprint of items, BOMs, drawings and costings). APPROVED_AUTO when C1-C12 all pass, else
+// PENDING_PUJA (mail); Puja: APPROVED_PUJA (soft fails only) or SENT_BACK. SUPERSEDED by a newer run.
+model BomCheckRun {
+  id                Int       @id @default(autoincrement())
+  docketId          Int       @map("docket_id")
+  docketNo          String?   @map("docket_no")
+  fingerprint       String
+  bomIds            Json      @default("[]") @map("bom_ids")
+  trigger           String
+  triggerDetail     String?   @map("trigger_detail")
+  triggeredByName   String?   @map("triggered_by_name")
+  status            String
+  hardFail          Boolean   @default(false) @map("hard_fail")
+  passCount         Int       @default(0) @map("pass_count")
+  failCount         Int       @default(0) @map("fail_count")
+  naCount           Int       @default(0) @map("na_count")
+  pendingCount      Int       @default(0) @map("pending_count")
+  aiCalls           Int       @default(0) @map("ai_calls")
+  aiModel           String?   @map("ai_model")
+  explanationSource String?   @map("explanation_source")
+  mailStatus        String?   @map("mail_status")
+  mailError         String?   @map("mail_error")
+  decidedByName     String?   @map("decided_by_name")
+  decidedAt         DateTime? @map("decided_at")
+  decisionRemarks   String?   @map("decision_remarks")
+  supersededById    Int?      @map("superseded_by_id")
+  createdAt         DateTime  @default(now()) @map("created_at")
+
+  results BomCheckResult[]
+
+  @@index([docketId, id], map: "bom_check_runs_docket_idx")
+  @@map("bom_check_runs")
+}
+
+model BomCheckResult {
+  id          Int         @id @default(autoincrement())
+  runId       Int         @map("run_id")
+  run         BomCheckRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  checkCode   String      @map("check_code")
+  title       String
+  // PASS | FAIL | NA | PENDING
+  status      String
+  hardFail    Boolean     @default(false) @map("hard_fail")
+  reason      String
+  explanation String?
+  details     Json        @default("{}")
+  sourceRefs  Json        @default("[]") @map("source_refs")
+
+  @@index([runId], map: "bom_check_results_run_idx")
+  @@map("bom_check_results")
+}
+
+// AI reading of a drawing / GTP file cached by its SHA-256 (the same file is never read twice).
+model DrawingAiExtract {
+  id            Int      @id @default(autoincrement())
+  sha256        String   @unique
+  fileName      String?  @map("file_name")
+  s3Key         String?  @map("s3_key")
+  mimeType      String?  @map("mime_type")
+  model         String?
+  capture       Json
+  createdByName String?  @map("created_by_name")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@map("drawing_ai_extracts")
+}

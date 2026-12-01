@@ -31,6 +31,7 @@ interface SourceSpec {
   headerRow?: number;
   snapshot?: string;
   checks?: RowCheck[];
+  kind?: string;
 }
 
 const args = process.argv.slice(2);
@@ -47,7 +48,8 @@ function specs(): SourceSpec[] {
     return [{ source: opt('source')!, file: opt('file')!, tab: opt('tab')!, table, headerRow: Number(opt('header-row') ?? 1), snapshot: opt('snapshot') }];
   }
   const manifest = JSON.parse(fs.readFileSync(opt('manifest') ?? path.join('scripts', 'legacy', 'sources.json'), 'utf8')) as { sources: SourceSpec[] };
-  return manifest.sources.filter((s) => !only || only.includes(s.source.toUpperCase()));
+  // "kind": "powerbi" entries (S11) are extracted by scripts/powerbi_s11.ts, not read from a file.
+  return manifest.sources.filter((s) => s.kind !== 'powerbi' && (!only || only.includes(s.source.toUpperCase())));
 }
 
 /** One entry per tab: the sheet data and the spec it came from. */

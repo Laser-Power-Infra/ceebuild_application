@@ -49,6 +49,10 @@ export const RULES: RuleDef[] = [
   { code: 'X1', title: 'Machine status: S3 vs app machine master', oldValue: 'S3 MACHINE STATUS / REASON', newLogic: 'machines.active', flagWhen: 'working in S3 but inactive in app, or not working / blank in S3 but active', status: 'ACTIVE' },
   { code: 'X2', title: 'Section master kg/m vs standard', oldValue: 'section_master kg/m (typed earlier)', newLogic: 'formula (flats, rounds, squares, plates) / IS 808 / IS 1239 from the derived section list', flagWhen: '> 0.1%', thresholdPct: 0.1, status: 'ACTIVE' },
   { code: 'X3', title: 'Derived item codes merged on item key', oldValue: 'Tab 8b proposed codes (mark + section + length + description)', newLogic: 'item key mark + section + length', flagWhen: 'more than one 8b code for one key', status: 'ACTIVE' },
+  // S11 Power BI (Puja 01-12-2026): pending source until Power BI access is given (src/lib/powerbi).
+  { code: 'X4', title: 'Receivables / payables', oldValue: 'S11 Debtors & Creditors, Ledger Balance', newLogic: 'Tally ledger / app billing and payments', flagWhen: 'balance differs', status: 'PENDING_SOURCE', needs: 'Pending source S11 (Power BI access)' },
+  { code: 'X5', title: 'Stock', oldValue: 'S11 Ceebuild Stock', newLogic: 'App store stock / RM lots', flagWhen: 'qty or kg differs', status: 'PENDING_SOURCE', needs: 'Pending source S11 (Power BI access)' },
+  { code: 'X6', title: 'Non-RM purchases', oldValue: 'S11 Store and Consumable Purchase History', newLogic: 'App store purchases', flagWhen: 'missing either side, qty / rate differs', status: 'PENDING_SOURCE', needs: 'Pending source S11 (Power BI access)' },
 ];
 
 export const DIFF_STATUSES = ['open', 'accepted', 'corrected'] as const;

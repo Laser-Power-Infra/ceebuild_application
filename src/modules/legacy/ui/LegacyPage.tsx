@@ -19,6 +19,8 @@ import { DIFF_COLUMNS, type DiffViewRow, type RuleSummaryRow, type SourceCountRo
 import type { ItemViewRow } from '../server/items';
 import { HIST_VIEWS } from '../historyViews';
 import { LegacyHistoryTable } from './LegacyHistoryTable';
+import { S11PowerBiPanel } from '@/modules/powerbi/ui/S11PowerBiPanel';
+import type { S11Overview } from '@/modules/powerbi/types';
 
 type Tab = string;
 
@@ -45,8 +47,10 @@ export function LegacyPage({
   rules,
   masters,
   history,
+  s11,
 }: {
   role: string;
+  s11?: S11Overview;
   history?: Record<string, number>;
   counts: SourceCountRow[];
   rules: RuleSummaryRow[];
@@ -70,6 +74,7 @@ export function LegacyPage({
     ['diffs', 'Differences'],
     ['items', 'Item master'],
     ...HIST_VIEWS.map((v): [Tab, string] => [v.key, v.label]),
+    ...(s11 ? [['s11', 'S11 Power BI'] as [Tab, string]] : []),
   ];
 
   return (
@@ -143,7 +148,8 @@ export function LegacyPage({
             </tbody>
           </table>
           <p className="px-3 py-2 text-[11px] text-slate-500">
-            S5–S10 and Tally are loaded the same way when access is given: <code>scripts/legacy_load.ts</code> (dry-run first, then <code>--apply</code>).
+            S5–S10 and Tally are loaded the same way when access is given: <code>scripts/legacy_load.ts</code> (dry-run first, then <code>--apply</code>). S11 (Power BI) is
+            extracted automatically – see the &quot;S11 Power BI&quot; tab.
           </p>
         </div>
       )}
@@ -228,7 +234,9 @@ export function LegacyPage({
         />
       )}
 
-      {HIST_VIEWS.some((v) => v.key === tab) && <LegacyHistoryTable key={tab} viewKey={tab} isAdmin={isAdmin} />}
+      {tab === 's11' && s11 && <S11PowerBiPanel data={s11} isAdmin={isAdmin} />}
+
+      {HIST_VIEWS.some((v) => v.key === tab) &&<LegacyHistoryTable key={tab} viewKey={tab} isAdmin={isAdmin} />}
 
       {tab === 'items' && (
         <ServerTable<ItemViewRow>

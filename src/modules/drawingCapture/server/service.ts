@@ -15,6 +15,8 @@ import { createBomFromLines } from '@/modules/costing/server/itemBom';
 import { normalizeDocketNo } from '@/lib/dockets';
 import { audit } from '@/modules/rm/server/common';
 import type { CaptureList, CaptureView, GeneratedDrawingView } from '../types';
+import { cachedReading, sha256, storeReading } from '@/modules/bomCheck/server/extract';
+import { requestBomCheck } from '@/modules/bomCheck/server/trigger';
 
 // Drawing / GTP -> BOM auto-capture and auto production drawings (Puja 28-11-2026, messages 10-11).
 // Flow: upload (linked under PO documents) -> AI capture (Gemini; or dimensions entered by hand when
@@ -95,8 +97,21 @@ export function aiFailureMessage(e: unknown): string {
 async function runAi(r: Row, bytes: Buffer, user: AuthUser) {
   const mime = r.mimeType || geminiMimeOf(r.fileName) || 'application/pdf';
   try {
-    const { data, model } = await geminiJson<unknown>({ files: [{ mimeType: mime, data: bytes, name: r.fileName }], prompt: CAPTURE_PROMPT, schema: CAPTURE_SCHEMA, timeoutMs: 240_000, thinkingBudget: 2048 });
-    const capture = normaliseCapture(data);
+    // Puja 01-12: the same file is never read twice – the reading is cached by the file hash.
+    const hash = sha256(bytes);
+    const hit = await cachedReading(hash);
+    let capture: CaptureResult;
+    let model: string;
+    if (hit) {
+      capture = hit.capture;
+      model = `${hit.model ?? 'AI'} (cached)`;
+    } else {
+      const res = await geminiJson<unknown>({ files: [{ mimeType: mime, data: bytes, name: r.fileName }], prompt: CAPTURE_PROMPT, schema: CAPTURE_SCHEMA, timeoutMs: 240_000, thinkingBudget: 2048 });
+      capture = normaliseCapture(res.data);
+      model = res.model;
+      await storeReading(hash, { name: r.fileName, mimeType: mime, s3Key: r.s3Key }, model, capture, user.name);
+    }
+    await prisma.drawingCapture.update({ where: { id: r.id }, data: { fileSha256: hash } });
     const template = isDtrFencing(capture) ? 'DTR_FENCING' : 'AI_TAKEOFF';
     const params = template === 'DTR_FENCING' ? dtrParamsFromCapture(capture.dimensions) : {};
     await prisma.drawingCapture.update({ where: { id: r.id }, data: { status: 'CAPTURED', aiModel: model, aiError: null, capture: json(capture), template, params: json(params) } });
@@ -161,6 +176,7 @@ async function uploadItemDrawing(itemId: number, file: { name: string; type: str
     return c;
   });
   await runAi(r, file.buffer, user);
+  requestBomCheck({ itemId }, 'DRAWING_UPLOADED', `enquiry drawing ${file.name} uploaded (capture #${r.id})`, user);
   return { id: r.id };
 }
 
@@ -214,6 +230,7 @@ export async function rerunCapture(id: number, user: AuthUser) {
   const obj = await getObject(r.s3Key);
   if (!obj) throw new UserError('Stored file not found: upload it again.');
   await runAi(r, Buffer.from(obj.body), user);
+  if (r.itemId) requestBomCheck({ itemId: r.itemId }, 'DRAWING_READ_AGAIN', `drawing capture #${id} read again`, user);
   return { id };
 }
 

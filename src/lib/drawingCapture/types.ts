@@ -46,9 +46,15 @@ export interface GtpRow {
   finish: string;
   standard: string;
   confidence: number;
+  /** 1-based page of the document the row was read from (BOM check source reference). */
+  page?: number | null;
 }
 
 export interface CapturedMember {
+  /** Mark / part no. as printed on the drawing (null when the drawing has none). */
+  mark?: string | null;
+  /** 1-based page of the document the member was read from. */
+  page?: number | null;
   name: string;
   section: string | null;
   lengthMm: number | null;
@@ -74,6 +80,8 @@ export interface CaptureResult {
   members: CapturedMember[];
   remarks: CaptureRemark[];
   rotationApplied: number | null;
+  /** Total steel weight per set printed on the drawing / GTP, if given (kg), with its page. */
+  drawingWeightKg?: { value: number | null; page: number | null; confidence: number } | null;
 }
 
 /** One line of a draft BOM made from the drawing. */

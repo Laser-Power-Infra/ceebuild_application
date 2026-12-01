@@ -50,6 +50,8 @@ export default function QuotationPage({ params }: { params: Promise<{ id: string
   const [docket, setDocket] = useState<Docket | null>(null);
   const [items, setItems] = useState<Item[]>([]);
   const [loading, setLoading] = useState(true);
+  /** Puja 01-12: BOM check gate – no PDF / print until "Approved – auto" or "Approved – Puja". */
+  const [bomGate, setBomGate] = useState<{ ok: boolean; label: string; reason: string | null } | null>(null);
   const [downloading, setDownloading] = useState(false);
   const quotationRef = useRef<HTMLDivElement>(null);
 
@@ -60,6 +62,7 @@ export default function QuotationPage({ params }: { params: Promise<{ id: string
         const data = await res.json();
         if (data.docket) setDocket(data.docket);
         if (data.items) setItems(data.items);
+        if (data.bomGate) setBomGate(data.bomGate);
       } catch (err) {
         console.error(err);
       } finally {
@@ -118,6 +121,7 @@ export default function QuotationPage({ params }: { params: Promise<{ id: string
   // Download PDF function using html2pdf.js dynamically loaded
   const handleDownloadPDF = async () => {
     if (!quotationRef.current || !docket) return;
+    if (bomGate && !bomGate.ok) return;
     setDownloading(true);
 
     try {
@@ -277,7 +281,8 @@ export default function QuotationPage({ params }: { params: Promise<{ id: string
 
       {/* Internal checks: on screen only (never in the PDF / print). */}
       {(() => {
-        const manual = items.filter((i) => i.manualPrice && !i.manualPrice.approvedBy).length;
+        // Manual-price approval is shown on the docket costing page only (user 01-12: rate only, no warning here).
+        const manual = 0;
         const unit = items.filter((i) => i.offer?.mismatch || (i.offer && !i.offer.same && i.offer.rate !== null)).length;
         const finish = items.filter((i) => !i.separateLine && !isFinish(i.finish)).length;
         if (!manual && !unit && !finish) return null;
@@ -289,6 +294,12 @@ export default function QuotationPage({ params }: { params: Promise<{ id: string
           </div>
         );
       })()}
+
+      {bomGate && !bomGate.ok && (
+        <div className="pdf-hide w-full max-w-4xl mb-3 rounded-xl border border-rose-400 bg-rose-50 px-4 py-2 text-sm font-semibold text-rose-900 print:hidden">
+          BOM check: {bomGate.label}. {bomGate.reason} The offer PDF cannot be generated until the BOM is &quot;Approved – auto&quot; or &quot;Approved – Puja&quot; (see the docket costing page).
+        </div>
+      )}
 
       {/* Top Action Bar (Hidden on Print) */}
       <div className="w-full max-w-4xl mb-6 flex flex-wrap items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-300 shadow-md print:hidden">
@@ -326,6 +337,8 @@ export default function QuotationPage({ params }: { params: Promise<{ id: string
 
           <button
             onClick={() => window.print()}
+            disabled={!!bomGate && !bomGate.ok}
+            title={bomGate && !bomGate.ok ? `BOM check: ${bomGate.label}` : ''}
             className="flex items-center space-x-2 bg-slate-800 hover:bg-slate-900 text-white font-bold text-sm px-4 py-2.5 rounded-xl shadow-md transition-all"
           >
             <Printer className="w-4 h-4" />
@@ -334,7 +347,8 @@ export default function QuotationPage({ params }: { params: Promise<{ id: string
 
           <button
             onClick={handleDownloadPDF}
-            disabled={downloading}
+            disabled={downloading || (!!bomGate && !bomGate.ok)}
+            title={bomGate && !bomGate.ok ? `BOM check: ${bomGate.label}` : ''}
             className="flex items-center space-x-2 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white font-bold text-sm px-5 py-2.5 rounded-xl shadow-md transition-all"
           >
             {downloading ? (
@@ -355,7 +369,7 @@ export default function QuotationPage({ params }: { params: Promise<{ id: string
       {/* Printable Quotation Document Container */}
       <div
         ref={quotationRef}
-        className="w-full max-w-4xl space-y-6 print:space-y-0"
+        className={`w-full max-w-4xl space-y-6 print:space-y-0 ${bomGate && !bomGate.ok ? 'print:hidden' : ''}`}
       >
         {/* PAGE 1: COVER LETTER & COMMERCIAL TERMS */}
         <div className="pdf-page bg-white p-2 box-border shadow-md">
@@ -552,22 +566,10 @@ export default function QuotationPage({ params }: { params: Promise<{ id: string
                           </td>
                           <td className="p-1.5 border border-blue-300 text-center font-extrabold text-blue-900">
                             {/* Puja 30-11: rate in the enquiry's unit; kg working beside it; never a silent per-kg rate. */}
-                            {item.offer?.mismatch ? (
-                              <div className="pdf-hide print:hidden text-[9px] font-semibold text-rose-700">Unit mismatch – conversion missing</div>
-                            ) : item.offer && !item.offer.same && item.offer.rate !== null ? (
-                              <>
-                                {inr(item.offer.rate)}
-                                <div className="pdf-hide print:hidden text-[9px] font-semibold text-rose-700">quoted per {item.uomOfQtn} – re-apply in {item.uom}</div>
-                              </>
-                            ) : (
-                              item.price || '-'
-                            )}
-                            {item.offer?.working && !item.offer.mismatch && (
-                              <div className="text-[8.5px] font-medium text-slate-600 leading-tight">{item.offer.working.split(';')[0]}</div>
-                            )}
-                            {item.manualPrice && (
-                              <div className="pdf-hide print:hidden text-[9px] font-semibold text-rose-700">manual – not system costed · Admin approval pending</div>
-                            )}
+                            {/* Rate column shows the rate only – no warnings / working (user 01-12). */}
+                            {item.offer && !item.offer.mismatch && !item.offer.same && item.offer.rate !== null
+                              ? inr(item.offer.rate)
+                              : item.price || '-'}
                           </td>
                           <td className="p-1.5 border border-blue-300 text-center font-bold text-slate-700 whitespace-nowrap">
                             {item.uomOfQtn || item.unitWtOfMemberKg || item.uom || '-'}
