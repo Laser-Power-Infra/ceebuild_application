@@ -1,5 +1,6 @@
 import type { LucideIcon } from 'lucide-react';
 import {
+  FileCheck,
   Archive,
   Building,
   Calculator,
@@ -80,6 +81,7 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { key: 'orders', label: 'Orders', icon: Package, href: '/orders' },
       { key: 'part-validation', label: 'Part Validation', icon: ClipboardCheck, href: '/planning/validation' },
+      { key: 'approvals', label: 'Approvals Pending', icon: FileCheck, href: '/planning/approvals' },
       { key: 'rm-indent', label: 'RM Indent', icon: Ruler, href: '/planning/indent' },
       { key: 'rm-receipt', label: 'RM Receipt (lengths) & Cutting Plan', icon: PackageCheck, href: '/planning/receipt' },
       { key: 'store-stock', label: 'Store Stock (offcuts)', icon: Layers, href: '/planning/store-stock' },

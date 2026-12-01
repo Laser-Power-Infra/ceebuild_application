@@ -45,6 +45,7 @@ export type OrderTab =
   | 'dispatch'
   | 'qap'
   | 'qa'
+  | 'approvals'
   | 'billing'
   | 'quotation';
 

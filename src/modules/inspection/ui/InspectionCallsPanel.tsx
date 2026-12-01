@@ -115,6 +115,11 @@ export function InspectionCallsPanel({ orderId, role, onChanged }: { orderId: nu
           note="A call cannot be approved or sent for marks from a lot listed here (order-level items stop every call). Close them on the order's QA records & compliance tab."
         />
       )}
+      {view.qapApproval && !view.qapApproval.approved && (
+        <p className="rounded-md border border-red-200 bg-red-50 px-2 py-1 text-xs font-semibold text-red-700">
+          Inspection offer blocked – QAP not approved by the client: {view.qapApproval.detail} (Admin can override with a remark.)
+        </p>
+      )}
       <FormError error={error} />
       {notice && <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800">{notice}</div>}
 

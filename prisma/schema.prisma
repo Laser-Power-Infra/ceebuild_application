@@ -545,6 +545,16 @@ model BomPiece {
   flagFractionalSets Boolean   @default(false) @map("flag_fractional_sets")
   flagSection        Boolean   @default(false) @map("flag_section")
   issues             String?
+  // Assembly drawing (AD) of the line: prefix 4P / 8P / LA / LS / FB … (Puja 01-12-2026, message 8).
+  assemblyPrefix     String?   @map("assembly_prefix")
+  // Part no. = prefix + approved item no. (4P-5), BO-n, JB-n: key for punching, cards, inspection, packing, dispatch.
+  partNo             String?   @map("part_no")
+  // Disclaimer: in the BOM but not in the AD views (or the reverse) – excluded from supply until the client confirms.
+  supplyHold         Boolean   @default(false) @map("supply_hold")
+  supplyHoldReason   String?   @map("supply_hold_reason")
+  supplyConfirmRef   String?   @map("supply_confirm_ref")
+  supplyConfirmedBy  String?   @map("supply_confirmed_by")
+  supplyConfirmedAt  DateTime? @map("supply_confirmed_at")
 
   @@index([uploadId])
   @@index([orderId, markNo])
@@ -3247,4 +3257,91 @@ model CockpitSettings {
   updatedAt           DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
 
   @@map("cockpit_settings")
+// ---- Item-wise assembly drawings from tagged regions of the approved sheets (Puja 01-12-2026, message 8)
+// One page of an approved drawing file (drawing_files kind APPROVED) that has been tagged.
+model AssemblySheet {
+  id            Int              @id @default(autoincrement())
+  orderId       Int              @map("order_id")
+  drawingFileId Int              @map("drawing_file_id")
+  pageNo        Int              @default(1) @map("page_no")
+  sheetLabel    String?          @map("sheet_label")
+  pageWPt       Decimal?         @map("page_w_pt") @db.Decimal(10, 2)
+  pageHPt       Decimal?         @map("page_h_pt") @db.Decimal(10, 2)
+  // JPEG of the page rendered in the browser (pdf.js) – source of the compressed copy.
+  snapshotS3Key String?          @map("snapshot_s3_key")
+  snapshotW     Int?             @map("snapshot_w")
+  snapshotH     Int?             @map("snapshot_h")
+  createdByName String?          @map("created_by_name")
+  createdAt     DateTime         @default(now()) @map("created_at")
+  updatedAt     DateTime         @default(now()) @updatedAt @map("updated_at")
+  regions       AssemblyRegion[]
+
+  @@unique([drawingFileId, pageNo])
+  @@index([orderId])
+  @@map("assembly_sheets")
+}
+
+// A dragged box: assembly prefix (free text) or EXCLUDE; x/y/w/h = fractions of the page, origin top-left.
+model AssemblyRegion {
+  id            Int           @id @default(autoincrement())
+  sheetId       Int           @map("sheet_id")
+  sheet         AssemblySheet @relation(fields: [sheetId], references: [id], onDelete: Cascade)
+  orderId       Int           @map("order_id")
+  prefix        String
+  x             Decimal       @db.Decimal(8, 6)
+  y             Decimal       @db.Decimal(8, 6)
+  w             Decimal       @db.Decimal(8, 6)
+  h             Decimal       @db.Decimal(8, 6)
+  viewTitle     String?       @map("view_title")
+  // Approved item nos shown in the box ("1-5, 7, BO-3"): the disclaimer engine compares them with the BOM.
+  itemNos       String?       @map("item_nos")
+  seq           Int           @default(0)
+  createdByName String?       @map("created_by_name")
+  createdAt     DateTime      @default(now()) @map("created_at")
+
+  @@index([orderId, prefix])
+  @@map("assembly_regions")
+}
+
+// Approval register: QAP / drawing / AD / other documents sent to the client for approval.
+model ApprovalRegister {
+  id                Int       @id @default(autoincrement())
+  orderId           Int       @map("order_id")
+  // QAP | DRAWING | AD | OTHER
+  docType           String    @map("doc_type")
+  docNo             String    @map("doc_no")
+  rev               String    @default("0")
+  title             String?
+  sheets            Int?
+  dateSent          DateTime? @map("date_sent") @db.Date
+  sentTo            String?   @map("sent_to")
+  sentCc            String?   @map("sent_cc")
+  mailThreadLink    String?   @map("mail_thread_link")
+  // Drive / external link, or the in-app link of the file.
+  fileLink          String?   @map("file_link")
+  fileS3Key         String?   @map("file_s3_key")
+  fileName          String?   @map("file_name")
+  // Sent | Approved | Approved with comments | Rejected | Superseded
+  status            String    @default("Sent")
+  approvalRef       String?   @map("approval_ref")
+  approvalDate      DateTime? @map("approval_date") @db.Date
+  approvedCopyS3Key String?   @map("approved_copy_s3_key")
+  approvedCopyName  String?   @map("approved_copy_name")
+  clientComments    String?   @map("client_comments")
+  disclaimer        String?
+  // APP (logged by the app when sent from it) | MANUAL | N8N (mail reader) | SEED
+  source            String    @default("MANUAL")
+  // qap:<orderQapId>:<rev> | drawing_file:<id> | ad:<drawing file id>
+  sourceRef         String?   @map("source_ref")
+  supersededById    Int?      @map("superseded_by_id")
+  remarks           String?
+  createdByName     String?   @map("created_by_name")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedByName     String?   @map("updated_by_name")
+  updatedAt         DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  @@unique([orderId, docType, docNo, rev])
+  @@index([status])
+  @@index([sourceRef])
+  @@map("approval_register")
 }

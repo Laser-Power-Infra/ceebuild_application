@@ -122,4 +122,6 @@ export interface OrderInspectionView {
   n8nConfigured: boolean;
   /** Lot-wise open "TO BE ARRANGED" items (Puja 01-12-2026): block the call for lots holding its marks. */
   toBeArranged: { key: string; lotType: QaLotType; lotId: number | null; lotLabel: string; flags: QaFlag[] }[];
+  /** QAP approved by the client (approval register / QAP tab): the inspection offer is flagged until it is. */
+  qapApproval?: { approved: boolean; detail: string };
 }

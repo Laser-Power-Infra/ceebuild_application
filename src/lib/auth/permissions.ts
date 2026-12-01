@@ -137,6 +137,7 @@ const NAV_CAPS: Record<string, Capability> = {
   terms: 'dockets.view',
   orders: 'orders.view',
   'part-validation': 'orders.view',
+  approvals: 'orders.view',
   'rm-indent': 'indent.view',
   'rm-receipt': 'receipt.view',
   'store-stock': 'stock.view',

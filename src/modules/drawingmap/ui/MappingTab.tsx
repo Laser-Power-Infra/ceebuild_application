@@ -15,6 +15,7 @@ import { DrawingLink } from './DrawingLink';
 import { UploadDrawingDialog } from './UploadDrawingDialog';
 import { QuotedVsApprovedPanel } from './QuotedVsApprovedPanel';
 import { ApprovalDrawingsPanel } from './ApprovalDrawingsPanel';
+import { AssemblyDrawingsPanel } from '@/modules/assembly/ui/AssemblyDrawingsPanel';
 
 const VAL_TONE: Record<MappingRow['validationState'], Tone> = { PENDING: 'amber', ACCEPTED: 'green', CORRECTED: 'blue', RECHECK: 'red' };
 const VAL_LABEL: Record<MappingRow['validationState'], string> = { PENDING: 'Pending', ACCEPTED: 'Accepted', CORRECTED: 'Corrected', RECHECK: 'Re-check (changed)' };
@@ -108,6 +109,7 @@ export function MappingTab({ orderId, role, onChanged }: { orderId: number; role
     <div className="flex flex-col gap-4">
       <QuotedVsApprovedPanel orderId={orderId} />
       <ApprovalDrawingsPanel orderId={orderId} role={role} />
+      <AssemblyDrawingsPanel orderId={orderId} role={role} />
       <Card
         title="Item mapping: BOM → approved drawing → production drawing → indent / job card"
         actions={

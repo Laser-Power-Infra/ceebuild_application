@@ -30,6 +30,7 @@ import {
 import type { AssemblyDrawingModel } from '@/lib/fabdrawing/partAssembly';
 import { loadMapping } from './load';
 import { saveDrawingFile } from './files';
+import { logSent, safely, setStatusBySource } from '@/modules/approvals/server/register';
 
 // Drawings for approval (Minmoy 30-11-2026): the GA drawing WE prepare from our BOM and submit to the
 // client for approval (drawing_files kind FOR_APPROVAL, revisions R0, R1 ...). The client's approved
@@ -341,6 +342,11 @@ export async function generateApprovalDrawing(scope: Scope, itemKey: string, use
     });
     return { id: row.id, superseded: old.length };
   });
+  // Approval register: the superseded revision's entry is Superseded too.
+  await safely('GA superseded', async () => {
+    const old = await prisma.drawingFile.findMany({ where: { supersededById: saved.id }, select: { id: true } });
+    for (const o of old) await setStatusBySource(`drawing_file:${o.id}`, 'Superseded', {}, user);
+  });
   return { id: saved.id, drawingNo, revision, label: src.label, superseded: saved.superseded };
 }
 
@@ -467,6 +473,11 @@ export async function submitApprovalDrawing(id: number, input: Record<string, un
   await prisma.$transaction(async (tx) => {
     await tx.drawingFile.update({ where: { id }, data: { approvalStatus: 'SUBMITTED', submittedAt: at, submittedTo: to, submittedByName: user.name } });
     await logStatus(id, f.approvalStatus ?? 'DRAFT', `SUBMITTED ${f.drawingNo} ${f.revision} to ${to} on ${at.toISOString().slice(0, 10)}`, user, tx);
+    // Approval register (Puja 01-12-2026): drawing sent from the app is logged automatically.
+    if (f.orderId) {
+      const meta = (f.meta ?? {}) as { title?: string };
+      await logSent({ orderId: f.orderId, docType: 'DRAWING', docNo: f.drawingNo, rev: f.revision, title: meta.title ?? 'Drawing for approval', dateSent: at, sentTo: to, fileLink: fileLink(id), source: 'APP', sourceRef: `drawing_file:${id}` }, user, tx);
+    }
   });
   return { id, approvalStatus: 'SUBMITTED' as const };
 }
@@ -480,6 +491,7 @@ export async function recordClientComments(id: number, input: Record<string, unk
   await prisma.$transaction(async (tx) => {
     await tx.drawingFile.update({ where: { id }, data: { approvalStatus: 'COMMENTS', approvalRemarks: remarks, approvalByName: user.name, approvalAt: new Date() } });
     await logStatus(id, f.approvalStatus ?? 'DRAFT', `COMMENTS on ${f.drawingNo} ${f.revision}: ${remarks}`, user, tx);
+    await setStatusBySource(`drawing_file:${id}`, 'Sent', { clientComments: remarks }, user, tx);
   });
   if (opts.regenerate === false || !f.itemKey) return { id, approvalStatus: 'COMMENTS' as const, next: null };
   const scope: Scope = f.orderId ? { orderId: f.orderId, itemId: null } : { orderId: null, itemId: f.itemId! };
@@ -514,6 +526,7 @@ export async function recordClientApproval(form: FormData, user: AuthUser) {
   );
   await prisma.$transaction(async (tx) => {
     await tx.drawingFile.update({ where: { id }, data: { approvalStatus: 'APPROVED', clientApprovalRef: ref, clientApprovalDate: at, approvedFileId: approved.id, approvalByName: user.name, approvalAt: new Date(), approvalRemarks: t(form.get('remarks'), 1000) ?? f.approvalRemarks } });
+    await setStatusBySource(`drawing_file:${id}`, 'Approved', { approvalRef: ref, approvalDate: at }, user, tx);
     await logStatus(id, f.approvalStatus ?? 'DRAFT', `APPROVED by client: ref ${ref} dt ${at.toISOString().slice(0, 10)}; signed copy = approved drawing file #${approved.id} (${drawingNo})`, user, tx);
   });
   return { id, approvalStatus: 'APPROVED' as const, approvedFileId: approved.id };
