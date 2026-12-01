@@ -164,6 +164,9 @@ export async function previewCosting(bomId: number, opts: { vaPct?: number | nul
     purchaseItems,
     rates,
     load: { basis: (bom.loadBasis === 'SPACE' ? 'SPACE' : 'WEIGHT') as LoadBasis, setsPerTruck: dec(bom.setsPerTruck) },
+    // Item 26: coating mass from the BOM's galvanising spec; zinc rate age limit from the settings.
+    galvSpec: bom.galvSpec,
+    zincMaxAgeDays: settingsToday.zincRateMaxAgeDays,
   };
   const qty = toNum(item.qty);
   const uomU = String(item.uom ?? '').trim().toUpperCase().replace(/[.s]/g, '');

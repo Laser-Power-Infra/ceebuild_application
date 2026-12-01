@@ -38,6 +38,7 @@ const ALERTS: Field[] = [
   { key: 'paymentTermsDays', label: 'Payment terms', unit: 'days', help: 'Default invoice due date = invoice date + this.' },
   { key: 'workDaysPerWeek', label: 'Working days per week', unit: 'days', help: 'Used to turn machine load into calendar days.' },
   { key: 'leadTimeDays', label: 'Standard lead time', unit: 'days', help: 'New PO check: a delivery date earlier than today + this is flagged.' },
+  { key: 'zincRateMaxAgeDays', label: 'Zinc rate age limit', unit: 'days', help: 'Costing and Control Tower flag "Zinc rate older than N days" when the latest zinc rate (UIC RM RATE sheet) is older (Puja 30-11: 15).' },
 ];
 
 /** Admin form for plan_settings; read-only for everyone else. */

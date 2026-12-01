@@ -35,6 +35,9 @@ export interface RateListRow extends RateRow {
   createdAt: string;
   /** In force today (latest effective <= today for its kind + subject). */
   current: boolean;
+  /** Item 26: withdrawn version (kept for the costings that used it, never used again). */
+  withdrawnAt: string | null;
+  withdrawnReason: string | null;
 }
 
 const addDays = (ymdStr: string, days: number) => new Date(Date.parse(`${ymdStr}T00:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
@@ -91,12 +94,13 @@ export async function upsertPurchaseItem(input: Record<string, unknown>, user: A
 
 export async function listRates(): Promise<RateListRow[]> {
   const rows = await prisma.costRate.findMany({ orderBy: [{ kind: 'asc' }, { subject: 'asc' }, { effectiveFrom: 'desc' }, { id: 'desc' }] });
+  const zincAge = await zincMaxAgeDays();
   const t = today();
   const currentIds = new Set<number>();
   const seen = new Set<string>();
   for (const r of rows) {
     const k = `${r.kind}|${r.subject}`;
-    if (seen.has(k) || ymd(r.effectiveFrom) > t) continue;
+    if (seen.has(k) || ymd(r.effectiveFrom) > t || r.withdrawnAt) continue;
     seen.add(k);
     currentIds.add(r.id);
   }
@@ -107,9 +111,11 @@ export async function listRates(): Promise<RateListRow[]> {
     // C2 (Puja 28-11): zinc and steel RM rates are due weekly – older than 7 days is overdue (red).
     // 30-11: freight rates (lanes, Rs/MT, Rs/trip) are due on their update frequency, 30 days when none is set.
     const freq =
-      r.updateFreqDays != null && r.updateFreqDays > 0
+      r.kind === 'ZINC_RATE'
+        ? zincAge
+        : r.updateFreqDays != null && r.updateFreqDays > 0
         ? r.updateFreqDays
-        : r.kind === 'ZINC_RATE' || r.kind === 'RM_RATE'
+        : r.kind === 'RM_RATE'
           ? STALE_RATE_DAYS
           : isFreightKind(r.kind)
             ? FREIGHT_DEFAULT_FREQ_DAYS
@@ -132,13 +138,22 @@ export async function listRates(): Promise<RateListRow[]> {
       createdByName: r.createdByName,
       createdAt: r.createdAt.toISOString(),
       current,
+      withdrawnAt: r.withdrawnAt ? r.withdrawnAt.toISOString() : null,
+      withdrawnReason: r.withdrawnReason,
     };
   });
 }
 
+/** Item 26: zinc rate age limit (plan settings, 15 days). */
+export async function zincMaxAgeDays(): Promise<number> {
+  const ps = await prisma.planSettings.findUnique({ where: { id: 1 }, select: { zincRateMaxAgeDays: true } });
+  return ps?.zincRateMaxAgeDays ?? 15;
+}
+
 /** All rates as plain rows for the calculator. */
 export async function allRates(): Promise<RateRow[]> {
-  const rows = await prisma.costRate.findMany();
+  // Withdrawn versions (item 26) are never used for a new costing.
+  const rows = await prisma.costRate.findMany({ where: { withdrawnAt: null } });
   return rows.map((r) => ({ id: r.id, kind: r.kind, subject: r.subject, value: r.value.toNumber(), unit: r.unit, effectiveFrom: ymd(r.effectiveFrom), source: r.source, rateType: r.rateType, updateFreqDays: r.updateFreqDays }));
 }
 
@@ -215,6 +230,25 @@ export async function addRate(input: Record<string, unknown>, user: AuthUser) {
       },
     });
     return { id: row.id };
+  });
+}
+
+/**
+ * Item 26: withdraw a version that was wrong / replaced (e.g. the LME-based zinc estimate replaced by the
+ * actual purchase rate). It stays in the table (old costings show it) but is never used again. Logged.
+ */
+export async function withdrawRate(id: number, reason: string, user: { id: number | null; name: string }) {
+  const why = reason.trim().slice(0, 300);
+  if (!why) throw new UserError('Give the reason for withdrawing the rate.');
+  return prisma.$transaction(async (tx) => {
+    const row = await tx.costRate.findUnique({ where: { id } });
+    if (!row) throw new UserError('Rate not found.');
+    if (row.withdrawnAt) return { id, already: true };
+    await tx.costRate.update({ where: { id }, data: { withdrawnAt: new Date(), withdrawnReason: why, withdrawnByName: user.name } });
+    await tx.editLog.create({
+      data: { tableName: 'cost_rates', recordId: id, fieldName: 'withdrawn', oldValue: `${row.kind} ${row.subject} ${row.value.toString()} ${row.unit} from ${ymd(row.effectiveFrom)}`, newValue: `WITHDRAWN: ${why}`, userId: user.id, userName: user.name },
+    });
+    return { id, already: false };
   });
 }
 

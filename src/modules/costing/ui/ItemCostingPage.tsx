@@ -593,6 +593,7 @@ function CostingCard({ data, bom, canEdit, role, reload, onError }: { data: Data
   // VA between the minimum and the default: Admin approval with a reason (25-11).
   const [vaReason, setVaReason] = useState('');
   const [spt, setSpt] = useState(bom.setsPerTruck === null ? '' : String(bom.setsPerTruck));
+  const [gspec, setGspec] = useState(bom.galvSpec ?? '');
 
   const run = useCallback(async () => {
     const r = await previewCostingAction(bom.id, { vaPct: va === '' ? null : va, quoteDate: date, discount: discVal.trim() === '' ? null : { mode: discMode, value: discVal, reason: discReason } });
@@ -600,7 +601,7 @@ function CostingCard({ data, bom, canEdit, role, reload, onError }: { data: Data
     setP(r.data);
   }, [bom.id, va, date, discMode, discVal, discReason, onError]);
   // Re-run whenever the BOM (lines/choices) or the inputs change.
-  const sig = JSON.stringify([bom.lines, bom.fabType, bom.galvanised, bom.painted, bom.billingBasis, bom.loadBasis, bom.setsPerTruck, bom.status]);
+  const sig = JSON.stringify([bom.lines, bom.fabType, bom.galvanised, bom.painted, bom.billingBasis, bom.loadBasis, bom.setsPerTruck, bom.galvSpec, bom.status]);
   useEffect(() => {
     const t = setTimeout(() => void run(), 250);
     return () => clearTimeout(t);
@@ -649,6 +650,14 @@ function CostingCard({ data, bom, canEdit, role, reload, onError }: { data: Data
             <option value="BLACK">Black (no finish)</option>
           </select>
         </div>
+        {bom.galvanised && (
+          <div>
+            <label className={labelCls} htmlFor="c-gspec" title="Coating mass for the zinc pick-up: blank = Costing Master default (610 g/m²); 'ISO 1461' = band by thickness; or e.g. '610 g/m2' / '86 micron'">
+              Galvanising spec
+            </label>
+            <input id="c-gspec" className={fieldCls} disabled={!canEdit} placeholder="blank = 610 g/m² (default)" value={gspec} onChange={(e) => setGspec(e.target.value)} onBlur={() => gspec !== (bom.galvSpec ?? '') && void meta('galvSpec', gspec)} />
+          </div>
+        )}
         <div>
           <label className={labelCls} htmlFor="c-lb">Freight load basis</label>
           <select id="c-lb" className={fieldCls} disabled={!canEdit} value={bom.loadBasis} onChange={(e) => void meta('loadBasis', e.target.value)}>
@@ -847,7 +856,10 @@ function CostingCard({ data, bom, canEdit, role, reload, onError }: { data: Data
                     <td className={`${td} text-right`}>{l.qtyPerSet}</td>
                     <td className={`${td} text-right`} title={l.kgPerMSource ?? ''}>{l.kgPerM ?? '–'}{l.kgPerMSource === 'DRAWING' ? '*' : ''}</td>
                     <td className={`${td} text-right`}>{inr(l.blackWtKg, 3)}</td>
-                    <td className={`${td} text-right`}>{inr(l.galvWtKg, 3)}</td>
+                    <td className={`${td} text-right`} title={l.zincBasis ? `Zinc pick-up ${l.zincBasis}` : ''}>
+                      {inr(l.galvWtKg, 3)}
+                      {l.zincPct !== undefined && l.zincPct !== null && <span className="ml-1 text-[11px] font-semibold text-slate-700">({l.zincPct}% Zn)</span>}
+                    </td>
                     <td className={`${td} text-right`} title={l.wastageSource ?? ''}>{l.wastagePct === null ? '–' : `${l.wastagePct}${l.wastageSource === 'MASTER' ? ' (M)' : l.wastageSource === 'CUTTING_PLAN' ? ' (P)' : ''}`}</td>
                     <td className={`${td} text-right`} title={l.rmInterim ? 'Interim rate (supplier quote) – to be replaced by the PO/GRN rate' : ''}>
                       {l.rmRate === null ? '–' : inr(l.rmRate)}
@@ -855,7 +867,7 @@ function CostingCard({ data, bom, canEdit, role, reload, onError }: { data: Data
                     </td>
                     <td className={`${td} text-right`}>{inr(l.rm)}</td>
                     <td className={`${td} text-right`} title={l.fabCat ? `${fabCatLabel(l.fabCat)}${l.fabRate !== null ? ` @ Rs ${l.fabRate} ${FAB_CAT_BY_CODE[l.fabCat]?.unit === 'Rs/pc' ? '/pc' : '/kg'}` : ''}` : ''}>{inr(l.fab)}</td>
-                    <td className={`${td} text-right`}>{inr(l.galv)}</td>
+                    <td className={`${td} text-right`} title={l.galvZinc !== undefined ? `labour ${inr(l.galvLabour ?? 0)} + zinc ${inr(l.galvZinc)} + GI transport ${inr(l.galvTransport ?? 0)}` : ''}>{inr(l.galv)}</td>
                     <td className={`${td} text-right`}>{inr(l.freight)}</td>
                     <td className={`${td} text-right`}>{inr(l.inspPack + (l.paint ?? 0))}</td>
                     <td className={`${td} text-right`}>{inr(l.commercial)}</td>
