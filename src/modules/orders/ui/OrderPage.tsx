@@ -15,6 +15,7 @@ import { DrawingCapturePanel } from '@/modules/drawingCapture/ui/DrawingCaptureP
 import { QapTab } from '@/modules/qap/ui/QapTab';
 import { QaComplianceTab } from '@/modules/qa/ui/QaComplianceTab';
 import { ApprovalRegisterTab } from '@/modules/approvals/ui/ApprovalRegisterTab';
+import { MailThreadsTab } from '@/modules/orderMails/ui/MailThreadsTab';
 import { RegisterTable } from '@/modules/registers/ui/RegisterTable';
 import type { RegisterKey } from '@/modules/registers/columns';
 import { OrderSummaryTab } from '@/modules/overview/ui/OrderSummaryTab';
@@ -41,6 +42,7 @@ const TABS: { key: OrderTab; label: string }[] = [
   { key: 'qap', label: 'QAP' },
   { key: 'mapping', label: 'Drawings & mapping' },
   { key: 'approvals', label: 'Documents for approval' },
+  { key: 'mails', label: 'Mail threads' },
   { key: 'indent', label: 'RM Indent' },
   { key: 'receipt', label: 'RM Receipt (lengths) & Cutting Plan' },
   { key: 'production', label: 'Production' },
@@ -243,6 +245,7 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
         )}
         {tab === 'qap' && <QapTab orderId={order.id} role={role} />}
         {tab === 'qa' && <QaComplianceTab orderId={order.id} role={role} />}
+        {tab === 'mails' && <MailThreadsTab orderId={order.id} role={role} />}
         {tab === 'mapping' && <MappingTab orderId={order.id} role={role} onChanged={reloadOrder} />}
         {tab === 'approvals' && <ApprovalRegisterTab orderId={order.id} role={role} />}
         {tab === 'indent' &&<IndentTab orderId={order.id} role={role} onChanged={reloadOrder} />}

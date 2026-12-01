@@ -255,6 +255,7 @@ model Order {
 
   poLines              OrderPoLine[]
   documents            OrderDocument[]
+  mailThreads          OrderMailThread[]
   lines                OrderLine[]
   rmIndents            RmIndent[]
   rmReceipts           RmReceipt[]
@@ -3767,4 +3768,38 @@ model KeywayBinMove {
 
   @@index([sectionKey], map: "keyway_bin_moves_section_idx")
   @@map("keyway_bin_moves")
+}
+
+// Order -> Mail threads (Puja 01-12-2026): Gmail threads of an order, mapped by the matcher (PO no.,
+// docket no., project in the subject, client domain), by n8n (/api/n8n/order-mail-threads) or by hand.
+model OrderMailThread {
+  id             Int       @id @default(autoincrement())
+  orderId        Int       @map("order_id")
+  order          Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  threadId       String    @map("thread_id")
+  subject        String?
+  participants   String?
+  firstDate      DateTime? @map("first_date")
+  lastDate       DateTime? @map("last_date")
+  lastSender     String?   @map("last_sender")
+  msgCount       Int?      @map("msg_count")
+  // Enquiry/Offer | PO/Order | Drawings | QAP | Inspection | Dispatch | Billing | Supplier | Internal
+  category       String
+  categoryManual Boolean   @default(false) @map("category_manual")
+  // AUTO (matcher / script) | N8N | MANUAL (pasted link) | SEED
+  source         String
+  // PO, DOCKET, PROJECT, DOMAIN, MANUAL (comma list)
+  matchReason    String?   @map("match_reason")
+  note           String?
+  // "No reply needed" pressed: the awaiting-our-reply flag clears until a newer mail comes.
+  noReplyAt      DateTime? @map("no_reply_at")
+  // Removed by hand: hidden, and the matcher does not add it back.
+  removed        Boolean   @default(false)
+  createdByName  String?   @map("created_by_name")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  @@unique([orderId, threadId])
+  @@index([threadId])
+  @@map("order_mail_threads")
 }
