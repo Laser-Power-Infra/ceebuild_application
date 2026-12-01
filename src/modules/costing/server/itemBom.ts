@@ -11,6 +11,7 @@ import { cleanLines, nbSize, rankDrawings, type BomLineDraft, type MatchLevel } 
 import { resolveSection } from '@/lib/costing/mixedBom';
 import { createDrawing, lineData } from './drawings';
 import { bomFlagsFor, bomFinishMismatch, finishOfBom, isFinish, FINISH_LABEL } from '@/lib/finish';
+import { requestBomCheck } from '@/modules/bomCheck/server/trigger';
 
 type Tx = Prisma.TransactionClient;
 const dec = (d: Prisma.Decimal | null) => (d === null ? null : d.toNumber());
@@ -344,6 +345,8 @@ async function newBom(
       ...auditUser(user),
     },
   });
+  // Puja 01-12: every new BOM version is checked automatically (C1-C12).
+  requestBomCheck({ bomId: bom.id }, 'BOM_CREATED', `BOM #${bom.id} (${data.source}${data.drawingRef ? ` – ${data.drawingRef}` : ''}) for item #${itemId}`, user);
   return bom;
 }
 
@@ -373,6 +376,7 @@ export async function addGroupFromDrawing(bomId: number, drawingId: number, sets
     const lastL = await tx.itemBomLine.findFirst({ where: { bomId }, orderBy: { rowNo: 'desc' }, select: { rowNo: true } });
     await saveGroups(tx, bomId, [{ name: d.itemType, drawingNo: `${d.drawingNo} rev ${d.revision}`, drawingId: d.id, sets, lines: drawingDrafts(d.lines) }], (lastG?.seq ?? 0) + 1, (lastL?.rowNo ?? 0) + 1);
     await tx.editLog.create({ data: { tableName: 'item_bom_groups', recordId: bomId, fieldName: 'ADDED', oldValue: null, newValue: JSON.stringify({ drawingId, drawingNo: d.drawingNo, sets }), ...auditUser(user) } });
+    requestBomCheck({ bomId }, 'BOM_CHANGED', `structure ${d.drawingNo} added to BOM #${bomId}`, user);
     return { id: bomId };
   });
 }
@@ -398,6 +402,7 @@ export async function updateGroup(groupId: number, field: string, value: string,
     await tx.itemBomGroup.update({ where: { id: groupId }, data });
     const old = (g as Record<string, unknown>)[field];
     await tx.editLog.create({ data: { tableName: 'item_bom_groups', recordId: groupId, fieldName: field, oldValue: old === null || old === undefined ? '' : String(old), newValue: v, ...auditUser(user) } });
+    requestBomCheck({ bomId: g.bomId }, 'BOM_CHANGED', `structure ${g.name}: ${field} = ${v}`, user);
     return { id: groupId };
   });
 }
@@ -411,6 +416,7 @@ export async function deleteGroup(groupId: number, user: AuthUser) {
     const n = await tx.itemBomLine.deleteMany({ where: { groupId } });
     await tx.itemBomGroup.delete({ where: { id: groupId } });
     await tx.editLog.create({ data: { tableName: 'item_bom_groups', recordId: groupId, fieldName: 'DELETED', oldValue: JSON.stringify({ ...g, lines: n.count }), newValue: null, ...auditUser(user) } });
+    requestBomCheck({ bomId: g.bomId }, 'BOM_CHANGED', `structure ${g.name} removed`, user);
     return { id: groupId };
   });
 }
@@ -534,6 +540,7 @@ export async function updateBomLine(lineId: number, field: string, value: string
     await tx.itemBomLine.update({ where: { id: lineId }, data });
     const old = (line as Record<string, unknown>)[field];
     await tx.editLog.create({ data: { tableName: 'item_bom_lines', recordId: lineId, fieldName: field, oldValue: old === null || old === undefined ? '' : String(old), newValue: v, ...auditUser(user) } });
+    requestBomCheck({ bomId: ref.bomId }, 'BOM_CHANGED', `row ${line.rowNo} ${field} = ${v}`, user);
     return { id: lineId };
   });
 }
@@ -553,6 +560,7 @@ export async function addBomLine(bomId: number, groupId: number | null, user: Au
     }
     const line = await tx.itemBomLine.create({ data: { bomId, groupId: gid, rowNo: (last?.rowNo ?? 0) + 1 } });
     await tx.editLog.create({ data: { tableName: 'item_bom_lines', recordId: line.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ bomId }), ...auditUser(user) } });
+    requestBomCheck({ bomId }, 'BOM_CHANGED', `row ${line.rowNo} added`, user);
     return { id: line.id };
   });
 }
@@ -565,6 +573,7 @@ export async function deleteBomLine(lineId: number, user: AuthUser) {
     if (bom.status !== 'DRAFT') throw new UserError('This BOM is confirmed. Reopen it to edit.');
     await tx.itemBomLine.delete({ where: { id: lineId } });
     await tx.editLog.create({ data: { tableName: 'item_bom_lines', recordId: lineId, fieldName: 'DELETED', oldValue: JSON.stringify(line), newValue: null, ...auditUser(user) } });
+    requestBomCheck({ bomId: line.bomId }, 'BOM_CHANGED', `row ${line.rowNo} deleted`, user);
     return { id: lineId };
   });
 }
@@ -608,34 +617,17 @@ export async function updateBomMeta(bomId: number, field: string, value: string,
     }
     await tx.itemBom.update({ where: { id: bomId }, data });
     await tx.editLog.create({ data: { tableName: 'item_boms', recordId: bomId, fieldName: field, oldValue: String((bom as Record<string, unknown>)[field] ?? ''), newValue: v, ...auditUser(user) } });
+    requestBomCheck({ bomId }, 'BOM_CHANGED', `${field} = ${v}`, user);
     return { id: bomId };
   });
 }
 
-/** User has checked the lines against the drawing. Lines with blank quantity are refused. */
-export async function confirmItemBom(bomId: number, user: AuthUser) {
-  return prisma.$transaction(async (tx) => {
-    const bom = await lockBom(tx, bomId);
-    if (bom.status === 'CONFIRMED') throw new UserError('Already confirmed.');
-    const latest = await tx.itemBom.findFirst({ where: { itemId: bom.itemId }, orderBy: { id: 'desc' }, select: { id: true } });
-    if (latest?.id !== bomId) throw new UserError('Only the latest BOM of the item can be confirmed.');
-    const lines = await tx.itemBomLine.findMany({ where: { bomId } });
-    if (lines.length === 0) throw new UserError('The BOM has no lines.');
-    const bad = lines.filter((l) => l.scope !== 'NOT_IN_SCOPE' && l.scope !== 'CLIENT_SUPPLY' && !(l.qtyPerSet && l.qtyPerSet.toNumber() > 0));
-    if (bad.length) throw new UserError(`Qty per set is blank on row ${bad.map((l) => l.rowNo).slice(0, 10).join(', ')}.`);
-    const noLen = lines.filter((l) => l.category === 'STRUCTURE' && l.scope === 'IN_SCOPE' && !(l.lengthMm && l.lengthMm > 0));
-    if (noLen.length) throw new UserError(`Length is blank on structure row ${noLen.map((l) => l.rowNo).slice(0, 10).join(', ')}.`);
-    // Mixed BOM: every structure needs its own set count (only a single structure may take it from the kg quantity).
-    const groups = await tx.itemBomGroup.findMany({ where: { bomId }, orderBy: { seq: 'asc' } });
-    if (groups.length > 1) {
-      const noSets = groups.filter((g) => g.sets === null);
-      if (noSets.length) throw new UserError(`Set count is blank for: ${noSets.map((g) => g.name).slice(0, 5).join('; ')}${noSets.length > 5 ? ` and ${noSets.length - 5} more` : ''}.`);
-    }
-    await tx.itemBom.update({ where: { id: bomId }, data: { status: 'CONFIRMED', confirmedByName: user.name, confirmedAt: new Date() } });
-    await tx.editLog.create({ data: { tableName: 'item_boms', recordId: bomId, fieldName: 'status', oldValue: 'DRAFT', newValue: 'CONFIRMED', ...auditUser(user) } });
-    return { id: bomId };
-  });
-}
+/**
+ * The manual "Confirm BOM" step is replaced (Puja 01-12-2026) by the automatic BOM check of the docket
+ * (src/modules/bomCheck): all of C1-C12 pass = confirmed "Approved – auto"; otherwise Puja approves
+ * (soft fails) or sends it back. Earlier manual confirmations stay as they were (confirmed_by_name).
+ * The rules that confirmItemBom enforced (qty per set, length, set counts) are now C5 / C6 / C7.
+ */
 
 export async function reopenItemBom(bomId: number, user: AuthUser) {
   return prisma.$transaction(async (tx) => {

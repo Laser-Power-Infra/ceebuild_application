@@ -597,6 +597,8 @@ model PlanSettings {
   rmRouteSupplier    String @default("Aanchal") @map("rm_route_supplier")
   rmLocalPurchaser   String @default("Avirup") @map("rm_local_purchaser")
   rmBlockedSuppliers String @default("Sanjay Steel") @map("rm_blocked_suppliers")
+  // BOM auto-check (Puja 01-12-2026): who gets the failed checks and approves them.
+  bomCheckApproverEmail String @default("puja.agarwal@laserpowerinfra.com") @map("bom_check_approver_email")
   confirmed        Boolean  @default(false)
   updatedByName    String?  @map("updated_by_name")
   updatedAt        DateTime @default(now()) @updatedAt @map("updated_at")
@@ -2095,6 +2097,8 @@ model DrawingCapture {
   releasedByName  String?   @map("released_by_name")
   releasedAt      DateTime? @map("released_at")
   bomUploadId     Int?      @map("bom_upload_id")
+  // SHA-256 of the file: the AI reading is cached by it (drawing_ai_extracts).
+  fileSha256      String?   @map("file_sha256")
   createdById     Int?      @map("created_by_id")
   createdByName   String?   @map("created_by_name")
   createdAt       DateTime  @default(now()) @map("created_at")
@@ -2555,4 +2559,72 @@ model LegacyRuleSource {
 
   @@unique([ruleCode, sourceCode, page], map: "legacy_rule_sources_key")
   @@map("legacy_rule_sources")
+}
+
+// Automated BOM check per docket (Puja 01-12-2026, src/lib/bomCheck): one run per BOM version
+// (fingerprint of items, BOMs, drawings and costings). APPROVED_AUTO when C1-C12 all pass, else
+// PENDING_PUJA (mail); Puja: APPROVED_PUJA (soft fails only) or SENT_BACK. SUPERSEDED by a newer run.
+model BomCheckRun {
+  id                Int       @id @default(autoincrement())
+  docketId          Int       @map("docket_id")
+  docketNo          String?   @map("docket_no")
+  fingerprint       String
+  bomIds            Json      @default("[]") @map("bom_ids")
+  trigger           String
+  triggerDetail     String?   @map("trigger_detail")
+  triggeredByName   String?   @map("triggered_by_name")
+  status            String
+  hardFail          Boolean   @default(false) @map("hard_fail")
+  passCount         Int       @default(0) @map("pass_count")
+  failCount         Int       @default(0) @map("fail_count")
+  naCount           Int       @default(0) @map("na_count")
+  pendingCount      Int       @default(0) @map("pending_count")
+  aiCalls           Int       @default(0) @map("ai_calls")
+  aiModel           String?   @map("ai_model")
+  explanationSource String?   @map("explanation_source")
+  mailStatus        String?   @map("mail_status")
+  mailError         String?   @map("mail_error")
+  decidedByName     String?   @map("decided_by_name")
+  decidedAt         DateTime? @map("decided_at")
+  decisionRemarks   String?   @map("decision_remarks")
+  supersededById    Int?      @map("superseded_by_id")
+  createdAt         DateTime  @default(now()) @map("created_at")
+
+  results BomCheckResult[]
+
+  @@index([docketId, id], map: "bom_check_runs_docket_idx")
+  @@map("bom_check_runs")
+}
+
+model BomCheckResult {
+  id          Int         @id @default(autoincrement())
+  runId       Int         @map("run_id")
+  run         BomCheckRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  checkCode   String      @map("check_code")
+  title       String
+  // PASS | FAIL | NA | PENDING
+  status      String
+  hardFail    Boolean     @default(false) @map("hard_fail")
+  reason      String
+  explanation String?
+  details     Json        @default("{}")
+  sourceRefs  Json        @default("[]") @map("source_refs")
+
+  @@index([runId], map: "bom_check_results_run_idx")
+  @@map("bom_check_results")
+}
+
+// AI reading of a drawing / GTP file cached by its SHA-256 (the same file is never read twice).
+model DrawingAiExtract {
+  id            Int      @id @default(autoincrement())
+  sha256        String   @unique
+  fileName      String?  @map("file_name")
+  s3Key         String?  @map("s3_key")
+  mimeType      String?  @map("mime_type")
+  model         String?
+  capture       Json
+  createdByName String?  @map("created_by_name")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  @@map("drawing_ai_extracts")
 }

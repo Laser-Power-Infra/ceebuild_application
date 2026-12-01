@@ -13,6 +13,7 @@ import { allRates } from './master';
 import { docketCosting } from './compute';
 import { unitCheck } from '@/lib/costing/units';
 import { OFFER_DIFFERS } from '@/lib/finish';
+import { assertOfferAllowed } from '@/modules/bomCheck/server/query';
 
 // Rev 2 §11: the quotation as quoted is frozen when it is sent or approved. A snapshot is never
 // changed; a new revision is a new row (Rev 0, 1, ...). Back-dated master changes never touch it.
@@ -109,6 +110,8 @@ export async function freezeQuotation(
   user: AuthUser,
 ) {
   if (user.role !== 'Admin') throw new UserError('Only an Admin can freeze a quotation.');
+  // Puja 01-12: no offer until the docket's BOM check is "Approved – auto" or "Approved – Puja".
+  await assertOfferAllowed(docketId);
   const quotedOn = isYmd(input.quotedOn) ? input.quotedOn : ymd(new Date());
   const status = (SNAPSHOT_STATUSES as readonly string[]).includes(String(input.status)) ? String(input.status) : 'SENT';
   const { docket, payload, total } = await buildPayload(docketId, quotedOn, input.prices);
