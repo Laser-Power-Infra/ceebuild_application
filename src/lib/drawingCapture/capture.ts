@@ -18,7 +18,7 @@ export const CAPTURE_SCHEMA = {
       type: 'array',
       items: {
         type: 'object',
-        properties: { item: { type: 'string' }, section: { type: 'string' }, specification: { type: 'string' }, finish: { type: 'string' }, standard: { type: 'string' }, confidence: { type: 'number' } },
+        properties: { item: { type: 'string' }, section: { type: 'string' }, specification: { type: 'string' }, finish: { type: 'string' }, standard: { type: 'string' }, confidence: { type: 'number' }, page: { type: 'integer', nullable: true } },
         required: ['item', 'section', 'confidence'],
       },
     },
@@ -35,6 +35,8 @@ export const CAPTURE_SCHEMA = {
       items: {
         type: 'object',
         properties: {
+          mark: { type: 'string', nullable: true },
+          page: { type: 'integer', nullable: true },
           name: { type: 'string' },
           section: { type: 'string', nullable: true },
           lengthMm: { type: 'number', nullable: true },
@@ -46,6 +48,7 @@ export const CAPTURE_SCHEMA = {
         required: ['name', 'confidence'],
       },
     },
+    drawingWeightKg: { type: 'object', nullable: true, properties: { value: { type: 'number', nullable: true }, page: { type: 'integer', nullable: true }, confidence: { type: 'number' } }, required: ['value', 'confidence'] },
     remarks: {
       type: 'array',
       items: { type: 'object', properties: { text: { type: 'string' }, kind: { type: 'string', enum: ['HANDWRITTEN_CORRECTION', 'NOTE'] }, confidence: { type: 'number' } }, required: ['text', 'kind', 'confidence'] },
@@ -68,8 +71,10 @@ Capture:
    FENCE_HEIGHT (height of the mesh / gate panel above the top of the brick wall – add the stacked elevation dimensions, e.g. 1200 + 300 = 1500, and say so in note),
    WALL_ABOVE_GL (brick wall above ground level), EMBED_BELOW_GL (post / wall below ground level), BAR_PITCH (gate infill bar spacing c/c),
    POST_SPACING (only when the plan shows intermediate posts), MESH_SIZE, OTHER (anything else that governs a member, explain in label).
-5. members: every steel member with its section, governing dimensions, and, only if the drawing gives them, cut length and qty per set.
+5. members: every steel member with its mark / part no. as printed (null if none), section, governing dimensions, and, only if the drawing gives them, cut length and qty per set.
 6. remarks: notes and handwritten corrections.
+7. drawingWeightKg: the total steel weight per set if the drawing / GTP prints it (kg), else value null.
+For every gtp row and member give page = the 1-based page number of the document where you read it.
 Confidence: 1 = printed and clearly legible; 0.7-0.9 = legible but partly obscured; below 0.7 = unclear (the app will highlight it).`;
 
 const num = (v: unknown): number | null => {
@@ -97,20 +102,25 @@ export function normaliseCapture(raw: unknown): CaptureResult {
   return {
     header,
     productType: capS(r.productType),
-    gtp: arr(r.gtp).slice(0, 60).map((g) => ({ item: s(g.item), section: s(g.section), specification: s(g.specification, 500), finish: s(g.finish), standard: s(g.standard), confidence: conf(g.confidence) })),
+    gtp: arr(r.gtp).slice(0, 60).map((g) => ({ item: s(g.item), section: s(g.section), specification: s(g.specification, 500), finish: s(g.finish), standard: s(g.standard), confidence: conf(g.confidence), page: num(g.page) })),
     dimensions: arr(r.dimensions)
       .slice(0, 60)
       .map((d) => ({ key: DIM_KEYS.includes(String(d.key)) ? String(d.key) : 'OTHER', label: s(d.label, 120), valueMm: num(d.valueMm), confidence: conf(d.confidence), note: s(d.note, 300) || null }))
       .map((d) => (d.valueMm !== null && d.valueMm <= 0 ? { ...d, valueMm: null, confidence: 0 } : d)),
     members: arr(r.members)
       .slice(0, 200)
-      .map((m) => ({ name: s(m.name, 120), section: s(m.section, 60) || null, lengthMm: num(m.lengthMm), qtyPerSet: num(m.qtyPerSet), governingDims: s(m.governingDims, 300) || null, confidence: conf(m.confidence), note: s(m.note, 300) || null }))
+      .map((m) => ({ mark: s(m.mark, 40) || null, page: num(m.page), name: s(m.name, 120), section: s(m.section, 60) || null, lengthMm: num(m.lengthMm), qtyPerSet: num(m.qtyPerSet), governingDims: s(m.governingDims, 300) || null, confidence: conf(m.confidence), note: s(m.note, 300) || null }))
       .filter((m) => m.name),
     remarks: arr(r.remarks)
       .slice(0, 50)
       .map((x) => ({ text: s(x.text, 500), kind: x.kind === 'HANDWRITTEN_CORRECTION' ? ('HANDWRITTEN_CORRECTION' as const) : ('NOTE' as const), confidence: conf(x.confidence) }))
       .filter((x) => x.text),
     rotationApplied: num(r.rotationApplied),
+    drawingWeightKg: (() => {
+      const w = (r.drawingWeightKg && typeof r.drawingWeightKg === 'object' ? r.drawingWeightKg : null) as Record<string, unknown> | null;
+      const v = w ? num(w.value) : null;
+      return w && v !== null && v > 0 ? { value: v, page: num(w.page), confidence: conf(w.confidence) } : null;
+    })(),
   };
 }
 

@@ -50,11 +50,11 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * One JSON answer from Gemini for the given files + prompt, shaped by `schema` (OpenAPI subset).
  * Retries twice on 429 / 5xx. Errors become UserErrors with a readable reason.
  */
-export async function geminiJson<T>(opts: { files: GeminiFile[]; prompt: string; schema: object; timeoutMs?: number; maxOutputTokens?: number; /** Reasoning tokens (billed as output). 0 = off (default): extraction needs none. */ thinkingBudget?: number }): Promise<{ data: T; model: string }> {
+export async function geminiJson<T>(opts: { files: GeminiFile[]; prompt: string; schema: object; timeoutMs?: number; maxOutputTokens?: number; /** Reasoning tokens (billed as output). 0 = off (default): extraction needs none. */ thinkingBudget?: number; /** Model override, e.g. getGeminiLiteModel() for short text-only answers. */ model?: string }): Promise<{ data: T; model: string }> {
   const key = getGeminiApiKey();
   const via = geminiVia();
   if (!via) throw new UserError('PO reading is not set up: set GEMINI_API_KEY, or N8N_WEBHOOK_URL + N8N_WEBHOOK_KEY (Gemini through n8n).');
-  const model = getGeminiModel();
+  const model = opts.model || getGeminiModel();
   const total = opts.files.reduce((s, f) => s + f.data.length, 0);
   // n8n Cloud accepts ~16 MB per webhook call, i.e. ~11 MB of files once base64-encoded.
   const limit = via === 'n8n' ? N8N_MAX_INLINE_BYTES : GEMINI_MAX_INLINE_BYTES;

@@ -8,6 +8,7 @@ import { createdAtRange } from '@/lib/dateRange';
 import { detectFinish, isFinish, FINISHES } from '@/lib/finish';
 import { can } from '@/lib/auth/permissions';
 import { AddItemsError, createDocketItems } from '@/modules/dockets/server/createItems';
+import { requestBomCheck } from '@/modules/bomCheck/server/trigger';
 
 // Fields a client may change through PUT /api/items.
 const EDITABLE_ITEM_FIELDS = [
@@ -266,6 +267,8 @@ export async function POST(req: Request) {
     if (Array.isArray(body?.items)) {
       try {
         const result = await createDocketItems(body.docketNoQtnNo, body.items, user);
+        // Puja 01-12: an added enquiry line changes the docket's BOM scope (C1) – re-check.
+        requestBomCheck({ docketNo: body.docketNoQtnNo }, 'ITEM_ADDED', `${body.items.length} item(s) added`, user);
         return NextResponse.json(result, { status: 201 });
       } catch (e) {
         if (e instanceof AddItemsError) return NextResponse.json({ error: e.message }, { status: e.status });
@@ -341,6 +344,7 @@ export async function POST(req: Request) {
      return item;
     });
 
+    requestBomCheck({ docketNo: created.docketNoQtnNo }, 'ITEM_ADDED', `item #${created.id} added`, user);
     // Price at once when the item has none (BOM costing or last quoted price).
     if (!created.price && created.docketNoQtnNo) {
       await autoPriceDocket(created.docketNoQtnNo).catch((e) => console.error('[auto price] item', created.id, e));
@@ -481,6 +485,7 @@ export async function PUT(req: Request) {
 
     if (!result) return NextResponse.json({ error: 'Record not found' }, { status: 404 });
     const updated = result;
+    requestBomCheck({ docketNo: (updated as { docketNoQtnNo?: string | null }).docketNoQtnNo }, 'ITEM_CHANGED', `item #${id}: ${Object.keys(data).join(', ')}`, user);
 
     return NextResponse.json(updated);
   } catch (error) {
@@ -518,6 +523,7 @@ export async function DELETE(req: Request) {
         },
       }),
     ]);
+    requestBomCheck({ docketNo: item.docketNoQtnNo }, 'ITEM_DELETED', `item #${id} deleted`, user);
 
     return NextResponse.json({ success: true });
   } catch (error) {

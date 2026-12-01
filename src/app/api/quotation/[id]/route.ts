@@ -4,6 +4,7 @@ import { manualPrices } from '@/lib/manualPrice';
 import { normalizeDocketNo } from '@/lib/dockets';
 import { unitCheck } from '@/lib/costing/units';
 import { toNum } from '@/lib/bom/parse';
+import { docketBomGate } from '@/modules/bomCheck/server/query';
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -87,7 +88,9 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
       items = withExtras;
     }
 
-    return NextResponse.json({ docket, items });
+    // Puja 01-12: the offer PDF cannot be generated until the BOM check is approved (auto / Puja).
+    const bomGate = await docketBomGate(docketId).catch(() => ({ ok: false, label: 'BOM check status unavailable', reason: 'Could not read the BOM check – try again.', runId: null, queued: false }));
+    return NextResponse.json({ docket, items, bomGate });
   } catch (error) {
     console.error('Error fetching quotation data:', error);
     return NextResponse.json({ error: 'Failed to fetch quotation data' }, { status: 500 });

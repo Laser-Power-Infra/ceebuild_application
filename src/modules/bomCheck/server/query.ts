@@ -1,0 +1,132 @@
+import 'server-only';
+import { prisma } from '@/lib/prisma';
+import { UserError } from '@/lib/actionResult';
+import { auditUser, type AuthUser } from '@/lib/auth/server';
+import { approveBlocker, offerGate, type OfferGate } from '@/lib/bomCheck/gate';
+import { RUN_STATUS_LABEL, type RunStatus } from '@/lib/bomCheck/types';
+import { currentFingerprint } from './load';
+import { confirmBoms, runBomCheck } from './run';
+import { checkQueued } from './trigger';
+import { mailGuard } from './mail';
+
+export interface BomCheckRunView {
+  id: number;
+  docketId: number;
+  docketNo: string | null;
+  status: string;
+  statusLabel: string;
+  hardFail: boolean;
+  trigger: string;
+  triggerDetail: string | null;
+  triggeredBy: string | null;
+  counts: { pass: number; fail: number; na: number; pending: number };
+  aiCalls: number;
+  aiModel: string | null;
+  explanationSource: string | null;
+  mailStatus: string | null;
+  mailError: string | null;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  decisionRemarks: string | null;
+  superseded: boolean;
+  stale: boolean;
+  createdAt: string;
+  approveBlocker: string | null;
+  results: { code: string; title: string; status: string; hardFail: boolean; reason: string; explanation: string | null; details: unknown; sourceRefs: unknown }[];
+}
+
+type RunRow = NonNullable<Awaited<ReturnType<typeof prisma.bomCheckRun.findUnique>>> & { results?: { checkCode: string; title: string; status: string; hardFail: boolean; reason: string; explanation: string | null; details: unknown; sourceRefs: unknown }[] };
+
+function view(r: RunRow, fp: string | null): BomCheckRunView {
+  const stale = fp !== null && r.fingerprint !== fp;
+  const superseded = r.supersededById !== null;
+  return {
+    id: r.id,
+    docketId: r.docketId,
+    docketNo: r.docketNo,
+    status: r.status,
+    statusLabel: RUN_STATUS_LABEL[r.status as RunStatus] ?? r.status,
+    hardFail: r.hardFail,
+    trigger: r.trigger,
+    triggerDetail: r.triggerDetail,
+    triggeredBy: r.triggeredByName,
+    counts: { pass: r.passCount, fail: r.failCount, na: r.naCount, pending: r.pendingCount },
+    aiCalls: r.aiCalls,
+    aiModel: r.aiModel,
+    explanationSource: r.explanationSource,
+    mailStatus: r.mailStatus,
+    mailError: r.mailError,
+    decidedBy: r.decidedByName,
+    decidedAt: r.decidedAt?.toISOString() ?? null,
+    decisionRemarks: r.decisionRemarks,
+    superseded,
+    stale,
+    createdAt: r.createdAt.toISOString(),
+    approveBlocker: approveBlocker({ status: r.status, hardFail: r.hardFail, stale, superseded }),
+    results: (r.results ?? []).map((x) => ({ code: x.checkCode, title: x.title, status: x.status, hardFail: x.hardFail, reason: x.reason, explanation: x.explanation, details: x.details, sourceRefs: x.sourceRefs })),
+  };
+}
+
+/** Offer gate of a docket: latest check of the current BOM version. */
+export async function docketBomGate(docketId: number): Promise<OfferGate & { queued: boolean }> {
+  const latest = await prisma.bomCheckRun.findFirst({ where: { docketId }, orderBy: { id: 'desc' }, select: { id: true, status: true, hardFail: true, fingerprint: true } });
+  const fp = latest ? await currentFingerprint(docketId) : null;
+  return { ...offerGate(latest, fp), queued: checkQueued(docketId) };
+}
+
+/** Throws when the offer may not be generated (freeze / PDF). */
+export async function assertOfferAllowed(docketId: number) {
+  const g = await docketBomGate(docketId);
+  if (!g.ok) throw new UserError(`BOM check: ${g.label}. ${g.reason ?? ''} The offer cannot be generated until the BOM is "Approved – auto" or "Approved – Puja".`.trim());
+}
+
+/** Docket page: latest run (with results) and the history of runs. */
+export async function docketBomCheck(docketId: number) {
+  const runs = await prisma.bomCheckRun.findMany({ where: { docketId }, orderBy: { id: 'desc' }, take: 30 });
+  const fp = runs.length ? await currentFingerprint(docketId) : null;
+  const latest = runs[0] ? await prisma.bomCheckRun.findUnique({ where: { id: runs[0].id }, include: { results: { orderBy: { id: 'asc' } } } }) : null;
+  return {
+    gate: { ...offerGate(runs[0] ?? null, fp), queued: checkQueued(docketId) },
+    latest: latest ? view(latest, fp) : null,
+    history: runs.map((r) => view(r, fp)),
+    mailGuard: mailGuard(),
+  };
+}
+
+export async function bomCheckRun(runId: number) {
+  const r = await prisma.bomCheckRun.findUnique({ where: { id: runId }, include: { results: { orderBy: { id: 'asc' } } } });
+  if (!r) throw new UserError('BOM check run not found.');
+  return view(r, await currentFingerprint(r.docketId));
+}
+
+/** "Run check now" (also re-reads the drawing when the AI is back). */
+export async function runCheckNow(docketId: number, user: AuthUser) {
+  const s = await runBomCheck(docketId, { trigger: 'MANUAL', triggerDetail: 'Run check now', byName: user.name, force: true });
+  return { runId: s.runId, status: s.status };
+}
+
+/**
+ * Puja's decision on a failed check: Approve (soft fails only) = "Approved – Puja"; Send back = "Sent back"
+ * (offer blocked until the BOM is corrected and passes). Admin only; who / when / remarks logged.
+ */
+export async function decideBomCheck(runId: number, decision: 'APPROVE' | 'SEND_BACK', remarks: string, user: AuthUser) {
+  if (user.role !== 'Admin') throw new UserError('Only an Admin (Puja) can decide a BOM check.');
+  const rem = remarks.trim().slice(0, 1000);
+  if (decision === 'SEND_BACK' && !rem) throw new UserError('Give the remarks for sending the BOM back.');
+  const fp = await (async () => {
+    const r = await prisma.bomCheckRun.findUnique({ where: { id: runId }, select: { docketId: true } });
+    if (!r) throw new UserError('BOM check run not found.');
+    return currentFingerprint(r.docketId);
+  })();
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM bom_check_runs WHERE id = ${runId} FOR UPDATE`;
+    const r = (await tx.bomCheckRun.findUnique({ where: { id: runId } }))!;
+    const block = approveBlocker({ status: r.status, hardFail: decision === 'APPROVE' ? r.hardFail : false, stale: fp !== null && fp !== r.fingerprint, superseded: r.supersededById !== null });
+    if (block) throw new UserError(block);
+    const status: RunStatus = decision === 'APPROVE' ? 'APPROVED_PUJA' : 'SENT_BACK';
+    await tx.bomCheckRun.update({ where: { id: runId }, data: { status, decidedByName: user.name, decidedAt: new Date(), decisionRemarks: rem || null } });
+    await tx.editLog.create({ data: { tableName: 'bom_check_runs', recordId: runId, fieldName: 'status', oldValue: r.status, newValue: `${status}${rem ? ` – ${rem}` : ''}`, ...auditUser(user) } });
+    if (status === 'APPROVED_PUJA') await confirmBoms(tx, (r.bomIds as number[]) ?? [], `${user.name} (BOM check)`, runId);
+    return { id: runId, status };
+  });
+}

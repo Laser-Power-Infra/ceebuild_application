@@ -14,7 +14,6 @@ import {
   updateGroupAction,
   addBomToLibraryAction,
   archiveDrawingAction,
-  confirmItemBomAction,
   createBomFromDrawingAction,
   createBomFromLinesAction,
   deleteBomLineAction,
@@ -34,6 +33,7 @@ import type { MixedGroup } from '@/lib/costing/mixedBom';
 import type { DrawingRow } from '../server/drawings';
 import type { CostingPreview, SavedCosting } from '../server/compute';
 import { Badge, DraftLinesEditor, DrawingExtractor, card, cellInput, inr, td, th } from './shared';
+import { runBomCheckForBomAction } from '@/app/actions/bomCheck';
 import { FabDrawingsButton } from '@/modules/fabdrawings/ui/FabDrawingsButton';
 import { FabGeometryButtons } from '@/modules/fabdrawings/ui/FabGeometry';
 import { DrawingCapturePanel } from '@/modules/drawingCapture/ui/DrawingCapturePanel';
@@ -364,7 +364,12 @@ function BomCard({ data, bom, canEdit, role, reload, onError, onNew }: { data: D
         <div className="flex flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-sm font-semibold">BOM</h2>
-            {draft ? <Badge tone="amber">Draft – check and confirm</Badge> : <Badge tone="green">Confirmed by {bom.confirmedByName}</Badge>}
+            {draft ? <Badge tone="amber">Draft – automatic BOM check pending / failed</Badge> : <Badge tone="green">Confirmed by {bom.confirmedByName}</Badge>}
+            {data.docket && (
+              <Link href={`/costing/docket/${data.docket.id}#bom-check`} className="text-xs text-blue-800 underline">
+                BOM check report
+              </Link>
+            )}
             <Badge tone="slate">{SOURCE_LABELS[bom.source] ?? bom.source}</Badge>
             {bom.matchLevel && <Badge tone={levelTone(bom.matchLevel)}>{MATCH_LABELS[bom.matchLevel as MatchLevel]}</Badge>}
             {bom.versions > 1 && <span className="text-xs text-slate-700">version {bom.versions}</span>}
@@ -387,8 +392,16 @@ function BomCard({ data, bom, canEdit, role, reload, onError, onNew }: { data: D
                 <Button size="sm" variant="outline" onClick={() => setAdding(true)} title="Add a structure from the Approved Drawing Library, with its set count (mixed BOM)">
                   <Library /> Add structure
                 </Button>
-                <Button size="sm" onClick={async () => { const r = await confirmItemBomAction(bom.id); if (!r.success) return onError(r.error); reload(); }}>
-                  <Lock /> Confirm BOM
+                <Button
+                  size="sm"
+                  title="The BOM is confirmed automatically when checks C1-C12 pass (Puja 01-12); otherwise it goes to Puja. The check also runs by itself after every change."
+                  onClick={async () => {
+                    const r = await runBomCheckForBomAction(bom.id);
+                    if (!r.success) return onError(r.error);
+                    reload();
+                  }}
+                >
+                  <Lock /> Run BOM check now
                 </Button>
               </>
             ) : (
@@ -890,7 +903,7 @@ function CostingCard({ data, bom, canEdit, role, reload, onError }: { data: Data
               <Button
                 disabled={busy || !res.checks.ok || p?.bomStatus !== 'CONFIRMED' || (res.checks.vaNeedsApproval && (role !== 'Admin' || !vaReason.trim()))}
                 onClick={() => void save(true)}
-                title={!res.checks.ok ? 'Fix the flagged lines first' : p?.bomStatus !== 'CONFIRMED' ? 'Confirm the BOM first' : ''}
+                title={!res.checks.ok ? 'Fix the flagged lines first' : p?.bomStatus !== 'CONFIRMED' ? 'The BOM check must pass (or Puja approve it) first' : ''}
               >
                 <CheckCircle2 /> Save &amp; apply Rs {inr(offer?.rate ?? 0)} {unitLabel} to the quotation
               </Button>

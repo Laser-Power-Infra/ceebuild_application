@@ -18,7 +18,10 @@ const BO = (description: string, qty: number): Line => ({ description, qtyPerSet
 
 async function main() {
   const { prisma } = await import('../src/lib/prisma');
-  const { createBomFromLines, confirmItemBom } = await import('../src/modules/costing/server/itemBom');
+  const { createBomFromLines } = await import('../src/modules/costing/server/itemBom');
+  // 01-12-2026: the manual BOM confirm is replaced by the automatic BOM check of the docket.
+  const { runBomCheck } = await import('../src/modules/bomCheck/server/run');
+  const { docketIdFor } = await import('../src/modules/bomCheck/server/trigger');
   const { saveCosting } = await import('../src/modules/costing/server/compute');
   const { freezeQuotation } = await import('../src/modules/costing/server/snapshot');
   const { nextDocketNumber } = await import('../src/lib/docketNumber');
@@ -80,8 +83,9 @@ async function main() {
     if (await hasBom(itemId)) return (await bomOf(itemId)).id;
     const { id } = await createBomFromLines(itemId, input, user);
     if (after) await after(id);
-    await confirmItemBom(id, user);
-    log.push(`item ${itemId}: BOM ${id} created + confirmed (${input.structureType})`);
+    const docketId = await docketIdFor({ bomId: id });
+    if (docketId) await runBomCheck(docketId, { trigger: 'SCRIPT', triggerDetail: 'm14_25nov_masters_dockets', byName: user.name });
+    log.push(`item ${itemId}: BOM ${id} created + checked (${input.structureType})`);
     return id;
   };
   const setLine = (bomId: number, markNo: string, data: Record<string, unknown>) => prisma.itemBomLine.updateMany({ where: { bomId, markNo }, data });

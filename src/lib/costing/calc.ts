@@ -57,6 +57,7 @@ export const RATE_KINDS = [
   'BOUGHT_OUT',
   'BO_MARGIN_PCT',
   'SCRAP_RATE',
+  'BOM_CHECK',
 ] as const;
 export type RateKind = (typeof RATE_KINDS)[number];
 
@@ -66,7 +67,8 @@ export const RATE_META: Record<RateKind, { label: string; units: string[]; subje
   WASTAGE_PCT: { label: 'Wastage % (override of cutting plan)', units: ['%'], subject: 'RM purchase item or DEFAULT', perSubject: true },
   FAB_RATE: { label: 'Fabrication / conversion', units: ['Rs/kg', 'Rs/pc'], subject: 'Fabrication category (job-work chart)', perSubject: true },
   GALV_RATE: { label: 'Galvanising labour', units: ['Rs/kg black', 'Rs/kg galv'], subject: 'DEFAULT', perSubject: false },
-  ZINC_PCT: { label: 'Zinc issue % (pick-up)', units: ['%'], subject: 'DEFAULT', perSubject: false },
+  // Costing uses DEFAULT; the BOM check (C9) uses a thickness band when given (THK<=5, THK>5 …), else DEFAULT.
+  ZINC_PCT: { label: 'Zinc issue % (pick-up)', units: ['%'], subject: 'DEFAULT, or thickness band THK<=N / THK>N (mm) for the BOM check', perSubject: true },
   ZINC_RATE: { label: 'Zinc rate', units: ['Rs/kg'], subject: 'DEFAULT', perSubject: false },
   GALV_TRANSPORT: { label: 'Transport to/from galvaniser', units: ['Rs/kg'], subject: 'DEFAULT', perSubject: false },
   FREIGHT_MT: { label: 'Freight (FOR)', units: ['Rs/MT'], subject: 'Destination state or DEFAULT', perSubject: true },
@@ -85,6 +87,8 @@ export const RATE_META: Record<RateKind, { label: string; units: string[]; subje
   NB_MARGIN_PCT: { label: 'Nuts & bolts margin %', units: ['%'], subject: 'DEFAULT', perSubject: false },
   BOUGHT_OUT: { label: 'Bought-out item', units: ['Rs/no'], subject: 'Item name (danger board, stay set ...)', perSubject: true },
   BO_MARGIN_PCT: { label: 'Bought-out margin %', units: ['%'], subject: 'DEFAULT', perSubject: false },
+  // BOM auto-check tolerances (Puja 01-12-2026): LEN_TOL_MM, WT_TOL_PCT, HIST_WT_PCT, KGM_TOL_PCT, RATE_BAND_PCT, RATE_BAND_MONTHS.
+  BOM_CHECK: { label: 'BOM check tolerance', units: ['mm', '%', 'months'], subject: 'LEN_TOL_MM / WT_TOL_PCT / HIST_WT_PCT / KGM_TOL_PCT / RATE_BAND_PCT / RATE_BAND_MONTHS', perSubject: true },
 };
 
 export const FAB_TYPES = ['PLAIN_CUT', 'CLAMP_BENT', 'WELDED'] as const;
