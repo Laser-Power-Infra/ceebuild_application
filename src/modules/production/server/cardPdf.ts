@@ -75,7 +75,10 @@ async function drawCard(doc: PDFDocument, c: CardView, font: PDFFont, bold: PDFF
     text(l.bomLineId ? `#${l.bomLineId}` : '-', cols[2], 8);
     text(String(l.cutLengthMm), cols[3], 8);
     text(String(l.plannedPcs), cols[4], 8);
-    text(l.route.map((r) => r.label).join(' > ').slice(0, 55), cols[5], 8);
+    const labels = l.route.map((r) => r.label);
+    // Outside job work after cutting (threading at G.M. Dalui): the next stages wait for the fit check.
+    if (l.outsideProcess) labels.splice(1, 0, `OUTSIDE ${l.outsideProcess}`);
+    text(labels.join(' > ').slice(0, 55), cols[5], 8);
     text(l.partDrawingFileId ? 'attached (after cards)' : 'MISSING', cols[6], 8);
     if (l.client || l.routeHold) {
       y -= 11;

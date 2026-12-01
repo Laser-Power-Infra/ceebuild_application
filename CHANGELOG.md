@@ -2,6 +2,16 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-02
+
+- **Outside job-work card (threading at G.M. Dalui) + square bar keyway bin (Puja 01-12-2026, mails to Satya msg 12 / 14).** Migration `20261202160000_outside_job_work_keyway_bin`.
+  - Threading is not done at Ceebuild. New tables `outside_processes` (THREADING / ANNEALING / OTHER + KEYWAY_BIN: default party, contact, check wording, lead days; Admin edits on the "Process master" tab), `mark_outside_process` (per mark "needs threading" override + thread size / pitch / length), `outside_job_cards`, `outside_challans` + `outside_challan_lines`, `keyway_bin_moves`; `production_card_line.outside_process`. Party "G.M. Dalui" (job worker, contact Wasim) added to the vendor master if missing. Galvanising stays on the existing per-order galvanising challans.
+  - Detection (`src/lib/outsideJob/rules.ts`, tests `tests/outsideJob.test.ts`): BOM description / mark with "thread", "bolt" (not "bolt hole"), "stay rod", "eye bolt", "stud", J / U bolt, FB-/SR-/EB- marks; thread size from "M20", ISO coarse pitch. Editable per mark on Outside Job Work → "Marks needing threading".
+  - Daily plan: generating cards routes threaded marks outside after cutting (THREADING leaves the in-house route, card line shows "→ outside job work"); release creates one outside card per such line (`OJ-YYMMDD-NNN`, qty = planned pcs, required-by = card date + lead days, part drawing of the line). Production entry: stages after cutting on that line accept only pieces returned AND checked ("Thread fit checked (nut runs freely)"); blocked otherwise.
+  - Screen `/production/outside` (Execution → Outside Job Work): cards with sent / with party / back / cleared, overdue flag past required-by, balance per party; challan OUT (not more than cut on the production card) / IN (not more than with the party) for several cards of one party (`OJC-` / `OJR-` PDFs); check per return line (rejected pieces can be sent again); edit / close / cancel; manual card for marks not on a plan. Card PDF (thread data, check boxes, part drawing appended): `/api/production/outside/pdf?card=<id>`.
+  - Square bar: new store-stock OFFCUT of a square bar section, job-card remnant returns of a square bar, and the new "Offcut / short end" field on cutting lines of the Production Entry go to the "Square bar – keyway (G.M. Dalui)" bin (any length, never scrap; other sections: store offcut ≥ min. usable offcut, else scrap). Bin balance + movements + "put pieces in (from scrap area)" + challan to G.M. Dalui (`KWC-`, the only way out) on Store Stock. `assertNotKeyway()` is the guard for any future scrap sale.
+  - Test: plan a day with a foundation-bolt mark → Generate → card line shows outside → Release → card OJ-… on /production/outside; enter cutting, send out, receive, tick the check → the next operation accepts the cleared pieces only. Store Stock: add an offcut "SQ BAR 12" → it shows in the keyway bin, not in the stock list.
+
 ## 2026-12-01
 
 - **Vendor master + automatic discrepancy notice to the vendor at material receipt (Puja 01-12-2026; Bineet + LCC plates 30-11).**

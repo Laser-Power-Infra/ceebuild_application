@@ -2753,6 +2753,8 @@ model PlanCardLine {
   // DRAWING | REGISTER | CUT_ONLY
   routeSource       String?   @map("route_source")
   routeHold         String?   @map("route_hold")
+  // Outside job work after cutting (THREADING at G.M. Dalui, Puja 01-12-2026): an outside job-work card is made at release.
+  outsideProcess    String?   @map("outside_process")
   priorityNote      String?   @map("priority_note")
   // OPEN | CLOSED (last operation made = planned)
   status            String    @default("OPEN")
@@ -3123,4 +3125,147 @@ model VendorMessage {
   @@index([noticeId], map: "vendor_messages_notice_idx")
   @@index([status], map: "vendor_messages_status_idx")
   @@map("vendor_messages")
+}
+
+// ---------------------------------------------------------------- Outside job work + keyway bin (Puja 01-12-2026)
+// Threading is not done at Ceebuild: threaded marks go to the G.M. Dalui unit (Wasim) on an outside job-work card
+// after cutting; challan out / in, count against the card and "thread fit checked" before the next stage.
+// Square bar cut pieces are never scrap: they go to the keyway bin and leave only on a challan to G.M. Dalui.
+
+model OutsideProcess {
+  code           String   @id
+  label          String
+  checkLabel     String   @map("check_label")
+  defaultPartyId Int?     @map("default_party_id")
+  defaultContact String?  @map("default_contact")
+  leadDays       Int      @default(3) @map("lead_days")
+  active         Boolean  @default(true)
+  updatedByName  String?  @map("updated_by_name")
+  updatedAt      DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("outside_processes")
+}
+
+// Per mark override of the automatic threading detection (unique on order, upper(mark_no), process).
+model MarkOutsideProcess {
+  id             Int      @id @default(autoincrement())
+  orderId        Int      @map("order_id")
+  markNo         String   @map("mark_no")
+  process        String   @default("THREADING")
+  needed         Boolean
+  threadSize     String?  @map("thread_size")
+  threadPitchMm  Decimal? @map("thread_pitch_mm") @db.Decimal(6, 2)
+  threadLengthMm Int?     @map("thread_length_mm")
+  note           String?
+  setByName      String?  @map("set_by_name")
+  updatedAt      DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("mark_outside_process")
+}
+
+model OutsideJobCard {
+  id                Int       @id @default(autoincrement())
+  cardNo            String    @unique @map("card_no")
+  // THREADING | ANNEALING | OTHER (galvanising: galv_challans)
+  process           String    @default("THREADING")
+  partyId           Int?      @map("party_id")
+  partyName         String    @map("party_name")
+  contactPerson     String?   @map("contact_person")
+  orderId           Int       @map("order_id")
+  poNumber          String    @map("po_number")
+  markNo            String    @map("mark_no")
+  bomPieceId        Int?      @map("bom_piece_id")
+  // production_card_line.card_line_id the pieces are cut on (plain id).
+  planCardLineId    Int?      @map("plan_card_line_id")
+  prodCardNo        String?   @map("prod_card_no")
+  partDrawingFileId Int?      @map("part_drawing_file_id")
+  sectionKey        String?   @map("section_key")
+  sectionLabel      String?   @map("section_label")
+  cutLengthMm       Int?      @map("cut_length_mm")
+  unitWtKg          Decimal?  @map("unit_wt_kg") @db.Decimal(14, 3)
+  threadSize        String?   @map("thread_size")
+  threadPitchMm     Decimal?  @map("thread_pitch_mm") @db.Decimal(6, 2)
+  threadLengthMm    Int?      @map("thread_length_mm")
+  qty               Int
+  requiredBy        DateTime? @map("required_by") @db.Date
+  // OPEN | CLOSED | CANCELLED (stage is computed from the challans)
+  status            String    @default("OPEN")
+  remarks           String?
+  createdByName     String?   @map("created_by_name")
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  closedAt          DateTime? @map("closed_at") @db.Timestamptz(6)
+  closeNote         String?   @map("close_note")
+
+  challanLines OutsideChallanLine[]
+
+  @@index([orderId, markNo], map: "outside_job_cards_order_mark_idx")
+  @@index([planCardLineId], map: "outside_job_cards_line_idx")
+  @@map("outside_job_cards")
+}
+
+model OutsideChallan {
+  id            Int      @id @default(autoincrement())
+  challanNo     String   @unique @map("challan_no")
+  // JOB_WORK | KEYWAY
+  kind          String   @default("JOB_WORK")
+  // OUT | IN
+  direction     String
+  partyId       Int?     @map("party_id")
+  partyName     String   @map("party_name")
+  // Party's own challan no. (on return)
+  partyRef      String?  @map("party_ref")
+  challanDate   DateTime @map("challan_date") @db.Date
+  vehicleNo     String?  @map("vehicle_no")
+  remarks       String?
+  createdByName String?  @map("created_by_name")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  lines    OutsideChallanLine[]
+  binMoves KeywayBinMove[]
+
+  @@map("outside_challans")
+}
+
+model OutsideChallanLine {
+  id            Int             @id @default(autoincrement())
+  challanId     Int             @map("challan_id")
+  challan       OutsideChallan  @relation(fields: [challanId], references: [id], onDelete: Cascade)
+  cardId        Int?            @map("card_id")
+  card          OutsideJobCard? @relation(fields: [cardId], references: [id], onDelete: Restrict)
+  sectionKey    String?         @map("section_key")
+  sectionLabel  String?         @map("section_label")
+  lengthMm      Int?            @map("length_mm")
+  qty           Int
+  weightKg      Decimal?        @map("weight_kg") @db.Decimal(14, 3)
+  // IN lines: pieces that failed the check (thread fit) – may be sent again.
+  qtyRejected   Int             @default(0) @map("qty_rejected")
+  // IN lines: null = check pending, true = checked
+  checkOk       Boolean?        @map("check_ok")
+  checkedByName String?         @map("checked_by_name")
+  checkedAt     DateTime?       @map("checked_at") @db.Timestamptz(6)
+  checkNote     String?         @map("check_note")
+
+  @@index([cardId], map: "outside_challan_lines_card_idx")
+  @@map("outside_challan_lines")
+}
+
+model KeywayBinMove {
+  id            Int             @id @default(autoincrement())
+  // IN | OUT
+  direction     String
+  sectionKey    String          @map("section_key")
+  sectionLabel  String?         @map("section_label")
+  lengthMm      Int?            @map("length_mm")
+  pieces        Int
+  weightKg      Decimal?        @map("weight_kg") @db.Decimal(14, 3)
+  // OFFCUT_ENTRY | JOB_REMNANT | PRODUCTION_CARD | SEPARATED_FROM_SCRAP | MANUAL | CHALLAN
+  source        String
+  ref           String?
+  challanId     Int?            @map("challan_id")
+  challan       OutsideChallan? @relation(fields: [challanId], references: [id], onDelete: SetNull)
+  createdByName String?         @map("created_by_name")
+  createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([sectionKey], map: "keyway_bin_moves_section_idx")
+  @@map("keyway_bin_moves")
 }

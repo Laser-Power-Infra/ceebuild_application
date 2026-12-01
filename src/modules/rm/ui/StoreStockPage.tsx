@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { listStoreStockAction, saveStoreStockAction, setStoreStockActiveAction } from '@/app/actions/storeStock';
 import type { StoreStockList } from '@/modules/rm/server/storeStock';
 import { Badge, card, cellInput, td, th } from '@/modules/costing/ui/shared';
+import { KeywayBinPanel } from '@/modules/outsideJob/ui/KeywayBinPanel';
 
 const EMPTY = { section: '', lengthMm: '', qty: '', kind: 'OFFCUT', forPieceLengthMm: '', location: '', note: '', notToCut: '' };
 
@@ -18,6 +19,8 @@ export function StoreStockPage({ canEdit }: { canEdit: boolean }) {
   const [form, setForm] = useState<typeof EMPTY & { id?: number }>(EMPTY);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState('');
+  const [binKey, setBinKey] = useState(0);
   const load = useCallback(() => {
     void listStoreStockAction().then((r) => (r.success ? setData(r.data) : setErr(r.error)));
   }, []);
@@ -29,6 +32,8 @@ export function StoreStockPage({ canEdit }: { canEdit: boolean }) {
     setBusy(false);
     if (!r.success) return setErr(r.error);
     setErr('');
+    setNote(r.data.note ?? '');
+    if (r.data.keywayBinMoveId) setBinKey((k) => k + 1);
     setForm(EMPTY);
     load();
   };
@@ -51,6 +56,7 @@ export function StoreStockPage({ canEdit }: { canEdit: boolean }) {
         </p>
       </div>
       {err && <p className="text-xs text-rose-800">{err}</p>}
+      {note && <p className="rounded bg-violet-50 p-2 text-xs font-semibold text-violet-900">{note}</p>}
       {canEdit && (
         <section className={card}>
           <h2 className="mb-2 text-sm font-semibold">{form.id ? `Edit row #${form.id}` : 'Add stock'}</h2>
@@ -74,6 +80,7 @@ export function StoreStockPage({ canEdit }: { canEdit: boolean }) {
         </section>
       )}
       {data && <TonnagePanel data={data} />}
+      <KeywayBinPanel key={binKey} canEdit={canEdit} />
       <section className={`${card} overflow-x-auto p-0`}>
         <table className="w-full min-w-[1100px] border-collapse">
           <thead>

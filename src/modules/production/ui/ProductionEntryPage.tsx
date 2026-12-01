@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { can } from '@/lib/auth/permissions';
 import { entryMachinesAction, machineLinesAction, saveEntryAction, saveOtherAction } from '@/app/actions/dailyPlan';
+import { recordCardOffcutAction } from '@/app/actions/outsideJob';
 import type { EntryLine, EntryMachine } from '../dailyPlanTypes';
 
 // Production Entry (factory phone, Puja build guide 01-12-2026 step 6): choose the machine (or type /
@@ -36,6 +37,7 @@ export function ProductionEntryPage({ role }: { role: string }) {
   const [err, setErr] = useState<string | null>(null);
   const [other, setOther] = useState({ open: false, operation: '', sectionKey: '', lengthMm: '', pieces: '', remark: '' });
   const [otherMsg, setOtherMsg] = useState<string | null>(null);
+  const [off, setOff] = useState<Record<number, { pieces: string; lengthMm: string; msg?: string }>>({});
 
   useEffect(() => void entryMachinesAction().then((r) => (r.success ? setMachines(r.data) : setErr(r.error))), []);
   const load = useCallback(() => {
@@ -68,6 +70,14 @@ export function ProductionEntryPage({ role }: { role: string }) {
     setRemark((v) => ({ ...v, [k]: '' }));
     setSt((s) => ({ ...s, [k]: { state: 'saved', text: `saved ${tm(r.data.savedAt)} · made ${r.data.made}`, warn: r.data.warnings } }));
     setLines((ls) => ls.map((x) => (key(x) === k ? { ...x, made: r.data.made, balance: r.data.balance, lastAt: r.data.savedAt, status: r.data.lineStatus } : x)));
+  };
+
+  // Offcut / short end at cutting: square bar -> keyway bin (G.M. Dalui, never scrap); others -> store offcut or scrap.
+  const saveOffcut = async (l: EntryLine) => {
+    const o = off[l.cardLineId];
+    if (!o?.pieces || !o.lengthMm) return;
+    const r = await recordCardOffcutAction({ cardLineId: l.cardLineId, pieces: o.pieces, lengthMm: o.lengthMm });
+    setOff((s) => ({ ...s, [l.cardLineId]: r.success ? { pieces: '', lengthMm: '', msg: r.data.text } : { ...o, msg: r.error } }));
   };
 
   const saveOther = async () => {
@@ -119,10 +129,25 @@ export function ProductionEntryPage({ role }: { role: string }) {
               <div className={`rounded p-1 ${l.balance ? 'bg-amber-50' : 'bg-green-100'}`}>Balance<br /><b>{l.balance}</b></div>
             </div>
             {l.prevOp && <div className="mt-1 text-xs text-slate-500">Previous: {l.prevOp} {l.prevMade}</div>}
+            {l.outside && (
+              <div className="mt-1 rounded bg-violet-50 p-1 text-xs font-semibold text-violet-900">
+                {l.isCut
+                  ? `After cutting → ${l.outside.label} outside (${l.outside.cards.join(', ') || 'card at release'})`
+                  : `${l.outside.label} outside: ${l.outside.cleared} piece(s) back + “${l.outside.checkLabel}” – only these can be entered here`}
+              </div>
+            )}
             {canEdit && (
               <div className="mt-2 grid grid-cols-[1fr_1.4fr] gap-2">
                 <input className={field} inputMode="numeric" placeholder="Qty made now" value={val[k] ?? ''} onChange={(e) => setVal((v) => ({ ...v, [k]: e.target.value.replace(/[^\d-]/g, '') }))} onBlur={() => void save(l)} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />
                 <input className={field} placeholder="Remark (for correction)" value={remark[k] ?? ''} onChange={(e) => setRemark((v) => ({ ...v, [k]: e.target.value }))} />
+              </div>
+            )}
+            {canEdit && l.isCut && (
+              <div className="mt-2 grid grid-cols-[1fr_1fr_auto] gap-2">
+                <input className={field} inputMode="numeric" placeholder="Offcut / short end pcs" value={off[l.cardLineId]?.pieces ?? ''} onChange={(e) => setOff((o) => ({ ...o, [l.cardLineId]: { ...o[l.cardLineId], lengthMm: o[l.cardLineId]?.lengthMm ?? '', pieces: e.target.value.replace(/\D/g, '') } }))} />
+                <input className={field} inputMode="numeric" placeholder="Length mm" value={off[l.cardLineId]?.lengthMm ?? ''} onChange={(e) => setOff((o) => ({ ...o, [l.cardLineId]: { ...o[l.cardLineId], pieces: o[l.cardLineId]?.pieces ?? '', lengthMm: e.target.value.replace(/\D/g, '') } }))} />
+                <button className="h-12 rounded-lg bg-slate-700 px-3 text-sm font-semibold text-white" onClick={() => void saveOffcut(l)}>Offcut</button>
+                {off[l.cardLineId]?.msg && <div className="col-span-3 text-xs font-semibold text-violet-900">{off[l.cardLineId]?.msg}</div>}
               </div>
             )}
             <div className="mt-1 text-xs">

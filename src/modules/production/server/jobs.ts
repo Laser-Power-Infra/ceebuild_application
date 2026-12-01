@@ -1,4 +1,5 @@
 import 'server-only';
+import { addToBin, isSquareSection } from '@/modules/outsideJob/server/service';
 import { clientLabel, projectRef } from '@/lib/orders/clientRef';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -528,7 +529,10 @@ export async function bookJobLine(lineId: number, i: Input, user: AuthUser) {
       }
       await tx.productionJob.update({ where: { id: line.jobId }, data: { barsPulled: { increment: barsPulled } } });
     }
-    if (remnantsReturned) {
+    if (remnantsReturned && (await isSquareSection(tx, line.job.sectionKey))) {
+      // Square bar remnants of any length go to the keyway bin (G.M. Dalui), never scrap (Puja 01-12-2026).
+      await addToBin(tx, { sectionKey: line.job.sectionKey, lengthMm: line.job.remnantMm || null, pieces: remnantsReturned, source: 'JOB_REMNANT', ref: `Job ${line.job.jobNo}` }, user);
+    } else if (remnantsReturned) {
       const settings = await getPlanSettings();
       if (line.job.remnantMm < settings.minOffcutMm) throw new UserError(`This job's remnant (${line.job.remnantMm} mm) is below ${settings.minOffcutMm} mm: it is scrap, not returned to store.`);
       const st = await tx.rmStoreStock.create({
