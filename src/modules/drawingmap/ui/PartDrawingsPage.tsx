@@ -1,0 +1,145 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { can } from '@/lib/auth/permissions';
+import { boardOrdersAction, markBoardAction, recordFirstOffAction, setNeedsFormingAction } from '@/app/actions/approvedDrawings';
+import type { MarkBoard, MarkBoardRow } from '../server/approvedRefs';
+import { DrawingLink } from './DrawingLink';
+import { ApprovedDrawingCell } from './ApprovedDrawingCell';
+
+// Part drawing + approved drawing per mark (Puja 01-12-2026, message 7), for Satya's shop floor:
+// angle / channel marks already cut come first (hole making, notching, welding next). Forming items
+// (flats, clamps, bent, large-radius) need a first-off sample: the verified blank length unlocks the
+// batch and becomes the mark's cut length in the daily (cutting) plan.
+
+const field = 'h-9 rounded border border-slate-300 bg-white px-2 text-sm';
+
+export function PartDrawingsPage({ role, initialOrderId }: { role: string | null; initialOrderId: number | null }) {
+  const edit = can(role, 'production.edit');
+  const [orders, setOrders] = useState<{ id: number; poNumber: string; client: string | null }[]>([]);
+  const [orderId, setOrderId] = useState<number | null>(initialOrderId);
+  const [board, setBoard] = useState<MarkBoard | null>(null);
+  const [msg, setMsg] = useState('');
+  const [q, setQ] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    void boardOrdersAction().then((r) => {
+      if (!r.success) return setMsg(r.error);
+      setOrders(r.data);
+      if (!initialOrderId && r.data.length) setOrderId((r.data.find((o) => /lanarsy/i.test(o.client ?? '')) ?? r.data[0]).id);
+    });
+  }, [initialOrderId]);
+
+  const load = useCallback(async () => {
+    if (!orderId) return;
+    const r = await markBoardAction(orderId);
+    if (r.success) setBoard(r.data);
+    else setMsg(r.error);
+  }, [orderId]);
+  useEffect(() => {
+    setBoard(null);
+    void load();
+  }, [load]);
+
+  const rows = useMemo(() => {
+    const k = q.trim().toUpperCase();
+    return (board?.rows ?? []).filter((r) => !k || [r.markNo, r.section, r.drawingNo, r.description].some((v) => String(v ?? '').toUpperCase().includes(k)));
+  }, [board, q]);
+
+  const run = async (p: Promise<{ success: boolean; error?: string }>, ok: string) => {
+    setBusy(true);
+    const r = await p;
+    setBusy(false);
+    setMsg(r.success ? ok : (r.error ?? 'Failed'));
+    if (r.success) void load();
+  };
+
+  return (
+    <div className="space-y-3 p-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <h1 className="mr-auto text-lg font-semibold">Part &amp; approved drawings</h1>
+        <select className={`${field} max-w-md`} value={orderId ?? ''} onChange={(e) => setOrderId(Number(e.target.value) || null)}>
+          {orders.map((o) => (
+            <option key={o.id} value={o.id}>
+              {o.poNumber} – {o.client ?? ''}
+            </option>
+          ))}
+        </select>
+        <input className={field} placeholder="Filter mark / section / drawing" value={q} onChange={(e) => setQ(e.target.value)} />
+      </div>
+      {msg && <p className="rounded bg-slate-100 px-3 py-2 text-sm">{msg}</p>}
+      {!board ? (
+        <p className="text-sm text-slate-500">Loading…</p>
+      ) : (
+        <>
+          {board.missing.length > 0 && (
+            <div className="rounded border border-rose-200 bg-rose-50 px-3 py-2 text-sm">
+              <b className="text-rose-700">Approved drawing not available for {board.missing.length} Drawing No(s).</b>{' '}
+              <span className="text-slate-700">{board.missing.map((m) => `${m.drawingNo}${m.state === 'AWAITING_FILE' ? ' (in master, sheet awaited)' : ''} – ${m.marks} mark(s)`).join('; ')}</span>
+              <div className="text-xs text-slate-600">Production cards with these items cannot be released without an Admin override. Upload the sheet in Approved Drawing Library (File → upload).</div>
+            </div>
+          )}
+          <div className="overflow-auto rounded border bg-white">
+            <table className="min-w-full text-xs">
+              <thead className="sticky top-0 bg-slate-50 text-left text-slate-600">
+                <tr>
+                  {['Mark', 'Section', 'Member', 'BOM mm', 'Qty', 'Cut', 'Part drawing', 'Approved drawing', 'Forming / first-off', 'Plan cut mm'].map((h) => (
+                    <th key={h} className="px-2 py-1">{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <Row key={r.pieceId} r={r} orderId={board.orderId} edit={edit} busy={busy} run={run} />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function Row({ r, orderId, edit, busy, run }: { r: MarkBoardRow; orderId: number; edit: boolean; busy: boolean; run: (p: Promise<{ success: boolean; error?: string }>, ok: string) => Promise<void> }) {
+  const [blank, setBlank] = useState('');
+  const f = r.firstOff;
+  return (
+    <tr className={`border-t align-top ${r.approved?.state !== 'AVAILABLE' ? 'bg-rose-50/40' : ''}`}>
+      <td className="px-2 py-1 font-semibold">{r.markNo}</td>
+      <td className="px-2 py-1">{r.section ?? r.sectionKey}</td>
+      <td className="px-2 py-1">{r.description}</td>
+      <td className="px-2 py-1 text-right tabular-nums">{r.lengthMm}</td>
+      <td className="px-2 py-1 text-right tabular-nums">{r.totalQty}</td>
+      <td className={`px-2 py-1 text-right tabular-nums ${r.cutPcs > 0 ? 'font-semibold text-green-700' : 'text-slate-400'}`}>{r.cutPcs}</td>
+      <td className="px-2 py-1">{r.partDrawing ? <DrawingLink href={r.partDrawing.href} title="Generated part drawing">{`${r.partDrawing.drawingNo} r${r.partDrawing.revision}`}</DrawingLink> : <span className="text-amber-700">not generated</span>}</td>
+      <td className="px-2 py-1">
+        <ApprovedDrawingCell a={r.approved ? { ...r.approved, ref: r.approvalRef } : { drawingNo: r.drawingNo, revision: null, ref: null, href: null, state: 'MISSING' }} />
+      </td>
+      <td className="px-2 py-1">
+        <label className="mr-2 inline-flex items-center gap-1" title={f.flagSet ? 'Set by a user' : 'Default from the section / description'}>
+          <input type="checkbox" checked={f.needsForming} disabled={!edit || busy} onChange={(e) => run(setNeedsFormingAction(orderId, r.markNo, e.target.checked), `${r.markNo}: needs forming ${e.target.checked ? 'on' : 'off'}.`)} />
+          needs forming{!f.flagSet && <span className="text-slate-400"> (default)</span>}
+        </label>
+        {f.needsForming &&
+          (f.verifiedBlankMm ? (
+            <span className="text-green-700">
+              first-off OK: blank {f.verifiedBlankMm} mm ({f.sampleBy}, {f.sampleAt ? new Date(f.sampleAt).toLocaleDateString('en-IN') : ''})
+            </span>
+          ) : (
+            <span className="text-amber-700">first-off sample pending – batch locked (1 piece planned)</span>
+          ))}
+        {f.needsForming && edit && (
+          <span className="ml-2 inline-flex items-center gap-1">
+            <input className="h-7 w-20 rounded border px-1" placeholder="blank mm" inputMode="numeric" value={blank} onChange={(e) => setBlank(e.target.value)} />
+            <button className="rounded bg-blue-600 px-2 py-0.5 text-white disabled:opacity-50" disabled={busy || !blank} onClick={() => run(recordFirstOffAction(orderId, r.markNo, Number(blank), ''), `${r.markNo}: verified blank length ${blank} mm – batch unlocked.`)}>
+              {f.verifiedBlankMm ? 'Re-verify' : 'Verify sample'}
+            </button>
+          </span>
+        )}
+      </td>
+      <td className={`px-2 py-1 text-right tabular-nums ${r.planCutMm !== r.lengthMm ? 'font-semibold text-blue-700' : ''}`}>{r.planCutMm}</td>
+    </tr>
+  );
+}

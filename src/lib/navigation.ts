@@ -89,6 +89,7 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { key: 'daily-plan', label: 'Daily Plan', icon: ClipboardList, href: '/production/plan' },
       { key: 'production-daily', label: 'Production Entry', icon: Smartphone, href: '/production/daily' },
+      { key: 'part-drawings', label: 'Part & Approved Drawings', icon: DraftingCompass, href: '/production/drawings' },
       { key: 'production', label: 'Daily Production', icon: Factory, href: '/production' },
       { key: 'execution', label: 'Inspection & Dispatch', icon: Truck, href: '/execution' },
     ],

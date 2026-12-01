@@ -38,6 +38,8 @@ export function UploadDrawingDialog({
   const [revision, setRevision] = useState('');
   const [sheet, setSheet] = useState('');
   const [marks, setMarks] = useState('');
+  const [letterNo, setLetterNo] = useState('');
+  const [letterDate, setLetterDate] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -53,6 +55,8 @@ export function UploadDrawingDialog({
     form.set('revision', revision);
     form.set('sheet', sheet);
     form.set('marks', marks);
+    if (letterNo) form.set('approvalLetterNo', letterNo);
+    if (letterDate) form.set('approvalDate', letterDate);
     setBusy(true);
     setError('');
     const r = await uploadDrawingFileAction(form);
@@ -126,6 +130,23 @@ export function UploadDrawingDialog({
               </label>
               <input id="dw-marks" className={fieldCls} placeholder={kind === 'PRODUCTION' ? 'blank = item drawing' : 'blank = whole drawing'} value={marks} onChange={(e) => setMarks(e.target.value)} />
             </div>
+            {kind === 'APPROVED' && approvedDrawingId && (
+              <>
+                <div className="sm:col-span-2">
+                  <label className={labelCls} htmlFor="dw-letter">
+                    Approval letter no. (new revision only)
+                  </label>
+                  <input id="dw-letter" className={fieldCls} placeholder="blank = as the current revision" value={letterNo} onChange={(e) => setLetterNo(e.target.value)} />
+                </div>
+                <div>
+                  <label className={labelCls} htmlFor="dw-letter-date">
+                    Letter date
+                  </label>
+                  <input id="dw-letter-date" type="date" className={fieldCls} value={letterDate} onChange={(e) => setLetterDate(e.target.value)} />
+                </div>
+                <p className="text-[11px] text-slate-500 sm:col-span-3">A higher revision than the library row adds that revision to the approved drawing master and marks the older revision Superseded; linked parts then show the new one.</p>
+              </>
+            )}
           </div>
         )}
         <p className="text-[11px] text-slate-500">The file is linked to the BOM lines automatically. A newer revision of the same drawing and sheet marks the older one Superseded; links always open the latest.</p>

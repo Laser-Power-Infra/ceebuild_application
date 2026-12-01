@@ -52,7 +52,49 @@ export async function uploadDrawingFile(form: FormData, user: AuthUser) {
 
   const key = await archiveFile(`drawing-files/${orderId ? `order-${orderId}` : `library-${approvedDrawingId}`}`, file.name, Buffer.from(await file.arrayBuffer()), file.type);
   if (!key) throw new UserError('File storage is not configured on the server.');
-  return saveDrawingFile({ kind, orderId, approvedDrawingId, drawingNo, basisDrawingNo, revision, sheet, marks, fileName: file.name, s3Key: key, mimeType: file.type || null, sizeBytes: file.size, source: 'UPLOAD', orderDocumentId: null }, user);
+  // Approved drawing master (message 7, 01-12-2026): one row per drawing no. + revision. A sheet of a
+  // newer revision uploaded to a library drawing creates that revision's master row (header and BOM
+  // lines carried over, letter no. / date from the upload) and supersedes the older revisions.
+  let masterId = approvedDrawingId;
+  if (kind === 'APPROVED' && approvedDrawingId && lib && cmpRev(revision, lib.revision) < 0) {
+    masterId = await newMasterRevision(approvedDrawingId, revision, { letterNo: t(form.get('approvalLetterNo'), 200), letterDate: t(form.get('approvalDate'), 10) }, user);
+  }
+  return saveDrawingFile({ kind, orderId, approvedDrawingId: masterId, drawingNo, basisDrawingNo, revision, sheet, marks, fileName: file.name, s3Key: key, mimeType: file.type || null, sizeBytes: file.size, source: 'UPLOAD', orderDocumentId: null }, user);
+}
+
+/** New revision row of an approved drawing (copy of `fromId`), older APPROVED revisions -> SUPERSEDED. */
+async function newMasterRevision(fromId: number, revision: string, ref: { letterNo: string | null; letterDate: string | null }, user: AuthUser) {
+  if (ref.letterDate && !/^\d{4}-\d{2}-\d{2}$/.test(ref.letterDate)) throw new UserError('Approval date must be a date (YYYY-MM-DD).');
+  return prisma.$transaction(async (tx) => {
+    const d = await tx.approvedDrawing.findUnique({ where: { id: fromId }, include: { lines: true } });
+    if (!d) throw new UserError('Library drawing not found.');
+    const same = await tx.approvedDrawing.findUnique({ where: { drawingNo_revision: { drawingNo: d.drawingNo, revision } } });
+    const row =
+      same ??
+      (await tx.approvedDrawing.create({
+        data: {
+          utility: d.utility,
+          state: d.state,
+          itemType: d.itemType,
+          drawingNo: d.drawingNo,
+          revision,
+          approvalLetterNo: ref.letterNo ?? d.approvalLetterNo,
+          approvalDate: ref.letterDate ? new Date(`${ref.letterDate}T00:00:00Z`) : d.approvalDate,
+          status: 'APPROVED',
+          approvedByName: user.name,
+          approvedAt: new Date(),
+          remarks: `Revision ${revision} uploaded (from rev ${d.revision})`,
+          createdById: user.id,
+          createdByName: user.name,
+          lines: { create: d.lines.map(({ id: _id, drawingId: _d, ...l }) => l) },
+        },
+      }));
+    const r = await tx.approvedDrawing.updateMany({ where: { drawingNo: d.drawingNo, status: 'APPROVED', id: { not: row.id } }, data: { status: 'SUPERSEDED' } });
+    await tx.editLog.create({
+      data: { tableName: 'approved_drawings', recordId: row.id, fieldName: same ? 'status' : 'ALL_FIELDS', oldValue: same ? same.status : 'NONE (New Record)', newValue: JSON.stringify({ drawingNo: d.drawingNo, revision, from: d.revision, letterNo: ref.letterNo, letterDate: ref.letterDate, superseded: r.count }), ...auditUser(user) },
+    });
+    return row.id;
+  });
 }
 
 interface NewFile {

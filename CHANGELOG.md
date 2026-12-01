@@ -2,6 +2,17 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-02
+
+- **Approved drawing on every part drawing / production card + first-off sample gate (Puja 01-12-2026, message 7).** Migration `20261202100000_approved_drawing_gate`.
+  - Approved drawing master = the existing Approved Drawing Library (`approved_drawings`: drawing no. + revision unique, client (utility), letter no. / date, status Approved / Superseded) with its sheet in `drawing_files` kind APPROVED (S3). No parallel table. Uploading a sheet with a higher revision to a library drawing now adds that revision's master row (header + BOM lines carried over, letter no. / date from the upload dialog) and marks older revisions Superseded. Library rows with no sheet show "awaiting file" in red.
+  - Link key = Drawing No. of the BOM line (`Drawing` column, else the drawing prefix of the mark) – `src/lib/drawingmap/approvedRef.ts` (pure, tested) + `src/modules/drawingmap/server/approvedRefs.ts`. Only the latest approved revision is shown.
+  - Shown on: new screen **Execution → Part & Approved Drawings** (`/production/drawings`, per order: part drawing + approved drawing (no., rev, letter ref) per mark; angle / channel marks already cut first; list of Drawing Nos. without an approved sheet); Daily Plan production card lines (+ card PDF: approved ref per item, approved sheets appended after the part drawings); Order → BOM tab: new **Drawing** column with both links.
+  - Missing flag: red "Approved drawing not available" on those screens and the card PDF. Release of a daily plan is refused while a card has such an item, unless an Admin records an override on that card (reason, who, when on `production_card`, logged in `edit_logs`).
+  - First-off sample (forming items): per-mark "needs forming" flag (`mark_first_off`; default = flat / strip section or bend / bent / clamp / radius / forming in the description; editable). Until Satya enters the verified blank length on one sample, the daily plan puts only 1 piece of that mark on cards; afterwards the batch unlocks and the verified blank length is the mark's cut length in the cutting plan (card shows "cut at the verified blank length").
+  - `scripts/lanarsy_approved_drawings.ts` (`--dry` supported): registers the Lanarsy SBPDCL drawing nos. in the master where missing (SBPDCL letter 2333 dt 28-07-2025), fills blank letter no. / date, prints the Drawing Nos. still without an approved sheet.
+  - Test: `node --import tsx --test tests/approvedRef.test.ts`; open `/production/drawings` (Lanarsy order #2), Order #2 → BOM tab, Daily Plan → generate cards for an angle section → card shows the red flag → Release refused → Admin override → Release.
+
 ## 2026-12-01
 
 - **Vendor master + automatic discrepancy notice to the vendor at material receipt (Puja 01-12-2026; Bineet + LCC plates 30-11).**

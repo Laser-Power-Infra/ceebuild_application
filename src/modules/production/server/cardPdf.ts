@@ -20,10 +20,12 @@ export async function cardPdf(q: { cardId?: number | null; planId?: number | nul
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
   const machineCodes = new Map<string, string>();
   for (const c of cards) await drawCard(doc, c, font, bold, machineCodes);
-  // Part drawings (each file once), after the cards.
-  const fileIds = [...new Set(cards.flatMap((c) => c.lines.map((l) => l.partDrawingFileId).filter((x): x is number => !!x)))];
+  // Part drawings, then the approved drawings (each file once), after the cards.
+  const approvedIds = cards.flatMap((c) => c.lines.map((l) => (l.approved.state === 'AVAILABLE' && l.approved.href ? Number(new URLSearchParams(l.approved.href.split('?')[1]).get('id')) : 0)));
+  const fileIds = [...new Set([...cards.flatMap((c) => c.lines.map((l) => l.partDrawingFileId)), ...approvedIds].filter((x): x is number => !!x))];
   if (fileIds.length && s3Configured) {
-    const files = await prisma.drawingFile.findMany({ where: { id: { in: fileIds } }, select: { id: true, s3Key: true, fileName: true } });
+    const rows = await prisma.drawingFile.findMany({ where: { id: { in: fileIds } }, select: { id: true, s3Key: true, fileName: true } });
+    const files = fileIds.map((id) => rows.find((r) => r.id === id)).filter((r): r is (typeof rows)[number] => !!r);
     for (const f of files) {
       if (!/\.pdf$/i.test(f.fileName)) continue;
       const obj = await getObject(f.s3Key).catch(() => null);
@@ -49,6 +51,12 @@ async function drawCard(doc: PDFDocument, c: CardView, font: PDFFont, bold: PDFF
   page.drawText(safe(c.cardNo), { x: 650, y: 559, size: 18, font: bold });
   text(`PRODUCTION CARD ${c.cardNo}`, 30, 16, bold);
   y -= 20;
+  const red = rgb(0.8, 0, 0);
+  const gaps = c.lines.filter((l) => l.approved.state !== 'AVAILABLE').length;
+  if (gaps) {
+    page.drawText(safe(c.drawingOverride ? `Approved drawing not available for ${gaps} item(s) - released on Admin override by ${c.drawingOverride.by} (${c.drawingOverride.at.slice(0, 10)}): ${c.drawingOverride.reason ?? ''}`.slice(0, 150) : `Approved drawing not available for ${gaps} item(s) - card cannot be released without Admin override`), { x: 30, y, size: 9, font: bold, color: red });
+    y -= 14;
+  }
   text(`Date ${c.cardDate} | Plan ${c.planNo} (${c.planStatus}) | Section ${c.sectionLabel} | Bar ${c.barLengthMm} mm | Bars ${c.barsUsed} | Pieces ${c.pieces} | Scrap ${c.scrapPct}% (${c.scrapMm} mm/bar)`, 30, 10);
   y -= 18;
   text('Cutting pattern:', 30, 10, bold);
@@ -77,6 +85,10 @@ async function drawCard(doc: PDFDocument, c: CardView, font: PDFFont, bold: PDFF
     text(String(l.plannedPcs), cols[4], 8);
     text(l.route.map((r) => r.label).join(' > ').slice(0, 55), cols[5], 8);
     text(l.partDrawingFileId ? 'attached (after cards)' : 'MISSING', cols[6], 8);
+    y -= 11;
+    const a = l.approved;
+    if (a.state === 'AVAILABLE') text(`Approved drawing: ${a.drawingNo} rev ${a.revision ?? '-'}${a.ref ? ` | ${a.ref}` : ''} | attached after the part drawings`.slice(0, 160), cols[0] + 6, 7);
+    else page.drawText(safe(`Approved drawing not available${a.drawingNo ? ` (${a.drawingNo}${a.state === 'AWAITING_FILE' ? `, rev ${a.revision ?? '-'} approved${a.ref ? ` ${a.ref}` : ''} - sheet not uploaded` : ''})` : ' (no drawing no. on the BOM line)'}`.slice(0, 160)), { x: cols[0] + 6, y, size: 7, font: bold, color: red });
     if (l.client || l.routeHold) {
       y -= 11;
       text(`${(l.client ?? '').slice(0, 60)}${l.routeHold ? `   ! ${l.routeHold}` : ''}`.slice(0, 160), cols[0] + 6, 7);

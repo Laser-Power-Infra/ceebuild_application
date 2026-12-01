@@ -2699,6 +2699,27 @@ model DailyPlanLine {
   @@map("daily_plan_line")
 }
 
+// First-off sample for forming items (flats, clamps, bent, large-radius parts), per order + mark
+// (Puja 01-12-2026, message 7). needs_forming null = default from the section / description. The batch
+// is planned only after the verified blank length is entered; it then is the cut length of the mark.
+model MarkFirstOff {
+  id              Int       @id @default(autoincrement())
+  orderId         Int       @map("order_id")
+  markNo          String    @map("mark_no")
+  needsForming    Boolean?  @map("needs_forming")
+  verifiedBlankMm Int?      @map("verified_blank_mm")
+  // BOM cut length when the sample was verified.
+  bomLengthMm     Int?      @map("bom_length_mm")
+  sampleBy        String?   @map("sample_by")
+  sampleAt        DateTime? @map("sample_at") @db.Timestamptz(6)
+  remarks         String?
+  updatedBy       String?   @map("updated_by")
+  updatedAt       DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([orderId, markNo], map: "mark_first_off_order_mark_key")
+  @@map("mark_first_off")
+}
+
 model PlanCard {
   id             Int           @id @default(autoincrement()) @map("card_id")
   cardNo         String        @unique @map("card_no")
@@ -2721,6 +2742,10 @@ model PlanCard {
   status         String        @default("OPEN")
   createdAt      DateTime      @default(now()) @map("created_at")
   closedAt       DateTime?     @map("closed_at")
+  // Admin (Puja) override to release a card with an item that has no approved drawing (message 7, 01-12-2026).
+  drawingOverrideBy     String?   @map("drawing_override_by")
+  drawingOverrideAt     DateTime? @map("drawing_override_at") @db.Timestamptz(6)
+  drawingOverrideReason String?   @map("drawing_override_reason")
 
   lines PlanCardLine[]
   ops   CardOperation[]

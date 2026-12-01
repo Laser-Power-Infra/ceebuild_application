@@ -1,0 +1,111 @@
+import { cmpRev, drawingKey } from './mapping';
+import { fileLink } from './links';
+
+// Approved drawing behind a part drawing (Puja's mail 01-12-2026, message 7). Link key = the Drawing
+// No. of the BOM line; nothing is linked by hand per part. The approved drawing master is
+// approved_drawings (one row per drawing no. + revision, client, letter no. / date, status) and the
+// file is the CURRENT drawing_files row of kind APPROVED. Only the latest approved revision is shown.
+
+export interface MasterRow {
+  id: number;
+  drawingNo: string;
+  revision: string;
+  status: string;
+  utility: string;
+  approvalLetterNo: string | null;
+  approvalDate: string | null;
+}
+
+export interface ApprovedFileRow {
+  id: number;
+  drawingNo: string;
+  revision: string;
+  status: string;
+  orderId: number | null;
+}
+
+/** AVAILABLE = approved sheet uploaded; AWAITING_FILE = in the master, no sheet yet; MISSING = not in the master, no sheet. */
+export type ApprovedState = 'AVAILABLE' | 'AWAITING_FILE' | 'MISSING';
+
+export interface ApprovedRef {
+  drawingNo: string;
+  revision: string | null;
+  client: string | null;
+  letterNo: string | null;
+  letterDate: string | null;
+  /** In-app link to the approved sheet (latest revision), null when not uploaded. */
+  href: string | null;
+  fileId: number | null;
+  state: ApprovedState;
+}
+
+export const NOT_AVAILABLE = 'Approved drawing not available';
+
+/** Approval reference text: "SBPDCL letter 2333 dt 28-07-2025". */
+export function approvalRefText(r: Pick<ApprovedRef, 'letterNo' | 'letterDate'>) {
+  if (!r.letterNo && !r.letterDate) return null;
+  const d = r.letterDate ? r.letterDate.split('-').reverse().join('-') : null;
+  return [r.letterNo, d ? `dt ${d}` : null].filter(Boolean).join(' ');
+}
+
+/**
+ * Latest approved revision of a drawing no. with its sheet. The master row is the highest APPROVED
+ * revision; the file is the CURRENT approved file of the highest revision (library or this order).
+ */
+export function pickApprovedRef(drawingNo: string, masters: MasterRow[], files: ApprovedFileRow[], orderId: number | null = null): ApprovedRef {
+  const k = drawingKey(drawingNo);
+  const ms = masters.filter((m) => drawingKey(m.drawingNo) === k && m.status === 'APPROVED').sort((a, b) => cmpRev(a.revision, b.revision));
+  const fs = files
+    .filter((f) => drawingKey(f.drawingNo) === k && f.status === 'CURRENT' && (f.orderId === null || f.orderId === orderId))
+    .sort((a, b) => cmpRev(a.revision, b.revision) || (a.orderId === null ? 1 : 0) - (b.orderId === null ? 1 : 0) || b.id - a.id);
+  const m = ms[0] ?? null;
+  // A sheet older than the approved master revision is not the approved drawing.
+  const f = fs.find((x) => !m || cmpRev(x.revision, m.revision) <= 0) ?? null;
+  return {
+    drawingNo: m?.drawingNo ?? f?.drawingNo ?? drawingNo,
+    revision: m?.revision ?? f?.revision ?? null,
+    client: m?.utility ?? null,
+    letterNo: m?.approvalLetterNo ?? null,
+    letterDate: m?.approvalDate ?? null,
+    href: f ? fileLink(f.id) : null,
+    fileId: f?.id ?? null,
+    state: f ? 'AVAILABLE' : m ? 'AWAITING_FILE' : 'MISSING',
+  };
+}
+
+// ---------------------------------------------------------------- first-off sample (forming items)
+
+/**
+ * Default of the per-mark "needs forming" flag: flats / strips, or a description that says bent,
+ * bend, clamp, radius, forming or "U" bolt type shapes. Editable per mark.
+ */
+export function needsFormingDefault(sectionKey: string | null | undefined, section: string | null | undefined, description: string | null | undefined): boolean {
+  const s = `${sectionKey ?? ''} ${section ?? ''}`.toUpperCase();
+  if (/BOLT|NUT|WASHER/.test(s)) return false;
+  if (/FLAT|STRIP/.test(s) || /^(F|FL|MSF)\d/.test(s.trim())) return true;
+  return /\b(BEND|BENT|BENDING|CLAMP|RADIUS|FORM(ED|ING)?|CURVED|ROLLED)\b/i.test(description ?? '');
+}
+
+export interface FirstOffState {
+  needsForming: boolean;
+  verifiedBlankMm: number | null;
+}
+
+/** Cut length the cutting plan uses: the verified blank length once the first-off sample is done. */
+export const planCutLength = (bomLengthMm: number, f: FirstOffState | undefined) => (f?.needsForming && f.verifiedBlankMm ? f.verifiedBlankMm : bomLengthMm);
+
+/**
+ * Pieces the plan may still put on cards for a mark. Forming item without a verified blank length:
+ * one sample piece only (less anything already cut / on cards); the batch unlocks after verification.
+ */
+export function gatedOpen(open: number, f: FirstOffState | undefined, alreadyCutOrCarded: number): number {
+  if (!f?.needsForming || f.verifiedBlankMm) return open;
+  return Math.max(0, Math.min(open, 1 - alreadyCutOrCarded));
+}
+
+/** Angle / channel marks first (already cut ones on top), then the rest; mark order inside. */
+export function sortForShop<T extends { sectionKey: string | null; cutPcs: number; markNo: string }>(rows: T[]): T[] {
+  const ac = (k: string | null) => /^(ISA|ISMC|ISJC|ISLC|L\d|C\d|MC)/i.test(k ?? '');
+  const rank = (r: T) => (ac(r.sectionKey) && r.cutPcs > 0 ? 0 : r.cutPcs > 0 ? 1 : ac(r.sectionKey) ? 2 : 3);
+  return [...rows].sort((a, b) => rank(a) - rank(b) || a.markNo.localeCompare(b.markNo, undefined, { numeric: true }));
+}

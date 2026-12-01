@@ -14,6 +14,8 @@ import {
   savePlanAction,
   setOperationMachineAction,
 } from '@/app/actions/dailyPlan';
+import { overrideCardDrawingAction } from '@/app/actions/approvedDrawings';
+import { ApprovedDrawingCell } from '@/modules/drawingmap/ui/ApprovedDrawingCell';
 import { patternText } from '@/lib/planning/dailyPlan';
 import type { DayReport, EntryMachine, ExceptionRow, PlanOptions, PlanView } from '../dailyPlanTypes';
 
@@ -184,6 +186,28 @@ export function DailyPlanPage({ role }: { role: string }) {
                     <b className="text-base">{c.cardNo}</b>
                     <span>{c.sectionLabel} · bar {c.barLengthMm} mm · {c.barsUsed} bar(s) · {c.pieces} pcs · scrap {c.scrapPct}% ({c.scrapMm} mm/bar)</span>
                     <span className="text-xs text-slate-500">{c.status}</span>
+                    {c.lines.some((l) => l.approved.state !== 'AVAILABLE') &&
+                      (c.drawingOverride ? (
+                        <span className="rounded bg-amber-50 px-2 py-0.5 text-xs text-amber-800" title={c.drawingOverride.reason ?? ''}>
+                          Approved drawing missing – released on override by {c.drawingOverride.by} ({new Date(c.drawingOverride.at).toLocaleString('en-IN')}): {c.drawingOverride.reason}
+                        </span>
+                      ) : (
+                        <span className="rounded bg-rose-50 px-2 py-0.5 text-xs font-semibold text-rose-700">
+                          Approved drawing not available – cannot be released
+                          {admin && p.status === 'DRAFT' && (
+                            <button
+                              className="ml-2 rounded bg-rose-600 px-2 py-0.5 text-white"
+                              disabled={busy}
+                              onClick={() => {
+                                const why = window.prompt(`Override for ${c.cardNo}: reason for releasing without the approved drawing?`);
+                                if (why && why.trim()) run(overrideCardDrawingAction(c.id, why), () => `${c.cardNo}: override recorded.`);
+                              }}
+                            >
+                              Admin override
+                            </button>
+                          )}
+                        </span>
+                      ))}
                     <a className="ml-auto text-blue-700 underline" href={`/api/production/cards/pdf?card=${c.id}`} target="_blank" rel="noreferrer">print</a>
                   </div>
                   <div className="mt-1 text-xs text-slate-700">Pattern: {c.pattern.map((x, k) => <span key={k} className="mr-3">{x.bars} bar(s) [{patternText(x.cuts)}] scrap {x.scrapPct}%</span>)}</div>
@@ -202,7 +226,7 @@ export function DailyPlanPage({ role }: { role: string }) {
                           <td>{l.route.map((r) => r.label).join(' → ')}{l.routeHold && <div className="text-amber-700">{l.routeHold}</div>}</td>
                           <td>
                             {l.partDrawingFileId ? <a className="text-blue-700 underline" href={`/api/drawings/open?id=${l.partDrawingFileId}`} target="_blank" rel="noreferrer">part drg</a> : <span className="text-amber-700">no part drg</span>}
-                            {l.approvedDrawingNo && <> · <a className="text-blue-700 underline" href={`/api/drawings/open?kind=APPROVED&no=${encodeURIComponent(l.approvedDrawingNo)}`} target="_blank" rel="noreferrer">approved</a></>}
+                            <ApprovedDrawingCell a={l.approved} />
                           </td>
                           <td className="text-slate-500">{l.priorityNote}</td>
                         </tr>

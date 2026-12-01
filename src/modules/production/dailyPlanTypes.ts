@@ -56,6 +56,8 @@ export interface CardLineView {
   kg: number | null;
   partDrawingFileId: number | null;
   approvedDrawingNo: string | null;
+  /** Approved drawing of the line's Drawing No. (latest approved revision); state != AVAILABLE = "Approved drawing not available". */
+  approved: { drawingNo: string | null; revision: string | null; ref: string | null; href: string | null; state: 'AVAILABLE' | 'AWAITING_FILE' | 'MISSING' };
   route: { op: string; label: string }[];
   routeSource: string | null;
   routeHold: string | null;
@@ -78,6 +80,8 @@ export interface CardView {
   scrapPct: number;
   pieces: number;
   status: string;
+  /** Admin override to release without an approved drawing (who, when, reason). */
+  drawingOverride: { by: string | null; at: string; reason: string | null } | null;
   lines: CardLineView[];
   ops: CardOpView[];
 }

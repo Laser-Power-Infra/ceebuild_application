@@ -9,6 +9,10 @@ import { confirmBomAction, currentUploadAction, listPiecesAction, listPiecesFace
 import { FLAGS, PIECE_COLUMNS, type PieceRow, type PiecesMeta } from '../columns';
 import type { UploadSummary } from '../server/query';
 import { BomImport } from './BomImport';
+import { markBoardAction } from '@/app/actions/approvedDrawings';
+import type { MarkBoardRow } from '@/modules/drawingmap/server/approvedRefs';
+import { DrawingLink } from '@/modules/drawingmap/ui/DrawingLink';
+import { ApprovedDrawingCell } from '@/modules/drawingmap/ui/ApprovedDrawingCell';
 
 export function BomTab({ orderId, role, quotedMt, onChanged }: { orderId: number; role: string; quotedMt: number | null; onChanged: () => void }) {
   const canEdit = role === 'Admin' || role === 'User';
@@ -18,6 +22,8 @@ export function BomTab({ orderId, role, quotedMt, onChanged }: { orderId: number
   const [confirming, setConfirming] = useState(false);
   const [note, setNote] = useState('');
   const [reload, setReload] = useState(0);
+  // Drawing column (Puja 01-12-2026, message 7): part drawing + approved drawing per BOM line.
+  const [drg, setDrg] = useState<Map<number, MarkBoardRow>>(new Map());
 
   const refresh = useCallback(async () => {
     const r = await currentUploadAction(orderId);
@@ -27,13 +33,33 @@ export function BomTab({ orderId, role, quotedMt, onChanged }: { orderId: number
   useEffect(() => {
     void refresh();
   }, [refresh]);
+  useEffect(() => {
+    void markBoardAction(orderId).then((r) => r.success && setDrg(new Map(r.data.rows.map((x) => [x.pieceId, x]))));
+  }, [orderId, reload]);
 
   const scope = useMemo(() => (upload ? { uploadId: String(upload.id) } : undefined), [upload]);
   const locked = upload?.status === 'CORRECT';
-  const columns = useMemo(
-    () => PIECE_COLUMNS.map((c) => (c.edit ? { ...c, canEdit: () => canEdit && !locked } : c)),
-    [canEdit, locked],
-  );
+  const columns = useMemo(() => {
+    const cols = PIECE_COLUMNS.map((c) => (c.edit ? { ...c, canEdit: () => canEdit && !locked } : c));
+    const drawing = {
+      key: 'drawing',
+      label: 'Drawing',
+      kind: 'text' as const,
+      width: 300,
+      render: (row: PieceRow) => {
+        const d = drg.get(row.id);
+        if (!d) return <span className="text-slate-400">–</span>;
+        return (
+          <div className="flex flex-col gap-0.5 text-[11px]">
+            {d.partDrawing ? <DrawingLink href={d.partDrawing.href} title="Generated part drawing">{`Part drawing ${d.partDrawing.drawingNo} r${d.partDrawing.revision}`}</DrawingLink> : <span className="text-amber-700">Part drawing not generated</span>}
+            <ApprovedDrawingCell a={d.approved ? { ...d.approved, ref: d.approvalRef } : { drawingNo: d.drawingNo, revision: null, ref: null, href: null, state: 'MISSING' }} />
+          </div>
+        );
+      },
+    };
+    const at = cols.findIndex((c) => c.key === 'section');
+    return [...cols.slice(0, at), drawing, ...cols.slice(at)];
+  }, [canEdit, locked, drg]);
 
   const afterChange = () => {
     void refresh();

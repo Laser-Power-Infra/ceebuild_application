@@ -1,0 +1,247 @@
+import 'server-only';
+import { Prisma } from '@prisma/client';
+import { prisma } from '@/lib/prisma';
+import { UserError } from '@/lib/actionResult';
+import type { AuthUser } from '@/lib/auth/server';
+import { drawingKey } from '@/lib/drawingmap/mapping';
+import { fileLink } from '@/lib/drawingmap/links';
+import { splitMark } from '@/lib/planning/jobSteps';
+import { NOT_AVAILABLE, approvalRefText, needsFormingDefault, pickApprovedRef, planCutLength, sortForShop, type ApprovedRef } from '@/lib/drawingmap/approvedRef';
+import { audit, type Tx } from '@/modules/rm/server/common';
+
+// Approved drawing behind every part drawing / production card line (Puja 01-12-2026, message 7).
+// Link key = Drawing No. of the BOM line, resolved here; nothing is linked by hand per part.
+
+type Db = Tx | typeof prisma;
+const ymd = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
+const upper = (s: string) => s.trim().toUpperCase();
+
+/** Drawing No. of a BOM line: the Drawing column of the BOM, else the drawing prefix of the mark ("EPC-PD-2023-HT-011/R01"). */
+export function pieceDrawingNo(markNo: string | null, raw: unknown, lengthMm: number | null = null): string | null {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const hint = [r.Drawing, r.drawing, r['Drawing No'], r['Drawing no'], r.drawingNo].find((v) => typeof v === 'string' && v.trim()) as string | undefined;
+  if (hint) return hint.trim();
+  return markNo ? splitMark(markNo, lengthMm).drawingNo : null;
+}
+
+/** Latest approved drawing (master row + sheet) for each drawing no.; keyed by drawingKey. */
+export async function approvedRefs(nos: (string | null | undefined)[], orderId: number | null = null, db: Db = prisma): Promise<Map<string, ApprovedRef>> {
+  const list = [...new Set(nos.filter((n): n is string => !!n && !!n.trim()))];
+  const out = new Map<string, ApprovedRef>();
+  if (!list.length) return out;
+  const keys = new Set(list.map(drawingKey));
+  // Drawing nos. differ in spacing / punctuation: compare by key in memory (the master is small).
+  const [masters, files] = await Promise.all([
+    db.approvedDrawing.findMany({ where: { status: { in: ['APPROVED', 'SUPERSEDED'] } }, select: { id: true, drawingNo: true, revision: true, status: true, utility: true, approvalLetterNo: true, approvalDate: true } }),
+    db.drawingFile.findMany({ where: { kind: 'APPROVED', status: 'CURRENT', OR: [{ orderId: null }, ...(orderId ? [{ orderId }] : [])] }, select: { id: true, drawingNo: true, revision: true, status: true, orderId: true } }),
+  ]);
+  const ms = masters.filter((m) => keys.has(drawingKey(m.drawingNo))).map((m) => ({ ...m, approvalDate: ymd(m.approvalDate) }));
+  const fs = files.filter((f) => keys.has(drawingKey(f.drawingNo)));
+  for (const n of list) out.set(drawingKey(n), pickApprovedRef(n, ms, fs, orderId));
+  return out;
+}
+
+/** Current production (part) drawing file per order + mark (latest CURRENT file listing the mark). */
+export async function partDrawingFilesFor(orderIds: number[], db: Db = prisma) {
+  const files = orderIds.length ? await db.drawingFile.findMany({ where: { orderId: { in: orderIds }, kind: 'PRODUCTION', status: 'CURRENT' }, orderBy: { id: 'desc' }, select: { id: true, orderId: true, marks: true, drawingNo: true, revision: true } }) : [];
+  const out = new Map<string, { id: number; drawingNo: string; revision: string }>();
+  for (const f of files)
+    for (const m of String(f.marks ?? '').split(',').map(upper).filter(Boolean)) {
+      const k = `${f.orderId}|${m}`;
+      if (!out.has(k)) out.set(k, { id: f.id, drawingNo: f.drawingNo, revision: f.revision });
+    }
+  return out;
+}
+
+// ---------------------------------------------------------------- first-off sample (forming items)
+
+export interface FirstOff {
+  needsForming: boolean;
+  /** true = set by a user, false = default from section / description. */
+  flagSet: boolean;
+  verifiedBlankMm: number | null;
+  sampleBy: string | null;
+  sampleAt: string | null;
+}
+
+/** First-off state per "orderId|MARK" for the given marks (default needs-forming from section / description). */
+export async function firstOffFor(rows: { orderId: number; markNo: string; sectionKey: string | null; section?: string | null; description: string | null }[], db: Db = prisma) {
+  const orderIds = [...new Set(rows.map((r) => r.orderId))];
+  const saved = orderIds.length ? await db.markFirstOff.findMany({ where: { orderId: { in: orderIds } } }) : [];
+  const by = new Map(saved.map((s) => [`${s.orderId}|${upper(s.markNo)}`, s]));
+  const out = new Map<string, FirstOff>();
+  for (const r of rows) {
+    const k = `${r.orderId}|${upper(r.markNo)}`;
+    if (out.has(k)) continue;
+    const s = by.get(k);
+    out.set(k, {
+      needsForming: s?.needsForming ?? needsFormingDefault(r.sectionKey, r.section ?? null, r.description),
+      flagSet: s?.needsForming !== null && s?.needsForming !== undefined,
+      verifiedBlankMm: s?.verifiedBlankMm ?? null,
+      sampleBy: s?.sampleBy ?? null,
+      sampleAt: s?.sampleAt?.toISOString() ?? null,
+    });
+  }
+  return out;
+}
+
+async function bomPieceOf(orderId: number, markNo: string) {
+  const u = await prisma.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true } });
+  const p = u ? await prisma.bomPiece.findFirst({ where: { uploadId: u.id, markNo: { equals: markNo.trim(), mode: 'insensitive' } }, select: { markNo: true, lengthMm: true, sectionKey: true, section: true, description: true } }) : null;
+  if (!p) throw new UserError(`Mark ${markNo} is not on the order's BOM.`);
+  return p;
+}
+
+/** Per-mark "needs forming" flag (editable; null default from the section / description). */
+export async function setNeedsForming(orderId: number, markNo: string, on: boolean, user: AuthUser) {
+  const p = await bomPieceOf(orderId, markNo);
+  const mark = p.markNo!.trim();
+  return prisma.$transaction(async (tx) => {
+    const old = await tx.markFirstOff.findUnique({ where: { orderId_markNo: { orderId, markNo: mark } } });
+    const row = await tx.markFirstOff.upsert({ where: { orderId_markNo: { orderId, markNo: mark } }, create: { orderId, markNo: mark, needsForming: on, updatedBy: user.name }, update: { needsForming: on, updatedBy: user.name, updatedAt: new Date() } });
+    await audit(tx, user, 'mark_first_off', row.id, 'needs_forming', old?.needsForming ?? 'default', on);
+    return { id: row.id };
+  });
+}
+
+/**
+ * First-off sample: Satya made one sample, formed it and measured the blank length. The batch of the
+ * mark unlocks and the verified blank length becomes its cut length in the cutting (daily) plan.
+ */
+export async function recordFirstOff(orderId: number, markNo: string, blankMm: unknown, remarks: unknown, user: AuthUser) {
+  const mm = Number(blankMm);
+  if (!Number.isInteger(mm) || mm < 10 || mm > 20000) throw new UserError('Enter the verified blank length in whole mm.');
+  const p = await bomPieceOf(orderId, markNo);
+  const mark = p.markNo!.trim();
+  const note = String(remarks ?? '').trim().slice(0, 500) || null;
+  return prisma.$transaction(async (tx) => {
+    const old = await tx.markFirstOff.findUnique({ where: { orderId_markNo: { orderId, markNo: mark } } });
+    const data = { verifiedBlankMm: mm, bomLengthMm: p.lengthMm, sampleBy: user.name, sampleAt: new Date(), remarks: note, updatedBy: user.name, updatedAt: new Date() };
+    const row = await tx.markFirstOff.upsert({ where: { orderId_markNo: { orderId, markNo: mark } }, create: { orderId, markNo: mark, needsForming: true, ...data }, update: { needsForming: true, ...data } });
+    await audit(tx, user, 'mark_first_off', row.id, 'verified_blank_mm', old?.verifiedBlankMm ?? null, { mm, bomLengthMm: p.lengthMm, remarks: note });
+    return { id: row.id, cutLengthMm: mm };
+  });
+}
+
+// ---------------------------------------------------------------- production / drawing screen
+
+export interface MarkBoardRow {
+  pieceId: number;
+  markNo: string;
+  section: string | null;
+  sectionKey: string | null;
+  description: string | null;
+  lengthMm: number | null;
+  totalQty: number | null;
+  cutPcs: number;
+  drawingNo: string | null;
+  approved: ApprovedRef | null;
+  approvalRef: string | null;
+  partDrawing: { href: string; drawingNo: string; revision: string } | null;
+  firstOff: FirstOff;
+  /** Cut length the cutting plan uses (verified blank length for a verified forming item). */
+  planCutMm: number | null;
+}
+
+export interface MarkBoard {
+  orderId: number;
+  poNumber: string;
+  client: string | null;
+  bomStatus: string | null;
+  rows: MarkBoardRow[];
+  /** Drawing nos. of the BOM without an approved sheet. */
+  missing: { drawingNo: string; state: string; marks: number }[];
+}
+
+/** Part drawing + approved drawing per mark of an order's current BOM; cut angle / channel marks first. */
+export async function markBoard(orderId: number): Promise<MarkBoard> {
+  const order = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, poNumber: true, client: true } });
+  if (!order) throw new UserError('Order not found.');
+  const u = await prisma.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true, status: true } });
+  if (!u) return { orderId, poNumber: order.poNumber, client: order.client, bomStatus: null, rows: [], missing: [] };
+  const pieces = await prisma.bomPiece.findMany({ where: { uploadId: u.id }, orderBy: { rowNo: 'asc' }, select: { id: true, markNo: true, section: true, sectionKey: true, description: true, lengthMm: true, totalQty: true, raw: true } });
+  const ps = pieces.filter((p) => p.markNo?.trim());
+  const cut = await prisma.$queryRaw<{ mark: string; pieces: number }[]>(Prisma.sql`SELECT upper(btrim(mark_no)) AS mark, coalesce(sum(pieces), 0)::int AS pieces
+    FROM production_entries WHERE operation IN ('CROPPING', 'SHEARING') AND order_id = ${orderId} GROUP BY 1`);
+  const cutBy = new Map(cut.map((c) => [c.mark, c.pieces]));
+  const nos = ps.map((p) => pieceDrawingNo(p.markNo, p.raw, p.lengthMm));
+  const [refs, parts, fo] = await Promise.all([
+    approvedRefs(nos, orderId),
+    partDrawingFilesFor([orderId]),
+    firstOffFor(ps.map((p) => ({ orderId, markNo: p.markNo!, sectionKey: p.sectionKey, section: p.section, description: p.description }))),
+  ]);
+  const rows: MarkBoardRow[] = ps.map((p, i) => {
+    const no = nos[i];
+    const a = no ? (refs.get(drawingKey(no)) ?? null) : null;
+    const pd = parts.get(`${orderId}|${upper(p.markNo!)}`);
+    const f = fo.get(`${orderId}|${upper(p.markNo!)}`)!;
+    return {
+      pieceId: p.id,
+      markNo: p.markNo!.trim(),
+      section: p.section,
+      sectionKey: p.sectionKey,
+      description: p.description,
+      lengthMm: p.lengthMm,
+      totalQty: p.totalQty?.toNumber() ?? null,
+      cutPcs: cutBy.get(upper(p.markNo!)) ?? 0,
+      drawingNo: no,
+      approved: a,
+      approvalRef: a ? approvalRefText(a) : null,
+      partDrawing: pd ? { href: fileLink(pd.id), drawingNo: pd.drawingNo, revision: pd.revision } : null,
+      firstOff: f,
+      planCutMm: p.lengthMm ? planCutLength(p.lengthMm, f) : null,
+    };
+  });
+  const miss = new Map<string, { drawingNo: string; state: string; marks: number }>();
+  for (const r of rows) {
+    if (r.approved?.state === 'AVAILABLE') continue;
+    const k = drawingKey(r.drawingNo) || '(none)';
+    const m = miss.get(k) ?? { drawingNo: r.drawingNo ?? '(no drawing no. on the BOM line)', state: r.approved?.state ?? 'MISSING', marks: 0 };
+    m.marks++;
+    miss.set(k, m);
+  }
+  return { orderId, poNumber: order.poNumber, client: order.client, bomStatus: u.status, rows: sortForShop(rows), missing: [...miss.values()].sort((a, b) => a.drawingNo.localeCompare(b.drawingNo, undefined, { numeric: true })) };
+}
+
+/** Orders with a BOM, for the screen's order picker (open orders first). */
+export async function boardOrders() {
+  const rows = await prisma.$queryRaw<{ id: number; poNumber: string; client: string | null }[]>(Prisma.sql`SELECT o.id, o.po_number AS "poNumber", o.client FROM orders o
+    WHERE o.cancel_status IS NULL AND EXISTS (SELECT 1 FROM bom_uploads u WHERE u.order_id = o.id) ORDER BY o.id DESC`);
+  return rows;
+}
+
+// ---------------------------------------------------------------- production card release gate
+
+/** Card lines whose approved drawing is not available (no sheet), per card id. */
+export async function cardDrawingGaps(cardIds: number[], db: Db = prisma): Promise<Map<number, string[]>> {
+  const lines = cardIds.length ? await db.planCardLine.findMany({ where: { cardId: { in: cardIds } }, select: { cardId: true, orderId: true, markNo: true, approvedDrawingNo: true } }) : [];
+  const out = new Map<number, string[]>();
+  const byOrder = new Map<number, typeof lines>();
+  for (const l of lines) byOrder.set(l.orderId, [...(byOrder.get(l.orderId) ?? []), l]);
+  for (const [oid, ls] of byOrder) {
+    const refs = await approvedRefs(ls.map((l) => l.approvedDrawingNo), oid, db);
+    for (const l of ls) {
+      const r = l.approvedDrawingNo ? refs.get(drawingKey(l.approvedDrawingNo)) : null;
+      if (r?.state === 'AVAILABLE') continue;
+      out.set(l.cardId, [...(out.get(l.cardId) ?? []), `${l.markNo} (${l.approvedDrawingNo ?? 'no drawing no.'})`]);
+    }
+  }
+  return out;
+}
+
+/** Admin (Puja) override: release a card although an item has no approved drawing (who, when, reason logged). */
+export async function overrideCardDrawing(cardId: number, reason: unknown, user: AuthUser) {
+  if (user.role !== 'Admin') throw new UserError('Only an Admin can override the approved-drawing check.');
+  const why = String(reason ?? '').trim().slice(0, 500);
+  if (why.length < 5) throw new UserError('Give the reason for the override.');
+  return prisma.$transaction(async (tx) => {
+    const c = await tx.planCard.findUnique({ where: { id: cardId }, include: { plan: { select: { status: true, planNo: true } } } });
+    if (!c) throw new UserError('Card not found.');
+    if (c.plan.status !== 'DRAFT') throw new UserError(`Plan ${c.plan.planNo} is already ${c.plan.status.toLowerCase()}.`);
+    const gaps = (await cardDrawingGaps([cardId], tx)).get(cardId) ?? [];
+    const now = new Date();
+    await tx.planCard.update({ where: { id: cardId }, data: { drawingOverrideBy: user.name, drawingOverrideAt: now, drawingOverrideReason: why } });
+    await audit(tx, user, 'production_card', cardId, 'drawing_override', c.drawingOverrideReason, { reason: why, items: gaps, note: NOT_AVAILABLE });
+    return { cardNo: c.cardNo, at: now.toISOString() };
+  });
+}

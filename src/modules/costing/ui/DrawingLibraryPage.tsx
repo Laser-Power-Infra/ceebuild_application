@@ -204,7 +204,7 @@ export function DrawingLibraryPage({ role }: { role: string }) {
                         {d.fileCount > 1 ? ` · ${d.fileCount} sheets` : ''}
                       </DrawingLink>
                     ) : (
-                      <span className="text-xs text-slate-500">no file</span>
+                      <span className={`text-xs ${d.status === 'APPROVED' ? 'font-semibold text-rose-700' : 'text-slate-500'}`}>{d.status === 'APPROVED' ? 'awaiting file' : 'no file'}</span>
                     )}
                     {canEdit && (
                       <button type="button" className="ml-1 text-xs text-blue-800 hover:underline" onClick={() => setUploadFor(d)}>
