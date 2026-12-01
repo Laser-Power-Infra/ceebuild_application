@@ -132,8 +132,14 @@ async function main() {
   const { sectionKey } = await import('../src/lib/bom/parse');
   const { checkPieces } = await import('../src/lib/bom/checks');
 
+  const { applyRegisterDuplicates } = await import('../src/lib/legacy/planningCleanDb');
+  const { s4Exclusion } = await import('../src/lib/legacy/planningClean');
+
   const snap = JSON.parse(fs.readFileSync(file!, 'utf8')) as { header: string[]; rows: { row: number; values: string[] }[]; spreadsheetId?: string; snapshot?: string };
-  const result = transformRegister(snap.rows, snap.header);
+  // Puja 01-12-2026: formula-residue rows / rows with no PLANING NO are excluded (same rule as the legacy load).
+  const keptRows = snap.rows.filter((r) => !s4Exclusion(snap.header, r.values));
+  if (keptRows.length < snap.rows.length) console.log(`Excluded ${snap.rows.length - keptRows.length} formula-residue / no-planning-no rows`);
+  const result = transformRegister(keptRows, snap.header);
   const records = poFilter ? result.records.filter((r) => poFilter.includes(poKey(r.poNumber))) : result.records;
   console.log(
     `DB ${String(process.env.DATABASE_URL).replace(/\/\/[^@]+@/, '//***@')}${dry ? ' (DRY RUN)' : ''} · ${label}\n` +
@@ -237,6 +243,10 @@ async function main() {
   }
   console.log(`Lots ${lotIds.size} · lines created ${created}, updated ${updated}${correction ? `, corrected ${corrected}` : ''}`);
 
+  // 2b. Repeated lines (same planning no + PO + mark + item + qty): keep the first, mark the others.
+  const dups = await applyRegisterDuplicates(prisma);
+  console.log(`Repeated lines marked duplicate (ignored by the screens and the draft BOM): ${dups.size}`);
+
   // 3. Existing tables: merge into the app BOM (PO + mark), or a draft BOM for an order with none.
   const masterRows = await prisma.sectionMaster.findMany({ select: { sectionKey: true, kgPerM: true, approved: true } });
   const master = new Map(masterRows.map((s) => [s.sectionKey, { kgPerM: Number(s.kgPerM), approved: s.approved }]));
@@ -244,7 +254,7 @@ async function main() {
   const bomSummary: string[] = [];
   for (const orderId of touched) {
     const order = orders.find((o) => o.id === orderId)!;
-    const lines = await prisma.registerLine.findMany({ where: { source: REGISTER_SOURCE, orderId }, include: { lot: { select: { planningNo: true } } }, orderBy: [{ sheetRow: 'asc' }, { splitIndex: 'asc' }] });
+    const lines = await prisma.registerLine.findMany({ where: { source: REGISTER_SOURCE, orderId, duplicateOfId: null }, include: { lot: { select: { planningNo: true } } }, orderBy: [{ sheetRow: 'asc' }, { splitIndex: 'asc' }] });
     const latest = await prisma.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, include: { pieces: { select: { id: true, markNo: true } } } });
     const setFlags = async (id: number, flags: string[], add: string | null, bomPieceId: number | null) =>
       prisma.registerLine.update({ where: { id }, data: { flags: [...flags.filter((f) => !LINK_FLAGS.includes(f)), ...(add ? [add] : [])], bomPieceId } });

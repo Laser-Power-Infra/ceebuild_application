@@ -317,7 +317,7 @@ export async function generateCards(planId: number, user: AuthUser, opts: { gene
           } else {
             const rk = `${d.orderId}|${upper(d.markNo)}`;
             if (!regRoutes.has(rk)) {
-              const rr = await tx.registerLine.findMany({ where: { orderId: d.orderId }, select: { markNo: true, route: true } });
+              const rr = await tx.registerLine.findMany({ where: { orderId: d.orderId, duplicateOfId: null }, select: { markNo: true, route: true } });
               for (const r of rr) if (r.markNo && r.route.length) regRoutes.set(`${d.orderId}|${upper(r.markNo)}`, r.route);
               if (!regRoutes.has(rk)) regRoutes.set(rk, []);
             }

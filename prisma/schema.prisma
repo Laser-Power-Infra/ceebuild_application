@@ -2081,6 +2081,8 @@ model RegisterLine {
   importedAt          DateTime            @default(now()) @map("imported_at")
   // As-is copy of the same sheet row in lg_planning_bom (legacy load, read-only).
   lgRowId             BigInt?             @map("lg_row_id")
+  // Repeated line (same planning no + PO + mark + item + qty): id of the kept line. Ignored by the screens.
+  duplicateOfId       Int?                @map("duplicate_of_id")
 
   @@unique([source, rowKey], map: "register_lines_key")
   @@index([orderId], map: "register_lines_order_idx")
@@ -2437,6 +2439,10 @@ model LgSource {
   exceptions    Json     @default("[]")
   fileSha256    String?  @map("file_sha256")
   notes         String?
+  // ACTIVE | EXCLUDED (not source data, e.g. Puja's derived workbook): views, rules and screens skip it.
+  status          String    @default("ACTIVE")
+  statusReason    String?   @map("status_reason")
+  statusChangedAt DateTime? @map("status_changed_at") @db.Timestamptz(6)
   firstLoadedOn DateTime @default(now()) @map("first_loaded_on") @db.Timestamptz(6)
   lastRunOn     DateTime @default(now()) @map("last_run_on") @db.Timestamptz(6)
   rows          LgRow[]
@@ -2458,6 +2464,21 @@ model LgRow {
 
   @@unique([sourceId, sourceRow], map: "lg_row_source_row_key")
   @@map("lg_row")
+}
+
+// Flags beside the read-only lg_row (rules lg_row_no_update / lg_row_no_delete), Puja 01-12-2026:
+// excluded_reason (FORMULA_RESIDUE | NO_PLANNING_NO) hides the row from every lg_* view / rule / import,
+// duplicate_of marks a repeated planning line (id of the kept row).
+model LgRowFlag {
+  lgRowId        BigInt   @id @map("lg_row_id")
+  sourceId       Int      @map("source_id")
+  excludedReason String?  @map("excluded_reason")
+  duplicateOf    BigInt?  @map("duplicate_of")
+  setBy          String?  @map("set_by")
+  updatedAt      DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@index([sourceId], map: "lg_row_flags_source_idx")
+  @@map("lg_row_flags")
 }
 
 model LgLoadRun {

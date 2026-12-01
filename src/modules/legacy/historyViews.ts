@@ -112,7 +112,7 @@ export const HIST_VIEWS: HistView[] = [
   {
     key: 'jwBalance',
     label: 'Job worker balances',
-    note: 'Step 15 – per process and party from the S1 movements (out − in), legacy kg and kg recomputed from standard weights, with the provisional mark-wise opening balance of 20-11-2026 beside it.',
+    note: 'Step 15 – per process and party from the S1 movements (out − in), legacy kg and kg recomputed from standard weights (app logic; replaces derived tabs 7-17 / 15-16). The opening-balance columns are empty while the derived workbook is EXCLUDED.',
     from: 'lg_v_jw_balance x',
     order: 'x.process, x.party',
     cols: [
@@ -133,8 +133,8 @@ export const HIST_VIEWS: HistView[] = [
   {
     key: 'jwOpening',
     label: 'Job-work opening balance',
-    note: 'Derived tab 17, mark-wise as on 20-11-2026: Provisional until physically confirmed with the job worker (Admin sets CONFIRMED / DIFFERS with remarks). Negative balances are not loaded – they are under difference rule D6.',
-    from: 'lg_jw_opening_balance x LEFT JOIN party_master pm ON pm.id = x.party_id LEFT JOIN lg_order o ON o.id = x.lg_order_id LEFT JOIN item_master i ON i.id = x.item_id',
+    note: 'Derived tab 17, mark-wise as on 20-11-2026. Puja 01-12-2026: the derived workbook is EXCLUDED (a calculation, not source data), so these lines are no longer shown or counted – the job worker balance is computed from the S1 movements (tab "Job worker balances").',
+    from: '(SELECT b.* FROM lg_jw_opening_balance b WHERE lg_row_active(b.lg_row_id)) x LEFT JOIN party_master pm ON pm.id = x.party_id LEFT JOIN lg_order o ON o.id = x.lg_order_id LEFT JOIN item_master i ON i.id = x.item_id',
     orderScope: 'o.order_id = $order',
     order: 'x.process, pm.name, x.planning_no, x.mark_no',
     cols: [
@@ -151,6 +151,40 @@ export const HIST_VIEWS: HistView[] = [
       t('status', 'Status', 'x.status', 120, true),
       t('remarks', 'Remarks', 'x.remarks', 220),
       t('confirmedBy', 'Confirmed', `(x.confirmed_by || ' ' || to_char(x.confirmed_at AT TIME ZONE 'Asia/Kolkata', 'DD-MM-YYYY'))`, 150),
+    ],
+  },
+  {
+    key: 'planningStatus',
+    label: 'Planning-wise status kg',
+    note: 'App logic (replaces derived tab 30): per planning no from the planning lines (repeated lines counted once) and the S1 movements – required, dispatched, at galvaniser / ANIL now and balance, kg pro-rata on standard weight.',
+    from: 'lg_v_planning_status x',
+    order: 'x.planning_no',
+    cols: [
+      t('planningNo', 'Planning no', 'x.planning_no', 110, true),
+      t('order', 'Order', 'x.order_label', 220, true),
+      n('lines', 'Lines', 'x.lines', 70),
+      n('reqKg', 'Required kg (std)', 'x.req_kg_std', 110),
+      n('dispKg', 'Dispatched kg', 'x.dispatched_kg_std', 110),
+      n('galKg', 'At galvaniser kg', 'x.at_galvaniser_kg_std', 110),
+      n('anlKg', 'At ANIL kg', 'x.at_anil_kg_std', 100),
+      n('balKg', 'Balance kg', 'x.balance_kg_std', 110),
+      n('done', 'Lines dispatched', 'x.lines_dispatched', 100),
+      n('notStarted', 'Lines not started', 'x.lines_not_started', 100),
+    ],
+  },
+  {
+    key: 'dayMovement',
+    label: 'Day-wise movement kg',
+    note: 'App logic (replaces derived tab 9): S1 movements per day and movement type, legacy kg and kg on standard weight.',
+    from: 'lg_v_day_movement x',
+    order: 'x.move_date DESC, x.move_type',
+    cols: [
+      d('date', 'Date', 'x.move_date'),
+      t('type', 'Movement', 'x.move_type', 140, true),
+      n('moves', 'Entries', 'x.movements', 70),
+      n('pcs', 'Pcs', 'x.pcs'),
+      n('kg', 'Kg (legacy)', 'x.kg_legacy', 100),
+      n('kgStd', 'Kg (std)', 'x.kg_std', 100),
     ],
   },
   {

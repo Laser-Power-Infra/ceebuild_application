@@ -38,7 +38,9 @@
       "tab": "BOM AGAINST PLANING",
       "table": "lg_planning_bom",
       "headerRow": 3,
-      "snapshot": "28-11-2026 (the 30-11 snapshot copy is not accessible yet)",
+      "snapshot": "28-11-2026 (the 30-11 snapshot copy could not be read from this machine on 01-12: Google connector not connected - re-export it as JSON and re-run --only=S4)",
+      "exclude": ["formula_residue"],
+      "_exclude": "Puja 01-12: the 874 rows below the register (872 formula residue + 2 cancelled lines with no PLANING NO) are kept as-is in lg_row but flagged excluded_reason and left out of lg_planning_bom, the rules and the planning import.",
       "checks": [{ "column": "PLANING NO", "when": "blank", "reason": "No PLANING NO - formula residue row below the register (not in Puja's 2,566)" }]
     },
     {
@@ -47,7 +49,64 @@
       "originalName": "Data_Derived_from_Samrat_30-11.xlsx (Puja)",
       "tab": "*",
       "tablePrefix": "lg_derived_",
-      "snapshot": "30-11-2026"
+      "snapshot": "30-11-2026",
+      "status": "EXCLUDED",
+      "_status": "Puja 01-12-2026: her derived workbook is a calculation, not source data. lg_source rows marked EXCLUDED (scripts/legacy_clean_planning.ts), views empty, never loaded again; the app computes these figures itself."
+    },
+    {
+      "source": "S5",
+      "status": "PENDING_ACCESS",
+      "_access": "Google Sheet 1kBoh7KR0rrsuZnaPZfLiH7smFy3Y8OkdeK9NU7OkSN4 (snapshot copy 30-11). Export each tab to S5_RM_INDENT.xlsx in --dir, remove status and run --only=S5.",
+      "file": "S5_RM_INDENT.xlsx",
+      "originalName": "RM indent sheet 1kBoh7KR0rrsuZnaPZfLiH7smFy3Y8OkdeK9NU7OkSN4 (snapshot 30-11)",
+      "tab": "*",
+      "tablePrefix": "lg_s5_",
+      "snapshot": "30-11-2026",
+      "_tabs": "DOMESTIC RM INDENT FORMAT CEEBUILD (485), EXPORT_INDENT_RM (9), INDENT_TRADING (13), EXTRA RM RECEIVED ALLOCATION NOT POSSIBLE (6), PIORITY LEVEL (20), EXTRA DISPATCH (2)"
+    },
+    {
+      "source": "S6",
+      "status": "PENDING_ACCESS",
+      "_access": "Google Sheet 1CggiPYB7DdCPSfdYZSuDlM-yBLCL9vJD4RzKXM2YAUY (AD Report Ceebuild, owner info@ceebuildcompany.com).",
+      "file": "S6_AD_REPORT.xlsx",
+      "originalName": "AD Report Ceebuild 1CggiPYB7DdCPSfdYZSuDlM-yBLCL9vJD4RzKXM2YAUY",
+      "tab": "*",
+      "tablePrefix": "lg_ad_",
+      "_tabs": "IN-OUT, OUT, PI, Consumption, MATERIALS ORDER, DAILY AD REPORT"
+    },
+    {
+      "source": "S7",
+      "status": "PENDING_ACCESS",
+      "_access": "Google Sheet 1AoaXik0MOLeD_Sx4Kj8PbLL_FK1_CTRA-_VWSBrcJ58 (Power BI export, Puja). Load only INDENT_DETAILS, PO_DETAILS, FREIGHT_HISTORY (other tabs are copies of S4 / S6).",
+      "file": "S7_EXECUTION_TRACKING.xlsx",
+      "originalName": "CEEBUILD EXECUTION TRACKING 1AoaXik0MOLeD_Sx4Kj8PbLL_FK1_CTRA-_VWSBrcJ58",
+      "tab": "INDENT_DETAILS",
+      "table": "lg_pbi_indent",
+      "_more": "Run again with --file=S7_EXECUTION_TRACKING.xlsx --source=S7 --tab=PO_DETAILS --table=lg_pbi_po and --tab=FREIGHT_HISTORY --table=lg_pbi_freight"
+    },
+    {
+      "source": "S8",
+      "status": "PENDING_ACCESS",
+      "_access": "Google Sheet 1cwBdpEwMH66llchkPN232X3SrcP2njTgX3fcnL7AXq0 (CEEBUILD masters, Puja Drive).",
+      "file": "S8_CEEBUILD_MASTERS.xlsx",
+      "originalName": "CEEBUILD (masters) 1cwBdpEwMH66llchkPN232X3SrcP2njTgX3fcnL7AXq0",
+      "tab": "*",
+      "tablePrefix": "lg_master_",
+      "_tabs": "MASTER RM, MASTER FG, MASTER SFG, SECTION WT., MASTER CONSUMABLES, COSTING, CONTACTS, DRAWING, STAGES, WEIGHT CALCULATION, BOM-11KV-WBSEDCL"
+    },
+    {
+      "source": "S9",
+      "status": "EXCLUDED",
+      "_status": "Puja 01-12-2026: do NOT load S9 (ceebuild item wise qtn - quotations)."
+    },
+    {
+      "source": "S10",
+      "status": "PENDING_ACCESS",
+      "_access": "Google Sheet 1sbJE4ZSbIWZAWtcSFMUcFDfgAaHj3Izvu0Ox6Y2cEoQ (CEEBUILD PROCESSFLOW, Puja Drive), tab purchase.",
+      "file": "S10_PROCESSFLOW.xlsx",
+      "originalName": "CEEBUILD PROCESSFLOW 1sbJE4ZSbIWZAWtcSFMUcFDfgAaHj3Izvu0Ox6Y2cEoQ",
+      "tab": "purchase",
+      "table": "lg_purchase_register"
     },
     {
       "source": "S11",
