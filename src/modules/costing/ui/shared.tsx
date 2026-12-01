@@ -23,7 +23,7 @@ export const inr = (n: number | null | undefined, d = 2) =>
 const PDFJS = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
 const PDFJS_WORKER = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 
-type PdfJs = {
+export type PdfJs = {
   GlobalWorkerOptions: { workerSrc: string };
   getDocument: (src: { data: ArrayBuffer }) => { promise: Promise<PdfDoc> };
 };
@@ -34,7 +34,7 @@ type PdfPage = {
 };
 type PdfDoc = { numPages: number; getPage: (n: number) => Promise<PdfPage> };
 
-async function loadPdfJs(): Promise<PdfJs> {
+export async function loadPdfJs(): Promise<PdfJs> {
   const w = window as unknown as { pdfjsLib?: PdfJs };
   if (!w.pdfjsLib) {
     await new Promise<void>((resolve, reject) => {

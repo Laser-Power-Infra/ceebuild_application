@@ -16,6 +16,7 @@ import {
 } from '@/lib/qap/rules';
 import { audit, lockOrder, type Tx } from '@/modules/rm/server/common';
 import { deriveRecord } from './derive';
+import { logSent, setStatusBySource } from '@/modules/approvals/server/register';
 import { latestTemplate } from './template';
 
 const TABLE = 'order_qaps';
@@ -179,6 +180,8 @@ export async function markQapSent(orderId: number, input: { date: unknown; to: u
       if (!sentTo) throw new UserError('Recipients are required.');
       await setRevisionStatus(tx, q, 'SENT', { sentDate, sentTo });
       await audit(tx, user, TABLE, q.id, 'SENT', q.status, { rev: q.rev, sentDate: ymd(sentDate), sentTo });
+      // Approval register (Puja 01-12-2026): QAP sent from the app is logged automatically.
+      await logSent({ orderId, docType: 'QAP', docNo: q.qapNo, rev: String(q.rev), title: 'Quality Assurance Plan', dateSent: sentDate, sentTo, fileLink: `/api/orders/${orderId}/qap/pdf?rev=${q.rev}`, source: 'APP', sourceRef: `qap:${q.id}:${q.rev}` }, user, tx);
       return { status: 'SENT' };
     },
     { timeout: 30000 },
@@ -196,6 +199,7 @@ export async function recordQapComments(orderId: number, input: { date: unknown;
       if (!comments) throw new UserError('Comments are required.');
       const commentsDate = reqDate(input.date, 'Comments date');
       await setRevisionStatus(tx, q, 'COMMENTS_RECEIVED', { comments, commentsDate });
+      await setStatusBySource(`qap:${q.id}:${q.rev}`, 'Sent', { clientComments: comments }, user, tx);
       await audit(tx, user, TABLE, q.id, 'COMMENTS', q.status, { rev: q.rev, commentsDate: ymd(commentsDate), comments });
       return { status: 'COMMENTS_RECEIVED' };
     },
@@ -242,6 +246,7 @@ export async function approveQap(orderId: number, date: unknown, user: AuthUser)
       needStatus(q, ['SENT', 'COMMENTS_RECEIVED'], 'approve');
       const approvedDate = reqDate(date, 'Approval date');
       await setRevisionStatus(tx, q, 'APPROVED', { approvedDate, approvedByName: user.name });
+      await setStatusBySource(`qap:${q.id}:${q.rev}`, 'Approved', { approvalDate: approvedDate, approvalRef: 'QAP tab' }, user, tx);
       await audit(tx, user, TABLE, q.id, 'APPROVED', q.status, { rev: q.rev, approvedDate: ymd(approvedDate) });
       return { status: 'APPROVED' };
     },

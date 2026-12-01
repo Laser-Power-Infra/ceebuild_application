@@ -118,4 +118,6 @@ export interface OrderInspectionView {
   bomMissing: boolean;
   calls: CallView[];
   n8nConfigured: boolean;
+  /** QAP approved by the client (approval register / QAP tab): the inspection offer is flagged until it is. */
+  qapApproval?: { approved: boolean; detail: string };
 }

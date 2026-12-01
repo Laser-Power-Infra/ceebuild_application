@@ -10,6 +10,7 @@ import type { DraftBom, DraftBomLine } from '@/lib/drawingCapture/types';
 import { clientLabel, projectRef } from '@/lib/orders/clientRef';
 import { loadMapping } from './load';
 import { saveDrawingFile } from './files';
+import { partDrawingGate } from '@/modules/assembly/server/service';
 
 // Missing drawings (Minmoy 30-11-2026): "if the drawing is not present, generate it, store it and give
 // the link". Only OUR production (part) drawings are generated: one page per BOM mark (section, cut
@@ -28,8 +29,18 @@ export async function generateMissingPartDrawings(orderId: number, user: AuthUse
   });
   if (!order) throw new UserError('Order not found.');
   const m = await loadMapping(orderId);
-  const todo = m.rows.filter((r) => !r.production && r.section);
+  let todo = m.rows.filter((r) => !r.production && r.section);
   if (!todo.length) return { orderId, generated: 0, fileId: null as number | null, note: 'Every BOM line already has a production drawing.' };
+  // Puja 01-12-2026 (message 8): with item-wise assembly drawings, part drawings are made only after the
+  // client has approved the line's assembly drawing (AD-<prefix>); lines on a disclaimer hold wait too.
+  const gate = await partDrawingGate(orderId);
+  let gateNote = '';
+  if (gate) {
+    const before = todo.length;
+    todo = todo.filter((r) => gate.allowed(r.pieceId));
+    if (before > todo.length) gateNote = ` ${before - todo.length} line(s) wait for the assembly drawing approval (${gate.blocked.slice(0, 6).join('; ')}${gate.blocked.length > 6 ? ' …' : ''}).`;
+    if (!todo.length) return { orderId, generated: 0, fileId: null as number | null, note: `No part drawing made: part drawings are generated only after the assembly drawing is approved by the client.${gateNote}` };
+  }
 
   // One part drawing per mark (repeated marks across items share it).
   const seen = new Set<string>();
@@ -116,5 +127,5 @@ export async function generateMissingPartDrawings(orderId: number, user: AuthUse
     },
     user,
   );
-  return { orderId, generated: lines.length, fileId: saved.id, note: `${lines.length} part drawing(s) generated as ${base} sheet ${batch} (${lines.length} page(s)).` };
+  return { orderId, generated: lines.length, fileId: saved.id, note: `${lines.length} part drawing(s) generated as ${base} sheet ${batch} (${lines.length} page(s)).${gateNote}` };
 }

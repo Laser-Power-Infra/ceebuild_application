@@ -191,7 +191,7 @@ export const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
 // ------------------------------------------------------------------ checklist
 
-export type CheckKey = 'lines' | 'drawing' | 'stage' | 'heat' | 'galv' | 'qap' | 'calibration' | 'packing';
+export type CheckKey = 'lines' | 'drawing' | 'stage' | 'heat' | 'galv' | 'qapApproval' | 'qap' | 'calibration' | 'packing';
 
 export interface CheckItem {
   key: CheckKey;
@@ -211,6 +211,8 @@ export interface ChecklistInput {
   /** Accepted RM receipt lots of the order. */
   rmLots: { sectionKey: string; heatNo: string | null }[];
   checkQap: boolean;
+  /** QAP approved by the client (Puja 01-12-2026): the inspection offer is blocked until it is. Absent = not checked. */
+  qapApproval?: { approved: boolean; detail: string };
   checkCalibration: boolean;
   calibrationValidTill: string | null;
   checkPacking: boolean;
@@ -257,6 +259,7 @@ export function evaluateChecklist(i: ChecklistInput): CheckItem[] {
   const galvShort = short(i.galvanised);
   items.push({ key: 'galv', label: 'Galvanising record', ok: lines.length > 0 && galvShort.length === 0, manual: false, detail: galvShort.length ? `Galvanised (IN) below lot qty: ${list(galvShort)}.` : 'Galvanising IN covers every mark.' });
 
+  if (i.qapApproval) items.push({ key: 'qapApproval', label: 'QAP approved by the client', ok: i.qapApproval.approved, manual: false, detail: i.qapApproval.detail });
   items.push({ key: 'qap', label: 'QAP / type test', ok: i.checkQap, manual: true, detail: i.checkQap ? 'Ticked.' : 'Tick when the QAP / type test reports are ready.' });
   const calOk = i.checkCalibration && !!i.calibrationValidTill && i.calibrationValidTill >= i.today;
   items.push({

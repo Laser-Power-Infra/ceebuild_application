@@ -1,4 +1,5 @@
 import 'server-only';
+import { qapStatusForOrder } from '@/modules/approvals/server/register';
 import { clientLabel, projectRef } from '@/lib/orders/clientRef';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -156,6 +157,7 @@ function checklistFor(
   call: { checkQap: boolean; checkCalibration: boolean; calibrationValidTill: Date | null; checkPacking: boolean; id: number; lines: { markNo: string; inspQty: number; drawingNo: string | null; sectionKey: string | null }[] },
   facts: Facts,
   orderDrawingApproved: boolean,
+  qapApproval?: { approved: boolean; detail: string },
 ): CheckItem[] {
   // Pieces the other calls already offered are not available to this one.
   const other = new Map<string, number>();
@@ -168,6 +170,7 @@ function checklistFor(
     galvanised: less(facts.galvIn),
     rmLots: facts.lots,
     checkQap: call.checkQap,
+    qapApproval,
     checkCalibration: call.checkCalibration,
     calibrationValidTill: ymd(call.calibrationValidTill),
     checkPacking: call.checkPacking,
@@ -177,7 +180,7 @@ function checklistFor(
 
 type CallRow = Facts['calls'][number];
 
-function toView(c: CallRow, facts: Facts, orderDrawingApproved: boolean): CallView {
+function toView(c: CallRow, facts: Facts, orderDrawingApproved: boolean, qapApproval?: { approved: boolean; detail: string }): CallView {
   const lines: CallLineView[] = c.lines.map((l) => ({
     id: l.id,
     markNo: l.markNo,
@@ -195,7 +198,7 @@ function toView(c: CallRow, facts: Facts, orderDrawingApproved: boolean): CallVi
     reworkQty: l.reworkQty,
     reworkReason: l.reworkReason,
   }));
-  const checklist = checklistFor(c, facts, orderDrawingApproved);
+  const checklist = checklistFor(c, facts, orderDrawingApproved, qapApproval);
   return {
     id: c.id,
     callNo: c.callNo,
@@ -250,7 +253,7 @@ async function latestPlanningNo(orderId: number) {
 }
 
 export async function getOrderInspection(orderId: number): Promise<OrderInspectionView> {
-  const [o, settings, facts, planningNo] = await Promise.all([loadOrder(orderId), getInspectionSettings(), loadOrderFacts(prisma, orderId), latestPlanningNo(orderId)]);
+  const [o, settings, facts, planningNo, qap] = await Promise.all([loadOrder(orderId), getInspectionSettings(), loadOrderFacts(prisma, orderId), latestPlanningNo(orderId), qapStatusForOrder(orderId)]);
   const marks: MarkReadiness[] = readyByMark({ bom: facts.bom, stage: facts.stage, galvIn: facts.galvIn, called: calledRows(facts), fabricated: facts.fabricated });
   const approved = drawingApproved(o);
   return {
@@ -284,7 +287,8 @@ export async function getOrderInspection(orderId: number): Promise<OrderInspecti
     marks,
     clearedOutsideCalls: facts.clearedOutsideCalls,
     bomMissing: !facts.hasBom,
-    calls: facts.calls.map((c) => toView(c, facts, approved)),
+    calls: facts.calls.map((c) => toView(c, facts, approved, qap)),
+    qapApproval: qap,
     n8nConfigured: n8nConfigured(),
   };
 }
@@ -509,7 +513,8 @@ export async function approveCall(id: number, overrideNote: unknown, user: AuthU
     const o = await tx.order.findUniqueOrThrow({ where: { id: call.orderId }, select: { drawingStatus: true, approvalLetterNo: true, cancelStatus: true } });
     if (o.cancelStatus) throw new UserError('This order is cancelled.');
     const facts = await loadOrderFacts(tx, call.orderId);
-    const items = checklistFor(call, facts, drawingApproved(o));
+    // QAP not approved by the client = red item: the offer is blocked (Admin override with a remark only).
+    const items = checklistFor(call, facts, drawingApproved(o), await qapStatusForOrder(call.orderId, tx));
     const block = approvalBlock(items, { isAdmin: user.role === 'Admin', note });
     if (block) throw new UserError(block);
     const red = items.filter((x) => !x.ok);
