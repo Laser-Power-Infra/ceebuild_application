@@ -176,6 +176,7 @@ const PAGE_CAPS: [prefix: string, cap: Capability][] = [
   ['/admin/vendors', 'vendors.view'],
   ['/api/vendor-notices', 'money.view'], // debit note PDFs
   ['/billing', 'billing.view'],
+  ['/finance', 'billing.view'], // profit pages also check money.view
   ['/orders/new', 'po.view'],
   ['/api/dockets', 'dockets.view'],
   ['/api/items', 'dockets.view'],

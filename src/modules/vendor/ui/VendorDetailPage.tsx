@@ -8,7 +8,21 @@ import { Button } from '@/components/ui/button';
 import { Kpi } from '@/components/ServerTable';
 import { addRateContractAction, addVendorAliasAction, getVendorAction, saveVendorAction } from '@/app/actions/vendors';
 import { Badge, Card } from '@/modules/rm/ui/parts';
+import { CONTRACT_PROCESSES, RATE_BASES, RATE_BASIS_UNIT } from '@/lib/vendor/contractor';
 import { VENDOR_STATUSES, VENDOR_TYPES, VENDOR_TYPE_LABEL, type VendorDetail } from '../types';
+import { ContractorPanels } from './ContractorPanels';
+
+const RC_PLACEHOLDER: Record<string, string> = {
+  item: 'Item / work (e.g. Fabrication labour)',
+  process: 'Process (contractors)',
+  sectionKey: 'Section key (blank = all)',
+  sizeFromMm: 'Size band from (mm)',
+  sizeToMm: 'Size band to (mm)',
+  rate: 'Rate',
+  unit: 'Unit text (blank = from basis)',
+  basis: 'Basis / note',
+  remarks: 'Remarks',
+};
 
 const FIELDS: [keyof VendorDetail, string][] = [
   ['name', 'Legal name'],
@@ -27,6 +41,8 @@ const FIELDS: [keyof VendorDetail, string][] = [
   ['tolPlusMinMm', 'Agreed tolerance from (+mm)'],
   ['tolPlusMaxMm', 'Agreed tolerance to (+mm)'],
   ['vendorRemarks', 'Remarks'],
+  ['billCycle', 'Bill cycle (contractors: FORTNIGHTLY / MONTHLY)'],
+  ['agreedDeductions', 'Agreed deductions (rejects, rework, scrap, advances, consumables)'],
 ];
 
 /** Vendor detail / edit (Admin); others read-only, rates only with money.view. */
@@ -37,7 +53,7 @@ export function VendorDetailPage({ role, id }: { role: string; id: number | null
   const [error, setError] = useState('');
   const [msg, setMsg] = useState('');
   const [alias, setAlias] = useState('');
-  const [rc, setRc] = useState({ item: '', sectionKey: '', rate: '', unit: 'Rs/kg', basis: '', effectiveFrom: '', validTo: '', remarks: '' });
+  const [rc, setRc] = useState({ item: '', process: '', rateBasis: '', sectionKey: '', sizeFromMm: '', sizeToMm: '', rate: '', unit: '', basis: '', effectiveFrom: '', validTo: '', remarks: '' });
   const load = useCallback(async () => {
     if (id === null) return;
     const r = await getVendorAction(id);
@@ -149,13 +165,14 @@ export function VendorDetailPage({ role, id }: { role: string; id: number | null
             <Card title="Rate contracts (effective dates)">
               <table className="min-w-full text-xs">
                 <thead>
-                  <tr className="text-left text-slate-500">{['Item', 'Section', 'Rate', 'Basis', 'From', 'To', 'Remarks'].map((h) => <th key={h} className="px-1 font-semibold">{h}</th>)}</tr>
+                  <tr className="text-left text-slate-500">{['Item', 'Process', 'Section / size band', 'Rate', 'Basis', 'From', 'To', 'Remarks'].map((h) => <th key={h} className="px-1 font-semibold">{h}</th>)}</tr>
                 </thead>
                 <tbody>
                   {(v.rateContracts ?? []).map((c) => (
                     <tr key={c.id} className="border-t border-slate-100">
                       <td className="px-1 py-0.5">{c.item}</td>
-                      <td className="px-1">{c.sectionKey ?? 'all'}</td>
+                      <td className="px-1">{c.process ?? ''}{c.rateBasis ? ` (per ${c.rateBasis.toLowerCase().replace('_', ' ')})` : ''}</td>
+                      <td className="px-1">{c.sectionKey ?? 'all'}{c.sizeFromMm !== null || c.sizeToMm !== null ? ` · ${c.sizeFromMm ?? 0}–${c.sizeToMm ?? '∞'} mm` : ''}</td>
                       <td className="px-1">{c.rate} {c.unit}</td>
                       <td className="px-1">{c.basis ?? ''}</td>
                       <td className="px-1">{c.effectiveFrom}</td>
@@ -177,13 +194,30 @@ export function VendorDetailPage({ role, id }: { role: string; id: number | null
                     } else setError(r.error);
                   }}
                 >
-                  {(['item', 'sectionKey', 'rate', 'unit', 'basis', 'effectiveFrom', 'validTo', 'remarks'] as const).map((k) => (
-                    <input key={k} aria-label={k} type={k === 'effectiveFrom' || k === 'validTo' ? 'date' : 'text'} placeholder={k} className={fieldCls} value={rc[k]} onChange={(e) => setRc({ ...rc, [k]: e.target.value })} />
+                  {(['item', 'process', 'sectionKey', 'sizeFromMm', 'sizeToMm', 'rate', 'unit', 'basis', 'effectiveFrom', 'validTo', 'remarks'] as const).map((k) => (
+                    <input
+                      key={k}
+                      aria-label={k}
+                      list={k === 'process' ? 'vd-processes' : undefined}
+                      type={k === 'effectiveFrom' || k === 'validTo' ? 'date' : 'text'}
+                      placeholder={RC_PLACEHOLDER[k] ?? k}
+                      className={fieldCls}
+                      value={rc[k]}
+                      onChange={(e) => setRc({ ...rc, [k]: e.target.value })}
+                    />
                   ))}
+                  <datalist id="vd-processes">{CONTRACT_PROCESSES.map((p) => <option key={p} value={p} />)}</datalist>
+                  <select aria-label="Rate unit" className={fieldCls} value={rc.rateBasis} onChange={(e) => setRc({ ...rc, rateBasis: e.target.value })}>
+                    <option value="">Unit basis (contractors)</option>
+                    {RATE_BASES.map((b) => <option key={b} value={b}>{RATE_BASIS_UNIT[b]}</option>)}
+                  </select>
                   <Button type="submit" variant="outline">Add rate contract</Button>
                 </form>
               )}
             </Card>
+          )}
+          {(v.vendorTypes ?? []).some((t) => t === 'FAB_CONTRACTOR' || t === 'JOB_WORKER') && (
+            <ContractorPanels id={id} isAdmin={isAdmin} workers={v.workers ?? []} docs={v.complianceDocs ?? []} onChanged={load} onError={setError} />
           )}
           <Card title="Discrepancy notices">
             {(v.notices ?? []).length === 0 ? (

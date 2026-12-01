@@ -11,6 +11,7 @@ import { orderSummaryAction } from '@/app/actions/overview';
 import { updateOrderTermsAction } from '@/app/actions/orders';
 import type { OrderDetail } from '@/modules/orders/server/query';
 import type { OrderSummary } from '../types';
+import { OrderProfitStrip } from '@/modules/finance/ui/OrderProfitView';
 import { FlagList } from './FlagList';
 import { PipelineBars, rupees } from './PipelineBars';
 
@@ -43,6 +44,7 @@ export function OrderSummaryTab({ order, role, onChanged }: { order: OrderDetail
   return (
     <div className="flex flex-col gap-4">
       <OrderNeeds orderId={order.id} canEdit={canEdit} />
+      {money && <OrderProfitStrip orderId={order.id} />}
       <FormError error={error} />
 
       <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm">

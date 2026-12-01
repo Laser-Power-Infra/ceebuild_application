@@ -7,31 +7,31 @@ datasource db {
 }
 
 model ItemTable {
-  id               Int      @id @default(autoincrement())
-  uniqueNo         String?  @map("unique_no")
-  docketNoQtnNo    String?  @map("docket_no_qtn_no")
-  itemNameParty    String?  @map("item_name_party")
-  uom              String?
-  qty              String?
-  ourItemNot       String?  @map("our_item_not")
-  typeOfItem       String?  @map("type_of_item")
-  ourItemName      String?  @map("our_item_name")
-  size             String?
-  sectionMm        String?  @map("section_mm")
-  sectionalWtKgMtr String?  @map("sectional_wt_kg_mtr")
-  lengthInMtr      String?  @map("length_in_mtr")
-  unitWtOfMemberKg String?  @map("unit_wt_of_member_kg")
-  weightPerPiece   String?  @map("weight_per_piece")
-  price            String?
-  uomOfQtn         String?  @map("uom_of_qtn")
-  a                String?
-  freightPerKg     String?  @map("freight_per_kg")
-  status           String?
+  id                 Int       @id @default(autoincrement())
+  uniqueNo           String?   @map("unique_no")
+  docketNoQtnNo      String?   @map("docket_no_qtn_no")
+  itemNameParty      String?   @map("item_name_party")
+  uom                String?
+  qty                String?
+  ourItemNot         String?   @map("our_item_not")
+  typeOfItem         String?   @map("type_of_item")
+  ourItemName        String?   @map("our_item_name")
+  size               String?
+  sectionMm          String?   @map("section_mm")
+  sectionalWtKgMtr   String?   @map("sectional_wt_kg_mtr")
+  lengthInMtr        String?   @map("length_in_mtr")
+  unitWtOfMemberKg   String?   @map("unit_wt_of_member_kg")
+  weightPerPiece     String?   @map("weight_per_piece")
+  price              String?
+  uomOfQtn           String?   @map("uom_of_qtn")
+  a                  String?
+  freightPerKg       String?   @map("freight_per_kg")
+  status             String?
   // HSN on the offer; blank = default from the item name (7308 structures, 8310 danger plates).
-  hsn              String?
+  hsn                String?
   // C6: COSTING (applied BOM costing) | MANUAL (typed: flagged, needs Admin approval). Null = older rows.
-  priceSource      String?  @map("price_source")
-  priceApprovedBy  String?  @map("price_approved_by")
+  priceSource        String?   @map("price_source")
+  priceApprovedBy    String?   @map("price_approved_by")
   // Admin review of a manual price: APPROVED | REJECTED (null = pending); remarks and when (who = priceApprovedBy).
   priceReview        String?   @map("price_review")
   priceReviewRemarks String?   @map("price_review_remarks")
@@ -42,8 +42,8 @@ model ItemTable {
   // ENQUIRY (read from the wording) | MANUAL (set by staff, Admin to confirm) | CONFIRMED (Admin)
   finishSource       String?   @map("finish_source")
   finishNote         String?   @map("finish_note")
-  createdAt        DateTime @default(now()) @map("created_at")
-  updatedAt        DateTime @updatedAt @map("updated_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
 
   @@map("iteam-table")
 }
@@ -123,24 +123,24 @@ model MasterValue {
 
 // Dashboard login accounts. Manage with `npm run users -- <command>` (see scripts/users.ts).
 model User {
-  id             Int       @id @default(autoincrement())
-  username       String    @unique
+  id                 Int       @id @default(autoincrement())
+  username           String    @unique
   // Sign-in email. Self sign-ups always have one; older accounts get it via `npm run users -- set-email`.
-  email          String?   @unique
-  name           String
+  email              String?   @unique
+  name               String
   // 'Admin' | 'User' | 'Viewer' | 'Production' (src/lib/auth/permissions.ts)
-  role           String    @default("User")
-  passwordHash   String    @map("password_hash")
-  isActive       Boolean   @default(true) @map("is_active")
+  role               String    @default("User")
+  passwordHash       String    @map("password_hash")
+  isActive           Boolean   @default(true) @map("is_active")
   // Bumped on password/role change or disable to invalidate existing sessions
-  sessionVersion Int       @default(1) @map("session_version")
+  sessionVersion     Int       @default(1) @map("session_version")
   // Account made with a temporary password: the app sends the user to /change-password until it is changed.
-  mustChangePassword Boolean @default(false) @map("must_change_password")
+  mustChangePassword Boolean   @default(false) @map("must_change_password")
   // M14: named technical user who may add drawings to the Approved Drawing Library (Admin approves).
-  drawingEditor  Boolean   @default(false) @map("drawing_editor")
-  lastLoginAt    DateTime? @map("last_login_at")
-  createdAt      DateTime  @default(now()) @map("created_at")
-  updatedAt      DateTime  @updatedAt @map("updated_at")
+  drawingEditor      Boolean   @default(false) @map("drawing_editor")
+  lastLoginAt        DateTime? @map("last_login_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
 
   @@map("users")
 }
@@ -170,86 +170,86 @@ model Order {
 
   // ---- M15: read from the PO copy (Add Order = attach PO copy). All optional; see docs/PO_INTAKE.md.
   // PO_COPY (read from the attached PO) | MANUAL (typed, older orders)
-  poSource         String?   @map("po_source")
-  customerGstin    String?   @map("customer_gstin")
-  billingAddress   String?   @map("billing_address")
-  deliveryAddress  String?   @map("delivery_address")
-  amendmentNo      String?   @map("amendment_no")
-  amendmentDate    DateTime? @map("amendment_date") @db.Date
-  endClient        String?   @map("end_client")
-  state            String?
-  project          String?
-  scheme           String?
-  contactPerson    String?   @map("contact_person")
-  contactEmail     String?   @map("contact_email")
-  contactPhone     String?   @map("contact_phone")
-  basicValue       Decimal?  @map("basic_value") @db.Decimal(16, 2)
-  gstPct           Decimal?  @map("gst_pct") @db.Decimal(6, 2)
-  gstAmount        Decimal?  @map("gst_amount") @db.Decimal(16, 2)
+  poSource            String?       @map("po_source")
+  customerGstin       String?       @map("customer_gstin")
+  billingAddress      String?       @map("billing_address")
+  deliveryAddress     String?       @map("delivery_address")
+  amendmentNo         String?       @map("amendment_no")
+  amendmentDate       DateTime?     @map("amendment_date") @db.Date
+  endClient           String?       @map("end_client")
+  state               String?
+  project             String?
+  scheme              String?
+  contactPerson       String?       @map("contact_person")
+  contactEmail        String?       @map("contact_email")
+  contactPhone        String?       @map("contact_phone")
+  basicValue          Decimal?      @map("basic_value") @db.Decimal(16, 2)
+  gstPct              Decimal?      @map("gst_pct") @db.Decimal(6, 2)
+  gstAmount           Decimal?      @map("gst_amount") @db.Decimal(16, 2)
   // Total value incl. GST as printed on the PO (contractValue is set from it on Confirm).
-  totalValue       Decimal?  @map("total_value") @db.Decimal(16, 2)
-  priceBasis       String?   @map("price_basis")
-  freight          String?
-  paymentTerms     String?   @map("payment_terms")
-  advancePct       Decimal?  @map("advance_pct") @db.Decimal(6, 2)
-  creditDays       Int?      @map("credit_days")
+  totalValue          Decimal?      @map("total_value") @db.Decimal(16, 2)
+  priceBasis          String?       @map("price_basis")
+  freight             String?
+  paymentTerms        String?       @map("payment_terms")
+  advancePct          Decimal?      @map("advance_pct") @db.Decimal(6, 2)
+  creditDays          Int?          @map("credit_days")
   // Delivery schedule / phasing as written; the completion date goes to deliveryDue.
-  deliverySchedule String?   @map("delivery_schedule")
-  ldPenalty        String?   @map("ld_penalty")
-  pbgPct           Decimal?  @map("pbg_pct") @db.Decimal(6, 2)
-  sdPct            Decimal?  @map("sd_pct") @db.Decimal(6, 2)
-  warranty         String?
-  inspection       String?
-  testCertificates String?   @map("test_certificates")
-  galvSpec         String?   @map("galv_spec")
-  bomRef           String?   @map("bom_ref")
-  drawingRef       String?   @map("drawing_ref")
-  approvalLetterNo String?   @map("approval_letter_no")
+  deliverySchedule    String?       @map("delivery_schedule")
+  ldPenalty           String?       @map("ld_penalty")
+  pbgPct              Decimal?      @map("pbg_pct") @db.Decimal(6, 2)
+  sdPct               Decimal?      @map("sd_pct") @db.Decimal(6, 2)
+  warranty            String?
+  inspection          String?
+  testCertificates    String?       @map("test_certificates")
+  galvSpec            String?       @map("galv_spec")
+  bomRef              String?       @map("bom_ref")
+  drawingRef          String?       @map("drawing_ref")
+  approvalLetterNo    String?       @map("approval_letter_no")
   // What the PO says about the drawing: APPROVED | TO_BE_APPROVED | NOT_STATED
-  drawingStatus    String?   @map("drawing_status")
+  drawingStatus       String?       @map("drawing_status")
   // AI reading kept as read: {model, at, fields: {key: {value, confidence, note}}, lines: [...]}.
-  poExtract        Json?     @map("po_extract")
+  poExtract           Json?         @map("po_extract")
   // Hold: BOM/drawing waits for client confirmation. The indent job stops while it is set.
-  onHold           Boolean   @default(false) @map("on_hold")
-  holdReason       String?   @map("hold_reason")
-  holdSince        DateTime? @map("hold_since")
-  holdByName       String?   @map("hold_by_name")
+  onHold              Boolean       @default(false) @map("on_hold")
+  holdReason          String?       @map("hold_reason")
+  holdSince           DateTime?     @map("hold_since")
+  holdByName          String?       @map("hold_by_name")
   // Indent job (BOM -> drawing -> indent) started on Confirm: last result.
   // ON_HOLD | BOM_NEEDED | BOM_FLAGS | DRAWING_PENDING | INDENT_DRAFTED | FAILED
-  jobStatus        String?   @map("job_status")
-  jobNote          String?   @map("job_note")
-  jobAt            DateTime? @map("job_at")
+  jobStatus           String?       @map("job_status")
+  jobNote             String?       @map("job_note")
+  jobAt               DateTime?     @map("job_at")
   // What the order's mail threads say (MC, drawing, BOM, dispatch instruction, inspection, advance,
   // pending items) - read by n8n + Gemini, see src/lib/orders/mailCheck.ts.
-  mailStatus       Json?     @map("mail_status")
-  mailStatusAt     DateTime? @map("mail_status_at")
+  mailStatus          Json?         @map("mail_status")
+  mailStatusAt        DateTime?     @map("mail_status_at")
   // Cancellation (Admin): CANCELLED | SUPERSEDED (a replacing PO is named). A cancelled order leaves
   // open orders, pipeline MT, flags and the daily alert; it stays under "Include closed orders".
-  cancelStatus     String?   @map("cancel_status")
+  cancelStatus        String?       @map("cancel_status")
   // CLIENT_CANCELLED | SUPERSEDED | DUPLICATE
-  cancelReason     String?   @map("cancel_reason")
-  cancelNote       String?   @map("cancel_note")
-  cancelDate       DateTime? @map("cancel_date") @db.Date
-  replacedByOrderId Int?     @map("replaced_by_order_id")
-  cancelledByName  String?   @map("cancelled_by_name")
+  cancelReason        String?       @map("cancel_reason")
+  cancelNote          String?       @map("cancel_note")
+  cancelDate          DateTime?     @map("cancel_date") @db.Date
+  replacedByOrderId   Int?          @map("replaced_by_order_id")
+  cancelledByName     String?       @map("cancelled_by_name")
   // Partial cancellation: MT taken off the order; the balance stays open.
-  cancelledMt      Decimal?  @map("cancelled_mt") @db.Decimal(12, 3)
+  cancelledMt         Decimal?      @map("cancelled_mt") @db.Decimal(12, 3)
   // Inspection call (Puja 28-11-2026): days the client needs between the call and the inspection
   // (e.g. LaNarsy 10), who the call letter is addressed to and who the mail goes to.
-  inspectionLeadDays  Int?    @map("inspection_lead_days")
-  inspectionAddressee String? @map("inspection_addressee")
-  inspectionAddress   String? @map("inspection_address")
+  inspectionLeadDays  Int?          @map("inspection_lead_days")
+  inspectionAddressee String?       @map("inspection_addressee")
+  inspectionAddress   String?       @map("inspection_address")
   // Utility / TPIA that inspects (named in the letter body).
-  inspectionAgency    String? @map("inspection_agency")
+  inspectionAgency    String?       @map("inspection_agency")
   // Mail recipients, comma / semicolon separated.
-  inspectionTo        String? @map("inspection_to")
-  inspectionCc        String? @map("inspection_cc")
+  inspectionTo        String?       @map("inspection_to")
+  inspectionCc        String?       @map("inspection_cc")
   // Rework order (Puja 30-11-2026): PO | REWORK. A rework order is made against a parent order; its
   // cost is booked against the parent (src/modules/rework).
-  orderType           String  @default("PO") @map("order_type")
-  parentOrderId       Int?    @map("parent_order_id")
-  parentOrder         Order?  @relation("OrderParent", fields: [parentOrderId], references: [id], onDelete: Restrict)
-  childOrders         Order[] @relation("OrderParent")
+  orderType           String        @default("PO") @map("order_type")
+  parentOrderId       Int?          @map("parent_order_id")
+  parentOrder         Order?        @relation("OrderParent", fields: [parentOrderId], references: [id], onDelete: Restrict)
+  childOrders         Order[]       @relation("OrderParent")
   rework              ReworkOrder?  @relation("ReworkSelf")
   reworksOfThis       ReworkOrder[] @relation("ReworkParent")
 
@@ -563,16 +563,16 @@ model BomPiece {
 
 // Approved sections from the GTP (e.g. SBPDCL letter 2333 dt 28-07-2025), with standard kg/m.
 model SectionMaster {
-  id         Int      @id @default(autoincrement())
-  sectionKey String   @unique @map("section_key")
-  label      String
-  kgPerM     Decimal  @map("kg_per_m") @db.Decimal(10, 3)
-  grade      String?
-  approved   Boolean  @default(true)
+  id            Int      @id @default(autoincrement())
+  sectionKey    String   @unique @map("section_key")
+  label         String
+  kgPerM        Decimal  @map("kg_per_m") @db.Decimal(10, 3)
+  grade         String?
+  approved      Boolean  @default(true)
   // Longest bar the mill supplies for this section (null = plan_settings.max_custom_mm),
   // e.g. ISMC 100x50 up to 6600 mm (3 x 2200).
-  maxBarMm   Int?     @map("max_bar_mm")
-  source     String?
+  maxBarMm      Int?     @map("max_bar_mm")
+  source        String?
   // Legacy load step 4 (Puja 30-11): ANGLE / CHANNEL / FLAT / ROUND / SQUARE / PIPE / PLATE / BOUGHT_OUT,
   // basis of the standard kg/m (IS 808 / IS 1239 / formula), locked = kg/m cannot be typed over.
   sectionType   String?  @map("section_type")
@@ -584,8 +584,8 @@ model SectionMaster {
   // Old kg/m from the legacy sheets, kept only for difference rules D2 / D17.
   legacyKgPerM  Decimal? @map("legacy_kg_per_m") @db.Decimal(10, 3)
   lgRowId       BigInt?  @map("lg_row_id")
-  createdAt  DateTime @default(now()) @map("created_at")
-  updatedAt  DateTime @updatedAt @map("updated_at")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
 
   @@map("section_master")
 }
@@ -608,7 +608,7 @@ model GalvChallan {
   createdAt     DateTime @default(now()) @map("created_at")
   updatedAt     DateTime @updatedAt @map("updated_at")
 
-  vendorId      Int?     @map("vendor_id")
+  vendorId Int? @map("vendor_id")
 
   lines GalvChallanLine[]
 
@@ -702,84 +702,84 @@ model Dispatch {
 // Plant planning defaults (single row, id = 1). Shown as "to confirm" in the UI until the
 // plant signs them off (confirmed = true).
 model PlanSettings {
-  id               Int      @id @default(1)
-  stdBarMm         Int      @default(6000) @map("std_bar_mm")
-  maxCustomMm      Int      @default(6000) @map("max_custom_mm")
+  id                    Int      @id @default(1)
+  stdBarMm              Int      @default(6000) @map("std_bar_mm")
+  maxCustomMm           Int      @default(6000) @map("max_custom_mm")
   // Trim the plant needs per bar (both ends together), added on top of k x piece length.
-  endAllowanceMm   Int      @default(0) @map("end_allowance_mm")
+  endAllowanceMm        Int      @default(0) @map("end_allowance_mm")
   // Blade loss per cut (0 for shearing/cropping).
-  kerfMm           Int      @default(0) @map("kerf_mm")
+  kerfMm                Int      @default(0) @map("kerf_mm")
   // Supply tolerance on ordered length: +0 / +tolPlusMm. Never negative.
-  tolPlusMm        Int      @default(20) @map("tol_plus_mm")
-  bufferPct        Decimal  @default(0) @map("buffer_pct") @db.Decimal(6, 2)
+  tolPlusMm             Int      @default(20) @map("tol_plus_mm")
+  bufferPct             Decimal  @default(0) @map("buffer_pct") @db.Decimal(6, 2)
   // RM receipt re-plan: max extra scrap % (vs planned pattern) for "Accept – re-planned".
-  replanScrapLimitPct Decimal @default(2) @map("replan_scrap_limit_pct") @db.Decimal(5, 2)
-  minOffcutMm      Int      @default(300) @map("min_offcut_mm")
+  replanScrapLimitPct   Decimal  @default(2) @map("replan_scrap_limit_pct") @db.Decimal(5, 2)
+  minOffcutMm           Int      @default(300) @map("min_offcut_mm")
   // A mark gets its own custom bar length only when it needs at least this many such bars.
-  customMinBars    Int      @default(5) @map("custom_min_bars")
+  customMinBars         Int      @default(5) @map("custom_min_bars")
   // Rev 2 §10 length rule: a piece length (all marks together) gets a custom bar when it needs at
   // least this many metres and 2+ pieces fit; 6000 mm exact multiples stay custom. 0 = old mark rule.
-  customMinMetres  Int      @default(0) @map("custom_min_metres")
+  customMinMetres       Int      @default(0) @map("custom_min_metres")
   // Red-flag thresholds (days) for the overview.
-  bomDueDays       Int      @default(7) @map("bom_due_days")
-  galvAlertDays    Int      @default(7) @map("galv_alert_days")
-  diAlertDays      Int      @default(7) @map("di_alert_days")
-  paymentTermsDays Int      @default(30) @map("payment_terms_days")
-  workDaysPerWeek  Int      @default(6) @map("work_days_per_week")
+  bomDueDays            Int      @default(7) @map("bom_due_days")
+  galvAlertDays         Int      @default(7) @map("galv_alert_days")
+  diAlertDays           Int      @default(7) @map("di_alert_days")
+  paymentTermsDays      Int      @default(30) @map("payment_terms_days")
+  workDaysPerWeek       Int      @default(6) @map("work_days_per_week")
   // M15: standard lead time; a PO delivery date earlier than today + this is flagged.
-  leadTimeDays     Int      @default(45) @map("lead_time_days")
+  leadTimeDays          Int      @default(45) @map("lead_time_days")
   // Supplier rule (Aanchal 28-11-2026): custom lengths only in steps of this many mm (0 = off) and
   // bars no longer than supplierMaxBarMm (0 = off). Shown on the indent; new indents round up.
   // Puja 30-11: rounded up to 10 mm, max 7 m (full-length members above it as single pieces).
-  supplierStepMm   Int      @default(10) @map("supplier_step_mm")
-  supplierMaxBarMm Int      @default(7000) @map("supplier_max_bar_mm")
+  supplierStepMm        Int      @default(10) @map("supplier_step_mm")
+  supplierMaxBarMm      Int      @default(7000) @map("supplier_max_bar_mm")
   // Supplier routing of new indent lines (Puja 30-11): sections rmRouteSupplier has quoted (Costing
   // Master RM_RATE / QUOTE) go to it at its dated rate; the rest are local purchase by
   // rmLocalPurchaser. rmBlockedSuppliers (comma-separated) are never routed to.
-  rmRouteSupplier    String @default("Aanchal") @map("rm_route_supplier")
-  rmLocalPurchaser   String @default("Avirup") @map("rm_local_purchaser")
-  rmBlockedSuppliers String @default("Sanjay Steel") @map("rm_blocked_suppliers")
+  rmRouteSupplier       String   @default("Aanchal") @map("rm_route_supplier")
+  rmLocalPurchaser      String   @default("Avirup") @map("rm_local_purchaser")
+  rmBlockedSuppliers    String   @default("Sanjay Steel") @map("rm_blocked_suppliers")
   // BOM auto-check (Puja 01-12-2026): who gets the failed checks and approves them.
-  bomCheckApproverEmail String @default("puja.agarwal@laserpowerinfra.com") @map("bom_check_approver_email")
+  bomCheckApproverEmail String   @default("puja.agarwal@laserpowerinfra.com") @map("bom_check_approver_email")
   // Offer auto-send (Puja 01-12-2026): OFF = offers are generated and logged as "would send", never mailed.
-  offerAutoSend    Boolean  @default(false) @map("offer_auto_send")
+  offerAutoSend         Boolean  @default(false) @map("offer_auto_send")
   // Item 26 (Puja 30-11): the zinc rate in force older than this many days is flagged.
-  zincRateMaxAgeDays Int @default(15) @map("zinc_rate_max_age_days")
-  confirmed        Boolean  @default(false)
-  updatedByName    String?  @map("updated_by_name")
-  updatedAt        DateTime @default(now()) @updatedAt @map("updated_at")
+  zincRateMaxAgeDays    Int      @default(15) @map("zinc_rate_max_age_days")
+  confirmed             Boolean  @default(false)
+  updatedByName         String?  @map("updated_by_name")
+  updatedAt             DateTime @default(now()) @updatedAt @map("updated_at")
 
   @@map("plan_settings")
 }
 
 // Raw-material indent for an order. PRIMARY from the BOM; SUPPLEMENTARY from a re-plan shortfall.
 model RmIndent {
-  id            Int       @id @default(autoincrement())
-  orderId       Int       @map("order_id")
-  order         Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  indentNo      String    @unique @map("indent_no")
+  id                   Int       @id @default(autoincrement())
+  orderId              Int       @map("order_id")
+  order                Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  indentNo             String    @unique @map("indent_no")
   // PRIMARY | SUPPLEMENTARY
-  kind          String    @default("PRIMARY")
+  kind                 String    @default("PRIMARY")
   // MIXED (custom + 6 m) | STANDARD (6 m only)
-  strategy      String    @default("MIXED")
+  strategy             String    @default("MIXED")
   // DRAFT | ISSUED | CANCELLED. Issued indents are locked.
-  status        String    @default("DRAFT")
-  bomUploadId   Int?      @map("bom_upload_id")
+  status               String    @default("DRAFT")
+  bomUploadId          Int?      @map("bom_upload_id")
   // Settings used, Mixed vs 6 m comparison, and the bar patterns (pure-function output).
-  settings      Json
-  comparison    Json?
-  plan          Json?
-  totalBars     Int       @default(0) @map("total_bars")
-  totalWtKg     Decimal   @default(0) @map("total_wt_kg") @db.Decimal(16, 3)
-  remarks       String?
-  createdById   Int?      @map("created_by_id")
-  createdByName String?   @map("created_by_name")
-  issuedByName  String?   @map("issued_by_name")
-  issuedAt      DateTime? @map("issued_at")
+  settings             Json
+  comparison           Json?
+  plan                 Json?
+  totalBars            Int       @default(0) @map("total_bars")
+  totalWtKg            Decimal   @default(0) @map("total_wt_kg") @db.Decimal(16, 3)
+  remarks              String?
+  createdById          Int?      @map("created_by_id")
+  createdByName        String?   @map("created_by_name")
+  issuedByName         String?   @map("issued_by_name")
+  issuedAt             DateTime? @map("issued_at")
   /// Supplier's promised date for this indent's RM (home cockpit forecast).
   supplierPromisedDate DateTime? @map("supplier_promised_date") @db.Date
-  createdAt     DateTime  @default(now()) @map("created_at")
-  updatedAt     DateTime  @updatedAt @map("updated_at")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
 
   lines    RmIndentLine[]
   receipts RmReceipt[]
@@ -789,20 +789,20 @@ model RmIndent {
 }
 
 model RmIndentLine {
-  id           Int      @id @default(autoincrement())
-  indentId     Int      @map("indent_id")
-  indent       RmIndent @relation(fields: [indentId], references: [id], onDelete: Cascade)
-  sectionKey   String   @map("section_key")
-  sectionLabel String?  @map("section_label")
-  barLengthMm  Int      @map("bar_length_mm")
+  id            Int       @id @default(autoincrement())
+  indentId      Int       @map("indent_id")
+  indent        RmIndent  @relation(fields: [indentId], references: [id], onDelete: Cascade)
+  sectionKey    String    @map("section_key")
+  sectionLabel  String?   @map("section_label")
+  barLengthMm   Int       @map("bar_length_mm")
   // CUSTOM (exact multiple for one mark) | STANDARD (6 m nested) | OVERLENGTH (piece longer than a bar)
-  lineType     String   @map("line_type")
-  forMark      String?  @map("for_mark")
-  piecesPerBar Int?     @map("pieces_per_bar")
-  bars         Int
-  bufferBars   Int      @default(0) @map("buffer_bars")
-  kgPerM       Decimal? @map("kg_per_m") @db.Decimal(10, 3)
-  wtKg         Decimal? @map("wt_kg") @db.Decimal(16, 3)
+  lineType      String    @map("line_type")
+  forMark       String?   @map("for_mark")
+  piecesPerBar  Int?      @map("pieces_per_bar")
+  bars          Int
+  bufferBars    Int       @default(0) @map("buffer_bars")
+  kgPerM        Decimal?  @map("kg_per_m") @db.Decimal(10, 3)
+  wtKg          Decimal?  @map("wt_kg") @db.Decimal(16, 3)
   // "Ordered to" (Puja 28-11-2026): NOT_ORDERED | SUPPLIER | STOCK | QUOTE_AWAITED | LOCAL_PURCHASE
   orderedToKind String    @default("NOT_ORDERED") @map("ordered_to_kind")
   orderedToName String?   @map("ordered_to_name")
@@ -818,8 +818,8 @@ model RmIndentLine {
   orderedAt     DateTime? @map("ordered_at")
 
   // Vendor master link (the PO / "Ordered to" vendor) and the delivery date of the line.
-  vendorId      Int?      @map("vendor_id")
-  deliveryDate  DateTime? @map("delivery_date") @db.Date
+  vendorId     Int?      @map("vendor_id")
+  deliveryDate DateTime? @map("delivery_date") @db.Date
 
   @@index([indentId])
   @@map("rm_indent_lines")
@@ -842,16 +842,16 @@ model RmReceipt {
   createdAt     DateTime  @default(now()) @map("created_at")
   updatedAt     DateTime  @updatedAt @map("updated_at")
 
-  vendorId      Int?      @map("vendor_id")
-  vehicleNo     String?   @map("vehicle_no")
+  vendorId    Int?     @map("vendor_id")
+  vehicleNo   String?  @map("vehicle_no")
   // Mill test certificate (S3 key + file name) and the make stated on it.
-  millTcKey     String?   @map("mill_tc_key")
-  millTcName    String?   @map("mill_tc_name")
-  millTcMake    String?   @map("mill_tc_make")
+  millTcKey   String?  @map("mill_tc_key")
+  millTcName  String?  @map("mill_tc_name")
+  millTcMake  String?  @map("mill_tc_make")
   // [{ key, name }] photos of the material (S3).
-  photos        Json      @default("[]")
+  photos      Json     @default("[]")
   // Rs/kg on the supplier's invoice (rate difference vs the PO rate, D20).
-  invoiceRate   Decimal?  @map("invoice_rate") @db.Decimal(10, 2)
+  invoiceRate Decimal? @map("invoice_rate") @db.Decimal(10, 2)
 
   lots RmReceiptLot[]
 
@@ -886,7 +886,7 @@ model RmReceiptLot {
   remarks          String?
 
   // PO (indent) line the lot was received against; null = matched on section + ordered length.
-  indentLineId     Int?      @map("indent_line_id")
+  indentLineId Int? @map("indent_line_id")
 
   @@index([receiptId])
   @@map("rm_receipt_lots")
@@ -1115,30 +1115,30 @@ model RmPurchaseItem {
 // Costing Master: every factor used by the cost calculation. Rows are never edited: a change is a
 // new row with its own effective date, so an old quotation can always show the rates of its date.
 model CostRate {
-  id            Int      @id @default(autoincrement())
+  id              Int       @id @default(autoincrement())
   // RM_RATE | WASTAGE_PCT | FAB_RATE | GALV_RATE | ZINC_PCT | GALV_TRANSPORT | FREIGHT_MT |
   // INTEREST_PCT | CREDIT_DAYS | LC_BG_PCT | INSPECTION | PACKING | MIN_VA_PCT | NB_RATE | BOUGHT_OUT
-  kind          String
+  kind            String
   // What the rate is for: purchase item section key, fabrication type, state, N&B size,
   // bought-out item name, or DEFAULT. Stored upper-case.
-  subject       String   @default("DEFAULT")
-  value         Decimal  @db.Decimal(14, 4)
+  subject         String    @default("DEFAULT")
+  value           Decimal   @db.Decimal(14, 4)
   // Rs/kg, %, Rs/MT, days, Rs/set, Rs/no ...
-  unit          String
-  effectiveFrom DateTime @map("effective_from") @db.Date
-  source        String?
+  unit            String
+  effectiveFrom   DateTime  @map("effective_from") @db.Date
+  source          String?
   // Rev 2 §4.1: ESTIMATE | QUOTE | PO | GRN | ACTUAL (null = not stated; legacy "INTERIM" source = ESTIMATE)
-  rateType      String?   @map("rate_type")
-  supplier      String?
+  rateType        String?   @map("rate_type")
+  supplier        String?
   // Optional end of validity; the next version's effective date ends it anyway.
-  validTo       DateTime? @map("valid_to") @db.Date
+  validTo         DateTime? @map("valid_to") @db.Date
   // Update frequency set by Puja (days, e.g. 7 weekly, 30 monthly); overdue = effective_from + freq < today.
-  updateFreqDays Int?     @map("update_freq_days")
+  updateFreqDays  Int?      @map("update_freq_days")
   // Who keeps the rate up to date (e.g. Purchase – Baptu).
-  owner         String?
-  createdById   Int?     @map("created_by_id")
-  createdByName String?  @map("created_by_name")
-  createdAt     DateTime @default(now()) @map("created_at")
+  owner           String?
+  createdById     Int?      @map("created_by_id")
+  createdByName   String?   @map("created_by_name")
+  createdAt       DateTime  @default(now()) @map("created_at")
   // Item 26: a withdrawn version is kept (costings that used it still show it) but never used again.
   withdrawnAt     DateTime? @map("withdrawn_at")
   withdrawnReason String?   @map("withdrawn_reason")
@@ -1244,10 +1244,10 @@ model ItemBom {
   createdAt       DateTime         @default(now()) @map("created_at")
   updatedAt       DateTime         @updatedAt @map("updated_at")
 
-  lines    ItemBomLine[]
-  groups   ItemBomGroup[]
-  costings ItemCosting[]
-  fabDrawingSets FabDrawingSet[]
+  lines           ItemBomLine[]
+  groups          ItemBomGroup[]
+  costings        ItemCosting[]
+  fabDrawingSets  FabDrawingSet[]
   drawingFeatures DrawingFeature[]
 
   @@index([itemId])
@@ -1388,22 +1388,22 @@ model ErpPoLine {
 }
 
 model ErpIndentLine {
-  id             Int       @id @default(autoincrement())
-  rowHash        String    @unique @map("row_hash")
-  indentNo       String?   @map("indent_no")
-  indentDate     DateTime? @map("indent_date") @db.Date
-  itemName       String?   @map("item_name")
-  uom            String?
-  indentQty      Decimal?  @map("indent_qty") @db.Decimal(16, 3)
-  requisitionBy  String?   @map("requisition_by")
-  indentBy       String?   @map("indent_by")
-  purpose        String?
-  requireDate    DateTime? @map("require_date") @db.Date
-  deliverySch    String?   @map("delivery_sch")
-  poQty          Decimal?  @map("po_qty") @db.Decimal(16, 3)
-  balToPo        Decimal?  @map("bal_to_po") @db.Decimal(16, 3)
-  source         String?
-  createdAt      DateTime  @default(now()) @map("created_at")
+  id            Int       @id @default(autoincrement())
+  rowHash       String    @unique @map("row_hash")
+  indentNo      String?   @map("indent_no")
+  indentDate    DateTime? @map("indent_date") @db.Date
+  itemName      String?   @map("item_name")
+  uom           String?
+  indentQty     Decimal?  @map("indent_qty") @db.Decimal(16, 3)
+  requisitionBy String?   @map("requisition_by")
+  indentBy      String?   @map("indent_by")
+  purpose       String?
+  requireDate   DateTime? @map("require_date") @db.Date
+  deliverySch   String?   @map("delivery_sch")
+  poQty         Decimal?  @map("po_qty") @db.Decimal(16, 3)
+  balToPo       Decimal?  @map("bal_to_po") @db.Decimal(16, 3)
+  source        String?
+  createdAt     DateTime  @default(now()) @map("created_at")
 
   @@map("erp_indent_lines")
 }
@@ -1610,35 +1610,35 @@ model MasterVersion {
 // Geometry the BOM lacks, per mark (M14 fabrication drawings part 2): holes / slots / bends / welds /
 // notches. Linked to the item BOM, and to its approved drawing so the next order of that drawing reuses it.
 model DrawingFeature {
-  id            Int       @id @default(autoincrement())
-  itemBomId     Int?      @map("item_bom_id")
-  itemBom       ItemBom?  @relation(fields: [itemBomId], references: [id], onDelete: Cascade)
-  drawingId     Int?      @map("drawing_id")
-  markNo        String    @map("mark_no")
+  id            Int      @id @default(autoincrement())
+  itemBomId     Int?     @map("item_bom_id")
+  itemBom       ItemBom? @relation(fields: [itemBomId], references: [id], onDelete: Cascade)
+  drawingId     Int?     @map("drawing_id")
+  markNo        String   @map("mark_no")
   // HOLE | SLOT | BEND | WELD | NOTCH
   kind          String
   // Positions from end A, mm, comma separated ("50, 475, 1600").
   positions     String?
-  diaMm         Decimal?  @map("dia_mm") @db.Decimal(8, 2)
+  diaMm         Decimal? @map("dia_mm") @db.Decimal(8, 2)
   // Gauge / offset from the heel or edge, mm.
-  offsetMm      Decimal?  @map("offset_mm") @db.Decimal(8, 2)
+  offsetMm      Decimal? @map("offset_mm") @db.Decimal(8, 2)
   // Leg / face (e.g. "leg A", "web").
   face          String?
   count         Int?
-  bendAngle     Decimal?  @map("bend_angle") @db.Decimal(6, 2)
-  bendRadius    Decimal?  @map("bend_radius") @db.Decimal(8, 2)
+  bendAngle     Decimal? @map("bend_angle") @db.Decimal(6, 2)
+  bendRadius    Decimal? @map("bend_radius") @db.Decimal(8, 2)
   // FILLET | BUTT | TACK | PLUG
-  weldType      String?   @map("weld_type")
-  weldSize      Decimal?  @map("weld_size") @db.Decimal(6, 2)
-  weldLength    Decimal?  @map("weld_length") @db.Decimal(8, 2)
-  weldPitch     Decimal?  @map("weld_pitch") @db.Decimal(8, 2)
+  weldType      String?  @map("weld_type")
+  weldSize      Decimal? @map("weld_size") @db.Decimal(6, 2)
+  weldLength    Decimal? @map("weld_length") @db.Decimal(8, 2)
+  weldPitch     Decimal? @map("weld_pitch") @db.Decimal(8, 2)
   // DRAWING (on the customer drawing) | STANDARD (from the rules) | MANUAL
-  source        String    @default("MANUAL")
-  toConfirm     Boolean   @default(false) @map("to_confirm")
+  source        String   @default("MANUAL")
+  toConfirm     Boolean  @default(false) @map("to_confirm")
   note          String?
-  createdByName String?   @map("created_by_name")
-  createdAt     DateTime  @default(now()) @map("created_at")
-  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at")
+  createdByName String?  @map("created_by_name")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at")
 
   @@index([itemBomId], map: "drawing_features_item_bom_idx")
   @@index([drawingId, markNo], map: "drawing_features_drawing_idx")
@@ -2646,39 +2646,44 @@ model ItemLegacyLink {
 
 /// Party master (legacy load step 6): job workers, galvanisers, suppliers, customers.
 model PartyMaster {
-  id         Int          @id @default(autoincrement())
-  name       String
-  partyKey   String       @unique(map: "party_master_key") @map("party_key")
+  id               Int                   @id @default(autoincrement())
+  name             String
+  partyKey         String                @unique(map: "party_master_key") @map("party_key")
   // Galvanising | Re-galvanising | ANIL | Job work | Supplier | Customer
-  partyTypes String[]     @default([]) @map("party_types")
-  gstNo      String?      @map("gst_no")
-  panNo      String?      @map("pan_no")
-  address    String?
-  active     Boolean      @default(true)
-  source     String?
-  createdAt  DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt  DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  partyTypes       String[]              @default([]) @map("party_types")
+  gstNo            String?               @map("gst_no")
+  panNo            String?               @map("pan_no")
+  address          String?
+  active           Boolean               @default(true)
+  source           String?
+  createdAt        DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime              @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   // Vendor master (Puja 01-12-2026): suppliers, job workers, galvanisers, transporters.
-  vendorCode     String?  @unique(map: "party_master_vendor_code_key") @map("vendor_code")
+  vendorCode       String?               @unique(map: "party_master_vendor_code_key") @map("vendor_code")
   // RM_SUPPLIER | BOUGHT_OUT | JOB_WORKER | GALVANISER | TRANSPORTER
-  vendorTypes    String[] @default([]) @map("vendor_types")
+  vendorTypes      String[]              @default([]) @map("vendor_types")
   // ACTIVE | ON_HOLD
-  vendorStatus   String   @default("ACTIVE") @map("vendor_status")
-  state          String?
-  factoryAddress String?  @map("factory_address")
-  contactPerson  String?  @map("contact_person")
-  mobile         String?
-  whatsapp       String?
-  emailPo        String?  @map("email_po")
-  emailQuality   String?  @map("email_quality")
-  itemsSupplied  String?  @map("items_supplied")
-  paymentTerms   String?  @map("payment_terms")
+  vendorStatus     String                @default("ACTIVE") @map("vendor_status")
+  state            String?
+  factoryAddress   String?               @map("factory_address")
+  contactPerson    String?               @map("contact_person")
+  mobile           String?
+  whatsapp         String?
+  emailPo          String?               @map("email_po")
+  emailQuality     String?               @map("email_quality")
+  itemsSupplied    String?               @map("items_supplied")
+  paymentTerms     String?               @map("payment_terms")
   // Agreed plus tolerance on length (no negative); null = vendor_notify_settings default.
-  tolPlusMinMm   Int?     @map("tol_plus_min_mm")
-  tolPlusMaxMm   Int?     @map("tol_plus_max_mm")
-  vendorRemarks  String?  @map("vendor_remarks")
-  rateContracts  VendorRateContract[]
-  aliases    PartyAlias[]
+  tolPlusMinMm     Int?                  @map("tol_plus_min_mm")
+  tolPlusMaxMm     Int?                  @map("tol_plus_max_mm")
+  vendorRemarks    String?               @map("vendor_remarks")
+  rateContracts    VendorRateContract[]
+  // Contractor billing (Puja 01-12-2026): FORTNIGHTLY | MONTHLY, deductions agreed (rejects, rework, scrap, advances, consumables).
+  billCycle        String?               @map("bill_cycle")
+  agreedDeductions String?               @map("agreed_deductions")
+  workers          ContractorWorker[]
+  complianceDocs   VendorComplianceDoc[]
+  aliases          PartyAlias[]
 
   @@map("party_master")
 }
@@ -2795,31 +2800,31 @@ model MarkFirstOff {
 }
 
 model PlanCard {
-  id             Int           @id @default(autoincrement()) @map("card_id")
-  cardNo         String        @unique @map("card_no")
-  planId         Int           @map("plan_id")
-  plan           DailyPlan     @relation(fields: [planId], references: [id], onDelete: Cascade)
-  planLineId     Int           @map("plan_line_id")
-  planLine       DailyPlanLine @relation(fields: [planLineId], references: [id], onDelete: Cascade)
-  cardDate       DateTime      @map("card_date") @db.Date
-  sectionKey     String        @map("section_key")
-  sectionLabel   String?       @map("section_label")
-  barLengthMm    Int           @map("bar_length_mm")
+  id                    Int           @id @default(autoincrement()) @map("card_id")
+  cardNo                String        @unique @map("card_no")
+  planId                Int           @map("plan_id")
+  plan                  DailyPlan     @relation(fields: [planId], references: [id], onDelete: Cascade)
+  planLineId            Int           @map("plan_line_id")
+  planLine              DailyPlanLine @relation(fields: [planLineId], references: [id], onDelete: Cascade)
+  cardDate              DateTime      @map("card_date") @db.Date
+  sectionKey            String        @map("section_key")
+  sectionLabel          String?       @map("section_label")
+  barLengthMm           Int           @map("bar_length_mm")
   // [{cuts: number[], bars, scrapMm, scrapPct}]
-  cuttingPattern Json          @default("[]") @map("cutting_pattern")
-  barsUsed       Int           @default(0) @map("bars_used")
+  cuttingPattern        Json          @default("[]") @map("cutting_pattern")
+  barsUsed              Int           @default(0) @map("bars_used")
   // Average scrap per bar used.
-  scrapMm        Int           @default(0) @map("scrap_mm")
-  scrapPct       Decimal       @default(0) @map("scrap_pct") @db.Decimal(6, 2)
-  pieces         Int           @default(0)
+  scrapMm               Int           @default(0) @map("scrap_mm")
+  scrapPct              Decimal       @default(0) @map("scrap_pct") @db.Decimal(6, 2)
+  pieces                Int           @default(0)
   // OPEN | IN_PROGRESS | CLOSED
-  status         String        @default("OPEN")
-  createdAt      DateTime      @default(now()) @map("created_at")
-  closedAt       DateTime?     @map("closed_at")
+  status                String        @default("OPEN")
+  createdAt             DateTime      @default(now()) @map("created_at")
+  closedAt              DateTime?     @map("closed_at")
   // Admin (Puja) override to release a card with an item that has no approved drawing (message 7, 01-12-2026).
-  drawingOverrideBy     String?   @map("drawing_override_by")
-  drawingOverrideAt     DateTime? @map("drawing_override_at") @db.Timestamptz(6)
-  drawingOverrideReason String?   @map("drawing_override_reason")
+  drawingOverrideBy     String?       @map("drawing_override_by")
+  drawingOverrideAt     DateTime?     @map("drawing_override_at") @db.Timestamptz(6)
+  drawingOverrideReason String?       @map("drawing_override_reason")
 
   lines PlanCardLine[]
   ops   CardOperation[]
@@ -2929,7 +2934,6 @@ model DailyException {
   @@index([status])
   @@map("daily_exceptions")
 }
-
 
 // ---------------------------------------------------------------- S11 Power BI (Puja 01-12-2026)
 // "CEEBUILD ORDER TO EXECUTION" extracted into the legacy store (src/modules/powerbi/server/run.ts).
@@ -3100,6 +3104,12 @@ model VendorRateContract {
   effectiveFrom DateTime    @map("effective_from") @db.Date
   validTo       DateTime?   @map("valid_to") @db.Date
   remarks       String?
+  // Contractor rate lines: process (CUTTING, PUNCHING ...), unit basis (KG | PIECE | HOLE | CUT | RM_WELD)
+  // and the section-size band (largest section dimension, mm) the rate applies to.
+  process       String?
+  rateBasis     String?     @map("rate_basis")
+  sizeFromMm    Decimal?    @map("size_from_mm") @db.Decimal(10, 2)
+  sizeToMm      Decimal?    @map("size_to_mm") @db.Decimal(10, 2)
   createdByName String?     @map("created_by_name")
   createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
 
@@ -3257,6 +3267,8 @@ model CockpitSettings {
   updatedAt           DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
 
   @@map("cockpit_settings")
+}
+
 // ---- Item-wise assembly drawings from tagged regions of the approved sheets (Puja 01-12-2026, message 8)
 // One page of an approved drawing file (drawing_files kind APPROVED) that has been tagged.
 model AssemblySheet {
@@ -3344,4 +3356,249 @@ model ApprovalRegister {
   @@index([status])
   @@index([sourceRef])
   @@map("approval_register")
+}
+
+// ---- Contractor billing master (Puja 01-12-2026, extends the vendor master)
+model ContractorWorker {
+  id            Int         @id @default(autoincrement())
+  partyId       Int         @map("party_id")
+  party         PartyMaster @relation(fields: [partyId], references: [id], onDelete: Cascade)
+  name          String
+  processes     String[]    @default([])
+  machines      String[]    @default([])
+  active        Boolean     @default(true)
+  remarks       String?
+  createdByName String?     @map("created_by_name")
+  createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([partyId], map: "contractor_workers_party_idx")
+  @@map("contractor_workers")
+}
+
+model VendorComplianceDoc {
+  id            Int         @id @default(autoincrement())
+  partyId       Int         @map("party_id")
+  party         PartyMaster @relation(fields: [partyId], references: [id], onDelete: Cascade)
+  // LABOUR_LICENCE | PF | ESI | INSURANCE | WORK_ORDER | OTHER
+  docType       String      @map("doc_type")
+  docNo         String?     @map("doc_no")
+  validFrom     DateTime?   @map("valid_from") @db.Date
+  validTo       DateTime?   @map("valid_to") @db.Date
+  fileKey       String?     @map("file_key")
+  fileName      String?     @map("file_name")
+  remarks       String?
+  createdByName String?     @map("created_by_name")
+  createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([partyId], map: "vendor_compliance_docs_party_idx")
+  @@map("vendor_compliance_docs")
+}
+
+// ---- Tally store (Puja 01-12-2026, T01-T18): as exported, read-only, from 01-04-2025. Written only by
+// src/modules/finance/server/tallyImport.ts (append by GUID, never deleted).
+model TlLoadRun {
+  id         Int       @id @default(autoincrement())
+  reportCode String    @map("report_code")
+  source     String    @default("FILE")
+  fileName   String?   @map("file_name")
+  asOnDate   DateTime? @map("as_on_date") @db.Date
+  rowsIn     Int       @default(0) @map("rows_in")
+  inserted   Int       @default(0)
+  updated    Int       @default(0)
+  skipped    Int       @default(0)
+  rejected   Int       @default(0)
+  errors     Json      @default("[]")
+  dryRun     Boolean   @default(false) @map("dry_run")
+  byName     String?   @map("by_name")
+  startedAt  DateTime  @default(now()) @map("started_at") @db.Timestamptz(6)
+  finishedAt DateTime? @map("finished_at") @db.Timestamptz(6)
+
+  @@index([reportCode, startedAt], map: "tl_load_run_report_idx")
+  @@map("tl_load_run")
+}
+
+model TlSales {
+  id           BigInt   @id @default(autoincrement())
+  guid         String
+  lineNo       Int      @default(0) @map("line_no")
+  alterId      BigInt?  @map("alter_id")
+  voucherNo    String?  @map("voucher_no")
+  voucherDate  DateTime @map("voucher_date") @db.Date
+  voucherType  String?  @map("voucher_type")
+  partyName    String?  @map("party_name")
+  partyGstin   String?  @map("party_gstin")
+  orderRef     String?  @map("order_ref")
+  dispatchRef  String?  @map("dispatch_ref")
+  itemName     String?  @map("item_name")
+  qty          Decimal? @db.Decimal(16, 3)
+  uom          String?
+  rate         Decimal? @db.Decimal(16, 4)
+  taxableValue Decimal? @map("taxable_value") @db.Decimal(16, 2)
+  taxAmount    Decimal? @map("tax_amount") @db.Decimal(16, 2)
+  voucherTotal Decimal? @map("voucher_total") @db.Decimal(16, 2)
+  narration    String?
+  raw          Json     @default("{}")
+  loadRunId    Int?     @map("load_run_id")
+  loadedAt     DateTime @default(now()) @map("loaded_at") @db.Timestamptz(6)
+
+  @@unique([guid, lineNo], map: "tl_sales_guid_line_key")
+  @@map("tl_sales")
+}
+
+model TlPurchase {
+  id                  BigInt    @id @default(autoincrement())
+  guid                String
+  lineNo              Int       @default(0) @map("line_no")
+  alterId             BigInt?   @map("alter_id")
+  voucherNo           String?   @map("voucher_no")
+  voucherDate         DateTime  @map("voucher_date") @db.Date
+  voucherType         String?   @map("voucher_type")
+  partyName           String?   @map("party_name")
+  partyGstin          String?   @map("party_gstin")
+  supplierInvoiceNo   String?   @map("supplier_invoice_no")
+  supplierInvoiceDate DateTime? @map("supplier_invoice_date") @db.Date
+  orderRef            String?   @map("order_ref")
+  ledgerName          String?   @map("ledger_name")
+  itemName            String?   @map("item_name")
+  qty                 Decimal?  @db.Decimal(16, 3)
+  uom                 String?
+  rate                Decimal?  @db.Decimal(16, 4)
+  amount              Decimal?  @db.Decimal(16, 2)
+  godown              String?
+  narration           String?
+  raw                 Json      @default("{}")
+  loadRunId           Int?      @map("load_run_id")
+  loadedAt            DateTime  @default(now()) @map("loaded_at") @db.Timestamptz(6)
+
+  @@unique([guid, lineNo], map: "tl_purchase_guid_line_key")
+  @@map("tl_purchase")
+}
+
+model TlJobwork {
+  id                BigInt   @id @default(autoincrement())
+  guid              String
+  lineNo            Int      @default(0) @map("line_no")
+  alterId           BigInt?  @map("alter_id")
+  voucherNo         String?  @map("voucher_no")
+  voucherDate       DateTime @map("voucher_date") @db.Date
+  voucherType       String?  @map("voucher_type")
+  partyName         String?  @map("party_name")
+  partyGstin        String?  @map("party_gstin")
+  supplierInvoiceNo String?  @map("supplier_invoice_no")
+  challanNo         String?  @map("challan_no")
+  orderRef          String?  @map("order_ref")
+  process           String?
+  itemName          String?  @map("item_name")
+  qtyKg             Decimal? @map("qty_kg") @db.Decimal(16, 3)
+  rate              Decimal? @db.Decimal(16, 4)
+  amount            Decimal? @db.Decimal(16, 2)
+  narration         String?
+  raw               Json     @default("{}")
+  loadRunId         Int?     @map("load_run_id")
+  loadedAt          DateTime @default(now()) @map("loaded_at") @db.Timestamptz(6)
+
+  @@unique([guid, lineNo], map: "tl_jobwork_guid_line_key")
+  @@map("tl_jobwork")
+}
+
+model TlReceipt {
+  id              BigInt   @id @default(autoincrement())
+  guid            String
+  lineNo          Int      @default(0) @map("line_no")
+  alterId         BigInt?  @map("alter_id")
+  voucherNo       String?  @map("voucher_no")
+  voucherDate     DateTime @map("voucher_date") @db.Date
+  voucherType     String?  @map("voucher_type")
+  partyName       String?  @map("party_name")
+  billRef         String?  @map("bill_ref")
+  orderRef        String?  @map("order_ref")
+  amount          Decimal? @db.Decimal(16, 2)
+  tdsAmount       Decimal? @map("tds_amount") @db.Decimal(16, 2)
+  retentionAmount Decimal? @map("retention_amount") @db.Decimal(16, 2)
+  mode            String?
+  narration       String?
+  raw             Json     @default("{}")
+  loadRunId       Int?     @map("load_run_id")
+  loadedAt        DateTime @default(now()) @map("loaded_at") @db.Timestamptz(6)
+
+  @@unique([guid, lineNo], map: "tl_receipts_guid_line_key")
+  @@map("tl_receipts")
+}
+
+model TlReceivable {
+  id              BigInt    @id @default(autoincrement())
+  asOnDate        DateTime  @map("as_on_date") @db.Date
+  partyName       String    @map("party_name")
+  billRef         String    @map("bill_ref")
+  billDate        DateTime? @map("bill_date") @db.Date
+  dueDate         DateTime? @map("due_date") @db.Date
+  orderRef        String?   @map("order_ref")
+  billAmount      Decimal?  @map("bill_amount") @db.Decimal(16, 2)
+  pendingAmount   Decimal?  @map("pending_amount") @db.Decimal(16, 2)
+  retentionAmount Decimal?  @map("retention_amount") @db.Decimal(16, 2)
+  creditDays      Int?      @map("credit_days")
+  raw             Json      @default("{}")
+  loadRunId       Int?      @map("load_run_id")
+  loadedAt        DateTime  @default(now()) @map("loaded_at") @db.Timestamptz(6)
+
+  @@unique([asOnDate, partyName, billRef], map: "tl_receivables_key")
+  @@map("tl_receivables")
+}
+
+model TlPayable {
+  id            BigInt    @id @default(autoincrement())
+  asOnDate      DateTime  @map("as_on_date") @db.Date
+  partyName     String    @map("party_name")
+  billRef       String    @map("bill_ref")
+  billDate      DateTime? @map("bill_date") @db.Date
+  dueDate       DateTime? @map("due_date") @db.Date
+  ledgerGroup   String?   @map("ledger_group")
+  orderRef      String?   @map("order_ref")
+  billAmount    Decimal?  @map("bill_amount") @db.Decimal(16, 2)
+  pendingAmount Decimal?  @map("pending_amount") @db.Decimal(16, 2)
+  creditDays    Int?      @map("credit_days")
+  raw           Json      @default("{}")
+  loadRunId     Int?      @map("load_run_id")
+  loadedAt      DateTime  @default(now()) @map("loaded_at") @db.Timestamptz(6)
+
+  @@unique([asOnDate, partyName, billRef], map: "tl_payables_key")
+  @@map("tl_payables")
+}
+
+model TlStockJournal {
+  id          BigInt   @id @default(autoincrement())
+  guid        String
+  lineNo      Int      @default(0) @map("line_no")
+  alterId     BigInt?  @map("alter_id")
+  voucherNo   String?  @map("voucher_no")
+  voucherDate DateTime @map("voucher_date") @db.Date
+  voucherType String?  @map("voucher_type")
+  direction   String?
+  itemName    String?  @map("item_name")
+  godown      String?
+  orderRef    String?  @map("order_ref")
+  qty         Decimal? @db.Decimal(16, 3)
+  uom         String?
+  rate        Decimal? @db.Decimal(16, 4)
+  amount      Decimal? @db.Decimal(16, 2)
+  narration   String?
+  raw         Json     @default("{}")
+  loadRunId   Int?     @map("load_run_id")
+  loadedAt    DateTime @default(now()) @map("loaded_at") @db.Timestamptz(6)
+
+  @@unique([guid, lineNo], map: "tl_stock_journal_guid_line_key")
+  @@map("tl_stock_journal")
+}
+
+model TlOrderLink {
+  id           Int      @id @default(autoincrement())
+  tlTable      String   @map("tl_table")
+  tlRowId      BigInt   @map("tl_row_id")
+  orderId      Int      @map("order_id")
+  share        Decimal  @default(1) @db.Decimal(8, 4)
+  linkedByName String?  @map("linked_by_name")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([tlTable, tlRowId, orderId], map: "tl_order_links_key")
+  @@map("tl_order_links")
 }

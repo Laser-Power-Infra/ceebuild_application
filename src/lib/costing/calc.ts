@@ -66,6 +66,7 @@ export const RATE_KINDS = [
   'GALV_EFFICIENCY',
   'GALV_ZINC_PCT',
   'GALV_TRANSPORT_ROUTE',
+  'OVERHEAD_PER_KG',
 ] as const;
 export type RateKind = (typeof RATE_KINDS)[number];
 
@@ -105,6 +106,8 @@ export const RATE_META: Record<RateKind, { label: string; units: string[]; subje
   // The galvanisers' own (contractual) zinc consumption %, kept beside the theoretical pick-up.
   GALV_ZINC_PCT: { label: 'Galvaniser zinc consumption % (contract)', units: ['%'], subject: 'GALVANISER|ITEM|SPEC, e.g. SINHA|FLAT 3MM|IS', perSubject: true },
   GALV_TRANSPORT_ROUTE: { label: 'GI transport per route (transporter chart)', units: ['Rs/MT', 'Rs/trip'], subject: 'TRANSPORTER|FROM>TO[|LOAD], e.g. SANJAY|CEEBUILD>SINHA', perSubject: true },
+  // Finance module (Puja 01-12-2026): monthly consumables + factory overhead / monthly tonnage, effective from the 1st of the month.
+  OVERHEAD_PER_KG: { label: 'Consumables + factory overhead (monthly cost ÷ monthly tonnage) – actual-cost module only', units: ['Rs/kg'], subject: 'DEFAULT', perSubject: false },
 };
 
 export const FAB_TYPES = ['PLAIN_CUT', 'CLAMP_BENT', 'WELDED'] as const;
