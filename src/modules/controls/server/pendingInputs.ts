@@ -6,6 +6,8 @@ import { archiveFile } from '@/lib/s3';
 import { piTransition, reminderDue, reminderText, type PiAction } from '@/lib/controls/pendingInputs';
 import { sendWhatsApp } from '@/lib/whatsapp';
 import { loadControlSettings } from './settings';
+import { applyLinkedSetting } from './linkedSetting';
+import { parseSettingKey, settingKeyLabel } from '@/lib/controls/linkedSetting';
 
 const todayIst = () => new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10);
 const ymd = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
@@ -23,6 +25,9 @@ export async function listPendingInputs(opts: { status?: string } = {}) {
     dueDate: ymd(r.dueDate),
     lastReminderAt: r.lastReminderAt?.toISOString() ?? null,
     createdAt: r.createdAt.toISOString(),
+    appliedAt: r.appliedAt?.toISOString() ?? null,
+    settingLabel: settingKeyLabel(r.settingKey),
+    lastAnswer: [...r.comments].reverse().find((c) => c.kind === 'ANSWER')?.body ?? null,
     comments: r.comments.map((c) => ({ ...c, createdAt: c.createdAt.toISOString() })),
   }));
 }
@@ -33,6 +38,12 @@ export async function savePendingInput(id: number | null, input: Record<string, 
   if (user.role !== 'Admin') throw new UserError('Only an Admin (Puja) sets owners and lines.');
   const data: Record<string, unknown> = {};
   for (const k of ['title', 'detail', 'ownerName', 'ownerContact', 'category', 'specRef'] as const) if (k in input) data[k] = String(input[k] ?? '').trim().slice(0, 1000) || null;
+  if ('settingKey' in input) {
+    const k = String(input.settingKey ?? '').trim();
+    const p = parseSettingKey(k);
+    if (p && 'error' in p) throw new UserError(p.error);
+    data.settingKey = k || null;
+  }
   if ('dueDate' in input) {
     const s = String(input.dueDate ?? '').trim();
     if (s && !/^\d{4}-\d{2}-\d{2}$/.test(s)) throw new UserError('Due date as yyyy-mm-dd.');
@@ -69,7 +80,7 @@ export async function removePendingInput(id: number, user: AuthUser) {
  * Comment / answer (anyone signed in, with an optional attachment to S3) or Accept / Return (Admin).
  * Every entry is one thread line; status changes in edit_logs.
  */
-export async function postPendingInput(id: number, action: PiAction, bodyRaw: unknown, file: File | null, user: AuthUser) {
+export async function postPendingInput(id: number, action: PiAction, bodyRaw: unknown, file: File | null, user: AuthUser, valueRaw?: unknown) {
   const p = await prisma.pendingInput.findUnique({ where: { id } });
   if (!p || p.deletedAt) throw new UserError('Line not found.');
   const body = String(bodyRaw ?? '').trim().slice(0, 4000) || null;
@@ -84,6 +95,22 @@ export async function postPendingInput(id: number, action: PiAction, bodyRaw: un
     fileName = file.name.slice(0, 200);
     fileKey = await archiveFile(`pending-inputs/${id}`, file.name, Buffer.from(await file.arrayBuffer()), file.type);
     if (!fileKey) throw new UserError('File storage (S3) is not configured – the attachment was not saved.');
+  }
+  if (action === 'ACCEPT' && p.settingKey) {
+    // Accept = the value updates the linked setting (logged), in one transaction with the status.
+    let value = String(valueRaw ?? '').trim();
+    if (!value) {
+      const last = await prisma.pendingInputComment.findFirst({ where: { inputId: id, kind: 'ANSWER' }, orderBy: { createdAt: 'desc' } });
+      value = (last?.body ?? '').trim();
+    }
+    if (!value) throw new UserError('Give the value to apply to the linked setting (or accept after an answer).');
+    await prisma.$transaction(async (tx) => {
+      const r = await applyLinkedSetting(tx, p.settingKey!, value, user);
+      await tx.pendingInputComment.create({ data: { inputId: id, kind: action, body: [body, `Setting updated: ${r.summary}`].filter(Boolean).join(' – '), fileKey, fileName, byUserId: user.id, byName: user.name } });
+      await tx.pendingInput.update({ where: { id }, data: { status: next.status, updatedAt: new Date(), decidedByName: user.name, decidedAt: new Date(), appliedValue: value.slice(0, 2000), appliedAt: new Date(), appliedByName: user.name } });
+      await tx.editLog.create({ data: { tableName: 'pending_inputs', recordId: id, fieldName: 'status', oldValue: p.status, newValue: `${next.status} – ${p.settingKey} ← ${r.summary}`.slice(0, 2000), ...auditUser(user) } });
+    });
+    return;
   }
   await prisma.pendingInputComment.create({ data: { inputId: id, kind: action, body, fileKey, fileName, byUserId: user.id, byName: user.name } });
   if (next.status !== p.status) {

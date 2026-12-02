@@ -7,5 +7,5 @@ export const dynamic = 'force-dynamic';
 
 export default async function Page() {
   const role = await pageRequires('people.view');
-  return <PeoplePage canEdit={can(role, 'people.edit')} />;
+  return <PeoplePage canEdit={can(role, 'people.edit')} canMaintain={can(role, 'people.maintain')} />;
 }

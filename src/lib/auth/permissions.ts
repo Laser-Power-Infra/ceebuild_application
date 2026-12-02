@@ -114,7 +114,8 @@ export const CAPABILITIES = {
   'management.open': ADMIN, // Management page + monthly MIS (admin users only)
   // ---- admin panel (02-12-2026, src/lib/admin/registry.ts)
   'admin.view': OFFICE_SIGNED_IN, // admin / master panel index (each linked page checks its own capability)
-  'people.view': EDITORS, // employee master (mobiles, emails)
+  'people.view': SHOP_FLOOR, // employee master (mobiles, emails); Production = Satya maintains it (r3 WP3)
+  'people.maintain': SHOP_FLOOR, // add / edit people; new people + role / authority changes wait for an Admin (Puja)
   'people.edit': ADMIN, // add / edit people, record a staff exit
   'usage.view': ADMIN, // users usage report
   'assets.view': OFFICE_SIGNED_IN, // asset register (costs: not Production)
