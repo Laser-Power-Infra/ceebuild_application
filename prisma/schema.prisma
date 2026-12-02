@@ -2792,6 +2792,8 @@ model PartyMaster {
   complianceDocs      VendorComplianceDoc[]
   aliases             PartyAlias[]
   approvedSources     VendorApprovedSource[]
+  // Enquiries page (Puja 01-12-2026 §1): "Party group" (e.g. Laser) – clubbed in the party-wise summary.
+  partyGroup          String?                @map("party_group")
 
   @@map("party_master")
 }
