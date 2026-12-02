@@ -11,6 +11,7 @@ import { StatusPill, TemplateBreadcrumb, TemplateHeader, TemplateTable, Template
 import { screenOf } from '@/lib/ui/factoryScreens';
 import { fmtKg } from '@/lib/ui/templateF';
 import type { QcOverview } from '../server/qc';
+import { QcEmailButton } from '@/modules/tmpl/ui/QcEmailButton';
 
 const SCREEN = screenOf('SAT-04');
 const TILE_LABEL: Record<string, string> = { due: 'Checks due', done: 'Checks done', ncr: 'NCRs open', flag: "Flags 'TO BE ARRANGED'" };
@@ -69,6 +70,7 @@ export function QcPage({ role, orderId, orders, overview }: { role: string; orde
                 <a className={btn} href={printHref('itr')} target="_blank" rel="noreferrer">Internal Test Report (PDF)</a>
                 <a className={btn} href={printHref('itc')} target="_blank" rel="noreferrer">Client Internal TC (PDF)</a>
                 <a className={btn} href={printHref('f13')} target="_blank" rel="noreferrer">F-13 inspection report (PDF)</a>
+                <QcEmailButton orderId={orderId} className={btn} />
                 <a href="#ncr" className={btn}>Raise NCR</a>
                 <a href="#compliance" className={btn}>Release 4.1 (hold point)</a>
                 {orderFlags > 0 ? (

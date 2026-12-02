@@ -8515,3 +8515,116 @@ model AccContractorBill {
   @@unique([partyId, billNo], map: "acc_contractor_bills_key")
   @@map("acc_contractor_bills")
 }
+
+// ===== TEMPLATE PARTIALS (02-12-2026 r3) =====
+// WP13 / WP14: galvanising G-nn lots, zinc / pick-up / trips settings, marker dot, QC Email PDF, stores
+// indent register, hourly +15 / +60 escalation, working-capital month-end snapshots, RM NABL TC option.
+
+model TmplSettings {
+  id                    Int      @id @default(1)
+  galvLotPrefix         String   @default("G-") @map("galv_lot_prefix")
+  galvLotFrom           DateTime @default(dbgenerated("'2026-12-01'::date")) @map("galv_lot_from") @db.Date
+  zincNormTolPct        Decimal  @default(0.5) @map("zinc_norm_tol_pct") @db.Decimal(6, 3)
+  galvPickupBandPct     Decimal  @default(1.0) @map("galv_pickup_band_pct") @db.Decimal(6, 3)
+  ownVehicleMaxTripsDay Int      @default(2) @map("own_vehicle_max_trips_day")
+  hourlySatyaMin        Int      @default(15) @map("hourly_satya_min")
+  hourlyPujaMin         Int      @default(60) @map("hourly_puja_min")
+  hourlySatyaTo         String[] @default([]) @map("hourly_satya_to")
+  hourlyPujaTo          String[] @default([]) @map("hourly_puja_to")
+  qcEmailAutoSend       Boolean  @default(false) @map("qc_email_auto_send")
+  qcEmailTo             String?  @map("qc_email_to")
+  updatedByName         String?  @map("updated_by_name")
+  updatedAt             DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("tmpl_settings")
+}
+
+model GalvLotNo {
+  challanId     Int      @id @map("challan_id")
+  lotNo         String   @unique(map: "galv_lot_nos_lot_no_key") @map("lot_no")
+  seq           Int
+  createdByName String?  @map("created_by_name")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@map("galv_lot_nos")
+}
+
+model GalvSampleMarker {
+  inChallanId  Int      @id @map("in_challan_id")
+  markerDot    Boolean  @default(false) @map("marker_dot")
+  markedPcs    Int?     @map("marked_pcs")
+  colour       String?
+  remarks      String?
+  markedByName String?  @map("marked_by_name")
+  markedAt     DateTime @default(now()) @map("marked_at") @db.Timestamptz(6)
+
+  @@map("galv_sample_markers")
+}
+
+model QcEmailSend {
+  id            Int       @id @default(autoincrement())
+  orderId       Int       @map("order_id")
+  toEmails      String?   @map("to_emails")
+  subject       String
+  body          String
+  fileName      String    @map("file_name")
+  fileKey       String?   @map("file_key")
+  // DRAFT (auto-send OFF) | SENT | FAILED
+  status        String    @default("DRAFT")
+  error         String?
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  sentAt        DateTime? @map("sent_at") @db.Timestamptz(6)
+
+  @@index([orderId], map: "qc_email_sends_order_idx")
+  @@map("qc_email_sends")
+}
+
+model StoresIndent {
+  id            Int       @id @default(autoincrement())
+  indentNo      String    @unique(map: "stores_indents_no_key") @map("indent_no")
+  itemId        Int       @map("item_id")
+  qty           Decimal   @db.Decimal(14, 3)
+  uom           String?
+  reason        String?
+  requiredBy    DateTime? @map("required_by") @db.Date
+  // RAISED | ORDERED | RECEIVED | CANCELLED
+  status        String    @default("RAISED")
+  vendorName    String?   @map("vendor_name")
+  poRef         String?   @map("po_ref")
+  receivedQty   Decimal   @default(0) @map("received_qty") @db.Decimal(14, 3)
+  remarks       String?
+  raisedByName  String?   @map("raised_by_name")
+  raisedAt      DateTime  @default(now()) @map("raised_at") @db.Timestamptz(6)
+  orderedAt     DateTime? @map("ordered_at") @db.Timestamptz(6)
+  closedAt      DateTime? @map("closed_at") @db.Timestamptz(6)
+  updatedByName String?   @map("updated_by_name")
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@index([itemId, status], map: "stores_indents_item_idx")
+  @@map("stores_indents")
+}
+
+model WcMonthSnapshot {
+  month          String    @id
+  receivable     Decimal?  @db.Decimal(18, 2)
+  payable        Decimal?  @db.Decimal(18, 2)
+  recAsOn        DateTime? @map("rec_as_on") @db.Date
+  payAsOn        DateTime? @map("pay_as_on") @db.Date
+  capturedByName String?   @map("captured_by_name")
+  capturedAt     DateTime  @default(now()) @map("captured_at") @db.Timestamptz(6)
+
+  @@map("wc_month_snapshots")
+}
+
+model RmReceiptNabl {
+  receiptId     Int      @id @map("receipt_id")
+  openMarket    Boolean  @default(false) @map("open_market")
+  // TO_BE_ARRANGED | ATTACHED | NOT_NEEDED
+  nablStatus    String   @default("TO_BE_ARRANGED") @map("nabl_status")
+  nablRef       String?  @map("nabl_ref")
+  updatedByName String?  @map("updated_by_name")
+  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("rm_receipt_nabl")
+}

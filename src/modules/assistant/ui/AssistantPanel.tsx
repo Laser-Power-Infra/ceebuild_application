@@ -20,6 +20,7 @@ import type { PanelInfo } from '../server/chat';
 import { FeedbackForm, MyReports } from './FeedbackForm';
 import { REPORT_EVENT } from '@/lib/ui/templateF';
 import { useDictation } from './useDictation';
+import { MentionSuggest } from './MentionSuggest';
 
 /**
  * "Ask Ceebuild" side panel (spec 7D, 02-12-2026), mounted once in OpsShell = on every ops page.
@@ -77,6 +78,8 @@ export function AssistantPanel({ info }: { info: PanelInfo | null }) {
   const [convId, setConvId] = useState<number | null>(null);
   const [msgs, setMsgs] = useState<ChatMessageView[]>([]);
   const [text, setText] = useState('');
+  const [caret, setCaret] = useState(0);
+  const taRef = useRef<HTMLTextAreaElement | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
@@ -404,6 +407,18 @@ export function AssistantPanel({ info }: { info: PanelInfo | null }) {
                       </div>
                     </div>
                   )}
+                  <MentionSuggest
+                    text={text}
+                    caret={caret}
+                    onPick={(t, c) => {
+                      setText(t);
+                      setCaret(c);
+                      requestAnimationFrame(() => {
+                        taRef.current?.focus();
+                        taRef.current?.setSelectionRange(c, c);
+                      });
+                    }}
+                  />
                   <form
                     className="flex items-end gap-1 border-t border-slate-200 p-2"
                     onSubmit={(e) => {
@@ -414,9 +429,14 @@ export function AssistantPanel({ info }: { info: PanelInfo | null }) {
                     <textarea
                       rows={2}
                       className="flex-1 resize-none rounded-md border border-slate-300 px-2 py-1 text-xs"
-                      placeholder={ai ? 'Ask anything about the app data or documents…' : 'Type or speak a few words…'}
+                      ref={taRef}
+                      placeholder={ai ? 'Ask anything about the app data or documents… (@PO, @docket, @mark, @lot, @vendor)' : 'Type or speak a few words… (@PO 4500… shows the record)'}
                       value={text}
-                      onChange={(e) => setText(e.target.value)}
+                      onChange={(e) => {
+                        setText(e.target.value);
+                        setCaret(e.target.selectionStart ?? e.target.value.length);
+                      }}
+                      onSelect={(e) => setCaret((e.target as HTMLTextAreaElement).selectionStart ?? 0)}
                       onPaste={(e) => {
                         // Paste input (BOT-01): a pasted image / file is attached; pasted text and links go in the text.
                         const f = Array.from(e.clipboardData.files ?? [])[0];

@@ -16,6 +16,7 @@ Status: **done** = matches the template; **partial** = shown but not fully as wo
 | Table: row action = button at row end | done | `TemplateTable` row `action` (last column) |
 | Every page: chat button (Ask Ceebuild) | done (existing) | `AssistantPanel` in `OpsShell` |
 | Every page: right-click menu Read aloud / Ask about this / Explain this figure / Copy with source | done (new – it did not exist; only the hover toolbar did) | `src/components/ui/template/TemplateContextMenu.tsx`, mounted in `OpsShell`; Shift+right-click / inputs keep the browser menu; money scrubbed for roles without money.view |
+| Every page: with nothing selected "Read this page / Ask about this page"; long-press on phone / tablet | done (r3 template partials, 02-12-2026) | `TemplateContextMenu` (+ `src/lib/ui/contextMenu.ts`): page items added when no text is selected; touch hold 550 ms without moving opens the same menu (the following tap is swallowed) |
 | Every page: drawing links where a part/mark is shown | n/a on these office screens | factory screens (other builder) |
 | Every page: Help (how-to for this page) | done | `src/components/ui/template/PageHelp.tsx` in `OpsShell` (top right of every page); texts in `src/lib/ui/pageHelp.ts` (one entry per screen, generic how-to otherwise) |
 | Every page: Report issue | done | `PageHelp` → opens Ask Ceebuild on "Report / suggest" (`ceebuild:report` event in `AssistantPanel`) |
@@ -106,8 +107,8 @@ Status: **done** = matches the template; **partial** = shown but not fully as wo
 | Admin users only | done (existing) | `management.open` |
 | Strip: Sales MTD/YTD, Contribution, EBITDA, Net profit, Cash, Order book MT/Rs/months | done | template tiles; EBITDA / Net profit / Cash show "–" with the reason (P&L and bank balances are not in the app by rule); months = balance MT ÷ month's dispatch MT |
 | Sections: profitability, operations KPIs, risk, growth, people/usage | done (existing MIS sections) | `MisView` |
-| Working capital days (6-month trend) | partial | days shown; the 6-month trend table exists for sales only – working-capital trend needs month-end T10/T11 snapshots |
-| Budget vs actual, 13-week cash flow, Leakage flags | partial | linked from the page (`/accounts/budget`, `/accounts/cashflow`, `/admin/leakage`), not embedded |
+| Working capital days (6-month trend) | done (r3 template partials, 02-12-2026) | line chart (debtor / creditor / net days) + table; month-end T10 / T11 totals kept in `wc_month_snapshots` by the daily job `wc-snapshot` (Tally as-on snapshots win); "Store this month's snapshot now". Past months fill only as snapshots exist – nothing estimated |
+| Budget vs actual, 13-week cash flow, Leakage flags | done (r3 template partials, 02-12-2026) | embedded summaries on /management (budget vs actual per head FY to date, 13 weeks closing with red weeks + alert, leakage flags of the month by check) with links to the full pages |
 | MIS: auto PDF on 5th after Tally sync; month locked | done (existing) | `/api/n8n/mis-monthly`, `/management/mis` |
 
 ## ADM-00 – Admin index `/admin`
@@ -136,5 +137,5 @@ Status: **done** = matches the template; **partial** = shown but not fully as wo
 | Inputs: text, voice, files | done (existing) | |
 | Inputs: camera, screenshot, paste | done (new) | camera button (`capture`), screenshot (screen capture → PNG attachment), paste of an image / file attaches it |
 | Inputs: links | done | typed / pasted in the text |
-| Inputs: @record | **not done** | needs a server-side record lookup (`@PO…`, `@docket…`) in the answer pipeline – left for the assistant owner |
+| Inputs: @record | done (r3 template partials, 02-12-2026) | `@PO`, `@docket` / `@CEE-…`, `@mark`, `@lot` / `@G-nn`, `@vendor`, `@card`, `@indent` (`src/lib/assistant/mentions.ts`, `src/modules/assistant/server/records.ts`): suggestions while typing; guided mode shows read-only record cards, AI mode passes them as context; money only for money roles, no dockets for Production |
 | Feedback: Report issue → admin approval → Minmoy backlog with status | done (existing) + Report issue button on every page | |

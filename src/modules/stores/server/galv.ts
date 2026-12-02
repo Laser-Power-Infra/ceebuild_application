@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
 import { checkReceipt, ownVehicleTrips, sampleResult, sampleSize, sentTree, thicknessOf, weighbridgeDiff, zincNormFor, zincNormKg, type ChallanItem, type SampleReading, type ZincNorm } from '@/lib/stores/galv';
+import { assertOutItemsReleased, assertOwnTripAllowed } from '@/modules/tmpl/server/galv';
 import { audit, getStoresSettings, num, optInt, optNum, reqDate, reqNum, reqStr, str, ymd } from './common';
 
 export async function zincNorms(): Promise<(ZincNorm & { id: number; note: string | null })[]> {
@@ -108,6 +109,8 @@ export async function saveChallanExt(id: number, input: Record<string, unknown>,
   const c = await prisma.galvChallan.findUnique({ where: { id } });
   if (!c) throw new UserError('Challan not found.');
   const s = await getStoresSettings();
+  // Own vehicle V-01: max trips per day (tmpl_settings.own_vehicle_max_trips_day).
+  await assertOwnTripAllowed(id, input.ownVehicle === 'on');
   const zincSent = c.direction === 'OUT' ? optNum(input.zincSentKg, 'Zinc sent (kg)', 0, 1e6) : null;
   const items = (await prisma.galvChallanItem.findMany({ where: { challanId: id } })).map(itemOf);
   const zincNorm = c.direction === 'OUT' ? zincNormKg(items, await zincNorms(), ymd(c.challanDate)!, num(s.galvZincFallbackPct)).kg : null;
@@ -160,6 +163,8 @@ export async function addChallanItems(id: number, rows: Record<string, unknown>[
       weightKg: optNum(r.weightKg, `Line ${n + 1}: kg`, 0, 1e7),
       createdByName: user.name,
     }));
+    // Hold point 4.1 (template FAC-01 "Out = lot from items cleared at 4.1"): checked when OUT items are typed.
+    await assertOutItemsReleased(id, data);
     await prisma.$transaction(async (tx) => {
       await tx.galvChallanItem.createMany({ data });
       await audit(tx, user, 'galv_challan_items', id, 'OUT items added', null, data);

@@ -7,6 +7,9 @@ import { TemplateTiles } from '@/components/ui/template/TemplateTiles';
 import { fmtFig, type Fig } from '@/lib/management/kpis';
 import type { MisData } from '@/lib/management/mis';
 import type { TileDef } from '@/lib/ui/template';
+import { WcTrendChart, wcPointsFromTable } from '@/modules/tmpl/ui/WcTrendChart';
+import { managementEmbeds, type MgmtEmbeds } from '@/modules/tmpl/server/mgmtEmbed';
+import { captureWcSnapshotForm } from '@/app/actions/tmpl';
 
 export const metadata = { title: 'Management · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -24,7 +27,8 @@ const txt = (f: Fig | null) => (f ? fmtFig(f) : '–');
 export default async function Page() {
   await pageRequires('management.open');
   const month = istToday().slice(0, 7);
-  const data = await buildManagement(month);
+  const [data, embeds] = await Promise.all([buildManagement(month), managementEmbeds(month)]);
+  const wcTable = data.sections.find((x) => x.key === 'workingCapital')?.tables.find((x) => x.title.startsWith('Working capital days'));
   const salesM = pick(data, 'sales', 'Sales (T01)');
   const salesY = pick(data, 'sales', 'Sales FY to date');
   const contrib = pick(data, 'sales', 'Contribution');
@@ -67,9 +71,16 @@ export default async function Page() {
         </Link>
       </div>
       <TemplateTiles tiles={strip} money />
+      <WcTrendChart points={wcPointsFromTable(wcTable?.rows ?? [])} />
+      <form action={captureWcSnapshotForm} className="-mt-3 text-right">
+        <button className="text-[11px] font-semibold text-blue-700 underline" title="Store the latest Tally T10 / T11 totals as this month's snapshot now (the daily job does it at 23:30)">
+          Store this month&apos;s receivable / payable snapshot now
+        </button>
+      </form>
       <MisView data={data} skip={['headline']} />
+      <Embeds e={embeds} />
       <section className="rounded-xl border border-slate-200 bg-white p-4">
-        <h2 className="mb-2 text-sm font-semibold text-slate-900">Budget vs actual · 13-week cash flow · Leakage flags</h2>
+        <h2 className="mb-2 text-sm font-semibold text-slate-900">Open the full pages</h2>
         <div className="flex flex-wrap gap-2 text-xs">
           <Link className="rounded-md border border-slate-300 px-3 py-1.5 font-semibold text-blue-700 hover:bg-slate-50" href="/accounts/budget">
             Budget vs actual
@@ -92,6 +103,70 @@ export default async function Page() {
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+const rs = (n: number | null | undefined) => (n === null || n === undefined ? '–' : `Rs ${(n / 100000).toLocaleString('en-IN', { maximumFractionDigits: 1 })} L`);
+
+/** MGT-01 sections embedded (were links): budget vs actual, 13-week cash flow, leakage flags. */
+function Embeds({ e }: { e: MgmtEmbeds }) {
+  const card = 'rounded-xl border border-slate-200 bg-white p-4';
+  const errOf = (x: object) => ('error' in x ? (x as { error: string }).error : null);
+  return (
+    <div className="grid gap-3 lg:grid-cols-3">
+      <section className={card}>
+        <h2 className="mb-2 text-sm font-semibold text-slate-900"><Link className="hover:underline" href="/accounts/budget">Budget vs actual</Link></h2>
+        {'error' in e.budget ? (
+          <p className="text-xs text-slate-600">– {errOf(e.budget)}</p>
+        ) : (
+          <>
+            <p className="mb-1 text-[11px] text-slate-600">FY {e.budget.fy} · {e.budget.status} · {e.budget.flagged} month(s) outside the variance band</p>
+            <table className="w-full text-xs">
+              <thead><tr className="text-left text-slate-500"><th>Head</th><th className="text-right">Budget</th><th className="text-right">Actual</th></tr></thead>
+              <tbody>
+                {e.budget.heads.map((h) => (
+                  <tr key={h.head} className="border-t border-slate-100" title={h.source}><td>{h.head}</td><td className="text-right">{rs(h.budget)}</td><td className="text-right">{rs(h.actual)}</td></tr>
+                ))}
+              </tbody>
+            </table>
+          </>
+        )}
+      </section>
+      <section className={card}>
+        <h2 className="mb-2 text-sm font-semibold text-slate-900"><Link className="hover:underline" href="/accounts/cashflow">13-week cash flow</Link></h2>
+        {'error' in e.cash ? (
+          <p className="text-xs text-slate-600">– {errOf(e.cash)}</p>
+        ) : (
+          <>
+            <p className="mb-1 text-[11px] text-slate-600">Opening {rs(e.cash.opening)} · minimum cash {rs(e.cash.minCash)} · lowest {e.cash.lowest ? `week ${e.cash.lowest.week}: ${rs(e.cash.lowest.closing)}` : '–'}</p>
+            {e.cash.alert && <p className="mb-1 rounded bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-800">{e.cash.alert}</p>}
+            <div className="flex flex-wrap gap-1">
+              {e.cash.weeks.map((w) => (
+                <span key={w.index} title={`Week ${w.index} from ${w.start}: closing ${rs(w.closing)}`} className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${w.red ? 'bg-rose-100 text-rose-800' : 'bg-emerald-50 text-emerald-800'}`}>
+                  W{w.index} {rs(w.closing)}
+                </span>
+              ))}
+            </div>
+          </>
+        )}
+      </section>
+      <section className={card}>
+        <h2 className="mb-2 text-sm font-semibold text-slate-900"><Link className="hover:underline" href="/admin/leakage">Leakage flags</Link></h2>
+        {'error' in e.leakage ? (
+          <p className="text-xs text-slate-600">– {errOf(e.leakage)}</p>
+        ) : (
+          <>
+            <p className="mb-1 text-[11px] text-slate-600">{e.leakage.period}: {e.leakage.total} flag(s) · {e.leakage.open} open · <span className={e.leakage.overdue ? 'font-semibold text-rose-700' : ''}>{e.leakage.overdue} overdue</span> · {e.leakage.escalated} escalated</p>
+            <ul className="text-xs">
+              {e.leakage.top.map((t) => (
+                <li key={t.code} className="flex justify-between border-t border-slate-100 py-0.5"><span>{t.code}</span><span>{t.count} ({t.open} open)</span></li>
+              ))}
+              {!e.leakage.top.length && <li className="text-slate-500">No flags this month.</li>}
+            </ul>
+          </>
+        )}
+      </section>
     </div>
   );
 }

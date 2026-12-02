@@ -10,6 +10,8 @@ import type { AnswerSource, ChatMessageView, GuidedAnswer } from '@/lib/assistan
 import { contextFor, editLog, getAssistantSettings, guideDocs, type AssistantContext } from './common';
 import { runQuestion } from './guided';
 import { askAi } from './ai';
+import { parseMentions, type MentionKind, MENTION_KINDS } from '@/lib/assistant/mentions';
+import { lookupMention, recordsText, suggestMentions } from './records';
 import type { AuthUser } from '@/lib/auth/server';
 
 /**
@@ -174,13 +176,28 @@ export async function chatTurn(user: AuthUser, input: Record<string, unknown>): 
   const text = str(input.text, 2000);
   const attachmentIds = Array.isArray(input.attachmentIds) ? input.attachmentIds.map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 5) : [];
 
+  // @record mentions (BOT-01 "@record"): each @PO / @docket / @mark / @lot / @vendor / @card / @indent is
+  // looked up read-only and shown as a record card; in AI mode the cards are also Claude's context.
+  const { mentions, rest } = parseMentions(text);
+  const records = mentions.length ? await Promise.all(mentions.map((m) => lookupMention(m, ctx))) : [];
+
   // 2. AI mode (Admin / named user with the toggle on).
   if (wantAi) {
-    const question = text || (selection ? 'What is this and what should I do with it?' : '');
+    const question = (mentions.length ? rest : text) || (selection || records.length ? 'What is this and what should I do with it?' : '');
     if (!question) throw new UserError('Type a question.');
-    await logUser(ctx, convId, 'AI', question, { selection, page, lang });
-    const a = await askAi(ctx, { conversationId: convId, question, page: selection?.page || page, title: selection?.title, selection: selection?.text, lang, attachmentIds });
-    out.push(await logAnswer(ctx, convId, 'AI', a, page, lang));
+    await logUser(ctx, convId, 'AI', text || question, { selection, page, lang });
+    const context = [selection?.text, records.length ? `Records the user mentioned:\n${recordsText(records)}` : ''].filter(Boolean).join('\n\n') || undefined;
+    const a = await askAi(ctx, { conversationId: convId, question, page: selection?.page || page, title: selection?.title, selection: context, lang, attachmentIds });
+    out.push(await logAnswer(ctx, convId, 'AI', { ...a, answers: [...records, ...(a.answers ?? [])], sources: [...records.map((r) => r.source), ...(a.sources ?? [])] }, page, lang));
+    return { conversationId: convId, messages: out };
+  }
+
+  // 2b. Guided mode with @mentions: the record cards (no AI).
+  if (records.length) {
+    await logUser(ctx, convId, 'SEARCH', text, { selection, page, lang });
+    const found = records.filter((r) => r.rows.length).length;
+    const msg = `${found} of ${records.length} mentioned record(s) found.${rest ? ` For "${rest}" pick a quick question or switch to AI (Admin).` : ''}`;
+    out.push(await logAnswer(ctx, convId, 'SEARCH', { text: msg, answers: records, sources: records.map((r) => r.source), dataTime: new Date().toISOString(), answered: found > 0 }, page, lang));
     return { conversationId: convId, messages: out };
   }
 
@@ -346,4 +363,12 @@ export async function discardAttachment(user: AuthUser, id: unknown) {
   if (a.status !== 'ATTACHED') return { ok: true };
   await prisma.assistantAttachment.update({ where: { id: a.id }, data: { status: 'DISCARDED' } });
   return { ok: true };
+}
+
+// ---- @record suggestions while typing
+
+export async function mentionSuggestions(user: AuthUser, input: Record<string, unknown>) {
+  const ctx = await contextFor(user);
+  const k = typeof input.kind === 'string' && (MENTION_KINDS as readonly string[]).includes(input.kind) ? (input.kind as MentionKind) : null;
+  return suggestMentions(k, str(input.term, 60), ctx);
 }

@@ -375,7 +375,10 @@ export async function readTcWithAi(tcId: number, user: AuthUser) {
     }
     await audit(tx, user, 'rm_tc_docs', tcId, 'ai_extract', null, { heats: (ex.heats ?? []).length, cached: !!cached?.aiExtract });
   });
-  return { heats: (ex.heats ?? []).length, cached: !!cached?.aiExtract };
+  // Template FAC-02: the heat nos read from the TC go back into the inward lots that have none.
+  const { fillHeatsFromTc } = await import('@/modules/tmpl/server/rm');
+  const filled = await fillHeatsFromTc(tcId, user);
+  return { heats: (ex.heats ?? []).length, cached: !!cached?.aiExtract, lotsFilled: filled.filled };
 }
 
 /** TC screen: receipts with their TCs and heats (flags are internal). */

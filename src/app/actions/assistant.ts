@@ -3,7 +3,7 @@
 import { write, toId } from '@/lib/actionResult';
 import { ADMIN_ROLES } from '@/lib/auth/server';
 import type { Role } from '@/lib/auth/session';
-import { askAdmin, attachFile, chatTurn, discardAttachment, loadConversation, markNotificationsRead, myNotifications, openDoc, storeAttachment } from '@/modules/assistant/server/chat';
+import { askAdmin, attachFile, chatTurn, discardAttachment, loadConversation, markNotificationsRead, mentionSuggestions, myNotifications, openDoc, storeAttachment } from '@/modules/assistant/server/chat';
 import { addFeedbackDetail, deleteFeedback, listFeedback, moveFeedback, releaseNotes, submitFeedback, updateBacklogItem } from '@/modules/assistant/server/feedback';
 import { answerQueue, faqSuggestions, listFaq, listQueue, listSettings, listUserProfiles, saveFaq, setUserProfile, updateSetting, usageReport } from '@/modules/assistant/server/admin';
 
@@ -97,4 +97,8 @@ export async function assistantUpdateSettingAction(key: unknown, value: unknown)
 }
 export async function assistantUsageAction(days: unknown) {
   return write(() => usageReport(Number(days) || 30), { roles: ADMIN_ROLES, fallback: 'Failed to load' });
+}
+/** @record suggestions while typing in Ask Ceebuild (read-only). */
+export async function assistantMentionSuggestAction(input: unknown) {
+  return write((u) => mentionSuggestions(u, obj(input)), { roles: SIGNED_IN });
 }

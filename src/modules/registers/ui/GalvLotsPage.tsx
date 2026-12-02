@@ -29,7 +29,7 @@ const pct = (n: number | null | undefined) => (n === null || n === undefined ? '
 const today = () => new Date().toISOString().slice(0, 10);
 
 /** Galvanising out / in (UI template FAC-01): lots (OUT challan = lot, IN trips linked), black due / zinc due per galvaniser, zinc issued. */
-export function GalvLotsPage({ role }: { role: string }) {
+export function GalvLotsPage({ role, lotNos = {} }: { role: string; /** challan id -> G-nn lot no. (tmpl_settings series) */ lotNos?: Record<number, string> }) {
   const canEdit = can(role, 'galv.edit');
   const money = can(role, 'money.view');
   const [data, setData] = useState<GalvOverview | null>(null);
@@ -114,7 +114,7 @@ export function GalvLotsPage({ role }: { role: string }) {
             { key: 'ZINC_HIGH', label: 'Zinc above contract %', tone: 'blocked' },
           ]}
           columns={[
-            { key: 'lot', label: 'Lot (OUT challan)' },
+            { key: 'lot', label: 'Lot G-nn (OUT challan)' },
             { key: 'date', label: 'Date' },
             { key: 'order', label: 'Orders in lot', filter: true },
             { key: 'party', label: 'Galvaniser', filter: true },
@@ -135,7 +135,7 @@ export function GalvLotsPage({ role }: { role: string }) {
               tags: [l.figures.status, ...(open ? ['OPEN'] : []), ...(zincHigh ? ['ZINC_HIGH'] : [])],
               tone: l.figures.status === 'OVER_RETURNED' || zincHigh ? ('blocked' as const) : undefined,
               values: {
-                lot: l.challanNo,
+                lot: `${lotNos[l.id] ? `${lotNos[l.id]} ` : ''}${l.challanNo}`,
                 date: l.date,
                 order: l.poNumber,
                 party: l.party || '',
@@ -149,7 +149,12 @@ export function GalvLotsPage({ role }: { role: string }) {
                 status: LOT_STATUS_LABEL[l.figures.status],
               },
               cells: {
-                lot: <b>{l.challanNo}</b>,
+                lot: (
+                  <span>
+                    {lotNos[l.id] && <b className="mr-1 text-blue-900">{lotNos[l.id]}</b>}
+                    <span className={lotNos[l.id] ? 'text-xs text-slate-600' : 'font-bold'}>{l.challanNo}</span>
+                  </span>
+                ),
                 sent: kg(l.figures.blackSentKg),
                 returned: kg(l.figures.blackReturnedKg),
                 balance: <b>{kg(l.figures.balanceBlackKg)}</b>,
