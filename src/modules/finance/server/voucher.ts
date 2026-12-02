@@ -2,7 +2,7 @@ import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
-import { TALLY_REPORTS } from '@/lib/finance/tally';
+import { TALLY_REPORTS, reportDateCol, reportKeys } from '@/lib/finance/tally';
 
 // Drill-down to the Tally voucher behind a finance figure (read-only view of the tl_* rows).
 
@@ -19,7 +19,8 @@ export async function getTallyRows(table: string, opts: { id?: string | null; q?
   const def = TABLES[table] ?? TALLY_REPORTS[table.toUpperCase()];
   if (!def) throw new UserError('Unknown Tally table.');
   const t = Prisma.raw(def.table);
-  const order = Prisma.raw(def.kind === 'VOUCHER' ? 'voucher_date DESC, guid, line_no' : 'as_on_date DESC, party_name, bill_ref');
+  const dc = reportDateCol(def);
+  const order = Prisma.raw(def.kind === 'VOUCHER' ? 'voucher_date DESC, guid, line_no' : [...(dc ? [`${dc} DESC`] : []), ...reportKeys(def).filter((k) => k !== dc)].join(', '));
   let rows: Record<string, unknown>[];
   if (opts.id && /^\d+$/.test(opts.id)) {
     rows =
@@ -28,7 +29,7 @@ export async function getTallyRows(table: string, opts: { id?: string | null; q?
         : await prisma.$queryRaw(sql`SELECT * FROM ${t} WHERE id = ${BigInt(opts.id)}`);
   } else {
     const q = `%${String(opts.q ?? '').trim()}%`;
-    const text = Prisma.raw(def.kind === 'VOUCHER' ? "coalesce(voucher_no,'') || ' ' || coalesce(guid,'') || ' ' || coalesce(raw::text,'')" : "party_name || ' ' || bill_ref || ' ' || coalesce(order_ref,'')");
+    const text = Prisma.raw(def.kind === 'VOUCHER' ? "coalesce(voucher_no,'') || ' ' || coalesce(guid,'') || ' ' || coalesce(raw::text,'')" : "coalesce(raw::text,'')");
     rows = await prisma.$queryRaw(sql`SELECT * FROM ${t} WHERE ${text} ILIKE ${q} ORDER BY ${order} LIMIT 200`);
   }
   return { code: def.code, label: def.label, table: def.table, rows: rows.map(plain) };

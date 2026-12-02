@@ -2,6 +2,15 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-02 r2 – All 18 Tally reports in the app + Tally data coverage
+
+- **Tally: the other 11 reports** (migration `20261203110000_tally_all_reports`): new read-only tables `tl_po_lines` (T02), `tl_po_outstanding` (T02O, snapshot of the sync tool's view), `tl_grn` (T03), `tl_dr_cr_notes` (T04), `tl_delivery_note` (T07), `tl_so_lines` (T08), `tl_so_outstanding` (T08O), `tl_jobwork_movement` (T12), `tl_stock` (T13 book stock snapshot, qty only), `tl_scrap_sales` (T15), `tl_ledger_master` (T16, GSTIN / PAN, never bank details), `tl_stock_item_master` (T17), `tl_eway` (T18), plus `tl_report_notes` (seeded reasons: no vouchers before 01-04-2026 – FY 2025-26 not in this Tally company; GRN 0 – Receipt Notes not used in Tally; job-work movement 0 – no Material Out / In vouchers). `TALLY_REPORTS` now has 20 definitions covering Puja's T01–T18 (`spec` = her number; app T01 / T05 / T06 = her T06 / T01 / T05), kinds VOUCHER (GUID + line, from 01-04-2025, update only on a higher ALTERID), SNAPSHOT (as-on date + keys) and MASTER (by name, rewritten only when a value changes). Same importer, same logged runs, nothing deleted, forbidden reports still refused.
+  - `scripts/tally_from_sqlite.ts <ceebuild_tally.db> [--apply] [--only T13,T18]` loads all of them (mapping in `src/lib/finance/tallySyncMap.ts`); the PO / SO outstanding views take the date of the last successful sync run; an empty sync table is logged as a 0-row run. Read-only mapping check against the 02-12 sync DB: T02 421, T02O 269, T03 0, T04 89, T07 327, T08 156, T08O 62, T12 0, T13 786, T15 22, T16 472, T17 786, T18 172 rows, 0 rejected. **Not yet loaded into the app DB** – run the migration, then the script with `--apply`.
+  - **`/finance/tally-coverage`** (Masters & Admin › Finance, money roles): per report code – Puja's no., label, app table, sync table, rows, from / to, last load run, state loaded / partial (amber, vouchers start after April 2025) / missing (red, with the reason).
+  - Read-only Tally displays: Receivables – "Billed / collected per order (Tally)" (T01 by buyer order + T09 against those invoices + latest T10, linked to the app order by PO no.); Purchase – "Purchase orders outstanding (Tally)" (T02O, rates only with money.view); Stores – new tab "Tally book stock" (T13); Inspection, DI & Dispatch – "E-way bills / e-invoices (Tally)" (T18, counts of invoices without e-way bill no. / IRN; billing roles). Each shows "Tally Tnn not loaded" until loaded.
+  - Shared files edited: `src/lib/navigation.ts` (1 entry), `src/app/(ops)/stores/page.tsx` (tab), purchase / execution / receivables page wrappers; `src/modules/finance/server/tallyImport.ts` + `voucher.ts` generalised for keys / masters.
+  - Test: `node --import tsx --test tests/tallySyncMap.test.ts tests/finance.test.ts`.
+
 ## 2026-12-02 – Purchase split at 2 MT, Pending setup (M-list), legacy S5–S10 load, M16 retry
 
 - **Freight on the whole docket despatch, automatic plain-section BOM, Claude key, Tally from the sync DB (Puja 02-12-2026).**

@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
-import { TALLY_REPORTS, forbiddenReport, mapTallyRows, type MappedRow } from '@/lib/finance/tally';
+import { TALLY_REPORTS, forbiddenReport, mapTallyRows, reportDateCol, reportKeys, type MappedRow } from '@/lib/finance/tally';
 
 // Tally store loader (Puja 01-12-2026). Used by scripts/tally_import.ts (exported file) and
 // /api/n8n/tally-import (daily auto-sync). Append by GUID, never delete; every run is logged in
@@ -31,8 +31,6 @@ export interface ImportResult {
   errors: { row: number; error: string }[];
   dryRun: boolean;
 }
-
-const KEY_COLS: Record<'VOUCHER' | 'SNAPSHOT', string[]> = { VOUCHER: ['guid', 'line_no'], SNAPSHOT: ['as_on_date', 'party_name', 'bill_ref'] };
 
 function valueSql(type: string, v: string | number | null) {
   if (v === null || v === undefined) return sql`NULL`;
@@ -71,14 +69,19 @@ export async function importTallyRows(code: string, input: Record<string, unknow
   });
   res.runId = run.id;
   const cols = def.cols.map((c) => c.col);
-  const keys = KEY_COLS[def.kind];
+  const keys = reportKeys(def);
   const nonKey = cols.filter((c) => !keys.includes(c));
   const colList = Prisma.raw([...cols, 'raw', 'load_run_id', 'loaded_at'].join(', '));
   const setList = Prisma.raw([...nonKey, 'raw', 'load_run_id', 'loaded_at'].map((c) => `${c} = EXCLUDED.${c}`).join(', '));
   const conflict = Prisma.raw(keys.join(', '));
   const table = Prisma.raw(def.table);
   // VOUCHER: update only when Tally altered the voucher (higher ALTERID). SNAPSHOT: a later export of the same day replaces the figures.
-  const when = def.kind === 'VOUCHER' ? sql`WHERE EXCLUDED.alter_id IS NOT NULL AND (${table}.alter_id IS NULL OR EXCLUDED.alter_id > ${table}.alter_id)` : sql`WHERE ${table}.pending_amount IS DISTINCT FROM EXCLUDED.pending_amount OR ${table}.due_date IS DISTINCT FROM EXCLUDED.due_date`;
+  // MASTER: a ledger / item is rewritten only when one of its values changed in Tally.
+  const watch = def.changeCols ?? nonKey;
+  const when =
+    def.kind === 'VOUCHER'
+      ? sql`WHERE EXCLUDED.alter_id IS NOT NULL AND (${table}.alter_id IS NULL OR EXCLUDED.alter_id > ${table}.alter_id)`
+      : sql`WHERE (${Prisma.raw(watch.map((c) => `${def.table}.${c}`).join(', '))}) IS DISTINCT FROM (${Prisma.raw(watch.map((c) => `EXCLUDED.${c}`).join(', '))})`;
   const typeOf = new Map(def.cols.map((c) => [c.col, c.type]));
 
   const chunk = 200;
@@ -107,20 +110,27 @@ export async function importTallyRows(code: string, input: Record<string, unknow
 
 /** Rows, last load and date range per Tally report (finance pages show "Tally Tnn not loaded" when empty). */
 export async function tallyStatus() {
-  const out: { code: string; table: string; label: string; rows: number; from: string | null; to: string | null; lastRun: { id: number; at: string; source: string; inserted: number; updated: number; rejected: number } | null }[] = [];
+  const out: { code: string; spec: string; kind: string; table: string; syncTable: string; label: string; rows: number; from: string | null; to: string | null; lastRun: { id: number; at: string; source: string; rowsIn: number; inserted: number; updated: number; rejected: number } | null }[] = [];
   for (const def of Object.values(TALLY_REPORTS)) {
     const t = Prisma.raw(def.table);
-    const dcol = Prisma.raw(def.kind === 'VOUCHER' ? 'voucher_date' : 'as_on_date');
-    const [s] = await prisma.$queryRaw<{ n: bigint; dmin: Date | null; dmax: Date | null }[]>(sql`SELECT count(*) AS n, min(${dcol}) AS dmin, max(${dcol}) AS dmax FROM ${t}`);
+    const dc = reportDateCol(def);
+    const dcol = Prisma.raw(dc ?? 'NULL::date');
+    // A table whose migration is not applied yet counts as 0 rows (never breaks the page).
+    const [s] = await prisma
+      .$queryRaw<{ n: bigint; dmin: Date | null; dmax: Date | null }[]>(sql`SELECT count(*) AS n, min(${dcol}) AS dmin, max(${dcol}) AS dmax FROM ${t}`)
+      .catch(() => [{ n: BigInt(0), dmin: null, dmax: null }]);
     const run = await prisma.tlLoadRun.findFirst({ where: { reportCode: def.code, dryRun: false }, orderBy: { id: 'desc' } });
     out.push({
       code: def.code,
+      spec: def.spec,
+      kind: def.kind,
       table: def.table,
+      syncTable: def.syncTable,
       label: def.label,
       rows: Number(s.n),
       from: s.dmin ? s.dmin.toISOString().slice(0, 10) : null,
       to: s.dmax ? s.dmax.toISOString().slice(0, 10) : null,
-      lastRun: run ? { id: run.id, at: run.startedAt.toISOString(), source: run.source, inserted: run.inserted, updated: run.updated, rejected: run.rejected } : null,
+      lastRun: run ? { id: run.id, at: run.startedAt.toISOString(), source: run.source, rowsIn: run.rowsIn, inserted: run.inserted, updated: run.updated, rejected: run.rejected } : null,
     });
   }
   return out;
