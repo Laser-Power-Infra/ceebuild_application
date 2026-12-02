@@ -1,0 +1,928 @@
+{
+  "title": "Ceebuild app – UI screen templates and pending activities",
+  "date": "02-12-2026",
+  "read_with": "Ceebuild_App_Complete_Design_Reference_02-12-2026_rev4.json (rules); this file = how each screen looks and works",
+  "common_ui": {
+    "brand": "Ceebuild logo top-left; all prints 'Ceebuild Company (P) Ltd.' only, never Laser",
+    "units": "kg and MT with 1 decimal for MT; Rs in lakh on tiles, full on tables",
+    "tile": {
+      "shows": [
+        "label",
+        "kg/MT",
+        "Rs value (where money)",
+        "count"
+      ],
+      "click": "filters the list/table below; breadcrumb shows path; Back resets"
+    },
+    "table": {
+      "default": [
+        "search box",
+        "column filters",
+        "sort",
+        "export Excel",
+        "sticky header"
+      ],
+      "row_action": "button at row end"
+    },
+    "every_page": [
+      "chat button (Ask Ceebuild)",
+      "right-click menu: Read aloud / Ask about this / Explain this figure / Copy with source",
+      "drawing links where a part/mark is shown",
+      "Help (how-to for this page)",
+      "Report issue"
+    ],
+    "colors": {
+      "ok": "green",
+      "due/warn": "amber",
+      "overdue/blocked": "red",
+      "info": "blue"
+    },
+    "mobile": "factory screens usable on tablet/phone; tiles wrap; tables scroll horizontally"
+  },
+  "screens": [
+    {
+      "id": "SAT-01",
+      "route": "/factory/summary",
+      "title": "Summary (Satya landing page)",
+      "roles": [
+        "production",
+        "admin"
+      ],
+      "layout": "Top tabs: Summary | Production | QC. Horizontal tile tree, then section list.",
+      "tiles_level0": {
+        "Total stock": [
+          "kg",
+          "Rs lakh",
+          "weighted avg Rs/kg (lot purchase rate)"
+        ]
+      },
+      "tiles_level1": [
+        "Uncut free",
+        "Uncut assigned",
+        "Cut assigned",
+        "Ready",
+        "For modification",
+        "Cut not assigned"
+      ],
+      "tiles_level2": "party tiles under each group (kg, Rs)",
+      "tiles_level3": "order tiles under each party (opens directly if one order); free stock and unassigned offcuts go straight to section list",
+      "cards_above_list": [
+        "Assigned kg",
+        "Ready kg",
+        "Divertible kg",
+        "Locked kg"
+      ],
+      "table": {
+        "columns": [
+          "Order",
+          "Part code",
+          "Section · length",
+          "Pcs",
+          "Kg",
+          "Stage",
+          "Marking (done/not)",
+          "Can go to (orders with same part code)",
+          "Status",
+          "Action"
+        ],
+        "filters": [
+          "Divertible/Locked",
+          "search"
+        ],
+        "row_actions": [
+          "Request reassign (needs Puja approval)",
+          "Open drawing"
+        ]
+      },
+      "also": [
+        "Order progress strip: per order % and MT total/fabricated/galvanised/dispatched",
+        "Inspection trigger list: every 20 MT ready and not offered → auto notice to Arpan, logged in order Execution plan",
+        "'Can start now from stock' list (see SAT-05)"
+      ]
+    },
+    {
+      "id": "SAT-02",
+      "route": "/factory/production",
+      "title": "Production tab – plan a stage",
+      "roles": [
+        "production",
+        "admin"
+      ],
+      "layout": "Stage pipeline tiles across the top; machines today; needs attention; plan a stage panel.",
+      "tiles": [
+        "Cutting",
+        "Holing",
+        "Bending",
+        "Welding",
+        "Marking",
+        "Stage inspection",
+        "Galvanising",
+        "Post-galvanising",
+        "Ready"
+      ],
+      "tile_values": [
+        "kg waiting",
+        "no. of cards"
+      ],
+      "machines_today": {
+        "columns": [
+          "Machine",
+          "Plan kg",
+          "Made kg",
+          "%",
+          "Operator"
+        ],
+        "rule": "red below 70%"
+      },
+      "needs_attention": [
+        "unvalidated drawings",
+        "open flags",
+        "reassign requests awaiting Puja",
+        "machines behind plan"
+      ],
+      "plan_a_stage": {
+        "steps": [
+          "click stage tile",
+          "list shows ONLY what is ready for that stage (cutting: uncut assigned stock + 'From open stock' first; later stages: qty done at previous stage; galvanising: lots cleared at hold point 4.1)",
+          "tick rows",
+          "Add to production card",
+          "select Machine (filtered to stage, capacity bar amber>85% red>100%)",
+          "select Operator type: In-house / Contractor + name",
+          "Create card (blocked without machine and operator)"
+        ],
+        "card_fields": [
+          "Card no.",
+          "Order",
+          "Part code/mark",
+          "Section·length",
+          "Pcs",
+          "Kg",
+          "Stage",
+          "Machine",
+          "Operator",
+          "Drawing link",
+          "Planned date"
+        ],
+        "record_qty": "Record qty on card moves pieces to next stage; contractor card qty builds running bill"
+      },
+      "phase2": "App proposes cards from capacity, section suitability and labour; Satya can override"
+    },
+    {
+      "id": "SAT-03",
+      "route": "/factory/entry",
+      "title": "Hourly production entry (Kalyan)",
+      "roles": [
+        "production-entry",
+        "production",
+        "admin"
+      ],
+      "layout": "Machine-wise list; one row per machine per hour.",
+      "fields": [
+        "Machine",
+        "Card no. (dropdown of open cards on that machine)",
+        "Pcs done this hour",
+        "Status: Running / Idle",
+        "Idle reason (dropdown: no material, no operator, breakdown, power, no drawing, other+text)"
+      ],
+      "trigger": "WhatsApp every hour to Kalyan with link; button 'No ongoing production' + reason",
+      "sampling": "After qty entry, app shows N sample pieces to check (IS 2500 Pt1 level II from pcs processed; QAP overrides): enter dimension readings; mark sampled pieces with marker dot (sample no. in record only)",
+      "escalation": "No entry by +15 min → Satya; +60 min → Puja"
+    },
+    {
+      "id": "SAT-04",
+      "route": "/factory/qc",
+      "title": "QC tab",
+      "roles": [
+        "production",
+        "qc",
+        "admin"
+      ],
+      "layout": "Order/project-wise and item/section-type-wise summary of checks and internal tests.",
+      "tiles": [
+        "Checks due",
+        "Checks done",
+        "NCRs open",
+        "Flags 'TO BE ARRANGED'",
+        "Lots awaiting 4.1 release",
+        "Ready for inspection offer"
+      ],
+      "tables": {
+        "summary": [
+          "Order",
+          "Item/section type",
+          "Stage",
+          "Samples required",
+          "Checked",
+          "Pass",
+          "NCR",
+          "Flag"
+        ],
+        "lots": [
+          "RM lot/heat",
+          "TC route (mill/ref mill/NABL)",
+          "Grade A/B/C",
+          "Chemical",
+          "Mechanical",
+          "Status"
+        ]
+      },
+      "prints": [
+        "Internal Test Report (incl. chemical) PDF",
+        "Client Internal TC PDF (only IS-conforming; flags never printed)",
+        "F-13 inspection report page → PDF (auto-filled from internal data, inspector confirms; unverified lines omitted; no 'auto-filled'/'not witnessed' text)"
+      ],
+      "actions": [
+        "Raise NCR",
+        "Release 4.1 (hold point)",
+        "Raise inspection call (blocked while any flag open; QAP orders only after client QAP approval)",
+        "Email PDF"
+      ]
+    },
+    {
+      "id": "SAT-05",
+      "route": "/factory/from-stock",
+      "title": "Can start now from stock",
+      "roles": [
+        "production",
+        "admin"
+      ],
+      "layout": "Open (free) stock matched to open orders' uncovered BOM pieces.",
+      "home_tile": "On Puja Home: 'Can start now from stock – X MT across N orders'",
+      "table": [
+        "Order (priority)",
+        "Part/mark",
+        "Section",
+        "Required length × pcs",
+        "Stock bar (line, length, pcs)",
+        "Cutting pattern",
+        "Offcut",
+        "Kg",
+        "Traceability grade",
+        "TC/NABL flag"
+      ],
+      "actions": [
+        "Approve allocation (Puja: whole order or line-wise) → stock becomes Uncut assigned",
+        "Send to cutting plan"
+      ],
+      "rules": [
+        "same section & grade; length ≥ cut + 3 mm per cut; best fit; common part codes",
+        "re-run on every inward / new order / BOM revision / production entry",
+        "indent netted: covered lines show 'From stock'",
+        "until stock take: banner 'Stock as per app – physical verification pending'"
+      ]
+    },
+    {
+      "id": "SAT-06",
+      "route": "/factory/rework",
+      "title": "Rework / modification",
+      "roles": [
+        "production",
+        "admin"
+      ],
+      "layout": "Three lists: Reassign-modify, Internal NCR rework, Client return.",
+      "columns": [
+        "Ref",
+        "Order",
+        "Mark",
+        "Reason",
+        "Qty",
+        "Kg",
+        "Action",
+        "Cost to order",
+        "Status"
+      ]
+    },
+    {
+      "id": "FAC-01",
+      "route": "/factory/galvanising",
+      "title": "Galvanising out / in",
+      "roles": [
+        "production",
+        "stores",
+        "admin"
+      ],
+      "layout": "Out: lot G-nn from items cleared at 4.1; In: receipt against lot.",
+      "out_fields": [
+        "Lot G-nn (auto)",
+        "Orders in lot",
+        "Items (section type → size → length or mark)",
+        "Pcs",
+        "Black weight (outside weighbridge slip)",
+        "Zinc issued (from zinc norm master by thickness)",
+        "Vehicle (own V-01 1.5 MT, max 2 trips/day, or hired)",
+        "Challan print (material + zinc on same challan)"
+      ],
+      "in_flow": [
+        "Select lot",
+        "Select section type → size (only items sent) → length; OR search by mark; mixed allowed",
+        "Enter pcs received (shows sent vs received)",
+        "Galvanised weight (weighbridge)",
+        "Sampled DFT/adhesion/visual on auto sample size; marker dot on sampled pieces",
+        "Auto segregation by order"
+      ],
+      "flags": [
+        "piece short",
+        "weight outside pick-up band",
+        "zinc vs norm > 0.5%"
+      ]
+    },
+    {
+      "id": "FAC-02",
+      "route": "/factory/rm-inward",
+      "title": "RM inward",
+      "roles": [
+        "stores",
+        "production",
+        "admin"
+      ],
+      "layout": "Vendor → open PO → section/length rows.",
+      "fields": [
+        "Vendor",
+        "PO (open)",
+        "Section",
+        "Length",
+        "Pcs",
+        "Weight (weighbridge)",
+        "Heat no. (read by AI from TC upload)",
+        "TC upload",
+        "Incoming checklist (IS auto check boxes)"
+      ],
+      "rules": [
+        "no rejection at factory – Puja decides",
+        "WhatsApp to vendor on every receipt: indented vs received lengths, no client names",
+        "TC flags internal only; corrected mill TC auto-approves if only clerical fields changed",
+        "open-market purchase: option to arrange NABL TC, attached to order"
+      ]
+    },
+    {
+      "id": "FAC-03",
+      "route": "/factory/stores",
+      "title": "Stores and issue",
+      "roles": [
+        "stores",
+        "production",
+        "admin"
+      ],
+      "layout": "Stores master (248 items), min stock proposed by Satya → Puja approves; issue against machine/card.",
+      "tiles": [
+        "Below min",
+        "Issued today",
+        "Pending indents"
+      ],
+      "issue_fields": [
+        "Item",
+        "Qty",
+        "Machine",
+        "Card",
+        "Issued to"
+      ]
+    },
+    {
+      "id": "FAC-04",
+      "route": "/factory/maintenance",
+      "title": "Maintenance",
+      "roles": [
+        "maintenance",
+        "production",
+        "admin"
+      ],
+      "layout": "Daily job card to maintenance person from PM templates; breakdown tickets.",
+      "job_card": [
+        "Task",
+        "Machine",
+        "Planned time",
+        "Start",
+        "End (time taken → efficiency)",
+        "Done/Not done + remark",
+        "Photo"
+      ]
+    },
+    {
+      "id": "FAC-05",
+      "route": "/factory/scrap",
+      "title": "Scrap",
+      "roles": [
+        "production",
+        "admin"
+      ],
+      "layout": "Auto from cuts (remnant < 300 mm). Square bar pieces never scrap → GMD keyway bin.",
+      "trigger": "Weekly or at 1.5 MT: Hindi WhatsApp voice note to Rakhi ma'am 'X kg ready for sale'"
+    },
+    {
+      "id": "QA-01",
+      "route": "/quality/lab",
+      "title": "Lab and instruments",
+      "roles": [
+        "qc",
+        "admin"
+      ],
+      "layout": "Instrument master + calibration.",
+      "columns": [
+        "Ceebuild Sl. No.",
+        "Instrument",
+        "Make",
+        "Maker serial",
+        "Range/least count (type-specific)",
+        "Last calibrated",
+        "Next due",
+        "Certificate (validated vs spec)",
+        "Status"
+      ],
+      "rules": [
+        "due-date trigger with lead time",
+        "expired instrument cannot be selected in any test",
+        "add instrument needs Puja approval",
+        "calibrated instrument list prints in every test report"
+      ],
+      "test_manual": "Lot-wise test manual EN/HI/BN with read-aloud"
+    },
+    {
+      "id": "ORD-01",
+      "route": "/orders/:id",
+      "title": "Order page",
+      "roles": [
+        "admin",
+        "office"
+      ],
+      "layout": "Tabs: Overview | Financial status | Documents | Indents | Production | Inspection plan | Dispatch & billing | Pending | Mail threads",
+      "overview": [
+        "stage line + next action",
+        "progress % with MT",
+        "expected completion date",
+        "LD exposure",
+        "approval register (docs pending client approval)"
+      ],
+      "documents": "Google Drive folder per order with 11 fixed sub-folders, shared anyone-with-link EDITOR; locked final PDFs in app"
+    },
+    {
+      "id": "ORD-02",
+      "route": "/orders/:id/setup",
+      "title": "Order set-up / contract review",
+      "roles": [
+        "admin"
+      ],
+      "layout": "AI reads PO → rows per parameter.",
+      "columns": [
+        "Parameter",
+        "PO says",
+        "Our standard",
+        "AI check",
+        "Accept / Reject / Deviation",
+        "AI deviation comment",
+        "Final"
+      ],
+      "extra": [
+        "Other term 1,2… for non-standard clauses",
+        "LD clause captured",
+        "QAP required Yes/No",
+        "Our drawings need client approval Yes/No"
+      ],
+      "actions": [
+        "Compile deviation letter",
+        "Puja approves → settings lock → kick-off"
+      ],
+      "note": "run once for all open orders"
+    },
+    {
+      "id": "LOG-01",
+      "route": "/logistics",
+      "title": "Logistics – vehicle indents",
+      "roles": [
+        "office",
+        "admin"
+      ],
+      "layout": "Every movement: RM inward, galvanising out/in, job work, dispatch, scrap, GMD.",
+      "fields": [
+        "Movement type",
+        "From/To",
+        "Weight",
+        "Longest length",
+        "Vehicle type (auto, no trailers)",
+        "Transporter quotes vs freight master",
+        "Puja approval"
+      ],
+      "dispatch": [
+        "no dispatch without invoice",
+        "packing list by mark; supervisor ticks bundles",
+        "tracking email to consignee: vehicle, driver, LR, packages, invoice/e-way, ETA, daily updates",
+        "packages count must match invoice/challan/LR/e-way"
+      ]
+    },
+    {
+      "id": "ACC-01",
+      "route": "/accounts",
+      "title": "Accounts dashboard (separate login)",
+      "roles": [
+        "accounts",
+        "admin"
+      ],
+      "layout": "Opens with Due dates strip.",
+      "strip": [
+        "GST",
+        "TDS",
+        "PF/ESI",
+        "e-way",
+        "LC/BOE",
+        "BG expiry",
+        "loan EMI"
+      ],
+      "tabs": [
+        "To bill",
+        "Receivables (ageing)",
+        "Payables (3-way match)",
+        "Weekly payment plan → Puja approval",
+        "Tally reconciliation",
+        "Statutory",
+        "Banking (no account numbers)"
+      ]
+    },
+    {
+      "id": "PIN-01",
+      "route": "/home/pending-inputs",
+      "title": "Pending inputs",
+      "roles": [
+        "admin",
+        "all assigned owners"
+      ],
+      "layout": "One line per missing detail/decision/action/awaited reply.",
+      "columns": [
+        "#",
+        "Type",
+        "Question",
+        "Needed for",
+        "Owner (set by Puja)",
+        "Due",
+        "Status",
+        "Comment + attachment thread",
+        "Accept / Return"
+      ],
+      "reminders": "WhatsApp + app task to owner every 2 working days; accepted value updates the linked setting"
+    },
+    {
+      "id": "APR-01",
+      "route": "/approvals",
+      "title": "Approval queue",
+      "roles": [
+        "admin"
+      ],
+      "layout": "Single queue of everything needing approval, plus WhatsApp approve/return link.",
+      "columns": [
+        "Type",
+        "Ref",
+        "Value",
+        "Requested by",
+        "Reason",
+        "What is held up",
+        "Age",
+        "Escalates at",
+        "Approve / Return"
+      ],
+      "matrix": "Admin > Approval powers: type, value limit, approver, backup, escalation time; 'Puja away' mode"
+    },
+    {
+      "id": "GRO-01",
+      "route": "/growth",
+      "title": "Growth home",
+      "roles": [
+        "admin",
+        "outreach"
+      ],
+      "layout": "Horizontal tiles; each opens its list.",
+      "tiles": [
+        "Free capacity 30/60/90 days",
+        "Utilisation",
+        "Pipeline prospects→enquiries→quoted→converted",
+        "Target vs actual",
+        "Active states",
+        "Vendor registrations",
+        "New prospects (AI)",
+        "Quote follow-ups due",
+        "Dormant clients",
+        "Performance certs",
+        "Campaigns",
+        "Posts awaiting approval",
+        "Lost enquiries by reason"
+      ]
+    },
+    {
+      "id": "MGT-01",
+      "route": "/management",
+      "title": "Management page",
+      "roles": [
+        "admin"
+      ],
+      "layout": "Admin users only.",
+      "strip": [
+        "Sales MTD/YTD",
+        "Contribution",
+        "EBITDA",
+        "Net profit",
+        "Cash",
+        "Order book MT/Rs/months"
+      ],
+      "sections": [
+        "Working capital days (6-month trend)",
+        "Profitability by order/client/product/state",
+        "Operations KPIs",
+        "Risk: LD, overdue 60/90, NCRs, expiries",
+        "Growth",
+        "People/usage",
+        "Budget vs actual",
+        "13-week cash flow",
+        "Leakage flags"
+      ],
+      "mis": "Auto PDF on 5th after Tally sync; month locked"
+    },
+    {
+      "id": "ADM-00",
+      "route": "/admin",
+      "title": "Admin index",
+      "roles": [
+        "admin"
+      ],
+      "layout": "One page linking to every master and register.",
+      "links": [
+        "Company profile",
+        "Employees",
+        "Users & roles",
+        "Approval powers",
+        "Customers & credit limits",
+        "Vendors (approval)",
+        "Group companies",
+        "Items/BOM",
+        "Drawings library",
+        "Sections",
+        "Machines & capacity",
+        "Stores",
+        "Lab instruments",
+        "Costing",
+        "Freight",
+        "Budget",
+        "Licences & compliance calendar",
+        "Insurance",
+        "Asset register",
+        "Digital assets & access",
+        "Integrations (API keys)",
+        "Brand template",
+        "Quick-question master",
+        "Usage report"
+      ]
+    },
+    {
+      "id": "ADM-01",
+      "route": "/admin/usage",
+      "title": "Usage report",
+      "roles": [
+        "admin"
+      ],
+      "layout": "Per user: logins, active vs idle, actions, pages, tasks, response time, last seen, device; AI questions and cost.",
+      "rule": "auto logout after 30 min idle for non-admin (warning at 25 min, drafts kept)"
+    },
+    {
+      "id": "BOT-01",
+      "route": "(widget on every page)",
+      "title": "Ask Ceebuild",
+      "roles": [
+        "all"
+      ],
+      "layout": "Side panel chat.",
+      "guided_mode": "all users default: role quick-question buttons + keyword search within role; out of scope → 'Not available for your role' + Ask admin",
+      "ai_mode": "admin only, AI toggle per session (resets off); Claude API company key, monthly cap",
+      "inputs": [
+        "text",
+        "voice",
+        "files",
+        "camera",
+        "screenshot",
+        "paste",
+        "links",
+        "@record"
+      ],
+      "feedback": "Report issue → admin approval → Minmoy backlog with status"
+    },
+    {
+      "id": "ACC-02",
+      "route": "/accounts/lc-bg",
+      "title": "LC / BG documentation for banker",
+      "roles": [
+        "accounts",
+        "admin"
+      ],
+      "layout": "Accounts dashboard > Banking. Tabs: LCs | LC bills | BG requests | BG register | Banker contacts. Tile on Puja Home: LC bills / BG actions due.",
+      "lc_setup": {
+        "how": "upload LC copy → AI reads terms into checklist",
+        "fields": [
+          "LC no.",
+          "Issuing bank",
+          "Advising bank",
+          "Amount",
+          "Tolerance %",
+          "Expiry",
+          "Last shipment date",
+          "Presentation period (days)",
+          "Usance (days)",
+          "Partial shipment allowed",
+          "Beneficiary name/address exactly",
+          "Applicant name/address exactly",
+          "Documents required (list)",
+          "Special clauses"
+        ]
+      },
+      "dispatch_check": "LC order cannot be dispatched if LC expired, past last shipment date or balance short → raise amendment/extension request first",
+      "lc_bill_pack": {
+        "auto_compiled": [
+          "Bill of exchange / draft",
+          "Tax invoice",
+          "Packing list (mark-wise)",
+          "LR / consignment note",
+          "E-way bill",
+          "Signed inspection certificate / MDCC",
+          "ITC (if LC asks)",
+          "Weighbridge slip (actual-weight billing only)",
+          "Consignee acknowledgement / POD (if required)",
+          "Covering letter to banker (Ceebuild letterhead)"
+        ],
+        "ai_discrepancy_check": [
+          "LC no. on every document",
+          "names/addresses exactly as LC",
+          "amount within balance and tolerance",
+          "quantity and description match",
+          "dates within shipment and presentation deadlines",
+          "signatures and stamps present"
+        ],
+        "flow": [
+          "Accounts prepares",
+          "Discrepancies fixed",
+          "Puja approves in approval queue",
+          "Send to banker by email or print for hand delivery",
+          "Upload bank acknowledgement"
+        ],
+        "tracking_columns": [
+          "LC no.",
+          "Bill no.",
+          "Invoice",
+          "Amount",
+          "Submitted",
+          "Bank scrutiny",
+          "Discrepancy",
+          "Accepted (BOE) date",
+          "Due date",
+          "Realised / discounted",
+          "Days pending",
+          "Action"
+        ],
+        "alerts": [
+          "presentation deadline",
+          "discrepancy raised",
+          "BOE acceptance due",
+          "maturity date"
+        ],
+        "on_realisation": "update receivables and 13-week cash flow"
+      },
+      "bg": {
+        "request_fields": [
+          "Type PBG/ABG/EMD",
+          "Order",
+          "Amount",
+          "Validity",
+          "Claim period",
+          "Beneficiary",
+          "Purpose",
+          "Client BG format (from PO)"
+        ],
+        "banker_pack": [
+          "Application letter (Ceebuild letterhead)",
+          "Client BG format",
+          "PO/LOA copy",
+          "Margin/limit details as bank requires",
+          "Board resolution / authority letter if needed"
+        ],
+        "flow": [
+          "Accounts prepares",
+          "Puja approves",
+          "Send to banker",
+          "Upload BG copy",
+          "Send BG to client"
+        ],
+        "register_alerts": "60/30/15 days before expiry",
+        "extension_amendment": "client request letter → banker amendment request → amended BG copy → client",
+        "release": "at release date auto-request client release letter → release letter + original BG to bank for cancellation → limit/margin freed"
+      },
+      "common": {
+        "banker_contacts": [
+          "Bank",
+          "Branch",
+          "Relationship manager",
+          "Email",
+          "Phone"
+        ],
+        "rule": "no bank account numbers stored",
+        "templates": "covering letter per request type; all prints Ceebuild Company (P) Ltd. only",
+        "log": "every mail/hand delivery with acknowledgement copy; pending documents per pack",
+        "escalation": "no bank response in 2 working days → Puja"
+      }
+    }
+  ],
+  "app_status_checked_02_12": {
+    "built": [
+      "Home cockpit (/home)",
+      "Pending orders",
+      "Control tower (/overview)",
+      "Orders list",
+      "RM indent",
+      "RM receipt + cutting plan",
+      "Machine plan",
+      "Part codes",
+      "Store stock incl. keyway bin",
+      "Daily plan + production cards",
+      "Part & approved drawings",
+      "Inspection & dispatch tabs (/execution)",
+      "Finance profit with Tally",
+      "Billing & collection incl. PBG/LC/retention",
+      "Admin machines, vendors, planning settings, sections"
+    ],
+    "shell_only_or_nearly_empty": [
+      "Production entry (/production/daily)",
+      "Daily production (/production)",
+      "Outside job work",
+      "Instrument calibration register (F-09)",
+      "Receivables",
+      "Payables",
+      "Tally reports"
+    ],
+    "not_started": [
+      "SAT-01 Summary",
+      "SAT-02 Production tab plan-a-stage",
+      "SAT-03 Hourly entry (Kalyan) + sampling",
+      "SAT-04 QC tab + prints",
+      "SAT-05 Can start now from stock",
+      "SAT-06 Rework",
+      "FAC-01 Galvanising out/in",
+      "FAC-02 RM inward with TC/heat",
+      "FAC-03 Stores & issue",
+      "FAC-04 Maintenance",
+      "FAC-05 Scrap",
+      "QA-01 Lab & instruments",
+      "ORD-01 Order page tabs",
+      "ORD-02 Order set-up / contract review",
+      "LOG-01 Logistics",
+      "ACC-01 Accounts dashboard",
+      "PIN-01 Pending inputs",
+      "APR-01 Approval queue",
+      "GRO-01 Growth",
+      "MGT-01 Management page + MIS",
+      "ADM-00 Admin index + new masters",
+      "ADM-01 Usage report + auto logout",
+      "BOT-01 Ask Ceebuild",
+      "ACC-02 LC/BG documentation for banker"
+    ]
+  },
+  "suggested_build_order": [
+    "1 PIN-01 Pending inputs + APR-01 Approval queue",
+    "2 SAT-01 Summary, SAT-02 Production, SAT-03 Hourly entry, SAT-05 From stock",
+    "3 FAC-02 RM inward, FAC-01 Galvanising, SAT-04 QC + prints, QA-01 Lab",
+    "4 ORD-01/02 Order page + set-up, LOG-01 Logistics, ACC-01 Accounts, ACC-02 LC/BG documentation",
+    "5 FAC-03/04/05 Stores, maintenance, scrap; SAT-06 Rework",
+    "6 ADM-00/01 Admin index, usage; MGT-01 Management; GRO-01 Growth; BOT-01 chatbot"
+  ],
+  "pending_inputs_by_owner": {
+    "Puja": [
+      "Kalyan's number, shift timing, maintenance person",
+      "Wasim number & threading rate",
+      "company statutory details, HR owner",
+      "Rs limits for purchase executive and Satya",
+      "outreach owner; annual target and outside-Laser share",
+      "social/B2B accounts and admins; WhatsApp Business number; brand template; website domain details",
+      "Goel family admin logins",
+      "company Claude API key + monthly cap; licensed IS standards list",
+      "leakage tolerances; asset value threshold; who collects licence/insurance copies; ISO status",
+      "decisions: sign-off, LCC NABL, Sinha terms, valuation, opening journal, order priority, stock take date"
+    ],
+    "Management": [
+      "minimum cash level",
+      "budget period and approver",
+      "keyways to GMD sold or free",
+      "pricing basis for Laser orders and GMD job work",
+      "confirm 60-day dispatch hold"
+    ],
+    "Minmoy": [
+      "build sequence reply",
+      "Rakhi ma'am's number for voice note",
+      "OpenAI key under Integrations (posters)",
+      "who owns repo/hosting/database today; backup location"
+    ],
+    "Satya": [
+      "lab checklist (due 04-12)",
+      "contractor rates (due 05-12)",
+      "diesel and consumable norms",
+      "asset tagging date"
+    ],
+    "Others": [
+      "Arghya/Chandan: Lanarsy LC extension, BOE, fund date",
+      "Wasim: 25 mm plate availability",
+      "Arpan: signed QAP",
+      "LCC: QAP Rev 3 and assembly drawing approval",
+      "Amit Goelji: Tally procedure (after Puja's verbal discussion)"
+    ]
+  }
+}
