@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { EntriesTable } from './EntriesTable';
 import { MachinePlanView } from './MachinePlanView';
 import { ProgressView } from './ProgressView';
+import { MarkStagesView } from './MarkStagesView';
 import { RoutingEditor } from './RoutingEditor';
 import { ProductionPlanView } from './ProductionPlanView';
 
@@ -46,7 +47,12 @@ export function OrderProductionTab({ orderId, role, onChanged }: { orderId: numb
       </div>
       <div role="tabpanel">
         {sub === 'jobs' && <ProductionPlanView orderId={orderId} role={role} onChanged={bump} />}
-        {sub === 'progress' && <ProgressView orderId={orderId} reloadToken={token} />}
+        {sub === 'progress' && (
+          <div className="flex flex-col gap-4">
+            <MarkStagesView orderId={orderId} reloadToken={token} />
+            <ProgressView orderId={orderId} reloadToken={token} />
+          </div>
+        )}
         {sub === 'routing' && <RoutingEditor orderId={orderId} canEdit={canEdit} onSaved={bump} />}
         {sub === 'plan' && <MachinePlanView orderId={orderId} reloadToken={token} />}
         {sub === 'entries' && <EntriesTable orderId={orderId} role={role} onChanged={bump} />}

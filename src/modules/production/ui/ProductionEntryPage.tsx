@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { can } from '@/lib/auth/permissions';
-import { entryMachinesAction, machineLinesAction, saveEntryAction, saveOtherAction } from '@/app/actions/dailyPlan';
+import { entryLinesAction, entryMachinesAction, machineLinesAction, saveEntryAction, saveOtherAction } from '@/app/actions/dailyPlan';
 import { recordCardOffcutAction } from '@/app/actions/outsideJob';
 import type { EntryLine, EntryMachine } from '../dailyPlanTypes';
 import { PartMark } from '@/modules/assembly/ui/PartMark';
@@ -11,6 +11,8 @@ import { PartMark } from '@/modules/assembly/ui/PartMark';
 // scan the card no.), type the quantity made against a card line; it saves by itself when you leave
 // the field (server time, machine, operation, user). No Save button. Every entry is a new row;
 // a correction is a negative quantity with a remark. Only "Other (not planned)" without a card.
+// QR on the production card: /production/daily?card=PC-..&line=<card line> opens every stage of that
+// line (its machine shown), the stage with pieces ready pre-filled with the ready quantity.
 
 const OPS = ['CROPPING', 'SHEARING', 'PUNCHING', 'NOTCHING', 'BENDING', 'WELDING', 'NUMBERING', 'THREADING', 'DRILLING', 'ANNEALING', 'OTHER'];
 const field = 'block h-12 w-full rounded-lg border border-slate-300 bg-white px-3 text-base focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200';
@@ -39,12 +41,34 @@ export function ProductionEntryPage({ role }: { role: string }) {
   const [other, setOther] = useState({ open: false, operation: '', sectionKey: '', lengthMm: '', pieces: '', remark: '' });
   const [otherMsg, setOtherMsg] = useState<string | null>(null);
   const [off, setOff] = useState<Record<number, { pieces: string; lengthMm: string; msg?: string }>>({});
+  // QR / link: ?card=PC-..&line=123 (card line) or ?card=PC-.. (whole card).
+  const [qr, setQr] = useState<{ card: string | null; line: number | null } | null>(null);
+  useEffect(() => {
+    const p = new URLSearchParams(window.location.search);
+    const card = p.get('card');
+    const line = Number(p.get('line')) || null;
+    if (card || line) {
+      setQr({ card, line });
+      if (card) setCardQ(card.toUpperCase());
+    }
+  }, []);
 
   useEffect(() => void entryMachinesAction().then((r) => (r.success ? setMachines(r.data) : setErr(r.error))), []);
   const load = useCallback(() => {
+    // QR of a card line, or a card no. without a machine: every stage of the line / card (any machine).
+    if (qr?.line || (!machineId && cardQ.trim().length >= 6)) {
+      void entryLinesAction({ cardLineId: qr?.line ?? null, cardNo: qr?.line ? null : cardQ }).then((r) => {
+        if (!r.success) return setErr(r.error);
+        setLines(r.data);
+        // Pre-fill the stage that has pieces ready (first in the route) with the ready quantity.
+        const next = r.data.find((l) => l.ready > 0);
+        if (next && qr?.line) setVal((v) => (v[`${next.cardLineId}|${next.operation}`] ? v : { ...v, [`${next.cardLineId}|${next.operation}`]: String(next.ready) }));
+      });
+      return;
+    }
     if (!machineId) return setLines([]);
     void machineLinesAction(machineId, cardQ).then((r) => (r.success ? setLines(r.data) : setErr(r.error)));
-  }, [machineId, cardQ]);
+  }, [machineId, cardQ, qr]);
   useEffect(load, [load]);
   const pick = (id: string) => {
     setMachineId(id);
@@ -65,12 +89,16 @@ export function ProductionEntryPage({ role }: { role: string }) {
     if (!Number.isInteger(qty) || qty === 0) return setSt((s) => ({ ...s, [k]: { state: 'error', text: 'Whole number (negative only to correct, with remark)' } }));
     if (qty < 0 && !(remark[k] ?? '').trim()) return setSt((s) => ({ ...s, [k]: { state: 'error', text: 'Correction: type a remark first' } }));
     setSt((s) => ({ ...s, [k]: { state: 'saving', text: 'saving…' } }));
-    const r = await saveEntryAction({ cardLineId: l.cardLineId, operation: l.operation, machineId, qty, remark: remark[k] ?? '', device: navigator.userAgent });
+    const mId = qr?.line || !machineId ? (l.machineId ?? machineId) : machineId;
+    if (!mId) return setSt((s) => ({ ...s, [k]: { state: 'error', text: 'No machine on this stage – choose your machine' } }));
+    const r = await saveEntryAction({ cardLineId: l.cardLineId, operation: l.operation, machineId: mId, qty, remark: remark[k] ?? '', device: navigator.userAgent });
     if (!r.success) return setSt((s) => ({ ...s, [k]: { state: 'error', text: r.error } }));
     setVal((v) => ({ ...v, [k]: '' }));
     setRemark((v) => ({ ...v, [k]: '' }));
     setSt((s) => ({ ...s, [k]: { state: 'saved', text: `saved ${tm(r.data.savedAt)} · made ${r.data.made}`, warn: r.data.warnings } }));
-    setLines((ls) => ls.map((x) => (key(x) === k ? { ...x, made: r.data.made, balance: r.data.balance, lastAt: r.data.savedAt, status: r.data.lineStatus } : x)));
+    setLines((ls) => ls.map((x) => (key(x) === k ? { ...x, made: r.data.made, balance: r.data.balance, lastAt: r.data.savedAt, status: r.data.lineStatus, ready: Math.max(0, x.ready - qty) } : x)));
+    // The next stage of the same line now has these pieces ready.
+    if (qr?.line) load();
   };
 
   // Offcut / short end at cutting: square bar -> keyway bin (G.M. Dalui, never scrap); others -> store offcut or scrap.
@@ -108,6 +136,12 @@ export function ProductionEntryPage({ role }: { role: string }) {
       </select>
       <input className={field} placeholder="Card no. (type or scan) – optional" value={cardQ} onChange={(e) => setCardQ(e.target.value.toUpperCase())} />
 
+      {qr?.line && (
+        <div className="rounded bg-blue-50 p-2 text-sm text-blue-900">
+          Scanned card {qr.card ?? ''} line #{qr.line}: every stage of this mark is listed; the stage with pieces ready is pre-filled – check the quantity and tap outside the box to save.{' '}
+          <a className="underline" href="/production/daily">Clear</a>
+        </div>
+      )}
       {machine && lines.length === 0 && <p className="rounded bg-slate-50 p-3 text-sm text-slate-600">No released card for {machine.code}. Only “Other (not planned)” work can be entered, with a remark.</p>}
 
       {lines.map((l) => {
@@ -120,7 +154,8 @@ export function ProductionEntryPage({ role }: { role: string }) {
               <span className="text-xs text-slate-500">{l.cardNo}</span>
             </div>
             <div className="text-sm text-slate-700">
-              {l.sectionLabel} · cut <b>{l.cutLengthMm} mm</b> · {l.opLabel} · {l.poNumber}
+              {l.sectionLabel} · cut <b>{l.cutLengthMm} mm</b> · {l.opLabel}{(qr?.line || !machineId) && l.machineCode ? ` @ ${l.machineCode}` : ''} · {l.poNumber}
+              {l.priority && l.priority !== 'NORMAL' && <span className={`ml-1 rounded px-1 text-xs font-semibold ${l.priority === 'HIGH' ? 'bg-red-100 text-red-800' : 'bg-slate-100 text-slate-600'}`}>{l.priority === 'HIGH' ? 'High' : 'Low'}</span>}
               {l.partCode && <> · {l.partCode}</>}
               {l.partDrawingFileId && <> · <a className="text-blue-700 underline" href={`/api/drawings/open?id=${l.partDrawingFileId}`} target="_blank" rel="noreferrer">drawing</a></>}
             </div>
@@ -129,7 +164,11 @@ export function ProductionEntryPage({ role }: { role: string }) {
               <div className="rounded bg-slate-100 p-1">Made<br /><b>{l.made}</b></div>
               <div className={`rounded p-1 ${l.balance ? 'bg-amber-50' : 'bg-green-100'}`}>Balance<br /><b>{l.balance}</b></div>
             </div>
-            {l.prevOp && <div className="mt-1 text-xs text-slate-500">Previous: {l.prevOp} {l.prevMade}</div>}
+            {l.prevOp && (
+              <div className={`mt-1 text-xs ${l.ready > 0 || l.balance === 0 ? 'text-slate-500' : 'font-semibold text-amber-700'}`}>
+                Previous: {l.prevOp} {l.prevMade} · ready here <b>{l.ready}</b>{l.ready === 0 && l.balance > 0 ? ' – waiting for the previous stage' : ''}
+              </div>
+            )}
             {l.outside && (
               <div className="mt-1 rounded bg-violet-50 p-1 text-xs font-semibold text-violet-900">
                 {l.isCut

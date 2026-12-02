@@ -3,13 +3,26 @@ import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf
 import { prisma } from '@/lib/prisma';
 import { getObject, s3Configured } from '@/lib/s3';
 import type { CardView } from '../dailyPlanTypes';
-import { printCards } from './dailyPlan';
+import { appBaseUrl, printCards } from './dailyPlan';
 import { patternText } from '@/lib/planning/dailyPlan';
 import { HOLD_NOTE, markLabel } from '@/lib/assembly/partNo';
+import { entryUrl } from '@/lib/planning/prodStages';
+import { encodeQr } from '@/lib/qr';
 
-// Production card PDF (Puja build guide step 4): card no. (large; QR still to add), date, section, bar length, cutting
-// pattern, then per mark: order, mark, cut length, pieces, operations with machine; the part drawing
+// Production card PDF (Puja build guide step 4): card no. (large) + QR (opens Production Entry for the card), date, section, bar length, cutting
+// pattern, then per mark: order, mark, cut length, pieces, operations with machine; a QR sheet (one QR
+// per card line, opens Production Entry for that line pre-filled on the phone); the part drawing
 // of each mark is appended (one copy per drawing file). No money / rates.
+
+/** QR code (dark modules as squares) with its bottom-left corner at x, y, `size` points wide. */
+function drawQr(page: PDFPage, text: string, x: number, y: number, size: number) {
+  const q = encodeQr(text);
+  const n = q.size + 8; // 4-module quiet zone
+  const m = size / n;
+  page.drawRectangle({ x, y, width: size, height: size, color: rgb(1, 1, 1) });
+  for (let r = 0; r < q.size; r++)
+    for (let c = 0; c < q.size; c++) if (q.modules[r][c]) page.drawRectangle({ x: x + (c + 4) * m, y: y + size - (r + 5) * m, width: m, height: m, color: rgb(0, 0, 0) });
+}
 
 // Standard PDF fonts only cover WinAnsi: replace the few typographic characters we use.
 const safe = (s: string) => s.replace(/[×]/g, 'x').replace(/[–—]/g, '-').replace(/[→]/g, '>').replace(/[·]/g, '|').replace(/[^\x20-\x7E]/g, '?');
@@ -47,9 +60,11 @@ async function drawCard(doc: PDFDocument, c: CardView, font: PDFFont, bold: PDFF
   let page: PDFPage = doc.addPage([842, 595]); // A4 landscape
   let y = 560;
   const text = (s: string, x: number, size = 9, f = font) => page.drawText(safe(s), { x, y, size, font: f, color: rgb(0, 0, 0) });
-  // Card no. in large type for the floor (QR code: no QR package in the app yet).
-  page.drawRectangle({ x: 640, y: 548, width: 180, height: 36, borderWidth: 2, borderColor: rgb(0, 0, 0) });
-  page.drawText(safe(c.cardNo), { x: 650, y: 559, size: 18, font: bold });
+  // Card no. in large type for the floor + QR of the card (Production Entry, every stage of the card).
+  const base = appBaseUrl();
+  page.drawRectangle({ x: 560, y: 548, width: 180, height: 36, borderWidth: 2, borderColor: rgb(0, 0, 0) });
+  page.drawText(safe(c.cardNo), { x: 570, y: 559, size: 18, font: bold });
+  drawQr(page, entryUrl(base, { card: c.cardNo }), 752, 508, 80);
   text(`PRODUCTION CARD ${c.cardNo}`, 30, 16, bold);
   y -= 20;
   const red = rgb(0.8, 0, 0);
@@ -103,4 +118,20 @@ async function drawCard(doc: PDFDocument, c: CardView, font: PDFFont, bold: PDFF
       text(`${(l.client ?? '').slice(0, 60)}${l.routeHold ? `   ! ${l.routeHold}` : ''}`.slice(0, 160), cols[0] + 6, 7);
     }
   }
+  // QR sheet: one QR per card line (scan on the phone -> Production Entry for that line, pre-filled).
+  const per = 5;
+  const cell = { w: 156, h: 170 };
+  c.lines.forEach((l, k) => {
+    const slot = k % (per * 3);
+    if (slot === 0) {
+      page = doc.addPage([842, 595]);
+      page.drawText(safe(`${c.cardNo} - QR per mark (scan to enter production)`), { x: 30, y: 565, size: 12, font: bold });
+    }
+    const x = 30 + (slot % per) * cell.w;
+    const top = 545 - Math.floor(slot / per) * cell.h;
+    drawQr(page, entryUrl(base, { card: c.cardNo, line: l.id }), x + 18, top - 120, 120);
+    page.drawText(safe(`${l.markNo}${l.partCode ? ` (${l.partCode})` : ''}`.slice(0, 26)), { x, y: top - 134, size: 9, font: bold });
+    page.drawText(safe(`${l.poNumber}`.slice(0, 30)), { x, y: top - 145, size: 7, font });
+    page.drawText(safe(`${l.cutLengthMm} mm x ${l.plannedPcs} pcs | ${l.route.map((r) => r.label).join(' > ')}`.slice(0, 40)), { x, y: top - 155, size: 7, font });
+  });
 }

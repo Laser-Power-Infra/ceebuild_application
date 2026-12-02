@@ -17,6 +17,7 @@ const FIELDS: (keyof CockpitSettingsView)[] = [
   'actionAmberDays',
   'followupFlagWd',
   'outputWindowDays',
+  'priorityLowSlackDays',
 ];
 
 export async function getCockpitSettings(): Promise<CockpitSettingsView> {
@@ -32,6 +33,7 @@ export async function getCockpitSettings(): Promise<CockpitSettingsView> {
     actionAmberDays: r.actionAmberDays,
     followupFlagWd: r.followupFlagWd,
     outputWindowDays: r.outputWindowDays,
+    priorityLowSlackDays: r.priorityLowSlackDays,
   };
 }
 

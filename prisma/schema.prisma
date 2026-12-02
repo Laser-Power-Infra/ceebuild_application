@@ -2882,6 +2882,8 @@ model PlanCardLine {
   // Outside job work after cutting (THREADING at G.M. Dalui, Puja 01-12-2026): an outside job-work card is made at release.
   outsideProcess    String?   @map("outside_process")
   priorityNote      String?   @map("priority_note")
+  // HIGH | NORMAL | LOW (order production priority when the card was generated)
+  priority          String?
   // OPEN | CLOSED (last operation made = planned)
   status            String    @default("OPEN")
   closedAt          DateTime? @map("closed_at")
@@ -3276,19 +3278,21 @@ model CockpitFollowupLog {
 
 /// Home cockpit defaults (one row, id = 1): forecast fallbacks and flag thresholds.
 model CockpitSettings {
-  id                  Int      @id @default(1)
-  rmDefaultDays       Int      @default(15) @map("rm_default_days")
-  defaultDailyKg      Decimal  @default(5000) @map("default_daily_kg") @db.Decimal(12, 2)
-  galvDefaultDays     Int      @default(7) @map("galv_default_days")
-  inspectionNoticeWd  Int      @default(3) @map("inspection_notice_wd")
-  inspectionVisitDays Int      @default(1) @map("inspection_visit_days")
-  dispatchDays        Int      @default(1) @map("dispatch_days")
-  amberDays           Int      @default(3) @map("amber_days")
-  actionAmberDays     Int      @default(2) @map("action_amber_days")
-  followupFlagWd      Int      @default(2) @map("followup_flag_wd")
-  outputWindowDays    Int      @default(30) @map("output_window_days")
-  updatedByName       String?  @map("updated_by_name")
-  updatedAt           DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+  id                   Int      @id @default(1)
+  rmDefaultDays        Int      @default(15) @map("rm_default_days")
+  defaultDailyKg       Decimal  @default(5000) @map("default_daily_kg") @db.Decimal(12, 2)
+  galvDefaultDays      Int      @default(7) @map("galv_default_days")
+  inspectionNoticeWd   Int      @default(3) @map("inspection_notice_wd")
+  inspectionVisitDays  Int      @default(1) @map("inspection_visit_days")
+  dispatchDays         Int      @default(1) @map("dispatch_days")
+  amberDays            Int      @default(3) @map("amber_days")
+  actionAmberDays      Int      @default(2) @map("action_amber_days")
+  followupFlagWd       Int      @default(2) @map("followup_flag_wd")
+  outputWindowDays     Int      @default(30) @map("output_window_days")
+  // Default production priority LOW when the forecast is this many days before the due date (M14 gaps)
+  priorityLowSlackDays Int      @default(30) @map("priority_low_slack_days")
+  updatedByName        String?  @map("updated_by_name")
+  updatedAt            DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
 
   @@map("cockpit_settings")
 }
@@ -3829,4 +3833,32 @@ model ReconExceptionNote {
 
   @@index([exceptionKey], map: "recon_exception_notes_key_idx")
   @@map("recon_exception_notes")
+}
+
+// ---- M14 gaps (Puja build guide 01-12-2026): per-mark process route edit + order production priority
+// Route of a mark edited by hand (stage codes in order, cutting first); wins over drawing / register routes.
+model MarkRouteOverride {
+  id      Int      @id @default(autoincrement())
+  orderId Int      @map("order_id")
+  markNo  String   @map("mark_no")
+  route   String[]
+  reason  String?
+  setBy   String?  @map("set_by")
+  setById Int?     @map("set_by_id")
+  setAt   DateTime @default(now()) @map("set_at") @db.Timestamptz(6)
+
+  @@unique([orderId, markNo], map: "mark_route_override_order_mark_key")
+  @@map("mark_route_override")
+}
+
+// Production priority of an order set by hand (HIGH | NORMAL | LOW); none = default from due date + forecast.
+model ProductionPriority {
+  orderId  Int      @id @map("order_id")
+  priority String
+  reason   String?
+  setBy    String?  @map("set_by")
+  setById  Int?     @map("set_by_id")
+  setAt    DateTime @default(now()) @map("set_at") @db.Timestamptz(6)
+
+  @@map("production_priority")
 }

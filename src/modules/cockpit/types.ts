@@ -125,6 +125,8 @@ export interface CockpitSettingsView {
   actionAmberDays: number;
   followupFlagWd: number;
   outputWindowDays: number;
+  /** Production priority LOW when forecast is more than this many days before due (Daily Plan). */
+  priorityLowSlackDays: number;
 }
 
 export interface CockpitData {

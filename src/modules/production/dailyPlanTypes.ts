@@ -28,6 +28,45 @@ export interface PlanOptions {
   sections: PlanSection[];
   /** Orders whose BOM is still a draft (not validated by Satya): not planned. */
   draftBoms: string[];
+  /** Production priority per order with open BOM balance (plan fills bars / machines in this order). */
+  priorities: OrderPriorityRow[];
+  /** Sections with open BOM balance and no bar to plan from (raise an indent). */
+  stockMissing: StockMissingRow[];
+}
+
+export interface OrderPriorityRow {
+  orderId: number;
+  poNumber: string;
+  client: string | null;
+  deliveryDue: string | null;
+  openPieces: number;
+  openKg: number | null;
+  priority: 'HIGH' | 'NORMAL' | 'LOW';
+  label: string;
+  /** MANUAL = set by Admin; AUTO = from the due date + forecast slip. */
+  source: 'MANUAL' | 'AUTO';
+  why: string;
+}
+
+export interface StockMissingRow {
+  sectionKey: string;
+  label: string;
+  openPieces: number;
+  openKg: number | null;
+  orders: { orderId: number; poNumber: string }[];
+  reason: 'NO_STOCK' | 'ALL_ON_PLANS';
+}
+
+/** Stage-wise done / balance of one mark (nos, kg) over its production cards. */
+export interface MarkStageRow {
+  markNo: string;
+  section: string | null;
+  required: number;
+  unitWtKg: number | null;
+  routeSource: string | null;
+  route: string[];
+  stages: { op: string; label: string; doneNos: number; doneKg: number | null; balanceNos: number; balanceKg: number | null }[];
+  cards: string[];
 }
 
 export interface CardOpView {
@@ -68,6 +107,8 @@ export interface CardLineView {
   /** THREADING = outside job-work card (G.M. Dalui) after cutting. */
   outsideProcess: string | null;
   priorityNote: string | null;
+  /** HIGH / NORMAL / LOW at generation. */
+  priority: string | null;
   status: string;
   made: Record<string, number>;
 }
@@ -139,6 +180,12 @@ export interface EntryLine {
   isCut: boolean;
   /** Routed to outside job work after cutting (threading at G.M. Dalui): later stages take only cleared pieces. */
   outside: { process: string; label: string; checkLabel: string; cards: string[]; cleared: number } | null;
+  /** Machine of this card operation (QR / card mode lists all stages of a line). */
+  machineId: number | null;
+  machineCode: string | null;
+  /** Pieces ready for this stage (previous stage done less made here). */
+  ready: number;
+  priority: string | null;
 }
 
 export interface DayReport {

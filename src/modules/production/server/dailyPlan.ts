@@ -6,7 +6,7 @@ import type { AuthUser } from '@/lib/auth/server';
 import { isBoughtOut } from '@/lib/bom/checks';
 import { clientLabel } from '@/lib/orders/clientRef';
 import { cutStep } from '@/lib/planning/jobSteps';
-import { isOperation, OPERATION_LABELS, OPERATIONS, type Operation } from '@/lib/planning/machines';
+import { isOperation, OPERATION_LABELS, type Operation } from '@/lib/planning/machines';
 import { refId } from '@/lib/planning/partCodes';
 import { barsKg, cardNo, checkEntry, checkUnplanned, defaultMachine, idleGapMinutes, planBars, routeFromRegister, sortOpen, type OpenLine } from '@/lib/planning/dailyPlan';
 import { getPlanSettings } from '@/modules/settings/server';
@@ -21,7 +21,9 @@ import { checkNextStage } from '@/lib/outsideJob/rules';
 import { partFor, type PartIndex } from '@/lib/assembly/partNo';
 import { partIndexFor } from '@/modules/assembly/server/partNos';
 import { clearedForLine, createCardsForPlan, marksNeedingOutside, outsideInfoForLines, type MarkOutside } from '@/modules/outsideJob/server/service';
-import type { BarStock, CardLineView, CardView, DayReport, EntryLine, EntryMachine, ExceptionRow, PlanOptions, PlanSection, PlanView } from '../dailyPlanTypes';
+import { CUT_STAGES, entryUrl, markStages, orderRoute, parseRouteEdit, PRIORITY_LABEL, readyQty, stageLabel, STAGE_ORDER, stockMissing } from '@/lib/planning/prodStages';
+import { orderPriorities, priorityRows, type OrderPriority } from './priority';
+import type { BarStock, CardLineView, CardView, DayReport, EntryLine, EntryMachine, ExceptionRow, MarkStageRow, PlanOptions, PlanSection, PlanView } from '../dailyPlanTypes';
 
 // Daily Plan -> production card -> entry per machine (Puja's build guide 01-12-2026).
 // Pure rules (priority, first-fit-decreasing pattern, entry checks): src/lib/planning/dailyPlan.ts.
@@ -53,7 +55,7 @@ interface Demand extends OpenLine {
 }
 
 /** Open BOM lines (validated BOMs of open orders), one section or all; reserved rank for a bar length. */
-export async function openDemand(db: Db, sectionKey: string | null, barLengthMm: number | null, excludePlanId: number | null = null): Promise<{ lines: Demand[]; draftBoms: string[] }> {
+export async function openDemand(db: Db, sectionKey: string | null, barLengthMm: number | null, excludePlanId: number | null = null, prio?: Map<number, OrderPriority>): Promise<{ lines: Demand[]; draftBoms: string[] }> {
   const orders = await db.order.findMany({
     where: { cancelStatus: null },
     select: { id: true, poNumber: true, client: true, project: true, endClient: true, scheme: true, state: true, deliveryDue: true, createdAt: true, docket: { select: { partyName: true, state: true, deliveryState: true } } },
@@ -135,8 +137,8 @@ export async function openDemand(db: Db, sectionKey: string | null, barLengthMm:
       bomLengthMm: p.lengthMm!,
       open,
       reservedRank: rank.get(`${o.id}|${mark}|${p.lengthMm}`) ?? (stockOrders.has(o.id) ? 0 : 2),
-      // No priority level is kept in the app or the legacy register yet (S4 has no PIORITY column).
-      priority: null,
+      // Production priority of the order (Admin, else due date + forecast slip): 1 High, 2 Normal, 3 Low.
+      priority: prio?.get(o.id)?.rank ?? null,
       deliveryDue: o.deliveryDue ? day(o.deliveryDue) : null,
       planDate: planBy.get(o.id) ?? day(o.createdAt),
       partCode: codes.get(refId(o.id, p.markNo, p.lengthMm))?.code ?? null,
@@ -202,7 +204,20 @@ export async function planOptions(): Promise<PlanOptions> {
       bars: bars.get(k) ?? [],
     };
   });
-  return { date: istToday(), kerfMm: s.kerfMm, endAllowanceMm: s.endAllowanceMm, sections: sections.sort((a, b) => a.label.localeCompare(b.label)), draftBoms };
+  // Priority per order with open balance; sections with nothing to plan from (raise an indent).
+  const byOrder = new Map<number, { orderId: number; poNumber: string; client: string | null; deliveryDue: string | null; openPieces: number; openKg: number | null }>();
+  for (const l of lines) {
+    const o = byOrder.get(l.orderId) ?? { orderId: l.orderId, poNumber: l.poNumber, client: l.client, deliveryDue: l.deliveryDue, openPieces: 0, openKg: 0 };
+    o.openPieces += l.open;
+    o.openKg = o.openKg === null || l.unitWtKg === null ? null : r3(o.openKg + l.open * l.unitWtKg);
+    byOrder.set(l.orderId, o);
+  }
+  const priorities = await priorityRows([...byOrder.values()]);
+  const missing = stockMissing(sections).map((m) => ({
+    ...m,
+    orders: [...new Map(lines.filter((l) => l.sectionKey === m.sectionKey).map((l) => [l.orderId, { orderId: l.orderId, poNumber: l.poNumber }])).values()],
+  }));
+  return { date: istToday(), kerfMm: s.kerfMm, endAllowanceMm: s.endAllowanceMm, sections: sections.sort((a, b) => a.label.localeCompare(b.label)), draftBoms, priorities, stockMissing: missing };
 }
 
 interface LineIn {
@@ -285,6 +300,10 @@ type RouteStep = { op: Operation; label: string };
 
 /** Generate (or regenerate) the cards of a draft plan: pattern, allocation, route, machines; then part drawings. */
 export async function generateCards(planId: number, user: AuthUser, opts: { generateDrawings?: boolean } = {}) {
+  // Order priority (forecast) is computed outside the transaction: the plan fills bars in this order.
+  const liveOrders = await prisma.order.findMany({ where: { cancelStatus: null }, select: { id: true } });
+  const prio = await orderPriorities(liveOrders.map((o) => o.id));
+  const overrides = new Map((await prisma.markRouteOverride.findMany()).map((r) => [`${r.orderId}|${upper(r.markNo)}`, r.route]));
   const res = await prisma.$transaction(
     async (tx) => {
       await lockPlans(tx);
@@ -305,7 +324,7 @@ export async function generateCards(planId: number, user: AuthUser, opts: { gene
       const cardIds: number[] = [];
       const orderIds = new Set<number>();
       for (const pl of plan.lines) {
-        const { lines: dem } = await openDemand(tx, pl.sectionKey, pl.barLengthMm, planId);
+        const { lines: dem } = await openDemand(tx, pl.sectionKey, pl.barLengthMm, planId, prio);
         const avail = dem.map((d) => ({ ...d, open: d.open - (taken.get(d.key) ?? 0) })).filter((d) => d.open > 0);
         const cut = planBars(pl.barLengthMm, pl.qtyBars, avail, s);
         const label = pl.sectionLabel ?? pl.sectionKey;
@@ -330,7 +349,13 @@ export async function generateCards(planId: number, user: AuthUser, opts: { gene
           let route: RouteStep[];
           let routeSource: string;
           let hold: string | null = null;
-          if (mi && !mi.hold && mi.steps.length) {
+          const edited = overrides.get(`${d.orderId}|${upper(d.markNo)}`);
+          if (edited?.length) {
+            // Route edited by hand for this mark (Daily Plan / order): wins over drawing and register.
+            const cutOp = (edited.find((o) => CUT_STAGES.includes(o)) ?? cutStep(d.sectionKey).op) as Operation;
+            route = orderRoute(edited, cutOp).map((op) => ({ op, label: stageLabel(op) }));
+            routeSource = 'EDITED';
+          } else if (mi && !mi.hold && mi.steps.length) {
             route = [];
             for (const st of mi.steps) if (!route.some((r) => r.op === st.op)) route.push({ op: st.op, label: st.label });
             routeSource = 'DRAWING';
@@ -355,6 +380,12 @@ export async function generateCards(planId: number, user: AuthUser, opts: { gene
             outsideCache.set(d.orderId, await marksNeedingOutside(tx, d.orderId, ms));
           }
           const outside = outsideCache.get(d.orderId)!.get(upper(d.markNo)) ?? null;
+          // Shop stage order: cutting -> punching / drilling -> notching -> bending -> welding -> threading -> marking.
+          {
+            const cutOp = (route.find((r) => CUT_STAGES.includes(r.op))?.op ?? cutStep(d.sectionKey).op) as Operation;
+            const labels = new Map(route.map((r) => [r.op, r.label]));
+            route = orderRoute(route.map((r) => r.op), cutOp).map((op) => ({ op, label: labels.get(op) ?? stageLabel(op) }));
+          }
           if (outside) route = route.filter((r, k) => k === 0 || r.op !== 'THREADING');
           const kg = d.unitWtKg !== null ? r3(d.unitWtKg * pcs) : null;
           if (d.lengthMm !== d.bomLengthMm) warnings.push(`${card.cardNo} ${d.markNo}: cut at the verified blank length ${d.lengthMm} mm (BOM ${d.bomLengthMm} mm).`);
@@ -384,13 +415,14 @@ export async function generateCards(planId: number, user: AuthUser, opts: { gene
               routeSource,
               routeHold: hold,
               outsideProcess: outside?.process ?? null,
-              priorityNote: [d.reservedRank === 0 ? 'old stock / reserved bar' : d.reservedRank === 1 ? 'reserved new bar' : null, d.priority !== null ? `priority ${d.priority}` : null, d.deliveryDue ? `due ${d.deliveryDue}` : 'no due date', d.planDate ? `planned ${d.planDate}` : null].filter(Boolean).join(' · '),
+              priority: prio.get(d.orderId)?.priority ?? null,
+              priorityNote: [d.reservedRank === 0 ? 'old stock / reserved bar' : d.reservedRank === 1 ? 'reserved new bar' : null, prio.get(d.orderId) ? `${PRIORITY_LABEL[prio.get(d.orderId)!.priority]} priority${prio.get(d.orderId)!.source === 'MANUAL' ? ' (set)' : ''}` : null, d.deliveryDue ? `due ${d.deliveryDue}` : 'no due date', d.planDate ? `planned ${d.planDate}` : null].filter(Boolean).join(' · '),
             },
           });
           void line;
         }
         // Card operations: cutting first, then shop order; default machine of the operation.
-        const ops = [...opTotals.keys()].sort((a, b) => (CUT.includes(a) ? -1 : CUT.includes(b) ? 1 : OPERATIONS.indexOf(a) - OPERATIONS.indexOf(b)));
+        const ops = [...opTotals.keys()].sort((a, b) => (CUT.includes(a) ? -1 : CUT.includes(b) ? 1 : STAGE_ORDER.indexOf(a) - STAGE_ORDER.indexOf(b)));
         for (const [k, op] of ops.entries()) {
           const mch = defaultMachine(op, machines);
           if (!mch) warnings.push(`${card.cardNo}: no working machine for ${OPERATION_LABELS[op]} – choose one before release.`);
@@ -566,6 +598,7 @@ function cardView(c: CardRow, made: Awaited<ReturnType<typeof madeBy>>, refs: Re
           routeHold: l.routeHold,
           outsideProcess: l.outsideProcess,
           priorityNote: l.priorityNote,
+          priority: l.priority,
           status: l.status,
           made: Object.fromEntries(route.map((r) => [r.op, made.get(`${l.id}|${r.op}`)?.made ?? 0])),
         };
@@ -642,12 +675,27 @@ export async function entryMachines(): Promise<EntryMachine[]> {
 
 /** Released card lines a machine works on (its operations): planned, made so far, balance, previous operation. */
 export async function machineLines(machineId: number, cardNoQ?: string | null): Promise<EntryLine[]> {
+  return entryLines({ machineId, cardNo: cardNoQ ?? null });
+}
+
+/**
+ * Production Entry lines: per released card line x operation (stage). By machine (its stages), by
+ * card no. (every stage of the card, any machine) or by card line (QR on the card: every stage of
+ * the line). `ready` = pieces done at the previous stage (or back from outside job work) not yet
+ * made here; lines with work ready come first, in order priority.
+ */
+export async function entryLines(q: { machineId?: number | null; cardNo?: string | null; cardLineId?: number | null }): Promise<EntryLine[]> {
+  if (!q.machineId && !q.cardNo && !q.cardLineId) return [];
+  const cardNo = q.cardNo?.trim().toUpperCase() || null;
   const ops = await prisma.cardOperation.findMany({
-    where: { machineId, card: { plan: { status: 'RELEASED' }, ...(cardNoQ ? { cardNo: cardNoQ.trim().toUpperCase() } : {}) } },
+    where: {
+      ...(q.machineId ? { machineId: q.machineId } : {}),
+      card: { plan: { status: 'RELEASED' }, ...(cardNo ? { cardNo } : {}), ...(q.cardLineId ? { lines: { some: { id: q.cardLineId } } } : {}) },
+    },
     include: { card: { include: { lines: true } } },
-    orderBy: [{ card: { cardDate: 'asc' } }, { cardId: 'asc' }],
+    orderBy: [{ card: { cardDate: 'asc' } }, { cardId: 'asc' }, { sequence: 'asc' }],
   });
-  const lines = ops.flatMap((o) => o.card.lines.map((l) => ({ o, l })));
+  const lines = ops.flatMap((o) => o.card.lines.filter((l) => !q.cardLineId || l.id === q.cardLineId).map((l) => ({ o, l })));
   const made = await madeBy(prisma, lines.map((x) => x.l.id));
   const outside = await outsideInfoForLines(lines.filter((x) => x.l.outsideProcess).map((x) => x.l.id));
   const parts = await partIndexFor(lines.map((x) => x.l.orderId));
@@ -659,9 +707,11 @@ export async function machineLines(machineId: number, cardNoQ?: string | null): 
     if (idx < 0) continue;
     const m = made.get(`${l.id}|${o.operation}`);
     const mine = m?.made ?? 0;
-    // Closed lines stay listed on the day they closed only.
-    if (l.status === 'CLOSED' && (!l.closedAt || day(new Date(l.closedAt.getTime() + 5.5 * 3600_000)) !== today)) continue;
+    // Closed lines stay listed on the day they closed only (a QR scan always shows its line).
+    if (!q.cardLineId && l.status === 'CLOSED' && (!l.closedAt || day(new Date(l.closedAt.getTime() + 5.5 * 3600_000)) !== today)) continue;
     const prev = idx > 0 ? route[idx - 1].op : null;
+    const prevMade = prev ? (made.get(`${l.id}|${prev}`)?.made ?? 0) : null;
+    const oi = l.outsideProcess ? outside.get(l.id) : undefined;
     out.push({
       cardLineId: l.id,
       cardNo: o.card.cardNo,
@@ -673,23 +723,114 @@ export async function machineLines(machineId: number, cardNoQ?: string | null): 
       sectionLabel: o.card.sectionLabel ?? o.card.sectionKey,
       cutLengthMm: l.cutLengthMm,
       operation: o.operation,
-      opLabel: opLabel(o.operation),
+      opLabel: route[idx]?.label ?? opLabel(o.operation),
       plannedPcs: l.plannedPcs,
       made: mine,
       balance: Math.max(0, l.plannedPcs - mine),
-      prevOp: prev ? opLabel(prev) : null,
-      prevMade: prev ? (made.get(`${l.id}|${prev}`)?.made ?? 0) : null,
+      prevOp: prev ? (route[idx - 1]?.label ?? opLabel(prev)) : null,
+      prevMade,
       lastAt: m?.lastAt?.toISOString() ?? null,
       status: l.status,
       partDrawingFileId: l.partDrawingFileId,
       isCut: idx === 0,
-      outside: l.outsideProcess ? (() => {
-        const o = outside.get(l.id);
-        return { process: l.outsideProcess, label: o?.processLabel ?? l.outsideProcess, checkLabel: o?.checkLabel ?? '', cards: o?.cards ?? [], cleared: o?.cleared ?? 0 };
-      })() : null,
+      outside: l.outsideProcess ? { process: l.outsideProcess, label: oi?.processLabel ?? l.outsideProcess, checkLabel: oi?.checkLabel ?? '', cards: oi?.cards ?? [], cleared: oi?.cleared ?? 0 } : null,
+      machineId: o.machineId,
+      machineCode: o.machineCode,
+      ready: readyQty({ planned: l.plannedPcs, made: mine, isFirst: idx === 0, prevMade, outsideCleared: l.outsideProcess && idx > 0 ? (oi?.cleared ?? 0) : null }),
+      priority: l.priority,
     });
   }
+  const pr = (p: string | null) => (p === 'HIGH' ? 1 : p === 'LOW' ? 3 : 2);
+  // Ready work first (in order priority), then waiting lines; a card / QR view keeps the stage order.
+  if (!cardNo && !q.cardLineId) return out.sort((a, b) => Number(b.ready > 0) - Number(a.ready > 0) || pr(a.priority) - pr(b.priority));
   return out;
+}
+
+/** QR / card link base (absolute): APP_URL, else NEXTAUTH_URL. */
+export function appBaseUrl() {
+  return (process.env.APP_URL || process.env.NEXTAUTH_URL || 'https://ceebuild.gmdalui.co.in').replace(/\/+$/, '');
+}
+
+/** Production Entry link of a card line (QR on the card). */
+export const cardLineEntryUrl = (cardNo: string, lineId: number) => entryUrl(appBaseUrl(), { card: cardNo, line: lineId });
+
+// ---------------------------------------------------------------- per-mark route edit
+
+/**
+ * Edit the process route of a mark (order + mark): stage codes, cutting kept first, stage order
+ * applied. Empty / "AUTO" = back to the drawing / register route. Logged. With a DRAFT plan the
+ * plan's cards are regenerated so the cards show the new route at once.
+ */
+export async function setMarkRoute(i: Record<string, unknown>, user: AuthUser) {
+  const orderId = Number(i.orderId);
+  const markNo = String(i.markNo ?? '').trim();
+  if (!Number.isSafeInteger(orderId) || orderId <= 0 || !markNo) throw new UserError('Order and mark are required.');
+  const raw = (Array.isArray(i.route) ? (i.route as unknown[]) : String(i.route ?? '').split(/[,>\s]+/)).map((x) => String(x).trim().toUpperCase()).filter(Boolean);
+  const reason = String(i.reason ?? '').trim().slice(0, 300) || null;
+  const auto = !raw.length || raw.includes('AUTO');
+  const key = upper(markNo);
+  const res = await prisma.$transaction(async (tx) => {
+    const before = await tx.markRouteOverride.findUnique({ where: { orderId_markNo: { orderId, markNo: key } } });
+    let route: string[] = [];
+    if (auto) {
+      if (before) await tx.markRouteOverride.delete({ where: { id: before.id } });
+    } else {
+      const piece = await tx.planCardLine.findFirst({ where: { orderId, markNo: { equals: markNo, mode: 'insensitive' } }, select: { card: { select: { sectionKey: true } } } });
+      const cut = (raw.find((o) => CUT_STAGES.includes(o)) ?? (piece ? cutStep(piece.card.sectionKey).op : 'CROPPING')) as Operation;
+      try {
+        route = parseRouteEdit(raw, cut);
+      } catch (e) {
+        throw new UserError((e as Error).message);
+      }
+      await tx.markRouteOverride.upsert({ where: { orderId_markNo: { orderId, markNo: key } }, create: { orderId, markNo: key, route, reason, setBy: user.name, setById: user.id }, update: { route, reason, setBy: user.name, setById: user.id, setAt: new Date() } });
+    }
+    await audit(tx, user, 'mark_route_override', before?.id ?? orderId, `route ${key}`, before ? before.route.join(' > ') : 'AUTO (drawing / register)', auto ? 'AUTO (drawing / register)' : `${route.join(' > ')}${reason ? ` (${reason})` : ''}`);
+    return { markNo: key, route: auto ? null : route };
+  });
+  const planId = Number(i.planId) > 0 ? Number(i.planId) : null;
+  let regenerated: string | null = null;
+  if (planId) {
+    const plan = await prisma.dailyPlan.findUnique({ where: { id: planId }, select: { status: true } });
+    if (plan?.status === 'DRAFT') regenerated = (await generateCards(planId, user, { generateDrawings: false })).planNo;
+  }
+  return { ...res, regenerated };
+}
+
+// ---------------------------------------------------------------- stage-wise per mark (order)
+
+/** Per mark of an order: stage-wise done / balance (nos, kg) over all its released production cards. */
+export async function orderMarkStages(orderId: number): Promise<MarkStageRow[]> {
+  const lines = await prisma.planCardLine.findMany({ where: { orderId, card: { plan: { status: { in: ['RELEASED', 'CLOSED'] } } } }, include: { card: { select: { cardNo: true, sectionLabel: true, sectionKey: true } } }, orderBy: { id: 'asc' } });
+  if (!lines.length) return [];
+  const made = await madeBy(prisma, lines.map((l) => l.id));
+  const outside = await outsideInfoForLines(lines.filter((l) => l.outsideProcess).map((l) => l.id));
+  const bom = await prisma.$queryRaw<{ mark: string; qty: number; wt: number | null }[]>(sql`SELECT upper(btrim(p.mark_no)) AS mark, coalesce(sum(p.total_qty), 0)::float AS qty, max(p.unit_wt_kg)::float AS wt
+    FROM bom_pieces p WHERE p.upload_id = (SELECT max(u.id) FROM bom_uploads u WHERE u.order_id = ${orderId}) AND btrim(coalesce(p.mark_no, '')) <> '' GROUP BY 1`);
+  const bomBy = new Map(bom.map((b) => [b.mark, b]));
+  const byMark = new Map<string, typeof lines>();
+  for (const l of lines) byMark.set(upper(l.markNo), [...(byMark.get(upper(l.markNo)) ?? []), l]);
+  return [...byMark.entries()]
+    .map(([mark, ls]): MarkStageRow => {
+      const b = bomBy.get(mark);
+      const unit = ls.find((l) => l.unitWtKg)?.unitWtKg?.toNumber() ?? b?.wt ?? null;
+      const required = b ? Math.floor(b.qty) : ls.reduce((a, l) => a + l.plannedPcs, 0);
+      const input = ls.map((l) => {
+        const route = ((l.processRoute as { op: string }[]) ?? []).map((r) => r.op);
+        return { route, made: Object.fromEntries(route.map((op) => [op, made.get(`${l.id}|${op}`)?.made ?? 0])), outsideCleared: l.outsideProcess ? (outside.get(l.id)?.cleared ?? 0) : null };
+      });
+      const lastLine = ls[ls.length - 1];
+      return {
+        markNo: ls[0].markNo,
+        section: ls[0].card.sectionLabel ?? ls[0].card.sectionKey,
+        required,
+        unitWtKg: unit,
+        routeSource: lastLine.routeSource,
+        route: ((lastLine.processRoute as { label: string }[]) ?? []).map((r) => r.label),
+        stages: markStages(required, unit, input),
+        cards: [...new Set(ls.map((l) => l.card.cardNo))],
+      };
+    })
+    .sort((a, b) => a.markNo.localeCompare(b.markNo, undefined, { numeric: true }));
 }
 
 /**
