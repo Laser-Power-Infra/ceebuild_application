@@ -1,8 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { can } from '@/lib/auth/permissions';
-import { entryLinesAction, entryMachinesAction, machineLinesAction, saveEntryAction, saveOtherAction } from '@/app/actions/dailyPlan';
+import { attachEntryPhotoAction, entryLinesAction, entryMachinesAction, machineLinesAction, saveEntryAction, saveOtherAction, saveSplitAction } from '@/app/actions/dailyPlan';
+import { dailyOptionsAction } from '@/app/actions/dailyProduction';
+import { proposeSplit } from '@/lib/planning/entryDetails';
 import { recordCardOffcutAction } from '@/app/actions/outsideJob';
 import type { EntryLine, EntryMachine } from '../dailyPlanTypes';
 import { PartMark } from '@/modules/assembly/ui/PartMark';
@@ -18,7 +20,23 @@ const OPS = ['CROPPING', 'SHEARING', 'PUNCHING', 'NOTCHING', 'BENDING', 'WELDING
 const field = 'block h-12 w-full rounded-lg border border-slate-300 bg-white px-3 text-base focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-200';
 const tm = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) : '');
 
-type Status = { state: 'saving' | 'saved' | 'error'; text: string; warn?: string[] };
+type Status = { state: 'saving' | 'saved' | 'error'; text: string; warn?: string[]; entryId?: number };
+const istToday = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
+type Head = { date: string; shift: string; operatorName: string; materialSource: string };
+const lsGet = (k: string) => {
+  try {
+    return localStorage.getItem(k) ?? '';
+  } catch {
+    return '';
+  }
+};
+const lsSet = (k: string, v: string) => {
+  try {
+    localStorage.setItem(k, v);
+  } catch {
+    /* private mode */
+  }
+};
 
 export function ProductionEntryPage({ role }: { role: string }) {
   const canEdit = can(role, 'production.edit');
@@ -33,12 +51,24 @@ export function ProductionEntryPage({ role }: { role: string }) {
     }
   }, []);
   const [cardQ, setCardQ] = useState('');
+  // Date (default today, back-entry allowed), shift, operator, material source: apply to every entry saved.
+  const [head, setHead] = useState<Head>({ date: istToday(), shift: 'A', operatorName: '', materialSource: '' });
+  useEffect(() => setHead((h) => ({ ...h, shift: lsGet('entry.shift') || 'A', operatorName: lsGet('entry.operator') })), []);
+  const setH = (k: keyof Head, v: string) => {
+    setHead((h) => ({ ...h, [k]: v }));
+    if (k === 'shift') lsSet('entry.shift', v);
+    if (k === 'operatorName') lsSet('entry.operator', v);
+  };
+  const [orders, setOrders] = useState<{ id: number; poNumber: string; client: string }[]>([]);
+  useEffect(() => void dailyOptionsAction().then((r) => r.success && setOrders(r.data.orders)), []);
+  const [split, setSplit] = useState<Record<string, { total: string; pcs: Record<number, string>; msg?: string; ok?: boolean }>>({});
   const [lines, setLines] = useState<EntryLine[]>([]);
   const [val, setVal] = useState<Record<string, string>>({});
   const [remark, setRemark] = useState<Record<string, string>>({});
   const [st, setSt] = useState<Record<string, Status>>({});
   const [err, setErr] = useState<string | null>(null);
-  const [other, setOther] = useState({ open: false, operation: '', sectionKey: '', lengthMm: '', pieces: '', remark: '' });
+  const [other, setOther] = useState({ open: false, operation: '', orderId: '', manualMarkNo: '', sectionKey: '', lengthMm: '', pieces: '', remark: '' });
+  const [otherPhoto, setOtherPhoto] = useState<File | null>(null);
   const [otherMsg, setOtherMsg] = useState<string | null>(null);
   const [off, setOff] = useState<Record<number, { pieces: string; lengthMm: string; msg?: string }>>({});
   // QR / link: ?card=PC-..&line=123 (card line) or ?card=PC-.. (whole card).
@@ -91,14 +121,51 @@ export function ProductionEntryPage({ role }: { role: string }) {
     setSt((s) => ({ ...s, [k]: { state: 'saving', text: 'saving…' } }));
     const mId = qr?.line || !machineId ? (l.machineId ?? machineId) : machineId;
     if (!mId) return setSt((s) => ({ ...s, [k]: { state: 'error', text: 'No machine on this stage – choose your machine' } }));
-    const r = await saveEntryAction({ cardLineId: l.cardLineId, operation: l.operation, machineId: mId, qty, remark: remark[k] ?? '', device: navigator.userAgent });
+    const r = await saveEntryAction({ cardLineId: l.cardLineId, operation: l.operation, machineId: mId, qty, remark: remark[k] ?? '', device: navigator.userAgent, ...head });
     if (!r.success) return setSt((s) => ({ ...s, [k]: { state: 'error', text: r.error } }));
     setVal((v) => ({ ...v, [k]: '' }));
     setRemark((v) => ({ ...v, [k]: '' }));
-    setSt((s) => ({ ...s, [k]: { state: 'saved', text: `saved ${tm(r.data.savedAt)} · made ${r.data.made}`, warn: r.data.warnings } }));
+    setSt((s) => ({ ...s, [k]: { state: 'saved', text: `saved ${tm(r.data.savedAt)} · made ${r.data.made}${r.data.materialSource ? ` · ${r.data.materialSource === 'OLD_STOCK' ? 'old stock' : 'new bar'}` : ''}`, warn: r.data.warnings, entryId: r.data.entryId } }));
     setLines((ls) => ls.map((x) => (key(x) === k ? { ...x, made: r.data.made, balance: r.data.balance, lastAt: r.data.savedAt, status: r.data.lineStatus, ready: Math.max(0, x.ready - qty) } : x)));
     // The next stage of the same line now has these pieces ready.
     if (qr?.line) load();
+  };
+
+  // Optional photo (phone camera) of an entry just saved.
+  const addPhoto = async (k: string, entryId: number, f: File | undefined) => {
+    if (!f) return;
+    const fd = new FormData();
+    fd.set('entryId', String(entryId));
+    fd.set('photo', f);
+    const r = await attachEntryPhotoAction(fd);
+    setSt((s) => ({ ...s, [k]: { ...s[k], text: r.success ? `${s[k]?.text ?? ''} · photo stored` : r.error, state: r.success ? 'saved' : 'error' } }));
+  };
+
+  // One cut length on several marks of a card (same operation): Satya enters the total, the app
+  // proposes the split (order priority, ready / balance), he corrects the pieces per mark and confirms.
+  const groups = useMemo(() => {
+    const g = new Map<string, EntryLine[]>();
+    for (const l of lines) {
+      if (l.status === 'CLOSED') continue;
+      const k = `${l.cardNo}|${l.operation}|${l.cutLengthMm}`;
+      g.set(k, [...(g.get(k) ?? []), l]);
+    }
+    return [...g.entries()].filter(([, ls]) => ls.length > 1);
+  }, [lines]);
+  const propose = (gk: string, ls: EntryLine[], total: string) => {
+    const t = Number(total);
+    const p = proposeSplit(Number.isInteger(t) ? t : 0, ls.map((l) => ({ key: String(l.cardLineId), markNo: l.markNo, balance: l.balance, ready: l.prevOp ? l.ready : null })));
+    setSplit((s) => ({ ...s, [gk]: { total, pcs: Object.fromEntries(p.alloc.map((a) => [Number(a.key), String(a.pieces)])), msg: p.excess ? `${p.excess} piece(s) more than the balance – put them on a mark (flagged as more than planned) or check the total.` : undefined } }));
+  };
+  const saveSplit = async (gk: string, ls: EntryLine[]) => {
+    const sp = split[gk];
+    if (!sp) return;
+    const l0 = ls[0];
+    const mId = qr?.line || !machineId ? (l0.machineId ?? machineId) : machineId;
+    const r = await saveSplitAction({ total: Number(sp.total), operation: l0.operation, machineId: mId, split: ls.map((l) => ({ cardLineId: l.cardLineId, pieces: Number(sp.pcs[l.cardLineId] || 0) })), device: navigator.userAgent, ...head });
+    if (!r.success) return setSplit((s) => ({ ...s, [gk]: { ...sp, msg: r.error, ok: false } }));
+    setSplit((s) => ({ ...s, [gk]: { total: '', pcs: {}, ok: true, msg: `Saved: ${r.data.lines.map((x) => `${x.markNo} → made ${x.made}`).join(', ')}${r.data.lines.some((x) => x.warnings.length) ? ' ⚠ ' + r.data.lines.flatMap((x) => x.warnings).join(' ') : ''}` } }));
+    load();
   };
 
   // Offcut / short end at cutting: square bar -> keyway bin (G.M. Dalui, never scrap); others -> store offcut or scrap.
@@ -111,19 +178,45 @@ export function ProductionEntryPage({ role }: { role: string }) {
 
   const saveOther = async () => {
     setOtherMsg(null);
-    const r = await saveOtherAction({ machineId, operation: other.operation || machine?.operation, sectionKey: other.sectionKey, lengthMm: other.lengthMm, pieces: other.pieces, remark: other.remark, device: navigator.userAgent });
+    const fd = new FormData();
+    fd.set('input', JSON.stringify({ machineId, operation: other.operation || machine?.operation, orderId: other.orderId, manualMarkNo: other.manualMarkNo, sectionKey: other.sectionKey, lengthMm: other.lengthMm, pieces: other.pieces, remark: other.remark, device: navigator.userAgent, ...head }));
+    if (otherPhoto) fd.set('photo', otherPhoto);
+    const r = await saveOtherAction(fd);
     if (!r.success) return setOtherMsg(r.error);
-    setOtherMsg(`Saved ${tm(r.data.savedAt)} – flagged to Puja (not planned).`);
-    setOther({ open: false, operation: '', sectionKey: '', lengthMm: '', pieces: '', remark: '' });
+    setOtherMsg(`Saved ${tm(r.data.savedAt)} – ${other.orderId ? '“Manual – to be mapped”: map it on the mapping screen' : 'flagged to Puja (not planned)'}.`);
+    setOther({ open: false, operation: '', orderId: '', manualMarkNo: '', sectionKey: '', lengthMm: '', pieces: '', remark: '' });
+    setOtherPhoto(null);
   };
 
   return (
     <div className="mx-auto max-w-xl space-y-3 p-3 text-slate-900">
       <div className="flex items-center gap-2">
         <h1 className="mr-auto text-xl font-bold">Production Entry</h1>
+        <a className="text-sm text-blue-700 underline" href="/production/daily/list">List</a>
+        <a className="text-sm text-blue-700 underline" href="/production/daily/map">To be mapped</a>
         <a className="text-sm text-blue-700 underline" href="/production/plan">Daily Plan</a>
       </div>
       {err && <div className="rounded bg-red-50 p-2 text-sm text-red-800">{err}</div>}
+
+      <div className="grid grid-cols-2 gap-2">
+        <label className="text-sm font-semibold text-slate-700">
+          Date
+          <input type="date" className={field} value={head.date} max={istToday()} onChange={(e) => setH('date', e.target.value || istToday())} />
+        </label>
+        <label className="text-sm font-semibold text-slate-700">
+          Shift
+          <select className={field} value={head.shift} onChange={(e) => setH('shift', e.target.value)}>
+            {['A', 'B', 'C'].map((x) => <option key={x} value={x}>Shift {x}</option>)}
+          </select>
+        </label>
+        <input className={field} placeholder="Operator name" value={head.operatorName} onChange={(e) => setH('operatorName', e.target.value)} />
+        <select className={field} value={head.materialSource} onChange={(e) => setH('materialSource', e.target.value)} title="Material source of the cut pieces">
+          <option value="">Source: from the bar (auto)</option>
+          <option value="OLD_STOCK">Old stock line</option>
+          <option value="NEW_BAR">New material bar</option>
+        </select>
+      </div>
+      {head.date !== istToday() && <p className="rounded bg-amber-50 p-2 text-sm font-semibold text-amber-800">Back-entry: entries are saved for {head.date}, shift {head.shift}.</p>}
 
       <label className="block text-sm font-semibold text-slate-700">Machine</label>
       <select className={field} value={machineId} onChange={(e) => pick(e.target.value)}>
@@ -143,6 +236,40 @@ export function ProductionEntryPage({ role }: { role: string }) {
         </div>
       )}
       {machine && lines.length === 0 && <p className="rounded bg-slate-50 p-3 text-sm text-slate-600">No released card for {machine.code}. Only “Other (not planned)” work can be entered, with a remark.</p>}
+
+      {canEdit &&
+        groups.map(([gk, ls]) => {
+          const sp = split[gk];
+          const sum = ls.reduce((a, l) => a + Number(sp?.pcs[l.cardLineId] || 0), 0);
+          return (
+            <div key={gk} className="rounded-lg border-2 border-blue-300 bg-blue-50 p-3">
+              <b>
+                {ls[0].cardNo} · {ls[0].opLabel} · cut {ls[0].cutLengthMm} mm is on {ls.length} marks
+              </b>
+              <div className="text-xs text-slate-600">Type the total pieces cut at this length; check the split per mark and confirm.</div>
+              <div className="mt-2 grid grid-cols-[1fr_auto] gap-2">
+                <input className={field} inputMode="numeric" placeholder="Total pieces" value={sp?.total ?? ''} onChange={(e) => propose(gk, ls, e.target.value.replace(/\D/g, ''))} />
+                <span className="self-center text-sm">split {sum}</span>
+              </div>
+              {sp?.total && (
+                <div className="mt-2 space-y-1">
+                  {ls.map((l) => (
+                    <div key={l.cardLineId} className="grid grid-cols-[1fr_6rem] items-center gap-2 text-sm">
+                      <span>
+                        <b><PartMark markNo={l.markNo} partNo={l.partNo} /></b> · {l.poNumber} · bal {l.balance}{l.prevOp ? ` · ready ${l.ready}` : ''}
+                      </span>
+                      <input className={field} inputMode="numeric" value={sp.pcs[l.cardLineId] ?? ''} onChange={(e) => setSplit((s) => ({ ...s, [gk]: { ...sp, pcs: { ...sp.pcs, [l.cardLineId]: e.target.value.replace(/\D/g, '') } } }))} />
+                    </div>
+                  ))}
+                  <button className="h-12 w-full rounded-lg bg-blue-600 font-semibold text-white disabled:opacity-50" disabled={sum !== Number(sp.total)} onClick={() => void saveSplit(gk, ls)}>
+                    {sum === Number(sp.total) ? 'Confirm split & save' : `Split ${sum} ≠ total ${sp.total}`}
+                  </button>
+                </div>
+              )}
+              {sp?.msg && <div className={`mt-1 text-sm ${sp.ok ? 'text-green-700' : 'text-amber-800'}`}>{sp.msg}</div>}
+            </div>
+          );
+        })}
 
       {lines.map((l) => {
         const k = key(l);
@@ -192,6 +319,12 @@ export function ProductionEntryPage({ role }: { role: string }) {
             )}
             <div className="mt-1 text-xs">
               {s ? <span className={s.state === 'error' ? 'text-red-700' : s.state === 'saving' ? 'text-slate-500' : 'text-green-700'}>{s.text}</span> : l.lastAt && <span className="text-slate-500">last entry {tm(l.lastAt)}</span>}
+              {canEdit && s?.entryId && (
+                <label className="ml-2 cursor-pointer text-blue-700 underline">
+                  + photo
+                  <input type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => void addPhoto(k, s.entryId!, e.target.files?.[0])} />
+                </label>
+              )}
               {s?.warn?.map((w, i) => <div key={i} className="font-semibold text-amber-700">⚠ {w}</div>)}
             </div>
           </div>
@@ -201,17 +334,27 @@ export function ProductionEntryPage({ role }: { role: string }) {
       {canEdit && machine && (
         <div className="rounded-lg border border-amber-300 bg-amber-50 p-3">
           {!other.open ? (
-            <button className="h-12 w-full rounded-lg bg-white text-base font-semibold text-amber-800" onClick={() => setOther((o) => ({ ...o, open: true, operation: machine.operation }))}>Other (not planned) …</button>
+            <button className="h-12 w-full rounded-lg bg-white text-base font-semibold text-amber-800" onClick={() => setOther((o) => ({ ...o, open: true, operation: machine.operation }))}>Other / Manual – to be mapped …</button>
           ) : (
             <div className="space-y-2">
-              <b>Other (not planned) – flagged to Puja</b>
+              <b>Other / Manual – to be mapped (flagged to Puja)</b>
+              <div className="text-xs text-slate-600">Order not on a card yet (BOM / cutting plan not loaded): choose the order and type the mark no. + cut length – mapped later to the card line / BOM mark. Without an order a remark is required.</div>
+              <select className={field} value={other.orderId} onChange={(e) => setOther((o) => ({ ...o, orderId: e.target.value }))}>
+                <option value="">Order (PO) – optional</option>
+                {orders.map((o) => <option key={o.id} value={o.id}>{o.poNumber} – {o.client}</option>)}
+              </select>
+              {other.orderId && <input className={field} placeholder="Mark no. (as on the drawing / BOM)" value={other.manualMarkNo} onChange={(e) => setOther((o) => ({ ...o, manualMarkNo: e.target.value.toUpperCase() }))} />}
               <select className={field} value={other.operation} onChange={(e) => setOther((o) => ({ ...o, operation: e.target.value }))}>
                 {OPS.map((o) => <option key={o} value={o}>{o}</option>)}
               </select>
               <input className={field} placeholder="Section (optional)" value={other.sectionKey} onChange={(e) => setOther((o) => ({ ...o, sectionKey: e.target.value }))} />
-              <input className={field} inputMode="numeric" placeholder="Length mm (optional)" value={other.lengthMm} onChange={(e) => setOther((o) => ({ ...o, lengthMm: e.target.value.replace(/\D/g, '') }))} />
+              <input className={field} inputMode="numeric" placeholder={other.orderId ? 'Cut length mm' : 'Length mm (optional)'} value={other.lengthMm} onChange={(e) => setOther((o) => ({ ...o, lengthMm: e.target.value.replace(/\D/g, '') }))} />
               <input className={field} inputMode="numeric" placeholder="Pieces" value={other.pieces} onChange={(e) => setOther((o) => ({ ...o, pieces: e.target.value.replace(/\D/g, '') }))} />
-              <input className={field} placeholder="Remark (mandatory)" value={other.remark} onChange={(e) => setOther((o) => ({ ...o, remark: e.target.value }))} />
+              <input className={field} placeholder={other.orderId ? 'Remark (optional)' : 'Remark (mandatory)'} value={other.remark} onChange={(e) => setOther((o) => ({ ...o, remark: e.target.value }))} />
+              <label className="block text-sm">
+                Photo (optional)
+                <input type="file" accept="image/*" capture="environment" className="block w-full text-sm" onChange={(e) => setOtherPhoto(e.target.files?.[0] ?? null)} />
+              </label>
               <div className="grid grid-cols-2 gap-2">
                 <button className="h-12 rounded-lg bg-slate-200 font-semibold" onClick={() => setOther((o) => ({ ...o, open: false }))}>Cancel</button>
                 <button className="h-12 rounded-lg bg-amber-600 font-semibold text-white" onClick={saveOther}>Record</button>

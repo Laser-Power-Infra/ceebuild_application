@@ -73,6 +73,8 @@ async function drawCard(doc: PDFDocument, c: CardView, font: PDFFont, bold: PDFF
     page.drawText(safe(c.drawingOverride ? `Approved drawing not available for ${gaps} item(s) - released on Admin override by ${c.drawingOverride.by} (${c.drawingOverride.at.slice(0, 10)}): ${c.drawingOverride.reason ?? ''}`.slice(0, 150) : `Approved drawing not available for ${gaps} item(s) - card cannot be released without Admin override`), { x: 30, y, size: 9, font: bold, color: red });
     y -= 14;
   }
+  text(c.validated ? `Validated by ${c.validated.by} ${c.validated.at.slice(0, 10)}` : 'NOT validated by Satya', 30, 9);
+  y -= 14;
   text(`Date ${c.cardDate} | Plan ${c.planNo} (${c.planStatus}) | Section ${c.sectionLabel} | Bar ${c.barLengthMm} mm | Bars ${c.barsUsed} | Pieces ${c.pieces} | Scrap ${c.scrapPct}% (${c.scrapMm} mm/bar)`, 30, 10);
   y -= 18;
   text('Cutting pattern:', 30, 10, bold);

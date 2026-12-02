@@ -16,6 +16,7 @@ import {
   setMarkRouteAction,
   setOperationMachineAction,
   setOrderPriorityAction,
+  validateCardAction,
 } from '@/app/actions/dailyPlan';
 import { can } from '@/lib/auth/permissions';
 import { qrSvg } from '@/lib/qr';
@@ -61,6 +62,9 @@ export function DailyPlanPage({ role }: { role: string }) {
   const [busy, setBusy] = useState(false);
   const [report, setReport] = useState<DayReport | null>(null);
   const [flags, setFlags] = useState<ExceptionRow[]>([]);
+  // Report range + order filter (default: the plan date only).
+  const [rTo, setRTo] = useState('');
+  const [rOrder, setROrder] = useState('');
 
   const load = useCallback(() => {
     void planOptionsAction().then((r) => (r.success ? setOpts(r.data) : setMsg({ tone: 'red', text: r.error })));
@@ -70,8 +74,18 @@ export function DailyPlanPage({ role }: { role: string }) {
   }, [date]);
   useEffect(load, [load]);
   useEffect(() => {
-    if (tab === 'report') void dayReportAction(date).then((r) => (r.success ? setReport(r.data) : setMsg({ tone: 'red', text: r.error })));
-  }, [tab, date]);
+    if (tab === 'report') void dayReportAction({ from: date, to: rTo || date, orderId: rOrder || null }).then((r) => (r.success ? setReport(r.data) : setMsg({ tone: 'red', text: r.error })));
+  }, [tab, date, rTo, rOrder]);
+  const release = (p: PlanView) => {
+    const pending = p.cards.filter((c) => !c.validated).map((c) => c.cardNo);
+    let reason: string | undefined;
+    if (pending.length) {
+      const v = window.prompt(`Not validated by Satya: ${pending.join(', ')}.\nAdmin override – reason for releasing without his validation (logged):`);
+      if (!v || !v.trim()) return;
+      reason = v.trim();
+    }
+    void run(releasePlanAction(p.id, reason), (x) => `${x.planNo} released: ${x.operations} machine operation(s) logged.${x.validationOverride.length ? ` Released without validation of ${x.validationOverride.join(', ')} (override logged).` : ''}${x.outsideCards.length ? ` Outside job-work card(s): ${x.outsideCards.join(', ')}.` : ''}`);
+  };
 
   const run = async <T,>(p: Promise<{ success: true; data: T } | { success: false; error: string }>, ok: (d: T) => string) => {
     setBusy(true);
@@ -246,12 +260,15 @@ export function DailyPlanPage({ role }: { role: string }) {
                 <h2 className="mr-auto font-semibold">
                   {p.planNo} · <span className={p.status === 'RELEASED' ? 'text-green-700' : p.status === 'DRAFT' ? 'text-amber-700' : 'text-slate-500'}>{p.status}</span>
                   <span className="ml-2 text-xs font-normal text-slate-500">by {p.createdBy ?? '–'}{p.releasedAt && ` · released by ${p.releasedBy} ${new Date(p.releasedAt).toLocaleString('en-IN')}`}</span>
+                  {p.validationOverride && <span className="ml-2 rounded bg-amber-50 px-1 text-xs font-normal text-amber-800" title={p.validationOverride.reason ?? ''}>released without Satya&apos;s validation – override by {p.validationOverride.by}: {p.validationOverride.reason}</span>}
                 </h2>
                 {admin && p.status === 'DRAFT' && (
                   <>
                     <button className={`${btn} bg-slate-100`} onClick={() => edit(p)}>Edit lines</button>
                     <button className={`${btn} bg-slate-100`} disabled={busy} onClick={() => run(generateCardsAction(p.id), (x) => `${x.cards} card(s) generated.${x.warnings.length ? ' ' + x.warnings.join(' ') : ''}${x.notes.length ? ' ' + x.notes.join(' ') : ''}`)}>Regenerate cards</button>
-                    <button className={`${btn} bg-green-600 text-white`} disabled={busy || !p.cards.length} onClick={() => run(releasePlanAction(p.id), (x) => `${x.planNo} released: ${x.operations} machine operation(s) logged.${x.outsideCards.length ? ` Outside job-work card(s): ${x.outsideCards.join(', ')}.` : ''}`)}>Release</button>
+                    <button className={`${btn} bg-green-600 text-white`} disabled={busy || !p.cards.length} onClick={() => release(p)}>
+                      Release{p.cards.some((c) => !c.validated) ? ` (${p.cards.filter((c) => c.validated).length}/${p.cards.length} validated)` : ''}
+                    </button>
                     <button className={`${btn} bg-red-50 text-red-700`} disabled={busy} onClick={() => confirm('Discard this draft?') && run(closePlanAction(p.id), () => 'Draft discarded.')}>Discard</button>
                   </>
                 )}
@@ -268,6 +285,18 @@ export function DailyPlanPage({ role }: { role: string }) {
                     <b className="text-base">{c.cardNo}</b>
                     <span>{c.sectionLabel} · bar {c.barLengthMm} mm · {c.barsUsed} bar(s) · {c.pieces} pcs · scrap {c.scrapPct}% ({c.scrapMm} mm/bar)</span>
                     <span className="text-xs text-slate-500">{c.status}</span>
+                    {c.validated ? (
+                      <span className="rounded bg-green-50 px-2 py-0.5 text-xs text-green-800" title={c.validated.note ?? ''}>
+                        Validated by {c.validated.by} · {new Date(c.validated.at).toLocaleString('en-IN')}
+                        {shop && p.status === 'DRAFT' && <button className="ml-2 underline" disabled={busy} onClick={() => confirm(`Take back the validation of ${c.cardNo}?`) && run(validateCardAction(c.id, true), (x) => `${x.cardNo}: validation taken back.`)}>undo</button>}
+                      </span>
+                    ) : p.status === 'DRAFT' ? (
+                      shop ? (
+                        <button className="rounded bg-green-600 px-2 py-0.5 text-xs font-semibold text-white" disabled={busy} onClick={() => run(validateCardAction(c.id, false, ''), (x) => `${x.cardNo} validated by ${x.validatedBy}.`)}>Validate (Satya)</button>
+                      ) : (
+                        <span className="rounded bg-amber-50 px-2 py-0.5 text-xs text-amber-800">Not validated by Satya</span>
+                      )
+                    ) : null}
                     {c.lines.some((l) => l.approved.state !== 'AVAILABLE') &&
                       (c.drawingOverride ? (
                         <span className="rounded bg-amber-50 px-2 py-0.5 text-xs text-amber-800" title={c.drawingOverride.reason ?? ''}>
@@ -361,7 +390,16 @@ export function DailyPlanPage({ role }: { role: string }) {
 
       {tab === 'report' && report && (
         <section className="space-y-3 rounded border bg-white p-3 text-sm">
-          <h2 className="font-semibold">Machine-wise day report – {report.date}</h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="mr-auto font-semibold">Machine-wise report – {report.from}{report.to !== report.from ? ` to ${report.to}` : ''}</h2>
+            <label className="text-xs">to <input type="date" className={field} value={rTo || date} min={date} onChange={(e) => setRTo(e.target.value)} /></label>
+            <select className={field} value={rOrder} onChange={(e) => setROrder(e.target.value)}>
+              <option value="">All orders</option>
+              {(opts?.priorities ?? []).map((o) => <option key={o.orderId} value={o.orderId}>{o.poNumber}</option>)}
+            </select>
+            <a className="text-blue-700 underline" href={`/api/production/entries/export?from=${report.from}&to=${report.to}${rOrder ? `&orderId=${rOrder}` : ''}`}>Excel</a>
+            <a className="text-blue-700 underline" href="/production/daily/list">Entry list</a>
+          </div>
           <table className="w-full text-xs">
             <thead className="bg-slate-50 text-left"><tr><th className="p-1">Machine</th><th>Operation</th><th>Planned pcs</th><th>Made pcs</th><th>Planned kg</th><th>Made kg</th><th>First</th><th>Last</th><th>Longest gap</th><th>Entries</th></tr></thead>
             <tbody>{report.machines.map((m, k) => <tr key={k} className="border-t"><td className="p-1 font-semibold">{m.machineCode}</td><td>{m.operation}</td><td>{m.plannedPcs}</td><td>{m.madePcs}</td><td>{kg(m.plannedKg)}</td><td>{kg(m.madeKg)}</td><td>{tm(m.firstAt)}</td><td>{tm(m.lastAt)}</td><td>{m.idleGapMin} min</td><td>{m.entries}</td></tr>)}</tbody>
@@ -378,8 +416,8 @@ export function DailyPlanPage({ role }: { role: string }) {
           </table>
           <h3 className="font-semibold">Entries (server time)</h3>
           <table className="w-full text-xs">
-            <thead className="bg-slate-50 text-left"><tr><th className="p-1">Time</th><th>Machine</th><th>Card</th><th>Mark</th><th>Operation</th><th>Qty</th><th>Remark</th><th>By</th></tr></thead>
-            <tbody>{report.entries.map((e) => <tr key={e.id} className={`border-t ${e.unplanned ? 'bg-amber-50' : ''}`}><td className="p-1">{tm(e.at)}</td><td>{e.machineCode}</td><td>{e.cardNo ?? 'Other'}</td><td>{e.markNo ?? ''}</td><td>{e.operation}</td><td>{e.qty}</td><td>{e.remark}</td><td>{e.by}</td></tr>)}</tbody>
+            <thead className="bg-slate-50 text-left"><tr><th className="p-1">Date / shift</th><th>Time</th><th>Machine</th><th>Card</th><th>Mark</th><th>Operation</th><th>Qty</th><th>Source</th><th>Operator</th><th>Remark</th><th>By</th><th>Photo</th></tr></thead>
+            <tbody>{report.entries.map((e) => <tr key={e.id} className={`border-t ${e.mapStatus === 'MANUAL' ? 'bg-amber-50' : e.unplanned ? 'bg-orange-50' : ''}`}><td className="p-1">{e.date} {e.shift}</td><td>{tm(e.at)}</td><td>{e.machineCode}</td><td>{e.cardNo ?? (e.mapStatus === 'MANUAL' ? 'to be mapped' : 'Other')}</td><td>{e.markNo ?? ''}</td><td>{e.operation}</td><td>{e.qty}</td><td>{e.source === 'OLD_STOCK' ? 'old stock' : e.source === 'NEW_BAR' ? 'new bar' : ''}</td><td>{e.operator}</td><td>{e.remark}</td><td>{e.by}</td><td>{e.photoKey && <a className="text-blue-700 underline" href={`/api/attachments/${encodeURIComponent(e.photoKey)}`} target="_blank" rel="noreferrer">photo</a>}</td></tr>)}</tbody>
           </table>
         </section>
       )}
