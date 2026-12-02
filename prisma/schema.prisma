@@ -750,6 +750,10 @@ model PlanSettings {
   rmRouteSupplier       String   @default("Aanchal") @map("rm_route_supplier")
   rmLocalPurchaser      String   @default("Avirup") @map("rm_local_purchaser")
   rmBlockedSuppliers    String   @default("Sanjay Steel") @map("rm_blocked_suppliers")
+  // Rev 4 §5 purchase split: per indent a section below rmSplitMinKg is HELD until its cumulative
+  // requirement (held lines on open indents) crosses it, then local purchase by rmSmallLotPurchaser.
+  rmSplitMinKg          Int      @default(2000) @map("rm_split_min_kg")
+  rmSmallLotPurchaser   String   @default("Pandeyji") @map("rm_small_lot_purchaser")
   // BOM auto-check (Puja 01-12-2026): who gets the failed checks and approves them.
   bomCheckApproverEmail String   @default("puja.agarwal@laserpowerinfra.com") @map("bom_check_approver_email")
   // Offer auto-send (Puja 01-12-2026): OFF = offers are generated and logged as "would send", never mailed.
@@ -4271,4 +4275,34 @@ model InspectionReplyLog {
 
   @@index([requestKey])
   @@map("inspection_reply_log")
+}
+
+/// M-list tracker (Puja 01-12-2026, not_configured_M.json M01–M22): setup items still to configure / load.
+/// kind SETUP = one M item; DATA_REQUEST = one line of M21 / M22 (data owed by the handover owner / Souvik),
+/// shown as Home cockpit follow-ups until DONE. status_manual = set by a user (else the app's auto check wins).
+model SetupItem {
+  id            Int       @id @default(autoincrement())
+  code          String    @unique
+  parentCode    String?   @map("parent_code")
+  kind          String    @default("SETUP")
+  area          String?
+  title         String
+  currentState  String?   @map("current_state")
+  required      String?
+  owner         String?
+  priority      String?
+  status        String    @default("OPEN")
+  statusManual  Boolean   @default(false) @map("status_manual")
+  targetDate    DateTime? @map("target_date") @db.Date
+  requestedOn   DateTime? @map("requested_on") @db.Date
+  details       Json?
+  remarks       String?
+  sourceDoc     String?   @map("source_doc")
+  sortOrder     Int       @default(0) @map("sort_order")
+  updatedByName String?   @map("updated_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([status], map: "setup_items_status_idx")
+  @@map("setup_items")
 }

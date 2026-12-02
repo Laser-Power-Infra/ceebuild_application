@@ -106,11 +106,18 @@ export function IndentLinesTable({ ind, canOrder, onSaved }: { ind: IndentDetail
   const toggles: FtToggle<IndentLineView>[] = [
     { key: 'full', label: `Full length (> ${(ind.rule.maxBarMm || FULL_LENGTH_MM) / 1000} m)`, test: (l) => l.fullLength || l.barLengthMm > (ind.rule.maxBarMm || FULL_LENGTH_MM) },
     { key: 'notOrdered', label: 'Not yet ordered', test: (l) => l.status === 'NOT_ORDERED' },
+    { key: 'held', label: 'Held – below 2 MT', test: (l) => l.ordered.kind === 'HELD' },
     ...(ruleOn ? [{ key: 'overMax', label: 'Over max bar (re-plan)', test: (l: IndentLineView) => l.overMax }] : []),
   ];
 
+  const held = ind.lines.filter((l) => l.ordered.kind === 'HELD');
   return (
     <div className="flex flex-col gap-2">
+      {held.length > 0 && (
+        <div className="rounded border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs text-amber-900">
+          Purchase split (rev 4 §5): {held.length} line{held.length === 1 ? '' : 's'} ({[...new Set(held.map((l) => l.sectionLabel))].join(', ')}) held – section below 2 MT. They go to local purchase (Pandeyji) when the section&apos;s cumulative requirement crosses 2 MT on a later indent.
+        </div>
+      )}
       {canOrder && ind.status !== 'CANCELLED' && (
         <div className="flex items-center gap-2 text-xs">
           <Button size="sm" disabled={selected.size === 0} onClick={() => setEditing(true)}>

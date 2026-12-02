@@ -9,8 +9,16 @@
       "table": "lg_movement",
       "snapshot": "received 30-11-2026",
       "checks": [
-        { "column": "CEEBUILD MATERIAL OUT ENTRY_material_out_purpose", "when": "blank", "reason": "Movement purpose blank" },
-        { "column": "PLANNING_BOM SLNO", "when": "blank", "reason": "No planning BOM key (PLANNING_BOM SLNO blank)" }
+        {
+          "column": "CEEBUILD MATERIAL OUT ENTRY_material_out_purpose",
+          "when": "blank",
+          "reason": "Movement purpose blank"
+        },
+        {
+          "column": "PLANNING_BOM SLNO",
+          "when": "blank",
+          "reason": "No planning BOM key (PLANNING_BOM SLNO blank)"
+        }
       ]
     },
     {
@@ -20,7 +28,13 @@
       "tab": "Sheet1",
       "table": "lg_drawing",
       "snapshot": "received 30-11-2026",
-      "checks": [{ "column": "Drg Mark No", "when": "blank", "reason": "Drawing mark blank" }]
+      "checks": [
+        {
+          "column": "Drg Mark No",
+          "when": "blank",
+          "reason": "Drawing mark blank"
+        }
+      ]
     },
     {
       "source": "S3",
@@ -29,7 +43,13 @@
       "tab": "EQPT MASTER",
       "table": "lg_equipment",
       "snapshot": "status date 25-11-2026",
-      "checks": [{ "column": "MACHINE STATUS WOKING/NOT WORKING", "when": "blank", "reason": "Machine status blank - To confirm" }]
+      "checks": [
+        {
+          "column": "MACHINE STATUS WOKING/NOT WORKING",
+          "when": "blank",
+          "reason": "Machine status blank - To confirm"
+        }
+      ]
     },
     {
       "source": "S4",
@@ -39,9 +59,17 @@
       "table": "lg_planning_bom",
       "headerRow": 3,
       "snapshot": "28-11-2026 (the 30-11 snapshot copy could not be read from this machine on 01-12: Google connector not connected - re-export it as JSON and re-run --only=S4)",
-      "exclude": ["formula_residue"],
+      "exclude": [
+        "formula_residue"
+      ],
       "_exclude": "Puja 01-12: the 874 rows below the register (872 formula residue + 2 cancelled lines with no PLANING NO) are kept as-is in lg_row but flagged excluded_reason and left out of lg_planning_bom, the rules and the planning import.",
-      "checks": [{ "column": "PLANING NO", "when": "blank", "reason": "No PLANING NO - formula residue row below the register (not in Puja's 2,566)" }]
+      "checks": [
+        {
+          "column": "PLANING NO",
+          "when": "blank",
+          "reason": "No PLANING NO - formula residue row below the register (not in Puja's 2,566)"
+        }
+      ]
     },
     {
       "source": "DERIVED",
@@ -55,44 +83,139 @@
     },
     {
       "source": "S5",
-      "status": "PENDING_ACCESS",
-      "_access": "Google Sheet 1kBoh7KR0rrsuZnaPZfLiH7smFy3Y8OkdeK9NU7OkSN4 (snapshot copy 30-11). Export each tab to S5_RM_INDENT.xlsx in --dir, remove status and run --only=S5.",
       "file": "S5_RM_INDENT.xlsx",
       "originalName": "RM indent sheet 1kBoh7KR0rrsuZnaPZfLiH7smFy3Y8OkdeK9NU7OkSN4 (snapshot 30-11)",
-      "tab": "*",
-      "tablePrefix": "lg_s5_",
-      "snapshot": "30-11-2026",
-      "_tabs": "DOMESTIC RM INDENT FORMAT CEEBUILD (485), EXPORT_INDENT_RM (9), INDENT_TRADING (13), EXTRA RM RECEIVED ALLOCATION NOT POSSIBLE (6), PIORITY LEVEL (20), EXTRA DISPATCH (2)"
+      "tab": "DOMESTIC RM INDENT FORMAT CEEBU",
+      "table": "lg_indent_domestic",
+      "_access": "Exported 02-12-2026 via the claude.ai Google Drive connector (xlsx export of the Google Sheet)",
+      "snapshot": "30-11-2026"
+    },
+    {
+      "source": "S5",
+      "file": "S5_RM_INDENT.xlsx",
+      "originalName": "RM indent sheet 1kBoh7KR0rrsuZnaPZfLiH7smFy3Y8OkdeK9NU7OkSN4 (snapshot 30-11)",
+      "tab": "EXPORT_INDENT_RM",
+      "table": "lg_indent_export",
+      "_access": "Exported 02-12-2026 via the claude.ai Google Drive connector (xlsx export of the Google Sheet)",
+      "snapshot": "30-11-2026"
+    },
+    {
+      "source": "S5",
+      "file": "S5_RM_INDENT.xlsx",
+      "originalName": "RM indent sheet 1kBoh7KR0rrsuZnaPZfLiH7smFy3Y8OkdeK9NU7OkSN4 (snapshot 30-11)",
+      "tab": "INDENT_TRADING",
+      "table": "lg_indent_trading",
+      "_access": "Exported 02-12-2026 via the claude.ai Google Drive connector (xlsx export of the Google Sheet)",
+      "snapshot": "30-11-2026"
+    },
+    {
+      "source": "S5",
+      "file": "S5_RM_INDENT.xlsx",
+      "originalName": "RM indent sheet 1kBoh7KR0rrsuZnaPZfLiH7smFy3Y8OkdeK9NU7OkSN4 (snapshot 30-11)",
+      "tab": "EXTRA RM RECEIVED ALLOCATION NO",
+      "table": "lg_rm_ext",
+      "_access": "Exported 02-12-2026 via the claude.ai Google Drive connector (xlsx export of the Google Sheet)",
+      "snapshot": "30-11-2026"
     },
     {
       "source": "S6",
-      "status": "PENDING_ACCESS",
-      "_access": "Google Sheet 1CggiPYB7DdCPSfdYZSuDlM-yBLCL9vJD4RzKXM2YAUY (AD Report Ceebuild, owner info@ceebuildcompany.com).",
       "file": "S6_AD_REPORT.xlsx",
       "originalName": "AD Report Ceebuild 1CggiPYB7DdCPSfdYZSuDlM-yBLCL9vJD4RzKXM2YAUY",
-      "tab": "*",
-      "tablePrefix": "lg_ad_",
-      "_tabs": "IN-OUT, OUT, PI, Consumption, MATERIALS ORDER, DAILY AD REPORT"
+      "tab": "IN-OUT",
+      "table": "lg_ad_inout",
+      "_access": "Exported 02-12-2026 via the claude.ai Google Drive connector (xlsx export of the Google Sheet)",
+      "snapshot": "02-12-2026"
+    },
+    {
+      "source": "S6",
+      "file": "S6_AD_REPORT.xlsx",
+      "originalName": "AD Report Ceebuild 1CggiPYB7DdCPSfdYZSuDlM-yBLCL9vJD4RzKXM2YAUY",
+      "tab": "OUT",
+      "table": "lg_ad_out",
+      "_access": "Exported 02-12-2026 via the claude.ai Google Drive connector (xlsx export of the Google Sheet)",
+      "snapshot": "02-12-2026"
+    },
+    {
+      "source": "S6",
+      "file": "S6_AD_REPORT.xlsx",
+      "originalName": "AD Report Ceebuild 1CggiPYB7DdCPSfdYZSuDlM-yBLCL9vJD4RzKXM2YAUY",
+      "tab": "PI",
+      "table": "lg_ad_pi",
+      "_access": "Exported 02-12-2026 via the claude.ai Google Drive connector (xlsx export of the Google Sheet)",
+      "snapshot": "02-12-2026"
+    },
+    {
+      "source": "S6",
+      "file": "S6_AD_REPORT.xlsx",
+      "originalName": "AD Report Ceebuild 1CggiPYB7DdCPSfdYZSuDlM-yBLCL9vJD4RzKXM2YAUY",
+      "tab": "Consumption",
+      "table": "lg_ad_consumption",
+      "_access": "Exported 02-12-2026 via the claude.ai Google Drive connector (xlsx export of the Google Sheet)",
+      "snapshot": "02-12-2026"
     },
     {
       "source": "S7",
-      "status": "PENDING_ACCESS",
-      "_access": "Google Sheet 1AoaXik0MOLeD_Sx4Kj8PbLL_FK1_CTRA-_VWSBrcJ58 (Power BI export, Puja). Load only INDENT_DETAILS, PO_DETAILS, FREIGHT_HISTORY (other tabs are copies of S4 / S6).",
       "file": "S7_EXECUTION_TRACKING.xlsx",
       "originalName": "CEEBUILD EXECUTION TRACKING 1AoaXik0MOLeD_Sx4Kj8PbLL_FK1_CTRA-_VWSBrcJ58",
       "tab": "INDENT_DETAILS",
       "table": "lg_pbi_indent",
-      "_more": "Run again with --file=S7_EXECUTION_TRACKING.xlsx --source=S7 --tab=PO_DETAILS --table=lg_pbi_po and --tab=FREIGHT_HISTORY --table=lg_pbi_freight"
+      "_access": "Exported 02-12-2026 via the claude.ai Google Drive connector (xlsx export of the Google Sheet)",
+      "snapshot": "02-12-2026"
+    },
+    {
+      "source": "S7",
+      "file": "S7_EXECUTION_TRACKING.xlsx",
+      "originalName": "CEEBUILD EXECUTION TRACKING 1AoaXik0MOLeD_Sx4Kj8PbLL_FK1_CTRA-_VWSBrcJ58",
+      "tab": "PO_DETAILS",
+      "table": "lg_pbi_po",
+      "_access": "Exported 02-12-2026 via the claude.ai Google Drive connector (xlsx export of the Google Sheet)",
+      "snapshot": "02-12-2026"
+    },
+    {
+      "source": "S7",
+      "file": "S7_EXECUTION_TRACKING.xlsx",
+      "originalName": "CEEBUILD EXECUTION TRACKING 1AoaXik0MOLeD_Sx4Kj8PbLL_FK1_CTRA-_VWSBrcJ58",
+      "tab": "FREIGHT_HISTORY",
+      "table": "lg_pbi_freight",
+      "_access": "Exported 02-12-2026 via the claude.ai Google Drive connector (xlsx export of the Google Sheet)",
+      "snapshot": "02-12-2026"
     },
     {
       "source": "S8",
-      "status": "PENDING_ACCESS",
-      "_access": "Google Sheet 1cwBdpEwMH66llchkPN232X3SrcP2njTgX3fcnL7AXq0 (CEEBUILD masters, Puja Drive).",
       "file": "S8_CEEBUILD_MASTERS.xlsx",
       "originalName": "CEEBUILD (masters) 1cwBdpEwMH66llchkPN232X3SrcP2njTgX3fcnL7AXq0",
-      "tab": "*",
-      "tablePrefix": "lg_master_",
-      "_tabs": "MASTER RM, MASTER FG, MASTER SFG, SECTION WT., MASTER CONSUMABLES, COSTING, CONTACTS, DRAWING, STAGES, WEIGHT CALCULATION, BOM-11KV-WBSEDCL"
+      "tab": "MASTER RM",
+      "table": "lg_master_rm",
+      "_access": "Exported 02-12-2026 via the claude.ai Google Drive connector (xlsx export of the Google Sheet)",
+      "snapshot": "02-12-2026"
+    },
+    {
+      "source": "S8",
+      "file": "S8_CEEBUILD_MASTERS.xlsx",
+      "originalName": "CEEBUILD (masters) 1cwBdpEwMH66llchkPN232X3SrcP2njTgX3fcnL7AXq0",
+      "tab": "MASTER FG",
+      "table": "lg_master_fg",
+      "_access": "Exported 02-12-2026 via the claude.ai Google Drive connector (xlsx export of the Google Sheet)",
+      "snapshot": "02-12-2026"
+    },
+    {
+      "source": "S8",
+      "file": "S8_CEEBUILD_MASTERS.xlsx",
+      "originalName": "CEEBUILD (masters) 1cwBdpEwMH66llchkPN232X3SrcP2njTgX3fcnL7AXq0",
+      "tab": "SECTION WT.",
+      "table": "lg_master_section_wt",
+      "_access": "Exported 02-12-2026 via the claude.ai Google Drive connector (xlsx export of the Google Sheet)",
+      "snapshot": "02-12-2026",
+      "headerRow": 2
+    },
+    {
+      "source": "S8",
+      "file": "S8_CEEBUILD_MASTERS.xlsx",
+      "originalName": "CEEBUILD (masters) 1cwBdpEwMH66llchkPN232X3SrcP2njTgX3fcnL7AXq0",
+      "tab": "MASTER CONSUMABLES",
+      "table": "lg_master_consumables",
+      "_access": "Exported 02-12-2026 via the claude.ai Google Drive connector (xlsx export of the Google Sheet)",
+      "snapshot": "02-12-2026"
     },
     {
       "source": "S9",
@@ -101,12 +224,12 @@
     },
     {
       "source": "S10",
-      "status": "PENDING_ACCESS",
-      "_access": "Google Sheet 1sbJE4ZSbIWZAWtcSFMUcFDfgAaHj3Izvu0Ox6Y2cEoQ (CEEBUILD PROCESSFLOW, Puja Drive), tab purchase.",
       "file": "S10_PROCESSFLOW.xlsx",
       "originalName": "CEEBUILD PROCESSFLOW 1sbJE4ZSbIWZAWtcSFMUcFDfgAaHj3Izvu0Ox6Y2cEoQ",
       "tab": "purchase",
-      "table": "lg_purchase_register"
+      "table": "lg_purchase_register",
+      "_access": "Exported 02-12-2026 via the claude.ai Google Drive connector (xlsx export of the Google Sheet)",
+      "snapshot": "02-12-2026"
     },
     {
       "source": "S11",
@@ -144,21 +267,102 @@
         "CB Sales Programme",
         "PO Pending"
       ],
-      "skipTablePrefixes": ["LocalDateTable_", "DateTableTemplate_"],
-      "limits": { "maxRows": 100000, "maxValues": 1000000, "safety": 0.9 },
+      "skipTablePrefixes": [
+        "LocalDateTable_",
+        "DateTableTemplate_"
+      ],
+      "limits": {
+        "maxRows": 100000,
+        "maxValues": 1000000,
+        "safety": 0.9
+      },
       "schedule": "daily 19:00 IST (13:30 UTC): n8n POST /api/n8n/powerbi-extract",
-      "alertTo": ["puja.agarwal@laserpowerinfra.com"],
+      "alertTo": [
+        "puja.agarwal@laserpowerinfra.com"
+      ],
       "alertFrom": "info@ceebuildcompany.com",
       "sheetName": "CEEBUILD POWER BI EXTRACT",
       "ruleMap": [
-        { "what": "Receivables / payables", "pages": ["Debtors & Creditors", "Ledger Balance"], "rules": ["X4"] },
-        { "what": "Stock", "pages": ["Ceebuild Stock"], "rules": ["X5"] },
-        { "what": "Contractor / job work bills", "pages": ["Contractor Bill"], "rules": ["D16"] },
-        { "what": "Job worker / galvaniser balance", "pages": ["Zinc Due & Black Due", "Bal to Gal In", "Bal to Anil In"], "rules": ["D6"] },
-        { "what": "Indent / PO / receipt", "pages": ["Indent vs Purchase Detail", "PO Pending", "RM Delivery Schedule"], "rules": ["D15", "D25"] },
-        { "what": "Order status / sales", "pages": ["Order vs Sale Tally", "CB Sales Programme"], "rules": ["D7", "D28"] },
-        { "what": "Machine master", "pages": ["Machine Running Status"], "rules": ["X1"] },
-        { "what": "Non-RM purchases", "pages": ["Store and Consumable Purchase History"], "rules": ["X6"] }
+        {
+          "what": "Receivables / payables",
+          "pages": [
+            "Debtors & Creditors",
+            "Ledger Balance"
+          ],
+          "rules": [
+            "X4"
+          ]
+        },
+        {
+          "what": "Stock",
+          "pages": [
+            "Ceebuild Stock"
+          ],
+          "rules": [
+            "X5"
+          ]
+        },
+        {
+          "what": "Contractor / job work bills",
+          "pages": [
+            "Contractor Bill"
+          ],
+          "rules": [
+            "D16"
+          ]
+        },
+        {
+          "what": "Job worker / galvaniser balance",
+          "pages": [
+            "Zinc Due & Black Due",
+            "Bal to Gal In",
+            "Bal to Anil In"
+          ],
+          "rules": [
+            "D6"
+          ]
+        },
+        {
+          "what": "Indent / PO / receipt",
+          "pages": [
+            "Indent vs Purchase Detail",
+            "PO Pending",
+            "RM Delivery Schedule"
+          ],
+          "rules": [
+            "D15",
+            "D25"
+          ]
+        },
+        {
+          "what": "Order status / sales",
+          "pages": [
+            "Order vs Sale Tally",
+            "CB Sales Programme"
+          ],
+          "rules": [
+            "D7",
+            "D28"
+          ]
+        },
+        {
+          "what": "Machine master",
+          "pages": [
+            "Machine Running Status"
+          ],
+          "rules": [
+            "X1"
+          ]
+        },
+        {
+          "what": "Non-RM purchases",
+          "pages": [
+            "Store and Consumable Purchase History"
+          ],
+          "rules": [
+            "X6"
+          ]
+        }
       ]
     }
   ]

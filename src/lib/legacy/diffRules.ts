@@ -409,3 +409,71 @@ export function d24(lines: PlanLine[], items: Map<string, StdItem>, zincPct: num
   }
   return out;
 }
+
+// ------------------------------------------------------------------ S5 RM indent (M03, 02-12-2026)
+
+/** One line of the old RM indent sheet (S5 domestic / export tab). */
+export interface IndentSheetLine {
+  lgRowId: number;
+  row: number;
+  sourceTab: string;
+  indentNo: string;
+  sectionKey: string | null;
+  sectionLabel: string;
+  lengthMm: number | null;
+  nos: number | null;
+  /** Old kg/m as typed ("RM UNIT WEIGHT/MTR (KG)"). */
+  kgmRaw: string;
+  /** Old order kg ("RM ORDER QTY(KG)" / "RM ORDER QTY(N)KG"). */
+  kgRaw: string;
+}
+
+const indentDiff = (rule: string, l: IndentSheetLine, field: string, oldValue: string, newValue: string | null, p: number | null, details: Record<string, unknown> = {}): DiffRow => ({
+  rule,
+  lgRowId: l.lgRowId,
+  sourceCode: 'S5',
+  entity: 'indent_line',
+  entityKey: `${l.indentNo || '(no indent no)'}|${l.sectionLabel}|${l.lengthMm ?? ''}|row ${l.row}`,
+  field,
+  oldValue,
+  newValue,
+  diff: p === null ? null : `${p > 0 ? '+' : ''}${p}%`,
+  diffPct: p,
+  refRows: 1,
+  details: { tab: l.sourceTab, indentNo: l.indentNo, section: l.sectionLabel, lengthMm: l.lengthMm, nos: l.nos, ...details },
+});
+
+/** D17 (M03 weight difference rule): indent kg/m vs the IS kg/m of the section master, flagged above tolPct. */
+export function d17(lines: IndentSheetLine[], kgm: Map<string, number>, tolPct: number): DiffRow[] {
+  const out: DiffRow[] = [];
+  for (const l of lines) {
+    const std = l.sectionKey ? kgm.get(l.sectionKey) : undefined;
+    const old = num(l.kgmRaw);
+    if (!std || old === null || old === 0) continue;
+    const p = pctDiff(old, std);
+    if (p === null || Math.abs(p) <= tolPct) continue;
+    out.push(indentDiff('D17', l, 'RM UNIT WEIGHT/MTR (KG)', l.kgmRaw, fmt(std), p));
+  }
+  return out;
+}
+
+/** D18: indent order kg vs nos x length x IS kg/m, flagged above tolPct. */
+export function d18(lines: IndentSheetLine[], kgm: Map<string, number>, tolPct: number): DiffRow[] {
+  const out: DiffRow[] = [];
+  for (const l of lines) {
+    const std = l.sectionKey ? kgm.get(l.sectionKey) : undefined;
+    const old = num(l.kgRaw);
+    if (!std || old === null || old === 0 || !l.nos || !l.lengthMm) continue;
+    const calc = (l.nos * l.lengthMm * std) / 1000;
+    const p = pctDiff(old, calc);
+    if (p === null || Math.abs(p) <= tolPct) continue;
+    out.push(indentDiff('D18', l, 'RM ORDER QTY (KG)', l.kgRaw, fmt(calc, 2), p, { kgPerM: std }));
+  }
+  return out;
+}
+
+/** Summary of the D17 check: lines compared (section and kg/m known) vs lines off by more than tolPct. */
+export function d17Summary(lines: IndentSheetLine[], kgm: Map<string, number>, tolPct: number) {
+  const compared = lines.filter((l) => l.sectionKey && kgm.get(l.sectionKey) && num(l.kgmRaw)).length;
+  return { compared, flagged: d17(lines, kgm, tolPct).length };
+}

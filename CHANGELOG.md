@@ -2,6 +2,14 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-02 – Purchase split at 2 MT, Pending setup (M-list), legacy S5–S10 load, M16 retry
+
+- **Purchase split (rev 4 §5)**: per indent, a section totalling >= Planning Settings "Purchase split" (rm_split_min_kg, 2000 kg) keeps the normal routing (Aanchal if quoted, else Avirup); smaller sections are marked "Held – below 2 MT" (new Ordered-to kind HELD). When a later indent brings the section's cumulative requirement (held lines on open indents + this one) to 2 MT, all of it is routed to local purchase by "Below-split sections bought by" (rm_small_lot_purchaser, Pandeyji) and the earlier held lines are released (audit logged). Indent lines: amber notice + "Held – below 2 MT" filter. `src/lib/planning/supplierRouting.ts` `routeWithSplit`, tests/purchaseSplit.test.ts.
+- **Pending setup (M-list)** (`/admin/setup`, Masters & Admin): M01–M22 from not_configured_M.json in `setup_items` (seed: `scripts/setup_items_seed.ts --apply`, insert-if-missing). Status = Admin's when set, else the app's auto check (rows loaded, rules active, counts – `src/lib/setupItems.ts`); owner, priority, target date, remarks editable (edit_logs). M21 / M22 data lines are Home cockpit follow-ups (flag after 2 working days).
+- **Legacy S5, S6, S7, S8, S10 loaded as-is** (exported via the claude.ai Google Drive connector 02-12): lg_indent_domestic 917 / export 9 / trading 13 / lg_rm_ext 6; lg_ad_inout 2,978 / out 1,182 / pi 53 / consumption 324; lg_pbi_indent 240 / po 1,398 / freight 39,941; lg_master_rm 999 / fg 1,030 / section_wt 77 / consumables 59 (MASTER SFG tab is empty); lg_purchase_register 202. Manifest `scripts/legacy/sources.json` updated.
+- **M03 weight difference rules D17 / D18 active**: S5 indent kg/m vs IS (section master) > 2 % – 323 of 427 comparable lines; order kg vs nos × length × IS kg/m > 2 % – 242 lines.
+- **M16**: `scripts/legacy_download_files.ts --failed-reason "HTTP 500"` retries only those rows; the 7 job cards still return HTTP 500 from Drive (also not readable through the Drive connector).
+
 ## 2026-12-02
 
 - **M14 (Puja 28-11 / 01-12): n8n inspection reply, Production approval requests, packing / weight lists, RM families, client master names** (migration `20261202310000_approval_requests_packing_inspection_reply`: `approval_requests`, `packing_lists`, `packing_list_lines`, `inspection_reply_log`, `inspection_calls.micc_file_key / micc_file_name / mail_thread_id`).

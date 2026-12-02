@@ -68,3 +68,63 @@ export function routeIndentLine(sectionKey: string, quotes: RoutingQuote[], cfg:
 export function routeLines<T extends { sectionKey: string; ordered?: OrderedTo | null }>(lines: T[], quotes: RoutingQuote[], cfg: RoutingConfig, date: string): (T & { ordered: OrderedTo })[] {
   return lines.map((l) => (l.ordered && l.ordered.kind !== 'NOT_ORDERED' ? { ...l, ordered: l.ordered } : { ...l, ordered: routeIndentLine(l.sectionKey, quotes, cfg, date) }));
 }
+
+// ------------------------------------------------------------- Purchase split at 2 MT (rev 4 §5)
+// Per indent, a section whose total (all lengths) is >= splitMinKg goes the normal route above
+// (route supplier if quoted, else local purchaser). A smaller section is HELD ("Held – below 2 MT")
+// until its cumulative requirement (this indent + lines of the same section still held on other
+// open indents) crosses splitMinKg; then all of it is bought locally by smallLotPurchaser (Pandeyji).
+
+export interface SplitConfig {
+  /** 0 = split off (every section routed as before). */
+  splitMinKg: number;
+  smallLotPurchaser: string;
+}
+
+const kgTxt = (kg: number) => `${Math.round(kg).toLocaleString('en-IN')} kg`;
+
+/** Section totals (kg) of an indent's lines. */
+export function sectionTotals(lines: { sectionKey: string; wtKg: number }[]): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const l of lines) m.set(l.sectionKey.toUpperCase(), (m.get(l.sectionKey.toUpperCase()) ?? 0) + l.wtKg);
+  return m;
+}
+
+export interface SplitResult {
+  /** "Ordered to" per input line, same order. */
+  routed: OrderedTo[];
+  /** Sections whose held lines on other indents are now released to the small-lot purchaser. */
+  release: { sectionKey: string; cumulativeKg: number; ordered: OrderedTo }[];
+}
+
+/**
+ * Route a new indent's lines with the 2 MT purchase split.
+ * heldElsewhereKg: per section (upper-case key), kg of lines still HELD on other open indents.
+ */
+export function routeWithSplit(
+  lines: { sectionKey: string; wtKg: number }[],
+  quotes: RoutingQuote[],
+  cfg: RoutingConfig,
+  split: SplitConfig,
+  date: string,
+  heldElsewhereKg: Map<string, number> = new Map(),
+): SplitResult {
+  const totals = sectionTotals(lines);
+  const min = split.splitMinKg;
+  const small = split.smallLotPurchaser.trim();
+  const decided = new Map<string, OrderedTo>();
+  const release: SplitResult['release'] = [];
+  for (const [key, kg] of totals) {
+    if (!(min > 0) || kg >= min) continue; // normal routing
+    const cum = kg + (heldElsewhereKg.get(key) ?? 0);
+    if (cum >= min && small) {
+      const o: OrderedTo = { ...NOT_ORDERED, kind: 'LOCAL_PURCHASE', name: small, note: `below ${min / 1000} MT – cumulative ${kgTxt(cum)} crossed ${min / 1000} MT, rate awaited` };
+      decided.set(key, o);
+      if ((heldElsewhereKg.get(key) ?? 0) > 0) release.push({ sectionKey: key, cumulativeKg: cum, ordered: o });
+    } else {
+      decided.set(key, { ...NOT_ORDERED, kind: 'HELD', note: `section ${kgTxt(kg)}, cumulative ${kgTxt(cum)} of ${kgTxt(min)}` });
+    }
+  }
+  const routed = lines.map((l) => decided.get(l.sectionKey.toUpperCase()) ?? routeIndentLine(l.sectionKey, quotes, cfg, date));
+  return { routed, release };
+}

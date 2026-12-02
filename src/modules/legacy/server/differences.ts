@@ -8,7 +8,7 @@ import type { TablePage, TableQuery } from '@/components/data-table/types';
 import { RULES, DIFF_STATUSES } from '@/lib/legacy/rules';
 import { itemKey, planningMark } from '@/lib/legacy/masters';
 import { keyStandard, legacySection, legacyNum } from '@/lib/legacy/sectionWeights';
-import { d1Movement, d1Planning, d2, d3, d5, d6, d7, d8, d9, d14, d21, d22, d23, d24, parseLegacyDate, stageSums, type DiffRow, type MoveRow, type PlanLine, type StdItem } from '@/lib/legacy/diffRules';
+import { d1Movement, d1Planning, d2, d3, d5, d6, d7, d8, d9, d14, d17, d18, d21, d22, d23, d24, parseLegacyDate, stageSums, type DiffRow, type IndentSheetLine, type MoveRow, type PlanLine, type StdItem } from '@/lib/legacy/diffRules';
 import { openingBalanceDecision } from '@/lib/legacy/history';
 import type { DiffViewRow, SourceCountRow } from '../types';
 
@@ -157,6 +157,22 @@ export async function runDifferences(runBy: string) {
       out.push({ rule: 'D12', lgRowId: i.lgRowId === null ? null : Number(i.lgRowId), sourceCode: 'S2', entity: 'item', entityKey: `${i.itemCode} ${i.markNo}`, field: 'drawing (S2 register)', oldValue: 'no drawing for this mark in S2', newValue: null, diff: 'no drawing', diffPct: null, refRows: i.links.length });
   }
   if (active('D14')) out.push(...d14(lines, sums));
+  if (active('D17') || active('D18')) {
+    // M03 (02-12-2026): S5 RM indent sheet – domestic and export tabs, loaded as-is.
+    const ind: IndentSheetLine[] = [];
+    for (const [table, c] of [
+      ['lg_indent_domestic', { type: 'RM TYPE', sec: 'SECTION', len: 'RM ORDER LENGTH_MM', nos: 'RM ORDER QTY(NOS)', kgm: 'RM UNIT WEIGHT/MTR (KG)', kg: 'RM ORDER QTY(KG)' }],
+      ['lg_indent_export', { type: 'RM NAME', sec: 'Section', len: 'RM ORDER LENGTH', nos: 'RM ORDER QTY(NOS)', kgm: 'RM UNIT WEIGHT/MTR (KG)', kg: 'RM ORDER QTY(N)KG' }],
+    ] as const) {
+      for (const r of await view(table)) {
+        const ls = legacySection(s(r, c.type), s(r, c.sec));
+        if (!ls?.rawMaterial) continue;
+        ind.push({ lgRowId: Number(r.lg_row_id), row: Number(r.source_row), sourceTab: table, indentNo: s(r, 'INDENT NO').trim(), sectionKey: ls.key, sectionLabel: ls.label, lengthMm: legacyNum(s(r, c.len)), nos: legacyNum(s(r, c.nos)), kgmRaw: s(r, c.kgm), kgRaw: s(r, c.kg) });
+      }
+    }
+    if (active('D17')) out.push(...d17(ind, kgm, pct('D17', 2)));
+    if (active('D18')) out.push(...d18(ind, kgm, pct('D18', 2)));
+  }
   if (active('D21')) out.push(...d21(lines));
   if (active('D22')) out.push(...d22(lines, s4AsOf));
   if (active('D23')) out.push(...d23(lines, sums));

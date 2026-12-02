@@ -30,6 +30,8 @@ const DEFAULTS: PlanSettingsValues = {
   rmRouteSupplier: 'Aanchal',
   rmLocalPurchaser: 'Avirup',
   rmBlockedSuppliers: 'Sanjay Steel',
+  rmSplitMinKg: 2000,
+  rmSmallLotPurchaser: 'Pandeyji',
   confirmed: false,
   updatedByName: null,
   updatedAt: null,
@@ -63,6 +65,8 @@ export async function getPlanSettings(): Promise<PlanSettingsValues> {
     rmRouteSupplier: row.rmRouteSupplier,
     rmLocalPurchaser: row.rmLocalPurchaser,
     rmBlockedSuppliers: row.rmBlockedSuppliers,
+    rmSplitMinKg: row.rmSplitMinKg,
+    rmSmallLotPurchaser: row.rmSmallLotPurchaser,
     confirmed: row.confirmed,
     updatedByName: row.updatedByName,
     updatedAt: row.updatedAt.toISOString(),
@@ -87,9 +91,10 @@ const INT_FIELDS: { key: keyof PlanSettingsValues; label: string; min: number; m
   { key: 'zincRateMaxAgeDays', label: 'Zinc rate age limit (days)', min: 1, max: 365 },
   { key: 'supplierStepMm', label: 'Supplier length step (mm)', min: 0, max: 1000 },
   { key: 'supplierMaxBarMm', label: 'Max bar length (mm)', min: 0, max: 20000 },
+  { key: 'rmSplitMinKg', label: 'Purchase split (kg per section)', min: 0, max: 1000000 },
 ];
 
-const TEXT_FIELDS = ['rmRouteSupplier', 'rmLocalPurchaser', 'rmBlockedSuppliers'] as const;
+const TEXT_FIELDS = ['rmRouteSupplier', 'rmLocalPurchaser', 'rmBlockedSuppliers', 'rmSmallLotPurchaser'] as const;
 
 /** Admin-only update; every changed value goes to the audit log. */
 export async function updatePlanSettings(input: Record<string, unknown>, user: AuthUser): Promise<PlanSettingsValues> {

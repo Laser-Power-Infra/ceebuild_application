@@ -14,7 +14,7 @@ const kgOf = (lengthMm: number, kgPerM: number) => (lengthMm / 1000) * kgPerM;
 
 // ------------------------------------------------------------- Ordered to
 
-export const ORDERED_TO_KINDS = ['NOT_ORDERED', 'SUPPLIER', 'STOCK', 'QUOTE_AWAITED', 'LOCAL_PURCHASE'] as const;
+export const ORDERED_TO_KINDS = ['NOT_ORDERED', 'SUPPLIER', 'STOCK', 'QUOTE_AWAITED', 'LOCAL_PURCHASE', 'HELD'] as const;
 export type OrderedToKind = (typeof ORDERED_TO_KINDS)[number];
 export const ORDERED_TO_KIND_LABEL: Record<OrderedToKind, string> = {
   NOT_ORDERED: 'Not yet ordered',
@@ -22,6 +22,8 @@ export const ORDERED_TO_KIND_LABEL: Record<OrderedToKind, string> = {
   STOCK: 'From stock',
   QUOTE_AWAITED: 'Quote awaited',
   LOCAL_PURCHASE: 'Local purchase',
+  // Rev 4 §5 purchase split: a section below 2 MT waits until its cumulative requirement crosses 2 MT.
+  HELD: 'Held – below 2 MT',
 };
 
 export interface OrderedTo {
@@ -67,6 +69,8 @@ export function orderedToLabel(o: OrderedTo): string {
       return `Quote awaited${name ? ` – ${name}` : ''}${paren([o.note])}`;
     case 'STOCK':
       return `From stock${paren([o.note])}`;
+    case 'HELD':
+      return `Held – below 2 MT${paren([o.note])}`;
     default:
       return 'Not yet ordered';
   }
@@ -76,6 +80,7 @@ export function orderedToLabel(o: OrderedTo): string {
 export function supplierOf(o: OrderedTo): string {
   if (o.kind === 'STOCK') return 'Old stock';
   if (o.kind === 'NOT_ORDERED') return 'Not yet ordered';
+  if (o.kind === 'HELD') return 'Held – below 2 MT';
   if (o.kind === 'LOCAL_PURCHASE') return `Local purchase${o.name ? ` – ${o.name}` : ''}`;
   return o.name?.trim() || 'Supplier not named';
 }
@@ -93,7 +98,7 @@ export const ORDER_STATUS_LABEL: Record<OrderStatus, string> = {
 /** Not ordered -> Ordered -> Partly received -> Received (received vs ordered bars). */
 export function orderStatus(kind: OrderedToKind, orderedBars: number, receivedBars: number): OrderStatus {
   if (kind === 'STOCK') return 'FROM_STOCK';
-  if (kind === 'NOT_ORDERED' || kind === 'QUOTE_AWAITED') return receivedBars > 0 ? 'PARTLY_RECEIVED' : 'NOT_ORDERED';
+  if (kind === 'NOT_ORDERED' || kind === 'QUOTE_AWAITED' || kind === 'HELD') return receivedBars > 0 ? 'PARTLY_RECEIVED' : 'NOT_ORDERED';
   if (receivedBars <= 0) return 'ORDERED';
   return receivedBars >= orderedBars ? 'RECEIVED' : 'PARTLY_RECEIVED';
 }
@@ -604,7 +609,7 @@ export function summariseIndent(input: SummaryInput): IndentSummary {
     sectionMap.set(r.sectionKey, b);
   }
   for (const l of input.lines) {
-    if (l.ordered.kind === 'NOT_ORDERED' || l.ordered.kind === 'QUOTE_AWAITED') {
+    if (l.ordered.kind === 'NOT_ORDERED' || l.ordered.kind === 'QUOTE_AWAITED' || l.ordered.kind === 'HELD') {
       const b = sectionMap.get(l.sectionKey);
       if (b) b.notOrderedKg += l.wtKg;
     }

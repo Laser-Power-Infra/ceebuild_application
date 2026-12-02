@@ -65,6 +65,7 @@ Read `AGENTS.md` first (Next.js 16 has breaking changes).
 - Indent lengths are rounded up to the nearest 10 mm, with no own cutting margin. Aanchal supplies +20 to +30 mm; saw kerf is 3 mm per cut. Maximum bar length is 7 m, except full-length structural members over 7 m (single piece, no joints).
 - No negative tolerance is accepted on any size. Standard bar length is 6 m.
 - Supplier routing: any section Aanchal has quoted goes to Aanchal for all lengths (Rs 49.80/kg). Sections not quoted by Aanchal are local purchase through Avirup. Nothing is ordered to Sanjay Steel.
+- Purchase split (rev 4 §5, `routeWithSplit`): per indent a section below plan_settings.rm_split_min_kg (2 MT) is "Held – below 2 MT" until its cumulative requirement (held lines on open indents) crosses it, then local purchase via rm_small_lot_purchaser (Pandeyji); sections at/above it follow the Aanchal / Avirup routing.
 - RM receipt: enter the lots (section, length, nos). The app auto-maps them to the required pieces. Rejection is per size lot in totality, never individual bars. The scrap limit for accepting a re-planned short lot is 2%.
 - ERP indent link (Puja 01-12-2026, `src/lib/rm/erpLink.ts`): the issued indent carries the ERP indent no. (CIND…); PO / GRN progress per ERP line from erp_indent_lines / erp_po_lines; required date passed with a balance = cockpit action.
 - Bars are reserved against BOM items at receipt. Unplanned bars show "Not to be cut".

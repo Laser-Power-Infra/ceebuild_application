@@ -9,7 +9,7 @@ import type { PlanSettingsValues } from '@/modules/settings/types';
 import { Card, Notice } from './parts';
 import { RequestApprovalButton } from '@/modules/approvalRequests/ui/RequestApprovalButton';
 
-type TextKey = 'rmRouteSupplier' | 'rmLocalPurchaser' | 'rmBlockedSuppliers';
+type TextKey = 'rmRouteSupplier' | 'rmLocalPurchaser' | 'rmBlockedSuppliers' | 'rmSmallLotPurchaser';
 type Key = Exclude<keyof PlanSettingsValues, 'confirmed' | 'updatedByName' | 'updatedAt' | TextKey>;
 type Field = { key: Key; label: string; unit: string; help: string; placeholder?: boolean; step?: string };
 
@@ -25,12 +25,14 @@ const CUTTING: Field[] = [
   { key: 'replanScrapLimitPct', label: 'Re-plan scrap limit', unit: '%', help: 'RM receipt: a short lot is "Accept – re-planned" when re-nesting adds at most this much scrap over the planned pattern; above it the whole lot is rejected (Admin can override).', step: '0.01' },
   { key: 'minOffcutMm', label: 'Usable offcut from', unit: 'mm', help: 'Offcuts at least this long are listed for reuse.' },
   { key: 'supplierStepMm', label: 'Indent length step', unit: 'mm', help: 'Custom / over-length bars are rounded UP to this (Puja 30-11: 10 mm). New indents round; existing indents show the effect. 0 = off.' },
+  { key: 'rmSplitMinKg', label: 'Purchase split', unit: 'kg', help: 'Rev 4 §5: per indent, a section totalling at least this goes to the main supplier route; smaller sections are held until the section’s cumulative requirement crosses it, then bought locally (2000 = 2 MT). 0 = off.' },
   { key: 'supplierMaxBarMm', label: 'Max bar length', unit: 'mm', help: 'No bar longer than this (7000 mm), except a full-length member above it: one piece, no joints, flagged "Full length – single piece". 0 = off.' },
 ];
 const ROUTING: { key: TextKey; label: string; help: string }[] = [
   { key: 'rmRouteSupplier', label: 'Route quoted sections to', help: 'New indent lines of a section this supplier has quoted (Costing Master, RM rate, type Quote) are marked ordered to it at its dated rate. Empty = no routing.' },
   { key: 'rmLocalPurchaser', label: 'Local purchase by', help: 'Sections it has not quoted: "Local purchase – <name> (rate awaited)".' },
   { key: 'rmBlockedSuppliers', label: 'Never order to', help: 'Comma-separated suppliers no line is routed to.' },
+  { key: 'rmSmallLotPurchaser', label: 'Below-split sections bought by', help: 'Rev 4 §5: a section below the purchase split is "Held – below 2 MT" until its cumulative requirement crosses the split, then bought from the local market by this person (Pandeyji).' },
 ];
 const ALERTS: Field[] = [
   { key: 'bomDueDays', label: 'BOM due after PO', unit: 'days', help: 'Flag an order with no ✓ Correct BOM this long after the PO date.' },
@@ -49,7 +51,7 @@ export function PlanningSettingsForm({ initial, role }: { initial: PlanSettingsV
   const canPropose = isAdmin || role === 'Production';
   const [values, setValues] = useState(initial);
   const [draft, setDraft] = useState<Record<string, string>>(() => Object.fromEntries([...CUTTING, ...ALERTS].map((f) => [f.key, String(initial[f.key])])));
-  const [text, setText] = useState<Record<TextKey, string>>(() => ({ rmRouteSupplier: initial.rmRouteSupplier, rmLocalPurchaser: initial.rmLocalPurchaser, rmBlockedSuppliers: initial.rmBlockedSuppliers }));
+  const [text, setText] = useState<Record<TextKey, string>>(() => ({ rmRouteSupplier: initial.rmRouteSupplier, rmLocalPurchaser: initial.rmLocalPurchaser, rmBlockedSuppliers: initial.rmBlockedSuppliers, rmSmallLotPurchaser: initial.rmSmallLotPurchaser }));
   const [confirmed, setConfirmed] = useState(initial.confirmed);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);

@@ -170,6 +170,7 @@ const NAV_CAPS: Record<string, Capability> = {
   machines: 'machines.view',
   vendors: 'vendors.view',
   'plan-settings': 'settings.view',
+  'setup-items': 'logs.view',
   legacy: 'logs.view',
   logs: 'logs.view',
 };

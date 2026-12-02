@@ -31,6 +31,10 @@ export interface PlanSettingsValues {
   rmLocalPurchaser: string;
   /** Comma-separated suppliers never routed to (e.g. Sanjay Steel). */
   rmBlockedSuppliers: string;
+  /** Rev 4 §5 purchase split: a section below this many kg per indent is held until its cumulative need crosses it (2000); 0 = off. */
+  rmSplitMinKg: number;
+  /** Buys the small (below-split) sections from the local market once released (Pandeyji). */
+  rmSmallLotPurchaser: string;
   /** False until the plant signs the values off; UI shows "to confirm". */
   confirmed: boolean;
   updatedByName: string | null;

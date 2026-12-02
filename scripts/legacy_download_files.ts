@@ -5,6 +5,7 @@
 //
 //   node --env-file=.env --conditions=react-server --import tsx scripts/legacy_download_files.ts \
 //     [--xlsx <Legacy_Load_Complete_Mapping.xlsx>] [--type DRAWING|JOB_CARD] [--limit N] [--concurrency 4]
+//     [--failed-reason "HTTP 500"]  (M16: retry only rows that FAILED with exactly this reason)
 //     [--report <dir>]   (only writes report_step14_downloads.md + failure xlsx from the table, no downloads)
 //
 // The list is the workbook tab "7 Downloads" (Type, legacy_id, Project, Mark, Link, Save as), built by
@@ -31,6 +32,7 @@ const ONLY_TYPE = arg('--type');
 const LIMIT = Number(arg('--limit')) || Infinity;
 const CONCURRENCY = Number(arg('--concurrency')) || 4;
 const REPORT_DIR = arg('--report');
+const FAILED_REASON = arg('--failed-reason');
 const TIMEOUT_MS = 60_000;
 const RETRIES = 2;
 const DELAY_MS = 400;
@@ -236,6 +238,10 @@ async function run() {
   if (!s3Configured) throw new Error('S3 is not configured (S3_ACCESS_KEY / S3_SECRET_KEY).');
   let rows = readList();
   if (ONLY_TYPE) rows = rows.filter((r) => r.type === ONLY_TYPE);
+  if (FAILED_REASON) {
+    const failed = new Set((await loadRows()).filter((x) => x.status === 'FAILED' && x.failReason === FAILED_REASON).map((x) => `${x.type}|${x.legacyId}`));
+    rows = rows.filter((r) => failed.has(`${r.type}|${r.legacyId}`));
+  }
   rows = rows.slice(0, LIMIT);
   console.log(`${rows.length} files to check (${CONCURRENCY} at a time)`);
   const stats = { ok: 0, failed: 0, skipped: 0, bytes: 0 };

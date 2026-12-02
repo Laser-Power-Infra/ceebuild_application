@@ -15,6 +15,7 @@ import { pendingRegister, type RegisterRow } from '@/modules/approvals/server/re
 import { listInstruments, orderQaFlags, type InstrumentView } from '@/modules/qa/server/service';
 import { listCards } from '@/modules/outsideJob/server/service';
 import type { OutsideCardView } from '@/modules/outsideJob/types';
+import { openDataRequests } from '@/modules/setupItems/server';
 import type { ActionItem, FollowUpItem } from '../types';
 import { safe } from './panels';
 
@@ -75,6 +76,8 @@ export interface ExtrasData {
   outside: OutsideCardView[];
   compliance: { partyId: number; vendor: string; email: string | null; phone: string | null; docType: string; docNo: string | null; validTo: string | null; status: string }[];
   contacts: Map<number, { email: string | null; phone: string | null }>;
+  /** M21 / M22 data still owed by the handover owner / Souvik (Pending setup M-list). */
+  setup: { id: number; code: string; title: string; owner: string | null; requestedOn: Date | null; targetDate: Date | null }[];
 }
 
 async function qaBlocking(): Promise<ExtrasData['qa']> {
@@ -110,7 +113,7 @@ async function compliance(today: string): Promise<ExtrasData['compliance']> {
 /** All non-finance sources of the new items, in parallel; a failing source only adds a warning. */
 export async function loadExtras(today: string, warnings: string[]): Promise<ExtrasData> {
   const one = <T>(label: string, fn: () => Promise<T[]>) => safe<T>(label, warnings, fn);
-  const [mails, register, answerRows, qa, instruments, outside, comp] = await Promise.all([
+  const [mails, register, answerRows, qa, instruments, outside, comp, setup] = await Promise.all([
     one('Mails awaiting reply', () => awaitingReplyThreads({ limit: 300 })),
     one('Approval register', () => pendingRegister()),
     one('Approval comments', () =>
@@ -123,6 +126,7 @@ export async function loadExtras(today: string, warnings: string[]): Promise<Ext
     one('Calibration register', () => listInstruments()),
     one('Outside job work', () => listCards({ status: 'OPEN' })),
     one('Contractor compliance', () => compliance(today)),
+    one('Pending setup data requests', () => openDataRequests()),
   ]);
   const answer = registerToAnswer(answerRows, compareRev);
   const ids = [...new Set([...register.map((r) => r.orderId), ...outside.map((c) => c.orderId), ...answer.map((r) => r.orderId)])];
@@ -141,7 +145,7 @@ export async function loadExtras(today: string, warnings: string[]): Promise<Ext
     const ps = await prisma.partyMaster.findMany({ where: { id: { in: partyIds } }, select: { id: true, emailPo: true, whatsapp: true, mobile: true } }).catch(() => []);
     for (const p of ps) contacts.set(-p.id, { email: p.emailPo, phone: p.whatsapp ?? p.mobile });
   }
-  return { mails, register, toAnswer, qa, instruments, outside, compliance: comp, contacts };
+  return { mails, register, toAnswer, qa, instruments, outside, compliance: comp, contacts, setup };
 }
 
 // ------------------------------------------------------------------ panel items
@@ -280,6 +284,24 @@ export function extraFollowUps(x: ExtrasData, today: string, followupWd: number)
       threadUrl: null,
       href: `/admin/vendors/${d.partyId}`,
       flagOverride: (last) => d.status === 'EXPIRED' && (!last || followUpOverdue(null, last, today, followupWd)),
+    });
+  }
+  // M21 / M22 (Puja 01-12-2026): data not yet received from the handover owner / Souvik.
+  for (const q of x.setup) {
+    const sent = q.requestedOn ? ymd(q.requestedOn) : null;
+    out.push({
+      key: `setup:${q.code}`,
+      orderId: null,
+      order: '–',
+      who: q.owner ?? 'Handover owner',
+      whoType: 'Internal',
+      what: `${q.code} data: ${q.title}${q.targetDate ? ` (target ${ymd(q.targetDate).split('-').reverse().join('-')})` : ''}`,
+      sentOn: sent,
+      email: null,
+      phone: null,
+      threadUrl: null,
+      href: '/admin/setup',
+      flagOverride: (last) => followUpOverdue(sent, last, today, followupWd),
     });
   }
   return out;

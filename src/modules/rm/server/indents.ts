@@ -23,7 +23,7 @@ import {
   type SupplierRule,
 } from '@/lib/planning/indentView';
 import { assertItemsVerified, audit, loadPlanningInput, lockOrder, nextIndentNo, type Tx } from './common';
-import { routeIndentLine, type RoutingConfig } from '@/lib/planning/supplierRouting';
+import { routeWithSplit, sectionTotals, type RoutingConfig, type SplitConfig } from '@/lib/planning/supplierRouting';
 import { capSectionsToMaxBar } from '@/lib/planning/indentView';
 import { requireVendor, resolveVendorByName } from '@/modules/vendor/server/master';
 
@@ -62,7 +62,19 @@ export async function saveIndent(
         effectiveFrom: q.effectiveFrom.toISOString().slice(0, 10),
       }))
     : [];
-  const routed = plan.lines.map((l) => routeIndentLine(l.sectionKey, quotes, cfg, today));
+  // Rev 4 §5 purchase split: sections below 2 MT in this indent are held until the section's cumulative
+  // requirement (held lines on other open indents + this one) crosses 2 MT, then bought locally (Pandeyji).
+  const split: SplitConfig = { splitMinKg: ps.rmSplitMinKg, smallLotPurchaser: ps.rmSmallLotPurchaser };
+  const smallKeys = [...sectionTotals(plan.lines)].filter(([, kg]) => split.splitMinKg > 0 && kg < split.splitMinKg).map(([k]) => k);
+  const heldLines = smallKeys.length
+    ? await tx.rmIndentLine.findMany({
+        where: { orderedToKind: 'HELD', indent: { status: { not: 'CANCELLED' } }, sectionKey: { in: smallKeys, mode: 'insensitive' } },
+        select: { id: true, indentId: true, sectionKey: true, wtKg: true },
+      })
+    : [];
+  const heldElsewhere = new Map<string, number>();
+  for (const h of heldLines) heldElsewhere.set(h.sectionKey.toUpperCase(), (heldElsewhere.get(h.sectionKey.toUpperCase()) ?? 0) + Number(h.wtKg ?? 0));
+  const { routed, release } = routeWithSplit(plan.lines, quotes, cfg, split, today, heldElsewhere);
   // Routed supplier -> vendor master (by alias); the purchaser of a local purchase is not a vendor.
   const vendorOf = new Map<string, number | null>();
   for (const r of routed) if (r.kind === 'SUPPLIER' && r.name && !vendorOf.has(r.name)) vendorOf.set(r.name, await resolveVendorByName(tx, r.name));
@@ -113,11 +125,22 @@ export async function saveIndent(
     wtKg: plan.totals.wtKg,
   });
   const routedTo = routed.reduce<Record<string, number>>((a, o) => {
-    const k = o.kind === 'NOT_ORDERED' ? 'not routed' : `${o.kind === 'SUPPLIER' ? '' : 'Local purchase – '}${o.name}`;
+    const k = o.kind === 'NOT_ORDERED' ? 'not routed' : o.kind === 'HELD' ? 'Held – below 2 MT' : `${o.kind === 'SUPPLIER' ? '' : 'Local purchase – '}${o.name}`;
     a[k] = (a[k] ?? 0) + 1;
     return a;
   }, {});
   if (routed.some((o) => o.kind !== 'NOT_ORDERED')) await audit(tx, user, 'rm_indents', indent.id, 'lines ordered_to (supplier routing rule)', 'NOT_ORDERED', routedTo);
+  // Cumulative requirement crossed 2 MT: release the held lines of that section on the other indents too.
+  for (const r of release) {
+    const ids = heldLines.filter((h) => h.sectionKey.toUpperCase() === r.sectionKey);
+    if (!ids.length) continue;
+    await tx.rmIndentLine.updateMany({
+      where: { id: { in: ids.map((h) => h.id) }, orderedToKind: 'HELD' },
+      data: { orderedToKind: 'LOCAL_PURCHASE', orderedToName: r.ordered.name, orderNote: `${r.ordered.note} (with ${indentNo})`, orderedByName: 'Purchase split rule', orderedAt: now },
+    });
+    for (const indentId of new Set(ids.map((h) => h.indentId)))
+      await audit(tx, user, 'rm_indents', indentId, `lines ordered_to (purchase split released ${r.sectionKey})`, 'HELD', { to: `Local purchase – ${r.ordered.name}`, cumulativeKg: Math.round(r.cumulativeKg), by: indentNo });
+  }
   return indent;
 }
 

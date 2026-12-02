@@ -137,6 +137,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: 'vendors', label: 'Vendor Master', icon: Building, href: '/admin/vendors', sub: 'Masters' },
       { key: 'customers', label: 'Customer Master', icon: Building, href: '/admin/customers', sub: 'Masters' },
       { key: 'contractor-quality', label: 'Contractor Quality (scrap / rework)', icon: ClipboardCheck, href: '/admin/contractor-quality', sub: 'Masters' },
+      { key: 'setup-items', label: 'Pending setup (M-list)', icon: ListChecks, href: '/admin/setup', sub: 'Masters' },
       { key: 'plan-settings', label: 'Planning Settings', icon: Settings2, href: '/admin/planning', sub: 'Masters' },
       { key: 'master', label: 'Master Dropdowns', icon: Sliders, href: '/?tab=master', tab: 'master', roles: ['Admin'], sub: 'Masters' },
       { key: 'finance-profit', label: 'Profit (orders / projects / clients)', icon: Gauge, href: '/finance', roles: ['Admin', 'User', 'Viewer'], match: ['/finance/orders'], sub: 'Finance' },
