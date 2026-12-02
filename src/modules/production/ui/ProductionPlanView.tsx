@@ -22,6 +22,8 @@ import {
   startProductionAction,
 } from '@/app/actions/production';
 import type { StartOption } from '../jobTypes';
+import { RequestApprovalButton } from '@/modules/approvalRequests/ui/RequestApprovalButton';
+import { SubstitutionRequestButton } from '@/modules/approvalRequests/ui/SubstitutionRequestButton';
 import { can } from '@/lib/auth/permissions';
 import { FEATURE_KINDS, FEATURE_LABELS } from '@/lib/planning/jobSteps';
 import { Badge, Card, Notice, type Tone } from '@/modules/rm/ui/parts';
@@ -201,6 +203,8 @@ export function ProductionPlanView({ orderId, role, onChanged }: { orderId: numb
                 Re-plan (Admin)
               </Button>
             )}
+            {role !== 'Admin' && canEdit && plan.jobs.length > 0 && <RequestApprovalButton type="REPLAN" orderId={orderId} label="Request re-plan" size="default" />}
+            {role !== 'Admin' && canEdit && <SubstitutionRequestButton orderId={orderId} />}
           </div>
         }
       >
@@ -391,7 +395,7 @@ export function ProductionPlanView({ orderId, role, onChanged }: { orderId: numb
             <p className="mb-2 text-xs text-slate-500">Leave these in store. Any change in their use only through a re-plan approved by Admin.</p>
             <table className="min-w-full text-xs">
               <thead className="text-left text-slate-500">
-                <tr>{['Source', 'Section', 'Length (mm)', 'Nos', 'Location', 'Why'].map((h) => <th key={h} className="px-2 py-1">{h}</th>)}</tr>
+                <tr>{['Source', 'Section', 'Length (mm)', 'Nos', 'Location', 'Why', ''].map((h) => <th key={h} className="px-2 py-1">{h}</th>)}</tr>
               </thead>
               <tbody>
                 {plan.notToBeCut.map((n) => (
@@ -402,6 +406,11 @@ export function ProductionPlanView({ orderId, role, onChanged }: { orderId: numb
                     <td className="px-2 py-1">{n.nos}</td>
                     <td className="px-2 py-1">{n.location ?? '–'}</td>
                     <td className="px-2 py-1">{n.reason}</td>
+                    <td className="px-2 py-1">
+                      {canEdit && role !== 'Admin' && (
+                        <RequestApprovalButton type="NOT_TO_BE_CUT" orderId={orderId} label="Request use" payload={{ source: n.source, section: n.section, sectionKey: n.sectionKey, lengthMm: n.lengthMm, nos: n.nos }} />
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>

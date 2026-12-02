@@ -119,6 +119,25 @@ export async function listActions(
         source: 'Manual price',
       }));
     }),
+    // Production approval requests waiting for Admin (Puja 28-11-2026).
+    safe('Approval requests', warnings, async () => {
+      const rows = await prisma.$queryRaw<{ id: number; type: string; order_id: number | null; summary: string | null; requested_by_name: string | null; requested_at: Date; po: string | null; client: string | null }[]>(sql`
+        SELECT a.id, a.type, a.order_id, a.summary, a.requested_by_name, a.requested_at, o.po_number AS po, o.client
+        FROM approval_requests a LEFT JOIN orders o ON o.id = a.order_id
+        WHERE a.status = 'PENDING'`);
+      return rows.map<Base>((r) => ({
+        key: `apprreq:${r.id}`,
+        orderId: r.order_id,
+        order: r.po ?? '–',
+        client: r.client,
+        action: `Approve / reject request (${r.type.replace(/_/g, ' ').toLowerCase()})`,
+        detail: `${r.summary ?? ''}${r.requested_by_name ? ` – by ${r.requested_by_name}` : ''}`,
+        due: ymd(new Date(r.requested_at.getTime() + 86400000)),
+        href: '/production/approval-requests',
+        button: 'Decide',
+        source: 'Approval request',
+      }));
+    }),
     // Rework orders still to be decided (where / basis).
     safe('Rework', warnings, async () => {
       const rows = await prisma.$queryRaw<{ order_id: number; rework_no: string; where_done: string; basis_kind: string; created_at: Date; target_date: Date | null; po: string }[]>(sql`

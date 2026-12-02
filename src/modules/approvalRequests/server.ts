@@ -1,0 +1,174 @@
+import 'server-only';
+import { Prisma } from '@prisma/client';
+import { prisma } from '@/lib/prisma';
+import { UserError } from '@/lib/actionResult';
+import { auditUser, type AuthUser } from '@/lib/auth/server';
+import { isRequestType, payloadProblem, requestSummary, REQUEST_LABELS, type RequestType } from '@/lib/approvalRequests';
+import { updateLot } from '@/modules/rm/server/receipts';
+import { generateProductionPlan } from '@/modules/production/server/jobs';
+import { cancelOrder, setCancelledMt } from '@/modules/orders/server/mutations';
+import { updatePlanSettings } from '@/modules/settings/server';
+
+export interface ApprovalRequestView {
+  id: number;
+  type: RequestType;
+  typeLabel: string;
+  orderId: number | null;
+  order: string | null;
+  summary: string;
+  payload: Record<string, unknown>;
+  reason: string;
+  status: string;
+  requestedByName: string | null;
+  requestedAt: string;
+  decidedByName: string | null;
+  decidedAt: string | null;
+  remark: string | null;
+  result: string | null;
+}
+
+const obj = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+
+function log(tx: Prisma.TransactionClient | typeof prisma, user: AuthUser, id: number, field: string, oldValue: string | null, newValue: string | null) {
+  return tx.editLog.create({ data: { tableName: 'approval_requests', recordId: id, fieldName: field, oldValue, newValue, ...auditUser(user) } });
+}
+
+/** Production (or anyone) asks Admin for one of the Admin-only approvals. A same open request is not repeated. */
+export async function createApprovalRequest(input: Record<string, unknown>, user: AuthUser) {
+  const type = String(input.type ?? '');
+  if (!isRequestType(type)) throw new UserError('Unknown approval type.');
+  const reason = String(input.reason ?? '').trim().slice(0, 1000);
+  if (reason.length < 5) throw new UserError('Give the reason (5+ characters).');
+  const payload = obj(input.payload);
+  const orderId = input.orderId === null || input.orderId === undefined || input.orderId === '' ? null : Number(input.orderId);
+  if (orderId !== null && (!Number.isInteger(orderId) || orderId <= 0)) throw new UserError('Invalid order.');
+  const problem = payloadProblem(type, payload, orderId);
+  if (problem) throw new UserError(problem);
+  const summary = requestSummary(type, payload);
+  const open = await prisma.approvalRequest.findFirst({ where: { type, orderId, status: 'PENDING', summary } });
+  if (open) throw new UserError(`The same request is already pending (#${open.id}).`);
+  const refId = type === 'LOT_DECISION' ? Number(payload.lotId) : null;
+  const r = await prisma.approvalRequest.create({
+    data: {
+      type,
+      orderId,
+      refTable: type === 'LOT_DECISION' ? 'rm_receipt_lots' : type === 'PLAN_SETTINGS' ? 'plan_settings' : orderId ? 'orders' : null,
+      refId,
+      summary,
+      payload: payload as Prisma.InputJsonValue,
+      reason,
+      requestedById: user.id,
+      requestedByName: user.name,
+    },
+  });
+  await log(prisma, user, r.id, 'ALL_FIELDS', 'NONE (New Record)', JSON.stringify({ type, orderId, summary, reason }));
+  return { id: r.id };
+}
+
+/** Runs the existing Admin action for the request. Returns a short result text. */
+async function apply(type: RequestType, orderId: number | null, p: Record<string, unknown>, remark: string, admin: AuthUser): Promise<string> {
+  const oid = orderId ?? 0;
+  switch (type) {
+    case 'LOT_DECISION': {
+      const r = await updateLot(Number(p.lotId), { decision: p.decision, remark: `Approved request: ${remark}`, debitNoteNo: p.debitNoteNo ?? undefined }, admin);
+      await generateProductionPlan(r.orderId, admin, 'INCREMENTAL').catch(() => null);
+      return `Lot decision set to ${String(p.decision)}.`;
+    }
+    case 'NOT_TO_BE_CUT': {
+      const m = /Store stock #(\d+)/.exec(String(p.source ?? ''));
+      if (m) {
+        const id = Number(m[1]);
+        const row = await prisma.rmStoreStock.findUnique({ where: { id }, select: { notToCut: true } });
+        if (row?.notToCut) {
+          await prisma.rmStoreStock.update({ where: { id }, data: { notToCut: null, updatedByName: admin.name } });
+          await prisma.editLog.create({ data: { tableName: 'rm_store_stock', recordId: id, fieldName: 'not_to_cut', oldValue: row.notToCut, newValue: null, ...auditUser(admin) } });
+        }
+      }
+      const r = await generateProductionPlan(oid, admin, 'INCREMENTAL');
+      return `Bars released for planning; reserved ${r.fromStock} pcs from stock, ${r.fromReceipts} pcs from RM received.`;
+    }
+    case 'REPLAN': {
+      const r = await generateProductionPlan(oid, admin, 'REPLAN');
+      return `Re-planned: ${r.fromStock} pcs from stock, ${r.fromReceipts} pcs from RM received, ${r.pendingNewRm} pcs pending new RM.`;
+    }
+    case 'SECTION_SUBSTITUTION':
+      // No substitution action exists yet: the approval is the record (Audit Log); the BOM / indent change is made by the office.
+      return 'Substitution approved (recorded). Change the BOM / indent section accordingly.';
+    case 'ORDER_CANCEL':
+      await cancelOrder(oid, { reason: String(p.reason ?? ''), replacedByPo: String(p.replacedByPo ?? ''), cancelDate: String(p.cancelDate ?? new Date().toISOString().slice(0, 10)), note: `Requested by Production: ${String(p.note ?? '')} – ${remark}`.slice(0, 1000), file: null }, admin);
+      return 'Order cancelled.';
+    case 'QTY_CUT':
+      await setCancelledMt(oid, p.mt, `Approved request: ${remark}`, admin);
+      return `Cancelled qty set to ${String(p.mt)} MT.`;
+    case 'PLAN_SETTINGS':
+      await updatePlanSettings(obj(p.changes), admin);
+      return 'Planning Settings saved.';
+  }
+}
+
+/** Admin: approve (runs the change through the existing action) or reject, with a remark. */
+export async function decideApprovalRequest(id: number, approve: boolean, remarkRaw: unknown, admin: AuthUser) {
+  if (admin.role !== 'Admin') throw new UserError('Only an Admin can decide approval requests.');
+  const remark = String(remarkRaw ?? '').trim().slice(0, 1000);
+  if (!approve && remark.length < 3) throw new UserError('Give the reason for the rejection.');
+  // Claim the request first so two Admins cannot apply it twice.
+  const claimed = await prisma.approvalRequest.updateMany({ where: { id, status: 'PENDING' }, data: { status: 'APPLYING', decidedById: admin.id, decidedByName: admin.name, decidedAt: new Date(), remark: remark || null } });
+  if (!claimed.count) throw new UserError('This request is no longer pending.');
+  const r = await prisma.approvalRequest.findUniqueOrThrow({ where: { id } });
+  if (!approve) {
+    await prisma.approvalRequest.update({ where: { id }, data: { status: 'REJECTED' } });
+    await log(prisma, admin, id, 'status', 'PENDING', `REJECTED: ${remark}`);
+    return { id, status: 'REJECTED' };
+  }
+  try {
+    const result = await apply(r.type as RequestType, r.orderId, obj(r.payload), remark || 'approved', admin);
+    await prisma.approvalRequest.update({ where: { id }, data: { status: 'APPROVED', result } });
+    await log(prisma, admin, id, 'status', 'PENDING', `APPROVED: ${result}`);
+    return { id, status: 'APPROVED', result };
+  } catch (e) {
+    const msg = (e as Error).message.slice(0, 500);
+    await prisma.approvalRequest.update({ where: { id }, data: { status: 'PENDING', decidedById: null, decidedByName: null, decidedAt: null, result: `Last approve failed: ${msg}` } });
+    await log(prisma, admin, id, 'approve_failed', null, msg);
+    if (e instanceof UserError) throw new UserError(`Could not apply: ${msg}`);
+    throw e;
+  }
+}
+
+/** The requester (or Admin) withdraws a pending request. */
+export async function withdrawApprovalRequest(id: number, user: AuthUser) {
+  const r = await prisma.approvalRequest.findUnique({ where: { id } });
+  if (!r) throw new UserError('Request not found.');
+  if (r.status !== 'PENDING') throw new UserError('Only a pending request can be withdrawn.');
+  if (user.role !== 'Admin' && r.requestedById !== user.id) throw new UserError('Only the requester can withdraw it.');
+  await prisma.approvalRequest.update({ where: { id }, data: { status: 'WITHDRAWN', decidedById: user.id, decidedByName: user.name, decidedAt: new Date() } });
+  await log(prisma, user, id, 'status', 'PENDING', 'WITHDRAWN');
+  return { id };
+}
+
+export async function listApprovalRequests(filter: { status?: string; orderId?: number } = {}): Promise<ApprovalRequestView[]> {
+  const rows = await prisma.approvalRequest.findMany({
+    where: { ...(filter.status && filter.status !== 'ALL' ? { status: filter.status } : {}), ...(filter.orderId ? { orderId: filter.orderId } : {}) },
+    orderBy: [{ status: 'desc' }, { id: 'desc' }],
+    take: 500,
+  });
+  const orderIds = [...new Set(rows.map((r) => r.orderId).filter((x): x is number => !!x))];
+  const orders = orderIds.length ? await prisma.order.findMany({ where: { id: { in: orderIds } }, select: { id: true, poNumber: true } }) : [];
+  const po = new Map(orders.map((o) => [o.id, o.poNumber]));
+  return rows.map((r) => ({
+    id: r.id,
+    type: r.type as RequestType,
+    typeLabel: REQUEST_LABELS[r.type as RequestType] ?? r.type,
+    orderId: r.orderId,
+    order: r.orderId ? (po.get(r.orderId) ?? `Order #${r.orderId}`) : null,
+    summary: r.summary ?? '',
+    payload: obj(r.payload),
+    reason: r.reason,
+    status: r.status,
+    requestedByName: r.requestedByName,
+    requestedAt: r.requestedAt.toISOString(),
+    decidedByName: r.decidedByName,
+    decidedAt: r.decidedAt?.toISOString() ?? null,
+    remark: r.remark,
+    result: r.result,
+  }));
+}

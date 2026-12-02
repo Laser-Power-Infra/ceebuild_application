@@ -103,7 +103,7 @@ async function loadOrderFacts(db: Db, orderId: number) {
   const bom = bomMarks(
     pieces.map((p) => ({ ...p, totalQty: num(p.totalQty), unitWtKg: num(p.unitWtKg), kgPerM: num(p.kgPerM), totalWtKg: num(p.totalWtKg) })),
   );
-  const [parts, stage, galv, prod, calls, lots, legacy] = await Promise.all([
+  const [parts, stage, galv, prod, calls, lots, legacy, packing] = await Promise.all([
     partIndexFor([orderId], db),
     db.stageInspection.findMany({ where: { orderId }, select: { stage: true, markNo: true, piecesAccepted: true } }),
     db.$queryRaw<{ mark: string; pcs: number }[]>(sql`SELECT upper(l.mark_no) AS mark, sum(l.pieces)::int AS pcs
@@ -118,6 +118,8 @@ async function loadOrderFacts(db: Db, orderId: number) {
       WHERE r.order_id = ${orderId} AND l.decision = 'ACCEPTED'`),
     db.$queryRaw<{ pcs: number }[]>(sql`SELECT coalesce(sum(i.pieces_cleared), 0)::int AS pcs FROM inspections i
       WHERE i.order_id = ${orderId} AND NOT EXISTS (SELECT 1 FROM inspection_calls c WHERE c.inspection_id = i.id)`),
+    // Packing / weight list made for a call (Puja 28-11): the checklist item turns green on its own.
+    db.packingList.findMany({ where: { orderId, callId: { not: null } }, select: { callId: true, listNo: true }, orderBy: { id: 'desc' } }),
   ]);
   return {
     orderId,
@@ -130,6 +132,7 @@ async function loadOrderFacts(db: Db, orderId: number) {
     calls,
     lots,
     clearedOutsideCalls: legacy[0]?.pcs ?? 0,
+    packingByCall: new Map(packing.map((p) => [p.callId as number, p.listNo])),
   };
 }
 type Facts = Awaited<ReturnType<typeof loadOrderFacts>>;
@@ -183,6 +186,7 @@ function checklistFor(
     checkCalibration: call.checkCalibration,
     calibrationValidTill: ymd(call.calibrationValidTill),
     checkPacking: call.checkPacking,
+    packingListNo: facts.packingByCall.get(call.id) ?? null,
     today: todayIst(),
     // QAP 8.1 (orders with a QAP): at least N working days between the call and the proposed inspection; Admin override only.
     ...(noticeDays ? { noticeProblem: noticeShortfall(ymd(call.callDate) ?? todayIst(), ymd(call.proposedDate), noticeDays) } : {}),

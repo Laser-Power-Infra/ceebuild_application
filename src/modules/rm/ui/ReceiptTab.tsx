@@ -156,7 +156,7 @@ export function ReceiptTab({ orderId, role, onChanged }: { orderId: number; role
       </Card>
 
       <VendorNoticesPanel orderId={orderId} role={role} receipts={receipts} reload={receipts} />
-      <LotMappingPanel receipts={receipts} mapping={mapping} />
+      <LotMappingPanel receipts={receipts} mapping={mapping} orderId={orderId} canRequest={!can(role, 'lot.decide') && can(role, 'receipt.edit')} />
       <MarkDrawingIndex orderId={orderId} />
 
       <Card

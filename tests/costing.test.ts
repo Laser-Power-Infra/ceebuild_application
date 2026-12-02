@@ -461,6 +461,11 @@ test('25-11: pipe and wire-mesh families; channel thickness dropped from the key
   assert.equal(familyOf('PIPE25NB'), 'PIPE');
   assert.equal(familyOf('GIPIPE40NB'), 'PIPE');
   assert.equal(familyOf('WIREMESH50X50'), 'WIRE_MESH');
+  assert.equal(familyOf('PLATE10'), 'PLATE');
+  assert.equal(familyOf('PLATE100X100X6'), 'PLATE');
+  assert.equal(familyOf('SQ12'), 'SQ');
+  assert.equal(familyOf('RB20'), 'ROD');
+  assert.equal(familyOf('RD20'), 'ROD');
   assert.equal(sectionKey('ISMC 75X40X6'), 'ISMC75X40');
   assert.equal(sectionKey('ISMC-100x50x6'), 'ISMC100X50');
   assert.equal(sectionKey('ISA 50X50X6'), 'ISA50X50X6');

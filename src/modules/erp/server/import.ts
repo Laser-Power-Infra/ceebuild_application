@@ -244,6 +244,8 @@ export async function refreshDerivedMasters(source: ErpSource, asOf = new Date()
       if (/^M\.?\s?S\.? ?CHANNEL/.test(n)) return 'CHANNEL';
       if (/^M\.?\s?S\.? ?ROUND|^NON ALLOY STEEL ROUND/.test(n)) return 'ROD';
       if (/^M\.?\s?S\.? ?PIPE/.test(n)) return 'PIPE';
+      if (/^M\.?\s?S\.? ?PLATE/.test(n)) return 'PLATE';
+      if (/^M\.?\s?S\.? ?SQ(UARE)?\.? ?BAR/.test(n)) return 'SQ';
       return null;
     };
     const since = new Date(eff.getTime() - 62 * 86400000);

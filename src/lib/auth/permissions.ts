@@ -56,6 +56,7 @@ export const CAPABILITIES = {
   'galv.edit': SHOP_FLOOR, // galvanising register (send / receive)
   'inspectionCall.raise': SHOP_FLOOR, // raise an inspection call
   'inspection.edit': SHOP_FLOOR, // inspection / MC results
+  'packing.edit': SHOP_FLOOR, // packing / weight lists per inspection lot / DI / dispatch (Production can prepare them)
   'qa.edit': SHOP_FLOOR, // QA records (F-formats, TC / NABL uploads) and the F-09 calibration register
   'machines.status': SHOP_FLOOR, // machine status / availability (not rates)
   'parts.validate': VALIDATORS, // part list validation before an indent is issued (Satya, MD review 28-11)

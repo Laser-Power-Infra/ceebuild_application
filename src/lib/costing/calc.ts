@@ -147,14 +147,16 @@ export const isInterim = (r: { source?: string | null; rateType?: string | null 
   !!r && (r.rateType === 'ESTIMATE' || /^\s*INTERIM\b/i.test(r.source ?? ''));
 
 /** RM section families (Rev 2 §4.1: rate lookup = size row -> family row -> "No RM rate"). */
-export const RM_FAMILIES = ['CHANNEL', 'ANGLE', 'FLAT', 'ROD', 'PIPE', 'WIRE_MESH'] as const;
+export const RM_FAMILIES = ['CHANNEL', 'ANGLE', 'FLAT', 'ROD', 'PIPE', 'WIRE_MESH', 'PLATE', 'SQ'] as const;
 /** Family of a section key: ISMC.. -> CHANNEL, ISA.. -> ANGLE, FLAT.. -> FLAT, RB.. -> ROD. */
 export function familyOf(key: string | null | undefined): (typeof RM_FAMILIES)[number] | null {
   const k = String(key ?? '').toUpperCase();
   if (/^ISMC\d/.test(k)) return 'CHANNEL';
   if (/^ISA\d/.test(k)) return 'ANGLE';
   if (/^FLAT\d/.test(k)) return 'FLAT';
-  if (/^RB\d/.test(k)) return 'ROD';
+  if (/^(RB|RD|ROUND)\d/.test(k)) return 'ROD'; // RD = round bar family (rates kept under ROD)
+  if (/^PLATE\d/.test(k)) return 'PLATE';
+  if (/^SQ\d/.test(k)) return 'SQ';
   if (/^(GI|MS)?(PIPE|TUBE)\d/.test(k)) return 'PIPE';
   if (/^(GI)?(WIREMESH|MESH|CHAINLINK|WELDMESH|WIREFABRIC)/.test(k)) return 'WIRE_MESH';
   return null;

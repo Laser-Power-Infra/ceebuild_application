@@ -216,6 +216,8 @@ export interface ChecklistInput {
   checkCalibration: boolean;
   calibrationValidTill: string | null;
   checkPacking: boolean;
+  /** Packing / weight list made in the app for this lot (auto-checks the item). */
+  packingListNo?: string | null;
   /** yyyy-mm-dd */
   today: string;
   /** QAP 8.1 notice (orders with a QAP): null = enough notice, text = the shortfall. Absent = not checked. */
@@ -271,7 +273,8 @@ export function evaluateChecklist(i: ChecklistInput): CheckItem[] {
     manual: true,
     detail: !i.checkCalibration ? 'Tick and give the valid-till date.' : !i.calibrationValidTill ? 'Valid-till date missing.' : calOk ? `Valid till ${i.calibrationValidTill}.` : `Expired on ${i.calibrationValidTill}.`,
   });
-  items.push({ key: 'packing', label: 'Packing list', ok: i.checkPacking, manual: true, detail: i.checkPacking ? 'Ticked.' : 'Tick when the packing list is ready.' });
+  if (i.packingListNo) items.push({ key: 'packing', label: 'Packing list', ok: true, manual: false, detail: `Packing / weight list ${i.packingListNo}.` });
+  else items.push({ key: 'packing', label: 'Packing list', ok: i.checkPacking, manual: true, detail: i.checkPacking ? 'Ticked.' : 'Make the packing list (Packing & Weight Lists) or tick when ready.' });
   if (i.noticeProblem !== undefined) {
     items.push({ key: 'notice', label: 'QAP 8.1 notice (3 working days)', ok: i.noticeProblem === null, manual: false, detail: i.noticeProblem ?? 'Enough notice before the proposed inspection date.' });
   }

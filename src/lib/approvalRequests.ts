@@ -1,0 +1,76 @@
+// Production approval requests (Puja 28-11-2026, Satya's Production role): the approvals that stay with
+// Admin; Production can only request them. Pure: types, labels and payload validation.
+
+export const REQUEST_TYPES = ['LOT_DECISION', 'NOT_TO_BE_CUT', 'REPLAN', 'SECTION_SUBSTITUTION', 'ORDER_CANCEL', 'QTY_CUT', 'PLAN_SETTINGS'] as const;
+export type RequestType = (typeof REQUEST_TYPES)[number];
+
+export const REQUEST_LABELS: Record<RequestType, string> = {
+  LOT_DECISION: 'RM lot reject / accept above scrap limit',
+  NOT_TO_BE_CUT: 'Use "Not to be cut" bars',
+  REPLAN: 'Re-plan reserved bars',
+  SECTION_SUBSTITUTION: 'Section substitution (vs approved drawing)',
+  ORDER_CANCEL: 'Order cancellation',
+  QTY_CUT: 'Order quantity reduction',
+  PLAN_SETTINGS: 'Planning Settings change',
+};
+
+export const REQUEST_STATUS = ['PENDING', 'APPROVED', 'REJECTED', 'WITHDRAWN', 'FAILED'] as const;
+
+export const isRequestType = (t: unknown): t is RequestType => typeof t === 'string' && (REQUEST_TYPES as readonly string[]).includes(t);
+
+type P = Record<string, unknown>;
+const posInt = (v: unknown) => Number.isInteger(Number(v)) && Number(v) > 0;
+const txt = (v: unknown) => String(v ?? '').trim();
+
+/** Problem with a request's payload, or null. Every type that changes an order needs orderId. */
+export function payloadProblem(type: RequestType, p: P, orderId: number | null): string | null {
+  const needOrder = type !== 'PLAN_SETTINGS';
+  if (needOrder && !orderId) return 'The order is missing.';
+  switch (type) {
+    case 'LOT_DECISION':
+      if (!posInt(p.lotId)) return 'The RM lot is missing.';
+      if (!['ACCEPTED', 'ACCEPTED_REPLANNED', 'REJECTED'].includes(txt(p.decision))) return 'Choose the decision: accept, accept – re-planned, or reject.';
+      return null;
+    case 'NOT_TO_BE_CUT':
+      if (!txt(p.source)) return 'Say which bars (source) should be used.';
+      return null;
+    case 'REPLAN':
+      return null;
+    case 'SECTION_SUBSTITUTION':
+      if (!txt(p.markNo) || !txt(p.fromSection) || !txt(p.toSection)) return 'Give the mark, the drawing section and the substitute section.';
+      return null;
+    case 'ORDER_CANCEL':
+      if (!txt(p.reason)) return 'Choose the cancellation reason.';
+      return null;
+    case 'QTY_CUT': {
+      const mt = Number(p.mt);
+      if (!Number.isFinite(mt) || mt <= 0) return 'Give the quantity to cut (MT).';
+      return null;
+    }
+    case 'PLAN_SETTINGS':
+      if (!p.changes || typeof p.changes !== 'object' || !Object.keys(p.changes as P).length) return 'No setting changed.';
+      return null;
+  }
+}
+
+/** One-line summary for lists / cockpit. */
+export function requestSummary(type: RequestType, p: P): string {
+  switch (type) {
+    case 'LOT_DECISION':
+      return `${txt(p.lotLabel) || `Lot #${p.lotId}`}: ${txt(p.decision).replace('_', ' ').toLowerCase()}`;
+    case 'NOT_TO_BE_CUT':
+      return `Use ${txt(p.nos) || ''} bar(s) ${txt(p.section)} ${txt(p.lengthMm) ? `${txt(p.lengthMm)} mm` : ''} from ${txt(p.source)}`.replace(/\s+/g, ' ').trim();
+    case 'REPLAN':
+      return 'Re-plan reserved bars of the order';
+    case 'SECTION_SUBSTITUTION':
+      return `${txt(p.markNo)}: ${txt(p.fromSection)} → ${txt(p.toSection)}`;
+    case 'ORDER_CANCEL':
+      return `Cancel order (${txt(p.reason)})`;
+    case 'QTY_CUT':
+      return `Set cancelled (not to be supplied) qty to ${txt(p.mt)} MT`;
+    case 'PLAN_SETTINGS':
+      return `Settings: ${Object.entries((p.changes ?? {}) as P)
+        .map(([k, v]) => `${k} = ${String(v)}`)
+        .join(', ')}`.slice(0, 300);
+  }
+}

@@ -36,6 +36,7 @@ import { clientLabel, orderRefFlags, projectRef } from '@/lib/orders/clientRef';
 import { InspectionCallsPanel } from '@/modules/inspection/ui/InspectionCallsPanel';
 import { ParentReworks, ReworkPanel } from '@/modules/rework/ui/ReworkPanel';
 import { REWORK_ORDER_STATUSES } from '../columns';
+import { RequestCancelButtons } from '@/modules/approvalRequests/ui/RequestCancelButtons';
 
 // Sub-sections of the order page, in business-process order: plan -> make -> inspect/galvanise -> ship -> bill.
 // Puja 01-12-2026 (msg 9 §2): 5 tabs (src/lib/orders/orderLayout.ts ORDER_GROUPS) – each entry is one
@@ -197,6 +198,7 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
               Legacy history
             </a>
             {role === 'Admin' && <CancelOrder order={order} onChanged={reloadOrder} />}
+            {role === 'Production' && !order.cancelStatus && <RequestCancelButtons orderId={order.id} />}
             {role === 'Admin' && (
               <Button
                 variant="destructive"

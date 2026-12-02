@@ -5,6 +5,33 @@ import { describeLotPattern } from '@/lib/planning/lotMapping';
 import type { ReceiptLotView, ReceiptMappingView, ReceiptView } from '../columns';
 import { DECISION_LABELS } from '../columns';
 import { Badge, Card, Notice, SimpleTable, type Tone } from './parts';
+import { useState } from 'react';
+import { fieldCls, labelCls } from '@/components/Modal';
+import { RequestApprovalButton } from '@/modules/approvalRequests/ui/RequestApprovalButton';
+
+/** Production cannot decide a lot (Admin approval, Puja 28-11): request reject / accept with the decision wanted. */
+function LotRequest({ lot, orderId }: { lot: ReceiptLotView; orderId: number }) {
+  const [decision, setDecision] = useState(lot.lengthStatus === 'SHORT' ? 'ACCEPTED_REPLANNED' : 'REJECTED');
+  return (
+    <RequestApprovalButton
+      type="LOT_DECISION"
+      orderId={orderId}
+      label="Request decision"
+      payload={{ lotId: lot.id, lotLabel: `${lot.sectionLabel ?? lot.sectionKey} ${lot.measuredLengthMm} mm x ${lot.nos}` }}
+      getPayload={() => ({ decision })}
+      fields={
+        <div>
+          <label className={labelCls} htmlFor={`lr-${lot.id}`}>Decision wanted (whole lot)</label>
+          <select id={`lr-${lot.id}`} className={fieldCls} value={decision} onChange={(e) => setDecision(e.target.value)}>
+            <option value="REJECTED">Reject the lot</option>
+            <option value="ACCEPTED_REPLANNED">Accept – re-planned (scrap above limit)</option>
+            {lot.lengthStatus !== 'SHORT' && <option value="ACCEPTED">Accept</option>}
+          </select>
+        </div>
+      }
+    />
+  );
+}
 
 export const DECISION_TONE: Record<string, Tone> = { PENDING: 'slate', ACCEPTED: 'green', ACCEPTED_REPLANNED: 'blue', REJECTED: 'red', DEBIT_NOTE: 'amber' };
 
@@ -14,7 +41,7 @@ const plannedText = (l: ReceiptLotView) => {
 };
 
 /** Result screen of a receipt (Puja 28-11): per section, lot by lot, then what goes back / what is short / debit notes. */
-export function LotMappingPanel({ receipts, mapping }: { receipts: ReceiptView[]; mapping: ReceiptMappingView | null }) {
+export function LotMappingPanel({ receipts, mapping, orderId, canRequest = false }: { receipts: ReceiptView[]; mapping: ReceiptMappingView | null; orderId?: number; canRequest?: boolean }) {
   const lots = receipts.flatMap((r) => r.lots.map((l) => ({ ...l, receiptNo: r.receiptNo })));
   if (lots.length === 0) return null;
   const bySection = new Map<string, typeof lots>();
@@ -31,8 +58,8 @@ export function LotMappingPanel({ receipts, mapping }: { receipts: ReceiptView[]
           <div key={section}>
             <h4 className="mb-1 text-xs font-bold text-slate-700">{section}</h4>
             <SimpleTable
-              head={['GRN', 'Lot length', 'Nos', 'Planned pattern', 'Re-planned pattern', 'Pcs +/–', 'Scrap kg', 'Scrap %', 'Decision', 'Reason']}
-              align={['left', 'right', 'right', 'left', 'left', 'right', 'right', 'right', 'left', 'left']}
+              head={['GRN', 'Lot length', 'Nos', 'Planned pattern', 'Re-planned pattern', 'Pcs +/–', 'Scrap kg', 'Scrap %', 'Decision', 'Reason', ...(canRequest ? [''] : [])]}
+              align={['left', 'right', 'right', 'left', 'left', 'right', 'right', 'right', 'left', 'left', 'left']}
               rows={list.map((l) => [
                 l.receiptNo,
                 `${fmtNum(l.measuredLengthMm, 0)} (ord ${fmtNum(l.orderedLengthMm, 0)})`,
@@ -60,6 +87,7 @@ export function LotMappingPanel({ receipts, mapping }: { receipts: ReceiptView[]
                   {l.decisionReason ?? 'Pending mapping'}
                   {l.overrideRemark ? ` · Remark: ${l.overrideRemark}` : ''}
                 </span>,
+                ...(canRequest && orderId ? [<LotRequest key="rq" lot={l} orderId={orderId} />] : []),
               ])}
             />
           </div>

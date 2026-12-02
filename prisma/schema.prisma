@@ -1999,6 +1999,10 @@ model InspectionCall {
   inspectionId         Int?      @map("inspection_id")
   miccNo               String?   @map("micc_no")
   miccDate             DateTime? @map("micc_date") @db.Date
+  // MICC copy (S3) and the Gmail thread it came from (n8n /api/n8n/inspection-reply).
+  miccFileKey          String?   @map("micc_file_key")
+  miccFileName         String?   @map("micc_file_name")
+  mailThreadId         String?   @map("mail_thread_id")
   cancelReason         String?   @map("cancel_reason")
   // QAP checkpoint offered by this call (4.1 / 7.1 / a witness point); the call writes its call date / status.
   qapSl                String?   @map("qap_sl")
@@ -4158,4 +4162,93 @@ model VendorApprovedSource {
 
   @@index([vendorId], map: "vendor_approved_sources_vendor_idx")
   @@map("vendor_approved_sources")
+}
+
+// Production asks, Admin decides (Puja 28-11-2026, Satya's role): lot reject / accept above the scrap limit,
+// Not-to-be-cut bars / re-plan, section substitution, cancellation / qty cut, Planning Settings change.
+// Approve runs the existing action as the Admin. No FK relations on purpose (additive, merge-safe).
+model ApprovalRequest {
+  id              Int       @id @default(autoincrement())
+  // LOT_DECISION | NOT_TO_BE_CUT | REPLAN | SECTION_SUBSTITUTION | ORDER_CANCEL | QTY_CUT | PLAN_SETTINGS
+  type            String
+  orderId         Int?      @map("order_id")
+  refTable        String?   @map("ref_table")
+  refId           Int?      @map("ref_id")
+  summary         String?
+  payload         Json      @default("{}")
+  reason          String
+  // PENDING | APPROVED | REJECTED | WITHDRAWN | FAILED
+  status          String    @default("PENDING")
+  requestedById   Int?      @map("requested_by_id")
+  requestedByName String?   @map("requested_by_name")
+  requestedAt     DateTime  @default(now()) @map("requested_at")
+  decidedById     Int?      @map("decided_by_id")
+  decidedByName   String?   @map("decided_by_name")
+  decidedAt       DateTime? @map("decided_at")
+  remark          String?
+  result          String?
+
+  @@index([status])
+  @@index([orderId])
+  @@map("approval_requests")
+}
+
+// Mark-wise packing list + weight list per inspection lot / DI / dispatch (Puja 28-11-2026).
+model PackingList {
+  id            Int       @id @default(autoincrement())
+  listNo        String    @unique @map("list_no")
+  orderId       Int       @map("order_id")
+  // CALL | DI | DISPATCH
+  sourceType    String    @map("source_type")
+  callId        Int?      @map("call_id")
+  diId          Int?      @map("di_id")
+  dispatchId    Int?      @map("dispatch_id")
+  listDate      DateTime  @default(now()) @map("list_date") @db.Date
+  zincPct       Decimal?  @map("zinc_pct") @db.Decimal(8, 3)
+  remarks       String?
+  status        String    @default("DRAFT")
+  createdById   Int?      @map("created_by_id")
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  lines PackingListLine[]
+
+  @@index([orderId])
+  @@index([callId])
+  @@map("packing_lists")
+}
+
+model PackingListLine {
+  id            Int         @id @default(autoincrement())
+  packingListId Int         @map("packing_list_id")
+  packingList   PackingList @relation(fields: [packingListId], references: [id], onDelete: Cascade)
+  slNo          Int         @default(0) @map("sl_no")
+  partNo        String?     @map("part_no")
+  markNo        String      @map("mark_no")
+  drawingNo     String?     @map("drawing_no")
+  section       String?
+  lengthMm      Int?        @map("length_mm")
+  pieces        Int         @default(0)
+  unitWtKg      Decimal?    @map("unit_wt_kg") @db.Decimal(14, 3)
+  blackKg       Decimal?    @map("black_kg") @db.Decimal(16, 3)
+  galvKg        Decimal?    @map("galv_kg") @db.Decimal(16, 3)
+  bundleNo      String?     @map("bundle_no")
+
+  @@index([packingListId])
+  @@map("packing_list_lines")
+}
+
+// Every n8n /api/n8n/inspection-reply post (idempotency key = call + content hash).
+model InspectionReplyLog {
+  id         Int      @id @default(autoincrement())
+  requestKey String   @map("request_key")
+  callId     Int?     @map("call_id")
+  payload    Json     @default("{}")
+  outcome    String
+  result     Json?
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([requestKey])
+  @@map("inspection_reply_log")
 }

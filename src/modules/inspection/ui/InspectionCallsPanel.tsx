@@ -126,7 +126,7 @@ export function InspectionCallsPanel({ orderId, role, onChanged }: { orderId: nu
 
       {view.calls.length === 0 && <p className="text-xs text-slate-500">No inspection call yet.</p>}
       {view.calls.map((c) => (
-        <CallCard key={c.id} call={c} canEdit={canEdit} isAdmin={isAdmin} n8n={view.n8nConfigured} run={run} />
+        <CallCard key={c.id} call={c} orderId={orderId} canEdit={canEdit} isAdmin={isAdmin} n8n={view.n8nConfigured} run={run} />
       ))}
 
       {creating && (
@@ -323,7 +323,7 @@ function OrderFieldsDialog({ view, canEdit, onClose, onSave }: { view: OrderInsp
 
 type Runner = <T>(p: Promise<Result<T>>, ok?: string) => Promise<boolean>;
 
-function CallCard({ call: c, canEdit, isAdmin, n8n, run }: { call: CallView; canEdit: boolean; isAdmin: boolean; n8n: boolean; run: Runner }) {
+function CallCard({ call: c, orderId, canEdit, isAdmin, n8n, run }: { call: CallView; orderId: number; canEdit: boolean; isAdmin: boolean; n8n: boolean; run: Runner }) {
   const [open, setOpen] = useState(c.status !== 'CANCELLED' && c.status !== 'MICC_RECEIVED');
   const [dialog, setDialog] = useState<null | 'edit' | 'approve' | 'sent' | 'schedule' | 'result' | 'micc' | 'cancel'>(null);
   const draft = c.status === 'DRAFT';
@@ -353,6 +353,9 @@ function CallCard({ call: c, canEdit, isAdmin, n8n, run }: { call: CallView; can
             </a>
             <a className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50" href={`/api/inspection-calls/${c.id}/annexure.xlsx`}>
               <FileSpreadsheet className="h-3.5 w-3.5" /> Annexure-A Excel
+            </a>
+            <a className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50" href={`/execution/packing?order=${orderId}`}>
+              <FileDown className="h-3.5 w-3.5" /> Packing / weight list
             </a>
             {canEdit && draft && <Button size="sm" variant="outline" onClick={() => setDialog('edit')}>Edit details / checklist</Button>}
             {draft && canEdit && (

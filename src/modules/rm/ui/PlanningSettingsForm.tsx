@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { updatePlanSettingsAction } from '@/app/actions/settings';
 import type { PlanSettingsValues } from '@/modules/settings/types';
 import { Card, Notice } from './parts';
+import { RequestApprovalButton } from '@/modules/approvalRequests/ui/RequestApprovalButton';
 
 type TextKey = 'rmRouteSupplier' | 'rmLocalPurchaser' | 'rmBlockedSuppliers';
 type Key = Exclude<keyof PlanSettingsValues, 'confirmed' | 'updatedByName' | 'updatedAt' | TextKey>;
@@ -44,6 +45,8 @@ const ALERTS: Field[] = [
 /** Admin form for plan_settings; read-only for everyone else. */
 export function PlanningSettingsForm({ initial, role }: { initial: PlanSettingsValues; role: string }) {
   const isAdmin = role === 'Admin';
+  // Production proposes changes (Puja 28-11): fields open, Admin saves through Approval Requests.
+  const canPropose = isAdmin || role === 'Production';
   const [values, setValues] = useState(initial);
   const [draft, setDraft] = useState<Record<string, string>>(() => Object.fromEntries([...CUTTING, ...ALERTS].map((f) => [f.key, String(initial[f.key])])));
   const [text, setText] = useState<Record<TextKey, string>>(() => ({ rmRouteSupplier: initial.rmRouteSupplier, rmLocalPurchaser: initial.rmLocalPurchaser, rmBlockedSuppliers: initial.rmBlockedSuppliers }));
@@ -78,7 +81,7 @@ export function PlanningSettingsForm({ initial, role }: { initial: PlanSettingsV
             step={f.step ?? '1'}
             min={0}
             required
-            disabled={!isAdmin}
+            disabled={!canPropose}
             className={fieldCls}
             value={draft[f.key]}
             onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value }))}
@@ -111,7 +114,7 @@ export function PlanningSettingsForm({ initial, role }: { initial: PlanSettingsV
               <label className={labelCls} htmlFor={`ps-${f.key}`}>
                 {f.label}
               </label>
-              <input id={`ps-${f.key}`} type="text" maxLength={200} disabled={!isAdmin} className={fieldCls} value={text[f.key]} onChange={(e) => setText((t) => ({ ...t, [f.key]: e.target.value }))} />
+              <input id={`ps-${f.key}`} type="text" maxLength={200} disabled={!canPropose} className={fieldCls} value={text[f.key]} onChange={(e) => setText((t) => ({ ...t, [f.key]: e.target.value }))} />
               <p className="mt-1 text-[11px] text-slate-500">{f.help}</p>
             </div>
           ))}
@@ -136,6 +139,21 @@ export function PlanningSettingsForm({ initial, role }: { initial: PlanSettingsV
           <Button type="submit" disabled={saving}>
             <Save /> {saving ? 'Saving…' : 'Save settings'}
           </Button>
+        </div>
+      ) : canPropose ? (
+        <div className="flex items-center gap-2">
+          <RequestApprovalButton
+            type="PLAN_SETTINGS"
+            label="Propose change (Admin saves)"
+            variant="default"
+            getPayload={() => {
+              const changes: Record<string, unknown> = {};
+              for (const [k, v] of Object.entries(draft)) if (String(initial[k as Key]) !== v) changes[k] = Number(v);
+              for (const [k, v] of Object.entries(text)) if (initial[k as TextKey] !== v) changes[k] = v;
+              return { changes };
+            }}
+          />
+          <span className="text-xs text-slate-500">Change the values above, then propose; an Admin approves and saves them.</span>
         </div>
       ) : (
         <p className="text-xs text-slate-500">Only an Admin can change these settings.</p>
