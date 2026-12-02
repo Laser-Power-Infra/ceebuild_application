@@ -2,7 +2,8 @@ import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { can } from '@/lib/auth/permissions';
-import { buildStockTree, classifyRow, cutDone, markBuckets, orderProgress, stageOf, stockValue, stripTreeMoney, type ReassignTarget, type StockItem } from '@/lib/satya/stock';
+import { agedForDecision, buildStockTree, classifyRow, stockAgeDays, cutDone, markBuckets, orderProgress, stageOf, stockValue, stripTreeMoney, type ReassignTarget, type StockItem } from '@/lib/satya/stock';
+import { isSquareBar } from '@/lib/outsideJob/rules';
 import { cutKgOf, loadOrderFacts, type OrderFacts } from './facts';
 import { getSatyaSettings, vehicleLoads } from './settings';
 import type { ExecLogRow, ProgressRow, SectionListRow, SummaryData } from '../types';
@@ -45,7 +46,11 @@ export async function summaryData(role: string): Promise<SummaryData> {
     prisma.approvalRequest.count({ where: { type: 'STOCK_REASSIGN', status: 'PENDING' } }),
     prisma.satyaSetting.findMany({ where: { pendingInput: true }, select: { label: true } }),
   ]);
-  const kgpm = new Map((await prisma.sectionMaster.findMany({ where: { sectionKey: { in: [...new Set([...freeStock.map((f) => f.sectionKey), ...cutPieces.map((c) => c.sectionKey)])] } }, select: { sectionKey: true, kgPerM: true, label: true } })).map((m) => [m.sectionKey, m]));
+  // Pending scrap requests per free stock row (Scrap needs Puja's approval).
+  const scrapReqs = await prisma.approvalRequest.findMany({ where: { type: 'STOCK_SCRAP', status: 'PENDING' }, select: { id: true, refTable: true, refId: true } });
+  const scrapReq = new Map(scrapReqs.map((r) => [`${r.refTable}:${r.refId}`, r.id]));
+  const todayIst = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
+  const kgpm = new Map((await prisma.sectionMaster.findMany({ where: { sectionKey: { in: [...new Set([...freeStock.map((f) => f.sectionKey), ...cutPieces.map((c) => c.sectionKey)])] } }, select: { sectionKey: true, kgPerM: true, label: true, sectionType: true } })).map((m) => [m.sectionKey, m]));
   const secRate = (k: string | null) => (k ? (rates.bySection.get(k.toUpperCase()) ?? rates.fallback) : rates.fallback);
   const items: StockItem[] = [];
   const rows: SectionListRow[] = [];
@@ -126,13 +131,18 @@ export async function summaryData(role: string): Promise<SummaryData> {
     const kg = m ? r3((f.qty * f.lengthMm * m.kgPerM.toNumber()) / 1000) : 0;
     const group = f.kind === 'OFFCUT' ? 'CUT_NOT_ASSIGNED' : 'UNCUT_FREE';
     items.push({ group, orderId: null, poNumber: null, party: null, kg, valueRs: stockValue(kg, secRate(f.sectionKey), false, s) });
-    rows.push({ key: `STORE|${f.id}`, group, orderId: null, poNumber: null, party: null, markNo: null, partCode: null, section: f.section || m?.label || f.sectionKey, lengthMm: f.lengthMm, pcs: f.qty, kg, stage: f.kind === 'OFFCUT' ? 'Offcut' : 'Uncut bar', marking: '–', markedPcs: 0, divertiblePcs: 0, divertibleKg: 0, lockedKg: 0, status: 'Free', canGoTo: [], sourceId: f.id, note: [f.location, f.note].filter(Boolean).join(' · ') || null });
+    const cna = group === 'CUT_NOT_ASSIGNED';
+    const age = cna ? stockAgeDays(f.createdAt.toISOString(), todayIst) : null;
+    const aged = agedForDecision(age, s.cutUnassignedFlagDays);
+    rows.push({ key: `STORE|${f.id}`, group, orderId: null, poNumber: null, party: null, markNo: null, partCode: null, section: f.section || m?.label || f.sectionKey, lengthMm: f.lengthMm, pcs: f.qty, kg, stage: f.kind === 'OFFCUT' ? 'Offcut' : 'Uncut bar', marking: '–', markedPcs: 0, divertiblePcs: 0, divertibleKg: 0, lockedKg: 0, status: aged ? `Free · over ${s.cutUnassignedFlagDays} d – decide reuse or scrap` : 'Free', canGoTo: [], sourceId: f.id, note: [f.location, f.note].filter(Boolean).join(' · ') || null, ageDays: age, aged, stockSource: cna ? 'STORE_OFFCUT' : null, scrapRequestId: cna ? (scrapReq.get(`rm_store_stock:${f.id}`) ?? null) : null, keyway: isSquareBar(f.sectionKey, m?.sectionType) });
   }
   for (const c of cutPieces) {
     const m = kgpm.get(c.sectionKey);
     const kg = m ? r3((c.pcs * c.lengthMm * m.kgPerM.toNumber()) / 1000) : 0;
     items.push({ group: 'CUT_NOT_ASSIGNED', orderId: null, poNumber: null, party: null, kg, valueRs: stockValue(kg, secRate(c.sectionKey), true, s) });
-    rows.push({ key: `CUTPIECE|${c.id}`, group: 'CUT_NOT_ASSIGNED', orderId: null, poNumber: null, party: null, markNo: c.markNo, partCode: c.partCode, section: c.sectionLabel || m?.label || c.sectionKey, lengthMm: c.lengthMm, pcs: c.pcs, kg, stage: 'Cut piece', marking: c.markNo ? `Marked ${c.markNo}` : 'Not marked', markedPcs: c.markNo ? c.pcs : 0, divertiblePcs: 0, divertibleKg: 0, lockedKg: 0, status: c.physicalVerificationPending ? 'Free · physical verification pending' : 'Free', canGoTo: [], sourceId: c.id, note: [c.grade, c.heatNo && `heat ${c.heatNo}`, c.nablOpen && 'NABL to be arranged', c.location].filter(Boolean).join(' · ') || null });
+    const age = stockAgeDays(c.createdAt.toISOString(), todayIst);
+    const aged = agedForDecision(age, s.cutUnassignedFlagDays);
+    rows.push({ key: `CUTPIECE|${c.id}`, group: 'CUT_NOT_ASSIGNED', orderId: null, poNumber: null, party: null, markNo: c.markNo, partCode: c.partCode, section: c.sectionLabel || m?.label || c.sectionKey, lengthMm: c.lengthMm, pcs: c.pcs, kg, stage: 'Cut piece', marking: c.markNo ? `Marked ${c.markNo}` : 'Not marked', markedPcs: c.markNo ? c.pcs : 0, divertiblePcs: 0, divertibleKg: 0, lockedKg: 0, status: [c.physicalVerificationPending ? 'Free · physical verification pending' : 'Free', aged && `over ${s.cutUnassignedFlagDays} d – decide reuse or scrap`].filter(Boolean).join(' · '), canGoTo: [], sourceId: c.id, note: [c.grade, c.heatNo && `heat ${c.heatNo}`, c.nablOpen && 'NABL to be arranged', c.location].filter(Boolean).join(' · ') || null, ageDays: age, aged, stockSource: 'CUT_PIECE', scrapRequestId: scrapReq.get(`cut_piece_stock:${c.id}`) ?? null, keyway: isSquareBar(c.sectionKey, m?.sectionType) });
   }
 
   const tree = buildStockTree(items);
@@ -147,6 +157,11 @@ export async function summaryData(role: string): Promise<SummaryData> {
     progress: progress.sort((a, b) => (a.deliveryDue ?? '9999').localeCompare(b.deliveryDue ?? '9999')),
     log,
     pendingReassign,
+    cutFlagDays: s.cutUnassignedFlagDays,
+    cutAged: (() => {
+      const a = rows.filter((r) => r.aged);
+      return { rows: a.length, pcs: a.reduce((t, r) => t + r.pcs, 0), kg: r3(a.reduce((t, r) => t + r.kg, 0)) };
+    })(),
     settingsPending: pendingSettings.map((p) => p.label),
     readyDefinition: s.readyDefinition,
     valuation: s.valuation,

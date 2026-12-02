@@ -17,7 +17,8 @@ export type SatyaSettingKey =
   | 'CAPACITY_AMBER_PCT'
   | 'CAPACITY_RED_PCT'
   | 'STOCK_CUT_ALLOWANCE_MM'
-  | 'STOCK_MATCH_SAME_GRADE';
+  | 'STOCK_MATCH_SAME_GRADE'
+  | 'CUT_UNASSIGNED_FLAG_DAYS';
 
 type Kind = 'number' | 'bool' | 'text' | { choices: string[] };
 
@@ -39,6 +40,8 @@ export const SATYA_SETTING_DEFS: Record<SatyaSettingKey, { value: string; kind: 
   CAPACITY_RED_PCT: { value: '100', kind: 'number' },
   STOCK_CUT_ALLOWANCE_MM: { value: '3', kind: 'number' },
   STOCK_MATCH_SAME_GRADE: { value: 'true', kind: 'bool' },
+  // Stock mail 01-12-2026 19:45: "Cut – not assigned" pieces older than this are flagged to Puja (reuse or scrap).
+  CUT_UNASSIGNED_FLAG_DAYS: { value: '30', kind: 'number' },
 };
 
 export const isSatyaSettingKey = (k: unknown): k is SatyaSettingKey => typeof k === 'string' && k in SATYA_SETTING_DEFS;
@@ -60,6 +63,8 @@ export interface SatyaSettings {
   capacityRedPct: number;
   cutAllowanceMm: number;
   sameGrade: boolean;
+  /** Days after which a "Cut – not assigned" piece is flagged for a reuse / scrap decision. */
+  cutUnassignedFlagDays: number;
 }
 
 const num = (v: string | undefined, d: number) => {
@@ -88,6 +93,7 @@ export function parseSatyaSettings(rows: Partial<Record<string, string>>): Satya
     capacityRedPct: num(v('CAPACITY_RED_PCT'), 100),
     cutAllowanceMm: Math.max(0, num(v('STOCK_CUT_ALLOWANCE_MM'), 3)),
     sameGrade: bool(v('STOCK_MATCH_SAME_GRADE'), true),
+    cutUnassignedFlagDays: Math.max(1, num(v('CUT_UNASSIGNED_FLAG_DAYS'), 30)),
   };
 }
 

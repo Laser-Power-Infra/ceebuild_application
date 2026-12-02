@@ -15,7 +15,7 @@ export interface DrillItem {
   source: string;
 }
 
-export const HEAD_KEYS = ['RM', 'GALV', 'FAB_LABOUR', 'OVERHEAD', 'FREIGHT_IN', 'FREIGHT_OUT', 'TESTING', 'OTHER_PURCHASE', 'REWORK', 'INTEREST'] as const;
+export const HEAD_KEYS = ['RM', 'GALV', 'FAB_LABOUR', 'OVERHEAD', 'FREIGHT_IN', 'FREIGHT_OUT', 'TESTING', 'OTHER_PURCHASE', 'REWORK', 'INTEREST', 'BANK_CHARGES', 'BANK_INTEREST'] as const;
 export type HeadKey = (typeof HEAD_KEYS)[number];
 export const HEAD_LABEL: Record<HeadKey, string> = {
   RM: 'Raw material (Tally purchase via indent / PO + stock issues at weighted average)',
@@ -28,6 +28,8 @@ export const HEAD_LABEL: Record<HeadKey, string> = {
   OTHER_PURCHASE: 'Other purchases booked to the order (bought-out, N&B …)',
   REWORK: 'Rework (job work, transport)',
   INTEREST: 'Interest (cost × days blocked × rate)',
+  BANK_CHARGES: 'Bank / BG / LC charges (allocated to the order)',
+  BANK_INTEREST: 'Actual interest / discounting booked to the order',
 };
 
 export interface CostHead {
@@ -67,6 +69,8 @@ export interface OrderProfit {
   /** Sum of the heads that are known (for reference while incomplete). */
   knownCost: number;
   interestToDate: number | null;
+  /** Bank / BG / LC charges + actual interest allocated to the order (acc_bank_charges). */
+  bankCharges: number;
   estimateToComplete: number;
   projectedCost: number | null;
   costOfDispatched: number | null;
@@ -90,7 +94,7 @@ export interface FinanceOverview {
   asOf: string;
   tally: { code: string; label: string; rows: number; from: string | null; to: string | null; lastAt: string | null }[];
   tallyMissing: string[];
-  orders: (Pick<OrderProfit, 'orderId' | 'poNumber' | 'client' | 'project' | 'poValue' | 'actualCost' | 'knownCost' | 'costOfDispatched' | 'earnedProfit' | 'projectedProfit' | 'earnedVaPct' | 'projectedVaPct' | 'quotedVaPct' | 'flag' | 'interestToDate' | 'incomplete' | 'tallyMissing'> & { billed: number | null; collected: number | null; appNet: number })[];
+  orders: (Pick<OrderProfit, 'orderId' | 'poNumber' | 'client' | 'project' | 'poValue' | 'actualCost' | 'knownCost' | 'costOfDispatched' | 'earnedProfit' | 'projectedProfit' | 'earnedVaPct' | 'projectedVaPct' | 'quotedVaPct' | 'flag' | 'interestToDate' | 'bankCharges' | 'incomplete' | 'tallyMissing'> & { billed: number | null; collected: number | null; appNet: number })[];
   rollups: { project: RollUpRow[]; client: RollUpRow[]; company: RollUpRow[] } | null;
   rollupNote: string | null;
   trend: { month: string; billed: number; cost: number; collected: number; profit: number }[];

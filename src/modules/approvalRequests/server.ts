@@ -56,12 +56,12 @@ export async function createApprovalRequest(input: Record<string, unknown>, user
   const summary = requestSummary(type, payload);
   const open = await prisma.approvalRequest.findFirst({ where: { type, orderId, status: 'PENDING', summary } });
   if (open) throw new UserError(`The same request is already pending (#${open.id}).`);
-  const refId = type === 'LOT_DECISION' ? Number(payload.lotId) : null;
+  const refId = type === 'LOT_DECISION' ? Number(payload.lotId) : type === 'STOCK_SCRAP' ? Number(payload.stockId) : null;
   const r = await prisma.approvalRequest.create({
     data: {
       type,
       orderId,
-      refTable: type === 'LOT_DECISION' ? 'rm_receipt_lots' : type === 'PLAN_SETTINGS' ? 'plan_settings' : type === 'STOCK_ALLOCATION' ? 'stock_allocations' : orderId ? 'orders' : null,
+      refTable: type === 'LOT_DECISION' ? 'rm_receipt_lots' : type === 'STOCK_SCRAP' ? (payload.source === 'CUT_PIECE' ? 'cut_piece_stock' : 'rm_store_stock') : type === 'PLAN_SETTINGS' ? 'plan_settings' : type === 'STOCK_ALLOCATION' ? 'stock_allocations' : orderId ? 'orders' : null,
       refId,
       summary,
       payload: payload as Prisma.InputJsonValue,
@@ -119,6 +119,10 @@ async function apply(type: RequestType, orderId: number | null, p: Record<string
     case 'STOCK_REASSIGN': {
       const { applyReassign } = await import('@/modules/satya/server/reassign');
       return applyReassign(oid, p, remark, admin);
+    }
+    case 'STOCK_SCRAP': {
+      const { applyStockScrap } = await import('@/modules/satya/server/scrap');
+      return applyStockScrap(p, remark, admin);
     }
     case 'STOCK_ALLOCATION': {
       const { applyAllocation } = await import('@/modules/satya/server/openStock');

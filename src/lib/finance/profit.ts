@@ -319,3 +319,30 @@ export function monthTrend(entries: TrendEntry[]) {
   }
   return [...m.values()].sort((a, b) => (a.month < b.month ? -1 : 1)).map((g) => ({ month: g.month, billed: r2(g.billed), cost: r2(g.cost), collected: r2(g.collected), profit: r2(g.billed - g.cost) }));
 }
+
+// ---- Bank / BG / LC charges and actual interest allocated to orders (banking mail 01-12-2026 19:33:
+// "booked month-wise and allocated to orders, so order profit includes the actual interest and BG/LC charges").
+/** acc_bank_charges kinds that are interest (actual cost of money); the rest are bank / BG / LC charges. */
+export const BANK_INTEREST_KINDS = ['INTEREST', 'DISCOUNT_INTEREST', 'BOE_DISCOUNT'] as const;
+export const isBankInterestKind = (k: string) => (BANK_INTEREST_KINDS as readonly string[]).includes(k.toUpperCase());
+
+export interface BankChargeRow {
+  id: number;
+  date: string;
+  kind: string;
+  amount: number;
+  narration: string | null;
+  instrument: string | null;
+}
+
+/** Splits an order's allocated bank rows into charges (BG commission, LC, processing …) and actual interest. */
+export function splitBankCharges(rows: BankChargeRow[]): { charges: BankChargeRow[]; interest: BankChargeRow[]; chargesTotal: number; interestTotal: number } {
+  const charges = rows.filter((r) => !isBankInterestKind(r.kind));
+  const interest = rows.filter((r) => isBankInterestKind(r.kind));
+  return { charges, interest, chargesTotal: r2(charges.reduce((a, r) => a + r.amount, 0)), interestTotal: r2(interest.reduce((a, r) => a + r.amount, 0)) };
+}
+
+/** Notional interest (INTEREST_PCT × days) still counted once actual interest is booked to the order: actual replaces the same amount (no double count). */
+export function notionalAfterActual(notional: number, actual: number): number {
+  return r2(Math.max(0, notional - Math.max(0, actual)));
+}

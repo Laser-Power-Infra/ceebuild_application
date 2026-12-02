@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/modules/rm/ui/parts';
 import { DrawingLink, StatusPill, TemplateBreadcrumb, TemplateTable, TemplateTile, type Crumb, type TemplateRow } from '@/components/ui/templateF';
 import { fmtKg, fmtMt, toneOf, type TColumn, type TileDef, type Tone } from '@/lib/ui/templateF';
-import { requestReassignAction, runInspectionTriggersAction, setVehicleLoadAction } from '@/app/actions/satya';
+import { requestReassignAction, requestStockScrapAction, runInspectionTriggersAction, setVehicleLoadAction } from '@/app/actions/satya';
 import type { StockGroup, TreeNode } from '@/lib/satya/stock';
 import type { SectionListRow, SummaryData } from '../types';
 
@@ -35,6 +35,7 @@ const SECTION_COLS: TColumn[] = [
   { key: 'pcs', label: 'Pcs', align: 'right', filter: false },
   { key: 'kg', label: 'Kg', align: 'right', filter: false },
   { key: 'stage', label: 'Stage' },
+  { key: 'age', label: 'Age (days)', align: 'right', filter: false },
   { key: 'marking', label: 'Marking (done/not)' },
   { key: 'canGoTo', label: 'Can go to (orders with same part code)', filter: false },
   { key: 'status', label: 'Status' },
@@ -66,6 +67,8 @@ export function SummaryPage({ data, startNow }: { data: SummaryData; startNow?: 
   const [party, setParty] = useState<string | null>(null);
   const [mode, setMode] = useState<'ALL' | 'DIVERTIBLE' | 'LOCKED'>('ALL');
   const [reassign, setReassign] = useState<SectionListRow | null>(null);
+  const [scrap, setScrap] = useState<SectionListRow | null>(null);
+  const [agedOnly, setAgedOnly] = useState(false);
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
   const g = data.tree.groups.find((x) => x.key === group) ?? null;
@@ -80,9 +83,10 @@ export function SummaryPage({ data, startNow }: { data: SummaryData; startNow?: 
         if (party && r.party !== party) return false;
         if (mode === 'DIVERTIBLE' && r.divertibleKg <= 0) return false;
         if (mode === 'LOCKED' && r.lockedKg <= 0) return false;
+        if (agedOnly && !r.aged) return false;
         return true;
       }),
-    [data.rows, group, party, mode],
+    [data.rows, group, party, mode, agedOnly],
   );
   const cards = useMemo(() => {
     const a = rows.filter((r) => r.orderId !== null);
@@ -109,6 +113,7 @@ export function SummaryPage({ data, startNow }: { data: SummaryData; startNow?: 
       pcs: r.pcs || null,
       kg: Math.round(r.kg),
       stage: r.stage,
+      age: r.ageDays ?? null,
       marking: markingDone(r.marking),
       canGoTo: r.canGoTo.map((t) => `${t.poNumber} ${t.markNo} (${t.openPcs})`).join(', '),
       status: r.status,
@@ -134,6 +139,7 @@ export function SummaryPage({ data, startNow }: { data: SummaryData; startNow?: 
         </span>
       ),
       kg: Math.round(r.kg).toLocaleString('en-IN'),
+      age: r.ageDays === null || r.ageDays === undefined ? '–' : <span className={r.aged ? 'font-bold text-amber-800' : ''} title={r.aged ? `Over ${data.cutFlagDays} days in "Cut – not assigned" – decide reuse or scrap` : undefined}>{r.ageDays}</span>,
       marking: r.marking === '–' ? '–' : <StatusPill status={r.marking} tone={r.marking.startsWith('Marked') ? 'ok' : 'due'} />,
       canGoTo: <span className="text-xs">{r.canGoTo.length ? r.canGoTo.map((t) => `${t.poNumber} ${t.markNo} (${t.openPcs})`).join(', ') : '–'}</span>,
       status: <StatusPill status={r.status} tone={statusTone(r.status)} />,
@@ -145,6 +151,15 @@ export function SummaryPage({ data, startNow }: { data: SummaryData; startNow?: 
             Request reassign
           </button>
         )}
+        {data.canEdit && r.stockSource && r.sourceId !== null && (r.scrapRequestId ? (
+          <span className="text-[11px] text-amber-800">Scrap request #{r.scrapRequestId} with Puja</span>
+        ) : r.keyway ? (
+          <span className="text-[11px] text-slate-500" title="Square bar pieces are never scrap">Keyway bin (G.M. Dalui)</span>
+        ) : (
+          <button type="button" className="rounded border border-rose-300 bg-white px-2 py-0.5 text-xs font-semibold text-rose-700 hover:bg-rose-50" onClick={() => setScrap(r)} title="Needs Puja's approval">
+            Scrap
+          </button>
+        ))}
         <DrawingLink orderId={r.orderId} mark={r.markNo} label="Open drawing" />
       </span>
     ),
@@ -223,6 +238,17 @@ export function SummaryPage({ data, startNow }: { data: SummaryData; startNow?: 
         <p className="text-xs text-amber-700">
           Interim settings pending Puja&apos;s confirmation: {data.settingsPending.join(' · ')}. &quot;Ready&quot; = {data.readyDefinition === 'GALVANISED' ? 'back from the galvaniser' : 'galvanised and post-galvanising checks passed'}
           {money ? `; stock valued at ${data.valuation === 'RM_RATE' ? 'RM purchase rate only' : 'RM rate + processing cost to date'}` : ''}.
+        </p>
+      )}
+      {data.cutAged.rows > 0 && (
+        <button type="button" onClick={() => { setGroup('CUT_NOT_ASSIGNED'); setParty(null); setAgedOnly(true); }} className="flex w-full flex-wrap items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-left text-sm font-semibold text-amber-900 hover:bg-amber-100">
+          Decide: reuse or scrap – {data.cutAged.rows} row{data.cutAged.rows === 1 ? '' : 's'} ({data.cutAged.pcs} pcs, {Math.round(data.cutAged.kg).toLocaleString('en-IN')} kg) in &quot;Cut – not assigned&quot; for more than {data.cutFlagDays} days
+          <span className="text-xs font-normal text-amber-800">(show them →)</span>
+        </button>
+      )}
+      {agedOnly && (
+        <p className="text-xs text-amber-800">
+          Showing only rows over {data.cutFlagDays} days. <button type="button" className="underline" onClick={() => setAgedOnly(false)}>Show all</button>
         </p>
       )}
       {startNow && startNow.orders > 0 && (
@@ -346,6 +372,17 @@ export function SummaryPage({ data, startNow }: { data: SummaryData; startNow?: 
         <TemplateTable columns={LOG_COLS} rows={logRows} money={money} exportName="Execution plan log" searchPlaceholder="Search order, kind, message" pageSize={50} empty="Nothing logged yet." />
       </Card>
 
+      {scrap && (
+        <ScrapModal
+          row={scrap}
+          onClose={() => setScrap(null)}
+          onDone={(t) => {
+            setScrap(null);
+            setMsg(t);
+            router.refresh();
+          }}
+        />
+      )}
       {reassign && (
         <ReassignModal
           row={reassign}
@@ -406,6 +443,47 @@ function ReassignModal({ row, onClose, onDone }: { row: SectionListRow; onClose:
             Cancel
           </Button>
           <Button type="submit" disabled={busy || !target}>
+            {busy ? 'Sending…' : 'Send to Puja'}
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function ScrapModal({ row, onClose, onDone }: { row: SectionListRow; onClose: () => void; onDone: (msg: string) => void }) {
+  const [pcs, setPcs] = useState(String(row.pcs));
+  const [reason, setReason] = useState(row.aged ? `Not reused for ${row.ageDays} days in "Cut – not assigned".` : '');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  return (
+    <Modal title={`Scrap ${row.section}${row.lengthMm ? ` · ${row.lengthMm} mm` : ''} – needs Puja's approval`} onClose={onClose}>
+      <form
+        className="flex flex-col gap-3"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setBusy(true);
+          const r = await requestStockScrapAction({ source: row.stockSource, stockId: row.sourceId, pcs: Number(pcs), reason });
+          setBusy(false);
+          if (!r.success) return setError(r.error);
+          onDone(`Scrap request #${r.data.id} sent to Puja. The pieces stay in stock until approved.`);
+        }}
+      >
+        <div>
+          <label className={labelCls}>Pieces (in stock {row.pcs}{row.ageDays !== null && row.ageDays !== undefined ? `, ${row.ageDays} days unassigned` : ''})</label>
+          <input className={fieldCls} type="number" min={1} max={row.pcs} value={pcs} onChange={(e) => setPcs(e.target.value)} />
+        </div>
+        <div>
+          <label className={labelCls}>Reason (goes to Puja and the log)</label>
+          <textarea className={fieldCls} rows={3} minLength={5} required value={reason} onChange={(e) => setReason(e.target.value)} />
+        </div>
+        <p className="text-xs text-slate-500">On approval the pieces leave the stock and their weight is booked to the scrap yard. Square bar pieces are never scrap (keyway bin for G.M. Dalui).</p>
+        <FormError error={error} />
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={busy}>
             {busy ? 'Sending…' : 'Send to Puja'}
           </Button>
         </div>

@@ -91,7 +91,7 @@ export function FinanceOverviewPage() {
         )}
       </Card>
       <Card title={`Orders (${d.orders.length})`} actions={<input aria-label="Search orders" className="rounded border border-slate-300 px-2 py-1 text-xs" placeholder="Search PO / client / project" value={q} onChange={(e) => setQ(e.target.value)} />}>
-        <Table head={['PO', 'Client', 'Project', 'PO value', 'Billed', 'Collected', 'Actual cost', 'Interest', 'Earned profit', 'Projected profit', 'VA quoted', 'VA actual', 'Flag', 'App estimate net']}>
+        <Table head={['PO', 'Client', 'Project', 'PO value', 'Billed', 'Collected', 'Actual cost', 'Interest', 'Bank / BG / LC', 'Earned profit', 'Projected profit', 'VA quoted', 'VA actual', 'Flag', 'App estimate net']}>
           {orders.map((o) => (
             <tr key={o.orderId} className="border-t border-slate-100">
               <td className="whitespace-nowrap px-2 py-1"><Link className="text-blue-700 underline" href={`/finance/orders/${o.orderId}`}>{o.poNumber}</Link></td>
@@ -102,6 +102,7 @@ export function FinanceOverviewPage() {
               <td className="px-2 text-right tabular-nums">{rs(o.collected)}</td>
               <td className="px-2 text-right tabular-nums" title={o.actualCost === null ? `Known so far Rs ${rs(o.knownCost)}` : undefined}>{rs(o.actualCost)}</td>
               <td className="px-2 text-right tabular-nums">{rs(o.interestToDate)}</td>
+              <td className="px-2 text-right tabular-nums" title="Bank / BG / LC charges + actual interest allocated to the order (Accounts → Banking); included in actual cost">{rs(o.bankCharges)}</td>
               <td className={`px-2 text-right tabular-nums ${(o.earnedProfit ?? 0) < 0 ? 'text-rose-700' : ''}`}>{rs(o.earnedProfit)}</td>
               <td className={`px-2 text-right tabular-nums ${(o.projectedProfit ?? 0) < 0 ? 'text-rose-700' : ''}`}>{rs(o.projectedProfit)}</td>
               <td className="px-2 text-right">{pct(o.quotedVaPct)}</td>

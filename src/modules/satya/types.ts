@@ -25,6 +25,16 @@ export interface SectionListRow {
   /** Store stock row / cut piece row id for free stock rows. */
   sourceId: number | null;
   note: string | null;
+  /** "Cut – not assigned" rows: days since the row was entered (null for other groups). */
+  ageDays?: number | null;
+  /** Older than CUT_UNASSIGNED_FLAG_DAYS: decide reuse or scrap. */
+  aged?: boolean;
+  /** Free stock source for the Scrap request (CUT_PIECE = cut_piece_stock, STORE_OFFCUT = rm_store_stock). */
+  stockSource?: 'CUT_PIECE' | 'STORE_OFFCUT' | null;
+  /** Pending STOCK_SCRAP request id on this row. */
+  scrapRequestId?: number | null;
+  /** Square bar (keyway bin) – never scrap. */
+  keyway?: boolean;
 }
 
 export interface ProgressRow {
@@ -67,6 +77,9 @@ export interface SummaryData {
   progress: ProgressRow[];
   log: ExecLogRow[];
   pendingReassign: number;
+  /** "Cut – not assigned" ageing (stock mail 01-12-2026): flag after this many days, rows over it. */
+  cutFlagDays: number;
+  cutAged: { rows: number; pcs: number; kg: number };
   settingsPending: string[];
   readyDefinition: string;
   valuation: string;

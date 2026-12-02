@@ -44,9 +44,11 @@ function InstrumentFields({ i }: { i?: Inst }) {
 
 export default async function Page({ searchParams }: { searchParams: SP }) {
   const role = await pageRequires('billing.view');
-  const { msg } = await readSP(searchParams);
+  const sp = await readSP(searchParams);
+  const { msg } = sp;
+  const focusCharge = Number(sp.get('charge')) > 0 ? Number(sp.get('charge')) : null;
   const edit = can(role, 'accounts.edit');
-  const [pos, reg, charges, lines] = await Promise.all([bankPosition(), instrumentRegister(), bankCharges(), statementLines()]);
+  const [pos, reg, charges, lines] = await Promise.all([bankPosition(), instrumentRegister(), bankCharges(focusCharge), statementLines()]);
   const acctName = new Map(pos.rows.map((r) => [r.id, r.name]));
   const t = today();
   const unmatched = lines.filter((l) => l.status === 'UNMATCHED');
@@ -198,7 +200,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
           <div className="xl:col-span-2">
             <Tbl head={['Date', 'Kind', 'Instrument', 'Order', 'Amount', 'GST', 'Narration', '']} empty={charges.list.length ? false : 'No charges entered.'}>
               {charges.list.map((c) => (
-                <tr key={c.id}>
+                <tr key={c.id} id={`charge-${c.id}`} className="scroll-mt-20 target:bg-amber-50">
                   <Td>{c.date}</Td>
                   <Td>{c.kind}</Td>
                   <Td>{c.instrument ?? '–'}</Td>
