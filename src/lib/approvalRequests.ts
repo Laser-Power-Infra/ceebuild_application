@@ -1,7 +1,7 @@
 // Production approval requests (Puja 28-11-2026, Satya's Production role): the approvals that stay with
 // Admin; Production can only request them. Pure: types, labels and payload validation.
 
-export const REQUEST_TYPES = ['LOT_DECISION', 'NOT_TO_BE_CUT', 'REPLAN', 'SECTION_SUBSTITUTION', 'ORDER_CANCEL', 'QTY_CUT', 'PLAN_SETTINGS'] as const;
+export const REQUEST_TYPES = ['LOT_DECISION', 'NOT_TO_BE_CUT', 'REPLAN', 'SECTION_SUBSTITUTION', 'ORDER_CANCEL', 'QTY_CUT', 'PLAN_SETTINGS', 'MACHINE_CAPACITY', 'INSTRUMENT_ADD'] as const;
 export type RequestType = (typeof REQUEST_TYPES)[number];
 
 export const REQUEST_LABELS: Record<RequestType, string> = {
@@ -12,6 +12,8 @@ export const REQUEST_LABELS: Record<RequestType, string> = {
   ORDER_CANCEL: 'Order cancellation',
   QTY_CUT: 'Order quantity reduction',
   PLAN_SETTINGS: 'Planning Settings change',
+  MACHINE_CAPACITY: 'Machine capacity (section band) change',
+  INSTRUMENT_ADD: 'Add instrument to the Lab & Instruments master',
 };
 
 export const REQUEST_STATUS = ['PENDING', 'APPROVED', 'REJECTED', 'WITHDRAWN', 'FAILED'] as const;
@@ -24,7 +26,7 @@ const txt = (v: unknown) => String(v ?? '').trim();
 
 /** Problem with a request's payload, or null. Every type that changes an order needs orderId. */
 export function payloadProblem(type: RequestType, p: P, orderId: number | null): string | null {
-  const needOrder = type !== 'PLAN_SETTINGS';
+  const needOrder = type !== 'PLAN_SETTINGS' && type !== 'MACHINE_CAPACITY' && type !== 'INSTRUMENT_ADD';
   if (needOrder && !orderId) return 'The order is missing.';
   switch (type) {
     case 'LOT_DECISION':
@@ -50,6 +52,12 @@ export function payloadProblem(type: RequestType, p: P, orderId: number | null):
     case 'PLAN_SETTINGS':
       if (!p.changes || typeof p.changes !== 'object' || !Object.keys(p.changes as P).length) return 'No setting changed.';
       return null;
+    case 'MACHINE_CAPACITY':
+      if (!posInt(p.bandId)) return 'The proposed capacity band is missing.';
+      return null;
+    case 'INSTRUMENT_ADD':
+      if (!posInt(p.instrumentId)) return 'The instrument is missing.';
+      return null;
   }
 }
 
@@ -72,5 +80,9 @@ export function requestSummary(type: RequestType, p: P): string {
       return `Settings: ${Object.entries((p.changes ?? {}) as P)
         .map(([k, v]) => `${k} = ${String(v)}`)
         .join(', ')}`.slice(0, 300);
+    case 'MACHINE_CAPACITY':
+      return `${txt(p.machine)} · ${txt(p.band)}: ${txt(p.capacity)}${txt(p.previous) ? ` (was ${txt(p.previous)})` : ' (new band)'}`.slice(0, 300);
+    case 'INSTRUMENT_ADD':
+      return `${txt(p.instrumentNo)} ${txt(p.name)}${txt(p.slNo) ? ` (Sl. ${txt(p.slNo)})` : ''}`.trim().slice(0, 300);
   }
 }

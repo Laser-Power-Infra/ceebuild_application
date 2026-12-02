@@ -1,5 +1,7 @@
 import type { LucideIcon } from 'lucide-react';
 import {
+  BookOpen,
+  Clock,
   FileCheck,
   Archive,
   Building,
@@ -112,6 +114,14 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: 'galv-lots', label: 'Galvanising Lots & Zinc', icon: Layers, href: '/execution/galvanising', sub: 'Entry' },
       { key: 'packing-lists', label: 'Packing & Weight Lists', icon: PackageCheck, href: '/execution/packing', sub: 'Entry' },
       { key: 'machines', label: 'Machines', icon: Wrench, href: '/admin/machines', sub: 'Entry' },
+      // Factory floor (spec 7B, 02-12-2026)
+      { key: 'factory-hourly', label: 'Hourly Machine Entry', icon: Clock, href: '/factory/hourly', sub: 'Floor' },
+      { key: 'factory-capacity', label: 'Machine Capacity (section bands)', icon: Gauge, href: '/factory/capacity', sub: 'Floor' },
+      { key: 'factory-dimension', label: 'Random Dimension Checks', icon: Ruler, href: '/factory/dimension-checks', sub: 'Floor' },
+      { key: 'factory-maintenance', label: 'Maintenance (job card, breakdowns)', icon: Wrench, href: '/factory/maintenance', sub: 'Floor' },
+      { key: 'factory-lab', label: 'Lab Basics Checklist', icon: ClipboardCheck, href: '/factory/lab', sub: 'Lab' },
+      { key: 'factory-manual', label: 'Lot Test Manual (EN / বাং / हिं)', icon: BookOpen, href: '/factory/lot-test-manual', sub: 'Lab' },
+      { key: 'factory-settings', label: 'Factory Settings', icon: Settings2, href: '/factory/settings', roles: ['Admin'], sub: 'Floor' },
     ],
   },
   {
@@ -119,7 +129,7 @@ export const NAV_GROUPS: NavGroup[] = [
     label: 'Quality',
     items: [
       { key: 'quality-registers', label: 'Stage / Galv / Inspection registers', icon: ClipboardCheck, href: '/execution?view=quality' },
-      { key: 'qa-instruments', label: 'Calibration Register (F-09)', icon: Ruler, href: '/production/instruments' },
+      { key: 'qa-instruments', label: 'Lab & Instruments – Calibration (F-09)', icon: Ruler, href: '/production/instruments' },
       { key: 'qa-ncr', label: 'NCR Register (F-10)', icon: Ruler, href: '/production/ncr' },
       { key: 'qa-checks', label: 'QA Check Lines (limits)', icon: Ruler, href: '/production/qa-checks' },
     ],

@@ -1,0 +1,257 @@
+import 'server-only';
+import type { Prisma } from '@prisma/client';
+import { prisma } from '@/lib/prisma';
+import type { AuthUser } from '@/lib/auth/server';
+import { UserError } from '@/lib/actionResult';
+import { istClock } from '@/lib/factory/hourly';
+import { efficiency, minutesBetween, nextTicketNo, pmDueLines } from '@/lib/factory/maintenance';
+import { d10, isoDate, logEdit, obj, optInt, reqNum, str } from '@/modules/registers/server/parse';
+import { getFactorySettings } from './settings';
+
+// Maintenance (spec 7B): PM templates by machine type, a daily job card to ONE maintenance person (time per
+// task recorded -> efficiency), breakdown tickets = the existing breakdown log (machine_breakdowns) extended.
+
+const day = (s: string) => new Date(`${s}T00:00:00Z`);
+
+// ---------------------------------------------------------------- PM templates
+
+export async function listPmTemplates() {
+  return prisma.pmTemplate.findMany({ orderBy: [{ active: 'desc' }, { machineType: 'asc' }, { sortOrder: 'asc' }, { id: 'asc' }] });
+}
+
+export async function savePmTemplate(raw: unknown, user: AuthUser) {
+  const i = obj(raw);
+  const id = i.id ? Number(i.id) : null;
+  const machineType = String(i.machineType ?? '').trim().toUpperCase().slice(0, 40);
+  const task = str(i.task, 300);
+  if (!machineType || !task) throw new UserError('Machine type and task are required.');
+  const data = {
+    machineType,
+    task,
+    frequencyDays: reqNum(i.frequencyDays, 'Every (days)', { min: 1, max: 366 }),
+    stdMinutes: reqNum(i.stdMinutes, 'Standard minutes', { min: 1, max: 1440 }),
+    sortOrder: optInt(i.sortOrder, 'Sort') ?? 0,
+    active: !(i.active === false || i.active === 'false'),
+    updatedByName: user.name,
+  };
+  return prisma.$transaction(async (tx) => {
+    if (id) {
+      const before = await tx.pmTemplate.findUnique({ where: { id } });
+      if (!before) throw new UserError('Template not found.');
+      await tx.pmTemplate.update({ where: { id }, data });
+      await logEdit(tx, user, 'pm_templates', id, 'ALL_FIELDS', { machineType: before.machineType, task: before.task, frequencyDays: before.frequencyDays, stdMinutes: before.stdMinutes, active: before.active }, data);
+      return { id };
+    }
+    const row = await tx.pmTemplate.create({ data });
+    await logEdit(tx, user, 'pm_templates', row.id, 'ALL_FIELDS', 'NONE (New Record)', data);
+    return { id: row.id };
+  });
+}
+
+// ---------------------------------------------------------------- daily job card
+
+/** The job card of a date with its lines and efficiency. */
+export async function getJobCard(dateRaw?: string) {
+  const date = isoDate(dateRaw) ?? istClock(new Date()).date;
+  const card = await prisma.maintenanceJobCard.findFirst({ where: { cardDate: day(date), deletedAt: null }, include: { lines: { orderBy: { id: 'asc' } } } });
+  const machines = await prisma.machine.findMany({ select: { id: true, code: true } });
+  const code = new Map(machines.map((m) => [m.id, m.code]));
+  const s = await getFactorySettings();
+  if (!card) return { date, card: null, maintenancePerson: s.maintenancePerson };
+  return {
+    date,
+    maintenancePerson: s.maintenancePerson,
+    card: {
+      id: card.id,
+      assignee: card.assignee,
+      status: card.status,
+      remarks: card.remarks,
+      efficiency: efficiency(card.lines),
+      lines: card.lines.map((l) => ({
+        id: l.id,
+        machine: l.machineId ? (code.get(l.machineId) ?? `#${l.machineId}`) : '–',
+        kind: l.kind,
+        task: l.task,
+        stdMinutes: l.stdMinutes,
+        startedAt: l.startedAt?.toISOString() ?? null,
+        finishedAt: l.finishedAt?.toISOString() ?? null,
+        actualMinutes: l.actualMinutes,
+        done: l.done,
+        remarks: l.remarks,
+      })),
+    },
+  };
+}
+
+/**
+ * Create the day's job card for the maintenance person: PM tasks due (by template frequency and the last
+ * time each was done) + open breakdown tickets not on an open card. One card per date.
+ */
+export async function generateJobCard(raw: unknown, user: AuthUser) {
+  const i = obj(raw);
+  const date = isoDate(i.date) ?? istClock(new Date()).date;
+  const s = await getFactorySettings();
+  const assignee = str(i.assignee, 100) ?? s.maintenancePerson;
+  if (!assignee) throw new UserError('Set the maintenance person (Factory Settings) or type the name.');
+  const exists = await prisma.maintenanceJobCard.findFirst({ where: { cardDate: day(date) } });
+  if (exists && !exists.deletedAt) throw new UserError(`The job card for ${date} already exists.`);
+  const [machines, templates, done, bds, onCards] = await Promise.all([
+    prisma.machine.findMany({ where: { active: true }, select: { id: true, code: true, operation: true, eqptType: true }, orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }] }),
+    prisma.pmTemplate.findMany({ where: { active: true }, orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }] }),
+    prisma.maintenanceJobLine.findMany({ where: { done: true, templateId: { not: null }, card: { deletedAt: null } }, select: { machineId: true, templateId: true, card: { select: { cardDate: true } } } }),
+    prisma.machineBreakdown.findMany({ where: { toAt: null, deletedAt: null }, select: { id: true, machineId: true, reason: true, ticketNo: true } }),
+    prisma.maintenanceJobLine.findMany({ where: { breakdownId: { not: null }, done: false, card: { deletedAt: null } }, select: { breakdownId: true } }),
+  ]);
+  const last = new Map<string, string>();
+  for (const l of done) {
+    const k = `${l.machineId}|${l.templateId}`;
+    const d = d10(l.card.cardDate)!;
+    if (!last.has(k) || last.get(k)! < d) last.set(k, d);
+  }
+  const pm = pmDueLines(machines, templates, last, date);
+  const code = new Map(machines.map((m) => [m.id, m.code]));
+  const taken = new Set(onCards.map((x) => x.breakdownId));
+  const bdLines = bds.filter((b) => !taken.has(b.id)).map((b) => ({ machineId: b.machineId, breakdownId: b.id, kind: 'BREAKDOWN', task: `${code.get(b.machineId) ?? ''}: ${b.ticketNo ?? 'Breakdown'} – ${b.reason}`.trim(), stdMinutes: null }));
+  return prisma.$transaction(async (tx) => {
+    if (exists?.deletedAt) await tx.maintenanceJobCard.delete({ where: { id: exists.id } });
+    const card = await tx.maintenanceJobCard.create({
+      data: {
+        cardDate: day(date),
+        assignee,
+        createdByName: user.name,
+        lines: { create: [...bdLines, ...pm.map((p) => ({ machineId: p.machineId, templateId: p.templateId, kind: 'PM', task: p.task, stdMinutes: p.stdMinutes }))] },
+      },
+    });
+    await logEdit(tx, user, 'maintenance_job_cards', card.id, 'CREATED', null, { date, assignee, pm: pm.length, breakdowns: bdLines.length });
+    return { id: card.id, lines: pm.length + bdLines.length };
+  });
+}
+
+/** Start / finish / done on a job card line. Finish records the actual minutes (efficiency). */
+export async function updateJobLine(id: number, raw: unknown, user: AuthUser) {
+  const i = obj(raw);
+  const action = String(i.action ?? '');
+  return prisma.$transaction(async (tx) => {
+    const l = await tx.maintenanceJobLine.findUnique({ where: { id }, include: { card: { select: { deletedAt: true } } } });
+    if (!l || l.card.deletedAt) throw new UserError('Line not found.');
+    const now = new Date();
+    let data: Prisma.MaintenanceJobLineUpdateInput;
+    if (action === 'start') {
+      if (l.startedAt) throw new UserError('Already started.');
+      data = { startedAt: now };
+    } else if (action === 'finish') {
+      if (!l.startedAt) throw new UserError('Start the task first.');
+      data = { finishedAt: now, actualMinutes: Math.max(1, minutesBetween(l.startedAt, now)), done: true, remarks: str(i.remarks, 300) ?? l.remarks };
+    } else if (action === 'manual') {
+      const mins = reqNum(i.actualMinutes, 'Actual minutes', { min: 1, max: 1440 });
+      data = { actualMinutes: mins, done: true, finishedAt: l.finishedAt ?? now, remarks: str(i.remarks, 300) ?? l.remarks };
+    } else if (action === 'reopen') {
+      data = { done: false, finishedAt: null, actualMinutes: null };
+    } else throw new UserError('Unknown action.');
+    await tx.maintenanceJobLine.update({ where: { id }, data });
+    await logEdit(tx, user, 'maintenance_job_lines', id, action, { done: l.done, actualMinutes: l.actualMinutes }, { ...(data as Record<string, unknown>) });
+    const open = await tx.maintenanceJobLine.count({ where: { cardId: l.cardId, done: false } });
+    await tx.maintenanceJobCard.update({ where: { id: l.cardId }, data: { status: open ? 'OPEN' : 'DONE' } });
+    return { id };
+  });
+}
+
+/** Maintenance efficiency per person over a period (Σ std / Σ actual on done lines). */
+export async function maintenanceEfficiency(from: string, to: string) {
+  const cards = await prisma.maintenanceJobCard.findMany({ where: { cardDate: { gte: day(from), lte: day(to) }, deletedAt: null }, include: { lines: true } });
+  const by = new Map<string, { done: boolean; stdMinutes: number | null; actualMinutes: number | null }[]>();
+  for (const c of cards) by.set(c.assignee, [...(by.get(c.assignee) ?? []), ...c.lines]);
+  return [...by.entries()].map(([person, lines]) => ({ person, tasks: lines.length, done: lines.filter((l) => l.done).length, ...efficiency(lines) }));
+}
+
+// ---------------------------------------------------------------- breakdown tickets (machine_breakdowns)
+
+async function newTicketNo(tx: Prisma.TransactionClient, at: Date) {
+  const year = Number(istClock(at).date.slice(0, 4));
+  const rows = await tx.machineBreakdown.findMany({ where: { ticketNo: { startsWith: `BD-${year}-` } }, select: { ticketNo: true } });
+  return nextTicketNo(rows.map((r) => r.ticketNo), year);
+}
+
+/** Opened by an hourly entry "Idle – breakdown" when the machine has no open breakdown. */
+export async function openTicketFromHourly(tx: Prisma.TransactionClient, machineId: number, reason: string, fromAt: Date, user: AuthUser): Promise<number> {
+  const open = await tx.machineBreakdown.findFirst({ where: { machineId, toAt: null, deletedAt: null }, select: { id: true } });
+  if (open) return open.id;
+  const ticketNo = await newTicketNo(tx, fromAt);
+  const b = await tx.machineBreakdown.create({ data: { machineId, fromAt, reason, ticketNo, status: 'OPEN', priority: 'HIGH', source: 'HOURLY', createdByName: user.name } });
+  await logEdit(tx, user, 'machine_breakdowns', b.id, 'CREATED', null, { ticketNo, machineId, reason, source: 'HOURLY' });
+  return b.id;
+}
+
+export async function listTickets(status: 'OPEN' | 'ALL' = 'OPEN') {
+  const rows = await prisma.machineBreakdown.findMany({ where: { deletedAt: null, ...(status === 'OPEN' ? { toAt: null } : {}) }, orderBy: { fromAt: 'desc' }, take: 200 });
+  const machines = await prisma.machine.findMany({ select: { id: true, code: true } });
+  const code = new Map(machines.map((m) => [m.id, m.code]));
+  const now = Date.now();
+  return rows.map((b) => ({
+    id: b.id,
+    ticketNo: b.ticketNo ?? `#${b.id}`,
+    machine: code.get(b.machineId) ?? `#${b.machineId}`,
+    machineId: b.machineId,
+    fromAt: b.fromAt.toISOString(),
+    toAt: b.toAt?.toISOString() ?? null,
+    hours: Math.round((((b.toAt?.getTime() ?? now) - b.fromAt.getTime()) / 3_600_000) * 10) / 10,
+    reason: b.reason,
+    status: b.toAt ? 'CLOSED' : (b.status ?? 'OPEN'),
+    priority: b.priority,
+    assignedTo: b.assignedTo,
+    rootCause: b.rootCause,
+    actionTaken: b.actionTaken,
+    sparesUsed: b.sparesUsed,
+    source: b.source,
+    createdByName: b.createdByName,
+  }));
+}
+
+/** Raise a breakdown ticket (shop floor). */
+export async function raiseTicket(raw: unknown, user: AuthUser) {
+  const i = obj(raw);
+  const machineId = reqNum(i.machineId, 'Machine', { min: 1 });
+  const reason = str(i.reason, 300);
+  if (!reason) throw new UserError('Reason is required.');
+  const priority = ['HIGH', 'NORMAL', 'LOW'].includes(String(i.priority)) ? String(i.priority) : 'NORMAL';
+  return prisma.$transaction(async (tx) => {
+    const m = await tx.machine.findUnique({ where: { id: machineId }, select: { code: true } });
+    if (!m) throw new UserError('Machine not found.');
+    if (await tx.machineBreakdown.findFirst({ where: { machineId, toAt: null, deletedAt: null }, select: { id: true } })) throw new UserError(`${m.code} already has an open breakdown ticket.`);
+    const fromAt = new Date();
+    const ticketNo = await newTicketNo(tx, fromAt);
+    const assignedTo = str(i.assignedTo, 100);
+    const b = await tx.machineBreakdown.create({ data: { machineId, fromAt, reason, ticketNo, priority, assignedTo, status: assignedTo ? 'ASSIGNED' : 'OPEN', source: 'TICKET', createdByName: user.name } });
+    await logEdit(tx, user, 'machine_breakdowns', b.id, 'CREATED', null, { ticketNo, machine: m.code, reason, priority, assignedTo });
+    return { id: b.id, ticketNo };
+  });
+}
+
+export async function assignTicket(id: number, raw: unknown, user: AuthUser) {
+  const assignedTo = str(obj(raw).assignedTo, 100);
+  if (!assignedTo) throw new UserError('Give the maintenance person.');
+  return prisma.$transaction(async (tx) => {
+    const b = await tx.machineBreakdown.findUnique({ where: { id } });
+    if (!b || b.deletedAt) throw new UserError('Ticket not found.');
+    if (b.toAt) throw new UserError('Ticket is closed.');
+    await tx.machineBreakdown.update({ where: { id }, data: { assignedTo, status: 'ASSIGNED' } });
+    await logEdit(tx, user, 'machine_breakdowns', id, 'assigned_to', b.assignedTo, assignedTo);
+    return { id };
+  });
+}
+
+/** Close: machine back in service now, with root cause / action / spares. */
+export async function closeTicket(id: number, raw: unknown, user: AuthUser) {
+  const i = obj(raw);
+  const actionTaken = str(i.actionTaken, 300);
+  if (!actionTaken) throw new UserError('Write the action taken.');
+  return prisma.$transaction(async (tx) => {
+    const b = await tx.machineBreakdown.findUnique({ where: { id } });
+    if (!b || b.deletedAt) throw new UserError('Ticket not found.');
+    if (b.toAt) throw new UserError('Ticket is already closed.');
+    const toAt = new Date();
+    await tx.machineBreakdown.update({ where: { id }, data: { toAt, actionTaken, rootCause: str(i.rootCause, 300), sparesUsed: str(i.sparesUsed, 300), status: 'CLOSED' } });
+    await logEdit(tx, user, 'machine_breakdowns', id, 'CLOSED', null, { toAt: toAt.toISOString(), actionTaken });
+    return { id };
+  });
+}

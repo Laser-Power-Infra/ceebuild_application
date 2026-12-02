@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { LOT_TYPE_LABEL, STAGES, columnsFor, formDef, type QaLotType } from '@/lib/qa/forms';
 import { getQaRecord, listInstruments } from '@/modules/qa/server/service';
 import { PrintButton } from '@/app/job-card/[id]/PrintButton';
+import { CalibratedInstrumentsBlock } from '@/modules/factory/ui/CalibratedInstrumentsBlock';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'QA format · Ceebuild' };
@@ -168,6 +169,8 @@ export default async function Page({ params, searchParams }: { params: Promise<{
           </tr>
         </tbody>
       </table>
+      {/* Lab & Instruments (factory floor 02-12-2026): calibrated instrument list on every test report. */}
+      <CalibratedInstrumentsBlock onDate={meta.date || null} only={form.header.filter((h) => h.instrument).map((h) => header[h.key] ?? '').filter(Boolean)} />
       {form.fileRequired && <p className="mt-1">Attach the {form.key === 'GALVANIZING' ? 'NABL Preece and stripping report' : form.key === 'DISPATCH_CLEARANCE' ? 'Dispatch Clearance Certificate' : 'report / certificate'} to this record in the app.</p>}
     </Sheet>
   );
