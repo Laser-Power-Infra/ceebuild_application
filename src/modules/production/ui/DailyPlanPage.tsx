@@ -12,8 +12,13 @@ import {
   planOptionsAction,
   releasePlanAction,
   savePlanAction,
+  setMarkRouteAction,
   setOperationMachineAction,
+  setOrderPriorityAction,
 } from '@/app/actions/dailyPlan';
+import { can } from '@/lib/auth/permissions';
+import { qrSvg } from '@/lib/qr';
+import { entryUrl } from '@/lib/planning/prodStages';
 import { overrideCardDrawingAction } from '@/app/actions/approvedDrawings';
 import { ApprovedDrawingCell } from '@/modules/drawingmap/ui/ApprovedDrawingCell';
 import { patternText } from '@/lib/planning/dailyPlan';
@@ -33,6 +38,17 @@ const EMPTY: Line = { item: '', sectionKey: '', barLengthMm: '', qtyBars: '', re
 
 export function DailyPlanPage({ role }: { role: string }) {
   const admin = role === 'Admin';
+  const shop = can(role, 'production.edit');
+  const [qrLine, setQrLine] = useState<number | null>(null);
+  const editRoute = (planId: number, orderId: number, markNo: string, current: string[]) => {
+    const v = window.prompt(
+      `Process route of mark ${markNo} (stage codes in order, cutting first):\nCROPPING / SHEARING, PUNCHING, DRILLING, NOTCHING, BENDING, WELDING, ANNEALING, THREADING, NUMBERING (= marking)\nType AUTO to go back to the drawing / register route.`,
+      current.join(', '),
+    );
+    if (v === null) return;
+    const reason = v.trim().toUpperCase() === 'AUTO' ? '' : (window.prompt('Reason (optional)') ?? '');
+    void run(setMarkRouteAction({ orderId, markNo, route: v, reason, planId }), (x) => `${x.markNo}: route ${x.route ? x.route.join(' → ') : 'back to drawing / register'}${x.regenerated ? ` – cards of ${x.regenerated} regenerated` : ' – applies to the next cards'}.`);
+  };
   const [tab, setTab] = useState<'plan' | 'report' | 'flags'>('plan');
   const [date, setDate] = useState(today());
   const [opts, setOpts] = useState<PlanOptions | null>(null);
@@ -157,6 +173,71 @@ export function DailyPlanPage({ role }: { role: string }) {
             </section>
           )}
 
+          {opts && opts.stockMissing.length > 0 && (
+            <section className="rounded border border-rose-200 bg-rose-50 p-3 text-sm">
+              <div className="mb-1 flex flex-wrap items-center gap-2">
+                <h2 className="mr-auto font-semibold text-rose-900">Stock missing – {opts.stockMissing.length} section(s) with open BOM balance and no bar to plan from</h2>
+                <a className="rounded bg-rose-600 px-3 py-1 text-xs font-semibold text-white" href="/planning/indent">Raise indent →</a>
+              </div>
+              <table className="w-full text-xs">
+                <thead className="text-left text-rose-800"><tr><th className="p-1">Section</th><th>Open pcs</th><th>Open kg</th><th>Why</th><th>Orders (raise the indent from the order)</th></tr></thead>
+                <tbody>
+                  {opts.stockMissing.map((m) => (
+                    <tr key={m.sectionKey} className="border-t border-rose-200 align-top">
+                      <td className="p-1 font-semibold">{m.label}</td>
+                      <td>{m.openPieces}</td>
+                      <td>{kg(m.openKg)}</td>
+                      <td>{m.reason === 'NO_STOCK' ? 'No bar in store / accepted lots' : 'All bars already on open plans'}</td>
+                      <td>{m.orders.map((o) => <a key={o.orderId} className="mr-2 text-blue-700 underline" href={`/orders/${o.orderId}`}>{o.poNumber}</a>)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
+          )}
+
+          {opts && opts.priorities.length > 0 && (
+            <details className="rounded border bg-white p-3 text-sm" open={admin}>
+              <summary className="cursor-pointer font-semibold">Order priority ({opts.priorities.filter((p) => p.priority === 'HIGH').length} High) – the plan fills bars and machines in this order</summary>
+              <table className="mt-2 w-full text-xs">
+                <thead className="bg-slate-50 text-left text-slate-600"><tr><th className="p-1">PO / client</th><th>Due</th><th>Open pcs</th><th>Open kg</th><th>Priority</th><th>Basis</th></tr></thead>
+                <tbody>
+                  {opts.priorities.map((p) => (
+                    <tr key={p.orderId} className="border-t align-top">
+                      <td className="p-1"><a className="text-blue-700 underline" href={`/orders/${p.orderId}`}>{p.poNumber}</a><div className="text-slate-500">{p.client}</div></td>
+                      <td>{p.deliveryDue ?? '–'}</td>
+                      <td>{p.openPieces}</td>
+                      <td>{kg(p.openKg)}</td>
+                      <td>
+                        {admin ? (
+                          <select
+                            className={`rounded border px-1 ${p.priority === 'HIGH' ? 'bg-red-50 font-semibold text-red-800' : p.priority === 'LOW' ? 'bg-slate-50 text-slate-600' : ''}`}
+                            value={p.source === 'MANUAL' ? p.priority : 'AUTO'}
+                            disabled={busy}
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              const why = v === 'AUTO' ? '' : (window.prompt(`Reason for ${p.poNumber} = ${v}`) ?? '');
+                              void run(setOrderPriorityAction(p.orderId, v, why), (x) => `${x.poNumber}: priority ${x.priority === 'AUTO' ? 'back to auto' : x.priority}. Regenerate draft cards to apply.`);
+                            }}
+                          >
+                            <option value="AUTO">Auto ({p.source === 'AUTO' ? p.label : 'from due / forecast'})</option>
+                            <option value="HIGH">High</option>
+                            <option value="NORMAL">Normal</option>
+                            <option value="LOW">Low</option>
+                          </select>
+                        ) : (
+                          <b className={p.priority === 'HIGH' ? 'text-red-700' : ''}>{p.label}</b>
+                        )}
+                        {p.source === 'MANUAL' && <span className="ml-1 text-slate-500">(set)</span>}
+                      </td>
+                      <td className="text-slate-500">{p.why}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </details>
+          )}
+
           {plans.length === 0 && <p className="text-sm text-slate-500">No plan for {date}.</p>}
           {plans.map((p) => (
             <section key={p.id} className="space-y-3 rounded border bg-white p-3">
@@ -212,7 +293,7 @@ export function DailyPlanPage({ role }: { role: string }) {
                   </div>
                   <div className="mt-1 text-xs text-slate-700">Pattern: {c.pattern.map((x, k) => <span key={k} className="mr-3">{x.bars} bar(s) [{patternText(x.cuts)}] scrap {x.scrapPct}%</span>)}</div>
                   <table className="mt-2 w-full text-xs">
-                    <thead className="bg-slate-50 text-left text-slate-600"><tr><th className="p-1">PO / client</th><th>Mark</th><th>Part code</th><th>BOM line</th><th>Cut mm</th><th>Pcs</th><th>Kg</th><th>Route</th><th>Drawing</th><th>Priority</th></tr></thead>
+                    <thead className="bg-slate-50 text-left text-slate-600"><tr><th className="p-1">PO / client</th><th>Mark</th><th>Part code</th><th>BOM line</th><th>Cut mm</th><th>Pcs</th><th>Kg</th><th>Route</th><th>Drawing</th><th>Priority</th><th>QR</th></tr></thead>
                     <tbody>
                       {c.lines.map((l) => (
                         <tr key={l.id} className="border-t align-top">
@@ -223,12 +304,24 @@ export function DailyPlanPage({ role }: { role: string }) {
                           <td>{l.cutLengthMm}</td>
                           <td>{l.plannedPcs}</td>
                           <td>{kg(l.kg)}</td>
-                          <td>{l.route.map((r) => r.label).join(' → ')}{l.outsideProcess && <div className="font-semibold text-violet-700">→ outside job work after cutting: {l.outsideProcess} (<a className="underline" href="/production/outside">card at release</a>)</div>}{l.routeHold && <div className="text-amber-700">{l.routeHold}</div>}</td>
+                          <td>
+                            {l.route.map((r) => `${r.label}${l.made[r.op] ? ` ${l.made[r.op]}/${l.plannedPcs}` : ''}`).join(' → ')}
+                            {l.routeSource === 'EDITED' && <span className="ml-1 rounded bg-blue-50 px-1 text-blue-800">edited</span>}
+                            {shop && p.status === 'DRAFT' && <button className="ml-1 text-blue-700 underline" onClick={() => editRoute(p.id, l.orderId, l.markNo, l.route.map((r) => r.op))}>edit route</button>}
+                            {l.outsideProcess && <div className="font-semibold text-violet-700">→ outside job work after cutting: {l.outsideProcess} (<a className="underline" href="/production/outside">card at release</a>)</div>}{l.routeHold && <div className="text-amber-700">{l.routeHold}</div>}</td>
                           <td>
                             {l.partDrawingFileId ? <a className="text-blue-700 underline" href={`/api/drawings/open?id=${l.partDrawingFileId}`} target="_blank" rel="noreferrer">part drg</a> : <span className="text-amber-700">no part drg</span>}
                             <ApprovedDrawingCell a={l.approved} />
                           </td>
-                          <td className="text-slate-500">{l.priorityNote}</td>
+                          <td className="text-slate-500">{l.priority === 'HIGH' && <b className="text-red-700">High · </b>}{l.priorityNote}</td>
+                          <td>
+                            <button className="text-blue-700 underline" onClick={() => setQrLine(qrLine === l.id ? null : l.id)}>{qrLine === l.id ? 'hide' : 'QR'}</button>
+                            {qrLine === l.id && (
+                              <a href={entryUrl(window.location.origin, { card: c.cardNo, line: l.id })} target="_blank" rel="noreferrer" className="mt-1 block" title="Production Entry for this line">
+                                <span dangerouslySetInnerHTML={{ __html: qrSvg(entryUrl(window.location.origin, { card: c.cardNo, line: l.id }), 140) }} />
+                              </a>
+                            )}
+                          </td>
                         </tr>
                       ))}
                     </tbody>

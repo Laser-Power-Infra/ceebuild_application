@@ -2882,6 +2882,8 @@ model PlanCardLine {
   // Outside job work after cutting (THREADING at G.M. Dalui, Puja 01-12-2026): an outside job-work card is made at release.
   outsideProcess    String?   @map("outside_process")
   priorityNote      String?   @map("priority_note")
+  // HIGH | NORMAL | LOW (order production priority when the card was generated)
+  priority          String?
   // OPEN | CLOSED (last operation made = planned)
   status            String    @default("OPEN")
   closedAt          DateTime? @map("closed_at")
@@ -3287,6 +3289,8 @@ model CockpitSettings {
   actionAmberDays     Int      @default(2) @map("action_amber_days")
   followupFlagWd      Int      @default(2) @map("followup_flag_wd")
   outputWindowDays    Int      @default(30) @map("output_window_days")
+  // Default production priority LOW when the forecast is this many days before the due date (M14 gaps)
+  priorityLowSlackDays Int     @default(30) @map("priority_low_slack_days")
   updatedByName       String?  @map("updated_by_name")
   updatedAt           DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
 
@@ -3802,4 +3806,32 @@ model OrderMailThread {
   @@unique([orderId, threadId])
   @@index([threadId])
   @@map("order_mail_threads")
+}
+
+// ---- M14 gaps (Puja build guide 01-12-2026): per-mark process route edit + order production priority
+// Route of a mark edited by hand (stage codes in order, cutting first); wins over drawing / register routes.
+model MarkRouteOverride {
+  id      Int      @id @default(autoincrement())
+  orderId Int      @map("order_id")
+  markNo  String   @map("mark_no")
+  route   String[]
+  reason  String?
+  setBy   String?  @map("set_by")
+  setById Int?     @map("set_by_id")
+  setAt   DateTime @default(now()) @map("set_at") @db.Timestamptz(6)
+
+  @@unique([orderId, markNo], map: "mark_route_override_order_mark_key")
+  @@map("mark_route_override")
+}
+
+// Production priority of an order set by hand (HIGH | NORMAL | LOW); none = default from due date + forecast.
+model ProductionPriority {
+  orderId  Int      @id @map("order_id")
+  priority String
+  reason   String?
+  setBy    String?  @map("set_by")
+  setById  Int?     @map("set_by_id")
+  setAt    DateTime @default(now()) @map("set_at") @db.Timestamptz(6)
+
+  @@map("production_priority")
 }

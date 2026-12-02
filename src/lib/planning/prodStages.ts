@@ -1,0 +1,143 @@
+// Daily Plan -> production card -> entry, the gaps of M14 (Puja build guide 01-12-2026): process route
+// beyond cutting (stage order, per-mark route edit, ready pieces per stage, stage-wise done / balance
+// per mark), order priority (High / Normal / Low from the due date and the forecast slip), the
+// production-card QR link and the "stock missing" list. Pure functions, tests in tests/prodStages.test.ts.
+
+import { isOperation, OPERATION_LABELS, type Operation } from './machines';
+import type { RiskStatus } from '../cockpit/forecast';
+
+// ------------------------------------------------------------------ route / stages
+
+/**
+ * Shop-floor stage order (Puja): cutting -> punching / drilling -> notching -> bending -> welding ->
+ * threading (outside job work, G.M. Dalui) -> marking (numbering / stamping). Galvanising out and
+ * later stages are tracked by mark in the galvanising / dispatch modules, not on machines.
+ */
+export const STAGE_ORDER: readonly Operation[] = ['CROPPING', 'SHEARING', 'PUNCHING', 'DRILLING', 'NOTCHING', 'BENDING', 'WELDING', 'ANNEALING', 'THREADING', 'NUMBERING', 'OTHER'];
+export const CUT_STAGES: readonly string[] = ['CROPPING', 'SHEARING'];
+
+/** Stage label on cards / entry (numbering is "Marking" on the floor). */
+export const stageLabel = (op: string) => (op === 'NUMBERING' ? 'Marking (numbering)' : isOperation(op) ? OPERATION_LABELS[op] : op);
+
+/** Route in stage order, each operation once, exactly one cutting stage first (the given cut op). */
+export function orderRoute(ops: readonly string[], cutOp: Operation): Operation[] {
+  const set = new Set<Operation>();
+  for (const o of ops) if (isOperation(o) && !CUT_STAGES.includes(o) && o !== 'OTHER') set.add(o);
+  return [cutOp, ...STAGE_ORDER.filter((o) => set.has(o))];
+}
+
+/** Parse a route edit (list of operation codes); cutting is always kept first. Throws on unknown codes. */
+export function parseRouteEdit(input: unknown, cutOp: Operation): Operation[] {
+  const list = Array.isArray(input) ? input : String(input ?? '').split(/[,>\s]+/);
+  const ops = list.map((x) => String(x).trim().toUpperCase()).filter(Boolean);
+  const bad = ops.filter((o) => !isOperation(o) || o === 'OTHER');
+  if (bad.length) throw new Error(`Unknown stage: ${bad.join(', ')}`);
+  return orderRoute(ops, cutOp);
+}
+
+/**
+ * Pieces of a card line ready for a stage: cutting = planned - made; a later stage = made at the
+ * previous stage (or cleared back from outside job work) - made here. Never negative.
+ */
+export function readyQty(a: { planned: number; made: number; isFirst: boolean; prevMade: number | null; outsideCleared?: number | null }): number {
+  if (a.isFirst) return Math.max(0, a.planned - a.made);
+  const prev = a.outsideCleared !== undefined && a.outsideCleared !== null ? Math.min(a.prevMade ?? 0, a.outsideCleared) : (a.prevMade ?? 0);
+  return Math.max(0, Math.min(prev, a.planned) - a.made);
+}
+
+export interface StageCell {
+  op: string;
+  label: string;
+  doneNos: number;
+  doneKg: number | null;
+  balanceNos: number;
+  balanceKg: number | null;
+}
+
+const r3 = (n: number) => Math.round(n * 1000) / 1000;
+
+/**
+ * Stage-wise done / balance of one mark against its BOM quantity, over all its card lines.
+ * `lines` = each card line's route and pieces made per stage; stages = union in stage order.
+ * Outside threading shows as a stage ("Threading (outside)") with the pieces cleared back.
+ */
+export function markStages(required: number, unitWtKg: number | null, lines: { route: string[]; made: Record<string, number>; outsideCleared?: number | null }[]): StageCell[] {
+  const ops = new Set<string>();
+  for (const l of lines) for (const o of l.route) ops.add(o);
+  const hasOutside = lines.some((l) => l.outsideCleared !== undefined && l.outsideCleared !== null);
+  const order = [...STAGE_ORDER.filter((o) => ops.has(o) && o !== 'THREADING' && o !== 'NUMBERING'), ...(hasOutside || ops.has('THREADING') ? ['THREADING'] : []), ...(ops.has('NUMBERING') ? ['NUMBERING'] : [])];
+  const kg = (n: number) => (unitWtKg === null ? null : r3(n * unitWtKg));
+  return order.map((op) => {
+    let done = 0;
+    for (const l of lines) done += op === 'THREADING' && l.outsideCleared !== undefined && l.outsideCleared !== null ? l.outsideCleared : (l.made[op] ?? 0);
+    const bal = Math.max(0, required - done);
+    return { op, label: op === 'THREADING' && hasOutside ? 'Threading (outside)' : stageLabel(op), doneNos: done, doneKg: kg(done), balanceNos: bal, balanceKg: kg(bal) };
+  });
+}
+
+// ------------------------------------------------------------------ priority
+
+export const PRIORITIES = ['HIGH', 'NORMAL', 'LOW'] as const;
+export type Priority = (typeof PRIORITIES)[number];
+export const isPriority = (v: unknown): v is Priority => typeof v === 'string' && (PRIORITIES as readonly string[]).includes(v);
+/** Rank used by the plan (1 = first). */
+export const priorityRank = (p: Priority) => PRIORITIES.indexOf(p) + 1;
+export const PRIORITY_LABEL: Record<Priority, string> = { HIGH: 'High', NORMAL: 'Normal', LOW: 'Low' };
+
+export interface PriorityBasis {
+  /** Delivery due (yyyy-mm-dd) or null. */
+  due: string | null;
+  /** Home-cockpit forecast of the order (worst lot), null when not forecast. */
+  forecast: { status: RiskStatus; slipDays: number | null; forecastDate: string } | null;
+}
+
+/**
+ * Default priority of an order (Puja): forecast late or within the amber days of the due date
+ * (cockpit red / amber) = High; forecast on time with more than `lowSlackDays` days to spare = Low;
+ * otherwise (incl. no due date) Normal. `lowSlackDays` comes from cockpit_settings.
+ */
+export function defaultPriority(b: PriorityBasis, lowSlackDays: number): { priority: Priority; why: string } {
+  const f = b.forecast;
+  if (f && (f.status === 'red' || f.status === 'amber')) {
+    return { priority: 'HIGH', why: f.status === 'red' ? `forecast ${f.forecastDate} is ${f.slipDays} day(s) after due ${b.due}` : `forecast ${f.forecastDate} within the amber days of due ${b.due}` };
+  }
+  if (!b.due) return { priority: 'NORMAL', why: 'no delivery due date' };
+  if (f && f.slipDays !== null && -f.slipDays > lowSlackDays) return { priority: 'LOW', why: `forecast ${f.forecastDate}, ${-f.slipDays} days before due ${b.due}` };
+  return { priority: 'NORMAL', why: f ? `forecast ${f.forecastDate}, due ${b.due}` : `due ${b.due} (not forecast)` };
+}
+
+/** Worst (highest) priority of several (e.g. the DI lots of one order). */
+export const topPriority = (ps: Priority[]): Priority => (ps.length ? ps.reduce((a, b) => (priorityRank(b) < priorityRank(a) ? b : a)) : 'NORMAL');
+
+// ------------------------------------------------------------------ stock missing
+
+export interface StockSection {
+  sectionKey: string;
+  label: string;
+  openPieces: number;
+  openKg: number | null;
+  orders: string[];
+  bars: { available: number; nos: number }[];
+}
+
+/**
+ * Sections with open BOM balance and no bar to plan from: nothing in store / accepted lots
+ * ("no stock"), or every bar already on open plans ("all on plans").
+ */
+export function stockMissing(sections: StockSection[]): { sectionKey: string; label: string; openPieces: number; openKg: number | null; orders: string[]; reason: 'NO_STOCK' | 'ALL_ON_PLANS' }[] {
+  return sections
+    .filter((s) => s.openPieces > 0 && !s.bars.some((b) => b.available > 0))
+    .map((s) => ({ sectionKey: s.sectionKey, label: s.label, openPieces: s.openPieces, openKg: s.openKg, orders: s.orders, reason: s.bars.some((b) => b.nos > 0) ? ('ALL_ON_PLANS' as const) : ('NO_STOCK' as const) }))
+    .sort((a, b) => (b.openKg ?? 0) - (a.openKg ?? 0) || a.label.localeCompare(b.label));
+}
+
+// ------------------------------------------------------------------ QR link
+
+/** Production Entry link of a card line (QR on the card), pre-filled on the phone. */
+export function entryUrl(base: string, q: { line?: number | null; card?: string | null }): string {
+  const b = base.replace(/\/+$/, '');
+  const p = new URLSearchParams();
+  if (q.card) p.set('card', q.card);
+  if (q.line) p.set('line', String(q.line));
+  return `${b}/production/daily?${p.toString()}`;
+}

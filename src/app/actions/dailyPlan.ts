@@ -6,19 +6,23 @@ import {
   clearException,
   closePlan,
   dayReport,
+  entryLines,
   entryMachines,
   generateCards,
   listExceptions,
   listPlans,
   machineLines,
+  orderMarkStages,
   planOptions,
   printCards,
   releasePlan,
   saveEntry,
   saveOther,
   savePlan,
+  setMarkRoute,
   setOperationMachine,
 } from '@/modules/production/server/dailyPlan';
+import { setOrderPriority } from '@/modules/production/server/priority';
 
 // Daily Plan -> production card -> entry (Puja build guide 01-12-2026).
 // Plan / cards / release / flags: Admin (Puja). Entry: production.edit (Satya and the operators).
@@ -74,4 +78,19 @@ export async function saveEntryAction(input: unknown) {
 }
 export async function saveOtherAction(input: unknown) {
   return write((user) => saveOther(obj(input), user), { roles: rolesWith('production.edit'), fallback: 'Could not save the entry' });
+}
+
+// M14 gaps: QR / card entry lines, per-mark route edit, order priority, stage-wise progress per mark.
+export async function entryLinesAction(q: unknown) {
+  const o = obj(q);
+  return read(() => entryLines({ machineId: Number(o.machineId) || null, cardNo: typeof o.cardNo === 'string' ? o.cardNo : null, cardLineId: Number(o.cardLineId) || null }));
+}
+export async function orderMarkStagesAction(orderId: unknown) {
+  return read(() => orderMarkStages(toId(orderId, 'order')));
+}
+export async function setMarkRouteAction(input: unknown) {
+  return write((user) => setMarkRoute(obj(input), user), { roles: rolesWith('production.edit'), fallback: 'Could not save the route' });
+}
+export async function setOrderPriorityAction(orderId: unknown, priority: unknown, reason: unknown) {
+  return write((user) => setOrderPriority(toId(orderId, 'order'), priority, reason, user), { roles: [...ADMIN], fallback: 'Could not set the priority' });
 }

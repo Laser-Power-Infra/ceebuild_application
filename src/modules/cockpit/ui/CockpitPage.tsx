@@ -380,6 +380,7 @@ const SETTING_LABELS: [keyof CockpitSettingsView, string][] = [
   ['rmDefaultDays', 'RM lead days when no promised date'],
   ['defaultDailyKg', 'Default daily output (kg/day)'],
   ['outputWindowDays', 'Average output over last (days)'],
+  ['priorityLowSlackDays', 'Daily plan: Low priority when forecast is more than (days) before due'],
   ['galvDefaultDays', 'Galvanizing turnaround default (days)'],
   ['inspectionNoticeWd', 'Inspection notice (working days)'],
   ['inspectionVisitDays', 'Inspection visit (working days)'],
