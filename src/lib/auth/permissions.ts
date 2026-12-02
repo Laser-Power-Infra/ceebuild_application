@@ -47,6 +47,8 @@ export const CAPABILITIES = {
   'billing.view': NOT_PRODUCTION, // billing & collection (invoices, collections, PBG / LC)
   'logs.view': NOT_PRODUCTION, // audit log
   'vendors.view': SIGNED_IN, // vendor master (contacts; rates follow money.view – Production read-only, no rates)
+  'approvals.view': NOT_PRODUCTION, // approval queue + approval matrix (deciding is checked against the matrix)
+  'controls.view': ALL, // leakage & control checks (Satya gives reasons / counts)
 
   // ---- shop floor (Production may do these)
   'production.edit': SHOP_FLOOR, // routing, machine plan, job cards, start production, daily entries
@@ -173,6 +175,11 @@ const NAV_CAPS: Record<string, Capability> = {
   'setup-items': 'logs.view',
   legacy: 'logs.view',
   logs: 'logs.view',
+  'approval-queue': 'approvals.view',
+  'pending-inputs': 'overview.view',
+  'approval-matrix': 'approvals.view',
+  audit: 'logs.view',
+  leakage: 'controls.view',
 };
 export const canSeeNav = (role: string | null | undefined, key: string) => (NAV_CAPS[key] ? can(role, NAV_CAPS[key]) : true);
 
@@ -224,6 +231,10 @@ const PAGE_CAPS: [prefix: string, cap: Capability][] = [
   ['/admin/vendors', 'vendors.view'],
   ['/admin/customers', 'dockets.view'], // customer master: GST, addresses, contacts
   ['/admin/contractor-quality', 'vendors.view'],
+  ['/home/approvals', 'approvals.view'],
+  ['/admin/approval-matrix', 'approvals.view'],
+  ['/admin/audit', 'logs.view'],
+  ['/admin/leakage', 'controls.view'],
   ['/api/vendor-notices', 'money.view'], // debit note PDFs
   ['/billing', 'billing.view'],
   ['/finance', 'billing.view'], // profit pages also check money.view

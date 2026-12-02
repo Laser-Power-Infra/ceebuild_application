@@ -29,7 +29,7 @@ const rs = (n: number) => `Rs ${Math.round(n).toLocaleString('en-IN')}`;
 
 export type ActionBase = Omit<ActionItem, 'daysOverdue' | 'tone'>;
 /** Follow-up before the log is applied; `flagOverride` replaces the default 2-working-day rule. */
-export type FollowBase = Omit<FollowUpItem, 'daysPending' | 'lastFollowUp' | 'followUps' | 'flagged' | 'subject' | 'message'> & {
+export type FollowBase = Omit<FollowUpItem, 'daysPending' | 'lastFollowUp' | 'followUps' | 'flagged' | 'subject' | 'message' | 'category'> & {
   lastReminder?: string | null;
   flagOverride?: (lastFollowUp: string | null) => boolean;
 };

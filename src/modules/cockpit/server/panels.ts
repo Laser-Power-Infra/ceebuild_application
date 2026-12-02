@@ -7,6 +7,7 @@ import type { ActionItem, CockpitSettingsView, DeliveryRisk, FollowUpItem } from
 import type { ActionBase, FollowBase } from './extras';
 import { enquiryReminders } from '@/modules/enquiry/server/intake';
 import { erpIndentOverdue } from '@/modules/rm/server/erpLink';
+import { followUpCategory } from '@/lib/cockpit/followupCategory';
 
 const sql = Prisma.sql;
 
@@ -478,6 +479,7 @@ export async function listFollowUps(flags: OrderFlag[], cfg: CockpitSettingsView
       const subject = SUBJ(a.what.split(' – ')[0], a.order);
       return {
         ...a,
+        category: followUpCategory(a.whoType, a.key),
         daysPending: a.sentOn ? Math.max(0, daysBetween(a.sentOn, today)) : null,
         lastFollowUp: last,
         followUps: log?.n ?? 0,

@@ -68,6 +68,8 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { key: 'home', label: "Today's to-dos & flags", icon: Home, href: '/home' },
       { key: 'pending-orders', label: 'Pending Orders (as on date)', icon: ListChecks, href: '/home/pending-orders' },
+      { key: 'approval-queue', label: 'Approval Queue', icon: FileCheck, href: '/home/approvals' },
+      { key: 'pending-inputs', label: 'Pending Inputs', icon: ClipboardList, href: '/home/pending-inputs' },
       { key: 'overview', label: 'Control Tower', icon: Gauge, href: '/overview' },
     ],
   },
@@ -150,6 +152,9 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: 'legacy', label: 'Legacy Data (past sheets)', icon: Archive, href: '/admin/legacy', sub: 'Legacy & logs' },
       { key: 'legacy-dispatch-po', label: 'Legacy Dispatch – Confirm PO', icon: FileCheck, href: '/admin/legacy/dispatch-po', sub: 'Legacy & logs' },
       { key: 'logs', label: 'Audit Log', icon: History, href: '/?tab=logs', tab: 'logs', sub: 'Legacy & logs' },
+      { key: 'approval-matrix', label: 'Approval Matrix (authority)', icon: FileCheck, href: '/admin/approval-matrix', sub: 'Controls' },
+      { key: 'audit', label: 'Audit Trail & Protection', icon: History, href: '/admin/audit', sub: 'Controls' },
+      { key: 'leakage', label: 'Leakage & Control Checks', icon: Gauge, href: '/admin/leakage', sub: 'Controls' },
     ],
   },
 ];
