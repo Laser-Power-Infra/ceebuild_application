@@ -166,7 +166,7 @@ test('Tally row mapping: GUID kept, from 01-04-2025, forbidden data refused, ban
   assert.ok(!noGuid.ok && !noGuid.skip);
   const payroll = mapTallyRow('T05', { GUID: 'x', Date: '02-04-2025', 'Voucher Type': 'Payroll' });
   assert.ok(!payroll.ok);
-  assert.ok(!mapTallyRow('T07', { GUID: 'x' }).ok, 'only the listed reports');
+  assert.ok(!mapTallyRow('T99', { GUID: 'x' }).ok, 'only the listed reports');
   const snap = mapTallyRow('T10', { Party: 'LCC', 'Ref No': 'CB/1', Pending: '5,000 Dr', 'Due On': '15-05-2025' }, { asOnDate: '2026-12-01' });
   assert.ok(snap.ok && snap.row.as_on_date === '2026-12-01' && snap.row.pending_amount === 5000);
   assert.ok(!mapTallyRow('T10', { Party: 'LCC', 'Ref No': 'CB/1', Pending: '1' }).ok, 'snapshot needs the as-on date');

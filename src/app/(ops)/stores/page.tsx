@@ -17,6 +17,7 @@ import {
   updateComplaintForm,
 } from '@/app/actions/stores';
 import { Back, btn, btnGrey, Card, field, Msg, Page, Table, Tabs, td } from '@/modules/stores/ui/kit';
+import { TallyStockCard } from '@/modules/finance/ui/TallyCards';
 
 export const metadata = { title: 'Stores · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -34,6 +35,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
   const tab = sp.tab ?? 'items';
   const back = `/stores?tab=${tab}`;
   const tabs: [string, string][] = [['items', 'Items & min stock'], ['issue', 'Issue'], ['inward', 'Purchase / fasteners inward'], ['reorder', 'Reorder list'], ['complaints', 'Complaints register']];
+  tabs.push(['tally', 'Tally book stock']); // read-only Tally T13 stock summary (02-12-2026 r2)
   if (admin) tabs.push(['settings', 'Settings & WhatsApp outbox']);
   return (
     <Page title="Stores" sub="Satya proposes min stock · Puja approves · issue against machine / card · reorder list">
@@ -44,6 +46,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
       {tab === 'inward' && <Inward edit={edit} money={money} back={back} />}
       {tab === 'reorder' && <Reorder money={money} />}
       {tab === 'complaints' && <Complaints status={sp.status ?? 'OPEN'} edit={can(role, 'production.edit')} back={back} />}
+      {tab === 'tally' && <TallyStockCard q={sp.q ?? ''} />}
       {tab === 'settings' && admin && <Settings back={back} />}
     </Page>
   );

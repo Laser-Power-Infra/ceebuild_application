@@ -199,6 +199,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: 'finance-payables', label: 'Payables', icon: IndianRupee, href: '/finance/payables', roles: ['Admin', 'User', 'Viewer', 'Accounts'], sub: 'Finance' },
       { key: 'finance-recon', label: 'Reconciliation (Tally ↔ app)', icon: FileSpreadsheet, href: '/finance/reconciliation', roles: ['Admin', 'User', 'Viewer', 'Accounts'], sub: 'Finance' },
       { key: 'finance-tally', label: 'Tally Data', icon: FileSpreadsheet, href: '/finance/tally', roles: ['Admin', 'User', 'Viewer', 'Accounts'], sub: 'Finance' },
+      { key: 'finance-tally-coverage', label: 'Tally data coverage', icon: FileSpreadsheet, href: '/finance/tally-coverage', roles: ['Admin', 'User', 'Viewer', 'Accounts'], sub: 'Finance' },
       { key: 'planning-register', label: 'Planning Register (migrated)', icon: FileSpreadsheet, href: '/planning/register', sub: 'Legacy & logs' },
       { key: 'legacy-files', label: 'Legacy Drawings & Job Cards', icon: FileText, href: '/planning/legacy-files', sub: 'Legacy & logs' },
       { key: 'legacy', label: 'Legacy Data (past sheets)', icon: Archive, href: '/admin/legacy', sub: 'Legacy & logs' },

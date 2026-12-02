@@ -6,6 +6,8 @@
 // balance sheet, costing, quotations, payroll, bank account numbers (any bank / IFSC / account-number
 // field is dropped from the stored raw row).
 //
+// App codes: T01 sales, T05 purchase, T06 job work differ from Puja's JSON numbering (her T06 / T01 / T05),
+// the other 15 reports use her numbers (T02O / T08O = the outstanding views of T02 / T08); see `spec`.
 // The JSON with the exact Tally paths was not available, so the column names below are the usual
 // Tally export headers plus common spellings; unknown headers stay in `raw`.
 
@@ -22,10 +24,27 @@ export interface ReportDef {
   code: string;
   table: string;
   label: string;
-  /** VOUCHER = keyed by GUID + line; SNAPSHOT = outstanding bills on an as-on date. */
-  kind: 'VOUCHER' | 'SNAPSHOT';
+  /**
+   * VOUCHER = keyed by GUID + line (from 01-04-2025, updated only on a higher ALTERID);
+   * SNAPSHOT = figures on an as-on date (keys below, a later load of the same date replaces them);
+   * MASTER = one row per name (ledger / stock item), updated when Tally's values change.
+   */
+  kind: 'VOUCHER' | 'SNAPSHOT' | 'MASTER';
   cols: ColDef[];
+  /** Unique key (defaults: VOUCHER guid + line_no; SNAPSHOT as_on_date + party_name + bill_ref). */
+  keys?: string[];
+  /** SNAPSHOT / MASTER: a row is rewritten only when one of these differs (default: every non-key column). */
+  changeCols?: string[];
+  /** Puja's report no. in Ceebuild_Tally_Reports_Required_01-12-2026.json (the app's own codes T01 / T05 / T06 differ). */
+  spec: string;
+  /** Table of the Tally sync tool (ceebuild_tally.db) this report is loaded from. */
+  syncTable: string;
 }
+
+export const DEFAULT_KEYS: Record<ReportDef['kind'], string[]> = { VOUCHER: ['guid', 'line_no'], SNAPSHOT: ['as_on_date', 'party_name', 'bill_ref'], MASTER: [] };
+export const reportKeys = (def: ReportDef) => def.keys ?? DEFAULT_KEYS[def.kind];
+/** Date column used for "from – to" (none for masters). */
+export const reportDateCol = (def: ReportDef) => (def.kind === 'VOUCHER' ? 'voucher_date' : def.kind === 'SNAPSHOT' ? 'as_on_date' : null);
 
 const c = (col: string, type: ColType, aliases: string[], required = false): ColDef => ({ col, type, aliases: [col, ...aliases], required });
 
@@ -42,6 +61,8 @@ const VOUCHER_HEAD: ColDef[] = [
 export const TALLY_REPORTS: Record<string, ReportDef> = {
   T01: {
     code: 'T01',
+    spec: 'T06',
+    syncTable: 'tl_sales',
     table: 'tl_sales',
     label: 'Sales vouchers',
     kind: 'VOUCHER',
@@ -62,6 +83,8 @@ export const TALLY_REPORTS: Record<string, ReportDef> = {
   },
   T05: {
     code: 'T05',
+    spec: 'T01',
+    syncTable: 'tl_purchase',
     table: 'tl_purchase',
     label: 'Purchase vouchers',
     kind: 'VOUCHER',
@@ -83,6 +106,8 @@ export const TALLY_REPORTS: Record<string, ReportDef> = {
   },
   T06: {
     code: 'T06',
+    spec: 'T05',
+    syncTable: 'tl_jobwork_charges',
     table: 'tl_jobwork',
     label: 'Job-work / galvanising charges',
     kind: 'VOUCHER',
@@ -102,6 +127,8 @@ export const TALLY_REPORTS: Record<string, ReportDef> = {
   },
   T09: {
     code: 'T09',
+    spec: 'T09',
+    syncTable: 'tl_receipts',
     table: 'tl_receipts',
     label: 'Receipts',
     kind: 'VOUCHER',
@@ -118,6 +145,9 @@ export const TALLY_REPORTS: Record<string, ReportDef> = {
   },
   T10: {
     code: 'T10',
+    spec: 'T10',
+    syncTable: 'tl_receivables',
+    changeCols: ['pending_amount', 'due_date'],
     table: 'tl_receivables',
     label: 'Receivables (bills outstanding)',
     kind: 'SNAPSHOT',
@@ -136,6 +166,9 @@ export const TALLY_REPORTS: Record<string, ReportDef> = {
   },
   T11: {
     code: 'T11',
+    spec: 'T11',
+    syncTable: 'tl_payables',
+    changeCols: ['pending_amount', 'due_date'],
     table: 'tl_payables',
     label: 'Payables (bills outstanding)',
     kind: 'SNAPSHOT',
@@ -154,6 +187,8 @@ export const TALLY_REPORTS: Record<string, ReportDef> = {
   },
   T14: {
     code: 'T14',
+    spec: 'T14',
+    syncTable: 'tl_stock_journal',
     table: 'tl_stock_journal',
     label: 'Stock journal (issues / consumption)',
     kind: 'VOUCHER',
@@ -167,6 +202,276 @@ export const TALLY_REPORTS: Record<string, ReportDef> = {
       c('uom', 'text', ['unit', 'units']),
       c('rate', 'num', ['item rate']),
       c('amount', 'num', ['value']),
+    ],
+  },
+
+  // ---- Added 02-12-2026 r2: the other 11 reports of Puja's list (codes = her numbers). ----
+  T02: {
+    code: 'T02',
+    spec: 'T02',
+    syncTable: 'tl_po_lines',
+    table: 'tl_po_lines',
+    label: 'Purchase order lines',
+    kind: 'VOUCHER',
+    cols: [
+      ...VOUCHER_HEAD,
+      c('party_name', 'text', ['party', 'party name', 'supplier', 'supplier ledger']),
+      c('order_ref', 'text', ['order no', 'po no', 'purchase order no']),
+      c('item_name', 'text', ['item', 'stock item', 'item name']),
+      c('godown', 'text', ['location']),
+      c('qty', 'num', ['ordered qty', 'quantity']),
+      c('uom', 'text', ['unit', 'units']),
+      c('weight_kg', 'num', ['weight', 'weight kg']),
+      c('rate', 'num', ['item rate']),
+      c('amount', 'num', ['value']),
+      c('due_date', 'date', ['due on', 'due date']),
+    ],
+  },
+  T02O: {
+    code: 'T02O',
+    spec: 'T02',
+    syncTable: 'tl_po_outstanding',
+    table: 'tl_po_outstanding',
+    label: 'Purchase order outstanding',
+    kind: 'SNAPSHOT',
+    keys: ['as_on_date', 'order_no', 'party_name', 'item_name'],
+    cols: [
+      c('as_on_date', 'date', ['as on', 'as on date', 'report date']),
+      c('order_no', 'text', ['order no', 'po no'], true),
+      c('order_date', 'date', ['order date', 'date']),
+      c('party_name', 'text', ['party', 'supplier', 'supplier ledger'], true),
+      c('item_name', 'text', ['item', 'stock item']),
+      c('uom', 'text', ['unit']),
+      c('rate', 'num', []),
+      c('due_date', 'date', ['due on', 'due date']),
+      c('ordered_qty', 'num', ['ordered']),
+      c('received_qty', 'num', ['received']),
+      c('pending_qty', 'num', ['pending', 'balance']),
+    ],
+  },
+  T03: {
+    code: 'T03',
+    spec: 'T03',
+    syncTable: 'tl_grn',
+    table: 'tl_grn',
+    label: 'Receipt notes (GRN)',
+    kind: 'VOUCHER',
+    cols: [
+      ...VOUCHER_HEAD,
+      c('party_name', 'text', ['party', 'supplier', 'supplier ledger']),
+      c('order_ref', 'text', ['order no', 'po no', 'order no ref']),
+      c('challan_no', 'text', ['challan', 'challan no']),
+      c('vehicle_no', 'text', ['vehicle', 'vehicle no']),
+      c('item_name', 'text', ['item', 'stock item']),
+      c('godown', 'text', ['location']),
+      c('qty', 'num', ['quantity']),
+      c('uom', 'text', ['unit']),
+      c('weight_kg', 'num', ['weight', 'weight kg']),
+    ],
+  },
+  T04: {
+    code: 'T04',
+    spec: 'T04',
+    syncTable: 'tl_dr_cr_notes',
+    table: 'tl_dr_cr_notes',
+    label: 'Debit / credit notes',
+    kind: 'VOUCHER',
+    cols: [
+      ...VOUCHER_HEAD,
+      c('note_type', 'text', ['note type']),
+      c('party_name', 'text', ['party', 'party ledger']),
+      c('party_side', 'text', ['side']),
+      c('against_ref', 'text', ['against invoice no', 'against ref', 'agst ref']),
+      c('item_name', 'text', ['item', 'stock item']),
+      c('qty', 'num', ['quantity']),
+      c('uom', 'text', ['unit']),
+      c('rate', 'num', ['item rate']),
+      c('amount', 'num', ['value']),
+    ],
+  },
+  T07: {
+    code: 'T07',
+    spec: 'T07',
+    syncTable: 'tl_delivery_note',
+    table: 'tl_delivery_note',
+    label: 'Delivery notes',
+    kind: 'VOUCHER',
+    cols: [
+      ...VOUCHER_HEAD,
+      c('party_name', 'text', ['party', 'buyer', 'buyer ledger']),
+      c('order_ref', 'text', ['order no', 'buyer order no', 'po no']),
+      c('vehicle_no', 'text', ['vehicle', 'vehicle no']),
+      c('item_name', 'text', ['item', 'stock item']),
+      c('godown', 'text', ['location']),
+      c('qty', 'num', ['quantity']),
+      c('uom', 'text', ['unit']),
+      c('weight_kg', 'num', ['weight', 'weight kg']),
+    ],
+  },
+  T08: {
+    code: 'T08',
+    spec: 'T08',
+    syncTable: 'tl_so_lines',
+    table: 'tl_so_lines',
+    label: 'Sales order lines',
+    kind: 'VOUCHER',
+    cols: [
+      ...VOUCHER_HEAD,
+      c('party_name', 'text', ['party', 'buyer', 'buyer ledger']),
+      c('order_ref', 'text', ['order no', 'buyer order no', 'po no']),
+      c('item_name', 'text', ['item', 'stock item']),
+      c('qty', 'num', ['ordered qty', 'quantity']),
+      c('uom', 'text', ['unit']),
+      c('weight_kg', 'num', ['weight', 'weight kg']),
+      c('rate', 'num', ['item rate']),
+      c('amount', 'num', ['value']),
+      c('due_date', 'date', ['due on', 'due date']),
+    ],
+  },
+  T08O: {
+    code: 'T08O',
+    spec: 'T08',
+    syncTable: 'tl_so_outstanding',
+    table: 'tl_so_outstanding',
+    label: 'Sales order outstanding',
+    kind: 'SNAPSHOT',
+    keys: ['as_on_date', 'order_no', 'party_name', 'item_name'],
+    cols: [
+      c('as_on_date', 'date', ['as on', 'as on date', 'report date']),
+      c('order_no', 'text', ['order no', 'buyer order no'], true),
+      c('order_date', 'date', ['order date', 'date']),
+      c('party_name', 'text', ['party', 'buyer', 'buyer ledger'], true),
+      c('item_name', 'text', ['item', 'stock item']),
+      c('uom', 'text', ['unit']),
+      c('due_date', 'date', ['due on', 'due date']),
+      c('ordered_qty', 'num', ['ordered']),
+      c('dispatched_qty', 'num', ['dispatched']),
+      c('pending_qty', 'num', ['pending', 'balance']),
+    ],
+  },
+  T12: {
+    code: 'T12',
+    spec: 'T12',
+    syncTable: 'tl_jobwork_movement',
+    table: 'tl_jobwork_movement',
+    label: 'Job-work material movement',
+    kind: 'VOUCHER',
+    cols: [
+      ...VOUCHER_HEAD,
+      c('direction', 'text', ['in/out']),
+      c('party_name', 'text', ['party', 'job worker', 'job worker ledger']),
+      c('process', 'text', []),
+      c('challan_no', 'text', ['challan', 'challan no']),
+      c('order_ref', 'text', ['order no', 'order no ref', 'po no']),
+      c('item_name', 'text', ['item', 'stock item']),
+      c('qty', 'num', ['quantity', 'qty pcs']),
+      c('uom', 'text', ['unit']),
+      c('weight_kg', 'num', ['weight', 'weight kg']),
+      c('godown_from', 'text', ['from godown']),
+      c('godown_to', 'text', ['to godown']),
+    ],
+  },
+  T13: {
+    code: 'T13',
+    spec: 'T13',
+    syncTable: 'tl_stock',
+    table: 'tl_stock',
+    label: 'Stock summary (book stock, qty only)',
+    kind: 'SNAPSHOT',
+    keys: ['as_on_date', 'godown', 'item_name'],
+    cols: [
+      c('as_on_date', 'date', ['as on', 'as on date', 'report date']),
+      c('godown', 'text', ['location']),
+      c('stock_group', 'text', ['group', 'stock group']),
+      c('item_name', 'text', ['item', 'stock item'], true),
+      c('opening_qty', 'num', ['opening']),
+      c('inward_qty', 'num', ['inward', 'inwards']),
+      c('outward_qty', 'num', ['outward', 'outwards']),
+      c('closing_qty', 'num', ['closing', 'closing balance']),
+      c('uom', 'text', ['unit']),
+      c('closing_weight_kg', 'num', ['closing kg', 'closing weight']),
+    ],
+  },
+  T15: {
+    code: 'T15',
+    spec: 'T15',
+    syncTable: 'tl_scrap_sales',
+    table: 'tl_scrap_sales',
+    label: 'Scrap sales',
+    kind: 'VOUCHER',
+    cols: [
+      ...VOUCHER_HEAD,
+      c('party_name', 'text', ['party', 'buyer', 'buyer ledger']),
+      c('item_name', 'text', ['item', 'scrap item', 'stock item']),
+      c('qty', 'num', ['quantity']),
+      c('uom', 'text', ['unit']),
+      c('weight_kg', 'num', ['weight', 'weight kg']),
+      c('rate', 'num', ['item rate']),
+      c('amount', 'num', ['value']),
+    ],
+  },
+  T16: {
+    code: 'T16',
+    spec: 'T16',
+    syncTable: 'tl_ledger_master',
+    table: 'tl_ledger_master',
+    label: 'Ledger master (parties, no bank details)',
+    kind: 'MASTER',
+    keys: ['ledger_name'],
+    cols: [
+      c('ledger_name', 'text', ['ledger', 'name', 'party name'], true),
+      c('guid', 'text', []),
+      c('alias', 'text', []),
+      c('group_name', 'text', ['group', 'under', 'parent']),
+      c('primary_group', 'text', ['primary group']),
+      c('gstin', 'text', ['gstin/uin', 'gst no']),
+      c('pan', 'text', ['pan no', 'it pan']),
+      c('state', 'text', []),
+      c('address', 'text', []),
+      c('contact_person', 'text', ['contact']),
+      c('phone', 'text', ['mobile']),
+      c('email', 'text', ['e-mail']),
+    ],
+  },
+  T17: {
+    code: 'T17',
+    spec: 'T17',
+    syncTable: 'tl_stock_item_master',
+    table: 'tl_stock_item_master',
+    label: 'Stock item master',
+    kind: 'MASTER',
+    keys: ['item_name'],
+    cols: [
+      c('item_name', 'text', ['stock item', 'item', 'name'], true),
+      c('guid', 'text', []),
+      c('alias', 'text', []),
+      c('stock_group', 'text', ['group', 'under', 'parent']),
+      c('category', 'text', []),
+      c('uom', 'text', ['unit', 'base unit']),
+      c('alt_uom', 'text', ['alternate unit', 'alt unit']),
+      c('conversion', 'num', []),
+      c('hsn', 'text', ['hsn code', 'hsn/sac']),
+      c('gst_rate', 'num', ['gst %', 'gst rate %']),
+    ],
+  },
+  T18: {
+    code: 'T18',
+    spec: 'T18',
+    syncTable: 'tl_eway',
+    table: 'tl_eway',
+    label: 'E-way bills / e-invoices',
+    kind: 'VOUCHER',
+    cols: [
+      ...VOUCHER_HEAD,
+      c('party_name', 'text', ['party', 'buyer', 'buyer ledger']),
+      c('eway_bill_no', 'text', ['e-way bill no', 'eway bill no']),
+      c('eway_bill_date', 'date', ['e-way bill date']),
+      c('vehicle_no', 'text', ['vehicle', 'vehicle no']),
+      c('transporter', 'text', []),
+      c('distance_km', 'num', ['distance']),
+      c('irn', 'text', []),
+      c('ack_no', 'text', ['ack no']),
+      c('ack_date', 'date', ['ack date']),
     ],
   },
 };
@@ -281,6 +586,8 @@ export function mapTallyRow(code: string, input: Record<string, unknown>, opts: 
   }
   if (def.kind === 'SNAPSHOT' && !row.as_on_date) row.as_on_date = opts.asOnDate ?? null;
   for (const col of def.cols) if (col.required && (row[col.col] === null || row[col.col] === undefined)) return { ok: false, error: `${col.col} is missing.` };
+  // Snapshot / master keys are NOT NULL: an empty text key part (e.g. no godown) is stored as '' so a reload matches it.
+  if (def.kind !== 'VOUCHER') for (const k of reportKeys(def)) if (k !== 'as_on_date' && row[k] === null) row[k] = '';
   if (def.kind === 'SNAPSHOT' && !row.as_on_date) return { ok: false, error: 'as_on_date is missing (give the report date).' };
   if (def.kind === 'VOUCHER') {
     if (String(row.voucher_date) < TALLY_FROM_DATE) return { ok: false, skip: true, error: `before ${TALLY_FROM_DATE}` };

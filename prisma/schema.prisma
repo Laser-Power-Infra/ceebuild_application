@@ -7228,3 +7228,327 @@ model PurchaseFollowup {
   @@index([proposalId])
   @@map("purchase_followups")
 }
+
+// ===== TALLY ALL 18 REPORTS (02-12-2026 r2) =====
+// The other 11 of Puja's Tally reports (+ T02O / T08O outstanding snapshots), loaded from the Tally sync DB by
+// scripts/tally_from_sqlite.ts through tallyImport.ts (same rules as the first 7). Read-only in the app.
+model TlReportNote {
+  reportCode     String   @id @map("report_code")
+  note           String
+  notUsedInTally Boolean  @default(false) @map("not_used_in_tally")
+  updatedByName  String?  @map("updated_by_name")
+  updatedAt      DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("tl_report_notes")
+}
+
+model TlPoLines {
+  id          BigInt    @id @default(autoincrement())
+  guid        String
+  lineNo      Int       @default(0) @map("line_no")
+  alterId     BigInt?   @map("alter_id")
+  voucherNo   String?   @map("voucher_no")
+  voucherDate DateTime  @map("voucher_date") @db.Date
+  voucherType String?   @map("voucher_type")
+  narration   String?
+  partyName   String?   @map("party_name")
+  orderRef    String?   @map("order_ref")
+  itemName    String?   @map("item_name")
+  godown      String?
+  qty         Decimal?  @db.Decimal(16, 3)
+  uom         String?
+  weightKg    Decimal?  @map("weight_kg") @db.Decimal(16, 3)
+  rate        Decimal?  @db.Decimal(16, 4)
+  amount      Decimal?  @db.Decimal(16, 2)
+  dueDate     DateTime? @map("due_date") @db.Date
+  raw         Json      @default("{}")
+  loadRunId   Int?      @map("load_run_id")
+  loadedAt    DateTime  @default(now()) @map("loaded_at") @db.Timestamptz(6)
+
+  @@unique([guid, lineNo], map: "tl_po_lines_key")
+  @@map("tl_po_lines")
+}
+
+model TlPoOutstanding {
+  id          BigInt    @id @default(autoincrement())
+  asOnDate    DateTime  @map("as_on_date") @db.Date
+  orderNo     String    @map("order_no")
+  orderDate   DateTime? @map("order_date") @db.Date
+  partyName   String    @map("party_name")
+  itemName    String    @map("item_name")
+  uom         String?
+  rate        Decimal?  @db.Decimal(16, 4)
+  dueDate     DateTime? @map("due_date") @db.Date
+  orderedQty  Decimal?  @map("ordered_qty") @db.Decimal(16, 3)
+  receivedQty Decimal?  @map("received_qty") @db.Decimal(16, 3)
+  pendingQty  Decimal?  @map("pending_qty") @db.Decimal(16, 3)
+  raw         Json      @default("{}")
+  loadRunId   Int?      @map("load_run_id")
+  loadedAt    DateTime  @default(now()) @map("loaded_at") @db.Timestamptz(6)
+
+  @@unique([asOnDate, orderNo, partyName, itemName], map: "tl_po_outstanding_key")
+  @@map("tl_po_outstanding")
+}
+
+model TlGrn {
+  id          BigInt   @id @default(autoincrement())
+  guid        String
+  lineNo      Int      @default(0) @map("line_no")
+  alterId     BigInt?  @map("alter_id")
+  voucherNo   String?  @map("voucher_no")
+  voucherDate DateTime @map("voucher_date") @db.Date
+  voucherType String?  @map("voucher_type")
+  narration   String?
+  partyName   String?  @map("party_name")
+  orderRef    String?  @map("order_ref")
+  challanNo   String?  @map("challan_no")
+  vehicleNo   String?  @map("vehicle_no")
+  itemName    String?  @map("item_name")
+  godown      String?
+  qty         Decimal? @db.Decimal(16, 3)
+  uom         String?
+  weightKg    Decimal? @map("weight_kg") @db.Decimal(16, 3)
+  raw         Json     @default("{}")
+  loadRunId   Int?     @map("load_run_id")
+  loadedAt    DateTime @default(now()) @map("loaded_at") @db.Timestamptz(6)
+
+  @@unique([guid, lineNo], map: "tl_grn_key")
+  @@map("tl_grn")
+}
+
+model TlDrCrNotes {
+  id          BigInt   @id @default(autoincrement())
+  guid        String
+  lineNo      Int      @default(0) @map("line_no")
+  alterId     BigInt?  @map("alter_id")
+  voucherNo   String?  @map("voucher_no")
+  voucherDate DateTime @map("voucher_date") @db.Date
+  voucherType String?  @map("voucher_type")
+  narration   String?
+  noteType    String?  @map("note_type")
+  partyName   String?  @map("party_name")
+  partySide   String?  @map("party_side")
+  againstRef  String?  @map("against_ref")
+  itemName    String?  @map("item_name")
+  qty         Decimal? @db.Decimal(16, 3)
+  uom         String?
+  rate        Decimal? @db.Decimal(16, 4)
+  amount      Decimal? @db.Decimal(16, 2)
+  raw         Json     @default("{}")
+  loadRunId   Int?     @map("load_run_id")
+  loadedAt    DateTime @default(now()) @map("loaded_at") @db.Timestamptz(6)
+
+  @@unique([guid, lineNo], map: "tl_dr_cr_notes_key")
+  @@map("tl_dr_cr_notes")
+}
+
+model TlDeliveryNote {
+  id          BigInt   @id @default(autoincrement())
+  guid        String
+  lineNo      Int      @default(0) @map("line_no")
+  alterId     BigInt?  @map("alter_id")
+  voucherNo   String?  @map("voucher_no")
+  voucherDate DateTime @map("voucher_date") @db.Date
+  voucherType String?  @map("voucher_type")
+  narration   String?
+  partyName   String?  @map("party_name")
+  orderRef    String?  @map("order_ref")
+  vehicleNo   String?  @map("vehicle_no")
+  itemName    String?  @map("item_name")
+  godown      String?
+  qty         Decimal? @db.Decimal(16, 3)
+  uom         String?
+  weightKg    Decimal? @map("weight_kg") @db.Decimal(16, 3)
+  raw         Json     @default("{}")
+  loadRunId   Int?     @map("load_run_id")
+  loadedAt    DateTime @default(now()) @map("loaded_at") @db.Timestamptz(6)
+
+  @@unique([guid, lineNo], map: "tl_delivery_note_key")
+  @@map("tl_delivery_note")
+}
+
+model TlSoLines {
+  id          BigInt    @id @default(autoincrement())
+  guid        String
+  lineNo      Int       @default(0) @map("line_no")
+  alterId     BigInt?   @map("alter_id")
+  voucherNo   String?   @map("voucher_no")
+  voucherDate DateTime  @map("voucher_date") @db.Date
+  voucherType String?   @map("voucher_type")
+  narration   String?
+  partyName   String?   @map("party_name")
+  orderRef    String?   @map("order_ref")
+  itemName    String?   @map("item_name")
+  qty         Decimal?  @db.Decimal(16, 3)
+  uom         String?
+  weightKg    Decimal?  @map("weight_kg") @db.Decimal(16, 3)
+  rate        Decimal?  @db.Decimal(16, 4)
+  amount      Decimal?  @db.Decimal(16, 2)
+  dueDate     DateTime? @map("due_date") @db.Date
+  raw         Json      @default("{}")
+  loadRunId   Int?      @map("load_run_id")
+  loadedAt    DateTime  @default(now()) @map("loaded_at") @db.Timestamptz(6)
+
+  @@unique([guid, lineNo], map: "tl_so_lines_key")
+  @@map("tl_so_lines")
+}
+
+model TlSoOutstanding {
+  id            BigInt    @id @default(autoincrement())
+  asOnDate      DateTime  @map("as_on_date") @db.Date
+  orderNo       String    @map("order_no")
+  orderDate     DateTime? @map("order_date") @db.Date
+  partyName     String    @map("party_name")
+  itemName      String    @map("item_name")
+  uom           String?
+  dueDate       DateTime? @map("due_date") @db.Date
+  orderedQty    Decimal?  @map("ordered_qty") @db.Decimal(16, 3)
+  dispatchedQty Decimal?  @map("dispatched_qty") @db.Decimal(16, 3)
+  pendingQty    Decimal?  @map("pending_qty") @db.Decimal(16, 3)
+  raw           Json      @default("{}")
+  loadRunId     Int?      @map("load_run_id")
+  loadedAt      DateTime  @default(now()) @map("loaded_at") @db.Timestamptz(6)
+
+  @@unique([asOnDate, orderNo, partyName, itemName], map: "tl_so_outstanding_key")
+  @@map("tl_so_outstanding")
+}
+
+model TlJobworkMovement {
+  id          BigInt   @id @default(autoincrement())
+  guid        String
+  lineNo      Int      @default(0) @map("line_no")
+  alterId     BigInt?  @map("alter_id")
+  voucherNo   String?  @map("voucher_no")
+  voucherDate DateTime @map("voucher_date") @db.Date
+  voucherType String?  @map("voucher_type")
+  narration   String?
+  direction   String?
+  partyName   String?  @map("party_name")
+  process     String?
+  challanNo   String?  @map("challan_no")
+  orderRef    String?  @map("order_ref")
+  itemName    String?  @map("item_name")
+  qty         Decimal? @db.Decimal(16, 3)
+  uom         String?
+  weightKg    Decimal? @map("weight_kg") @db.Decimal(16, 3)
+  godownFrom  String?  @map("godown_from")
+  godownTo    String?  @map("godown_to")
+  raw         Json     @default("{}")
+  loadRunId   Int?     @map("load_run_id")
+  loadedAt    DateTime @default(now()) @map("loaded_at") @db.Timestamptz(6)
+
+  @@unique([guid, lineNo], map: "tl_jobwork_movement_key")
+  @@map("tl_jobwork_movement")
+}
+
+model TlStock {
+  id              BigInt   @id @default(autoincrement())
+  asOnDate        DateTime @map("as_on_date") @db.Date
+  godown          String
+  stockGroup      String?  @map("stock_group")
+  itemName        String   @map("item_name")
+  openingQty      Decimal? @map("opening_qty") @db.Decimal(16, 3)
+  inwardQty       Decimal? @map("inward_qty") @db.Decimal(16, 3)
+  outwardQty      Decimal? @map("outward_qty") @db.Decimal(16, 3)
+  closingQty      Decimal? @map("closing_qty") @db.Decimal(16, 3)
+  uom             String?
+  closingWeightKg Decimal? @map("closing_weight_kg") @db.Decimal(16, 3)
+  raw             Json     @default("{}")
+  loadRunId       Int?     @map("load_run_id")
+  loadedAt        DateTime @default(now()) @map("loaded_at") @db.Timestamptz(6)
+
+  @@unique([asOnDate, godown, itemName], map: "tl_stock_key")
+  @@map("tl_stock")
+}
+
+model TlScrapSales {
+  id          BigInt   @id @default(autoincrement())
+  guid        String
+  lineNo      Int      @default(0) @map("line_no")
+  alterId     BigInt?  @map("alter_id")
+  voucherNo   String?  @map("voucher_no")
+  voucherDate DateTime @map("voucher_date") @db.Date
+  voucherType String?  @map("voucher_type")
+  narration   String?
+  partyName   String?  @map("party_name")
+  itemName    String?  @map("item_name")
+  qty         Decimal? @db.Decimal(16, 3)
+  uom         String?
+  weightKg    Decimal? @map("weight_kg") @db.Decimal(16, 3)
+  rate        Decimal? @db.Decimal(16, 4)
+  amount      Decimal? @db.Decimal(16, 2)
+  raw         Json     @default("{}")
+  loadRunId   Int?     @map("load_run_id")
+  loadedAt    DateTime @default(now()) @map("loaded_at") @db.Timestamptz(6)
+
+  @@unique([guid, lineNo], map: "tl_scrap_sales_key")
+  @@map("tl_scrap_sales")
+}
+
+model TlLedgerMaster {
+  id            BigInt   @id @default(autoincrement())
+  ledgerName    String   @map("ledger_name")
+  guid          String?
+  alias         String?
+  groupName     String?  @map("group_name")
+  primaryGroup  String?  @map("primary_group")
+  gstin         String?
+  pan           String?
+  state         String?
+  address       String?
+  contactPerson String?  @map("contact_person")
+  phone         String?
+  email         String?
+  raw           Json     @default("{}")
+  loadRunId     Int?     @map("load_run_id")
+  loadedAt      DateTime @default(now()) @map("loaded_at") @db.Timestamptz(6)
+
+  @@unique([ledgerName], map: "tl_ledger_master_key")
+  @@map("tl_ledger_master")
+}
+
+model TlStockItemMaster {
+  id         BigInt   @id @default(autoincrement())
+  itemName   String   @map("item_name")
+  guid       String?
+  alias      String?
+  stockGroup String?  @map("stock_group")
+  category   String?
+  uom        String?
+  altUom     String?  @map("alt_uom")
+  conversion Decimal? @db.Decimal(16, 3)
+  hsn        String?
+  gstRate    Decimal? @map("gst_rate") @db.Decimal(16, 4)
+  raw        Json     @default("{}")
+  loadRunId  Int?     @map("load_run_id")
+  loadedAt   DateTime @default(now()) @map("loaded_at") @db.Timestamptz(6)
+
+  @@unique([itemName], map: "tl_stock_item_master_key")
+  @@map("tl_stock_item_master")
+}
+
+model TlEway {
+  id           BigInt    @id @default(autoincrement())
+  guid         String
+  lineNo       Int       @default(0) @map("line_no")
+  alterId      BigInt?   @map("alter_id")
+  voucherNo    String?   @map("voucher_no")
+  voucherDate  DateTime  @map("voucher_date") @db.Date
+  voucherType  String?   @map("voucher_type")
+  narration    String?
+  partyName    String?   @map("party_name")
+  ewayBillNo   String?   @map("eway_bill_no")
+  ewayBillDate DateTime? @map("eway_bill_date") @db.Date
+  vehicleNo    String?   @map("vehicle_no")
+  transporter  String?
+  distanceKm   Decimal?  @map("distance_km") @db.Decimal(16, 3)
+  irn          String?
+  ackNo        String?   @map("ack_no")
+  ackDate      DateTime? @map("ack_date") @db.Date
+  raw          Json      @default("{}")
+  loadRunId    Int?      @map("load_run_id")
+  loadedAt     DateTime  @default(now()) @map("loaded_at") @db.Timestamptz(6)
+
+  @@unique([guid, lineNo], map: "tl_eway_key")
+  @@map("tl_eway")
+}

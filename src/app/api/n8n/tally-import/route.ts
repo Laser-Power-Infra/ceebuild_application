@@ -11,7 +11,7 @@ export const dynamic = 'force-dynamic';
  *   { report: "T10", asOnDate: "2026-12-01", rows: [...] }          (outstanding snapshots need the report date)
  *   { reports: [ { report, asOnDate?, rows }, ... ] }                (several at once)
  *   add dryRun: true for a reconciliation without writing.
- * Allowed reports: T01, T05, T06, T09, T10, T11, T14. Append by GUID, never deleted; rows before
+ * Allowed reports: every code in TALLY_REPORTS (T01-T18 + T02O / T08O; see /finance/tally-coverage). Append by GUID, never deleted; rows before
  * 01-04-2025 are skipped. Reply per report: { report, table, runId, rowsIn, inserted, updated, unchanged,
  * skippedBeforeFrom, rejected, errors[] }. The app never connects to Tally itself.
  */
