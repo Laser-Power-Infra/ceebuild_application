@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { enquiryTracker } from '@/modules/enquiry/server/intake';
 import { Badge, card, td, th } from '@/modules/costing/ui/shared';
 import { currentRole } from '@/lib/useCanEdit';
+import { STEPS, STEP_LABEL } from '@/lib/enquiry/tracker';
 import { EnquiryActions } from '@/modules/enquiry/ui/EnquiryActions';
 import { readAiServiceStatus } from '@/lib/ai/serviceStatusDb';
 import { AiServiceBanner } from '@/modules/poIntake/ui/AiServiceBanner';
@@ -28,7 +29,7 @@ export default async function Page() {
       </div>
       <AiServiceBanner status={ai} />
       <div className={`${card} overflow-x-auto p-0`}>
-        <table className="w-full min-w-[1100px] border-collapse">
+        <table className="w-full min-w-[1300px] border-collapse">
           <thead>
             <tr>
               <th className={th}>Received</th>
@@ -40,13 +41,14 @@ export default async function Page() {
               <th className={`${th} text-right`}>Items · BOM · costed</th>
               <th className={th}>Offer</th>
               <th className={th}>Stage</th>
+              <th className={th} title="Date each step was reached (all items) and days spent in it">Steps (date · days)</th>
               <th className={th} />
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 && (
               <tr>
-                <td colSpan={10} className={`${td} py-6 text-center text-slate-700`}>No enquiry read yet. The n8n workflow &quot;Ceebuild – Read enquiry mails&quot; fills this list.</td>
+                <td colSpan={11} className={`${td} py-6 text-center text-slate-700`}>No enquiry read yet. The n8n workflow &quot;Ceebuild – Read enquiry mails&quot; fills this list.</td>
               </tr>
             )}
             {rows.map((r) => {
@@ -85,6 +87,14 @@ export default async function Page() {
                   </td>
                   <td className={td}>
                     <Badge tone={r.ordered ? 'green' : r.sentOn ? 'blue' : urgent ? 'red' : 'amber'}>{r.stage}</Badge>
+                  </td>
+                  <td className={`${td} whitespace-nowrap text-[11px]`}>
+                    {STEPS.map((s) => (
+                      <div key={s} className={r.steps[s] ? 'text-slate-800' : 'text-slate-400'}>
+                        <span className="inline-block w-16 font-semibold">{STEP_LABEL[s]}</span> {r.steps[s] ? fmt(r.steps[s]) : '–'}
+                        {r.stepDays[s] !== null && <span className={r.stepDays[s]! > 2 ? ' font-semibold text-amber-800' : ' text-slate-600'}> · {r.stepDays[s]} d</span>}
+                      </div>
+                    ))}
                   </td>
                   <td className={td}>
                     <Link className="mb-1 block text-[11px] text-blue-800 hover:underline" href={`/costing/enquiries/${r.id}/offer`}>

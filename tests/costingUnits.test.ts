@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { manualVa, offerRate, parseWeightPer, quoteUnit, ratePerSet, unitCheck } from '../src/lib/costing/units';
-import { computeCosting, preferPurchaseRate, staleCurrentRates, type CostInput, type RateRow } from '../src/lib/costing/calc';
+import { manualVa, offerRate, parseWeightPer, quoteUnit, ratePerSet, setRateToSqm, setsForSqm, sqmRateToSet, unitCheck } from '../src/lib/costing/units';
+import { computeCosting, nbLotRule, preferPurchaseRate, staleCurrentRates, type CostInput, type RateRow } from '../src/lib/costing/calc';
 
 test('units are recognised', () => {
   assert.equal(quoteUnit('Kgs'), 'KG');
@@ -125,4 +125,74 @@ test('C2: zinc / steel rates in force older than 7 days are listed', () => {
   ];
   assert.deepEqual(staleCurrentRates(rates, '2026-11-30').map((r) => r.subject), ['PIPE']);
   assert.deepEqual(staleCurrentRates(rates, '2026-12-10').map((r) => `${r.kind}:${r.subject}`), ['RM_RATE:PIPE', 'RM_RATE:ANGLE', 'ZINC_RATE:DEFAULT']);
+});
+
+// --- M14b audit A (Puja 01-12-2026) -------------------------------------------------------------
+
+test('nuts & bolts: total bolt kg under the threshold takes the SMALL_LOT rate, else size / DEFAULT', () => {
+  assert.equal(nbLotRule(80, 100, 147).applied, 'SMALL_LOT');
+  assert.equal(nbLotRule(100, 100, 147).applied, 'STANDARD');
+  assert.equal(nbLotRule(80, 100, null).applied, 'STANDARD');
+  assert.match(nbLotRule(80, 100, null).text, /no SMALL_LOT rate/);
+  const nbLine = (qtyPerSet: number, sets: number) => ({ rowNo: 2, markNo: null, description: 'M16 bolt', section: null, sectionKey: null, lengthMm: null, qtyPerSet, kgPerM: null, unitWtKg: 0.2, category: 'NUTS_BOLTS', scope: 'IN_SCOPE', nonBillable: false, rateKey: 'M16X40', sets, group: null });
+  const base = (qtyPerSet: number, sets: number, extra: RateRow[] = []): CostInput => ({
+    lines: [nbLine(qtyPerSet, sets)],
+    galvanised: false,
+    billingBasis: 'BLACK',
+    destState: null,
+    vaPct: 0,
+    quoteDate: '2026-12-01',
+    sectionKgm: {},
+    purchaseItems: {},
+    planWastagePct: {},
+    rates: [
+      rate(1, 'NB_RATE', 'DEFAULT', 93.5, 'Rs/kg', '2026-07-22', 'PO'),
+      rate(2, 'NB_RATE', 'SMALL_LOT', 147, 'Rs/kg', '2026-06-01', 'PO'),
+      rate(4, 'INTEREST_PCT', 'DEFAULT', 0, '%', '2026-11-01'),
+      ...extra,
+    ],
+  });
+  // 10 bolts x 0.2 kg x 20 sets = 40 kg < 100 kg: small lot (Rs 147/kg).
+  const small = computeCosting(base(10, 20));
+  assert.equal(small.lines[0].rmRate, 147);
+  assert.equal(small.nutsBolts.lot?.applied, 'SMALL_LOT');
+  assert.equal(small.nutsBolts.lot?.totalKg, 40);
+  assert.match(small.lines[0].note ?? '', /Small-lot rate/);
+  // 10 x 0.2 x 60 = 120 kg: DEFAULT 93.50.
+  const big = computeCosting(base(10, 60));
+  assert.equal(big.lines[0].rmRate, 93.5);
+  assert.equal(big.nutsBolts.lot?.applied, 'STANDARD');
+  // Threshold from the master (NB_SMALL_LOT_KG = 150): 120 kg is now a small lot.
+  assert.equal(computeCosting(base(10, 60, [rate(5, 'NB_SMALL_LOT_KG', 'DEFAULT', 150, 'kg', '2026-12-01')])).lines[0].rmRate, 147);
+});
+
+test('quote unit SQM: per set <-> per sqm via sqm per set (KESCo DTR fencing 28.8 sqm / enclosure)', () => {
+  assert.equal(quoteUnit('Sqm'), 'SQM');
+  assert.equal(quoteUnit('Sq.M'), 'SQM');
+  assert.equal(quoteUnit('M2'), 'SQM');
+  assert.equal(setsForSqm(7520, 28.8), 262);
+  assert.equal(setsForSqm(2835.2, 28.8), 99);
+  assert.equal(setRateToSqm(28540.8, 28.8), 991);
+  assert.equal(sqmRateToSet(991, 28.8), 28540.8);
+  assert.equal(setRateToSqm(1000, null), null);
+  // Costing per kg -> per set -> per sqm.
+  const o = offerRate({ qty: 7520, enquiryUom: 'SQM', ratePerKg: 100, billedWtKg: 262 * 288, sets: 262, sqmPerSet: 28.8 });
+  assert.equal(o.mismatch, null);
+  assert.equal(o.ratePerSet, 28800);
+  assert.equal(o.rate, 1000);
+  assert.equal(o.kgPerUnit, 10);
+  assert.equal(o.value, 7520000);
+  assert.match(o.working ?? '', /÷ 28.8 sqm\/set = Rs 1,000\/sqm/);
+  // No sqm per set: blocked.
+  assert.match(offerRate({ qty: 7520, enquiryUom: 'SQM', ratePerKg: 100, billedWtKg: 1000, sets: 262 }).mismatch ?? '', /sqm per set not set/);
+  // Price per set, enquiry per sqm (and back).
+  const c = unitCheck({ qty: 7520, enquiryUom: 'SQM', price: 28540.8, quoteUom: 'SET', sqmPerSet: 28.8 });
+  assert.equal(c.rateInEnquiryUnit, 991);
+  assert.equal(c.offerValue, 7452320);
+  assert.equal(unitCheck({ qty: 262, enquiryUom: 'SET', price: 991, quoteUom: 'SQM', sqmPerSet: 28.8 }).rateInEnquiryUnit, 28540.8);
+  assert.match(unitCheck({ qty: 7520, enquiryUom: 'SQM', price: 991, quoteUom: 'SET' }).mismatch ?? '', /sqm per set not set/);
+  // Applied per sqm (KG/SQM weight written): same unit, the per-set working shown.
+  const a = unitCheck({ qty: 7520, enquiryUom: 'SQM', price: 991, quoteUom: 'SQM', unitWeight: '10 KG/SQM', sqmPerSet: 28.8 });
+  assert.equal(a.offerValue, 7452320);
+  assert.match(a.working ?? '', /Rs 28,540.8\/set ÷ 28.8 sqm\/set = Rs 991\/sqm/);
 });

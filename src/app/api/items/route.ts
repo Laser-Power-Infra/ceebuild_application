@@ -34,6 +34,7 @@ const EDITABLE_ITEM_FIELDS = [
   'hsn',
   'finish',
   'finishNote',
+  'sqmPerSet',
 ] as const;
 
 function getFilterList(searchParams: URLSearchParams, key: string): string[] {
@@ -397,6 +398,12 @@ export async function PUT(req: Request) {
       data.finishSource = 'CONFIRMED';
     }
     if ('finishNote' in data) data.finishNote = String(data.finishNote ?? '').trim().slice(0, 300) || null;
+    // Quote unit SQM (KESCo DTR fencing): sqm per set / enclosure, a positive number or blank.
+    if ('sqmPerSet' in data) {
+      const t = String(data.sqmPerSet ?? '').trim();
+      if (t && !(Number(t) > 0 && Number(t) < 100000)) return NextResponse.json({ error: 'Sqm per set must be a positive number.' }, { status: 400 });
+      data.sqmPerSet = t ? String(Number(t)) : null;
+    }
     if (Object.keys(data).length === 0) {
       return NextResponse.json({ error: 'No editable fields supplied' }, { status: 400 });
     }

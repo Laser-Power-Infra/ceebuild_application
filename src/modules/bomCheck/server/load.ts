@@ -193,6 +193,7 @@ export async function loadDocket(docketId: number, opts: { allowAi: boolean; by:
       finish: i.finish,
       finishSource: i.finishSource,
       weightPerPiece: i.weightPerPiece,
+      sqmPerSet: toNum(i.sqmPerSet),
       structure: isStructureItem(i),
       enquiryLine: refs[i.id]?.enquiryLine ?? null,
       bom,

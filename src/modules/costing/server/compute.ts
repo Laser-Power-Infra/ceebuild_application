@@ -1,4 +1,5 @@
 import 'server-only';
+import { freightChangeText, freightChanges } from '@/lib/freight/review';
 import { requestBomCheck } from '@/modules/bomCheck/server/trigger';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -6,8 +7,8 @@ import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { UserError } from '@/lib/actionResult';
 import { sectionKey, toNum } from '@/lib/bom/parse';
 import { normalizeDocketNo } from '@/lib/dockets';
-import { computeCosting, pickRate, setsFromItem, wastageFromPlan, type BillingBasis, type CostLineInput, type CostResult, type DiscountInput, type LoadBasis, type RateRow } from '@/lib/costing/calc';
-import { manualVa, offerRate, quoteUnit, ratePerSet, unitCheck, type OfferRate, type UnitCheck } from '@/lib/costing/units';
+import { computeCosting, pickRate, setsFromItem, wastageFromPlan, type BillingBasis, type CostLineInput, type CostResult, type DiscountInput, type LoadBasis, type RateRow, type RateUsed } from '@/lib/costing/calc';
+import { manualVa, offerRate, quoteUnit, ratePerSet, setsForSqm, unitCheck, type OfferRate, type UnitCheck } from '@/lib/costing/units';
 import { manualPrices, type ManualPrice } from '@/lib/manualPrice';
 import { classifyFab } from '@/lib/costing/fab';
 import { freightOfItem, type ItemFreight } from '@/lib/freight/itemFreight';
@@ -176,6 +177,9 @@ export async function previewCosting(bomId: number, opts: { vaPct?: number | nul
   const qtyKgOf = qty === null ? null : /^(MT|TON|TONNE|TONNES|MTS)$/.test(uomU) ? qty * 1000 : /^(KG|KGS)$/.test(uomU) ? qty : null;
   // C1 (Puja 28-11): BOM weight x sets must match the enquiry / PO quantity within 5%, else Apply is blocked.
   let qtyMismatch: string | null = null;
+  // Quote unit SQM (KESCo DTR fencing): sets (enclosures) = ROUNDUP(sqm / sqm per set of the item).
+  const sqmPerSet = toNum(item.sqmPerSet);
+  const sqmSets = quoteUnit(item.uom) === 'SQM' && qty !== null ? setsForSqm(qty, sqmPerSet) : null;
   let setsBasis: CostingPreview['setsBasis'];
   let lines: CostLineInput[];
   if (mixed) {
@@ -201,9 +205,13 @@ export async function previewCosting(bomId: number, opts: { vaPct?: number | nul
       lines = bom.lines.map((l) => toLine(l, qtyMismatch ? given : d.sets));
     } else if (given !== null) {
       setsBasis = 'SETS';
+      if (sqmSets !== null && Math.abs(sqmSets - given) > 1e-6) qtyMismatch = `BOM set count ${given} vs item quantity ${qty} sqm / ${sqmPerSet} sqm per set = ${sqmSets} sets`;
       if (qty !== null && qty > 0 && Math.abs(qty - given) > 1e-6 && /^(SET|SETS|NOS|NO|NUMBERS|PCS|EA)$/.test(uomU))
         qtyMismatch = `BOM set count ${given} vs item quantity ${qty} ${item.uom}`;
       lines = bom.lines.map((l) => toLine(l, given));
+    } else if (sqmSets !== null) {
+      setsBasis = 'SETS';
+      lines = bom.lines.map((l) => toLine(l, sqmSets));
     } else {
       // Weight of one set on the billing basis (billable lines only), to turn a KG/MT quantity into sets.
       const oneSet = computeCosting({ ...base, lines: bom.lines.map((l) => toLine(l, 1)), vaPct: opts.vaPct ?? null, planWastagePct: {} });
@@ -319,6 +327,7 @@ export async function previewCosting(bomId: number, opts: { vaPct?: number | nul
     ratePerKg: qKg ? (result.structure.sell * f) / qKg : result.structure.sellPerKg * f,
     billedWtKg: result.structure.billedWtKg,
     sets: result.sets ?? result.totalSets,
+    sqmPerSet,
   });
   if (offer.mismatch) {
     result.checks.ok = false;
@@ -418,7 +427,7 @@ export async function saveCosting(
     // enquiry in sets. No conversion = blocked (checks.ok is false, so Apply was refused above).
     const o = p.offer;
     if (o.mismatch || o.rate === null || !o.unit) throw new UserError(`Cannot apply: ${o.mismatch ?? 'no rate in the enquiry unit'}.`);
-    const billed = o.unit === 'KG' || o.unit === 'MT' ? (r.perSet ? (r.groups[0]?.billedWtPerSet ?? 0) : r.structure.billedWtKg) : o.unit === 'MTR' ? `${o.kgPerUnit} KG/MTR` : o.kgPerUnit;
+    const billed = o.unit === 'KG' || o.unit === 'MT' ? (r.perSet ? (r.groups[0]?.billedWtPerSet ?? 0) : r.structure.billedWtKg) : o.unit === 'MTR' ? `${o.kgPerUnit} KG/MTR` : o.unit === 'SQM' ? `${o.kgPerUnit} KG/SQM` : o.kgPerUnit;
     return {
       price: String(o.rate),
       uomOfQtn: o.unit,
@@ -448,7 +457,7 @@ export async function saveCosting(
         sellPerKg: r2(r.structure.sellPerKg * f),
         // Rate per set = rate per kg x kg per set (billing basis), mixed BOMs too (was 0 when there was
         // more than one structure, CEE-000533); the offer rate when the enquiry is in sets / nos.
-        sellPerSet: (p.offer.unit === 'SET' || p.offer.unit === 'NOS') && p.offer.rate !== null ? p.offer.rate : ratePerSet(r.structure.sellPerKg * f, r.structure.billedWtKg, r.sets ?? r.totalSets),
+        sellPerSet: (p.offer.unit === 'SET' || p.offer.unit === 'NOS') && p.offer.rate !== null ? p.offer.rate : p.offer.unit === 'SQM' && p.offer.ratePerSet ? p.offer.ratePerSet : ratePerSet(r.structure.sellPerKg * f, r.structure.billedWtKg, r.sets ?? r.totalSets),
         nbSellTotal: r2(r.nutsBolts.sell * f),
         boSellTotal: r2(r.boughtOut.sell * f),
         detail: { ...p, ratesUsed: r.ratesUsed } as unknown as Prisma.InputJsonValue,
@@ -502,6 +511,10 @@ export interface DocketCostRow {
   uom: string | null;
   price: string | null;
   uomOfQtn: string | null;
+  /** sqm per set (enclosure) for a per-sqm enquiry (KESCo DTR fencing); null = not set. */
+  sqmPerSet: number | null;
+  /** "Freight rate changed – re-cost?" with old vs new (applied costing's freight vs today's master); null = unchanged. */
+  freightChanged: string | null;
   bomId: number | null;
   bomStatus: string | null;
   bomSource: string | null;
@@ -616,7 +629,7 @@ export async function docketCosting(docketId: number) {
     // kg per set (billing basis) from the saved costing; the item's unit weight otherwise.
     const kgOf = (x: NonNullable<typeof lc>) => (x.billingBasis === 'GALV' ? x.galvWtKg : x.blackWtKg).toNumber();
     const kgPerSet = lc && lc.sets.toNumber() > 0 ? r3(kgOf(lc) / lc.sets.toNumber()) : null;
-    const unit = unitCheck({ qty: toNum(i.qty), enquiryUom: i.uom, price: toNum(i.price), quoteUom: i.uomOfQtn, kgPerSet, unitWeight: i.weightPerPiece });
+    const unit = unitCheck({ qty: toNum(i.qty), enquiryUom: i.uom, price: toNum(i.price), quoteUom: i.uomOfQtn, kgPerSet, unitWeight: i.weightPerPiece, sqmPerSet: toNum(i.sqmPerSet) });
     const cost: DocketCostRow['cost'] =
       lc && kgOf(lc) > 0
         ? { perKg: r2(lc.costTotal.toNumber() / kgOf(lc)), basis: 'COSTING', note: `BOM costing #${lc.id}` }
@@ -655,6 +668,8 @@ export async function docketCosting(docketId: number) {
       uom: i.uom,
       price: i.price,
       uomOfQtn: i.uomOfQtn,
+      sqmPerSet: toNum(i.sqmPerSet),
+      freightChanged: c ? freightChangeText(freightChanges(((c.detail as { ratesUsed?: RateUsed[] } | null)?.ratesUsed ?? []), rates, quoteDate)) : null,
       bomId: b?.id ?? null,
       bomStatus: b?.status ?? null,
       bomSource: b?.source ?? null,

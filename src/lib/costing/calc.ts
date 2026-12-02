@@ -67,6 +67,7 @@ export const RATE_KINDS = [
   'GALV_ZINC_PCT',
   'GALV_TRANSPORT_ROUTE',
   'OVERHEAD_PER_KG',
+  'NB_SMALL_LOT_KG',
 ] as const;
 export type RateKind = (typeof RATE_KINDS)[number];
 
@@ -94,7 +95,7 @@ export const RATE_META: Record<RateKind, { label: string; units: string[]; subje
   SCRAP_RATE: { label: 'Scrap credit (cut-offs under 300 mm)', units: ['Rs/kg'], subject: 'DEFAULT', perSubject: false },
   MIN_VA_PCT: { label: 'Minimum VA %', units: ['%'], subject: 'DEFAULT', perSubject: false },
   VA_PCT: { label: 'Default VA % (on full cost base incl. zinc)', units: ['%'], subject: 'DEFAULT', perSubject: false },
-  NB_RATE: { label: 'Nuts & bolts', units: ['Rs/kg', 'Rs/set'], subject: 'Size (e.g. M16X40) or DEFAULT', perSubject: true },
+  NB_RATE: { label: 'Nuts & bolts', units: ['Rs/kg', 'Rs/set'], subject: 'Size (e.g. M16X40), DEFAULT, or SMALL_LOT (Rs/kg when the total bolt kg of the costing is under NB_SMALL_LOT_KG)', perSubject: true },
   NB_MARGIN_PCT: { label: 'Nuts & bolts margin %', units: ['%'], subject: 'DEFAULT', perSubject: false },
   BOUGHT_OUT: { label: 'Bought-out item', units: ['Rs/no'], subject: 'Item name (danger board, stay set ...)', perSubject: true },
   BO_MARGIN_PCT: { label: 'Bought-out margin %', units: ['%'], subject: 'DEFAULT', perSubject: false },
@@ -108,6 +109,8 @@ export const RATE_META: Record<RateKind, { label: string; units: string[]; subje
   GALV_TRANSPORT_ROUTE: { label: 'GI transport per route (transporter chart)', units: ['Rs/MT', 'Rs/trip'], subject: 'TRANSPORTER|FROM>TO[|LOAD], e.g. SANJAY|CEEBUILD>SINHA', perSubject: true },
   // Finance module (Puja 01-12-2026): monthly consumables + factory overhead / monthly tonnage, effective from the 1st of the month.
   OVERHEAD_PER_KG: { label: 'Consumables + factory overhead (monthly cost ÷ monthly tonnage) – actual-cost module only', units: ['Rs/kg'], subject: 'DEFAULT', perSubject: false },
+  // Puja 01-12-2026: total bolt kg of a costing below this = small-lot nuts & bolts rate (NB_RATE SMALL_LOT).
+  NB_SMALL_LOT_KG: { label: 'Nuts & bolts small-lot threshold (total bolt kg)', units: ['kg'], subject: 'DEFAULT', perSubject: false },
 };
 
 export const FAB_TYPES = ['PLAIN_CUT', 'CLAMP_BENT', 'WELDED'] as const;
@@ -138,6 +141,8 @@ export interface RateRow {
   rateType?: string | null;
   /** Update frequency in days set on the master row (freight rates are flagged when older). */
   updateFreqDays?: number | null;
+  /** yyyy-mm-dd end of validity (Admin freight lane override: expires automatically). */
+  validTo?: string | null;
 }
 
 export const RATE_TYPES = ['ESTIMATE', 'QUOTE', 'PO', 'GRN', 'ACTUAL'] as const;
@@ -425,7 +430,7 @@ export interface CostResult {
   perSet: Bucket | null;
   /** Structure only, all sets. */
   structure: Bucket & { sellPerKg: number; costPerKg: number; billedWtKg: number; nonBillableWtKg: number };
-  nutsBolts: { cost: number; sell: number; perSetSell: number | null };
+  nutsBolts: { cost: number; sell: number; perSetSell: number | null; lot?: NbLot };
   boughtOut: { cost: number; sell: number; perSetSell: number | null };
   grandSell: number;
   /** Cost base of everything costed (structure + N&B + bought-out), Rs. */
@@ -461,6 +466,37 @@ export interface CostResult {
     /** True when the price may be applied to the quotation. */
     ok: boolean;
     messages: string[];
+  };
+}
+
+/** Nuts & bolts lot rule (Puja 01-12-2026): which rate basis applied to the per-kg bolt lines. */
+export interface NbLot {
+  /** Total bolt weight of the costing (qty x unit wt x sets, per-kg lines), kg. */
+  totalKg: number;
+  thresholdKg: number;
+  /** SMALL_LOT = total under the threshold and a SMALL_LOT rate exists; STANDARD = size / DEFAULT rate. */
+  applied: 'SMALL_LOT' | 'STANDARD';
+  smallLotRate: number | null;
+  text: string;
+}
+
+/** Default small-lot threshold when the Costing Master has no NB_SMALL_LOT_KG row. */
+export const NB_SMALL_LOT_KG_DEFAULT = 100;
+
+/** Pure: decide the nuts & bolts lot basis from the total bolt kg. */
+export function nbLotRule(totalKg: number, thresholdKg: number, smallLotRate: number | null): NbLot {
+  const small = totalKg > 0 && totalKg < thresholdKg && smallLotRate !== null;
+  const kg = Math.round(totalKg * 1000) / 1000;
+  return {
+    totalKg: kg,
+    thresholdKg,
+    applied: small ? 'SMALL_LOT' : 'STANDARD',
+    smallLotRate,
+    text: small
+      ? `Nuts & bolts small lot: ${kg} kg < ${thresholdKg} kg – small-lot rate Rs ${smallLotRate}/kg used`
+      : totalKg > 0 && totalKg < thresholdKg
+        ? `Nuts & bolts ${kg} kg < ${thresholdKg} kg but no SMALL_LOT rate in the Costing Master – size / DEFAULT rate used`
+        : `Nuts & bolts ${kg} kg (>= ${thresholdKg} kg): size / DEFAULT rate used`,
   };
 }
 
@@ -616,6 +652,14 @@ export function computeCosting(input: CostInput): CostResult {
   const flatZincLines: string[] = [];
   if (input.galvanised && pickCtx.efficiency !== 1) take('GALV_EFFICIENCY', null);
   const label =(l: CostLineInput) => `${l.group ? `${l.group}: ` : ''}row ${l.rowNo}${l.markNo ? ` (mark ${l.markNo})` : ''}`;
+  // Nuts & bolts lot (Puja 01-12-2026): total bolt kg (per-kg weight lines in scope) vs the threshold.
+  let nbTotalKg = 0;
+  for (const l of input.lines)
+    if (l.category === 'NUTS_BOLTS' && COSTED_SCOPES.has(l.scope) && l.scope !== 'BOUGHT_OUT' && l.unitWtKg && l.unitWtKg > 0 && (l.qtyPerSet ?? 0) > 0 && (l.sets ?? 0) > 0)
+      nbTotalKg += (l.qtyPerSet ?? 0) * l.unitWtKg * (l.sets ?? 0);
+  const nbSmallRow = nbTotalKg > 0 ? pickRate(input.rates, 'NB_RATE', 'SMALL_LOT', input.quoteDate, false) : null;
+  const nbThresholdRow = nbTotalKg > 0 ? pickRate(input.rates, 'NB_SMALL_LOT_KG', null, input.quoteDate) : null;
+  const nbLot = nbTotalKg > 0 ? nbLotRule(nbTotalKg, nbThresholdRow ? nbThresholdRow.value : NB_SMALL_LOT_KG_DEFAULT, nbSmallRow && nbSmallRow.unit === 'Rs/kg' ? nbSmallRow.value : null) : null;
 
   const lines: LineResult[] = input.lines.map((l) => {
     const qty = l.qtyPerSet ?? 0;
@@ -683,7 +727,9 @@ export function computeCosting(input: CostInput): CostResult {
 
     // Nuts & bolts: own rate (Rs/kg needs unit wt, or Rs/set), own margin.
     if (l.category === 'NUTS_BOLTS') {
-      const rate = take('NB_RATE', l.rateKey);
+      const small = nbLot?.applied === 'SMALL_LOT' && !!(l.unitWtKg && l.unitWtKg > 0);
+      const rate = small ? take('NB_RATE', 'SMALL_LOT', false) : take('NB_RATE', l.rateKey);
+      if (small) take('NB_SMALL_LOT_KG', null);
       if (!rate) {
         blank.push(`${label(l)}: no nuts & bolts rate for "${normSubject(l.rateKey)}"`);
         return { ...base, status: 'FLAGGED', note: 'No nuts & bolts rate' };
@@ -701,7 +747,7 @@ export function computeCosting(input: CostInput): CostResult {
       const lc = purchase * lcbg;
       const m = nbMargin ? nbMargin.value : vaPct;
       const p = price(purchase + lc, m / 100);
-      return { ...base, status: 'COSTED', blackWtKg: r3(wt), galvWtKg: r3(wt), rmRate: rate.value, rm: r2(purchase), commercial: r2(lc + p.interest), interest: r2(p.interest), cost: r2(p.cost), sell: r2(p.sell), marginPct: m };
+      return { ...base, status: 'COSTED', note: small ? `Small-lot rate (bolts ${nbLot!.totalKg} kg < ${nbLot!.thresholdKg} kg)` : null, blackWtKg: r3(wt), galvWtKg: r3(wt), rmRate: rate.value, rm: r2(purchase), commercial: r2(lc + p.interest), interest: r2(p.interest), cost: r2(p.cost), sell: r2(p.sell), marginPct: m };
     }
 
     // Structure.
@@ -889,11 +935,12 @@ export function computeCosting(input: CostInput): CostResult {
       : null;
   const nbSell = tot(nb, (l) => l.sell);
   const boSell = tot(bo, (l) => l.sell);
-  const nutsBolts = { cost: r2(tot(nb, (l) => l.cost)), sell: r2(nbSell), perSetSell: single && single.sets > 0 ? r2(nbSell / single.sets) : null };
+  const nutsBolts = { cost: r2(tot(nb, (l) => l.cost)), sell: r2(nbSell), perSetSell: single && single.sets > 0 ? r2(nbSell / single.sets) : null, ...(nbLot ? { lot: nbLot } : {}) };
   const boughtOut = { cost: r2(tot(bo, (l) => l.cost)), sell: r2(boSell), perSetSell: single && single.sets > 0 ? r2(boSell / single.sets) : null };
 
   const messages: string[] = [];
   if (exWorks) messages.push('No destination: priced ex-works (no freight).');
+  if (nbLot) messages.push(nbLot.text + '.');
   const freightWorking = plan ? truckPlanText(plan, destState) : null;
   if (freightWorking && loadBasis === 'WEIGHT') messages.push(`Freight (full-truck tonnage): ${freightWorking}.`);
   if (freightSource === 'STATE_AVERAGE') messages.push(`Freight from state average – no truck lane for ${destState} (${loadBasis === 'WEIGHT' ? `Rs ${stateMt!.value}/MT` : `Rs ${tripRate!.value}/trip`}).`);
@@ -1053,12 +1100,26 @@ export const isFreightKind = (kind: string) => FREIGHT_KINDS.has(kind);
  * Truck-class lanes (FREIGHT_LANE "STATE|MT") of `state` in force on `date`: one row per class, the
  * latest version on or before the date. A class whose latest row is 0 is dropped (lane withdrawn).
  */
+/** The Admin override of a freight lane (STATE|MT) valid on `date`, newest first; null when none. */
+export function laneOverrideOn(rates: RateRow[], subject: string, date: string): RateRow | null {
+  const s = normSubject(subject);
+  return (
+    rates
+      .filter((r) => r.kind === 'FREIGHT_LANE' && r.rateType === 'OVERRIDE' && normSubject(r.subject) === s && r.effectiveFrom <= date && (!r.validTo || r.validTo >= date))
+      .sort((a, b) => (a.effectiveFrom < b.effectiveFrom ? 1 : a.effectiveFrom > b.effectiveFrom ? -1 : b.id - a.id))[0] ?? null
+  );
+}
+
 export function truckLanesOn(rates: RateRow[], state: string, date: string): RateRow[] {
   const st = normSubject(state);
   const subjects = new Set(rates.filter((r) => r.kind === 'FREIGHT_LANE' && parseLaneSubject(normSubject(r.subject))?.state === st).map((r) => normSubject(r.subject)));
   const out: RateRow[] = [];
+  // Admin override (rate type OVERRIDE, Puja 01-12-2026): wins while valid on the date, then expires
+  // and the derived lane rate applies again.
+  const derived = rates.filter((r) => !(r.kind === 'FREIGHT_LANE' && r.rateType === 'OVERRIDE'));
   for (const s of subjects) {
-    const r = pickRate(rates, 'FREIGHT_LANE', s, date, false);
+    const ov = laneOverrideOn(rates, s, date);
+    const r = ov ?? pickRate(derived, 'FREIGHT_LANE', s, date, false);
     if (r && r.value > 0) out.push(r);
   }
   const cap = (r: RateRow) => parseLaneSubject(normSubject(r.subject))!.capacityMt;

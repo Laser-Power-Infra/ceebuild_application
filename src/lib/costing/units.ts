@@ -8,12 +8,16 @@
 // Pairs among set / no. / kg / MT / metre. No conversion factor -> "unit mismatch – conversion missing"
 // and the offer is blocked.
 
-export type QuoteUnit = 'KG' | 'MT' | 'SET' | 'NOS' | 'MTR';
+// SQM (Puja 01-12-2026, KESCo DTR fencing 7.08 / 7.09): costed per set (enclosure), quoted per sqm
+// through the item's sqm per set (editable; 28.8 sqm per enclosure for KESCo):
+//   rate per sqm = rate per set / sqm per set,  kg per sqm = kg per set / sqm per set.
+export type QuoteUnit = 'KG' | 'MT' | 'SET' | 'NOS' | 'MTR' | 'SQM';
 
-/** KG / MT / SET / NOS / MTR, or null when the unit is blank or not one of these. */
+/** KG / MT / SET / NOS / MTR / SQM, or null when the unit is blank or not one of these. */
 export function quoteUnit(u: string | null | undefined): QuoteUnit | null {
   const s = String(u ?? '').trim().toUpperCase().replace(/[.\s]/g, '');
   if (!s) return null;
+  if (/^(SQM|SQMT|SQMTR|SQMTRS|SQMETRES?|SQMETERS?|M2|M²|SQUAREMETRES?|SQUAREMETERS?|SMT)$/.test(s)) return 'SQM';
   if (/^(KG|KGS|KILOGRAMS?)$/.test(s)) return 'KG';
   if (/^(MT|MTS|TON|TONS|TONNE|TONNES)$/.test(s)) return 'MT';
   if (/^(SET|SETS)$/.test(s)) return 'SET';
@@ -44,12 +48,17 @@ export function parseWeightPer(v: string | null | undefined): UnitWeight | null 
 }
 
 /** kg in one unit, or null when the weight per that unit is not known. */
-export function kgPerUnit(unit: QuoteUnit, w: { kgPerSet?: number | null; kgPerNo?: number | null; kgPerMetre?: number | null }): number | null {
+export function kgPerUnit(unit: QuoteUnit, w: { kgPerSet?: number | null; kgPerNo?: number | null; kgPerMetre?: number | null; sqmPerSet?: number | null }): number | null {
   const pos = (n: number | null | undefined) => (n !== null && n !== undefined && Number.isFinite(n) && n > 0 ? n : null);
   if (unit === 'KG') return 1;
   if (unit === 'MT') return 1000;
   if (unit === 'SET') return pos(w.kgPerSet) ?? pos(w.kgPerNo);
   if (unit === 'NOS') return pos(w.kgPerNo) ?? pos(w.kgPerSet);
+  if (unit === 'SQM') {
+    const set = pos(w.kgPerSet) ?? pos(w.kgPerNo);
+    const sqm = pos(w.sqmPerSet);
+    return set && sqm ? set / sqm : null;
+  }
   return pos(w.kgPerMetre);
 }
 
@@ -64,6 +73,8 @@ export interface UnitCheckInput {
   kgPerSet?: number | null;
   /** The item's unit weight as written ("6.12 KG/Mtr", "48 KG/SET", "68"). */
   unitWeight?: string | null;
+  /** sqm per set (enclosure) of the item: needed for a SQM enquiry / quote. */
+  sqmPerSet?: number | null;
 }
 
 export interface UnitCheck {
@@ -89,16 +100,17 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 const fmt = (n: number) => n.toLocaleString('en-IN', { maximumFractionDigits: 2 });
 const fmtKg = (n: number) => n.toLocaleString('en-IN', { maximumFractionDigits: 3 });
-const LABEL: Record<QuoteUnit, string> = { KG: 'kg', MT: 'MT', SET: 'set', NOS: 'no.', MTR: 'm' };
+const LABEL: Record<QuoteUnit, string> = { KG: 'kg', MT: 'MT', SET: 'set', NOS: 'no.', MTR: 'm', SQM: 'sqm' };
 
 export function unitCheck(i: UnitCheckInput): UnitCheck {
   const eu = quoteUnit(i.enquiryUom);
   const qu = quoteUnit(i.quoteUom) ?? (String(i.quoteUom ?? '').trim() ? null : eu);
   const w = parseWeightPer(i.unitWeight);
   const weights = {
-    kgPerSet: i.kgPerSet ?? (w && (w.per === 'SET' || w.per === null) ? w.kg : null),
+    kgPerSet: i.kgPerSet ?? (w && (w.per === 'SET' || w.per === null) ? w.kg : w && w.per === 'SQM' && i.sqmPerSet && i.sqmPerSet > 0 ? w.kg * i.sqmPerSet : null),
     kgPerNo: w && (w.per === 'NOS' || w.per === null) ? w.kg : null,
     kgPerMetre: w && w.per === 'MTR' ? w.kg : null,
+    sqmPerSet: i.sqmPerSet ?? null,
   };
   const kE = eu ? kgPerUnit(eu, weights) : null;
   const kQ = qu ? kgPerUnit(qu, weights) : null;
@@ -112,14 +124,23 @@ export function unitCheck(i: UnitCheckInput): UnitCheck {
   } else if (same || (!eu && !qu)) {
     rate = i.price;
     // Quoted in the enquiry unit: the kg working is still shown beside it (kg/set x Rs/kg = Rs/set).
-    if (eu && eu !== 'KG' && kE && i.price > 0) working = `${fmtKg(kE)} kg/${LABEL[eu]} x Rs ${fmt(r2(i.price / kE))}/kg = Rs ${fmt(i.price)}/${LABEL[eu]}`;
+    if (eu === 'SQM' && i.sqmPerSet && i.sqmPerSet > 0 && i.price > 0) working = `Rs ${fmt(r2(i.price * i.sqmPerSet))}/set ÷ ${fmtKg(i.sqmPerSet)} sqm/set = Rs ${fmt(i.price)}/sqm`;
+    else if (eu && eu !== 'KG' && kE && i.price > 0) working = `${fmtKg(kE)} kg/${LABEL[eu]} x Rs ${fmt(r2(i.price / kE))}/kg = Rs ${fmt(i.price)}/${LABEL[eu]}`;
   } else if (!eu || !qu) {
     mismatch = `unit mismatch – conversion missing (${i.quoteUom || '?'} vs enquiry ${i.enquiryUom || '?'})`;
+  } else if ((eu === 'SQM') !== (qu === 'SQM') && (eu === 'SET' || qu === 'SET' || eu === 'NOS' || qu === 'NOS') && i.sqmPerSet && i.sqmPerSet > 0) {
+    // set <-> sqm directly through sqm per set (no weight needed).
+    const s = i.sqmPerSet;
+    rate = eu === 'SQM' ? r2(i.price / s) : r2(i.price * s);
+    working = eu === 'SQM' ? `Rs ${fmt(i.price)}/${LABEL[qu]} ÷ ${fmtKg(s)} sqm/set = Rs ${fmt(rate)}/sqm` : `Rs ${fmt(i.price)}/sqm x ${fmtKg(s)} sqm/set = Rs ${fmt(rate)}/${LABEL[eu]}`;
   } else if (kE && kQ) {
     rate = r2((i.price / kQ) * kE);
     working = `Rs ${fmt(i.price)}/${LABEL[qu]}${qu === 'KG' ? '' : ` ÷ ${fmtKg(kQ)} kg/${LABEL[qu]} = Rs ${fmt(r2(i.price / kQ))}/kg`} x ${fmtKg(kE)} kg/${LABEL[eu]} = Rs ${fmt(rate)}/${LABEL[eu]}`;
   } else {
-    mismatch = `unit mismatch – conversion missing (price per ${LABEL[qu]}, enquiry in ${LABEL[eu]}: no kg per ${!kE ? LABEL[eu] : LABEL[qu]})`;
+    mismatch =
+      (eu === 'SQM' || qu === 'SQM') && !(i.sqmPerSet && i.sqmPerSet > 0)
+        ? `unit mismatch – conversion missing (sqm per set not set on the item)`
+        : `unit mismatch – conversion missing (price per ${LABEL[qu]}, enquiry in ${LABEL[eu]}: no kg per ${!kE ? LABEL[eu] : LABEL[qu]})`;
   }
   return {
     enquiryUnit: eu,
@@ -154,6 +175,8 @@ export interface OfferRateInput {
   billedWtKg: number;
   /** Sets the BOM is costed for (all structures added up). */
   sets: number;
+  /** sqm per set (enclosure) of the item: an enquiry per sqm is priced per set / sqm per set. */
+  sqmPerSet?: number | null;
 }
 
 export interface OfferRate {
@@ -169,6 +192,8 @@ export interface OfferRate {
   mismatch: string | null;
   /** e.g. "20.168 kg/set x Rs 91.22/kg = Rs 1,839.72/set; 36 set x Rs 1,839.72 = Rs 66,229.92". */
   working: string | null;
+  /** SQM enquiry: the rate per set (enclosure) the per-sqm rate comes from. */
+  ratePerSet?: number | null;
 }
 
 /**
@@ -181,8 +206,21 @@ export function offerRate(i: OfferRateInput): OfferRate {
   const ratePerKg = r2(i.ratePerKg);
   let kgPerUnit: number | null = null;
   let mismatch: string | null = null;
-  if (!unit) mismatch = `unit mismatch – conversion missing (enquiry unit "${String(i.enquiryUom ?? '').trim() || 'blank'}" is not set / no. / kg / MT / m)`;
-  else if (unit === 'KG') kgPerUnit = 1;
+  if (!unit) mismatch = `unit mismatch – conversion missing (enquiry unit "${String(i.enquiryUom ?? '').trim() || 'blank'}" is not set / no. / kg / MT / m / sqm)`;
+  else if (unit === 'SQM') {
+    const s = i.sqmPerSet && i.sqmPerSet > 0 ? i.sqmPerSet : null;
+    if (!s) mismatch = 'unit mismatch – conversion missing (enquiry in sqm: sqm per set not set on the item)';
+    else if (i.sets > 0 && i.billedWtKg > 0) kgPerUnit = r3(i.billedWtKg / i.sets / s);
+    else mismatch = 'unit mismatch – conversion missing (enquiry in sqm: no kg per set – BOM set count or weight is blank)';
+    if (kgPerUnit !== null && ratePerKg > 0) {
+      const kgSet = r3(i.billedWtKg / i.sets);
+      const perSet = r2(ratePerKg * kgSet);
+      const rate = r2(perSet / s!);
+      const value = i.qty !== null ? r2(i.qty * rate) : null;
+      const working = `${fmtKg(kgSet)} kg/set x Rs ${fmt(ratePerKg)}/kg = Rs ${fmt(perSet)}/set ÷ ${fmtKg(s!)} sqm/set = Rs ${fmt(rate)}/sqm${value !== null ? `; ${fmt(i.qty!)} sqm x Rs ${fmt(rate)} = Rs ${fmt(value)}` : ''}`;
+      return { unit, kgPerUnit, ratePerKg, rate, value, mismatch: null, working, ratePerSet: perSet };
+    }
+  } else if (unit === 'KG') kgPerUnit = 1;
   else if (unit === 'MT') kgPerUnit = 1000;
   else if (unit === 'SET' || unit === 'NOS') {
     if (i.sets > 0 && i.billedWtKg > 0) kgPerUnit = r3(i.billedWtKg / i.sets);
@@ -207,4 +245,16 @@ export function manualVa(offerPerKg: number | null, costPerKg: number | null, mi
   if (offerPerKg === null || costPerKg === null || !(costPerKg > 0)) return { vaPct: null, belowMin: false };
   const vaPct = r2(((offerPerKg - costPerKg) / costPerKg) * 100);
   return { vaPct, belowMin: minVaPct !== null && vaPct < minVaPct - 1e-9 };
+}
+
+/** Rate per set (enclosure) -> rate per sqm, and back (sqm per set editable per item). Null without a factor. */
+export function setRateToSqm(ratePerSet: number, sqmPerSet: number | null | undefined): number | null {
+  return sqmPerSet && sqmPerSet > 0 ? r2(ratePerSet / sqmPerSet) : null;
+}
+export function sqmRateToSet(ratePerSqm: number, sqmPerSet: number | null | undefined): number | null {
+  return sqmPerSet && sqmPerSet > 0 ? r2(ratePerSqm * sqmPerSet) : null;
+}
+/** Enclosures (sets) for a sqm quantity, rounded up (7,520 sqm / 28.8 = 262 sets). */
+export function setsForSqm(sqm: number, sqmPerSet: number | null | undefined): number | null {
+  return sqmPerSet && sqmPerSet > 0 && sqm > 0 ? Math.ceil(sqm / sqmPerSet - 1e-9) : null;
 }

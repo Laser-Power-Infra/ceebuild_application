@@ -198,7 +198,7 @@ export function bomTotals(i: ItemIn, inp: DocketCheckInput): { black: number; gi
 // ---------------------------------------------------------------------------
 // C3 Unit (set vs kg / MT / m: conversion shown and checked)
 // ---------------------------------------------------------------------------
-const UL: Record<QuoteUnit, string> = { KG: 'kg', MT: 'MT', SET: 'set', NOS: 'no.', MTR: 'm' };
+const UL: Record<QuoteUnit, string> = { KG: 'kg', MT: 'MT', SET: 'set', NOS: 'no.', MTR: 'm', SQM: 'sqm' };
 
 /** kg per set on the billing basis (galvanised weight for a galvanised BOM). */
 function billedKgPerSet(i: ItemIn, inp: DocketCheckInput): number | null {
@@ -223,7 +223,7 @@ export function c3Unit(inp: DocketCheckInput): CheckResult {
     const quoteBlank = !String(i.uomOfQtn ?? '').trim();
     const qu = quoteBlank ? eu : quoteUnit(i.uomOfQtn);
     let working: string | null = null;
-    if (!eu) d.push(`enquiry unit "${i.uom ?? ''}" not recognised (set / no. / kg / MT / m) – conversion missing`);
+    if (!eu) d.push(`enquiry unit "${i.uom ?? ''}" not recognised (set / no. / kg / MT / m / sqm) – conversion missing`);
     if (!quoteBlank && !qu) d.push(`unit of quote "${i.uomOfQtn}" not recognised – conversion missing`);
     if (eu && i.enquiryLine?.unit) {
       const mail = quoteUnit(i.enquiryLine.unit);
@@ -231,12 +231,13 @@ export function c3Unit(inp: DocketCheckInput): CheckResult {
     }
     const kgSet = billedKgPerSet(i, inp);
     const w = parseWeightPer(i.weightPerPiece);
-    const weights = { kgPerSet: kgSet, kgPerNo: w && (w.per === 'NOS' || w.per === null) ? w.kg : kgSet, kgPerMetre: w && w.per === 'MTR' ? w.kg : null };
+    const weights = { kgPerSet: kgSet, kgPerNo: w && (w.per === 'NOS' || w.per === null) ? w.kg : kgSet, kgPerMetre: w && w.per === 'MTR' ? w.kg : null, sqmPerSet: i.sqmPerSet ?? null };
     if (eu && qu) {
       const kE = kgPerUnit(eu, weights);
       const kQ = kgPerUnit(qu, weights);
       if (eu !== qu) {
-        if (kE === null || kQ === null) d.push(`quoted per ${UL[qu]}, enquiry per ${UL[eu]}: no kg per ${kE === null ? UL[eu] : UL[qu]} – unit mismatch, conversion missing`);
+        if ((eu === 'SQM' || qu === 'SQM') && !(i.sqmPerSet && i.sqmPerSet > 0)) d.push(`quoted per ${UL[qu]}, enquiry per ${UL[eu]}: sqm per set not set on the item – unit mismatch, conversion missing`);
+        else if (kE === null || kQ === null) d.push(`quoted per ${UL[qu]}, enquiry per ${UL[eu]}: no kg per ${kE === null ? UL[eu] : UL[qu]} – unit mismatch, conversion missing`);
         else working = `1 ${UL[eu]} = ${fmt(kE)} kg, 1 ${UL[qu]} = ${fmt(kQ)} kg: rate per ${UL[eu]} = rate per ${UL[qu]} x ${fmt(kE / kQ, 4)}`;
       } else if (eu !== 'KG' && eu !== 'MT' && kE) working = `${fmt(kE)} kg per ${UL[eu]} (BOM, ${i.bom?.galvanised ? 'galvanised' : 'black'} weight)`;
       // The weight used in the costing (the basis of the per-set / per-unit conversion) must be the BOM's.
@@ -470,6 +471,12 @@ export function c7Quantity(inp: DocketCheckInput): CheckResult {
     if (eu === 'SET' || eu === 'NOS') {
       sets = i.qty;
       if (single && gSets !== null && i.qty !== null && Math.abs(gSets - i.qty) > 1e-6) d.push(`BOM structure has ${gSets} sets, enquiry asks ${i.qty} ${i.uom}`);
+    } else if (eu === 'SQM' && i.qty !== null) {
+      // Per sqm (KESCo DTR fencing): enclosures = ROUNDUP(sqm / sqm per set).
+      if (i.sqmPerSet && i.sqmPerSet > 0) {
+        sets = Math.ceil(i.qty / i.sqmPerSet - 1e-9);
+        if (single && gSets !== null && Math.abs(gSets - sets) > 1e-6) d.push(`BOM structure has ${gSets} sets, enquiry ${i.qty} sqm / ${i.sqmPerSet} sqm per set = ${sets} sets`);
+      } else d.push('enquiry per sqm: sqm per set not set on the item');
     } else if ((eu === 'KG' || eu === 'MT') && i.qty !== null) {
       enquiryKg = i.qty * (eu === 'MT' ? 1000 : 1);
       sets = single ? (gSets ?? (i.costing?.sets ?? null)) : null;

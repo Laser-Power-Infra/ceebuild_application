@@ -11,6 +11,7 @@ import { MATCH_LABELS, type MatchLevel } from '@/lib/costing/drawings';
 import type { DocketCostRow } from '../server/compute';
 import { Badge, card, inr, td, th } from './shared';
 import { FINISH_LABEL, FINISH_NOT_SPECIFIED, isFinish } from '@/lib/finish';
+import { quoteUnit, setsForSqm } from '@/lib/costing/units';
 import { QuotationHistory } from './QuotationHistory';
 import { BomCheckPanel } from '@/modules/bomCheck/ui/BomCheckPanel';
 import { OfferAutoSendPanel } from '@/modules/offer/ui/OfferAutoSendPanel';
@@ -197,7 +198,10 @@ export function DocketCostingPage({ docketId, isAdmin = false, canPdf = false }:
                       )}
                     </td>
                   )}
-                  <td className={`${td} font-semibold`}>{r.itemNameParty ?? '–'}</td>
+                  <td className={`${td} font-semibold`}>
+                    {r.itemNameParty ?? '–'}
+                    {r.freightChanged && <div className="mt-0.5 rounded bg-amber-50 px-1 text-[11px] font-normal text-amber-900">{r.freightChanged}</div>}
+                  </td>
                   <td className={td}>
                     {r.ourItemName ?? '–'}
                     {/* Puja 30-11: finish is mandatory; galvanising only when it is HDG. */}
@@ -227,7 +231,33 @@ export function DocketCostingPage({ docketId, isAdmin = false, canPdf = false }:
                       </button>
                     )}
                   </td>
-                  <td className={`${td} text-right`}>{r.qty ?? '–'} {r.uom ?? ''}</td>
+                  <td className={`${td} text-right`}>
+                    {r.qty ?? '–'} {r.uom ?? ''}
+                    {/* Quote unit SQM (KESCo DTR fencing): costed per set, offered per sqm via sqm per set. */}
+                    {quoteUnit(r.uom) === 'SQM' && (
+                      <div className="text-[11px]">
+                        <span className={r.sqmPerSet ? 'text-slate-600' : 'font-semibold text-rose-800'}>{r.sqmPerSet ? `${r.sqmPerSet} sqm/set${r.qty ? ` = ${setsForSqm(Number(r.qty), r.sqmPerSet) ?? '?'} sets` : ''}` : 'sqm per set not set'}</span>
+                        {canPdf && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            className="ml-1 font-semibold text-blue-800 hover:underline"
+                            onClick={async () => {
+                              const v = window.prompt('Sqm per set / enclosure (e.g. 28.8 for KESCo DTR fencing)', r.sqmPerSet ? String(r.sqmPerSet) : '28.8');
+                              if (v === null) return;
+                              setBusy(true);
+                              const res = await fetch('/api/items', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: r.itemId, sqmPerSet: v }) });
+                              setBusy(false);
+                              if (!res.ok) setError((await res.json().catch(() => ({}))).error ?? 'Could not save sqm per set.');
+                              await load();
+                            }}
+                          >
+                            edit
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </td>
                   <td className={`${td} text-xs`}>
                     {/* Puja 30-11 (P2): the assembly / BOM this item is quoted on. */}
                     {!r.bomId ? (

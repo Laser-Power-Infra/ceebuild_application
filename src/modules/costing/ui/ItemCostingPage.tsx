@@ -742,6 +742,11 @@ function CostingCard({ data, bom, canEdit, role, reload, onError }: { data: Data
             <Stat label="N&B + bought-out (separate)" value={`Rs ${inr(res.nutsBolts.sell + res.boughtOut.sell, 0)}`} />
             <Stat label="Item total (all sets)" value={`Rs ${inr(res.grandSell, 0)}`} strong />
           </div>
+          {res.nutsBolts.lot && (
+            <div className={`mt-2 rounded border px-3 py-1.5 text-xs ${res.nutsBolts.lot.applied === 'SMALL_LOT' ? 'border-amber-300 bg-amber-50 text-amber-800' : 'border-slate-200 bg-slate-50 text-slate-700'}`}>
+              <span className="font-semibold">{res.nutsBolts.lot.applied === 'SMALL_LOT' ? 'Small-lot N&B rate applied' : 'Standard N&B rate applied'}</span> – {res.nutsBolts.lot.text}
+            </div>
+          )}
           {/* Puja 30-11: the offer in the enquiry's unit, with the kg working beside it. */}
           {offer && (
             <div className={`mt-3 rounded border px-3 py-2 text-xs ${offer.mismatch ? 'border-rose-300 bg-rose-50 text-rose-800' : 'border-slate-200 bg-slate-50 text-slate-700'}`}>

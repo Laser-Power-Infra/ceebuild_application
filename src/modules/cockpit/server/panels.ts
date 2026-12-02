@@ -5,6 +5,8 @@ import { daysBetween, dueTone, followUpOverdue, riskAction, ymd } from '@/lib/co
 import type { OrderFlag } from '@/modules/overview/types';
 import type { ActionItem, CockpitSettingsView, DeliveryRisk, FollowUpItem } from '../types';
 import type { ActionBase, FollowBase } from './extras';
+import { enquiryReminders } from '@/modules/enquiry/server/intake';
+import { erpIndentOverdue } from '@/modules/rm/server/erpLink';
 
 const sql = Prisma.sql;
 
@@ -197,6 +199,39 @@ export async function listActions(
         source: 'Vendor notice',
       }));
     }),
+    // Enquiries due today / overdue without an approved or sent offer (Puja 01-12-2026, E5).
+    safe('Enquiries due', warnings, async () => {
+      const { rows } = await enquiryReminders({ skipMissedMails: true });
+      return rows
+        .filter((r) => r.daysToDue !== null && r.daysToDue <= 0 && !r.quoted)
+        .map<Base>((r) => ({
+          key: `enqdue:${r.id}`,
+          orderId: null,
+          order: r.docketNo ?? `Enquiry #${r.id}`,
+          client: r.partyName,
+          action: r.daysToDue! < 0 ? 'Offer overdue – approve / send the offer' : 'Offer due today – approve / send the offer',
+          detail: `${String(r.subject ?? '').slice(0, 80)}${r.daysToDue! < 0 ? ` (due ${r.dueDate}, ${-r.daysToDue!} d late)` : ''}`,
+          due: r.dueDate,
+          href: r.docketId ? `/costing/docket/${r.docketId}` : '/costing/enquiries',
+          button: r.docketId ? 'Open offer' : 'Open',
+          source: 'Enquiry',
+        }));
+    }),
+    // ERP indent (CIND) lines past their required date with a balance to PO / GRN (Puja 01-12-2026).
+    safe('ERP indents overdue', warnings, async () =>
+      (await erpIndentOverdue(today)).map<Base>((r) => ({
+        key: `erpind:${r.indentId}:${r.item}`,
+        orderId: r.orderId,
+        order: r.po ?? r.indentNo,
+        client: null,
+        action: r.balToPo > 0 ? 'Raise PO for RM indent balance' : 'Expedite RM supply (balance to GRN)',
+        detail: `${r.indentNo} / ${r.erpIndentNo}: ${r.item} – ${r.balToPo > 0 ? `balance to PO ${r.balToPo}` : `balance to GRN ${r.balToGrn}`} ${r.uom ?? ''}, required ${r.requireDate}`,
+        due: r.requireDate,
+        href: orderHref(r.orderId, 'indent'),
+        button: 'Expedite',
+        source: 'ERP indent',
+      })),
+    ),
     // Production card lines on hold (missing approved drawing / route): override from Puja.
     safe('Production card holds', warnings, async () => {
       const rows = await prisma.$queryRaw<{ id: number; card_no: string; order_id: number; po: string; mark_no: string; route_hold: string; card_date: Date }[]>(sql`

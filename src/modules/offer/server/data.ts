@@ -55,7 +55,7 @@ export async function loadOfferData(docketId: number) {
     for (const item of quoted) {
       const lc = latest.find((x) => x.itemId === item.id);
       const kgPerSet = lc && lc.sets.toNumber() > 0 ? (lc.billingBasis === 'GALV' ? lc.galvWtKg : lc.blackWtKg).toNumber() / lc.sets.toNumber() : null;
-      const u = unitCheck({ qty: toNum(item.qty), enquiryUom: item.uom, price: toNum(item.price), quoteUom: item.uomOfQtn, kgPerSet: kgPerSet ? Math.round(kgPerSet * 1000) / 1000 : null, unitWeight: item.weightPerPiece });
+      const u = unitCheck({ qty: toNum(item.qty), enquiryUom: item.uom, price: toNum(item.price), quoteUom: item.uomOfQtn, kgPerSet: kgPerSet ? Math.round(kgPerSet * 1000) / 1000 : null, unitWeight: item.weightPerPiece, sqmPerSet: toNum(item.sqmPerSet) });
       const offer = { same: u.same, rate: u.rateInEnquiryUnit, value: u.offerValue, working: u.working, mismatch: u.mismatch };
       items.push(manual[item.id] ? { ...item, manualPrice: manual[item.id], offer } : { ...item, offer });
       const c = costings.find((x) => x.itemId === item.id);
