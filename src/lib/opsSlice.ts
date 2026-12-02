@@ -48,7 +48,17 @@ export type OrderTab =
   | 'approvals'
   | 'billing'
   | 'quotation'
-  | 'mails';
+  | 'mails'
+  // Spec 7C order page gaps (02-12-2026)
+  | 'pending'
+  | 'financial'
+  | 'setup'
+  | 'drive'
+  | 'purchase'
+  | 'execplan'
+  | 'inspplan'
+  | 'logistics'
+  | 'ldcredit';
 
 interface OpsState {
   tables: Record<string, TableState>;

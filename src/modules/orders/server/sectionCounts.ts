@@ -10,6 +10,7 @@ const COUNT_SQL: Record<string, string> = {
   mails: 'SELECT count(*) FROM order_mail_threads WHERE order_id = $1',
   indent: 'SELECT count(*) FROM rm_indents WHERE order_id = $1',
   receipt: 'SELECT count(*) FROM rm_receipts WHERE order_id = $1',
+  purchase: "SELECT count(*) FROM rm_indents WHERE order_id = $1 AND status = 'ISSUED'",
   production: 'SELECT count(*) FROM production_jobs WHERE order_id = $1',
   stage: 'SELECT count(*) FROM stage_inspections WHERE order_id = $1',
   galv: 'SELECT count(*) FROM galv_challans WHERE order_id = $1',
