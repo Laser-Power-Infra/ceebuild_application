@@ -25,8 +25,7 @@ export interface DeliveryPlan {
   whatsappTo: string[];
 }
 
-export const DELIVERABLE_JOBS = ['cash-alert', 'usage-summary-daily', 'usage-summary-weekly', 'enquiry-reminders', 'cockpit-digest', 'growth-daily', 'approvals-report', 'leakage-summary', 'mis-monthly', 'accounts-due-reminders'] as const;
-export const DELIVERABLE_JOBS = ['cash-alert', 'usage-summary-daily', 'usage-summary-weekly', 'enquiry-reminders', 'cockpit-digest', 'growth-daily', 'approvals-report', 'leakage-summary', 'mis-monthly', 'dispatch-tracking'] as const;
+export const DELIVERABLE_JOBS = ['cash-alert', 'usage-summary-daily', 'usage-summary-weekly', 'enquiry-reminders', 'cockpit-digest', 'growth-daily', 'approvals-report', 'leakage-summary', 'mis-monthly', 'accounts-due-reminders', 'dispatch-tracking'] as const;
 export type DeliverableJob = (typeof DELIVERABLE_JOBS)[number];
 export const isDeliverable = (k: string): k is DeliverableJob => (DELIVERABLE_JOBS as readonly string[]).includes(k);
 
