@@ -4272,3 +4272,453 @@ model InspectionReplyLog {
   @@index([requestKey])
   @@map("inspection_reply_log")
 }
+
+// ===== STORES, SCRAP, RM INWARD + TC, GALV RECEIPT, REWORK TAB, TRACEABILITY (02-12-2026) =====
+// Migration 20261203030000_stores_scrap_inward. Plain Int references to existing tables (no relations).
+
+model StoresSettings {
+  id                    Int      @id @default(1)
+  receiptNoteAutoSend   Boolean  @default(false) @map("receipt_note_auto_send")
+  scrapVoiceAutoSend    Boolean  @default(false) @map("scrap_voice_auto_send")
+  scrapReadyThresholdKg Decimal  @default(1500) @map("scrap_ready_threshold_kg") @db.Decimal(12, 3)
+  scrapVoiceWeekday     Int      @default(6) @map("scrap_voice_weekday")
+  mdWhatsapp            String?  @map("md_whatsapp")
+  mdName                String   @default("Rakhi ma'am (MD)") @map("md_name")
+  ownVehicleCapacityKg  Decimal  @default(1500) @map("own_vehicle_capacity_kg") @db.Decimal(12, 3)
+  galvZincFallbackPct   Decimal? @map("galv_zinc_fallback_pct") @db.Decimal(6, 3)
+  weighbridgeTolPct     Decimal  @default(1) @map("weighbridge_tol_pct") @db.Decimal(6, 3)
+  tcAiEnabled           Boolean  @default(false) @map("tc_ai_enabled")
+  tcDefaultGrade        String   @default("E250") @map("tc_default_grade")
+  updatedByName         String?  @map("updated_by_name")
+  updatedAt             DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("stores_settings")
+}
+
+model WaOutbox {
+  id            Int       @id @default(autoincrement())
+  kind          String
+  toNumber      String?   @map("to_number")
+  toName        String?   @map("to_name")
+  body          String
+  lang          String    @default("en")
+  refTable      String?   @map("ref_table")
+  refId         Int?      @map("ref_id")
+  status        String
+  error         String?
+  providerId    String?   @map("provider_id")
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  sentAt        DateTime? @map("sent_at") @db.Timestamptz(6)
+
+  @@index([status, kind], map: "wa_outbox_status_idx")
+  @@index([refTable, refId], map: "wa_outbox_ref_idx")
+  @@map("wa_outbox")
+}
+
+model RmLotReview {
+  id             Int       @id @default(autoincrement())
+  lotId          Int       @unique @map("lot_id")
+  proposed       String
+  proposedReason String?   @map("proposed_reason")
+  pujaDecision   String?   @map("puja_decision")
+  remark         String?
+  decidedByName  String?   @map("decided_by_name")
+  decidedAt      DateTime? @map("decided_at") @db.Timestamptz(6)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@map("rm_lot_reviews")
+}
+
+model RmTcDoc {
+  id             Int       @id @default(autoincrement())
+  receiptId      Int       @map("receipt_id")
+  fileKey        String?   @map("file_key")
+  fileName       String?   @map("file_name")
+  fileHash       String?   @map("file_hash")
+  version        Int       @default(1)
+  supersedesId   Int?      @map("supersedes_id")
+  mill           String?
+  tcNo           String?   @map("tc_no")
+  tcDate         DateTime? @map("tc_date") @db.Date
+  header         Json      @default("{}")
+  status         String    @default("PENDING_REVIEW")
+  diff           Json?
+  aiExtract      Json?     @map("ai_extract")
+  aiModel        String?   @map("ai_model")
+  aiAt           DateTime? @map("ai_at") @db.Timestamptz(6)
+  reviewedByName String?   @map("reviewed_by_name")
+  reviewedAt     DateTime? @map("reviewed_at") @db.Timestamptz(6)
+  active         Boolean   @default(true)
+  createdByName  String?   @map("created_by_name")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  heats RmTcHeat[]
+
+  @@index([receiptId], map: "rm_tc_docs_receipt_idx")
+  @@index([fileHash], map: "rm_tc_docs_hash_idx")
+  @@map("rm_tc_docs")
+}
+
+model RmTcHeat {
+  id           Int      @id @default(autoincrement())
+  tcId         Int      @map("tc_id")
+  tc           RmTcDoc  @relation(fields: [tcId], references: [id], onDelete: Cascade)
+  heatNo       String   @map("heat_no")
+  grade        String?
+  sectionLabel String?  @map("section_label")
+  qtyKg        Decimal? @map("qty_kg") @db.Decimal(14, 3)
+  chem         Json     @default("{}")
+  mech         Json     @default("{}")
+  flags        Json     @default("[]")
+  clear        Boolean  @default(false)
+  lotId        Int?     @map("lot_id")
+
+  @@index([tcId], map: "rm_tc_heats_tc_idx")
+  @@map("rm_tc_heats")
+}
+
+model TcLimit {
+  id            Int      @id @default(autoincrement())
+  grade         String
+  param         String
+  minValue      Decimal? @map("min_value") @db.Decimal(10, 4)
+  maxValue      Decimal? @map("max_value") @db.Decimal(10, 4)
+  unit          String?
+  isRef         String?  @map("is_ref")
+  active        Boolean  @default(true)
+  updatedByName String?  @map("updated_by_name")
+
+  @@unique([grade, param])
+  @@map("tc_limits")
+}
+
+model RmIncomingCheckItem {
+  code      String   @id
+  label     String
+  isRef     String   @map("is_ref")
+  appliesTo String[] @default([]) @map("applies_to")
+  mandatory Boolean  @default(true)
+  sortOrder Int      @default(0) @map("sort_order")
+  active    Boolean  @default(true)
+
+  @@map("rm_incoming_check_items")
+}
+
+model RmIncomingCheck {
+  id            Int      @id @default(autoincrement())
+  receiptId     Int      @map("receipt_id")
+  code          String
+  result        String
+  remark        String?
+  checkedByName String?  @map("checked_by_name")
+  checkedAt     DateTime @default(now()) @map("checked_at") @db.Timestamptz(6)
+
+  @@unique([receiptId, code])
+  @@map("rm_incoming_checks")
+}
+
+model GalvZincNorm {
+  id            Int      @id @default(autoincrement())
+  thkFromMm     Decimal  @map("thk_from_mm") @db.Decimal(6, 2)
+  thkToMm       Decimal? @map("thk_to_mm") @db.Decimal(6, 2)
+  zincPct       Decimal  @map("zinc_pct") @db.Decimal(6, 3)
+  minDftUm      Decimal? @map("min_dft_um") @db.Decimal(8, 2)
+  effectiveFrom DateTime @default(dbgenerated("'2026-01-01'::date")) @map("effective_from") @db.Date
+  note          String?
+  updatedByName String?  @map("updated_by_name")
+  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([thkFromMm, effectiveFrom])
+  @@map("galv_zinc_norms")
+}
+
+model GalvChallanExt {
+  challanId       Int      @id @map("challan_id")
+  zincSentKg      Decimal? @map("zinc_sent_kg") @db.Decimal(14, 3)
+  zincNormKg      Decimal? @map("zinc_norm_kg") @db.Decimal(14, 3)
+  zincIssueId     Int?     @map("zinc_issue_id")
+  weighbridgeName String?  @map("weighbridge_name")
+  weighbridgeKg   Decimal? @map("weighbridge_kg") @db.Decimal(14, 3)
+  weighbridgeSlip String?  @map("weighbridge_slip")
+  ownVehicle      Boolean  @default(false) @map("own_vehicle")
+  vehicleNo       String?  @map("vehicle_no")
+  mixed           Boolean  @default(false)
+  remarks         String?
+  updatedByName   String?  @map("updated_by_name")
+  updatedAt       DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("galv_challan_ext")
+}
+
+model GalvChallanItem {
+  id            Int      @id @default(autoincrement())
+  challanId     Int      @map("challan_id")
+  direction     String
+  orderId       Int?     @map("order_id")
+  sectionType   String   @map("section_type")
+  size          String
+  lengthMm      Int?     @map("length_mm")
+  markNo        String?  @map("mark_no")
+  pieces        Int
+  weightKg      Decimal? @map("weight_kg") @db.Decimal(14, 3)
+  outItemId     Int?     @map("out_item_id")
+  createdByName String?  @map("created_by_name")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([challanId], map: "galv_challan_items_challan_idx")
+  @@index([outItemId], map: "galv_challan_items_out_idx")
+  @@map("galv_challan_items")
+}
+
+model GalvSample {
+  id            Int      @id @default(autoincrement())
+  inChallanId   Int      @unique @map("in_challan_id")
+  lotPcs        Int      @map("lot_pcs")
+  sampleSize    Int      @map("sample_size")
+  minDftUm      Decimal? @map("min_dft_um") @db.Decimal(8, 2)
+  readings      Json     @default("[]")
+  result        String   @default("INCOMPLETE")
+  meanDftUm     Decimal? @map("mean_dft_um") @db.Decimal(8, 2)
+  remarks       String?
+  checkedByName String?  @map("checked_by_name")
+  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("galv_samples")
+}
+
+model ScrapEntry {
+  id            Int       @id @default(autoincrement())
+  entryDate     DateTime  @map("entry_date") @db.Date
+  source        String
+  sectionKey    String?   @map("section_key")
+  sectionLabel  String?   @map("section_label")
+  cardId        Int?      @map("card_id")
+  ref           String?
+  endMm         Int?      @map("end_mm")
+  kg            Decimal   @db.Decimal(14, 3)
+  remarks       String?
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("scrap_entries")
+}
+
+model ScrapSale {
+  id              Int       @id @default(autoincrement())
+  saleDate        DateTime  @map("sale_date") @db.Date
+  buyer           String
+  challanNo       String?   @map("challan_no")
+  kg              Decimal   @db.Decimal(14, 3)
+  rate            Decimal?  @db.Decimal(12, 2)
+  weighbridgeSlip String?   @map("weighbridge_slip")
+  remarks         String?
+  deletedAt       DateTime? @map("deleted_at") @db.Timestamptz(6)
+  createdByName   String?   @map("created_by_name")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@map("scrap_sales")
+}
+
+model ScrapNotice {
+  id         Int      @id @default(autoincrement())
+  noticeDate DateTime @map("notice_date") @db.Date
+  reason     String
+  yardKg     Decimal  @map("yard_kg") @db.Decimal(14, 3)
+  textHi     String   @map("text_hi")
+  toNumber   String?  @map("to_number")
+  status     String   @default("DUE")
+  outboxId   Int?     @map("outbox_id")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@map("scrap_notices")
+}
+
+model StoreItem {
+  id             Int       @id @default(autoincrement())
+  itemKey        String    @unique @map("item_key")
+  name           String
+  category       String    @default("OTHER")
+  uom            String    @default("NOS")
+  spec           String?
+  location       String?
+  minStock       Decimal?  @map("min_stock") @db.Decimal(14, 3)
+  proposedMin    Decimal?  @map("proposed_min") @db.Decimal(14, 3)
+  proposalStatus String?   @map("proposal_status")
+  proposedByName String?   @map("proposed_by_name")
+  proposedAt     DateTime? @map("proposed_at") @db.Timestamptz(6)
+  approvedByName String?   @map("approved_by_name")
+  approvedAt     DateTime? @map("approved_at") @db.Timestamptz(6)
+  lastRate       Decimal?  @map("last_rate") @db.Decimal(12, 2)
+  lastVendor     String?   @map("last_vendor")
+  source         String?
+  active         Boolean   @default(true)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  moves StoreMove[]
+
+  @@map("store_items")
+}
+
+model StoreMove {
+  id            Int       @id @default(autoincrement())
+  itemId        Int       @map("item_id")
+  item          StoreItem @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  moveDate      DateTime  @map("move_date") @db.Date
+  direction     String
+  qty           Decimal   @db.Decimal(14, 3)
+  kind          String
+  machineId     Int?      @map("machine_id")
+  cardNo        String?   @map("card_no")
+  orderId       Int?      @map("order_id")
+  vendorName    String?   @map("vendor_name")
+  invoiceNo     String?   @map("invoice_no")
+  rate          Decimal?  @db.Decimal(12, 2)
+  fastenerSize  String?   @map("fastener_size")
+  fastenerGrade String?   @map("fastener_grade")
+  lotNo         String?   @map("lot_no")
+  tcKey         String?   @map("tc_key")
+  issuedTo      String?   @map("issued_to")
+  remarks       String?
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([itemId], map: "store_moves_item_idx")
+  @@map("store_moves")
+}
+
+model Complaint {
+  id            Int       @id @default(autoincrement())
+  complaintNo   String    @unique @map("complaint_no")
+  raisedDate    DateTime  @map("raised_date") @db.Date
+  source        String
+  partyName     String?   @map("party_name")
+  orderId       Int?      @map("order_id")
+  subject       String
+  details       String?
+  ownerName     String?   @map("owner_name")
+  targetDate    DateTime? @map("target_date") @db.Date
+  status        String    @default("OPEN")
+  actionTaken   String?   @map("action_taken")
+  closedDate    DateTime? @map("closed_date") @db.Date
+  refTable      String?   @map("ref_table")
+  refId         Int?      @map("ref_id")
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("complaints")
+}
+
+model RmPurchaseRef {
+  id            Int       @id @default(autoincrement())
+  oldIndentRef  String    @unique @map("old_indent_ref")
+  sectionKey    String    @map("section_key")
+  lengthMm      Int?      @map("length_mm")
+  qty           Decimal?  @db.Decimal(14, 3)
+  poNo          String?   @map("po_no")
+  poDate        DateTime? @map("po_date") @db.Date
+  vendorName    String?   @map("vendor_name")
+  matchHow      String    @default("NONE") @map("match_how")
+  confirmed     Boolean   @default(false)
+  source        String?
+  updatedByName String?   @map("updated_by_name")
+  updatedAt     DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("rm_purchase_refs")
+}
+
+model StockLotGrade {
+  id                          Int      @id @default(autoincrement())
+  lotType                     String   @map("lot_type")
+  lotId                       Int      @map("lot_id")
+  purchaseRefId               Int?     @map("purchase_ref_id")
+  manualGrade                 String?  @map("manual_grade")
+  manualReason                String?  @map("manual_reason")
+  physicalVerificationPending Boolean  @default(true) @map("physical_verification_pending")
+  verifiedTakeId              Int?     @map("verified_take_id")
+  updatedByName               String?  @map("updated_by_name")
+  updatedAt                   DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([lotType, lotId])
+  @@map("stock_lot_grades")
+}
+
+model StockTake {
+  id            Int       @id @default(autoincrement())
+  takeNo        String    @unique @map("take_no")
+  takeDate      DateTime  @map("take_date") @db.Date
+  scope         String
+  status        String    @default("OPEN")
+  remarks       String?
+  createdByName String?   @map("created_by_name")
+  closedByName  String?   @map("closed_by_name")
+  closedAt      DateTime? @map("closed_at") @db.Timestamptz(6)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  lines StockTakeLine[]
+
+  @@map("stock_takes")
+}
+
+model StockTakeLine {
+  id            Int       @id @default(autoincrement())
+  takeId        Int       @map("take_id")
+  take          StockTake @relation(fields: [takeId], references: [id], onDelete: Cascade)
+  refType       String    @map("ref_type")
+  refId         Int       @map("ref_id")
+  label         String
+  bookQty       Decimal   @map("book_qty") @db.Decimal(14, 3)
+  countedQty    Decimal?  @map("counted_qty") @db.Decimal(14, 3)
+  kgPerPiece    Decimal?  @map("kg_per_piece") @db.Decimal(14, 4)
+  remark        String?
+  countedByName String?   @map("counted_by_name")
+
+  @@unique([takeId, refType, refId])
+  @@map("stock_take_lines")
+}
+
+model ReworkItem {
+  id             Int       @id @default(autoincrement())
+  itemNo         String    @unique @map("item_no")
+  kind           String
+  orderId        Int       @map("order_id")
+  toOrderId      Int?      @map("to_order_id")
+  ncrId          Int?      @map("ncr_id")
+  reworkOrderId  Int?      @map("rework_order_id")
+  markNo         String?   @map("mark_no")
+  pieces         Int?
+  weightKg       Decimal?  @map("weight_kg") @db.Decimal(14, 3)
+  description    String
+  status         String    @default("OPEN")
+  approvedByName String?   @map("approved_by_name")
+  deletedAt      DateTime? @map("deleted_at") @db.Timestamptz(6)
+  createdByName  String?   @map("created_by_name")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  costs ReworkItemCost[]
+
+  @@index([orderId], map: "rework_items_order_idx")
+  @@map("rework_items")
+}
+
+model ReworkItemCost {
+  id            Int        @id @default(autoincrement())
+  itemId        Int        @map("item_id")
+  item          ReworkItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  head          String
+  costDate      DateTime   @map("cost_date") @db.Date
+  amount        Decimal    @db.Decimal(14, 2)
+  note          String?
+  deletedAt     DateTime?  @map("deleted_at") @db.Timestamptz(6)
+  createdByName String?    @map("created_by_name")
+  createdAt     DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@map("rework_item_costs")
+}

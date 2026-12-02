@@ -1,0 +1,310 @@
+'use server';
+
+import { redirect } from 'next/navigation';
+import { write } from '@/lib/actionResult';
+import { rolesWith } from '@/lib/auth/permissions';
+import type { Role } from '@/lib/auth/session';
+import type { AuthUser } from '@/lib/auth/server';
+import { flushOutbox, updateStoresSettings } from '@/modules/stores/server/common';
+import { decideLotReview, queueReceiptNote, readTcWithAi, reviewTc, saveChecklist, saveHeat, saveInward, uploadTc } from '@/modules/stores/server/inward';
+import { addChallanItems, addZincNorm, saveChallanExt, saveSample } from '@/modules/stores/server/galv';
+import { addManualScrap, addScrapSale, deleteScrapEntry, generateScrapFromCuts } from '@/modules/stores/server/scrap';
+import { addComplaint, decideMinStock, deleteMove, issueItem, proposeMinStock, receiveItem, saveStoreItem, updateComplaint } from '@/modules/stores/server/storesMaster';
+import { addPurchaseRef, autoMatchPurchaseRefs, closeStockTake, confirmPurchaseRef, countLines, setStockGrade, startStockTake } from '@/modules/stores/server/trace';
+import { addReworkItem, addReworkItemCost, approveRework, deleteReworkItem, deleteReworkItemCost, setReworkStatus } from '@/modules/rework/server/items';
+
+// Stores, scrap, RM inward / TC, galvanising receipt, rework tab, traceability (02-12-2026).
+// Plain <form action> server actions: each runs through write() (role gate), then redirects back with ?msg=.
+
+type Input = Record<string, unknown>;
+type Fn = (user: AuthUser, input: Input, fd: FormData) => Promise<string | void>;
+
+const ADMIN: Role[] = ['Admin'];
+const EDITORS: Role[] = ['Admin', 'User'];
+
+function backOf(fd: FormData) {
+  const b = String(fd.get('_back') ?? '/stores');
+  return b.startsWith('/') && !b.startsWith('//') ? b : '/stores';
+}
+function inputOf(fd: FormData): Input {
+  const o: Input = {};
+  for (const [k, v] of fd.entries()) if (typeof v === 'string') o[k] = v;
+  return o;
+}
+async function run(fd: FormData, roles: Role[], fn: Fn) {
+  const back = backOf(fd);
+  const r = await write((user) => fn(user, inputOf(fd), fd), { roles });
+  const msg = r.success ? (r.data || 'Saved.') : `ERR:${r.error}`;
+  const u = new URL(back, 'http://x');
+  u.searchParams.set('msg', msg.slice(0, 600));
+  redirect(u.pathname + u.search);
+}
+const id = (v: unknown) => Number(v) || 0;
+
+// ---------------------------------------------------------------- settings / outbox
+export async function saveStoresSettingsForm(fd: FormData) {
+  await run(fd, ADMIN, async (u, i) => {
+    await updateStoresSettings(i, u);
+    return 'Stores settings saved.';
+  });
+}
+export async function flushOutboxForm(fd: FormData) {
+  await run(fd, ADMIN, async () => {
+    const r = await flushOutbox();
+    return r.length ? `${r.filter((x) => x.ok).length} of ${r.length} queued message(s) sent.` : 'Nothing queued (held messages are never sent while auto-send is OFF).';
+  });
+}
+
+// ---------------------------------------------------------------- RM inward / TC
+export async function saveInwardForm(fd: FormData) {
+  await run(fd, rolesWith('receipt.edit'), async (u, i) => {
+    const rows = Object.keys(i)
+      .filter((k) => k.startsWith('nos_'))
+      .map((k) => {
+        const lineId = Number(k.slice(4));
+        return { lineId, nos: Number(i[k]) || 0, measuredLengthMm: Number(i[`len_${lineId}`]) || 0, wtKg: Number(i[`kg_${lineId}`]) || null, heatNo: String(i[`heat_${lineId}`] ?? '').trim() || null };
+      })
+      .filter((r) => r.nos > 0);
+    const done = await saveInward({ vendorId: id(i.vendorId), date: String(i.date ?? ''), receiptNo: String(i.receiptNo ?? ''), vehicleNo: String(i.vehicleNo ?? '') || null, invoiceNo: String(i.invoiceNo ?? '') || null, remarks: String(i.remarks ?? '') || null, rows }, u);
+    return `Saved ${done.length} receipt(s). ${done.map((d) => d.warning).filter(Boolean).join(' ')}`.trim();
+  });
+}
+export async function requeueNoteForm(fd: FormData) {
+  await run(fd, rolesWith('receipt.edit'), async (u, i) => {
+    const r = await queueReceiptNote(id(i.receiptId), u.name);
+    return `Receipt note: ${r.status}${r.complaint ? ' (complaint notice handled by the vendor checks)' : ''}.`;
+  });
+}
+export async function decideLotForm(fd: FormData) {
+  await run(fd, ADMIN, async (u, i) => {
+    const d = String(i.decision) === 'ACCEPT' ? 'ACCEPT' : 'REJECT';
+    await decideLotReview(id(i.lotId), d, String(i.remark ?? '').trim() || null, u);
+    return `Lot ${d === 'ACCEPT' ? 'accepted' : 'rejected'} (Puja).`;
+  });
+}
+export async function saveChecklistForm(fd: FormData) {
+  await run(fd, rolesWith('receipt.edit'), async (u, i) => {
+    await saveChecklist(id(i.receiptId), i, u);
+    return 'Incoming checklist saved.';
+  });
+}
+export async function uploadTcForm(fd: FormData) {
+  await run(fd, rolesWith('receipt.edit'), async (u, i, f) => {
+    const file = f.get('file');
+    await uploadTc(id(i.receiptId), file instanceof File ? file : null, i, u);
+    return 'TC saved.';
+  });
+}
+export async function saveHeatForm(fd: FormData) {
+  await run(fd, rolesWith('receipt.edit'), async (u, i) => {
+    const r = await saveHeat(id(i.heatId), i, u);
+    return r.clear ? 'Heat saved – clear.' : `Heat saved – ${r.flags.length} internal flag(s).`;
+  });
+}
+export async function reviewTcForm(fd: FormData) {
+  await run(fd, EDITORS, async (u, i) => {
+    await reviewTc(id(i.tcId), String(i.status) === 'REJECTED' ? 'REJECTED' : 'APPROVED', u);
+    return 'TC review saved.';
+  });
+}
+export async function readTcAiForm(fd: FormData) {
+  await run(fd, rolesWith('receipt.edit'), async (u, i) => {
+    const r = await readTcWithAi(id(i.tcId), u);
+    return `${r.heats} heat(s) read${r.cached ? ' (from cache – file not sent again)' : ''}.`;
+  });
+}
+
+// ---------------------------------------------------------------- galvanising
+export async function saveChallanExtForm(fd: FormData) {
+  await run(fd, rolesWith('galv.edit'), async (u, i) => {
+    await saveChallanExt(id(i.challanId), i, u);
+    return 'Challan details saved.';
+  });
+}
+export async function addOutItemsForm(fd: FormData) {
+  await run(fd, rolesWith('galv.edit'), async (u, i) => {
+    const rows = Array.from({ length: 10 }, (_, n) => ({ sectionType: i[`st_${n}`], size: i[`size_${n}`], lengthMm: i[`len_${n}`], markNo: i[`mark_${n}`], pieces: i[`pcs_${n}`], weightKg: i[`kg_${n}`] }));
+    await addChallanItems(id(i.challanId), rows, u);
+    return 'Items added.';
+  });
+}
+export async function addInItemsForm(fd: FormData) {
+  await run(fd, rolesWith('galv.edit'), async (u, i) => {
+    const rows = Object.keys(i)
+      .filter((k) => k.startsWith('pcs_'))
+      .map((k) => ({ outItemId: k.slice(4), pieces: i[k], weightKg: i[`kg_${k.slice(4)}`] }));
+    await addChallanItems(id(i.challanId), rows, u);
+    return 'Received items saved.';
+  });
+}
+export async function saveSampleForm(fd: FormData) {
+  await run(fd, rolesWith('galv.edit'), async (u, i) => {
+    const r = await saveSample(id(i.challanId), i, u);
+    return `Sample: ${r.result}${r.reasons.length ? ` – ${r.reasons.join('; ')}` : ''}`;
+  });
+}
+export async function addZincNormForm(fd: FormData) {
+  await run(fd, ADMIN, async (u, i) => {
+    await addZincNorm(i, u);
+    return 'Zinc norm added.';
+  });
+}
+
+// ---------------------------------------------------------------- scrap
+export async function generateScrapForm(fd: FormData) {
+  await run(fd, rolesWith('stock.edit'), async (u) => {
+    const r = await generateScrapFromCuts(u.name);
+    return `Scrap from cuts: ${r.cards} card(s) updated, ${r.kg} kg${r.skippedSquare ? `; ${r.skippedSquare} square bar card(s) skipped (keyway bin)` : ''}.`;
+  });
+}
+export async function addManualScrapForm(fd: FormData) {
+  await run(fd, rolesWith('stock.edit'), async (u, i) => {
+    await addManualScrap(i, u);
+    return 'Scrap entry saved.';
+  });
+}
+export async function deleteScrapForm(fd: FormData) {
+  await run(fd, EDITORS, async (u, i) => {
+    await deleteScrapEntry(id(i.entryId), u);
+    return 'Scrap entry removed.';
+  });
+}
+export async function addScrapSaleForm(fd: FormData) {
+  await run(fd, EDITORS, async (u, i) => {
+    await addScrapSale(i, u);
+    return 'Scrap sale saved.';
+  });
+}
+
+// ---------------------------------------------------------------- stores master / issue / fasteners / complaints
+export async function saveStoreItemForm(fd: FormData) {
+  await run(fd, rolesWith('stock.edit'), async (u, i) => {
+    await saveStoreItem(i, u);
+    return 'Item added.';
+  });
+}
+export async function proposeMinForm(fd: FormData) {
+  await run(fd, rolesWith('stock.edit'), async (u, i) => {
+    await proposeMinStock(id(i.itemId), i, u);
+    return 'Min stock proposed – awaiting Puja.';
+  });
+}
+export async function decideMinForm(fd: FormData) {
+  await run(fd, ADMIN, async (u, i) => {
+    await decideMinStock(id(i.itemId), String(i.decision) === 'APPROVE', u);
+    return 'Min stock decision saved.';
+  });
+}
+export async function issueItemForm(fd: FormData) {
+  await run(fd, rolesWith('stock.edit'), async (u, i) => {
+    await issueItem(i, u);
+    return 'Issued.';
+  });
+}
+export async function receiveItemForm(fd: FormData) {
+  await run(fd, rolesWith('stock.edit'), async (u, i) => {
+    const kind = i.kind === 'FASTENER_INWARD' ? 'FASTENER_INWARD' : i.kind === 'OPENING' ? 'OPENING' : 'PURCHASE';
+    await receiveItem(i, u, kind);
+    return 'Received into stores.';
+  });
+}
+export async function deleteMoveForm(fd: FormData) {
+  await run(fd, EDITORS, async (u, i) => {
+    await deleteMove(id(i.moveId), u);
+    return 'Entry removed.';
+  });
+}
+export async function addComplaintForm(fd: FormData) {
+  await run(fd, rolesWith('production.edit'), async (u, i) => {
+    await addComplaint(i, u);
+    return 'Complaint registered.';
+  });
+}
+export async function updateComplaintForm(fd: FormData) {
+  await run(fd, rolesWith('production.edit'), async (u, i) => {
+    await updateComplaint(id(i.complaintId), i, u);
+    return 'Complaint updated.';
+  });
+}
+
+// ---------------------------------------------------------------- traceability / stock take
+export async function setGradeForm(fd: FormData) {
+  await run(fd, rolesWith('stock.edit'), async (u, i) => {
+    await setStockGrade(id(i.lotId), i, u);
+    return 'Grade saved.';
+  });
+}
+export async function addPurchaseRefForm(fd: FormData) {
+  await run(fd, rolesWith('stock.edit'), async (u, i) => {
+    await addPurchaseRef(i, u);
+    return 'Purchase reference added.';
+  });
+}
+export async function autoMatchRefsForm(fd: FormData) {
+  await run(fd, rolesWith('stock.edit'), async (u) => {
+    const r = await autoMatchPurchaseRefs(u);
+    return `${r.matched} proposed (confirm each), ${r.unmatched} still without a PO.`;
+  });
+}
+export async function confirmRefForm(fd: FormData) {
+  await run(fd, rolesWith('stock.edit'), async (u, i) => {
+    await confirmPurchaseRef(id(i.refId), u);
+    return 'Confirmed.';
+  });
+}
+export async function startTakeForm(fd: FormData) {
+  await run(fd, rolesWith('stock.edit'), async (u, i) => {
+    await startStockTake(i.scope === 'STORES' ? 'STORES' : 'RM', u);
+    return 'Stock take started.';
+  });
+}
+export async function countTakeForm(fd: FormData) {
+  await run(fd, rolesWith('stock.edit'), async (u, i) => {
+    await countLines(id(i.takeId), i, u);
+    return 'Counts saved.';
+  });
+}
+export async function closeTakeForm(fd: FormData) {
+  await run(fd, EDITORS, async (u, i) => {
+    await closeStockTake(id(i.takeId), u);
+    return 'Stock take closed.';
+  });
+}
+
+// ---------------------------------------------------------------- rework tab
+export async function addReworkItemForm(fd: FormData) {
+  await run(fd, rolesWith('production.edit'), async (u, i) => {
+    await addReworkItem(i, u);
+    return 'Rework item added.';
+  });
+}
+export async function setReworkStatusForm(fd: FormData) {
+  await run(fd, rolesWith('production.edit'), async (u, i) => {
+    await setReworkStatus(id(i.itemId), String(i.status), u);
+    return 'Status saved.';
+  });
+}
+export async function approveReworkForm(fd: FormData) {
+  await run(fd, ADMIN, async (u, i) => {
+    await approveRework(id(i.itemId), u);
+    return 'Approved.';
+  });
+}
+export async function deleteReworkItemForm(fd: FormData) {
+  await run(fd, EDITORS, async (u, i) => {
+    await deleteReworkItem(id(i.itemId), u);
+    return 'Removed.';
+  });
+}
+export async function addReworkCostForm(fd: FormData) {
+  await run(fd, EDITORS, async (u, i) => {
+    await addReworkItemCost(id(i.itemId), i, u);
+    return 'Cost booked to the order.';
+  });
+}
+export async function deleteReworkCostForm(fd: FormData) {
+  await run(fd, EDITORS, async (u, i) => {
+    await deleteReworkItemCost(id(i.costId), u);
+    return 'Cost removed.';
+  });
+}
