@@ -7,6 +7,8 @@ import { decideLotForm, requeueNoteForm, saveChecklistForm, saveInwardForm } fro
 import { Back, btn, btnGrey, Card, field, Msg, Table, Tabs, td } from '@/modules/stores/ui/kit';
 import { StatusPill, TemplateHeader, TemplateTable } from '@/components/ui/templateF';
 import { FACTORY_SCREENS } from '@/lib/ui/factoryScreens';
+import { receiptNablMap } from '@/modules/tmpl/server/rm';
+import { fillReceiptHeatsForm, setReceiptNablForm } from '@/app/actions/tmpl';
 
 const S = FACTORY_SCREENS['FAC-02'];
 /** Rules of the UI template FAC-02, shown on the page. */
@@ -14,7 +16,7 @@ const RULES = [
   'No rejection at factory – Puja decides.',
   'WhatsApp to vendor on every receipt: indented vs received lengths, no client names.',
   'TC flags internal only; corrected mill TC auto-approves if only clerical fields changed.',
-  'Open-market purchase: option to arrange NABL TC, attached to order (Mill TCs page).',
+  'Open-market purchase: tick "Open market" on the receipt – NABL TC to be arranged and attached to the order.',
 ];
 
 export const metadata = { title: 'RM inward · Ceebuild' };
@@ -109,6 +111,7 @@ async function Entry({ vendorId, edit, back }: { vendorId: number; edit: boolean
 
 async function Receipts({ edit, back }: { edit: boolean; back: string }) {
   const rs = await recentReceipts();
+  const nabl = await receiptNablMap(rs.map((r) => r.id));
   return (
     <TemplateTable
       exportName="rm-inward-receipts"
@@ -120,6 +123,8 @@ async function Receipts({ edit, back }: { edit: boolean; back: string }) {
         { key: 'NO_TC', label: 'TC not uploaded', tone: 'due' },
         { key: 'CHECK_OPEN', label: 'Checklist open', tone: 'due' },
         { key: 'COMPLAINT', label: 'Complaint (outside tolerance)', tone: 'blocked' },
+        { key: 'NABL', label: 'Open market – NABL TC to be arranged', tone: 'due' },
+        { key: 'NO_HEAT', label: 'Heat no. missing', tone: 'due' },
       ]}
       columns={[
         { key: 'receipt', label: 'Receipt' },
@@ -133,13 +138,17 @@ async function Receipts({ edit, back }: { edit: boolean; back: string }) {
         { key: 'complaint', label: 'Complaint (outside tolerance)' },
         { key: 'checklist', label: 'Incoming checklist' },
         { key: 'tc', label: 'TC' },
+        { key: 'nabl', label: 'Open market / NABL TC', filter: true },
       ]}
       rows={rs.map((r) => {
         const kg = r.lots.reduce((t, l) => t + (l.wtKg === null ? 0 : Number(l.wtKg)), 0);
         const puja = r.lots.some((l) => l.state.pendingPuja);
+        const nb = nabl.get(r.id);
+        const noHeat = r.lots.some((l) => !l.heatNo);
+        const nablText = nb?.openMarket ? (nb.nablStatus === 'ATTACHED' ? `NABL TC attached (${nb.nablRef ?? ''})` : nb.nablStatus === 'NOT_NEEDED' ? 'Open market – NABL not needed' : 'Open market – NABL TC TO BE ARRANGED') : 'Mill purchase';
         return {
           id: r.id,
-          tags: [...(puja ? ['PUJA'] : []), ...(!r.tcs.length ? ['NO_TC'] : []), ...(!r.checks ? ['CHECK_OPEN'] : []), ...(r.complaint ? ['COMPLAINT'] : [])],
+          tags: [...(puja ? ['PUJA'] : []), ...(!r.tcs.length ? ['NO_TC'] : []), ...(!r.checks ? ['CHECK_OPEN'] : []), ...(r.complaint ? ['COMPLAINT'] : []), ...(nb?.openMarket && nb.nablStatus === 'TO_BE_ARRANGED' ? ['NABL'] : []), ...(noHeat ? ['NO_HEAT'] : [])],
           tone: puja ? ('due' as const) : undefined,
           values: {
             receipt: r.receiptNo,
@@ -153,6 +162,7 @@ async function Receipts({ edit, back }: { edit: boolean; back: string }) {
             complaint: r.complaint ? `${r.complaint.noticeNo} (${r.complaint.status})` : 'none',
             checklist: r.checks ? `${r.checks} checked` : 'Open',
             tc: r.tcs.length ? r.tcs.join(', ') : 'Add TC',
+            nabl: nablText,
           },
           cells: {
             receipt: <b>{r.receiptNo}</b>,
@@ -170,6 +180,34 @@ async function Receipts({ edit, back }: { edit: boolean; back: string }) {
             complaint: r.complaint ? <StatusPill status={`${r.complaint.noticeNo} (${r.complaint.status})`} tone="blocked" /> : 'none',
             checklist: <Link className="text-blue-700 underline" href={`/factory/rm-inward?tab=checklist&receipt=${r.id}`}>{r.checks ? `${r.checks} checked` : 'Open'}</Link>,
             tc: <Link className="text-blue-700 underline" href={`/quality/tc?q=${encodeURIComponent(r.receiptNo)}`}>{r.tcs.length ? r.tcs.join(', ') : 'Add TC'}</Link>,
+            heat: (
+              <span>
+                {[...new Set(r.lots.map((l) => l.heatNo).filter(Boolean))].join(', ') || '–'}
+                {edit && noHeat && r.tcs.length > 0 && (
+                  <form action={fillReceiptHeatsForm} className="mt-1">
+                    <Back to={back} />
+                    <input type="hidden" name="receiptId" value={r.id} />
+                    <button className="text-xs font-semibold text-blue-700 underline" title="Fill the missing heat nos from the TC heats (matched by section)">Fill from TC</button>
+                  </form>
+                )}
+              </span>
+            ),
+            nabl: edit ? (
+              <form action={setReceiptNablForm} className="flex flex-wrap items-center gap-1 text-xs">
+                <Back to={back} />
+                <input type="hidden" name="receiptId" value={r.id} />
+                <label className="flex items-center gap-1"><input type="checkbox" name="openMarket" defaultChecked={nb?.openMarket ?? false} /> Open market</label>
+                <select name="nablStatus" defaultValue={nb?.nablStatus ?? 'TO_BE_ARRANGED'} className="rounded border border-slate-300 px-1 py-0.5">
+                  <option value="TO_BE_ARRANGED">NABL TC to be arranged</option>
+                  <option value="ATTACHED">NABL TC attached</option>
+                  <option value="NOT_NEEDED">Not needed</option>
+                </select>
+                <input name="nablRef" defaultValue={nb?.nablRef ?? ''} placeholder="NABL report no." className="w-28 rounded border border-slate-300 px-1 py-0.5" />
+                <button className="rounded border border-slate-300 px-1.5 py-0.5 font-semibold">Save</button>
+              </form>
+            ) : (
+              <StatusPill status={nablText} tone={nb?.openMarket && nb.nablStatus === 'TO_BE_ARRANGED' ? 'due' : 'neutral'} />
+            ),
           },
           action:
             edit && !r.note ? (

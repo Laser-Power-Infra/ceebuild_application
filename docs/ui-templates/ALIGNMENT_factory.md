@@ -120,7 +120,7 @@ Was /factory/hourly (redirects, filters kept). Page: `src/app/(ops)/factory/entr
 | Button "No ongoing production" + reason | done | header button (today, latest due hour): saves Idle + reason for every machine without an entry |
 | Sampling: after qty entry show N sample pieces (IS 2500 Pt 1 level II, QAP overrides) | done | after saving a Running entry with pcs, blue banner "check N sample pieces of P (pieces no. …)" from `previewSampleAction`; link "Enter readings" → /factory/dimension-checks |
 | Sampling: enter dimension readings; marker dot (sample no. in record only) | done (existing) | Random dimension checks page (readings, dot required per sample); banner states the marker-dot rule |
-| Escalation: no entry by +15 min → Satya; +60 min → Puja | partial | existing escalation uses Factory Settings grace minutes + "escalate after N slots"; the exact +15 → Satya / +60 → Puja two-step needs Puja's settings confirmation (no new constants added) |
+| Escalation: no entry by +15 min → Satya; +60 min → Puja | done (r3 template partials, 02-12-2026) | scheduler job `hourly-escalation` (every 5 min, `src/modules/tmpl/server/hourlyEscalation.ts`): machines without an entry for a slot, slot end + `tmpl_settings.hourly_satya_min` (15) → Satya, + `hourly_puja_min` (60) → Puja; numbers in Factory Settings › Template settings; once per slot / level in `hourly_alert_log` (NO_ENTRY_SATYA / NO_ENTRY_PUJA); WhatsApp only with "hourly auto-send" ON |
 | Tiles (common_ui): label + count, click filters | done | Running / Idle / Not entered tiles for the latest due hour filter the grid; breadcrumb + Back |
 | Tables: search, column filters, sort, Excel, sticky header, row action at end | done | Tool life and Hourly WhatsApp log → TemplateTable; the machine × hour grid stays a grid (entry surface, not a list) |
 | Help / Report issue | done | TemplateHeader |
@@ -149,7 +149,7 @@ Was /production/qc (redirects). Page: `src/app/(ops)/factory/qc/page.tsx` → `s
 | Action: Raise NCR | done | button → NCR register (Raise NCR) on the page |
 | Action: Release 4.1 (hold point) | done (existing) | button → order compliance view (4.1 release per fab lot) |
 | Action: Raise inspection call (blocked while any flag open; QAP orders only after client QAP approval) | partial | red "blocked (n flags open)" while flags are open, else link to the order's inspection calls; the QAP-approval block is enforced in the existing inspection-call flow, not re-checked here |
-| Action: Email PDF | not done | no PDF bytes are generated server-side (prints are browser pages) and no outbound mail in dev; needs a server PDF renderer + the mail helper |
+| Action: Email PDF | done (r3 template partials, 02-12-2026) | "QC summary (PDF)" (server-side pdf-lib, `/api/production/qc-summary-pdf?order=`) + "Email PDF" (`src/modules/tmpl/server/qcEmail.ts`): mail through the app helper n8n `ceebuild-send-mail`; `tmpl_settings.qc_email_auto_send` OFF by default = draft only, logged in `qc_email_sends` (PDF in S3) |
 | Table common_ui (search, filters, sort, Excel, sticky header) | done | both tables |
 | Help / Report issue | done | TemplateHeader |
 | Colours | done | due amber, NCR red, grade A green / B amber / C red |
@@ -172,7 +172,7 @@ Was /production/qc (redirects). Page: `src/app/(ops)/factory/qc/page.tsx` → `s
 | Column Traceability grade | done (grade · heat + verification pending) | |
 | Column TC/NABL flag | done (amber "NABL TEST TO BE ARRANGED" / green OK) | |
 | Tiles (common_ui) | done – Free bars / Offcuts / Cut pieces / High priority / NABL to be arranged / Verification pending (kg, MT, count; click filters with breadcrumb + Back) | `TemplateTable` tiles |
-| Action "Approve allocation (Puja: whole order or line-wise)" | partial – whole order sent to Puja's approval (existing request); line-wise choice is Puja's at approval, not selectable here (server allocates per order) | row action on the first line of each order |
+| Action "Approve allocation (Puja: whole order or line-wise)" | done (r3 template partials, 02-12-2026) | whole order = the approval request (Approvals); line-wise = box "Approve allocation – whole order or line-wise" on /factory/from-stock (Admin): ticked lines applied via `applyAllocation`, the others rejected with the remark, request closed with "Line-wise" result (`src/modules/tmpl/server/openStockLines.ts`) |
 | Action "Send to cutting plan" | done (opens /factory/production?stage=CUTTING&order=…, From open stock shown first) | row action |
 | Rule: same section & grade; length ≥ cut + 3 mm per cut; best fit; common part codes | done (server matcher; allowance from settings, shown in text) | `lib/satya/openStock.ts` |
 | Rule: re-run on every inward / new order / BOM revision / production entry | done (computed live on every visit) | |
@@ -208,24 +208,24 @@ Was /production/qc (redirects). Page: `src/app/(ops)/factory/qc/page.tsx` → `s
 | Template element | Status | Where |
 |---|---|---|
 | Route /factory/galvanising (old /execution/galvanising and /challans redirect) | done | `src/app/(ops)/factory/galvanising/page.tsx`, `challans/page.tsx` |
-| Layout: Out = lot from items cleared at 4.1; In = receipt against lot | partial | wording on both pages; one OUT challan = one lot, IN challans linked to lots (`GalvLotsPage`). The 4.1 release is not checked when OUT items are typed on the challan page (hold point 4.1 is enforced on the stage card / QA side only) |
-| Out: Lot G-nn (auto) | partial | lot = OUT challan no. (shown as "Lot (OUT challan)"); no auto G-nn numbering (needs a numbering series – not in this UI task) |
+| Layout: Out = lot from items cleared at 4.1; In = receipt against lot | done (r3 template partials, 02-12-2026) | one OUT challan = one lot G-nn; OUT items typed on the challan page are now checked against the 4.1 release (order-level, else fab-lot releases; marks required) – `assertOutItemsReleased` |
+| Out: Lot G-nn (auto) | done (r3 template partials, 02-12-2026) | `galv_lot_nos`: OUT challans dated from `tmpl_settings.galv_lot_from` get prefix + running no. (G-01, G-02 …) in date order; shown on the lots table, challan list / header, Ask Ceebuild `@lot G-12` |
 | Out: Orders in lot | done | "Orders in lot" column (lots table), Order column (challans) |
 | Out: Items (section type → size → length or mark) | done | "Items" table on the OUT challan (type, size, length, mark + drawing link, pcs, kg) and the add-items grid |
 | Out: Pcs | done | items table / print |
 | Out: Black weight (outside weighbridge slip) | done | Weighbridge (outside) tile + form (weighbridge, slip no.) |
 | Out: Zinc issued (zinc norm by thickness) | done | Zinc norm tile, "Zinc sent on this challan" (zinc ledger), zinc norm master table |
-| Out: Vehicle (own V-01 1.5 MT, max 2 trips/day, or hired) | partial | own vehicle tick + trips at capacity (Stores settings), Vehicle column Own / Hired; the 2-trips/day limit is not checked |
+| Out: Vehicle (own V-01 1.5 MT, max 2 trips/day, or hired) | done (r3 template partials, 02-12-2026) | own vehicle tick refused above `tmpl_settings.own_vehicle_max_trips_day` (2) own trips that day; pill "Own vehicle n/2 trip(s)" on the challan |
 | Out: Challan print (material + zinc on same challan) | done | "Print challan (material + zinc)" on the OUT challan (`src/modules/stores/ui/ChallanPrintButton.tsx`, Ceebuild Company (P) Ltd. only, no client names) |
 | In: Select lot | done | "Link a trip (IN challan) to its lot(s)" + Propose split |
 | In: section type → size → length; OR search by mark; mixed allowed | partial | "Still at the galvaniser" tree (type → size → length, only items sent) + search by mark + mixed tick; the receive grid lists all open lines of the galvaniser rather than drilling level by level |
 | In: Enter pcs received (sent vs received) | done | Receive grid (balance vs pcs received), tree shows sent / received / balance |
 | In: Galvanised weight (weighbridge) | done | weighbridge form on the IN challan; galv kg per lot link |
-| In: Sampled DFT / adhesion / visual on auto sample size; marker dot | partial | sample checks card (IS 2500 Pt 1 level II size, DFT / adhesion / visual); marker dot not recorded |
+| In: Sampled DFT / adhesion / visual on auto sample size; marker dot | done (r3 template partials, 02-12-2026) | sample checks card + "Marker dot put on every sampled piece" (pcs, colour; sample no. only in the record) in `galv_sample_markers`; pill on the IN challan |
 | In: Auto segregation by order | done (existing) | IN items carry the order of their OUT item; "mixed" set automatically |
 | Flag: piece short | done | flag pill on the IN challan (pieces sent not yet received) |
-| Flag: weight outside pick-up band | partial | flag pill = weighbridge vs challan outside Stores-settings tolerance; actual zinc % above contract % flagged red on lots (tile "Zinc above contract %"); no separate pick-up band setting |
-| Flag: zinc vs norm > 0.5 % | partial | zinc sent vs norm % shown as a pill on the OUT challan; not coloured red because there is no settings value for the 0.5 % (rule: thresholds from settings, never constants – needs a stores_settings column) |
+| Flag: weight outside pick-up band | done (r3 template partials, 02-12-2026) | weighbridge pill as before + "Pick-up x % (band a–b %)" from linked trips (galv − black) / black vs norm % (lot contract %, else zinc norm / black) ± `tmpl_settings.galv_pickup_band_pct` (1.0 seeded – Puja to confirm) – red outside |
+| Flag: zinc vs norm > 0.5 % | done (r3 template partials, 02-12-2026) | pill red above `tmpl_settings.zinc_norm_tol_pct` (0.5) |
 | Tiles (kg + count) with click filter, breadcrumb + Back | done | lots: Open / At galvaniser / Part returned / Returned / Over returned / Zinc above contract %; challans: Out / In / Weighbridge not entered / Own vehicle |
 | Table common_ui (search, filters, sort, Excel, sticky header, row action at end) | done | lots table (Trips action), challans list (Open / print, Receive / sample), OUT items |
 | Help + Report issue | done | TemplateHeader on both pages |
@@ -243,13 +243,13 @@ Was /production/qc (redirects). Page: `src/app/(ops)/factory/qc/page.tsx` → `s
 | Field Length | done | "Length (ordered)" + "Length measured (mm)" |
 | Field Pcs | done | "Pcs received" |
 | Field Weight (weighbridge) | done | "Weight (weighbridge) kg"; receipts list shows weight kg per receipt |
-| Field Heat no. (read by AI from TC upload) | partial | "Heat no. (from TC)" column typed here; AI reading of the TC happens on Mill TCs (/quality/tc, Stores setting tcAiEnabled); not auto-filled back into this grid |
+| Field Heat no. (read by AI from TC upload) | done (r3 template partials, 02-12-2026) | after "Read with AI" on a TC the heat nos go into the receipt lots without one (matched by section, or the only heat on the TC; ambiguous lots left) – `fillHeatsFromTc`; "Fill from TC" link on Receipts & notes; never overwrites a typed heat no. |
 | Field TC upload | done | "TC upload / Mill TCs" button in the header + TC column per receipt (Add TC) |
 | Field Incoming checklist (IS auto check boxes) | done (existing) | Incoming checklist tab per receipt |
 | Rule: no rejection at factory – Puja decides | done | rules banner + "Puja decides (lots)" tab |
 | Rule: WhatsApp to vendor on every receipt, no client names | done (existing) | receipt note per receipt (Receipt note column, Queue note) |
 | Rule: TC flags internal; corrected mill TC auto-approves if clerical only | done (existing) | Mill TCs (`src/modules/stores/server/inward.ts` corrected TC); rule shown in the banner |
-| Rule: open-market purchase – arrange NABL TC attached to order | partial | rule shown; NABL TC is handled on Mill TCs / QA flags, no option on this page |
+| Rule: open-market purchase – arrange NABL TC attached to order | done (r3 template partials, 02-12-2026) | Receipts & notes column "Open market / NABL TC" (tick + status to be arranged / attached / not needed + report no.), tile "Open market – NABL TC to be arranged" (`rm_receipt_nabl`) |
 | Tiles with click filter | done | receipts: Lots – Puja decides / TC not uploaded / Checklist open / Complaint (count + kg) |
 | Table common_ui | done | Receipts & notes and Puja decides lists as TemplateTable (row action at end) |
 | Help + Report issue | done | TemplateHeader |
@@ -265,7 +265,7 @@ Was /production/qc (redirects). Page: `src/app/(ops)/factory/qc/page.tsx` → `s
 | Issue against machine / card | done | Issue tab |
 | Tile Below min | done | page tile (count, red) → Reorder list; also an Items tile filter |
 | Tile Issued today | done | page tile (count + item names) → Issue tab |
-| Tile Pending indents | partial | page tile = items to indent from the reorder list (count, Rs at last rate for money roles); there is no stores indent register, so "pending" = below min and not yet received |
+| Tile Pending indents | done (r3 template partials, 02-12-2026) | stores indent register `stores_indents` (tab "Stores indents (pending)"): raise from the Reorder list (suggested qty net of open indents) or by hand, RAISED → ORDERED → RECEIVED / CANCELLED, received = stores purchase inward since raised, past required date red; tile = open indents |
 | Issue field Item | done | |
 | Issue field Qty | done | |
 | Issue field Machine | done | machine shown by code in the moves list |

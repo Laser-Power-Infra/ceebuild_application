@@ -11,6 +11,8 @@ import { avgDailyOutputKg } from '@/modules/cockpit/server/factory';
 import { getCockpitSettings } from '@/modules/cockpit/server/settings';
 import { istToday } from '@/modules/cockpit/server/cockpit';
 import { growthHome } from '@/modules/growth/server/home';
+import { mergeSnapshots } from '@/lib/tmpl/rules';
+import { appSnapshots } from '@/modules/tmpl/server/wc';
 
 // Management page + monthly MIS (agreed 01-12-2026, admin users only). Figures come from the
 // finance module (Tally tl_* tables) and the app's orders / production data. A figure whose source
@@ -67,7 +69,9 @@ async function outstandingSnapshots(): Promise<MonthSnapshot[]> {
   };
   const r = latest(rec);
   const p = latest(pay);
-  return [...new Set([...r.keys(), ...p.keys()])].map((month) => ({ month, receivable: r.get(month)?.v ?? null, payable: p.get(month)?.v ?? null }));
+  const tally = [...new Set([...r.keys(), ...p.keys()])].map((month) => ({ month, receivable: r.get(month)?.v ?? null, payable: p.get(month)?.v ?? null }));
+  // Month-end snapshots kept by the app (wc_month_snapshots, job "wc-snapshot") fill months Tally has no as-on for.
+  return mergeSnapshots(tally, await appSnapshots());
 }
 
 const t = (title: string, head: string[], rows: (string | number | null)[][]): MisTable => ({ title, head, rows: rows.map((r) => r.map((c) => (c === null ? '–' : typeof c === 'number' ? c.toLocaleString('en-IN', { maximumFractionDigits: 1 }) : c))) });
@@ -191,7 +195,7 @@ export async function buildManagement(month: string): Promise<MisData> {
   );
   const wc = wcTrend(flowsArr, snaps, months6);
   sec('workingCapital').tables.push(t('Working capital days – 6 months', ['Month', 'Debtor days', 'Creditor days', 'Net'], wc.map((w) => [w.month, w.debtorDays, w.creditorDays, w.netDays])));
-  if (wc.every((w) => w.debtorDays === null)) sec('workingCapital').notes.push('Trend needs month-end receivable / payable snapshots (T10 / T11 loaded with an as-on date each month) and T01 / T05 sales / purchase.');
+  if (wc.every((w) => w.debtorDays === null)) sec('workingCapital').notes.push('Trend needs month-end receivable / payable snapshots (T10 / T11; the app stores one per month from the daily "wc-snapshot" job) and T01 / T05 sales / purchase.');
 
   // 5. Profitability
   if (fin && fin.rollups) {

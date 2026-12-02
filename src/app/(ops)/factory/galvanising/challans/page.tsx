@@ -8,6 +8,8 @@ import { Back, btn, btnGrey, Card, field, kg, Msg, Table, td, Tile } from '@/mod
 import { ChallanPrintButton } from '@/modules/stores/ui/ChallanPrintButton';
 import { DrawingLink, StatusPill, TemplateHeader, TemplateTable } from '@/components/ui/templateF';
 import { FACTORY_SCREENS } from '@/lib/ui/factoryScreens';
+import { ensureGalvLotNos, galvFlags, lotNoMap } from '@/modules/tmpl/server/galv';
+import { saveSampleMarkerForm } from '@/app/actions/tmpl';
 
 const S = FACTORY_SCREENS['FAC-01'];
 
@@ -33,11 +35,13 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
   const c = d.challan;
   const e = d.ext;
   const zincSent = num(e?.zincSentKg);
-  const zincDiffPct = c.direction === 'OUT' && zincSent !== null && d.zinc?.kg ? Math.round(((zincSent - d.zinc.kg) / d.zinc.kg) * 10000) / 100 : null;
+  // Template partials (FAC-01): lot G-nn, zinc vs norm > tolerance in red, pick-up band, own trips / day, marker dot.
+  const f = await galvFlags(c.id, { zincNormKg: d.zinc?.kg ?? null, zincSentKg: zincSent });
+  const zincDiffPct = c.direction === 'OUT' ? f.zinc.diffPct : null;
   const shortPcs = c.direction === 'IN' ? (d.tree ?? []).reduce((t, g) => t + g.balancePcs, 0) : 0;
   return (
     <div className="space-y-3 p-3 text-slate-900">
-      <TemplateHeader screen="FAC-01" title={`${c.direction === 'OUT' ? 'Galvanising out' : 'Galvanising in'} – lot / challan ${c.challanNo}`} sub={`${c.date} · ${c.jobWorker ?? ''} · ${c.poNumber}`} help={S.help}>
+      <TemplateHeader screen="FAC-01" title={`${c.direction === 'OUT' ? `Galvanising out – lot ${f.lotNo ?? '(not numbered)'} · challan` : 'Galvanising in – challan'} ${c.challanNo}`} sub={`${c.date} · ${c.jobWorker ?? ''} · ${c.poNumber}`} help={S.help}>
         {c.direction === 'OUT' && (
           <ChallanPrintButton
             data={{ challanNo: c.challanNo, date: c.date ?? '', galvaniser: c.jobWorker, vehicleNo: e?.vehicleNo ?? null, ownVehicle: e?.ownVehicle ?? false, weighbridgeKg: num(e?.weighbridgeKg), weighbridgeSlip: e?.weighbridgeSlip ?? null, blackKg: c.blackKg, zincKg: zincSent, items: d.items.map((i) => ({ sectionType: i.sectionType, size: i.size, lengthMm: i.lengthMm, markNo: i.markNo, pieces: i.pieces, weightKg: i.weightKg })) }}
@@ -50,7 +54,13 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
         <span className="font-semibold text-slate-600">Flags:</span>
         {c.direction === 'IN' && <StatusPill status={shortPcs ? `Piece short – ${shortPcs} pc(s) sent not yet received` : 'No piece short'} tone={shortPcs ? 'blocked' : 'ok'} />}
         <StatusPill status={d.weighbridge.flag ? `Weight outside band (weighbridge vs challan > ${d.weighbridge.tolPct} %)` : 'Weight within band'} tone={d.weighbridge.flag ? 'blocked' : d.weighbridge.diffKg === null ? 'neutral' : 'ok'} />
-        {c.direction === 'OUT' && <StatusPill status={zincDiffPct === null ? 'Zinc vs norm – not entered' : `Zinc vs norm ${zincDiffPct > 0 ? '+' : ''}${zincDiffPct} %`} tone={zincDiffPct === null ? 'neutral' : 'info'} />}
+        {c.direction === 'OUT' && <StatusPill status={zincDiffPct === null ? 'Zinc vs norm – not entered' : `Zinc vs norm ${zincDiffPct > 0 ? '+' : ''}${zincDiffPct} %${f.zinc.red ? ` (above ${f.zinc.tolPct} %)` : ''}`} tone={zincDiffPct === null ? 'neutral' : f.zinc.red ? 'blocked' : 'ok'} />}
+        <StatusPill
+          status={f.pickup.pickupPct === null ? 'Pick-up – galv weight not linked yet' : `Pick-up ${f.pickup.pickupPct} %${f.pickup.low !== null ? ` (band ${f.pickup.low}–${f.pickup.high} %)` : ' (no norm %)'}${f.pickup.outside ? ' – outside band' : ''}`}
+          tone={f.pickup.pickupPct === null ? 'neutral' : f.pickup.outside ? 'blocked' : 'ok'}
+        />
+        <StatusPill status={`Own vehicle ${f.trips.trips}/${f.trips.max} trip(s) on ${f.trips.date}${f.trips.over ? ' – over the limit' : ''}`} tone={f.trips.over ? 'blocked' : 'neutral'} />
+        {c.direction === 'IN' && <StatusPill status={f.marker?.markerDot ? `Marker dot on ${f.marker.markedPcs ?? '–'} sampled pc(s)` : 'Marker dot not recorded'} tone={f.marker?.markerDot ? 'ok' : 'due'} />}
       </div>
       <div className="flex flex-wrap gap-2">
         <Tile label={c.direction === 'OUT' ? 'Black kg (challan)' : 'Galv kg (challan)'} value={kg(c.direction === 'OUT' ? c.blackKg : c.galvKg)} />
@@ -172,6 +182,15 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
               <input name="remarks" defaultValue={d.sample?.remarks ?? ''} placeholder="Remarks (NABL stripping / Preece not required generally)" className={`${field} w-96`} />
               {edit && <button className={btn}>Save sample</button>}
             </form>
+            <form action={saveSampleMarkerForm} className="mt-3 flex flex-wrap items-end gap-2 border-t border-slate-100 pt-2 text-sm">
+              <Back to={back} />
+              <input type="hidden" name="challanId" value={c.id} />
+              <label className="flex items-center gap-1"><input type="checkbox" name="markerDot" defaultChecked={f.marker?.markerDot ?? false} /> Marker dot put on every sampled piece</label>
+              <input name="markedPcs" type="number" min={0} defaultValue={f.marker?.markedPcs ?? d.sampleNeeded} placeholder="Pcs marked" className={`${field} w-24`} />
+              <input name="colour" defaultValue={f.marker?.colour ?? ''} placeholder="Marker colour" className={`${field} w-32`} />
+              <span className="text-xs text-slate-500">Sample no. only in this record, not on the piece.{f.marker?.markedByName ? ` Last by ${f.marker.markedByName}.` : ''}</span>
+              {edit && <button className={btnGrey}>Save marker dot</button>}
+            </form>
           </Card>
         </>
       )}
@@ -180,7 +199,9 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
 }
 
 async function List({ q, msg, admin }: { q: string; msg?: string; admin: boolean }) {
+  await ensureGalvLotNos();
   const [rows, norms] = await Promise.all([galvChallanList(q), zincNorms()]);
+  const lots = await lotNoMap(rows.map((r) => r.id));
   return (
     <div className="space-y-3 p-3 text-slate-900">
       <TemplateHeader screen="FAC-01" title="Galvanising out / in – challans" sub="Out: lot from items cleared at 4.1, zinc on the same challan, weighbridge, vehicle · In: receipt against the lot, samples" help={S.help} />
@@ -217,7 +238,7 @@ async function List({ q, msg, admin }: { q: string; msg?: string; admin: boolean
           id: r.id,
           tags: [r.direction, ...(num(r.ext?.weighbridgeKg) === null ? ['NO_WB'] : []), ...(r.ext?.ownVehicle ? ['OWN'] : [])],
           values: {
-            challan: r.challanNo,
+            challan: `${lots.get(r.id) ? `${lots.get(r.id)} · ` : ''}${r.challanNo}`,
             dir: r.direction,
             date: r.date,
             party: r.jobWorker ?? '',
@@ -228,7 +249,14 @@ async function List({ q, msg, admin }: { q: string; msg?: string; admin: boolean
             vehicle: r.ext?.ownVehicle ? 'Own (V-01)' : r.ext?.vehicleNo ? 'Hired' : '',
             mixed: r.ext?.mixed ? 'Yes' : '',
           },
-          cells: { challan: <Link className="font-semibold text-blue-700 underline" href={`/factory/galvanising/challans?id=${r.id}`}>{r.challanNo}</Link> },
+          cells: {
+            challan: (
+              <Link className="font-semibold text-blue-700 underline" href={`/factory/galvanising/challans?id=${r.id}`}>
+                {lots.get(r.id) ? <span className="mr-1 rounded bg-blue-50 px-1 text-blue-900">{lots.get(r.id)}</span> : null}
+                {r.challanNo}
+              </Link>
+            ),
+          },
           action: (
             <Link className="text-xs font-semibold text-blue-700 underline" href={`/factory/galvanising/challans?id=${r.id}`}>
               {r.direction === 'OUT' ? 'Open / print' : 'Receive / sample'}

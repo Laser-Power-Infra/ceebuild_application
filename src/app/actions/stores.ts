@@ -110,7 +110,7 @@ export async function reviewTcForm(fd: FormData) {
 export async function readTcAiForm(fd: FormData) {
   await run(fd, rolesWith('receipt.edit'), async (u, i) => {
     const r = await readTcWithAi(id(i.tcId), u);
-    return `${r.heats} heat(s) read${r.cached ? ' (from cache – file not sent again)' : ''}.`;
+    return `${r.heats} heat(s) read${r.cached ? " (from cache – file not sent again)" : ""}${r.lotsFilled ? `; heat no. filled on ${r.lotsFilled} inward lot(s)` : ""}.`;
   });
 }
 

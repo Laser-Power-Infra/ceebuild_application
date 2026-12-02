@@ -21,6 +21,8 @@ export function lastMonthIst(now = new Date()): string {
 
 export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   'hourly-check': async () => (await import('@/modules/factory/server/hourly')).runHourlyCheck({ slot: null, dryRun: false }),
+  'hourly-escalation': async () => (await import('@/modules/tmpl/server/hourlyEscalation')).runHourlyEscalation(), // r3 template partials
+  'wc-snapshot': async () => (await import('@/modules/tmpl/server/wc')).captureWcSnapshot(BY), // r3 template partials
   'production-triggers': async () => (await import('@/modules/satya/server/triggers')).runInspectionTriggers(BY),
   'approval-escalations': async () => (await import('@/modules/controls/server/approvalQueue')).runEscalations({ dryRun: false }),
   'vendor-reminders': async () => (await import('@/modules/vendor/server/notices')).runVendorReminders(),

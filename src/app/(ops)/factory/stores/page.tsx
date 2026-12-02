@@ -21,6 +21,9 @@ import { StatusPill, TemplateHeader, TemplateTable, TemplateTiles } from '@/comp
 import { fmtRs } from '@/lib/ui/templateF';
 import { FACTORY_SCREENS } from '@/lib/ui/factoryScreens';
 import { TallyStockCard } from '@/modules/finance/ui/TallyCards';
+import { openIndentQtyByItem, storesIndents } from '@/modules/tmpl/server/indents';
+import { moveStoresIndentForm, raiseStoresIndentForm } from '@/app/actions/tmpl';
+import { netOfOpenIndents } from '@/lib/tmpl/rules';
 
 export const metadata = { title: 'Stores · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -39,23 +42,24 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
   const admin = role === 'Admin';
   const tab = sp.tab ?? 'items';
   const back = `/factory/stores?tab=${tab}`;
-  const tabs: [string, string][] = [['items', 'Items & min stock'], ['issue', 'Issue'], ['inward', 'Purchase / fasteners inward'], ['reorder', 'Reorder list (pending indents)'], ['complaints', 'Complaints register']];
+  const tabs: [string, string][] = [['items', 'Items & min stock'], ['issue', 'Issue'], ['inward', 'Purchase / fasteners inward'], ['reorder', 'Reorder list'], ['indents', 'Stores indents (pending)'], ['complaints', 'Complaints register']];
   tabs.push(['tally', 'Tally book stock']); // read-only Tally T13 stock summary (02-12-2026 r2)
   if (admin) tabs.push(['settings', 'Settings & WhatsApp outbox']);
   const today = todayIst();
-  const [short, issues] = await Promise.all([reorder(), recentMoves('ISSUE')]);
+  const [short, issues, openIndents] = await Promise.all([reorder(), recentMoves('ISSUE'), storesIndents({ open: true })]);
   const issuedToday = issues.filter((m) => m.date === today);
   return (
     <div className="space-y-3 p-3 text-slate-900">
       <TemplateHeader screen="FAC-03" title={S.title} sub="Stores master · min stock proposed by Satya → Puja approves · issue against machine / card" help={S.help} />
       <TemplateTiles
         money={money}
-        active={tab === 'reorder' ? 'below' : tab === 'issue' ? 'issued' : null}
-        hrefFor={{ below: '/factory/stores?tab=reorder', issued: '/factory/stores?tab=issue', indents: '/factory/stores?tab=reorder' }}
+        active={tab === 'reorder' ? 'below' : tab === 'issue' ? 'issued' : tab === 'indents' ? 'indents' : null}
+        hrefFor={{ below: '/factory/stores?tab=reorder', issued: '/factory/stores?tab=issue', indents: '/factory/stores?tab=indents' }}
         tiles={[
           { key: 'below', label: 'Below min', count: short.length, countLabel: 'items', tone: short.length ? 'blocked' : 'ok' },
           { key: 'issued', label: 'Issued today', count: issuedToday.length, countLabel: 'issues', sub: issuedToday.length ? [...new Set(issuedToday.map((m) => m.item.name))].slice(0, 3).join(', ') : undefined, tone: 'info' },
-          { key: 'indents', label: 'Pending indents', count: short.filter((r) => r.suggestQty > 0).length, countLabel: 'items to indent', rs: money ? short.reduce((t, r) => t + (r.lastRate ?? 0) * r.suggestQty, 0) : null, tone: short.length ? 'due' : 'ok' },
+          // Stores indent register (r3): open indents RAISED / ORDERED, not yet received.
+          { key: 'indents', label: 'Pending indents', count: openIndents.length, countLabel: 'open indents', sub: openIndents.some((i) => i.overdue) ? `${openIndents.filter((i) => i.overdue).length} past required date` : undefined, rs: money ? openIndents.reduce((t, i) => t + (i.lastRate ?? 0) * Math.max(0, i.qty - i.receivedQty), 0) : null, tone: openIndents.some((i) => i.overdue) ? 'blocked' : openIndents.length ? 'due' : 'ok' },
         ]}
       />
       <Tabs base="/factory/stores" active={tab} tabs={tabs} />
@@ -63,7 +67,8 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
       {tab === 'items' && <Items edit={edit} admin={admin} money={money} back={back} />}
       {tab === 'issue' && <Issue edit={edit} back={back} />}
       {tab === 'inward' && <Inward edit={edit} money={money} back={back} />}
-      {tab === 'reorder' && <Reorder money={money} rows={short} />}
+      {tab === 'reorder' && <Reorder money={money} rows={short} edit={edit} />}
+      {tab === 'indents' && <Indents money={money} edit={edit} />}
       {tab === 'complaints' && <Complaints status={sp.status ?? 'OPEN'} edit={can(role, 'production.edit')} back={back} />}
       {tab === 'tally' && <TallyStockCard q={sp.q ?? ''} />}
       {tab === 'settings' && admin && <Settings back={back} />}
@@ -296,10 +301,11 @@ function MovesTable({
   );
 }
 
-function Reorder({ money, rows }: { money: boolean; rows: Awaited<ReturnType<typeof reorder>> }) {
+async function Reorder({ money, rows, edit }: { money: boolean; rows: Awaited<ReturnType<typeof reorder>>; edit: boolean }) {
+  const onIndent = await openIndentQtyByItem();
   return (
     <>
-      <p className="text-xs text-slate-600">Items below their approved min stock – the stores indent to raise (suggested qty = max(min stock, monthly use) − balance).</p>
+      <p className="text-xs text-slate-600">Items below their approved min stock – the stores indent to raise (suggested qty = max(min stock, monthly use) − balance − qty already on open stores indents).</p>
       <TemplateTable
         exportName="stores-reorder"
         money={money}
@@ -309,15 +315,30 @@ function Reorder({ money, rows }: { money: boolean; rows: Awaited<ReturnType<typ
           { key: 'balance', label: 'Balance', align: 'right' },
           { key: 'min', label: 'Min stock', align: 'right' },
           { key: 'short', label: 'Short by', align: 'right' },
+          { key: 'indented', label: 'On open indents', align: 'right' },
           { key: 'suggest', label: 'Suggested qty', align: 'right' },
           { key: 'rate', label: 'Last rate', align: 'right', money: true },
         ]}
-        rows={rows.map((r) => ({
-          id: r.id,
-          tone: 'blocked' as const,
-          values: { item: r.name, balance: r.balance, min: r.minStock, short: r.shortBy, suggest: r.suggestQty, rate: money ? r.lastRate : null },
-          cells: { balance: `${r.balance} ${r.uom}`, short: <b className="text-rose-700">{r.shortBy}</b> },
-        }))}
+        rows={rows.map((r) => {
+          const ind = onIndent.get(r.id) ?? 0;
+          const net = netOfOpenIndents(r.suggestQty, ind);
+          return {
+            id: r.id,
+            tone: net > 0 ? ('blocked' as const) : ('due' as const),
+            values: { item: r.name, balance: r.balance, min: r.minStock, short: r.shortBy, indented: ind, suggest: net, rate: money ? r.lastRate : null },
+            cells: { balance: `${r.balance} ${r.uom}`, short: <b className="text-rose-700">{r.shortBy}</b>, indented: ind ? <span className="text-amber-800">{ind}</span> : '–' },
+            action:
+              edit && net > 0 ? (
+                <form action={raiseStoresIndentForm} className="flex items-center gap-1">
+                  <Back to="/factory/stores?tab=reorder" />
+                  <input type="hidden" name="itemId" value={r.id} />
+                  <input name="qty" type="number" step="0.001" defaultValue={net} className={`${field} w-20`} aria-label="Indent qty" />
+                  {ind > 0 && <input type="hidden" name="allowSecond" value="on" />}
+                  <button className={btnGrey}>Raise indent</button>
+                </form>
+              ) : undefined,
+          };
+        })}
       />
     </>
   );
@@ -441,6 +462,84 @@ async function Settings({ back }: { back: string }) {
           ))}
         </Table>
       </Card>
+    </>
+  );
+}
+
+const INDENT_TONE: Record<string, 'ok' | 'due' | 'blocked' | 'info' | 'neutral'> = { RAISED: 'due', ORDERED: 'info', RECEIVED: 'ok', CANCELLED: 'neutral' };
+
+/** Stores indent register (template FAC-03 tile "Pending indents"): RAISED -> ORDERED -> RECEIVED / CANCELLED. */
+async function Indents({ money, edit }: { money: boolean; edit: boolean }) {
+  const [rows, items] = await Promise.all([storesIndents(), storeItems()]);
+  const back = '/factory/stores?tab=indents';
+  return (
+    <>
+      {edit && (
+        <form action={raiseStoresIndentForm} className="flex flex-wrap items-end gap-2">
+          <Back to={back} />
+          <select name="itemId" className={`${field} w-72`} defaultValue="" required>
+            <option value="">Stores item</option>
+            {items.map((i) => <option key={i.id} value={i.id}>{i.name} ({i.balance} {i.uom})</option>)}
+          </select>
+          <input name="qty" type="number" step="0.001" placeholder="Qty" className={`${field} w-24`} required />
+          <input name="requiredBy" type="date" className={field} aria-label="Required by" />
+          <input name="reason" placeholder="Reason (below min / breakdown / job)" className={`${field} w-64`} />
+          <label className="flex items-center gap-1 text-xs"><input type="checkbox" name="allowSecond" /> another indent for the same item</label>
+          <button className={btn}>Raise indent</button>
+        </form>
+      )}
+      <TemplateTable
+        exportName="stores-indents"
+        money={money}
+        searchPlaceholder="Search indent, item, vendor"
+        rootLabel="All stores indents"
+        tiles={[
+          { key: 'OPEN', label: 'Pending (raised / ordered)', tone: 'due' },
+          { key: 'OVERDUE', label: 'Past required date', tone: 'blocked' },
+          { key: 'RECEIVED', label: 'Received', tone: 'ok' },
+          { key: 'CANCELLED', label: 'Cancelled', tone: 'neutral' },
+        ]}
+        empty="No stores indent yet – raise one from the Reorder list or above."
+        columns={[
+          { key: 'no', label: 'Indent' },
+          { key: 'date', label: 'Raised' },
+          { key: 'item', label: 'Item', filter: true },
+          { key: 'qty', label: 'Qty', align: 'right' },
+          { key: 'got', label: 'Received', align: 'right' },
+          { key: 'req', label: 'Required by' },
+          { key: 'age', label: 'Days', align: 'right' },
+          { key: 'vendor', label: 'Vendor / PO', filter: true },
+          { key: 'value', label: 'Value at last rate', align: 'right', money: true },
+          { key: 'status', label: 'Status', filter: true },
+        ]}
+        rows={rows.map((r) => {
+          const open = r.status === 'RAISED' || r.status === 'ORDERED';
+          return {
+            id: r.id,
+            tags: [...(open ? ['OPEN'] : []), ...(r.overdue ? ['OVERDUE'] : []), r.status],
+            tone: r.overdue ? ('blocked' as const) : undefined,
+            values: { no: r.indentNo, date: r.raisedAt, item: r.item, qty: r.qty, got: r.receivedQty, req: r.requiredBy ?? '', age: open ? r.days : null, vendor: [r.vendorName, r.poRef].filter(Boolean).join(' / '), value: money && r.lastRate !== null ? Math.round(r.lastRate * r.qty) : null, status: r.status },
+            cells: { qty: `${r.qty} ${r.uom ?? ''}`, status: <StatusPill status={r.status} tone={INDENT_TONE[r.status] ?? 'neutral'} /> },
+            action:
+              edit && open ? (
+                <form action={moveStoresIndentForm} className="flex flex-wrap items-center gap-1">
+                  <Back to={back} />
+                  <input type="hidden" name="indentId" value={r.id} />
+                  <select name="status" className={field} defaultValue={r.status === 'RAISED' ? 'ORDERED' : 'RECEIVED'} aria-label="Move to">
+                    {r.status === 'RAISED' && <option value="ORDERED">Ordered</option>}
+                    <option value="RECEIVED">Received</option>
+                    <option value="CANCELLED">Cancel</option>
+                  </select>
+                  <input name="vendorName" placeholder="Vendor" defaultValue={r.vendorName ?? ''} className={`${field} w-24`} />
+                  <input name="poRef" placeholder="PO ref" defaultValue={r.poRef ?? ''} className={`${field} w-20`} />
+                  <input name="remarks" placeholder="Remark" className={`${field} w-24`} />
+                  <button className={btnGrey}>Save</button>
+                </form>
+              ) : undefined,
+          };
+        })}
+      />
+      <p className="text-xs text-slate-600">Received qty = stores purchase inward of the item since the indent was raised (Purchase / fasteners inward tab). Mark it Received when the full qty is in.</p>
     </>
   );
 }
