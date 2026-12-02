@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { getGroqApiKey } from '@/lib/groqHelper';
+import { getGroqApiKey, groqChat } from '@/lib/groqHelper';
 import { requireUser, auditUser, EDITOR_ROLES } from '@/lib/auth/server';
 
 export async function POST(req: Request) {
@@ -85,50 +85,27 @@ Explain the categorization reason concisely:`;
       'llama-3.1-8b-instant',
     ];
 
-    let groqRes: Response | null = null;
-    let lastErrorText = '';
+    const r = await groqChat({
+      purpose: 'groq_explain',
+      models: candidateModels,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ],
+      temperature: 0.1,
+      maxTokens: 150,
+      browserAgent: true,
+      stopOnAuthError: false,
+    });
 
-    for (const modelName of candidateModels) {
-      try {
-        const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${apiKey.trim()}`,
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Antigravity/1.0',
-          },
-          body: JSON.stringify({
-            model: modelName,
-            messages: [
-              { role: 'system', content: systemPrompt },
-              { role: 'user', content: userPrompt },
-            ],
-            temperature: 0.1,
-            max_tokens: 150,
-          }),
-        });
-
-        if (res.ok) {
-          groqRes = res;
-          break;
-        } else {
-          lastErrorText = await res.text();
-          console.warn(`Explain Groq Model "${modelName}" failed:`, lastErrorText);
-        }
-      } catch (e: any) {
-        console.warn(`Explain Groq Model "${modelName}" error:`, e.message);
-      }
-    }
-
-    if (!groqRes) {
+    if (!r.ok) {
       return NextResponse.json(
-        { error: `Groq AI API error: ${lastErrorText || 'Failed to reach Groq API'}` },
+        { error: `Groq AI API error: ${r.error || 'Failed to reach Groq API'}` },
         { status: 500 }
       );
     }
 
-    const groqData = await groqRes.json();
-    const reasoning = groqData.choices?.[0]?.message?.content?.trim() || 'Categorized based on raw item text.';
+    const reasoning = r.text.trim() || 'Categorized based on raw item text.';
 
     return NextResponse.json({ reasoning });
   } catch (error: any) {

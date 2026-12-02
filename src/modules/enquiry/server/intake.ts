@@ -317,7 +317,7 @@ export async function ingestEnquiry(p: N8nEnquiryPayload) {
   let e: RawEnquiry;
   try {
     if (!p.gemini) throw new UserError(p.note || 'The mail was not read by the AI.');
-    e = parseGeminiAnswer<RawEnquiry>(Number(p.gemini.status) || 0, String(p.gemini.text ?? ''));
+    e = parseGeminiAnswer<RawEnquiry>(Number(p.gemini.status) || 0, String(p.gemini.text ?? ''), 'enquiry_mail_n8n', base.model);
   } catch (err) {
     const row = await prisma.enquiryIntake.create({ data: { ...base, classification: 'OTHER', status: 'FAILED', error: (err as Error).message.slice(0, 1000) } });
     return { id: row.id, status: row.status, docketId: null, docketNo: null };

@@ -120,7 +120,7 @@ export async function saveOrderMailStatus(p: { orderId?: unknown; threads?: unkn
   const order = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, poNumber: true } });
   if (!order) throw new UserError('Order not found.');
   const meta = { model: String(p.model ?? getGeminiLiteModel()).slice(0, 80), at: new Date().toISOString(), threads: Number(p.threads) || 0 };
-  const status: OrderMailStatus = p.gemini ? normaliseMailStatus(parseGeminiAnswer<unknown>(Number(p.gemini.status) || 0, String(p.gemini.text ?? '')), meta) : normaliseMailStatus({}, meta);
+  const status: OrderMailStatus = p.gemini ? normaliseMailStatus(parseGeminiAnswer<unknown>(Number(p.gemini.status) || 0, String(p.gemini.text ?? ''), 'order_mail_n8n', meta.model), meta) : normaliseMailStatus({}, meta);
   // Fingerprint of the threads read, so the next run skips the AI when no new mail came (not after a failed reading).
   const ok = !!p.gemini && Number(p.gemini.status) >= 200 && Number(p.gemini.status) < 300;
   const fingerprint = ok ? threadFingerprint(await orderThreads(order).catch(() => [])) : undefined;
@@ -133,6 +133,9 @@ export async function saveOrderMailStatus(p: { orderId?: unknown; threads?: unkn
 
 /** "Check mails now" on the dashboard: n8n reads these orders' mails at once. */
 export async function requestOrderMailCheck(orderIds: number[], user: AuthUser) {
+  // AI spend guard: n8n would call Gemini – refused while AI is paused (budget).
+  const g = await import('@/lib/ai/guard');
+  if (await g.aiPausedNow()) throw new UserError(g.AI_PAUSED_MESSAGE);
   await callN8n('ceebuild-order-mail-check', { orderIds: orderIds.slice(0, 20), requestedBy: user.name });
   return { queued: orderIds.length };
 }

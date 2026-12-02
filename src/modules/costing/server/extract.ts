@@ -1,6 +1,6 @@
 import 'server-only';
 import { UserError } from '@/lib/actionResult';
-import { getGroqApiKey } from '@/lib/groqHelper';
+import { getGroqApiKey, groqChat } from '@/lib/groqHelper';
 import { autoMapHeaders, findHeaderRow, parsePieces } from '@/lib/bom/parse';
 import { cleanLines, parseAiLines, type BomLineDraft } from '@/lib/costing/drawings';
 import { parseMixedBom, type MixedGroup } from '@/lib/costing/mixedBom';
@@ -70,37 +70,9 @@ const VISION_MODELS = ['meta-llama/llama-4-scout-17b-16e-instruct', 'meta-llama/
 async function groq(models: string[], user: unknown): Promise<string> {
   const key = getGroqApiKey();
   if (!key) throw new UserError('AI is not configured (GROQ_API_KEY missing on the server). Upload the BOM as xlsx or enter the lines.');
-  let last = '';
-  for (const model of models) {
-    try {
-      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-        body: JSON.stringify({
-          model,
-          messages: [
-            { role: 'system', content: SYSTEM },
-            { role: 'user', content: user },
-          ],
-          temperature: 0,
-          max_tokens: 6000,
-        }),
-        signal: AbortSignal.timeout(90_000),
-      });
-      if (res.ok) {
-        const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
-        const content = data.choices?.[0]?.message?.content ?? '';
-        if (content) return content;
-        last = 'empty reply';
-        continue;
-      }
-      last = `${res.status} ${(await res.text()).slice(0, 300)}`;
-      if (res.status === 401) break;
-    } catch (e) {
-      last = e instanceof Error ? e.message : String(e);
-    }
-    console.warn(`[costing] Groq model ${model} failed: ${last}`);
-  }
+  const r = await groqChat({ purpose: 'costing_bom_extract', models, messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: user }], temperature: 0, maxTokens: 6000, timeoutMs: 90_000 });
+  if (r.ok) return r.text;
+  console.warn(`[costing] Groq failed: ${r.error.slice(0, 300)}`);
   throw new UserError('AI extraction failed. Upload the BOM as xlsx, or pick an approved drawing, or enter the lines.');
 }
 

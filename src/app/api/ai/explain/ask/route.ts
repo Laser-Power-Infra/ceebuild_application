@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getGroqApiKey } from '@/lib/groqHelper';
+import { getGroqApiKey, groqChat } from '@/lib/groqHelper';
 import { requireUser } from '@/lib/auth/server';
 import { can } from '@/lib/auth/permissions';
 import { buildAskPrompt } from '@/lib/ai/askAbout';
@@ -46,32 +46,13 @@ export async function POST(req: Request) {
   used.set(user.id, recent);
 
   let lastError = '';
-  for (const model of MODELS) {
-    try {
-      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-        body: JSON.stringify({
-          model,
-          messages: [
-            { role: 'system', content: system },
-            { role: 'user', content: prompt },
-          ],
-          temperature: 0.2,
-          max_tokens: 350,
-        }),
-        signal: AbortSignal.timeout(20_000),
-      });
-      if (!res.ok) {
-        lastError = `${res.status}`;
-        continue;
-      }
-      const data = await res.json();
-      const answer = String(data.choices?.[0]?.message?.content ?? '').trim();
-      if (answer) return NextResponse.json({ answer });
-    } catch (e) {
-      lastError = e instanceof Error ? e.message : String(e);
-    }
+  try {
+    const r = await groqChat({ purpose: 'groq_explain_ask', models: MODELS, messages: [{ role: 'system', content: system }, { role: 'user', content: prompt }], temperature: 0.2, maxTokens: 350, timeoutMs: 20_000, stopOnAuthError: false });
+    if (r.ok) return NextResponse.json({ answer: r.text.trim() });
+    lastError = r.error;
+  } catch (e) {
+    // AI paused (budget) or another guard refusal: the message is for the user.
+    return NextResponse.json({ error: e instanceof Error ? e.message : String(e) }, { status: 503 });
   }
   console.warn('[ai/explain/ask] no answer:', lastError);
   return NextResponse.json({ error: 'The AI did not answer – try again in a minute.' }, { status: 502 });

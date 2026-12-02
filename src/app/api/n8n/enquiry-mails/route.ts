@@ -1,4 +1,5 @@
 import { isN8nRequest } from '@/lib/n8n';
+import { AI_PAUSED_MESSAGE, aiPausedNow } from '@/lib/ai/guard';
 import { mailDbConfigured } from '@/lib/mailDb';
 import { n8nEnquiryMails } from '@/modules/enquiry/server/intake';
 
@@ -16,6 +17,8 @@ export async function GET(req: Request) {
   const url = new URL(req.url);
   const days = Math.min(Math.max(Number(url.searchParams.get('days')) || 7, 1), 120);
   const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 3, 1), 20);
+  // AI spend guard: while AI is paused (budget) n8n gets no mails to send to Gemini.
+  if (await aiPausedNow()) return Response.json({ aiPaused: true, message: AI_PAUSED_MESSAGE, candidates: 0, mails: [] });
   try {
     return Response.json(await n8nEnquiryMails(days, limit, url.searchParams.get('backfill') === '1'));
   } catch (e) {

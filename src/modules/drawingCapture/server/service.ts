@@ -106,7 +106,7 @@ async function runAi(r: Row, bytes: Buffer, user: AuthUser) {
       capture = hit.capture;
       model = `${hit.model ?? 'AI'} (cached)`;
     } else {
-      const res = await geminiJson<unknown>({ files: [{ mimeType: mime, data: bytes, name: r.fileName }], prompt: CAPTURE_PROMPT, schema: CAPTURE_SCHEMA, timeoutMs: 240_000, thinkingBudget: 2048 });
+      const res = await geminiJson<unknown>({ files: [{ mimeType: mime, data: bytes, name: r.fileName }], prompt: CAPTURE_PROMPT, schema: CAPTURE_SCHEMA, timeoutMs: 240_000, thinkingBudget: 2048, purpose: 'drawing_capture' });
       capture = normaliseCapture(res.data);
       model = res.model;
       await storeReading(hash, { name: r.fileName, mimeType: mime, s3Key: r.s3Key }, model, capture, user.name);

@@ -683,6 +683,9 @@ export async function requestMailRead(threadId: string, picks: { name: string; k
   const old = await prisma.poIntake.findFirst({ where: { gmailMessageId: threadRef(id), status: { in: ['EXTRACTED', 'CONFIRMED'] } } });
   if (old) return { intakeId: old.id as number | null, status: old.status, since: null as string | null };
   const since = new Date(Date.now() - 2000).toISOString();
+  // AI spend guard: n8n would call Gemini – refused while AI is paused (budget).
+  const g = await import('@/lib/ai/guard');
+  if (await g.aiPausedNow()) throw new UserError(g.AI_PAUSED_MESSAGE);
   await callN8n('ceebuild-read-po-mail', { ...geminiRequestSpec(), mails: [{ threadId: id, subject: t.subject, sender: t.sender, date: t.date, mailText: t.text.slice(0, 6000), files, ...(part ? { focus: part.focus } : {}) }], requestedBy: user.name });
   return { intakeId: null as number | null, status: 'QUEUED', since };
 }

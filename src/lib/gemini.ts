@@ -1,6 +1,7 @@
 import 'server-only';
 import { UserError } from '@/lib/actionResult';
 import { callN8n, n8nConfigured } from '@/lib/n8n';
+import { aiCacheKey, guardedAiCall, recordExternalAiCall, type AiCallContext, type AiUsage } from '@/lib/ai/guard';
 
 /**
  * Google Gemini (generateContent REST API), used for OCR + extraction of PO copies (M15).
@@ -50,11 +51,34 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * One JSON answer from Gemini for the given files + prompt, shaped by `schema` (OpenAPI subset).
  * Retries twice on 429 / 5xx. Errors become UserErrors with a readable reason.
  */
-export async function geminiJson<T>(opts: { files: GeminiFile[]; prompt: string; schema: object; timeoutMs?: number; maxOutputTokens?: number; /** Reasoning tokens (billed as output). 0 = off (default): extraction needs none. */ thinkingBudget?: number; /** Model override, e.g. getGeminiLiteModel() for short text-only answers. */ model?: string }): Promise<{ data: T; model: string }> {
-  const key = getGeminiApiKey();
+type GeminiOpts = { files: GeminiFile[]; prompt: string; schema: object; timeoutMs?: number; maxOutputTokens?: number; /** Reasoning tokens (billed as output). 0 = off (default): extraction needs none. */ thinkingBudget?: number; /** Model override, e.g. getGeminiLiteModel() for short text-only answers. */ model?: string; /** AI guard purpose (allow-list in ai_guard_settings). */ purpose?: string; refTable?: string; refId?: number };
+
+/** Token usage of a generateContent answer (usageMetadata), for the AI guard ledger. */
+export function geminiUsage(text: string, model?: string | null): AiUsage | null {
+  try {
+    const u = (JSON.parse(text) as { usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number } }).usageMetadata;
+    if (!u) return null;
+    return { inputTokens: u.promptTokenCount ?? 0, outputTokens: (u.candidatesTokenCount ?? 0) + (u.thoughtsTokenCount ?? 0), model: model ?? null };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Every Gemini call goes through the AI spend guard (src/lib/ai/guard.ts): the same files + prompt +
+ * schema + model within the cache window return the stored answer, every call is in ai_calls, and
+ * while AI is paused (budget) the guard refuses with a UserError.
+ */
+export async function geminiJson<T>(opts: GeminiOpts): Promise<{ data: T; model: string }> {
   const via = geminiVia();
   if (!via) throw new UserError('PO reading is not set up: set GEMINI_API_KEY, or N8N_WEBHOOK_URL + N8N_WEBHOOK_KEY (Gemini through n8n).');
   const model = opts.model || getGeminiModel();
+  const cacheKey = aiCacheKey('gemini', model, opts.prompt, opts.schema, opts.files.map((f) => [f.mimeType, f.data]), opts.thinkingBudget ?? 0, opts.maxOutputTokens ?? 65536);
+  return guardedAiCall({ purpose: opts.purpose ?? 'gemini_other', provider: via === 'n8n' ? 'gemini-n8n' : 'gemini', model, cacheKey, refTable: opts.refTable ?? null, refId: opts.refId ?? null }, (ctx) => geminiJsonCall<T>(opts, model, via, ctx));
+}
+
+async function geminiJsonCall<T>(opts: GeminiOpts, model: string, via: 'key' | 'n8n', ctx: AiCallContext): Promise<{ data: T; model: string }> {
+  const key = getGeminiApiKey();
   const total = opts.files.reduce((s, f) => s + f.data.length, 0);
   // n8n Cloud accepts ~16 MB per webhook call, i.e. ~11 MB of files once base64-encoded.
   const limit = via === 'n8n' ? N8N_MAX_INLINE_BYTES : GEMINI_MAX_INLINE_BYTES;
@@ -110,6 +134,8 @@ export async function geminiJson<T>(opts: { files: GeminiFile[]; prompt: string;
     }
     clearTimeout(timer);
     const text = res.text;
+    const used = geminiUsage(text, model);
+    if (used) ctx.reportUsage(used);
     if (!res.ok) {
       let msg = text.slice(0, 300);
       try {
@@ -148,7 +174,9 @@ export async function geminiJson<T>(opts: { files: GeminiFile[]; prompt: string;
  * Parse a raw generateContent answer (status + body text) into the JSON the schema asked for.
  * Used for answers n8n got from Gemini on its own (PO mails read by the n8n workflow).
  */
-export function parseGeminiAnswer<T>(status: number, text: string): T {
+export function parseGeminiAnswer<T>(status: number, text: string, purpose = 'gemini_n8n_other', model: string | null = null): T {
+  // n8n made this call itself: logged in the AI ledger (counted against the budget), never blocked here.
+  void recordExternalAiCall({ purpose, provider: 'gemini-n8n', model }, geminiUsage(text, model));
   if (status < 200 || status >= 300) {
     let msg = text.slice(0, 300);
     try {

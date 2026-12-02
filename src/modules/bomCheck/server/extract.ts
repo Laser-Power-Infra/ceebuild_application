@@ -39,7 +39,7 @@ export async function readDrawing(
   if (hit) return { ...hit, cached: true, hash };
   if (!opts.allowAi) return null;
   const mime = file.mimeType || geminiMimeOf(file.name) || 'application/pdf';
-  const { data, model } = await geminiJson<unknown>({ files: [{ mimeType: mime, data: file.bytes, name: file.name }], prompt: CAPTURE_PROMPT, schema: CAPTURE_SCHEMA, timeoutMs: 240_000, thinkingBudget: 2048 });
+  const { data, model } = await geminiJson<unknown>({ files: [{ mimeType: mime, data: file.bytes, name: file.name }], prompt: CAPTURE_PROMPT, schema: CAPTURE_SCHEMA, timeoutMs: 240_000, thinkingBudget: 2048, purpose: 'bom_check_capture' });
   const capture = normaliseCapture(data);
   await storeReading(hash, { name: file.name, mimeType: mime, s3Key: file.s3Key ?? null }, model, capture, by);
   return { capture, model, cached: false, hash };

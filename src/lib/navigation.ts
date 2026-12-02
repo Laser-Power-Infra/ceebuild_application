@@ -179,6 +179,8 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { key: 'admin-index', label: 'Admin panel – all masters & registers', icon: LayoutGrid, href: '/admin', sub: 'Admin' },
       { key: 'admin-users', label: 'Users, Roles & Access', icon: UserCog, href: '/admin/users', roles: ['Admin'], match: ['/admin/digital-assets', '/admin/integrations', '/admin/settings'], sub: 'Admin' },
+      { key: 'admin-scheduler', label: 'Scheduler (app jobs)', icon: Activity, href: '/admin/scheduler', roles: ['Admin'], sub: 'Admin' },
+      { key: 'admin-ai-guard', label: 'AI Spend Guard', icon: Gauge, href: '/admin/ai-guard', roles: ['Admin'], sub: 'Admin' },
       { key: 'admin-usage', label: 'Users Usage Report', icon: Activity, href: '/admin/usage', roles: ['Admin'], sub: 'Admin' },
       { key: 'admin-assets', label: 'Asset Register', icon: Boxes, href: '/admin/assets', roles: ['Admin', 'User', 'Viewer'], sub: 'Admin' },
       { key: 'admin-capex', label: 'Capex Proposals', icon: IndianRupee, href: '/admin/capex', roles: ['Admin'], sub: 'Admin' },

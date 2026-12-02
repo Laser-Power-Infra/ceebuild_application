@@ -315,6 +315,8 @@ const PAGE_CAPS: [prefix: string, cap: Capability][] = [
   ['/admin/users', 'users.manage'],
   ['/admin/settings', 'users.manage'],
   ['/admin/integrations', 'users.manage'],
+  ['/admin/scheduler', 'users.manage'], // in-app scheduler (02-12-2026 r2)
+  ['/admin/ai-guard', 'users.manage'], // AI spend guard (02-12-2026 r2)
   ['/admin/digital-assets', 'users.manage'],
   ['/admin/usage', 'usage.view'],
   ['/admin/people', 'people.view'],

@@ -7771,3 +7771,125 @@ model AccAiCache {
   @@unique([purpose, fileHash], map: "acc_ai_cache_key")
   @@map("acc_ai_cache")
 }
+
+// ===== SCHEDULER + AI GUARD (02-12-2026 r2) =====
+model ScheduledJob {
+  jobKey         String    @id @map("job_key")
+  label          String
+  kind           String    @default("SCHEDULED")
+  schedule       String?
+  enabled        Boolean   @default(true)
+  description    String?
+  delivery       String?
+  sortOrder      Int       @default(0) @map("sort_order")
+  autoSend       Boolean   @default(false) @map("auto_send")
+  mailTo         String?   @map("mail_to")
+  whatsappTo     String?   @map("whatsapp_to")
+  lastRunAt      DateTime? @map("last_run_at") @db.Timestamptz(6)
+  lastStatus     String?   @map("last_status")
+  lastError      String?   @map("last_error")
+  lastResult     String?   @map("last_result")
+  lastDurationMs Int?      @map("last_duration_ms")
+  updatedByName  String?   @map("updated_by_name")
+  updatedAt      DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("scheduled_jobs")
+}
+
+model ScheduledJobRun {
+  id          Int       @id @default(autoincrement())
+  jobKey      String    @map("job_key")
+  slot        String
+  triggerKind String    @default("SCHEDULE") @map("trigger_kind")
+  status      String    @default("RUNNING")
+  startedAt   DateTime  @default(now()) @map("started_at") @db.Timestamptz(6)
+  finishedAt  DateTime? @map("finished_at") @db.Timestamptz(6)
+  durationMs  Int?      @map("duration_ms")
+  result      String?
+  error       String?
+  byName      String?   @map("by_name")
+  host        String?
+
+  @@unique([jobKey, slot], map: "scheduled_job_runs_job_slot_key")
+  @@index([startedAt], map: "scheduled_job_runs_started_idx")
+  @@map("scheduled_job_runs")
+}
+
+model AiGuardSetting {
+  key           String   @id
+  value         String   @default("")
+  label         String?
+  updatedByName String?  @map("updated_by_name")
+  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("ai_guard_settings")
+}
+
+model AiGuardState {
+  id            Int       @id @default(1)
+  paused        Boolean   @default(false)
+  pausedReason  String?   @map("paused_reason")
+  pausedMonth   String?   @map("paused_month")
+  pausedAt      DateTime? @map("paused_at") @db.Timestamptz(6)
+  overrideMonth String?   @map("override_month")
+  resumedByName String?   @map("resumed_by_name")
+  resumedAt     DateTime? @map("resumed_at") @db.Timestamptz(6)
+  updatedAt     DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("ai_guard_state")
+}
+
+model AiCall {
+  id           Int      @id @default(autoincrement())
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  month        String
+  provider     String
+  model        String?
+  purpose      String
+  cacheKey     String?  @map("cache_key")
+  status       String
+  inputTokens  Int      @default(0) @map("input_tokens")
+  outputTokens Int      @default(0) @map("output_tokens")
+  units        Int      @default(0)
+  costUsd      Decimal  @default(0) @map("cost_usd") @db.Decimal(12, 6)
+  costInr      Decimal  @default(0) @map("cost_inr") @db.Decimal(12, 4)
+  userId       Int?     @map("user_id")
+  userName     String?  @map("user_name")
+  page         String?
+  refTable     String?  @map("ref_table")
+  refId        Int?     @map("ref_id")
+  durationMs   Int?     @map("duration_ms")
+  flags        String?
+  error        String?
+
+  @@index([month], map: "ai_calls_month_idx")
+  @@index([createdAt], map: "ai_calls_created_idx")
+  @@index([purpose, cacheKey], map: "ai_calls_purpose_key_idx")
+  @@map("ai_calls")
+}
+
+model AiCallCache {
+  id        Int      @id @default(autoincrement())
+  purpose   String
+  cacheKey  String   @map("cache_key")
+  result    Json
+  hits      Int      @default(0)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(6)
+
+  @@unique([purpose, cacheKey], map: "ai_call_cache_purpose_key")
+  @@map("ai_call_cache")
+}
+
+model AiGuardAlert {
+  id        Int      @id @default(autoincrement())
+  eventKey  String   @unique(map: "ai_guard_alerts_event_key") @map("event_key")
+  kind      String
+  message   String
+  toNumber  String?  @map("to_number")
+  status    String   @default("PENDING")
+  error     String?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@map("ai_guard_alerts")
+}

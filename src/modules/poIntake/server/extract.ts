@@ -116,7 +116,7 @@ PO numbers that are not separate POs, totals that do not add up, documents that 
 
 export async function extractPo(files: GeminiFile[]): Promise<PoExtraction> {
   const today = new Date().toISOString().slice(0, 10);
-  const { data, model } = await geminiJson<RawExtraction>({ files, prompt: buildPrompt(today), schema: PO_SCHEMA });
+  const { data, model } = await geminiJson<RawExtraction>({ files, prompt: buildPrompt(today), schema: PO_SCHEMA, purpose: 'po_extract' });
   return normaliseExtraction(data, model);
 }
 
@@ -127,5 +127,5 @@ export function geminiRequestSpec() {
 
 /** A Gemini answer n8n got for a PO mail -> the normalised extraction. */
 export function extractionFromAnswer(status: number, text: string, model: string): PoExtraction {
-  return normaliseExtraction(parseGeminiAnswer<RawExtraction>(status, text), model);
+  return normaliseExtraction(parseGeminiAnswer<RawExtraction>(status, text, 'po_mail_n8n', model), model);
 }
