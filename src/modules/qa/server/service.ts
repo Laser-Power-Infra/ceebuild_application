@@ -5,7 +5,7 @@ import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
 import { audit } from '@/modules/rm/server/common';
 import { computeFlags, groupByLot, nablOpen, type FlagInput, type FlagRecord, type QaFlag } from '@/lib/qa/flags';
-import { LOT_TYPE_LABEL, QA_FORMS, STAGES, calibrationStatus, columnsFor, formDef, type QaLotType } from '@/lib/qa/forms';
+import { LOT_TYPE_LABEL, QA_FORMS, STAGES, calibrationStatus, columnsFor, formDef, instrumentProblems, type QaLotType } from '@/lib/qa/forms';
 import { DISPATCH_CHECKPOINT, GALV_RELEASE_CHECKPOINT } from '@/lib/qap/rules';
 import { evaluateRecord } from '@/lib/qa/limits';
 import { getFabReleases, listNcrs, loadCheckLines, phase2Flags, raiseAutoNcrs, voidNcrsOfRecord } from './phase2';
@@ -144,7 +144,11 @@ export async function getOrderCompliance(orderId: number) {
   const order = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, poNumber: true } });
   if (!order) throw new UserError('Order not found.');
   const { flags, lots, records, hasQap, sampling } = await orderQaFlags(prisma, orderId);
-  const [ncrs, fabReleases] = await Promise.all([listNcrs({ orderId }), hasQap ? getFabReleases(orderId) : null]);
+  const [ncrs, fabReleases, instruments] = await Promise.all([
+    listNcrs({ orderId }),
+    hasQap ? getFabReleases(orderId) : null,
+    prisma.qaInstrument.findMany({ orderBy: { instrumentNo: 'asc' }, select: { instrumentNo: true, name: true, dueDate: true, active: true } }),
+  ]);
   const holds = hasQap
     ? await prisma.orderQapCheckpoint.findMany({
         where: { qap: { orderId }, sl: { in: [GALV_RELEASE_CHECKPOINT, DISPATCH_CHECKPOINT] } },
@@ -171,6 +175,8 @@ export async function getOrderCompliance(orderId: number) {
     sampling,
     fabReleases,
     consignments: lots.consignments.map((c) => ({ id: c.id, label: c.label })),
+    // F-09 register for the instrument pickers (past due = not selectable).
+    instruments: instruments.map((i) => ({ instrumentNo: i.instrumentNo, name: i.name, dueDate: ymd(i.dueDate), active: i.active })),
     records: records.map((r) => ({
       id: r.id,
       form: r.form,
@@ -230,6 +236,17 @@ export async function addQaRecord(orderId: number, input: Record<string, unknown
   let result = String(input.result ?? '').toUpperCase();
   if (!['PASS', 'FAIL'].includes(result)) result = rows.some((r) => NOT_OK.test(r.result ?? '')) || /FAIL|NOT OK/i.test(`${header.preeceResult ?? ''} ${header.strippingResult ?? ''}`) ? 'FAIL' : 'PASS';
 
+  // F-09 (Puja 01-12-2026): an instrument past its calibration due date cannot be used. The later
+  // "flag, don't block" correction covers missing tests / records, not instruments: the save is
+  // refused, an Admin may override with a remark (stored on the record and audited).
+  const instruments = (await prisma.qaInstrument.findMany({ select: { instrumentNo: true, active: true, dueDate: true } })).map((i) => ({ instrumentNo: i.instrumentNo, active: i.active, dueDate: ymd(i.dueDate) }));
+  const instProblems = instrumentProblems(form, header, instruments, ymd(recordDate)!);
+  const overrideNote = str(input.instrumentOverride, 500);
+  if (instProblems.length) {
+    if (user.role !== 'Admin') throw new UserError(`Instrument not in calibration (F-09): ${instProblems.join('; ')}. Use a calibrated instrument, or ask an Admin to override.`);
+    if (!overrideNote || overrideNote.length < 5) throw new UserError(`Instrument not in calibration (F-09): ${instProblems.join('; ')}. Give an override remark (5+ characters) to save anyway.`);
+  }
+
   return prisma.$transaction(async (tx) => {
     const lots = await orderLots(tx, orderId);
     let lotId: number | null = null;
@@ -259,9 +276,11 @@ export async function addQaRecord(orderId: number, input: Record<string, unknown
         remarks: str(input.remarks, 2000),
         fileKey: key,
         fileName: key ? str(input.fileName, 200) : null,
+        instrumentOverride: instProblems.length ? overrideNote : null,
         createdByName: user.name,
       },
     });
+    if (instProblems.length) await audit(tx, user, 'qa_records', row.id, 'instrument_override', instProblems.join('; '), overrideNote);
     await audit(tx, user, 'qa_records', row.id, 'ALL_FIELDS', 'NONE (New Record)', { orderId, form: form.key, lotType, lotId, stage, result, file: !!key });
     // Per-reading limit check against the check-line master: out of limit -> automatic NCR (F-10).
     const violations = evaluateRecord(await loadCheckLines(tx), form.key, stage, header, rows, str(input.markNo, 100));

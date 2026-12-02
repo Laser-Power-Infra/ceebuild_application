@@ -5,10 +5,11 @@ import { inflateSync } from 'node:zlib';
 import { PDFDocument } from 'pdf-lib';
 import { applyOverrides, checkpointsOf, diffOverrides, fillQap, fillText, type QapRecord, type QapTemplateBody } from '../src/lib/qap/fill';
 import { renderQapPdf } from '../src/lib/qap/render';
-import { deemedLapsed, addWorkingDays, qapNumber } from '../src/lib/qap/rules';
+import { deemedLapsed, addWorkingDays, qapNumber, workingDaysBetween, noticeShortfall, dccCovers } from '../src/lib/qap/rules';
 
 const TEMPLATE_RAW = readFileSync('src/lib/qap/templates/stages_gi_structures.json', 'utf8');
 const TEMPLATE = JSON.parse(TEMPLATE_RAW) as QapTemplateBody;
+const LOGO = new Uint8Array(readFileSync('public/ceebuild-logo.png'));
 const LCC = JSON.parse(readFileSync('src/lib/qap/fixtures/order_lcc_7100.json', 'utf8')) as QapRecord;
 
 /** Text drawn on each page (pdf-lib writes Helvetica text as hex strings in Flate streams). */
@@ -61,7 +62,7 @@ function lanarsyRecord(): QapRecord {
 
 test('template is clean and generic (no corrupted glyphs, no LCC-specific text)', () => {
   assert.equal(TEMPLATE.template_id, 'QAP-GI-STRUCTURES');
-  assert.equal(TEMPLATE.template_version, '1.1');
+  assert.equal(TEMPLATE.template_version, '1.2');
   // Puja 01-12-2026 (LCC Rev 3): steel make = standard makes as per IS 2062, never "client-approved make".
   assert.ok(!/approved[- ]make/i.test(TEMPLATE_RAW), 'no approved-make wording');
   assert.ok(!TEMPLATE_RAW.includes('�'), 'no replacement characters');
@@ -77,22 +78,27 @@ test('fillText: replaces keys, lists blank and unknown keys', () => {
   assert.deepEqual([...missing].sort(), ['y', 'z']);
 });
 
-test('LCC fixture: fills with no missing keys; three hold points incl. 7.1', () => {
+test('LCC fixture: fills with no missing keys; only two hold points 4.1 and 7.1 (Rev 2/3)', () => {
   const f = fillQap(TEMPLATE, LCC);
   assert.deepEqual(f.missing, []);
   const holds = f.checkpoints.filter((c) => c.kind === 'H').map((c) => c.sl);
-  assert.deepEqual(holds, ['3.1', '4.1', '7.1']);
+  assert.deepEqual(holds, ['4.1', '7.1']);
+  // Welding: fillet size, visual, DPT - no WPS / PQR / welder qualification clause.
+  const welding = f.template.sections.find((s) => s.no === 3)!;
+  assert.deepEqual(welding.rows.map((r) => r.comp), ['Fillet welds', 'All welds', 'Base plate to column welds']);
+  assert.ok(!JSON.stringify(f.template.sections).match(/WPS|PQR|WQT/), 'no WPS / PQR in the stages');
   assert.ok(f.checkpoints.some((c) => c.sl === '2.7' && c.kind === 'W'), 'JB post row shown for LCC');
   assert.ok(f.template.sections[0].rows.some((r) => r.sl === '1.7'));
 });
 
 test('LCC fixture renders a multi-page PDF like the reference', async () => {
-  const bytes = await renderQapPdf({ template: TEMPLATE, record: LCC });
+  const bytes = await renderQapPdf({ template: TEMPLATE, record: LCC, logoPng: LOGO });
   assert.ok(bytes.length > 10 * 1024, `PDF is ${bytes.length} bytes`);
+  assert.ok(Buffer.from(bytes).toString('latin1').includes('/Subtype /Image'), 'logo embedded');
   const pdf = await PDFDocument.load(bytes);
   assert.ok(pdf.getPageCount() >= 3, `pages: ${pdf.getPageCount()}`);
   const text = pdfText(bytes);
-  for (const want of ['QUALITY', 'CB/QAP/MSDSS/001', 'DOCUMENT', 'release', 'galvanizing', 'Chheligada', 'APPROVAL', 'M/s', 'Sinha']) {
+  for (const want of ['QUALITY', 'CB/QAP/MSDSS/001', 'DOCUMENT', 'release', 'galvanizing', 'Chheligada', 'APPROVAL', 'M/s', 'Sinha', 'ANNEXURE', 'F-01', 'F-10', 'NABL']) {
     assert.ok(text.includes(want), `missing "${want}"`);
   }
   assert.ok(!text.includes('MISSING'));
@@ -136,4 +142,37 @@ test('checkpoints: H and W rows; QAP number and deemed release', () => {
   assert.equal(deemedLapsed({ plannedDate: '2026-11-27', callDate: null, responseDate: null, releasedDate: null }, 3, '2026-12-01'), false);
   assert.equal(deemedLapsed({ plannedDate: '2026-11-27', callDate: null, responseDate: null, releasedDate: null }, 3, '2026-12-02'), true);
   assert.equal(deemedLapsed({ plannedDate: '2026-11-20', callDate: '2026-11-27', responseDate: null, releasedDate: '2026-11-28' }, 3, '2026-12-09'), false);
+});
+
+test('v1.2 content: 1.10 cut plates, NABL Preece / stripping, Annexure A F-01..F-10, IS 2062 standard makes', () => {
+  const f = fillQap(TEMPLATE, LCC);
+  const r110 = f.template.sections[0].rows.find((r) => r.sl === '1.10');
+  assert.ok(r110, '1.10 row');
+  for (const w of ['hickness', 'count', 'TC']) assert.ok(`${r110!.char} ${r110!.check} ${r110!.qty}`.includes(w), w);
+  assert.ok(/actual \(weighed\) weight/.test(r110!.norms), 'billing on actual weight');
+  const s5 = f.template.sections.find((s) => s.no === 5)!;
+  assert.ok(/NABL/.test(s5.intro ?? ''));
+  assert.ok(/NABL/.test(s5.rows.find((r) => r.sl === '5.5')!.check));
+  assert.deepEqual((TEMPLATE.annexure_a ?? []).map((a) => a[0]), ['F-01', 'F-02', 'F-03', 'F-04', 'F-05', 'F-06', 'F-07', 'F-08', 'F-09', 'F-10']);
+  assert.ok(TEMPLATE.standards.some((s) => /standard makes as per IS 2062/.test(s[1])));
+});
+
+test('QAP 8.1 notice: 3 working days, Sundays off', () => {
+  // Fri 27-11 -> Mon 30-11 = 2 working days (Sunday skipped), -> Tue 01-12 = 3.
+  assert.equal(workingDaysBetween('2026-11-27', '2026-11-30'), 2);
+  assert.equal(workingDaysBetween('2026-11-27', '2026-12-01'), 3);
+  assert.equal(workingDaysBetween('2026-12-01', '2026-12-01'), 0);
+  assert.equal(noticeShortfall('2026-11-27', '2026-12-01', 3), null);
+  assert.ok(noticeShortfall('2026-11-27', '2026-11-30', 3)?.includes('Only 2 working day'));
+  assert.ok(noticeShortfall('2026-11-27', null, 3));
+});
+
+test('7.1 DCC gate: an F-06 record with the certificate for the order / consignment', () => {
+  assert.equal(dccCovers([], null), false);
+  assert.equal(dccCovers([{ lotType: 'ORDER', lotId: null, hasFile: false }], null), false);
+  assert.equal(dccCovers([{ lotType: 'ORDER', lotId: null, hasFile: true }], null), true);
+  assert.equal(dccCovers([{ lotType: 'ORDER', lotId: null, hasFile: true }], 7), true);
+  assert.equal(dccCovers([{ lotType: 'CONSIGNMENT', lotId: 5, hasFile: true }], 7), false);
+  assert.equal(dccCovers([{ lotType: 'CONSIGNMENT', lotId: 7, hasFile: true }], 7), true);
+  assert.equal(dccCovers([{ lotType: 'CONSIGNMENT', lotId: 5, hasFile: true }], null), true);
 });

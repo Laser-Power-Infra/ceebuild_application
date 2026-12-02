@@ -29,6 +29,7 @@ import { saveIndent } from './indents';
 import { requireVendor } from '@/modules/vendor/server/master';
 import { nablOpenLots } from '@/modules/qa/server/service';
 
+const yesNo = (v: unknown): boolean | null => (v === true || v === 'YES' || v === 'yes' ? true : v === false || v === 'NO' || v === 'no' ? false : null);
 const sql = Prisma.sql;
 /** Planning a large BOM can take longer than Prisma's 5 s default. */
 const PLAN_TX = { timeout: 60_000, maxWait: 10_000 };
@@ -322,6 +323,10 @@ export async function addReceipt(orderId: number, i: Input, user: AuthUser) {
         millTcKey,
         millTcName: millTcKey ? str(i.millTcName, 200) : null,
         millTcMake: str(i.millTcMake, 100),
+        // Supply conditions at unloading (Satya 01-12-2026): YES / NO / blank (not checked / n.a.).
+        bundlingOk: yesNo(i.bundlingOk),
+        spacersOk: yesNo(i.spacersOk),
+        handlingRemarks: str(i.handlingRemarks, 500),
         photos,
         remarks: str(i.remarks, 1000),
         createdById: user.id,
@@ -330,7 +335,7 @@ export async function addReceipt(orderId: number, i: Input, user: AuthUser) {
       },
       select: { id: true },
     });
-    await audit(tx, user, 'rm_receipts', receipt.id, 'ALL_FIELDS', 'NONE (New Record)', { orderId, receiptNo, indentId, vendorId: vendor.id, vendor: vendor.name, vehicleNo: i.vehicleNo ?? null, millTc: !!millTcKey, photos: photos.length, lots });
+    await audit(tx, user, 'rm_receipts', receipt.id, 'ALL_FIELDS', 'NONE (New Record)', { orderId, receiptNo, indentId, vendorId: vendor.id, vendor: vendor.name, vehicleNo: i.vehicleNo ?? null, millTc: !!millTcKey, bundlingOk: yesNo(i.bundlingOk), spacersOk: yesNo(i.spacersOk), photos: photos.length, lots });
 
     const notes: string[] = [];
     const run = await remapOrder(tx, orderId);

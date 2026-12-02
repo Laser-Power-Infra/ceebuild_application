@@ -14,7 +14,12 @@ import {
   saveQapOverridesAction,
   setQapClientFormatAction,
   updateQapCheckpointAction,
+  addQapCheckpointFileAction,
+  removeQapCheckpointFileAction,
+  uploadQapRevisionCopyAction,
 } from '@/app/actions/qap';
+import { can } from '@/lib/auth/permissions';
+import { uploadQaFile } from '@/modules/qa/ui/QaComplianceTab';
 import { OVERRIDE_KEYS, type QapRecord } from '@/lib/qap/fill';
 import { EDITABLE_STATUSES, QAP_STATUS_LABEL, type QapStatus } from '@/lib/qap/rules';
 import type { OrderQapView } from '../server/service';
@@ -22,6 +27,36 @@ import type { OrderQapView } from '../server/service';
 type Result = { success: boolean; error?: string };
 type Checkpoint = OrderQapView['checkpoints'][number];
 const today = () => new Date().toISOString().slice(0, 10);
+const fileHref = (key: string) => `/api/qa/file?key=${encodeURIComponent(key)}`;
+
+/** File picker that uploads to S3 (qa-records/) and hands the key on. */
+function UploadButton({ label, onFile }: { label: string; onFile: (f: { key: string; name: string }) => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <label className="inline-flex cursor-pointer items-center gap-1 rounded border border-slate-300 px-1.5 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50">
+      {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
+      {label}
+      <input
+        type="file"
+        accept="application/pdf,image/*"
+        className="hidden"
+        disabled={busy}
+        onChange={async (e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (!f) return;
+          setBusy(true);
+          try {
+            await onFile(await uploadQaFile(f));
+          } catch (err) {
+            window.alert(err instanceof Error ? err.message : 'Upload failed');
+          }
+          setBusy(false);
+        }}
+      />
+    </label>
+  );
+}
 
 const STATUS_CLS: Record<QapStatus, string> = {
   DRAFT: 'bg-rose-100 text-rose-700',
@@ -163,7 +198,7 @@ export function QapTab({ orderId, role }: { orderId: number; role: string }) {
         </div>
       )}
 
-      {q && <Checkpoints rows={view.checkpoints} isAdmin={isAdmin} onSaved={load} />}
+      {q && <Checkpoints rows={view.checkpoints} isAdmin={isAdmin} canUpload={can(role, 'qa.edit')} onSaved={load} />}
 
       {view.revisions.length > 0 && (
         <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
@@ -171,7 +206,7 @@ export function QapTab({ orderId, role }: { orderId: number; role: string }) {
           <table className="min-w-full text-sm">
             <thead className="text-left text-xs text-slate-500">
               <tr>
-                {['Rev.', 'Status', 'Change', 'Made', 'Sent', 'Comments', 'Approved', 'PDF'].map((h) => (
+                {['Rev.', 'Status', 'Change', 'Made', 'Sent', 'Comments', 'Approved', 'PDF', 'Signed / stamped copy', 'Client-approved copy'].map((h) => (
                   <th key={h} className="px-4 py-2 font-bold">{h}</th>
                 ))}
               </tr>
@@ -193,6 +228,46 @@ export function QapTab({ orderId, role }: { orderId: number; role: string }) {
                     <a className="text-blue-700 hover:underline" href={`/api/orders/${orderId}/qap/pdf?rev=${r.rev}`} target="_blank" rel="noreferrer">
                       PDF
                     </a>
+                  </td>
+                  <td className="px-4 py-2 text-xs">
+                    {r.signedCopyKey ? (
+                      <a className="text-blue-700 hover:underline" href={fileHref(r.signedCopyKey)} target="_blank" rel="noreferrer">{r.signedCopyName ?? 'Signed copy'}</a>
+                    ) : (
+                      <span className="text-slate-400">–</span>
+                    )}
+                    {isAdmin && (
+                      <div className="mt-1">
+                        <UploadButton
+                          label={r.signedCopyKey ? 'Replace' : 'Upload'}
+                          onFile={async (f) => {
+                            const res = await uploadQapRevisionCopyAction(orderId, { rev: r.rev, kind: 'SIGNED', ...f });
+                            if (!res.success) window.alert(res.error);
+                            await load();
+                          }}
+                        />
+                      </div>
+                    )}
+                  </td>
+                  <td className="px-4 py-2 text-xs">
+                    {r.clientCopyKey ? (
+                      <a className="font-semibold text-emerald-700 hover:underline" href={fileHref(r.clientCopyKey)} target="_blank" rel="noreferrer">{r.clientCopyName ?? 'Client-approved copy'}</a>
+                    ) : (
+                      <span className="text-slate-400">–</span>
+                    )}
+                    {isAdmin && (
+                      <div className="mt-1">
+                        <UploadButton
+                          label={r.clientCopyKey ? 'Replace' : 'Upload'}
+                          onFile={async (f) => {
+                            const ref = window.prompt('Client approval ref. (letter / mail no.) – blank = the file name', '') ?? '';
+                            const res = await uploadQapRevisionCopyAction(orderId, { rev: r.rev, kind: 'CLIENT', ...f, approvalRef: ref });
+                            if (!res.success) window.alert(res.error);
+                            await load();
+                          }}
+                        />
+                        <div className="mt-0.5 text-[10px] text-slate-500">Sets Approved + approval register</div>
+                      </div>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -291,7 +366,7 @@ export function QapTab({ orderId, role }: { orderId: number; role: string }) {
   );
 }
 
-function Checkpoints({ rows, isAdmin, onSaved }: { rows: Checkpoint[]; isAdmin: boolean; onSaved: () => Promise<void> }) {
+function Checkpoints({ rows, isAdmin, canUpload, onSaved }: { rows: Checkpoint[]; isAdmin: boolean; canUpload: boolean; onSaved: () => Promise<void> }) {
   const [edit, setEdit] = useState<Checkpoint | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -316,7 +391,7 @@ function Checkpoints({ rows, isAdmin, onSaved }: { rows: Checkpoint[]; isAdmin: 
   return (
     <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
       <p className="px-4 pt-3 text-xs font-bold text-slate-500">
-        Hold (H) and witness (W) points · only two holds block: the galvanising OUT challan until 4.1 (release for galvanizing) and dispatch until 7.1 (dispatch clearance) are released. Missing tests / records are shown as TO BE ARRANGED on the QA records tab.
+        Hold (H) and witness (W) points · only two holds block: the galvanising OUT challan until 4.1 (release for galvanizing), and dispatch and invoicing until 7.1 (dispatch clearance) is released with the DCC (F-06 record) on file. Missing tests / records are shown as TO BE ARRANGED on the QA records tab.
       </p>
       <table className="min-w-full text-sm">
         <thead className="text-left text-xs text-slate-500">
@@ -333,13 +408,50 @@ function Checkpoints({ rows, isAdmin, onSaved }: { rows: Checkpoint[]; isAdmin: 
               <td className="px-3 py-2 text-xs">{c.kind === 'H' ? `Hold${c.holdName ? `: ${c.holdName}` : ''}` : `Witness (${c.code})`}</td>
               <td className="max-w-xs px-3 py-2">{c.title}</td>
               <td className="px-3 py-2 text-xs">{c.plannedDate ?? '–'}</td>
-              <td className="px-3 py-2 text-xs">{c.callDate ?? '–'}</td>
+              <td className="px-3 py-2 text-xs">
+                {c.callDate ?? '–'}
+                {c.callStatus && <div className="text-[10px] font-semibold text-blue-700">Call {c.callStatus.toLowerCase()}</div>}
+              </td>
               <td className="max-w-xs px-3 py-2 text-xs">
                 {c.response ? `${c.responseDate ?? ''} ${c.response}` : '–'}
                 {c.noticeLapsed && <span className="ml-1 rounded bg-orange-100 px-1.5 py-0.5 font-bold text-orange-800">notice lapsed</span>}
               </td>
               <td className="px-3 py-2 text-xs">{c.releasedDate ? <span className="font-bold text-emerald-700">{c.releasedDate}</span> : '–'}</td>
-              <td className="max-w-xs px-3 py-2 text-xs">{c.recordsNote ?? '–'}</td>
+              <td className="max-w-xs px-3 py-2 text-xs">
+                {c.files.map((f) => (
+                  <div key={f.key} className="flex items-center gap-1">
+                    <a className="text-blue-700 hover:underline" href={fileHref(f.key)} target="_blank" rel="noreferrer">{f.name}</a>
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        className="text-[10px] text-rose-600 hover:underline"
+                        onClick={async () => {
+                          if (!window.confirm(`Remove ${f.name} from ${c.sl}?`)) return;
+                          const res = await removeQapCheckpointFileAction(c.id, f.key);
+                          if (!res.success) window.alert(res.error);
+                          await onSaved();
+                        }}
+                      >
+                        remove
+                      </button>
+                    )}
+                  </div>
+                ))}
+                {c.recordsNote && <div className="text-slate-500">{c.recordsNote}</div>}
+                {!c.files.length && !c.recordsNote && '–'}
+                {canUpload && (
+                  <div className="mt-1">
+                    <UploadButton
+                      label="+ file"
+                      onFile={async (f) => {
+                        const res = await addQapCheckpointFileAction(c.id, f);
+                        if (!res.success) window.alert(res.error);
+                        await onSaved();
+                      }}
+                    />
+                  </div>
+                )}
+              </td>
               <td className="px-3 py-2">
                 {isAdmin && (
                   <Button size="xs" variant="outline" onClick={() => setEdit(c)}>
@@ -363,7 +475,7 @@ function Checkpoints({ rows, isAdmin, onSaved }: { rows: Checkpoint[]; isAdmin: 
               <input className={fieldCls} value={edit.response ?? ''} onChange={(e) => set('response', e.target.value)} />
             </label>
             <label className={`${labelCls} col-span-2`}>
-              Records
+              Records note (files: "+ file" in the Records column)
               <input className={fieldCls} value={edit.recordsNote ?? ''} onChange={(e) => set('recordsNote', e.target.value)} />
             </label>
             <div className="col-span-2">

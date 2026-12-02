@@ -191,7 +191,7 @@ export const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
 // ------------------------------------------------------------------ checklist
 
-export type CheckKey = 'lines' | 'drawing' | 'stage' | 'heat' | 'galv' | 'qapApproval' | 'qap' | 'calibration' | 'packing';
+export type CheckKey = 'lines' | 'drawing' | 'stage' | 'heat' | 'galv' | 'qapApproval' | 'qap' | 'calibration' | 'packing' | 'notice';
 
 export interface CheckItem {
   key: CheckKey;
@@ -218,6 +218,8 @@ export interface ChecklistInput {
   checkPacking: boolean;
   /** yyyy-mm-dd */
   today: string;
+  /** QAP 8.1 notice (orders with a QAP): null = enough notice, text = the shortfall. Absent = not checked. */
+  noticeProblem?: string | null;
 }
 
 const list = (xs: string[], n = 6) => (xs.length > n ? `${xs.slice(0, n).join(', ')} and ${xs.length - n} more` : xs.join(', '));
@@ -270,6 +272,9 @@ export function evaluateChecklist(i: ChecklistInput): CheckItem[] {
     detail: !i.checkCalibration ? 'Tick and give the valid-till date.' : !i.calibrationValidTill ? 'Valid-till date missing.' : calOk ? `Valid till ${i.calibrationValidTill}.` : `Expired on ${i.calibrationValidTill}.`,
   });
   items.push({ key: 'packing', label: 'Packing list', ok: i.checkPacking, manual: true, detail: i.checkPacking ? 'Ticked.' : 'Tick when the packing list is ready.' });
+  if (i.noticeProblem !== undefined) {
+    items.push({ key: 'notice', label: 'QAP 8.1 notice (3 working days)', ok: i.noticeProblem === null, manual: false, detail: i.noticeProblem ?? 'Enough notice before the proposed inspection date.' });
+  }
   return items;
 }
 

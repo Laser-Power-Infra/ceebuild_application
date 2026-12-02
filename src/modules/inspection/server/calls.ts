@@ -28,6 +28,8 @@ import {
 } from '@/lib/inspection/core';
 import { annexureXlsx, renderCallLetterPdf, type CallLetterData } from '@/lib/inspection/callLetter';
 import { getInspectionSettings, todayIst } from './settings';
+import { noticeShortfall } from '@/lib/qap/rules';
+import { qapCallContext, syncCheckpointFromCall } from '@/modules/qap/server/callLink';
 import { orderQaFlags } from '@/modules/qa/server/service';
 import { blockingFlagsForCall, groupByLot } from '@/lib/qa/flags';
 import type { CallLineView, CallView, OrderInspectionFields, OrderInspectionView } from '../types';
@@ -160,10 +162,11 @@ async function drawingsByMark(marks: string[], drawingRef: string | null, utilit
 }
 
 function checklistFor(
-  call: { checkQap: boolean; checkCalibration: boolean; calibrationValidTill: Date | null; checkPacking: boolean; id: number; lines: { markNo: string; inspQty: number; drawingNo: string | null; sectionKey: string | null }[] },
+  call: { checkQap: boolean; checkCalibration: boolean; calibrationValidTill: Date | null; checkPacking: boolean; id: number; callDate: Date | null; proposedDate: Date | null; status: string; lines: { markNo: string; inspQty: number; drawingNo: string | null; sectionKey: string | null }[] },
   facts: Facts,
   orderDrawingApproved: boolean,
   qapApproval?: { approved: boolean; detail: string },
+  noticeDays?: number | null,
 ): CheckItem[] {
   // Pieces the other calls already offered are not available to this one.
   const other = new Map<string, number>();
@@ -181,12 +184,14 @@ function checklistFor(
     calibrationValidTill: ymd(call.calibrationValidTill),
     checkPacking: call.checkPacking,
     today: todayIst(),
+    // QAP 8.1 (orders with a QAP): at least N working days between the call and the proposed inspection; Admin override only.
+    ...(noticeDays ? { noticeProblem: noticeShortfall(ymd(call.callDate) ?? todayIst(), ymd(call.proposedDate), noticeDays) } : {}),
   });
 }
 
 type CallRow = Facts['calls'][number];
 
-function toView(c: CallRow, facts: Facts, orderDrawingApproved: boolean, qapApproval?: { approved: boolean; detail: string }): CallView {
+function toView(c: CallRow, facts: Facts, orderDrawingApproved: boolean, qapApproval?: { approved: boolean; detail: string }, noticeDays?: number | null): CallView {
   const lines: CallLineView[] = c.lines.map((l) => ({
     id: l.id,
     markNo: l.markNo,
@@ -205,7 +210,7 @@ function toView(c: CallRow, facts: Facts, orderDrawingApproved: boolean, qapAppr
     reworkQty: l.reworkQty,
     reworkReason: l.reworkReason,
   }));
-  const checklist = checklistFor(c, facts, orderDrawingApproved, qapApproval);
+  const checklist = checklistFor(c, facts, orderDrawingApproved, qapApproval, noticeDays);
   return {
     id: c.id,
     callNo: c.callNo,
@@ -241,6 +246,7 @@ function toView(c: CallRow, facts: Facts, orderDrawingApproved: boolean, qapAppr
     miccNo: c.miccNo,
     miccDate: ymd(c.miccDate),
     cancelReason: c.cancelReason,
+    qapSl: c.qapSl,
     remarks: c.remarks,
     createdByName: c.createdByName,
     createdAt: c.createdAt.toISOString(),
@@ -275,13 +281,14 @@ async function assertNothingToArrange(db: Db, orderId: number, marks: string[]) 
 }
 
 export async function getOrderInspection(orderId: number): Promise<OrderInspectionView> {
-  const [o, settings, facts, planningNo, qa, qap] = await Promise.all([
+  const [o, settings, facts, planningNo, qa, qap, qapCtx] = await Promise.all([
     loadOrder(orderId),
     getInspectionSettings(),
     loadOrderFacts(prisma, orderId),
     latestPlanningNo(orderId),
     orderQaFlags(prisma, orderId),
     qapStatusForOrder(orderId),
+    qapCallContext(prisma, orderId),
   ]);
   const marks = readyByMark({ bom: facts.bom, stage: facts.stage, galvIn: facts.galvIn, called: calledRows(facts), fabricated: facts.fabricated }).map((m) => {
     const pi = partFor(facts.parts, orderId, m.markNo);
@@ -319,8 +326,10 @@ export async function getOrderInspection(orderId: number): Promise<OrderInspecti
     marks,
     clearedOutsideCalls: facts.clearedOutsideCalls,
     bomMissing: !facts.hasBom,
-    calls: facts.calls.map((c) => toView(c, facts, approved, qap)),
+    calls: facts.calls.map((c) => toView(c, facts, approved, qap, qapCtx?.noticeDays)),
     qapApproval: qap,
+    qapCheckpoints: qapCtx ? qapCtx.checkpoints.map((c) => ({ sl: c.sl, kind: c.kind, title: c.title, releasedDate: c.releasedDate })) : [],
+    qapNoticeDays: qapCtx?.noticeDays ?? null,
     n8nConfigured: n8nConfigured(),
     toBeArranged: groupByLot(qa.flags),
   };
@@ -431,6 +440,7 @@ function headerData(i: Input) {
   if ('checkCalibration' in i) d.checkCalibration = i.checkCalibration === true;
   if ('calibrationValidTill' in i) d.calibrationValidTill = optDate(i.calibrationValidTill, 'Calibration valid till');
   if ('checkPacking' in i) d.checkPacking = i.checkPacking === true;
+  if ('qapSl' in i) d.qapSl = str(i.qapSl, 20);
   return d;
 }
 
@@ -464,6 +474,8 @@ export async function createCall(orderId: number, input: Input, user: AuthUser) 
         toEmails: o.inspectionTo || o.contactEmail,
         ccEmails: o.inspectionCc,
         planningNo: str(input.planningNo, 60) ?? planningNo,
+        // QAP checkpoint this call offers: given, else the first unreleased hold point.
+        qapSl: str(input.qapSl, 20) ?? (await qapCallContext(tx, orderId))?.defaultSl ?? null,
         remarks: str(input.remarks, 1000),
         createdById: user.id,
         createdByName: user.name,
@@ -547,7 +559,8 @@ export async function approveCall(id: number, overrideNote: unknown, user: AuthU
     if (o.cancelStatus) throw new UserError('This order is cancelled.');
     const facts = await loadOrderFacts(tx, call.orderId);
     // QAP not approved by the client = red item: the offer is blocked (Admin override with a remark only).
-    const items = checklistFor(call, facts, drawingApproved(o), await qapStatusForOrder(call.orderId, tx));
+    const qapCtx = await qapCallContext(tx, call.orderId);
+    const items = checklistFor(call, facts, drawingApproved(o), await qapStatusForOrder(call.orderId, tx), qapCtx?.noticeDays);
     const block = approvalBlock(items, { isAdmin: user.role === 'Admin', note });
     if (block) throw new UserError(block);
     await assertNothingToArrange(tx, call.orderId, call.lines.map((l) => l.markNo));
@@ -561,6 +574,7 @@ export async function approveCall(id: number, overrideNote: unknown, user: AuthU
     await audit(tx, user, id, 'status', call.status, 'APPROVED');
     if (!call.callNo) await audit(tx, user, id, 'call_no', null, callNo);
     if (red.length) await audit(tx, user, id, 'override', red.map((x) => x.label).join('; '), note);
+    await syncCheckpointFromCall(tx, { ...call, callNo, callDate: call.callDate ?? new Date(`${today}T00:00:00Z`) }, 'RAISED', user);
     return { id, callNo };
   });
 }
@@ -596,6 +610,9 @@ export async function moveCall(id: number, to: string, input: Input, user: AuthU
     }
     await tx.inspectionCall.update({ where: { id }, data });
     if (call.status !== to) await audit(tx, user, id, 'status', call.status, to);
+    if (to === 'SCHEDULED' || to === 'INSPECTED') {
+      await syncCheckpointFromCall(tx, { ...call, scheduledDate: (data.scheduledDate as Date | undefined) ?? call.scheduledDate, inspector: (data.inspector as string | null | undefined) ?? call.inspector }, to, user);
+    }
     return { id };
   });
 }
@@ -623,6 +640,7 @@ export async function markSentManually(id: number, date: unknown, user: AuthUser
     mustBe(call.status, ['APPROVED'], 'Marking as sent');
     await assertNothingToArrange(tx, call.orderId, call.lines.map((l) => l.markNo));
     await tx.inspectionCall.update({ where: { id }, data: { status: 'SENT', sentMode: 'MANUAL', sentDate: d, sentByName: user.name } });
+    await syncCheckpointFromCall(tx, call, 'SENT', user);
     await audit(tx, user, id, 'status', call.status, 'SENT');
     await audit(tx, user, id, 'sent', null, `MANUAL ${ymd(d)}`);
     return { id };
@@ -677,6 +695,7 @@ export async function recordResult(id: number, input: Input, user: AuthUser) {
     const status = rwPcs > 0 ? 'REWORK' : 'ACCEPTED';
     await tx.inspectionCall.update({ where: { id }, data: { status, inspectedDate: inspected, resultRemarks: str(input.remarks, 1000), inspectionId } });
     await audit(tx, user, id, 'status', call.status, status);
+    await syncCheckpointFromCall(tx, call, 'INSPECTED', user);
     await audit(tx, user, id, 'result', null, updates.map((u) => `${u.l.markNo}: ${u.acc} ok${u.rw ? `, ${u.rw} rework (${u.reason})` : ''}`).join('; '));
     return { id, status, inspectionId };
   });
@@ -800,6 +819,7 @@ export async function sendCall(id: number, user: AuthUser) {
     const cur = await lockCall(tx, id);
     if (cur.status !== 'APPROVED') return;
     await tx.inspectionCall.update({ where: { id }, data: { status: 'SENT', sentMode: 'N8N', sentDate: new Date(`${todayIst()}T00:00:00Z`), sentByName: user.name } });
+    await syncCheckpointFromCall(tx, cur, 'SENT', user);
     await audit(tx, user, id, 'status', 'APPROVED', 'SENT');
     await audit(tx, user, id, 'sent', null, `N8N to ${to.join(', ')}${cc.length ? ` cc ${cc.join(', ')}` : ''}${res?.messageId ? ` (${res.messageId})` : ''}`);
   });

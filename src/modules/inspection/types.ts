@@ -83,6 +83,8 @@ export interface CallView {
   miccNo: string | null;
   miccDate: string | null;
   cancelReason: string | null;
+  /** QAP checkpoint offered by the call (4.1 / 7.1 / witness point). */
+  qapSl: string | null;
   remarks: string | null;
   createdByName: string | null;
   createdAt: string;
@@ -127,4 +129,7 @@ export interface OrderInspectionView {
   toBeArranged: { key: string; lotType: QaLotType; lotId: number | null; lotLabel: string; flags: QaFlag[] }[];
   /** QAP approved by the client (approval register / QAP tab): the inspection offer is flagged until it is. */
   qapApproval?: { approved: boolean; detail: string };
+  /** The order's QAP checkpoints (empty = no QAP) and its notice days (QAP 8.1). */
+  qapCheckpoints?: { sl: string; kind: string; title: string; releasedDate: string | null }[];
+  qapNoticeDays?: number | null;
 }

@@ -853,6 +853,10 @@ model RmReceipt {
   photos      Json     @default("[]")
   // Rs/kg on the supplier's invoice (rate difference vs the PO rate, D20).
   invoiceRate Decimal? @map("invoice_rate") @db.Decimal(10, 2)
+  // Supply conditions checked at unloading (Satya 01-12-2026): null = not checked / not applicable.
+  bundlingOk      Boolean? @map("bundling_ok")
+  spacersOk       Boolean? @map("spacers_ok")
+  handlingRemarks String?  @map("handling_remarks")
 
   lots RmReceiptLot[]
 
@@ -1809,6 +1813,15 @@ model OrderQapRevision {
   createdAt      DateTime  @default(now()) @map("created_at")
   // Document no. / rev as issued when it differs from the app numbering (LCC: CB/QAP/MSDSS/001 Rev 3).
   issuedRef      String?   @map("issued_ref")
+  // Signed + stamped copy (Ceebuild) and the client-approved copy (S3 qa-records/).
+  signedCopyKey  String?   @map("signed_copy_key")
+  signedCopyName String?   @map("signed_copy_name")
+  signedCopyAt   DateTime? @map("signed_copy_at") @db.Timestamptz(6)
+  signedCopyBy   String?   @map("signed_copy_by")
+  clientCopyKey  String?   @map("client_copy_key")
+  clientCopyName String?   @map("client_copy_name")
+  clientCopyAt   DateTime? @map("client_copy_at") @db.Timestamptz(6)
+  clientCopyBy   String?   @map("client_copy_by")
 
   @@unique([qapId, rev])
   @@map("order_qap_revisions")
@@ -1844,6 +1857,8 @@ model QaRecord {
   fileName      String?   @map("file_name")
   voidedAt      DateTime? @map("voided_at")
   voidReason    String?   @map("void_reason")
+  // Admin override remark when an instrument out of calibration (F-09) was used.
+  instrumentOverride String? @map("instrument_override")
   createdByName String?   @map("created_by_name")
   createdAt     DateTime  @default(now()) @map("created_at")
 
@@ -1890,6 +1905,11 @@ model OrderQapCheckpoint {
   responseDate  DateTime? @map("response_date") @db.Date
   releasedDate  DateTime? @map("released_date") @db.Date
   recordsNote   String?   @map("records_note")
+  // [{ key, name, at, by }] record files (S3 qa-records/), e.g. the DCC at 7.1.
+  files         Json      @default("[]")
+  // Inspection call that offered this point and its status (RAISED | SENT | SCHEDULED | INSPECTED).
+  callId        Int?      @map("call_id")
+  callStatus    String?   @map("call_status")
   updatedByName String?   @map("updated_by_name")
   updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at")
 
@@ -1966,6 +1986,8 @@ model InspectionCall {
   miccNo               String?   @map("micc_no")
   miccDate             DateTime? @map("micc_date") @db.Date
   cancelReason         String?   @map("cancel_reason")
+  // QAP checkpoint offered by this call (4.1 / 7.1 / a witness point); the call writes its call date / status.
+  qapSl                String?   @map("qap_sl")
   remarks              String?
   createdById          Int?      @map("created_by_id")
   createdByName        String?   @map("created_by_name")
@@ -2705,6 +2727,7 @@ model PartyMaster {
   agreedDeductions String?               @map("agreed_deductions")
   workers          ContractorWorker[]
   complianceDocs   VendorComplianceDoc[]
+  approvedSources  VendorApprovedSource[]
   aliases          PartyAlias[]
 
   @@map("party_master")
@@ -3945,4 +3968,22 @@ model QaFabLotRelease {
 
   @@index([orderId], map: "qa_fab_lot_releases_order_idx")
   @@map("qa_fab_lot_releases")
+}
+
+/// Approved sources / makes a vendor may supply per section or material (Satya 01-12-2026).
+model VendorApprovedSource {
+  id            Int         @id @default(autoincrement())
+  vendorId      Int         @map("vendor_id")
+  vendor        PartyMaster @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  // Section / material: ISA, ISMC, FLAT, PLATE, PIPE, ROUND, ALL ...
+  material      String
+  makes         String
+  remarks       String?
+  active        Boolean     @default(true)
+  updatedByName String?     @map("updated_by_name")
+  createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([vendorId], map: "vendor_approved_sources_vendor_idx")
+  @@map("vendor_approved_sources")
 }

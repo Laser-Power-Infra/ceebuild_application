@@ -4,7 +4,7 @@
 //   Last sheet(s) cutting list per set and total (= the confirmed BOM), then the not-cut items
 // Pure: takes a FabModel, returns PDF bytes.
 
-import { PDFDocument, StandardFonts } from 'pdf-lib';
+import { PDFDocument, StandardFonts, type PDFImage } from 'pdf-lib';
 import { A3_LANDSCAPE, GREY, LIGHT, MM, RED, Sheet } from './primitives';
 import { drawingNo, type CutRow, type FabModel, type MemberView } from './model';
 import { approvedDrawingLine } from './partAssembly';
@@ -54,7 +54,7 @@ export function sheetPlan(model: FabModel) {
   return { memberSheets, cutSheets, total: 1 + memberSheets + cutSheets };
 }
 
-function frame(s: Sheet, model: FabModel, sheetNo: number, total: number, title: string) {
+function frame(s: Sheet, model: FabModel, sheetNo: number, total: number, title: string, logo: PDFImage | null = null) {
   const h = model.header;
   s.rect(M, M, W - 2 * M, H - 2 * M, { w: 0.6 });
   s.rect(M + 2, M + 2, W - 2 * M - 4, H - 2 * M - 4, { w: 0.2 });
@@ -73,7 +73,13 @@ function frame(s: Sheet, model: FabModel, sheetNo: number, total: number, title:
     return yy;
   };
   let r = cell(rows[0]);
-  s.text(h.company.toUpperCase(), x + 2, r + 3, { size: 11, bold: true, maxWidth: w - 4 });
+  if (logo) {
+    // Ceebuild logo in the title block (Puja 01-12-2026), company name beside it.
+    const lh = rows[0] - 2;
+    const lw = Math.min(40, (logo.width / logo.height) * lh);
+    s.page.drawImage(logo, { x: (x + 2) * MM, y: (r + 1) * MM, width: lw * MM, height: lh * MM });
+    s.text(h.company.toUpperCase(), x + lw + 4, r + 3, { size: 9, bold: true, maxWidth: w - lw - 6 });
+  } else s.text(h.company.toUpperCase(), x + 2, r + 3, { size: 11, bold: true, maxWidth: w - 4 });
   r = cell(rows[1]);
   s.text(`Project: ${h.project}`, x + 2, r + 2.3, { size: 7.5, maxWidth: w - 4 });
   r = cell(rows[2]);
@@ -272,10 +278,11 @@ function cuttingSheet(s: Sheet, model: FabModel, rows: TableRow[], last: boolean
 }
 
 /** Render the model to a PDF (bytes). */
-export async function renderFabPdf(model: FabModel): Promise<Uint8Array> {
+export async function renderFabPdf(model: FabModel, logoPng: Uint8Array | null = null): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
   const font = await doc.embedFont(StandardFonts.Helvetica);
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+  const logo = logoPng?.length ? await doc.embedPng(logoPng).catch(() => null) : null;
   doc.setTitle(`${model.drawingNoBase} Rev ${model.header.rev} – fabrication drawings`);
   doc.setAuthor(model.header.company);
   doc.setSubject(model.header.project);
@@ -287,14 +294,14 @@ export async function renderFabPdf(model: FabModel): Promise<Uint8Array> {
   let no = 1;
 
   const s1 = newSheet();
-  frame(s1, model, no, plan.total, 'Sheet 1 – General notes, design decisions & items to confirm');
+  frame(s1, model, no, plan.total, 'Sheet 1 – General notes, design decisions & items to confirm', logo);
   sheetOne(s1, model, plan);
 
   for (let i = 0; i < plan.memberSheets; i++) {
     no++;
     const ms = model.members.slice(i * MEMBERS_PER_SHEET, (i + 1) * MEMBERS_PER_SHEET);
     const s = newSheet();
-    frame(s, model, no, plan.total, `Sheet ${no} – Member details: ${ms.map((m) => m.markNo).join(', ')}`);
+    frame(s, model, no, plan.total, `Sheet ${no} – Member details: ${ms.map((m) => m.markNo).join(', ')}`, logo);
     memberSheet(s, ms);
   }
 
@@ -302,7 +309,7 @@ export async function renderFabPdf(model: FabModel): Promise<Uint8Array> {
   for (let i = 0; i < plan.cutSheets; i++) {
     no++;
     const s = newSheet();
-    frame(s, model, no, plan.total, `Sheet ${no} – Cutting list per set and total`);
+    frame(s, model, no, plan.total, `Sheet ${no} – Cutting list per set and total`, logo);
     cuttingSheet(s, model, rows.slice(i * CUT_ROWS_PER_SHEET, (i + 1) * CUT_ROWS_PER_SHEET), i === plan.cutSheets - 1);
   }
   return doc.save();

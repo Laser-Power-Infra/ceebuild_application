@@ -16,8 +16,11 @@
 //  6 UNDERWEIGHT       actual kg/m more than the underweight % below the IS (section master) weight.
 //  7 NO_MILL_TC        no mill test certificate with the receipt -> on hold.
 //  + RATE_DIFF         invoice rate above the PO rate (debit = rate difference x kg; D20 second part).
+//  + BUNDLING          sections not segregated / bundled in the vehicle (Satya 01-12-2026 supply
+//                      condition 3) -> noted, accepted (no debit; counts against the vendor).
+//  + SPACERS           flats not bundled on wooden spacers with sling clearance (condition 4) -> noted.
 
-export const CHECK_CODES = ['LENGTH_SHORT', 'LENGTH_EXCESS', 'LENGTH_UNORDERED', 'QTY', 'SECTION', 'UNDERWEIGHT', 'NO_MILL_TC', 'RATE_DIFF'] as const;
+export const CHECK_CODES = ['LENGTH_SHORT', 'LENGTH_EXCESS', 'LENGTH_UNORDERED', 'QTY', 'SECTION', 'UNDERWEIGHT', 'NO_MILL_TC', 'RATE_DIFF', 'BUNDLING', 'SPACERS'] as const;
 export type CheckCode = (typeof CHECK_CODES)[number];
 export const CHECK_LABEL: Record<CheckCode, string> = {
   LENGTH_SHORT: 'Length below ordered',
@@ -28,6 +31,8 @@ export const CHECK_LABEL: Record<CheckCode, string> = {
   UNDERWEIGHT: 'Underweight (kg/m below IS weight)',
   NO_MILL_TC: 'No mill test certificate',
   RATE_DIFF: 'Invoice rate above PO rate',
+  BUNDLING: 'Sections not segregated / bundled',
+  SPACERS: 'Flats not on wooden spacers / no sling clearance',
 };
 
 export type NoticeDecision = 'REJECTED' | 'ACCEPTED_DEBIT' | 'ON_HOLD';
@@ -91,6 +96,9 @@ export interface ReceiptIn {
   millTc: boolean;
   /** Rs/kg on the vendor's invoice; null = not entered. */
   invoiceRate: number | null;
+  /** Supply conditions checked at unloading: false = failed, null / absent = not checked or n.a. */
+  bundlingOk?: boolean | null;
+  spacersOk?: boolean | null;
 }
 
 export interface CheckItem {
@@ -275,6 +283,10 @@ export function runReceiptChecks(receipt: ReceiptIn, lots: LotIn[], lines: PoLin
   if (!receipt.millTc) {
     out.push({ lotId: null, lineId: null, code: 'NO_MILL_TC', sectionLabel: null, orderedLengthMm: null, receivedLengthMm: null, orderedQty: null, receivedQty: null, orderedKg: null, receivedKg: null, discrepancy: 'mill test certificate not received with the material', decision: 'ON_HOLD', debit: 0, debitWorking: null });
   }
+  // Supply conditions (Satya 01-12-2026): a failure is recorded and notified; the material is accepted.
+  const noted = (code: CheckCode, discrepancy: string): CheckItem => ({ lotId: null, lineId: null, code, sectionLabel: null, orderedLengthMm: null, receivedLengthMm: null, orderedQty: null, receivedQty: null, orderedKg: null, receivedKg: null, discrepancy, decision: 'ACCEPTED_DEBIT', debit: 0, debitWorking: null });
+  if (receipt.bundlingOk === false) out.push(noted('BUNDLING', 'sections loaded together were not segregated and bundled section-wise – extra unloading, checking and counting time'));
+  if (receipt.spacersOk === false) out.push(noted('SPACERS', 'flat sections not bundled on wooden supports / spacers with clearance for the Hydra lifting belt'));
   return out;
 }
 

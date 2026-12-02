@@ -126,6 +126,9 @@ export interface ReceiptLike {
   invoiceNo: string | null;
   invoiceRate: number | null;
   millTc: boolean;
+  /** Supply conditions at unloading (Satya 01-12-2026); false = failed. */
+  bundlingOk?: boolean | null;
+  spacersOk?: boolean | null;
   photoCount: number;
   lots: LotIn[];
 }
@@ -134,7 +137,7 @@ export interface ReceiptLike {
 export async function evaluateReceipt(db: Db, r: ReceiptLike, noticeNo: string, token: string) {
   const ctx = await context(db, { orderId: r.orderId, indentId: r.indentId, vendorId: r.vendorId, receiptId: r.id, date: r.date });
   const tol = ctx.vendor?.tolPlusMaxMm ?? ctx.settings.defaultTolPlusMaxMm;
-  const items = runReceiptChecks({ date: r.date, millTc: r.millTc, invoiceRate: r.invoiceRate }, r.lots, ctx.lines, {
+  const items = runReceiptChecks({ date: r.date, millTc: r.millTc, invoiceRate: r.invoiceRate, bundlingOk: r.bundlingOk, spacersOk: r.spacersOk }, r.lots, ctx.lines, {
     tolPlusMm: tol,
     qtyTolPct: ctx.settings.qtyTolPct,
     underweightPct: ctx.settings.underweightPct,
@@ -268,6 +271,8 @@ export async function checkReceiptAndNotify(receiptId: number, byName: string) {
       invoiceNo: r.invoiceNo,
       invoiceRate: num(r.invoiceRate),
       millTc: !!r.millTcKey,
+      bundlingOk: r.bundlingOk,
+      spacersOk: r.spacersOk,
       photoCount: photos,
       lots: r.lots.map((l) => ({
         id: l.id,

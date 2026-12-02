@@ -285,7 +285,7 @@ async function uploadReceiptFile(file: File): Promise<{ key: string; name: strin
 }
 
 function AddReceiptModal({ orderId, opts, money, onClose, onSaved }: { orderId: number; opts: ReceiptOptions; money: boolean; onClose: () => void; onSaved: (warning: string | null) => void }) {
-  const [v, setV] = useState({ receiptNo: '', date: today(), vehicleNo: '', invoiceNo: '', invoiceRate: '', millTcMake: '', indentId: opts.indents.find((i) => i.status === 'ISSUED')?.id ? String(opts.indents.find((i) => i.status === 'ISSUED')!.id) : '', remarks: '' });
+  const [v, setV] = useState({ receiptNo: '', date: today(), vehicleNo: '', invoiceNo: '', invoiceRate: '', millTcMake: '', bundlingOk: '', spacersOk: '', handlingRemarks: '', indentId: opts.indents.find((i) => i.status === 'ISSUED')?.id ? String(opts.indents.find((i) => i.status === 'ISSUED')!.id) : '', remarks: '' });
   const [vendorId, setVendorId] = useState<number | null>(null);
   const pickVendor = useCallback((id: number | null) => setVendorId(id), []);
   const [photos, setPhotos] = useState<{ key: string; name: string }[]>([]);
@@ -361,6 +361,27 @@ function AddReceiptModal({ orderId, opts, money, onClose, onSaved }: { orderId: 
           <div>
             <label className={labelCls} htmlFor="rc-make">Make on mill TC</label>
             <input id="rc-make" maxLength={100} className={fieldCls} value={v.millTcMake} onChange={set('millTcMake')} />
+          </div>
+          <div>
+            <label className={labelCls} htmlFor="rc-bund">Sections segregated &amp; bundled?</label>
+            <select id="rc-bund" className={fieldCls} value={v.bundlingOk} onChange={set('bundlingOk')}>
+              <option value="">Not checked / one section only</option>
+              <option value="YES">Yes – OK</option>
+              <option value="NO">No – not segregated / bundled</option>
+            </select>
+          </div>
+          <div>
+            <label className={labelCls} htmlFor="rc-spc">Flats on wooden spacers (sling clearance)?</label>
+            <select id="rc-spc" className={fieldCls} value={v.spacersOk} onChange={set('spacersOk')}>
+              <option value="">Not checked / no flats</option>
+              <option value="YES">Yes – OK</option>
+              <option value="NO">No – no spacers / no clearance</option>
+            </select>
+            {(v.bundlingOk === 'NO' || v.spacersOk === 'NO') && <span className="text-[11px] text-rose-700">Recorded as a discrepancy and sent to the vendor with the receipt notice.</span>}
+          </div>
+          <div>
+            <label className={labelCls} htmlFor="rc-hr">Unloading remarks</label>
+            <input id="rc-hr" maxLength={500} className={fieldCls} value={v.handlingRemarks} onChange={set('handlingRemarks')} />
           </div>
           <div>
             <label className={labelCls} htmlFor="rc-ph">Photos of the material</label>

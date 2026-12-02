@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { FormError, Modal, fieldCls, labelCls } from '@/components/Modal';
 import { addQaRecordAction, getOrderComplianceAction, voidQaRecordAction } from '@/app/actions/qa';
 import { can } from '@/lib/auth/permissions';
-import { LOT_TYPE_LABEL, QA_FORMS, STAGES, columnsFor, coatingMean, formDef, type QaFormKey, type QaLotType } from '@/lib/qa/forms';
+import { LOT_TYPE_LABEL, QA_FORMS, STAGES, columnsFor, coatingMean, formDef, instrumentUsable, type QaFormKey, type QaLotType } from '@/lib/qa/forms';
 import type { OrderComplianceView } from '../server/service';
 import { ToBeArrangedList } from './ToBeArrangedList';
 import { NcrRegister } from './NcrRegister';
@@ -15,7 +15,7 @@ import { DossierLinks, FabReleasesPanel, SamplingTable } from './QaPhase2Panels'
 const today = () => new Date().toISOString().slice(0, 10);
 type Row = Record<string, string>;
 
-async function uploadQaFile(file: File): Promise<{ key: string; name: string }> {
+export async function uploadQaFile(file: File): Promise<{ key: string; name: string }> {
   const fd = new FormData();
   fd.append('file', file);
   const res = await fetch('/api/qa/upload', { method: 'POST', body: fd });
@@ -183,6 +183,7 @@ export function QaComplianceTab({ orderId, role }: { orderId: number; role: stri
         <AddRecordModal
           orderId={orderId}
           view={view}
+          isAdmin={role === 'Admin'}
           initial={adding}
           onClose={() => setAdding(null)}
           onSaved={async () => {
@@ -198,12 +199,14 @@ export function QaComplianceTab({ orderId, role }: { orderId: number; role: stri
 function AddRecordModal({
   orderId,
   view,
+  isAdmin,
   initial,
   onClose,
   onSaved,
 }: {
   orderId: number;
   view: OrderComplianceView;
+  isAdmin: boolean;
   initial: { form: QaFormKey; lotType?: QaLotType; lotId?: number };
   onClose: () => void;
   onSaved: () => Promise<void>;
@@ -214,6 +217,8 @@ function AddRecordModal({
   const [lotId, setLotId] = useState<string>(initial.lotId ? String(initial.lotId) : '');
   const [stage, setStage] = useState<string>('CUTTING');
   const [v, setV] = useState({ recordDate: today(), reportNo: '', markNo: '', remarks: '', result: '' });
+  const [override, setOverride] = useState('');
+  const [overrideOn, setOverrideOn] = useState(false);
   const [header, setHeader] = useState<Row>({});
   const [rows, setRows] = useState<Row[]>([{}, {}, {}]);
   const [file, setFile] = useState<{ key: string; name: string } | null>(null);
@@ -237,7 +242,7 @@ function AddRecordModal({
   const save = async () => {
     setBusy(true);
     setError('');
-    const r = await addQaRecordAction(orderId, { form: formKey, lotType, lotId, stage, ...v, header, rows, fileKey: file?.key ?? '', fileName: file?.name ?? '' });
+    const r = await addQaRecordAction(orderId, { form: formKey, lotType, lotId, stage, ...v, header, rows, fileKey: file?.key ?? '', fileName: file?.name ?? '', instrumentOverride: overrideOn ? override : '' });
     setBusy(false);
     if (!r.success) return setError(r.error);
     if (r.data.ncrNos.length) window.alert(`Reading(s) outside the acceptance limit: ${r.data.ncrNos.join(', ')} raised (NCR register below).`);
@@ -302,12 +307,39 @@ function AddRecordModal({
 
         {form.header.length > 0 && (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            {form.header.map((h) => (
-              <label key={h.key}>
-                <span className={labelCls}>{h.label}{h.unit ? ` (${h.unit})` : ''}</span>
-                <input className={fieldCls} maxLength={200} value={header[h.key] ?? ''} onChange={(e) => setHeader({ ...header, [h.key]: e.target.value })} />
+            {form.header.map((h) =>
+              h.instrument ? (
+                <label key={h.key}>
+                  <span className={labelCls}>{h.label}</span>
+                  <select className={fieldCls} value={header[h.key] ?? ''} onChange={(e) => setHeader({ ...header, [h.key]: e.target.value })}>
+                    <option value="">– none –</option>
+                    {view.instruments.map((i) => {
+                      const ok = instrumentUsable(i, v.recordDate);
+                      return (
+                        <option key={i.instrumentNo} value={i.instrumentNo} disabled={!ok && !overrideOn}>
+                          {i.instrumentNo} · {i.name}{i.dueDate ? ` · due ${i.dueDate}` : ' · no due date'}{ok ? '' : ' – NOT IN CALIBRATION'}
+                        </option>
+                      );
+                    })}
+                  </select>
+                  {!view.instruments.length && <span className="text-xs text-rose-700">F-09 register is empty – add the instruments first.</span>}
+                </label>
+              ) : (
+                <label key={h.key}>
+                  <span className={labelCls}>{h.label}{h.unit ? ` (${h.unit})` : ''}</span>
+                  <input className={fieldCls} maxLength={200} value={header[h.key] ?? ''} onChange={(e) => setHeader({ ...header, [h.key]: e.target.value })} />
+                </label>
+              ),
+            )}
+            {isAdmin && form.header.some((h) => h.instrument) && (
+              <label className="sm:col-span-3">
+                <span className={labelCls}>
+                  <input type="checkbox" className="mr-1" checked={overrideOn} onChange={(e) => setOverrideOn(e.target.checked)} />
+                  Admin override: allow an instrument out of calibration (logged)
+                </span>
+                {overrideOn && <input className={fieldCls} maxLength={500} placeholder="Reason (5+ characters)" value={override} onChange={(e) => setOverride(e.target.value)} />}
               </label>
-            ))}
+            )}
           </div>
         )}
 

@@ -2,7 +2,11 @@
 
 import { read, write, toId } from '@/lib/actionResult';
 import { ADMIN_ROLES } from '@/lib/auth/server';
+import { rolesWith } from '@/lib/auth/permissions';
 import {
+  addCheckpointFile,
+  removeCheckpointFile,
+  uploadQapRevisionCopy,
   approveQap,
   createQapRevision,
   generateQap,
@@ -59,4 +63,20 @@ export async function updateQapCheckpointAction(checkpointId: unknown, input: un
 /** Admin: edited stage-library wording becomes a new template version (existing QAPs keep theirs). */
 export async function saveQapTemplateAction(body: unknown, note: unknown) {
   return write((user) => saveTemplateVersion(DEFAULT_TEMPLATE_ID, body, String(note ?? ''), user), admin);
+}
+
+/** QA: record file(s) on a hold / witness point (S3 key from /api/qa/upload). */
+export async function addQapCheckpointFileAction(checkpointId: unknown, input: unknown) {
+  const i = obj(input);
+  return write((user) => addCheckpointFile(toId(checkpointId, 'checkpoint'), { key: i.key, name: i.name }, user), { roles: rolesWith('qa.edit') });
+}
+
+export async function removeQapCheckpointFileAction(checkpointId: unknown, key: unknown) {
+  return write((user) => removeCheckpointFile(toId(checkpointId, 'checkpoint'), key, user), admin);
+}
+
+/** Admin: signed / stamped copy or client-approved copy of a revision. */
+export async function uploadQapRevisionCopyAction(orderId: unknown, input: unknown) {
+  const i = obj(input);
+  return write((user) => uploadQapRevisionCopy(toId(orderId, 'order'), { rev: i.rev, kind: i.kind, key: i.key, name: i.name, date: i.date, approvalRef: i.approvalRef }, user), admin);
 }
