@@ -1,4 +1,5 @@
 import { isN8nRequest } from '@/lib/n8n';
+import { AI_PAUSED_MESSAGE, aiPausedNow } from '@/lib/ai/guard';
 import { mailDbConfigured } from '@/lib/mailDb';
 import { autoCreateOrders, n8nPoMails } from '@/modules/poIntake/server/intake';
 
@@ -22,6 +23,8 @@ export async function GET(req: Request) {
   } catch (e) {
     console.error('[n8n po-mails] auto orders', e);
   }
+  // AI spend guard: while AI is paused (budget) n8n gets no mails to send to Gemini.
+  if (await aiPausedNow()) return Response.json({ aiPaused: true, message: AI_PAUSED_MESSAGE, mails: [], autoOrders });
   try {
     return Response.json({ ...(await n8nPoMails(days, limit)), autoOrders });
   } catch (e) {

@@ -65,6 +65,8 @@ export const ADMIN_REGISTRY: AdminEntry[] = [
   { key: 'usage', label: 'Users usage report', group: 'Access & usage', href: '/admin/usage', live: true, cap: 'usage.view' },
   { key: 'digital-assets', label: 'Digital assets & access (vault)', group: 'Access & usage', href: '/admin/digital-assets', live: true, vault: true, note: 'Puja only' },
   { key: 'integrations', label: 'Integrations (API keys, monthly caps)', group: 'Access & usage', href: '/admin/integrations', live: true, cap: 'users.manage' },
+  { key: 'scheduler', label: 'Scheduler (app jobs, replaces n8n schedules)', group: 'Access & usage', href: '/admin/scheduler', live: true, cap: 'users.manage' },
+  { key: 'ai-guard', label: 'AI spend guard (budget, ledger, alerts)', group: 'Access & usage', href: '/admin/ai-guard', live: true, cap: 'users.manage' },
   { key: 'two-step', label: 'My 2-step login', group: 'Access & usage', href: '/account/two-step', live: true },
   // logs & legacy
   { key: 'audit-log', label: 'Audit Log', group: 'Logs & legacy', href: '/?tab=logs', live: true, cap: 'logs.view' },

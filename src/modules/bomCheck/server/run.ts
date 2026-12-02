@@ -82,6 +82,7 @@ export async function runBomCheck(docketId: number, o: RunOptions): Promise<RunS
         model: getGeminiLiteModel(),
         timeoutMs: 60_000,
         maxOutputTokens: 4096,
+        purpose: 'bom_check_explain',
       });
       aiCalls++;
       aiModel = model;

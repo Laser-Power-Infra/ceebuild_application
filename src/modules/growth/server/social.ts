@@ -16,6 +16,7 @@ import {
   type PostStatus,
 } from '@/lib/growth/social';
 import { getGrowthSettings, logEdit } from './settings';
+import { guardedAiCall } from '@/lib/ai/guard';
 
 // Social media (Puja 01-12-2026, 7D): drafts per platform -> compliance check -> Puja approves ->
 // publish queue. Publishing integrations (LinkedIn, GBP, WhatsApp Business, …) are stubbed behind
@@ -176,14 +177,19 @@ export async function runPosterRequest(id: number, user: AuthUser) {
   const req = r.request as { endpoint: 'generations' | 'edits'; body: Record<string, unknown> };
   try {
     if (req.endpoint === 'edits') throw new UserError('"Our work" photo enhancement (images/edits with the S3 photo) is not wired yet – use a generic poster or edit the photo outside.');
-    const res = await fetch('https://api.openai.com/v1/images/generations', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-      body: JSON.stringify(req.body),
-      signal: AbortSignal.timeout(180_000),
+    // Through the AI spend guard (ai_calls, budget pause, alerts); images are never deduped (cacheKey null).
+    const json = await guardedAiCall({ purpose: 'poster_image', provider: 'openai', model: String((req.body as { model?: unknown }).model ?? 'gpt-image'), cacheKey: null, estCostInr: est, userId: user.id, userName: user.name, refTable: 'poster_requests', refId: id }, async (ctx) => {
+      const res = await fetch('https://api.openai.com/v1/images/generations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+        body: JSON.stringify(req.body),
+        signal: AbortSignal.timeout(180_000),
+      });
+      const j = (await res.json().catch(() => ({}))) as { data?: { b64_json?: string; url?: string }[]; error?: { message?: string } };
+      if (!res.ok) throw new Error(j.error?.message ?? `OpenAI error ${res.status}`);
+      ctx.reportUsage({ costInr: est, units: j.data?.length ?? 0 });
+      return j;
     });
-    const json = (await res.json().catch(() => ({}))) as { data?: { b64_json?: string; url?: string }[]; error?: { message?: string } };
-    if (!res.ok) throw new Error(json.error?.message ?? `OpenAI error ${res.status}`);
     const keys: string[] = [];
     for (const [i, d] of (json.data ?? []).entries()) {
       if (!d.b64_json || !s3Configured) continue;

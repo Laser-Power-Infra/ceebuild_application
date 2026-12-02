@@ -25,7 +25,7 @@ const ALLOWED_OUR_ITEM_NAMES = [
 
 const ALLOWED_TYPES_OF_ITEM = ['CHANNEL', 'ROD', 'PIPE', 'NONE'];
 
-import { getGroqApiKey } from '@/lib/groqHelper';
+import { getGroqApiKey, groqChat } from '@/lib/groqHelper';
 
 export async function POST(req: Request) {
   const auth = await requireUser(EDITOR_ROLES);
@@ -265,66 +265,37 @@ ITEM_ID: [id] | TYPE OF ITEM: [Value] | Our item Name: [Value]`;
         'llama-3.1-8b-instant',
       ];
 
-      let groqRes: Response | null = null;
-      let lastErrorText = '';
+      const r = await groqChat({
+        purpose: 'groq_categorize',
+        models: candidateModels,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: userPrompt },
+        ],
+        temperature: 0.1,
+        maxTokens: 1500,
+        browserAgent: true,
+      });
 
-      for (const modelName of candidateModels) {
-        try {
-          const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${apiKey.trim()}`,
-              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Antigravity/1.0',
-            },
-            body: JSON.stringify({
-              model: modelName,
-              messages: [
-                { role: 'system', content: systemPrompt },
-                { role: 'user', content: userPrompt },
-              ],
-              temperature: 0.1,
-              max_tokens: 1500,
-            }),
-          });
-
-          if (res.ok) {
-            groqRes = res;
-            break;
-          } else {
-            lastErrorText = await res.text();
-            console.warn(`Groq Model "${modelName}" failed (${res.status}):`, lastErrorText);
-            if (
-              lastErrorText.includes('invalid_api_key') ||
-              lastErrorText.includes('do not have access to it') ||
-              lastErrorText.includes('model_not_found') ||
-              res.status === 401
-            ) {
-              console.error('❌ GROQ API KEY INVALID OR EXPIRED!');
-              return NextResponse.json(
-                {
-                  error:
-                    'Your Groq API Key is invalid or expired. Please generate a new free API key at https://console.groq.com/keys and ask the administrator to update GROQ_API_KEY in the server .env file.',
-                },
-                { status: 401 }
-              );
-            }
-          }
-        } catch (e: any) {
-          console.warn(`Groq Model "${modelName}" fetch error:`, e.message);
-        }
-      }
-
-      if (!groqRes) {
-        console.error('All Groq AI models failed. Last Error:', lastErrorText);
+      if (!r.ok && r.invalidKey) {
+        console.error('GROQ API KEY INVALID OR EXPIRED!');
         return NextResponse.json(
-          { error: `Groq AI API error: ${lastErrorText || 'Failed to reach Groq API'}` },
+          {
+            error:
+              'Your Groq API Key is invalid or expired. Please generate a new free API key at https://console.groq.com/keys and ask the administrator to update GROQ_API_KEY in the server .env file.',
+          },
+          { status: 401 }
+        );
+      }
+      if (!r.ok) {
+        console.error('All Groq AI models failed. Last Error:', r.error);
+        return NextResponse.json(
+          { error: `Groq AI API error: ${r.error || 'Failed to reach Groq API'}` },
           { status: 500 }
         );
       }
 
-      const groqData = await groqRes.json();
-      const aiResponseText = groqData.choices?.[0]?.message?.content || '';
+      const aiResponseText = r.text;
 
       // Parse AI output line by line
       const lines = aiResponseText.split('\n');

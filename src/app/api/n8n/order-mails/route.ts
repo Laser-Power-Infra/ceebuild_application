@@ -1,4 +1,5 @@
 import { isN8nRequest } from '@/lib/n8n';
+import { AI_PAUSED_MESSAGE, aiPausedNow } from '@/lib/ai/guard';
 import { orderMailsForN8n } from '@/modules/orders/server/mailCheck';
 
 export const dynamic = 'force-dynamic';
@@ -14,6 +15,8 @@ export async function GET(req: Request) {
   const url = new URL(req.url);
   const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 3, 1), 20);
   const ids = (url.searchParams.get('orderIds') ?? '').split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0);
+  // AI spend guard: while AI is paused (budget) n8n gets no orders to send to Gemini.
+  if (await aiPausedNow()) return Response.json({ aiPaused: true, message: AI_PAUSED_MESSAGE, orders: [] });
   try {
     return Response.json(await orderMailsForN8n(limit, ids.length ? ids : undefined));
   } catch (e) {

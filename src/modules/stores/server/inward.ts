@@ -353,6 +353,7 @@ export async function readTcWithAi(tcId: number, user: AuthUser) {
       files: [{ name: d.fileName, mimeType: mime, data: Buffer.from(obj.body) }],
       prompt: 'This is a steel mill test certificate. Return the TC number, the mill name and every heat / cast number with its grade, section and the chemical (C, Mn, S, P, Si, CE in %) and mechanical (YS, UTS in MPa, EL in %) values exactly as printed. Leave a value out when it is not printed.',
       schema: { type: 'object', properties: { tcNo: { type: 'string' }, mill: { type: 'string' }, heats: { type: 'array', items: { type: 'object', properties: { heatNo: { type: 'string' }, grade: { type: 'string' }, section: { type: 'string' }, C: { type: 'number' }, Mn: { type: 'number' }, S: { type: 'number' }, P: { type: 'number' }, Si: { type: 'number' }, CE: { type: 'number' }, YS: { type: 'number' }, UTS: { type: 'number' }, EL: { type: 'number' } }, required: ['heatNo'] } } }, required: ['heats'] },
+      purpose: 'tc_read',
     });
     ex = r.data;
     model = r.model;

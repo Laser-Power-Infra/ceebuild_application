@@ -1,0 +1,66 @@
+import 'server-only';
+
+/**
+ * Jobs the in-app scheduler runs (02-12-2026 r2). Each is the same function its /api/n8n/* route
+ * calls, so a manual POST to the route (n8n or curl) still works. Default schedules live in the
+ * `scheduled_jobs` table (seeded by the migration, editable on /admin/scheduler); this registry only
+ * maps job_key -> function. Outbound sends keep each module's own auto-send flags (default OFF).
+ * Modules are imported lazily so the scheduler starts without loading the whole app.
+ */
+
+const BY = 'Scheduler (automatic)';
+const baseUrl = () => process.env.APP_BASE_URL || process.env.NEXTAUTH_URL || '';
+
+/** Previous calendar month in IST, yyyy-mm. */
+export function lastMonthIst(now = new Date()): string {
+  const d = new Date(now.getTime() + 5.5 * 3600000);
+  d.setUTCDate(1);
+  d.setUTCMonth(d.getUTCMonth() - 1);
+  return d.toISOString().slice(0, 7);
+}
+
+export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
+  'hourly-check': async () => (await import('@/modules/factory/server/hourly')).runHourlyCheck({ slot: null, dryRun: false }),
+  'production-triggers': async () => (await import('@/modules/satya/server/triggers')).runInspectionTriggers(BY),
+  'approval-escalations': async () => (await import('@/modules/controls/server/approvalQueue')).runEscalations({ dryRun: false }),
+  'vendor-reminders': async () => (await import('@/modules/vendor/server/notices')).runVendorReminders(),
+  'wa-outbox': async () => {
+    const r = await (await import('@/modules/stores/server/common')).flushOutbox(20);
+    return { sent: r.filter((x) => x.ok).length, results: r };
+  },
+  'calibration-due': async () => (await import('@/modules/factory/server/lab')).calibrationDueAlerts(),
+  'leakage-checks': async () => ({ checks: await (await import('@/modules/controls/server/leakage')).runLeakageChecks(BY) }),
+  'growth-daily': async () => (await import('@/modules/growth/server/daily')).growthDailyRun({ by: BY }),
+  'usage-summary-daily': async () => (await import('@/modules/admin/server/usage')).usageSummary('daily'),
+  'usage-summary-weekly': async () => (await import('@/modules/admin/server/usage')).usageSummary('weekly'),
+  'cash-alert': async () => (await import('@/modules/accounts/server/cashflow')).cashAlert(),
+  'collection-reminders': async () => {
+    const m = await import('@/modules/orderExec/server/credit');
+    const { created } = await m.generateReminders();
+    const open = (await m.listReminders({ open: true })).filter((r) => r.status === 'DRAFT');
+    return { created, openDrafts: open.length };
+  },
+  'enquiry-reminders': async () => (await import('@/modules/enquiry/server/intake')).enquiryReminders(),
+  'cockpit-digest': async () => (await import('@/modules/cockpit/server/digest')).cockpitDigest(baseUrl()),
+  'scrap-voice': async () => {
+    // Read-only: the voice note itself (TTS) stays on n8n (POST /api/n8n/scrap-voice).
+    const y = await (await import('@/modules/stores/server/scrap')).scrapYard();
+    return { yardKg: y.yardKg, thresholdKg: y.thresholdKg, ready: y.ready, due: y.due, autoSend: y.settings.scrapVoiceAutoSend };
+  },
+  'pending-input-reminders': async () => (await import('@/modules/controls/server/pendingInputs')).sendPendingInputReminders(),
+  'inspection-reminders': async () => (await import('@/modules/inspection/server/calls')).sendInspectionReminders(),
+  'dispatch-tracking': async () => (await import('@/modules/orderExec/server/logistics')).trackingDaily(),
+  'offer-daily-summary': async () => (await import('@/modules/offer/server/summary')).sendOfferSummary({}),
+  'powerbi-extract': async () => {
+    const r = await (await import('@/modules/powerbi/server/run')).runPowerBi('EXTRACT', BY);
+    return { ...r, report: undefined };
+  },
+  'approvals-report': async () => {
+    const month = lastMonthIst();
+    return { month, rows: await (await import('@/modules/controls/server/approvalQueue')).approvalsReport(month) };
+  },
+  'leakage-summary': async () => (await import('@/modules/controls/server/leakage')).leakageSummaryFor(lastMonthIst()),
+  'mis-monthly': async () => (await import('@/modules/management/server/mis')).misMonthlyRun({ baseUrl: baseUrl() }),
+};
+
+export const jobKeys = () => Object.keys(JOB_RUNNERS);

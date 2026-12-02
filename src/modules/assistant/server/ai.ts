@@ -10,6 +10,24 @@ import { callCostUsd, capState, monthKey } from '@/lib/assistant/settings';
 import type { AnswerSource, GuidedAnswer } from '@/lib/assistant/types';
 import { adminUserIds, getAssistantSettings, guideDocs, notify, searchDocs, type AssistantContext } from './common';
 import { runQuestion } from './guided';
+import { guardedAiCall } from '@/lib/ai/guard';
+
+/**
+ * Every Messages API call of the tool loop goes through the AI spend guard (ai_calls ledger, budget
+ * pause, burst alerts). A chat turn is never deduped (cacheKey null). While AI is paused the guard
+ * throws "AI paused – budget reached" and the user stays on the guided questions.
+ */
+export function guardedMessagesApi(api: MessagesApi, who: { userId: number; userName: string; conversationId: number; page?: string | null }): MessagesApi {
+  return {
+    create: (params) =>
+      guardedAiCall({ purpose: 'ask_ceebuild', provider: 'anthropic', model: String((params as { model?: string }).model ?? ''), cacheKey: null, userId: who.userId, userName: who.userName, page: who.page ?? null, refTable: 'assistant_conversations', refId: who.conversationId }, async (ctx) => {
+        const res = await api.create(params);
+        const u = res.usage as { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null } | undefined;
+        ctx.reportUsage({ inputTokens: (u?.input_tokens ?? 0) + (u?.cache_read_input_tokens ?? 0) + (u?.cache_creation_input_tokens ?? 0), outputTokens: u?.output_tokens ?? 0, model: res.model ?? null });
+        return res;
+      }),
+  };
+}
 
 /**
  * AI mode (Admin users / named users, AI toggle on): Claude answers from read-only tools only.
@@ -103,7 +121,7 @@ export async function askAi(
   const text = userTurnText(input.question, { page: input.page, title: input.title, selection: input.selection, attachments: atts.map((a) => a.fileName) });
 
   const result = await runToolLoop({
-    api,
+    api: guardedMessagesApi(api, { userId: ctx.user.id, userName: ctx.user.name, conversationId: input.conversationId, page: input.page ?? null }),
     model: s.aiModel,
     system: systemPrompt({ userName: ctx.user.name, dept: ctx.dept, money: ctx.money, lang: input.lang, today: new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10) }),
     tools,

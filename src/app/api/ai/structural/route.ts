@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { requireUser, EDITOR_ROLES } from '@/lib/auth/server';
-import { getGroqApiKey } from '@/lib/groqHelper';
+import { getGroqApiKey, groqChat } from '@/lib/groqHelper';
 
 const GROQ_MODELS = [
   'groq/compound',
@@ -168,61 +168,26 @@ Rules:
       { role: 'user', content: rawDescription },
     ];
 
-    let lastErrorText = '';
-    let aiResponseText = '';
-
-    for (const model of GROQ_MODELS) {
-      try {
-        const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${apiKey}`,
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Antigravity/1.0',
-          },
-          body: JSON.stringify({
-            model: model,
-            messages: promptMessages,
-            temperature: 0.1,
-          }),
-        });
-
-        if (res.ok) {
-          const data = await res.json();
-          aiResponseText = data.choices?.[0]?.message?.content || '';
-          if (aiResponseText) break;
-        } else {
-          lastErrorText = await res.text();
-          console.warn(`Groq Model ${model} failed (${res.status}): ${lastErrorText}`);
-          if (
-            lastErrorText.includes('invalid_api_key') ||
-            lastErrorText.includes('do not have access to it') ||
-            lastErrorText.includes('model_not_found') ||
-            res.status === 401
-          ) {
-            console.error('GROQ API key invalid or expired');
-            return NextResponse.json(
-              {
-                error:
-                  'Your Groq API Key is invalid or expired. Please generate a new free API key at https://console.groq.com/keys and ask the administrator to update GROQ_API_KEY in the server .env file.',
-              },
-              { status: 401 }
-            );
-          }
-        }
-      } catch (err: any) {
-        console.warn(`Fetch error for model ${model}:`, err.message);
-      }
-    }
-
-    if (!aiResponseText) {
+    const r = await groqChat({ purpose: 'groq_structural', models: GROQ_MODELS, messages: promptMessages as { role: 'system' | 'user' | 'assistant'; content: string }[], temperature: 0.1, browserAgent: true });
+    if (!r.ok && r.invalidKey) {
+      console.error('GROQ API key invalid or expired');
       return NextResponse.json(
         {
-          error: `Groq AI Call Failed. ${lastErrorText}`,
+          error:
+            'Your Groq API Key is invalid or expired. Please generate a new free API key at https://console.groq.com/keys and ask the administrator to update GROQ_API_KEY in the server .env file.',
+        },
+        { status: 401 }
+      );
+    }
+    if (!r.ok) {
+      return NextResponse.json(
+        {
+          error: `Groq AI Call Failed. ${r.error}`,
         },
         { status: 500 }
       );
     }
+    const aiResponseText = r.text;
 
     const options = extractStructuralOptionsFromAiText(aiResponseText);
 
