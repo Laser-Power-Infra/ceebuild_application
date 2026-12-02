@@ -25,7 +25,7 @@ export interface DeliveryPlan {
   whatsappTo: string[];
 }
 
-export const DELIVERABLE_JOBS = ['cash-alert', 'usage-summary-daily', 'usage-summary-weekly', 'enquiry-reminders', 'cockpit-digest', 'growth-daily', 'approvals-report', 'leakage-summary', 'mis-monthly'] as const;
+export const DELIVERABLE_JOBS = ['cash-alert', 'usage-summary-daily', 'usage-summary-weekly', 'enquiry-reminders', 'cockpit-digest', 'growth-daily', 'approvals-report', 'leakage-summary', 'mis-monthly', 'accounts-due-reminders'] as const;
 export type DeliverableJob = (typeof DELIVERABLE_JOBS)[number];
 export const isDeliverable = (k: string): k is DeliverableJob => (DELIVERABLE_JOBS as readonly string[]).includes(k);
 
@@ -55,6 +55,8 @@ function content(jobKey: DeliverableJob, r: Any): { has: boolean; why?: string; 
     case 'usage-summary-daily':
     case 'usage-summary-weekly':
       return { has: true, subject: String(r.subject ?? 'Ceebuild app usage'), text: String(r.text ?? '') };
+    case 'accounts-due-reminders':
+      return { has: num(r.count) > 0, why: 'nothing due', subject: `Ceebuild accounts due – ${String(r.date ?? '')} (${num(r.overdue)} overdue)`, text: String(r.text ?? '') };
     case 'enquiry-reminders':
       return { has: arr(r.rows).length > 0, why: 'no enquiry needs action', subject: `Ceebuild enquiries needing action – ${num(r.red)} red`, text: String(r.text ?? '') };
     case 'cockpit-digest':

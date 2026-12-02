@@ -166,12 +166,12 @@ export interface ReminderStage {
   escalateTo: string | null;
 }
 
-/** Parses "0,7,15,30". */
+/** Parses "-7,0,7,15,30" (negative = days before the due date, Puja 01-12-2026: follow-up at -7 days). */
 export const parseDays = (s: string | null | undefined): number[] =>
   String(s ?? '')
     .split(/[,\s]+/)
     .map(Number)
-    .filter((n) => Number.isInteger(n) && n >= 0)
+    .filter((n) => Number.isInteger(n) && n >= -60)
     .sort((a, b) => a - b);
 
 /** Reminder stages of an unpaid invoice that are due on or before `today`. */
@@ -197,7 +197,9 @@ export function reminderText(i: { client: string; invoiceNo: string; invoiceDate
   return [
     `Dear Sir / Madam,`,
     ``,
-    i.daysPastDue <= 0
+    i.daysPastDue < 0
+      ? `This is a gentle reminder that our invoice ${i.invoiceNo} dated ${dmy(i.invoiceDate)} (PO ${i.poNumber}) for Rs ${Math.round(i.amount).toLocaleString('en-IN')} falls due on ${dmy(addDaysYmd(i.dueOn, -i.daysPastDue))}.`
+      : i.daysPastDue === 0
       ? `This is a gentle reminder that our invoice ${i.invoiceNo} dated ${dmy(i.invoiceDate)} (PO ${i.poNumber}) for Rs ${Math.round(i.amount).toLocaleString('en-IN')} falls due today.`
       : `Our invoice ${i.invoiceNo} dated ${dmy(i.invoiceDate)} (PO ${i.poNumber}) for Rs ${Math.round(i.amount).toLocaleString('en-IN')} is overdue by ${i.daysPastDue} days.`,
     `Kindly arrange the payment at the earliest and share the remittance details.`,

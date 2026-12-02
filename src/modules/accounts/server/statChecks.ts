@@ -1,0 +1,375 @@
+import 'server-only';
+import * as XLSX from 'xlsx';
+import { prisma } from '@/lib/prisma';
+import { UserError } from '@/lib/actionResult';
+import type { AuthUser } from '@/lib/auth/server';
+import { archiveFile, cleanFileName } from '@/lib/s3';
+import { qtyToKg } from '@/lib/finance/reconcile';
+import { fyOf } from '@/lib/accounts/dates';
+import {
+  contractorGate,
+  CREDIT_LABEL,
+  creditVsBooks,
+  expectedTds,
+  IMPORT_KIND_LABEL,
+  itc04Status,
+  normGstin,
+  parse2bJson,
+  parseImportRows,
+  purchasesVs2B,
+  SALES_DISPATCH_LABEL,
+  salesVsDispatch,
+  sameParty,
+  TWO_B_LABEL,
+  zincFifo,
+  type ImportKind,
+  type ImportLine,
+  type TdsRule,
+} from '@/lib/accounts/gstChecks';
+import { galvOverview } from '@/modules/registers/server/galvLots';
+import { accSettings, asDate, dec, Form, logCreate, logEdit, sNum, today, ymd, type Settings } from './common';
+
+// Statutory checks (WP6, Puja 01-12-2026 mail E "Statutory"). Tally tl_* tables are the books; GSTR-2B,
+// Form 26AS and the GST-TDS credit statement are uploaded files (import screens – the app never logs in to
+// the GST / TRACES portals). Contractor bills are approved only with the wage month's PF / ESI challans.
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+const KINDS: ImportKind[] = ['GSTR2B', 'AS26', 'GST_TDS'];
+
+// ---------------------------------------------------------------- file import
+/** Split CSV / TSV text into rows (quotes respected). */
+export function csvRows(text: string): string[][] {
+  const out: string[][] = [];
+  for (const line of text.replace(/^﻿/, '').split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    if (line.includes('\t')) {
+      out.push(line.split('\t'));
+      continue;
+    }
+    const cells: string[] = [];
+    let cur = '';
+    let q = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (q && line[i + 1] === '"') {
+          cur += '"';
+          i++;
+        } else q = !q;
+      } else if (ch === ',' && !q) {
+        cells.push(cur);
+        cur = '';
+      } else cur += ch;
+    }
+    cells.push(cur);
+    out.push(cells);
+  }
+  return out;
+}
+
+export function parseUpload(kind: ImportKind, name: string, buf: Buffer): { lines: ImportLine[]; errors: string[] } {
+  const lower = name.toLowerCase();
+  if (lower.endsWith('.json')) {
+    if (kind !== 'GSTR2B') throw new UserError('JSON is read for GSTR-2B only – upload Excel / CSV for this statement.');
+    try {
+      return { lines: parse2bJson(JSON.parse(buf.toString('utf8'))), errors: [] };
+    } catch {
+      throw new UserError('The JSON file could not be read.');
+    }
+  }
+  if (/\.(xlsx|xls)$/.test(lower)) {
+    const wb = XLSX.read(buf, { type: 'buffer', cellDates: false });
+    const lines: ImportLine[] = [];
+    const errors: string[] = [];
+    for (const sn of wb.SheetNames) {
+      // GSTR-2B Excel: B2B / B2B-CDNR sheets carry the invoices; other sheets (summary, read me) are skipped.
+      if (kind === 'GSTR2B' && !/^b2b/i.test(sn) && wb.SheetNames.some((x) => /^b2b/i.test(x))) continue;
+      const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[sn], { header: 1, raw: false, defval: '' });
+      const r = parseImportRows(kind, rows);
+      if (r.lines.length) {
+        const credit = /cdn/i.test(sn);
+        lines.push(...r.lines.map((l) => (credit ? { ...l, section: `CDN ${l.section ?? ''}`.trim(), taxable: l.taxable === null ? null : -Math.abs(l.taxable), tax: l.tax === null ? null : -Math.abs(l.tax) } : l)));
+        errors.push(...r.errors.map((e) => `${sn}: ${e}`));
+      }
+    }
+    return lines.length ? { lines, errors } : { lines, errors: ['No rows found with a GSTIN / TAN header in any sheet.'] };
+  }
+  return parseImportRows(kind, csvRows(buf.toString('utf8')));
+}
+
+/** Upload: replaces the earlier upload of the same kind + period (soft delete, lines kept). */
+export async function importStatement(f: Form, user: AuthUser) {
+  const kind = f.oneOf('kind', KINDS);
+  const period = f.req('period', 'Period', 10);
+  if (!/^\d{4}-\d{2}$/.test(period)) throw new UserError(kind === 'AS26' ? 'Period = financial year, e.g. 2026-27.' : 'Period = month, e.g. 2026-11.');
+  const file = f.file('file');
+  const pasted = f.str('text', 2_000_000);
+  if (!file && !pasted) throw new UserError('Choose the downloaded file (Excel / CSV / JSON) or paste the rows.');
+  if (file && file.size > 15 * 1024 * 1024) throw new UserError('File over 15 MB.');
+  const buf = file ? Buffer.from(await file.arrayBuffer()) : Buffer.from(pasted!, 'utf8');
+  const name = file?.name ?? 'pasted.csv';
+  const { lines, errors } = parseUpload(kind, name, buf);
+  if (!lines.length) throw new UserError(`Nothing read. ${errors.slice(0, 3).join(' · ')}`);
+  const fileKey = file ? await archiveFile(`accounts/statutory/${kind.toLowerCase()}`, cleanFileName(name), buf, file.type || 'application/octet-stream').catch(() => null) : null;
+  const now = new Date();
+  const imp = await prisma.$transaction(async (tx) => {
+    await tx.accStatImport.updateMany({ where: { kind, period, deletedAt: null }, data: { deletedAt: now } });
+    const i = await tx.accStatImport.create({ data: { kind, period, fileName: name, fileKey, rowCount: lines.length, createdByName: user.name } });
+    await tx.accStatImportLine.createMany({ data: lines.map((l) => ({ importId: i.id, partyId: l.partyId, partyName: l.partyName?.slice(0, 200) ?? null, docNo: l.docNo?.slice(0, 80) ?? null, docDate: asDate(l.docDate), section: l.section?.slice(0, 40) ?? null, amount: l.amount, taxable: l.taxable, tax: l.tax })) });
+    return i;
+  });
+  await logCreate('acc_stat_imports', imp.id, { kind, period, file: name, rows: lines.length, warnings: errors.slice(0, 5) }, user);
+  return lines.length;
+}
+
+async function importLines(kind: ImportKind, periods?: string[]) {
+  const imps = await prisma.accStatImport.findMany({ where: { kind, deletedAt: null, ...(periods ? { period: { in: periods } } : {}) }, include: { lines: true }, orderBy: { period: 'desc' } });
+  return imps;
+}
+
+// ---------------------------------------------------------------- view
+function tdsRules(s: Settings): Record<string, TdsRule> {
+  return {
+    '194C': { section: '194C', ratePct: sNum(s, 'TDS_194C_RATE_PCT', 2) ?? 2, singleLimit: sNum(s, 'TDS_194C_SINGLE', 30000), aggLimit: sNum(s, 'TDS_194C_AGG', 100000), excessOnly: false },
+    '194J': { section: '194J', ratePct: sNum(s, 'TDS_194J_RATE_PCT', 10) ?? 10, singleLimit: null, aggLimit: sNum(s, 'TDS_194J_SINGLE', 30000), excessOnly: false },
+    '194Q': { section: '194Q', ratePct: sNum(s, 'TDS_194Q_RATE_PCT', 0.1) ?? 0.1, singleLimit: null, aggLimit: sNum(s, 'TDS_194Q_AGG', 5000000), excessOnly: true },
+  };
+}
+const fyRange = (fy: string) => ({ from: asDate(`${fy.slice(0, 4)}-04-01`)!, to: asDate(`${Number(fy.slice(0, 4)) + 1}-03-31`)! });
+
+export async function statChecksView(opts: { month?: string | null; fy?: string | null } = {}) {
+  const t = today();
+  const s = await accSettings();
+  const month = opts.month && /^\d{4}-\d{2}$/.test(opts.month) ? opts.month : prevMonth(t);
+  const fy = opts.fy && /^\d{4}-\d{2}$/.test(opts.fy) ? opts.fy : fyOf(t);
+  const gstTol = sNum(s, 'GST_MATCH_TOL_RS', 10) ?? 10;
+  const tdsTol = sNum(s, 'TDS_MATCH_TOL_RS', 10) ?? 10;
+  const mFrom = asDate(`${month}-01`)!;
+  const mTo = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0));
+  const fyR = fyRange(fy);
+
+  const [dispatches, sales, purchases, jobwork, ledgers, twoB, gstTdsImp, as26Imp, receipts, splits, sections, imports] = await Promise.all([
+    prisma.dispatch.findMany({ where: { dispatchDate: { gte: mFrom, lte: mTo } }, select: { id: true, orderId: true, dispatchDate: true, wtKg: true, invoiceNo: true, invoices: { select: { invoiceNo: true } } } }),
+    prisma.tlSales.findMany({ where: { voucherDate: { gte: mFrom, lte: mTo } }, select: { voucherNo: true, voucherDate: true, partyName: true, qty: true, uom: true, taxableValue: true, voucherType: true } }),
+    prisma.tlPurchase.findMany({ where: { OR: [{ supplierInvoiceDate: { gte: mFrom, lte: mTo } }, { supplierInvoiceDate: null, voucherDate: { gte: mFrom, lte: mTo } }] }, select: { id: true, partyName: true, partyGstin: true, supplierInvoiceNo: true, voucherNo: true, supplierInvoiceDate: true, voucherDate: true, amount: true } }),
+    prisma.tlJobwork.findMany({ where: { voucherDate: { gte: fyR.from, lte: fyR.to } }, select: { id: true, partyName: true, partyGstin: true, supplierInvoiceNo: true, voucherNo: true, voucherDate: true, amount: true } }),
+    prisma.tlLedgerMaster.findMany({ where: { gstin: { not: null } }, select: { ledgerName: true, gstin: true } }),
+    importLines('GSTR2B', [month]),
+    importLines('GST_TDS'),
+    importLines('AS26', [fy]),
+    prisma.tlReceipt.findMany({ where: { voucherDate: { gte: fyR.from, lte: fyR.to } }, select: { partyName: true, tdsAmount: true } }),
+    prisma.accReceiptSplit.findMany({ where: { deletedAt: null }, select: { partyName: true, tds: true, gstTds: true } }),
+    prisma.accTdsPartySection.findMany({ where: { deletedAt: null }, orderBy: { partyName: 'asc' } }),
+    prisma.accStatImport.findMany({ where: { deletedAt: null }, orderBy: [{ kind: 'asc' }, { period: 'desc' }], take: 60 }),
+  ]);
+  const gstinOf = new Map(ledgers.map((l) => [l.ledgerName.toUpperCase(), normGstin(l.gstin)]));
+
+  // GST: sales vs dispatches (only sales vouchers, not credit notes).
+  const sd = salesVsDispatch(
+    dispatches.map((d) => ({ id: d.id, orderId: d.orderId, date: ymd(d.dispatchDate)!, kg: dec(d.wtKg), invoiceNos: [...new Set([d.invoiceNo, ...d.invoices.map((i) => i.invoiceNo)].filter((x): x is string => !!x))] })),
+    sales.filter((x) => !/credit|debit/i.test(String(x.voucherType ?? ''))).map((x) => ({ voucherNo: x.voucherNo, date: ymd(x.voucherDate)!, party: x.partyName, kg: qtyToKg(dec(x.qty), x.uom), taxable: dec(x.taxableValue) ?? 0 })),
+    sNum(s, 'GST_SALES_QTY_TOL_PCT', 1) ?? 1,
+  );
+
+  // GST: purchases (T05 + T06 of the month) vs GSTR-2B of the month.
+  const books = new Map<string, { key: string; gstin: string | null; party: string | null; invoiceNo: string | null; date: string; taxable: number }>();
+  const addBook = (p: { id: bigint; partyName: string | null; partyGstin: string | null; supplierInvoiceNo: string | null; voucherNo: string | null; date: Date; amount: unknown }, tag: string) => {
+    const inv = p.supplierInvoiceNo ?? p.voucherNo;
+    const gstin = normGstin(p.partyGstin) || gstinOf.get(String(p.partyName ?? '').toUpperCase()) || null;
+    const k = `${gstin ?? p.partyName}|${inv}`;
+    const b = books.get(k) ?? { key: `${tag}:${String(p.id)}`, gstin, party: p.partyName, invoiceNo: inv, date: ymd(p.date)!, taxable: 0 };
+    b.taxable += Number(p.amount ?? 0);
+    books.set(k, b);
+  };
+  for (const p of purchases) addBook({ ...p, date: p.supplierInvoiceDate ?? p.voucherDate }, 'tl_purchase');
+  for (const j of jobwork) if (ymd(j.voucherDate)!.slice(0, 7) === month) addBook({ ...j, date: j.voucherDate }, 'tl_jobwork');
+  const twoBLines: ImportLine[] = twoB.flatMap((i) => i.lines.map((l) => ({ partyId: l.partyId, partyName: l.partyName, docNo: l.docNo, docDate: ymd(l.docDate), section: l.section, amount: dec(l.amount), taxable: dec(l.taxable), tax: dec(l.tax) })));
+  const p2b = twoB.length ? purchasesVs2B([...books.values()], twoBLines, gstTol) : [];
+
+  // GST-TDS: portal credit (all uploads of the FY months) vs GST-TDS in the short-payment splits.
+  const gstTdsPortal = gstTdsImp.filter((i) => fyOf(`${i.period}-01`) === fy).flatMap((i) => i.lines.map((l) => ({ partyId: l.partyId, party: l.partyName, amount: dec(l.tax) ?? 0 })));
+  const gstTdsBooks = splits.filter((x) => dec(x.gstTds)).map((x) => ({ party: x.partyName, amount: dec(x.gstTds)! }));
+  const gstTds = gstTdsPortal.length || gstTdsBooks.length ? creditVsBooks(gstTdsBooks, gstTdsPortal, tdsTol) : [];
+
+  // TDS by clients: 26AS (FY) vs TDS on Tally receipts (FY), else the split's TDS.
+  const tdsBooksMap = new Map<string, number>();
+  for (const r of receipts) if (r.partyName && dec(r.tdsAmount)) tdsBooksMap.set(r.partyName, (tdsBooksMap.get(r.partyName) ?? 0) + dec(r.tdsAmount)!);
+  for (const x of splits) if (dec(x.tds) && !tdsBooksMap.has(x.partyName)) tdsBooksMap.set(x.partyName, dec(x.tds)!);
+  const as26Lines = as26Imp.flatMap((i) => i.lines.map((l) => ({ partyId: l.partyId, party: l.partyName, amount: dec(l.tax) ?? 0 })));
+  const tds26 = as26Imp.length ? creditVsBooks([...tdsBooksMap].map(([party, amount]) => ({ party, amount })), as26Lines, tdsTol) : [];
+
+  // TDS we deduct: 194C (job work / contractors T06), 194J / 194Q (purchases T05) per party with a section.
+  const rules = tdsRules(s);
+  const fyPurch = await prisma.tlPurchase.findMany({ where: { voucherDate: { gte: fyR.from, lte: fyR.to } }, select: { partyName: true, voucherNo: true, amount: true } });
+  const billsOf = (party: string, rows: { partyName: string | null; voucherNo: string | null; amount: unknown }[]) => {
+    const m = new Map<string, number>();
+    for (const r of rows) if (sameParty(r.partyName, party)) m.set(String(r.voucherNo), (m.get(String(r.voucherNo)) ?? 0) + Number(r.amount ?? 0));
+    return [...m.values()];
+  };
+  const tdsDue = sections
+    .filter((x) => x.section !== 'NONE' && rules[x.section])
+    .map((x) => {
+      const rule = { ...rules[x.section], ratePct: dec(x.ratePct) ?? rules[x.section].ratePct };
+      const bills = billsOf(x.partyName, x.section === '194C' ? jobwork : fyPurch);
+      return { id: x.id, party: x.partyName, section: x.section, ratePct: rule.ratePct, remarks: x.remarks, bills: bills.length, ...expectedTds(bills, rule) };
+    });
+
+  return {
+    month,
+    fy,
+    gstTol,
+    tdsTol,
+    imports: imports.map((i) => ({ id: i.id, kind: i.kind, label: IMPORT_KIND_LABEL[i.kind as ImportKind] ?? i.kind, period: i.period, rows: i.rowCount, file: i.fileName, fileKey: i.fileKey, by: i.createdByName, at: i.createdAt.toISOString().slice(0, 10) })),
+    tallyLoaded: { sales: sales.length > 0, purchase: purchases.length > 0, receipts: receipts.length > 0 },
+    salesDispatch: sd.map((r) => ({ ...r, label: SALES_DISPATCH_LABEL[r.status] })),
+    twoBLoaded: twoB.length > 0,
+    purchases2B: p2b.map((r) => ({ ...r, label: TWO_B_LABEL[r.status] })),
+    gstTds: gstTds.map((r) => ({ ...r, label: CREDIT_LABEL[r.status] })),
+    gstTdsLoaded: gstTdsPortal.length > 0,
+    as26Loaded: as26Imp.length > 0,
+    tds26: tds26.map((r) => ({ ...r, label: CREDIT_LABEL[r.status] })),
+    tdsDue,
+    sections: sections.map((x) => ({ id: x.id, party: x.partyName, section: x.section, ratePct: dec(x.ratePct), remarks: x.remarks })),
+  };
+}
+function prevMonth(t: string) {
+  const d = new Date(Date.UTC(Number(t.slice(0, 4)), Number(t.slice(5, 7)) - 2, 1));
+  return d.toISOString().slice(0, 7);
+}
+
+export async function saveTdsSection(f: Form, user: AuthUser) {
+  const data = { partyName: f.req('party', 'Party (as in Tally)', 200), section: f.oneOf('section', ['194C', '194J', '194Q', 'NONE'] as const), ratePct: f.num('ratePct', 'Rate %'), remarks: f.str('remarks', 300) };
+  const old = await prisma.accTdsPartySection.findUnique({ where: { partyName: data.partyName } });
+  const r = await prisma.accTdsPartySection.upsert({ where: { partyName: data.partyName }, create: { ...data, createdByName: user.name }, update: { ...data, deletedAt: null } });
+  await logEdit('acc_tds_party_sections', r.id, 'ALL_FIELDS', old ?? 'NONE (New Record)', data, user);
+}
+
+// ---------------------------------------------------------------- ITC-04: 1-year return alerts
+export async function itc04View() {
+  const t = today();
+  const s = await accSettings();
+  const days = sNum(s, 'ITC04_RETURN_DAYS', 365) ?? 365;
+  const alert = sNum(s, 'ITC04_ALERT_DAYS', 30) ?? 30;
+  const [galv, oc] = await Promise.all([galvOverview(true), prisma.outsideChallan.findMany({ where: { kind: 'JOB_WORK' }, select: { challanNo: true, direction: true, partyName: true, challanDate: true, lines: { select: { cardId: true, qty: true, weightKg: true } } } })]);
+  const rows: { kind: 'GALV_LOT' | 'JOB_WORK' | 'ZINC'; party: string; ref: string; po: string | null; sentOn: string; sent: number; balance: number; unit: string; deadline: string; daysLeft: number; level: string }[] = [];
+  for (const l of galv.lots) {
+    const st = itc04Status(l.date, t, l.figures.balanceBlackKg, days, alert);
+    if (st.level !== 'RETURNED') rows.push({ kind: 'GALV_LOT', party: l.party, ref: l.challanNo, po: l.poNumber, sentOn: l.date, sent: l.figures.blackSentKg, balance: l.figures.balanceBlackKg, unit: 'kg black', ...st });
+  }
+  const byCard = new Map<number, { party: string; ref: string; date: string; sent: number; back: number }>();
+  for (const c of oc)
+    for (const l of c.lines) {
+      if (!l.cardId) continue;
+      const d = ymd(c.challanDate)!;
+      const x = byCard.get(l.cardId) ?? { party: c.partyName, ref: c.challanNo, date: d, sent: 0, back: 0 };
+      if (c.direction === 'OUT') {
+        x.sent += l.qty;
+        if (d < x.date) [x.date, x.ref] = [d, c.challanNo];
+      } else x.back += l.qty;
+      byCard.set(l.cardId, x);
+    }
+  for (const x of byCard.values()) {
+    const st = itc04Status(x.date, t, x.sent - x.back, days, alert);
+    if (st.level !== 'RETURNED') rows.push({ kind: 'JOB_WORK', party: x.party, ref: x.ref, po: null, sentOn: x.date, sent: x.sent, balance: x.sent - x.back, unit: 'pcs', ...st });
+  }
+  // Zinc issued to a galvaniser (input sent): consumed = galv received − black returned (actual pick-up), FIFO.
+  for (const b of galv.balances) {
+    if (b.partyId === null) continue;
+    const issues = galv.zincIssues.filter((z) => z.partyId === b.partyId).map((z) => ({ id: z.id, date: z.date, kg: z.kg }));
+    if (!issues.length) continue;
+    const consumed = Math.max(0, b.galvReceivedKg - b.blackReturnedKg);
+    for (const z of zincFifo(issues, consumed)) {
+      const st = itc04Status(z.date, t, z.balance, days, alert);
+      if (st.level !== 'RETURNED') rows.push({ kind: 'ZINC', party: b.party, ref: `Zinc issue #${z.id}`, po: null, sentOn: z.date, sent: z.kg, balance: z.balance, unit: 'kg zinc', ...st });
+    }
+  }
+  const rank: Record<string, number> = { OVERDUE: 0, ALERT: 1, OK: 2 };
+  rows.sort((a, b) => rank[a.level] - rank[b.level] || a.deadline.localeCompare(b.deadline));
+  return { days, alert, rows, counts: { overdue: rows.filter((r) => r.level === 'OVERDUE').length, alert: rows.filter((r) => r.level === 'ALERT').length, open: rows.length } };
+}
+
+// ---------------------------------------------------------------- contractor bills: PF / ESI before approval
+export async function contractorBillsView() {
+  const s = await accSettings();
+  const esi = (sNum(s, 'CONTRACTOR_ESI_APPLICABLE', 1) ?? 1) === 1;
+  const [bills, contractors] = await Promise.all([
+    prisma.accContractorBill.findMany({ where: { deletedAt: null }, orderBy: [{ status: 'asc' }, { billDate: 'desc' }], take: 200 }),
+    prisma.partyMaster.findMany({ where: { vendorTypes: { hasSome: ['FAB_CONTRACTOR', 'JOB_WORKER'] } }, select: { id: true, name: true, complianceDocs: { select: { docType: true, validTo: true } } }, orderBy: { name: 'asc' } }),
+  ]);
+  const docs = new Map(contractors.map((c) => [c.id, c.complianceDocs.map((d) => ({ docType: d.docType, validTo: ymd(d.validTo) }))]));
+  const extra = bills.filter((b) => !docs.has(b.partyId)).map((b) => b.partyId);
+  if (extra.length) {
+    const more = await prisma.vendorComplianceDoc.findMany({ where: { partyId: { in: extra } }, select: { partyId: true, docType: true, validTo: true } });
+    for (const d of more) docs.set(d.partyId, [...(docs.get(d.partyId) ?? []), { docType: d.docType, validTo: ymd(d.validTo) }]);
+  }
+  return {
+    esi,
+    contractors: contractors.map((c) => ({ id: c.id, name: c.name })),
+    bills: bills.map((b) => {
+      const problems = contractorGate({ wageMonth: ymd(b.wageMonth)!, billDate: ymd(b.billDate)!, pfChallanNo: b.pfChallanNo, pfPaidOn: ymd(b.pfPaidOn), esiChallanNo: b.esiChallanNo, esiPaidOn: ymd(b.esiPaidOn), esiApplicable: esi, docs: docs.get(b.partyId) ?? [] });
+      return { id: b.id, partyId: b.partyId, party: b.partyName, billNo: b.billNo, billDate: ymd(b.billDate)!, wageMonth: ymd(b.wageMonth)!.slice(0, 7), amount: b.amount.toNumber(), pf: { no: b.pfChallanNo, amount: dec(b.pfAmount), paidOn: ymd(b.pfPaidOn) }, esi: { no: b.esiChallanNo, amount: dec(b.esiAmount), paidOn: ymd(b.esiPaidOn) }, fileKey: b.fileKey, fileName: b.fileName, status: b.status, decidedBy: b.decidedByName, decidedAt: b.decidedAt?.toISOString().slice(0, 10) ?? null, overrideReason: b.overrideReason, remarks: b.remarks, problems, blocked: problems.length > 0 };
+    }),
+  };
+}
+
+export async function saveContractorBill(f: Form, user: AuthUser) {
+  const id = f.int('id');
+  const partyId = f.id('partyId', 'Contractor');
+  const party = await prisma.partyMaster.findUnique({ where: { id: partyId }, select: { name: true } });
+  if (!party) throw new UserError('Contractor not found.');
+  const wm = f.req('wageMonth', 'Wage month', 7);
+  if (!/^\d{4}-\d{2}$/.test(wm)) throw new UserError('Wage month like 2026-11.');
+  const file = f.file('file');
+  let up: { fileKey: string; fileName: string } | null = null;
+  if (file) {
+    if (file.size > 15 * 1024 * 1024) throw new UserError('File over 15 MB.');
+    const key = await archiveFile('accounts/contractor-bills', cleanFileName(file.name), Buffer.from(await file.arrayBuffer()), file.type || 'application/octet-stream');
+    if (!key) throw new UserError('File storage (S3) is not set up – save without the copy and upload later.');
+    up = { fileKey: key, fileName: file.name };
+  }
+  const data = {
+    partyId,
+    partyName: party.name,
+    billNo: f.req('billNo', 'Bill no.', 60),
+    billDate: f.reqDate('billDate', 'Bill date'),
+    wageMonth: asDate(`${wm}-01`)!,
+    amount: f.reqNum('amount', 'Amount'),
+    pfChallanNo: f.str('pfChallanNo', 60),
+    pfAmount: f.num('pfAmount', 'PF amount'),
+    pfPaidOn: f.date('pfPaidOn', 'PF paid on'),
+    esiChallanNo: f.str('esiChallanNo', 60),
+    esiAmount: f.num('esiAmount', 'ESI amount'),
+    esiPaidOn: f.date('esiPaidOn', 'ESI paid on'),
+    remarks: f.str('remarks', 500),
+    ...(up ?? {}),
+  };
+  if (id) {
+    const old = await prisma.accContractorBill.findUnique({ where: { id } });
+    if (!old || old.deletedAt) throw new UserError('Bill not found.');
+    if (old.status === 'APPROVED') throw new UserError('Approved bills are not changed – reject / re-enter through Puja.');
+    await prisma.accContractorBill.update({ where: { id }, data });
+    await logEdit('acc_contractor_bills', id, 'ALL_FIELDS', old, data, user);
+  } else {
+    const r = await prisma.accContractorBill.create({ data: { ...data, createdByName: user.name } });
+    await logCreate('acc_contractor_bills', r.id, data, user);
+  }
+}
+
+/** Approve (blocked while PF / ESI problems are open – Admin may override with a reason) or reject. */
+export async function decideContractorBill(f: Form, user: AuthUser) {
+  const id = f.id('id');
+  const decision = f.oneOf('decision', ['APPROVE', 'REJECT'] as const);
+  const reason = f.str('reason', 500);
+  const view = await contractorBillsView();
+  const b = view.bills.find((x) => x.id === id);
+  if (!b) throw new UserError('Bill not found.');
+  if (b.status !== 'PENDING') throw new UserError(`The bill is already ${b.status.toLowerCase()}.`);
+  if (decision === 'REJECT' && !reason) throw new UserError('A reason is required to reject.');
+  if (decision === 'APPROVE' && b.blocked) {
+    if (user.role !== 'Admin') throw new UserError(`Blocked: ${b.problems.join('; ')}.`);
+    if (!reason) throw new UserError(`Blocked: ${b.problems.join('; ')}. Admin override needs a reason.`);
+  }
+  const data = { status: decision === 'APPROVE' ? 'APPROVED' : 'REJECTED', decidedByName: user.name, decidedAt: new Date(), overrideReason: decision === 'APPROVE' && b.blocked ? reason : null, remarks: decision === 'REJECT' ? reason : undefined };
+  await prisma.accContractorBill.update({ where: { id }, data });
+  await logEdit('acc_contractor_bills', id, 'status', 'PENDING', { ...data, problems: b.problems }, user);
+}
