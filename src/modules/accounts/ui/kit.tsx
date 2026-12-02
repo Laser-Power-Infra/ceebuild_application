@@ -13,6 +13,7 @@ export const ACCOUNTS_TABS = [
   { href: '/accounts', label: 'Dashboard' },
   { href: '/accounts/payments', label: 'Payables & payment plan' },
   { href: '/accounts/banking', label: 'Banking' },
+  { href: '/accounts/lc-bg', label: 'LC / BG for banker' },
   { href: '/accounts/cashflow', label: '13-week cash flow' },
   { href: '/accounts/budget', label: 'Budget' },
   { href: '/accounts/statutory', label: 'Statutory & insurance' },

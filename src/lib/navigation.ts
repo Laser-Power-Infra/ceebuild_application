@@ -112,6 +112,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: 'accounts', label: 'Accounts – due dates & dashboard', icon: Building, href: '/accounts', roles: ['Admin', 'User', 'Viewer', 'Accounts'], sub: 'Accounts' },
       { key: 'accounts-payments', label: 'Payables & payment plan', icon: IndianRupee, href: '/accounts/payments', roles: ['Admin', 'User', 'Viewer', 'Accounts'], sub: 'Accounts' },
       { key: 'accounts-banking', label: 'Banking (BG / LC / BOE, limits)', icon: Building, href: '/accounts/banking', roles: ['Admin', 'User', 'Viewer', 'Accounts'], sub: 'Accounts' },
+      { key: 'accounts-lcbg', label: 'LC / BG documents for banker', icon: Building, href: '/accounts/lc-bg', roles: ['Admin', 'User', 'Viewer', 'Accounts'], sub: 'Accounts' },
       { key: 'accounts-cashflow', label: '13-week cash flow', icon: Gauge, href: '/accounts/cashflow', roles: ['Admin', 'User', 'Viewer', 'Accounts'], sub: 'Accounts' },
       { key: 'accounts-budget', label: 'Budget vs actual', icon: Calculator, href: '/accounts/budget', roles: ['Admin', 'User', 'Viewer', 'Accounts'], sub: 'Accounts' },
       { key: 'accounts-statutory', label: 'Statutory, licences & insurance', icon: ClipboardCheck, href: '/accounts/statutory', roles: ['Admin', 'User', 'Viewer', 'Accounts'], sub: 'Accounts' },

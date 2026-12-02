@@ -20,6 +20,8 @@ import {
 import { boolSetting, numSetting } from '@/lib/orderExec/settings';
 import { execSettings, istToday, logEdit, num, optDate, optNum, optText, txt, ymd } from './common';
 import { openDispatchHold, runCreditCheck } from './credit';
+import { lcGateProblems } from '@/modules/accounts/server/lcbgGate';
+import { gateMessage } from '@/lib/accounts/lcbg';
 
 export async function vehicleTypes(): Promise<(VehicleTypeDef & { id: number; pendingInput: boolean; sort: number })[]> {
   const rows = await prisma.vehicleType.findMany({ orderBy: [{ sort: 'asc' }, { maxMt: 'asc' }] });
@@ -242,6 +244,11 @@ export async function updateVehicleIndent(id: number, input: Record<string, unkn
   if (vi.movementType === 'DISPATCH' && (data.status === 'ASSIGNED' || data.status === 'DONE') && vi.orderId) {
     const hold = await openDispatchHold(vi.orderId);
     if (hold) throw new UserError(`Dispatch on credit hold (${hold.reasons ?? 'old dues'}) – waiting for Puja's approval on Billing → Credit control.`);
+  }
+  if (vi.movementType === 'DISPATCH' && (data.status === 'ASSIGNED' || data.status === 'DONE') && vi.orderId) {
+    // ACC-02: LC order – vehicle not assigned while the LC is expired, past the last shipment date or short of balance.
+    const lc = await lcGateProblems(prisma, vi.orderId);
+    if (lc.length) throw new UserError(gateMessage(lc));
   }
   if (vi.movementType === 'DISPATCH' && (data.status === 'ASSIGNED' || data.status === 'DONE') && vi.dispatchId) {
     const d = await prisma.dispatch.findUnique({ where: { id: vi.dispatchId }, include: { _count: { select: { invoices: true } } } });
