@@ -1,0 +1,104 @@
+/** exec_settings (key / value master) readers and the order "Pending" list. Pure module. */
+
+export type SettingsMap = Record<string, string>;
+
+/** Defaults used only when the migration has not run yet (same values as the seed). */
+export const EXEC_DEFAULTS: SettingsMap = {
+  DELAYED_DAYS: '15',
+  LD_DEFAULT_RATE_PCT_WEEK: '0.5',
+  LD_DEFAULT_MAX_PCT: '10',
+  DISPATCH_DUES_HOLD_DAYS: '60',
+  REMINDER_DAYS: '0,7,15,30',
+  ESCALATE_PUJA_DAYS: '30',
+  ESCALATE_MGMT_DAYS: '60',
+  RATING_A_MAX_DAYS: '45',
+  RATING_B_MAX_DAYS: '75',
+  CREDIT_LIMIT_PROPOSAL_MONTHS: '2',
+  CREDIT_BACKUP_APPROVER: 'Deepakji',
+  OWN_VEHICLE_MAX_TRIPS: '2',
+  QUOTE_TOLERANCE_PCT: '5',
+  TRACKING_MAIL_AUTO_SEND: 'false',
+  DRIVE_FOLDERS_ENABLED: 'false',
+  PLAN_WEEKS: '8',
+  CAP_KG_DAY_CUTTING: '5000',
+  CAP_KG_DAY_PUNCHING: '3000',
+  CAP_KG_DAY_NOTCHING: '2000',
+  CAP_KG_DAY_BENDING: '1500',
+  CAP_KG_DAY_WELDING: '1000',
+  OVERTIME_HOURS_DAY: '2',
+  OVERTIME_COST_HOUR: '250',
+  SHIFT_HOURS: '8',
+  EXTRA_SHIFT_COST: '3500',
+  OUTSOURCE_COST_KG: '4',
+  PO_APPROVER: 'Puja',
+  VENDOR_LATE_DAYS: '3',
+};
+
+export function numSetting(s: SettingsMap, key: string): number {
+  const v = Number(s[key] ?? EXEC_DEFAULTS[key]);
+  return Number.isFinite(v) ? v : Number(EXEC_DEFAULTS[key] ?? 0);
+}
+export const boolSetting = (s: SettingsMap, key: string) => String(s[key] ?? EXEC_DEFAULTS[key] ?? '').trim().toLowerCase() === 'true';
+export const textSetting = (s: SettingsMap, key: string) => String(s[key] ?? EXEC_DEFAULTS[key] ?? '');
+
+/** A setting value is valid for its kind (numbers stay numbers, flags true / false). */
+export function settingProblem(key: string, value: string): string | null {
+  const def = EXEC_DEFAULTS[key];
+  if (def === undefined) return null;
+  if (def === 'true' || def === 'false') return value === 'true' || value === 'false' ? null : 'Use true or false.';
+  if (/^-?\d+(\.\d+)?$/.test(def)) return Number.isFinite(Number(value)) && value.trim() !== '' && Number(value) >= 0 ? null : 'Give a number (0 or more).';
+  if (key === 'REMINDER_DAYS') return /^\s*\d+(\s*,\s*\d+)*\s*$/.test(value) ? null : 'Give days separated by commas, e.g. 0,7,15,30.';
+  return value.trim() ? null : 'Value required.';
+}
+
+export interface PendingItem {
+  key: string;
+  area: 'Set-up' | 'Documents' | 'Material' | 'Production' | 'Inspection' | 'Dispatch' | 'Billing' | 'LD & credit';
+  text: string;
+  tone: 'red' | 'amber' | 'grey';
+  tab: string | null;
+}
+
+export interface PendingFacts {
+  reviewStatus: string | null;
+  kickoff: boolean;
+  setupMissing: string[];
+  driveMissing: number;
+  outsideEdits: number;
+  qapRequired: boolean | null;
+  qapApproved: boolean;
+  approvalsPending: number;
+  indentsIssued: number;
+  bomPieces: number;
+  openVehicleIndents: number;
+  dispatchesWithoutInvoice: number;
+  packageMismatches: number;
+  unpaidOverdue: number;
+  creditHolds: number;
+  delay: 'ON_TIME' | 'AT_RISK' | 'DELAYED' | 'NO_DATE' | null;
+  delayDays: number;
+  money: boolean;
+}
+
+/** The order's open points, in process order. */
+export function pendingItems(f: PendingFacts): PendingItem[] {
+  const out: PendingItem[] = [];
+  const add = (p: PendingItem) => out.push(p);
+  if (f.reviewStatus !== 'APPROVED') add({ key: 'review', area: 'Set-up', tone: 'red', tab: 'setup', text: f.reviewStatus === 'SUBMITTED' ? 'Contract review awaiting Puja’s approval' : 'Contract review not done / not submitted' });
+  else if (!f.kickoff) add({ key: 'kickoff', area: 'Set-up', tone: 'amber', tab: 'setup', text: 'Contract review approved – kick-off not held' });
+  if (f.setupMissing.length) add({ key: 'settings', area: 'Set-up', tone: 'amber', tab: 'setup', text: `Order settings not set: ${f.setupMissing.join(', ')}` });
+  if (f.driveMissing) add({ key: 'drive', area: 'Documents', tone: 'grey', tab: 'drive', text: `${f.driveMissing} Drive sub-folder(s) not created` });
+  if (f.outsideEdits) add({ key: 'outside', area: 'Documents', tone: 'amber', tab: 'drive', text: `${f.outsideEdits} Drive folder(s) edited outside the app` });
+  if (f.qapRequired && !f.qapApproved) add({ key: 'qap', area: 'Inspection', tone: 'amber', tab: 'qap', text: 'QAP required – not approved yet' });
+  if (f.approvalsPending) add({ key: 'approvals', area: 'Documents', tone: 'amber', tab: 'approvals', text: `${f.approvalsPending} document(s) awaiting client approval` });
+  if (f.bomPieces === 0) add({ key: 'bom', area: 'Material', tone: 'red', tab: 'bom', text: 'BOM not uploaded' });
+  else if (f.indentsIssued === 0) add({ key: 'indent', area: 'Material', tone: 'amber', tab: 'indent', text: 'RM indent not issued' });
+  if (f.delay === 'DELAYED') add({ key: 'delay', area: 'LD & credit', tone: 'red', tab: 'ldcredit', text: `DELAYED – forecast ${f.delayDays} days after the contract date` });
+  else if (f.delay === 'AT_RISK') add({ key: 'delay', area: 'LD & credit', tone: 'amber', tab: 'ldcredit', text: `Forecast ${f.delayDays} days after the contract date` });
+  if (f.openVehicleIndents) add({ key: 'vehicles', area: 'Dispatch', tone: 'grey', tab: 'logistics', text: `${f.openVehicleIndents} vehicle indent(s) open` });
+  if (f.dispatchesWithoutInvoice) add({ key: 'noinv', area: 'Dispatch', tone: 'red', tab: 'logistics', text: `${f.dispatchesWithoutInvoice} dispatch(es) without invoice` });
+  if (f.packageMismatches) add({ key: 'pkgs', area: 'Dispatch', tone: 'red', tab: 'logistics', text: `${f.packageMismatches} dispatch(es): packages count differs on invoice / challan / LR / e-way` });
+  if (f.money && f.unpaidOverdue) add({ key: 'overdue', area: 'Billing', tone: 'amber', tab: 'billing', text: `${f.unpaidOverdue} invoice(s) overdue` });
+  if (f.money && f.creditHolds) add({ key: 'credit', area: 'LD & credit', tone: 'red', tab: 'ldcredit', text: `${f.creditHolds} credit hold(s) awaiting approval` });
+  return out;
+}

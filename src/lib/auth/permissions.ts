@@ -59,6 +59,8 @@ export const CAPABILITIES = {
   'packing.edit': SHOP_FLOOR, // packing / weight lists per inspection lot / DI / dispatch (Production can prepare them)
   'qa.edit': SHOP_FLOOR, // QA records (F-formats, TC / NABL uploads) and the F-09 calibration register
   'machines.status': SHOP_FLOOR, // machine status / availability (not rates)
+  'vehicle.indent': SHOP_FLOOR, // vehicle indent for a movement (RM inward, galvanising, job work, dispatch, scrap, GMD) – no quotes / amounts
+  'bundle.tick': SHOP_FLOOR, // supervisor ticks loaded bundles on the packing list (no QR process)
   'parts.validate': VALIDATORS, // part list validation before an indent is issued (Satya, MD review 28-11)
   'drawingBom.validate': SHOP_FLOOR, // validate a drawing-captured BOM + auto drawings (Satya)
 
@@ -76,6 +78,10 @@ export const CAPABILITIES = {
   'dockets.edit': EDITORS,
   'costing.edit': EDITORS,
   'billing.edit': EDITORS,
+  'setup.edit': EDITORS, // order set-up / contract review rows, order settings, Drive folders (spec 7C)
+  'logistics.edit': EDITORS, // transporter quotes, dispatch tracking, vehicle details
+  'credit.edit': EDITORS, // client credit master, credit checks, collection reminders, LD events
+  'purchase.propose': EDITORS, // purchase PO proposals (checklist), delivery follow-up
 
   // ---- Admin only (approvals Production can only request)
   'machines.edit': ADMIN, // machine master incl. rates
@@ -87,6 +93,10 @@ export const CAPABILITIES = {
   'sections.substitute': ADMIN,
   'reservedBars.use': ADMIN, // "Not to be cut" bars, re-plan of reserved bars
   'finish.confirm': ADMIN, // confirm an offer line's finish (MS / painted / HDG) not stated in the enquiry or differing from it
+  'setup.approve': ADMIN, // Puja approves the contract review, locks / unlocks order settings, sets master-plan priority
+  'logistics.approve': ADMIN, // Puja approves the transporter quote
+  'credit.approve': ADMIN, // Puja decides credit holds (offer / acceptance / dispatch)
+  'purchase.approve': ADMIN, // every PO proposed for Puja's approval
   'indent.gateOverride': ADMIN, // issue an indent whose BOM lines lack drawing mapping / have mismatches (remark, audited)
 } as const satisfies Record<string, readonly AppRole[]>;
 
@@ -122,6 +132,9 @@ const ORDER_TAB_CAPS: Record<string, Capability> = {
   po: 'po.view',
   billing: 'billing.view',
   quotation: 'dockets.view',
+  financial: 'money.view', // Overview → Financial status (cost, profit, LD exposure)
+  ldcredit: 'money.view', // Dispatch & Billing → LD & credit
+  setup: 'po.view', // Overview → Order set-up / contract review (PO terms)
   invoice: 'billing.view',
   collection: 'billing.view',
   security: 'billing.view',
@@ -163,6 +176,12 @@ const NAV_CAPS: Record<string, Capability> = {
   'qa-ncr': 'production.view',
   'qa-checks': 'production.view',
   billing: 'billing.view',
+  'order-setup': 'po.view',
+  'master-plan': 'production.view',
+  logistics: 'registers.view',
+  'credit-control': 'billing.view',
+  purchase: 'po.view',
+  'exec-settings': 'settings.view',
   'costing-master': 'costing.view',
   drawings: 'drawings.view',
   'legacy-files': 'drawings.view',
@@ -227,6 +246,8 @@ const PAGE_CAPS: [prefix: string, cap: Capability][] = [
   ['/billing', 'billing.view'],
   ['/finance', 'billing.view'], // profit pages also check money.view
   ['/orders/new', 'po.view'],
+  ['/orders/setup', 'po.view'], // contract review of all open orders (PO terms)
+  ['/planning/purchase', 'po.view'], // purchase proposals with values
   ['/api/dockets', 'dockets.view'],
   ['/api/items', 'dockets.view'],
   ['/api/quotation', 'dockets.view'],

@@ -85,6 +85,10 @@ export const NAV_GROUPS: NavGroup[] = [
     label: 'Orders',
     items: [
       { key: 'orders', label: 'Orders', icon: Package, href: '/orders' },
+      { key: 'order-setup', label: 'Order Set-up / Contract Review', icon: FileCheck, href: '/orders/setup' },
+      { key: 'purchase', label: 'Purchase', icon: ListChecks, href: '/planning/purchase' },
+      { key: 'logistics', label: 'Logistics (vehicles, tracking)', icon: Truck, href: '/execution/logistics' },
+      { key: 'credit-control', label: 'Credit Control & LD', icon: IndianRupee, href: '/billing/credit' },
       { key: 'approvals', label: 'Documents for Approval', icon: FileCheck, href: '/planning/approvals' },
       { key: 'rm-indent', label: 'RM Indent', icon: Ruler, href: '/planning/indent' },
       { key: 'dormant-orders', label: 'Dormant Open Orders', icon: History, href: '/orders/dormant' },
@@ -97,6 +101,7 @@ export const NAV_GROUPS: NavGroup[] = [
     label: 'Factory',
     items: [
       { key: 'my-orders', label: 'My orders (in production)', icon: Package, href: '/orders', roles: ['Production'] },
+      { key: 'master-plan', label: 'Master Production Plan', icon: Gauge, href: '/planning/master-plan', sub: 'Plan' },
       { key: 'production-plan', label: 'Machine Plan', icon: Cog, href: '/planning/production', sub: 'Plan' },
       { key: 'daily-plan', label: 'Daily Plan', icon: ClipboardList, href: '/production/plan', sub: 'Plan' },
       { key: 'part-validation', label: 'Part Validation', icon: ClipboardCheck, href: '/planning/validation', sub: 'Plan' },
@@ -137,6 +142,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: 'vendors', label: 'Vendor Master', icon: Building, href: '/admin/vendors', sub: 'Masters' },
       { key: 'customers', label: 'Customer Master', icon: Building, href: '/admin/customers', sub: 'Masters' },
       { key: 'contractor-quality', label: 'Contractor Quality (scrap / rework)', icon: ClipboardCheck, href: '/admin/contractor-quality', sub: 'Masters' },
+      { key: 'exec-settings', label: 'Execution Settings (LD, credit, logistics, plan)', icon: Sliders, href: '/admin/exec-settings', sub: 'Masters' },
       { key: 'plan-settings', label: 'Planning Settings', icon: Settings2, href: '/admin/planning', sub: 'Masters' },
       { key: 'master', label: 'Master Dropdowns', icon: Sliders, href: '/?tab=master', tab: 'master', roles: ['Admin'], sub: 'Masters' },
       { key: 'finance-profit', label: 'Profit (orders / projects / clients)', icon: Gauge, href: '/finance', roles: ['Admin', 'User', 'Viewer'], match: ['/finance/orders'], sub: 'Finance' },
