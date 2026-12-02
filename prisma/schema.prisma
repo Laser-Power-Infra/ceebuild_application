@@ -8403,7 +8403,7 @@ model AccVendorAdvance {
   @@map("acc_vendor_advances")
 }
 
-model AccBankSubmission {
+model AccBankStmtDue {
   id            Int       @id @default(autoincrement())
   bankAccountId Int       @map("bank_account_id")
   // STOCK_STATEMENT | LIMIT_RENEWAL
@@ -8417,8 +8417,8 @@ model AccBankSubmission {
   createdByName String?   @map("created_by_name")
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  @@unique([bankAccountId, kind, period], map: "acc_bank_submissions_key")
-  @@map("acc_bank_submissions")
+  @@unique([bankAccountId, kind, period], map: "acc_bank_stmt_dues_key")
+  @@map("acc_bank_stmt_dues")
 }
 
 model AccBillMatchAction {

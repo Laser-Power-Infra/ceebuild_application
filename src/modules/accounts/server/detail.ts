@@ -292,7 +292,7 @@ export async function bankDuesView() {
   const s = await accSettings();
   const day = sNum(s, 'STOCK_STATEMENT_DAY', 10) ?? 10;
   const renewDays = sNum(s, 'LIMIT_RENEWAL_ALERT_DAYS', 60) ?? 60;
-  const [accts, subs] = await Promise.all([prisma.accBankAccount.findMany({ where: { deletedAt: null, active: true }, orderBy: { name: 'asc' } }), prisma.accBankSubmission.findMany({ orderBy: { dueDate: 'desc' }, take: 300 })]);
+  const [accts, subs] = await Promise.all([prisma.accBankAccount.findMany({ where: { deletedAt: null, active: true }, orderBy: { name: 'asc' } }), prisma.accBankStmtDue.findMany({ orderBy: { dueDate: 'desc' }, take: 300 })]);
   const done = new Map(subs.map((x) => [`${x.bankAccountId}|${x.kind}|${x.period}`, x]));
   const items: { bankAccountId: number; account: string; bank: string; kind: 'STOCK_STATEMENT' | 'LIMIT_RENEWAL'; period: string; dueDate: string; submittedOn: string | null; fileKey: string | null; overdue: boolean; daysLeft: number }[] = [];
   for (const a of accts) {
@@ -326,7 +326,7 @@ export async function saveBankSubmission(f: Form, user: AuthUser) {
   }
   const data = { dueDate: f.reqDate('dueDate', 'Due date'), submittedOn: f.reqDate('submittedOn', 'Submitted on'), remarks: f.str('remarks', 300), ...(up ?? {}) };
   const key = { bankAccountId_kind_period: { bankAccountId, kind, period } };
-  const r = await prisma.accBankSubmission.upsert({ where: key, create: { bankAccountId, kind, period, ...data, createdByName: user.name }, update: data });
-  await logEdit('acc_bank_submissions', r.id, 'submitted_on', null, { kind, period, submittedOn: ymd(data.submittedOn), file: up?.fileName ?? null }, user);
+  const r = await prisma.accBankStmtDue.upsert({ where: key, create: { bankAccountId, kind, period, ...data, createdByName: user.name }, update: data });
+  await logEdit('acc_bank_stmt_dues', r.id, 'submitted_on', null, { kind, period, submittedOn: ymd(data.submittedOn), file: up?.fileName ?? null }, user);
 }
 

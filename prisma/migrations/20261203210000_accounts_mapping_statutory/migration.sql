@@ -151,7 +151,7 @@ CREATE TABLE IF NOT EXISTS "acc_vendor_advances" (
   "deleted_at"      TIMESTAMPTZ(6) NULL
 );
 
-CREATE TABLE IF NOT EXISTS "acc_bank_submissions" (
+CREATE TABLE IF NOT EXISTS "acc_bank_stmt_dues" (
   "id"              SERIAL PRIMARY KEY,
   "bank_account_id" INT NOT NULL,
   "kind"            TEXT NOT NULL,
@@ -164,7 +164,7 @@ CREATE TABLE IF NOT EXISTS "acc_bank_submissions" (
   "created_by_name" TEXT NULL,
   "created_at"      TIMESTAMPTZ(6) NOT NULL DEFAULT now()
 );
-CREATE UNIQUE INDEX IF NOT EXISTS "acc_bank_submissions_key" ON "acc_bank_submissions" ("bank_account_id", "kind", "period");
+CREATE UNIQUE INDEX IF NOT EXISTS "acc_bank_stmt_dues_key" ON "acc_bank_stmt_dues" ("bank_account_id", "kind", "period");
 
 -- ---------------------------------------------------------------- WP5 bill match decisions
 CREATE TABLE IF NOT EXISTS "acc_bill_match_actions" (
