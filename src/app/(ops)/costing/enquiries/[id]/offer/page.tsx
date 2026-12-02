@@ -5,6 +5,8 @@ import { FINISH_LABEL, FINISH_NOT_SPECIFIED, isFinish } from '@/lib/finish';
 import type { AutoCostResult } from '@/modules/enquiry/server/autoCost';
 import { NOT_COSTED_BOM_REQUIRED } from '@/lib/offerBom';
 import { card, td, th } from '@/modules/costing/ui/shared';
+import { offerGuidance } from '@/modules/growth/server/intel';
+import { OfferGuidancePanel } from '@/modules/growth/ui/OfferGuidancePanel';
 
 export const metadata = { title: 'Draft offer · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -27,6 +29,8 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   const e = (r.extracted ?? {}) as { party?: string; contactName?: string; contactEmail?: string; project?: string; utility?: string; deliveryLocation?: string; enquiryNo?: string; enquiryDate?: string; terms?: string; notes?: string[] };
   const ac = (r.autoCost ?? null) as AutoCostResult | null;
   const items = r.docketNo ? await prisma.itemTable.findMany({ where: { docketNoQtnNo: r.docketNo }, orderBy: { id: 'asc' } }) : [];
+  // Pricing intelligence (Puja 01-12-2026, 7D): last 3 similar quotes + latest L1 per item – guidance only.
+  const guidance = await offerGuidance(r.docketId, items.map((i) => i.itemNameParty || i.ourItemName || '').filter(Boolean)).catch(() => []);
   const line = (itemId: number) => ac?.lines.find((l) => l.itemId === itemId);
   const assumptions = [
     ...(ac?.lines ?? []).filter((l) => l.basis !== 'APPROVED_DRAWING' || !l.ok).map((l) => `${l.description ?? 'Item'}: ${l.note}`),
@@ -140,6 +144,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           </>
         )}
       </section>
+      <OfferGuidancePanel rows={guidance} />
     </div>
   );
 }

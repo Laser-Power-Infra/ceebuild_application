@@ -6,6 +6,10 @@ import { STEPS, STEP_LABEL } from '@/lib/enquiry/tracker';
 import { EnquiryActions } from '@/modules/enquiry/ui/EnquiryActions';
 import { readAiServiceStatus } from '@/lib/ai/serviceStatusDb';
 import { AiServiceBanner } from '@/modules/poIntake/ui/AiServiceBanner';
+import { can } from '@/lib/auth/permissions';
+import { enquiryPipeline } from '@/modules/growth/server/pipeline';
+import { lostReasonCodes } from '@/modules/growth/server/settings';
+import { EnquiryPipelinePanel } from '@/modules/growth/ui/EnquiryPipelinePanel';
 
 export const metadata = { title: 'Enquiries · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -13,8 +17,9 @@ export const dynamic = 'force-dynamic';
 const fmt = (d: string | null) => (d ? `${d.slice(8, 10)}-${d.slice(5, 7)}-${d.slice(0, 4)}` : '–');
 
 /** Rev 2 §2 E6: every enquiry read from info@ and where it stands (received -> docket -> BOM -> costed -> offer -> sent -> PO). */
-export default async function Page() {
-  const [rows, role, ai] = await Promise.all([enquiryTracker(), currentRole(), readAiServiceStatus().catch(() => null)]);
+export default async function Page({ searchParams }: { searchParams: Promise<{ party?: string }> }) {
+  const { party } = await searchParams;
+  const [rows, role, ai, pipeline, codes] = await Promise.all([enquiryTracker(), currentRole(), readAiServiceStatus().catch(() => null), enquiryPipeline(party ?? null), lostReasonCodes()]);
   const isAdmin = role === 'Admin';
   const open = rows.filter((r) => !r.outcome && !r.ordered && !r.sentOn);
   const late = open.filter((r) => r.daysToDue !== null && r.daysToDue <= 2);
@@ -28,6 +33,7 @@ export default async function Page() {
         </p>
       </div>
       <AiServiceBanner status={ai} />
+      <EnquiryPipelinePanel data={pipeline} party={party ?? null} money={can(role, 'money.view')} />
       <div className={`${card} overflow-x-auto p-0`}>
         <table className="w-full min-w-[1300px] border-collapse">
           <thead>
@@ -100,7 +106,7 @@ export default async function Page() {
                     <Link className="mb-1 block text-[11px] text-blue-800 hover:underline" href={`/costing/enquiries/${r.id}/offer`}>
                       Draft offer
                     </Link>
-                    {isAdmin && <EnquiryActions id={r.id} status={r.status} outcome={r.outcome} />}
+                    {isAdmin && <EnquiryActions id={r.id} status={r.status} outcome={r.outcome} codes={codes} />}
                   </td>
                 </tr>
               );
