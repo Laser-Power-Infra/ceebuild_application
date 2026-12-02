@@ -19,7 +19,7 @@ export interface QaFlag {
   label: string;
   qapSl: string;
   /** Record that closes the flag. */
-  closesWith: QaFormKey | 'INSTRUMENT';
+  closesWith: QaFormKey | 'INSTRUMENT' | 'NCR';
   /** Marks made from / contained in the lot (upper case). Empty for order-level flags. */
   marks: string[];
   detail?: string;
@@ -145,7 +145,8 @@ export function computeFlags(i: FlagInput): QaFlag[] {
 /** Flags that stop an inspection call for these marks: order-level ones and lots holding a called mark. */
 export function blockingFlagsForCall(flags: QaFlag[], callMarks: string[]): QaFlag[] {
   const set = new Set(callMarks.map(up));
-  return flags.filter((f) => f.lotType !== 'CONSIGNMENT' && (f.lotType === 'ORDER' || f.marks.some((m) => set.has(up(m)))));
+  // An order-level flag without marks blocks every call; one bound to marks (e.g. an NCR on a mark) only those.
+  return flags.filter((f) => f.lotType !== 'CONSIGNMENT' && ((f.lotType === 'ORDER' && !f.marks.length) || f.marks.some((m) => set.has(up(m)))));
 }
 
 /** Lot-wise grouping for the compliance view / inspection call screen. */

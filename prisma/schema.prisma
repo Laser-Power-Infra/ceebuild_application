@@ -3803,3 +3803,87 @@ model OrderMailThread {
   @@index([threadId])
   @@map("order_mail_threads")
 }
+
+// QA phase 2 (Puja 01-12-2026): acceptance limit + sampling rule per check line (editable master).
+model QaCheckLine {
+  id            Int      @id @default(autoincrement())
+  code          String   @unique
+  label         String
+  qapSl         String?  @map("qap_sl")
+  form          String
+  stage         String?
+  // Comma-separated reading columns ("MEAN" = coating mean).
+  readingKeys   String   @map("reading_keys")
+  // Column with the required value, "header.<key>", or null ("req / act" text).
+  refKey        String?  @map("ref_key")
+  minValue      Decimal? @map("min_value") @db.Decimal(14, 3)
+  maxValue      Decimal? @map("max_value") @db.Decimal(14, 3)
+  tolMinus      Decimal? @map("tol_minus") @db.Decimal(14, 3)
+  tolPlus       Decimal? @map("tol_plus") @db.Decimal(14, 3)
+  tolPct        Boolean  @default(false) @map("tol_pct")
+  unit          String?
+  // NONE | ALL | PER_LOT | N_PER_M | PER_HEAT
+  sampling      String   @default("NONE")
+  sampleN       Int?     @map("sample_n")
+  sampleM       Int?     @map("sample_m")
+  active        Boolean  @default(true)
+  sortOrder     Int      @default(0) @map("sort_order")
+  remarks       String?
+  updatedByName String?  @map("updated_by_name")
+  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("qa_check_lines")
+}
+
+// NCR register (F-10). Auto-raised for out-of-limit readings, or raised by hand.
+model QaNcr {
+  id                    Int       @id @default(autoincrement())
+  ncrNo                 String    @unique @map("ncr_no")
+  orderId               Int       @map("order_id")
+  qaRecordId            Int?      @map("qa_record_id")
+  checkCodes            String?   @map("check_codes")
+  lotType               String    @map("lot_type")
+  lotId                 Int?      @map("lot_id")
+  lotLabel              String?   @map("lot_label")
+  markNo                String?   @map("mark_no")
+  stage                 String?
+  raisedDate            DateTime  @map("raised_date") @db.Date
+  defect                String
+  readings              Json      @default("[]")
+  auto                  Boolean   @default(false)
+  // OPEN | CLOSED | VOID
+  status                String    @default("OPEN")
+  // REWORK | USE_AS_IS | REJECT
+  disposition           String?
+  dispositionApprovedBy String?   @map("disposition_approved_by")
+  rootCause             String?   @map("root_cause")
+  correctiveAction      String?   @map("corrective_action")
+  closedByName          String?   @map("closed_by_name")
+  closedDate            DateTime? @map("closed_date") @db.Date
+  voidReason            String?   @map("void_reason")
+  createdByName         String?   @map("created_by_name")
+  createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([orderId], map: "qa_ncrs_order_idx")
+  @@index([qaRecordId], map: "qa_ncrs_record_idx")
+  @@map("qa_ncrs")
+}
+
+// QAP hold point 4.1 released per fab lot (marks + pieces) before the galvanising OUT challan.
+model QaFabLotRelease {
+  id             Int       @id @default(autoincrement())
+  orderId        Int       @map("order_id")
+  releaseNo      String    @unique @map("release_no")
+  releasedDate   DateTime  @map("released_date") @db.Date
+  // [{ markNo, pieces }]
+  lines          Json      @default("[]")
+  recordsNote    String?   @map("records_note")
+  releasedByName String?   @map("released_by_name")
+  voidedAt       DateTime? @map("voided_at") @db.Timestamptz(6)
+  voidReason     String?   @map("void_reason")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([orderId], map: "qa_fab_lot_releases_order_idx")
+  @@map("qa_fab_lot_releases")
+}

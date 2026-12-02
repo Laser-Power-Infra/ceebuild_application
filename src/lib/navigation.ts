@@ -102,6 +102,8 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: 'outside-job', label: 'Outside Job Work (threading)', icon: Wrench, href: '/production/outside' },
       { key: 'execution', label: 'Inspection & Dispatch', icon: Truck, href: '/execution' },
       { key: 'qa-instruments', label: 'Calibration Register (F-09)', icon: Ruler, href: '/production/instruments' },
+      { key: 'qa-ncr', label: 'NCR Register (F-10)', icon: Ruler, href: '/production/ncr' },
+      { key: 'qa-checks', label: 'QA Check Lines (limits)', icon: Ruler, href: '/production/qa-checks' },
     ],
   },
   {
