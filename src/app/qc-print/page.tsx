@@ -4,6 +4,9 @@ import { itcStatus } from '@/modules/stores/server/inward';
 import { qcOverview } from '@/modules/satya/server/qc';
 import { CalibratedInstrumentsBlock } from '@/modules/factory/ui/CalibratedInstrumentsBlock';
 import { PrintButton } from '@/app/job-card/[id]/PrintButton';
+import { formatPrintData } from '@/modules/qap/server/params';
+import { limitLabel, linesOfFormat } from '@/lib/qa/qapParams';
+import { LOT_TYPE_LABEL, type QaLotType } from '@/lib/qa/forms';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'QC print · Ceebuild' };
@@ -12,15 +15,21 @@ export const metadata = { title: 'QC print · Ceebuild' };
 //   /qc-print?kind=itr&order=<id>   Internal Test Report (incl. chemical) – internal, flags shown
 //   /qc-print?kind=itc&order=<id>   Client Internal TC – only when every heat of the order is IS-conforming; flags never printed
 //   /qc-print?kind=f13&order=<id>   F-13 inspection report page – filled from internal data, only verified (checked) lines
+//   /qc-print?kind=fmt&code=F-02&order=<id>[&lotType=FAB_LOT&lotId=<id>][&blank=1]
+//                                   QAP formats F-01..F-10 (Puja's Rev 3 numbering) printed from the QAP-line
+//                                   records; blank=1 (order optional) = empty rows for the shop floor
 // Brand on every print: "Ceebuild Company (P) Ltd." only.
 
 const KINDS = { itr: 'Internal Test Report', itc: 'Internal Test Certificate', f13: 'F-13 Inspection report' } as const;
 type Kind = keyof typeof KINDS;
 const cell = 'border border-black px-1.5 py-1 align-top';
 
-export default async function Page({ searchParams }: { searchParams: Promise<{ kind?: string; order?: string }> }) {
+type Sp = { kind?: string; order?: string; code?: string; blank?: string; lotType?: string; lotId?: string };
+
+export default async function Page({ searchParams }: { searchParams: Promise<Sp> }) {
   await pageRequires('production.view');
   const sp = await searchParams;
+  if (sp.kind === 'fmt') return <FormatPrint sp={sp} />;
   const kind = (sp.kind && sp.kind in KINDS ? sp.kind : 'itr') as Kind;
   const orderId = Number(sp.order) || 0;
   const order = orderId ? await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, poNumber: true, client: true, project: true } }) : null;
@@ -125,10 +134,175 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ k
   );
 }
 
-function Sheet({ title, sub, children }: { title: string; sub: string; children: React.ReactNode }) {
+// ------------------------------------------------------------------ QAP formats F-01..F-10
+
+async function FormatPrint({ sp }: { sp: Sp }) {
+  const code = /^F-\d{2}$/.test(sp.code ?? '') ? sp.code! : 'F-01';
+  const blank = sp.blank === '1';
+  const orderId = Number(sp.order) || 0;
+  const order = orderId ? await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, poNumber: true, client: true, project: true } }) : null;
+  const lotId = Number(sp.lotId) || null;
+  const lotType = sp.lotType && sp.lotType in LOT_TYPE_LABEL ? sp.lotType : null;
+  const d = await formatPrintData({ orderId: order?.id ?? null, code, lotType, lotId, blank });
+  if (!d) return <Sheet title={code} sub="" landscape>No QAP template is loaded.</Sheet>;
+  const fmt = d.formats.find((f) => f.code === code);
+  const title = `${code} · ${fmt?.title ?? ''}`;
+  const lotLabel = lotType ? `${LOT_TYPE_LABEL[lotType as QaLotType]}${lotId ? ` #${lotId}` : ''}` : blank ? '' : 'All lots';
+  const qapRef = d.isMaster && order ? '' : `${d.set.qapNo} / ${d.set.rev}`;
+  const head = (
+    <table className="mt-2 w-full border-collapse">
+      <tbody>
+        <tr>
+          <td className={cell}><b>Order / PO</b> {order?.poNumber ?? ''}</td>
+          <td className={cell}><b>Client</b> {order?.client ?? ''}</td>
+          <td className={cell}><b>Project</b> {order?.project ?? ''}</td>
+          <td className={cell}><b>QAP no. / Rev.</b> {qapRef}</td>
+        </tr>
+        <tr>
+          <td className={cell}><b>Lot</b> {lotLabel}</td>
+          <td className={cell}><b>Date</b></td>
+          <td className={cell}><b>Inspector</b></td>
+          <td className={cell}><b>Witness (Purchaser / TPI)</b></td>
+        </tr>
+      </tbody>
+    </table>
+  );
+  const signatures = (
+    <div className="mt-8 grid grid-cols-3 gap-8 text-[11px]">
+      <div className="border-t border-black pt-1">Inspected by – Ceebuild QC</div>
+      <div className="border-t border-black pt-1">Reviewed by – Ceebuild QA</div>
+      <div className="border-t border-black pt-1">Witnessed by – Purchaser / TPI</div>
+    </div>
+  );
+  const empty = (n: number, cols: number) =>
+    Array.from({ length: n }, (_, i) => (
+      <tr key={`b${i}`}>
+        {Array.from({ length: cols }, (_, j) => (
+          <td key={j} className={`${cell} h-6`} />
+        ))}
+      </tr>
+    ));
+  const day = (x: Date | null) => (x ? x.toISOString().slice(0, 10) : '');
+
+  if (code === 'F-09') {
+    const inst = blank ? [] : await prisma.qaInstrument.findMany({ where: { active: true }, orderBy: { instrumentNo: 'asc' } });
+    const cols = ['Instrument ID', 'Name / type / range / least count', 'Calibration certificate', 'Calibrated on', 'Due on', 'Agency (NABL)'];
+    return (
+      <Sheet title={title} sub={d.set.qapNo} landscape>
+        {head}
+        <table className="mt-3 w-full border-collapse">
+          <thead>
+            <tr className="bg-gray-100">{cols.map((h) => <th key={h} className={`${cell} text-left`}>{h}</th>)}</tr>
+          </thead>
+          <tbody>
+            {inst.map((i) => (
+              <tr key={i.id}>
+                <td className={cell}>{i.instrumentNo}</td>
+                <td className={cell}>{[i.name, i.rangeText, i.leastCount].filter(Boolean).join(' · ')}</td>
+                <td className={cell}>{i.certName ?? ''}</td>
+                <td className={cell}>{day(i.calibrationDate)}</td>
+                <td className={cell}>{day(i.dueDate)}</td>
+                <td className={cell}>{i.agency ?? ''}</td>
+              </tr>
+            ))}
+            {blank && empty(d.blankRows, cols.length)}
+          </tbody>
+        </table>
+        {signatures}
+      </Sheet>
+    );
+  }
+
+  if (code === 'F-10') {
+    const ncrs = blank || !order ? [] : await prisma.qaNcr.findMany({ where: { orderId: order.id, status: { not: 'VOID' } }, orderBy: { raisedDate: 'asc' } });
+    const cols = ['NCR no.', 'Date', 'QAP clause / stage', 'Lot / mark', 'Non-conformance', 'Disposition', 'Concession by', 'Root cause / corrective action', 'Closed'];
+    return (
+      <Sheet title={title} sub={d.set.qapNo} landscape>
+        {head}
+        <table className="mt-3 w-full border-collapse">
+          <thead>
+            <tr className="bg-gray-100">{cols.map((h) => <th key={h} className={`${cell} text-left`}>{h}</th>)}</tr>
+          </thead>
+          <tbody>
+            {ncrs.map((n) => (
+              <tr key={n.id}>
+                <td className={cell}>{n.ncrNo}</td>
+                <td className={cell}>{day(n.raisedDate)}</td>
+                <td className={cell}>{n.stage ?? n.checkCodes ?? ''}</td>
+                <td className={cell}>{n.lotLabel ?? ''}{n.markNo ? ` · ${n.markNo}` : ''}</td>
+                <td className={cell}>{n.defect}</td>
+                <td className={cell}>{n.disposition ?? ''}</td>
+                <td className={cell}>{n.dispositionApprovedBy ?? ''}</td>
+                <td className={cell}>{[n.rootCause, n.correctiveAction].filter(Boolean).join(' / ')}</td>
+                <td className={cell}>{n.closedDate ? day(n.closedDate) : n.status}</td>
+              </tr>
+            ))}
+            {blank && empty(d.blankRows, cols.length)}
+          </tbody>
+        </table>
+        {signatures}
+      </Sheet>
+    );
+  }
+
+  const lines = linesOfFormat(code, d.formats, d.lines);
+  return (
+    <Sheet title={title} sub={`${d.set.qapNo} Rev ${d.set.rev}${blank ? ' · blank' : ''}`} landscape>
+      {head}
+      {!lines.length && <p className="mt-3">No QAP line prints on {code}.</p>}
+      {lines.map((l) => {
+        const params = l.params.filter((p) => p.ptype !== 'file');
+        const evs = d.events.filter((e) => e.lineId === l.id);
+        const cols = 4 + params.length;
+        return (
+          <div key={l.sl} className="mt-3 break-inside-avoid">
+            <p className="font-bold">
+              QAP {l.sl} – {l.component} <span className="font-normal">({l.characteristic} · {l.quantumText})</span>
+            </p>
+            <p className="text-[10px]">Norms: {l.norms}</p>
+            <table className="mt-1 w-full border-collapse text-[10px]">
+              <thead>
+                <tr className="bg-gray-100">
+                  <th className={`${cell} text-left`}>Date</th>
+                  <th className={`${cell} text-left`}>Lot / mark / ref.</th>
+                  {params.map((p) => (
+                    <th key={p.code} className={`${cell} text-left`}>
+                      {p.name}
+                      {p.unit ? ` (${p.unit})` : ''}
+                      {limitLabel(p) ? <div className="font-normal">{limitLabel(p)}</div> : null}
+                    </th>
+                  ))}
+                  <th className={`${cell} text-left`}>Result</th>
+                  <th className={`${cell} text-left`}>Inspector</th>
+                </tr>
+              </thead>
+              <tbody>
+                {evs.map((e) => (
+                  <tr key={e.id}>
+                    <td className={cell}>{e.eventDate}</td>
+                    <td className={cell}>{e.lotLabel}{e.markNo ? ` · ${e.markNo}` : ''}{e.subRef ? ` · ${e.subRef}` : ''}</td>
+                    {params.map((p) => (
+                      <td key={p.code} className={`${cell} ${e.bad.includes(p.code) ? 'font-bold' : ''}`}>{e.values[p.code] ?? ''}</td>
+                    ))}
+                    <td className={cell}>{e.status}</td>
+                    <td className={cell}>{e.inspector ?? ''}{e.witnessedBy && e.witnessedBy !== 'NA' ? ` / ${e.witnessedBy}` : ''}</td>
+                  </tr>
+                ))}
+                {(blank || !evs.length) && empty(blank ? d.blankRows : 2, cols)}
+              </tbody>
+            </table>
+          </div>
+        );
+      })}
+      {signatures}
+    </Sheet>
+  );
+}
+
+function Sheet({ title, sub, children, landscape }: { title: string; sub: string; children: React.ReactNode; landscape?: boolean }) {
   return (
     <main className="mx-auto max-w-[1100px] bg-white p-4 text-[11px] text-black print:p-0">
-      <style>{'@page { size: A4; margin: 10mm } @media print { .no-print { display: none } }'}</style>
+      <style>{`@page { size: A4${landscape ? ' landscape' : ''}; margin: 10mm } @media print { .no-print { display: none } }`}</style>
       <div className="no-print mb-2 flex justify-end gap-2">
         <span className="self-center text-[11px] text-slate-500">Print → Save as PDF</span>
         <PrintButton />

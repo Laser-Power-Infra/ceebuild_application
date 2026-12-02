@@ -93,7 +93,7 @@ export function noticeShortfall(callDate: string, proposedDate: string | null, n
   return `Only ${Math.max(0, n)} working day(s) between the call (${dmy(callDate)}) and the proposed inspection (${dmy(proposedDate)}); QAP 8.1 needs at least ${noticeDays}.`;
 }
 
-/** A DCC (F-06 DISPATCH_CLEARANCE) QA record, as seen by the 7.1 gate. */
+/** A DCC (F-08 DISPATCH_CLEARANCE) QA record, as seen by the 7.1 gate. */
 export interface DccRecord {
   lotType: string;
   lotId: number | null;
@@ -101,7 +101,7 @@ export interface DccRecord {
 }
 
 /**
- * Hold point 7.1 needs the purchaser's DCC on file (F-06 record with the certificate), not just a
+ * Hold point 7.1 needs the purchaser's DCC on file (F-08 record with the certificate), not just a
  * released date. Dispatch (no consignment yet): any DCC record of the order. Invoice against a
  * dispatch: an order-level DCC or one for that consignment; an invoice without a dispatch: any DCC.
  */

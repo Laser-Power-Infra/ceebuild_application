@@ -19,7 +19,7 @@ export interface QaFlag {
   label: string;
   qapSl: string;
   /** Record that closes the flag. */
-  closesWith: QaFormKey | 'INSTRUMENT' | 'NCR';
+  closesWith: QaFormKey | 'INSTRUMENT' | 'NCR' | 'QAP_LINE';
   /** Marks made from / contained in the lot (upper case). Empty for order-level flags. */
   marks: string[];
   detail?: string;

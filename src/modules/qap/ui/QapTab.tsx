@@ -391,7 +391,7 @@ function Checkpoints({ rows, isAdmin, canUpload, onSaved }: { rows: Checkpoint[]
   return (
     <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
       <p className="px-4 pt-3 text-xs font-bold text-slate-500">
-        Hold (H) and witness (W) points · only two holds block: the galvanising OUT challan until 4.1 (release for galvanizing), and dispatch and invoicing until 7.1 (dispatch clearance) is released with the DCC (F-06 record) on file. Missing tests / records are shown as TO BE ARRANGED on the QA records tab.
+        Hold (H) and witness (W) points · only two holds block: the galvanising OUT challan until 4.1 (release for galvanizing), and dispatch and invoicing until 7.1 (dispatch clearance) is released with the DCC (F-08 record) on file. Missing tests / records are shown as TO BE ARRANGED on the QA records tab.
       </p>
       <table className="min-w-full text-sm">
         <thead className="text-left text-xs text-slate-500">

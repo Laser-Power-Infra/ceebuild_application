@@ -4,7 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import { getObject, s3Configured } from '@/lib/s3';
 import { safeText } from '@/lib/fabdrawing/primitives';
-import { LOT_TYPE_LABEL, STAGES, columnsFor, formDef, type QaLotType } from '@/lib/qa/forms';
+import { LOT_TYPE_LABEL, STAGES, columnsFor, formDef, formNoFor, type QaLotType } from '@/lib/qa/forms';
 import { NCR_DISPOSITION_LABEL, type NcrDisposition } from '@/lib/qa/limits';
 import { dmy } from '@/lib/qap/rules';
 import { orderLots } from './service';
@@ -122,7 +122,7 @@ async function writeRecord(w: Writer, r: Rec) {
   const d = (r.data ?? {}) as { header?: Row; rows?: Row[] };
   const stage = r.stage ? ` – ${STAGES.find((s) => s.key === r.stage)?.label ?? r.stage}` : '';
   w.need(60);
-  w.text(`${f?.formNo ?? ''} ${f?.title ?? r.form}${stage}`, { bold: true, size: 10 });
+  w.text(`${formNoFor(f, r.stage)} ${f?.title ?? r.form}${stage}`, { bold: true, size: 10 });
   w.text(
     `Date ${dmy(r.recordDate)} · ${LOT_TYPE_LABEL[r.lotType as QaLotType] ?? r.lotType}: ${r.lotLabel ?? ''}${r.markNo ? ` · mark ${r.markNo}` : ''}${r.reportNo ? ` · report ${r.reportNo}` : ''} · result ${r.result ?? '–'} · by ${r.createdByName ?? '–'} · QAP ${r.qapSl ?? ''}`,
     { size: 8, color: GREY },

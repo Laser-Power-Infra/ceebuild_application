@@ -1,6 +1,6 @@
 import { notFound } from 'next/navigation';
 import { prisma } from '@/lib/prisma';
-import { LOT_TYPE_LABEL, STAGES, columnsFor, formDef, type QaLotType } from '@/lib/qa/forms';
+import { LOT_TYPE_LABEL, STAGES, columnsFor, formDef, formNoFor, type QaLotType } from '@/lib/qa/forms';
 import { getQaRecord, listInstruments } from '@/modules/qa/server/service';
 import { PrintButton } from '@/app/job-card/[id]/PrintButton';
 import { CalibratedInstrumentsBlock } from '@/modules/factory/ui/CalibratedInstrumentsBlock';
@@ -101,7 +101,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   const body = rows.length ? rows : Array.from({ length: id === 'blank' ? BLANK_ROWS : 0 }, () => ({}) as Record<string, string>);
 
   return (
-    <Sheet title={`${form.formNo} · ${form.title}${stageLabel ? ` – ${stageLabel}` : ''}`} sub={`QAP ref. ${qapSl}`}>
+    <Sheet title={`${formNoFor(form, stage)} · ${form.title}${stageLabel ? ` – ${stageLabel}` : ''}`} sub={`QAP ref. ${qapSl}`}>
       <table className="mt-2 w-full border-collapse">
         <tbody>
           <tr>

@@ -232,7 +232,7 @@ async function addInvoice(tx: Tx, orderId: number, i: Input, user: AuthUser) {
     dispatchId = d.id;
     if (wtKg === null && d.wtKg) wtKg = d.wtKg.toNumber();
   }
-  // QAP hold point 7.1: no invoice before the dispatch clearance is released with the DCC (F-06) on file.
+  // QAP hold point 7.1: no invoice before the dispatch clearance is released with the DCC (F-08) on file.
   await assertDispatchCleared(tx, orderId, { what: 'Invoice', dispatchId });
   const invoiceDate = reqDate(i.date, 'Invoice date');
   const total = reqMoney(i.totalAmount, 'Invoice total');

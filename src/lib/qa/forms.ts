@@ -1,6 +1,8 @@
 // QA record formats (Satya's request for standard QC formats, Puja 01-12-2026). Pure: used by the
 // server, the entry form and the printable / blank formats. Minimal first version: header fields and
-// a table of readings per format. F-numbers are provisional until Puja's F-01..F-10 spec is loaded.
+// a table of readings per format. F-numbers follow Puja's QAP Rev 3 numbering (F-01 incoming, F-02 layout /
+// cutting / drilling, F-03 fit-up, F-04 weld, F-07 galvanizing, F-08 final + DCC); the parameter formats
+// F-01..F-10 printed from QAP line data are in src/lib/qa/qapParams.ts.
 
 export type QaLotType = 'RM_LOT' | 'STOCK' | 'FAB_LOT' | 'GALV_LOT' | 'CONSIGNMENT' | 'ORDER';
 
@@ -124,7 +126,7 @@ export const QA_FORMS: QaFormDef[] = [
   },
   {
     key: 'BOUGHT_OUT',
-    formNo: 'F-02',
+    formNo: 'F-01',
     title: 'Bought-out item inspection (incl. cut plates 1.10)',
     qapSl: '1.6',
     lotTypes: ['ORDER'],
@@ -179,7 +181,7 @@ export const QA_FORMS: QaFormDef[] = [
   },
   {
     key: 'STAGE',
-    formNo: 'F-03',
+    formNo: 'F-02',
     title: 'Stage-wise process inspection',
     qapSl: '2.3',
     lotTypes: ['ORDER', 'FAB_LOT'],
@@ -193,7 +195,7 @@ export const QA_FORMS: QaFormDef[] = [
   },
   {
     key: 'GALVANIZING',
-    formNo: 'F-04',
+    formNo: 'F-07',
     title: 'Galvanizing inspection (coating, Preece, stripping)',
     qapSl: '5.4',
     lotTypes: ['GALV_LOT'],
@@ -221,7 +223,7 @@ export const QA_FORMS: QaFormDef[] = [
   },
   {
     key: 'FINAL',
-    formNo: 'F-05',
+    formNo: 'F-08',
     title: 'Final inspection',
     qapSl: '7.1',
     lotTypes: ['ORDER', 'CONSIGNMENT', 'GALV_LOT'],
@@ -241,7 +243,7 @@ export const QA_FORMS: QaFormDef[] = [
   },
   {
     key: 'DISPATCH_CLEARANCE',
-    formNo: 'F-06',
+    formNo: 'F-08',
     title: 'Dispatch clearance (DCC / MDCC)',
     qapSl: '7.1',
     lotTypes: ['CONSIGNMENT', 'ORDER'],
@@ -260,6 +262,15 @@ export const QA_FORMS: QaFormDef[] = [
 ];
 
 export const formDef = (key: string): QaFormDef | undefined => QA_FORMS.find((f) => f.key === key);
+
+/** Stage-wise records print on the QAP format of their clause: F-02 layout / cutting / drilling, F-03 fit-up, F-04 weld. */
+export const STAGE_FORM_NO: Record<QaStage, string> = { CUTTING: 'F-02', DRILLING: 'F-02', FIT_UP: 'F-03', WELDING: 'F-04', DPT: 'F-04' };
+
+export function formNoFor(form: QaFormDef | undefined, stage?: string | null): string {
+  if (!form) return '';
+  if (form.key === 'STAGE' && stage && stage in STAGE_FORM_NO) return STAGE_FORM_NO[stage as QaStage];
+  return form.formNo;
+}
 
 export function columnsFor(form: QaFormDef, stage?: string | null): QaField[] {
   if (form.key === 'STAGE') return STAGE_COLUMNS[(stage as QaStage) ?? 'CUTTING'] ?? STAGE_COLUMNS.CUTTING;

@@ -5,10 +5,11 @@ import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
 import { audit } from '@/modules/rm/server/common';
 import { computeFlags, groupByLot, nablOpen, type FlagInput, type FlagRecord, type QaFlag } from '@/lib/qa/flags';
-import { LOT_TYPE_LABEL, QA_FORMS, STAGES, calibrationStatus, columnsFor, formDef, instrumentProblems, type QaLotType } from '@/lib/qa/forms';
+import { LOT_TYPE_LABEL, QA_FORMS, STAGES, calibrationStatus, columnsFor, formDef, formNoFor, instrumentProblems, type QaLotType } from '@/lib/qa/forms';
 import { DISPATCH_CHECKPOINT, GALV_RELEASE_CHECKPOINT } from '@/lib/qap/rules';
 import { evaluateRecord } from '@/lib/qa/limits';
-import { getFabReleases, listNcrs, loadCheckLines, phase2Flags, raiseAutoNcrs, voidNcrsOfRecord } from './phase2';
+import { getFabReleases, listNcrs, loadCheckLines, phase2Flags, raiseAutoNcrs, raiseEventNcr, voidNcrsOfRecord } from './phase2';
+import { addInspectionEvent, getOrderParams, paramFlags } from '@/modules/qap/server/params';
 
 type Db = Prisma.TransactionClient | typeof prisma;
 const sql = Prisma.sql;
@@ -109,7 +110,9 @@ export async function orderQaFlags(db: Db, orderId: number) {
   };
   // QA phase 2: open NCRs (F-10) and sampling shortfalls are TO BE ARRANGED items too.
   const p2 = await phase2Flags(db, orderId, lots, records, !!qap);
-  return { flags: [...computeFlags(input), ...p2.flags], lots, records, hasQap: !!qap, sampling: p2.sampling };
+  // QAP parameter engine: per-line sampling shortfalls + missing evidence files (order's parameter set).
+  const pf = await paramFlags(db, orderId, lots);
+  return { flags: [...computeFlags(input), ...p2.flags, ...pf.flags], lots, records, hasQap: !!qap, sampling: p2.sampling };
 }
 
 /** Lot ids with an open "NABL TEST TO BE ARRANGED" flag (store stock / receipt screens, job cards). */
@@ -181,7 +184,7 @@ export async function getOrderCompliance(orderId: number) {
       id: r.id,
       form: r.form,
       formTitle: formDef(r.form)?.title ?? r.form,
-      formNo: formDef(r.form)?.formNo ?? '',
+      formNo: formNoFor(formDef(r.form), r.stage),
       qapSl: r.qapSl,
       lotType: r.lotType,
       lotTypeLabel: LOT_TYPE_LABEL[r.lotType as QaLotType] ?? r.lotType,
@@ -365,3 +368,13 @@ export async function saveInstrument(input: Record<string, unknown>, user: AuthU
 
 export const QA_FORM_LIST = QA_FORMS.map((f) => ({ key: f.key, formNo: f.formNo, title: f.title }));
 export type { QaFlag };
+
+// ------------------------------------------------------------------ QAP parameter entry (per QAP line)
+
+export async function getOrderQapParams(orderId: number) {
+  return getOrderParams(orderId, await orderLots(prisma, orderId));
+}
+
+export async function addQapInspection(orderId: number, input: Record<string, unknown>, user: AuthUser) {
+  return addInspectionEvent(orderId, input, await orderLots(prisma, orderId), raiseEventNcr, user);
+}
