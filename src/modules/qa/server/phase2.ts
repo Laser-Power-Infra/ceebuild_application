@@ -200,6 +200,38 @@ export async function raiseAutoNcrs(
   return out;
 }
 
+/** Out-of-limit QAP parameter readings (src/modules/qap/server/params.ts) -> one automatic NCR. */
+export async function raiseEventNcr(
+  tx: Tx,
+  ev: { orderId: number; lotType: string; lotId: number | null; lotLabel: string; markNo: string | null; sl: string; eventDate: Date },
+  codes: string[],
+  defect: string,
+  readings: unknown,
+  user: AuthUser,
+) {
+  const ncrNo = await nextNcrNo(tx, ev.orderId);
+  const row = await tx.qaNcr.create({
+    data: {
+      ncrNo,
+      orderId: ev.orderId,
+      qaRecordId: null,
+      checkCodes: codes.join(',').slice(0, 500),
+      lotType: ev.lotType,
+      lotId: ev.lotId,
+      lotLabel: ev.lotLabel,
+      markNo: ev.markNo,
+      stage: `QAP ${ev.sl}`,
+      raisedDate: ev.eventDate,
+      defect,
+      readings: readings as Prisma.InputJsonValue,
+      auto: true,
+      createdByName: user.name,
+    },
+  });
+  await audit(tx, user, 'qa_ncrs', row.id, 'ALL_FIELDS', 'NONE (New Record)', { ncrNo, auto: true, qapLine: ev.sl, defect });
+  return { id: row.id, ncrNo };
+}
+
 /** A voided record takes its still-open automatic NCRs with it. */
 export async function voidNcrsOfRecord(tx: Tx, recordId: number, why: string, user: AuthUser) {
   const open = await tx.qaNcr.findMany({ where: { qaRecordId: recordId, status: 'OPEN', auto: true }, select: { id: true } });

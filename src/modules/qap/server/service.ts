@@ -20,6 +20,7 @@ import { audit, lockOrder, type Tx } from '@/modules/rm/server/common';
 import { deriveRecord } from './derive';
 import { logSent, setStatusBySource } from '@/modules/approvals/server/register';
 import { latestTemplate } from './template';
+import { copyParamSetToOrder } from './params';
 import { ceebuildLogoPng } from '@/lib/ceebuildLogo';
 
 const TABLE = 'order_qaps';
@@ -129,7 +130,10 @@ export async function generateQap(orderId: number, user: AuthUser) {
           },
         });
         await syncCheckpoints(tx, q.id, tpl.body, rec, user);
-        await audit(tx, user, TABLE, q.id, 'GENERATE', null, { qapNo, rev: 0, status, template: `${tpl.body.template_id} v${tpl.version}`, missing });
+        // Parameter engine (Puja 01-12-2026): the new QAP gets the nearest master template's lines and
+        // parameters (copied, so later template edits do not change this order).
+        const params = await copyParamSetToOrder(tx, orderId, user);
+        await audit(tx, user, TABLE, q.id, 'GENERATE', null, { qapNo, rev: 0, status, template: `${tpl.body.template_id} v${tpl.version}`, missing, paramSet: params.setId });
         return { qapNo, rev: 0, status, missing };
       }
 
@@ -344,11 +348,11 @@ export async function updateQapCheckpoint(checkpointId: number, input: Record<st
       recordsNote: optStr(input.recordsNote, 2000),
       updatedByName: user.name,
     };
-    // 7.1 is released only with the purchaser's DCC on file (F-06 record with the certificate).
+    // 7.1 is released only with the purchaser's DCC on file (F-08 record with the certificate).
     if (cp.sl === DISPATCH_CHECKPOINT && data.releasedDate && !cp.releasedDate) {
       const recs = await tx.qaRecord.findMany({ where: { orderId: cp.qap.orderId, form: 'DISPATCH_CLEARANCE', voidedAt: null }, select: { lotType: true, lotId: true, fileKey: true } });
       if (!dccCovers(recs.map((r) => ({ lotType: r.lotType, lotId: r.lotId, hasFile: !!r.fileKey })), null)) {
-        throw new UserError('7.1 cannot be released without the Dispatch Clearance Certificate: add the DCC (F-06) record with the certificate on the "QA records & compliance" tab first.');
+        throw new UserError('7.1 cannot be released without the Dispatch Clearance Certificate: add the DCC (F-08) record with the certificate on the "QA records & compliance" tab first.');
       }
     }
     await tx.orderQapCheckpoint.update({ where: { id: cp.id }, data });

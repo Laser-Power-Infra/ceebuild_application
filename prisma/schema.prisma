@@ -8106,3 +8106,165 @@ model AdDriveShare {
   @@index([status])
   @@map("ad_drive_shares")
 }
+
+// ===== QAP PARAMETERS (02-12-2026 r3) =====
+// Puja 01-12-2026: QAP inspection database (template / order parameter sets -> lines -> params,
+// inspection events + values at the line's scope). Master CB/QAP/MSDSS/001 Rev 3 seeded by the
+// migration 20261203150000_qap_parameters. Orders get a copy of the nearest master template.
+
+model QapParamSetting {
+  key           String   @id
+  value         Decimal  @db.Decimal(14, 3)
+  label         String?
+  updatedByName String?  @map("updated_by_name")
+  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("qap_param_settings")
+}
+
+model QapParamSet {
+  id                Int       @id @default(autoincrement())
+  code              String
+  qapNo             String    @map("qap_no")
+  rev               String    @default("0")
+  // Null = master template; set = the order's copy (one live copy per order).
+  orderId           Int?      @map("order_id")
+  productFamily     String    @map("product_family")
+  title             String?
+  matchKeywords     String?   @map("match_keywords")
+  // DRAFT | SUBMITTED | APPROVED | SUPERSEDED
+  status            String    @default("DRAFT")
+  sourceSetId       Int?      @map("source_set_id")
+  clientApprovalRef String?   @map("client_approval_ref")
+  approvedOn        DateTime? @map("approved_on") @db.Date
+  pdfKey            String?   @map("pdf_key")
+  // Spec sections other than the stages (meta, document control, formats, confirmations...).
+  specMeta          Json      @default("{}") @map("spec_meta")
+  createdByName     String?   @map("created_by_name")
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  deletedAt         DateTime? @map("deleted_at") @db.Timestamptz(6)
+  lines             QapParamLine[]
+
+  @@index([orderId])
+  @@map("qap_param_sets")
+}
+
+model QapParamLine {
+  id              Int         @id @default(autoincrement())
+  setId           Int         @map("set_id")
+  set             QapParamSet @relation(fields: [setId], references: [id], onDelete: Cascade)
+  sl              String
+  stageNo         Int         @map("stage_no")
+  stageTitle      String      @map("stage_title")
+  // RECEIPT | PRODUCTION | GALVANIZING | DISPATCH (as in the spec, e.g. "RECEIPT / DISPATCH")
+  appStage        String      @map("app_stage")
+  component       String
+  characteristic  String?
+  cls             String?
+  checkType       String?     @map("check_type")
+  quantumText     String?     @map("quantum_text")
+  // ALL | PCT | EACH_LOT | EACH_BATCH | EACH_CONSIGNMENT | FIRST_PIECE | IS2500_TABLE | IS1367 | IS4759 | ONE_PER_SECTION_PER_LOT | FIXED | NONE
+  samplingBasis   String      @default("NONE") @map("sampling_basis")
+  samplingMin     Int?        @map("sampling_min")
+  norms           String?
+  recordText      String?     @map("record_text")
+  // F-01..F-10 format the line prints on (null = record / certificate only)
+  formatCode      String?     @map("format_code")
+  mRole           String?     @map("m_role")
+  cRole           String?     @map("c_role")
+  stageGateText   String?     @map("stage_gate_text")
+  recordedAgainst Json        @default("[]") @map("recorded_against")
+  // Lot the line is counted on: RM_LOT | FAB_LOT | GALV_LOT | CONSIGNMENT | ORDER
+  lotType         String      @default("ORDER") @map("lot_type")
+  sortOrder       Int         @default(0) @map("sort_order")
+  params          QapParam[]
+
+  @@unique([setId, sl])
+  @@map("qap_param_lines")
+}
+
+model QapParam {
+  id            Int          @id @default(autoincrement())
+  lineId        Int          @map("line_id")
+  line          QapParamLine @relation(fields: [lineId], references: [id], onDelete: Cascade)
+  code          String
+  name          String
+  // number | number_list | text | enum | pass_fail | date | file | ref | approval
+  ptype         String
+  unit          String?
+  minValue      Decimal?     @map("min_value") @db.Decimal(16, 4)
+  maxValue      Decimal?     @map("max_value") @db.Decimal(16, 4)
+  target        String?
+  expected      String?
+  ruleText      String?      @map("rule_text")
+  // Computed limit / value: "MIN_OF:<code>", "AVG_OF:<code>", "ISO1461_LOCAL:<thickness code>" ("|"-joined)
+  ruleFn        String?      @map("rule_fn")
+  tolMinus      Decimal?     @map("tol_minus") @db.Decimal(16, 4)
+  tolPlus       Decimal?     @map("tol_plus") @db.Decimal(16, 4)
+  perScope      String       @map("per_scope")
+  evidence      Boolean      @default(false)
+  sortOrder     Int          @default(0) @map("sort_order")
+  remarks       String?
+  updatedByName String?      @map("updated_by_name")
+  updatedAt     DateTime     @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([lineId, code])
+  @@map("qap_params")
+}
+
+model QapInspectionEvent {
+  id               Int       @id @default(autoincrement())
+  orderId          Int       @map("order_id")
+  setId            Int       @map("set_id")
+  lineId           Int       @map("line_id")
+  sl               String
+  appStage         String    @map("app_stage")
+  lotType          String    @map("lot_type")
+  lotId            Int?      @map("lot_id")
+  lotLabel         String?   @map("lot_label")
+  markNo           String?   @map("mark_no")
+  // Piece / joint / sample / batch / assembly reference within the lot
+  subRef           String?   @map("sub_ref")
+  heatNo           String?   @map("heat_no")
+  machineCode      String?   @map("machine_code")
+  productionCardId Int?      @map("production_card_id")
+  sampleCount      Int       @default(1) @map("sample_count")
+  eventDate        DateTime  @map("event_date") @db.Date
+  inspector        String?
+  // PURCHASER | TPI | NOT ATTENDED | NA
+  witnessedBy      String?   @map("witnessed_by")
+  instrumentNo     String?   @map("instrument_no")
+  inspectionCallId Int?      @map("inspection_call_id")
+  // PASS | FAIL
+  status           String    @default("PASS")
+  violations       Json      @default("[]")
+  ncrIds           Json      @default("[]") @map("ncr_ids")
+  remarks          String?
+  fileKey          String?   @map("file_key")
+  fileName         String?   @map("file_name")
+  voidedAt         DateTime? @map("voided_at") @db.Timestamptz(6)
+  voidReason       String?   @map("void_reason")
+  createdByName    String?   @map("created_by_name")
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  values           QapInspectionValue[]
+
+  @@index([orderId, lineId])
+  @@index([lotType, lotId])
+  @@map("qap_inspection_events")
+}
+
+model QapInspectionValue {
+  id        Int                @id @default(autoincrement())
+  eventId   Int                @map("event_id")
+  event     QapInspectionEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  paramId   Int?               @map("param_id")
+  paramCode String             @map("param_code")
+  valueText String?            @map("value_text")
+  valueNum  Decimal?           @map("value_num") @db.Decimal(16, 4)
+  valueList Json?              @map("value_list")
+  ok        Boolean?
+
+  @@index([eventId])
+  @@map("qap_inspection_values")
+}

@@ -6,11 +6,12 @@ import { Button } from '@/components/ui/button';
 import { FormError, Modal, fieldCls, labelCls } from '@/components/Modal';
 import { addQaRecordAction, getOrderComplianceAction, voidQaRecordAction } from '@/app/actions/qa';
 import { can } from '@/lib/auth/permissions';
-import { LOT_TYPE_LABEL, QA_FORMS, STAGES, columnsFor, coatingMean, formDef, instrumentUsable, type QaFormKey, type QaLotType } from '@/lib/qa/forms';
+import { LOT_TYPE_LABEL, QA_FORMS, STAGES, STAGE_FORM_NO, columnsFor, coatingMean, formDef, instrumentUsable, type QaFormKey, type QaLotType } from '@/lib/qa/forms';
 import type { OrderComplianceView } from '../server/service';
 import { ToBeArrangedList } from './ToBeArrangedList';
 import { NcrRegister } from './NcrRegister';
 import { DossierLinks, FabReleasesPanel, SamplingTable } from './QaPhase2Panels';
+import { QapParamsPanel } from './QapParamsPanel';
 
 const today = () => new Date().toISOString().slice(0, 10);
 type Row = Record<string, string>;
@@ -46,7 +47,7 @@ export function QaComplianceTab({ orderId, role }: { orderId: number; role: stri
 
   if (!view) return <p className="p-4 text-sm text-slate-500">{error || 'Loading QA records...'}</p>;
 
-  const quickForm = (closesWith: string): QaFormKey | null => (closesWith === 'INSTRUMENT' || closesWith === 'NCR' ? null : (closesWith as QaFormKey));
+  const quickForm = (closesWith: string): QaFormKey | null => (closesWith === 'INSTRUMENT' || closesWith === 'NCR' || closesWith === 'QAP_LINE' ? null : (closesWith as QaFormKey));
 
   return (
     <div className="space-y-4">
@@ -98,6 +99,7 @@ export function QaComplianceTab({ orderId, role }: { orderId: number; role: stri
         </div>
       )}
 
+      {view.hasQap && <QapParamsPanel orderId={orderId} role={role} instruments={view.instruments} onChanged={() => void load()} />}
       <FabReleasesPanel orderId={orderId} view={view} role={role} onChanged={() => void load()} />
       <NcrRegister key={view.ncrs.map((n) => `${n.id}:${n.status}`).join(',')} orderId={orderId} role={role} lotOptions={view.lotOptions} onChanged={() => void load()} />
       <SamplingTable view={view} />
@@ -172,7 +174,7 @@ export function QaComplianceTab({ orderId, role }: { orderId: number; role: stri
           ))}
           {STAGES.map((s) => (
             <a key={s.key} className="rounded border border-slate-200 px-2 py-1 text-blue-700 hover:bg-slate-50" href={`/qa-form/blank?form=STAGE&stage=${s.key}&order=${orderId}`} target="_blank" rel="noreferrer">
-              F-03 {s.label}
+              {STAGE_FORM_NO[s.key]} {s.label}
             </a>
           ))}
           <a className="rounded border border-slate-200 px-2 py-1 text-blue-700 hover:bg-slate-50" href="/qa-form/f09" target="_blank" rel="noreferrer">F-09 Calibration register</a>

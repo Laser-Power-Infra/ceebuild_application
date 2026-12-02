@@ -409,7 +409,7 @@ async function findDocs(b: { orderId: number | null; dispatchId: number | null; 
   if (b.orderId) {
     const dcc = await prisma.qaRecord.findMany({ where: { orderId: b.orderId, form: 'DISPATCH_CLEARANCE', voidedAt: null, fileKey: { not: null } }, orderBy: { id: 'desc' } });
     const hit = dcc.find((r) => r.lotType === 'CONSIGNMENT' && r.lotId === b.dispatchId) ?? dcc.find((r) => r.lotType === 'ORDER');
-    if (hit) found.INSPECTION = { source: 'QA record F-06 (DCC / MDCC)', ref: hit.reportNo ?? hit.fileName, fileKey: hit.fileKey };
+    if (hit) found.INSPECTION = { source: 'QA record F-08 (DCC / MDCC)', ref: hit.reportNo ?? hit.fileName, fileKey: hit.fileKey };
   }
   for (const [code, u] of Object.entries(uploads)) found[code as PackDocCode] = { source: 'Uploaded here', ref: u.name, fileKey: u.key };
   return found;

@@ -134,7 +134,7 @@ export function CheckLinesPage({ role }: { role: string }) {
               </select>
             </div>
             <div>
-              <label className={labelCls} htmlFor="cl-stage">Stage (F-03)</label>
+              <label className={labelCls} htmlFor="cl-stage">Stage (F-02 / F-03 / F-04)</label>
               <select id="cl-stage" className={fieldCls} value={edit.stage} onChange={set('stage')} disabled={edit.form !== 'STAGE'}>
                 <option value="">–</option>
                 {STAGES.map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}

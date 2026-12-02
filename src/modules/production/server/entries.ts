@@ -181,7 +181,7 @@ export async function addEntry(orderId: number, i: Record<string, unknown>, user
     const fp = await firstPieceState(tx, orderId, markNo, op, machine);
     if (fp.applies && !firstPieceGate({ operation: op, alreadyDone: fp.alreadyDone, pieces, passed: fp.passed }).ok) {
       const stageLabel = STAGES.find((x) => x.key === fp.stage)?.label ?? fp.stage;
-      const msg = `FIRST PIECE INSPECTION TO BE ARRANGED: mark ${markNo} on ${machine.code} – the first piece must pass the ${stageLabel} inspection (QA records, F-03 with this mark${fp.alreadyDone ? '' : '; enter 1 piece first'}) before the rest of the batch is entered.`;
+      const msg = `FIRST PIECE INSPECTION TO BE ARRANGED: mark ${markNo} on ${machine.code} – the first piece must pass the ${stageLabel} inspection (QA records, F-02 / F-03 / F-04 with this mark${fp.alreadyDone ? '' : '; enter 1 piece first'}) before the rest of the batch is entered.`;
       const why = String(i.firstPieceOverride ?? '').trim();
       if (user.role !== 'Admin' || !why) throw new UserError(`${msg}${user.role === 'Admin' ? ' Give an override reason to record it anyway.' : ''}`);
       firstPieceOverride = `${msg} Override: ${why}`.slice(0, 1000);

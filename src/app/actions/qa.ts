@@ -4,7 +4,8 @@ import { read, write, toId } from '@/lib/actionResult';
 import { rolesWith } from '@/lib/auth/permissions';
 import { ADMIN_ROLES } from '@/lib/auth/server';
 import { addFabRelease, closeNcr, listCheckLines, listNcrs, raiseNcr, saveCheckLine, voidFabRelease, voidNcr } from '@/modules/qa/server/phase2';
-import { addQaRecord, getOrderCompliance, listInstruments, saveInstrument, voidQaRecord } from '@/modules/qa/server/service';
+import { addQaRecord, addQapInspection, getOrderCompliance, getOrderQapParams, listInstruments, saveInstrument, voidQaRecord } from '@/modules/qa/server/service';
+import { attachEventFile, loadOrderParams, saveParamSetting, saveQapLineSampling, saveQapParam, voidInspectionEvent } from '@/modules/qap/server/params';
 
 const obj = (v: unknown) => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {});
 const qa = { roles: rolesWith('qa.edit') };
@@ -62,4 +63,41 @@ export async function addFabReleaseAction(orderId: unknown, input: unknown) {
 
 export async function voidFabReleaseAction(id: unknown, reason: unknown) {
   return write((user) => voidFabRelease(toId(id, 'release'), reason, user), { roles: ADMIN_ROLES });
+}
+
+// ------------------------------------------------------------------ QAP parameter engine (per QAP line)
+
+export async function getOrderQapParamsAction(orderId: unknown) {
+  return read(() => getOrderQapParams(toId(orderId, 'order')));
+}
+
+export async function addQapInspectionAction(orderId: unknown, input: unknown) {
+  return write((user) => addQapInspection(toId(orderId, 'order'), obj(input), user), qa);
+}
+
+export async function attachQapInspectionFileAction(eventId: unknown, input: unknown) {
+  const i = obj(input);
+  return write((user) => attachEventFile(toId(eventId, 'record'), { key: i.key, name: i.name }, user), qa);
+}
+
+export async function voidQapInspectionAction(eventId: unknown, reason: unknown) {
+  return write((user) => voidInspectionEvent(toId(eventId, 'record'), reason, user), qa);
+}
+
+/** Copy the nearest (or picked) master template's lines + parameters to the order. */
+export async function loadOrderQapParamsAction(orderId: unknown, sourceSetId: unknown, replace: unknown) {
+  return write((user) => loadOrderParams(toId(orderId, 'order'), sourceSetId, replace, user), qa);
+}
+
+/** Limits of one parameter (order copy: QA; master template: Admin, checked in the service). */
+export async function saveQapParamAction(paramId: unknown, input: unknown) {
+  return write((user) => saveQapParam(toId(paramId, 'parameter'), obj(input), user), qa);
+}
+
+export async function saveQapLineSamplingAction(lineId: unknown, input: unknown) {
+  return write((user) => saveQapLineSampling(toId(lineId, 'line'), obj(input), user), qa);
+}
+
+export async function saveQapParamSettingAction(key: unknown, value: unknown) {
+  return write((user) => saveParamSetting(key, value, user), { roles: ADMIN_ROLES });
 }
