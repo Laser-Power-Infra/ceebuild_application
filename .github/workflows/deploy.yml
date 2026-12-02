@@ -106,8 +106,33 @@ jobs:
             Copy-Item $backup docker-compose.yml -Force -ErrorAction Stop
             Write-Host "Source now at $(git rev-parse --short HEAD): $(git log -1 --format=%s)"
 
+            # Free space first (unused build cache + dangling images only; running containers untouched),
+            # and show the disk state in the run summary.
+            docker builder prune -f 2>&1 | Out-Null
+            docker image prune -f 2>&1 | Out-Null
+            $df = (docker system df 2>&1 | Out-String) -replace "`r?`n", '%0A'
+            $free = (Get-PSDrive -PSProvider FileSystem | ForEach-Object { "$($_.Name): $([math]::Round($_.Free/1GB,1)) GB free" }) -join ', '
+            Write-Host "::notice title=Disk::$free%0A$df"
+
+            # Build separately so a build error reaches the run summary (annotation) with its last lines.
+            Write-Host "> docker compose build ceebuild-dashboard"
+            $buildLog = & docker compose build ceebuild-dashboard 2>&1 | ForEach-Object { "$_" }
+            $buildExit = $LASTEXITCODE
+            $buildLog | ForEach-Object { Write-Host $_ }
+            if ($buildExit -ne 0) {
+              $tail = ($buildLog | Select-Object -Last 40) -join '%0A'
+              Write-Host "::error title=docker compose build failed::$tail"
+              throw "docker compose build failed with exit code $buildExit"
+            }
+
             $before = Get-Date
-            Invoke-Checked docker @('compose', 'up', '-d', '--build', '--force-recreate', 'ceebuild-dashboard')
+            $upLog = & docker compose up -d --force-recreate ceebuild-dashboard 2>&1 | ForEach-Object { "$_" }
+            $upExit = $LASTEXITCODE
+            $upLog | ForEach-Object { Write-Host $_ }
+            if ($upExit -ne 0) {
+              Write-Host "::error title=docker compose up failed::$((($upLog | Select-Object -Last 30) -join '%0A'))"
+              throw "docker compose up failed with exit code $upExit"
+            }
 
             # The container must have restarted after this job began, and must answer /api/health.
             # Docker gives 9 decimals; .NET parses up to 7.
