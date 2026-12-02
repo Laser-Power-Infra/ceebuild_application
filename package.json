@@ -15,6 +15,7 @@
     "gmail-auth": "tsx scripts/gmail-auth.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.16.0",
     "@aws-sdk/client-s3": "^3.1130.0",
     "@base-ui/react": "^1.9.0",
     "@prisma/adapter-pg": "^7.10.1",

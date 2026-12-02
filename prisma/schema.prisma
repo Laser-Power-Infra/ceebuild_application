@@ -4272,3 +4272,263 @@ model InspectionReplyLog {
   @@index([requestKey])
   @@map("inspection_reply_log")
 }
+
+// ===== ASK CEEBUILD ASSISTANT + DEVELOPER FEEDBACK (02-12-2026) =====
+// Migration 20261203090000_ask_ceebuild. Logic: src/lib/assistant/*, server: src/modules/assistant/*.
+
+model AssistantSetting {
+  key           String   @id
+  value         String
+  note          String?
+  updatedByName String?  @map("updated_by_name")
+  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("assistant_settings")
+}
+
+model AssistantUserProfile {
+  userId        Int      @id @map("user_id")
+  // PRODUCTION | ACCOUNTS | PURCHASE | OFFICE | ADMIN (null = from role)
+  dept          String?
+  aiEnabled     Boolean  @default(false) @map("ai_enabled")
+  updatedByName String?  @map("updated_by_name")
+  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("assistant_user_profiles")
+}
+
+model AssistantConversation {
+  id        Int      @id @default(autoincrement())
+  userId    Int?     @map("user_id")
+  userName  String?  @map("user_name")
+  role      String?
+  dept      String?
+  page      String?
+  aiMode    Boolean  @default(false) @map("ai_mode")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  messages    AssistantMessage[]
+  attachments AssistantAttachment[]
+
+  @@index([userId, createdAt(sort: Desc)], map: "assistant_conversations_user_idx")
+  @@map("assistant_conversations")
+}
+
+model AssistantMessage {
+  id             Int                   @id @default(autoincrement())
+  conversationId Int                   @map("conversation_id")
+  conversation   AssistantConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  // USER | ASSISTANT
+  sender         String
+  // GUIDED | AI | SEARCH | SYSTEM
+  mode           String
+  questionKey    String?               @map("question_key")
+  text           String
+  answerJson     Json?                 @map("answer_json")
+  sources        Json                  @default("[]")
+  dataTime       DateTime?             @map("data_time") @db.Timestamptz(6)
+  answered       Boolean               @default(true)
+  selection      Json?
+  page           String?
+  lang           String?
+  inputTokens    Int?                  @map("input_tokens")
+  outputTokens   Int?                  @map("output_tokens")
+  userId         Int?                  @map("user_id")
+  dept           String?
+  createdAt      DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([conversationId, id], map: "assistant_messages_conv_idx")
+  @@index([createdAt], map: "assistant_messages_created_idx")
+  @@map("assistant_messages")
+}
+
+model AssistantAttachment {
+  id              Int                   @id @default(autoincrement())
+  conversationId  Int                   @map("conversation_id")
+  conversation    AssistantConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  fileName        String                @map("file_name")
+  contentType     String?               @map("content_type")
+  sizeBytes       Int?                  @map("size_bytes")
+  s3Key           String?               @map("s3_key")
+  // ATTACHED | STORED | DISCARDED
+  status          String                @default("ATTACHED")
+  recordTable     String?               @map("record_table")
+  recordId        Int?                  @map("record_id")
+  recordDocId     Int?                  @map("record_doc_id")
+  uploadedById    Int?                  @map("uploaded_by_id")
+  uploadedByName  String?               @map("uploaded_by_name")
+  confirmedByName String?               @map("confirmed_by_name")
+  confirmedAt     DateTime?             @map("confirmed_at") @db.Timestamptz(6)
+  createdAt       DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([conversationId], map: "assistant_attachments_conv_idx")
+  @@map("assistant_attachments")
+}
+
+model AssistantAdminQueue {
+  id             Int       @id @default(autoincrement())
+  userId         Int?      @map("user_id")
+  userName       String?   @map("user_name")
+  role           String?
+  dept           String?
+  question       String
+  page           String?
+  selection      Json?
+  // OPEN | ANSWERED | FAQ | CLOSED
+  status         String    @default("OPEN")
+  answer         String?
+  answeredByName String?   @map("answered_by_name")
+  answeredAt     DateTime? @map("answered_at") @db.Timestamptz(6)
+  faqId          Int?      @map("faq_id")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt      DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@index([status], map: "assistant_admin_queue_status_idx")
+  @@map("assistant_admin_queue")
+}
+
+model AssistantFaq {
+  id            Int      @id @default(autoincrement())
+  dept          String   @default("ALL")
+  question      String
+  keywords      String?
+  answer        String
+  active        Boolean  @default(true)
+  fromQueueId   Int?     @map("from_queue_id")
+  createdByName String?  @map("created_by_name")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("assistant_faq")
+}
+
+model AssistantGuide {
+  id        Int      @id @default(autoincrement())
+  slug      String   @unique
+  dept      String   @default("ALL")
+  title     String
+  section   String?
+  keywords  String?
+  body      String
+  link      String?
+  active    Boolean  @default(true)
+  updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("assistant_guides")
+}
+
+model DocChunk {
+  id         Int                      @id @default(autoincrement())
+  sourceType String                   @map("source_type")
+  sourceRef  String                   @map("source_ref")
+  title      String?
+  link       String?
+  chunkNo    Int                      @default(0) @map("chunk_no")
+  body       String
+  deptScope  String[]                 @default(["ALL"]) @map("dept_scope")
+  hasMoney   Boolean                  @default(false) @map("has_money")
+  docDate    DateTime?                @map("doc_date") @db.Timestamptz(6)
+  // Generated column (to_tsvector('simple', title || body)); searched with $queryRaw.
+  tsv        Unsupported("tsvector")?
+  indexedAt  DateTime                 @default(now()) @map("indexed_at") @db.Timestamptz(6)
+
+  @@unique([sourceType, sourceRef, chunkNo], map: "doc_chunks_ref_idx")
+  @@map("doc_chunks")
+}
+
+model AiSpendLedger {
+  id             Int      @id @default(autoincrement())
+  month          String
+  userId         Int?     @map("user_id")
+  userName       String?  @map("user_name")
+  conversationId Int?     @map("conversation_id")
+  model          String
+  inputTokens    Int      @default(0) @map("input_tokens")
+  outputTokens   Int      @default(0) @map("output_tokens")
+  costUsd        Decimal  @default(0) @map("cost_usd") @db.Decimal(12, 6)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([month], map: "ai_spend_ledger_month_idx")
+  @@map("ai_spend_ledger")
+}
+
+model AiSpendAlert {
+  id           Int      @id @default(autoincrement())
+  month        String
+  thresholdPct Int      @map("threshold_pct")
+  spendUsd     Decimal  @map("spend_usd") @db.Decimal(12, 4)
+  capUsd       Decimal  @map("cap_usd") @db.Decimal(12, 4)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([month, thresholdPct])
+  @@map("ai_spend_alerts")
+}
+
+model FeedbackItem {
+  id               Int       @id @default(autoincrement())
+  // BUG | CHANGE | FEATURE
+  type             String
+  title            String
+  page             String?
+  module           String?
+  steps            String?
+  expected         String?
+  actual           String?
+  description      String?
+  screenshotKey    String?   @map("screenshot_key")
+  screenshotName   String?   @map("screenshot_name")
+  userId           Int?      @map("user_id")
+  userName         String?   @map("user_name")
+  role             String?
+  dept             String?
+  similar          Json      @default("[]")
+  duplicateOfId    Int?      @map("duplicate_of_id")
+  proposedPriority String?   @map("proposed_priority")
+  priority         String?
+  targetDate       DateTime? @map("target_date") @db.Date
+  // SUBMITTED | NEEDS_DETAIL | REJECTED | MERGED | ACCEPTED | IN_PROGRESS | IN_TEST | RELEASED
+  status           String    @default("SUBMITTED")
+  adminRemark      String?   @map("admin_remark")
+  decidedByName    String?   @map("decided_by_name")
+  decidedAt        DateTime? @map("decided_at") @db.Timestamptz(6)
+  releaseNote      String?   @map("release_note")
+  releasedAt       DateTime? @map("released_at") @db.Timestamptz(6)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  deletedAt        DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  events FeedbackEvent[]
+
+  @@index([status], map: "feedback_items_status_idx")
+  @@map("feedback_items")
+}
+
+model FeedbackEvent {
+  id         Int          @id @default(autoincrement())
+  feedbackId Int          @map("feedback_id")
+  feedback   FeedbackItem @relation(fields: [feedbackId], references: [id], onDelete: Cascade)
+  fromStatus String?      @map("from_status")
+  toStatus   String       @map("to_status")
+  note       String?
+  byName     String?      @map("by_name")
+  createdAt  DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([feedbackId], map: "feedback_events_item_idx")
+  @@map("feedback_events")
+}
+
+model AppNotification {
+  id        Int       @id @default(autoincrement())
+  userId    Int       @map("user_id")
+  // FEEDBACK | ASK_ADMIN | AI_SPEND | OTHER
+  kind      String
+  title     String
+  body      String?
+  link      String?
+  readAt    DateTime? @map("read_at") @db.Timestamptz(6)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([userId, readAt], map: "app_notifications_user_idx")
+  @@map("app_notifications")
+}

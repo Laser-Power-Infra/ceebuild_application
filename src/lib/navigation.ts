@@ -2,6 +2,7 @@ import type { LucideIcon } from 'lucide-react';
 import {
   FileCheck,
   Archive,
+  Bot,
   Building,
   Calculator,
   ClipboardCheck,
@@ -149,6 +150,10 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: 'legacy', label: 'Legacy Data (past sheets)', icon: Archive, href: '/admin/legacy', sub: 'Legacy & logs' },
       { key: 'legacy-dispatch-po', label: 'Legacy Dispatch – Confirm PO', icon: FileCheck, href: '/admin/legacy/dispatch-po', sub: 'Legacy & logs' },
       { key: 'logs', label: 'Audit Log', icon: History, href: '/?tab=logs', tab: 'logs', sub: 'Legacy & logs' },
+      // Ask Ceebuild assistant (spec 7D, 02-12-2026): admin queue / FAQ / AI access / usage, Minmoy's backlog, release notes.
+      { key: 'assistant-admin', label: 'Ask Ceebuild – queue, FAQ, AI', icon: Bot, href: '/admin/assistant', roles: ['Admin'], sub: 'Assistant' },
+      { key: 'assistant-backlog', label: 'Development Backlog (feedback)', icon: ListChecks, href: '/admin/assistant?tab=backlog', roles: ['Admin'], sub: 'Assistant' },
+      { key: 'whats-new', label: "What's new (release notes)", icon: FileText, href: '/assistant/whats-new', sub: 'Assistant' },
     ],
   },
 ];
