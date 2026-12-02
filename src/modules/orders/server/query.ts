@@ -64,6 +64,7 @@ const REWORK_STATUS_SQL = Prisma.raw(
 export const STATUS_SQL = sql`(CASE
   WHEN o.cancel_status = 'SUPERSEDED' THEN 'Superseded'
   WHEN o.cancel_status = 'CANCELLED' THEN 'Cancelled'
+  WHEN o.cancel_status = 'SHORT_CLOSED' THEN 'Short-closed'
   -- Rework order (Puja 30-11): its own status until production / inspection / dispatch data exists,
   -- or once it is typed closed / cancelled.
   WHEN o.order_type = 'REWORK' AND (EXISTS (SELECT 1 FROM rework_orders rw WHERE rw.order_id = o.id AND rw.status IN ('CLOSED', 'CANCELLED'))

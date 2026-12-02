@@ -153,6 +153,11 @@ const NAV_CAPS: Record<string, Capability> = {
   'my-orders': 'production.view',
   'quality-registers': 'registers.view',
   execution: 'registers.view',
+  'galv-lots': 'registers.view',
+  'dormant-orders': 'orders.view',
+  customers: 'dockets.view',
+  'contractor-quality': 'vendors.view',
+  'legacy-dispatch-po': 'logs.view',
   'qa-instruments': 'production.view',
   'qa-ncr': 'production.view',
   'qa-checks': 'production.view',
@@ -215,6 +220,8 @@ const PAGE_CAPS: [prefix: string, cap: Capability][] = [
   ['/admin/costing', 'costing.view'],
   ['/admin/legacy', 'logs.view'], // legacy sheets incl. customer / dispatch data
   ['/admin/vendors', 'vendors.view'],
+  ['/admin/customers', 'dockets.view'], // customer master: GST, addresses, contacts
+  ['/admin/contractor-quality', 'vendors.view'],
   ['/api/vendor-notices', 'money.view'], // debit note PDFs
   ['/billing', 'billing.view'],
   ['/finance', 'billing.view'], // profit pages also check money.view

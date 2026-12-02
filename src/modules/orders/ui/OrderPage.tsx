@@ -138,7 +138,7 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
     flags.push({
       key: 'cancel',
       tone: 'red',
-      text: `${order.cancelStatus === 'SUPERSEDED' ? `Superseded by PO ${order.replacedByPo ?? '–'}` : 'Cancelled'} on ${order.cancelDate ?? '–'}${order.cancelReason ? ` · ${order.cancelReason.replace(/_/g, ' ').toLowerCase()}` : ''}${order.cancelNote ? ` · ${order.cancelNote}` : ''} · by ${order.cancelledByName ?? '–'}`,
+      text: `${order.cancelStatus === 'SUPERSEDED' ? `Superseded by PO ${order.replacedByPo ?? '–'}` : order.cancelStatus === 'SHORT_CLOSED' ? 'Short-closed' : 'Cancelled'} on ${order.cancelDate ?? '–'}${order.cancelReason ? ` · ${order.cancelReason.replace(/_/g, ' ').toLowerCase()}` : ''}${order.cancelNote ? ` · ${order.cancelNote}` : ''} · by ${order.cancelledByName ?? '–'}`,
     });
   if (!order.cancelStatus && order.cancelledMt) flags.push({ key: 'partcancel', tone: 'amber', text: `Partly cancelled: ${order.cancelledMt} MT taken off this order (Quoted MT is the balance).` });
   if (order.onHold)

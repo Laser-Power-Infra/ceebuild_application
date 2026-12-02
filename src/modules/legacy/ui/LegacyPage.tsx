@@ -96,7 +96,12 @@ export function LegacyPage({
         <Kpi label="Parties / aliases" value={`${masters.parties} / ${masters.aliases}`} />
         <Kpi label="Open differences" value={fmtNum(rules.reduce((a, r) => a + r.open, 0), 0)} tone="amber" />
         {history?.orders ? <Kpi label="Past orders (linked to app)" value={`${fmtNum(history.orders, 0)} (${fmtNum(history.linked ?? 0, 0)})`} /> : null}
-        {history?.dispatch ? <Kpi label="Dispatch lines – PO to be updated" value={`${fmtNum(history.dispatch, 0)} – ${fmtNum(history.po_to_update ?? 0, 0)}`} tone={history.po_to_update ? 'amber' : undefined} /> : null}
+        {history?.dispatch ? (
+          <a href="/admin/legacy/dispatch-po" title="Confirm the suggested PO or enter the customer PO (bulk)">
+            <Kpi label="Dispatch lines – PO to be updated (confirmed)" value={`${fmtNum(history.dispatch, 0)} – ${fmtNum(history.po_to_update ?? 0, 0)} (${fmtNum(history.po_confirmed ?? 0, 0)})`} tone={history.po_to_update ? 'amber' : undefined} />
+            <span className="mt-1 block text-[11px] font-semibold text-blue-700 underline">Confirm PO →</span>
+          </a>
+        ) : null}
         {history?.ob_provisional ? <Kpi label="JW opening balance provisional" value={fmtNum(history.ob_provisional, 0)} tone="amber" /> : null}
       </div>
       <div className="flex flex-wrap gap-1 border-b border-slate-200">
