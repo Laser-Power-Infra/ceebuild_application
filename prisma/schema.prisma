@@ -8040,3 +8040,226 @@ model DrawingGateOverride {
   @@index([orderId, markNo])
   @@map("drawing_gate_overrides")
 }
+
+// ===== PURCH: purchase extras, vendor GSTIN / grace, inspector register (02-12-2026 r3) =====
+model VendorRatingReview {
+  id           Int       @id @default(autoincrement())
+  partyId      Int       @map("party_id")
+  periodFrom   DateTime? @map("period_from") @db.Date
+  periodTo     DateTime? @map("period_to") @db.Date
+  ontimeScore  Decimal?  @map("ontime_score") @db.Decimal(6, 2)
+  qtyScore     Decimal?  @map("qty_score") @db.Decimal(6, 2)
+  dimsScore    Decimal?  @map("dims_score") @db.Decimal(6, 2)
+  tcScore      Decimal?  @map("tc_score") @db.Decimal(6, 2)
+  qualityScore Decimal?  @map("quality_score") @db.Decimal(6, 2)
+  priceScore   Decimal?  @map("price_score") @db.Decimal(6, 2)
+  score        Int?
+  // A | B | C | D (D = vendor on hold)
+  grade        String?
+  putOnHold    Boolean   @default(false) @map("put_on_hold")
+  remarks      String?
+  ratedByName  String?   @map("rated_by_name")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt    DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@index([partyId], map: "vendor_rating_reviews_party_idx")
+  @@map("vendor_rating_reviews")
+}
+
+model PurchaseAcceptanceRule {
+  id            Int       @id @default(autoincrement())
+  category      String
+  // null = category default; set = vendor-specific limits
+  partyId       Int?      @map("party_id")
+  excessPctMax  Decimal?  @map("excess_pct_max") @db.Decimal(8, 3)
+  shortPctMax   Decimal?  @map("short_pct_max") @db.Decimal(8, 3)
+  lengthAllowMm Int?      @map("length_allow_mm")
+  weightTolPct  Decimal?  @map("weight_tol_pct") @db.Decimal(8, 3)
+  tcMandatory   Boolean   @default(false) @map("tc_mandatory")
+  ratePerPo     Boolean   @default(true) @map("rate_per_po")
+  remarks       String?
+  pendingInput  Boolean   @default(false) @map("pending_input")
+  updatedByName String?   @map("updated_by_name")
+  updatedAt     DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@map("purchase_acceptance_rules")
+}
+
+model PurchaseReceiptCheck {
+  id            Int      @id @default(autoincrement())
+  proposalId    Int      @map("proposal_id")
+  ruleId        Int?     @map("rule_id")
+  orderedQty    Decimal? @map("ordered_qty") @db.Decimal(14, 3)
+  receivedQty   Decimal? @map("received_qty") @db.Decimal(14, 3)
+  lengthDevMm   Int?     @map("length_dev_mm")
+  weightDevPct  Decimal? @map("weight_dev_pct") @db.Decimal(8, 3)
+  tcReceived    Boolean? @map("tc_received")
+  poRate        Decimal? @map("po_rate") @db.Decimal(14, 2)
+  invoiceRate   Decimal? @map("invoice_rate") @db.Decimal(14, 2)
+  accepted      Boolean
+  failures      String[] @default([])
+  checkedByName String?  @map("checked_by_name")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([proposalId], map: "purchase_receipt_checks_prop_idx")
+  @@map("purchase_receipt_checks")
+}
+
+model PurchaseVendorAck {
+  id             Int       @id @default(autoincrement())
+  proposalId     Int       @map("proposal_id")
+  committedDate  DateTime? @map("committed_date") @db.Date
+  revisedDate    DateTime? @map("revised_date") @db.Date
+  revisionReason String?   @map("revision_reason")
+  // MAIL | WHATSAPP | PHONE | LETTER
+  ackMode        String?   @map("ack_mode")
+  ackRef         String?   @map("ack_ref")
+  fileKey        String?   @map("file_key")
+  fileName       String?   @map("file_name")
+  createdByName  String?   @map("created_by_name")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([proposalId], map: "purchase_vendor_acks_prop_idx")
+  @@map("purchase_vendor_acks")
+}
+
+model PurchaseCashBuy {
+  id             Int       @id @default(autoincrement())
+  buyNo          String    @unique(map: "purchase_cash_buys_no_key") @map("buy_no")
+  // EMERGENCY | SMALL_CASH
+  kind           String
+  buyDate        DateTime  @map("buy_date") @db.Date
+  vendorName     String?   @map("vendor_name")
+  vendorPartyId  Int?      @map("vendor_party_id")
+  category       String?
+  items          String
+  amount         Decimal   @db.Decimal(14, 2)
+  reason         String?
+  orderId        Int?      @map("order_id")
+  billFileKey    String?   @map("bill_file_key")
+  billFileName   String?   @map("bill_file_name")
+  // PENDING | APPROVED | REJECTED
+  status         String    @default("PENDING")
+  decidedByName  String?   @map("decided_by_name")
+  decidedAt      DateTime? @map("decided_at") @db.Timestamptz(6)
+  decisionRemark String?   @map("decision_remark")
+  createdByName  String?   @map("created_by_name")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt      DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@map("purchase_cash_buys")
+}
+
+model VendorSuggestion {
+  id             Int       @id @default(autoincrement())
+  category       String
+  itemText       String?   @map("item_text")
+  name           String
+  city           String?
+  state          String?
+  gstin          String?
+  gstinOk        Boolean   @default(false) @map("gstin_ok")
+  millAuthorised Boolean?  @map("mill_authorised")
+  sourceUrl      String?   @map("source_url")
+  reason         String?
+  // SUGGESTED | PROBATION | REJECTED | EXCLUDED
+  status         String    @default("SUGGESTED")
+  partyId        Int?      @map("party_id")
+  probationTill  DateTime? @map("probation_till") @db.Date
+  createdByName  String?   @map("created_by_name")
+  decidedByName  String?   @map("decided_by_name")
+  decidedAt      DateTime? @map("decided_at") @db.Timestamptz(6)
+  decisionRemark String?   @map("decision_remark")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@map("vendor_suggestions")
+}
+
+model VendorExclusion {
+  id            Int       @id @default(autoincrement())
+  name          String
+  gstin         String?
+  reason        String?
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@map("vendor_exclusions")
+}
+
+model VendorGstCheck {
+  id              Int      @id @default(autoincrement())
+  partyId         Int      @map("party_id")
+  gstin           String
+  formatOk        Boolean  @default(false) @map("format_ok")
+  checksumOk      Boolean  @default(false) @map("checksum_ok")
+  portalVerified  Boolean  @default(false) @map("portal_verified")
+  portalLegalName String?  @map("portal_legal_name")
+  portalTradeName String?  @map("portal_trade_name")
+  portalStatus    String?  @map("portal_status")
+  mismatches      String[] @default([])
+  fileKey         String?  @map("file_key")
+  fileName        String?  @map("file_name")
+  verifiedByName  String?  @map("verified_by_name")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([partyId], map: "vendor_gst_checks_party_idx")
+  @@map("vendor_gst_checks")
+}
+
+model VendorDocGrace {
+  partyId       Int      @id @map("party_id")
+  startedOn     DateTime @map("started_on") @db.Date
+  endsOn        DateTime @map("ends_on") @db.Date
+  reason        String?
+  createdByName String?  @map("created_by_name")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@map("vendor_doc_grace")
+}
+
+model InspectionInspector {
+  id            Int       @id @default(autoincrement())
+  agency        String
+  name          String
+  designation   String?
+  mobile        String?
+  email         String?
+  idNo          String?   @map("id_no")
+  remarks       String?
+  active        Boolean   @default(true)
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@map("inspection_inspectors")
+}
+
+model InspectionNomination {
+  id             Int       @id @default(autoincrement())
+  orderId        Int       @map("order_id")
+  callId         Int?      @map("call_id")
+  agency         String
+  inspectorId    Int?      @map("inspector_id")
+  inspectorName  String    @map("inspector_name")
+  letterNo       String?   @map("letter_no")
+  letterDate     DateTime? @map("letter_date") @db.Date
+  inspectionFrom DateTime? @map("inspection_from") @db.Date
+  inspectionTo   DateTime? @map("inspection_to") @db.Date
+  place          String?
+  // UPLOADED | THREAD | QC_ENTRY
+  source         String
+  threadRef      String?   @map("thread_ref")
+  fileKey        String?   @map("file_key")
+  fileName       String?   @map("file_name")
+  aiRead         Boolean   @default(false) @map("ai_read")
+  remarks        String?
+  createdByName  String?   @map("created_by_name")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt      DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@index([orderId], map: "inspection_nominations_order_idx")
+  @@map("inspection_nominations")
+}

@@ -34,6 +34,7 @@ import { ChangeDocket } from './ChangeDocket';
 import { CancelOrder } from './CancelOrder';
 import { clientLabel, orderRefFlags, projectRef } from '@/lib/orders/clientRef';
 import { InspectionCallsPanel } from '@/modules/inspection/ui/InspectionCallsPanel';
+import { NominationsPanel } from '@/modules/inspection/ui/NominationsPanel';
 import { ParentReworks, ReworkPanel } from '@/modules/rework/ui/ReworkPanel';
 import { REWORK_ORDER_STATUSES } from '../columns';
 import { RequestCancelButtons } from '@/modules/approvalRequests/ui/RequestCancelButtons';
@@ -377,6 +378,7 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
             }}
           />
         )}
+        {tab === 'inspection' && <NominationsPanel orderId={order.id} role={role} />}
         {(tab === 'dispatch' || tab === 'di') && <SupplyHoldNote orderId={order.id} context="dispatch" />}
         {REGISTER_TABS.includes(tab) && (
           <RegisterTable key={tab === 'inspection' ? `${tab}-${inspTick}` : tab} register={tab as RegisterKey} orderId={order.id} role={role} onChanged={reloadOrder} />

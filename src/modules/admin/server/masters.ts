@@ -5,6 +5,8 @@ import type { AuthUser } from '@/lib/auth/server';
 import { vendorPoAllowed } from '@/lib/admin/assets';
 import { d10, isoDate, logEdit, obj, str } from '@/modules/registers/server/parse';
 import { getSettings } from './settings';
+import { applyDocsGrace } from '@/lib/admin/gstin';
+import { gstReasons, vendorCheckMaps } from './vendorChecks';
 
 // Company profile, people (employee) master and vendor approval (spec 7C: "Admin panel is the only place
 // for masters: company profile, all masters, employee master, vendor approval master with statutory
@@ -109,11 +111,12 @@ const today = () => new Date().toISOString().slice(0, 10);
 const requiredDocs = (s: Record<string, string>) => s.VENDOR_REQUIRED_DOCS.split(/[,\s]+/).filter(Boolean);
 
 export async function listVendorApprovals() {
-  const [parties, approvals, docs, s] = await Promise.all([
+  const [parties, approvals, docs, s, extra] = await Promise.all([
     prisma.partyMaster.findMany({ where: { OR: [{ vendorCode: { not: null } }, { vendorTypes: { isEmpty: false } }] }, orderBy: { name: 'asc' }, select: { id: true, name: true, vendorCode: true, vendorTypes: true, vendorStatus: true, gstNo: true, panNo: true, state: true } }),
     prisma.vendorApproval.findMany(),
     prisma.vendorComplianceDoc.findMany({ select: { partyId: true, docType: true, validTo: true } }),
     getSettings(),
+    vendorCheckMaps(),
   ]);
   const A = new Map(approvals.map((a) => [a.partyId, a]));
   const req = requiredDocs(s);
@@ -123,7 +126,11 @@ export async function listVendorApprovals() {
     rows: parties.map((p) => {
       const a = A.get(p.id);
       const pd = docs.filter((d) => d.partyId === p.id).map((d) => ({ docType: d.docType, validTo: d10(d.validTo) }));
-      const check = vendorPoAllowed({ status: a?.status ?? null, validTill: d10(a?.validTill), vendorStatus: p.vendorStatus, gstNo: p.gstNo, panNo: p.panNo, docs: pd }, req, t);
+      const raw = vendorPoAllowed({ status: a?.status ?? null, validTill: d10(a?.validTill), vendorStatus: p.vendorStatus, gstNo: p.gstNo, panNo: p.panNo, docs: pd }, req, t);
+      // r3: GSTIN checksum / portal mismatches block; missing documents wait while the grace runs.
+      const gst = extra.gst.get(p.id);
+      const graceEndsOn = extra.grace.get(p.id) ?? null;
+      const check = applyDocsGrace([...raw.reasons, ...gstReasons(p.gstNo, gst)], graceEndsOn, t);
       return {
         partyId: p.id,
         name: p.name,
@@ -131,6 +138,7 @@ export async function listVendorApprovals() {
         vendorTypes: p.vendorTypes,
         state: p.state,
         vendorStatus: p.vendorStatus,
+        gstNo: p.gstNo,
         status: a?.status ?? 'PENDING',
         validTill: d10(a?.validTill),
         decidedByName: a?.decidedByName ?? null,
@@ -139,6 +147,10 @@ export async function listVendorApprovals() {
         docs: pd,
         poAllowed: check.ok,
         reasons: check.reasons,
+        docsPending: check.pending,
+        docReasons: raw.reasons.filter((r) => / (missing|expired)$/.test(r)),
+        graceEndsOn,
+        gst: gst ?? null,
       };
     }),
   };
@@ -155,8 +167,11 @@ export async function decideVendor(partyId: number, input: unknown, user: AuthUs
     const list = await listVendorApprovals();
     const row = list.rows.find((r) => r.partyId === partyId);
     if (!row) throw new UserError('Vendor not found.');
-    const docIssues = row.reasons.filter((r) => /missing|expired/.test(r) && !/approval/i.test(r));
+    const docIssues = row.docReasons;
     if (docIssues.length) throw new UserError(`Statutory documents incomplete: ${docIssues.join(', ')}. Upload them on the vendor page first.`);
+    const gstIssues = row.reasons.filter((r) => /^GST/.test(r));
+    if (gstIssues.length) throw new UserError(`${gstIssues.join('; ')} – correct the vendor master or re-check on the GST portal first.`);
+    if (row.gstNo && !row.gst?.portalVerified) throw new UserError('Verify the GSTIN on the GST portal first ("GSTIN check" on this page).');
   }
   const before = await prisma.vendorApproval.findUnique({ where: { partyId } });
   await prisma.$transaction(async (tx) => {
@@ -175,14 +190,16 @@ export async function decideVendor(partyId: number, input: unknown, user: AuthUs
  * table does not exist yet (migration not applied).
  */
 export async function assertVendorApprovedForPo(partyId: number): Promise<void> {
-  const [p, a, docs, s] = await Promise.all([
+  const [p, a, docs, s, extra] = await Promise.all([
     prisma.partyMaster.findUnique({ where: { id: partyId }, select: { name: true, vendorStatus: true, gstNo: true, panNo: true } }),
     prisma.vendorApproval.findUnique({ where: { partyId } }).catch(() => undefined),
     prisma.vendorComplianceDoc.findMany({ where: { partyId }, select: { docType: true, validTo: true } }),
     getSettings(),
+    vendorCheckMaps(),
   ]);
   if (a === undefined) return;
   if (!p) throw new UserError('Vendor not found.');
-  const r = vendorPoAllowed({ status: a?.status ?? null, validTill: d10(a?.validTill), vendorStatus: p.vendorStatus, gstNo: p.gstNo, panNo: p.panNo, docs: docs.map((d) => ({ docType: d.docType, validTo: d10(d.validTo) })) }, requiredDocs(s), today());
+  const raw = vendorPoAllowed({ status: a?.status ?? null, validTill: d10(a?.validTill), vendorStatus: p.vendorStatus, gstNo: p.gstNo, panNo: p.panNo, docs: docs.map((d) => ({ docType: d.docType, validTo: d10(d.validTo) })) }, requiredDocs(s), today());
+  const r = applyDocsGrace([...raw.reasons, ...gstReasons(p.gstNo, extra.gst.get(partyId))], extra.grace.get(partyId) ?? null, today());
   if (!r.ok) throw new UserError(`No PO without vendor approval – ${p.name}: ${r.reasons.join('; ')}.`);
 }

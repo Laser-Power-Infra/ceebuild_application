@@ -172,6 +172,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: 'qa-ncr', label: 'NCR Register (F-10)', icon: Ruler, href: '/production/ncr' },
       { key: 'qa-checks', label: 'QA Check Lines (limits)', icon: Ruler, href: '/production/qa-checks' },
       { key: 'mill-tc', label: 'Mill TCs (RM inward)', icon: FileCheck, href: '/quality/tc' },
+      { key: 'inspectors', label: 'Inspector register', icon: ClipboardCheck, href: '/quality/inspectors' },
     ],
   },
   {
