@@ -8,6 +8,8 @@
  *  - Viewer      view everything (read-only).
  *  - Production  production in-charge (Satya Nayak): edits the shop-floor records only, sees orders
  *                without money, no quotation / costing / billing / audit log / users.
+ *  - Accounts    the accountant (02-12-2026): views everything an office user sees, edits billing and the
+ *                Accounts area (banking, payment plan as maker, statutory, cash flow); Puja (Admin) approves.
  *  - Guest       not signed in. Viewing is public (src/proxy.ts), so a guest sees what a Viewer sees.
  *
  * Writes default to Admin + User (write() in src/lib/actionResult.ts): an action opens to Production
@@ -17,12 +19,13 @@ import type { Role } from './session';
 
 export type AppRole = Role | 'Guest';
 
-const ALL: readonly AppRole[] = ['Admin', 'User', 'Viewer', 'Production', 'Guest'];
-const NOT_PRODUCTION: readonly AppRole[] = ['Admin', 'User', 'Viewer', 'Guest'];
+const ALL: readonly AppRole[] = ['Admin', 'User', 'Viewer', 'Production', 'Accounts', 'Guest'];
+const NOT_PRODUCTION: readonly AppRole[] = ['Admin', 'User', 'Viewer', 'Accounts', 'Guest'];
 const EDITORS: readonly AppRole[] = ['Admin', 'User'];
 const SHOP_FLOOR: readonly AppRole[] = ['Admin', 'User', 'Production'];
 const ADMIN: readonly AppRole[] = ['Admin'];
-const SIGNED_IN: readonly AppRole[] = ['Admin', 'User', 'Viewer', 'Production'];
+const SIGNED_IN: readonly AppRole[] = ['Admin', 'User', 'Viewer', 'Production', 'Accounts'];
+const ACCOUNTS_EDITORS: readonly AppRole[] = ['Admin', 'User', 'Accounts'];
 const VALIDATORS: readonly AppRole[] = ['Admin', 'Production'];
 
 export const CAPABILITIES = {
@@ -75,7 +78,9 @@ export const CAPABILITIES = {
   'dispatch.edit': EDITORS,
   'dockets.edit': EDITORS,
   'costing.edit': EDITORS,
-  'billing.edit': EDITORS,
+  'billing.edit': ACCOUNTS_EDITORS, // invoices, collections, PBG / LC (Accounts role too)
+  'accounts.edit': ACCOUNTS_EDITORS, // Accounts area: banking registers, payment plan (maker), statutory, budget, cash flow, group recon
+  'accounts.approve': ADMIN, // weekly payment plan / budget approval (checker = Puja), Accounts settings
 
   // ---- Admin only (approvals Production can only request)
   'machines.edit': ADMIN, // machine master incl. rates
@@ -163,6 +168,14 @@ const NAV_CAPS: Record<string, Capability> = {
   'qa-ncr': 'production.view',
   'qa-checks': 'production.view',
   billing: 'billing.view',
+  accounts: 'billing.view',
+  'accounts-payments': 'billing.view',
+  'accounts-banking': 'billing.view',
+  'accounts-cashflow': 'billing.view',
+  'accounts-budget': 'billing.view',
+  'accounts-statutory': 'billing.view',
+  'accounts-group': 'billing.view',
+  'accounts-settings': 'billing.view',
   'costing-master': 'costing.view',
   drawings: 'drawings.view',
   'legacy-files': 'drawings.view',
@@ -187,6 +200,8 @@ const ROLE_VIEWS: Record<string, RoleView> = {
   Production: { sections: ['factory', 'quality'], strict: true },
   User: { sections: ['home', 'orders'], strict: false },
   Viewer: { sections: ['home', 'orders'], strict: false },
+  // Accounts (02-12-2026): Orders (billing + the Accounts area) first, the rest under "More sections".
+  Accounts: { sections: ['orders', 'admin'], strict: false },
 };
 /** Sidebar sections (NavGroup.key) `role` works in; sections null = all. */
 export function navSectionsFor(role: string | null | undefined): RoleView {
@@ -225,6 +240,7 @@ const PAGE_CAPS: [prefix: string, cap: Capability][] = [
   ['/admin/contractor-quality', 'vendors.view'],
   ['/api/vendor-notices', 'money.view'], // debit note PDFs
   ['/billing', 'billing.view'],
+  ['/accounts', 'billing.view'], // Accounts area (02-12-2026); money pages, never Production
   ['/finance', 'billing.view'], // profit pages also check money.view
   ['/orders/new', 'po.view'],
   ['/api/dockets', 'dockets.view'],

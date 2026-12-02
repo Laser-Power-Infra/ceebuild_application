@@ -4272,3 +4272,402 @@ model InspectionReplyLog {
   @@index([requestKey])
   @@map("inspection_reply_log")
 }
+
+// ===== ACCOUNTS, BANKING, BUDGET, CASH FLOW, STATUTORY, INTER-COMPANY (02-12-2026) =====
+// Migration 20261203050000_accounts_banking_cashflow. No bank account numbers anywhere. order_id columns are plain
+// integers (no relation on Order). Logic: src/lib/accounts, server: src/modules/accounts, pages: /accounts/*.
+
+model AccSetting {
+  key           String   @id
+  label         String
+  numValue      Decimal? @map("num_value") @db.Decimal(18, 4)
+  textValue     String?  @map("text_value")
+  unit          String?
+  pendingInput  Boolean  @default(false) @map("pending_input")
+  note          String?
+  updatedByName String?  @map("updated_by_name")
+  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("acc_settings")
+}
+
+model AccBankAccount {
+  id              Int       @id @default(autoincrement())
+  name            String
+  bank            String
+  // CURRENT | CC | OD | TERM_LOAN | WCDL
+  kind            String    @default("CURRENT")
+  sanctionedLimit Decimal?  @map("sanctioned_limit") @db.Decimal(16, 2)
+  interestPct     Decimal?  @map("interest_pct") @db.Decimal(8, 3)
+  emiAmount       Decimal?  @map("emi_amount") @db.Decimal(16, 2)
+  emiDay          Int?      @map("emi_day")
+  limitExpiry     DateTime? @map("limit_expiry") @db.Date
+  tallyLedger     String?   @map("tally_ledger")
+  active          Boolean   @default(true)
+  remarks         String?
+  createdByName   String?   @map("created_by_name")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt       DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@map("acc_bank_accounts")
+}
+
+model AccBankBalance {
+  id            Int      @id @default(autoincrement())
+  bankAccountId Int      @map("bank_account_id")
+  asOf          DateTime @map("as_of") @db.Date
+  balance       Decimal  @db.Decimal(16, 2)
+  source        String   @default("MANUAL")
+  remarks       String?
+  createdByName String?  @map("created_by_name")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([bankAccountId, asOf], map: "acc_bank_balances_key")
+  @@map("acc_bank_balances")
+}
+
+model AccBankInstrument {
+  id              Int       @id @default(autoincrement())
+  // BG | PBG | ABG | LC_RECEIVED | LC_OPENED | BOE | BILL_DISCOUNT | MSME_VBD
+  kind            String
+  orderId         Int?      @map("order_id")
+  orderSecurityId Int?      @map("order_security_id")
+  parentId        Int?      @map("parent_id")
+  refNo           String?   @map("ref_no")
+  bank            String?
+  bankAccountId   Int?      @map("bank_account_id")
+  counterparty    String?
+  amount          Decimal   @default(0) @db.Decimal(16, 2)
+  marginAmount    Decimal?  @map("margin_amount") @db.Decimal(16, 2)
+  issueDate       DateTime? @map("issue_date") @db.Date
+  expiryDate      DateTime? @map("expiry_date") @db.Date
+  claimExpiryDate DateTime? @map("claim_expiry_date") @db.Date
+  dueDate         DateTime? @map("due_date") @db.Date
+  fundDate        DateTime? @map("fund_date") @db.Date
+  // ACTIVE | PENDING | EXTENSION_PENDING | SUBMITTED | ACCEPTED | FUNDED | RELEASED | CLAIMED | CLOSED
+  status          String    @default("ACTIVE")
+  // BOE: NOT_SUBMITTED | SUBMITTED | ACCEPTED | DISCREPANT | PAID
+  boeStatus       String?   @map("boe_status")
+  placeholder     Boolean   @default(false)
+  followUpOwner   String?   @map("follow_up_owner")
+  followUpDue     DateTime? @map("follow_up_due") @db.Timestamptz(6)
+  followUpNote    String?   @map("follow_up_note")
+  remarks         String?
+  createdByName   String?   @map("created_by_name")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  deletedAt       DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@index([orderId], map: "acc_bank_instruments_order_idx")
+  @@index([parentId], map: "acc_bank_instruments_parent_idx")
+  @@map("acc_bank_instruments")
+}
+
+model AccBankCharge {
+  id            Int       @id @default(autoincrement())
+  chargeDate    DateTime  @map("charge_date") @db.Date
+  bankAccountId Int?      @map("bank_account_id")
+  instrumentId  Int?      @map("instrument_id")
+  orderId       Int?      @map("order_id")
+  kind          String    @default("OTHER")
+  amount        Decimal   @db.Decimal(16, 2)
+  gstAmount     Decimal?  @map("gst_amount") @db.Decimal(16, 2)
+  narration     String?
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@index([orderId], map: "acc_bank_charges_order_idx")
+  @@map("acc_bank_charges")
+}
+
+model AccBankStatementLine {
+  id            Int       @id @default(autoincrement())
+  bankAccountId Int       @map("bank_account_id")
+  txnDate       DateTime  @map("txn_date") @db.Date
+  narration     String?
+  ref           String?
+  debit         Decimal?  @db.Decimal(16, 2)
+  credit        Decimal?  @db.Decimal(16, 2)
+  // UNMATCHED | MATCHED | EXPLAINED
+  status        String    @default("UNMATCHED")
+  matchedKind   String?   @map("matched_kind")
+  matchedRef    String?   @map("matched_ref")
+  remark        String?
+  importBatch   String?   @map("import_batch")
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@index([bankAccountId, txnDate], map: "acc_bank_statement_lines_acct_idx")
+  @@map("acc_bank_statement_lines")
+}
+
+model AccPaymentPlan {
+  id             Int       @id @default(autoincrement())
+  weekStart      DateTime  @map("week_start") @db.Date
+  // DRAFT | SUBMITTED | APPROVED | REJECTED
+  status         String    @default("DRAFT")
+  preparedByName String?   @map("prepared_by_name")
+  preparedById   Int?      @map("prepared_by_id")
+  submittedAt    DateTime? @map("submitted_at") @db.Timestamptz(6)
+  approvedByName String?   @map("approved_by_name")
+  approvedAt     DateTime? @map("approved_at") @db.Timestamptz(6)
+  decisionRemark String?   @map("decision_remark")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  lines AccPaymentPlanLine[]
+
+  @@unique([weekStart], map: "acc_payment_plans_week_key")
+  @@map("acc_payment_plans")
+}
+
+model AccPaymentPlanLine {
+  id             Int            @id @default(autoincrement())
+  planId         Int            @map("plan_id")
+  plan           AccPaymentPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+  party          String
+  billRef        String?        @map("bill_ref")
+  billDate       DateTime?      @map("bill_date") @db.Date
+  dueDate        DateTime?      @map("due_date") @db.Date
+  category       String         @default("SUPPLIER")
+  amountDue      Decimal?       @map("amount_due") @db.Decimal(16, 2)
+  proposedAmount Decimal        @map("proposed_amount") @db.Decimal(16, 2)
+  approvedAmount Decimal?       @map("approved_amount") @db.Decimal(16, 2)
+  threeWayStatus String?        @map("three_way_status")
+  priority       String         @default("NORMAL")
+  paidDate       DateTime?      @map("paid_date") @db.Date
+  paidAmount     Decimal?       @map("paid_amount") @db.Decimal(16, 2)
+  remarks        String?
+  deletedAt      DateTime?      @map("deleted_at") @db.Timestamptz(6)
+
+  @@index([planId], map: "acc_payment_plan_lines_plan_idx")
+  @@map("acc_payment_plan_lines")
+}
+
+model AccBudgetLine {
+  id            Int       @id @default(autoincrement())
+  fy            String
+  version       String    @default("BUDGET")
+  month         DateTime  @db.Date
+  // SALES | RM | CONVERSION | JOBWORK | OVERHEAD | CAPEX
+  head          String
+  segment       String    @default("")
+  amount        Decimal?  @db.Decimal(16, 2)
+  qtyMt         Decimal?  @map("qty_mt") @db.Decimal(14, 3)
+  remarks       String?
+  updatedByName String?   @map("updated_by_name")
+  updatedAt     DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@unique([fy, version, month, head, segment], map: "acc_budget_lines_key")
+  @@map("acc_budget_lines")
+}
+
+model AccBudgetVersion {
+  id             Int       @id @default(autoincrement())
+  fy             String
+  version        String
+  status         String    @default("DRAFT")
+  approvedByName String?   @map("approved_by_name")
+  approvedAt     DateTime? @map("approved_at") @db.Timestamptz(6)
+  remarks        String?
+
+  @@unique([fy, version], map: "acc_budget_versions_key")
+  @@map("acc_budget_versions")
+}
+
+model AccCashItem {
+  id            Int       @id @default(autoincrement())
+  itemDate      DateTime  @map("item_date") @db.Date
+  // IN | OUT
+  direction     String
+  category      String
+  party         String?
+  amount        Decimal   @db.Decimal(16, 2)
+  // NONE | WEEKLY | MONTHLY
+  recurrence    String    @default("NONE")
+  untilDate     DateTime? @map("until_date") @db.Date
+  // ALL | BASE | BEST | WORST
+  scenario      String    @default("ALL")
+  remarks       String?
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@map("acc_cash_items")
+}
+
+model AccCashSnapshot {
+  id            Int      @id @default(autoincrement())
+  weekStart     DateTime @map("week_start") @db.Date
+  scenario      String   @default("BASE")
+  opening       Decimal? @db.Decimal(16, 2)
+  weeks         Json     @default("[]")
+  createdByName String?  @map("created_by_name")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([weekStart, scenario], map: "acc_cash_snapshots_key")
+  @@map("acc_cash_snapshots")
+}
+
+model AccLicence {
+  id            Int       @id @default(autoincrement())
+  // LICENCE | REGISTRATION | CERTIFICATION
+  category      String    @default("LICENCE")
+  name          String
+  authority     String?
+  licenceNo     String?   @map("licence_no")
+  issueDate     DateTime? @map("issue_date") @db.Date
+  expiryDate    DateTime? @map("expiry_date") @db.Date
+  owner         String?
+  renewalSteps  String?   @map("renewal_steps")
+  fileKey       String?   @map("file_key")
+  fileName      String?   @map("file_name")
+  remarks       String?
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@map("acc_licences")
+}
+
+model AccInsurancePolicy {
+  id            Int       @id @default(autoincrement())
+  // FIRE | STOCK | STOCK_GALVANISER | TRANSIT | WC_OWN | WC_CONTRACT | LIABILITY | VEHICLE | OTHER
+  kind          String
+  insurer       String?
+  policyNo      String?   @map("policy_no")
+  sumInsured    Decimal?  @map("sum_insured") @db.Decimal(16, 2)
+  premium       Decimal?  @db.Decimal(16, 2)
+  startDate     DateTime? @map("start_date") @db.Date
+  expiryDate    DateTime? @map("expiry_date") @db.Date
+  location      String?
+  transitLimit  Decimal?  @map("transit_limit") @db.Decimal(16, 2)
+  owner         String?
+  fileKey       String?   @map("file_key")
+  fileName      String?   @map("file_name")
+  remarks       String?
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@map("acc_insurance_policies")
+}
+
+model AccInsuranceValueCheck {
+  id            Int      @id @default(autoincrement())
+  policyId      Int      @map("policy_id")
+  month         DateTime @db.Date
+  valueAtRisk   Decimal  @map("value_at_risk") @db.Decimal(16, 2)
+  basis         String?
+  createdByName String?  @map("created_by_name")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([policyId, month], map: "acc_insurance_value_checks_key")
+  @@map("acc_insurance_value_checks")
+}
+
+model AccInsuranceClaim {
+  id            Int       @id @default(autoincrement())
+  policyId      Int       @map("policy_id")
+  claimDate     DateTime  @map("claim_date") @db.Date
+  incident      String
+  orderId       Int?      @map("order_id")
+  amountClaimed Decimal?  @map("amount_claimed") @db.Decimal(16, 2)
+  amountSettled Decimal?  @map("amount_settled") @db.Decimal(16, 2)
+  // OPEN | SURVEY | SUBMITTED | SETTLED | REJECTED
+  status        String    @default("OPEN")
+  settledDate   DateTime? @map("settled_date") @db.Date
+  remarks       String?
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@map("acc_insurance_claims")
+}
+
+model AccComplianceItem {
+  id        Int      @id @default(autoincrement())
+  code      String   @unique
+  name      String
+  // MONTHLY | QUARTERLY | HALF_YEARLY | YEARLY
+  frequency String
+  dueDay    Int      @map("due_day")
+  // comma list of months (1-12) for non-monthly items
+  dueMonths String?  @map("due_months")
+  owner     String?
+  estAmount Decimal? @map("est_amount") @db.Decimal(16, 2)
+  active    Boolean  @default(true)
+  remarks   String?
+
+  @@map("acc_compliance_items")
+}
+
+model AccComplianceFiling {
+  id            Int       @id @default(autoincrement())
+  itemId        Int       @map("item_id")
+  period        String
+  dueDate       DateTime  @map("due_date") @db.Date
+  filedOn       DateTime? @map("filed_on") @db.Date
+  ackNo         String?   @map("ack_no")
+  amount        Decimal?  @db.Decimal(16, 2)
+  remarks       String?
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([itemId, period], map: "acc_compliance_filings_key")
+  @@map("acc_compliance_filings")
+}
+
+model AccGroupCompany {
+  id            Int      @id @default(autoincrement())
+  code          String   @unique
+  name          String
+  gstin         String?
+  pricingBasis  String?  @map("pricing_basis")
+  minVaPct      Decimal? @map("min_va_pct") @db.Decimal(6, 2)
+  // comma list of names used in Tally / app for this company
+  aliases       String?
+  active        Boolean  @default(true)
+  remarks       String?
+  updatedByName String?  @map("updated_by_name")
+  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("acc_group_companies")
+}
+
+model AccGroupRecon {
+  id            Int      @id @default(autoincrement())
+  companyId     Int      @map("company_id")
+  month         DateTime @db.Date
+  appBalance    Decimal? @map("app_balance") @db.Decimal(16, 2)
+  tallyBalance  Decimal? @map("tally_balance") @db.Decimal(16, 2)
+  theirBalance  Decimal? @map("their_balance") @db.Decimal(16, 2)
+  // OPEN | MATCHED | DIFFERENCE_EXPLAINED
+  status        String   @default("OPEN")
+  remarks       String?
+  createdByName String?  @map("created_by_name")
+  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([companyId, month], map: "acc_group_recons_key")
+  @@map("acc_group_recons")
+}
+
+model AccGroupPriceCheck {
+  id            Int      @id @default(autoincrement())
+  companyId     Int      @map("company_id")
+  ref           String?
+  item          String?
+  rate          Decimal  @db.Decimal(14, 4)
+  costPerUnit   Decimal? @map("cost_per_unit") @db.Decimal(14, 4)
+  basisRate     Decimal? @map("basis_rate") @db.Decimal(14, 4)
+  vaPct         Decimal? @map("va_pct") @db.Decimal(8, 2)
+  result        String
+  remarks       String?
+  createdByName String?  @map("created_by_name")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@map("acc_group_price_checks")
+}
