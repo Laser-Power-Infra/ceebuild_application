@@ -306,6 +306,7 @@ const PAGE_CAPS: [prefix: string, cap: Capability][] = [
   ['/admin/customers', 'dockets.view'], // customer master: GST, addresses, contacts
   ['/admin/contractor-quality', 'vendors.view'],
   ['/home/approvals', 'approvals.view'],
+  ['/approvals', 'approvals.view'], // APR-01 route (UI templates rev 1)
   ['/admin/approval-matrix', 'approvals.view'],
   ['/admin/audit', 'logs.view'],
   ['/admin/leakage', 'controls.view'],

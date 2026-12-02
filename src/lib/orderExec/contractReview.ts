@@ -144,6 +144,19 @@ export function submitProblem(rows: { label: string; decision: string | null; fi
   return null;
 }
 
+/**
+ * "AI check" column (ORD-02, UI templates rev 1): what the PO read (AI) found for one row – PO value
+ * against our standard. Silent PO = "Not stated in PO"; a proposed request / objection = "Differs from
+ * standard"; an unreadable value = "Check wording"; else "Matches standard".
+ */
+export function aiCheck(row: { poValue: string | null; aiComment: string | null }): { label: string; tone: 'green' | 'amber' | 'red' } {
+  const c = txt(row.aiComment);
+  if (/not readable|to be confirmed/i.test(c)) return { label: 'Check wording', tone: 'amber' };
+  if (!txt(row.poValue)) return { label: 'Not stated in PO', tone: 'amber' };
+  if (/we request|we propose|not achievable|above our|our standard is|confirm price/i.test(c)) return { label: 'Differs from standard', tone: 'red' };
+  return { label: 'Matches standard', tone: 'green' };
+}
+
 /** Paragraphs of the deviation letter (only Reject / Deviation rows). */
 export function deviationPoints(rows: { label: string; poValue: string | null; decision: string | null; finalComment: string | null; aiComment: string | null }[]): string[] {
   return rows

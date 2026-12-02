@@ -1,7 +1,8 @@
 import Link from 'next/link';
 import { pageRequires } from '@/lib/useCanEdit';
 import { getSessionUser } from '@/lib/auth/server';
-import { can } from '@/lib/auth/permissions';
+import { can, pathCapability } from '@/lib/auth/permissions';
+import { ADMIN_TEMPLATE_LINKS } from '@/lib/ui/officeTemplates';
 import { ADMIN_GROUPS, visibleEntries } from '@/lib/admin/registry';
 import { isVaultOwner } from '@/modules/admin/server/settings';
 import { prisma } from '@/lib/prisma';
@@ -19,7 +20,7 @@ export default async function AdminIndexPage() {
   return (
     <div className="flex flex-col gap-4">
       <div>
-        <h1 className="text-xl font-semibold text-slate-900">Admin panel – masters & registers</h1>
+        <h1 className="text-xl font-semibold text-slate-900">Admin index – masters & registers</h1>
         <p className="text-xs text-slate-500">The one place for every master and register. Grey &quot;coming&quot; entries are not built yet.</p>
       </div>
       {pending.length > 0 && (
@@ -30,6 +31,17 @@ export default async function AdminIndexPage() {
           </Link>
         </div>
       )}
+      {/* ADM-00 (UI templates rev 1): one page linking to every master and register – the template's 24 links in its order. */}
+      <section className="rounded-xl border border-slate-200 bg-white p-4">
+        <h2 className="mb-2 text-sm font-semibold text-slate-900">Admin index</h2>
+        <div className="flex flex-wrap gap-2">
+          {ADMIN_TEMPLATE_LINKS.filter((l) => (l.href === '/admin/digital-assets' ? owner : (() => { const c = pathCapability(l.href.split(/[?#]/)[0]); return !c || can(role, c); })())).map((l) => (
+            <Link key={l.label} href={l.href} className="rounded-md border border-slate-300 px-2.5 py-1 text-xs font-semibold text-blue-700 hover:border-blue-400 hover:bg-blue-50">
+              {l.label}
+            </Link>
+          ))}
+        </div>
+      </section>
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {ADMIN_GROUPS.map((g) => {
           const items = entries.filter((e) => e.group === g);

@@ -1,7 +1,11 @@
 import Link from 'next/link';
 import { pageRequires } from '@/lib/useCanEdit';
 import { accountsDashboard } from '@/modules/accounts/server/dashboard';
-import { AccountsHeader, Badge, Kpi, Section, Tbl, Td, lakh, readSP, rs, type SP } from '@/modules/accounts/ui/kit';
+import { AccountsHeader, Badge, Kpi, Section, Tbl, Td, readSP, rs, type SP } from '@/modules/accounts/ui/kit';
+import { TemplateTiles } from '@/components/ui/template/TemplateTiles';
+import { TemplateTable } from '@/components/ui/template/TemplateTable';
+import { fmtLakh as lakh } from '@/lib/ui/template';
+import { ACC_STRIP, ACC_TABS, accStripKey } from '@/lib/ui/officeTemplates';
 
 export const metadata = { title: 'Accounts · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -11,19 +15,51 @@ const KIND_TONE: Record<string, 'red' | 'amber' | 'blue' | 'grey' | 'green'> = {
 /** Accounts dashboard (spec §2 / §7C): opens with the Due dates strip and its triggers. */
 export default async function Page({ searchParams }: { searchParams: SP }) {
   await pageRequires('billing.view');
-  const { msg } = await readSP(searchParams);
+  const { msg, get } = await readSP(searchParams);
+  const chip = get('strip') ?? '';
   const d = await accountsDashboard();
   const cashTone = d.cash.minCash === null ? undefined : d.cash.redWeeks.length ? 'red' : 'green';
   return (
     <div className="flex flex-col gap-4">
-      <AccountsHeader title="Accounts" sub="Due dates, to-bill, receivables, payables, banking and statutory in one place. Tally is the book of record – the app reads Tally exports, never connects to Tally." active="/accounts" msg={msg} />
+      <AccountsHeader title="Accounts dashboard" sub="Due dates, to-bill, receivables, payables, banking and statutory in one place. Tally is the book of record – the app reads Tally exports, never connects to Tally." active="/accounts" msg={msg} />
+
+      <nav className="flex flex-wrap gap-2 text-xs" aria-label="Accounts tabs">
+        {ACC_TABS.map((t) => (
+          <Link key={t.label} href={t.href} className="rounded-md border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:border-blue-400 hover:text-blue-700">
+            {t.label}
+          </Link>
+        ))}
+      </nav>
 
       <Section title={`Due dates – next ${d.stripDays} days and overdue`} tone={d.strip.some((i) => i.overdue) ? 'red' : undefined}>
+        <TemplateTiles
+          className="mb-2"
+          page="Due dates"
+          active={chip || null}
+          tiles={[...ACC_STRIP, 'Other'].map((k) => {
+            const list = d.strip.filter((i) => (accStripKey(i) ?? 'Other') === k);
+            return {
+              key: k,
+              label: k,
+              count: list.length,
+              tone: list.some((i) => i.overdue) ? 'red' : list.some((i) => i.daysLeft <= 3) ? 'amber' : list.length ? 'blue' : 'green',
+              href: chip === k ? '/accounts' : `/accounts?strip=${encodeURIComponent(k)}`,
+            };
+          })}
+        />
+        {chip && (
+          <p className="mb-2 text-xs">
+            <Link href="/accounts" className="rounded-md border border-slate-300 px-2 py-0.5 font-semibold text-slate-700">
+              ← Back
+            </Link>{' '}
+            <span className="text-slate-500">Due dates › {chip}</span>
+          </p>
+        )}
         {d.strip.length === 0 ? (
           <p className="text-xs text-slate-500">Nothing due. (Enter licences, insurance, bank instruments and loans to fill this strip.)</p>
         ) : (
           <div className="flex gap-2 overflow-x-auto pb-1">
-            {d.strip.map((i, n) => (
+            {d.strip.filter((i) => !chip || (accStripKey(i) ?? 'Other') === chip).map((i, n) => (
               <Link key={n} href={i.href} className={`min-w-[210px] rounded-lg border px-3 py-2 text-xs ${i.overdue ? 'border-rose-300 bg-rose-50' : i.daysLeft <= 3 ? 'border-amber-300 bg-amber-50' : 'border-slate-200 bg-white'}`}>
                 <div className="flex items-center gap-1">
                   <Badge tone={KIND_TONE[i.kind]}>{i.kind.replace('_', ' ')}</Badge>
@@ -54,17 +90,28 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
       <div className="grid gap-4 xl:grid-cols-2">
         <Section title={`To bill – ${d.toBill.count} dispatch(es) without invoice`} actions={<Link href="/billing" className="text-xs text-blue-700 underline">Billing & Collection</Link>}>
           <p className="mb-2 text-[11px] text-slate-500">No dispatch without invoice is enforced on the dispatch screens; this list is what accounts still has to invoice.</p>
-          <Tbl head={['Dispatch', 'PO', 'Client', 'Kg', 'Vehicle']} empty={d.toBill.rows.length ? false : 'Everything dispatched is invoiced.'}>
-            {d.toBill.rows.map((b) => (
-              <tr key={b.id}>
-                <Td>{b.date}</Td>
-                <Td><Link className="text-blue-700 underline" href={`/orders/${b.orderId}?tab=billing`}>{b.po}</Link></Td>
-                <Td>{b.client ?? '–'}</Td>
-                <Td r>{rs(b.wtKg)}</Td>
-                <Td>{b.vehicleNo ?? '–'}</Td>
-              </tr>
-            ))}
-          </Tbl>
+          <TemplateTable
+            exportName="to_bill"
+            empty="Everything dispatched is invoiced."
+            columns={[
+              { key: 'date', label: 'Dispatch' },
+              { key: 'po', label: 'PO' },
+              { key: 'client', label: 'Client', filter: 'select' },
+              { key: 'kg', label: 'Kg', align: 'right' },
+              { key: 'vehicle', label: 'Vehicle' },
+            ]}
+            rows={d.toBill.rows.map((b) => ({
+              key: String(b.id),
+              tone: 'amber',
+              values: { date: b.date, po: b.po, client: b.client, kg: b.wtKg, vehicle: b.vehicleNo },
+              cells: { kg: rs(b.wtKg) },
+              action: (
+                <Link className="whitespace-nowrap rounded-md border border-slate-300 px-2 py-0.5 text-xs font-semibold text-blue-700" href={`/orders/${b.orderId}?tab=billing`}>
+                  Raise invoice
+                </Link>
+              ),
+            }))}
+          />
         </Section>
         <Section title="Receivables – top clients" actions={<Link href="/finance/receivables" className="text-xs text-blue-700 underline">All receivables</Link>}>
           <Tbl head={['Client', 'Outstanding', 'Overdue', 'Retention', 'Bills']} empty={d.receivables.top.length ? false : (d.receivables.note ?? 'None')}>

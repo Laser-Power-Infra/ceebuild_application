@@ -1,12 +1,10 @@
-import { can } from '@/lib/auth/permissions';
-import { pageRequires } from '@/lib/useCanEdit';
-import { ApprovalQueuePage } from '@/modules/controls/ui/ApprovalQueuePage';
+import { redirect } from 'next/navigation';
 
-export const metadata = { title: 'Approval queue · Ceebuild' };
-export const dynamic = 'force-dynamic';
-
-export default async function Page({ searchParams }: { searchParams: Promise<{ month?: string; msg?: string; err?: string }> }) {
-  const role = await pageRequires('approvals.view');
+/** Moved to /approvals (APR-01, UI templates rev 1); old links (WhatsApp, mails, bookmarks) keep working with their query. */
+export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const sp = await searchParams;
-  return <ApprovalQueuePage role={role} money={can(role, 'money.view')} month={sp.month} msg={sp.msg} err={sp.err} />;
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(sp)) if (typeof v === 'string') q.set(k, v);
+  const qs = q.toString();
+  redirect(`/approvals${qs ? `?${qs}` : ''}`);
 }

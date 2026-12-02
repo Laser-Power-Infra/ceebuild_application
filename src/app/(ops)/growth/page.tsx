@@ -18,7 +18,7 @@ export default async function Page() {
         On top of Enquiries and the master production plan. Ceebuild quotes only to EPCs and Laser (no direct tendering). Each tile opens its list.
       </GrowthHeader>
       <div className="flex gap-3 overflow-x-auto pb-2">
-        <Tile title="Free capacity to sell" href="/home/pending-orders" value={h.capacity.windows ? `${h.capacity.windows[0].freeMt} MT` : '–'} tone={h.capacity.windows && h.capacity.windows[0].freeMt < 0 ? 'red' : 'green'}>
+        <Tile title="Free capacity 30/60/90 days" href="/home/pending-orders" value={h.capacity.windows ? `${h.capacity.windows[0].freeMt} MT` : '–'} tone={h.capacity.windows && h.capacity.windows[0].freeMt < 0 ? 'red' : 'green'}>
           {h.capacity.windows ? (
             h.capacity.windows.map((w) => (
               <div key={w.days}>
@@ -30,12 +30,15 @@ export default async function Page() {
           )}
           <div className="text-[11px] text-slate-500">{h.capacity.mtPerDay ?? '–'} MT/day – {h.capacity.basis}</div>
         </Tile>
-        <Tile title="Pipeline (Laser vs outside)" href="/costing/enquiries" value={`${f.laser.converted + f.outside.converted} converted`} tone="blue">
+        <Tile title="Utilisation" href="/planning/master-plan" value={h.capacity.windows ? pctTxt(h.capacity.windows[0].utilisationPct) : '–'} tone={h.capacity.windows && (h.capacity.windows[0].utilisationPct ?? 0) > 100 ? 'red' : 'slate'}>
+          {h.capacity.windows ? h.capacity.windows.map((w) => <div key={w.days}>{w.days} d: {pctTxt(w.utilisationPct)}</div>) : <Pending>capacity not set</Pending>}
+        </Tile>
+        <Tile title="Pipeline prospects→enquiries→quoted→converted" href="/costing/enquiries" value={`${f.laser.converted + f.outside.converted} converted`} tone="blue">
           <div>Prospects {f.outside.prospects}</div>
           <div>Laser: {f.laser.enquiries} enq → {f.laser.quoted} quoted → {f.laser.converted} PO</div>
           <div>Outside: {f.outside.enquiries} enq → {f.outside.quoted} quoted → {f.outside.converted} PO</div>
         </Tile>
-        <Tile title="Target vs actual (FY)" href="/growth/settings" value={h.target.mt.pct !== null ? `${h.target.mt.pct} % of MT` : `${h.target.mt.actual} MT`} tone={h.target.mt.onTrack === false ? 'amber' : 'slate'}>
+        <Tile title="Target vs actual" href="/growth/settings" value={h.target.mt.pct !== null ? `${h.target.mt.pct} % of MT` : `${h.target.mt.actual} MT`} tone={h.target.mt.onTrack === false ? 'amber' : 'slate'}>
           <div>MT: {h.target.mt.actual} / {h.target.mt.target ?? <Pending />}</div>
           {money && <div>Value: {rs(h.target.value.actual)} / {h.target.value.target !== null ? rs(h.target.value.target) : <Pending />}</div>}
           <div>Outside-Laser share: {pctTxt(h.target.outsideShare.actual)} / {h.target.outsideShare.target !== null ? `${h.target.outsideShare.target} %` : <Pending />}</div>
@@ -48,11 +51,11 @@ export default async function Page() {
           <div>Approved / registered of all tracked</div>
           <div>Renewal due: {h.registrations.due} · expired: {h.registrations.expired}</div>
         </Tile>
-        <Tile title="AI new prospects" href="/growth/prospects" value={h.aiProspects.last30}>
+        <Tile title="New prospects (AI)" href="/growth/prospects" value={h.aiProspects.last30}>
           <div>Last 30 days (AI / tender scan)</div>
           <div>Total AI / tender prospects: {h.aiProspects.total}</div>
         </Tile>
-        <Tile title="Quote follow-ups" href="/growth/followups" value={h.quoteFollowups.due} tone={h.quoteFollowups.overdue ? 'amber' : 'slate'}>
+        <Tile title="Quote follow-ups due" href="/growth/followups" value={h.quoteFollowups.due} tone={h.quoteFollowups.overdue ? 'amber' : 'slate'}>
           <div>Due today or earlier (day 3 / 7 / 15)</div>
           <div>Overdue: {h.quoteFollowups.overdue}</div>
         </Tile>
@@ -60,15 +63,15 @@ export default async function Page() {
           <div>No order in the dormant window</div>
           {money && <div>Past order value: {rs(h.dormant.value)}</div>}
         </Tile>
-        <Tile title="Performance certificates" href="/growth/credentials" value={h.certificates.toRequest} tone={h.certificates.toRequest ? 'amber' : 'slate'}>
+        <Tile title="Performance certs" href="/growth/credentials" value={h.certificates.toRequest} tone={h.certificates.toRequest ? 'amber' : 'slate'}>
           <div>To request · requested {h.certificates.requested} · received {h.certificates.received}</div>
           <div>References: {h.certificates.references}</div>
         </Tile>
         <Tile title="Campaigns" href="/growth/social#campaigns" value={h.campaigns.running}>
           <div>Running · planned {h.campaigns.planned}</div>
         </Tile>
-        <Tile title="LinkedIn posts awaiting approval" href="/growth/social" value={h.posts.linkedin} tone={h.posts.awaitingApproval ? 'amber' : 'slate'}>
-          <div>All platforms awaiting Puja: {h.posts.awaitingApproval}</div>
+        <Tile title="Posts awaiting approval" href="/growth/social" value={h.posts.awaitingApproval} tone={h.posts.awaitingApproval ? 'amber' : 'slate'}>
+          <div>LinkedIn: {h.posts.linkedin} · all platforms awaiting Puja</div>
           <div>In publish queue: {h.posts.queued}</div>
         </Tile>
         <Tile title="Lost enquiries by reason" href="/growth/lost" value={h.lost.thisMonth}>

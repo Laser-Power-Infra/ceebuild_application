@@ -1,9 +1,6 @@
-import { currentRole } from '@/lib/useCanEdit';
-import { LogisticsPage } from '@/modules/orderExec/ui/Pages';
+import { redirect } from 'next/navigation';
 
-export const metadata = { title: 'Logistics · Ceebuild' };
-export const dynamic = 'force-dynamic';
-
-export default async function Page() {
-  return <LogisticsPage role={await currentRole()} />;
+/** Moved to /logistics (LOG-01, UI templates rev 1); old links keep working. */
+export default function Page() {
+  redirect('/logistics');
 }

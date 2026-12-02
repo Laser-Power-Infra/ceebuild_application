@@ -99,7 +99,24 @@ export async function usageReport(from: string, to: string) {
     taskAgg,
     wd,
   );
-  return { from, to, workingDays: wd, rows };
+  // ADM-01 (UI templates rev 1): AI questions and cost per user (Ask Ceebuild); a missing table just shows "–".
+  const [aiQ, aiCost] = await Promise.all([
+    prisma.$queryRaw<{ user_id: number; q: number; ai_q: number }[]>(sql`
+      SELECT c.user_id, count(*)::int AS q, count(*) FILTER (WHERE m.mode = 'AI')::int AS ai_q
+      FROM assistant_messages m JOIN assistant_conversations c ON c.id = m.conversation_id
+      WHERE m.sender = 'USER' AND c.user_id IS NOT NULL AND m.created_at >= ${a} AND m.created_at < ${b} GROUP BY c.user_id`).catch(() => []),
+    prisma.$queryRaw<{ user_id: number; usd: number }[]>(sql`
+      SELECT user_id, coalesce(sum(cost_usd), 0)::float AS usd FROM assistant_spend_ledger
+      WHERE user_id IS NOT NULL AND created_at >= ${a} AND created_at < ${b} GROUP BY user_id`).catch(() => []),
+  ]);
+  const qBy = new Map(aiQ.map((x) => [x.user_id, x]));
+  const cBy = new Map(aiCost.map((x) => [x.user_id, x.usd]));
+  return {
+    from,
+    to,
+    workingDays: wd,
+    rows: rows.map((r) => ({ ...r, aiQuestions: qBy.get(r.id)?.q ?? 0, aiModeQuestions: qBy.get(r.id)?.ai_q ?? 0, aiCostUsd: cBy.get(r.id) ?? 0 })),
+  };
 }
 
 /** Daily / weekly summary for n8n (n8n mails / WhatsApps it to Puja; the app sends nothing). */

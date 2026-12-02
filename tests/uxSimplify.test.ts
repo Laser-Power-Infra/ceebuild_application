@@ -62,17 +62,17 @@ const SECTIONS: OrderSectionDef[] = [
   { key: 'bom', label: 'BOM', group: 'documents', alwaysShow: true },
   { key: 'mails', label: 'Mails', group: 'documents' },
   { key: 'extra', label: 'Added by another branch' },
-  { key: 'indent', label: 'Indent', group: 'material' },
-  { key: 'receipt', label: 'Receipt', group: 'material' },
+  { key: 'indent', label: 'Indent', group: 'indents' },
+  { key: 'receipt', label: 'Receipt', group: 'indents' },
 ];
 
-test('order page: 5 tabs, empty sub-sections folded, next-action target kept', () => {
-  assert.deepEqual(ORDER_GROUPS.map((g) => g.label), ['Overview', 'Documents', 'Material', 'Production & Quality', 'Dispatch & Billing']);
+test('order page: 9 template tabs (ORD-01), empty sub-sections folded, next-action target kept', () => {
+  assert.deepEqual(ORDER_GROUPS.map((g) => g.label), ['Overview', 'Financial status', 'Documents', 'Indents', 'Production', 'Inspection plan', 'Dispatch & billing', 'Pending', 'Mail threads']);
   const counts = { mails: 0, indent: 0, receipt: 3, extra: 0 };
   const docs = splitSections(SECTIONS, 'documents', counts);
   assert.deepEqual(docs.shown.map((s) => s.key), ['bom']);
   assert.deepEqual(docs.empty.map((s) => s.key), ['mails', 'extra']); // no group = Documents
-  const mat = splitSections(SECTIONS, 'material', counts, ['indent']);
+  const mat = splitSections(SECTIONS, 'indents', counts, ['indent']);
   assert.deepEqual(mat.shown.map((s) => s.key), ['indent', 'receipt']);
   // Counts not loaded yet: nothing hidden.
   assert.equal(splitSections(SECTIONS, 'documents', null).empty.length, 0);

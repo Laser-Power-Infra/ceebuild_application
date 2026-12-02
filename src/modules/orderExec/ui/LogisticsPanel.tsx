@@ -20,7 +20,9 @@ import {
 } from '@/app/actions/orderExec';
 import { MOVEMENT_LABEL, MOVEMENT_TYPES } from '@/lib/orderExec/logistics';
 import type { DispatchCheckRow } from '../server/logistics';
-import { Badge, Card, dmy, inputCls, rs, run, td, th, useLoad } from './shared';
+import { Badge, Card, dmy, inputCls, rs, run, useLoad } from './shared';
+import { TemplateTiles } from '@/components/ui/template/TemplateTiles';
+import { TemplateTable } from '@/components/ui/template/TemplateTable';
 
 const STATUS_TONE: Record<string, string> = { REQUESTED: 'grey', QUOTED: 'amber', APPROVED: 'blue', ASSIGNED: 'blue', DONE: 'green', CANCELLED: 'grey' };
 
@@ -35,6 +37,7 @@ export function LogisticsPanel({ orderId, role }: { orderId?: number; role: stri
   const canEdit = can(role, 'logistics.edit');
   const canApprove = can(role, 'logistics.approve');
   const [showDone, setShowDone] = useState(false);
+  const [moveTile, setMoveTile] = useState<string | null>(null);
   const vis = useLoad(() => listVehicleIndentsAction({ orderId, open: !showDone }), [orderId, showDone]);
   const disp = useLoad(() => dispatchChecksAction({ orderId }), [orderId]);
   const own = useLoad(() => ownVehicleDaysAction(), []);
@@ -58,7 +61,7 @@ export function LogisticsPanel({ orderId, role }: { orderId?: number; role: stri
       {msg && <p className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-900">{msg}</p>}
 
       {canIndent && (
-        <Card title="New vehicle indent">
+        <Card title="New vehicle indent – every movement">
           <div className="flex flex-wrap items-end gap-2 text-xs">
             <select className={inputCls} value={f.movementType} onChange={(e) => setF({ ...f, movementType: e.target.value })} aria-label="Movement">
               {MOVEMENT_TYPES.map((m) => (
@@ -104,84 +107,127 @@ export function LogisticsPanel({ orderId, role }: { orderId?: number; role: stri
           </label>
         }
       >
-        {!vis.data?.length ? (
-          <p className="text-sm text-slate-500">No vehicle indent.</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="min-w-full">
-              <thead>
-                <tr>
-                  {['Indent', 'Movement', 'Order', 'Route', 'MT / longest', 'Vehicle', 'Dates', 'Status', ...(money ? ['Quotes vs freight master'] : []), 'Vehicle details'].map((h) => (
-                    <th key={h} className={th}>{h}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {vis.data.map((v) => (
-                  <tr key={v.id} className="border-t border-slate-100">
-                    <td className={`${td} font-semibold`}>{v.indentNo}</td>
-                    <td className={td}>{v.movementLabel}</td>
-                    <td className={td}>{v.poNumber ? <a className="text-blue-700 underline" href={`/orders/${v.orderId}`}>{v.poNumber}</a> : '–'}</td>
-                    <td className={`${td} text-xs`}>
-                      {v.fromPlace ?? '–'} → {v.toPlace ?? '–'} {v.toState ? `(${v.toState})` : ''}
-                    </td>
-                    <td className={td}>
-                      {v.weightMt} MT / {v.longestM} m{v.packages ? ` · ${v.packages} pkgs` : ''}
-                    </td>
-                    <td className={`${td} text-xs`}>
-                      {v.vehicleType} {v.ownVehicle && <Badge tone="blue">own</Badge>}
-                      <div className="text-slate-500">{v.remarks}</div>
-                    </td>
-                    <td className={`${td} text-xs`}>
-                      req {dmy(v.requiredDate)}
-                      <br />
-                      trip {dmy(v.tripDate)}
-                    </td>
-                    <td className={td}>
-                      <Badge tone={STATUS_TONE[v.status]}>{v.status}</Badge>
-                      {v.approvedByName && <div className="text-[11px] text-slate-500">by {v.approvedByName}</div>}
-                    </td>
-                    {money && (
-                      <td className={`${td} text-xs`}>
-                        {v.quotes.map((q) => (
-                          <div key={q.id} className="flex flex-wrap items-center gap-1">
-                            {q.transporter} {rs(q.amount)}
-                            {q.masterAmount !== null && <span className="text-slate-500">(master {rs(q.masterAmount)})</span>}
-                            {q.flag === 'ABOVE' && <Badge tone="red">+{q.variancePct}%</Badge>}
-                            {q.flag === 'NO_MASTER' && <Badge tone="amber">no master</Badge>}
-                            {q.status === 'SELECTED' && <Badge tone="green">approved</Badge>}
-                            {canApprove && q.status === 'QUOTED' && !['DONE', 'CANCELLED'].includes(v.status) && (
-                              <button type="button" className="text-blue-700 underline" onClick={() => act(approveQuoteAction(q.id))}>
-                                approve
-                              </button>
-                            )}
-                          </div>
-                        ))}
-                        {canEdit && !v.ownVehicle && !['DONE', 'CANCELLED', 'ASSIGNED'].includes(v.status) && (
-                          <div className="mt-1 flex gap-1">
-                            <input className={`${inputCls} w-24`} placeholder="Transporter" value={quote[v.id]?.transporter ?? ''} onChange={(e) => setQuote({ ...quote, [v.id]: { transporter: e.target.value, amount: quote[v.id]?.amount ?? '' } })} />
-                            <input className={`${inputCls} w-20`} placeholder="Rs" value={quote[v.id]?.amount ?? ''} onChange={(e) => setQuote({ ...quote, [v.id]: { transporter: quote[v.id]?.transporter ?? '', amount: e.target.value } })} />
-                            <button type="button" className="text-blue-700 underline" onClick={() => act(addQuoteAction(v.id, quote[v.id] ?? {}), () => setQuote({ ...quote, [v.id]: { transporter: '', amount: '' } }))}>
-                              add
-                            </button>
-                          </div>
-                        )}
-                      </td>
-                    )}
-                    <td className={`${td} text-xs`}>
-                      <VehicleDetails v={v} disabled={!canIndent} onSave={(input) => act(updateVehicleIndentAction(v.id, input))} />
-                      {canEdit && v.status !== 'CANCELLED' && (
-                        <button type="button" className="mt-1 text-rose-700 underline" onClick={() => window.confirm(`Cancel ${v.indentNo}?`) && act(deleteVehicleIndentAction(v.id))}>
-                          cancel
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+        {!orderId && (
+          <TemplateTiles
+            className="mb-3"
+            page="Logistics"
+            money={money}
+            active={moveTile}
+            onSelect={setMoveTile}
+            tiles={MOVEMENT_TYPES.map((m) => {
+              const list = (vis.data ?? []).filter((v) => v.movementType === m);
+              return { key: m, label: MOVEMENT_LABEL[m], count: list.length, kg: list.reduce((a, v) => a + v.weightMt * 1000, 0), rs: list.reduce((a, v) => a + (v.approvedAmount ?? 0), 0) || null, tone: list.some((v) => v.status === 'QUOTED') ? 'amber' : list.length ? 'blue' : 'grey' };
+            })}
+          />
         )}
+        <TemplateTable
+          exportName="vehicle_indents"
+          empty={vis.data ? 'No vehicle indent.' : 'Loading…'}
+          actionLabel="Vehicle details"
+          columns={[
+            { key: 'indent', label: 'Indent' },
+            { key: 'movement', label: 'Movement type', filter: 'select' },
+            { key: 'order', label: 'Order' },
+            { key: 'route', label: 'From/To' },
+            { key: 'weight', label: 'Weight (MT)', align: 'right' },
+            { key: 'longest', label: 'Longest length (m)', align: 'right' },
+            { key: 'vehicle', label: 'Vehicle type (auto, no trailers)', filter: 'select' },
+            { key: 'dates', label: 'Required / trip' },
+            { key: 'status', label: 'Status', filter: 'select' },
+            ...(money ? [{ key: 'quotes', label: 'Transporter quotes vs freight master', sort: false } as const] : []),
+            { key: 'approval', label: 'Puja approval', filter: 'select' },
+          ]}
+          rows={(vis.data ?? [])
+            .filter((v) => !moveTile || v.movementType === moveTile)
+            .map((v) => ({
+              key: String(v.id),
+              tone: v.status === 'QUOTED' ? 'amber' : v.status === 'DONE' ? 'green' : undefined,
+              values: {
+                indent: v.indentNo,
+                movement: v.movementLabel,
+                order: v.poNumber,
+                route: `${v.fromPlace ?? '–'} → ${v.toPlace ?? '–'}${v.toState ? ` (${v.toState})` : ''}`,
+                weight: v.weightMt,
+                longest: v.longestM,
+                vehicle: v.vehicleType,
+                dates: v.requiredDate,
+                status: v.status,
+                quotes: v.quotes.map((q) => `${q.transporter} ${q.amount}`).join('; '),
+                approval: v.approvedByName ? `Approved by ${v.approvedByName}` : v.ownVehicle ? 'Own vehicle' : v.quotes.length ? 'Pending' : 'No quote yet',
+              },
+              cells: {
+                indent: <span className="font-semibold">{v.indentNo}</span>,
+                order: v.poNumber ? <a className="text-blue-700 underline" href={`/orders/${v.orderId}`}>{v.poNumber}</a> : '–',
+                weight: (
+                  <span>
+                    {v.weightMt}
+                    {v.packages ? <div className="text-[11px] text-slate-500">{v.packages} pkgs</div> : null}
+                  </span>
+                ),
+                vehicle: (
+                  <span>
+                    {v.vehicleType} {v.ownVehicle && <Badge tone="blue">own</Badge>}
+                    <div className="text-slate-500">{v.remarks}</div>
+                  </span>
+                ),
+                dates: (
+                  <span>
+                    req {dmy(v.requiredDate)}
+                    <br />
+                    trip {dmy(v.tripDate)}
+                  </span>
+                ),
+                status: <Badge tone={STATUS_TONE[v.status]}>{v.status}</Badge>,
+                approval: v.approvedByName ? <Badge tone="green">Approved – {v.approvedByName}</Badge> : v.ownVehicle ? <Badge tone="blue">Own vehicle</Badge> : <Badge tone={v.quotes.length ? 'amber' : 'grey'}>{v.quotes.length ? 'Pending – Puja' : 'No quote yet'}</Badge>,
+                quotes: (
+                  <div>
+                    {v.quotes.map((q) => (
+                      <div key={q.id} className="flex flex-wrap items-center gap-1">
+                        {q.transporter} {rs(q.amount)}
+                        {q.masterAmount !== null && <span className="text-slate-500">(master {rs(q.masterAmount)})</span>}
+                        {q.flag === 'ABOVE' && <Badge tone="red">+{q.variancePct}%</Badge>}
+                        {q.flag === 'NO_MASTER' && <Badge tone="amber">no master</Badge>}
+                        {q.status === 'SELECTED' && <Badge tone="green">approved</Badge>}
+                        {canApprove && q.status === 'QUOTED' && !['DONE', 'CANCELLED'].includes(v.status) && (
+                          <button type="button" className="text-blue-700 underline" onClick={() => act(approveQuoteAction(q.id))}>
+                            approve
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                    {canEdit && !v.ownVehicle && !['DONE', 'CANCELLED', 'ASSIGNED'].includes(v.status) && (
+                      <div className="mt-1 flex gap-1">
+                        <input className={`${inputCls} w-24`} placeholder="Transporter" value={quote[v.id]?.transporter ?? ''} onChange={(e) => setQuote({ ...quote, [v.id]: { transporter: e.target.value, amount: quote[v.id]?.amount ?? '' } })} />
+                        <input className={`${inputCls} w-20`} placeholder="Rs" value={quote[v.id]?.amount ?? ''} onChange={(e) => setQuote({ ...quote, [v.id]: { transporter: quote[v.id]?.transporter ?? '', amount: e.target.value } })} />
+                        <button type="button" className="text-blue-700 underline" onClick={() => act(addQuoteAction(v.id, quote[v.id] ?? {}), () => setQuote({ ...quote, [v.id]: { transporter: '', amount: '' } }))}>
+                          add
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ),
+              },
+              action: (
+                <div className="text-xs">
+                  <VehicleDetails v={v} disabled={!canIndent} onSave={(input) => act(updateVehicleIndentAction(v.id, input))} />
+                  {canEdit && v.status !== 'CANCELLED' && (
+                    <button type="button" className="mt-1 text-rose-700 underline" onClick={() => window.confirm(`Cancel ${v.indentNo}?`) && act(deleteVehicleIndentAction(v.id))}>
+                      cancel
+                    </button>
+                  )}
+                </div>
+              ),
+            }))}
+        />
+      </Card>
+
+      <Card title="Dispatch rules">
+        <ul className="list-disc space-y-0.5 pl-5 text-xs text-slate-700">
+          <li>No dispatch without invoice.</li>
+          <li>Packing list by mark; supervisor ticks bundles.</li>
+          <li>Tracking email to consignee: vehicle, driver, LR, packages, invoice/e-way, ETA, daily updates.</li>
+          <li>Packages count must match invoice/challan/LR/e-way.</li>
+        </ul>
       </Card>
 
       <Card title="Dispatches: invoice, packages count, tracking">

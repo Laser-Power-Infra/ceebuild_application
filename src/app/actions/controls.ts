@@ -42,12 +42,12 @@ async function run(f: FormData, fallback: string, roles: Role[], fn: (user: Auth
 // ---------------------------------------------------------------- approval queue
 
 export async function decideQueueAction(f: FormData) {
-  await run(f, '/home/approvals', OFFICE, async (u) => decideQueueItem(str(f, 'key'), str(f, 'decision') === 'APPROVE', str(f, 'remark'), u));
+  await run(f, '/approvals', OFFICE, async (u) => decideQueueItem(str(f, 'key'), str(f, 'decision') === 'APPROVE', str(f, 'remark'), u));
 }
 
 /** Make a one-tap approval link for the routed approver (shown to copy / share; nothing is sent). */
 export async function makeLinkAction(f: FormData) {
-  await run(f, '/home/approvals', ADMIN, async () => {
+  await run(f, '/approvals', ADMIN, async () => {
     const key = str(f, 'key');
     const q = await loadApprovalQueue();
     const i = q.items.find((x) => x.key === key);
@@ -72,7 +72,7 @@ export async function decideByTokenAction(f: FormData) {
 
 /** Register a generic approval by hand (e.g. a PO or payment plan approved outside the app modules). */
 export async function submitApprovalAction(f: FormData) {
-  await run(f, '/home/approvals', OFFICE, async (u) => {
+  await run(f, '/approvals', OFFICE, async (u) => {
     const amount = str(f, 'amount').replace(/,/g, '').trim();
     const n = amount ? Number(amount) : null;
     if (n !== null && !Number.isFinite(n)) throw new UserError('Value: a Rs amount.');

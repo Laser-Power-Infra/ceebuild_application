@@ -2,6 +2,20 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-02 (r2) – Office screens aligned with Puja's UI templates rev 1
+
+- **Template routes**: `/orders/:id/setup` (ORD-02, own page with breadcrumb / Back), `/logistics` (LOG-01), `/approvals` (APR-01). Old `/execution/logistics` and `/home/approvals` redirect (query kept); sidebar, queue links, form actions and AuditPage point to the new routes; `/approvals` needs approvals.view.
+- **common_ui components** (`src/components/ui/template/*`, pure helpers `src/lib/ui/template.ts`): `TemplateTiles` (label, count, kg/MT, Rs in lakh for money roles; click filters, breadcrumb, Back), `TemplateTable` (search, column filters, sort, Export Excel, sticky header, row action at the end, row colours), `PageHelp` (Help + Report issue – mounted in `OpsShell` on every page; texts in `src/lib/ui/pageHelp.ts`), `TemplateContextMenu` (right-click: Read aloud / Ask about this / Explain this figure / Copy with source; Shift+right-click keeps the browser menu).
+- **ORD-01**: order page has the template's 9 tabs (Overview | Financial status | Documents | Indents | Production | Inspection plan | Dispatch & billing | Pending | Mail threads); Overview tiles: progress % with MT, expected completion, LD exposure (money roles), approval register (docs pending client approval).
+- **ORD-02**: "AI check" column (`aiCheck`), template column names, "LD clause captured", "Compile deviation letter"; `/orders/setup` list with review-state tiles + template table.
+- **LOG-01**: movement tiles + template table with the template fields (new "Puja approval" column), dispatch rules card.
+- **ACC-01**: Due dates strip chips GST / TDS / PF-ESI / e-way / LC-BOE / BG expiry / loan EMI (click filters), template tab row, Rs in lakh on tiles, To bill as template table.
+- **PIN-01**: table with the 9 template columns (was cards), status + overdue tiles.
+- **APR-01**: template columns incl. "What is held up" and "Escalates at" (tier escalation hours added to the queue item), Return wording, tiles by source / escalated.
+- **GRO-01**: tile names as in the template, separate Utilisation tile. **MGT-01**: template strip (Sales MTD/YTD, Contribution, EBITDA, Net profit, Cash, Order book MT/Rs/months) + links to budget / cash flow / leakage. **ADM-00**: the template's 24 admin links in order. **ADM-01**: template columns incl. response time, device, AI questions and AI cost (assistant tables). **BOT-01**: camera, screenshot and paste inputs.
+- Per-screen status: `docs/ui-templates/ALIGNMENT_office.md` (not done: PIN-01 accepted value → linked setting, BOT-01 @record, MGT-01 working-capital trend / embedded budget-cashflow-leakage). No migration.
+- Test: `node --import tsx --test tests/officeTemplates.test.ts tests/uxSimplify.test.ts`; open `/orders/<id>`, `/orders/<id>/setup`, `/logistics`, `/approvals`, `/home/pending-inputs`, `/accounts`, `/admin`, `/admin/usage`; right-click a figure; Help / Report issue at the top right.
+
 ## 2026-12-02 – Purchase split at 2 MT, Pending setup (M-list), legacy S5–S10 load, M16 retry
 
 - **Freight on the whole docket despatch, automatic plain-section BOM, Claude key, Tally from the sync DB (Puja 02-12-2026).**
