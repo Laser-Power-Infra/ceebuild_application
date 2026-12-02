@@ -143,7 +143,7 @@ export async function runDifferences(runBy: string) {
   if (active('D7')) out.push(...d7(lines, sums));
   if (active('D8')) {
     // Dispatch status from the step 13 load (lg_dispatch): matched order or "PO to be updated".
-    const dl = await prisma.$queryRaw<{ lg_row_id: bigint; status: string; label: string | null }[]>(sql`SELECT d.lg_row_id, d.status, o.label FROM lg_dispatch d LEFT JOIN lg_order o ON o.id = d.lg_order_id`).catch(() => []);
+    const dl = await prisma.$queryRaw<{ lg_row_id: bigint; status: string; label: string | null }[]>(sql`SELECT d.lg_row_id, d.eff_status AS status, o.label FROM lg_v_dispatch d LEFT JOIN lg_order o ON o.id = d.eff_lg_order_id`).catch(() => []);
     const dmap = new Map(dl.map((x) => [Number(x.lg_row_id), x]));
     out.push(...d8(moves, planPo).map((d) => ({ ...d, details: { ...d.details, dispatchStatus: dmap.get(d.lgRowId ?? 0)?.status ?? null, order: dmap.get(d.lgRowId ?? 0)?.label ?? null } })));
   }

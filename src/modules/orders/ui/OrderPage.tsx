@@ -178,7 +178,7 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
 
       {order.cancelStatus && (
         <p role="status" className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs font-bold text-red-900">
-          {order.cancelStatus === 'SUPERSEDED' ? `Superseded by PO ${order.replacedByPo ?? '–'}` : 'Cancelled'} on {order.cancelDate ?? '–'}
+          {order.cancelStatus === 'SUPERSEDED' ? `Superseded by PO ${order.replacedByPo ?? '–'}` : order.cancelStatus === 'SHORT_CLOSED' ? 'Short-closed' : 'Cancelled'} on {order.cancelDate ?? '–'}
           {order.cancelReason ? ` · ${order.cancelReason.replace(/_/g, ' ').toLowerCase()}` : ''}
           {order.cancelNote ? ` · ${order.cancelNote}` : ''} · by {order.cancelledByName ?? '–'}
         </p>

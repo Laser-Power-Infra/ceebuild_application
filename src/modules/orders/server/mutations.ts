@@ -192,7 +192,7 @@ export async function updateOrderTerms(id: number, input: { contractValue?: unkn
   });
 }
 
-export const CANCEL_REASONS = { CLIENT_CANCELLED: 'Cancelled by client', SUPERSEDED: 'Superseded by new PO', DUPLICATE: 'Duplicate entry' } as const;
+export const CANCEL_REASONS = { CLIENT_CANCELLED: 'Cancelled by client', SUPERSEDED: 'Superseded by new PO', DUPLICATE: 'Duplicate entry', SHORT_CLOSED: 'Short-closed (balance not to be supplied)' } as const;
 
 export interface CancelOrderInput {
   reason: string;
@@ -209,7 +209,7 @@ export interface CancelOrderInput {
  */
 export async function cancelOrder(id: number, input: CancelOrderInput, user: AuthUser) {
   const reason = String(input.reason ?? '').trim();
-  if (!(reason in CANCEL_REASONS)) throw new UserError('Choose a reason: cancelled by client, superseded by a new PO or duplicate entry.');
+  if (!(reason in CANCEL_REASONS)) throw new UserError('Choose a reason: cancelled by client, superseded by a new PO, duplicate entry or short-closed.');
   const date = String(input.cancelDate ?? '').trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date))) throw new UserError('Cancellation date is required.');
   const replPo = String(input.replacedByPo ?? '').trim();
@@ -218,6 +218,9 @@ export async function cancelOrder(id: number, input: CancelOrderInput, user: Aut
   if (repl?.id === id) throw new UserError('An order cannot replace itself.');
   if (reason === 'SUPERSEDED' && !repl) throw new UserError('Superseded needs the replacing PO.');
   const note = String(input.note ?? '').trim().slice(0, 1000) || null;
+  // Short-closed (Puja 01-12-2026, item 24): the balance is not supplied, the reason is required.
+  if (reason === 'SHORT_CLOSED' && !note) throw new UserError('Short-close needs the reason (note).');
+  if (reason === 'SHORT_CLOSED' && repl) throw new UserError('A short-closed order is not replaced by another PO – use Superseded.');
   let s3Key: string | null = null;
   if (input.file?.buffer.length) {
     const { archiveFile } = await import('@/lib/s3');
@@ -227,7 +230,7 @@ export async function cancelOrder(id: number, input: CancelOrderInput, user: Aut
     const o = await tx.order.findUnique({ where: { id }, select: { poNumber: true, cancelStatus: true } });
     if (!o) throw new UserError('Order not found.');
     if (o.cancelStatus) throw new UserError(`Order is already ${o.cancelStatus.toLowerCase()}.`);
-    const status = repl ? 'SUPERSEDED' : 'CANCELLED';
+    const status = reason === 'SHORT_CLOSED' ? 'SHORT_CLOSED' : repl ? 'SUPERSEDED' : 'CANCELLED';
     await tx.order.update({
       where: { id },
       data: { cancelStatus: status, cancelReason: reason, cancelNote: note, cancelDate: new Date(`${date}T00:00:00Z`), replacedByOrderId: repl?.id ?? null, cancelledByName: user.name },

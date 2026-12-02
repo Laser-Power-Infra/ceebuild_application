@@ -73,13 +73,14 @@ export const ORDER_STATUSES = [
   'Billed',
   'Closed',
   'Cancelled',
+  'Short-closed',
   'Superseded',
   'Rework – dispatched back',
   'Rework – closed',
   'Rework – cancelled',
 ] as const;
 /** Statuses that are out of open orders, pipeline MT, flags and the daily alert. */
-export const CLOSED_STATUSES: readonly string[] = ['Closed', 'Cancelled', 'Superseded', 'Rework – closed', 'Rework – cancelled'];
+export const CLOSED_STATUSES: readonly string[] = ['Closed', 'Cancelled', 'Short-closed', 'Superseded', 'Rework – closed', 'Rework – cancelled'];
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
 
 export const ORDER_COLUMNS: DataColumn<OrderRow>[] = [

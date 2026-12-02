@@ -11,6 +11,7 @@ const REASONS: [string, string][] = [
   ['CLIENT_CANCELLED', 'Cancelled by client'],
   ['SUPERSEDED', 'Superseded by new PO'],
   ['DUPLICATE', 'Duplicate entry'],
+  ['SHORT_CLOSED', 'Short-closed (balance not to be supplied)'],
 ];
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -90,7 +91,7 @@ export function CancelOrder({ order, onChanged }: { order: OrderDetail; onChange
               <input type="date" className={fieldCls} value={date} onChange={(e) => setDate(e.target.value)} />
             </label>
             <label className="text-xs font-semibold text-slate-700">
-              Note (optional)
+              {reason === 'SHORT_CLOSED' ? 'Reason for short-close (required)' : 'Note (optional)'}
               <input className={fieldCls} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Client mail of dd-mm-yyyy" />
             </label>
             <label className="text-xs font-semibold text-slate-700">
@@ -107,7 +108,7 @@ export function CancelOrder({ order, onChanged }: { order: OrderDetail; onChange
                 Back
               </Button>
               <Button variant="destructive" disabled={busy} onClick={cancel}>
-                {busy ? <Loader2 className="animate-spin" /> : <Ban />} {reason === 'SUPERSEDED' || replacedBy.trim() ? 'Mark superseded' : 'Cancel order'}
+                {busy ? <Loader2 className="animate-spin" /> : <Ban />} {reason === 'SHORT_CLOSED' ? 'Short-close order' : reason === 'SUPERSEDED' || replacedBy.trim() ? 'Mark superseded' : 'Cancel order'}
               </Button>
             </div>
           </div>

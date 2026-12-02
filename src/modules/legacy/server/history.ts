@@ -59,8 +59,8 @@ export async function updateOpeningBalance(id: number, field: string, value: str
 export async function orderHistoryCounts(orderId: number) {
   const [r] = await prisma.$queryRaw<{ orders: number; dispatch: number; dispatch_mt: number | null; lines: number; cards: number; ob: number }[]>(sql`
     SELECT (SELECT count(*)::int FROM lg_order WHERE order_id = ${orderId}) AS orders,
-      (SELECT count(*)::int FROM lg_dispatch WHERE order_id = ${orderId}) AS dispatch,
-      (SELECT round(sum(kg_legacy) / 1000, 3)::float FROM lg_dispatch WHERE order_id = ${orderId}) AS dispatch_mt,
+      (SELECT count(*)::int FROM lg_v_dispatch WHERE eff_order_id = ${orderId}) AS dispatch,
+      (SELECT round(sum(kg_legacy) / 1000, 3)::float FROM lg_v_dispatch WHERE eff_order_id = ${orderId}) AS dispatch_mt,
       (SELECT count(*)::int FROM lg_planning_line pl JOIN lg_order o ON o.id = pl.lg_order_id WHERE o.order_id = ${orderId}
          AND NOT EXISTS (SELECT 1 FROM lg_row_flags f WHERE f.lg_row_id = pl.lg_row_id AND f.duplicate_of IS NOT NULL)) AS lines,
       (SELECT count(*)::int FROM lg_job_card j JOIN lg_planning_line pl ON pl.lg_row_id = j.planning_lg_row_id JOIN lg_order o ON o.id = pl.lg_order_id WHERE o.order_id = ${orderId}) AS cards,
@@ -74,7 +74,8 @@ export async function historySummary() {
     SELECT (SELECT count(*)::int FROM lg_order) AS orders,
       (SELECT count(*)::int FROM lg_order WHERE order_id IS NOT NULL) AS linked,
       (SELECT count(*)::int FROM lg_dispatch) AS dispatch,
-      (SELECT count(*)::int FROM lg_dispatch WHERE status = 'PO_TO_BE_UPDATED') AS po_to_update,
+      (SELECT count(*)::int FROM lg_v_dispatch WHERE eff_status = 'PO_TO_BE_UPDATED') AS po_to_update,
+      (SELECT count(*)::int FROM lg_v_dispatch WHERE eff_status = 'PO_CONFIRMED') AS po_confirmed,
       (SELECT count(*)::int FROM lg_jw_opening_balance WHERE status = 'PROVISIONAL' AND lg_row_active(lg_row_id)) AS ob_provisional`).catch(() => [{}]);
   return r ?? {};
 }

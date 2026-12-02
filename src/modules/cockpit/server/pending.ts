@@ -47,7 +47,7 @@ export async function pendingOrders(asOn: string, includeCompleted = false): Pro
         ${STATUS_SQL} AS stage, o.delivery_due AS due,
         (SELECT sum(p.req_kg_std) FROM dl p JOIN lg_order lo ON lo.id = p.lg_order_id WHERE lo.order_id = o.id)::float AS lg_planned_kg,
         greatest(
-          (SELECT sum(coalesce(ld.kg_std, ld.kg_legacy)) FROM lg_dispatch ld JOIN lg_order lo ON lo.id = ld.lg_order_id
+          (SELECT sum(coalesce(ld.kg_std, ld.kg_legacy)) FROM lg_v_dispatch ld JOIN lg_order lo ON lo.id = ld.eff_lg_order_id
              WHERE lo.order_id = o.id AND ld.dispatch_date <= ${asOn}::date),
           (SELECT sum(p.sale_kg_std) FROM dl p JOIN lg_order lo ON lo.id = p.lg_order_id WHERE lo.order_id = o.id))::float AS lg_disp_kg,
         ((SELECT count(*) FROM lg_planning_line l JOIN lg_order lo ON lo.id = l.lg_order_id WHERE lo.order_id = o.id)
@@ -61,12 +61,14 @@ export async function pendingOrders(asOn: string, includeCompleted = false): Pro
       SELECT lo.id, coalesce(lo.po_no, lo.label) AS po, lo.client, lo.project, lo.po_date,
         (SELECT sum(p.req_kg_std) FROM dl p WHERE p.lg_order_id = lo.id)::float AS planned_kg,
         greatest(
-          (SELECT sum(coalesce(ld.kg_std, ld.kg_legacy)) FROM lg_dispatch ld WHERE ld.lg_order_id = lo.id AND ld.dispatch_date <= ${asOn}::date),
+          (SELECT sum(coalesce(ld.kg_std, ld.kg_legacy)) FROM lg_v_dispatch ld WHERE ld.eff_lg_order_id = lo.id AND ld.dispatch_date <= ${asOn}::date),
           (SELECT sum(p.sale_kg_std) FROM dl p WHERE p.lg_order_id = lo.id))::float AS disp_kg,
         ${LEGACY_STAGE} AS stage,
         ((SELECT count(*) FROM lg_planning_line l WHERE l.lg_order_id = lo.id) - (SELECT count(*) FROM dl p WHERE p.lg_order_id = lo.id))::int AS dup
       FROM lg_order lo
-      WHERE lo.order_id IS NULL AND (lo.po_date IS NULL OR lo.po_date <= ${asOn}::date)`).catch((e) => {
+      WHERE lo.order_id IS NULL AND (lo.po_date IS NULL OR lo.po_date <= ${asOn}::date)
+        -- dormant-order review (Puja 01-12): a legacy order short-closed / cancelled in the app is not pending
+        AND coalesce((SELECT r.decision FROM order_status_reviews r WHERE r.scope = 'LEGACY' AND r.ref_id = lo.id ORDER BY r.id DESC LIMIT 1), 'LIVE') = 'LIVE'`).catch((e) => {
       console.error('[pending orders] legacy', e);
       return [];
     }),

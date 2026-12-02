@@ -71,6 +71,8 @@ model DockerPartyName {
   offerHoldForPuja Boolean  @default(false) @map("offer_hold_for_puja")
   offerHoldReason  String?  @map("offer_hold_reason")
   offerEmail       String?  @map("offer_email")
+  // Customer master (party_master, type Customer), linked by party name / alias.
+  customerPartyId  Int?     @map("customer_party_id")
   createdAt        DateTime @default(now()) @map("created_at")
   updatedAt        DateTime @updatedAt @map("updated_at")
 
@@ -223,7 +225,7 @@ model Order {
   // pending items) - read by n8n + Gemini, see src/lib/orders/mailCheck.ts.
   mailStatus          Json?         @map("mail_status")
   mailStatusAt        DateTime?     @map("mail_status_at")
-  // Cancellation (Admin): CANCELLED | SUPERSEDED (a replacing PO is named). A cancelled order leaves
+  // Cancellation (Admin): CANCELLED | SUPERSEDED (a replacing PO is named) | SHORT_CLOSED (balance not to be supplied, reason in cancel_note). A cancelled order leaves
   // open orders, pipeline MT, flags and the daily alert; it stays under "Include closed orders".
   cancelStatus        String?       @map("cancel_status")
   // CLIENT_CANCELLED | SUPERSEDED | DUPLICATE
@@ -234,6 +236,8 @@ model Order {
   cancelledByName     String?       @map("cancelled_by_name")
   // Partial cancellation: MT taken off the order; the balance stays open.
   cancelledMt         Decimal?      @map("cancelled_mt") @db.Decimal(12, 3)
+  // Customer master (party_master, type Customer), null = take it from the docket's customer.
+  customerPartyId     Int?          @map("customer_party_id")
   // Inspection call (Puja 28-11-2026): days the client needs between the call and the inspection
   // (e.g. LaNarsy 10), who the call letter is addressed to and who the mail goes to.
   inspectionLeadDays  Int?          @map("inspection_lead_days")
@@ -312,6 +316,8 @@ model ReworkOrder {
   basisFrom       String?   @map("basis_from")
   basisMailDate   DateTime? @map("basis_mail_date")
   basisDocumentId Int?      @map("basis_document_id")
+  // Responsible fabrication contractor (party_master, vendor type FAB_CONTRACTOR).
+  contractorPartyId Int?    @map("contractor_party_id")
   createdByName   String?   @map("created_by_name")
   createdAt       DateTime  @default(now()) @map("created_at")
   updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at")
@@ -610,6 +616,8 @@ model GalvChallan {
   updatedAt     DateTime @updatedAt @map("updated_at")
 
   vendorId Int? @map("vendor_id")
+  // Lot (OUT challan): contract zinc % of the galvaniser (null = Costing Master GALV_ZINC_PCT of the galvaniser).
+  contractZincPct Decimal? @map("contract_zinc_pct") @db.Decimal(6, 3)
 
   lines GalvChallanLine[]
 
@@ -943,6 +951,12 @@ model Machine {
   statusReason   String?  @map("status_reason")
   statusDate     String?  @map("status_date")
   lgRowId        BigInt?  @map("lg_row_id")
+  // Machine master (Puja 01-12-2026, item 32): manpower, processes, capacity.
+  operatorsPerShift Int?     @map("operators_per_shift")
+  helpersPerShift   Int?     @map("helpers_per_shift")
+  processes         String[] @default([])
+  capacityQty       Decimal? @map("capacity_qty") @db.Decimal(14, 3)
+  capacityUnit      String?  @map("capacity_unit")
 
   productionEntries ProductionEntry[]
 
@@ -2703,6 +2717,9 @@ model PartyMaster {
   // Contractor billing (Puja 01-12-2026): FORTNIGHTLY | MONTHLY, deductions agreed (rejects, rework, scrap, advances, consumables).
   billCycle        String?               @map("bill_cycle")
   agreedDeductions String?               @map("agreed_deductions")
+  // Contractor quality (D29): allowed scrap / rejection % of input kg (null = D29 threshold).
+  allowedScrapPct     Decimal?           @map("allowed_scrap_pct") @db.Decimal(6, 3)
+  allowedRejectionPct Decimal?           @map("allowed_rejection_pct") @db.Decimal(6, 3)
   workers          ContractorWorker[]
   complianceDocs   VendorComplianceDoc[]
   aliases          PartyAlias[]
@@ -3802,4 +3819,127 @@ model OrderMailThread {
   @@unique([orderId, threadId])
   @@index([threadId])
   @@map("order_mail_threads")
+}
+
+// ---- Registers / masters (Puja 01-12-2026, mails 10, 12, 13 msg 6) – migration 20261202270000
+// Galvanising lot link: IN challan (trip) against its OUT challan (lot), black kg returned + galv kg received.
+model GalvLotLink {
+  id            Int      @id @default(autoincrement())
+  outChallanId  Int      @map("out_challan_id")
+  inChallanId   Int      @map("in_challan_id")
+  blackKg       Decimal  @map("black_kg") @db.Decimal(14, 3)
+  galvKg        Decimal? @map("galv_kg") @db.Decimal(14, 3)
+  pieces        Int?
+  remarks       String?
+  createdByName String?  @map("created_by_name")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([outChallanId, inChallanId], map: "galv_lot_links_pair_key")
+  @@index([inChallanId], map: "galv_lot_links_in_idx")
+  @@map("galv_lot_links")
+}
+
+// Zinc issued by Ceebuild to a galvaniser (kg, rate, against a lot / challan).
+model ZincIssue {
+  id            Int      @id @default(autoincrement())
+  issueDate     DateTime @map("issue_date") @db.Date
+  partyId       Int      @map("party_id")
+  kg            Decimal  @db.Decimal(14, 3)
+  rate          Decimal? @db.Decimal(12, 2)
+  outChallanId  Int?     @map("out_challan_id")
+  lotRef        String?  @map("lot_ref")
+  docNo         String?  @map("doc_no")
+  remarks       String?
+  createdByName String?  @map("created_by_name")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([partyId, issueDate], map: "zinc_issues_party_idx")
+  @@map("zinc_issues")
+}
+
+// Customer PO confirmed for a legacy dispatch line (PO_TO_BE_UPDATED). lg_row / lg_dispatch stay untouched,
+// views read lg_v_dispatch (eff_status PO_CONFIRMED, eff_po, eff_order_id).
+model LgDispatchPoConfirm {
+  lgRowId         BigInt   @id @map("lg_row_id")
+  poNo            String   @map("po_no")
+  // SUGGESTED | ENTERED
+  source          String
+  lgOrderId       Int?     @map("lg_order_id")
+  orderId         Int?     @map("order_id")
+  note            String?
+  confirmedByName String?  @map("confirmed_by_name")
+  confirmedAt     DateTime @default(now()) @map("confirmed_at") @db.Timestamptz(6)
+
+  @@index([orderId], map: "lg_dispatch_po_confirm_order_idx")
+  @@map("lg_dispatch_po_confirm")
+}
+
+// Dormant open orders: decision per app order (APP) or legacy lg_order (LEGACY). Latest row wins.
+model OrderStatusReview {
+  id            Int      @id @default(autoincrement())
+  scope         String
+  refId         Int      @map("ref_id")
+  // LIVE | SHORT_CLOSED | CANCELLED
+  decision      String
+  reason        String?
+  decidedByName String?  @map("decided_by_name")
+  decidedOn     DateTime @default(now()) @map("decided_on") @db.Date
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([scope, refId, id], map: "order_status_reviews_ref_idx")
+  @@map("order_status_reviews")
+}
+
+// Contacts of a party (customer master): name, phone, email, WhatsApp.
+model PartyContact {
+  id            Int      @id @default(autoincrement())
+  partyId       Int      @map("party_id")
+  name          String
+  designation   String?
+  phone         String?
+  email         String?
+  whatsapp      String?
+  isPrimary     Boolean  @default(false) @map("is_primary")
+  active        Boolean  @default(true)
+  remarks       String?
+  createdByName String?  @map("created_by_name")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([partyId], map: "party_contacts_party_idx")
+  @@map("party_contacts")
+}
+
+// Scrap / rejection booked per fabrication contractor and period (D29: allowed vs actual).
+model ContractorScrapEntry {
+  id            Int      @id @default(autoincrement())
+  partyId       Int      @map("party_id")
+  periodFrom    DateTime @map("period_from") @db.Date
+  periodTo      DateTime @map("period_to") @db.Date
+  orderId       Int?     @map("order_id")
+  inputKg       Decimal  @map("input_kg") @db.Decimal(14, 3)
+  scrapKg       Decimal  @default(0) @map("scrap_kg") @db.Decimal(14, 3)
+  rejectionKg   Decimal  @default(0) @map("rejection_kg") @db.Decimal(14, 3)
+  source        String?
+  remarks       String?
+  createdByName String?  @map("created_by_name")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([partyId, periodFrom], map: "contractor_scrap_entries_party_idx")
+  @@map("contractor_scrap_entries")
+}
+
+// Machine breakdown log (from, to, reason, action), downtime per month is computed.
+model MachineBreakdown {
+  id            Int       @id @default(autoincrement())
+  machineId     Int       @map("machine_id")
+  fromAt        DateTime  @map("from_at") @db.Timestamptz(6)
+  toAt          DateTime? @map("to_at") @db.Timestamptz(6)
+  reason        String
+  actionTaken   String?   @map("action_taken")
+  remarks       String?
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([machineId, fromAt], map: "machine_breakdowns_machine_idx")
+  @@map("machine_breakdowns")
 }
