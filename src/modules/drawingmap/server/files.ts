@@ -177,11 +177,11 @@ export async function syncOrderDocuments(orderId: number) {
 }
 
 /** What /api/drawings/open serves: by file id, fab set id, or the latest revision of a drawing (+ sheet). */
-export async function resolveDrawing(q: URLSearchParams): Promise<{ s3Key: string; fileName: string } | null> {
+export async function resolveDrawing(q: URLSearchParams): Promise<{ s3Key: string; fileName: string; fileId?: number } | null> {
   const id = Number(q.get('id'));
   if (id) {
     const f = await prisma.drawingFile.findUnique({ where: { id } });
-    return f ? { s3Key: f.s3Key, fileName: f.fileName } : null;
+    return f ? { s3Key: f.s3Key, fileName: f.fileName, fileId: f.id } : null;
   }
   const setId = Number(q.get('set'));
   if (setId) {
@@ -202,7 +202,7 @@ export async function resolveDrawing(q: URLSearchParams): Promise<{ s3Key: strin
     (f) => drawingKey(f.drawingNo) === drawingKey(no) && (!sheet || norm(f.sheet) === norm(sheet)),
   );
   rows.sort((a, b) => cmpRev(a.revision, b.revision) || (a.orderId ? -1 : 1) - (b.orderId ? -1 : 1) || norm(a.sheet).localeCompare(norm(b.sheet), undefined, { numeric: true }));
-  return rows[0] ? { s3Key: rows[0].s3Key, fileName: rows[0].fileName } : null;
+  return rows[0] ? { s3Key: rows[0].s3Key, fileName: rows[0].fileName, fileId: rows[0].id } : null;
 }
 
 // ------------------------------------------------------------------ PO documents

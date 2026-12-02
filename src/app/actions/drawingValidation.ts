@@ -1,0 +1,92 @@
+'use server';
+
+import { read, toId, write } from '@/lib/actionResult';
+import { rolesWith } from '@/lib/auth/permissions';
+import { cleanChangeSet } from '@/lib/drawingValidation/data';
+import {
+  confirmRouteA,
+  draftClientQuery,
+  dvOrders,
+  editQuery,
+  orderValidationView,
+  recordClientReply,
+  rejectRequest,
+  requestChange,
+  resolveFromReply,
+  setGateOverride,
+  submitQuery,
+  undoValidation,
+  validateDrawing,
+} from '@/modules/drawingValidation/server/service';
+import { generateMissingPartDrawings } from '@/modules/drawingmap/server/autoDrawings';
+
+// Drawing validation (spec section 2, 02-12-2026 r2). Validate / modify: Satya (parts.validate = Admin +
+// Production). Client query letters and replies: shop floor + office editors (production.edit). Puja approves
+// the letter in the approval queue (controls). Gate override: Admin only (checked again in the service).
+
+const VALIDATORS = rolesWith('parts.validate');
+const SHOP = rolesWith('production.edit');
+const obj = (v: unknown) => (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
+
+export async function dvOrdersAction() {
+  return read(() => dvOrders(), 'Could not load the orders');
+}
+
+export async function dvOrderAction(orderId: unknown) {
+  return read(() => orderValidationView(toId(orderId, 'order')), 'Could not load the drawings');
+}
+
+export async function dvGeneratePartDrawingsAction(orderId: unknown) {
+  return write((u) => generateMissingPartDrawings(toId(orderId, 'order'), u), { roles: SHOP, fallback: 'Could not generate the part drawings' });
+}
+
+export async function dvValidateAction(input: unknown) {
+  const i = obj(input);
+  return write((u) => validateDrawing({ orderId: toId(i.orderId, 'order'), unitKind: i.unitKind === 'GA' ? 'GA' : 'PART', key: String(i.key ?? ''), remarks: i.remarks }, u), { roles: VALIDATORS, fallback: 'Could not validate the drawing' });
+}
+
+export async function dvUndoValidationAction(validationId: unknown, reason: unknown) {
+  return write((u) => undoValidation(toId(validationId, 'validation'), reason, u), { roles: VALIDATORS, fallback: 'Could not take the validation back' });
+}
+
+export async function dvRequestChangeAction(input: unknown) {
+  const i = obj(input);
+  const changes = cleanChangeSet(i.changes);
+  return write((u) => requestChange({ orderId: toId(i.orderId, 'order'), mark: String(i.mark ?? ''), comment: i.comment, changes: Object.keys(changes).length ? changes : null }, u), { roles: VALIDATORS, fallback: 'Could not record the modification' });
+}
+
+export async function dvConfirmRouteAAction(requestId: unknown) {
+  return write((u) => confirmRouteA(toId(requestId, 'request'), u), { roles: VALIDATORS, fallback: 'Could not make the new revision' });
+}
+
+export async function dvRejectRequestAction(requestId: unknown, reason: unknown) {
+  return write((u) => rejectRequest(toId(requestId, 'request'), reason, u), { roles: VALIDATORS, fallback: 'Could not withdraw the request' });
+}
+
+export async function dvDraftQueryAction(orderId: unknown) {
+  return write((u) => draftClientQuery(toId(orderId, 'order'), u), { roles: SHOP, fallback: 'Could not draft the letter' });
+}
+
+export async function dvEditQueryAction(queryId: unknown, input: unknown) {
+  const i = obj(input);
+  return write((u) => editQuery(toId(queryId, 'query'), { subject: i.subject, body: i.body }, u), { roles: SHOP, fallback: 'Could not save the letter' });
+}
+
+export async function dvSubmitQueryAction(queryId: unknown) {
+  return write((u) => submitQuery(toId(queryId, 'query'), u), { roles: SHOP, fallback: 'Could not send the letter for approval' });
+}
+
+export async function dvClientReplyAction(queryId: unknown, reply: unknown) {
+  return write((u) => recordClientReply(toId(queryId, 'query'), reply, u), { roles: SHOP, fallback: 'Could not save the reply' });
+}
+
+export async function dvResolveAction(input: unknown) {
+  const i = obj(input);
+  const changes = cleanChangeSet(i.changes);
+  return write((u) => resolveFromReply({ requestId: toId(i.requestId, 'request'), decision: i.decision, changes, note: i.note }, u), { roles: VALIDATORS, fallback: 'Could not apply the client\'s answer' });
+}
+
+export async function dvOverrideAction(input: unknown) {
+  const i = obj(input);
+  return write((u) => setGateOverride({ orderId: toId(i.orderId, 'order'), mark: String(i.mark ?? ''), reason: i.reason, remove: i.remove === true }, u), { roles: ['Admin'], fallback: 'Could not save the override' });
+}
