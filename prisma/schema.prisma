@@ -4621,6 +4621,11 @@ model PendingInput {
   answeredAt     DateTime? @map("answered_at") @db.Timestamptz(6)
   decidedByName  String?   @map("decided_by_name")
   decidedAt      DateTime? @map("decided_at") @db.Timestamptz(6)
+  // linked setting (02-12-2026 r3, migration 20261203200000_employee_master_pending)
+  settingKey     String?   @map("setting_key")
+  appliedValue   String?   @map("applied_value")
+  appliedAt      DateTime? @map("applied_at") @db.Timestamptz(6)
+  appliedByName  String?   @map("applied_by_name")
   deletedAt      DateTime? @map("deleted_at") @db.Timestamptz(6)
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
@@ -6231,6 +6236,29 @@ model Person {
   userId      Int?      @map("user_id")
   reportsToId Int?      @map("reports_to_id")
   remarks     String?
+  // ===== EMPLOYEE MASTER (02-12-2026 r3, migration 20261203200000_employee_master_pending) =====
+  photoKey              String?   @map("photo_key")
+  location              String?
+  employmentType        String?   @map("employment_type")
+  backupPersonId        Int?      @map("backup_person_id")
+  whatsapp              String?
+  language              String?
+  emergencyContactName  String?   @map("emergency_contact_name")
+  emergencyContactPhone String?   @map("emergency_contact_phone")
+  shift                 String?
+  weeklyOff             String?   @map("weekly_off")
+  skills                String[]  @default([])
+  machinesTrained       String[]  @default([]) @map("machines_trained")
+  checksCanSign         String[]  @default([]) @map("checks_can_sign")
+  approvalLimitRs       Decimal?  @map("approval_limit_rs") @db.Decimal(16, 2)
+  confirmationDate      DateTime? @map("confirmation_date") @db.Date
+  exitReason            String?   @map("exit_reason")
+  // APPROVED | PENDING (Satya maintains, Puja approves new people / role changes)
+  approvalStatus        String    @default("APPROVED") @map("approval_status")
+  pendingChanges        Json?     @map("pending_changes")
+  requestedByName       String?   @map("requested_by_name")
+  approvedByName        String?   @map("approved_by_name")
+  approvedAt            DateTime? @map("approved_at") @db.Timestamptz(6)
   deletedAt   DateTime? @map("deleted_at") @db.Timestamptz(6)
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)

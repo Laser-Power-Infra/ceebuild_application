@@ -3,7 +3,10 @@ import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
 import { vendorPoAllowed } from '@/lib/admin/assets';
-import { d10, isoDate, logEdit, obj, str } from '@/modules/registers/server/parse';
+import { Prisma } from '@prisma/client';
+import { archiveFile } from '@/lib/s3';
+import { d10, isoDate, logEdit, numOf, obj, str } from '@/modules/registers/server/parse';
+import { EMPLOYMENT_TYPES, PERSON_LIST_FIELDS, PERSON_TEXT_FIELDS, normalisePhone, parseList, splitForApproval } from '@/lib/admin/people';
 import { getSettings } from './settings';
 
 // Company profile, people (employee) master and vendor approval (spec 7C: "Admin panel is the only place
@@ -34,11 +37,11 @@ export async function saveCompany(input: unknown, user: AuthUser) {
   });
 }
 
-// ---------- people
+// ---------- people (employee master: WP3, 02-12-2026 r3 – design reference §3 / 7B)
 export async function listPeople() {
   const [rows, users] = await Promise.all([
     prisma.person.findMany({ where: { deletedAt: null }, orderBy: [{ status: 'asc' }, { name: 'asc' }] }),
-    prisma.user.findMany({ select: { id: true, name: true, email: true, isActive: true }, orderBy: { name: 'asc' } }),
+    prisma.user.findMany({ select: { id: true, name: true, email: true, isActive: true, role: true }, orderBy: { name: 'asc' } }),
   ]);
   const U = new Map(users.map((u) => [u.id, u]));
   const P = new Map(rows.map((p) => [p.id, p.name]));
@@ -53,48 +56,146 @@ export async function listPeople() {
       mobile: p.mobile,
       email: p.email,
       joinDate: d10(p.joinDate),
+      confirmationDate: d10(p.confirmationDate),
       exitDate: d10(p.exitDate),
+      exitReason: p.exitReason,
       status: p.status,
       userId: p.userId,
       userName: p.userId ? U.get(p.userId)?.name ?? null : null,
+      userRole: p.userId ? String(U.get(p.userId)?.role ?? '') || null : null,
       userActive: p.userId ? U.get(p.userId)?.isActive ?? null : null,
       reportsToId: p.reportsToId,
       reportsTo: p.reportsToId ? P.get(p.reportsToId) ?? null : null,
+      backupPersonId: p.backupPersonId,
+      backup: p.backupPersonId ? P.get(p.backupPersonId) ?? null : null,
       remarks: p.remarks,
+      photoKey: p.photoKey,
+      location: p.location,
+      employmentType: p.employmentType,
+      whatsapp: p.whatsapp,
+      language: p.language,
+      emergencyContactName: p.emergencyContactName,
+      emergencyContactPhone: p.emergencyContactPhone,
+      shift: p.shift,
+      weeklyOff: p.weeklyOff,
+      skills: p.skills,
+      machinesTrained: p.machinesTrained,
+      checksCanSign: p.checksCanSign,
+      approvalLimitRs: numOf(p.approvalLimitRs),
+      approvalStatus: p.approvalStatus,
+      pendingChanges: (p.pendingChanges as Record<string, unknown> | null) ?? null,
+      requestedByName: p.requestedByName,
+      approvedByName: p.approvedByName,
     })),
   };
 }
 
-const PERSON_FIELDS = ['empCode', 'name', 'designation', 'department', 'mobile', 'email', 'remarks'] as const;
+/** Parse the form into Prisma data (validated). */
+function personData(o: Record<string, unknown>, name: string) {
+  const data: Record<string, unknown> = {};
+  for (const f of PERSON_TEXT_FIELDS) data[f] = f === 'name' ? name : str(o[f], f === 'remarks' ? 1000 : 120);
+  if (data.email) data.email = String(data.email).toLowerCase();
+  if (data.employmentType && !(EMPLOYMENT_TYPES as readonly string[]).includes(String(data.employmentType))) throw new UserError('Choose the employment type.');
+  for (const f of ['mobile', 'whatsapp', 'emergencyContactPhone'] as const) {
+    const r = normalisePhone(data[f]);
+    if ('error' in r) throw new UserError(r.error);
+    data[f] = r.value;
+  }
+  for (const f of PERSON_LIST_FIELDS) data[f] = parseList(o[f]);
+  const jd = isoDate(o.joinDate);
+  data.joinDate = jd ? new Date(`${jd}T00:00:00Z`) : null;
+  const cd = isoDate(o.confirmationDate);
+  data.confirmationDate = cd ? new Date(`${cd}T00:00:00Z`) : null;
+  data.userId = Number(o.userId) || null;
+  data.reportsToId = Number(o.reportsToId) || null;
+  data.backupPersonId = Number(o.backupPersonId) || null;
+  const lim = String(o.approvalLimitRs ?? '').replace(/,/g, '').trim();
+  if (lim && (!Number.isFinite(Number(lim)) || Number(lim) < 0)) throw new UserError('Approval limit must be a number of Rs.');
+  data.approvalLimitRs = lim ? Number(lim) : null;
+  return data;
+}
 
+const EDIT_FIELDS = [...PERSON_TEXT_FIELDS, ...PERSON_LIST_FIELDS, 'joinDate', 'confirmationDate', 'userId', 'reportsToId', 'backupPersonId', 'approvalLimitRs'] as const;
+const showV = (v: unknown) => (v instanceof Date ? d10(v) : Array.isArray(v) ? v.join(', ') : v === null || v === undefined ? '' : String(v));
+
+/**
+ * Admin saves apply at once. Others (Satya – people.maintain) save contact / shift / skills directly; a new
+ * person, and changes to role / login / authority fields, wait for Puja's approval (approvePersonChanges).
+ */
 export async function savePerson(input: unknown, user: AuthUser) {
   const o = obj(input);
   const id = Number(o.id) || null;
   const name = str(o.name, 120);
   if (!name) throw new UserError('Give the name.');
-  const data: Record<string, unknown> = {};
-  for (const f of PERSON_FIELDS) data[f] = f === 'name' ? name : str(o[f], f === 'remarks' ? 1000 : 120);
-  if (data.email) data.email = String(data.email).toLowerCase();
-  const jd = isoDate(o.joinDate);
-  data.joinDate = jd ? new Date(`${jd}T00:00:00Z`) : null;
-  data.userId = Number(o.userId) || null;
-  data.reportsToId = Number(o.reportsToId) || null;
-  if (id && data.reportsToId === id) throw new UserError('A person cannot report to himself.');
+  const data = personData(o, name);
+  if (id && (data.reportsToId === id || data.backupPersonId === id)) throw new UserError('A person cannot report to or back up himself.');
+  const isAdmin = user.role === 'Admin';
   return prisma.$transaction(async (tx) => {
     if (id) {
       const before = await tx.person.findUnique({ where: { id } });
       if (!before || before.deletedAt) throw new UserError('Not found.');
-      await tx.person.update({ where: { id }, data });
-      for (const f of [...PERSON_FIELDS, 'userId', 'reportsToId'] as const) {
-        const a = (before as Record<string, unknown>)[f] ?? null;
-        if (String(a ?? '') !== String(data[f] ?? '')) await logEdit(tx, user, 'people', id, f, a, data[f]);
+      const b = { ...before, approvalLimitRs: numOf(before.approvalLimitRs) } as Record<string, unknown>;
+      const { direct, held } = splitForApproval(b, data, isAdmin);
+      const heldKeys = Object.keys(held);
+      const prevHeld = (before.pendingChanges as Record<string, unknown> | null) ?? {};
+      await tx.person.update({
+        where: { id },
+        data: {
+          ...direct,
+          ...(heldKeys.length ? { pendingChanges: { ...prevHeld, ...Object.fromEntries(Object.entries(held).map(([k, v]) => [k, v instanceof Date ? d10(v) : v])) } as Prisma.InputJsonValue, requestedByName: user.name } : {}),
+        },
+      });
+      for (const f of EDIT_FIELDS) {
+        if (!(f in direct)) continue;
+        if (showV(b[f]) !== showV(direct[f])) await logEdit(tx, user, 'people', id, f, showV(b[f]) || null, showV(direct[f]) || null);
       }
-      return id;
+      if (heldKeys.length) await logEdit(tx, user, 'people', id, 'pending_changes', null, `awaiting Puja: ${heldKeys.join(', ')}`);
+      return { id, awaitingApproval: heldKeys };
     }
-    const p = await tx.person.create({ data: data as never });
-    await logEdit(tx, user, 'people', p.id, 'ALL_FIELDS', 'NONE (New Record)', data);
-    return p.id;
+    const p = await tx.person.create({
+      data: { ...(data as { name: string }), approvalStatus: isAdmin ? 'APPROVED' : 'PENDING', requestedByName: user.name, ...(isAdmin ? { approvedByName: user.name, approvedAt: new Date() } : {}) },
+    });
+    await logEdit(tx, user, 'people', p.id, 'ALL_FIELDS', 'NONE (New Record)', { ...data, approvalStatus: isAdmin ? 'APPROVED' : 'PENDING' });
+    return { id: p.id, awaitingApproval: isAdmin ? [] : ['new person'] };
   });
+}
+
+/** Admin (Puja): approve or reject a new person / the held role changes. */
+export async function approvePersonChanges(id: number, approve: boolean, user: AuthUser) {
+  if (user.role !== 'Admin') throw new UserError('Only an Admin (Puja) approves people / role changes.');
+  await prisma.$transaction(async (tx) => {
+    const p = await tx.person.findUnique({ where: { id } });
+    if (!p || p.deletedAt) throw new UserError('Not found.');
+    const held = (p.pendingChanges as Record<string, unknown> | null) ?? {};
+    if (p.approvalStatus !== 'PENDING' && !Object.keys(held).length) throw new UserError('Nothing awaiting approval.');
+    if (!approve && p.approvalStatus === 'PENDING') {
+      await tx.person.update({ where: { id }, data: { deletedAt: new Date(), pendingChanges: Prisma.DbNull, approvedByName: user.name, approvedAt: new Date() } });
+      await logEdit(tx, user, 'people', id, 'approval_status', 'PENDING', 'REJECTED (new person removed)');
+      return;
+    }
+    const data: Record<string, unknown> = {};
+    if (approve)
+      for (const [k, v] of Object.entries(held)) data[k] = (k === 'joinDate' || k === 'confirmationDate') && typeof v === 'string' ? new Date(`${v}T00:00:00Z`) : v;
+    await tx.person.update({ where: { id }, data: { ...data, approvalStatus: 'APPROVED', pendingChanges: Prisma.DbNull, approvedByName: user.name, approvedAt: new Date() } });
+    for (const [k, v] of Object.entries(held)) await logEdit(tx, user, 'people', id, k, showV((p as Record<string, unknown>)[k]) || null, approve ? showV(v) : `REJECTED: ${showV(v)}`);
+    if (p.approvalStatus === 'PENDING') await logEdit(tx, user, 'people', id, 'approval_status', 'PENDING', 'APPROVED');
+  });
+}
+
+/** Photo to S3 (people/<id>/...), key on the person. */
+export async function savePersonPhoto(id: number, file: File, user: AuthUser) {
+  if (!file.size) throw new UserError('Choose the photo.');
+  if (file.size > 5 * 1024 * 1024) throw new UserError('Photo over 5 MB.');
+  if (!/^image\/(jpeg|png|webp)$/.test(file.type)) throw new UserError('Photo must be JPG, PNG or WebP.');
+  const before = await prisma.person.findUnique({ where: { id } });
+  if (!before || before.deletedAt) throw new UserError('Not found.');
+  const key = await archiveFile(`people/${id}`, file.name, Buffer.from(await file.arrayBuffer()), file.type);
+  if (!key) throw new UserError('File storage (S3) is not configured – the photo was not saved.');
+  await prisma.$transaction(async (tx) => {
+    await tx.person.update({ where: { id }, data: { photoKey: key } });
+    await logEdit(tx, user, 'people', id, 'photo_key', before.photoKey, key);
+  });
+  return key;
 }
 
 export async function deletePerson(id: number, user: AuthUser) {

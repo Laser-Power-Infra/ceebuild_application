@@ -9,11 +9,19 @@ import { pendingInputTone } from '@/lib/ui/officeTemplates';
 const TONE: Record<string, Tone> = { OPEN: 'amber', ANSWERED: 'blue', ACCEPTED: 'green', RETURNED: 'red' };
 
 /** Home › Pending inputs: 26 lines awaited from management / staff (sent 01-12 23:28). */
-export async function PendingInputsPage({ role, status, msg, err }: { role: string; status?: string; msg?: string; err?: string }) {
+export async function PendingInputsPage({ role, status, mine, msg, err }: { role: string; status?: string; mine?: string | null; msg?: string; err?: string }) {
   const st = status && ['OPEN', 'ANSWERED', 'ACCEPTED', 'RETURNED', 'ALL', 'OVERDUE'].includes(status) ? status : 'ALL';
   const today = new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10);
   const all = await listPendingInputs({ status: 'ALL' });
-  const rows = st === 'ALL' ? all : st === 'OVERDUE' ? all.filter((p) => pendingInputTone(p, today) === 'red') : all.filter((p) => p.status === st);
+  const byStatus = st === 'ALL' ? all : st === 'OVERDUE' ? all.filter((p) => pendingInputTone(p, today) === 'red') : all.filter((p) => p.status === st);
+  // "Mine": lines whose owner is the signed-in person (first name match, e.g. "Satya" ↔ "Satya Nayak").
+  const isMine = (owner: string | null) => {
+    if (!mine || !owner) return false;
+    const a = owner.toLowerCase();
+    const b = mine.toLowerCase();
+    return a === b || a.split(/\s+/)[0] === b.split(/\s+/)[0];
+  };
+  const rows = mine ? byStatus.filter((p) => isMine(p.ownerName)) : byStatus;
   const isAdmin = role === 'Admin';
   const canPost = ['Admin', 'User', 'Production'].includes(role);
   const here = `/home/pending-inputs${status ? `?status=${st}` : ''}`;
@@ -47,6 +55,17 @@ export async function PendingInputsPage({ role, status, msg, err }: { role: stri
           <span className="text-slate-500">Pending inputs › {st === 'OVERDUE' ? 'Overdue' : PI_STATUS_LABEL[st as PiStatus]}</span>
         </div>
       )}
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        {mine ? (
+          <a href={`/home/pending-inputs?status=${st}`} className={btnOutline}>
+            Mine ({rows.length}) – show everyone&apos;s
+          </a>
+        ) : (
+          <a href={`/home/pending-inputs?status=${st}&mine=1`} className={btnOutline}>
+            Show only mine
+          </a>
+        )}
+      </div>
       {isAdmin && (
         <div className="flex justify-end">
           <form action={pendingInputRemindersAction}>
@@ -77,7 +96,7 @@ export async function PendingInputsPage({ role, status, msg, err }: { role: stri
             no: p.lineNo,
             type: p.category,
             question: `${p.title}${p.detail ? ` – ${p.detail}` : ''}`,
-            needed: p.specRef,
+            needed: [p.specRef, p.settingLabel].filter(Boolean).join(' · '),
             owner: p.ownerName,
             due: p.dueDate,
             status: PI_STATUS_LABEL[p.status as PiStatus] ?? p.status,
@@ -88,6 +107,12 @@ export async function PendingInputsPage({ role, status, msg, err }: { role: stri
               <div className="max-w-sm">
                 <div className="font-medium text-slate-900">{p.title}</div>
                 {p.detail && <div className="text-[11px] text-slate-600">{p.detail}</div>}
+                {p.settingLabel && (
+                  <div className="mt-0.5 text-[11px] text-indigo-700">
+                    Linked setting: {p.settingLabel}
+                    {p.appliedAt && <span className="text-slate-500"> – applied {fmtDt(p.appliedAt)} by {p.appliedByName ?? '–'}</span>}
+                  </div>
+                )}
               </div>
             ),
             owner: (
@@ -108,6 +133,7 @@ export async function PendingInputsPage({ role, status, msg, err }: { role: stri
                       <input name="ownerContact" defaultValue={p.ownerContact ?? ''} placeholder="Mobile / e-mail" aria-label="Owner contact" className={field} />
                       <input name="dueDate" type="date" defaultValue={p.dueDate ?? ''} aria-label="Due date" className={field} />
                       <input name="title" defaultValue={p.title} aria-label="Question" className={field} />
+                      <input name="settingKey" defaultValue={p.settingKey ?? ''} placeholder="Linked setting key (optional)" aria-label="Linked setting key" className={field} />
                       <button className={btnOutline}>Save owner / due</button>
                     </form>
                   </details>
@@ -163,6 +189,9 @@ export async function PendingInputsPage({ role, status, msg, err }: { role: stri
                 <Back to={`${here}#pi-${p.id}`} />
                 <input type="hidden" name="id" value={p.id} />
                 <input name="body" placeholder="Remark (needed to return)" aria-label="Remark" className={field} />
+                {p.settingKey && p.status !== 'ACCEPTED' && (
+                  <textarea name="value" rows={2} defaultValue={p.lastAnswer ?? ''} placeholder="Value for the linked setting" aria-label="Value for the linked setting" className={field} />
+                )}
                 <div className="flex gap-1">
                   <button name="action" value="ACCEPT" className={btn}>
                     Accept

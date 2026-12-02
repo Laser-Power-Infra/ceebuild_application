@@ -61,7 +61,10 @@ const ADMIN_PANEL_CAPS: string[] = ['admin.view', 'people.view', 'people.edit', 
 test('existing roles keep their access', () => {
   for (const cap of Object.keys(CAPABILITIES) as Capability[]) assert.ok(can('Admin', cap), `Admin ${cap}`);
   for (const cap of Object.keys(CAPABILITIES) as Capability[]) {
-    if (ADMIN_PANEL_CAPS.includes(cap)) {
+    if (cap === 'people.view' || cap === 'people.maintain') {
+      // Employee master (r3 WP3, design ref 7B): Satya (Production) maintains it, Puja approves; never guests / viewers.
+      assert.ok(can('Production', cap) && can('User', cap) && !can('Viewer', cap) && !can('Guest', cap), cap);
+    } else if (ADMIN_PANEL_CAPS.includes(cap)) {
       // Admin panel (02-12-2026): signed-in office roles only, never guests; rules in tests/adminPanel.test.ts.
       assert.ok(!can('Guest', cap) && !can('Production', cap), cap);
     } else if (cap === 'vendors.view') {

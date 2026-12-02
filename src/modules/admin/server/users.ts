@@ -7,6 +7,7 @@ import { isNeverExempt, suggestExempt } from '@/lib/admin/exempt';
 import { emailList } from '@/lib/admin/vault';
 import { d10, isoDate, logEdit, str } from '@/modules/registers/server/parse';
 import { getSettings } from './settings';
+import { ownerMatches, pickReassignee } from '@/lib/admin/people';
 
 // Users / roles (spec 7C "users / roles / access", 7D "individual logins, role-based access, 2-step for
 // admins and accountant, same-day exit removal"; admin-exempt users for the auto logout).
@@ -139,14 +140,32 @@ export async function recordExit(input: { userId?: number | null; personId?: num
   const ownerEmail = emailList(s.VAULT_OWNER_EMAILS)[0];
   const owner = ownerEmail ? await prisma.user.findFirst({ where: { OR: [{ email: ownerEmail }, { username: ownerEmail }] }, select: { id: true, name: true } }) : null;
 
+  // Open tasks of the leaver go to the backup, else the person reported to (WP3: "exit removes access and
+  // reassigns tasks"); nobody = the vault owner.
+  const everyone = await prisma.person.findMany({ where: { deletedAt: null }, select: { id: true, name: true, status: true, userId: true, backupPersonId: true, reportsToId: true } });
+  const heir = person ? pickReassignee(person, everyone) : null;
+  const heirUserId = heir?.userId ?? owner?.id ?? null;
+  const heirName = heir?.name ?? owner?.name ?? 'Vault owner';
+  const openTasks = userId ? await prisma.adminTask.findMany({ where: { status: 'OPEN', assignedToUserId: userId }, select: { id: true } }) : [];
+  const openInputs = (await prisma.pendingInput.findMany({ where: { deletedAt: null, status: { in: ['OPEN', 'RETURNED', 'ANSWERED'] } }, select: { id: true, ownerName: true } })).filter((p) => ownerMatches(p.ownerName, name));
+
   await prisma.$transaction(async (tx) => {
     if (user) {
       await tx.user.update({ where: { id: user.id }, data: { isActive: false, exitedAt: new Date(), exitReason: reason, isAdminExempt: false, sessionVersion: { increment: 1 } } });
       await logEdit(tx, actor, 'users', user.id, 'exit', { isActive: user.isActive }, { isActive: false, reason, date });
     }
     if (person) {
-      await tx.person.update({ where: { id: person.id }, data: { status: 'EXITED', exitDate: new Date(`${date}T00:00:00Z`), userId: person.userId ?? user?.id ?? null } });
+      await tx.person.update({ where: { id: person.id }, data: { status: 'EXITED', exitDate: new Date(`${date}T00:00:00Z`), exitReason: reason, userId: person.userId ?? user?.id ?? null } });
       await logEdit(tx, actor, 'people', person.id, 'status', person.status, 'EXITED');
+    }
+    for (const t of openTasks) {
+      await tx.adminTask.update({ where: { id: t.id }, data: { assignedToUserId: heirUserId, assignedToName: heirName } });
+      await logEdit(tx, actor, 'admin_tasks', t.id, 'assigned_to', name, `${heirName} (exit of ${name})`);
+    }
+    for (const pi of openInputs) {
+      await tx.pendingInput.update({ where: { id: pi.id }, data: { ownerName: heirName, ownerContact: null, updatedAt: new Date() } });
+      await tx.pendingInputComment.create({ data: { inputId: pi.id, kind: 'OWNER', body: `Owner set to ${heirName} (${name} left on ${date})`, byUserId: actor.id, byName: actor.name } });
+      await logEdit(tx, actor, 'pending_inputs', pi.id, 'ownerName', pi.ownerName, heirName);
     }
     for (const a of touched) {
       await tx.digitalAsset.update({ where: { id: a.id }, data: { passwordChangeDue: true } });
@@ -166,7 +185,7 @@ export async function recordExit(input: { userId?: number | null; personId?: num
       });
     }
   });
-  return { userDisabled: !!user, personExited: !!person, assetsFlagged: touched.length };
+  return { userDisabled: !!user, personExited: !!person, assetsFlagged: touched.length, tasksReassigned: openTasks.length, inputsReassigned: openInputs.length, reassignedTo: openTasks.length || openInputs.length ? heirName : null };
 }
 
 // ---------- tasks (usage report: assigned vs closed)

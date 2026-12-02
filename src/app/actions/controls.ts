@@ -220,8 +220,8 @@ export async function postPendingInputAction(f: FormData) {
   await run(f, '/home/pending-inputs', SIGNED_IN, async (u) => {
     const action = (['COMMENT', 'ANSWER', 'ACCEPT', 'RETURN'].includes(str(f, 'action')) ? str(f, 'action') : 'COMMENT') as PiAction;
     const file = f.get('file');
-    await postPendingInput(toId(str(f, 'id')), action, str(f, 'body'), file instanceof File ? file : null, u);
-    return action === 'ACCEPT' ? 'Accepted.' : action === 'RETURN' ? 'Returned to the owner.' : 'Posted.';
+    await postPendingInput(toId(str(f, 'id')), action, str(f, 'body'), file instanceof File ? file : null, u, str(f, 'value'));
+    return action === 'ACCEPT' ? 'Accepted (linked setting updated where the line has one).' : action === 'RETURN' ? 'Returned to the owner.' : 'Posted.';
   });
 }
 

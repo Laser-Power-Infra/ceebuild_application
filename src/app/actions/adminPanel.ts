@@ -8,7 +8,7 @@ import { listSettings, setSetting } from '@/modules/admin/server/settings';
 import { addTask, closeTask, linkExemptPerson, listTasks, listUsers, reactivateUser, recordExit, resetTwoStep, setTwoStepRequired, setUserExempt, setUserRole } from '@/modules/admin/server/users';
 import { confirmTwoStep, disableTwoStep, myTwoStep, startTwoStep } from '@/modules/admin/server/twoStep';
 import { deleteDigitalAsset, exportDigitalAssets, listDigitalAssets, listIntegrations, revealPassword, saveDigitalAsset, saveIntegration } from '@/modules/admin/server/vault';
-import { decideVendor, deletePerson, getCompany, listPeople, listVendorApprovals, saveCompany, savePerson } from '@/modules/admin/server/masters';
+import { approvePersonChanges, decideVendor, deletePerson, getCompany, listPeople, listVendorApprovals, saveCompany, savePerson, savePersonPhoto } from '@/modules/admin/server/masters';
 import { usageReport } from '@/modules/admin/server/usage';
 import {
   addAssetCost,
@@ -142,7 +142,20 @@ export async function peopleAction() {
   });
 }
 export async function savePersonAction(input: unknown) {
-  return write((u) => savePerson(input, u), { roles: rolesWith('people.edit') });
+  return write((u) => savePerson(input, u), { roles: rolesWith('people.maintain') });
+}
+export async function approvePersonAction(id: unknown, approve: unknown) {
+  return write((u) => approvePersonChanges(toId(id), approve === true, u), { roles: rolesWith('people.edit') });
+}
+export async function personPhotoAction(f: FormData) {
+  return write(
+    async (u) => {
+      const file = f.get('file');
+      if (!(file instanceof File)) throw new UserError('Choose the photo.');
+      return savePersonPhoto(toId(f.get('id')), file, u);
+    },
+    { roles: rolesWith('people.maintain') },
+  );
 }
 export async function deletePersonAction(id: unknown) {
   return write((u) => deletePerson(toId(id), u), { roles: rolesWith('people.edit') });

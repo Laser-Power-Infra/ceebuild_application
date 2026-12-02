@@ -15,6 +15,28 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
   - Mail: the existing `ceebuild-send-mail` webhook gets one more field **`threadId`** (Gmail thread id; reply on that thread with `subject` "Re: …"); `ref.kind = "AD_DRIVE_LINKS"`. Reply `{ ok, messageId }` as for inspection calls. Blocked in tests (`mailGuard`).
 - **Test**: `node --import tsx --test tests/adDriveShare.test.ts` (webhook mocked: sync / accepted-only / failure / thrown; mail text; auto-send OFF = draft). After the migration: set `AD_DRIVE_UPLOAD_ENABLED` true only once the n8n workflow exists; open an order with ADs (e.g. PO 42008150) → Drawings → Drive + link mail.
 - **Not done**: QAP / GA drawing files to Drive (same route can take them later – only ADs now); the n8n workflow itself; picking up the client's reply stays with the n8n mail reader (`/api/n8n/approval-register`).
+## 2026-12-02 r3 – Employee master (WP3) + pending inputs linked settings and Puja's starting lines (WP10)
+
+- Migration `20261203200000_employee_master_pending` (additive; extends the existing `people` and `pending_inputs` tables, so the existing `Person` and `PendingInput` Prisma models got new nullable / defaulted fields).
+- **Employee master** (`/admin/people`): new fields for photo (S3 `people/<id>/`), location, employment type, backup, WhatsApp, language, emergency contact, shift and weekly off, skills, machines trained, checks the person can sign, approval limit (Rs), confirmation date and exit reason. Production (Satya) can now open and maintain the master (new capability `people.maintain`; `people.view` now also covers Production). Contact, shift and skill changes are saved directly. A new person and any change to designation, department, login, reports to, backup, checks, approval limit or employment type wait under "Awaiting Puja's approval" until an Admin approves or rejects them (`pending_changes`, `approval_status`). Everything is written to edit_logs. Pure rules are in `src/lib/admin/people.ts`.
+- **Exit removes access and reassigns tasks**: `recordExit` (`src/modules/admin/server/users.ts`) still disables the login and flags the vault assets. It now also hands the leaver's open `admin_tasks` and open / answered / returned pending inputs to the backup, else to the person reported to (skipping anyone who has also exited), else to the vault owner. It also stores the exit reason. Each reassignment is logged and gets a thread line on the pending input.
+- **Pending inputs – Accept updates the linked setting**: new `pending_inputs.setting_key` (plus `applied_value`, `applied_at` and `applied_by_name`). Only the keys whitelisted in `src/lib/controls/linkedSetting.ts` can be written:
+  - company profile fields
+  - factory shift start / end, weekly off, hourly entry person and maintenance person
+  - MD WhatsApp in stores settings
+  - growth targets
+  - employee master rows by name (`person:<Name>[.field]`)
+  - `admin_settings:<KEY>` and `acc_settings:<KEY>`
+
+  On Accept, Puja's "value" box (prefilled with the last answer) is checked against the field type and written in the same transaction as the status change. A bad value refuses the accept. Each field goes to edit_logs, and the thread shows "Setting updated: …". The page shows the linked setting, Admins can set the key under "Set owner / due", and a "Show only mine" filter was added.
+- **Seeded lines** (INSERT … ON CONFLICT DO NOTHING):
+  - Puja's 26 starting lines from the 01-12 mail are lines 101–126, with type, "needed for", owner, due date and linked settings: Kalyan → `person:Kalyan`, shift → `factory_settings`, maintenance person, Wasim, company statutory details → `company_profile`, HR owner → new admin setting `HR_RECORDS_OWNER`, Rakhi ma'am → `stores_settings.md_whatsapp`, Amit Goelji's e-mail.
+  - Lines 127–128 are the UI-templates `pending_inputs_by_owner` items not already covered (Claude API key + cap; LCC QAP Rev 3 / AD approval).
+  - The 7D lines 1–26 get the by-owner owners (Puja / Management) and the linked settings for lines 15 (asset threshold) and 21 (growth targets), only where those fields are still empty.
+- Test: `node --import tsx --test tests/employeeMasterPending.test.ts`. Manual:
+  1. On `/home/pending-inputs`, answer line 107 with a mobile number and Accept as Admin. `stores_settings.md_whatsapp` changes and an edit_log is written.
+  2. On `/admin/people`, sign in as Production, add a person and check that it shows under "Awaiting Puja's approval".
+  3. Record an exit for someone who has a backup and open tasks. The tasks move to the backup.
 
 ## 2026-12-02 r2 – All 18 Tally reports in the app + Tally data coverage
 
