@@ -5,6 +5,7 @@
 import type { IndentLine, SectionInfo } from './cutting';
 import type { IndentWorkbook, XCell } from './indentExcel';
 import { fullLengthFlag, supplierLength, type SupplierRule } from './indentView';
+import { SUPPLY_CONDITIONS, makeText, type ApprovedSource } from '@/lib/vendor/supplyConditions';
 
 export interface SupplierCopyInput {
   /** Our indent / enquiry ref, e.g. "IND-2-2". */
@@ -15,6 +16,8 @@ export interface SupplierCopyInput {
   sections: Record<string, SectionInfo>;
   rule: SupplierRule;
   settings: { stdBarMm: number; tolPlusMm: number };
+  /** Approved sources / makes of the vendor(s) the lines are ordered to (vendor master). */
+  approvedSources?: ApprovedSource[];
 }
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -46,7 +49,7 @@ export function buildSupplierIndentWorkbook(input: SupplierCopyInput): IndentWor
     ['MATERIAL REQUIREMENT – SUPPLIER COPY'],
     [`Ref: ${input.ref} · Date: ${input.date}`],
     [],
-    ['Sl', 'Section / specification', 'Length to supply (mm)', 'Length type', 'Nos', 'kg/m', 'Approx. weight (kg)', 'Remarks'],
+    ['Sl', 'Section / specification', 'Length to supply (mm)', 'Length type', 'Nos', 'kg/m', 'Approx. weight (kg)', 'Remarks', 'Approved make'],
   ];
   let nos = 0;
   let wt = 0;
@@ -54,18 +57,21 @@ export function buildSupplierIndentWorkbook(input: SupplierCopyInput): IndentWor
     const kg = r3((r.lengthMm / 1000) * r.kgPerM * r.nos);
     nos += r.nos;
     wt += kg;
-    return [i + 1, r.spec, r.lengthMm, r.type, r.nos, r.kgPerM, { v: kg, z: '#,##0.0' }, r.flag];
+    return [i + 1, r.spec, r.lengthMm, r.type, r.nos, r.kgPerM, { v: kg, z: '#,##0.0' }, r.flag, makeText(r.sectionKey, input.approvedSources ?? [])];
   });
-  const total: XCell[] = ['', 'TOTAL', '', '', nos, '', { v: r3(wt), z: '#,##0.0' }, ''];
+  const total: XCell[] = ['', 'TOTAL', '', '', nos, '', { v: r3(wt), z: '#,##0.0' }, '', ''];
   const terms: XCell[][] = [
     [],
     ['Terms'],
     [`Lengths are exact, in whole 10 mm steps as listed. Tolerance +0 / +${settings.tolPlusMm} mm only: no negative tolerance on any size; bars below the ordered length are rejected.`],
     [`Standard length ${settings.stdBarMm} mm.${rule.maxBarMm > 0 ? ` No bar longer than ${rule.maxBarMm} mm, except lines marked "${fullLengthFlag(rule.maxBarMm)}": one piece of the listed length, no joints.` : ''}`],
     ['Weights are approximate (nominal kg/m); billing on weighment.'],
+    [],
+    ['Supply conditions (every lot)'],
+    ...SUPPLY_CONDITIONS.map((c, i) => [`${i + 1}. ${c}`] as XCell[]),
   ];
   return {
-    sheets: [{ name: 'REQUIREMENT', rows: [...head, ...body, total, ...terms], widths: [5, 34, 18, 26, 8, 8, 18, 40] }],
+    sheets: [{ name: 'REQUIREMENT', rows: [...head, ...body, total, ...terms], widths: [5, 34, 18, 26, 8, 8, 18, 40, 32] }],
     totals: { bars: nos, wtKg: r3(wt), mt: r3(wt / 1000) },
   };
 }

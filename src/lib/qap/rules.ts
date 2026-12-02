@@ -68,3 +68,45 @@ export const DISPATCH_CHECKPOINT = '7.1';
 
 /** The release-for-galvanizing hold point that blocks galvanising OUT challans (Puja 01-12-2026). */
 export const GALV_RELEASE_CHECKPOINT = '4.1';
+
+/** Working days (Sundays off) from `from` to `to`: Fri -> Tue = 3. 0 or negative when `to` is not after `from`. */
+export function workingDaysBetween(from: string, to: string): number {
+  if (to <= from) return to === from ? 0 : -workingDaysBetween(to, from);
+  const d = new Date(`${from}T00:00:00Z`);
+  const end = Date.parse(`${to}T00:00:00Z`);
+  let n = 0;
+  while (d.getTime() < end) {
+    d.setUTCDate(d.getUTCDate() + 1);
+    if (d.getUTCDay() !== 0) n++;
+  }
+  return n;
+}
+
+/**
+ * QAP 8.1 (LCC QAP Rev 2/3 mail): a written inspection call at least `noticeDays` working days
+ * before the proposed inspection date. Returns the problem text, or null when the notice is enough.
+ */
+export function noticeShortfall(callDate: string, proposedDate: string | null, noticeDays: number): string | null {
+  if (!proposedDate) return 'No proposed inspection date on the call.';
+  const n = workingDaysBetween(callDate, proposedDate);
+  if (n >= noticeDays) return null;
+  return `Only ${Math.max(0, n)} working day(s) between the call (${dmy(callDate)}) and the proposed inspection (${dmy(proposedDate)}); QAP 8.1 needs at least ${noticeDays}.`;
+}
+
+/** A DCC (F-06 DISPATCH_CLEARANCE) QA record, as seen by the 7.1 gate. */
+export interface DccRecord {
+  lotType: string;
+  lotId: number | null;
+  hasFile: boolean;
+}
+
+/**
+ * Hold point 7.1 needs the purchaser's DCC on file (F-06 record with the certificate), not just a
+ * released date. Dispatch (no consignment yet): any DCC record of the order. Invoice against a
+ * dispatch: an order-level DCC or one for that consignment; an invoice without a dispatch: any DCC.
+ */
+export function dccCovers(records: DccRecord[], dispatchId: number | null): boolean {
+  const withFile = records.filter((r) => r.hasFile);
+  if (dispatchId === null) return withFile.length > 0;
+  return withFile.some((r) => r.lotType === 'ORDER' || (r.lotType === 'CONSIGNMENT' && r.lotId === dispatchId));
+}

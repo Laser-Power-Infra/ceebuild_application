@@ -11,6 +11,7 @@ import { Badge, Card } from '@/modules/rm/ui/parts';
 import { CONTRACT_PROCESSES, RATE_BASES, RATE_BASIS_UNIT } from '@/lib/vendor/contractor';
 import { VENDOR_STATUSES, VENDOR_TYPES, VENDOR_TYPE_LABEL, type VendorDetail } from '../types';
 import { ContractorPanels } from './ContractorPanels';
+import { ApprovedSourcesPanel } from './ApprovedSourcesPanel';
 
 const RC_PLACEHOLDER: Record<string, string> = {
   item: 'Item / work (e.g. Fabrication labour)',
@@ -148,6 +149,7 @@ export function VendorDetailPage({ role, id }: { role: string; id: number | null
       </Card>
       {id !== null && (
         <>
+          <ApprovedSourcesPanel id={id} isAdmin={isAdmin} onError={setError} />
           <Card title="Old spellings (aliases – legacy data, old supplier names)">
             <div className="flex flex-wrap gap-1 text-xs">
               {(v.aliases ?? []).map((a) => (

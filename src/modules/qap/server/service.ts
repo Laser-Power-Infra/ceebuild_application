@@ -6,8 +6,10 @@ import type { AuthUser } from '@/lib/auth/server';
 import { applyOverrides, cleanEditedRecord, diffOverrides, fillQap, type QapRecord, type QapTemplateBody } from '@/lib/qap/fill';
 import { renderQapPdf } from '@/lib/qap/render';
 import {
+  DISPATCH_CHECKPOINT,
   EDITABLE_STATUSES,
   QAP_STATUS_LABEL,
+  dccCovers,
   deemedLapsed,
   dmy,
   qapNumber,
@@ -18,6 +20,7 @@ import { audit, lockOrder, type Tx } from '@/modules/rm/server/common';
 import { deriveRecord } from './derive';
 import { logSent, setStatusBySource } from '@/modules/approvals/server/register';
 import { latestTemplate } from './template';
+import { ceebuildLogoPng } from '@/lib/ceebuildLogo';
 
 const TABLE = 'order_qaps';
 const json = (v: unknown) => v as Prisma.InputJsonValue;
@@ -60,7 +63,7 @@ async function effectiveRecord(tx: Tx, orderId: number, q: { qapNo: string; rev:
 }
 
 async function render(template: QapTemplateBody, record: QapRecord) {
-  return Buffer.from(await renderQapPdf({ template, record }));
+  return Buffer.from(await renderQapPdf({ template, record, logoPng: ceebuildLogoPng() }));
 }
 
 /** Keep one checkpoint per H / W row of the filled template; existing tracking data is kept. */
@@ -330,7 +333,7 @@ export async function setQapClientFormat(orderId: number, flag: unknown, note: u
 /** Admin: inspection call / response / release of one checkpoint. */
 export async function updateQapCheckpoint(checkpointId: number, input: Record<string, unknown>, user: AuthUser) {
   return prisma.$transaction(async (tx) => {
-    const cp = await tx.orderQapCheckpoint.findUnique({ where: { id: checkpointId } });
+    const cp = await tx.orderQapCheckpoint.findUnique({ where: { id: checkpointId }, include: { qap: { select: { orderId: true } } } });
     if (!cp) throw new UserError('Checkpoint not found.');
     const data = {
       plannedDate: optDate(input.plannedDate, 'Planned date'),
@@ -341,6 +344,13 @@ export async function updateQapCheckpoint(checkpointId: number, input: Record<st
       recordsNote: optStr(input.recordsNote, 2000),
       updatedByName: user.name,
     };
+    // 7.1 is released only with the purchaser's DCC on file (F-06 record with the certificate).
+    if (cp.sl === DISPATCH_CHECKPOINT && data.releasedDate && !cp.releasedDate) {
+      const recs = await tx.qaRecord.findMany({ where: { orderId: cp.qap.orderId, form: 'DISPATCH_CLEARANCE', voidedAt: null }, select: { lotType: true, lotId: true, fileKey: true } });
+      if (!dccCovers(recs.map((r) => ({ lotType: r.lotType, lotId: r.lotId, hasFile: !!r.fileKey })), null)) {
+        throw new UserError('7.1 cannot be released without the Dispatch Clearance Certificate: add the DCC (F-06) record with the certificate on the "QA records & compliance" tab first.');
+      }
+    }
     await tx.orderQapCheckpoint.update({ where: { id: cp.id }, data });
     const before = { plannedDate: ymd(cp.plannedDate), callDate: ymd(cp.callDate), response: cp.response, responseDate: ymd(cp.responseDate), releasedDate: ymd(cp.releasedDate), recordsNote: cp.recordsNote };
     const after = { plannedDate: ymd(data.plannedDate), callDate: ymd(data.callDate), response: data.response, responseDate: ymd(data.responseDate), releasedDate: ymd(data.releasedDate), recordsNote: data.recordsNote };
@@ -361,6 +371,8 @@ export async function getOrderQap(orderId: number) {
           select: {
             rev: true, status: true, changeNote: true, pdfAt: true, sentDate: true, sentTo: true, commentsDate: true, comments: true,
             approvedDate: true, approvedByName: true, createdByName: true, createdAt: true, issuedRef: true,
+            signedCopyKey: true, signedCopyName: true, signedCopyAt: true, signedCopyBy: true,
+            clientCopyKey: true, clientCopyName: true, clientCopyAt: true, clientCopyBy: true,
           },
         },
         checkpoints: { orderBy: { id: 'asc' } },
@@ -398,6 +410,8 @@ export async function getOrderQap(orderId: number) {
         approvedDate: ymd(r.approvedDate),
         pdfAt: r.pdfAt.toISOString(),
         createdAt: r.createdAt.toISOString(),
+        signedCopyAt: r.signedCopyAt?.toISOString() ?? null,
+        clientCopyAt: r.clientCopyAt?.toISOString() ?? null,
       })),
       checkpoints: q.checkpoints.map((c) => {
         const d = { plannedDate: ymd(c.plannedDate), callDate: ymd(c.callDate), responseDate: ymd(c.responseDate), releasedDate: ymd(c.releasedDate) };
@@ -411,6 +425,8 @@ export async function getOrderQap(orderId: number) {
           ...d,
           response: c.response,
           recordsNote: c.recordsNote,
+          files: filesOf(c.files),
+          callStatus: c.callStatus,
           noticeLapsed: deemedLapsed(d, noticeDays, t),
           updatedByName: c.updatedByName,
         };
@@ -428,4 +444,91 @@ export async function getQapPdf(orderId: number, rev?: number) {
   const r = await prisma.orderQapRevision.findUnique({ where: { qapId_rev: { qapId: q.id, rev: rev ?? q.rev } }, select: { rev: true, pdf: true } });
   if (!r) return null;
   return { fileName: `${q.qapNo.replace(/\//g, '_')}_Rev${r.rev}.pdf`, pdf: r.pdf };
+}
+
+// ------------------------------------------------------------------ files on checkpoints and revisions
+
+const QA_KEY = /^qa-records\//;
+type FileRef = { key: string; name: string; at: string; by: string | null };
+const filesOf = (v: Prisma.JsonValue): FileRef[] => (Array.isArray(v) ? (v as unknown as FileRef[]).filter((f) => f && typeof f.key === 'string') : []);
+
+/** Records attached to a checkpoint = uploaded files (S3 qa-records/), audited. Admin. */
+export async function addCheckpointFile(checkpointId: number, input: { key: unknown; name: unknown }, user: AuthUser) {
+  const key = String(input.key ?? '');
+  if (!QA_KEY.test(key) || key.includes('..')) throw new UserError('Upload the file first.');
+  const name = optStr(input.name, 200) ?? key.split('/').pop()!;
+  return prisma.$transaction(async (tx) => {
+    const cp = await tx.orderQapCheckpoint.findUnique({ where: { id: checkpointId } });
+    if (!cp) throw new UserError('Checkpoint not found.');
+    const files = filesOf(cp.files);
+    if (files.length >= 30) throw new UserError('At most 30 files per checkpoint.');
+    const next = [...files, { key, name, at: new Date().toISOString(), by: user.name ?? null }];
+    await tx.orderQapCheckpoint.update({ where: { id: cp.id }, data: { files: json(next), updatedByName: user.name } });
+    await audit(tx, user, 'order_qap_checkpoints', cp.id, `checkpoint ${cp.sl} file`, null, { added: name, key });
+    return { files: next.length };
+  });
+}
+
+export async function removeCheckpointFile(checkpointId: number, key: unknown, user: AuthUser) {
+  return prisma.$transaction(async (tx) => {
+    const cp = await tx.orderQapCheckpoint.findUnique({ where: { id: checkpointId } });
+    if (!cp) throw new UserError('Checkpoint not found.');
+    const files = filesOf(cp.files);
+    const gone = files.find((f) => f.key === key);
+    if (!gone) throw new UserError('File not found on this checkpoint.');
+    await tx.orderQapCheckpoint.update({ where: { id: cp.id }, data: { files: json(files.filter((f) => f.key !== key)), updatedByName: user.name } });
+    await audit(tx, user, 'order_qap_checkpoints', cp.id, `checkpoint ${cp.sl} file`, { removed: gone.name, key: gone.key }, null);
+    return { files: files.length - 1 };
+  });
+}
+
+/**
+ * Per revision: the signed + stamped copy (Ceebuild, "Prepared by" column) and the client-approved
+ * copy (Puja 01-12-2026, LCC Rev 3). The client-approved copy sets the revision APPROVED (when it is
+ * with the purchaser) and updates the approval register entry (status, date, ref, approved copy).
+ */
+export async function uploadQapRevisionCopy(
+  orderId: number,
+  input: { rev: unknown; kind: unknown; key: unknown; name: unknown; date?: unknown; approvalRef?: unknown },
+  user: AuthUser,
+) {
+  const kind = String(input.kind ?? '').toUpperCase();
+  if (kind !== 'SIGNED' && kind !== 'CLIENT') throw new UserError('Pick the copy: signed / stamped or client-approved.');
+  const key = String(input.key ?? '');
+  if (!QA_KEY.test(key) || key.includes('..')) throw new UserError('Upload the file first.');
+  const name = optStr(input.name, 200) ?? key.split('/').pop()!;
+  return prisma.$transaction(
+    async (tx) => {
+      await lockOrder(tx, orderId);
+      const q = await qapOf(tx, orderId);
+      const rev = input.rev === undefined || input.rev === null || input.rev === '' ? q.rev : Number(input.rev);
+      const r = await tx.orderQapRevision.findUnique({ where: { qapId_rev: { qapId: q.id, rev } } });
+      if (!r) throw new UserError(`Rev. ${rev} not found.`);
+      const now = new Date();
+      if (kind === 'SIGNED') {
+        await tx.orderQapRevision.update({ where: { id: r.id }, data: { signedCopyKey: key, signedCopyName: name, signedCopyAt: now, signedCopyBy: user.name } });
+        await audit(tx, user, TABLE, q.id, `rev ${rev} signed copy`, r.signedCopyName, name);
+        return { rev, kind, status: r.status };
+      }
+      await tx.orderQapRevision.update({ where: { id: r.id }, data: { clientCopyKey: key, clientCopyName: name, clientCopyAt: now, clientCopyBy: user.name } });
+      await audit(tx, user, TABLE, q.id, `rev ${rev} client-approved copy`, r.clientCopyName, name);
+      const approvedDate = input.date ? reqDate(input.date, 'Approval date') : new Date(`${today()}T00:00:00Z`);
+      const approvalRef = optStr(input.approvalRef, 200) ?? `Client-approved copy (${name})`;
+      let status = r.status;
+      if (rev === q.rev && ['SENT', 'COMMENTS_RECEIVED'].includes(q.status)) {
+        await setRevisionStatus(tx, q, 'APPROVED', { approvedDate, approvedByName: user.name });
+        await audit(tx, user, TABLE, q.id, 'APPROVED', q.status, { rev, approvedDate: ymd(approvedDate), by: 'client-approved copy upload' });
+        status = 'APPROVED';
+      }
+      const sourceRef = `qap:${q.id}:${rev}`;
+      await setStatusBySource(sourceRef, 'Approved', { approvalDate: approvedDate, approvalRef }, user, tx);
+      const regs = await tx.approvalRegister.findMany({ where: { sourceRef }, select: { id: true, approvedCopyName: true } });
+      for (const g of regs) {
+        await tx.approvalRegister.update({ where: { id: g.id }, data: { approvedCopyS3Key: key, approvedCopyName: name, updatedByName: user.name } });
+        await audit(tx, user, 'approval_register', g.id, 'approvedCopyName', g.approvedCopyName, name);
+      }
+      return { rev, kind, status, registerRows: regs.length };
+    },
+    { timeout: 30000 },
+  );
 }

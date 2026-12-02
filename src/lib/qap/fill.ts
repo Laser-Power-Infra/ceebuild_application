@@ -33,6 +33,8 @@ export interface QapTemplateBody {
   standards: string[][];
   sections: QapSection[];
   general_provisions: [string, string][];
+  /** Annexure A: inspection formats [code, title, QAP clauses] (v1.2+). */
+  annexure_a?: [string, string, string][];
 }
 
 /** The order-specific part of a QAP (auto-derived, then admin overrides). */

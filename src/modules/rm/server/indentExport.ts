@@ -123,6 +123,11 @@ export async function exportIndentSupplierCopy(id: number): Promise<{ fileName: 
   const sections: Record<string, SectionInfo> = {};
   for (const l of lines) sections[l.sectionKey] ??= { label: l.sectionLabel, kgPerM: l.kgPerM, maxBarMm: null };
   for (const m of masters) sections[m.sectionKey] = { label: m.grade ? `${m.label} (${m.grade})` : m.label, kgPerM: sections[m.sectionKey]?.kgPerM ?? m.kgPerM.toNumber(), maxBarMm: null };
+  // Approved sources / makes of the vendors the lines are ordered to (Satya 01-12-2026).
+  const vendorIds = [...new Set(ind.lines.map((l) => l.vendorId).filter((v): v is number => !!v))];
+  const approvedSources = vendorIds.length
+    ? await prisma.vendorApprovedSource.findMany({ where: { vendorId: { in: vendorIds }, active: true }, select: { material: true, makes: true, active: true } })
+    : [];
   const book = buildSupplierIndentWorkbook({
     ref: ind.indentNo,
     date: ddmmyyyy(new Date()),
@@ -130,6 +135,7 @@ export async function exportIndentSupplierCopy(id: number): Promise<{ fileName: 
     sections,
     rule: { stepMm: ps.supplierStepMm, maxBarMm: ps.supplierMaxBarMm },
     settings: { stdBarMm: settings.stdBarMm ?? ps.stdBarMm, tolPlusMm: settings.tolPlusMm ?? ps.tolPlusMm },
+    approvedSources,
   });
   const o = ind.order;
   const leaks = clientLeaks(workbookText(book), [o.client, o.docket.partyName, o.poNumber, o.project, o.endClient, o.scheme]);

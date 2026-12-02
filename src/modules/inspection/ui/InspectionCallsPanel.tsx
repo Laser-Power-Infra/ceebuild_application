@@ -164,6 +164,8 @@ function NewCallDialog({ view, onClose, onSave }: { view: OrderInspectionView; o
   const [readinessDate, setReadiness] = useState(today());
   const [proposedDate, setProposed] = useState('');
   const [planningNo, setPlanningNo] = useState(view.defaults.planningNo ?? '');
+  const cps = view.qapCheckpoints ?? [];
+  const [qapSl, setQapSl] = useState(cps.find((c) => c.kind === 'H' && !c.releasedDate)?.sl ?? '');
   const [saving, setSaving] = useState(false);
   const lines = view.marks.filter((m) => picked[m.markNo] && Number(qty[m.markNo]) > 0).map((m) => ({ markNo: m.markNo, inspQty: Number(qty[m.markNo]) }));
   const kg = view.marks.reduce((s, m) => s + (picked[m.markNo] ? (m.unitWtKg ?? 0) * (Number(qty[m.markNo]) || 0) : 0), 0);
@@ -237,6 +239,18 @@ function NewCallDialog({ view, onClose, onSave }: { view: OrderInspectionView; o
             <input id="ic-prop" type="date" className={fieldCls} value={proposedDate} onChange={(e) => setProposed(e.target.value)} />
             <p className="mt-1 text-[11px] text-slate-500">Blank = readiness, not before today + {view.defaults.leadDays} lead days.</p>
           </div>
+          {cps.length > 0 && (
+            <div>
+              <label className={labelCls} htmlFor="ic-qap">QAP checkpoint offered</label>
+              <select id="ic-qap" className={fieldCls} value={qapSl} onChange={(e) => setQapSl(e.target.value)}>
+                <option value="">– none –</option>
+                {cps.map((c) => (
+                  <option key={c.sl} value={c.sl}>{c.sl} {c.kind === 'H' ? 'HOLD' : 'W'} · {c.title}{c.releasedDate ? ' (released)' : ''}</option>
+                ))}
+              </select>
+              <p className="mt-1 text-[11px] text-slate-500">Raising the call writes its date / status on this checkpoint (QAP tab). QAP 8.1: at least {view.qapNoticeDays ?? 3} working days&apos; notice (Admin override only).</p>
+            </div>
+          )}
           <div>
             <label className={labelCls} htmlFor="ic-plan">Planning no</label>
             <input id="ic-plan" className={fieldCls} value={planningNo} onChange={(e) => setPlanningNo(e.target.value)} />
@@ -251,7 +265,7 @@ function NewCallDialog({ view, onClose, onSave }: { view: OrderInspectionView; o
             disabled={saving || !lines.length}
             onClick={async () => {
               setSaving(true);
-              await onSave({ lines, readinessDate, proposedDate, planningNo });
+              await onSave({ lines, readinessDate, proposedDate, planningNo, qapSl });
               setSaving(false);
             }}
           >
@@ -323,6 +337,7 @@ function CallCard({ call: c, canEdit, isAdmin, n8n, run }: { call: CallView; can
         <span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${STATUS_TONE[c.status] ?? ''}`}>{CALL_STATUS_LABEL[c.status as CallStatus] ?? c.status}</span>
         <span className="text-xs text-slate-600">
           {c.lines.length} mark(s) · {fmt(c.totalQty)} pcs · {fmt(c.totalKg, 1)} kg · ready {dmy(c.readinessDate)} · proposed {dmy(c.proposedDate)}
+          {c.qapSl ? ` · QAP ${c.qapSl}` : ''}
           {c.scheduledDate ? ` · confirmed ${dmy(c.scheduledDate)}` : ''}
           {c.sentDate ? ` · sent ${dmy(c.sentDate)} (${c.sentMode === 'N8N' ? 'mail' : 'by hand'})` : ''}
         </span>

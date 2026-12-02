@@ -7,6 +7,7 @@ import { assertCan, currentCan } from '@/lib/useCanEdit';
 import { addAlias, addComplianceDoc, attachComplianceFile, addRateContract, addWorker, getVendor, setWorkerActive, listOrderNotices, listVendors, saveVendor, vendorOptions } from '@/modules/vendor/server/master';
 import { checkReceiptAndNotify, setNoticeOutcome } from '@/modules/vendor/server/notices';
 import { notifySettingsView, updateNotifySettings } from '@/modules/vendor/server/settings';
+import { addApprovedSource, listApprovedSources, setApprovedSourceActive } from '@/modules/vendor/server/approvedSources';
 
 const obj = (v: unknown) => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {});
 
@@ -79,4 +80,18 @@ export async function recheckReceiptAction(receiptId: unknown) {
 /** Outcome: replaced / debit note raised (PDF to vendor + accounts) / accepted – office decision. */
 export async function setNoticeOutcomeAction(noticeId: unknown, input: unknown) {
   return write((user) => setNoticeOutcome(toId(noticeId, 'notice'), obj(input), user), { roles: rolesWith('lot.decide') });
+}
+
+// ---- approved sources / makes per section (Satya 01-12-2026)
+export async function listApprovedSourcesAction(id: unknown) {
+  return read(async () => {
+    await assertCan('vendors.view');
+    return listApprovedSources(toId(id, 'vendor'));
+  });
+}
+export async function addApprovedSourceAction(id: unknown, input: unknown) {
+  return write((user) => addApprovedSource(toId(id, 'vendor'), obj(input), user), { roles: ADMIN_ROLES });
+}
+export async function setApprovedSourceActiveAction(entryId: unknown, active: unknown) {
+  return write((user) => setApprovedSourceActive(toId(entryId, 'entry'), active === true, user), { roles: ADMIN_ROLES });
 }

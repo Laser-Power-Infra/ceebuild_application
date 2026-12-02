@@ -7,6 +7,7 @@ import { classifyFab } from '@/lib/costing/fab';
 import { sectionKey } from '@/lib/bom/parse';
 import { buildFabModel, codeOf, itemCodeOf, type FabBom, type FabModel } from '@/lib/fabdrawing/model';
 import { renderFabPdf, sheetPlan } from '@/lib/fabdrawing/render';
+import { ceebuildLogoPng } from '@/lib/ceebuildLogo';
 import { approvedRefs } from '@/modules/drawingmap/server/approvedRefs';
 import { drawingKey } from '@/lib/drawingmap/mapping';
 import { approvalRefText } from '@/lib/drawingmap/approvedRef';
@@ -112,7 +113,7 @@ export async function generateFabDrawings(bomId: number, opts: { itemCode?: unkn
   const changeNote = String(opts.changeNote ?? '').trim().slice(0, 500) || null;
   if (rev > 0 && !reuse && !changeNote) throw new UserError(`Rev ${rev - 1} of ${drawingNoBase} is ${latest!.status.toLowerCase()}: give a change note for Rev ${rev}.`);
   const model = { ...first.model, header: { ...first.model.header, rev } };
-  const bytes = await renderFabPdf(model);
+  const bytes = await renderFabPdf(model, ceebuildLogoPng());
   const pageCount = sheetPlan(model).total;
   const hash = cuttingHash(model);
   const snapshot = { standards, geometry: features, geometryReusedFromBom: reusedFrom, decisions: model.decisions, toConfirm: model.toConfirm, marks: [...new Set(model.cutting.flatMap((g) => g.rows.map((r) => r.markNo.toUpperCase())))],

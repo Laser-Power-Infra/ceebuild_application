@@ -1,7 +1,7 @@
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { UserError } from '@/lib/actionResult';
-import { DISPATCH_CHECKPOINT } from '@/lib/qap/rules';
+import { DISPATCH_CHECKPOINT, dccCovers } from '@/lib/qap/rules';
 import { assertGalvLotReleased } from '@/modules/qa/server/phase2';
 
 /**
@@ -20,9 +20,22 @@ async function assertReleased(tx: Prisma.TransactionClient, orderId: number, sl:
   }
 }
 
-/** Dispatch block: hold point 7.1 (dispatch clearance / DCC). */
-export async function assertDispatchCleared(tx: Prisma.TransactionClient, orderId: number) {
-  return assertReleased(tx, orderId, DISPATCH_CHECKPOINT, 'Dispatch (dispatch clearance)', true);
+/**
+ * Dispatch / invoice block: hold point 7.1 released AND the purchaser's DCC on file as an F-06
+ * (DISPATCH_CLEARANCE) QA record of the order / consignment (Puja 01-12-2026: "no invoice or e-way
+ * bill until the DCC is uploaded"). Orders without a QAP are not affected.
+ */
+export async function assertDispatchCleared(tx: Prisma.TransactionClient, orderId: number, o: { what?: string; dispatchId?: number | null } = {}) {
+  const what = o.what ?? 'Dispatch (dispatch clearance)';
+  const q = await tx.orderQap.findUnique({ where: { orderId }, select: { id: true } });
+  if (!q) return;
+  await assertReleased(tx, orderId, DISPATCH_CHECKPOINT, what, true);
+  const recs = await tx.qaRecord.findMany({ where: { orderId, form: 'DISPATCH_CLEARANCE', voidedAt: null }, select: { lotType: true, lotId: true, fileKey: true } });
+  if (!dccCovers(recs.map((r) => ({ lotType: r.lotType, lotId: r.lotId, hasFile: !!r.fileKey })), o.dispatchId ?? null)) {
+    throw new UserError(
+      `${what} is blocked: no Dispatch Clearance Certificate (F-06) on file${o.dispatchId ? ' for this consignment or the order' : ''}. Add the DCC record with the certificate on the order's "QA records & compliance" tab.`,
+    );
+  }
 }
 
 /**

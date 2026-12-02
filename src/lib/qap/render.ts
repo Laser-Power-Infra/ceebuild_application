@@ -4,7 +4,7 @@
 // history, scope, standards, stage tables (hold rows highlighted), general provisions, points for
 // purchaser confirmation and the approval table. Helvetica only: text goes through safeText.
 
-import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage, type RGB } from 'pdf-lib';
+import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFImage, type PDFPage, type RGB } from 'pdf-lib';
 import { safeText } from '@/lib/fabdrawing/primitives';
 import { fillQap, holdRows, missingMark, type QapRecord, type QapTemplateBody } from './fill';
 
@@ -37,6 +37,8 @@ const BODY_LEAD = 11.5;
 export interface QapRenderInput {
   template: QapTemplateBody;
   record: QapRecord;
+  /** Ceebuild logo (PNG) for the header of every page; null = the text "CEEBUILD". */
+  logoPng?: Uint8Array | null;
 }
 
 interface Cell {
@@ -89,6 +91,7 @@ class Flow {
     readonly font: PDFFont,
     readonly bold: PDFFont,
     readonly record: QapRecord,
+    readonly logo: PDFImage | null = null,
   ) {}
 
   newPage() {
@@ -122,8 +125,16 @@ class Flow {
     p.drawRectangle({ x: x0, y: ytop - hh, width: x1 - x0, height: hh, borderColor: NAVY, borderWidth: 0.8 });
     p.drawLine({ start: { x: x0 + 62 * MM, y: ytop }, end: { x: x0 + 62 * MM, y: ytop - hh }, thickness: 0.8, color: NAVY });
     p.drawLine({ start: { x: x1 - 62 * MM, y: ytop }, end: { x: x1 - 62 * MM, y: ytop - hh }, thickness: 0.8, color: NAVY });
-    this.text('CEEBUILD', x0 + 4 * MM, ytop - 8 * MM, 14, { bold: true, color: NAVY });
-    this.text('Manufacturer / Supplier', x0 + 4 * MM, ytop - 13 * MM, 6.5, { color: NAVY });
+    if (this.logo) {
+      // Logo (Puja 01-12-2026: Ceebuild logo in the header of every QAP), fitted in the left cell.
+      const lh = 10 * MM;
+      const lw = Math.min(54 * MM, (this.logo.width / this.logo.height) * lh);
+      p.drawImage(this.logo, { x: x0 + 4 * MM, y: ytop - 12.5 * MM, width: lw, height: lh });
+      this.text('Manufacturer / Supplier', x0 + 4 * MM, ytop - 16 * MM, 6.5, { color: NAVY });
+    } else {
+      this.text('CEEBUILD', x0 + 4 * MM, ytop - 8 * MM, 14, { bold: true, color: NAVY });
+      this.text('Manufacturer / Supplier', x0 + 4 * MM, ytop - 13 * MM, 6.5, { color: NAVY });
+    }
     const cx = (x0 + 62 * MM + x1 - 62 * MM) / 2;
     const cw = x1 - x0 - 124 * MM - 6;
     this.text('QUALITY ASSURANCE PLAN', cx, ytop - 7.5 * MM, 12, { bold: true, color: NAVY, align: 'center' });
@@ -268,7 +279,8 @@ export async function renderQapPdf(input: QapRenderInput): Promise<Uint8Array> {
   doc.setCreator('Ceebuild dashboard');
   const font = await doc.embedFont(StandardFonts.Helvetica);
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
-  const fl = new Flow(doc, font, bold, r);
+  const logo = input.logoPng?.length ? await doc.embedPng(input.logoPng).catch(() => null) : null;
+  const fl = new Flow(doc, font, bold, r, logo);
   fl.newPage();
 
   // --- Document control and revision history
@@ -340,6 +352,17 @@ export async function renderQapPdf(input: QapRenderInput): Promise<Uint8Array> {
   // --- General provisions
   fl.heading(`${t.sections.length + 1}. General provisions`, 2);
   fl.table([42 * MM, USABLE - 42 * MM], null, t.general_provisions.map(([a, b]) => [c(a, true), c(b)]));
+  if (t.annexure_a?.length) {
+    fl.space(5);
+    fl.heading('ANNEXURE A – INSPECTION FORMATS', 2);
+    fl.para('The formats below are issued before production starts and are filled in the Ceebuild dashboard; the printed records form the QA dossier.');
+    fl.table(
+      [22 * MM, USABLE - 72 * MM, 50 * MM],
+      [c('Format'), c('Title'), c('QAP clause')],
+      t.annexure_a.map(([a, b, d]) => [c(a, true), c(b), c(d)]),
+      { fill: bands },
+    );
+  }
   fl.pageBreak();
 
   // --- Points for purchaser confirmation and approval

@@ -21,7 +21,7 @@ export const STAGES: { key: QaStage; label: string; qapSl: string }[] = [
   { key: 'CUTTING', label: 'Marking and cutting', qapSl: '2.3' },
   { key: 'DRILLING', label: 'Drilling / notching / bending', qapSl: '2.4' },
   { key: 'FIT_UP', label: 'Fit-up', qapSl: '2.6' },
-  { key: 'WELDING', label: 'Welding (weld length + fillet size)', qapSl: '3.2' },
+  { key: 'WELDING', label: 'Welding (weld length + fillet size)', qapSl: '3.1' },
   { key: 'DPT', label: 'Dye penetrant test (DPT)', qapSl: '3.3' },
 ];
 
@@ -30,6 +30,8 @@ export interface QaField {
   label: string;
   type?: 'text' | 'number' | 'date';
   unit?: string;
+  /** Picked from the F-09 calibration register (instrument no.). */
+  instrument?: boolean;
 }
 
 export interface QaFormDef {
@@ -107,7 +109,7 @@ export const QA_FORMS: QaFormDef[] = [
       { key: 'heatNo', label: 'Heat no.' },
       { key: 'make', label: 'Make (standard make as per IS 2062)' },
       { key: 'tcNo', label: 'Mill TC no.' },
-      { key: 'instrument', label: 'Instrument no. (F-09)' },
+      { key: 'instrument', label: 'Instrument no. (F-09)', instrument: true },
     ],
     columns: [
       { key: 'section', label: 'Section' },
@@ -123,7 +125,7 @@ export const QA_FORMS: QaFormDef[] = [
   {
     key: 'BOUGHT_OUT',
     formNo: 'F-02',
-    title: 'Bought-out item inspection',
+    title: 'Bought-out item inspection (incl. cut plates 1.10)',
     qapSl: '1.6',
     lotTypes: ['ORDER'],
     fileRequired: false,
@@ -185,7 +187,7 @@ export const QA_FORMS: QaFormDef[] = [
     header: [
       { key: 'drawingNo', label: 'Drawing no. / rev' },
       { key: 'machine', label: 'Machine' },
-      { key: 'instrument', label: 'Instrument no. (F-09)' },
+      { key: 'instrument', label: 'Instrument no. (F-09)', instrument: true },
     ],
     columns: [],
   },
@@ -199,7 +201,7 @@ export const QA_FORMS: QaFormDef[] = [
     header: [
       { key: 'galvaniser', label: 'Galvaniser' },
       { key: 'requiredMicron', label: 'Required mean coating', unit: 'µm' },
-      { key: 'gauge', label: 'Coating gauge no. (F-09)' },
+      { key: 'gauge', label: 'Coating gauge no. (F-09)', instrument: true },
       { key: 'preeceDips', label: 'Preece test: dips withstood (NABL)' },
       { key: 'preeceResult', label: 'Preece result' },
       { key: 'strippingGsm', label: 'Stripping test: coating mass', unit: 'g/m²' },
@@ -226,7 +228,7 @@ export const QA_FORMS: QaFormDef[] = [
     fileRequired: false,
     header: [
       { key: 'packingList', label: 'Packing list no.' },
-      { key: 'instrument', label: 'Instrument no. (F-09)' },
+      { key: 'instrument', label: 'Instrument no. (F-09)', instrument: true },
     ],
     columns: [
       { key: 'markNo', label: 'Mark no.' },
@@ -278,4 +280,35 @@ export function calibrationStatus(i: { dueDate: string | null; hasCert: boolean;
   if (!i.hasCert) return 'NO_CERT';
   const soon = new Date(Date.parse(`${today}T00:00:00Z`) + 30 * 86_400_000).toISOString().slice(0, 10);
   return i.dueDate <= soon ? 'DUE_SOON' : 'OK';
+}
+
+export interface InstrumentFact {
+  instrumentNo: string;
+  name?: string;
+  active: boolean;
+  dueDate: string | null;
+}
+
+/** An instrument may be picked on a record of that date: in the register, active, due date not passed. */
+export function instrumentUsable(i: InstrumentFact | undefined, onDate: string): boolean {
+  return !!i && i.active && !!i.dueDate && i.dueDate >= onDate;
+}
+
+/**
+ * Instruments named on a record that are not usable on the record date (F-09, Puja 01-12-2026: "an
+ * instrument past its calibration due date cannot be selected"). Blank fields are fine.
+ */
+export function instrumentProblems(form: QaFormDef, header: Record<string, string | undefined>, instruments: InstrumentFact[], onDate: string): string[] {
+  const byNo = new Map(instruments.map((i) => [i.instrumentNo.trim().toUpperCase(), i]));
+  const out: string[] = [];
+  for (const f of form.header.filter((h) => h.instrument)) {
+    const no = String(header[f.key] ?? '').trim();
+    if (!no) continue;
+    const i = byNo.get(no.toUpperCase());
+    if (!i) out.push(`${no}: not in the F-09 calibration register`);
+    else if (!i.active) out.push(`${no}: inactive in the F-09 register`);
+    else if (!i.dueDate) out.push(`${no}: no calibration due date in F-09`);
+    else if (i.dueDate < onDate) out.push(`${no}: calibration due ${i.dueDate} – past due on ${onDate}`);
+  }
+  return out;
 }
