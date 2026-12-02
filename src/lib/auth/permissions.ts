@@ -219,6 +219,7 @@ const NAV_CAPS: Record<string, Capability> = {
   accounts: 'billing.view',
   'accounts-payments': 'billing.view',
   'accounts-banking': 'billing.view',
+  'accounts-lcbg': 'billing.view',
   'accounts-cashflow': 'billing.view',
   'accounts-budget': 'billing.view',
   'accounts-statutory': 'billing.view',

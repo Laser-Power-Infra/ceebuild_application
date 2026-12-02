@@ -8,6 +8,7 @@ import { UserError } from '@/lib/actionResult';
 import { toNum } from '@/lib/bom/parse';
 import { getPlanSettings } from '@/modules/settings/server';
 import { assertDispatchCleared, assertGalvReleased } from '@/modules/qap/server/guard';
+import { assertLcDispatchOk } from '@/modules/accounts/server/lcbgGate';
 import { requireVendor } from '@/modules/vendor/server/master';
 import { COLLECTION_MODES, SECURITY_KINDS, SECURITY_STATUSES, type RegisterKey } from '../columns';
 
@@ -140,6 +141,8 @@ async function addDi(tx: Tx, orderId: number, i: Input, user: AuthUser) {
 async function addDispatch(tx: Tx, orderId: number, i: Input, user: AuthUser) {
   // QAP hold point 7.1: no dispatch before the dispatch clearance is released (orders with a QAP).
   await assertDispatchCleared(tx, orderId);
+  // ACC-02: LC order – no dispatch on an expired LC, past the last shipment date or short of balance.
+  await assertLcDispatchOk(tx, orderId);
   let diId: number | null = null;
   if (i.diId !== null && i.diId !== undefined && i.diId !== '') {
     const wanted = Number(i.diId);

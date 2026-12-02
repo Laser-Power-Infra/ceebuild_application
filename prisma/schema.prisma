@@ -7552,3 +7552,222 @@ model TlEway {
   @@unique([guid, lineNo], map: "tl_eway_key")
   @@map("tl_eway")
 }
+
+// ===== ACC-02 LC / BG DOCUMENTATION FOR BANKER (02-12-2026 r2) =====
+// Migration 20261203120000_lc_bg_banker_docs. Extends acc_bank_instruments (LC_RECEIVED / BOE / BG rows) and
+// order_securities (issued BGs) by id columns (no relations). Logic: src/lib/accounts/lcbg.ts, server:
+// src/modules/accounts/server/lcbg*.ts, page /accounts/lc-bg. No bank account numbers.
+
+model AccBankerContact {
+  id            Int       @id @default(autoincrement())
+  bank          String
+  branch        String?
+  rmName        String?   @map("rm_name")
+  email         String?
+  phone         String?
+  remarks       String?
+  active        Boolean   @default(true)
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@map("acc_banker_contacts")
+}
+
+model AccLc {
+  id                Int       @id @default(autoincrement())
+  instrumentId      Int?      @map("instrument_id")
+  orderId           Int?      @map("order_id")
+  lcNo              String?   @map("lc_no")
+  issuingBank       String?   @map("issuing_bank")
+  advisingBank      String?   @map("advising_bank")
+  bankerContactId   Int?      @map("banker_contact_id")
+  amount            Decimal?  @db.Decimal(16, 2)
+  tolerancePct      Decimal?  @map("tolerance_pct") @db.Decimal(8, 3)
+  issueDate         DateTime? @map("issue_date") @db.Date
+  expiryDate        DateTime? @map("expiry_date") @db.Date
+  lastShipmentDate  DateTime? @map("last_shipment_date") @db.Date
+  presentationDays  Int?      @map("presentation_days")
+  usanceDays        Int?      @map("usance_days")
+  partialShipment   Boolean?  @map("partial_shipment")
+  beneficiaryText   String?   @map("beneficiary_text")
+  applicantText     String?   @map("applicant_text")
+  documentsRequired Json      @default("[]") @map("documents_required")
+  specialClauses    String?   @map("special_clauses")
+  fileKey           String?   @map("file_key")
+  fileName          String?   @map("file_name")
+  fileHash          String?   @map("file_hash")
+  // MANUAL | READ | CACHED | FAILED
+  aiStatus          String    @default("MANUAL") @map("ai_status")
+  aiRead            Json?     @map("ai_read")
+  aiNote            String?   @map("ai_note")
+  confirmedByName   String?   @map("confirmed_by_name")
+  confirmedAt       DateTime? @map("confirmed_at") @db.Timestamptz(6)
+  // ACTIVE | CLOSED
+  status            String    @default("ACTIVE")
+  remarks           String?
+  createdByName     String?   @map("created_by_name")
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  deletedAt         DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@index([orderId])
+  @@index([instrumentId])
+  @@map("acc_lcs")
+}
+
+model AccLcBill {
+  id                   Int       @id @default(autoincrement())
+  lcId                 Int       @map("lc_id")
+  orderId              Int?      @map("order_id")
+  dispatchId           Int?      @map("dispatch_id")
+  invoiceId            Int?      @map("invoice_id")
+  billNo               String    @map("bill_no")
+  amount               Decimal   @default(0) @db.Decimal(16, 2)
+  // DRAFT | PENDING_APPROVAL | APPROVED | SUBMITTED | SCRUTINY | DISCREPANCY | ACCEPTED | DUE | REALISED | DISCOUNTED | CANCELLED
+  state                String    @default("DRAFT")
+  actualWeightBilling  Boolean   @default(false) @map("actual_weight_billing")
+  podRequired          Boolean   @default(false) @map("pod_required")
+  shipmentDate         DateTime? @map("shipment_date") @db.Date
+  presentationDeadline DateTime? @map("presentation_deadline") @db.Date
+  checklist            Json      @default("[]")
+  docTicks             Json      @default("{}") @map("doc_ticks")
+  docUploads           Json      @default("{}") @map("doc_uploads")
+  ruleCheck            Json?     @map("rule_check")
+  aiCheck              Json?     @map("ai_check")
+  aiHash               String?   @map("ai_hash")
+  checkedAt            DateTime? @map("checked_at") @db.Timestamptz(6)
+  packFileKey          String?   @map("pack_file_key")
+  approvalQueueId      Int?      @map("approval_queue_id")
+  submittedDate        DateTime? @map("submitted_date") @db.Date
+  scrutinyDate         DateTime? @map("scrutiny_date") @db.Date
+  discrepancyDate      DateTime? @map("discrepancy_date") @db.Date
+  discrepancyNote      String?   @map("discrepancy_note")
+  acceptedDate         DateTime? @map("accepted_date") @db.Date
+  dueDate              DateTime? @map("due_date") @db.Date
+  realisedDate         DateTime? @map("realised_date") @db.Date
+  realisedAmount       Decimal?  @map("realised_amount") @db.Decimal(16, 2)
+  discountedDate       DateTime? @map("discounted_date") @db.Date
+  discountCharges      Decimal?  @map("discount_charges") @db.Decimal(16, 2)
+  boeInstrumentId      Int?      @map("boe_instrument_id")
+  collectionId         Int?      @map("collection_id")
+  remarks              String?
+  createdByName        String?   @map("created_by_name")
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  deletedAt            DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@index([lcId])
+  @@index([state])
+  @@map("acc_lc_bills")
+}
+
+model AccBgRequest {
+  id                 Int       @id @default(autoincrement())
+  // PBG | ABG | EMD
+  bgType             String    @map("bg_type")
+  orderId            Int?      @map("order_id")
+  amount             Decimal   @default(0) @db.Decimal(16, 2)
+  validityDate       DateTime? @map("validity_date") @db.Date
+  claimPeriodDays    Int?      @map("claim_period_days")
+  beneficiary        String?
+  purpose            String?
+  formatDocId        Int?      @map("format_doc_id")
+  formatFileKey      String?   @map("format_file_key")
+  formatFileName     String?   @map("format_file_name")
+  poDocId            Int?      @map("po_doc_id")
+  marginPct          Decimal?  @map("margin_pct") @db.Decimal(8, 3)
+  marginAmount       Decimal?  @map("margin_amount") @db.Decimal(16, 2)
+  limitNote          String?   @map("limit_note")
+  authorityNeeded    Boolean   @default(false) @map("authority_needed")
+  bankerContactId    Int?      @map("banker_contact_id")
+  // DRAFT | PENDING_APPROVAL | APPROVED | SENT_TO_BANK | ISSUED | SENT_TO_CLIENT | RELEASE_REQUESTED | RETURNED_TO_BANK | CANCELLED_BY_BANK | CANCELLED
+  state              String    @default("DRAFT")
+  approvalQueueId    Int?      @map("approval_queue_id")
+  packFileKey        String?   @map("pack_file_key")
+  bgNo               String?   @map("bg_no")
+  issueDate          DateTime? @map("issue_date") @db.Date
+  expiryDate         DateTime? @map("expiry_date") @db.Date
+  claimExpiryDate    DateTime? @map("claim_expiry_date") @db.Date
+  releaseDate        DateTime? @map("release_date") @db.Date
+  bgCopyKey          String?   @map("bg_copy_key")
+  sentToClientDate   DateTime? @map("sent_to_client_date") @db.Date
+  releaseLetterKey   String?   @map("release_letter_key")
+  returnedToBankDate DateTime? @map("returned_to_bank_date") @db.Date
+  cancelledDate      DateTime? @map("cancelled_date") @db.Date
+  instrumentId       Int?      @map("instrument_id")
+  orderSecurityId    Int?      @map("order_security_id")
+  alertsSent         Json      @default("[]") @map("alerts_sent")
+  remarks            String?
+  createdByName      String?   @map("created_by_name")
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  deletedAt          DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@index([state])
+  @@map("acc_bg_requests")
+}
+
+model AccInstrumentAmendment {
+  id              Int       @id @default(autoincrement())
+  // LC | BG
+  subjectType     String    @map("subject_type")
+  subjectId       Int       @map("subject_id")
+  // EXTENSION | AMENDMENT | ENHANCEMENT
+  kind            String
+  reason          String?
+  newExpiryDate   DateTime? @map("new_expiry_date") @db.Date
+  newLastShipment DateTime? @map("new_last_shipment") @db.Date
+  newAmount       Decimal?  @map("new_amount") @db.Decimal(16, 2)
+  // REQUESTED | CLIENT_LETTER | WITH_BANK | RECEIVED | SENT_TO_CLIENT | REJECTED
+  state           String    @default("REQUESTED")
+  letterKey       String?   @map("letter_key")
+  amendedCopyKey  String?   @map("amended_copy_key")
+  receivedDate    DateTime? @map("received_date") @db.Date
+  remarks         String?
+  createdByName   String?   @map("created_by_name")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@index([subjectType, subjectId])
+  @@map("acc_instrument_amendments")
+}
+
+model AccBankSubmission {
+  id              Int       @id @default(autoincrement())
+  // LC_BILL | BG_REQUEST | BG_RELEASE | LC_AMENDMENT | BG_AMENDMENT
+  subjectType     String    @map("subject_type")
+  subjectId       Int       @map("subject_id")
+  bankerContactId Int?      @map("banker_contact_id")
+  // EMAIL | HAND
+  channel         String    @default("EMAIL")
+  mailTo          String?   @map("mail_to")
+  mailSubject     String?   @map("mail_subject")
+  mailBody        String?   @map("mail_body")
+  // DRAFT | WOULD_SEND | HAND_DELIVERED
+  mailStatus      String    @default("DRAFT") @map("mail_status")
+  submittedOn     DateTime  @map("submitted_on") @db.Date
+  ackKey          String?   @map("ack_key")
+  ackOn           DateTime? @map("ack_on") @db.Date
+  respondedOn     DateTime? @map("responded_on") @db.Date
+  responseNote    String?   @map("response_note")
+  escalatedOn     DateTime? @map("escalated_on") @db.Date
+  pendingDocs     Json      @default("[]") @map("pending_docs")
+  createdByName   String?   @map("created_by_name")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([subjectType, subjectId])
+  @@map("acc_bank_submissions")
+}
+
+model AccAiCache {
+  id        Int      @id @default(autoincrement())
+  purpose   String
+  fileHash  String   @map("file_hash")
+  model     String?
+  result    Json
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([purpose, fileHash], map: "acc_ai_cache_key")
+  @@map("acc_ai_cache")
+}
