@@ -107,7 +107,7 @@ export const ADMIN_TEMPLATE_LINKS: { label: string; href: string }[] = [
   { label: 'Customers & credit limits', href: '/admin/customers' },
   { label: 'Vendors (approval)', href: '/admin/vendor-approval' },
   { label: 'Group companies', href: '/accounts/group' },
-  { label: 'Items/BOM', href: '/planning/part-codes' },
+  { label: 'Items/BOM', href: '/costing/items' },
   { label: 'Drawings library', href: '/admin/drawings' },
   { label: 'Sections', href: '/admin/sections' },
   { label: 'Machines & capacity', href: '/admin/machines' },

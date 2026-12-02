@@ -232,6 +232,7 @@ const NAV_CAPS: Record<string, Capability> = {
   purchase: 'po.view',
   'exec-settings': 'settings.view',
   'costing-master': 'costing.view',
+  'item-master': 'costing.view', // item / BOM master (r3, 02-12-2026)
   drawings: 'drawings.view',
   'legacy-files': 'drawings.view',
   sections: 'sections.view',

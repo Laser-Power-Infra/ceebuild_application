@@ -188,6 +188,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: 'costing-master', label: 'Costing Master', icon: Calculator, href: '/admin/costing', sub: 'Masters' },
       { key: 'freight-review', label: 'Freight Master Review', icon: Truck, href: '/admin/freight-review', sub: 'Masters' },
       { key: 'drawings', label: 'Approved Drawings', icon: Library, href: '/admin/drawings', sub: 'Masters' },
+      { key: 'item-master', label: 'Item / BOM Master', icon: Library, href: '/costing/items', sub: 'Masters' },
       { key: 'drawing-standards', label: 'Drawing Standards', icon: DraftingCompass, href: '/admin/drawing-standards', roles: ['Admin'], sub: 'Masters' },
       { key: 'sections', label: 'GTP Sections', icon: Layers, href: '/admin/sections', sub: 'Masters' },
       { key: 'part-codes', label: 'Part Codes', icon: Layers, href: '/planning/part-codes', sub: 'Masters' },

@@ -8,6 +8,7 @@ import { can } from '@/lib/auth/permissions';
 import { Badge, Card } from '@/modules/rm/ui/parts';
 import { addContactAction, customerLinksAction, linkCustomersAction, listCustomersAction, saveCustomerAction, setContactActiveAction } from '@/app/actions/customers';
 import type { CustomerView } from '../server/customers';
+import { PartyGroupEdit } from '@/modules/itemMaster/ui/forms';
 
 type Data = { customers: CustomerView[]; unlinkedDockets: number; unlinkedOrders: number };
 type Links = { dockets: { id: number; docketNo: string | null; partyName: string | null; state: string | null }[]; orders: { id: number; poNumber: string; poDate: string; state: string | null }[] };
@@ -112,7 +113,7 @@ export function CustomersPage({ role }: { role: string }) {
           <table className="min-w-full text-xs">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 text-left text-slate-500">
-                {['Customer', 'GSTIN', 'PAN', 'State', 'Address', 'Primary contact', 'Dockets', 'Orders', 'Past orders', 'Missing', ''].map((h) => <th key={h} className="px-2 py-1.5 font-semibold">{h}</th>)}
+                {['Customer', 'GSTIN', 'PAN', 'State', 'Party group', 'Address', 'Primary contact', 'Dockets', 'Orders', 'Past orders', 'Missing', ''].map((h) => <th key={h} className="px-2 py-1.5 font-semibold">{h}</th>)}
               </tr>
             </thead>
             <tbody>
@@ -125,6 +126,7 @@ export function CustomersPage({ role }: { role: string }) {
                       <td className="px-2 py-1">{c.gstNo}</td>
                       <td className="px-2 py-1">{c.panNo}</td>
                       <td className="px-2 py-1">{c.state}</td>
+                      <td className="px-2 py-1">{isAdmin ? <PartyGroupEdit partyId={c.id} group={c.partyGroup} /> : c.partyGroup ?? ''}</td>
                       <td className="max-w-xs px-2 py-1">{c.address}</td>
                       <td className="px-2 py-1">{p ? `${p.name}${p.phone ? ` · ${p.phone}` : ''}` : ''}</td>
                       <td className="px-2 py-1 text-right">{c.dockets}</td>
@@ -138,7 +140,7 @@ export function CustomersPage({ role }: { role: string }) {
                     </tr>
                     {open === c.id && (
                       <tr className="bg-slate-50/60">
-                        <td colSpan={11} className="px-4 py-2">
+                        <td colSpan={12} className="px-4 py-2">
                           <div className="grid gap-3 md:grid-cols-2">
                             <div>
                               <h4 className="mb-1 text-xs font-bold text-slate-700">Contacts</h4>

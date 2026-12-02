@@ -1,5 +1,4 @@
 import Link from 'next/link';
-import { enquiryTracker } from '@/modules/enquiry/server/intake';
 import { Badge, card, td, th } from '@/modules/costing/ui/shared';
 import { currentRole } from '@/lib/useCanEdit';
 import { STEPS, STEP_LABEL } from '@/lib/enquiry/tracker';
@@ -10,6 +9,8 @@ import { can } from '@/lib/auth/permissions';
 import { enquiryPipeline } from '@/modules/growth/server/pipeline';
 import { lostReasonCodes } from '@/modules/growth/server/settings';
 import { EnquiryPipelinePanel } from '@/modules/growth/ui/EnquiryPipelinePanel';
+import { EnquiryDriveButton } from '@/modules/itemMaster/ui/forms';
+import { PIPE_LABEL } from '@/lib/enquiry/summary';
 
 export const metadata = { title: 'Enquiries · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -17,9 +18,15 @@ export const dynamic = 'force-dynamic';
 const fmt = (d: string | null) => (d ? `${d.slice(8, 10)}-${d.slice(5, 7)}-${d.slice(0, 4)}` : '–');
 
 /** Rev 2 §2 E6: every enquiry read from info@ and where it stands (received -> docket -> BOM -> costed -> offer -> sent -> PO). */
-export default async function Page({ searchParams }: { searchParams: Promise<{ party?: string }> }) {
-  const { party } = await searchParams;
-  const [rows, role, ai, pipeline, codes] = await Promise.all([enquiryTracker(), currentRole(), readAiServiceStatus().catch(() => null), enquiryPipeline(party ?? null), lostReasonCodes()]);
+export default async function Page({ searchParams }: { searchParams: Promise<{ party?: string; from?: string; to?: string; laser?: string; expand?: string }> }) {
+  const sp = await searchParams;
+  const party = sp.party;
+  const date = (v: string | undefined) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
+  // r3 (Puja 01-12-2026 §1): period filter + Include / Exclude Laser.
+  const filter = { party: party ?? null, from: date(sp.from), to: date(sp.to), laser: sp.laser === 'exclude' ? ('exclude' as const) : ('include' as const) };
+  const [role, ai, pipeline, codes] = await Promise.all([currentRole(), readAiServiceStatus().catch(() => null), enquiryPipeline(filter), lostReasonCodes()]);
+  const rows = pipeline.rows.map((r) => r.row);
+  const pipeOf = new Map(pipeline.rows.map((r) => [r.id, r]));
   const isAdmin = role === 'Admin';
   const open = rows.filter((r) => !r.outcome && !r.ordered && !r.sentOn);
   const late = open.filter((r) => r.daysToDue !== null && r.daysToDue <= 2);
@@ -33,7 +40,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ p
         </p>
       </div>
       <AiServiceBanner status={ai} />
-      <EnquiryPipelinePanel data={pipeline} party={party ?? null} money={can(role, 'money.view')} />
+      <EnquiryPipelinePanel data={pipeline} party={party ?? null} money={can(role, 'money.view')} canEdit={can(role, 'costing.edit')} expandLaser={sp.expand === 'laser'} />
       <div className={`${card} overflow-x-auto p-0`}>
         <table className="w-full min-w-[1300px] border-collapse">
           <thead>
@@ -93,6 +100,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ p
                   </td>
                   <td className={td}>
                     <Badge tone={r.ordered ? 'green' : r.sentOn ? 'blue' : urgent ? 'red' : 'amber'}>{r.stage}</Badge>
+                    {pipeOf.get(r.id) && <div className="mt-0.5 text-[11px] text-slate-600">{PIPE_LABEL[pipeOf.get(r.id)!.pipe]}</div>}
                   </td>
                   <td className={`${td} whitespace-nowrap text-[11px]`}>
                     {STEPS.map((s) => (
@@ -106,6 +114,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ p
                     <Link className="mb-1 block text-[11px] text-blue-800 hover:underline" href={`/costing/enquiries/${r.id}/offer`}>
                       Draft offer
                     </Link>
+                    {can(role, 'costing.edit') && pipeOf.get(r.id) && (
+                      <EnquiryDriveButton intakeId={r.id} status={pipeOf.get(r.id)!.driveStatus} url={pipeOf.get(r.id)!.driveUrl} won={pipeOf.get(r.id)!.pipe === 'WON'} />
+                    )}
                     {isAdmin && <EnquiryActions id={r.id} status={r.status} outcome={r.outcome} codes={codes} />}
                   </td>
                 </tr>

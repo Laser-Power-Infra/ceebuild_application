@@ -2792,6 +2792,8 @@ model PartyMaster {
   complianceDocs      VendorComplianceDoc[]
   aliases             PartyAlias[]
   approvedSources     VendorApprovedSource[]
+  // Enquiries page (Puja 01-12-2026 §1): "Party group" (e.g. Laser) – clubbed in the party-wise summary.
+  partyGroup          String?                @map("party_group")
 
   @@map("party_master")
 }
@@ -8039,4 +8041,162 @@ model DrawingGateOverride {
 
   @@index([orderId, markNo])
   @@map("drawing_gate_overrides")
+}
+
+// ===== ITEM MASTER + ENQUIRIES (02-12-2026 r3) =====
+// Puja's enquiries/admin mail 01-12-2026 §1 + §6. bom_items is the structure-level item master (one BOM per
+// item); the older item_master (legacy marks) is unrelated.
+
+model EnquiryItemSettings {
+  id                  Int      @id @default(1)
+  itemCodePrefix      String   @default("ITM") @map("item_code_prefix")
+  itemCodeDigits      Int      @default(5) @map("item_code_digits")
+  likelyMatchPct      Decimal  @default(60) @map("likely_match_pct") @db.Decimal(6, 2)
+  likelyWtPct         Decimal  @default(3) @map("likely_wt_pct") @db.Decimal(6, 2)
+  optionWtDiffPct     Decimal  @default(5) @map("option_wt_diff_pct") @db.Decimal(6, 2)
+  enquiryDriveEnabled Boolean  @default(false) @map("enquiry_drive_enabled")
+  enquiryDriveRoot    String   @default("Ceebuild Enquiries") @map("enquiry_drive_root")
+  laserGroupName      String   @default("Laser") @map("laser_group_name")
+  laserEmailDomains   String   @default("") @map("laser_email_domains")
+  updatedByName       String?  @map("updated_by_name")
+  updatedAt           DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("enquiry_item_settings")
+}
+
+model UtilityDrawingRule {
+  id            Int       @id @default(autoincrement())
+  utility       String
+  stateName     String?   @map("state_name")
+  mandatory     Boolean   @default(true)
+  note          String?
+  active        Boolean   @default(true)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+  updatedByName String?   @map("updated_by_name")
+  updatedAt     DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("utility_drawing_rules")
+}
+
+model BomItem {
+  id            Int               @id @default(autoincrement())
+  itemCode      String            @unique(map: "bom_items_code_key") @map("item_code")
+  name          String
+  nameKey       String            @map("name_key")
+  itemType      String?           @map("item_type")
+  utility       String?
+  stateName     String?           @map("state_name")
+  finish        String?
+  uom           String?
+  bomSig        String?           @map("bom_sig")
+  currentRevId  Int?              @map("current_rev_id")
+  // ACTIVE | INACTIVE
+  status        String            @default("ACTIVE")
+  notDupReason  String?           @map("not_dup_reason")
+  createdById   Int?              @map("created_by_id")
+  createdByName String?           @map("created_by_name")
+  createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime          @default(now()) @map("updated_at") @db.Timestamptz(6)
+  deletedAt     DateTime?         @map("deleted_at") @db.Timestamptz(6)
+  revisions     BomItemRevision[]
+  uses          BomItemUse[]
+  orderRevs     BomItemOrderRev[]
+
+  @@index([nameKey], map: "bom_items_name_key_idx")
+  @@index([itemType], map: "bom_items_type_idx")
+  @@map("bom_items")
+}
+
+model BomItemRevision {
+  id            Int       @id @default(autoincrement())
+  bomItemId     Int       @map("bom_item_id")
+  bomItem       BomItem   @relation(fields: [bomItemId], references: [id], onDelete: Cascade)
+  revNo         Int       @map("rev_no")
+  // FIRST_BOM | APPROVED_DRAWING | APPROVED_REVISION
+  source        String
+  drawingId     Int?      @map("drawing_id")
+  drawingRef    String?   @map("drawing_ref")
+  approvalRef   String?   @map("approval_ref")
+  approvalDate  DateTime? @map("approval_date") @db.Date
+  fromItemBomId Int?      @map("from_item_bom_id")
+  setWtKg       Decimal?  @map("set_wt_kg") @db.Decimal(14, 3)
+  lineCount     Int       @default(0) @map("line_count")
+  lines         Json      @default("[]")
+  changes       Json?
+  // CURRENT | SUPERSEDED
+  status        String    @default("CURRENT")
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([bomItemId, revNo], map: "bom_item_revisions_rev_key")
+  @@index([drawingId], map: "bom_item_revisions_drawing_idx")
+  @@map("bom_item_revisions")
+}
+
+model BomItemUse {
+  id            Int      @id @default(autoincrement())
+  bomItemId     Int      @map("bom_item_id")
+  bomItem       BomItem  @relation(fields: [bomItemId], references: [id], onDelete: Cascade)
+  revId         Int      @map("rev_id")
+  itemId        Int      @map("item_id")
+  docketId      Int?     @map("docket_id")
+  itemBomId     Int?     @map("item_bom_id")
+  // ENQUIRY_OPTION | MASTER_ADD
+  source        String
+  createdByName String?  @map("created_by_name")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([bomItemId, itemId], map: "bom_item_uses_item_key")
+  @@index([docketId], map: "bom_item_uses_docket_idx")
+  @@map("bom_item_uses")
+}
+
+model BomItemOrderRev {
+  id          Int       @id @default(autoincrement())
+  bomItemId   Int       @map("bom_item_id")
+  bomItem     BomItem   @relation(fields: [bomItemId], references: [id], onDelete: Cascade)
+  orderId     Int       @map("order_id")
+  revId       Int       @map("rev_id")
+  movedByName String?   @map("moved_by_name")
+  movedAt     DateTime? @map("moved_at") @db.Timestamptz(6)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([bomItemId, orderId], map: "bom_item_order_revs_key")
+  @@map("bom_item_order_revs")
+}
+
+model EnquiryDrawingChoice {
+  id           Int      @id @default(autoincrement())
+  intakeId     Int      @map("intake_id")
+  itemId       Int      @map("item_id")
+  // DRAWING | NEW_BOM | SUBJECT_TO_APPROVAL | REGRET
+  choice       String
+  drawingId    Int?     @map("drawing_id")
+  bomItemId    Int?     @map("bom_item_id")
+  revId        Int?     @map("rev_id")
+  itemBomId    Int?     @map("item_bom_id")
+  note         String?
+  chosenByName String?  @map("chosen_by_name")
+  chosenAt     DateTime @default(now()) @map("chosen_at") @db.Timestamptz(6)
+
+  @@unique([intakeId, itemId], map: "enquiry_drawing_choices_key")
+  @@map("enquiry_drawing_choices")
+}
+
+model EnquiryMeta {
+  id            Int      @id @default(autoincrement())
+  intakeId      Int      @unique(map: "enquiry_meta_intake_key") @map("intake_id")
+  stateName     String?  @map("state_name")
+  district      String?
+  endClient     String?  @map("end_client")
+  stateEditedBy String?  @map("state_edited_by")
+  // NONE | REQUESTED | CREATED | MOVE_REQUESTED | MOVED
+  driveStatus   String   @default("NONE") @map("drive_status")
+  driveFolderId String?  @map("drive_folder_id")
+  driveUrl      String?  @map("drive_url")
+  driveOrderId  Int?     @map("drive_order_id")
+  driveNote     String?  @map("drive_note")
+  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("enquiry_meta")
 }
