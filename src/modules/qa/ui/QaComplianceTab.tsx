@@ -9,6 +9,8 @@ import { can } from '@/lib/auth/permissions';
 import { LOT_TYPE_LABEL, QA_FORMS, STAGES, columnsFor, coatingMean, formDef, type QaFormKey, type QaLotType } from '@/lib/qa/forms';
 import type { OrderComplianceView } from '../server/service';
 import { ToBeArrangedList } from './ToBeArrangedList';
+import { NcrRegister } from './NcrRegister';
+import { DossierLinks, FabReleasesPanel, SamplingTable } from './QaPhase2Panels';
 
 const today = () => new Date().toISOString().slice(0, 10);
 type Row = Record<string, string>;
@@ -44,7 +46,7 @@ export function QaComplianceTab({ orderId, role }: { orderId: number; role: stri
 
   if (!view) return <p className="p-4 text-sm text-slate-500">{error || 'Loading QA records...'}</p>;
 
-  const quickForm = (closesWith: string): QaFormKey | null => (closesWith === 'INSTRUMENT' ? null : (closesWith as QaFormKey));
+  const quickForm = (closesWith: string): QaFormKey | null => (closesWith === 'INSTRUMENT' || closesWith === 'NCR' ? null : (closesWith as QaFormKey));
 
   return (
     <div className="space-y-4">
@@ -90,11 +92,16 @@ export function QaComplianceTab({ orderId, role }: { orderId: number; role: stri
             <div key={h.sl} className="mt-1 flex items-center gap-2">
               {h.releasedDate ? <Unlock className="h-4 w-4 text-emerald-600" /> : <Lock className="h-4 w-4 text-rose-600" />}
               <b>{h.sl}</b> {h.sl === '4.1' ? 'Release for galvanizing – blocks the galvanising OUT challan' : 'Dispatch clearance (DCC) – blocks dispatch / invoice'}
-              <span className={h.releasedDate ? 'text-emerald-700' : 'font-semibold text-rose-700'}>{h.releasedDate ? `released ${h.releasedDate}` : 'not released (record it on the QAP tab)'}</span>
+              <span className={h.releasedDate ? 'text-emerald-700' : 'font-semibold text-rose-700'}>{h.releasedDate ? `released ${h.releasedDate}` : h.sl === '4.1' ? 'not released for the whole order – release per fab lot below, or on the QAP tab' : 'not released (record it on the QAP tab)'}</span>
             </div>
           ))}
         </div>
       )}
+
+      <FabReleasesPanel orderId={orderId} view={view} role={role} onChanged={() => void load()} />
+      <NcrRegister key={view.ncrs.map((n) => `${n.id}:${n.status}`).join(',')} orderId={orderId} role={role} lotOptions={view.lotOptions} onChanged={() => void load()} />
+      <SamplingTable view={view} />
+      <DossierLinks view={view} />
 
       <div className="rounded-xl border border-slate-200 bg-white">
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3">
@@ -233,6 +240,7 @@ function AddRecordModal({
     const r = await addQaRecordAction(orderId, { form: formKey, lotType, lotId, stage, ...v, header, rows, fileKey: file?.key ?? '', fileName: file?.name ?? '' });
     setBusy(false);
     if (!r.success) return setError(r.error);
+    if (r.data.ncrNos.length) window.alert(`Reading(s) outside the acceptance limit: ${r.data.ncrNos.join(', ')} raised (NCR register below).`);
     await onSaved();
   };
 

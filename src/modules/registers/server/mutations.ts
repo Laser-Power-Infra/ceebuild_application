@@ -68,14 +68,15 @@ async function galvTotals(tx: Tx, orderId: number, marks: string[]) {
 async function addGalv(tx: Tx, orderId: number, i: Input, user: AuthUser) {
   const direction = i.direction === 'IN' ? 'IN' : i.direction === 'OUT' ? 'OUT' : null;
   if (!direction) throw new UserError('Choose Out or In.');
-  // QAP hold point 4.1: nothing goes to the galvaniser before the release for galvanizing.
-  if (direction === 'OUT') await assertGalvReleased(tx, orderId);
   const lines = (Array.isArray(i.lines) ? i.lines : [])
     .map((l: Input) => ({ markNo: str(l?.markNo, 100), pieces: optInt(l?.pieces, 'Pieces') }))
     .filter((l) => l.markNo || l.pieces);
   if (lines.some((l) => !l.markNo || !l.pieces)) throw new UserError('Each line needs a mark no and pieces.');
   const merged = new Map<string, number>();
   for (const l of lines) merged.set(l.markNo!.toUpperCase(), (merged.get(l.markNo!.toUpperCase()) ?? 0) + l.pieces!);
+
+  // QAP hold point 4.1: nothing goes to the galvaniser before the release for galvanizing (per fab lot).
+  if (direction === 'OUT') await assertGalvReleased(tx, orderId, [...merged].map(([markNo, pieces]) => ({ markNo, pieces })));
 
   // The order row is already locked by addRegisterEntry, so this check and the insert are atomic.
   if (direction === 'IN' && merged.size) {

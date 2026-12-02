@@ -1,7 +1,8 @@
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { UserError } from '@/lib/actionResult';
-import { DISPATCH_CHECKPOINT, GALV_RELEASE_CHECKPOINT } from '@/lib/qap/rules';
+import { DISPATCH_CHECKPOINT } from '@/lib/qap/rules';
+import { assertGalvLotReleased } from '@/modules/qa/server/phase2';
 
 /**
  * The only two QAP hold points that block (Puja 01-12-2026): 4.1 release for galvanizing (no
@@ -24,7 +25,11 @@ export async function assertDispatchCleared(tx: Prisma.TransactionClient, orderI
   return assertReleased(tx, orderId, DISPATCH_CHECKPOINT, 'Dispatch (dispatch clearance)', true);
 }
 
-/** Galvanising OUT challan block: hold point 4.1 (release for galvanizing). */
-export async function assertGalvReleased(tx: Prisma.TransactionClient, orderId: number) {
-  return assertReleased(tx, orderId, GALV_RELEASE_CHECKPOINT, 'Sending to galvanizing (release for galvanizing)', false);
+/**
+ * Galvanising OUT challan block: hold point 4.1 (release for galvanizing), per fab lot (QA phase 2):
+ * the order-level release (existing data) releases everything; otherwise the 4.1 releases recorded
+ * per fab lot (marks + pieces) must cover what was already sent OUT plus this challan.
+ */
+export async function assertGalvReleased(tx: Prisma.TransactionClient, orderId: number, lines: { markNo: string; pieces: number }[]) {
+  return assertGalvLotReleased(tx, orderId, lines);
 }

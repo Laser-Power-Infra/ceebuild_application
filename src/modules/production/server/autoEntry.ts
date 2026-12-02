@@ -1,4 +1,6 @@
 import 'server-only';
+import { firstPieceState } from '@/modules/qa/server/phase2';
+import { firstPieceGate } from '@/lib/qa/limits';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
@@ -226,6 +228,22 @@ export async function saveAutoEntryIn(tx: Tx, i: Record<string, unknown>, user: 
           gateNote = `${held.join('; ')} Override: ${overrideReason}`.slice(0, 1000);
         }
       }
+      // QA phase 2 first-piece rule (orders with a QAP): per mark on this machine (setup).
+      let firstPieceNote: string | null = null;
+      {
+        const blocked: string[] = [];
+        for (const s of used) {
+          const mark = s.markNo.trim().toUpperCase();
+          const fp = await firstPieceState(tx, s.orderId, mark, p.machine.operation, p.machine);
+          if (fp.applies && !firstPieceGate({ operation: p.machine.operation, alreadyDone: fp.alreadyDone, pieces: s.pieces, passed: fp.passed }).ok) blocked.push(`PO ${s.poNumber}/${mark}`);
+        }
+        if (blocked.length) {
+          const why = String(i.firstPieceOverride ?? '').trim() || overrideReason;
+          const msg = `FIRST PIECE INSPECTION TO BE ARRANGED for ${blocked.slice(0, 5).join(', ')}${blocked.length > 5 ? ` +${blocked.length - 5}` : ''}: book 1 piece, pass the stage inspection (order → QA records), then the rest.`;
+          if (user.role !== 'Admin' || !why) throw new UserError(`${msg}${user.role === 'Admin' ? ' Give an override reason to record it anyway.' : ''}`);
+          firstPieceNote = `${msg} Override: ${why}`.slice(0, 1000);
+        }
+      }
       const entryDate = new Date(`${p.date}T00:00:00Z`);
       const operatorName = String(i.operatorName ?? '').trim().slice(0, 100) || null;
       const remarks = String(i.remarks ?? '').trim().slice(0, 1000) || null;
@@ -262,6 +280,7 @@ export async function saveAutoEntryIn(tx: Tx, i: Record<string, unknown>, user: 
         await audit(tx, user, 'production_logs', log.id, 'SPLIT_CHANGED', auto.split.filter((s) => s.pieces > 0).map((s) => `${s.poNumber}/${s.markNo}:${s.pieces}`), used.map((s) => `${s.poNumber}/${s.markNo}:${s.pieces}`));
       }
       if (gateNote) await audit(tx, user, 'production_logs', log.id, 'CUTTING_GATE_OVERRIDE', null, gateNote);
+      if (firstPieceNote) await audit(tx, user, 'production_logs', log.id, 'FIRST_PIECE_OVERRIDE', null, firstPieceNote);
 
       const byId = new Map(rows.map((l) => [l.id, l]));
       for (const s of used) {

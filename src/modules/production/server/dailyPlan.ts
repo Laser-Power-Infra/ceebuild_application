@@ -14,6 +14,8 @@ import { activeCodesFor } from '@/modules/partcodes/server/partCodes';
 import { generateMissingPartDrawings } from '@/modules/drawingmap/server/autoDrawings';
 import { audit, type Tx } from '@/modules/rm/server/common';
 import { markInfos } from './jobs';
+import { firstPieceState } from '@/modules/qa/server/phase2';
+import { firstPieceGate } from '@/lib/qa/limits';
 import { approvedRefs, cardDrawingGaps, firstOffFor, pieceDrawingNo } from '@/modules/drawingmap/server/approvedRefs';
 import { drawingKey } from '@/lib/drawingmap/mapping';
 import { NOT_AVAILABLE, approvalRefText, gatedOpen, planCutLength } from '@/lib/drawingmap/approvedRef';
@@ -871,6 +873,18 @@ export async function saveEntry(i: Record<string, unknown>, user: AuthUser) {
           if (err) throw new UserError(err);
         } else if (qty > 0) throw new UserError(`Blocked: mark ${l.markNo} goes to outside job work (${l.outsideProcess}) after cutting – no outside job-work card yet.`);
       }
+      // QA phase 2 first-piece rule (orders with a QAP): setup = this card line on this machine. The
+      // first piece must pass the stage inspection (or, cutting of forming items, the verified first-off
+      // sample) before more pieces are entered. Admin: the remark is the override reason (logged).
+      let firstPieceNote: string | null = null;
+      if (qty > 0) {
+        const fp = await firstPieceState(tx, l.orderId, upper(l.markNo), operation, m);
+        if (fp.applies && !firstPieceGate({ operation, alreadyDone: before, pieces: qty, passed: fp.passed }).ok) {
+          const msg = `FIRST PIECE INSPECTION TO BE ARRANGED: ${l.markNo} – enter 1 piece, get it passed (order → QA records, stage inspection with this mark), then the rest.`;
+          if (user.role !== 'Admin' || !remark) throw new UserError(`${msg}${user.role === 'Admin' ? ' Admin: type the override reason in the remark and save again.' : ''}`);
+          firstPieceNote = `${msg} Override: ${remark}`.slice(0, 1000);
+        }
+      }
       let ch;
       try {
         ch = checkEntry({ planned: l.plannedPcs, madeBefore: before, qty, remark, prevOpMade: prev ? (made.get(`${l.id}|${prev}`)?.made ?? 0) : null, prevOpLabel: prev ? opLabel(prev) : undefined, isLastOp: operation === lastOp, lastOpMadeAfter: made.get(`${l.id}|${lastOp}`)?.made ?? 0 });
@@ -888,6 +902,7 @@ export async function saveEntry(i: Record<string, unknown>, user: AuthUser) {
       }
       const e = await tx.cardEntry.create({ data: { cardId: l.cardId, cardNo: l.cardNo, cardLineId: l.id, operation, machineId: m.id, machineCode: m.code, qtyMade: qty, remark: remark || null, productionEntriesId: peId, enteredBy: user.name, enteredById: user.id, device } });
       await audit(tx, user, 'production_entry', e.id, 'ALL_FIELDS', 'NONE (New Record)', { card: l.cardNo, line: l.id, mark: l.markNo, op: operation, machine: m.code, qty, madeAfter: ch.madeAfter, remark: remark || null });
+      if (firstPieceNote) await audit(tx, user, 'production_entry', e.id, 'FIRST_PIECE_OVERRIDE', null, firstPieceNote);
       if (ch.excess > 0) {
         const ex = await tx.dailyException.findFirst({ where: { kind: 'OVERRUN', cardLineId: l.id, operation, status: 'OPEN' } });
         const text = `Made ${ch.madeAfter} against ${l.plannedPcs} planned – more than planned (${l.poNumber} / ${l.markNo})`;

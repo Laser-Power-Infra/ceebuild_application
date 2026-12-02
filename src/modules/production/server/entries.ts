@@ -4,6 +4,9 @@ import { prisma } from '@/lib/prisma';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { UserError } from '@/lib/actionResult';
 import { cuttingGate } from '@/modules/fabdrawings/server/sets';
+import { firstPieceState } from '@/modules/qa/server/phase2';
+import { firstPieceGate } from '@/lib/qa/limits';
+import { STAGES } from '@/lib/qa/forms';
 import { fetchFacet, fetchPage, plain, type FieldSql, type TableSpec } from '@/lib/serverTable';
 import { isOperation, operationsOf, OPERATION_LABELS, unitsPerPiece, type Operation } from '@/lib/planning/machines';
 import type { TablePage, TableQuery } from '@/components/data-table/types';
@@ -171,6 +174,18 @@ export async function addEntry(orderId: number, i: Record<string, unknown>, user
         `Mark ${markNo} ${OPERATION_LABELS[op]}: ${done.pieces} of ${required} pieces already recorded; ${pieces} more would exceed the BOM (max ${Math.max(0, required - done.pieces)}).`,
       );
     }
+    // QA phase 2 first-piece rule (orders with a QAP): the first piece of the mark on this machine
+    // (setup) must pass the stage inspection before the rest of the batch is entered. Forming items:
+    // the first-off sample verified in the drawing map counts. Admin override with a reason (logged).
+    let firstPieceOverride: string | null = null;
+    const fp = await firstPieceState(tx, orderId, markNo, op, machine);
+    if (fp.applies && !firstPieceGate({ operation: op, alreadyDone: fp.alreadyDone, pieces, passed: fp.passed }).ok) {
+      const stageLabel = STAGES.find((x) => x.key === fp.stage)?.label ?? fp.stage;
+      const msg = `FIRST PIECE INSPECTION TO BE ARRANGED: mark ${markNo} on ${machine.code} – the first piece must pass the ${stageLabel} inspection (QA records, F-03 with this mark${fp.alreadyDone ? '' : '; enter 1 piece first'}) before the rest of the batch is entered.`;
+      const why = String(i.firstPieceOverride ?? '').trim();
+      if (user.role !== 'Admin' || !why) throw new UserError(`${msg}${user.role === 'Admin' ? ' Give an override reason to record it anyway.' : ''}`);
+      firstPieceOverride = `${msg} Override: ${why}`.slice(0, 1000);
+    }
     const row = await tx.productionEntry.create({
       data: {
         orderId,
@@ -198,6 +213,9 @@ export async function addEntry(orderId: number, i: Record<string, unknown>, user
     });
     if (gateOverride) {
       await tx.editLog.create({ data: { tableName: 'production_entries', recordId: row.id, fieldName: 'CUTTING_GATE_OVERRIDE', oldValue: null, newValue: gateOverride, ...auditUser(user) } });
+    }
+    if (firstPieceOverride) {
+      await tx.editLog.create({ data: { tableName: 'production_entries', recordId: row.id, fieldName: 'FIRST_PIECE_OVERRIDE', oldValue: null, newValue: firstPieceOverride, ...auditUser(user) } });
     }
     return { id: row.id, remaining: required - done.pieces - pieces };
   });

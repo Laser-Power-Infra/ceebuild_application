@@ -217,6 +217,12 @@ export function AutoEntryForm({ orderId, role, onClose, onSaved }: { orderId?: n
           </div>
         )}
         <FormError error={error} />
+        {/FIRST PIECE INSPECTION/.test(error) && role === 'Admin' && !preview?.cuttingHeld.length && (
+          <div className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">
+            <label className="block font-semibold" htmlFor="ae-fp-override">Admin first-piece override reason (logged)</label>
+            <input id="ae-fp-override" maxLength={500} className={fieldCls} value={v.overrideReason} onChange={set('overrideReason')} />
+          </div>
+        )}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
           <Button type="button" variant="outline" disabled={busy || !v.machineId || !v.sectionKey || !v.lengthMm || !v.pieces} onClick={() => void showSplit(!!preview && splitChanged)}>

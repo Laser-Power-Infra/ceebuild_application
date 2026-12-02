@@ -7,6 +7,8 @@ import { audit } from '@/modules/rm/server/common';
 import { computeFlags, groupByLot, nablOpen, type FlagInput, type FlagRecord, type QaFlag } from '@/lib/qa/flags';
 import { LOT_TYPE_LABEL, QA_FORMS, STAGES, calibrationStatus, columnsFor, formDef, type QaLotType } from '@/lib/qa/forms';
 import { DISPATCH_CHECKPOINT, GALV_RELEASE_CHECKPOINT } from '@/lib/qap/rules';
+import { evaluateRecord } from '@/lib/qa/limits';
+import { getFabReleases, listNcrs, loadCheckLines, phase2Flags, raiseAutoNcrs, voidNcrsOfRecord } from './phase2';
 
 type Db = Prisma.TransactionClient | typeof prisma;
 const sql = Prisma.sql;
@@ -35,7 +37,7 @@ export interface LotOption {
 }
 
 /** Lots of one order (and the store-stock lots its jobs use), with the marks each one holds. */
-async function orderLots(db: Db, orderId: number) {
+export async function orderLots(db: Db, orderId: number) {
   const [rm, jobs, galv, disp] = await Promise.all([
     db.$queryRaw<{ id: number; receiptNo: string; section: string; len: number; nos: number; heatNo: string | null; hasTc: boolean }[]>(sql`
       SELECT l.id, r.receipt_no AS "receiptNo", coalesce(l.section_label, l.section_key) AS section, l.measured_length_mm AS len, l.nos,
@@ -46,18 +48,18 @@ async function orderLots(db: Db, orderId: number) {
       where: { orderId, sourceType: { in: ['STOCK', 'RECEIPT'] }, sourceId: { not: null } },
       select: { sourceType: true, sourceId: true, lines: { select: { markNo: true } } },
     }),
-    db.galvChallan.findMany({ where: { orderId }, orderBy: { id: 'asc' }, select: { id: true, challanNo: true, direction: true, challanDate: true, jobWorker: true, lines: { select: { markNo: true } } } }),
-    db.dispatch.findMany({ where: { orderId }, orderBy: { id: 'asc' }, select: { id: true, dispatchDate: true, invoiceNo: true, vehicleNo: true } }),
+    db.galvChallan.findMany({ where: { orderId }, orderBy: { id: 'asc' }, select: { id: true, challanNo: true, direction: true, challanDate: true, jobWorker: true, lines: { select: { markNo: true, pieces: true } } } }),
+    db.dispatch.findMany({ where: { orderId }, orderBy: { id: 'asc' }, select: { id: true, dispatchDate: true, invoiceNo: true, vehicleNo: true, pieces: true } }),
   ]);
   const marksOf = (type: string, id: number) => [...new Set(jobs.filter((j) => j.sourceType === type && j.sourceId === id).flatMap((j) => j.lines.map((l) => up(l.markNo))))];
   const stockIds = [...new Set(jobs.filter((j) => j.sourceType === 'STOCK').map((j) => j.sourceId!))];
   const stock = stockIds.length ? await db.rmStoreStock.findMany({ where: { id: { in: stockIds } }, select: { id: true, section: true, lengthMm: true, qty: true, kind: true, location: true } }) : [];
   return {
-    rmLots: rm.map((l) => ({ id: l.id, hasTc: l.hasTc, label: `Receipt ${l.receiptNo} · ${l.section} ${l.len} mm × ${l.nos}${l.heatNo ? ` · heat ${l.heatNo}` : ''}`, marks: marksOf('RECEIPT', l.id) })),
+    rmLots: rm.map((l) => ({ id: l.id, hasTc: l.hasTc, pieces: Number(l.nos) || 0, heatNo: l.heatNo, label: `Receipt ${l.receiptNo} · ${l.section} ${l.len} mm × ${l.nos}${l.heatNo ? ` · heat ${l.heatNo}` : ''}`, marks: marksOf('RECEIPT', l.id) })),
     stockLots: stock.map((s) => ({ id: s.id, label: `Stock #${s.id} · ${s.section} ${s.lengthMm} mm × ${s.qty} (${s.kind.toLowerCase()})${s.location ? ` · ${s.location}` : ''}`, marks: marksOf('STOCK', s.id) })),
-    fabLots: galv.filter((g) => g.direction === 'OUT').map((g) => ({ id: g.id, label: `Fab lot – galv challan ${g.challanNo} (${ymd(g.challanDate)})`, marks: [...new Set(g.lines.map((l) => up(l.markNo)))] })),
-    galvLots: galv.filter((g) => g.direction === 'IN').map((g) => ({ id: g.id, label: `GI lot – challan ${g.challanNo} (${ymd(g.challanDate)})${g.jobWorker ? ` · ${g.jobWorker}` : ''}`, marks: [...new Set(g.lines.map((l) => up(l.markNo)))] })),
-    consignments: disp.map((d) => ({ id: d.id, label: `Consignment ${ymd(d.dispatchDate)}${d.invoiceNo ? ` · inv ${d.invoiceNo}` : ''}${d.vehicleNo ? ` · ${d.vehicleNo}` : ''}`, marks: [] as string[] })),
+    fabLots: galv.filter((g) => g.direction === 'OUT').map((g) => ({ id: g.id, label: `Fab lot – galv challan ${g.challanNo} (${ymd(g.challanDate)})`, marks: [...new Set(g.lines.map((l) => up(l.markNo)))], lines: g.lines.map((l) => ({ markNo: up(l.markNo), pieces: l.pieces })) })),
+    galvLots: galv.filter((g) => g.direction === 'IN').map((g) => ({ id: g.id, label: `GI lot – challan ${g.challanNo} (${ymd(g.challanDate)})${g.jobWorker ? ` · ${g.jobWorker}` : ''}`, marks: [...new Set(g.lines.map((l) => up(l.markNo)))], lines: g.lines.map((l) => ({ markNo: up(l.markNo), pieces: l.pieces })) })),
+    consignments: disp.map((d) => ({ id: d.id, label: `Consignment ${ymd(d.dispatchDate)}${d.invoiceNo ? ` · inv ${d.invoiceNo}` : ''}${d.vehicleNo ? ` · ${d.vehicleNo}` : ''}`, marks: [] as string[], pieces: d.pieces ?? 0 })),
   };
 }
 
@@ -105,7 +107,9 @@ export async function orderQaFlags(db: Db, orderId: number) {
     instruments,
     today: todayIst(),
   };
-  return { flags: computeFlags(input), lots, records, hasQap: !!qap };
+  // QA phase 2: open NCRs (F-10) and sampling shortfalls are TO BE ARRANGED items too.
+  const p2 = await phase2Flags(db, orderId, lots, records, !!qap);
+  return { flags: [...computeFlags(input), ...p2.flags], lots, records, hasQap: !!qap, sampling: p2.sampling };
 }
 
 /** Lot ids with an open "NABL TEST TO BE ARRANGED" flag (store stock / receipt screens, job cards). */
@@ -139,7 +143,8 @@ export async function nablOpenLots(db: Db, q: { stockIds?: number[]; rmLotIds?: 
 export async function getOrderCompliance(orderId: number) {
   const order = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, poNumber: true } });
   if (!order) throw new UserError('Order not found.');
-  const { flags, lots, records, hasQap } = await orderQaFlags(prisma, orderId);
+  const { flags, lots, records, hasQap, sampling } = await orderQaFlags(prisma, orderId);
+  const [ncrs, fabReleases] = await Promise.all([listNcrs({ orderId }), hasQap ? getFabReleases(orderId) : null]);
   const holds = hasQap
     ? await prisma.orderQapCheckpoint.findMany({
         where: { qap: { orderId }, sl: { in: [GALV_RELEASE_CHECKPOINT, DISPATCH_CHECKPOINT] } },
@@ -162,6 +167,10 @@ export async function getOrderCompliance(orderId: number) {
     groups: groupByLot(flags),
     openCount: flags.length,
     lotOptions,
+    ncrs,
+    sampling,
+    fabReleases,
+    consignments: lots.consignments.map((c) => ({ id: c.id, label: c.label })),
     records: records.map((r) => ({
       id: r.id,
       form: r.form,
@@ -254,7 +263,12 @@ export async function addQaRecord(orderId: number, input: Record<string, unknown
       },
     });
     await audit(tx, user, 'qa_records', row.id, 'ALL_FIELDS', 'NONE (New Record)', { orderId, form: form.key, lotType, lotId, stage, result, file: !!key });
-    return { id: row.id, result };
+    // Per-reading limit check against the check-line master: out of limit -> automatic NCR (F-10).
+    const violations = evaluateRecord(await loadCheckLines(tx), form.key, stage, header, rows, str(input.markNo, 100));
+    const ncrNos = violations.length
+      ? await raiseAutoNcrs(tx, { orderId, recordId: row.id, lotType, lotId, lotLabel, stage, markNo: str(input.markNo, 100), recordDate }, violations, user)
+      : [];
+    return { id: row.id, result, ncrNos };
   });
 }
 
@@ -267,6 +281,7 @@ export async function voidQaRecord(id: number, reason: unknown, user: AuthUser) 
     if (!r || r.voidedAt) throw new UserError('Record not found.');
     await tx.qaRecord.update({ where: { id }, data: { voidedAt: new Date(), voidReason: why } });
     await audit(tx, user, 'qa_records', id, 'voided', null, why);
+    await voidNcrsOfRecord(tx, id, why, user);
     return { id };
   });
 }

@@ -27,6 +27,20 @@ export function RegisterTable({ register, orderId, role, onChanged }: { register
     const cols: DataColumn<RegisterRow>[] = registerColumns(register, !orderId).map((c) =>
       c.key === 'poNumber' ? { ...c, render: (r) => <a className="font-bold text-blue-700 hover:underline" href={`/orders/${r.orderId}`}>{r.poNumber}</a> } : c,
     );
+    if (register === 'dispatch') {
+      // QA dossier per consignment (one PDF: QAP, TC / NABL, records, closed NCRs, galvanizing, final, DCC).
+      cols.push({
+        key: '_dossier',
+        label: 'QA dossier',
+        kind: 'text',
+        width: 110,
+        render: (r) => (
+          <a className="text-xs font-semibold text-blue-700 hover:underline" href={`/api/qa/dossier?dispatch=${r.id}`} onClick={(e) => e.stopPropagation()}>
+            Download PDF
+          </a>
+        ),
+      });
+    }
     if (role === 'Admin') {
       cols.push({
         key: '_delete',
