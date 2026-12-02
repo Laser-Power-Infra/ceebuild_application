@@ -45,6 +45,8 @@ export interface FollowUpItem {
   who: string;
   /** Client / Supplier / Galvanizer / Satya / Vendor / Accounts / App team. */
   whoType: string;
+  /** CLIENT / VENDOR / RECEIVABLE / PAYABLE / INTERNAL (src/lib/cockpit/followupCategory.ts). */
+  category: string;
   what: string;
   sentOn: string | null;
   daysPending: number | null;

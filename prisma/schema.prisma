@@ -4272,3 +4272,333 @@ model InspectionReplyLog {
   @@index([requestKey])
   @@map("inspection_reply_log")
 }
+
+// ===== CONTROLS: approval queue, pending inputs, audit & protection, leakage, follow-ups (02-12-2026) =====
+// Migration 20261203060000_controls_approvals_audit_leakage. Logic: src/lib/controls, src/modules/controls.
+
+/// Approval matrix (delegation of authority): per approval type, value tiers with approver, backup, escalation.
+model ApprovalMatrix {
+  id              Int      @id @default(autoincrement())
+  seedKey         String?  @unique @map("seed_key")
+  approvalType    String   @map("approval_type")
+  label           String
+  valueLimit      Decimal? @map("value_limit") @db.Decimal(16, 2)
+  approverName    String?  @map("approver_name")
+  approverUserId  Int?     @map("approver_user_id")
+  approverPhone   String?  @map("approver_phone")
+  backupName      String?  @map("backup_name")
+  backupUserId    Int?     @map("backup_user_id")
+  backupPhone     String?  @map("backup_phone")
+  escalationHours Int      @default(24) @map("escalation_hours")
+  pendingInput    String?  @map("pending_input")
+  active          Boolean  @default(true)
+  sort            Int      @default(0)
+  updatedByName   String?  @map("updated_by_name")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@index([approvalType, active], map: "approval_matrix_type_idx")
+  @@map("approval_matrix")
+}
+
+/// One row (id 1): Puja away, escalation / link / reminder switches, control defaults.
+model ApprovalSettings {
+  id                       Int       @id @default(1)
+  pujaAway                 Boolean   @default(false) @map("puja_away")
+  awayFrom                 DateTime? @map("away_from") @db.Date
+  awayTo                   DateTime? @map("away_to") @db.Date
+  awayDelegateName         String?   @default("Deepakji") @map("away_delegate_name")
+  awayDelegateUserId       Int?      @map("away_delegate_user_id")
+  awayDelegatePhone        String?   @map("away_delegate_phone")
+  awayNote                 String?   @map("away_note")
+  escalationWhatsappOn     Boolean   @default(false) @map("escalation_whatsapp_on")
+  tokenTtlHours            Int       @default(72) @map("token_ttl_hours")
+  poSplitWindowDays        Int       @default(7) @map("po_split_window_days")
+  backdateFlagDays         Int       @default(2) @map("backdate_flag_days")
+  leakageReasonWd          Int       @default(2) @map("leakage_reason_wd")
+  pendingInputReminderDays Int       @default(3) @map("pending_input_reminder_days")
+  pendingInputWhatsappOn   Boolean   @default(false) @map("pending_input_whatsapp_on")
+  syncAlertWhatsappOn      Boolean   @default(false) @map("sync_alert_whatsapp_on")
+  syncAlertPhones          String?   @map("sync_alert_phones")
+  updatedByName            String?   @map("updated_by_name")
+  updatedAt                DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("approval_settings")
+}
+
+/// Approvals registered by other modules (PO, payment plan, reassignment, credit, social posts, ...).
+model ApprovalQueueItem {
+  id              Int       @id @default(autoincrement())
+  source          String
+  approvalType    String    @map("approval_type")
+  refTable        String?   @map("ref_table")
+  refId           Int?      @map("ref_id")
+  orderId         Int?      @map("order_id")
+  party           String?
+  title           String
+  detail          String?
+  amount          Decimal?  @db.Decimal(16, 2)
+  href            String?
+  status          String    @default("PENDING")
+  requestedById   Int?      @map("requested_by_id")
+  requestedByName String?   @map("requested_by_name")
+  requestedAt     DateTime  @default(now()) @map("requested_at") @db.Timestamptz(6)
+  decidedByName   String?   @map("decided_by_name")
+  decidedAt       DateTime? @map("decided_at") @db.Timestamptz(6)
+  remark          String?
+  result          String?
+
+  @@index([status, approvalType], map: "approval_queue_items_status_idx")
+  @@map("approval_queue_items")
+}
+
+model ApprovalQueueState {
+  itemKey        String    @id @map("item_key")
+  approvalType   String?   @map("approval_type")
+  firstSeenAt    DateTime  @default(now()) @map("first_seen_at") @db.Timestamptz(6)
+  escalatedAt    DateTime? @map("escalated_at") @db.Timestamptz(6)
+  escalatedTo    String?   @map("escalated_to")
+  lastNotifiedAt DateTime? @map("last_notified_at") @db.Timestamptz(6)
+  notifyCount    Int       @default(0) @map("notify_count")
+
+  @@map("approval_queue_state")
+}
+
+model ApprovalAction {
+  id           Int       @id @default(autoincrement())
+  itemKey      String    @map("item_key")
+  source       String
+  approvalType String?   @map("approval_type")
+  action       String
+  via          String    @default("APP")
+  byUserId     Int?      @map("by_user_id")
+  byName       String?   @map("by_name")
+  remark       String?
+  amount       Decimal?  @db.Decimal(16, 2)
+  requestedAt  DateTime? @map("requested_at") @db.Timestamptz(6)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([createdAt], map: "approval_actions_created_idx")
+  @@index([itemKey], map: "approval_actions_key_idx")
+  @@map("approval_actions")
+}
+
+model ApprovalToken {
+  id             Int       @id @default(autoincrement())
+  tokenHash      String    @unique @map("token_hash")
+  itemKey        String    @map("item_key")
+  approverName   String?   @map("approver_name")
+  approverUserId Int?      @map("approver_user_id")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  expiresAt      DateTime  @map("expires_at") @db.Timestamptz(6)
+  usedAt         DateTime? @map("used_at") @db.Timestamptz(6)
+  usedAction     String?   @map("used_action")
+
+  @@map("approval_tokens")
+}
+
+model RecordLock {
+  id              Int       @id @default(autoincrement())
+  tableName       String    @map("table_name")
+  recordId        Int       @map("record_id")
+  label           String?
+  locked          Boolean   @default(true)
+  reason          String?
+  lockedAt        DateTime  @default(now()) @map("locked_at") @db.Timestamptz(6)
+  lockedByName    String?   @map("locked_by_name")
+  unlockedAt      DateTime? @map("unlocked_at") @db.Timestamptz(6)
+  unlockedByName  String?   @map("unlocked_by_name")
+  unlockRequestId Int?      @map("unlock_request_id")
+
+  @@unique([tableName, recordId], map: "record_locks_key")
+  @@map("record_locks")
+}
+
+model UnlockRequest {
+  id              Int       @id @default(autoincrement())
+  tableName       String    @map("table_name")
+  recordId        Int       @map("record_id")
+  label           String?
+  reason          String
+  status          String    @default("PENDING")
+  requestedById   Int?      @map("requested_by_id")
+  requestedByName String?   @map("requested_by_name")
+  requestedAt     DateTime  @default(now()) @map("requested_at") @db.Timestamptz(6)
+  decidedByName   String?   @map("decided_by_name")
+  decidedAt       DateTime? @map("decided_at") @db.Timestamptz(6)
+  remark          String?
+
+  @@index([status], map: "unlock_requests_status_idx")
+  @@map("unlock_requests")
+}
+
+model MakerCheckerChange {
+  id          Int       @id @default(autoincrement())
+  kind        String
+  tableName   String    @map("table_name")
+  recordId    Int?      @map("record_id")
+  label       String?
+  changes     Json      @default("{}")
+  reason      String?
+  amount      Decimal?  @db.Decimal(16, 2)
+  status      String    @default("PENDING")
+  makerId     Int?      @map("maker_id")
+  makerName   String?   @map("maker_name")
+  madeAt      DateTime  @default(now()) @map("made_at") @db.Timestamptz(6)
+  checkerId   Int?      @map("checker_id")
+  checkerName String?   @map("checker_name")
+  checkedAt   DateTime? @map("checked_at") @db.Timestamptz(6)
+  remark      String?
+  result      String?
+
+  @@index([status, kind], map: "maker_checker_changes_status_idx")
+  @@map("maker_checker_changes")
+}
+
+model SyncAlert {
+  id                 Int       @id @default(autoincrement())
+  system             String
+  status             String    @default("FAILED")
+  message            String?
+  detail             Json      @default("{}")
+  whatsappStatus     String?   @map("whatsapp_status")
+  receivedAt         DateTime  @default(now()) @map("received_at") @db.Timestamptz(6)
+  acknowledgedByName String?   @map("acknowledged_by_name")
+  acknowledgedAt     DateTime? @map("acknowledged_at") @db.Timestamptz(6)
+
+  @@index([receivedAt], map: "sync_alerts_received_idx")
+  @@map("sync_alerts")
+}
+
+model LeakageTolerance {
+  code            String   @id
+  label           String
+  threshold       Decimal? @db.Decimal(10, 3)
+  unit            String   @default("%")
+  compare         String   @default("ABS")
+  responsibleName String?  @map("responsible_name")
+  sampleSize      Int?     @map("sample_size")
+  confirmed       Boolean  @default(false)
+  note            String?
+  active          Boolean  @default(true)
+  sort            Int      @default(0)
+  updatedByName   String?  @map("updated_by_name")
+  updatedAt       DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("leakage_tolerances")
+}
+
+model LeakageFlag {
+  id              Int       @id @default(autoincrement())
+  dedupeKey       String?   @unique @map("dedupe_key")
+  checkCode       String    @map("check_code")
+  refTable        String?   @map("ref_table")
+  refId           Int?      @map("ref_id")
+  refLabel        String?   @map("ref_label")
+  orderId         Int?      @map("order_id")
+  partyName       String?   @map("party_name")
+  period          String?
+  actual          Decimal?  @db.Decimal(16, 4)
+  expected        Decimal?  @db.Decimal(16, 4)
+  variance        Decimal?  @db.Decimal(12, 4)
+  unit            String?
+  detail          String?
+  responsibleName String?   @map("responsible_name")
+  reasonDue       DateTime? @map("reason_due") @db.Date
+  reason          String?
+  reasonByName    String?   @map("reason_by_name")
+  reasonAt        DateTime? @map("reason_at") @db.Timestamptz(6)
+  status          String    @default("OPEN")
+  closedByName    String?   @map("closed_by_name")
+  closedAt        DateTime? @map("closed_at") @db.Timestamptz(6)
+  closeRemark     String?   @map("close_remark")
+  escalatedTo     String?   @map("escalated_to")
+  source          String    @default("ENGINE")
+  createdByName   String?   @map("created_by_name")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([status, checkCode], map: "leakage_flags_status_idx")
+  @@index([createdAt], map: "leakage_flags_created_idx")
+  @@map("leakage_flags")
+}
+
+model CycleCount {
+  id            Int       @id @default(autoincrement())
+  month         String
+  stockId       Int       @map("stock_id")
+  section       String?
+  lengthMm      Int?      @map("length_mm")
+  location      String?
+  systemQty     Int       @map("system_qty")
+  countedQty    Int?      @map("counted_qty")
+  countedByName String?   @map("counted_by_name")
+  countedAt     DateTime? @map("counted_at") @db.Timestamptz(6)
+  remark        String?
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([month, stockId], map: "cycle_counts_month_stock_key")
+  @@map("cycle_counts")
+}
+
+model PendingInput {
+  id             Int       @id @default(autoincrement())
+  lineNo         Int       @unique @map("line_no")
+  title          String
+  detail         String?
+  specRef        String?   @map("spec_ref")
+  category       String?
+  ownerName      String?   @map("owner_name")
+  ownerContact   String?   @map("owner_contact")
+  dueDate        DateTime? @map("due_date") @db.Date
+  status         String    @default("OPEN")
+  reminderCount  Int       @default(0) @map("reminder_count")
+  lastReminderAt DateTime? @map("last_reminder_at") @db.Timestamptz(6)
+  answeredAt     DateTime? @map("answered_at") @db.Timestamptz(6)
+  decidedByName  String?   @map("decided_by_name")
+  decidedAt      DateTime? @map("decided_at") @db.Timestamptz(6)
+  deletedAt      DateTime? @map("deleted_at") @db.Timestamptz(6)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  comments PendingInputComment[]
+
+  @@map("pending_inputs")
+}
+
+model PendingInputComment {
+  id        Int          @id @default(autoincrement())
+  inputId   Int          @map("input_id")
+  input     PendingInput @relation(fields: [inputId], references: [id], onDelete: Cascade)
+  kind      String       @default("COMMENT")
+  body      String?
+  fileKey   String?      @map("file_key")
+  fileName  String?      @map("file_name")
+  byUserId  Int?         @map("by_user_id")
+  byName    String?      @map("by_name")
+  createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([inputId, createdAt], map: "pending_input_comments_input_idx")
+  @@map("pending_input_comments")
+}
+
+/// Hand-added follow-ups for the Home cockpit panel (receivable / payable / internal / transporter ...).
+model CockpitFollowupItem {
+  id            Int       @id @default(autoincrement())
+  category      String
+  subType       String?   @map("sub_type")
+  who           String
+  what          String
+  orderId       Int?      @map("order_id")
+  email         String?
+  phone         String?
+  sentOn        DateTime? @map("sent_on") @db.Date
+  status        String    @default("OPEN")
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  closedByName  String?   @map("closed_by_name")
+  closedAt      DateTime? @map("closed_at") @db.Timestamptz(6)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@index([status], map: "cockpit_followup_items_status_idx")
+  @@map("cockpit_followup_items")
+}

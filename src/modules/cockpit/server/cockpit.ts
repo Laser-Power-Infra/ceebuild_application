@@ -16,6 +16,7 @@ import { avgGalvTurnaroundDays, factoryToday } from './factory';
 import { deliveriesAtRisk } from './deliveries';
 import { listActions, listFollowUps, safe } from './panels';
 import { extraActions, extraFollowUps, loadExtras, loadFinance, type FinanceData } from './extras';
+import { manualFollowUps, receivableFollowUps } from '@/modules/controls/server/followups';
 import { boardVa, profitToDate } from '@/lib/cockpit/integrations';
 import type { ActionItem, CockpitData, CockpitKpi, FactoryToday, OrderBoardRow } from '../types';
 
@@ -201,10 +202,11 @@ export async function cockpitData(opts: { money: boolean; admin: boolean }): Pro
     warnings.push('Deliveries at risk: not loaded');
     return { risks: [], noDueDate: 0 };
   });
-  const [extras, fin] = await Promise.all([extrasP, finP]);
+  const [extras, fin, manualFu] = await Promise.all([extrasP, finP, safe('Manual follow-ups', warnings, manualFollowUps)]);
+  const fuExtra = [...extraFollowUps(extras, today, settings.followupFlagWd), ...manualFu, ...(fin.receivables?.loaded ? receivableFollowUps(fin.receivables.rows) : [])];
   const [actionsAll, followUps, kpiList] = await Promise.all([
     listActions(flags, risks, settings, today, warnings, extraActions(extras, fin, today), { tallyReceivables: !!fin.receivables?.loaded }),
-    listFollowUps(flags, settings, fcfg.workDaysPerWeek, today, warnings, extraFollowUps(extras, today, settings.followupFlagWd)),
+    listFollowUps(flags, settings, fcfg.workDaysPerWeek, today, warnings, fuExtra),
     kpis(opts.money, profit, fin, warnings),
   ]);
   const actions = opts.money ? actionsAll : actionsAll.filter((a) => !a.money);

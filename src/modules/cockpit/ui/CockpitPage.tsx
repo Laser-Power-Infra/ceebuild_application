@@ -5,6 +5,8 @@ import { useRouter } from 'next/navigation';
 import { Mail, MessageCircle, RefreshCw, Settings2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { logFollowUpAction, saveCockpitSettingsAction, setRmPromisedDateAction } from '@/app/actions/cockpit';
+import { addFollowUpAction, closeFollowUpAction } from '@/app/actions/controls';
+import { FOLLOWUP_CATEGORIES, FOLLOWUP_CATEGORY_LABEL, VENDOR_SUBTYPES, type FollowUpCategory } from '@/lib/cockpit/followupCategory';
 import type { ActionItem, CockpitData, CockpitKpi, CockpitSettingsView, DeliveryRisk, FollowUpItem, OrderBoardRow } from '../types';
 
 const inr = (n: number) => Math.round(n).toLocaleString('en-IN');
@@ -141,10 +143,63 @@ function waLink(phone: string | null, text: string) {
   return `https://wa.me/${num}?text=${encodeURIComponent(text)}`;
 }
 
-function FollowUpsPanel({ rows }: { rows: FollowUpItem[] }) {
+function FollowUpCategories({ rows, cat, setCat }: { rows: FollowUpItem[]; cat: string; setCat: (c: string) => void }) {
+  const [adding, setAdding] = useState(false);
+  const count = (c: string) => rows.filter((r) => c === 'ALL' || r.category === c).length;
+  const fld = 'rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[11px]';
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex flex-wrap items-center gap-1">
+        {['ALL', ...FOLLOWUP_CATEGORIES].map((c) => (
+          <button
+            key={c}
+            type="button"
+            onClick={() => setCat(c)}
+            className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${cat === c ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}
+          >
+            {c === 'ALL' ? 'All' : FOLLOWUP_CATEGORY_LABEL[c as FollowUpCategory]} ({count(c)})
+          </button>
+        ))}
+        <button type="button" onClick={() => setAdding((a) => !a)} className="rounded-md border border-slate-200 px-2 py-0.5 text-[11px] font-medium hover:bg-slate-50">
+          + Add follow-up
+        </button>
+      </div>
+      {adding && (
+        <form action={addFollowUpAction} className="flex flex-wrap items-center gap-1">
+          <input type="hidden" name="back" value="/home" />
+          <select name="category" aria-label="Category" className={fld} defaultValue={cat === 'ALL' ? 'VENDOR' : cat}>
+            {FOLLOWUP_CATEGORIES.map((c) => (
+              <option key={c} value={c}>
+                {FOLLOWUP_CATEGORY_LABEL[c]}
+              </option>
+            ))}
+          </select>
+          <select name="subType" aria-label="Sub-type" className={fld} defaultValue="">
+            <option value="">–</option>
+            {VENDOR_SUBTYPES.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
+          <input name="who" required placeholder="Who" className={fld} />
+          <input name="what" required placeholder="What is awaited" className={fld} />
+          <input name="phone" placeholder="Mobile" className={fld} />
+          <input name="email" placeholder="E-mail" className={fld} />
+          <input name="sentOn" type="date" aria-label="Asked on" className={fld} />
+          <button className="rounded-md bg-blue-600 px-2 py-1 text-[11px] font-semibold text-white">Add</button>
+        </form>
+      )}
+    </div>
+  );
+}
+
+function FollowUpsPanel({ rows: allRows }: { rows: FollowUpItem[] }) {
   const router = useRouter();
   const [done, setDone] = useState<Record<string, string>>({});
   const [err, setErr] = useState('');
+  const [cat, setCat] = useState('ALL');
+  const rows = useMemo(() => (cat === 'ALL' ? allRows : allRows.filter((r) => r.category === cat)), [allRows, cat]);
   const follow = (f: FollowUpItem, channel: 'MAIL' | 'WHATSAPP') => {
     // Open the draft first (pop-up blockers need it inside the click), then log the date.
     const url =
@@ -165,7 +220,12 @@ function FollowUpsPanel({ rows }: { rows: FollowUpItem[] }) {
       rows={rows}
       search={(r) => `${r.order} ${r.who} ${r.whoType} ${r.what}`}
       empty="Nothing awaited from others."
-      extra={err ? <span className="text-xs text-rose-700">{err}</span> : null}
+      extra={
+        <>
+          <FollowUpCategories rows={allRows} cat={cat} setCat={setCat} />
+          {err ? <span className="text-xs text-rose-700">{err}</span> : null}
+        </>
+      }
       head={
         <tr>
           <th className={th}>Who</th>
@@ -180,7 +240,16 @@ function FollowUpsPanel({ rows }: { rows: FollowUpItem[] }) {
         <tr key={f.key} className={`border-t border-slate-100 ${f.flagged ? 'bg-rose-50/60' : ''}`}>
           <td className={td}>
             <div className="font-medium text-slate-800">{f.who}</div>
-            <div className="text-[11px] text-slate-500">{f.whoType}</div>
+            <div className="text-[11px] text-slate-500">
+              {FOLLOWUP_CATEGORY_LABEL[f.category as FollowUpCategory] ?? f.category} · {f.whoType}
+            </div>
+            {f.key.startsWith('fu:') && (
+              <form action={closeFollowUpAction}>
+                <input type="hidden" name="back" value="/home" />
+                <input type="hidden" name="id" value={f.key.split(':')[1]} />
+                <button className="text-[11px] text-emerald-700 hover:underline">Mark received</button>
+              </form>
+            )}
           </td>
           <td className={td}>
             <a href={f.href} className="font-medium text-blue-700 hover:underline">
