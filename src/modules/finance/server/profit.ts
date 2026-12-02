@@ -10,6 +10,9 @@ import {
   earnedProfit,
   interestFor,
   monthTrend,
+  notionalAfterActual,
+  splitBankCharges,
+  type BankChargeRow,
   projectedProfit,
   r2,
   rollUp,
@@ -27,6 +30,7 @@ import { HEAD_LABEL, type CostHead, type DrillItem, type FinanceOverview, type H
 import { allocateTally, matchContext, tallyLoaded, type OrderTally } from './tally';
 import { tallyStatus } from './tallyImport';
 import { getPayablesSummary, getReceivablesSummary } from './outstanding';
+import { bankChargeRowsByOrder } from '@/modules/accounts/server/banking';
 
 // Financial module – profit of an order at any point in time (Puja Agarwal, mail of 01-12-2026).
 // Formulas: src/lib/finance/profit.ts. Revenue and the Tally cost heads come from the tl_* tables
@@ -35,6 +39,8 @@ import { getPayablesSummary, getReceivablesSummary } from './outstanding';
 // FAB_CONTRACTOR) × kg produced; overhead = Costing Master OVERHEAD_PER_KG of the month × kg produced;
 // estimate to complete = the PO cost progress (Costing Master rates × balance BOM kg). The app's own
 // cost-progress estimate is shown beside it, labelled, for reference only.
+// Bank / BG / LC charges and actual interest come from acc_bank_charges allocated to the order (Accounts →
+// Banking); actual interest booked to the order replaces the same amount of the notional INTEREST_PCT interest.
 
 const today = () => new Date().toISOString().slice(0, 10);
 const sumAmt = (xs: { amount: number }[]) => xs.reduce((a, x) => a + x.amount, 0);
@@ -64,6 +70,8 @@ interface Shared {
   contracts: ContractLine[];
   /** Production entries per order with holes / weld m per piece (only for contractor lines per piece / hole / cut / weld). */
   prod: Map<number, ProdCount[]>;
+  /** acc_bank_charges allocated per order (own order, else the instrument's order). */
+  bank: Map<number, BankChargeRow[]>;
 }
 
 function computeOrder(order: { id: number; poNumber: string; client: string | null; project: string | null }, base: PoProgressResult, t: OrderTally, s: Shared, outstanding?: { receivable: number | null; payable: number | null; recNote: string | null; payNote: string | null }): OrderProfit {
@@ -141,16 +149,31 @@ function computeOrder(order: { id: number; poNumber: string; client: string | nu
       interestProjected += interestFor(it.amount, d.projected, pct);
     }
   const anyUnknown = heads.some((h) => h.amount === null);
+  // Bank / BG / LC charges + actual interest allocated to the order (Accounts → Banking), one drill item per charge row.
+  const bank = splitBankCharges(s.bank.get(order.id) ?? []);
+  const bankItem = (c: BankChargeRow): DrillItem => ({ date: c.date, ref: `Bank charge #${c.id}`, party: c.instrument, amount: c.amount, kg: null, note: [c.kind.replace(/_/g, ' ').toLowerCase(), c.narration].filter(Boolean).join(' – '), href: `/accounts/banking?charge=${c.id}#charge-${c.id}`, source: 'Accounts → Banking (acc_bank_charges)' });
+  const notional = r2(sumAmt(interestItems));
+  const notionalNet = notionalAfterActual(notional, bank.interestTotal);
   const interestHead: CostHead = anyUnknown
     ? { key: 'INTEREST', label: HEAD_LABEL.INTEREST, amount: null, source: `INTEREST_PCT ${pct} %/30 days to ${collect.date}`, note: 'Needs every cost head', items: [] }
-    : { key: 'INTEREST', label: HEAD_LABEL.INTEREST, amount: r2(sumAmt(interestItems)), source: `INTEREST_PCT ${pct} %/30 days; collection ${collect.basis}`, note: null, items: interestItems };
+    : {
+        key: 'INTEREST',
+        label: HEAD_LABEL.INTEREST,
+        amount: notionalNet,
+        source: `INTEREST_PCT ${pct} %/30 days; collection ${collect.basis}`,
+        note: bank.interestTotal > 0 ? `Notional Rs ${notional} less actual interest booked Rs ${bank.interestTotal} (actual replaces notional)` : null,
+        items: interestItems,
+      };
   heads.push(interestHead);
+  heads.push({ key: 'BANK_CHARGES', label: HEAD_LABEL.BANK_CHARGES, amount: bank.chargesTotal, source: 'Accounts → Banking: BG commission, LC, processing, other', note: bank.charges.length ? null : 'No bank / BG / LC charge allocated to this order', items: bank.charges.map(bankItem) });
+  heads.push({ key: 'BANK_INTEREST', label: HEAD_LABEL.BANK_INTEREST, amount: bank.interestTotal, source: 'Accounts → Banking: interest, BOE / bill discounting', note: bank.interest.length ? null : 'No actual interest booked to this order', items: bank.interest.map(bankItem) });
+  const interestToDate = interestHead.amount === null ? null : r2(interestHead.amount + bank.interestTotal);
 
   const knownCost = r2(heads.reduce((a, h) => a + (h.amount ?? 0), 0));
   const actualCost = anyUnknown ? null : knownCost;
   const etcItems = base.items.filter((i) => i.basis === 'ETC');
   const etc = r2(base.total.etc + etcItems.reduce((a, i) => a + i.interestProjected, 0));
-  const projectedCost = actualCost === null ? null : r2(actualCost + etc + Math.max(0, interestProjected - (interestHead.amount ?? 0)));
+  const projectedCost = actualCost === null ? null : r2(actualCost + etc + Math.max(0, interestProjected - Math.max(notional, bank.interestTotal)));
   const plannedKg = base.progress.plannedDispatchKg || base.progress.plannedBlackKg;
   const cod = projectedCost === null ? null : costOfDispatched(projectedCost, plannedKg, base.progress.dispatchedKg);
   // PO value before GST: the PO lines, else the order's basic / line value used by the cost progress.
@@ -184,7 +207,8 @@ function computeOrder(order: { id: number; poNumber: string; client: string | nu
     heads,
     actualCost,
     knownCost,
-    interestToDate: interestHead.amount,
+    interestToDate,
+    bankCharges: r2(bank.chargesTotal + bank.interestTotal),
     estimateToComplete: etc,
     projectedCost,
     costOfDispatched: cod,
@@ -208,7 +232,8 @@ async function shared(orderIds: number[]): Promise<Shared> {
   const [loaded, rates, contracts] = await Promise.all([tallyLoaded(), allRates(), contractorLines()]);
   const unitBases = new Set(contracts.map((c) => (c.rateBasis ?? 'KG').toUpperCase()).filter((b) => b !== 'KG'));
   const prod = unitBases.size ? await productionCounts(orderIds, unitBases.has('HOLE') || unitBases.has('RM_WELD')) : new Map<number, ProdCount[]>();
-  return { loaded, rates, contracts, prod };
+  const bank = await bankChargeRowsByOrder(orderIds);
+  return { loaded, rates, contracts, prod, bank };
 }
 
 /** Revenue, actual cost to date, interest, earned / projected profit and VA % of one order (exported for the home cockpit). */
@@ -251,7 +276,7 @@ export async function getFinanceOverview(): Promise<FinanceOverview> {
     rows.push({
       orderId: p.orderId, poNumber: p.poNumber, client: p.client, project: p.project, poValue: p.poValue, billed: p.billed.value, collected: p.collected.value,
       actualCost: p.actualCost, knownCost: p.knownCost, costOfDispatched: p.costOfDispatched, earnedProfit: p.earnedProfit, projectedProfit: p.projectedProfit,
-      earnedVaPct: p.earnedVaPct, projectedVaPct: p.projectedVaPct, quotedVaPct: p.quotedVaPct, flag: p.flag, interestToDate: p.interestToDate,
+      earnedVaPct: p.earnedVaPct, projectedVaPct: p.projectedVaPct, quotedVaPct: p.quotedVaPct, flag: p.flag, interestToDate: p.interestToDate, bankCharges: p.bankCharges,
       incomplete: p.incomplete, tallyMissing: p.tallyMissing, appNet: p.appEstimate.net,
     });
     for (const m of p.trend) trend.push({ date: `${m.month}-01`, kind: 'BILLED', amount: m.billed }, { date: `${m.month}-01`, kind: 'COST', amount: m.cost }, { date: `${m.month}-01`, kind: 'COLLECTED', amount: m.collected });

@@ -6,6 +6,7 @@ import { rolesWith } from '@/lib/auth/permissions';
 import { currentRole } from '@/lib/useCanEdit';
 import { saveSatyaSetting, setOrderVehicleLoad } from '@/modules/satya/server/settings';
 import { requestReassign } from '@/modules/satya/server/reassign';
+import { requestStockScrap } from '@/modules/satya/server/scrap';
 import { addCutPiece, openStockData, requestAllocation, verifyCutPiece } from '@/modules/satya/server/openStock';
 import { closeStageCard, createStageCard, recordStageQty, stagePlanData } from '@/modules/satya/server/stages';
 import { runInspectionTriggers } from '@/modules/satya/server/triggers';
@@ -28,6 +29,10 @@ export async function closeStageCardAction(id: unknown, reason: unknown, cancel:
 }
 export async function requestReassignAction(input: unknown) {
   return write((user) => requestReassign(obj(input), user), SHOP);
+}
+/** "Cut – not assigned" row → Scrap request (Puja approves; square bar refused – keyway bin). */
+export async function requestStockScrapAction(input: unknown) {
+  return write((user) => requestStockScrap(obj(input), user), SHOP);
 }
 export async function setVehicleLoadAction(orderId: unknown, mt: unknown) {
   return write((user) => setOrderVehicleLoad(toId(orderId, 'order'), mt, user), SHOP);

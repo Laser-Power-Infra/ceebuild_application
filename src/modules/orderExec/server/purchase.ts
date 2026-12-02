@@ -5,6 +5,7 @@ import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
 import { PURCHASE_CATEGORIES, categoriesOfVendor, checklistMissing, deliveryFollowUp, indentTiles, isCategory, vendorRating, type SectionTile, type VendorRating } from '@/lib/orderExec/purchase';
 import { numSetting } from '@/lib/orderExec/settings';
+import { assertVendorApprovedForPo } from '@/modules/admin/server/masters';
 import { execSettings, istToday, logEdit, num, optDate, optNum, optText, txt, ymd } from './common';
 
 const sql = Prisma.sql;
@@ -141,6 +142,8 @@ export async function createProposal(input: Record<string, unknown>, user: AuthU
   if (!vendorName || !items) throw new UserError('Give the vendor and the items.');
   const vendor = await prisma.partyMaster.findFirst({ where: { name: { equals: vendorName, mode: 'insensitive' } } });
   if (vendor && !['ACTIVE', 'APPROVED'].includes(vendor.vendorStatus)) throw new UserError(`Vendor ${vendor.name} is ${vendor.vendorStatus} – no PO without vendor approval.`);
+  // "No PO without approval" (Admin → Vendor approval): approved, not expired, not on hold, statutory documents complete.
+  if (vendor) await assertVendorApprovedForPo(vendor.id);
   const checklist = (input.checklist && typeof input.checklist === 'object' ? input.checklist : {}) as Record<string, unknown>;
   const all = (await checklistItems())[itemType] ?? [];
   const missing = checklistMissing(all, checklist);
@@ -174,6 +177,11 @@ export async function decideProposal(id: number, approve: boolean, remark: strin
   const r = await prisma.purchaseProposal.findUnique({ where: { id } });
   if (!r || r.deletedAt || r.status !== 'PROPOSED') throw new UserError('Only a proposed PO can be decided.');
   if (!approve && !remark.trim()) throw new UserError('Give a remark when rejecting.');
+  // Re-checked when the PO is approved: the vendor approval / documents may have lapsed since the proposal.
+  if (approve) {
+    if (!r.vendorPartyId) throw new UserError(`Vendor "${r.vendorName}" is not in the Vendor Master – add and approve it (Admin → Vendor approval) before this PO is approved.`);
+    await assertVendorApprovedForPo(r.vendorPartyId);
+  }
   await prisma.purchaseProposal.update({ where: { id }, data: { status: approve ? 'APPROVED' : 'REJECTED', approvedByName: user.name, approvedAt: new Date(), remark: optText(remark) ?? r.remark, updatedAt: new Date() } });
   await logEdit(user, 'purchase_proposals', id, 'status', r.status, approve ? 'APPROVED' : 'REJECTED');
 }

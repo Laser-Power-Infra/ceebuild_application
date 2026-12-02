@@ -258,3 +258,13 @@ export function orderProgress(p: OrderProgressIn) {
     progressPct: pct(p.fabricatedKg),
   };
 }
+
+// ---- Ageing of "Cut – not assigned" stock (stock mail 01-12-2026 19:45): older than CUT_UNASSIGNED_FLAG_DAYS
+// (satya_settings, default 30) = flagged to Puja for a decision (reuse or scrap).
+/** Whole days from the stock row's entry date (YYYY-MM-DD) to today (YYYY-MM-DD); never negative. */
+export function stockAgeDays(entryDate: string, today: string): number {
+  const d = Math.floor((Date.parse(`${today.slice(0, 10)}T00:00:00Z`) - Date.parse(`${entryDate.slice(0, 10)}T00:00:00Z`)) / 86400000);
+  return Number.isFinite(d) ? Math.max(0, d) : 0;
+}
+/** Flagged for the reuse / scrap decision once the age is MORE than the setting. */
+export const agedForDecision = (ageDays: number | null, flagDays: number) => ageDays !== null && ageDays > flagDays;

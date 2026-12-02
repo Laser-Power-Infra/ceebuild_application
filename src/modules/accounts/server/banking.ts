@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
 import { limitUtilisation } from '@/lib/accounts/cashflow';
+import type { BankChargeRow } from '@/lib/finance/profit';
 import { matchStatement, parseStatement, type BookEntry } from '@/lib/accounts/matching';
 import { BANK_ACCOUNT_KINDS, BOE_STATUSES, CHARGE_KINDS, CLOSED_STATUSES, INSTRUMENT_KINDS, INSTRUMENT_STATUSES, expiryAlert, looksLikeAccountNo } from '@/lib/accounts/registers';
 import { accSettings, dec, Form, logCreate, logEdit, orderIdFromPo, orderLabels, sNum, today, ymd } from './common';
@@ -174,8 +175,13 @@ export async function softDelete(table: 'acc_bank_instruments' | 'acc_bank_charg
 }
 
 // ---- bank charges -> orders
-export async function bankCharges() {
+export async function bankCharges(focusId?: number | null) {
   const rows = await prisma.accBankCharge.findMany({ where: { deletedAt: null }, orderBy: { chargeDate: 'desc' }, take: 300 });
+  // Drill-down from order profit (?charge=<id>): keep that row on the list even when it is older than the last 300.
+  if (focusId && !rows.some((r) => r.id === focusId)) {
+    const f = await prisma.accBankCharge.findFirst({ where: { id: focusId, deletedAt: null } });
+    if (f) rows.unshift(f);
+  }
   const insts = await prisma.accBankInstrument.findMany({ where: { id: { in: rows.map((r) => r.instrumentId).filter((x): x is number => !!x) } }, select: { id: true, kind: true, refNo: true, orderId: true } });
   const instBy = new Map(insts.map((i) => [i.id, i]));
   const labels = await orderLabels(rows.map((r) => r.orderId ?? instBy.get(r.instrumentId ?? 0)?.orderId ?? null));
@@ -197,6 +203,32 @@ export async function saveCharge(f: Form, user: AuthUser) {
   const data = { chargeDate: f.reqDate('chargeDate', 'Date'), bankAccountId: f.int('bankAccountId'), instrumentId, orderId, kind: f.oneOf('kind', CHARGE_KINDS, 'OTHER'), amount: f.reqNum('amount', 'Amount'), gstAmount: f.num('gstAmount', 'GST'), narration: f.str('narration') };
   const r = await prisma.accBankCharge.create({ data: { ...data, createdByName: user.name } });
   await logCreate('acc_bank_charges', r.id, data, user);
+}
+
+/**
+ * Allocated bank / BG / LC charge rows per order (order profit, WP3 02-12-2026): a row belongs to its own order,
+ * else to its instrument's order. Each row keeps its id for the drill-down to /accounts/banking#charge-<id>.
+ */
+export async function bankChargeRowsByOrder(orderIds?: number[]): Promise<Map<number, BankChargeRow[]>> {
+  const out = new Map<number, BankChargeRow[]>();
+  if (orderIds && !orderIds.length) return out;
+  const insts = await prisma.accBankInstrument.findMany({ where: { deletedAt: null, ...(orderIds ? { orderId: { in: orderIds } } : { orderId: { not: null } }) }, select: { id: true, kind: true, refNo: true, orderId: true } });
+  const instBy = new Map(insts.map((i) => [i.id, i]));
+  const rows = await prisma.accBankCharge.findMany({
+    where: { deletedAt: null, OR: [orderIds ? { orderId: { in: orderIds } } : { orderId: { not: null } }, { orderId: null, instrumentId: { in: insts.map((i) => i.id) } }] },
+    orderBy: [{ chargeDate: 'asc' }, { id: 'asc' }],
+  });
+  const allInst = new Map(instBy);
+  const extra = rows.map((r) => r.instrumentId).filter((x): x is number => !!x && !allInst.has(x));
+  if (extra.length) for (const i of await prisma.accBankInstrument.findMany({ where: { id: { in: extra } }, select: { id: true, kind: true, refNo: true, orderId: true } })) allInst.set(i.id, i);
+  for (const r of rows) {
+    const inst = r.instrumentId ? allInst.get(r.instrumentId) : undefined;
+    const orderId = r.orderId ?? inst?.orderId ?? null;
+    if (!orderId) continue;
+    const row: BankChargeRow = { id: r.id, date: ymd(r.chargeDate)!, kind: r.kind, amount: dec(r.amount) ?? 0, narration: r.narration, instrument: inst ? `${inst.kind} ${inst.refNo ?? ''}`.trim() : null };
+    out.set(orderId, [...(out.get(orderId) ?? []), row]);
+  }
+  return out;
 }
 
 /** Bank charges per order (for the order's finance view). */

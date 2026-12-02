@@ -1,7 +1,7 @@
 // Production approval requests (Puja 28-11-2026, Satya's Production role): the approvals that stay with
 // Admin; Production can only request them. Pure: types, labels and payload validation.
 
-export const REQUEST_TYPES = ['LOT_DECISION', 'NOT_TO_BE_CUT', 'REPLAN', 'SECTION_SUBSTITUTION', 'ORDER_CANCEL', 'QTY_CUT', 'PLAN_SETTINGS', 'MACHINE_CAPACITY', 'INSTRUMENT_ADD', 'STOCK_REASSIGN', 'STOCK_ALLOCATION'] as const;
+export const REQUEST_TYPES = ['LOT_DECISION', 'NOT_TO_BE_CUT', 'REPLAN', 'SECTION_SUBSTITUTION', 'ORDER_CANCEL', 'QTY_CUT', 'PLAN_SETTINGS', 'MACHINE_CAPACITY', 'INSTRUMENT_ADD', 'STOCK_REASSIGN', 'STOCK_ALLOCATION', 'STOCK_SCRAP'] as const;
 export type RequestType = (typeof REQUEST_TYPES)[number];
 
 export const REQUEST_LABELS: Record<RequestType, string> = {
@@ -17,6 +17,8 @@ export const REQUEST_LABELS: Record<RequestType, string> = {
   // Satya's app (spec 7A / 7D, Puja 02-12-2026): every reassignment and every open-stock allocation needs Puja.
   STOCK_REASSIGN: 'Reassign material to another order (same part code)',
   STOCK_ALLOCATION: 'Allocate open stock to an order (immediate start)',
+  // Stock mail 01-12-2026 19:45: "Cut – not assigned" pieces are scrapped only with Puja's approval.
+  STOCK_SCRAP: 'Scrap "Cut – not assigned" stock',
 };
 
 export const REQUEST_STATUS = ['PENDING', 'APPROVED', 'REJECTED', 'WITHDRAWN', 'FAILED'] as const;
@@ -29,7 +31,7 @@ const txt = (v: unknown) => String(v ?? '').trim();
 
 /** Problem with a request's payload, or null. Every type that changes an order needs orderId. */
 export function payloadProblem(type: RequestType, p: P, orderId: number | null): string | null {
-  const needOrder = type !== 'PLAN_SETTINGS' && type !== 'MACHINE_CAPACITY' && type !== 'INSTRUMENT_ADD';
+  const needOrder = type !== 'PLAN_SETTINGS' && type !== 'MACHINE_CAPACITY' && type !== 'INSTRUMENT_ADD' && type !== 'STOCK_SCRAP';
   if (needOrder && !orderId) return 'The order is missing.';
   switch (type) {
     case 'LOT_DECISION':
@@ -68,6 +70,10 @@ export function payloadProblem(type: RequestType, p: P, orderId: number | null):
     case 'STOCK_ALLOCATION':
       if (!Array.isArray(p.allocationIds) || !p.allocationIds.length) return 'No stock allocation to approve.';
       return null;
+    case 'STOCK_SCRAP':
+      if (!['CUT_PIECE', 'STORE_OFFCUT'].includes(txt(p.source)) || !posInt(p.stockId)) return 'The stock row is missing.';
+      if (!posInt(p.pcs)) return 'Give the pieces to scrap.';
+      return null;
   }
 }
 
@@ -88,6 +94,8 @@ export function requestSummary(type: RequestType, p: P): string {
       return `Set cancelled (not to be supplied) qty to ${txt(p.mt)} MT`;
     case 'STOCK_REASSIGN':
       return `${txt(p.pcs)} pcs ${txt(p.markNo)}${txt(p.partCode) ? ` (${txt(p.partCode)})` : ''} → ${txt(p.toPoNumber) || `order #${txt(p.toOrderId)}`} ${txt(p.toMarkNo)}`;
+    case 'STOCK_SCRAP':
+      return `Scrap ${txt(p.pcs)} pcs ${txt(p.section)}${txt(p.lengthMm) ? ` · ${txt(p.lengthMm)} mm` : ''}${txt(p.markNo) ? ` (${txt(p.markNo)})` : ''} – ${txt(p.kg)} kg, ${p.source === 'CUT_PIECE' ? 'cut piece' : 'store offcut'} #${txt(p.stockId)}${txt(p.ageDays) ? `, ${txt(p.ageDays)} d unassigned` : ''}`.slice(0, 300);
     case 'STOCK_ALLOCATION':
       return `From stock: ${txt(p.pcs)} pcs / ${txt(p.kg)} kg in ${(p.allocationIds as unknown[]).length} line(s) – physical verification pending`;
     case 'PLAN_SETTINGS':

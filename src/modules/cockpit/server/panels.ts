@@ -141,6 +141,40 @@ export async function listActions(
         source: 'Approval request',
       }));
     }),
+    // "Cut – not assigned" stock older than CUT_UNASSIGNED_FLAG_DAYS (satya_settings, default 30): Puja decides reuse or scrap
+    // (stock mail 01-12-2026 19:45). Rows with a pending scrap request are already an approval request above.
+    safe('Cut stock ageing', warnings, async () => {
+      const { getSatyaSettings } = await import('@/modules/satya/server/settings');
+      const days = (await getSatyaSettings()).cutUnassignedFlagDays;
+      const rows = await prisma.$queryRaw<{ n: number; pcs: number; oldest: Date | null; keyway: number }[]>(sql`
+        WITH s AS (
+          SELECT c.id, 'cut_piece_stock' AS t, c.pcs, c.section_key, c.created_at FROM cut_piece_stock c WHERE c.active AND c.pcs > 0
+          UNION ALL
+          SELECT r.id, 'rm_store_stock', r.qty, r.section_key, r.created_at FROM rm_store_stock r
+          WHERE r.active AND r.qty > 0 AND r.kind = 'OFFCUT' AND r.not_to_cut IS NULL AND r.reserved_indent_no IS NULL
+        )
+        SELECT count(*)::int AS n, coalesce(sum(s.pcs), 0)::int AS pcs, min(s.created_at) AS oldest,
+               count(*) FILTER (WHERE upper(regexp_replace(s.section_key, '[[:space:].]', '', 'g')) ~ '^(MS)?(SQ|SQUARE|SQBAR|SQUAREBAR)[0-9]')::int AS keyway
+        FROM s
+        WHERE (s.created_at AT TIME ZONE 'Asia/Kolkata')::date < (now() AT TIME ZONE 'Asia/Kolkata')::date - ${days}::int
+          AND NOT EXISTS (SELECT 1 FROM approval_requests a WHERE a.type = 'STOCK_SCRAP' AND a.status = 'PENDING' AND a.ref_table = s.t AND a.ref_id = s.id)`);
+      const r = rows[0];
+      if (!r || !r.n || !r.oldest) return [];
+      return [
+        {
+          key: 'cutage',
+          orderId: null,
+          order: '–',
+          client: null,
+          action: 'Decide: reuse or scrap',
+          detail: `${r.n} row(s), ${r.pcs} pcs in "Cut – not assigned" for more than ${days} days (oldest since ${ymd(r.oldest)})${r.keyway ? `; ${r.keyway} square bar row(s) go to the keyway bin, never scrap` : ''}`,
+          due: ymd(new Date(r.oldest.getTime() + (days + 1) * 86400000)),
+          href: '/factory/summary',
+          button: 'Decide',
+          source: 'Satya stock',
+        } satisfies Base,
+      ];
+    }),
     // Rework orders still to be decided (where / basis).
     safe('Rework', warnings, async () => {
       const rows = await prisma.$queryRaw<{ order_id: number; rework_no: string; where_done: string; basis_kind: string; created_at: Date; target_date: Date | null; po: string }[]>(sql`
