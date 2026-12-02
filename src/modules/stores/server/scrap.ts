@@ -80,11 +80,12 @@ export async function addScrapSale(input: Record<string, unknown>, user: AuthUse
 
 /** Yard tile: booked − sold, by section, threshold and the next voice note. */
 export async function scrapYard() {
-  const [entries, sales, s, last] = await Promise.all([
+  const [entries, sales, s, last, ps] = await Promise.all([
     prisma.scrapEntry.findMany({ where: { deletedAt: null }, select: { sectionKey: true, sectionLabel: true, kg: true } }),
     prisma.scrapSale.aggregate({ where: { deletedAt: null }, _sum: { kg: true } }),
     getStoresSettings(),
     prisma.scrapNotice.findFirst({ orderBy: { id: 'desc' } }),
+    getPlanSettings(),
   ]);
   const booked = entries.reduce((t, e) => t + Number(e.kg), 0);
   const sold = Number(sales._sum.kg ?? 0);
@@ -97,7 +98,7 @@ export async function scrapYard() {
   const yardKg = yardBalance(booked, sold);
   const thresholdKg = Number(s.scrapReadyThresholdKg);
   const due = scrapNoticeDue({ yardKg, thresholdKg, today: todayIst(), weekday: s.scrapVoiceWeekday, lastNoticeDate: ymd(last?.noticeDate), lastNoticeKg: num(last?.yardKg) });
-  return { bookedKg: Math.round(booked * 1000) / 1000, soldKg: sold, yardKg, thresholdKg, ready: yardKg >= thresholdKg, bySection: [...by.entries()].map(([label, kg]) => ({ label, kg: Math.round(kg * 1000) / 1000 })), due, lastNotice: last, settings: s };
+  return { bookedKg: Math.round(booked * 1000) / 1000, soldKg: sold, yardKg, thresholdKg, ready: yardKg >= thresholdKg, bySection: [...by.entries()].map(([label, kg]) => ({ label, kg: Math.round(kg * 1000) / 1000 })), due, lastNotice: last, settings: s, minOffcutMm: ps.minOffcutMm };
 }
 
 /**

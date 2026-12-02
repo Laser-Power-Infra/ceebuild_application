@@ -1,0 +1,258 @@
+import Link from 'next/link';
+import { currentRole } from '@/lib/useCanEdit';
+import { can } from '@/lib/auth/permissions';
+import { checklistOf, openPoView, pendingLotReviews, recentReceipts, rmVendors } from '@/modules/stores/server/inward';
+import { todayIst } from '@/modules/stores/server/common';
+import { decideLotForm, requeueNoteForm, saveChecklistForm, saveInwardForm } from '@/app/actions/stores';
+import { Back, btn, btnGrey, Card, field, Msg, Table, Tabs, td } from '@/modules/stores/ui/kit';
+import { StatusPill, TemplateHeader, TemplateTable } from '@/components/ui/templateF';
+import { FACTORY_SCREENS } from '@/lib/ui/factoryScreens';
+
+const S = FACTORY_SCREENS['FAC-02'];
+/** Rules of the UI template FAC-02, shown on the page. */
+const RULES = [
+  'No rejection at factory – Puja decides.',
+  'WhatsApp to vendor on every receipt: indented vs received lengths, no client names.',
+  'TC flags internal only; corrected mill TC auto-approves if only clerical fields changed.',
+  'Open-market purchase: option to arrange NABL TC, attached to order (Mill TCs page).',
+];
+
+export const metadata = { title: 'RM inward · Ceebuild' };
+export const dynamic = 'force-dynamic';
+
+// RM inward (Puja 01-12-2026, spec 7B): vendor -> open PO -> section / length rows. No rejection at the factory
+// (Puja decides). Receipt note to the vendor on every receipt (queued, auto-send flag OFF by default); a complaint
+// notice (mail + WhatsApp) only when lengths are outside the agreed tolerance (existing vendor notices).
+
+const NOTE_LABEL: Record<string, string> = { HELD_AUTO_SEND_OFF: 'Note held (auto-send OFF)', QUEUED: 'Note queued', SENT: 'Note sent', NO_NUMBER: 'No vendor WhatsApp', FAILED: 'Note failed' };
+
+export default async function Page_({ searchParams }: { searchParams: Promise<{ tab?: string; vendor?: string; receipt?: string; msg?: string }> }) {
+  const sp = await searchParams;
+  const role = await currentRole();
+  const edit = can(role, 'receipt.edit');
+  const admin = role === 'Admin';
+  const tab = sp.tab ?? 'entry';
+  const vendorId = Number(sp.vendor) || 0;
+  const back = `/factory/rm-inward?tab=${tab}${vendorId ? `&vendor=${vendorId}` : ''}${sp.receipt ? `&receipt=${sp.receipt}` : ''}`;
+  return (
+    <div className="space-y-3 p-3 text-slate-900">
+      <TemplateHeader screen="FAC-02" title={S.title} sub="Vendor → open PO → section / length rows" help={S.help}>
+        <Link href="/quality/tc" className="inline-flex h-8 items-center rounded-lg border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">TC upload / Mill TCs</Link>
+      </TemplateHeader>
+      <ul className="flex flex-wrap gap-x-4 gap-y-1 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-900">
+        {RULES.map((r) => <li key={r}>• {r}</li>)}
+      </ul>
+      <Tabs base="/factory/rm-inward" active={tab} tabs={[['entry', 'Inward entry'], ['receipts', 'Receipts & notes'], ['reviews', 'Puja decides (lots)'], ['checklist', 'Incoming checklist (IS)']]} />
+      <Msg msg={sp.msg} />
+      {tab === 'entry' && <Entry vendorId={vendorId} edit={edit} back={back} />}
+      {tab === 'receipts' && <Receipts edit={edit} back={back} />}
+      {tab === 'reviews' && <Reviews admin={admin} back={back} />}
+      {tab === 'checklist' && <Checklist receiptId={Number(sp.receipt) || 0} edit={edit} back={back} />}
+    </div>
+  );
+}
+
+async function Entry({ vendorId, edit, back }: { vendorId: number; edit: boolean; back: string }) {
+  const vendors = await rmVendors();
+  const groups = vendorId ? await openPoView(vendorId) : [];
+  return (
+    <>
+      <form className="flex flex-wrap items-end gap-2" action="/factory/rm-inward">
+        <input type="hidden" name="tab" value="entry" />
+        <label className="text-sm">
+          Vendor{' '}
+          <select name="vendor" defaultValue={vendorId || ''} className={field}>
+            <option value="">– pick –</option>
+            {vendors.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+          </select>
+        </label>
+        <button className={btnGrey}>Show open POs</button>
+      </form>
+      {vendorId > 0 && !groups.length && <p className="text-sm text-slate-600">No open PO lines for this vendor (issued indent lines ordered to it with a balance).</p>}
+      {groups.length > 0 && (
+        <form action={saveInwardForm} className="space-y-3">
+          <Back to={back} />
+          <input type="hidden" name="vendorId" value={vendorId} />
+          <div className="flex flex-wrap gap-2">
+            <input name="receiptNo" placeholder="GRN / receipt no." className={field} required />
+            <input name="date" type="date" defaultValue={todayIst()} className={field} required />
+            <input name="vehicleNo" placeholder="Vehicle no." className={field} />
+            <input name="invoiceNo" placeholder="Vendor invoice no." className={field} />
+            <input name="remarks" placeholder="Remarks" className={`${field} w-64`} />
+          </div>
+          {groups.map((g) => (
+            <Card key={g.poRef} title={`PO ${g.poRef}`}>
+              <Table head={['Section', 'Length (ordered)', 'Ordered bars', 'Received before', 'Balance', 'Pcs received', 'Length measured (mm)', 'Weight (weighbridge) kg', 'Heat no. (from TC)']}>
+                {g.lines.map((l) => (
+                  <tr key={l.lineId}>
+                    <td className={td}>{l.sectionLabel}<div className="text-xs text-slate-500">{l.indentNo}</div></td>
+                    <td className={td}>{l.barLengthMm} mm</td>
+                    <td className={td}>{l.orderedBars}</td>
+                    <td className={td}>{l.receivedBars}</td>
+                    <td className={`${td} font-semibold`}>{l.balanceBars}</td>
+                    <td className={td}><input name={`nos_${l.lineId}`} type="number" min={0} className={`${field} w-20`} /></td>
+                    <td className={td}><input name={`len_${l.lineId}`} type="number" min={100} defaultValue={l.barLengthMm} className={`${field} w-24`} /></td>
+                    <td className={td}><input name={`kg_${l.lineId}`} type="number" step="0.001" className={`${field} w-24`} /></td>
+                    <td className={td}><input name={`heat_${l.lineId}`} className={`${field} w-28`} /></td>
+                  </tr>
+                ))}
+              </Table>
+            </Card>
+          ))}
+          <p className="text-xs text-slate-600">Heat no.: type it from the TC, or upload the TC on Mill TCs – the heat nos are read from it (AI, cached per file) and the receipt&apos;s incoming checklist (IS check boxes) opens from Receipts &amp; notes. Every lot is saved as received – the factory never rejects. Lots outside the rules show “Proposed reject – Puja decides”. One GRN per indent; the cutting re-plan, reservation and vendor checks run as on the order&apos;s RM Receipt tab.</p>
+          {edit ? <button className={btn}>Save inward</button> : <p className="text-sm text-slate-500">Read only.</p>}
+        </form>
+      )}
+    </>
+  );
+}
+
+async function Receipts({ edit, back }: { edit: boolean; back: string }) {
+  const rs = await recentReceipts();
+  return (
+    <TemplateTable
+      exportName="rm-inward-receipts"
+      searchPlaceholder="Search receipt, supplier, order, section, heat"
+      kgKey="kg"
+      rootLabel="All receipts"
+      tiles={[
+        { key: 'PUJA', label: 'Lots – Puja decides', tone: 'due' },
+        { key: 'NO_TC', label: 'TC not uploaded', tone: 'due' },
+        { key: 'CHECK_OPEN', label: 'Checklist open', tone: 'due' },
+        { key: 'COMPLAINT', label: 'Complaint (outside tolerance)', tone: 'blocked' },
+      ]}
+      columns={[
+        { key: 'receipt', label: 'Receipt' },
+        { key: 'date', label: 'Date' },
+        { key: 'supplier', label: 'Vendor', filter: true },
+        { key: 'order', label: 'PO / order', filter: true },
+        { key: 'lots', label: 'Section × length × pcs' },
+        { key: 'kg', label: 'Weight kg', align: 'right' },
+        { key: 'heat', label: 'Heat no.' },
+        { key: 'note', label: 'Receipt note (vendor WhatsApp)', filter: true },
+        { key: 'complaint', label: 'Complaint (outside tolerance)' },
+        { key: 'checklist', label: 'Incoming checklist' },
+        { key: 'tc', label: 'TC' },
+      ]}
+      rows={rs.map((r) => {
+        const kg = r.lots.reduce((t, l) => t + (l.wtKg === null ? 0 : Number(l.wtKg)), 0);
+        const puja = r.lots.some((l) => l.state.pendingPuja);
+        return {
+          id: r.id,
+          tags: [...(puja ? ['PUJA'] : []), ...(!r.tcs.length ? ['NO_TC'] : []), ...(!r.checks ? ['CHECK_OPEN'] : []), ...(r.complaint ? ['COMPLAINT'] : [])],
+          tone: puja ? ('due' as const) : undefined,
+          values: {
+            receipt: r.receiptNo,
+            date: r.date,
+            supplier: r.supplier,
+            order: r.poNumber,
+            lots: r.lots.map((l) => `${l.sectionLabel ?? l.sectionKey} × ${l.measuredLengthMm} × ${l.nos}`).join('; '),
+            kg: kg || null,
+            heat: [...new Set(r.lots.map((l) => l.heatNo).filter(Boolean))].join(', '),
+            note: r.note ? (NOTE_LABEL[r.note] ?? r.note) : '',
+            complaint: r.complaint ? `${r.complaint.noticeNo} (${r.complaint.status})` : 'none',
+            checklist: r.checks ? `${r.checks} checked` : 'Open',
+            tc: r.tcs.length ? r.tcs.join(', ') : 'Add TC',
+          },
+          cells: {
+            receipt: <b>{r.receiptNo}</b>,
+            order: <Link className="text-blue-700 underline" href={`/orders/${r.orderId}`}>{r.poNumber}</Link>,
+            lots: (
+              <>
+                {r.lots.map((l) => (
+                  <div key={l.id} className={l.state.pendingPuja ? 'text-amber-800' : ''}>
+                    {l.sectionLabel ?? l.sectionKey} × {l.measuredLengthMm} × {l.nos} <span className="text-xs">({l.state.label})</span>
+                  </div>
+                ))}
+              </>
+            ),
+            note: r.note ? <StatusPill status={NOTE_LABEL[r.note] ?? r.note} tone={r.note === 'SENT' ? 'ok' : r.note === 'FAILED' || r.note === 'NO_NUMBER' ? 'blocked' : 'due'} /> : '–',
+            complaint: r.complaint ? <StatusPill status={`${r.complaint.noticeNo} (${r.complaint.status})`} tone="blocked" /> : 'none',
+            checklist: <Link className="text-blue-700 underline" href={`/factory/rm-inward?tab=checklist&receipt=${r.id}`}>{r.checks ? `${r.checks} checked` : 'Open'}</Link>,
+            tc: <Link className="text-blue-700 underline" href={`/quality/tc?q=${encodeURIComponent(r.receiptNo)}`}>{r.tcs.length ? r.tcs.join(', ') : 'Add TC'}</Link>,
+          },
+          action:
+            edit && !r.note ? (
+              <form action={requeueNoteForm}>
+                <Back to={back} />
+                <input type="hidden" name="receiptId" value={r.id} />
+                <button className={btnGrey}>Queue note</button>
+              </form>
+            ) : undefined,
+        };
+      })}
+    />
+  );
+}
+
+async function Reviews({ admin, back }: { admin: boolean; back: string }) {
+  const rv = await pendingLotReviews();
+  return (
+    <TemplateTable
+      exportName="rm-lots-puja-decides"
+      empty="No lot is waiting for Puja."
+      columns={[
+        { key: 'receipt', label: 'Receipt' },
+        { key: 'lot', label: 'Lot' },
+        { key: 'why', label: 'Why the rules would reject' },
+      ]}
+      actionLabel="Puja decides"
+      rows={rv.map((r) => ({
+        id: r.id,
+        tone: 'due' as const,
+        values: {
+          receipt: [r.lot?.receipt.receiptNo, r.lot?.receipt.supplier, r.lot?.receipt.order.poNumber].filter(Boolean).join(' · '),
+          lot: r.lot ? `${r.lot.sectionLabel ?? r.lot.sectionKey} – ordered ${r.lot.orderedLengthMm}, measured ${r.lot.measuredLengthMm} mm × ${r.lot.nos}` : `lot #${r.lotId}`,
+          why: r.proposedReason ?? '',
+        },
+        cells: { receipt: <>{r.lot?.receipt.receiptNo}<div className="text-xs text-slate-500">{r.lot?.receipt.supplier} · {r.lot?.receipt.order.poNumber}</div></> },
+        action: admin ? (
+          <form action={decideLotForm} className="flex flex-wrap justify-end gap-1">
+            <Back to={back} />
+            <input type="hidden" name="lotId" value={r.lotId} />
+            <input name="remark" placeholder="Remark (needed to accept)" className={`${field} w-56`} />
+            <button name="decision" value="REJECT" className="h-8 rounded bg-red-600 px-3 text-sm font-semibold text-white">Reject whole lot</button>
+            <button name="decision" value="ACCEPT" className={btn}>Accept</button>
+          </form>
+        ) : (
+          <StatusPill status="Awaiting Puja" tone="due" />
+        ),
+      }))}
+    />
+  );
+}
+
+async function Checklist({ receiptId, edit, back }: { receiptId: number; edit: boolean; back: string }) {
+  if (!receiptId) return <p className="text-sm text-slate-600">Open a receipt’s checklist from “Receipts &amp; notes”.</p>;
+  const c = await checklistOf(receiptId);
+  const res = new Map(c.results.map((r) => [r.code, r]));
+  const tone = c.state.state === 'COMPLETE' ? 'text-green-700' : c.state.state === 'FINDINGS' ? 'text-red-700' : 'text-amber-700';
+  return (
+    <form action={saveChecklistForm} className="space-y-2">
+      <Back to={back} />
+      <input type="hidden" name="receiptId" value={receiptId} />
+      <p className="text-sm">
+        Receipt <b>{c.receipt.receiptNo}</b> · {c.receipt.supplier} · <span className={`font-semibold ${tone}`}>{c.state.state}</span>
+        {c.state.notOk.length > 0 && ' – findings go to Puja; nothing is rejected at the factory.'}
+      </p>
+      <Table head={['Check', 'IS ref', 'Result', 'Remark']} min={800}>
+        {c.items.map((i) => (
+          <tr key={i.code}>
+            <td className={td}>{i.label}{i.mandatory ? '' : <span className="text-xs text-slate-500"> (optional)</span>}</td>
+            <td className={td}>{i.isRef}</td>
+            <td className={td}>
+              <select name={`r_${i.code}`} defaultValue={res.get(i.code)?.result ?? ''} className={field}>
+                <option value="">–</option>
+                <option value="OK">OK</option>
+                <option value="NOT_OK">Not OK</option>
+                <option value="NA">N/A</option>
+              </select>
+            </td>
+            <td className={td}><input name={`m_${i.code}`} defaultValue={res.get(i.code)?.remark ?? ''} className={`${field} w-72`} /></td>
+          </tr>
+        ))}
+      </Table>
+      {edit && <button className={btn}>Save checklist</button>}
+    </form>
+  );
+}

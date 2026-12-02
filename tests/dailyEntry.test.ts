@@ -87,7 +87,7 @@ test('weights, totals per machine per day, done vs pending per mark', () => {
 });
 
 test('Satya (Production): daily entry, job cards, cutting plan, drawings, inspection call; no money', () => {
-  assert.equal(PRODUCTION_HOME, '/production/summary');
+  assert.equal(PRODUCTION_HOME, '/factory/summary'); // template SAT-01 route (was /production/summary)
   for (const p of ['/production/daily', '/production', '/planning/receipt', '/planning/store-stock', '/planning/production', '/admin/drawings', '/job-card/3', '/api/production/daily/export']) {
     const cap = pathCapability(p);
     assert.ok(!cap || can('Production', cap), p);

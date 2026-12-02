@@ -16,7 +16,10 @@ import {
   ticketsAction,
   updateJobLineAction,
   dimensionFormOptionsAction,
+  jobLinePhotoAction,
 } from '@/app/actions/factory';
+import { StatusPill, TemplateHeader, TemplateTable } from '@/components/ui/templateF';
+import { screenOf } from '@/lib/ui/factoryScreens';
 
 type Card = Extract<Awaited<ReturnType<typeof jobCardAction>>, { success: true }>['data'];
 type Ticket = Extract<Awaited<ReturnType<typeof ticketsAction>>, { success: true }>['data'][number];
@@ -26,7 +29,9 @@ type Eff = Extract<Awaited<ReturnType<typeof maintenanceEfficiencyAction>>, { su
 const today = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
 const time = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : '–');
 
-/** Maintenance (spec 7B): daily job card to one maintenance person (time per task = efficiency), breakdown tickets, PM templates. */
+const SCREEN = screenOf('FAC-04');
+
+/** Maintenance (spec 7B; template FAC-04 /factory/maintenance): daily job card to one maintenance person (time per task = efficiency), breakdown tickets, PM templates. */
 export function MaintenancePage({ role }: { role: string }) {
   const canEdit = can(role, 'machines.status');
   const [date, setDate] = useState(today());
@@ -65,13 +70,14 @@ export function MaintenancePage({ role }: { role: string }) {
 
   return (
     <div className="space-y-4 p-4">
-      <div className="flex flex-wrap items-end justify-between gap-2">
-        <div>
-          <h1 className="text-lg font-bold text-slate-900">Maintenance</h1>
-          <p className="text-xs text-slate-500">One job card a day for the maintenance person: preventive tasks due by machine type + open breakdown tickets. Start / finish each task – the time taken against the standard gives the efficiency.</p>
-        </div>
+      <TemplateHeader
+        screen={SCREEN.id}
+        title={SCREEN.title}
+        help={SCREEN.help}
+        sub="Daily job card to the maintenance person from the PM templates + breakdown tickets. Start / end each task – time taken against the planned time gives the efficiency."
+      >
         <label><span className={labelCls}>Date</span><input type="date" className={fieldCls} value={date} onChange={(e) => setDate(e.target.value)} /></label>
-      </div>
+      </TemplateHeader>
       <FormError error={error && !ticketForm && !closeForm && !tplForm ? error : ''} />
 
       <section className="rounded-xl border border-slate-200 bg-white p-3">
@@ -92,31 +98,83 @@ export function MaintenancePage({ role }: { role: string }) {
               To: <b>{card.card.assignee}</b> · {card.card.status === 'DONE' ? 'All done' : 'Open'} · efficiency{' '}
               <b>{card.card.efficiency.pct !== null ? `${card.card.efficiency.pct}%` : '–'}</b> ({card.card.efficiency.stdMinutes} std min / {card.card.efficiency.actualMinutes} actual min)
             </p>
-            <table className="min-w-full text-xs">
-              <thead className="text-left text-slate-500"><tr>{['Machine', 'Type', 'Task', 'Std min', 'Start', 'Finish', 'Actual min', ''].map((h) => <th key={h} className="px-2 py-1">{h}</th>)}</tr></thead>
-              <tbody>
-                {card.card.lines.length === 0 && <tr><td colSpan={8} className="px-2 py-2 text-slate-500">Nothing due today.</td></tr>}
-                {card.card.lines.map((l) => (
-                  <tr key={l.id} className={`border-t border-slate-100 ${l.done ? 'text-slate-400' : ''}`}>
-                    <td className="px-2 py-1">{l.machine}</td>
-                    <td className={`px-2 py-1 ${l.kind === 'BREAKDOWN' ? 'font-bold text-rose-700' : ''}`}>{l.kind}</td>
-                    <td className="px-2 py-1">{l.task}</td>
-                    <td className="px-2 py-1">{l.stdMinutes ?? '–'}</td>
-                    <td className="px-2 py-1">{time(l.startedAt)}</td>
-                    <td className="px-2 py-1">{time(l.finishedAt)}</td>
-                    <td className="px-2 py-1">{l.actualMinutes ?? '–'}</td>
-                    <td className="whitespace-nowrap px-2 py-1">
-                      {canEdit && !l.done && !l.startedAt && <button type="button" className="mr-2 text-blue-700 hover:underline" onClick={() => void run(updateJobLineAction(l.id, { action: 'start' }))}>Start</button>}
-                      {canEdit && !l.done && l.startedAt && <button type="button" className="mr-2 text-emerald-700 hover:underline" onClick={() => void run(updateJobLineAction(l.id, { action: 'finish' }))}>Finish</button>}
-                      {canEdit && !l.done && (
+            <TemplateTable
+              dense
+              exportName={`maintenance-job-card-${date}`}
+              searchPlaceholder="Search task, machine"
+              empty="Nothing due today."
+              tiles={[
+                { key: 'open', label: 'Open', tone: 'due' },
+                { key: 'done', label: 'Done', tone: 'ok' },
+                { key: 'notdone', label: 'Not done', tone: 'blocked' },
+                { key: 'BREAKDOWN', label: 'Breakdown tasks', tone: 'blocked' },
+              ]}
+              rootLabel="All tasks"
+              columns={[
+                { key: 'task', label: 'Task', filter: false },
+                { key: 'machine', label: 'Machine' },
+                { key: 'kind', label: 'Type' },
+                { key: 'planned', label: 'Planned time (min)', align: 'right' },
+                { key: 'start', label: 'Start' },
+                { key: 'end', label: 'End' },
+                { key: 'taken', label: 'Time taken (min)', align: 'right' },
+                { key: 'eff', label: 'Efficiency %', align: 'right' },
+                { key: 'status', label: 'Done / Not done' },
+                { key: 'remark', label: 'Remark', filter: false },
+                { key: 'photo', label: 'Photo', sort: false, filter: false, noExport: true },
+              ]}
+              rows={card.card.lines.map((l) => {
+                const eff = l.done && l.actualMinutes && l.stdMinutes ? Math.round((l.stdMinutes / l.actualMinutes) * 100) : null;
+                const status = l.done ? 'Done' : l.notDone ? 'Not done' : l.startedAt ? 'In progress' : 'Open';
+                return {
+                  id: l.id,
+                  tags: [l.done ? 'done' : l.notDone ? 'notdone' : 'open', l.kind],
+                  tone: l.notDone ? 'blocked' : undefined,
+                  values: { task: l.task, machine: l.machine, kind: l.kind, planned: l.stdMinutes, start: time(l.startedAt), end: time(l.finishedAt), taken: l.actualMinutes, eff, status, remark: l.remarks, photo: l.photoName },
+                  cells: {
+                    kind: <span className={l.kind === 'BREAKDOWN' ? 'font-bold text-rose-700' : ''}>{l.kind}</span>,
+                    eff: eff === null ? '–' : <span className={eff < 70 ? 'font-semibold text-rose-700' : eff < 100 ? 'text-amber-700' : 'text-emerald-700'}>{eff}%</span>,
+                    status: <StatusPill status={status} tone={l.done ? 'ok' : l.notDone ? 'blocked' : 'due'} />,
+                    photo: l.photoKey ? (
+                      <a className="text-blue-700 underline" href={`/api/attachments/${encodeURIComponent(l.photoKey)}`} target="_blank" rel="noreferrer">photo</a>
+                    ) : canEdit ? (
+                      <label className="cursor-pointer text-blue-700 hover:underline">
+                        add
+                        <input
+                          type="file"
+                          accept="image/*"
+                          capture="environment"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const f = e.target.files?.[0];
+                            if (!f) return;
+                            const fd = new FormData();
+                            fd.set('id', String(l.id));
+                            fd.set('photo', f);
+                            await run(jobLinePhotoAction(fd));
+                          }}
+                        />
+                      </label>
+                    ) : (
+                      '–'
+                    ),
+                  },
+                  action: canEdit ? (
+                    <span className="whitespace-nowrap">
+                      {!l.done && !l.startedAt && <button type="button" className="mr-2 text-blue-700 hover:underline" onClick={() => void run(updateJobLineAction(l.id, { action: 'start' }))}>Start</button>}
+                      {!l.done && l.startedAt && <button type="button" className="mr-2 text-emerald-700 hover:underline" onClick={() => { const r = prompt('Remark (optional)') ?? ''; void run(updateJobLineAction(l.id, { action: 'finish', remarks: r })); }}>End – done</button>}
+                      {!l.done && (
                         <button type="button" className="mr-2 text-slate-600 hover:underline" onClick={() => { const m = prompt('Minutes taken?'); if (m) void run(updateJobLineAction(l.id, { action: 'manual', actualMinutes: m })); }}>Done (type min)</button>
                       )}
-                      {canEdit && l.done && <button type="button" className="text-slate-600 hover:underline" onClick={() => void run(updateJobLineAction(l.id, { action: 'reopen' }))}>Reopen</button>}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                      {!l.done && (
+                        <button type="button" className="mr-2 text-rose-700 hover:underline" onClick={() => { const r = prompt('Not done – remark (why)?'); if (r) void run(updateJobLineAction(l.id, { action: 'notdone', remarks: r })); }}>Not done</button>
+                      )}
+                      {l.done && <button type="button" className="text-slate-600 hover:underline" onClick={() => void run(updateJobLineAction(l.id, { action: 'reopen' }))}>Reopen</button>}
+                    </span>
+                  ) : undefined,
+                };
+              })}
+            />
           </>
         )}
         {eff.length > 0 && (
@@ -132,33 +190,35 @@ export function MaintenancePage({ role }: { role: string }) {
             {canEdit && <Button type="button" size="sm" variant="outline" onClick={() => setTicketForm({ machineId: '', reason: '', priority: 'NORMAL', assignedTo: card?.maintenancePerson ?? '' })}>Raise ticket</Button>}
           </div>
         </div>
-        <table className="min-w-full text-xs">
-          <thead className="text-left text-slate-500"><tr>{['Ticket', 'Machine', 'From', 'Hours down', 'Reason', 'Priority', 'Assigned', 'Status', 'Action / root cause', ''].map((h) => <th key={h} className="px-2 py-1">{h}</th>)}</tr></thead>
-          <tbody>
-            {tickets.length === 0 && <tr><td colSpan={10} className="px-2 py-2 text-slate-500">No open breakdowns.</td></tr>}
-            {tickets.map((t) => (
-              <tr key={t.id} className="border-t border-slate-100">
-                <td className="px-2 py-1 font-semibold">{t.ticketNo}</td>
-                <td className="px-2 py-1">{t.machine}</td>
-                <td className="px-2 py-1">{t.fromAt.slice(0, 16).replace('T', ' ')}</td>
-                <td className="px-2 py-1">{t.hours}</td>
-                <td className="px-2 py-1">{t.reason}{t.source === 'HOURLY' ? ' (hourly entry)' : ''}</td>
-                <td className="px-2 py-1">{t.priority ?? '–'}</td>
-                <td className="px-2 py-1">{t.assignedTo ?? '–'}</td>
-                <td className={`px-2 py-1 font-bold ${t.status === 'CLOSED' ? 'text-emerald-700' : 'text-rose-700'}`}>{t.status}</td>
-                <td className="px-2 py-1">{[t.actionTaken, t.rootCause].filter(Boolean).join(' / ') || '–'}</td>
-                <td className="whitespace-nowrap px-2 py-1">
-                  {canEdit && t.status !== 'CLOSED' && (
-                    <>
-                      <button type="button" className="mr-2 text-blue-700 hover:underline" onClick={() => { const a = prompt('Assign to (maintenance person)?', t.assignedTo ?? card?.maintenancePerson ?? ''); if (a) void run(assignTicketAction(t.id, { assignedTo: a })); }}>Assign</button>
-                      <button type="button" className="text-emerald-700 hover:underline" onClick={() => setCloseForm({ id: t.id, actionTaken: '', rootCause: '', sparesUsed: '' })}>Close</button>
-                    </>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <TemplateTable
+          dense
+          exportName="breakdown-tickets"
+          searchPlaceholder="Search ticket, machine, reason"
+          empty="No open breakdowns."
+          columns={[
+            { key: 'ticket', label: 'Ticket' },
+            { key: 'machine', label: 'Machine' },
+            { key: 'from', label: 'From' },
+            { key: 'hours', label: 'Hours down', align: 'right' },
+            { key: 'reason', label: 'Reason', filter: false },
+            { key: 'priority', label: 'Priority' },
+            { key: 'assigned', label: 'Assigned' },
+            { key: 'status', label: 'Status' },
+            { key: 'action', label: 'Action / root cause', filter: false },
+          ]}
+          rows={tickets.map((t) => ({
+            id: t.id,
+            values: { ticket: t.ticketNo, machine: t.machine, from: t.fromAt.slice(0, 16).replace('T', ' '), hours: t.hours, reason: `${t.reason}${t.source === 'HOURLY' ? ' (hourly entry)' : ''}`, priority: t.priority ?? '–', assigned: t.assignedTo ?? '–', status: t.status, action: [t.actionTaken, t.rootCause].filter(Boolean).join(' / ') || '–' },
+            cells: { status: <StatusPill status={t.status} tone={t.status === 'CLOSED' ? 'ok' : 'blocked'} /> },
+            action:
+              canEdit && t.status !== 'CLOSED' ? (
+                <span className="whitespace-nowrap">
+                  <button type="button" className="mr-2 text-blue-700 hover:underline" onClick={() => { const a = prompt('Assign to (maintenance person)?', t.assignedTo ?? card?.maintenancePerson ?? ''); if (a) void run(assignTicketAction(t.id, { assignedTo: a })); }}>Assign</button>
+                  <button type="button" className="text-emerald-700 hover:underline" onClick={() => setCloseForm({ id: t.id, actionTaken: '', rootCause: '', sparesUsed: '' })}>Close</button>
+                </span>
+              ) : undefined,
+          }))}
+        />
       </section>
 
       <section className="rounded-xl border border-slate-200 bg-white p-3">
@@ -166,21 +226,24 @@ export function MaintenancePage({ role }: { role: string }) {
           <h2 className="text-sm font-bold text-slate-900">PM templates by machine type</h2>
           {canEdit && <Button type="button" size="sm" variant="outline" onClick={() => setTplForm({ machineType: 'ALL', task: '', frequencyDays: '1', stdMinutes: '10', active: true })}>Add task</Button>}
         </div>
-        <table className="min-w-full text-xs">
-          <thead className="text-left text-slate-500"><tr>{['Machine type', 'Task', 'Every (days)', 'Std min', 'Active', ''].map((h) => <th key={h} className="px-2 py-1">{h}</th>)}</tr></thead>
-          <tbody>
-            {tpls.map((t) => (
-              <tr key={t.id} className={`border-t border-slate-100 ${t.active ? '' : 'text-slate-400'}`}>
-                <td className="px-2 py-1 font-semibold">{t.machineType}</td>
-                <td className="px-2 py-1">{t.task}</td>
-                <td className="px-2 py-1">{t.frequencyDays}</td>
-                <td className="px-2 py-1">{t.stdMinutes}</td>
-                <td className="px-2 py-1">{t.active ? 'Yes' : 'No'}</td>
-                <td className="px-2 py-1">{canEdit && <button type="button" className="text-blue-700 hover:underline" onClick={() => setTplForm({ id: t.id, machineType: t.machineType, task: t.task, frequencyDays: String(t.frequencyDays), stdMinutes: String(t.stdMinutes), active: t.active })}>Edit</button>}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <TemplateTable
+          dense
+          exportName="pm-templates"
+          searchPlaceholder="Search machine type, task"
+          columns={[
+            { key: 'type', label: 'Machine type' },
+            { key: 'task', label: 'Task', filter: false },
+            { key: 'every', label: 'Every (days)', align: 'right' },
+            { key: 'std', label: 'Planned time (min)', align: 'right' },
+            { key: 'active', label: 'Active' },
+          ]}
+          rows={tpls.map((t) => ({
+            id: t.id,
+            values: { type: t.machineType, task: t.task, every: t.frequencyDays, std: t.stdMinutes, active: t.active ? 'Yes' : 'No' },
+            tone: t.active ? undefined : 'neutral',
+            action: canEdit ? <button type="button" className="text-blue-700 hover:underline" onClick={() => setTplForm({ id: t.id, machineType: t.machineType, task: t.task, frequencyDays: String(t.frequencyDays), stdMinutes: String(t.stdMinutes), active: t.active })}>Edit</button> : undefined,
+          }))}
+        />
         <p className="mt-1 text-[11px] text-slate-500">Machine type = the machine&apos;s operation (CROPPING, SHEARING, PUNCHING, BENDING, WELDING …) or equipment type; ALL applies to every machine.</p>
       </section>
 

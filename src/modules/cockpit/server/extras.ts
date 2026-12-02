@@ -206,7 +206,7 @@ export function extraActions(x: ExtrasData, fin: FinanceData, today: string): Ac
       action: `Calibrate instrument ${i.instrumentNo}`,
       detail: `${i.name ?? 'Instrument'} – calibration due ${i.dueDate ?? '–'}`,
       due: i.dueDate,
-      href: '/production/instruments',
+      href: '/quality/lab',
       button: 'Open',
       source: 'Calibration (F-09)',
     });

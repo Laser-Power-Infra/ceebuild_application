@@ -1,6 +1,7 @@
 'use server';
 
-import { read, write, toId } from '@/lib/actionResult';
+import { read, write, toId, UserError } from '@/lib/actionResult';
+import { archiveFile } from '@/lib/s3';
 import { rolesWith } from '@/lib/auth/permissions';
 import { decideApprovalRequest } from '@/modules/approvalRequests/server';
 import { getFactorySettings, listIdleReasons, saveIdleReason, updateFactorySettings } from '@/modules/factory/server/settings';
@@ -8,7 +9,7 @@ import { deleteHourlyEntry, hourlyGrid, listHourlyAlerts, listTools, missedHourl
 import { deleteCapacityBand, listCapacityBands, proposeCapacityBand } from '@/modules/factory/server/capacity';
 import { deleteDimensionCheck, dimensionFormOptions, listDimensionChecks, previewSample, saveDimensionCheck } from '@/modules/factory/server/dimension';
 import { calibratedInstrumentList, listInstrumentTypes, listLabChecklist, listLabInstruments, listLotTestManual, saveLabChecklistItem, saveLabInstrument, saveLotTestManual } from '@/modules/factory/server/lab';
-import { assignTicket, closeTicket, generateJobCard, getJobCard, listPmTemplates, listTickets, maintenanceEfficiency, raiseTicket, savePmTemplate, updateJobLine } from '@/modules/factory/server/maintenance';
+import { assignTicket, closeTicket, generateJobCard, getJobCard, listPmTemplates, listTickets, maintenanceEfficiency, raiseTicket, saveJobLinePhoto, savePmTemplate, updateJobLine } from '@/modules/factory/server/maintenance';
 
 // Factory floor (spec 7B, 02-12-2026). Shop-floor writes are open to Production; settings / manual text = Admin.
 const shop = { roles: rolesWith('production.edit') };
@@ -136,6 +137,20 @@ export async function generateJobCardAction(input: unknown) {
 }
 export async function updateJobLineAction(id: unknown, input: unknown) {
   return write((u) => updateJobLine(toId(id, 'line'), input, u), mstatus);
+}
+/** Template FAC-04: photo of a job card line. FormData `id` + `photo` (JPG / PNG / WEBP, max 8 MB). */
+export async function jobLinePhotoAction(form: FormData) {
+  return write(async (u) => {
+    const id = toId(form.get('id'), 'line');
+    const f = form.get('photo');
+    if (!f || typeof f !== 'object' || !('arrayBuffer' in f) || (f as File).size === 0) throw new UserError('Choose the photo.');
+    const file = f as File;
+    if (!/^image\/(jpeg|png|webp|heic|heif)$/i.test(file.type)) throw new UserError('The photo must be a JPG, PNG or WEBP image.');
+    if (file.size > 8 * 1024 * 1024) throw new UserError('The photo is larger than 8 MB.');
+    const key = await archiveFile(`factory/maintenance/line-${id}`, file.name || 'photo.jpg', Buffer.from(await file.arrayBuffer()), file.type);
+    if (!key) throw new UserError('File storage is not configured on the server.');
+    return saveJobLinePhoto(id, { key, name: file.name || 'photo.jpg' }, u);
+  }, mstatus);
 }
 export async function maintenanceEfficiencyAction(from: string, to: string) {
   return read(() => maintenanceEfficiency(from, to));

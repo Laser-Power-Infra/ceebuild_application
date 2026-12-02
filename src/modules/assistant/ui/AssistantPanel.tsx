@@ -18,6 +18,7 @@ import {
 } from '@/app/actions/assistant';
 import type { PanelInfo } from '../server/chat';
 import { FeedbackForm, MyReports } from './FeedbackForm';
+import { REPORT_EVENT } from '@/lib/ui/template';
 import { useDictation } from './useDictation';
 
 /**
@@ -159,6 +160,16 @@ export function AssistantPanel({ info }: { info: PanelInfo | null }) {
     };
     window.addEventListener('ceebuild:report', on);
     return () => window.removeEventListener('ceebuild:report', on);
+  }, []);
+
+  // "Report issue" button of the template screens (src/components/ui/template/PageHelp.tsx): open the Report tab.
+  useEffect(() => {
+    const on = () => {
+      setOpen(true);
+      setTab('report');
+    };
+    window.addEventListener(REPORT_EVENT, on);
+    return () => window.removeEventListener(REPORT_EVENT, on);
   }, []);
 
   const submitText = async () => {

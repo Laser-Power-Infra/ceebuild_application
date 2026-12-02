@@ -7893,3 +7893,18 @@ model AiGuardAlert {
 
   @@map("ai_guard_alerts")
 }
+
+// ===== FACTORY UI TEMPLATES (02-12-2026 r2) =====
+// FAC-04 Maintenance job card line outcome: Not done + remark, photo (one row per maintenance_job_lines.id).
+model MaintenanceLineOutcome {
+  id            Int      @id @default(autoincrement())
+  lineId        Int      @unique(map: "maintenance_line_outcomes_line_key") @map("line_id")
+  notDone       Boolean  @default(false) @map("not_done")
+  remark        String?
+  photoKey      String?  @map("photo_key")
+  photoName     String?  @map("photo_name")
+  updatedByName String?  @map("updated_by_name")
+  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("maintenance_line_outcomes")
+}

@@ -1,6 +1,6 @@
 'use client';
 
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { fmtNum } from '@/components/ServerTable';
 import { FormError, fieldCls } from '@/components/Modal';
 import { Button } from '@/components/ui/button';
@@ -18,21 +18,23 @@ import {
   setLotZincPctAction,
 } from '@/app/actions/galvLots';
 import type { GalvOverview } from '../server/galvLots';
+import { TemplateHeader, TemplateTable } from '@/components/ui/templateF';
+import { FACTORY_SCREENS } from '@/lib/ui/factoryScreens';
+
+const S = FACTORY_SCREENS['FAC-01'];
 
 const STATUS_TONE: Record<LotStatus, 'amber' | 'blue' | 'green' | 'red'> = { AT_GALVANISER: 'amber', PART_RETURNED: 'blue', RETURNED: 'green', OVER_RETURNED: 'red' };
 const kg = (n: number | null | undefined) => (n === null || n === undefined ? '–' : fmtNum(n, 0));
 const pct = (n: number | null | undefined) => (n === null || n === undefined ? '–' : `${fmtNum(n, 2)} %`);
 const today = () => new Date().toISOString().slice(0, 10);
 
-/** Galvanising lots (OUT challan = lot, IN trips linked), black due / zinc due per galvaniser, zinc issued. */
+/** Galvanising out / in (UI template FAC-01): lots (OUT challan = lot, IN trips linked), black due / zinc due per galvaniser, zinc issued. */
 export function GalvLotsPage({ role }: { role: string }) {
   const canEdit = can(role, 'galv.edit');
   const money = can(role, 'money.view');
   const [data, setData] = useState<GalvOverview | null>(null);
   const [error, setError] = useState('');
   const [openLot, setOpenLot] = useState<number | null>(null);
-  const [lotFilter, setLotFilter] = useState<'open' | 'all'>('open');
-  const [party, setParty] = useState('');
 
   const load = useCallback(async () => {
     const r = await galvOverviewAction();
@@ -52,23 +54,25 @@ export function GalvLotsPage({ role }: { role: string }) {
     return r.success;
   };
 
-  const lots = useMemo(
-    () => (data?.lots ?? []).filter((l) => (lotFilter === 'all' || l.figures.status === 'AT_GALVANISER' || l.figures.status === 'PART_RETURNED' || l.figures.status === 'OVER_RETURNED') && (!party || l.party === party)),
-    [data, lotFilter, party],
-  );
   if (!data) return error ? <FormError error={error} /> : <Skeleton className="h-64" />;
-  const partyNames = [...new Set(data.lots.map((l) => l.party).filter(Boolean))].sort();
+  const lotOpen = data.lots.find((l) => l.id === openLot) ?? null;
 
   return (
     <div className="flex flex-col gap-4">
-      <div>
-        <h1 className="text-xl font-semibold text-slate-900">Galvanising lots &amp; zinc</h1>
-        <a href="/execution/galvanising/challans" className="text-sm text-blue-700 underline">Challan details – zinc sent, weighbridge, receipt by section, sample checks →</a>
-        <p className="text-xs text-slate-500">
-          Each OUT challan is a lot. IN challans (trips) are linked to their lot(s) with the black kg returned and the galvanised kg received, so a lot coming back in several trips is tracked.
-          Zinc required = black sent × contract zinc % (typed on the lot, else Costing Master GALV_ZINC_PCT of the galvaniser).
-        </p>
-      </div>
+      <TemplateHeader
+        screen="FAC-01"
+        title={S.title}
+        sub="Out: lot from items cleared at hold point 4.1 (one OUT challan = one lot; material + zinc on the same challan). In: receipt against the lot (IN challans linked to their lots)."
+        help={S.help}
+      >
+        <a href="/factory/galvanising/challans" className="inline-flex h-8 items-center rounded-lg border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+          Challans – out / in, weighbridge, zinc, samples, print
+        </a>
+      </TemplateHeader>
+      <p className="text-xs text-slate-500">
+        Zinc required = black sent × contract zinc % (typed on the lot, else Costing Master GALV_ZINC_PCT of the galvaniser). Flags: piece short and weight outside the pick-up band are on the challan page; zinc above the
+        contract % is flagged red here.
+      </p>
       <FormError error={error} />
 
       <Card title="Black due and zinc due per galvaniser">
@@ -94,89 +98,109 @@ export function GalvLotsPage({ role }: { role: string }) {
         <p className="mt-2 text-[11px] text-slate-500">Zinc due &gt; 0 = still to be issued by us; &lt; 0 = excess zinc lying with the galvaniser. Actual zinc % in red when above the contract %.</p>
       </Card>
 
-      <Card
-        title="Lots (OUT challans)"
-        actions={
-          <div className="flex gap-2">
-            <select aria-label="Galvaniser" className={fieldCls} value={party} onChange={(e) => setParty(e.target.value)}>
-              <option value="">All galvanisers</option>
-              {partyNames.map((p) => <option key={p}>{p}</option>)}
-            </select>
-            <select aria-label="Lots shown" className={fieldCls} value={lotFilter} onChange={(e) => setLotFilter(e.target.value as 'open' | 'all')}>
-              <option value="open">Open lots</option>
-              <option value="all">All lots</option>
-            </select>
+      <Card title="Lots (OUT challans)">
+        <TemplateTable
+          exportName="galvanising-lots"
+          searchPlaceholder="Search lot, order, galvaniser"
+          kgKey="sent"
+          rootLabel="All lots"
+          initialTile="OPEN"
+          tiles={[
+            { key: 'OPEN', label: 'Open lots', tone: 'due' },
+            { key: 'AT_GALVANISER', label: LOT_STATUS_LABEL.AT_GALVANISER, tone: 'due' },
+            { key: 'PART_RETURNED', label: LOT_STATUS_LABEL.PART_RETURNED, tone: 'info' },
+            { key: 'RETURNED', label: LOT_STATUS_LABEL.RETURNED, tone: 'ok' },
+            { key: 'OVER_RETURNED', label: LOT_STATUS_LABEL.OVER_RETURNED, tone: 'blocked' },
+            { key: 'ZINC_HIGH', label: 'Zinc above contract %', tone: 'blocked' },
+          ]}
+          columns={[
+            { key: 'lot', label: 'Lot (OUT challan)' },
+            { key: 'date', label: 'Date' },
+            { key: 'order', label: 'Orders in lot', filter: true },
+            { key: 'party', label: 'Galvaniser', filter: true },
+            { key: 'sent', label: 'Black weight sent kg', align: 'right' },
+            { key: 'returned', label: 'Black returned kg', align: 'right' },
+            { key: 'balance', label: 'Balance kg', align: 'right' },
+            { key: 'galv', label: 'Galv received kg', align: 'right' },
+            { key: 'trips', label: 'Trips', align: 'right' },
+            { key: 'actual', label: 'Actual zinc %', align: 'right' },
+            { key: 'contract', label: 'Contract zinc %', align: 'right' },
+            { key: 'status', label: 'Status', filter: true },
+          ]}
+          rows={data.lots.map((l) => {
+            const open = l.figures.status === 'AT_GALVANISER' || l.figures.status === 'PART_RETURNED' || l.figures.status === 'OVER_RETURNED';
+            const zincHigh = l.figures.zincDiffPct !== null && l.figures.zincDiffPct > 0;
+            return {
+              id: l.id,
+              tags: [l.figures.status, ...(open ? ['OPEN'] : []), ...(zincHigh ? ['ZINC_HIGH'] : [])],
+              tone: l.figures.status === 'OVER_RETURNED' || zincHigh ? ('blocked' as const) : undefined,
+              values: {
+                lot: l.challanNo,
+                date: l.date,
+                order: l.poNumber,
+                party: l.party || '',
+                sent: l.figures.blackSentKg,
+                returned: l.figures.blackReturnedKg,
+                balance: l.figures.balanceBlackKg,
+                galv: l.figures.galvReceivedKg,
+                trips: l.figures.trips,
+                actual: l.figures.actualZincPct,
+                contract: l.figures.contractZincPct,
+                status: LOT_STATUS_LABEL[l.figures.status],
+              },
+              cells: {
+                lot: <b>{l.challanNo}</b>,
+                sent: kg(l.figures.blackSentKg),
+                returned: kg(l.figures.blackReturnedKg),
+                balance: <b>{kg(l.figures.balanceBlackKg)}</b>,
+                galv: kg(l.figures.galvReceivedKg),
+                actual: <span className={zincHigh ? 'font-semibold text-rose-700' : ''}>{pct(l.figures.actualZincPct)}</span>,
+                contract: <ZincPctCell lot={l} canEdit={canEdit} onSave={(v) => run(setLotZincPctAction(l.id, v))} />,
+                status: <Badge tone={STATUS_TONE[l.figures.status]}>{LOT_STATUS_LABEL[l.figures.status]}</Badge>,
+              },
+              action: (
+                <button type="button" className="text-xs font-semibold text-blue-700 underline" onClick={() => setOpenLot(openLot === l.id ? null : l.id)}>
+                  {openLot === l.id ? 'Hide trips' : `Trips (${l.links.length})`}
+                </button>
+              ),
+            };
+          })}
+        />
+        {lotOpen && (
+          <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50/60 p-3 text-xs">
+            <div className="mb-1 flex items-center justify-between">
+              <b>Receipts (IN challans) against lot {lotOpen.challanNo}</b>
+              <button type="button" className="text-slate-600 underline" onClick={() => setOpenLot(null)}>Close</button>
+            </div>
+            {lotOpen.links.length === 0 ? (
+              <p className="text-slate-500">No IN challan linked yet.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="min-w-full text-xs">
+                  <thead><tr className="text-left text-slate-500">{['IN challan', 'Date', 'Black kg', 'Galv kg', 'Zinc %', 'Pieces', 'Remarks', ''].map((h) => <th key={h} className="px-2">{h}</th>)}</tr></thead>
+                  <tbody>
+                    {lotOpen.links.map((k) => (
+                      <tr key={k.id}>
+                        <td className="px-2">{k.inChallanNo}</td>
+                        <td className="px-2">{k.inDate}</td>
+                        <td className="px-2 text-right">{kg(k.blackKg)}</td>
+                        <td className="px-2 text-right">{kg(k.galvKg)}</td>
+                        <td className="px-2 text-right">{k.galvKg ? pct(((k.galvKg - k.blackKg) / k.blackKg) * 100) : '–'}</td>
+                        <td className="px-2 text-right">{k.pieces ?? ''}</td>
+                        <td className="px-2">{k.remarks ?? ''}</td>
+                        <td className="px-2">
+                          {canEdit && (
+                            <button type="button" className="text-rose-700 underline" onClick={() => { if (confirm('Delete this link?')) void run(deleteLotLinkAction(k.id)); }}>Delete</button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
-        }
-      >
-        <div className="overflow-x-auto">
-          <table className="min-w-full text-xs">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50 text-left text-slate-500">
-                {['Lot (OUT challan)', 'Date', 'PO', 'Galvaniser', 'Black sent', 'Black returned', 'Balance', 'Galv received', 'Trips', 'Actual %', 'Contract %', 'Status', ''].map((h) => <th key={h} className="whitespace-nowrap px-2 py-1.5 font-semibold">{h}</th>)}
-              </tr>
-            </thead>
-            <tbody>
-              {lots.length === 0 && <tr><td colSpan={13} className="px-2 py-6 text-center text-slate-500">No lots.</td></tr>}
-              {lots.map((l) => (
-                <Fragment key={l.id}>
-                  <tr className="border-b border-slate-100 align-top">
-                    <td className="px-2 py-1 font-semibold">{l.challanNo}</td>
-                    <td className="px-2 py-1">{l.date}</td>
-                    <td className="px-2 py-1">{l.poNumber}</td>
-                    <td className="px-2 py-1">{l.party || '–'}</td>
-                    <td className="px-2 py-1 text-right tabular-nums">{kg(l.figures.blackSentKg)}</td>
-                    <td className="px-2 py-1 text-right tabular-nums">{kg(l.figures.blackReturnedKg)}</td>
-                    <td className="px-2 py-1 text-right font-semibold tabular-nums">{kg(l.figures.balanceBlackKg)}</td>
-                    <td className="px-2 py-1 text-right tabular-nums">{kg(l.figures.galvReceivedKg)}</td>
-                    <td className="px-2 py-1 text-right">{l.figures.trips}</td>
-                    <td className={`px-2 py-1 text-right tabular-nums ${l.figures.zincDiffPct !== null && l.figures.zincDiffPct > 0 ? 'font-semibold text-rose-700' : ''}`}>{pct(l.figures.actualZincPct)}</td>
-                    <td className="px-2 py-1 text-right">
-                      <ZincPctCell lot={l} canEdit={canEdit} onSave={(v) => run(setLotZincPctAction(l.id, v))} />
-                    </td>
-                    <td className="px-2 py-1"><Badge tone={STATUS_TONE[l.figures.status]}>{LOT_STATUS_LABEL[l.figures.status]}</Badge></td>
-                    <td className="px-2 py-1">
-                      <button type="button" className="text-blue-700 underline" onClick={() => setOpenLot(openLot === l.id ? null : l.id)}>
-                        {openLot === l.id ? 'Hide trips' : `Trips (${l.links.length})`}
-                      </button>
-                    </td>
-                  </tr>
-                  {openLot === l.id && (
-                    <tr className="border-b border-slate-100 bg-slate-50/60">
-                      <td colSpan={13} className="px-4 py-2">
-                        {l.links.length === 0 ? (
-                          <p className="text-slate-500">No IN challan linked yet.</p>
-                        ) : (
-                          <table className="text-xs">
-                            <thead><tr className="text-left text-slate-500">{['IN challan', 'Date', 'Black kg', 'Galv kg', 'Zinc %', 'Pieces', 'Remarks', ''].map((h) => <th key={h} className="px-2">{h}</th>)}</tr></thead>
-                            <tbody>
-                              {l.links.map((k) => (
-                                <tr key={k.id}>
-                                  <td className="px-2">{k.inChallanNo}</td>
-                                  <td className="px-2">{k.inDate}</td>
-                                  <td className="px-2 text-right">{kg(k.blackKg)}</td>
-                                  <td className="px-2 text-right">{kg(k.galvKg)}</td>
-                                  <td className="px-2 text-right">{k.galvKg ? pct(((k.galvKg - k.blackKg) / k.blackKg) * 100) : '–'}</td>
-                                  <td className="px-2 text-right">{k.pieces ?? ''}</td>
-                                  <td className="px-2">{k.remarks ?? ''}</td>
-                                  <td className="px-2">
-                                    {canEdit && (
-                                      <button type="button" className="text-rose-700 underline" onClick={() => { if (confirm('Delete this link?')) void run(deleteLotLinkAction(k.id)); }}>Delete</button>
-                                    )}
-                                  </td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        )}
-                      </td>
-                    </tr>
-                  )}
-                </Fragment>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        )}
       </Card>
 
       {canEdit && <LinkTrip data={data} onDone={load} onError={setError} />}

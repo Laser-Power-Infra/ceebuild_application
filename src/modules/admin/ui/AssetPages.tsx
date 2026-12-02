@@ -47,7 +47,7 @@ export function AssetsPage({ canEdit, money }: { canEdit: boolean; money: boolea
     <div className="flex flex-col gap-4">
       <PageHead title="Asset register">
         Plant, lab instruments, tools above the value threshold{data?.thresholdPending ? ' (threshold pending from Puja – all tools listed)' : ''}, vehicles, DG, compressors, cranes, weighing scale, IT, building. Linked to
-        the <Link className="text-blue-600 underline" href="/admin/machines">machine master</Link> (capacity, breakdowns, output) and the <Link className="text-blue-600 underline" href="/production/instruments">calibration register</Link>. Depreciation stays in Tally (FA ref). PM / insurance registers: coming.
+        the <Link className="text-blue-600 underline" href="/admin/machines">machine master</Link> (capacity, breakdowns, output) and the <Link className="text-blue-600 underline" href="/quality/lab">calibration register</Link>. Depreciation stays in Tally (FA ref). PM / insurance registers: coming.
       </PageHead>
       <FormError error={error} />
       <div className="grid grid-cols-2 gap-2 md:grid-cols-5">
@@ -96,7 +96,7 @@ export function AssetsPage({ canEdit, money }: { canEdit: boolean; money: boolea
             <div key="a"><div className="font-mono text-xs font-semibold">{r.assetTag}</div><div className="font-medium">{r.name}</div><div className="text-[11px] text-slate-500">{r.category}{r.location ? ` · ${r.location}` : ''}{r.make ? ` · ${r.make}` : ''}</div></div>,
             <div key="l" className="text-[11px]">
               {r.machine && <div>Machine: <Link className="text-blue-600 underline" href="/admin/machines">{r.machine}</Link>{r.machineStatus ? ` (${r.machineStatus})` : ''}</div>}
-              {r.instrument && <div>Calibration: <Link className="text-blue-600 underline" href="/production/instruments">{r.instrument}</Link></div>}
+              {r.instrument && <div>Calibration: <Link className="text-blue-600 underline" href="/quality/lab">{r.instrument}</Link></div>}
               {r.insuranceRef && <div>Insurance: {r.insuranceRef}</div>}
               {!r.inRegisterRule && <Badge tone="amber">below value threshold</Badge>}
             </div>,

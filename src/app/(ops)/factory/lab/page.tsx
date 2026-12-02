@@ -14,7 +14,7 @@ export default async function Page() {
       <section className="mx-4 mb-4 rounded-xl border border-slate-200 bg-white p-3">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-bold text-slate-900">Calibrated instrument list (printed on every test report)</h2>
-          <Link href="/production/instruments" className="text-xs text-blue-700 hover:underline">Lab &amp; Instruments master →</Link>
+          <Link href="/quality/lab" className="text-xs text-blue-700 hover:underline">Lab &amp; Instruments master →</Link>
         </div>
         <CalibratedInstrumentsBlock />
       </section>

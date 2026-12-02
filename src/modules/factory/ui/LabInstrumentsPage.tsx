@@ -7,6 +7,11 @@ import { FormError, Modal, fieldCls, labelCls } from '@/components/Modal';
 import { can } from '@/lib/auth/permissions';
 import { instrumentTypesAction, labInstrumentsAction, saveLabInstrumentAction } from '@/app/actions/factory';
 import type { LabInstrumentView } from '../server/lab';
+import { StatusPill, TemplateHeader, TemplateTable } from '@/components/ui/templateF';
+import { screenOf } from '@/lib/ui/factoryScreens';
+import type { Tone } from '@/lib/ui/templateF';
+
+const SCREEN = screenOf('QA-01');
 
 type Types = Extract<Awaited<ReturnType<typeof instrumentTypesAction>>, { success: true }>['data'];
 type Form = {
@@ -45,7 +50,7 @@ const CERT: Record<string, [string, string]> = {
 };
 
 /**
- * Lab & Instruments master (spec 7B) = the F-09 calibration register extended: Ceebuild Sl. No., make, maker
+ * Lab & Instruments master (spec 7B; template QA-01 /quality/lab) = the F-09 calibration register extended: Ceebuild Sl. No., make, maker
  * serial, type-specific specs, certificate values checked against the specs, due trigger with lead time, and
  * Puja's approval for a new instrument.
  */
@@ -115,60 +120,98 @@ export function LabInstrumentsPage({ role }: { role: string }) {
 
   return (
     <div className="space-y-4 p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h1 className="text-lg font-bold text-slate-900">Lab &amp; Instruments – calibration register (F-09)</h1>
-          <p className="text-xs text-slate-500">Each instrument carries its Ceebuild Sl. No. and type specs. The calibration certificate values are checked against the specs. The alert comes &quot;lead days&quot; before the due date (Factory Settings, or per instrument). A new instrument added by Production waits for Puja&apos;s approval.</p>
-        </div>
-        <div className="flex gap-2">
-          <a href="/qa-form/f09" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
-            <Printer className="h-4 w-4" /> Print F-09
-          </a>
-          {canEdit && (
-            <Button type="button" size="sm" onClick={() => open()}>
-              <Plus className="mr-1 h-4 w-4" /> Add instrument
-            </Button>
-          )}
-        </div>
-      </div>
+      <TemplateHeader
+        screen={SCREEN.id}
+        title={SCREEN.title}
+        help={SCREEN.help}
+        sub={<>Instrument master + calibration (F-09). Certificate values are validated against the type specs; the due alert comes &quot;lead days&quot; before the due date; an expired instrument cannot be selected in any test; a new instrument waits for Puja&apos;s approval.</>}
+      >
+        <a href="/qa-form/f09" target="_blank" rel="noreferrer" className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+          <Printer className="h-4 w-4" /> Print F-09
+        </a>
+        <a href="/factory/lot-test-manual" className="inline-flex h-8 items-center rounded-lg border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+          Lot test manual (EN / HI / BN)
+        </a>
+        <a href="/factory/lab" className="inline-flex h-8 items-center rounded-lg border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+          Lab basics checklist
+        </a>
+        {canEdit && (
+          <Button type="button" size="sm" onClick={() => open()}>
+            <Plus className="mr-1 h-4 w-4" /> Add instrument (Puja approves)
+          </Button>
+        )}
+      </TemplateHeader>
       {note && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">{note}</p>}
       <FormError error={error && !edit ? error : ''} />
-      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
-        <table className="min-w-full text-xs">
-          <thead className="text-left text-slate-500">
-            <tr>{['Sl. No.', 'Instrument', 'ID no.', 'Type', 'Make / serial', 'Range · LC', 'Calibrated', 'Due', 'Certificate', 'Status', ''].map((h) => <th key={h} className="px-2 py-2">{h}</th>)}</tr>
-          </thead>
-          <tbody>
-            {rows.length === 0 && <tr><td colSpan={11} className="px-2 py-3 text-slate-500">No instruments yet.</td></tr>}
-            {rows.map((r) => (
-              <tr key={r.id} className={`border-t border-slate-100 ${r.active ? '' : 'text-slate-400'}`}>
-                <td className="px-2 py-1 font-semibold">{r.ceebuildSlNo ?? '–'}</td>
-                <td className="px-2 py-1">{r.name}</td>
-                <td className="px-2 py-1 font-semibold">{r.instrumentNo}</td>
-                <td className="px-2 py-1">{r.typeLabel ?? '–'}</td>
-                <td className="px-2 py-1">{[r.make, r.makerSerial].filter(Boolean).join(' / ') || '–'}</td>
-                <td className="px-2 py-1">{[r.rangeText, r.leastCount].filter(Boolean).join(' · ') || '–'}</td>
-                <td className="px-2 py-1">{r.calibrationDate ?? '–'}</td>
-                <td className="px-2 py-1">{r.dueDate ?? '–'}{r.trigger.alertFrom ? <div className="text-[10px] text-slate-500">alert from {r.trigger.alertFrom}</div> : null}</td>
-                <td className="px-2 py-1">
+      <TemplateTable
+        exportName="lab-instruments"
+        searchPlaceholder="Search Sl. No., instrument, make, serial"
+        empty="No instruments yet."
+        rootLabel="All instruments"
+        tiles={[
+          { key: 'OK', label: 'Calibrated', tone: 'ok' },
+          { key: 'DUE_SOON', label: 'Due – arrange calibration', tone: 'due' },
+          { key: 'EXPIRED', label: 'Expired / certificate to be arranged', tone: 'blocked' },
+          { key: 'PENDING', label: 'Awaiting Puja', tone: 'info' },
+          { key: 'CERT_BAD', label: 'Certificate not matching spec', tone: 'blocked' },
+        ]}
+        columns={[
+          { key: 'sl', label: 'Ceebuild Sl. No.' },
+          { key: 'name', label: 'Instrument' },
+          { key: 'type', label: 'Type' },
+          { key: 'make', label: 'Make' },
+          { key: 'serial', label: 'Maker serial', filter: false },
+          { key: 'range', label: 'Range/least count', filter: false },
+          { key: 'cal', label: 'Last calibrated' },
+          { key: 'due', label: 'Next due' },
+          { key: 'cert', label: 'Certificate (validated vs spec)' },
+          { key: 'status', label: 'Status' },
+        ]}
+        rows={rows.map((r) => {
+          const status = r.approvalStatus !== 'APPROVED' ? (r.approvalStatus === 'PENDING' ? 'Awaiting Puja' : 'Rejected') : !r.active ? 'Not in use' : TRIGGER[r.trigger.state][0];
+          const tone: Tone = r.approvalStatus === 'PENDING' ? 'info' : r.approvalStatus !== 'APPROVED' ? 'blocked' : !r.active ? 'neutral' : r.trigger.state === 'OK' ? 'ok' : r.trigger.state === 'DUE_SOON' ? 'due' : 'blocked';
+          const tags = [
+            r.approvalStatus === 'PENDING' ? 'PENDING' : '',
+            r.approvalStatus === 'APPROVED' && r.active ? (r.trigger.state === 'OK' ? 'OK' : r.trigger.state === 'DUE_SOON' ? 'DUE_SOON' : 'EXPIRED') : '',
+            r.certCheck === 'MISMATCH' || r.certCheck === 'INCOMPLETE' ? 'CERT_BAD' : '',
+          ].filter(Boolean);
+          return {
+            id: r.id,
+            tags,
+            tone: tone === 'blocked' ? 'blocked' : undefined,
+            values: {
+              sl: r.ceebuildSlNo ?? '',
+              name: `${r.name} (${r.instrumentNo})`,
+              type: r.typeLabel ?? '',
+              make: r.make ?? '',
+              serial: r.makerSerial ?? '',
+              range: [r.rangeText, r.leastCount].filter(Boolean).join(' · '),
+              cal: r.calibrationDate ?? '',
+              due: r.dueDate ?? '',
+              cert: r.certCheck ? (CERT[r.certCheck]?.[0] ?? r.certCheck) : r.certKey ? 'on file' : '',
+              status,
+            },
+            cells: {
+              sl: <b>{r.ceebuildSlNo ?? '–'}</b>,
+              due: (
+                <>
+                  {r.dueDate ?? '–'}
+                  {r.trigger.alertFrom ? <div className="text-[10px] text-slate-500">alert from {r.trigger.alertFrom}</div> : null}
+                </>
+              ),
+              cert: (
+                <>
                   {r.certKey ? <a className="text-blue-700 hover:underline" href={`/api/qa/file?key=${encodeURIComponent(r.certKey)}`} target="_blank" rel="noreferrer">{r.certName ?? 'certificate'}</a> : '–'}
                   {r.certCheck && <div className={`text-[10px] ${CERT[r.certCheck]?.[1] ?? ''}`} title={r.certCheckNotes ?? ''}>{CERT[r.certCheck]?.[0] ?? r.certCheck}</div>}
-                </td>
-                <td className="px-2 py-1">
-                  {r.approvalStatus !== 'APPROVED' ? (
-                    <span className={`rounded px-1.5 py-0.5 font-bold ${r.approvalStatus === 'PENDING' ? 'bg-amber-100 text-amber-800' : 'bg-rose-100 text-rose-700'}`}>{r.approvalStatus === 'PENDING' ? 'Awaiting Puja' : 'Rejected'}</span>
-                  ) : !r.active ? (
-                    <span className="rounded bg-slate-100 px-1.5 py-0.5 font-bold text-slate-500">Not in use</span>
-                  ) : (
-                    <span className={`rounded px-1.5 py-0.5 font-bold ${TRIGGER[r.trigger.state][1]}`}>{TRIGGER[r.trigger.state][0]}</span>
-                  )}
-                </td>
-                <td className="px-2 py-1">{canEdit && <button type="button" className="text-blue-700 hover:underline" onClick={() => open(r)}>Edit</button>}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+                </>
+              ),
+              status: <StatusPill status={status} tone={tone} />,
+            },
+            action: canEdit ? <button type="button" className="text-blue-700 hover:underline" onClick={() => open(r)}>Edit</button> : undefined,
+          };
+        })}
+      />
+      <p className="text-[11px] text-slate-500">The calibrated instrument list prints in every test report (QA formats, QC prints).</p>
 
       {edit && (
         <Modal title={edit.id ? 'Edit instrument' : 'Add instrument'} onClose={() => setEdit(null)} wide>
