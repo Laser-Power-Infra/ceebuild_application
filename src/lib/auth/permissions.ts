@@ -24,6 +24,7 @@ const SHOP_FLOOR: readonly AppRole[] = ['Admin', 'User', 'Production'];
 const ADMIN: readonly AppRole[] = ['Admin'];
 const SIGNED_IN: readonly AppRole[] = ['Admin', 'User', 'Viewer', 'Production'];
 const VALIDATORS: readonly AppRole[] = ['Admin', 'Production'];
+const OFFICE_SIGNED_IN: readonly AppRole[] = ['Admin', 'User', 'Viewer'];
 
 export const CAPABILITIES = {
   // ---- viewing
@@ -88,6 +89,15 @@ export const CAPABILITIES = {
   'reservedBars.use': ADMIN, // "Not to be cut" bars, re-plan of reserved bars
   'finish.confirm': ADMIN, // confirm an offer line's finish (MS / painted / HDG) not stated in the enquiry or differing from it
   'indent.gateOverride': ADMIN, // issue an indent whose BOM lines lack drawing mapping / have mismatches (remark, audited)
+
+  // ---- admin panel (02-12-2026, src/lib/admin/registry.ts)
+  'admin.view': OFFICE_SIGNED_IN, // admin / master panel index (each linked page checks its own capability)
+  'people.view': EDITORS, // employee master (mobiles, emails)
+  'people.edit': ADMIN, // add / edit people, record a staff exit
+  'usage.view': ADMIN, // users usage report
+  'assets.view': OFFICE_SIGNED_IN, // asset register (costs: not Production)
+  'assets.edit': ADMIN, // asset register entries, verification, disposal requests
+  'capex.view': ADMIN, // capex proposals and budget
 } as const satisfies Record<string, readonly AppRole[]>;
 
 export type Capability = keyof typeof CAPABILITIES;
@@ -172,6 +182,11 @@ const NAV_CAPS: Record<string, Capability> = {
   'plan-settings': 'settings.view',
   legacy: 'logs.view',
   logs: 'logs.view',
+  'admin-index': 'admin.view',
+  'admin-users': 'users.manage',
+  'admin-usage': 'usage.view',
+  'admin-assets': 'assets.view',
+  'admin-capex': 'capex.view',
 };
 export const canSeeNav = (role: string | null | undefined, key: string) => (NAV_CAPS[key] ? can(role, NAV_CAPS[key]) : true);
 
@@ -223,6 +238,16 @@ const PAGE_CAPS: [prefix: string, cap: Capability][] = [
   ['/admin/vendors', 'vendors.view'],
   ['/admin/customers', 'dockets.view'], // customer master: GST, addresses, contacts
   ['/admin/contractor-quality', 'vendors.view'],
+  // admin panel (02-12-2026); /admin/digital-assets also needs the vault owner (checked in the page)
+  ['/admin/users', 'users.manage'],
+  ['/admin/settings', 'users.manage'],
+  ['/admin/integrations', 'users.manage'],
+  ['/admin/digital-assets', 'users.manage'],
+  ['/admin/usage', 'usage.view'],
+  ['/admin/people', 'people.view'],
+  ['/admin/assets', 'assets.view'],
+  ['/admin/capex', 'capex.view'],
+  ['/admin/vendor-approval', 'vendors.view'],
   ['/api/vendor-notices', 'money.view'], // debit note PDFs
   ['/billing', 'billing.view'],
   ['/finance', 'billing.view'], // profit pages also check money.view

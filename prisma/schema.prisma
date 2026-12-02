@@ -145,6 +145,10 @@ model User {
   lastLoginAt        DateTime? @map("last_login_at")
   createdAt          DateTime  @default(now()) @map("created_at")
   updatedAt          DateTime  @updatedAt @map("updated_at")
+  // Admin panel (02-12-2026): admin users exempt from the 30-min auto logout (not Amit Goel); same-day exit.
+  isAdminExempt      Boolean   @default(false) @map("is_admin_exempt")
+  exitedAt           DateTime? @map("exited_at") @db.Timestamptz(6)
+  exitReason         String?   @map("exit_reason")
 
   @@map("users")
 }
@@ -4271,4 +4275,327 @@ model InspectionReplyLog {
 
   @@index([requestKey])
   @@map("inspection_reply_log")
+}
+
+// ===== ADMIN PANEL: usage, vault, people, assets, capex (02-12-2026) =====
+// Migration 20261203080000_admin_panel_usage_vault_assets. Pure logic in src/lib/admin, server in src/modules/admin.
+
+model UserSecurity {
+  userId          Int       @id @map("user_id")
+  totpSecretEnc   String?   @map("totp_secret_enc")
+  totpEnabled     Boolean   @default(false) @map("totp_enabled")
+  totpEnabledAt   DateTime? @map("totp_enabled_at") @db.Timestamptz(6)
+  twoStepRequired Boolean   @default(false) @map("two_step_required")
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("user_security")
+}
+
+model AdminSetting {
+  key           String   @id
+  value         String   @default("")
+  label         String?
+  pending       Boolean  @default(false)
+  updatedByName String?  @map("updated_by_name")
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("admin_settings")
+}
+
+model AdminExemptPerson {
+  id        Int      @id @default(autoincrement())
+  name      String   @unique
+  matchHint String?  @map("match_hint")
+  userId    Int?     @map("user_id")
+  // PENDING | LINKED
+  status    String   @default("PENDING")
+  remarks   String?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@map("admin_exempt_people")
+}
+
+model UserActivity {
+  id        BigInt   @id @default(autoincrement())
+  userId    Int      @map("user_id")
+  // LOGIN | PAGE | HEARTBEAT | IDLE_LOGOUT | LOGOUT
+  kind      String
+  path      String?
+  activeSec Int      @default(0) @map("active_sec")
+  idleSec   Int      @default(0) @map("idle_sec")
+  device    String?
+  ip        String?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([userId, createdAt], map: "user_activity_user_idx")
+  @@index([createdAt], map: "user_activity_created_idx")
+  @@map("user_activity")
+}
+
+model AdminTask {
+  id               Int       @id @default(autoincrement())
+  title            String
+  details          String?
+  assignedToUserId Int?      @map("assigned_to_user_id")
+  assignedToName   String?   @map("assigned_to_name")
+  dueDate          DateTime? @map("due_date") @db.Date
+  // OPEN | CLOSED | CANCELLED
+  status           String    @default("OPEN")
+  source           String?
+  refTable         String?   @map("ref_table")
+  refId            Int?      @map("ref_id")
+  createdByName    String?   @map("created_by_name")
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  closedAt         DateTime? @map("closed_at") @db.Timestamptz(6)
+  closedByName     String?   @map("closed_by_name")
+
+  @@index([assignedToUserId, status], map: "admin_tasks_assignee_idx")
+  @@map("admin_tasks")
+}
+
+model CompanyProfile {
+  id             Int      @id @default(1)
+  legalName      String?  @map("legal_name")
+  tradeName      String?  @map("trade_name")
+  gstin          String?
+  pan            String?
+  cin            String?
+  udyam          String?
+  iec            String?
+  regAddress     String?  @map("reg_address")
+  factoryAddress String?  @map("factory_address")
+  phone          String?
+  email          String?
+  website        String?
+  remarks        String?
+  updatedByName  String?  @map("updated_by_name")
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("company_profile")
+}
+
+model Person {
+  id          Int       @id @default(autoincrement())
+  empCode     String?   @unique @map("emp_code")
+  name        String
+  designation String?
+  department  String?
+  mobile      String?
+  email       String?
+  joinDate    DateTime? @map("join_date") @db.Date
+  exitDate    DateTime? @map("exit_date") @db.Date
+  // ACTIVE | EXITED
+  status      String    @default("ACTIVE")
+  userId      Int?      @map("user_id")
+  reportsToId Int?      @map("reports_to_id")
+  remarks     String?
+  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz(6)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("people")
+}
+
+model VendorApproval {
+  id            Int       @id @default(autoincrement())
+  partyId       Int       @unique @map("party_id")
+  // PENDING | APPROVED | REJECTED | SUSPENDED
+  status        String    @default("PENDING")
+  validTill     DateTime? @map("valid_till") @db.Date
+  decidedByName String?   @map("decided_by_name")
+  decidedAt     DateTime? @map("decided_at") @db.Timestamptz(6)
+  remarks       String?
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("vendor_approvals")
+}
+
+model DigitalAsset {
+  id                Int       @id @default(autoincrement())
+  // WEBSITE | DOMAIN | HOSTING | DNS | EMAIL_DOMAIN | APP_LINK | SOCIAL | B2B | PORTAL | API_KEY | OTHER
+  category          String
+  name              String
+  link              String?
+  loginId           String?   @map("login_id")
+  accountOwner      String?   @map("account_owner")
+  ownerPersonId     Int?      @map("owner_person_id")
+  admins            String?
+  adminPersonIds    Int[]     @default([]) @map("admin_person_ids")
+  twofaPhone        String?   @map("twofa_phone")
+  twofaEmail        String?   @map("twofa_email")
+  recoveryInfo      String?   @map("recovery_info")
+  registrar         String?
+  hosting           String?
+  dnsProvider       String?   @map("dns_provider")
+  expiryDate        DateTime? @map("expiry_date") @db.Date
+  renewalDate       DateTime? @map("renewal_date") @db.Date
+  renewalCostRs     Decimal?  @map("renewal_cost_rs") @db.Decimal(14, 2)
+  autoRenew         Boolean   @default(false) @map("auto_renew")
+  // AES-256-GCM (VAULT_KEY) – never selected for lists, exports or mails.
+  passwordEnc       String?   @map("password_enc")
+  passwordSetAt     DateTime? @map("password_set_at") @db.Timestamptz(6)
+  passwordChangeDue Boolean   @default(false) @map("password_change_due")
+  remarks           String?
+  deletedAt         DateTime? @map("deleted_at") @db.Timestamptz(6)
+  createdByName     String?   @map("created_by_name")
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("digital_assets")
+}
+
+model VaultRevealLog {
+  id         Int      @id @default(autoincrement())
+  assetId    Int      @map("asset_id")
+  userId     Int?     @map("user_id")
+  userName   String?  @map("user_name")
+  ip         String?
+  revealedAt DateTime @default(now()) @map("revealed_at") @db.Timestamptz(6)
+
+  @@index([assetId, revealedAt], map: "vault_reveal_log_asset_idx")
+  @@map("vault_reveal_log")
+}
+
+model IntegrationKey {
+  id            Int      @id @default(autoincrement())
+  provider      String   @unique
+  label         String
+  keyEnc        String?  @map("key_enc")
+  keyLast4      String?  @map("key_last4")
+  monthlyCapRs  Decimal? @map("monthly_cap_rs") @db.Decimal(14, 2)
+  alertPct      Decimal  @default(80) @map("alert_pct") @db.Decimal(5, 2)
+  spendMonth    String?  @map("spend_month")
+  spendMonthRs  Decimal  @default(0) @map("spend_month_rs") @db.Decimal(14, 2)
+  active        Boolean  @default(false)
+  remarks       String?
+  updatedByName String?  @map("updated_by_name")
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("integration_keys")
+}
+
+model FixedAsset {
+  id              Int       @id @default(autoincrement())
+  assetTag        String    @unique @map("asset_tag")
+  name            String
+  // PLANT | LAB_INSTRUMENT | TOOL | VEHICLE | DG | COMPRESSOR | CRANE | WEIGHING_SCALE | IT | BUILDING | OTHER
+  category        String
+  machineId       Int?      @map("machine_id")
+  instrumentId    Int?      @map("instrument_id")
+  location        String?
+  make            String?
+  model           String?
+  serialNo        String?   @map("serial_no")
+  vendorPartyId   Int?      @map("vendor_party_id")
+  invoiceNo       String?   @map("invoice_no")
+  invoiceDate     DateTime? @map("invoice_date") @db.Date
+  invoiceFileKey  String?   @map("invoice_file_key")
+  costRs          Decimal?  @map("cost_rs") @db.Decimal(16, 2)
+  tallyFaRef      String?   @map("tally_fa_ref")
+  insuranceRef    String?   @map("insurance_ref")
+  commissionedOn  DateTime? @map("commissioned_on") @db.Date
+  capexProposalId Int?      @map("capex_proposal_id")
+  // ACTIVE | UNDER_REPAIR | DISPOSAL_PENDING | DISPOSED
+  status          String    @default("ACTIVE")
+  remarks         String?
+  deletedAt       DateTime? @map("deleted_at") @db.Timestamptz(6)
+  createdByName   String?   @map("created_by_name")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([machineId], map: "fixed_assets_machine_idx")
+  @@map("fixed_assets")
+}
+
+model AssetVerification {
+  id             Int      @id @default(autoincrement())
+  assetId        Int      @map("asset_id")
+  verifiedOn     DateTime @map("verified_on") @db.Date
+  found          Boolean  @default(true)
+  condition      String?
+  photoKey       String?  @map("photo_key")
+  remarks        String?
+  verifiedByName String?  @map("verified_by_name")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([assetId, verifiedOn], map: "asset_verifications_asset_idx")
+  @@map("asset_verifications")
+}
+
+model AssetCostEntry {
+  id            Int       @id @default(autoincrement())
+  assetId       Int       @map("asset_id")
+  entryDate     DateTime  @map("entry_date") @db.Date
+  // PM | REPAIR | SPARES | OTHER
+  kind          String
+  amountRs      Decimal   @map("amount_rs") @db.Decimal(14, 2)
+  remarks       String?
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([assetId, entryDate], map: "asset_cost_entries_asset_idx")
+  @@map("asset_cost_entries")
+}
+
+model AssetDisposal {
+  id              Int       @id @default(autoincrement())
+  assetId         Int       @map("asset_id")
+  // SALE | SCRAP | TRANSFER | WRITE_OFF
+  method          String
+  reason          String
+  expectedValueRs Decimal?  @map("expected_value_rs") @db.Decimal(14, 2)
+  // PENDING | APPROVED | REJECTED
+  status          String    @default("PENDING")
+  requestedByName String?   @map("requested_by_name")
+  requestedAt     DateTime  @default(now()) @map("requested_at") @db.Timestamptz(6)
+  decidedByName   String?   @map("decided_by_name")
+  decidedAt       DateTime? @map("decided_at") @db.Timestamptz(6)
+  decisionRemark  String?   @map("decision_remark")
+
+  @@map("asset_disposals")
+}
+
+model CapexBudget {
+  id            Int      @id @default(autoincrement())
+  fy            String
+  category      String   @default("ALL")
+  amountRs      Decimal  @map("amount_rs") @db.Decimal(16, 2)
+  remarks       String?
+  updatedByName String?  @map("updated_by_name")
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([fy, category])
+  @@map("capex_budgets")
+}
+
+model CapexProposal {
+  id                Int       @id @default(autoincrement())
+  proposalNo        String    @unique @map("proposal_no")
+  fy                String
+  title             String
+  category          String    @default("PLANT")
+  needEvidence      String?   @map("need_evidence")
+  quotes            Json      @default("[]")
+  amountRs          Decimal   @map("amount_rs") @db.Decimal(16, 2)
+  outputGain        String?   @map("output_gain")
+  annualBenefitRs   Decimal?  @map("annual_benefit_rs") @db.Decimal(16, 2)
+  paybackMonths     Decimal?  @map("payback_months") @db.Decimal(8, 2)
+  // DRAFT | PENDING | APPROVED | REJECTED | COMMISSIONED | WITHDRAWN
+  status            String    @default("DRAFT")
+  approver1Decision String?   @map("approver1_decision")
+  approver1Name     String?   @map("approver1_name")
+  approver1At       DateTime? @map("approver1_at") @db.Timestamptz(6)
+  approver2Decision String?   @map("approver2_decision")
+  approver2Name     String?   @map("approver2_name")
+  approver2At       DateTime? @map("approver2_at") @db.Timestamptz(6)
+  decisionRemark    String?   @map("decision_remark")
+  assetId           Int?      @map("asset_id")
+  commissionedOn    DateTime? @map("commissioned_on") @db.Date
+  review6mActual    String?   @map("review_6m_actual")
+  createdByName     String?   @map("created_by_name")
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("capex_proposals")
 }

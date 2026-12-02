@@ -1,5 +1,9 @@
 import type { LucideIcon } from 'lucide-react';
 import {
+  Activity,
+  Boxes,
+  LayoutGrid,
+  UserCog,
   FileCheck,
   Archive,
   Building,
@@ -128,6 +132,11 @@ export const NAV_GROUPS: NavGroup[] = [
     key: 'admin',
     label: 'Masters & Admin',
     items: [
+      { key: 'admin-index', label: 'Admin panel – all masters & registers', icon: LayoutGrid, href: '/admin', sub: 'Admin' },
+      { key: 'admin-users', label: 'Users, Roles & Access', icon: UserCog, href: '/admin/users', roles: ['Admin'], match: ['/admin/digital-assets', '/admin/integrations', '/admin/settings'], sub: 'Admin' },
+      { key: 'admin-usage', label: 'Users Usage Report', icon: Activity, href: '/admin/usage', roles: ['Admin'], sub: 'Admin' },
+      { key: 'admin-assets', label: 'Asset Register', icon: Boxes, href: '/admin/assets', roles: ['Admin', 'User', 'Viewer'], sub: 'Admin' },
+      { key: 'admin-capex', label: 'Capex Proposals', icon: IndianRupee, href: '/admin/capex', roles: ['Admin'], sub: 'Admin' },
       { key: 'costing-master', label: 'Costing Master', icon: Calculator, href: '/admin/costing', sub: 'Masters' },
       { key: 'freight-review', label: 'Freight Master Review', icon: Truck, href: '/admin/freight-review', sub: 'Masters' },
       { key: 'drawings', label: 'Approved Drawings', icon: Library, href: '/admin/drawings', sub: 'Masters' },
