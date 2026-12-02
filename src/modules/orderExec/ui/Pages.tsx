@@ -37,6 +37,9 @@ import { CATEGORY_LABEL, PURCHASE_CATEGORIES } from '@/lib/orderExec/purchase';
 import { Badge, Card, dmy, inputCls, kg, rs, run, td, th, useLoad } from './shared';
 import { SectionTiles } from './OrderTabs';
 import { LogisticsPanel } from './LogisticsPanel';
+import { TemplateTiles } from '@/components/ui/template/TemplateTiles';
+import { TemplateTable } from '@/components/ui/template/TemplateTable';
+import type { TemplateTone } from '@/lib/ui/template';
 
 const H = ({ title, sub }: { title: string; sub: string }) => (
   <div>
@@ -50,6 +53,7 @@ export function OrderSetupListPage({ role }: { role: string }) {
   const { data, error, setError, reload } = useLoad(() => setupListAction(), []);
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
+  const [tile, setTile] = useState<string | null>(null);
   return (
     <div className="flex flex-col gap-4">
       <H title="Order set-up / contract review" sub="Every open order: contract review (Accept / Reject / Deviation), Puja's approval, settings lock and kick-off (spec 7C)." />
@@ -70,43 +74,72 @@ export function OrderSetupListPage({ role }: { role: string }) {
           </Button>
         </div>
       )}
-      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
-        <table className="min-w-full">
-          <thead>
-            <tr>
-              {['PO', 'Client', 'Stage', 'Due', 'Review', 'Rows', 'Deviations', 'Undecided', 'Drawings need approval', 'QAP', 'Locked', 'Kick-off'].map((h) => (
-                <th key={h} className={th}>{h}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {(data ?? []).map((r) => (
-              <tr key={r.orderId} className="border-t border-slate-100">
-                <td className={td}>
-                  <a className="font-semibold text-blue-700 underline" href={`/orders/${r.orderId}?tab=setup`}>{r.po}</a>
-                </td>
-                <td className={td}>{r.client}</td>
-                <td className={`${td} text-xs`}>{r.status}</td>
-                <td className={td}>{dmy(r.due)}</td>
-                <td className={td}>
-                  <Badge tone={r.reviewStatus === 'APPROVED' ? 'green' : r.reviewStatus === 'SUBMITTED' ? 'amber' : r.reviewStatus === 'RETURNED' ? 'red' : 'grey'}>{r.reviewStatus}</Badge>
-                </td>
-                <td className={td}>{r.rows}</td>
-                <td className={td}>{r.deviations || ''}</td>
-                <td className={td}>{r.undecided || ''}</td>
-                <td className={td}>{r.drawingsNeedClientApproval === null ? '–' : r.drawingsNeedClientApproval ? 'Yes' : 'No'}</td>
-                <td className={td}>{r.qapRequired === null ? '–' : r.qapRequired ? 'Yes' : 'No'}</td>
-                <td className={td}>{r.locked ? 'Yes' : ''}</td>
-                <td className={td}>{r.kickoff ? 'Done' : ''}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {data && !data.length && <p className="p-4 text-sm text-slate-500">No open orders.</p>}
-      </div>
+      <TemplateTiles
+        page="Order set-up"
+        active={tile}
+        onSelect={setTile}
+        tiles={SETUP_TILES.map((t) => ({ key: t.key, label: t.label, count: (data ?? []).filter(t.test).length, tone: t.tone }))}
+      />
+      <TemplateTable
+        exportName="order_setup"
+        empty={data ? 'No open orders.' : 'Loading…'}
+        columns={[
+          { key: 'po', label: 'PO' },
+          { key: 'client', label: 'Client', filter: 'select' },
+          { key: 'status', label: 'Stage', filter: 'select' },
+          { key: 'due', label: 'Due' },
+          { key: 'review', label: 'Review', filter: 'select' },
+          { key: 'rows', label: 'Rows', align: 'right' },
+          { key: 'deviations', label: 'Deviations', align: 'right' },
+          { key: 'undecided', label: 'Undecided', align: 'right' },
+          { key: 'drawings', label: 'Our drawings need client approval', filter: 'select' },
+          { key: 'qap', label: 'QAP required', filter: 'select' },
+          { key: 'locked', label: 'Settings locked', filter: 'select' },
+          { key: 'kickoff', label: 'Kick-off', filter: 'select' },
+        ]}
+        rows={(data ?? [])
+          .filter((r) => !tile || SETUP_TILES.find((t) => t.key === tile)!.test(r))
+          .map((r) => ({
+            key: String(r.orderId),
+            tone: r.reviewStatus === 'RETURNED' ? 'red' : r.reviewStatus === 'SUBMITTED' ? 'amber' : undefined,
+            values: {
+              po: r.po,
+              client: r.client,
+              status: r.status,
+              due: r.due,
+              review: r.reviewStatus,
+              rows: r.rows,
+              deviations: r.deviations,
+              undecided: r.undecided,
+              drawings: r.drawingsNeedClientApproval === null ? '' : r.drawingsNeedClientApproval ? 'Yes' : 'No',
+              qap: r.qapRequired === null ? '' : r.qapRequired ? 'Yes' : 'No',
+              locked: r.locked ? 'Yes' : 'No',
+              kickoff: r.kickoff ? 'Done' : '',
+            },
+            cells: {
+              po: <a className="font-semibold text-blue-700 underline" href={`/orders/${r.orderId}/setup`}>{r.po}</a>,
+              due: dmy(r.due),
+              review: <Badge tone={r.reviewStatus === 'APPROVED' ? 'green' : r.reviewStatus === 'SUBMITTED' ? 'amber' : r.reviewStatus === 'RETURNED' ? 'red' : 'grey'}>{r.reviewStatus}</Badge>,
+            },
+            action: (
+              <a className="whitespace-nowrap rounded-md border border-slate-300 px-2 py-0.5 text-xs font-semibold text-slate-700 hover:bg-slate-50" href={`/orders/${r.orderId}/setup`}>
+                Open set-up
+              </a>
+            ),
+          }))}
+      />
     </div>
   );
 }
+
+/** Tiles of the set-up list (count per review state; click filters the table). */
+const SETUP_TILES: { key: string; label: string; tone: TemplateTone; test: (r: { reviewStatus: string; kickoff: boolean; rows: number }) => boolean }[] = [
+  { key: 'none', label: 'Review not run', tone: 'amber', test: (r) => r.rows === 0 },
+  { key: 'draft', label: 'Draft / returned', tone: 'amber', test: (r) => r.rows > 0 && ['DRAFT', 'RETURNED', 'NOT STARTED'].includes(r.reviewStatus) },
+  { key: 'submitted', label: 'Awaiting Puja', tone: 'blue', test: (r) => r.reviewStatus === 'SUBMITTED' },
+  { key: 'approved', label: 'Approved – kick-off due', tone: 'amber', test: (r) => r.reviewStatus === 'APPROVED' && !r.kickoff },
+  { key: 'kickoff', label: 'Kick-off done', tone: 'green', test: (r) => r.kickoff },
+];
 
 // ------------------------------------------------------------------ /planning/master-plan
 export function MasterPlanPage({ role }: { role: string }) {
@@ -243,11 +276,11 @@ export function MasterPlanPage({ role }: { role: string }) {
   );
 }
 
-// ------------------------------------------------------------------ /execution/logistics
+// ------------------------------------------------------------------ /logistics (LOG-01)
 export function LogisticsPage({ role }: { role: string }) {
   return (
     <div className="flex flex-col gap-2">
-      <H title="Logistics" sub="Vehicle indent for every movement, transporter quotes vs freight master (Puja approves), own vehicle trips, dispatch tracking and document checks (spec 7C)." />
+      <H title="Logistics – vehicle indents" sub="Every movement: RM inward, galvanising out/in, job work, dispatch, scrap, GMD. Vehicle type is chosen from weight and longest length (no trailers); transporter quotes vs freight master; Puja approval." />
       <LogisticsPanel role={role} />
     </div>
   );

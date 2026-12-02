@@ -17,7 +17,7 @@ import {
   submitReviewAction,
   updateReviewRowAction,
 } from '@/app/actions/orderExec';
-import { DECISIONS, DECISION_LABEL } from '@/lib/orderExec/contractReview';
+import { DECISIONS, DECISION_LABEL, aiCheck } from '@/lib/orderExec/contractReview';
 import { Badge, Card, dmy, downloadPdf, inputCls, run, td, th, useLoad } from './shared';
 
 const STATUS_TONE: Record<string, string> = { DRAFT: 'grey', SUBMITTED: 'amber', APPROVED: 'green', RETURNED: 'red' };
@@ -96,12 +96,14 @@ export function SetupTab({ orderId, role, onChanged }: { orderId: number; role: 
               <option value="CONTRACT">Contract value</option>
             </select>
           </label>
-          <p className="text-xs text-slate-500 sm:col-span-2">LD clause: {s.ldClause || '– none in PO –'}</p>
+          <p className="text-xs text-slate-500 sm:col-span-2">
+            LD clause captured: {s.ldClause ? <span className="text-slate-800">{s.ldClause}</span> : <Badge tone="amber">none in PO</Badge>}
+          </p>
         </div>
       </Card>
 
       <Card
-        title="Contract review (parameter-wise)"
+        title="Contract review – AI reads PO → rows per parameter"
         right={
           canEdit && (
             <>
@@ -109,7 +111,7 @@ export function SetupTab({ orderId, role, onChanged }: { orderId: number; role: 
                 {data.rows.length ? 'Re-read PO (replace rows)' : 'Run contract review'}
               </Button>
               <Button size="sm" variant="outline" disabled={busy} onClick={() => act(deviationLetterAction(orderId), (d) => downloadPdf(d.base64, d.fileName))}>
-                Deviation letter (PDF)
+                Compile deviation letter
               </Button>
             </>
           )
@@ -122,7 +124,7 @@ export function SetupTab({ orderId, role, onChanged }: { orderId: number; role: 
             <table className="min-w-full">
               <thead>
                 <tr>
-                  {['Parameter', 'PO says', 'Our standard', 'Decision', 'AI-proposed comment', 'Final comment', ''].map((h) => (
+                  {['Parameter', 'PO says', 'Our standard', 'AI check', 'Accept / Reject / Deviation', 'AI deviation comment', 'Final', ''].map((h) => (
                     <th key={h} className={th}>{h}</th>
                   ))}
                 </tr>
@@ -133,6 +135,9 @@ export function SetupTab({ orderId, role, onChanged }: { orderId: number; role: 
                     <td className={`${td} font-semibold`}>{r.label}</td>
                     <td className={`${td} max-w-xs whitespace-pre-wrap`}>{r.poValue ?? <span className="text-slate-400">not stated</span>}</td>
                     <td className={`${td} max-w-xs text-slate-600`}>{r.standardValue ?? '–'}</td>
+                    <td className={td}>
+                      <Badge tone={aiCheck(r).tone}>{aiCheck(r).label}</Badge>
+                    </td>
                     <td className={td}>
                       <select className={inputCls} disabled={!editable || busy} value={r.decision ?? ''} onChange={(e) => act(updateReviewRowAction(r.id, { decision: e.target.value }))} aria-label={`Decision for ${r.label}`}>
                         <option value="">– decide –</option>
@@ -185,7 +190,7 @@ export function SetupTab({ orderId, role, onChanged }: { orderId: number; role: 
         )}
       </Card>
 
-      <Card title="Approval, lock and kick-off">
+      <Card title="Puja approves → settings lock → kick-off">
         <div className="flex flex-wrap items-center gap-2">
           {canEdit && (s.reviewStatus === 'DRAFT' || s.reviewStatus === 'RETURNED') && (
             <Button size="sm" disabled={busy} onClick={() => act(submitReviewAction(orderId), (c) => setMsg(c.result === 'HOLD' ? `Submitted. Credit check at acceptance: HOLD – ${c.reasons.join(' ')}` : 'Submitted for Puja’s approval. Credit check at acceptance: OK.'))}>

@@ -1,15 +1,21 @@
 /**
- * Order page layout (Puja 01-12-2026, msg 9 §2 "simplify the app"): the old ~18 tabs are now
- * sub-sections of 5 tabs, the stage strip is one line (current stage + next action), empty
+ * Order page layout (Puja 01-12-2026, msg 9 §2 "simplify the app"; tabs per UI templates rev 1 ORD-01): the old ~18 tabs are now
+ * sub-sections of 9 tabs, the stage strip is one line (current stage + next action), empty
  * sub-sections are folded away. Pure module: used by OrderPage.tsx and tests.
  */
 
+// ORD-01 of Puja's UI templates rev 1 (02-12-2026) replaces the 5 tabs with the template's 9:
+// Overview | Financial status | Documents | Indents | Production | Inspection plan | Dispatch & billing | Pending | Mail threads.
 export const ORDER_GROUPS = [
   { key: 'overview', label: 'Overview' },
+  { key: 'financial', label: 'Financial status' },
   { key: 'documents', label: 'Documents' },
-  { key: 'material', label: 'Material' },
-  { key: 'production', label: 'Production & Quality' },
-  { key: 'dispatch', label: 'Dispatch & Billing' },
+  { key: 'indents', label: 'Indents' },
+  { key: 'production', label: 'Production' },
+  { key: 'inspplan', label: 'Inspection plan' },
+  { key: 'dispatch', label: 'Dispatch & billing' },
+  { key: 'pending', label: 'Pending' },
+  { key: 'mails', label: 'Mail threads' },
 ] as const;
 export type OrderGroup = (typeof ORDER_GROUPS)[number]['key'];
 

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Bell, Bot, FileUp, Loader2, MessageCircle, Mic, MicOff, Send, Sparkles, UserRoundCheck, X, Bug } from 'lucide-react';
+import { Bell, Bot, Camera, FileUp, Monitor, Loader2, MessageCircle, Mic, MicOff, Send, Sparkles, UserRoundCheck, X, Bug } from 'lucide-react';
 import { ASK_EVENT, SpeakButton, speechLang, toggleSpeak, type AskDetail } from '@/components/SpeakAsk';
 import { fmtTime, type ChatMessageView, type GuidedAnswer } from '@/lib/assistant/types';
 import {
@@ -87,6 +87,7 @@ export function AssistantPanel({ info }: { info: PanelInfo | null }) {
   const [loaded, setLoaded] = useState(false);
   const endRef = useRef<HTMLDivElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const camRef = useRef<HTMLInputElement | null>(null);
   const signedIn = !!info?.signedIn;
 
   useEffect(() => {
@@ -150,6 +151,15 @@ export function AssistantPanel({ info }: { info: PanelInfo | null }) {
     window.addEventListener(ASK_EVENT, on);
     return () => window.removeEventListener(ASK_EVENT, on);
   }, [send, signedIn, ai, text]);
+  // "Report issue" button on every page (UI templates rev 1): opens the panel on Report / suggest.
+  useEffect(() => {
+    const on = () => {
+      setOpen(true);
+      setTab('report');
+    };
+    window.addEventListener('ceebuild:report', on);
+    return () => window.removeEventListener('ceebuild:report', on);
+  }, []);
 
   const submitText = async () => {
     const t = text.trim();
@@ -179,6 +189,24 @@ export function AssistantPanel({ info }: { info: PanelInfo | null }) {
     if (!r.success) return setError(r.error);
     setConvId(r.data.conversationId);
     setAtts((a) => [...a, r.data.attachment]);
+  };
+  // Screenshot input (BOT-01 inputs): one frame of the screen / tab the user picks, attached as PNG.
+  const screenshot = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+      const video = document.createElement('video');
+      video.srcObject = stream;
+      await video.play();
+      const c = document.createElement('canvas');
+      c.width = video.videoWidth;
+      c.height = video.videoHeight;
+      c.getContext('2d')?.drawImage(video, 0, 0);
+      stream.getTracks().forEach((t) => t.stop());
+      const blob = await new Promise<Blob | null>((res) => c.toBlob(res, 'image/png'));
+      if (blob) await attach(new File([blob], `screenshot-${Date.now()}.png`, { type: 'image/png' }));
+    } catch {
+      setError('Screenshot not taken (cancelled or not allowed by the browser).');
+    }
   };
   const storeAtt = async () => {
     if (!storeFor) return;
@@ -378,6 +406,14 @@ export function AssistantPanel({ info }: { info: PanelInfo | null }) {
                       placeholder={ai ? 'Ask anything about the app data or documents…' : 'Type or speak a few words…'}
                       value={text}
                       onChange={(e) => setText(e.target.value)}
+                      onPaste={(e) => {
+                        // Paste input (BOT-01): a pasted image / file is attached; pasted text and links go in the text.
+                        const f = Array.from(e.clipboardData.files ?? [])[0];
+                        if (f) {
+                          e.preventDefault();
+                          void attach(f);
+                        }
+                      }}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' && !e.shiftKey) {
                           e.preventDefault();
@@ -393,6 +429,24 @@ export function AssistantPanel({ info }: { info: PanelInfo | null }) {
                       )}
                       <button type="button" onClick={() => fileRef.current?.click()} title="Attach PDF / image / Excel" aria-label="Attach file" className="rounded p-1 text-slate-500 hover:bg-slate-100">
                         <FileUp className="h-4 w-4" />
+                      </button>
+                      <button type="button" onClick={() => camRef.current?.click()} title="Camera photo" aria-label="Camera" className="rounded p-1 text-slate-500 hover:bg-slate-100">
+                        <Camera className="h-4 w-4" />
+                      </button>
+                      <input
+                        ref={camRef}
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) void attach(f);
+                          e.target.value = '';
+                        }}
+                      />
+                      <button type="button" onClick={() => void screenshot()} title="Screenshot" aria-label="Screenshot" className="rounded p-1 text-slate-500 hover:bg-slate-100">
+                        <Monitor className="h-4 w-4" />
                       </button>
                       <input
                         ref={fileRef}

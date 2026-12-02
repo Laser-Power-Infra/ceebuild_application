@@ -68,6 +68,8 @@ export interface QueueItem extends RawQueueItem {
   escalatedWhy: string | null;
   tierLabel: string | null;
   limitNote: string | null;
+  /** Escalation hours of the covering tier (null = no matrix tier) – APR-01 "Escalates at". */
+  escalationHours: number | null;
 }
 
 const sources = new Map<string, ApprovalSource>();
@@ -263,7 +265,7 @@ registerApprovalSource({
       amount: num(r.amount),
       requestedBy: r.requestedByName,
       requestedAt: iso(r.requestedAt),
-      href: r.href ?? '/home/approvals',
+      href: r.href ?? '/approvals',
     }));
   },
   async decide(ref, approve, remark, actor) {
@@ -363,6 +365,7 @@ export async function loadApprovalQueue(): Promise<{ items: QueueItem[]; warning
           escalatedWhy: route.why ?? (st?.escalatedAt ? 'Escalated' : null),
           tierLabel: tier?.label ?? null,
           limitNote: pendingLimits,
+          escalationHours: tier?.escalationHours ?? null,
         };
       })
       .sort((a, b) => a.requestedAt.localeCompare(b.requestedAt)),

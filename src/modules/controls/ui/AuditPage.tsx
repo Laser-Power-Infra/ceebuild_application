@@ -246,7 +246,7 @@ async function LocksView({ here, isAdmin }: { here: string; isAdmin: boolean }) 
                     </div>
                   )}
                   {r.status === 'PENDING' && (
-                    <a className="text-blue-700 hover:underline" href="/home/approvals">
+                    <a className="text-blue-700 hover:underline" href="/approvals">
                       Approval queue
                     </a>
                   )}

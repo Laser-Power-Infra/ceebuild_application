@@ -78,7 +78,7 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { key: 'home', label: "Today's to-dos & flags", icon: Home, href: '/home' },
       { key: 'pending-orders', label: 'Pending Orders (as on date)', icon: ListChecks, href: '/home/pending-orders' },
-      { key: 'approval-queue', label: 'Approval Queue', icon: FileCheck, href: '/home/approvals' },
+      { key: 'approval-queue', label: 'Approval Queue', icon: FileCheck, href: '/approvals', match: ['/home/approvals'] },
       { key: 'pending-inputs', label: 'Pending Inputs', icon: ClipboardList, href: '/home/pending-inputs' },
       { key: 'overview', label: 'Control Tower', icon: Gauge, href: '/overview' },
       { key: 'management', label: 'Management & MIS', icon: BarChart3, href: '/management', roles: ['Admin'] },
@@ -101,7 +101,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: 'orders', label: 'Orders', icon: Package, href: '/orders' },
       { key: 'order-setup', label: 'Order Set-up / Contract Review', icon: FileCheck, href: '/orders/setup' },
       { key: 'purchase', label: 'Purchase', icon: ListChecks, href: '/planning/purchase' },
-      { key: 'logistics', label: 'Logistics (vehicles, tracking)', icon: Truck, href: '/execution/logistics' },
+      { key: 'logistics', label: 'Logistics – vehicle indents', icon: Truck, href: '/logistics', match: ['/execution/logistics'] },
       { key: 'credit-control', label: 'Credit Control & LD', icon: IndianRupee, href: '/billing/credit' },
       { key: 'approvals', label: 'Documents for Approval', icon: FileCheck, href: '/planning/approvals' },
       { key: 'rm-indent', label: 'RM Indent', icon: Ruler, href: '/planning/indent' },

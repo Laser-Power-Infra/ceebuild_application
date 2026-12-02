@@ -38,39 +38,40 @@ import { ParentReworks, ReworkPanel } from '@/modules/rework/ui/ReworkPanel';
 import { REWORK_ORDER_STATUSES } from '../columns';
 import { RequestCancelButtons } from '@/modules/approvalRequests/ui/RequestCancelButtons';
 import { SetupTab } from '@/modules/orderExec/ui/SetupTab';
+import { OrderOverviewTiles } from './OrderOverviewTiles';
 import { DriveTab, ExecPlanTab, FinancialTab, InspPlanTab, LdCreditTab, OrderIndentTiles, OrderLogisticsTab, PendingTab } from '@/modules/orderExec/ui/OrderTabs';
 
 // Sub-sections of the order page, in business-process order: plan -> make -> inspect/galvanise -> ship -> bill.
-// Puja 01-12-2026 (msg 9 §2): 5 tabs (src/lib/orders/orderLayout.ts ORDER_GROUPS) – each entry is one
+// Puja 01-12-2026 (msg 9 §2) + UI templates rev 1 ORD-01: 9 tabs (src/lib/orders/orderLayout.ts ORDER_GROUPS) – each entry is one
 // sub-section of its `group` (default: Documents). To add a section: add ONE line here and its render line below.
 const TABS: OrderSectionDef<OrderTab>[] = [
   { key: 'summary', label: 'Summary & still needs', group: 'overview', alwaysShow: true },
-  { key: 'pending', label: 'Pending', group: 'overview', alwaysShow: true },
+  { key: 'pending', label: 'Pending', group: 'pending', alwaysShow: true },
   { key: 'setup', label: 'Order set-up / contract review', group: 'overview', alwaysShow: true },
-  { key: 'financial', label: 'Financial status', group: 'overview', alwaysShow: true },
+  { key: 'financial', label: 'Financial status', group: 'financial', alwaysShow: true },
   { key: 'po', label: 'PO details', group: 'documents', alwaysShow: true },
   { key: 'drive', label: 'Drive folders', group: 'documents', alwaysShow: true },
   { key: 'bom', label: 'BOM', group: 'documents', alwaysShow: true },
   { key: 'mapping', label: 'Drawings & mapping', group: 'documents' },
   { key: 'qap', label: 'QAP', group: 'documents', alwaysShow: true },
   { key: 'approvals', label: 'Documents for approval', group: 'documents' },
-  { key: 'mails', label: 'Mail threads', group: 'documents' },
+  { key: 'mails', label: 'Mail threads', group: 'mails', alwaysShow: true },
   { key: 'quotation', label: 'Quotation lines', group: 'documents' },
-  { key: 'indent', label: 'RM Indent', group: 'material' },
-  { key: 'receipt', label: 'RM Receipt (lengths) & Cutting Plan', group: 'material' },
-  { key: 'purchase', label: 'Indents by section', group: 'material' },
+  { key: 'indent', label: 'RM Indent', group: 'indents', alwaysShow: true },
+  { key: 'receipt', label: 'RM Receipt (lengths) & Cutting Plan', group: 'indents' },
+  { key: 'purchase', label: 'Indents by section', group: 'indents' },
   { key: 'execplan', label: 'Execution plan', group: 'production', alwaysShow: true },
   { key: 'production', label: 'Production cards', group: 'production' },
   { key: 'stage', label: 'Stage inspection', group: 'production' },
   { key: 'galv', label: 'Galvanising', group: 'production' },
   { key: 'qa', label: 'QA records & compliance', group: 'production', alwaysShow: true },
-  { key: 'inspplan', label: 'Inspection plan', group: 'production', alwaysShow: true },
-  { key: 'inspection', label: 'Inspection / MC', group: 'production' },
+  { key: 'inspplan', label: 'Inspection plan', group: 'inspplan', alwaysShow: true },
+  { key: 'inspection', label: 'Inspection / MC', group: 'inspplan' },
   { key: 'di', label: 'DI', group: 'dispatch' },
   { key: 'dispatch', label: 'Dispatch', group: 'dispatch' },
   { key: 'logistics', label: 'Logistics', group: 'dispatch', alwaysShow: true },
   { key: 'billing', label: 'Billing & Collection', group: 'dispatch' },
-  { key: 'ldcredit', label: 'LD & credit', group: 'dispatch', alwaysShow: true },
+  { key: 'ldcredit', label: 'LD & credit', group: 'financial', alwaysShow: true },
 ];
 const REGISTER_TABS: OrderTab[] = ['stage', 'galv', 'inspection', 'di', 'dispatch'];
 /** Steps of a rework order: its own steps, then the normal execution steps (no BOM / RM / billing). */
@@ -333,6 +334,16 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
           <Kpi label="Dispatched MT" value={fmtNum(order.dispatchedMt, 3)} tone="green" />
         </div>
       )}
+      {group === 'overview' && (
+        <OrderOverviewTiles
+          orderId={order.id}
+          role={role}
+          quotedMt={order.quotedMt}
+          bomMt={order.bomMt}
+          dispatchedMt={order.dispatchedMt}
+          onOpen={(k) => tabs.some((t) => t.key === k) && goTo(k as OrderTab)}
+        />
+      )}
 
       <div role="tabpanel">
         {tab === 'summary' && <OrderSummaryTab order={order} role={role} onChanged={reloadOrder} />}
@@ -373,7 +384,14 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
         {tab === 'billing' && <BillingTab orderId={order.id} role={role} onChanged={reloadOrder} />}
         {tab === 'quotation' && <QuotationLines order={order} />}
         {tab === 'pending' && <PendingTab orderId={order.id} onOpen={(k) => tabs.some((t) => t.key === k) && goTo(k as OrderTab)} />}
-        {tab === 'setup' && <SetupTab orderId={order.id} role={role} onChanged={reloadOrder} />}
+        {tab === 'setup' && (
+          <>
+            <a href={`/orders/${order.id}/setup`} className="text-xs text-blue-700 underline">
+              Open set-up / contract review on its own page
+            </a>
+            <SetupTab orderId={order.id} role={role} onChanged={reloadOrder} />
+          </>
+        )}
         {tab === 'financial' && <FinancialTab orderId={order.id} />}
         {tab === 'drive' && <DriveTab orderId={order.id} role={role} />}
         {tab === 'purchase' && <OrderIndentTiles orderId={order.id} />}
