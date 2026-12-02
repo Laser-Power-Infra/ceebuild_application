@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { daysBetween, dueTone, followUpOverdue, riskAction, ymd } from '@/lib/cockpit/forecast';
 import type { OrderFlag } from '@/modules/overview/types';
 import type { ActionItem, CockpitSettingsView, DeliveryRisk, FollowUpItem } from '../types';
+import type { ActionBase, FollowBase } from './extras';
 
 const sql = Prisma.sql;
 
@@ -51,7 +52,15 @@ const FLAG_FOLLOWUPS: Record<string, { whoType: string; what: string }> = {
 };
 
 /** Panel 1 – Actions to be taken (by me). */
-export async function listActions(flags: OrderFlag[], risks: DeliveryRisk[], cfg: CockpitSettingsView, today: string, warnings: string[]): Promise<ActionItem[]> {
+export async function listActions(
+  flags: OrderFlag[],
+  risks: DeliveryRisk[],
+  cfg: CockpitSettingsView,
+  today: string,
+  warnings: string[],
+  extra: ActionBase[] = [],
+  opts: { tallyReceivables?: boolean } = {},
+): Promise<ActionItem[]> {
   const parts = await Promise.all([
     // Held offers waiting for Puja (latest log row per docket is HELD).
     safe('Held offers', warnings, async () => {
@@ -209,8 +218,9 @@ export async function listActions(flags: OrderFlag[], risks: DeliveryRisk[], cfg
     }),
   ]);
 
+  // With Tally T10 loaded the overdue receivables come from the books (extra items), not app invoices.
   const fromFlags: Base[] = flags
-    .filter((f) => FLAG_ACTIONS[f.code])
+    .filter((f) => FLAG_ACTIONS[f.code] && !(opts.tallyReceivables && f.code === 'INVOICE_OVERDUE'))
     .map((f) => ({
       key: `flag:${f.code}:${f.orderId}:${f.since ?? ''}`,
       orderId: f.orderId,
@@ -241,15 +251,19 @@ export async function listActions(flags: OrderFlag[], risks: DeliveryRisk[], cfg
       source: 'Delivery at risk',
     }));
 
-  return finish([...parts.flat(), ...fromFlags, ...fromRisk], today, cfg.actionAmberDays);
+  // Register QAP comments are already an action when the QAP tab has them (COMMENTS_RECEIVED).
+  const own = parts.flat();
+  const qapComments = new Set(own.filter((a) => a.source === 'QAP' && a.button === 'Reply').map((a) => a.orderId));
+  const extras = extra.filter((a) => !(a.source === 'Approval register' && / QAP /.test(a.action) && qapComments.has(a.orderId)));
+  return finish([...own, ...fromFlags, ...fromRisk, ...extras], today, cfg.actionAmberDays);
 }
 
 const SUBJ = (what: string, order: string) => `Follow-up: ${what}${order && order !== '–' ? ` – PO ${order}` : ''}`;
 
-type FBase = Omit<FollowUpItem, 'daysPending' | 'lastFollowUp' | 'followUps' | 'flagged' | 'subject' | 'message'> & { lastReminder?: string | null };
+type FBase = FollowBase;
 
 /** Panel 2 – Follow-ups required (others owe us). */
-export async function listFollowUps(flags: OrderFlag[], cfg: CockpitSettingsView, workDaysPerWeek: number, today: string, warnings: string[]): Promise<FollowUpItem[]> {
+export async function listFollowUps(flags: OrderFlag[], cfg: CockpitSettingsView, workDaysPerWeek: number, today: string, warnings: string[], extra: FollowBase[] = []): Promise<FollowUpItem[]> {
   const parts = await Promise.all([
     // Drawings submitted to the client for approval.
     safe('Drawings awaiting approval', warnings, async () => {
@@ -388,7 +402,11 @@ export async function listFollowUps(flags: OrderFlag[], cfg: CockpitSettingsView
       };
     });
 
-  const all = [...parts.flat(), ...fromFlags];
+  // The approval register carries QAP / drawings sent (with the mail thread): the older in-app items
+  // of an order with a register entry of the same kind are dropped.
+  const regKinds = new Set(extra.filter((e) => e.key.startsWith('reg:')).map((e) => `${e.what.split(' ')[2]}|${e.orderId}`));
+  const own = parts.flat().filter((a) => !(a.key.startsWith('qap:') && regKinds.has(`QAP|${a.orderId}`)) && !(a.key.startsWith('drawing:') && regKinds.has(`DRAWING|${a.orderId}`)));
+  const all = [...own, ...fromFlags, ...extra];
   // Last follow-up per item from the log.
   const keys = all.map((a) => a.key);
   const logs = keys.length
@@ -399,7 +417,7 @@ export async function listFollowUps(flags: OrderFlag[], cfg: CockpitSettingsView
   const logBy = new Map(logs.map((l) => [l.item_key, l]));
 
   return all
-    .map(({ lastReminder, ...a }) => {
+    .map(({ lastReminder, flagOverride, ...a }) => {
       const log = logBy.get(a.key);
       const logged = log ? ymd(new Date(log.last.getTime() + 5.5 * 3600000)) : null;
       const last = [logged, lastReminder ?? null].filter(Boolean).sort().pop() ?? null;
@@ -409,7 +427,7 @@ export async function listFollowUps(flags: OrderFlag[], cfg: CockpitSettingsView
         daysPending: a.sentOn ? Math.max(0, daysBetween(a.sentOn, today)) : null,
         lastFollowUp: last,
         followUps: log?.n ?? 0,
-        flagged: followUpOverdue(a.sentOn, last, today, cfg.followupFlagWd, workDaysPerWeek),
+        flagged: flagOverride ? flagOverride(last) : followUpOverdue(a.sentOn, last, today, cfg.followupFlagWd, workDaysPerWeek),
         subject,
         message: `Dear Sir / Madam,\n\nWe are awaiting ${a.what.split(' – ')[0].toLowerCase()}${a.order && a.order !== '–' ? ` for PO ${a.order}` : ''}${a.sentOn ? `, pending since ${a.sentOn}` : ''}. Kindly arrange at the earliest.\n\nRegards,\nPuja Agarwal\nLaser Power & Infra Limited`,
       };

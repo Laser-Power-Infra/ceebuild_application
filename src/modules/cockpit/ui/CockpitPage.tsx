@@ -125,7 +125,7 @@ function ActionsPanel({ rows }: { rows: ActionItem[] }) {
           <td className={`${td} whitespace-nowrap`}>{fmtDate(a.due)}</td>
           <td className={`${td} text-right font-semibold tabular-nums ${TONE_TEXT[a.tone]}`}>{a.daysOverdue || ''}</td>
           <td className={td}>
-            <a href={a.href} className="inline-block rounded-md bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-700">
+            <a href={a.href} {...(/^https?:/.test(a.href) ? { target: '_blank', rel: 'noopener noreferrer' } : {})} className="inline-block rounded-md bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-700">
               {a.button}
             </a>
           </td>
@@ -325,6 +325,7 @@ function BoardPanel({ rows, money }: { rows: OrderBoardRow[]; money: boolean }) 
             <td className={`${td} whitespace-nowrap text-right tabular-nums`}>
               {va(r.vaQuoted)} /{' '}
               <span className={r.vaActual === null ? '' : r.vaActual < 8 ? 'font-semibold text-rose-700' : r.vaQuoted !== null && r.vaActual < r.vaQuoted ? 'font-semibold text-amber-700' : 'text-emerald-700'}>{va(r.vaActual)}</span>
+              {r.vaSource === 'estimate' && <span className="ml-1 text-[10px] text-slate-400" title="PO-progress estimate (Tally cost not loaded)">est.</span>}
             </td>
           )}
         </tr>

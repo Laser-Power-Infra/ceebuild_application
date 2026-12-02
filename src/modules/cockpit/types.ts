@@ -91,6 +91,8 @@ export interface OrderBoardRow {
   daysLate: number | null;
   vaQuoted: number | null;
   vaActual: number | null;
+  /** Where VA % actual comes from: the finance module (Tally) or the PO-progress estimate. */
+  vaSource: 'Tally' | 'estimate' | null;
 }
 
 export interface FactoryMachine {

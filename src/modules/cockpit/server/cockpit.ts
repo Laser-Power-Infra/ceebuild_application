@@ -15,6 +15,8 @@ import { forecastSettings, getCockpitSettings } from './settings';
 import { avgGalvTurnaroundDays, factoryToday } from './factory';
 import { deliveriesAtRisk } from './deliveries';
 import { listActions, listFollowUps, safe } from './panels';
+import { extraActions, extraFollowUps, loadExtras, loadFinance, type FinanceData } from './extras';
+import { boardVa, profitToDate } from '@/lib/cockpit/integrations';
 import type { ActionItem, CockpitData, CockpitKpi, FactoryToday, OrderBoardRow } from '../types';
 
 const sql = Prisma.sql;
@@ -22,7 +24,7 @@ const sql = Prisma.sql;
 /** Today in India (yyyy-mm-dd). */
 export const istToday = () => ymd(new Date(Date.now() + 5.5 * 3600000));
 
-const TALLY_MISSING = 'source not loaded (Tally T09/T10/T11)';
+const TALLY_MISSING = 'Tally T11 (payables) not loaded';
 
 /** Default next step per stage when no open action exists for the order. */
 const NEXT_BY_STAGE: Record<string, string> = {
@@ -43,7 +45,7 @@ const NEXT_BY_STAGE: Record<string, string> = {
   Billed: 'Collect payment',
 };
 
-async function kpis(money: boolean, profit: PoProfitRow[] | null, warnings: string[]): Promise<CockpitKpi[]> {
+async function kpis(money: boolean, profit: PoProfitRow[] | null, fin: FinanceData, warnings: string[]): Promise<CockpitKpi[]> {
   const [st, pend] = await Promise.all([
     overviewStats().catch((e) => {
       console.error('[cockpit] stats', e);
@@ -63,7 +65,13 @@ async function kpis(money: boolean, profit: PoProfitRow[] | null, warnings: stri
   const complete = (profit ?? []).filter((r) => !r.incomplete);
   const net = complete.reduce((a, r) => a + r.net, 0);
   const base = complete.reduce((a, r) => a + r.projectedCost + r.projectedInterest, 0);
-  const receivable = st?.outstandingRs ?? null;
+  // Profit to date: earned profit from the finance module (Tally), else the PO-progress estimate.
+  const ptd = profitToDate(fin.overview?.orders ?? null, profit ? { net, orders: complete.length } : null);
+  const rec = fin.receivables?.loaded ? fin.receivables : null;
+  const pay = fin.payables?.loaded ? fin.payables : null;
+  const receivable = rec ? rec.ageing.total : (st?.outstandingRs ?? null);
+  const recOverdue = rec ? rec.ageing.overdue : (st?.overdueRs ?? null);
+  const netPos = receivable !== null && pay ? receivable - pay.ageing.total : null;
   const out: CockpitKpi[] = [
     { key: 'pendingMt', label: 'Pending orders', value: pend?.mt ?? null, unit: 'MT', sub: money && pend ? `${rs(pend.rs)} unbilled` : null, hint: 'Open app orders: BOM (else quoted) weight less dispatched; Rs = PO value less billed' },
     { key: 'dispatchedMonth', label: 'Dispatched this month', value: st?.dispatchedThisMonthMt ?? null, unit: 'MT', hint: 'Dispatch register (app), this calendar month', tone: 'green' },
@@ -72,12 +80,18 @@ async function kpis(money: boolean, profit: PoProfitRow[] | null, warnings: stri
     { key: 'outstanding', label: 'Outstanding', value: st?.outstandingRs ?? null, unit: 'Rs', money: true, hint: 'Billed less collected less retention', tone: 'amber' },
     {
       key: 'profit',
-      label: 'Profit (projected net)',
-      value: profit ? net : null,
+      label: ptd.basis === 'earned' ? 'Profit to date (earned)' : 'Profit (estimate)',
+      value: ptd.value,
       unit: 'Rs',
       money: true,
-      hint: profit ? `PO progress (cost to date + estimate to complete + interest) over ${complete.length} open PO(s) with a cost basis` : 'Admin only / PO progress not loaded',
-      tone: profit ? (net < 0 ? 'red' : 'green') : null,
+      sub: ptd.basis === 'earned' ? `${ptd.orders} order(s), Tally` : ptd.basis === 'estimate' ? 'estimate – PO progress' : null,
+      hint:
+        ptd.basis === 'earned'
+          ? `Finance module: billed (T01) less cost of the dispatched quantity, over ${ptd.orders} order(s) whose cost heads are all known`
+          : profit
+            ? `Estimate: PO progress (cost to date + estimate to complete + interest) over ${complete.length} open PO(s) with a cost basis – earned profit needs Tally ${fin.loaded.T01 ? 'cost heads (T05 / T06 / T14)' : 'T01'}`
+            : 'Admin only / PO progress not loaded',
+      tone: ptd.value === null ? null : ptd.value < 0 ? 'red' : 'green',
     },
     {
       key: 'va',
@@ -94,17 +108,35 @@ async function kpis(money: boolean, profit: PoProfitRow[] | null, warnings: stri
       value: receivable,
       unit: 'Rs',
       money: true,
-      sub: st ? `overdue ${rs(st.overdueRs)}` : null,
-      hint: 'App invoices less collections (Tally T09/T10 receivables when loaded)',
-      tone: st?.overdueRs ? 'red' : null,
+      sub: recOverdue !== null ? `overdue ${rs(recOverdue)}` : null,
+      hint: rec ? `Tally T10 receivables as on ${rec.asOnDate} (overdue = past due date)` : 'App invoices less collections (Tally T10 not loaded)',
+      tone: recOverdue ? 'red' : null,
     },
-    { key: 'payable', label: 'Total payable', value: null, unit: 'Rs', money: true, sub: 'overdue –', hint: TALLY_MISSING },
-    { key: 'net', label: 'Net position', value: null, unit: 'Rs', money: true, hint: `Receivable less payable: ${TALLY_MISSING}` },
+    {
+      key: 'payable',
+      label: 'Total payable',
+      value: pay ? pay.ageing.total : null,
+      unit: 'Rs',
+      money: true,
+      sub: pay ? `overdue ${rs(pay.ageing.overdue)}` : 'overdue –',
+      hint: pay ? `Tally T11 payables as on ${pay.asOnDate}; due in the next 7 days ${rs(pay.ageing.dueSoon)}` : TALLY_MISSING,
+      tone: pay?.ageing.overdue ? 'amber' : null,
+    },
+    {
+      key: 'net',
+      label: 'Net position',
+      value: netPos,
+      unit: 'Rs',
+      money: true,
+      sub: netPos !== null && rec && pay ? `overdue net ${rs(rec.ageing.overdue - pay.ageing.overdue)}` : null,
+      hint: netPos !== null ? `Receivable (${rec ? 'Tally T10' : 'app invoices'}) less payable (Tally T11)` : `Receivable less payable: ${TALLY_MISSING}`,
+      tone: netPos === null ? null : netPos < 0 ? 'red' : 'green',
+    },
   ];
   return money ? out : out.filter((k) => !k.money).map((k) => ({ ...k, sub: null }));
 }
 
-async function board(actions: ActionItem[], profit: PoProfitRow[] | null, today: string): Promise<OrderBoardRow[]> {
+async function board(actions: ActionItem[], profit: PoProfitRow[] | null, fin: FinanceData, today: string): Promise<OrderBoardRow[]> {
   const rows = await prisma.$queryRaw<{ id: number; po: string; client: string | null; stage: string; bal: number | null; due: Date | null }[]>(sql`
     SELECT x.* FROM (
       SELECT o.id, o.po_number AS po, coalesce(nullif(o.client, ''), d.party_name) AS client, ${STATUS_SQL} AS stage,
@@ -114,12 +146,15 @@ async function board(actions: ActionItem[], profit: PoProfitRow[] | null, today:
     ) x WHERE x.stage NOT IN (${Prisma.join([...CLOSED_STATUSES])})
     ORDER BY x.due NULLS LAST, x.id`);
   const prof = new Map((profit ?? []).map((p) => [p.orderId, p]));
+  const finBy = new Map((fin.overview?.orders ?? []).map((o) => [o.orderId, o]));
   const firstAction = new Map<number, string>();
   for (const a of actions) if (a.orderId && !firstAction.has(a.orderId)) firstAction.set(a.orderId, a.action);
   return rows.map((r) => {
     const due = r.due ? ymd(r.due) : null;
     const late = due && due < today ? Math.round((Date.parse(today) - Date.parse(due)) / 86400000) : null;
     const p = prof.get(r.id);
+    const f = finBy.get(r.id);
+    const va = boardVa(f, p ? { netPct: p.netPct, incomplete: p.incomplete } : undefined);
     return {
       orderId: r.id,
       po: r.po,
@@ -129,8 +164,9 @@ async function board(actions: ActionItem[], profit: PoProfitRow[] | null, today:
       balanceMt: r.bal,
       due,
       daysLate: late,
-      vaQuoted: p?.quotedVaPct ?? null,
-      vaActual: p && !p.incomplete ? p.netPct : null,
+      vaQuoted: f?.quotedVaPct ?? p?.quotedVaPct ?? null,
+      vaActual: va.value,
+      vaSource: va.source,
     };
   });
 }
@@ -139,6 +175,9 @@ async function board(actions: ActionItem[], profit: PoProfitRow[] | null, today:
 export async function cockpitData(opts: { money: boolean; admin: boolean }): Promise<CockpitData> {
   const today = istToday();
   const warnings: string[] = [];
+  // Sources that do not depend on the flags / forecast start now and run alongside them.
+  const extrasP = loadExtras(today, warnings);
+  const finP = loadFinance(opts, warnings);
   const settings = await getCockpitSettings();
   const [fcfg, plan] = await Promise.all([forecastSettings(settings), getPlanSettings()]);
   const [flags, factory, galvTa, profit] = await Promise.all([
@@ -162,13 +201,14 @@ export async function cockpitData(opts: { money: boolean; admin: boolean }): Pro
     warnings.push('Deliveries at risk: not loaded');
     return { risks: [], noDueDate: 0 };
   });
+  const [extras, fin] = await Promise.all([extrasP, finP]);
   const [actionsAll, followUps, kpiList] = await Promise.all([
-    listActions(flags, risks, settings, today, warnings),
-    listFollowUps(flags, settings, fcfg.workDaysPerWeek, today, warnings),
-    kpis(opts.money, profit, warnings),
+    listActions(flags, risks, settings, today, warnings, extraActions(extras, fin, today), { tallyReceivables: !!fin.receivables?.loaded }),
+    listFollowUps(flags, settings, fcfg.workDaysPerWeek, today, warnings, extraFollowUps(extras, today, settings.followupFlagWd)),
+    kpis(opts.money, profit, fin, warnings),
   ]);
   const actions = opts.money ? actionsAll : actionsAll.filter((a) => !a.money);
-  const boardRows = await board(actions, profit, today).catch((e) => {
+  const boardRows = await board(actions, profit, fin, today).catch((e) => {
     console.error('[cockpit] board', e);
     warnings.push('Order board: not loaded');
     return [];
