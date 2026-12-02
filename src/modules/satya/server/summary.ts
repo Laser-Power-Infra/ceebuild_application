@@ -1,0 +1,162 @@
+import 'server-only';
+import { Prisma } from '@prisma/client';
+import { prisma } from '@/lib/prisma';
+import { can } from '@/lib/auth/permissions';
+import { buildStockTree, classifyRow, cutDone, markBuckets, orderProgress, stageOf, stockValue, stripTreeMoney, type ReassignTarget, type StockItem } from '@/lib/satya/stock';
+import { cutKgOf, loadOrderFacts, type OrderFacts } from './facts';
+import { getSatyaSettings, vehicleLoads } from './settings';
+import type { ExecLogRow, ProgressRow, SectionListRow, SummaryData } from '../types';
+
+const sql = Prisma.sql;
+const r3 = (n: number) => Math.round(n * 1000) / 1000;
+
+/** Latest RM rate (Costing Master RM_RATE, Rs/kg) per section key, plus the DEFAULT row. */
+export async function rmRates(): Promise<{ bySection: Map<string, number>; fallback: number | null }> {
+  const rows = await prisma.$queryRaw<{ subject: string; value: number }[]>(sql`
+    SELECT DISTINCT ON (subject) subject, value::float AS value FROM cost_rates
+    WHERE kind = 'RM_RATE' AND withdrawn_at IS NULL AND effective_from <= CURRENT_DATE AND (valid_to IS NULL OR valid_to >= CURRENT_DATE)
+    ORDER BY subject, effective_from DESC, id DESC`);
+  const bySection = new Map(rows.map((r) => [r.subject, r.value]));
+  return { bySection, fallback: bySection.get('DEFAULT') ?? null };
+}
+
+/** Orders still needing pieces of each part code (BOM qty - cut), for "Can go to". */
+export function targetsByPartCode(orders: OrderFacts[]): Map<string, ReassignTarget[]> {
+  const out = new Map<string, ReassignTarget[]>();
+  for (const o of orders)
+    for (const m of o.marks) {
+      if (!m.partCode) continue;
+      const open = Math.max(0, m.bomQty - cutDone(m));
+      if (open <= 0) continue;
+      out.set(m.partCode, [...(out.get(m.partCode) ?? []), { orderId: o.orderId, poNumber: o.poNumber, markNo: m.markNo, openPcs: open }]);
+    }
+  return out;
+}
+
+export async function summaryData(role: string): Promise<SummaryData> {
+  const money = can(role, 'money.view');
+  const [s, orders, rates, freeStock, cutPieces, logs, pendingReassign, pendingSettings] = await Promise.all([
+    getSatyaSettings(),
+    loadOrderFacts(),
+    rmRates(),
+    prisma.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, notToCut: null, reservedIndentNo: null } }),
+    prisma.cutPieceStock.findMany({ where: { active: true, pcs: { gt: 0 } } }),
+    prisma.execPlanLog.findMany({ orderBy: { id: 'desc' }, take: 200 }),
+    prisma.approvalRequest.count({ where: { type: 'STOCK_REASSIGN', status: 'PENDING' } }),
+    prisma.satyaSetting.findMany({ where: { pendingInput: true }, select: { label: true } }),
+  ]);
+  const kgpm = new Map((await prisma.sectionMaster.findMany({ where: { sectionKey: { in: [...new Set([...freeStock.map((f) => f.sectionKey), ...cutPieces.map((c) => c.sectionKey)])] } }, select: { sectionKey: true, kgPerM: true, label: true } })).map((m) => [m.sectionKey, m]));
+  const secRate = (k: string | null) => (k ? (rates.bySection.get(k.toUpperCase()) ?? rates.fallback) : rates.fallback);
+  const items: StockItem[] = [];
+  const rows: SectionListRow[] = [];
+  const targets = targetsByPartCode(orders);
+  const loads = await vehicleLoads(orders.map((o) => o.orderId), s.vehicleMt);
+  const progress: ProgressRow[] = [];
+
+  for (const o of orders) {
+    const orderRate = o.lotsRate;
+    // ---- per mark buckets
+    let readyGross = 0;
+    let fabKg = 0;
+    let galvKg = 0;
+    let offeredKg = 0;
+    const markRows: { m: (typeof o.marks)[number]; b: ReturnType<typeof markBuckets> }[] = [];
+    for (const m of o.marks) {
+      const b = markBuckets(m, s.readyDefinition);
+      const uw = m.unitWtKg ?? 0;
+      readyGross += b.ready * uw;
+      fabKg += (m.route.includes('NUMBERING') || (m.made.NUMBERING ?? 0) > 0 ? b.marked : b.cut) * uw;
+      galvKg += Math.min(m.galvIn, b.cut || m.galvIn) * uw;
+      offeredKg += m.offered * uw;
+      markRows.push({ m, b });
+    }
+    const readyNet = Math.max(0, readyGross - o.dispatchedKg);
+    const readyScale = readyGross > 0 ? readyNet / readyGross : 0;
+    for (const { m, b } of markRows) {
+      const uw = m.unitWtKg ?? 0;
+      const tg = (m.partCode ? (targets.get(m.partCode) ?? []) : []).filter((t) => t.orderId !== o.orderId);
+      const add = (group: SectionListRow['group'], pcs: number, stage: string) => {
+        if (pcs <= 0) return;
+        const markedPcs = Math.min(pcs, group === 'READY' ? pcs : Math.max(0, b.marked - b.ready));
+        const c = classifyRow({ pcs, markedPcs, markNo: m.markNo, partCode: m.partCode }, tg);
+        const kg = r3(pcs * uw);
+        rows.push({
+          key: `${group}|${o.orderId}|${m.markNo}`,
+          group,
+          orderId: o.orderId,
+          poNumber: o.poNumber,
+          party: o.party,
+          markNo: m.markNo,
+          partCode: m.partCode,
+          section: m.sectionLabel ?? m.sectionKey ?? '–',
+          lengthMm: m.lengthMm,
+          pcs,
+          kg,
+          stage,
+          marking: m.made.NUMBERING ? `Marked ${Math.min(b.marked, b.cut)}/${b.cut}` : 'Not marked',
+          markedPcs,
+          divertiblePcs: c.divertible,
+          divertibleKg: r3(c.divertible * uw),
+          lockedKg: r3(c.locked * uw),
+          status: c.status,
+          canGoTo: c.canGoTo,
+          sourceId: null,
+          note: null,
+        });
+        items.push({ group, orderId: o.orderId, poNumber: o.poNumber, party: o.party, kg, valueRs: stockValue(kg, orderRate ?? secRate(m.sectionKey), true, s) });
+      };
+      add('CUT_ASSIGNED', b.cutAssigned, stageOf(m, b));
+      add('READY', Math.floor(b.ready * readyScale), 'Ready');
+      add('FOR_MODIFICATION', b.forModification, 'For modification');
+    }
+    // ---- uncut assigned (estimate: accepted lots + reserved stock - cut)
+    const uncut = Math.max(0, o.lotsKg + o.reservedStockKg - cutKgOf(o));
+    if (uncut > 0) {
+      items.push({ group: 'UNCUT_ASSIGNED', orderId: o.orderId, poNumber: o.poNumber, party: o.party, kg: r3(uncut), valueRs: stockValue(uncut, orderRate ?? rates.fallback, false, s) });
+      rows.push({ key: `UNCUT_ASSIGNED|${o.orderId}`, group: 'UNCUT_ASSIGNED', orderId: o.orderId, poNumber: o.poNumber, party: o.party, markNo: null, partCode: null, section: 'All sections (RM lots + reserved bars)', lengthMm: null, pcs: 0, kg: r3(uncut), stage: 'Uncut', marking: '–', markedPcs: 0, divertiblePcs: 0, divertibleKg: 0, lockedKg: r3(uncut), status: 'Assigned', canGoTo: [], sourceId: null, note: 'estimate: accepted RM lots + reserved store bars − cut kg' });
+    }
+    const p = orderProgress({ totalKg: o.bomKg, fabricatedKg: fabKg, galvanisedKg: galvKg, dispatchedKg: o.dispatchedKg });
+    const l = loads.get(o.orderId)!;
+    progress.push({ orderId: o.orderId, poNumber: o.poNumber, party: o.party, deliveryDue: o.deliveryDue, ...p, readyNotOfferedMt: Math.round(Math.max(0, readyGross - Math.max(offeredKg, o.dispatchedKg))) / 1000, vehicleMt: l.mt, vehicleOwn: l.own });
+  }
+
+  // ---- free stock: uncut free bars, unassigned offcuts, unassigned cut pieces
+  for (const f of freeStock) {
+    const m = kgpm.get(f.sectionKey);
+    const kg = m ? r3((f.qty * f.lengthMm * m.kgPerM.toNumber()) / 1000) : 0;
+    const group = f.kind === 'OFFCUT' ? 'CUT_NOT_ASSIGNED' : 'UNCUT_FREE';
+    items.push({ group, orderId: null, poNumber: null, party: null, kg, valueRs: stockValue(kg, secRate(f.sectionKey), false, s) });
+    rows.push({ key: `STORE|${f.id}`, group, orderId: null, poNumber: null, party: null, markNo: null, partCode: null, section: f.section || m?.label || f.sectionKey, lengthMm: f.lengthMm, pcs: f.qty, kg, stage: f.kind === 'OFFCUT' ? 'Offcut' : 'Uncut bar', marking: '–', markedPcs: 0, divertiblePcs: 0, divertibleKg: 0, lockedKg: 0, status: 'Free', canGoTo: [], sourceId: f.id, note: [f.location, f.note].filter(Boolean).join(' · ') || null });
+  }
+  for (const c of cutPieces) {
+    const m = kgpm.get(c.sectionKey);
+    const kg = m ? r3((c.pcs * c.lengthMm * m.kgPerM.toNumber()) / 1000) : 0;
+    items.push({ group: 'CUT_NOT_ASSIGNED', orderId: null, poNumber: null, party: null, kg, valueRs: stockValue(kg, secRate(c.sectionKey), true, s) });
+    rows.push({ key: `CUTPIECE|${c.id}`, group: 'CUT_NOT_ASSIGNED', orderId: null, poNumber: null, party: null, markNo: c.markNo, partCode: c.partCode, section: c.sectionLabel || m?.label || c.sectionKey, lengthMm: c.lengthMm, pcs: c.pcs, kg, stage: 'Cut piece', marking: c.markNo ? `Marked ${c.markNo}` : 'Not marked', markedPcs: c.markNo ? c.pcs : 0, divertiblePcs: 0, divertibleKg: 0, lockedKg: 0, status: c.physicalVerificationPending ? 'Free · physical verification pending' : 'Free', canGoTo: [], sourceId: c.id, note: [c.grade, c.heatNo && `heat ${c.heatNo}`, c.nablOpen && 'NABL to be arranged', c.location].filter(Boolean).join(' · ') || null });
+  }
+
+  const tree = buildStockTree(items);
+  const po = new Map(orders.map((o) => [o.orderId, o.poNumber]));
+  const missing = [...new Set(logs.map((l) => l.orderId).filter((id) => !po.has(id)))];
+  if (missing.length) for (const o of await prisma.order.findMany({ where: { id: { in: missing } }, select: { id: true, poNumber: true } })) po.set(o.id, o.poNumber);
+  const log: ExecLogRow[] = logs.map((l) => ({ id: l.id, orderId: l.orderId, poNumber: po.get(l.orderId) ?? null, kind: l.kind, loadNo: l.loadNo, readyMt: l.readyKg ? Math.round(l.readyKg.toNumber()) / 1000 : null, recipient: l.recipient, status: l.status, reason: l.reason, message: l.message, createdAt: l.createdAt.toISOString(), createdByName: l.createdByName }));
+  return {
+    money,
+    tree: money ? tree : stripTreeMoney(tree),
+    rows: rows.sort((a, b) => (a.poNumber ?? '~').localeCompare(b.poNumber ?? '~') || b.kg - a.kg),
+    progress: progress.sort((a, b) => (a.deliveryDue ?? '9999').localeCompare(b.deliveryDue ?? '9999')),
+    log,
+    pendingReassign,
+    settingsPending: pendingSettings.map((p) => p.label),
+    readyDefinition: s.readyDefinition,
+    valuation: s.valuation,
+    canEdit: can(role, 'production.edit'),
+  };
+}
+
+/** Execution plan log of one order (order page / Summary). */
+export async function orderExecLog(orderId: number): Promise<ExecLogRow[]> {
+  const rows = await prisma.execPlanLog.findMany({ where: { orderId }, orderBy: { id: 'desc' }, take: 200 });
+  const o = await prisma.order.findUnique({ where: { id: orderId }, select: { poNumber: true } });
+  return rows.map((l) => ({ id: l.id, orderId: l.orderId, poNumber: o?.poNumber ?? null, kind: l.kind, loadNo: l.loadNo, readyMt: l.readyKg ? Math.round(l.readyKg.toNumber()) / 1000 : null, recipient: l.recipient, status: l.status, reason: l.reason, message: l.message, createdAt: l.createdAt.toISOString(), createdByName: l.createdByName }));
+}

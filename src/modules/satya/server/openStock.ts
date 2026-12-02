@@ -1,0 +1,276 @@
+import 'server-only';
+import { Prisma } from '@prisma/client';
+import { prisma } from '@/lib/prisma';
+import { UserError } from '@/lib/actionResult';
+import { auditUser, type AuthUser } from '@/lib/auth/server';
+import { matchOpenStock, startNowSummary, type Allocation, type StockSource, type UncoveredNeed } from '@/lib/satya/openStock';
+import { cutStep } from '@/lib/planning/jobSteps';
+import { openDemand } from '@/modules/production/server/dailyPlan';
+import { orderPriorities } from '@/modules/production/server/priority';
+import { createApprovalRequest } from '@/modules/approvalRequests/server';
+import { nablOpenLots } from '@/modules/qa/server/service';
+import { getPlanSettings } from '@/modules/settings/server';
+import { getSatyaSettings } from './settings';
+import type { OpenStockData } from '../types';
+
+// Open stock for immediate start (spec 7D, Puja 02-12-2026). The match is computed live on every view
+// (so it follows every inward, new order, BOM revision and production entry). Satya asks for the
+// allocation of one order; Puja approves it once per order (approval_requests STOCK_ALLOCATION); the bars
+// are then reserved to the order ("Uncut assigned", IND-<order>-STOCK), the RM indent is netted ("From
+// stock") and grade / heat / NABL flag and "physical verification pending" travel with the allocation.
+
+const sql = Prisma.sql;
+type Tx = Prisma.TransactionClient;
+const up = (s: string | null | undefined) => (s ?? '').trim().toUpperCase();
+const HELD = ['PENDING'];
+const TAKEN = ['PENDING', 'APPROVED'];
+
+/** Free uncut bars, usable offcuts and unassigned cut pieces, less what pending allocations hold. */
+async function loadSources(): Promise<(StockSource & { label: string })[]> {
+  const [store, cut, held, ps] = await Promise.all([
+    prisma.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, notToCut: null, reservedIndentNo: null } }),
+    prisma.cutPieceStock.findMany({ where: { active: true, pcs: { gt: 0 } } }),
+    prisma.stockAllocation.groupBy({ by: ['sourceKind', 'sourceId'], where: { status: { in: HELD } }, _sum: { bars: true } }),
+    getPlanSettings(),
+  ]);
+  const grades = new Map((await prisma.sectionMaster.findMany({ where: { sectionKey: { in: [...new Set(store.map((s) => s.sectionKey))] } }, select: { sectionKey: true, grade: true } })).map((m) => [m.sectionKey, m.grade]));
+  const nabl = await nablOpenLots(prisma, { stockIds: store.map((s) => s.id) }).catch(() => ({ stock: new Set<number>() }));
+  const heldBy = new Map(held.map((h) => [`${h.sourceKind === 'CUT_PIECE' ? 'C' : 'S'}|${h.sourceId}`, h._sum.bars ?? 0]));
+  const out: (StockSource & { label: string })[] = [];
+  for (const s of store) {
+    // Usable offcuts only (plan settings minimum offcut length).
+    if (s.kind === 'OFFCUT' && s.lengthMm < ps.minOffcutMm) continue;
+    const nos = s.qty - (heldBy.get(`S|${s.id}`) ?? 0);
+    if (nos <= 0) continue;
+    out.push({ kind: s.kind === 'OFFCUT' ? 'OFFCUT' : 'FREE_BAR', id: s.id, sectionKey: s.sectionKey, grade: grades.get(s.sectionKey) ?? null, lengthMm: s.lengthMm, nos, nablOpen: nabl.stock.has(s.id), verificationPending: true, label: `Store #${s.id} ${s.section} ${s.lengthMm} mm${s.kind === 'OFFCUT' ? ' (offcut)' : ''}${s.location ? ` @ ${s.location}` : ''}` });
+  }
+  for (const c of cut) {
+    const nos = c.pcs - (heldBy.get(`C|${c.id}`) ?? 0);
+    if (nos <= 0) continue;
+    out.push({ kind: 'CUT_PIECE', id: c.id, sectionKey: c.sectionKey, grade: c.grade, lengthMm: c.lengthMm, nos, partCode: c.partCode, heatNo: c.heatNo, nablOpen: c.nablOpen, verificationPending: c.physicalVerificationPending, label: `Cut piece #${c.id} ${c.sectionLabel ?? c.sectionKey} ${c.lengthMm} mm${c.partCode ? ` ${c.partCode}` : ''}` });
+  }
+  return out;
+}
+
+/** Open orders' BOM pieces not covered by cut pieces, open cards, reserved bars or stock allocations. */
+async function loadNeeds(): Promise<UncoveredNeed[]> {
+  const live = await prisma.order.findMany({ where: { cancelStatus: null }, select: { id: true } });
+  const prio = await orderPriorities(live.map((o) => o.id));
+  const { lines } = await openDemand(prisma, null, null, null, prio);
+  if (!lines.length) return [];
+  const ids = [...new Set(lines.map((l) => l.orderId))];
+  const [reserved, cut, allocs, grades] = await Promise.all([
+    prisma.$queryRaw<{ orderId: number; mark: string; len: number | null; pcs: number }[]>(sql`
+      SELECT j.order_id AS "orderId", upper(btrim(l.mark_no)) AS mark, l.length_mm AS len, coalesce(sum(l.pieces_planned), 0)::int AS pcs
+      FROM production_job_lines l JOIN production_jobs j ON j.id = l.job_id
+      WHERE j.source_type IN ('STOCK', 'RECEIPT') AND j.order_id IN (${Prisma.join(ids)}) GROUP BY 1, 2, 3`),
+    prisma.$queryRaw<{ orderId: number; mark: string; pcs: number }[]>(sql`
+      SELECT order_id AS "orderId", upper(btrim(mark_no)) AS mark, coalesce(sum(pieces), 0)::int AS pcs FROM production_entries
+      WHERE operation IN ('CROPPING', 'SHEARING') AND order_id IN (${Prisma.join(ids)}) GROUP BY 1, 2`),
+    prisma.stockAllocation.groupBy({ by: ['orderId', 'bomPieceId'], where: { status: { in: TAKEN }, orderId: { in: ids } }, _sum: { pcs: true } }),
+    prisma.sectionMaster.findMany({ where: { sectionKey: { in: [...new Set(lines.map((l) => l.sectionKey))] } }, select: { sectionKey: true, grade: true } }),
+  ]);
+  // Reserved bars still to be cut, per order + mark (planned on reserved bars - already cut).
+  const cutBy = new Map(cut.map((c) => [`${c.orderId}|${c.mark}`, c.pcs]));
+  const resLeft = new Map<string, number>();
+  for (const r of reserved) {
+    const k = `${r.orderId}|${r.mark}`;
+    resLeft.set(k, (resLeft.get(k) ?? 0) + r.pcs);
+  }
+  for (const [k, v] of resLeft) resLeft.set(k, Math.max(0, v - (cutBy.get(k) ?? 0)));
+  const allocBy = new Map(allocs.map((a) => [`${a.orderId}|${a.bomPieceId}`, a._sum.pcs ?? 0]));
+  const gradeBy = new Map(grades.map((g) => [g.sectionKey, g.grade]));
+  const out: UncoveredNeed[] = [];
+  for (const l of lines) {
+    const k = `${l.orderId}|${up(l.markNo)}`;
+    const cover = Math.min(l.open, resLeft.get(k) ?? 0);
+    resLeft.set(k, (resLeft.get(k) ?? 0) - cover);
+    const open = l.open - cover - (allocBy.get(`${l.orderId}|${l.bomPieceId}`) ?? 0);
+    if (open <= 0) continue;
+    out.push({ orderId: l.orderId, poNumber: l.poNumber, bomPieceId: l.bomPieceId, markNo: l.markNo, sectionKey: l.sectionKey, grade: gradeBy.get(l.sectionKey) ?? null, cutLengthMm: l.lengthMm, openPcs: open, unitWtKg: l.unitWtKg, partCode: l.partCode, priorityRank: l.priority ?? 2, due: l.deliveryDue });
+  }
+  return out;
+}
+
+/** Current match (sources x uncovered needs). */
+export async function computeOpenStock(): Promise<{ allocations: (Allocation & { sourceLabel: string })[]; summary: { mt: number; orders: number; kg: number } }> {
+  const [s, sources, needs] = await Promise.all([getSatyaSettings(), loadSources(), loadNeeds()]);
+  const labels = new Map(sources.map((x) => [`${x.kind}|${x.id}`, x.label]));
+  const allocations = matchOpenStock(sources, needs, { allowanceMm: s.cutAllowanceMm, sameGrade: s.sameGrade }).map((a) => ({ ...a, sourceLabel: labels.get(`${a.sourceKind}|${a.sourceId}`) ?? `#${a.sourceId}` }));
+  return { allocations, summary: startNowSummary(allocations) };
+}
+
+/** Home tile: "Can start now from stock – X MT across N orders" (never throws). */
+export async function startNowTile(): Promise<{ mt: number; orders: number; kg: number } | null> {
+  try {
+    return (await computeOpenStock()).summary;
+  } catch (e) {
+    console.error('[open stock] tile', e);
+    return null;
+  }
+}
+
+export async function openStockData(): Promise<OpenStockData> {
+  const [{ allocations, summary }, pending, cut] = await Promise.all([
+    computeOpenStock(),
+    prisma.stockAllocation.findMany({ where: { status: { in: ['PENDING', 'APPROVED'] } }, orderBy: { id: 'desc' }, take: 300 }),
+    prisma.cutPieceStock.findMany({ where: { active: true, pcs: { gt: 0 } }, orderBy: { id: 'desc' }, take: 300 }),
+  ]);
+  const po = new Map((await prisma.order.findMany({ where: { id: { in: [...new Set(pending.map((p) => p.orderId))] } }, select: { id: true, poNumber: true } })).map((o) => [o.id, o.poNumber]));
+  return {
+    summary,
+    allocations,
+    pending: pending.map((p) => ({ id: p.id, orderId: p.orderId, poNumber: po.get(p.orderId) ?? `#${p.orderId}`, markNo: p.markNo, pcs: p.pcs, kg: p.kg?.toNumber() ?? null, status: p.status, requestId: p.approvalRequestId, verificationPending: p.physicalVerificationPending, nablOpen: p.nablOpen, grade: p.grade, heatNo: p.heatNo, sourceKind: p.sourceKind, sourceLengthMm: p.sourceLengthMm, bars: p.bars })),
+    cutPieces: cut.map((c) => ({ id: c.id, section: c.sectionLabel ?? c.sectionKey, grade: c.grade, lengthMm: c.lengthMm, pcs: c.pcs, partCode: c.partCode, markNo: c.markNo, heatNo: c.heatNo, nablOpen: c.nablOpen, verificationPending: c.physicalVerificationPending, location: c.location })),
+  };
+}
+
+/** Satya asks Puja to approve the open-stock allocation of one order (all its matched lines, once). */
+export async function requestAllocation(orderId: number, reasonIn: unknown, user: AuthUser) {
+  const open = await prisma.stockAllocation.findFirst({ where: { orderId, status: 'PENDING' } });
+  if (open) throw new UserError(`An allocation for this order is already waiting for Puja (request #${open.approvalRequestId ?? '–'}).`);
+  const { allocations } = await computeOpenStock();
+  const mine = allocations.filter((a) => a.orderId === orderId);
+  if (!mine.length) throw new UserError('No open stock matches this order now.');
+  const rows = await prisma.$transaction(async (tx) => {
+    const out = [];
+    for (const a of mine) {
+      const r = await tx.stockAllocation.create({
+        data: { orderId, sourceKind: a.sourceKind, sourceId: a.sourceId, sectionKey: a.sectionKey, sourceLengthMm: a.sourceLengthMm, bars: a.bars, bomPieceId: a.bomPieceId, markNo: a.markNo, partCode: a.partCode, cutLengthMm: a.cutLengthMm, pcs: a.pcs, kg: a.kg, grade: a.grade, heatNo: a.heatNo, nablOpen: a.nablOpen, physicalVerificationPending: a.verificationPending, createdByName: user.name },
+      });
+      await tx.editLog.create({ data: { tableName: 'stock_allocations', recordId: r.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ orderId, source: a.sourceLabel, bars: a.bars, mark: a.markNo, pcs: a.pcs }), ...auditUser(user) } });
+      out.push(r);
+    }
+    return out;
+  });
+  const pcs = mine.reduce((s, a) => s + a.pcs, 0);
+  const kg = Math.round(mine.reduce((s, a) => s + (a.kg ?? 0), 0));
+  const reason = String(reasonIn ?? '').trim() || `Start now from open stock: ${pcs} pcs / ${kg} kg`;
+  let req: { id: number };
+  try {
+    req = await createApprovalRequest({ type: 'STOCK_ALLOCATION', orderId, reason, payload: { allocationIds: rows.map((r) => r.id), pcs, kg } }, user);
+  } catch (e) {
+    await prisma.stockAllocation.updateMany({ where: { id: { in: rows.map((r) => r.id) } }, data: { status: 'WITHDRAWN' } });
+    throw e;
+  }
+  await prisma.stockAllocation.updateMany({ where: { id: { in: rows.map((r) => r.id) } }, data: { approvalRequestId: req.id } });
+  await prisma.execPlanLog.create({ data: { orderId, kind: 'ALLOCATION', status: 'REQUESTED', recipient: 'Puja', refId: req.id, message: `From stock: ${pcs} pcs / ${kg} kg (${rows.length} line(s)) – physical verification pending`, createdByName: user.name } });
+  return { requestId: req.id, lines: rows.length, pcs, kg };
+}
+
+async function cuttingMachine(tx: Tx, sectionKey: string) {
+  const op = cutStep(sectionKey).op;
+  return (await tx.machine.findFirst({ where: { active: true, operation: op }, orderBy: { sortOrder: 'asc' } })) ?? (await tx.machine.findFirst({ where: { active: true, operation: { in: ['CROPPING', 'SHEARING'] } }, orderBy: { sortOrder: 'asc' } }));
+}
+
+/** Applied on Puja's approval: bars reserved to the order (Uncut assigned), cut pieces booked to the mark. */
+export async function applyAllocation(orderId: number, p: Record<string, unknown>, remark: string, admin: AuthUser): Promise<string> {
+  const ids = (Array.isArray(p.allocationIds) ? p.allocationIds : []).map(Number).filter((n) => Number.isInteger(n) && n > 0);
+  return prisma.$transaction(
+    async (tx) => {
+      const rows = await tx.stockAllocation.findMany({ where: { id: { in: ids }, orderId, status: 'PENDING' } });
+      if (!rows.length) throw new UserError('No pending allocation lines.');
+      const done: string[] = [];
+      const skipped: string[] = [];
+      const indentNo = `IND-${orderId}-STOCK`;
+      for (const a of rows) {
+        if (a.sourceKind === 'CUT_PIECE') {
+          const c = await tx.cutPieceStock.findUnique({ where: { id: a.sourceId } });
+          if (!c || !c.active || c.pcs < a.pcs) {
+            skipped.push(`#${a.id} cut piece no longer in stock`);
+            await tx.stockAllocation.update({ where: { id: a.id }, data: { status: 'REJECTED', decidedAt: new Date() } });
+            continue;
+          }
+          const left = c.pcs - a.pcs;
+          await tx.cutPieceStock.update({ where: { id: c.id }, data: { pcs: left, active: left > 0, updatedAt: new Date() } });
+          await tx.editLog.create({ data: { tableName: 'cut_piece_stock', recordId: c.id, fieldName: 'pcs', oldValue: String(c.pcs), newValue: `${left} (${a.pcs} allocated to order ${orderId} mark ${a.markNo}, allocation #${a.id})`, ...auditUser(admin) } });
+          const m = await cuttingMachine(tx, a.sectionKey);
+          if (m) {
+            const pe = await tx.productionEntry.create({ data: { orderId, entryDate: new Date(new Date().toISOString().slice(0, 10) + 'T00:00:00Z'), machineId: m.id, operation: m.operation, markNo: up(a.markNo), pieces: a.pcs, remarks: `From stock (cut piece #${c.id}, allocation #${a.id}) – no cutting done; physical verification pending`, createdById: admin.id, createdByName: admin.name, sectionKey: a.sectionKey, lengthMm: a.cutLengthMm } });
+            await tx.editLog.create({ data: { tableName: 'production_entries', recordId: pe.id, fieldName: 'FROM_STOCK', oldValue: null, newValue: `allocation #${a.id}`, ...auditUser(admin) } });
+          }
+        } else {
+          const s = await tx.rmStoreStock.findUnique({ where: { id: a.sourceId } });
+          if (!s || !s.active || s.qty < a.bars || s.reservedIndentNo || s.notToCut) {
+            skipped.push(`#${a.id} store bar no longer free`);
+            await tx.stockAllocation.update({ where: { id: a.id }, data: { status: 'REJECTED', decidedAt: new Date() } });
+            continue;
+          }
+          const left = s.qty - a.bars;
+          await tx.rmStoreStock.update({ where: { id: s.id }, data: { qty: left, active: left > 0, updatedByName: admin.name } });
+          const res = await tx.rmStoreStock.create({
+            data: {
+              section: s.section,
+              sectionKey: s.sectionKey,
+              lengthMm: s.lengthMm,
+              qty: a.bars,
+              kind: s.kind,
+              forPieceLengthMm: a.cutLengthMm,
+              location: s.location,
+              note: `From stock allocation #${a.id} (store #${s.id}) for ${a.markNo}: grade ${a.grade ?? '–'}${a.heatNo ? `, heat ${a.heatNo}` : ''}${a.nablOpen ? ', NABL TEST TO BE ARRANGED' : ''}; physical verification pending`.slice(0, 500),
+              reservedIndentNo: indentNo,
+              createdByName: admin.name,
+              updatedByName: admin.name,
+            },
+          });
+          await tx.editLog.createMany({
+            data: [
+              { tableName: 'rm_store_stock', recordId: s.id, fieldName: 'qty', oldValue: String(s.qty), newValue: `${left} (${a.bars} reserved to ${indentNo}, allocation #${a.id})`, ...auditUser(admin) },
+              { tableName: 'rm_store_stock', recordId: res.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ reservedIndentNo: indentNo, qty: a.bars, from: s.id, allocation: a.id }), ...auditUser(admin) },
+            ],
+          });
+          await tx.stockAllocation.update({ where: { id: a.id }, data: { reservedStockId: res.id } });
+        }
+        await tx.stockAllocation.update({ where: { id: a.id }, data: { status: 'APPROVED', decidedAt: new Date() } });
+        await tx.editLog.create({ data: { tableName: 'stock_allocations', recordId: a.id, fieldName: 'status', oldValue: 'PENDING', newValue: `APPROVED: ${remark}`, ...auditUser(admin) } });
+        done.push(`${a.markNo} ${a.pcs} pcs`);
+      }
+      const msg = `Approved from stock: ${done.join(', ') || 'none'}${skipped.length ? `; skipped: ${skipped.join(', ')}` : ''}. Physical verification pending until stock take.`;
+      await tx.execPlanLog.create({ data: { orderId, kind: 'ALLOCATION', status: 'APPROVED', recipient: 'Satya', message: msg.slice(0, 1000), reason: remark, createdByName: admin.name } });
+      return msg;
+    },
+    { timeout: 60_000 },
+  );
+}
+
+export async function onSatyaRequestRejected(type: string, orderId: number | null, p: Record<string, unknown>, requestId: number, remark: string, admin: AuthUser) {
+  if (!orderId) return;
+  if (type === 'STOCK_ALLOCATION') {
+    const ids = (Array.isArray(p.allocationIds) ? p.allocationIds : []).map(Number);
+    await prisma.stockAllocation.updateMany({ where: { id: { in: ids }, status: 'PENDING' }, data: { status: 'REJECTED', decidedAt: new Date() } });
+    for (const id of ids) await prisma.editLog.create({ data: { tableName: 'stock_allocations', recordId: id, fieldName: 'status', oldValue: 'PENDING', newValue: `REJECTED: ${remark}`, ...auditUser(admin) } });
+  }
+  await prisma.execPlanLog.create({ data: { orderId, kind: type === 'STOCK_ALLOCATION' ? 'ALLOCATION' : 'REASSIGN', status: 'REJECTED', recipient: 'Satya', refId: requestId, reason: remark, message: `Request #${requestId} rejected – material stays as it was.`, createdByName: admin.name } });
+}
+
+/** Approved "from stock" pieces of an order (RM indent netting). */
+export async function fromStockForOrder(db: Tx | typeof prisma, orderId: number): Promise<{ markNo: string; lengthMm: number; pcs: number }[]> {
+  const rows = await db.stockAllocation.findMany({ where: { orderId, status: 'APPROVED' }, select: { markNo: true, cutLengthMm: true, pcs: true } });
+  return rows.map((r) => ({ markNo: r.markNo, lengthMm: r.cutLengthMm, pcs: r.pcs }));
+}
+
+/** Stock take: add unassigned cut pieces (physical verification pending until checked). */
+export async function addCutPiece(input: Record<string, unknown>, user: AuthUser) {
+  const sectionKey = String(input.sectionKey ?? '').trim().toUpperCase().replace(/\s+/g, '');
+  const lengthMm = Number(input.lengthMm);
+  const pcs = Number(input.pcs);
+  if (!sectionKey) throw new UserError('Section is required.');
+  if (!Number.isInteger(lengthMm) || lengthMm <= 0) throw new UserError('Length (mm) must be a whole number.');
+  if (!Number.isInteger(pcs) || pcs <= 0) throw new UserError('Pieces must be a whole number above 0.');
+  const m = await prisma.sectionMaster.findUnique({ where: { sectionKey }, select: { label: true, grade: true } });
+  if (!m) throw new UserError(`Section ${sectionKey} is not in the section master.`);
+  const t = (k: string, n = 100) => String(input[k] ?? '').trim().slice(0, n) || null;
+  const r = await prisma.cutPieceStock.create({ data: { sectionKey, sectionLabel: m.label, grade: t('grade') ?? m.grade, lengthMm, pcs, partCode: t('partCode')?.toUpperCase() ?? null, markNo: t('markNo')?.toUpperCase() ?? null, heatNo: t('heatNo'), tcRef: t('tcRef'), nablOpen: input.nablOpen === true || input.nablOpen === 'true', physicalVerificationPending: true, location: t('location'), note: t('note', 500), createdByName: user.name } });
+  await prisma.editLog.create({ data: { tableName: 'cut_piece_stock', recordId: r.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ sectionKey, lengthMm, pcs, partCode: r.partCode, markNo: r.markNo }), ...auditUser(user) } });
+  return { id: r.id };
+}
+
+/** Physical verification done (stock take) for a cut piece row. */
+export async function verifyCutPiece(id: number, user: AuthUser) {
+  const c = await prisma.cutPieceStock.findUnique({ where: { id } });
+  if (!c) throw new UserError('Cut piece row not found.');
+  if (!c.physicalVerificationPending) return { id };
+  await prisma.cutPieceStock.update({ where: { id }, data: { physicalVerificationPending: false, updatedAt: new Date() } });
+  await prisma.editLog.create({ data: { tableName: 'cut_piece_stock', recordId: id, fieldName: 'physical_verification_pending', oldValue: 'true', newValue: 'false (verified)', ...auditUser(user) } });
+  return { id };
+}

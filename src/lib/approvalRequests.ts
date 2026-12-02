@@ -2,6 +2,7 @@
 // Admin; Production can only request them. Pure: types, labels and payload validation.
 
 export const REQUEST_TYPES = ['LOT_DECISION', 'NOT_TO_BE_CUT', 'REPLAN', 'SECTION_SUBSTITUTION', 'ORDER_CANCEL', 'QTY_CUT', 'PLAN_SETTINGS', 'MACHINE_CAPACITY', 'INSTRUMENT_ADD'] as const;
+export const REQUEST_TYPES = ['LOT_DECISION', 'NOT_TO_BE_CUT', 'REPLAN', 'SECTION_SUBSTITUTION', 'ORDER_CANCEL', 'QTY_CUT', 'PLAN_SETTINGS', 'STOCK_REASSIGN', 'STOCK_ALLOCATION'] as const;
 export type RequestType = (typeof REQUEST_TYPES)[number];
 
 export const REQUEST_LABELS: Record<RequestType, string> = {
@@ -14,6 +15,9 @@ export const REQUEST_LABELS: Record<RequestType, string> = {
   PLAN_SETTINGS: 'Planning Settings change',
   MACHINE_CAPACITY: 'Machine capacity (section band) change',
   INSTRUMENT_ADD: 'Add instrument to the Lab & Instruments master',
+  // Satya's app (spec 7A / 7D, Puja 02-12-2026): every reassignment and every open-stock allocation needs Puja.
+  STOCK_REASSIGN: 'Reassign material to another order (same part code)',
+  STOCK_ALLOCATION: 'Allocate open stock to an order (immediate start)',
 };
 
 export const REQUEST_STATUS = ['PENDING', 'APPROVED', 'REJECTED', 'WITHDRAWN', 'FAILED'] as const;
@@ -57,6 +61,12 @@ export function payloadProblem(type: RequestType, p: P, orderId: number | null):
       return null;
     case 'INSTRUMENT_ADD':
       if (!posInt(p.instrumentId)) return 'The instrument is missing.';
+    case 'STOCK_REASSIGN':
+      if (!txt(p.markNo) || !posInt(p.toOrderId) || !txt(p.toMarkNo) || !posInt(p.pcs)) return 'Give the mark, the receiving order / mark and the pieces.';
+      if (Number(p.toOrderId) === orderId) return 'The receiving order must be another order.';
+      return null;
+    case 'STOCK_ALLOCATION':
+      if (!Array.isArray(p.allocationIds) || !p.allocationIds.length) return 'No stock allocation to approve.';
       return null;
   }
 }
@@ -76,6 +86,10 @@ export function requestSummary(type: RequestType, p: P): string {
       return `Cancel order (${txt(p.reason)})`;
     case 'QTY_CUT':
       return `Set cancelled (not to be supplied) qty to ${txt(p.mt)} MT`;
+    case 'STOCK_REASSIGN':
+      return `${txt(p.pcs)} pcs ${txt(p.markNo)}${txt(p.partCode) ? ` (${txt(p.partCode)})` : ''} → ${txt(p.toPoNumber) || `order #${txt(p.toOrderId)}`} ${txt(p.toMarkNo)}`;
+    case 'STOCK_ALLOCATION':
+      return `From stock: ${txt(p.pcs)} pcs / ${txt(p.kg)} kg in ${(p.allocationIds as unknown[]).length} line(s) – physical verification pending`;
     case 'PLAN_SETTINGS':
       return `Settings: ${Object.entries((p.changes ?? {}) as P)
         .map(([k, v]) => `${k} = ${String(v)}`)

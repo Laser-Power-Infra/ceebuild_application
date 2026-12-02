@@ -61,7 +61,7 @@ export async function createApprovalRequest(input: Record<string, unknown>, user
     data: {
       type,
       orderId,
-      refTable: type === 'LOT_DECISION' ? 'rm_receipt_lots' : type === 'PLAN_SETTINGS' ? 'plan_settings' : orderId ? 'orders' : null,
+      refTable: type === 'LOT_DECISION' ? 'rm_receipt_lots' : type === 'PLAN_SETTINGS' ? 'plan_settings' : type === 'STOCK_ALLOCATION' ? 'stock_allocations' : orderId ? 'orders' : null,
       refId,
       summary,
       payload: payload as Prisma.InputJsonValue,
@@ -116,6 +116,22 @@ async function apply(type: RequestType, orderId: number | null, p: Record<string
       return applyCapacityBand(Number(p.bandId), admin);
     case 'INSTRUMENT_ADD':
       return applyInstrumentAdd(Number(p.instrumentId), admin);
+    case 'STOCK_REASSIGN': {
+      const { applyReassign } = await import('@/modules/satya/server/reassign');
+      return applyReassign(oid, p, remark, admin);
+    }
+    case 'STOCK_ALLOCATION': {
+      const { applyAllocation } = await import('@/modules/satya/server/openStock');
+      return applyAllocation(oid, p, remark, admin);
+    }
+  }
+}
+
+/** Side effects of a rejection (Satya's app: the material stays with the original order / in stock). */
+async function onRejected(type: string, orderId: number | null, p: Record<string, unknown>, id: number, remark: string, admin: AuthUser) {
+  if (type === 'STOCK_ALLOCATION' || type === 'STOCK_REASSIGN') {
+    const { onSatyaRequestRejected } = await import('@/modules/satya/server/openStock');
+    await onSatyaRequestRejected(type, orderId, p, id, remark, admin);
   }
 }
 
@@ -132,6 +148,7 @@ export async function decideApprovalRequest(id: number, approve: boolean, remark
     await prisma.approvalRequest.update({ where: { id }, data: { status: 'REJECTED' } });
     await onNotApplied(r.type, r.payload, admin);
     await log(prisma, admin, id, 'status', 'PENDING', `REJECTED: ${remark}`);
+    await onRejected(r.type, r.orderId, obj(r.payload), id, remark, admin);
     return { id, status: 'REJECTED' };
   }
   try {

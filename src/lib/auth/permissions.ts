@@ -174,6 +174,10 @@ const NAV_CAPS: Record<string, Capability> = {
   'outside-job': 'production.view',
   'part-codes': 'orders.view',
   'my-orders': 'production.view',
+  'satya-summary': 'production.view',
+  'satya-stages': 'production.view',
+  'satya-qc': 'production.view',
+  'open-stock': 'stock.view',
   'quality-registers': 'registers.view',
   execution: 'registers.view',
   'galv-lots': 'registers.view',
@@ -321,7 +325,8 @@ export function pathCapability(pathname: string): Capability | null {
   return null;
 }
 /** Where a Production user lands instead of a page they may not open. */
-export const PRODUCTION_HOME = '/production/daily';
+// Satya's app Summary (spec 7A): the landing page of the Production role.
+export const PRODUCTION_HOME = '/production/summary';
 
 // ---- machines: fields Production may change (status / availability; rates stay read-only)
 export const MACHINE_STATUS_FIELDS = ['active', 'shiftsPerDay', 'hoursPerShift', 'utilisationPct', 'remarks'] as const;

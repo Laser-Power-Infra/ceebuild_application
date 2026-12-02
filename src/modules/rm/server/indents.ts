@@ -24,6 +24,8 @@ import {
 } from '@/lib/planning/indentView';
 import { assertItemsVerified, audit, loadPlanningInput, lockOrder, nextIndentNo, type Tx } from './common';
 import { routeWithSplit, sectionTotals, type RoutingConfig, type SplitConfig } from '@/lib/planning/supplierRouting';
+import { netFromStock } from '@/lib/satya/openStock';
+import { fromStockForOrder } from '@/modules/satya/server/openStock';
 import { capSectionsToMaxBar } from '@/lib/planning/indentView';
 import { requireVendor, resolveVendorByName } from '@/modules/vendor/server/master';
 
@@ -150,6 +152,13 @@ export async function generateIndent(orderId: number, strategyIn: unknown, remar
   return prisma.$transaction(async (tx) => {
     await lockOrder(tx, orderId);
     const input = await loadPlanningInput(tx, orderId);
+    // Open stock allocated to the order and approved by Puja (spec 7D): "From stock", netted off the indent.
+    const fromStock = netFromStock(input.pieces, await fromStockForOrder(tx, orderId));
+    if (fromStock.netted.length) {
+      input.pieces = fromStock.pieces;
+      input.warnings.push(`From stock: ${fromStock.netted.map((n) => `${n.markNo} ${n.lengthMm} mm × ${n.pcs}`).join(', ')} – netted off this indent (approved open-stock allocation).`);
+      if (!input.pieces.length) throw new UserError('Every piece is covered from stock (approved allocations): nothing to indent.');
+    }
     await assertItemsVerified(tx, input.pieces);
     const ps = await getPlanSettings();
     const rule: SupplierRule = { stepMm: ps.supplierStepMm, maxBarMm: ps.supplierMaxBarMm };
