@@ -3492,6 +3492,10 @@ model ApprovalRegister {
   // qap:<orderQapId>:<rev> | drawing_file:<id> | ad:<drawing file id>
   sourceRef         String?   @map("source_ref")
   supersededById    Int?      @map("superseded_by_id")
+  // WP4 (02-12-2026 r3): Drive copy uploaded through n8n (anyone with link = editor).
+  driveFileId       String?   @map("drive_file_id")
+  driveLink         String?   @map("drive_link")
+  driveLiteLink     String?   @map("drive_lite_link")
   remarks           String?
   createdByName     String?   @map("created_by_name")
   createdAt         DateTime  @default(now()) @map("created_at")
@@ -8039,4 +8043,38 @@ model DrawingGateOverride {
 
   @@index([orderId, markNo])
   @@map("drawing_gate_overrides")
+}
+
+// ===== WP4 AD to Drive + link mail (02-12-2026 r3) =====
+
+/// One upload of assembly drawings to the order Drive folder (n8n "order-drive-upload") + the link mail.
+model AdDriveShare {
+  id             Int       @id @default(autoincrement())
+  orderId        Int       @map("order_id")
+  // REQUESTED | UPLOADED | FAILED
+  status         String    @default("REQUESTED")
+  files          Json      @default("[]")
+  driveFiles     Json?     @map("drive_files")
+  folderId       String?   @map("folder_id")
+  folderUrl      String?   @map("folder_url")
+  error          String?
+  threadId       String?   @map("thread_id")
+  mailTo         String?   @map("mail_to")
+  mailCc         String?   @map("mail_cc")
+  mailSubject    String?   @map("mail_subject")
+  mailBody       String?   @map("mail_body")
+  // NONE | DRAFT | SENT | FAILED
+  mailStatus     String    @default("NONE") @map("mail_status")
+  mailNote       String?   @map("mail_note")
+  mailMessageId  String?   @map("mail_message_id")
+  mailSentAt     DateTime? @map("mail_sent_at") @db.Timestamptz(6)
+  mailSentByName String?   @map("mail_sent_by_name")
+  requestedByName String?  @map("requested_by_name")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  deletedAt      DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@index([orderId, id])
+  @@index([status])
+  @@map("ad_drive_shares")
 }

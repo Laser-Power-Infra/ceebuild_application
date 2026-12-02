@@ -10,6 +10,7 @@ import { assemblyWorkspaceAction, confirmSupplyAction, generateAssemblyDrawingsA
 import { Badge } from '@/modules/rm/ui/parts';
 import type { AdFileView, AssemblyWorkspace } from '../server/service';
 import { SheetTagger } from './SheetTagger';
+import { AdDrivePanel } from './AdDrivePanel';
 
 const kg = (n: number | null | undefined) => (n === null || n === undefined ? '–' : n.toLocaleString('en-IN', { maximumFractionDigits: 1 }));
 const mb = (b: number | null | undefined) => (b ? `${(b / 1048576).toFixed(b < 1048576 ? 2 : 1)} MB` : '');
@@ -49,6 +50,7 @@ export function AssemblyDrawingsPanel({ orderId, role }: { orderId: number; role
   const [tagging, setTagging] = useState(false);
   const [sending, setSending] = useState(false);
   const [showLines, setShowLines] = useState(false);
+  const [tick, setTick] = useState(0);
   const edit = can(role, 'drawings.edit');
 
   const load = useCallback(async () => {
@@ -160,6 +162,7 @@ export function AssemblyDrawingsPanel({ orderId, role }: { orderId: number; role
           </table>
         </div>
       )}
+      {ws.prefixes.some((p) => p.current) && <AdDrivePanel orderId={orderId} edit={edit} prefixes={ws.prefixes.filter((p) => p.current).map((p) => p.prefix)} refreshKey={tick} />}
       <button type="button" className="self-start text-[11px] text-blue-700 underline" onClick={() => setShowLines(!showLines)}>
         {showLines ? 'Hide' : 'Show'} part numbers ({ws.lines.length} BOM lines{unassigned.length ? `, ${unassigned.length} without assembly` : ''}{held.length ? `, ${held.length} on disclaimer hold` : ''})
       </button>
@@ -173,6 +176,7 @@ export function AssemblyDrawingsPanel({ orderId, role }: { orderId: number; role
           onDone={(n) => {
             setSending(false);
             setMsg(`${n} drawing(s) logged as sent in the approval register (Documents for approval).`);
+            setTick((x) => x + 1);
             void load();
           }}
         />

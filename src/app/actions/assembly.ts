@@ -61,3 +61,37 @@ export async function supplyHoldAction(orderId: unknown) {
     return supplyHoldFor(toId(orderId, 'order'));
   });
 }
+
+// ---- WP4: ADs to Drive (n8n) + link mail on the order's Drawings thread
+export async function adDriveStateAction(orderId: unknown) {
+  return read(async () => {
+    await assertCan('orders.view');
+    const { adDriveState } = await import('@/modules/assembly/server/drive');
+    return adDriveState(toId(orderId, 'order'));
+  });
+}
+
+export async function requestAdDriveUploadAction(orderId: unknown, input: unknown) {
+  const { requestAdDriveUpload } = await import('@/modules/assembly/server/drive');
+  return write((user) => requestAdDriveUpload(toId(orderId, 'order'), obj(input), user), { ...editors, fallback: 'Could not upload to Drive' });
+}
+
+export async function updateAdMailDraftAction(id: unknown, input: unknown) {
+  const { updateAdMailDraft } = await import('@/modules/assembly/server/drive');
+  return write((user) => updateAdMailDraft(toId(id, 'upload'), obj(input), user), editors);
+}
+
+export async function sendAdMailAction(id: unknown) {
+  const { sendAdMail } = await import('@/modules/assembly/server/drive');
+  return write((user) => sendAdMail(toId(id, 'upload'), {}, user), { ...editors, fallback: 'Could not send the mail' });
+}
+
+export async function markAdMailSentAction(id: unknown) {
+  const { markAdMailSent } = await import('@/modules/assembly/server/drive');
+  return write((user) => markAdMailSent(toId(id, 'upload'), user), editors);
+}
+
+export async function removeAdDriveShareAction(id: unknown) {
+  const { removeAdDriveShare } = await import('@/modules/assembly/server/drive');
+  return write((user) => removeAdDriveShare(toId(id, 'upload'), user), editors);
+}
