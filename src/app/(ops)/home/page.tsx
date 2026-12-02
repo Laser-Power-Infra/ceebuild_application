@@ -2,6 +2,8 @@ import { can } from '@/lib/auth/permissions';
 import { pageRequires } from '@/lib/useCanEdit';
 import { cockpitData } from '@/modules/cockpit/server/cockpit';
 import { CockpitPage } from '@/modules/cockpit/ui/CockpitPage';
+import { startNowTile } from '@/modules/satya/server/openStock';
+import { StartNowTile } from '@/modules/satya/ui/OpenStockPage';
 
 export const metadata = { title: 'Home · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -11,6 +13,12 @@ export default async function Page() {
   const role = await pageRequires('overview.view');
   const money = can(role, 'money.view');
   const admin = role === 'Admin';
-  const data = await cockpitData({ money, admin });
-  return <CockpitPage data={data} admin={admin} />;
+  const [data, startNow] = await Promise.all([cockpitData({ money, admin }), startNowTile()]);
+  return (
+    <>
+      {/* Open stock for immediate start (spec 7D, Puja 02-12-2026) */}
+      <StartNowTile summary={startNow} />
+      <CockpitPage data={data} admin={admin} />
+    </>
+  );
 }

@@ -96,6 +96,11 @@ export const NAV_GROUPS: NavGroup[] = [
     key: 'factory',
     label: 'Factory',
     items: [
+      // Satya's app (spec 7A, Puja 01-12-2026): Summary | Production | QC; Summary is the Production role's landing page.
+      { key: 'satya-summary', label: 'Summary (stock & orders)', icon: Gauge, href: '/production/summary', sub: "Satya's app" },
+      { key: 'satya-stages', label: 'Production (stages)', icon: Factory, href: '/production/stages', sub: "Satya's app" },
+      { key: 'satya-qc', label: 'QC (order-wise)', icon: ClipboardCheck, href: '/production/qc', sub: "Satya's app" },
+      { key: 'open-stock', label: 'Open stock – start now', icon: Layers, href: '/production/open-stock', sub: "Satya's app" },
       { key: 'my-orders', label: 'My orders (in production)', icon: Package, href: '/orders', roles: ['Production'] },
       { key: 'production-plan', label: 'Machine Plan', icon: Cog, href: '/planning/production', sub: 'Plan' },
       { key: 'daily-plan', label: 'Daily Plan', icon: ClipboardList, href: '/production/plan', sub: 'Plan' },

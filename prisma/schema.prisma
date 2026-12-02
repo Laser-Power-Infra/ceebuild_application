@@ -4272,3 +4272,188 @@ model InspectionReplyLog {
   @@index([requestKey])
   @@map("inspection_reply_log")
 }
+
+// ===== SATYA PRODUCTION APP + OPEN STOCK (02-12-2026) =====
+// Spec 7A (Satya's app: Summary | Production | QC) and 7D "Open stock for immediate start".
+// Migration 20261203010000_satya_production_app.
+
+/// Interim settings (key / value rows); pending_input = waiting for Puja's confirmation.
+model SatyaSetting {
+  key           String   @id
+  value         String
+  label         String
+  pendingInput  Boolean  @default(false) @map("pending_input")
+  note          String?
+  updatedByName String?  @map("updated_by_name")
+  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("satya_settings")
+}
+
+/// Per-order execution settings (inspection trigger vehicle load).
+model OrderExecSetting {
+  orderId       Int      @id @map("order_id")
+  vehicleLoadMt Decimal? @map("vehicle_load_mt") @db.Decimal(8, 3)
+  updatedByName String?  @map("updated_by_name")
+  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("order_exec_settings")
+}
+
+/// Order execution plan log: INSPECTION_NOTICE | REASSIGN | ALLOCATION.
+model ExecPlanLog {
+  id            Int      @id @default(autoincrement())
+  orderId       Int      @map("order_id")
+  kind          String
+  loadNo        Int?     @map("load_no")
+  readyKg       Decimal? @map("ready_kg") @db.Decimal(16, 3)
+  recipient     String?
+  // SENT | WOULD_SEND | HELD | FAILED | REQUESTED | APPROVED | REJECTED
+  status        String
+  reason        String?
+  message       String?
+  refId         Int?     @map("ref_id")
+  createdByName String?  @map("created_by_name")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@index([orderId, kind], map: "exec_plan_log_order_idx")
+  @@map("exec_plan_log")
+}
+
+/// "Plan a stage" card (every stage): machine (machine stages) + operator (in-house or contractor).
+model StageCard {
+  id                  Int       @id @default(autoincrement())
+  cardNo              String    @unique @map("card_no")
+  // CUTTING | HOLING | BENDING | WELDING | MARKING | STAGE_INSPECTION | GALVANISING | POST_GALV
+  stage               String
+  operation           String?
+  machineId           Int?      @map("machine_id")
+  machineCode         String?   @map("machine_code")
+  // INHOUSE | CONTRACTOR
+  operatorKind        String    @map("operator_kind")
+  operatorName        String    @map("operator_name")
+  contractorPartyId   Int?      @map("contractor_party_id")
+  contractorRatePerKg Decimal?  @map("contractor_rate_per_kg") @db.Decimal(12, 2)
+  planId              Int?      @map("plan_id")
+  galvChallanId       Int?      @map("galv_challan_id")
+  // OPEN | CLOSED
+  status              String    @default("OPEN")
+  note                String?
+  cardDate            DateTime  @default(now()) @map("card_date") @db.Date
+  createdById         Int?      @map("created_by_id")
+  createdByName       String?   @map("created_by_name")
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  closedAt            DateTime? @map("closed_at") @db.Timestamptz(6)
+  deletedAt           DateTime? @map("deleted_at") @db.Timestamptz(6)
+  deletedReason       String?   @map("deleted_reason")
+
+  lines   StageCardLine[]
+  entries StageCardEntry[]
+
+  @@index([stage, status], map: "stage_cards_stage_idx")
+  @@index([machineId], map: "stage_cards_machine_idx")
+  @@map("stage_cards")
+}
+
+model StageCardLine {
+  id           Int       @id @default(autoincrement())
+  cardId       Int       @map("card_id")
+  card         StageCard @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  orderId      Int       @map("order_id")
+  markNo       String    @map("mark_no")
+  // production_card_line.card_line_id (machine stages after cutting)
+  cardLineId   Int?      @map("card_line_id")
+  sectionKey   String?   @map("section_key")
+  sectionLabel String?   @map("section_label")
+  lengthMm     Int?      @map("length_mm")
+  partCode     String?   @map("part_code")
+  plannedPcs   Int       @map("planned_pcs")
+  donePcs      Int       @default(0) @map("done_pcs")
+  unitWtKg     Decimal?  @map("unit_wt_kg") @db.Decimal(14, 3)
+
+  entries StageCardEntry[]
+
+  @@index([cardId], map: "stage_card_lines_card_idx")
+  @@index([orderId, markNo], map: "stage_card_lines_order_idx")
+  @@map("stage_card_lines")
+}
+
+model StageCardEntry {
+  id                  Int           @id @default(autoincrement())
+  cardId              Int           @map("card_id")
+  card                StageCard     @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  lineId              Int           @map("line_id")
+  line                StageCardLine @relation(fields: [lineId], references: [id], onDelete: Cascade)
+  entryDate           DateTime      @map("entry_date") @db.Date
+  shift               String?
+  qty                 Int
+  kg                  Decimal?      @db.Decimal(14, 3)
+  operatorName        String?       @map("operator_name")
+  productionEntriesId Int?          @map("production_entries_id")
+  ref                 String?
+  createdById         Int?          @map("created_by_id")
+  createdByName       String?       @map("created_by_name")
+  createdAt           DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([cardId], map: "stage_card_entries_card_idx")
+  @@map("stage_card_entries")
+}
+
+/// Unassigned cut pieces ("Cut not assigned"; stock take / overrun pieces).
+model CutPieceStock {
+  id                          Int      @id @default(autoincrement())
+  sectionKey                  String   @map("section_key")
+  sectionLabel                String?  @map("section_label")
+  grade                       String?
+  lengthMm                    Int      @map("length_mm")
+  pcs                         Int
+  partCode                    String?  @map("part_code")
+  markNo                      String?  @map("mark_no")
+  fromOrderId                 Int?     @map("from_order_id")
+  heatNo                      String?  @map("heat_no")
+  tcRef                       String?  @map("tc_ref")
+  nablOpen                    Boolean  @default(false) @map("nabl_open")
+  physicalVerificationPending Boolean  @default(true) @map("physical_verification_pending")
+  location                    String?
+  note                        String?
+  active                      Boolean  @default(true)
+  createdByName               String?  @map("created_by_name")
+  createdAt                   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                   DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@index([sectionKey], map: "cut_piece_stock_section_idx")
+  @@map("cut_piece_stock")
+}
+
+/// Open stock allocated to an order's uncovered BOM pieces (Puja approves once per order).
+model StockAllocation {
+  id                          Int       @id @default(autoincrement())
+  orderId                     Int       @map("order_id")
+  // FREE_BAR | OFFCUT (rm_store_stock) | CUT_PIECE (cut_piece_stock)
+  sourceKind                  String    @map("source_kind")
+  sourceId                    Int       @map("source_id")
+  sectionKey                  String    @map("section_key")
+  sourceLengthMm              Int       @map("source_length_mm")
+  bars                        Int
+  bomPieceId                  Int?      @map("bom_piece_id")
+  markNo                      String    @map("mark_no")
+  partCode                    String?   @map("part_code")
+  cutLengthMm                 Int       @map("cut_length_mm")
+  pcs                         Int
+  kg                          Decimal?  @db.Decimal(14, 3)
+  grade                       String?
+  heatNo                      String?   @map("heat_no")
+  nablOpen                    Boolean   @default(false) @map("nabl_open")
+  physicalVerificationPending Boolean   @default(true) @map("physical_verification_pending")
+  // PENDING | APPROVED | REJECTED | WITHDRAWN
+  status                      String    @default("PENDING")
+  approvalRequestId           Int?      @map("approval_request_id")
+  reservedStockId             Int?      @map("reserved_stock_id")
+  createdByName               String?   @map("created_by_name")
+  createdAt                   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  decidedAt                   DateTime? @map("decided_at") @db.Timestamptz(6)
+
+  @@index([orderId, status], map: "stock_allocations_order_idx")
+  @@map("stock_allocations")
+}
