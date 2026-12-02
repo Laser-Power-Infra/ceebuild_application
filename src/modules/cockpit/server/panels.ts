@@ -8,6 +8,7 @@ import type { ActionBase, FollowBase } from './extras';
 import { enquiryReminders } from '@/modules/enquiry/server/intake';
 import { erpIndentOverdue } from '@/modules/rm/server/erpLink';
 import { followUpCategory } from '@/lib/cockpit/followupCategory';
+import { informedRiskKeys } from './completionHistory';
 
 const sql = Prisma.sql;
 
@@ -324,9 +325,14 @@ export async function listActions(
       money: FLAG_ACTIONS[f.code].money,
     }));
 
-  // Red deliveries appear here too (msg 12).
+  // Red deliveries appear here too (msg 12). A revised date told to the client that covers the
+  // forecast (order Overview, order_revised_dates) closes "inform client"; RM still needs expediting.
+  const informed = await informedRiskKeys(risks).catch((e) => {
+    console.error('[cockpit] revised dates', e);
+    return new Set<string>();
+  });
   const fromRisk: Base[] = risks
-    .filter((r) => r.status === 'red')
+    .filter((r) => r.status === 'red' && (r.stage === 'RM' || !informed.has(r.key)))
     .map((r) => ({
       key: `risk:${r.key}`,
       orderId: r.orderId,

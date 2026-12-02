@@ -132,4 +132,6 @@ export interface OrderInspectionView {
   /** The order's QAP checkpoints (empty = no QAP) and its notice days (QAP 8.1). */
   qapCheckpoints?: { sl: string; kind: string; title: string; releasedDate: string | null }[];
   qapNoticeDays?: number | null;
+  /** Projected readiness from the production plan / RM promised date + factory lead (02-12-2026 r3) and the date the call is due. */
+  projectedReadiness?: { lot: string; readyFrom: string; readyTo: string; basis: 'RM' | 'FORECAST'; note: string; callDue: string } | null;
 }

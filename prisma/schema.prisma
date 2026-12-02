@@ -8851,3 +8851,72 @@ model InspectionNomination {
   @@index([orderId], map: "inspection_nominations_order_idx")
   @@map("inspection_nominations")
 }
+
+// ===== COMPLETION DATE HISTORY + INSPECTION CALL DUE (02-12-2026 r3) =====
+// Daily snapshot of the expected completion date per order / delivery lot (scheduler job
+// completion-forecast-snapshot), with the projected inspection readiness (GAPS_m14 WP1 / WP5).
+model OrderForecastHistory {
+  id           Int       @id @default(autoincrement())
+  snapDate     DateTime  @map("snap_date") @db.Date
+  orderId      Int       @map("order_id")
+  // o<orderId> = Full PO, di<id> = a dispatch instruction lot (same keys as Home → Deliveries at risk).
+  lotKey       String    @map("lot_key")
+  lotLabel     String    @map("lot_label")
+  dueDate      DateTime? @map("due_date") @db.Date
+  forecastDate DateTime  @map("forecast_date") @db.Date
+  slipDays     Int?      @map("slip_days")
+  riskStatus   String    @map("risk_status")
+  causingStage String?   @map("causing_stage")
+  stageNote    String?   @map("stage_note")
+  readyFrom    DateTime? @map("ready_from") @db.Date
+  readyTo      DateTime? @map("ready_to") @db.Date
+  readyBasis   String?   @map("ready_basis")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([orderId, lotKey, snapDate])
+  @@index([snapDate])
+  @@map("order_forecast_history")
+}
+
+// Revised completion date told to the client (date, ref mail, who). Recording one that covers the
+// forecast closes the cockpit action "inform client of revised date". Soft delete.
+model OrderRevisedDate {
+  id             Int       @id @default(autoincrement())
+  orderId        Int       @map("order_id")
+  lotKey         String    @map("lot_key")
+  lotLabel       String?   @map("lot_label")
+  revisedDate    DateTime  @map("revised_date") @db.Date
+  informedOn     DateTime  @map("informed_on") @db.Date
+  forecastAtTime DateTime? @map("forecast_at_time") @db.Date
+  dueAtTime      DateTime? @map("due_at_time") @db.Date
+  refMail        String?   @map("ref_mail")
+  toldTo         String?   @map("told_to")
+  remarks        String?
+  toldById       Int?      @map("told_by_id")
+  toldByName     String    @map("told_by_name")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt      DateTime? @map("deleted_at") @db.Timestamptz(6)
+  deletedByName  String?   @map("deleted_by_name")
+  deleteReason   String?   @map("delete_reason")
+
+  @@index([orderId])
+  @@map("order_revised_dates")
+}
+
+model CompletionDateSettings {
+  id                    Int      @id @default(1)
+  // Satya needs 20-25 days after material receipt (inspection mail 28-11 §1).
+  factoryLeadMinDays    Int      @default(20) @map("factory_lead_min_days")
+  factoryLeadMaxDays    Int      @default(25) @map("factory_lead_max_days")
+  // Raise "Inspection call due" from the projected readiness even without a call draft.
+  callDueFromProjection Boolean  @default(true) @map("call_due_from_projection")
+  // A snapshot older than this is not used for the call-due flag.
+  snapshotStaleDays     Int      @default(3) @map("snapshot_stale_days")
+  // Overview history: days shown and the smallest move listed.
+  historyDays           Int      @default(120) @map("history_days")
+  minShiftDays          Int      @default(1) @map("min_shift_days")
+  updatedByName         String?  @map("updated_by_name")
+  updatedAt             DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("completion_date_settings")
+}

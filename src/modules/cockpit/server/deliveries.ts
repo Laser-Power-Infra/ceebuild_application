@@ -48,6 +48,8 @@ export async function deliveriesAtRisk(
   galvTurnaroundDays: number | null,
   diAlertDays: number,
   today: string,
+  /** includeNoDue (completion history / inspection readiness, 02-12-2026 r3): also forecast lots without a due date (status grey). */
+  opts: { includeNoDue?: boolean } = {},
 ): Promise<{ risks: DeliveryRisk[]; noDueDate: number }> {
   const closed = Prisma.join([...CLOSED_STATUSES, 'Dispatched', 'Billed']);
   const rows = await prisma.$queryRaw<Row[]>(sql`
@@ -109,7 +111,7 @@ export async function deliveriesAtRisk(
     for (const lot of lots) {
       if (!lot.due) {
         noDueDate++;
-        continue;
+        if (!opts.includeNoDue) continue;
       }
       if (ordered > 0 && balance <= 0.5) continue;
       const cap = (n: number) => (lot.lot === 'Full PO' ? n : Math.min(n, lot.kg));

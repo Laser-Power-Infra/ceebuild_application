@@ -33,6 +33,8 @@ import { qapCallContext, syncCheckpointFromCall } from '@/modules/qap/server/cal
 import { orderQaFlags } from '@/modules/qa/server/service';
 import { blockingFlagsForCall, groupByLot } from '@/lib/qa/flags';
 import type { CallLineView, CallView, OrderInspectionFields, OrderInspectionView } from '../types';
+import { latestSnapshotReadiness, projectedReadinessForOrder } from '@/modules/cockpit/server/completionHistory';
+import { callDueDate } from '@/lib/cockpit/readiness';
 
 type Tx = Prisma.TransactionClient;
 type Db = Tx | typeof prisma;
@@ -285,7 +287,7 @@ async function assertNothingToArrange(db: Db, orderId: number, marks: string[]) 
 }
 
 export async function getOrderInspection(orderId: number): Promise<OrderInspectionView> {
-  const [o, settings, facts, planningNo, qa, qap, qapCtx] = await Promise.all([
+  const [o, settings, facts, planningNo, qa, qap, qapCtx, projected] = await Promise.all([
     loadOrder(orderId),
     getInspectionSettings(),
     loadOrderFacts(prisma, orderId),
@@ -293,6 +295,10 @@ export async function getOrderInspection(orderId: number): Promise<OrderInspecti
     orderQaFlags(prisma, orderId),
     qapStatusForOrder(orderId),
     qapCallContext(prisma, orderId),
+    projectedReadinessForOrder(orderId).catch((e) => {
+      console.error('[inspection] projected readiness', e);
+      return null;
+    }),
   ]);
   const marks = readyByMark({ bom: facts.bom, stage: facts.stage, galvIn: facts.galvIn, called: calledRows(facts), fabricated: facts.fabricated }).map((m) => {
     const pi = partFor(facts.parts, orderId, m.markNo);
@@ -336,6 +342,7 @@ export async function getOrderInspection(orderId: number): Promise<OrderInspecti
     qapNoticeDays: qapCtx?.noticeDays ?? null,
     n8nConfigured: n8nConfigured(),
     toBeArranged: groupByLot(qa.flags),
+    projectedReadiness: projected ? { ...projected, callDue: callDueDate(projected.readyFrom, o.inspectionLeadDays ?? settings.defaultLeadDays) } : null,
   };
 }
 
@@ -458,7 +465,9 @@ export async function createCall(orderId: number, input: Input, user: AuthUser) 
     const lines = await buildLines(orderId, input.lines, facts);
     const today = todayIst();
     const leadDays = o.inspectionLeadDays ?? settings.defaultLeadDays;
-    const readiness = (optDate(input.readinessDate, 'Readiness date') && String(input.readinessDate)) || today;
+    // Blank = the projected readiness of the latest completion-forecast snapshot (02-12-2026 r3), else today.
+    const snapReady = await latestSnapshotReadiness(orderId).catch(() => null);
+    const readiness = (optDate(input.readinessDate, 'Readiness date') && String(input.readinessDate)) || (snapReady && snapReady > today ? snapReady : today);
     // Earliest date the client can come: readiness, and not before today + lead days.
     const earliest = addDays(today, leadDays);
     const proposed = (optDate(input.proposedDate, 'Proposed inspection date') && String(input.proposedDate)) || (readiness > earliest ? readiness : earliest);
