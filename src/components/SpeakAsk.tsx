@@ -1,7 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { HelpCircle, Loader2, MessageCircleQuestion, Square, Volume2, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { HelpCircle, Square, Volume2 } from 'lucide-react';
 import { cleanText, scrubMoney, speakable } from '@/lib/ai/askAbout';
 
 /**
@@ -10,19 +10,27 @@ import { cleanText, scrubMoney, speakable } from '@/lib/ai/askAbout';
  *  - <SpeakAskLayer> (mounted once in OpsShell): hovering / focusing a heading, panel, table row, tab or
  *    any element with `data-speak` shows a small toolbar (speaker, ask) next to it – no page needs editing.
  *  - <SpeakAskButtons> for a fixed place (panel / card headers): same two buttons for given text.
- * Reading uses the browser's speechSynthesis (en-IN, click again to stop). Asking sends the element's
- * visible text + page title to /api/ai/explain/ask; money is scrubbed when the role may not see it.
+ * Reading uses the browser's speechSynthesis (EN / HI / BN, click again to stop).
+ * "Ask about this" (02-12-2026, spec 7D) opens the Ask Ceebuild side panel with the element's visible
+ * text (or the text selected inside it) as selection context – askAssistant(); guided mode maps it to
+ * the role's quick questions, AI mode (Admin with the toggle on) answers it. Money is scrubbed for roles
+ * without money.view before it leaves the page (and again on the server).
  */
 
 const TARGETS = 'h1, h2, h3, h4, [data-speak], tbody tr, [role="tab"], li, section, [class*="rounded-xl"][class*="border"]';
 const STORE_OFF = 'ceebuild.speakAsk.off';
+export const ASK_EVENT = 'ceebuild:ask';
+export type AskDetail = { text: string; page: string; title: string };
 
 let speakingId: string | null = null;
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach((f) => f());
 
-/** Read `text` aloud (en-IN, or `lang` e.g. bn-IN / hi-IN for the lot test manual); calling again with the same id stops it. */
-export function toggleSpeak(id: string, text: string, lang = 'en-IN') {
+/** BCP-47 voice language for the app's EN / HI / BN choice. */
+export const speechLang = (lang: string) => (lang === 'hi' ? 'hi-IN' : lang === 'bn' ? 'bn-IN' : 'en-IN');
+
+/** Read `text` aloud (default en-IN); calling again with the same id stops it. */
+export function toggleSpeak(id: string, text: string, lang = 'en-IN', rate = 0.95) {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
   const synth = window.speechSynthesis;
   const same = speakingId === id;
@@ -33,9 +41,9 @@ export function toggleSpeak(id: string, text: string, lang = 'en-IN') {
   const u = new SpeechSynthesisUtterance(lang.startsWith('en') ? speakable(text) : text);
   u.lang = lang;
   const base = lang.slice(0, 2);
-  const voice = synth.getVoices().find((v) => v.lang.replace('_', '-') === lang) ?? synth.getVoices().find((v) => v.lang.startsWith(base));
+  const voice = synth.getVoices().find((v) => v.lang.replace('_', '-') === lang) ?? synth.getVoices().find((v) => v.lang.startsWith(base)) ?? synth.getVoices().find((v) => v.lang.startsWith('en'));
   if (voice) u.voice = voice;
-  u.rate = 0.95;
+  u.rate = rate;
   u.onend = u.onerror = () => {
     if (speakingId === id) {
       speakingId = null;
@@ -57,90 +65,15 @@ export function useSpeaking(id: string) {
   return on;
 }
 
-async function askAbout(text: string, money: boolean, question?: string): Promise<string> {
-  const res = await fetch('/api/ai/explain/ask', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text: money ? cleanText(text) : scrubMoney(cleanText(text)), page: window.location.pathname, title: document.title, question }),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (res.status === 401) throw new Error('Sign in to ask the AI.');
-  if (!res.ok) throw new Error(data.error || 'The AI did not answer.');
-  return String(data.answer ?? '');
+/** Open the Ask Ceebuild panel with `text` as selection context (the panel listens for ASK_EVENT). */
+export function askAssistant(text: string, money: boolean) {
+  if (typeof window === 'undefined') return;
+  const t = cleanText(text, 3000);
+  const detail: AskDetail = { text: money ? t : scrubMoney(t), page: window.location.pathname + window.location.search, title: document.title };
+  window.dispatchEvent(new CustomEvent<AskDetail>(ASK_EVENT, { detail }));
 }
 
-/** Popover with the AI's answer (and a follow-up question box). */
-function AnswerPopover({ text, money, anchor, onClose }: { text: string; money: boolean; anchor: { top: number; left: number }; onClose: () => void }) {
-  const [answer, setAnswer] = useState('');
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(true);
-  const [q, setQ] = useState('');
-  const ask = useCallback(
-    async (question?: string) => {
-      setBusy(true);
-      setError('');
-      try {
-        setAnswer(await askAbout(text, money, question));
-      } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
-      } finally {
-        setBusy(false);
-      }
-    },
-    [text, money],
-  );
-  useEffect(() => {
-    void ask();
-  }, [ask]);
-  const top = Math.min(anchor.top, window.innerHeight - 320);
-  const left = Math.max(8, Math.min(anchor.left, window.innerWidth - 376));
-  return (
-    <div
-      role="dialog"
-      aria-label="Ask about this"
-      data-speakask-ui
-      className="fixed z-[60] w-[min(360px,calc(100vw-16px))] rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-800 shadow-xl"
-      style={{ top: Math.max(8, top), left }}
-    >
-      <div className="mb-1 flex items-center gap-2">
-        <MessageCircleQuestion className="h-4 w-4 text-blue-600" />
-        <b className="flex-1">Ask about this</b>
-        {answer && (
-          <SpeakButton id="answer" text={answer} />
-        )}
-        <button type="button" onClick={onClose} aria-label="Close" className="rounded p-1 hover:bg-slate-100">
-          <X className="h-3.5 w-3.5" />
-        </button>
-      </div>
-      <p className="mb-2 line-clamp-2 text-[11px] text-slate-500" title={cleanText(text, 500)}>
-        {cleanText(text, 160)}
-      </p>
-      {busy ? (
-        <p className="flex items-center gap-1 text-slate-500">
-          <Loader2 className="h-3.5 w-3.5 animate-spin" /> Thinking…
-        </p>
-      ) : error ? (
-        <p className="text-rose-700">{error}</p>
-      ) : (
-        <p className="max-h-60 overflow-auto whitespace-pre-wrap">{answer}</p>
-      )}
-      <form
-        className="mt-2 flex gap-1"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (q.trim()) void ask(q.trim());
-        }}
-      >
-        <input className="flex-1 rounded-md border border-slate-300 px-2 py-1" placeholder="Ask a follow-up question" value={q} onChange={(e) => setQ(e.target.value)} />
-        <button type="submit" disabled={busy || !q.trim()} className="rounded-md bg-blue-600 px-2 py-1 font-semibold text-white disabled:opacity-50">
-          Ask
-        </button>
-      </form>
-    </div>
-  );
-}
-
-function SpeakButton({ id, text, className = '' }: { id: string; text: string | (() => string); className?: string }) {
+export function SpeakButton({ id, text, className = '', lang = 'en-IN' }: { id: string; text: string | (() => string); className?: string; lang?: string }) {
   const on = useSpeaking(id);
   return (
     <button
@@ -148,7 +81,7 @@ function SpeakButton({ id, text, className = '' }: { id: string; text: string | 
       data-speakask-ui
       onClick={(e) => {
         e.stopPropagation();
-        toggleSpeak(id, typeof text === 'function' ? text() : text);
+        toggleSpeak(id, typeof text === 'function' ? text() : text, lang);
       }}
       title={on ? 'Stop reading' : 'Read aloud'}
       aria-label={on ? 'Stop reading' : 'Read aloud'}
@@ -162,25 +95,18 @@ function SpeakButton({ id, text, className = '' }: { id: string; text: string | 
 
 /** Speaker + "Ask about this" for a fixed place (panel / card headers). `getText` returns the visible text. */
 export function SpeakAskButtons({ id, getText, money }: { id: string; getText: () => string; money: boolean }) {
-  const [anchor, setAnchor] = useState<{ top: number; left: number } | null>(null);
-  const [text, setText] = useState('');
   return (
     <span className="inline-flex items-center" data-speakask-ui>
       <SpeakButton id={id} text={getText} />
       <button
         type="button"
-        title="Ask about this"
-        aria-label="Ask about this"
-        onClick={(e) => {
-          const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-          setText(getText());
-          setAnchor({ top: r.bottom + 4, left: r.left - 300 });
-        }}
+        title="Ask assistant about this"
+        aria-label="Ask assistant about this"
+        onClick={() => askAssistant(getText(), money)}
         className="rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
       >
         <HelpCircle className="h-3.5 w-3.5" />
       </button>
-      {anchor && <AnswerPopover text={text} money={money} anchor={anchor} onClose={() => setAnchor(null)} />}
     </span>
   );
 }
@@ -194,11 +120,18 @@ function elementText(el: HTMLElement): string {
   return cleanText(`${clone.innerText || clone.textContent || ''} ${values.join(' ')}`, 4000);
 }
 
+/** Text the user selected inside `el`, else the element's visible text. */
+function selectedOrElementText(el: HTMLElement): string {
+  const sel = typeof window !== 'undefined' ? window.getSelection() : null;
+  const s = sel?.toString().trim();
+  if (s && sel?.anchorNode && el.contains(sel.anchorNode)) return cleanText(s, 3000);
+  return elementText(el);
+}
+
 /** One floating toolbar for the whole page: appears next to the hovered / focused element. */
 export function SpeakAskLayer({ money }: { money: boolean }) {
   const [off, setOff] = useState(false);
   const [target, setTarget] = useState<{ el: HTMLElement; top: number; left: number } | null>(null);
-  const [ask, setAsk] = useState<{ text: string; top: number; left: number } | null>(null);
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -263,19 +196,18 @@ export function SpeakAskLayer({ money }: { money: boolean }) {
           style={{ top: target.top, left: target.left }}
           onMouseEnter={() => hideTimer.current && clearTimeout(hideTimer.current)}
         >
-          <SpeakButton id="layer" text={() => elementText(target.el)} />
+          <SpeakButton id="layer" text={() => selectedOrElementText(target.el)} />
           <button
             type="button"
-            title="Ask about this"
-            aria-label="Ask about this"
-            onClick={() => setAsk({ text: elementText(target.el), top: target.top + 28, left: target.left - 300 })}
+            title="Ask assistant about this"
+            aria-label="Ask assistant about this"
+            onClick={() => askAssistant(selectedOrElementText(target.el), money)}
             className="rounded p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
           >
             <HelpCircle className="h-3.5 w-3.5" />
           </button>
         </div>
       )}
-      {ask && <AnswerPopover text={ask.text} money={money} anchor={ask} onClose={() => setAsk(null)} />}
       <button
         type="button"
         data-speakask-ui

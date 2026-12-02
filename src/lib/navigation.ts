@@ -10,6 +10,7 @@ import {
   UserCog,
   FileCheck,
   Archive,
+  Bot,
   Building,
   Calculator,
   ClipboardCheck,
@@ -195,6 +196,10 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: 'approval-matrix', label: 'Approval Matrix (authority)', icon: FileCheck, href: '/admin/approval-matrix', sub: 'Controls' },
       { key: 'audit', label: 'Audit Trail & Protection', icon: History, href: '/admin/audit', sub: 'Controls' },
       { key: 'leakage', label: 'Leakage & Control Checks', icon: Gauge, href: '/admin/leakage', sub: 'Controls' },
+      // Ask Ceebuild assistant (spec 7D, 02-12-2026): admin queue / FAQ / AI access / usage, Minmoy's backlog, release notes.
+      { key: 'assistant-admin', label: 'Ask Ceebuild – queue, FAQ, AI', icon: Bot, href: '/admin/assistant', roles: ['Admin'], sub: 'Assistant' },
+      { key: 'assistant-backlog', label: 'Development Backlog (feedback)', icon: ListChecks, href: '/admin/assistant?tab=backlog', roles: ['Admin'], sub: 'Assistant' },
+      { key: 'whats-new', label: "What's new (release notes)", icon: FileText, href: '/assistant/whats-new', sub: 'Assistant' },
     ],
   },
 ];
