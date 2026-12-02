@@ -108,6 +108,12 @@ export function InspectionCallsPanel({ orderId, role, onChanged }: { orderId: nu
           )}
         </div>
       </div>
+      {view.projectedReadiness && (
+        <p className={`text-xs ${view.projectedReadiness.callDue <= today() && !openCalls.some((c) => ['DRAFT', 'APPROVED', 'SENT', 'SCHEDULED'].includes(c.status)) ? 'font-semibold text-red-700' : 'text-slate-600'}`}>
+          Projected readiness ({view.projectedReadiness.lot}): {dmy(view.projectedReadiness.readyFrom)}
+          {view.projectedReadiness.readyTo !== view.projectedReadiness.readyFrom ? ` – ${dmy(view.projectedReadiness.readyTo)}` : ''} · {view.projectedReadiness.note} · call due {dmy(view.projectedReadiness.callDue)}
+        </p>
+      )}
       {view.bomMissing && <p className="text-xs text-amber-700">No BOM on this order yet: calls are made from the BOM marks.</p>}
       {view.toBeArranged.length > 0 && (
         <ToBeArrangedList
@@ -161,7 +167,11 @@ export function InspectionCallsPanel({ orderId, role, onChanged }: { orderId: nu
 function NewCallDialog({ view, onClose, onSave }: { view: OrderInspectionView; onClose: () => void; onSave: (input: Record<string, unknown>) => Promise<boolean> }) {
   const [qty, setQty] = useState<Record<string, string>>(() => Object.fromEntries(view.marks.filter((m) => m.available > 0).map((m) => [m.markNo, String(m.available)])));
   const [picked, setPicked] = useState<Record<string, boolean>>(() => Object.fromEntries(view.marks.filter((m) => m.available > 0).map((m) => [m.markNo, true])));
-  const [readinessDate, setReadiness] = useState(today());
+  // Pre-filled with the projected readiness (02-12-2026 r3) when it is later than today.
+  const [readinessDate, setReadiness] = useState(() => {
+    const p = view.projectedReadiness?.readyTo;
+    return p && p > today() ? p : today();
+  });
   const [proposedDate, setProposed] = useState('');
   const [planningNo, setPlanningNo] = useState(view.defaults.planningNo ?? '');
   const cps = view.qapCheckpoints ?? [];

@@ -7,6 +7,7 @@ import { orderRegisterAction } from '@/app/actions/approvals';
 import { TemplateTiles } from '@/components/ui/template/TemplateTiles';
 import { dueTone, type TileDef } from '@/lib/ui/template';
 import { orderProgress } from '@/lib/ui/officeTemplates';
+import { CompletionDateHistory } from '@/modules/cockpit/ui/CompletionDateHistory';
 
 const dmy = (d: string | null | undefined) => (d && /^\d{4}-\d{2}-\d{2}/.test(d) ? `${d.slice(8, 10)}-${d.slice(5, 7)}-${d.slice(0, 4)}` : '–');
 
@@ -77,5 +78,11 @@ export function OrderOverviewTiles({
       tone: reg ? (reg.overdue ? 'red' : reg.pending ? 'amber' : 'green') : 'grey',
     },
   ];
-  return <TemplateTiles tiles={tiles} money={money} onSelect={(k) => k && onOpen(k)} />;
+  return (
+    <>
+      <TemplateTiles tiles={tiles} money={money} onSelect={(k) => k && onOpen(k)} />
+      {/* Expected completion date history + revised date told to the client (GAPS_m14 WP1). */}
+      <CompletionDateHistory orderId={orderId} role={role} />
+    </>
+  );
 }

@@ -174,7 +174,8 @@ function quoteCheckFlagsSql(): Prisma.Sql {
  * Inspection call flags (Puja 28-11-2026):
  *  11. Inspection call due: ready pieces (min of stage-accepted, galvanised IN and BOM qty per mark,
  *      less pieces offered in non-cancelled calls and less pieces cleared in the MC register without
- *      a call) not offered yet, or a draft / approved call whose readiness - lead days has come.
+ *      a call) not offered yet, or a draft / approved call whose readiness - lead days has come, or
+ *      (02-12-2026 r3) no open call while the projected readiness (completion-forecast snapshot) - lead has come.
  *      Same rule as readyByMark in src/lib/inspection/core.ts.
  *  12. Call sent, awaiting date: SENT for 3+ days without a confirmed date (reminder at 3, high at 7).
  *  13. Inspection overdue: confirmed date later than readiness + 2 days, or the date passed with no result.
@@ -182,12 +183,14 @@ function quoteCheckFlagsSql(): Prisma.Sql {
 function inspectionFlagsSql(): Prisma.Sql {
   return sql`
   SELECT o.id AS order_id, 'INSP_CALL_DUE' AS code,
-         CASE WHEN dc.n > 0 AND dc.ready < CURRENT_DATE THEN 'high' ELSE 'medium' END AS severity,
+         CASE WHEN (dc.n > 0 AND dc.ready < CURRENT_DATE) OR pj.ready - ld.lead < CURRENT_DATE THEN 'high' ELSE 'medium' END AS severity,
          'Inspection call due' AS title,
          concat_ws(' ',
            CASE WHEN ra.avail > 0 THEN ra.avail || ' ready piece(s) not offered in any inspection call.' END,
-           CASE WHEN dc.n > 0 THEN dc.n || ' call(s) not sent; readiness ' || to_char(dc.ready, 'DD-Mon-YYYY') || ', lead ' || ld.lead || ' days.' END) AS detail,
-         CASE WHEN dc.n > 0 THEN least(dc.ready - ld.lead, CURRENT_DATE) ELSE CURRENT_DATE END AS since, 'inspection' AS tab
+           CASE WHEN dc.n > 0 THEN dc.n || ' call(s) not sent; readiness ' || to_char(dc.ready, 'DD-Mon-YYYY') || ', lead ' || ld.lead || ' days.' END,
+           CASE WHEN pj.ready IS NOT NULL THEN 'No call yet; projected readiness ' || to_char(pj.ready, 'DD-Mon-YYYY') || ' (forecast), lead ' || ld.lead || ' days.' END) AS detail,
+         least(CASE WHEN dc.n > 0 THEN least(dc.ready - ld.lead, CURRENT_DATE) ELSE CURRENT_DATE END,
+               coalesce(least(pj.ready - ld.lead, CURRENT_DATE), CURRENT_DATE)) AS since, 'inspection' AS tab
   FROM orders o
   CROSS JOIN LATERAL (SELECT coalesce(o.inspection_lead_days, (SELECT s.default_lead_days FROM inspection_settings s WHERE s.id = 1), 10)::int AS lead) ld
   LEFT JOIN LATERAL (
@@ -212,7 +215,19 @@ function inspectionFlagsSql(): Prisma.Sql {
     WHERE ic.order_id = o.id AND ic.status IN ('DRAFT', 'APPROVED')
       AND coalesce(ic.readiness_date, CURRENT_DATE) - ld.lead <= CURRENT_DATE
   ) dc ON TRUE
-  WHERE o.cancel_status IS NULL AND (ra.avail > 0 OR dc.n > 0)
+  -- Projected readiness (02-12-2026 r3, GAPS_m14 WP5): latest completion-forecast snapshot of the
+  -- order, readiness - lead reached and no open call yet (completion_date_settings switch / staleness).
+  CROSS JOIN LATERAL (SELECT coalesce((SELECT s.call_due_from_projection FROM completion_date_settings s WHERE s.id = 1), TRUE) AS proj_on,
+                             coalesce((SELECT s.snapshot_stale_days FROM completion_date_settings s WHERE s.id = 1), 3) AS stale_days) cs
+  LEFT JOIN LATERAL (
+    SELECT min(h.ready_from) AS ready FROM order_forecast_history h
+    WHERE cs.proj_on AND h.order_id = o.id AND h.ready_from IS NOT NULL
+      AND h.snap_date = (SELECT max(h2.snap_date) FROM order_forecast_history h2 WHERE h2.order_id = o.id)
+      AND h.snap_date >= CURRENT_DATE - cs.stale_days
+      AND NOT EXISTS (SELECT 1 FROM inspection_calls c2 WHERE c2.order_id = o.id AND c2.status IN ('DRAFT', 'APPROVED', 'SENT', 'SCHEDULED'))
+    HAVING min(h.ready_from) - ld.lead <= CURRENT_DATE
+  ) pj ON TRUE
+  WHERE o.cancel_status IS NULL AND (ra.avail > 0 OR dc.n > 0 OR pj.ready IS NOT NULL)
 
   UNION ALL
   SELECT ic.order_id, 'INSP_CALL_NO_DATE', CASE WHEN CURRENT_DATE - ic.sent_date >= 7 THEN 'high' ELSE 'medium' END,

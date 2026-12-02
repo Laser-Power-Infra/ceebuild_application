@@ -41,6 +41,7 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
     return { created, openDrafts: open.length };
   },
   'enquiry-reminders': async () => (await import('@/modules/enquiry/server/intake')).enquiryReminders(),
+  'completion-forecast-snapshot': async () => (await import('@/modules/cockpit/server/completionHistory')).snapshotCompletionForecasts(),
   'cockpit-digest': async () => (await import('@/modules/cockpit/server/digest')).cockpitDigest(baseUrl()),
   'scrap-voice': async () => {
     // Hindi scrap note to the MD as a WhatsApp TEXT (no text-to-speech helper exists in the app). Same
