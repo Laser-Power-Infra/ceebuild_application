@@ -32,6 +32,13 @@ export const EXEC_DEFAULTS: SettingsMap = {
   OUTSOURCE_COST_KG: '4',
   PO_APPROVER: 'Puja',
   VENDOR_LATE_DAYS: '3',
+  // WP11 logistics extras (r3)
+  DETENTION_FREE_HOURS: '24',
+  DETENTION_RATE_PER_DAY: '0',
+  LONG_HAUL_MIN_DAYS: '2',
+  DELAY_ALERT_DAYS: '1',
+  TRANSPORTER_BILL_TOL_PCT: '1',
+  TRANSPORTER_BILL_TOL_RS: '100',
 };
 
 export function numSetting(s: SettingsMap, key: string): number {

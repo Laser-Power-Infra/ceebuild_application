@@ -9,6 +9,7 @@ export const GROWTH_TABS = [
   { href: '/growth/followups', label: 'Follow-ups' },
   { href: '/growth/lost', label: 'Lost by reason' },
   { href: '/growth/credentials', label: 'Credentials' },
+  { href: '/growth/leads', label: 'Leads (portals, website)' },
   { href: '/growth/social', label: 'Social, posters, campaigns' },
   { href: '/growth/tenders', label: 'Tenders' },
   { href: '/growth/pricing', label: 'Pricing intelligence' },

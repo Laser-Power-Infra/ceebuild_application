@@ -429,21 +429,20 @@ export async function addTrackingUpdate(trackingId: number, input: Record<string
   return { id: u.id, status };
 }
 
-/** n8n daily run: one update draft per in-transit dispatch without an update today; returns queued mails. */
+/**
+ * n8n / scheduler daily run (WP11 r3): delay alert (once per slipped ETA), POD request on the ETA day,
+ * daily update draft on long hauls only (LONG_HAUL_MIN_DAYS) – see logisticsExtras.runTrackingDaily.
+ * Returns the queued mails as before.
+ */
 export async function trackingDaily() {
-  const today = istToday();
-  const open = await prisma.dispatchTracking.findMany({ where: { status: 'IN_TRANSIT' } });
-  let drafted = 0;
-  for (const t of open) {
-    const has = await prisma.dispatchTrackingUpdate.findFirst({ where: { trackingId: t.id, updateDate: new Date(`${today}T00:00:00Z`) } });
-    if (has) continue;
-    await addTrackingUpdate(t.id, { date: today, note: 'Daily update – location to be confirmed with the driver' }, N8N_USER);
-    drafted++;
-  }
+  const { runTrackingDaily } = await import('./logisticsExtras');
+  const { drafted, podRequests, alerts } = await runTrackingDaily();
   const queued = await prisma.dispatchTrackingUpdate.findMany({ where: { mailStatus: 'QUEUED' }, take: 100 });
   const tr = await prisma.dispatchTracking.findMany({ where: { id: { in: queued.map((q) => q.trackingId) } } });
   return {
     drafted,
+    podRequests,
+    delayAlerts: alerts,
     queued: queued.map((q) => ({ id: q.id, to: tr.find((x) => x.id === q.trackingId)?.consigneeEmail ?? null, subject: q.mailSubject, body: q.mailBody })),
   };
 }
