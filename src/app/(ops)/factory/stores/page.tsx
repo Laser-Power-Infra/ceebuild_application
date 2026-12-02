@@ -31,7 +31,7 @@ const S = FACTORY_SCREENS['FAC-03'];
 // (248 items from purchases, importer scripts/import_store_items.ts), Satya proposes min stock -> Puja approves, issue
 // against a machine / card, reorder list, fasteners inward, complaints register. Settings + WhatsApp outbox for Admin.
 
-export default async function Page_({ searchParams }: { searchParams: Promise<{ tab?: string; status?: string; msg?: string }> }) {
+export default async function Page_({ searchParams }: { searchParams: Promise<{ tab?: string; status?: string; msg?: string; q?: string }> }) {
   const sp = await searchParams;
   const role = await currentRole();
   const edit = can(role, 'stock.edit');

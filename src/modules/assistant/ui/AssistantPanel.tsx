@@ -18,7 +18,7 @@ import {
 } from '@/app/actions/assistant';
 import type { PanelInfo } from '../server/chat';
 import { FeedbackForm, MyReports } from './FeedbackForm';
-import { REPORT_EVENT } from '@/lib/ui/template';
+import { REPORT_EVENT } from '@/lib/ui/templateF';
 import { useDictation } from './useDictation';
 
 /**
