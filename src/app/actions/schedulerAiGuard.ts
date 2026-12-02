@@ -3,7 +3,7 @@
 import { read, write } from '@/lib/actionResult';
 import { ADMIN_ROLES } from '@/lib/auth/server';
 import { assertCan } from '@/lib/useCanEdit';
-import { runJobNow, schedulerView, setJobEnabled, setJobSchedule } from '@/modules/scheduler/server/admin';
+import { runJobNow, schedulerView, setJobDelivery, setJobEnabled, setJobSchedule } from '@/modules/scheduler/server/admin';
 import { aiGuardView, pauseAi, resumeAi, setAiGuardSetting } from '@/modules/aiGuard/server/admin';
 
 // In-app scheduler + AI spend guard (02-12-2026 r2). Admin only.
@@ -19,6 +19,9 @@ export async function setJobEnabledAction(jobKey: unknown, enabled: unknown) {
 }
 export async function setJobScheduleAction(jobKey: unknown, schedule: unknown) {
   return write((u) => setJobSchedule(String(jobKey ?? ''), String(schedule ?? ''), u), { roles: ADMIN_ROLES });
+}
+export async function setJobDeliveryAction(jobKey: unknown, input: { autoSend?: unknown; mailTo?: unknown; whatsappTo?: unknown }) {
+  return write((u) => setJobDelivery(String(jobKey ?? ''), input ?? {}, u), { roles: ADMIN_ROLES });
 }
 export async function runJobNowAction(jobKey: unknown) {
   return write((u) => runJobNow(String(jobKey ?? ''), u), { roles: ADMIN_ROLES });

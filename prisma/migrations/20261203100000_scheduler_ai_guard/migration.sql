@@ -11,6 +11,9 @@ CREATE TABLE IF NOT EXISTS scheduled_jobs (
   description TEXT NULL,
   delivery TEXT NULL,                              -- who delivers the result (app / n8n still sends the text)
   sort_order INT NOT NULL DEFAULT 0,
+  auto_send BOOLEAN NOT NULL DEFAULT FALSE,        -- the app mails / WhatsApps the job's result (default OFF)
+  mail_to TEXT NULL,                               -- comma list; "ADMINS" = every active Admin user's mail
+  whatsapp_to TEXT NULL,                           -- comma list of mobile numbers
   last_run_at TIMESTAMPTZ(6) NULL,
   last_status TEXT NULL,                           -- OK | ERROR
   last_error TEXT NULL,
@@ -19,6 +22,10 @@ CREATE TABLE IF NOT EXISTS scheduled_jobs (
   updated_by_name TEXT NULL,
   updated_at TIMESTAMPTZ(6) NOT NULL DEFAULT now()
 );
+
+ALTER TABLE scheduled_jobs ADD COLUMN IF NOT EXISTS auto_send BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE scheduled_jobs ADD COLUMN IF NOT EXISTS mail_to TEXT NULL;
+ALTER TABLE scheduled_jobs ADD COLUMN IF NOT EXISTS whatsapp_to TEXT NULL;
 
 CREATE TABLE IF NOT EXISTS scheduled_job_runs (
   id SERIAL PRIMARY KEY,
@@ -45,22 +52,22 @@ INSERT INTO scheduled_jobs (job_key, label, kind, schedule, enabled, description
   ('wa-outbox', 'WhatsApp outbox flush', 'SCHEDULED', '*/10 * * * *', TRUE, 'Sends QUEUED outbox messages (receipt notes); HELD rows never go.', 'App (receipt_note_auto_send, default OFF)', 50),
   ('calibration-due', 'Calibration due alerts', 'SCHEDULED', '0 8 * * *', TRUE, 'Instruments whose alert date has come (once per due date).', 'App (Factory Settings auto-send)', 60),
   ('leakage-checks', 'Leakage checks', 'SCHEDULED', '30 6 * * *', TRUE, 'Zinc vs norm, galvanising out / in, PO rate vs last.', 'App (flags only)', 70),
-  ('growth-daily', 'Growth daily run', 'SCHEDULED', '0 8 * * *', TRUE, 'Credentials scan, quote follow-ups, dormant clients, vendor registrations.', 'n8n still mails the digest text (app sends nothing)', 80),
-  ('usage-summary-daily', 'Users usage summary (daily)', 'SCHEDULED', '0 8 * * *', TRUE, 'Usage summary for Puja (yesterday).', 'n8n still sends the text (app sends nothing)', 90),
-  ('usage-summary-weekly', 'Users usage summary (weekly)', 'SCHEDULED', '5 8 * * 1', TRUE, 'Usage summary for Puja (last week).', 'n8n still sends the text (app sends nothing)', 91),
-  ('cash-alert', '13-week cash alert', 'SCHEDULED', '0 9 * * *', TRUE, 'Weeks below minimum cash (read only).', 'n8n sends when CASH_ALERT_AUTO_SEND = 1 (default OFF)', 100),
+  ('growth-daily', 'Growth daily run', 'SCHEDULED', '0 8 * * *', TRUE, 'Credentials scan, quote follow-ups, dormant clients, vendor registrations.', 'App mails Puja when auto-send is ON (default OFF)', 80),
+  ('usage-summary-daily', 'Users usage summary (daily)', 'SCHEDULED', '0 8 * * *', TRUE, 'Usage summary for Puja (yesterday).', 'App mails Puja when auto-send is ON (default OFF)', 90),
+  ('usage-summary-weekly', 'Users usage summary (weekly)', 'SCHEDULED', '5 8 * * 1', TRUE, 'Usage summary for Puja (last week).', 'App mails Puja when auto-send is ON (default OFF)', 91),
+  ('cash-alert', '13-week cash alert', 'SCHEDULED', '0 9 * * *', TRUE, 'Weeks below minimum cash (read only).', 'App mails / WhatsApps when auto-send is ON or Accounts CASH_ALERT_AUTO_SEND = 1 (both default OFF)', 100),
   ('collection-reminders', 'Collection reminders', 'SCHEDULED', '0 9 * * *', TRUE, 'Creates the day 0 / 7 / 15 / 30 reminder drafts.', 'Drafts only (worked from Billing > Credit control)', 110),
-  ('enquiry-reminders', 'Enquiry reminders', 'SCHEDULED', '0 9 * * *', TRUE, 'Open enquiries needing action (read only).', 'n8n still sends the text', 120),
-  ('cockpit-digest', 'Cockpit digest (9 am)', 'SCHEDULED', '0 9 * * *', TRUE, 'Actions to be taken + deliveries at risk (read only).', 'n8n still sends mail / WhatsApp', 130),
-  ('scrap-voice', 'Scrap yard check (voice note)', 'SCHEDULED', '0 10 * * *', TRUE, 'Read-only check whether the MD scrap voice note is due.', 'Voice note (TTS) stays on n8n: POST /api/n8n/scrap-voice', 140),
+  ('enquiry-reminders', 'Enquiry reminders', 'SCHEDULED', '0 9 * * *', TRUE, 'Open enquiries needing action (read only).', 'App mails Puja when auto-send is ON (default OFF)', 120),
+  ('cockpit-digest', 'Cockpit digest (9 am)', 'SCHEDULED', '0 9 * * *', TRUE, 'Actions to be taken + deliveries at risk (read only).', 'App mails / WhatsApps the digest when auto-send is ON (default OFF)', 130),
+  ('scrap-voice', 'Scrap note to the MD (Hindi)', 'SCHEDULED', '0 10 * * *', TRUE, 'Weekly / threshold Hindi scrap note to the MD.', 'App WhatsApps the Hindi text (no text-to-speech in the app) when stores_settings.scrap_voice_auto_send is ON (default OFF) and the MD number is set', 140),
   ('pending-input-reminders', 'Pending input reminders', 'SCHEDULED', '0 10 * * *', TRUE, 'Owners of overdue pending-input lines.', 'App (pending_input_whatsapp_on, default OFF)', 150),
   ('inspection-reminders', 'Inspection call reminders', 'SCHEDULED', '0 10 * * *', TRUE, 'Calls with no date confirmed at 3 and 7 days.', 'App (mail through n8n send-mail webhook)', 160),
   ('dispatch-tracking', 'Dispatch tracking (daily)', 'SCHEDULED', '0 11 * * *', TRUE, 'Drafts one update per in-transit dispatch.', 'Queued only when TRACKING_MAIL_AUTO_SEND = true (default false)', 170),
   ('offer-daily-summary', 'Offer daily summary to Puja', 'SCHEDULED', '0 19 * * *', TRUE, 'Offers sent / would send / held / failed today.', 'App (mail through n8n send-mail webhook)', 180),
   ('powerbi-extract', 'Power BI extract (S11)', 'SCHEDULED', '0 19 * * *', TRUE, 'Daily Power BI extract; failure mailed to Puja.', 'App', 190),
-  ('approvals-report', 'Approvals report (monthly)', 'SCHEDULED', '0 7 1 * *', TRUE, 'Last month per approval type (read only).', 'n8n still sends the report', 200),
-  ('leakage-summary', 'Leakage summary (monthly)', 'SCHEDULED', '10 7 1 * *', TRUE, 'Last month leakage summary for the MIS (read only).', 'n8n still sends the report', 210),
-  ('mis-monthly', 'Monthly MIS (5th)', 'SCHEDULED', '0 9 5 * *', TRUE, 'Generates the previous month MIS (unless locked).', 'n8n mails admin users / WhatsApps the headline', 220),
+  ('approvals-report', 'Approvals report (monthly)', 'SCHEDULED', '0 7 1 * *', TRUE, 'Last month per approval type (read only).', 'App mails Puja when auto-send is ON (default OFF)', 200),
+  ('leakage-summary', 'Leakage summary (monthly)', 'SCHEDULED', '10 7 1 * *', TRUE, 'Last month leakage summary for the MIS (read only).', 'App mails Puja when auto-send is ON (default OFF)', 210),
+  ('mis-monthly', 'Monthly MIS (5th)', 'SCHEDULED', '0 9 5 * *', TRUE, 'Generates the previous month MIS (unless locked).', 'App mails Admin users (+ WhatsApp headline) when auto-send is ON and the MIS is locked with approved commentary', 220),
   -- External: need Gmail / Drive / the MySQL mail archive / Gemini through the n8n proxy / sheets – stay on n8n.
   ('po-mails', 'PO mails (read by n8n + Gemini)', 'EXTERNAL', NULL, FALSE, 'GET /api/n8n/po-mails, POST po-intake / po-file. Mail archive + Gemini in n8n.', 'n8n', 500),
   ('enquiry-mails', 'Enquiry mails (read by n8n + Gemini)', 'EXTERNAL', NULL, FALSE, 'GET /api/n8n/enquiry-mails, POST enquiry-intake.', 'n8n', 510),
@@ -74,9 +81,13 @@ INSERT INTO scheduled_jobs (job_key, label, kind, schedule, enabled, description
   ('tender-awards', 'Tender awards feed', 'EXTERNAL', NULL, FALSE, 'POST /api/n8n/tender-awards.', 'n8n', 590),
   ('sync-failure', 'Sync failure alerts', 'EXTERNAL', NULL, FALSE, 'POST /api/n8n/sync-failure (from the sync tools).', 'n8n', 600),
   ('leakage-reading', 'Leakage readings', 'EXTERNAL', NULL, FALSE, 'POST /api/n8n/leakage-reading.', 'n8n', 610),
-  ('whatsapp-relay', 'WhatsApp relay', 'EXTERNAL', NULL, FALSE, 'POST /api/n8n/whatsapp (n8n asks the app to send).', 'n8n', 620),
-  ('scrap-voice-note', 'Scrap voice note (TTS)', 'EXTERNAL', NULL, FALSE, 'POST /api/n8n/scrap-voice creates the note; n8n makes the voice note and confirms.', 'n8n', 630)
+  ('whatsapp-relay', 'WhatsApp relay', 'EXTERNAL', NULL, FALSE, 'POST /api/n8n/whatsapp (n8n asks the app to send).', 'n8n', 620)
 ON CONFLICT (job_key) DO NOTHING;
+
+-- Delivery recipients (Puja by default; MIS to all Admin users). WhatsApp numbers are pending input (Puja's mobile).
+UPDATE scheduled_jobs SET mail_to = 'puja.agarwal@laserpowerinfra.com'
+  WHERE job_key IN ('cash-alert', 'usage-summary-daily', 'usage-summary-weekly', 'enquiry-reminders', 'cockpit-digest', 'growth-daily', 'approvals-report', 'leakage-summary') AND mail_to IS NULL;
+UPDATE scheduled_jobs SET mail_to = 'ADMINS' WHERE job_key = 'mis-monthly' AND mail_to IS NULL;
 
 -- ===== AI spend guard =====
 CREATE TABLE IF NOT EXISTS ai_guard_settings (

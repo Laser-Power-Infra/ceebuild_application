@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { FormError, fieldCls } from '@/components/Modal';
 import { Badge, Card, SimpleTable } from '@/modules/rm/ui/parts';
-import { runJobNowAction, schedulerViewAction, setJobEnabledAction, setJobScheduleAction } from '@/app/actions/schedulerAiGuard';
+import { runJobNowAction, schedulerViewAction, setJobDeliveryAction, setJobEnabledAction, setJobScheduleAction } from '@/app/actions/schedulerAiGuard';
 import { Btn, PageHead, fmtDT, useAdminData } from '@/modules/admin/ui/common';
 
 export function SchedulerPage() {
@@ -37,6 +37,26 @@ export function SchedulerPage() {
               <div className="font-mono text-[10px] text-slate-400">{j.jobKey}</div>
               {j.description && <div className="text-[11px] text-slate-500">{j.description}</div>}
               {j.delivery && <div className="text-[11px] text-slate-400">Delivery: {j.delivery}</div>}
+              {j.deliverable && (
+                <div className="mt-1 flex flex-col gap-1 rounded border border-slate-100 bg-slate-50 p-1.5 text-[11px]">
+                  <label className="inline-flex items-center gap-1">
+                    <input type="checkbox" checked={j.autoSend} disabled={busy} onChange={(e) => void run(setJobDeliveryAction(j.jobKey, { autoSend: e.target.checked }))} />
+                    Send from the app (auto-send {j.autoSend ? 'ON' : 'OFF – would send'})
+                  </label>
+                  {(['mailTo', 'whatsappTo'] as const).map((f) => {
+                    const k = `${j.jobKey}.${f}`;
+                    return (
+                      <div key={f} className="flex items-center gap-1">
+                        <span className="w-16 text-slate-500">{f === 'mailTo' ? 'Mail to' : 'WhatsApp'}</span>
+                        <input className={`${fieldCls} flex-1 text-[11px]`} placeholder={f === 'mailTo' ? 'mail, … or ADMINS' : '91…, …'} value={edit[k] ?? j[f] ?? ''} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} />
+                        <Btn small tone="slate" disabled={busy || edit[k] === undefined} onClick={() => void run(setJobDeliveryAction(j.jobKey, { [f]: edit[k] })).then(() => setEdit((x) => { const y = { ...x }; delete y[k]; return y; }))}>
+                          Save
+                        </Btn>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>,
             <div key="s" className="flex items-center gap-1">
               <input className={`${fieldCls} w-[130px] font-mono`} value={edit[j.jobKey] ?? j.schedule ?? ''} onChange={(e) => setEdit({ ...edit, [j.jobKey]: e.target.value })} />
@@ -61,7 +81,7 @@ export function SchedulerPage() {
         />
       </Card>
       <Card title="Stay on n8n (external)">
-        <p className="px-4 pt-3 text-xs text-slate-500">These need what only n8n has (Gmail / Drive, the MySQL mail archive, Gemini through the n8n proxy, Google Sheets, text-to-speech). Not run by the app.</p>
+        <p className="px-4 pt-3 text-xs text-slate-500">These need what only n8n has (Gmail / Drive, the MySQL mail archive, Gemini through the n8n proxy, Google Sheets) or are pushed to the app by n8n / other tools. Not run by the app.</p>
         <SimpleTable head={['Job', 'How']} rows={ext.map((j) => [<span key="j" className="font-medium">{j.label}</span>, <span key="d" className="text-xs text-slate-600">{j.description}</span>])} />
       </Card>
       <Card title="Last runs">

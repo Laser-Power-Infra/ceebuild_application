@@ -4,6 +4,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { cronMatches, minutesBetween, parseCron, schedulerAllowed, slotKey, summariseResult } from '@/lib/scheduler/cron';
 import { JOB_RUNNERS } from './jobs';
+import { deliverJobResult } from './deliver';
 
 /**
  * In-app scheduler (replaces n8n's schedules for app-side jobs, 02-12-2026 r2). Started from
@@ -35,7 +36,10 @@ export async function runJob(jobKey: string, opts: { slot: string; trigger: 'SCH
   let result: string | null = null;
   let error: string | null = null;
   try {
-    result = summariseResult(await fn());
+    const raw = await fn();
+    // Delivery from the app (mail / WhatsApp) behind the job's own auto-send – see deliver.ts.
+    const delivery = await deliverJobResult(jobKey, raw).catch((e: Error) => ({ status: `delivery error: ${e.message}` }));
+    result = summariseResult(delivery ? { delivery, result: raw } : raw);
   } catch (e) {
     status = 'ERROR';
     error = ((e as Error).message ?? String(e)).slice(0, 2000);

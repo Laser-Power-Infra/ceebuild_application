@@ -43,9 +43,27 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   'enquiry-reminders': async () => (await import('@/modules/enquiry/server/intake')).enquiryReminders(),
   'cockpit-digest': async () => (await import('@/modules/cockpit/server/digest')).cockpitDigest(baseUrl()),
   'scrap-voice': async () => {
-    // Read-only: the voice note itself (TTS) stays on n8n (POST /api/n8n/scrap-voice).
-    const y = await (await import('@/modules/stores/server/scrap')).scrapYard();
-    return { yardKg: y.yardKg, thresholdKg: y.thresholdKg, ready: y.ready, due: y.due, autoSend: y.settings.scrapVoiceAutoSend };
+    // Hindi scrap note to the MD as a WhatsApp TEXT (no text-to-speech helper exists in the app). Same
+    // function and rules as /api/n8n/scrap-voice: due + stores_settings.scrap_voice_auto_send (default OFF)
+    // + MD number set; once a note is created it is sent here and confirmed like n8n did.
+    const m = await import('@/modules/stores/server/scrap');
+    const r = await m.scrapVoiceForN8n();
+    if (!r.due) return r;
+    const test = process.env.NODE_ENV === 'test' || !!process.env.NODE_TEST_CONTEXT;
+    let ok = false;
+    let error: string | null = test ? 'test run – WhatsApp blocked' : null;
+    if (!test) {
+      try {
+        const { sendWhatsApp } = await import('@/lib/whatsapp');
+        const [s] = await sendWhatsApp([r.to], r.text);
+        ok = !!s?.ok;
+        error = s?.ok ? null : (s?.error ?? 'not sent');
+      } catch (e) {
+        error = (e as Error).message;
+      }
+    }
+    await m.markScrapNotice(r.noticeId, ok, error);
+    return { ...r, sent: ok, error };
   },
   'pending-input-reminders': async () => (await import('@/modules/controls/server/pendingInputs')).sendPendingInputReminders(),
   'inspection-reminders': async () => (await import('@/modules/inspection/server/calls')).sendInspectionReminders(),

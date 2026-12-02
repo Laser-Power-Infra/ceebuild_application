@@ -4,6 +4,7 @@ import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
 import { logEdit } from '@/modules/registers/server/parse';
 import { cronValid, nextRun, schedulerAllowed, slotKey } from '@/lib/scheduler/cron';
+import { isDeliverable, recipientList } from '@/lib/scheduler/delivery';
 import { JOB_RUNNERS } from './jobs';
 import { runJob, schedulerRunning } from './runner';
 
@@ -26,6 +27,10 @@ export async function schedulerView() {
       description: j.description,
       delivery: j.delivery,
       hasRunner: !!JOB_RUNNERS[j.jobKey],
+      deliverable: isDeliverable(j.jobKey),
+      autoSend: j.autoSend,
+      mailTo: j.mailTo,
+      whatsappTo: j.whatsappTo,
       nextRun: j.kind === 'SCHEDULED' && j.enabled && j.schedule ? (nextRun(j.schedule, now)?.toISOString() ?? null) : null,
       lastRunAt: j.lastRunAt?.toISOString() ?? null,
       lastStatus: j.lastStatus,
@@ -64,6 +69,31 @@ export async function setJobSchedule(jobKey: string, schedule: string, user: Aut
     await logEdit(tx, user, 'scheduled_jobs', 0, `${jobKey}.schedule`, j.schedule, s);
   });
   return { jobKey, schedule: s };
+}
+
+/** Delivery from the app: auto-send switch (default OFF) and recipients of a job's result. */
+export async function setJobDelivery(jobKey: string, input: { autoSend?: unknown; mailTo?: unknown; whatsappTo?: unknown }, user: AuthUser) {
+  const j = await job(jobKey);
+  if (!isDeliverable(jobKey)) throw new UserError('This job sends nothing itself (its module has its own send switch).');
+  const data: { autoSend?: boolean; mailTo?: string | null; whatsappTo?: string | null } = {};
+  if (input.autoSend !== undefined) data.autoSend = input.autoSend === true;
+  if (input.mailTo !== undefined) {
+    const list = recipientList(String(input.mailTo ?? ''));
+    const bad = list.filter((x) => x.toUpperCase() !== 'ADMINS' && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x));
+    if (bad.length) throw new UserError(`Not a mail address: ${bad.join(', ')} (use "ADMINS" for all Admin users).`);
+    data.mailTo = list.join(', ') || null;
+  }
+  if (input.whatsappTo !== undefined) {
+    const list = recipientList(String(input.whatsappTo ?? ''));
+    const bad = list.filter((x) => !/^\+?\d{10,13}$/.test(x));
+    if (bad.length) throw new UserError(`Not a mobile number: ${bad.join(', ')}.`);
+    data.whatsappTo = list.join(', ') || null;
+  }
+  await prisma.$transaction(async (tx) => {
+    await tx.scheduledJob.update({ where: { jobKey }, data: { ...data, updatedByName: user.name, updatedAt: new Date() } });
+    for (const [k, v] of Object.entries(data)) await logEdit(tx, user, 'scheduled_jobs', 0, `${jobKey}.${k}`, String((j as Record<string, unknown>)[k] ?? ''), String(v ?? ''));
+  });
+  return { jobKey, ...data };
 }
 
 /** Run now (works even with SCHEDULER_ENABLED off – it is a manual trigger). */

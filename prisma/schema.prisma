@@ -7239,6 +7239,9 @@ model ScheduledJob {
   description    String?
   delivery       String?
   sortOrder      Int       @default(0) @map("sort_order")
+  autoSend       Boolean   @default(false) @map("auto_send")
+  mailTo         String?   @map("mail_to")
+  whatsappTo     String?   @map("whatsapp_to")
   lastRunAt      DateTime? @map("last_run_at") @db.Timestamptz(6)
   lastStatus     String?   @map("last_status")
   lastError      String?   @map("last_error")

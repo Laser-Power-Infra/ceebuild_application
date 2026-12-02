@@ -2,6 +2,73 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { AI_GUARD_DEFAULTS, AI_PAUSED_MESSAGE, aiCacheKey, budgetStatus, costOf, createAiGuard, istMonth, priceFor, type AiCallRow, type AiGuardDeps, type AiGuardSettings, type AiGuardState } from '../src/lib/ai/guard';
 import { cronMatches, cronValid, minutesBetween, nextRun, parseCron, schedulerAllowed, slotKey, summariseResult } from '../src/lib/scheduler/cron';
+import { executeDelivery, isDeliverable, planDelivery, recipientList, type DeliverySenders } from '../src/lib/scheduler/delivery';
+
+describe('scheduler delivery from the app (mocks)', () => {
+  const on = { autoSend: true, mailTo: ['puja@x.com'], whatsappTo: ['919000000001'] };
+  const off = { ...on, autoSend: false };
+  const mockSenders = () => {
+    const sent: { ch: string; to: string[]; text: string }[] = [];
+    const s: DeliverySenders = {
+      mail: async (to, _subj, body) => (sent.push({ ch: 'mail', to, text: body }), { ok: true }),
+      whatsapp: async (to, text) => (sent.push({ ch: 'wa', to, text }), { ok: true }),
+    };
+    return { s, sent };
+  };
+
+  it('auto-send OFF by default = would send, nothing sent', async () => {
+    const p = planDelivery('enquiry-reminders', { rows: [1], red: 1, text: 'E1 due' }, off);
+    assert.equal(p.send, false);
+    assert.match(p.reason ?? '', /would send/);
+    const m = mockSenders();
+    assert.match((await executeDelivery(p, m.s)).status, /not sent/);
+    assert.equal(m.sent.length, 0);
+  });
+  it('sends mail + WhatsApp when ON and there is something to send', async () => {
+    const m = mockSenders();
+    const r = await executeDelivery(planDelivery('cockpit-digest', { subject: 'Digest', whatsapp: '*Actions* 3' }, on), m.s);
+    assert.equal(r.status, 'sent');
+    assert.deepEqual(m.sent.map((x) => x.ch), ['mail', 'wa']);
+  });
+  it('nothing to send = no message', () => {
+    assert.equal(planDelivery('cash-alert', { alert: false, message: '' }, on).send, false);
+    assert.equal(planDelivery('enquiry-reminders', { rows: [], text: '' }, on).send, false);
+    assert.equal(planDelivery('growth-daily', { quoteFollowups: 0, dormant: 0, renewals: 0, text: 'x' }, on).send, false);
+  });
+  it('cash alert: the Accounts CASH_ALERT_AUTO_SEND flag also allows it', () => {
+    assert.equal(planDelivery('cash-alert', { alert: true, send: true, message: 'Week 3 below min' }, off).send, true);
+    assert.equal(planDelivery('cash-alert', { alert: true, send: false, message: 'Week 3 below min' }, off).send, false);
+  });
+  it('MIS: only when locked with approved commentary', () => {
+    assert.equal(planDelivery('mis-monthly', { status: 'NOT_DUE', due: 'day 5' }, on).send, false);
+    assert.equal(planDelivery('mis-monthly', { status: 'DRAFT', sendAllowed: false, note: 'Commentary not approved' }, on).send, false);
+    const p = planDelivery('mis-monthly', { status: 'LOCKED', sendAllowed: true, month: '2026-11', headline: 'Sales up', pdfUrl: 'u/pdf', reviewUrl: 'u/r' }, on);
+    assert.equal(p.send, true);
+    assert.match(p.text, /Sales up/);
+  });
+  it('reports format approvals / leakage text', () => {
+    const a = planDelivery('approvals-report', { month: '2026-11', rows: [{ approvalType: 'PO', approved: 2, rejected: 1, escalated: 0, viaLink: 1, avgHours: 3.25 }] }, on);
+    assert.match(a.text, /PO: approved 2, rejected 1/);
+    const l = planDelivery('leakage-summary', { period: '2026-11', total: 2, open: 1, overdue: 0, closed: 1, escalated: 0, byCheck: [{ code: 'ZINC', count: 2, open: 1 }], repeatParties: [] }, on);
+    assert.match(l.text, /ZINC: 2/);
+  });
+  it('no recipient = not sent; failures are reported, never thrown', async () => {
+    assert.equal(planDelivery('growth-daily', { quoteFollowups: 1, text: 'x' }, { autoSend: true, mailTo: [], whatsappTo: [] }).send, false);
+    const r = await executeDelivery(planDelivery('usage-summary-daily', { subject: 's', text: 't' }, on), {
+      mail: async () => ({ ok: false, error: 'n8n down' }),
+      whatsapp: async () => {
+        throw new Error('no key');
+      },
+    });
+    assert.equal(r.status, 'partly failed');
+    assert.match(r.whatsapp ?? '', /no key/);
+  });
+  it('recipient lists and deliverable jobs', () => {
+    assert.deepEqual(recipientList('a@x.com, ADMINS; 9190'), ['a@x.com', 'ADMINS', '9190']);
+    assert.equal(isDeliverable('mis-monthly'), true);
+    assert.equal(isDeliverable('hourly-check'), false);
+  });
+});
 
 // ---------- mock store
 
