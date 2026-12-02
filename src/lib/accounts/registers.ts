@@ -94,7 +94,7 @@ export function complianceDueDates(item: ComplianceItemLike, from: string, to: s
 
 export interface DueItem {
   date: string;
-  kind: 'STATUTORY' | 'LICENCE' | 'INSURANCE' | 'BANK' | 'FOLLOW_UP' | 'PAYMENT_PLAN' | 'LOAN' | 'TO_BILL';
+  kind: 'STATUTORY' | 'LICENCE' | 'INSURANCE' | 'BANK' | 'FOLLOW_UP' | 'PAYMENT_PLAN' | 'LOAN' | 'TO_BILL' | 'MSME' | 'STOCK_STATEMENT' | 'LIMIT_RENEWAL' | 'ITC04' | 'RECEIVABLE' | 'HOLD';
   title: string;
   /** What to do now (the trigger). */
   trigger: string;
@@ -102,6 +102,8 @@ export interface DueItem {
   amount?: number | null;
   overdue: boolean;
   daysLeft: number;
+  /** Forced chip colour (MSME bills are amber from day 40, before the usual 3-day window). */
+  tone?: 'amber';
 }
 /** Sort + cut the due dates strip: overdue first, then by date, within `days`. */
 export function dueStrip(items: DueItem[], today: string, days: number): DueItem[] {

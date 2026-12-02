@@ -12,6 +12,10 @@ import { deleteCashItem, saveCashItem, takeSnapshot } from '@/modules/accounts/s
 import { approveBudget, copyBudget, saveBudgetLine } from '@/modules/accounts/server/budget';
 import { deleteStatutory, saveClaim, saveComplianceItem, saveFiling, saveLicence, savePolicy, saveValueCheck } from '@/modules/accounts/server/statutory';
 import { savePriceCheck, saveCompany, saveGroupRecon } from '@/modules/accounts/server/group';
+import { acceptSuggestion, deleteOpeningLine, freezeOpeningCost, requestAllCostCentres, saveCostCentre, saveOpeningAdjustment, tagVoucher } from '@/modules/accounts/server/mapping';
+import { adjustAdvance, createIntimation, deleteMsmeVendor, holdBill, releaseHold, saveAdvance, saveBankSubmission, saveMsmeVendor, saveSplit, sendIntimation } from '@/modules/accounts/server/detail';
+import { saveBillMatchAction } from '@/modules/accounts/server/billMatch';
+import { decideContractorBill, importStatement as importStatStatement, saveContractorBill, saveTdsSection } from '@/modules/accounts/server/statChecks';
 
 // Accounts area (02-12-2026): every form posts here with a hidden `op` and `back` (the page to return to).
 // Editors = accounts.edit (Admin, User, Accounts); approvals + settings = accounts.approve (Admin = Puja).
@@ -48,6 +52,29 @@ const OPS: Record<string, Op> = {
   'group.company': { cap: 'accounts.approve', run: saveCompany }, // pricing basis = management decision
   'group.recon': { cap: 'accounts.edit', run: saveGroupRecon },
   'group.price': { cap: 'accounts.edit', run: savePriceCheck },
+  // r3 (02-12-2026): order mapping, receivables / payables detail, bank submissions, bill match, statutory checks
+  'map.freeze': { cap: 'accounts.edit', run: freezeOpeningCost },
+  'map.adjust': { cap: 'accounts.approve', run: saveOpeningAdjustment },
+  'map.deleteLine': { cap: 'accounts.approve', run: deleteOpeningLine },
+  'map.costCentre': { cap: 'accounts.edit', run: saveCostCentre },
+  'map.costCentreAll': { cap: 'accounts.edit', run: (_f, u) => requestAllCostCentres(u) },
+  'map.tag': { cap: 'accounts.edit', run: tagVoucher },
+  'map.accept': { cap: 'accounts.edit', run: acceptSuggestion },
+  'rec.split': { cap: 'accounts.edit', run: saveSplit },
+  'pay.msme': { cap: 'accounts.edit', run: saveMsmeVendor },
+  'pay.msmeDelete': { cap: 'accounts.edit', run: deleteMsmeVendor },
+  'pay.hold': { cap: 'accounts.edit', run: holdBill },
+  'pay.release': { cap: 'accounts.edit', run: releaseHold },
+  'pay.intimation': { cap: 'accounts.edit', run: createIntimation },
+  'pay.intimationSend': { cap: 'accounts.edit', run: sendIntimation },
+  'pay.advance': { cap: 'accounts.edit', run: saveAdvance },
+  'pay.advanceAdjust': { cap: 'accounts.edit', run: adjustAdvance },
+  'bank.submission': { cap: 'accounts.edit', run: saveBankSubmission },
+  'bill.action': { cap: 'accounts.edit', run: saveBillMatchAction },
+  'stat.import': { cap: 'accounts.edit', run: importStatStatement },
+  'stat.tdsSection': { cap: 'accounts.edit', run: saveTdsSection },
+  'cbill.save': { cap: 'accounts.edit', run: saveContractorBill },
+  'cbill.decide': { cap: 'accounts.approve', run: decideContractorBill }, // Puja approves; PF / ESI gate in decideContractorBill
   'settings.save': {
     cap: 'accounts.approve',
     run: async (f, u) => {
@@ -74,7 +101,7 @@ export async function accountsFormAction(fd: FormData): Promise<void> {
     : { success: false as const, error: 'Unknown action.' };
   revalidatePath(back.split('?')[0]);
   const sep = back.includes('?') ? '&' : '?';
-  const extra = r.success && typeof r.data === 'number' && f.str('op') === 'bank.automatch' ? `${r.data} line(s) matched` : 'Saved';
+  const extra = r.success && typeof r.data === 'number' ? (f.str('op') === 'bank.automatch' ? `${r.data} line(s) matched` : ['map.freeze', 'map.costCentreAll', 'stat.import'].includes(f.str('op') ?? '') ? `Saved – ${r.data} row(s)` : 'Saved') : 'Saved';
   redirect(`${back}${sep}${r.success ? `ok=${encodeURIComponent(extra)}` : `err=${encodeURIComponent(r.error)}`}`);
 }
 

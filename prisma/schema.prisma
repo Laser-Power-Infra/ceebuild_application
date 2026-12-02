@@ -8040,3 +8040,250 @@ model DrawingGateOverride {
   @@index([orderId, markNo])
   @@map("drawing_gate_overrides")
 }
+
+// ===== ACCOUNTS MAPPING + STATUTORY (02-12-2026 r3) =====
+// WP4 order cost mapping / receivables / payables detail, WP5 galvaniser + job-work bill match, WP6 statutory checks.
+
+model AccOpeningCost {
+  id            Int       @id @default(autoincrement())
+  orderId       Int       @map("order_id")
+  // RM | RM_STOCK | FAB | GALV | FREIGHT | INSP_PACK | BOUGHT_OUT | REWORK | MANUAL
+  head          String
+  asOnDate      DateTime  @map("as_on_date") @db.Date
+  amount        Decimal   @db.Decimal(16, 2)
+  kg            Decimal?  @db.Decimal(16, 3)
+  // APP (frozen from the app cost items) | MANUAL
+  source        String    @default("APP")
+  basis         String?
+  remarks       String?
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@unique([orderId, head, asOnDate], map: "acc_opening_costs_key")
+  @@map("acc_opening_costs")
+}
+
+model AccOrderCostCentre {
+  orderId          Int       @id @map("order_id")
+  costCentre       String    @map("cost_centre")
+  requestedOn      DateTime? @map("requested_on") @db.Date
+  createdInTallyOn DateTime? @map("created_in_tally_on") @db.Date
+  remarks          String?
+  updatedByName    String?   @map("updated_by_name")
+  updatedAt        DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("acc_order_cost_centres")
+}
+
+model AccReceiptSplit {
+  id            Int       @id @default(autoincrement())
+  partyName     String    @map("party_name")
+  billRef       String    @map("bill_ref")
+  orderId       Int?      @map("order_id")
+  billAmount    Decimal   @map("bill_amount") @db.Decimal(16, 2)
+  received      Decimal   @default(0) @db.Decimal(16, 2)
+  tds           Decimal?  @db.Decimal(16, 2)
+  gstTds        Decimal?  @map("gst_tds") @db.Decimal(16, 2)
+  retention     Decimal?  @db.Decimal(16, 2)
+  ld            Decimal?  @db.Decimal(16, 2)
+  debitNote     Decimal?  @map("debit_note") @db.Decimal(16, 2)
+  other         Decimal?  @db.Decimal(16, 2)
+  otherNote     String?   @map("other_note")
+  remarks       String?
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@unique([partyName, billRef], map: "acc_receipt_splits_key")
+  @@map("acc_receipt_splits")
+}
+
+model AccMsmeVendor {
+  id            Int       @id @default(autoincrement())
+  partyName     String    @unique(map: "acc_msme_vendors_party_key") @map("party_name")
+  udyamNo       String?   @map("udyam_no")
+  // MICRO | SMALL | MEDIUM
+  category      String    @default("MICRO")
+  payDays       Int?      @map("pay_days")
+  remarks       String?
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@map("acc_msme_vendors")
+}
+
+model AccBillHold {
+  id             Int       @id @default(autoincrement())
+  partyName      String    @map("party_name")
+  billRef        String    @map("bill_ref")
+  amount         Decimal?  @db.Decimal(16, 2)
+  reason         String
+  heldByName     String?   @map("held_by_name")
+  heldAt         DateTime  @default(now()) @map("held_at") @db.Timestamptz(6)
+  releasedAt     DateTime? @map("released_at") @db.Timestamptz(6)
+  releasedByName String?   @map("released_by_name")
+  releaseNote    String?   @map("release_note")
+
+  @@index([partyName, billRef], map: "acc_bill_holds_bill_idx")
+  @@map("acc_bill_holds")
+}
+
+model AccPaymentIntimation {
+  id            Int       @id @default(autoincrement())
+  partyName     String    @map("party_name")
+  amount        Decimal   @db.Decimal(16, 2)
+  paidOn        DateTime  @map("paid_on") @db.Date
+  // UTR / cheque no. (never a bank account no.)
+  payRef        String?   @map("pay_ref")
+  bills         String?
+  message       String
+  toMail        String?   @map("to_mail")
+  toWhatsapp    String?   @map("to_whatsapp")
+  // DRAFT | WOULD_SEND | SENT | FAILED
+  status        String    @default("DRAFT")
+  result        String?
+  planLineId    Int?      @map("plan_line_id")
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  sentAt        DateTime? @map("sent_at") @db.Timestamptz(6)
+
+  @@map("acc_payment_intimations")
+}
+
+model AccVendorAdvance {
+  id             Int       @id @default(autoincrement())
+  partyName      String    @map("party_name")
+  orderId        Int?      @map("order_id")
+  poRef          String?   @map("po_ref")
+  purpose        String?
+  amount         Decimal   @db.Decimal(16, 2)
+  paidOn         DateTime  @map("paid_on") @db.Date
+  adjustedAmount Decimal   @default(0) @map("adjusted_amount") @db.Decimal(16, 2)
+  adjustedOn     DateTime? @map("adjusted_on") @db.Date
+  adjustRef      String?   @map("adjust_ref")
+  remarks        String?
+  createdByName  String?   @map("created_by_name")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt      DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@map("acc_vendor_advances")
+}
+
+model AccBankSubmission {
+  id            Int       @id @default(autoincrement())
+  bankAccountId Int       @map("bank_account_id")
+  // STOCK_STATEMENT | LIMIT_RENEWAL
+  kind          String
+  period        String
+  dueDate       DateTime  @map("due_date") @db.Date
+  submittedOn   DateTime? @map("submitted_on") @db.Date
+  fileKey       String?   @map("file_key")
+  fileName      String?   @map("file_name")
+  remarks       String?
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([bankAccountId, kind, period], map: "acc_bank_submissions_key")
+  @@map("acc_bank_submissions")
+}
+
+model AccBillMatchAction {
+  id              Int       @id @default(autoincrement())
+  billKey         String    @map("bill_key")
+  // GALV | JOBWORK
+  kind            String
+  statusAtAction  String    @map("status_at_action")
+  // DEBIT_NOTE | ACCEPTED | EXPLAINED
+  action          String
+  debitNoteAmount Decimal?  @map("debit_note_amount") @db.Decimal(16, 2)
+  debitNoteRef    String?   @map("debit_note_ref")
+  remarks         String?
+  closedAt        DateTime? @map("closed_at") @db.Timestamptz(6)
+  createdByName   String?   @map("created_by_name")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([billKey], map: "acc_bill_match_actions_key_idx")
+  @@map("acc_bill_match_actions")
+}
+
+model AccStatImport {
+  id            Int                 @id @default(autoincrement())
+  // GSTR2B | AS26 | GST_TDS
+  kind          String
+  period        String
+  fileName      String?             @map("file_name")
+  fileKey       String?             @map("file_key")
+  rowCount      Int                 @default(0) @map("row_count")
+  createdByName String?             @map("created_by_name")
+  createdAt     DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt     DateTime?           @map("deleted_at") @db.Timestamptz(6)
+  lines         AccStatImportLine[]
+
+  @@index([kind, period], map: "acc_stat_imports_kind_idx")
+  @@map("acc_stat_imports")
+}
+
+model AccStatImportLine {
+  id        Int           @id @default(autoincrement())
+  importId  Int           @map("import_id")
+  imp       AccStatImport @relation(fields: [importId], references: [id], onDelete: Cascade)
+  partyId   String?       @map("party_id")
+  partyName String?       @map("party_name")
+  docNo     String?       @map("doc_no")
+  docDate   DateTime?     @map("doc_date") @db.Date
+  section   String?
+  amount    Decimal?      @db.Decimal(16, 2)
+  taxable   Decimal?      @db.Decimal(16, 2)
+  tax       Decimal?      @db.Decimal(16, 2)
+
+  @@index([importId], map: "acc_stat_import_lines_import_idx")
+  @@map("acc_stat_import_lines")
+}
+
+model AccTdsPartySection {
+  id            Int       @id @default(autoincrement())
+  partyName     String    @unique(map: "acc_tds_party_sections_party_key") @map("party_name")
+  // 194C | 194J | 194Q | NONE
+  section       String
+  ratePct       Decimal?  @map("rate_pct") @db.Decimal(8, 3)
+  remarks       String?
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@map("acc_tds_party_sections")
+}
+
+model AccContractorBill {
+  id             Int       @id @default(autoincrement())
+  partyId        Int       @map("party_id")
+  partyName      String    @map("party_name")
+  billNo         String    @map("bill_no")
+  billDate       DateTime  @map("bill_date") @db.Date
+  wageMonth      DateTime  @map("wage_month") @db.Date
+  amount         Decimal   @db.Decimal(16, 2)
+  pfChallanNo    String?   @map("pf_challan_no")
+  pfAmount       Decimal?  @map("pf_amount") @db.Decimal(16, 2)
+  pfPaidOn       DateTime? @map("pf_paid_on") @db.Date
+  esiChallanNo   String?   @map("esi_challan_no")
+  esiAmount      Decimal?  @map("esi_amount") @db.Decimal(16, 2)
+  esiPaidOn      DateTime? @map("esi_paid_on") @db.Date
+  fileKey        String?   @map("file_key")
+  fileName       String?   @map("file_name")
+  // PENDING | APPROVED | REJECTED
+  status         String    @default("PENDING")
+  decidedByName  String?   @map("decided_by_name")
+  decidedAt      DateTime? @map("decided_at") @db.Timestamptz(6)
+  overrideReason String?   @map("override_reason")
+  remarks        String?
+  createdByName  String?   @map("created_by_name")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt      DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@unique([partyId, billNo], map: "acc_contractor_bills_key")
+  @@map("acc_contractor_bills")
+}

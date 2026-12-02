@@ -10,7 +10,7 @@ import { ACC_STRIP, ACC_TABS, accStripKey } from '@/lib/ui/officeTemplates';
 export const metadata = { title: 'Accounts · Ceebuild' };
 export const dynamic = 'force-dynamic';
 
-const KIND_TONE: Record<string, 'red' | 'amber' | 'blue' | 'grey' | 'green'> = { STATUTORY: 'blue', LICENCE: 'amber', INSURANCE: 'amber', BANK: 'blue', FOLLOW_UP: 'amber', PAYMENT_PLAN: 'green', LOAN: 'grey', TO_BILL: 'red' };
+const KIND_TONE: Record<string, 'red' | 'amber' | 'blue' | 'grey' | 'green'> = { STATUTORY: 'blue', LICENCE: 'amber', INSURANCE: 'amber', BANK: 'blue', FOLLOW_UP: 'amber', PAYMENT_PLAN: 'green', LOAN: 'grey', TO_BILL: 'red', MSME: 'amber', STOCK_STATEMENT: 'blue', LIMIT_RENEWAL: 'blue', ITC04: 'amber', RECEIVABLE: 'green', HOLD: 'grey' };
 
 /** Accounts dashboard (spec §2 / §7C): opens with the Due dates strip and its triggers. */
 export default async function Page({ searchParams }: { searchParams: SP }) {
@@ -42,7 +42,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
               key: k,
               label: k,
               count: list.length,
-              tone: list.some((i) => i.overdue) ? 'red' : list.some((i) => i.daysLeft <= 3) ? 'amber' : list.length ? 'blue' : 'green',
+              tone: list.some((i) => i.overdue) ? 'red' : list.some((i) => i.daysLeft <= 3 || i.tone === 'amber') ? 'amber' : list.length ? 'blue' : 'green',
               href: chip === k ? '/accounts' : `/accounts?strip=${encodeURIComponent(k)}`,
             };
           })}
@@ -60,7 +60,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
         ) : (
           <div className="flex gap-2 overflow-x-auto pb-1">
             {d.strip.filter((i) => !chip || (accStripKey(i) ?? 'Other') === chip).map((i, n) => (
-              <Link key={n} href={i.href} className={`min-w-[210px] rounded-lg border px-3 py-2 text-xs ${i.overdue ? 'border-rose-300 bg-rose-50' : i.daysLeft <= 3 ? 'border-amber-300 bg-amber-50' : 'border-slate-200 bg-white'}`}>
+              <Link key={n} href={i.href} className={`min-w-[210px] rounded-lg border px-3 py-2 text-xs ${i.overdue ? 'border-rose-300 bg-rose-50' : i.daysLeft <= 3 || i.tone === 'amber' ? 'border-amber-300 bg-amber-50' : 'border-slate-200 bg-white'}`}>
                 <div className="flex items-center gap-1">
                   <Badge tone={KIND_TONE[i.kind]}>{i.kind.replace('_', ' ')}</Badge>
                   <span className={`ml-auto font-semibold ${i.overdue ? 'text-rose-700' : 'text-slate-700'}`}>{i.overdue ? `${-i.daysLeft} d overdue` : i.daysLeft === 0 ? 'today' : `${i.date.slice(8, 10)}-${i.date.slice(5, 7)} · ${i.daysLeft} d`}</span>

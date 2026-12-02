@@ -5,6 +5,7 @@ import { BANK_ACCOUNT_KINDS, BOE_STATUSES, CHARGE_KINDS, INSTRUMENT_KINDS, INSTR
 import { bankCharges, bankPosition, instrumentRegister, statementLines } from '@/modules/accounts/server/banking';
 import { today } from '@/modules/accounts/server/common';
 import { AForm, AccountsHeader, Add, Badge, F, Hidden, Section, Sel, Submit, Tbl, Td, alertText, alertTone, lakh, readSP, rs, type SP } from '@/modules/accounts/ui/kit';
+import { BankSubmissions } from '@/modules/accounts/ui/PayablesDetail';
 
 export const metadata = { title: 'Banking · Accounts' };
 export const dynamic = 'force-dynamic';
@@ -290,6 +291,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
           </Add>
         )}
       </Section>
+      <BankSubmissions back={BACK} edit={edit} />
     </div>
   );
 }

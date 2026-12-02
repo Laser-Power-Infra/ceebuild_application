@@ -5,6 +5,7 @@ import { addDays } from '@/lib/accounts/dates';
 import { PAYABLE_STATUSES, THREE_WAY_LABEL, type ThreeWayStatus } from '@/lib/accounts/matching';
 import { paymentPlanView, threeWayMatch } from '@/modules/accounts/server/payments';
 import { AForm, AccountsHeader, Add, Badge, F, Hidden, Section, Sel, Submit, Tbl, Td, readSP, rs, type SP } from '@/modules/accounts/ui/kit';
+import { PayablesDetail } from '@/modules/accounts/ui/PayablesDetail';
 
 export const metadata = { title: 'Payables & payment plan · Accounts' };
 export const dynamic = 'force-dynamic';
@@ -194,6 +195,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
           ))}
         </p>
       )}
+      <PayablesDetail back={`/accounts/payments?week=${v.weekStart}`} edit={edit} />
     </div>
   );
 }

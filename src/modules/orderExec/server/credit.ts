@@ -295,7 +295,7 @@ export async function listReminders(filter: { orderId?: number; open?: boolean }
       escalateTo: r.escalateTo,
       status: balance <= 0 ? 'PAID' : r.status,
       balance,
-      draft: reminderText({ client: i.client ?? '', invoiceNo: i.invoice_no, invoiceDate: ymd(i.invoice_date)!, amount: balance, dueOn, daysPastDue: Number(r.stage.replace(/\D/g, '') || 0), poNumber: i.po }),
+      draft: reminderText({ client: i.client ?? '', invoiceNo: i.invoice_no, invoiceDate: ymd(i.invoice_date)!, amount: balance, dueOn, daysPastDue: Number(r.stage.match(/-?\d+/)?.[0] ?? 0), poNumber: i.po }),
       note: r.note,
     };
   });

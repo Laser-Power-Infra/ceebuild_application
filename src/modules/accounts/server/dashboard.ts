@@ -7,6 +7,7 @@ import { bankPosition, instrumentRegister } from './banking';
 import { cashFlowView } from './cashflow';
 import { accSettings, asDate, dec, orderLabels, sNum, today, ymd } from './common';
 import { statutoryView } from './statutory';
+import { r3DueItems } from './dueItems';
 
 // Accounts dashboard (spec §2 + §7C): the accountant's opening screen starts with the Due dates strip (each item
 // with its trigger = what to do now), then to-bill, receivables, payables, bank position, cash red weeks, registers.
@@ -47,6 +48,8 @@ export async function accountsDashboard() {
   const ws = weekStart(t);
   if (!plan || plan.status !== 'APPROVED') items.push(dueItem(ws, t, { kind: 'PAYMENT_PLAN', title: "This week's payment plan", trigger: !plan || plan.status === 'DRAFT' ? 'Prepare and submit for Puja’s approval' : plan.status === 'SUBMITTED' ? 'Waiting for Puja’s approval' : 'Rejected – revise and resubmit', href: '/accounts/payments' }));
   for (const b of bills.filter((x) => x.date < addDays(t, 1)).slice(0, 10)) items.push(dueItem(b.date, t, { kind: 'TO_BILL', title: `Dispatch ${b.date} · ${b.po}`, trigger: 'Raise the invoice', href: `/orders/${b.orderId}?tab=billing` }));
+  // r3 (02-12-2026): MSME day-40/45, stock statement / limit renewal, ITC-04 1-year, collections -7, bills on hold.
+  items.push(...(await r3DueItems(t).catch(() => [])));
   const strip = dueStrip(items, t, stripDays);
   return {
     asOf: t,
