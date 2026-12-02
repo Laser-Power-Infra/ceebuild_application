@@ -76,7 +76,8 @@ export async function proxy(req: NextRequest) {
   }
 
   // "Ask about this" (POST /api/ai/explain/ask) only reads: open to every signed-in role, Viewer included.
-  if (session.role === 'Viewer' && pathname !== '/api/ai/explain/ask') return jsonError('Forbidden: your account is read-only', 403);
+  // The usage beacon (admin panel 02-12-2026) only records the Viewer's own page views / activity.
+  if (session.role === 'Viewer' && pathname !== '/api/ai/explain/ask' && pathname !== '/api/usage/beacon') return jsonError('Forbidden: your account is read-only', 403);
   if (method === 'DELETE' && session.role !== 'Admin') return jsonError('Forbidden: only Admin can delete', 403);
   if (pathname.startsWith('/api/master-values') && session.role !== 'Admin') {
     return jsonError('Forbidden: only Admin can change master dropdowns', 403);

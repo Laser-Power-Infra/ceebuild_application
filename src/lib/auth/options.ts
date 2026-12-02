@@ -13,6 +13,9 @@ import { prisma } from '@/lib/prisma';
 import { verifyPassword, getDummyHash, hashPassword, generatePassword } from './password';
 import { isRole, type Role } from './session';
 import { CF_ACCESS_ENABLED, verifyCloudflareAccessJwt } from './cloudflareAccess';
+import { checkTwoStep, recordLoginEvent } from './twoStepLogin';
+import { TWO_STEP_NEEDED, TWO_STEP_WRONG } from '@/lib/admin/totp';
+import { parseDevice } from '@/lib/admin/usage';
 
 // "Sign in with Google" is on only when both are set (Google Cloud OAuth client, redirect URI
 // <NEXTAUTH_URL>/api/auth/callback/google). Any verified Google account may sign in (outside
@@ -110,6 +113,8 @@ const providers: Provider[] = [
       credentials: {
         email: { label: 'Email', type: 'email' },
         password: { label: 'Password', type: 'password' },
+        // 2-step code (only for users who turned on 2-step, /account/two-step)
+        otp: { label: '2-step code', type: 'text' },
       },
       // Thrown messages are shown on the login page (signIn() returns them as `error`).
       async authorize(credentials, req) {
@@ -133,8 +138,17 @@ const providers: Provider[] = [
           throw new Error('Invalid user ID or password.');
         }
 
+        // 2-step (admin panel 02-12-2026): users with TOTP on must give the code; the login page then shows the field.
+        const step = await checkTwoStep(user.id, (credentials as { otp?: string } | undefined)?.otp);
+        if (step === 'needed') throw new Error(TWO_STEP_NEEDED);
+        if (step === 'wrong') {
+          recordFailure(key);
+          throw new Error(TWO_STEP_WRONG);
+        }
+
         failures.delete(key);
         await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
+        await recordLoginEvent(user.id, parseDevice(headers['user-agent']), ip);
 
         return { id: String(user.id), name: user.name, username: user.username, role: user.role, sv: user.sessionVersion, mcp: user.mustChangePassword };
       },
@@ -164,6 +178,7 @@ if (CF_ACCESS_ENABLED) {
         const user = await findOrCreateGoogleUser(email, email.split('@')[0], 'Cloudflare Access (Google) sign-in');
         if (!user) throw new Error('This account is disabled. Contact the administrator.');
         await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
+        await recordLoginEvent(user.id, parseDevice(headers['user-agent']), (headers['x-forwarded-for'] || '').split(',')[0].trim() || null);
         return { id: String(user.id), name: user.name, username: user.username, role: user.role as Role, sv: user.sessionVersion, mcp: user.mustChangePassword };
       },
     })
@@ -199,6 +214,7 @@ export const authOptions: NextAuthOptions = {
       const user = await findOrCreateGoogleUser(email, (p?.name || '').trim());
       if (!user) return '/login?error=AccountDisabled';
       await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
+      await recordLoginEvent(user.id, 'Google sign-in', null);
       return true;
     },
     async jwt({ token, user, account }) {

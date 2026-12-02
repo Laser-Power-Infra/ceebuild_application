@@ -1,6 +1,7 @@
 import './globals.css';
 import { ReactNode } from 'react';
 import CloudflareAutoLogin from '@/components/CloudflareAutoLogin';
+import ActivityTracker from '@/components/ActivityTracker';
 
 export const metadata = {
   title: 'Ceebuild Items & Docket Dashboard',
@@ -22,6 +23,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       </head>
       <body className="min-h-screen bg-slate-50 antialiased text-slate-900">
         <CloudflareAutoLogin />
+        {/* Usage beacon + 30-min auto logout for non-admin users (admin panel 02-12-2026). */}
+        <ActivityTracker />
         {children}
       </body>
     </html>

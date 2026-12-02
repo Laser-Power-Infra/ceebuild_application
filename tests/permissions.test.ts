@@ -56,10 +56,15 @@ test('Admin-only approvals Production can only request', () => {
   assert.ok(can('User', 'lot.decide'));
 });
 
+const ADMIN_PANEL_CAPS: string[] = ['admin.view', 'people.view', 'people.edit', 'usage.view', 'assets.view', 'assets.edit', 'capex.view'];
+
 test('existing roles keep their access', () => {
   for (const cap of Object.keys(CAPABILITIES) as Capability[]) assert.ok(can('Admin', cap), `Admin ${cap}`);
   for (const cap of Object.keys(CAPABILITIES) as Capability[]) {
-    if (cap === 'vendors.view') {
+    if (ADMIN_PANEL_CAPS.includes(cap)) {
+      // Admin panel (02-12-2026): signed-in office roles only, never guests; rules in tests/adminPanel.test.ts.
+      assert.ok(!can('Guest', cap) && !can('Production', cap), cap);
+    } else if (cap === 'vendors.view') {
       // Vendor master (contacts, GSTIN) for signed-in users only (Puja 01-12-2026); Production read-only.
       assert.ok(can('User', cap) && can('Viewer', cap) && can('Production', cap) && !can('Guest', cap), cap);
     } else if (cap.endsWith('.view')) {

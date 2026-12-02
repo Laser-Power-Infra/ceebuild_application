@@ -1,0 +1,182 @@
+'use client';
+
+import { useState } from 'react';
+import Link from 'next/link';
+import { FormError, fieldCls } from '@/components/Modal';
+import { Badge, Card, SimpleTable } from '@/modules/rm/ui/parts';
+import { ROLES } from '@/lib/auth/session';
+import { createUserWithTempPasswordAction } from '@/app/actions/account';
+import {
+  addTaskAction,
+  adminUsersAction,
+  closeTaskAction,
+  linkExemptPersonAction,
+  reactivateUserAction,
+  recordExitAction,
+  resetTwoStepAction,
+  setTwoStepRequiredAction,
+  setUserExemptAction,
+  setUserRoleAction,
+  tasksAction,
+} from '@/app/actions/adminPanel';
+import { Btn, Field, PageHead, TextIn, fmtDT, useAdminData } from './common';
+
+const loadOpenTasks = () => tasksAction(false);
+
+/** Users, roles & access: roles, admin-exempt (no auto logout), 2-step, same-day exit, tasks. */
+export function UsersPage() {
+  const { data, error, setError, run, busy } = useAdminData(adminUsersAction);
+  const tasks = useAdminData(loadOpenTasks);
+  const [nu, setNu] = useState({ name: '', email: '', role: 'User' });
+  const [temp, setTemp] = useState('');
+  const [exit, setExit] = useState<{ userId: number; name: string; reason: string; date: string } | null>(null);
+  const [exitMsg, setExitMsg] = useState('');
+  const [task, setTask] = useState({ title: '', userId: '', dueDate: '' });
+
+  const users = data?.users ?? [];
+  const active = users.filter((u) => u.isActive);
+  return (
+    <div className="flex flex-col gap-4">
+      <PageHead title="Users, roles & access">
+        Individual logins, roles, admin users exempt from the 30-min auto logout (Puja, Minmoy, Deepak Goel, Devesh Goel, Rakhi ma&apos;am, other Goel family – not Amit Goel), 2-step login and same-day exit
+        removal. See also <Link className="text-blue-600 underline" href="/admin/digital-assets">Digital assets</Link>, <Link className="text-blue-600 underline" href="/admin/integrations">Integrations</Link>,{' '}
+        <Link className="text-blue-600 underline" href="/admin/settings">Admin settings</Link>.
+      </PageHead>
+      <FormError error={error || tasks.error} />
+      {exitMsg && <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800">{exitMsg}</div>}
+
+      <Card title={`Users (${active.length} active)`}>
+        <SimpleTable
+          head={['Name / login', 'Role', 'Admin-exempt', '2-step', 'Last login', 'Status', '']}
+          rows={users.map((u) => [
+            <div key="n">
+              <div className="font-medium text-slate-900">{u.name}</div>
+              <div className="text-[11px] text-slate-500">{u.email ?? u.username}</div>
+            </div>,
+            <select key="r" aria-label={`Role of ${u.name}`} className="rounded border border-slate-300 px-1 py-0.5 text-xs" value={u.role} disabled={busy || !u.isActive} onChange={(e) => void run(setUserRoleAction(u.id, e.target.value))}>
+              {ROLES.map((r) => (
+                <option key={r}>{r}</option>
+              ))}
+            </select>,
+            <div key="x" className="flex items-center gap-1 text-xs">
+              <input type="checkbox" aria-label={`Admin-exempt ${u.name}`} checked={u.isAdminExempt} disabled={busy || !u.isActive || u.neverExempt} onChange={(e) => void run(setUserExemptAction(u.id, e.target.checked))} />
+              {u.neverExempt && <span className="text-[10px] text-slate-500">normal rules</span>}
+              {u.suggestExempt && <Badge tone="amber">suggested</Badge>}
+            </div>,
+            <div key="t" className="flex flex-col gap-1 text-xs">
+              <span>{u.totpEnabled ? <Badge tone="green">on</Badge> : u.twoStepRequired ? <Badge tone="red">required – not set up</Badge> : <Badge>off</Badge>}</span>
+              <label className="flex items-center gap-1 text-[11px]">
+                <input type="checkbox" checked={u.twoStepRequired} disabled={busy} onChange={(e) => void run(setTwoStepRequiredAction(u.id, e.target.checked))} /> required
+              </label>
+              {u.totpEnabled && (
+                <button type="button" className="text-left text-[11px] text-rose-700 underline" onClick={() => confirm(`Reset 2-step of ${u.name}? They enrol again.`) && void run(resetTwoStepAction(u.id))}>
+                  reset
+                </button>
+              )}
+            </div>,
+            <span key="l" className="text-xs">{fmtDT(u.lastLoginAt)}</span>,
+            u.isActive ? <Badge key="s" tone="green">Active</Badge> : <span key="s" className="text-xs text-slate-500">Exited {fmtDT(u.exitedAt)}{u.exitReason ? ` – ${u.exitReason}` : ''}</span>,
+            u.isActive ? (
+              <Btn key="b" small tone="red" disabled={busy} onClick={() => setExit({ userId: u.id, name: u.name, reason: '', date: new Date().toISOString().slice(0, 10) })}>
+                Staff exit
+              </Btn>
+            ) : (
+              <Btn key="b" small tone="slate" disabled={busy} onClick={() => void run(reactivateUserAction(u.id))}>
+                Reactivate
+              </Btn>
+            ),
+          ])}
+        />
+        {data?.twoStepEnforced === false && <p className="mt-2 text-[11px] text-slate-500">2-step for admins / accountant is a setting (TWO_STEP_ENFORCED, pending): tick &quot;required&quot; per user, the user turns it on at My 2-step login.</p>}
+      </Card>
+
+      {exit && (
+        <Card title={`Staff exit – ${exit.name}`}>
+          <p className="mb-2 text-xs text-slate-600">The login is disabled now (open sessions end), the person is marked exited, and every digital asset the person owns / administers / logs into is flagged &quot;change password&quot; with a task to the vault owner.</p>
+          <div className="grid gap-2 md:grid-cols-3">
+            <Field label="Exit date"><TextIn type="date" value={exit.date} onChange={(v) => setExit({ ...exit, date: v })} /></Field>
+            <Field label="Reason" className="md:col-span-2"><TextIn value={exit.reason} onChange={(v) => setExit({ ...exit, reason: v })} /></Field>
+          </div>
+          <div className="mt-3 flex gap-2">
+            <Btn tone="red" disabled={busy} onClick={async () => {
+              const r = await run(recordExitAction({ userId: exit.userId, date: exit.date, reason: exit.reason }));
+              if (r) {
+                setExitMsg(`${exit.name}: login disabled; ${r.assetsFlagged} digital asset(s) flagged for a password change.`);
+                setExit(null);
+                void tasks.reload();
+              }
+            }}>Disable login now</Btn>
+            <Btn tone="slate" onClick={() => setExit(null)}>Cancel</Btn>
+          </div>
+        </Card>
+      )}
+
+      <Card title="New user (temporary password)">
+        <div className="grid gap-2 md:grid-cols-4">
+          <Field label="Full name"><TextIn value={nu.name} onChange={(v) => setNu({ ...nu, name: v })} /></Field>
+          <Field label="Email"><TextIn value={nu.email} onChange={(v) => setNu({ ...nu, email: v })} /></Field>
+          <Field label="Role">
+            <select className={fieldCls} value={nu.role} onChange={(e) => setNu({ ...nu, role: e.target.value })}>
+              {ROLES.map((r) => <option key={r}>{r}</option>)}
+            </select>
+          </Field>
+          <div className="flex items-end">
+            <Btn disabled={busy} onClick={async () => {
+              const r = await run(createUserWithTempPasswordAction(nu.name, nu.email, nu.role));
+              if (r) {
+                setTemp(`${r.username}: temporary password ${r.tempPassword} (shown once – the user changes it at first sign-in)`);
+                setNu({ name: '', email: '', role: 'User' });
+              }
+            }}>Create</Btn>
+          </div>
+        </div>
+        {temp && <p className="mt-2 rounded bg-amber-50 px-2 py-1 font-mono text-xs text-amber-900">{temp}</p>}
+      </Card>
+
+      <Card title="Admin users list (exempt from auto logout)">
+        <SimpleTable
+          head={['Person', 'Status', 'Login', 'Remarks']}
+          rows={(data?.exemptPeople ?? []).map((p) => [
+            p.name,
+            p.status === 'LINKED' ? <Badge key="s" tone="green">linked</Badge> : <Badge key="s" tone="amber">pending</Badge>,
+            <select key="u" aria-label={`Login of ${p.name}`} className="rounded border border-slate-300 px-1 py-0.5 text-xs" value={p.userId ?? ''} disabled={busy} onChange={(e) => void run(linkExemptPersonAction(p.id, e.target.value))}>
+              <option value="">– not linked –</option>
+              {active.filter((u) => !u.neverExempt).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+            </select>,
+            p.remarks ?? '',
+          ])}
+        />
+      </Card>
+
+      <Card title="Open tasks (assigned vs closed in the usage report)">
+        <div className="mb-3 grid gap-2 md:grid-cols-4">
+          <Field label="Task"><TextIn value={task.title} onChange={(v) => setTask({ ...task, title: v })} /></Field>
+          <Field label="Assign to">
+            <select className={fieldCls} value={task.userId} onChange={(e) => setTask({ ...task, userId: e.target.value })}>
+              <option value="">–</option>
+              {active.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+            </select>
+          </Field>
+          <Field label="Due"><TextIn type="date" value={task.dueDate} onChange={(v) => setTask({ ...task, dueDate: v })} /></Field>
+          <div className="flex items-end">
+            <Btn disabled={busy} onClick={async () => { if (await run(addTaskAction(task))) { setTask({ title: '', userId: '', dueDate: '' }); void tasks.reload(); } }}>Add task</Btn>
+          </div>
+        </div>
+        <SimpleTable
+          head={['Task', 'Assigned to', 'Due', 'Source', '']}
+          empty="No open tasks."
+          rows={(tasks.data ?? []).map((t) => [
+            <div key="t"><div className="font-medium">{t.title}</div>{t.details && <div className="text-[11px] text-slate-500">{t.details}</div>}</div>,
+            t.assignedToName ?? '–',
+            <span key="d" className={t.dueDate && t.dueDate < new Date().toISOString().slice(0, 10) ? 'font-semibold text-rose-700' : ''}>{t.dueDate ?? '–'}</span>,
+            t.source ?? '',
+            <div key="b" className="flex gap-1">
+              <Btn small tone="green" onClick={() => void tasks.run(closeTaskAction(t.id, false)).then((r) => r === null && setError(tasks.error))}>Done</Btn>
+              <Btn small tone="slate" onClick={() => void tasks.run(closeTaskAction(t.id, true))}>Cancel</Btn>
+            </div>,
+          ])}
+        />
+      </Card>
+    </div>
+  );
+}

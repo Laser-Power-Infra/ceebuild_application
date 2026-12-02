@@ -11,6 +11,7 @@ const LOGIN_ERRORS: Record<string, string> = {
   GoogleUnverified: 'Your Google account email is not verified.',
   GoogleDomain: 'This Google account is not allowed. Use your company email.',
   AccountDisabled: 'This account is disabled. Contact the administrator.',
+  IdleLogout: 'You were signed out after a period without activity. Sign in again; unsaved entries can be restored on the page.',
   AccessDenied: 'Sign-in was refused.',
   OAuthSignin: 'Could not start Google sign-in. Please try again.',
   OAuthCallback: 'Google sign-in failed. Please try again.',
@@ -39,6 +40,9 @@ function LoginForm() {
   const searchParams = useSearchParams();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  // 2-step code: the field appears when the server says this account has 2-step on.
+  const [otp, setOtp] = useState('');
+  const [showOtp, setShowOtp] = useState(false);
   const urlError = searchParams.get('error');
   const [error, setError] = useState(urlError ? LOGIN_ERRORS[urlError] || 'Sign-in failed. Please try again.' : '');
   const [submitting, setSubmitting] = useState(false);
@@ -71,12 +75,13 @@ function LoginForm() {
       // if (res.ok) { window.location.href = safeNext(searchParams.get('next')); return; }
       // const data = await res.json().catch(() => ({}));
       // setError(data.error || 'Login failed. Please try again.');
-      const res = await signIn('credentials', { email, password, redirect: false });
+      const res = await signIn('credentials', { email, password, otp, redirect: false });
       if (res?.ok && !res.error) {
         // Full navigation so the dashboard reloads with the new session.
         window.location.href = safeNext(searchParams.get('next'));
         return;
       }
+      if (res?.error && /2-step code/i.test(res.error)) setShowOtp(true);
       // "CredentialsSignin" is NextAuth's generic code; our own messages come through as-is.
       setError(res?.error && res.error !== 'CredentialsSignin' ? res.error : 'Login failed. Please try again.');
     } catch {
@@ -146,6 +151,25 @@ function LoginForm() {
             />
           </div>
         </div>
+
+        {showOtp && (
+          <div>
+            <label htmlFor="otp" className="font-semibold text-slate-700 block mb-1.5">
+              2-step code (authenticator app)
+            </label>
+            <input
+              id="otp"
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={6}
+              autoFocus
+              value={otp}
+              onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))}
+              className="w-full px-4 py-3 border border-slate-200 rounded-xl bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 text-slate-900 font-bold tracking-widest"
+            />
+          </div>
+        )}
 
         <button
           type="submit"
