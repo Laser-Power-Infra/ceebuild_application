@@ -11,6 +11,9 @@ import { clientLabel, projectRef } from '@/lib/orders/clientRef';
 import { loadMapping } from './load';
 import { saveDrawingFile } from './files';
 import { partDrawingGate } from '@/modules/assembly/server/service';
+import { approvedRefs } from './approvedRefs';
+import { drawingKey } from '@/lib/drawingmap/mapping';
+import { approvalRefText } from '@/lib/drawingmap/approvedRef';
 
 // Missing drawings (Minmoy 30-11-2026): "if the drawing is not present, generate it, store it and give
 // the link". Only OUR production (part) drawings are generated: one page per BOM mark (section, cut
@@ -81,6 +84,13 @@ export async function generateMissingPartDrawings(orderId: number, user: AuthUse
   // Each run is a new sheet (batch) of the same drawing no., so earlier batches stay current for their marks.
   const rev = 0;
   const batch = (await prisma.drawingFile.count({ where: { orderId, kind: 'PRODUCTION', source: 'GENERATED', drawingNo: base } })) + 1;
+  // Approved drawing stamped in the title block (drawing no., rev, approval letter), else red "not available".
+  const refs = await approvedRefs(lines.map((l) => l.parent), orderId);
+  const parentOf = (no: string | null): DrawingContext['parent'] => {
+    const r = no ? refs.get(drawingKey(no)) : undefined;
+    if (!r) return { drawingNo: no, revision: null, approvalRef: null, available: false };
+    return { drawingNo: r.drawingNo, revision: r.revision, approvalRef: approvalRefText(r), available: r.state === 'AVAILABLE' };
+  };
   const ctx = (parent: string | null): DrawingContext => ({
     company: 'Ceebuild Company Pvt. Ltd.',
     poNumber: order.poNumber,
@@ -88,7 +98,7 @@ export async function generateMissingPartDrawings(orderId: number, user: AuthUse
     client: order.client ?? clientLabel(order),
     projectRef: projectRef(order),
     state: order.state ?? null,
-    parent: { drawingNo: parent, revision: null, approvalRef: null },
+    parent: parentOf(parent),
     finish: order.galvSpec || 'Hot-dip galvanised',
     date: new Date().toISOString().slice(0, 10),
     preparedBy: user?.name ?? 'system',

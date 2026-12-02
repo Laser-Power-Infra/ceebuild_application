@@ -7,6 +7,7 @@
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { A3_LANDSCAPE, GREY, LIGHT, MM, RED, Sheet } from './primitives';
 import { drawingNo, type CutRow, type FabModel, type MemberView } from './model';
+import { approvedDrawingLine } from './partAssembly';
 
 export const MEMBERS_PER_SHEET = 4;
 export const CUT_ROWS_PER_SHEET = 28;
@@ -85,7 +86,10 @@ function frame(s: Sheet, model: FabModel, sheetNo: number, total: number, title:
   s.text(h.date, x + 84, r + 2.3, { size: 7.5 });
   s.text(`Sheet ${sheetNo} of ${total}`, x + 120, r + 2.3, { size: 7.5 });
   r = cell(rows[4]);
-  s.text(`Basis: ${h.basis}`, x + 2, r + 2.3, { size: 7, maxWidth: w - 4 });
+  if (h.approved) {
+    const a = approvedDrawingLine(h.approved);
+    s.text(a.red ? a.text : `${a.text} · Basis: ${h.basis}`, x + 2, r + 2.3, { size: 7, bold: a.red, color: a.red ? RED : undefined, maxWidth: w - 4 });
+  } else s.text(`Basis: ${h.basis}`, x + 2, r + 2.3, { size: 7, maxWidth: w - 4 });
   r = cell(rows[5]);
   const thirds = w / 3;
   [1, 2].forEach((i) => s.line(x + thirds * i, r, x + thirds * i, r + rows[5], { w: 0.2 }));

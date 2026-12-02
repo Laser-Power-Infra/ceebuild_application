@@ -14,6 +14,8 @@ import { USABLE_DECISIONS } from '@/modules/rm/columns';
 import { activeCodesFor } from '@/modules/partcodes/server/partCodes';
 import { refId } from '@/lib/planning/partCodes';
 import { nablOpenLots } from '@/modules/qa/server/service';
+import { partFor } from '@/lib/assembly/partNo';
+import { partIndexFor } from '@/modules/assembly/server/partNos';
 import type { FeatureInput, JobCardPrint, JobLineView, JobStatus, JobView, NotToBeCut, PlanSummary, ProductionPlanView, StartOption, StepProgress } from '../jobTypes';
 
 // Stock-based production plan (Puja 28-11-2026): store stock first, then accepted receipt lots,
@@ -305,6 +307,7 @@ export async function orderProductionPlan(orderId: number): Promise<ProductionPl
   ]);
   if (!order) throw new UserError('Order not found.');
   const codes = await activeCodesFor([orderId]);
+  const parts = await partIndexFor([orderId]);
   const nabl = await nablOpenLots(prisma, {
     stockIds: jobs.filter((j) => j.sourceType === 'STOCK' && j.sourceId).map((j) => j.sourceId!),
     rmLotIds: jobs.filter((j) => j.sourceType === 'RECEIPT' && j.sourceId).map((j) => j.sourceId!),
@@ -332,6 +335,7 @@ export async function orderProductionPlan(orderId: number): Promise<ProductionPl
       return {
         id: l.id,
         markNo: l.markNo,
+        partNo: partFor(parts, orderId, l.markNo)?.partNo ?? null,
         drawingNo: l.drawingNo,
         drawingRev: l.drawingRev,
         drawingMark: l.drawingMark,
@@ -815,6 +819,7 @@ export async function jobCardPrint(cardId: number): Promise<JobCardPrint> {
     const c = codes.get(refId(orderId, markNo, lengthMm));
     return c && c.status === 'CONFIRMED' ? c.code : null;
   };
+  const parts = await partIndexFor(orders.map((o) => o.id));
   const lines = cards.flatMap((x) => {
     const share = x.job.bars ? x.bars / x.job.bars : 0;
     const dl = links.get(x.job.orderId)!;
@@ -825,6 +830,7 @@ export async function jobCardPrint(cardId: number): Promise<JobCardPrint> {
       partDrawingId: dl.parts[l.markNo.trim().toUpperCase()] ?? null,
       assemblyDrawingId: dl.assembly,
       markNo: l.markNo,
+      partNo: partFor(parts, x.job.orderId, l.markNo)?.partNo ?? null,
       drawingNo: l.drawingNo,
       drawingRev: l.drawingRev,
       memberName: l.memberName,
@@ -841,7 +847,7 @@ export async function jobCardPrint(cardId: number): Promise<JobCardPrint> {
     if (!l.partCode) continue;
     const g = byCode.get(l.partCode) ?? { code: l.partCode, lengthMm: l.lengthMm, pieces: 0, split: [] };
     g.pieces += l.pieces;
-    g.split.push({ poNumber: l.poNumber, markNo: l.markNo, pieces: l.pieces });
+    g.split.push({ poNumber: l.poNumber, markNo: l.markNo, partNo: l.partNo, pieces: l.pieces });
     byCode.set(l.partCode, g);
   }
   // Puja 01-12-2026: a card using a steel lot without a traceable TC shows "NABL TEST TO BE ARRANGED"

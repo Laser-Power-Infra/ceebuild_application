@@ -1,5 +1,6 @@
 'use client';
 
+import { SupplyHoldNote } from '@/modules/assembly/ui/SupplyHoldNote';
 import { useCallback, useEffect, useState } from 'react';
 import { Ban, CheckCircle2, Download, Play, Trash2 } from 'lucide-react';
 import { Kpi, fmtNum } from '@/components/ServerTable';
@@ -89,6 +90,7 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
 
   return (
     <div className="flex flex-col gap-4">
+      <SupplyHoldNote orderId={orderId} context="indent" />
       <Card
         title="Logical RM indent"
         actions={

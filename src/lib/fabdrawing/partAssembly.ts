@@ -21,7 +21,11 @@ export interface DrawingContext {
   client: string | null;
   projectRef: string | null;
   state: string | null;
-  parent: { drawingNo: string | null; revision: string | null; approvalRef: string | null };
+  /**
+   * Approved (client) drawing behind the part. available: true = approved sheet on file, false = not
+   * available (title block says "Approved drawing not available" in red), undefined = not checked.
+   */
+  parent: { drawingNo: string | null; revision: string | null; approvalRef: string | null; available?: boolean };
   finish: string;
   date: string;
   preparedBy: string;
@@ -145,6 +149,16 @@ const [W, H] = A3_LANDSCAPE;
 const M = 10;
 const TBX = 250;
 
+export const APPROVED_NOT_AVAILABLE = 'Approved drawing not available';
+
+/** Title-block line of the approved drawing: "Approved drg X Rev R · letter …", or the red "not available" text. */
+export function approvedDrawingLine(p: DrawingContext['parent']): { text: string; red: boolean } {
+  const ref = `${p.drawingNo ?? '–'}${p.revision ? ` Rev ${p.revision}` : ''}${p.approvalRef ? ` · ${p.approvalRef}` : ''}`;
+  if (p.available === undefined) return { text: `Parent: ${p.drawingNo ?? '–'}${p.revision ? ` Rev ${p.revision}` : ''}${p.approvalRef ? ` (${p.approvalRef})` : ''}`, red: false };
+  if (p.available) return { text: `Approved drg ${ref}`, red: false };
+  return { text: `${APPROVED_NOT_AVAILABLE}${p.drawingNo ? ` (${ref}${p.revision || p.approvalRef ? ' – sheet not uploaded' : ''})` : ' (no drawing no. on the BOM line)'}`, red: true };
+}
+
 function titleBlock(s: Sheet, ref: DrawingRef, ctx: DrawingContext, title: string) {
   s.rect(M, M, W - 2 * M, H - 2 * M, { w: 0.6 });
   const x = TBX;
@@ -157,7 +171,7 @@ function titleBlock(s: Sheet, ref: DrawingRef, ctx: DrawingContext, title: strin
     [`PO ${ctx.poNumber}${ctx.client ? ` · ${ctx.client}` : ''}${ctx.projectRef ? ` (${ctx.projectRef})` : ''}${ctx.state ? ` · ${ctx.state}` : ''}`, 7, false],
     [title, 8.5, true],
     [`Drg no. ${ref.drawingNo}   Rev ${ref.rev}   ${ctx.date}`, 7.5, true],
-    [`Parent: ${ctx.parent.drawingNo ?? '–'}${ctx.parent.revision ? ` Rev ${ctx.parent.revision}` : ''}${ctx.parent.approvalRef ? ` (${ctx.parent.approvalRef})` : ''}`, 7, false],
+    [approvedDrawingLine(ctx.parent).text, 7, approvedDrawingLine(ctx.parent).red],
     [`Prepared: ${ctx.preparedBy} (auto)   Validated: ________   Finish: ${ctx.finish}`, 7, false],
     [`Status: ${ref.status}${ref.status === 'SUPERSEDED' ? ' – DO NOT USE' : ref.status === 'DRAFT' ? ' – not for production until validated' : ''} · Not to scale – dims in mm`, 7, false],
   ];
@@ -166,7 +180,7 @@ function titleBlock(s: Sheet, ref: DrawingRef, ctx: DrawingContext, title: strin
   for (const [t, size, bold] of rows) {
     yy -= rh;
     s.line(x, yy, x + w, yy, { w: 0.2 });
-    s.text(t, x + 2, yy + rh * 0.3, { size, bold, maxWidth: w - 4, color: t.startsWith('Status: SUPERSEDED') ? RED : undefined });
+    s.text(t, x + 2, yy + rh * 0.3, { size, bold, maxWidth: w - 4, color: t.startsWith('Status: SUPERSEDED') || t.startsWith(APPROVED_NOT_AVAILABLE) ? RED : undefined });
   }
   if (ref.status === 'SUPERSEDED') s.text('SUPERSEDED', W / 2, H / 2, { size: 60, bold: true, color: RED, align: 'center' });
 }

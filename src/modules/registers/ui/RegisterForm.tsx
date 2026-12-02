@@ -8,13 +8,15 @@ import { Plus, Trash2 } from 'lucide-react';
 import { Modal, FormError, fieldCls, labelCls } from '@/components/Modal';
 import { Button } from '@/components/ui/button';
 import { addRegisterEntryAction, registerOptionsAction } from '@/app/actions/registers';
+import { HOLD_NOTE, type HoldSummary } from '@/lib/assembly/partNo';
 import { COLLECTION_MODES, REGISTER_LABELS, SECURITY_KINDS, SECURITY_STATUSES, STAGE_NAMES, type RegisterKey } from '../columns';
 
 type Opts = {
-  marks: { mark: string; qty: number }[];
+  marks: { mark: string; qty: number; partNo: string | null; hold: boolean }[];
   dis: { id: number; diNo: string }[];
   dispatches: { id: number; label: string; wtKg: number | null }[];
   invoices: { id: number; invoiceNo: string; outstanding: number }[];
+  supplyHold?: HoldSummary | null;
 };
 
 const DEFAULTS: Partial<Record<RegisterKey, Record<string, string>>> = {
@@ -113,6 +115,12 @@ export function RegisterForm({ register, orderId, onClose, onSaved }: { register
           )}
           {register === 'dispatch' && (
             <>
+              {opts.supplyHold && (
+                <div className="col-span-full rounded border border-red-300 bg-red-50 p-2 text-xs text-red-800">
+                  <b>{HOLD_NOTE}</b>: {opts.supplyHold.lines} BOM line(s), {opts.supplyHold.qty} pcs / {opts.supplyHold.kg} kg are excluded from supply – do not load them. Pieces to supply {opts.supplyHold.supplyQty} of {opts.supplyHold.totalQty}.
+                  <div className="mt-1">{opts.supplyHold.items.slice(0, 8).join(' · ')}{opts.supplyHold.items.length > 8 ? ' …' : ''}</div>
+                </div>
+              )}
               <Field id="f-date" label="Dispatch date">{input('date', { type: 'date', required: true })}</Field>
               <Field id="f-diId" label="Against DI">
                 <select id="f-diId" className={fieldCls} value={v.diId ?? ''} onChange={(e) => setV((s) => ({ ...s, diId: e.target.value }))}>
@@ -187,7 +195,7 @@ export function RegisterForm({ register, orderId, onClose, onSaved }: { register
         {register === 'stage' && (
           <datalist id="bom-marks">
             {opts.marks.map((m) => (
-              <option key={m.mark} value={m.mark}>{`BOM qty ${m.qty}`}</option>
+              <option key={m.mark} value={m.mark}>{`${m.partNo ? `Part ${m.partNo} · ` : ''}BOM qty ${m.qty}${m.hold ? ` · ${HOLD_NOTE}` : ''}`}</option>
             ))}
           </datalist>
         )}
@@ -197,7 +205,7 @@ export function RegisterForm({ register, orderId, onClose, onSaved }: { register
             <p className={labelCls}>Pieces by mark</p>
             <datalist id="bom-marks">
               {opts.marks.map((m) => (
-                <option key={m.mark} value={m.mark}>{`BOM qty ${m.qty}`}</option>
+                <option key={m.mark} value={m.mark}>{`${m.partNo ? `Part ${m.partNo} · ` : ''}BOM qty ${m.qty}${m.hold ? ` · ${HOLD_NOTE}` : ''}`}</option>
               ))}
             </datalist>
             <div className="flex flex-col gap-2">

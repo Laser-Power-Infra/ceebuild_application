@@ -1,4 +1,6 @@
 import 'server-only';
+import { partFor } from '@/lib/assembly/partNo';
+import { partIndexFor } from '@/modules/assembly/server/partNos';
 import { qapStatusForOrder } from '@/modules/approvals/server/register';
 import { clientLabel, projectRef } from '@/lib/orders/clientRef';
 import { Prisma } from '@prisma/client';
@@ -20,7 +22,6 @@ import {
   stageAcceptedByMark,
   type CalledRow,
   type CheckItem,
-  type MarkReadiness,
   FACTORY_EDITABLE,
   FIXED_CC,
   reminderDue,
@@ -100,7 +101,8 @@ async function loadOrderFacts(db: Db, orderId: number) {
   const bom = bomMarks(
     pieces.map((p) => ({ ...p, totalQty: num(p.totalQty), unitWtKg: num(p.unitWtKg), kgPerM: num(p.kgPerM), totalWtKg: num(p.totalWtKg) })),
   );
-  const [stage, galv, prod, calls, lots, legacy] = await Promise.all([
+  const [parts, stage, galv, prod, calls, lots, legacy] = await Promise.all([
+    partIndexFor([orderId], db),
     db.stageInspection.findMany({ where: { orderId }, select: { stage: true, markNo: true, piecesAccepted: true } }),
     db.$queryRaw<{ mark: string; pcs: number }[]>(sql`SELECT upper(l.mark_no) AS mark, sum(l.pieces)::int AS pcs
       FROM galv_challan_lines l JOIN galv_challans c ON c.id = l.challan_id
@@ -116,8 +118,10 @@ async function loadOrderFacts(db: Db, orderId: number) {
       WHERE i.order_id = ${orderId} AND NOT EXISTS (SELECT 1 FROM inspection_calls c WHERE c.inspection_id = i.id)`),
   ]);
   return {
+    orderId,
     hasBom: !!upload,
     bom,
+    parts,
     stage: stage.map((s) => ({ stage: s.stage, markNo: s.markNo, accepted: s.piecesAccepted })),
     galvIn: new Map(galv.map((g) => [g.mark, g.pcs])),
     fabricated: new Map(prod.map((g) => [g.mark, g.pcs])),
@@ -186,6 +190,7 @@ function toView(c: CallRow, facts: Facts, orderDrawingApproved: boolean, qapAppr
   const lines: CallLineView[] = c.lines.map((l) => ({
     id: l.id,
     markNo: l.markNo,
+    partNo: partFor(facts.parts, facts.orderId, l.markNo)?.partNo ?? null,
     drawingNo: l.drawingNo,
     drawingRev: l.drawingRev,
     section: l.section,
@@ -278,7 +283,10 @@ export async function getOrderInspection(orderId: number): Promise<OrderInspecti
     orderQaFlags(prisma, orderId),
     qapStatusForOrder(orderId),
   ]);
-  const marks: MarkReadiness[] = readyByMark({ bom: facts.bom, stage: facts.stage, galvIn: facts.galvIn, called: calledRows(facts), fabricated: facts.fabricated });
+  const marks = readyByMark({ bom: facts.bom, stage: facts.stage, galvIn: facts.galvIn, called: calledRows(facts), fabricated: facts.fabricated }).map((m) => {
+    const pi = partFor(facts.parts, orderId, m.markNo);
+    return { ...m, partNo: pi?.partNo ?? null, supplyHold: pi?.hold ?? false };
+  });
   const approved = drawingApproved(o);
   return {
     orderId: o.id,
@@ -695,6 +703,7 @@ async function letterData(id: number): Promise<{ data: CallLetterData; call: Cal
   const call = await prisma.inspectionCall.findUnique({ where: { id }, include: { lines: { orderBy: { id: 'asc' } } } });
   if (!call) throw new UserError('Inspection call not found.');
   const o = await loadOrder(call.orderId);
+  const parts = await partIndexFor([call.orderId]);
   const data: CallLetterData = {
     callNo: call.callNo ?? `DRAFT (number on approval)`,
     callDate: ymd(call.callDate) ?? todayIst(),
@@ -714,6 +723,7 @@ async function letterData(id: number): Promise<{ data: CallLetterData; call: Cal
       drawingNo: l.drawingNo,
       drawingRev: l.drawingRev,
       markNo: l.markNo,
+      partNo: partFor(parts, call.orderId, l.markNo)?.partNo ?? null,
       rmType: l.rmType,
       section: l.section,
       lengthMm: l.lengthMm,

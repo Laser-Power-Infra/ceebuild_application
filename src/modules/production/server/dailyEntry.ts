@@ -1,4 +1,5 @@
 import 'server-only';
+import { assertOutsideClearedForEntry } from '@/modules/outsideJob/server/service';
 import { Prisma } from '@prisma/client';
 import * as XLSX from 'xlsx';
 import { prisma } from '@/lib/prisma';
@@ -400,6 +401,22 @@ export async function saveDaily(i: Record<string, unknown>, photo: { key: string
         marks = w.marks;
         allocated = r.allocated;
         excess = r.excess;
+      }
+      // Outside job work (threading at G.M. Dalui): stages after cutting take only pieces back and
+      // checked – same block as the card-based Production Entry (checkNextStage), per order + mark.
+      if (logId) {
+        const booked = await tx.productionEntry.findMany({ where: { logId }, select: { orderId: true, operation: true, markNo: true, pieces: true } });
+        const groups = new Map<string, { orderId: number; operation: string; marks: Map<string, number> }>();
+        for (const b of booked) {
+          const k = `${b.orderId}|${b.operation}`;
+          const g = groups.get(k) ?? { orderId: b.orderId, operation: b.operation, marks: new Map<string, number>() };
+          const m = b.markNo.trim().toUpperCase();
+          g.marks.set(m, (g.marks.get(m) ?? 0) + b.pieces);
+          groups.set(k, g);
+        }
+        for (const g of groups.values()) await assertOutsideClearedForEntry(tx, g.orderId, g.operation, g.marks, logId);
+      } else if (basis.kind === 'MANUAL' && p.manualMarkNo) {
+        await assertOutsideClearedForEntry(tx, p.orderId, p.operation, new Map([[p.manualMarkNo.trim().toUpperCase(), p.pieces]]));
       }
       const { label } = await kgPerMOf(tx, p.sectionKey, null);
       const row = await tx.dailyProductionEntry.create({

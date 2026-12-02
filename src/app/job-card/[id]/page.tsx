@@ -2,6 +2,8 @@ import { notFound } from 'next/navigation';
 import { jobCardPrint } from '@/modules/production/server/jobs';
 import { code39Bars } from '@/lib/code39';
 import { PrintButton } from './PrintButton';
+import { markLabel } from '@/lib/assembly/partNo';
+import { PartMark } from '@/modules/assembly/ui/PartMark';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Job card · Ceebuild' };
@@ -95,7 +97,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
                 <td className={cell}><b>{p.code}</b></td>
                 <td className={cell}>{p.lengthMm}</td>
                 <td className={cell}>{p.pieces}</td>
-                <td className={cell}>{p.split.map((s) => `${s.markNo} × ${s.pieces} (PO ${s.poNumber})`).join(' · ')}</td>
+                <td className={cell}>{p.split.map((s) => `${markLabel(s.markNo, s.partNo)} × ${s.pieces} (PO ${s.poNumber})`).join(' · ')}</td>
               </tr>
             ))}
           </tbody>
@@ -118,7 +120,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
                   <>
                     <td className={cell} rowSpan={l.steps.length}>
                       <div>{l.poNumber}</div>
-                      <b>{l.markNo}</b>
+                      <b><PartMark markNo={l.markNo} partNo={l.partNo} /></b>
                       {l.partCode && <div>Part code <b>{l.partCode}</b></div>}
                       <div>{l.drawingNo ?? '–'} {l.drawingRev ? `rev ${l.drawingRev}` : ''}</div>
                       <div className="no-print">

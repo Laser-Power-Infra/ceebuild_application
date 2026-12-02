@@ -1,4 +1,5 @@
 import 'server-only';
+import { HOLD_NOTE } from '@/lib/assembly/partNo';
 import { Prisma } from '@prisma/client';
 import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
@@ -77,12 +78,16 @@ export async function loadPlanningInput(tx: Tx | typeof import('@/lib/prisma').p
   let rows = await tx.bomPiece.findMany({
     where: { uploadId: upload.id },
     orderBy: { rowNo: 'asc' },
-    select: { rowNo: true, markNo: true, section: true, sectionKey: true, lengthMm: true, totalQty: true, kgPerM: true, raw: true },
+    select: { rowNo: true, markNo: true, partNo: true, section: true, sectionKey: true, lengthMm: true, totalQty: true, kgPerM: true, raw: true, supplyHold: true, supplyHoldReason: true },
   });
   if (rows.length === 0) throw new UserError('The BOM has no pieces.');
+  // Supply hold (DISCLAIMER on the assembly drawings): excluded from supply, so no RM is planned for
+  // these lines until the client confirms in writing.
+  const held = rows.filter((r) => r.supplyHold);
+  rows = rows.filter((r) => !r.supplyHold);
   // Bought-out lines (bolts, nuts, washers, anchor bolts, junction boxes) are not fabricated: no RM, no cutting.
   rows = rows.filter((r) => !isBoughtOut(r.raw));
-  if (rows.length === 0) throw new UserError('The BOM has only bought-out lines: nothing to fabricate.');
+  if (rows.length === 0) throw new UserError(held.length ? `Every fabricated BOM line is on hold (${HOLD_NOTE}): nothing to plan.` : 'The BOM has only bought-out lines: nothing to fabricate.');
 
   const keys = [...new Set(rows.map((r) => r.sectionKey).filter((k): k is string => !!k))];
   const masters = await tx.sectionMaster.findMany({ where: { sectionKey: { in: keys } }, select: { sectionKey: true, label: true, kgPerM: true, maxBarMm: true } });
@@ -90,6 +95,7 @@ export async function loadPlanningInput(tx: Tx | typeof import('@/lib/prisma').p
 
   const problems: string[] = [];
   const warnings: string[] = [];
+  if (held.length) warnings.push(`${HOLD_NOTE}: ${held.length} BOM line(s) left out of the RM plan – ${held.slice(0, 8).map((r) => (r.partNo ? `${r.partNo} (${r.markNo ?? `row ${r.rowNo}`})` : (r.markNo ?? `row ${r.rowNo}`))).join(', ')}${held.length > 8 ? ' …' : ''}.`);
   const pieces: PlanPiece[] = [];
   const bomKgm = new Map<string, Set<number>>();
   const labels = new Map<string, string>();

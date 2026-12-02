@@ -1,5 +1,6 @@
 'use client';
 
+import { PartMark } from '@/modules/assembly/ui/PartMark';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Plus, Printer, RefreshCw, Trash2 } from 'lucide-react';
 import { Kpi, fmtNum } from '@/components/ServerTable';
@@ -41,7 +42,7 @@ function printJobCard(plan: PlanView, jobs: JobView[]) {
       const lines = j.lines
         .map(
           (l) =>
-            `<tr><td>${esc(l.markNo)}<br><small>${l.drawingNo ? `<a href="${esc(window.location.origin + latestLink('APPROVED', l.drawingNo))}">${esc(l.drawingNo)}</a>` : ''} ${l.drawingRev ? `rev ${esc(l.drawingRev)}` : ''} ${esc(l.memberName ?? '')}</small></td><td>${l.lengthMm ?? ''}</td><td>${l.piecesPlanned}</td><td>${l.steps
+            `<tr><td>${l.partNo ? `<b>${esc(l.partNo)}</b> · ` : ''}${esc(l.markNo)}<br><small>${l.drawingNo ? `<a href="${esc(window.location.origin + latestLink('APPROVED', l.drawingNo))}">${esc(l.drawingNo)}</a>` : ''} ${l.drawingRev ? `rev ${esc(l.drawingRev)}` : ''} ${esc(l.memberName ?? '')}</small></td><td>${l.lengthMm ?? ''}</td><td>${l.piecesPlanned}</td><td>${l.steps
               .filter((s) => s.key !== 'CUT')
               .map((s) => `${esc(s.label)}: ${s.perPiece}/pc = ${s.planned}`)
               .join('<br>')}</td><td>${l.holdReason ? `<b>HOLD:</b> ${esc(l.holdReason)}` : ''}</td></tr>`,
@@ -282,7 +283,7 @@ export function ProductionPlanView({ orderId, role, onChanged }: { orderId: numb
                       )}
                     </td>
                     <td className="px-2 py-1">
-                      <div className="font-semibold">{line.markNo}</div>
+                      <div className="font-semibold"><PartMark markNo={line.markNo} partNo={line.partNo} /></div>
                       {line.partCode && <div className="text-[11px] text-indigo-700">Part {line.partCode}</div>}
                       <DrawingLinks mark={line.markNo} drawings={plan.drawings} />
                       <div className="text-slate-500">

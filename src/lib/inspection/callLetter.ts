@@ -17,6 +17,8 @@ export interface CallLetterLine {
   drawingNo: string | null;
   drawingRev: string | null;
   markNo: string;
+  /** Part No. (4P-5 / BO-n / JB-n): printed with the mark when set. */
+  partNo?: string | null;
   rmType: string | null;
   section: string | null;
   lengthMm: number | null;
@@ -82,7 +84,7 @@ export function annexureRows(d: CallLetterData): { head: string[]; rows: (string
     d.poNo,
     d.planningNo ?? '',
     drg(l),
-    l.markNo,
+    l.partNo?.trim() && l.partNo.trim().toUpperCase() !== l.markNo.trim().toUpperCase() ? `${l.partNo.trim()} / ${l.markNo}` : l.markNo,
     l.rmType ?? '',
     l.section ?? '',
     l.lengthMm ?? '',

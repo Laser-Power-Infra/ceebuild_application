@@ -66,6 +66,8 @@ export interface FabHeader {
   /** DD-MM-YYYY */
   date: string;
   basis: string;
+  /** Approved (client) drawing stamped in the title block; available false = red "Approved drawing not available". */
+  approved?: { drawingNo: string | null; revision: string | null; approvalRef: string | null; available: boolean };
   preparedBy: string;
   checkedBy: string | null;
   approvedBy: string | null;

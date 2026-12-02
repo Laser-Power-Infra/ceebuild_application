@@ -48,6 +48,10 @@ export interface CardLineView {
   poNumber: string;
   client: string | null;
   markNo: string;
+  /** Part No. (assembly prefix + approved item no., 4P-5 / BO-n / JB-n) – the shop key, shown next to the mark. */
+  partNo: string | null;
+  /** BOM line on supply hold (DISCLAIMER, until the client confirms in writing). */
+  supplyHold: boolean;
   bomLineId: number | null;
   partCode: string | null;
   member: string | null;
@@ -116,6 +120,8 @@ export interface EntryLine {
   cardDate: string;
   poNumber: string;
   markNo: string;
+  /** Part No. (4P-5 / BO-n / JB-n) shown next to the mark when set. */
+  partNo: string | null;
   partCode: string | null;
   sectionLabel: string;
   cutLengthMm: number;
