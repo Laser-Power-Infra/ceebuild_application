@@ -215,7 +215,9 @@ export async function refreshDerivedMasters(source: ErpSource, asOf = new Date()
       billAmount: x.billAmount ? x.billAmount.toNumber() : null,
       netWeight: x.netWeight ? x.netWeight.toNumber() : null,
     }));
-    const lanes = deriveLanes(foRows, asOf);
+    // Abnormal-freight review (Puja 01-12-2026): outlier trips an Admin approved are used again.
+    const keep = new Set((await prisma.freightAbnormalReview.findMany({ where: { decision: 'APPROVED' }, select: { tripKey: true } })).map((x) => x.tripKey));
+    const lanes = deriveLanes(foRows, asOf, undefined, keep);
     // 30-11: one lane per state and truck class (trucks up to 25 MT, >= 2 trips) for the full-truck choice.
     for (const l of truckClassLanes(lanes)) {
       rows.push({
@@ -269,7 +271,8 @@ export async function refreshDerivedMasters(source: ErpSource, asOf = new Date()
   if (!rows.length) return { rates: 0 };
   // Skip a row when the same kind/subject already has that value on or before its date (no change),
   // or a row on the same date.
-  const current = await prisma.costRate.findMany({ where: { kind: { in: [...new Set(rows.map((r) => r.kind))] } }, orderBy: [{ effectiveFrom: 'desc' }, { id: 'desc' }] });
+  // Admin lane overrides (rate type OVERRIDE) are not the derived value: never compared against.
+  const current = await prisma.costRate.findMany({ where: { kind: { in: [...new Set(rows.map((r) => r.kind))] }, OR: [{ rateType: null }, { rateType: { not: 'OVERRIDE' } }] }, orderBy: [{ effectiveFrom: 'desc' }, { id: 'desc' }] });
   const fresh = rows.filter((r) => {
     const e = r.effectiveFrom as Date;
     const prev = current.find((c) => c.kind === r.kind && c.subject === r.subject && c.effectiveFrom <= e);

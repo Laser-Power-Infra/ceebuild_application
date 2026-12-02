@@ -159,6 +159,8 @@ export interface ItemIn {
   finish: string | null;
   finishSource: string | null;
   weightPerPiece: string | null;
+  /** sqm per set (enclosure) for a SQM enquiry / quote. */
+  sqmPerSet?: number | null;
   /** Fabricated (HSN 7308) item: needs a BOM. */
   structure: boolean;
   /** The line as read from the enquiry mail (unit / qty as the party asked). */

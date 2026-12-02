@@ -92,7 +92,7 @@ async function buildPayload(docketId: number, quotedOn: string, prices?: Record<
       price: price ?? null,
       uomOfQtn: i.uomOfQtn,
       // Offer value in the enquiry's unit (rate converted through kg per set / no. / metre when the units differ).
-      value: unitCheck({ qty: q, enquiryUom: i.uom, price: pr, quoteUom: i.uomOfQtn, kgPerSet: c && c.sets.toNumber() > 0 ? (c.billingBasis === 'GALV' ? c.galvWtKg : c.blackWtKg).toNumber() / c.sets.toNumber() : null, unitWeight: i.weightPerPiece }).offerValue,
+      value: unitCheck({ qty: q, enquiryUom: i.uom, price: pr, quoteUom: i.uomOfQtn, kgPerSet: c && c.sets.toNumber() > 0 ? (c.billingBasis === 'GALV' ? c.galvWtKg : c.blackWtKg).toNumber() / c.sets.toNumber() : null, unitWeight: i.weightPerPiece, sqmPerSet: toNum(i.sqmPerSet) }).offerValue,
       costingId: c?.id ?? null,
       vaPct: c ? c.vaPct.toNumber() : null,
       sellPerKg: c ? c.sellPerKg.toNumber() : null,

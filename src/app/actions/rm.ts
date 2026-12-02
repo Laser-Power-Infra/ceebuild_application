@@ -145,3 +145,13 @@ export async function listLotsAction(query: unknown) {
 export async function listLotsFacetAction(key: unknown, query: unknown) {
   return read(() => listLotsFacet(String(key), cleanQuery(query)));
 }
+
+// ---- ERP indent link (Puja 01-12-2026): CIND no. on the issued indent, PO / GRN progress per ERP line.
+export async function erpIndentProgressAction(indentId: unknown) {
+  const { erpIndentProgress } = await import('@/modules/rm/server/erpLink');
+  return read(() => erpIndentProgress(toId(indentId, 'indent')));
+}
+export async function setErpIndentNoAction(indentId: unknown, value: unknown) {
+  const { setErpIndentNo } = await import('@/modules/rm/server/erpLink');
+  return write((user) => setErpIndentNo(toId(indentId, 'indent'), value, user), { roles: rolesWith('indent.order') });
+}

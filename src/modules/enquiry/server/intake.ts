@@ -1,4 +1,5 @@
 import 'server-only';
+import { allItemsDate, stepDays, type Step, type StepDates } from '@/lib/enquiry/tracker';
 import { probeLimit } from '@/lib/ai/budget';
 import { readAiServiceStatus } from '@/lib/ai/serviceStatusDb';
 import { Prisma } from '@prisma/client';
@@ -466,16 +467,19 @@ export interface ReminderRow {
   docketNo: string | null;
   dueDate: string | null;
   daysToDue: number | null;
+  /** Docket id and the approved-offer date (null = no offer approved yet). */
+  docketId?: number | null;
+  quoted?: string | null;
   reason: string;
   severity: 'RED' | 'AMBER' | 'INFO';
 }
 
 /** E5 escalation list for the daily n8n mail: due date passed, due within 2 days, drafts waiting, backlog. */
-export async function enquiryReminders(): Promise<{ rows: ReminderRow[]; red: number; text: string; missed: MissedMail[] }> {
+export async function enquiryReminders(opts: { skipMissedMails?: boolean } = {}): Promise<{ rows: ReminderRow[]; red: number; text: string; missed: MissedMail[] }> {
   const rows = (await enquiryTracker()).filter((r) => !r.outcome && !r.ordered && !r.sentOn);
   const out: ReminderRow[] = [];
   for (const r of rows) {
-    const base = { id: r.id, partyName: r.partyName, subject: r.subject, docketNo: r.docketNo, dueDate: r.dueDate, daysToDue: r.daysToDue };
+    const base = { id: r.id, partyName: r.partyName, subject: r.subject, docketNo: r.docketNo, dueDate: r.dueDate, daysToDue: r.daysToDue, docketId: r.docketId, quoted: r.quoted };
     // Backlog (90-day backfill) first: old enquiries are a decision list, not an alarm.
     if (r.status === 'BACKLOG') out.push({ ...base, reason: 'Old enquiry without a docket – approve (docket no.), Lost or Regret', severity: 'INFO' });
     else if (r.daysToDue !== null && r.daysToDue < 0) out.push({ ...base, reason: `Due date passed ${-r.daysToDue} day(s) ago without an offer sent`, severity: 'RED' });
@@ -490,7 +494,7 @@ export async function enquiryReminders(): Promise<{ rows: ReminderRow[]; red: nu
   // Safety net: PO / enquiry mails of the last 2 days that neither n8n reader recorded (listed first).
   let missed: MissedMail[] = [];
   try {
-    missed = await missedMails(2);
+    if (!opts.skipMissedMails) missed = await missedMails(2);
   } catch (e) {
     console.error('[enquiry reminders] missed mails check', e);
   }
@@ -524,6 +528,9 @@ export interface EnquiryRow {
   draftTotal: number | null;
   budgetary: boolean;
   needs: string[];
+  /** Step dates (yyyy-mm-dd) and days in each step (Puja 01-12-2026, src/lib/enquiry/tracker.ts). */
+  steps: StepDates;
+  stepDays: Record<Step, number | null>;
 }
 
 const ymd = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
@@ -532,15 +539,18 @@ const ymd = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
 export async function enquiryTracker(): Promise<EnquiryRow[]> {
   const rows = await prisma.enquiryIntake.findMany({ where: { status: { in: ['CREATED', 'LINKED', 'BACKLOG'] } }, orderBy: { id: 'desc' }, take: 300 });
   const ids = [...new Set(rows.map((r) => r.docketId).filter((x): x is number => !!x))];
-  const dockets = ids.length ? await prisma.dockerPartyName.findMany({ where: { id: { in: ids } }, select: { id: true, docketNoQtnNo: true } }) : [];
+  const dockets = ids.length ? await prisma.dockerPartyName.findMany({ where: { id: { in: ids } }, select: { id: true, docketNoQtnNo: true, createdAt: true } }) : [];
   const nos = dockets.map((d) => d.docketNoQtnNo).filter((x): x is string => !!x);
-  const [items, boms, costs, snaps, orders] = await Promise.all([
+  const [items, boms, costs, snaps, orders, sends] = await Promise.all([
     nos.length ? prisma.itemTable.findMany({ where: { docketNoQtnNo: { in: nos } }, select: { id: true, docketNoQtnNo: true } }) : [],
-    ids.length ? prisma.itemBom.findMany({ where: { docketId: { in: ids } }, select: { docketId: true, itemId: true } }) : [],
-    ids.length ? prisma.itemCosting.findMany({ where: { docketId: { in: ids } }, select: { docketId: true, itemId: true } }) : [],
-    ids.length ? prisma.quotationSnapshot.findMany({ where: { docketId: { in: ids } }, select: { docketId: true, status: true, quotedOn: true } }) : [],
+    ids.length ? prisma.itemBom.findMany({ where: { docketId: { in: ids } }, select: { docketId: true, itemId: true, createdAt: true } }) : [],
+    ids.length ? prisma.itemCosting.findMany({ where: { docketId: { in: ids } }, select: { docketId: true, itemId: true, createdAt: true } }) : [],
+    ids.length ? prisma.quotationSnapshot.findMany({ where: { docketId: { in: ids } }, select: { docketId: true, status: true, quotedOn: true, createdAt: true } }) : [],
     ids.length ? prisma.order.findMany({ where: { docketId: { in: ids } }, select: { docketId: true } }) : [],
+    ids.length ? prisma.offerSend.findMany({ where: { docketId: { in: ids }, status: { in: ['SENT', 'WOULD_SEND'] } }, select: { docketId: true, status: true, createdAt: true, sentAt: true } }) : [],
   ]);
+  const todayYmd = new Date().toISOString().slice(0, 10);
+  const first = (xs: (Date | null | undefined)[]) => xs.filter((x): x is Date => !!x).map((x) => x.toISOString().slice(0, 10)).sort()[0] ?? null;
   const today = Date.now();
   return rows.map((r) => {
     const no = dockets.find((d) => d.id === r.docketId)?.docketNoQtnNo ?? r.docketNo;
@@ -550,6 +560,17 @@ export async function enquiryTracker(): Promise<EnquiryRow[]> {
     const sn = snaps.filter((s) => s.docketId === r.docketId);
     const sent = sn.find((s) => s.status === 'SENT');
     const ordered = orders.some((o) => o.docketId === r.docketId);
+    // Step dates (E6 tracker): a step is reached when every item of the docket has reached it.
+    const itemIds = its.map((i) => i.id);
+    const sd = sends.filter((x) => x.docketId === r.docketId);
+    const steps: StepDates = {
+      received: ymd(r.mailDate ?? r.createdAt),
+      docket: r.docketId ? ymd(dockets.find((d) => d.id === r.docketId)?.createdAt ?? null) : null,
+      bom: allItemsDate(itemIds, boms.filter((b) => b.docketId === r.docketId).map((b) => ({ itemId: b.itemId, at: b.createdAt }))),
+      costed: allItemsDate(itemIds, costs.filter((c) => c.docketId === r.docketId).map((c) => ({ itemId: c.itemId, at: c.createdAt }))),
+      approved: first([...sn.map((x) => x.createdAt), ...sd.map((x) => x.createdAt)]),
+      sent: first([...sn.filter((x) => x.status === 'SENT').map((x) => x.quotedOn), ...sd.filter((x) => x.status === 'SENT').map((x) => x.sentAt ?? x.createdAt)]),
+    };
     const stage = r.outcome
       ? r.outcome
       : ordered
@@ -593,6 +614,8 @@ export async function enquiryTracker(): Promise<EnquiryRow[]> {
       draftTotal: (r.autoCost as { total?: number | null } | null)?.total ?? null,
       budgetary: !!(r.autoCost as { budgetary?: boolean } | null)?.budgetary,
       needs: (r.autoCost as { needs?: string[] } | null)?.needs ?? [],
+      steps,
+      stepDays: stepDays(steps, todayYmd),
     };
   });
 }

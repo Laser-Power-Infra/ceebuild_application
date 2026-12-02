@@ -15,6 +15,7 @@ import { Badge, Card, ComparisonTable, LINE_TYPE_LABEL, Notice, PatternTable, Se
 import { can } from '@/lib/auth/permissions';
 import { IndentSummaryView } from './IndentSummary';
 import { IndentLinesTable } from './IndentLinesTable';
+import { ErpIndentPanel } from './ErpIndentPanel';
 import { IndentDrawingPanel } from '@/modules/drawingmap/ui/IndentDrawingPanel';
 
 export const STATUS_TONE: Record<string, Tone> = { DRAFT: 'amber', ISSUED: 'green', CANCELLED: 'slate' };
@@ -248,6 +249,8 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
           <Card title="Indent lines – Ordered to">
             <IndentLinesTable ind={ind} canOrder={can(role, 'indent.order')} onSaved={() => void load()} />
           </Card>
+
+          {ind.status === 'ISSUED' && <ErpIndentPanel indentId={ind.id} canEdit={can(role, 'indent.order')} />}
 
           {can(role, 'money.view') && <SupplierComparative indentId={ind.id} />}
 

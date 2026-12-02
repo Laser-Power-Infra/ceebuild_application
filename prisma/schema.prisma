@@ -42,6 +42,8 @@ model ItemTable {
   // ENQUIRY (read from the wording) | MANUAL (set by staff, Admin to confirm) | CONFIRMED (Admin)
   finishSource       String?   @map("finish_source")
   finishNote         String?   @map("finish_note")
+  // Quote unit SQM (KESCo DTR fencing): sqm per set / enclosure, editable per item (28.8 for KESCo).
+  sqmPerSet          String?   @map("sqm_per_set")
   createdAt          DateTime  @default(now()) @map("created_at")
   updatedAt          DateTime  @updatedAt @map("updated_at")
 
@@ -787,6 +789,8 @@ model RmIndent {
   issuedAt             DateTime? @map("issued_at")
   /// Supplier's promised date for this indent's RM (home cockpit forecast).
   supplierPromisedDate DateTime? @map("supplier_promised_date") @db.Date
+  /// ERP (Lighthouse) indent no. (CIND...) of this indent: PO / GRN progress from erp_indent_lines / erp_po_lines.
+  erpIndentNo          String?   @map("erp_indent_no")
   createdAt            DateTime  @default(now()) @map("created_at")
   updatedAt            DateTime  @updatedAt @map("updated_at")
 
@@ -1452,6 +1456,22 @@ model FreightHistory {
 
   @@index([toPin])
   @@map("freight_history")
+}
+
+// Abnormal freight review (Addendum 3 §4): a trip dropped as an outlier from its lane, reviewed.
+// APPROVED = used in the lane rate again; REJECTED = stays excluded.
+model FreightAbnormalReview {
+  id            Int      @id @default(autoincrement())
+  // FO no.|truck no. (or date|pin|rate for rows without an FO no.)
+  tripKey       String   @unique @map("trip_key")
+  decision      String
+  note          String?
+  lane          String?
+  tripRate      Decimal? @map("trip_rate") @db.Decimal(14, 2)
+  decidedByName String?  @map("decided_by_name")
+  decidedAt     DateTime @default(now()) @map("decided_at")
+
+  @@map("freight_abnormal_reviews")
 }
 
 // Rev 2 §2 (enquiry automation, stage 1): every mail to info@ read by n8n + Gemini. An ENQUIRY creates

@@ -193,10 +193,20 @@ export function tripsFromRows(rows: FoRow[]): FoRow[] {
   return out;
 }
 
-/** Lanes from `origin` (matched in FROM_LOC) as on `asOf` (yyyy-mm-dd). Rows are grouped into trips first. */
-export function deriveLanes(rows: FoRow[], asOf: string, origin = /DHULAGARH/i): Lane[] {
-  const cutoff = addMonths(asOf, -6);
-  const groups = new Map<string, { state: string; cap: number; rows: { date: string; rate: number }[] }>();
+/**
+ * Key of one trip for the abnormal-freight review (Puja 01-12-2026): FO no.|truck no., else
+ * date|PIN|rate for rows without an FO number.
+ */
+export function tripKey(r: FoRow): string {
+  const fo = String(r.foNo ?? '').trim().toUpperCase();
+  if (fo) return `${fo}|${String(r.truckNo ?? '').replace(/\s+/g, '').toUpperCase()}`;
+  return `${r.date ?? ''}|${String(r.toPin ?? '').trim()}|${r.tripRate ?? ''}`;
+}
+
+type TripGroup = { state: string; cap: number; rows: { date: string; rate: number; key: string; trip: FoRow }[] };
+
+function laneGroups(rows: FoRow[], asOf: string, origin: RegExp): Map<string, TripGroup> {
+  const groups = new Map<string, TripGroup>();
   for (const r of tripsFromRows(rows)) {
     if (!r.fromLoc || !origin.test(r.fromLoc)) continue;
     const cap = truckCapacityMt(r.vehicleType);
@@ -204,13 +214,67 @@ export function deriveLanes(rows: FoRow[], asOf: string, origin = /DHULAGARH/i):
     if (!cap || !state || !r.date || r.date > asOf || !(r.tripRate && r.tripRate > 0)) continue;
     const k = `${state}|${cap}`;
     const g = groups.get(k) ?? { state, cap, rows: [] };
-    g.rows.push({ date: r.date, rate: r.tripRate });
+    g.rows.push({ date: r.date, rate: r.tripRate, key: tripKey(r), trip: r });
     groups.set(k, g);
   }
+  return groups;
+}
+
+const isOutlier = (rate: number, med: number) => !(rate >= med * 0.5 && rate <= med * 2);
+
+/** A trip dropped from its lane as an outlier (outside 0.5x-2x the lane median), for review. */
+export interface AbnormalTrip {
+  key: string;
+  state: string;
+  capacityMt: number;
+  date: string;
+  tripRate: number;
+  laneMedian: number;
+  /** % away from the lane median. */
+  deviationPct: number;
+  foNo: string | null;
+  truckNo: string | null;
+  toLoc: string | null;
+  toPin: string | null;
+  vehicleType: string | null;
+}
+
+/** Abnormal freight (Addendum 3 §4): every trip deriveLanes() drops as an outlier, newest first. */
+export function abnormalTrips(rows: FoRow[], asOf: string, origin = /DHULAGARH/i): AbnormalTrip[] {
+  const out: AbnormalTrip[] = [];
+  for (const g of laneGroups(rows, asOf, origin).values()) {
+    const med = median(g.rows.map((x) => x.rate));
+    for (const x of g.rows)
+      if (isOutlier(x.rate, med))
+        out.push({
+          key: x.key,
+          state: g.state,
+          capacityMt: g.cap,
+          date: x.date,
+          tripRate: r2(x.rate),
+          laneMedian: r2(med),
+          deviationPct: med > 0 ? r2(((x.rate - med) / med) * 100) : 0,
+          foNo: x.trip.foNo ?? null,
+          truckNo: x.trip.truckNo ?? null,
+          toLoc: x.trip.toLoc,
+          toPin: x.trip.toPin,
+          vehicleType: x.trip.vehicleType,
+        });
+  }
+  return out.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+}
+
+/**
+ * Lanes from `origin` (matched in FROM_LOC) as on `asOf` (yyyy-mm-dd). Rows are grouped into trips first.
+ * `keep`: trip keys an Admin approved in the abnormal-freight review – used even when they are outliers.
+ */
+export function deriveLanes(rows: FoRow[], asOf: string, origin = /DHULAGARH/i, keep: Set<string> = new Set()): Lane[] {
+  const cutoff = addMonths(asOf, -6);
+  const groups = laneGroups(rows, asOf, origin);
   const out: Lane[] = [];
   for (const g of groups.values()) {
     const med = median(g.rows.map((x) => x.rate));
-    const ok = g.rows.filter((x) => x.rate >= med * 0.5 && x.rate <= med * 2);
+    const ok = g.rows.filter((x) => !isOutlier(x.rate, med) || keep.has(x.key));
     if (!ok.length) continue;
     // Latest trip (ties on a date: the higher rate); highest of the last 6 months; the higher of the two.
     const latest = [...ok].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : b.rate - a.rate))[0];

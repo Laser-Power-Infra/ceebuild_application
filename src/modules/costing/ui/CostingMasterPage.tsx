@@ -22,7 +22,7 @@ const GROUPS: { title: string; kinds: RateKind[] }[] = [
   { title: 'Freight (FOR, by destination state; no destination = ex-works). Lanes: STATE|truck MT, trip rate = higher of latest / 6-month highest trip; reference shows the source trip date', kinds: ['FREIGHT_LANE', 'FREIGHT_MT', 'FREIGHT_TRIP'] },
   { title: 'Painting (painted finish, e.g. DTR fencing)', kinds: ['PAINT_RATE'] },
   { title: 'Finance and VA (interest = credit days ÷ 30 × % of selling value)', kinds: ['VA_PCT', 'MIN_VA_PCT', 'INTEREST_PCT', 'CREDIT_DAYS', 'LC_BG_PCT', 'INSPECTION', 'PACKING'] },
-  { title: 'Nuts & bolts and bought-out items (separate offer lines; own margin %, else VA %)', kinds: ['NB_RATE', 'NB_MARGIN_PCT', 'BOUGHT_OUT', 'BO_MARGIN_PCT'] },
+  { title: 'Nuts & bolts and bought-out items (separate offer lines; own margin %, else VA %)', kinds: ['NB_RATE', 'NB_SMALL_LOT_KG', 'NB_MARGIN_PCT', 'BOUGHT_OUT', 'BO_MARGIN_PCT'] },
   { title: 'Finance module – actual cost (not used in offers): consumables + factory overhead Rs/kg, one version per month (effective from the 1st)', kinds: ['OVERHEAD_PER_KG'] },
 ];
 
@@ -287,7 +287,7 @@ export function CostingMasterPage({ role }: { role: string }) {
                     ))}
                   </select>
                 ) : (
-                  <input id="r-subj" className={fieldCls} placeholder={rateForm.kind === 'FREIGHT_LANE' ? 'BIHAR|10 (state|truck MT)' : rateForm.kind === 'FREIGHT_MT' || rateForm.kind === 'FREIGHT_TRIP' ? 'Bihar (blank = DEFAULT)' : rateForm.kind === 'NB_RATE' ? 'M16X40 (blank = DEFAULT)' : 'Danger board'} value={rateForm.subject} onChange={(e) => setRateForm({ ...rateForm, subject: e.target.value })} />
+                  <input id="r-subj" className={fieldCls} placeholder={rateForm.kind === 'FREIGHT_LANE' ? 'BIHAR|10 (state|truck MT)' : rateForm.kind === 'FREIGHT_MT' || rateForm.kind === 'FREIGHT_TRIP' ? 'Bihar (blank = DEFAULT)' : rateForm.kind === 'NB_RATE' ? 'M16X40 or SMALL_LOT (blank = DEFAULT)' : 'Danger board'} value={rateForm.subject} onChange={(e) => setRateForm({ ...rateForm, subject: e.target.value })} />
                 )}
               </div>
             )}
