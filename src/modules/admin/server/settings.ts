@@ -22,6 +22,7 @@ const DEFAULTS: Record<string, string> = {
   CAPEX_APPROVER2_EMAIL: '',
   DISPOSAL_APPROVER_EMAILS: 'puja.agarwal@laserpowerinfra.com',
   VENDOR_REQUIRED_DOCS: 'GST,PAN',
+  VENDOR_DOCS_GRACE_DAYS: '30',
 };
 
 /** Settings only the vault owner may change (so another admin cannot add himself to the vault). */

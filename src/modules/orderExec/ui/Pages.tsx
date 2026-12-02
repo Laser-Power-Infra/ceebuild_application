@@ -696,7 +696,7 @@ export function PurchasePage({ role }: { role: string }) {
               ))}
           </tbody>
         </table>
-        <p className="mt-2 text-xs text-slate-500">AI vendor suggestions from web listings: not built (needs a paid search / AI call – pending decision).</p>
+        <p className="mt-2 text-xs text-slate-500">New vendors (AI suggestions, Admin only), vendor rating A–D and acceptance rules: see Purchase extras below.</p>
       </Card>
     </div>
   );
