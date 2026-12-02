@@ -51,11 +51,17 @@ export async function hourlyGrid(dateRaw?: string) {
   const cfg = shiftConfigOf(s);
   const now = istClock(new Date());
   const date = isoDate(dateRaw) ?? now.date;
-  const [machines, entries, reasons, bds] = await Promise.all([
+  const [machines, entries, reasons, bds, cards] = await Promise.all([
     activeMachines(),
     prisma.machineHourlyEntry.findMany({ where: { entryDate: day(date), deletedAt: null } }),
     listIdleReasons(),
     openBreakdowns(),
+    // Template SAT-03: "Card no. (dropdown of open cards on that machine)".
+    prisma.stageCard.findMany({
+      where: { status: 'OPEN', deletedAt: null, machineId: { not: null } },
+      orderBy: { cardNo: 'asc' },
+      select: { id: true, cardNo: true, machineId: true, stage: true, lines: { select: { markNo: true, sectionLabel: true, plannedPcs: true }, take: 3 } },
+    }),
   ]);
   const due = new Set(dueSlots(date, cfg, now));
   return {
@@ -80,6 +86,14 @@ export async function hourlyGrid(dateRaw?: string) {
       updatedAt: e.updatedAt.toISOString(),
     })),
     reasons: reasons.map((r) => ({ code: r.code, label: r.label })),
+    openCards: cards.map((c) => ({
+      id: c.id,
+      cardNo: c.cardNo,
+      machineId: c.machineId!,
+      stage: c.stage,
+      label: `${c.cardNo} · ${c.lines.map((l) => `${l.markNo}${l.sectionLabel ? ` ${l.sectionLabel}` : ''}`).join(', ')}`.slice(0, 120),
+      section: c.lines[0]?.sectionLabel ?? null,
+    })),
     workingDay: !cfg.offWeekdays.includes(new Date(`${date}T00:00:00Z`).getUTCDay()),
     autoSend: s.hourlyAutoSend,
   };

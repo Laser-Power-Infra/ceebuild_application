@@ -13,12 +13,22 @@ export async function reworkTab(kind: ReworkKind | 'ALL', money: boolean) {
   const items = await prisma.reworkItem.findMany({ where: { deletedAt: null, ...(kind !== 'ALL' ? { kind } : {}) }, orderBy: { id: 'desc' }, take: 200, include: { costs: { where: { deletedAt: null }, orderBy: { costDate: 'asc' } } } });
   const orders = await prisma.order.findMany({ where: { id: { in: [...new Set(items.flatMap((i) => [i.orderId, i.toOrderId].filter((x): x is number => !!x)))] } }, select: { id: true, poNumber: true } });
   const om = new Map(orders.map((o) => [o.id, o.poNumber]));
+  // Reason column (UI template SAT-06): NCR defect / client return reason / reassignment target.
+  const [ncrs, returns] = await Promise.all([
+    prisma.qaNcr.findMany({ where: { id: { in: items.map((i) => i.ncrId).filter((x): x is number => !!x) } }, select: { id: true, ncrNo: true, defect: true } }),
+    prisma.reworkOrder.findMany({ where: { id: { in: items.map((i) => i.reworkOrderId).filter((x): x is number => !!x) } }, select: { id: true, reworkNo: true, reason: true } }),
+  ]);
+  const nm = new Map(ncrs.map((n) => [n.id, `${n.ncrNo}: ${n.defect}`]));
+  const rm = new Map(returns.map((r) => [r.id, `${r.reworkNo}: ${r.reason ?? ''}`.trim()]));
+  const reasonOf = (i: (typeof items)[number]) =>
+    (i.ncrId ? nm.get(i.ncrId) : null) ?? (i.reworkOrderId ? rm.get(i.reworkOrderId) : null) ?? (i.toOrderId ? `Reassign to ${om.get(i.toOrderId) ?? `#${i.toOrderId}`}` : null);
   const byOrder = reworkCostByOrder(items.flatMap((i) => i.costs.map((c) => ({ orderId: i.orderId, amount: Number(c.amount) }))));
   return {
     items: items.map((i) => ({
       ...i,
       poNumber: om.get(i.orderId) ?? `#${i.orderId}`,
       toPoNumber: i.toOrderId ? (om.get(i.toOrderId) ?? `#${i.toOrderId}`) : null,
+      reason: reasonOf(i),
       weightKg: i.weightKg === null ? null : Number(i.weightKg),
       costs: money ? i.costs.map((c) => ({ id: c.id, head: c.head, date: ymd(c.costDate), amount: Number(c.amount), note: c.note })) : [],
       total: money ? i.costs.reduce((t, c) => t + Number(c.amount), 0) : null,

@@ -150,7 +150,7 @@ export async function queueReceiptNote(receiptId: number, byName: string) {
 
 /** Recent receipts with note / complaint / checklist / TC state (inward screen). */
 export async function recentReceipts(limit = 40) {
-  const rs = await prisma.rmReceipt.findMany({ orderBy: { id: 'desc' }, take: limit, include: { lots: { select: { id: true, sectionKey: true, sectionLabel: true, orderedLengthMm: true, measuredLengthMm: true, nos: true, decision: true, heatNo: true } }, order: { select: { poNumber: true } } } });
+  const rs = await prisma.rmReceipt.findMany({ orderBy: { id: 'desc' }, take: limit, include: { lots: { select: { id: true, sectionKey: true, sectionLabel: true, orderedLengthMm: true, measuredLengthMm: true, nos: true, decision: true, heatNo: true, wtKg: true } }, order: { select: { poNumber: true } } } });
   const ids = rs.map((r) => r.id);
   const [notes, notices, checks, tcs, reviews] = await Promise.all([
     prisma.waOutbox.findMany({ where: { refTable: 'rm_receipts', refId: { in: ids } }, select: { refId: true, status: true } }),

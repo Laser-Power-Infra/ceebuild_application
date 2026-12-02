@@ -93,11 +93,13 @@ async function loadNeeds(): Promise<UncoveredNeed[]> {
 }
 
 /** Current match (sources x uncovered needs). */
-export async function computeOpenStock(): Promise<{ allocations: (Allocation & { sourceLabel: string })[]; summary: { mt: number; orders: number; kg: number } }> {
+export async function computeOpenStock(): Promise<{ allocations: (Allocation & { sourceLabel: string; priorityRank: number })[]; summary: { mt: number; orders: number; kg: number }; allowanceMm: number }> {
   const [s, sources, needs] = await Promise.all([getSatyaSettings(), loadSources(), loadNeeds()]);
   const labels = new Map(sources.map((x) => [`${x.kind}|${x.id}`, x.label]));
-  const allocations = matchOpenStock(sources, needs, { allowanceMm: s.cutAllowanceMm, sameGrade: s.sameGrade }).map((a) => ({ ...a, sourceLabel: labels.get(`${a.sourceKind}|${a.sourceId}`) ?? `#${a.sourceId}` }));
-  return { allocations, summary: startNowSummary(allocations) };
+  // Order priority (1 High, 2 Normal, 3 Low) carried for the SAT-05 "Order (priority)" column.
+  const prio = new Map(needs.map((n) => [n.orderId, n.priorityRank]));
+  const allocations = matchOpenStock(sources, needs, { allowanceMm: s.cutAllowanceMm, sameGrade: s.sameGrade }).map((a) => ({ ...a, sourceLabel: labels.get(`${a.sourceKind}|${a.sourceId}`) ?? `#${a.sourceId}`, priorityRank: prio.get(a.orderId) ?? 2 }));
+  return { allocations, summary: startNowSummary(allocations), allowanceMm: s.cutAllowanceMm };
 }
 
 /** Home tile: "Can start now from stock – X MT across N orders" (never throws). */
@@ -111,7 +113,7 @@ export async function startNowTile(): Promise<{ mt: number; orders: number; kg: 
 }
 
 export async function openStockData(): Promise<OpenStockData> {
-  const [{ allocations, summary }, pending, cut] = await Promise.all([
+  const [{ allocations, summary, allowanceMm }, pending, cut] = await Promise.all([
     computeOpenStock(),
     prisma.stockAllocation.findMany({ where: { status: { in: ['PENDING', 'APPROVED'] } }, orderBy: { id: 'desc' }, take: 300 }),
     prisma.cutPieceStock.findMany({ where: { active: true, pcs: { gt: 0 } }, orderBy: { id: 'desc' }, take: 300 }),
@@ -120,6 +122,7 @@ export async function openStockData(): Promise<OpenStockData> {
   return {
     summary,
     allocations,
+    allowanceMm,
     pending: pending.map((p) => ({ id: p.id, orderId: p.orderId, poNumber: po.get(p.orderId) ?? `#${p.orderId}`, markNo: p.markNo, pcs: p.pcs, kg: p.kg?.toNumber() ?? null, status: p.status, requestId: p.approvalRequestId, verificationPending: p.physicalVerificationPending, nablOpen: p.nablOpen, grade: p.grade, heatNo: p.heatNo, sourceKind: p.sourceKind, sourceLengthMm: p.sourceLengthMm, bars: p.bars })),
     cutPieces: cut.map((c) => ({ id: c.id, section: c.sectionLabel ?? c.sectionKey, grade: c.grade, lengthMm: c.lengthMm, pcs: c.pcs, partCode: c.partCode, markNo: c.markNo, heatNo: c.heatNo, nablOpen: c.nablOpen, verificationPending: c.physicalVerificationPending, location: c.location })),
   };

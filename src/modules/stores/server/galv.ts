@@ -88,7 +88,7 @@ export async function galvChallanDetail(id: number, markQ = '') {
   const thk = its.map((i) => thicknessOf(i.size)).filter((x): x is number => x !== null);
   const minDft = thk.length ? (zincNormFor(Math.min(...thk), norms, date)?.minDftUm ?? null) : null;
   return {
-    challan: { id: c.id, challanNo: c.challanNo, direction: c.direction, date, jobWorker: c.jobWorker, vendorId: c.vendorId, poNumber: c.order.poNumber, blackKg: num(c.blackWtKg), galvKg: num(c.galvWtKg), marks: c.lines.map((l) => ({ markNo: l.markNo, pieces: l.pieces })) },
+    challan: { id: c.id, challanNo: c.challanNo, direction: c.direction, date, jobWorker: c.jobWorker, vendorId: c.vendorId, orderId: c.orderId, poNumber: c.order.poNumber, blackKg: num(c.blackWtKg), galvKg: num(c.galvWtKg), marks: c.lines.map((l) => ({ markNo: l.markNo, pieces: l.pieces })) },
     ext,
     items: its,
     zinc,

@@ -78,7 +78,7 @@ export function QaComplianceTab({ orderId, role }: { orderId: number; role: stri
               )),
           )}
           {view.groups.some((g) => g.flags.some((f) => f.closesWith === 'INSTRUMENT')) && (
-            <a href="/production/instruments" className="rounded-lg border border-amber-300 bg-white px-2 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-50">
+            <a href="/quality/lab" className="rounded-lg border border-amber-300 bg-white px-2 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-50">
               Open the F-09 calibration register
             </a>
           )}

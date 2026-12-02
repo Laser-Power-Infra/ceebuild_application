@@ -23,8 +23,8 @@ const ADMIN: Role[] = ['Admin'];
 const EDITORS: Role[] = ['Admin', 'User'];
 
 function backOf(fd: FormData) {
-  const b = String(fd.get('_back') ?? '/stores');
-  return b.startsWith('/') && !b.startsWith('//') ? b : '/stores';
+  const b = String(fd.get('_back') ?? '/factory/stores');
+  return b.startsWith('/') && !b.startsWith('//') ? b : '/factory/stores';
 }
 function inputOf(fd: FormData): Input {
   const o: Input = {};

@@ -152,7 +152,9 @@ export interface StagePlanData {
 
 export interface OpenStockData {
   summary: { mt: number; orders: number; kg: number };
-  allocations: (Allocation & { sourceLabel: string })[];
+  allocations: (Allocation & { sourceLabel: string; priorityRank?: number })[];
+  /** Cut allowance per cut (mm, Satya settings) – cutting pattern of the SAT-05 list. */
+  allowanceMm?: number;
   pending: { id: number; orderId: number; poNumber: string; markNo: string; pcs: number; kg: number | null; status: string; requestId: number | null; verificationPending: boolean; nablOpen: boolean; grade: string | null; heatNo: string | null; sourceKind: string; sourceLengthMm: number; bars: number }[];
   cutPieces: { id: number; section: string; grade: string | null; lengthMm: number; pcs: number; partCode: string | null; markNo: string | null; heatNo: string | null; nablOpen: boolean; verificationPending: boolean; location: string | null }[];
 }

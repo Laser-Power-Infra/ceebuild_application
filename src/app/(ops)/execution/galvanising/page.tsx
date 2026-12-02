@@ -1,9 +1,7 @@
-import { currentRole } from '@/lib/useCanEdit';
-import { GalvLotsPage } from '@/modules/registers/ui/GalvLotsPage';
+import { redirect } from 'next/navigation';
+import { queryOf } from '@/lib/ui/factoryScreens';
 
-export const metadata = { title: 'Galvanising lots & zinc · Ceebuild' };
-export const dynamic = 'force-dynamic';
-
-export default async function Page() {
-  return <GalvLotsPage role={await currentRole()} />;
+// Moved to the template route /factory/galvanising (Puja's UI templates rev 1, 02-12-2026); old links keep working (filters kept).
+export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  redirect('/factory/galvanising' + queryOf(await searchParams));
 }

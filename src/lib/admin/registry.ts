@@ -56,7 +56,7 @@ export const ADMIN_REGISTRY: AdminEntry[] = [
   { key: 'approval-requests', label: 'Approval requests', group: 'Money & approvals', href: '/production/approval-requests', live: true },
   // assets & compliance
   { key: 'assets', label: 'Asset register', group: 'Assets & compliance', href: '/admin/assets', live: true, cap: 'assets.view' },
-  { key: 'lab-instruments', label: 'Lab instruments / calibration (F-09)', group: 'Assets & compliance', href: '/production/instruments', live: true },
+  { key: 'lab-instruments', label: 'Lab instruments / calibration (F-09)', group: 'Assets & compliance', href: '/quality/lab', live: true },
   { key: 'licences', label: 'Statutory licences & compliance calendar', group: 'Assets & compliance', href: '/accounts/statutory', live: true },
   { key: 'insurance', label: 'Insurance register', group: 'Assets & compliance', href: '/accounts/statutory', live: true },
   { key: 'maintenance', label: 'Maintenance (PM / breakdowns)', group: 'Assets & compliance', href: '/factory/maintenance', live: true },

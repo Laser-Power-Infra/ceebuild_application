@@ -347,7 +347,7 @@ export function pathCapability(pathname: string): Capability | null {
 }
 /** Where a Production user lands instead of a page they may not open. */
 // Satya's app Summary (spec 7A): the landing page of the Production role.
-export const PRODUCTION_HOME = '/production/summary';
+export const PRODUCTION_HOME = '/factory/summary';
 
 // ---- machines: fields Production may change (status / availability; rates stay read-only)
 export const MACHINE_STATUS_FIELDS = ['active', 'shiftsPerDay', 'hoursPerShift', 'utilisationPct', 'remarks'] as const;

@@ -1,9 +1,7 @@
-import { currentRole } from '@/lib/useCanEdit';
-import { LabInstrumentsPage } from '@/modules/factory/ui/LabInstrumentsPage';
+import { redirect } from 'next/navigation';
+import { queryOf } from '@/lib/ui/factoryScreens';
 
-export const metadata = { title: 'Lab & Instruments (F-09) · Ceebuild' };
-
-// F-09 calibration register, extended to the Lab & Instruments master (factory floor 02-12-2026).
-export default async function Page() {
-  return <LabInstrumentsPage role={await currentRole()} />;
+// Moved to the template route /quality/lab (Puja's UI templates rev 1, 02-12-2026); old links keep working (filters kept).
+export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  redirect('/quality/lab' + queryOf(await searchParams));
 }

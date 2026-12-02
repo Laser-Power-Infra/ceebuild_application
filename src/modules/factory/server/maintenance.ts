@@ -58,6 +58,8 @@ export async function getJobCard(dateRaw?: string) {
   const code = new Map(machines.map((m) => [m.id, m.code]));
   const s = await getFactorySettings();
   if (!card) return { date, card: null, maintenancePerson: s.maintenancePerson };
+  // Template FAC-04: Not done + remark, photo per line (maintenance_line_outcomes).
+  const outcomes = new Map((await prisma.maintenanceLineOutcome.findMany({ where: { lineId: { in: card.lines.map((l) => l.id) } } })).map((o) => [o.lineId, o]));
   return {
     date,
     maintenancePerson: s.maintenancePerson,
@@ -78,6 +80,9 @@ export async function getJobCard(dateRaw?: string) {
         actualMinutes: l.actualMinutes,
         done: l.done,
         remarks: l.remarks,
+        notDone: outcomes.get(l.id)?.notDone ?? false,
+        photoKey: outcomes.get(l.id)?.photoKey ?? null,
+        photoName: outcomes.get(l.id)?.photoName ?? null,
       })),
     },
   };
@@ -147,11 +152,40 @@ export async function updateJobLine(id: number, raw: unknown, user: AuthUser) {
       data = { actualMinutes: mins, done: true, finishedAt: l.finishedAt ?? now, remarks: str(i.remarks, 300) ?? l.remarks };
     } else if (action === 'reopen') {
       data = { done: false, finishedAt: null, actualMinutes: null };
+    } else if (action === 'notdone') {
+      // Template FAC-04 "Done / Not done + remark": not done needs the remark; the line stays open on the card.
+      const remark = str(i.remarks, 300);
+      if (!remark) throw new UserError('Give the remark (why not done).');
+      data = { done: false, finishedAt: null, actualMinutes: null, remarks: remark };
     } else throw new UserError('Unknown action.');
     await tx.maintenanceJobLine.update({ where: { id }, data });
+    if (action === 'notdone' || action === 'finish' || action === 'manual' || action === 'reopen') {
+      const notDone = action === 'notdone';
+      await tx.maintenanceLineOutcome.upsert({
+        where: { lineId: id },
+        create: { lineId: id, notDone, remark: notDone ? str(i.remarks, 300) : null, updatedByName: user.name },
+        update: { notDone, ...(notDone ? { remark: str(i.remarks, 300) } : {}), updatedByName: user.name, updatedAt: new Date() },
+      });
+    }
     await logEdit(tx, user, 'maintenance_job_lines', id, action, { done: l.done, actualMinutes: l.actualMinutes }, { ...(data as Record<string, unknown>) });
     const open = await tx.maintenanceJobLine.count({ where: { cardId: l.cardId, done: false } });
     await tx.maintenanceJobCard.update({ where: { id: l.cardId }, data: { status: open ? 'OPEN' : 'DONE' } });
+    return { id };
+  });
+}
+
+/** Photo of a job card line (template FAC-04 "Photo"): stored in S3 by the action, key kept per line. */
+export async function saveJobLinePhoto(id: number, photo: { key: string; name: string }, user: AuthUser) {
+  const l = await prisma.maintenanceJobLine.findUnique({ where: { id }, include: { card: { select: { deletedAt: true } } } });
+  if (!l || l.card.deletedAt) throw new UserError('Line not found.');
+  return prisma.$transaction(async (tx) => {
+    const before = await tx.maintenanceLineOutcome.findUnique({ where: { lineId: id } });
+    await tx.maintenanceLineOutcome.upsert({
+      where: { lineId: id },
+      create: { lineId: id, photoKey: photo.key, photoName: photo.name, updatedByName: user.name },
+      update: { photoKey: photo.key, photoName: photo.name, updatedByName: user.name, updatedAt: new Date() },
+    });
+    await logEdit(tx, user, 'maintenance_line_outcomes', id, 'photo', before?.photoName ?? 'NONE', photo.name);
     return { id };
   });
 }

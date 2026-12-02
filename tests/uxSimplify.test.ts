@@ -17,7 +17,7 @@ test('every screen linked before the simplification is still in the sidebar', ()
     '/home', '/home/pending-orders', '/overview', '/?tab=dockets', '/costing/enquiries', '/?tab=terms', '/orders', '/planning/validation',
     '/planning/approvals', '/planning/indent', '/planning/receipt', '/planning/store-stock', '/planning/production', '/planning/part-codes',
     '/planning/register', '/planning/legacy-files', '/production/plan', '/production/daily', '/production/drawings', '/production',
-    '/production/outside', '/execution', '/production/instruments', '/finance', '/finance/receivables', '/finance/payables', '/billing',
+    '/production/outside', '/execution', '/quality/lab' /* was /production/instruments (template QA-01) */, '/finance', '/finance/receivables', '/finance/payables', '/billing',
     '/finance/tally', '/admin/costing', '/admin/drawings', '/admin/drawing-standards', '/admin/sections', '/admin/machines', '/admin/vendors',
     '/admin/planning', '/admin/legacy', '/?tab=master', '/?tab=logs',
   ];

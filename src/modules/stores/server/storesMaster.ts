@@ -106,6 +106,11 @@ export async function recentMoves(kind?: string) {
   return rows.map((r) => ({ ...r, qty: Number(r.qty), rate: num(r.rate), date: ymd(r.moveDate) }));
 }
 
+/** Open stage cards for the issue form's Card picker (UI template FAC-03: issue against machine / card). */
+export async function openCardChoices() {
+  return prisma.stageCard.findMany({ where: { status: 'OPEN', deletedAt: null }, select: { id: true, cardNo: true, machineCode: true, stage: true }, orderBy: { id: 'desc' }, take: 300 });
+}
+
 export async function machineChoices() {
   return prisma.machine.findMany({ where: { active: true }, select: { id: true, code: true, name: true }, orderBy: { code: 'asc' } });
 }
