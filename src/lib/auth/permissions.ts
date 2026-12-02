@@ -86,7 +86,6 @@ export const CAPABILITIES = {
   'billing.edit': ACCOUNTS_EDITORS, // invoices, collections, PBG / LC (Accounts role too)
   'accounts.edit': ACCOUNTS_EDITORS, // Accounts area: banking registers, payment plan (maker), statutory, budget, cash flow, group recon
   'accounts.approve': ADMIN, // weekly payment plan / budget approval (checker = Puja), Accounts settings
-  'billing.edit': EDITORS,
   'setup.edit': EDITORS, // order set-up / contract review rows, order settings, Drive folders (spec 7C)
   'logistics.edit': EDITORS, // transporter quotes, dispatch tracking, vehicle details
   'credit.edit': EDITORS, // client credit master, credit checks, collection reminders, LD events

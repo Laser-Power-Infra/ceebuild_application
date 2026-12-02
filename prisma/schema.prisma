@@ -4816,39 +4816,6 @@ model GalvZincNorm {
   zincPct       Decimal  @map("zinc_pct") @db.Decimal(6, 3)
   minDftUm      Decimal? @map("min_dft_um") @db.Decimal(8, 2)
   effectiveFrom DateTime @default(dbgenerated("'2026-01-01'::date")) @map("effective_from") @db.Date
-}
-
-// ===== ACCOUNTS, BANKING, BUDGET, CASH FLOW, STATUTORY, INTER-COMPANY (02-12-2026) =====
-// Migration 20261203050000_accounts_banking_cashflow. No bank account numbers anywhere. order_id columns are plain
-// integers (no relation on Order). Logic: src/lib/accounts, server: src/modules/accounts, pages: /accounts/*.
-
-model AccSetting {
-  key           String   @id
-  label         String
-  numValue      Decimal? @map("num_value") @db.Decimal(18, 4)
-  textValue     String?  @map("text_value")
-  unit          String?
-  pendingInput  Boolean  @default(false) @map("pending_input")
-}
-
-// ===== ASK CEEBUILD ASSISTANT + DEVELOPER FEEDBACK (02-12-2026) =====
-// Migration 20261203090000_ask_ceebuild. Logic: src/lib/assistant/*, server: src/modules/assistant/*.
-
-model AssistantSetting {
-  key           String   @id
-  value         String
-}
-
-// ===== SATYA PRODUCTION APP + OPEN STOCK (02-12-2026) =====
-// Spec 7A (Satya's app: Summary | Production | QC) and 7D "Open stock for immediate start".
-// Migration 20261203010000_satya_production_app.
-
-/// Interim settings (key / value rows); pending_input = waiting for Puja's confirmation.
-model SatyaSetting {
-  key           String   @id
-  value         String
-  label         String
-  pendingInput  Boolean  @default(false) @map("pending_input")
   note          String?
   updatedByName String?  @map("updated_by_name")
   updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
@@ -5201,6 +5168,624 @@ model MachineHourlyEntry {
   breakdownId   Int?      @map("breakdown_id")
   enteredById   Int?      @map("entered_by_id")
   enteredByName String?   @map("entered_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@unique([machineId, entryDate, hourSlot], map: "machine_hourly_entries_slot_key")
+  @@index([entryDate], map: "machine_hourly_entries_date_idx")
+  @@map("machine_hourly_entries")
+}
+
+model HourlyAlertLog {
+  id         Int      @id @default(autoincrement())
+  entryDate  DateTime @map("entry_date") @db.Date
+  hourSlot   Int      @map("hour_slot")
+  // NORMAL | ESCALATION | CALIBRATION
+  level      String
+  message    String
+  recipients String[] @default([])
+  sent       Boolean  @default(false)
+  result     Json?
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([entryDate, hourSlot, level], map: "hourly_alert_log_slot_key")
+  @@map("hourly_alert_log")
+}
+
+model MachineCapacityBand {
+  id                Int       @id @default(autoincrement())
+  machineId         Int       @map("machine_id")
+  sectionFamily     String    @map("section_family")
+  sizeFromMm        Decimal?  @map("size_from_mm") @db.Decimal(10, 2)
+  sizeToMm          Decimal?  @map("size_to_mm") @db.Decimal(10, 2)
+  thicknessMaxMm    Decimal?  @map("thickness_max_mm") @db.Decimal(8, 2)
+  capacityQty       Decimal   @map("capacity_qty") @db.Decimal(14, 3)
+  capacityUnit      String    @map("capacity_unit")
+  // PROPOSED | ACTIVE | REJECTED | SUPERSEDED
+  status            String    @default("PROPOSED")
+  replacesId        Int?      @map("replaces_id")
+  approvalRequestId Int?      @map("approval_request_id")
+  remarks           String?
+  proposedByName    String?   @map("proposed_by_name")
+  proposedAt        DateTime  @default(now()) @map("proposed_at") @db.Timestamptz(6)
+  approvedByName    String?   @map("approved_by_name")
+  approvedAt        DateTime? @map("approved_at") @db.Timestamptz(6)
+  deletedAt         DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@index([machineId, status], map: "machine_capacity_bands_machine_idx")
+  @@map("machine_capacity_bands")
+}
+
+model SamplingPlanRow {
+  id         Int    @id @default(autoincrement())
+  standard   String @default("IS2500-1")
+  level      String @default("II")
+  lotFrom    Int    @map("lot_from")
+  lotTo      Int?   @map("lot_to")
+  codeLetter String @map("code_letter")
+  sampleSize Int    @map("sample_size")
+
+  @@unique([standard, level, lotFrom], map: "sampling_plan_rows_key")
+  @@map("sampling_plan_rows")
+}
+
+model DimensionCheck {
+  id            Int                    @id @default(autoincrement())
+  checkDate     DateTime               @map("check_date") @db.Date
+  orderId       Int?                   @map("order_id")
+  machineId     Int?                   @map("machine_id")
+  stage         String
+  markNo        String?                @map("mark_no")
+  partCode      String?                @map("part_code")
+  section       String?
+  pcsProcessed  Int                    @map("pcs_processed")
+  sampleSize    Int                    @map("sample_size")
+  // IS2500 | QAP_QTY | QAP_PER | ALL
+  sampleBasis   String                 @map("sample_basis")
+  codeLetter    String?                @map("code_letter")
+  qapSampleQty  Int?                   @map("qap_sample_qty")
+  qapPerPcs     Int?                   @map("qap_per_pcs")
+  instrumentNo  String?                @map("instrument_no")
+  // OK | NOT_OK | PENDING
+  result        String?
+  remarks       String?
+  createdByName String?                @map("created_by_name")
+  createdAt     DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt     DateTime?              @map("deleted_at") @db.Timestamptz(6)
+  samples       DimensionCheckSample[]
+
+  @@index([checkDate], map: "dimension_checks_date_idx")
+  @@index([orderId], map: "dimension_checks_order_idx")
+  @@map("dimension_checks")
+}
+
+model DimensionCheckSample {
+  id        Int            @id @default(autoincrement())
+  checkId   Int            @map("check_id")
+  check     DimensionCheck @relation(fields: [checkId], references: [id], onDelete: Cascade)
+  sampleNo  Int            @map("sample_no")
+  dotMarked Boolean        @default(false) @map("dot_marked")
+  // [{ param, nominal, plusTol, minusTol, actual, ok }]
+  readings  Json           @default("[]")
+  ok        Boolean?
+  remarks   String?
+
+  @@unique([checkId, sampleNo], map: "dimension_check_samples_key")
+  @@map("dimension_check_samples")
+}
+
+model InstrumentType {
+  id             Int     @id @default(autoincrement())
+  code           String  @unique
+  label          String
+  // [{ key, label, unit, rule: MIN | MAX | EQ }]
+  specFields     Json    @default("[]") @map("spec_fields")
+  intervalMonths Int     @default(12) @map("interval_months")
+  active         Boolean @default(true)
+
+  @@map("instrument_types")
+}
+
+model LabChecklistItem {
+  id            Int       @id @default(autoincrement())
+  slNo          Int       @unique(map: "lab_checklist_items_sl_key") @map("sl_no")
+  category      String?
+  item          String
+  // TO_CHECK | AVAILABLE | NOT_AVAILABLE | ORDERED | NA
+  status        String    @default("TO_CHECK")
+  checkedOn     DateTime? @map("checked_on") @db.Date
+  remarks       String?
+  active        Boolean   @default(true)
+  updatedByName String?   @map("updated_by_name")
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("lab_checklist_items")
+}
+
+model PmTemplate {
+  id            Int      @id @default(autoincrement())
+  // machines.operation (CROPPING, PUNCHING …) or ALL
+  machineType   String   @map("machine_type")
+  task          String
+  frequencyDays Int      @default(1) @map("frequency_days")
+  stdMinutes    Int      @default(10) @map("std_minutes")
+  sortOrder     Int      @default(0) @map("sort_order")
+  active        Boolean  @default(true)
+  updatedByName String?  @map("updated_by_name")
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([machineType], map: "pm_templates_type_idx")
+  @@map("pm_templates")
+}
+
+model MaintenanceJobCard {
+  id            Int                  @id @default(autoincrement())
+  cardDate      DateTime             @unique(map: "maintenance_job_cards_date_key") @map("card_date") @db.Date
+  assignee      String
+  // OPEN | DONE
+  status        String               @default("OPEN")
+  remarks       String?
+  createdByName String?              @map("created_by_name")
+  createdAt     DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt     DateTime?            @map("deleted_at") @db.Timestamptz(6)
+  lines         MaintenanceJobLine[]
+
+  @@map("maintenance_job_cards")
+}
+
+model MaintenanceJobLine {
+  id            Int                @id @default(autoincrement())
+  cardId        Int                @map("card_id")
+  card          MaintenanceJobCard @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  machineId     Int?               @map("machine_id")
+  templateId    Int?               @map("template_id")
+  breakdownId   Int?               @map("breakdown_id")
+  // PM | BREAKDOWN
+  kind          String             @default("PM")
+  task          String
+  stdMinutes    Int?               @map("std_minutes")
+  startedAt     DateTime?          @map("started_at") @db.Timestamptz(6)
+  finishedAt    DateTime?          @map("finished_at") @db.Timestamptz(6)
+  actualMinutes Int?               @map("actual_minutes")
+  done          Boolean            @default(false)
+  remarks       String?
+
+  @@index([cardId], map: "maintenance_job_lines_card_idx")
+  @@index([machineId, templateId], map: "maintenance_job_lines_machine_idx")
+  @@map("maintenance_job_lines")
+}
+
+model MachineTool {
+  id            Int       @id @default(autoincrement())
+  machineId     Int       @map("machine_id")
+  toolName      String    @map("tool_name")
+  lifeQty       Decimal   @map("life_qty") @db.Decimal(14, 2)
+  // PCS | HOURS
+  lifeUnit      String    @default("PCS") @map("life_unit")
+  fittedOn      DateTime  @map("fitted_on") @db.Date
+  removedOn     DateTime? @map("removed_on") @db.Date
+  // IN_USE | REPLACED
+  status        String    @default("IN_USE")
+  remarks       String?
+  updatedByName String?   @map("updated_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([machineId, status], map: "machine_tools_machine_idx")
+  @@map("machine_tools")
+}
+
+model LotTestManual {
+  id            Int      @id @default(autoincrement())
+  slNo          Int      @unique(map: "lot_test_manual_sl_key") @map("sl_no")
+  topic         String
+  textEn        String   @map("text_en")
+  textBn        String?  @map("text_bn")
+  textHi        String?  @map("text_hi")
+  active        Boolean  @default(true)
+  updatedByName String?  @map("updated_by_name")
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("lot_test_manual")
+}
+
+// ===== ACCOUNTS, BANKING, BUDGET, CASH FLOW, STATUTORY, INTER-COMPANY (02-12-2026) =====
+// Migration 20261203050000_accounts_banking_cashflow. No bank account numbers anywhere. order_id columns are plain
+// integers (no relation on Order). Logic: src/lib/accounts, server: src/modules/accounts, pages: /accounts/*.
+
+model AccSetting {
+  key           String   @id
+  label         String
+  numValue      Decimal? @map("num_value") @db.Decimal(18, 4)
+  textValue     String?  @map("text_value")
+  unit          String?
+  pendingInput  Boolean  @default(false) @map("pending_input")
+  note          String?
+  updatedByName String?  @map("updated_by_name")
+  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("acc_settings")
+}
+
+model AccBankAccount {
+  id              Int       @id @default(autoincrement())
+  name            String
+  bank            String
+  // CURRENT | CC | OD | TERM_LOAN | WCDL
+  kind            String    @default("CURRENT")
+  sanctionedLimit Decimal?  @map("sanctioned_limit") @db.Decimal(16, 2)
+  interestPct     Decimal?  @map("interest_pct") @db.Decimal(8, 3)
+  emiAmount       Decimal?  @map("emi_amount") @db.Decimal(16, 2)
+  emiDay          Int?      @map("emi_day")
+  limitExpiry     DateTime? @map("limit_expiry") @db.Date
+  tallyLedger     String?   @map("tally_ledger")
+  active          Boolean   @default(true)
+  remarks         String?
+  createdByName   String?   @map("created_by_name")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt       DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@map("acc_bank_accounts")
+}
+
+model AccBankBalance {
+  id            Int      @id @default(autoincrement())
+  bankAccountId Int      @map("bank_account_id")
+  asOf          DateTime @map("as_of") @db.Date
+  balance       Decimal  @db.Decimal(16, 2)
+  source        String   @default("MANUAL")
+  remarks       String?
+  createdByName String?  @map("created_by_name")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([bankAccountId, asOf], map: "acc_bank_balances_key")
+  @@map("acc_bank_balances")
+}
+
+model AccBankInstrument {
+  id              Int       @id @default(autoincrement())
+  // BG | PBG | ABG | LC_RECEIVED | LC_OPENED | BOE | BILL_DISCOUNT | MSME_VBD
+  kind            String
+  orderId         Int?      @map("order_id")
+  orderSecurityId Int?      @map("order_security_id")
+  parentId        Int?      @map("parent_id")
+  refNo           String?   @map("ref_no")
+  bank            String?
+  bankAccountId   Int?      @map("bank_account_id")
+  counterparty    String?
+  amount          Decimal   @default(0) @db.Decimal(16, 2)
+  marginAmount    Decimal?  @map("margin_amount") @db.Decimal(16, 2)
+  issueDate       DateTime? @map("issue_date") @db.Date
+  expiryDate      DateTime? @map("expiry_date") @db.Date
+  claimExpiryDate DateTime? @map("claim_expiry_date") @db.Date
+  dueDate         DateTime? @map("due_date") @db.Date
+  fundDate        DateTime? @map("fund_date") @db.Date
+  // ACTIVE | PENDING | EXTENSION_PENDING | SUBMITTED | ACCEPTED | FUNDED | RELEASED | CLAIMED | CLOSED
+  status          String    @default("ACTIVE")
+  // BOE: NOT_SUBMITTED | SUBMITTED | ACCEPTED | DISCREPANT | PAID
+  boeStatus       String?   @map("boe_status")
+  placeholder     Boolean   @default(false)
+  followUpOwner   String?   @map("follow_up_owner")
+  followUpDue     DateTime? @map("follow_up_due") @db.Timestamptz(6)
+  followUpNote    String?   @map("follow_up_note")
+  remarks         String?
+  createdByName   String?   @map("created_by_name")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  deletedAt       DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@index([orderId], map: "acc_bank_instruments_order_idx")
+  @@index([parentId], map: "acc_bank_instruments_parent_idx")
+  @@map("acc_bank_instruments")
+}
+
+model AccBankCharge {
+  id            Int       @id @default(autoincrement())
+  chargeDate    DateTime  @map("charge_date") @db.Date
+  bankAccountId Int?      @map("bank_account_id")
+  instrumentId  Int?      @map("instrument_id")
+  orderId       Int?      @map("order_id")
+  kind          String    @default("OTHER")
+  amount        Decimal   @db.Decimal(16, 2)
+  gstAmount     Decimal?  @map("gst_amount") @db.Decimal(16, 2)
+  narration     String?
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@index([orderId], map: "acc_bank_charges_order_idx")
+  @@map("acc_bank_charges")
+}
+
+model AccBankStatementLine {
+  id            Int       @id @default(autoincrement())
+  bankAccountId Int       @map("bank_account_id")
+  txnDate       DateTime  @map("txn_date") @db.Date
+  narration     String?
+  ref           String?
+  debit         Decimal?  @db.Decimal(16, 2)
+  credit        Decimal?  @db.Decimal(16, 2)
+  // UNMATCHED | MATCHED | EXPLAINED
+  status        String    @default("UNMATCHED")
+  matchedKind   String?   @map("matched_kind")
+  matchedRef    String?   @map("matched_ref")
+  remark        String?
+  importBatch   String?   @map("import_batch")
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@index([bankAccountId, txnDate], map: "acc_bank_statement_lines_acct_idx")
+  @@map("acc_bank_statement_lines")
+}
+
+model AccPaymentPlan {
+  id             Int       @id @default(autoincrement())
+  weekStart      DateTime  @map("week_start") @db.Date
+  // DRAFT | SUBMITTED | APPROVED | REJECTED
+  status         String    @default("DRAFT")
+  preparedByName String?   @map("prepared_by_name")
+  preparedById   Int?      @map("prepared_by_id")
+  submittedAt    DateTime? @map("submitted_at") @db.Timestamptz(6)
+  approvedByName String?   @map("approved_by_name")
+  approvedAt     DateTime? @map("approved_at") @db.Timestamptz(6)
+  decisionRemark String?   @map("decision_remark")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  lines AccPaymentPlanLine[]
+
+  @@unique([weekStart], map: "acc_payment_plans_week_key")
+  @@map("acc_payment_plans")
+}
+
+model AccPaymentPlanLine {
+  id             Int            @id @default(autoincrement())
+  planId         Int            @map("plan_id")
+  plan           AccPaymentPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+  party          String
+  billRef        String?        @map("bill_ref")
+  billDate       DateTime?      @map("bill_date") @db.Date
+  dueDate        DateTime?      @map("due_date") @db.Date
+  category       String         @default("SUPPLIER")
+  amountDue      Decimal?       @map("amount_due") @db.Decimal(16, 2)
+  proposedAmount Decimal        @map("proposed_amount") @db.Decimal(16, 2)
+  approvedAmount Decimal?       @map("approved_amount") @db.Decimal(16, 2)
+  threeWayStatus String?        @map("three_way_status")
+  priority       String         @default("NORMAL")
+  paidDate       DateTime?      @map("paid_date") @db.Date
+  paidAmount     Decimal?       @map("paid_amount") @db.Decimal(16, 2)
+  remarks        String?
+  deletedAt      DateTime?      @map("deleted_at") @db.Timestamptz(6)
+
+  @@index([planId], map: "acc_payment_plan_lines_plan_idx")
+  @@map("acc_payment_plan_lines")
+}
+
+model AccBudgetLine {
+  id            Int       @id @default(autoincrement())
+  fy            String
+  version       String    @default("BUDGET")
+  month         DateTime  @db.Date
+  // SALES | RM | CONVERSION | JOBWORK | OVERHEAD | CAPEX
+  head          String
+  segment       String    @default("")
+  amount        Decimal?  @db.Decimal(16, 2)
+  qtyMt         Decimal?  @map("qty_mt") @db.Decimal(14, 3)
+  remarks       String?
+  updatedByName String?   @map("updated_by_name")
+  updatedAt     DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@unique([fy, version, month, head, segment], map: "acc_budget_lines_key")
+  @@map("acc_budget_lines")
+}
+
+model AccBudgetVersion {
+  id             Int       @id @default(autoincrement())
+  fy             String
+  version        String
+  status         String    @default("DRAFT")
+  approvedByName String?   @map("approved_by_name")
+  approvedAt     DateTime? @map("approved_at") @db.Timestamptz(6)
+  remarks        String?
+
+  @@unique([fy, version], map: "acc_budget_versions_key")
+  @@map("acc_budget_versions")
+}
+
+model AccCashItem {
+  id            Int       @id @default(autoincrement())
+  itemDate      DateTime  @map("item_date") @db.Date
+  // IN | OUT
+  direction     String
+  category      String
+  party         String?
+  amount        Decimal   @db.Decimal(16, 2)
+  // NONE | WEEKLY | MONTHLY
+  recurrence    String    @default("NONE")
+  untilDate     DateTime? @map("until_date") @db.Date
+  // ALL | BASE | BEST | WORST
+  scenario      String    @default("ALL")
+  remarks       String?
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@map("acc_cash_items")
+}
+
+model AccCashSnapshot {
+  id            Int      @id @default(autoincrement())
+  weekStart     DateTime @map("week_start") @db.Date
+  scenario      String   @default("BASE")
+  opening       Decimal? @db.Decimal(16, 2)
+  weeks         Json     @default("[]")
+  createdByName String?  @map("created_by_name")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([weekStart, scenario], map: "acc_cash_snapshots_key")
+  @@map("acc_cash_snapshots")
+}
+
+model AccLicence {
+  id            Int       @id @default(autoincrement())
+  // LICENCE | REGISTRATION | CERTIFICATION
+  category      String    @default("LICENCE")
+  name          String
+  authority     String?
+  licenceNo     String?   @map("licence_no")
+  issueDate     DateTime? @map("issue_date") @db.Date
+  expiryDate    DateTime? @map("expiry_date") @db.Date
+  owner         String?
+  renewalSteps  String?   @map("renewal_steps")
+  fileKey       String?   @map("file_key")
+  fileName      String?   @map("file_name")
+  remarks       String?
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@map("acc_licences")
+}
+
+model AccInsurancePolicy {
+  id            Int       @id @default(autoincrement())
+  // FIRE | STOCK | STOCK_GALVANISER | TRANSIT | WC_OWN | WC_CONTRACT | LIABILITY | VEHICLE | OTHER
+  kind          String
+  insurer       String?
+  policyNo      String?   @map("policy_no")
+  sumInsured    Decimal?  @map("sum_insured") @db.Decimal(16, 2)
+  premium       Decimal?  @db.Decimal(16, 2)
+  startDate     DateTime? @map("start_date") @db.Date
+  expiryDate    DateTime? @map("expiry_date") @db.Date
+  location      String?
+  transitLimit  Decimal?  @map("transit_limit") @db.Decimal(16, 2)
+  owner         String?
+  fileKey       String?   @map("file_key")
+  fileName      String?   @map("file_name")
+  remarks       String?
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@map("acc_insurance_policies")
+}
+
+model AccInsuranceValueCheck {
+  id            Int      @id @default(autoincrement())
+  policyId      Int      @map("policy_id")
+  month         DateTime @db.Date
+  valueAtRisk   Decimal  @map("value_at_risk") @db.Decimal(16, 2)
+  basis         String?
+  createdByName String?  @map("created_by_name")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([policyId, month], map: "acc_insurance_value_checks_key")
+  @@map("acc_insurance_value_checks")
+}
+
+model AccInsuranceClaim {
+  id            Int       @id @default(autoincrement())
+  policyId      Int       @map("policy_id")
+  claimDate     DateTime  @map("claim_date") @db.Date
+  incident      String
+  orderId       Int?      @map("order_id")
+  amountClaimed Decimal?  @map("amount_claimed") @db.Decimal(16, 2)
+  amountSettled Decimal?  @map("amount_settled") @db.Decimal(16, 2)
+  // OPEN | SURVEY | SUBMITTED | SETTLED | REJECTED
+  status        String    @default("OPEN")
+  settledDate   DateTime? @map("settled_date") @db.Date
+  remarks       String?
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@map("acc_insurance_claims")
+}
+
+model AccComplianceItem {
+  id        Int      @id @default(autoincrement())
+  code      String   @unique
+  name      String
+  // MONTHLY | QUARTERLY | HALF_YEARLY | YEARLY
+  frequency String
+  dueDay    Int      @map("due_day")
+  // comma list of months (1-12) for non-monthly items
+  dueMonths String?  @map("due_months")
+  owner     String?
+  estAmount Decimal? @map("est_amount") @db.Decimal(16, 2)
+  active    Boolean  @default(true)
+  remarks   String?
+
+  @@map("acc_compliance_items")
+}
+
+model AccComplianceFiling {
+  id            Int       @id @default(autoincrement())
+  itemId        Int       @map("item_id")
+  period        String
+  dueDate       DateTime  @map("due_date") @db.Date
+  filedOn       DateTime? @map("filed_on") @db.Date
+  ackNo         String?   @map("ack_no")
+  amount        Decimal?  @db.Decimal(16, 2)
+  remarks       String?
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([itemId, period], map: "acc_compliance_filings_key")
+  @@map("acc_compliance_filings")
+}
+
+model AccGroupCompany {
+  id            Int      @id @default(autoincrement())
+  code          String   @unique
+  name          String
+  gstin         String?
+  pricingBasis  String?  @map("pricing_basis")
+  minVaPct      Decimal? @map("min_va_pct") @db.Decimal(6, 2)
+  // comma list of names used in Tally / app for this company
+  aliases       String?
+  active        Boolean  @default(true)
+  remarks       String?
+  updatedByName String?  @map("updated_by_name")
+  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("acc_group_companies")
+}
+
+model AccGroupRecon {
+  id            Int      @id @default(autoincrement())
+  companyId     Int      @map("company_id")
+  month         DateTime @db.Date
+  appBalance    Decimal? @map("app_balance") @db.Decimal(16, 2)
+  tallyBalance  Decimal? @map("tally_balance") @db.Decimal(16, 2)
+  theirBalance  Decimal? @map("their_balance") @db.Decimal(16, 2)
+  // OPEN | MATCHED | DIFFERENCE_EXPLAINED
+  status        String   @default("OPEN")
+  remarks       String?
+  createdByName String?  @map("created_by_name")
+  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([companyId, month], map: "acc_group_recons_key")
+  @@map("acc_group_recons")
+}
+
+model AccGroupPriceCheck {
+  id            Int      @id @default(autoincrement())
+  companyId     Int      @map("company_id")
+  ref           String?
+  item          String?
+  rate          Decimal  @db.Decimal(14, 4)
+  costPerUnit   Decimal? @map("cost_per_unit") @db.Decimal(14, 4)
+  basisRate     Decimal? @map("basis_rate") @db.Decimal(14, 4)
+  vaPct         Decimal? @map("va_pct") @db.Decimal(8, 2)
+  result        String
+  remarks       String?
+  createdByName String?  @map("created_by_name")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@map("acc_group_price_checks")
 }
 
 // ===== GROWTH + MANAGEMENT (02-12-2026) =====
@@ -5525,750 +6110,6 @@ model MisReviewAction {
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
-
-  @@unique([machineId, entryDate, hourSlot], map: "machine_hourly_entries_slot_key")
-  @@index([entryDate], map: "machine_hourly_entries_date_idx")
-  @@map("machine_hourly_entries")
-}
-
-model HourlyAlertLog {
-  id         Int      @id @default(autoincrement())
-  entryDate  DateTime @map("entry_date") @db.Date
-  hourSlot   Int      @map("hour_slot")
-  // NORMAL | ESCALATION | CALIBRATION
-  level      String
-  message    String
-  recipients String[] @default([])
-  sent       Boolean  @default(false)
-  result     Json?
-  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-
-  @@unique([entryDate, hourSlot, level], map: "hourly_alert_log_slot_key")
-  @@map("hourly_alert_log")
-}
-
-model MachineCapacityBand {
-  id                Int       @id @default(autoincrement())
-  machineId         Int       @map("machine_id")
-  sectionFamily     String    @map("section_family")
-  sizeFromMm        Decimal?  @map("size_from_mm") @db.Decimal(10, 2)
-  sizeToMm          Decimal?  @map("size_to_mm") @db.Decimal(10, 2)
-  thicknessMaxMm    Decimal?  @map("thickness_max_mm") @db.Decimal(8, 2)
-  capacityQty       Decimal   @map("capacity_qty") @db.Decimal(14, 3)
-  capacityUnit      String    @map("capacity_unit")
-  // PROPOSED | ACTIVE | REJECTED | SUPERSEDED
-  status            String    @default("PROPOSED")
-  replacesId        Int?      @map("replaces_id")
-  approvalRequestId Int?      @map("approval_request_id")
-  remarks           String?
-  proposedByName    String?   @map("proposed_by_name")
-  proposedAt        DateTime  @default(now()) @map("proposed_at") @db.Timestamptz(6)
-  approvedByName    String?   @map("approved_by_name")
-  approvedAt        DateTime? @map("approved_at") @db.Timestamptz(6)
-  deletedAt         DateTime? @map("deleted_at") @db.Timestamptz(6)
-
-  @@index([machineId, status], map: "machine_capacity_bands_machine_idx")
-  @@map("machine_capacity_bands")
-}
-
-model SamplingPlanRow {
-  id         Int    @id @default(autoincrement())
-  standard   String @default("IS2500-1")
-  level      String @default("II")
-  lotFrom    Int    @map("lot_from")
-  lotTo      Int?   @map("lot_to")
-  codeLetter String @map("code_letter")
-  sampleSize Int    @map("sample_size")
-
-  @@unique([standard, level, lotFrom], map: "sampling_plan_rows_key")
-  @@map("sampling_plan_rows")
-}
-
-model DimensionCheck {
-  id            Int                    @id @default(autoincrement())
-  checkDate     DateTime               @map("check_date") @db.Date
-  orderId       Int?                   @map("order_id")
-  machineId     Int?                   @map("machine_id")
-  stage         String
-  markNo        String?                @map("mark_no")
-  partCode      String?                @map("part_code")
-  section       String?
-  pcsProcessed  Int                    @map("pcs_processed")
-  sampleSize    Int                    @map("sample_size")
-  // IS2500 | QAP_QTY | QAP_PER | ALL
-  sampleBasis   String                 @map("sample_basis")
-  codeLetter    String?                @map("code_letter")
-  qapSampleQty  Int?                   @map("qap_sample_qty")
-  qapPerPcs     Int?                   @map("qap_per_pcs")
-  instrumentNo  String?                @map("instrument_no")
-  // OK | NOT_OK | PENDING
-  result        String?
-  remarks       String?
-  createdByName String?                @map("created_by_name")
-  createdAt     DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
-  deletedAt     DateTime?              @map("deleted_at") @db.Timestamptz(6)
-  samples       DimensionCheckSample[]
-
-  @@index([checkDate], map: "dimension_checks_date_idx")
-  @@index([orderId], map: "dimension_checks_order_idx")
-  @@map("dimension_checks")
-}
-
-model DimensionCheckSample {
-  id        Int            @id @default(autoincrement())
-  checkId   Int            @map("check_id")
-  check     DimensionCheck @relation(fields: [checkId], references: [id], onDelete: Cascade)
-  sampleNo  Int            @map("sample_no")
-  dotMarked Boolean        @default(false) @map("dot_marked")
-  // [{ param, nominal, plusTol, minusTol, actual, ok }]
-  readings  Json           @default("[]")
-  ok        Boolean?
-  remarks   String?
-
-  @@unique([checkId, sampleNo], map: "dimension_check_samples_key")
-  @@map("dimension_check_samples")
-}
-
-model InstrumentType {
-  id             Int     @id @default(autoincrement())
-  code           String  @unique
-  label          String
-  // [{ key, label, unit, rule: MIN | MAX | EQ }]
-  specFields     Json    @default("[]") @map("spec_fields")
-  intervalMonths Int     @default(12) @map("interval_months")
-  active         Boolean @default(true)
-
-  @@map("instrument_types")
-}
-
-model LabChecklistItem {
-  id            Int       @id @default(autoincrement())
-  slNo          Int       @unique(map: "lab_checklist_items_sl_key") @map("sl_no")
-  category      String?
-  item          String
-  // TO_CHECK | AVAILABLE | NOT_AVAILABLE | ORDERED | NA
-  status        String    @default("TO_CHECK")
-  checkedOn     DateTime? @map("checked_on") @db.Date
-  remarks       String?
-  active        Boolean   @default(true)
-  updatedByName String?   @map("updated_by_name")
-  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-
-  @@map("lab_checklist_items")
-}
-
-model PmTemplate {
-  id            Int      @id @default(autoincrement())
-  // machines.operation (CROPPING, PUNCHING …) or ALL
-  machineType   String   @map("machine_type")
-  task          String
-  frequencyDays Int      @default(1) @map("frequency_days")
-  stdMinutes    Int      @default(10) @map("std_minutes")
-  sortOrder     Int      @default(0) @map("sort_order")
-  active        Boolean  @default(true)
-  updatedByName String?  @map("updated_by_name")
-  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-
-  @@index([machineType], map: "pm_templates_type_idx")
-  @@map("pm_templates")
-}
-
-model MaintenanceJobCard {
-  id            Int                  @id @default(autoincrement())
-  cardDate      DateTime             @unique(map: "maintenance_job_cards_date_key") @map("card_date") @db.Date
-  assignee      String
-  // OPEN | DONE
-  status        String               @default("OPEN")
-  remarks       String?
-  createdByName String?              @map("created_by_name")
-  createdAt     DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
-  deletedAt     DateTime?            @map("deleted_at") @db.Timestamptz(6)
-  lines         MaintenanceJobLine[]
-
-  @@map("maintenance_job_cards")
-}
-
-model MaintenanceJobLine {
-  id            Int                @id @default(autoincrement())
-  cardId        Int                @map("card_id")
-  card          MaintenanceJobCard @relation(fields: [cardId], references: [id], onDelete: Cascade)
-  machineId     Int?               @map("machine_id")
-  templateId    Int?               @map("template_id")
-  breakdownId   Int?               @map("breakdown_id")
-  // PM | BREAKDOWN
-  kind          String             @default("PM")
-  task          String
-  stdMinutes    Int?               @map("std_minutes")
-  startedAt     DateTime?          @map("started_at") @db.Timestamptz(6)
-  finishedAt    DateTime?          @map("finished_at") @db.Timestamptz(6)
-  actualMinutes Int?               @map("actual_minutes")
-  done          Boolean            @default(false)
-  remarks       String?
-
-  @@index([cardId], map: "maintenance_job_lines_card_idx")
-  @@index([machineId, templateId], map: "maintenance_job_lines_machine_idx")
-  @@map("maintenance_job_lines")
-}
-
-model MachineTool {
-  id            Int       @id @default(autoincrement())
-  machineId     Int       @map("machine_id")
-  toolName      String    @map("tool_name")
-  lifeQty       Decimal   @map("life_qty") @db.Decimal(14, 2)
-  // PCS | HOURS
-  lifeUnit      String    @default("PCS") @map("life_unit")
-  fittedOn      DateTime  @map("fitted_on") @db.Date
-  removedOn     DateTime? @map("removed_on") @db.Date
-  // IN_USE | REPLACED
-  status        String    @default("IN_USE")
-  remarks       String?
-  updatedByName String?   @map("updated_by_name")
-  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-
-  @@index([machineId, status], map: "machine_tools_machine_idx")
-  @@map("machine_tools")
-}
-
-model LotTestManual {
-  id            Int      @id @default(autoincrement())
-  slNo          Int      @unique(map: "lot_test_manual_sl_key") @map("sl_no")
-  topic         String
-  textEn        String   @map("text_en")
-  textBn        String?  @map("text_bn")
-  textHi        String?  @map("text_hi")
-  active        Boolean  @default(true)
-  updatedByName String?  @map("updated_by_name")
-  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
-
-  @@map("lot_test_manual")
-}
-
-  @@map("acc_settings")
-}
-
-model AccBankAccount {
-  id              Int       @id @default(autoincrement())
-  name            String
-  bank            String
-  // CURRENT | CC | OD | TERM_LOAN | WCDL
-  kind            String    @default("CURRENT")
-  sanctionedLimit Decimal?  @map("sanctioned_limit") @db.Decimal(16, 2)
-  interestPct     Decimal?  @map("interest_pct") @db.Decimal(8, 3)
-  emiAmount       Decimal?  @map("emi_amount") @db.Decimal(16, 2)
-  emiDay          Int?      @map("emi_day")
-  limitExpiry     DateTime? @map("limit_expiry") @db.Date
-  tallyLedger     String?   @map("tally_ledger")
-  active          Boolean   @default(true)
-  remarks         String?
-  createdByName   String?   @map("created_by_name")
-  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  deletedAt       DateTime? @map("deleted_at") @db.Timestamptz(6)
-
-  @@map("acc_bank_accounts")
-}
-
-model AccBankBalance {
-  id            Int      @id @default(autoincrement())
-  bankAccountId Int      @map("bank_account_id")
-  asOf          DateTime @map("as_of") @db.Date
-  balance       Decimal  @db.Decimal(16, 2)
-  source        String   @default("MANUAL")
-  remarks       String?
-  createdByName String?  @map("created_by_name")
-  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-
-  @@unique([bankAccountId, asOf], map: "acc_bank_balances_key")
-  @@map("acc_bank_balances")
-}
-
-model AccBankInstrument {
-  id              Int       @id @default(autoincrement())
-  // BG | PBG | ABG | LC_RECEIVED | LC_OPENED | BOE | BILL_DISCOUNT | MSME_VBD
-  kind            String
-  orderId         Int?      @map("order_id")
-  orderSecurityId Int?      @map("order_security_id")
-  parentId        Int?      @map("parent_id")
-  refNo           String?   @map("ref_no")
-  bank            String?
-  bankAccountId   Int?      @map("bank_account_id")
-  counterparty    String?
-  amount          Decimal   @default(0) @db.Decimal(16, 2)
-  marginAmount    Decimal?  @map("margin_amount") @db.Decimal(16, 2)
-  issueDate       DateTime? @map("issue_date") @db.Date
-  expiryDate      DateTime? @map("expiry_date") @db.Date
-  claimExpiryDate DateTime? @map("claim_expiry_date") @db.Date
-  dueDate         DateTime? @map("due_date") @db.Date
-  fundDate        DateTime? @map("fund_date") @db.Date
-  // ACTIVE | PENDING | EXTENSION_PENDING | SUBMITTED | ACCEPTED | FUNDED | RELEASED | CLAIMED | CLOSED
-  status          String    @default("ACTIVE")
-  // BOE: NOT_SUBMITTED | SUBMITTED | ACCEPTED | DISCREPANT | PAID
-  boeStatus       String?   @map("boe_status")
-  placeholder     Boolean   @default(false)
-  followUpOwner   String?   @map("follow_up_owner")
-  followUpDue     DateTime? @map("follow_up_due") @db.Timestamptz(6)
-  followUpNote    String?   @map("follow_up_note")
-}
-
-// ===== ORDER SET-UP / PLAN / LOGISTICS / LD & CREDIT / PURCHASE (02-12-2026) =====
-// Spec 7C + 7D line 150. Plain id columns (FKs in the migration), no relation fields on other models.
-
-model ExecSetting {
-  key           String   @id
-  value         String
-  label         String
-  grp           String   @default("General")
-  pendingInput  Boolean  @default(false) @map("pending_input")
-  updatedByName String?  @map("updated_by_name")
-  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
-
-  @@map("exec_settings")
-}
-
-model ContractStandard {
-  paramKey      String   @id @map("param_key")
-  label         String
-  standardText  String   @map("standard_text")
-  rule          String   @default("TEXT")
-  sort          Int      @default(0)
-  active        Boolean  @default(true)
-  updatedByName String?  @map("updated_by_name")
-  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
-
-  @@map("contract_standards")
-}
-
-model OrderSetup {
-  orderId                    Int       @id @map("order_id")
-  drawingsNeedClientApproval Boolean?  @map("drawings_need_client_approval")
-  qapRequired                Boolean?  @map("qap_required")
-  inspectionLoadMt           Decimal?  @map("inspection_load_mt") @db.Decimal(12, 3)
-  planRank                   Int?      @map("plan_rank")
-  ldRatePctWeek              Decimal?  @map("ld_rate_pct_week") @db.Decimal(8, 3)
-  ldMaxPct                   Decimal?  @map("ld_max_pct") @db.Decimal(8, 3)
-  ldBasis                    String?   @map("ld_basis")
-  ldClause                   String?   @map("ld_clause")
-  contractDate               DateTime? @map("contract_date") @db.Date
-  reviewStatus               String    @default("DRAFT") @map("review_status")
-  submittedAt                DateTime? @map("submitted_at") @db.Timestamptz(6)
-  submittedByName            String?   @map("submitted_by_name")
-  approvedAt                 DateTime? @map("approved_at") @db.Timestamptz(6)
-  approvedByName             String?   @map("approved_by_name")
-  approvalRemark             String?   @map("approval_remark")
-  letterS3Key                String?   @map("letter_s3_key")
-  letterAt                   DateTime? @map("letter_at") @db.Timestamptz(6)
-  locked                     Boolean   @default(false)
-  lockedAt                   DateTime? @map("locked_at") @db.Timestamptz(6)
-  lockedByName               String?   @map("locked_by_name")
-  kickoffAt                  DateTime? @map("kickoff_at") @db.Timestamptz(6)
-  kickoffByName              String?   @map("kickoff_by_name")
-  kickoffNote                String?   @map("kickoff_note")
-  delayedNotifiedAt          DateTime? @map("delayed_notified_at") @db.Timestamptz(6)
-  updatedByName              String?   @map("updated_by_name")
-  updatedAt                  DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
-
-  @@map("order_setup")
-}
-
-model ContractReviewRow {
-  id            Int       @id @default(autoincrement())
-  orderId       Int       @map("order_id")
-  seq           Int       @default(0)
-  paramKey      String    @map("param_key")
-  label         String
-  poValue       String?   @map("po_value")
-  standardValue String?   @map("standard_value")
-  decision      String?
-  aiComment     String?   @map("ai_comment")
-  finalComment  String?   @map("final_comment")
-  isOtherTerm   Boolean   @default(false) @map("is_other_term")
-  source        String    @default("AI")
-  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
-  updatedByName String?   @map("updated_by_name")
-  updatedAt     DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
-
-  @@index([orderId])
-  @@map("contract_review_rows")
-}
-
-model OrderDriveFolder {
-  id                 Int       @id @default(autoincrement())
-  orderId            Int       @map("order_id")
-  folderKey          String    @map("folder_key")
-  folderName         String    @map("folder_name")
-  driveFolderId      String?   @map("drive_folder_id")
-  driveUrl           String?   @map("drive_url")
-  status             String    @default("PENDING")
-  recordedModifiedAt DateTime? @map("recorded_modified_at") @db.Timestamptz(6)
-  lastSeenModifiedAt DateTime? @map("last_seen_modified_at") @db.Timestamptz(6)
-  lastModifiedBy     String?   @map("last_modified_by")
-  outsideEdit        Boolean   @default(false) @map("outside_edit")
-  outsideEditAckBy   String?   @map("outside_edit_ack_by")
-  updatedAt          DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
-
-  @@unique([orderId, folderKey])
-  @@map("order_drive_folders")
-}
-
-model VehicleType {
-  id           Int     @id @default(autoincrement())
-  code         String  @unique
-  label        String
-  maxMt        Decimal @map("max_mt") @db.Decimal(8, 3)
-  maxLengthM   Decimal @map("max_length_m") @db.Decimal(6, 2)
-  ownVehicle   Boolean @default(false) @map("own_vehicle")
-  isTrailer    Boolean @default(false) @map("is_trailer")
-  pendingInput Boolean @default(false) @map("pending_input")
-  active       Boolean @default(true)
-  sort         Int     @default(0)
-
-  @@map("vehicle_types")
-}
-
-model VehicleIndent {
-  id              Int       @id @default(autoincrement())
-  indentNo        String    @unique @map("indent_no")
-  movementType    String    @map("movement_type")
-  orderId         Int?      @map("order_id")
-  dispatchId      Int?      @map("dispatch_id")
-  fromPlace       String?   @map("from_place")
-  toPlace         String?   @map("to_place")
-  toState         String?   @map("to_state")
-  weightMt        Decimal   @map("weight_mt") @db.Decimal(10, 3)
-  longestM        Decimal   @map("longest_m") @db.Decimal(6, 2)
-  packages        Int?
-  vehicleType     String?   @map("vehicle_type")
-  ownVehicle      Boolean   @default(false) @map("own_vehicle")
-  requiredDate    DateTime? @map("required_date") @db.Date
-  tripDate        DateTime? @map("trip_date") @db.Date
-  status          String    @default("REQUESTED")
-  transporter     String?
-  vehicleNo       String?   @map("vehicle_no")
-  driverName      String?   @map("driver_name")
-  driverPhone     String?   @map("driver_phone")
-  lrNo            String?   @map("lr_no")
-  approvedQuoteId Int?      @map("approved_quote_id")
-  approvedAmount  Decimal?  @map("approved_amount") @db.Decimal(14, 2)
-  approvedByName  String?   @map("approved_by_name")
-  approvedAt      DateTime? @map("approved_at") @db.Timestamptz(6)
-  remarks         String?
-  createdByName   String?   @map("created_by_name")
-  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt       DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
-  deletedAt       DateTime? @map("deleted_at") @db.Timestamptz(6)
-
-  @@index([orderId], map: "acc_bank_instruments_order_idx")
-  @@index([parentId], map: "acc_bank_instruments_parent_idx")
-  @@map("acc_bank_instruments")
-}
-
-model AccBankCharge {
-  id            Int       @id @default(autoincrement())
-  chargeDate    DateTime  @map("charge_date") @db.Date
-  bankAccountId Int?      @map("bank_account_id")
-  instrumentId  Int?      @map("instrument_id")
-  orderId       Int?      @map("order_id")
-  kind          String    @default("OTHER")
-  amount        Decimal   @db.Decimal(16, 2)
-  gstAmount     Decimal?  @map("gst_amount") @db.Decimal(16, 2)
-  narration     String?
-  createdByName String?   @map("created_by_name")
-  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
-
-  @@index([orderId], map: "acc_bank_charges_order_idx")
-  @@map("acc_bank_charges")
-}
-
-model AccBankStatementLine {
-  id            Int       @id @default(autoincrement())
-  bankAccountId Int       @map("bank_account_id")
-  txnDate       DateTime  @map("txn_date") @db.Date
-  narration     String?
-  ref           String?
-  debit         Decimal?  @db.Decimal(16, 2)
-  credit        Decimal?  @db.Decimal(16, 2)
-  // UNMATCHED | MATCHED | EXPLAINED
-  status        String    @default("UNMATCHED")
-  matchedKind   String?   @map("matched_kind")
-  matchedRef    String?   @map("matched_ref")
-  remark        String?
-  importBatch   String?   @map("import_batch")
-  createdByName String?   @map("created_by_name")
-  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
-
-  @@index([bankAccountId, txnDate], map: "acc_bank_statement_lines_acct_idx")
-  @@map("acc_bank_statement_lines")
-}
-
-model AccPaymentPlan {
-  id             Int       @id @default(autoincrement())
-  weekStart      DateTime  @map("week_start") @db.Date
-  // DRAFT | SUBMITTED | APPROVED | REJECTED
-  status         String    @default("DRAFT")
-  preparedByName String?   @map("prepared_by_name")
-  preparedById   Int?      @map("prepared_by_id")
-  submittedAt    DateTime? @map("submitted_at") @db.Timestamptz(6)
-  approvedByName String?   @map("approved_by_name")
-  approvedAt     DateTime? @map("approved_at") @db.Timestamptz(6)
-  decisionRemark String?   @map("decision_remark")
-  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-
-  lines AccPaymentPlanLine[]
-
-  @@unique([weekStart], map: "acc_payment_plans_week_key")
-  @@map("acc_payment_plans")
-}
-
-model AccPaymentPlanLine {
-  id             Int            @id @default(autoincrement())
-  planId         Int            @map("plan_id")
-  plan           AccPaymentPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
-  party          String
-  billRef        String?        @map("bill_ref")
-  billDate       DateTime?      @map("bill_date") @db.Date
-  dueDate        DateTime?      @map("due_date") @db.Date
-  category       String         @default("SUPPLIER")
-  amountDue      Decimal?       @map("amount_due") @db.Decimal(16, 2)
-  proposedAmount Decimal        @map("proposed_amount") @db.Decimal(16, 2)
-  approvedAmount Decimal?       @map("approved_amount") @db.Decimal(16, 2)
-  threeWayStatus String?        @map("three_way_status")
-  priority       String         @default("NORMAL")
-  paidDate       DateTime?      @map("paid_date") @db.Date
-  paidAmount     Decimal?       @map("paid_amount") @db.Decimal(16, 2)
-  remarks        String?
-  deletedAt      DateTime?      @map("deleted_at") @db.Timestamptz(6)
-
-  @@index([planId], map: "acc_payment_plan_lines_plan_idx")
-  @@map("acc_payment_plan_lines")
-}
-
-model AccBudgetLine {
-  id            Int       @id @default(autoincrement())
-  fy            String
-  version       String    @default("BUDGET")
-  month         DateTime  @db.Date
-  // SALES | RM | CONVERSION | JOBWORK | OVERHEAD | CAPEX
-  head          String
-  segment       String    @default("")
-  amount        Decimal?  @db.Decimal(16, 2)
-  qtyMt         Decimal?  @map("qty_mt") @db.Decimal(14, 3)
-  remarks       String?
-  updatedByName String?   @map("updated_by_name")
-  updatedAt     DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
-  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
-
-  @@unique([fy, version, month, head, segment], map: "acc_budget_lines_key")
-  @@map("acc_budget_lines")
-}
-
-model AccBudgetVersion {
-  id             Int       @id @default(autoincrement())
-  fy             String
-  version        String
-  status         String    @default("DRAFT")
-  approvedByName String?   @map("approved_by_name")
-  approvedAt     DateTime? @map("approved_at") @db.Timestamptz(6)
-  remarks        String?
-
-  @@unique([fy, version], map: "acc_budget_versions_key")
-  @@map("acc_budget_versions")
-}
-
-model AccCashItem {
-  id            Int       @id @default(autoincrement())
-  itemDate      DateTime  @map("item_date") @db.Date
-  // IN | OUT
-  direction     String
-  category      String
-  party         String?
-  amount        Decimal   @db.Decimal(16, 2)
-  // NONE | WEEKLY | MONTHLY
-  recurrence    String    @default("NONE")
-  untilDate     DateTime? @map("until_date") @db.Date
-  // ALL | BASE | BEST | WORST
-  scenario      String    @default("ALL")
-  remarks       String?
-  createdByName String?   @map("created_by_name")
-  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
-
-  @@map("acc_cash_items")
-}
-
-model AccCashSnapshot {
-  id            Int      @id @default(autoincrement())
-  weekStart     DateTime @map("week_start") @db.Date
-  scenario      String   @default("BASE")
-  opening       Decimal? @db.Decimal(16, 2)
-  weeks         Json     @default("[]")
-  createdByName String?  @map("created_by_name")
-  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-
-  @@unique([weekStart, scenario], map: "acc_cash_snapshots_key")
-  @@map("acc_cash_snapshots")
-}
-
-model AccLicence {
-  id            Int       @id @default(autoincrement())
-  // LICENCE | REGISTRATION | CERTIFICATION
-  category      String    @default("LICENCE")
-  name          String
-  authority     String?
-  licenceNo     String?   @map("licence_no")
-  issueDate     DateTime? @map("issue_date") @db.Date
-  expiryDate    DateTime? @map("expiry_date") @db.Date
-  owner         String?
-  renewalSteps  String?   @map("renewal_steps")
-  fileKey       String?   @map("file_key")
-  fileName      String?   @map("file_name")
-  remarks       String?
-  createdByName String?   @map("created_by_name")
-  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt     DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
-  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
-
-  @@map("acc_licences")
-}
-
-model AccInsurancePolicy {
-  id            Int       @id @default(autoincrement())
-  // FIRE | STOCK | STOCK_GALVANISER | TRANSIT | WC_OWN | WC_CONTRACT | LIABILITY | VEHICLE | OTHER
-  kind          String
-  insurer       String?
-  policyNo      String?   @map("policy_no")
-  sumInsured    Decimal?  @map("sum_insured") @db.Decimal(16, 2)
-  premium       Decimal?  @db.Decimal(16, 2)
-  startDate     DateTime? @map("start_date") @db.Date
-  expiryDate    DateTime? @map("expiry_date") @db.Date
-  location      String?
-  transitLimit  Decimal?  @map("transit_limit") @db.Decimal(16, 2)
-  owner         String?
-  fileKey       String?   @map("file_key")
-  fileName      String?   @map("file_name")
-  remarks       String?
-  createdByName String?   @map("created_by_name")
-  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
-
-  @@map("acc_insurance_policies")
-}
-
-model AccInsuranceValueCheck {
-  id            Int      @id @default(autoincrement())
-  policyId      Int      @map("policy_id")
-  month         DateTime @db.Date
-  valueAtRisk   Decimal  @map("value_at_risk") @db.Decimal(16, 2)
-  basis         String?
-  createdByName String?  @map("created_by_name")
-  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-
-  @@unique([policyId, month], map: "acc_insurance_value_checks_key")
-  @@map("acc_insurance_value_checks")
-}
-
-model AccInsuranceClaim {
-  id            Int       @id @default(autoincrement())
-  policyId      Int       @map("policy_id")
-  claimDate     DateTime  @map("claim_date") @db.Date
-  incident      String
-  orderId       Int?      @map("order_id")
-  amountClaimed Decimal?  @map("amount_claimed") @db.Decimal(16, 2)
-  amountSettled Decimal?  @map("amount_settled") @db.Decimal(16, 2)
-  // OPEN | SURVEY | SUBMITTED | SETTLED | REJECTED
-  status        String    @default("OPEN")
-  settledDate   DateTime? @map("settled_date") @db.Date
-  remarks       String?
-  createdByName String?   @map("created_by_name")
-  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
-
-  @@map("acc_insurance_claims")
-}
-
-model AccComplianceItem {
-  id        Int      @id @default(autoincrement())
-  code      String   @unique
-  name      String
-  // MONTHLY | QUARTERLY | HALF_YEARLY | YEARLY
-  frequency String
-  dueDay    Int      @map("due_day")
-  // comma list of months (1-12) for non-monthly items
-  dueMonths String?  @map("due_months")
-  owner     String?
-  estAmount Decimal? @map("est_amount") @db.Decimal(16, 2)
-  active    Boolean  @default(true)
-  remarks   String?
-
-  @@map("acc_compliance_items")
-}
-
-model AccComplianceFiling {
-  id            Int       @id @default(autoincrement())
-  itemId        Int       @map("item_id")
-  period        String
-  dueDate       DateTime  @map("due_date") @db.Date
-  filedOn       DateTime? @map("filed_on") @db.Date
-  ackNo         String?   @map("ack_no")
-  amount        Decimal?  @db.Decimal(16, 2)
-  remarks       String?
-  createdByName String?   @map("created_by_name")
-  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-
-  @@unique([itemId, period], map: "acc_compliance_filings_key")
-  @@map("acc_compliance_filings")
-}
-
-model AccGroupCompany {
-  id            Int      @id @default(autoincrement())
-  code          String   @unique
-  name          String
-  gstin         String?
-  pricingBasis  String?  @map("pricing_basis")
-  minVaPct      Decimal? @map("min_va_pct") @db.Decimal(6, 2)
-  // comma list of names used in Tally / app for this company
-  aliases       String?
-  active        Boolean  @default(true)
-  remarks       String?
-  updatedByName String?  @map("updated_by_name")
-  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
-
-  @@map("acc_group_companies")
-}
-
-model AccGroupRecon {
-  id            Int      @id @default(autoincrement())
-  companyId     Int      @map("company_id")
-  month         DateTime @db.Date
-  appBalance    Decimal? @map("app_balance") @db.Decimal(16, 2)
-  tallyBalance  Decimal? @map("tally_balance") @db.Decimal(16, 2)
-  theirBalance  Decimal? @map("their_balance") @db.Decimal(16, 2)
-  // OPEN | MATCHED | DIFFERENCE_EXPLAINED
-  status        String   @default("OPEN")
-  remarks       String?
-  createdByName String?  @map("created_by_name")
-  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
-
-  @@unique([companyId, month], map: "acc_group_recons_key")
-  @@map("acc_group_recons")
-}
-
-model AccGroupPriceCheck {
-  id            Int      @id @default(autoincrement())
-  companyId     Int      @map("company_id")
-  ref           String?
-  item          String?
-  rate          Decimal  @db.Decimal(14, 4)
-  costPerUnit   Decimal? @map("cost_per_unit") @db.Decimal(14, 4)
-  basisRate     Decimal? @map("basis_rate") @db.Decimal(14, 4)
-  vaPct         Decimal? @map("va_pct") @db.Decimal(8, 2)
-  result        String
-  remarks       String?
-  createdByName String?  @map("created_by_name")
-  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-
-  @@map("acc_group_price_checks")
-}
 
   @@index([month], map: "mis_review_actions_month_idx")
   @@map("mis_review_actions")
@@ -6597,6 +6438,16 @@ model CapexProposal {
   @@map("capex_proposals")
 }
 
+// ===== ASK CEEBUILD ASSISTANT + DEVELOPER FEEDBACK (02-12-2026) =====
+// Migration 20261203090000_ask_ceebuild. Logic: src/lib/assistant/*, server: src/modules/assistant/*.
+
+model AssistantSetting {
+  key           String   @id
+  value         String
+  note          String?
+  updatedByName String?  @map("updated_by_name")
+  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
   @@map("assistant_settings")
 }
 
@@ -6751,7 +6602,7 @@ model DocChunk {
   @@map("doc_chunks")
 }
 
-model AiSpendLedger {
+model AssistantSpendLedger {
   id             Int      @id @default(autoincrement())
   month          String
   userId         Int?     @map("user_id")
@@ -6763,8 +6614,8 @@ model AiSpendLedger {
   costUsd        Decimal  @default(0) @map("cost_usd") @db.Decimal(12, 6)
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  @@index([month], map: "ai_spend_ledger_month_idx")
-  @@map("ai_spend_ledger")
+  @@index([month], map: "assistant_spend_ledger_month_idx")
+  @@map("assistant_spend_ledger")
 }
 
 model AiSpendAlert {
@@ -6846,6 +6697,20 @@ model AppNotification {
   @@index([userId, readAt], map: "app_notifications_user_idx")
   @@map("app_notifications")
 }
+
+// ===== SATYA PRODUCTION APP + OPEN STOCK (02-12-2026) =====
+// Spec 7A (Satya's app: Summary | Production | QC) and 7D "Open stock for immediate start".
+// Migration 20261203010000_satya_production_app.
+
+/// Interim settings (key / value rows); pending_input = waiting for Puja's confirmation.
+model SatyaSetting {
+  key           String   @id
+  value         String
+  label         String
+  pendingInput  Boolean  @default(false) @map("pending_input")
+  note          String?
+  updatedByName String?  @map("updated_by_name")
+  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
 
   @@map("satya_settings")
 }
@@ -7017,6 +6882,153 @@ model StockAllocation {
   @@index([orderId, status], map: "stock_allocations_order_idx")
   @@map("stock_allocations")
 }
+
+// ===== ORDER SET-UP / PLAN / LOGISTICS / LD & CREDIT / PURCHASE (02-12-2026) =====
+// Spec 7C + 7D line 150. Plain id columns (FKs in the migration), no relation fields on other models.
+
+model ExecSetting {
+  key           String   @id
+  value         String
+  label         String
+  grp           String   @default("General")
+  pendingInput  Boolean  @default(false) @map("pending_input")
+  updatedByName String?  @map("updated_by_name")
+  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("exec_settings")
+}
+
+model ContractStandard {
+  paramKey      String   @id @map("param_key")
+  label         String
+  standardText  String   @map("standard_text")
+  rule          String   @default("TEXT")
+  sort          Int      @default(0)
+  active        Boolean  @default(true)
+  updatedByName String?  @map("updated_by_name")
+  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("contract_standards")
+}
+
+model OrderSetup {
+  orderId                    Int       @id @map("order_id")
+  drawingsNeedClientApproval Boolean?  @map("drawings_need_client_approval")
+  qapRequired                Boolean?  @map("qap_required")
+  inspectionLoadMt           Decimal?  @map("inspection_load_mt") @db.Decimal(12, 3)
+  planRank                   Int?      @map("plan_rank")
+  ldRatePctWeek              Decimal?  @map("ld_rate_pct_week") @db.Decimal(8, 3)
+  ldMaxPct                   Decimal?  @map("ld_max_pct") @db.Decimal(8, 3)
+  ldBasis                    String?   @map("ld_basis")
+  ldClause                   String?   @map("ld_clause")
+  contractDate               DateTime? @map("contract_date") @db.Date
+  reviewStatus               String    @default("DRAFT") @map("review_status")
+  submittedAt                DateTime? @map("submitted_at") @db.Timestamptz(6)
+  submittedByName            String?   @map("submitted_by_name")
+  approvedAt                 DateTime? @map("approved_at") @db.Timestamptz(6)
+  approvedByName             String?   @map("approved_by_name")
+  approvalRemark             String?   @map("approval_remark")
+  letterS3Key                String?   @map("letter_s3_key")
+  letterAt                   DateTime? @map("letter_at") @db.Timestamptz(6)
+  locked                     Boolean   @default(false)
+  lockedAt                   DateTime? @map("locked_at") @db.Timestamptz(6)
+  lockedByName               String?   @map("locked_by_name")
+  kickoffAt                  DateTime? @map("kickoff_at") @db.Timestamptz(6)
+  kickoffByName              String?   @map("kickoff_by_name")
+  kickoffNote                String?   @map("kickoff_note")
+  delayedNotifiedAt          DateTime? @map("delayed_notified_at") @db.Timestamptz(6)
+  updatedByName              String?   @map("updated_by_name")
+  updatedAt                  DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("order_setup")
+}
+
+model ContractReviewRow {
+  id            Int       @id @default(autoincrement())
+  orderId       Int       @map("order_id")
+  seq           Int       @default(0)
+  paramKey      String    @map("param_key")
+  label         String
+  poValue       String?   @map("po_value")
+  standardValue String?   @map("standard_value")
+  decision      String?
+  aiComment     String?   @map("ai_comment")
+  finalComment  String?   @map("final_comment")
+  isOtherTerm   Boolean   @default(false) @map("is_other_term")
+  source        String    @default("AI")
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+  updatedByName String?   @map("updated_by_name")
+  updatedAt     DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@index([orderId])
+  @@map("contract_review_rows")
+}
+
+model OrderDriveFolder {
+  id                 Int       @id @default(autoincrement())
+  orderId            Int       @map("order_id")
+  folderKey          String    @map("folder_key")
+  folderName         String    @map("folder_name")
+  driveFolderId      String?   @map("drive_folder_id")
+  driveUrl           String?   @map("drive_url")
+  status             String    @default("PENDING")
+  recordedModifiedAt DateTime? @map("recorded_modified_at") @db.Timestamptz(6)
+  lastSeenModifiedAt DateTime? @map("last_seen_modified_at") @db.Timestamptz(6)
+  lastModifiedBy     String?   @map("last_modified_by")
+  outsideEdit        Boolean   @default(false) @map("outside_edit")
+  outsideEditAckBy   String?   @map("outside_edit_ack_by")
+  updatedAt          DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([orderId, folderKey])
+  @@map("order_drive_folders")
+}
+
+model VehicleType {
+  id           Int     @id @default(autoincrement())
+  code         String  @unique
+  label        String
+  maxMt        Decimal @map("max_mt") @db.Decimal(8, 3)
+  maxLengthM   Decimal @map("max_length_m") @db.Decimal(6, 2)
+  ownVehicle   Boolean @default(false) @map("own_vehicle")
+  isTrailer    Boolean @default(false) @map("is_trailer")
+  pendingInput Boolean @default(false) @map("pending_input")
+  active       Boolean @default(true)
+  sort         Int     @default(0)
+
+  @@map("vehicle_types")
+}
+
+model VehicleIndent {
+  id              Int       @id @default(autoincrement())
+  indentNo        String    @unique @map("indent_no")
+  movementType    String    @map("movement_type")
+  orderId         Int?      @map("order_id")
+  dispatchId      Int?      @map("dispatch_id")
+  fromPlace       String?   @map("from_place")
+  toPlace         String?   @map("to_place")
+  toState         String?   @map("to_state")
+  weightMt        Decimal   @map("weight_mt") @db.Decimal(10, 3)
+  longestM        Decimal   @map("longest_m") @db.Decimal(6, 2)
+  packages        Int?
+  vehicleType     String?   @map("vehicle_type")
+  ownVehicle      Boolean   @default(false) @map("own_vehicle")
+  requiredDate    DateTime? @map("required_date") @db.Date
+  tripDate        DateTime? @map("trip_date") @db.Date
+  status          String    @default("REQUESTED")
+  transporter     String?
+  vehicleNo       String?   @map("vehicle_no")
+  driverName      String?   @map("driver_name")
+  driverPhone     String?   @map("driver_phone")
+  lrNo            String?   @map("lr_no")
+  approvedQuoteId Int?      @map("approved_quote_id")
+  approvedAmount  Decimal?  @map("approved_amount") @db.Decimal(14, 2)
+  approvedByName  String?   @map("approved_by_name")
+  approvedAt      DateTime? @map("approved_at") @db.Timestamptz(6)
+  remarks         String?
+  createdByName   String?   @map("created_by_name")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  deletedAt       DateTime? @map("deleted_at") @db.Timestamptz(6)
 
   @@index([orderId])
   @@index([tripDate])

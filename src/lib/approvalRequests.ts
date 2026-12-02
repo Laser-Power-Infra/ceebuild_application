@@ -1,8 +1,7 @@
 // Production approval requests (Puja 28-11-2026, Satya's Production role): the approvals that stay with
 // Admin; Production can only request them. Pure: types, labels and payload validation.
 
-export const REQUEST_TYPES = ['LOT_DECISION', 'NOT_TO_BE_CUT', 'REPLAN', 'SECTION_SUBSTITUTION', 'ORDER_CANCEL', 'QTY_CUT', 'PLAN_SETTINGS', 'MACHINE_CAPACITY', 'INSTRUMENT_ADD'] as const;
-export const REQUEST_TYPES = ['LOT_DECISION', 'NOT_TO_BE_CUT', 'REPLAN', 'SECTION_SUBSTITUTION', 'ORDER_CANCEL', 'QTY_CUT', 'PLAN_SETTINGS', 'STOCK_REASSIGN', 'STOCK_ALLOCATION'] as const;
+export const REQUEST_TYPES = ['LOT_DECISION', 'NOT_TO_BE_CUT', 'REPLAN', 'SECTION_SUBSTITUTION', 'ORDER_CANCEL', 'QTY_CUT', 'PLAN_SETTINGS', 'MACHINE_CAPACITY', 'INSTRUMENT_ADD', 'STOCK_REASSIGN', 'STOCK_ALLOCATION'] as const;
 export type RequestType = (typeof REQUEST_TYPES)[number];
 
 export const REQUEST_LABELS: Record<RequestType, string> = {
@@ -61,6 +60,7 @@ export function payloadProblem(type: RequestType, p: P, orderId: number | null):
       return null;
     case 'INSTRUMENT_ADD':
       if (!posInt(p.instrumentId)) return 'The instrument is missing.';
+      return null;
     case 'STOCK_REASSIGN':
       if (!txt(p.markNo) || !posInt(p.toOrderId) || !txt(p.toMarkNo) || !posInt(p.pcs)) return 'Give the mark, the receiving order / mark and the pieces.';
       if (Number(p.toOrderId) === orderId) return 'The receiving order must be another order.';

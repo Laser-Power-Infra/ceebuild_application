@@ -13,7 +13,7 @@ import { runQuestion } from './guided';
 
 /**
  * AI mode (Admin users / named users, AI toggle on): Claude answers from read-only tools only.
- * Key from env ANTHROPIC_API_KEY (no Integrations store exists in the app yet). Model from
+ * Key from env CLAUDE_API_KEY (or ANTHROPIC_API_KEY) (no Integrations store exists in the app yet). Model from
  * assistant_settings.AI_MODEL. Every call goes into ai_spend_ledger; the monthly company cap is checked
  * before each call; at AI_ALERT_PCT the Admins (Puja) get one in-app alert per month.
  */
@@ -21,14 +21,14 @@ import { runQuestion } from './guided';
 let realApi: MessagesApi | null = null;
 /** The real Messages API, or null when the key is not set. Tests never reach this (they pass `api`). */
 function defaultApi(): MessagesApi | null {
-  const key = process.env.ANTHROPIC_API_KEY;
+  const key = process.env.CLAUDE_API_KEY || process.env.ANTHROPIC_API_KEY;
   if (!key) return null;
   if (!realApi) realApi = new Anthropic({ apiKey: key }).beta.messages;
   return realApi;
 }
 
 export async function monthSpendUsd(month = monthKey()): Promise<number> {
-  const s = await prisma.aiSpendLedger.aggregate({ where: { month }, _sum: { costUsd: true } });
+  const s = await prisma.assistantSpendLedger.aggregate({ where: { month }, _sum: { costUsd: true } });
   return Number(s._sum.costUsd ?? 0);
 }
 
@@ -63,7 +63,7 @@ export async function askAi(
   api: MessagesApi | null = defaultApi(),
 ): Promise<AiAnswer> {
   if (!ctx.ai) throw new UserError('AI mode is only for Admin users (or users Admin has switched on).');
-  if (!api) throw new UserError('AI is not configured on the server (ANTHROPIC_API_KEY). Use the guided questions.');
+  if (!api) throw new UserError('AI is not configured on the server (CLAUDE_API_KEY). Use the guided questions.');
   const s = await getAssistantSettings();
   const month = monthKey();
   if (capState(await monthSpendUsd(month), s).blocked) throw new UserError('The monthly AI limit has been reached. Use the guided questions, or ask Admin to raise the cap.');
@@ -112,7 +112,7 @@ export async function askAi(
     maxTokens: s.maxTokens,
     canContinue: async () => !capState(await monthSpendUsd(month), s).blocked,
     onUsage: async (usage, model) => {
-      await prisma.aiSpendLedger.create({
+      await prisma.assistantSpendLedger.create({
         data: { month, userId: ctx.user.id, userName: ctx.user.name, conversationId: input.conversationId, model, inputTokens: usage?.input_tokens ?? 0, outputTokens: usage?.output_tokens ?? 0, costUsd: callCostUsd(usage ?? {}, s) },
       });
       await maybeAlert(month);

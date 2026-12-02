@@ -148,7 +148,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                     <Hidden name="billRef" value={c.billRef} />
                     {c.billDate && <Hidden name="billDate" value={c.billDate} />}
                     {c.dueDate && <Hidden name="dueDate" value={c.dueDate} />}
-                    <Hidden name="category" value={c.group === 'JOB_WORK' ? 'JOB_WORK' : c.group === 'CONTRACTOR' ? 'CONTRACTOR' : c.group === 'TRANSPORT' ? 'TRANSPORT' : 'SUPPLIER'} />
+                    <Hidden name="category" value={c.group === 'GALV_JOBWORK' ? 'JOB_WORK' : c.group === 'FAB_CONTRACTORS' ? 'CONTRACTOR' : c.group === 'TRANSPORTERS' ? 'TRANSPORT' : 'SUPPLIER'} />
                     <Hidden name="amountDue" value={c.amount} />
                     {c.threeWay && <Hidden name="threeWayStatus" value={c.threeWay} />}
                     <input name="proposedAmount" defaultValue={c.amount} className="w-24 rounded border border-slate-300 px-1 text-right text-xs" aria-label="Proposed amount" />

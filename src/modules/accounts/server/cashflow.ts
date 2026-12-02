@@ -78,7 +78,7 @@ export async function cashFlows(): Promise<{ flows: Flow[]; notes: string[]; ope
   if (pay.loaded) {
     for (const p of pay.rows) {
       if (planned.has(`${normRef(p.party)}|${normRef(p.billRef)}`)) continue;
-      flows.push({ date: p.dueDate ?? t, direction: 'OUT', category: p.group === 'JOB_WORK' || p.group === 'CONTRACTOR' ? 'JOB_WORK' : 'SUPPLIER', amount: p.amount, label: `${p.party} ${p.billRef}`, source: 'Tally T11' });
+      flows.push({ date: p.dueDate ?? t, direction: 'OUT', category: p.group === 'GALV_JOBWORK' || p.group === 'FAB_CONTRACTORS' ? 'JOB_WORK' : 'SUPPLIER', amount: p.amount, label: `${p.party} ${p.billRef}`, source: 'Tally T11' });
     }
   } else notes.push('Tally T11 not loaded – supplier payables only from payment plans.');
 

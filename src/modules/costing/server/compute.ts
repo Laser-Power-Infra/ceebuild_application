@@ -109,6 +109,30 @@ export async function lastQuoted(structureType: string | null, ourItemName: stri
 /** C1: BOM weight x sets vs the enquiry / PO quantity – more than this % apart blocks Apply. */
 export const QTY_TOLERANCE_PCT = 5;
 
+/**
+ * Full-truck tonnage per despatch (Puja 02-12-2026, CEE-000541): the despatch kg of the docket's OTHER items,
+ * from each one's latest costing (galvanised weight when galvanised). All items of a docket go to the same
+ * delivery destination, so the trucks are chosen for the docket total and every item carries the same Rs/MT.
+ */
+async function docketOtherDespatchKg(docketNo: string | null, itemId: number): Promise<number> {
+  if (!docketNo) return 0;
+  const others = await prisma.itemTable.findMany({ where: { docketNoQtnNo: docketNo, NOT: { id: itemId } }, select: { id: true } });
+  if (others.length === 0) return 0;
+  const costings = await prisma.itemCosting.findMany({
+    where: { itemId: { in: others.map((o) => o.id) } },
+    orderBy: [{ applied: 'desc' }, { id: 'desc' }],
+    select: { itemId: true, galvWtKg: true, blackWtKg: true, bom: { select: { galvanised: true } } },
+  });
+  const seen = new Set<number>();
+  let kg = 0;
+  for (const c of costings) {
+    if (seen.has(c.itemId)) continue;
+    seen.add(c.itemId);
+    kg += (c.bom.galvanised ? c.galvWtKg : c.blackWtKg).toNumber();
+  }
+  return kg;
+}
+
 export async function previewCosting(bomId: number, opts: { vaPct?: number | null; quoteDate?: string | null; discount?: DiscountInput | null; /** What-if only (scripts): these rates instead of the Costing Master. */ rates?: RateRow[] }): Promise<CostingPreview> {
   const bom = await prisma.itemBom.findUnique({ where: { id: bomId }, include: { lines: { orderBy: { rowNo: 'asc' } }, groups: { orderBy: { seq: 'asc' } } } });
   if (!bom) throw new UserError('BOM not found.');
@@ -158,7 +182,9 @@ export async function previewCosting(bomId: number, opts: { vaPct?: number | nul
   // Freight goes to the delivery destination (Puja 30-11): the delivery state, else the state / PIN /
   // place in the delivery location – never the party's (billing) state.
   const destination = await freightDestination(docket);
+  const shipmentOtherKg = await docketOtherDespatchKg(docket?.docketNoQtnNo ?? null, item.id);
   const base = {
+    shipmentOtherKg,
     galvanised: bom.galvanised,
     painted: bom.painted,
     billingBasis: bom.billingBasis as BillingBasis,

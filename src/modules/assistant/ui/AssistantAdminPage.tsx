@@ -320,7 +320,7 @@ function SettingsTab() {
             USD {spend.spentUsd.toFixed(2)} of {spend.capUsd.toFixed(2)} ({spend.pct}%) · model {spend.model}{' '}
             {spend.blocked ? <Badge tone="red">Cap reached – AI off until next month</Badge> : spend.alert ? <Badge tone="amber">Alert level reached</Badge> : <Badge tone="green">Within cap</Badge>}
           </p>
-          <p className="text-xs text-slate-500">API key: server environment ANTHROPIC_API_KEY (never stored in the app). Every call is in the spend ledger (usage report).</p>
+          <p className="text-xs text-slate-500">API key: server environment CLAUDE_API_KEY (never stored in the app). Every call is in the spend ledger (usage report).</p>
         </Card>
       )}
       <Card title="Settings">

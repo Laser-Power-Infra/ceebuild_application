@@ -26,8 +26,8 @@ export const ADMIN_REGISTRY: AdminEntry[] = [
   // company & people
   { key: 'company', label: 'Company profile', group: 'Company & people', href: '/admin/company', live: true, note: 'Legal name, GSTIN, PAN, Udyam, IEC, addresses' },
   { key: 'people', label: 'Employee / people master', group: 'Company & people', href: '/admin/people', live: true, cap: 'people.view', note: 'Staff, login link, same-day exit' },
-  { key: 'group-companies', label: 'Group companies (Laser, GMD, UIC, Dailmer)', group: 'Company & people', href: '/admin/group-companies', live: false, note: 'GSTIN and pricing basis' },
-  { key: 'brand-template', label: 'Brand template', group: 'Company & people', href: '/admin/brand-template', live: false, note: 'Logo, name, contact, tagline for posters' },
+  { key: 'group-companies', label: 'Group companies (Laser, GMD, UIC, Dailmer)', group: 'Company & people', href: '/accounts/group', live: true, note: 'GSTIN and pricing basis' },
+  { key: 'brand-template', label: 'Brand template', group: 'Company & people', href: '/growth/settings', live: true, note: 'Logo, name, contact, tagline for posters' },
   // masters
   { key: 'costing-master', label: 'Costing Master', group: 'Masters', href: '/admin/costing', live: true, cap: 'costing.view' },
   { key: 'freight-review', label: 'Freight Master Review', group: 'Masters', href: '/admin/freight-review', live: true, cap: 'costing.view' },
@@ -47,19 +47,19 @@ export const ADMIN_REGISTRY: AdminEntry[] = [
   { key: 'vendor-approval', label: 'Vendor approval (statutory documents, no PO without approval)', group: 'Vendors & clients', href: '/admin/vendor-approval', live: true, cap: 'vendors.view' },
   { key: 'contractor-quality', label: 'Contractor quality', group: 'Vendors & clients', href: '/admin/contractor-quality', live: true, cap: 'vendors.view' },
   { key: 'customers', label: 'Clients (customer master)', group: 'Vendors & clients', href: '/admin/customers', live: true, cap: 'dockets.view' },
-  { key: 'credit-limits', label: 'Client credit limits & rating', group: 'Vendors & clients', href: '/admin/credit-limits', live: false },
-  { key: 'vendor-registrations', label: 'Vendor registrations (utilities / EPCs)', group: 'Vendors & clients', href: '/growth/registrations', live: false },
+  { key: 'credit-limits', label: 'Client credit limits & rating', group: 'Vendors & clients', href: '/billing/credit', live: true },
+  { key: 'vendor-registrations', label: 'Vendor registrations (utilities / EPCs)', group: 'Vendors & clients', href: '/growth/registrations', live: true },
   // money & approvals
-  { key: 'approval-matrix', label: 'Approval powers (delegation of authority)', group: 'Money & approvals', href: '/admin/approval-matrix', live: false, note: 'Proposed, under review' },
-  { key: 'budget', label: 'Budget & 13-week cash flow', group: 'Money & approvals', href: '/admin/budget', live: false },
+  { key: 'approval-matrix', label: 'Approval powers (delegation of authority)', group: 'Money & approvals', href: '/admin/approval-matrix', live: true, note: 'Proposed, under review' },
+  { key: 'budget', label: 'Budget & 13-week cash flow', group: 'Money & approvals', href: '/accounts/cashflow', live: true },
   { key: 'capex', label: 'Capex proposals & budget', group: 'Money & approvals', href: '/admin/capex', live: true, cap: 'capex.view' },
   { key: 'approval-requests', label: 'Approval requests', group: 'Money & approvals', href: '/production/approval-requests', live: true },
   // assets & compliance
   { key: 'assets', label: 'Asset register', group: 'Assets & compliance', href: '/admin/assets', live: true, cap: 'assets.view' },
   { key: 'lab-instruments', label: 'Lab instruments / calibration (F-09)', group: 'Assets & compliance', href: '/production/instruments', live: true },
-  { key: 'licences', label: 'Statutory licences & compliance calendar', group: 'Assets & compliance', href: '/admin/licences', live: false },
-  { key: 'insurance', label: 'Insurance register', group: 'Assets & compliance', href: '/admin/insurance', live: false },
-  { key: 'maintenance', label: 'Maintenance (PM / breakdowns)', group: 'Assets & compliance', href: '/production/maintenance', live: false },
+  { key: 'licences', label: 'Statutory licences & compliance calendar', group: 'Assets & compliance', href: '/accounts/statutory', live: true },
+  { key: 'insurance', label: 'Insurance register', group: 'Assets & compliance', href: '/accounts/statutory', live: true },
+  { key: 'maintenance', label: 'Maintenance (PM / breakdowns)', group: 'Assets & compliance', href: '/factory/maintenance', live: true },
   // access & usage
   { key: 'users', label: 'Users, roles & admin-exempt list', group: 'Access & usage', href: '/admin/users', live: true, cap: 'users.manage' },
   { key: 'usage', label: 'Users usage report', group: 'Access & usage', href: '/admin/usage', live: true, cap: 'usage.view' },

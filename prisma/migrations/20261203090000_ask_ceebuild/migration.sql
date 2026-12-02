@@ -189,7 +189,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS doc_chunks_ref_idx ON doc_chunks(source_type, 
 CREATE INDEX IF NOT EXISTS doc_chunks_tsv_idx ON doc_chunks USING GIN (tsv);
 
 -- Claude API spend ledger (one row per model call) and the once-a-month alert marker.
-CREATE TABLE IF NOT EXISTS ai_spend_ledger (
+CREATE TABLE IF NOT EXISTS assistant_spend_ledger (
   id SERIAL PRIMARY KEY,
   month TEXT NOT NULL,             -- YYYY-MM (IST)
   user_id INT NULL,
@@ -201,7 +201,7 @@ CREATE TABLE IF NOT EXISTS ai_spend_ledger (
   cost_usd DECIMAL(12,6) NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ(6) NOT NULL DEFAULT now()
 );
-CREATE INDEX IF NOT EXISTS ai_spend_ledger_month_idx ON ai_spend_ledger(month);
+CREATE INDEX IF NOT EXISTS assistant_spend_ledger_month_idx ON assistant_spend_ledger(month);
 CREATE TABLE IF NOT EXISTS ai_spend_alerts (
   id SERIAL PRIMARY KEY,
   month TEXT NOT NULL,
@@ -229,7 +229,7 @@ CREATE TABLE IF NOT EXISTS feedback_items (
   user_name TEXT NULL,
   role TEXT NULL,
   dept TEXT NULL,
-  similar JSONB NOT NULL DEFAULT '[]'::jsonb,   -- [{id, score, title}] possible duplicates at submit
+  "similar" JSONB NOT NULL DEFAULT '[]'::jsonb,   -- [{id, score, title}] possible duplicates at submit
   duplicate_of_id INT NULL,
   proposed_priority TEXT NULL,      -- HIGH | MEDIUM | LOW (rule)
   priority TEXT NULL,               -- set by Admin on approval

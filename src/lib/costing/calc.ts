@@ -215,6 +215,12 @@ export interface CostInput {
   galvanised: boolean;
   billingBasis: BillingBasis;
   destState: string | null;
+  /**
+   * Full-truck tonnage per DESPATCH (Puja 02-12-2026, CEE-000541): despatch kg of the docket's other items going
+   * to the same destination. Trucks are chosen for this item + those items together and every item carries the
+   * same Rs/MT, instead of each small item paying for a truck of its own.
+   */
+  shipmentOtherKg?: number | null;
   /** VA % to quote on the structure; null = the Costing Master minimum. */
   vaPct: number | null;
   /** yyyy-mm-dd: rates in force on this date are used. */
@@ -566,7 +572,9 @@ export function computeCosting(input: CostInput): CostResult {
   // cheapest set of whole trucks for the despatch weight (trucks only, each truck paid in full).
   const laneRows = exWorks ? [] : truckLanesOn(input.rates, destState, input.quoteDate);
   const capOf = (r: RateRow) => parseLaneSubject(normSubject(r.subject))!.capacityMt;
-  const plan = laneRows.length && despatchKg > 0 ? chooseTrucks(despatchKg / 1000, laneRows.map((r) => ({ capacityMt: capOf(r), tripRate: r.value }))) : null;
+  // Trucks are chosen for the whole despatch (this item + the docket's other items to the same place).
+  const shipKg = despatchKg + (input.shipmentOtherKg && input.shipmentOtherKg > 0 ? input.shipmentOtherKg : 0);
+  const plan = laneRows.length && despatchKg > 0 ? chooseTrucks(shipKg / 1000, laneRows.map((r) => ({ capacityMt: capOf(r), tripRate: r.value }))) : null;
   if (plan) for (const t of plan.trucks) take('FREIGHT_LANE', laneRows.find((r) => capOf(r) === t.capacityMt)!.subject, false);
   const hasLanes = laneRows.length > 0;
   // SPACE (bulky, sets per truck): the trip rate of the truck class chosen for the weight (largest
@@ -577,7 +585,7 @@ export function computeCosting(input: CostInput): CostResult {
   // WEIGHT: Rs/MT = trip cost of the chosen trucks / despatch MT (state average when no truck lane).
   // SPACE: the truck fills by volume, so freight = trips x trip rate, spread over the dispatched
   // tonnes and charged per kg like the WEIGHT basis.
-  let freightMt = exWorks ? 0 : loadBasis === 'WEIGHT' ? (plan ? plan.total / (despatchKg / 1000) : val(stateMt)) : 0;
+  let freightMt = exWorks ? 0 : loadBasis === 'WEIGHT' ? (plan ? plan.total / (shipKg / 1000) : val(stateMt)) : 0;
   const freightSource: NonNullable<FreightResult['source']> = exWorks
     ? 'EX_WORKS'
     : hasLanes
@@ -944,7 +952,10 @@ export function computeCosting(input: CostInput): CostResult {
   if (exWorks) messages.push('No destination: priced ex-works (no freight).');
   if (nbLot) messages.push(nbLot.text + '.');
   const freightWorking = plan ? truckPlanText(plan, destState) : null;
-  if (freightWorking && loadBasis === 'WEIGHT') messages.push(`Freight (full-truck tonnage): ${freightWorking}.`);
+  if (freightWorking && loadBasis === 'WEIGHT')
+    messages.push(
+      `Freight (full-truck tonnage): ${freightWorking}${shipKg > despatchKg + 0.5 ? ` – despatch of the whole docket (this item ${r3(despatchKg / 1000)} MT + other items ${r3((shipKg - despatchKg) / 1000)} MT)` : ''}.`,
+    );
   if (freightSource === 'STATE_AVERAGE') messages.push(`Freight from state average – no truck lane for ${destState} (${loadBasis === 'WEIGHT' ? `Rs ${stateMt!.value}/MT` : `Rs ${tripRate!.value}/trip`}).`);
   let variancePct: number | null = null;
   if (input.lastPricePerKg && input.lastPricePerKg.value > 0 && structure.sellPerKg > 0) {

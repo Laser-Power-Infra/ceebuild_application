@@ -43,7 +43,7 @@ async function main() {
     const apply = bom!.status === 'CONFIRMED' && pv.result.checks.ok;
     const c = await saveCosting(bomId, { apply, note: 'CEE-000541 plain flats fix (Puja 02-12-2026)' }, user);
     const it = await prisma.itemTable.findUnique({ where: { id: bom!.itemId } });
-    console.log('item', bom!.itemId, 'bom', bomId, bom!.status, 'applied', apply, 'sell/kg', String(pv.result.totals?.sellPerKg ?? ''), 'item price', it!.price, it!.uomOfQtn, 'checks', pv.result.checks.messages.join(' | '), JSON.stringify(c).slice(0, 200));
+    console.log('item', bom!.itemId, 'bom', bomId, bom!.status, 'applied', apply, 'sell/kg', String(pv.result.structure?.sellPerKg ?? ''), 'item price', it!.price, it!.uomOfQtn, 'checks', pv.result.checks.messages.join(' | '), JSON.stringify(c).slice(0, 200));
   }
 }
 main().then(() => process.exit(0), (e) => { console.error(e); process.exit(1); });
