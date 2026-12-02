@@ -4,16 +4,27 @@ import { read, write, cleanQuery, toId, UserError } from '@/lib/actionResult';
 import { prisma } from '@/lib/prisma';
 import { normalizeDocketNo } from '@/lib/dockets';
 import { ADMIN_ROLES } from '@/lib/auth/server';
-import { moneySafeOrder, withoutMoney } from '@/lib/useCanEdit';
+import { currentRole, moneySafeOrder, withoutMoney } from '@/lib/useCanEdit';
+import { ordersScopeFor } from '@/lib/auth/permissions';
+import { orderSectionCounts } from '@/modules/orders/server/sectionCounts';
 import { getOrder, listOrders, listOrdersFacet, searchDockets } from '@/modules/orders/server/query';
 import { createOrder, changeOrderDocket, deleteOrder, updateOrderTerms, cancelOrder, reopenOrder, setCancelledMt } from '@/modules/orders/server/mutations';
 
+// Production sees only "his" orders (production activity), ordersScopeFor() in permissions.ts.
 export async function listOrdersAction(query: unknown) {
-  return read(() => withoutMoney(cleanQuery(query), listOrders));
+  return read(async () => {
+    const scope = ordersScopeFor(await currentRole());
+    return withoutMoney(cleanQuery(query), (q) => listOrders(q, scope));
+  });
 }
 
 export async function listOrdersFacetAction(key: unknown, query: unknown) {
-  return read(() => listOrdersFacet(String(key), cleanQuery(query)));
+  return read(async () => listOrdersFacet(String(key), cleanQuery(query), ordersScopeFor(await currentRole())));
+}
+
+/** Record counts per order-page sub-section (no money): empty ones are folded away on the order page. */
+export async function orderSectionCountsAction(id: unknown) {
+  return read(() => orderSectionCounts(toId(id, 'order')));
 }
 
 export async function getOrderAction(id: unknown) {

@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { getToken } from 'next-auth/jwt';
-import { can, pathCapability, PRODUCTION_HOME } from '@/lib/auth/permissions';
+import { can, pageInRoleView, pathCapability, PRODUCTION_HOME } from '@/lib/auth/permissions';
 
 /**
  * Gatekeeper for API writes. Viewing is public: every page and every GET works without login.
@@ -51,6 +51,10 @@ export async function proxy(req: NextRequest) {
       if (pathname.startsWith('/api/')) return jsonError('Forbidden for your role', 403);
       return NextResponse.redirect(new URL(PRODUCTION_HOME, req.url));
     }
+    // Role views (Puja 01-12-2026): Production works in Factory + Quality only (no Home cockpit / Control Tower).
+    if (!pathname.startsWith('/api/') && SAFE_METHODS.has(method) && !pageInRoleView(session.role as string, pathname)) {
+      return NextResponse.redirect(new URL(PRODUCTION_HOME, req.url));
+    }
   }
 
   // Public read access: pages and safe methods need no login.
@@ -71,7 +75,8 @@ export async function proxy(req: NextRequest) {
     if (!host || originHost !== host) return jsonError('Cross-origin request blocked', 403);
   }
 
-  if (session.role === 'Viewer') return jsonError('Forbidden: your account is read-only', 403);
+  // "Ask about this" (POST /api/ai/explain/ask) only reads: open to every signed-in role, Viewer included.
+  if (session.role === 'Viewer' && pathname !== '/api/ai/explain/ask') return jsonError('Forbidden: your account is read-only', 403);
   if (method === 'DELETE' && session.role !== 'Admin') return jsonError('Forbidden: only Admin can delete', 403);
   if (pathname.startsWith('/api/master-values') && session.role !== 'Admin') {
     return jsonError('Forbidden: only Admin can change master dropdowns', 403);

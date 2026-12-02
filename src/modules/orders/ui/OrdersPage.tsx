@@ -1,6 +1,6 @@
 'use client';
 
-import { can, isMoneyKey } from '@/lib/auth/permissions';
+import { can, isMoneyKey, ordersScopeFor } from '@/lib/auth/permissions';
 import { useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { Plus } from 'lucide-react';
@@ -53,8 +53,12 @@ export function OrdersPage({ role }: { role: string }) {
   return (
     <div className="flex flex-col gap-4">
       <div>
-        <h1 className="text-xl font-semibold text-slate-900">Orders</h1>
-        <p className="text-xs text-slate-500">An order starts when an offer becomes a PO. Open an order for its BOM and execution registers.</p>
+        <h1 className="text-xl font-semibold text-slate-900">{ordersScopeFor(role) === 'production' ? 'My orders (in production)' : 'Orders'}</h1>
+        <p className="text-xs text-slate-500">
+          {ordersScopeFor(role) === 'production'
+            ? 'Orders with a cutting / production job, a production card or a production entry.'
+            : 'An order starts when an offer becomes a PO. Open an order for its BOM and execution registers.'}
+        </p>
       </div>
       {can(role, 'po.view') && <ReceivedPos canEdit={canEditRole(role)} onCreated={() => setTableKey((k) => k + 1)} />}
       <OrderNeeds canEdit={canEditRole(role)} />

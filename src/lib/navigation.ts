@@ -44,6 +44,8 @@ export type NavItem = {
   soon?: boolean;
   /** Extra paths that should also mark this entry active. */
   match?: string[];
+  /** Small sub-heading inside the section (e.g. "Finance" under Masters & Admin). */
+  sub?: string;
 };
 
 export type NavGroup = {
@@ -53,83 +55,90 @@ export type NavGroup = {
 };
 
 /**
- * The app's whole navigation, in business-process order. To add a screen, add one entry to the
- * right group (or a new group); the sidebar, mobile drawer and collapsed rail all pick it up.
+ * The app's whole navigation: six sections (Puja 01-12-2026, msg 9 §2 "simplify the app"):
+ * Home, Enquiries & Offers, Orders, Factory (plan -> production cards -> entry), Quality, Masters & Admin.
+ * Legacy, admin and finance pages sit under Masters & Admin with small sub-headings (`sub`).
+ * To add a screen, add one entry to the right section; the sidebar, mobile drawer and collapsed rail
+ * all pick it up. Which sections a role sees: navSectionsFor() in src/lib/auth/permissions.ts.
  */
 export const NAV_GROUPS: NavGroup[] = [
   {
-    key: 'overview',
-    label: 'Overview',
+    key: 'home',
+    label: 'Home',
     items: [
-      { key: 'home', label: 'Home', icon: Home, href: '/home' },
+      { key: 'home', label: "Today's to-dos & flags", icon: Home, href: '/home' },
       { key: 'pending-orders', label: 'Pending Orders (as on date)', icon: ListChecks, href: '/home/pending-orders' },
       { key: 'overview', label: 'Control Tower', icon: Gauge, href: '/overview' },
     ],
   },
   {
-    key: 'quotation',
-    label: 'Quotation',
+    key: 'enquiries',
+    label: 'Enquiries & Offers',
     items: [
-      { key: 'dockets', label: 'Dockets', icon: Building, href: '/?tab=dockets', tab: 'dockets' },
       { key: 'enquiries', label: 'Enquiries', icon: History, href: '/costing/enquiries' },
+      { key: 'dockets', label: 'Dockets & Offers', icon: Building, href: '/?tab=dockets', tab: 'dockets' },
       { key: 'terms', label: 'Terms & Conditions', icon: FileText, href: '/?tab=terms', tab: 'terms' },
     ],
   },
   {
-    key: 'planning',
-    label: 'Orders & Planning',
+    key: 'orders',
+    label: 'Orders',
     items: [
       { key: 'orders', label: 'Orders', icon: Package, href: '/orders' },
-      { key: 'part-validation', label: 'Part Validation', icon: ClipboardCheck, href: '/planning/validation' },
-      { key: 'approvals', label: 'Approvals Pending', icon: FileCheck, href: '/planning/approvals' },
+      { key: 'approvals', label: 'Documents for Approval', icon: FileCheck, href: '/planning/approvals' },
       { key: 'rm-indent', label: 'RM Indent', icon: Ruler, href: '/planning/indent' },
-      { key: 'rm-receipt', label: 'RM Receipt (lengths) & Cutting Plan', icon: PackageCheck, href: '/planning/receipt' },
-      { key: 'store-stock', label: 'Store Stock (offcuts)', icon: Layers, href: '/planning/store-stock' },
-      { key: 'production-plan', label: 'Machine Plan', icon: Cog, href: '/planning/production' },
-      { key: 'part-codes', label: 'Part Codes', icon: Layers, href: '/planning/part-codes' },
-      { key: 'planning-register', label: 'Planning Register (migrated)', icon: FileSpreadsheet, href: '/planning/register' },
-      { key: 'legacy-files', label: 'Legacy Drawings & Job Cards', icon: FileText, href: '/planning/legacy-files' },
+      { key: 'execution', label: 'Inspection, DI & Dispatch', icon: Truck, href: '/execution' },
+      { key: 'billing', label: 'Billing & Collection', icon: IndianRupee, href: '/billing' },
     ],
   },
   {
-    key: 'execution',
-    label: 'Execution',
+    key: 'factory',
+    label: 'Factory',
     items: [
-      { key: 'daily-plan', label: 'Daily Plan', icon: ClipboardList, href: '/production/plan' },
-      { key: 'production-daily', label: 'Production Entry', icon: Smartphone, href: '/production/daily' },
-      { key: 'part-drawings', label: 'Part & Approved Drawings', icon: DraftingCompass, href: '/production/drawings' },
-      { key: 'production', label: 'Daily Production', icon: Factory, href: '/production' },
-      { key: 'outside-job', label: 'Outside Job Work (threading)', icon: Wrench, href: '/production/outside' },
-      { key: 'execution', label: 'Inspection & Dispatch', icon: Truck, href: '/execution' },
+      { key: 'my-orders', label: 'My orders (in production)', icon: Package, href: '/orders', roles: ['Production'] },
+      { key: 'production-plan', label: 'Machine Plan', icon: Cog, href: '/planning/production', sub: 'Plan' },
+      { key: 'daily-plan', label: 'Daily Plan', icon: ClipboardList, href: '/production/plan', sub: 'Plan' },
+      { key: 'part-validation', label: 'Part Validation', icon: ClipboardCheck, href: '/planning/validation', sub: 'Plan' },
+      { key: 'rm-receipt', label: 'RM Receipt (lengths) & Cutting Plan', icon: PackageCheck, href: '/planning/receipt', sub: 'Material' },
+      { key: 'store-stock', label: 'Store Stock (offcuts)', icon: Layers, href: '/planning/store-stock', sub: 'Material' },
+      { key: 'part-drawings', label: 'Part & Approved Drawings', icon: DraftingCompass, href: '/production/drawings', sub: 'Production cards' },
+      { key: 'production-daily', label: 'Production Entry', icon: Smartphone, href: '/production/daily', sub: 'Entry' },
+      { key: 'production', label: 'Daily Production', icon: Factory, href: '/production', sub: 'Entry' },
+      { key: 'outside-job', label: 'Outside Job Work (threading)', icon: Wrench, href: '/production/outside', sub: 'Entry' },
+      { key: 'machines', label: 'Machines', icon: Wrench, href: '/admin/machines', sub: 'Entry' },
+    ],
+  },
+  {
+    key: 'quality',
+    label: 'Quality',
+    items: [
+      { key: 'quality-registers', label: 'Stage / Galv / Inspection registers', icon: ClipboardCheck, href: '/execution?view=quality' },
       { key: 'qa-instruments', label: 'Calibration Register (F-09)', icon: Ruler, href: '/production/instruments' },
     ],
   },
   {
-    key: 'finance',
-    label: 'Finance',
-    items: [
-      { key: 'finance-profit', label: 'Profit (orders / projects / clients)', icon: Gauge, href: '/finance', roles: ['Admin', 'User', 'Viewer'], match: ['/finance/orders'] },
-      { key: 'finance-receivables', label: 'Receivables', icon: IndianRupee, href: '/finance/receivables', roles: ['Admin', 'User', 'Viewer'] },
-      { key: 'finance-payables', label: 'Payables', icon: IndianRupee, href: '/finance/payables', roles: ['Admin', 'User', 'Viewer'] },
-      { key: 'billing', label: 'Billing & Collection', icon: IndianRupee, href: '/billing' },
-      { key: 'finance-tally', label: 'Tally Data', icon: FileSpreadsheet, href: '/finance/tally', roles: ['Admin', 'User', 'Viewer'] },
-    ],
-  },
-  {
     key: 'admin',
-    label: 'Administration',
+    label: 'Masters & Admin',
     items: [
-      { key: 'costing-master', label: 'Costing Master', icon: Calculator, href: '/admin/costing' },
-      { key: 'drawings', label: 'Approved Drawings', icon: Library, href: '/admin/drawings' },
-      { key: 'drawing-standards', label: 'Drawing Standards', icon: DraftingCompass, href: '/admin/drawing-standards', roles: ['Admin'] },
-      { key: 'sections', label: 'GTP Sections', icon: Layers, href: '/admin/sections' },
-      { key: 'machines', label: 'Machines', icon: Wrench, href: '/admin/machines' },
-      { key: 'vendors', label: 'Vendor Master', icon: Building, href: '/admin/vendors' },
-      { key: 'plan-settings', label: 'Planning Settings', icon: Settings2, href: '/admin/planning' },
-      { key: 'legacy', label: 'Legacy Data (past sheets)', icon: Archive, href: '/admin/legacy' },
-      { key: 'master', label: 'Master Dropdowns', icon: Sliders, href: '/?tab=master', tab: 'master', roles: ['Admin'] },
-      { key: 'logs', label: 'Audit Log', icon: History, href: '/?tab=logs', tab: 'logs' },
+      { key: 'costing-master', label: 'Costing Master', icon: Calculator, href: '/admin/costing', sub: 'Masters' },
+      { key: 'drawings', label: 'Approved Drawings', icon: Library, href: '/admin/drawings', sub: 'Masters' },
+      { key: 'drawing-standards', label: 'Drawing Standards', icon: DraftingCompass, href: '/admin/drawing-standards', roles: ['Admin'], sub: 'Masters' },
+      { key: 'sections', label: 'GTP Sections', icon: Layers, href: '/admin/sections', sub: 'Masters' },
+      { key: 'part-codes', label: 'Part Codes', icon: Layers, href: '/planning/part-codes', sub: 'Masters' },
+      { key: 'vendors', label: 'Vendor Master', icon: Building, href: '/admin/vendors', sub: 'Masters' },
+      { key: 'plan-settings', label: 'Planning Settings', icon: Settings2, href: '/admin/planning', sub: 'Masters' },
+      { key: 'master', label: 'Master Dropdowns', icon: Sliders, href: '/?tab=master', tab: 'master', roles: ['Admin'], sub: 'Masters' },
+      { key: 'finance-profit', label: 'Profit (orders / projects / clients)', icon: Gauge, href: '/finance', roles: ['Admin', 'User', 'Viewer'], match: ['/finance/orders'], sub: 'Finance' },
+      { key: 'finance-receivables', label: 'Receivables', icon: IndianRupee, href: '/finance/receivables', roles: ['Admin', 'User', 'Viewer'], sub: 'Finance' },
+      { key: 'finance-payables', label: 'Payables', icon: IndianRupee, href: '/finance/payables', roles: ['Admin', 'User', 'Viewer'], sub: 'Finance' },
+      { key: 'finance-tally', label: 'Tally Data', icon: FileSpreadsheet, href: '/finance/tally', roles: ['Admin', 'User', 'Viewer'], sub: 'Finance' },
+      { key: 'planning-register', label: 'Planning Register (migrated)', icon: FileSpreadsheet, href: '/planning/register', sub: 'Legacy & logs' },
+      { key: 'legacy-files', label: 'Legacy Drawings & Job Cards', icon: FileText, href: '/planning/legacy-files', sub: 'Legacy & logs' },
+      { key: 'legacy', label: 'Legacy Data (past sheets)', icon: Archive, href: '/admin/legacy', sub: 'Legacy & logs' },
+      { key: 'logs', label: 'Audit Log', icon: History, href: '/?tab=logs', tab: 'logs', sub: 'Legacy & logs' },
     ],
   },
 ];
 
+/** Every href in the navigation (tests: every existing screen stays reachable). */
+export const NAV_HREFS = NAV_GROUPS.flatMap((g) => g.items.map((i) => i.href));

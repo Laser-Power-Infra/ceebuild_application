@@ -5,6 +5,7 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { AlertTriangle, ArrowLeft, BookPlus, CheckCircle2, FileDown, FileSpreadsheet, Library, Lock, Pencil, Plus, RefreshCw, Trash2, Unlock } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { MoreItems, MoreList } from '@/components/MoreList';
 import { FormError, Modal, fieldCls, labelCls } from '@/components/Modal';
 import {
   addBomLineAction,
@@ -123,7 +124,7 @@ function OfferBomStrip({ item, bom }: { item: ItemInfo; bom: ItemBomInfo | null 
       <b>Assembly / BOM for this offer:</b> {SOURCE_LABELS[bom.source] ?? bom.source}
       {bom.drawingRef ? ` – ${bom.drawingRef}` : ''} · {bom.status === 'CONFIRMED' ? 'confirmed' : 'draft'} · {wt === null ? 'kg/set –' : `${inr(wt, 2)} kg/set`} · {struct.length} structure line(s)
       {bom.groups.length > 1 ? ` in ${bom.groups.length} structures` : ''}
-      {marks.length > 0 && <div className="mt-0.5 text-slate-600">Marks: {marks.slice(0, 40).join(', ')}{marks.length > 40 ? ` … (+${marks.length - 40})` : ''}</div>}
+      {marks.length > 0 && <div className="mt-0.5 text-slate-600">Marks: <MoreList items={marks} limit={40} noun="more mark(s)" /></div>}
     </div>
   );
 }
@@ -795,9 +796,13 @@ function CostingCard({ data, bom, canEdit, role, reload, onError }: { data: Data
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {m}
               </div>
             ))}
-            {res.checks.blankLines.concat(res.checks.outsidePurchaseList).slice(0, 15).map((m, i) => (
-              <div key={`b${i}`} className="pl-5 text-xs text-rose-800">• {m}</div>
-            ))}
+            <MoreItems
+              items={res.checks.blankLines.concat(res.checks.outsidePurchaseList)}
+              limit={15}
+              render={(m, i) => (
+                <div key={`b${i}`} className="pl-5 text-xs text-rose-800">• {m}</div>
+              )}
+            />
             {p?.planNote && <div className="text-xs text-slate-700">{p.planNote}</div>}
           </div>
 
@@ -1159,7 +1164,9 @@ function AddStructureModal({ bomId, onClose, onDone, onError }: { bomId: number;
     void listDrawingsAction().then((r) => (r.success ? setList(r.data.drawings.filter((d) => d.status === 'APPROVED')) : setErr(r.error)));
   }, []);
   const needle = q.trim().toLowerCase();
-  const shown = list.filter((d) => !needle || `${d.drawingNo} ${d.itemType} ${d.utility} ${d.state ?? ''}`.toLowerCase().includes(needle)).slice(0, 60);
+  const [showAll, setShowAll] = useState(false);
+  const matching = list.filter((d) => !needle || `${d.drawingNo} ${d.itemType} ${d.utility} ${d.state ?? ''}`.toLowerCase().includes(needle));
+  const shown = showAll ? matching : matching.slice(0, 60);
   return (
     <Modal title="Add structure from an approved drawing" wide onClose={onClose}>
       <div className="flex flex-col gap-3">
@@ -1191,6 +1198,15 @@ function AddStructureModal({ bomId, onClose, onDone, onError }: { bomId: number;
                   <td className={`${td} text-right`}>{inr(d.setWtKg, 3)}</td>
                 </tr>
               ))}
+              {matching.length > 60 && (
+                <tr>
+                  <td colSpan={5} className={`${td} text-center`}>
+                    <button type="button" className="text-xs font-semibold underline" onClick={() => setShowAll((x) => !x)}>
+                      {showAll ? 'show first 60' : `show all ${matching.length}`}
+                    </button>
+                  </td>
+                </tr>
+              )}
               {shown.length === 0 && (
                 <tr>
                   <td colSpan={5} className={`${td} py-4 text-center`}>

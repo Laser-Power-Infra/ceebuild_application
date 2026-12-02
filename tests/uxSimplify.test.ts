@@ -1,0 +1,109 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { NAV_GROUPS, NAV_HREFS } from '../src/lib/navigation';
+import { can, canSeeNav, navSectionsFor, ordersScopeFor, pageInRoleView, splitNavSections } from '../src/lib/auth/permissions';
+import { ORDER_GROUPS, filterRows, nextAction, splitSections, type OrderSectionDef } from '../src/lib/orders/orderLayout';
+import { buildAskPrompt, cleanText, scrubMoney, speakable } from '../src/lib/ai/askAbout';
+
+test('sidebar has the 6 sections in order', () => {
+  assert.deepEqual(
+    NAV_GROUPS.map((g) => g.label),
+    ['Home', 'Enquiries & Offers', 'Orders', 'Factory', 'Quality', 'Masters & Admin'],
+  );
+});
+
+test('every screen linked before the simplification is still in the sidebar', () => {
+  const before = [
+    '/home', '/home/pending-orders', '/overview', '/?tab=dockets', '/costing/enquiries', '/?tab=terms', '/orders', '/planning/validation',
+    '/planning/approvals', '/planning/indent', '/planning/receipt', '/planning/store-stock', '/planning/production', '/planning/part-codes',
+    '/planning/register', '/planning/legacy-files', '/production/plan', '/production/daily', '/production/drawings', '/production',
+    '/production/outside', '/execution', '/production/instruments', '/finance', '/finance/receivables', '/finance/payables', '/billing',
+    '/finance/tally', '/admin/costing', '/admin/drawings', '/admin/drawing-standards', '/admin/sections', '/admin/machines', '/admin/vendors',
+    '/admin/planning', '/admin/legacy', '/?tab=master', '/?tab=logs',
+  ];
+  for (const h of before) assert.ok(NAV_HREFS.includes(h), h);
+  const keys = NAV_GROUPS.flatMap((g) => g.items.map((i) => i.key));
+  assert.equal(new Set(keys).size, keys.length, 'nav keys unique');
+});
+
+test('legacy, admin and finance pages sit under Masters & Admin', () => {
+  const admin = NAV_GROUPS.find((g) => g.key === 'admin')!;
+  for (const k of ['legacy', 'legacy-files', 'planning-register', 'logs', 'master', 'finance-profit', 'finance-tally'])
+    assert.ok(admin.items.some((i) => i.key === k), k);
+});
+
+test('Production sees only Factory and Quality, strict; office staff see Orders first; Admin all', () => {
+  const { main, more } = splitNavSections('Production', NAV_GROUPS);
+  assert.deepEqual(main.map((g) => g.key), ['factory', 'quality']);
+  assert.deepEqual(more, []);
+  const office = splitNavSections('User', NAV_GROUPS);
+  assert.deepEqual(office.main.map((g) => g.key), ['home', 'orders']);
+  assert.equal(office.main.length + office.more.length, NAV_GROUPS.length);
+  assert.ok(office.main.find((g) => g.key === 'orders')!.items.some((i) => i.href === '/execution'), 'dispatch in Orders');
+  assert.equal(splitNavSections('Admin', NAV_GROUPS).main.length, NAV_GROUPS.length);
+  assert.equal(navSectionsFor(null).sections, null);
+});
+
+test('Production: own orders only, no Home cockpit / Control Tower, money still hidden', () => {
+  assert.equal(ordersScopeFor('Production'), 'production');
+  assert.equal(ordersScopeFor('Admin'), 'all');
+  assert.ok(!pageInRoleView('Production', '/home'));
+  assert.ok(!pageInRoleView('Production', '/home/pending-orders'));
+  assert.ok(!pageInRoleView('Production', '/overview'));
+  assert.ok(pageInRoleView('Production', '/production/daily'));
+  assert.ok(pageInRoleView('Admin', '/home'));
+  assert.ok(canSeeNav('Production', 'my-orders'));
+  assert.ok(!can('Production', 'money.view'));
+  assert.ok(!canSeeNav('Production', 'billing'));
+});
+
+const SECTIONS: OrderSectionDef[] = [
+  { key: 'summary', label: 'Summary', group: 'overview', alwaysShow: true },
+  { key: 'bom', label: 'BOM', group: 'documents', alwaysShow: true },
+  { key: 'mails', label: 'Mails', group: 'documents' },
+  { key: 'extra', label: 'Added by another branch' },
+  { key: 'indent', label: 'Indent', group: 'material' },
+  { key: 'receipt', label: 'Receipt', group: 'material' },
+];
+
+test('order page: 5 tabs, empty sub-sections folded, next-action target kept', () => {
+  assert.deepEqual(ORDER_GROUPS.map((g) => g.label), ['Overview', 'Documents', 'Material', 'Production & Quality', 'Dispatch & Billing']);
+  const counts = { mails: 0, indent: 0, receipt: 3, extra: 0 };
+  const docs = splitSections(SECTIONS, 'documents', counts);
+  assert.deepEqual(docs.shown.map((s) => s.key), ['bom']);
+  assert.deepEqual(docs.empty.map((s) => s.key), ['mails', 'extra']); // no group = Documents
+  const mat = splitSections(SECTIONS, 'material', counts, ['indent']);
+  assert.deepEqual(mat.shown.map((s) => s.key), ['indent', 'receipt']);
+  // Counts not loaded yet: nothing hidden.
+  assert.equal(splitSections(SECTIONS, 'documents', null).empty.length, 0);
+});
+
+test('order page: next action per stage, dropped section when the role cannot open it', () => {
+  assert.deepEqual(nextAction('BOM correct'), { label: 'Raise the RM indent', section: 'indent' });
+  assert.deepEqual(nextAction('Dispatched', (k) => k !== 'billing'), { label: 'Raise the invoice', section: null });
+  assert.equal(nextAction('Closed'), null);
+});
+
+test('long tables: search on all words, collapsed to the limit unless all', () => {
+  const rows = ['angle 50x50', 'channel 100', 'angle 65x65', 'flat 25x3'];
+  assert.deepEqual(filterRows(rows, 'angle', (r) => r, 1, false), { rows: ['angle 50x50'], matching: 2 });
+  assert.deepEqual(filterRows(rows, '', (r) => r, 2, true).rows.length, 4);
+  assert.deepEqual(filterRows(rows, 'angle 65', (r) => r, 10, false).rows, ['angle 65x65']);
+});
+
+test('ask about this: money scrubbed for roles without money.view', () => {
+  const t = 'PO value Rs 12,34,567.50 · billed ₹ 4,00,000 · rate: 49.80 · Quoted MT 12.5 · 1,200/- paid';
+  const s = scrubMoney(t);
+  assert.ok(!/12,34,567|4,00,000|49\.80|1,200/.test(s), s);
+  assert.ok(s.includes('12.5'), 'MT kept');
+  const p = buildAskPrompt({ text: t, page: '/orders/5', title: 'Order', money: false });
+  assert.ok(!p.user.includes('12,34,567'));
+  assert.ok(p.system.includes('hidden'));
+  assert.ok(buildAskPrompt({ text: t, page: '/orders/5', money: true }).user.includes('12,34,567'));
+});
+
+test('read aloud text: cleaned and spoken in words', () => {
+  assert.equal(cleanText('  a \n  b  '), 'a b');
+  assert.ok(cleanText('x'.repeat(5000)).length < 3100);
+  assert.equal(speakable('Rs 100 · 5 MT'), 'rupees 100, 5 metric tonnes');
+});

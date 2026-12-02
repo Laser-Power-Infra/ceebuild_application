@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { CheckCircle2, Loader2, RefreshCw, Undo2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { FormError } from '@/components/Modal';
+import { MoreItems } from '@/components/MoreList';
 import { bomCheckRunAction, decideBomCheckAction, docketBomCheckAction, runBomCheckNowAction } from '@/app/actions/bomCheck';
 import type { BomCheckRunView } from '../server/query';
 import { Badge, card, td, th } from '@/modules/costing/ui/shared';
@@ -90,13 +91,16 @@ export function BomCheckReport({ run, isAdmin, preset, onChanged }: { run: BomCh
                   </td>
                   <td className={`${td} max-w-md text-xs`}>{r.status === 'FAIL' || r.status === 'PENDING' ? (r.explanation ?? '–') : ''}</td>
                   <td className={`${td} text-[11px]`}>
-                    {refs.slice(0, 6).map((x, n) => (
-                      <div key={n}>
-                        {x.file}
-                        {x.page ? ` p.${x.page}` : ''}: {x.what}
-                      </div>
-                    ))}
-                    {refs.length > 6 && <div>… {refs.length - 6} more</div>}
+                    <MoreItems
+                      items={refs}
+                      limit={6}
+                      render={(x, n) => (
+                        <div key={n}>
+                          {x.file}
+                          {x.page ? ` p.${x.page}` : ''}: {x.what}
+                        </div>
+                      )}
+                    />
                   </td>
                 </tr>
               );

@@ -6,6 +6,7 @@ import { VendorPicker } from '@/modules/vendor/ui/VendorPicker';
 
 const RM_TYPES = ['RM_SUPPLIER', 'BOUGHT_OUT'];
 import { fmtNum } from '@/components/ServerTable';
+import { MoreList } from '@/components/MoreList';
 import { Modal, FormError, fieldCls, labelCls } from '@/components/Modal';
 import { Button } from '@/components/ui/button';
 import { setIndentLinesOrderedAction } from '@/app/actions/rm';
@@ -40,7 +41,7 @@ export function IndentLinesTable({ ind, canOrder, onSaved }: { ind: IndentDetail
       filter: 'select',
       render: (l) => {
         const it = items(l);
-        return <span className="text-xs">{it.length > 2 ? `${it.slice(0, 2).join(', ')} +${it.length - 2}` : it.join(', ') || '–'}</span>;
+        return <span className="text-xs">{it.length ? <MoreList items={it} limit={2} /> : '–'}</span>;
       },
     },
     { key: 'marks', label: 'Marks', value: (l) => l.marks.join(', ') || l.forMark, exportOnly: true },
@@ -192,11 +193,7 @@ function OrderedToModal({ lines, money, onClose, onSaved }: { lines: IndentLineV
         }}
       >
         <div className="text-xs text-slate-600">
-          {lines
-            .slice(0, 6)
-            .map((l) => `${l.sectionLabel} ${l.barLengthMm} mm × ${l.bars + l.bufferBars}`)
-            .join('; ')}
-          {lines.length > 6 ? ` and ${lines.length - 6} more` : ''}
+          <MoreList items={lines.map((l) => `${l.sectionLabel} ${l.barLengthMm} mm × ${l.bars + l.bufferBars}`)} limit={6} sep="; " />
         </div>
         <div>
           <label className={labelCls} htmlFor="ot-kind">

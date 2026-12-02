@@ -2,6 +2,8 @@
 
 import { canViewOrderTab } from '@/lib/auth/permissions';
 import { useCallback, useEffect, useState } from 'react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
+import { ORDER_GROUPS, filterRows, groupOf, nextAction, splitSections, type OrderGroup, type OrderSectionDef } from '@/lib/orders/orderLayout';
 import { useRouter } from 'next/navigation';
 import { Trash2 } from 'lucide-react';
 import { Kpi, fmtNum } from '@/components/ServerTable';
@@ -9,7 +11,7 @@ import { Button } from '@/components/ui/button';
 import { FormError } from '@/components/Modal';
 import { opsActions, type OrderTab } from '@/lib/opsSlice';
 import { useAppDispatch, useAppSelector } from '@/lib/store';
-import { deleteOrderAction, getOrderAction } from '@/app/actions/orders';
+import { deleteOrderAction, getOrderAction, orderSectionCountsAction } from '@/app/actions/orders';
 import { BomTab } from '@/modules/bom/ui/BomTab';
 import { DrawingCapturePanel } from '@/modules/drawingCapture/ui/DrawingCapturePanel';
 import { QapTab } from '@/modules/qap/ui/QapTab';
@@ -34,26 +36,28 @@ import { InspectionCallsPanel } from '@/modules/inspection/ui/InspectionCallsPan
 import { ParentReworks, ReworkPanel } from '@/modules/rework/ui/ReworkPanel';
 import { REWORK_ORDER_STATUSES } from '../columns';
 
-// Business-process order: plan -> make -> inspect/galvanise -> ship -> bill.
-const TABS: { key: OrderTab; label: string }[] = [
-  { key: 'summary', label: 'Summary' },
-  { key: 'po', label: 'PO details' },
-  { key: 'bom', label: 'BOM' },
-  { key: 'qap', label: 'QAP' },
-  { key: 'mapping', label: 'Drawings & mapping' },
-  { key: 'approvals', label: 'Documents for approval' },
-  { key: 'mails', label: 'Mail threads' },
-  { key: 'indent', label: 'RM Indent' },
-  { key: 'receipt', label: 'RM Receipt (lengths) & Cutting Plan' },
-  { key: 'production', label: 'Production' },
-  { key: 'stage', label: 'Stage inspection' },
-  { key: 'galv', label: 'Galvanising' },
-  { key: 'qa', label: 'QA records & compliance' },
-  { key: 'inspection', label: 'Inspection / MC' },
-  { key: 'di', label: 'DI' },
-  { key: 'dispatch', label: 'Dispatch' },
-  { key: 'billing', label: 'Billing & Collection' },
-  { key: 'quotation', label: 'Quotation lines' },
+// Sub-sections of the order page, in business-process order: plan -> make -> inspect/galvanise -> ship -> bill.
+// Puja 01-12-2026 (msg 9 §2): 5 tabs (src/lib/orders/orderLayout.ts ORDER_GROUPS) – each entry is one
+// sub-section of its `group` (default: Documents). To add a section: add ONE line here and its render line below.
+const TABS: OrderSectionDef<OrderTab>[] = [
+  { key: 'summary', label: 'Summary & still needs', group: 'overview', alwaysShow: true },
+  { key: 'po', label: 'PO details', group: 'documents', alwaysShow: true },
+  { key: 'bom', label: 'BOM', group: 'documents', alwaysShow: true },
+  { key: 'mapping', label: 'Drawings & mapping', group: 'documents' },
+  { key: 'qap', label: 'QAP', group: 'documents', alwaysShow: true },
+  { key: 'approvals', label: 'Documents for approval', group: 'documents' },
+  { key: 'mails', label: 'Mail threads', group: 'documents' },
+  { key: 'quotation', label: 'Quotation lines', group: 'documents' },
+  { key: 'indent', label: 'RM Indent', group: 'material' },
+  { key: 'receipt', label: 'RM Receipt (lengths) & Cutting Plan', group: 'material' },
+  { key: 'production', label: 'Production cards', group: 'production' },
+  { key: 'stage', label: 'Stage inspection', group: 'production' },
+  { key: 'galv', label: 'Galvanising', group: 'production' },
+  { key: 'qa', label: 'QA records & compliance', group: 'production', alwaysShow: true },
+  { key: 'inspection', label: 'Inspection / MC', group: 'production' },
+  { key: 'di', label: 'DI', group: 'dispatch' },
+  { key: 'dispatch', label: 'Dispatch', group: 'dispatch' },
+  { key: 'billing', label: 'Billing & Collection', group: 'dispatch' },
 ];
 const REGISTER_TABS: OrderTab[] = ['stage', 'galv', 'inspection', 'di', 'dispatch'];
 /** Steps of a rework order: its own steps, then the normal execution steps (no BOM / RM / billing). */
@@ -80,11 +84,22 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
   // Role rules (src/lib/auth/permissions.ts): e.g. Production has no PO details, billing or quotation lines.
   const tabs = TABS.filter((t) => canViewOrderTab(role, t.key));
   const tab = tabs.some((t) => t.key === storedTab) ? storedTab : 'summary';
+  const group: OrderGroup = groupOf(tabs.find((t) => t.key === tab) ?? { group: 'overview' });
+  // Record counts per sub-section: empty ones fold under "show empty" (null = not loaded yet: show all).
+  const [counts, setCounts] = useState<Record<string, number> | null>(null);
+  const [showEmpty, setShowEmpty] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
 
   // Status and totals change with BOM and register entries.
   const reloadOrder = useCallback(async () => {
     const r = await getOrderAction(order.id);
     if (r.success && r.data) setOrder(r.data);
+    const c = await orderSectionCountsAction(order.id);
+    if (c.success) setCounts(c.data);
+  }, [order.id]);
+
+  useEffect(() => {
+    void orderSectionCountsAction(order.id).then((c) => c.success && setCounts(c.data));
   }, [order.id]);
 
   // Deep links (flags, alerts) open a tab with ?tab=<key>.
@@ -102,6 +117,33 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
   const steps = ORDER_STATUSES.map((s, i) => ({ s, i }))
     .filter(({ s }) => s !== HOLD_STATUS || order.status === HOLD_STATUS)
     .filter(({ s }) => (rework ? REWORK_STEPS.includes(s) || s === order.status : !REWORK_ORDER_STATUSES.includes(s)));
+  // One line: current stage + next action (the one primary button); the full history opens on click.
+  const next = order.cancelStatus ? null : nextAction(order.status, (k) => tabs.some((t) => t.key === k));
+  const allCounts: Record<string, number> | null = counts ? { ...counts, quotation: order.lines.length } : null;
+  const goTo = (k: OrderTab) => {
+    dispatch(opsActions.setOrderTab(k));
+    setShowEmpty(false);
+  };
+  const openGroup = (g: OrderGroup) => {
+    const { shown } = splitSections(tabs, g, allCounts, [next?.section]);
+    const first = shown[0] ?? tabs.find((t) => groupOf(t) === g);
+    if (first) goTo(first.key);
+  };
+  const { shown: subShown, empty: subEmpty } = splitSections(tabs, group, allCounts, [next?.section, tab]);
+  const groupsShown = ORDER_GROUPS.filter((g) => tabs.some((t) => groupOf(t) === g.key));
+  // Red flags, all at the top.
+  const flags: { key: string; text: string; tone: 'red' | 'amber'; onClick?: () => void }[] = [];
+  if (order.cancelStatus)
+    flags.push({
+      key: 'cancel',
+      tone: 'red',
+      text: `${order.cancelStatus === 'SUPERSEDED' ? `Superseded by PO ${order.replacedByPo ?? '–'}` : 'Cancelled'} on ${order.cancelDate ?? '–'}${order.cancelReason ? ` · ${order.cancelReason.replace(/_/g, ' ').toLowerCase()}` : ''}${order.cancelNote ? ` · ${order.cancelNote}` : ''} · by ${order.cancelledByName ?? '–'}`,
+    });
+  if (!order.cancelStatus && order.cancelledMt) flags.push({ key: 'partcancel', tone: 'amber', text: `Partly cancelled: ${order.cancelledMt} MT taken off this order (Quoted MT is the balance).` });
+  if (order.onHold)
+    flags.push({ key: 'hold', tone: 'amber', text: `${HOLD_STATUS}${order.holdReason ? `: ${order.holdReason}` : ''} (open PO details to release)`, onClick: canViewOrderTab(role, 'po') ? () => goTo('po') : undefined });
+  if (!order.state) flags.push({ key: 'state', tone: 'red', text: 'State missing' });
+  if (refFlags.projectMissing) flags.push({ key: 'project', tone: 'red', text: 'Project ref. missing' });
 
   return (
     <div className="flex flex-col gap-4">
@@ -133,38 +175,83 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
           </p>
         </div>
         <div className="flex-1" />
-        <a
-          href={`/orders/${order.id}/register`}
-          className="self-center rounded-md border border-slate-300 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
-          title="Samrat's planning register (snapshot 28-11-2026) for this order, read-only"
-        >
-          Planning register
-        </a>
-        <a
-          href={`/orders/${order.id}/legacy`}
-          className="self-center rounded-md border border-slate-300 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
-          title="Past data of this PO from the legacy sheets (dispatches, stages, job cards, movements), read-only"
-        >
-          Legacy history
-        </a>
-        {role === 'Admin' && <CancelOrder order={order} onChanged={reloadOrder} />}
-        {role === 'Admin' && (
-          <Button
-            variant="destructive"
-            onClick={async () => {
-              if (!window.confirm(`Delete order PO ${order.poNumber} with its BOM and all register entries? A snapshot stays in the audit log.`)) return;
-              const r = await deleteOrderAction(order.id);
-              if (r.success) router.push('/orders');
-              else setError(r.error);
-            }}
-          >
-            <Trash2 /> Delete order
-          </Button>
-        )}
+        {/* One primary action per screen (Puja 01-12-2026): the rest sits under "More". */}
+        <details className="relative self-center">
+          <summary className="cursor-pointer list-none rounded-md border border-slate-300 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50">
+            More <ChevronDown className="inline h-3.5 w-3.5" />
+          </summary>
+          <div className="absolute right-0 z-20 mt-1 flex w-56 flex-col gap-1 rounded-lg border border-slate-200 bg-white p-2 shadow-lg">
+            <a
+              href={`/orders/${order.id}/register`}
+              className="rounded px-2 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+              title="Samrat's planning register (snapshot 28-11-2026) for this order, read-only"
+            >
+              Planning register
+            </a>
+            <a
+              href={`/orders/${order.id}/legacy`}
+              className="rounded px-2 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+              title="Past data of this PO from the legacy sheets (dispatches, stages, job cards, movements), read-only"
+            >
+              Legacy history
+            </a>
+            {role === 'Admin' && <CancelOrder order={order} onChanged={reloadOrder} />}
+            {role === 'Admin' && (
+              <Button
+                variant="destructive"
+                onClick={async () => {
+                  if (!window.confirm(`Delete order PO ${order.poNumber} with its BOM and all register entries? A snapshot stays in the audit log.`)) return;
+                  const r = await deleteOrderAction(order.id);
+                  if (r.success) router.push('/orders');
+                  else setError(r.error);
+                }}
+              >
+                <Trash2 /> Delete order
+              </Button>
+            )}
+          </div>
+        </details>
       </div>
       <FormError error={error} />
 
-      <ol className="flex flex-wrap gap-1" aria-label="Order status">
+      {flags.length > 0 && (
+        <ul className="flex flex-col gap-1" aria-label="Red flags">
+          {flags.map((f) => (
+            <li key={f.key}>
+              <button
+                type="button"
+                disabled={!f.onClick}
+                onClick={f.onClick}
+                className={`w-full rounded-lg border px-3 py-2 text-left text-xs font-bold disabled:cursor-default ${f.tone === 'red' ? 'border-red-300 bg-red-50 text-red-900' : 'border-amber-400 bg-amber-50 text-amber-900'}`}
+              >
+                {f.text}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs" aria-label="Order stage">
+        <button type="button" onClick={() => setShowHistory((x) => !x)} aria-expanded={showHistory} className="flex items-center gap-1 font-semibold text-slate-600 hover:text-slate-900" title="Show the stage history">
+          {showHistory ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+          Stage:
+        </button>
+        <span className={`rounded-full px-2.5 py-0.5 font-bold ${order.status === HOLD_STATUS ? 'bg-amber-500 text-white' : 'bg-blue-600 text-white'}`}>{order.status}</span>
+        {next && (
+          <>
+            <span className="text-slate-500">Next:</span>
+            {next.section ? (
+              <Button size="sm" onClick={() => goTo(next.section as OrderTab)}>
+                {next.label}
+              </Button>
+            ) : (
+              <span className="font-semibold text-slate-800">{next.label}</span>
+            )}
+          </>
+        )}
+      </div>
+      {showHistory && (
+      <ol className="flex flex-wrap gap-1" aria-label="Order status history">
         {steps.map(({ s, i }) => (
           <li
             key={s}
@@ -175,26 +262,8 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
           </li>
         ))}
       </ol>
+      )}
 
-      {order.cancelStatus && (
-        <p role="status" className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs font-bold text-red-900">
-          {order.cancelStatus === 'SUPERSEDED' ? `Superseded by PO ${order.replacedByPo ?? '–'}` : 'Cancelled'} on {order.cancelDate ?? '–'}
-          {order.cancelReason ? ` · ${order.cancelReason.replace(/_/g, ' ').toLowerCase()}` : ''}
-          {order.cancelNote ? ` · ${order.cancelNote}` : ''} · by {order.cancelledByName ?? '–'}
-        </p>
-      )}
-      {!order.cancelStatus && order.cancelledMt ? (
-        <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">Partly cancelled: {order.cancelledMt} MT taken off this order (Quoted MT is the balance).</p>
-      ) : null}
-      {order.onHold && (
-        <button
-          type="button"
-          onClick={() => canViewOrderTab(role, 'po') && dispatch(opsActions.setOrderTab('po'))}
-          className="rounded-lg border border-amber-400 bg-amber-50 px-3 py-2 text-left text-xs font-bold text-amber-900"
-        >
-          {HOLD_STATUS}{order.holdReason ? `: ${order.holdReason}` : ''} (open PO details to release)
-        </button>
-      )}
       {!order.onHold && order.jobStatus && order.jobStatus !== 'INDENT_DRAFTED' && (
         <button
           type="button"
@@ -208,26 +277,48 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
       {rework && <ReworkPanel orderId={order.id} role={role} onChanged={reloadOrder} />}
       {!rework && order.reworks.length > 0 && <ParentReworks orderId={order.id} role={role} />}
 
-      <div className="flex flex-wrap gap-3">
-        <Kpi label="Quoted MT" value={fmtNum(order.quotedMt, 3)} />
-        <Kpi label="BOM MT" value={fmtNum(order.bomMt, 3)} />
-        <Kpi label="Dispatched MT" value={fmtNum(order.dispatchedMt, 3)} tone="green" />
-      </div>
-
       <div role="tablist" aria-label="Order sections" className="flex gap-1 overflow-x-auto border-b border-slate-200">
-        {tabs.map((t) => (
+        {groupsShown.map((g) => (
           <button
-            key={t.key}
+            key={g.key}
             role="tab"
             type="button"
-            aria-selected={tab === t.key}
-            onClick={() => dispatch(opsActions.setOrderTab(t.key))}
-            className={`-mb-px shrink-0 whitespace-nowrap rounded-t-lg border-b-2 px-3 py-2 text-xs font-semibold ${tab === t.key ? 'border-blue-600 text-blue-700' : 'border-transparent text-slate-500 hover:text-slate-900'}`}
+            aria-selected={group === g.key}
+            onClick={() => openGroup(g.key)}
+            className={`-mb-px shrink-0 whitespace-nowrap rounded-t-lg border-b-2 px-4 py-2 text-sm font-semibold ${group === g.key ? 'border-blue-600 text-blue-700' : 'border-transparent text-slate-500 hover:text-slate-900'}`}
           >
-            {t.label}
+            {g.label}
           </button>
         ))}
       </div>
+      {(subShown.length > 1 || subEmpty.length > 0) && (
+        <div className="flex flex-wrap items-center gap-1" aria-label="Sub-sections">
+          {[...subShown, ...(showEmpty ? subEmpty : [])].map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              aria-current={tab === t.key ? 'true' : undefined}
+              onClick={() => dispatch(opsActions.setOrderTab(t.key))}
+              className={`rounded-full px-3 py-1 text-xs font-semibold ${tab === t.key ? 'bg-slate-800 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'} ${subEmpty.includes(t) ? 'italic' : ''}`}
+            >
+              {t.label}
+              {allCounts?.[t.key] ? <span className="ml-1 tabular-nums opacity-70">{allCounts[t.key]}</span> : null}
+            </button>
+          ))}
+          {subEmpty.length > 0 && (
+            <button type="button" onClick={() => setShowEmpty((x) => !x)} className="px-2 text-xs text-slate-500 underline" aria-expanded={showEmpty}>
+              {showEmpty ? 'hide empty' : `+ ${subEmpty.length} empty`}
+            </button>
+          )}
+        </div>
+      )}
+      {group === 'overview' && (
+        <div className="flex flex-wrap gap-3">
+          <Kpi label="Quoted MT" value={fmtNum(order.quotedMt, 3)} />
+          <Kpi label="BOM MT" value={fmtNum(order.bomMt, 3)} />
+          <Kpi label="Dispatched MT" value={fmtNum(order.dispatchedMt, 3)} tone="green" />
+        </div>
+      )}
 
       <div role="tabpanel">
         {tab === 'summary' && <OrderSummaryTab order={order} role={role} onChanged={reloadOrder} />}
@@ -265,9 +356,25 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
           <RegisterTable key={tab === 'inspection' ? `${tab}-${inspTick}` : tab} register={tab as RegisterKey} orderId={order.id} role={role} onChanged={reloadOrder} />
         )}
         {tab === 'billing' && <BillingTab orderId={order.id} role={role} onChanged={reloadOrder} />}
-        {tab === 'quotation' && (
+        {tab === 'quotation' && <QuotationLines order={order} />}
+      </div>
+    </div>
+  );
+}
+
+/** Quotation lines (copied from the docket): long lists collapsed to 10 rows, with search. */
+function QuotationLines({ order }: { order: OrderDetail }) {
+  const [q, setQ] = useState('');
+  const [all, setAll] = useState(false);
+  const { rows, matching } = filterRows(order.lines, q, (l) => `${l.itemName ?? ''} ${l.ourItemName ?? ''} ${l.uom ?? ''}`, 10, all);
+  return (
           <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
-            <p className="px-4 pt-3 text-xs text-slate-500">Copied from docket {order.docketNo ?? '–'} when the order was created.</p>
+            <div className="flex flex-wrap items-center gap-2 px-4 pt-3">
+              <p className="flex-1 text-xs text-slate-500">Copied from docket {order.docketNo ?? '–'} when the order was created.</p>
+              {order.lines.length > 10 && (
+                <input className="rounded-md border border-slate-300 px-2 py-1 text-xs" placeholder="Search lines" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search quotation lines" />
+              )}
+            </div>
             <table className="min-w-full text-sm">
               <thead className="text-left text-xs text-slate-500">
                 <tr>
@@ -282,7 +389,7 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
                     <td colSpan={6} className="px-4 py-6 text-center text-slate-500">The docket had no item lines.</td>
                   </tr>
                 )}
-                {order.lines.map((l) => (
+                {rows.map((l) => (
                   <tr key={l.id} className="border-t border-slate-100 align-top">
                     <td className="max-w-md px-4 py-2">{l.itemName}</td>
                     <td className="px-4 py-2">{l.ourItemName}</td>
@@ -294,9 +401,11 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
                 ))}
               </tbody>
             </table>
+            {matching > 10 && (
+              <button type="button" className="px-4 py-2 text-xs font-semibold underline" onClick={() => setAll((x) => !x)} aria-expanded={all}>
+                {all ? 'show first 10' : `show all ${matching} lines`}
+              </button>
+            )}
           </div>
-        )}
-      </div>
-    </div>
   );
 }

@@ -1,5 +1,6 @@
 'use client';
 
+import { MoreList } from '@/components/MoreList';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ExternalLink, Loader2, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -133,8 +134,7 @@ export function MailThreadsTab({ orderId, role }: { orderId: number; role: strin
                     )}
                   </td>
                   <td className="max-w-xs px-3 py-2 text-slate-600" title={r.participants.join(', ')}>
-                    {r.participants.slice(0, 3).join(', ')}
-                    {r.participants.length > 3 ? ` +${r.participants.length - 3}` : ''}
+                    <MoreList items={r.participants} limit={3} />
                   </td>
                   <td className="whitespace-nowrap px-3 py-2 tabular-nums">{fmt(r.firstDate)}</td>
                   <td className="whitespace-nowrap px-3 py-2 tabular-nums">{fmt(r.lastDate)}</td>
