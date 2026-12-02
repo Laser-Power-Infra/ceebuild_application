@@ -8,6 +8,15 @@ import { updateLot } from '@/modules/rm/server/receipts';
 import { generateProductionPlan } from '@/modules/production/server/jobs';
 import { cancelOrder, setCancelledMt } from '@/modules/orders/server/mutations';
 import { updatePlanSettings } from '@/modules/settings/server';
+import { applyCapacityBand, rejectCapacityBand } from '@/modules/factory/server/capacity';
+import { applyInstrumentAdd, rejectInstrumentAdd } from '@/modules/factory/server/lab';
+
+/** Factory-floor requests keep a proposed row (band / instrument) that is closed when the request is rejected / withdrawn. */
+async function onNotApplied(type: string, payload: unknown, user: AuthUser) {
+  const p = obj(payload);
+  if (type === 'MACHINE_CAPACITY' && Number(p.bandId) > 0) await rejectCapacityBand(Number(p.bandId), user);
+  if (type === 'INSTRUMENT_ADD' && Number(p.instrumentId) > 0) await rejectInstrumentAdd(Number(p.instrumentId), user);
+}
 
 export interface ApprovalRequestView {
   id: number;
@@ -103,6 +112,10 @@ async function apply(type: RequestType, orderId: number | null, p: Record<string
     case 'PLAN_SETTINGS':
       await updatePlanSettings(obj(p.changes), admin);
       return 'Planning Settings saved.';
+    case 'MACHINE_CAPACITY':
+      return applyCapacityBand(Number(p.bandId), admin);
+    case 'INSTRUMENT_ADD':
+      return applyInstrumentAdd(Number(p.instrumentId), admin);
   }
 }
 
@@ -117,6 +130,7 @@ export async function decideApprovalRequest(id: number, approve: boolean, remark
   const r = await prisma.approvalRequest.findUniqueOrThrow({ where: { id } });
   if (!approve) {
     await prisma.approvalRequest.update({ where: { id }, data: { status: 'REJECTED' } });
+    await onNotApplied(r.type, r.payload, admin);
     await log(prisma, admin, id, 'status', 'PENDING', `REJECTED: ${remark}`);
     return { id, status: 'REJECTED' };
   }
@@ -141,6 +155,7 @@ export async function withdrawApprovalRequest(id: number, user: AuthUser) {
   if (r.status !== 'PENDING') throw new UserError('Only a pending request can be withdrawn.');
   if (user.role !== 'Admin' && r.requestedById !== user.id) throw new UserError('Only the requester can withdraw it.');
   await prisma.approvalRequest.update({ where: { id }, data: { status: 'WITHDRAWN', decidedById: user.id, decidedByName: user.name, decidedAt: new Date() } });
+  await onNotApplied(r.type, r.payload, user);
   await log(prisma, user, id, 'status', 'PENDING', 'WITHDRAWN');
   return { id };
 }

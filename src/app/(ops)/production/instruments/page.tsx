@@ -1,8 +1,9 @@
 import { currentRole } from '@/lib/useCanEdit';
-import { InstrumentsPage } from '@/modules/qa/ui/InstrumentsPage';
+import { LabInstrumentsPage } from '@/modules/factory/ui/LabInstrumentsPage';
 
-export const metadata = { title: 'Calibration register F-09 · Ceebuild' };
+export const metadata = { title: 'Lab & Instruments (F-09) · Ceebuild' };
 
+// F-09 calibration register, extended to the Lab & Instruments master (factory floor 02-12-2026).
 export default async function Page() {
-  return <InstrumentsPage role={await currentRole()} />;
+  return <LabInstrumentsPage role={await currentRole()} />;
 }

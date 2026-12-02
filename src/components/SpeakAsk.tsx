@@ -21,8 +21,8 @@ let speakingId: string | null = null;
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach((f) => f());
 
-/** Read `text` aloud (en-IN); calling again with the same id stops it. */
-export function toggleSpeak(id: string, text: string) {
+/** Read `text` aloud (en-IN, or `lang` e.g. bn-IN / hi-IN for the lot test manual); calling again with the same id stops it. */
+export function toggleSpeak(id: string, text: string, lang = 'en-IN') {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
   const synth = window.speechSynthesis;
   const same = speakingId === id;
@@ -30,9 +30,10 @@ export function toggleSpeak(id: string, text: string) {
   speakingId = null;
   notify();
   if (same || !text.trim()) return;
-  const u = new SpeechSynthesisUtterance(speakable(text));
-  u.lang = 'en-IN';
-  const voice = synth.getVoices().find((v) => v.lang === 'en-IN') ?? synth.getVoices().find((v) => v.lang.startsWith('en'));
+  const u = new SpeechSynthesisUtterance(lang.startsWith('en') ? speakable(text) : text);
+  u.lang = lang;
+  const base = lang.slice(0, 2);
+  const voice = synth.getVoices().find((v) => v.lang.replace('_', '-') === lang) ?? synth.getVoices().find((v) => v.lang.startsWith(base));
   if (voice) u.voice = voice;
   u.rate = 0.95;
   u.onend = u.onerror = () => {
@@ -46,7 +47,7 @@ export function toggleSpeak(id: string, text: string) {
   synth.speak(u);
 }
 
-function useSpeaking(id: string) {
+export function useSpeaking(id: string) {
   const [on, setOn] = useState(false);
   useEffect(() => {
     const f = () => setOn(speakingId === id);

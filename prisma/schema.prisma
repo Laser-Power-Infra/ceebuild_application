@@ -1922,6 +1922,20 @@ model QaInstrument {
   updatedByName   String?   @map("updated_by_name")
   createdAt       DateTime  @default(now()) @map("created_at")
   updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at")
+  // Lab & Instruments master (factory floor 02-12-2026): Ceebuild Sl. No., make, maker serial, type specs,
+  // certificate values checked against the specs, lead time, add-instrument approval (Puja).
+  ceebuildSlNo      String?   @map("ceebuild_sl_no")
+  make              String?
+  makerSerial       String?   @map("maker_serial")
+  instrumentType    String?   @map("instrument_type")
+  specs             Json      @default("{}")
+  certValues        Json      @default("{}") @map("cert_values")
+  certCheck         String?   @map("cert_check")
+  certCheckNotes    String?   @map("cert_check_notes")
+  leadDays          Int?      @map("lead_days")
+  approvalStatus    String    @default("APPROVED") @map("approval_status")
+  approvalRequestId Int?      @map("approval_request_id")
+  dueAlertSentFor   DateTime? @map("due_alert_sent_for") @db.Date
 
   @@map("qa_instruments")
 }
@@ -4165,6 +4179,15 @@ model MachineBreakdown {
   remarks       String?
   createdByName String?   @map("created_by_name")
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  // Breakdown tickets (factory floor 02-12-2026): status OPEN | ASSIGNED | CLOSED
+  ticketNo      String?   @map("ticket_no")
+  status        String?
+  priority      String?
+  assignedTo    String?   @map("assigned_to")
+  rootCause     String?   @map("root_cause")
+  sparesUsed    String?   @map("spares_used")
+  source        String?
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
 
   @@index([machineId, fromAt], map: "machine_breakdowns_machine_idx")
   @@map("machine_breakdowns")
@@ -5085,4 +5108,279 @@ model ReworkItemCost {
   createdAt     DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
 
   @@map("rework_item_costs")
+}
+
+// ===== FACTORY FLOOR (02-12-2026) =====
+// Spec 7B: hourly machine entry (Kalyan) + n8n hourly check, machine capacity by section band, random
+// dimension checks (IS 2500 Pt 1 level II), Lab & Instruments (extends qa_instruments), lab checklist,
+// maintenance (PM templates, daily job card, breakdown tickets = machine_breakdowns), tool life, lot test manual.
+
+model FactorySettings {
+  id                    Int      @id @default(1)
+  shiftStartHour        Int      @default(8) @map("shift_start_hour")
+  shiftEndHour          Int      @default(20) @map("shift_end_hour")
+  skipHours             Int[]    @default([]) @map("skip_hours")
+  offWeekdays           Int[]    @default([0]) @map("off_weekdays")
+  hourlyGraceMinutes    Int      @default(15) @map("hourly_grace_minutes")
+  hourlyEntryUser       String?  @map("hourly_entry_user")
+  hourlyAutoSend        Boolean  @default(false) @map("hourly_auto_send")
+  hourlyRecipients      String[] @default([]) @map("hourly_recipients")
+  escalateAfterSlots    Int      @default(2) @map("escalate_after_slots")
+  escalationRecipients  String[] @default([]) @map("escalation_recipients")
+  calibrationLeadDays   Int      @default(15) @map("calibration_lead_days")
+  calibrationRecipients String[] @default([]) @map("calibration_recipients")
+  maintenancePerson     String?  @map("maintenance_person")
+  toolAlertPct          Decimal  @default(90) @map("tool_alert_pct") @db.Decimal(5, 2)
+  updatedByName         String?  @map("updated_by_name")
+  updatedAt             DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("factory_settings")
+}
+
+model IdleReason {
+  id        Int     @id @default(autoincrement())
+  code      String  @unique
+  label     String
+  sortOrder Int     @default(0) @map("sort_order")
+  active    Boolean @default(true)
+
+  @@map("idle_reasons")
+}
+
+model MachineHourlyEntry {
+  id            Int       @id @default(autoincrement())
+  machineId     Int       @map("machine_id")
+  entryDate     DateTime  @map("entry_date") @db.Date
+  hourSlot      Int       @map("hour_slot")
+  // RUNNING | IDLE
+  status        String
+  idleReason    String?   @map("idle_reason")
+  reasonText    String?   @map("reason_text")
+  section       String?
+  pieces        Int?
+  kg            Decimal?  @db.Decimal(14, 3)
+  operatorName  String?   @map("operator_name")
+  cardRef       String?   @map("card_ref")
+  breakdownId   Int?      @map("breakdown_id")
+  enteredById   Int?      @map("entered_by_id")
+  enteredByName String?   @map("entered_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@unique([machineId, entryDate, hourSlot], map: "machine_hourly_entries_slot_key")
+  @@index([entryDate], map: "machine_hourly_entries_date_idx")
+  @@map("machine_hourly_entries")
+}
+
+model HourlyAlertLog {
+  id         Int      @id @default(autoincrement())
+  entryDate  DateTime @map("entry_date") @db.Date
+  hourSlot   Int      @map("hour_slot")
+  // NORMAL | ESCALATION | CALIBRATION
+  level      String
+  message    String
+  recipients String[] @default([])
+  sent       Boolean  @default(false)
+  result     Json?
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([entryDate, hourSlot, level], map: "hourly_alert_log_slot_key")
+  @@map("hourly_alert_log")
+}
+
+model MachineCapacityBand {
+  id                Int       @id @default(autoincrement())
+  machineId         Int       @map("machine_id")
+  sectionFamily     String    @map("section_family")
+  sizeFromMm        Decimal?  @map("size_from_mm") @db.Decimal(10, 2)
+  sizeToMm          Decimal?  @map("size_to_mm") @db.Decimal(10, 2)
+  thicknessMaxMm    Decimal?  @map("thickness_max_mm") @db.Decimal(8, 2)
+  capacityQty       Decimal   @map("capacity_qty") @db.Decimal(14, 3)
+  capacityUnit      String    @map("capacity_unit")
+  // PROPOSED | ACTIVE | REJECTED | SUPERSEDED
+  status            String    @default("PROPOSED")
+  replacesId        Int?      @map("replaces_id")
+  approvalRequestId Int?      @map("approval_request_id")
+  remarks           String?
+  proposedByName    String?   @map("proposed_by_name")
+  proposedAt        DateTime  @default(now()) @map("proposed_at") @db.Timestamptz(6)
+  approvedByName    String?   @map("approved_by_name")
+  approvedAt        DateTime? @map("approved_at") @db.Timestamptz(6)
+  deletedAt         DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@index([machineId, status], map: "machine_capacity_bands_machine_idx")
+  @@map("machine_capacity_bands")
+}
+
+model SamplingPlanRow {
+  id         Int    @id @default(autoincrement())
+  standard   String @default("IS2500-1")
+  level      String @default("II")
+  lotFrom    Int    @map("lot_from")
+  lotTo      Int?   @map("lot_to")
+  codeLetter String @map("code_letter")
+  sampleSize Int    @map("sample_size")
+
+  @@unique([standard, level, lotFrom], map: "sampling_plan_rows_key")
+  @@map("sampling_plan_rows")
+}
+
+model DimensionCheck {
+  id            Int                    @id @default(autoincrement())
+  checkDate     DateTime               @map("check_date") @db.Date
+  orderId       Int?                   @map("order_id")
+  machineId     Int?                   @map("machine_id")
+  stage         String
+  markNo        String?                @map("mark_no")
+  partCode      String?                @map("part_code")
+  section       String?
+  pcsProcessed  Int                    @map("pcs_processed")
+  sampleSize    Int                    @map("sample_size")
+  // IS2500 | QAP_QTY | QAP_PER | ALL
+  sampleBasis   String                 @map("sample_basis")
+  codeLetter    String?                @map("code_letter")
+  qapSampleQty  Int?                   @map("qap_sample_qty")
+  qapPerPcs     Int?                   @map("qap_per_pcs")
+  instrumentNo  String?                @map("instrument_no")
+  // OK | NOT_OK | PENDING
+  result        String?
+  remarks       String?
+  createdByName String?                @map("created_by_name")
+  createdAt     DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt     DateTime?              @map("deleted_at") @db.Timestamptz(6)
+  samples       DimensionCheckSample[]
+
+  @@index([checkDate], map: "dimension_checks_date_idx")
+  @@index([orderId], map: "dimension_checks_order_idx")
+  @@map("dimension_checks")
+}
+
+model DimensionCheckSample {
+  id        Int            @id @default(autoincrement())
+  checkId   Int            @map("check_id")
+  check     DimensionCheck @relation(fields: [checkId], references: [id], onDelete: Cascade)
+  sampleNo  Int            @map("sample_no")
+  dotMarked Boolean        @default(false) @map("dot_marked")
+  // [{ param, nominal, plusTol, minusTol, actual, ok }]
+  readings  Json           @default("[]")
+  ok        Boolean?
+  remarks   String?
+
+  @@unique([checkId, sampleNo], map: "dimension_check_samples_key")
+  @@map("dimension_check_samples")
+}
+
+model InstrumentType {
+  id             Int     @id @default(autoincrement())
+  code           String  @unique
+  label          String
+  // [{ key, label, unit, rule: MIN | MAX | EQ }]
+  specFields     Json    @default("[]") @map("spec_fields")
+  intervalMonths Int     @default(12) @map("interval_months")
+  active         Boolean @default(true)
+
+  @@map("instrument_types")
+}
+
+model LabChecklistItem {
+  id            Int       @id @default(autoincrement())
+  slNo          Int       @unique(map: "lab_checklist_items_sl_key") @map("sl_no")
+  category      String?
+  item          String
+  // TO_CHECK | AVAILABLE | NOT_AVAILABLE | ORDERED | NA
+  status        String    @default("TO_CHECK")
+  checkedOn     DateTime? @map("checked_on") @db.Date
+  remarks       String?
+  active        Boolean   @default(true)
+  updatedByName String?   @map("updated_by_name")
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("lab_checklist_items")
+}
+
+model PmTemplate {
+  id            Int      @id @default(autoincrement())
+  // machines.operation (CROPPING, PUNCHING …) or ALL
+  machineType   String   @map("machine_type")
+  task          String
+  frequencyDays Int      @default(1) @map("frequency_days")
+  stdMinutes    Int      @default(10) @map("std_minutes")
+  sortOrder     Int      @default(0) @map("sort_order")
+  active        Boolean  @default(true)
+  updatedByName String?  @map("updated_by_name")
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([machineType], map: "pm_templates_type_idx")
+  @@map("pm_templates")
+}
+
+model MaintenanceJobCard {
+  id            Int                  @id @default(autoincrement())
+  cardDate      DateTime             @unique(map: "maintenance_job_cards_date_key") @map("card_date") @db.Date
+  assignee      String
+  // OPEN | DONE
+  status        String               @default("OPEN")
+  remarks       String?
+  createdByName String?              @map("created_by_name")
+  createdAt     DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt     DateTime?            @map("deleted_at") @db.Timestamptz(6)
+  lines         MaintenanceJobLine[]
+
+  @@map("maintenance_job_cards")
+}
+
+model MaintenanceJobLine {
+  id            Int                @id @default(autoincrement())
+  cardId        Int                @map("card_id")
+  card          MaintenanceJobCard @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  machineId     Int?               @map("machine_id")
+  templateId    Int?               @map("template_id")
+  breakdownId   Int?               @map("breakdown_id")
+  // PM | BREAKDOWN
+  kind          String             @default("PM")
+  task          String
+  stdMinutes    Int?               @map("std_minutes")
+  startedAt     DateTime?          @map("started_at") @db.Timestamptz(6)
+  finishedAt    DateTime?          @map("finished_at") @db.Timestamptz(6)
+  actualMinutes Int?               @map("actual_minutes")
+  done          Boolean            @default(false)
+  remarks       String?
+
+  @@index([cardId], map: "maintenance_job_lines_card_idx")
+  @@index([machineId, templateId], map: "maintenance_job_lines_machine_idx")
+  @@map("maintenance_job_lines")
+}
+
+model MachineTool {
+  id            Int       @id @default(autoincrement())
+  machineId     Int       @map("machine_id")
+  toolName      String    @map("tool_name")
+  lifeQty       Decimal   @map("life_qty") @db.Decimal(14, 2)
+  // PCS | HOURS
+  lifeUnit      String    @default("PCS") @map("life_unit")
+  fittedOn      DateTime  @map("fitted_on") @db.Date
+  removedOn     DateTime? @map("removed_on") @db.Date
+  // IN_USE | REPLACED
+  status        String    @default("IN_USE")
+  remarks       String?
+  updatedByName String?   @map("updated_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([machineId, status], map: "machine_tools_machine_idx")
+  @@map("machine_tools")
+}
+
+model LotTestManual {
+  id            Int      @id @default(autoincrement())
+  slNo          Int      @unique(map: "lot_test_manual_sl_key") @map("sl_no")
+  topic         String
+  textEn        String   @map("text_en")
+  textBn        String?  @map("text_bn")
+  textHi        String?  @map("text_hi")
+  active        Boolean  @default(true)
+  updatedByName String?  @map("updated_by_name")
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("lot_test_manual")
 }
