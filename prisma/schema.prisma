@@ -9080,3 +9080,175 @@ model EnquiryMeta {
 
   @@map("enquiry_meta")
 }
+
+// ===== LOGISTICS + LEADS (02-12-2026 r3) =====
+// WP11 logistics extras: gate arrival / detention + truck photos, tracking extras (delay, POD), transporter bills.
+model VehicleTripLog {
+  id                      Int       @id @default(autoincrement())
+  vehicleIndentId         Int       @unique(map: "vehicle_trip_logs_indent_key") @map("vehicle_indent_id")
+  gateInAt                DateTime? @map("gate_in_at") @db.Timestamptz(6)
+  loadingStartAt          DateTime? @map("loading_start_at") @db.Timestamptz(6)
+  loadingDoneAt           DateTime? @map("loading_done_at") @db.Timestamptz(6)
+  gateOutAt               DateTime? @map("gate_out_at") @db.Timestamptz(6)
+  photoKeys               Json      @default("[]") @map("photo_keys")
+  detentionHours          Decimal?  @map("detention_hours") @db.Decimal(8, 1)
+  detentionRs             Decimal?  @map("detention_rs") @db.Decimal(12, 2)
+  detentionApproved       Boolean   @default(false) @map("detention_approved")
+  detentionApprovedByName String?   @map("detention_approved_by_name")
+  remarks                 String?
+  createdByName           String?   @map("created_by_name")
+  createdAt               DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  deletedAt               DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@map("vehicle_trip_logs")
+}
+
+model DispatchTrackingExt {
+  id             Int       @id @default(autoincrement())
+  trackingId     Int       @unique(map: "dispatch_tracking_ext_tracking_key") @map("tracking_id")
+  originalEta    DateTime? @map("original_eta") @db.Date
+  longHaul       Boolean?  @map("long_haul")
+  delayDays      Int       @default(0) @map("delay_days")
+  lastAlertEta   String?   @map("last_alert_eta")
+  lastAlertAt    DateTime? @map("last_alert_at") @db.Timestamptz(6)
+  podRequestedAt DateTime? @map("pod_requested_at") @db.Timestamptz(6)
+  podReceivedOn  DateTime? @map("pod_received_on") @db.Date
+  podPackages    Int?      @map("pod_packages")
+  podKey         String?   @map("pod_key")
+  podShortfall   Int       @default(0) @map("pod_shortfall")
+  podRemarks     String?   @map("pod_remarks")
+  complaintId    Int?      @map("complaint_id")
+  updatedByName  String?   @map("updated_by_name")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("dispatch_tracking_ext")
+}
+
+model TransporterBill {
+  id            Int       @id @default(autoincrement())
+  transporter   String
+  billNo        String    @map("bill_no")
+  billDate      DateTime? @map("bill_date") @db.Date
+  totalRs       Decimal?  @map("total_rs") @db.Decimal(14, 2)
+  status        String    @default("OPEN")
+  fileKey       String?   @map("file_key")
+  remarks       String?
+  passedByName  String?   @map("passed_by_name")
+  passedAt      DateTime? @map("passed_at") @db.Timestamptz(6)
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@unique([transporter, billNo], map: "transporter_bills_no_key")
+  @@map("transporter_bills")
+}
+
+model TransporterBillLine {
+  id              Int       @id @default(autoincrement())
+  billId          Int       @map("bill_id")
+  slNo            Int       @default(1) @map("sl_no")
+  lrNo            String?   @map("lr_no")
+  vehicleNo       String?   @map("vehicle_no")
+  tripDate        DateTime? @map("trip_date") @db.Date
+  amountRs        Decimal   @default(0) @map("amount_rs") @db.Decimal(14, 2)
+  detentionRs     Decimal   @default(0) @map("detention_rs") @db.Decimal(14, 2)
+  vehicleIndentId Int?      @map("vehicle_indent_id")
+  expectedRs      Decimal?  @map("expected_rs") @db.Decimal(14, 2)
+  varianceRs      Decimal?  @map("variance_rs") @db.Decimal(14, 2)
+  matchStatus     String    @default("NO_TRIP") @map("match_status")
+  matchNote       String?   @map("match_note")
+  accepted        Boolean   @default(false)
+  acceptedByName  String?   @map("accepted_by_name")
+  acceptNote      String?   @map("accept_note")
+  deletedAt       DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@index([billId], map: "transporter_bill_lines_bill_idx")
+  @@index([vehicleIndentId], map: "transporter_bill_lines_indent_idx")
+  @@map("transporter_bill_lines")
+}
+
+// WP12 lead intake (IndiaMART / TradeIndia / website) + social publishing settings / attempts.
+model LeadSource {
+  code           String    @id
+  label          String
+  enabled        Boolean   @default(false)
+  firstPullHours Int       @default(24) @map("first_pull_hours")
+  maxWindowHours Int       @default(168) @map("max_window_hours")
+  autoEnquiry    Boolean   @default(true) @map("auto_enquiry")
+  lastPulledAt   DateTime? @map("last_pulled_at") @db.Timestamptz(6)
+  lastUntil      DateTime? @map("last_until") @db.Timestamptz(6)
+  lastStatus     String?   @map("last_status")
+  lastError      String?   @map("last_error")
+  lastCount      Int?      @map("last_count")
+  updatedByName  String?   @map("updated_by_name")
+  updatedAt      DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("lead_sources")
+}
+
+model LeadIntake {
+  id              Int       @id @default(autoincrement())
+  source          String
+  externalId      String    @map("external_id")
+  receivedAt      DateTime? @map("received_at") @db.Timestamptz(6)
+  senderName      String?   @map("sender_name")
+  company         String?
+  mobile          String?
+  email           String?
+  city            String?
+  state           String?
+  product         String?
+  qtyText         String?   @map("qty_text")
+  message         String?
+  utmSource       String?   @map("utm_source")
+  utmCampaign     String?   @map("utm_campaign")
+  socialPostId    Int?      @map("social_post_id")
+  contactKey      String?   @map("contact_key")
+  raw             Json?
+  status          String    @default("NEW")
+  enquiryIntakeId Int?      @map("enquiry_intake_id")
+  duplicateOfId   Int?      @map("duplicate_of_id")
+  handledByName   String?   @map("handled_by_name")
+  note            String?
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  deletedAt       DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@unique([source, externalId], map: "lead_intakes_source_ext_key")
+  @@index([contactKey], map: "lead_intakes_contact_idx")
+  @@index([receivedAt], map: "lead_intakes_received_idx")
+  @@map("lead_intakes")
+}
+
+model SocialChannel {
+  platform      String   @id
+  label         String
+  phase         Int      @default(1)
+  enabled       Boolean  @default(false)
+  accountRef    String?  @map("account_ref")
+  tokenEnv      String?  @map("token_env")
+  adminName     String?  @map("admin_name")
+  dailyLimit    Int      @default(2) @map("daily_limit")
+  notes         String?
+  updatedByName String?  @map("updated_by_name")
+  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("social_channels")
+}
+
+model SocialPublishAttempt {
+  id          Int      @id @default(autoincrement())
+  postId      Int      @map("post_id")
+  platform    String
+  status      String
+  result      String?
+  externalId  String?  @map("external_id")
+  byName      String?  @map("by_name")
+  attemptedAt DateTime @default(now()) @map("attempted_at") @db.Timestamptz(6)
+
+  @@index([postId], map: "social_publish_attempts_post_idx")
+  @@map("social_publish_attempts")
+}

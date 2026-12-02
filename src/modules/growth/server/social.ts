@@ -17,6 +17,7 @@ import {
 } from '@/lib/growth/social';
 import { getGrowthSettings, logEdit } from './settings';
 import { guardedAiCall } from '@/lib/ai/guard';
+import { TOKEN_ENV_OK, publishGate } from '@/lib/growth/socialChannels';
 
 // Social media (Puja 01-12-2026, 7D): drafts per platform -> compliance check -> Puja approves ->
 // publish queue. Publishing integrations (LinkedIn, GBP, WhatsApp Business, …) are stubbed behind
@@ -99,22 +100,54 @@ export async function movePost(id: number, to: PostStatus, note: string, user: A
 }
 
 /**
- * Publish queue run (button / n8n later). Integrations are stubs: while social_publish_enabled is OFF
- * nothing is sent – the post stays QUEUED with "would publish" logged.
+ * Publish queue run (button / scheduler later). Integrations are stubs (WP12 r3: settings + queue ready):
+ * each queued post goes through the channel gate (global switch, channel on, account id + token env,
+ * daily limit) and the outcome is logged in social_publish_attempts; nothing is ever sent – a post
+ * stays QUEUED until it is marked published by hand.
  */
 export async function runPublishQueue(user: AuthUser | null) {
   const s = await getGrowthSettings();
   const queued = await prisma.socialPost.findMany({ where: { status: 'QUEUED', deletedAt: null }, orderBy: { scheduledAt: 'asc' } });
+  const channels = await prisma.socialChannel.findMany().catch(() => []);
+  const dayStart = new Date(`${new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10)}T00:00:00+05:30`);
   const out: { id: number; platform: string; result: string }[] = [];
   for (const p of queued) {
-    const result = s.socialPublishEnabled
-      ? `Not published – ${p.platform} integration not built yet (official API account pending).`
-      : `Would publish (social_publish_enabled is OFF) – ${new Date().toISOString().slice(0, 16)}`;
+    const ch = channels.find((c) => c.platform === p.platform) ?? null;
+    const postedToday = await prisma.socialPost.count({ where: { platform: p.platform, status: 'PUBLISHED', publishedAt: { gte: dayStart } } });
+    const g = publishGate(s.socialPublishEnabled, ch, process.env, postedToday);
+    const result = `${g.text} – ${new Date().toISOString().slice(0, 16)}`;
     await prisma.socialPost.update({ where: { id: p.id }, data: { publishResult: result } });
+    await prisma.socialPublishAttempt.create({ data: { postId: p.id, platform: p.platform, status: g.gate, result, byName: user?.name ?? 'Scheduler' } }).catch(() => null);
     if (user) await logEdit('social_posts', p.id, 'publish_result', p.publishResult, result, user);
     out.push({ id: p.id, platform: p.platform, result });
   }
   return { enabled: s.socialPublishEnabled, rows: out };
+}
+
+/** Social channels (LinkedIn page, GBP, WhatsApp Business …): account id + NAME of the token env variable. */
+export async function socialChannels() {
+  const rows = await prisma.socialChannel.findMany({ orderBy: [{ phase: 'asc' }, { platform: 'asc' }] }).catch(() => []);
+  return rows.map((r) => ({ ...r, tokenSet: !!(r.tokenEnv && TOKEN_ENV_OK.test(r.tokenEnv) && (process.env[r.tokenEnv] ?? '').trim()), updatedAt: r.updatedAt.toISOString() }));
+}
+
+export async function saveSocialChannel(platform: string, input: Record<string, unknown>, user: AuthUser) {
+  const cur = await prisma.socialChannel.findUnique({ where: { platform } });
+  if (!cur) throw new UserError('Unknown channel (run migration 20261203230000_logistics_leads).');
+  const tokenEnv = input.tokenEnv === undefined ? cur.tokenEnv : String(input.tokenEnv ?? '').trim().toUpperCase() || null;
+  if (tokenEnv && !TOKEN_ENV_OK.test(tokenEnv)) throw new UserError('Token env name must look like LINKEDIN_ACCESS_TOKEN / GBP_… / WHATSAPP_BUSINESS_… / META_… / YOUTUBE_… (the name only, never the token).');
+  const limit = input.dailyLimit === undefined ? cur.dailyLimit : Number(input.dailyLimit);
+  if (!Number.isInteger(limit) || limit < 0 || limit > 20) throw new UserError('Daily limit 0–20.');
+  const data = {
+    enabled: input.enabled === undefined ? cur.enabled : input.enabled === true,
+    accountRef: input.accountRef === undefined ? cur.accountRef : String(input.accountRef ?? '').trim().slice(0, 200) || null,
+    adminName: input.adminName === undefined ? cur.adminName : String(input.adminName ?? '').trim().slice(0, 100) || null,
+    tokenEnv,
+    dailyLimit: limit,
+    updatedByName: user.name,
+    updatedAt: new Date(),
+  };
+  await prisma.socialChannel.update({ where: { platform }, data });
+  for (const k of ['enabled', 'accountRef', 'adminName', 'tokenEnv', 'dailyLimit'] as const) if (String(cur[k] ?? '') !== String(data[k] ?? '')) await logEdit('social_channels', 0, `${platform}.${k}`, cur[k], data[k], user);
 }
 
 /** Mark a queued post as published by hand (posted manually on the platform), with the post link. */

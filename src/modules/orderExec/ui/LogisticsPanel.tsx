@@ -23,6 +23,7 @@ import type { DispatchCheckRow } from '../server/logistics';
 import { Badge, Card, dmy, inputCls, rs, run, useLoad } from './shared';
 import { TemplateTiles } from '@/components/ui/template/TemplateTiles';
 import { TemplateTable } from '@/components/ui/template/TemplateTable';
+import { LogisticsExtras } from './LogisticsExtras';
 
 const STATUS_TONE: Record<string, string> = { REQUESTED: 'grey', QUOTED: 'amber', APPROVED: 'blue', ASSIGNED: 'blue', DONE: 'green', CANCELLED: 'grey' };
 
@@ -227,6 +228,7 @@ export function LogisticsPanel({ orderId, role }: { orderId?: number; role: stri
           <li>Packing list by mark; supervisor ticks bundles.</li>
           <li>Tracking email to consignee: vehicle, driver, LR, packages, invoice/e-way, ETA, daily updates.</li>
           <li>Packages count must match invoice/challan/LR/e-way.</li>
+          <li>Gate arrival time recorded (detention); truck photo at loading; POD package shortfall opens a complaint.</li>
         </ul>
       </Card>
 
@@ -241,6 +243,9 @@ export function LogisticsPanel({ orderId, role }: { orderId?: number; role: stri
           </div>
         )}
       </Card>
+
+      {/* WP11 r3: gate arrival / detention / truck photo, delay + POD shortfall, transporter bills trip-wise */}
+      {vis.data && disp.data && <LogisticsExtras role={role} indents={vis.data} dispatches={disp.data} allOrders={!orderId} />}
 
       {orderId && (
         <Card title="Packing list – bundles loaded (supervisor ticks)">

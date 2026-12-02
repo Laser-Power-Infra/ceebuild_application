@@ -26,6 +26,7 @@ export interface DeliveryPlan {
 }
 
 export const DELIVERABLE_JOBS = ['cash-alert', 'usage-summary-daily', 'usage-summary-weekly', 'enquiry-reminders', 'cockpit-digest', 'growth-daily', 'approvals-report', 'leakage-summary', 'mis-monthly', 'accounts-due-reminders'] as const;
+export const DELIVERABLE_JOBS = ['cash-alert', 'usage-summary-daily', 'usage-summary-weekly', 'enquiry-reminders', 'cockpit-digest', 'growth-daily', 'approvals-report', 'leakage-summary', 'mis-monthly', 'dispatch-tracking'] as const;
 export type DeliverableJob = (typeof DELIVERABLE_JOBS)[number];
 export const isDeliverable = (k: string): k is DeliverableJob => (DELIVERABLE_JOBS as readonly string[]).includes(k);
 
@@ -61,6 +62,11 @@ function content(jobKey: DeliverableJob, r: Any): { has: boolean; why?: string; 
       return { has: arr(r.rows).length > 0, why: 'no enquiry needs action', subject: `Ceebuild enquiries needing action – ${num(r.red)} red`, text: String(r.text ?? '') };
     case 'cockpit-digest':
       return { has: true, subject: String(r.subject ?? 'Ceebuild daily digest'), text: String(r.whatsapp ?? ''), whatsapp: String(r.whatsapp ?? '') };
+    case 'dispatch-tracking': {
+      // WP11 r3: internal delay alerts (consignee mails keep TRACKING_MAIL_AUTO_SEND).
+      const al = arr(r.delayAlerts) as Any[];
+      return { has: al.length > 0, why: 'no dispatch delayed', subject: `Ceebuild dispatch delay alert – ${al.length} vehicle(s)`, text: al.map((x) => String(x.text ?? '')).join('\n') };
+    }
     case 'growth-daily':
       return { has: num(r.quoteFollowups) + num(r.dormant) + num(r.renewals) > 0, why: 'nothing due', subject: `Ceebuild growth – ${String(r.date ?? '')}`, text: String(r.text ?? '') };
     case 'approvals-report': {
