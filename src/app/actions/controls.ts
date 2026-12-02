@@ -12,6 +12,8 @@ import { closeOrEscalateFlag, explainFlag, prepareCycleCount, raiseIfOut, record
 import { postPendingInput, removePendingInput, savePendingInput, sendPendingInputReminders } from '@/modules/controls/server/pendingInputs';
 import { addFollowUpItem, closeFollowUpItem } from '@/modules/controls/server/followups';
 import type { PiAction } from '@/lib/controls/pendingInputs';
+// Drawing validation (spec section 2): applies Puja's decision on a client query letter at once.
+import '@/modules/drawingValidation/server/register';
 
 const SIGNED_IN: Role[] = ['Admin', 'User', 'Production'];
 const OFFICE: Role[] = ['Admin', 'User'];

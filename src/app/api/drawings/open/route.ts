@@ -3,6 +3,7 @@ import { requireUser } from '@/lib/auth/server';
 import { rolesWith } from '@/lib/auth/permissions';
 import { getObject, s3Configured } from '@/lib/s3';
 import { resolveDrawing } from '@/modules/drawingmap/server/files';
+import { stampDrawingFile } from '@/modules/drawingValidation/server/service';
 
 export const dynamic = 'force-dynamic';
 
@@ -29,7 +30,16 @@ export async function GET(req: NextRequest) {
     const ext = (hit.fileName.match(/\.([a-z0-9]+)$/i)?.[1] || '').toLowerCase();
     const type = INLINE[ext];
     const safeName = hit.fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
-    return new Response(Buffer.from(object.body), {
+    // Generated part / GA drawings carry the factory validation stamp of the moment (spec section 2).
+    let body: Uint8Array = object.body;
+    if (hit.fileId && ext === 'pdf') {
+      try {
+        body = await stampDrawingFile(hit.fileId, object.body);
+      } catch (e) {
+        console.error('drawings/open stamp:', e);
+      }
+    }
+    return new Response(Buffer.from(body), {
       status: 200,
       headers: {
         'Content-Type': type ?? 'application/octet-stream',

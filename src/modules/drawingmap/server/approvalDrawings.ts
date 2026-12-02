@@ -1,6 +1,7 @@
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
+import { gaPrintOptions } from '@/lib/drawingValidation/stamp';
 import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { archiveFile, s3Configured } from '@/lib/s3';
@@ -265,6 +266,8 @@ export async function generateApprovalDrawing(scope: Scope, itemKey: string, use
   const stds = await standards();
   const paint = stds.find((s) => s.kind === 'FINISH' && s.key === 'PAINT')?.textValue ?? null;
   const arrangementName = `${src.label} ${src.clientDrawingRef ?? ''}`;
+  // Order setting "Our drawings need client approval" (spec section 2): No = internal production drawing.
+  const print = gaPrintOptions(scope.orderId ? (await prisma.orderSetup.findUnique({ where: { orderId: scope.orderId }, select: { drawingsNeedClientApproval: true } }))?.drawingsNeedClientApproval : null);
   const model: GaModel = {
     drawingNo,
     revision,
@@ -286,8 +289,9 @@ export async function generateApprovalDrawing(scope: Scope, itemKey: string, use
       ...generalNotes(stds),
       'All dimensions in mm. Cut lengths and quantities are as the parts list (Ceebuild BOM).',
       'Hole sizes / positions, bends and notches as the client\'s standard drawing; any change marked by the client on this sheet is taken into the next revision.',
-      'Fabrication starts only after the client\'s written approval of this drawing.',
+      print.clientApprovalBox ? 'Fabrication starts only after the client\'s written approval of this drawing.' : 'Internal production drawing: fabrication starts only after factory validation against the client-approved drawing.',
     ],
+    clientApproval: print.clientApprovalBox,
     arrangement: arrangementOf(arrangementName, src.parts),
     dtrOverall: null,
     parts: src.parts,
@@ -322,7 +326,7 @@ export async function generateApprovalDrawing(scope: Scope, itemKey: string, use
         approvalRemarks: opts.remarks ?? null,
         uploadedById: user?.id ?? null,
         uploadedByName: user?.name ?? 'system',
-        meta: { title: model.title, label: src.label, arrangement: model.arrangement, parts: src.parts.length, perSetKg: totals.perSetKg, orderKg: totals.orderKg, sets: totals.sets, finish: model.finish } as Prisma.InputJsonValue,
+        meta: { marks: [...new Set(src.parts.map((p) => p.mark.slice(p.mark.lastIndexOf('/') + 1).trim().toUpperCase()).filter(Boolean))], clientApproval: print.clientApprovalBox, title: model.title, label: src.label, arrangement: model.arrangement, parts: src.parts.length, perSetKg: totals.perSetKg, orderKg: totals.orderKg, sets: totals.sets, finish: model.finish } as Prisma.InputJsonValue,
       },
     });
     const old = await tx.drawingFile.findMany({ where: { ...scopeWhere(scope), itemKey, status: 'CURRENT', id: { not: row.id } } });

@@ -55,6 +55,12 @@ export interface GaModel {
   dtrOverall: AssemblyDrawingModel['overall'] | null;
   parts: GaPart[];
   revNote: string | null;
+  /**
+   * Order setting "Our drawings need client approval" (spec section 2, 02-12-2026 r2): false = internal
+   * production drawing, printed WITHOUT the "submitted for approval" stamp and the client approval box.
+   * Undefined / true = for the client's approval (as before).
+   */
+  clientApproval?: boolean;
 }
 
 // ------------------------------------------------------------------ numbering
@@ -193,9 +199,16 @@ function titleBlock(s: Sheet, m: GaModel, sheetNo: number, total: number) {
   s.rect(M, M, W - 2 * M, H - 2 * M, { w: 0.6 });
   const x = RX;
   const w = RW;
-  // Client approval box (left blank for the client).
   const ay = 98;
   const ah = 50;
+  if (m.clientApproval === false) {
+    // Internal production drawing: no client approval box (order setting "need client approval" = No).
+    s.rect(x, ay, w, ah, { w: 0.5 });
+    s.rect(x, ay + ah - 6, w, 6, { fill: LIGHT, w: 0.3 });
+    s.text('INTERNAL PRODUCTION DRAWING', x + 2, ay + ah - 4.3, { size: 7, bold: true, maxWidth: w - 4 });
+    s.para('Client approval of our drawings is not required for this order (order set-up). The client-approved drawing governs; this sheet is released to production only after factory validation.', x + 2, ay + ah - 11, w - 4, { size: 6.8 });
+  } else {
+  // Client approval box (left blank for the client).
   s.rect(x, ay, w, ah, { w: 0.5 });
   s.rect(x, ay + ah - 6, w, 6, { fill: LIGHT, w: 0.3 });
   s.text('CLIENT / DEPARTMENT APPROVAL (to be filled by the client)', x + 2, ay + ah - 4.3, { size: 7, bold: true, maxWidth: w - 4 });
@@ -206,6 +219,7 @@ function titleBlock(s: Sheet, m: GaModel, sheetNo: number, total: number) {
     yy -= rh;
     s.line(x, yy, x + w, yy, { w: 0.15 });
     s.text(t, x + 2, yy + rh * 0.3, { size: 6.8, maxWidth: w - 4 });
+  }
   }
   // Title block.
   const ty = M + 2;
@@ -252,9 +266,9 @@ function titleBlock(s: Sheet, m: GaModel, sheetNo: number, total: number) {
   sig('Approved (Ceebuild)', m.approvedBy, 2);
   // Revision / basis / scale.
   const rest = [
-    m.revNote ? `${m.revision}: ${m.revNote}` : `${m.revision}: first issue for approval`,
+    m.revNote ? `${m.revision}: ${m.revNote}` : `${m.revision}: first issue${m.clientApproval === false ? '' : ' for approval'}`,
     `Basis: ${m.basis}`,
-    'Not to scale – all dimensions in mm. Status: submitted for approval.',
+    `Not to scale – all dimensions in mm. Status: ${m.clientApproval === false ? 'internal production drawing' : 'submitted for approval'}.`,
   ];
   for (const t of rest) {
     if (ly - 5 < ty) break;
@@ -478,7 +492,7 @@ export async function renderApprovalDrawingPdf(m: GaModel): Promise<Uint8Array> 
   const doc = await PDFDocument.create();
   const font = await doc.embedFont(StandardFonts.Helvetica);
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
-  doc.setTitle(`${m.drawingNo} ${m.revision} – submitted for approval`);
+  doc.setTitle(`${m.drawingNo} ${m.revision} – ${m.clientApproval === false ? 'internal production drawing' : 'submitted for approval'}`);
   doc.setCreator('Ceebuild dashboard – drawing for approval');
   const total = sheetCount(m.parts.length);
   const chunks: GaPart[][] = [m.parts.slice(0, ROWS_FIRST)];
@@ -486,7 +500,7 @@ export async function renderApprovalDrawingPdf(m: GaModel): Promise<Uint8Array> 
   chunks.forEach((chunk, i) => {
     const s = new Sheet(doc.addPage([W * MM, H * MM]), font, bold);
     titleBlock(s, m, i + 1, total);
-    stamp(s);
+    if (m.clientApproval !== false) stamp(s);
     notesColumn(s, m);
     if (i === 0) {
       arrangement(s, m);

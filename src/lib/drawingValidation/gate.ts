@@ -1,0 +1,90 @@
+// Production gate per mark (spec section 2, 02-12-2026 r2): no production card for a mark until its
+// current drawing is validated by Satya, and never while a client query (Route B) on the mark is open.
+// An Admin override per mark (reason, who, when logged) lets the card through. Pure (tested).
+
+export const OPEN_ROUTE_B = ['ROUTE_B_OPEN', 'IN_QUERY', 'CLARIFICATION_AWAITED'] as const;
+
+export const MARK_STATUS_LABEL: Record<string, string> = {
+  NO_DRAWING: 'No generated drawing yet',
+  PENDING: 'For factory validation',
+  VALIDATED: 'Validated',
+  CHANGE_REQUESTED: 'Change requested (Route A)',
+  QUERY_DRAFT: 'Client query being drafted (Route B)',
+  CLARIFICATION_AWAITED: 'Clarification awaited',
+  RECHECK: 'New revision – validate again',
+};
+
+export interface MarkGateInput {
+  /** The order is under the gate (created on / after GATE_FROM_DATE). */
+  applies: boolean;
+  /** Current drawing reference of the mark (DF:<id> / GD:<id>), null = no generated drawing. */
+  currentRef: string | null;
+  /** Latest validation row of the mark (any revision). */
+  validation: { status: string; drawingRef: string } | null;
+  /** Route B requests on the mark that are not resolved. */
+  openQueries: { status: string }[];
+  /** An Admin override is on file for the mark. */
+  override: boolean;
+}
+
+export type MarkState = 'NO_DRAWING' | 'PENDING' | 'VALIDATED' | 'CHANGE_REQUESTED' | 'QUERY_DRAFT' | 'CLARIFICATION_AWAITED' | 'RECHECK';
+
+export function markState(i: Omit<MarkGateInput, 'applies' | 'override'>): MarkState {
+  if (i.openQueries.some((q) => q.status === 'CLARIFICATION_AWAITED')) return 'CLARIFICATION_AWAITED';
+  if (i.openQueries.length) return 'QUERY_DRAFT';
+  if (!i.currentRef) return 'NO_DRAWING';
+  if (!i.validation) return 'PENDING';
+  if (i.validation.drawingRef !== i.currentRef) return 'RECHECK';
+  if (i.validation.status === 'VALIDATED') return 'VALIDATED';
+  if (i.validation.status === 'CHANGE_REQUESTED') return 'CHANGE_REQUESTED';
+  return 'PENDING';
+}
+
+export interface MarkGate {
+  ok: boolean;
+  state: MarkState;
+  overridden: boolean;
+  reason: string | null;
+}
+
+export function markGate(i: MarkGateInput, mark: string): MarkGate {
+  const state = markState(i);
+  if (!i.applies) return { ok: true, state, overridden: false, reason: null };
+  if (state === 'VALIDATED') return { ok: true, state, overridden: false, reason: null };
+  if (i.override) return { ok: true, state, overridden: true, reason: null };
+  const why =
+    state === 'CLARIFICATION_AWAITED' || state === 'QUERY_DRAFT'
+      ? `client query open (${MARK_STATUS_LABEL[state]})`
+      : state === 'NO_DRAWING'
+        ? 'no part drawing generated yet'
+        : state === 'RECHECK'
+          ? 'drawing revised since the validation – validate again'
+          : `drawing not validated by the factory (${MARK_STATUS_LABEL[state]})`;
+  return { ok: false, state, overridden: false, reason: `Mark ${mark}: ${why}. Validate on /factory/drawing-validation, or an Admin overrides the mark with a reason.` };
+}
+
+/** The gate applies to orders created on / after the settings date (YYYY-MM-DD). Invalid date = applies. */
+export function gateApplies(orderCreatedAt: Date, gateFrom: string): boolean {
+  const t = Date.parse(`${gateFrom}T00:00:00+05:30`);
+  if (!Number.isFinite(t)) return true;
+  return orderCreatedAt.getTime() >= t;
+}
+
+// ------------------------------------------------------------------ revisions
+
+/** Revision after `rev` for a validation-driven change: 0 / R0 / any number -> A, A -> B, Z -> AA. */
+export function nextRevisionLetter(rev: string | number | null | undefined): string {
+  const s = String(rev ?? '').trim().toUpperCase();
+  if (!/^[A-Z]+$/.test(s)) return 'A';
+  const chars = s.split('');
+  let i = chars.length - 1;
+  while (i >= 0) {
+    if (chars[i] !== 'Z') {
+      chars[i] = String.fromCharCode(chars[i].charCodeAt(0) + 1);
+      return chars.join('');
+    }
+    chars[i] = 'A';
+    i--;
+  }
+  return `A${chars.join('')}`;
+}

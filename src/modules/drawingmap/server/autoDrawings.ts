@@ -105,6 +105,8 @@ export async function generateMissingPartDrawings(orderId: number, user: AuthUse
   });
 
   const out = await PDFDocument.create();
+  // Page -> mark (drawing validation stamps each page by its mark's validation, spec section 2).
+  const pageMarks: string[] = [];
   for (const l of lines) {
     const bom: DraftBom = { template: 'AI_TAKEOFF', sets: l.sets, lines: [l], wtPerSetKg: 0, totalWtKg: l.totalWtKg ?? 0, openPoints: [] };
     const [model] = buildPartModels(bom, base, () => ({ drawingNo: `${base}/P-${l.mark.replace(/\s+/g, '')}`, rev, status: 'DRAFT' }), ctx(l.parent));
@@ -112,7 +114,10 @@ export async function generateMissingPartDrawings(orderId: number, user: AuthUse
     // Order BOM lines have no item / assembly drawing here: say so instead of naming one that does not exist.
     model.assemblyDrawingNo = 'none (order BOM, no item drawing yet)';
     const one = await PDFDocument.load(await renderGeneratedDrawingPdf(model));
-    for (const p of await out.copyPages(one, one.getPageIndices())) out.addPage(p);
+    for (const p of await out.copyPages(one, one.getPageIndices())) {
+      out.addPage(p);
+      pageMarks.push(norm(l.mark));
+    }
   }
   const bytes = Buffer.from(await out.save());
   const fileName = `${base.replace(/\//g, '_')}_Rev${rev}_Sh${batch}_part_drawings.pdf`;
@@ -137,5 +142,6 @@ export async function generateMissingPartDrawings(orderId: number, user: AuthUse
     },
     user,
   );
+  await prisma.drawingFile.update({ where: { id: saved.id }, data: { meta: { pageMarks } } });
   return { orderId, generated: lines.length, fileId: saved.id, note: `${lines.length} part drawing(s) generated as ${base} sheet ${batch} (${lines.length} page(s)).${gateNote}` };
 }

@@ -1,0 +1,838 @@
+import 'server-only';
+import { Prisma } from '@prisma/client';
+import { PDFDocument } from 'pdf-lib';
+import { prisma } from '@/lib/prisma';
+import { UserError } from '@/lib/actionResult';
+import { auditUser, type AuthUser } from '@/lib/auth/server';
+import { archiveFile, s3Configured } from '@/lib/s3';
+import { clientLabel, projectRef } from '@/lib/orders/clientRef';
+import { drawingKey, norm, type MappingRow } from '@/lib/drawingmap/mapping';
+import { approvalRefText } from '@/lib/drawingmap/approvedRef';
+import { buildPartModels, renderGeneratedDrawingPdf, type DrawingContext, type PartDrawingModel } from '@/lib/fabdrawing/partAssembly';
+import type { DraftBom, DraftBomLine } from '@/lib/drawingCapture/types';
+import { applyChanges, featureOperations, fieldDiff, type Bend, type ChangeSet, type DiffRow, type DrawingData, type Hole } from '@/lib/drawingValidation/data';
+import { classifyRoute, ruleChecks, type ApprovedFix, type RuleCheck } from '@/lib/drawingValidation/route';
+import { gateApplies, markGate, MARK_STATUS_LABEL, nextRevisionLetter, OPEN_ROUTE_B, type MarkGate } from '@/lib/drawingValidation/gate';
+import { applyFactoryStamps, factoryStamp, type FactoryStamp } from '@/lib/drawingValidation/stamp';
+import {
+  changeSetFromAi,
+  CONSOLIDATE_SCHEMA,
+  consolidatePrompt,
+  INTERPRET_SCHEMA,
+  interpretPrompt,
+  MAP_REPLY_SCHEMA,
+  mapReplyPrompt,
+  plainQueryLetter,
+  querySubject,
+  replySuggestions,
+  type QueryItem,
+  type ReplySuggestion,
+} from '@/lib/drawingValidation/prompts';
+import { loadMapping } from '@/modules/drawingmap/server/load';
+import { saveDrawingFile } from '@/modules/drawingmap/server/files';
+import { approvedRefs } from '@/modules/drawingmap/server/approvedRefs';
+import { queueItemDecision, submitForApproval } from '@/modules/controls/server/approvalQueue';
+import { guardedAiCall } from './ai';
+import type { DvGaRow, DvMarkRow, DvOrderOption, DvOrderView, DvQueryView, DvRequestView, DvValidationView } from '../types';
+
+// Drawing validation (spec section 2 "Generated GA / part drawings are internal production drawings",
+// 02-12-2026 r2). Satya validates each generated part / GA drawing side by side with the client-approved
+// sheet; no production card for a mark until it is validated (Admin override per mark, logged).
+// Route A: Satya's modification comment -> rule checks (approved drawing / BOM / cutting plan; AI only reads
+// a free-text comment, once, cached) -> before / after proposal -> Satya confirms -> next revision letter,
+// old one Superseded. Anything fixed by the approved drawing is refused in Route A and moves to Route B.
+// Route B: open queries consolidated into one letter (AI, cached) -> Puja approves (approval queue) -> draft
+// on the order mail thread (auto-send OFF) -> mark "Clarification awaited", blocked -> client reply mapped
+// (AI suggestion, a person confirms) -> new revision. Every step is in edit_logs.
+
+type Db = Prisma.TransactionClient | typeof prisma;
+const SOURCE = 'drawing_query';
+const REF_TABLE = 'drawing_client_queries';
+const COMPANY = 'Ceebuild Company Pvt. Ltd.';
+const json = (v: unknown) => v as Prisma.InputJsonValue;
+const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
+
+async function log(db: Db, user: AuthUser | { id: number; name: string } | null, table: string, id: number, field: string, oldValue: unknown, newValue: unknown) {
+  const s = (v: unknown) => (v === null || v === undefined ? null : (typeof v === 'string' ? v : JSON.stringify(v) ?? '').slice(0, 8000));
+  await db.editLog.create({ data: { tableName: table, recordId: id, fieldName: field, oldValue: s(oldValue), newValue: s(newValue), ...(user && 'role' in user ? auditUser(user as AuthUser) : { userId: user?.id ?? null, userName: user?.name ?? 'system' }) } });
+}
+
+// ------------------------------------------------------------------ settings
+
+export interface DvSettings {
+  gateFrom: string;
+  lengthTolMm: number;
+  autoSend: boolean;
+  aiInterpret: boolean;
+}
+
+export async function loadDvSettings(db: Db = prisma): Promise<DvSettings> {
+  const rows = await db.drawingValidationSetting.findMany();
+  const m = new Map(rows.map((r) => [r.key, r.value.trim()]));
+  const tol = Number(m.get('LENGTH_TOL_MM'));
+  return {
+    gateFrom: m.get('GATE_FROM_DATE') || '2026-12-03',
+    lengthTolMm: Number.isFinite(tol) && tol >= 0 ? tol : 0,
+    autoSend: m.get('QUERY_AUTO_SEND') === 'true',
+    aiInterpret: m.get('AI_INTERPRET') !== 'false',
+  };
+}
+
+// ------------------------------------------------------------------ current drawings
+
+export interface CurrentDrawing {
+  ref: string;
+  kind: 'DF' | 'GD';
+  id: number;
+  drawingNo: string;
+  revision: string;
+  /** Page of the mark in a multi-mark file (0-based), null = whole file / unknown. */
+  page: number | null;
+  createdAt: Date;
+  model: PartDrawingModel | null;
+}
+
+const pageMarksOf = (meta: unknown): string[] | null => {
+  const pm = (meta as { pageMarks?: unknown } | null)?.pageMarks;
+  return Array.isArray(pm) ? pm.map((x) => norm(String(x))) : null;
+};
+
+/** Current production (part) drawing of each order + mark: the newest CURRENT drawing file or generated part drawing. */
+export async function currentPartDrawings(orderIds: number[], db: Db = prisma): Promise<Map<string, CurrentDrawing>> {
+  const out = new Map<string, CurrentDrawing>();
+  if (!orderIds.length) return out;
+  const [files, gens] = await Promise.all([
+    db.drawingFile.findMany({ where: { orderId: { in: orderIds }, kind: 'PRODUCTION', status: 'CURRENT' }, orderBy: { id: 'desc' }, select: { id: true, orderId: true, marks: true, drawingNo: true, revision: true, createdAt: true, meta: true } }),
+    db.generatedDrawing.findMany({ where: { orderId: { in: orderIds }, kind: 'PART', status: { not: 'SUPERSEDED' } }, orderBy: { id: 'desc' }, select: { id: true, orderId: true, markNo: true, drawingNo: true, rev: true, createdAt: true, data: true } }),
+  ]);
+  const put = (k: string, d: CurrentDrawing) => {
+    const cur = out.get(k);
+    if (!cur || d.createdAt > cur.createdAt) out.set(k, d);
+  };
+  for (const f of files) {
+    const pm = pageMarksOf(f.meta);
+    for (const m of String(f.marks ?? '').split(',').map(norm).filter(Boolean)) {
+      const k = `${f.orderId}|${m}`;
+      if (out.has(k) && out.get(k)!.kind === 'DF') continue; // newest file first
+      const idx = pm ? pm.indexOf(m) : -1;
+      put(k, { ref: `DF:${f.id}`, kind: 'DF', id: f.id, drawingNo: f.drawingNo, revision: f.revision, page: idx >= 0 ? idx : null, createdAt: f.createdAt, model: null });
+    }
+  }
+  for (const g of gens) {
+    if (!g.markNo) continue;
+    const k = `${g.orderId}|${norm(g.markNo)}`;
+    put(k, { ref: `GD:${g.id}`, kind: 'GD', id: g.id, drawingNo: g.drawingNo, revision: String(g.rev), page: null, createdAt: g.createdAt, model: g.data as unknown as PartDrawingModel });
+  }
+  return out;
+}
+
+const drawingUrl = (d: { kind: 'DF' | 'GD'; id: number; page: number | null }) => (d.kind === 'DF' ? `/api/drawings/open?id=${d.id}${d.page !== null ? `#page=${d.page + 1}` : ''}` : `/api/generated-drawings/${d.id}`);
+
+// ------------------------------------------------------------------ gate (daily plan)
+
+/**
+ * Production gate of order + mark pairs: validated current drawing, no open client query, else an Admin
+ * override. Orders created before GATE_FROM_DATE are not held.
+ */
+export async function markGates(pairs: { orderId: number; markNo: string }[], db: Db = prisma): Promise<Map<string, MarkGate>> {
+  const out = new Map<string, MarkGate>();
+  const keys = [...new Set(pairs.map((p) => `${p.orderId}|${norm(p.markNo)}`))];
+  if (!keys.length) return out;
+  const orderIds = [...new Set(pairs.map((p) => p.orderId))];
+  const [settings, orders, current, vals, reqs, overrides] = await Promise.all([
+    loadDvSettings(db),
+    db.order.findMany({ where: { id: { in: orderIds } }, select: { id: true, createdAt: true } }),
+    currentPartDrawings(orderIds, db),
+    db.drawingValidation.findMany({ where: { orderId: { in: orderIds }, unitKind: 'PART', deletedAt: null }, orderBy: { id: 'desc' }, select: { orderId: true, markNo: true, status: true, drawingRef: true } }),
+    db.drawingChangeRequest.findMany({ where: { orderId: { in: orderIds }, route: 'B', status: { in: [...OPEN_ROUTE_B] }, deletedAt: null }, select: { orderId: true, markNo: true, status: true } }),
+    db.drawingGateOverride.findMany({ where: { orderId: { in: orderIds }, deletedAt: null }, select: { orderId: true, markNo: true } }),
+  ]);
+  const applies = new Map(orders.map((o) => [o.id, gateApplies(o.createdAt, settings.gateFrom)]));
+  const lastVal = new Map<string, { status: string; drawingRef: string }>();
+  for (const v of vals) {
+    const k = `${v.orderId}|${norm(v.markNo)}`;
+    if (!lastVal.has(k)) lastVal.set(k, { status: v.status, drawingRef: v.drawingRef });
+  }
+  const ov = new Set(overrides.map((o) => `${o.orderId}|${norm(o.markNo)}`));
+  for (const k of keys) {
+    const [oid, mark] = [Number(k.split('|')[0]), k.slice(k.indexOf('|') + 1)];
+    out.set(
+      k,
+      markGate(
+        { applies: applies.get(oid) ?? true, currentRef: current.get(k)?.ref ?? null, validation: lastVal.get(k) ?? null, openQueries: reqs.filter((r) => `${r.orderId}|${norm(r.markNo)}` === k), override: ov.has(k) },
+        mark,
+      ),
+    );
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------ mark data
+
+type Feature = { drawingId: number | null; itemBomId: number | null; markNo: string; kind: string; positions: string | null; diaMm: Prisma.Decimal | null; offsetMm: Prisma.Decimal | null; count: number | null; bendAngle: Prisma.Decimal | null; source: string };
+
+const nums = (s: string | null) =>
+  String(s ?? '')
+    .split(/[,;\s]+/)
+    .map(Number)
+    .filter((n) => Number.isFinite(n) && n >= 0);
+
+function holesFrom(fs: Feature[]): Hole[] | null {
+  const hs = fs.filter((f) => f.kind === 'HOLE');
+  if (!hs.length) return null;
+  return hs.flatMap((f) => nums(f.positions).map((p) => ({ diaMm: f.diaMm?.toNumber() ?? 0, positionMm: p, gaugeMm: f.offsetMm?.toNumber() ?? null }))).filter((h) => h.diaMm > 0);
+}
+function bendsFrom(fs: Feature[]): Bend[] | null {
+  const bs = fs.filter((f) => f.kind === 'BEND');
+  if (!bs.length) return null;
+  return bs.flatMap((f) => nums(f.positions).map((p) => ({ positionMm: p, angleDeg: f.bendAngle?.toNumber() ?? 90 })));
+}
+const countOf = (fs: Feature[], kind: string) => {
+  const x = fs.filter((f) => f.kind === kind);
+  return x.length ? x.reduce((a, f) => a + (f.count ?? (nums(f.positions).length || 1)), 0) : null;
+};
+
+interface MarkContext {
+  row: MappingRow | null;
+  current: CurrentDrawing | null;
+  data: DrawingData;
+  approved: ApprovedFix | null;
+  approvedUrl: string | null;
+  approvedRevision: string | null;
+}
+
+async function markContexts(orderId: number): Promise<{ marks: Map<string, MarkContext>; mapping: Awaited<ReturnType<typeof loadMapping>> }> {
+  const mapping = await loadMapping(orderId, { sync: false });
+  const current = await currentPartDrawings([orderId]);
+  const lastVals = await prisma.drawingValidation.findMany({ where: { orderId, unitKind: 'PART', deletedAt: null }, orderBy: { id: 'desc' } });
+  const drawingIds = [...new Set(mapping.rows.map((r) => r.approved?.drawingId).filter((x): x is number => !!x))];
+  const bomIds = [...new Set(mapping.rows.map((r) => r.itemBomId).filter((x): x is number => !!x))];
+  const feats: Feature[] = drawingIds.length || bomIds.length ? await prisma.drawingFeature.findMany({ where: { OR: [...(drawingIds.length ? [{ drawingId: { in: drawingIds } }] : []), ...(bomIds.length ? [{ itemBomId: { in: bomIds } }] : [])] }, select: { drawingId: true, itemBomId: true, markNo: true, kind: true, positions: true, diaMm: true, offsetMm: true, count: true, bendAngle: true, source: true } }) : [];
+  const marks = new Map<string, MarkContext>();
+  const rowsByMark = new Map<string, MappingRow>();
+  for (const r of mapping.rows) {
+    const m = norm(r.markNo);
+    if (m && !rowsByMark.has(m)) rowsByMark.set(m, r);
+  }
+  const allMarks = new Set<string>([...rowsByMark.keys(), ...[...current.keys()].map((k) => k.slice(k.indexOf('|') + 1))]);
+  for (const m of allMarks) {
+    const row = rowsByMark.get(m) ?? null;
+    const cur = current.get(`${orderId}|${m}`) ?? null;
+    const dmark = norm(row?.approved?.mark ?? m);
+    const apprFeats = row?.approved?.drawingId ? feats.filter((f) => f.drawingId === row.approved!.drawingId && norm(f.markNo) === dmark && f.source === 'DRAWING') : [];
+    const ownFeats = feats.filter((f) => norm(f.markNo) === dmark && ((row?.approved?.drawingId && f.drawingId === row.approved.drawingId) || (row?.itemBomId && f.itemBomId === row.itemBomId)));
+    const val = lastVals.find((v) => norm(v.markNo) === m && cur && v.drawingRef === cur.ref && v.data);
+    const data: DrawingData = val?.data
+      ? (val.data as unknown as DrawingData)
+      : { section: cur?.model?.section ?? row?.section ?? null, lengthMm: cur?.model?.lengthMm ?? row?.lengthMm ?? null, holes: holesFrom(ownFeats), bends: bendsFrom(ownFeats) };
+    const approvedNo = row?.approved?.drawingNo ?? row?.approvedNo ?? null;
+    const approved: ApprovedFix | null = row?.approved
+      ? { drawingNo: row.approved.drawingNo, section: row.approved.section, lengthMm: row.approved.lengthMm, holeCount: countOf(apprFeats, 'HOLE'), bendCount: countOf(apprFeats, 'BEND') }
+      : approvedNo
+        ? { drawingNo: approvedNo, section: null, lengthMm: null, holeCount: null, bendCount: null }
+        : null;
+    const approvedUrl = row?.approved?.file ? `/api/drawings/open?id=${row.approved.file.id}` : approvedNo ? `/api/drawings/open?kind=APPROVED&no=${encodeURIComponent(approvedNo)}&order=${orderId}` : null;
+    marks.set(m, { row, current: cur, data, approved, approvedUrl, approvedRevision: row?.approved?.file?.revision ?? row?.approved?.revision ?? null });
+  }
+  return { marks, mapping };
+}
+
+// ------------------------------------------------------------------ views
+
+const valView = (v: { id: number; status: string; drawingRef: string; revision: string | null; validatedByName: string | null; validatedAt: Date | null; remarks: string | null } | null | undefined): DvValidationView | null =>
+  v ? { id: v.id, status: v.status, drawingRef: v.drawingRef, revision: v.revision, by: v.validatedByName, at: iso(v.validatedAt), remarks: v.remarks } : null;
+
+/** Orders with generated / production drawings, with pending and clarification-awaited counts. */
+export async function dvOrders(): Promise<DvOrderOption[]> {
+  const rows = await prisma.$queryRaw<{ id: number; po: string; client: string | null }[]>(Prisma.sql`
+    SELECT o.id, o.po_number AS po, o.client FROM orders o
+    WHERE o.cancel_status IS NULL AND (
+      EXISTS (SELECT 1 FROM drawing_files f WHERE f.order_id = o.id AND f.kind IN ('PRODUCTION', 'FOR_APPROVAL') AND f.status = 'CURRENT')
+      OR EXISTS (SELECT 1 FROM generated_drawings g WHERE g.order_id = o.id AND g.kind = 'PART' AND g.status <> 'SUPERSEDED'))
+    ORDER BY o.id DESC LIMIT 300`);
+  const ids = rows.map((r) => r.id);
+  const [vals, reqs] = await Promise.all([
+    ids.length ? prisma.drawingValidation.groupBy({ by: ['orderId'], where: { orderId: { in: ids }, status: { in: ['PENDING', 'CHANGE_REQUESTED'] }, deletedAt: null }, _count: { _all: true } }) : [],
+    ids.length ? prisma.drawingChangeRequest.groupBy({ by: ['orderId'], where: { orderId: { in: ids }, status: 'CLARIFICATION_AWAITED', deletedAt: null }, _count: { _all: true } }) : [],
+  ]);
+  return rows.map((r) => ({ id: r.id, poNumber: r.po, client: r.client, pending: vals.find((v) => v.orderId === r.id)?._count._all ?? 0, awaiting: reqs.find((v) => v.orderId === r.id)?._count._all ?? 0 }));
+}
+
+function requestView(r: { id: number; route: string; status: string; comment: string; interpretedBy: string; diff: unknown; routeReasons: unknown; checks: unknown; createdByName: string | null; createdAt: Date; decidedByName: string | null; newRevision: string | null; queryId: number | null }): DvRequestView {
+  const reasons = (r.routeReasons as { reasons?: string[]; understood?: string } | null) ?? {};
+  return {
+    id: r.id,
+    route: r.route === 'B' ? 'B' : 'A',
+    status: r.status,
+    comment: r.comment,
+    interpretedBy: r.interpretedBy,
+    understood: reasons.understood ?? null,
+    diff: (r.diff as DiffRow[]) ?? [],
+    reasons: reasons.reasons ?? [],
+    checks: (r.checks as RuleCheck[]) ?? [],
+    createdBy: r.createdByName,
+    createdAt: r.createdAt.toISOString(),
+    decidedBy: r.decidedByName,
+    newRevision: r.newRevision,
+    queryId: r.queryId,
+  };
+}
+
+/** Everything the validation page shows for one order. Applies queue decisions on open queries first. */
+export async function orderValidationView(orderId: number): Promise<DvOrderView> {
+  await syncQueryDecisions(orderId).catch((e) => console.error('[drawing validation] sync', e));
+  const order = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, poNumber: true, client: true, state: true, project: true, endClient: true, scheme: true, createdAt: true } });
+  if (!order) throw new UserError('Order not found.');
+  const [settings, setup, { marks }, vals, reqs, overrides, gaFiles, queries] = await Promise.all([
+    loadDvSettings(),
+    prisma.orderSetup.findUnique({ where: { orderId }, select: { drawingsNeedClientApproval: true } }),
+    markContexts(orderId),
+    prisma.drawingValidation.findMany({ where: { orderId, deletedAt: null }, orderBy: { id: 'desc' } }),
+    prisma.drawingChangeRequest.findMany({ where: { orderId, deletedAt: null }, orderBy: { id: 'desc' } }),
+    prisma.drawingGateOverride.findMany({ where: { orderId, deletedAt: null }, orderBy: { id: 'desc' } }),
+    prisma.drawingFile.findMany({ where: { orderId, kind: 'FOR_APPROVAL', status: 'CURRENT' }, orderBy: { id: 'desc' } }),
+    prisma.drawingClientQuery.findMany({ where: { orderId, deletedAt: null }, orderBy: { id: 'desc' } }),
+  ]);
+  const g = await markGates([...marks.keys()].map((m) => ({ orderId, markNo: m })));
+  const markRows: DvMarkRow[] = [...marks.entries()]
+    .map(([m, c]) => {
+      const gate = g.get(`${orderId}|${m}`)!;
+      const v = vals.find((x) => x.unitKind === 'PART' && norm(x.markNo) === m);
+      const ov = overrides.find((o) => norm(o.markNo) === m);
+      return {
+        mark: m,
+        item: c.row?.itemLabel ?? null,
+        description: c.row?.description ?? c.current?.model?.member ?? null,
+        state: gate.state,
+        stateLabel: MARK_STATUS_LABEL[gate.state] + (gate.overridden ? ' (Admin override)' : ''),
+        drawing: c.current ? { ref: c.current.ref, drawingNo: c.current.drawingNo, revision: c.current.revision, url: drawingUrl(c.current) } : null,
+        approved: { drawingNo: c.approved?.drawingNo ?? null, revision: c.approvedRevision, url: c.approvedUrl },
+        approvedFix: c.approved,
+        data: c.data,
+        validation: valView(v),
+        requests: reqs.filter((r) => norm(r.markNo) === m).map(requestView),
+        override: ov ? { by: ov.byName, at: ov.createdAt.toISOString(), reason: ov.reason } : null,
+      };
+    })
+    .sort((a, b) => a.mark.localeCompare(b.mark, undefined, { numeric: true }));
+  const gas: DvGaRow[] = gaFiles.map((f) => {
+    const meta = (f.meta ?? {}) as { marks?: string[]; label?: string };
+    const gm = (meta.marks ?? []).map(norm);
+    const urls = new Map<string, string>();
+    for (const m of gm) {
+      const c = marks.get(m);
+      if (c?.approvedUrl && c.approved?.drawingNo && !urls.has(c.approved.drawingNo)) urls.set(c.approved.drawingNo, c.approvedUrl);
+    }
+    return {
+      itemKey: f.itemKey ?? `file:${f.id}`,
+      label: meta.label ?? f.drawingNo,
+      drawingNo: f.drawingNo,
+      revision: f.revision,
+      url: `/api/drawings/open?id=${f.id}`,
+      ref: `DF:${f.id}`,
+      marks: gm,
+      clientApproved: f.approvalStatus === 'APPROVED',
+      validation: valView(vals.find((x) => x.unitKind === 'GA' && x.drawingRef === `DF:${f.id}`)),
+      approvedUrls: [...urls.entries()].map(([drawingNo, url]) => ({ drawingNo, url })),
+    };
+  });
+  const threads = await prisma.orderMailThread.findMany({ where: { orderId }, select: { id: true, threadId: true, subject: true } });
+  const queryRows: DvQueryView[] = queries.map((q) => {
+    const t = threads.find((x) => x.id === q.mailThreadId);
+    const sug = (q.replyMapping as { suggestions?: ReplySuggestion[] } | null)?.suggestions ?? null;
+    return {
+      id: q.id,
+      status: q.status,
+      subject: q.subject,
+      body: q.body,
+      aiUsed: q.aiUsed,
+      requestIds: q.requestIds,
+      marks: [...new Set(reqs.filter((r) => q.requestIds.includes(r.id)).map((r) => r.markNo))],
+      approvedBy: q.approvedByName,
+      approvalRemark: q.approvalRemark,
+      thread: t ? { subject: t.subject, link: `https://mail.google.com/mail/u/0/#all/${t.threadId}` } : null,
+      sendResult: q.sendResult,
+      replyText: q.replyText,
+      suggestions: sug ? sug.map((s) => ({ ...s, mark: reqs.find((r) => r.id === s.requestId)?.markNo ?? '?' })) : null,
+      createdAt: q.createdAt.toISOString(),
+    };
+  });
+  return {
+    order: { id: order.id, poNumber: order.poNumber, client: order.client ?? clientLabel(order), project: projectRef(order), needsClientApproval: setup?.drawingsNeedClientApproval ?? null, gateApplies: gateApplies(order.createdAt, settings.gateFrom) },
+    marks: markRows,
+    gas,
+    queries: queryRows,
+    settings,
+  };
+}
+
+// ------------------------------------------------------------------ validate
+
+export async function validateDrawing(input: { orderId: number; unitKind: 'PART' | 'GA'; key: string; remarks?: unknown }, user: AuthUser) {
+  const remarks = String(input.remarks ?? '').trim().slice(0, 1000) || null;
+  const now = new Date();
+  if (input.unitKind === 'GA') {
+    const fileId = Number(input.key.replace(/^DF:/, ''));
+    const f = await prisma.drawingFile.findUnique({ where: { id: fileId } });
+    if (!f || f.orderId !== input.orderId || f.kind !== 'FOR_APPROVAL') throw new UserError('GA drawing not found on this order.');
+    if (f.status !== 'CURRENT') throw new UserError(`${f.drawingNo} ${f.revision} is superseded: validate the current revision.`);
+    return prisma.$transaction(async (tx) => {
+      const row = await tx.drawingValidation.create({
+        data: { orderId: input.orderId, unitKind: 'GA', itemKey: f.itemKey, drawingRef: `DF:${f.id}`, drawingNo: f.drawingNo, revision: f.revision, status: 'VALIDATED', remarks, validatedById: user.id, validatedByName: user.name, validatedAt: now, createdByName: user.name },
+      });
+      await log(tx, user, 'drawing_validations', row.id, 'VALIDATED (GA)', null, { drawingNo: f.drawingNo, revision: f.revision, remarks });
+      return { mark: null as string | null, drawingNo: f.drawingNo, revision: f.revision, by: user.name, at: now.toISOString() };
+    });
+  }
+  const mark = norm(input.key);
+  const { marks } = await markContexts(input.orderId);
+  const c = marks.get(mark);
+  if (!c?.current) throw new UserError(`Mark ${mark}: no generated part drawing yet – generate the part drawings first.`);
+  const open = await prisma.drawingChangeRequest.findFirst({ where: { orderId: input.orderId, markNo: mark, deletedAt: null, status: { in: ['PROPOSED', ...OPEN_ROUTE_B] } } });
+  if (open) throw new UserError(`Mark ${mark}: change request #${open.id} is open (${open.status.toLowerCase().replace(/_/g, ' ')}) – confirm, reject or resolve it first.`);
+  const cur = c.current;
+  return prisma.$transaction(async (tx) => {
+    const prev = await tx.drawingValidation.findFirst({ where: { orderId: input.orderId, unitKind: 'PART', markNo: mark, drawingRef: cur.ref, deletedAt: null }, orderBy: { id: 'desc' } });
+    if (prev?.status === 'VALIDATED') throw new UserError(`Mark ${mark} ${cur.drawingNo} Rev ${cur.revision} is already validated by ${prev.validatedByName}.`);
+    const data = { status: 'VALIDATED', remarks, validatedById: user.id, validatedByName: user.name, validatedAt: now, data: json(c.data), updatedAt: now };
+    const row = prev
+      ? await tx.drawingValidation.update({ where: { id: prev.id }, data })
+      : await tx.drawingValidation.create({ data: { ...data, orderId: input.orderId, unitKind: 'PART', markNo: mark, drawingRef: cur.ref, drawingNo: cur.drawingNo, revision: cur.revision, approvedDrawingNo: c.approved?.drawingNo ?? null, approvedFileId: c.row?.approved?.file?.id ?? null, createdByName: user.name } });
+    await log(tx, user, 'drawing_validations', row.id, 'VALIDATED', prev?.status ?? 'NONE', { mark, drawingNo: cur.drawingNo, revision: cur.revision, approved: c.approved?.drawingNo ?? null, remarks });
+    return { mark: mark as string | null, drawingNo: cur.drawingNo, revision: cur.revision, by: user.name, at: now.toISOString() };
+  });
+}
+
+/** Take a validation back (before a production card is made from it). */
+export async function undoValidation(validationId: number, reason: unknown, user: AuthUser) {
+  const why = String(reason ?? '').trim();
+  if (why.length < 3) throw new UserError('Give the reason.');
+  return prisma.$transaction(async (tx) => {
+    const v = await tx.drawingValidation.findUnique({ where: { id: validationId } });
+    if (!v || v.deletedAt || v.status !== 'VALIDATED') throw new UserError('Validation not found.');
+    await tx.drawingValidation.update({ where: { id: v.id }, data: { status: 'PENDING', validatedAt: null, validatedById: null, validatedByName: null, remarks: `Taken back: ${why}`.slice(0, 1000), updatedAt: new Date() } });
+    await log(tx, user, 'drawing_validations', v.id, 'status', `VALIDATED by ${v.validatedByName}`, `PENDING (taken back: ${why})`);
+    return { id: v.id };
+  });
+}
+
+// ------------------------------------------------------------------ Route A / B: change request
+
+async function cuttingState(orderId: number, mark: string) {
+  const [cut, cards] = await Promise.all([
+    prisma.$queryRaw<{ pcs: number }[]>(Prisma.sql`SELECT coalesce(sum(pieces), 0)::int AS pcs FROM production_entries WHERE order_id = ${orderId} AND operation IN ('CROPPING', 'SHEARING') AND upper(btrim(mark_no)) = ${mark}`),
+    prisma.$queryRaw<{ card_no: string }[]>(Prisma.sql`SELECT DISTINCT l.card_no FROM production_card_line l JOIN production_card c ON c.card_id = l.card_id JOIN daily_plan p ON p.plan_id = c.plan_id
+      WHERE l.order_id = ${orderId} AND upper(btrim(l.mark_no)) = ${mark} AND l.status = 'OPEN' AND p.status IN ('DRAFT', 'RELEASED')`),
+  ]);
+  return { cutPcs: cut[0]?.pcs ?? 0, openCards: cards.map((c) => c.card_no) };
+}
+
+/**
+ * Satya's modification on a part drawing. Structured fields (form) are used as given; a free-text comment
+ * without fields is read by AI (one call, cached). The route is decided by the rules only.
+ */
+export async function requestChange(input: { orderId: number; mark: string; comment: unknown; changes?: ChangeSet | null }, user: AuthUser) {
+  const comment = String(input.comment ?? '').trim().slice(0, 2000);
+  if (comment.length < 3) throw new UserError('Write the modification comment.');
+  const mark = norm(input.mark);
+  const settings = await loadDvSettings();
+  const { marks } = await markContexts(input.orderId);
+  const c = marks.get(mark);
+  if (!c?.current) throw new UserError(`Mark ${mark}: no generated part drawing yet.`);
+  const busy = await prisma.drawingChangeRequest.findFirst({ where: { orderId: input.orderId, markNo: mark, deletedAt: null, status: { in: ['PROPOSED', ...OPEN_ROUTE_B] } } });
+  if (busy) throw new UserError(`Mark ${mark}: change request #${busy.id} is still open (${busy.status.toLowerCase().replace(/_/g, ' ')}).`);
+  let changes: ChangeSet = input.changes ?? {};
+  let interpretedBy: 'FORM' | 'AI' = 'FORM';
+  let understood: string | null = null;
+  let aiCacheId: number | null = null;
+  if (!Object.keys(changes).length) {
+    const ai = await guardedAiCall<unknown>({ purpose: 'INTERPRET', input: { mark, data: c.data, comment }, prompt: interpretPrompt(mark, c.data, comment), schema: INTERPRET_SCHEMA, enabled: settings.aiInterpret });
+    if (!ai) throw new UserError('The comment could not be read automatically (AI off / unavailable): enter the changed values in the fields (section, length, holes, bends).');
+    const r = changeSetFromAi(c.data, ai.data);
+    changes = r.changes;
+    understood = r.understood || null;
+    interpretedBy = 'AI';
+    aiCacheId = ai.cacheId;
+  }
+  const after = applyChanges(c.data, changes);
+  const diff = fieldDiff(c.data, after);
+  if (!diff.length) throw new UserError(`Nothing changes on mark ${mark}${understood ? ` (understood: ${understood})` : ''}. Enter the new values in the fields.`);
+  const route = classifyRoute(c.data, after, c.approved, settings.lengthTolMm);
+  const checks = ruleChecks({ before: c.data, after, approved: c.approved, lengthTolMm: settings.lengthTolMm, bom: c.row ? { section: c.row.section, lengthMm: c.row.lengthMm } : null, cutting: await cuttingState(input.orderId, mark) });
+  return prisma.$transaction(async (tx) => {
+    const val = await tx.drawingValidation.findFirst({ where: { orderId: input.orderId, unitKind: 'PART', markNo: mark, drawingRef: c.current!.ref, deletedAt: null }, orderBy: { id: 'desc' } });
+    const v = val
+      ? await tx.drawingValidation.update({ where: { id: val.id }, data: { status: route.route === 'B' ? 'CLARIFICATION_AWAITED' : 'CHANGE_REQUESTED', validatedAt: null, validatedById: null, validatedByName: null, updatedAt: new Date() } })
+      : await tx.drawingValidation.create({ data: { orderId: input.orderId, unitKind: 'PART', markNo: mark, drawingRef: c.current!.ref, drawingNo: c.current!.drawingNo, revision: c.current!.revision, approvedDrawingNo: c.approved?.drawingNo ?? null, approvedFileId: c.row?.approved?.file?.id ?? null, status: route.route === 'B' ? 'CLARIFICATION_AWAITED' : 'CHANGE_REQUESTED', data: json(c.data), createdByName: user.name } });
+    const req = await tx.drawingChangeRequest.create({
+      data: {
+        orderId: input.orderId,
+        markNo: mark,
+        validationId: v.id,
+        comment,
+        route: route.route,
+        routeReasons: json({ reasons: route.reasons, understood }),
+        interpretedBy,
+        aiCacheId,
+        beforeData: json(c.data),
+        afterData: json(after),
+        diff: json(diff),
+        checks: json(checks),
+        status: route.route === 'B' ? 'ROUTE_B_OPEN' : 'PROPOSED',
+        createdById: user.id,
+        createdByName: user.name,
+      },
+    });
+    await log(tx, user, 'drawing_change_requests', req.id, 'ALL_FIELDS', 'NONE (New Record)', { mark, route: route.route, reasons: route.reasons, interpretedBy, diff, comment });
+    return { id: req.id, route: route.route, reasons: route.reasons, diff, checks, understood };
+  });
+}
+
+/** Route A: Satya confirms the proposal -> next revision (letter), the old one superseded. */
+export async function confirmRouteA(requestId: number, user: AuthUser) {
+  const r = await prisma.drawingChangeRequest.findUnique({ where: { id: requestId } });
+  if (!r || r.deletedAt) throw new UserError('Change request not found.');
+  if (r.route !== 'A' || r.status !== 'PROPOSED') throw new UserError(`Request #${r.id} is ${r.route === 'B' ? 'a client query (Route B)' : r.status.toLowerCase()}: it cannot be confirmed here.`);
+  const settings = await loadDvSettings();
+  const { marks } = await markContexts(r.orderId);
+  const c = marks.get(r.markNo);
+  if (!c?.current) throw new UserError(`Mark ${r.markNo}: the drawing is no longer on file.`);
+  const before = r.beforeData as unknown as DrawingData;
+  const after = r.afterData as unknown as DrawingData;
+  // Re-check with today's approved data: a value fixed by the approved drawing is never changed in Route A.
+  const again = classifyRoute(before, after, c.approved, settings.lengthTolMm);
+  if (again.route === 'B') {
+    await prisma.$transaction(async (tx) => {
+      await tx.drawingChangeRequest.update({ where: { id: r.id }, data: { route: 'B', status: 'ROUTE_B_OPEN', routeReasons: json({ ...((r.routeReasons as object) ?? {}), reasons: again.reasons }), updatedAt: new Date() } });
+      if (r.validationId) await tx.drawingValidation.update({ where: { id: r.validationId }, data: { status: 'CLARIFICATION_AWAITED', updatedAt: new Date() } });
+      await log(tx, user, 'drawing_change_requests', r.id, 'route', 'A', `B (refused in Route A: ${again.reasons.join('; ')})`);
+    });
+    throw new UserError(`Refused in Route A – moved to Route B (client query): ${again.reasons.join('; ')}`);
+  }
+  const rev = await issueRevision(r.orderId, r.markNo, c, after, `Rev by Satya's modification #${r.id}: ${r.comment}`.slice(0, 300), user);
+  await prisma.$transaction(async (tx) => {
+    await tx.drawingChangeRequest.update({ where: { id: r.id }, data: { status: 'CONFIRMED', decidedByName: user.name, decidedAt: new Date(), newDrawingFileId: rev.fileId, newRevision: rev.revision, updatedAt: new Date() } });
+    await log(tx, user, 'drawing_change_requests', r.id, 'status', 'PROPOSED', `CONFIRMED – ${rev.drawingNo} Rev ${rev.revision} (file #${rev.fileId})`);
+  });
+  return rev;
+}
+
+export async function rejectRequest(requestId: number, reason: unknown, user: AuthUser) {
+  const why = String(reason ?? '').trim();
+  if (why.length < 3) throw new UserError('Give the reason.');
+  return prisma.$transaction(async (tx) => {
+    const r = await tx.drawingChangeRequest.findUnique({ where: { id: requestId } });
+    if (!r || r.deletedAt) throw new UserError('Change request not found.');
+    if (!['PROPOSED', 'ROUTE_B_OPEN'].includes(r.status)) throw new UserError(`Request #${r.id} is ${r.status.toLowerCase().replace(/_/g, ' ')}: it cannot be withdrawn now.`);
+    await tx.drawingChangeRequest.update({ where: { id: r.id }, data: { status: 'CANCELLED', decidedByName: user.name, decidedAt: new Date(), updatedAt: new Date() } });
+    if (r.validationId) await tx.drawingValidation.update({ where: { id: r.validationId }, data: { status: 'PENDING', updatedAt: new Date() } });
+    await log(tx, user, 'drawing_change_requests', r.id, 'status', r.status, `CANCELLED: ${why}`);
+    return { id: r.id };
+  });
+}
+
+// ------------------------------------------------------------------ new revision
+
+async function issueRevision(orderId: number, mark: string, c: MarkContext, after: DrawingData, note: string, user: AuthUser) {
+  if (!s3Configured) throw new UserError('File storage (S3) is not configured on the server.');
+  const cur = c.current!;
+  const order = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, poNumber: true, docketNo: true, client: true, state: true, project: true, endClient: true, scheme: true, galvSpec: true } });
+  if (!order) throw new UserError('Order not found.');
+  const base = `CB/${order.docketNo ?? `ORD-${order.id}`}/PD`;
+  const drawingNo = `${base}/P-${mark.replace(/\s+/g, '')}`;
+  // Letter after the highest revision of this mark's drawing (0 / batch sheet -> A).
+  const own = await prisma.drawingFile.findMany({ where: { orderId, kind: 'PRODUCTION', drawingNo }, select: { revision: true } });
+  const letters = [cur.revision, ...own.map((o) => o.revision)].filter((x) => /^[A-Z]+$/i.test(x)).map((x) => x.toUpperCase()).sort((a, b) => a.length - b.length || a.localeCompare(b));
+  const revision = nextRevisionLetter(letters.length ? letters[letters.length - 1] : cur.revision);
+  const parentNo = c.row?.approved?.drawingNo ?? c.row?.approvedNo ?? c.approved?.drawingNo ?? null;
+  const refs = await approvedRefs([parentNo], orderId);
+  const pr = parentNo ? refs.get(drawingKey(parentNo)) : undefined;
+  const ctx: DrawingContext = {
+    company: COMPANY,
+    poNumber: order.poNumber,
+    client: order.client ?? clientLabel(order),
+    projectRef: projectRef(order),
+    state: order.state ?? null,
+    parent: pr ? { drawingNo: pr.drawingNo, revision: pr.revision, approvalRef: approvalRefText(pr), available: pr.state === 'AVAILABLE' } : { drawingNo: parentNo, revision: null, approvalRef: null, available: false },
+    finish: order.galvSpec || 'Hot-dip galvanised',
+    date: new Date().toISOString().slice(0, 10),
+    preparedBy: user.name,
+  };
+  const row = c.row;
+  const prevModel = cur.model;
+  const qty = row?.totalQty ?? prevModel?.totalQty ?? 0;
+  const line: DraftBomLine = {
+    mark: row?.approved?.mark ?? row?.markNo ?? prevModel?.mark ?? mark,
+    member: row?.description ?? prevModel?.member ?? mark,
+    item: row?.itemLabel ?? prevModel?.item ?? '',
+    section: after.section ?? '',
+    kgPerM: null,
+    lengthMm: after.lengthMm,
+    qtyPerSet: row?.qtyPerSet ?? prevModel?.qtyPerSet ?? 0,
+    unitWtKg: null,
+    wtPerSetKg: null,
+    totalQty: qty,
+    totalWtKg: null,
+    category: 'STRUCTURE',
+    group: row?.itemLabel ?? prevModel?.item ?? '',
+    basis: `${row ? `Order BOM line ${row.rowNo}` : prevModel?.basis ?? 'Order BOM'}${parentNo ? ` · approved drawing ${parentNo}` : ''} · Rev ${revision}: ${note}`,
+    confidence: 1,
+    flags: [],
+  };
+  const sets = row?.sets ?? prevModel?.sets ?? (line.qtyPerSet ? Math.round((qty / line.qtyPerSet) * 1000) / 1000 : 1);
+  const bom: DraftBom = { template: 'AI_TAKEOFF', sets, lines: [line], wtPerSetKg: 0, totalWtKg: 0, openPoints: [] };
+  const [model] = buildPartModels(bom, base, () => ({ drawingNo, rev: revision, status: 'DRAFT' }), ctx);
+  if (!model) throw new UserError('The part drawing could not be built.');
+  model.assemblyDrawingNo = prevModel?.assemblyDrawingNo ?? 'none (order BOM, no item drawing yet)';
+  model.operations = [...model.operations, ...featureOperations(after)];
+  model.toConfirm = model.toConfirm.filter((t) => !(after.holes && /hole/i.test(t)) && !(after.bends && /bend/i.test(t)));
+  const one = await PDFDocument.load(await renderGeneratedDrawingPdf(model));
+  const bytes = Buffer.from(await one.save());
+  const fileName = `${drawingNo.replace(/\//g, '_')}_Rev${revision}.pdf`;
+  const key = await archiveFile(`drawing-files/order-${orderId}`, fileName, bytes, 'application/pdf');
+  if (!key) throw new UserError('File storage is not configured on the server.');
+  const saved = await saveDrawingFile(
+    { kind: 'PRODUCTION', orderId, approvedDrawingId: null, drawingNo, basisDrawingNo: parentNo, revision, sheet: null, marks: [mark], fileName, s3Key: key, mimeType: 'application/pdf', sizeBytes: bytes.length, source: 'GENERATED', orderDocumentId: null },
+    user,
+  );
+  await prisma.$transaction(async (tx) => {
+    await tx.drawingFile.update({ where: { id: saved.id }, data: { meta: json({ pageMarks: [mark], revisionNote: note, supersedes: cur.ref }) } });
+    // The mark's previous drawing is superseded for this mark (a batch sheet stays current for its other marks).
+    if (cur.kind === 'GD') {
+      await tx.generatedDrawing.update({ where: { id: cur.id }, data: { status: 'SUPERSEDED', supersededAt: new Date() } });
+      await log(tx, user, 'generated_drawings', cur.id, 'status', 'CURRENT', `SUPERSEDED by ${drawingNo} Rev ${revision} (file #${saved.id})`);
+    }
+    const olds = await tx.drawingValidation.findMany({ where: { orderId, unitKind: 'PART', markNo: mark, deletedAt: null, status: { not: 'SUPERSEDED' } } });
+    for (const o of olds) {
+      await tx.drawingValidation.update({ where: { id: o.id }, data: { status: 'SUPERSEDED', updatedAt: new Date() } });
+      await log(tx, user, 'drawing_validations', o.id, 'status', o.status, `SUPERSEDED by ${drawingNo} Rev ${revision}`);
+    }
+    const nv = await tx.drawingValidation.create({ data: { orderId, unitKind: 'PART', markNo: mark, drawingRef: `DF:${saved.id}`, drawingNo, revision, approvedDrawingNo: parentNo, approvedFileId: c.row?.approved?.file?.id ?? null, status: 'PENDING', data: json(after), createdByName: user.name } });
+    await log(tx, user, 'drawing_validations', nv.id, 'ALL_FIELDS', 'NONE (New Record)', { mark, drawingNo, revision, supersedes: `${cur.drawingNo} Rev ${cur.revision} (${cur.ref})`, note });
+  });
+  return { fileId: saved.id, drawingNo, revision, mark };
+}
+
+// ------------------------------------------------------------------ Route B: query letter
+
+/** Consolidate every open Route B request of the order (not yet in a letter) into one draft letter. */
+export async function draftClientQuery(orderId: number, user: AuthUser) {
+  const settings = await loadDvSettings();
+  const reqs = await prisma.drawingChangeRequest.findMany({ where: { orderId, route: 'B', status: 'ROUTE_B_OPEN', deletedAt: null }, orderBy: { id: 'asc' } });
+  if (!reqs.length) throw new UserError('No open client query (Route B) on this order.');
+  const order = await prisma.order.findUnique({ where: { id: orderId }, select: { poNumber: true, client: true, state: true, project: true, endClient: true, scheme: true, docketNo: true } });
+  if (!order) throw new UserError('Order not found.');
+  const vals = await prisma.drawingValidation.findMany({ where: { id: { in: reqs.map((r) => r.validationId).filter((x): x is number => !!x) } }, select: { id: true, approvedDrawingNo: true } });
+  const header = { poNumber: order.poNumber, client: order.client ?? clientLabel(order), project: projectRef(order), docketNo: order.docketNo };
+  const items: QueryItem[] = reqs.map((r) => ({ requestId: r.id, mark: r.markNo, approvedDrawingNo: vals.find((v) => v.id === r.validationId)?.approvedDrawingNo ?? null, comment: r.comment, diff: (r.diff as unknown as DiffRow[]) ?? [], reasons: ((r.routeReasons as { reasons?: string[] } | null)?.reasons ?? []) }));
+  let body = plainQueryLetter(header, items);
+  let aiUsed = false;
+  if (items.length > 1) {
+    const ai = await guardedAiCall<{ body?: string }>({ purpose: 'CONSOLIDATE', input: { header, items }, prompt: consolidatePrompt(header, items), schema: CONSOLIDATE_SCHEMA, enabled: settings.aiInterpret });
+    if (ai?.data?.body && ai.data.body.trim().length > 40) {
+      body = ai.data.body.trim().slice(0, 8000);
+      aiUsed = true;
+    }
+  }
+  return prisma.$transaction(async (tx) => {
+    const q = await tx.drawingClientQuery.create({ data: { orderId, requestIds: reqs.map((r) => r.id), subject: querySubject(header), body, aiUsed, status: 'DRAFT', createdByName: user.name } });
+    await tx.drawingChangeRequest.updateMany({ where: { id: { in: reqs.map((r) => r.id) } }, data: { status: 'IN_QUERY', queryId: q.id, updatedAt: new Date() } });
+    await log(tx, user, 'drawing_client_queries', q.id, 'ALL_FIELDS', 'NONE (New Record)', { requests: reqs.map((r) => r.id), aiUsed, subject: q.subject });
+    return { id: q.id, requests: reqs.length, aiUsed };
+  });
+}
+
+export async function editQuery(queryId: number, input: { subject?: unknown; body?: unknown }, user: AuthUser) {
+  const q = await prisma.drawingClientQuery.findUnique({ where: { id: queryId } });
+  if (!q || q.deletedAt) throw new UserError('Query not found.');
+  if (!['DRAFT', 'REJECTED'].includes(q.status)) throw new UserError(`The letter is ${q.status.toLowerCase().replace(/_/g, ' ')}: it cannot be edited.`);
+  const subject = String(input.subject ?? q.subject).trim().slice(0, 300) || q.subject;
+  const body = String(input.body ?? q.body).trim().slice(0, 8000) || q.body;
+  await prisma.$transaction(async (tx) => {
+    await tx.drawingClientQuery.update({ where: { id: q.id }, data: { subject, body, updatedAt: new Date() } });
+    await log(tx, user, 'drawing_client_queries', q.id, 'body', q.body, body);
+  });
+  return { id: q.id };
+}
+
+/** Send the letter to Puja's approval queue (controls module). */
+export async function submitQuery(queryId: number, user: AuthUser) {
+  const q = await prisma.drawingClientQuery.findUnique({ where: { id: queryId } });
+  if (!q || q.deletedAt) throw new UserError('Query not found.');
+  if (!['DRAFT', 'REJECTED'].includes(q.status)) throw new UserError(`The letter is already ${q.status.toLowerCase().replace(/_/g, ' ')}.`);
+  const order = await prisma.order.findUnique({ where: { id: q.orderId }, select: { poNumber: true, client: true } });
+  const item = await submitForApproval(
+    {
+      source: SOURCE,
+      approvalType: 'DRAWING_QUERY',
+      title: `Drawing clarification to client – PO ${order?.poNumber ?? q.orderId} (${q.requestIds.length} point(s))`,
+      detail: q.body.slice(0, 2000),
+      refTable: REF_TABLE,
+      refId: q.id,
+      orderId: q.orderId,
+      party: order?.client ?? null,
+      href: `/factory/drawing-validation?order=${q.orderId}`,
+    },
+    user,
+  );
+  await prisma.$transaction(async (tx) => {
+    await tx.drawingClientQuery.update({ where: { id: q.id }, data: { status: 'PENDING_APPROVAL', approvalItemId: item.id, approvalRemark: null, updatedAt: new Date() } });
+    await log(tx, user, 'drawing_client_queries', q.id, 'status', q.status, `PENDING_APPROVAL (approval queue item #${item.id})`);
+  });
+  return { id: q.id, approvalItemId: item.id };
+}
+
+/**
+ * Puja's decision from the approval queue. Approved = the letter is put as a DRAFT on the order's mail
+ * thread (auto-send OFF: logged "would send", never mailed) and the marks become "Clarification awaited";
+ * rejected = back to draft with her remark. Idempotent.
+ */
+export async function applyQueryDecision(queryId: number, approve: boolean, remark: string | null, by: { id: number; name: string } | null) {
+  const settings = await loadDvSettings();
+  return prisma.$transaction(async (tx) => {
+    const q = await tx.drawingClientQuery.findUnique({ where: { id: queryId } });
+    if (!q || q.status !== 'PENDING_APPROVAL') return null;
+    if (!approve) {
+      await tx.drawingClientQuery.update({ where: { id: q.id }, data: { status: 'REJECTED', approvalRemark: remark, updatedAt: new Date() } });
+      await log(tx, by, 'drawing_client_queries', q.id, 'status', 'PENDING_APPROVAL', `REJECTED by ${by?.name ?? 'approver'}${remark ? `: ${remark}` : ''}`);
+      return 'Letter sent back to draft.';
+    }
+    const threads = await tx.orderMailThread.findMany({ where: { orderId: q.orderId, removed: false }, orderBy: [{ lastDate: 'desc' }] });
+    const thread = threads.find((t) => t.category === 'Drawings') ?? threads.find((t) => t.category === 'PO/Order') ?? threads[0] ?? null;
+    // Auto-send is OFF by default (and no outbound mail is sent from here in any case): draft only.
+    const sendResult = thread ? (settings.autoSend ? 'WOULD_SEND (auto-send on – mail not wired, draft only)' : 'WOULD_SEND (auto-send off – draft on the thread)') : 'NO_THREAD (no mail thread mapped to the order – send the letter by hand)';
+    await tx.drawingClientQuery.update({ where: { id: q.id }, data: { status: 'DRAFT_ON_THREAD', approvedByName: by?.name ?? null, approvedAt: new Date(), approvalRemark: remark, mailThreadId: thread?.id ?? null, sendResult, updatedAt: new Date() } });
+    await tx.drawingChangeRequest.updateMany({ where: { id: { in: q.requestIds }, status: 'IN_QUERY' }, data: { status: 'CLARIFICATION_AWAITED', updatedAt: new Date() } });
+    await log(tx, by, 'drawing_client_queries', q.id, 'status', 'PENDING_APPROVAL', `DRAFT_ON_THREAD – approved by ${by?.name ?? 'approver'}; ${sendResult}${thread ? `; thread ${thread.threadId}` : ''}`);
+    return `Letter approved – ${sendResult}.`;
+  });
+}
+
+/** Apply queue decisions taken on the approval queue / WhatsApp link (read back, idempotent). */
+export async function syncQueryDecisions(orderId: number | null = null) {
+  const open = await prisma.drawingClientQuery.findMany({ where: { status: 'PENDING_APPROVAL', deletedAt: null, ...(orderId ? { orderId } : {}) }, select: { id: true } });
+  for (const q of open) {
+    const d = await queueItemDecision(SOURCE, REF_TABLE, q.id);
+    if (!d || d.status === 'PENDING') continue;
+    await applyQueryDecision(q.id, d.status === 'APPROVED', d.remark, d.by ? { id: 0, name: d.by } : null);
+  }
+}
+
+/** The client's reply (pasted): AI suggests which query it answers and how (a person confirms each). */
+export async function recordClientReply(queryId: number, replyRaw: unknown, user: AuthUser) {
+  const reply = String(replyRaw ?? '').trim().slice(0, 20000);
+  if (reply.length < 5) throw new UserError('Paste the client\'s reply.');
+  const q = await prisma.drawingClientQuery.findUnique({ where: { id: queryId } });
+  if (!q || q.deletedAt) throw new UserError('Query not found.');
+  if (!['DRAFT_ON_THREAD', 'SENT', 'REPLIED'].includes(q.status)) throw new UserError(`The letter is ${q.status.toLowerCase().replace(/_/g, ' ')}: the reply can be entered after Puja approves it.`);
+  const settings = await loadDvSettings();
+  const reqs = await prisma.drawingChangeRequest.findMany({ where: { id: { in: q.requestIds } } });
+  const items = reqs.map((r) => ({ requestId: r.id, mark: r.markNo, before: r.beforeData as unknown as DrawingData, proposed: r.afterData as unknown as DrawingData, comment: r.comment }));
+  const ai = await guardedAiCall<unknown>({ purpose: 'MAP_REPLY', input: { items, reply }, prompt: mapReplyPrompt(items, reply), schema: MAP_REPLY_SCHEMA, enabled: settings.aiInterpret });
+  const suggestions = replySuggestions(items, ai?.data ?? null);
+  await prisma.$transaction(async (tx) => {
+    await tx.drawingClientQuery.update({ where: { id: q.id }, data: { status: 'REPLIED', replyText: reply, replyAt: new Date(), replyMapping: json({ suggestions, ai: !!ai }), updatedAt: new Date() } });
+    await log(tx, user, 'drawing_client_queries', q.id, 'reply_text', q.replyText, { reply: reply.slice(0, 2000), aiMapped: !!ai, suggestions: suggestions.map((s) => ({ id: s.requestId, decision: s.decision })) });
+  });
+  return { id: q.id, aiMapped: !!ai, suggestions };
+}
+
+/**
+ * A person confirms the client's answer for one request: ACCEPTED / MODIFIED = the next revision with the
+ * agreed values (the client may change approved-drawing values); REJECTED = the drawing stays, validate it
+ * again. The request is resolved; the letter is resolved when all its points are.
+ */
+export async function resolveFromReply(input: { requestId: number; decision: unknown; changes?: ChangeSet | null; note?: unknown }, user: AuthUser) {
+  const decision = String(input.decision ?? '').toUpperCase();
+  if (!['ACCEPTED', 'MODIFIED', 'REJECTED'].includes(decision)) throw new UserError('Choose: accepted, modified (with values) or rejected.');
+  const r = await prisma.drawingChangeRequest.findUnique({ where: { id: input.requestId } });
+  if (!r || r.deletedAt) throw new UserError('Request not found.');
+  if (r.route !== 'B' || r.status !== 'CLARIFICATION_AWAITED') throw new UserError(`Request #${r.id} is not awaiting the client (${r.status.toLowerCase().replace(/_/g, ' ')}).`);
+  const q = r.queryId ? await prisma.drawingClientQuery.findUnique({ where: { id: r.queryId } }) : null;
+  if (!q?.replyText) throw new UserError('Enter the client\'s reply on the letter first.');
+  const before = r.beforeData as unknown as DrawingData;
+  const after = decision === 'ACCEPTED' ? (r.afterData as unknown as DrawingData) : decision === 'MODIFIED' ? applyChanges(before, input.changes ?? {}) : before;
+  if (decision === 'MODIFIED' && !fieldDiff(before, after).length) throw new UserError('Enter the values the client gave.');
+  const note = String(input.note ?? '').trim().slice(0, 300);
+  let rev: Awaited<ReturnType<typeof issueRevision>> | null = null;
+  if (decision !== 'REJECTED') {
+    const { marks } = await markContexts(r.orderId);
+    const c = marks.get(r.markNo);
+    if (!c?.current) throw new UserError(`Mark ${r.markNo}: the drawing is no longer on file.`);
+    rev = await issueRevision(r.orderId, r.markNo, c, after, `as per client reply to letter #${q.id}${note ? ` – ${note}` : ''}`, user);
+  }
+  await prisma.$transaction(async (tx) => {
+    await tx.drawingChangeRequest.update({ where: { id: r.id }, data: { status: 'RESOLVED', clientAnswer: `${decision}${note ? `: ${note}` : ''}`, afterData: json(after), diff: json(fieldDiff(before, after)), decidedByName: user.name, decidedAt: new Date(), newDrawingFileId: rev?.fileId ?? null, newRevision: rev?.revision ?? null, updatedAt: new Date() } });
+    if (decision === 'REJECTED' && r.validationId) await tx.drawingValidation.update({ where: { id: r.validationId }, data: { status: 'PENDING', updatedAt: new Date() } });
+    await log(tx, user, 'drawing_change_requests', r.id, 'status', 'CLARIFICATION_AWAITED', `RESOLVED – client ${decision.toLowerCase()}${rev ? `; ${rev.drawingNo} Rev ${rev.revision}` : '; drawing unchanged, validate again'}`);
+    const left = await tx.drawingChangeRequest.count({ where: { queryId: q.id, status: { not: 'RESOLVED' }, deletedAt: null } });
+    if (!left) {
+      await tx.drawingClientQuery.update({ where: { id: q.id }, data: { status: 'RESOLVED', updatedAt: new Date() } });
+      await log(tx, user, 'drawing_client_queries', q.id, 'status', q.status, 'RESOLVED (every point answered)');
+    }
+  });
+  return { requestId: r.id, decision, revision: rev?.revision ?? null, drawingNo: rev?.drawingNo ?? null };
+}
+
+// ------------------------------------------------------------------ Admin override
+
+export async function setGateOverride(input: { orderId: number; mark: string; reason: unknown; remove?: boolean }, user: AuthUser) {
+  if (user.role !== 'Admin') throw new UserError('Only an Admin can override the drawing validation gate.');
+  const mark = norm(input.mark);
+  const reason = String(input.reason ?? '').trim().slice(0, 500);
+  if (reason.length < 5) throw new UserError('Give the override reason.');
+  return prisma.$transaction(async (tx) => {
+    const cur = await tx.drawingGateOverride.findFirst({ where: { orderId: input.orderId, markNo: mark, deletedAt: null } });
+    if (input.remove) {
+      if (!cur) throw new UserError('No override on this mark.');
+      await tx.drawingGateOverride.update({ where: { id: cur.id }, data: { deletedAt: new Date() } });
+      await log(tx, user, 'drawing_gate_overrides', cur.id, 'deleted_at', `override by ${cur.byName}: ${cur.reason}`, `REMOVED: ${reason}`);
+      return { mark, removed: true };
+    }
+    if (cur) throw new UserError(`Mark ${mark} is already overridden by ${cur.byName}.`);
+    const o = await tx.drawingGateOverride.create({ data: { orderId: input.orderId, markNo: mark, reason, byId: user.id, byName: user.name } });
+    await log(tx, user, 'drawing_gate_overrides', o.id, 'DRAWING VALIDATION OVERRIDE', 'NONE (New Record)', { orderId: input.orderId, mark, reason });
+    return { mark, removed: false };
+  });
+}
+
+// ------------------------------------------------------------------ stamped PDFs
+
+async function validationsFor(orderId: number, refs: string[]) {
+  const rows = await prisma.drawingValidation.findMany({ where: { orderId, drawingRef: { in: refs }, deletedAt: null }, orderBy: { id: 'desc' } });
+  return rows;
+}
+
+const vInfo = (v: { status: string; validatedByName: string | null; validatedAt: Date | null; remarks: string | null } | undefined) => (v ? { status: v.status, by: v.validatedByName, at: v.validatedAt, remarks: v.remarks } : null);
+
+/** Factory stamp on a generated drawing file (part batch / per-mark revision / GA). Other files unchanged. */
+export async function stampDrawingFile(fileId: number, bytes: Uint8Array): Promise<Uint8Array> {
+  const f = await prisma.drawingFile.findUnique({ where: { id: fileId }, select: { id: true, kind: true, source: true, orderId: true, marks: true, meta: true, approvalStatus: true, status: true } });
+  if (!f || !f.orderId || f.source !== 'GENERATED' || !['PRODUCTION', 'FOR_APPROVAL'].includes(f.kind)) return bytes;
+  const ref = `DF:${f.id}`;
+  const vals = await validationsFor(f.orderId, [ref]);
+  if (f.kind === 'FOR_APPROVAL') {
+    const setup = await prisma.orderSetup.findUnique({ where: { orderId: f.orderId }, select: { drawingsNeedClientApproval: true } });
+    const v = vals.find((x) => x.unitKind === 'GA');
+    const st = f.status === 'SUPERSEDED' ? factoryStamp({ kind: 'GA', needsClientApproval: null, clientApproved: false, validation: { status: 'SUPERSEDED', by: null, at: null, remarks: null } }) : factoryStamp({ kind: 'GA', needsClientApproval: setup?.drawingsNeedClientApproval ?? null, clientApproved: f.approvalStatus === 'APPROVED', validation: vInfo(v) });
+    return applyFactoryStamps(bytes, () => st);
+  }
+  const marks = String(f.marks ?? '').split(',').map(norm).filter(Boolean);
+  const pm = pageMarksOf(f.meta);
+  const byMark = new Map<string, FactoryStamp>();
+  for (const m of marks) byMark.set(m, factoryStamp({ kind: 'PART', needsClientApproval: null, clientApproved: true, validation: vInfo(vals.find((x) => x.unitKind === 'PART' && norm(x.markNo) === m)) }));
+  if (pm) return applyFactoryStamps(bytes, (i) => (pm[i] ? (byMark.get(pm[i]) ?? factoryStamp({ kind: 'PART', needsClientApproval: null, clientApproved: true, validation: null })) : null));
+  // No page map (older batch file): approved only when every mark on it is validated.
+  const all = [...byMark.values()];
+  const st = all.length && all.every((s) => s.kind === 'APPROVED') ? all[0] : factoryStamp({ kind: 'PART', needsClientApproval: null, clientApproved: true, validation: null });
+  return applyFactoryStamps(bytes, () => st);
+}
+
+/** Factory stamp on a drawing-capture generated part drawing (generated_drawings). */
+export async function stampGeneratedDrawing(id: number, bytes: Uint8Array): Promise<Uint8Array> {
+  const d = await prisma.generatedDrawing.findUnique({ where: { id }, select: { id: true, orderId: true, kind: true, markNo: true, status: true } });
+  if (!d?.orderId || d.kind !== 'PART' || !d.markNo) return bytes;
+  const v = (await validationsFor(d.orderId, [`GD:${d.id}`])).find((x) => x.unitKind === 'PART');
+  const st = factoryStamp({ kind: 'PART', needsClientApproval: null, clientApproved: true, validation: d.status === 'SUPERSEDED' ? { status: 'SUPERSEDED', by: null, at: null, remarks: null } : vInfo(v) });
+  return applyFactoryStamps(bytes, () => st);
+}

@@ -27,6 +27,7 @@ import { checkOther, checkSplit, parseEntryHeader, sourceFromBar, validationGate
 import { MANUAL_LABEL } from '@/lib/planning/dailyEntry';
 import { CUT_STAGES, entryUrl, markStages, orderRoute, parseRouteEdit, PRIORITY_LABEL, readyQty, stageLabel, STAGE_ORDER, stockMissing } from '@/lib/planning/prodStages';
 import { orderPriorities, priorityRows, type OrderPriority } from './priority';
+import { markGates } from '@/modules/drawingValidation/server/service';
 import type { BarStock, CardLineView, CardView, DayReport, EntryLine, EntryMachine, ExceptionRow, MarkStageRow, PlanOptions, PlanSection, PlanView } from '../dailyPlanTypes';
 
 // Daily Plan -> production card -> entry per machine (Puja's build guide 01-12-2026).
@@ -329,7 +330,21 @@ export async function generateCards(planId: number, user: AuthUser, opts: { gene
       const orderIds = new Set<number>();
       for (const pl of plan.lines) {
         const { lines: dem } = await openDemand(tx, pl.sectionKey, pl.barLengthMm, planId, prio);
-        const avail = dem.map((d) => ({ ...d, open: d.open - (taken.get(d.key) ?? 0) })).filter((d) => d.open > 0);
+        let avail = dem.map((d) => ({ ...d, open: d.open - (taken.get(d.key) ?? 0) })).filter((d) => d.open > 0);
+        // Drawing validation gate (spec section 2): no card for a mark until Satya has validated its drawing
+        // (and no client query is open on it); an Admin override per mark lets it through (logged there).
+        const gates = await markGates(avail.map((d) => ({ orderId: d.orderId, markNo: d.markNo })), tx);
+        const held = avail.filter((d) => gates.get(`${d.orderId}|${upper(d.markNo)}`)?.ok === false);
+        if (held.length) {
+          const seen = new Set<string>();
+          for (const d of held) {
+            const k = `${d.orderId}|${upper(d.markNo)}`;
+            if (seen.has(k)) continue;
+            seen.add(k);
+            warnings.push(`Line ${pl.lineNo} ${d.poNumber}: ${gates.get(k)!.reason}`);
+          }
+          avail = avail.filter((d) => !held.includes(d));
+        }
         const cut = planBars(pl.barLengthMm, pl.qtyBars, avail, s);
         const label = pl.sectionLabel ?? pl.sectionKey;
         if (!avail.length) warnings.push(`Line ${pl.lineNo} ${label}: no open BOM balance.`);
@@ -539,6 +554,12 @@ export async function releasePlan(planId: number, user: AuthUser, overrideReason
     const gaps = await cardDrawingGaps(plan.cards.map((c) => c.id), tx);
     const blocked = plan.cards.filter((c) => gaps.has(c.id) && !c.drawingOverrideAt);
     if (blocked.length) throw new UserError(`${NOT_AVAILABLE} – ${blocked.map((c) => `${c.cardNo}: ${gaps.get(c.id)!.slice(0, 3).join(', ')}${gaps.get(c.id)!.length > 3 ? ' …' : ''}`).join('; ')}. Upload the approved sheet, or an Admin overrides the card with a reason.`);
+    // Drawing validation gate per mark (spec section 2): a mark whose drawing lost its validation (new
+    // revision, client query opened) after the cards were made blocks the release; Admin overrides per mark.
+    const cardLines = await tx.planCardLine.findMany({ where: { cardId: { in: plan.cards.map((c) => c.id) } }, select: { cardNo: true, orderId: true, markNo: true } });
+    const dGates = await markGates(cardLines.map((l) => ({ orderId: l.orderId, markNo: l.markNo })), tx);
+    const dBlocked = [...new Set(cardLines.filter((l) => dGates.get(`${l.orderId}|${upper(l.markNo)}`)?.ok === false).map((l) => `${l.cardNo}: ${dGates.get(`${l.orderId}|${upper(l.markNo)}`)!.reason}`))];
+    if (dBlocked.length) throw new UserError(`Drawing not validated – ${dBlocked.slice(0, 4).join(' ')}${dBlocked.length > 4 ? ` (+${dBlocked.length - 4} more)` : ''}`);
     const gate = validationGate(plan.cards.map((c) => ({ cardNo: c.cardNo, validatedAt: c.validatedAt })), user.role, overrideReason);
     if (gate.error) throw new UserError(gate.error);
     const now = new Date();

@@ -142,6 +142,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: 'scrap', label: 'Scrap', icon: Archive, href: '/factory/scrap', sub: 'Material' },
       { key: 'stock-trace', label: 'Stock Traceability & Stock Take', icon: ListChecks, href: '/stores/traceability', sub: 'Material' },
       { key: 'part-drawings', label: 'Part & Approved Drawings', icon: DraftingCompass, href: '/production/drawings', sub: 'Production cards' },
+      { key: 'drawing-validation', label: 'Drawing Validation (Satya)', icon: DraftingCompass, href: '/factory/drawing-validation', sub: 'Production cards' },
       { key: 'production-daily', label: 'Production Entry', icon: Smartphone, href: '/production/daily', sub: 'Entry' },
       { key: 'production-entries', label: 'Production Entry List & Excel', icon: ListChecks, href: '/production/daily/list', sub: 'Entry' },
       { key: 'production-map', label: 'Manual Entries – to be mapped', icon: ListChecks, href: '/production/daily/map', sub: 'Entry' },

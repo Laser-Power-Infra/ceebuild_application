@@ -12,7 +12,8 @@ import { sectionGeom } from './standards';
 
 export interface DrawingRef {
   drawingNo: string;
-  rev: number;
+  /** Number (0, 1 …) or a validation revision letter (A, B …, spec section 2). */
+  rev: number | string;
   status: string;
 }
 export interface DrawingContext {

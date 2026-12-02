@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { UserError } from '@/lib/actionResult';
 import { getSessionUser } from '@/lib/auth/server';
 import { generatedDrawingPdf, partDrawingIdFor } from '@/modules/drawingCapture/server/service';
+import { stampGeneratedDrawing } from '@/modules/drawingValidation/server/service';
 
 /**
  * Auto part / assembly drawing, viewed inside the app only (Puja 28-11-2026: drawings are not shared
@@ -25,7 +26,12 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
       drawingId = found;
     }
     if (!Number.isInteger(drawingId) || drawingId <= 0) return NextResponse.json({ error: 'Invalid drawing id' }, { status: 400 });
-    const { bytes, fileName } = await generatedDrawingPdf(drawingId);
+    const { bytes: raw, fileName } = await generatedDrawingPdf(drawingId);
+    // Factory validation stamp (spec section 2): FOR FACTORY VALIDATION until Satya validates the mark.
+    const bytes = await stampGeneratedDrawing(drawingId, raw).catch((e) => {
+      console.error('generated drawing stamp', e);
+      return raw;
+    });
     return new Response(Buffer.from(bytes), {
       headers: {
         'Content-Type': 'application/pdf',

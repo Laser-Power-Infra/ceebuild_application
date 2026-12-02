@@ -7908,3 +7908,135 @@ model MaintenanceLineOutcome {
 
   @@map("maintenance_line_outcomes")
 }
+
+// ===== DRAWING VALIDATION (02-12-2026 r2) =====
+// Spec section 2: generated GA / part drawings are internal production drawings, validated by Satya side by
+// side with the client-approved sheet (src/lib/drawingValidation, src/modules/drawingValidation).
+
+model DrawingValidationSetting {
+  key           String   @id
+  value         String
+  note          String?
+  updatedByName String?  @map("updated_by_name")
+  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("drawing_validation_settings")
+}
+
+model DrawingValidation {
+  id                Int       @id @default(autoincrement())
+  orderId           Int       @map("order_id")
+  // PART | GA
+  unitKind          String    @map("unit_kind")
+  markNo            String?   @map("mark_no")
+  itemKey           String?   @map("item_key")
+  // DF:<drawing_files id> | GD:<generated_drawings id>
+  drawingRef        String    @map("drawing_ref")
+  drawingNo         String?   @map("drawing_no")
+  revision          String?
+  approvedDrawingNo String?   @map("approved_drawing_no")
+  approvedFileId    Int?      @map("approved_file_id")
+  // PENDING | VALIDATED | CHANGE_REQUESTED | CLARIFICATION_AWAITED | SUPERSEDED
+  status            String    @default("PENDING")
+  data              Json?
+  remarks           String?
+  validatedById     Int?      @map("validated_by_id")
+  validatedByName   String?   @map("validated_by_name")
+  validatedAt       DateTime? @map("validated_at") @db.Timestamptz(6)
+  createdByName     String?   @map("created_by_name")
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  deletedAt         DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@index([orderId, unitKind, markNo])
+  @@index([drawingRef])
+  @@map("drawing_validations")
+}
+
+model DrawingChangeRequest {
+  id               Int       @id @default(autoincrement())
+  orderId          Int       @map("order_id")
+  markNo           String    @map("mark_no")
+  validationId     Int?      @map("validation_id")
+  comment          String
+  // A | B
+  route            String
+  routeReasons     Json?     @map("route_reasons")
+  // FORM | AI | CLIENT_REPLY
+  interpretedBy    String    @map("interpreted_by")
+  aiCacheId        Int?      @map("ai_cache_id")
+  beforeData       Json      @map("before_data")
+  afterData        Json      @map("after_data")
+  diff             Json
+  checks           Json?
+  // PROPOSED | CONFIRMED | REJECTED | ROUTE_B_OPEN | IN_QUERY | CLARIFICATION_AWAITED | RESOLVED | CANCELLED
+  status           String    @default("PROPOSED")
+  queryId          Int?      @map("query_id")
+  clientAnswer     String?   @map("client_answer")
+  newDrawingFileId Int?      @map("new_drawing_file_id")
+  newRevision      String?   @map("new_revision")
+  createdById      Int?      @map("created_by_id")
+  createdByName    String?   @map("created_by_name")
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  decidedByName    String?   @map("decided_by_name")
+  decidedAt        DateTime? @map("decided_at") @db.Timestamptz(6)
+  updatedAt        DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  deletedAt        DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@index([orderId, markNo])
+  @@index([status])
+  @@map("drawing_change_requests")
+}
+
+model DrawingClientQuery {
+  id             Int       @id @default(autoincrement())
+  orderId        Int       @map("order_id")
+  requestIds     Int[]     @default([]) @map("request_ids")
+  subject        String
+  body           String
+  aiUsed         Boolean   @default(false) @map("ai_used")
+  // DRAFT | PENDING_APPROVAL | REJECTED | DRAFT_ON_THREAD | SENT | REPLIED | RESOLVED
+  status         String    @default("DRAFT")
+  approvalItemId Int?      @map("approval_item_id")
+  approvedByName String?   @map("approved_by_name")
+  approvedAt     DateTime? @map("approved_at") @db.Timestamptz(6)
+  approvalRemark String?   @map("approval_remark")
+  mailThreadId   Int?      @map("mail_thread_id")
+  sendResult     String?   @map("send_result")
+  replyText      String?   @map("reply_text")
+  replyAt        DateTime? @map("reply_at") @db.Timestamptz(6)
+  replyMapping   Json?     @map("reply_mapping")
+  createdByName  String?   @map("created_by_name")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  deletedAt      DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@index([orderId, status])
+  @@map("drawing_client_queries")
+}
+
+model DrawingAiCache {
+  id        Int      @id @default(autoincrement())
+  // INTERPRET | CONSOLIDATE | MAP_REPLY
+  purpose   String
+  inputHash String   @unique @map("input_hash")
+  output    Json
+  model     String?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@map("drawing_ai_cache")
+}
+
+model DrawingGateOverride {
+  id        Int       @id @default(autoincrement())
+  orderId   Int       @map("order_id")
+  markNo    String    @map("mark_no")
+  reason    String
+  byId      Int?      @map("by_id")
+  byName    String    @map("by_name")
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@index([orderId, markNo])
+  @@map("drawing_gate_overrides")
+}
