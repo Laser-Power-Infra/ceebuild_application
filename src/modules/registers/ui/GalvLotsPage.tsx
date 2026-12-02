@@ -63,6 +63,7 @@ export function GalvLotsPage({ role }: { role: string }) {
     <div className="flex flex-col gap-4">
       <div>
         <h1 className="text-xl font-semibold text-slate-900">Galvanising lots &amp; zinc</h1>
+        <a href="/execution/galvanising/challans" className="text-sm text-blue-700 underline">Challan details – zinc sent, weighbridge, receipt by section, sample checks →</a>
         <p className="text-xs text-slate-500">
           Each OUT challan is a lot. IN challans (trips) are linked to their lot(s) with the black kg returned and the galvanised kg received, so a lot coming back in several trips is tracked.
           Zinc required = black sent × contract zinc % (typed on the lot, else Costing Master GALV_ZINC_PCT of the galvaniser).

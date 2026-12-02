@@ -101,7 +101,7 @@ async function loadInputs(orderIds: number[]): Promise<Map<number, { order: { or
     prisma.bomUpload.groupBy({ by: ['orderId'], where, _max: { id: true } }),
   ]);
   const uploadIds = uploads.map((u) => u._max.id).filter((x): x is number => x !== null);
-  const [pieces, lots, pulls, entries, challans, dispatches, invoices, orderedLines, reworkCosts] = await Promise.all([
+  const [pieces, lots, pulls, entries, challans, dispatches, invoices, orderedLines, reworkCosts, reworkItemCosts] = await Promise.all([
     prisma.bomPiece.findMany({ where: { uploadId: { in: uploadIds } }, select: { orderId: true, sectionKey: true, markNo: true, totalQty: true, totalWtKg: true } }),
     prisma.rmReceiptLot.findMany({
       where: { receipt: { orderId: { in: orderIds } } },
@@ -125,6 +125,12 @@ async function loadInputs(orderIds: number[]): Promise<Map<number, { order: { or
       where: { rework: { parentOrderId: { in: orderIds } } },
       orderBy: { costDate: 'asc' },
       select: { id: true, kind: true, costDate: true, amount: true, ref: true, note: true, rework: { select: { parentOrderId: true, reworkNo: true } } },
+    }),
+    // Rework tab items (reassign / modify, internal NCR, client return – 02-12-2026): cost booked to the item's order.
+    prisma.reworkItemCost.findMany({
+      where: { deletedAt: null, item: { deletedAt: null, orderId: { in: orderIds } } },
+      orderBy: { costDate: 'asc' },
+      select: { id: true, head: true, costDate: true, amount: true, note: true, item: { select: { orderId: true, itemNo: true } } },
     }),
   ]);
   const sectionKgm = Object.fromEntries(sections.map((s) => [s.sectionKey, s.kgPerM.toNumber()]));
@@ -224,7 +230,8 @@ async function loadInputs(orderIds: number[]): Promise<Map<number, { order: { or
         paymentTermsDays: o.creditDays ?? settings.paymentTermsDays,
         reworkCosts: reworkCosts
           .filter((c) => c.rework.parentOrderId === o.id)
-          .map((c) => ({ ref: `Rework ${c.rework.reworkNo}: ${REWORK_COST_LABELS[c.kind as ReworkCostKind] ?? c.kind}${c.ref ? ` (${c.ref})` : ''} #${c.id}`, date: ymd(c.costDate), amount: c.amount.toNumber(), note: c.note })),
+          .map((c) => ({ ref: `Rework ${c.rework.reworkNo}: ${REWORK_COST_LABELS[c.kind as ReworkCostKind] ?? c.kind}${c.ref ? ` (${c.ref})` : ''} #${c.id}`, date: ymd(c.costDate), amount: c.amount.toNumber(), note: c.note }))
+          .concat(reworkItemCosts.filter((c) => c.item.orderId === o.id).map((c) => ({ ref: `Rework item ${c.item.itemNo}: ${c.head} #${c.id}`, date: ymd(c.costDate), amount: c.amount.toNumber(), note: c.note }))),
       },
     });
   }
