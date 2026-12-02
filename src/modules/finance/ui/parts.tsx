@@ -52,6 +52,7 @@ export const FINANCE_TABS = [
   { href: '/finance', label: 'Profit' },
   { href: '/finance/receivables', label: 'Receivables' },
   { href: '/finance/payables', label: 'Payables' },
+  { href: '/finance/reconciliation', label: 'Reconciliation' },
   { href: '/finance/tally', label: 'Tally data' },
 ];
 

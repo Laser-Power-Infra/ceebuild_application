@@ -1,0 +1,10 @@
+import { pageRequires } from '@/lib/useCanEdit';
+import { ReconciliationPage } from '@/modules/finance/ui/ReconciliationPage';
+
+export const metadata = { title: 'Reconciliation · Ceebuild' };
+export const dynamic = 'force-dynamic';
+
+export default async function Page() {
+  const role = await pageRequires('billing.view');
+  return <ReconciliationPage isAdmin={role === 'Admin'} />;
+}

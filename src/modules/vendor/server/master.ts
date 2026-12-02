@@ -6,7 +6,7 @@ import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { partyKey } from '@/lib/legacy/masters';
 import { vendorScore, type ScoreWeights, type VendorStats } from '@/lib/vendor/checks';
 import { CHECK_LABEL, type CheckCode } from '@/lib/vendor/checks';
-import { COMPLIANCE_DOC_TYPES, RATE_BASES, RATE_BASIS_UNIT, complianceStatus, type RateBasis } from '@/lib/vendor/contractor';
+import { COMPLIANCE_DOC_TYPES, RATE_BASES, RATE_BASIS_UNIT, VENDOR_DOC_PREFIX, complianceStatus, type RateBasis } from '@/lib/vendor/contractor';
 import { VENDOR_STATUSES, VENDOR_TYPES, type NoticeView, type VendorDetail, type VendorOption, type VendorPerf, type VendorRow } from '../types';
 
 type Db = typeof prisma | Prisma.TransactionClient;
@@ -221,6 +221,7 @@ export async function getVendor(id: number, money: boolean): Promise<VendorDetai
       validFrom: ymd(d.validFrom),
       validTo: ymd(d.validTo),
       fileName: d.fileName,
+      hasFile: !!d.fileKey,
       remarks: d.remarks,
       status: complianceStatus(ymd(d.validTo), new Date().toISOString().slice(0, 10)),
     })),
@@ -404,11 +405,24 @@ export async function addComplianceDoc(partyId: number, input: Record<string, un
   const validTo = date('validTo', 'Valid to');
   if (docType !== 'WORK_ORDER' && docType !== 'OTHER' && !validTo) throw new UserError('Valid-to date is required (expiry is flagged).');
   if (validFrom && validTo && validFrom > validTo) throw new UserError('Valid from cannot be after valid to.');
+  const fileKey = clip(input.fileKey, 300);
+  if (fileKey && (!fileKey.startsWith(VENDOR_DOC_PREFIX) || fileKey.includes('..'))) throw new UserError('Upload the file again.');
   const d = await prisma.vendorComplianceDoc.create({
-    data: { partyId, docType, docNo: clip(input.docNo, 100), validFrom, validTo, fileKey: clip(input.fileKey, 300), fileName: clip(input.fileName, 200), remarks: clip(input.remarks, 300), createdByName: user.name },
+    data: { partyId, docType, docNo: clip(input.docNo, 100), validFrom, validTo, fileKey, fileName: fileKey ? clip(input.fileName, 200) : null, remarks: clip(input.remarks, 300), createdByName: user.name },
   });
   await prisma.editLog.create({ data: { tableName: 'vendor_compliance_docs', recordId: d.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ partyId, docType, docNo: d.docNo, validTo: ymd(validTo) }), ...auditUser(user) } });
   return { id: d.id };
+}
+
+/** Attach / replace the file of a compliance document (uploaded first to /api/vendor-docs/upload). The old file stays in S3. */
+export async function attachComplianceFile(docId: number, fileKey: unknown, fileName: unknown, user: AuthUser) {
+  const key = clip(fileKey, 300);
+  if (!key || !key.startsWith(VENDOR_DOC_PREFIX) || key.includes('..')) throw new UserError('Upload the file first.');
+  const d = await prisma.vendorComplianceDoc.findUnique({ where: { id: docId } });
+  if (!d) throw new UserError('Document not found.');
+  await prisma.vendorComplianceDoc.update({ where: { id: docId }, data: { fileKey: key, fileName: clip(fileName, 200) } });
+  await prisma.editLog.create({ data: { tableName: 'vendor_compliance_docs', recordId: docId, fieldName: 'file_key', oldValue: d.fileKey ?? 'NONE', newValue: key, ...auditUser(user) } });
+  return { id: docId };
 }
 
 /** Compliance documents expired or expiring (all fabrication contractors / job workers) – for flags. */

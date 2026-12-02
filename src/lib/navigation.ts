@@ -111,6 +111,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: 'finance-profit', label: 'Profit (orders / projects / clients)', icon: Gauge, href: '/finance', roles: ['Admin', 'User', 'Viewer'], match: ['/finance/orders'] },
       { key: 'finance-receivables', label: 'Receivables', icon: IndianRupee, href: '/finance/receivables', roles: ['Admin', 'User', 'Viewer'] },
       { key: 'finance-payables', label: 'Payables', icon: IndianRupee, href: '/finance/payables', roles: ['Admin', 'User', 'Viewer'] },
+      { key: 'finance-recon', label: 'Reconciliation (Tally ↔ app)', icon: FileSpreadsheet, href: '/finance/reconciliation', roles: ['Admin', 'User', 'Viewer'] },
       { key: 'billing', label: 'Billing & Collection', icon: IndianRupee, href: '/billing' },
       { key: 'finance-tally', label: 'Tally Data', icon: FileSpreadsheet, href: '/finance/tally', roles: ['Admin', 'User', 'Viewer'] },
     ],

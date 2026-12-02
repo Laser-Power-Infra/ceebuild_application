@@ -43,3 +43,6 @@ export function complianceGaps(docs: { docType: string; validTo: string | null }
   }
   return out;
 }
+
+/** S3 prefix of compliance document files (upload: /api/vendor-docs/upload, open: /api/vendor-docs/file?id=). */
+export const VENDOR_DOC_PREFIX = 'vendor-compliance/';

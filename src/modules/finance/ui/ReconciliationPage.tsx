@@ -1,0 +1,219 @@
+'use client';
+
+import { Fragment, useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import { fieldCls } from '@/components/Modal';
+import { Button } from '@/components/ui/button';
+import { reconNoteAction, reconSettingsAction, reconciliationAction } from '@/app/actions/finance';
+import { RECON_KIND_LABEL, RECON_KINDS, type ReconCheck, type ReconException, type ReconKind } from '@/lib/finance/reconcile';
+import { Card } from '@/modules/rm/ui/parts';
+import type { ReconView } from '../types';
+import { FinanceHeader, Missing, Table, pct, rs } from './parts';
+
+const num = (n: number | null | undefined, d = 2) => (n === null || n === undefined ? '–' : n.toLocaleString('en-IN', { maximumFractionDigits: d }));
+const CHECK_TITLE: Record<ReconCheck, string> = {
+  PURCHASE: 'Tally purchase (T05) ↔ indent / PO lines',
+  JOBWORK: 'Tally job-work charges (T06) ↔ galvanising / outside job-work challans and rate contracts',
+};
+
+/** Finance → Reconciliation (Puja 01-12-2026 "Key checks"; legacy D15 / D16). */
+export function ReconciliationPage({ isAdmin }: { isAdmin: boolean }) {
+  const [d, setD] = useState<ReconView | null>(null);
+  const [error, setError] = useState('');
+  const load = useCallback(async () => {
+    const r = await reconciliationAction();
+    if (r.success) {
+      setD(r.data);
+      setError('');
+    } else setError(r.error);
+  }, []);
+  useEffect(() => {
+    void load();
+  }, [load]);
+  const header = <FinanceHeader title="Reconciliation" sub="Tally purchase vs indent / PO and Tally job-work charges vs app movements and rate contracts – both directions. Exceptions only; explain them with a remark." active="/finance/reconciliation" />;
+  if (!d) return <div className="flex flex-col gap-4">{header}<p className="text-sm text-slate-600">{error || 'Loading…'}</p></div>;
+  const none = !d.loaded.T05 && !d.loaded.T06;
+  return (
+    <div className="flex flex-col gap-4">
+      {header}
+      {error && <p className="text-sm text-rose-700">{error}</p>}
+      <Missing reports={[!d.loaded.T05 && 'T05', !d.loaded.T06 && 'T06'].filter((x): x is string => !!x)} />
+      <Settings d={d} isAdmin={isAdmin} onSaved={load} onError={setError} />
+      {none ? (
+        <Card title="Nothing to reconcile yet">
+          <p className="text-sm text-slate-600">Tally purchase (T05) and job-work (T06) data are not loaded. Load them with <code>scripts/tally_import.ts T05 / T06 …</code> (dry-run first) or the n8n daily sync – the checks run as soon as either report has rows.</p>
+        </Card>
+      ) : (
+        <>
+          <CheckSection check="PURCHASE" d={d} loaded={d.loaded.T05} report="T05" onChanged={load} onError={setError} />
+          <CheckSection check="JOBWORK" d={d} loaded={d.loaded.T06} report="T06" onChanged={load} onError={setError} />
+        </>
+      )}
+    </div>
+  );
+}
+
+function Settings({ d, isAdmin, onSaved, onError }: { d: ReconView; isAdmin: boolean; onSaved: () => Promise<void>; onError: (e: string) => void }) {
+  const [edit, setEdit] = useState(false);
+  const [s, setS] = useState(d.settings);
+  const txt = `Tolerance qty ±${d.settings.qtyTolPct} %, rate ±${d.settings.rateTolPct} % · PO line without purchase flagged after ${d.settings.poWaitDays} days · job work returned without charge after ${d.settings.jwWaitDays} days · as on ${d.asOf}`;
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+      <span>{txt}</span>
+      {isAdmin && !edit && <button type="button" className="text-blue-700 underline" onClick={() => { setS(d.settings); setEdit(true); }}>Change</button>}
+      {edit && (
+        <form
+          className="flex flex-wrap items-center gap-2"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const r = await reconSettingsAction(s);
+            if (r.success) {
+              setEdit(false);
+              await onSaved();
+            } else onError(r.error);
+          }}
+        >
+          {([['qtyTolPct', 'Qty tol %'], ['rateTolPct', 'Rate tol %'], ['poWaitDays', 'PO wait days'], ['jwWaitDays', 'Job-work wait days']] as const).map(([k, l]) => (
+            <label key={k} className="flex items-center gap-1">
+              {l}
+              <input aria-label={l} type="number" step="any" className={`${fieldCls} w-20`} value={s[k]} onChange={(e) => setS({ ...s, [k]: Number(e.target.value) })} />
+            </label>
+          ))}
+          <Button type="submit" variant="outline">Save</Button>
+          <button type="button" className="underline" onClick={() => setEdit(false)}>Cancel</button>
+        </form>
+      )}
+    </div>
+  );
+}
+
+function CheckSection({ check, d, loaded, report, onChanged, onError }: { check: ReconCheck; d: ReconView; loaded: boolean; report: string; onChanged: () => Promise<void>; onError: (e: string) => void }) {
+  const [kind, setKind] = useState<ReconKind | 'ALL'>('ALL');
+  const [showExplained, setShowExplained] = useState(false);
+  const [open, setOpen] = useState<string | null>(null);
+  const res = check === 'PURCHASE' ? d.purchase : d.jobwork;
+  if (!loaded || !res) {
+    return (
+      <Card title={CHECK_TITLE[check]}>
+        <p className="text-sm text-slate-600">– Tally {report} not loaded.</p>
+      </Card>
+    );
+  }
+  const explained = (e: ReconException) => d.notes[e.key]?.status === 'EXPLAINED';
+  const counts = RECON_KINDS[check].map((k) => {
+    const xs = res.exceptions.filter((e) => e.kind === k);
+    return { k, open: xs.filter((e) => !explained(e)).length, explained: xs.filter(explained).length };
+  });
+  const rows = res.exceptions
+    .filter((e) => (kind === 'ALL' || e.kind === kind) && (showExplained || !explained(e)))
+    .sort((a, b) => (b.ageDays ?? 0) - (a.ageDays ?? 0));
+  const c = res.counts as Record<string, number>;
+  const summary =
+    check === 'PURCHASE'
+      ? `${c.appLines} PO lines (ordered to supplier / local purchase) · ${c.tallyRm} Tally RM purchase lines (${c.tallyOther} other purchase lines not checked) · ${c.matchedGroups} PO groups matched · ${c.waiting} PO groups within the waiting period`
+      : `${c.moves} app challans (${c.movesIn} IN) · ${c.tallyRows} Tally job-work lines, ${c.matchedRows} matched · ${c.waiting} returns within the waiting period`;
+  return (
+    <Card title={CHECK_TITLE[check]}>
+      <p className="mb-2 text-xs text-slate-500">{summary}</p>
+      <div className="mb-3 flex flex-wrap gap-2">
+        <button type="button" onClick={() => setKind('ALL')} className={`rounded-lg border px-3 py-1.5 text-left text-xs ${kind === 'ALL' ? 'border-blue-600 bg-blue-50' : 'border-slate-200'}`}>
+          <div className="text-lg font-semibold tabular-nums">{counts.reduce((a, x) => a + x.open, 0)}</div>
+          <div>All open exceptions</div>
+        </button>
+        {counts.map((x) => (
+          <button key={x.k} type="button" onClick={() => setKind(x.k)} className={`rounded-lg border px-3 py-1.5 text-left text-xs ${kind === x.k ? 'border-blue-600 bg-blue-50' : 'border-slate-200'}`}>
+            <div className={`text-lg font-semibold tabular-nums ${x.open ? 'text-rose-700' : 'text-emerald-700'}`}>{x.open}</div>
+            <div>{RECON_KIND_LABEL[x.k]}</div>
+            {x.explained > 0 && <div className="text-[10px] text-slate-500">+ {x.explained} explained</div>}
+          </button>
+        ))}
+      </div>
+      <label className="mb-2 flex items-center gap-1 text-xs text-slate-600">
+        <input type="checkbox" checked={showExplained} onChange={(e) => setShowExplained(e.target.checked)} /> Show explained
+      </label>
+      {rows.length === 0 ? (
+        <p className="text-sm text-emerald-700">No {kind === 'ALL' ? '' : `“${RECON_KIND_LABEL[kind]}” `}exceptions.</p>
+      ) : (
+        <Table head={['Date', 'Exception', 'Party', 'Ref / challan', check === 'PURCHASE' ? 'Section' : 'Process', 'Orders', 'App qty', 'Tally qty', 'App rate', 'Tally rate', 'Expected Rs', 'Charged Rs', 'Diff', 'Age', 'Detail', 'Status']}>
+          {rows.map((e) => {
+            const note = d.notes[e.key];
+            return (
+              <Fragment key={e.key}>
+                <tr className={`cursor-pointer border-t border-slate-100 hover:bg-slate-50 ${explained(e) ? 'text-slate-400' : ''}`} onClick={() => setOpen(open === e.key ? null : e.key)}>
+                  <td className="whitespace-nowrap px-2 py-1">{e.date ?? '–'}</td>
+                  <td className="whitespace-nowrap px-2 font-semibold">{RECON_KIND_LABEL[e.kind]}</td>
+                  <td className="px-2">{e.party ?? '–'}</td>
+                  <td className="px-2">{e.ref ?? '–'}</td>
+                  <td className="px-2">{e.section ?? '–'}</td>
+                  <td className="px-2">{e.orderIds.map((id) => <Link key={id} className="mr-1 text-blue-700 underline" href={`/orders/${id}`} onClick={(ev) => ev.stopPropagation()}>#{id}</Link>)}</td>
+                  <td className="px-2 text-right tabular-nums">{num(e.appQty)}</td>
+                  <td className="px-2 text-right tabular-nums">{num(e.tallyQty)}</td>
+                  <td className="px-2 text-right tabular-nums">{num(e.appRate)}</td>
+                  <td className="px-2 text-right tabular-nums">{num(e.tallyRate)}</td>
+                  <td className="px-2 text-right tabular-nums">{rs(e.expected)}</td>
+                  <td className="px-2 text-right tabular-nums">{rs(e.charged)}</td>
+                  <td className={`px-2 text-right tabular-nums ${e.diffPct !== null && Math.abs(e.diffPct) > 0 ? 'text-rose-700' : ''}`}>{pct(e.diffPct)}</td>
+                  <td className="px-2 text-right tabular-nums">{e.ageDays ?? '–'}</td>
+                  <td className="min-w-[16rem] px-2">{e.message}</td>
+                  <td className="px-2">{note ? `${note.status === 'EXPLAINED' ? 'Explained' : 'Reopened'}` : 'Open'}</td>
+                </tr>
+                {open === e.key && (
+                  <tr className="bg-slate-50">
+                    <td colSpan={16} className="px-3 py-2">
+                      <Drill e={e} d={d} check={check} onChanged={onChanged} onError={onError} />
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
+            );
+          })}
+        </Table>
+      )}
+    </Card>
+  );
+}
+
+function Drill({ e, d, check, onChanged, onError }: { e: ReconException; d: ReconView; check: ReconCheck; onChanged: () => Promise<void>; onError: (e: string) => void }) {
+  const [remark, setRemark] = useState('');
+  const table = check === 'PURCHASE' ? 'tl_purchase' : 'tl_jobwork';
+  const lines = [...e.appIds.map((id) => d.drill[`A:${id}`]), ...e.tallyIds.map((id) => d.drill[`T:${table}:${id}`])].filter(Boolean);
+  const note = d.notes[e.key];
+  const isExplained = note?.status === 'EXPLAINED';
+  return (
+    <div className="flex flex-col gap-2 text-xs">
+      {lines.length === 0 ? (
+        <p className="text-slate-500">No rows.</p>
+      ) : (
+        <Table head={['Side', 'Row', 'Date', 'Party', 'Order', 'Qty (kg)', 'Rate', 'Amount Rs']}>
+          {lines.map((l, i) => (
+            <tr key={i} className="border-t border-slate-100">
+              <td className="px-2 py-0.5">{l.side === 'APP' ? 'App' : 'Tally'}</td>
+              <td className="px-2">{l.href ? <Link className="text-blue-700 underline" href={l.href}>{l.label}</Link> : l.label}</td>
+              <td className="px-2">{l.date ?? '–'}</td>
+              <td className="px-2">{l.party ?? '–'}</td>
+              <td className="px-2">{l.order ?? ''}</td>
+              <td className="px-2 text-right tabular-nums">{num(l.qty)}</td>
+              <td className="px-2 text-right tabular-nums">{num(l.rate)}</td>
+              <td className="px-2 text-right tabular-nums">{rs(l.amount)}</td>
+            </tr>
+          ))}
+        </Table>
+      )}
+      {note && <p className="text-slate-600">Last remark: “{note.remark}” – {note.by ?? '?'}, {note.at.slice(0, 10)} ({note.status.toLowerCase()})</p>}
+      <form
+        className="flex flex-wrap items-center gap-2"
+        onSubmit={async (ev) => {
+          ev.preventDefault();
+          const r = await reconNoteAction(e.key, isExplained ? 'REOPENED' : 'EXPLAINED', remark);
+          if (r.success) {
+            setRemark('');
+            await onChanged();
+          } else onError(r.error);
+        }}
+      >
+        <input aria-label="Remark" className={`${fieldCls} w-96`} placeholder={isExplained ? 'Why re-open?' : 'Explanation (e.g. debit note raised, PO amended …)'} value={remark} onChange={(ev) => setRemark(ev.target.value)} />
+        <Button type="submit" variant="outline">{isExplained ? 'Re-open' : 'Mark explained'}</Button>
+      </form>
+    </div>
+  );
+}
