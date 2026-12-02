@@ -31,6 +31,8 @@ export interface OrderInspectionFields {
 export interface CallLineView {
   id: number;
   markNo: string;
+  /** Part No. (4P-5 / BO-n / JB-n) shown next to the mark when set. */
+  partNo: string | null;
   drawingNo: string | null;
   drawingRev: string | null;
   section: string | null;
@@ -114,7 +116,8 @@ export interface OrderInspectionView {
     contactMobile: string | null;
   };
   /** Marks of the latest BOM with ready / called / available qty. */
-  marks: MarkReadiness[];
+  /** partNo = Part No. (4P-5 / BO-n) shown next to the mark; supplyHold = DISCLAIMER line, on hold until the client confirms. */
+  marks: (MarkReadiness & { partNo: string | null; supplyHold: boolean })[];
   /** Pieces in the Inspection / MC register entered without a call (not split by mark). */
   clearedOutsideCalls: number;
   bomMissing: boolean;

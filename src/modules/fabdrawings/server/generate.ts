@@ -7,6 +7,9 @@ import { classifyFab } from '@/lib/costing/fab';
 import { sectionKey } from '@/lib/bom/parse';
 import { buildFabModel, codeOf, itemCodeOf, type FabBom, type FabModel } from '@/lib/fabdrawing/model';
 import { renderFabPdf, sheetPlan } from '@/lib/fabdrawing/render';
+import { approvedRefs } from '@/modules/drawingmap/server/approvedRefs';
+import { drawingKey } from '@/lib/drawingmap/mapping';
+import { approvalRefText } from '@/lib/drawingmap/approvedRef';
 import { activeStandards } from './standards';
 import { featuresForBom } from './features';
 import { putObject, s3Configured } from '@/lib/s3';
@@ -77,13 +80,19 @@ export async function modelForBom(bomId: number, opts: { itemCode?: unknown; rev
   const basis = [bom.drawing ? `${bom.drawing.drawingNo} Rev ${bom.drawing.revision}${bom.drawing.approvalLetterNo ? ` (${bom.drawing.approvalLetterNo})` : ''}` : bom.drawingRef, `item BOM #${bom.id}`]
     .filter(Boolean)
     .join('; ');
+  // Approved drawing stamped in the title block (drawing no., rev, approval letter), else red "not available".
+  const approvedNo = bom.drawing?.drawingNo ?? bom.drawingRef ?? null;
+  const ref = approvedNo ? (await approvedRefs([approvedNo])).get(drawingKey(approvedNo)) : undefined;
+  const approved = ref
+    ? { drawingNo: ref.drawingNo, revision: ref.revision, approvalRef: approvalRefText(ref), available: ref.state === 'AVAILABLE' }
+    : { drawingNo: approvedNo, revision: null, approvalRef: null, available: false };
   const project = [docket?.utility, docket?.partyName, item?.itemNameParty ?? structureType].filter(Boolean).join(' – ') || (structureType ?? 'Fabrication');
   const { features, reusedFrom } = await featuresForBom(bom.id);
   const model = buildFabModel({
     bom: fabBom,
     standards,
     geometry: features,
-    header: { company: COMPANY, project, clientCode, itemCode, rev: opts.rev ?? 0, date: todayIst(), basis, preparedBy: opts.preparedBy, checkedBy: null, approvedBy: null, status: opts.status ?? 'DRAFT' },
+    header: { company: COMPANY, project, clientCode, itemCode, rev: opts.rev ?? 0, date: todayIst(), basis, approved, preparedBy: opts.preparedBy, checkedBy: null, approvedBy: null, status: opts.status ?? 'DRAFT' },
   });
   return { bom, model, standards, features, reusedFrom, clientCode, itemCode, drawingNoBase, basis };
 }

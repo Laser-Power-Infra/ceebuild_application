@@ -133,6 +133,19 @@ export function checkNextStage(a: { madeAfter: number; qty: number; cleared: num
   return `Blocked: ${a.processLabel} (outside job work) – only ${a.cleared} piece(s) back and "${a.checkLabel}" done; ${a.madeAfter} would be made at this stage.`;
 }
 
+/**
+ * Same block for the old order-first daily entry (/production/daily/old), per order + mark: a mark
+ * that goes to outside job work after cutting takes, at any later stage, only the pieces back from
+ * the party and checked. No outside card at all = blocked. madeBefore = pieces already booked at this
+ * stage since the mark's first outside card.
+ */
+export function checkOrderMarkStage(a: { markNo: string; process: string; hasCard: boolean; cleared: number; madeBefore: number; qty: number; processLabel: string; checkLabel: string }): string | null {
+  if (a.qty <= 0) return null;
+  if (!a.hasCard) return `Blocked: mark ${a.markNo} goes to outside job work (${a.processLabel}) after cutting – no outside job-work card yet. Raise / release it on Outside Job Work first.`;
+  const err = checkNextStage({ madeAfter: a.madeBefore + a.qty, qty: a.qty, cleared: a.cleared, processLabel: `${a.processLabel} – mark ${a.markNo}`, checkLabel: a.checkLabel });
+  return err;
+}
+
 /** Keyway bin balance per section from IN / OUT moves. */
 export function binBalance(moves: { direction: string; sectionKey: string; pieces: number; weightKg: number | null }[]) {
   const out = new Map<string, { pieces: number; kg: number }>();

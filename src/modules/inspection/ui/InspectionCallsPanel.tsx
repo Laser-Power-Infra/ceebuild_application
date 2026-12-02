@@ -1,5 +1,6 @@
 'use client';
 
+import { PartMark } from '@/modules/assembly/ui/PartMark';
 import { can } from '@/lib/auth/permissions';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -198,7 +199,7 @@ function NewCallDialog({ view, onClose, onSave }: { view: OrderInspectionView; o
                   <td className={td}>
                     <input type="checkbox" aria-label={`Pick ${m.markNo}`} checked={!!picked[m.markNo]} onChange={(e) => setPicked((p) => ({ ...p, [m.markNo]: e.target.checked }))} />
                   </td>
-                  <td className={`${td} font-semibold`}>{m.markNo}</td>
+                  <td className={`${td} font-semibold`}><PartMark markNo={m.markNo} partNo={m.partNo} hold={m.supplyHold} /></td>
                   <td className={td}>{m.section ?? '–'}</td>
                   <td className={td}>{m.lengthMm ?? '–'}</td>
                   <td className={td}>{fmt(m.bomQty)}</td>
@@ -434,7 +435,7 @@ function CallCard({ call: c, canEdit, isAdmin, n8n, run }: { call: CallView; can
               <tbody>
                 {c.lines.map((l) => (
                   <tr key={l.id}>
-                    <td className={`${td} font-semibold`}>{l.markNo}</td>
+                    <td className={`${td} font-semibold`}><PartMark markNo={l.markNo} partNo={l.partNo} /></td>
                     <td className={td}>
                       {canEdit && draft ? (
                         <button
@@ -628,7 +629,7 @@ function EditCallDialog({ call: c, onClose, run }: { call: CallView; onClose: ()
           <div className="flex flex-wrap gap-3">
             {c.lines.map((l) => (
               <label key={l.id} className="flex items-center gap-1 text-xs">
-                {l.markNo}
+                <PartMark markNo={l.markNo} partNo={l.partNo} />
                 <input type="number" min={0} className="w-20 rounded border border-slate-200 px-1 py-0.5 text-xs" value={lineQty[l.markNo]} onChange={(e) => setLineQty((q) => ({ ...q, [l.markNo]: e.target.value }))} />
               </label>
             ))}
@@ -713,7 +714,7 @@ function ResultDialog({ call: c, onClose, run }: { call: CallView; onClose: () =
           <tbody>
             {c.lines.map((l) => (
               <tr key={l.id}>
-                <td className={`${td} font-semibold`}>{l.markNo}</td>
+                <td className={`${td} font-semibold`}><PartMark markNo={l.markNo} partNo={l.partNo} /></td>
                 <td className={td}>{fmt(l.inspQty)}</td>
                 <td className={td}>
                   <input type="number" min={0} aria-label={`Accepted ${l.markNo}`} className="w-20 rounded border border-slate-200 px-1 py-0.5 text-xs" value={rows[l.id].acceptedQty} onChange={(e) => set(l.id, 'acceptedQty', e.target.value)} />

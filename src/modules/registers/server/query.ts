@@ -5,6 +5,7 @@ import { fetchFacet, fetchPage, plain, type FieldSql, type TableSpec } from '@/l
 import type { TablePage, TableQuery } from '@/components/data-table/types';
 import { REGISTER_KEYS, type RegisterKey, type RegisterRow } from '../columns';
 import { CLIENT_SQL, PROJECT_REF_SQL } from '@/modules/orders/server/query';
+import { supplyHoldFor } from '@/modules/assembly/server/partNos';
 
 const sql = Prisma.sql;
 
@@ -23,7 +24,9 @@ const ORDER_FIELDS: Record<string, FieldSql> = {
 };
 
 const GALV_LINES = sql`LEFT JOIN LATERAL (SELECT sum(l.pieces)::int AS pieces,
-    string_agg(l.mark_no || ': ' || l.pieces, ', ' ORDER BY l.mark_no) AS marks
+    string_agg(coalesce((SELECT max(bp.part_no) || ' · ' FROM bom_pieces bp
+        WHERE bp.upload_id = (SELECT max(u.id) FROM bom_uploads u WHERE u.order_id = r.order_id)
+          AND upper(btrim(bp.mark_no)) = upper(btrim(l.mark_no)) AND coalesce(bp.part_no, '') <> ''), '') || l.mark_no || ': ' || l.pieces, ', ' ORDER BY l.mark_no) AS marks
   FROM galv_challan_lines l WHERE l.challan_id = r.id) gl ON TRUE`;
 
 interface RegisterDef {
@@ -217,7 +220,8 @@ export async function registerOptions(orderId: number) {
   const latest = await prisma.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true } });
   const [marks, dis, dispatches, invoices] = await Promise.all([
     latest
-      ? prisma.$queryRaw<{ mark: string; qty: number }[]>(sql`SELECT mark_no AS mark, coalesce(sum(total_qty), 0)::float AS qty
+      ? prisma.$queryRaw<{ mark: string; qty: number; partNo: string | null; hold: boolean }[]>(sql`SELECT mark_no AS mark, coalesce(sum(total_qty), 0)::float AS qty,
+          max(nullif(btrim(part_no), '')) AS "partNo", bool_and(supply_hold) AS hold
           FROM bom_pieces WHERE upload_id = ${latest.id} AND coalesce(mark_no, '') <> '' GROUP BY mark_no ORDER BY mark_no LIMIT 2000`)
       : Promise.resolve([]),
     prisma.dispatchInstruction.findMany({ where: { orderId }, orderBy: { diDate: 'desc' }, select: { id: true, diNo: true } }),
@@ -229,5 +233,7 @@ export async function registerOptions(orderId: number) {
         ${INVOICE_OUTSTANDING}::float AS outstanding
       FROM invoices r ${INVOICE_COLL} WHERE r.order_id = ${orderId} ORDER BY r.invoice_date DESC, r.id DESC LIMIT 500`),
   ]);
-  return { marks, dis, dispatches, invoices };
+  // Supply hold (DISCLAIMER lines, until the client confirms in writing): shown on the dispatch form.
+  const hold = await supplyHoldFor(orderId);
+  return { marks, dis, dispatches, invoices, supplyHold: hold.lines ? hold : null };
 }

@@ -14,6 +14,8 @@ export interface StepProgress extends JobStep {
 export interface JobLineView {
   id: number;
   markNo: string;
+  /** Part No. (4P-5 / BO-n / JB-n) from the assembly drawings, shown next to the mark when set. */
+  partNo?: string | null;
   drawingNo: string | null;
   drawingRev: string | null;
   drawingMark: string | null;
@@ -149,9 +151,9 @@ export interface JobCardPrint {
   /** Combined card: one per section + bar length, with every order's pieces (each tagged PO + mark). */
   combinedNo: string | null;
   orders: { poNumber: string; client: string | null; projectRef: string | null; state: string | null }[];
-  lines: { poNumber: string; jobNo: string; cardNo: string; partDrawingId: number | null; assemblyDrawingId: number | null; markNo: string; drawingNo: string | null; drawingRev: string | null; memberName: string | null; lengthMm: number | null; pieces: number; steps: JobStep[]; holdReason: string | null; partCode: string | null }[];
+  lines: { poNumber: string; jobNo: string; cardNo: string; partDrawingId: number | null; assemblyDrawingId: number | null; markNo: string; partNo: string | null; drawingNo: string | null; drawingRev: string | null; memberName: string | null; lengthMm: number | null; pieces: number; steps: JobStep[]; holdReason: string | null; partCode: string | null }[];
   /** Confirmed part codes on the card (cutting / punching / drilling / bending by part code), with the mark / PO split. */
-  partCodes: { code: string; lengthMm: number | null; pieces: number; split: { poNumber: string; markNo: string; pieces: number }[] }[];
+  partCodes: { code: string; lengthMm: number | null; pieces: number; split: { poNumber: string; markNo: string; partNo: string | null; pieces: number }[] }[];
 }
 
 export interface FeatureInput {

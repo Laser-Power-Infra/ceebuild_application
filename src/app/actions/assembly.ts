@@ -52,3 +52,12 @@ export async function confirmSupplyAction(pieceId: unknown, ref: unknown) {
 export async function markAdsSentAction(orderId: unknown, input: unknown) {
   return write((user) => markAdsSent(toId(orderId, 'order'), obj(input), user), editors);
 }
+
+/** BOM lines of the order on supply hold (DISCLAIMER, until the client confirms in writing). */
+export async function supplyHoldAction(orderId: unknown) {
+  return read(async () => {
+    await assertCan('orders.view');
+    const { supplyHoldFor } = await import('@/modules/assembly/server/partNos');
+    return supplyHoldFor(toId(orderId, 'order'));
+  });
+}

@@ -5,7 +5,7 @@ import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
 import { isBoughtOut } from '@/lib/bom/checks';
 import { sectionKey as toSectionKey } from '@/lib/bom/parse';
-import { binBalance, cardState, checkReceive, checkSend, coarsePitch, detectThreading, isOutsideProcess, isSquareBar, KEYWAY_BIN, outsideNo, parseThreadSize, requiredBy } from '@/lib/outsideJob/rules';
+import { binBalance, cardState, checkOrderMarkStage, checkReceive, checkSend, coarsePitch, detectThreading, isOutsideProcess, isSquareBar, KEYWAY_BIN, outsideNo, parseThreadSize, requiredBy } from '@/lib/outsideJob/rules';
 import { getPlanSettings } from '@/modules/settings/server';
 import { audit, type Tx } from '@/modules/rm/server/common';
 import type { BinMoveView, ChallanView, KeywayBin, MarkOutsideRow, OutsideCardView, PartyBalance, ProcessRow } from '../types';
@@ -651,6 +651,40 @@ export async function recordCardOffcut(i: Record<string, unknown>, user: AuthUse
 }
 
 /** For the production entry screen: outside routing + cleared pieces per card line. */
+/**
+ * Old order-first daily entry (/production/daily/old): enforce the next-stage block per order + mark
+ * like the card-based Production Entry. qtyByMark = pieces this entry books per mark at the operation
+ * (rows of excludeLogId = this entry, already written, are left out of the earlier total). Cutting is never blocked. Throws a UserError naming the mark.
+ */
+export async function assertOutsideClearedForEntry(db: Db, orderId: number, operation: string, qtyByMark: Map<string, number>, excludeLogId: number | null = null) {
+  if (CUT_OPS.includes(operation)) return;
+  const marks = [...qtyByMark.entries()].filter(([m, q]) => m.trim() && q > 0).map(([m]) => upper(m));
+  if (!marks.length) return;
+  const up = await db.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true } });
+  const desc = new Map<string, string | null>();
+  if (up) for (const p of await db.bomPiece.findMany({ where: { uploadId: up.id, markNo: { not: null } }, select: { markNo: true, description: true } })) if (!desc.has(upper(p.markNo!))) desc.set(upper(p.markNo!), p.description);
+  const needs = await marksNeedingOutside(db, orderId, marks.map((m) => ({ markNo: m, description: desc.get(m) ?? null })));
+  if (!needs.size) return;
+  const cards = await db.outsideJobCard.findMany({ where: { orderId, status: { not: 'CANCELLED' } }, include: { challanLines: { include: { challan: true } } } });
+  const procs = new Map((await db.outsideProcess.findMany()).map((p) => [p.code, p]));
+  for (const [mark, o] of needs) {
+    const mine = cards.filter((c) => upper(c.markNo) === mark);
+    const since = mine.length ? new Date(Math.min(...mine.map((c) => c.createdAt.getTime()))) : null;
+    const cleared = mine.reduce((a, c) => {
+      const s = sums(c);
+      return a + Math.max(0, s.checked - s.rejected);
+    }, 0);
+    const before = since
+      ? ((await db.$queryRaw<{ pcs: number }[]>(Prisma.sql`SELECT coalesce(sum(pieces), 0)::int AS pcs FROM production_entries
+          WHERE order_id = ${orderId} AND operation = ${operation} AND upper(btrim(mark_no)) = ${mark} AND created_at >= ${since}
+            AND (${excludeLogId}::int IS NULL OR log_id IS DISTINCT FROM ${excludeLogId}::int)`))[0]?.pcs ?? 0)
+      : 0;
+    const pr = procs.get(o.process);
+    const err = checkOrderMarkStage({ markNo: mark, process: o.process, hasCard: mine.length > 0, cleared, madeBefore: before, qty: qtyByMark.get(mark) ?? [...qtyByMark].find(([k]) => upper(k) === mark)?.[1] ?? 0, processLabel: pr?.label ?? o.process, checkLabel: pr?.checkLabel ?? 'Checked' });
+    if (err) throw new UserError(err);
+  }
+}
+
 export async function outsideInfoForLines(lineIds: number[]) {
   const out = new Map<number, { cards: string[]; cleared: number; processLabel: string; checkLabel: string }>();
   if (!lineIds.length) return out;

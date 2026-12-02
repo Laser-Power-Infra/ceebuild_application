@@ -1,5 +1,6 @@
 'use client';
 
+import { PartMark } from '@/modules/assembly/ui/PartMark';
 import { useCallback, useEffect, useState } from 'react';
 import {
   clearExceptionAction,
@@ -217,7 +218,7 @@ export function DailyPlanPage({ role }: { role: string }) {
                       {c.lines.map((l) => (
                         <tr key={l.id} className="border-t align-top">
                           <td className="p-1">{l.poNumber}<div className="text-slate-500">{l.client}</div></td>
-                          <td className="font-semibold">{l.markNo}<div className="font-normal text-slate-500">{l.member}</div></td>
+                          <td className="font-semibold"><PartMark markNo={l.markNo} partNo={l.partNo} hold={l.supplyHold} /><div className="font-normal text-slate-500">{l.member}</div></td>
                           <td>{l.partCode ?? '–'}</td>
                           <td>#{l.bomLineId}</td>
                           <td>{l.cutLengthMm}</td>

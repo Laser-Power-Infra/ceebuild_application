@@ -1,5 +1,6 @@
 'use client';
 
+import { SupplyHoldNote } from '@/modules/assembly/ui/SupplyHoldNote';
 import { canViewOrderTab } from '@/lib/auth/permissions';
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -261,6 +262,7 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
             }}
           />
         )}
+        {(tab === 'dispatch' || tab === 'di') && <SupplyHoldNote orderId={order.id} context="dispatch" />}
         {REGISTER_TABS.includes(tab) && (
           <RegisterTable key={tab === 'inspection' ? `${tab}-${inspTick}` : tab} register={tab as RegisterKey} orderId={order.id} role={role} onChanged={reloadOrder} />
         )}

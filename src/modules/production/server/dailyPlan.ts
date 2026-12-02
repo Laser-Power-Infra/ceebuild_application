@@ -18,6 +18,8 @@ import { approvedRefs, cardDrawingGaps, firstOffFor, pieceDrawingNo } from '@/mo
 import { drawingKey } from '@/lib/drawingmap/mapping';
 import { NOT_AVAILABLE, approvalRefText, gatedOpen, planCutLength } from '@/lib/drawingmap/approvedRef';
 import { checkNextStage } from '@/lib/outsideJob/rules';
+import { partFor, type PartIndex } from '@/lib/assembly/partNo';
+import { partIndexFor } from '@/modules/assembly/server/partNos';
 import { clearedForLine, createCardsForPlan, marksNeedingOutside, outsideInfoForLines, type MarkOutside } from '@/modules/outsideJob/server/service';
 import type { BarStock, CardLineView, CardView, DayReport, EntryLine, EntryMachine, ExceptionRow, PlanOptions, PlanSection, PlanView } from '../dailyPlanTypes';
 
@@ -516,7 +518,7 @@ async function cardRefs(cards: CardRow[]): Promise<Refs> {
   return out;
 }
 
-function cardView(c: CardRow, made: Awaited<ReturnType<typeof madeBy>>, refs: Refs): CardView {
+function cardView(c: CardRow, made: Awaited<ReturnType<typeof madeBy>>, refs: Refs, parts: PartIndex): CardView {
   const lineApproved = (l: CardRow['lines'][number]): CardLineView['approved'] => {
     const r = l.approvedDrawingNo ? refs.get(l.orderId)?.get(drawingKey(l.approvedDrawingNo)) : undefined;
     if (!r) return { drawingNo: l.approvedDrawingNo, revision: null, ref: null, href: null, state: 'MISSING' };
@@ -541,12 +543,15 @@ function cardView(c: CardRow, made: Awaited<ReturnType<typeof madeBy>>, refs: Re
       .sort((a, b) => a.id - b.id)
       .map((l): CardLineView => {
         const route = (l.processRoute as { op: string; label: string }[]) ?? [];
+        const pi = partFor(parts, l.orderId, l.markNo, l.bomLineId);
         return {
           id: l.id,
           orderId: l.orderId,
           poNumber: l.poNumber,
           client: l.client,
           markNo: l.markNo,
+          partNo: pi?.partNo ?? null,
+          supplyHold: pi?.anyHold ?? false,
           bomLineId: l.bomLineId,
           partCode: l.partCode,
           member: l.member,
@@ -589,8 +594,9 @@ async function plansView(where: Prisma.DailyPlanWhereInput): Promise<PlanView[]>
   });
   const made = await madeBy(prisma, plans.flatMap((p) => p.cards.flatMap((c) => c.lines.map((l) => l.id))));
   const refs = await cardRefs(plans.flatMap((p) => p.cards));
+  const parts = await partIndexFor(plans.flatMap((p) => p.cards.flatMap((c) => c.lines.map((l) => l.orderId))));
   return plans.map((p) => {
-    const cards = p.cards.map((c) => cardView(c, made, refs));
+    const cards = p.cards.map((c) => cardView(c, made, refs, parts));
     return {
       id: p.id,
       planNo: p.planNo,
@@ -618,7 +624,8 @@ export async function printCards(q: { cardId?: number | null; planId?: number | 
   const rows = await prisma.planCard.findMany({ where: q.cardId ? { id: q.cardId } : { planId: q.planId! }, orderBy: { id: 'asc' }, include: { lines: true, ops: true, plan: { select: { planNo: true, status: true } } } });
   const made = await madeBy(prisma, rows.flatMap((c) => c.lines.map((l) => l.id)));
   const refs = await cardRefs(rows);
-  return rows.map((c) => cardView(c, made, refs));
+  const parts = await partIndexFor(rows.flatMap((c) => c.lines.map((l) => l.orderId)));
+  return rows.map((c) => cardView(c, made, refs, parts));
 }
 
 // ---------------------------------------------------------------- STEP 6: entry per machine
@@ -643,6 +650,7 @@ export async function machineLines(machineId: number, cardNoQ?: string | null): 
   const lines = ops.flatMap((o) => o.card.lines.map((l) => ({ o, l })));
   const made = await madeBy(prisma, lines.map((x) => x.l.id));
   const outside = await outsideInfoForLines(lines.filter((x) => x.l.outsideProcess).map((x) => x.l.id));
+  const parts = await partIndexFor(lines.map((x) => x.l.orderId));
   const today = istToday();
   const out: EntryLine[] = [];
   for (const { o, l } of lines) {
@@ -660,6 +668,7 @@ export async function machineLines(machineId: number, cardNoQ?: string | null): 
       cardDate: day(o.card.cardDate),
       poNumber: l.poNumber,
       markNo: l.markNo,
+      partNo: partFor(parts, l.orderId, l.markNo, l.bomLineId)?.partNo ?? null,
       partCode: l.partCode,
       sectionLabel: o.card.sectionLabel ?? o.card.sectionKey,
       cutLengthMm: l.cutLengthMm,

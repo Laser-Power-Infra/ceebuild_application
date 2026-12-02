@@ -1,4 +1,6 @@
 import 'server-only';
+import { HOLD_NOTE, checkDispatchPieces } from '@/lib/assembly/partNo';
+import { supplyHoldFor } from '@/modules/assembly/server/partNos';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
@@ -144,6 +146,13 @@ async function addDispatch(tx: Tx, orderId: number, i: Input, user: AuthUser) {
     const di = await tx.dispatchInstruction.findUnique({ where: { id: wanted }, select: { id: true, orderId: true } });
     if (!di || di.orderId !== orderId) throw new UserError('That DI is not on this order.');
     diId = di.id;
+  }
+  // Supply hold: BOM lines on DISCLAIMER are not dispatched until the client confirms in writing.
+  const held = await supplyHoldFor(orderId, tx);
+  if (held.lines) {
+    const before = await tx.dispatch.aggregate({ where: { orderId }, _sum: { pieces: true } });
+    const err = checkDispatchPieces({ held, dispatchedBefore: before._sum.pieces ?? 0, pieces: optInt(i.pieces, 'Pieces') });
+    if (err) throw new UserError(err);
   }
   return tx.dispatch.create({
     data: {
@@ -368,9 +377,12 @@ async function dispatchWarning(orderId: number): Promise<string | null> {
   ]);
   const dispatched = d._sum.wtKg?.toNumber() ?? 0;
   const inspected = i._sum.wtClearedKg?.toNumber() ?? 0;
-  return dispatched > inspected
-    ? `Dispatched weight (${dispatched.toLocaleString('en-IN')} kg) is more than the inspected/cleared weight (${inspected.toLocaleString('en-IN')} kg).`
-    : null;
+  const held = await supplyHoldFor(orderId);
+  const notes = [
+    dispatched > inspected ? `Dispatched weight (${dispatched.toLocaleString('en-IN')} kg) is more than the inspected/cleared weight (${inspected.toLocaleString('en-IN')} kg).` : null,
+    held.lines ? `${HOLD_NOTE}: ${held.lines} BOM line(s) (${held.qty} pcs, ${held.kg.toLocaleString('en-IN')} kg black) are excluded from supply – not to be loaded: ${held.items.slice(0, 5).join('; ')}${held.items.length > 5 ? ' …' : ''}.` : null,
+  ].filter(Boolean);
+  return notes.length ? notes.join(' ') : null;
 }
 
 const notFound = (err: unknown): never => {

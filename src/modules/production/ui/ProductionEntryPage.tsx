@@ -5,6 +5,7 @@ import { can } from '@/lib/auth/permissions';
 import { entryMachinesAction, machineLinesAction, saveEntryAction, saveOtherAction } from '@/app/actions/dailyPlan';
 import { recordCardOffcutAction } from '@/app/actions/outsideJob';
 import type { EntryLine, EntryMachine } from '../dailyPlanTypes';
+import { PartMark } from '@/modules/assembly/ui/PartMark';
 
 // Production Entry (factory phone, Puja build guide 01-12-2026 step 6): choose the machine (or type /
 // scan the card no.), type the quantity made against a card line; it saves by itself when you leave
@@ -115,7 +116,7 @@ export function ProductionEntryPage({ role }: { role: string }) {
         return (
           <div key={k} className={`rounded-lg border p-3 ${l.status === 'CLOSED' ? 'border-green-300 bg-green-50' : 'border-slate-200 bg-white'}`}>
             <div className="flex items-baseline justify-between gap-2">
-              <b className="text-base">{l.markNo}</b>
+              <b className="text-base"><PartMark markNo={l.markNo} partNo={l.partNo} /></b>
               <span className="text-xs text-slate-500">{l.cardNo}</span>
             </div>
             <div className="text-sm text-slate-700">

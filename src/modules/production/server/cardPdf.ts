@@ -5,6 +5,7 @@ import { getObject, s3Configured } from '@/lib/s3';
 import type { CardView } from '../dailyPlanTypes';
 import { printCards } from './dailyPlan';
 import { patternText } from '@/lib/planning/dailyPlan';
+import { HOLD_NOTE, markLabel } from '@/lib/assembly/partNo';
 
 // Production card PDF (Puja build guide step 4): card no. (large; QR still to add), date, section, bar length, cutting
 // pattern, then per mark: order, mark, cut length, pieces, operations with machine; the part drawing
@@ -70,7 +71,7 @@ async function drawCard(doc: PDFDocument, c: CardView, font: PDFFont, bold: PDFF
   text(c.ops.map((o) => `${o.sequence}. ${o.opLabel} @ ${o.machineCode ?? '-'} (${o.plannedPcs} pcs)`).join('   '), 40, 9);
   y -= 20;
   const cols = [30, 170, 335, 385, 425, 460, 700];
-  const head = ['Order / client', 'Mark (part code)', 'BOM line', 'Cut mm', 'Pcs', 'Route', 'Part drawing'];
+  const head = ['Order / client', 'Part No | Mark (code)', 'BOM line', 'Cut mm', 'Pcs', 'Route', 'Part drawing'];
   head.forEach((h, k) => text(h, cols[k], 9, bold));
   for (const l of c.lines) {
     y -= 14;
@@ -79,7 +80,8 @@ async function drawCard(doc: PDFDocument, c: CardView, font: PDFFont, bold: PDFF
       y = 560;
     }
     text(`${l.poNumber}`.slice(0, 27), cols[0], 8);
-    text(`${l.markNo}${l.partCode ? ` (${l.partCode})` : ''}`.slice(0, 34), cols[1], 8);
+    // Part No. (4P-5 / BO-n) is the shop key: printed first, in bold, when set.
+    text(`${markLabel(l.markNo, l.partNo)}${l.partCode ? ` (${l.partCode})` : ''}`.slice(0, 34), cols[1], 8, l.partNo ? bold : font);
     text(l.bomLineId ? `#${l.bomLineId}` : '-', cols[2], 8);
     text(String(l.cutLengthMm), cols[3], 8);
     text(String(l.plannedPcs), cols[4], 8);
@@ -92,6 +94,10 @@ async function drawCard(doc: PDFDocument, c: CardView, font: PDFFont, bold: PDFF
     const a = l.approved;
     if (a.state === 'AVAILABLE') text(`Approved drawing: ${a.drawingNo} rev ${a.revision ?? '-'}${a.ref ? ` | ${a.ref}` : ''} | attached after the part drawings`.slice(0, 160), cols[0] + 6, 7);
     else page.drawText(safe(`Approved drawing not available${a.drawingNo ? ` (${a.drawingNo}${a.state === 'AWAITING_FILE' ? `, rev ${a.revision ?? '-'} approved${a.ref ? ` ${a.ref}` : ''} - sheet not uploaded` : ''})` : ' (no drawing no. on the BOM line)'}`.slice(0, 160)), { x: cols[0] + 6, y, size: 7, font: bold, color: red });
+    if (l.supplyHold) {
+      y -= 11;
+      page.drawText(safe(`${HOLD_NOTE} - this BOM line is excluded from supply (DISCLAIMER on the assembly drawing)`), { x: cols[0] + 6, y, size: 7, font: bold, color: red });
+    }
     if (l.client || l.routeHold) {
       y -= 11;
       text(`${(l.client ?? '').slice(0, 60)}${l.routeHold ? `   ! ${l.routeHold}` : ''}`.slice(0, 160), cols[0] + 6, 7);
