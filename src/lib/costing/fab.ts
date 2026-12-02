@@ -85,6 +85,9 @@ export function classifyFab(l: FabClassInput): string | null {
   // Welded materials, and every structure line of a tower.
   if (/WELD|V[\s-]*BRACKET|TOP\s*(CLEAT|KLIT)|KLIT|J11V/.test(desc)) return 'WELDED';
   if (/TOWER/.test(String(l.structureType ?? '').toUpperCase())) return 'WELDED';
+  // Plain section supply (sold per kg / running metre as rolled, e.g. GI flats CEE-000541): cutting only,
+  // never the clamp rate a flat of that size would otherwise get.
+  if (/PLAIN\s*(SECTION\s*)?SUPPLY/.test(desc)) return 'CH_ANG';
   // Channels and angles.
   if (key.startsWith('ISMC') || key.startsWith('ISA')) return 'CH_ANG';
   // Flats: clamps by size (radius clamps on the 65/50 sizes).

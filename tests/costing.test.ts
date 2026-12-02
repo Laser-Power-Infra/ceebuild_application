@@ -363,6 +363,9 @@ test('classifyFab: picks the job-work chart category from section, description a
   assert.equal(fc('40 NB tube', 'Pipe', 1800), 'TUBE40_1800_DRILL');
   assert.equal(fc('Plate 200x200x6', 'Base plate', 200), 'PLATE200_PUNCH');
   assert.equal(fc('ISA 50x50x6', 'Leg', 3000, 'Lattice tower 9M'), 'WELDED');
+  // CEE-000541: plain GI flats per running metre are cutting only, never a clamp rate.
+  assert.equal(fc('FLAT 50x6', 'GI Flat 50x6 mm Riser – plain supply (1 m of section)'), 'CH_ANG');
+  assert.equal(fc('FLAT 65x12', 'GI Flat 65X12 mm – plain supply (1 m of section)'), 'CH_ANG');
   // No category on the chart: flagged.
   assert.equal(fc('FL 75x10', 'Plate'), null);
   assert.equal(fc('16 Dia', 'Rod', 900), null);
