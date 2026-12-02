@@ -20,7 +20,8 @@
 // export const SESSION_COOKIE = 'ceebuild_session';
 // export const SESSION_TTL_SECONDS = 12 * 60 * 60; // 12 hours
 
-export const ROLES = ['Admin', 'User', 'Viewer', 'Production'] as const;
+// Accounts (02-12-2026): the accountant's own login – Accounts area (banking, payment plan, statutory) + billing.
+export const ROLES = ['Admin', 'User', 'Viewer', 'Production', 'Accounts'] as const;
 export type Role = (typeof ROLES)[number];
 
 export function isRole(value: unknown): value is Role {

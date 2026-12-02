@@ -45,7 +45,7 @@ export async function addRegisterEntryAction(register: unknown, orderId: unknown
       if (!can(user.role, registerEditCap(key))) throw new UserError('Your account cannot make this change.');
       return addRegisterEntry(key, toId(orderId, 'order'), (input && typeof input === 'object' ? input : {}) as Record<string, unknown>, user);
     },
-    { roles: rolesWith('stage.edit') },
+    { roles: [...new Set([...rolesWith('stage.edit'), ...rolesWith('billing.edit')])] }, // + Accounts for invoice / collection / PBG-LC
   );
 }
 
