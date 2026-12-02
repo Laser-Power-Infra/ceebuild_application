@@ -103,6 +103,8 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: 'store-stock', label: 'Store Stock (offcuts)', icon: Layers, href: '/planning/store-stock', sub: 'Material' },
       { key: 'part-drawings', label: 'Part & Approved Drawings', icon: DraftingCompass, href: '/production/drawings', sub: 'Production cards' },
       { key: 'production-daily', label: 'Production Entry', icon: Smartphone, href: '/production/daily', sub: 'Entry' },
+      { key: 'production-entries', label: 'Production Entry List & Excel', icon: ListChecks, href: '/production/daily/list', sub: 'Entry' },
+      { key: 'production-map', label: 'Manual Entries – to be mapped', icon: ListChecks, href: '/production/daily/map', sub: 'Entry' },
       { key: 'production', label: 'Daily Production', icon: Factory, href: '/production', sub: 'Entry' },
       { key: 'outside-job', label: 'Outside Job Work (threading)', icon: Wrench, href: '/production/outside', sub: 'Entry' },
       { key: 'machines', label: 'Machines', icon: Wrench, href: '/admin/machines', sub: 'Entry' },

@@ -129,6 +129,8 @@ export interface CardView {
   status: string;
   /** Admin override to release without an approved drawing (who, when, reason). */
   drawingOverride: { by: string | null; at: string; reason: string | null } | null;
+  /** Satya's validation before issue (null = not validated yet). */
+  validated: { by: string | null; at: string; note: string | null } | null;
   lines: CardLineView[];
   ops: CardOpView[];
 }
@@ -141,6 +143,8 @@ export interface PlanView {
   createdBy: string | null;
   releasedBy: string | null;
   releasedAt: string | null;
+  /** Released by an Admin without Satya's validation of every card (reason logged). */
+  validationOverride: { by: string | null; at: string; reason: string | null } | null;
   lines: { id: number; lineNo: number; item: string | null; sectionKey: string; sectionLabel: string; barLengthMm: number; qtyBars: number; qtyKg: number | null; source: string | null; remarks: string | null }[];
   cards: CardView[];
   machinePlan: { machineCode: string; operation: string; opLabel: string; cardNo: string; sequence: number; plannedPcs: number; plannedKg: number | null }[];
@@ -189,9 +193,13 @@ export interface EntryLine {
 }
 
 export interface DayReport {
+  /** = from (kept for older callers). */
   date: string;
+  from: string;
+  to: string;
+  orderId: number | null;
   machines: { machineCode: string; operation: string; plannedPcs: number; plannedKg: number | null; madePcs: number; madeKg: number | null; firstAt: string | null; lastAt: string | null; idleGapMin: number; entries: number }[];
-  entries: { id: number; at: string; machineCode: string; cardNo: string | null; markNo: string | null; operation: string; qty: number; unplanned: boolean; remark: string | null; by: string | null; device: string | null }[];
+  entries: { id: number; at: string; date: string | null; shift: string | null; machineCode: string; cardNo: string | null; markNo: string | null; operation: string; qty: number; unplanned: boolean; mapStatus: string | null; remark: string | null; by: string | null; operator: string | null; source: string | null; photoKey: string | null; device: string | null }[];
   cards: { cardNo: string; status: string; ops: { operation: string; planned: number; made: number; balance: number }[]; barsUsed: number; barsConsumed: number; scrapPct: number }[];
   orders: { poNumber: string; markNo: string; bomLineId: number | null; planned: number; cut: number; lastOp: number; status: string }[];
 }
@@ -208,4 +216,68 @@ export interface ExceptionRow {
   pieces: number;
   remark: string | null;
   status: string;
+}
+
+// ---------------------------------------------------------------- entry list / mapping (M14 msg 3-4)
+
+export interface EntryListRow {
+  id: number;
+  date: string;
+  shift: string | null;
+  machineCode: string;
+  operation: string;
+  cardNo: string | null;
+  orderId: number | null;
+  poNumber: string | null;
+  markNo: string | null;
+  sectionLabel: string | null;
+  lengthMm: number | null;
+  qty: number;
+  wtKg: number | null;
+  /** OLD_STOCK | NEW_BAR */
+  source: string | null;
+  operatorName: string | null;
+  remark: string | null;
+  photoKey: string | null;
+  enteredBy: string | null;
+  enteredAt: string | null;
+  splitGroup: string | null;
+  mapNote: string | null;
+  /** CARD = production_entry (card-based), OLD = earlier daily_production_entries. */
+  origin: 'CARD' | 'OLD';
+  /** CARD on a card line, MANUAL to be mapped, MAPPED (manual entry mapped), OTHER not planned. */
+  status: 'CARD' | 'MANUAL' | 'MAPPED' | 'OTHER';
+}
+
+export interface EntryList {
+  filters: { from: string; to: string; machineId: number | null; orderId: number | null };
+  rows: EntryListRow[];
+  totals: { date: string; machineCode: string; entries: number; pieces: number; mt: number; kgMissing: boolean }[];
+  /** Stage-wise done / pending per mark of the order (order filter only). */
+  marks: MarkStageRow[] | null;
+  /** Cutting done vs BOM per mark (all entries of the order, incl. earlier ones; order filter only). */
+  oldProgress: { markNo: string; sectionKey: string | null; lengthMm: number | null; required: number; done: number; pending: number; manual: number }[] | null;
+  unmapped: number;
+}
+
+export interface UnmappedEntry {
+  id: number;
+  date: string;
+  shift: string | null;
+  machineCode: string;
+  operation: string;
+  orderId: number | null;
+  poNumber: string | null;
+  manualMarkNo: string | null;
+  sectionKey: string | null;
+  lengthMm: number | null;
+  qty: number;
+  remark: string | null;
+  operatorName: string | null;
+  enteredBy: string | null;
+  photoKey: string | null;
+  bomLoaded: boolean;
+  suggestion: string | null;
+  cardLines: { cardLineId: number; cardNo: string; poNumber: string; markNo: string; cutLengthMm: number; sectionLabel: string; planned: number; why: string }[];
+  bomLines: { bomLineId: number; markNo: string; section: string | null; lengthMm: number | null; qty: number; suggested: boolean }[];
 }

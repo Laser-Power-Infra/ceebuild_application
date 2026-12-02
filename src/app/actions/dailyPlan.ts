@@ -1,6 +1,9 @@
 'use server';
 
-import { read, write, toId } from '@/lib/actionResult';
+import { read, write, toId, UserError } from '@/lib/actionResult';
+import { archiveFile } from '@/lib/s3';
+import { cleanListFilters } from '@/lib/planning/entryDetails';
+import { listEntries, unmappedEntries } from '@/modules/production/server/entryList';
 import { rolesWith } from '@/lib/auth/permissions';
 import {
   clearException,
@@ -11,6 +14,10 @@ import {
   generateCards,
   listExceptions,
   listPlans,
+  attachEntryPhoto,
+  mapManualEntry,
+  saveSplit,
+  validateCard,
   machineLines,
   orderMarkStages,
   planOptions,
@@ -41,8 +48,9 @@ export async function printCardsAction(q: unknown) {
   const o = obj(q);
   return read(() => printCards({ cardId: Number(o.cardId) || null, planId: Number(o.planId) || null }));
 }
-export async function dayReportAction(date: unknown) {
-  return read(() => dayReport(date));
+/** Day report: a date (string) or { from, to, orderId, machineId }. */
+export async function dayReportAction(q: unknown) {
+  return read(() => dayReport(q));
 }
 export async function listExceptionsAction(all: unknown) {
   return read(() => listExceptions(all === true));
@@ -63,8 +71,13 @@ export async function generateCardsAction(planId: unknown) {
 export async function setOperationMachineAction(opId: unknown, machineId: unknown) {
   return write((user) => setOperationMachine(toId(opId, 'operation'), toId(machineId, 'machine'), user), { roles: [...ADMIN] });
 }
-export async function releasePlanAction(planId: unknown) {
-  return write((user) => releasePlan(toId(planId, 'plan'), user), { roles: [...ADMIN], fallback: 'Could not release the plan' });
+/** Release; `overrideReason` only when a card is not validated by Satya (Admin override, logged). */
+export async function releasePlanAction(planId: unknown, overrideReason?: unknown) {
+  return write((user) => releasePlan(toId(planId, 'plan'), user, typeof overrideReason === 'string' ? overrideReason : null), { roles: [...ADMIN], fallback: 'Could not release the plan' });
+}
+/** Satya (Production role) validates a production card before issue; undo = take it back. */
+export async function validateCardAction(cardId: unknown, undo?: unknown, note?: unknown) {
+  return write((user) => validateCard(toId(cardId, 'card'), user, { undo: undo === true, note: typeof note === 'string' ? note : '' }), { roles: rolesWith('production.edit'), fallback: 'Could not validate the card' });
 }
 export async function closePlanAction(planId: unknown) {
   return write((user) => closePlan(toId(planId, 'plan'), user), { roles: [...ADMIN] });
@@ -76,8 +89,66 @@ export async function clearExceptionAction(id: unknown, note: unknown) {
 export async function saveEntryAction(input: unknown) {
   return write((user) => saveEntry(obj(input), user), { roles: rolesWith('production.edit'), fallback: 'Could not save the entry' });
 }
+/** FormData: `input` (JSON) + optional `photo` (stored in S3 first), or a plain object. */
 export async function saveOtherAction(input: unknown) {
-  return write((user) => saveOther(obj(input), user), { roles: rolesWith('production.edit'), fallback: 'Could not save the entry' });
+  return write(
+    async (user) => {
+      const { data, photo } = await withPhoto(input);
+      return saveOther(data, user, photo);
+    },
+    { roles: rolesWith('production.edit'), fallback: 'Could not save the entry' },
+  );
+}
+/** One cut length over several marks: the confirmed split (pieces per card line) saved together. */
+export async function saveSplitAction(input: unknown) {
+  return write(
+    async (user) => {
+      const { data, photo } = await withPhoto(input);
+      return saveSplit(data, user, photo);
+    },
+    { roles: rolesWith('production.edit'), fallback: 'Could not save the split' },
+  );
+}
+/** FormData: `entryId` + `photo` (phone camera) for an entry already saved. */
+export async function attachEntryPhotoAction(form: FormData) {
+  return write(
+    async (user) => {
+      const id = toId(form.get('entryId'), 'entry');
+      const { photo } = await withPhoto(form, `production/entry-${id}`);
+      if (!photo) throw new UserError('Choose a photo.');
+      return attachEntryPhoto(id, photo, user);
+    },
+    { roles: rolesWith('production.edit'), fallback: 'Could not store the photo' },
+  );
+}
+export async function listEntriesAction(filters: unknown) {
+  return read(() => listEntries(cleanListFilters(obj(filters), new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10))));
+}
+export async function unmappedEntriesAction(orderId: unknown) {
+  return read(() => unmappedEntries(Number(orderId) > 0 ? Number(orderId) : null));
+}
+export async function mapManualEntryAction(input: unknown) {
+  return write((user) => mapManualEntry(obj(input), user), { roles: rolesWith('production.edit'), fallback: 'Could not map the entry' });
+}
+
+const PHOTO_TYPES = /^image\/(jpeg|png|webp|heic|heif)$/i;
+const MAX_PHOTO = 8 * 1024 * 1024;
+
+async function withPhoto(input: unknown, prefix = 'production/entry'): Promise<{ data: Record<string, unknown>; photo: { key: string | null; name: string } | null }> {
+  if (!(input instanceof FormData)) return { data: obj(input), photo: null };
+  let data: Record<string, unknown> = {};
+  try {
+    data = obj(JSON.parse(String(input.get('input') ?? '{}')));
+  } catch {
+    throw new UserError('Invalid entry.');
+  }
+  const f = input.get('photo');
+  if (!f || typeof f !== 'object' || !('arrayBuffer' in f) || (f as File).size <= 0) return { data, photo: null };
+  const file = f as File;
+  if (!PHOTO_TYPES.test(file.type)) throw new UserError('The photo must be a JPG, PNG or WEBP image.');
+  if (file.size > MAX_PHOTO) throw new UserError('The photo is larger than 8 MB.');
+  const key = await archiveFile(prefix, file.name || 'photo.jpg', Buffer.from(await file.arrayBuffer()), file.type);
+  return { data, photo: { key, name: file.name || 'photo.jpg' } };
 }
 
 // M14 gaps: QR / card entry lines, per-mark route edit, order priority, stage-wise progress per mark.

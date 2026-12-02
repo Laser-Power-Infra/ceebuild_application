@@ -8,7 +8,7 @@ import { clientLabel } from '@/lib/orders/clientRef';
 import { cutStep } from '@/lib/planning/jobSteps';
 import { isOperation, OPERATION_LABELS, type Operation } from '@/lib/planning/machines';
 import { refId } from '@/lib/planning/partCodes';
-import { barsKg, cardNo, checkEntry, checkUnplanned, defaultMachine, idleGapMinutes, planBars, routeFromRegister, sortOpen, type OpenLine } from '@/lib/planning/dailyPlan';
+import { barsKg, cardNo, checkEntry, defaultMachine, idleGapMinutes, planBars, routeFromRegister, sortOpen, type OpenLine } from '@/lib/planning/dailyPlan';
 import { getPlanSettings } from '@/modules/settings/server';
 import { activeCodesFor } from '@/modules/partcodes/server/partCodes';
 import { generateMissingPartDrawings } from '@/modules/drawingmap/server/autoDrawings';
@@ -23,6 +23,8 @@ import { checkNextStage } from '@/lib/outsideJob/rules';
 import { partFor, type PartIndex } from '@/lib/assembly/partNo';
 import { partIndexFor } from '@/modules/assembly/server/partNos';
 import { clearedForLine, createCardsForPlan, marksNeedingOutside, outsideInfoForLines, type MarkOutside } from '@/modules/outsideJob/server/service';
+import { checkOther, checkSplit, parseEntryHeader, sourceFromBar, validationGate, cleanListFilters, type EntryHeader } from '@/lib/planning/entryDetails';
+import { MANUAL_LABEL } from '@/lib/planning/dailyEntry';
 import { CUT_STAGES, entryUrl, markStages, orderRoute, parseRouteEdit, PRIORITY_LABEL, readyQty, stageLabel, STAGE_ORDER, stockMissing } from '@/lib/planning/prodStages';
 import { orderPriorities, priorityRows, type OrderPriority } from './priority';
 import type { BarStock, CardLineView, CardView, DayReport, EntryLine, EntryMachine, ExceptionRow, MarkStageRow, PlanOptions, PlanSection, PlanView } from '../dailyPlanTypes';
@@ -486,12 +488,45 @@ export async function setOperationMachine(opId: number, machineId: number, user:
     if (m.operation !== op.operation) throw new UserError(`${m.code} is a ${opLabel(m.operation)} machine, not ${opLabel(op.operation)}.`);
     await tx.cardOperation.update({ where: { id: opId }, data: { machineId: m.id, machineCode: m.code } });
     await audit(tx, user, 'card_operation', opId, 'machine_code', op.machineCode, m.code);
+    // The card changed after Satya's validation: it is validated again.
+    if (op.card.validatedAt) {
+      await tx.planCard.update({ where: { id: op.cardId }, data: { validatedAt: null, validatedBy: null, validatedById: null, validationNote: null } });
+      await audit(tx, user, 'production_card', op.cardId, 'validated_by', op.card.validatedBy, 'NONE (machine changed – validate again)');
+    }
     return { opId, machineCode: m.code };
   });
 }
 
-/** Release: cards go to the factory; the day's machine plan is logged (who, when, machine / card / op / pcs / kg). */
-export async function releasePlan(planId: number, user: AuthUser) {
+/**
+ * Satya (Production role) validates a production card of a draft plan before it is issued (Puja 30-11 /
+ * 01-12-2026: "validation by Satya before issue"). `undo` takes the validation back. Logged.
+ * Regenerating the cards removes them (new cards = not validated); a machine change resets it.
+ */
+export async function validateCard(cardId: number, user: AuthUser, opts: { undo?: boolean; note?: string } = {}) {
+  return prisma.$transaction(async (tx) => {
+    const c = await tx.planCard.findUnique({ where: { id: cardId }, include: { plan: { select: { status: true, planNo: true } } } });
+    if (!c) throw new UserError('Card not found.');
+    if (c.plan.status !== 'DRAFT') throw new UserError(`Plan ${c.plan.planNo} is ${c.plan.status.toLowerCase()}: the cards are already issued.`);
+    if (opts.undo) {
+      if (!c.validatedAt) throw new UserError(`${c.cardNo} is not validated.`);
+      await tx.planCard.update({ where: { id: cardId }, data: { validatedAt: null, validatedBy: null, validatedById: null, validationNote: null } });
+      await audit(tx, user, 'production_card', cardId, 'validated_by', `${c.validatedBy} ${c.validatedAt.toISOString()}`, 'NONE (validation taken back)');
+      return { cardNo: c.cardNo, validatedBy: null, validatedAt: null };
+    }
+    if (c.validatedAt) throw new UserError(`${c.cardNo} is already validated by ${c.validatedBy}.`);
+    const now = new Date();
+    const note = String(opts.note ?? '').trim().slice(0, 300) || null;
+    await tx.planCard.update({ where: { id: cardId }, data: { validatedAt: now, validatedBy: user.name, validatedById: user.id, validationNote: note } });
+    await audit(tx, user, 'production_card', cardId, 'validated_by', null, `${user.name}${note ? ` (${note})` : ''}`);
+    return { cardNo: c.cardNo, validatedBy: user.name, validatedAt: now.toISOString() };
+  });
+}
+
+/**
+ * Release: cards go to the factory; the day's machine plan is logged (who, when, machine / card / op / pcs / kg).
+ * Every card must be validated by Satya; otherwise an Admin releases only with an override reason (logged).
+ */
+export async function releasePlan(planId: number, user: AuthUser, overrideReason: string | null = null) {
   return prisma.$transaction(async (tx) => {
     await lockPlans(tx);
     const plan = await tx.dailyPlan.findUnique({ where: { id: planId }, include: { cards: { include: { ops: true } } } });
@@ -504,14 +539,20 @@ export async function releasePlan(planId: number, user: AuthUser) {
     const gaps = await cardDrawingGaps(plan.cards.map((c) => c.id), tx);
     const blocked = plan.cards.filter((c) => gaps.has(c.id) && !c.drawingOverrideAt);
     if (blocked.length) throw new UserError(`${NOT_AVAILABLE} – ${blocked.map((c) => `${c.cardNo}: ${gaps.get(c.id)!.slice(0, 3).join(', ')}${gaps.get(c.id)!.length > 3 ? ' …' : ''}`).join('; ')}. Upload the approved sheet, or an Admin overrides the card with a reason.`);
+    const gate = validationGate(plan.cards.map((c) => ({ cardNo: c.cardNo, validatedAt: c.validatedAt })), user.role, overrideReason);
+    if (gate.error) throw new UserError(gate.error);
     const now = new Date();
-    await tx.dailyPlan.update({ where: { id: planId }, data: { status: 'RELEASED', releasedBy: user.name, releasedAt: now } });
+    await tx.dailyPlan.update({
+      where: { id: planId },
+      data: { status: 'RELEASED', releasedBy: user.name, releasedAt: now, ...(gate.override ? { validationOverrideBy: user.name, validationOverrideAt: now, validationOverrideReason: String(overrideReason).trim().slice(0, 500) } : {}) },
+    });
+    if (gate.override) await audit(tx, user, 'daily_plan', planId, 'VALIDATION OVERRIDE (released without Satya)', gate.pending.join(', '), String(overrideReason).trim());
     const mp = plan.cards.flatMap((c) => c.ops.map((o) => `${o.machineCode}|${c.cardNo}|${o.operation}|#${o.sequence}|${o.plannedPcs} pcs|${num(o.plannedKg) ?? '?'} kg`));
     await audit(tx, user, 'daily_plan', planId, 'status', 'DRAFT', 'RELEASED');
     await audit(tx, user, 'daily_plan', planId, 'MACHINE PLAN (released)', null, mp);
     // Outside job-work cards (threading at G.M. Dalui) for the card lines routed outside after cutting.
     const outsideCards = await createCardsForPlan(tx, planId, user);
-    return { planNo: plan.planNo, releasedAt: now.toISOString(), operations: mp.length, outsideCards };
+    return { planNo: plan.planNo, releasedAt: now.toISOString(), operations: mp.length, outsideCards, validationOverride: gate.override ? gate.pending : [] };
   });
 }
 
@@ -573,6 +614,7 @@ function cardView(c: CardRow, made: Awaited<ReturnType<typeof madeBy>>, refs: Re
     pieces: c.pieces,
     status: c.status,
     drawingOverride: c.drawingOverrideAt ? { by: c.drawingOverrideBy, at: c.drawingOverrideAt.toISOString(), reason: c.drawingOverrideReason } : null,
+    validated: c.validatedAt ? { by: c.validatedBy, at: c.validatedAt.toISOString(), note: c.validationNote } : null,
     lines: [...c.lines]
       .sort((a, b) => a.id - b.id)
       .map((l): CardLineView => {
@@ -640,6 +682,7 @@ async function plansView(where: Prisma.DailyPlanWhereInput): Promise<PlanView[]>
       createdBy: p.createdBy,
       releasedBy: p.releasedBy,
       releasedAt: p.releasedAt?.toISOString() ?? null,
+      validationOverride: p.validationOverrideAt ? { by: p.validationOverrideBy, at: p.validationOverrideAt.toISOString(), reason: p.validationOverrideReason } : null,
       lines: p.lines.map((l) => ({ id: l.id, lineNo: l.lineNo, item: l.item, sectionKey: l.sectionKey, sectionLabel: l.sectionLabel ?? l.sectionKey, barLengthMm: l.barLengthMm, qtyBars: l.qtyBars, qtyKg: num(l.qtyKg), source: l.source, remarks: l.remarks })),
       cards,
       machinePlan: cards
@@ -839,100 +882,227 @@ export async function orderMarkStages(orderId: number): Promise<MarkStageRow[]> 
  * One entry (new row, server time) of qty made on a card line + operation at a machine. Pieces
  * within the plan are booked to the order / mark (production_entries: order stage status). Above
  * planned -> flagged to Puja (no mail). The line closes when its last operation is made.
+ * Date (default today, back-entry allowed) + shift, operator, material source (default from the bar
+ * of the card) and an optional photo are stored on the entry (Puja build guide 01-12-2026 msg 3).
  */
-export async function saveEntry(i: Record<string, unknown>, user: AuthUser) {
+export async function saveEntry(i: Record<string, unknown>, user: AuthUser, photo: EntryPhoto | null = null) {
   const cardLineId = Number(i.cardLineId);
-  const machineId = Number(i.machineId);
-  const operation = String(i.operation ?? '').toUpperCase();
-  const qty = Number(String(i.qty ?? '').trim());
-  const remark = String(i.remark ?? '').trim().slice(0, 500);
-  const device = String(i.device ?? '').slice(0, 200) || null;
   if (!Number.isSafeInteger(cardLineId) || cardLineId <= 0) throw new UserError('Card line missing.');
+  const head = header(i);
   return prisma.$transaction(
-    async (tx) => {
-      await tx.$queryRaw(sql`SELECT card_line_id FROM production_card_line WHERE card_line_id = ${cardLineId} FOR UPDATE`);
-      const l = await tx.planCardLine.findUnique({ where: { id: cardLineId }, include: { card: { include: { plan: { select: { status: true } }, ops: true } } } });
-      if (!l) throw new UserError('Card line not found.');
-      if (l.card.plan.status !== 'RELEASED') throw new UserError(`Card ${l.cardNo} is not released.`);
-      const op = l.card.ops.find((o) => o.operation === operation);
-      if (!op) throw new UserError(`${opLabel(operation)} is not on card ${l.cardNo}.`);
-      const m = await tx.machine.findUnique({ where: { id: machineId } });
-      if (!m) throw new UserError('Machine not found.');
-      const route = (l.processRoute as { op: string }[]) ?? [];
-      const idx = route.findIndex((r) => r.op === operation);
-      if (idx < 0) throw new UserError(`Mark ${l.markNo} does not need ${opLabel(operation)}.`);
-      const made = await madeBy(tx, [l.id]);
-      const before = made.get(`${l.id}|${operation}`)?.made ?? 0;
-      const prev = idx > 0 ? route[idx - 1].op : null;
-      const lastOp = route[route.length - 1].op;
-      // Outside job work after cutting: stages after cutting take only pieces back and checked (thread fit).
-      if (idx > 0 && l.outsideProcess) {
-        const g = await clearedForLine(tx, l.id);
-        if (g) {
-          const err = checkNextStage({ madeAfter: before + qty, qty, cleared: g.cleared, processLabel: `${g.processLabel} ${g.cards.join(', ')}`, checkLabel: g.checkLabel });
-          if (err) throw new UserError(err);
-        } else if (qty > 0) throw new UserError(`Blocked: mark ${l.markNo} goes to outside job work (${l.outsideProcess}) after cutting – no outside job-work card yet.`);
-      }
-      // QA phase 2 first-piece rule (orders with a QAP): setup = this card line on this machine. The
-      // first piece must pass the stage inspection (or, cutting of forming items, the verified first-off
-      // sample) before more pieces are entered. Admin: the remark is the override reason (logged).
-      let firstPieceNote: string | null = null;
-      if (qty > 0) {
-        const fp = await firstPieceState(tx, l.orderId, upper(l.markNo), operation, m);
-        if (fp.applies && !firstPieceGate({ operation, alreadyDone: before, pieces: qty, passed: fp.passed }).ok) {
-          const msg = `FIRST PIECE INSPECTION TO BE ARRANGED: ${l.markNo} – enter 1 piece, get it passed (order → QA records, stage inspection with this mark), then the rest.`;
-          if (user.role !== 'Admin' || !remark) throw new UserError(`${msg}${user.role === 'Admin' ? ' Admin: type the override reason in the remark and save again.' : ''}`);
-          firstPieceNote = `${msg} Override: ${remark}`.slice(0, 1000);
-        }
-      }
-      let ch;
-      try {
-        ch = checkEntry({ planned: l.plannedPcs, madeBefore: before, qty, remark, prevOpMade: prev ? (made.get(`${l.id}|${prev}`)?.made ?? 0) : null, prevOpLabel: prev ? opLabel(prev) : undefined, isLastOp: operation === lastOp, lastOpMadeAfter: made.get(`${l.id}|${lastOp}`)?.made ?? 0 });
-      } catch (e) {
-        throw new UserError((e as Error).message);
-      }
-      const today = new Date(`${istToday()}T00:00:00Z`);
-      let peId: number | null = null;
-      if (ch.booked !== 0) {
-        const pe = await tx.productionEntry.create({
-          data: { orderId: l.orderId, entryDate: today, shift: 'A', machineId: m.id, operation, markNo: upper(l.markNo), pieces: ch.booked, remarks: `Card ${l.cardNo}${ch.booked < 0 ? ` (correction: ${remark})` : ''}`, createdById: user.id, createdByName: user.name, sectionKey: l.card.sectionKey, lengthMm: l.cutLengthMm, autoMapped: true },
-        });
-        peId = pe.id;
-        await audit(tx, user, 'production_entries', pe.id, 'CREATED (production card)', null, { card: l.cardNo, op: operation, mark: l.markNo, pieces: ch.booked });
-      }
-      const e = await tx.cardEntry.create({ data: { cardId: l.cardId, cardNo: l.cardNo, cardLineId: l.id, operation, machineId: m.id, machineCode: m.code, qtyMade: qty, remark: remark || null, productionEntriesId: peId, enteredBy: user.name, enteredById: user.id, device } });
-      await audit(tx, user, 'production_entry', e.id, 'ALL_FIELDS', 'NONE (New Record)', { card: l.cardNo, line: l.id, mark: l.markNo, op: operation, machine: m.code, qty, madeAfter: ch.madeAfter, remark: remark || null });
-      if (firstPieceNote) await audit(tx, user, 'production_entry', e.id, 'FIRST_PIECE_OVERRIDE', null, firstPieceNote);
-      if (ch.excess > 0) {
-        const ex = await tx.dailyException.findFirst({ where: { kind: 'OVERRUN', cardLineId: l.id, operation, status: 'OPEN' } });
-        const text = `Made ${ch.madeAfter} against ${l.plannedPcs} planned – more than planned (${l.poNumber} / ${l.markNo})`;
-        if (ex) await tx.dailyException.update({ where: { id: ex.id }, data: { pieces: ch.excess, entryId: e.id, remark: text } });
-        else {
-          const x = await tx.dailyException.create({ data: { kind: 'OVERRUN', cardNo: l.cardNo, cardLineId: l.id, entryId: e.id, machineCode: m.code, operation, sectionKey: l.card.sectionKey, lengthMm: l.cutLengthMm, pieces: ch.excess, remark: text } });
-          await audit(tx, user, 'daily_exceptions', x.id, 'ALL_FIELDS', 'NONE (New Record)', { kind: 'OVERRUN', card: l.cardNo, excess: ch.excess });
-        }
-      } else {
-        await tx.dailyException.updateMany({ where: { kind: 'OVERRUN', cardLineId: l.id, operation, status: 'OPEN' }, data: { status: 'CLEARED', pieces: 0, clearedByName: 'auto (corrected)', clearedAt: new Date(), clearNote: `Made corrected to ${ch.madeAfter}` } });
-      }
-      const lineStatus = ch.lineClosed ? 'CLOSED' : 'OPEN';
-      if (lineStatus !== l.status) {
-        await tx.planCardLine.update({ where: { id: l.id }, data: { status: lineStatus, closedAt: ch.lineClosed ? new Date() : null } });
-        await audit(tx, user, 'production_card_line', l.id, 'status', l.status, lineStatus);
-      }
-      const openLines = await tx.planCardLine.count({ where: { cardId: l.cardId, status: 'OPEN' } });
-      const cardStatus = openLines === 0 ? 'CLOSED' : 'IN_PROGRESS';
-      if (cardStatus !== l.card.status) {
-        await tx.planCard.update({ where: { id: l.cardId }, data: { status: cardStatus, closedAt: cardStatus === 'CLOSED' ? new Date() : null } });
-        await audit(tx, user, 'production_card', l.cardId, 'status', l.card.status, cardStatus);
-      }
-      return { entryId: e.id, savedAt: e.enteredAt.toISOString(), made: ch.madeAfter, balance: Math.max(0, l.plannedPcs - ch.madeAfter), warnings: ch.warnings, lineStatus };
-    },
+    (tx) =>
+      bookOnLine(tx, user, {
+        cardLineId,
+        machineId: Number(i.machineId),
+        operation: String(i.operation ?? '').toUpperCase(),
+        qty: Number(String(i.qty ?? '').trim()),
+        remark: String(i.remark ?? '').trim().slice(0, 500),
+        device: String(i.device ?? '').slice(0, 200) || null,
+        head,
+        photo,
+      }),
     { timeout: 30_000, maxWait: 10_000 },
   );
 }
 
-/** Work without a card: "Other (not planned)" with a remark only; saved unallocated and flagged. */
-export async function saveOther(i: Record<string, unknown>, user: AuthUser) {
+export type EntryPhoto = { key: string | null; name: string };
+
+function header(i: Record<string, unknown>): EntryHeader {
+  try {
+    return parseEntryHeader(i, istToday());
+  } catch (e) {
+    throw new UserError((e as Error).message);
+  }
+}
+
+interface BookIn {
+  cardLineId: number;
+  machineId: number;
+  operation: string;
+  qty: number;
+  remark: string;
+  device: string | null;
+  head: EntryHeader;
+  photo?: EntryPhoto | null;
+  splitGroup?: string | null;
+  /** Map an existing "Other / Manual – to be mapped" entry onto the line instead of a new row. */
+  mapEntryId?: number | null;
+}
+
+/** Book qty on a card line + operation (new entry row, or an existing manual entry being mapped). */
+async function bookOnLine(tx: Tx, user: AuthUser, a: BookIn) {
+  const { cardLineId, machineId, operation, qty, remark, head } = a;
+  await tx.$queryRaw(sql`SELECT card_line_id FROM production_card_line WHERE card_line_id = ${cardLineId} FOR UPDATE`);
+  const l = await tx.planCardLine.findUnique({ where: { id: cardLineId }, include: { card: { include: { plan: { select: { status: true } }, ops: true, planLine: { select: { source: true } } } } } });
+  if (!l) throw new UserError('Card line not found.');
+  if (l.card.plan.status !== 'RELEASED') throw new UserError(`Card ${l.cardNo} is not released.`);
+  const op = l.card.ops.find((o) => o.operation === operation);
+  if (!op) throw new UserError(`${opLabel(operation)} is not on card ${l.cardNo}.`);
+  const m = await tx.machine.findUnique({ where: { id: machineId } });
+  if (!m) throw new UserError('Machine not found.');
+  const route = (l.processRoute as { op: string }[]) ?? [];
+  const idx = route.findIndex((r) => r.op === operation);
+  if (idx < 0) throw new UserError(`Mark ${l.markNo} does not need ${opLabel(operation)}.`);
+  const made = await madeBy(tx, [l.id]);
+  const before = made.get(`${l.id}|${operation}`)?.made ?? 0;
+  const prev = idx > 0 ? route[idx - 1].op : null;
+  const lastOp = route[route.length - 1].op;
+  // Outside job work after cutting: stages after cutting take only pieces back and checked (thread fit).
+  if (idx > 0 && l.outsideProcess) {
+    const g = await clearedForLine(tx, l.id);
+    if (g) {
+      const err = checkNextStage({ madeAfter: before + qty, qty, cleared: g.cleared, processLabel: `${g.processLabel} ${g.cards.join(', ')}`, checkLabel: g.checkLabel });
+      if (err) throw new UserError(err);
+    } else if (qty > 0) throw new UserError(`Blocked: mark ${l.markNo} goes to outside job work (${l.outsideProcess}) after cutting – no outside job-work card yet.`);
+  }
+  // QA phase 2 first-piece rule (orders with a QAP): setup = this card line on this machine. The
+  // first piece must pass the stage inspection (or, cutting of forming items, the verified first-off
+  // sample) before more pieces are entered. Admin: the remark is the override reason (logged).
+  let firstPieceNote: string | null = null;
+  if (qty > 0) {
+    const fp = await firstPieceState(tx, l.orderId, upper(l.markNo), operation, m);
+    if (fp.applies && !firstPieceGate({ operation, alreadyDone: before, pieces: qty, passed: fp.passed }).ok) {
+      const msg = `FIRST PIECE INSPECTION TO BE ARRANGED: ${l.markNo} – enter 1 piece, get it passed (order → QA records, stage inspection with this mark), then the rest.`;
+      if (user.role !== 'Admin' || !remark) throw new UserError(`${msg}${user.role === 'Admin' ? ' Admin: type the override reason in the remark and save again.' : ''}`);
+      firstPieceNote = `${msg} Override: ${remark}`.slice(0, 1000);
+    }
+  }
+  let ch;
+  try {
+    ch = checkEntry({ planned: l.plannedPcs, madeBefore: before, qty, remark, prevOpMade: prev ? (made.get(`${l.id}|${prev}`)?.made ?? 0) : null, prevOpLabel: prev ? opLabel(prev) : undefined, isLastOp: operation === lastOp, lastOpMadeAfter: made.get(`${l.id}|${lastOp}`)?.made ?? 0 });
+  } catch (e) {
+    throw new UserError((e as Error).message);
+  }
+  const entryDate = new Date(`${head.date}T00:00:00Z`);
+  const source = head.materialSource ?? (idx === 0 ? sourceFromBar(l.card.planLine.source) : null);
+  let peId: number | null = null;
+  if (ch.booked !== 0) {
+    const pe = await tx.productionEntry.create({
+      data: {
+        orderId: l.orderId,
+        entryDate,
+        shift: head.shift,
+        machineId: m.id,
+        operation,
+        markNo: upper(l.markNo),
+        pieces: ch.booked,
+        operatorName: head.operatorName,
+        remarks: `Card ${l.cardNo}${a.mapEntryId ? ` (mapped from manual entry #${a.mapEntryId})` : ''}${ch.booked < 0 ? ` (correction: ${remark})` : ''}`,
+        createdById: user.id,
+        createdByName: user.name,
+        sectionKey: l.card.sectionKey,
+        lengthMm: l.cutLengthMm,
+        autoMapped: true,
+      },
+    });
+    peId = pe.id;
+    await audit(tx, user, 'production_entries', pe.id, 'CREATED (production card)', null, { card: l.cardNo, op: operation, mark: l.markNo, pieces: ch.booked, date: head.date, shift: head.shift });
+  }
+  let e;
+  if (a.mapEntryId) {
+    e = await tx.cardEntry.update({
+      where: { id: a.mapEntryId },
+      data: { cardId: l.cardId, cardNo: l.cardNo, cardLineId: l.id, orderId: l.orderId, productionEntriesId: peId, mapStatus: 'MAPPED', mappedBy: user.name, mappedAt: new Date(), mapNote: `→ ${l.cardNo} ${l.markNo} (${l.cutLengthMm} mm)`, sectionKey: l.card.sectionKey, lengthMm: l.cutLengthMm },
+    });
+    await audit(tx, user, 'production_entry', e.id, 'map_status', 'MANUAL', `MAPPED → card ${l.cardNo} line ${l.id} ${l.markNo} ×${qty}`);
+  } else {
+    e = await tx.cardEntry.create({
+      data: {
+        cardId: l.cardId,
+        cardNo: l.cardNo,
+        cardLineId: l.id,
+        orderId: l.orderId,
+        operation,
+        machineId: m.id,
+        machineCode: m.code,
+        qtyMade: qty,
+        remark: remark || null,
+        productionEntriesId: peId,
+        enteredBy: user.name,
+        enteredById: user.id,
+        device: a.device,
+        entryDate,
+        shift: head.shift,
+        operatorName: head.operatorName,
+        materialSource: source,
+        photoKey: a.photo?.key ?? null,
+        photoName: a.photo?.name ?? null,
+        splitGroup: a.splitGroup ?? null,
+      },
+    });
+    await audit(tx, user, 'production_entry', e.id, 'ALL_FIELDS', 'NONE (New Record)', { card: l.cardNo, line: l.id, mark: l.markNo, op: operation, machine: m.code, qty, madeAfter: ch.madeAfter, remark: remark || null, date: head.date, shift: head.shift, operator: head.operatorName, source, photo: a.photo?.key ?? null, split: a.splitGroup ?? null });
+  }
+  if (firstPieceNote) await audit(tx, user, 'production_entry', e.id, 'FIRST_PIECE_OVERRIDE', null, firstPieceNote);
+  if (ch.excess > 0) {
+    const ex = await tx.dailyException.findFirst({ where: { kind: 'OVERRUN', cardLineId: l.id, operation, status: 'OPEN' } });
+    const text = `Made ${ch.madeAfter} against ${l.plannedPcs} planned – more than planned (${l.poNumber} / ${l.markNo})`;
+    if (ex) await tx.dailyException.update({ where: { id: ex.id }, data: { pieces: ch.excess, entryId: e.id, remark: text } });
+    else {
+      const x = await tx.dailyException.create({ data: { kind: 'OVERRUN', cardNo: l.cardNo, cardLineId: l.id, entryId: e.id, machineCode: m.code, operation, sectionKey: l.card.sectionKey, lengthMm: l.cutLengthMm, pieces: ch.excess, remark: text } });
+      await audit(tx, user, 'daily_exceptions', x.id, 'ALL_FIELDS', 'NONE (New Record)', { kind: 'OVERRUN', card: l.cardNo, excess: ch.excess });
+    }
+  } else {
+    await tx.dailyException.updateMany({ where: { kind: 'OVERRUN', cardLineId: l.id, operation, status: 'OPEN' }, data: { status: 'CLEARED', pieces: 0, clearedByName: 'auto (corrected)', clearedAt: new Date(), clearNote: `Made corrected to ${ch.madeAfter}` } });
+  }
+  const lineStatus = ch.lineClosed ? 'CLOSED' : 'OPEN';
+  if (lineStatus !== l.status) {
+    await tx.planCardLine.update({ where: { id: l.id }, data: { status: lineStatus, closedAt: ch.lineClosed ? new Date() : null } });
+    await audit(tx, user, 'production_card_line', l.id, 'status', l.status, lineStatus);
+  }
+  const openLines = await tx.planCardLine.count({ where: { cardId: l.cardId, status: 'OPEN' } });
+  const cardStatus = openLines === 0 ? 'CLOSED' : 'IN_PROGRESS';
+  if (cardStatus !== l.card.status) {
+    await tx.planCard.update({ where: { id: l.cardId }, data: { status: cardStatus, closedAt: cardStatus === 'CLOSED' ? new Date() : null } });
+    await audit(tx, user, 'production_card', l.cardId, 'status', l.card.status, cardStatus);
+  }
+  return { entryId: e.id, savedAt: e.enteredAt.toISOString(), made: ch.madeAfter, balance: Math.max(0, l.plannedPcs - ch.madeAfter), warnings: ch.warnings, lineStatus, markNo: l.markNo, cardLineId: l.id, materialSource: source };
+}
+
+/**
+ * One cut length over several marks (card lines of the same card + operation + cut length): Satya
+ * confirms the pieces per mark; all lines are saved together (one split group) or none.
+ */
+export async function saveSplit(i: Record<string, unknown>, user: AuthUser, photo: EntryPhoto | null = null) {
+  const total = Number(i.total);
+  const operation = String(i.operation ?? '').toUpperCase();
+  const machineId = Number(i.machineId);
+  const alloc = (Array.isArray(i.split) ? i.split : []).map((x) => ({ key: String((x as { cardLineId?: unknown }).cardLineId ?? ''), pieces: Number((x as { pieces?: unknown }).pieces) }));
+  const head = header(i);
+  const ids = alloc.map((a) => Number(a.key)).filter((n) => Number.isSafeInteger(n) && n > 0);
+  const lines = await prisma.planCardLine.findMany({ where: { id: { in: ids } }, select: { id: true, cardId: true, markNo: true, cutLengthMm: true, plannedPcs: true } });
+  if (!lines.length || lines.length !== ids.length || new Set(lines.map((l) => `${l.cardId}|${l.cutLengthMm}`)).size !== 1) throw new UserError('The split must be lines of one card and one cut length.');
+  const err = checkSplit(total, alloc, lines.map((l) => ({ key: String(l.id), markNo: l.markNo, balance: l.plannedPcs, ready: null })));
+  if (err) throw new UserError(err);
+  const group = `S${Date.now().toString(36)}-${user.id}`;
+  return prisma.$transaction(
+    async (tx) => {
+      const out: Awaited<ReturnType<typeof bookOnLine>>[] = [];
+      for (const a of alloc.filter((x) => x.pieces > 0))
+        out.push(await bookOnLine(tx, user, { cardLineId: Number(a.key), machineId, operation, qty: a.pieces, remark: `Split of ${total} pcs over ${alloc.length} marks (confirmed)`, device: String(i.device ?? '').slice(0, 200) || null, head, photo, splitGroup: group }));
+      await audit(tx, user, 'production_entry', out[0]?.entryId ?? 0, 'SPLIT CONFIRMED', null, { total, operation, split: alloc.map((x) => `${lines.find((l) => String(l.id) === x.key)?.markNo}:${x.pieces}`), group });
+      return { group, lines: out };
+    },
+    { timeout: 60_000, maxWait: 10_000 },
+  );
+}
+
+/** Attach a photo to an entry already saved (Production Entry saves on leaving the field). */
+export async function attachEntryPhoto(entryId: number, photo: EntryPhoto, user: AuthUser) {
+  return prisma.$transaction(async (tx) => {
+    const e = await tx.cardEntry.findUnique({ where: { id: entryId }, select: { id: true, photoKey: true } });
+    if (!e) throw new UserError('Entry not found.');
+    await tx.cardEntry.update({ where: { id: entryId }, data: { photoKey: photo.key, photoName: photo.name } });
+    await audit(tx, user, 'production_entry', entryId, 'photo_key', e.photoKey, photo.key);
+    return { entryId, photoKey: photo.key };
+  });
+}
+
+/**
+ * Work without a card: "Other / Manual – to be mapped". With an order the typed mark no. + cut length
+ * are kept and the entry is mapped later to a card line / BOM mark (mapping screen); without an order a
+ * remark is mandatory. Saved unallocated (map_status MANUAL) and flagged to Puja.
+ */
+export async function saveOther(i: Record<string, unknown>, user: AuthUser, photo: EntryPhoto | null = null) {
   const machineId = Number(i.machineId);
   const m = Number.isSafeInteger(machineId) && machineId > 0 ? await prisma.machine.findUnique({ where: { id: machineId } }) : null;
   if (!m || !m.active) throw new UserError('Choose the machine.');
@@ -940,16 +1110,87 @@ export async function saveOther(i: Record<string, unknown>, user: AuthUser) {
   if (!isOperation(operation)) throw new UserError(`Unknown operation ${operation}.`);
   const pieces = Number(String(i.pieces ?? '').trim());
   const remark = String(i.remark ?? '').trim().slice(0, 1000);
-  const err = checkUnplanned(remark, pieces);
-  if (err) throw new UserError(err);
-  const sectionKey = String(i.sectionKey ?? '').trim().slice(0, 60) || null;
+  const orderId = Number(i.orderId) > 0 ? Number(i.orderId) : null;
+  const manualMarkNo = String(i.manualMarkNo ?? '').trim().toUpperCase().slice(0, 60) || null;
   const lengthMm = Number(i.lengthMm) > 0 ? Math.round(Number(i.lengthMm)) : null;
+  const err = checkOther({ orderId, manualMarkNo, lengthMm, pieces, remark });
+  if (err) throw new UserError(err);
+  const head = header(i);
+  const sectionKey = String(i.sectionKey ?? '').trim().slice(0, 60) || null;
   return prisma.$transaction(async (tx) => {
-    const e = await tx.cardEntry.create({ data: { operation, machineId: m.id, machineCode: m.code, qtyMade: pieces, unplanned: true, sectionKey, lengthMm, remark: `Other (not planned): ${remark}`, enteredBy: user.name, enteredById: user.id, device: String(i.device ?? '').slice(0, 200) || null } });
-    const x = await tx.dailyException.create({ data: { kind: 'UNPLANNED', entryId: e.id, machineCode: m.code, operation, sectionKey, lengthMm, pieces, remark } });
-    await audit(tx, user, 'production_entry', e.id, 'ALL_FIELDS', 'NONE (New Record)', { other: true, machine: m.code, operation, sectionKey, lengthMm, pieces, remark, flag: x.id });
+    const o = orderId ? await tx.order.findUnique({ where: { id: orderId }, select: { id: true, poNumber: true } }) : null;
+    if (orderId && !o) throw new UserError('Order not found.');
+    const label = o ? `${MANUAL_LABEL}: ${o.poNumber} mark ${manualMarkNo} ${lengthMm} mm` : 'Other (not planned)';
+    const e = await tx.cardEntry.create({
+      data: {
+        operation,
+        machineId: m.id,
+        machineCode: m.code,
+        qtyMade: pieces,
+        unplanned: true,
+        sectionKey,
+        lengthMm,
+        orderId,
+        manualMarkNo,
+        mapStatus: 'MANUAL',
+        remark: `${label}${remark ? `: ${remark}` : ''}`.slice(0, 1000),
+        enteredBy: user.name,
+        enteredById: user.id,
+        device: String(i.device ?? '').slice(0, 200) || null,
+        entryDate: new Date(`${head.date}T00:00:00Z`),
+        shift: head.shift,
+        operatorName: head.operatorName,
+        materialSource: head.materialSource,
+        photoKey: photo?.key ?? null,
+        photoName: photo?.name ?? null,
+      },
+    });
+    const x = await tx.dailyException.create({ data: { kind: 'UNPLANNED', entryId: e.id, machineCode: m.code, operation, sectionKey, lengthMm, pieces, remark: `${label}${remark ? ` – ${remark}` : ''}`.slice(0, 1000) } });
+    await audit(tx, user, 'production_entry', e.id, 'ALL_FIELDS', 'NONE (New Record)', { other: true, machine: m.code, operation, order: o?.poNumber ?? null, manualMarkNo, sectionKey, lengthMm, pieces, remark, flag: x.id, date: head.date, shift: head.shift, operator: head.operatorName, photo: photo?.key ?? null });
     return { entryId: e.id, savedAt: e.enteredAt.toISOString() };
   });
+}
+
+/**
+ * Map a "Other / Manual – to be mapped" entry: to a released card line (booked on the line like an
+ * entry: made / balance, order stage status, overrun flag) or to a BOM mark of the order (booked to
+ * the order / mark only). The UNPLANNED flag of the entry is cleared with the mapping. Logged.
+ */
+export async function mapManualEntry(i: Record<string, unknown>, user: AuthUser) {
+  const entryId = Number(i.entryId);
+  const cardLineId = Number(i.cardLineId) > 0 ? Number(i.cardLineId) : null;
+  const bomLineId = Number(i.bomLineId) > 0 ? Number(i.bomLineId) : null;
+  if (!Number.isSafeInteger(entryId) || entryId <= 0) throw new UserError('Entry missing.');
+  if (!cardLineId && !bomLineId) throw new UserError('Choose the card line or the BOM mark.');
+  return prisma.$transaction(
+    async (tx) => {
+      await tx.$queryRaw(sql`SELECT entry_id FROM production_entry WHERE entry_id = ${entryId} FOR UPDATE`);
+      const e = await tx.cardEntry.findUnique({ where: { id: entryId } });
+      if (!e) throw new UserError('Entry not found.');
+      if (e.mapStatus !== 'MANUAL') throw new UserError(`Entry #${entryId} is already mapped.`);
+      const head: EntryHeader = { date: e.entryDate ? day(e.entryDate) : day(new Date(e.enteredAt.getTime() + 5.5 * 3600_000)), shift: e.shift ?? 'A', operatorName: e.operatorName, materialSource: (e.materialSource as EntryHeader['materialSource']) ?? null };
+      let note: string;
+      if (cardLineId) {
+        const r = await bookOnLine(tx, user, { cardLineId, machineId: e.machineId, operation: e.operation, qty: e.qtyMade, remark: `mapped from manual entry #${e.id}`, device: null, head, mapEntryId: e.id });
+        note = `mapped to card line ${r.markNo} (#${cardLineId})`;
+      } else {
+        const p = await tx.bomPiece.findUnique({ where: { id: bomLineId! }, select: { id: true, markNo: true, sectionKey: true, lengthMm: true, upload: { select: { orderId: true } } } });
+        if (!p || !p.markNo?.trim()) throw new UserError('BOM line not found.');
+        const orderId = p.upload.orderId;
+        if (e.orderId && e.orderId !== orderId) throw new UserError('The BOM line is of another order than the entry.');
+        const pe = await tx.productionEntry.create({
+          data: { orderId, entryDate: new Date(`${head.date}T00:00:00Z`), shift: head.shift, machineId: e.machineId, operation: e.operation, markNo: upper(p.markNo), pieces: e.qtyMade, operatorName: head.operatorName, remarks: `Mapped from manual entry #${e.id} (typed ${e.manualMarkNo ?? '–'} ${e.lengthMm ?? '–'} mm)`, createdById: user.id, createdByName: user.name, sectionKey: p.sectionKey, lengthMm: p.lengthMm ?? e.lengthMm, autoMapped: true },
+        });
+        await audit(tx, user, 'production_entries', pe.id, 'CREATED (manual entry mapped to BOM)', null, { entry: e.id, mark: p.markNo, pieces: e.qtyMade });
+        await tx.cardEntry.update({ where: { id: e.id }, data: { orderId, productionEntriesId: pe.id, mappedBomLineId: p.id, mapStatus: 'MAPPED', mappedBy: user.name, mappedAt: new Date(), mapNote: `→ BOM ${p.markNo} (${p.lengthMm ?? '–'} mm)`, sectionKey: e.sectionKey ?? p.sectionKey, lengthMm: e.lengthMm ?? p.lengthMm } });
+        await audit(tx, user, 'production_entry', e.id, 'map_status', 'MANUAL', `MAPPED → BOM line #${p.id} ${p.markNo} ×${e.qtyMade}`);
+        note = `mapped to BOM mark ${p.markNo}`;
+      }
+      await tx.dailyException.updateMany({ where: { kind: 'UNPLANNED', entryId: e.id, status: 'OPEN' }, data: { status: 'CLEARED', clearedByName: user.name, clearedAt: new Date(), clearNote: note } });
+      return { entryId: e.id, note };
+    },
+    { timeout: 30_000, maxWait: 10_000 },
+  );
 }
 
 export async function listExceptions(all = false): Promise<ExceptionRow[]> {
@@ -969,17 +1210,27 @@ export async function clearException(id: number, note: string, user: AuthUser) {
   });
 }
 
-/** Machine-wise day report (planned vs made, first / last entry, idle gap), card status, roll-up per mark, bars. */
-export async function dayReport(dateIn: unknown): Promise<DayReport> {
-  const date = planDate(dateIn);
-  const from = new Date(`${date}T00:00:00+05:30`);
-  const to = new Date(from.getTime() + 24 * 3600_000);
+/**
+ * Machine-wise report over a date range (planned vs made, first / last entry, idle gap), card status,
+ * roll-up per mark, bars; optional order filter (only that order's card lines and entries). Entries
+ * count on their production date (entry_date, back-entries included), cards on their card date.
+ */
+export async function dayReport(q: unknown): Promise<DayReport> {
+  const f = cleanListFilters(typeof q === 'string' ? { from: q } : ((q ?? {}) as Record<string, unknown>), istToday());
+  const { from, to, orderId } = f;
   const [cards, entries] = await Promise.all([
-    prisma.planCard.findMany({ where: { cardDate: new Date(`${date}T00:00:00Z`), plan: { status: { in: ['RELEASED', 'CLOSED'] } } }, include: { lines: true, ops: true } }),
-    prisma.cardEntry.findMany({ where: { enteredAt: { gte: from, lt: to } }, orderBy: { enteredAt: 'asc' } }),
+    prisma.planCard.findMany({
+      where: { cardDate: { gte: new Date(`${from}T00:00:00Z`), lte: new Date(`${to}T00:00:00Z`) }, plan: { status: { in: ['RELEASED', 'CLOSED'] } }, ...(orderId ? { lines: { some: { orderId } } } : {}) },
+      include: { lines: true, ops: true },
+    }),
+    prisma.cardEntry.findMany({
+      where: { entryDate: { gte: new Date(`${from}T00:00:00Z`), lte: new Date(`${to}T00:00:00Z`) }, ...(orderId ? { orderId } : {}), ...(f.machineId ? { machineId: f.machineId } : {}) },
+      orderBy: { enteredAt: 'asc' },
+    }),
   ]);
+  for (const c of cards) if (orderId) c.lines = c.lines.filter((l) => l.orderId === orderId);
   const lineIds = [...new Set([...cards.flatMap((c) => c.lines.map((l) => l.id)), ...entries.map((e) => e.cardLineId).filter((x): x is number => !!x)])];
-  const lineRows = await prisma.planCardLine.findMany({ where: { id: { in: lineIds } }, select: { id: true, markNo: true, unitWtKg: true } });
+  const lineRows = await prisma.planCardLine.findMany({ where: { id: { in: lineIds } }, select: { id: true, markNo: true, unitWtKg: true, poNumber: true } });
   const lineBy = new Map(lineRows.map((l) => [l.id, l]));
   const made = await madeBy(prisma, lineIds);
   const rows = new Map<string, DayReport['machines'][number] & { times: string[] }>();
@@ -989,21 +1240,27 @@ export async function dayReport(dateIn: unknown): Promise<DayReport> {
     rows.set(k, r);
     return r;
   };
+  // Planned per machine + operation from the card lines (so an order filter counts only its lines).
   for (const c of cards)
     for (const o of c.ops) {
+      if (f.machineId && o.machineId !== f.machineId) continue;
       const r = row(o.machineCode ?? '(no machine)', o.operation);
-      r.plannedPcs += o.plannedPcs;
-      r.plannedKg = r.plannedKg === null || o.plannedKg === null ? null : r3(r.plannedKg + o.plannedKg.toNumber());
+      for (const l of c.lines) {
+        if (!((l.processRoute as { op: string }[]) ?? []).some((x) => x.op === o.operation)) continue;
+        r.plannedPcs += l.plannedPcs;
+        r.plannedKg = r.plannedKg === null || l.unitWtKg === null ? null : r3(r.plannedKg + l.unitWtKg.toNumber() * l.plannedPcs);
+      }
     }
   for (const e of entries) {
     const r = row(e.machineCode, e.operation);
     r.madePcs += e.qtyMade;
     const uw = e.cardLineId ? (lineBy.get(e.cardLineId)?.unitWtKg ?? null) : null;
-    if (!e.unplanned) r.madeKg = r.madeKg === null || uw === null ? null : r3(r.madeKg + uw.toNumber() * e.qtyMade);
+    if (!e.unplanned || e.cardLineId) r.madeKg = r.madeKg === null || uw === null ? null : r3(r.madeKg + uw.toNumber() * e.qtyMade);
     r.entries++;
     r.times.push(e.enteredAt.toISOString());
   }
-  const machines = [...rows.values()].map(({ times, ...r }) => ({ ...r, firstAt: times[0] ?? null, lastAt: times[times.length - 1] ?? null, idleGapMin: idleGapMinutes(times) })).sort((a, b) => a.machineCode.localeCompare(b.machineCode));
+  // Idle gap is a within-day figure: only for a single-day report.
+  const machines = [...rows.values()].map(({ times, ...r }) => ({ ...r, firstAt: times[0] ?? null, lastAt: times[times.length - 1] ?? null, idleGapMin: from === to ? idleGapMinutes(times) : 0 })).sort((a, b) => a.machineCode.localeCompare(b.machineCode));
   const cardRows = cards.map((c) => {
     const cutOp = c.ops.find((o) => CUT.includes(o.operation));
     const cutMade = cutOp ? c.lines.reduce((a, l) => a + (made.get(`${l.id}|${cutOp.operation}`)?.made ?? 0), 0) : 0;
@@ -1012,10 +1269,13 @@ export async function dayReport(dateIn: unknown): Promise<DayReport> {
     return {
       cardNo: c.cardNo,
       status: c.status,
-      ops: [...c.ops].sort((a, b) => a.sequence - b.sequence).map((o) => {
-        const mm = c.lines.reduce((a, l) => a + (made.get(`${l.id}|${o.operation}`)?.made ?? 0), 0);
-        return { operation: o.operation, planned: o.plannedPcs, made: mm, balance: Math.max(0, o.plannedPcs - mm) };
-      }),
+      ops: [...c.ops]
+        .sort((a, b) => a.sequence - b.sequence)
+        .map((o) => {
+          const planned = orderId ? c.lines.filter((l) => ((l.processRoute as { op: string }[]) ?? []).some((x) => x.op === o.operation)).reduce((a, l) => a + l.plannedPcs, 0) : o.plannedPcs;
+          const mm = c.lines.reduce((a, l) => a + (made.get(`${l.id}|${o.operation}`)?.made ?? 0), 0);
+          return { operation: o.operation, planned, made: mm, balance: Math.max(0, planned - mm) };
+        }),
       barsUsed: c.barsUsed,
       barsConsumed: perBar ? Math.ceil(cutMade / perBar) : 0,
       scrapPct: c.scrapPct.toNumber(),
@@ -1028,9 +1288,30 @@ export async function dayReport(dateIn: unknown): Promise<DayReport> {
     }),
   );
   return {
-    date,
+    date: from,
+    from,
+    to,
+    orderId,
     machines,
-    entries: entries.map((e) => ({ id: e.id, at: e.enteredAt.toISOString(), machineCode: e.machineCode, cardNo: e.cardNo, markNo: e.cardLineId ? (lineBy.get(e.cardLineId)?.markNo ?? null) : null, operation: e.operation, qty: e.qtyMade, unplanned: e.unplanned, remark: e.remark, by: e.enteredBy, device: e.device })),
+    entries: entries.map((e) => ({
+      id: e.id,
+      at: e.enteredAt.toISOString(),
+      date: e.entryDate ? day(e.entryDate) : null,
+      shift: e.shift,
+      machineCode: e.machineCode,
+      cardNo: e.cardNo,
+      markNo: e.cardLineId ? (lineBy.get(e.cardLineId)?.markNo ?? null) : e.manualMarkNo,
+      operation: e.operation,
+      qty: e.qtyMade,
+      unplanned: e.unplanned,
+      mapStatus: e.mapStatus,
+      remark: e.remark,
+      by: e.enteredBy,
+      operator: e.operatorName,
+      source: e.materialSource,
+      photoKey: e.photoKey,
+      device: e.device,
+    })),
     cards: cardRows,
     orders,
   };

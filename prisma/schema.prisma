@@ -2769,6 +2769,10 @@ model DailyPlan {
   releasedBy  String?   @map("released_by")
   releasedAt  DateTime? @map("released_at")
   closedAt    DateTime? @map("closed_at")
+  // Admin release without Satya's validation of every card (reason, who, when; also in edit_logs).
+  validationOverrideBy     String?   @map("validation_override_by")
+  validationOverrideAt     DateTime? @map("validation_override_at") @db.Timestamptz(6)
+  validationOverrideReason String?   @map("validation_override_reason")
 
   lines DailyPlanLine[]
   cards PlanCard[]
@@ -2847,6 +2851,11 @@ model PlanCard {
   drawingOverrideBy     String?       @map("drawing_override_by")
   drawingOverrideAt     DateTime?     @map("drawing_override_at") @db.Timestamptz(6)
   drawingOverrideReason String?       @map("drawing_override_reason")
+  // Satya (Production role) validates the card before release (Puja 30-11 / 01-12-2026).
+  validatedBy           String?       @map("validated_by")
+  validatedById         Int?          @map("validated_by_id")
+  validatedAt           DateTime?     @map("validated_at") @db.Timestamptz(6)
+  validationNote        String?       @map("validation_note")
 
   lines PlanCardLine[]
   ops   CardOperation[]
@@ -2931,7 +2940,30 @@ model CardEntry {
   enteredById         Int?     @map("entered_by_id")
   enteredAt           DateTime @default(now()) @map("entered_at")
   device              String?
+  // Production date (IST, default today; back-entry allowed) + shift A | B | C (Puja 01-12-2026 msg 3).
+  entryDate           DateTime? @map("entry_date") @db.Date
+  shift               String?
+  operatorName        String?   @map("operator_name")
+  // Optional photo from the phone camera (S3 key).
+  photoKey            String?   @map("photo_key")
+  photoName           String?   @map("photo_name")
+  // OLD_STOCK | NEW_BAR (default from the bar of the card's plan line).
+  materialSource      String?   @map("material_source")
+  orderId             Int?      @map("order_id")
+  // "Other / Manual – to be mapped": typed mark no. (length in length_mm) of the chosen order.
+  manualMarkNo        String?   @map("manual_mark_no")
+  // MANUAL (to be mapped) | MAPPED; null = booked on a card line at entry.
+  mapStatus           String?   @map("map_status")
+  mappedBomLineId     Int?      @map("mapped_bom_line_id")
+  mappedBy            String?   @map("mapped_by")
+  mappedAt            DateTime? @map("mapped_at") @db.Timestamptz(6)
+  mapNote             String?   @map("map_note")
+  // Entries saved together from one confirmed split (one cut length over several marks).
+  splitGroup          String?   @map("split_group")
 
+  @@index([entryDate], map: "production_entry_date_idx")
+  @@index([orderId], map: "production_entry_order_idx")
+  @@index([mapStatus], map: "production_entry_map_status_idx")
   @@index([cardLineId, operation], map: "production_entry_card_line_idx")
   @@index([machineId, enteredAt], map: "production_entry_machine_at_idx")
   @@map("production_entry")
