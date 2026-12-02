@@ -88,6 +88,12 @@ export const CAPABILITIES = {
   'reservedBars.use': ADMIN, // "Not to be cut" bars, re-plan of reserved bars
   'finish.confirm': ADMIN, // confirm an offer line's finish (MS / painted / HDG) not stated in the enquiry or differing from it
   'indent.gateOverride': ADMIN, // issue an indent whose BOM lines lack drawing mapping / have mismatches (remark, audited)
+
+  // ---- Growth + management (Puja 01-12-2026, 7D)
+  'growth.view': NOT_PRODUCTION, // Growth tab: pipeline, prospects, registrations, credentials, social, tenders, pricing
+  'growth.edit': EDITORS, // prospects, registrations, follow-ups, drafts, campaigns
+  'growth.approve': ADMIN, // approve social posts / posters, Growth settings, lock MIS (Puja; backup Devesh Goel)
+  'management.open': ADMIN, // Management page + monthly MIS (admin users only)
 } as const satisfies Record<string, readonly AppRole[]>;
 
 export type Capability = keyof typeof CAPABILITIES;
@@ -172,6 +178,8 @@ const NAV_CAPS: Record<string, Capability> = {
   'plan-settings': 'settings.view',
   legacy: 'logs.view',
   logs: 'logs.view',
+  growth: 'growth.view',
+  management: 'management.open',
 };
 export const canSeeNav = (role: string | null | undefined, key: string) => (NAV_CAPS[key] ? can(role, NAV_CAPS[key]) : true);
 
@@ -233,6 +241,10 @@ const PAGE_CAPS: [prefix: string, cap: Capability][] = [
   ['/api/terms', 'dockets.view'],
   ['/api/costing', 'costing.view'], // costing sheet PDFs (the route also refuses guests)
   ['/api/logs', 'logs.view'],
+  ['/growth', 'growth.view'],
+  ['/api/growth', 'growth.view'],
+  ['/management', 'management.open'],
+  ['/api/management', 'management.open'],
 ];
 /** Capability a page / API path needs, or null. `/` (the quotation dashboard) needs dockets.view. */
 export function pathCapability(pathname: string): Capability | null {

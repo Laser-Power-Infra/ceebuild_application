@@ -436,7 +436,17 @@ type Actor = { id: number; name: string; role: string };
  * E5 exits: an enquiry is closed only by "PO received", "Lost" or a "Regret" with a reason approved
  * by an Admin (Puja). Reopen (outcome null) clears it. Every change is in the edit log.
  */
-export async function setEnquiryOutcome(intakeId: number, outcome: string | null, note: string | null, user: Actor) {
+/** Lost details (Growth 7D): reason code is mandatory for LOST; competitor / L1 feed pricing intelligence. */
+export interface LostDetail {
+  reasonCode?: string | null;
+  competitor?: string | null;
+  l1RatePerKg?: number | null;
+  l1ValueRs?: number | null;
+  ourRatePerKg?: number | null;
+  itemHint?: string | null;
+}
+
+export async function setEnquiryOutcome(intakeId: number, outcome: string | null, note: string | null, user: Actor, detail: LostDetail = {}) {
   if (user.role !== 'Admin') throw new UserError('Only an Admin can close or reopen an enquiry.');
   const r = await prisma.enquiryIntake.findUnique({ where: { id: intakeId } });
   if (!r) throw new UserError('Enquiry not found.');
@@ -444,11 +454,24 @@ export async function setEnquiryOutcome(intakeId: number, outcome: string | null
   if (outcome && !o) throw new UserError('Outcome is PO, LOST or REGRET.');
   const reason = String(note ?? '').trim().slice(0, 500) || null;
   if ((o === 'REGRET' || o === 'LOST') && !reason) throw new UserError(`Give the reason for ${o === 'REGRET' ? 'the regret' : 'losing it'}.`);
+  // Lost reason code is mandatory (monthly lost-by-reason summary on the Growth tab).
+  const code = String(detail.reasonCode ?? '').trim().toUpperCase() || null;
+  if (o === 'LOST') {
+    if (!code) throw new UserError('Choose the lost reason code.');
+    const known = await prisma.lostReasonCode.findFirst({ where: { code, active: true } });
+    if (!known) throw new UserError(`Unknown lost reason code ${code}.`);
+  }
   const stamp = `${user.name} ${new Date().toISOString().slice(0, 10)}`;
   await prisma.enquiryIntake.update({ where: { id: intakeId }, data: { outcome: o, outcomeNote: o ? (reason ? `${reason} – ${stamp}` : stamp) : null } });
   await prisma.editLog.create({
-    data: { tableName: 'enquiry_intakes', recordId: intakeId, fieldName: 'outcome', oldValue: r.outcome ?? '', newValue: o ? `${o}${reason ? `: ${reason}` : ''}` : 'reopened', userId: user.id, userName: user.name },
+    data: { tableName: 'enquiry_intakes', recordId: intakeId, fieldName: 'outcome', oldValue: r.outcome ?? '', newValue: o ? `${o}${code ? ` [${code}]` : ''}${reason ? `: ${reason}` : ''}` : 'reopened', userId: user.id, userName: user.name },
   });
+  if (o === 'LOST') {
+    const pos = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null);
+    const d = { reasonCode: code, competitor: String(detail.competitor ?? '').trim().slice(0, 200) || null, l1RatePerKg: pos(detail.l1RatePerKg), l1ValueRs: pos(detail.l1ValueRs), ourRatePerKg: pos(detail.ourRatePerKg), itemHint: String(detail.itemHint ?? '').trim().slice(0, 300) || null, note: reason, byName: user.name, updatedAt: new Date() };
+    await prisma.enquiryOutcomeDetail.upsert({ where: { intakeId }, create: { intakeId, ...d }, update: d });
+    await prisma.editLog.create({ data: { tableName: 'enquiry_outcome_details', recordId: intakeId, fieldName: 'lost_detail', oldValue: '', newValue: JSON.stringify(d).slice(0, 1000), userId: user.id, userName: user.name } });
+  }
   return { id: intakeId, outcome: o };
 }
 

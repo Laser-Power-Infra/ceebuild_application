@@ -4272,3 +4272,330 @@ model InspectionReplyLog {
   @@index([requestKey])
   @@map("inspection_reply_log")
 }
+
+// ===== GROWTH + MANAGEMENT (02-12-2026) =====
+// Growth tab, enquiry lost reasons, social / posters, tenders & pricing intelligence, management MIS
+// (migration 20261203070000_growth_management; src/lib/growth, src/lib/management, src/modules/growth, src/modules/management).
+
+model GrowthSettings {
+  id                    Int      @id @default(1)
+  laserPartyPatterns    String   @default("laser power") @map("laser_party_patterns")
+  capacityMtPerDay      Decimal? @map("capacity_mt_per_day") @db.Decimal(10, 2)
+  workDaysPerMonth      Int      @default(26) @map("work_days_per_month")
+  annualTargetMt        Decimal? @map("annual_target_mt") @db.Decimal(12, 2)
+  annualTargetValueRs   Decimal? @map("annual_target_value_rs") @db.Decimal(16, 2)
+  outsideLaserSharePct  Decimal? @map("outside_laser_share_pct") @db.Decimal(6, 2)
+  dormantClientDays     Int      @default(90) @map("dormant_client_days")
+  quoteFollowupDays     String   @default("3,7,15") @map("quote_followup_days")
+  vendorRegAlertDays    Int      @default(30) @map("vendor_reg_alert_days")
+  priceBandStep         Decimal  @default(5) @map("price_band_step") @db.Decimal(10, 2)
+  brandName             String   @default("Ceebuild") @map("brand_name")
+  socialBannedWords     String   @default("laser") @map("social_banned_words")
+  socialPublishEnabled  Boolean  @default(false) @map("social_publish_enabled")
+  websiteUrl            String?  @map("website_url")
+  posterApiEnabled      Boolean  @default(false) @map("poster_api_enabled")
+  posterModel           String   @default("gpt-image-1") @map("poster_model")
+  posterSize            String   @default("1024x1024") @map("poster_size")
+  posterQuality         String   @default("medium") @map("poster_quality")
+  posterUsdPerImage     Decimal  @default(0.042) @map("poster_usd_per_image") @db.Decimal(10, 4)
+  usdInr                Decimal  @default(85) @map("usd_inr") @db.Decimal(10, 4)
+  posterMonthlyCapRs    Decimal? @map("poster_monthly_cap_rs") @db.Decimal(12, 2)
+  tenderKeywords        String   @default("structure,tower,lattice,substation,gantry,pole,earthing,fabricat,galvanis,rdss,transmission line") @map("tender_keywords")
+  tenderRegisterEnabled Boolean  @default(false) @map("tender_register_enabled")
+  misDayOfMonth         Int      @default(5) @map("mis_day_of_month")
+  updatedByName         String?  @map("updated_by_name")
+  updatedAt             DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("growth_settings")
+}
+
+model BrandTemplate {
+  id            Int      @id @default(1)
+  companyName   String   @default("Ceebuild Company Pvt. Ltd.") @map("company_name")
+  tagline       String?
+  phone         String?
+  email         String?
+  website       String?
+  logoKey       String?  @map("logo_key")
+  primaryColor  String   @default("#0f3d7a") @map("primary_color")
+  textColor     String   @default("#ffffff") @map("text_color")
+  updatedByName String?  @map("updated_by_name")
+  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("brand_template")
+}
+
+model LostReasonCode {
+  code      String  @id
+  label     String
+  active    Boolean @default(true)
+  sortOrder Int     @default(0) @map("sort_order")
+
+  @@map("lost_reason_codes")
+}
+
+model EnquiryOutcomeDetail {
+  id           Int      @id @default(autoincrement())
+  intakeId     Int      @unique @map("intake_id")
+  reasonCode   String?  @map("reason_code")
+  competitor   String?
+  l1RatePerKg  Decimal? @map("l1_rate_per_kg") @db.Decimal(12, 2)
+  l1ValueRs    Decimal? @map("l1_value_rs") @db.Decimal(16, 2)
+  ourRatePerKg Decimal? @map("our_rate_per_kg") @db.Decimal(12, 2)
+  itemHint     String?  @map("item_hint")
+  note         String?
+  byName       String?  @map("by_name")
+  updatedAt    DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("enquiry_outcome_details")
+}
+
+model GrowthProspect {
+  id             Int       @id @default(autoincrement())
+  name           String
+  nameKey        String    @map("name_key")
+  kind           String    @default("EPC")
+  state          String?
+  products       String?
+  stage          String    @default("IDENTIFIED")
+  source         String    @default("MANUAL")
+  sourceRef      String?   @map("source_ref")
+  contactPerson  String?   @map("contact_person")
+  email          String?
+  phone          String?
+  website        String?
+  ownerName      String?   @map("owner_name")
+  nextAction     String?   @map("next_action")
+  nextActionDate DateTime? @map("next_action_date") @db.Date
+  partyId        Int?      @map("party_id")
+  notes          String?
+  createdByName  String?   @map("created_by_name")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt      DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@index([nameKey], map: "growth_prospects_key_idx")
+  @@map("growth_prospects")
+}
+
+model VendorRegistration {
+  id             Int       @id @default(autoincrement())
+  clientName     String    @map("client_name")
+  prospectId     Int?      @map("prospect_id")
+  portal         String?
+  registrationNo String?   @map("registration_no")
+  status         String    @default("PLANNED")
+  appliedOn      DateTime? @map("applied_on") @db.Date
+  validFrom      DateTime? @map("valid_from") @db.Date
+  validTo        DateTime? @map("valid_to") @db.Date
+  documents      String?
+  ownerName      String?   @map("owner_name")
+  notes          String?
+  createdByName  String?   @map("created_by_name")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt      DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@map("vendor_registrations")
+}
+
+model GrowthCredential {
+  id               Int       @id @default(autoincrement())
+  orderId          Int       @map("order_id")
+  kind             String
+  client           String?
+  project          String?
+  state            String?
+  valueRs          Decimal?  @map("value_rs") @db.Decimal(16, 2)
+  mt               Decimal?  @db.Decimal(12, 3)
+  completedOn      DateTime? @map("completed_on") @db.Date
+  status           String
+  referenceAllowed Boolean   @default(false) @map("reference_allowed")
+  requestedOn      DateTime? @map("requested_on") @db.Date
+  receivedOn       DateTime? @map("received_on") @db.Date
+  fileKey          String?   @map("file_key")
+  notes            String?
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt        DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@unique([orderId, kind], map: "growth_credentials_order_kind_key")
+  @@map("growth_credentials")
+}
+
+model GrowthFollowup {
+  id      Int      @id @default(autoincrement())
+  kind    String
+  refKey  String   @map("ref_key")
+  step    Int      @default(0)
+  channel String   @default("CALL")
+  note    String?
+  byName  String?  @map("by_name")
+  doneAt  DateTime @default(now()) @map("done_at") @db.Timestamptz(6)
+
+  @@index([kind, refKey], map: "growth_followups_ref_idx")
+  @@map("growth_followups")
+}
+
+model GrowthCampaign {
+  id            Int       @id @default(autoincrement())
+  name          String
+  channel       String?
+  startDate     DateTime? @map("start_date") @db.Date
+  endDate       DateTime? @map("end_date") @db.Date
+  status        String    @default("PLANNED")
+  leads         Int       @default(0)
+  notes         String?
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@map("growth_campaigns")
+}
+
+model SocialPost {
+  id             Int       @id @default(autoincrement())
+  platform       String
+  campaignId     Int?      @map("campaign_id")
+  title          String?
+  body           String
+  imageKey       String?   @map("image_key")
+  linkUrl        String?   @map("link_url")
+  status         String    @default("DRAFT")
+  compliance     Json      @default("[]")
+  checkedAt      DateTime? @map("checked_at") @db.Timestamptz(6)
+  approvedByName String?   @map("approved_by_name")
+  approvedAt     DateTime? @map("approved_at") @db.Timestamptz(6)
+  rejectNote     String?   @map("reject_note")
+  scheduledAt    DateTime? @map("scheduled_at") @db.Timestamptz(6)
+  publishedAt    DateTime? @map("published_at") @db.Timestamptz(6)
+  publishResult  String?   @map("publish_result")
+  createdByName  String?   @map("created_by_name")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt      DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@index([status], map: "social_posts_status_idx")
+  @@map("social_posts")
+}
+
+model PosterRequest {
+  id             Int       @id @default(autoincrement())
+  purpose        String    @default("GENERIC")
+  brief          String
+  photoKey       String?   @map("photo_key")
+  options        Int       @default(2)
+  request        Json?
+  estCostRs      Decimal?  @map("est_cost_rs") @db.Decimal(12, 2)
+  status         String    @default("BUILT")
+  statusNote     String?   @map("status_note")
+  imageKeys      Json      @default("[]") @map("image_keys")
+  chosenIndex    Int?      @map("chosen_index")
+  approvedByName String?   @map("approved_by_name")
+  approvedAt     DateTime? @map("approved_at") @db.Timestamptz(6)
+  createdByName  String?   @map("created_by_name")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt      DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@map("poster_requests")
+}
+
+model AiSpendLedger {
+  id           Int      @id @default(autoincrement())
+  provider     String
+  purpose      String
+  refTable     String?  @map("ref_table")
+  refId        Int?     @map("ref_id")
+  month        String
+  units        Int      @default(0)
+  estCostRs    Decimal  @default(0) @map("est_cost_rs") @db.Decimal(12, 2)
+  actualCostRs Decimal? @map("actual_cost_rs") @db.Decimal(12, 2)
+  status       String   @default("RESERVED")
+  byName       String?  @map("by_name")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([provider, month], map: "ai_spend_ledger_month_idx")
+  @@map("ai_spend_ledger")
+}
+
+model TenderAward {
+  id             Int       @id @default(autoincrement())
+  source         String
+  tenderNo       String    @map("tender_no")
+  utility        String?
+  state          String?
+  title          String
+  awardedTo      String    @map("awarded_to")
+  awardedKey     String    @map("awarded_key")
+  valueRs        Decimal?  @map("value_rs") @db.Decimal(18, 2)
+  awardDate      DateTime? @map("award_date") @db.Date
+  url            String?
+  structureHeavy Boolean   @default(false) @map("structure_heavy")
+  prospectId     Int?      @map("prospect_id")
+  raw            Json      @default("{}")
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([source, tenderNo, awardedKey], map: "tender_awards_key")
+  @@map("tender_awards")
+}
+
+model TenderBid {
+  id            Int       @id @default(autoincrement())
+  tenderNo      String    @map("tender_no")
+  utility       String?
+  title         String?
+  dueDate       DateTime? @map("due_date") @db.Date
+  emdRs         Decimal?  @map("emd_rs") @db.Decimal(16, 2)
+  emdMode       String?   @map("emd_mode")
+  emdRef        String?   @map("emd_ref")
+  emdPaidOn     DateTime? @map("emd_paid_on") @db.Date
+  emdReturnedOn DateTime? @map("emd_returned_on") @db.Date
+  status        String    @default("PLANNED")
+  notes         String?
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@map("tender_bids")
+}
+
+model MisSnapshot {
+  id               Int       @id @default(autoincrement())
+  month            String    @unique
+  data             Json      @default("{}")
+  status           String    @default("DRAFT")
+  commentary       String?
+  commentaryStatus String    @default("PLACEHOLDER") @map("commentary_status")
+  commentaryByName String?   @map("commentary_by_name")
+  approvedByName   String?   @map("approved_by_name")
+  approvedAt       DateTime? @map("approved_at") @db.Timestamptz(6)
+  pdfKey           String?   @map("pdf_key")
+  generatedAt      DateTime  @default(now()) @map("generated_at") @db.Timestamptz(6)
+  generatedByName  String?   @map("generated_by_name")
+  lockedAt         DateTime? @map("locked_at") @db.Timestamptz(6)
+  lockedByName     String?   @map("locked_by_name")
+
+  @@map("mis_snapshots")
+}
+
+model MisReviewAction {
+  id            Int       @id @default(autoincrement())
+  month         String
+  section       String?
+  action        String
+  ownerName     String?   @map("owner_name")
+  dueDate       DateTime? @map("due_date") @db.Date
+  status        String    @default("OPEN")
+  outcome       String?
+  closedAt      DateTime? @map("closed_at") @db.Timestamptz(6)
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@index([month], map: "mis_review_actions_month_idx")
+  @@map("mis_review_actions")
+}

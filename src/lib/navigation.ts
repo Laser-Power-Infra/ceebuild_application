@@ -1,5 +1,7 @@
 import type { LucideIcon } from 'lucide-react';
 import {
+  BarChart3,
+  TrendingUp,
   FileCheck,
   Archive,
   Building,
@@ -69,12 +71,14 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: 'home', label: "Today's to-dos & flags", icon: Home, href: '/home' },
       { key: 'pending-orders', label: 'Pending Orders (as on date)', icon: ListChecks, href: '/home/pending-orders' },
       { key: 'overview', label: 'Control Tower', icon: Gauge, href: '/overview' },
+      { key: 'management', label: 'Management & MIS', icon: BarChart3, href: '/management', roles: ['Admin'] },
     ],
   },
   {
     key: 'enquiries',
     label: 'Enquiries & Offers',
     items: [
+      { key: 'growth', label: 'Growth', icon: TrendingUp, href: '/growth' },
       { key: 'enquiries', label: 'Enquiries', icon: History, href: '/costing/enquiries' },
       { key: 'dockets', label: 'Dockets & Offers', icon: Building, href: '/?tab=dockets', tab: 'dockets' },
       { key: 'terms', label: 'Terms & Conditions', icon: FileText, href: '/?tab=terms', tab: 'terms' },
