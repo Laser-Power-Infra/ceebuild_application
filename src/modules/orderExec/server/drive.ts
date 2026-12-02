@@ -7,6 +7,7 @@ import { N8N_USER, callN8n, n8nConfigured } from '@/lib/n8n';
 import { ORDER_DRIVE_FOLDERS, driveFolderRequest, isOutsideEdit } from '@/lib/orderExec/driveFolders';
 import { boolSetting } from '@/lib/orderExec/settings';
 import { execSettings, logEdit, txt } from './common';
+import { moveEnquiryFoldersForOrder } from '@/modules/enquiry/server/meta';
 
 export interface DriveFolderView {
   key: string;
@@ -107,5 +108,7 @@ export async function applyDriveCallback(body: Record<string, unknown>) {
     await logEdit(N8N_USER, 'order_drive_folders', cur.id, 'n8n', null, JSON.stringify({ id: f.id ?? null, modifiedTime: seen }));
     updated++;
   }
+  // Enquiry won (r3, Puja 01-12-2026 §1): its Drive folder moves under the order folder once that exists.
+  await moveEnquiryFoldersForOrder(orderId).catch((e) => console.error('[enquiry drive move]', e));
   return { status: 'OK', updated, flagged };
 }

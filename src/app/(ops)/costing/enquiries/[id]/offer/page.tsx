@@ -7,6 +7,10 @@ import { NOT_COSTED_BOM_REQUIRED } from '@/lib/offerBom';
 import { card, td, th } from '@/modules/costing/ui/shared';
 import { offerGuidance } from '@/modules/growth/server/intel';
 import { OfferGuidancePanel } from '@/modules/growth/ui/OfferGuidancePanel';
+import { enquiryDrawingOptions } from '@/modules/itemMaster/server/enquiryOptions';
+import { EnquiryOptionsPanel } from '@/modules/itemMaster/ui/EnquiryOptionsPanel';
+import { currentRole } from '@/lib/useCanEdit';
+import { can } from '@/lib/auth/permissions';
 
 export const metadata = { title: 'Draft offer · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -31,6 +35,8 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   const items = r.docketNo ? await prisma.itemTable.findMany({ where: { docketNoQtnNo: r.docketNo }, orderBy: { id: 'asc' } }) : [];
   // Pricing intelligence (Puja 01-12-2026, 7D): last 3 similar quotes + latest L1 per item – guidance only.
   const guidance = await offerGuidance(r.docketId, items.map((i) => i.itemNameParty || i.ourItemName || '').filter(Boolean)).catch(() => []);
+  // Pre-approved drawing options per item (r3, Puja 01-12-2026 §6).
+  const [options, role] = await Promise.all([enquiryDrawingOptions(n).catch(() => null), currentRole()]);
   const line = (itemId: number) => ac?.lines.find((l) => l.itemId === itemId);
   const assumptions = [
     ...(ac?.lines ?? []).filter((l) => l.basis !== 'APPROVED_DRAWING' || !l.ok).map((l) => `${l.description ?? 'Item'}: ${l.note}`),
@@ -53,6 +59,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           <div className="sm:col-span-2">Subject: {r.subject ?? '–'}</div>
         </div>
       </section>
+      {options && <EnquiryOptionsPanel intakeId={n} data={options} canEdit={can(role, 'costing.edit')} money={can(role, 'money.view')} />}
       <section className={`${card} overflow-x-auto p-0`}>
         <table className="w-full min-w-[900px] border-collapse">
           <thead>

@@ -31,6 +31,8 @@ export interface CustomerView {
   gstNo: string | null;
   panNo: string | null;
   state: string | null;
+  /** Party group (Laser etc., r3 02-12-2026): clubbed in the enquiries party-wise summary. */
+  partyGroup: string | null;
   aliases: string[];
   contacts: ContactView[];
   dockets: number;
@@ -71,6 +73,7 @@ export async function listCustomers(): Promise<{ customers: CustomerView[]; unli
         gstNo: p.gstNo,
         panNo: p.panNo,
         state: p.state,
+        partyGroup: p.partyGroup,
         aliases: p.aliases.map((a) => a.alias).filter((a) => a !== p.name),
         contacts: cs.map((c) => ({ id: c.id, name: c.name, designation: c.designation, phone: c.phone, email: c.email, whatsapp: c.whatsapp, isPrimary: c.isPrimary, active: c.active })),
         dockets: cnt.get(p.id)?.dockets ?? 0,
