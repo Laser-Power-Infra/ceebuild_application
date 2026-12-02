@@ -1,5 +1,6 @@
 'use client';
 
+import { MoreItems } from '@/components/MoreList';
 import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { FormError, Modal, fieldCls, labelCls } from '@/components/Modal';
@@ -210,11 +211,15 @@ function RunSummary({ run }: { run: SuggestionRunResult }) {
         <details className="mt-2 text-xs">
           <summary className="cursor-pointer text-slate-600">Held back – same section / grade / cut length, holes / notches / bends not captured ({run.heldBack.length})</summary>
           <ul className="mt-1 list-disc pl-5">
-            {run.heldBack.slice(0, 200).map((h) => (
+            <MoreItems
+              items={run.heldBack}
+              limit={200}
+              render={(h) => (
               <li key={h.baseKey}>
                 {h.section} · {h.grade} · {h.lengthMm} mm: {h.marks.map((m) => `${m.markNo} (${m.poNumber})${m.complete ? '' : '*'}`).join(', ')}
               </li>
-            ))}
+              )}
+            />
           </ul>
           <p className="mt-1 text-slate-500">* features not captured: enter the operations from the approved drawing (order → Production → held marks) and run again.</p>
         </details>

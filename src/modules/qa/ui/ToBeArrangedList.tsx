@@ -1,5 +1,6 @@
 'use client';
 
+import { MoreList } from '@/components/MoreList';
 import { AlertTriangle, CheckCircle2 } from 'lucide-react';
 import type { QaFlag } from '@/lib/qa/flags';
 import { LOT_TYPE_LABEL, type QaLotType } from '@/lib/qa/forms';
@@ -50,7 +51,7 @@ export function ToBeArrangedList({ groups, title, note }: { groups: FlagGroup[];
                   {f.detail && <div className="text-xs text-amber-800">{f.detail}</div>}
                 </td>
                 <td className="px-4 py-1.5 text-xs">{f.qapSl}</td>
-                <td className="px-4 py-1.5 text-xs">{f.marks.length ? f.marks.slice(0, 12).join(', ') + (f.marks.length > 12 ? ` +${f.marks.length - 12}` : '') : '–'}</td>
+                <td className="px-4 py-1.5 text-xs">{f.marks.length ? <MoreList items={f.marks} limit={12} /> : '–'}</td>
               </tr>
             )),
           )}

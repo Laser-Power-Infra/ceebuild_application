@@ -148,6 +148,8 @@ const NAV_CAPS: Record<string, Capability> = {
   'part-drawings': 'production.view',
   'outside-job': 'production.view',
   'part-codes': 'orders.view',
+  'my-orders': 'production.view',
+  'quality-registers': 'registers.view',
   execution: 'registers.view',
   'qa-instruments': 'production.view',
   'qa-ncr': 'production.view',
@@ -164,6 +166,40 @@ const NAV_CAPS: Record<string, Capability> = {
   logs: 'logs.view',
 };
 export const canSeeNav = (role: string | null | undefined, key: string) => (NAV_CAPS[key] ? can(role, NAV_CAPS[key]) : true);
+
+// ---- role views (Puja 01-12-2026, msg 9 §2): which sidebar sections a role works in.
+//  - Production (Satya): only Factory and Quality, and only "his" orders (production activity / open plan).
+//    Strict: the other sections are not shown, and their landing pages (Home cockpit, Control Tower)
+//    redirect to PRODUCTION_HOME. Every capability rule above still applies on top.
+//  - Office staff (User / Viewer): Orders (incl. inspection, DI, dispatch, billing) first; the other
+//    sections stay one click away under "More sections" (nothing they could open before is taken away).
+//  - Admin (Puja runs Ceebuild single-handed, msg 10): every section, open.
+export type RoleView = { sections: string[] | null; strict: boolean };
+const ROLE_VIEWS: Record<string, RoleView> = {
+  Production: { sections: ['factory', 'quality'], strict: true },
+  User: { sections: ['home', 'orders'], strict: false },
+  Viewer: { sections: ['home', 'orders'], strict: false },
+};
+/** Sidebar sections (NavGroup.key) `role` works in; sections null = all. */
+export function navSectionsFor(role: string | null | undefined): RoleView {
+  return ROLE_VIEWS[role || ''] ?? { sections: null, strict: false };
+}
+/** Split sidebar sections into the role's main ones and the "More sections" rest (empty when strict). */
+export function splitNavSections<T extends { key: string }>(role: string | null | undefined, groups: T[]): { main: T[]; more: T[] } {
+  const v = navSectionsFor(role);
+  if (!v.sections) return { main: groups, more: [] };
+  const inView = (g: T) => v.sections!.includes(g.key);
+  return { main: groups.filter(inView), more: v.strict ? [] : groups.filter((g) => !inView(g)) };
+}
+/** Orders list scope: Production sees only orders with production activity or an open plan ("his orders"). */
+export const ordersScopeFor = (role: string | null | undefined): 'production' | 'all' => (role === 'Production' ? 'production' : 'all');
+/** Pages outside a strict role view (Production): the Home cockpit and the Control Tower. */
+const ROLE_HIDDEN_PAGES: Record<string, string[]> = { Production: ['/home', '/overview'] };
+/** False when `pathname` lies outside the role's view (proxy.ts redirects to PRODUCTION_HOME). */
+export function pageInRoleView(role: string | null | undefined, pathname: string): boolean {
+  const hidden = ROLE_HIDDEN_PAGES[role || ''] ?? [];
+  return !hidden.some((p) => pathname === p || pathname.startsWith(p + '/'));
+}
 
 // ---- pages (checked in src/proxy.ts; API GETs answer 403, pages redirect to PRODUCTION_HOME)
 const PAGE_CAPS: [prefix: string, cap: Capability][] = [

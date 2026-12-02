@@ -80,4 +80,5 @@ Read `AGENTS.md` first (Next.js 16 has breaking changes).
 
 ### Roles
 - Production (Satya): shop-floor edits only; no money, rates, billing or dockets. Forced password change at first login.
+- Role views (Puja 01-12-2026, `navSectionsFor` in `src/lib/auth/permissions.ts`): Production sees only the Factory + Quality sections and "his" orders (live orders with production jobs / entries), no Home cockpit / Control Tower; office staff (User / Viewer) see Home + Orders (incl. dispatch, billing) first, the rest under "More sections". Sidebar = 6 sections, order page = 5 tabs (`src/lib/orders/orderLayout.ts`); never "…and N more" without a show-all toggle. "Ask about this" never sends money for roles without money.view.
 - Admin: approvals (manual prices, finish confirmation, lot overrides, re-plan, gate overrides).

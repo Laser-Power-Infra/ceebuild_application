@@ -1,6 +1,7 @@
 'use client';
 
 import { PartMark } from '@/modules/assembly/ui/PartMark';
+import { MoreList } from '@/components/MoreList';
 import { useCallback, useEffect, useState } from 'react';
 import {
   clearExceptionAction,
@@ -152,8 +153,7 @@ export function DailyPlanPage({ role }: { role: string }) {
                       <button className={`${btn} bg-slate-100`} onClick={() => setLines((ls) => (ls.length > 1 ? ls.filter((_, j) => j !== i) : [{ ...EMPTY }]))}>✕</button>
                       {s && (
                         <div className="text-xs text-slate-600 md:col-span-6">
-                          Open BOM balance: <b>{s.openPieces} pcs</b>{s.openKg !== null && <> / {kg(s.openKg)} kg</>} ({s.orders.join(', ')}) · lengths {s.lengths.slice(0, 8).map((x) => `${x.lengthMm}×${x.open}`).join(', ')}
-                          {s.lengths.length > 8 && ' …'}
+                          Open BOM balance: <b>{s.openPieces} pcs</b>{s.openKg !== null && <> / {kg(s.openKg)} kg</>} ({s.orders.join(', ')}) · lengths <MoreList items={s.lengths.map((x) => `${x.lengthMm}×${x.open}`)} limit={8} />
                           {b && <> · bars available <b>{b.available}</b> of {b.nos}</>}
                           {kgLine !== null && <> · plan ≈ <b>{kg(kgLine)} kg</b></>}
                           {b && Number(l.qtyBars) > b.available && <span className="ml-2 font-semibold text-red-700">more bars than available</span>}

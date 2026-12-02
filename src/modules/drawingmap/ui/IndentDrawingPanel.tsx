@@ -5,6 +5,7 @@ import { CheckCircle2, ShieldAlert } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { fieldCls } from '@/components/Modal';
 import { fmtNum } from '@/components/ServerTable';
+import { MoreList } from '@/components/MoreList';
 import { can } from '@/lib/auth/permissions';
 import { orderMappingAction } from '@/app/actions/drawingmap';
 import { issueIndentAction } from '@/app/actions/rm';
@@ -74,8 +75,7 @@ export function IndentDrawingPanel({ orderId, indentId, role, onIssued }: { orde
           {flagged.length > 0 ? (
             <p className="font-semibold text-rose-700">
               <ShieldAlert className="mr-1 inline h-3.5 w-3.5" />
-              {flagged.length} BOM line(s) flagged (drawing mapping missing / mismatch / revised) – the issue is blocked: {flagged.slice(0, 8).map((r) => r.markNo).join(', ')}
-              {flagged.length > 8 ? '…' : ''}
+              {flagged.length} BOM line(s) flagged (drawing mapping missing / mismatch / revised) – the issue is blocked: <MoreList items={flagged.map((r) => r.markNo)} limit={8} />
             </p>
           ) : (
             <p className="text-emerald-700">Every BOM line has its approved and production drawing, with no mismatch.</p>

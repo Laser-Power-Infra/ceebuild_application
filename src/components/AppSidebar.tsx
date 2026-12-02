@@ -1,6 +1,6 @@
 'use client';
 
-import { canSeeNav } from '@/lib/auth/permissions';
+import { canSeeNav, splitNavSections } from '@/lib/auth/permissions';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -15,6 +15,7 @@ type SidebarUser = { name: string; role: string } | null;
 
 const STORE_COLLAPSED = 'ceebuild.sidebar.collapsed';
 const STORE_GROUPS = 'ceebuild.sidebar.closedGroups';
+const STORE_MORE = 'ceebuild.sidebar.moreSections';
 
 function readStore<T>(key: string, fallback: T): T {
   try {
@@ -52,10 +53,12 @@ export function AppSidebar({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [closedGroups, setClosedGroups] = useState<string[]>([]);
+  const [showMore, setShowMore] = useState(false);
 
   useEffect(() => {
     setCollapsed(readStore(STORE_COLLAPSED, false));
     setClosedGroups(readStore<string[]>(STORE_GROUPS, []));
+    setShowMore(readStore(STORE_MORE, false));
   }, []);
 
   const toggleCollapsed = () => {
@@ -80,7 +83,12 @@ export function AppSidebar({
     return paths.some((p) => pathname === p || pathname.startsWith(p + '/'));
   };
 
-  const groups = NAV_GROUPS.map((g) => ({ ...g, items: g.items.filter(visible) })).filter((g) => g.items.length);
+  const allGroups = NAV_GROUPS.map((g) => ({ ...g, items: g.items.filter(visible) })).filter((g) => g.items.length);
+  // Role views (permissions.ts): e.g. Production sees Factory + Quality only; office staff see Orders first,
+  // the other sections under "More sections" (opened automatically when the current page is in one).
+  const { main: mainGroups, more: moreGroups } = splitNavSections(user?.role, allGroups);
+  const moreOpen = showMore || moreGroups.some((g) => g.items.some(isActive));
+  const groups = moreOpen ? [...mainGroups, ...moreGroups] : mainGroups;
 
   const handleLogout = async () => {
     try {
@@ -199,10 +207,36 @@ export function AppSidebar({
                 )}
               </button>
             )}
-            {open && <div className="space-y-0.5">{g.items.map((n) => renderItem(n, rail))}</div>}
+            {open && (
+              <div className="space-y-0.5">
+                {g.items.map((n, i) => (
+                  <div key={n.key}>
+                    {!rail && n.sub && n.sub !== g.items[i - 1]?.sub && (
+                      <div className="px-2.5 pb-0.5 pt-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">{n.sub}</div>
+                    )}
+                    {renderItem(n, rail)}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         );
       })}
+      {moreGroups.length > 0 && !moreGroups.some((g) => g.items.some(isActive)) && (
+        <button
+          type="button"
+          onClick={() => {
+            writeStore(STORE_MORE, !showMore);
+            setShowMore(!showMore);
+          }}
+          aria-expanded={moreOpen}
+          title={rail ? (moreOpen ? 'Fewer sections' : 'More sections') : undefined}
+          className={`mt-4 flex w-full items-center rounded px-2.5 py-1 text-xs font-semibold text-slate-500 hover:text-slate-800 ${rail ? 'justify-center' : 'justify-between'}`}
+        >
+          {!rail && (moreOpen ? 'Fewer sections' : `More sections (${moreGroups.length})`)}
+          <ChevronDown className={`h-3.5 w-3.5 transition-transform ${moreOpen ? 'rotate-180' : ''}`} />
+        </button>
+      )}
     </nav>
   );
 

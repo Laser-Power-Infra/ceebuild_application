@@ -134,13 +134,24 @@ const AGG = sql`count(*)::int AS total,
   coalesce(sum(s.coll_total), 0)::float AS "collectedRs",
   coalesce(sum(${OUTSTANDING_SQL}), 0)::float AS "outstandingRs"`;
 
-export async function listOrders(query: TableQuery): Promise<TablePage<OrderRow, OrdersMeta>> {
-  const { rows, agg } = await fetchPage<OrderRow, OrdersMeta & { total: number }>(SPEC, query, AGG);
+/**
+ * "His orders" for the Production role (Puja 01-12-2026, msg 9 §2): live orders with production
+ * activity – a cutting / production job (machine plan, production card), a production entry or a
+ * daily production entry.
+ */
+const PRODUCTION_SCOPE_SQL = sql`(o.cancel_status IS NULL AND (
+  EXISTS (SELECT 1 FROM production_jobs pj WHERE pj.order_id = o.id)
+  OR EXISTS (SELECT 1 FROM production_entries pe WHERE pe.order_id = o.id)
+  OR EXISTS (SELECT 1 FROM daily_production_entries dpe WHERE dpe.order_id = o.id)))`;
+const scopeSql = (scope: 'production' | 'all') => (scope === 'production' ? [PRODUCTION_SCOPE_SQL] : []);
+
+export async function listOrders(query: TableQuery, scope: 'production' | 'all' = 'all'): Promise<TablePage<OrderRow, OrdersMeta>> {
+  const { rows, agg } = await fetchPage<OrderRow, OrdersMeta & { total: number }>(SPEC, query, AGG, scopeSql(scope));
   const { total, ...meta } = agg;
   return { rows: plain(rows), total, meta };
 }
 
-export const listOrdersFacet = (key: string, query: TableQuery) => fetchFacet(SPEC, key, query);
+export const listOrdersFacet = (key: string, query: TableQuery, scope: 'production' | 'all' = 'all') => fetchFacet(SPEC, key, query, scopeSql(scope));
 
 export interface OrderDetail {
   id: number;
