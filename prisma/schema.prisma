@@ -851,16 +851,16 @@ model RmReceipt {
   createdAt     DateTime  @default(now()) @map("created_at")
   updatedAt     DateTime  @updatedAt @map("updated_at")
 
-  vendorId    Int?     @map("vendor_id")
-  vehicleNo   String?  @map("vehicle_no")
+  vendorId        Int?     @map("vendor_id")
+  vehicleNo       String?  @map("vehicle_no")
   // Mill test certificate (S3 key + file name) and the make stated on it.
-  millTcKey   String?  @map("mill_tc_key")
-  millTcName  String?  @map("mill_tc_name")
-  millTcMake  String?  @map("mill_tc_make")
+  millTcKey       String?  @map("mill_tc_key")
+  millTcName      String?  @map("mill_tc_name")
+  millTcMake      String?  @map("mill_tc_make")
   // [{ key, name }] photos of the material (S3).
-  photos      Json     @default("[]")
+  photos          Json     @default("[]")
   // Rs/kg on the supplier's invoice (rate difference vs the PO rate, D20).
-  invoiceRate Decimal? @map("invoice_rate") @db.Decimal(10, 2)
+  invoiceRate     Decimal? @map("invoice_rate") @db.Decimal(10, 2)
   // Supply conditions checked at unloading (Satya 01-12-2026): null = not checked / not applicable.
   bundlingOk      Boolean? @map("bundling_ok")
   spacersOk       Boolean? @map("spacers_ok")
@@ -1845,36 +1845,36 @@ model OrderQapRevision {
 // A missing test / record is flagged "TO BE ARRANGED" (derived, src/lib/qa/flags.ts), never a
 // production block; uploading the matching record closes the flag. See src/modules/qa.
 model QaRecord {
-  id            Int       @id @default(autoincrement())
+  id                 Int       @id @default(autoincrement())
   // Null for a store-stock lot record (stock is not order-bound).
-  orderId       Int?      @map("order_id")
-  order         Order?    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  orderId            Int?      @map("order_id")
+  order              Order?    @relation(fields: [orderId], references: [id], onDelete: Cascade)
   // RM_INCOMING | BOUGHT_OUT | MILL_TC | NABL_REPORT | STAGE | GALVANIZING | FINAL | DISPATCH_CLEARANCE
-  form          String
-  qapSl         String?   @map("qap_sl")
+  form               String
+  qapSl              String?   @map("qap_sl")
   // RM_LOT (rm_receipt_lots.id) | STOCK (rm_store_stock.id) | FAB_LOT (galv challan OUT) |
   // GALV_LOT (galv challan IN) | CONSIGNMENT (dispatches.id) | ORDER
-  lotType       String    @map("lot_type")
-  lotId         Int?      @map("lot_id")
-  lotLabel      String?   @map("lot_label")
+  lotType            String    @map("lot_type")
+  lotId              Int?      @map("lot_id")
+  lotLabel           String?   @map("lot_label")
   // STAGE form: CUTTING | DRILLING | FIT_UP | WELDING | DPT
-  stage         String?
-  markNo        String?   @map("mark_no")
-  recordDate    DateTime  @map("record_date") @db.Date
-  reportNo      String?   @map("report_no")
+  stage              String?
+  markNo             String?   @map("mark_no")
+  recordDate         DateTime  @map("record_date") @db.Date
+  reportNo           String?   @map("report_no")
   // PASS | FAIL
-  result        String?
+  result             String?
   // { rows: [{...readings}], ... } per form (src/lib/qa/forms.ts)
-  data          Json      @default("{}")
-  remarks       String?
-  fileKey       String?   @map("file_key")
-  fileName      String?   @map("file_name")
-  voidedAt      DateTime? @map("voided_at")
-  voidReason    String?   @map("void_reason")
+  data               Json      @default("{}")
+  remarks            String?
+  fileKey            String?   @map("file_key")
+  fileName           String?   @map("file_name")
+  voidedAt           DateTime? @map("voided_at")
+  voidReason         String?   @map("void_reason")
   // Admin override remark when an instrument out of calibration (F-09) was used.
-  instrumentOverride String? @map("instrument_override")
-  createdByName String?   @map("created_by_name")
-  createdAt     DateTime  @default(now()) @map("created_at")
+  instrumentOverride String?   @map("instrument_override")
+  createdByName      String?   @map("created_by_name")
+  createdAt          DateTime  @default(now()) @map("created_at")
 
   @@index([orderId])
   @@index([lotType, lotId], map: "qa_records_lot_idx")
@@ -2704,53 +2704,48 @@ model ItemLegacyLink {
 
 /// Party master (legacy load step 6): job workers, galvanisers, suppliers, customers.
 model PartyMaster {
-  id                  Int                   @id @default(autoincrement())
+  id                  Int                    @id @default(autoincrement())
   name                String
-  partyKey            String                @unique(map: "party_master_key") @map("party_key")
+  partyKey            String                 @unique(map: "party_master_key") @map("party_key")
   // Galvanising | Re-galvanising | ANIL | Job work | Supplier | Customer
-  partyTypes          String[]              @default([]) @map("party_types")
-  gstNo               String?               @map("gst_no")
-  panNo               String?               @map("pan_no")
+  partyTypes          String[]               @default([]) @map("party_types")
+  gstNo               String?                @map("gst_no")
+  panNo               String?                @map("pan_no")
   address             String?
-  active              Boolean               @default(true)
+  active              Boolean                @default(true)
   source              String?
-  createdAt           DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt           DateTime              @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  createdAt           DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime               @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   // Vendor master (Puja 01-12-2026): suppliers, job workers, galvanisers, transporters.
-  vendorCode          String?               @unique(map: "party_master_vendor_code_key") @map("vendor_code")
+  vendorCode          String?                @unique(map: "party_master_vendor_code_key") @map("vendor_code")
   // RM_SUPPLIER | BOUGHT_OUT | JOB_WORKER | GALVANISER | TRANSPORTER
-  vendorTypes         String[]              @default([]) @map("vendor_types")
+  vendorTypes         String[]               @default([]) @map("vendor_types")
   // ACTIVE | ON_HOLD
-  vendorStatus        String                @default("ACTIVE") @map("vendor_status")
+  vendorStatus        String                 @default("ACTIVE") @map("vendor_status")
   state               String?
-  factoryAddress      String?               @map("factory_address")
-  contactPerson       String?               @map("contact_person")
+  factoryAddress      String?                @map("factory_address")
+  contactPerson       String?                @map("contact_person")
   mobile              String?
   whatsapp            String?
-  emailPo             String?               @map("email_po")
-  emailQuality        String?               @map("email_quality")
-  itemsSupplied       String?               @map("items_supplied")
-  paymentTerms        String?               @map("payment_terms")
+  emailPo             String?                @map("email_po")
+  emailQuality        String?                @map("email_quality")
+  itemsSupplied       String?                @map("items_supplied")
+  paymentTerms        String?                @map("payment_terms")
   // Agreed plus tolerance on length (no negative); null = vendor_notify_settings default.
-  tolPlusMinMm        Int?                  @map("tol_plus_min_mm")
-  tolPlusMaxMm        Int?                  @map("tol_plus_max_mm")
-  vendorRemarks       String?               @map("vendor_remarks")
+  tolPlusMinMm        Int?                   @map("tol_plus_min_mm")
+  tolPlusMaxMm        Int?                   @map("tol_plus_max_mm")
+  vendorRemarks       String?                @map("vendor_remarks")
   rateContracts       VendorRateContract[]
   // Contractor billing (Puja 01-12-2026): FORTNIGHTLY | MONTHLY, deductions agreed (rejects, rework, scrap, advances, consumables).
-  billCycle           String?               @map("bill_cycle")
-  agreedDeductions    String?               @map("agreed_deductions")
+  billCycle           String?                @map("bill_cycle")
+  agreedDeductions    String?                @map("agreed_deductions")
   // Contractor quality (D29): allowed scrap / rejection % of input kg (null = D29 threshold).
-  allowedScrapPct     Decimal?              @map("allowed_scrap_pct") @db.Decimal(6, 3)
-  allowedRejectionPct Decimal?              @map("allowed_rejection_pct") @db.Decimal(6, 3)
+  allowedScrapPct     Decimal?               @map("allowed_scrap_pct") @db.Decimal(6, 3)
+  allowedRejectionPct Decimal?               @map("allowed_rejection_pct") @db.Decimal(6, 3)
   workers             ContractorWorker[]
   complianceDocs      VendorComplianceDoc[]
   aliases             PartyAlias[]
-  billCycle        String?               @map("bill_cycle")
-  agreedDeductions String?               @map("agreed_deductions")
-  workers          ContractorWorker[]
-  complianceDocs   VendorComplianceDoc[]
-  approvedSources  VendorApprovedSource[]
-  aliases          PartyAlias[]
+  approvedSources     VendorApprovedSource[]
 
   @@map("party_master")
 }
