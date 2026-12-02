@@ -73,6 +73,8 @@ export interface ComplianceDocView {
   validFrom: string | null;
   validTo: string | null;
   fileName: string | null;
+  /** A file is stored (open with /api/vendor-docs/file?id=). */
+  hasFile: boolean;
   remarks: string | null;
   status: 'EXPIRED' | 'EXPIRING' | 'VALID' | 'NO_DATE';
 }

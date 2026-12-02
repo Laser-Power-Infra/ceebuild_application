@@ -3803,3 +3803,30 @@ model OrderMailThread {
   @@index([threadId])
   @@map("order_mail_threads")
 }
+
+// ---- Finance reconciliation (Puja 01-12-2026 "Key checks"): tolerances / waiting days (single row id = 1)
+// and remarks on exceptions. Logic: src/lib/finance/reconcile.ts.
+model ReconSettings {
+  id            Int      @id @default(1)
+  qtyTolPct     Decimal  @default(1) @map("qty_tol_pct") @db.Decimal(6, 2)
+  rateTolPct    Decimal  @default(1) @map("rate_tol_pct") @db.Decimal(6, 2)
+  poWaitDays    Int      @default(15) @map("po_wait_days")
+  jwWaitDays    Int      @default(15) @map("jw_wait_days")
+  updatedByName String?  @map("updated_by_name")
+  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("recon_settings")
+}
+
+model ReconExceptionNote {
+  id            Int      @id @default(autoincrement())
+  exceptionKey  String   @map("exception_key")
+  // EXPLAINED | REOPENED
+  status        String   @default("EXPLAINED")
+  remark        String
+  createdByName String?  @map("created_by_name")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([exceptionKey], map: "recon_exception_notes_key_idx")
+  @@map("recon_exception_notes")
+}

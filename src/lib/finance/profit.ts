@@ -130,6 +130,138 @@ export function contractorRatePerKg(lines: ContractLine[], date: string, sizeMm:
   return { value: value === null ? null : Math.round(value * 10000) / 10000, processes, notPerKg };
 }
 
+/** Production operations a contractor process covers (contract process → production_entries.operation). */
+const PROCESS_OPS: Record<string, string[]> = {
+  CUTTING: ['CROPPING', 'SHEARING', 'CUTTING'],
+  HOLING: ['PUNCHING', 'DRILLING'],
+  BENDING: ['BENDING'],
+  WELDING: ['WELDING'],
+  MARKING: ['NUMBERING', 'MARKING'],
+  NOTCHING: ['NOTCHING'],
+  THREADING: ['THREADING'],
+};
+/** Default process of a unit basis when the rate line has none. */
+const BASIS_PROCESS: Record<string, string> = { PIECE: 'CUTTING', CUT: 'CUTTING', HOLE: 'HOLING', RM_WELD: 'WELDING' };
+const procKey = (p: string) => {
+  const t = p.toUpperCase();
+  if (/CUT|CROP|SHEAR/.test(t)) return 'CUTTING';
+  if (/HOL|PUNCH|DRILL/.test(t)) return 'HOLING';
+  if (/BEND/.test(t)) return 'BENDING';
+  if (/WELD/.test(t)) return 'WELDING';
+  if (/MARK|NUMBER|STAMP/.test(t)) return 'MARKING';
+  if (/NOTCH/.test(t)) return 'NOTCHING';
+  if (/THREAD/.test(t)) return 'THREADING';
+  return t.trim();
+};
+/** Largest dimension of a section key ("ISA75X75X6" → 75), for the size band of a rate line. */
+export function sectionSizeMm(sectionKey: string | null | undefined): number | null {
+  const n = (String(sectionKey ?? '').match(/\d+(?:\.\d+)?/g) ?? []).map(Number);
+  return n.length ? Math.max(...n) : null;
+}
+
+/** One production entry with the per-piece counts of its mark (drawing features); null = not stored. */
+export interface ProdCount {
+  date: string;
+  ref: string;
+  markNo: string;
+  operation: string;
+  pieces: number;
+  sectionKey: string | null;
+  holesPerPc: number | null;
+  weldMPerPc: number | null;
+}
+/**
+ * Holes and weld metres per piece of a mark from its drawing features. No features stored for the mark
+ * = null (not known); features stored but none of the kind = 0. A weld without a length = null.
+ */
+export function markFeatureCounts(features: { kind: string; count: number | null; positions: string | null; weldLength: number | null }[]): { holesPerPc: number | null; weldMPerPc: number | null } {
+  if (!features.length) return { holesPerPc: null, weldMPerPc: null };
+  const npos = (p: string | null) => (p ?? '').split(/[,;]+/).map((x) => x.trim()).filter(Boolean).length;
+  let holes = 0;
+  let weld: number | null = 0;
+  for (const f of features) {
+    const k = f.kind.toUpperCase();
+    if (k === 'HOLE') holes += npos(f.positions) || f.count || 0;
+    if (k === 'WELD') {
+      if (f.weldLength === null || !(f.weldLength > 0)) weld = null;
+      else if (weld !== null) weld += (f.weldLength * (f.count && f.count > 0 ? f.count : Math.max(1, npos(f.positions)))) / 1000;
+    }
+  }
+  return { holesPerPc: holes, weldMPerPc: weld === null ? null : Math.round(weld * 1000) / 1000 };
+}
+
+export interface UnitLabourItem {
+  date: string;
+  ref: string;
+  process: string;
+  basis: string;
+  qty: number;
+  rate: number;
+  amount: number;
+  note: string;
+}
+
+/**
+ * Fabrication labour on contractor rate lines per piece / hole / cut / running metre of weld (Puja
+ * 01-12-2026, contractor billing): for every production entry whose operation belongs to the line's
+ * process (CUTTING ← cropping / shearing, HOLING ← punching / drilling, WELDING, BENDING, MARKING ←
+ * numbering; a line without a process: piece / cut → cutting, hole → holing, weld → welding), in force
+ * on the entry date and (size band) for the entry's section:
+ *   PIECE = pieces · CUT = pieces at the operation (one cut per piece) · HOLE = pieces × holes per piece
+ *   (drawing features of the mark) · RM_WELD = pieces × weld metres per piece (drawing features).
+ * Where a count is not stored the line is listed in `missing` with the reason – no amount is guessed.
+ * Several contractors quoting the same process + basis: average rate (as for the per-kg lines).
+ */
+export function unitLabour(lines: ContractLine[], entries: ProdCount[]) {
+  const unit = lines.filter((l) => ['PIECE', 'HOLE', 'CUT', 'RM_WELD'].includes((l.rateBasis ?? 'KG').toUpperCase()));
+  const items: UnitLabourItem[] = [];
+  const missing = new Map<string, string>();
+  for (const e of entries) {
+    const op = e.operation.toUpperCase();
+    const size = sectionSizeMm(e.sectionKey);
+    const live = unit.filter(
+      (l) =>
+        l.effectiveFrom <= e.date &&
+        (!l.validTo || l.validTo >= e.date) &&
+        ((l.sizeFromMm === null && l.sizeToMm === null) || (size !== null && (l.sizeFromMm === null || size >= l.sizeFromMm) && (l.sizeToMm === null || size <= l.sizeToMm))),
+    );
+    // latest line per contractor + process + basis, averaged across contractors
+    const latest = new Map<string, ContractLine>();
+    for (const l of [...live].sort((a, b) => (a.effectiveFrom < b.effectiveFrom ? 1 : -1))) {
+      const basis = (l.rateBasis ?? '').toUpperCase();
+      const proc = l.process ? procKey(l.process) : BASIS_PROCESS[basis];
+      if (!(PROCESS_OPS[proc] ?? [proc]).includes(op)) continue;
+      const k = `${l.partyId}|${proc}|${basis}`;
+      if (!latest.has(k)) latest.set(k, l);
+    }
+    const byPB = new Map<string, number[]>();
+    for (const [k, l] of latest) {
+      const pb = k.split('|').slice(1).join('|');
+      byPB.set(pb, [...(byPB.get(pb) ?? []), l.rate]);
+    }
+    for (const [pb, rates] of byPB) {
+      const [process, basis] = pb.split('|');
+      const rate = sum(rates, (x) => x) / rates.length;
+      let qty: number | null = e.pieces;
+      let how = `${e.pieces} pcs`;
+      if (basis === 'CUT') how = `${e.pieces} cuts (1 per piece)`;
+      if (basis === 'HOLE') {
+        qty = e.holesPerPc === null ? null : e.pieces * e.holesPerPc;
+        how = `${e.pieces} pcs × ${e.holesPerPc} holes`;
+        if (qty === null) missing.set(`HOLE|${e.markNo}`, `Holes per piece of mark ${e.markNo} not stored (drawing features)`);
+      }
+      if (basis === 'RM_WELD') {
+        qty = e.weldMPerPc === null ? null : e.pieces * e.weldMPerPc;
+        how = `${e.pieces} pcs × ${e.weldMPerPc} m weld`;
+        if (qty === null) missing.set(`RM_WELD|${e.markNo}`, `Weld length of mark ${e.markNo} not stored (drawing features)`);
+      }
+      if (qty === null) continue;
+      items.push({ date: e.date, ref: e.ref, process, basis, qty, rate, amount: qty * rate, note: `${how} × Rs ${Math.round(rate * 100) / 100}/${basis === 'RM_WELD' ? 'm weld' : basis.toLowerCase()} (${process.toLowerCase()})` });
+    }
+  }
+  return { items, missing: [...missing.values()], hasUnitLines: unit.length > 0 };
+}
+
 // ---------------------------------------------------------------- roll-ups and trend
 
 export interface ProfitRow {

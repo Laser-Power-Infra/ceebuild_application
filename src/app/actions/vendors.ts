@@ -4,7 +4,7 @@ import { read, write, toId } from '@/lib/actionResult';
 import { ADMIN_ROLES } from '@/lib/auth/server';
 import { rolesWith } from '@/lib/auth/permissions';
 import { assertCan, currentCan } from '@/lib/useCanEdit';
-import { addAlias, addComplianceDoc, addRateContract, addWorker, getVendor, setWorkerActive, listOrderNotices, listVendors, saveVendor, vendorOptions } from '@/modules/vendor/server/master';
+import { addAlias, addComplianceDoc, attachComplianceFile, addRateContract, addWorker, getVendor, setWorkerActive, listOrderNotices, listVendors, saveVendor, vendorOptions } from '@/modules/vendor/server/master';
 import { checkReceiptAndNotify, setNoticeOutcome } from '@/modules/vendor/server/notices';
 import { notifySettingsView, updateNotifySettings } from '@/modules/vendor/server/settings';
 
@@ -48,6 +48,10 @@ export async function setWorkerActiveAction(workerId: unknown, active: unknown) 
 }
 export async function addComplianceDocAction(id: unknown, input: unknown) {
   return write((user) => addComplianceDoc(toId(id, 'vendor'), obj(input), user), { roles: ADMIN_ROLES });
+}
+
+export async function attachComplianceFileAction(docId: unknown, fileKey: unknown, fileName: unknown) {
+  return write((user) => attachComplianceFile(toId(docId, 'document'), fileKey, fileName, user), { roles: ADMIN_ROLES });
 }
 
 // ---- notification settings (Admin)

@@ -1,6 +1,7 @@
 // Financial module – client-safe types (Puja Agarwal, 01-12-2026).
 import type { AgeBucket, PayableGroup } from '@/lib/finance/ageing';
 import type { RollUpRow, VaFlag } from '@/lib/finance/profit';
+import type { JobRecon, PurchaseRecon, ReconSettingsInput } from '@/lib/finance/reconcile';
 
 /** One number behind a figure: a Tally voucher line or an app entry, with the link to open it. */
 export interface DrillItem {
@@ -19,7 +20,7 @@ export type HeadKey = (typeof HEAD_KEYS)[number];
 export const HEAD_LABEL: Record<HeadKey, string> = {
   RM: 'Raw material (Tally purchase via indent / PO + stock issues at weighted average)',
   GALV: 'Galvanizing & job work (Tally job-work charges via galv challan)',
-  FAB_LABOUR: 'Fabrication labour (contractor rate × kg produced)',
+  FAB_LABOUR: 'Fabrication labour (contractor rate × kg / pieces / holes / cuts / weld m produced)',
   OVERHEAD: 'Consumables & factory overhead (Rs/kg of the month)',
   FREIGHT_IN: 'Freight in',
   FREIGHT_OUT: 'Freight out',
@@ -140,4 +141,29 @@ export interface PayablesSummary {
   rows: PayableRow[];
   byGroup: { group: PayableGroup; label: string; amount: number; overdue: number; bills: number }[];
   next7: PayableRow[];
+}
+
+// ---- Reconciliation (Puja 01-12-2026 "Key checks")
+/** One row behind an exception (app line / challan, Tally voucher line), with its link. */
+export interface ReconDrill {
+  side: 'APP' | 'TALLY';
+  label: string;
+  date: string | null;
+  party: string | null;
+  qty: number | null;
+  rate: number | null;
+  amount: number | null;
+  href: string | null;
+  order: string | null;
+}
+export interface ReconView {
+  asOf: string;
+  settings: ReconSettingsInput;
+  loaded: { T05: boolean; T06: boolean };
+  purchase: PurchaseRecon | null;
+  jobwork: JobRecon | null;
+  /** Keys: "A:<indent line id>" / "A:G:<id>" / "A:O:<id>" / "T:<tl table>:<id>". */
+  drill: Record<string, ReconDrill>;
+  /** Latest remark per exception key. */
+  notes: Record<string, { status: string; remark: string; by: string | null; at: string }>;
 }

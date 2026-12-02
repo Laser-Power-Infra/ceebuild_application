@@ -15,9 +15,12 @@ import {
   rollUp,
   vaFlag,
   vaPct,
+  unitLabour,
   type ContractLine,
+  type ProdCount,
   type TrendEntry,
 } from '@/lib/finance/profit';
+import { productionCounts } from './labour';
 import { allRates } from '@/modules/costing/server/master';
 import { getPoProgressMany } from '@/modules/poIntake/server/poProgress';
 import { HEAD_LABEL, type CostHead, type DrillItem, type FinanceOverview, type HeadKey, type OrderProfit } from '../types';
@@ -59,6 +62,8 @@ interface Shared {
   loaded: Record<string, boolean>;
   rates: RateRow[];
   contracts: ContractLine[];
+  /** Production entries per order with holes / weld m per piece (only for contractor lines per piece / hole / cut / weld). */
+  prod: Map<number, ProdCount[]>;
 }
 
 function computeOrder(order: { id: number; poNumber: string; client: string | null; project: string | null }, base: PoProgressResult, t: OrderTally, s: Shared, outstanding?: { receivable: number | null; payable: number | null; recNote: string | null; payNote: string | null }): OrderProfit {
@@ -88,17 +93,25 @@ function computeOrder(order: { id: number; poNumber: string; client: string | nu
   const ohItems: DrillItem[] = [];
   let fabMissing = false;
   let ohMissing = false;
+  const hasKgLines = s.contracts.some((l) => (l.rateBasis ?? 'KG').toUpperCase() === 'KG');
+  // Lines per piece / hole / cut / metre of weld × counts from production entries + drawing features.
+  const unit = unitLabour(s.contracts, s.prod.get(order.id) ?? []);
+  for (const u of unit.items) fabItems.push({ date: u.date, ref: u.ref, party: `${u.process} (${u.basis.toLowerCase()})`, amount: u.amount, kg: null, note: u.note, href: `/orders/${order.id}?tab=production`, source: 'Production entry × contractor rate' });
   for (const p of produced) {
     const rate = contractorRatePerKg(s.contracts, p.date);
-    if (rate.value === null) fabMissing = true;
-    else fabItems.push({ date: p.date, ref: p.ref, party: rate.processes.map((x) => x.process).join(' + '), amount: p.kg * rate.value, kg: p.kg, note: `${r2(p.kg)} kg × Rs ${rate.value}/kg`, href: `/orders/${order.id}?tab=production`, source: 'Production entry × contractor rate' });
+    if (rate.value === null) {
+      if (hasKgLines || !unit.hasUnitLines) fabMissing = true;
+    } else fabItems.push({ date: p.date, ref: p.ref, party: rate.processes.map((x) => x.process).join(' + '), amount: p.kg * rate.value, kg: p.kg, note: `${r2(p.kg)} kg × Rs ${rate.value}/kg`, href: `/orders/${order.id}?tab=production`, source: 'Production entry × contractor rate' });
     const oh = pickRate(s.rates, 'OVERHEAD_PER_KG', null, p.date);
     if (!oh) ohMissing = true;
     else ohItems.push({ date: p.date, ref: p.ref, party: null, amount: p.kg * oh.value, kg: p.kg, note: `${r2(p.kg)} kg × Rs ${oh.value}/kg (from ${oh.effectiveFrom})`, href: `/orders/${order.id}?tab=production`, source: 'Production entry × Costing Master OVERHEAD_PER_KG' });
   }
   if (fabMissing) {
-    incomplete.push('Fabrication contractor rate (per kg) not in the vendor master');
-    heads.push({ key: 'FAB_LABOUR', label: HEAD_LABEL.FAB_LABOUR, amount: null, source: 'Vendor master rate contracts', note: 'No per-kg fabrication contractor rate in force – add it in Vendor Master (type Fabrication contractor)', items: [] });
+    incomplete.push('Fabrication contractor rate not in the vendor master');
+    heads.push({ key: 'FAB_LABOUR', label: HEAD_LABEL.FAB_LABOUR, amount: null, source: 'Vendor master rate contracts', note: hasKgLines ? 'No per-kg fabrication contractor rate in force on a production date – check the effective dates in Vendor Master' : 'No fabrication contractor rate in force – add it in Vendor Master (type Fabrication contractor)', items: [] });
+  } else if (unit.missing.length) {
+    incomplete.push(`Contractor labour count missing: ${unit.missing[0]}${unit.missing.length > 1 ? ` (+${unit.missing.length - 1} more)` : ''}`);
+    heads.push({ key: 'FAB_LABOUR', label: HEAD_LABEL.FAB_LABOUR, amount: null, source: 'Vendor master rate contracts × production counts', note: `– ${unit.missing.slice(0, 3).join('; ')}${unit.missing.length > 3 ? ` (+${unit.missing.length - 3} more)` : ''}`, items: [] });
   } else heads.push(head('FAB_LABOUR', null, fabItems, 'Vendor master rate contracts', produced.length ? null : 'No production yet'));
   if (ohMissing) {
     incomplete.push('Overhead Rs/kg (Costing Master OVERHEAD_PER_KG) not set for a production month');
@@ -191,9 +204,11 @@ function computeOrder(order: { id: number; poNumber: string; client: string | nu
   };
 }
 
-async function shared(): Promise<Shared> {
+async function shared(orderIds: number[]): Promise<Shared> {
   const [loaded, rates, contracts] = await Promise.all([tallyLoaded(), allRates(), contractorLines()]);
-  return { loaded, rates, contracts };
+  const unitBases = new Set(contracts.map((c) => (c.rateBasis ?? 'KG').toUpperCase()).filter((b) => b !== 'KG'));
+  const prod = unitBases.size ? await productionCounts(orderIds, unitBases.has('HOLE') || unitBases.has('RM_WELD')) : new Map<number, ProdCount[]>();
+  return { loaded, rates, contracts, prod };
 }
 
 /** Revenue, actual cost to date, interest, earned / projected profit and VA % of one order (exported for the home cockpit). */
@@ -201,7 +216,7 @@ export async function getOrderProfit(orderId: number): Promise<OrderProfit> {
   const order = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, poNumber: true, client: true, project: true, orderType: true, docket: { select: { partyName: true } } } });
   if (!order) throw new UserError('Order not found.');
   if (order.orderType === 'REWORK') throw new UserError('Rework order: its cost is booked against the parent PO.');
-  const [s, ctx, baseMap, rec, pay] = await Promise.all([shared(), matchContext(), getPoProgressMany([orderId]), getReceivablesSummary(), getPayablesSummary()]);
+  const [s, ctx, baseMap, rec, pay] = await Promise.all([shared([orderId]), matchContext(), getPoProgressMany([orderId]), getReceivablesSummary(), getPayablesSummary()]);
   const base = baseMap.get(orderId);
   if (!base) throw new UserError('Order not found.');
   const alloc = await allocateTally(ctx);
@@ -221,7 +236,7 @@ export async function getFinanceOverview(): Promise<FinanceOverview> {
     orderBy: [{ poDate: 'asc' }, { id: 'asc' }],
     select: { id: true, poNumber: true, client: true, project: true, docket: { select: { partyName: true } } },
   });
-  const [s, ctx, baseMap, status] = await Promise.all([shared(), matchContext(), getPoProgressMany(orders.map((o) => o.id)), tallyStatus()]);
+  const [s, ctx, baseMap, status] = await Promise.all([shared(orders.map((o) => o.id)), matchContext(), getPoProgressMany(orders.map((o) => o.id)), tallyStatus()]);
   const alloc = await allocateTally(ctx);
   const rows: FinanceOverview['orders'] = [];
   const trend: TrendEntry[] = [];
