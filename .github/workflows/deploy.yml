@@ -76,10 +76,19 @@ jobs:
             # error record, and with "Stop" (the runner's default) the script would abort on harmless output.
             # So: Continue, check every native exit code, and stop explicitly on cmdlet errors.
             $ErrorActionPreference = "Continue"
-            function Invoke-Checked([string]$exe, [string[]]$argv) {
-              Write-Host "> $exe $($argv -join ' ')"
-              & $exe @argv 2>&1 | ForEach-Object { "$_" }
-              if ($LASTEXITCODE -ne 0) { throw "$exe $($argv -join ' ') failed with exit code $LASTEXITCODE" }
+            # Retries (the server's GitHub connection drops at times) and puts the tool's own error lines in
+            # the failure message, so the run summary shows the reason.
+            function Invoke-Checked([string]$exe, [string[]]$argv, [int]$tries = 1) {
+              for ($t = 1; $t -le $tries; $t++) {
+                Write-Host "> $exe $($argv -join ' ')$(if ($tries -gt 1) { " (try $t/$tries)" })"
+                $out = & $exe @argv 2>&1 | ForEach-Object { "$_" }
+                $code = $LASTEXITCODE
+                $out | ForEach-Object { Write-Host $_ }
+                if ($code -eq 0) { return }
+                if ($t -lt $tries) { Start-Sleep -Seconds (15 * $t) }
+              }
+              $tail = (($out | Select-Object -Last 8) -join ' / ') -replace '(https?://)[^@/\s]+@', '$1***@'
+              throw "$exe $($argv -join ' ') failed with exit code $code : $tail"
             }
 
             if (-not (Test-Path (Join-Path $env:APP_DIR '.git'))) { throw "App folder $env:APP_DIR is not a git checkout on this runner ($env:COMPUTERNAME)." }
@@ -95,7 +104,7 @@ jobs:
             $backup = Join-Path (Split-Path $env:APP_DIR -Parent) 'docker-compose.server-backup.yml'
             Copy-Item docker-compose.yml $backup -Force -ErrorAction Stop
 
-            Invoke-Checked git @('fetch', '--prune', 'origin', 'main')
+            Invoke-Checked git @('-c', 'http.version=HTTP/1.1', 'fetch', '--prune', 'origin', 'main') 4
             # Server-side edits to tracked files are kept in a stash (listed by `git stash list`), not lost.
             $dirty = git status --porcelain --untracked-files=no
             if ($dirty) {
