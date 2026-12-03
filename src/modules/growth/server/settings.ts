@@ -29,6 +29,13 @@ export interface GrowthSettingsView {
   posterUsdPerImage: number;
   usdInr: number;
   posterMonthlyCapRs: number | null;
+  /** CLAUDE (default – SVG posters with the Claude key) | OPENAI (image API, kept as an option). */
+  posterProvider: 'CLAUDE' | 'OPENAI';
+  /** null = the Ask Ceebuild model (assistant_settings.AI_MODEL). */
+  posterClaudeModel: string | null;
+  posterClaudeMaxTokens: number;
+  posterClaudeUsdPerMtokIn: number;
+  posterClaudeUsdPerMtokOut: number;
   tenderKeywords: string[];
   tenderRegisterEnabled: boolean;
   misDayOfMonth: number;
@@ -46,7 +53,7 @@ export async function getGrowthSettings(): Promise<GrowthSettingsView> {
     laserPartyPatterns: 'laser power', capacityMtPerDay: null, workDaysPerMonth: 26, annualTargetMt: null, annualTargetValueRs: null, outsideLaserSharePct: null,
     dormantClientDays: 90, quoteFollowupDays: '3,7,15', vendorRegAlertDays: 30, priceBandStep: null, brandName: 'Ceebuild', socialBannedWords: 'laser', socialPublishEnabled: false,
     websiteUrl: null, posterApiEnabled: false, posterModel: 'gpt-image-1', posterSize: '1024x1024', posterQuality: 'medium', posterUsdPerImage: null, usdInr: null,
-    posterMonthlyCapRs: null, tenderKeywords: 'structure,tower', tenderRegisterEnabled: false, misDayOfMonth: 5, updatedByName: null, updatedAt: null,
+    posterMonthlyCapRs: null, posterProvider: 'CLAUDE', posterClaudeModel: null, posterClaudeMaxTokens: 16000, posterClaudeUsdPerMtokIn: null, posterClaudeUsdPerMtokOut: null, tenderKeywords: 'structure,tower', tenderRegisterEnabled: false, misDayOfMonth: 5, updatedByName: null, updatedAt: null,
   };
   return {
     laserPatterns: list(s.laserPartyPatterns),
@@ -70,6 +77,11 @@ export async function getGrowthSettings(): Promise<GrowthSettingsView> {
     posterUsdPerImage: n(s.posterUsdPerImage) ?? 0.042,
     usdInr: n(s.usdInr) ?? 85,
     posterMonthlyCapRs: n(s.posterMonthlyCapRs),
+    posterProvider: s.posterProvider === 'OPENAI' ? 'OPENAI' : 'CLAUDE',
+    posterClaudeModel: s.posterClaudeModel?.trim() || null,
+    posterClaudeMaxTokens: s.posterClaudeMaxTokens || 16000,
+    posterClaudeUsdPerMtokIn: n(s.posterClaudeUsdPerMtokIn) ?? 3,
+    posterClaudeUsdPerMtokOut: n(s.posterClaudeUsdPerMtokOut) ?? 15,
     tenderKeywords: list(s.tenderKeywords),
     tenderRegisterEnabled: s.tenderRegisterEnabled,
     misDayOfMonth: s.misDayOfMonth,
@@ -99,6 +111,11 @@ const FIELDS: Record<string, ['text' | 'num' | 'int' | 'bool' | 'numOrNull', str
   posterUsdPerImage: ['num', 'poster_usd_per_image'],
   usdInr: ['num', 'usd_inr'],
   posterMonthlyCapRs: ['numOrNull', 'poster_monthly_cap_rs'],
+  posterProvider: ['text', 'poster_provider'],
+  posterClaudeModel: ['text', 'poster_claude_model'],
+  posterClaudeMaxTokens: ['int', 'poster_claude_max_tokens'],
+  posterClaudeUsdPerMtokIn: ['num', 'poster_claude_usd_per_mtok_in'],
+  posterClaudeUsdPerMtokOut: ['num', 'poster_claude_usd_per_mtok_out'],
   tenderKeywords: ['text', 'tender_keywords'],
   misDayOfMonth: ['int', 'mis_day_of_month'],
   // Integration switches (default OFF). Turning one on is logged; nothing is sent while they are off.
@@ -119,7 +136,7 @@ export async function saveGrowthSettings(input: Record<string, unknown>, user: A
     let val: unknown;
     const raw = typeof v === 'string' ? v.trim() : v;
     if (f[0] === 'bool') val = raw === true || raw === 'on' || raw === 'true' || raw === '1';
-    else if (f[0] === 'text') val = raw === '' || raw === null || raw === undefined ? (k === 'websiteUrl' ? null : undefined) : String(raw).slice(0, 2000);
+    else if (f[0] === 'text') val = raw === '' || raw === null || raw === undefined ? (k === 'websiteUrl' || k === 'posterClaudeModel' ? null : undefined) : String(raw).slice(0, 2000);
     else if (f[0] === 'numOrNull') {
       if (raw === '' || raw === null || raw === undefined) val = null;
       else {
@@ -132,6 +149,11 @@ export async function saveGrowthSettings(input: Record<string, unknown>, user: A
       if (!Number.isFinite(x) || x <= 0) throw new UserError(`${k}: give a number > 0.`);
       val = f[0] === 'int' ? Math.round(x) : x;
     }
+    if (k === 'posterProvider' && val !== undefined) {
+      val = String(val).toUpperCase();
+      if (val !== 'CLAUDE' && val !== 'OPENAI') throw new UserError('Poster provider: CLAUDE or OPENAI.');
+    }
+    if (k === 'posterClaudeModel' && typeof val === 'string' && !/^[a-z0-9][a-z0-9.\-]{2,60}$/.test(val)) throw new UserError('Poster Claude model: a model id (lower-case letters, digits, dots and dashes), blank = Ask Ceebuild model.');
     if (val === undefined) continue;
     const old = (cur as Record<string, unknown>)[k];
     const oldS = old === null || old === undefined ? '' : String(old);

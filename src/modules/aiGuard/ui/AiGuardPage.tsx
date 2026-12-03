@@ -23,7 +23,7 @@ export function AiGuardPage() {
   return (
     <div className="flex flex-col gap-4">
       <PageHead title="AI spend guard">
-        Every AI call of the app (Gemini, Gemini through n8n, Groq, Ask Ceebuild / Claude, OpenAI posters) is logged here with its cost. At the monthly budget ALL AI calls pause until an Admin resumes or raises the budget; WhatsApp alerts go to the owner at the warning %, at the pause and on anomalies (one per event).
+        Every AI call of the app (Gemini, Gemini through n8n, Groq, Ask Ceebuild / Claude, Growth posters by Claude – OpenAI only if chosen) is logged here with its cost. At the monthly budget ALL AI calls pause until an Admin resumes or raises the budget; WhatsApp alerts go to the owner at the warning %, at the pause and on anomalies (one per event).
       </PageHead>
       <FormError error={error} />
       <div className="flex items-center gap-2 text-xs">

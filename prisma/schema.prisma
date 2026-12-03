@@ -5826,6 +5826,12 @@ model GrowthSettings {
   posterUsdPerImage     Decimal  @default(0.042) @map("poster_usd_per_image") @db.Decimal(10, 4)
   usdInr                Decimal  @default(85) @map("usd_inr") @db.Decimal(10, 4)
   posterMonthlyCapRs    Decimal? @map("poster_monthly_cap_rs") @db.Decimal(12, 2)
+  // ===== Growth posters by Claude (03-12-2026 r4) =====
+  posterProvider            String  @default("CLAUDE") @map("poster_provider")
+  posterClaudeModel         String? @map("poster_claude_model")
+  posterClaudeMaxTokens     Int     @default(16000) @map("poster_claude_max_tokens")
+  posterClaudeUsdPerMtokIn  Decimal @default(3) @map("poster_claude_usd_per_mtok_in") @db.Decimal(10, 4)
+  posterClaudeUsdPerMtokOut Decimal @default(15) @map("poster_claude_usd_per_mtok_out") @db.Decimal(10, 4)
   tenderKeywords        String   @default("structure,tower,lattice,substation,gantry,pole,earthing,fabricat,galvanis,rdss,transmission line") @map("tender_keywords")
   tenderRegisterEnabled Boolean  @default(false) @map("tender_register_enabled")
   misDayOfMonth         Int      @default(5) @map("mis_day_of_month")
