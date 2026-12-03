@@ -92,7 +92,8 @@ test('every hidden module still exists as a page (nothing deleted) and is docume
   const root = process.cwd();
   const doc = readFileSync(join(root, 'docs', 'module-visibility.md'), 'utf8');
   for (const m of HIDDEN_MODULES) {
-    assert.ok(existsSync(join(root, 'src', 'app', '(ops)', ...m.path.split('/').filter(Boolean), 'page.tsx')), m.path);
+    const parts = m.path.split('/').filter(Boolean);
+    assert.ok(existsSync(join(root, 'src', 'app', '(ops)', ...parts, 'page.tsx')) || existsSync(join(root, 'src', 'app', ...parts, 'page.tsx')), m.path);
     assert.ok(doc.includes('`' + m.path + '`'), `doc row for ${m.path}`);
     assert.ok(m.label && m.reason);
   }

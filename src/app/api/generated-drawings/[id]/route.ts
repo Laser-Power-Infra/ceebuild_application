@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server';
 import { UserError } from '@/lib/actionResult';
 import { getSessionUser } from '@/lib/auth/server';
 import { generatedDrawingPdf, partDrawingIdFor } from '@/modules/drawingCapture/server/service';
-import { stampGeneratedDrawing } from '@/modules/drawingValidation/server/service';
+import { currentPartDrawings, stampGeneratedDrawing } from '@/modules/drawingValidation/server/service';
+import { norm } from '@/lib/drawingmap/mapping';
 
 /**
  * Auto part / assembly drawing, viewed inside the app only (Puja 28-11-2026: drawings are not shared
@@ -21,8 +22,19 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
       const orderId = Number(u.searchParams.get('orderId'));
       const mark = u.searchParams.get('mark') ?? '';
       if (!Number.isInteger(orderId) || orderId <= 0 || !mark) return NextResponse.json({ error: 'orderId and mark are required' }, { status: 400 });
-      const found = await partDrawingIdFor(orderId, mark);
-      if (!found) return NextResponse.json({ error: `No part drawing generated yet for mark ${mark}` }, { status: 404 });
+      // The mark's current production drawing: a stored drawing file (uploaded, or made by "Generate missing
+      // part drawings" – one page per mark) or a generated part drawing, whichever is newest.
+      const current = (await currentPartDrawings([orderId])).get(`${orderId}|${norm(mark)}`);
+      if (current?.kind === 'DF') {
+        // Relative Location: behind the server's proxy req.url carries the container's internal host.
+        const to = `/api/drawings/open?id=${current.id}${current.page !== null ? `#page=${current.page + 1}` : ''}`;
+        return new Response(null, { status: 302, headers: { Location: to, 'Cache-Control': 'no-store' } });
+      }
+      const found = current?.kind === 'GD' ? current.id : await partDrawingIdFor(orderId, mark);
+      if (!found) {
+        const msg = `No part drawing yet for mark ${mark}. Open the order's Drawing Validation page and press "Generate missing part drawings" (part drawings are made after the client approves the assembly drawing).`;
+        return new NextResponse(msg, { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
+      }
       drawingId = found;
     }
     if (!Number.isInteger(drawingId) || drawingId <= 0) return NextResponse.json({ error: 'Invalid drawing id' }, { status: 400 });

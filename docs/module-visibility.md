@@ -22,6 +22,15 @@ When on, a hidden route disappears from the sidebar / mobile drawer, the admin i
 | `/production` | Daily Production | HIDE (exact path only) – pre-mail "Daily production" list (19-11-2026) duplicated by Production Entry List & Excel (`/production/daily/list`); not in any UI template / mail. |
 | `/production/daily/old` | – | HIDE – old order-first daily entry, superseded: Puja build guide 01-12-2026 "Production Entry replaces the order-first daily entry screen". Its in-page links (Production Entry, Manual entries – to be mapped) are hidden too. |
 
+| `/planning/register` | Planning Register (migrated) | HIDE (strict, 03-12-2026) – old sheet register; not in UI templates rev 1 |
+| `/planning/legacy-files` | Legacy Drawings & Job Cards | HIDE (strict) – old files view; not in UI templates rev 1 |
+| `/admin/legacy` | Legacy Data (past sheets) | HIDE (strict) – old sheet data; not in UI templates rev 1 ADM-00 |
+| `/factory/lab` | Lab Basics Checklist | HIDE (strict) – QA-01 Lab & instruments is `/quality/lab` |
+| `/assistant/whats-new` | What's new (release notes) | HIDE (strict) – not in UI templates rev 1 |
+| `/logs` | Old audit log page | HIDE (strict) – audit log is on the dashboard tab and `/admin/audit` |
+
+Strict pass (03-12-2026, user chose "UI templates only"): screens kept = the 24 UI-template screens with their sub-pages, the built / in-use screens listed in the same file (`app_status_checked_02_12`), screens the templates mention, and pages a kept flow needs. Any hidden page can be shown again with `CEEBUILD_SHOW_MODULES=/route` or all with `CEEBUILD_SPEC_ONLY=false`.
+
 ## All page routes
 
 | Route | Nav label / admin index | Decision | Guideline source / reason |
@@ -59,8 +68,8 @@ When on, a hidden route disappears from the sidebar / mobile drawer, the admin i
 | `/admin/freight-review` | Freight Master Review; Admin index: Freight Master Review | KEEP | Freight master review (Puja 01-12-2026; ADM-00 link) |
 | `/admin/integrations` | Admin index: Integrations (API keys, monthly caps) | KEEP | Integrations / API keys (ADM-00 link) |
 | `/admin/leakage` | Leakage & Control Checks | KEEP | Leakage & control checks (controls mail 01-12-2026) |
-| `/admin/legacy` | Legacy Data (past sheets); Admin index: Legacy Data (past sheets) | KEEP | Legacy data load + difference report (decisions: sheets loaded once, differences reported; Puja 01-12 legacy rules) |
-| `/admin/legacy/dispatch-po` | Legacy Dispatch – Confirm PO | KEEP | Legacy data load + difference report (decisions: sheets loaded once, differences reported; Puja 01-12 legacy rules) (sub-page) |
+| `/admin/legacy` | Legacy Data (past sheets); Admin index: Legacy Data (past sheets) | HIDE (strict) | Legacy data load + difference report (decisions: sheets loaded once, differences reported; Puja 01-12 legacy rules) |
+| `/admin/legacy/dispatch-po` | Legacy Dispatch – Confirm PO | HIDE (strict) | Legacy data load + difference report (decisions: sheets loaded once, differences reported; Puja 01-12 legacy rules) (sub-page) |
 | `/admin/machines` | Machines; Admin index: Machine master (capacity) | KEEP | Machine master & capacity (ADM-00 link; decisions §6 capacity by section band) |
 | `/admin/people` | Admin index: Employee / people master | KEEP | Employee master (enquiries/admin mail §3, ADM-00 link) |
 | `/admin/planning` | Planning Settings; Admin index: Planning Settings | KEEP | Planning settings (thresholds in settings tables; admin index) |
@@ -75,7 +84,7 @@ When on, a hidden route disappears from the sidebar / mobile drawer, the admin i
 | `/admin/vendors/[id]` | – | KEEP | Vendor master (Final design reference (02-12-2026)) (sub-page) |
 | `/approvals` | Approval Queue | KEEP | UI templates rev 1 (02-12-2026) approval queue (/approvals) |
 | `/approve/[token]` | – | KEEP | Infrastructure: tokenised approve link from mails (BOM check / offer approval, Puja 01-12-2026) |
-| `/assistant/whats-new` | What's new (release notes) | KEEP | Ask Ceebuild release notes (spec 7D, 02-12-2026) |
+| `/assistant/whats-new` | What's new (release notes) | HIDE (strict) | Ask Ceebuild release notes (spec 7D, 02-12-2026) |
 | `/billing` | Billing & Collection | KEEP | Billing & collection (order page Dispatch & Billing, decisions §2) |
 | `/billing/credit` | Credit Control & LD; Admin index: Client credit limits & rating | KEEP | Credit control & LD (agreed 01-12, decisions §2) |
 | `/change-password` | – | KEEP | Infrastructure: forced password change (roles rule) |
@@ -101,7 +110,7 @@ When on, a hidden route disappears from the sidebar / mobile drawer, the admin i
 | `/factory/galvanising/challans` | Galvanising Challans (zinc, weighbridge, receipt) | KEEP | UI templates rev 1 (02-12-2026) FAC-01 (sub-page) |
 | `/factory/galvanising/receive` | – | KEEP | UI templates rev 1 (02-12-2026) FAC-01 (sub-page) |
 | `/factory/hourly` | – | KEEP | Old-URL alias: redirects to `/factory/entry` (kept screen); keeps old links / bookmarks working |
-| `/factory/lab` | Lab Basics Checklist | KEEP | Lab basics checklist (spec 7B / QAP) |
+| `/factory/lab` | Lab Basics Checklist | HIDE (strict) | Lab basics checklist (spec 7B / QAP) |
 | `/factory/lot-test-manual` | Lot Test Manual (EN / বাং / हिं) | KEEP | Lot test manual EN/BN/HI (spec 7B) |
 | `/factory/maintenance` | Maintenance (job card, breakdowns); Admin index: Maintenance (PM / breakdowns) | KEEP | UI templates rev 1 (02-12-2026) FAC-04 |
 | `/factory/production` | Production (stages) | KEEP | UI templates rev 1 (02-12-2026) SAT-02 |
@@ -139,7 +148,7 @@ When on, a hidden route disappears from the sidebar / mobile drawer, the admin i
 | `/job-card/[id]` | – | KEEP | Print of production / job card (kept planning screens) |
 | `/login` | – | KEEP | Infrastructure: login |
 | `/logistics` | Logistics – vehicle indents | KEEP | UI templates rev 1 (02-12-2026) /logistics |
-| `/logs` | – | KEEP | Old-URL alias: redirects to `/?tab=logs` (kept screen); keeps old links / bookmarks working |
+| `/logs` | – | HIDE (strict) | Old-URL alias: redirects to `/?tab=logs` (kept screen); keeps old links / bookmarks working |
 | `/management` | Management & MIS | KEEP | UI templates rev 1 (02-12-2026) /management; Monthly MIS (Final design reference (02-12-2026)) |
 | `/management/mis` | – | KEEP | UI templates rev 1 (02-12-2026) /management; Monthly MIS (Final design reference (02-12-2026)) (sub-page) |
 | `/management/mis/[month]` | – | KEEP | UI templates rev 1 (02-12-2026) /management; Monthly MIS (Final design reference (02-12-2026)) (sub-page) |
@@ -155,13 +164,13 @@ When on, a hidden route disappears from the sidebar / mobile drawer, the admin i
 | `/overview` | Control Tower | KEEP | Control tower (UI templates rev 1 (02-12-2026) "Control tower (/overview)") |
 | `/planning/approvals` | Documents for Approval | KEEP | Planning: indent, purchase, master / machine plan, receipt, store stock, validation (decisions §5–§6; M14 item mapping 28-11 / 30-11) (sub-page) |
 | `/planning/indent` | RM Indent | KEEP | Planning: indent, purchase, master / machine plan, receipt, store stock, validation (decisions §5–§6; M14 item mapping 28-11 / 30-11) (sub-page) |
-| `/planning/legacy-files` | Legacy Drawings & Job Cards | KEEP | Legacy drawings & job cards (old data kept, decisions §1) |
+| `/planning/legacy-files` | Legacy Drawings & Job Cards | HIDE (strict) | Legacy drawings & job cards (old data kept, decisions §1) |
 | `/planning/master-plan` | Master Production Plan | KEEP | Planning: indent, purchase, master / machine plan, receipt, store stock, validation (decisions §5–§6; M14 item mapping 28-11 / 30-11) (sub-page) |
 | `/planning/part-codes` | Part Codes; Admin index: Part Codes | KEEP | Planning: indent, purchase, master / machine plan, receipt, store stock, validation (decisions §5–§6; M14 item mapping 28-11 / 30-11) (sub-page) |
 | `/planning/production` | Machine Plan; Admin index: Capacity / machine plan | KEEP | Planning: indent, purchase, master / machine plan, receipt, store stock, validation (decisions §5–§6; M14 item mapping 28-11 / 30-11) (sub-page) |
 | `/planning/purchase` | Purchase | KEEP | Planning: indent, purchase, master / machine plan, receipt, store stock, validation (decisions §5–§6; M14 item mapping 28-11 / 30-11) (sub-page) |
 | `/planning/receipt` | RM Receipt (lengths) & Cutting Plan | KEEP | Planning: indent, purchase, master / machine plan, receipt, store stock, validation (decisions §5–§6; M14 item mapping 28-11 / 30-11) (sub-page) |
-| `/planning/register` | Planning Register (migrated) | KEEP | Migrated planning register (legacy data rules Puja 01-12-2026) |
+| `/planning/register` | Planning Register (migrated) | HIDE (strict) | Migrated planning register (legacy data rules Puja 01-12-2026) |
 | `/planning/store-stock` | Store Stock (offcuts); Admin index: Stores (stock, keyway bin) | KEEP | Planning: indent, purchase, master / machine plan, receipt, store stock, validation (decisions §5–§6; M14 item mapping 28-11 / 30-11) (sub-page) |
 | `/planning/validation` | Part Validation | KEEP | Planning: indent, purchase, master / machine plan, receipt, store stock, validation (decisions §5–§6; M14 item mapping 28-11 / 30-11) (sub-page) |
 | `/production` | Daily Production | **HIDE** | HIDE (exact path only) – pre-mail "Daily production" list (19-11-2026) duplicated by Production Entry List & Excel (`/production/daily/list`); not in any UI template / mail. |

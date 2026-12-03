@@ -36,6 +36,14 @@ export const HIDDEN_MODULES: HiddenModule[] = [
     label: 'Earlier daily entries (old order-first entry)',
     reason: 'Superseded by Production Entry (Puja build guide 01-12-2026: "replaces the order-first daily entry screen"); legacy screen.',
   },
+  // Strict pass (03-12-2026, user: "UI templates only"): screens not in the UI templates rev 1 (24 screens +
+  // app_status_checked_02_12 built list) and not needed by a kept flow.
+  { path: '/planning/register', label: 'Planning Register (migrated)', reason: 'Old sheet register (migration view); not in UI templates rev 1.' },
+  { path: '/planning/legacy-files', label: 'Legacy Drawings & Job Cards', reason: 'Old files view; not in UI templates rev 1.' },
+  { path: '/admin/legacy', label: 'Legacy Data (past sheets)', reason: 'Old sheet data view; not in UI templates rev 1 ADM-00.' },
+  { path: '/factory/lab', label: 'Lab Basics Checklist', reason: 'QA-01 Lab & instruments is /quality/lab; this older checklist is not in UI templates rev 1.' },
+  { path: '/assistant/whats-new', label: "What's new (release notes)", reason: 'Not in UI templates rev 1 (BOT-01 is the chat widget).' },
+  { path: '/logs', label: 'Old audit log page', reason: 'Audit log is a tab on the dashboard and /admin/audit; old stand-alone page not in UI templates rev 1.' },
 ];
 
 const OFF_VALUES = new Set(['false', '0', 'off', 'no']);
