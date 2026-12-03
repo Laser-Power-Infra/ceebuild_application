@@ -189,6 +189,17 @@ const r3 = (n: number) => Math.round(n * 1000) / 1000;
 const isPass = (v: string) => /^(pass|ok|yes|accepted?|satisfactory)$/i.test(v.trim());
 const isFail = (v: string) => /^(fail(ed)?|not ?ok|nok|no|rejected?)$/i.test(v.trim());
 
+/** Input key of the PASS / FAIL verdict of a rule-only parameter. */
+export const RULE_SUFFIX = '__RULE';
+
+/**
+ * Rule-only parameter: a number reading whose limit is only a text rule ("per drawing", "IS 7215",
+ * "≤ L/1000") – no min / max / target / computed rule. The entry form asks PASS / FAIL against the rule.
+ */
+export function isRuleOnly(p: Pick<QapParamDef, 'ptype' | 'minValue' | 'maxValue' | 'target' | 'ruleText' | 'ruleFn'>): boolean {
+  return (p.ptype === 'number' || p.ptype === 'number_list') && !!p.ruleText?.trim() && p.minValue === null && p.maxValue === null && !String(p.target ?? '').trim() && !String(p.ruleFn ?? '').trim();
+}
+
 /** Enum / approval options from "A / B / C". */
 export function optionsOf(p: Pick<QapParamDef, 'ptype' | 'expected'>): string[] {
   if (p.ptype === 'pass_fail') return ['PASS', 'FAIL'];
@@ -225,9 +236,19 @@ export function paramBounds(p: QapParamDef, values: Record<string, number | null
  */
 export function evaluateParams(params: QapParamDef[], input: ParamInput): { values: ParamValue[]; violations: ParamViolation[] } {
   const raw: Record<string, string> = {};
+  // Rule-only parameters (a text rule, no min / max): the inspector's PASS / FAIL against the rule
+  // comes in as "<code>__RULE" (FAIL = out of limit = NCR like a min / max violation).
+  const verdicts: Record<string, boolean> = {};
+  const verdictOnly: QapParamDef[] = [];
   for (const p of params) {
     const v = String(input[p.code] ?? '').trim();
     if (v) raw[p.code] = v.slice(0, 500);
+    const r = String(input[`${p.code}${RULE_SUFFIX}`] ?? '').trim();
+    if (r && isRuleOnly(p)) {
+      if (!isPass(r) && !isFail(r)) throw new Error(`${p.name} (${p.code}): PASS or FAIL against the rule.`);
+      verdicts[p.code] = isPass(r);
+      if (!v) verdictOnly.push(p);
+    }
   }
   // Computed values first (only when not typed in).
   const lists: Record<string, number[]> = {};
@@ -254,6 +275,12 @@ export function evaluateParams(params: QapParamDef[], input: ParamInput): { valu
       const n = nums[p.code];
       if (n === null) throw new Error(`${p.name} (${p.code}) must be a number.`);
       const { lo, hi } = paramBounds(p, nums);
+      if (lo === null && hi === null && verdicts[p.code] !== undefined) {
+        const ok = verdicts[p.code];
+        if (!ok) violations.push({ code: p.code, name: p.name, value: `${n} (FAIL)`, limit: p.ruleText ?? 'rule', unit: p.unit });
+        values.push({ code: p.code, text: ok ? 'PASS' : 'FAIL', num: n, list: null, ok });
+        continue;
+      }
       const ok = lo === null && hi === null ? null : !((lo !== null && n < lo) || (hi !== null && n > hi));
       if (ok === false) violations.push({ code: p.code, name: p.name, value: String(n), limit: limitText(lo, hi), unit: p.unit });
       values.push({ code: p.code, text: null, num: n, list: null, ok });
@@ -261,6 +288,12 @@ export function evaluateParams(params: QapParamDef[], input: ParamInput): { valu
       const l = lists[p.code] ?? [];
       if (!l.length) throw new Error(`${p.name} (${p.code}): enter the readings as numbers separated by spaces or commas.`);
       const { lo, hi } = paramBounds(p, nums);
+      if (lo === null && hi === null && verdicts[p.code] !== undefined) {
+        const ok = verdicts[p.code];
+        if (!ok) violations.push({ code: p.code, name: p.name, value: `${l.join(', ')} (FAIL)`, limit: p.ruleText ?? 'rule', unit: p.unit });
+        values.push({ code: p.code, text: ok ? 'PASS' : 'FAIL', num: null, list: l, ok });
+        continue;
+      }
       const bad = l.filter((x) => (lo !== null && x < lo) || (hi !== null && x > hi));
       const ok = lo === null && hi === null ? null : bad.length === 0;
       if (ok === false) violations.push({ code: p.code, name: p.name, value: bad.join(', '), limit: limitText(lo, hi), unit: p.unit });
@@ -276,6 +309,11 @@ export function evaluateParams(params: QapParamDef[], input: ParamInput): { valu
     } else {
       values.push({ code: p.code, text: v, num: null, list: null, ok: null });
     }
+  }
+  for (const p of verdictOnly) {
+    const ok = verdicts[p.code];
+    if (!ok) violations.push({ code: p.code, name: p.name, value: 'FAIL', limit: p.ruleText ?? 'rule', unit: null });
+    values.push({ code: p.code, text: ok ? 'PASS' : 'FAIL', num: null, list: null, ok });
   }
   return { values, violations };
 }

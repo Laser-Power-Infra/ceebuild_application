@@ -10,6 +10,7 @@ import { DrawingLink, StatusPill, TemplateHeader, TemplateTable } from '@/compon
 import { FACTORY_SCREENS } from '@/lib/ui/factoryScreens';
 import { ensureGalvLotNos, galvFlags, lotNoMap } from '@/modules/tmpl/server/galv';
 import { saveSampleMarkerForm } from '@/app/actions/tmpl';
+import { QapStageChecks } from '@/modules/qa/ui/QapStageChecks';
 
 const S = FACTORY_SCREENS['FAC-01'];
 
@@ -62,6 +63,14 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
         <StatusPill status={`Own vehicle ${f.trips.trips}/${f.trips.max} trip(s) on ${f.trips.date}${f.trips.over ? ' – over the limit' : ''}`} tone={f.trips.over ? 'blocked' : 'neutral'} />
         {c.direction === 'IN' && <StatusPill status={f.marker?.markerDot ? `Marker dot on ${f.marker.markedPcs ?? '–'} sampled pc(s)` : 'Marker dot not recorded'} tone={f.marker?.markerDot ? 'ok' : 'due'} />}
       </div>
+      {/* QAP checks at the point of work: OUT challan = fab lot (fabrication lines), IN = galv lot (galvanizing inspection). */}
+      <QapStageChecks
+        orderId={c.orderId}
+        role={role}
+        stage={c.direction === 'OUT' ? 'FABRICATION' : 'GALVANIZING'}
+        lots={[{ lotType: c.direction === 'OUT' ? 'FAB_LOT' : 'GALV_LOT', id: c.id }]}
+        title={c.direction === 'OUT' ? `QAP checks – fabrication, fab lot ${c.challanNo}` : `QAP checks – galvanizing inspection, GI lot ${c.challanNo}`}
+      />
       <div className="flex flex-wrap gap-2">
         <Tile label={c.direction === 'OUT' ? 'Black kg (challan)' : 'Galv kg (challan)'} value={kg(c.direction === 'OUT' ? c.blackKg : c.galvKg)} />
         <Tile label="Weighbridge (outside)" value={kg(num(e?.weighbridgeKg))} sub={d.weighbridge.diffKg === null ? '–' : `${d.weighbridge.diffKg > 0 ? '+' : ''}${d.weighbridge.diffKg} kg (${d.weighbridge.diffPct} %)`} tone={d.weighbridge.flag ? 'bg-red-50' : 'bg-white'} />

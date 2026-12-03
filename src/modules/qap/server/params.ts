@@ -383,7 +383,11 @@ export function eventView(e: EventRow) {
     voidReason: e.voidReason,
     createdByName: e.createdByName,
     values: Object.fromEntries(
-      e.values.map((v) => [v.paramCode, v.valueList ? (v.valueList as number[]).join(' ') : v.valueNum !== null ? String(Number(v.valueNum)) : v.valueText ?? '']),
+      e.values.map((v) => {
+        const reading = v.valueList ? (v.valueList as number[]).join(' ') : v.valueNum !== null ? String(Number(v.valueNum)) : null;
+        // Rule-only parameters keep the PASS / FAIL against the rule next to the reading.
+        return [v.paramCode, reading !== null && v.valueText ? `${reading} (${v.valueText})` : reading ?? v.valueText ?? ''];
+      }),
     ) as Record<string, string>,
     bad: e.values.filter((v) => v.ok === false).map((v) => v.paramCode),
   };

@@ -6,6 +6,7 @@ import { SatyaTabs } from '@/modules/satya/ui/SatyaTabs';
 import { ProductionStagesPage } from '@/modules/satya/ui/ProductionStagesPage';
 import { TemplateHeader } from '@/components/ui/templateF';
 import { FACTORY_SCREENS } from '@/lib/ui/factoryScreens';
+import { QapStageChecks } from '@/modules/qa/ui/QapStageChecks';
 
 export const metadata = { title: 'Production – plan a stage · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -27,6 +28,11 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
       <SatyaTabs active="production" orderId={orderId} orderLabel={order?.poNumber ?? null} />
       <TemplateHeader screen={S.id} title={S.title} sub="Stage pipeline · plan a stage · machines today · needs attention" help={S.help} notes={['Phase 2: the app will propose cards from capacity, section suitability and labour; Satya can override.']} />
       <ProductionStagesPage data={data} orderId={orderId} initialStage={stage} />
+      {orderId ? (
+        <QapStageChecks orderId={orderId} role={role} stage="FABRICATION" title={`QAP checks – fabrication (${order?.poNumber ?? 'order'}): cutting / drilling, fit-up, weld, dimensional`} />
+      ) : (
+        <p className="text-xs text-slate-500">Pick an order to record its QAP fabrication checks (per piece / joint / fab lot).</p>
+      )}
     </div>
   );
 }

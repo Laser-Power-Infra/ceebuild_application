@@ -9,6 +9,7 @@ import { StatusPill, TemplateHeader, TemplateTable } from '@/components/ui/templ
 import { FACTORY_SCREENS } from '@/lib/ui/factoryScreens';
 import { receiptNablMap } from '@/modules/tmpl/server/rm';
 import { fillReceiptHeatsForm, setReceiptNablForm } from '@/app/actions/tmpl';
+import { QapStageChecks } from '@/modules/qa/ui/QapStageChecks';
 
 const S = FACTORY_SCREENS['FAC-02'];
 /** Rules of the UI template FAC-02, shown on the page. */
@@ -47,7 +48,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
       <Tabs base="/factory/rm-inward" active={tab} tabs={[['entry', 'Inward entry'], ['receipts', 'Receipts & notes'], ['reviews', 'Puja decides (lots)'], ['checklist', 'Incoming checklist (IS)']]} />
       <Msg msg={sp.msg} />
       {tab === 'entry' && <Entry vendorId={vendorId} edit={edit} back={back} />}
-      {tab === 'receipts' && <Receipts edit={edit} back={back} />}
+      {tab === 'receipts' && <Receipts edit={edit} back={back} role={role} />}
       {tab === 'reviews' && <Reviews admin={admin} back={back} />}
       {tab === 'checklist' && <Checklist receiptId={Number(sp.receipt) || 0} edit={edit} back={back} />}
     </div>
@@ -109,7 +110,7 @@ async function Entry({ vendorId, edit, back }: { vendorId: number; edit: boolean
   );
 }
 
-async function Receipts({ edit, back }: { edit: boolean; back: string }) {
+async function Receipts({ edit, back, role }: { edit: boolean; back: string; role: string }) {
   const rs = await recentReceipts();
   const nabl = await receiptNablMap(rs.map((r) => r.id));
   return (
@@ -137,6 +138,7 @@ async function Receipts({ edit, back }: { edit: boolean; back: string }) {
         { key: 'note', label: 'Receipt note (vendor WhatsApp)', filter: true },
         { key: 'complaint', label: 'Complaint (outside tolerance)' },
         { key: 'checklist', label: 'Incoming checklist' },
+        { key: 'qap', label: 'QAP checks (receipt)' },
         { key: 'tc', label: 'TC' },
         { key: 'nabl', label: 'Open market / NABL TC', filter: true },
       ]}
@@ -161,6 +163,7 @@ async function Receipts({ edit, back }: { edit: boolean; back: string }) {
             note: r.note ? (NOTE_LABEL[r.note] ?? r.note) : '',
             complaint: r.complaint ? `${r.complaint.noticeNo} (${r.complaint.status})` : 'none',
             checklist: r.checks ? `${r.checks} checked` : 'Open',
+            qap: '',
             tc: r.tcs.length ? r.tcs.join(', ') : 'Add TC',
             nabl: nablText,
           },
@@ -179,6 +182,16 @@ async function Receipts({ edit, back }: { edit: boolean; back: string }) {
             note: r.note ? <StatusPill status={NOTE_LABEL[r.note] ?? r.note} tone={r.note === 'SENT' ? 'ok' : r.note === 'FAILED' || r.note === 'NO_NUMBER' ? 'blocked' : 'due'} /> : '–',
             complaint: r.complaint ? <StatusPill status={`${r.complaint.noticeNo} (${r.complaint.status})`} tone="blocked" /> : 'none',
             checklist: <Link className="text-blue-700 underline" href={`/factory/rm-inward?tab=checklist&receipt=${r.id}`}>{r.checks ? `${r.checks} checked` : 'Open'}</Link>,
+            qap: (
+              <QapStageChecks
+                button
+                orderId={r.orderId}
+                role={role}
+                stage="RECEIPT"
+                lots={r.lots.filter((l) => l.decision !== 'REJECTED').map((l) => ({ lotType: 'RM_LOT' as const, id: l.id }))}
+                title={`QAP checks – receipt ${r.receiptNo} (${r.poNumber})`}
+              />
+            ),
             tc: <Link className="text-blue-700 underline" href={`/quality/tc?q=${encodeURIComponent(r.receiptNo)}`}>{r.tcs.length ? r.tcs.join(', ') : 'Add TC'}</Link>,
             heat: (
               <span>

@@ -14,11 +14,11 @@ import {
 } from '@/app/actions/qa';
 import { can } from '@/lib/auth/permissions';
 import { LOT_TYPE_LABEL, instrumentUsable, type QaLotType } from '@/lib/qa/forms';
-import { SAMPLING_BASIS_LABEL, limitLabel, lotTypesFor, optionsOf, type QapParamDef, type SamplingBasis } from '@/lib/qa/qapParams';
+import { RULE_SUFFIX, SAMPLING_BASIS_LABEL, isRuleOnly, limitLabel, lotTypesFor, optionsOf, type QapParamDef, type SamplingBasis } from '@/lib/qa/qapParams';
 import type { OrderParamsView } from '@/modules/qap/server/params';
 
-type Line = OrderParamsView['lines'][number];
-type Instrument = { instrumentNo: string; name: string; dueDate: string | null; active: boolean };
+export type Line = OrderParamsView['lines'][number];
+export type Instrument = { instrumentNo: string; name: string; dueDate: string | null; active: boolean };
 const today = () => new Date().toISOString().slice(0, 10);
 
 async function upload(file: File): Promise<{ key: string; name: string }> {
@@ -288,17 +288,20 @@ function EventsTable({ events, line, canEdit, onChanged }: { events: OrderParams
   );
 }
 
-function RecordModal({
+/** Entry form of one QAP line (QA tab and the point-of-work QAP checks; `initial` pre-fills the lot in hand). */
+export function RecordModal({
   orderId,
   line,
   lotOptions,
   instruments,
   isAdmin,
+  initial,
   onClose,
   onSaved,
 }: {
   orderId: number;
   line: Line;
+  initial?: { lotType: QaLotType; lotId: number | null } | null;
   lotOptions: OrderParamsView['lotOptions'];
   instruments: Instrument[];
   isAdmin: boolean;
@@ -306,8 +309,9 @@ function RecordModal({
   onSaved: () => Promise<void>;
 }) {
   const types = lotTypesFor(line);
-  const [lotType, setLotType] = useState<QaLotType>(types[0]);
-  const [lotId, setLotId] = useState('');
+  const start = initial && types.includes(initial.lotType) ? initial : null;
+  const [lotType, setLotType] = useState<QaLotType>(start?.lotType ?? types[0]);
+  const [lotId, setLotId] = useState(start?.lotId ? String(start.lotId) : '');
   const [v, setV] = useState({ eventDate: today(), markNo: '', subRef: '', heatNo: '', sampleCount: '1', witnessedBy: 'NA', instrumentNo: '', remarks: '', instrumentOverride: '' });
   const [vals, setVals] = useState<Record<string, string>>({});
   const [file, setFile] = useState<{ key: string; name: string } | null>(null);
@@ -410,6 +414,18 @@ function RecordModal({
             return (
               <label key={p.code}>
                 {label}
+                {isRuleOnly(p) && (
+                  <select
+                    className={`${fieldCls} mb-1`}
+                    aria-label={`${p.name} against the rule`}
+                    value={vals[`${p.code}${RULE_SUFFIX}`] ?? ''}
+                    onChange={(e) => setVals({ ...vals, [`${p.code}${RULE_SUFFIX}`]: e.target.value })}
+                  >
+                    <option value="">Against the rule: –</option>
+                    <option value="PASS">PASS (within the rule)</option>
+                    <option value="FAIL">FAIL (out of the rule = NCR)</option>
+                  </select>
+                )}
                 {opts.length ? (
                   <select className={fieldCls} value={vals[p.code] ?? ''} onChange={(e) => setVals({ ...vals, [p.code]: e.target.value })}>
                     <option value="">–</option>
