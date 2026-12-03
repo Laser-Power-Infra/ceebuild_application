@@ -173,12 +173,13 @@ export async function autoRepeatBom(itemId: number, user: AuthUser): Promise<Aut
   if (!src || !src.lines.length) return null;
   const bom = await createBomFromLines(
     itemId,
-    { source: 'MANUAL', structureType: src.structureType, note: `Made automatically: same product as ${src.label}. Check the lines against this enquiry / PO.`.slice(0, 1000), lines: src.lines },
+    { source: 'MANUAL', structureType: src.structureType, note: `${AUTO_NOTE} ${src.label}. Check the lines against this enquiry / PO.`.slice(0, 1000), lines: src.lines },
     user,
   );
   await prisma.editLog.create({
     data: { tableName: 'item_boms', recordId: bom.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ itemId, auto: 'repeat product', from: src.label, lines: src.lines.length }), ...auditUser(user) },
   });
+  await addMissingRmSections(bom.id, `auto: repeat-product BOM #${bom.id} of item #${itemId}`, user);
   const r = await checkAndCost(itemId, bom.id, item.docketNoQtnNo, 'repeat product', user);
   return {
     bomId: bom.id,
@@ -188,13 +189,55 @@ export async function autoRepeatBom(itemId: number, user: AuthUser): Promise<Aut
   };
 }
 
+/**
+ * Sections of an auto-made BOM that have a standard kg/m (section master) but are not on the RM purchase list are
+ * added to it (family RM rate applies), as for plain-section supply; logged in edit_logs. Returns the keys added.
+ */
+async function addMissingRmSections(bomId: number, reason: string, user: AuthUser): Promise<string[]> {
+  const lines = await prisma.itemBomLine.findMany({ where: { bomId, category: 'STRUCTURE', NOT: { sectionKey: null } }, select: { sectionKey: true, section: true } });
+  const keys = [...new Set(lines.map((l) => l.sectionKey!))];
+  if (!keys.length) return [];
+  const [onList, std] = await Promise.all([
+    prisma.rmPurchaseItem.findMany({ where: { sectionKey: { in: keys } }, select: { sectionKey: true } }),
+    prisma.sectionMaster.findMany({ where: { sectionKey: { in: keys } }, select: { sectionKey: true } }),
+  ]);
+  const have = new Set(onList.map((r) => r.sectionKey));
+  const hasStd = new Set(std.map((r) => r.sectionKey));
+  const added: string[] = [];
+  for (const key of keys) {
+    const fam = familyOf(key);
+    if (have.has(key) || !hasStd.has(key) || !fam) continue;
+    const label = lines.find((l) => l.sectionKey === key)?.section ?? key;
+    const row = await prisma.rmPurchaseItem.create({ data: { sectionKey: key, label, category: fam, active: true, sortOrder: 0 } });
+    await prisma.editLog.create({
+      data: { tableName: 'rm_purchase_items', recordId: row.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ sectionKey: key, label, category: fam, reason }), ...auditUser(user) },
+    });
+    added.push(key);
+  }
+  return added;
+}
+
+const AUTO_NOTE = 'Made automatically: same product as';
+
+/** An auto-made repeat BOM whose price is not applied yet: add missing RM-list sections and re-cost once. */
+async function recostAutoBom(itemId: number, user: AuthUser): Promise<AutoBomResult | null> {
+  const bom = await prisma.itemBom.findFirst({ where: { itemId }, orderBy: { id: 'desc' }, select: { id: true, extractNote: true } });
+  if (!bom || !String(bom.extractNote ?? '').startsWith(AUTO_NOTE)) return null;
+  if (await prisma.itemCosting.findFirst({ where: { itemId, applied: true }, select: { id: true } })) return null;
+  const added = await addMissingRmSections(bom.id, `auto: repeat-product BOM #${bom.id} of item #${itemId}`, user);
+  if (!added.length) return null;
+  const item = await prisma.itemTable.findUnique({ where: { id: itemId }, select: { docketNoQtnNo: true } });
+  const r = await checkAndCost(itemId, bom.id, item?.docketNoQtnNo ?? null, `repeat product, sections added to the RM list (${added.join(', ')})`, user);
+  return { bomId: bom.id, section: added.join(', '), applied: r.apply, note: r.apply ? 'Re-costed; price applied.' : `Re-costed; price not applied yet: ${r.messages.slice(0, 2).join(' ')}` };
+}
+
 const running = new Set<number>();
 /** Every automatic BOM route for one item (plain section, then repeat product). Never throws; one run per item at a time. */
 export async function autoItemBom(itemId: number, user: AuthUser): Promise<AutoBomResult | null> {
   if (running.has(itemId)) return null;
   running.add(itemId);
   try {
-    return (await autoPlainSectionBom(itemId, user)) ?? (await autoRepeatBom(itemId, user));
+    return (await autoPlainSectionBom(itemId, user)) ?? (await autoRepeatBom(itemId, user)) ?? (await recostAutoBom(itemId, user));
   } catch (e) {
     console.error(`auto BOM for item ${itemId} failed`, e);
     return null;

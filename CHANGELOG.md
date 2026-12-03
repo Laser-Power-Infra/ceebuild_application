@@ -5,6 +5,7 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 ## 2026-12-03 – Automatic BOM for a repeat product (CEE-000542)
 
 - What: a fabricated item with no BOM now copies the BOM of the same product made before: an earlier item BOM (confirmed first), else the production BOM uploaded on the order of an earlier docket that had only that item. "Same product" means the same significant words of the name (codes, bracketed BOM / drawing refs and trailing "– POs …" are ignored), the same unit family and the same finish (`src/lib/costing/productMatch.ts`). The copy is a new DRAFT BOM (logged in edit_logs). The BOM check runs at once, the costing is saved, and the price is applied only when the check passes, as for plain-section supply.
+- Sections of the copied BOM that have a standard kg/m but are not on the RM purchase list (e.g. Flat 75x6, SQ bar 12, Pipe 20 NB) are added to it, with the family RM rate and an edit_logs entry, as for plain-section supply. An auto BOM made before this rule is re-costed once on the next page open.
 - When: on opening the item's BOM page, and right after a docket or item is created (`autoPriceDocket` → `autoItemBom`).
 - Example: CEE-000542 "(MCS040056) GOAT PROOF SECURITY GI FENCING FOR DTR" takes the CEE-000538 order BOM "Assam_DTR_Fencing_BOM_Rev2" (CPL0000108 Rev 2, 15 marks).
 - Test: `node --import tsx --test tests/productMatch.test.ts`. Live: open Costing → item 5788 BOM; the BOM and costing are there and the BOM check run is listed.
