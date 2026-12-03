@@ -71,7 +71,19 @@ function view(r: RunRow, fp: string | null): BomCheckRunView {
 export async function docketBomGate(docketId: number): Promise<OfferGate & { queued: boolean }> {
   const latest = await prisma.bomCheckRun.findFirst({ where: { docketId }, orderBy: { id: 'desc' }, select: { id: true, status: true, hardFail: true, fingerprint: true } });
   const fp = latest ? await currentFingerprint(docketId) : null;
-  return { ...offerGate(latest, fp), queued: checkQueued(docketId) };
+  const queued = checkQueued(docketId);
+  // The BOM changed after the last check but no check is queued (the debounced trigger lives in memory and
+  // is lost when the server restarts): run the missing check now instead of blocking the offer forever.
+  if (latest && fp !== null && latest.fingerprint !== fp && !queued) {
+    try {
+      await runBomCheck(docketId, { trigger: 'BOM_CHANGED', triggerDetail: 'Catch-up: BOM changed, no check queued (opened offer)', byName: 'BOM check (auto – catch-up)', skipOffer: true });
+      const again = await prisma.bomCheckRun.findFirst({ where: { docketId }, orderBy: { id: 'desc' }, select: { id: true, status: true, hardFail: true, fingerprint: true } });
+      return { ...offerGate(again, await currentFingerprint(docketId)), queued: checkQueued(docketId) };
+    } catch (e) {
+      console.error('[bom check catch-up]', docketId, e);
+    }
+  }
+  return { ...offerGate(latest, fp), queued };
 }
 
 /** Throws when the offer may not be generated (freeze / PDF). */
