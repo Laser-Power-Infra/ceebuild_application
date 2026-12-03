@@ -6,6 +6,7 @@ import { ADMIN_TEMPLATE_LINKS } from '@/lib/ui/officeTemplates';
 import { ADMIN_GROUPS, visibleEntries } from '@/lib/admin/registry';
 import { isVaultOwner } from '@/modules/admin/server/settings';
 import { prisma } from '@/lib/prisma';
+import { filterLinks, hiddenRules } from '@/lib/moduleVisibility';
 
 export const metadata = { title: 'Admin panel · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -15,7 +16,10 @@ export default async function AdminIndexPage() {
   const role = await pageRequires('admin.view');
   const user = await getSessionUser().catch(() => null);
   const owner = await isVaultOwner(user).catch(() => false);
-  const entries = visibleEntries((c) => can(role, c), owner);
+  // Spec-only view (src/lib/moduleVisibility.ts): hidden routes leave the index too.
+  const hidden = hiddenRules();
+  const entries = filterLinks(visibleEntries((c) => can(role, c), owner), hidden);
+  const templateLinks = filterLinks(ADMIN_TEMPLATE_LINKS, hidden);
   const pending = role === 'Admin' ? await prisma.adminSetting.findMany({ where: { pending: true }, select: { key: true, label: true } }).catch(() => []) : [];
   return (
     <div className="flex flex-col gap-4">
@@ -35,7 +39,7 @@ export default async function AdminIndexPage() {
       <section className="rounded-xl border border-slate-200 bg-white p-4">
         <h2 className="mb-2 text-sm font-semibold text-slate-900">Admin index</h2>
         <div className="flex flex-wrap gap-2">
-          {ADMIN_TEMPLATE_LINKS.filter((l) => (l.href === '/admin/digital-assets' ? owner : (() => { const c = pathCapability(l.href.split(/[?#]/)[0]); return !c || can(role, c); })())).map((l) => (
+          {templateLinks.filter((l) => (l.href === '/admin/digital-assets' ? owner : (() => { const c = pathCapability(l.href.split(/[?#]/)[0]); return !c || can(role, c); })())).map((l) => (
             <Link key={l.label} href={l.href} className="rounded-md border border-slate-300 px-2.5 py-1 text-xs font-semibold text-blue-700 hover:border-blue-400 hover:bg-blue-50">
               {l.label}
             </Link>

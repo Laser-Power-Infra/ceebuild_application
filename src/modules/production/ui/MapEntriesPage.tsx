@@ -10,7 +10,7 @@ import type { UnmappedEntry } from '../dailyPlanTypes';
 // like an entry: made / balance per stage) or to a BOM mark of the order (booked to the order / mark).
 // Never left unmapped: the count is shown on Production Entry and the entry list.
 
-export function MapEntriesPage({ role }: { role: string }) {
+export function MapEntriesPage({ role, showOldEntries = true }: { role: string; showOldEntries?: boolean }) {
   const canEdit = can(role, 'production.edit');
   const [rows, setRows] = useState<UnmappedEntry[]>([]);
   const [pick, setPick] = useState<Record<number, string>>({});
@@ -35,7 +35,7 @@ export function MapEntriesPage({ role }: { role: string }) {
         <h1 className="mr-auto text-xl font-bold">Manual entries – to be mapped ({rows.length})</h1>
         <a className="text-sm text-blue-700 underline" href="/production/daily">Production Entry</a>
         <a className="text-sm text-blue-700 underline" href="/production/daily/list">Entry list</a>
-        <a className="text-sm text-blue-700 underline" href="/production/daily/old">Earlier entries (own mapping)</a>
+        {showOldEntries && <a className="text-sm text-blue-700 underline" href="/production/daily/old">Earlier entries (own mapping)</a>}
       </div>
       {msg && <div className={`rounded p-2 text-sm ${msg.ok ? 'bg-green-50 text-green-800' : 'bg-red-50 text-red-800'}`}>{msg.text}</div>}
       {rows.length === 0 && <p className="text-sm text-slate-500">Nothing to map.</p>}

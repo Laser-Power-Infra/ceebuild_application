@@ -1,3 +1,4 @@
+import { isRouteVisible } from '@/lib/moduleVisibility';
 import { currentRole } from '@/lib/useCanEdit';
 import { MapEntriesPage } from '@/modules/production/ui/MapEntriesPage';
 
@@ -5,5 +6,5 @@ import { MapEntriesPage } from '@/modules/production/ui/MapEntriesPage';
 export const metadata = { title: 'Entries to be mapped · Ceebuild' };
 
 export default async function Page() {
-  return <MapEntriesPage role={await currentRole()} />;
+  return <MapEntriesPage role={await currentRole()} showOldEntries={isRouteVisible('/production/daily/old')} />;
 }

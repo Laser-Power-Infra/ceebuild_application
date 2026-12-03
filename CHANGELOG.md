@@ -2,6 +2,14 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-03 r4 – Spec-only view: screens outside Puja's guidelines hidden (env switch, nothing deleted)
+
+- **What** (user 03-12-2026: "keep only what is in Puja ma'am's guideline mails, switch OFF everything else, do not delete, on/off switch in env"): every page route and menu entry checked against the UI templates rev 1, the final design reference, the M14 mails / specs + gap notes, process-and-decisions and the CHANGELOG mail entries – table in `docs/module-visibility.md` (route, nav label, KEEP / HIDE, source). When in doubt KEEP; old-URL redirect aliases stay (they open kept screens).
+- **HIDE list** (registry `src/lib/moduleVisibility.ts` `HIDDEN_MODULES`): `/production` (exact; "Daily Production" pre-mail list, duplicated by Production Entry List & Excel) and `/production/daily/old` (old order-first entry, replaced by Production Entry per Puja build guide 01-12-2026).
+- **Switch**: `CEEBUILD_SPEC_ONLY` (unset = ON; `false` / `0` / `off` / `no` = everything as before) and `CEEBUILD_SHOW_MODULES` (comma list of route prefixes shown anyway). Read on the server at request time – edit `.env.production`, restart the container, no rebuild. Added to `.env.example`.
+- **How**: `src/proxy.ts` rewrites a GET of a hidden page to a 404 (never `/api/*`, n8n, server actions, prints); sidebar / drawer filter hidden items (`AppSidebar` gets the list from `OpsShell`; the client dashboard `/` asks `GET /api/ui/hidden-modules`); admin index filters its links; in-page "old entry list" links on Production Entry and Manual entries – to be mapped show only when the route is visible. No DB change.
+- **Test**: `node --import tsx --test tests/moduleVisibility.test.ts`. Locally: open `/production` → 404 and "Daily Production" gone from Factory › Entry; set `CEEBUILD_SPEC_ONLY=false`, restart → back.
+
 ## 2026-12-03 r4 – QAP checks at the point of work (receipt, fabrication, galvanising) + rule-only limits
 
 - **What** (Puja 01-12-2026 QAP mail: "test parameters are recorded at the receipt and production stages against every QAP line"): a **QAP checks** panel – only the order's QAP lines of that stage, each with its status on the lot in hand (**Pending / OK / Out of limit (NCR)**, done / required from the sampling counter) and **Record** opening the QA tab's own entry form pre-filled with the lot. Same server actions as the QA tab (`addQapInspectionAction`: limits checked on save, out of limit = automatic NCR F-10, F-09 instrument check, evidence flag).

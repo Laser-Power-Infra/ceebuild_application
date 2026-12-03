@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { getToken } from 'next-auth/jwt';
 import { can, pageInRoleView, pathCapability, PRODUCTION_HOME } from '@/lib/auth/permissions';
+import { hiddenModules, isPathHidden } from '@/lib/moduleVisibility';
 
 /**
  * Gatekeeper for API writes. Viewing is public: every page and every GET works without login.
@@ -29,6 +30,12 @@ export async function proxy(req: NextRequest) {
   if (pathname.startsWith('/api/n8n/')) return NextResponse.next();
   // Vendor acknowledgement link (no login): the route checks the random token of one notice.
   if (pathname.startsWith('/api/vendor-ack/')) return NextResponse.next();
+
+  // Spec-only view (CEEBUILD_SPEC_ONLY, src/lib/moduleVisibility.ts): a page outside Puja's guidelines answers 404.
+  // Pages only (GET / HEAD, no server action): /api/*, n8n, server actions and prints are never blocked.
+  if (!pathname.startsWith('/api/') && SAFE_METHODS.has(method) && !req.headers.get('next-action') && isPathHidden(pathname, hiddenModules())) {
+    return NextResponse.rewrite(new URL('/_module-hidden', req.url));
+  }
 
   // secureCookie: false = the plain cookie name set by authOptions.useSecureCookies (LAN http + https).
   const session = await getToken({ req, secret: process.env.AUTH_SECRET, secureCookie: false });
