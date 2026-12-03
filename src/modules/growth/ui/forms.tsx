@@ -209,6 +209,12 @@ export function SettingsForm({ fields, initial, action = 'growth' }: { fields: F
           {f.label}
           {f.type === 'checkbox' ? (
             <input type="checkbox" className="h-4 w-4" checked={!!v[f.name]} onChange={(e) => setV({ ...v, [f.name]: e.target.checked })} />
+          ) : f.type === 'select' ? (
+            <select className={input} value={String(v[f.name] ?? '')} onChange={(e) => setV({ ...v, [f.name]: e.target.value })}>
+              {(f.options ?? []).map((o) => (
+                <option key={o.value} value={o.value}>{o.label}</option>
+              ))}
+            </select>
           ) : (
             <input className={input} type={f.type === 'number' ? 'number' : 'text'} step="any" value={String(v[f.name] ?? '')} placeholder={f.required ? '' : 'blank = pending input'} onChange={(e) => setV({ ...v, [f.name]: e.target.value })} />
           )}
@@ -324,14 +330,14 @@ export function PosterForm() {
     >
       <select className={input} value={v.purpose} onChange={(e) => setV({ ...v, purpose: e.target.value })}>
         <option value="GENERIC">Generic visual</option>
-        <option value="OUR_WORK">Our work (real photo, enhanced only)</option>
+        <option value="OUR_WORK">Our work (real photo)</option>
       </select>
       <select className={input} value={v.options} onChange={(e) => setV({ ...v, options: e.target.value })}>
         <option value="2">2 options</option>
         <option value="3">3 options</option>
       </select>
       <input className={`${input} sm:col-span-2`} placeholder="Photo file key (S3) for 'Our work'" value={v.photoKey} onChange={(e) => setV({ ...v, photoKey: e.target.value })} />
-      <textarea className="min-h-16 rounded border border-slate-300 px-2 py-1 text-[13px] sm:col-span-4" placeholder="Poster brief (what to show; logo / name / contact / tagline are overlaid from the brand template)" value={v.brief} onChange={(e) => setV({ ...v, brief: e.target.value })} />
+      <textarea className="min-h-16 rounded border border-slate-300 px-2 py-1 text-[13px] sm:col-span-4" placeholder="Poster brief (message, what to show; brand name, colours, tagline and contact come from the brand template)" value={v.brief} onChange={(e) => setV({ ...v, brief: e.target.value })} />
       <div className="flex items-center gap-2 sm:col-span-4">
         <button className={btnPrimary} disabled={busy}>Build request (no API call)</button>
         <Msg err={err} msg={msg} />
@@ -340,14 +346,72 @@ export function PosterForm() {
   );
 }
 
-export function PosterActions({ id, status, options, admin }: { id: number; status: string; options: number; admin: boolean }) {
+/** Poster options as images; "Download PNG" draws the SVG on a canvas in the browser (no server work). */
+export function PosterImages({ id, keys }: { id: number; keys: string[] }) {
+  const [err, setErr] = useState<string | null>(null);
+  if (!keys.length) return <span>–</span>;
+  const png = async (i: number) => {
+    setErr(null);
+    try {
+      const res = await fetch(`/api/growth/posters/${id}/${i}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const url = URL.createObjectURL(new Blob([await res.text()], { type: 'image/svg+xml' }));
+      const img = new Image();
+      await new Promise<void>((ok, bad) => {
+        img.onload = () => ok();
+        img.onerror = () => bad(new Error('SVG could not be drawn'));
+        img.src = url;
+      });
+      const c = document.createElement('canvas');
+      c.width = img.naturalWidth || 1080;
+      c.height = img.naturalHeight || 1080;
+      const g = c.getContext('2d');
+      if (!g) throw new Error('Canvas not available');
+      g.fillStyle = '#ffffff';
+      g.fillRect(0, 0, c.width, c.height);
+      g.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      const blob = await new Promise<Blob | null>((ok) => c.toBlob(ok, 'image/png'));
+      if (!blob) throw new Error('PNG could not be made');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `ceebuild-poster-${id}-option-${i + 1}.png`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  };
+  return (
+    <div className="flex flex-wrap gap-2">
+      {keys.map((k, i) => (
+        <figure key={k} className="flex w-32 flex-col gap-1">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={`/api/growth/posters/${id}/${i}`} alt={`Poster option ${i + 1}`} className="w-32 rounded border border-slate-200 bg-white" />
+          <figcaption className="flex items-center justify-between text-[11px]">
+            <span>Option {i + 1}</span>
+            {k.endsWith('.svg') ? (
+              <button type="button" className={btn} onClick={() => void png(i)}>Download PNG</button>
+            ) : (
+              <a className={btn} href={`/api/growth/posters/${id}/${i}`} download>Download</a>
+            )}
+          </figcaption>
+        </figure>
+      ))}
+      {err && <span className="text-[11px] text-rose-800">{err}</span>}
+    </div>
+  );
+}
+
+export function PosterActions({ id, status, options, admin, provider = 'OPENAI' }: { id: number; status: string; options: number; admin: boolean; provider?: 'CLAUDE' | 'OPENAI' }) {
   const { busy, err, run } = useRun();
   if (!admin) return null;
+  const name = provider === 'CLAUDE' ? 'Claude' : 'OpenAI';
   return (
     <div className="flex flex-wrap gap-1">
       {(status === 'BUILT' || status === 'BLOCKED' || status === 'FAILED') && (
-        <button className={btn} disabled={busy} onClick={() => confirm('Send this request to the OpenAI image API (paid)?') && void run(() => runPosterAction(id))}>
-          Send to OpenAI
+        <button className={btn} disabled={busy} onClick={() => confirm(provider === 'CLAUDE' ? 'Send this request to Claude (paid API – the company Claude key)?' : 'Send this request to the OpenAI image API (paid)?') && void run(() => runPosterAction(id))}>
+          Send to {name}
         </button>
       )}
       {status === 'DONE' &&

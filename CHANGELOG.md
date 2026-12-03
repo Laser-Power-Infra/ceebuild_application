@@ -2,6 +2,14 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-03 r4 – Growth posters with Claude (no OpenAI key)
+
+- **What** (company does not want an OpenAI key): Growth posters now use the Claude key that is already on the server (CLAUDE_API_KEY / ANTHROPIC_API_KEY, same as Ask Ceebuild). Claude cannot draw raster images, so one Messages API call returns the 2–3 options as self-contained SVG (headline, 2–4 lines, CTA, "Ceebuild Company (P) Ltd.", brand colours / tagline / contact from the brand template). Server sanitises each SVG (`src/lib/growth/posterSvg.ts`: no script, on* handlers, foreignObject, animation, <style>, external href / url()), forces the size (1024x1024 → 1080x1080, portrait 1080x1350, landscape 1200x675), runs the social compliance check on the SVG text (brand, banned words, client names not "reference allowed", drawing / vehicle nos – failing options are dropped and noted) and stores `growth/posters/<id>/option-n.svg` (same imageKeys flow). "Our work": the S3 photo is fetched server-side, shown to Claude for layout and embedded unchanged as a data URI.
+- **Settings** (`growth_settings`, Admin on /growth/settings): `poster_provider` CLAUDE (default) / OPENAI (old image-API path kept), `poster_claude_model` (blank = assistant_settings.AI_MODEL, else claude-sonnet-5-5), `poster_claude_max_tokens` 16000, USD per million tokens in / out 3 / 15. Same `poster_api_enabled` switch (OFF) and monthly cap; ledger provider `ANTHROPIC` (cap counts ANTHROPIC + OPENAI posters); call through `guardedAiCall` (provider anthropic, purpose poster_image, cost from tokens).
+- **Screens**: /growth/social shows the options as images with "Download PNG" (SVG drawn on a canvas in the browser), "Send to Claude" button; new route `GET /api/growth/posters/[id]/[n]` (growth.view, only stored keys, CSP sandbox). Admin Integrations / AI guard text: posters use the Claude key, OpenAI not required.
+- **Migration** `20261204110000_growth_claude_posters` (ADD COLUMN IF NOT EXISTS on growth_settings, defaults seeded).
+- **Test**: `node --import tsx --test tests/growthClaudePoster.test.ts` (mocked Messages API, no real call). Live: run the migration, Growth settings → set the poster monthly cap and tick Poster API ON → /growth/social build a request → Send to Claude → Download PNG.
+
 ## 2026-12-03 r4 – Spec-only view: screens outside Puja's guidelines hidden (env switch, nothing deleted)
 
 - **What** (user 03-12-2026: "keep only what is in Puja ma'am's guideline mails, switch OFF everything else, do not delete, on/off switch in env"): every page route and menu entry checked against the UI templates rev 1, the final design reference, the M14 mails / specs + gap notes, process-and-decisions and the CHANGELOG mail entries – table in `docs/module-visibility.md` (route, nav label, KEEP / HIDE, source). When in doubt KEEP; old-URL redirect aliases stay (they open kept screens).

@@ -133,7 +133,7 @@ export function IntegrationsPage() {
   return (
     <div className="flex flex-col gap-4">
       <PageHead title="Integrations (API keys)">
-        Claude (Ask Ceebuild, admin AI mode), OpenAI image API (posters, Ceebuild&apos;s own key), WhatsApp Business. Keys are stored encrypted (VAULT_KEY), shown only as the last 4 characters and never revealed – only
+        Claude (Ask Ceebuild, admin AI mode and Growth posters – posters use the Claude key, no OpenAI key is required), OpenAI image API (optional, only if Growth settings → poster provider = OPENAI), WhatsApp Business. Keys are stored encrypted (VAULT_KEY), shown only as the last 4 characters and never revealed – only
         replaced. Monthly cap with alert % (default 80 %, alert to Puja); a module refuses to call the API once the cap is reached.
       </PageHead>
       <FormError error={error} />

@@ -4,7 +4,7 @@ import { PLATFORMS, PLATFORM_LABEL, brandOverlaySvg, type ComplianceIssue, type 
 import { Badge, card, td, th } from '@/modules/costing/ui/shared';
 import { socialData } from '@/modules/growth/server/social';
 import { getBrandTemplate } from '@/modules/growth/server/settings';
-import { EditRecord, PostActions, PostEditor, PosterActions, PosterForm, PublishQueueButton, RecordForm, type FieldDef } from '@/modules/growth/ui/forms';
+import { EditRecord, PostActions, PostEditor, PosterActions, PosterForm, PosterImages, PublishQueueButton, RecordForm, type FieldDef } from '@/modules/growth/ui/forms';
 import { GrowthHeader, Pending, fmtDate, rs, ymd } from '@/modules/growth/ui/parts';
 
 export const metadata = { title: 'Social & posters · Growth · Ceebuild' };
@@ -22,7 +22,7 @@ const CAMPAIGN_FIELDS: FieldDef[] = [
 
 const tone = (s: string) => (s === 'PUBLISHED' || s === 'APPROVED' ? 'green' : s === 'CHECK_FAILED' || s === 'REJECTED' ? 'red' : s === 'PENDING_APPROVAL' ? 'amber' : 'blue');
 
-/** Social drafts → compliance check → Puja approval → publish queue; posters (OpenAI) with spend cap; campaigns. */
+/** Social drafts → compliance check → Puja approval → publish queue; posters (Claude SVG by default, OpenAI optional) with spend cap; campaigns. */
 export default async function Page() {
   const role = await pageRequires('growth.view');
   const edit = can(role, 'growth.edit');
@@ -96,9 +96,17 @@ export default async function Page() {
         </table>
       </section>
       <section className={card}>
-        <h2 className="text-sm font-semibold text-slate-900">Posters (OpenAI image API)</h2>
+        <h2 className="text-sm font-semibold text-slate-900">Posters ({s.posterProvider === 'CLAUDE' ? 'Claude – SVG layout + text' : 'OpenAI image API'})</h2>
         <p className="mb-2 text-xs text-slate-700">
-          Ceebuild&apos;s own key (OPENAI_API_KEY on the server – pending from Minmoy). API {s.posterApiEnabled ? 'ON' : 'OFF'} · model {s.posterModel} {s.posterSize} {s.posterQuality} · est. Rs {Math.round(s.posterUsdPerImage * s.usdInr * 100) / 100} per image · spent this month {rs(d.spendThisMonth)} of cap {s.posterMonthlyCapRs !== null ? rs(s.posterMonthlyCapRs) : <Pending>cap not set</Pending>}. AI makes the visual only; logo, name, contact and tagline are overlaid from the brand template. &quot;Our work&quot; posters use real factory / dispatch photos (enhanced only, never invented structures). 2–3 options, Puja picks and approves.
+          {s.posterProvider === 'CLAUDE' ? (
+            <>
+              Uses the company Claude key already on the server (the same as Ask Ceebuild) – no OpenAI key needed. API {s.posterApiEnabled ? 'ON' : 'OFF'} · model {s.posterClaudeModel ?? 'Ask Ceebuild model'} · {s.posterSize} · USD {s.posterClaudeUsdPerMtokIn} / {s.posterClaudeUsdPerMtokOut} per million tokens in / out · spent this month {rs(d.spendThisMonth)} of cap {s.posterMonthlyCapRs !== null ? rs(s.posterMonthlyCapRs) : <Pending>cap not set</Pending>}. Claude writes each option as an SVG (headline, 2–4 lines, call to action, &quot;Ceebuild Company (P) Ltd.&quot;, brand colours); options that fail the compliance check (client names, banned words) are dropped. &quot;Our work&quot; posters place the real factory / dispatch photo unchanged. 2–3 options, Puja picks and approves; &quot;Download PNG&quot; makes the file to post.
+            </>
+          ) : (
+            <>
+              OpenAI image API (OPENAI_API_KEY on the server). API {s.posterApiEnabled ? 'ON' : 'OFF'} · model {s.posterModel} {s.posterSize} {s.posterQuality} · est. Rs {Math.round(s.posterUsdPerImage * s.usdInr * 100) / 100} per image · spent this month {rs(d.spendThisMonth)} of cap {s.posterMonthlyCapRs !== null ? rs(s.posterMonthlyCapRs) : <Pending>cap not set</Pending>}. AI makes the visual only; logo, name, contact and tagline are overlaid from the brand template. 2–3 options, Puja picks and approves.
+            </>
+          )}
         </p>
         {edit && <PosterForm />}
         <div className="mt-3 overflow-x-auto">
@@ -122,8 +130,11 @@ export default async function Page() {
                     <Badge tone={p.status === 'APPROVED' || p.status === 'DONE' ? 'green' : p.status === 'BLOCKED' || p.status === 'FAILED' ? 'red' : 'blue'}>{p.status}</Badge>
                     {p.statusNote && <div className="text-[11px] text-rose-800">{p.statusNote}</div>}
                   </td>
-                  <td className={`${td} text-[11px]`}>{((p.imageKeys as string[]) ?? []).length || '–'}{p.chosenIndex !== null ? ` (chosen ${p.chosenIndex + 1})` : ''}</td>
-                  <td className={td}><PosterActions id={p.id} status={p.status} options={((p.imageKeys as string[]) ?? []).length} admin={admin} /></td>
+                  <td className={`${td} text-[11px]`}>
+                    <PosterImages id={p.id} keys={(p.imageKeys as string[]) ?? []} />
+                    {p.chosenIndex !== null ? <div>chosen option {p.chosenIndex + 1}</div> : null}
+                  </td>
+                  <td className={td}><PosterActions id={p.id} status={p.status} options={((p.imageKeys as string[]) ?? []).length} admin={admin} provider={(p.request as { provider?: string } | null)?.provider === 'CLAUDE' ? 'CLAUDE' : 'OPENAI'} /></td>
                 </tr>
               ))}
             </tbody>
