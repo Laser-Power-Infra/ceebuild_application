@@ -453,6 +453,41 @@ export async function decideByToken(token: string, approve: boolean, remark: unk
 export const linkMessage = (i: QueueItem, link: string) =>
   `Approval needed – ${i.sourceLabel}\n${i.title}\n${i.detail}${i.amount !== null ? `\nValue: Rs ${i.amount.toLocaleString('en-IN')}` : ''}${i.escalatedWhy ? `\n(${i.escalatedWhy})` : ''}\nApprove / reject: ${link}`;
 
+/**
+ * "WhatsApp approve / return link" button (Admin): make the one-tap link for the routed approver and SEND it
+ * on WhatsApp to the approver's number in the approval matrix. Without a number (or if the send fails) the
+ * link is returned to copy and share by hand. Logged in approval_actions (LINK_SENT / LINK_MADE).
+ */
+export async function sendApprovalLink(key: string, actor: AuthUser): Promise<string> {
+  const [settings, q, matrix] = await Promise.all([loadControlSettings(), loadApprovalQueue(), loadMatrix()]);
+  const i = q.items.find((x) => x.key === key);
+  if (!i) throw new UserError('This approval is no longer pending.');
+  const route = routeItem(requiredTier(matrix, i.approvalType, i.amount), i.waitedHours, settings, today());
+  const approver = route.approver ?? i.approver ?? null;
+  const link = await createApprovalLink(key, approver, route.approverUserId ?? null);
+  const text = linkMessage(i, link);
+  // Number: approval matrix (approver / backup), else the employee master's WhatsApp / mobile of that name.
+  let phone = route.phone?.trim() || null;
+  if (!phone && approver) {
+    const p = await prisma.person.findFirst({ where: { name: { equals: approver.trim(), mode: 'insensitive' }, status: 'ACTIVE' }, select: { whatsapp: true, mobile: true } });
+    phone = p?.whatsapp?.trim() || p?.mobile?.trim() || null;
+  }
+  let result: string;
+  let sent = false;
+  if (!phone) {
+    result = `No WhatsApp number for ${approver ?? 'the approver'} – add it in Admin › Approval powers (approver / backup phone) or the employee master. Link to share by hand: ${link}`;
+  } else {
+    const res = await sendWhatsApp([phone], text).catch((e: Error) => [{ ok: false, error: e.message }]);
+    sent = res.every((x) => x.ok);
+    const err = (res.find((x) => !x.ok) as { error?: string } | undefined)?.error;
+    result = sent ? `Sent on WhatsApp to ${approver ?? ''} (${phone}).` : `WhatsApp send FAILED${err ? ` (${err})` : ''}. Link to share by hand: ${link}`;
+  }
+  await prisma.approvalAction.create({
+    data: { itemKey: key, source: i.source, approvalType: i.approvalType, action: sent ? 'LINK_SENT' : 'LINK_MADE', via: 'APP', byUserId: actor.id || null, byName: actor.name, remark: `${approver ?? '–'}${phone ? ` ${phone}` : ''}: ${sent ? 'WhatsApp sent' : 'not sent'}`.slice(0, 1000), amount: i.amount, requestedAt: new Date(i.requestedAt) },
+  });
+  return result;
+}
+
 // ---------------------------------------------------------------- escalation (n8n hourly)
 
 /**

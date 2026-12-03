@@ -5,7 +5,7 @@ import { redirect } from 'next/navigation';
 import { toId, write, UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
 import type { Role } from '@/lib/auth/session';
-import { createApprovalLink, decideByToken, decideQueueItem, linkMessage, loadApprovalQueue, submitForApproval } from '@/modules/controls/server/approvalQueue';
+import { decideByToken, decideQueueItem, sendApprovalLink, submitForApproval } from '@/modules/controls/server/approvalQueue';
 import { saveControlSettings, saveMatrixRow } from '@/modules/controls/server/settings';
 import { acknowledgeSyncAlert, lockRecord, proposeChange, requestUnlock, withdrawChange } from '@/modules/controls/server/audit';
 import { closeOrEscalateFlag, explainFlag, prepareCycleCount, raiseIfOut, recordCount, runLeakageChecks, saveTolerance } from '@/modules/controls/server/leakage';
@@ -48,16 +48,9 @@ export async function decideQueueAction(f: FormData) {
   await run(f, '/approvals', OFFICE, async (u) => decideQueueItem(str(f, 'key'), str(f, 'decision') === 'APPROVE', str(f, 'remark'), u));
 }
 
-/** Make a one-tap approval link for the routed approver (shown to copy / share; nothing is sent). */
+/** Send the one-tap approve / return link to the routed approver on WhatsApp (link shown if it cannot be sent). */
 export async function makeLinkAction(f: FormData) {
-  await run(f, '/approvals', ADMIN, async () => {
-    const key = str(f, 'key');
-    const q = await loadApprovalQueue();
-    const i = q.items.find((x) => x.key === key);
-    if (!i) throw new UserError('This approval is no longer pending.');
-    const link = await createApprovalLink(key, i.approver, null);
-    return `Link for ${i.approver ?? 'the approver'} (valid per settings) – share it on WhatsApp: ${linkMessage(i, link)}`;
-  });
+  await run(f, '/approvals', ADMIN, async (u) => sendApprovalLink(str(f, 'key'), u));
 }
 
 /** WhatsApp link page (no login): the token is the authority for this one item. */

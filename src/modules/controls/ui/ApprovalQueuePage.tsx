@@ -150,7 +150,7 @@ export async function ApprovalQueuePage({ role, money, month, msg, err, view }: 
                     <form action={makeLinkAction} className="mt-1">
                       <Back to={here} />
                       <input type="hidden" name="key" value={i.key} />
-                      <button className="text-[11px] text-blue-700 hover:underline">WhatsApp approve / return link</button>
+                      <button className="text-[11px] text-blue-700 hover:underline">Send WhatsApp approve / return link</button>
                     </form>
                   )}
                 </div>
