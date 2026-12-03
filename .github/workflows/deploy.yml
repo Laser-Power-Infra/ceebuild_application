@@ -150,6 +150,21 @@ jobs:
             }
             Write-Host "Deployed $env:DEPLOY_SHA; container started $started; health OK."
 
+            # Key check (yes / no only – values are never printed): is each key in .env.production, and does the
+            # running container see it? Shows in the run summary.
+            $keys = @('CLAUDE_API_KEY', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'EVOLUTION_API_KEY')
+            $envFile = Join-Path $env:APP_DIR '.env.production'
+            $fileLines = if (Test-Path $envFile) { Get-Content $envFile } else { @() }
+            $inside = (docker exec ceebuild-dashboard printenv 2>$null | Out-String) -split "`r?`n"
+            $report = foreach ($k in $keys) {
+              $line = $fileLines | Where-Object { $_ -match "^\s*$k\s*=" } | Select-Object -Last 1
+              $inFile = if ($line) { if (($line -split '=', 2)[1].Trim().Trim('"').Trim("'")) { 'set' } else { 'EMPTY' } } else { 'missing' }
+              $inC = if ($inside | Where-Object { $_ -match "^$k=." }) { 'yes' } else { 'NO' }
+              "$k : .env.production=$inFile, container=$inC"
+            }
+            $composeEnv = (Select-String -Path (Join-Path $env:APP_DIR 'docker-compose.yml') -Pattern 'env_file|\.env' -ErrorAction SilentlyContinue | ForEach-Object { $_.Line.Trim() }) -join ' | '
+            Write-Host "::notice title=Keys (yes/no only)::$($report -join '%0A')%0Acompose: $composeEnv"
+
             # Remove dangling build layers only (named images are kept for rollback).
             docker image prune -f | Out-Null
           } catch {
