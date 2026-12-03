@@ -141,6 +141,9 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
             </Table>
           </Card>
           <Card title="Receive">
+            <p className="mb-2 text-sm">
+              <Link href="/factory/galvanising/receive" className="font-semibold text-blue-700 underline">Step-by-step receive (lot → type → size → length → weigh → accept / short / reject)</Link>
+            </p>
             <form action="/factory/galvanising/challans" className="mb-2 flex gap-2">
               <input type="hidden" name="id" value={c.id} />
               <input name="mark" defaultValue={sp.mark ?? ''} placeholder="Search by mark" className={field} />
@@ -205,7 +208,10 @@ async function List({ q, msg, admin }: { q: string; msg?: string; admin: boolean
   return (
     <div className="space-y-3 p-3 text-slate-900">
       <TemplateHeader screen="FAC-01" title="Galvanising out / in – challans" sub="Out: lot from items cleared at 4.1, zinc on the same challan, weighbridge, vehicle · In: receipt against the lot, samples" help={S.help} />
-      <Link href="/factory/galvanising" className="text-sm text-blue-700 underline">← lots &amp; zinc</Link>
+      <div className="flex flex-wrap gap-3 text-sm">
+        <Link href="/factory/galvanising" className="text-blue-700 underline">← lots &amp; zinc</Link>
+        <Link href="/factory/galvanising/receive" className="font-semibold text-blue-700 underline">Step-by-step receive (yard) →</Link>
+      </div>
       <Msg msg={msg} />
       <form action="/factory/galvanising/challans" className="flex gap-2">
         <input name="q" defaultValue={q} placeholder="Challan / galvaniser / PO / mark" className={field} />

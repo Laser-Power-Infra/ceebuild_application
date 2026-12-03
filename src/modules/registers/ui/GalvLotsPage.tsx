@@ -68,6 +68,9 @@ export function GalvLotsPage({ role, lotNos = {} }: { role: string; /** challan 
         <a href="/factory/galvanising/challans" className="inline-flex h-8 items-center rounded-lg border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
           Challans – out / in, weighbridge, zinc, samples, print
         </a>
+        <a href="/factory/galvanising/receive" className="inline-flex h-8 items-center rounded-lg border border-blue-300 bg-blue-50 px-2 text-xs font-semibold text-blue-800 hover:bg-blue-100">
+          Step-by-step receive (yard)
+        </a>
       </TemplateHeader>
       <p className="text-xs text-slate-500">
         Zinc required = black sent × contract zinc % (typed on the lot, else Costing Master GALV_ZINC_PCT of the galvaniser). Flags: piece short and weight outside the pick-up band are on the challan page; zinc above the
