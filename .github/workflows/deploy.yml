@@ -114,9 +114,17 @@ jobs:
             $free = (Get-PSDrive -PSProvider FileSystem | ForEach-Object { "$($_.Name): $([math]::Round($_.Free/1GB,1)) GB free" }) -join ', '
             Write-Host "::notice title=Disk::$free%0A$df"
 
+            # The server's own compose file loads only `.env`; the keys live in `.env.production`. An override
+            # file (written here, not committed, server compose untouched) adds `.env.production` to the service.
+            $composeArgs = @('compose', '-f', 'docker-compose.yml')
+            if (Test-Path '.env.production') {
+              Set-Content -Path 'docker-compose.envprod.yml' -Encoding ascii -Value "services:`n  ceebuild-dashboard:`n    env_file:`n      - .env.production`n"
+              $composeArgs += @('-f', 'docker-compose.envprod.yml')
+            }
+
             # Build separately so a build error reaches the run summary (annotation) with its last lines.
-            Write-Host "> docker compose build ceebuild-dashboard"
-            $buildLog = & docker compose build ceebuild-dashboard 2>&1 | ForEach-Object { "$_" }
+            Write-Host "> docker $($composeArgs -join ' ') build ceebuild-dashboard"
+            $buildLog = & docker @composeArgs build ceebuild-dashboard 2>&1 | ForEach-Object { "$_" }
             $buildExit = $LASTEXITCODE
             $buildLog | ForEach-Object { Write-Host $_ }
             if ($buildExit -ne 0) {
@@ -126,7 +134,7 @@ jobs:
             }
 
             $before = Get-Date
-            $upLog = & docker compose up -d --force-recreate ceebuild-dashboard 2>&1 | ForEach-Object { "$_" }
+            $upLog = & docker @composeArgs up -d --force-recreate ceebuild-dashboard 2>&1 | ForEach-Object { "$_" }
             $upExit = $LASTEXITCODE
             $upLog | ForEach-Object { Write-Host $_ }
             if ($upExit -ne 0) {
