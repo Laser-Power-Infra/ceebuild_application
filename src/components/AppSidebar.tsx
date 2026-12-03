@@ -8,6 +8,7 @@ import { signOut } from 'next-auth/react';
 import { CF_AUTO_LOGIN_FLAG } from '@/components/CloudflareAutoLogin';
 import { ChevronDown, LogIn, LogOut, Menu, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
 import { NAV_GROUPS, type NavItem, type QuotationTab } from '@/lib/navigation';
+import { filterNavGroups, type HiddenRule } from '@/lib/moduleVisibility';
 
 export type { QuotationTab };
 
@@ -43,8 +44,11 @@ export function AppSidebar({
   activeTab,
   onTabSelect,
   counts,
+  hidden,
 }: {
   user: SidebarUser;
+  /** Spec-only view: hidden routes (server-side env, src/lib/moduleVisibility.ts). Omitted = asked from /api/ui/hidden-modules. */
+  hidden?: HiddenRule[];
   activeTab?: QuotationTab;
   onTabSelect?: (tab: QuotationTab) => void;
   counts?: Partial<Record<string, number>>;
@@ -54,6 +58,16 @@ export function AppSidebar({
   const [collapsed, setCollapsed] = useState(false);
   const [closedGroups, setClosedGroups] = useState<string[]>([]);
   const [showMore, setShowMore] = useState(false);
+  const [fetchedHidden, setFetchedHidden] = useState<HiddenRule[]>([]);
+  useEffect(() => {
+    if (hidden) return;
+    fetch('/api/ui/hidden-modules')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { hidden?: HiddenRule[] } | null) => {
+        if (d?.hidden) setFetchedHidden(d.hidden);
+      })
+      .catch(() => {});
+  }, [hidden]);
 
   useEffect(() => {
     setCollapsed(readStore(STORE_COLLAPSED, false));
@@ -83,7 +97,7 @@ export function AppSidebar({
     return paths.some((p) => pathname === p || pathname.startsWith(p + '/'));
   };
 
-  const allGroups = NAV_GROUPS.map((g) => ({ ...g, items: g.items.filter(visible) })).filter((g) => g.items.length);
+  const allGroups = filterNavGroups(NAV_GROUPS, hidden ?? fetchedHidden).map((g) => ({ ...g, items: g.items.filter(visible) })).filter((g) => g.items.length);
   // Role views (permissions.ts): e.g. Production sees Factory + Quality only; office staff see Orders first,
   // the other sections under "More sections" (opened automatically when the current page is in one).
   const { main: mainGroups, more: moreGroups } = splitNavSections(user?.role, allGroups);

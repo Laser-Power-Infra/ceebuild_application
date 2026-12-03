@@ -38,7 +38,7 @@ const lsSet = (k: string, v: string) => {
   }
 };
 
-export function ProductionEntryPage({ role }: { role: string }) {
+export function ProductionEntryPage({ role, showOldEntries = true }: { role: string; showOldEntries?: boolean }) {
   const canEdit = can(role, 'production.edit');
   const [machines, setMachines] = useState<EntryMachine[]>([]);
   const [machineId, setMachineId] = useState('');
@@ -364,9 +364,11 @@ export function ProductionEntryPage({ role }: { role: string }) {
           {otherMsg && <div className="mt-1 text-sm">{otherMsg}</div>}
         </div>
       )}
-      <p className="text-xs text-slate-500">
-        Earlier daily entries (before 01-12-2026): <a className="underline" href="/production/daily/old">old entry list</a>.
-      </p>
+      {showOldEntries && (
+        <p className="text-xs text-slate-500">
+          Earlier daily entries (before 01-12-2026): <a className="underline" href="/production/daily/old">old entry list</a>.
+        </p>
+      )}
     </div>
   );
 }

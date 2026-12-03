@@ -7,12 +7,13 @@ import { AssistantPanel } from '@/modules/assistant/ui/AssistantPanel';
 import type { PanelInfo } from '@/modules/assistant/server/chat';
 import { PageHelp } from '@/components/ui/template/PageHelp';
 import { TemplateContextMenu } from '@/components/ui/template/TemplateContextMenu';
+import { hiddenRules } from '@/lib/moduleVisibility';
 
 /** Shell for the order-to-execution screens. Viewing is public; edits need sign-in. */
 export function OpsShell({ user, assistant = null, children }: { user: AuthUser | null; assistant?: PanelInfo | null; children: ReactNode }) {
   return (
     <div className="min-h-screen bg-slate-50 lg:flex">
-      <AppSidebar user={user ? { name: user.name, role: user.role } : null} />
+      <AppSidebar user={user ? { name: user.name, role: user.role } : null} hidden={hiddenRules()} />
       <main className="min-w-0 flex-1 px-4 py-6 lg:px-8">
         <div className="mx-auto max-w-[1600px]">
           {/* Help (how-to for this page) + Report issue on every page (UI templates rev 1, common_ui.every_page). */}

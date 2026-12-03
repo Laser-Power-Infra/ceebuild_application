@@ -1,3 +1,4 @@
+import { isRouteVisible } from '@/lib/moduleVisibility';
 import { currentRole } from '@/lib/useCanEdit';
 import { ProductionEntryPage } from '@/modules/production/ui/ProductionEntryPage';
 
@@ -6,5 +7,5 @@ import { ProductionEntryPage } from '@/modules/production/ui/ProductionEntryPage
 export const metadata = { title: 'Production entry · Ceebuild' };
 
 export default async function Page() {
-  return <ProductionEntryPage role={await currentRole()} />;
+  return <ProductionEntryPage role={await currentRole()} showOldEntries={isRouteVisible('/production/daily/old')} />;
 }
