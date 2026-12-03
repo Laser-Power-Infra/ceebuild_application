@@ -41,6 +41,8 @@ interface Item {
   separateLine?: boolean;
   /** Puja 30-11: the offer in the enquiry's unit (rate, value = qty x rate, kg working; mismatch blocks). */
   offer?: { same: boolean; rate: number | null; value: number | null; working: string | null; mismatch: string | null };
+  /** r4: "Subject to approval of drawing / QAP by <utility>" / "Regret - not quoted" (printed). */
+  approval?: { mark: 'SUBJECT_TO_APPROVAL' | 'REGRET'; text: string } | null;
 }
 
 const inr = (n: number) => n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -49,6 +51,7 @@ export default function QuotationPage({ params }: { params: Promise<{ id: string
   const { id } = use(params);
   const [docket, setDocket] = useState<Docket | null>(null);
   const [items, setItems] = useState<Item[]>([]);
+  const [approvalTerm, setApprovalTerm] = useState<{ label: string; text: string } | null>(null);
   const [loading, setLoading] = useState(true);
   /** Puja 01-12: BOM check gate – no PDF / print until "Approved – auto" or "Approved – Puja". */
   const [bomGate, setBomGate] = useState<{ ok: boolean; label: string; reason: string | null } | null>(null);
@@ -62,6 +65,7 @@ export default function QuotationPage({ params }: { params: Promise<{ id: string
         const data = await res.json();
         if (data.docket) setDocket(data.docket);
         if (data.items) setItems(data.items);
+        setApprovalTerm(data.approvalTerm ?? null);
         if (data.bomGate) setBomGate(data.bomGate);
       } catch (err) {
         console.error(err);
@@ -474,6 +478,12 @@ export default function QuotationPage({ params }: { params: Promise<{ id: string
                     <span className="font-bold text-blue-900">7. Delivery Destination :</span>
                     <span className="col-span-2 text-slate-800">{docket.deliveryLocation || '-'}</span>
                   </div>
+                  {approvalTerm && (
+                    <div className="grid grid-cols-3 pt-0.5">
+                      <span className="font-bold text-blue-900">8. {approvalTerm.label}</span>
+                      <span className="col-span-2 text-slate-800">{approvalTerm.text}</span>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -556,6 +566,7 @@ export default function QuotationPage({ params }: { params: Promise<{ id: string
                                 {isFinish(item.finish) ? `Finish: ${FINISH_LABEL[item.finish]}${item.finish === 'OTHER' && item.finishNote ? ` – ${item.finishNote}` : ''}` : FINISH_NOT_SPECIFIED}
                               </div>
                             )}
+                            {item.approval && <div className="text-[9.5px] font-bold text-rose-700">{item.approval.text}</div>}
                           </td>
                           <td className="p-1.5 border border-blue-300 text-center text-slate-700 whitespace-nowrap">{offerHsn(item)}</td>
                           <td className="p-1.5 border border-blue-300 text-center font-bold text-slate-800 whitespace-nowrap">
@@ -567,9 +578,11 @@ export default function QuotationPage({ params }: { params: Promise<{ id: string
                           <td className="p-1.5 border border-blue-300 text-center font-extrabold text-blue-900">
                             {/* Puja 30-11: rate in the enquiry's unit; kg working beside it; never a silent per-kg rate. */}
                             {/* Rate column shows the rate only – no warnings / working (user 01-12). */}
-                            {item.offer && !item.offer.mismatch && !item.offer.same && item.offer.rate !== null
-                              ? inr(item.offer.rate)
-                              : item.price || '-'}
+                            {item.approval?.mark === 'REGRET'
+                              ? 'REGRET'
+                              : item.offer && !item.offer.mismatch && !item.offer.same && item.offer.rate !== null
+                                ? inr(item.offer.rate)
+                                : item.price || '-'}
                           </td>
                           <td className="p-1.5 border border-blue-300 text-center font-bold text-slate-700 whitespace-nowrap">
                             {item.uomOfQtn || item.unitWtOfMemberKg || item.uom || '-'}

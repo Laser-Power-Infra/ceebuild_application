@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { logFollowUpAction, saveCockpitSettingsAction, setRmPromisedDateAction } from '@/app/actions/cockpit';
 import { addFollowUpAction, closeFollowUpAction } from '@/app/actions/controls';
 import { FOLLOWUP_CATEGORIES, FOLLOWUP_CATEGORY_LABEL, VENDOR_SUBTYPES, type FollowUpCategory } from '@/lib/cockpit/followupCategory';
-import type { ActionItem, CockpitData, CockpitKpi, CockpitSettingsView, DeliveryRisk, FollowUpItem, OrderBoardRow } from '../types';
+import type { ActionItem, CockpitData, CockpitKpi, CockpitSettingsView, DeliveryRisk, FollowUpItem, OrderBoardRow, ReadinessRiskRow } from '../types';
 
 const inr = (n: number) => Math.round(n).toLocaleString('en-IN');
 const fmtDate = (s: string | null) => (s ? new Date(`${s}T00:00:00Z`).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: '2-digit', timeZone: 'UTC' }) : '–');
@@ -356,6 +356,49 @@ function DeliveriesPanel({ rows, noDueDate }: { rows: DeliveryRisk[]; noDueDate:
   );
 }
 
+/** Delivery risk card (03-12-2026 r4): projected readiness after the committed / latest completion date. */
+function ReadinessRiskPanel({ rows }: { rows: ReadinessRiskRow[] }) {
+  return (
+    <Panel
+      title="Delivery risk – projected readiness after the committed date"
+      subtitle="Committed = latest revised date told to the client, else the delivery due date. Projected = inspection readiness (RM date + factory lead, else end of production / galvanising in the forecast), else the completion forecast. Worst lot per order, most days late first."
+      rows={rows}
+      search={(r) => `${r.order} ${r.client ?? ''} ${r.lot}`}
+      empty="No order is projected to be ready after its committed date."
+      head={
+        <tr>
+          <th className={th}>Order</th>
+          <th className={th}>Lot</th>
+          <th className={th}>Committed</th>
+          <th className={th}>Projected ready</th>
+          <th className={`${th} text-right`}>Days late</th>
+          <th className={th}>Basis</th>
+        </tr>
+      }
+      render={(r) => (
+        <tr key={r.orderId} className={`border-t border-slate-100 ${TONE_ROW.red}`}>
+          <td className={td}>
+            <a href={`/orders/${r.orderId}`} className="font-medium text-blue-700 hover:underline">
+              {r.order}
+            </a>
+            {r.client && <div className="text-[11px] text-slate-500">{r.client}</div>}
+          </td>
+          <td className={td}>
+            {r.lot}
+            {r.lateLots > 1 && <div className="text-[11px] text-slate-500">{r.lateLots} lots late</div>}
+          </td>
+          <td className={`${td} whitespace-nowrap`}>
+            {fmtDate(r.committed)} <span className="text-[11px] text-slate-500">{r.committedBasis === 'TOLD' ? '(told to client)' : '(due)'}</span>
+          </td>
+          <td className={`${td} whitespace-nowrap font-semibold ${TONE_TEXT.red}`}>{fmtDate(r.projected)}</td>
+          <td className={`${td} text-right font-semibold tabular-nums ${TONE_TEXT.red}`}>+{r.daysLate}</td>
+          <td className={`${td} text-[11px] text-slate-600`}>{r.note}</td>
+        </tr>
+      )}
+    />
+  );
+}
+
 function BoardPanel({ rows, money }: { rows: OrderBoardRow[]; money: boolean }) {
   const va = (n: number | null) => (n === null ? '–' : `${n.toFixed(1)} %`);
   return (
@@ -534,6 +577,15 @@ export function CockpitPage({ data, admin }: { data: CockpitData; admin: boolean
       </div>
 
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-10">
+        <a
+          href="#delivery-risk"
+          title="Orders whose projected readiness is after the committed / latest completion date"
+          className={`rounded-xl border px-3 py-2 shadow-sm ${data.readinessRisk.length ? 'border-rose-300 bg-rose-50' : 'border-slate-200 bg-white'}`}
+        >
+          <div className="text-[10px] font-bold uppercase tracking-wide text-slate-500">Delivery risk</div>
+          <div className={`mt-0.5 text-lg font-semibold tabular-nums ${data.readinessRisk.length ? 'text-rose-700' : 'text-emerald-700'}`}>{data.readinessRisk.length}</div>
+          <div className="text-[11px] text-slate-500">order(s) late vs committed</div>
+        </a>
         {data.kpis.map((k) => (
           <div key={k.key} title={k.hint} className="rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-sm">
             <div className="text-[10px] font-bold uppercase tracking-wide text-slate-500">{k.label}</div>
@@ -547,6 +599,9 @@ export function CockpitPage({ data, admin }: { data: CockpitData; admin: boolean
 
       <ActionsPanel rows={data.actions} />
       <FollowUpsPanel rows={data.followUps} />
+      <div id="delivery-risk">
+        <ReadinessRiskPanel rows={data.readinessRisk} />
+      </div>
       <DeliveriesPanel rows={data.deliveries} noDueDate={data.noDueDate} />
       <div className="grid gap-4 xl:grid-cols-2">
         <BoardPanel rows={data.board} money={data.money} />

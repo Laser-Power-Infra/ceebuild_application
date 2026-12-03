@@ -4,6 +4,7 @@ import { manualPrices } from '@/lib/manualPrice';
 import { normalizeDocketNo } from '@/lib/dockets';
 import { unitCheck } from '@/lib/costing/units';
 import { toNum } from '@/lib/bom/parse';
+import { offerApprovalMarks } from './approvalWording';
 
 // The offer (quotation) content of a docket: the docket header / terms and the priced lines exactly as
 // the quotation page shows them. Shared by /api/quotation/[id] (the page) and the server-side offer
@@ -24,6 +25,8 @@ export interface OfferLine {
   separateLine?: boolean;
   manualPrice?: { approvedBy: string | null };
   offer?: { same: boolean; rate: number | null; value: number | null; working: string | null; mismatch: string | null };
+  /** 03-12-2026 r4: "Subject to approval of drawing / QAP by <utility>" or "Regret" (enquiry drawing options). */
+  approval?: { mark: 'SUBJECT_TO_APPROVAL' | 'REGRET'; text: string } | null;
   [k: string]: unknown;
 }
 
@@ -31,6 +34,7 @@ export async function loadOfferData(docketId: number) {
   const docket = await prisma.dockerPartyName.findUnique({ where: { id: docketId } });
   if (!docket) return null;
   const items: OfferLine[] = [];
+  let approvalTerm: { label: string; text: string } | null = null;
   if (docket.docketNoQtnNo && docket.docketNoQtnNo.trim() !== '') {
     const rawItems = await prisma.itemTable.findMany({
       where: { docketNoQtnNo: { equals: normalizeDocketNo(docket.docketNoQtnNo), mode: 'insensitive' } },
@@ -46,6 +50,12 @@ export async function loadOfferData(docketId: number) {
     // lines (from the applied BOM costing), right after the structure item they belong to.
     const costings = await prisma.itemCosting.findMany({ where: { itemId: { in: quoted.map((i) => i.id) }, applied: true }, orderBy: { id: 'desc' } });
     const manual = await manualPrices(quoted);
+    // r4: subject to approval / regret marks from the enquiry's pre-approved drawing options (never breaks the offer).
+    const appr = await offerApprovalMarks(docket.id, docket.utility, quoted.map((i) => i.id)).catch((e) => {
+      console.error('[offer] approval marks', e);
+      return null;
+    });
+    approvalTerm = appr?.term ?? null;
     // Puja 30-11 (CEE-000533): the offer is in the enquiry's unit, with the kg working beside the rate.
     const latest = await prisma.itemCosting.findMany({
       where: { itemId: { in: quoted.map((i) => i.id) } },
@@ -56,8 +66,11 @@ export async function loadOfferData(docketId: number) {
       const lc = latest.find((x) => x.itemId === item.id);
       const kgPerSet = lc && lc.sets.toNumber() > 0 ? (lc.billingBasis === 'GALV' ? lc.galvWtKg : lc.blackWtKg).toNumber() / lc.sets.toNumber() : null;
       const u = unitCheck({ qty: toNum(item.qty), enquiryUom: item.uom, price: toNum(item.price), quoteUom: item.uomOfQtn, kgPerSet: kgPerSet ? Math.round(kgPerSet * 1000) / 1000 : null, unitWeight: item.weightPerPiece, sqmPerSet: toNum(item.sqmPerSet) });
-      const offer = { same: u.same, rate: u.rateInEnquiryUnit, value: u.offerValue, working: u.working, mismatch: u.mismatch };
-      items.push(manual[item.id] ? { ...item, manualPrice: manual[item.id], offer } : { ...item, offer });
+      const a = appr?.lines.get(item.id);
+      // A regretted line is listed but carries no value (not in the offer total).
+      const offer = { same: u.same, rate: u.rateInEnquiryUnit, value: a?.mark === 'REGRET' ? null : u.offerValue, working: u.working, mismatch: u.mismatch };
+      const approval = a ? { mark: a.mark, text: a.text } : null;
+      items.push(manual[item.id] ? { ...item, manualPrice: manual[item.id], offer, approval } : { ...item, offer, approval });
       const c = costings.find((x) => x.itemId === item.id);
       if (!c) continue;
       const sets = c.sets.toNumber();
@@ -81,5 +94,5 @@ export async function loadOfferData(docketId: number) {
       extra('bo', 'Bought-out items', c.boSellTotal.toNumber());
     }
   }
-  return { docket, items };
+  return { docket, items, approvalTerm };
 }

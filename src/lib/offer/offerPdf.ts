@@ -33,6 +33,8 @@ export interface OfferPdfLine {
   rate: string;
   unitOfQtn: string;
   value: number | null;
+  /** 03-12-2026 r4: "Subject to approval of drawing / QAP by <utility>" / "Regret - not quoted", printed under the item. */
+  approvalText?: string | null;
 }
 
 export interface OfferPdfInput {
@@ -42,6 +44,8 @@ export interface OfferPdfInput {
   logoPng?: Uint8Array | null;
   /** Company header (Head Office, Factory, Email, Phone) and signatory – from the page's fixed text. */
   company?: Partial<typeof COMPANY>;
+  /** Terms printed after "7. Delivery Destination" (r4: the subject-to-approval clause). */
+  extraTerms?: { label: string; text: string }[];
 }
 
 export const COMPANY = {
@@ -67,6 +71,7 @@ const PALE = rgb(0.97, 0.98, 0.99);
 const NAVY = rgb(0.12, 0.23, 0.54);
 const WHITE = rgb(1, 1, 1);
 const GREYTXT = rgb(0.4, 0.45, 0.5);
+const REDTXT = rgb(0.75, 0.1, 0.15);
 
 const W = 210;
 const H = 297;
@@ -112,6 +117,35 @@ const COLS: { key: keyof OfferPdfLine | 'sl'; label: string; w: number; align: '
   { key: 'value', label: 'VALUE', w: 24, align: 'right' },
 ];
 
+type EmbeddedImage = Awaited<ReturnType<PDFDocument['embedPng']>>;
+
+/** Blue company header (head office, factory, mail, phone) + logo box; returns the y below it. Shared with the regret letter. */
+export function drawLetterhead(s: Sheet, c: typeof COMPANY, logo: EmbeddedImage | null, y: number): number {
+  const hh = 22;
+  s.rect(X0, y - hh, 148, hh, { fill: BLUE, stroke: BLUE });
+  s.rect(X0 + 148, y - hh, X1 - X0 - 148, hh, { stroke: BLUE });
+  const hl: [string, string][] = [
+    ['Head Office : ', c.headOffice],
+    ['Factory Address : ', c.factory],
+    ['Email id : ', c.email],
+    ['Phone : ', c.phone],
+  ];
+  let hy = y - 4.5;
+  for (const [k, v] of hl) {
+    s.text(k, X0 + 2, hy, { size: 7, bold: true, color: WHITE });
+    s.text(v, X0 + 2 + s.textWidth(k, 7, true), hy, { size: 7, color: WHITE, maxWidth: 144 - s.textWidth(k, 7, true) });
+    hy -= 4.6;
+  }
+  if (logo) {
+    const box = { w: X1 - X0 - 152, h: hh - 6 };
+    const ratio = Math.min(box.w / (logo.width / MM), box.h / (logo.height / MM));
+    const lw = (logo.width / MM) * ratio;
+    const lh = (logo.height / MM) * ratio;
+    s.page.drawImage(logo, { x: (X0 + 150 + (box.w - lw) / 2 + 2) * MM, y: (y - hh + 3 + (box.h - lh) / 2) * MM, width: lw * MM, height: lh * MM });
+  } else s.text('CEEBUILD', X0 + 148 + (X1 - X0 - 148) / 2, y - hh / 2 - 1.5, { size: 11, bold: true, color: BLUE, align: 'center' });
+  return y - hh - 3;
+}
+
 export async function renderOfferPdf(input: OfferPdfInput): Promise<Uint8Array> {
   const c = { ...COMPANY, ...(input.company ?? {}) };
   const d = input.docket;
@@ -142,30 +176,7 @@ export async function renderOfferPdf(input: OfferPdfInput): Promise<Uint8Array> 
   // ---------------------------------------------------------------- page 1: cover letter + terms
   const s = newPage();
   let y = H - 12;
-  // Header block
-  const hh = 22;
-  s.rect(X0, y - hh, 148, hh, { fill: BLUE, stroke: BLUE });
-  s.rect(X0 + 148, y - hh, X1 - X0 - 148, hh, { stroke: BLUE });
-  const hl: [string, string][] = [
-    ['Head Office : ', c.headOffice],
-    ['Factory Address : ', c.factory],
-    ['Email id : ', c.email],
-    ['Phone : ', c.phone],
-  ];
-  let hy = y - 4.5;
-  for (const [k, v] of hl) {
-    s.text(k, X0 + 2, hy, { size: 7, bold: true, color: WHITE });
-    s.text(v, X0 + 2 + s.textWidth(k, 7, true), hy, { size: 7, color: WHITE, maxWidth: 144 - s.textWidth(k, 7, true) });
-    hy -= 4.6;
-  }
-  if (logo) {
-    const box = { w: X1 - X0 - 152, h: hh - 6 };
-    const ratio = Math.min(box.w / (logo.width / MM), box.h / (logo.height / MM));
-    const lw = (logo.width / MM) * ratio;
-    const lh = (logo.height / MM) * ratio;
-    s.page.drawImage(logo, { x: (X0 + 150 + (box.w - lw) / 2 + 2) * MM, y: (y - hh + 3 + (box.h - lh) / 2) * MM, width: lw * MM, height: lh * MM });
-  } else s.text('CEEBUILD', X0 + 148 + (X1 - X0 - 148) / 2, y - hh / 2 - 1.5, { size: 11, bold: true, color: BLUE, align: 'center' });
-  y -= hh + 3;
+  y = drawLetterhead(s, c, logo, y);
 
   const strip = (label: string, value: string, h = 7) => {
     s.rect(X0, y - h, 46, h, { fill: BLUE, stroke: BLUE });
@@ -209,6 +220,7 @@ export async function renderOfferPdf(input: OfferPdfInput): Promise<Uint8Array> 
     ['5. Approval :', d.approval],
     ['6. Inspection :', d.inspection],
     ['7. Delivery Destination :', d.deliveryLocation],
+    ...(input.extraTerms ?? []).map((t, i): [string, string | null] => [`${8 + i}. ${t.label}`, t.text]),
   ];
   s.rect(X0, y - 6, X1 - X0, 6, { fill: BLUE, stroke: BLUE });
   s.text('Terms & Conditions :', X0 + 2, y - 4.2, { size: 8, bold: true, color: WHITE });
@@ -269,13 +281,14 @@ export async function renderOfferPdf(input: OfferPdfInput): Promise<Uint8Array> 
     a!.text(`No quotation items listed under offer #${offerNo}.`, (X0 + X1) / 2, y - 7, { size: 8, color: GREYTXT, align: 'center' });
   }
   input.lines.forEach((ln, idx) => {
-    const cells: { lines: string[]; bold: boolean[] }[] = cols.map((col) => {
+    const cells: { lines: string[]; bold: boolean[]; red?: boolean[] }[] = cols.map((col) => {
       const w = col.w - 2;
       if (col.key === 'sl') return { lines: [String(idx + 1)], bold: [true] };
       if (col.key === 'ourItem') {
         const main = wrap(a!, ln.ourItem || '-', w, size, true);
         const fin = ln.finishText ? wrap(a!, ln.finishText, w, size - 0.6) : [];
-        return { lines: [...main, ...fin], bold: [...main.map(() => true), ...fin.map(() => false)] };
+        const appr = ln.approvalText ? wrap(a!, ln.approvalText, w, size - 0.6, true) : [];
+        return { lines: [...main, ...fin, ...appr], bold: [...main.map(() => true), ...fin.map(() => false), ...appr.map(() => true)], red: [...main.map(() => false), ...fin.map(() => false), ...appr.map(() => true)] };
       }
       if (col.key === 'rate') {
         const main = wrap(a!, ln.rate || '-', w, size, true);
@@ -294,8 +307,9 @@ export async function renderOfferPdf(input: OfferPdfInput): Promise<Uint8Array> 
       const cl = cells[ci];
       cl.lines.forEach((l, li) => {
         const tx = col.align === 'center' ? x + col.w / 2 : col.align === 'right' ? x + col.w - 1 : x + 1;
-        const small = col.key === 'ourItem' && !cl.bold[li];
-        a!.text(l, tx, y - 3.1 - li * lead, { size: small ? size - 0.8 : size, bold: cl.bold[li], color: col.key === 'ourItem' && cl.bold[li] ? NAVY : small ? GREYTXT : undefined, align: col.align });
+        const red = !!cl.red?.[li];
+        const small = col.key === 'ourItem' && (!cl.bold[li] || red);
+        a!.text(l, tx, y - 3.1 - li * lead, { size: small ? size - 0.8 : size, bold: cl.bold[li], color: red ? REDTXT : col.key === 'ourItem' && cl.bold[li] ? NAVY : small ? GREYTXT : undefined, align: col.align });
       });
       x += col.w;
     });

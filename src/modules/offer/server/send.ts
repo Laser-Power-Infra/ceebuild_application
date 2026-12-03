@@ -47,7 +47,7 @@ export async function partyEmails(docketId: number, offerEmail: string | null): 
   return { to: [], source: 'none' };
 }
 
-const logoBytes = (() => {
+export const logoBytes = (() => {
   let cached: Uint8Array | null | undefined;
   return () => {
     if (cached !== undefined) return cached;
@@ -70,9 +70,11 @@ export function pdfLines(items: OfferLine[]): OfferPdfLine[] {
     hsn: offerHsn(i),
     qty: i.qty || '-',
     uom: i.uom || '-',
-    rate: i.offer && !i.offer.mismatch && !i.offer.same && i.offer.rate !== null ? inr(i.offer.rate) : i.price || '-',
+    // r4: a regretted line is listed but not priced.
+    rate: i.approval?.mark === 'REGRET' ? 'REGRET' : i.offer && !i.offer.mismatch && !i.offer.same && i.offer.rate !== null ? inr(i.offer.rate) : i.price || '-',
     unitOfQtn: i.uomOfQtn || (i.unitWtOfMemberKg as string | null) || i.uom || '-',
-    value: i.offer?.value ?? null,
+    value: i.approval?.mark === 'REGRET' ? null : (i.offer?.value ?? null),
+    approvalText: i.approval?.text ?? null,
   }));
 }
 
@@ -85,6 +87,7 @@ export async function offerPdf(docketId: number) {
     docket: { id: d.id, docketNo: d.docketNoQtnNo, partyName: d.partyName, address: d.address, utility: d.utility, deliveryLocation: d.deliveryLocation, price: d.price, payment: d.payment, delivery: d.delivery, warranty: d.warranty, approval: d.approval, inspection: d.inspection },
     lines: pdfLines(data.items),
     logoPng: logoBytes(),
+    extraTerms: data.approvalTerm ? [data.approvalTerm] : [],
   });
   return { bytes, fileName: offerPdfName({ docketNo: d.docketNoQtnNo, id: d.id, partyName: d.partyName }), data };
 }
