@@ -92,9 +92,22 @@ test('every hidden module still exists as a page (nothing deleted) and is docume
   const root = process.cwd();
   const doc = readFileSync(join(root, 'docs', 'module-visibility.md'), 'utf8');
   for (const m of HIDDEN_MODULES) {
-    const parts = m.path.split('/').filter(Boolean);
+    const parts = m.path.split('/').filter(Boolean).map((x) => (x === '*' ? '[id]' : x));
     assert.ok(existsSync(join(root, 'src', 'app', '(ops)', ...parts, 'page.tsx')) || existsSync(join(root, 'src', 'app', ...parts, 'page.tsx')), m.path);
-    assert.ok(doc.includes('`' + m.path + '`'), `doc row for ${m.path}`);
+    const key = m.tab ? `${m.path}?tab=${m.tab}` : m.path;
+    assert.ok(doc.includes('`' + key + '`'), `doc row for ${key}`);
     assert.ok(m.label && m.reason);
   }
+});
+
+test('strict pass 2: wildcard and tab rules', () => {
+  const rules = hiddenModules({});
+  assert.equal(isPathHidden('/orders/12/legacy', rules), true);
+  assert.equal(isPathHidden('/orders/12', rules), false);
+  assert.equal(isPathHidden('/', rules, 'logs'), true);
+  assert.equal(isPathHidden('/', rules, 'dockets'), false);
+  assert.equal(isPathHidden('/', rules), false);
+  assert.equal(isHrefHidden('/?tab=master', rules), true);
+  assert.equal(isHrefHidden('/?tab=terms', rules), false);
+  assert.equal(isPathHidden('/', hiddenModules({ CEEBUILD_SHOW_MODULES: '/?tab=logs' }), 'logs'), false);
 });

@@ -2,6 +2,12 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-03 – Spec-only view, strict pass 2 (UI templates only)
+
+- What: 16 more extra screens / tabs hidden from the menu, admin index and links (direct visit = 404); data untouched, APIs / n8n / jobs unaffected. List and reasons in `docs/module-visibility.md` ("strict 2"). New: `*` segment rules (`/orders/*/legacy`) and `?tab=` rules (dashboard Audit Log / Master Dropdowns tabs).
+- Switch: `CEEBUILD_SPEC_ONLY=false` shows all; `CEEBUILD_SHOW_MODULES=/admin/audit,/?tab=logs` brings back chosen ones (restart only).
+- Test: `node --import tsx --test tests/moduleVisibility.test.ts`; live: `/admin/capex`, `/?tab=logs` → 404, `/orders`, `/?tab=dockets` → 200.
+
 ## 2026-12-03 – CEE-000542 correct BOM (Rev 1) + repeat BOM learns corrections
 
 - CEE-000542 item 5788: BOM Rev 1 (Assam_DTR_Fencing_BOM_Rev1_27-11-2026.xlsx: M1 1150 / M2 1165 mm, hinge + chain-link mesh) loaded as BOM #21, BOM check run 23 Approved – auto, costing #58 Rs 18,053.60 / set (213.45 kg / set). Not applied yet: no bought-out rate for the hinge.

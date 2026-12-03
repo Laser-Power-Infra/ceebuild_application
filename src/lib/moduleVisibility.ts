@@ -16,6 +16,8 @@
 export interface HiddenRule {
   path: string;
   exact?: boolean;
+  /** Only this tab of the page (`?tab=`), e.g. the Audit Log tab of the dashboard `/`. */
+  tab?: string;
 }
 
 export interface HiddenModule extends HiddenRule {
@@ -44,6 +46,25 @@ export const HIDDEN_MODULES: HiddenModule[] = [
   { path: '/factory/lab', label: 'Lab Basics Checklist', reason: 'QA-01 Lab & instruments is /quality/lab; this older checklist is not in UI templates rev 1.' },
   { path: '/assistant/whats-new', label: "What's new (release notes)", reason: 'Not in UI templates rev 1 (BOT-01 is the chat widget).' },
   { path: '/logs', label: 'Old audit log page', reason: 'Audit log is a tab on the dashboard and /admin/audit; old stand-alone page not in UI templates rev 1.' },
+  // Strict pass 2 (03-12-2026, user: "keep only what the UI instruction guidelines give, remove all extra tabs and
+  // links, data not removed – only the view, until the UI is specified"). Kept = the 24 UI-template screens, the
+  // screens listed as built / shell in the same file, the quotation flow (design reference rules) and infrastructure.
+  { path: '/orders/dormant', label: 'Dormant Open Orders', reason: 'Not in UI templates rev 1 (orders list / ORD-01 only).' },
+  { path: '/orders/*/legacy', label: 'Order legacy history', reason: 'Not one of the 9 ORD-01 order tabs.' },
+  { path: '/orders/*/register', label: 'Order planning register (migrated)', reason: 'Not one of the 9 ORD-01 order tabs.' },
+  { path: '/stores/traceability', label: 'Stock Traceability & Stock Take', reason: 'Not in UI templates rev 1 (FAC-03 Stores is /factory/stores).' },
+  { path: '/factory/dimension-checks', label: 'Random Dimension Checks', reason: 'SAT-03 hourly entry carries the sampling readings; separate page not in UI templates rev 1.' },
+  { path: '/admin/capex', label: 'Capex Proposals', reason: 'Not in the ADM-00 admin index list.' },
+  { path: '/admin/contractor-quality', label: 'Contractor Quality', reason: 'Not in the ADM-00 admin index list.' },
+  { path: '/admin/setup', label: 'Pending setup (M-list)', reason: 'Replaced by PIN-01 Pending inputs (/home/pending-inputs).' },
+  { path: '/admin/leakage', label: 'Leakage & Control Checks', reason: 'MGT-01 shows leakage flags on the Management page; separate page not in UI templates rev 1.' },
+  { path: '/admin/audit', label: 'Audit Trail & Protection', reason: 'Not in the ADM-00 admin index list.' },
+  { path: '/admin/drawing-standards', label: 'Drawing Standards', reason: 'Not in the ADM-00 admin index list.' },
+  { path: '/finance/tally-coverage', label: 'Tally data coverage', reason: 'Not in UI templates rev 1 (ACC-01 Tally reconciliation is kept).' },
+  { path: '/growth/pricing', label: 'Growth – pricing', reason: 'Not a GRO-01 tile.' },
+  { path: '/growth/tenders', label: 'Growth – tenders', reason: 'Not a GRO-01 tile.' },
+  { path: '/', tab: 'logs', label: 'Audit Log (dashboard tab)', reason: 'Not in UI templates rev 1.' },
+  { path: '/', tab: 'master', label: 'Master Dropdowns (dashboard tab)', reason: 'Not in UI templates rev 1 (ADM-00 masters).' },
 ];
 
 const OFF_VALUES = new Set(['false', '0', 'off', 'no']);
@@ -61,7 +82,7 @@ export function parseShowList(value: string | undefined | null): string[] {
   if (!value) return [];
   return value
     .split(',')
-    .map((s) => normalisePath(s.trim()))
+    .map((s) => (s.includes('?tab=') ? (normalisePath(s.trim().split('?')[0]) || '/') + '?tab=' + s.trim().split('?tab=')[1] : normalisePath(s.trim())))
     .filter((s) => s && s !== '/');
 }
 
@@ -72,15 +93,25 @@ function normalisePath(p: string): string {
   return s || '/';
 }
 
-/** True when `pathname` (no query) falls under the rule. */
-export function matchesRule(rule: HiddenRule, pathname: string): boolean {
+/** True when `pathname` (no query; `tab` = its ?tab= value) falls under the rule. `*` in a rule = any one segment. */
+export function matchesRule(rule: HiddenRule, pathname: string, tab?: string | null): boolean {
   const p = normalisePath(pathname);
+  if (rule.tab) return p === rule.path && (tab ?? '') === rule.tab;
+  if (rule.path.includes('*')) {
+    const rs = rule.path.split('/');
+    const ps = p.split('/');
+    if (ps.length < rs.length || (rule.exact && ps.length !== rs.length)) return false;
+    return rs.every((seg, i) => seg === '*' || seg === ps[i]);
+  }
   if (rule.exact) return p === rule.path;
   return p === rule.path || p.startsWith(rule.path + '/');
 }
 
+const ruleKey = (r: HiddenRule) => (r.tab ? `${r.path}?tab=${r.tab}` : r.path);
+
 /** A hidden module is shown again when a force-show prefix covers it (same prefix rule). */
 function forceShown(rule: HiddenRule, show: string[]): boolean {
+  if (rule.tab) return show.includes(ruleKey(rule));
   return show.some((s) => rule.path === s || rule.path.startsWith(s + '/'));
 }
 
@@ -95,19 +126,20 @@ export function hiddenModules(env: Env = process.env, all: HiddenModule[] = HIDD
 
 /** Serialisable rules for the client (sidebar). */
 export function hiddenRules(env: Env = process.env): HiddenRule[] {
-  return hiddenModules(env).map(({ path, exact }) => (exact ? { path, exact } : { path }));
+  return hiddenModules(env).map(({ path, exact, tab }) => ({ path, ...(exact ? { exact } : {}), ...(tab ? { tab } : {}) }));
 }
 
 /** True when a page path is hidden. Never true for /api/* (data flows keep working). */
-export function isPathHidden(pathname: string, rules: HiddenRule[]): boolean {
+export function isPathHidden(pathname: string, rules: HiddenRule[], tab?: string | null): boolean {
   if (pathname === '/api' || pathname.startsWith('/api/')) return false;
-  return rules.some((r) => matchesRule(r, pathname));
+  return rules.some((r) => matchesRule(r, pathname, tab));
 }
 
 /** Same for a link href ("/x?tab=y#z" -> "/x"). External / empty hrefs are never hidden. */
 export function isHrefHidden(href: string, rules: HiddenRule[]): boolean {
   if (!href || !href.startsWith('/')) return false;
-  return isPathHidden(href.split(/[?#]/)[0] || '/', rules);
+  const tab = href.match(/[?&]tab=([^&#]*)/)?.[1] ?? null;
+  return isPathHidden(href.split(/[?#]/)[0] || '/', rules, tab);
 }
 
 /** Server helper: is this route visible right now (env read at request time)? */

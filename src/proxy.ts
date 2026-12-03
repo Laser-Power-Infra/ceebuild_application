@@ -33,7 +33,7 @@ export async function proxy(req: NextRequest) {
 
   // Spec-only view (CEEBUILD_SPEC_ONLY, src/lib/moduleVisibility.ts): a page outside Puja's guidelines answers 404.
   // Pages only (GET / HEAD, no server action): /api/*, n8n, server actions and prints are never blocked.
-  if (!pathname.startsWith('/api/') && SAFE_METHODS.has(method) && !req.headers.get('next-action') && isPathHidden(pathname, hiddenModules())) {
+  if (!pathname.startsWith('/api/') && SAFE_METHODS.has(method) && !req.headers.get('next-action') && isPathHidden(pathname, hiddenModules(), req.nextUrl.searchParams.get('tab'))) {
     return NextResponse.rewrite(new URL('/_module-hidden', req.url));
   }
 
