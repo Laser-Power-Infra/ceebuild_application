@@ -9,7 +9,8 @@ import { createApprovalLink, decideByToken, decideQueueItem, linkMessage, loadAp
 import { saveControlSettings, saveMatrixRow } from '@/modules/controls/server/settings';
 import { acknowledgeSyncAlert, lockRecord, proposeChange, requestUnlock, withdrawChange } from '@/modules/controls/server/audit';
 import { closeOrEscalateFlag, explainFlag, prepareCycleCount, raiseIfOut, recordCount, runLeakageChecks, saveTolerance } from '@/modules/controls/server/leakage';
-import { postPendingInput, removePendingInput, savePendingInput, sendPendingInputReminders } from '@/modules/controls/server/pendingInputs';
+import { postPendingInput, removePendingInput, savePendingInput } from '@/modules/controls/server/pendingInputs';
+import { remindNow } from '@/modules/controls/server/pendingReminder';
 import { addFollowUpItem, closeFollowUpItem } from '@/modules/controls/server/followups';
 import type { PiAction } from '@/lib/controls/pendingInputs';
 // Drawing validation (spec section 2): applies Puja's decision on a client query letter at once.
@@ -226,10 +227,8 @@ export async function postPendingInputAction(f: FormData) {
 }
 
 export async function pendingInputRemindersAction(f: FormData) {
-  await run(f, '/home/pending-inputs', ADMIN, async (u) => {
-    const r = await sendPendingInputReminders(u.name);
-    return `${r.reminded} reminder(s): ${r.items.map((i) => `#${i.lineNo} ${i.owner} – ${i.status}`).join('; ') || 'none due'}`;
-  });
+  // r4: consolidated reminder per owner (one owner = "Remind now", none = every due owner).
+  await run(f, '/home/pending-inputs', ADMIN, async (u) => remindNow(String(f.get('ownerName') ?? '') || null, u));
 }
 
 // ---------------------------------------------------------------- follow-ups

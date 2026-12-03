@@ -70,6 +70,8 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
     return { ...r, sent: ok, error };
   },
   'pending-input-reminders': async () => (await import('@/modules/controls/server/pendingInputs')).sendPendingInputReminders(),
+  // r4: consolidated reminder per owner (PENDING_REMIND_* in admin_settings, enabled OFF by default).
+  'pending-inputs-reminder': async () => (await import('@/modules/controls/server/pendingReminder')).runPendingInputsReminder(),
   'inspection-reminders': async () => (await import('@/modules/inspection/server/calls')).sendInspectionReminders(),
   'dispatch-tracking': async () => (await import('@/modules/orderExec/server/logistics')).trackingDaily(),
   'offer-daily-summary': async () => (await import('@/modules/offer/server/summary')).sendOfferSummary({}),
