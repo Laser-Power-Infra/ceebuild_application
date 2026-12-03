@@ -2,6 +2,13 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-03 – Automatic BOM for a repeat product (CEE-000542)
+
+- What: a fabricated item with no BOM now copies the BOM of the same product made before: an earlier item BOM (confirmed first), else the production BOM uploaded on the order of an earlier docket that had only that item. "Same product" means the same significant words of the name (codes, bracketed BOM / drawing refs and trailing "– POs …" are ignored), the same unit family and the same finish (`src/lib/costing/productMatch.ts`). The copy is a new DRAFT BOM (logged in edit_logs). The BOM check runs at once, the costing is saved, and the price is applied only when the check passes, as for plain-section supply.
+- When: on opening the item's BOM page, and right after a docket or item is created (`autoPriceDocket` → `autoItemBom`).
+- Example: CEE-000542 "(MCS040056) GOAT PROOF SECURITY GI FENCING FOR DTR" takes the CEE-000538 order BOM "Assam_DTR_Fencing_BOM_Rev2" (CPL0000108 Rev 2, 15 marks).
+- Test: `node --import tsx --test tests/productMatch.test.ts`. Live: open Costing → item 5788 BOM; the BOM and costing are there and the BOM check run is listed.
+
 ## 2026-12-03 r4 – Growth posters with Claude (no OpenAI key)
 
 - **What** (company does not want an OpenAI key): Growth posters now use the Claude key that is already on the server (CLAUDE_API_KEY / ANTHROPIC_API_KEY, same as Ask Ceebuild). Claude cannot draw raster images, so one Messages API call returns the 2–3 options as self-contained SVG (headline, 2–4 lines, CTA, "Ceebuild Company (P) Ltd.", brand colours / tagline / contact from the brand template). Server sanitises each SVG (`src/lib/growth/posterSvg.ts`: no script, on* handlers, foreignObject, animation, <style>, external href / url()), forces the size (1024x1024 → 1080x1080, portrait 1080x1350, landscape 1200x675), runs the social compliance check on the SVG text (brand, banned words, client names not "reference allowed", drawing / vehicle nos – failing options are dropped and noted) and stores `growth/posters/<id>/option-n.svg` (same imageKeys flow). "Our work": the S3 photo is fetched server-side, shown to Claude for layout and embedded unchanged as a data URI.

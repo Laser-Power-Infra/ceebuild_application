@@ -5,6 +5,7 @@ import { familyOf } from '@/lib/costing/calc';
 import { plainSectionOf } from '@/lib/costing/plainSection';
 import { createBomFromLines } from './itemBom';
 import { previewCosting, saveCosting } from './compute';
+import { productWords, sameProduct, unitFamily } from '@/lib/costing/productMatch';
 
 export interface AutoBomResult {
   bomId: number;
@@ -77,4 +78,127 @@ export async function autoPlainSectionBom(itemId: number, user: AuthUser): Promi
     applied: apply,
     note: apply ? 'BOM made and costed automatically; price applied.' : `BOM made and costed automatically; price not applied yet: ${pv.result.checks.messages.slice(0, 2).join(' ')}`,
   };
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Repeat product (Puja 03-12-2026, CEE-000542): a fabricated item with no BOM takes the BOM of the same
+// product made before – an earlier item BOM (confirmed first) or the production BOM uploaded on the order of
+// an earlier docket that had only this item (e.g. the CEE-000538 order: "Assam DTR Fencing BOM Rev 2",
+// BOM CPL0000108). Same product = same significant words of the name (codes in brackets ignored), same unit
+// family and the same finish. The copy is a new DRAFT BOM; the BOM check (C1-C12) decides pass / Puja as for
+// any BOM, and the costing is saved (price applied only when the check passes).
+
+type RepeatSource = { label: string; lines: Record<string, unknown>[]; structureType: string | null };
+const dn = (v: { toNumber(): number } | null) => (v === null ? null : v.toNumber());
+
+async function findRepeatSource(item: { id: number; itemNameParty: string | null; uom: string | null; finish: string | null; docketNoQtnNo: string | null }): Promise<RepeatSource | null> {
+  const fam = unitFamily(item.uom);
+  const words = [...productWords(item.itemNameParty)];
+  if (words.length < 3) return null;
+  // Pre-filter on the longest word, then the exact rule.
+  const key = [...words].sort((x, y) => y.length - x.length)[0];
+  const cands = await prisma.itemTable.findMany({
+    where: { id: { not: item.id }, itemNameParty: { contains: key, mode: 'insensitive' } },
+    orderBy: { id: 'desc' },
+    take: 300,
+    select: { id: true, itemNameParty: true, uom: true, finish: true, docketNoQtnNo: true },
+  });
+  const same = cands.filter(
+    (c) => c.docketNoQtnNo !== item.docketNoQtnNo && sameProduct(c.itemNameParty, item.itemNameParty) && unitFamily(c.uom) === fam && (!item.finish || !c.finish || c.finish === item.finish),
+  );
+  if (!same.length) return null;
+
+  // 1. Earlier item BOM (confirmed first, newest first).
+  const boms = await prisma.itemBom.findMany({ where: { itemId: { in: same.map((c) => c.id) } }, orderBy: { id: 'desc' }, include: { lines: { orderBy: { rowNo: 'asc' } } } });
+  const pick = boms.find((b) => b.status === 'CONFIRMED' && b.lines.length) ?? boms.find((b) => b.lines.length);
+  if (pick) {
+    const src = same.find((c) => c.id === pick.itemId)!;
+    return {
+      label: `item BOM #${pick.id} of ${src.docketNoQtnNo ?? 'an earlier docket'}`,
+      structureType: pick.structureType,
+      lines: pick.lines.map((l) => ({
+        markNo: l.markNo,
+        description: l.description,
+        section: l.section,
+        lengthMm: l.lengthMm,
+        qtyPerSet: dn(l.qtyPerSet),
+        kgPerM: dn(l.kgPerM),
+        unitWtKg: dn(l.unitWtKg),
+        category: l.category,
+        nonBillable: l.nonBillable,
+      })),
+    };
+  }
+
+  // 2. Production BOM uploaded on the order of an earlier docket whose only item is this product.
+  for (const c of same) {
+    if (!c.docketNoQtnNo) continue;
+    if ((await prisma.itemTable.count({ where: { docketNoQtnNo: c.docketNoQtnNo } })) !== 1) continue;
+    const d = await prisma.dockerPartyName.findUnique({ where: { docketNoQtnNo: c.docketNoQtnNo }, select: { id: true } });
+    if (!d) continue;
+    const up = await prisma.bomUpload.findFirst({
+      where: { order: { docketId: d.id }, pieces: { some: {} } },
+      orderBy: { id: 'desc' },
+      select: { id: true, fileName: true, pieces: { orderBy: { rowNo: 'asc' } } },
+    });
+    if (!up) continue;
+    return {
+      label: `order BOM "${up.fileName}" of ${c.docketNoQtnNo}`,
+      structureType: null,
+      lines: up.pieces.map((p) => ({ markNo: p.markNo, description: p.description, section: p.section, lengthMm: p.lengthMm, qtyPerSet: dn(p.qtyPerSet), kgPerM: dn(p.kgPerM), unitWtKg: dn(p.unitWtKg) })),
+    };
+  }
+  return null;
+}
+
+/** BOM check now (not after the debounce), then the costing saved; the price applied only when it passes. */
+async function checkAndCost(itemId: number, bomId: number, docketNo: string | null, why: string, user: AuthUser) {
+  const docket = docketNo ? await prisma.dockerPartyName.findFirst({ where: { docketNoQtnNo: docketNo }, select: { id: true } }) : null;
+  if (docket) {
+    const { runBomCheck } = await import('@/modules/bomCheck/server/run');
+    await runBomCheck(docket.id, { trigger: 'BOM_CREATED', triggerDetail: `${why}: BOM #${bomId} for item #${itemId}`, byName: user.name, skipOffer: true }).catch((e) => console.error('auto BOM check failed', e));
+  }
+  const fresh = await prisma.itemBom.findUnique({ where: { id: bomId }, select: { status: true } });
+  const pv = await previewCosting(bomId, {});
+  const apply = fresh?.status === 'CONFIRMED' && pv.result.checks.ok;
+  await saveCosting(bomId, { apply, note: `Auto: ${why}` }, user);
+  return { apply, messages: pv.result.checks.messages };
+}
+
+export async function autoRepeatBom(itemId: number, user: AuthUser): Promise<AutoBomResult | null> {
+  const item = await prisma.itemTable.findUnique({ where: { id: itemId }, select: { id: true, itemNameParty: true, uom: true, finish: true, docketNoQtnNo: true } });
+  if (!item) return null;
+  if (await prisma.itemBom.findFirst({ where: { itemId }, select: { id: true } })) return null;
+  const src = await findRepeatSource(item);
+  if (!src || !src.lines.length) return null;
+  const bom = await createBomFromLines(
+    itemId,
+    { source: 'MANUAL', structureType: src.structureType, note: `Made automatically: same product as ${src.label}. Check the lines against this enquiry / PO.`.slice(0, 1000), lines: src.lines },
+    user,
+  );
+  await prisma.editLog.create({
+    data: { tableName: 'item_boms', recordId: bom.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ itemId, auto: 'repeat product', from: src.label, lines: src.lines.length }), ...auditUser(user) },
+  });
+  const r = await checkAndCost(itemId, bom.id, item.docketNoQtnNo, 'repeat product', user);
+  return {
+    bomId: bom.id,
+    section: src.label,
+    applied: r.apply,
+    note: r.apply ? `BOM copied from ${src.label}, checked and costed; price applied.` : `BOM copied from ${src.label} and costed; price not applied yet: ${r.messages.slice(0, 2).join(' ')}`,
+  };
+}
+
+const running = new Set<number>();
+/** Every automatic BOM route for one item (plain section, then repeat product). Never throws; one run per item at a time. */
+export async function autoItemBom(itemId: number, user: AuthUser): Promise<AutoBomResult | null> {
+  if (running.has(itemId)) return null;
+  running.add(itemId);
+  try {
+    return (await autoPlainSectionBom(itemId, user)) ?? (await autoRepeatBom(itemId, user));
+  } catch (e) {
+    console.error(`auto BOM for item ${itemId} failed`, e);
+    return null;
+  } finally {
+    running.delete(itemId);
+  }
 }

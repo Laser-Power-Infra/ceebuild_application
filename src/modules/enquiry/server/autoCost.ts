@@ -7,6 +7,7 @@ import { toNum } from '@/lib/bom/parse';
 import { convertRate, flatKgPerMetre, normUnit } from '@/lib/costing/unitAlias';
 import { createBomFromDrawing } from '@/modules/costing/server/itemBom';
 import { saveCosting } from '@/modules/costing/server/compute';
+import { autoItemBom } from '@/modules/costing/server/autoBom';
 import { detectFinish } from '@/lib/finish';
 import { NOT_COSTED_BOM_REQUIRED } from '@/lib/offerBom';
 
@@ -119,6 +120,12 @@ export async function autoPriceDocket(docketNo: string | null | undefined, user:
   const no = docketNo ? normalizeDocketNo(docketNo) : null;
   if (!no) return { drafts: 0 };
   const docket = await prisma.dockerPartyName.findUnique({ where: { docketNoQtnNo: no }, select: { id: true } });
+  // Puja 03-12-2026: the BOM is made right after the docket / item is created when it can be (plain section
+  // supply, or the same product made before) – checked and costed, no "Create BOM" click.
+  const autoDone = new Set<number>();
+  const all = await prisma.itemTable.findMany({ where: { docketNoQtnNo: no }, select: { id: true } });
+  const withBom = new Set((await prisma.itemBom.findMany({ where: { itemId: { in: all.map((i) => i.id) } }, select: { itemId: true } })).map((b) => b.itemId));
+  for (const it of all) if (!withBom.has(it.id) && (await autoItemBom(it.id, user))) autoDone.add(it.id);
   const intake = docket ? await prisma.enquiryIntake.findFirst({ where: { docketId: docket.id }, orderBy: { id: 'desc' }, select: { id: true } }) : null;
   if (intake) {
     const r = await autoCostEnquiry(intake.id);
@@ -128,6 +135,10 @@ export async function autoPriceDocket(docketNo: string | null | undefined, user:
   const quoteDate = new Date().toISOString().slice(0, 10);
   let drafts = 0;
   for (const it of items) {
+    if (autoDone.has(it.id)) {
+      drafts++;
+      continue;
+    }
     try {
       const bom = await prisma.itemBom.findFirst({ where: { itemId: it.id }, orderBy: { id: 'desc' } });
       if (!bom) continue;
