@@ -96,5 +96,8 @@ export function classifyFab(l: FabClassInput): string | null {
     if (CLAMP_B.has(dims)) return 'CLAMP_40';
     if (CLAMP_C.has(dims)) return 'CLAMP_30_25';
   }
+  // Fencing (DTR / boundary fencing): a welded frame (approved GTP RDSS/ASSAM/22: gate with weld joints, 6 mm
+  // continuous fillets). A fencing line that matches nothing above is welded work (Puja / Minmoy 03-12-2026, CEE-000542).
+  if (/FENC/.test(`${String(l.structureType ?? '').toUpperCase()} ${desc}`)) return 'WELDED';
   return null;
 }

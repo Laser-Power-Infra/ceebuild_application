@@ -108,9 +108,12 @@ async function findRepeatSource(item: { id: number; itemNameParty: string | null
   );
   if (!same.length) return null;
 
-  // 1. Earlier item BOM (confirmed first, newest first).
+  // 1. Earlier item BOM: each item's CURRENT BOM only (its latest version – a corrected BOM replaces the
+  //    copy it was made from, so a correction is what the next repeat learns, CEE-000542 03-12-2026);
+  //    items whose current BOM is confirmed first, then newest.
   const boms = await prisma.itemBom.findMany({ where: { itemId: { in: same.map((c) => c.id) } }, orderBy: { id: 'desc' }, include: { lines: { orderBy: { rowNo: 'asc' } } } });
-  const pick = boms.find((b) => b.status === 'CONFIRMED' && b.lines.length) ?? boms.find((b) => b.lines.length);
+  const current = boms.filter((b, i) => boms.findIndex((x) => x.itemId === b.itemId) === i && b.lines.length);
+  const pick = current.find((b) => b.status === 'CONFIRMED') ?? current[0];
   if (pick) {
     const src = same.find((c) => c.id === pick.itemId)!;
     return {
@@ -125,6 +128,9 @@ async function findRepeatSource(item: { id: number; itemNameParty: string | null
         kgPerM: dn(l.kgPerM),
         unitWtKg: dn(l.unitWtKg),
         category: l.category,
+        scope: l.scope,
+        rateKey: l.rateKey,
+        fabCat: l.fabCat,
         nonBillable: l.nonBillable,
       })),
     };
@@ -149,6 +155,20 @@ async function findRepeatSource(item: { id: number; itemNameParty: string | null
     };
   }
   return null;
+}
+
+/** Line settings the line parser does not carry (fabrication category, scope, bought-out rate key), by row order. */
+async function copyLineSettings(bomId: number, src: Record<string, unknown>[]) {
+  const made = await prisma.itemBomLine.findMany({ where: { bomId }, orderBy: { rowNo: 'asc' }, select: { id: true, markNo: true } });
+  for (let i = 0; i < made.length && i < src.length; i++) {
+    const s = src[i];
+    if (String(s.markNo ?? '') !== String(made[i].markNo ?? '')) continue;
+    const data: Record<string, string> = {};
+    if (typeof s.fabCat === 'string' && s.fabCat) data.fabCat = s.fabCat;
+    if (typeof s.scope === 'string' && s.scope) data.scope = s.scope;
+    if (typeof s.rateKey === 'string' && s.rateKey) data.rateKey = s.rateKey;
+    if (Object.keys(data).length) await prisma.itemBomLine.update({ where: { id: made[i].id }, data });
+  }
 }
 
 /** BOM check now (not after the debounce), then the costing saved; the price applied only when it passes. */
@@ -176,6 +196,7 @@ export async function autoRepeatBom(itemId: number, user: AuthUser): Promise<Aut
     { source: 'MANUAL', structureType: src.structureType, note: `${AUTO_NOTE} ${src.label}. Check the lines against this enquiry / PO.`.slice(0, 1000), lines: src.lines },
     user,
   );
+  await copyLineSettings(bom.id, src.lines);
   await prisma.editLog.create({
     data: { tableName: 'item_boms', recordId: bom.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ itemId, auto: 'repeat product', from: src.label, lines: src.lines.length }), ...auditUser(user) },
   });

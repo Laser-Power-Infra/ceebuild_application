@@ -2,6 +2,13 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-03 – CEE-000542 correct BOM (Rev 1) + repeat BOM learns corrections
+
+- CEE-000542 item 5788: BOM Rev 1 (Assam_DTR_Fencing_BOM_Rev1_27-11-2026.xlsx: M1 1150 / M2 1165 mm, hinge + chain-link mesh) loaded as BOM #21, BOM check run 23 Approved – auto, costing #58 Rs 18,053.60 / set (213.45 kg / set). Not applied yet: no bought-out rate for the hinge.
+- Repeat BOM now copies each earlier item's CURRENT (latest) BOM, with fabrication category / scope / bought-out key, so a corrected BOM is what the next repeat order gets.
+- Fabrication category: a fencing line that matches no other category is WELDED (`src/lib/costing/fab.ts`).
+- Mesh rate added: BOUGHT_OUT "CHAIN-LINK MESH 4 MM, 75X75, 1500 HIGH (8.8 M PER SET)" Rs 2,613.60 / set (WIRE_MESH Rs 66/kg x 39.6 kg, ESTIMATE).
+
 ## 2026-12-03 – Automatic BOM for a repeat product (CEE-000542)
 
 - What: a fabricated item with no BOM now copies the BOM of the same product made before: an earlier item BOM (confirmed first), else the production BOM uploaded on the order of an earlier docket that had only that item. "Same product" means the same significant words of the name (codes, bracketed BOM / drawing refs and trailing "– POs …" are ignored), the same unit family and the same finish (`src/lib/costing/productMatch.ts`). The copy is a new DRAFT BOM (logged in edit_logs). The BOM check runs at once, the costing is saved, and the price is applied only when the check passes, as for plain-section supply.

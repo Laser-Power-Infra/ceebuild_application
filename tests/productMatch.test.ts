@@ -20,3 +20,12 @@ test('unit family', () => {
   assert.equal(unitFamily('Set'), 'SET');
   assert.equal(unitFamily('Nos.'), 'NO');
 });
+
+import { classifyFab } from '../src/lib/costing/fab';
+test('fencing lines without a category are welded; angles keep CH_ANG', () => {
+  const st = 'DTR fencing – APDCL RDSS Assam';
+  assert.equal(classifyFab({ sectionKey: 'FLAT75X6', section: 'Flat 75x6', description: 'Belting Flat – Belting – long side', lengthMm: 2920, structureType: st }), 'WELDED');
+  assert.equal(classifyFab({ sectionKey: 'SQ12', section: 'SQ bar 12', description: 'Gate – infill bars', lengthMm: 1700, structureType: st }), 'WELDED');
+  assert.equal(classifyFab({ sectionKey: 'ISA75X75X6', section: 'Angle 75x75x6', description: 'GI Post', lengthMm: 2340, structureType: st }), 'CH_ANG');
+  assert.equal(classifyFab({ sectionKey: 'SQ12', section: 'SQ bar 12', description: 'bar', lengthMm: 1700, structureType: 'Pole' }), null);
+});
