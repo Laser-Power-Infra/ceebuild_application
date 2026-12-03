@@ -25,7 +25,7 @@ export interface DeliveryPlan {
   whatsappTo: string[];
 }
 
-export const DELIVERABLE_JOBS = ['cash-alert', 'usage-summary-daily', 'usage-summary-weekly', 'enquiry-reminders', 'cockpit-digest', 'growth-daily', 'approvals-report', 'leakage-summary', 'mis-monthly', 'accounts-due-reminders', 'dispatch-tracking'] as const;
+export const DELIVERABLE_JOBS = ['cash-alert', 'usage-summary-daily', 'usage-summary-weekly', 'enquiry-reminders', 'cockpit-digest', 'growth-daily', 'approvals-report', 'leakage-summary', 'mis-monthly', 'accounts-due-reminders', 'dispatch-tracking', 'pending-inputs-reminder'] as const;
 export type DeliverableJob = (typeof DELIVERABLE_JOBS)[number];
 export const isDeliverable = (k: string): k is DeliverableJob => (DELIVERABLE_JOBS as readonly string[]).includes(k);
 
@@ -66,6 +66,9 @@ function content(jobKey: DeliverableJob, r: Any): { has: boolean; why?: string; 
       const al = arr(r.delayAlerts) as Any[];
       return { has: al.length > 0, why: 'no dispatch delayed', subject: `Ceebuild dispatch delay alert – ${al.length} vehicle(s)`, text: al.map((x) => String(x.text ?? '')).join('\n') };
     }
+    case 'pending-inputs-reminder':
+      // r4: the job sends to each owner itself; this is only the summary to Puja (job auto-send).
+      return { has: num(r.sent) > 0 || arr(r.outcomes).length > 0, why: String(r.skipped ?? 'no reminder sent'), subject: `Ceebuild pending-input reminders – ${String(r.date ?? '')}`, text: String(r.text ?? '') };
     case 'growth-daily':
       return { has: num(r.quoteFollowups) + num(r.dormant) + num(r.renewals) > 0, why: 'nothing due', subject: `Ceebuild growth – ${String(r.date ?? '')}`, text: String(r.text ?? '') };
     case 'approvals-report': {

@@ -4,6 +4,7 @@ import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
 import { emailList } from '@/lib/admin/vault';
 import { logEdit } from '@/modules/registers/server/parse';
+import { REMINDER_SETTING_DEFAULTS, validSendTime } from '@/lib/controls/pendingReminder';
 
 /** Defaults used only while the admin_settings row is missing (migration not applied); the migration seeds the same. */
 const DEFAULTS: Record<string, string> = {
@@ -23,6 +24,7 @@ const DEFAULTS: Record<string, string> = {
   DISPOSAL_APPROVER_EMAILS: 'puja.agarwal@laserpowerinfra.com',
   VENDOR_REQUIRED_DOCS: 'GST,PAN',
   VENDOR_DOCS_GRACE_DAYS: '30',
+  ...REMINDER_SETTING_DEFAULTS,
 };
 
 /** Settings only the vault owner may change (so another admin cannot add himself to the vault). */
@@ -65,6 +67,8 @@ export async function setSetting(key: string, value: unknown, user: AuthUser) {
   const v = String(value ?? '').trim().slice(0, 500);
   if (k === 'VAULT_OWNER_EMAILS' && !emailList(v).length) throw new UserError('Give at least one vault owner email.');
   if (/_MIN$|_SEC$|_DAYS$|_PCT$|_RS$|_FLAG$/.test(k) && v && !Number.isFinite(Number(v))) throw new UserError('This setting must be a number.');
+  if (k === 'PENDING_REMIND_SEND_TIME' && !validSendTime(v)) throw new UserError('Send time as HH:MM (24 h, IST).');
+  if (k === 'PENDING_REMIND_ENABLED' && !/^(true|false)$/i.test(v)) throw new UserError('Give true or false.');
   if (k === 'IDLE_LOGOUT_MIN' && v && Number(v) < 5) throw new UserError('Auto logout must be at least 5 minutes.');
   await prisma.$transaction(async (tx) => {
     await tx.adminSetting.update({ where: { key: k }, data: { value: v, pending: false, updatedByName: user.name } });

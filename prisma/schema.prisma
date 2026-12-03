@@ -9252,3 +9252,27 @@ model SocialPublishAttempt {
   @@index([postId], map: "social_publish_attempts_post_idx")
   @@map("social_publish_attempts")
 }
+
+// ===== PENDING INPUTS REMINDER (03-12-2026 r4) =====
+/// One consolidated pending-inputs reminder per recipient per day (unique = dedupe).
+model PendingInputReminderSend {
+  id            Int      @id @default(autoincrement())
+  sendDate      DateTime @map("send_date") @db.Date
+  recipientKey  String   @map("recipient_key")
+  recipientName String   @map("recipient_name")
+  ownerNames    String[] @default([]) @map("owner_names")
+  isManager     Boolean  @default(false) @map("is_manager")
+  toPhone       String?  @map("to_phone")
+  toEmail       String?  @map("to_email")
+  lineIds       Int[]    @default([]) @map("line_ids")
+  lineCount     Int      @default(0) @map("line_count")
+  status        String   @default("SENDING")
+  detail        String?
+  triggerKind   String   @default("SCHEDULE") @map("trigger_kind")
+  byName        String?  @map("by_name")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([sendDate, recipientKey], map: "pending_input_reminder_sends_day_key")
+  @@index([createdAt], map: "pending_input_reminder_sends_created_idx")
+  @@map("pending_input_reminder_sends")
+}

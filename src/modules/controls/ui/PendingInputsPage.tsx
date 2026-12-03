@@ -1,4 +1,5 @@
 import { listPendingInputs } from '../server/pendingInputs';
+import { lastRemindedByOwner } from '../server/pendingReminder';
 import { PI_STATUS_LABEL, type PiStatus } from '@/lib/controls/pendingInputs';
 import { pendingInputRemindersAction, postPendingInputAction, removePendingInputAction, savePendingInputAction } from '@/app/actions/controls';
 import { Back, Badge, btn, btnOutline, Card, field, Flash, fmtDt, PageHead, type Tone } from './kit';
@@ -12,7 +13,7 @@ const TONE: Record<string, Tone> = { OPEN: 'amber', ANSWERED: 'blue', ACCEPTED: 
 export async function PendingInputsPage({ role, status, mine, msg, err }: { role: string; status?: string; mine?: string | null; msg?: string; err?: string }) {
   const st = status && ['OPEN', 'ANSWERED', 'ACCEPTED', 'RETURNED', 'ALL', 'OVERDUE'].includes(status) ? status : 'ALL';
   const today = new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10);
-  const all = await listPendingInputs({ status: 'ALL' });
+  const [all, reminded] = await Promise.all([listPendingInputs({ status: 'ALL' }), lastRemindedByOwner()]);
   const byStatus = st === 'ALL' ? all : st === 'OVERDUE' ? all.filter((p) => pendingInputTone(p, today) === 'red') : all.filter((p) => p.status === st);
   // "Mine": lines whose owner is the signed-in person (first name match, e.g. "Satya" ↔ "Satya Nayak").
   const isMine = (owner: string | null) => {
@@ -29,7 +30,8 @@ export async function PendingInputsPage({ role, status, mine, msg, err }: { role
     <div className="flex flex-col gap-4">
       <PageHead title="Pending inputs">
         One line per missing detail / decision / action / awaited reply. Inputs the app is waiting for (approval limits, tolerances, norms, accounts, data…). Puja sets the owner and due date; the owner answers in the thread (comment + attachment);
-        Puja accepts or returns the answer. Reminders: WhatsApp + app task to the owner every 2 working days (n8n daily; WhatsApp only when switched on in the approval matrix settings); an accepted value updates the linked setting.
+        Puja accepts or returns the answer. Reminders: one WhatsApp / mail per owner listing all their open lines with age and a link (scheduler job &quot;pending-inputs-reminder&quot;; send time, minimum age, repeat days and
+        escalation to the manager in Admin › Settings, PENDING_REMIND_*; off until switched on). An accepted value updates the linked setting.
       </PageHead>
       <Flash msg={msg} err={err} />
       <TemplateTiles
@@ -70,7 +72,7 @@ export async function PendingInputsPage({ role, status, mine, msg, err }: { role
         <div className="flex justify-end">
           <form action={pendingInputRemindersAction}>
             <Back to={here} />
-            <button className={btnOutline}>Send due reminders now</button>
+            <button className={btnOutline}>Run reminders now (all due owners)</button>
           </form>
         </div>
       )}
@@ -123,6 +125,18 @@ export async function PendingInputsPage({ role, status, mine, msg, err }: { role
                   Reminders: {p.reminderCount}
                   {p.lastReminderAt ? ` (last ${fmtDt(p.lastReminderAt)})` : ''}
                 </div>
+                {p.ownerName && reminded[p.ownerName] && (
+                  <div className="text-[11px] text-slate-500" title={reminded[p.ownerName].detail ?? ''}>
+                    Last reminded: {fmtDt(reminded[p.ownerName].at)} – {reminded[p.ownerName].status.replace('_', ' ').toLowerCase()}
+                  </div>
+                )}
+                {isAdmin && p.ownerName && (p.status === 'OPEN' || p.status === 'RETURNED') && (
+                  <form action={pendingInputRemindersAction} className="mt-1">
+                    <Back to={`${here}#pi-${p.id}`} />
+                    <input type="hidden" name="ownerName" value={p.ownerName} />
+                    <button className="text-[11px] text-blue-700 underline">Remind now</button>
+                  </form>
+                )}
                 {isAdmin && (
                   <details className="mt-1">
                     <summary className="cursor-pointer text-[11px] text-blue-700">Set owner / due</summary>
