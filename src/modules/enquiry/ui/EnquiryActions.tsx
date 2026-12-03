@@ -54,7 +54,10 @@ export function EnquiryActions({ id, status, outcome, codes = [] }: { id: number
           <button className={btn} disabled={busy} onClick={() => close('REGRET')}>Regret</button>
         </>
       ) : (
-        <button className={btn} disabled={busy} onClick={() => void run(() => setEnquiryOutcomeAction(id, null, null))}>Reopen</button>
+        <>
+          <button className={btn} disabled={busy} onClick={() => void run(() => setEnquiryOutcomeAction(id, null, null))}>Reopen</button>
+          {outcome === 'REGRET' && <RegretLetterLink id={id} />}
+        </>
       )}
       {lost && !outcome && (
         <div className="mt-1 flex w-60 flex-col gap-1 rounded border border-rose-200 bg-rose-50 p-1.5 text-[11px]">
@@ -85,5 +88,44 @@ export function EnquiryActions({ id, status, outcome, codes = [] }: { id: number
       )}
       {err && <span className="text-[11px] text-rose-800">{err}</span>}
     </div>
+  );
+}
+
+/** Regret letter PDF (r4): download only, the app never mails it. */
+export function RegretLetterLink({ id }: { id: number }) {
+  return (
+    <a className={btn} href={`/api/costing/enquiries/${id}/regret-letter`} target="_blank" rel="noopener noreferrer" title="Regret letter to the party (PDF) – download and send by hand">
+      Regret letter (PDF)
+    </a>
+  );
+}
+
+/**
+ * Draft offer page (r4): "Regret" with the reason (recorded on the enquiry + edit log, Admin only), then
+ * the regret letter PDF. `suggest` pre-fills the reason (mandatory utility without an approved drawing).
+ */
+export function RegretAction({ id, outcome, suggest }: { id: number; outcome: string | null; suggest: string }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  if (outcome === 'REGRET') return <RegretLetterLink id={id} />;
+  if (outcome) return null;
+  const regret = async () => {
+    const note = prompt('Reason for the regret (printed in the regret letter; approved by Puja):', suggest);
+    if (!note?.trim()) return;
+    setBusy(true);
+    setErr('');
+    const r = await setEnquiryOutcomeAction(id, 'REGRET', note.trim());
+    setBusy(false);
+    if (!r.success) setErr(r.error ?? 'Failed');
+    else router.refresh();
+  };
+  return (
+    <span className="inline-flex items-center gap-2">
+      <button className={btn} disabled={busy} onClick={() => void regret()}>
+        Regret enquiry…
+      </button>
+      {err && <span className="text-[11px] text-rose-800">{err}</span>}
+    </span>
   );
 }

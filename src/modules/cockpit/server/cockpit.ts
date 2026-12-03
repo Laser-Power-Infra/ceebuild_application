@@ -14,6 +14,7 @@ import type { OrderFlag } from '@/modules/overview/types';
 import { forecastSettings, getCockpitSettings } from './settings';
 import { avgGalvTurnaroundDays, factoryToday } from './factory';
 import { deliveriesAtRisk } from './deliveries';
+import { readinessRiskCard } from './completionHistory';
 import { listActions, listFollowUps, safe } from './panels';
 import { extraActions, extraFollowUps, loadExtras, loadFinance, type FinanceData } from './extras';
 import { manualFollowUps, receivableFollowUps } from '@/modules/controls/server/followups';
@@ -197,10 +198,17 @@ export async function cockpitData(opts: { money: boolean; admin: boolean }): Pro
         })
       : Promise.resolve(null),
   ]);
-  const { risks, noDueDate } = await deliveriesAtRisk(fcfg, factory.avgDailyKg, galvTa, plan.diAlertDays, today).catch((e) => {
+  // includeNoDue: a lot without a due date can still carry a revised date told to the client (Delivery risk card).
+  const { risks: allLots, noDueDate } = await deliveriesAtRisk(fcfg, factory.avgDailyKg, galvTa, plan.diAlertDays, today, { includeNoDue: true }).catch((e) => {
     console.error('[cockpit] deliveries', e);
     warnings.push('Deliveries at risk: not loaded');
     return { risks: [], noDueDate: 0 };
+  });
+  const risks = allLots.filter((r) => r.due);
+  const readinessRiskP = readinessRiskCard(allLots, today).catch((e) => {
+    console.error('[cockpit] delivery risk', e);
+    warnings.push('Delivery risk: not loaded');
+    return [];
   });
   const [extras, fin, manualFu] = await Promise.all([extrasP, finP, safe('Manual follow-ups', warnings, manualFollowUps)]);
   const fuExtra = [...extraFollowUps(extras, today, settings.followupFlagWd), ...manualFu, ...(fin.receivables?.loaded ? receivableFollowUps(fin.receivables.rows) : [])];
@@ -215,5 +223,6 @@ export async function cockpitData(opts: { money: boolean; admin: boolean }): Pro
     warnings.push('Order board: not loaded');
     return [];
   });
-  return { today, money: opts.money, kpis: kpiList, actions, followUps, deliveries: risks, noDueDate, board: boardRows, factory, settings, warnings };
+  const readinessRisk = await readinessRiskP;
+  return { today, money: opts.money, kpis: kpiList, actions, followUps, deliveries: risks, readinessRisk, noDueDate, board: boardRows, factory, settings, warnings };
 }

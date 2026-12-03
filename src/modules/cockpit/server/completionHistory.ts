@@ -8,6 +8,7 @@ import { getPlanSettings } from '@/modules/settings/server';
 import { forecastSettings, getCockpitSettings } from './settings';
 import { avgDailyOutputKg, avgGalvTurnaroundDays } from './factory';
 import { deliveriesAtRisk } from './deliveries';
+import { readinessRisks, type ReadinessRiskRow } from '@/lib/cockpit/deliveryRisk';
 import type { DeliveryRisk } from '../types';
 
 /**
@@ -323,6 +324,24 @@ export async function projectedReadinessForOrder(orderId: number): Promise<Order
     if (p && (!best || p.readyFrom < best.readyFrom)) best = { ...p, lot: r.lot };
   }
   return best;
+}
+
+// ------------------------------------------------------------------ home "Delivery risk" card (03-12-2026 r4)
+
+/**
+ * Orders whose projected readiness is after the committed / latest completion date (revised date told
+ * to the client, else the due date), worst first. `lots` = the cockpit forecast incl. lots without due.
+ */
+export async function readinessRiskCard(lots: DeliveryRisk[], today = istToday()): Promise<ReadinessRiskRow[]> {
+  if (!lots.length) return [];
+  const [s, revised] = await Promise.all([
+    getCompletionSettings(),
+    prisma.orderRevisedDate.findMany({
+      where: { orderId: { in: [...new Set(lots.map((r) => r.orderId))] }, deletedAt: null },
+      select: { id: true, orderId: true, lotKey: true, revisedDate: true, informedOn: true },
+    }),
+  ]);
+  return readinessRisks(lots, (orderId, key) => toldFor(revised, orderId, key), today, readinessCfg(s));
 }
 
 /** Cheap: the latest stored projection (the scheduler snapshot) for a new call's readiness default. */

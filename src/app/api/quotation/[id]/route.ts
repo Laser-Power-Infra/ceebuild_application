@@ -19,7 +19,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
 
     // Puja 01-12: the offer PDF cannot be generated until the BOM check is approved (auto / Puja).
     const bomGate = await docketBomGate(docketId).catch(() => ({ ok: false, label: 'BOM check status unavailable', reason: 'Could not read the BOM check – try again.', runId: null, queued: false }));
-    return NextResponse.json({ docket: data.docket, items: data.items, bomGate });
+    return NextResponse.json({ docket: data.docket, items: data.items, approvalTerm: data.approvalTerm, bomGate });
   } catch (error) {
     console.error('Error fetching quotation data:', error);
     return NextResponse.json({ error: 'Failed to fetch quotation data' }, { status: 500 });

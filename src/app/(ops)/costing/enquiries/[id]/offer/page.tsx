@@ -11,6 +11,9 @@ import { enquiryDrawingOptions } from '@/modules/itemMaster/server/enquiryOption
 import { EnquiryOptionsPanel } from '@/modules/itemMaster/ui/EnquiryOptionsPanel';
 import { currentRole } from '@/lib/useCanEdit';
 import { can } from '@/lib/auth/permissions';
+import { RegretAction } from '@/modules/enquiry/ui/EnquiryActions';
+import { offerWording } from '@/modules/offer/server/approvalWording';
+import { fillTemplate } from '@/lib/offer/wording';
 
 export const metadata = { title: 'Draft offer · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -36,7 +39,15 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   // Pricing intelligence (Puja 01-12-2026, 7D): last 3 similar quotes + latest L1 per item – guidance only.
   const guidance = await offerGuidance(r.docketId, items.map((i) => i.itemNameParty || i.ourItemName || '').filter(Boolean)).catch(() => []);
   // Pre-approved drawing options per item (r3, Puja 01-12-2026 §6).
-  const [options, role] = await Promise.all([enquiryDrawingOptions(n).catch(() => null), currentRole()]);
+  const [options, role, wording] = await Promise.all([enquiryDrawingOptions(n).catch(() => null), currentRole(), offerWording()]);
+  // r4: lines flagged (mandatory utility, no pre-approved drawing) or chosen "subject to approval" print the clause.
+  const staItems = (options?.items ?? []).filter((it) => it.choice?.choice === 'SUBJECT_TO_APPROVAL' || (it.flag && !it.choice));
+  const regretItems = (options?.items ?? []).filter((it) => it.choice?.choice === 'REGRET' || (it.flag && !it.choice));
+  const utilityName = options?.utility ?? e.utility ?? null;
+  const staClause = fillTemplate(wording.lineClause, { utility: utilityName });
+  const regretSuggest = regretItems.length
+    ? `${utilityName ?? 'The utility'} requires its own approved drawing and we do not have an approved drawing for ${regretItems.map((it) => it.name ?? 'the item').join(', ')}`
+    : '';
   const line = (itemId: number) => ac?.lines.find((l) => l.itemId === itemId);
   const assumptions = [
     ...(ac?.lines ?? []).filter((l) => l.basis !== 'APPROVED_DRAWING' || !l.ok).map((l) => `${l.description ?? 'Item'}: ${l.note}`),
@@ -59,6 +70,22 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           <div className="sm:col-span-2">Subject: {r.subject ?? '–'}</div>
         </div>
       </section>
+      {(staItems.length > 0 || r.outcome === 'REGRET' || role === 'Admin') && (
+        <section className={`${card} text-[13px]`}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-slate-900">Subject to approval / regret</h2>
+            {role === 'Admin' ? <RegretAction id={n} outcome={r.outcome} suggest={regretSuggest} /> : r.outcome === 'REGRET' ? <RegretAction id={n} outcome="REGRET" suggest="" /> : null}
+          </div>
+          {staItems.length > 0 ? (
+            <p className="mt-1 text-slate-800">
+              The offer prints <b className="text-rose-700">&quot;{staClause}&quot;</b> on {staItems.map((it) => it.name ?? `item ${it.itemId}`).join(', ')} and adds the term &quot;{wording.termLabel.replace(/\s*:\s*$/, '')}&quot;. Wording: Admin &gt; Settings (OFFER_STA_*, REGRET_LETTER_*).
+            </p>
+          ) : (
+            <p className="mt-1 text-slate-600">No line is subject to approval. Regret closes the enquiry with the reason (edit log) and gives a regret letter PDF to send by hand – nothing is mailed.</p>
+          )}
+          {r.outcome === 'REGRET' && <p className="mt-1 text-slate-700">Regretted: {r.outcomeNote ?? '–'}</p>}
+        </section>
+      )}
       {options && <EnquiryOptionsPanel intakeId={n} data={options} canEdit={can(role, 'costing.edit')} money={can(role, 'money.view')} />}
       <section className={`${card} overflow-x-auto p-0`}>
         <table className="w-full min-w-[900px] border-collapse">

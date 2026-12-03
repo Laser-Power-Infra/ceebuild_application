@@ -1,5 +1,8 @@
 /** Client-safe types of the Home cockpit (Puja 01-12-2026, msgs 10-12). */
 import type { ForecastStage, RiskStatus } from '@/lib/cockpit/forecast';
+import type { ReadinessRiskRow } from '@/lib/cockpit/deliveryRisk';
+
+export type { ReadinessRiskRow };
 
 /** One KPI tile. value null = source not loaded (shown "–" with the reason as tooltip). */
 export interface CockpitKpi {
@@ -138,6 +141,8 @@ export interface CockpitData {
   actions: ActionItem[];
   followUps: FollowUpItem[];
   deliveries: DeliveryRisk[];
+  /** Delivery risk card (03-12-2026 r4): projected readiness after the committed / latest completion date, worst first. */
+  readinessRisk: ReadinessRiskRow[];
   /** Open orders without a delivery due date (not forecast). */
   noDueDate: number;
   board: OrderBoardRow[];
