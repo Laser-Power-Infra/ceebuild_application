@@ -532,3 +532,35 @@ export async function setQapMillTcForm(fd: FormData) {
     return setQapAcceptsMillTc(id(i.orderId), i.accepts === 'YES', u);
   });
 }
+
+/** Stage screen: set the machine of a card operation (draft plans; released only where none was set). */
+export async function setCardMachineForm(fd: FormData) {
+  await run(fd, rolesWith('production.edit'), async (u, i) => {
+    const { setOperationMachine } = await import('@/modules/production/server/dailyPlan');
+    const r = await setOperationMachine(id(i.opId), id(i.machineId), u);
+    return `Machine ${r.machineCode} set on the card.`;
+  });
+}
+
+/**
+ * Stage entry for cut pieces in stock that are not on a card (user 05-12-2026): booked to the order + mark (auto-mapped
+ * to its BOM line), never more than the pieces cut and waiting, with the sample length check.
+ */
+export async function stageFromStockForm(fd: FormData) {
+  await run(fd, rolesWith('production.edit'), async (u, i) => {
+    const { cutWaiting, saveOther } = await import('@/modules/production/server/dailyPlan');
+    const ops = String(i.ops ?? '').split(',').filter(Boolean);
+    const row = (await cutWaiting(ops)).find((r) => r.orderId === Number(i.orderId) && r.markNo === String(i.markNo ?? ''));
+    if (!row) throw new UserError('Nothing cut and waiting for this mark at this stage.');
+    const pcs = Number(i.pieces);
+    if (!(pcs > 0) || pcs > row.waiting) throw new UserError(`Pieces 1–${row.waiting} (cut and waiting).`);
+    const len = Number(i.sampleLengthMm);
+    if (!(len > 0)) throw new UserError('Enter the sample length checked (mm).');
+    const { sampleCheck } = await import('@/lib/planning/sampleCheck');
+    const sc = sampleCheck({ lengthMm: len, weightKg: null, stdLengthMm: row.lengthMm, stdWeightKg: null, lenTolMm: null, wtTolPct: null, userResult: i.sampleResult === 'FAIL' ? 'FAIL' : 'OK' });
+    await saveOther({ machineId: i.machineId, operation: i.operation, pieces: pcs, orderId: row.orderId, manualMarkNo: row.markNo, lengthMm: row.lengthMm, sectionKey: row.sectionKey, remark: `cut stock (no card) – ${sc.text}` }, u);
+    const { autoMapManualEntries } = await import('@/modules/production/server/entryList');
+    const m = await autoMapManualEntries(u, row.orderId).catch(() => null);
+    return `Saved ${pcs} pcs ${row.poNumber} ${row.markNo}${m?.mapped ? ' – mapped to the BOM mark' : ' – to be mapped (see the log)'}. ${sc.text}`;
+  });
+}

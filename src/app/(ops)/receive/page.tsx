@@ -10,7 +10,7 @@ import { recentReceipts, tcPendingReceipts, vendorsWithOpenPo } from '@/modules/
 import { getNotifySettings } from '@/modules/vendor/server/master';
 import { savePurchaseEntryForm } from '@/app/actions/stores';
 import { orderIndentStatus } from '@/modules/drawingmap/server/validation';
-import { entryLines, orderStageProgress, sectionShare, unmappedCount, stageSummary } from '@/modules/production/server/dailyPlan';
+import { cutWaiting, entryLines, orderStageProgress, sectionShare, stageCards, unmappedCount, stageSummary } from '@/modules/production/server/dailyPlan';
 import { addFactoryPersonForm, addFoundStockForm, physicalCountForm, saveStageEntryForm, setDutiesForm, stockOutForm } from '@/app/actions/stores';
 import { factoryPeople, missingEntries, whoEnteredWhat } from '@/modules/satya/server/access';
 import { getJobCard, machineTiles } from '@/modules/factory/server/maintenance';
@@ -22,7 +22,7 @@ import { btn, field, Msg } from '@/modules/stores/ui/kit';
 import { AddEntryDialog } from '@/components/hub/AddEntryDialog';
 import { EntryLog } from '@/components/hub/EntryLog';
 import { productionEntryLog } from '@/modules/production/server/entryList';
-import { deleteTrialReceiptForm, orderCloseRequestForm } from '@/app/actions/stores';
+import { deleteTrialReceiptForm, orderCloseRequestForm, setCardMachineForm, stageFromStockForm } from '@/app/actions/stores';
 import { Screen, PageHead, Card, Tbl, Chip, Lnk, PBar } from '@/components/hub/ui';
 
 export const metadata = { title: 'Factory entry · Ceebuild' };
@@ -64,6 +64,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   const stage = STAGES.find((x) => x.key === sp.stage) ?? STAGES[0];
   const stageLines = home === 'production' ? await entryLines({ operations: stage.ops }).catch(() => []) : [];
   const rLog = home === 'purchase' && sp.tab === 'history' ? await (await import('@/modules/stores/server/inward')).receiptLog().catch(() => []) : [];
+  const sCards = home === 'production' ? await stageCards(stage.ops).catch(() => ({ cards: [], machines: [] })) : { cards: [], machines: [] };
+  const waitingCut = home === 'production' ? await cutWaiting(stage.ops).catch(() => []) : [];
   const stageLog = home === 'production' ? await productionEntryLog(stage.ops.length ? stage.ops : null).catch(() => []) : [];
   const progress = home === 'summary' ? await orderStageProgress().catch(() => []) : [];
   const secShare = home === 'summary' ? await sectionShare().catch(() => []) : [];
@@ -368,6 +370,69 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                 )}
               </AddEntryDialog>
             </div>
+          )}
+          {stage.ops.length > 0 && (
+            <Card title={`${tr(lang, 'Cards for this stage', 'इस स्टेज के कार्ड')} · ${sCards.cards.length}${sCards.cards.some((c) => !c.machineId) ? ` · ${sCards.cards.filter((c) => !c.machineId).length} ${tr(lang, 'without a machine', 'बिना मशीन')}` : ''}`} icon="card">
+              <Tbl
+                head={[tr(lang, 'Card', 'कार्ड'), tr(lang, 'Status', 'स्थिति'), tr(lang, 'Section × bar', 'सेक्शन × बार'), tr(lang, 'Orders · marks', 'ऑर्डर · मार्क'), tr(lang, 'Planned', 'प्लान'), tr(lang, 'Made', 'बना'), tr(lang, 'Machine', 'मशीन'), '']}
+                rows={sCards.cards.map((c) => [
+                  <span key="c"><b>{c.cardNo}</b><div className="small muted">{c.planNo} · {c.cardDate.split('-').reverse().join('-')}</div></span>,
+                  c.planStatus === 'RELEASED' ? <Chip key="s" s="green">{tr(lang, 'Released', 'जारी')}</Chip> : c.validated ? <Chip key="s" s="amber">{tr(lang, 'Validated – not released', 'वैलिडेट – जारी नहीं')}</Chip> : <Chip key="s" s="grey">{tr(lang, 'Draft – to validate', 'ड्राफ्ट')}</Chip>,
+                  `${c.section} × ${c.barLengthMm} × ${c.bars}`,
+                  <span key="l" className="small">{c.lines}</span>,
+                  c.plannedPcs,
+                  c.madePcs,
+                  c.machineId ? (
+                    <b key="m">{c.machineCode}</b>
+                  ) : edit ? (
+                    <form key="m" action={setCardMachineForm} className="flex gap-1">
+                      <input type="hidden" name="_back" value={`/receive?home=production&stage=${stage.key}`} />
+                      <input type="hidden" name="opId" value={c.opId} />
+                      <select name="machineId" required defaultValue="" className={field}>
+                        <option value="" disabled>{tr(lang, 'No machine – pick', 'मशीन चुनें')}</option>
+                        {sCards.machines.filter((m) => m.operation === c.operation).map((m) => <option key={m.id} value={m.id}>{m.code}</option>)}
+                      </select>
+                      <button className={btn}>{tr(lang, 'Set', 'सेट')}</button>
+                    </form>
+                  ) : (
+                    <span key="m" style={{ color: 'var(--bad)', fontWeight: 700 }}>{tr(lang, 'No machine', 'मशीन नहीं')}</span>
+                  ),
+                  <Link key="p" className="lnk small" href={`/api/production/cards/pdf?card=${c.cardId}`} target="_blank">{tr(lang, 'Print / QR', 'प्रिंट / QR')}</Link>,
+                ])}
+                empty={tr(lang, 'No card for this stage. Cards come from the Daily plan (Generate cards), are validated by Satya and released.', 'इस स्टेज का कोई कार्ड नहीं।')}
+              />
+              {sCards.machines.length === 0 && <p className="small" style={{ color: 'var(--bad)', margin: '6px 0 0' }}>{tr(lang, 'No working machine for this stage in the machine master – add one so cards get a machine.', 'इस स्टेज की कोई मशीन मास्टर में नहीं।')}</p>}
+            </Card>
+          )}
+          {waitingCut.length > 0 && (
+            <Card title={`${tr(lang, 'Cut pieces in stock waiting for this stage (not on a card)', 'स्टॉक में कटे पीस – इस स्टेज के लिए')} · ${waitingCut.reduce((t, r) => t + r.waiting, 0)} pcs`} icon="stock">
+              <Tbl
+                head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Mark', 'मार्क'), tr(lang, 'Section × length', 'सेक्शन × लंबाई'), tr(lang, 'Cut', 'कटे'), tr(lang, 'Done here', 'यहाँ हुए'), tr(lang, 'Waiting', 'बाकी'), tr(lang, 'Enter pcs + sample check', 'पीस + सैंपल')]}
+                rows={waitingCut.map((w) => [
+                  w.poNumber,
+                  <span key="m">{w.markNo}{!w.routeKnown && <div className="small muted">{tr(lang, 'route not defined', 'रूट तय नहीं')}</div>}</span>,
+                  `${w.section} × ${w.lengthMm ?? '–'}`,
+                  w.cutPcs,
+                  w.doneHere,
+                  <b key="w">{w.waiting}</b>,
+                  edit ? (
+                    <form key="f" action={stageFromStockForm} className="flex flex-wrap gap-1">
+                      <input type="hidden" name="_back" value={`/receive?home=production&stage=${stage.key}`} />
+                      <input type="hidden" name="ops" value={stage.ops.join(',')} />
+                      <input type="hidden" name="orderId" value={w.orderId} />
+                      <input type="hidden" name="markNo" value={w.markNo} />
+                      <select name="operation" defaultValue={stage.ops[0]} className={field}>{stage.ops.map((o) => <option key={o} value={o}>{o}</option>)}</select>
+                      <select name="machineId" required defaultValue="" className={field}><option value="" disabled>{tr(lang, 'Machine', 'मशीन')}</option>{sCards.machines.map((m) => <option key={m.id} value={m.id}>{m.code}</option>)}</select>
+                      <input name="pieces" type="number" min={1} max={w.waiting} required placeholder={tr(lang, 'pcs', 'पीस')} className={`${field} w-20`} />
+                      <input name="sampleLengthMm" type="number" min={1} required placeholder={tr(lang, `sample mm (${w.lengthMm ?? '–'})`, 'सैंपल mm')} className={`${field} w-32`} />
+                      <select name="sampleResult" defaultValue="OK" className={field}><option value="OK">OK</option><option value="FAIL">{tr(lang, 'Not OK', 'ठीक नहीं')}</option></select>
+                      <button className={btn}>{tr(lang, 'Save', 'सेव')}</button>
+                    </form>
+                  ) : '–',
+                ])}
+              />
+              <p className="small muted" style={{ margin: '6px 0 0' }}>{tr(lang, 'Pieces cut outside a production card (old stock / catch-up) and assigned to the order. Each entry is booked to the order + mark (its BOM line) and shows in the log; never more than the pieces cut and waiting.', 'कार्ड के बाहर कटे पीस; ऑर्डर + मार्क पर बुक।')}</p>
+            </Card>
           )}
           <Card title={`${tr(lang, stage.en, stage.hi)} · ${tr(lang, 'pcs done today', 'आज के पीस')}`} icon="plan">
             <Tbl

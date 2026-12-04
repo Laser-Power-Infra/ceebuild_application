@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Cards on every stage with their machine; cut stock moves on to the next stage
+
+- Every production stage screen lists its cards (card no., plan, status draft / validated / released, section × bar, orders · marks, planned / made, machine, print / QR). A card operation without a machine shows red and can be given one (also on released cards where none was set). Card generation picks the least-loaded machine of the stage in the plan (warning when the master has none).
+- Cut pieces assigned to an order but not on a card (old stock / catch-up / manual cutting) move on their own to the next stage they need (card route, else the next stage with a working machine) and show there as "Cut pieces in stock waiting for this stage" with pcs + sample length entry; each entry is booked to the order + mark (BOM line) and appears in the log; never more than waiting.
+
 ## 2026-12-05 – Stage chart: base per stage from the parts' routing, two colours, tonnage axis
 
 - Each production stage's base = unexecuted kg of the parts whose routing needs it (parts on production cards); parts without a routing are shown apart as "Routing not defined: z MT". Label "done / base MT (x %) · y % of balance". Bars in two colours (green done, amber not done) against a tonnage axis; stock-covered kg in the label. Indent counts issued indents plus lines whose order is placed (PO no. / marked ordered).
