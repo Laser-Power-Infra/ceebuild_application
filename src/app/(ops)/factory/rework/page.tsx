@@ -9,6 +9,7 @@ import { Back, btn, btnGrey, Card, field, Msg, Tabs } from '@/modules/stores/ui/
 import { DrawingLink, StatusPill, TemplateHeader, TemplateTable } from '@/components/ui/templateF';
 import { fmtRs } from '@/lib/ui/templateF';
 import { FACTORY_SCREENS } from '@/lib/ui/factoryScreens';
+import { AddEntryDialog } from '@/components/hub/AddEntryDialog';
 
 const S = FACTORY_SCREENS['SAT-06'];
 /** List names as in the UI template SAT-06. */
@@ -61,7 +62,9 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
         </Card>
       )}
       {edit && (
-        <Card title={`New ${TEMPLATE_LIST[tab].toLowerCase()} item`}>
+        // User 04-12-2026: every Production entry sub-screen adds its entry in a pop-up.
+        <div>
+        <AddEntryDialog title={`New ${TEMPLATE_LIST[tab].toLowerCase()} item`} label={`+ Add entry – ${TEMPLATE_LIST[tab].toLowerCase()}`}>
           <form action={addReworkItemForm} className="flex flex-wrap gap-2">
             <Back to={back} />
             <input type="hidden" name="kind" value={tab} />
@@ -94,7 +97,8 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
             <input name="description" placeholder="What is to be done" className={`${field} w-80`} required />
             <button className={btn}>Add</button>
           </form>
-        </Card>
+        </AddEntryDialog>
+        </div>
       )}
       <section className="rounded border border-slate-200 bg-white p-3">
         <h2 className="mb-2 text-sm font-bold uppercase text-slate-700">{TEMPLATE_LIST[tab]}</h2>

@@ -1,5 +1,6 @@
 'use client';
 
+import { GalvEntryPane } from './GalvEntryPane';
 import { useCallback, useEffect, useState } from 'react';
 import { fmtNum } from '@/components/ServerTable';
 import { FormError, fieldCls } from '@/components/Modal';
@@ -77,6 +78,8 @@ export function GalvLotsPage({ role, lotNos = {} }: { role: string; /** challan 
         contract % is flagged red here.
       </p>
       <FormError error={error} />
+      {/* User 04-12-2026: add entry pane + pop-up – material live picked from a searchable multi-select list. */}
+      <GalvEntryPane canEdit={canEdit} onSaved={() => void load()} />
 
       <Card title="Black due and zinc due per galvaniser">
         <SimpleTable

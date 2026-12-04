@@ -1,8 +1,10 @@
 'use client';
 
 import { PartMark } from '@/modules/assembly/ui/PartMark';
+import { NO_FILTERS, PlanFilterBar, PlanTabs, filterDrafts, filterRows, type BoardFilters, type BoardTab } from './PlanBoard';
+import { barsForOrder, planPrefill, type SmRow } from '@/lib/planning/stockMissing';
 import { MoreList } from '@/components/MoreList';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   clearExceptionAction,
   closePlanAction,
@@ -36,8 +38,10 @@ const tm = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString('en-I
 const field = 'h-10 rounded border border-slate-300 bg-white px-2 text-sm';
 const btn = 'h-10 rounded px-3 text-sm font-semibold disabled:opacity-50';
 
-type Line = { item: string; sectionKey: string; barLengthMm: string; qtyBars: string; remarks: string };
+type Line = { item: string; sectionKey: string; barLengthMm: string; qtyBars: string; remarks: string; orderId?: number };
 const EMPTY: Line = { item: '', sectionKey: '', barLengthMm: '', qtyBars: '', remarks: '' };
+/** Only the saved fields go to the server (orderId only narrows the bar choice on screen). */
+const toSave = (ls: Line[]) => ls.filter((l) => l.sectionKey).map(({ item, sectionKey, barLengthMm, qtyBars, remarks }) => ({ item, sectionKey, barLengthMm, qtyBars, remarks }));
 
 export function DailyPlanPage({ role }: { role: string }) {
   const admin = role === 'Admin';
@@ -66,6 +70,13 @@ export function DailyPlanPage({ role }: { role: string }) {
   // Report range + order filter (default: the plan date only).
   const [rTo, setRTo] = useState('');
   const [rOrder, setROrder] = useState('');
+  // Page filter bar + board tab (user 04-12-2026): filters the New plan sections and the 4-tab table.
+  const [bf, setBf] = useState<BoardFilters>(NO_FILTERS);
+  const [boardTab, setBoardTab] = useState<BoardTab>('PLAN');
+  const allLots = opts?.lots ?? [];
+  const lots = useMemo(() => filterRows(allLots, bf), [allLots, bf]);
+  const drafts = useMemo(() => filterDrafts(opts?.draftBomRows ?? [], bf), [opts, bf]);
+  const planKeys = useMemo(() => new Set(lots.filter((r) => r.tab === 'PLAN').map((r) => r.sectionKey)), [lots]);
 
   const load = useCallback(() => {
     void planOptionsAction().then((r) => (r.success ? setOpts(r.data) : setMsg({ tone: 'red', text: r.error })));
@@ -100,17 +111,25 @@ export function DailyPlanPage({ role }: { role: string }) {
   };
 
   const setLine = (i: number, k: keyof Line, v: string) =>
-    setLines((ls) => ls.map((l, j) => (j !== i ? l : { ...l, [k]: v, ...(k === 'sectionKey' ? { barLengthMm: '' } : {}) })));
+    setLines((ls) => ls.map((l, j) => (j !== i ? l : { ...l, [k]: v, ...(k === 'sectionKey' ? { barLengthMm: '', orderId: undefined } : {}) })));
 
   const save = async () => {
-    const d = await run(savePlanAction({ planId: editing, date, lines: lines.filter((l) => l.sectionKey) }), (x) => `Draft ${x.planNo} saved.`);
+    const d = await run(savePlanAction({ planId: editing, date, lines: toSave(lines) }), (x) => `Draft ${x.planNo} saved.`);
     if (d) setEditing(d.planId);
   };
   const saveAndGenerate = async () => {
-    const d = await run(savePlanAction({ planId: editing, date, lines: lines.filter((l) => l.sectionKey) }), (x) => `Draft ${x.planNo} saved.`);
+    const d = await run(savePlanAction({ planId: editing, date, lines: toSave(lines) }), (x) => `Draft ${x.planNo} saved.`);
     if (!d) return;
     setEditing(d.planId);
     await run(generateCardsAction(d.planId), (x) => `${x.cards} card(s) generated for ${x.planNo}.${x.warnings.length ? ' ' + x.warnings.join(' ') : ''}${x.notes.length ? ' ' + x.notes.join(' ') : ''}`);
+  };
+  // "+ Add to today's plan" from a Plan now row: section, bar length (order's indented lengths) and bars pre-filled.
+  const addFromRow = (r: SmRow) => {
+    const sec = opts?.sections.find((x) => x.sectionKey === r.sectionKey);
+    const pf = planPrefill(r, barsForOrder(r.bars, r.indentedLengths), sec?.kgPerM ?? null);
+    const line: Line = { item: r.poNumber, sectionKey: r.sectionKey, barLengthMm: pf ? String(pf.barLengthMm) : '', qtyBars: pf ? String(pf.bars) : '', remarks: '', orderId: r.orderId };
+    setLines((ls) => [...ls.filter((l) => l.sectionKey), line]);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
   const edit = (p: PlanView) => {
     setEditing(p.id);
@@ -134,6 +153,7 @@ export function DailyPlanPage({ role }: { role: string }) {
 
       {tab === 'plan' && (
         <>
+          {opts && <PlanFilterBar rows={allLots} drafts={opts.draftBomRows ?? []} f={bf} setF={setBf} shown={lots.length + drafts.length} total={allLots.length + (opts.draftBomRows ?? []).length} />}
           {admin && (
             <section className="rounded border bg-white p-3">
               <h2 className="mb-2 font-semibold">{editing ? `Edit draft #${editing}` : 'New plan'} – {date}</h2>
@@ -147,21 +167,33 @@ export function DailyPlanPage({ role }: { role: string }) {
                     <div key={i} className="grid grid-cols-1 gap-2 rounded border border-slate-200 p-2 md:grid-cols-[1fr_1.5fr_1.3fr_0.6fr_1fr_auto]">
                       <input className={field} placeholder="Item (optional)" value={l.item} onChange={(e) => setLine(i, 'item', e.target.value)} />
                       <select className={field} value={l.sectionKey} onChange={(e) => setLine(i, 'sectionKey', e.target.value)}>
-                        <option value="">Section (open BOM balance)</option>
-                        {opts?.sections.map((x) => (
+                        <option value="">Section (Plan now – bars to plan from)</option>
+                        {opts?.sections.filter((x) => planKeys.has(x.sectionKey) || x.sectionKey === l.sectionKey).map((x) => (
                           <option key={x.sectionKey} value={x.sectionKey}>
                             {x.label} – {x.openPieces} pcs{x.openKg !== null ? ` / ${kg(x.openKg)} kg` : ''}
                           </option>
                         ))}
                       </select>
-                      <select className={field} value={l.barLengthMm} onChange={(e) => setLine(i, 'barLengthMm', e.target.value)} disabled={!s}>
-                        <option value="">Bar length (in stock / reserved)</option>
-                        {s?.bars.map((x) => (
-                          <option key={x.lengthMm} value={x.lengthMm} disabled={x.available <= 0}>
-                            {x.lengthMm} mm – {x.available} available ({x.source})
-                          </option>
-                        ))}
-                      </select>
+                      {(() => {
+                        const row = l.orderId ? allLots.find((r) => r.orderId === l.orderId && r.sectionKey === l.sectionKey) : null;
+                        const offered = row ? barsForOrder(row.bars, row.indentedLengths) : (s?.bars ?? []).filter((x) => x.available > 0);
+                        if (s && !offered.length)
+                          return (
+                            <span className="flex h-10 items-center text-xs font-semibold text-rose-700">
+                              No bar –&nbsp;<button className="underline" onClick={() => setBoardTab('MISSING')}>see Missing tab</button>
+                            </span>
+                          );
+                        return (
+                          <select className={field} value={l.barLengthMm} onChange={(e) => setLine(i, 'barLengthMm', e.target.value)} disabled={!s}>
+                            <option value="">{row ? `Bar length (indented for ${row.poNumber})` : 'Bar length (in stock / reserved)'}</option>
+                            {offered.map((x) => (
+                              <option key={x.lengthMm} value={x.lengthMm}>
+                                {x.lengthMm} mm – {x.available} available ({x.source})
+                              </option>
+                            ))}
+                          </select>
+                        );
+                      })()}
                       <input className={field} inputMode="numeric" placeholder="Bars" value={l.qtyBars} onChange={(e) => setLine(i, 'qtyBars', e.target.value.replace(/\D/g, ''))} />
                       <input className={field} placeholder="Remarks" value={l.remarks} onChange={(e) => setLine(i, 'remarks', e.target.value)} />
                       <button className={`${btn} bg-slate-100`} onClick={() => setLines((ls) => (ls.length > 1 ? ls.filter((_, j) => j !== i) : [{ ...EMPTY }]))}>✕</button>
@@ -184,31 +216,20 @@ export function DailyPlanPage({ role }: { role: string }) {
                 <button className={`${btn} bg-blue-600 text-white`} disabled={busy} onClick={saveAndGenerate}>Generate cards</button>
                 {editing && <button className={`${btn} bg-slate-100`} onClick={() => (setEditing(null), setLines([{ ...EMPTY }]))}>New plan</button>}
               </div>
-              {!!opts?.draftBoms.length && <p className="mt-2 text-xs text-slate-500">Not planned (BOM still draft, to be validated): {opts.draftBoms.join(', ')}</p>}
             </section>
           )}
 
-          {opts && opts.stockMissing.length > 0 && (
-            <section className="rounded border border-rose-200 bg-rose-50 p-3 text-sm">
-              <div className="mb-1 flex flex-wrap items-center gap-2">
-                <h2 className="mr-auto font-semibold text-rose-900">Stock missing – {opts.stockMissing.length} section(s) with open BOM balance and no bar to plan from</h2>
-                <a className="rounded bg-rose-600 px-3 py-1 text-xs font-semibold text-white" href="/planning/indent">Raise indent →</a>
-              </div>
-              <table className="w-full text-xs">
-                <thead className="text-left text-rose-800"><tr><th className="p-1">Section</th><th>Open pcs</th><th>Open kg</th><th>Why</th><th>Orders (raise the indent from the order)</th></tr></thead>
-                <tbody>
-                  {opts.stockMissing.map((m) => (
-                    <tr key={m.sectionKey} className="border-t border-rose-200 align-top">
-                      <td className="p-1 font-semibold">{m.label}</td>
-                      <td>{m.openPieces}</td>
-                      <td>{kg(m.openKg)}</td>
-                      <td>{m.reason === 'NO_STOCK' ? 'No bar in store / accepted lots' : 'All bars already on open plans'}</td>
-                      <td>{m.orders.map((o) => <a key={o.orderId} className="mr-2 text-blue-700 underline" href={`/orders/${o.orderId}`}>{o.poNumber}</a>)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </section>
+          {opts && (
+            <PlanTabs
+              rows={lots}
+              drafts={drafts}
+              tab={boardTab}
+              setTab={setBoardTab}
+              admin={admin}
+              vendorChoices={opts.vendorChoices ?? []}
+              onAdd={addFromRow}
+              onVendorChanged={(text, ok) => setMsg({ tone: ok ? 'green' : 'red', text })}
+            />
           )}
 
           {opts && opts.priorities.length > 0 && (

@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { mapManualEntryAction, unmappedEntriesAction } from '@/app/actions/dailyPlan';
+import { autoMapEntriesAction, mapManualEntryAction, unmappedEntriesAction } from '@/app/actions/dailyPlan';
 import { can } from '@/lib/auth/permissions';
 import type { UnmappedEntry } from '../dailyPlanTypes';
 
@@ -33,6 +33,21 @@ export function MapEntriesPage({ role, showOldEntries = true }: { role: string; 
     <div className="mx-auto max-w-6xl space-y-3 p-3 text-slate-900">
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="mr-auto text-xl font-bold">Manual entries – to be mapped ({rows.length})</h1>
+        {rows.length > 0 && (
+          <button
+            className="h-9 rounded bg-blue-600 px-3 text-sm font-semibold text-white disabled:opacity-50"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              const r = await autoMapEntriesAction();
+              setBusy(false);
+              setMsg(r.success ? { ok: true, text: `Auto-mapped ${r.data.mapped}; ${r.data.left} left for a decision.${r.data.notes.length ? ` ${r.data.notes.slice(0, 6).join(' ')}` : ''}` } : { ok: false, text: r.error });
+              load();
+            }}
+          >
+            Auto-map all confident
+          </button>
+        )}
         <a className="text-sm text-blue-700 underline" href="/production/daily">Production Entry</a>
         <a className="text-sm text-blue-700 underline" href="/production/daily/list">Entry list</a>
         {showOldEntries && <a className="text-sm text-blue-700 underline" href="/production/daily/old">Earlier entries (own mapping)</a>}

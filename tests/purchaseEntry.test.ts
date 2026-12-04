@@ -28,3 +28,12 @@ test('order sequence: same section + indented length on two orders – the order
   const m = mapReceivedRows('FLAT_75X6', [{ lengthMm: 5520, pcs: 12 }], [a, b], 30, rank);
   assert.deepEqual(m.rows.map((r) => [r.lineId, r.nos]), [[20, 10], [21, 2]]);
 });
+
+import { weighCheck } from '../src/lib/stores/inward';
+test('incoming weight averaged to kg/m and checked against the standard', () => {
+  const w = weighCheck([{ lengthMm: 6000, pcs: 10, actualKg: 228 }, { lengthMm: 5000, pcs: 2, actualKg: 38 }], 3.77, 2);
+  assert.equal(w.metres, 70);
+  assert.equal(w.avgKgPerM, 3.8);
+  assert.equal(w.ok, true);
+  assert.equal(weighCheck([{ lengthMm: 6000, pcs: 10, actualKg: 240 }], 3.77, 2).ok, false);
+});

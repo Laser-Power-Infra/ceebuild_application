@@ -76,7 +76,7 @@ export async function savePurchaseEntryForm(fd: FormData) {
     const n = (v: unknown) => Number(String(v ?? '').replace(/,/g, '')) || 0;
     const rows = Object.keys(i)
       .filter((k) => k.startsWith('pcs_'))
-      .map((k) => ({ lengthMm: n(i[`len_${k.slice(4)}`]), pcs: n(i[k]) }))
+      .map((k) => ({ lengthMm: n(i[`len_${k.slice(4)}`]), pcs: n(i[k]), actualKg: n(i[`kg_${k.slice(4)}`]) || null }))
       .filter((r) => r.lengthMm || r.pcs);
     const tc = f.get('tc');
     const inv = f.get('invoice');
@@ -87,22 +87,40 @@ export async function savePurchaseEntryForm(fd: FormData) {
 /** Factory entry stage tab: pcs done today on one card line + stage (production_entries through saveEntry). */
 export async function saveStageEntryForm(fd: FormData) {
   await run(fd, rolesWith('production.edit'), async (u, i) => {
-    // User 04-12-2026: a sample check is mandatory with every stage entry – actual measured values (never
-    // auto-filled) + OK / Not OK; Not OK raises an NCR to Puja.
-    const sample = String(i.sampleValues ?? '').trim().slice(0, 300);
-    const result = String(i.sampleResult ?? '');
-    if (!sample) throw new UserError('Enter the sample check: actual measured value(s) of the sampled piece(s).');
-    if (result !== 'OK' && result !== 'FAIL') throw new UserError('Choose the sample result: OK or Not OK.');
-    const { saveEntry } = await import('@/modules/production/server/dailyPlan');
-    await saveEntry({ cardLineId: i.cardLineId, machineId: i.machineId, operation: i.operation, qty: i.qty, operatorName: u.name, remark: `Sample check: ${sample} – ${result === 'OK' ? 'OK' : 'NOT OK'}` }, u);
-    if (result === 'FAIL') {
-      const { prisma } = await import('@/lib/prisma');
-      const { raiseNcr } = await import('@/modules/qa/server/phase2');
-      const l = await prisma.planCardLine.findUnique({ where: { id: Number(i.cardLineId) }, select: { orderId: true, markNo: true, cardNo: true } });
-      if (l) await raiseNcr(l.orderId, { lotType: 'ORDER', markNo: l.markNo, stage: String(i.operation ?? '').slice(0, 40), defect: `Stage sample check NOT OK on card ${l.cardNo}, mark ${l.markNo}, ${i.operation}: measured ${sample}` }, u);
-      return `Saved ${i.qty} pcs. Sample NOT OK – NCR raised to Puja.`;
+    // User 04-12-2026: a sample check is mandatory with every stage entry – the sampled piece's measured LENGTH (never
+    // auto-filled) against the cut length (Costing Master BOM_CHECK LEN_TOL_MM) + OK / Not OK; the piece weight is
+    // calculated from the actual kg/m weighed at incoming (05-12). Not OK or out of tolerance raises an NCR to Puja.
+    const lengthMm = Number(i.sampleLengthMm);
+    const userResult = String(i.sampleResult ?? '');
+    if (!(lengthMm > 0)) throw new UserError('Enter the sample check: measured length (mm) of the sampled piece.');
+    if (userResult !== 'OK' && userResult !== 'FAIL') throw new UserError('Choose the sample result: OK or Not OK.');
+    // Pop-up form (user 04-12-2026) sends one "line" value: cardLineId|machineId|operation.
+    if (i.line && !i.cardLineId) {
+      const [cl, m, op] = String(i.line).split('|');
+      Object.assign(i, { cardLineId: cl, machineId: m, operation: op });
     }
-    return `Saved ${i.qty} pcs, sample OK.`;
+    const { prisma } = await import('@/lib/prisma');
+    const { sampleCheck } = await import('@/lib/planning/sampleCheck');
+    const { pickRate } = await import('@/lib/costing/calc');
+    const { allRates } = await import('@/modules/costing/server/master');
+    const line = await prisma.planCardLine.findUnique({ where: { id: Number(i.cardLineId) }, select: { orderId: true, markNo: true, cardNo: true, cutLengthMm: true, unitWtKg: true, card: { select: { sectionKey: true } } } });
+    if (!line) throw new UserError('Card line not found.');
+    // Piece weight = cut length × the order's actual average kg/m of the section (weighed at incoming), else standard.
+    const { sectionKgPerM } = await import('@/modules/production/server/dailyPlan');
+    const kpm = await sectionKgPerM(line.orderId, line.card.sectionKey).catch(() => ({ kgPerM: null, basis: null }));
+    const pieceKg = kpm.kgPerM ? Math.round(((line.cutLengthMm * kpm.kgPerM) / 1000) * 1000) / 1000 : line.unitWtKg ? Number(line.unitWtKg) : null;
+    const today = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
+    const rates = await allRates().catch(() => []);
+    const tol = (subject: string) => pickRate(rates, 'BOM_CHECK', subject, today, false)?.value ?? null;
+    const sc = sampleCheck({ lengthMm, weightKg: null, weightBasis: kpm.basis === 'ACTUAL' ? `actual ${kpm.kgPerM} kg/m at incoming` : kpm.basis === 'STANDARD' ? `standard ${kpm.kgPerM} kg/m` : null, stdLengthMm: line.cutLengthMm || null, stdWeightKg: pieceKg, lenTolMm: tol('LEN_TOL_MM'), wtTolPct: tol('WT_TOL_PCT'), userResult, other: String(i.sampleOther ?? '').slice(0, 200) });
+    const { saveEntry } = await import('@/modules/production/server/dailyPlan');
+    await saveEntry({ cardLineId: i.cardLineId, machineId: i.machineId, operation: i.operation, qty: i.qty, operatorName: u.name, remark: sc.text.slice(0, 1000) }, u);
+    if (sc.result === 'FAIL') {
+      const { raiseNcr } = await import('@/modules/qa/server/phase2');
+      await raiseNcr(line.orderId, { lotType: 'ORDER', markNo: line.markNo, stage: String(i.operation ?? '').slice(0, 40), defect: `Stage sample check NOT OK on card ${line.cardNo}, mark ${line.markNo}, ${i.operation}: ${sc.text}`.slice(0, 1000) }, u);
+      return `Saved ${i.qty} pcs. ${sc.text} – NCR raised to Puja.`;
+    }
+    return `Saved ${i.qty} pcs. ${sc.text}`;
   });
 }
 // ---------------------------------------------------------------- physical stock (factory, user 04-12-2026)
@@ -429,5 +447,18 @@ export async function saveAttendanceForm(fd: FormData) {
   await run(fd, rolesWith('stock.edit'), async (u, i) => {
     const { saveAttendance } = await import('@/modules/factory/server/attendance');
     return saveAttendance(i as Record<string, string>, u);
+  });
+}
+
+/** Admin: delete a trial receipt and reverse what it added; the typed receipt no. must match (user 04-12-2026). */
+export async function deleteTrialReceiptForm(fd: FormData) {
+  await run(fd, ADMIN, async (u, i) => {
+    const { deleteReceipt, receiptDeletePreview } = await import('@/modules/rm/server/receipts');
+    const p = await receiptDeletePreview(id(i.receiptId));
+    if (String(i.confirmNo ?? '').trim().toUpperCase() !== p.receiptNo.toUpperCase()) throw new UserError(`Type the receipt no. ${p.receiptNo} exactly to confirm.`);
+    if (p.blocked) throw new UserError(`Receipt ${p.receiptNo} is in use (${p.blocked}) – it cannot be deleted.`);
+    const r = await deleteReceipt(p.id, u);
+    const x = r.reversed;
+    return `Receipt ${r.receiptNo} deleted (PO ${p.poNumber}): ${x.lots} lot(s) / ${x.bars} bar(s) out of stock and indent mapping, ${x.tcDocs} TC doc(s) / ${x.heats} heat(s), ${x.nabl} TC-pending flag, ${x.checks} check(s), ${x.notice} vendor notice, ${x.messagesCancelled} unsent message(s) cancelled${x.messagesAlreadySent ? `, ${x.messagesAlreadySent} message(s) already sent (kept)` : ''}.${r.note ? ` ${r.note}` : ' Reservation re-run.'}`;
   });
 }

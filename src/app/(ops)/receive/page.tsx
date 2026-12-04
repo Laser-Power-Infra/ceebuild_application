@@ -18,6 +18,8 @@ import { ENTRY_RIGHTS } from '@/lib/factory/entryRights';
 import { barsUsedByEntries, hoOrderList, OPENING_STOCK_DATE, physicalStockView } from '@/modules/satya/server/physicalStock';
 import { barsUsedForm } from '@/app/actions/stores';
 import { btn, field, Msg } from '@/modules/stores/ui/kit';
+import { AddEntryDialog } from '@/components/hub/AddEntryDialog';
+import { deleteTrialReceiptForm } from '@/app/actions/stores';
 import { Screen, PageHead, Card, Tbl, Chip, Lnk, PBar } from '@/components/hub/ui';
 
 export const metadata = { title: 'Factory entry · Ceebuild' };
@@ -49,6 +51,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
   const user = await getSessionUser().catch(() => null);
   const { lang, role: hubRole } = await hubContext(user);
   const mgmt = hubRole !== 'production';
+  const isAdmin = user?.role === 'Admin';
   const edit = can(await currentRole(), 'receipt.edit');
   const tab: Tab = (['enter', 'check', 'tc', 'history'] as const).includes(sp.tab as Tab) ? (sp.tab as Tab) : 'enter';
   // User 04-12-2026: Satya's first tab = indent approval (draft indents, line by line), then purchase entry.
@@ -123,12 +126,6 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
     people: ['Who does what', 'कौन क्या करेगा'],
     audit: ['Who entered what', 'किसने क्या भरा'],
   };
-  const sub = (t: Tab, label: string, n?: number) => (
-    <Link key={t} aria-selected={tab === t} href={`/receive?home=purchase&tab=${t}`}>
-      {label}
-      {n !== undefined ? ` (${n})` : ''}
-    </Link>
-  );
 
   return (
     <Screen>
@@ -312,9 +309,50 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
               </Link>
             ))}
           </div>
+          {stage.ops.length > 0 && (
+            <div style={{ marginBottom: 10 }}>
+              <AddEntryDialog title={`${tr(lang, stage.en, stage.hi)} – ${tr(lang, 'add entry', 'एंट्री जोड़ें')}`} label={`+ ${tr(lang, 'Add entry', 'एंट्री जोड़ें')} – ${tr(lang, stage.en, stage.hi)}`}>
+                {stageLines.some((l) => l.ready > 0) ? (
+                  <form action={saveStageEntryForm} className="grid gap-3">
+                    <input type="hidden" name="_back" value={`/receive?home=production&stage=${stage.key}`} />
+                    <label className="text-sm">{tr(lang, 'Order · mark · section × length (pieces ready)', 'ऑर्डर · मार्क · सेक्शन (तैयार पीस)')}
+                      <select name="line" required defaultValue="" className={`${field} w-full`}>
+                        <option value="" disabled>{tr(lang, 'Pick the line', 'लाइन चुनें')}</option>
+                        {stageLines.filter((l) => l.ready > 0).map((l) => (
+                          <option key={`${l.cardLineId}-${l.operation}`} value={`${l.cardLineId}|${l.machineId ?? ''}|${l.operation}`}>
+                            {l.poNumber} · {l.partCode ? `${l.partCode} ` : ''}{l.markNo} · {l.sectionLabel} × {l.cutLengthMm} · {tr(lang, 'ready', 'तैयार')} {l.ready} ({l.cardNo})
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="text-sm">{tr(lang, 'Pieces done', 'पीस हुए')}
+                      <input name="qty" type="number" min={1} required className={`${field} w-full`} />
+                    </label>
+                    <label className="text-sm">{tr(lang, 'Sample length – measured (mm)', 'सैंपल लंबाई – नापी (mm)')}
+                      <input name="sampleLengthMm" type="number" min={1} step="1" required className={`${field} w-full`} />
+                    </label>
+                    <label className="text-sm">{tr(lang, 'Other checks (optional: hole dia, pitch, bend …)', 'अन्य जाँच (वैकल्पिक)')}
+                      <input name="sampleOther" className={`${field} w-full`} placeholder={tr(lang, 'e.g. hole 18.1 mm, pitch 60', 'जैसे होल 18.1 mm')} />
+                    </label>
+                    <label className="text-sm">{tr(lang, 'Sample result', 'सैंपल रिज़ल्ट')}
+                      <select name="sampleResult" required defaultValue="" className={`${field} w-full`}>
+                        <option value="" disabled>{tr(lang, 'Choose', 'चुनें')}</option>
+                        <option value="OK">OK</option>
+                        <option value="FAIL">{tr(lang, 'Not OK (NCR to Puja)', 'ठीक नहीं (NCR)')}</option>
+                      </select>
+                    </label>
+                    <button className={btn}>{tr(lang, 'Save entry', 'एंट्री सेव करें')}</button>
+                    <p className="small muted" style={{ margin: 0 }}>{tr(lang, 'Not more than the pieces ready at this stage; the app books it to the order and part.', 'तैयार पीस से ज़्यादा नहीं।')}</p>
+                  </form>
+                ) : (
+                  <p className="small muted">{tr(lang, 'No pieces ready for this stage right now – the previous stage has to be entered first.', 'इस स्टेज के लिए अभी कोई पीस तैयार नहीं।')}</p>
+                )}
+              </AddEntryDialog>
+            </div>
+          )}
           <Card title={`${tr(lang, stage.en, stage.hi)} · ${tr(lang, 'pcs done today', 'आज के पीस')}`} icon="plan">
             <Tbl
-              head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Part / mark', 'पार्ट / मार्क'), tr(lang, 'Section × length', 'सेक्शन × लंबाई'), tr(lang, 'Planned', 'प्लान'), tr(lang, 'Done', 'हुआ'), tr(lang, 'Ready now', 'अभी तैयार'), tr(lang, 'Pcs today + sample check', 'आज के पीस + सैंपल जाँच')]}
+              head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Part / mark', 'पार्ट / मार्क'), tr(lang, 'Section × length', 'सेक्शन × लंबाई'), tr(lang, 'Planned', 'प्लान'), tr(lang, 'Done', 'हुआ'), tr(lang, 'Ready now', 'अभी तैयार'), tr(lang, 'Pcs today + sample length check', 'आज के पीस + सैंपल लंबाई जाँच')]}
               rows={stageLines.map((l) => [
                 l.poNumber,
                 <span key="m">{l.partCode ? <b>{l.partCode}</b> : null} {l.partNo ?? ''} {l.markNo}<div className="small muted">{l.cardNo}</div></span>,
@@ -329,7 +367,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
                     <input type="hidden" name="machineId" value={l.machineId ?? ''} />
                     <input type="hidden" name="operation" value={l.operation} />
                     <input name="qty" type="number" min={1} max={l.ready} required placeholder={tr(lang, 'pcs', 'पीस')} className={`${field} w-20`} />
-                    <input name="sampleValues" required placeholder={tr(lang, 'Sample: measured value(s)', 'सैंपल: नापी वैल्यू')} className={`${field} w-44`} />
+                    <input name="sampleLengthMm" type="number" min={1} step="1" required placeholder={tr(lang, `Sample length mm (std ${l.cutLengthMm})`, `सैंपल लंबाई (${l.cutLengthMm})`)} className={`${field} w-40`} />
                     <select name="sampleResult" required defaultValue="" className={field}>
                       <option value="" disabled>{tr(lang, 'Sample result', 'सैंपल रिज़ल्ट')}</option>
                       <option value="OK">OK</option>
@@ -349,7 +387,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
               rows={stageEntries.map((e) => [fmtAt(e.at), e.by ?? '–', e.operation, e.qty, e.cardNo ?? '–', e.mapping, e.remark ?? '–'])}
               empty={tr(lang, 'No entries yet for this stage.', 'इस स्टेज की कोई एंट्री नहीं।')}
             />
-            <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Enter only the pieces done today with the sample check (actual measured values – never copied). A stage cannot take more than the previous stage has made; the app books it to the order and part. Sample Not OK = NCR to Puja.', 'सिर्फ़ आज के पीस भरें। पिछली स्टेज से ज़्यादा नहीं; ऑर्डर और पार्ट में ऐप ख़ुद जोड़ेगा।')}</p>
+            <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Enter only the pieces done today with the sample check: measured length of the sampled piece (never copied), checked against the cut length (Costing Master tolerance); the weight is calculated from the actual kg/m weighed at incoming. A stage cannot take more than the previous stage has made; the app books it to the order and part. Sample Not OK = NCR to Puja.', 'सिर्फ़ आज के पीस भरें। पिछली स्टेज से ज़्यादा नहीं; ऑर्डर और पार्ट में ऐप ख़ुद जोड़ेगा।')}</p>
           </Card>
         </>
       )}
@@ -500,11 +538,20 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
         </Card>
       )}
       {home === 'purchase' && (<>
-      <div className="tabs cb-pagetabs" style={{ marginBottom: 12 }}>
-        {sub('enter', tr(lang, 'Enter receipt', 'एंट्री करें'))}
-        {sub('check', tr(lang, 'Length check', 'लंबाई जाँच'), badLen)}
-        {sub('tc', tr(lang, 'TC pending', 'TC बाकी'), tcPending.length)}
-        {sub('history', tr(lang, 'Received (history)', 'आया हुआ माल'), recent.length)}
+      {/* User 05-12-2026: Length check and TC pending are tiles on Material inwards pending (no separate tabs). */}
+      <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fill,minmax(170px,1fr))', gap: 10, marginBottom: 12 }}>
+        {([
+          ['enter', tr(lang, 'Material inwards pending', 'माल आना बाकी'), vendors.reduce((t, v) => t + v.sections.length, 0), tr(lang, 'section(s) on order', 'सेक्शन ऑर्डर पर'), '#1d4ed8'],
+          ['check', tr(lang, 'Length check', 'लंबाई जाँच'), badLen, tr(lang, 'row(s) outside tolerance', 'टॉलरेंस से बाहर'), badLen ? '#b91c1c' : '#475569'],
+          ['tc', tr(lang, 'TC pending', 'TC बाकी'), tcPending.length, tr(lang, 'receipt(s) without TC', 'बिना TC'), tcPending.length ? '#b45309' : '#475569'],
+          ['history', tr(lang, 'Received (history)', 'आया हुआ माल'), recent.length, tr(lang, 'recent receipts', 'हाल की रसीदें'), '#0f766e'],
+        ] as const).map(([t, label, n, sub2, color]) => (
+          <Link key={t} href={`/receive?home=purchase&tab=${t}`} className="rounded-xl p-3 text-white" style={{ background: color, outline: tab === t ? '3px solid #0f172a' : 'none', textDecoration: 'none' }}>
+            <div style={{ fontWeight: 700, fontSize: 14 }}>{label}</div>
+            <div style={{ fontSize: 26, fontWeight: 800 }}>{n}</div>
+            <div style={{ fontSize: 12, opacity: 0.9 }}>{sub2}</div>
+          </Link>
+        ))}
       </div>
 
       {tab === 'enter' && (
@@ -532,8 +579,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
           {vendor && !section && (
             <div style={{ marginTop: 12 }}>
               <Tbl
-                head={[tr(lang, 'On order to this party: section / item', 'इस पार्टी को ऑर्डर: सेक्शन'), tr(lang, 'Length mm', 'लंबाई'), tr(lang, 'Indent', 'इंडेंट'), tr(lang, 'Ordered', 'ऑर्डर'), tr(lang, 'Received', 'आया'), tr(lang, 'Balance', 'बाकी')]}
-                rows={vendor.onOrder.map((o) => [o.sectionLabel, o.lengthMm, o.indentNo, o.ordered, o.received, <b key="b">{o.balance}</b>])}
+                head={[tr(lang, 'On order to this party: section / item', 'इस पार्टी को ऑर्डर: सेक्शन'), tr(lang, 'Length mm', 'लंबाई'), tr(lang, 'Indent', 'इंडेंट'), tr(lang, 'Ordered', 'ऑर्डर'), tr(lang, 'Received', 'आया'), tr(lang, 'Balance', 'बाकी'), tr(lang, 'Order placed (basis)', 'ऑर्डर का आधार')]}
+                rows={vendor.onOrder.map((o) => [o.sectionLabel, o.lengthMm, o.indentNo, o.ordered, o.received, <b key="b">{o.balance}</b>, <span key="s" className="small">{o.basis}</span>])}
                 empty="–"
               />
             </div>
@@ -549,10 +596,11 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
                 {tr(lang, 'Indented lengths', 'इंडेंट लंबाई')}: {section.lengths.map((l) => `${l} mm`).join(', ')} · {tr(lang, 'balance', 'बाकी')} {section.balance} {tr(lang, 'pcs', 'पीस')} · {tr(lang, 'tolerance', 'टॉलरेंस')} +0 / +{tol} mm
               </p>
               <Tbl
-                head={[tr(lang, '3. Length received (mm)', '3. आई लंबाई (mm)'), tr(lang, 'No. of pieces', 'पीस')]}
+                head={[tr(lang, '3. Length received (mm)', '3. आई लंबाई (mm)'), tr(lang, 'No. of pieces', 'पीस'), tr(lang, 'Actual weight (kg, weighed)', 'असली वज़न (kg, तौला)')]}
                 rows={Array.from({ length: ROWS }, (_, n) => [
                   <input key="l" name={`len_${n}`} type="number" min={100} max={20000} placeholder={String(section.lengths[0] ?? 6000)} className={`${field} w-32`} />,
                   <input key="p" name={`pcs_${n}`} type="number" min={1} className={`${field} w-24`} />,
+                  <input key="k" name={`kg_${n}`} type="number" min={0.001} step="0.001" className={`${field} w-28`} />,
                 ])}
               />
               <div className="flex flex-wrap items-center gap-3">
@@ -604,8 +652,27 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
       {tab === 'history' && (
         <Card title={tr(lang, 'Received (history)', 'आया हुआ माल')} icon="stock">
           <Tbl
-            head={[tr(lang, 'Receipt', 'रसीद'), tr(lang, 'Party', 'पार्टी'), tr(lang, 'Section × length × pcs', 'सेक्शन × लंबाई × पीस')]}
-            rows={recent.map((r) => [r.receiptNo, r.supplier ?? '–', r.lots.map((l) => `${l.sectionLabel ?? l.sectionKey} × ${l.measuredLengthMm} × ${l.nos}`).join('; ')])}
+            head={[tr(lang, 'Receipt', 'रसीद'), tr(lang, 'Party', 'पार्टी'), tr(lang, 'Section × length × pcs', 'सेक्शन × लंबाई × पीस'), ...(isAdmin ? [''] : [])]}
+            rows={recent.map((r) => [
+              r.receiptNo,
+              r.supplier ?? '–',
+              r.lots.map((l) => `${l.sectionLabel ?? l.sectionKey} × ${l.measuredLengthMm} × ${l.nos}`).join('; '),
+              ...(isAdmin
+                ? [
+                    // Admin: delete a trial receipt and reverse what it added (user 04-12-2026); typed receipt no. = confirmation.
+                    <details key="d">
+                      <summary className="small" style={{ color: 'var(--bad)', cursor: 'pointer' }}>{tr(lang, 'Delete trial receipt', 'ट्रायल रसीद हटाएँ')}</summary>
+                      <form action={deleteTrialReceiptForm} className="flex flex-wrap gap-1" style={{ marginTop: 4 }}>
+                        <input type="hidden" name="_back" value="/receive?home=purchase&tab=history" />
+                        <input type="hidden" name="receiptId" value={r.id} />
+                        <input name="confirmNo" required placeholder={`Type ${r.receiptNo} to confirm`} className={`${field} w-48`} />
+                        <button className={btn} style={{ background: 'var(--bad)', color: '#fff' }}>{tr(lang, 'Delete + reverse', 'हटाएँ')}</button>
+                      </form>
+                      <p className="small muted" style={{ margin: '4px 0 0', maxWidth: 360 }}>{tr(lang, 'Removes this receipt only, with its lots (stock + indent mapping), TC documents / heats, TC-pending flag, checks, vendor notice and unsent receipt note; the order’s bar reservation is re-run. Refused if its lots have QA records or NCRs. Cannot be undone – kept in the audit log.', 'सिर्फ़ यही रसीद हटेगी।')}</p>
+                    </details>,
+                  ]
+                : []),
+            ])}
             empty={tr(lang, 'No receipts yet.', 'अभी कोई एंट्री नहीं।')}
           />
         </Card>

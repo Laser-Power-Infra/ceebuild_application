@@ -2,6 +2,23 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Add-entry pop-ups, job-work material picker, sample length + weight, auto-mapping, pending receipts basis, trial receipt reversal
+
+- Production entry: every sub-screen has "+ Add entry" (pop-up). In-house stages: pick the line (pieces ready), pcs, sample check. Rework: the add form is the pop-up. Fabrication and galvanising job work: pane on the page + pop-up with the material live to send out / receive back – searchable multi-select list with pcs per row (blank row when nothing is live); galvanising saves one challan per order (4.1 release and IN ≤ OUT checked as before).
+- Sample check = measured LENGTH (mm) and WEIGHT (kg) of the sampled piece (+ optional other checks) against the mark's cut length and piece weight; tolerances from Costing Master BOM_CHECK LEN_TOL_MM / WT_TOL_PCT; short length (no negative tolerance), over tolerance or "Not OK" = NCR to Puja. Working kept on the entry.
+- Manual ("to be mapped") entries are auto-mapped in the backend when one confident match exists (same order card line with mark + length, else the single BOM line); "Auto-map all confident" on /production/daily/map for the backlog. Entries book production only – never billing, costing or money.
+- Purchase entry pending receipts (never dependent on Tally): indent lines with a PO no., "Ordered to" marked in the office / admin (draft indents too), an order mail naming the indent, or routed by rule; local purchases (Avirup / Pandeyji) show for whichever party delivers. New column "Order placed (basis)".
+- Admin "Delete trial receipt" on Purchase entry → Received (history): type the receipt no. to confirm; reverses its lots (stock + indent mapping), TC docs / heats, TC-pending flag, checks, vendor notice, unsent receipt note, re-runs the reservation; refused when its lots have QA records / NCRs; snapshot in edit_logs. Also used by the order page's delete.
+- Zinc norm per galvaniser (server + migration 20261204190000, not applied; screens follow).
+
+## 2026-12-04 – Daily plan: one filter bar + one table with 4 tabs; chemical / mechanical tests as on date
+
+- Daily plan (/production/plan): one filter bar (Order, Client, Section type, Ordered to / proposed vendor, search, "x of y rows", Clear filters) filters the whole page. "New plan", "Not planned – BOM draft" and "Stock missing" are replaced by ONE table with 4 tabs (counts + kg): Plan now (bars available; "+ Add to today's plan" pre-fills section, bar length from the order's indented lengths, bars to cover the open kg), Ordered – awaiting (indent no. / date, status, ordered to + PO no. / date, expected date, View PO), Missing – raise indent (proposed vendor by the routing rule: Aanchal if quoted, below 2 MT Pandeyji, else last vendor, else Avirup; Admin can change it – saved per order + section), BOM not validated (Open BOM). Default sort: due date, then open kg; headers re-sort.
+- New plan box: section list = Plan now sections only; bar length = bars of the order's indented lengths; "No bar – see Missing tab" when none.
+- Migration 20261204180000_proposed_vendor_overrides (additive, not applied yet – Admin's vendor change says "not set up" until then).
+- Inspection → Chemical tests / Mechanical tests (separate links): provisional, from the open production cards as on date – section-wise pending, mark-wise pending, test results per heat (mill TC values until the in-house lab register exists).
+- Test: /production/plan as Admin – filter by order, switch tabs, "+ Add to today's plan"; /inspection?view=chem&by=mark.
+
 ## 2026-12-04 – Factory left panel = 8 main functions, Inspection hub, attendance, my tasks, drawing validation list
 
 - Left panel (Production): only the 8 main functions, each with its sub-functions nested in the panel and opening on the right: 1 Production entry (today on the floor, release cards, in-house stages, rework, fabrication job work, galvanising job work), 2 Stock (inwards pending, offcuts, assigned, unassigned, ready, semi-finished, checks), 3 Inspection (Internal TC, QAP, drawings, offer, report / signed copy, chemical / mechanical tests, instruments, calibration), 4 Others (stock other than RM, consumables MOQ, consumable indents, issue), 5 Maintenance (machines & job card, print), 6 Attendance & overtime, 7 Summary, 8 My pending tasks. On phones the pages keep their own tab rows. QC tab removed from production; duplicates removed from /plan.

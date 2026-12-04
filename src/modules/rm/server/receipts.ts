@@ -386,16 +386,73 @@ export async function updateLot(lotId: number, i: Input, user: AuthUser) {
   }, PLAN_TX);
 }
 
-/** Admin: delete a receipt with its lots. */
+/**
+ * Admin: delete a (trial) receipt and reverse what it added (user 04-12-2026): its lots (= the bars it put in stock and
+ * their indent-line mapping), TC documents + heats, TC / NABL status, lot reviews, incoming checks, vendor notice,
+ * lot grades and the unsent receipt-note messages; then the order's bar reservation is re-run. Refused when the lots
+ * already carry QA records or NCRs (real use). Everything removed is snapshotted in edit_logs. No other receipt is touched.
+ */
 export async function deleteReceipt(id: number, user: AuthUser) {
-  return prisma.$transaction(async (tx) => {
+  const out = await prisma.$transaction(async (tx) => {
     const r = await tx.rmReceipt.findUnique({ where: { id }, include: { lots: true } });
     if (!r) throw new UserError('Receipt not found.');
     await lockOrder(tx, r.orderId);
-    await tx.rmReceipt.delete({ where: { id } });
-    await audit(tx, user, 'rm_receipts', id, 'DELETED', r, null);
-    return { id };
+    const lotIds = r.lots.map((l) => l.id);
+    const [qa, ncr] = lotIds.length
+      ? await Promise.all([tx.qaRecord.count({ where: { lotType: 'RM_LOT', lotId: { in: lotIds } } }), tx.qaNcr.count({ where: { lotType: 'RM_LOT', lotId: { in: lotIds } } })])
+      : [0, 0];
+    if (qa || ncr) throw new UserError(`Receipt ${r.receiptNo} is in use (${qa} QA record(s), ${ncr} NCR(s) on its lots) – it cannot be deleted.`);
+    const tcDocs = await tx.rmTcDoc.findMany({ where: { receiptId: id }, include: { heats: true } });
+    const [nabl, checks, notice, reviews, grades, msgs] = await Promise.all([
+      tx.rmReceiptNabl.findUnique({ where: { receiptId: id } }),
+      tx.rmIncomingCheck.findMany({ where: { receiptId: id } }),
+      tx.vendorNotice.findUnique({ where: { receiptId: id } }),
+      lotIds.length ? tx.rmLotReview.findMany({ where: { lotId: { in: lotIds } } }) : Promise.resolve([]),
+      lotIds.length ? tx.stockLotGrade.findMany({ where: { lotType: 'RECEIPT', lotId: { in: lotIds } } }) : Promise.resolve([]),
+      tx.waOutbox.findMany({ where: { refTable: 'rm_receipts', refId: id } }),
+    ]);
+    if (lotIds.length) {
+      await tx.rmLotReview.deleteMany({ where: { lotId: { in: lotIds } } });
+      await tx.stockLotGrade.deleteMany({ where: { lotType: 'RECEIPT', lotId: { in: lotIds } } });
+    }
+    await tx.rmTcDoc.deleteMany({ where: { receiptId: id } }); // heats cascade
+    await tx.rmReceiptNabl.deleteMany({ where: { receiptId: id } });
+    await tx.rmIncomingCheck.deleteMany({ where: { receiptId: id } });
+    if (notice) await tx.vendorNotice.delete({ where: { id: notice.id } }); // items cascade
+    const unsent = msgs.filter((m) => !m.sentAt && m.status !== 'SENT' && m.status !== 'CANCELLED');
+    if (unsent.length) await tx.waOutbox.updateMany({ where: { id: { in: unsent.map((m) => m.id) } }, data: { status: 'CANCELLED' } });
+    await tx.rmReceipt.delete({ where: { id } }); // lots cascade (stock + indent-line mapping go with them)
+    await audit(tx, user, 'rm_receipts', id, 'DELETED (trial receipt reversed)', { receipt: r, tcDocs, nabl, checks, notice, reviews, grades, cancelledMessages: unsent.map((m) => m.id), sentMessages: msgs.filter((m) => m.sentAt || m.status === 'SENT').map((m) => m.id) }, null);
+    return {
+      id,
+      orderId: r.orderId,
+      receiptNo: r.receiptNo,
+      reversed: { lots: lotIds.length, bars: r.lots.reduce((t, l) => t + l.nos, 0), tcDocs: tcDocs.length, heats: tcDocs.reduce((t, d) => t + d.heats.length, 0), nabl: nabl ? 1 : 0, checks: checks.length, notice: notice ? 1 : 0, reviews: reviews.length, grades: grades.length, messagesCancelled: unsent.length, messagesAlreadySent: msgs.length - unsent.length - msgs.filter((m) => m.status === 'CANCELLED' && !m.sentAt).length },
+    };
   });
+  // Bars of the deleted lots leave the reservation: re-run the order's reservation (as after any lot change).
+  let note: string | null = null;
+  try {
+    const { generateProductionPlan } = await import('@/modules/production/server/jobs');
+    await generateProductionPlan(out.orderId, user, 'INCREMENTAL');
+  } catch (e) {
+    note = `Reservation not re-run: ${(e as Error).message}`;
+  }
+  return { ...out, note };
+}
+
+/** What deleting a receipt would reverse (shown before the Admin confirms). */
+export async function receiptDeletePreview(id: number) {
+  const r = await prisma.rmReceipt.findUnique({ where: { id }, include: { lots: true, order: { select: { poNumber: true } } } });
+  if (!r) throw new UserError('Receipt not found.');
+  const lotIds = r.lots.map((l) => l.id);
+  const [tc, nabl, qa, ncr] = await Promise.all([
+    prisma.rmTcDoc.count({ where: { receiptId: id } }),
+    prisma.rmReceiptNabl.count({ where: { receiptId: id } }),
+    lotIds.length ? prisma.qaRecord.count({ where: { lotType: 'RM_LOT', lotId: { in: lotIds } } }) : 0,
+    lotIds.length ? prisma.qaNcr.count({ where: { lotType: 'RM_LOT', lotId: { in: lotIds } } }) : 0,
+  ]);
+  return { id, receiptNo: r.receiptNo, date: day(r.receiptDate), supplier: r.supplier, poNumber: r.order.poNumber, lots: r.lots.map((l) => `${l.sectionLabel ?? l.sectionKey} × ${l.measuredLengthMm} × ${l.nos}`), tcDocs: tc, nabl, blocked: qa || ncr ? `${qa} QA record(s), ${ncr} NCR(s)` : null };
 }
 
 const n = (v: Prisma.Decimal | null) => (v === null ? null : v.toNumber());

@@ -157,3 +157,32 @@ export async function unmappedEntries(orderId: number | null): Promise<UnmappedE
     };
   });
 }
+
+/**
+ * Auto-map (user 04-12-2026: "entries given by Satya have not been mapped"): every "Other / Manual – to be mapped"
+ * entry with ONE confident match is mapped in the backend – a released card line of the same order with the same
+ * mark AND cut length (±1 mm), else the single BOM line of that mark + length. Anything ambiguous stays on the
+ * mapping screen with the reason. Mapping only books production to the order / mark (never money).
+ */
+export async function autoMapManualEntries(user: import('@/lib/auth/server').AuthUser, orderId: number | null = null): Promise<{ mapped: number; left: number; notes: string[] }> {
+  const rows = await unmappedEntries(orderId);
+  const { mapManualEntry } = await import('./dailyPlan');
+  let mapped = 0;
+  const notes: string[] = [];
+  for (const e of rows) {
+    const sure = e.cardLines.filter((c) => /\bmark\b/.test(c.why) && c.why.includes('length'));
+    const bom = e.bomLines.filter((b) => b.suggested);
+    const target = sure.length === 1 ? { cardLineId: sure[0].cardLineId } : !sure.length && bom.length === 1 ? { bomLineId: bom[0].bomLineId } : null;
+    if (!target) {
+      notes.push(`#${e.id}: ${sure.length > 1 ? `${sure.length} card lines match` : e.suggestion ?? 'no confident match'} – map by hand.`);
+      continue;
+    }
+    try {
+      await mapManualEntry({ entryId: e.id, ...target }, user);
+      mapped++;
+    } catch (err) {
+      notes.push(`#${e.id}: ${(err as Error).message}`);
+    }
+  }
+  return { mapped, left: rows.length - mapped, notes };
+}

@@ -13,6 +13,8 @@ import {
   setMarkOutsideAction,
   updateOutsideCardAction,
 } from '@/app/actions/outsideJob';
+import { AddEntryDialog } from '@/components/hub/AddEntryDialog';
+import { MaterialPicker, type PickRow } from '@/components/hub/MaterialPicker';
 import type { ChallanView, MarkOutsideRow, OutsideCardView, PartyBalance, ProcessRow } from '../types';
 
 // Outside job work (Puja 01-12-2026): threading is not done at Ceebuild. Threaded marks (foundation bolts,
@@ -65,12 +67,63 @@ export function OutsideJobPage({ canEdit, admin }: { canEdit: boolean; admin: bo
   };
 
   const cards = ov?.cards ?? [];
+  // "+ Add entry" pane / pop-up (user 04-12-2026): cards live for send-out / receive-back picked from a searchable
+  // multi-select list (pieces per card); one challan for all ticked cards.
+  const [popDir, setPopDir] = useState<'OUT' | 'IN'>('OUT');
+  const [pick, setPick] = useState<Record<string, string>>({});
+  const popSave = async () => {
+    const lines = Object.entries(pick).map(([cardId, v]) => ({ cardId: Number(cardId), qty: Number(v) })).filter((l) => l.qty > 0);
+    const d = await run(saveJobChallanAction({ direction: popDir, ...ch, lines }), (x) => `Challan ${x.challanNo} saved.`);
+    if (d) {
+      setPick({});
+      window.open(`/api/production/outside/pdf?challan=${d.id}`, '_blank');
+    }
+  };
+  const openCards = cards.filter((c) => c.status === 'OPEN');
+  const pickRows: PickRow[] = openCards
+    .map((c) => ({ c, avail: popDir === 'OUT' ? c.toSend : c.withParty }))
+    .filter((x) => x.avail > 0)
+    .map(({ c, avail }) => ({
+      key: String(c.id),
+      label: <><b>{c.poNumber}</b> · {c.markNo} · {c.cardNo}</>,
+      detail: [c.processLabel, c.partyName, c.sectionLabel && c.cutLengthMm ? `${c.sectionLabel} × ${c.cutLengthMm}` : c.sectionLabel, c.threadSize].filter(Boolean).join(' · '),
+      search: `${c.poNumber} ${c.markNo} ${c.cardNo} ${c.partyName} ${c.sectionLabel ?? ''}`,
+      available: avail,
+    }));
+  const entryForm = (
+    <div className="grid gap-3 text-sm">
+      <div className="flex flex-wrap gap-4">
+        <label><input type="radio" checked={popDir === 'OUT'} onChange={() => (setPopDir('OUT'), setPick({}))} /> Send out (cut, not yet sent)</label>
+        <label><input type="radio" checked={popDir === 'IN'} onChange={() => (setPopDir('IN'), setPick({}))} /> Received back (with the party)</label>
+      </div>
+      <MaterialPicker rows={pickRows} value={pick} onChange={setPick} availableLabel={popDir === 'OUT' ? 'Ready to send' : 'With party'} />
+      {canEdit && (
+        <div className="flex flex-wrap gap-2">
+          <input type="date" className={field} value={ch.date} onChange={(e) => setCh({ ...ch, date: e.target.value })} />
+          <input className={field} placeholder="Party challan no. (on return)" value={ch.partyRef} onChange={(e) => setCh({ ...ch, partyRef: e.target.value })} />
+          <input className={field} placeholder="Vehicle no." value={ch.vehicleNo} onChange={(e) => setCh({ ...ch, vehicleNo: e.target.value })} />
+          <input className={field} placeholder="Remarks" value={ch.remarks} onChange={(e) => setCh({ ...ch, remarks: e.target.value })} />
+          <button className={`${btn} bg-blue-600 text-white`} disabled={busy || !Object.values(pick).some((v) => Number(v) > 0)} onClick={() => void popSave()}>Save {popDir === 'OUT' ? 'send-out challan' : 'received-back count'}</button>
+        </div>
+      )}
+      <p className="text-xs text-slate-600">One challan for all ticked cards (one party per challan). Send out: not more than cut. Received back: tick the fit check on the return line before the next stage.</p>
+    </div>
+  );
   return (
     <div className="space-y-3 p-3 text-slate-900">
       <div className="flex flex-wrap items-baseline gap-3">
         <h1 className="text-xl font-bold">Outside job work</h1>
+        {canEdit && (
+          <AddEntryDialog title="Fabrication job work – add entry" label="+ Add entry – job work">
+            {entryForm}
+          </AddEntryDialog>
+        )}
         <span className="text-xs text-slate-600">Threading at G.M. Dalui (Wasim) after cutting · challan out / in · count + thread fit check before the next stage · galvanising stays on the order&apos;s galvanising challans</span>
       </div>
+      <section className="rounded-lg border border-slate-200 bg-white p-3">
+        <h2 className="mb-2 text-sm font-bold">Fabrication job work – material live to send out / receive back</h2>
+        {entryForm}
+      </section>
       <div className="flex gap-1 border-b">
         {(['cards', 'new', 'marks', 'challans', ...(admin ? ['master'] : [])] as const).map((t) => (
           <button key={t} className={`px-3 py-2 text-sm font-semibold ${tab === t ? 'border-b-2 border-blue-600 text-blue-700' : 'text-slate-600'}`} onClick={() => setTab(t as typeof tab)}>

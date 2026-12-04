@@ -28,6 +28,7 @@ import { MANUAL_LABEL } from '@/lib/planning/dailyEntry';
 import { CUT_STAGES, entryUrl, markStages, orderRoute, parseRouteEdit, PRIORITY_LABEL, readyQty, stageLabel, STAGE_ORDER, stockMissing } from '@/lib/planning/prodStages';
 import { orderPriorities, priorityRows, type OrderPriority } from './priority';
 import { markGates } from '@/modules/drawingValidation/server/service';
+import { stockMissingRows, type SmLot } from './stockMissing';
 import type { BarStock, CardLineView, CardView, DayReport, EntryLine, EntryMachine, ExceptionRow, MarkStageRow, PlanOptions, PlanSection, PlanView } from '../dailyPlanTypes';
 
 // Daily Plan -> production card -> entry per machine (Puja's build guide 01-12-2026).
@@ -228,7 +229,31 @@ export async function planOptions(): Promise<PlanOptions> {
     ...m,
     orders: [...new Map(lines.filter((l) => l.sectionKey === m.sectionKey).map((l) => [l.orderId, { orderId: l.orderId, poNumber: l.poNumber }])).values()],
   }));
-  return { date: istToday(), kerfMm: s.kerfMm, endAllowanceMm: s.endAllowanceMm, sections: sections.sort((a, b) => a.label.localeCompare(b.label)), draftBoms, priorities, stockMissing: missing };
+  // One row per section + order lot (user 04-12-2026): Plan now (bars available) / Ordered – awaiting / Missing,
+  // with indent / PO status and ordered-to or proposed vendor.
+  const missKey = new Map(missing.map((m) => [m.sectionKey, m.reason]));
+  const lots: SmLot[] = [];
+  for (const sec of sections) {
+    const by = new Map<number, SmLot>();
+    const bars = sec.bars.filter((b) => b.available > 0).map((b) => ({ lengthMm: b.lengthMm, available: b.available, source: b.source }));
+    for (const l of lines.filter((x) => x.sectionKey === sec.sectionKey)) {
+      const e = by.get(l.orderId) ?? { sectionKey: sec.sectionKey, section: sec.label, orderId: l.orderId, poNumber: l.poNumber, client: l.client, deliveryDue: l.deliveryDue, openPieces: 0, openKg: 0, reason: missKey.get(sec.sectionKey) ?? 'HAS_BARS', bars };
+      e.openPieces += l.open;
+      e.openKg = e.openKg === null || l.unitWtKg === null ? null : r3(e.openKg + l.open * l.unitWtKg);
+      by.set(l.orderId, e);
+    }
+    lots.push(...[...by.values()].filter((e) => e.openPieces > 0));
+  }
+  // "BOM not validated": orders whose latest BOM upload is still a draft (not planned).
+  const drafts = await prisma.$queryRaw<{ orderId: number; poNumber: string; client: string | null; partyName: string | null; deliveryDue: string | null; kg: number | null }[]>(sql`
+    SELECT o.id AS "orderId", o.po_number AS "poNumber", o.client, d.party_name AS "partyName", to_char(o.delivery_due, 'YYYY-MM-DD') AS "deliveryDue",
+      (SELECT sum(coalesce(p.unit_wt_kg, 0) * coalesce(p.total_qty, 0))::float FROM bom_pieces p WHERE p.upload_id = u.id) AS kg
+    FROM (SELECT DISTINCT ON (order_id) order_id, id, status FROM bom_uploads ORDER BY order_id, id DESC) u
+    JOIN orders o ON o.id = u.order_id LEFT JOIN "docket-party-name" d ON d.id = o.docket_id
+    WHERE u.status <> 'CORRECT' AND o.cancel_status IS NULL`).catch(() => []);
+  const draftBomRows = drafts.map((d) => ({ orderId: d.orderId, poNumber: d.poNumber, client: d.client || d.partyName || null, deliveryDue: d.deliveryDue, kg: d.kg ? Math.round(d.kg) : null }));
+  const sm = await stockMissingRows(lots).catch(() => ({ rows: [], vendorChoices: [] }));
+  return { date: istToday(), kerfMm: s.kerfMm, endAllowanceMm: s.endAllowanceMm, sections: sections.sort((a, b) => a.label.localeCompare(b.label)), draftBoms, priorities, stockMissing: missing, lots: sm.rows, vendorChoices: sm.vendorChoices, draftBomRows };
 }
 
 interface LineIn {
@@ -924,7 +949,7 @@ export async function saveEntry(i: Record<string, unknown>, user: AuthUser, phot
   const cardLineId = Number(i.cardLineId);
   if (!Number.isSafeInteger(cardLineId) || cardLineId <= 0) throw new UserError('Card line missing.');
   const head = header(i);
-  return prisma.$transaction(
+  const out = await prisma.$transaction(
     (tx) =>
       bookOnLine(tx, user, {
         cardLineId,
@@ -938,6 +963,34 @@ export async function saveEntry(i: Record<string, unknown>, user: AuthUser, phot
       }),
     { timeout: 30_000, maxWait: 10_000 },
   );
+  await fillEntryKg().catch(() => 0);
+  return out;
+}
+
+/** Actual average kg/m of an order's received section (weighed at incoming), else the standard; null when unknown. */
+export async function sectionKgPerM(orderId: number, sectionKey: string): Promise<{ kgPerM: number | null; basis: 'ACTUAL' | 'STANDARD' | null }> {
+  const r = await prisma.$queryRaw<{ kg: number | null; m: number | null }[]>(sql`SELECT sum(rl.wt_kg)::float AS kg, sum(rl.nos * rl.measured_length_mm / 1000.0)::float AS m
+    FROM rm_receipt_lots rl JOIN rm_receipts r ON r.id = rl.receipt_id
+    WHERE r.order_id = ${orderId} AND upper(rl.section_key) = upper(${sectionKey}) AND rl.wt_kg IS NOT NULL AND rl.decision <> 'REJECTED'`);
+  if (r[0]?.kg && r[0]?.m) return { kgPerM: Math.round((r[0].kg / r[0].m) * 1000) / 1000, basis: 'ACTUAL' };
+  const s = await prisma.sectionMaster.findUnique({ where: { sectionKey }, select: { kgPerM: true } });
+  return s ? { kgPerM: Number(s.kgPerM), basis: 'STANDARD' } : { kgPerM: null, basis: null };
+}
+
+/**
+ * Weight on production entries (user 05-12-2026): kg = pcs × cut length × the order's actual average kg/m of the
+ * section (weighed at incoming), else the card line's standard piece weight. Fills entries without kg
+ * (column from migration 20261205090000_production_entry_kg; a no-op until it is applied).
+ */
+export async function fillEntryKg(): Promise<number> {
+  return prisma.$executeRaw(sql`UPDATE production_entry e
+     SET kg = round(e.qty_made * coalesce(
+       l.cut_length_mm / 1000.0 * (SELECT sum(rl.wt_kg) / nullif(sum(rl.nos * rl.measured_length_mm / 1000.0), 0)
+          FROM rm_receipt_lots rl JOIN rm_receipts r ON r.id = rl.receipt_id
+         WHERE r.order_id = l.order_id AND upper(rl.section_key) = upper(c.section_key) AND rl.wt_kg IS NOT NULL AND rl.decision <> 'REJECTED'),
+       l.unit_wt_kg), 3)
+    FROM production_card_line l JOIN production_card c ON c.card_id = l.card_id
+   WHERE l.card_line_id = e.card_line_id AND e.kg IS NULL`);
 }
 
 export type EntryPhoto = { key: string | null; name: string };

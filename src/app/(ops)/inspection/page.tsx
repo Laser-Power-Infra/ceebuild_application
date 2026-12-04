@@ -4,17 +4,20 @@ import { hubContext } from '@/lib/ui/hubServer';
 import { tr } from '@/lib/ui/hub';
 import { prisma } from '@/lib/prisma';
 import { inspectionReadyOrders, type ReadyOrderRow } from '@/modules/inspection/server/calls';
+import { labTestView, TEST_PARAMS, type TestStatus } from '@/modules/qa/server/labTests';
 import { Screen, PageHead, Card, Tbl, Chip, Lnk } from '@/components/hub/ui';
 
 export const metadata = { title: 'Inspection · Ceebuild' };
 export const dynamic = 'force-dynamic';
 
-type View = 'offer' | 'tc' | 'qap' | 'report' | 'calibration';
+type View = 'offer' | 'tc' | 'qap' | 'report' | 'chem' | 'mech' | 'calibration';
 const VIEWS: { key: View; en: string; hi: string }[] = [
   { key: 'offer', en: 'Inspection offer', hi: 'इंस्पेक्शन ऑफर' },
   { key: 'tc', en: 'Internal TC', hi: 'इंटरनल TC' },
   { key: 'qap', en: 'QAP', hi: 'QAP' },
   { key: 'report', en: 'Inspection report · signed copy', hi: 'रिपोर्ट · साइन कॉपी' },
+  { key: 'chem', en: 'Chemical tests', hi: 'केमिकल टेस्ट' },
+  { key: 'mech', en: 'Mechanical tests', hi: 'मैकेनिकल टेस्ट' },
   { key: 'calibration', en: 'Calibration reports', hi: 'कैलिब्रेशन रिपोर्ट' },
 ];
 const DONE = ['CANCELLED', 'CLOSED', 'ACCEPTED', 'REJECTED'];
@@ -25,15 +28,21 @@ const DONE = ['CANCELLED', 'CLOSED', 'ACCEPTED', 'REJECTED'];
  * signed copy per call (uploaded on the order's Inspection / MC tab); calibration reports from the F-09 register.
  * Part drawings, chemical / mechanical tests and instruments open their own screens from the left panel.
  */
-export default async function Page({ searchParams }: { searchParams: Promise<{ view?: string }> }) {
+export default async function Page({ searchParams }: { searchParams: Promise<{ view?: string; by?: string }> }) {
   const sp = await searchParams;
   const view: View = VIEWS.some((v) => v.key === sp.view) ? (sp.view as View) : 'offer';
   const user = await getSessionUser().catch(() => null);
   const { lang } = await hubContext(user);
-  const [rows, instruments] = await Promise.all([
+  const by = sp.by === 'mark' ? 'mark' : sp.by === 'results' ? 'results' : 'section';
+  const [rows, instruments, chem, mech] = await Promise.all([
     inspectionReadyOrders().catch((): ReadyOrderRow[] => []),
     prisma.qaInstrument.findMany({ where: { active: true }, orderBy: [{ dueDate: 'asc' }, { name: 'asc' }], select: { id: true, name: true, instrumentNo: true, calibrationDate: true, dueDate: true, certKey: true } }).catch(() => []),
+    labTestView('chem').catch(() => null),
+    labTestView('mech').catch(() => null),
   ]);
+  const tests = view === 'chem' ? chem : view === 'mech' ? mech : null;
+  const pendingTests = (t: typeof chem) => (t ? t.results.filter((r) => r.status !== 'PASS').length + t.sections.filter((s) => s.noHeat).length : 0);
+  const ST: Record<TestStatus, ['green' | 'amber' | 'red' | 'grey', string]> = { PASS: ['green', 'Pass'], FAIL: ['red', 'Fail'], PENDING: ['amber', 'Pending'], NO_HEAT: ['grey', 'Heat not recorded'] };
   const today = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
   const ymd = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
   const dmy = (s: string | null) => (s ? s.slice(0, 10).split('-').reverse().join('-') : '–');
@@ -46,9 +55,11 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
     tc: ready.length,
     qap: rows.filter((r) => r.qap && !r.qap.approved).length,
     report: calls.filter((c) => !DONE.includes(c.status)).length,
+    chem: pendingTests(chem),
+    mech: pendingTests(mech),
     calibration: calDue.length,
   };
-  const pending: Record<View, string> = { offer: 'orders ready', tc: 'to annex', qap: 'not approved', report: 'calls open', calibration: 'due / expired' };
+  const pending: Record<View, string> = { offer: 'orders ready', tc: 'to annex', qap: 'not approved', report: 'calls open', chem: 'pending / failed', mech: 'pending / failed', calibration: 'due / expired' };
 
   return (
     <Screen>
@@ -145,6 +156,64 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
             ])}
             empty={tr(lang, 'No inspection call yet.', 'अभी कोई कॉल नहीं।')}
           />
+        </Card>
+      )}
+
+      {tests && (view === 'chem' || view === 'mech') && (
+        <Card icon="qc" title={`${tr(lang, view === 'chem' ? 'Chemical tests' : 'Mechanical tests', view === 'chem' ? 'केमिकल टेस्ट' : 'मैकेनिकल टेस्ट')} · ${TEST_PARAMS[view].join(', ')} · ${tr(lang, 'as on', 'तारीख')} ${dmy(today)}`}>
+          <div className="tabs" style={{ marginBottom: 10 }}>
+            <Link aria-selected={by === 'section'} href={`/inspection?view=${view}&by=section`}>{tr(lang, 'Section-wise pending', 'सेक्शन वार बाकी')} ({tests.sections.filter((s) => s.pending || s.noHeat).length})</Link>
+            <Link aria-selected={by === 'mark'} href={`/inspection?view=${view}&by=mark`}>{tr(lang, 'Mark-wise pending', 'मार्क वार बाकी')} ({tests.marks.filter((m) => m.status !== 'PASS').length})</Link>
+            <Link aria-selected={by === 'results'} href={`/inspection?view=${view}&by=results`}>{tr(lang, 'Test results', 'टेस्ट रिज़ल्ट')} ({tests.results.length})</Link>
+          </div>
+          {by === 'section' && (
+            <Tbl
+              head={[tr(lang, 'Section', 'सेक्शन'), tr(lang, 'Orders in plan', 'प्लान में ऑर्डर'), tr(lang, 'Marks', 'मार्क'), 'kg', tr(lang, 'Heats', 'हीट'), tr(lang, 'Tested', 'टेस्ट हुआ'), tr(lang, 'Failed', 'फेल'), tr(lang, 'Pending', 'बाकी')]}
+              rows={tests.sections.map((s) => [
+                <b key="s">{s.section}</b>,
+                s.orders.join(', '),
+                s.marks,
+                s.kg.toLocaleString('en-IN'),
+                s.noHeat && !s.heats ? <Chip key="h" s="grey">{tr(lang, 'Heat not recorded', 'हीट दर्ज नहीं')}</Chip> : s.heats,
+                s.tested,
+                s.failed ? <b key="f" style={{ color: 'var(--bad)' }}>{s.failed}</b> : 0,
+                s.pending ? <b key="p" style={{ color: 'var(--warn)' }}>{s.pending}</b> : s.noHeat ? <Chip key="p" s="grey">?</Chip> : <Chip key="p" s="green">0</Chip>,
+              ])}
+              empty={tr(lang, 'No open production card – nothing to test.', 'कोई खुला कार्ड नहीं।')}
+            />
+          )}
+          {by === 'mark' && (
+            <Tbl
+              head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Mark', 'मार्क'), tr(lang, 'Section', 'सेक्शन'), tr(lang, 'Card', 'कार्ड'), tr(lang, 'Pcs', 'पीस'), 'kg', tr(lang, 'Heats', 'हीट'), tr(lang, 'Status', 'स्थिति')]}
+              rows={tests.marks.filter((m) => m.status !== 'PASS').concat(tests.marks.filter((m) => m.status === 'PASS')).map((m) => [
+                m.poNumber,
+                <span key="m">{m.partCode ? <b>{m.partCode} </b> : null}{m.markNo}</span>,
+                m.section,
+                `${m.cardNo} · ${dmy(m.cardDate)}`,
+                m.plannedPcs,
+                m.kg.toLocaleString('en-IN'),
+                m.heats.join(', ') || '–',
+                <Chip key="s" s={ST[m.status][0]}>{ST[m.status][1]}</Chip>,
+              ])}
+              empty={tr(lang, 'No open production card – nothing to test.', 'कोई खुला कार्ड नहीं।')}
+            />
+          )}
+          {by === 'results' && (
+            <Tbl
+              head={[tr(lang, 'Heat', 'हीट'), tr(lang, 'Section', 'सेक्शन'), tr(lang, 'Grade', 'ग्रेड'), tr(lang, 'Received for', 'किसके लिए'), tr(lang, 'Source', 'स्रोत'), tr(lang, 'Result', 'रिज़ल्ट'), tr(lang, 'Status', 'स्थिति')]}
+              rows={tests.results.map((r) => [
+                <b key="h">{r.heatNo}</b>,
+                r.section,
+                r.grade ?? '–',
+                r.poNumber ?? '–',
+                r.tcNo || r.mill ? `Mill TC ${r.tcNo ?? ''}${r.mill ? ` · ${r.mill}` : ''}${r.tcDate ? ` · ${dmy(r.tcDate)}` : ''}` : '–',
+                r.values ? <span key="v">{r.values}{r.flags.length ? <div className="small" style={{ color: 'var(--bad)' }}>{r.flags.join(' · ')}</div> : null}</span> : '–',
+                <Chip key="s" s={ST[r.status][0]}>{ST[r.status][1]}</Chip>,
+              ])}
+              empty={tr(lang, 'No heat recorded for the sections in the plan yet.', 'प्लान के सेक्शन की कोई हीट दर्ज नहीं।')}
+            />
+          )}
+          <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Provisional until the in-house lab register is set up: what must be tested comes from the open production cards as on date (order + section → heats received); one result per heat is needed. Results shown are the heat results on record (mill TC). Pending = heat without a result; "Heat not recorded" = the receipt lot has no heat number – enter it on the receipt.', 'अस्थायी: खुले कार्ड से – हर हीट का एक रिज़ल्ट चाहिए।')}</p>
         </Card>
       )}
 

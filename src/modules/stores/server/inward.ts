@@ -11,7 +11,7 @@ import { setReceiptNabl } from '@/modules/tmpl/server/rm';
 import { generateProductionPlan } from '@/modules/production/server/jobs';
 import { checkReceiptAndNotify } from '@/modules/vendor/server/notices';
 import { getNotifySettings } from '@/modules/vendor/server/master';
-import { checklistFor, checklistState, factoryLotState, groupInwardRows, mapReceivedRows, openPoGroups, receiptNoteText, vendorMessagesFor, type CheckResult, type InwardRow, type OpenPoLine } from '@/lib/stores/inward';
+import { checklistFor, checklistState, factoryLotState, groupInwardRows, mapReceivedRows, weighCheck, openPoGroups, receiptNoteText, vendorMessagesFor, type CheckResult, type InwardRow, type OpenPoLine } from '@/lib/stores/inward';
 import { heatClear, heatFlags, itcAllowed, parseHeatNos, tcDiff, type TcHeat, type TcLimit } from '@/lib/stores/tc';
 import { audit, forbiddenNames, getStoresSettings, num, optDate, optNum, queueWa, reqDate, reqStr, str, ymd } from './common';
 
@@ -22,29 +22,64 @@ export async function rmVendors() {
 }
 
 /** Open PO lines of a vendor: issued indents, lines ordered to the vendor (id, else name), with a balance. */
+/**
+ * Pending receipt lines of a party (user 04-12-2026: never dependent on Tally). An indent line is pending when an
+ * order is placed for it: PO no. on the line, "Ordered to" marked in the office / admin indent screen, an order mail
+ * of the order naming the indent, or the supplier routing (rate contract). Local purchases (bought through the
+ * purchaser – Avirup / Pandeyji – from any shop) are pending for whichever party delivers. Draft indents count when
+ * the order is already placed (PO no. / marked). Cancelled indents never.
+ */
 export async function openPoLines(vendorId: number): Promise<OpenPoLine[]> {
   const v = await prisma.partyMaster.findUnique({ where: { id: vendorId }, select: { name: true } });
   if (!v) return [];
+  const placed = { OR: [{ orderRef: { not: null } }, { orderedByName: { not: null } }] };
   const lines = await prisma.rmIndentLine.findMany({
-    where: { indent: { status: 'ISSUED' }, OR: [{ vendorId }, { vendorId: null, orderedToName: { equals: v.name, mode: 'insensitive' } }] },
-    include: { indent: { select: { id: true, indentNo: true, orderId: true } } },
+    where: {
+      indent: { status: { not: 'CANCELLED' } },
+      OR: [
+        { indent: { status: 'ISSUED' }, vendorId },
+        { indent: { status: 'ISSUED' }, vendorId: null, orderedToName: { equals: v.name, mode: 'insensitive' } },
+        { indent: { status: 'DRAFT' }, vendorId, ...placed },
+        { indent: { status: 'DRAFT' }, vendorId: null, orderedToName: { equals: v.name, mode: 'insensitive' }, ...placed },
+        { orderedToKind: 'LOCAL_PURCHASE', ...placed },
+      ],
+    },
+    include: { indent: { select: { id: true, indentNo: true, orderId: true, erpIndentNo: true } } },
     orderBy: [{ indentId: 'asc' }, { sectionKey: 'asc' }, { barLengthMm: 'asc' }],
   });
   const recd = await prisma.rmReceiptLot.groupBy({ by: ['indentLineId'], where: { indentLineId: { in: lines.map((l) => l.id) } }, _sum: { nos: true } });
   const got = new Map(recd.map((r) => [r.indentLineId, r._sum.nos ?? 0]));
-  return lines.map((l) => ({
-    lineId: l.id,
-    indentId: l.indentId,
-    indentNo: l.indent.indentNo,
-    orderId: l.indent.orderId,
-    orderRef: l.orderRef,
-    sectionKey: l.sectionKey,
-    sectionLabel: l.sectionLabel ?? l.sectionKey,
-    barLengthMm: l.barLengthMm,
-    orderedBars: l.orderedBars ?? l.bars + l.bufferBars,
-    receivedBars: got.get(l.id) ?? 0,
-    kgPerM: num(l.kgPerM),
-  }));
+  // Order mails naming the indent (order mail threads of the order).
+  const orderIds = [...new Set(lines.map((l) => l.indent.orderId))];
+  const threads = orderIds.length ? await prisma.orderMailThread.findMany({ where: { orderId: { in: orderIds } }, select: { orderId: true, subject: true } }).catch(() => []) : [];
+  const mailFor = (ind: { orderId: number; indentNo: string; erpIndentNo: string | null }) =>
+    threads.find((t) => t.orderId === ind.orderId && t.subject && [ind.indentNo, ind.erpIndentNo].some((k) => k && t.subject!.toUpperCase().includes(k.toUpperCase())))?.subject ?? null;
+  return lines.map((l) => {
+    const mail = mailFor(l.indent);
+    const basis = l.orderRef
+      ? `PO ${l.orderRef}${l.orderDate ? ` · ${l.orderDate.toISOString().slice(0, 10)}` : ''}`
+      : l.orderedToKind === 'LOCAL_PURCHASE'
+        ? `Local purchase – ${l.orderedToName ?? 'purchaser'}${l.orderedByName ? ` (marked by ${l.orderedByName})` : ''}`
+        : l.orderedByName
+          ? `Marked ordered by ${l.orderedByName}`
+          : mail
+            ? `Order mail: ${mail.slice(0, 80)}`
+            : 'Routed by rule – PO not confirmed';
+    return {
+      lineId: l.id,
+      indentId: l.indentId,
+      indentNo: l.indent.indentNo,
+      orderId: l.indent.orderId,
+      orderRef: l.orderRef,
+      sectionKey: l.sectionKey,
+      sectionLabel: l.sectionLabel ?? l.sectionKey,
+      barLengthMm: l.barLengthMm,
+      orderedBars: l.orderedBars ?? l.bars + l.bufferBars,
+      receivedBars: got.get(l.id) ?? 0,
+      kgPerM: num(l.kgPerM),
+      basis,
+    };
+  });
 }
 export async function openPoView(vendorId: number) {
   return openPoGroups(await openPoLines(vendorId));
@@ -441,7 +476,7 @@ export async function orderMcRank(orderIds: number[]): Promise<Map<number, numbe
 /** Parties with open PO lines (issued indent lines ordered to them with a balance). */
 export async function vendorsWithOpenPo() {
   const vendors = await rmVendors();
-  const out: { id: number; name: string; sections: { sectionKey: string; label: string; lengths: number[]; balance: number }[]; onOrder: { sectionLabel: string; lengthMm: number; indentNo: string; ordered: number; received: number; balance: number }[] }[] = [];
+  const out: { id: number; name: string; sections: { sectionKey: string; label: string; lengths: number[]; balance: number }[]; onOrder: { sectionLabel: string; lengthMm: number; indentNo: string; ordered: number; received: number; balance: number; basis: string }[] }[] = [];
   for (const v of vendors) {
     const lines = (await openPoLines(v.id)).filter((l) => l.orderedBars - l.receivedBars > 0);
     if (!lines.length) continue;
@@ -453,7 +488,7 @@ export async function vendorsWithOpenPo() {
       bySec.set(l.sectionKey, c);
     }
     const onOrder = lines
-      .map((l) => ({ sectionLabel: l.sectionLabel, lengthMm: l.barLengthMm, indentNo: l.indentNo, ordered: l.orderedBars, received: l.receivedBars, balance: l.orderedBars - l.receivedBars }))
+      .map((l) => ({ sectionLabel: l.sectionLabel, lengthMm: l.barLengthMm, indentNo: l.indentNo, ordered: l.orderedBars, received: l.receivedBars, balance: l.orderedBars - l.receivedBars, basis: l.basis ?? '–' }))
       .sort((a, b) => a.sectionLabel.localeCompare(b.sectionLabel) || a.lengthMm - b.lengthMm);
     out.push({ id: v.id, name: v.name, onOrder, sections: [...bySec.values()].map((c) => ({ sectionKey: c.sectionKey, label: c.label, lengths: [...c.lengths].sort((a, b) => a - b), balance: c.balance })).sort((a, b) => a.label.localeCompare(b.label)) });
   }
@@ -483,7 +518,7 @@ async function readInvoiceDoc(file: File): Promise<{ invoiceNo: string | null; i
   return { invoiceNo: t(r.data.invoiceNo, 100), invoiceDate: t(r.data.invoiceDate, 10), ewayBillNo: t(r.data.ewayBillNo, 20), vehicleNo: t(r.data.vehicleNo, 30)?.toUpperCase() ?? null, fileKey };
 }
 
-export async function savePurchaseEntry(input: { vendorId: number; sectionKey: string; rows: { lengthMm: number; pcs: number }[]; tcNotReceived: boolean; tcFile: File | null; invoiceFile?: File | null }, user: AuthUser) {
+export async function savePurchaseEntry(input: { vendorId: number; sectionKey: string; rows: { lengthMm: number; pcs: number; actualKg?: number | null }[]; tcNotReceived: boolean; tcFile: File | null; invoiceFile?: File | null }, user: AuthUser) {
   if (!input.vendorId) throw new UserError('Pick the party.');
   if (!input.sectionKey) throw new UserError('Pick the section.');
   const hasTc = !!input.tcFile && input.tcFile.size > 0;
@@ -497,8 +532,14 @@ export async function savePurchaseEntry(input: { vendorId: number; sectionKey: s
   const receiptNo = `RCV-${ist.slice(2, 10).replace(/-/g, '')}-${ist.slice(11, 19).replace(/:/g, '')}`;
   // GRN no. is generated (above); invoice / e-way bill / vehicle nos are read from the uploaded document, never typed.
   const doc = input.invoiceFile && input.invoiceFile.size > 0 ? await readInvoiceDoc(input.invoiceFile).catch((e) => { console.error('[purchase entry] invoice read', e); return null; }) : null;
-  const remarks = ['Factory purchase entry', doc?.ewayBillNo ? `E-way bill ${doc.ewayBillNo}` : null, doc?.invoiceDate ? `invoice date ${doc.invoiceDate}` : null, doc?.fileKey ? `invoice file ${doc.fileKey}` : null].filter(Boolean).join(' · ');
-  const done = await saveInward({ vendorId: input.vendorId, date: ist.slice(0, 10), receiptNo, invoiceNo: doc?.invoiceNo ?? null, vehicleNo: doc?.vehicleNo ?? null, remarks: remarks.slice(0, 500), rows: m.rows }, user);
+  // Actual weight averaged to kg/m against the section standard (user 05-12-2026) – goes on the receipt and the internal TC.
+  const missingKg = input.rows.filter((r) => r.pcs > 0 && !(r.actualKg && r.actualKg > 0)).length;
+  if (missingKg) throw new UserError('Enter the actual weight (kg) of every row – weighed at incoming.');
+  const [sm, rates] = await Promise.all([prisma.sectionMaster.findUnique({ where: { sectionKey: input.sectionKey }, select: { kgPerM: true } }), import('@/modules/costing/server/master').then((x) => x.allRates()).catch(() => [])]);
+  const { pickRate } = await import('@/lib/costing/calc');
+  const wc = weighCheck(input.rows, sm ? Number(sm.kgPerM) : null, pickRate(rates, 'BOM_CHECK', 'KGM_TOL_PCT', ist.slice(0, 10), false)?.value ?? null);
+  const remarks = ['Factory purchase entry', `Weight check: ${wc.text}`, doc?.ewayBillNo ? `E-way bill ${doc.ewayBillNo}` : null, doc?.invoiceDate ? `invoice date ${doc.invoiceDate}` : null, doc?.fileKey ? `invoice file ${doc.fileKey}` : null].filter(Boolean).join(' · ');
+  const done = await saveInward({ vendorId: input.vendorId, date: ist.slice(0, 10), receiptNo, invoiceNo: doc?.invoiceNo ?? null, vehicleNo: doc?.vehicleNo ?? null, remarks: remarks.slice(0, 1000), rows: m.rows }, user);
   const notes: string[] = [];
   for (const d of done) {
     try {
@@ -510,6 +551,7 @@ export async function savePurchaseEntry(input: { vendorId: number; sectionKey: s
     if (d.warning) notes.push(d.warning);
   }
   if (input.invoiceFile && input.invoiceFile.size > 0) notes.push(doc?.invoiceNo || doc?.ewayBillNo ? `Read from the document: invoice ${doc?.invoiceNo ?? '–'}, e-way bill ${doc?.ewayBillNo ?? '–'}, vehicle ${doc?.vehicleNo ?? '–'}.` : 'Invoice / e-way bill could not be read – the file is kept with the receipt.');
+  notes.unshift(`Weight check: ${wc.text}.`);
   return { receiptNo, receipts: done.length, outOfTol: m.outOfTol, notes: notes.join(' ') || null };
 }
 

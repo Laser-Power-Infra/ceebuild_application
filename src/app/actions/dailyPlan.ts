@@ -94,7 +94,11 @@ export async function saveOtherAction(input: unknown) {
   return write(
     async (user) => {
       const { data, photo } = await withPhoto(input);
-      return saveOther(data, user, photo);
+      const r = await saveOther(data, user, photo);
+      // Mapped in the backend straight away when there is one confident match (user 04-12-2026).
+      const { autoMapManualEntries } = await import('@/modules/production/server/entryList');
+      await autoMapManualEntries(user).catch(() => null);
+      return r;
     },
     { roles: rolesWith('production.edit'), fallback: 'Could not save the entry' },
   );
@@ -126,6 +130,13 @@ export async function listEntriesAction(filters: unknown) {
 }
 export async function unmappedEntriesAction(orderId: unknown) {
   return read(() => unmappedEntries(Number(orderId) > 0 ? Number(orderId) : null));
+}
+/** Map every manual entry that has one confident match (card line mark + length, else the single BOM line). */
+export async function autoMapEntriesAction() {
+  return write(async (user) => {
+    const { autoMapManualEntries } = await import('@/modules/production/server/entryList');
+    return autoMapManualEntries(user);
+  }, { roles: rolesWith('production.edit'), fallback: 'Could not auto-map' });
 }
 export async function mapManualEntryAction(input: unknown) {
   return write((user) => mapManualEntry(obj(input), user), { roles: rolesWith('production.edit'), fallback: 'Could not map the entry' });
@@ -162,6 +173,14 @@ export async function orderMarkStagesAction(orderId: unknown) {
 export async function setMarkRouteAction(input: unknown) {
   return write((user) => setMarkRoute(obj(input), user), { roles: rolesWith('production.edit'), fallback: 'Could not save the route' });
 }
+/** Admin: proposed vendor of a section + order in the Stock missing box (empty = back to the routing rule). */
+export async function setProposedVendorAction(orderId: unknown, sectionKey: unknown, vendor: unknown) {
+  return write(async (user) => {
+    const { setProposedVendor } = await import('@/modules/production/server/stockMissing');
+    return setProposedVendor(toId(orderId, 'order'), String(sectionKey ?? ''), vendor, user);
+  }, { roles: [...ADMIN], fallback: 'Could not save the vendor' });
+}
+
 export async function setOrderPriorityAction(orderId: unknown, priority: unknown, reason: unknown) {
   return write((user) => setOrderPriority(toId(orderId, 'order'), priority, reason, user), { roles: [...ADMIN], fallback: 'Could not set the priority' });
 }

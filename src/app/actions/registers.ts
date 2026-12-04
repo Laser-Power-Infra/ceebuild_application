@@ -57,3 +57,21 @@ export async function deleteRegisterEntryAction(register: unknown, id: unknown) 
 export async function updateSecurityStatusAction(id: unknown, status: unknown) {
   return write((user) => updateSecurityStatus(toId(id, 'entry'), status, user), { roles: rolesWith('billing.edit') });
 }
+
+/** Galvanising job work pane / pop-up (user 04-12-2026): material live for OUT / IN, and the multi-select save. */
+export async function galvReadyAction() {
+  return read(async () => {
+    const { galvReady } = await import('@/modules/registers/server/galvReady');
+    return galvReady();
+  });
+}
+export async function saveGalvEntriesAction(input: unknown) {
+  return write(
+    async (user) => {
+      if (!can(user.role, 'galv.edit')) throw new UserError('Your account cannot make this change.');
+      const { saveGalvEntries } = await import('@/modules/registers/server/galvReady');
+      return saveGalvEntries((input && typeof input === 'object' ? input : {}) as Record<string, unknown>, user);
+    },
+    { roles: rolesWith('galv.edit'), fallback: 'Could not save the challan' },
+  );
+}

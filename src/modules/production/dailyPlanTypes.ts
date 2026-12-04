@@ -1,3 +1,5 @@
+import type { SmRow } from '@/lib/planning/stockMissing';
+
 // Client-safe types of Daily Plan -> production card -> entry (Puja build guide 01-12-2026). No money / rates.
 
 export interface BarStock {
@@ -32,6 +34,12 @@ export interface PlanOptions {
   priorities: OrderPriorityRow[];
   /** Sections with open BOM balance and no bar to plan from (raise an indent). */
   stockMissing: StockMissingRow[];
+  /** Every section + order lot with open BOM balance: Plan now / Ordered – awaiting / Missing, indent / PO status, vendor (user 04-12-2026). */
+  lots: SmRow[];
+  /** Orders whose BOM is still a draft (not validated) – not planned. */
+  draftBomRows: { orderId: number; poNumber: string; client: string | null; deliveryDue: string | null; kg: number | null }[];
+  /** Vendors the Admin can pick as proposed vendor. */
+  vendorChoices: string[];
 }
 
 export interface OrderPriorityRow {

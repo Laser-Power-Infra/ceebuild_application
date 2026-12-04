@@ -24,6 +24,8 @@ export interface OpenPoLine {
   orderedBars: number;
   receivedBars: number;
   kgPerM: number | null;
+  /** Why the line is pending receipt: PO no. / marked ordered in the office / order mail / routed by rule / local purchase. */
+  basis?: string;
 }
 
 /** Balance bars of a PO line (never negative). */
@@ -179,7 +181,7 @@ export function checklistState(items: ChecklistItem[], results: Record<string, C
  */
 export function mapReceivedRows(
   sectionKey: string,
-  rows: { lengthMm: number; pcs: number }[],
+  rows: { lengthMm: number; pcs: number; actualKg?: number | null }[],
   lines: OpenPoLine[],
   tolPlusMaxMm: number,
   /** Order sequence (user 04-12-2026): MC received date per order (ms); earlier MC is served first, whichever order raised the indent. */
@@ -192,8 +194,10 @@ export function mapReceivedRows(
   const balance = new Map(own.map((l) => [l.lineId, Math.max(0, l.orderedBars - l.receivedBars)]));
   const out: InwardRow[] = [];
   let outOfTol = 0;
-  const kg = (l: OpenPoLine, len: number, pcs: number) => (l.kgPerM ? Math.round((len / 1000) * pcs * l.kgPerM * 1000) / 1000 : null);
+  const std = (l: OpenPoLine, len: number, pcs: number) => (l.kgPerM ? Math.round((len / 1000) * pcs * l.kgPerM * 1000) / 1000 : null);
   rows.forEach((r, i) => {
+    // Actual weight of the row (user 05-12-2026: recorded at incoming) split over its lots by pieces; else standard.
+    const kg = (l: OpenPoLine, len: number, pcs: number) => (r.actualKg && r.actualKg > 0 && r.pcs > 0 ? Math.round(((r.actualKg * pcs) / r.pcs) * 1000) / 1000 : std(l, len, pcs));
     if (!r.pcs && !r.lengthMm) return;
     if (!Number.isInteger(r.pcs) || r.pcs <= 0) return void errors.push(`Row ${i + 1}: pieces must be a whole number above 0.`);
     if (!Number.isInteger(r.lengthMm) || r.lengthMm < 100 || r.lengthMm > 20000) return void errors.push(`Row ${i + 1}: length must be 100–20000 mm.`);
@@ -221,4 +225,19 @@ export function mapReceivedRows(
     }
   });
   return { rows: out, outOfTol, errors };
+}
+
+/**
+ * Incoming weight check (user 05-12-2026): the actual weight of the received bars averaged to kg/m and compared with
+ * the section's standard kg/m; tolerance from the Costing Master (BOM_CHECK KGM_TOL_PCT). Part of the internal TC.
+ */
+export function weighCheck(rows: { lengthMm: number; pcs: number; actualKg?: number | null }[], stdKgPerM: number | null, tolPct: number | null): { actualKg: number; metres: number; avgKgPerM: number | null; devPct: number | null; ok: boolean | null; text: string } {
+  const weighed = rows.filter((r) => r.pcs > 0 && r.lengthMm > 0 && r.actualKg && r.actualKg > 0);
+  const actualKg = Math.round(weighed.reduce((t, r) => t + (r.actualKg ?? 0), 0) * 1000) / 1000;
+  const metres = Math.round(weighed.reduce((t, r) => t + (r.pcs * r.lengthMm) / 1000, 0) * 1000) / 1000;
+  const avg = metres > 0 ? Math.round((actualKg / metres) * 1000) / 1000 : null;
+  const devPct = avg !== null && stdKgPerM ? Math.round(((avg - stdKgPerM) / stdKgPerM) * 10000) / 100 : null;
+  const ok = devPct === null || tolPct === null ? null : Math.abs(devPct) <= tolPct;
+  const text = avg === null ? 'Weight not recorded' : `Actual ${actualKg} kg / ${metres} m = ${avg} kg/m${stdKgPerM ? ` vs standard ${stdKgPerM} kg/m (${devPct! > 0 ? '+' : ''}${devPct} %${tolPct !== null ? `, tol ±${tolPct} %` : ''})` : ''}${ok === false ? ' – OUTSIDE tolerance' : ok ? ' – within tolerance' : ''}`;
+  return { actualKg, metres, avgKgPerM: avg, devPct, ok, text };
 }

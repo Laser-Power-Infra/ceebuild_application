@@ -71,7 +71,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Sp>
         <table className="mt-3 w-full border-collapse">
           <thead>
             <tr className="bg-gray-100">
-              {['RM lot', 'Heat no.', 'TC route', 'Grade', 'Chemical %', 'Mechanical', ...(kind === 'itr' ? ['Status (internal)'] : [])].map((h) => (
+              {['RM lot', 'Heat no.', 'TC route', 'Grade', 'Chemical %', 'Mechanical', 'Weight (actual kg/m vs std)', ...(kind === 'itr' ? ['Status (internal)'] : [])].map((h) => (
                 <th key={h} className={`${cell} text-left`}>{h}</th>
               ))}
             </tr>
@@ -85,6 +85,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Sp>
                 <td className={cell}>{l.grade}</td>
                 <td className={cell}>{l.chemical}</td>
                 <td className={cell}>{l.mechanical}</td>
+                <td className={cell}>{l.weight}</td>
                 {kind === 'itr' && <td className={cell}>{l.status}</td>}
               </tr>
             ))}

@@ -31,6 +31,8 @@ export interface QcLotRow {
   grade: Grade;
   chemical: string;
   mechanical: string;
+  /** Incoming weight check (user 05-12-2026): actual kg/m weighed at incoming vs the section standard. */
+  weight: string;
   status: string;
 }
 export interface QcOverview {
@@ -92,6 +94,21 @@ export async function qcOverview(orderId: number | null): Promise<QcOverview> {
         flags: lotFlags,
       });
     }
+    // Incoming weight per RM lot: actual kg/m (weighed at the purchase entry) vs the section standard (user 05-12-2026).
+    const wl = f.lots.rmLots.length
+      ? await prisma.rmReceiptLot.findMany({ where: { id: { in: f.lots.rmLots.map((x) => x.id) } }, select: { id: true, sectionKey: true, nos: true, measuredLengthMm: true, wtKg: true, receipt: { select: { remarks: true } } } })
+      : [];
+    const wsm = wl.length ? await prisma.sectionMaster.findMany({ where: { sectionKey: { in: [...new Set(wl.map((x) => x.sectionKey))] } }, select: { sectionKey: true, kgPerM: true } }) : [];
+    const weightOf = (lotId: number) => {
+      const w = wl.find((x) => x.id === lotId);
+      if (!w || !w.wtKg || !w.nos || !w.measuredLengthMm) return '–';
+      const weighed = /Weight check: Actual/.test(w.receipt.remarks ?? '');
+      if (!weighed) return 'not weighed (standard)';
+      const avg = Math.round((Number(w.wtKg) / ((w.nos * w.measuredLengthMm) / 1000)) * 1000) / 1000;
+      const std = wsm.find((x) => x.sectionKey === w.sectionKey)?.kgPerM;
+      const dev = std ? Math.round(((avg - Number(std)) / Number(std)) * 10000) / 100 : null;
+      return `${Number(w.wtKg)} kg · ${avg} kg/m${std ? ` vs ${Number(std)} (${dev! > 0 ? '+' : ''}${dev} %)` : ''}`;
+    };
     for (const l of f.lots.rmLots) {
       const h = heats.find((x) => x.lotId === l.id) ?? (l.heatNo ? heats.find((x) => x.heatNo.replace(/\s+/g, '').toUpperCase() === l.heatNo!.replace(/\s+/g, '').toUpperCase()) : undefined);
       const hasNabl = f.records.some((r) => r.lotType === 'RM_LOT' && r.lotId === l.id && /NABL/i.test(r.form));
@@ -107,6 +124,7 @@ export async function qcOverview(orderId: number | null): Promise<QcOverview> {
         grade: (manualGrade.get(l.id) as Grade | null | undefined) ?? auto,
         chemical: h ? fmtJson(h.chem, ['C', 'Mn', 'S', 'P', 'Si', 'CE']) || '–' : '–',
         mechanical: h ? fmtJson(h.mech, ['YS', 'UTS', 'EL']) || '–' : '–',
+        weight: weightOf(l.id),
         status: lotFlags.length ? `TO BE ARRANGED: ${lotFlags.map((x) => x.label).join(', ')}` : h ? (h.clear ? 'Clear' : 'Heat flag (internal)') : 'TC pending',
       });
     }
