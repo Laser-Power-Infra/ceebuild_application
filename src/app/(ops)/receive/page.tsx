@@ -64,7 +64,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
   const progress = home === 'summary' ? await orderStageProgress().catch(() => []) : [];
   const barUse = home === 'stock' && sp.stage === 'used' ? await barsUsedByEntries(false, null).catch(() => []) : [];
   const summary = home === 'summary' ? await stageSummary(STAGES.map((x) => ({ key: x.key, label: tr(lang, x.en, x.hi), ops: x.ops }))).catch(() => []) : [];
-  const audit = home === 'audit' ? await whoEnteredWhat({ who: sp.who ?? null, from: sp.from ?? null, to: sp.to ?? null }).catch(() => null) : null;
+  // User 05-12-2026: "Who entered what" shows each user only their own entries; Admin sees everyone.
+  const auditWho = user?.role === 'Admin' ? (sp.who ?? null) : (user?.name ?? '__nobody__');
+  const audit = home === 'audit' ? await whoEnteredWhat({ who: auditWho, from: sp.from ?? null, to: sp.to ?? null }).catch(() => null) : null;
   const maint = home === 'maint' ? await getJobCard().catch(() => null) : null;
   const tiles = home === 'maint' ? await machineTiles().catch(() => []) : [];
   const trend = (a: number, b: number) => (a > b ? <span style={{ color: 'var(--ok)' }}>▲ {a}</span> : a < b ? <span style={{ color: 'var(--bad)' }}>▼ {a}</span> : <span className="muted">= {a}</span>);
@@ -227,10 +229,14 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
         <Card title={`${tr(lang, 'Who entered what', 'किसने क्या भरा')} · ${audit.rows.length}`} icon="review">
           <form className="flex flex-wrap items-end gap-2" action="/receive" style={{ marginBottom: 8 }}>
             <input type="hidden" name="home" value="audit" />
+            {user?.role === 'Admin' ? (
             <select name="who" defaultValue={sp.who ?? ''} className={field}>
               <option value="">{tr(lang, 'Everyone', 'सभी')}</option>
               {audit.people.map((p) => <option key={p} value={p}>{p}</option>)}
             </select>
+            ) : (
+              <span className="text-sm font-semibold">{tr(lang, 'Your entries', 'आपकी एंट्री')}: {user?.name}</span>
+            )}
             <label className="text-sm">{tr(lang, 'From', 'से')} <input type="date" name="from" defaultValue={sp.from ?? ''} className={field} /></label>
             <label className="text-sm">{tr(lang, 'To', 'तक')} <input type="date" name="to" defaultValue={sp.to ?? ''} className={field} /></label>
             <button className={btn}>{tr(lang, 'Show', 'दिखाएँ')}</button>

@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Who entered what: own entries only
+
+- Factory entry → Summary → Who entered what: each user sees only their own entries; Admin sees everyone (person filter).
+
 ## 2026-12-05 – Chemical / mechanical tests on weekly production lots; test parameter master; internal TC feed
 
 - Inspection → Chemical tests / Mechanical tests: weekly lots per order + section (+ heats) from the cutting entries by ISO week (Monday 00:00), lot no. CL- / ML-<yyyy>-W<ww>-<order>-<section>, marks with pcs + kg; past weeks back to the first entry (backward traceability) and the running week as "Current lot – as on <date>", open at once. Tabs Open lots | Mark-wise pending | Test results | Failed / NCR; filters order, section, week, status; oldest week first.
