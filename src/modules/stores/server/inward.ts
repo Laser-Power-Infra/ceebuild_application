@@ -7,10 +7,11 @@ import type { AuthUser } from '@/lib/auth/server';
 import { archiveFile, s3Configured } from '@/lib/s3';
 import { geminiConfigured, geminiJson, geminiMimeOf } from '@/lib/gemini';
 import { addReceipt } from '@/modules/rm/server/receipts';
+import { setReceiptNabl } from '@/modules/tmpl/server/rm';
 import { generateProductionPlan } from '@/modules/production/server/jobs';
 import { checkReceiptAndNotify } from '@/modules/vendor/server/notices';
 import { getNotifySettings } from '@/modules/vendor/server/master';
-import { checklistFor, checklistState, factoryLotState, groupInwardRows, openPoGroups, receiptNoteText, vendorMessagesFor, type CheckResult, type InwardRow, type OpenPoLine } from '@/lib/stores/inward';
+import { checklistFor, checklistState, factoryLotState, groupInwardRows, mapReceivedRows, openPoGroups, receiptNoteText, vendorMessagesFor, type CheckResult, type InwardRow, type OpenPoLine } from '@/lib/stores/inward';
 import { heatClear, heatFlags, itcAllowed, parseHeatNos, tcDiff, type TcHeat, type TcLimit } from '@/lib/stores/tc';
 import { audit, forbiddenNames, getStoresSettings, num, optDate, optNum, queueWa, reqDate, reqStr, str, ymd } from './common';
 
@@ -408,3 +409,63 @@ export async function ordersWithReceipts() {
   return prisma.order.findMany({ where: { rmReceipts: { some: {} } }, select: { id: true, poNumber: true }, orderBy: { id: 'desc' }, take: 200 });
 }
 export { reqDate };
+
+// ---------------------------------------------------------------- factory purchase entry (Puja 04-12-2026, FAC-PUR)
+
+/** Parties with open PO lines (issued indent lines ordered to them with a balance). */
+export async function vendorsWithOpenPo() {
+  const vendors = await rmVendors();
+  const out: { id: number; name: string; sections: { sectionKey: string; label: string; lengths: number[]; balance: number }[] }[] = [];
+  for (const v of vendors) {
+    const lines = (await openPoLines(v.id)).filter((l) => l.orderedBars - l.receivedBars > 0);
+    if (!lines.length) continue;
+    const bySec = new Map<string, { sectionKey: string; label: string; lengths: Set<number>; balance: number }>();
+    for (const l of lines) {
+      const c = bySec.get(l.sectionKey) ?? { sectionKey: l.sectionKey, label: l.sectionLabel, lengths: new Set<number>(), balance: 0 };
+      c.lengths.add(l.barLengthMm);
+      c.balance += l.orderedBars - l.receivedBars;
+      bySec.set(l.sectionKey, c);
+    }
+    out.push({ id: v.id, name: v.name, sections: [...bySec.values()].map((c) => ({ sectionKey: c.sectionKey, label: c.label, lengths: [...c.lengths].sort((a, b) => a - b), balance: c.balance })).sort((a, b) => a.label.localeCompare(b.label)) });
+  }
+  return out;
+}
+
+/**
+ * Factory purchase entry: party -> section -> rows (length received + pcs) -> TC file or "TC not received".
+ * No PO / client order is picked: the rows are mapped to the party's open PO lines in the background
+ * (mapReceivedRows), then saved through saveInward (one GRN per indent, reservation, vendor checks, receipt
+ * note; out-of-tolerance lots = "Proposed reject – Puja decides"). No TC = NABL test to be arranged (not blocked).
+ */
+export async function savePurchaseEntry(input: { vendorId: number; sectionKey: string; rows: { lengthMm: number; pcs: number }[]; tcNotReceived: boolean; tcFile: File | null }, user: AuthUser) {
+  if (!input.vendorId) throw new UserError('Pick the party.');
+  if (!input.sectionKey) throw new UserError('Pick the section.');
+  const hasTc = !!input.tcFile && input.tcFile.size > 0;
+  if (!hasTc && !input.tcNotReceived) throw new UserError('Upload the TC, or tick "TC not received".');
+  const [lines, ns, vendor] = await Promise.all([openPoLines(input.vendorId), getNotifySettings(), prisma.partyMaster.findUnique({ where: { id: input.vendorId }, select: { tolPlusMaxMm: true } })]);
+  const tol = vendor?.tolPlusMaxMm ?? ns.defaultTolPlusMaxMm;
+  const m = mapReceivedRows(input.sectionKey, input.rows, lines, tol);
+  if (m.errors.length) throw new UserError(m.errors.join(' '));
+  if (!m.rows.length) throw new UserError('Enter at least one row: length received and pieces.');
+  const ist = new Date(Date.now() + 5.5 * 3600_000).toISOString();
+  const receiptNo = `RCV-${ist.slice(2, 10).replace(/-/g, '')}-${ist.slice(11, 19).replace(/:/g, '')}`;
+  const done = await saveInward({ vendorId: input.vendorId, date: ist.slice(0, 10), receiptNo, remarks: 'Factory purchase entry', rows: m.rows }, user);
+  const notes: string[] = [];
+  for (const d of done) {
+    try {
+      if (hasTc) await uploadTc(d.receiptId, input.tcFile, {}, user);
+      else await setReceiptNabl(d.receiptId, { openMarket: false, nablStatus: 'TO_BE_ARRANGED' }, user);
+    } catch (e) {
+      notes.push(`TC step: ${(e as Error).message}`);
+    }
+    if (d.warning) notes.push(d.warning);
+  }
+  return { receiptNo, receipts: done.length, outOfTol: m.outOfTol, notes: notes.join(' ') || null };
+}
+
+/** Receipts whose TC was not received: "NABL test to be arranged" (closed by a TC / NABL upload). */
+export async function tcPendingReceipts() {
+  const rows = await prisma.rmReceiptNabl.findMany({ where: { nablStatus: 'TO_BE_ARRANGED' }, orderBy: { receiptId: 'desc' }, take: 100, select: { receiptId: true, updatedAt: true } });
+  const rs = await prisma.rmReceipt.findMany({ where: { id: { in: rows.map((r) => r.receiptId) } }, select: { id: true, receiptNo: true, receiptDate: true, supplier: true, lots: { select: { sectionLabel: true, sectionKey: true, measuredLengthMm: true, nos: true } } } });
+  return rs.sort((a, b) => b.id - a.id).map((r) => ({ id: r.id, receiptNo: r.receiptNo, date: ymd(r.receiptDate), supplier: r.supplier, lots: r.lots.map((l) => `${l.sectionLabel ?? l.sectionKey} × ${l.measuredLengthMm} × ${l.nos}`).join('; ') }));
+}

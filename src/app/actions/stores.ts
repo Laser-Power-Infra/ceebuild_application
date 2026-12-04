@@ -6,7 +6,7 @@ import { rolesWith } from '@/lib/auth/permissions';
 import type { Role } from '@/lib/auth/session';
 import type { AuthUser } from '@/lib/auth/server';
 import { flushOutbox, updateStoresSettings } from '@/modules/stores/server/common';
-import { decideLotReview, queueReceiptNote, readTcWithAi, reviewTc, saveChecklist, saveHeat, saveInward, uploadTc } from '@/modules/stores/server/inward';
+import { decideLotReview, queueReceiptNote, readTcWithAi, reviewTc, saveChecklist, saveHeat, saveInward, savePurchaseEntry, uploadTc } from '@/modules/stores/server/inward';
 import { addChallanItems, addZincNorm, saveChallanExt, saveSample } from '@/modules/stores/server/galv';
 import { addManualScrap, addScrapSale, deleteScrapEntry, generateScrapFromCuts } from '@/modules/stores/server/scrap';
 import { addComplaint, decideMinStock, deleteMove, issueItem, proposeMinStock, receiveItem, saveStoreItem, updateComplaint } from '@/modules/stores/server/storesMaster';
@@ -67,6 +67,19 @@ export async function saveInwardForm(fd: FormData) {
       .filter((r) => r.nos > 0);
     const done = await saveInward({ vendorId: id(i.vendorId), date: String(i.date ?? ''), receiptNo: String(i.receiptNo ?? ''), vehicleNo: String(i.vehicleNo ?? '') || null, invoiceNo: String(i.invoiceNo ?? '') || null, remarks: String(i.remarks ?? '') || null, rows }, u);
     return `Saved ${done.length} receipt(s). ${done.map((d) => d.warning).filter(Boolean).join(' ')}`.trim();
+  });
+}
+/** Factory purchase entry (FAC-PUR): vendorId, sectionKey, rows len_n / pcs_n, tc file or tcNot. */
+export async function savePurchaseEntryForm(fd: FormData) {
+  await run(fd, rolesWith('receipt.edit'), async (u, i, f) => {
+    const n = (v: unknown) => Number(String(v ?? '').replace(/,/g, '')) || 0;
+    const rows = Object.keys(i)
+      .filter((k) => k.startsWith('pcs_'))
+      .map((k) => ({ lengthMm: n(i[`len_${k.slice(4)}`]), pcs: n(i[k]) }))
+      .filter((r) => r.lengthMm || r.pcs);
+    const tc = f.get('tc');
+    const r = await savePurchaseEntry({ vendorId: id(i.vendorId), sectionKey: String(i.sectionKey ?? ''), rows, tcNotReceived: i.tcNot === 'on', tcFile: tc instanceof File && tc.size > 0 ? tc : null }, u);
+    return `Saved ${r.receiptNo} (${r.receipts} GRN).${r.outOfTol ? ` ${r.outOfTol} row(s) outside the length tolerance – sent to Puja.` : ''}${r.notes ? ` ${r.notes}` : ''}`;
   });
 }
 export async function requeueNoteForm(fd: FormData) {

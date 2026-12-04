@@ -2,6 +2,13 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-04 – Factory entry: Purchase entry (Puja's spec "Factory entry section – simplified redesign" rev0, FAC-PUR / MAP-AUTO)
+
+- What: new first tab for Production (`/receive`, PRODUCTION_HOME): home tabs Purchase entry | Drawings | Production | Sampling (pending); Purchase entry tabs Enter receipt | Length check | TC pending | Received – one table per tab. Entry = party (only with open PO) -> section (that party's open PO sections) -> rows length received + pcs -> TC file or "TC not received". No PO / client order picked.
+- Backend (independent entry, auto-mapped): `mapReceivedRows` (src/lib/stores/inward.ts) maps each row to the open PO line with the same indented length within +0 / +vendor tolerance, oldest indent first, weight = length x pcs x kg/m; out of tolerance -> nearest line, flagged, "Proposed reject – Puja decides". Saved through saveInward (GRN per indent, reservation, vendor checks / note). No TC = rm_receipt_nabl TO_BE_ARRANGED (TC pending tab).
+- Not built yet from the spec: role "Factory entry" with Kalyan / Avijit logins (details awaited), Drawings / Production stage grid / Sampling / Galvanising OUT-IN redesign (tabs link to the current screens), TC row-per-heat pick, 2-hour edit window, "who entered what" view, global tabs-not-stacked layout.
+- Test: `tests/purchaseEntry.test.ts`; log in as Production – lands on /receive.
+
 ## 2026-12-04 – Daily plan: all live orders with their indent status (Satya saw only 2)
 
 - Cause: the Daily plan card listed only orders with a DRAFT primary indent built from an uploaded BOM (validation queue) – 2-3 of 23 live orders.

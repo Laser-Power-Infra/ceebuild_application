@@ -87,7 +87,8 @@ test('weights, totals per machine per day, done vs pending per mark', () => {
 });
 
 test('Satya (Production): daily entry, job cards, cutting plan, drawings, inspection call; no money', () => {
-  assert.equal(PRODUCTION_HOME, '/plan'); // App Preview 03-12-2026 (was /factory/summary, template SAT-01)
+  assert.equal(PRODUCTION_HOME, '/receive'); // user 04-12-2026: material received first (was /plan)
+  assert.equal(pathCapability('/receive'), 'receipt.edit'); // App Preview 03-12-2026 (was /factory/summary, template SAT-01)
   for (const p of ['/production/daily', '/production', '/planning/receipt', '/planning/store-stock', '/planning/production', '/admin/drawings', '/job-card/3', '/api/production/daily/export']) {
     const cap = pathCapability(p);
     assert.ok(!cap || can('Production', cap), p);

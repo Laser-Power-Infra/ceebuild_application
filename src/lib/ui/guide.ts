@@ -7,6 +7,9 @@ import type { HubRole, HubScreen } from './hub';
 export type GuideStep = [selector: string, title: string, text: string, roles?: HubRole[]];
 
 export const GUIDE: Record<HubScreen, GuideStep[]> = {
+  receive: [
+    ['main', 'Material received', 'Pick the open order, then the section from the list (only that order’s BOM sections), lengths, pieces, kg and heat no. Save.'],
+  ],
   home: [
     ['#home-tiles', 'Your day at a glance', 'Open orders, MT, money and alerts. Tap any tile to open the list behind it.'],
     ['#todo', 'Needs you today', 'Only the tasks for your role. Red first, then amber. One button per row.'],

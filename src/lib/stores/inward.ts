@@ -169,3 +169,53 @@ export function checklistState(items: ChecklistItem[], results: Record<string, C
   const notOk = items.filter((i) => results[i.code] === 'NOT_OK').map((i) => i.code);
   return { state: notOk.length ? 'FINDINGS' : missing.length ? 'INCOMPLETE' : 'COMPLETE', missing, notOk };
 }
+
+/**
+ * Factory purchase entry (Puja 04-12-2026, FAC-PUR / MAP-AUTO): the factory enters only party, section and rows of
+ * received length + pieces; the app maps each row to the party's open PO (issued indent) line of that section whose
+ * INDENTED length it matches within +0 / +tolPlusMaxMm, oldest indent first while a line has balance. A row matching
+ * no line (short / over) goes to the nearest-length line (oldest on a tie) so the receipt module marks it out of
+ * tolerance and it becomes "Proposed reject – Puja decides" (the factory never rejects). Weight = length x pcs x kg/m.
+ */
+export function mapReceivedRows(
+  sectionKey: string,
+  rows: { lengthMm: number; pcs: number }[],
+  lines: OpenPoLine[],
+  tolPlusMaxMm: number,
+): { rows: InwardRow[]; outOfTol: number; errors: string[] } {
+  const own = lines.filter((l) => l.sectionKey === sectionKey).sort((a, b) => a.indentId - b.indentId || a.lineId - b.lineId);
+  const errors: string[] = [];
+  if (!own.length) return { rows: [], outOfTol: 0, errors: ['This party has no open PO line for that section.'] };
+  const balance = new Map(own.map((l) => [l.lineId, Math.max(0, l.orderedBars - l.receivedBars)]));
+  const out: InwardRow[] = [];
+  let outOfTol = 0;
+  const kg = (l: OpenPoLine, len: number, pcs: number) => (l.kgPerM ? Math.round((len / 1000) * pcs * l.kgPerM * 1000) / 1000 : null);
+  rows.forEach((r, i) => {
+    if (!r.pcs && !r.lengthMm) return;
+    if (!Number.isInteger(r.pcs) || r.pcs <= 0) return void errors.push(`Row ${i + 1}: pieces must be a whole number above 0.`);
+    if (!Number.isInteger(r.lengthMm) || r.lengthMm < 100 || r.lengthMm > 20000) return void errors.push(`Row ${i + 1}: length must be 100–20000 mm.`);
+    const match = own.filter((l) => r.lengthMm >= l.barLengthMm && r.lengthMm <= l.barLengthMm + tolPlusMaxMm);
+    if (!match.length) {
+      outOfTol++;
+      const near = [...own].sort((a, b) => Math.abs(a.barLengthMm - r.lengthMm) - Math.abs(b.barLengthMm - r.lengthMm) || a.indentId - b.indentId)[0];
+      out.push({ lineId: near.lineId, measuredLengthMm: r.lengthMm, nos: r.pcs, wtKg: kg(near, r.lengthMm, r.pcs) });
+      return;
+    }
+    let left = r.pcs;
+    for (const l of match) {
+      if (left <= 0) break;
+      const b = balance.get(l.lineId) ?? 0;
+      if (b <= 0) continue;
+      const take = Math.min(b, left);
+      balance.set(l.lineId, b - take);
+      out.push({ lineId: l.lineId, measuredLengthMm: r.lengthMm, nos: take, wtKg: kg(l, r.lengthMm, take) });
+      left -= take;
+    }
+    // More pieces than the open balance: the extra stays on the newest matching line (shown as over-supply).
+    if (left > 0) {
+      const l = match[match.length - 1];
+      out.push({ lineId: l.lineId, measuredLengthMm: r.lengthMm, nos: left, wtKg: kg(l, r.lengthMm, left) });
+    }
+  });
+  return { rows: out, outOfTol, errors };
+}

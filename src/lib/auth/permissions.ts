@@ -296,6 +296,7 @@ export function pageInRoleView(role: string | null | undefined, pathname: string
 
 // ---- pages (checked in src/proxy.ts; API GETs answer 403, pages redirect to PRODUCTION_HOME)
 const PAGE_CAPS: [prefix: string, cap: Capability][] = [
+  ['/receive', 'receipt.edit'], // material received, order first (Satya's first tab)
   ['/quotation', 'dockets.view'],
   ['/dockets', 'dockets.view'],
   ['/items', 'dockets.view'],
@@ -360,7 +361,7 @@ export function pathCapability(pathname: string): Capability | null {
 }
 /** Where a Production user lands instead of a page they may not open. */
 // Satya's app Summary (spec 7A): the landing page of the Production role.
-export const PRODUCTION_HOME = '/plan'; // App Preview 03-12-2026: Satya lands on Daily plan & production (was /factory/summary)
+export const PRODUCTION_HOME = '/receive'; // user 04-12-2026: Satya's first tab = material received entry (was /plan)
 
 // ---- machines: fields Production may change (status / availability; rates stay read-only)
 export const MACHINE_STATUS_FIELDS = ['active', 'shiftsPerDay', 'hoursPerShift', 'utilisationPct', 'remarks'] as const;

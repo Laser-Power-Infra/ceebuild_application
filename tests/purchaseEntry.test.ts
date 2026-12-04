@@ -1,0 +1,22 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mapReceivedRows, type OpenPoLine } from '../src/lib/stores/inward';
+
+const L = (lineId: number, indentId: number, barLengthMm: number, orderedBars: number, receivedBars = 0): OpenPoLine => ({ lineId, indentId, indentNo: `IND-${indentId}`, orderId: 1, orderRef: null, sectionKey: 'FLAT_75X6', sectionLabel: 'FL 75x6', barLengthMm, orderedBars, receivedBars, kgPerM: 3.53 });
+
+test('FAC-PUR / MAP-AUTO: 5530 maps to the 5500 line (never 5700), oldest indent first, overflow to the next', () => {
+  const lines = [L(10, 2, 5500, 5), L(11, 1, 5500, 15), L(12, 1, 5700, 10)];
+  const m = mapReceivedRows('FLAT_75X6', [{ lengthMm: 5530, pcs: 20 }, { lengthMm: 5510, pcs: 2 }], lines, 30);
+  assert.deepEqual(m.errors, []);
+  assert.equal(m.outOfTol, 0);
+  assert.deepEqual(m.rows.map((r) => [r.lineId, r.nos]), [[11, 15], [10, 5], [10, 2]]);
+  assert.equal(m.rows[0].wtKg, Math.round(5.53 * 15 * 3.53 * 1000) / 1000);
+});
+
+test('FAC-PUR: short / over beyond tolerance is not matched – goes to the nearest line for Puja', () => {
+  const lines = [L(10, 1, 5500, 10), L(12, 1, 5700, 10)];
+  const m = mapReceivedRows('FLAT_75X6', [{ lengthMm: 5480, pcs: 3 }, { lengthMm: 5560, pcs: 1 }], lines, 30);
+  assert.equal(m.outOfTol, 2);
+  assert.deepEqual(m.rows.map((r) => r.lineId), [10, 10]);
+  assert.deepEqual(mapReceivedRows('ANGLE_50X50X6', [{ lengthMm: 6000, pcs: 1 }], lines, 30).errors.length, 1);
+});
