@@ -1849,3 +1849,37 @@ export async function cutWaiting(operations: string[]): Promise<CutWaitingRow[]>
   }
   return out.sort((a, b) => a.poNumber.localeCompare(b.poNumber) || a.markNo.localeCompare(b.markNo, undefined, { numeric: true }));
 }
+
+export interface MachineJobRow { cardNo: string; planNo: string; planStatus: string; cardDate: string; seq: number; operation: string; section: string; barLengthMm: number; bars: number; lines: { poNumber: string; markNo: string; partCode: string | null; cutLengthMm: number; planned: number; made: number; lineId: number }[] }
+
+/**
+ * Machine job card (user 05-12-2026): every open card operation assigned to the machine (draft + released plans),
+ * with the order / mark / part code, section × length, planned and made pcs – printable, one per machine.
+ */
+export async function machineJobCard(machineId: number): Promise<{ machine: { id: number; code: string; name: string | null; operation: string } | null; jobs: MachineJobRow[] }> {
+  const m = await prisma.machine.findUnique({ where: { id: machineId }, select: { id: true, code: true, name: true, operation: true } });
+  if (!m) return { machine: null, jobs: [] };
+  const ops = await prisma.cardOperation.findMany({
+    where: { machineId, card: { status: { not: 'CLOSED' }, plan: { status: { in: ['DRAFT', 'RELEASED'] } } } },
+    include: { card: { include: { plan: { select: { planNo: true, status: true } }, lines: { select: { id: true, poNumber: true, markNo: true, partCode: true, cutLengthMm: true, plannedPcs: true }, orderBy: { id: 'asc' } } } } },
+    orderBy: [{ card: { cardDate: 'asc' } }, { cardNo: 'asc' }],
+  });
+  const made = await madeBy(prisma, ops.flatMap((o) => o.card.lines.map((l) => l.id)));
+  return {
+    machine: { id: m.id, code: m.code, name: m.name, operation: m.operation },
+    jobs: ops
+      .map((o) => ({
+        cardNo: o.cardNo,
+        planNo: o.card.plan.planNo,
+        planStatus: o.card.plan.status,
+        cardDate: o.card.cardDate.toISOString().slice(0, 10),
+        seq: o.sequence,
+        operation: o.operation,
+        section: o.card.sectionLabel ?? o.card.sectionKey,
+        barLengthMm: o.card.barLengthMm,
+        bars: o.card.barsUsed,
+        lines: o.card.lines.map((l) => ({ poNumber: l.poNumber, markNo: l.markNo, partCode: l.partCode, cutLengthMm: l.cutLengthMm, planned: l.plannedPcs, made: made.get(`${l.id}|${o.operation}`)?.made ?? 0, lineId: l.id })),
+      }))
+      .filter((j) => j.lines.some((l) => l.made < l.planned)),
+  };
+}

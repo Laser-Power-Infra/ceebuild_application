@@ -104,3 +104,22 @@ Minmoy; the rows stay PENDING and nothing breaks.
 
 A failed migration that left nothing half-done can instead be marked and retried after the fix:
 `npx prisma migrate resolve --rolled-back <migration_name>` – only if Minmoy confirms.
+
+---
+
+## 5. Nightly backup straight to Google Drive (set up once)
+
+1. Puja gives the Drive folder link (private to her / Niloy). The folder ID is the part after `/folders/`.
+2. Create a Google service account with Drive access, download its JSON key to the server (e.g. `/etc/ceebuild/drive-key.json`, `chmod 600`), and share the Drive folder with the service account's email (Editor).
+3. Install rclone once: `sudo apt install rclone` (or the rclone install script).
+4. Add to the server's `.env` (never to git):
+   ```
+   GDRIVE_BACKUP_FOLDER_ID=<folder id>
+   RCLONE_CONFIG_GDRIVE_TYPE=drive
+   RCLONE_CONFIG_GDRIVE_SCOPE=drive
+   RCLONE_CONFIG_GDRIVE_SERVICE_ACCOUNT_FILE=/etc/ceebuild/drive-key.json
+   ```
+5. Test once by hand: `bash scripts/backup_to_drive.sh` – the last line says `backup ok`, and the file shows in the Drive folder.
+6. Schedule it daily at 01:00: `crontab -e` and add
+   `0 1 * * * cd /path/to/ceebuild_application && bash scripts/backup_to_drive.sh >> backups/backup.log 2>&1`
+7. Restore from Drive = download the dump, then step 4 above (`pg_restore --clean --if-exists --no-owner …`).

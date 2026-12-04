@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Printable job card per machine
+
+- /machine-card?m=<machine>: every open card operation on the machine (card / plan, section × bar, order, mark / part code, cut length, planned / made / balance, blank boxes for pcs done and sample length, QR to Production Entry per line, operator / supervisor sign). Linked from each stage screen (per card and per machine).
+
 ## 2026-12-05 – Summary: work waiting per stage
 
 - Summary opens with one tile per production stage: pieces ready now (released card lines + cut stock waiting outside cards); a stage with nothing is red "No work – plan work for this stage"; tap opens that stage.

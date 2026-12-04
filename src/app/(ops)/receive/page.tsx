@@ -387,7 +387,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                   c.plannedPcs,
                   c.madePcs,
                   c.machineId ? (
-                    <b key="m">{c.machineCode}</b>
+                    <span key="m"><b>{c.machineCode}</b> <Link className="lnk small" href={`/machine-card?m=${c.machineId}`} target="_blank">{tr(lang, 'job card', 'जॉब कार्ड')}</Link></span>
                   ) : edit ? (
                     <form key="m" action={setCardMachineForm} className="flex gap-1">
                       <input type="hidden" name="_back" value={`/receive?home=production&stage=${stage.key}`} />
@@ -405,6 +405,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                 ])}
                 empty={tr(lang, 'No card for this stage. Cards come from the Daily plan (Generate cards), are validated by Satya and released.', 'इस स्टेज का कोई कार्ड नहीं।')}
               />
+              {sCards.machines.length > 0 && (
+                <p className="small" style={{ margin: '6px 0 0' }}>{tr(lang, 'Job card per machine (print):', 'मशीन जॉब कार्ड (प्रिंट):')} {sCards.machines.map((m) => <Link key={m.id} className="lnk" style={{ marginRight: 10 }} href={`/machine-card?m=${m.id}`} target="_blank">{m.code}</Link>)}</p>
+              )}
               {sCards.machines.length === 0 && <p className="small" style={{ color: 'var(--bad)', margin: '6px 0 0' }}>{tr(lang, 'No working machine for this stage in the machine master – add one so cards get a machine.', 'इस स्टेज की कोई मशीन मास्टर में नहीं।')}</p>}
             </Card>
           )}
