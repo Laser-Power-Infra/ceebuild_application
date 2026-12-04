@@ -16,6 +16,7 @@ import { UploadDrawingDialog } from './UploadDrawingDialog';
 import { QuotedVsApprovedPanel } from './QuotedVsApprovedPanel';
 import { ApprovalDrawingsPanel } from './ApprovalDrawingsPanel';
 import { AssemblyDrawingsPanel } from '@/modules/assembly/ui/AssemblyDrawingsPanel';
+import { PartApprovalPanel } from './PartApprovalPanel';
 
 const VAL_TONE: Record<MappingRow['validationState'], Tone> = { PENDING: 'amber', ACCEPTED: 'green', CORRECTED: 'blue', RECHECK: 'red' };
 const VAL_LABEL: Record<MappingRow['validationState'], string> = { PENDING: 'Pending', ACCEPTED: 'Accepted', CORRECTED: 'Corrected', RECHECK: 'Re-check (changed)' };
@@ -101,15 +102,20 @@ export function MappingTab({ orderId, role, onChanged }: { orderId: number; role
   };
 
   if (!m) return <p className="text-sm text-slate-500">{error || 'Loading the item mapping…'}</p>;
-  if (!m.bomUploadId) return <Notice tone="amber">No BOM yet: the mapping starts from the order&apos;s BOM lines.</Notice>;
+  if (!m.bomUploadId) return <Notice tone="amber">No BOM yet: the part drawings start from the order&apos;s BOM lines.</Notice>;
   const acceptable = rows.filter((r) => !r.blocking && r.validationState !== 'ACCEPTED' && r.validationState !== 'CORRECTED');
   const drawingNos = [...new Set(m.rows.map((r) => r.approvedNo).filter((x): x is string => !!x))];
 
   return (
     <div className="flex flex-col gap-4">
-      <QuotedVsApprovedPanel orderId={orderId} />
+      {/* User 04-12-2026: the first thing on this tab is the item-wise list of part drawings to approve (tabs, no empty boxes on top). */}
+      <PartApprovalPanel orderId={orderId} onChanged={() => { void load(); onChanged?.(); }} />
+      <details className="rounded-xl border border-slate-200 bg-white p-3">
+        <summary className="cursor-pointer text-sm font-semibold text-slate-700">Full mapping: BOM → approved drawing → production drawing → indent / job card, GA and assembly drawings</summary>
+        <div className="mt-3 flex flex-col gap-4">
       <ApprovalDrawingsPanel orderId={orderId} role={role} />
       <AssemblyDrawingsPanel orderId={orderId} role={role} />
+      <QuotedVsApprovedPanel orderId={orderId} />
       <Card
         title="Item mapping: BOM → approved drawing → production drawing → indent / job card"
         actions={
@@ -372,6 +378,8 @@ export function MappingTab({ orderId, role, onChanged }: { orderId: number; role
           </tbody>
         </table>
       </div>
+        </div>
+      </details>
 
       {upload && (
         <UploadDrawingDialog

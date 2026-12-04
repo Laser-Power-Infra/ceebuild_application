@@ -879,3 +879,210 @@ export async function stampGeneratedDrawing(id: number, bytes: Uint8Array): Prom
   const st = factoryStamp({ kind: 'PART', needsClientApproval: null, clientApproved: true, validation: d.status === 'SUPERSEDED' ? { status: 'SUPERSEDED', by: null, at: null, remarks: null } : vInfo(v) });
   return applyFactoryStamps(bytes, () => st);
 }
+
+// ------------------------------------------------------------------ part drawing approval (order tab, user 04-12-2026)
+
+export type PartApprovalStatus = 'TO_APPROVE' | 'APPROVED' | 'COMMENTS' | 'NOT_MAPPED';
+
+export interface PartApprovalRow {
+  mark: string;
+  pieceIds: number[];
+  partCode: string | null;
+  member: string | null;
+  qty: number | null;
+  partDrawing: { label: string; url: string } | null;
+  approvedDrawing: { label: string; url: string } | null;
+  status: PartApprovalStatus;
+  statusText: string;
+  approvedBy: string | null;
+  approvedAt: string | null;
+  comment: string | null;
+  /** Current geometry of the part drawing (pre-fills the Modify proposal). */
+  data: DrawingData | null;
+}
+export interface PartApprovalGroup {
+  itemKey: string;
+  itemLabel: string;
+  qty: number | null;
+  parts: number;
+  approved: number;
+  rows: PartApprovalRow[];
+}
+
+/**
+ * Approver of part drawings (user 04-12-2026): Admin (Puja) and the factory user Satya only – a Production user with
+ * the "Drawing editor" tick (Drawing Library → technical users). Other factory users (Kalyan, Avijit) view only.
+ */
+export async function canApproveParts(user: { id: number; role: string }): Promise<boolean> {
+  if (user.role === 'Admin') return true;
+  if (user.role !== 'Production') return false;
+  const u = await prisma.user.findUnique({ where: { id: user.id }, select: { drawingEditor: true } });
+  return !!u?.drawingEditor;
+}
+async function assertApprover(user: AuthUser) {
+  if (!(await canApproveParts(user))) throw new UserError('Only Puja (Admin) and Satya can approve part drawings – you can view.');
+}
+
+/**
+ * Item-wise part drawings of an order with their approval state: one row per mark (its BOM lines together), the
+ * part drawing and the client approved / pre-approved drawing sheet of THAT item (approved drawing → BOM item →
+ * part code). A part with no mapped approved sheet is "Not mapped" (never blank).
+ */
+export async function partApprovalView(orderId: number, user: AuthUser): Promise<{ groups: PartApprovalGroup[]; counts: Record<PartApprovalStatus, number>; canApprove: boolean; hasItemBom: boolean }> {
+  await autoApproveFromPrior(orderId).catch((e) => console.error('[part approval] auto-approve', e));
+  const { marks, mapping } = await markContexts(orderId);
+  const [vals, reqs] = await Promise.all([
+    prisma.drawingValidation.findMany({ where: { orderId, unitKind: 'PART', deletedAt: null }, orderBy: { id: 'desc' } }),
+    prisma.drawingChangeRequest.findMany({ where: { orderId, deletedAt: null, status: { in: ['PROPOSED', ...OPEN_ROUTE_B] } }, orderBy: { id: 'desc' } }),
+  ]);
+  const byMark = new Map<string, typeof mapping.rows>();
+  for (const r of mapping.rows) {
+    const m = norm(r.markNo);
+    if (m) byMark.set(m, [...(byMark.get(m) ?? []), r]);
+  }
+  const groups = new Map<string, PartApprovalGroup>();
+  const counts: Record<PartApprovalStatus, number> = { TO_APPROVE: 0, APPROVED: 0, COMMENTS: 0, NOT_MAPPED: 0 };
+  for (const [m, rows] of byMark) {
+    const r0 = rows[0];
+    const c = marks.get(m);
+    const cur = c?.current ?? null;
+    const v = cur ? vals.find((x) => norm(x.markNo) === m && x.drawingRef === cur.ref) : null;
+    const req = reqs.find((x) => norm(x.markNo) === m);
+    const apprFile = r0.approved?.file ?? null;
+    const approvedDrawing = apprFile ? { label: `${r0.approved!.drawingNo} r${apprFile.revision}${apprFile.sheet ? ` · sheet ${apprFile.sheet}` : ''} · mark ${r0.approved!.mark}`, url: `/api/drawings/open?id=${apprFile.id}` } : null;
+    let status: PartApprovalStatus;
+    let statusText: string;
+    if (!approvedDrawing) {
+      status = 'NOT_MAPPED';
+      statusText = r0.approvedNo ? `Approved drawing ${r0.approvedNo} – no sheet mapped to this item (flagged to Puja)` : 'No approved / pre-approved drawing mapped to this item (flagged to Puja)';
+    } else if (v?.status === 'VALIDATED') {
+      status = 'APPROVED';
+      statusText = `Approved by ${v.validatedByName ?? '–'}, ${v.validatedAt ? v.validatedAt.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''}`;
+    } else if (req || v?.status === 'CHANGE_REQUESTED' || v?.status === 'CLARIFICATION_AWAITED') {
+      status = 'COMMENTS';
+      statusText = req?.route === 'B' || v?.status === 'CLARIFICATION_AWAITED' ? 'Asked client – waiting (via Puja)' : 'Comments pending – back for revision';
+    } else {
+      status = 'TO_APPROVE';
+      statusText = cur ? 'To approve' : 'Part drawing not generated yet';
+    }
+    counts[status]++;
+    const row: PartApprovalRow = {
+      mark: r0.markNo,
+      pieceIds: rows.map((r) => r.pieceId),
+      partCode: rows.find((r) => r.partCode)?.partCode ?? null,
+      member: r0.description,
+      qty: rows.reduce((t, r) => t + (r.totalQty ?? 0), 0) || null,
+      partDrawing: cur ? { label: `${cur.drawingNo} r${cur.revision}`, url: drawingUrl(cur) } : null,
+      approvedDrawing,
+      status,
+      statusText,
+      approvedBy: v?.status === 'VALIDATED' ? v.validatedByName : null,
+      approvedAt: v?.status === 'VALIDATED' && v.validatedAt ? v.validatedAt.toISOString() : null,
+      comment: req?.comment ?? (v?.status === 'CHANGE_REQUESTED' ? v.remarks : null) ?? null,
+      data: c?.data ?? null,
+    };
+    const g = groups.get(r0.itemKey) ?? { itemKey: r0.itemKey, itemLabel: r0.itemLabel, qty: r0.sets ?? null, parts: 0, approved: 0, rows: [] };
+    g.parts++;
+    if (status === 'APPROVED') g.approved++;
+    g.rows.push(row);
+    groups.set(r0.itemKey, g);
+  }
+  for (const g of groups.values()) g.rows.sort((a, b) => a.mark.localeCompare(b.mark, undefined, { numeric: true }));
+  return { groups: [...groups.values()], counts, canApprove: await canApproveParts(user), hasItemBom: mapping.rows.some((r) => r.itemBomId) };
+}
+
+/** Approve part drawings (one mark, or every open part of an item): validated = released to production cards. */
+export async function approveParts(orderId: number, marksIn: string[], user: AuthUser): Promise<string> {
+  await assertApprover(user);
+  const marks = [...new Set(marksIn.map(norm).filter(Boolean))];
+  if (!marks.length) throw new UserError('Choose the part(s) to approve.');
+  const done: string[] = [];
+  const skipped: string[] = [];
+  for (const m of marks) {
+    try {
+      await validateDrawing({ orderId, unitKind: 'PART', key: m }, user);
+      done.push(m);
+    } catch (e) {
+      skipped.push(`${m}: ${(e as Error).message}`);
+    }
+  }
+  // The part list (indent) check of the same lines is accepted too where nothing blocks it.
+  if (done.length) {
+    try {
+      const { loadMapping: lm } = await import('@/modules/drawingmap/server/load');
+      const { acceptLines } = await import('@/modules/drawingmap/server/validation');
+      const map = await lm(orderId, { sync: false });
+      const ids = map.rows.filter((r) => done.includes(norm(r.markNo)) && !r.blocking && r.validationState !== 'ACCEPTED' && r.validationState !== 'CORRECTED').map((r) => r.pieceId);
+      if (ids.length) await acceptLines(orderId, ids, user);
+    } catch (e) {
+      skipped.push(`part list: ${(e as Error).message}`);
+    }
+  }
+  return `${done.length} part(s) approved by ${user.name}.${skipped.length ? ` Not approved: ${skipped.slice(0, 5).join('; ')}` : ''}`;
+}
+
+/** Comment on a part drawing: back for revision ("Comments pending"); the text is always kept. */
+export async function commentPart(orderId: number, markIn: string, commentIn: unknown, user: AuthUser): Promise<string> {
+  await assertApprover(user);
+  const mark = norm(markIn);
+  const comment = String(commentIn ?? '').trim().slice(0, 2000);
+  if (comment.length < 3) throw new UserError('Write the comment.');
+  try {
+    const r = await requestChange({ orderId, mark, comment }, user);
+    return r.route === 'B' ? `Mark ${mark}: the comment needs the client – a query goes to Puja first.` : `Mark ${mark}: comment saved – drawing goes back for revision.`;
+  } catch (e) {
+    // The AI could not turn the comment into a change (or is off): keep the text, status "Comments pending".
+    const { marks } = await markContexts(orderId);
+    const c = marks.get(mark);
+    if (!c?.current) throw e;
+    await prisma.$transaction(async (tx) => {
+      const prev = await tx.drawingValidation.findFirst({ where: { orderId, unitKind: 'PART', markNo: mark, drawingRef: c.current!.ref, deletedAt: null }, orderBy: { id: 'desc' } });
+      const row = prev
+        ? await tx.drawingValidation.update({ where: { id: prev.id }, data: { status: 'CHANGE_REQUESTED', remarks: comment, validatedAt: null, validatedById: null, validatedByName: null, updatedAt: new Date() } })
+        : await tx.drawingValidation.create({ data: { orderId, unitKind: 'PART', markNo: mark, drawingRef: c.current!.ref, drawingNo: c.current!.drawingNo, revision: c.current!.revision, approvedDrawingNo: c.approved?.drawingNo ?? null, approvedFileId: c.row?.approved?.file?.id ?? null, status: 'CHANGE_REQUESTED', remarks: comment, data: json(c.data), createdByName: user.name } });
+      await log(tx, user, 'drawing_validations', row.id, 'COMMENT', prev?.status ?? 'NONE', { mark, comment });
+    });
+    return `Mark ${mark}: comment saved – drawing goes back for revision.`;
+  }
+}
+
+/** Ask the client about a part: a query letter that waits for Admin approval (approval queue) before it is sent. */
+export async function askClientPart(orderId: number, markIn: string, questionIn: unknown, user: AuthUser): Promise<string> {
+  await assertApprover(user);
+  const mark = norm(markIn);
+  const question = String(questionIn ?? '').trim().slice(0, 2000);
+  if (question.length < 5) throw new UserError('Write the question for the client.');
+  const { marks } = await markContexts(orderId);
+  const c = marks.get(mark);
+  if (!c?.current) throw new UserError(`Mark ${mark}: no part drawing yet.`);
+  const busy = await prisma.drawingChangeRequest.findFirst({ where: { orderId, markNo: mark, deletedAt: null, status: { in: ['PROPOSED', ...OPEN_ROUTE_B] } } });
+  if (busy) throw new UserError(`Mark ${mark}: request #${busy.id} is still open.`);
+  await prisma.$transaction(async (tx) => {
+    const prev = await tx.drawingValidation.findFirst({ where: { orderId, unitKind: 'PART', markNo: mark, drawingRef: c.current!.ref, deletedAt: null }, orderBy: { id: 'desc' } });
+    const v = prev
+      ? await tx.drawingValidation.update({ where: { id: prev.id }, data: { status: 'CLARIFICATION_AWAITED', validatedAt: null, validatedById: null, validatedByName: null, updatedAt: new Date() } })
+      : await tx.drawingValidation.create({ data: { orderId, unitKind: 'PART', markNo: mark, drawingRef: c.current!.ref, drawingNo: c.current!.drawingNo, revision: c.current!.revision, approvedDrawingNo: c.approved?.drawingNo ?? null, approvedFileId: c.row?.approved?.file?.id ?? null, status: 'CLARIFICATION_AWAITED', data: json(c.data), createdByName: user.name } });
+    const req = await tx.drawingChangeRequest.create({ data: { orderId, markNo: mark, validationId: v.id, comment: question, route: 'B', routeReasons: json({ reasons: ['Asked client from the order part approval'], understood: null }), interpretedBy: 'FORM', beforeData: json(c.data), afterData: json(c.data), diff: json([]), status: 'ROUTE_B_OPEN', createdById: user.id, createdByName: user.name } });
+    await log(tx, user, 'drawing_change_requests', req.id, 'ALL_FIELDS', 'NONE (New Record)', { mark, route: 'B', question });
+  });
+  const q = await draftClientQuery(orderId, user);
+  await submitQuery(q.id, user);
+  return `Mark ${mark}: client query drafted and sent to Puja for approval – nothing goes to the client before that.`;
+}
+
+/**
+ * Modify (user 04-12-2026): a proposal to edit the auto-generated part drawing – new section / length / holes / bends
+ * with a reason. Goes through the change request: within the approved drawing = new revision after confirmation
+ * (Route A); anything that departs from the client's approved drawing = client query via Puja (Route B).
+ */
+export async function modifyPart(orderId: number, markIn: string, changes: ChangeSet, reasonIn: unknown, user: AuthUser): Promise<string> {
+  await assertApprover(user);
+  const mark = norm(markIn);
+  const reason = String(reasonIn ?? '').trim();
+  if (reason.length < 3) throw new UserError('Give the reason for the modification.');
+  if (!Object.keys(changes).length) throw new UserError('Enter the new value(s): section, length, holes or bends.');
+  const r = await requestChange({ orderId, mark, comment: reason, changes }, user);
+  return r.route === 'B'
+    ? `Mark ${mark}: modification departs from the approved drawing – client query, Puja approves first.`
+    : `Mark ${mark}: modification proposed (${r.diff.length} change(s)) – confirm it to make the new revision.`;
+}

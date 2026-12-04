@@ -2,6 +2,13 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-04 – Part drawing approval tab (order), sort + date filter on every page, factory entries with auto-mapping, Summary
+
+- Order → Documents → Drawings & mapping: first view = part drawings to approve, item-wise, tabs To approve | Approved | Comments pending | Not mapped (counts); columns Part code | Part drawing | Client approved / pre-approved sheet of that item | Qty | Status | Actions (Approve / Comment / Modify / Ask client; group "Approve all parts of this item"). Approve = drawing validation (production gate) + part-list accept; Comment = change request (text always kept); Modify = proposal to edit the auto-generated part drawing; Ask client = Route B query to Puja's approval queue. Not mapped = no approved sheet linked (never blank). Approvers: Admin, or Production user with the Drawing editor tick (Satya); others view. "Quoted vs approved" moved into the collapsed "Full mapping" section; "Quoted without item BOM" note at the bottom.
+- Every screen table: click a header to sort; tables with a date column get a From / To date filter (`TableSort`).
+- The hover read-aloud / ask button on every tile removed (still on the right-click menu).
+- Factory entry: entries done with what the app mapped them to, at the bottom of Enter receipt and each stage tab; new last tab Summary (operations in progress per stage, pending indents / TCs / stock gap).
+
 ## 2026-12-04 – Factory stock rules, item-wise planning, frozen drawings / BOM, invoice OCR
 
 - Part drawings: a validated part drawing is never regenerated (generateDrawings keeps it, no new revision); the BOM line of a validated mark is fixed (updatePiece refuses – change via drawing revision, Puja approves).

@@ -9,7 +9,7 @@ import { recentReceipts, tcPendingReceipts, vendorsWithOpenPo } from '@/modules/
 import { getNotifySettings } from '@/modules/vendor/server/master';
 import { savePurchaseEntryForm } from '@/app/actions/stores';
 import { orderIndentStatus } from '@/modules/drawingmap/server/validation';
-import { entryLines } from '@/modules/production/server/dailyPlan';
+import { entryLines, recentStageEntries, stageSummary } from '@/modules/production/server/dailyPlan';
 import { addFoundStockForm, physicalCountForm, saveStageEntryForm, stockOutForm } from '@/app/actions/stores';
 import { hoOrderList, OPENING_STOCK_DATE, physicalStockView } from '@/modules/satya/server/physicalStock';
 import { btn, field, Msg } from '@/modules/stores/ui/kit';
@@ -46,11 +46,14 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
   const edit = can(await currentRole(), 'receipt.edit');
   const tab: Tab = (['enter', 'check', 'tc', 'history'] as const).includes(sp.tab as Tab) ? (sp.tab as Tab) : 'enter';
   // User 04-12-2026: Satya's first tab = indent approval (draft indents, line by line), then purchase entry.
-  const home = sp.home === 'stock' ? 'stock' : sp.home === 'production' || sp.stage ? 'production' : sp.home === 'purchase' || sp.tab ? 'purchase' : 'indent';
+  const home = sp.home === 'summary' ? 'summary' : sp.home === 'stock' ? 'stock' : sp.home === 'production' || sp.stage ? 'production' : sp.home === 'purchase' || sp.tab ? 'purchase' : 'indent';
   const stockTab = sp.stage === 'found' || sp.stage === 'out' ? sp.stage : 'count';
-  const [phys, hoOrders] = home === 'stock' ? await Promise.all([physicalStockView().catch(() => null), hoOrderList().catch(() => [])] as const) : ([null, []] as const);
+  const [phys, hoOrders] = home === 'stock' || home === 'summary' ? await Promise.all([physicalStockView().catch(() => null), hoOrderList().catch(() => [])] as const) : ([null, []] as const);
   const stage = STAGES.find((x) => x.key === sp.stage) ?? STAGES[0];
   const stageLines = home === 'production' ? await entryLines({ operations: stage.ops }).catch(() => []) : [];
+  const stageEntries = home === 'production' ? await recentStageEntries(stage.ops, 40).catch(() => []) : [];
+  const summary = home === 'summary' ? await stageSummary(STAGES.map((x) => ({ key: x.key, label: tr(lang, x.en, x.hi), ops: x.ops }))).catch(() => []) : [];
+  const fmtAt = (s: string) => new Date(s).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
   const [indents, vendors, recent, tcPending, ns] = await Promise.all([
     orderIndentStatus().then((r) => r.filter((x) => x.state === 'DRAFT')).catch(() => []),
     vendorsWithOpenPo().catch(() => []),
@@ -74,6 +77,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
       <Link aria-selected={home === 'production'} href="/receive?home=production">{tr(lang, 'Production', 'उत्पादन')}</Link>
       <Link aria-selected={home === 'stock'} href="/receive?home=stock">{tr(lang, 'Stock', 'स्टॉक')}</Link>
       <Link href="/factory/qc">{tr(lang, 'Sampling (pending)', 'सैंपलिंग (बाकी)')}</Link>
+      <Link aria-selected={home === 'summary'} href="/receive?home=summary">{tr(lang, 'Summary', 'सारांश')}</Link>
     </div>
   );
   const sub = (t: Tab, label: string, n?: number) => (
@@ -143,6 +147,12 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
                 ),
               ])}
               empty={tr(lang, 'Nothing released for this stage.', 'इस स्टेज के लिए कुछ नहीं।')}
+            />
+            <h4 style={{ margin: '16px 0 6px' }}>{tr(lang, 'Entries done and what the app mapped them to', 'की गई एंट्री और ऐप की मैपिंग')}</h4>
+            <Tbl
+              head={[tr(lang, 'When', 'कब'), tr(lang, 'By', 'किसने'), tr(lang, 'Stage', 'स्टेज'), tr(lang, 'Pcs', 'पीस'), tr(lang, 'Card', 'कार्ड'), tr(lang, 'Auto-mapping', 'ऑटो मैपिंग'), tr(lang, 'Sample / remark', 'सैंपल / रिमार्क')]}
+              rows={stageEntries.map((e) => [fmtAt(e.at), e.by ?? '–', e.operation, e.qty, e.cardNo ?? '–', e.mapping, e.remark ?? '–'])}
+              empty={tr(lang, 'No entries yet for this stage.', 'इस स्टेज की कोई एंट्री नहीं।')}
             />
             <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Enter only the pieces done today with the sample check (actual measured values – never copied). A stage cannot take more than the previous stage has made; the app books it to the order and part. Sample Not OK = NCR to Puja.', 'सिर्फ़ आज के पीस भरें। पिछली स्टेज से ज़्यादा नहीं; ऑर्डर और पार्ट में ऐप ख़ुद जोड़ेगा।')}</p>
           </Card>
@@ -241,6 +251,16 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
           )}
         </>
       )}
+      {home === 'summary' && (
+        <Card title={tr(lang, 'Operations in progress', 'चालू काम')} icon="plan">
+          <Tbl
+            head={[tr(lang, 'Stage', 'स्टेज'), tr(lang, 'Open lines', 'खुली लाइन'), tr(lang, 'Planned pcs', 'प्लान पीस'), tr(lang, 'Done pcs', 'हुए पीस'), tr(lang, 'Ready now', 'अभी तैयार'), tr(lang, 'Done today', 'आज हुए')]}
+            rows={summary.map((x) => [x.label, x.openLines, x.planned, x.made, x.ready, <b key="t">{x.today}</b>])}
+            empty={tr(lang, 'Nothing released.', 'कुछ जारी नहीं।')}
+          />
+          <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, `Also pending: ${indents.length} indent(s) to approve · ${tcPending.length} TC(s) pending · stock gap ${phys?.gapRows ?? '–'} row(s).`, `बाकी: ${indents.length} इंडेंट · ${tcPending.length} TC · स्टॉक अंतर ${phys?.gapRows ?? '–'}`)}</p>
+        </Card>
+      )}
       {home === 'purchase' && (<>
       <div className="tabs" style={{ marginBottom: 12 }}>
         {sub('enter', tr(lang, 'Enter receipt', 'एंट्री करें'))}
@@ -306,6 +326,12 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
               <p className="small muted">{tr(lang, 'GRN no. is made by the app; invoice, e-way bill and vehicle nos are read from the uploaded bill. No PO or order to pick: the app matches each row to the open PO line with the same indented length (oldest first), works out the weight, checks length and pieces, and sends the vendor note. Rows outside the tolerance go to Puja – the factory never rejects.', 'PO / ऑर्डर नहीं चुनना है – ऐप ख़ुद मिलाएगा। टॉलरेंस से बाहर वाली लाइन पूजा जी के पास जाएगी।')}</p>
             </form>
           )}
+          <h4 style={{ margin: '16px 0 6px' }}>{tr(lang, 'Entries done and what the app mapped them to', 'की गई एंट्री और ऐप की मैपिंग')}</h4>
+          <Tbl
+            head={[tr(lang, 'GRN', 'GRN'), tr(lang, 'Party', 'पार्टी'), tr(lang, 'Section × length × pcs', 'सेक्शन × लंबाई × पीस'), tr(lang, 'Mapped to order', 'ऑर्डर पर मैप'), tr(lang, 'Indented length', 'इंडेंट लंबाई'), tr(lang, 'State', 'स्थिति')]}
+            rows={recent.slice(0, 20).flatMap((r) => r.lots.map((l) => [r.receiptNo, r.supplier ?? '–', `${l.sectionLabel ?? l.sectionKey} × ${l.measuredLengthMm} × ${l.nos}`, r.poNumber, l.orderedLengthMm, l.state.label]))}
+            empty={tr(lang, 'No receipts yet.', 'अभी कोई एंट्री नहीं।')}
+          />
         </Card>
       )}
 

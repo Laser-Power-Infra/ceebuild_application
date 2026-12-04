@@ -1,9 +1,15 @@
 'use server';
 
 import { read, toId, write } from '@/lib/actionResult';
+import { getSessionUser } from '@/lib/auth/server';
 import { rolesWith } from '@/lib/auth/permissions';
 import { cleanChangeSet } from '@/lib/drawingValidation/data';
 import {
+  approveParts,
+  askClientPart,
+  commentPart,
+  modifyPart,
+  partApprovalView,
   confirmRouteA,
   draftClientQuery,
   dvOrders,
@@ -89,4 +95,26 @@ export async function dvResolveAction(input: unknown) {
 export async function dvOverrideAction(input: unknown) {
   const i = obj(input);
   return write((u) => setGateOverride({ orderId: toId(i.orderId, 'order'), mark: String(i.mark ?? ''), reason: i.reason, remove: i.remove === true }, u), { roles: ['Admin'], fallback: 'Could not save the override' });
+}
+
+// ---- Order → Documents → Drawings & mapping: item-wise part drawing approval (user 04-12-2026).
+// Viewing: any signed-in order viewer. Approve / Comment / Ask client: Admin and Satya only (checked in the service).
+export async function partApprovalAction(orderId: unknown) {
+  return read(async () => {
+    const u = await getSessionUser();
+    if (!u) throw new Error('Not signed in');
+    return partApprovalView(toId(orderId, 'order'), u);
+  }, 'Could not load the part drawings');
+}
+export async function approvePartsAction(orderId: unknown, marks: unknown) {
+  return write((u) => approveParts(toId(orderId, 'order'), (Array.isArray(marks) ? marks : [marks]).map(String), u), { roles: VALIDATORS, fallback: 'Could not approve' });
+}
+export async function commentPartAction(orderId: unknown, mark: unknown, comment: unknown) {
+  return write((u) => commentPart(toId(orderId, 'order'), String(mark ?? ''), comment, u), { roles: VALIDATORS, fallback: 'Could not save the comment' });
+}
+export async function askClientPartAction(orderId: unknown, mark: unknown, question: unknown) {
+  return write((u) => askClientPart(toId(orderId, 'order'), String(mark ?? ''), question, u), { roles: VALIDATORS, fallback: 'Could not create the client query' });
+}
+export async function modifyPartAction(orderId: unknown, mark: unknown, changes: unknown, reason: unknown) {
+  return write((u) => modifyPart(toId(orderId, 'order'), String(mark ?? ''), cleanChangeSet(changes), reason, u), { roles: VALIDATORS, fallback: 'Could not record the modification' });
 }

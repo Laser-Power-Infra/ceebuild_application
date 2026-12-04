@@ -1415,3 +1415,56 @@ export async function addCompanionLines(planId: number | null, user: AuthUser, o
   }
   return { added, waiting };
 }
+
+// ---------------------------------------------------------------- factory entry: entries + auto-mapping, summary (user 04-12-2026)
+
+export interface StageEntryRow {
+  at: string;
+  by: string | null;
+  operation: string;
+  qty: number;
+  cardNo: string | null;
+  poNumber: string | null;
+  orderId: number | null;
+  markNo: string | null;
+  partCode: string | null;
+  remark: string | null;
+  mapping: string;
+}
+
+/** Last stage entries (any machine) with what the app booked them to (order / mark / part code). */
+export async function recentStageEntries(operations: string[] | null, limit = 50): Promise<StageEntryRow[]> {
+  const es = await prisma.cardEntry.findMany({ where: operations?.length ? { operation: { in: operations } } : {}, orderBy: { enteredAt: 'desc' }, take: limit });
+  const lines = await prisma.planCardLine.findMany({ where: { id: { in: es.map((e) => e.cardLineId).filter((x): x is number => !!x) } }, select: { id: true, cardNo: true, poNumber: true, orderId: true, markNo: true, partCode: true } });
+  const lm = new Map(lines.map((l) => [l.id, l]));
+  return es.map((e) => {
+    const l = e.cardLineId ? lm.get(e.cardLineId) : undefined;
+    const mapping = l
+      ? `Booked to ${l.poNumber} · mark ${l.markNo}${l.partCode ? ` (part ${l.partCode})` : ''}${e.productionEntriesId ? ' · order stage updated' : ''}`
+      : e.mapStatus === 'MAPPED'
+        ? `Mapped by ${e.mappedBy ?? '–'}${e.mapNote ? ` – ${e.mapNote}` : ''}`
+        : 'Other / manual – to be mapped';
+    return { at: e.enteredAt.toISOString(), by: e.enteredBy, operation: opLabel(e.operation), qty: e.qtyMade, cardNo: l?.cardNo ?? null, poNumber: l?.poNumber ?? null, orderId: l?.orderId ?? null, markNo: l?.markNo ?? e.manualMarkNo, partCode: l?.partCode ?? null, remark: e.remark, mapping };
+  });
+}
+
+/** Operations in progress per stage group: open lines, planned / made / ready pieces, made today. */
+export async function stageSummary(groups: { key: string; label: string; ops: string[] }[]) {
+  const today = istToday();
+  const out: { key: string; label: string; openLines: number; planned: number; made: number; ready: number; today: number }[] = [];
+  for (const g of groups) {
+    if (!g.ops.length) continue;
+    const ls = await entryLines({ operations: g.ops }).catch(() => [] as EntryLine[]);
+    const t = await prisma.cardEntry.aggregate({ where: { operation: { in: g.ops }, enteredAt: { gte: new Date(`${today}T00:00:00+05:30`) } }, _sum: { qtyMade: true } });
+    out.push({
+      key: g.key,
+      label: g.label,
+      openLines: ls.filter((l) => l.balance > 0).length,
+      planned: ls.reduce((a, l) => a + l.plannedPcs, 0),
+      made: ls.reduce((a, l) => a + l.made, 0),
+      ready: ls.reduce((a, l) => a + l.ready, 0),
+      today: t._sum.qtyMade ?? 0,
+    });
+  }
+  return out;
+}

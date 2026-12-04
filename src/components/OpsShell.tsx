@@ -2,7 +2,6 @@ import type { ReactNode } from 'react';
 import type { AuthUser } from '@/lib/auth/server';
 import { HubShell } from '@/components/hub/HubShell';
 import type { HubContext } from '@/lib/ui/hubServer';
-import { SpeakAskLayer } from '@/components/SpeakAsk';
 import { can } from '@/lib/auth/permissions';
 import { AssistantPanel } from '@/modules/assistant/ui/AssistantPanel';
 import type { PanelInfo } from '@/modules/assistant/server/chat';
@@ -24,8 +23,7 @@ export function OpsShell({ user, hub, assistant = null, children }: { user: Auth
           {children}
         </div>
       </div>
-      {/* Read aloud + "Ask about this" on every heading, panel, card and table row (Puja 01-12-2026, rev 4). */}
-      <SpeakAskLayer money={can(user?.role ?? 'Guest', 'money.view')} />
+      {/* User 04-12-2026: no read / ask button on every tile – read aloud and ask stay on the right-click menu. */}
       {/* Right-click menu: Read aloud / Ask about this / Explain this figure / Copy with source (UI templates rev 1). */}
       <TemplateContextMenu money={can(user?.role ?? 'Guest', 'money.view')} />
       {/* Ask Ceebuild assistant (spec 7D, 02-12-2026): chat button + side panel on every page. */}

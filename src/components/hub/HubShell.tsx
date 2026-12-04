@@ -11,6 +11,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { signOut } from 'next-auth/react';
 import { CF_AUTO_LOGIN_FLAG } from '@/components/CloudflareAutoLogin';
 import { Icon } from './Icon';
+import { TableSort } from './TableSort';
 import { GUIDE, type GuideStep } from '@/lib/ui/guide';
 import {
   LANGS, LANG_COOKIE, ROLES, SCREENS, VIEW_AS_COOKIE, navSub, screenOf,
@@ -166,6 +167,7 @@ export function HubShell({ user, role, realRole, lang, badge, children }: {
           </div>
         </nav>
         <main className="cb-main" id="cb-main">{children}</main>
+        <TableSort />
       </div>
 
       {guide && (
