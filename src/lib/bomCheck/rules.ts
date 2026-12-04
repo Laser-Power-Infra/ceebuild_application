@@ -234,7 +234,8 @@ export function c3Unit(inp: DocketCheckInput): CheckResult {
         // not a hard fail – Puja confirms the revision (CEE-000540 Mtr -> KG).
         const rev = i.uomRevision && quoteUnit(i.uomRevision.to) === eu ? i.uomRevision : null;
         if (rev) soft.push(`enquiry mail asks per ${i.enquiryLine.unit}, docket line revised to per ${i.uom}${rev.by ? ` by ${rev.by.replace(/\s*\(.*\)$/, '')}` : ''}${rev.at ? ` on ${rev.at}` : ''} – confirm the party's revised unit`);
-        else d.push(`enquiry mail asks per ${i.enquiryLine.unit}, docket line is per ${i.uom}`);
+        // User 04-12: an enquiry-mail vs docket unit difference is never a hard block – Puja approves or sends back.
+        else soft.push(`enquiry mail asks per ${i.enquiryLine.unit}, docket line is per ${i.uom} – confirm the unit with the party`);
       }
     }
     const kgSet = billedKgPerSet(i, inp);
