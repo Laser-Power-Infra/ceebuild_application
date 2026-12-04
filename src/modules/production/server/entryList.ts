@@ -198,7 +198,7 @@ export async function productionEntryLog(operations: string[] | null, limit = 50
   if (!es.length) return [];
   const lineIds = es.map((e) => e.cardLineId).filter((x): x is number => !!x);
   const [lines, kgRows, sm, orders] = await Promise.all([
-    prisma.planCardLine.findMany({ where: { id: { in: lineIds } }, select: { id: true, cardNo: true, poNumber: true, orderId: true, markNo: true, partCode: true, cutLengthMm: true, unitWtKg: true, card: { select: { sectionKey: true, sectionLabel: true } } } }),
+    prisma.planCardLine.findMany({ where: { id: { in: lineIds } }, select: { id: true, cardNo: true, poNumber: true, orderId: true, markNo: true, partCode: true, cutLengthMm: true, unitWtKg: true, card: { select: { sectionKey: true, sectionLabel: true, barLengthMm: true } } } }),
     prisma.$queryRaw<{ id: number; kg: number | null }[]>(Prisma.sql`SELECT entry_id AS id, kg::float AS kg FROM production_entry WHERE entry_id IN (${Prisma.join(es.map((e) => e.id))})`).catch(() => []),
     prisma.sectionMaster.findMany({ where: { sectionKey: { in: [...new Set(es.map((e) => e.sectionKey).filter((x): x is string => !!x))] } }, select: { sectionKey: true, label: true, kgPerM: true } }),
     prisma.order.findMany({ where: { id: { in: [...new Set(es.map((e) => e.orderId).filter((x): x is number => !!x))] } }, select: { id: true, poNumber: true } }),
@@ -207,6 +207,18 @@ export async function productionEntryLog(operations: string[] | null, limit = 50
   const K = new Map(kgRows.map((k) => [k.id, k.kg]));
   const S = new Map(sm.map((x) => [x.sectionKey, x]));
   const O = new Map(orders.map((o) => [o.id, o.poNumber]));
+  // Open indent line of each entry (user 05-12-2026: production auto-mapped to the open indents) – same order +
+  // section, the bar length of the card, else the nearest indented length at or above the cut length.
+  const indentLines = await prisma.rmIndentLine.findMany({
+    where: { indent: { status: { not: 'CANCELLED' }, orderId: { in: [...new Set([...lines.map((l) => l.orderId), ...es.map((e) => e.orderId).filter((x): x is number => !!x)])] } } },
+    select: { sectionKey: true, barLengthMm: true, indent: { select: { indentNo: true, orderId: true, status: true } } },
+  });
+  const indentOf = (orderId: number | null, sectionKey: string | null, barMm: number | null, cutMm: number | null) => {
+    if (!orderId || !sectionKey) return null;
+    const c = indentLines.filter((x) => x.indent.orderId === orderId && x.sectionKey.toUpperCase() === sectionKey.toUpperCase());
+    const hit = (barMm ? c.find((x) => x.barLengthMm === barMm) : null) ?? [...c].filter((x) => !cutMm || x.barLengthMm >= cutMm).sort((a, b) => a.barLengthMm - b.barLengthMm)[0] ?? c[0];
+    return hit ? `indent ${hit.indent.indentNo} · ${hit.barLengthMm} mm${hit.indent.status === 'DRAFT' ? ' (draft)' : ''}` : null;
+  };
   const manual = es.some((e) => e.mapStatus === 'MANUAL') ? await unmappedEntries(null).catch(() => []) : [];
   const C = new Map(manual.map((m) => [m.id, [...m.cardLines.map((c) => ({ value: `C${c.cardLineId}`, label: `${c.poNumber} · ${c.markNo} · ${c.sectionLabel} × ${c.cutLengthMm} (${c.cardNo}) – ${c.why}` })), ...m.bomLines.map((b) => ({ value: `B${b.bomLineId}`, label: `BOM ${b.markNo} · ${b.section ?? ''} × ${b.lengthMm ?? '–'}${b.suggested ? ' (suggested)' : ''}` }))]]));
   return es.map((e) => {
@@ -233,7 +245,11 @@ export async function productionEntryLog(operations: string[] | null, limit = 50
       pcs: e.qtyMade,
       kg,
       cardNo: l?.cardNo ?? null,
-      mappedTo: l ? `${l.poNumber} · ${l.partCode ? `part ${l.partCode} · ` : ''}mark ${l.markNo}` : e.mapStatus === 'MAPPED' ? `${orderNo ?? ''} ${e.mapNote ?? ''}`.trim() : null,
+      mappedTo: (() => {
+        const ind = indentOf(l?.orderId ?? e.orderId ?? null, secKey ?? null, l?.card.barLengthMm ?? null, len);
+        const base = l ? `${l.poNumber} · ${l.partCode ? `part ${l.partCode} · ` : ''}mark ${l.markNo}` : e.mapStatus === 'MAPPED' ? `${orderNo ?? ''} ${e.mapNote ?? ''}`.trim() : null;
+        return base ? `${base}${ind ? ` · ${ind}` : ' · no open indent line'}` : null;
+      })(),
       remark: e.remark,
       status,
       candidates: status === 'TO_BE_MAPPED' ? (C.get(e.id) ?? []) : undefined,

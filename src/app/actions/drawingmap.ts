@@ -140,3 +140,24 @@ export async function clientApprovalAction(form: FormData) {
     { roles: rolesWith('drawings.edit'), fallback: 'Could not record the approval' },
   );
 }
+
+/** One approval queue (R97): accept several lines of several orders at once. */
+export async function acceptQueueLinesAction(byOrder: unknown) {
+  return write(
+    async (user) => {
+      const m = (byOrder && typeof byOrder === 'object' ? byOrder : {}) as Record<string, unknown>;
+      let n = 0;
+      const errs: string[] = [];
+      for (const [oid, ids] of Object.entries(m)) {
+        try {
+          n += (await acceptLines(toId(oid, 'order'), ids, user)).accepted;
+        } catch (e) {
+          errs.push((e as Error).message);
+        }
+      }
+      if (!n && errs.length) throw new UserError(errs.join(' '));
+      return `${n} line(s) accepted.${errs.length ? ` Not accepted: ${errs.join(' ')}` : ''}`;
+    },
+    { roles: rolesWith('parts.validate') },
+  );
+}

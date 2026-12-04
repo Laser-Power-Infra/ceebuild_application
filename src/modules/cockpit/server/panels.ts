@@ -66,6 +66,30 @@ export async function listActions(
   opts: { tallyReceivables?: boolean } = {},
 ): Promise<ActionItem[]> {
   const parts = await Promise.all([
+    // Client report: first weekly mail of an order held for Puja's approval (user 05-12-2026).
+    safe('Client reports', warnings, async () => {
+      const rows = await prisma.$queryRaw<{ order_id: number; po_number: string; created_at: Date }[]>(sql`
+        SELECT x.order_id, o.po_number, x.created_at FROM (SELECT DISTINCT ON (order_id) order_id, status, created_at FROM client_report_log ORDER BY order_id, id DESC) x
+        JOIN orders o ON o.id = x.order_id WHERE x.status = 'HELD_FOR_APPROVAL'`).catch(() => []);
+      return rows.map<Base>((r) => ({ key: `crep:${r.order_id}`, orderId: r.order_id, order: r.po_number, client: null, action: 'Approve the first weekly client report', detail: 'Held for your approval', due: ymd(r.created_at), href: '/client-reports', button: 'Approve', source: 'Client report' }));
+    }),
+    // Per-order action plans (user 05-12-2026): overdue open actions.
+    safe('Order action plans', warnings, async () => {
+      const { listOrderActions } = await import('@/modules/orders/server/actionPlan');
+      const { rows } = await listOrderActions(null);
+      return rows.filter((r) => r.overdue).map<Base>((r) => ({
+        key: `oact:${r.id}`,
+        orderId: r.orderId,
+        order: r.poNumber,
+        client: null,
+        action: r.action,
+        detail: `Action plan · owner ${r.owner ?? '–'} · target ${r.targetDate ?? '–'}`,
+        due: r.targetDate ?? today,
+        href: `/action-plans?order=${r.orderId}`,
+        button: 'Open',
+        source: 'Action plan',
+      }));
+    }),
     // Held offers waiting for Puja (latest log row per docket is HELD).
     safe('Held offers', warnings, async () => {
       const rows = await prisma.$queryRaw<{ id: number; docket_id: number; docket_no: string | null; party_name: string | null; reason: string | null; created_at: Date }[]>(sql`

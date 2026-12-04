@@ -445,3 +445,49 @@ export function reconcileJobwork(moves: AppJobMove[], tally: TallyJobRow[], cont
   }
   return { exceptions: ex, counts: { moves: moves.length, movesIn: ins.length, tallyRows: tally.length, matchedRows, waiting } };
 }
+
+// ------------------------------------------------------------- Tally sales ↔ app invoices / dispatches (05-12-2026)
+// Read only: Tally stays the book of record. Matched by invoice no. (normalised); amount (taxable) and qty (kg) beyond
+// the tolerances of the reconciliation settings are mismatches; an app invoice missing in Tally after `poWaitDays`
+// and a Tally sale with no app invoice are listed both ways.
+
+export interface AppInvoiceRow { id: number; orderId: number; poNumber: string; invoiceNo: string; date: string; amount: number | null; kg: number | null }
+export interface TallySaleRow { id: string; voucherNo: string | null; date: string; party: string | null; amount: number | null; kg: number | null }
+export interface SalesMismatch { key: string; kind: 'AMOUNT_DIFF' | 'QTY_DIFF' | 'NOT_IN_TALLY' | 'NOT_IN_APP'; invoiceNo: string | null; order: string | null; appAmount: number | null; tallyAmount: number | null; appKg: number | null; tallyKg: number | null; diffPct: number | null; date: string | null }
+
+const invKey = (s: string | null | undefined) => (s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+export function reconcileSales(app: AppInvoiceRow[], tally: TallySaleRow[], s: ReconSettingsInput, asOf: string): { matched: number; mismatches: SalesMismatch[] } {
+  const T = new Map<string, TallySaleRow[]>();
+  for (const t of tally) {
+    const k = invKey(t.voucherNo);
+    if (k) T.set(k, [...(T.get(k) ?? []), t]);
+  }
+  const used = new Set<string>();
+  const out: SalesMismatch[] = [];
+  let matched = 0;
+  const pct = (a: number, b: number) => (b ? Math.round(((a - b) / b) * 10000) / 100 : null);
+  for (const a of app) {
+    const k = invKey(a.invoiceNo);
+    const ts = T.get(k);
+    if (!ts?.length) {
+      const age = Math.round((Date.parse(`${asOf}T00:00:00Z`) - Date.parse(`${a.date}T00:00:00Z`)) / 86_400_000);
+      if (age > s.poWaitDays) out.push({ key: `S:APP:${a.id}`, kind: 'NOT_IN_TALLY', invoiceNo: a.invoiceNo, order: a.poNumber, appAmount: a.amount, tallyAmount: null, appKg: a.kg, tallyKg: null, diffPct: null, date: a.date });
+      continue;
+    }
+    used.add(k);
+    matched++;
+    const tAmt = ts.reduce((t, x) => t + (x.amount ?? 0), 0);
+    const tKg = ts.some((x) => x.kg !== null) ? ts.reduce((t, x) => t + (x.kg ?? 0), 0) : null;
+    const dA = a.amount !== null ? pct(tAmt, a.amount) : null;
+    if (dA !== null && Math.abs(dA) > s.rateTolPct) out.push({ key: `S:AMT:${a.id}`, kind: 'AMOUNT_DIFF', invoiceNo: a.invoiceNo, order: a.poNumber, appAmount: a.amount, tallyAmount: tAmt, appKg: a.kg, tallyKg: tKg, diffPct: dA, date: a.date });
+    const dQ = a.kg !== null && tKg !== null ? pct(tKg, a.kg) : null;
+    if (dQ !== null && Math.abs(dQ) > s.qtyTolPct) out.push({ key: `S:QTY:${a.id}`, kind: 'QTY_DIFF', invoiceNo: a.invoiceNo, order: a.poNumber, appAmount: a.amount, tallyAmount: tAmt, appKg: a.kg, tallyKg: tKg, diffPct: dQ, date: a.date });
+  }
+  for (const [k, ts] of T) {
+    if (used.has(k)) continue;
+    const t = ts[0];
+    out.push({ key: `S:TL:${t.id}`, kind: 'NOT_IN_APP', invoiceNo: t.voucherNo, order: null, appAmount: null, tallyAmount: ts.reduce((x, y) => x + (y.amount ?? 0), 0), appKg: null, tallyKg: ts.some((x) => x.kg !== null) ? ts.reduce((x, y) => x + (y.kg ?? 0), 0) : null, diffPct: null, date: t.date });
+  }
+  return { matched, mismatches: out.sort((a, b) => (a.date ?? '').localeCompare(b.date ?? '')) };
+}

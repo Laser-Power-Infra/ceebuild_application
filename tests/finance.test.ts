@@ -215,3 +215,24 @@ test('contractor compliance expiry flags', () => {
   assert.equal(complianceStatus(null, '2026-12-01'), 'NO_DATE');
   assert.deepEqual(complianceGaps([{ docType: 'PF', validTo: '2027-01-01' }, { docType: 'ESI', validTo: '2026-01-01' }, { docType: 'INSURANCE', validTo: '2027-01-01' }], '2026-12-01'), ['Labour licence missing', 'ESI registration / challan expired']);
 });
+
+import { reconcileSales } from '../src/lib/finance/reconcile';
+test('Tally sales vs app invoices: amount / qty beyond tolerance, missing both ways', () => {
+  const s = { qtyTolPct: 1, rateTolPct: 1, poWaitDays: 15, jwWaitDays: 15 };
+  const r = reconcileSales(
+    [
+      { id: 1, orderId: 1, poNumber: 'PO1', invoiceNo: 'CB/165/2026', date: '2026-11-01', amount: 100000, kg: 1000 },
+      { id: 2, orderId: 1, poNumber: 'PO1', invoiceNo: 'CB/166/2026', date: '2026-11-02', amount: 50000, kg: 500 },
+      { id: 3, orderId: 2, poNumber: 'PO2', invoiceNo: 'CB/170/2026', date: '2026-12-04', amount: 1000, kg: 10 },
+    ],
+    [
+      { id: 'a', voucherNo: 'CB-165-2026', date: '2026-11-01', party: 'X', amount: 100500, kg: 1000 },
+      { id: 'b', voucherNo: 'CB/166/2026', date: '2026-11-02', party: 'X', amount: 52000, kg: 500 },
+      { id: 'c', voucherNo: 'CB/999/2026', date: '2026-11-05', party: 'Y', amount: 7000, kg: null },
+    ],
+    s,
+    '2026-12-05',
+  );
+  assert.equal(r.matched, 2);
+  assert.deepEqual(r.mismatches.map((m) => m.kind).sort(), ['AMOUNT_DIFF', 'NOT_IN_APP']); // 170 is younger than 15 days
+});

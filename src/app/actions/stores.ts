@@ -564,3 +564,27 @@ export async function stageFromStockForm(fd: FormData) {
     return `Saved ${pcs} pcs ${row.poNumber} ${row.markNo}${m?.mapped ? ' – mapped to the BOM mark' : ' – to be mapped (see the log)'}. ${sc.text}`;
   });
 }
+
+/** Zinc received at the factory (user 05-12-2026). */
+export async function addZincReceiptForm(fd: FormData) {
+  await run(fd, rolesWith('galv.edit'), async (u, i) => {
+    const { addZincReceipt } = await import('@/modules/stores/server/zincStock');
+    return addZincReceipt(i, u);
+  });
+}
+
+/** Per-order action plan: add / update an action (user 05-12-2026). */
+export async function saveOrderActionForm(fd: FormData) {
+  await run(fd, rolesWith('stock.edit'), async (u, i) => {
+    const { saveOrderAction } = await import('@/modules/orders/server/actionPlan');
+    return saveOrderAction(i, u);
+  });
+}
+
+/** Client execution report settings per order (Admin). */
+export async function saveClientReportSettingForm(fd: FormData) {
+  await run(fd, ADMIN, async (u, i) => {
+    const { saveClientReportSetting } = await import('@/modules/orders/server/clientReport');
+    return saveClientReportSetting(i, u);
+  });
+}

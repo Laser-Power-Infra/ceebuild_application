@@ -40,12 +40,14 @@ export const ACCEPTED_DECISIONS = ['ACCEPTED', 'ACCEPTED_REPLANNED', 'DEBIT_NOTE
 /** Dispatched share at or above which the order counts as fully dispatched. */
 export const FULL_DISPATCH_SHARE = 0.98;
 
-export const COST_CATEGORIES = ['RM', 'RM_STOCK', 'FAB', 'GALV', 'FREIGHT', 'INSP_PACK', 'BOUGHT_OUT', 'REWORK'] as const;
+export const COST_CATEGORIES = ['RM', 'RM_STOCK', 'FAB', 'JOB_WORK', 'GALV', 'ZINC', 'FREIGHT', 'INSP_PACK', 'BOUGHT_OUT', 'REWORK'] as const;
 export type CostCategory = (typeof COST_CATEGORIES)[number];
 export const COST_LABELS: Record<CostCategory, string> = {
   RM: 'Raw material (received)',
   RM_STOCK: 'Raw material (store stock)',
-  FAB: 'Fabrication',
+  FAB: 'Fabrication labour (contractor / master rate)',
+  JOB_WORK: 'Job work (outside, e.g. threading)',
+  ZINC: 'Zinc (pick-up x zinc rate)',
   GALV: 'Galvanising',
   FREIGHT: 'Freight out',
   INSP_PACK: 'Inspection + packing',
@@ -94,6 +96,8 @@ export interface ReceiptLotIn {
   measuredLengthMm: number;
   nos: number;
   debitAmount: number | null;
+  /** Rs/kg on the supplier's invoice (actual rate) – used before the ordered / master rate (user 05-12-2026). */
+  invoiceRate?: number | null;
 }
 
 export interface StockPullIn {
@@ -168,6 +172,8 @@ export interface PoProgressInput {
   paymentTermsDays: number;
   /** Rework orders of this PO (Puja 30-11): job work, transport both ways – actual cost booked against this PO. */
   reworkCosts?: ReworkCostIn[];
+  /** Outside job work sent (OUT challans) with the contract amount; null amount = no rate contract. */
+  jobWork?: { ref: string; date: string; kg: number; amount: number | null; note: string | null }[];
 }
 
 export interface ReworkCostIn {
@@ -363,7 +369,8 @@ export function computePoProgress(input: PoProgressInput): PoProgressResult {
     if (!(ACCEPTED_DECISIONS as readonly string[]).includes(lot.decision)) continue;
     const kg = lotKg(lot, input.sectionKgm);
     doneBySection.set(lot.sectionKey, (doneBySection.get(lot.sectionKey) ?? 0) + kg);
-    const ordered = orderedRateRef(input, lot.sectionKey, lot.date);
+    const inv = lot.invoiceRate && lot.invoiceRate > 0 ? { kind: 'INVOICE', subject: lot.receiptNo, value: lot.invoiceRate, unit: 'Rs/kg', effectiveFrom: lot.date } : null;
+    const ordered = inv ?? orderedRateRef(input, lot.sectionKey, lot.date);
     const rate = ordered ? null : rmRateOn(rates, lot.sectionKey, lot.date);
     if (!rate && !ordered) missingRm.add(lot.sectionKey);
     const debit = lot.debitAmount ?? 0;
@@ -376,7 +383,7 @@ export function computePoProgress(input: PoProgressInput): PoProgressResult {
       ref: `Receipt ${lot.receiptNo} lot #${lot.lotId}`,
       rates: ordered ? [ordered] : rate ? [ref(rate)] : [],
       note:
-        [lot.wtKg && lot.wtKg > 0 ? null : 'weight = measured length x nos x kg/m', ordered ? 'ordered rate (indent "Ordered to")' : null, debit ? `debit note Rs ${r2(debit)} deducted` : null, rate || ordered ? null : 'no RM rate']
+        [lot.wtKg && lot.wtKg > 0 ? null : 'weight = measured length x nos x kg/m', inv ? 'actual invoice rate' : ordered ? 'ordered rate (indent "Ordered to")' : null, debit ? `debit note Rs ${r2(debit)} deducted` : null, rate || ordered ? null : 'no RM rate']
           .filter(Boolean)
           .join('; ') || null,
     });
@@ -407,12 +414,19 @@ export function computePoProgress(input: PoProgressInput): PoProgressResult {
   if (!input.fabPerKg) notes.push(fabRow ? `No applied costing: fabrication at FAB_RATE ${FAB_FALLBACK_CAT} Rs ${fabRow.value}/kg.` : 'No applied costing and no FAB_RATE: fabrication costed at 0.');
   for (const p of input.produced) push({ category: 'FAB', basis: 'STANDARD', date: p.date, kg: r3(p.kg), amount: r2(p.kg * fabRate), ref: p.ref, rates: fabRates, note: null });
   const producedKg = sum(input.produced, (p) => p.kg);
+  // ---- Outside job work (threading at GMD etc.) at the rate contract.
+  for (const j of input.jobWork ?? []) push({ category: 'JOB_WORK', basis: j.amount === null ? 'STANDARD' : 'ACTUAL', date: j.date, kg: r3(j.kg), amount: r2(j.amount ?? 0), ref: j.ref, rates: [], note: j.note });
 
   // ---- Galvanising.
   if (input.galvanised) {
     for (const g of input.galvOut) {
       const f = galvPerKgBlack(rates, g.date);
-      push({ category: 'GALV', basis: 'STANDARD', date: g.date, kg: r3(g.kg), amount: r2(g.kg * f.value), ref: g.ref, rates: f.rates, note: f.missing ? 'GI cost master incomplete' : null });
+      // Zinc shown on its own line (user 05-12-2026); labour + transport stay under galvanising. Same total.
+      const zp = (pickRate(rates, 'ZINC_PCT', null, g.date)?.value ?? 0) / 100;
+      const zr = pickRate(rates, 'ZINC_RATE', null, g.date)?.value ?? 0;
+      const zincPerKg = zp * zr;
+      push({ category: 'GALV', basis: 'STANDARD', date: g.date, kg: r3(g.kg), amount: r2(g.kg * (f.value - zincPerKg)), ref: g.ref, rates: f.rates, note: f.missing ? 'GI cost master incomplete' : null });
+      if (zincPerKg > 0) push({ category: 'ZINC', basis: 'STANDARD', date: g.date, kg: r3(g.kg), amount: r2(g.kg * zincPerKg), ref: g.ref, rates: f.rates, note: `pick-up ${r2(zp * 100)} % x zinc Rs ${zr}/kg` });
     }
   }
   const galvOutKg = sum(input.galvOut, (g) => g.kg);

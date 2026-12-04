@@ -4,7 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { purchaseHead } from '@/lib/finance/profit';
-import {
+import { reconcileSales,
   DEFAULT_RECON,
   normParty,
   qtyToKg,
@@ -65,12 +65,25 @@ export async function getReconciliation(): Promise<ReconView> {
   const asOf = today();
   const [loaded, settings] = await Promise.all([tallyLoaded(), reconSettings()]);
   const drill: Record<string, ReconDrill> = {};
-  const view: ReconView = { asOf, settings, loaded: { T05: loaded.T05, T06: loaded.T06 }, purchase: null, jobwork: null, drill, notes: {} };
-  if (!loaded.T05 && !loaded.T06) return view;
+  const view: ReconView = { asOf, settings, loaded: { T05: loaded.T05, T06: loaded.T06, T01: loaded.T01 }, purchase: null, jobwork: null, sales: null, drill, notes: {} };
+  if (!loaded.T05 && !loaded.T06 && !loaded.T01) return view;
 
   const notes = await prisma.reconExceptionNote.findMany({ orderBy: { createdAt: 'asc' } });
   for (const n of notes) view.notes[n.exceptionKey] = { status: n.status, remark: n.remark, by: n.createdByName, at: n.createdAt.toISOString() };
 
+  if (loaded.T01) {
+    // Tally sales ↔ app invoices (user 05-12-2026): matched by invoice no.; amount / kg beyond tolerance, missing both ways.
+    const [inv, sales] = await Promise.all([
+      prisma.invoice.findMany({ select: { id: true, orderId: true, invoiceNo: true, invoiceDate: true, taxableAmount: true, wtKg: true, order: { select: { poNumber: true } } } }),
+      prisma.tlSales.findMany({ select: { id: true, voucherNo: true, voucherDate: true, partyName: true, taxableValue: true, qty: true, uom: true } }),
+    ]);
+    view.sales = reconcileSales(
+      inv.map((i) => ({ id: i.id, orderId: i.orderId, poNumber: i.order.poNumber, invoiceNo: i.invoiceNo, date: ymd(i.invoiceDate)!, amount: dec(i.taxableAmount), kg: dec(i.wtKg) })),
+      sales.map((t) => ({ id: String(t.id), voucherNo: t.voucherNo, date: ymd(t.voucherDate)!, party: t.partyName, amount: dec(t.taxableValue), kg: qtyToKg(dec(t.qty), t.uom) })),
+      settings,
+      asOf,
+    );
+  }
   if (loaded.T05) {
     const [lines, tally] = await Promise.all([
       prisma.rmIndentLine.findMany({

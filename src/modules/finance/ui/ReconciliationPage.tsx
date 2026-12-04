@@ -32,7 +32,7 @@ export function ReconciliationPage({ isAdmin }: { isAdmin: boolean }) {
   }, [load]);
   const header = <FinanceHeader title="Reconciliation" sub="Tally purchase vs indent / PO and Tally job-work charges vs app movements and rate contracts – both directions. Exceptions only; explain them with a remark." active="/finance/reconciliation" />;
   if (!d) return <div className="flex flex-col gap-4">{header}<p className="text-sm text-slate-600">{error || 'Loading…'}</p></div>;
-  const none = !d.loaded.T05 && !d.loaded.T06;
+  const none = !d.loaded.T05 && !d.loaded.T06 && !d.loaded.T01;
   return (
     <div className="flex flex-col gap-4">
       {header}
@@ -47,6 +47,26 @@ export function ReconciliationPage({ isAdmin }: { isAdmin: boolean }) {
         <>
           <CheckSection check="PURCHASE" d={d} loaded={d.loaded.T05} report="T05" onChanged={load} onError={setError} />
           <CheckSection check="JOBWORK" d={d} loaded={d.loaded.T06} report="T06" onChanged={load} onError={setError} />
+          {/* Tally mismatch – sales vs app invoices / dispatches (user 05-12-2026, read only). */}
+          <Card title={`Tally mismatch – sales vs invoices / dispatches${d.sales ? ` · ${d.sales.mismatches.length} (matched ${d.sales.matched})` : ''}`}>
+            {!d.loaded.T01 ? (
+              <p className="text-sm text-slate-600">Tally sales (T01) not loaded.</p>
+            ) : (
+              <table className="w-full text-xs">
+                <thead className="bg-slate-50 text-left"><tr>{['Date', 'Invoice', 'Order', 'Mismatch', 'App Rs', 'Tally Rs', 'App kg', 'Tally kg', 'Diff %'].map((h) => <th key={h} className="p-1">{h}</th>)}</tr></thead>
+                <tbody>
+                  {(d.sales?.mismatches ?? []).map((m) => (
+                    <tr key={m.key} className="border-t">
+                      <td className="p-1">{m.date ?? '–'}</td><td className="p-1">{m.invoiceNo ?? '–'}</td><td className="p-1">{m.order ?? '–'}</td>
+                      <td className="p-1 font-semibold">{{ AMOUNT_DIFF: 'Amount differs', QTY_DIFF: 'Qty differs', NOT_IN_TALLY: 'Invoice not in Tally', NOT_IN_APP: 'Tally sale not in the app' }[m.kind]}</td>
+                      <td className="p-1">{m.appAmount ?? '–'}</td><td className="p-1">{m.tallyAmount ?? '–'}</td><td className="p-1">{m.appKg ?? '–'}</td><td className="p-1">{m.tallyKg ?? '–'}</td><td className="p-1">{m.diffPct ?? '–'}</td>
+                    </tr>
+                  ))}
+                  {!d.sales?.mismatches.length && <tr><td colSpan={9} className="p-1 text-slate-500">No sales mismatch.</td></tr>}
+                </tbody>
+              </table>
+            )}
+          </Card>
         </>
       )}
     </div>

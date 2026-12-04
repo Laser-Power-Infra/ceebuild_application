@@ -126,7 +126,9 @@ test('actuals: receipt at receipt-date rate less debit, RM credit days, galv cha
   // RM received 1180 kg > planned 1000: no RM balance left.
   assert.equal(r.items.filter((i) => i.category === 'RM' && i.basis === 'ETC').length, 0);
   const galv = r.items.find((i) => i.category === 'GALV' && i.basis === 'STANDARD')!;
-  assert.equal(galv.amount, 400 * 36);
+  // Zinc is its own line since 05-12-2026: galvanising labour / transport + zinc = the same total.
+  const zinc = r.items.find((i) => i.category === 'ZINC')?.amount ?? 0;
+  assert.equal(Math.round((galv.amount + zinc) * 100) / 100, 400 * 36);
   assert.equal(r.items.find((i) => i.category === 'FREIGHT' && i.basis === 'STANDARD')!.amount, 840);
   assert.equal(r.progress.producedPct, 50);
   assert.equal(r.progress.dispatchedPct, 40);

@@ -21,9 +21,11 @@ import { barsUsedForm } from '@/app/actions/stores';
 import { btn, field, Msg } from '@/modules/stores/ui/kit';
 import { AddEntryDialog } from '@/components/hub/AddEntryDialog';
 import { EntryLog } from '@/components/hub/EntryLog';
+import { ApprovalQueue } from '@/modules/drawingmap/ui/ApprovalQueue';
+import { approvalQueue } from '@/modules/drawingmap/server/validation';
 import { productionEntryLog } from '@/modules/production/server/entryList';
 import { deleteTrialReceiptForm, orderCloseRequestForm, setCardMachineForm, stageFromStockForm } from '@/app/actions/stores';
-import { Screen, PageHead, Card, Tbl, Chip, Lnk, PBar } from '@/components/hub/ui';
+import { Screen, PageHead, Card, Tbl, Chip, Lnk } from '@/components/hub/ui';
 
 export const metadata = { title: 'Factory entry · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -55,7 +57,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   const { lang, role: hubRole } = await hubContext(user);
   const mgmt = hubRole !== 'production';
   const isAdmin = user?.role === 'Admin';
-  const edit = can(await currentRole(), 'receipt.edit');
+  const myRole = await currentRole();
+  const edit = can(myRole, 'receipt.edit');
+  const canParts = can(myRole, 'parts.validate');
   const tab: Tab = (['enter', 'check', 'tc', 'history'] as const).includes(sp.tab as Tab) ? (sp.tab as Tab) : 'enter';
   // User 04-12-2026: Satya's first tab = indent approval (draft indents, line by line), then purchase entry.
   const home = sp.home === 'audit' ? 'audit' : sp.home === 'maint' ? 'maint' : sp.home === 'people' ? 'people' : sp.home === 'summary' ? 'summary' : sp.home === 'stock' ? 'stock' : sp.home === 'indent' ? 'indent' : sp.home === 'purchase' || sp.tab ? 'purchase' : 'production'; // user 04-12-2026: Production entry is function 1
@@ -66,6 +70,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   const rLog = home === 'purchase' && sp.tab === 'history' ? await (await import('@/modules/stores/server/inward')).receiptLog().catch(() => []) : [];
   const sCards = home === 'production' ? await stageCards(stage.ops).catch(() => ({ cards: [], machines: [] })) : { cards: [], machines: [] };
   const waitingCut = home === 'production' ? await cutWaiting(stage.ops).catch(() => []) : [];
+  const aq = home === 'indent' ? await approvalQueue().catch(() => ({ lines: [], orders: 0 })) : { lines: [], orders: 0 };
   const stageLog = home === 'production' ? await productionEntryLog(stage.ops.length ? stage.ops : null).catch(() => []) : [];
   const progress = home === 'summary' ? await orderStageProgress().catch(() => []) : [];
   const secShare = home === 'summary' ? await sectionShare().catch(() => []) : [];
@@ -310,19 +315,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
         </>
       )}
       {home === 'indent' && (
-        <Card title={`${tr(lang, 'Draft indents to approve', 'अप्रूव करने वाले इंडेंट')} · ${indents.length}`} icon="purchase">
-          <Tbl
-            head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Client', 'क्लाइंट'), tr(lang, 'Indent', 'इंडेंट'), tr(lang, 'Lines approved', 'लाइन अप्रूव'), '']}
-            rows={indents.map((v) => [
-              v.poNumber,
-              v.client ?? '–',
-              v.indentNo ?? '–',
-              <span key="p" style={{ minWidth: 140, display: 'block' }}><PBar pct={v.lines ? (100 * v.done) / v.lines : 0} /><span className="small muted num">{v.done} / {v.lines}</span></span>,
-              <Lnk key="a" href={`/orders/${v.orderId}?tab=mapping`}>{tr(lang, 'Approve lines', 'लाइन अप्रूव करें')} →</Lnk>,
-            ])}
-            empty={tr(lang, 'No indent waiting for approval.', 'कोई इंडेंट बाकी नहीं।')}
-          />
-          <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Check every line of the part list: Accept, or Correction with a remark. The indent is issued only when every line is approved.', 'हर लाइन जाँचें: Accept या Correction (रिमार्क के साथ)। सब लाइन अप्रूव होने पर ही इंडेंट जारी होगा।')}</p>
+        // User 05-12-2026 (R97): one approval queue – every pending line in one table, approved here (no separate page).
+        <Card title={`${tr(lang, 'Approve indent lines', 'इंडेंट लाइन अप्रूव')} · ${aq.lines.length} ${tr(lang, 'line(s) on', 'लाइन,')} ${aq.orders} ${tr(lang, 'draft indent(s)', 'ड्राफ्ट इंडेंट')}`} icon="purchase">
+          <ApprovalQueue lines={aq.lines} canApprove={canParts} />
+          <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Accept, or Correction with a remark (length / qty, logged). Sections with free stock come first so their cards can be released. The indent is issued only when every line is approved; a line with a drawing flag is fixed first.', 'Accept या Correction; स्टॉक वाले सेक्शन पहले।')}</p>
         </Card>
       )}
       {home === 'production' && (

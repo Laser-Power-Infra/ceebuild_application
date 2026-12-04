@@ -74,7 +74,15 @@ export function DailyPlanPage({ role }: { role: string }) {
   const [bf, setBf] = useState<BoardFilters>(NO_FILTERS);
   const [boardTab, setBoardTab] = useState<BoardTab>('PLAN');
   const allLots = opts?.lots ?? [];
-  const lots = useMemo(() => filterRows(allLots, bf), [allLots, bf]);
+  // User 05-12-2026: once a row is added to the plan it is no longer offered in Plan now (no double planning) – rows
+  // in the New plan lines and in today's saved draft plans (item = PO no. + section) are left out.
+  const planned = useMemo(() => {
+    const k = new Set<string>();
+    for (const l of lines) if (l.sectionKey && l.item) k.add(`${l.item}|${l.sectionKey}`);
+    for (const p of plans) if (p.status === 'DRAFT') for (const l of p.lines) if (l.item) k.add(`${l.item}|${l.sectionKey}`);
+    return k;
+  }, [lines, plans]);
+  const lots = useMemo(() => filterRows(allLots, bf).filter((r) => !(r.tab === 'PLAN' && planned.has(`${r.poNumber}|${r.sectionKey}`))), [allLots, bf, planned]);
   const drafts = useMemo(() => filterDrafts(opts?.draftBomRows ?? [], bf), [opts, bf]);
   const planKeys = useMemo(() => new Set(lots.filter((r) => r.tab === 'PLAN').map((r) => r.sectionKey)), [lots]);
 

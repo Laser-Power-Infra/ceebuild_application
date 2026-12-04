@@ -163,9 +163,11 @@ export interface ReconDrill {
 export interface ReconView {
   asOf: string;
   settings: ReconSettingsInput;
-  loaded: { T05: boolean; T06: boolean };
+  loaded: { T05: boolean; T06: boolean; T01?: boolean };
   purchase: PurchaseRecon | null;
   jobwork: JobRecon | null;
+  /** Tally sales vs app invoices / dispatches (user 05-12-2026; read only). */
+  sales?: { matched: number; mismatches: import('@/lib/finance/reconcile').SalesMismatch[] } | null;
   /** Keys: "A:<indent line id>" / "A:G:<id>" / "A:O:<id>" / "T:<tl table>:<id>". */
   drill: Record<string, ReconDrill>;
   /** Latest remark per exception key. */

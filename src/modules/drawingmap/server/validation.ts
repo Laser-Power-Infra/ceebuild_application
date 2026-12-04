@@ -261,3 +261,72 @@ export async function orderIndentStatus(): Promise<OrderIndentRow[]> {
     done: r.done ?? 0,
   }));
 }
+
+export interface ApprovalLine {
+  orderId: number;
+  poNumber: string;
+  client: string | null;
+  indentNo: string;
+  deliveryDue: string | null;
+  pieceId: number;
+  markNo: string;
+  partCode: string | null;
+  item: string;
+  section: string;
+  sectionKey: string | null;
+  lengthMm: number | null;
+  totalQty: number | null;
+  totalWtKg: number | null;
+  state: 'PENDING' | 'RECHECK';
+  flags: string[];
+  blocking: boolean;
+  approvedNo: string | null;
+  /** Free store bars of the section long enough for the piece (pcs) – lines with stock are approved first. */
+  stockBars: number;
+}
+
+/**
+ * One approval queue (user 05-12-2026, R97): every part-list line still to approve on the draft primary indents, with
+ * the drawing flags and the free stock of its section; sections with stock first, then due date. Approved in the
+ * table itself (Accept / Correction) – no separate page.
+ */
+export async function approvalQueue(): Promise<{ lines: ApprovalLine[]; orders: number }> {
+  const qs = await validationQueue();
+  const [orders, stock] = await Promise.all([
+    prisma.order.findMany({ where: { id: { in: qs.map((q) => q.orderId) } }, select: { id: true, deliveryDue: true } }),
+    prisma.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, reservedIndentNo: null, notToCut: null }, select: { sectionKey: true, lengthMm: true, qty: true } }),
+  ]);
+  const due = new Map(orders.map((o) => [o.id, o.deliveryDue ? o.deliveryDue.toISOString().slice(0, 10) : null]));
+  const out: ApprovalLine[] = [];
+  for (const q of qs) {
+    const m = await loadMapping(q.orderId, { sync: false }).catch(() => null);
+    if (!m) continue;
+    for (const r of m.rows) {
+      if (r.validationState === 'ACCEPTED' || r.validationState === 'CORRECTED') continue;
+      const bars = r.sectionKey ? stock.filter((s) => s.sectionKey.toUpperCase() === r.sectionKey!.toUpperCase() && (!r.lengthMm || s.lengthMm >= r.lengthMm)).reduce((t, s) => t + s.qty, 0) : 0;
+      out.push({
+        orderId: q.orderId,
+        poNumber: q.poNumber,
+        client: q.client,
+        indentNo: q.indentNo ?? '–',
+        deliveryDue: due.get(q.orderId) ?? null,
+        pieceId: r.pieceId,
+        markNo: r.markNo,
+        partCode: r.partCode ?? null,
+        item: r.itemLabel,
+        section: r.section ?? r.sectionKey ?? '–',
+        sectionKey: r.sectionKey,
+        lengthMm: r.lengthMm,
+        totalQty: r.totalQty,
+        totalWtKg: r.totalWtKg,
+        state: r.validationState === 'RECHECK' ? 'RECHECK' : 'PENDING',
+        flags: r.flags.map((f) => f.text),
+        blocking: r.blocking,
+        approvedNo: r.approvedNo,
+        stockBars: bars,
+      });
+    }
+  }
+  out.sort((a, b) => Number(b.stockBars > 0) - Number(a.stockBars > 0) || (a.deliveryDue ?? '9999').localeCompare(b.deliveryDue ?? '9999') || a.poNumber.localeCompare(b.poNumber) || a.markNo.localeCompare(b.markNo, undefined, { numeric: true }));
+  return { lines: out, orders: qs.length };
+}

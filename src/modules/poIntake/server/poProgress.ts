@@ -105,7 +105,7 @@ async function loadInputs(orderIds: number[]): Promise<Map<number, { order: { or
     prisma.bomPiece.findMany({ where: { uploadId: { in: uploadIds } }, select: { orderId: true, sectionKey: true, markNo: true, totalQty: true, totalWtKg: true } }),
     prisma.rmReceiptLot.findMany({
       where: { receipt: { orderId: { in: orderIds } } },
-      select: { id: true, sectionKey: true, decision: true, wtKg: true, measuredLengthMm: true, nos: true, debitAmount: true, receipt: { select: { orderId: true, receiptNo: true, receiptDate: true } } },
+      select: { id: true, sectionKey: true, decision: true, wtKg: true, measuredLengthMm: true, nos: true, debitAmount: true, receipt: { select: { orderId: true, receiptNo: true, receiptDate: true, invoiceRate: true } } },
     }),
     prisma.productionJobBooking.findMany({
       where: { barsPulled: { gt: 0 }, jobLine: { job: { orderId: { in: orderIds }, sourceType: 'STOCK' } } },
@@ -134,6 +134,20 @@ async function loadInputs(orderIds: number[]): Promise<Map<number, { order: { or
     }),
   ]);
   const sectionKgm = Object.fromEntries(sections.map((s) => [s.sectionKey, s.kgPerM.toNumber()]));
+  // Outside job work sent (OUT challan lines on cards of these orders) at the vendor rate contract (KG / PIECE).
+  const [jwLines, contracts] = await Promise.all([
+    prisma.outsideChallanLine.findMany({ where: { challan: { direction: 'OUT' }, card: { orderId: { in: orderIds } } }, select: { id: true, qty: true, weightKg: true, challan: { select: { challanNo: true, challanDate: true, partyId: true, partyName: true } }, card: { select: { orderId: true, process: true, unitWtKg: true, markNo: true } } } }).catch(() => []),
+    prisma.vendorRateContract.findMany({ select: { partyId: true, process: true, rateBasis: true, rate: true, effectiveFrom: true, validTo: true } }).catch(() => []),
+  ]);
+  const jobWork = jwLines.filter((l) => l.card).map((l) => {
+    const d = ymd(l.challan.challanDate)!;
+    const kg = l.weightKg !== null ? dec(l.weightKg)! : l.qty * (dec(l.card!.unitWtKg) ?? 0);
+    const c = contracts
+      .filter((x) => x.partyId === l.challan.partyId && (!x.process || !l.card!.process || x.process.toUpperCase() === l.card!.process.toUpperCase()) && ymd(x.effectiveFrom)! <= d && (!x.validTo || ymd(x.validTo)! >= d))
+      .sort((a, b) => b.effectiveFrom.getTime() - a.effectiveFrom.getTime())[0];
+    const amount = !c ? null : c.rateBasis === 'PIECE' ? l.qty * c.rate.toNumber() : c.rateBasis === 'KG' ? kg * c.rate.toNumber() : null;
+    return { orderId: l.card!.orderId, ref: `Job-work challan ${l.challan.challanNo} (${l.card!.markNo} x ${l.qty})`, date: d, kg, amount, note: c ? `${l.challan.partyName ?? ''} contract ${c.rateBasis} Rs ${c.rate.toNumber()}` : `no rate contract for ${l.challan.partyName ?? 'the party'} – cost 0` };
+  });
 
   // Items quoted for each order: PO lines' quoted item, else the order lines' docket items.
   const itemIdsByOrder = new Map<number, number[]>();
@@ -200,7 +214,8 @@ async function loadInputs(orderIds: number[]): Promise<Map<number, { order: { or
         ),
         receipts: lots
           .filter((l) => l.receipt.orderId === o.id)
-          .map((l) => ({ lotId: l.id, receiptNo: l.receipt.receiptNo, date: ymd(l.receipt.receiptDate), sectionKey: l.sectionKey, decision: l.decision, wtKg: dec(l.wtKg), measuredLengthMm: l.measuredLengthMm, nos: l.nos, debitAmount: dec(l.debitAmount) })),
+          .map((l) => ({ lotId: l.id, receiptNo: l.receipt.receiptNo, date: ymd(l.receipt.receiptDate), sectionKey: l.sectionKey, decision: l.decision, wtKg: dec(l.wtKg), measuredLengthMm: l.measuredLengthMm, nos: l.nos, debitAmount: dec(l.debitAmount), invoiceRate: dec(l.receipt.invoiceRate) })),
+        jobWork: jobWork.filter((j) => j.orderId === o.id),
         stockPulls: pulls
           .filter((b) => b.jobLine.job.orderId === o.id)
           .map((b) => ({ bookingId: b.id, jobNo: b.jobLine.job.jobNo, date: ymd(b.entryDate), sectionKey: b.jobLine.job.sectionKey, barLengthMm: b.jobLine.job.barLengthMm ?? 0, barsPulled: b.barsPulled })),
