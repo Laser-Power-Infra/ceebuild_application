@@ -219,3 +219,45 @@ export async function validationQueue(): Promise<ValidationQueueRow[]> {
   }
   return out;
 }
+
+/** Indent state of a live order for Satya's Daily plan: no indent yet, draft (to validate) or issued. */
+export interface OrderIndentRow {
+  orderId: number;
+  poNumber: string;
+  client: string | null;
+  indentNo: string | null;
+  state: 'NONE' | 'DRAFT' | 'ISSUED';
+  lines: number;
+  done: number;
+}
+
+/**
+ * Every live order with its latest primary indent (user 04-12: Satya saw only the 2 orders with a draft
+ * indent). Draft = part lines validated / total; issued = ready; none = indent not made yet. Read-only.
+ */
+export async function orderIndentStatus(): Promise<OrderIndentRow[]> {
+  const rows = await prisma.$queryRaw<{ orderId: number; poNumber: string; client: string | null; indentNo: string | null; status: string | null; lines: number; done: number; due: Date | null }[]>(Prisma.sql`
+    SELECT o.id AS "orderId", o.po_number AS "poNumber", coalesce(nullif(o.client, ''), d.party_name) AS client,
+           r.indent_no AS "indentNo", r.status,
+           (SELECT count(*)::int FROM bom_pieces p WHERE p.upload_id = r.bom_upload_id) AS lines,
+           (SELECT count(*)::int FROM bom_pieces p JOIN part_validations v ON v.bom_piece_id = p.id WHERE p.upload_id = r.bom_upload_id) AS done,
+           o.delivery_due AS due
+    FROM orders o
+    LEFT JOIN "docket-party-name" d ON d.id = o.docket_id
+    LEFT JOIN LATERAL (
+      SELECT x.indent_no, x.status, x.bom_upload_id FROM rm_indents x
+      WHERE x.order_id = o.id AND x.status <> 'CANCELLED'
+      ORDER BY (x.status = 'ISSUED') DESC, (x.kind = 'PRIMARY') DESC, x.id DESC LIMIT 1
+    ) r ON true
+    WHERE o.cancel_status IS NULL
+    ORDER BY CASE WHEN r.status = 'DRAFT' THEN 0 WHEN r.status IS NULL THEN 1 ELSE 2 END, o.delivery_due NULLS LAST, o.id`);
+  return rows.map((r) => ({
+    orderId: r.orderId,
+    poNumber: r.poNumber,
+    client: r.client,
+    indentNo: r.indentNo,
+    state: r.status === 'ISSUED' ? 'ISSUED' : r.status === 'DRAFT' ? 'DRAFT' : 'NONE',
+    lines: r.lines ?? 0,
+    done: r.done ?? 0,
+  }));
+}

@@ -2,6 +2,12 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-04 – Daily plan: all live orders with their indent status (Satya saw only 2)
+
+- Cause: the Daily plan card listed only orders with a DRAFT primary indent built from an uploaded BOM (validation queue) – 2-3 of 23 live orders.
+- Fix: `orderIndentStatus()` (src/modules/drawingmap/server/validation.ts) – every live order with its latest indent: Draft (validated x / y, Validate →), Issued (incl. supplementary, e.g. IND-5-1), or "Not made yet". Card "Orders and their indents" on /plan (EN / HI labels).
+- Test: open /plan as Production – 23 orders listed.
+
 ## 2026-12-04 – CEE-000536 offer: freight line treated as a service, not a steel item
 
 - Cause: line 7 "Freight to KESCo (Kanpur) – space basis, 14 sets per truck" (Rs 43,745 / TRIP) was handled like a structure: "Finish not specified – confirm with party", "Subject to approval of drawing / QAP by KESCo", HSN 7308, and counted as "not quoted in the enquiry unit" (TRIP is not a conversion unit) – the red internal check on the quotation page and an auto-send blocker.

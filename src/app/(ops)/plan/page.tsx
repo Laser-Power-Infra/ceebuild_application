@@ -5,7 +5,7 @@ import { listMachines } from '@/modules/production/server/machines';
 import { productionData } from '@/modules/satya/server/stages';
 import { listTickets } from '@/modules/factory/server/maintenance';
 import { qcOverview } from '@/modules/satya/server/qc';
-import { validationQueue } from '@/modules/drawingmap/server/validation';
+import { orderIndentStatus } from '@/modules/drawingmap/server/validation';
 import type { StageCardView } from '@/modules/satya/types';
 import { hubContext } from '@/lib/ui/hubServer';
 import { tr, type Lang } from '@/lib/ui/hub';
@@ -61,7 +61,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
     safe(productionData(role, null), null),
     safe(listTickets('OPEN'), []),
     safe(qcOverview(null), null),
-    safe(validationQueue(), []),
+    safe(orderIndentStatus(), []),
   ]);
   const down = new Set(tickets.map((t) => t.machine));
   const today = new Map((pd?.machines ?? []).map((m) => [m.code, m]));
@@ -122,11 +122,16 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
   );
 
   const validate = (
-    <Card id="validate" title="Part drawings to validate before release" right={<RuleTag n={36} />}>
+    <Card id="validate" title={`${tr(lang, 'Orders and their indents', 'ऑर्डर और इंडेंट')} · ${vq.length}`} right={<RuleTag n={36} />}>
       <Tbl
-        head={['Order', 'Indent', 'Validated', '']}
-        rows={vq.slice(0, 8).map((v) => [<Lnk key="o" href={`/orders/${v.orderId}`}>{v.poNumber}</Lnk>, v.indentNo ?? '–', <span key="p" style={{ minWidth: 120, display: 'block' }}><PBar pct={v.lines ? (100 * v.done) / v.lines : 0} /><span className="small muted num">{v.done} / {v.lines}{v.recheck ? ` · ${v.recheck} recheck` : ''}</span></span>, <Lnk key="g" href="/planning/validation">Validate →</Lnk>])}
-        empty="Nothing waiting for validation."
+        head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Indent', 'इंडेंट'), tr(lang, 'Validated', 'जाँचा गया'), '']}
+        rows={vq.map((v) => [
+          <Lnk key="o" href={`/orders/${v.orderId}`}>{v.poNumber}</Lnk>,
+          v.state === 'NONE' ? <Chip key="i" s="grey">{tr(lang, 'Not made yet', 'अभी नहीं बना')}</Chip> : <span key="i">{v.indentNo} <Chip s={v.state === 'ISSUED' ? 'green' : 'amber'}>{v.state === 'ISSUED' ? tr(lang, 'Issued', 'जारी') : tr(lang, 'Draft', 'ड्राफ्ट')}</Chip></span>,
+          v.state === 'DRAFT' && v.lines ? <span key="p" style={{ minWidth: 120, display: 'block' }}><PBar pct={(100 * v.done) / v.lines} /><span className="small muted num">{v.done} / {v.lines}</span></span> : v.state === 'ISSUED' ? '✓' : '–',
+          v.state === 'DRAFT' ? <Lnk key="g" href="/planning/validation">{tr(lang, 'Validate', 'जाँचें')} →</Lnk> : <Lnk key="g" href={`/orders/${v.orderId}?tab=indent`}>{tr(lang, 'Open', 'खोलें')} →</Lnk>,
+        ])}
+        empty="No live orders."
       />
       <p className="small muted" style={{ margin: '8px 0 0' }}>A card is released only after its part drawing is validated side by side with the approved drawing.</p>
     </Card>
