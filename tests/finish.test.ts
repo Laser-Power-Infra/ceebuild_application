@@ -105,7 +105,8 @@ test('finish not specified blocks until an Admin confirms', () => {
 test('section, unit and quantity differences block; a logged qty revision does not', () => {
   assert.ok(offerLineBlockers({ ...base, size: '50 x 6' }).some((x) => x.startsWith('Offer differs from enquiry: section')));
   assert.ok(offerLineBlockers({ ...base, unitMismatch: 'unit mismatch â€“ conversion missing' }).some((x) => x.startsWith('Offer differs from enquiry: unit')));
-  assert.ok(offerLineBlockers({ ...base, enquiryLine: { qty: '4000', unit: 'NOS' } }).some((x) => x.startsWith('Offer differs from enquiry: unit')));
+  // User 04-12: the enquiry mail's unit differing from the docket's is not a blocker (the docket unit is quoted).
+  assert.ok(!offerLineBlockers({ ...base, enquiryLine: { qty: '4000', unit: 'NOS' } }).some((x) => x.startsWith('Offer differs from enquiry: unit')));
   const q = offerLineBlockers({ ...base, enquiryLine: { qty: '4000', unit: 'KG' } });
   assert.ok(q.some((x) => x.startsWith('Offer differs from enquiry: quantity')));
   assert.deepEqual(offerLineBlockers({ ...base, enquiryLine: { qty: '4000', unit: 'KG' }, qtyRevision: { to: '5584', by: 'TANMOY' } }), []);

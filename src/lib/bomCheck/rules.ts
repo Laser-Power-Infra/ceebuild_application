@@ -262,7 +262,8 @@ export function c3Unit(inp: DocketCheckInput): CheckResult {
       d.length
         ? { item: i, status: 'FAIL', hard: true, reason: [...d, ...soft].join('; '), diffs: [...d, ...soft], details: { enquiryUnit: eu, quoteUnit: qu, kgPerSet: kgSet, working } }
         : soft.length
-        ? { item: i, status: 'FAIL', hard: false, reason: soft.join('; '), diffs: soft, details: { enquiryUnit: eu, quoteUnit: qu, kgPerSet: kgSet, working, unitRevised: true } }
+        ? // User 04-12: an enquiry-mail vs docket unit difference is not a fail at all – the line passes (auto-approve) with the note.
+          { item: i, status: 'PASS', reason: `per ${eu ? UL[eu] : '?'} – note: ${soft.join('; ')}`, details: { enquiryUnit: eu, quoteUnit: qu, kgPerSet: kgSet, working, unitNote: soft } }
         : { item: i, status: 'PASS', reason: working ? `per ${eu ? UL[eu] : '?'} – ${working}` : `quoted per ${eu ? UL[eu] : '?'} as the enquiry`, details: { enquiryUnit: eu, quoteUnit: qu, kgPerSet: kgSet, working } },
     );
   }

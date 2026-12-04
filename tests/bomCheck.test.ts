@@ -161,8 +161,10 @@ test('C3 unit: same unit passes with the kg working; set vs kg conversion shown;
   // SQM is a unit now (M14b, KESCo fencing): without sqm per set on the item it is a conversion miss.
   assert.match(sqm.reason, /sqm per set not set/);
   assert.equal(c3Unit(input([item({ uom: 'SQM', sqmPerSet: 28.8 })])).status, 'PASS');
+  // User 04-12 (CEE-000540): the enquiry mail's unit differing from the docket line's is a note, not a fail.
   const mail = c3Unit(input([item({ enquiryLine: { qty: '1', unit: 'MT' } })]));
-  assert.equal(mail.status, 'FAIL');
+  assert.equal(mail.status, 'PASS');
+  assert.match(mail.reason, /enquiry mail asks per MT/);
   // The costing must be on the BOM weight (else the per-set conversion is wrong).
   const badCost = c3Unit(input([item({ costing: { id: 5, sets: 10, blackWtKg: 500, galvWtKg: 500, billingBasis: 'BLACK', vaPct: 12, sellPerKg: 80, applied: false } })]));
   assert.equal(badCost.status, 'FAIL');

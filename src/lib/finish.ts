@@ -165,10 +165,12 @@ export function offerLineBlockers(i: OfferCheckInput): string[] {
     const eu = quoteUnit(i.enquiryLine.unit);
     const ou = quoteUnit(i.uom);
     const unitRevised = !!i.uomRevision && quoteUnit(i.uomRevision.to) === ou;
-    if (eu && ou && eu !== ou && !unitRevised) diff('unit', `enquiry ${i.enquiryLine.unit}, offer ${i.uom}`);
+    // User 04-12: the enquiry mail's unit differing from the docket line's unit does not block the offer (the docket unit is quoted).
+    void unitRevised;
     const eq = num(i.enquiryLine.qty);
     const oq = num(i.qty);
-    if (eq !== null && oq !== null && Math.abs(eq - oq) > 1e-6 && !revised) diff('quantity', `enquiry ${eq} ${i.enquiryLine.unit ?? ''}, offer ${oq} ${i.uom ?? ''}`.replace(/\s+\)/g, ')'));
+    // Quantities in different units (mail per Mtr, docket per KG) are not comparable: no quantity diff then.
+    if (eq !== null && oq !== null && Math.abs(eq - oq) > 1e-6 && !revised && !(eu && ou && eu !== ou)) diff('quantity', `enquiry ${eq} ${i.enquiryLine.unit ?? ''}, offer ${oq} ${i.uom ?? ''}`.replace(/\s+\)/g, ')'));
   }
   return out;
 }
