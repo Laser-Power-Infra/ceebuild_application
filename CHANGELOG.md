@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Stage chart: unexecuted balance only
+
+- Summary stage chart: base = fabricated BOM − dispatched of the open orders (header "Unexecuted as on <date>: X MT (ordered Y · dispatched Z)"); each row = undispatched kg that reached at least that stage (green done, blue from stock on Indent / Material inward, grey pending), label "done / pending MT (done %)"; rows BOM validated … DI, Ready to dispatch (packing list prepared), no Dispatch row; Testing keeps "Limits pending approval"; click = order-wise unexecuted / done / pending / due.
+
 ## 2026-12-05 – Entry logs: galvanising, job work, inspection
 
 - Same columns, filters, count and sorting as the production log on /factory/galvanising (OUT / IN challan lines, section / length / kg from the BOM mark), /production/outside (job-work challan lines with card, check and rejects) and Inspection → Entries log (call lines with inspected / accepted / rework).

@@ -1535,7 +1535,9 @@ export async function stageSummary(groups: { key: string; label: string; ops: st
 
 /** Orders in hand with % done per production stage (pieces made ÷ BOM pieces, over marks routed through the stage). */
 export interface StageCell { label: string; pct: number; text?: string; doneKg: number; needed: boolean; stockKg?: number }
-export interface OrderProgressRow { orderId: number; poNumber: string; client: string | null; deliveryDue: string | null; bomKg: number; fabKg: number; boughtOut: { lines: number; ready: number | null }; stages: StageCell[] }
+export interface OrderProgressRow { orderId: number; poNumber: string; client: string | null; deliveryDue: string | null; bomKg: number; fabKg: number; boughtOut: { lines: number; ready: number | null }; stages: StageCell[];
+  /** Unexecuted balance (user 05-12-2026): fabricated − dispatched, and per stage the UNDISPATCHED kg reached (no Dispatch row; Ready to dispatch = packing list prepared). */
+  dispatchedKg: number; unexecKg: number; ux: StageCell[] }
 
 /**
  * Orders in hand – progress per stage in flow order (user 05-12-2026): BOM → Indent → Material inward → Cutting →
@@ -1554,7 +1556,7 @@ export async function orderStageProgress(): Promise<OrderProgressRow[]> {
   if (!orders.length) return [];
   const ids = orders.map((o) => o.id);
   const q = <T,>(x: Prisma.Sql) => prisma.$queryRaw<T[]>(x).catch(() => [] as T[]);
-  const [ups, ind, recd, galv, insp, di, stock] = await Promise.all([
+  const [ups, ind, recd, galv, insp, di, stock, pack] = await Promise.all([
     q<{ o: number; id: number; status: string }>(sql`SELECT DISTINCT ON (order_id) order_id AS o, id, status FROM bom_uploads WHERE order_id IN (${Prisma.join(ids)}) ORDER BY order_id, id DESC`),
     q<{ o: number; issued: number; total: number }>(sql`SELECT i.order_id AS o, coalesce(sum(l.wt_kg) FILTER (WHERE i.status = 'ISSUED'), 0)::float AS issued, coalesce(sum(l.wt_kg), 0)::float AS total
       FROM rm_indents i JOIN rm_indent_lines l ON l.indent_id = i.id WHERE i.status <> 'CANCELLED' AND i.order_id IN (${Prisma.join(ids)}) GROUP BY 1`),
@@ -1565,12 +1567,15 @@ export async function orderStageProgress(): Promise<OrderProgressRow[]> {
     // Stock-covered: store bars reserved against the order's indent (IND-<order>-…).
     q<{ o: number; kg: number }>(sql`SELECT split_part(s.reserved_indent_no, '-', 2)::int AS o, coalesce(sum(s.qty * s.length_mm / 1000.0 * m.kg_per_m), 0)::float AS kg
       FROM rm_store_stock s JOIN section_master m ON m.section_key = s.section_key WHERE s.active AND s.qty > 0 AND s.reserved_indent_no ~ '^IND-[0-9]+-' GROUP BY 1`),
+    // Ready to dispatch = packing list prepared (galvanised kg, else black kg) – dispatched is taken off below.
+    q<{ o: number; kg: number }>(sql`SELECT p.order_id AS o, coalesce(sum(coalesce(l.galv_kg, l.black_kg)), 0)::float AS kg FROM packing_lists p JOIN packing_list_lines l ON l.packing_list_id = p.id
+      WHERE p.status <> 'CANCELLED' AND p.order_id IN (${Prisma.join(ids)}) GROUP BY 1`),
   ]);
   const { getPoProgressMany } = await import('@/modules/poIntake/server/poProgress');
   const pp = await getPoProgressMany(ids).catch((e) => (console.error('[summary] PO progress', e), new Map()));
   const pieces = ups.length ? await prisma.bomPiece.findMany({ where: { uploadId: { in: ups.map((u) => u.id) } }, select: { uploadId: true, markNo: true, totalQty: true, unitWtKg: true, raw: true } }) : [];
   const by = <T extends { o: number }>(xs: T[]) => new Map(xs.map((x) => [x.o, x]));
-  const U = by(ups), I = by(ind), R = by(recd), N = by(insp), D = by(di), S = by(stock);
+  const U = by(ups), I = by(ind), R = by(recd), N = by(insp), D = by(di), S = by(stock), P = by(pack);
   const mt = (kg: number) => (kg / 1000).toLocaleString('en-IN', { maximumFractionDigits: 1 });
   const groups: [string, string[]][] = [
     ['Cutting', ['CROPPING', 'SHEARING']],
@@ -1643,7 +1648,24 @@ export async function orderStageProgress(): Promise<OrderProgressRow[]> {
     if (bo.length) disp.text = `fabricated ${disp.pct >= 0 ? disp.pct : 0}% · bought-outs: ready not recorded (${bo.length} line(s))`;
     // Check: the dispatch reached here must equal the order page's dispatched kg (same source) unless capped.
     if (prog && Math.abs(Math.min(prog.dispatchedKg, fabKg || prog.dispatchedKg) - disp.doneKg) > 1) console.warn(`[summary] dispatch mismatch ${o.poNumber}: chart ${disp.doneKg} kg vs order page ${prog.dispatchedKg} kg`);
-    out.push({ orderId: o.id, poNumber: o.poNumber, client: o.client, deliveryDue: o.deliveryDue ? o.deliveryDue.toISOString().slice(0, 10) : null, bomKg: Math.round(fabKg + boKg), fabKg: Math.round(fabKg), boughtOut: { lines: bo.length, ready: null }, stages });
+    // Unexecuted balance: dispatched material is out of every row; each stage = undispatched kg that reached it.
+    const dispKg = Math.min(fabKg, chain[chain.length - 1]);
+    const unexec = Math.max(0, fabKg - dispKg);
+    const und = (k: number) => Math.max(0, Math.min(fabKg, k) - dispKg);
+    const ucell = (label: string, doneKg: number, extra: Partial<StageCell> = {}): StageCell => ({ label, doneKg: Math.round(Math.min(unexec, doneKg)), needed: unexec > 0, pct: unexec > 0 ? Math.min(100, Math.round((100 * Math.min(unexec, doneKg)) / unexec)) : -1, ...extra });
+    const indU = und(I.get(o.id)?.issued ?? 0);
+    const recU = und(recKg);
+    const ux: StageCell[] = [
+      ucell('BOM validated', u?.status === 'CORRECT' ? unexec : 0),
+      ucell('Indent', indU, { stockKg: Math.round(Math.min(stockKg, Math.max(0, unexec - indU))) }),
+      ucell('Material inward', recU, { stockKg: Math.round(Math.min(stockKg, Math.max(0, unexec - recU))) }),
+      ...chainLabels.slice(0, 6).map((l, n) => ucell(l, und(chain[n]))),
+      limitsApproved ? ucell('Testing', testPct >= 0 ? (unexec * testPct) / 100 : 0, { needed: lotsAll > 0 && unexec > 0 }) : { label: 'Testing', doneKg: 0, needed: false, pct: -2, text: 'Limits pending approval' },
+      ucell('Inspection', und(chain[6])),
+      ucell('DI', und(chain[7])),
+      ucell('Ready to dispatch', und(Math.max(P.get(o.id)?.kg ?? 0, chain[8]))),
+    ];
+    out.push({ orderId: o.id, poNumber: o.poNumber, client: o.client, deliveryDue: o.deliveryDue ? o.deliveryDue.toISOString().slice(0, 10) : null, bomKg: Math.round(fabKg + boKg), fabKg: Math.round(fabKg), boughtOut: { lines: bo.length, ready: null }, stages, dispatchedKg: Math.round(dispKg), unexecKg: Math.round(unexec), ux });
   }
   return out;
 }
