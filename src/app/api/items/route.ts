@@ -9,6 +9,7 @@ import { detectFinish, isFinish, FINISHES } from '@/lib/finish';
 import { can } from '@/lib/auth/permissions';
 import { AddItemsError, createDocketItems } from '@/modules/dockets/server/createItems';
 import { requestBomCheck } from '@/modules/bomCheck/server/trigger';
+import { quoteUnitAfterUomChange } from '@/lib/offer/offerUnit';
 
 // Fields a client may change through PUT /api/items.
 const EDITABLE_ITEM_FIELDS = [
@@ -423,6 +424,12 @@ export async function PUT(req: Request) {
         const f = detectFinish(String(data.itemNameParty ?? ''));
         data.finish = f;
         data.finishSource = f ? 'ENQUIRY' : null;
+      }
+      // Unit of quote = unit of the enquiry: a quote unit that matched the old enquiry unit follows the new one
+      // (CEE-000540: enquiry changed Mtr -> KG, quote unit stayed Mtr, offer value blank and PDF in Mtr).
+      if ('uom' in data && !('uomOfQtn' in data)) {
+        const q = quoteUnitAfterUomChange(existing.uom, existing.uomOfQtn, data.uom);
+        if (q !== undefined && q !== existing.uomOfQtn) data.uomOfQtn = q;
       }
 
       const updated = await tx.itemTable.update({

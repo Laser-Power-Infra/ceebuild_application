@@ -13,6 +13,7 @@ import { offerPdfName, renderOfferPdf, type OfferPdfLine } from '@/lib/offer/off
 import { currentFingerprint } from '@/modules/bomCheck/server/load';
 import { MAIL_FROM } from '@/modules/inspection/server/calls';
 import { loadOfferData, type OfferLine } from './data';
+import { offerUnitOfQtn } from '@/lib/offer/offerUnit';
 
 // Offer auto-send (Puja Agarwal, GM, 01-12-2026). After a BOM check passes ("Approved – auto") or Puja
 // approves a failed one, the offer PDF is rendered on the server (same content as the quotation page,
@@ -72,7 +73,7 @@ export function pdfLines(items: OfferLine[]): OfferPdfLine[] {
     uom: i.uom || '-',
     // r4: a regretted line is listed but not priced.
     rate: i.approval?.mark === 'REGRET' ? 'REGRET' : i.offer && !i.offer.mismatch && !i.offer.same && i.offer.rate !== null ? inr(i.offer.rate) : i.price || '-',
-    unitOfQtn: i.uomOfQtn || (i.unitWtOfMemberKg as string | null) || i.uom || '-',
+    unitOfQtn: offerUnitOfQtn(i),
     value: i.approval?.mark === 'REGRET' ? null : (i.offer?.value ?? null),
     approvalText: i.approval?.text ?? null,
   }));

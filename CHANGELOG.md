@@ -2,6 +2,12 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-04 – CEE-000540 offer PDF: quoted in KG but printed "Mtr" with no amount
+
+- Cause: item 5777 (GI earthing strip 25x3) enquiry unit was changed Mtr -> KG (qty 12,400, Rs 86.14/kg) but its unit of quote stayed "Mtr" – unit mismatch, so the value was blank and the UNIT OF QTN column printed Mtr.
+- Fix: changing an item's enquiry unit now moves a quote unit that matched the old enquiry unit to the new one (`quoteUnitAfterUomChange`, PUT /api/items, logged); the offer page and PDF print the enquiry unit whenever the rate shown is converted into it (`offerUnitOfQtn`, `src/lib/offer/offerUnit.ts`). Data: item 5777 uom_of_qtn Mtr -> KG (edit_logs).
+- Test: `tests/offerUnit.test.ts`; open docket 540 quotation / offer PDF – KG, rate 86.14, value 10,68,136.00.
+
 ## 2026-12-04 – Lab basics checklist shown again (`/factory/lab`)
 
 - What: `/factory/lab` was on the spec-only HIDE list (`src/lib/moduleVisibility.ts`), so it answered 404 although the new Assets screen links to it ("Lab basics checklist"). Removed from the HIDE list; `docs/module-visibility.md` row set to KEEP.

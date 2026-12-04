@@ -5,6 +5,7 @@ import { Printer, ArrowLeft, Download, FileText, CheckCircle, Sparkles } from 'l
 import Link from 'next/link';
 import { offerHsn } from '@/lib/po/hsn';
 import { FINISH_LABEL, FINISH_NOT_SPECIFIED, isFinish } from '@/lib/finish';
+import { offerUnitOfQtn } from '@/lib/offer/offerUnit';
 
 interface Docket {
   id: number;
@@ -585,7 +586,7 @@ export default function QuotationPage({ params }: { params: Promise<{ id: string
                                 : item.price || '-'}
                           </td>
                           <td className="p-1.5 border border-blue-300 text-center font-bold text-slate-700 whitespace-nowrap">
-                            {item.uomOfQtn || item.unitWtOfMemberKg || item.uom || '-'}
+                            {offerUnitOfQtn(item)}
                           </td>
                           <td className="p-1.5 border border-blue-300 text-right font-bold text-slate-800 whitespace-nowrap">
                             {item.offer?.value !== null && item.offer?.value !== undefined ? inr(item.offer.value) : '-'}
