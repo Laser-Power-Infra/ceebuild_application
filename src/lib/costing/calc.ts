@@ -68,6 +68,8 @@ export const RATE_KINDS = [
   'GALV_TRANSPORT_ROUTE',
   'OVERHEAD_PER_KG',
   'NB_SMALL_LOT_KG',
+  'MACHINE_ISSUE',
+  'CONSUMABLE_MOQ',
 ] as const;
 export type RateKind = (typeof RATE_KINDS)[number];
 
@@ -111,6 +113,10 @@ export const RATE_META: Record<RateKind, { label: string; units: string[]; subje
   OVERHEAD_PER_KG: { label: 'Consumables + factory overhead (monthly cost ÷ monthly tonnage) – actual-cost module only', units: ['Rs/kg'], subject: 'DEFAULT', perSubject: false },
   // Puja 01-12-2026: total bolt kg of a costing below this = small-lot nuts & bolts rate (NB_RATE SMALL_LOT).
   NB_SMALL_LOT_KG: { label: 'Nuts & bolts small-lot threshold (total bolt kg)', units: ['kg'], subject: 'DEFAULT', perSubject: false },
+  // R84 (Puja 04-12-2026): machine problem deadlines by priority, minutes (fix P3 in days).
+  MACHINE_ISSUE: { label: 'Machine problem deadlines (hourly check → job card)', units: ['min', 'days'], subject: 'P1_ASSESS_MIN / P1_FIX_MIN / P2_ASSESS_MIN / P2_FIX_SHIFT / P3_FIX_DAYS', perSubject: true },
+  // R82 (Puja 04-12-2026): consumable MOQ by formula; a manual change over DEVIATION_PCT needs Puja.
+  CONSUMABLE_MOQ: { label: 'Consumable MOQ (months of need, reorder weeks, approval %)', units: ['months', 'weeks', '%'], subject: 'MOQ_MONTHS / REORDER_WEEKS / DEVIATION_PCT', perSubject: true },
 };
 
 export const FAB_TYPES = ['PLAIN_CUT', 'CLAMP_BENT', 'WELDED'] as const;

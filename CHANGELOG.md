@@ -2,6 +2,13 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-04 – Puja's decisions of 04-12 (M14 R44–R92 mail): R51, R82, R84 rules + Costing Master values
+
+- What: `src/lib/rules/puja0412.ts` – old stock without an indent charged at the lower of today's cost and the old PO rate, difference to the first order (scrap) or the current order (saving) (R51); machine problem deadlines P1 / P2 / P3 and late steps (R84); consumable MOQ, reorder level and the 20 % approval rule (R82). Values are Costing Master rows (new kinds MACHINE_ISSUE, CONSUMABLE_MOQ), dated 04-12-2026, logged in edit_logs.
+- DB: migrations `20261204120000_user_ui_prefs` and `20261204130000_puja_decisions_04_12` applied to the live DB on 04-12 after backup `backups/pre_puja0412_ui_20261204_1307.dump`.
+- Not loaded yet (need field check / dry run, and Puja's approval of the build plan and 2–3 screens): hourly machine check master, job card print layout, steel grade limits (Kalyan to verify), inspection template, purchase master + MOQ, capacity assessment, lab master; old part drawings (2–3 samples first); Server 242 map and no-PO dispatch link sheets.
+- Test: `node --import tsx --test tests/puja0412.test.ts`; Admin → Costing Master shows MACHINE_ISSUE and CONSUMABLE_MOQ.
+
 ## 2026-12-04 – New UI from the App Preview (Puja 03-12-2026): role shell + 13 screens
 
 - What: the app shell and screens now follow the "CEEBUILD App Preview" artifact and section 12 of the review and fix list. Role-coloured header (Admin blue, Office teal, Production orange, Accounts purple), logo, search, Ask Ceebuild, language (English / Hindi / Bengali / Odia, saved per user) and "Guide this screen". Each role sees only its own screens in the left rail (bottom bar on phones); every older page stays reachable from "All pages" (`/all`).

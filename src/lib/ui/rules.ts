@@ -57,7 +57,7 @@ export const RULES: [n: number, rule: string, status: RuleStatus][] = [
   [48, 'Maintenance job cards made and ordered by AI for the one maintenance person on duty each day; start and end time logged from the phone; performance scored from the logs', 'Partly'],
   [49, 'Every employee checks in and out on the phone; no check-in, no machine, card or job card', 'Not done'],
   [50, 'Language picked per user (English, Hindi, Bengali, Odia); Ask Ceebuild answers in that language from live app data', 'Built'],
-  [51, "Old stock used on another order without an indent is charged at the lower of today's cost and its old PO rate; the difference goes to the first order (scrap) or the current order (saving)", 'Not done'],
+  [51, "Old stock used on another order without an indent is charged at the lower of today's cost and its old PO rate; the difference goes to the first order (scrap) or the current order (saving)", 'Partly'],
   [52, 'Indent section lists orders pending indent, and an order appears there only once its drawing is approved', 'Not done'],
   [53, 'A standard BOM tagged to an approved drawing is an approved BOM for the state where that drawing is approved', 'Not done'],
   [54, 'Part drawings are made by AI as soon as a drawing is approved; each part drawing shows its approved drawing during planning and indent verification', 'Not done'],
