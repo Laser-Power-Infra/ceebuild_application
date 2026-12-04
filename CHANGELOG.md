@@ -2,6 +2,13 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-04 – Production plan: "Approved drawing not available" instead of a dead drawing link
+
+- Cause: the Mark / drawing column linked every drawing no. to /api/drawings/open, which answered a bare "No file has been uploaded for this drawing yet." when the approved drawing has no sheet (CEE-000532 / J-2-29: EPC-PD-2023-HT-028 rev 0 is in the library, no file uploaded).
+- Fix: the plan carries the approved drawings that have an uploaded sheet (`generatedDrawingLinks().approvedFiles`); without one the line shows red "Approved drawing not available – upload" (to the Approved Drawing Library) on screen and on the printed job card; the open route answers a short page with the upload place instead of plain text.
+- Data still needed (not invented): SBPDCL approved drawing sheets for CEE-000532 (none in the app, mail or Drive) and the operations of 172 held marks ("Drawing detail missing – enter from approved drawing"), entered from those sheets.
+- Test: Production plan of the CEE-000532 order – drawing no. with the red link; upload a sheet in /admin/drawings – the link opens it.
+
 ## 2026-12-04 – CEE-000540 offer PDF: quoted in KG but printed "Mtr" with no amount
 
 - Cause: item 5777 (GI earthing strip 25x3) enquiry unit was changed Mtr -> KG (qty 12,400, Rs 86.14/kg) but its unit of quote stayed "Mtr" – unit mismatch, so the value was blank and the UNIT OF QTN column printed Mtr.

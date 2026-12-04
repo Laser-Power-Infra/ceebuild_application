@@ -23,7 +23,10 @@ export async function GET(req: NextRequest) {
   try {
     const hit = await resolveDrawing(req.nextUrl.searchParams);
     if (!hit) {
-      return new NextResponse('No file has been uploaded for this drawing yet.', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
+      const no = req.nextUrl.searchParams.get('no');
+      const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+      const html = `<!doctype html><meta charset="utf-8"><title>Drawing not uploaded</title><body style="font:14px system-ui;margin:40px;color:#0f172a"><h3 style="color:#b91c1c">Approved drawing not available</h3><p>No file has been uploaded for ${no ? `drawing <b>${esc(no)}</b>` : 'this drawing'} yet.</p><p>Upload the approved sheet in the <a href="/admin/drawings">Approved Drawing Library</a> (the "upload" link beside the drawing no.). Every link to it opens the new file after that.</p></body>`;
+      return new NextResponse(html, { status: 404, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
     }
     const object = await getObject(hit.s3Key);
     if (!object) return NextResponse.json({ error: 'File not found' }, { status: 404 });

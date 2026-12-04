@@ -7,6 +7,7 @@ import { Kpi, fmtNum } from '@/components/ServerTable';
 import { Modal, FormError, fieldCls, labelCls } from '@/components/Modal';
 import { Button } from '@/components/ui/button';
 import { latestLink } from '@/lib/drawingmap/links';
+import { drawingKey } from '@/lib/drawingmap/mapping';
 import { DrawingNoLink } from '@/modules/drawingmap/ui/DrawingLink';
 import {
   bookJobLineAction,
@@ -32,6 +33,8 @@ import { JOB_STATUS_LABELS, type JobLineView, type JobStatus, type JobView, type
 const TONE: Record<JobStatus, Tone> = { NOT_STARTED: 'slate', IN_PROGRESS: 'blue', DONE: 'green', ON_HOLD: 'amber' };
 const SRC: Record<JobView['sourceType'], string> = { STOCK: 'Store stock', RECEIPT: 'RM receipt', NEW_RM: 'New RM' };
 const today = () => new Date().toISOString().slice(0, 10);
+/** The approved drawing has an uploaded sheet (else the link would open "No file has been uploaded"). */
+const hasApprovedFile = (plan: PlanView, drawingNo: string) => (plan.drawings.approvedFiles ?? []).includes(drawingKey(drawingNo));
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
 /** Printable job card for the factory: what to pull, how to cut, holes by size, next operations, remnant. */
@@ -44,7 +47,7 @@ function printJobCard(plan: PlanView, jobs: JobView[]) {
       const lines = j.lines
         .map(
           (l) =>
-            `<tr><td>${l.partNo ? `<b>${esc(l.partNo)}</b> · ` : ''}${esc(l.markNo)}<br><small>${l.drawingNo ? `<a href="${esc(window.location.origin + latestLink('APPROVED', l.drawingNo))}">${esc(l.drawingNo)}</a>` : ''} ${l.drawingRev ? `rev ${esc(l.drawingRev)}` : ''} ${esc(l.memberName ?? '')}</small></td><td>${l.lengthMm ?? ''}</td><td>${l.piecesPlanned}</td><td>${l.steps
+            `<tr><td>${l.partNo ? `<b>${esc(l.partNo)}</b> · ` : ''}${esc(l.markNo)}<br><small>${l.drawingNo ? (hasApprovedFile(plan, l.drawingNo) ? `<a href="${esc(window.location.origin + latestLink('APPROVED', l.drawingNo))}">${esc(l.drawingNo)}</a>` : `${esc(l.drawingNo)} <b style="color:#b91c1c">(approved drawing not available)</b>`) : ''} ${l.drawingRev ? `rev ${esc(l.drawingRev)}` : ''} ${esc(l.memberName ?? '')}</small></td><td>${l.lengthMm ?? ''}</td><td>${l.piecesPlanned}</td><td>${l.steps
               .filter((s) => s.key !== 'CUT')
               .map((s) => `${esc(s.label)}: ${s.perPiece}/pc = ${s.planned}`)
               .join('<br>')}</td><td>${l.holdReason ? `<b>HOLD:</b> ${esc(l.holdReason)}` : ''}</td></tr>`,
@@ -291,7 +294,17 @@ export function ProductionPlanView({ orderId, role, onChanged }: { orderId: numb
                       {line.partCode && <div className="text-[11px] text-indigo-700">Part {line.partCode}</div>}
                       <DrawingLinks mark={line.markNo} drawings={plan.drawings} />
                       <div className="text-slate-500">
-                        <DrawingNoLink drawingNo={line.drawingNo} orderId={orderId} /> {line.drawingRev ? `rev ${line.drawingRev}` : ''} · {line.memberName ?? ''}
+                        {line.drawingNo && !hasApprovedFile(plan, line.drawingNo) ? (
+                          <>
+                            {line.drawingNo}{' '}
+                            <a href="/admin/drawings" className="font-semibold text-rose-700 underline" title="No sheet uploaded for this approved drawing – upload it in the Approved Drawing Library">
+                              Approved drawing not available – upload
+                            </a>
+                          </>
+                        ) : (
+                          <DrawingNoLink drawingNo={line.drawingNo} orderId={orderId} />
+                        )}{' '}
+                        {line.drawingRev ? `rev ${line.drawingRev}` : ''} · {line.memberName ?? ''}
                       </div>
                     </td>
                     <td className="px-2 py-1 tabular-nums">{line.lengthMm}</td>

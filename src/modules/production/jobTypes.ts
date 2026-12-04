@@ -87,7 +87,8 @@ export interface ProductionPlanView {
   notToBeCut: NotToBeCut[];
   cards: CardView[];
   /** Auto part drawings (mark -> generated drawing id) and the item assembly drawing of the order. */
-  drawings: { parts: Record<string, number>; assembly: number | null };
+  /** approvedFiles = drawingKey() of the approved drawings with an uploaded sheet. */
+  drawings: { parts: Record<string, number>; assembly: number | null; approvedFiles: string[] };
 }
 
 export interface NotToBeCut {
