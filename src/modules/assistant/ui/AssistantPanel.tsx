@@ -36,6 +36,7 @@ const LANGS = [
   { v: 'en', l: 'EN' },
   { v: 'hi', l: 'हिं' },
   { v: 'bn', l: 'বাং' },
+  { v: 'or', l: 'ଓଡ଼ି' },
 ];
 
 function AnswerTable({ a }: { a: GuidedAnswer }) {
@@ -155,6 +156,23 @@ export function AssistantPanel({ info }: { info: PanelInfo | null }) {
     window.addEventListener(ASK_EVENT, on);
     return () => window.removeEventListener(ASK_EVENT, on);
   }, [send, signedIn, ai, text]);
+  // "Ask Ceebuild" button in the app header (App Preview, 03-12-2026) and the header language picker (rule 50).
+  useEffect(() => {
+    const onOpen = () => {
+      setOpen(true);
+      setTab('chat');
+    };
+    const onLang = (e: Event) => {
+      const v = (e as CustomEvent<string>).detail;
+      if (typeof v === 'string') setLang(v);
+    };
+    window.addEventListener('ceebuild:assistant-open', onOpen);
+    window.addEventListener('ceebuild:lang', onLang);
+    return () => {
+      window.removeEventListener('ceebuild:assistant-open', onOpen);
+      window.removeEventListener('ceebuild:lang', onLang);
+    };
+  }, []);
   // "Report issue" button on every page (UI templates rev 1): opens the panel on Report / suggest.
   useEffect(() => {
     const on = () => {

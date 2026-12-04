@@ -1,4 +1,5 @@
 import './globals.css';
+import './cb-ui.css';
 import { ReactNode } from 'react';
 import CloudflareAutoLogin from '@/components/CloudflareAutoLogin';
 import ActivityTracker from '@/components/ActivityTracker';

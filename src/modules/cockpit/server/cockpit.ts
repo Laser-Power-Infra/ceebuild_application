@@ -224,5 +224,7 @@ export async function cockpitData(opts: { money: boolean; admin: boolean }): Pro
     return [];
   });
   const readinessRisk = await readinessRiskP;
-  return { today, money: opts.money, kpis: kpiList, actions, followUps, deliveries: risks, readinessRisk, noDueDate, board: boardRows, factory, settings, warnings };
+  // Monthly billed / collected from Tally (T01 / T09) for the Home sparklines (App Preview, 03-12-2026).
+  const trend = fin.overview?.trend ?? null;
+  return { today, money: opts.money, kpis: kpiList, actions, followUps, deliveries: risks, readinessRisk, noDueDate, board: boardRows, factory, settings, warnings, trend };
 }

@@ -79,7 +79,7 @@ export function parseToolCall(name: string, input: unknown, allowed: Set<string>
   return { kind: 'QUESTION', key: name, search: cleanTerm(o.search), limit: clampLimit(o.limit, 50, rowLimit) };
 }
 
-export const LANG_NAME: Record<string, string> = { en: 'English', hi: 'Hindi', bn: 'Bengali' };
+export const LANG_NAME: Record<string, string> = { en: 'English', hi: 'Hindi', bn: 'Bengali', or: 'Odia' };
 
 export function systemPrompt(opts: { userName: string; dept: Dept; money: boolean; lang: string; today: string }): string {
   return `You are "Ask Ceebuild", the assistant inside the Ceebuild app (steel structure fabrication and hot-dip galvanising: enquiries, offers, orders, BOM, RM indent, cutting, production cards, stage inspection, galvanising, QA, inspection, DI, dispatch, billing).

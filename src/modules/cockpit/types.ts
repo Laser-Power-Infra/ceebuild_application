@@ -147,6 +147,8 @@ export interface CockpitData {
   noDueDate: number;
   board: OrderBoardRow[];
   factory: FactoryToday;
+  /** Monthly billed / collected (Tally T01 / T09), oldest first; null when not loaded or not Admin. */
+  trend?: { month: string; billed: number; collected: number }[] | null;
   settings: CockpitSettingsView;
   /** Sources that failed to load (shown as a note, never breaks the page). */
   warnings: string[];

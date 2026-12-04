@@ -1,0 +1,57 @@
+import 'server-only';
+import { cookies } from 'next/headers';
+import { Prisma } from '@prisma/client';
+import { prisma } from '@/lib/prisma';
+import type { AuthUser } from '@/lib/auth/server';
+import { LANG_COOKIE, VIEW_AS_COOKIE, hubRoleOf, isLang, ROLES, type HubRole, type Lang } from './hub';
+
+/** The user's saved language (user_ui_prefs), null when not saved or the table is not there yet. */
+export async function savedLang(userId: number): Promise<Lang | null> {
+  try {
+    const rows = await prisma.$queryRaw<{ lang: string }[]>(Prisma.sql`SELECT lang FROM user_ui_prefs WHERE user_id = ${userId}`);
+    return isLang(rows[0]?.lang) ? (rows[0].lang as Lang) : null;
+  } catch {
+    return null; // migration 20261204120000_user_ui_prefs not applied yet
+  }
+}
+export async function saveLang(userId: number, lang: Lang): Promise<boolean> {
+  try {
+    await prisma.$executeRaw(Prisma.sql`INSERT INTO user_ui_prefs (user_id, lang, updated_at) VALUES (${userId}, ${lang}, now())
+      ON CONFLICT (user_id) DO UPDATE SET lang = EXCLUDED.lang, updated_at = now()`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+export async function logGuideDone(userId: number | null, screen: string): Promise<void> {
+  try {
+    await prisma.$executeRaw(Prisma.sql`INSERT INTO user_guide_log (user_id, screen) VALUES (${userId}, ${screen.slice(0, 40)})`);
+  } catch {}
+}
+
+/** Default language per role when the user has not picked one (App Preview: Satya's screens in Hindi). */
+const ROLE_LANG: Record<HubRole, Lang> = { admin: 'en', office: 'en', production: 'hi', accounts: 'en' };
+
+export interface HubContext {
+  lang: Lang;
+  /** Shell role shown (Admin may preview another role's menu with the view-as switch). */
+  role: HubRole;
+  realRole: HubRole;
+}
+
+/** Language (saved > cookie > role default) and shell role for the current request. */
+export async function hubContext(user: AuthUser | null): Promise<HubContext> {
+  const jar = await cookies();
+  const realRole = hubRoleOf(user?.role);
+  const cookieLang = jar.get(LANG_COOKIE)?.value;
+  const saved = user ? await savedLang(user.id) : null;
+  const lang: Lang = saved ?? (isLang(cookieLang) ? cookieLang : ROLE_LANG[realRole]);
+  const va = jar.get(VIEW_AS_COOKIE)?.value as HubRole | undefined;
+  const role: HubRole = realRole === 'admin' && va && va in ROLES ? va : realRole;
+  return { lang, role, realRole };
+}
+
+/** Language only (screens call this to label in the user's language). */
+export async function hubLang(user: AuthUser | null): Promise<Lang> {
+  return (await hubContext(user)).lang;
+}

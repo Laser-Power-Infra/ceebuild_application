@@ -20,7 +20,7 @@ import type { AuthUser } from '@/lib/auth/server';
  * (assistant_messages) for the usage report and the weekly unanswered list.
  */
 
-const LANGS = new Set(['en', 'hi', 'bn']);
+const LANGS = new Set(['en', 'hi', 'bn', 'or']);
 const langOf = (v: unknown) => (typeof v === 'string' && LANGS.has(v) ? v : 'en');
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 

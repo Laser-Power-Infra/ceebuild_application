@@ -5,7 +5,7 @@ import { canViewOrderTab } from '@/lib/auth/permissions';
 import { useCallback, useEffect, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { ORDER_GROUPS, filterRows, groupOf, nextAction, splitSections, type OrderGroup, type OrderSectionDef } from '@/lib/orders/orderLayout';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Trash2 } from 'lucide-react';
 import { Kpi, fmtNum } from '@/components/ServerTable';
 import { Button } from '@/components/ui/button';
@@ -118,11 +118,12 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
   }, [order.id]);
 
   // Deep links (flags, alerts) open a tab with ?tab=<key>.
+  // Re-read on every ?tab= change (the journey steps above the tabs link here; App Preview 03-12-2026).
+  const wantedTab = useSearchParams()?.get('tab') ?? null;
   useEffect(() => {
-    const wanted = new URLSearchParams(window.location.search).get('tab');
-    const match = TABS.find((t) => t.key === wanted && canViewOrderTab(role, t.key));
+    const match = TABS.find((t) => t.key === wantedTab && canViewOrderTab(role, t.key));
     if (match) dispatch(opsActions.setOrderTab(match.key));
-  }, [dispatch, role]);
+  }, [dispatch, role, wantedTab]);
 
   const refFlags = orderRefFlags(order);
   const step = ORDER_STATUSES.indexOf(order.status as (typeof ORDER_STATUSES)[number]);

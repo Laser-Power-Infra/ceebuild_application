@@ -1,0 +1,84 @@
+/**
+ * Ceebuild app shell (App Preview, Puja 03-12-2026): 13 screens, each role sees only its own list,
+ * in this order. Labels in English + the user's language (Hindi / Bengali / Odia).
+ * Client-safe: no server imports.
+ */
+
+export type HubScreen =
+  | 'home' | 'enquiry' | 'order' | 'purchase' | 'plan' | 'quality' | 'assets'
+  | 'dispatch' | 'money' | 'review' | 'masters' | 'open' | 'rules';
+
+export type HubRole = 'admin' | 'office' | 'production' | 'accounts';
+export type Lang = 'en' | 'hi' | 'bn' | 'or';
+export const LANGS: Record<Lang, string> = { en: 'English', hi: 'हिन्दी Hindi', bn: 'বাংলা Bengali', or: 'ଓଡ଼ିଆ Odia' };
+export const isLang = (x: unknown): x is Lang => x === 'en' || x === 'hi' || x === 'bn' || x === 'or';
+export const LANG_COOKIE = 'cb_lang';
+/** Admin only: preview another role's menu and colour (permissions are not changed). */
+export const VIEW_AS_COOKIE = 'cb_view_as';
+
+export type IconKey =
+  | 'home' | 'enquiry' | 'order' | 'drawing' | 'purchase' | 'plan' | 'qc' | 'dispatch' | 'money'
+  | 'review' | 'rules' | 'stock' | 'tc' | 'invoice' | 'galv' | 'card' | 'bolt' | 'scan' | 'users' | 'ask' | 'mail';
+
+export const SCREENS: Record<HubScreen, { en: string; hi: string; ic: IconKey; href: string; match?: string[] }> = {
+  home: { en: 'Home', hi: 'होम', ic: 'home', href: '/home', match: ['/overview'] },
+  enquiry: { en: 'Enquiry & offer', hi: 'पूछताछ और ऑफ़र', ic: 'enquiry', href: '/enquiry', match: ['/costing', '/growth'] },
+  order: { en: 'Order', hi: 'ऑर्डर', ic: 'order', href: '/orders' },
+  purchase: { en: 'Purchase & stock', hi: 'ख़रीद और स्टॉक', ic: 'purchase', href: '/purchase', match: ['/planning/purchase', '/planning/indent', '/planning/store-stock', '/stores'] },
+  plan: { en: 'Daily plan & production', hi: 'दैनिक योजना और उत्पादन', ic: 'plan', href: '/plan', match: ['/production', '/factory', '/planning/production', '/planning/master-plan'] },
+  quality: { en: 'Quality (QC)', hi: 'क्वालिटी (QC)', ic: 'qc', href: '/quality' },
+  assets: { en: 'Assets, maintenance & calibration', hi: 'मशीन, मेंटेनेंस और कैलिब्रेशन', ic: 'card', href: '/assets', match: ['/admin/machines', '/admin/assets', '/factory/maintenance'] },
+  dispatch: { en: 'Dispatch & billing', hi: 'डिस्पैच और बिल', ic: 'dispatch', href: '/dispatch', match: ['/execution', '/billing', '/logistics'] },
+  money: { en: 'Money', hi: 'पैसा', ic: 'money', href: '/money', match: ['/finance', '/accounts'] },
+  review: { en: 'Management review', hi: 'प्रबंधन समीक्षा', ic: 'review', href: '/review', match: ['/management'] },
+  masters: { en: 'Masters & access', hi: 'मास्टर और एक्सेस', ic: 'users', href: '/masters', match: ['/admin'] },
+  open: { en: 'Open items · data pending', hi: 'बाकी डेटा', ic: 'rules', href: '/open', match: ['/home/pending-inputs'] },
+  rules: { en: 'Rule book', hi: 'नियम', ic: 'rules', href: '/rules' },
+};
+
+export const ROLES: Record<HubRole, { label: string; screens: HubScreen[]; home: HubScreen }> = {
+  admin: { label: 'Admin', screens: ['home', 'enquiry', 'order', 'purchase', 'plan', 'quality', 'assets', 'dispatch', 'money', 'review', 'masters', 'open', 'rules'], home: 'home' },
+  office: { label: 'Office', screens: ['home', 'enquiry', 'order', 'purchase', 'dispatch', 'open'], home: 'home' },
+  production: { label: 'Production', screens: ['plan', 'quality', 'assets', 'purchase', 'order', 'open'], home: 'plan' },
+  accounts: { label: 'Accounts', screens: ['money', 'dispatch', 'order', 'open'], home: 'money' },
+};
+
+/** App role (users.role) -> shell role. User / Viewer are the office team. */
+export function hubRoleOf(role: string | null | undefined): HubRole {
+  if (role === 'Admin') return 'admin';
+  if (role === 'Production') return 'production';
+  if (role === 'Accounts') return 'accounts';
+  return 'office';
+}
+
+/** Screen whose href (or match prefix) owns `pathname`; null for pages outside the 13 screens. */
+export function screenOf(pathname: string, screens: HubScreen[]): HubScreen | null {
+  const hit = (p: string) => pathname === p || pathname.startsWith(p + '/');
+  let best: { s: HubScreen; len: number } | null = null;
+  for (const s of screens) {
+    for (const p of [SCREENS[s].href, ...(SCREENS[s].match ?? [])]) {
+      if (hit(p) && (!best || p.length > best.len)) best = { s, len: p.length };
+    }
+  }
+  return best?.s ?? null;
+}
+
+/** Bengali / Odia labels (Hindi is given inline with each label). */
+const TR: Record<'bn' | 'or', Record<string, string>> = {
+  bn: { Home: 'হোম', 'Enquiry & offer': 'জিজ্ঞাসা ও অফার', Order: 'অর্ডার', 'Purchase & stock': 'কেনাকাটা ও স্টক', 'Daily plan & production': 'দৈনিক পরিকল্পনা ও উৎপাদন', 'Dispatch & billing': 'ডিসপ্যাচ ও বিল', Money: 'টাকা', 'Quality (QC)': 'কোয়ালিটি (QC)', 'Assets, maintenance & calibration': 'মেশিন, রক্ষণাবেক্ষণ ও ক্যালিব্রেশন', 'Management review': 'ব্যবস্থাপনা পর্যালোচনা', 'Masters & access': 'মাস্টার ও অ্যাক্সেস', 'Rule book': 'নিয়ম বই', 'Open items · data pending': 'বাকি ডেটা', Running: 'চালু', Idle: 'বন্ধ', Done: 'সম্পূর্ণ', 'Not started': 'শুরু হয়নি', 'Checks due today': 'আজকের পরীক্ষা', Machines: 'মেশিন', 'Expected completion': 'সম্ভাব্য শেষের তারিখ', Due: 'শেষ তারিখ', 'of this order is done': 'অর্ডার সম্পূর্ণ', Name: 'নাম', Status: 'অবস্থা', Machine: 'মেশিন', Priority: 'অগ্রাধিকার', Open: 'খুলুন', 'What needs you today': 'আজ আপনার কাজ', Orders: 'অর্ডার', Modules: 'মডিউল' },
+  or: { Home: 'ହୋମ', 'Enquiry & offer': 'ପଚରାଉଚରା ଓ ଅଫର', Order: 'ଅର୍ଡର', 'Purchase & stock': 'କ୍ରୟ ଓ ଷ୍ଟକ', 'Daily plan & production': 'ଦୈନିକ ଯୋଜନା ଓ ଉତ୍ପାଦନ', 'Dispatch & billing': 'ଡିସପ୍ୟାଚ ଓ ବିଲ', Money: 'ଟଙ୍କା', 'Quality (QC)': 'ଗୁଣବତ୍ତା (QC)', 'Assets, maintenance & calibration': 'ମେସିନ, ରକ୍ଷଣାବେକ୍ଷଣ ଓ କାଲିବ୍ରେସନ', 'Management review': 'ପରିଚାଳନା ସମୀକ୍ଷା', 'Masters & access': 'ମାଷ୍ଟର ଓ ଆକ୍ସେସ', 'Rule book': 'ନିୟମ ବହି', 'Open items · data pending': 'ବାକି ଡାଟା', Running: 'ଚାଲୁ', Idle: 'ବନ୍ଦ', Done: 'ସମ୍ପୂର୍ଣ୍ଣ', 'Not started': 'ଆରମ୍ଭ ହୋଇନି', 'Checks due today': 'ଆଜିର ଯାଞ୍ଚ', Machines: 'ମେସିନ', 'Expected completion': 'ସମ୍ଭାବ୍ୟ ଶେଷ ତାରିଖ', Due: 'ଶେଷ ତାରିଖ', 'of this order is done': 'ଅର୍ଡର ସମ୍ପୂର୍ଣ୍ଣ', Name: 'ନାମ', Status: 'ସ୍ଥିତି', Machine: 'ମେସିନ', Priority: 'ପ୍ରାଥମିକତା', Open: 'ଖୋଲନ୍ତୁ', 'What needs you today': 'ଆଜି ଆପଣଙ୍କ କାମ', Orders: 'ଅର୍ଡର', Modules: 'ମଡ୍ୟୁଲ' },
+};
+
+/** "हिन्दी / English" style label for the user's language; English alone when no translation. */
+export function tr(lang: Lang, en: string, hi?: string): string {
+  if (lang === 'en') return en;
+  if (lang === 'hi') return hi ? `${hi} / ${en}` : en;
+  const t = TR[lang][en];
+  return t ? `${t} / ${en}` : en;
+}
+/** Second line under a menu label in the user's language ('' for English). */
+export function navSub(lang: Lang, s: HubScreen): string {
+  if (lang === 'en') return '';
+  if (lang === 'hi') return SCREENS[s].hi;
+  return TR[lang][SCREENS[s].en] ?? '';
+}

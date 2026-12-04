@@ -1,0 +1,195 @@
+'use client';
+
+/**
+ * App shell of the Ceebuild UI (App Preview, Puja 03-12-2026): role-coloured header (logo, search,
+ * role, Ask Ceebuild, language, Guide this screen), module rail with the role's screens only
+ * (bottom bar on phones), toast and check-mark pop. The pages inside keep their own content.
+ */
+import Link from 'next/link';
+import { usePathname, useRouter } from 'next/navigation';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { signOut } from 'next-auth/react';
+import { CF_AUTO_LOGIN_FLAG } from '@/components/CloudflareAutoLogin';
+import { Icon } from './Icon';
+import { GUIDE, type GuideStep } from '@/lib/ui/guide';
+import {
+  LANGS, LANG_COOKIE, ROLES, SCREENS, VIEW_AS_COOKIE, navSub, screenOf,
+  type HubRole, type HubScreen, type Lang,
+} from '@/lib/ui/hub';
+
+type ShellUser = { name: string; role: string } | null;
+
+function setCookie(name: string, value: string) {
+  document.cookie = `${name}=${encodeURIComponent(value)}; path=/; max-age=${60 * 60 * 24 * 365}; samesite=lax`;
+}
+
+/** Show a toast from any client component: window.dispatchEvent(new CustomEvent('cb:toast', { detail: 'Saved' })). */
+export const toast = (text: string) => window.dispatchEvent(new CustomEvent('cb:toast', { detail: text }));
+/** Check mark pop on a real win (under 1 s). */
+export const popCheck = () => window.dispatchEvent(new Event('cb:pop'));
+
+export function HubShell({ user, role, realRole, lang, badge, children }: {
+  user: ShellUser;
+  /** Shell role shown (Admin may preview another role's menu). */
+  role: HubRole;
+  /** The user's own shell role. */
+  realRole: HubRole;
+  lang: Lang;
+  /** Red count on Home (Admin). */
+  badge?: number;
+  children: ReactNode;
+}) {
+  const pathname = usePathname() ?? '/';
+  const router = useRouter();
+  const screens = ROLES[role].screens;
+  const current = screenOf(pathname, screens);
+  const [toastText, setToastText] = useState('');
+  const [popKey, setPopKey] = useState(0);
+  const [guide, setGuide] = useState<{ steps: GuideStep[]; i: number } | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    const onToast = (e: Event) => {
+      setToastText(String((e as CustomEvent).detail ?? ''));
+      if (toastTimer.current) clearTimeout(toastTimer.current);
+      toastTimer.current = setTimeout(() => setToastText(''), 2600);
+    };
+    const onPop = () => setPopKey((k) => k + 1);
+    window.addEventListener('cb:toast', onToast);
+    window.addEventListener('cb:pop', onPop);
+    return () => {
+      window.removeEventListener('cb:toast', onToast);
+      window.removeEventListener('cb:pop', onPop);
+    };
+  }, []);
+
+  const changeLang = async (v: Lang) => {
+    setCookie(LANG_COOKIE, v);
+    // Saved with the user (rule 50); a failed save keeps the browser cookie.
+    fetch('/api/ui/lang', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ lang: v }) }).catch(() => {});
+    window.dispatchEvent(new CustomEvent('ceebuild:lang', { detail: v }));
+    toast(`Language for ${user?.name ?? 'you'}: ${LANGS[v]}`);
+    router.refresh();
+  };
+  const viewAs = (r: HubRole) => {
+    setCookie(VIEW_AS_COOKIE, r === realRole ? '' : r);
+    router.push(SCREENS[ROLES[r].home].href);
+    router.refresh();
+  };
+
+  // ---- Guide this screen (rule 58)
+  const highlight = useCallback((sel: string | null) => {
+    document.querySelectorAll('.cb-hl').forEach((e) => e.classList.remove('cb-hl'));
+    const el = sel ? document.querySelector(sel) : null;
+    if (el) {
+      el.classList.add('cb-hl');
+      el.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+    }
+  }, []);
+  const startGuide = () => {
+    const s = current ?? ROLES[role].home;
+    const steps = (GUIDE[s] ?? []).filter((g) => (!g[3] || g[3].includes(role)) && document.querySelector(g[0]));
+    const list: GuideStep[] = steps.length ? steps : [['main.cb-main', SCREENS[s].en, 'Tap any underlined name to open its record; tap an R-tag to see the rule behind it.']];
+    setGuide({ steps: list, i: 0 });
+  };
+  useEffect(() => {
+    highlight(guide ? guide.steps[guide.i][0] : null);
+  }, [guide, highlight]);
+  useEffect(() => setGuide(null), [pathname]);
+
+  const out = async () => {
+    try { sessionStorage.setItem(CF_AUTO_LOGIN_FLAG, '1'); } catch {}
+    await signOut({ callbackUrl: '/login' });
+  };
+
+  return (
+    <div className="cb-app" data-role={role}>
+      <header className="cb-top print:hidden">
+        <div className="cb-top-in">
+          <Link className="cb-logo" href={SCREENS[ROLES[role].home].href}>
+            <span className="cb-logo-mark">CB</span>
+            <span>CEEBUILD</span>
+          </Link>
+          <form className="cb-search" action="/search" role="search">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
+            <input name="q" placeholder="Search order, PO, drawing, heat no." aria-label="Search" />
+          </form>
+          <div className="cb-top-actions">
+            <div className="cb-rolesel" role="group" aria-label={realRole === 'admin' ? 'View as role' : 'Your role'}>
+              {(realRole === 'admin' ? (Object.keys(ROLES) as HubRole[]) : [realRole]).map((r) => (
+                <button key={r} type="button" aria-pressed={role === r} onClick={() => realRole === 'admin' && viewAs(r)} title={realRole === 'admin' ? `See the ${ROLES[r].label} menu (your permissions stay Admin)` : undefined}>
+                  {ROLES[r].label}
+                </button>
+              ))}
+            </div>
+            <button className="cb-hbtn" type="button" onClick={() => window.dispatchEvent(new Event('ceebuild:assistant-open'))}>
+              Ask Ceebuild
+            </button>
+            <select className="cb-hbtn" aria-label="Language" value={lang} onChange={(e) => changeLang(e.target.value as Lang)}>
+              {(Object.keys(LANGS) as Lang[]).map((k) => (
+                <option key={k} value={k}>{LANGS[k]}</option>
+              ))}
+            </select>
+            <button className="cb-hbtn solid" type="button" onClick={startGuide}>? Guide this screen</button>
+          </div>
+        </div>
+      </header>
+      <div className="cb-shell">
+        <nav className="cb-rail print:hidden" aria-label="Modules">
+          {screens.map((s) => {
+            const m = SCREENS[s];
+            const sub = navSub(lang, s);
+            return (
+              <span key={s} style={{ display: 'contents' }}>
+                {s === 'review' && <div className="cb-rail-sep" />}
+                <Link className="cb-navbtn" href={m.href} aria-current={current === s ? 'page' : undefined}>
+                  <span className="ic"><Icon k={m.ic} /></span>
+                  <span>
+                    {m.en}
+                    {sub && <span className="hi">{sub}</span>}
+                  </span>
+                  {s === 'home' && role === 'admin' && !!badge && <span className="count">{badge}</span>}
+                </Link>
+              </span>
+            );
+          })}
+          <div className="cb-rail-foot">
+            <Link href="/all">All pages</Link>
+            {user ? (
+              <>
+                <span>{user.name} · {user.role}</span>
+                <button type="button" onClick={out}>Sign out</button>
+              </>
+            ) : (
+              <Link href={`/login?callbackUrl=${encodeURIComponent(pathname)}`}>Sign in</Link>
+            )}
+          </div>
+        </nav>
+        <main className="cb-main" id="cb-main">{children}</main>
+      </div>
+
+      {guide && (
+        <div className="cb-guide" role="dialog" aria-label="Guide this screen">
+          <div className="dtop">
+            <span>{ROLES[role].label} · {SCREENS[current ?? ROLES[role].home].en} · {guide.i + 1} of {guide.steps.length}</span>
+            <span className="dots">{guide.steps.map((_, j) => <i key={j} className={j <= guide.i ? 'on' : ''} />)}</span>
+            <button type="button" className="exit" onClick={() => setGuide(null)}>Exit</button>
+          </div>
+          <h3>{guide.steps[guide.i][1]}</h3>
+          <p>{guide.steps[guide.i][2]}</p>
+          <div className="dnav">
+            {guide.i > 0 && <button type="button" className="back" onClick={() => setGuide({ ...guide, i: guide.i - 1 })}>← Back</button>}
+            <button type="button" className="next" onClick={() => {
+              if (guide.i + 1 >= guide.steps.length) { setGuide(null); toast('Guide finished. Tap "Guide this screen" any time.'); fetch('/api/ui/guide-done', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ screen: current }) }).catch(() => {}); }
+              else setGuide({ ...guide, i: guide.i + 1 });
+            }}>{guide.i === guide.steps.length - 1 ? 'Finish' : 'Next →'}</button>
+          </div>
+        </div>
+      )}
+      <div key={popKey} className={`cb-pop${popKey ? ' go' : ''}`} aria-hidden="true">
+        <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+      </div>
+      <div className={`cb-toast${toastText ? ' on' : ''}`} role="status">{toastText}</div>
+    </div>
+  );
+}
