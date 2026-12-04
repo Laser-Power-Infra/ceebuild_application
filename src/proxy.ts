@@ -40,6 +40,14 @@ export async function proxy(req: NextRequest) {
   // secureCookie: false = the plain cookie name set by authOptions.useSecureCookies (LAN http + https).
   const session = await getToken({ req, secret: process.env.AUTH_SECRET, secureCookie: false });
 
+  // App start (App Preview 03-12-2026): a plain "/" (after sign-in) opens the role's home screen in the new UI.
+  // "/?tab=…" (dockets, terms, logs, master) stays the dockets dashboard.
+  if (pathname === '/' && SAFE_METHODS.has(method) && !req.nextUrl.searchParams.has('tab') && !req.headers.get('next-action')) {
+    const role = (session?.role as string | undefined) ?? '';
+    const home = role === 'Production' ? PRODUCTION_HOME : role === 'Accounts' ? '/money' : '/home';
+    return NextResponse.redirect(new URL(home, req.url));
+  }
+
   // No redirect away from /login or /signup when a cookie exists: the cookie may be stale (user
   // disabled, password/role changed, cookie from another server), and the user must be able to
   // sign in again. Pages decide "signed in" with the database check in getSessionUser().

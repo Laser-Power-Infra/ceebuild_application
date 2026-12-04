@@ -2,7 +2,6 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { autoDetectOurItemNot } from '@/lib/classifier';
-import { AppSidebar, PageHeader } from '@/components/AppSidebar';
 import {
   Search,
   Filter,
@@ -1978,7 +1977,7 @@ export default function Dashboard() {
   );
 
   return (
-    <div className="flex h-dvh flex-col overflow-hidden bg-slate-50 text-slate-900 lg:flex-row">
+    <div className="flex h-[calc(100dvh-110px)] flex-col overflow-hidden text-slate-900">
       {/* Toast Notification */}
       {notification && (
         <div className="fixed top-5 right-5 z-50 bg-emerald-600 text-white px-5 py-3 rounded-xl shadow-2xl flex items-center space-x-3 text-sm font-semibold">
@@ -2385,19 +2384,21 @@ export default function Dashboard() {
         ))}
       </datalist>
 
-      <AppSidebar
-        user={isLoggedIn ? { name: currentUser.name, role: currentUser.role } : null}
-        activeTab={activeTab}
-        onTabSelect={handleTabSwitch}
-        counts={{
-          dockets: docketTotalCount,
-          terms: terms.length,
-          logs: logs.length,
-          master: masterList.length,
-        }}
-      />
+      {/* Navigation: the app shell (src/components/hub/HubShell.tsx, App Preview 03-12-2026); the old sidebar is gone. */}
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      {/* Tabs of this screen (were in the old sidebar). Audit log / master dropdowns: Admin only. */}
+      <div className="cb">
+        <div className="tabs" role="tablist" style={{ marginBottom: 6 }}>
+          {([['dockets', 'Dockets & offers'], ['terms', 'Terms & conditions'], ['logs', 'Audit log'], ['master', 'Master dropdowns']] as const)
+            .filter(([k]) => k === 'dockets' || k === 'terms' || currentUser?.role === 'Admin')
+            .map(([k, label]) => (
+              <button key={k} type="button" role="tab" aria-selected={activeTab === k} onClick={() => handleTabSwitch(k)}>
+                {label}
+              </button>
+            ))}
+        </div>
+      </div>
       {/* Main Content Container */}
       <main
         className={`flex min-h-0 w-full flex-1 flex-col ${

@@ -53,6 +53,8 @@ export function hubRoleOf(role: string | null | undefined): HubRole {
 
 /** Screen whose href (or match prefix) owns `pathname`; null for pages outside the 13 screens. */
 export function screenOf(pathname: string, screens: HubScreen[]): HubScreen | null {
+  // The dockets dashboard ("/?tab=dockets" …) belongs to Enquiry & offer.
+  if (pathname === '/') return screens.includes('enquiry') ? 'enquiry' : null;
   const hit = (p: string) => pathname === p || pathname.startsWith(p + '/');
   let best: { s: HubScreen; len: number } | null = null;
   for (const s of screens) {
