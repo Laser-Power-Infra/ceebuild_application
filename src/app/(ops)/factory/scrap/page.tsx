@@ -21,7 +21,8 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
   const role = await currentRole();
   const edit = can(role, 'stock.edit');
   const office = role === 'Admin' || role === 'User';
-  const money = can(role, 'money.view');
+  // User 04-12-2026: no account figures on factory screens, whoever opens them (money stays on the office / accounts pages).
+  const money = false as boolean;
   const back = '/factory/scrap';
   const [y, l] = await Promise.all([scrapYard(), scrapLists()]);
   const auto = l.entries.filter((e) => e.source === 'CUT_AUTO');

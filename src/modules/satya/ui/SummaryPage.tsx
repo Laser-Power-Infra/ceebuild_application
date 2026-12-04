@@ -73,7 +73,9 @@ export function SummaryPage({ data, startNow }: { data: SummaryData; startNow?: 
   const [error, setError] = useState('');
   const g = data.tree.groups.find((x) => x.key === group) ?? null;
   const p = g?.parties.find((x) => x.party === party) ?? null;
-  const money = data.money;
+  // User 04-12-2026: no account figures on factory screens, whoever opens them.
+  const money = false as boolean;
+  void data.money;
 
   const count = (fn: (r: SectionListRow) => boolean) => data.rows.filter(fn).length;
   const rows = useMemo(

@@ -126,10 +126,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
       <Tbl
         head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Indent', 'इंडेंट'), tr(lang, 'Validated', 'जाँचा गया'), '']}
         rows={vq.map((v) => [
-          <Lnk key="o" href={`/orders/${v.orderId}`}>{v.poNumber}</Lnk>,
+          v.poNumber, // user 04-12-2026: factory screens do not open the order (office) page
           v.state === 'NONE' ? <Chip key="i" s="grey">{tr(lang, 'Not made yet', 'अभी नहीं बना')}</Chip> : <span key="i">{v.indentNo} <Chip s={v.state === 'ISSUED' ? 'green' : 'amber'}>{v.state === 'ISSUED' ? tr(lang, 'Issued', 'जारी') : tr(lang, 'Draft', 'ड्राफ्ट')}</Chip></span>,
           v.state === 'DRAFT' && v.lines ? <span key="p" style={{ minWidth: 120, display: 'block' }}><PBar pct={(100 * v.done) / v.lines} /><span className="small muted num">{v.done} / {v.lines}</span></span> : v.state === 'ISSUED' ? '✓' : '–',
-          v.state === 'DRAFT' ? <Lnk key="g" href="/planning/validation">{tr(lang, 'Validate', 'जाँचें')} →</Lnk> : <Lnk key="g" href={`/orders/${v.orderId}?tab=indent`}>{tr(lang, 'Open', 'खोलें')} →</Lnk>,
+          v.state === 'DRAFT' ? <Lnk key="g" href="/receive">{tr(lang, 'Approve', 'अप्रूव')} →</Lnk> : '',
         ])}
         empty="No live orders."
       />

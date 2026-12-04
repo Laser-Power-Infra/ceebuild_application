@@ -24,7 +24,8 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
   const sp = await searchParams;
   const role = await currentRole();
   const edit = can(role, 'production.edit');
-  const money = can(role, 'money.view');
+  // User 04-12-2026: no account figures on factory screens, whoever opens them (money stays on the office / accounts pages).
+  const money = false as boolean;
   const office = role === 'Admin' || role === 'User';
   const admin = role === 'Admin';
   const tab = (REWORK_KINDS as readonly string[]).includes(sp.tab ?? '') ? (sp.tab as ReworkKind) : 'REASSIGN_MODIFY';
