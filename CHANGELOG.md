@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Summary: work waiting per stage
+
+- Summary opens with one tile per production stage: pieces ready now (released card lines + cut stock waiting outside cards); a stage with nothing is red "No work – plan work for this stage"; tap opens that stage.
+
 ## 2026-12-05 – Cards on every stage with their machine; cut stock moves on to the next stage
 
 - Every production stage screen lists its cards (card no., plan, status draft / validated / released, section × bar, orders · marks, planned / made, machine, print / QR). A card operation without a machine shows red and can be given one (also on released cards where none was set). Card generation picks the least-loaded machine of the stage in the plan (warning when the master has none).

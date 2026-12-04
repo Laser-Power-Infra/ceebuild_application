@@ -73,6 +73,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   const closed = home === 'summary' ? await prisma.order.findMany({ where: { cancelStatus: { in: ['CLOSED', 'SHORT_CLOSED'] } }, orderBy: { cancelDate: 'desc' }, take: 50, select: { id: true, poNumber: true, cancelStatus: true, cancelDate: true } }).catch(() => []) : [];
   const barUse = home === 'stock' && sp.stage === 'used' ? await barsUsedByEntries(false, null).catch(() => []) : [];
   const summary = home === 'summary' ? await stageSummary(STAGES.map((x) => ({ key: x.key, label: tr(lang, x.en, x.hi), ops: x.ops }))).catch(() => []) : [];
+  // Work waiting per stage (user 05-12-2026): pieces ready on released cards + cut stock waiting outside cards; 0 = idle.
+  const stageWork = home === 'summary'
+    ? await Promise.all(STAGES.filter((x) => x.ops.length).map(async (x) => ({ key: x.key, label: tr(lang, x.en, x.hi), ready: summary.find((y) => y.key === x.key)?.ready ?? 0, fromStock: (await cutWaiting(x.ops).catch(() => [])).reduce((t, w) => t + w.waiting, 0) })))
+    : [];
   // User 05-12-2026: "Who entered what" shows each user only their own entries; Admin sees everyone.
   const auditWho = user?.role === 'Admin' ? (Number(sp.who) || null) : (user?.id ?? -1);
   const audit = home === 'audit' ? await whoEnteredWhat({ userId: auditWho, from: sp.from ?? null, to: sp.to ?? null }).catch(() => null) : null;
@@ -581,6 +585,20 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
             </Card>
           )}
         </>
+      )}
+      {home === 'summary' && stageWork.length > 0 && (
+        <div className="grid" style={{ gridTemplateColumns: `repeat(${stageWork.length},minmax(0,1fr))`, gap: 8, marginBottom: 12 }}>
+          {stageWork.map((w) => {
+            const total = w.ready + w.fromStock;
+            return (
+              <Link key={w.key} href={`/receive?home=production&stage=${w.key}`} className="rounded-xl p-3" style={{ background: total ? '#ecfdf5' : '#fef2f2', border: `1px solid ${total ? '#86efac' : '#fca5a5'}`, textDecoration: 'none' }}>
+                <div style={{ fontWeight: 700, fontSize: 13, color: '#0f172a' }}>{w.label}</div>
+                <div style={{ fontSize: 22, fontWeight: 800, color: total ? '#166534' : '#b91c1c' }}>{total ? `${total.toLocaleString('en-IN')} pcs` : tr(lang, 'No work', 'काम नहीं')}</div>
+                <div className="small muted">{total ? `${w.ready} ${tr(lang, 'on cards', 'कार्ड पर')}${w.fromStock ? ` + ${w.fromStock} ${tr(lang, 'cut stock', 'कटा स्टॉक')}` : ''}` : tr(lang, 'idle – plan work for this stage', 'खाली – काम प्लान करें')}</div>
+              </Link>
+            );
+          })}
+        </div>
       )}
       {home === 'summary' && progress.length > 0 && (() => {
         // User 05-12-2026: share of each order and of each section in the orders in hand (BOM weight – no money here),
