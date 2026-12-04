@@ -10,7 +10,7 @@ import { drawingKey, norm, type MappingRow } from '@/lib/drawingmap/mapping';
 import { approvalRefText } from '@/lib/drawingmap/approvedRef';
 import { buildPartModels, renderGeneratedDrawingPdf, type DrawingContext, type PartDrawingModel } from '@/lib/fabdrawing/partAssembly';
 import type { DraftBom, DraftBomLine } from '@/lib/drawingCapture/types';
-import { applyChanges, featureOperations, fieldDiff, type Bend, type ChangeSet, type DiffRow, type DrawingData, type Hole } from '@/lib/drawingValidation/data';
+import { applyChanges, featureOperations, fieldDiff, sameGeometry, type Bend, type ChangeSet, type DiffRow, type DrawingData, type Hole } from '@/lib/drawingValidation/data';
 import { classifyRoute, ruleChecks, type ApprovedFix, type RuleCheck } from '@/lib/drawingValidation/route';
 import { gateApplies, markGate, MARK_STATUS_LABEL, nextRevisionLetter, OPEN_ROUTE_B, type MarkGate } from '@/lib/drawingValidation/gate';
 import { applyFactoryStamps, factoryStamp, type FactoryStamp } from '@/lib/drawingValidation/stamp';
@@ -139,6 +139,7 @@ export async function markGates(pairs: { orderId: number; markNo: string }[], db
   const keys = [...new Set(pairs.map((p) => `${p.orderId}|${norm(p.markNo)}`))];
   if (!keys.length) return out;
   const orderIds = [...new Set(pairs.map((p) => p.orderId))];
+  if (db === prisma) for (const oid of orderIds) await autoApproveFromPrior(oid).catch((e) => console.error('[drawing validation] auto-approve', oid, e));
   const [settings, orders, current, vals, reqs, overrides] = await Promise.all([
     loadDvSettings(db),
     db.order.findMany({ where: { id: { in: orderIds } }, select: { id: true, createdAt: true } }),
@@ -281,6 +282,7 @@ function requestView(r: { id: number; route: string; status: string; comment: st
 /** Everything the validation page shows for one order. Applies queue decisions on open queries first. */
 export async function orderValidationView(orderId: number): Promise<DvOrderView> {
   await syncQueryDecisions(orderId).catch((e) => console.error('[drawing validation] sync', e));
+  await autoApproveFromPrior(orderId).catch((e) => console.error('[drawing validation] auto-approve', e));
   const order = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, poNumber: true, client: true, state: true, project: true, endClient: true, scheme: true, createdAt: true } });
   if (!order) throw new UserError('Order not found.');
   const [settings, setup, { marks }, vals, reqs, overrides, gaFiles, queries] = await Promise.all([
@@ -367,6 +369,47 @@ export async function orderValidationView(orderId: number): Promise<DvOrderView>
 }
 
 // ------------------------------------------------------------------ validate
+
+/**
+ * Auto-approval (user 04-12-2026): a part drawing once validated for an approved drawing is not sent for validation
+ * again. A mark whose current part drawing is not validated yet is set VALIDATED ("Auto") when an earlier VALIDATED
+ * part validation – any order, any revision – has the same approved drawing (drawing no. compared without spaces /
+ * punctuation) and the same geometry (sameGeometry). Not for marks with an open change request / client query.
+ * Idempotent; every auto-approval is logged with the validation it relies on. Returns the marks approved.
+ */
+export async function autoApproveFromPrior(orderId: number): Promise<string[]> {
+  const { marks } = await markContexts(orderId);
+  const cands = [...marks.entries()].filter(([, c]) => c.current && c.approved?.drawingNo);
+  if (!cands.length) return [];
+  const [own, open, prior] = await Promise.all([
+    prisma.drawingValidation.findMany({ where: { orderId, unitKind: 'PART', deletedAt: null }, orderBy: { id: 'desc' }, select: { markNo: true, drawingRef: true, status: true } }),
+    prisma.drawingChangeRequest.findMany({ where: { orderId, deletedAt: null, status: { in: ['PROPOSED', ...OPEN_ROUTE_B] } }, select: { markNo: true } }),
+    prisma.drawingValidation.findMany({ where: { unitKind: 'PART', status: 'VALIDATED', deletedAt: null, approvedDrawingNo: { not: null }, data: { not: Prisma.DbNull } }, orderBy: { id: 'asc' }, select: { id: true, orderId: true, markNo: true, approvedDrawingNo: true, data: true, validatedByName: true, validatedAt: true, remarks: true } }),
+  ]);
+  const blocked = new Set(open.map((o) => norm(o.markNo)));
+  // Only human validations are the basis (an auto-approval never vouches for another).
+  const basis = prior.filter((p) => !String(p.remarks ?? '').startsWith('Auto-approved'));
+  const done: string[] = [];
+  for (const [m, c] of cands) {
+    const cur = c.current!;
+    if (blocked.has(m)) continue;
+    const last = own.find((v) => norm(v.markNo) === m && v.drawingRef === cur.ref);
+    if (last && (last.status === 'VALIDATED' || last.status === 'CHANGE_REQUESTED')) continue;
+    const key = drawingKey(c.approved!.drawingNo);
+    const hit = basis.find((p) => drawingKey(p.approvedDrawingNo) === key && sameGeometry(p.data as unknown as DrawingData, c.data));
+    if (!hit) continue;
+    const now = new Date();
+    const remarks = `Auto-approved: same approved drawing ${c.approved!.drawingNo} and same geometry as validated by ${hit.validatedByName ?? '?'}${hit.validatedAt ? ` on ${hit.validatedAt.toISOString().slice(0, 10)}` : ''} (order #${hit.orderId}, mark ${hit.markNo}, validation #${hit.id}).`;
+    await prisma.$transaction(async (tx) => {
+      const row = await tx.drawingValidation.create({
+        data: { orderId, unitKind: 'PART', markNo: m, drawingRef: cur.ref, drawingNo: cur.drawingNo, revision: cur.revision, approvedDrawingNo: c.approved!.drawingNo, approvedFileId: c.row?.approved?.file?.id ?? null, status: 'VALIDATED', data: json(c.data), remarks, validatedById: null, validatedByName: 'Auto (validated before)', validatedAt: now, createdByName: 'Auto (validated before)' },
+      });
+      await tx.editLog.create({ data: { tableName: 'drawing_validations', recordId: row.id, fieldName: 'status', oldValue: last?.status ?? 'NONE', newValue: `VALIDATED (auto) – ${remarks}`, userName: 'Auto (validated before)' } });
+    });
+    done.push(m);
+  }
+  return done;
+}
 
 export async function validateDrawing(input: { orderId: number; unitKind: 'PART' | 'GA'; key: string; remarks?: unknown }, user: AuthUser) {
   const remarks = String(input.remarks ?? '').trim().slice(0, 1000) || null;

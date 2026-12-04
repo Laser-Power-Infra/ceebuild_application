@@ -2,6 +2,12 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-04 – Part drawing validated once for an approved drawing = auto-approved after that
+
+- Rule (user 04-12): a part drawing validated for an approved drawing is never sent for validation again – it is set "auto-approved".
+- `autoApproveFromPrior(orderId)` (src/modules/drawingValidation/server/service.ts): a mark whose current part drawing is not validated gets a VALIDATED record by "Auto (validated before)" when an earlier human validation (any order, any revision) has the same approved drawing no. and the same geometry (`sameGeometry`: section, length, every hole, every bend). Skipped while a change request / client query is open. Logged in edit_logs with the validation it relies on. Runs on the validation screen and in the production gate (markGates).
+- Test: `tests/drawingAutoApprove.test.ts`.
+
 ## 2026-12-04 – Factory entry: Indent approval first, party items on order, stage-wise production tabs with mandatory sample check
 
 - Tabs (Satya, /receive): 1 Indent approval (draft indents, lines approved x / y) | 2 Part drawing approval | 3 Purchase entry (party dropdown shows its sections on order; picking a party lists everything on order: section, length, indent, ordered / received / balance) | 4 Production | 5 Sampling.

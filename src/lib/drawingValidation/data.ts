@@ -145,3 +145,18 @@ export function featureOperations(d: DrawingData): string[] {
   if (d.bends?.length) ops.push(`Bend ${d.bends.map(bendText).join(', ')} mm from end A`);
   return ops;
 }
+
+/**
+ * Same part geometry (user 04-12-2026: a part drawing once validated for an approved drawing is not sent for
+ * validation again – auto-approved): section (spaces / case ignored), length, every hole (dia, position, gauge)
+ * and every bend (position, angle) equal. Not captured (null) only equals not captured.
+ */
+export function sameGeometry(a: DrawingData, b: DrawingData): boolean {
+  const sec = (s: string | null) => String(s ?? '').toUpperCase().replace(/[^A-Z0-9.]/g, '');
+  if (sec(a.section) !== sec(b.section)) return false;
+  if ((a.lengthMm ?? null) !== (b.lengthMm ?? null)) return false;
+  const list = <T,>(x: T[] | null, key: (v: T) => string) => (x === null ? null : x.map(key).sort().join(';'));
+  const hk = (h: Hole) => `${h.diaMm}@${h.positionMm}/${h.gaugeMm ?? ''}`;
+  const bk = (b: Bend) => `${b.positionMm}@${b.angleDeg}`;
+  return list(a.holes, hk) === list(b.holes, hk) && list(a.bends, bk) === list(b.bends, bk);
+}
