@@ -11,7 +11,7 @@ import { savePurchaseEntryForm } from '@/app/actions/stores';
 import { orderIndentStatus } from '@/modules/drawingmap/server/validation';
 import { entryLines, recentStageEntries, stageSummary } from '@/modules/production/server/dailyPlan';
 import { addFactoryPersonForm, addFoundStockForm, physicalCountForm, saveStageEntryForm, setDutiesForm, stockOutForm } from '@/app/actions/stores';
-import { factoryPeople, missingEntries } from '@/modules/satya/server/access';
+import { factoryPeople, missingEntries, whoEnteredWhat } from '@/modules/satya/server/access';
 import { getJobCard, machineTiles } from '@/modules/factory/server/maintenance';
 import { generateMaintCardForm, machineProblemForm, maintLineForm, maintPhotoForm } from '@/app/actions/stores';
 import { ENTRY_RIGHTS } from '@/lib/factory/entryRights';
@@ -43,20 +43,21 @@ type Tab = 'enter' | 'check' | 'tc' | 'history';
  * PO / indent lines in the background and shows the result back (length check, balance, TC pending).
  * Layout rule: one table per tab, never stacked.
  */
-export default async function Page({ searchParams }: { searchParams: Promise<{ home?: string; stage?: string; tab?: string; vendor?: string; section?: string; msg?: string }> }) {
+export default async function Page({ searchParams }: { searchParams: Promise<{ home?: string; stage?: string; who?: string; from?: string; to?: string; tab?: string; vendor?: string; section?: string; msg?: string }> }) {
   const sp = await searchParams;
   const user = await getSessionUser().catch(() => null);
   const { lang } = await hubContext(user);
   const edit = can(await currentRole(), 'receipt.edit');
   const tab: Tab = (['enter', 'check', 'tc', 'history'] as const).includes(sp.tab as Tab) ? (sp.tab as Tab) : 'enter';
   // User 04-12-2026: Satya's first tab = indent approval (draft indents, line by line), then purchase entry.
-  const home = sp.home === 'maint' ? 'maint' : sp.home === 'people' ? 'people' : sp.home === 'summary' ? 'summary' : sp.home === 'stock' ? 'stock' : sp.home === 'production' || sp.stage ? 'production' : sp.home === 'purchase' || sp.tab ? 'purchase' : 'indent';
+  const home = sp.home === 'audit' ? 'audit' : sp.home === 'maint' ? 'maint' : sp.home === 'people' ? 'people' : sp.home === 'summary' ? 'summary' : sp.home === 'stock' ? 'stock' : sp.home === 'production' || sp.stage ? 'production' : sp.home === 'purchase' || sp.tab ? 'purchase' : 'indent';
   const stockTab = sp.stage === 'found' || sp.stage === 'out' ? sp.stage : 'count';
   const [phys, hoOrders] = home === 'stock' || home === 'summary' ? await Promise.all([physicalStockView().catch(() => null), hoOrderList().catch(() => [])] as const) : ([null, []] as const);
   const stage = STAGES.find((x) => x.key === sp.stage) ?? STAGES[0];
   const stageLines = home === 'production' ? await entryLines({ operations: stage.ops }).catch(() => []) : [];
   const stageEntries = home === 'production' ? await recentStageEntries(stage.ops, 40).catch(() => []) : [];
   const summary = home === 'summary' ? await stageSummary(STAGES.map((x) => ({ key: x.key, label: tr(lang, x.en, x.hi), ops: x.ops }))).catch(() => []) : [];
+  const audit = home === 'audit' ? await whoEnteredWhat({ who: sp.who ?? null, from: sp.from ?? null, to: sp.to ?? null }).catch(() => null) : null;
   const maint = home === 'maint' ? await getJobCard().catch(() => null) : null;
   const tiles = home === 'maint' ? await machineTiles().catch(() => []) : [];
   const trend = (a: number, b: number) => (a > b ? <span style={{ color: 'var(--ok)' }}>▲ {a}</span> : a < b ? <span style={{ color: 'var(--bad)' }}>▼ {a}</span> : <span className="muted">= {a}</span>);
@@ -91,6 +92,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
       <Link href="/factory/qc">{tr(lang, 'Sampling (pending)', 'सैंपलिंग (बाकी)')}</Link>
       <Link aria-selected={home === 'summary'} href="/receive?home=summary">{tr(lang, 'Summary', 'सारांश')}</Link>
       <Link aria-selected={home === 'people'} href="/receive?home=people">{tr(lang, 'Who does what', 'कौन क्या करेगा')}</Link>
+      <Link aria-selected={home === 'audit'} href="/receive?home=audit">{tr(lang, 'Who entered what', 'किसने क्या भरा')}</Link>
     </div>
   );
   const sub = (t: Tab, label: string, n?: number) => (
@@ -194,6 +196,26 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
             </form>
           )}
           <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'One card per day for the maintenance person (09:00 – 18:00, 1-hour break 13:00 – 14:00 taken out of the job time): preventive jobs due per machine from the job master + open breakdowns. Start / End on the spot, or the times written on the printed card are entered afterwards by the supervisor. Standard time is never shown on the card.', 'रोज़ एक कार्ड (09:00 – 18:00): मशीन मास्टर से तय काम + ब्रेकडाउन। शुरू / खत्म यहीं, या प्रिंट कार्ड पर लिखा समय बाद में।')}</p>
+        </Card>
+      )}
+      {home === 'audit' && audit && (
+        <Card title={`${tr(lang, 'Who entered what', 'किसने क्या भरा')} · ${audit.rows.length}`} icon="review">
+          <form className="flex flex-wrap items-end gap-2" action="/receive" style={{ marginBottom: 8 }}>
+            <input type="hidden" name="home" value="audit" />
+            <select name="who" defaultValue={sp.who ?? ''} className={field}>
+              <option value="">{tr(lang, 'Everyone', 'सभी')}</option>
+              {audit.people.map((p) => <option key={p} value={p}>{p}</option>)}
+            </select>
+            <label className="text-sm">{tr(lang, 'From', 'से')} <input type="date" name="from" defaultValue={sp.from ?? ''} className={field} /></label>
+            <label className="text-sm">{tr(lang, 'To', 'तक')} <input type="date" name="to" defaultValue={sp.to ?? ''} className={field} /></label>
+            <button className={btn}>{tr(lang, 'Show', 'दिखाएँ')}</button>
+          </form>
+          <Tbl
+            head={[tr(lang, 'When', 'कब'), tr(lang, 'Who', 'किसने'), tr(lang, 'What', 'क्या'), tr(lang, 'Record', 'रिकॉर्ड'), tr(lang, 'Entry / change', 'एंट्री / बदलाव')]}
+            rows={audit.rows.map((r) => [fmtAt(r.at), r.who, r.what, r.record, r.change])}
+            empty={tr(lang, 'Nothing entered in this period.', 'इस दौरान कोई एंट्री नहीं।')}
+          />
+          <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Every entry and change is kept with the name and time – nothing is deleted. Default: the last 7 days.', 'हर एंट्री नाम और समय के साथ रहती है – कुछ डिलीट नहीं होता। पहले 7 दिन दिखते हैं।')}</p>
         </Card>
       )}
       {home === 'people' && ppl && (

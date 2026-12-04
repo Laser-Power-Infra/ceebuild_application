@@ -134,3 +134,66 @@ export async function missingEntries(people: FactoryPerson[]): Promise<MissingEn
   // Stock out requests waiting are Head Office's, not the factory's – not counted here.
   return out.filter((x) => x.missing > 0 || x.responsible.length);
 }
+
+export interface AuditRow {
+  at: string;
+  who: string;
+  what: string;
+  record: string;
+  change: string;
+}
+
+/** Plain names for the tables a factory user touches. */
+const TABLE_LABEL: Record<string, string> = {
+  rm_receipts: 'Material received',
+  rm_receipt_lots: 'Material received (lot)',
+  rm_receipt_nabl: 'TC / NABL',
+  rm_store_stock: 'Stock',
+  stock_lot_grades: 'Stock physical check',
+  cut_piece_stock: 'Cut pieces',
+  scrap_entries: 'Scrap',
+  maintenance_job_cards: 'Maintenance job card',
+  maintenance_job_lines: 'Maintenance job',
+  machine_breakdowns: 'Machine problem',
+  drawing_validations: 'Part drawing approval',
+  drawing_change_requests: 'Part drawing comment / modify',
+  part_validations: 'Indent approval',
+  people: 'People / who does what',
+  daily_plan: 'Daily plan',
+  production_entry: 'Production entry',
+  approval_requests: 'Approval request',
+};
+
+/**
+ * Audit trail "who entered what" (user 04-12-2026): every logged change (edit_logs: who, when, table, field, old → new)
+ * plus every production stage entry (who, when, stage, pcs, card), newest first, filtered by person and dates.
+ */
+export async function whoEnteredWhat(f: { who?: string | null; from?: string | null; to?: string | null; limit?: number }): Promise<{ rows: AuditRow[]; people: string[] }> {
+  const from = f.from && /^\d{4}-\d{2}-\d{2}$/.test(f.from) ? new Date(`${f.from}T00:00:00+05:30`) : new Date(Date.now() - 7 * 86_400_000);
+  const to = f.to && /^\d{4}-\d{2}-\d{2}$/.test(f.to) ? new Date(`${f.to}T23:59:59+05:30`) : new Date();
+  const who = f.who?.trim() || null;
+  const limit = Math.min(f.limit ?? 300, 1000);
+  const [logs, entries] = await Promise.all([
+    prisma.editLog.findMany({ where: { createdAt: { gte: from, lte: to }, ...(who ? { userName: { contains: who, mode: 'insensitive' } } : {}) }, orderBy: { id: 'desc' }, take: limit }),
+    prisma.cardEntry.findMany({ where: { enteredAt: { gte: from, lte: to }, ...(who ? { enteredBy: { contains: who, mode: 'insensitive' } } : {}) }, orderBy: { enteredAt: 'desc' }, take: limit, select: { id: true, enteredAt: true, enteredBy: true, operation: true, qtyMade: true, machineCode: true, cardLineId: true, remark: true } }),
+  ]);
+  const short = (s: string | null) => (s ?? '').replace(/\s*\(.*\)$/, '').slice(0, 120);
+  const rows: AuditRow[] = [
+    ...logs.map((l) => ({
+      at: l.createdAt.toISOString(),
+      who: short(l.userName) || '–',
+      what: TABLE_LABEL[l.tableName] ?? l.tableName,
+      record: `#${l.recordId} · ${l.fieldName}`,
+      change: l.oldValue && l.fieldName !== 'ALL_FIELDS' ? `${String(l.oldValue).slice(0, 80)} → ${String(l.newValue ?? '').slice(0, 120)}` : String(l.newValue ?? '').slice(0, 200),
+    })),
+    ...entries.map((e) => ({
+      at: e.enteredAt.toISOString(),
+      who: short(e.enteredBy) || '–',
+      what: 'Production entry',
+      record: `${e.operation} · ${e.machineCode}${e.cardLineId ? ` · line #${e.cardLineId}` : ''}`,
+      change: `${e.qtyMade} pcs${e.remark ? ` · ${e.remark.slice(0, 120)}` : ''}`,
+    })),
+  ].sort((a, b) => b.at.localeCompare(a.at));
+  const people = [...new Set(rows.map((r) => r.who).filter((x) => x && x !== '–'))].sort();
+  return { rows: rows.slice(0, limit), people };
+}
