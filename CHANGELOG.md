@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Summary: order flow progress + share of orders pie
+
+- Factory entry → Summary: each order's progress in flow order BOM → Indent → Material inward → Cutting / Holing / Bending / Welding / Marking → Galvanising → Testing → Inspection → DI → Dispatch (% of the order's BOM); pie of each order's share of the total orders in hand (BOM weight) as on date.
+
 ## 2026-12-05 – Who entered what: own entries only
 
 - Factory entry → Summary → Who entered what: each user sees only their own entries; Admin sees everyone (person filter).

@@ -1534,8 +1534,30 @@ export async function stageSummary(groups: { key: string; label: string; ops: st
 }
 
 /** Orders in hand with % done per production stage (pieces made ÷ BOM pieces, over marks routed through the stage). */
-export async function orderStageProgress(): Promise<{ orderId: number; poNumber: string; client: string | null; stages: { label: string; pct: number }[] }[]> {
+/**
+ * Orders in hand – progress per stage in flow order (user 05-12-2026): BOM → Indent → Material inward → production
+ * stages → Galvanising → Testing → Inspection → DI → Dispatch, each as % of the order's BOM; plus the BOM kg used for
+ * the share-of-total pie. – = stage not applicable / no data.
+ */
+export async function orderStageProgress(): Promise<{ orderId: number; poNumber: string; client: string | null; bomKg: number; stages: { label: string; pct: number }[] }[]> {
   const orders = await prisma.order.findMany({ where: { cancelStatus: null }, select: { id: true, poNumber: true, client: true }, orderBy: [{ deliveryDue: 'asc' }, { id: 'asc' }] });
+  if (!orders.length) return [];
+  const ids = orders.map((o) => o.id);
+  const q = <T,>(x: Prisma.Sql) => prisma.$queryRaw<T[]>(x).catch(() => [] as T[]);
+  const [bom, ind, recd, galv, insp, di, dsp] = await Promise.all([
+    q<{ o: number; status: string; pcs: number; kg: number }>(sql`SELECT u.order_id AS o, u.status, coalesce(sum(p.total_qty), 0)::float AS pcs, coalesce(sum(coalesce(p.unit_wt_kg, 0) * coalesce(p.total_qty, 0)), 0)::float AS kg
+      FROM (SELECT DISTINCT ON (order_id) order_id, id, status FROM bom_uploads WHERE order_id IN (${Prisma.join(ids)}) ORDER BY order_id, id DESC) u LEFT JOIN bom_pieces p ON p.upload_id = u.id GROUP BY 1, 2`),
+    q<{ o: number; issued: number; total: number }>(sql`SELECT i.order_id AS o, coalesce(sum(l.wt_kg) FILTER (WHERE i.status = 'ISSUED'), 0)::float AS issued, coalesce(sum(l.wt_kg), 0)::float AS total
+      FROM rm_indents i JOIN rm_indent_lines l ON l.indent_id = i.id WHERE i.status <> 'CANCELLED' AND i.order_id IN (${Prisma.join(ids)}) GROUP BY 1`),
+    q<{ o: number; kg: number }>(sql`SELECT r.order_id AS o, coalesce(sum(l.wt_kg), 0)::float AS kg FROM rm_receipts r JOIN rm_receipt_lots l ON l.receipt_id = r.id WHERE l.decision <> 'REJECTED' AND r.order_id IN (${Prisma.join(ids)}) GROUP BY 1`),
+    q<{ o: number; pcs: number }>(sql`SELECT c.order_id AS o, coalesce(sum(l.pieces), 0)::float AS pcs FROM galv_challans c JOIN galv_challan_lines l ON l.challan_id = c.id WHERE c.direction = 'IN' AND c.order_id IN (${Prisma.join(ids)}) GROUP BY 1`),
+    q<{ o: number; pcs: number }>(sql`SELECT order_id AS o, coalesce(sum(pieces_cleared), 0)::float AS pcs FROM inspections WHERE order_id IN (${Prisma.join(ids)}) GROUP BY 1`),
+    q<{ o: number; pcs: number }>(sql`SELECT order_id AS o, coalesce(sum(pieces), 0)::float AS pcs FROM dispatch_instructions WHERE order_id IN (${Prisma.join(ids)}) GROUP BY 1`),
+    q<{ o: number; pcs: number }>(sql`SELECT order_id AS o, coalesce(sum(pieces), 0)::float AS pcs FROM dispatches WHERE order_id IN (${Prisma.join(ids)}) GROUP BY 1`),
+  ]);
+  const by = <T extends { o: number }>(xs: T[]) => new Map(xs.map((x) => [x.o, x]));
+  const B = by(bom), I = by(ind), R = by(recd), G = by(galv), N = by(insp), D = by(di), X = by(dsp);
+  const pct = (a: number | undefined, b: number | undefined) => (b && b > 0 ? Math.min(100, Math.round((100 * (a ?? 0)) / b)) : -1);
   const groups: [string, string[]][] = [
     ['Cutting', ['CROPPING', 'SHEARING']],
     ['Holing', ['PUNCHING', 'DRILLING', 'NOTCHING']],
@@ -1543,10 +1565,12 @@ export async function orderStageProgress(): Promise<{ orderId: number; poNumber:
     ['Welding', ['WELDING']],
     ['Marking', ['NUMBERING']],
   ];
+  const { labLots } = await import('@/modules/qa/server/labLots');
   const out = [];
   for (const o of orders) {
+    const b = B.get(o.id);
     const marks = await orderMarkStages(o.id).catch(() => [] as MarkStageRow[]);
-    const stages = groups.map(([label, ops]) => {
+    const prod = groups.map(([label, ops]) => {
       let req = 0;
       let done = 0;
       for (const m of marks) {
@@ -1557,7 +1581,25 @@ export async function orderStageProgress(): Promise<{ orderId: number; poNumber:
       }
       return { label, pct: req ? Math.round((100 * done) / req) : -1 };
     });
-    out.push({ orderId: o.id, poNumber: o.poNumber, client: o.client, stages });
+    let lotsAll = 0;
+    let lotsPass = 0;
+    for (const k of ['CHEM', 'MECH'] as const) {
+      const l = await labLots(k, o.id).catch(() => null);
+      lotsAll += l?.lots.length ?? 0;
+      lotsPass += l?.lots.filter((x) => x.status === 'PASS').length ?? 0;
+    }
+    const stages = [
+      { label: 'BOM', pct: !b ? 0 : b.status === 'CORRECT' ? 100 : 50 },
+      { label: 'Indent', pct: pct(I.get(o.id)?.issued, I.get(o.id)?.total) },
+      { label: 'Material inward', pct: pct(R.get(o.id)?.kg, I.get(o.id)?.total) },
+      ...prod,
+      { label: 'Galvanising', pct: pct(G.get(o.id)?.pcs, b?.pcs) },
+      { label: 'Testing', pct: lotsAll ? Math.round((100 * lotsPass) / lotsAll) : -1 },
+      { label: 'Inspection', pct: pct(N.get(o.id)?.pcs, b?.pcs) },
+      { label: 'DI', pct: pct(D.get(o.id)?.pcs, b?.pcs) },
+      { label: 'Dispatch', pct: pct(X.get(o.id)?.pcs, b?.pcs) },
+    ];
+    out.push({ orderId: o.id, poNumber: o.poNumber, client: o.client, bomKg: Math.round(b?.kg ?? 0), stages });
   }
   return out;
 }

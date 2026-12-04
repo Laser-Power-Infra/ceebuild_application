@@ -508,6 +508,45 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
           )}
         </>
       )}
+      {home === 'summary' && progress.length > 0 && (() => {
+        // User 05-12-2026: each order's share of the total orders in hand as on date (by BOM weight – no money here).
+        const total = progress.reduce((t, o) => t + o.bomKg, 0);
+        const sorted = [...progress].filter((o) => o.bomKg > 0).sort((a, b) => b.bomKg - a.bomKg);
+        const top = sorted.slice(0, 9);
+        const rest = sorted.slice(9).reduce((t, o) => t + o.bomKg, 0);
+        const slices = [...top.map((o) => ({ label: o.poNumber, kg: o.bomKg, id: o.orderId as number | null })), ...(rest ? [{ label: tr(lang, `Others (${sorted.length - 9})`, 'अन्य'), kg: rest, id: null }] : [])];
+        const COLORS = ['#2563eb', '#16a34a', '#d97706', '#dc2626', '#7c3aed', '#0891b2', '#db2777', '#65a30d', '#ea580c', '#64748b'];
+        let a0 = -Math.PI / 2;
+        const arcs = slices.map((sl, n) => {
+          const frac = total ? sl.kg / total : 0;
+          const a1 = a0 + frac * 2 * Math.PI;
+          const big = a1 - a0 > Math.PI ? 1 : 0;
+          const [x0, y0, x1, y1] = [100 + 90 * Math.cos(a0), 100 + 90 * Math.sin(a0), 100 + 90 * Math.cos(a1), 100 + 90 * Math.sin(a1)];
+          const d = frac >= 0.9999 ? 'M 100 10 A 90 90 0 1 1 99.99 10 Z' : `M 100 100 L ${x0.toFixed(2)} ${y0.toFixed(2)} A 90 90 0 ${big} 1 ${x1.toFixed(2)} ${y1.toFixed(2)} Z`;
+          a0 = a1;
+          return { ...sl, d, color: COLORS[n % COLORS.length], pct: Math.round(frac * 1000) / 10 };
+        });
+        return (
+          <Card title={`${tr(lang, 'Share of orders in hand', 'हाथ में ऑर्डर का हिस्सा')} · ${(total / 1000).toLocaleString('en-IN', { maximumFractionDigits: 1 })} MT ${tr(lang, 'as on', 'तारीख')} ${new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10).split('-').reverse().join('-')}`} icon="order">
+            <div className="flex flex-wrap items-center gap-6">
+              <svg width="200" height="200" viewBox="0 0 200 200" role="img" aria-label="Share of each order in the total orders in hand">
+                {arcs.map((x) => <path key={x.label} d={x.d} fill={x.color} stroke="#fff" strokeWidth="1"><title>{`${x.label}: ${x.pct}%`}</title></path>)}
+              </svg>
+              <div className="grid" style={{ gap: 4 }}>
+                {arcs.map((x) => (
+                  <div key={x.label} className="flex items-center gap-2 text-sm">
+                    <span style={{ width: 12, height: 12, background: x.color, borderRadius: 2, display: 'inline-block' }} />
+                    {mgmt && x.id ? <Link className="lnk" href={`/orders/${x.id}`}>{x.label}</Link> : <span>{x.label}</span>}
+                    <b>{x.pct}%</b>
+                    <span className="small muted">{(x.kg / 1000).toLocaleString('en-IN', { maximumFractionDigits: 2 })} MT</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Share = order BOM weight ÷ total BOM weight of all open orders.', 'हिस्सा = ऑर्डर BOM वज़न ÷ कुल।')}</p>
+          </Card>
+        );
+      })()}
       {home === 'summary' && (
         <Card title={`${tr(lang, 'Orders in hand', 'हाथ में ऑर्डर')} · ${progress.length}`} icon="order">
           <div className="space-y-2">
@@ -517,7 +556,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
                   {mgmt ? <Link className="lnk" href={`/orders/${o.orderId}`}><b>{o.poNumber}</b></Link> : <b>{o.poNumber}</b>}
                   {o.client && <span className="small muted">{o.client}</span>}
                 </div>
-                <div className="grid" style={{ gridTemplateColumns: 'repeat(5,minmax(0,1fr))', gap: 6 }}>
+                <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(78px,1fr))', gap: 6 }}>
                   {o.stages.map((s) => (
                     <div key={s.label}>
                       <div className="small muted">{tr(lang, s.label, s.label)} {s.pct >= 0 ? `${s.pct}%` : '–'}</div>
@@ -530,7 +569,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
               </div>
             ))}
           </div>
-          <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, '% = pieces done at the stage ÷ BOM pieces of the marks that go through it; – = stage not on this order. Orders open from here only for management.', '% = स्टेज पर बने पीस ÷ BOM पीस।')}</p>
+          <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Flow: BOM (validated = 100, draft = 50) → Indent (issued ÷ indented kg) → Material inward (received ÷ indented kg) → production stages (pcs done ÷ BOM pcs of the marks through the stage) → Galvanising, Inspection, DI, Dispatch (pcs ÷ BOM pcs) → Testing (weekly lots passed ÷ lots). – = not applicable / no data. Orders open from here only for management.', 'BOM → इंडेंट → माल आया → उत्पादन → गैल्वनाइजिंग → टेस्ट → इंस्पेक्शन → DI → डिस्पैच।')}</p>
         </Card>
       )}
       {home === 'summary' && (
