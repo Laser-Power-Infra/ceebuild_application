@@ -125,6 +125,21 @@ export async function stockOutForm(fd: FormData) {
     return 'Sent to Head Office for approval – the stock stays until approved.';
   });
 }
+/** Factory "who does what": entry types a person is responsible for (checkbox names duty). */
+export async function setDutiesForm(fd: FormData) {
+  await run(fd, rolesWith('stock.edit'), async (u, i, f) => {
+    const { setDuties } = await import('@/modules/satya/server/access');
+    return setDuties(id(i.personId), f.getAll('duty').map(String), u);
+  });
+}
+/** Satya adds a person to the people master (a new person waits for Puja's approval). */
+export async function addFactoryPersonForm(fd: FormData) {
+  await run(fd, rolesWith('stock.edit'), async (u, i) => {
+    const { savePerson } = await import('@/modules/admin/server/masters');
+    const r = await savePerson({ name: i.name, designation: i.designation, mobile: i.mobile, department: 'Factory', location: 'Factory' }, u);
+    return r.awaitingApproval.length ? "Person added – waiting for Puja's approval." : 'Person added.';
+  });
+}
 export async function requeueNoteForm(fd: FormData) {
   await run(fd, rolesWith('receipt.edit'), async (u, i) => {
     const r = await queueReceiptNote(id(i.receiptId), u.name);

@@ -2,6 +2,12 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-04 – Factory "who does what" + missing-entries tracker
+
+- Factory entry → Who does what: the people master list (Satya adds people; a new person waits for Puja's approval); per person Satya ticks the entry types they are RESPONSIBLE for (26 types: indent / drawing approval, purchase entry, TC, kanta slip, each production stage, sample check, stage inspection, lab tests, test-limit confirmation, inspection, galvanising out / in, stock check / add / out, scrap, maintenance, machine checks, lab status, packing, people). Nobody is blocked from an entry.
+- Tracker of missing entries with the responsible people: draft-indent lines not approved, receipts without TC, released lines with pieces ready and no stage entry today, opening-stock rows not counted. Each person sees "Needs your attention" for their own duties on Factory entry.
+- DB: migration `20261204150000_people_entry_duties` (people.entry_duties text[] NULL, additive) – NOT applied yet (DB unreachable); the code reads / writes it with guarded SQL, so until applied the list shows and saving says "not set up yet".
+
 ## 2026-12-04 – Part drawing approval tab (order), sort + date filter on every page, factory entries with auto-mapping, Summary
 
 - Order → Documents → Drawings & mapping: first view = part drawings to approve, item-wise, tabs To approve | Approved | Comments pending | Not mapped (counts); columns Part code | Part drawing | Client approved / pre-approved sheet of that item | Qty | Status | Actions (Approve / Comment / Modify / Ask client; group "Approve all parts of this item"). Approve = drawing validation (production gate) + part-list accept; Comment = change request (text always kept); Modify = proposal to edit the auto-generated part drawing; Ask client = Route B query to Puja's approval queue. Not mapped = no approved sheet linked (never blank). Approvers: Admin, or Production user with the Drawing editor tick (Satya); others view. "Quoted vs approved" moved into the collapsed "Full mapping" section; "Quoted without item BOM" note at the bottom.

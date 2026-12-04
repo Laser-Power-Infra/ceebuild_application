@@ -10,7 +10,9 @@ import { getNotifySettings } from '@/modules/vendor/server/master';
 import { savePurchaseEntryForm } from '@/app/actions/stores';
 import { orderIndentStatus } from '@/modules/drawingmap/server/validation';
 import { entryLines, recentStageEntries, stageSummary } from '@/modules/production/server/dailyPlan';
-import { addFoundStockForm, physicalCountForm, saveStageEntryForm, stockOutForm } from '@/app/actions/stores';
+import { addFactoryPersonForm, addFoundStockForm, physicalCountForm, saveStageEntryForm, setDutiesForm, stockOutForm } from '@/app/actions/stores';
+import { factoryPeople, missingEntries } from '@/modules/satya/server/access';
+import { ENTRY_RIGHTS } from '@/lib/factory/entryRights';
 import { hoOrderList, OPENING_STOCK_DATE, physicalStockView } from '@/modules/satya/server/physicalStock';
 import { btn, field, Msg } from '@/modules/stores/ui/kit';
 import { Screen, PageHead, Card, Tbl, Chip, Lnk, PBar } from '@/components/hub/ui';
@@ -46,13 +48,17 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
   const edit = can(await currentRole(), 'receipt.edit');
   const tab: Tab = (['enter', 'check', 'tc', 'history'] as const).includes(sp.tab as Tab) ? (sp.tab as Tab) : 'enter';
   // User 04-12-2026: Satya's first tab = indent approval (draft indents, line by line), then purchase entry.
-  const home = sp.home === 'summary' ? 'summary' : sp.home === 'stock' ? 'stock' : sp.home === 'production' || sp.stage ? 'production' : sp.home === 'purchase' || sp.tab ? 'purchase' : 'indent';
+  const home = sp.home === 'people' ? 'people' : sp.home === 'summary' ? 'summary' : sp.home === 'stock' ? 'stock' : sp.home === 'production' || sp.stage ? 'production' : sp.home === 'purchase' || sp.tab ? 'purchase' : 'indent';
   const stockTab = sp.stage === 'found' || sp.stage === 'out' ? sp.stage : 'count';
   const [phys, hoOrders] = home === 'stock' || home === 'summary' ? await Promise.all([physicalStockView().catch(() => null), hoOrderList().catch(() => [])] as const) : ([null, []] as const);
   const stage = STAGES.find((x) => x.key === sp.stage) ?? STAGES[0];
   const stageLines = home === 'production' ? await entryLines({ operations: stage.ops }).catch(() => []) : [];
   const stageEntries = home === 'production' ? await recentStageEntries(stage.ops, 40).catch(() => []) : [];
   const summary = home === 'summary' ? await stageSummary(STAGES.map((x) => ({ key: x.key, label: tr(lang, x.en, x.hi), ops: x.ops }))).catch(() => []) : [];
+  const ppl = user ? await factoryPeople(user).catch(() => null) : null;
+  const missing = ppl ? await missingEntries(ppl.people).catch(() => []) : [];
+  const me = ppl?.people.find((p) => p.login && p.login === user?.username) ?? null;
+  const mine = missing.filter((m) => m.missing > 0 && (!me?.duties || me.duties.includes(m.key)));
   const fmtAt = (s: string) => new Date(s).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
   const [indents, vendors, recent, tcPending, ns] = await Promise.all([
     orderIndentStatus().then((r) => r.filter((x) => x.state === 'DRAFT')).catch(() => []),
@@ -78,6 +84,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
       <Link aria-selected={home === 'stock'} href="/receive?home=stock">{tr(lang, 'Stock', 'स्टॉक')}</Link>
       <Link href="/factory/qc">{tr(lang, 'Sampling (pending)', 'सैंपलिंग (बाकी)')}</Link>
       <Link aria-selected={home === 'summary'} href="/receive?home=summary">{tr(lang, 'Summary', 'सारांश')}</Link>
+      <Link aria-selected={home === 'people'} href="/receive?home=people">{tr(lang, 'Who does what', 'कौन क्या करेगा')}</Link>
     </div>
   );
   const sub = (t: Tab, label: string, n?: number) => (
@@ -92,6 +99,55 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
       <PageHead eyebrow={tr(lang, 'Factory entry', 'फैक्ट्री एंट्री')} title={home === 'indent' ? tr(lang, 'Indent approval', 'इंडेंट अप्रूवल') : tr(lang, 'Purchase entry – material received', 'माल आया – एंट्री')} />
       {homeTabs}
       <Msg msg={sp.msg} />
+      {mine.length > 0 && (
+        <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm" style={{ marginBottom: 12 }}>
+          <b>{tr(lang, 'Needs your attention', 'आपका ध्यान चाहिए')}:</b>{' '}
+          {mine.map((m, i) => (
+            <span key={m.key}>{i ? ' · ' : ''}{m.label}: <b>{m.missing}</b> {m.what}</span>
+          ))}
+        </div>
+      )}
+      {home === 'people' && ppl && (
+        <>
+          <Card title={tr(lang, 'Missing entries and who is responsible', 'बाकी एंट्री और ज़िम्मेदार')} icon="review">
+            <Tbl
+              head={[tr(lang, 'Entry', 'एंट्री'), tr(lang, 'Missing', 'बाकी'), tr(lang, 'What', 'क्या'), tr(lang, 'Responsible', 'ज़िम्मेदार')]}
+              rows={missing.map((m) => [m.label, <b key="n">{m.missing}</b>, m.what, m.responsible.length ? m.responsible.join(', ') : <span key="r" className="text-rose-700">{tr(lang, 'nobody assigned', 'कोई नहीं')}</span>])}
+              empty={tr(lang, 'Nothing missing.', 'कुछ बाकी नहीं।')}
+            />
+          </Card>
+          <Card title={tr(lang, 'Who does what – tick the entries each person is responsible for', 'कौन क्या करेगा – हर व्यक्ति की एंट्री चुनें')} icon="users">
+            {!ppl.setUp && <p className="small muted">{tr(lang, 'Not set up on the server yet – the list is shown, saving works after the update.', 'सर्वर पर अभी चालू नहीं।')}</p>}
+            {ppl.people.map((p) => (
+              <form key={p.id} action={setDutiesForm} className="rounded-lg border border-slate-200 p-2" style={{ marginBottom: 8 }}>
+                <input type="hidden" name="_back" value="/receive?home=people" />
+                <input type="hidden" name="personId" value={p.id} />
+                <div className="flex flex-wrap items-center gap-2">
+                  <b>{p.name}</b>
+                  <span className="small muted">{[p.designation, p.mobile, p.login ? `login ${p.login}` : 'no login', p.pending ? 'awaiting Puja' : null].filter(Boolean).join(' · ')}</span>
+                  <span className="flex-1" />
+                  {ppl.canManage && <button className={btn}>{tr(lang, 'Save', 'सेव')}</button>}
+                </div>
+                <div className="flex flex-wrap gap-x-4 gap-y-1" style={{ marginTop: 6 }}>
+                  {ENTRY_RIGHTS.map((r) => (
+                    <label key={r.key} className="text-xs"><input type="checkbox" name="duty" value={r.key} defaultChecked={!!p.duties?.includes(r.key)} disabled={!ppl.canManage} /> {r.label}</label>
+                  ))}
+                </div>
+              </form>
+            ))}
+            {ppl.canManage && (
+              <form action={addFactoryPersonForm} className="flex flex-wrap gap-2" style={{ marginTop: 8 }}>
+                <input type="hidden" name="_back" value="/receive?home=people" />
+                <input name="name" required placeholder={tr(lang, 'Name', 'नाम')} className={field} />
+                <input name="designation" placeholder={tr(lang, 'Designation', 'पद')} className={field} />
+                <input name="mobile" placeholder={tr(lang, 'Mobile', 'मोबाइल')} className={field} />
+                <button className={btn}>{tr(lang, 'Add person', 'व्यक्ति जोड़ें')}</button>
+              </form>
+            )}
+            <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Nobody is blocked from an entry. This fixes responsibility: each person sees the missing entries they are responsible for when they log in. A new person waits for Puja’s approval.', 'किसी को रोका नहीं जाता; ज़िम्मेदारी तय होती है – लॉगिन पर हर व्यक्ति को अपनी बाकी एंट्री दिखती है।')}</p>
+          </Card>
+        </>
+      )}
       {home === 'indent' && (
         <Card title={`${tr(lang, 'Draft indents to approve', 'अप्रूव करने वाले इंडेंट')} · ${indents.length}`} icon="purchase">
           <Tbl
