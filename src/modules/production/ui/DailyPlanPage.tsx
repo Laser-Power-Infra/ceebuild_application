@@ -2,7 +2,7 @@
 
 import { PartMark } from '@/modules/assembly/ui/PartMark';
 import { NO_FILTERS, PlanFilterBar, PlanTabs, filterDrafts, filterRows, type BoardFilters, type BoardTab } from './PlanBoard';
-import { barsForOrder, planPrefill, type SmRow } from '@/lib/planning/stockMissing';
+import { barsForOrder, nestPieces, planPrefill, scrapTone, type SmRow } from '@/lib/planning/stockMissing';
 import { MoreList } from '@/components/MoreList';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -202,6 +202,15 @@ export function DailyPlanPage({ role }: { role: string }) {
                           Open BOM balance: <b>{s.openPieces} pcs</b>{s.openKg !== null && <> / {kg(s.openKg)} kg</>} ({s.orders.join(', ')}) · lengths <MoreList items={s.lengths.map((x) => `${x.lengthMm}×${x.open}`)} limit={8} />
                           {b && <> · bars available <b>{b.available}</b> of {b.nos}</>}
                           {kgLine !== null && <> · plan ≈ <b>{kg(kgLine)} kg</b></>}
+                          {(() => {
+                            // Scrap of the picked bar for this order's open lengths (user 05-12-2026).
+                            const row = l.orderId ? allLots.find((r) => r.orderId === l.orderId && r.sectionKey === l.sectionKey) : null;
+                            const pieces = row?.pieces ?? s.lengths.map((x) => ({ lengthMm: x.lengthMm, open: x.open }));
+                            if (!l.barLengthMm) return null;
+                            const n = nestPieces(pieces, [{ lengthMm: Number(l.barLengthMm), available: Number(l.qtyBars) || 1 }], opts?.kerfMm ?? 0, opts?.minOffcutMm ?? 0);
+                            const t = scrapTone(n.scrapPct);
+                            return <> · <span className={t === 'green' ? 'text-green-700' : t === 'amber' ? 'text-amber-700' : t === 'red' ? 'font-semibold text-rose-700' : ''}>{n.text}{n.remnantMm ? ` · remnant to offcut ${n.remnantMm} mm` : ''}</span></>;
+                          })()}
                           {b && Number(l.qtyBars) > b.available && <span className="ml-2 font-semibold text-red-700">more bars than available</span>}
                           {s.openKg !== null && kgLine !== null && kgLine > s.openKg * 1.05 && <span className="ml-2 font-semibold text-amber-700">more than the open BOM balance</span>}
                         </div>

@@ -237,8 +237,11 @@ export async function planOptions(): Promise<PlanOptions> {
     const by = new Map<number, SmLot>();
     const bars = sec.bars.filter((b) => b.available > 0).map((b) => ({ lengthMm: b.lengthMm, available: b.available, source: b.source }));
     for (const l of lines.filter((x) => x.sectionKey === sec.sectionKey)) {
-      const e = by.get(l.orderId) ?? { sectionKey: sec.sectionKey, section: sec.label, orderId: l.orderId, poNumber: l.poNumber, client: l.client, deliveryDue: l.deliveryDue, openPieces: 0, openKg: 0, reason: missKey.get(sec.sectionKey) ?? 'HAS_BARS', bars };
+      const e = by.get(l.orderId) ?? { sectionKey: sec.sectionKey, section: sec.label, orderId: l.orderId, poNumber: l.poNumber, client: l.client, deliveryDue: l.deliveryDue, openPieces: 0, openKg: 0, reason: missKey.get(sec.sectionKey) ?? 'HAS_BARS', bars, pieces: [] };
       e.openPieces += l.open;
+      const pc = e.pieces.find((x) => x.lengthMm === l.lengthMm);
+      if (pc) pc.open += l.open;
+      else e.pieces.push({ lengthMm: l.lengthMm, open: l.open });
       e.openKg = e.openKg === null || l.unitWtKg === null ? null : r3(e.openKg + l.open * l.unitWtKg);
       by.set(l.orderId, e);
     }
@@ -253,7 +256,7 @@ export async function planOptions(): Promise<PlanOptions> {
     WHERE u.status <> 'CORRECT' AND o.cancel_status IS NULL`).catch(() => []);
   const draftBomRows = drafts.map((d) => ({ orderId: d.orderId, poNumber: d.poNumber, client: d.client || d.partyName || null, deliveryDue: d.deliveryDue, kg: d.kg ? Math.round(d.kg) : null }));
   const sm = await stockMissingRows(lots).catch(() => ({ rows: [], vendorChoices: [] }));
-  return { date: istToday(), kerfMm: s.kerfMm, endAllowanceMm: s.endAllowanceMm, sections: sections.sort((a, b) => a.label.localeCompare(b.label)), draftBoms, priorities, stockMissing: missing, lots: sm.rows, vendorChoices: sm.vendorChoices, draftBomRows };
+  return { date: istToday(), kerfMm: s.kerfMm, minOffcutMm: s.minOffcutMm, endAllowanceMm: s.endAllowanceMm, sections: sections.sort((a, b) => a.label.localeCompare(b.label)), draftBoms, priorities, stockMissing: missing, lots: sm.rows, vendorChoices: sm.vendorChoices, draftBomRows };
 }
 
 interface LineIn {

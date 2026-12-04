@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react';
 import { setProposedVendorAction } from '@/app/actions/dailyPlan';
 import {
-  SECTION_TYPES, SM_NO_FILTERS, SM_STATUS_LABEL, barsForOrder, smFilter, smTotals, vendorOf,
+  SECTION_TYPES, SM_NO_FILTERS, SM_STATUS_LABEL, scrapTone, smFilter, smTotals, vendorOf,
   type PlanTab, type SectionType, type SmFilters, type SmRow,
 } from '@/lib/planning/stockMissing';
 
@@ -113,8 +113,11 @@ export function PlanTabs({ rows, drafts, tab, setTab, admin, vendorChoices, onAd
   const cols: Record<PlanTab, Col[]> = {
     PLAN: [
       ...base,
-      { key: 'bars', label: 'Bars to plan from', cell: (r) => { const b = barsForOrder(r.bars, r.indentedLengths); return b.length ? b.map((x) => `${x.lengthMm} × ${x.available} (${x.source})`).join(' · ') : <span className="text-rose-700">No indented length in stock</span>; } },
-      { key: 'act', label: 'Action', cell: (r) => (admin && barsForOrder(r.bars, r.indentedLengths).length ? <button className="rounded bg-emerald-600 px-2 py-0.5 font-semibold text-white" onClick={() => onAdd(r)}>+ Add to today&apos;s plan</button> : '–') },
+      { key: 'bars', label: 'Bars to plan from (what they give)', cell: (r) => <>{r.nest?.text ?? '–'}{r.part === 'COVERED' && <div className="text-amber-700">covered part – balance in {r.status === 'NOT_INDENTED' ? 'Missing' : 'Ordered – awaiting'}</div>}</> },
+      { key: 'scrap', label: 'Scrap %', sort: (a, b) => (a.nest?.scrapPct ?? 999) - (b.nest?.scrapPct ?? 999), cell: (r) => { const p = r.nest?.scrapPct ?? null; const t = scrapTone(p); return <span className={`rounded px-1.5 py-0.5 font-semibold ${t === 'green' ? 'bg-green-100 text-green-800' : t === 'amber' ? 'bg-amber-100 text-amber-800' : t === 'red' ? 'bg-rose-100 text-rose-800' : 'text-slate-500'}`}>{p === null ? '–' : `${p}%`}</span>; } },
+      { key: 'npcs', label: 'Pcs from these bars', sort: (a, b) => (a.nest?.pcs ?? 0) - (b.nest?.pcs ?? 0), cell: (r) => r.nest?.pcs ?? '–' },
+      { key: 'rem', label: 'Remnant to offcut (mm)', cell: (r) => (r.nest ? r.nest.remnantMm : '–') },
+      { key: 'act', label: 'Action', cell: (r) => (admin && r.nest?.pcs ? <button className="rounded bg-emerald-600 px-2 py-0.5 font-semibold text-white" onClick={() => onAdd(r)}>+ Add to today&apos;s plan</button> : '–') },
     ],
     AWAITING: [
       ...base,
@@ -161,6 +164,14 @@ export function PlanTabs({ rows, drafts, tab, setTab, admin, vendorChoices, onAd
           </button>
         ))}
       </div>
+      {(tab === 'AWAITING' || tab === 'MISSING') && (() => {
+        // Reconciles with the old "Stock missing" count: every section with no bar = awaiting + missing.
+        const noBar = rows.filter((r) => r.tab !== 'PLAN');
+        const secs = new Set(noBar.map((r) => r.sectionKey)).size;
+        const aw = new Set(noBar.filter((r) => r.tab === 'AWAITING').map((r) => r.sectionKey)).size;
+        const mi = new Set(noBar.filter((r) => r.tab === 'MISSING').map((r) => r.sectionKey)).size;
+        return <p className="mb-2 text-xs text-slate-700">No bar to plan from: <b>{secs}</b> section(s) = {aw} with an indent / PO (Ordered – awaiting) + {mi} without (Missing). A section can be in both when its orders differ.</p>;
+      })()}
       {(tab === 'AWAITING' || tab === 'MISSING') && totals.byVendor.length > 0 && (
         <div className="mb-2 flex flex-wrap gap-2 text-xs">
           {totals.byVendor.map((v) => <span key={v.vendor} className="rounded border bg-slate-50 px-2 py-0.5">{v.vendor} <b>{kg(v.kg)} kg</b></span>)}

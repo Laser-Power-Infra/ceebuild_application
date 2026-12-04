@@ -61,3 +61,16 @@ test('bars offered = order\'s indented lengths; prefill covers the open kg', () 
   assert.deepEqual(planPrefill({ openKg: 100, openPieces: 10 }, barsForOrder(bars, []), 3.8), { barLengthMm: 6000, bars: 5 });
   assert.equal(planPrefill({ openKg: 100, openPieces: 10 }, [], 3.8), null);
 });
+
+import { nestPieces } from '../src/lib/planning/stockMissing';
+test('nesting: pieces from the offered bars, cut loss, remnant to offcut, scrap %', () => {
+  const r = nestPieces([{ lengthMm: 355, open: 20 }], [{ lengthMm: 6000, available: 1 }], 3, 300);
+  assert.equal(r.pcs, 16); // 16 × 355 + 16 cuts × 3 = 5728 → 272 left (< 300 = scrap)
+  assert.equal(r.remnantMm, 0);
+  assert.equal(r.scrapMm, 6000 - 16 * 355 - 16 * 3);
+  assert.match(r.text, /6000 × 1 → 16 pcs of 355, scrap/);
+  const big = nestPieces([{ lengthMm: 2000, open: 2 }], [{ lengthMm: 6000, available: 1 }], 3, 300);
+  assert.equal(big.pcs, 2);
+  assert.equal(big.remnantMm, 6000 - 4000 - 6); // remnant ≥ 300 → offcut, not scrap
+  assert.equal(nestPieces([{ lengthMm: 7000, open: 1 }], [{ lengthMm: 6000, available: 3 }], 3, 300).pcs, 0);
+});

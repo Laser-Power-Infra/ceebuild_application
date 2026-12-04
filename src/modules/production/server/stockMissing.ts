@@ -5,7 +5,7 @@ import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { getPlanSettings } from '@/modules/settings/server';
 import { routeQuote, type RoutingQuote } from '@/lib/planning/supplierRouting';
-import { planTabOf, proposedVendor, sectionType, smDefaultSort, smStatus, type SmRow } from '@/lib/planning/stockMissing';
+import { barsForOrder, nestPieces, planTabOf, proposedVendor, sectionType, smDefaultSort, smStatus, type SmRow } from '@/lib/planning/stockMissing';
 
 // Daily Plan "Stock missing" (user 04-12-2026): one row per section + order lot – indent, PO ("Ordered to" from the
 // indent line's PO), receipts, expected date, proposed vendor by the supplier routing rule (Admin may change it;
@@ -14,7 +14,7 @@ import { planTabOf, proposedVendor, sectionType, smDefaultSort, smStatus, type S
 const ymd = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : null);
 const up = (s: string) => s.toUpperCase();
 
-export interface SmLot { sectionKey: string; section: string; orderId: number; poNumber: string; client: string | null; deliveryDue: string | null; openPieces: number; openKg: number | null; reason: 'HAS_BARS' | 'NO_STOCK' | 'ALL_ON_PLANS'; bars: { lengthMm: number; available: number; source: string }[] }
+export interface SmLot { sectionKey: string; section: string; orderId: number; poNumber: string; client: string | null; deliveryDue: string | null; openPieces: number; openKg: number | null; reason: 'HAS_BARS' | 'NO_STOCK' | 'ALL_ON_PLANS'; bars: { lengthMm: number; available: number; source: string }[]; pieces: { lengthMm: number; open: number }[] }
 
 async function overrides(): Promise<Map<string, string>> {
   try {
@@ -75,6 +75,7 @@ export async function stockMissingRows(lots: SmLot[]): Promise<{ rows: SmRow[]; 
       tab: planTabOf({ barsAvailable: l.bars.reduce((t, b) => t + b.available, 0), status }),
       bars: l.bars,
       indentedLengths: [...new Set(ils.map((x) => x.barLengthMm))].sort((a, b) => b - a),
+      pieces: l.pieces,
       status,
       indentId: il?.indent.id ?? null,
       indentNo: il?.indent.indentNo ?? null,
@@ -86,6 +87,39 @@ export async function stockMissingRows(lots: SmLot[]): Promise<{ rows: SmRow[]; 
     };
   });
   rows.sort(smDefaultSort);
+  // Plan now = what the bars can actually give (user 05-12-2026): bars of a section are shared across its orders in
+  // due-date order; each order's open lengths are nested into the bars offered (its indented lengths, else all free
+  // bars). Covered part stays in Plan now; the balance goes to Ordered – awaiting (indent / PO) or Missing.
+  const byDue = [...rows].sort((a, b) => (a.deliveryDue ?? '9999').localeCompare(b.deliveryDue ?? '9999') || (b.openKg ?? 0) - (a.openKg ?? 0));
+  const left = new Map<string, { lengthMm: number; available: number; source: string }[]>();
+  const out: SmRow[] = [];
+  for (const r of byDue) {
+    const k = up(r.sectionKey);
+    if (!left.has(k)) left.set(k, r.bars.map((b) => ({ ...b })));
+    const pool = left.get(k)!;
+    const offered = barsForOrder(pool, r.indentedLengths);
+    const n = offered.length ? nestPieces(r.pieces ?? [], offered, ps.kerfMm, ps.minOffcutMm) : null;
+    const elsewhere = r.status === 'NOT_INDENTED' ? ('MISSING' as const) : ('AWAITING' as const);
+    if (!n || n.pcs <= 0) {
+      out.push({ ...r, tab: elsewhere, nest: null, part: null });
+      continue;
+    }
+    for (const u of n.bars) {
+      const b = pool.find((x) => x.lengthMm === u.lengthMm);
+      if (b) b.available = Math.max(0, b.available - u.used);
+    }
+    const openMm = (r.pieces ?? []).reduce((t, p) => t + p.lengthMm * p.open, 0);
+    const coveredMm = n.pieces.reduce((t, p) => t + p.lengthMm * p.pcs, 0);
+    const frac = openMm ? coveredMm / openMm : 1;
+    const kg = (f: number) => (r.openKg === null ? null : Math.round(r.openKg * f));
+    if (n.pcs >= r.openPieces) {
+      out.push({ ...r, tab: 'PLAN', nest: n, part: null });
+    } else {
+      out.push({ ...r, key: `${r.key}|plan`, tab: 'PLAN', nest: n, part: 'COVERED', openPieces: n.pcs, openKg: kg(frac) });
+      out.push({ ...r, key: `${r.key}|bal`, tab: elsewhere, nest: null, part: 'BALANCE', openPieces: r.openPieces - n.pcs, openKg: kg(1 - frac) });
+    }
+  }
+  rows.splice(0, rows.length, ...out.sort(smDefaultSort));
   const vendorChoices = [...new Set([cfg.routeSupplier, ps.rmLocalPurchaser, ps.rmSmallLotPurchaser, ...history.map((h) => h.orderedToName!)].map((v) => (v ?? '').trim()).filter(Boolean))].sort();
   return { rows, vendorChoices };
 }

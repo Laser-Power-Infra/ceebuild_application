@@ -88,6 +88,12 @@ export interface SmRow {
   bars: { lengthMm: number; available: number; source: string }[];
   /** Bar lengths indented for this order + section. */
   indentedLengths: number[];
+  /** Open piece lengths of this order + section. */
+  pieces?: { lengthMm: number; open: number }[];
+  /** Plan now: what the bars actually give (nesting, user 05-12-2026). */
+  nest?: NestResult | null;
+  /** Split row: covered part (Plan now) or balance of a partly covered row. */
+  part?: 'COVERED' | 'BALANCE' | null;
   status: SmStatus;
   indentId: number | null;
   indentNo: string | null;
@@ -156,3 +162,77 @@ export function smTotals(rows: SmRow[]): { notIndented: number; notOrdered: numb
     byVendor: [...m.values()].map((e) => ({ ...e, kg: Math.round(e.kg) })).sort((a, b) => b.kg - a.kg),
   };
 }
+
+// ------------------------------------------------------------- nesting the open pieces into the offered bars (05-12)
+
+export interface NestResult {
+  /** Bars used per bar length. */
+  bars: { lengthMm: number; used: number }[];
+  /** Pieces covered per piece length. */
+  pieces: { lengthMm: number; pcs: number }[];
+  pcs: number;
+  usedMm: number;
+  cutLossMm: number;
+  /** Remnants ≥ the minimum offcut go to offcut stock (not scrap). */
+  remnantMm: number;
+  scrapMm: number;
+  scrapPct: number | null;
+  text: string;
+}
+
+/**
+ * First-fit decreasing: the longest open pieces first into the offered bars (longest bar first), kerf per cut; a bar is
+ * used only if it gives at least one piece. Scrap % = (bar length used − pieces − cut losses − remnants ≥ min offcut)
+ * ÷ bar length used.
+ */
+export function nestPieces(pieces: { lengthMm: number; open: number }[], bars: { lengthMm: number; available: number }[], kerfMm: number, minOffcutMm: number): NestResult {
+  const want = pieces.filter((p) => p.open > 0 && p.lengthMm > 0).map((p) => ({ ...p })).sort((a, b) => b.lengthMm - a.lengthMm);
+  const stock = bars.filter((b) => b.available > 0 && b.lengthMm > 0).map((b) => ({ ...b })).sort((a, b) => b.lengthMm - a.lengthMm);
+  const usedBars = new Map<number, number>();
+  const got = new Map<number, number>();
+  let usedMm = 0, cutLossMm = 0, remnantMm = 0, scrapMm = 0;
+  for (const b of stock) {
+    while (b.available > 0 && want.some((p) => p.open > 0 && p.lengthMm <= b.lengthMm)) {
+      let left = b.lengthMm;
+      let cuts = 0;
+      let piecesMm = 0;
+      for (const p of want) {
+        while (p.open > 0 && left >= p.lengthMm) {
+          left -= p.lengthMm;
+          piecesMm += p.lengthMm;
+          p.open--;
+          got.set(p.lengthMm, (got.get(p.lengthMm) ?? 0) + 1);
+          if (left > 0) {
+            const k = Math.min(kerfMm, left);
+            left -= k;
+            cuts += k;
+          }
+        }
+      }
+      if (!piecesMm) break;
+      b.available--;
+      usedBars.set(b.lengthMm, (usedBars.get(b.lengthMm) ?? 0) + 1);
+      usedMm += b.lengthMm;
+      cutLossMm += cuts;
+      if (left >= minOffcutMm) remnantMm += left;
+      else scrapMm += left;
+    }
+  }
+  const pcs = [...got.values()].reduce((t, n) => t + n, 0);
+  const scrapPct = usedMm ? Math.round((1000 * (scrapMm + cutLossMm)) / usedMm) / 10 : null;
+  const barTxt = [...usedBars.entries()].map(([l, n]) => `${l} × ${n}`).join(' + ');
+  const pcTxt = [...got.entries()].map(([l, n]) => `${n} pcs of ${l}`).join(', ');
+  return {
+    bars: [...usedBars.entries()].map(([lengthMm, used]) => ({ lengthMm, used })),
+    pieces: [...got.entries()].map(([lengthMm, pcs]) => ({ lengthMm, pcs })),
+    pcs,
+    usedMm,
+    cutLossMm,
+    remnantMm,
+    scrapMm,
+    scrapPct,
+    text: pcs ? `${barTxt} → ${pcTxt}, scrap ${scrapPct}%` : 'No piece fits the offered bars',
+  };
+}
+
+export const scrapTone = (pct: number | null): 'green' | 'amber' | 'red' | 'grey' => (pct === null ? 'grey' : pct <= 3 ? 'green' : pct <= 8 ? 'amber' : 'red');

@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Daily plan: what the bars actually give (nesting, scrap %, split rows)
+
+- Plan now: each order's open piece lengths are nested into the bars offered (its indented lengths, else free bars; kerf and minimum offcut from Planning Settings), bars shared across orders by due date. Columns "Bars to plan from (what they give)" e.g. "6000 × 1 → 16 pcs of 355, scrap 2.1%", Scrap % (green ≤ 3, amber ≤ 8, red > 8, sortable), Pcs from these bars, Remnant to offcut (mm). A row the bars cover only partly is split: covered part in Plan now, balance in Ordered – awaiting (indent / PO) or Missing; rows with no usable bar never show in Plan now. Awaiting / Missing tabs show "No bar: N sections = x awaiting + y missing" (matches the old Stock missing count). New plan line shows the scrap of the picked bar.
+- Data notes: Flat 65x6 showed all 27 free bars against 1 pc (bars were not nested or shared); Flat 50x6 0 kg = no kg/m in the section master and no BOM unit weight (add FLAT 50X6 = 2.355 kg/m); ISMC 75x40 39.7 MT sat in Plan now on one bar (no split).
+
 ## 2026-12-05 – Stage chart: unexecuted balance only
 
 - Summary stage chart: base = fabricated BOM − dispatched of the open orders (header "Unexecuted as on <date>: X MT (ordered Y · dispatched Z)"); each row = undispatched kg that reached at least that stage (green done, blue from stock on Indent / Material inward, grey pending), label "done / pending MT (done %)"; rows BOM validated … DI, Ready to dispatch (packing list prepared), no Dispatch row; Testing keeps "Limits pending approval"; click = order-wise unexecuted / done / pending / due.

@@ -26,6 +26,7 @@ export interface PlanSection {
 export interface PlanOptions {
   date: string;
   kerfMm: number;
+  minOffcutMm: number;
   endAllowanceMm: number;
   sections: PlanSection[];
   /** Orders whose BOM is still a draft (not validated by Satya): not planned. */
