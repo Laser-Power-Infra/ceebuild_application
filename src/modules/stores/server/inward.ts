@@ -561,3 +561,35 @@ export async function tcPendingReceipts() {
   const rs = await prisma.rmReceipt.findMany({ where: { id: { in: rows.map((r) => r.receiptId) } }, select: { id: true, receiptNo: true, receiptDate: true, supplier: true, lots: { select: { sectionLabel: true, sectionKey: true, measuredLengthMm: true, nos: true } } } });
   return rs.sort((a, b) => b.id - a.id).map((r) => ({ id: r.id, receiptNo: r.receiptNo, date: ymd(r.receiptDate), supplier: r.supplier, lots: r.lots.map((l) => `${l.sectionLabel ?? l.sectionKey} × ${l.measuredLengthMm} × ${l.nos}`).join('; ') }));
 }
+
+/** Receipt log (user 05-12-2026): one row per received lot with the same columns as the production log. */
+export async function receiptLog(limit = 500): Promise<import('@/lib/ui/entryLog').EntryLogRow[]> {
+  const lots = await prisma.rmReceiptLot.findMany({
+    orderBy: { id: 'desc' },
+    take: limit,
+    select: { id: true, sectionKey: true, sectionLabel: true, measuredLengthMm: true, nos: true, wtKg: true, heatNo: true, decision: true, decisionReason: true, indentLineId: true, receipt: { select: { receiptNo: true, createdAt: true, createdByName: true, supplier: true, orderId: true, order: { select: { poNumber: true } } } } },
+  });
+  const lines = await prisma.rmIndentLine.findMany({ where: { id: { in: lots.map((l) => l.indentLineId).filter((x): x is number => !!x) } }, select: { id: true, barLengthMm: true, indent: { select: { indentNo: true } } } });
+  const L = new Map(lines.map((l) => [l.id, l]));
+  return lots.map((l) => {
+    const il = l.indentLineId ? L.get(l.indentLineId) : undefined;
+    return {
+      id: `RL-${l.id}`,
+      at: l.receipt.createdAt.toISOString(),
+      by: l.receipt.createdByName,
+      orderId: l.receipt.orderId,
+      order: l.receipt.order.poNumber,
+      section: l.sectionLabel ?? l.sectionKey,
+      lengthMm: l.measuredLengthMm,
+      mark: il ? `${il.indent.indentNo} · ${il.barLengthMm} mm` : null,
+      partCode: null,
+      stage: 'Material receipt',
+      pcs: l.nos,
+      kg: l.wtKg === null ? null : Number(l.wtKg),
+      cardNo: l.receipt.receiptNo,
+      mappedTo: il ? `${l.receipt.order.poNumber} · indent ${il.indent.indentNo} (${il.barLengthMm} mm)` : null,
+      remark: [l.receipt.supplier, l.heatNo ? `heat ${l.heatNo}` : null, l.decision !== 'ACCEPTED' ? `${l.decision}${l.decisionReason ? ` – ${l.decisionReason}` : ''}` : null].filter(Boolean).join(' · ') || null,
+      status: il ? ('MAPPED' as const) : ('TO_BE_MAPPED' as const),
+    };
+  });
+}

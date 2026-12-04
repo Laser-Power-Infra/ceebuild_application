@@ -2,6 +2,7 @@ import 'server-only';
 import { Prisma } from '@prisma/client';
 import * as XLSX from 'xlsx';
 import { prisma } from '@/lib/prisma';
+import { UserError } from '@/lib/actionResult';
 import { machineDayTotals, MANUAL_LABEL, matchManual, SOURCE_LABELS, type EntrySource } from '@/lib/planning/dailyEntry';
 import { rankCardLines, type ListFilters } from '@/lib/planning/entryDetails';
 import { OPERATION_LABELS, type Operation } from '@/lib/planning/machines';
@@ -185,4 +186,76 @@ export async function autoMapManualEntries(user: import('@/lib/auth/server').Aut
     }
   }
   return { mapped, left: rows.length - mapped, notes };
+}
+
+/**
+ * Production entries log (user 05-12-2026): one row per entry – when, by, order, section (with size), length, mark /
+ * part code, stage, pcs, kg, card, what it was mapped to, sample / remark, status. Entries without a card or mark
+ * are "To be mapped" (red "Not mapped"), with the candidates for [Map now].
+ */
+export async function productionEntryLog(operations: string[] | null, limit = 500): Promise<import('@/lib/ui/entryLog').EntryLogRow[]> {
+  const es = await prisma.cardEntry.findMany({ where: operations?.length ? { operation: { in: operations } } : {}, orderBy: { enteredAt: 'desc' }, take: limit });
+  if (!es.length) return [];
+  const lineIds = es.map((e) => e.cardLineId).filter((x): x is number => !!x);
+  const [lines, kgRows, sm, orders] = await Promise.all([
+    prisma.planCardLine.findMany({ where: { id: { in: lineIds } }, select: { id: true, cardNo: true, poNumber: true, orderId: true, markNo: true, partCode: true, cutLengthMm: true, unitWtKg: true, card: { select: { sectionKey: true, sectionLabel: true } } } }),
+    prisma.$queryRaw<{ id: number; kg: number | null }[]>(Prisma.sql`SELECT entry_id AS id, kg::float AS kg FROM production_entry WHERE entry_id IN (${Prisma.join(es.map((e) => e.id))})`).catch(() => []),
+    prisma.sectionMaster.findMany({ where: { sectionKey: { in: [...new Set(es.map((e) => e.sectionKey).filter((x): x is string => !!x))] } }, select: { sectionKey: true, label: true, kgPerM: true } }),
+    prisma.order.findMany({ where: { id: { in: [...new Set(es.map((e) => e.orderId).filter((x): x is number => !!x))] } }, select: { id: true, poNumber: true } }),
+  ]);
+  const L = new Map(lines.map((l) => [l.id, l]));
+  const K = new Map(kgRows.map((k) => [k.id, k.kg]));
+  const S = new Map(sm.map((x) => [x.sectionKey, x]));
+  const O = new Map(orders.map((o) => [o.id, o.poNumber]));
+  const manual = es.some((e) => e.mapStatus === 'MANUAL') ? await unmappedEntries(null).catch(() => []) : [];
+  const C = new Map(manual.map((m) => [m.id, [...m.cardLines.map((c) => ({ value: `C${c.cardLineId}`, label: `${c.poNumber} · ${c.markNo} · ${c.sectionLabel} × ${c.cutLengthMm} (${c.cardNo}) – ${c.why}` })), ...m.bomLines.map((b) => ({ value: `B${b.bomLineId}`, label: `BOM ${b.markNo} · ${b.section ?? ''} × ${b.lengthMm ?? '–'}${b.suggested ? ' (suggested)' : ''}` }))]]));
+  return es.map((e) => {
+    const l = e.cardLineId ? L.get(e.cardLineId) : undefined;
+    const secKey = l?.card.sectionKey ?? e.sectionKey;
+    const sec = l?.card.sectionLabel ?? (secKey ? (S.get(secKey)?.label ?? secKey) : null);
+    const len = l?.cutLengthMm ?? e.lengthMm ?? null;
+    const unit = l?.unitWtKg ? Number(l.unitWtKg) : secKey && len && S.get(secKey) ? (len * Number(S.get(secKey)!.kgPerM)) / 1000 : null;
+    const kg = K.get(e.id) ?? (unit !== null ? Math.round(e.qtyMade * unit * 1000) / 1000 : null);
+    const status: import('@/lib/ui/entryLog').EntryStatus = l || e.mapStatus === 'MAPPED' ? 'MAPPED' : 'TO_BE_MAPPED';
+    const orderNo = l?.poNumber ?? (e.orderId ? (O.get(e.orderId) ?? null) : null);
+    return {
+      id: `PE-${e.id}`,
+      entryId: e.id,
+      at: e.enteredAt.toISOString(),
+      by: e.enteredBy,
+      orderId: l?.orderId ?? e.orderId ?? null,
+      order: orderNo,
+      section: sec,
+      lengthMm: len,
+      mark: l?.markNo ?? e.manualMarkNo ?? null,
+      partCode: l?.partCode ?? null,
+      stage: (OPERATION_LABELS as Record<string, string>)[e.operation] ?? e.operation,
+      pcs: e.qtyMade,
+      kg,
+      cardNo: l?.cardNo ?? null,
+      mappedTo: l ? `${l.poNumber} · ${l.partCode ? `part ${l.partCode} · ` : ''}mark ${l.markNo}` : e.mapStatus === 'MAPPED' ? `${orderNo ?? ''} ${e.mapNote ?? ''}`.trim() : null,
+      remark: e.remark,
+      status,
+      candidates: status === 'TO_BE_MAPPED' ? (C.get(e.id) ?? []) : undefined,
+    };
+  });
+}
+
+/**
+ * Admin: delete a trial production entry (user 05-12-2026) – the typed pieces must match. Stage quantities are sums
+ * of the entries, so removing the entry (and its order-level production row) reverses what it added. A cutting
+ * entry on a card is refused (its bars left stock – correct it with a correction entry instead).
+ */
+export async function deleteTrialEntry(id: number, confirmPcs: unknown, user: import('@/lib/auth/server').AuthUser): Promise<string> {
+  if (user.role !== 'Admin') throw new UserError('Only an Admin can delete an entry.');
+  const e = await prisma.cardEntry.findUnique({ where: { id } });
+  if (!e) throw new UserError('Entry not found.');
+  if (Number(confirmPcs) !== e.qtyMade) throw new UserError(`Type the pieces of the entry (${e.qtyMade}) to confirm.`);
+  if (e.cardLineId && ['CROPPING', 'SHEARING'].includes(e.operation)) throw new UserError('A cutting entry on a card took bars off stock – enter a correction instead of deleting it.');
+  await prisma.$transaction(async (tx) => {
+    if (e.productionEntriesId) await tx.productionEntry.deleteMany({ where: { id: e.productionEntriesId } });
+    await tx.cardEntry.delete({ where: { id } });
+    await tx.editLog.create({ data: { tableName: 'production_entry', recordId: id, fieldName: 'DELETED (trial entry)', oldValue: JSON.stringify(e).slice(0, 4000), newValue: null, ...(await import('@/lib/auth/server')).auditUser(user) } });
+  });
+  return `Entry #${id} deleted (${e.operation}, ${e.qtyMade} pcs${e.remark ? `, "${e.remark.slice(0, 40)}"` : ''}); stage quantities reversed. Kept in the audit log.`;
 }

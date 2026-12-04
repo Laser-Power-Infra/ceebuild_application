@@ -1,0 +1,106 @@
+# Applying the 7 pending migrations (04–05 Dec 2026) – steps for Niloy
+
+Run these **on the server** (192.168.1.190), in the project folder that has the `.env` with `DATABASE_URL`.
+Never type the connection string or password on the command line – the commands below read it from `.env`.
+Do it when nobody is entering data (lunch or after 18:00).
+
+The 7 migrations (applied in this order by `prisma migrate deploy`):
+
+| # | Migration | What it does |
+|---|---|---|
+| 1 | `20261204150000_people_entry_duties` | adds `people.entry_duties` (who does what) |
+| 2 | `20261204170000_attendance_days` | new table `attendance_days` |
+| 3 | `20261204180000_proposed_vendor_overrides` | new table `proposed_vendor_overrides` |
+| 4 | `20261204190000_zinc_norms_by_galvaniser` | zinc norm columns; **sets the existing 4 zinc rows to Sinha, status PENDING**; drops the old (thickness, date) unique key; adds `galv_challan_ext.zinc_norm_snapshot` |
+| 5 | `20261205090000_production_entry_kg` | adds `kg` to `production_entry` / `production_entries` and **fills kg on existing entries** |
+| 6 | `20261205120000_lab_tests` | new tables `test_param_master` (E250 BR rows, PENDING), `lab_test_results`, `lab_test_samples` |
+| 7 | `20261205150000_mill_tc_switch_zinc_tol` | adds `orders.qap_accepts_mill_tc` (default yes) and `galv_zinc_norms.tol_pct` (default 2) |
+
+`prisma migrate deploy` also applies any older migration not yet applied (for example `20261204130000_puja_decisions_04_12`) – step 2a shows the list before anything runs.
+
+---
+
+## 1. Full database backup
+
+```bash
+cd /path/to/ceebuild_application          # the folder with .env
+set -a; . ./.env; set +a                   # loads DATABASE_URL into this shell only
+mkdir -p backups
+STAMP=$(date +%Y%m%d_%H%M)
+pg_dump "$DATABASE_URL" -Fc -f backups/pre_migrations_${STAMP}.dump
+```
+
+Check the backup before going on:
+
+```bash
+ls -lh backups/pre_migrations_${STAMP}.dump          # size must not be tiny (several MB)
+pg_restore -l backups/pre_migrations_${STAMP}.dump | head -20   # must list tables, no error
+```
+
+If `pg_dump` says "server version mismatch", use the pg_dump of the same major version as the server
+(for example `/usr/lib/postgresql/16/bin/pg_dump`). **Do not continue without a good backup.**
+
+## 2. Apply the migrations
+
+a) See what is pending (changes nothing):
+
+```bash
+npx prisma migrate status
+```
+
+It lists the migrations not yet applied – expect the 7 above (and possibly older ones).
+
+b) Apply:
+
+```bash
+npx prisma migrate deploy
+```
+
+It applies each pending migration in order and stops at the first error. Each one prints
+"Applying migration …". The last line should say "All migrations have been successfully applied."
+
+If the app runs only inside Docker and `npx` is not on the server, run the same two commands in the
+container: `docker ps` (find the app container name), then
+`docker exec -it <container> npx prisma migrate status` and `docker exec -it <container> npx prisma migrate deploy`.
+
+## 3. Check they applied
+
+```bash
+npx prisma migrate status        # must say: Database schema is up to date!
+```
+
+Spot checks (read-only):
+
+```bash
+psql "$DATABASE_URL" -c "SELECT migration_name, finished_at FROM _prisma_migrations ORDER BY finished_at DESC LIMIT 10;"
+psql "$DATABASE_URL" -c "SELECT count(*) FROM attendance_days;"                          # 0, no error
+psql "$DATABASE_URL" -c "SELECT party_id, status, tol_pct FROM galv_zinc_norms;"           # 4 rows, PENDING, Sinha's id
+psql "$DATABASE_URL" -c "SELECT count(*) AS with_kg FROM production_entry WHERE kg IS NOT NULL;"
+psql "$DATABASE_URL" -c "SELECT kind, param, status FROM test_param_master ORDER BY kind, param;"  # 11 rows, PENDING
+psql "$DATABASE_URL" -c "SELECT count(*) FROM orders WHERE qap_accepts_mill_tc;"
+```
+
+Then open the app: Factory entry → Summary, Inspection → Chemical tests, Galvanising → challans (zinc norm
+master shows Sinha / Pending), Attendance – none should say "not set up on the server yet".
+
+If `galv_zinc_norms` shows `party_id` empty, Sinha is not in the vendor master as a GALVANISER – tell
+Minmoy; the rows stay PENDING and nothing breaks.
+
+## 4. If anything fails – roll back from the backup
+
+1. Stop the app so nobody writes meanwhile: `docker ps`, then `docker stop <container>`.
+2. Restore the backup over the database (replaces every object with the backed-up version):
+
+   ```bash
+   set -a; . ./.env; set +a
+   pg_restore --clean --if-exists --no-owner -d "$DATABASE_URL" backups/pre_migrations_${STAMP}.dump
+   ```
+
+   (If you opened a new terminal, `STAMP` is gone – use the full file name from `ls backups/`.)
+3. Check: `npx prisma migrate status` now shows the 7 as not applied again.
+4. Start the app: `docker start <container>`.
+5. Send Minmoy the error text printed by `prisma migrate deploy` (it names the migration and the SQL line).
+   Do not try again until it is fixed.
+
+A failed migration that left nothing half-done can instead be marked and retried after the fix:
+`npx prisma migrate resolve --rolled-back <migration_name>` – only if Minmoy confirms.

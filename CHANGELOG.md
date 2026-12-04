@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Entry logs (production, receipts): full columns, filters, sort, Map now, trial-entry delete; migration runbook
+
+- Production stages "Entries done and what the app mapped them to" and Purchase entry → Received (history): one row per entry – When, By, Order, Section, Length, Mark / part code, Stage, Pcs, Kg, Card no., Auto-mapped to, Sample / remark, Status; never blank (red "Not mapped"); filters in one row (dates, order, section, mark / part, stage, entered by, status, search) with "x of y entries · pcs · kg"; headers re-sort, newest first. To-be-mapped rows: [Map now] (order → part / mark, logged). Admin: Delete trial entry (typed pcs, stage quantities reversed, kept in the audit log; card cutting entries refused).
+- docs/MIGRATIONS_2026-12-05.md: backup, apply the 7 pending migrations, check, roll back.
+
 ## 2026-12-05 – Summary fixed (same source as order pages, "reached at least"), order close / reopen with approval, audit by login, reports-to chain, mill-TC switch, zinc tolerance per galvaniser
 
 - Summary stage chart: every row against the total fabricated BOM kg of the open orders (bought-outs apart, "Bought-outs: x of y ready" per order); produced / galvanised / dispatched kg from the PO progress (the order page's source, incl. legacy dispatch / DI / invoice – opening balance before go-live); "reached at least this stage" (a stage = MAX of itself and every later stage; stages a part does not need count as done); stock-covered kg as a blue segment on Indent / Material inward; "0 / x MT" with an empty bar, "–" only when no order needs the stage; Testing "Limits pending approval" until approved; click a bar = order-wise break-up by due date; mismatch with the order page logged; red note for unmapped entries (map now). The three charts side by side in one row. Material inward without an indent = received vs BOM MT.

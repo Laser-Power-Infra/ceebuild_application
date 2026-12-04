@@ -10,7 +10,7 @@ import { recentReceipts, tcPendingReceipts, vendorsWithOpenPo } from '@/modules/
 import { getNotifySettings } from '@/modules/vendor/server/master';
 import { savePurchaseEntryForm } from '@/app/actions/stores';
 import { orderIndentStatus } from '@/modules/drawingmap/server/validation';
-import { entryLines, orderStageProgress, sectionShare, unmappedCount, recentStageEntries, stageSummary } from '@/modules/production/server/dailyPlan';
+import { entryLines, orderStageProgress, sectionShare, unmappedCount, stageSummary } from '@/modules/production/server/dailyPlan';
 import { addFactoryPersonForm, addFoundStockForm, physicalCountForm, saveStageEntryForm, setDutiesForm, stockOutForm } from '@/app/actions/stores';
 import { factoryPeople, missingEntries, whoEnteredWhat } from '@/modules/satya/server/access';
 import { getJobCard, machineTiles } from '@/modules/factory/server/maintenance';
@@ -20,6 +20,8 @@ import { barsUsedByEntries, hoOrderList, OPENING_STOCK_DATE, physicalStockView }
 import { barsUsedForm } from '@/app/actions/stores';
 import { btn, field, Msg } from '@/modules/stores/ui/kit';
 import { AddEntryDialog } from '@/components/hub/AddEntryDialog';
+import { EntryLog } from '@/components/hub/EntryLog';
+import { productionEntryLog } from '@/modules/production/server/entryList';
 import { deleteTrialReceiptForm, orderCloseRequestForm } from '@/app/actions/stores';
 import { Screen, PageHead, Card, Tbl, Chip, Lnk, PBar } from '@/components/hub/ui';
 
@@ -61,7 +63,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   const [phys, hoOrders] = home === 'stock' || home === 'summary' ? await Promise.all([physicalStockView().catch(() => null), hoOrderList().catch(() => [])] as const) : ([null, []] as const);
   const stage = STAGES.find((x) => x.key === sp.stage) ?? STAGES[0];
   const stageLines = home === 'production' ? await entryLines({ operations: stage.ops }).catch(() => []) : [];
-  const stageEntries = home === 'production' ? await recentStageEntries(stage.ops, 40).catch(() => []) : [];
+  const rLog = home === 'purchase' && sp.tab === 'history' ? await (await import('@/modules/stores/server/inward')).receiptLog().catch(() => []) : [];
+  const stageLog = home === 'production' ? await productionEntryLog(stage.ops.length ? stage.ops : null).catch(() => []) : [];
   const progress = home === 'summary' ? await orderStageProgress().catch(() => []) : [];
   const secShare = home === 'summary' ? await sectionShare().catch(() => []) : [];
   const unmapped = home === 'summary' ? await unmappedCount().catch(() => ({ entries: 0, pcs: 0 })) : { entries: 0, pcs: 0 };
@@ -398,11 +401,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
               empty={tr(lang, 'Nothing released for this stage.', 'इस स्टेज के लिए कुछ नहीं।')}
             />
             <h4 style={{ margin: '16px 0 6px' }}>{tr(lang, 'Entries done and what the app mapped them to', 'की गई एंट्री और ऐप की मैपिंग')}</h4>
-            <Tbl
-              head={[tr(lang, 'When', 'कब'), tr(lang, 'By', 'किसने'), tr(lang, 'Stage', 'स्टेज'), tr(lang, 'Pcs', 'पीस'), tr(lang, 'Card', 'कार्ड'), tr(lang, 'Auto-mapping', 'ऑटो मैपिंग'), tr(lang, 'Sample / remark', 'सैंपल / रिमार्क')]}
-              rows={stageEntries.map((e) => [fmtAt(e.at), e.by ?? '–', e.operation, e.qty, e.cardNo ?? '–', e.mapping, e.remark ?? '–'])}
-              empty={tr(lang, 'No entries yet for this stage.', 'इस स्टेज की कोई एंट्री नहीं।')}
-            />
+            <EntryLog rows={stageLog} admin={user?.role === 'Admin'} canMap={edit || user?.role === 'Admin'} deletable />
             <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Enter only the pieces done today with the sample check: measured length of the sampled piece (never copied), checked against the cut length (Costing Master tolerance); the weight is calculated from the actual kg/m weighed at incoming. A stage cannot take more than the previous stage has made; the app books it to the order and part. Sample Not OK = NCR to Puja.', 'सिर्फ़ आज के पीस भरें। पिछली स्टेज से ज़्यादा नहीं; ऑर्डर और पार्ट में ऐप ख़ुद जोड़ेगा।')}</p>
           </Card>
         </>
@@ -823,6 +822,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
 
       {tab === 'history' && (
         <Card title={tr(lang, 'Received (history)', 'आया हुआ माल')} icon="stock">
+          <EntryLog rows={rLog} admin={false} />
+          {isAdmin && <details style={{ marginTop: 10 }}><summary className="small" style={{ cursor: 'pointer' }}>{tr(lang, 'Admin: delete a trial receipt', 'एडमिन: ट्रायल रसीद हटाएँ')}</summary>
           <Tbl
             head={[tr(lang, 'Receipt', 'रसीद'), tr(lang, 'Party', 'पार्टी'), tr(lang, 'Section × length × pcs', 'सेक्शन × लंबाई × पीस'), ...(isAdmin ? [''] : [])]}
             rows={recent.map((r) => [
@@ -847,6 +848,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
             ])}
             empty={tr(lang, 'No receipts yet.', 'अभी कोई एंट्री नहीं।')}
           />
+          </details>}
         </Card>
       )}
       </>)}

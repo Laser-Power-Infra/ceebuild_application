@@ -138,6 +138,13 @@ export async function autoMapEntriesAction() {
     return autoMapManualEntries(user);
   }, { roles: rolesWith('production.edit'), fallback: 'Could not auto-map' });
 }
+/** Admin: delete a trial production entry (typed pcs confirm); stage quantities reversed; logged. */
+export async function deleteTrialEntryAction(entryId: unknown, pcs: unknown) {
+  return write(async (user) => {
+    const { deleteTrialEntry } = await import('@/modules/production/server/entryList');
+    return deleteTrialEntry(Number(entryId), pcs, user);
+  }, { roles: [...ADMIN], fallback: 'Could not delete the entry' });
+}
 export async function mapManualEntryAction(input: unknown) {
   return write((user) => mapManualEntry(obj(input), user), { roles: rolesWith('production.edit'), fallback: 'Could not map the entry' });
 }
