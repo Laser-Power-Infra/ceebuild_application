@@ -1,5 +1,6 @@
 /**
- * Rule book (App Preview "Rule book · 92 rules + rule zero", Puja 03-12-2026; review and fix list 03-12).
+ * Rule book (App Preview "Rule book · 92 rules + rule zero", Puja 03-12-2026; review and fix list 03-12; R93–R96 mapping fix and
+ * R97–R107 production gaps added 05-12-2026).
  * Status = the live app. Done: seen working. Built: screen there, not tested with real data.
  * Update a rule's status in the same commit that delivers it.
  */
@@ -92,11 +93,28 @@ export const RULES: [n: number, rule: string, status: RuleStatus][] = [
   [83, 'Every staff member and in-house labourer gets tasks with one owner, due time and closing event; daily / weekly reviews with a score', 'Not done'],
   [84, 'Hourly job card for every working machine: operator check ticks and pieces each hour; problems become job cards with a timeline; missed ticks alert Satya', 'Partly'],
   [85, 'Maintenance job cards issued every day as a printed card with Start/End boxes and sign; standard time never shown to the worker', 'Not done'],
-  [86, 'Chemical and mechanical test record per heat checked against IS 2062 and linked to every production entry; no result = lot held from inspection and client ITC', 'Not done'],
-  [87, 'Separate in-house test register linked to the production log; a big gap from the mill TC raises an NCR and a NABL test', 'Not done'],
+  [86, 'Chemical and mechanical test record per heat checked against IS 2062 and linked to every production entry; no result = lot held from inspection and client ITC', 'Partly'],
+  [87, 'Separate in-house test register linked to the production log; a big gap from the mill TC raises an NCR and a NABL test', 'Partly'],
   [88, 'Lab and testing master: every testing machine and chemical lab item with purpose, output record, standard and procedure', 'Partly'],
   [89, 'Inspection report photo section: each test with a photo, 4 labelled dated photos per page', 'Not done'],
   [90, "Inspection report segment to upload the client inspector's own format; AI maps its fields once per client and auto-fills them", 'Not done'],
   [91, 'Built-in inspection formats per state / utility, picked from the order’s client and auto-filled', 'Not done'],
   [92, 'Inspection templates extracted by AI from earlier JIRs per utility; missing pieces added and marked; Puja approves once', 'Not done'],
+  // Puja 05-12-2026 – mapping fix (mail "short supply from a wrong indent → additional supply rule").
+  [93, 'Short supply from a wrong indent: trace invoice → order → indent → BOM rev, compare with the approved drawing, create an Additional supply lot on the original order (same PO / MC / invoice ref), apply the corrected BOM rev, root cause on the indent, cost as a loss line', 'Not done'],
+  [94, 'Old stock / off-cut assignments (stock reuse plan) are a mapping source for production entries', 'Not done'],
+  [95, 'Unmapped entries matched in order: open BOM lines (section + length ±0/+20 + pending qty) → stock reuse plan → HO instruction mails → short-supply mails; several = earliest due; none = Puja approval list. Never deleted', 'Not done'],
+  [96, 'Indent check before issue: every drawing mark has a BOM and an indent line, qty per set × sets = indent qty, section and length within +0/+20 mm; a miss blocks the issue (Puja)', 'Not done'],
+  // Production gaps listed 05-12-2026 (order agreed: 100–102 first, then 103, 106, 107).
+  [97, 'Daily approval / validation queue for indent lines and part drawings (one tap per line, mismatches only) so cards reach the factory', 'Partly'],
+  [98, 'Approved drawing sheets and old part drawings loaded so cards release without override (R40 / R43 / R54)', 'Not done'],
+  [99, 'Every stage after cutting: lot entry with pcs, sample check, never more than the previous stage made; first-off gate (R15) checked', 'Built'],
+  [100, 'Sample Not OK: NCR + lot held + rework entry; lot released only after a re-check', 'Partly'],
+  [101, 'End of a section: remnants booked automatically from the cutting plan – ≥ 300 mm to offcut stock, the rest to scrap (stock boxes R44 stay true)', 'Not done'],
+  [102, 'One-time "as on date" production card for work already done (old-stock cutting of 01-12, R37)', 'Not done'],
+  [103, 'TC → heat → bar → part traceability, feeding the inspection report and the internal TC (R35)', 'Partly'],
+  [104, 'Stage sample checks rolled per lot into the internal TC (R65) and the inspection report (R67)', 'Partly'],
+  [105, 'Machine plan and capacity: machine-wise section queue (R47), hourly machine job cards (R84), capacity per section band (R81), machine hours per order (R71)', 'Partly'],
+  [106, 'One-tap "machine stopped" with reason and phone check-in (R49) – downtime explains shortfall against plan', 'Not done'],
+  [107, 'Galvanising weights by photo OCR at galv out / in (weight out, weight in, zinc pick-up per lot) and a flag for lots out too long (R68)', 'Partly'],
 ];

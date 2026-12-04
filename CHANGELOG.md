@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Rule book: R93–R107
+
+- Rule book: R93–R96 (mapping fix: short supply from a wrong indent, stock reuse as a mapping source, matching order for unmapped entries, indent check before issue) and R97–R107 (production gaps: approval queue, drawings for cards, stage lot entries, Not OK hold + rework, remnants to offcut / scrap, as-on-date card, TC → heat → part, sample checks into the internal TC, machine plan / hours, machine stopped + check-in, galvanising weights by OCR). R86 / R87 now Partly (weekly test lots built).
+
 ## 2026-12-05 – Daily plan: what the bars actually give (nesting, scrap %, split rows)
 
 - Plan now: each order's open piece lengths are nested into the bars offered (its indented lengths, else free bars; kerf and minimum offcut from Planning Settings), bars shared across orders by due date. Columns "Bars to plan from (what they give)" e.g. "6000 × 1 → 16 pcs of 355, scrap 2.1%", Scrap % (green ≤ 3, amber ≤ 8, red > 8, sortable), Pcs from these bars, Remnant to offcut (mm). A row the bars cover only partly is split: covered part in Plan now, balance in Ordered – awaiting (indent / PO) or Missing; rows with no usable bar never show in Plan now. Awaiting / Missing tabs show "No bar: N sections = x awaiting + y missing" (matches the old Stock missing count). New plan line shows the scrap of the picked bar.
