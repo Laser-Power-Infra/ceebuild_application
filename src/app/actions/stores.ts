@@ -156,6 +156,13 @@ export async function maintPhotoForm(fd: FormData) {
     return readJobCardPhoto(String(i.date ?? ''), file, u);
   });
 }
+export async function machineProblemForm(fd: FormData) {
+  await run(fd, rolesWith('machines.status'), async (u, i, f) => {
+    const { recordMachineProblem } = await import('@/modules/factory/server/maintenance');
+    const photo = f.get('photo');
+    return recordMachineProblem({ machineId: id(i.machineId), problem: String(i.problem ?? ''), photo: photo instanceof File && photo.size > 0 ? photo : null, askAi: i.askAi === 'on' }, u);
+  });
+}
 export async function maintLineForm(fd: FormData) {
   await run(fd, rolesWith('machines.status'), async (u, i) => {
     const { updateJobLine } = await import('@/modules/factory/server/maintenance');

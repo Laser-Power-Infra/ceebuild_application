@@ -353,3 +353,95 @@ export async function readJobCardPhoto(dateRaw: string | undefined, file: File, 
   }
   return `Filled ${filled} job(s) from the photo.${skipped.length ? ` Check by hand: ${skipped.slice(0, 8).join(', ')}.` : ''}`;
 }
+
+// ---------------------------------------------------------------- machine tiles + problem record with AI causes (user 04-12-2026)
+
+export interface MachineTile {
+  id: number;
+  code: string;
+  name: string | null;
+  operation: string | null;
+  today: number;
+  yesterday: number;
+  dayBefore: number;
+  week: number;
+  prevWeek: number;
+  month: number;
+  prevMonth: number;
+  idle: boolean;
+  idleWhy: string | null;
+  ticket: string | null;
+}
+
+/** Pieces made per machine (production card entries): yesterday vs day before, last 7 vs previous 7 days, 30 vs 30. */
+export async function machineTiles(): Promise<MachineTile[]> {
+  const now = istClock(new Date()).date;
+  const at = (d: number) => new Date(new Date(`${now}T00:00:00+05:30`).getTime() - d * 86_400_000);
+  const [machines, rows, open] = await Promise.all([
+    prisma.machine.findMany({ where: { active: true }, orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }], select: { id: true, code: true, name: true, operation: true } }),
+    prisma.$queryRaw<{ machineId: number; d: number; pcs: number }[]>`SELECT machine_id AS "machineId", (date_trunc('day', entered_at AT TIME ZONE 'Asia/Kolkata')::date - ${now}::date)::int AS d, coalesce(sum(qty_made), 0)::int AS pcs
+      FROM production_entry WHERE entered_at >= ${at(60)} GROUP BY 1, 2`,
+    prisma.machineBreakdown.findMany({ where: { toAt: null, deletedAt: null }, select: { machineId: true, ticketNo: true, reason: true } }),
+  ]);
+  const sum = (id: number, from: number, to: number) => rows.filter((r) => r.machineId === id && r.d >= from && r.d <= to).reduce((t, r) => t + r.pcs, 0);
+  return machines.map((m) => {
+    const t = open.find((b) => b.machineId === m.id) ?? null;
+    const today = sum(m.id, 0, 0);
+    const yesterday = sum(m.id, -1, -1);
+    const idle = !!t || today === 0;
+    return {
+      id: m.id,
+      code: m.code,
+      name: m.name,
+      operation: m.operation,
+      today,
+      yesterday,
+      dayBefore: sum(m.id, -2, -2),
+      week: sum(m.id, -6, 0),
+      prevWeek: sum(m.id, -13, -7),
+      month: sum(m.id, -29, 0),
+      prevMonth: sum(m.id, -59, -30),
+      idle,
+      idleWhy: t ? `Breakdown ${t.ticketNo ?? ''}: ${t.reason}`.trim() : today === 0 ? 'No production today' : null,
+      ticket: t?.ticketNo ?? null,
+    };
+  });
+}
+
+/**
+ * Problem record of a machine (photo + what happened): raises the breakdown ticket (if none is open) and, when asked,
+ * an AI reading of the likely causes and the checks to make (one cached call per photo + text). The advice is stored
+ * in the edit log of the ticket; the maintenance person still decides.
+ */
+export async function recordMachineProblem(input: { machineId: number; problem: string; photo: File | null; askAi: boolean }, user: AuthUser): Promise<string> {
+  const problem = input.problem.trim().slice(0, 500);
+  if (problem.length < 3) throw new UserError('Write what is wrong with the machine.');
+  const m = await prisma.machine.findUnique({ where: { id: input.machineId }, select: { code: true, name: true, operation: true, eqptType: true } });
+  if (!m) throw new UserError('Machine not found.');
+  let photo: { buf: Buffer; name: string; mime: string } | null = null;
+  if (input.photo && input.photo.size > 0) {
+    if (input.photo.size > 15 * 1024 * 1024) throw new UserError('Photo is larger than 15 MB.');
+    photo = { buf: Buffer.from(await input.photo.arrayBuffer()), name: input.photo.name.slice(0, 200), mime: input.photo.type || 'image/jpeg' };
+  }
+  const { archiveFile, s3Configured } = await import('@/lib/s3');
+  const photoKey = photo && s3Configured ? await archiveFile(`machines/${m.code}`, photo.name, photo.buf, photo.mime).catch(() => null) : null;
+  const open = await prisma.machineBreakdown.findFirst({ where: { machineId: input.machineId, toAt: null, deletedAt: null }, select: { id: true, ticketNo: true } });
+  const ticket = open ?? (await raiseTicket({ machineId: input.machineId, reason: problem, priority: 'HIGH' }, user));
+  let advice = '';
+  if (input.askAi) {
+    const { geminiConfigured, geminiJson, geminiMimeOf } = await import('@/lib/gemini');
+    if (geminiConfigured()) {
+      const files = photo && (geminiMimeOf(photo.name) ?? (photo.mime.startsWith('image/') ? photo.mime : null)) ? [{ name: photo.name, mimeType: geminiMimeOf(photo.name) ?? photo.mime, data: photo.buf }] : [];
+      const r = await geminiJson<{ causes: string[]; checks: string[]; safety?: string }>({
+        files,
+        prompt: `A steel fabrication shop machine has stopped or is not working well. Machine: ${m.code}${m.name ? ` (${m.name})` : ''}, type / operation: ${m.eqptType ?? m.operation ?? 'not known'}. Problem written by the operator: "${problem}". ${files.length ? 'A photo of the problem is attached.' : ''} List the most likely causes (most likely first, short) and the checks the maintenance person should make, in plain words. Add one safety line if relevant. Do not invent facts about this machine that are not given.`,
+        schema: { type: 'object', properties: { causes: { type: 'array', items: { type: 'string' } }, checks: { type: 'array', items: { type: 'string' } }, safety: { type: 'string' } }, required: ['causes', 'checks'] },
+        purpose: 'machine_problem_causes',
+      }).catch(() => null);
+      if (r) advice = `Possible causes: ${r.data.causes.slice(0, 5).join('; ')}. Check: ${r.data.checks.slice(0, 5).join('; ')}.${r.data.safety ? ` Safety: ${r.data.safety}` : ''}`;
+      else advice = 'AI could not answer now.';
+    } else advice = 'AI is not set up on this server.';
+  }
+  await prisma.editLog.create({ data: { tableName: 'machine_breakdowns', recordId: ticket.id, fieldName: 'problem record', oldValue: null, newValue: `${problem}${photoKey ? ` · photo ${photoKey}` : ''}${advice ? ` · AI: ${advice}` : ''}`.slice(0, 2000), userName: user.name } });
+  return `${m.code}: ${open ? 'added to open ticket' : 'breakdown ticket raised'} ${ticket.ticketNo ?? ''}.${advice ? ` ${advice}` : ''}`;
+}

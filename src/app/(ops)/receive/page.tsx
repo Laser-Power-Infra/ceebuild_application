@@ -12,8 +12,8 @@ import { orderIndentStatus } from '@/modules/drawingmap/server/validation';
 import { entryLines, recentStageEntries, stageSummary } from '@/modules/production/server/dailyPlan';
 import { addFactoryPersonForm, addFoundStockForm, physicalCountForm, saveStageEntryForm, setDutiesForm, stockOutForm } from '@/app/actions/stores';
 import { factoryPeople, missingEntries } from '@/modules/satya/server/access';
-import { getJobCard } from '@/modules/factory/server/maintenance';
-import { generateMaintCardForm, maintLineForm, maintPhotoForm } from '@/app/actions/stores';
+import { getJobCard, machineTiles } from '@/modules/factory/server/maintenance';
+import { generateMaintCardForm, machineProblemForm, maintLineForm, maintPhotoForm } from '@/app/actions/stores';
 import { ENTRY_RIGHTS } from '@/lib/factory/entryRights';
 import { hoOrderList, OPENING_STOCK_DATE, physicalStockView } from '@/modules/satya/server/physicalStock';
 import { btn, field, Msg } from '@/modules/stores/ui/kit';
@@ -58,6 +58,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
   const stageEntries = home === 'production' ? await recentStageEntries(stage.ops, 40).catch(() => []) : [];
   const summary = home === 'summary' ? await stageSummary(STAGES.map((x) => ({ key: x.key, label: tr(lang, x.en, x.hi), ops: x.ops }))).catch(() => []) : [];
   const maint = home === 'maint' ? await getJobCard().catch(() => null) : null;
+  const tiles = home === 'maint' ? await machineTiles().catch(() => []) : [];
+  const trend = (a: number, b: number) => (a > b ? <span style={{ color: 'var(--ok)' }}>▲ {a}</span> : a < b ? <span style={{ color: 'var(--bad)' }}>▼ {a}</span> : <span className="muted">= {a}</span>);
   const ppl = user ? await factoryPeople(user).catch(() => null) : null;
   const missing = ppl ? await missingEntries(ppl.people).catch(() => []) : [];
   const me = ppl?.people.find((p) => p.login && p.login === user?.username) ?? null;
@@ -108,6 +110,29 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
           <b>{tr(lang, 'Needs your attention', 'आपका ध्यान चाहिए')}:</b>{' '}
           {mine.map((m, i) => (
             <span key={m.key}>{i ? ' · ' : ''}{m.label}: <b>{m.missing}</b> {m.what}</span>
+          ))}
+        </div>
+      )}
+      {home === 'maint' && tiles.length > 0 && (
+        <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fill,minmax(210px,1fr))', gap: 8, marginBottom: 12 }}>
+          {tiles.map((t) => (
+            <details key={t.id} className="rounded-lg border p-2" style={t.idle ? { background: '#8a0303', color: '#fff', borderColor: '#5c0000' } : { background: '#fff' }}>
+              <summary className="cursor-pointer" style={{ listStyle: 'none' }}>
+                <div className="flex items-center justify-between"><b>{t.code}</b><span className="small">{t.idle ? t.idleWhy : `${tr(lang, 'today', 'आज')} ${t.today} pcs`}</span></div>
+                <div className="small" style={{ opacity: 0.85 }}>{t.name}</div>
+                <div className="small" style={t.idle ? { color: '#fff' } : undefined}>
+                  {tr(lang, 'Day', 'दिन')} {trend(t.yesterday, t.dayBefore)} · {tr(lang, 'Week', 'हफ़्ता')} {trend(t.week, t.prevWeek)} · {tr(lang, 'Month', 'महीना')} {trend(t.month, t.prevMonth)}
+                </div>
+              </summary>
+              <form action={machineProblemForm} className="space-y-1" style={{ marginTop: 6, color: '#0f172a' }}>
+                <input type="hidden" name="_back" value="/receive?home=maint" />
+                <input type="hidden" name="machineId" value={t.id} />
+                <textarea name="problem" required minLength={3} rows={2} placeholder={tr(lang, 'What is wrong?', 'क्या खराबी है?')} className={`${field} w-full`} style={{ height: 'auto' }} />
+                <input type="file" name="photo" accept="image/*" capture="environment" className="text-xs" style={{ color: t.idle ? '#fff' : undefined }} />
+                <label className="text-xs" style={{ color: t.idle ? '#fff' : undefined }}><input type="checkbox" name="askAi" defaultChecked /> {tr(lang, 'Ask AI for possible causes', 'AI से संभावित कारण पूछें')}</label>
+                <button className={btn}>{tr(lang, 'Record problem', 'समस्या दर्ज करें')}</button>
+              </form>
+            </details>
           ))}
         </div>
       )}
