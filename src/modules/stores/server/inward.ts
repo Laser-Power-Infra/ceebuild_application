@@ -415,7 +415,7 @@ export { reqDate };
 /** Parties with open PO lines (issued indent lines ordered to them with a balance). */
 export async function vendorsWithOpenPo() {
   const vendors = await rmVendors();
-  const out: { id: number; name: string; sections: { sectionKey: string; label: string; lengths: number[]; balance: number }[] }[] = [];
+  const out: { id: number; name: string; sections: { sectionKey: string; label: string; lengths: number[]; balance: number }[]; onOrder: { sectionLabel: string; lengthMm: number; indentNo: string; ordered: number; received: number; balance: number }[] }[] = [];
   for (const v of vendors) {
     const lines = (await openPoLines(v.id)).filter((l) => l.orderedBars - l.receivedBars > 0);
     if (!lines.length) continue;
@@ -426,7 +426,10 @@ export async function vendorsWithOpenPo() {
       c.balance += l.orderedBars - l.receivedBars;
       bySec.set(l.sectionKey, c);
     }
-    out.push({ id: v.id, name: v.name, sections: [...bySec.values()].map((c) => ({ sectionKey: c.sectionKey, label: c.label, lengths: [...c.lengths].sort((a, b) => a - b), balance: c.balance })).sort((a, b) => a.label.localeCompare(b.label)) });
+    const onOrder = lines
+      .map((l) => ({ sectionLabel: l.sectionLabel, lengthMm: l.barLengthMm, indentNo: l.indentNo, ordered: l.orderedBars, received: l.receivedBars, balance: l.orderedBars - l.receivedBars }))
+      .sort((a, b) => a.sectionLabel.localeCompare(b.sectionLabel) || a.lengthMm - b.lengthMm);
+    out.push({ id: v.id, name: v.name, onOrder, sections: [...bySec.values()].map((c) => ({ sectionKey: c.sectionKey, label: c.label, lengths: [...c.lengths].sort((a, b) => a - b), balance: c.balance })).sort((a, b) => a.label.localeCompare(b.label)) });
   }
   return out;
 }

@@ -101,7 +101,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
               {tr(lang, '1. Party', '1. पार्टी')}{' '}
               <select name="vendor" defaultValue={vendorId || ''} className={field} required>
                 <option value="">–</option>
-                {vendors.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+                {vendors.map((v) => <option key={v.id} value={v.id}>{v.name} ({v.sections.length} {tr(lang, 'sections on order', 'सेक्शन ऑर्डर पर')})</option>)}
               </select>
             </label>
             {vendor && (
@@ -109,12 +109,21 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
                 {tr(lang, '2. Section', '2. सेक्शन')}{' '}
                 <select name="section" defaultValue={section?.sectionKey ?? ''} className={field} required>
                   <option value="">–</option>
-                  {vendor.sections.map((s) => <option key={s.sectionKey} value={s.sectionKey}>{s.label}</option>)}
+                  {vendor.sections.map((s) => <option key={s.sectionKey} value={s.sectionKey}>{s.label} · {s.lengths.join(' / ')} mm · {tr(lang, 'balance', 'बाकी')} {s.balance} {tr(lang, 'pcs', 'पीस')}</option>)}
                 </select>
               </label>
             )}
             <button className={btn}>{vendor ? tr(lang, 'Next', 'आगे') : tr(lang, 'Show sections', 'सेक्शन दिखाएँ')}</button>
           </form>
+          {vendor && !section && (
+            <div style={{ marginTop: 12 }}>
+              <Tbl
+                head={[tr(lang, 'On order to this party: section / item', 'इस पार्टी को ऑर्डर: सेक्शन'), tr(lang, 'Length mm', 'लंबाई'), tr(lang, 'Indent', 'इंडेंट'), tr(lang, 'Ordered', 'ऑर्डर'), tr(lang, 'Received', 'आया'), tr(lang, 'Balance', 'बाकी')]}
+                rows={vendor.onOrder.map((o) => [o.sectionLabel, o.lengthMm, o.indentNo, o.ordered, o.received, <b key="b">{o.balance}</b>])}
+                empty="–"
+              />
+            </div>
+          )}
           {!vendors.length && <p className="small muted">{tr(lang, 'No party has an open PO now.', 'अभी किसी पार्टी का खुला PO नहीं है।')}</p>}
 
           {vendor && section && edit && (
