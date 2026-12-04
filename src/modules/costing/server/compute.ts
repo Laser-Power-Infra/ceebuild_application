@@ -607,19 +607,23 @@ export async function enquiryRefs(docketId: number | null, items: { id: number; 
   const [intakes, qtyLogs] = await Promise.all([
     docketId ? prisma.enquiryIntake.findMany({ where: { docketId }, orderBy: [{ mailDate: 'desc' }, { id: 'desc' }], select: { extracted: true } }) : Promise.resolve([]),
     ids.length
-      ? prisma.editLog.findMany({ where: { tableName: 'iteam-table', recordId: { in: ids }, fieldName: 'qty' }, orderBy: { id: 'desc' }, select: { recordId: true, newValue: true, userName: true } })
+      ? prisma.editLog.findMany({ where: { tableName: 'iteam-table', recordId: { in: ids }, fieldName: { in: ['qty', 'uom'] } }, orderBy: { id: 'desc' }, select: { recordId: true, fieldName: true, newValue: true, userName: true, createdAt: true } })
       : Promise.resolve([]),
   ]);
   type Line = { description?: string | null; qty?: unknown; unit?: string | null };
   const readings = intakes.map((r) => ((r.extracted as { items?: Line[] } | null)?.items ?? []).filter((l) => l && typeof l === 'object'));
-  const out: Record<number, { enquiryLine: { qty: string | null; unit: string | null } | null; qtyRevision: { to: string | null; by: string | null } | null }> = {};
+  type Revision = { to: string | null; by: string | null; at?: string | null };
+  const out: Record<number, { enquiryLine: { qty: string | null; unit: string | null } | null; qtyRevision: Revision | null; uomRevision: Revision | null }> = {};
   for (const i of items) {
     let hit: Line | null = null;
     for (const lines of readings) if ((hit = matchEnquiryLine(i.itemNameParty, lines))) break;
-    const log = qtyLogs.find((l) => l.recordId === i.id);
+    const log = qtyLogs.find((l) => l.recordId === i.id && l.fieldName === 'qty');
+    // A logged unit edit (e.g. CEE-000540 Mtr -> KG on the party's revised request) is a deliberate revision.
+    const ulog = qtyLogs.find((l) => l.recordId === i.id && l.fieldName === 'uom');
     out[i.id] = {
       enquiryLine: hit ? { qty: hit.qty === null || hit.qty === undefined ? null : String(hit.qty), unit: hit.unit ?? null } : null,
       qtyRevision: log ? { to: log.newValue, by: log.userName } : null,
+      uomRevision: ulog ? { to: ulog.newValue, by: ulog.userName, at: ulog.createdAt.toISOString().slice(0, 10) } : null,
     };
   }
   return out;
@@ -675,6 +679,7 @@ export async function docketCosting(docketId: number) {
       bom: b,
       enquiryLine: refs[i.id]?.enquiryLine ?? null,
       qtyRevision: refs[i.id]?.qtyRevision ?? null,
+      uomRevision: refs[i.id]?.uomRevision ?? null,
       // Puja 30-11 (CEE-000533): never quote per kg when the enquiry is per set – a priced line whose
       // quote unit is not the enquiry unit is blocked even when it can be converted (re-apply the costing).
       unitMismatch:

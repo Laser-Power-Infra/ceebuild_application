@@ -165,6 +165,8 @@ export interface ItemIn {
   structure: boolean;
   /** The line as read from the enquiry mail (unit / qty as the party asked). */
   enquiryLine: { qty: string | null; unit: string | null } | null;
+  /** Latest logged unit edit of the docket line (who / when): a deliberate revision of the enquiry unit. */
+  uomRevision?: { to: string | null; by: string | null; at?: string | null } | null;
   bom: BomIn | null;
   drawing: DrawingIn;
   costing: CostingIn | null;

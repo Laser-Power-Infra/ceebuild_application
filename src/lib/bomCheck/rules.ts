@@ -219,6 +219,8 @@ export function c3Unit(inp: DocketCheckInput): CheckResult {
   const wtTol = inp.tol.wtTolPct;
   for (const i of checked(inp)) {
     const d: string[] = [];
+    // Soft differences: Puja may approve them (a hard one can only be corrected).
+    const soft: string[] = [];
     const eu = quoteUnit(i.uom);
     const quoteBlank = !String(i.uomOfQtn ?? '').trim();
     const qu = quoteBlank ? eu : quoteUnit(i.uomOfQtn);
@@ -227,7 +229,13 @@ export function c3Unit(inp: DocketCheckInput): CheckResult {
     if (!quoteBlank && !qu) d.push(`unit of quote "${i.uomOfQtn}" not recognised – conversion missing`);
     if (eu && i.enquiryLine?.unit) {
       const mail = quoteUnit(i.enquiryLine.unit);
-      if (mail && mail !== eu) d.push(`enquiry mail asks per ${i.enquiryLine.unit}, docket line is per ${i.uom}`);
+      if (mail && mail !== eu) {
+        // The docket line's unit was changed on purpose (logged edit to this unit, e.g. the party's revised request):
+        // not a hard fail – Puja confirms the revision (CEE-000540 Mtr -> KG).
+        const rev = i.uomRevision && quoteUnit(i.uomRevision.to) === eu ? i.uomRevision : null;
+        if (rev) soft.push(`enquiry mail asks per ${i.enquiryLine.unit}, docket line revised to per ${i.uom}${rev.by ? ` by ${rev.by.replace(/\s*\(.*\)$/, '')}` : ''}${rev.at ? ` on ${rev.at}` : ''} – confirm the party's revised unit`);
+        else d.push(`enquiry mail asks per ${i.enquiryLine.unit}, docket line is per ${i.uom}`);
+      }
     }
     const kgSet = billedKgPerSet(i, inp);
     const w = parseWeightPer(i.weightPerPiece);
@@ -251,7 +259,9 @@ export function c3Unit(inp: DocketCheckInput): CheckResult {
     }
     parts.push(
       d.length
-        ? { item: i, status: 'FAIL', hard: true, reason: d.join('; '), diffs: d, details: { enquiryUnit: eu, quoteUnit: qu, kgPerSet: kgSet, working } }
+        ? { item: i, status: 'FAIL', hard: true, reason: [...d, ...soft].join('; '), diffs: [...d, ...soft], details: { enquiryUnit: eu, quoteUnit: qu, kgPerSet: kgSet, working } }
+        : soft.length
+        ? { item: i, status: 'FAIL', hard: false, reason: soft.join('; '), diffs: soft, details: { enquiryUnit: eu, quoteUnit: qu, kgPerSet: kgSet, working, unitRevised: true } }
         : { item: i, status: 'PASS', reason: working ? `per ${eu ? UL[eu] : '?'} – ${working}` : `quoted per ${eu ? UL[eu] : '?'} as the enquiry`, details: { enquiryUnit: eu, quoteUnit: qu, kgPerSet: kgSet, working } },
     );
   }

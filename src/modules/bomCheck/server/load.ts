@@ -196,6 +196,7 @@ export async function loadDocket(docketId: number, opts: { allowAi: boolean; by:
       sqmPerSet: toNum(i.sqmPerSet),
       structure: isStructureItem(i),
       enquiryLine: refs[i.id]?.enquiryLine ?? null,
+      uomRevision: refs[i.id]?.uomRevision ?? null,
       bom,
       drawing,
       costing,

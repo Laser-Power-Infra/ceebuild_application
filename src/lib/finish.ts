@@ -129,6 +129,8 @@ export interface OfferCheckInput {
   enquiryLine: { qty: string | null; unit: string | null } | null;
   /** Latest logged qty / unit edit of the item (a deliberate revision, e.g. a later mail), if any. */
   qtyRevision: { to: string | null; by: string | null } | null;
+  /** Latest logged unit edit of the item; the line's unit equal to it = a deliberate unit revision. */
+  uomRevision?: { to: string | null; by: string | null } | null;
   /** Unit of quote that cannot be converted to the enquiry's unit (existing unit check). */
   unitMismatch: string | null;
 }
@@ -162,7 +164,8 @@ export function offerLineBlockers(i: OfferCheckInput): string[] {
     const revised = !!i.qtyRevision && String(i.qtyRevision.to ?? '').trim() === String(i.qty ?? '').trim();
     const eu = quoteUnit(i.enquiryLine.unit);
     const ou = quoteUnit(i.uom);
-    if (eu && ou && eu !== ou) diff('unit', `enquiry ${i.enquiryLine.unit}, offer ${i.uom}`);
+    const unitRevised = !!i.uomRevision && quoteUnit(i.uomRevision.to) === ou;
+    if (eu && ou && eu !== ou && !unitRevised) diff('unit', `enquiry ${i.enquiryLine.unit}, offer ${i.uom}`);
     const eq = num(i.enquiryLine.qty);
     const oq = num(i.qty);
     if (eq !== null && oq !== null && Math.abs(eq - oq) > 1e-6 && !revised) diff('quantity', `enquiry ${eq} ${i.enquiryLine.unit ?? ''}, offer ${oq} ${i.uom ?? ''}`.replace(/\s+\)/g, ')'));
