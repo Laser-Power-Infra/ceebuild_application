@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-04 – Lab basics checklist shown again (`/factory/lab`)
+
+- What: `/factory/lab` was on the spec-only HIDE list (`src/lib/moduleVisibility.ts`), so it answered 404 although the new Assets screen links to it ("Lab basics checklist"). Removed from the HIDE list; `docs/module-visibility.md` row set to KEEP.
+- Test: open Assets → Lab basics checklist, or `/factory/lab` directly – the checklist page opens (no 404).
+
 ## 2026-12-04 – Puja's decisions of 04-12 (M14 R44–R92 mail): R51, R82, R84 rules + Costing Master values
 
 - What: `src/lib/rules/puja0412.ts` – old stock without an indent charged at the lower of today's cost and the old PO rate, difference to the first order (scrap) or the current order (saving) (R51); machine problem deadlines P1 / P2 / P3 and late steps (R84); consumable MOQ, reorder level and the 20 % approval rule (R82). Values are Costing Master rows (new kinds MACHINE_ISSUE, CONSUMABLE_MOQ), dated 04-12-2026, logged in edit_logs.

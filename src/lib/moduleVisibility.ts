@@ -43,7 +43,6 @@ export const HIDDEN_MODULES: HiddenModule[] = [
   { path: '/planning/register', label: 'Planning Register (migrated)', reason: 'Old sheet register (migration view); not in UI templates rev 1.' },
   { path: '/planning/legacy-files', label: 'Legacy Drawings & Job Cards', reason: 'Old files view; not in UI templates rev 1.' },
   { path: '/admin/legacy', label: 'Legacy Data (past sheets)', reason: 'Old sheet data view; not in UI templates rev 1 ADM-00.' },
-  { path: '/factory/lab', label: 'Lab Basics Checklist', reason: 'QA-01 Lab & instruments is /quality/lab; this older checklist is not in UI templates rev 1.' },
   { path: '/assistant/whats-new', label: "What's new (release notes)", reason: 'Not in UI templates rev 1 (BOT-01 is the chat widget).' },
   { path: '/logs', label: 'Old audit log page', reason: 'Audit log is a tab on the dashboard and /admin/audit; old stand-alone page not in UI templates rev 1.' },
   // Strict pass 2 (03-12-2026, user: "keep only what the UI instruction guidelines give, remove all extra tabs and

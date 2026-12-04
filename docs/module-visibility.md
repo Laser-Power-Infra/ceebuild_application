@@ -25,7 +25,6 @@ When on, a hidden route disappears from the sidebar / mobile drawer, the admin i
 | `/planning/register` | Planning Register (migrated) | HIDE (strict, 03-12-2026) – old sheet register; not in UI templates rev 1 |
 | `/planning/legacy-files` | Legacy Drawings & Job Cards | HIDE (strict) – old files view; not in UI templates rev 1 |
 | `/admin/legacy` | Legacy Data (past sheets) | HIDE (strict) – old sheet data; not in UI templates rev 1 ADM-00 |
-| `/factory/lab` | Lab Basics Checklist | HIDE (strict) – QA-01 Lab & instruments is `/quality/lab` |
 | `/assistant/whats-new` | What's new (release notes) | HIDE (strict) – not in UI templates rev 1 |
 | `/logs` | Old audit log page | HIDE (strict) – audit log is on the dashboard tab and `/admin/audit` |
 | `/orders/dormant` | Dormant Open Orders | HIDE (strict 2) – not in UI templates rev 1 |
@@ -128,7 +127,7 @@ Strict pass (03-12-2026, user chose "UI templates only"): screens kept = the 24 
 | `/factory/galvanising/challans` | Galvanising Challans (zinc, weighbridge, receipt) | KEEP | UI templates rev 1 (02-12-2026) FAC-01 (sub-page) |
 | `/factory/galvanising/receive` | – | KEEP | UI templates rev 1 (02-12-2026) FAC-01 (sub-page) |
 | `/factory/hourly` | – | KEEP | Old-URL alias: redirects to `/factory/entry` (kept screen); keeps old links / bookmarks working |
-| `/factory/lab` | Lab Basics Checklist | HIDE (strict) | Lab basics checklist (spec 7B / QAP) |
+| `/factory/lab` | Lab Basics Checklist | KEEP (04-12-2026) | Linked from Assets (App Preview); lab basics checklist (spec 7B / QAP) |
 | `/factory/lot-test-manual` | Lot Test Manual (EN / বাং / हिं) | KEEP | Lot test manual EN/BN/HI (spec 7B) |
 | `/factory/maintenance` | Maintenance (job card, breakdowns); Admin index: Maintenance (PM / breakdowns) | KEEP | UI templates rev 1 (02-12-2026) FAC-04 |
 | `/factory/production` | Production (stages) | KEEP | UI templates rev 1 (02-12-2026) SAT-02 |
