@@ -1537,10 +1537,14 @@ export async function stageSummary(groups: { key: string; label: string; ops: st
 }
 
 /** Orders in hand with % done per production stage (pieces made ÷ BOM pieces, over marks routed through the stage). */
-export interface StageCell { label: string; pct: number; text?: string; doneKg: number; needed: boolean; stockKg?: number }
+export interface StageCell { label: string; pct: number; text?: string; doneKg: number; needed: boolean; stockKg?: number;
+  /** Base of this stage (user 05-12-2026): unexecuted kg of the parts whose routing needs the stage. */
+  baseKg?: number }
 export interface OrderProgressRow { orderId: number; poNumber: string; client: string | null; deliveryDue: string | null; bomKg: number; fabKg: number; boughtOut: { lines: number; ready: number | null }; stages: StageCell[];
   /** Unexecuted balance (user 05-12-2026): fabricated − dispatched, and per stage the UNDISPATCHED kg reached (no Dispatch row; Ready to dispatch = packing list prepared). */
-  dispatchedKg: number; unexecKg: number; ux: StageCell[] }
+  dispatchedKg: number; unexecKg: number; ux: StageCell[];
+  /** Unexecuted kg of parts with no routing yet (drawing not validated / no card) – shown apart, never pending in every stage. */
+  routingUndefinedKg: number }
 
 /**
  * Orders in hand – progress per stage in flow order (user 05-12-2026): BOM → Indent → Material inward → Cutting →
@@ -1561,7 +1565,8 @@ export async function orderStageProgress(): Promise<OrderProgressRow[]> {
   const q = <T,>(x: Prisma.Sql) => prisma.$queryRaw<T[]>(x).catch(() => [] as T[]);
   const [ups, ind, recd, galv, insp, di, stock, pack] = await Promise.all([
     q<{ o: number; id: number; status: string }>(sql`SELECT DISTINCT ON (order_id) order_id AS o, id, status FROM bom_uploads WHERE order_id IN (${Prisma.join(ids)}) ORDER BY order_id, id DESC`),
-    q<{ o: number; issued: number; total: number }>(sql`SELECT i.order_id AS o, coalesce(sum(l.wt_kg) FILTER (WHERE i.status = 'ISSUED'), 0)::float AS issued, coalesce(sum(l.wt_kg), 0)::float AS total
+    // Indented = issued indents + lines whose order is already placed (PO no. / marked ordered), user 05-12-2026.
+    q<{ o: number; issued: number; total: number }>(sql`SELECT i.order_id AS o, coalesce(sum(l.wt_kg) FILTER (WHERE i.status = 'ISSUED' OR l.order_ref IS NOT NULL OR l.ordered_by_name IS NOT NULL), 0)::float AS issued, coalesce(sum(l.wt_kg), 0)::float AS total
       FROM rm_indents i JOIN rm_indent_lines l ON l.indent_id = i.id WHERE i.status <> 'CANCELLED' AND i.order_id IN (${Prisma.join(ids)}) GROUP BY 1`),
     q<{ o: number; kg: number }>(sql`SELECT r.order_id AS o, coalesce(sum(l.wt_kg), 0)::float AS kg FROM rm_receipts r JOIN rm_receipt_lots l ON l.receipt_id = r.id WHERE l.decision <> 'REJECTED' AND r.order_id IN (${Prisma.join(ids)}) GROUP BY 1`),
     q<{ o: number; mark: string; pcs: number }>(sql`SELECT c.order_id AS o, upper(btrim(l.mark_no)) AS mark, coalesce(sum(l.pieces), 0)::float AS pcs FROM galv_challans c JOIN galv_challan_lines l ON l.challan_id = c.id WHERE c.direction = 'IN' AND c.order_id IN (${Prisma.join(ids)}) GROUP BY 1, 2`),
@@ -1658,17 +1663,42 @@ export async function orderStageProgress(): Promise<OrderProgressRow[]> {
     const ucell = (label: string, doneKg: number, extra: Partial<StageCell> = {}): StageCell => ({ label, doneKg: Math.round(Math.min(unexec, doneKg)), needed: unexec > 0, pct: unexec > 0 ? Math.min(100, Math.round((100 * Math.min(unexec, doneKg)) / unexec)) : -1, ...extra });
     const indU = und(I.get(o.id)?.issued ?? 0);
     const recU = und(recKg);
+    // Production stages: base = unexecuted kg of the parts whose routing needs the stage (parts on cards carry their
+    // routing); parts without a routing are reported apart. Dispatched share is taken off pro rata.
+    const ratio = fabKg > 0 ? unexec / fabKg : 0;
+    const routedKg = marks.reduce((t, m) => t + m.required * (m.unitWtKg ?? unitOf.get(upper(m.markNo)) ?? 0), 0);
+    const routingUndefinedKg = Math.max(0, fabKg - routedKg) * ratio;
+    const prodCells = groups.map(([label, ops], n) => {
+      let base = 0;
+      let reached = 0;
+      for (const m of marks) {
+        if (!m.stages.some((s) => ops.includes(s.op))) continue;
+        const w = m.unitWtKg ?? unitOf.get(upper(m.markNo)) ?? 0;
+        const laterMax = Math.max(0, ...m.stages.filter((s) => STAGE_ORDER.indexOf(s.op as never) > Math.max(...ops.map((x) => STAGE_ORDER.indexOf(x as never)))).map((s) => s.doneNos));
+        const own = Math.max(...m.stages.filter((s) => ops.includes(s.op)).map((s) => s.doneNos));
+        base += m.required * w;
+        reached += Math.min(m.required, Math.max(own, laterMax)) * w;
+      }
+      // Later order-level stages (galvanised / dispatched) lift the routed parts too.
+      const lifted = Math.max(reached, Math.min(base, chain[Math.min(chain.length - 1, n + 1)] * (routedKg > 0 ? base / routedKg : 0)));
+      const disp = routedKg > 0 ? dispKg * (base / Math.max(fabKg, 1)) : 0;
+      const baseU = Math.max(0, base - disp);
+      const doneU = Math.min(baseU, Math.max(0, lifted - disp));
+      return { label, doneKg: Math.round(doneU), baseKg: Math.round(baseU), needed: baseU > 0, pct: baseU > 0 ? Math.min(100, Math.round((100 * doneU) / baseU)) : -1 } as StageCell;
+    });
     const ux: StageCell[] = [
       ucell('BOM validated', u?.status === 'CORRECT' ? unexec : 0),
       ucell('Indent', indU, { stockKg: Math.round(Math.min(stockKg, Math.max(0, unexec - indU))) }),
       ucell('Material inward', recU, { stockKg: Math.round(Math.min(stockKg, Math.max(0, unexec - recU))) }),
-      ...chainLabels.slice(0, 6).map((l, n) => ucell(l, und(chain[n]))),
+      ...prodCells,
+      ucell('Galvanising', und(chain[5])),
       limitsApproved ? ucell('Testing', testPct >= 0 ? (unexec * testPct) / 100 : 0, { needed: lotsAll > 0 && unexec > 0 }) : { label: 'Testing', doneKg: 0, needed: false, pct: -2, text: 'Limits pending approval' },
       ucell('Inspection', und(chain[6])),
       ucell('DI', und(chain[7])),
       ucell('Ready to dispatch', und(Math.max(P.get(o.id)?.kg ?? 0, chain[8]))),
     ];
-    out.push({ orderId: o.id, poNumber: o.poNumber, client: o.client, deliveryDue: o.deliveryDue ? o.deliveryDue.toISOString().slice(0, 10) : null, bomKg: Math.round(fabKg + boKg), fabKg: Math.round(fabKg), boughtOut: { lines: bo.length, ready: null }, stages, dispatchedKg: Math.round(dispKg), unexecKg: Math.round(unexec), ux });
+    for (const c of ux) if (c.baseKg === undefined) c.baseKg = Math.round(unexec);
+    out.push({ orderId: o.id, poNumber: o.poNumber, client: o.client, deliveryDue: o.deliveryDue ? o.deliveryDue.toISOString().slice(0, 10) : null, bomKg: Math.round(fabKg + boKg), fabKg: Math.round(fabKg), boughtOut: { lines: bo.length, ready: null }, stages, dispatchedKg: Math.round(dispKg), unexecKg: Math.round(unexec), ux, routingUndefinedKg: Math.round(routingUndefinedKg) });
   }
   return out;
 }

@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Stage chart: base per stage from the parts' routing, two colours, tonnage axis
+
+- Each production stage's base = unexecuted kg of the parts whose routing needs it (parts on production cards); parts without a routing are shown apart as "Routing not defined: z MT". Label "done / base MT (x %) · y % of balance". Bars in two colours (green done, amber not done) against a tonnage axis; stock-covered kg in the label. Indent counts issued indents plus lines whose order is placed (PO no. / marked ordered).
+- Causes: BOM validated 253.2 / 237.6 was "done / pending" (sum 490.8 = base), not done > base. Indent / Material inward were low because only ISSUED indents counted, dispatched kg is taken off, inward reads only app receipts since go-live (Aanchal R-PO-138 / legacy supplies not linked to orders as receipts) and old stock counts only when reserved against the order's indent.
+
 ## 2026-12-05 – Rule book: R93–R107
 
 - Rule book: R93–R96 (mapping fix: short supply from a wrong indent, stock reuse as a mapping source, matching order for unmapped entries, indent check before issue) and R97–R107 (production gaps: approval queue, drawings for cards, stage lot entries, Not OK hold + rework, remnants to offcut / scrap, as-on-date card, TC → heat → part, sample checks into the internal TC, machine plan / hours, machine stopped + check-in, galvanising weights by OCR). R86 / R87 now Partly (weekly test lots built).

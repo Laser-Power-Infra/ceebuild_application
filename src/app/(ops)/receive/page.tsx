@@ -565,6 +565,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
         const labels = progress[0]?.ux.map((x) => x.label) ?? [];
         const bars = labels.map((label) => {
           let done = 0;
+          let base = 0;
           let stockKg = 0;
           let needed = false;
           let pendingLimits = false;
@@ -575,11 +576,13 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
             if (!st.needed) continue;
             needed = true;
             done += st.doneKg;
+            base += st.baseKg ?? o.unexecKg;
             stockKg += st.stockKg ?? 0;
           }
-          return { label, done, stockKg: Math.min(stockKg, Math.max(0, fabTotal - done)), needed, pendingLimits };
+          return { label, done, base, stockKg: Math.min(stockKg, Math.max(0, base - done)), needed, pendingLimits };
         });
         const W = (v: number) => (fabTotal ? (380 * v) / fabTotal : 0);
+        const undefinedKg = progress.reduce((t, o) => t + o.routingUndefinedKg, 0);
         const sb = sp.sb && labels.includes(sp.sb) ? sp.sb : null;
         const breakup = sb
           ? progress
@@ -603,26 +606,34 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                 {secShare.length ? pie(secShare.map((x) => ({ label: x.section, kg: x.kg })), tr(lang, 'Other sections', 'अन्य सेक्शन')) : <span className="small muted">–</span>}
               </Card>
               <Card title={`${tr(lang, 'Unexecuted as on', 'बाकी काम')} ${asOn}: ${mtf(fabTotal)} MT (${tr(lang, 'ordered', 'ऑर्डर')} ${mtf(orderedTotal)} MT · ${tr(lang, 'dispatched', 'डिस्पैच')} ${mtf(dispTotal)} MT)`} icon="plan">
-                <svg width="100%" height={bars.length * 24 + 24} viewBox={`0 0 600 ${bars.length * 24 + 24}`} role="img" aria-label="Tonnage reached per stage against the total fabricated BOM">
+                <svg width="100%" height={bars.length * 24 + 34} viewBox={`0 0 600 ${bars.length * 24 + 34}`} role="img" aria-label="Tonnage reached per stage against the total fabricated BOM">
                   {bars.map((b, n) => {
                     const y = n * 24 + 2;
                     return (
                       <a key={b.label} href={`/receive?home=summary&sb=${encodeURIComponent(b.label)}#stage-breakup`}>
                         <text x="104" y={y + 13} textAnchor="end" fontSize="11" fill={sb === b.label ? '#0f172a' : '#334155'} fontWeight={sb === b.label ? 700 : 400}>{b.label}</text>
-                        <rect x="110" y={y} width="380" height="17" fill="#cbd5e1" />
+                        <rect x="110" y={y} width={W(b.needed ? b.base : 0)} height="17" fill="#f59e0b"><title>{`${b.label}: not done ${mtf(Math.max(0, b.base - b.done))} MT`}</title></rect>
                         {b.needed && <rect x="110" y={y} width={W(b.done)} height="17" fill="#16a34a"><title>{`${b.label}: done ${mtf(b.done)} MT`}</title></rect>}
-                        {b.needed && b.stockKg > 0 && <rect x={110 + W(b.done)} y={y} width={W(b.stockKg)} height="17" fill="#60a5fa"><title>{`${b.label}: from stock ${mtf(b.stockKg)} MT`}</title></rect>}
-                        <text x="496" y={y + 13} fontSize="10.5" fill="#475569">{b.pendingLimits && !b.needed ? 'Limits pending approval' : b.needed ? `${mtf(b.done)} / ${mtf(Math.max(0, fabTotal - b.done))} MT (${fabTotal ? Math.round((100 * b.done) / fabTotal) : 0}%)` : '–'}</text>
+                        <text x="496" y={y + 13} fontSize="10" fill="#475569">{b.pendingLimits && !b.needed ? 'Limits pending approval' : b.needed ? `${mtf(b.done)} / ${mtf(b.base)} MT (${b.base ? Math.round((100 * b.done) / b.base) : 0}%)${b.stockKg > 0 ? ` +${mtf(b.stockKg)} stock` : ''}${fabTotal && b.base < fabTotal * 0.995 ? ` · ${Math.round((100 * b.base) / fabTotal)}% of bal.` : ''}` : '–'}</text>
                       </a>
                     );
                   })}
+                  {/* Tonnage axis (user 05-12-2026): total unexecuted MT across. */}
+                  <line x1="110" x2="490" y1={bars.length * 24 + 4} y2={bars.length * 24 + 4} stroke="#94a3b8" strokeWidth="0.8" />
+                  {[0, 0.25, 0.5, 0.75, 1].map((f) => (
+                    <g key={f}>
+                      <line x1={110 + 380 * f} x2={110 + 380 * f} y1={bars.length * 24 + 2} y2={bars.length * 24 + 8} stroke="#94a3b8" strokeWidth="0.8" />
+                      <text x={110 + 380 * f} y={bars.length * 24 + 20} fontSize="9.5" fill="#64748b" textAnchor="middle">{mtf(fabTotal * f)}</text>
+                    </g>
+                  ))}
+                  <text x="496" y={bars.length * 24 + 20} fontSize="9.5" fill="#64748b">MT</text>
                 </svg>
+                {undefinedKg > 0 && <p className="small" style={{ margin: '4px 0', color: '#64748b' }}>{tr(lang, `Routing not defined: ${mtf(undefinedKg)} MT (part drawings not validated / no production card yet) – not counted in the production stage rows`, `रूटिंग तय नहीं: ${mtf(undefinedKg)} MT`)}</p>}
                 <div className="flex flex-wrap gap-3 small" style={{ marginTop: 4 }}>
                   <span><span style={{ display: 'inline-block', width: 12, height: 12, background: '#16a34a', borderRadius: 2 }} /> {tr(lang, 'Done', 'हुआ')}</span>
-                  <span><span style={{ display: 'inline-block', width: 12, height: 12, background: '#60a5fa', borderRadius: 2 }} /> {tr(lang, 'Covered from stock', 'स्टॉक से')}</span>
-                  <span><span style={{ display: 'inline-block', width: 12, height: 12, background: '#cbd5e1', borderRadius: 2 }} /> {tr(lang, 'Pending', 'बाकी')}</span>
+                  <span><span style={{ display: 'inline-block', width: 12, height: 12, background: '#f59e0b', borderRadius: 2 }} /> {tr(lang, 'Not done', 'बाकी')}</span>
                 </div>
-                <p className="small muted" style={{ margin: '6px 0 0' }}>{tr(lang, 'Only the unexecuted balance: base = fabricated BOM − dispatched (bought-outs out). Each row = undispatched material that has reached at least that stage; label = done / pending MT (done %). Ready to dispatch = packing list prepared. Click a bar for the order-wise break-up.', 'सिर्फ़ बाकी काम: आधार = फैब BOM − डिस्पैच।')}</p>
+                <p className="small muted" style={{ margin: '6px 0 0' }}>{tr(lang, 'Only the unexecuted balance: base = fabricated BOM − dispatched (bought-outs out). Each row = undispatched material that has reached at least that stage; label = done / base MT (done %) · share of the balance the stage applies to. Ready to dispatch = packing list prepared. Click a bar for the order-wise break-up.', 'सिर्फ़ बाकी काम: आधार = फैब BOM − डिस्पैच।')}</p>
               </Card>
             </div>
             {sb && (
@@ -630,7 +641,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
               <Card title={`${sb} – ${tr(lang, 'order-wise', 'ऑर्डर वार')}`} icon="order">
                 <Tbl
                   head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Unexecuted MT', 'बाकी MT'), tr(lang, 'Done MT', 'हुआ MT'), tr(lang, 'Pending MT', 'बाकी MT'), tr(lang, 'Due', 'देय')]}
-                  rows={breakup.map(({ o, st }) => [mgmt ? <Link key="o" className="lnk" href={`/orders/${o.orderId}`}>{o.poNumber}</Link> : o.poNumber, mtf(o.unexecKg), mtf(st.doneKg), mtf(Math.max(0, o.unexecKg - st.doneKg)), o.deliveryDue ? o.deliveryDue.split('-').reverse().join('-') : '–'])}
+                  rows={breakup.map(({ o, st }) => [mgmt ? <Link key="o" className="lnk" href={`/orders/${o.orderId}`}>{o.poNumber}</Link> : o.poNumber, mtf(st.baseKg ?? o.unexecKg), mtf(st.doneKg), mtf(Math.max(0, (st.baseKg ?? o.unexecKg) - st.doneKg)), o.deliveryDue ? o.deliveryDue.split('-').reverse().join('-') : '–'])}
                   empty={tr(lang, 'No order needs this stage.', 'किसी ऑर्डर में यह स्टेज नहीं।')}
                 />
                 <p className="small muted" style={{ margin: '6px 0 0' }}><Link className="lnk" href="/receive?home=summary">{tr(lang, 'Close', 'बंद')}</Link></p>
