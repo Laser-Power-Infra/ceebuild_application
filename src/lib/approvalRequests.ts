@@ -1,7 +1,7 @@
 // Production approval requests (Puja 28-11-2026, Satya's Production role): the approvals that stay with
 // Admin; Production can only request them. Pure: types, labels and payload validation.
 
-export const REQUEST_TYPES = ['LOT_DECISION', 'NOT_TO_BE_CUT', 'REPLAN', 'SECTION_SUBSTITUTION', 'ORDER_CANCEL', 'QTY_CUT', 'PLAN_SETTINGS', 'MACHINE_CAPACITY', 'INSTRUMENT_ADD', 'STOCK_REASSIGN', 'STOCK_ALLOCATION', 'STOCK_SCRAP'] as const;
+export const REQUEST_TYPES = ['LOT_DECISION', 'NOT_TO_BE_CUT', 'REPLAN', 'SECTION_SUBSTITUTION', 'ORDER_CANCEL', 'QTY_CUT', 'PLAN_SETTINGS', 'MACHINE_CAPACITY', 'INSTRUMENT_ADD', 'STOCK_REASSIGN', 'STOCK_ALLOCATION', 'STOCK_SCRAP', 'STOCK_ASSIGN'] as const;
 export type RequestType = (typeof REQUEST_TYPES)[number];
 
 export const REQUEST_LABELS: Record<RequestType, string> = {
@@ -19,6 +19,7 @@ export const REQUEST_LABELS: Record<RequestType, string> = {
   STOCK_ALLOCATION: 'Allocate open stock to an order (immediate start)',
   // Stock mail 01-12-2026 19:45: "Cut – not assigned" pieces are scrapped only with Puja's approval.
   STOCK_SCRAP: 'Stock out: scrap / rusted / physically not available',
+  STOCK_ASSIGN: 'Assign free / unassigned stock to an order',
 };
 
 export const REQUEST_STATUS = ['PENDING', 'APPROVED', 'REJECTED', 'WITHDRAWN', 'FAILED'] as const;
@@ -70,6 +71,9 @@ export function payloadProblem(type: RequestType, p: P, orderId: number | null):
     case 'STOCK_ALLOCATION':
       if (!Array.isArray(p.allocationIds) || !p.allocationIds.length) return 'No stock allocation to approve.';
       return null;
+    case 'STOCK_ASSIGN':
+      if (!posInt(p.stockId) || !posInt(p.pcs)) return 'The stock row and pieces are missing.';
+      return null;
     case 'STOCK_SCRAP':
       if (!['CUT_PIECE', 'STORE_OFFCUT'].includes(txt(p.source)) || !posInt(p.stockId)) return 'The stock row is missing.';
       if (!posInt(p.pcs)) return 'Give the pieces to scrap.';
@@ -94,6 +98,8 @@ export function requestSummary(type: RequestType, p: P): string {
       return `Set cancelled (not to be supplied) qty to ${txt(p.mt)} MT`;
     case 'STOCK_REASSIGN':
       return `${txt(p.pcs)} pcs ${txt(p.markNo)}${txt(p.partCode) ? ` (${txt(p.partCode)})` : ''} → ${txt(p.toPoNumber) || `order #${txt(p.toOrderId)}`} ${txt(p.toMarkNo)}`;
+    case 'STOCK_ASSIGN':
+      return `Assign ${txt(p.pcs)} bar(s) ${txt(p.section)} ${txt(p.lengthMm)} mm to ${txt(p.poNumber)} – ${txt(p.piecesPerBar)} pcs/bar, scrap ${txt(p.scrapPct)} %`.slice(0, 300);
     case 'STOCK_SCRAP':
       return `${txt(p.outReason) === 'NOT_FOUND' ? 'Write off (not physically available)' : txt(p.outReason) === 'RUSTED' ? 'Scrap (rusted)' : 'Scrap'} ${txt(p.pcs)} pcs ${txt(p.section)}${txt(p.lengthMm) ? ` · ${txt(p.lengthMm)} mm` : ''}${txt(p.markNo) ? ` (${txt(p.markNo)})` : ''} – ${txt(p.kg)} kg, ${p.source === 'CUT_PIECE' ? 'cut piece' : 'store offcut'} #${txt(p.stockId)}${txt(p.ageDays) ? `, ${txt(p.ageDays)} d unassigned` : ''}`.slice(0, 300);
     case 'STOCK_ALLOCATION':

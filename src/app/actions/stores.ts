@@ -163,6 +163,13 @@ export async function machineProblemForm(fd: FormData) {
     return recordMachineProblem({ machineId: id(i.machineId), problem: String(i.problem ?? ''), photo: photo instanceof File && photo.size > 0 ? photo : null, askAi: i.askAi === 'on' }, u);
   });
 }
+export async function stockAssignForm(fd: FormData) {
+  await run(fd, rolesWith('stock.edit'), async (u, i) => {
+    const { requestStockAssign } = await import('@/modules/satya/server/assign');
+    await requestStockAssign({ stockId: id(i.stockId), orderId: id(i.orderId), pcs: Number(i.pcs) || undefined }, u);
+    return 'Sent to Puja for approval – the bars are held from plans and cards until then.';
+  });
+}
 export async function maintLineForm(fd: FormData) {
   await run(fd, rolesWith('machines.status'), async (u, i) => {
     const { updateJobLine } = await import('@/modules/factory/server/maintenance');

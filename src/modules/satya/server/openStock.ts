@@ -28,7 +28,7 @@ const TAKEN = ['PENDING', 'APPROVED'];
 /** Free uncut bars, usable offcuts and unassigned cut pieces, less what pending allocations hold. */
 async function loadSources(): Promise<(StockSource & { label: string })[]> {
   const [store, cut, held, ps] = await Promise.all([
-    prisma.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, notToCut: null, reservedIndentNo: null } }),
+    prisma.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, notToCut: null, reservedIndentNo: null, id: { notIn: await (await import('./assign')).heldStockIds() } } }),
     prisma.cutPieceStock.findMany({ where: { active: true, pcs: { gt: 0 } } }),
     prisma.stockAllocation.groupBy({ by: ['sourceKind', 'sourceId'], where: { status: { in: HELD } }, _sum: { bars: true } }),
     getPlanSettings(),

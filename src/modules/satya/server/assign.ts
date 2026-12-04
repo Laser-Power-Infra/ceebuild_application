@@ -1,0 +1,106 @@
+import 'server-only';
+import { prisma } from '@/lib/prisma';
+import { UserError } from '@/lib/actionResult';
+import { auditUser, type AuthUser } from '@/lib/auth/server';
+import { createApprovalRequest } from '@/modules/approvalRequests/server';
+import { getPlanSettings } from '@/modules/settings/server';
+
+// Assign a free / unassigned stock row to an order (user 04-12-2026). The factory picks the order from the orders that
+// can use the piece (with pieces per bar and scrap %, higher scrap allowed); Puja approves first (approval_requests
+// STOCK_ASSIGN). While the request is pending the row is HELD: no daily plan, production card or production entry can
+// use it (heldStockIds is excluded wherever free store stock is picked). Approved = reserved to the order (IND-<order>-STOCK).
+
+type Db = Pick<typeof prisma, 'approvalRequest'>;
+
+/** Store stock rows held by a pending STOCK_ASSIGN request. */
+export async function heldStockIds(db: Db = prisma): Promise<number[]> {
+  const rs = await db.approvalRequest.findMany({ where: { type: 'STOCK_ASSIGN', status: 'PENDING', refTable: 'rm_store_stock' }, select: { refId: true } });
+  return rs.map((r) => r.refId).filter((x): x is number => !!x);
+}
+
+async function freeRow(stockId: number) {
+  const s = await prisma.rmStoreStock.findUnique({ where: { id: stockId } });
+  if (!s || !s.active || s.qty <= 0) throw new UserError('This stock row is no longer in the store.');
+  if (s.reservedIndentNo) throw new UserError('This stock is already assigned to an order.');
+  return s;
+}
+
+export interface AssignCandidate {
+  orderId: number;
+  poNumber: string;
+  client: string | null;
+  openPcs: number;
+  piecesPerBar: number;
+  scrapPct: number;
+  lengths: number[];
+}
+
+/** Orders that can use this row: open pieces of the same section that fit the length; pieces per bar and scrap % (first fit, longest first). */
+export async function assignCandidates(stockId: number): Promise<{ row: { id: number; section: string; lengthMm: number; qty: number }; candidates: AssignCandidate[] }> {
+  const s = await freeRow(stockId);
+  const st = await getPlanSettings();
+  const { openDemand } = await import('@/modules/production/server/dailyPlan');
+  const { lines } = await openDemand(prisma, s.sectionKey, null);
+  const usable = s.lengthMm - st.endAllowanceMm;
+  const by = new Map<number, { poNumber: string; client: string | null; pieces: { len: number; open: number }[] }>();
+  for (const d of lines) {
+    if (d.lengthMm > usable) continue;
+    const c = by.get(d.orderId) ?? { poNumber: d.poNumber, client: d.client, pieces: [] };
+    c.pieces.push({ len: d.lengthMm, open: d.open });
+    by.set(d.orderId, c);
+  }
+  const candidates: AssignCandidate[] = [];
+  for (const [orderId, c] of by) {
+    const left = c.pieces.map((p) => ({ ...p })).sort((a, b) => b.len - a.len);
+    let rem = usable;
+    let n = 0;
+    for (const p of left) {
+      while (p.open > 0 && rem >= p.len + (n ? st.kerfMm : 0)) {
+        rem -= p.len + (n ? st.kerfMm : 0);
+        p.open--;
+        n++;
+      }
+    }
+    if (!n) continue;
+    candidates.push({ orderId, poNumber: c.poNumber, client: c.client, openPcs: c.pieces.reduce((t, p) => t + p.open, 0), piecesPerBar: n, scrapPct: Math.round(((s.lengthMm - (usable - rem)) / s.lengthMm) * 1000) / 10, lengths: [...new Set(c.pieces.map((p) => p.len))].sort((a, b) => b - a) });
+  }
+  return { row: { id: s.id, section: s.section, lengthMm: s.lengthMm, qty: s.qty }, candidates: candidates.sort((a, b) => a.scrapPct - b.scrapPct) };
+}
+
+/** The factory asks to assign the row (all or some bars) to an order; Puja approves. The row is held meanwhile. */
+export async function requestStockAssign(input: { stockId: number; orderId: number; pcs?: number; reason?: string }, user: AuthUser) {
+  const s = await freeRow(input.stockId);
+  const pcs = input.pcs ? Math.floor(input.pcs) : s.qty;
+  if (!(pcs > 0) || pcs > s.qty) throw new UserError(`Pieces must be 1 to ${s.qty}.`);
+  const { candidates } = await assignCandidates(s.id);
+  const c = candidates.find((x) => x.orderId === input.orderId);
+  if (!c) throw new UserError('This order has no open piece of this section that fits this length.');
+  return createApprovalRequest(
+    {
+      type: 'STOCK_ASSIGN',
+      orderId: input.orderId,
+      reason: input.reason?.trim() || `Free stock ${s.section} ${s.lengthMm} mm × ${pcs} proposed for ${c.poNumber}: ${c.piecesPerBar} pcs per bar, scrap ${c.scrapPct} %`,
+      payload: { source: 'STORE_OFFCUT', stockId: s.id, pcs, section: s.section, lengthMm: s.lengthMm, poNumber: c.poNumber, piecesPerBar: c.piecesPerBar, scrapPct: c.scrapPct },
+    },
+    user,
+  );
+}
+
+/** On Puja's approval: the bars are reserved to the order (split the row when only some bars are assigned). */
+export async function applyStockAssign(orderId: number, p: Record<string, unknown>, remark: string, admin: AuthUser): Promise<string> {
+  const s = await freeRow(Number(p.stockId));
+  const pcs = Math.min(Number(p.pcs) || s.qty, s.qty);
+  const ind = `IND-${orderId}-STOCK`;
+  await prisma.$transaction(async (tx) => {
+    if (pcs === s.qty) {
+      await tx.rmStoreStock.update({ where: { id: s.id }, data: { reservedIndentNo: ind, updatedByName: admin.name } });
+    } else {
+      await tx.rmStoreStock.update({ where: { id: s.id }, data: { qty: s.qty - pcs, updatedByName: admin.name } });
+      await tx.rmStoreStock.create({ data: { section: s.section, sectionKey: s.sectionKey, lengthMm: s.lengthMm, qty: pcs, kind: s.kind, location: s.location, note: `Assigned from stock row #${s.id}`, reservedIndentNo: ind, createdByName: admin.name, updatedByName: admin.name } });
+    }
+    await tx.editLog.create({ data: { tableName: 'rm_store_stock', recordId: s.id, fieldName: 'reserved_indent_no', oldValue: null, newValue: `${pcs} bar(s) to ${ind} (approved: ${remark})`.slice(0, 500), ...auditUser(admin) } });
+  });
+  const { generateProductionPlan } = await import('@/modules/production/server/jobs');
+  await generateProductionPlan(orderId, admin, 'INCREMENTAL').catch(() => null);
+  return `${pcs} bar(s) ${s.section} ${s.lengthMm} mm assigned to the order (${ind}).`;
+}

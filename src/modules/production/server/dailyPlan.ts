@@ -159,9 +159,15 @@ export async function openDemand(db: Db, sectionKey: string | null, barLengthMm:
 }
 
 /** Bars in the plant per section + length (store stock, accepted lots) less bars on open daily plans. */
+async function heldIds(): Promise<number[]> {
+  const { heldStockIds } = await import('@/modules/satya/server/assign');
+  return heldStockIds();
+}
+
 async function barStock(db: Db, keys: string[], excludePlanId: number | null = null): Promise<Map<string, BarStock[]>> {
   const [stock, lots, planned] = await Promise.all([
-    db.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, notToCut: null, sectionKey: { in: keys } }, select: { sectionKey: true, lengthMm: true, qty: true, kind: true, reservedIndentNo: true } }),
+    // Rows held by a pending STOCK_ASSIGN request (user 04-12-2026) are never planned until Puja approves.
+    db.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, notToCut: null, sectionKey: { in: keys }, id: { notIn: await heldIds() } }, select: { sectionKey: true, lengthMm: true, qty: true, kind: true, reservedIndentNo: true } }),
     db.rmReceiptLot.findMany({ where: { sectionKey: { in: keys }, decision: { in: ['ACCEPTED', 'ACCEPTED_REPLANNED'] } }, select: { sectionKey: true, measuredLengthMm: true, nos: true } }),
     db.$queryRaw<{ sectionKey: string; len: number; bars: number }[]>(sql`SELECT l.section_key AS "sectionKey", l.bar_length_mm AS len, sum(l.qty_bars)::int AS bars
       FROM daily_plan_line l JOIN daily_plan p ON p.plan_id = l.plan_id WHERE p.status IN ('DRAFT', 'RELEASED') ${excludePlanId ? sql`AND p.plan_id <> ${excludePlanId}` : sql``} GROUP BY 1, 2`),

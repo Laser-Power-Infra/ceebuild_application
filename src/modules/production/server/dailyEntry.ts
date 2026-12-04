@@ -153,7 +153,7 @@ export async function orderOptions(orderId: number): Promise<DailyOrderOptions> 
   const keys = [...new Set([...fab.map((l) => l.sectionKey!), ...[...plan.keys()].map((k) => k.split('|')[0])])];
   const [masters, stock] = await Promise.all([
     prisma.sectionMaster.findMany({ where: { sectionKey: { in: keys } }, select: { sectionKey: true, label: true } }),
-    prisma.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, sectionKey: { in: keys } }, orderBy: [{ sectionKey: 'asc' }, { lengthMm: 'desc' }] }),
+    prisma.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, sectionKey: { in: keys }, id: { notIn: await (await import('@/modules/satya/server/assign')).heldStockIds() } }, orderBy: [{ sectionKey: 'asc' }, { lengthMm: 'desc' }] }),
   ]);
   const label = new Map(masters.map((m) => [m.sectionKey, m.label]));
   const sections = keys

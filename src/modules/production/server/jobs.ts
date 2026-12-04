@@ -168,7 +168,7 @@ export async function generateProductionPlan(orderId: number, user: AuthUser, mo
     // 1. Store stock (offcuts first, then spare bars, longest first). Stock kept for another order's indent is skipped.
     const keys = Object.keys(demand);
     const stock = keys.length
-      ? await tx.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, notToCut: null, sectionKey: { in: keys } }, orderBy: [{ kind: 'desc' }, { lengthMm: 'desc' }, { id: 'asc' }] })
+      ? await tx.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, notToCut: null, sectionKey: { in: keys }, id: { notIn: await (await import('@/modules/satya/server/assign')).heldStockIds(tx) } }, orderBy: [{ kind: 'desc' }, { lengthMm: 'desc' }, { id: 'asc' }] })
       : [];
     // Bars already reserved (this order's kept jobs and every other order's jobs) are not free.
     const pendingStockBars = new Map<number, number>();
