@@ -2,6 +2,15 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-04 – New UI from the App Preview (Puja 03-12-2026): role shell + 13 screens
+
+- What: the app shell and screens now follow the "CEEBUILD App Preview" artifact and section 12 of the review and fix list. Role-coloured header (Admin blue, Office teal, Production orange, Accounts purple), logo, search, Ask Ceebuild, language (English / Hindi / Bengali / Odia, saved per user) and "Guide this screen". Each role sees only its own screens in the left rail (bottom bar on phones); every older page stays reachable from "All pages" (`/all`).
+- Screens (real data only; a missing source shows "–" with the reason, never example figures): Home `/home` (tiles, "Needs you today" red then amber, order cards, modules; old cockpit at `/home/cockpit`), Enquiry & offer `/enquiry`, Orders `/orders` (cards + table) and the order page's 10-step journey with expected completion vs due and the money strip, Purchase & stock `/purchase` (stock in 4 boxes, rule 44), Daily plan & production `/plan` (machine tiles, card on the machine, checks due, validation; Production now lands here), Quality `/quality`, Assets `/assets`, Dispatch & billing `/dispatch`, Money `/money`, Management review `/review`, Masters & access `/masters`, Open items `/open`, Rule book `/rules`, search `/search`.
+- Also: Ask Ceebuild answers in Odia; order tabs follow `?tab=` changes; Home "Collected" uses Tally T09 for the month when loaded.
+- DB: migration `20261204120000_user_ui_prefs` (user language + guide log; additive). Until it is applied the language is kept in the browser cookie; nothing else depends on it.
+- Not yet (shown as "–" / empty states, listed in the Rule book): attendance (R49), catch-up card (R37), rejected-piece count, EBITDA, rule-book data per rule beyond status, order page in 5 tabs.
+- Test: sign in as each role and check the rail (Admin 13 screens, Office 6, Production 6 landing on /plan, Accounts 4); switch language; "Guide this screen" on Home; open an order and tap a journey step (opens that tab); `/purchase?box=cut-0` filters the stock list.
+
 ## 2026-12-03 – Spec-only view, strict pass 2 (UI templates only)
 
 - What: 16 more extra screens / tabs hidden from the menu, admin index and links (direct visit = 404); data untouched, APIs / n8n / jobs unaffected. List and reasons in `docs/module-visibility.md` ("strict 2"). New: `*` segment rules (`/orders/*/legacy`) and `?tab=` rules (dashboard Audit Log / Master Dropdowns tabs).
