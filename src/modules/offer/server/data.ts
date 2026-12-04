@@ -5,6 +5,7 @@ import { normalizeDocketNo } from '@/lib/dockets';
 import { unitCheck } from '@/lib/costing/units';
 import { toNum } from '@/lib/bom/parse';
 import { offerApprovalMarks } from './approvalWording';
+import { isServiceLine, SERVICE_SAC } from '@/lib/offer/serviceLine';
 
 // The offer (quotation) content of a docket: the docket header / terms and the priced lines exactly as
 // the quotation page shows them. Shared by /api/quotation/[id] (the page) and the server-side offer
@@ -23,6 +24,8 @@ export interface OfferLine {
   finish?: string | null;
   finishNote?: string | null;
   separateLine?: boolean;
+  /** Freight / transport line: no finish, no approval mark, rate per its own unit (src/lib/offer/serviceLine.ts). */
+  serviceLine?: boolean;
   manualPrice?: { approvedBy: string | null };
   offer?: { same: boolean; rate: number | null; value: number | null; working: string | null; mismatch: string | null };
   /** 03-12-2026 r4: "Subject to approval of drawing / QAP by <utility>" or "Regret" (enquiry drawing options). */
@@ -66,11 +69,19 @@ export async function loadOfferData(docketId: number) {
       const lc = latest.find((x) => x.itemId === item.id);
       const kgPerSet = lc && lc.sets.toNumber() > 0 ? (lc.billingBasis === 'GALV' ? lc.galvWtKg : lc.blackWtKg).toNumber() / lc.sets.toNumber() : null;
       const u = unitCheck({ qty: toNum(item.qty), enquiryUom: item.uom, price: toNum(item.price), quoteUom: item.uomOfQtn, kgPerSet: kgPerSet ? Math.round(kgPerSet * 1000) / 1000 : null, unitWeight: item.weightPerPiece, sqmPerSet: toNum(item.sqmPerSet) });
-      const a = appr?.lines.get(item.id);
+      // Service line (freight / transport, CEE-000536): no finish, no drawing / QAP approval mark, the rate as typed
+      // in its own unit (per trip), value = qty x rate only when a qty is given.
+      const service = isServiceLine(item);
+      const a = service ? undefined : appr?.lines.get(item.id);
+      const sPrice = toNum(item.price);
+      const sQty = toNum(item.qty);
       // A regretted line is listed but carries no value (not in the offer total).
-      const offer = { same: u.same, rate: u.rateInEnquiryUnit, value: a?.mark === 'REGRET' ? null : u.offerValue, working: u.working, mismatch: u.mismatch };
+      const offer = service
+        ? { same: true, rate: sPrice, value: sPrice !== null && sQty !== null ? Math.round(sPrice * sQty * 100) / 100 : null, working: null, mismatch: null }
+        : { same: u.same, rate: u.rateInEnquiryUnit, value: a?.mark === 'REGRET' ? null : u.offerValue, working: u.working, mismatch: u.mismatch };
       const approval = a ? { mark: a.mark, text: a.text } : null;
-      items.push(manual[item.id] ? { ...item, manualPrice: manual[item.id], offer, approval } : { ...item, offer, approval });
+      const extraFlags = service ? { separateLine: true, serviceLine: true, hsn: item.hsn?.trim() || SERVICE_SAC } : {};
+      items.push(manual[item.id] ? { ...item, ...extraFlags, manualPrice: manual[item.id], offer, approval } : { ...item, ...extraFlags, offer, approval });
       const c = costings.find((x) => x.itemId === item.id);
       if (!c) continue;
       const sets = c.sets.toNumber();

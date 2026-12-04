@@ -79,6 +79,7 @@ export interface OfferLineLike {
   itemNameParty?: string | null;
   ourItemName?: string | null;
   separateLine?: boolean;
+  serviceLine?: boolean;
   finish?: string | null;
   manualPrice?: { approvedBy: string | null };
   offer?: { same: boolean; rate: number | null; value: number | null; mismatch: string | null } | null;
@@ -95,7 +96,8 @@ export function offerBlockers(items: OfferLineLike[], isFinish: (f: string | nul
   if (unit.length) out.push(`${unit.length} line(s) not quoted in the enquiry unit (${unit.slice(0, 3).map(name).join(', ')})`);
   const finish = items.filter((i) => !i.separateLine && !isFinish(i.finish));
   if (finish.length) out.push(`${finish.length} line(s) finish not specified (${finish.slice(0, 3).map(name).join(', ')})`);
-  const noValue = items.filter((i) => !(i.offer?.value && i.offer.value > 0));
+  // A service line (freight per trip) with its rate but no qty is a rate offer, not a missing value.
+  const noValue = items.filter((i) => !(i.offer?.value && i.offer.value > 0) && !(i.serviceLine && i.offer?.rate && i.offer.rate > 0));
   if (noValue.length) out.push(`${noValue.length} line(s) without an offer value (${noValue.slice(0, 3).map(name).join(', ')})`);
   return out;
 }

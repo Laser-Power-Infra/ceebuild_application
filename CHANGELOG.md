@@ -2,6 +2,12 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-04 – CEE-000536 offer: freight line treated as a service, not a steel item
+
+- Cause: line 7 "Freight to KESCo (Kanpur) – space basis, 14 sets per truck" (Rs 43,745 / TRIP) was handled like a structure: "Finish not specified – confirm with party", "Subject to approval of drawing / QAP by KESCo", HSN 7308, and counted as "not quoted in the enquiry unit" (TRIP is not a conversion unit) – the red internal check on the quotation page and an auto-send blocker.
+- Fix: `src/lib/offer/serviceLine.ts` – a line whose our-item / party name starts with Freight / Transport(ation) / Cartage / Loading / Unloading / Packing & forwarding, or whose unit is TRIP / TRUCK / VEHICLE / LOAD, is a service line: no finish, no approval mark, rate in its own unit, SAC 9965 (unless the item has its own HSN / SAC), value = qty x rate only when a qty is given; a per-trip rate without qty does not block the auto-send (`offerBlockers`). Structure lines unchanged.
+- Test: `tests/offerUnit.test.ts`; quotation page of CEE-000536 – no red internal check, line 7 Freight · 9965 · TRIP · 43745.
+
 ## 2026-12-04 – Production plan: "Approved drawing not available" instead of a dead drawing link
 
 - Cause: the Mark / drawing column linked every drawing no. to /api/drawings/open, which answered a bare "No file has been uploaded for this drawing yet." when the approved drawing has no sheet (CEE-000532 / J-2-29: EPC-PD-2023-HT-028 rev 0 is in the library, no file uploaded).
