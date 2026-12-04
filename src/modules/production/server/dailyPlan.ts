@@ -265,7 +265,7 @@ export async function savePlan(i: Record<string, unknown>, user: AuthUser) {
   const lines = parseLines(i.lines);
   const note = String(i.note ?? '').trim().slice(0, 500) || null;
   const planId = Number(i.planId) > 0 ? Number(i.planId) : null;
-  return prisma.$transaction(async (tx) => {
+  const saved = await prisma.$transaction(async (tx) => {
     await lockPlans(tx);
     const keys = [...new Set(lines.map((l) => l.sectionKey))];
     const [masters, bars] = await Promise.all([tx.sectionMaster.findMany({ where: { sectionKey: { in: keys } }, select: { sectionKey: true, label: true, kgPerM: true } }), barStock(tx, keys, planId)]);
@@ -299,6 +299,12 @@ export async function savePlan(i: Record<string, unknown>, user: AuthUser) {
     }
     return { planId: plan.id, planNo: plan.planNo };
   });
+  // User 04-12-2026: the other sections of the items on this plan are added for their machines (stock permitting).
+  const companions = await addCompanionLines(saved.planId, user).catch((e) => {
+    console.error('[daily plan] companion sections', e);
+    return { added: 0, waiting: [] as CompanionWait[] };
+  });
+  return { ...saved, autoAdded: companions.added, waiting: companions.waiting };
 }
 
 type RouteStep = { op: Operation; label: string };
@@ -1338,4 +1344,74 @@ export async function dayReport(q: unknown): Promise<DayReport> {
     cards: cardRows,
     orders,
   };
+}
+
+// ---------------------------------------------------------------- companion sections of an item (user 04-12-2026)
+
+export interface CompanionWait {
+  planNo: string;
+  item: string;
+  sectionKey: string;
+  sectionLabel: string;
+  pieces: number;
+  maxLengthMm: number;
+}
+
+/**
+ * An item (order + assembly prefix; the whole order when the BOM has no prefix) usually has several sections. When a
+ * draft plan has a line for one of its sections, the item's OTHER open sections are added to the same plan as
+ * "Auto:" lines – each goes to its own machine when the cards are made – using bars in stock long enough for the
+ * longest open piece; a section with no such bar is returned as "waiting for stock" and is added by the next run
+ * after material is received (saveInward calls this). Idempotent: a section already on the plan is never added twice.
+ */
+export async function addCompanionLines(planId: number | null, user: AuthUser, opts: { dryRun?: boolean } = {}): Promise<{ added: number; waiting: CompanionWait[] }> {
+  const plans = await prisma.dailyPlan.findMany({ where: { status: 'DRAFT', ...(planId ? { id: planId } : {}) }, include: { lines: true }, orderBy: { id: 'asc' } });
+  if (!plans.length) return { added: 0, waiting: [] };
+  const s = await getPlanSettings();
+  const { lines: demand } = await openDemand(prisma, null, null);
+  if (!demand.length) return { added: 0, waiting: [] };
+  const prefixes = new Map((await prisma.bomPiece.findMany({ where: { id: { in: demand.map((d) => d.bomPieceId) } }, select: { id: true, assemblyPrefix: true } })).map((p) => [p.id, p.assemblyPrefix?.trim().toUpperCase() || null]));
+  const itemOf = (d: Demand) => `${d.orderId}|${prefixes.get(d.bomPieceId) ?? '*'}`;
+  const itemLabel = (d: Demand) => `${d.poNumber}${prefixes.get(d.bomPieceId) ? ` · item ${prefixes.get(d.bomPieceId)}` : ''}`;
+  let added = 0;
+  const waiting: CompanionWait[] = [];
+  for (const plan of plans) {
+    const planned = new Set(plan.lines.map((l) => l.sectionKey));
+    // Items this plan serves: open pieces of a planned section that fit a planned bar.
+    const served = new Set<string>();
+    for (const l of plan.lines) for (const d of demand) if (d.sectionKey === l.sectionKey && d.lengthMm <= l.barLengthMm) served.add(itemOf(d));
+    if (!served.size) continue;
+    // Other open sections of those items, per section: pieces and lengths still to cut.
+    const need = new Map<string, { pieces: number; mm: number; maxLen: number; item: string }>();
+    for (const d of demand) {
+      if (!served.has(itemOf(d)) || planned.has(d.sectionKey)) continue;
+      const n = need.get(d.sectionKey) ?? { pieces: 0, mm: 0, maxLen: 0, item: itemLabel(d) };
+      n.pieces += d.open;
+      n.mm += d.open * (d.lengthMm + s.kerfMm);
+      n.maxLen = Math.max(n.maxLen, d.lengthMm);
+      need.set(d.sectionKey, n);
+    }
+    if (!need.size) continue;
+    const keys = [...need.keys()];
+    const [bars, masters] = await Promise.all([barStock(prisma, keys, plan.id), prisma.sectionMaster.findMany({ where: { sectionKey: { in: keys } }, select: { sectionKey: true, label: true, kgPerM: true } })]);
+    const m = new Map(masters.map((x) => [x.sectionKey, x]));
+    let lineNo = plan.lines.reduce((a, l) => Math.max(a, l.lineNo), 0);
+    for (const [sk, n] of need) {
+      const bar = (bars.get(sk) ?? []).filter((b) => b.available > 0 && b.lengthMm >= n.maxLen + s.endAllowanceMm).sort((a, b) => b.lengthMm - a.lengthMm)[0];
+      const label = m.get(sk)?.label ?? sk;
+      if (!bar) {
+        waiting.push({ planNo: plan.planNo, item: n.item, sectionKey: sk, sectionLabel: label, pieces: n.pieces, maxLengthMm: n.maxLen });
+        continue;
+      }
+      const qtyBars = Math.min(bar.available, Math.max(1, Math.ceil(n.mm / Math.max(1, bar.lengthMm - s.endAllowanceMm))));
+      if (opts.dryRun) continue;
+      const kpm = m.get(sk)?.kgPerM.toNumber() ?? null;
+      lineNo += 1;
+      await prisma.dailyPlanLine.create({ data: { planId: plan.id, lineNo, item: n.item.slice(0, 200), sectionKey: sk, sectionLabel: label, barLengthMm: bar.lengthMm, qtyBars, qtyKg: barsKg(qtyBars, bar.lengthMm, kpm), kgPerM: kpm, source: bar.source, remarks: `Auto: other section of ${n.item} – planned with the item's section on this plan (${n.pieces} pcs open)`.slice(0, 500) } });
+      await prisma.editLog.create({ data: { tableName: 'daily_plan', recordId: plan.id, fieldName: 'auto companion line', oldValue: null, newValue: `${label} ${bar.lengthMm} mm × ${qtyBars} bars for ${n.item}`, userName: user.name } });
+      planned.add(sk);
+      added++;
+    }
+  }
+  return { added, waiting };
 }

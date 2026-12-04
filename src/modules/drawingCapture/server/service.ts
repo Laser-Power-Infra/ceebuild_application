@@ -417,22 +417,27 @@ export async function generateDrawings(id: number, user: AuthUser) {
   if (r.itemId) return generateItemAssembly(r, bom, cap, ctx, user);
   const orderId = r.orderId!;
   const base = `CB/O${orderId}/${r.template === 'AI_TAKEOFF' ? 'ITEM' : 'DTRF'}`;
-  const prev = await prisma.generatedDrawing.findMany({ where: { orderId }, select: { id: true, rev: true, drawingNo: true, status: true } });
+  const prev = await prisma.generatedDrawing.findMany({ where: { orderId }, select: { id: true, rev: true, drawingNo: true, status: true, kind: true, markNo: true } });
+  // User 04-12-2026: a part drawing once validated is never regenerated – its current drawing stays, no new revision.
+  const vals = await prisma.drawingValidation.findMany({ where: { orderId, unitKind: 'PART', status: 'VALIDATED', deletedAt: null }, select: { markNo: true, drawingRef: true } });
+  const validRefs = new Set(vals.map((v) => v.drawingRef));
+  const frozen = new Map(prev.filter((p) => p.kind === 'PART' && p.status !== 'SUPERSEDED' && p.markNo && validRefs.has(`GD:${p.id}`)).map((p) => [p.markNo!.toUpperCase(), p.id]));
   const rev = prev.length ? Math.max(...prev.map((p) => p.rev)) + 1 : 0;
   const status = 'DRAFT';
-  const parts: PartDrawingModel[] = buildPartModels(bom, base, (mark) => ({ drawingNo: partDrawingNo(base, mark), rev, status }), ctx);
+  const parts: PartDrawingModel[] = buildPartModels(bom, base, (mark) => ({ drawingNo: partDrawingNo(base, mark), rev, status }), ctx).filter((p) => !frozen.has(p.mark.toUpperCase()));
   const dims = Object.fromEntries(Object.entries((r.params as unknown as DtrParams) ?? {}).map(([k, v]) => [k, v?.value ?? null]));
   const assy: AssemblyDrawingModel = buildAssemblyModel(bom, base, { drawingNo: assemblyDrawingNo(base), rev, status }, ctx, { title: cap.header.title.value || (r.template === 'DTR_FENCING' ? 'DTR fencing – 1 set' : 'Item'), dims });
   await prisma.$transaction(async (tx) => {
-    const live = prev.filter((p) => p.status !== 'SUPERSEDED').map((p) => p.id);
+    const keep = new Set(frozen.values());
+    const live = prev.filter((p) => p.status !== 'SUPERSEDED' && !keep.has(p.id)).map((p) => p.id);
     if (live.length) await tx.generatedDrawing.updateMany({ where: { id: { in: live } }, data: { status: 'SUPERSEDED', supersededAt: new Date() } });
     await tx.drawingCapture.updateMany({ where: { orderId, id: { not: id }, status: { notIn: ['SUPERSEDED'] } }, data: { status: 'SUPERSEDED', supersededById: id } });
     for (const p of parts) await tx.generatedDrawing.create({ data: { captureId: id, orderId, kind: 'PART', markNo: p.mark.toUpperCase(), drawingNo: p.ref.drawingNo, rev, status, data: json(p), createdByName: user.name } });
     await tx.generatedDrawing.create({ data: { captureId: id, orderId, kind: 'ASSEMBLY', markNo: null, drawingNo: assy.ref.drawingNo, rev, status, data: json(assy), createdByName: user.name } });
     await tx.drawingCapture.update({ where: { id }, data: { status: 'BOM_DRAFT', validatedByName: null, validatedAt: null } });
-    await audit(tx, user, 'generated_drawings', id, 'GENERATED', live.length ? `${live.length} drawing(s) superseded` : null, { rev, parts: parts.length, assembly: assy.ref.drawingNo });
+    await audit(tx, user, 'generated_drawings', id, 'GENERATED', live.length ? `${live.length} drawing(s) superseded` : null, { rev, parts: parts.length, kept: frozen.size, assembly: assy.ref.drawingNo });
   });
-  return { rev, parts: parts.length };
+  return { rev, parts: parts.length, keptValidated: frozen.size };
 }
 
 /** Offer stage: the item assembly drawing (parts list by mark) only; part drawings are made after the PO. */

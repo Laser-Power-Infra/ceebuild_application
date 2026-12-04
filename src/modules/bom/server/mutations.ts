@@ -219,6 +219,11 @@ export async function updatePiece(pieceId: number, field: string, value: string,
     const piece = await tx.bomPiece.findUnique({ where: { id: pieceId }, include: { upload: { select: { status: true } } } });
     if (!piece) throw new UserError('Row not found.');
     if (piece.upload.status !== 'DRAFT') throw new UserError('This BOM is marked correct. Reopen it to edit.');
+    // User 04-12-2026: the BOM of an item is fixed once its part drawing is validated – a change needs a revision.
+    if (piece.markNo && piece.orderId) {
+      const v = await tx.drawingValidation.findFirst({ where: { orderId: piece.orderId, unitKind: 'PART', markNo: { equals: piece.markNo.trim(), mode: 'insensitive' }, status: 'VALIDATED', deletedAt: null }, select: { validatedByName: true } });
+      if (v) throw new UserError(`Mark ${piece.markNo}: part drawing validated by ${v.validatedByName ?? 'the factory'} – the BOM line is fixed. Raise a drawing change (new revision, Puja approves) to change it.`);
+    }
 
     const text = value.trim();
     const data: Prisma.BomPieceUpdateInput = {};

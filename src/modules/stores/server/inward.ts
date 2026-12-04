@@ -104,6 +104,13 @@ export async function saveInward(input: { vendorId: number; date: string; receip
       done.push({ receiptId: r.id, orderId, warning: notes.join(' ') || null });
     }
   }
+  // User 04-12-2026: material in = the waiting companion sections of planned items are added to the draft plans.
+  try {
+    const { addCompanionLines } = await import('@/modules/production/server/dailyPlan');
+    await addCompanionLines(null, user);
+  } catch (e) {
+    console.error('[inward] companion sections', e);
+  }
   return done;
 }
 
