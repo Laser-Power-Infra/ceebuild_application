@@ -182,8 +182,11 @@ export function mapReceivedRows(
   rows: { lengthMm: number; pcs: number }[],
   lines: OpenPoLine[],
   tolPlusMaxMm: number,
+  /** Order sequence (user 04-12-2026): MC received date per order (ms); earlier MC is served first, whichever order raised the indent. */
+  mcRank?: Map<number, number>,
 ): { rows: InwardRow[]; outOfTol: number; errors: string[] } {
-  const own = lines.filter((l) => l.sectionKey === sectionKey).sort((a, b) => a.indentId - b.indentId || a.lineId - b.lineId);
+  const rank = (l: OpenPoLine) => mcRank?.get(l.orderId) ?? Number.MAX_SAFE_INTEGER;
+  const own = lines.filter((l) => l.sectionKey === sectionKey).sort((a, b) => rank(a) - rank(b) || a.indentId - b.indentId || a.lineId - b.lineId);
   const errors: string[] = [];
   if (!own.length) return { rows: [], outOfTol: 0, errors: ['This party has no open PO line for that section.'] };
   const balance = new Map(own.map((l) => [l.lineId, Math.max(0, l.orderedBars - l.receivedBars)]));

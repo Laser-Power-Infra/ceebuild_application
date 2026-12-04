@@ -24,7 +24,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ i
       {data instanceof Error ? (
         <p className="small" style={{ color: 'var(--bad)' }}>{data.message}</p>
       ) : (
-        <Card title={`${data.row.section} · ${data.row.lengthMm} mm × ${data.row.qty}`} icon="stock">
+        <Card title={`${data.row.section} · ${data.row.lengthMm} mm × ${data.row.qty}${data.row.assignedTo ? ` · ${tr(lang, 'now assigned to', 'अभी')} ${data.row.assignedTo}` : ''}`} icon="stock">
           <Tbl
             head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Open pcs', 'बाकी पीस'), tr(lang, 'Lengths needed', 'लंबाई'), tr(lang, 'Pcs per bar', 'पीस प्रति बार'), tr(lang, 'Scrap %', 'स्क्रैप %'), '']}
             rows={data.candidates.map((c) => [

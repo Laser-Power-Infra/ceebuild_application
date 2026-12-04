@@ -2,6 +2,15 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-04 – Stock reassignment + bulk approval, incoming material by order (MC) sequence, factory tabs
+
+- Maintenance tab (machine tiles day / week / month, idle in blood red, problem record with photo + AI causes; day job card 09:00–18:00 with start / end, printed card, photo auto-fill, 1-hour break); order Production tab always visible; no money on factory screens.
+- Part drawings: one validation PDF per item (1 or 5 per A3 page), side-by-side view with the approved drawing, AI check per item.
+- Stock: five-tile factory view; assign free stock or REASSIGN assigned stock to another order (candidates with pcs / bar and scrap %) – STOCK_ASSIGN request, management approves (bulk approval on the approvals page); held from plans / cards / entries until decided.
+- Cutting entries take their bars off stock against the order (old stock / offcut cards); opening stock 27-11 = opening of 01-12; Admin catch-up "bars used by entries" since 01-12.
+- Incoming material by order sequence: received bars matching the same section + indented length on several orders go first to the order whose MC (manufacturing clearance) came first (planning register MC date / first MC document), whichever order raised the indent (`orderMcRank`, `mapReceivedRows`).
+- Factory entry: "Who entered what" audit trail; Summary shows orders in hand with % per stage (graph), clickable for management.
+
 ## 2026-12-04 – Order Production tab always visible; Maintenance as its own factory tab with the day job card
 
 - Order page: "Production cards" tab always shown (was hidden when the order had no cards).

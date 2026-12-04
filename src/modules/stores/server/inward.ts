@@ -419,6 +419,25 @@ export { reqDate };
 
 // ---------------------------------------------------------------- factory purchase entry (Puja 04-12-2026, FAC-PUR)
 
+/**
+ * Order sequence for incoming material (user 04-12-2026): the date each order's MC (manufacturing clearance) was received –
+ * earliest of the planning register MC date and the first MC document filed on the order – else the order date.
+ */
+export async function orderMcRank(orderIds: number[]): Promise<Map<number, number>> {
+  if (!orderIds.length) return new Map();
+  const [reg, docs, orders] = await Promise.all([
+    prisma.$queryRaw<{ orderId: number; d: Date | null }[]>(Prisma.sql`SELECT order_id AS "orderId", min(mc_date) AS d FROM register_planning_lots WHERE order_id IN (${Prisma.join(orderIds)}) GROUP BY 1`).catch(() => []),
+    prisma.orderDocument.groupBy({ by: ['orderId'], where: { orderId: { in: orderIds }, kind: 'MC' }, _min: { createdAt: true } }).catch(() => []),
+    prisma.order.findMany({ where: { id: { in: orderIds } }, select: { id: true, createdAt: true } }),
+  ]);
+  const out = new Map<number, number>();
+  for (const o of orders) {
+    const cands = [reg.find((r) => r.orderId === o.id)?.d, docs.find((d) => d.orderId === o.id)?._min.createdAt].filter((x): x is Date => !!x).map((d) => d.getTime());
+    out.set(o.id, cands.length ? Math.min(...cands) : o.createdAt.getTime() + 1e12);
+  }
+  return out;
+}
+
 /** Parties with open PO lines (issued indent lines ordered to them with a balance). */
 export async function vendorsWithOpenPo() {
   const vendors = await rmVendors();
@@ -471,7 +490,7 @@ export async function savePurchaseEntry(input: { vendorId: number; sectionKey: s
   if (!hasTc && !input.tcNotReceived) throw new UserError('Upload the TC, or tick "TC not received".');
   const [lines, ns, vendor] = await Promise.all([openPoLines(input.vendorId), getNotifySettings(), prisma.partyMaster.findUnique({ where: { id: input.vendorId }, select: { tolPlusMaxMm: true } })]);
   const tol = vendor?.tolPlusMaxMm ?? ns.defaultTolPlusMaxMm;
-  const m = mapReceivedRows(input.sectionKey, input.rows, lines, tol);
+  const m = mapReceivedRows(input.sectionKey, input.rows, lines, tol, await orderMcRank([...new Set(lines.map((l) => l.orderId))]));
   if (m.errors.length) throw new UserError(m.errors.join(' '));
   if (!m.rows.length) throw new UserError('Enter at least one row: length received and pieces.');
   const ist = new Date(Date.now() + 5.5 * 3600_000).toISOString();

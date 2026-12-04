@@ -20,3 +20,11 @@ test('FAC-PUR: short / over beyond tolerance is not matched – goes to the near
   assert.deepEqual(m.rows.map((r) => r.lineId), [10, 10]);
   assert.deepEqual(mapReceivedRows('ANGLE_50X50X6', [{ lengthMm: 6000, pcs: 1 }], lines, 30).errors.length, 1);
 });
+
+test('order sequence: same section + indented length on two orders – the order with the earlier MC is filled first', () => {
+  const a = { ...L(20, 5, 5500, 10), orderId: 2 }; // indent raised later but MC of order 2 came first
+  const b = { ...L(21, 3, 5500, 10), orderId: 1 };
+  const rank = new Map([[2, Date.parse('2026-11-20')], [1, Date.parse('2026-11-25')]]);
+  const m = mapReceivedRows('FLAT_75X6', [{ lengthMm: 5520, pcs: 12 }], [a, b], 30, rank);
+  assert.deepEqual(m.rows.map((r) => [r.lineId, r.nos]), [[20, 10], [21, 2]]);
+});

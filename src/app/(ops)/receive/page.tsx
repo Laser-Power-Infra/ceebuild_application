@@ -346,7 +346,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
                   r.lengthMm,
                   r.kind === 'CUT' ? tr(lang, 'Cut', 'कटा') : tr(lang, 'Uncut', 'बिना कटा'),
                   r.bookQty,
-                  r.assignedTo ?? tr(lang, 'free', 'फ्री'),
+                  r.assignedTo ? <span key="a">{r.assignedTo} <Link className="lnk small" href={`/stock/assign?id=${r.id}`}>{tr(lang, 'Reassign', 'दूसरे ऑर्डर पर')}</Link></span> : <Link key="a" className="lnk small" href={`/stock/assign?id=${r.id}`}>{tr(lang, 'Assign', 'ऑर्डर पर दें')}</Link>,
                   r.outPending ? (
                     <Chip key="x" s="amber">{tr(lang, 'With HO for approval', 'HO के पास')}</Chip>
                   ) : r.verified ? (

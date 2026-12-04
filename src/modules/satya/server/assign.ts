@@ -18,12 +18,17 @@ export async function heldStockIds(db: Db = prisma): Promise<number[]> {
   return rs.map((r) => r.refId).filter((x): x is number => !!x);
 }
 
-async function freeRow(stockId: number) {
+/** The stock row; an assigned row only for a reassignment (user 04-12-2026: every assigned stock can be reassigned, management approves). */
+async function freeRow(stockId: number, allowAssigned = false) {
   const s = await prisma.rmStoreStock.findUnique({ where: { id: stockId } });
   if (!s || !s.active || s.qty <= 0) throw new UserError('This stock row is no longer in the store.');
-  if (s.reservedIndentNo) throw new UserError('This stock is already assigned to an order.');
+  if (s.reservedIndentNo && !allowAssigned) throw new UserError('This stock is already assigned to an order – use Reassign.');
   return s;
 }
+const orderOfIndent = (ind: string | null) => {
+  const n = Number(String(ind ?? '').split('-')[1]);
+  return Number.isInteger(n) && n > 0 ? n : null;
+};
 
 export interface AssignCandidate {
   orderId: number;
@@ -36,15 +41,16 @@ export interface AssignCandidate {
 }
 
 /** Orders that can use this row: open pieces of the same section that fit the length; pieces per bar and scrap % (first fit, longest first). */
-export async function assignCandidates(stockId: number): Promise<{ row: { id: number; section: string; lengthMm: number; qty: number }; candidates: AssignCandidate[] }> {
-  const s = await freeRow(stockId);
+export async function assignCandidates(stockId: number): Promise<{ row: { id: number; section: string; lengthMm: number; qty: number; assignedTo: string | null }; candidates: AssignCandidate[] }> {
+  const s = await freeRow(stockId, true);
+  const current = orderOfIndent(s.reservedIndentNo);
   const st = await getPlanSettings();
   const { openDemand } = await import('@/modules/production/server/dailyPlan');
   const { lines } = await openDemand(prisma, s.sectionKey, null);
   const usable = s.lengthMm - st.endAllowanceMm;
   const by = new Map<number, { poNumber: string; client: string | null; pieces: { len: number; open: number }[] }>();
   for (const d of lines) {
-    if (d.lengthMm > usable) continue;
+    if (d.lengthMm > usable || d.orderId === current) continue;
     const c = by.get(d.orderId) ?? { poNumber: d.poNumber, client: d.client, pieces: [] };
     c.pieces.push({ len: d.lengthMm, open: d.open });
     by.set(d.orderId, c);
@@ -64,12 +70,12 @@ export async function assignCandidates(stockId: number): Promise<{ row: { id: nu
     if (!n) continue;
     candidates.push({ orderId, poNumber: c.poNumber, client: c.client, openPcs: c.pieces.reduce((t, p) => t + p.open, 0), piecesPerBar: n, scrapPct: Math.round(((s.lengthMm - (usable - rem)) / s.lengthMm) * 1000) / 10, lengths: [...new Set(c.pieces.map((p) => p.len))].sort((a, b) => b - a) });
   }
-  return { row: { id: s.id, section: s.section, lengthMm: s.lengthMm, qty: s.qty }, candidates: candidates.sort((a, b) => a.scrapPct - b.scrapPct) };
+  return { row: { id: s.id, section: s.section, lengthMm: s.lengthMm, qty: s.qty, assignedTo: s.reservedIndentNo }, candidates: candidates.sort((a, b) => a.scrapPct - b.scrapPct) };
 }
 
 /** The factory asks to assign the row (all or some bars) to an order; Puja approves. The row is held meanwhile. */
 export async function requestStockAssign(input: { stockId: number; orderId: number; pcs?: number; reason?: string }, user: AuthUser) {
-  const s = await freeRow(input.stockId);
+  const s = await freeRow(input.stockId, true);
   const pcs = input.pcs ? Math.floor(input.pcs) : s.qty;
   if (!(pcs > 0) || pcs > s.qty) throw new UserError(`Pieces must be 1 to ${s.qty}.`);
   const { candidates } = await assignCandidates(s.id);
@@ -79,8 +85,8 @@ export async function requestStockAssign(input: { stockId: number; orderId: numb
     {
       type: 'STOCK_ASSIGN',
       orderId: input.orderId,
-      reason: input.reason?.trim() || `Free stock ${s.section} ${s.lengthMm} mm × ${pcs} proposed for ${c.poNumber}: ${c.piecesPerBar} pcs per bar, scrap ${c.scrapPct} %`,
-      payload: { source: 'STORE_OFFCUT', stockId: s.id, pcs, section: s.section, lengthMm: s.lengthMm, poNumber: c.poNumber, piecesPerBar: c.piecesPerBar, scrapPct: c.scrapPct },
+      reason: input.reason?.trim() || `${s.reservedIndentNo ? `Reassign from ${s.reservedIndentNo}:` : 'Free stock'} ${s.section} ${s.lengthMm} mm × ${pcs} proposed for ${c.poNumber}: ${c.piecesPerBar} pcs per bar, scrap ${c.scrapPct} %`,
+      payload: { source: 'STORE_OFFCUT', stockId: s.id, fromIndent: s.reservedIndentNo, pcs, section: s.section, lengthMm: s.lengthMm, poNumber: c.poNumber, piecesPerBar: c.piecesPerBar, scrapPct: c.scrapPct },
     },
     user,
   );
@@ -88,7 +94,8 @@ export async function requestStockAssign(input: { stockId: number; orderId: numb
 
 /** On Puja's approval: the bars are reserved to the order (split the row when only some bars are assigned). */
 export async function applyStockAssign(orderId: number, p: Record<string, unknown>, remark: string, admin: AuthUser): Promise<string> {
-  const s = await freeRow(Number(p.stockId));
+  const s = await freeRow(Number(p.stockId), true);
+  if ((s.reservedIndentNo ?? null) !== ((p.fromIndent as string | null) ?? null)) throw new UserError('The stock changed since the request (assigned / reassigned meanwhile) – ask again.');
   const pcs = Math.min(Number(p.pcs) || s.qty, s.qty);
   const ind = `IND-${orderId}-STOCK`;
   await prisma.$transaction(async (tx) => {
@@ -98,7 +105,7 @@ export async function applyStockAssign(orderId: number, p: Record<string, unknow
       await tx.rmStoreStock.update({ where: { id: s.id }, data: { qty: s.qty - pcs, updatedByName: admin.name } });
       await tx.rmStoreStock.create({ data: { section: s.section, sectionKey: s.sectionKey, lengthMm: s.lengthMm, qty: pcs, kind: s.kind, location: s.location, note: `Assigned from stock row #${s.id}`, reservedIndentNo: ind, createdByName: admin.name, updatedByName: admin.name } });
     }
-    await tx.editLog.create({ data: { tableName: 'rm_store_stock', recordId: s.id, fieldName: 'reserved_indent_no', oldValue: null, newValue: `${pcs} bar(s) to ${ind} (approved: ${remark})`.slice(0, 500), ...auditUser(admin) } });
+    await tx.editLog.create({ data: { tableName: 'rm_store_stock', recordId: s.id, fieldName: 'reserved_indent_no', oldValue: s.reservedIndentNo, newValue: `${pcs} bar(s) to ${ind} (approved: ${remark})`.slice(0, 500), ...auditUser(admin) } });
   });
   const { generateProductionPlan } = await import('@/modules/production/server/jobs');
   await generateProductionPlan(orderId, admin, 'INCREMENTAL').catch(() => null);
