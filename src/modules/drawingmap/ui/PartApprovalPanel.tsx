@@ -117,6 +117,9 @@ export function PartApprovalPanel({ orderId, onChanged }: { orderId: number; onC
                         </button>
                         {g.qty !== null && <span className="text-slate-500">Qty {g.qty}</span>}
                         <span className="text-slate-500">{g.approved} of {g.parts} parts approved</span>
+                        <a className="text-blue-700 underline" href={`/drawings/compare?order=${orderId}&item=${encodeURIComponent(g.itemKey)}`} target="_blank" rel="noreferrer">
+                          Validate side by side (approved | all part drawings)
+                        </a>
                         <span className="flex-1" />
                         {v.canApprove && tab === 'TO_APPROVE' && openToApprove.length > 0 && (
                           <Button size="sm" disabled={busy} onClick={() => void act(() => approvePartsAction(orderId, openToApprove.map((r) => r.mark)))}>

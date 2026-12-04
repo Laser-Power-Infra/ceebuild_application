@@ -1086,3 +1086,43 @@ export async function modifyPart(orderId: number, markIn: string, changes: Chang
     ? `Mark ${mark}: modification departs from the approved drawing – client query, Puja approves first.`
     : `Mark ${mark}: modification proposed (${r.diff.length} change(s)) – confirm it to make the new revision.`;
 }
+
+// ------------------------------------------------------------------ item part drawings (combined PDF / side-by-side / AI check)
+
+export interface ItemPartDrawing {
+  mark: string;
+  partCode: string | null;
+  member: string | null;
+  qty: number | null;
+  current: { kind: 'DF' | 'GD'; id: number; page: number | null; drawingNo: string; revision: string } | null;
+  data: DrawingData | null;
+}
+
+/** The part drawings of one item (BOM item / structure) of an order, with the item's approved drawing sheet. */
+export async function itemPartDrawings(orderId: number, itemKey: string): Promise<{ itemLabel: string; parts: ItemPartDrawing[]; approved: { fileId: number; label: string } | null }> {
+  const { marks, mapping } = await markContexts(orderId);
+  const rows = mapping.rows.filter((r) => r.itemKey === itemKey);
+  if (!rows.length) throw new UserError('Item not found on this order.');
+  const byMark = new Map<string, typeof rows>();
+  for (const r of rows) {
+    const m = norm(r.markNo);
+    if (m) byMark.set(m, [...(byMark.get(m) ?? []), r]);
+  }
+  const parts: ItemPartDrawing[] = [...byMark.entries()]
+    .map(([m, rs]) => {
+      const c = marks.get(m);
+      const cur = c?.current ?? null;
+      return {
+        mark: rs[0].markNo,
+        partCode: rs.find((r) => r.partCode)?.partCode ?? null,
+        member: rs[0].description,
+        qty: rs.reduce((t, r) => t + (r.totalQty ?? 0), 0) || null,
+        current: cur ? { kind: cur.kind, id: cur.id, page: cur.page, drawingNo: cur.drawingNo, revision: cur.revision } : null,
+        data: c?.data ?? null,
+      };
+    })
+    .sort((a, b) => a.mark.localeCompare(b.mark, undefined, { numeric: true }));
+  const withFile = rows.find((r) => r.approved?.file);
+  const f = withFile?.approved?.file ?? null;
+  return { itemLabel: rows[0].itemLabel, parts, approved: f ? { fileId: f.id, label: `${withFile!.approved!.drawingNo} r${f.revision}${f.sheet ? ` · sheet ${f.sheet}` : ''}` } : null };
+}
