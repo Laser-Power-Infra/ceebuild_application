@@ -2,7 +2,7 @@ import { getSessionUser } from '@/lib/auth/server';
 import { hubContext } from '@/lib/ui/hubServer';
 import { tr } from '@/lib/ui/hub';
 import { prisma } from '@/lib/prisma';
-import { factoryPeople, missingEntries } from '@/modules/satya/server/access';
+import { factoryPeople, missingEntries, peopleUnder } from '@/modules/satya/server/access';
 import type { EntryRight } from '@/lib/factory/entryRights';
 import { Screen, PageHead, Card, Tbl, Chip, Lnk } from '@/components/hub/ui';
 
@@ -43,8 +43,12 @@ export default async function Page() {
   const missing = ppl ? await missingEntries(ppl.people).catch(() => []) : [];
   const me = ppl?.people.find((p) => p.login && p.login === user?.username) ?? null;
   const mine = missing.filter((m) => m.missing > 0 && (!me?.duties || me.duties.includes(m.key)));
+  // User 05-12-2026: the pending tasks of the person and of those under him (people master reports-to chain).
+  const under = user ? await peopleUnder(user.id).catch(() => ({ personIds: [] as number[], userIds: [] as number[], names: new Map<number, string>() })) : { personIds: [] as number[], userIds: [] as number[], names: new Map<number, string>() };
+  const team = (ppl?.people ?? []).filter((p) => under.personIds.includes(p.id));
+  const teamTasks = team.flatMap((p) => missing.filter((m) => m.missing > 0 && p.duties?.includes(m.key)).map((m) => ({ person: p.name, m })));
   const requests = user
-    ? await prisma.approvalRequest.findMany({ where: { status: 'PENDING', requestedById: user.id }, orderBy: { requestedAt: 'desc' }, take: 100, select: { id: true, type: true, summary: true, requestedAt: true } }).catch(() => [])
+    ? await prisma.approvalRequest.findMany({ where: { status: 'PENDING', requestedById: { in: [user.id, ...under.userIds] } }, orderBy: { requestedAt: 'desc' }, take: 200, select: { id: true, type: true, summary: true, requestedAt: true, requestedByName: true } }).catch(() => [])
     : [];
   return (
     <Screen>
@@ -57,10 +61,19 @@ export default async function Page() {
         />
         {!me?.duties && <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'No duties ticked for you yet in "Who does what" – all missing entries are shown.', '"कौन क्या करेगा" में आपकी एंट्री तय नहीं – सब दिख रही हैं।')}</p>}
       </Card>
-      <Card icon="review" title={`${tr(lang, 'My requests waiting for approval', 'मंज़ूरी के लिए मेरी रिक्वेस्ट')} · ${requests.length}`} style={{ marginTop: 14 }}>
+      {team.length > 0 && (
+        <Card icon="users" title={`${tr(lang, 'Pending with people under me', 'मेरे अधीन लोगों के बाकी काम')} · ${teamTasks.length}`} style={{ marginTop: 14 }}>
+          <Tbl
+            head={[tr(lang, 'Person', 'व्यक्ति'), tr(lang, 'Task', 'काम'), tr(lang, 'Pending', 'बाकी'), tr(lang, 'What', 'क्या'), '']}
+            rows={teamTasks.map(({ person, m }) => [person, <b key="l">{m.label}</b>, <b key="n" style={{ color: 'var(--bad)' }}>{m.missing}</b>, m.what, WHERE[m.key] ? <Lnk key="u" href={WHERE[m.key]!}>{tr(lang, 'Open', 'खोलें')} →</Lnk> : '–'])}
+            empty={tr(lang, 'Nothing pending with your team (duties set under Who does what).', 'टीम का कुछ बाकी नहीं।')}
+          />
+        </Card>
+      )}
+      <Card icon="review" title={`${tr(lang, 'Requests waiting for approval (mine and my team)', 'मंज़ूरी के लिए रिक्वेस्ट')} · ${requests.length}`} style={{ marginTop: 14 }}>
         <Tbl
-          head={[tr(lang, 'Request', 'रिक्वेस्ट'), tr(lang, 'Detail', 'विवरण'), tr(lang, 'Asked on', 'कब'), '']}
-          rows={requests.map((r) => [<Chip key="t" s="amber">{r.type}</Chip>, r.summary ?? '–', r.requestedAt.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }), <Lnk key="o" href="/production/approval-requests">{tr(lang, 'Open', 'खोलें')} →</Lnk>])}
+          head={[tr(lang, 'Request', 'रिक्वेस्ट'), tr(lang, 'Detail', 'विवरण'), tr(lang, 'By', 'किसने'), tr(lang, 'Asked on', 'कब'), '']}
+          rows={requests.map((r) => [<Chip key="t" s="amber">{r.type}</Chip>, r.summary ?? '–', r.requestedByName ?? '–', r.requestedAt.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }), <Lnk key="o" href="/production/approval-requests">{tr(lang, 'Open', 'खोलें')} →</Lnk>])}
           empty={tr(lang, 'No request waiting.', 'कोई रिक्वेस्ट बाकी नहीं।')}
         />
       </Card>

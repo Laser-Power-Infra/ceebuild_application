@@ -94,6 +94,9 @@ export async function labLots(kind: TestKind, orderId: number | null = null): Pr
   });
   const allHeats = [...new Set(lots.map((l) => l.heatNo!))];
   const tc = allHeats.length ? await prisma.rmTcHeat.findMany({ where: { tc: { active: true, status: { not: 'REJECTED' } }, heatNo: { in: allHeats } }, select: { id: true, heatNo: true, grade: true, chem: true, mech: true, tc: { select: { tcNo: true, mill: true, tcDate: true, status: true, receiptId: true } } }, orderBy: { id: 'desc' } }) : [];
+  // Per order: QAP accepts the mill TC? (orders.qap_accepts_mill_tc, default yes; user 05-12-2026)
+  const acc = await prisma.$queryRaw<{ id: number; a: boolean }[]>(Prisma.sql`SELECT id, qap_accepts_mill_tc AS a FROM orders`).catch(() => [] as { id: number; a: boolean }[]);
+  const accepts = (oid: number) => acc.find((x) => x.id === oid)?.a ?? true;
   const tcBy = new Map<string, (typeof tc)[number]>();
   for (const t of tc) if (!tcBy.has(up(t.heatNo))) tcBy.set(up(t.heatNo), t);
   const CONFIRMED = new Set(['APPROVED', 'AUTO_APPROVED_CLERICAL']);
@@ -151,7 +154,7 @@ export async function labLots(kind: TestKind, orderId: number | null = null): Pr
         return { ...s, status: (smp?.result as LotSampleView['status']) ?? 'PENDING', source: 'LAB' as const, by: smp?.decided_by ?? lab[0]?.entered_by ?? null, at: (smp?.decided_at ?? lab[0]?.entered_at)?.toISOString() ?? null, ncrId: smp?.ncr_id ?? null, values: lab.map((r) => ({ param: r.param, value: r.value, result: r.result as ParamResult, label: RESULT_LABEL[r.result as ParamResult] ?? r.result, source: 'Lab' })) };
       }
       // Mill TC of THIS heat, confirmed by Admin, satisfies the sample (source Mill TC); a reference never does.
-      const t = confirmed ? own : undefined;
+      const t = confirmed && accepts(w.orderId) ? own : undefined;
       const j = (t ? (kind === 'CHEM' ? t.chem : t.mech) : null) as Record<string, unknown> | null;
       if (j && Object.keys(j).length) {
         const values = limits
@@ -290,4 +293,21 @@ export async function readAllTcs(user: AuthUser, limit = 40): Promise<{ read: nu
     }
   }
   return { read, failed, left: Math.max(0, docs.length - limit) };
+}
+
+/** Admin: set whether the order's QAP accepts the mill TC (No = in-house / NABL tests required). */
+export async function setQapAcceptsMillTc(orderId: number, accepts: boolean, user: AuthUser): Promise<string> {
+  if (user.role !== 'Admin') throw new UserError('Only an Admin sets the QAP mill-TC rule.');
+  try {
+    await prisma.$executeRaw(Prisma.sql`UPDATE orders SET qap_accepts_mill_tc = ${accepts} WHERE id = ${orderId}`);
+  } catch {
+    throw new UserError('Not set up on the server yet (migration 20261205150000).');
+  }
+  await prisma.editLog.create({ data: { tableName: 'orders', recordId: orderId, fieldName: 'qap_accepts_mill_tc', oldValue: null, newValue: accepts ? 'Yes' : 'No', ...auditUser(user) } });
+  return `QAP accepts mill TC: ${accepts ? 'Yes' : 'No'}.`;
+}
+
+export async function qapMillTcFlags(): Promise<Map<number, boolean>> {
+  const r = await prisma.$queryRaw<{ id: number; a: boolean }[]>(Prisma.sql`SELECT id, qap_accepts_mill_tc AS a FROM orders`).catch(() => []);
+  return new Map(r.map((x) => [x.id, x.a]));
 }

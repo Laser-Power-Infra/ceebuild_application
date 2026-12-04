@@ -35,12 +35,14 @@ export interface FactoryPerson {
   pending: boolean;
   /** Entry types this person is responsible for; null = not assigned yet. */
   duties: string[] | null;
+  email: string | null;
+  reportsToId: number | null;
 }
 
 /** People list with their duties (column missing → setUp false). */
 export async function factoryPeople(user: AuthUser): Promise<{ people: FactoryPerson[]; setUp: boolean; canManage: boolean }> {
   const [ps, users] = await Promise.all([
-    prisma.person.findMany({ where: { deletedAt: null, status: 'ACTIVE' }, orderBy: { name: 'asc' }, select: { id: true, name: true, designation: true, mobile: true, userId: true, approvalStatus: true } }),
+    prisma.person.findMany({ where: { deletedAt: null, status: 'ACTIVE' }, orderBy: { name: 'asc' }, select: { id: true, name: true, designation: true, mobile: true, email: true, reportsToId: true, userId: true, approvalStatus: true } }),
     prisma.user.findMany({ where: { isActive: true }, select: { id: true, username: true } }),
   ]);
   const U = new Map(users.map((u) => [u.id, u.username]));
@@ -53,7 +55,7 @@ export async function factoryPeople(user: AuthUser): Promise<{ people: FactoryPe
     setUp = false;
   }
   return {
-    people: ps.map((p) => ({ id: p.id, name: p.name, designation: p.designation, mobile: p.mobile, login: p.userId ? (U.get(p.userId) ?? null) : null, pending: p.approvalStatus === 'PENDING', duties: duties.get(p.id) ?? null })),
+    people: ps.map((p) => ({ id: p.id, name: p.name, designation: p.designation, mobile: p.mobile, email: p.email, reportsToId: p.reportsToId, login: p.userId ? (U.get(p.userId) ?? null) : null, pending: p.approvalStatus === 'PENDING', duties: duties.get(p.id) ?? null })),
     setUp,
     canManage: await canManage(user),
   };
@@ -165,35 +167,80 @@ const TABLE_LABEL: Record<string, string> = {
 };
 
 /**
- * Audit trail "who entered what" (user 04-12-2026): every logged change (edit_logs: who, when, table, field, old → new)
- * plus every production stage entry (who, when, stage, pcs, card), newest first, filtered by person and dates.
+ * Audit trail "who entered what" (user 04-12-2026; 05-12: matched on the exact login user ID, never the name):
+ * every logged change (edit_logs: who, when, table, field, old → new) plus every production stage entry, newest
+ * first, by person and dates. The person is shown as name · login · mail · mobile (users + people master).
  */
-export async function whoEnteredWhat(f: { who?: string | null; from?: string | null; to?: string | null; limit?: number }): Promise<{ rows: AuditRow[]; people: string[] }> {
+export async function whoEnteredWhat(f: { userId?: number | null; from?: string | null; to?: string | null; limit?: number }): Promise<{ rows: AuditRow[]; people: { id: number; label: string }[] }> {
   const from = f.from && /^\d{4}-\d{2}-\d{2}$/.test(f.from) ? new Date(`${f.from}T00:00:00+05:30`) : new Date(Date.now() - 7 * 86_400_000);
   const to = f.to && /^\d{4}-\d{2}-\d{2}$/.test(f.to) ? new Date(`${f.to}T23:59:59+05:30`) : new Date();
-  const who = f.who?.trim() || null;
+  const uid = f.userId ?? null;
   const limit = Math.min(f.limit ?? 300, 1000);
-  const [logs, entries] = await Promise.all([
-    prisma.editLog.findMany({ where: { createdAt: { gte: from, lte: to }, ...(who ? { userName: { contains: who, mode: 'insensitive' } } : {}) }, orderBy: { id: 'desc' }, take: limit }),
-    prisma.cardEntry.findMany({ where: { enteredAt: { gte: from, lte: to }, ...(who ? { enteredBy: { contains: who, mode: 'insensitive' } } : {}) }, orderBy: { enteredAt: 'desc' }, take: limit, select: { id: true, enteredAt: true, enteredBy: true, operation: true, qtyMade: true, machineCode: true, cardLineId: true, remark: true } }),
+  const [logs, entries, users, people] = await Promise.all([
+    prisma.editLog.findMany({ where: { createdAt: { gte: from, lte: to }, ...(uid ? { userId: uid } : {}) }, orderBy: { id: 'desc' }, take: limit }),
+    prisma.cardEntry.findMany({ where: { enteredAt: { gte: from, lte: to }, ...(uid ? { enteredById: uid } : {}) }, orderBy: { enteredAt: 'desc' }, take: limit, select: { id: true, enteredAt: true, enteredBy: true, enteredById: true, operation: true, qtyMade: true, machineCode: true, cardLineId: true, remark: true } }),
+    prisma.user.findMany({ select: { id: true, name: true, username: true, email: true } }),
+    prisma.person.findMany({ where: { userId: { not: null }, deletedAt: null }, select: { userId: true, mobile: true, email: true } }),
   ]);
-  const short = (s: string | null) => (s ?? '').replace(/\s*\(.*\)$/, '').slice(0, 120);
+  const U = new Map(users.map((u) => [u.id, u]));
+  const P = new Map(people.map((p) => [p.userId!, p]));
+  const label = (id: number | null | undefined, fallback: string | null) => {
+    const u = id ? U.get(id) : undefined;
+    if (!u) return (fallback ?? '').replace(/\s*\(.*\)$/, '').slice(0, 120) || '–';
+    const p = P.get(u.id);
+    return [u.name, u.username, u.email ?? p?.email, p?.mobile].filter(Boolean).join(' · ');
+  };
   const rows: AuditRow[] = [
     ...logs.map((l) => ({
       at: l.createdAt.toISOString(),
-      who: short(l.userName) || '–',
+      who: label(l.userId, l.userName),
       what: TABLE_LABEL[l.tableName] ?? l.tableName,
       record: `#${l.recordId} · ${l.fieldName}`,
       change: l.oldValue && l.fieldName !== 'ALL_FIELDS' ? `${String(l.oldValue).slice(0, 80)} → ${String(l.newValue ?? '').slice(0, 120)}` : String(l.newValue ?? '').slice(0, 200),
     })),
     ...entries.map((e) => ({
       at: e.enteredAt.toISOString(),
-      who: short(e.enteredBy) || '–',
+      who: label(e.enteredById, e.enteredBy),
       what: 'Production entry',
       record: `${e.operation} · ${e.machineCode}${e.cardLineId ? ` · line #${e.cardLineId}` : ''}`,
       change: `${e.qtyMade} pcs${e.remark ? ` · ${e.remark.slice(0, 120)}` : ''}`,
     })),
   ].sort((a, b) => b.at.localeCompare(a.at));
-  const people = [...new Set(rows.map((r) => r.who).filter((x) => x && x !== '–'))].sort();
-  return { rows: rows.slice(0, limit), people };
+  const ids = [...new Set([...logs.map((l) => l.userId), ...entries.map((e) => e.enteredById)].filter((x): x is number => !!x))];
+  return { rows: rows.slice(0, limit), people: ids.map((id) => ({ id, label: label(id, null) })).sort((a, b) => a.label.localeCompare(b.label)) };
+}
+
+/** People under a person in the people master (reports-to chain), for "pending tasks of me and those under me". */
+export async function peopleUnder(userId: number): Promise<{ personIds: number[]; userIds: number[]; names: Map<number, string> }> {
+  const all = await prisma.person.findMany({ where: { deletedAt: null }, select: { id: true, userId: true, reportsToId: true, name: true } });
+  const me = all.find((p) => p.userId === userId);
+  if (!me) return { personIds: [], userIds: [], names: new Map() };
+  const out = new Set<number>();
+  const walk = (id: number) => {
+    for (const p of all) if (p.reportsToId === id && !out.has(p.id)) (out.add(p.id), walk(p.id));
+  };
+  walk(me.id);
+  const under = all.filter((p) => out.has(p.id));
+  return { personIds: under.map((p) => p.id), userIds: under.map((p) => p.userId).filter((x): x is number => !!x), names: new Map(under.map((p) => [p.id, p.name])) };
+}
+
+/** Satya / Admin sets who a person reports to (the reports-to chain; no loops); logged in edit_logs. */
+export async function setReportsTo(personId: number, toIn: unknown, user: AuthUser): Promise<string | null> {
+  if (!(await canManage(user))) throw new UserError('Only Satya or an Admin can set who reports to whom.');
+  const to = Number(toIn) || null;
+  const p = await prisma.person.findUnique({ where: { id: personId }, select: { id: true, name: true, reportsToId: true } });
+  if (!p) throw new UserError('Person not found.');
+  if ((p.reportsToId ?? null) === to) return null;
+  if (to === personId) throw new UserError('A person cannot report to himself.');
+  if (to) {
+    const all = await prisma.person.findMany({ where: { deletedAt: null }, select: { id: true, reportsToId: true } });
+    let cur: number | null = to;
+    for (let n = 0; cur && n < 50; n++) {
+      if (cur === personId) throw new UserError('That makes a loop in the reports-to chain.');
+      cur = all.find((x) => x.id === cur)?.reportsToId ?? null;
+    }
+  }
+  await prisma.person.update({ where: { id: personId }, data: { reportsToId: to } });
+  await prisma.editLog.create({ data: { tableName: 'people', recordId: personId, fieldName: 'reports_to_id', oldValue: p.reportsToId ? String(p.reportsToId) : null, newValue: to ? String(to) : null, ...auditUser(user) } });
+  return `${p.name}: reports-to updated.`;
 }

@@ -324,7 +324,7 @@ async function List({ q, msg, admin, zg }: { q: string; msg?: string; admin: boo
             <Link key={t.k} href={`/factory/galvanising/challans?zg=${t.k}${q ? `&q=${encodeURIComponent(q)}` : ''}`} className={`rounded px-2 py-1 font-semibold ${zg === t.k ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}`}>{t.l}</Link>
           ))}
         </div>
-        <Table head={['Galvaniser', 'Thickness', 'Zinc % of steel', 'Min coating (µm)', 'Effective from', 'Effective to', 'Note', 'Status', ...(admin ? [''] : [])]} min={900}>
+        <Table head={['Galvaniser', 'Thickness', 'Zinc % of steel', 'Zinc tol ± %', 'Min coating (µm)', 'Effective from', 'Effective to', 'Note', 'Status', ...(admin ? [''] : [])]} min={900}>
           {zs.slabs
             .filter((n) => (zg === 'all' ? true : zg === 'pending' ? n.status === 'PENDING' : String(n.partyId) === zg))
             .map((n) => (
@@ -332,6 +332,7 @@ async function List({ q, msg, admin, zg }: { q: string; msg?: string; admin: boo
                 <td className={td}>{n.party ?? '–'}</td>
                 <td className={td}>{n.thkFromMm}–{n.thkToMm ?? '∞'} mm</td>
                 <td className={td}>{n.zincPct}</td>
+                <td className={td}>{n.tolPct ?? 2}</td>
                 <td className={td}>{n.minCoatingUm ?? '–'}</td>
                 <td className={td}>{n.effectiveFrom}</td>
                 <td className={td}>{n.effectiveTo ?? '–'}</td>
@@ -375,6 +376,7 @@ async function List({ q, msg, admin, zg }: { q: string; msg?: string; admin: boo
             <input name="thkToMm" type="number" step="0.01" placeholder="to mm (blank = ∞)" className={`${field} w-32`} />
             <input name="zincPct" type="number" step="0.001" placeholder="zinc % of steel" className={`${field} w-28`} required />
             <input name="minCoatingUm" type="number" placeholder="min coating µm" className={`${field} w-32`} />
+            <input name="tolPct" type="number" step="0.1" placeholder="zinc tol ± % (2)" className={`${field} w-32`} />
             <input name="effectiveFrom" type="date" className={field} required />
             <input name="note" placeholder="note" className={`${field} w-40`} />
             <button className={btn}>Add slab (pending)</button>

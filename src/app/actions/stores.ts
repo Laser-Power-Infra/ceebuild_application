@@ -146,8 +146,10 @@ export async function stockOutForm(fd: FormData) {
 /** Factory "who does what": entry types a person is responsible for (checkbox names duty). */
 export async function setDutiesForm(fd: FormData) {
   await run(fd, rolesWith('stock.edit'), async (u, i, f) => {
-    const { setDuties } = await import('@/modules/satya/server/access');
-    return setDuties(id(i.personId), f.getAll('duty').map(String), u);
+    const { setDuties, setReportsTo } = await import('@/modules/satya/server/access');
+    const r = await setDuties(id(i.personId), f.getAll('duty').map(String), u);
+    const c = 'reportsToId' in i ? await setReportsTo(id(i.personId), i.reportsToId, u) : null;
+    return c ? `${r} ${c}` : r;
   });
 }
 /** Satya adds a person to the people master (a new person waits for Puja's approval). */
@@ -513,5 +515,20 @@ export async function readAllTcsForm(fd: FormData) {
     const { readAllTcs } = await import('@/modules/qa/server/labLots');
     const r = await readAllTcs(u);
     return `Read ${r.read} mill TC(s)${r.left ? `, ${r.left} more – run again` : ''}${r.failed.length ? `; not read: ${r.failed.slice(0, 5).join('; ')}` : ''}. Confirm the values on Mill TCs (Approve; corrections allowed).`;
+  });
+}
+
+/** Factory manager: close / short-close / reopen-for-rework an order – an approval request to management (user 05-12-2026). */
+export async function orderCloseRequestForm(fd: FormData) {
+  await run(fd, rolesWith('stock.edit'), async (u, i) => {
+    const { createApprovalRequest } = await import('@/modules/approvalRequests/server');
+    await createApprovalRequest({ type: 'ORDER_CLOSE', orderId: id(i.orderId), reason: String(i.note ?? ''), payload: { action: i.action, poNumber: i.poNumber, note: i.note } }, u);
+    return 'Sent to management for approval.';
+  });
+}
+export async function setQapMillTcForm(fd: FormData) {
+  await run(fd, ADMIN, async (u, i) => {
+    const { setQapAcceptsMillTc } = await import('@/modules/qa/server/labLots');
+    return setQapAcceptsMillTc(id(i.orderId), i.accepts === 'YES', u);
   });
 }

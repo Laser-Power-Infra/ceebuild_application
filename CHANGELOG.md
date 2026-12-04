@@ -2,6 +2,16 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Summary fixed (same source as order pages, "reached at least"), order close / reopen with approval, audit by login, reports-to chain, mill-TC switch, zinc tolerance per galvaniser
+
+- Summary stage chart: every row against the total fabricated BOM kg of the open orders (bought-outs apart, "Bought-outs: x of y ready" per order); produced / galvanised / dispatched kg from the PO progress (the order page's source, incl. legacy dispatch / DI / invoice – opening balance before go-live); "reached at least this stage" (a stage = MAX of itself and every later stage; stages a part does not need count as done); stock-covered kg as a blue segment on Indent / Material inward; "0 / x MT" with an empty bar, "–" only when no order needs the stage; Testing "Limits pending approval" until approved; click a bar = order-wise break-up by due date; mismatch with the order page logged; red note for unmapped entries (map now). The three charts side by side in one row. Material inward without an indent = received vs BOM MT.
+  Why it was wrong: Cutting–Marking came only from released production cards (legacy orders had none, so "–"), and Dispatch read only the dispatch register pieces, not the order page's dispatched kg (legacy dispatch / invoices) – so AJ26Y-00002's 98 % was missing.
+- Summary: factory manager requests Close / Short-close per order and Reopen (rework) of closed orders – ORDER_CLOSE approval request to management (bulk approval on the approvals page).
+- Who entered what: matched on the exact login user ID; shown as name · login · mail · mobile. My pending tasks: own + people under me (reports-to chain); "Reports to" column on Who does what (no loops, logged).
+- Per order "QAP accepts mill TC: Yes / No" on Inspection → QAP (Admin; default Yes); No = a mill TC never satisfies a lot.
+- Zinc tolerance ± % per galvaniser slab (default 2 %, through the slab approval).
+- Migration 20261205150000_mill_tc_switch_zinc_tol (additive).
+
 ## 2026-12-05 – Summary: section-wise pie and stage-wise tonnage chart
 
 - Summary: second pie = each section's share of the BOM weight in hand; stage chart = horizontal bars per stage (BOM → … → Dispatch), tonnage on x, green done / amber pending.

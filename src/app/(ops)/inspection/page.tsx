@@ -4,8 +4,8 @@ import { hubContext } from '@/lib/ui/hubServer';
 import { tr } from '@/lib/ui/hub';
 import { prisma } from '@/lib/prisma';
 import { inspectionReadyOrders, type ReadyOrderRow } from '@/modules/inspection/server/calls';
-import { labLots, type LotView } from '@/modules/qa/server/labLots';
-import { readAllTcsForm, saveLabSampleForm } from '@/app/actions/stores';
+import { labLots, qapMillTcFlags, type LotView } from '@/modules/qa/server/labLots';
+import { readAllTcsForm, saveLabSampleForm, setQapMillTcForm } from '@/app/actions/stores';
 import { Msg } from '@/modules/stores/ui/kit';
 import { Screen, PageHead, Card, Tbl, Chip, Lnk } from '@/components/hub/ui';
 
@@ -43,6 +43,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
     labLots('MECH').catch(() => null),
   ]);
   const tests = view === 'chem' ? chem : view === 'mech' ? mech : null;
+  const millTc = view === 'qap' ? await qapMillTcFlags().catch(() => new Map<number, boolean>()) : new Map<number, boolean>();
   const pendingTests = (t: typeof chem) => (t ? t.lots.filter((l) => l.status !== 'PASS').length : 0);
   const today = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
   const ymd = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
@@ -126,13 +127,21 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
         // User 05-12-2026: the QAP sub-function only lists the QAPs available.
         <Card icon="qc" title={`${tr(lang, 'QAPs', 'QAP')} · ${qaps.length}`}>
           <Tbl
-            head={[tr(lang, 'QAP no.', 'QAP नं.'), 'Rev', tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Template', 'टेम्पलेट'), tr(lang, 'Status', 'स्थिति'), tr(lang, 'Updated', 'अपडेट'), '']}
+            head={[tr(lang, 'QAP no.', 'QAP नं.'), 'Rev', tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Template', 'टेम्पलेट'), tr(lang, 'Status', 'स्थिति'), tr(lang, 'QAP accepts mill TC', 'मिल TC मान्य'), tr(lang, 'Updated', 'अपडेट'), '']}
             rows={qaps.map((q) => [
               <b key="n">{q.qapNo}</b>,
               q.rev,
               q.order.poNumber,
               `${q.template.templateId} v${q.template.version}`,
               <Chip key="s" s={q.status === 'APPROVED' ? 'green' : q.status === 'COMMENTS_RECEIVED' ? 'red' : 'amber'}>{q.status.replace(/_/g, ' ')}</Chip>,
+              user?.role === 'Admin' ? (
+                <form key="m" action={setQapMillTcForm} className="flex gap-1">
+                  <input type="hidden" name="_back" value="/inspection?view=qap" />
+                  <input type="hidden" name="orderId" value={q.orderId} />
+                  <select name="accepts" defaultValue={millTc.get(q.orderId) === false ? 'NO' : 'YES'} className="h-8 rounded border px-1 text-sm"><option value="YES">Yes</option><option value="NO">No</option></select>
+                  <button className="h-8 rounded bg-slate-800 px-2 text-xs font-semibold text-white">Save</button>
+                </form>
+              ) : millTc.get(q.orderId) === false ? 'No' : 'Yes',
               dmy(ymd(q.updatedAt)),
               <Link key="o" className="lnk small" href={`/api/orders/${q.orderId}/qap/pdf`} target="_blank">{tr(lang, 'Open QAP', 'QAP खोलें')}</Link>,
             ])}

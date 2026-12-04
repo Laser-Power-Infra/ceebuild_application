@@ -1534,30 +1534,44 @@ export async function stageSummary(groups: { key: string; label: string; ops: st
 }
 
 /** Orders in hand with % done per production stage (pieces made ÷ BOM pieces, over marks routed through the stage). */
+export interface StageCell { label: string; pct: number; text?: string; doneKg: number; needed: boolean; stockKg?: number }
+export interface OrderProgressRow { orderId: number; poNumber: string; client: string | null; deliveryDue: string | null; bomKg: number; fabKg: number; boughtOut: { lines: number; ready: number | null }; stages: StageCell[] }
+
 /**
- * Orders in hand – progress per stage in flow order (user 05-12-2026): BOM → Indent → Material inward → production
- * stages → Galvanising → Testing → Inspection → DI → Dispatch, each as % of the order's BOM; plus the BOM kg used for
- * the share-of-total pie. – = stage not applicable / no data.
+ * Orders in hand – progress per stage in flow order (user 05-12-2026): BOM → Indent → Material inward → Cutting →
+ * Holing → Bending → Welding → Marking → Galvanising → Testing → Inspection → DI → Dispatch.
+ *  - By WEIGHT of FABRICATED items (bought-outs apart). Denominator = the order's fabricated BOM kg (else the planned
+ *    kg of the PO progress when no BOM is loaded).
+ *  - Same source as the order page for produced / galvanised / dispatched kg: the PO progress (getPoProgressMany),
+ *    which also carries the opening balance of orders started before go-live (dispatch / DI / invoice, galv lots).
+ *  - "Reached at least this stage": a stage's kg = MAX(its own kg, kg of any later stage) – dispatched or galvanised
+ *    material counts as cut, holed, welded and marked; a stage a part does not need counts as done for that part.
+ *  - Testing = lots passed ÷ lots ("Limits pending approval" until limits are approved), outside the chain.
+ *  - Indent / Material inward also against the fabricated kg; stock-covered kg (reserved store bars) shown apart.
  */
-export async function orderStageProgress(): Promise<{ orderId: number; poNumber: string; client: string | null; bomKg: number; stages: { label: string; pct: number }[] }[]> {
-  const orders = await prisma.order.findMany({ where: { cancelStatus: null }, select: { id: true, poNumber: true, client: true }, orderBy: [{ deliveryDue: 'asc' }, { id: 'asc' }] });
+export async function orderStageProgress(): Promise<OrderProgressRow[]> {
+  const orders = await prisma.order.findMany({ where: { cancelStatus: null }, select: { id: true, poNumber: true, client: true, deliveryDue: true }, orderBy: [{ deliveryDue: 'asc' }, { id: 'asc' }] });
   if (!orders.length) return [];
   const ids = orders.map((o) => o.id);
   const q = <T,>(x: Prisma.Sql) => prisma.$queryRaw<T[]>(x).catch(() => [] as T[]);
-  const [bom, ind, recd, galv, insp, di, dsp] = await Promise.all([
-    q<{ o: number; status: string; pcs: number; kg: number }>(sql`SELECT u.order_id AS o, u.status, coalesce(sum(p.total_qty), 0)::float AS pcs, coalesce(sum(coalesce(p.unit_wt_kg, 0) * coalesce(p.total_qty, 0)), 0)::float AS kg
-      FROM (SELECT DISTINCT ON (order_id) order_id, id, status FROM bom_uploads WHERE order_id IN (${Prisma.join(ids)}) ORDER BY order_id, id DESC) u LEFT JOIN bom_pieces p ON p.upload_id = u.id GROUP BY 1, 2`),
+  const [ups, ind, recd, galv, insp, di, stock] = await Promise.all([
+    q<{ o: number; id: number; status: string }>(sql`SELECT DISTINCT ON (order_id) order_id AS o, id, status FROM bom_uploads WHERE order_id IN (${Prisma.join(ids)}) ORDER BY order_id, id DESC`),
     q<{ o: number; issued: number; total: number }>(sql`SELECT i.order_id AS o, coalesce(sum(l.wt_kg) FILTER (WHERE i.status = 'ISSUED'), 0)::float AS issued, coalesce(sum(l.wt_kg), 0)::float AS total
       FROM rm_indents i JOIN rm_indent_lines l ON l.indent_id = i.id WHERE i.status <> 'CANCELLED' AND i.order_id IN (${Prisma.join(ids)}) GROUP BY 1`),
     q<{ o: number; kg: number }>(sql`SELECT r.order_id AS o, coalesce(sum(l.wt_kg), 0)::float AS kg FROM rm_receipts r JOIN rm_receipt_lots l ON l.receipt_id = r.id WHERE l.decision <> 'REJECTED' AND r.order_id IN (${Prisma.join(ids)}) GROUP BY 1`),
-    q<{ o: number; pcs: number }>(sql`SELECT c.order_id AS o, coalesce(sum(l.pieces), 0)::float AS pcs FROM galv_challans c JOIN galv_challan_lines l ON l.challan_id = c.id WHERE c.direction = 'IN' AND c.order_id IN (${Prisma.join(ids)}) GROUP BY 1`),
-    q<{ o: number; pcs: number }>(sql`SELECT order_id AS o, coalesce(sum(pieces_cleared), 0)::float AS pcs FROM inspections WHERE order_id IN (${Prisma.join(ids)}) GROUP BY 1`),
-    q<{ o: number; pcs: number }>(sql`SELECT order_id AS o, coalesce(sum(pieces), 0)::float AS pcs FROM dispatch_instructions WHERE order_id IN (${Prisma.join(ids)}) GROUP BY 1`),
-    q<{ o: number; pcs: number }>(sql`SELECT order_id AS o, coalesce(sum(pieces), 0)::float AS pcs FROM dispatches WHERE order_id IN (${Prisma.join(ids)}) GROUP BY 1`),
+    q<{ o: number; mark: string; pcs: number }>(sql`SELECT c.order_id AS o, upper(btrim(l.mark_no)) AS mark, coalesce(sum(l.pieces), 0)::float AS pcs FROM galv_challans c JOIN galv_challan_lines l ON l.challan_id = c.id WHERE c.direction = 'IN' AND c.order_id IN (${Prisma.join(ids)}) GROUP BY 1, 2`),
+    q<{ o: number; kg: number }>(sql`SELECT order_id AS o, coalesce(sum(wt_cleared_kg), 0)::float AS kg FROM inspections WHERE order_id IN (${Prisma.join(ids)}) GROUP BY 1`),
+    q<{ o: number; kg: number }>(sql`SELECT order_id AS o, coalesce(sum(wt_kg), 0)::float AS kg FROM dispatch_instructions WHERE order_id IN (${Prisma.join(ids)}) GROUP BY 1`),
+    // Stock-covered: store bars reserved against the order's indent (IND-<order>-…).
+    q<{ o: number; kg: number }>(sql`SELECT split_part(s.reserved_indent_no, '-', 2)::int AS o, coalesce(sum(s.qty * s.length_mm / 1000.0 * m.kg_per_m), 0)::float AS kg
+      FROM rm_store_stock s JOIN section_master m ON m.section_key = s.section_key WHERE s.active AND s.qty > 0 AND s.reserved_indent_no ~ '^IND-[0-9]+-' GROUP BY 1`),
   ]);
+  const { getPoProgressMany } = await import('@/modules/poIntake/server/poProgress');
+  const pp = await getPoProgressMany(ids).catch((e) => (console.error('[summary] PO progress', e), new Map()));
+  const pieces = ups.length ? await prisma.bomPiece.findMany({ where: { uploadId: { in: ups.map((u) => u.id) } }, select: { uploadId: true, markNo: true, totalQty: true, unitWtKg: true, raw: true } }) : [];
   const by = <T extends { o: number }>(xs: T[]) => new Map(xs.map((x) => [x.o, x]));
-  const B = by(bom), I = by(ind), R = by(recd), G = by(galv), N = by(insp), D = by(di), X = by(dsp);
-  const pct = (a: number | undefined, b: number | undefined) => (b && b > 0 ? Math.min(100, Math.round((100 * (a ?? 0)) / b)) : -1);
+  const U = by(ups), I = by(ind), R = by(recd), N = by(insp), D = by(di), S = by(stock);
+  const mt = (kg: number) => (kg / 1000).toLocaleString('en-IN', { maximumFractionDigits: 1 });
   const groups: [string, string[]][] = [
     ['Cutting', ['CROPPING', 'SHEARING']],
     ['Holing', ['PUNCHING', 'DRILLING', 'NOTCHING']],
@@ -1565,22 +1579,46 @@ export async function orderStageProgress(): Promise<{ orderId: number; poNumber:
     ['Welding', ['WELDING']],
     ['Marking', ['NUMBERING']],
   ];
-  const { labLots } = await import('@/modules/qa/server/labLots');
-  const out = [];
+  const { labLots, paramMaster } = await import('@/modules/qa/server/labLots');
+  const pm = await paramMaster().catch(() => ({ rows: [], setUp: false }));
+  const limitsApproved = pm.rows.some((r) => r.kind === 'CHEM' && r.status === 'APPROVED') && pm.rows.some((r) => r.kind === 'MECH' && r.status === 'APPROVED');
+  const out: OrderProgressRow[] = [];
   for (const o of orders) {
-    const b = B.get(o.id);
+    const u = U.get(o.id);
+    const prog = pp.get(o.id)?.progress;
+    const mine = u ? pieces.filter((p) => p.uploadId === u.id) : [];
+    const fab = mine.filter((p) => !isBoughtOut(p.raw));
+    const bo = mine.filter((p) => isBoughtOut(p.raw));
+    const wt = (p: { totalQty: Prisma.Decimal | null; unitWtKg: Prisma.Decimal | null }) => Number(p.totalQty ?? 0) * Number(p.unitWtKg ?? 0);
+    const bomFab = fab.reduce((t, p) => t + wt(p), 0);
+    const fabKg = bomFab > 0 ? bomFab : (prog?.plannedBlackKg ?? 0);
+    const boKg = bo.reduce((t, p) => t + wt(p), 0);
+    const unitOf = new Map(fab.filter((p) => p.markNo).map((p) => [upper(p.markNo!), Number(p.unitWtKg ?? 0)]));
+    const qtyOf = new Map(fab.filter((p) => p.markNo).map((p) => [upper(p.markNo!), Number(p.totalQty ?? 0)]));
     const marks = await orderMarkStages(o.id).catch(() => [] as MarkStageRow[]);
-    const prod = groups.map(([label, ops]) => {
-      let req = 0;
+    // Part level: kg reached at each production stage; a stage the part does not need = done for that part.
+    const partKg = groups.map(([, ops]) => {
       let done = 0;
       for (const m of marks) {
+        const w = m.unitWtKg ?? unitOf.get(upper(m.markNo)) ?? 0;
         const cells = m.stages.filter((s) => ops.includes(s.op));
-        if (!cells.length) continue;
-        req += m.required;
-        done += Math.min(m.required, Math.max(...cells.map((s) => s.doneNos)));
+        const laterMax = Math.max(0, ...m.stages.filter((s) => STAGE_ORDER.indexOf(s.op as never) > Math.max(...ops.map((x) => STAGE_ORDER.indexOf(x as never)))).map((s) => s.doneNos));
+        const own = cells.length ? Math.max(...cells.map((s) => s.doneNos)) : m.stages.length ? Math.max(...m.stages.map((s) => s.doneNos)) : 0; // not needed → as far as the part got
+        done += Math.min(m.required, Math.max(own, laterMax)) * w;
       }
-      return { label, pct: req ? Math.round((100 * done) / req) : -1 };
+      return done;
     });
+    const galvMarks = galv.filter((g) => g.o === o.id).reduce((t, g) => t + Math.min(g.pcs, qtyOf.get(g.mark) ?? g.pcs) * (unitOf.get(g.mark) ?? 0), 0);
+    // Chain Cutting … Dispatch, "reached at least this stage" (later stages lift earlier ones), capped at the fabricated kg.
+    const chainLabels = [...groups.map((g) => g[0]), 'Galvanising', 'Inspection', 'DI', 'Dispatch'];
+    const own = [
+      ...partKg.map((k, n) => (n === 0 ? Math.max(k, prog?.producedKg ?? 0) : k)),
+      Math.max(galvMarks, prog?.galvanisedKg ?? 0),
+      N.get(o.id)?.kg ?? 0,
+      D.get(o.id)?.kg ?? 0,
+      prog?.dispatchedKg ?? 0,
+    ].map((k) => Math.min(fabKg || k, k));
+    const chain = own.map((k, n) => Math.max(k, ...own.slice(n + 1)));
     let lotsAll = 0;
     let lotsPass = 0;
     for (const k of ['CHEM', 'MECH'] as const) {
@@ -1588,20 +1626,32 @@ export async function orderStageProgress(): Promise<{ orderId: number; poNumber:
       lotsAll += l?.lots.length ?? 0;
       lotsPass += l?.lots.filter((x) => x.status === 'PASS').length ?? 0;
     }
-    const stages = [
-      { label: 'BOM', pct: !b ? 0 : b.status === 'CORRECT' ? 100 : 50 },
-      { label: 'Indent', pct: pct(I.get(o.id)?.issued, I.get(o.id)?.total) },
-      { label: 'Material inward', pct: pct(R.get(o.id)?.kg, I.get(o.id)?.total) },
-      ...prod,
-      { label: 'Galvanising', pct: pct(G.get(o.id)?.pcs, b?.pcs) },
-      { label: 'Testing', pct: lotsAll ? Math.round((100 * lotsPass) / lotsAll) : -1 },
-      { label: 'Inspection', pct: pct(N.get(o.id)?.pcs, b?.pcs) },
-      { label: 'DI', pct: pct(D.get(o.id)?.pcs, b?.pcs) },
-      { label: 'Dispatch', pct: pct(X.get(o.id)?.pcs, b?.pcs) },
+    const cap = (k: number) => Math.min(fabKg || k, k);
+    const cell = (label: string, doneKg: number, extra: Partial<StageCell> = {}): StageCell => ({ label, doneKg: Math.round(doneKg), needed: fabKg > 0, pct: fabKg > 0 ? Math.min(100, Math.round((100 * doneKg) / fabKg)) : -1, ...extra });
+    const stockKg = S.get(o.id)?.kg ?? 0;
+    const recKg = R.get(o.id)?.kg ?? 0;
+    const testPct = lotsAll ? Math.round((100 * lotsPass) / lotsAll) : -1;
+    const stages: StageCell[] = [
+      cell('BOM', !u ? 0 : u.status === 'CORRECT' ? fabKg : fabKg / 2),
+      cell('Indent', cap(I.get(o.id)?.issued ?? 0), { stockKg: Math.round(stockKg) }),
+      cell('Material inward', cap(recKg), { stockKg: Math.round(stockKg), text: `${mt(recKg)} of ${mt(fabKg)} MT received${stockKg ? ` + ${mt(stockKg)} MT from stock` : ''}` }),
+      ...chainLabels.slice(0, 6).map((l, n) => cell(l, chain[n])),
+      limitsApproved ? cell('Testing', testPct >= 0 ? (fabKg * testPct) / 100 : 0, { needed: lotsAll > 0, pct: testPct }) : { label: 'Testing', doneKg: 0, needed: false, pct: -2, text: 'Limits pending approval' },
+      ...chainLabels.slice(6).map((l, n) => cell(l, chain[6 + n])),
     ];
-    out.push({ orderId: o.id, poNumber: o.poNumber, client: o.client, bomKg: Math.round(b?.kg ?? 0), stages });
+    const disp = stages[stages.length - 1];
+    if (bo.length) disp.text = `fabricated ${disp.pct >= 0 ? disp.pct : 0}% · bought-outs: ready not recorded (${bo.length} line(s))`;
+    // Check: the dispatch reached here must equal the order page's dispatched kg (same source) unless capped.
+    if (prog && Math.abs(Math.min(prog.dispatchedKg, fabKg || prog.dispatchedKg) - disp.doneKg) > 1) console.warn(`[summary] dispatch mismatch ${o.poNumber}: chart ${disp.doneKg} kg vs order page ${prog.dispatchedKg} kg`);
+    out.push({ orderId: o.id, poNumber: o.poNumber, client: o.client, deliveryDue: o.deliveryDue ? o.deliveryDue.toISOString().slice(0, 10) : null, bomKg: Math.round(fabKg + boKg), fabKg: Math.round(fabKg), boughtOut: { lines: bo.length, ready: null }, stages });
   }
   return out;
+}
+
+/** Unmapped ("to be mapped") production entries: count and pieces (red note on the summary). */
+export async function unmappedCount(): Promise<{ entries: number; pcs: number }> {
+  const r = await prisma.cardEntry.aggregate({ where: { mapStatus: 'MANUAL' }, _count: { _all: true }, _sum: { qtyMade: true } }).catch(() => null);
+  return { entries: r?._count._all ?? 0, pcs: r?._sum.qtyMade ?? 0 };
 }
 
 /** Section-wise share of the BOM weight of all open orders (Summary pie, user 05-12-2026). */

@@ -15,6 +15,8 @@ export interface ZincSlab {
   thkToMm: number | null;
   zincPct: number;
   minCoatingUm: number | null;
+  /** Zinc sent vs required tolerance ± % for this galvaniser (default 2). */
+  tolPct?: number | null;
   effectiveFrom: string;
   effectiveTo: string | null;
   note: string | null;

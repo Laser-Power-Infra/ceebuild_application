@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { prisma } from '@/lib/prisma';
 import { getSessionUser } from '@/lib/auth/server';
 import { currentRole } from '@/lib/useCanEdit';
 import { can } from '@/lib/auth/permissions';
@@ -9,7 +10,7 @@ import { recentReceipts, tcPendingReceipts, vendorsWithOpenPo } from '@/modules/
 import { getNotifySettings } from '@/modules/vendor/server/master';
 import { savePurchaseEntryForm } from '@/app/actions/stores';
 import { orderIndentStatus } from '@/modules/drawingmap/server/validation';
-import { entryLines, orderStageProgress, sectionShare, recentStageEntries, stageSummary } from '@/modules/production/server/dailyPlan';
+import { entryLines, orderStageProgress, sectionShare, unmappedCount, recentStageEntries, stageSummary } from '@/modules/production/server/dailyPlan';
 import { addFactoryPersonForm, addFoundStockForm, physicalCountForm, saveStageEntryForm, setDutiesForm, stockOutForm } from '@/app/actions/stores';
 import { factoryPeople, missingEntries, whoEnteredWhat } from '@/modules/satya/server/access';
 import { getJobCard, machineTiles } from '@/modules/factory/server/maintenance';
@@ -19,7 +20,7 @@ import { barsUsedByEntries, hoOrderList, OPENING_STOCK_DATE, physicalStockView }
 import { barsUsedForm } from '@/app/actions/stores';
 import { btn, field, Msg } from '@/modules/stores/ui/kit';
 import { AddEntryDialog } from '@/components/hub/AddEntryDialog';
-import { deleteTrialReceiptForm } from '@/app/actions/stores';
+import { deleteTrialReceiptForm, orderCloseRequestForm } from '@/app/actions/stores';
 import { Screen, PageHead, Card, Tbl, Chip, Lnk, PBar } from '@/components/hub/ui';
 
 export const metadata = { title: 'Factory entry · Ceebuild' };
@@ -46,7 +47,7 @@ type Tab = 'enter' | 'check' | 'tc' | 'history';
  * PO / indent lines in the background and shows the result back (length check, balance, TC pending).
  * Layout rule: one table per tab, never stacked.
  */
-export default async function Page({ searchParams }: { searchParams: Promise<{ home?: string; stage?: string; who?: string; from?: string; to?: string; tab?: string; vendor?: string; section?: string; msg?: string }> }) {
+export default async function Page({ searchParams }: { searchParams: Promise<{ sb?: string; home?: string; stage?: string; who?: string; from?: string; to?: string; tab?: string; vendor?: string; section?: string; msg?: string }> }) {
   const sp = await searchParams;
   const user = await getSessionUser().catch(() => null);
   const { lang, role: hubRole } = await hubContext(user);
@@ -63,11 +64,13 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
   const stageEntries = home === 'production' ? await recentStageEntries(stage.ops, 40).catch(() => []) : [];
   const progress = home === 'summary' ? await orderStageProgress().catch(() => []) : [];
   const secShare = home === 'summary' ? await sectionShare().catch(() => []) : [];
+  const unmapped = home === 'summary' ? await unmappedCount().catch(() => ({ entries: 0, pcs: 0 })) : { entries: 0, pcs: 0 };
+  const closed = home === 'summary' ? await prisma.order.findMany({ where: { cancelStatus: { in: ['CLOSED', 'SHORT_CLOSED'] } }, orderBy: { cancelDate: 'desc' }, take: 50, select: { id: true, poNumber: true, cancelStatus: true, cancelDate: true } }).catch(() => []) : [];
   const barUse = home === 'stock' && sp.stage === 'used' ? await barsUsedByEntries(false, null).catch(() => []) : [];
   const summary = home === 'summary' ? await stageSummary(STAGES.map((x) => ({ key: x.key, label: tr(lang, x.en, x.hi), ops: x.ops }))).catch(() => []) : [];
   // User 05-12-2026: "Who entered what" shows each user only their own entries; Admin sees everyone.
-  const auditWho = user?.role === 'Admin' ? (sp.who ?? null) : (user?.name ?? '__nobody__');
-  const audit = home === 'audit' ? await whoEnteredWhat({ who: auditWho, from: sp.from ?? null, to: sp.to ?? null }).catch(() => null) : null;
+  const auditWho = user?.role === 'Admin' ? (Number(sp.who) || null) : (user?.id ?? -1);
+  const audit = home === 'audit' ? await whoEnteredWhat({ userId: auditWho, from: sp.from ?? null, to: sp.to ?? null }).catch(() => null) : null;
   const maint = home === 'maint' ? await getJobCard().catch(() => null) : null;
   const tiles = home === 'maint' ? await machineTiles().catch(() => []) : [];
   const trend = (a: number, b: number) => (a > b ? <span style={{ color: 'var(--ok)' }}>▲ {a}</span> : a < b ? <span style={{ color: 'var(--bad)' }}>▼ {a}</span> : <span className="muted">= {a}</span>);
@@ -233,7 +236,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
             {user?.role === 'Admin' ? (
             <select name="who" defaultValue={sp.who ?? ''} className={field}>
               <option value="">{tr(lang, 'Everyone', 'सभी')}</option>
-              {audit.people.map((p) => <option key={p} value={p}>{p}</option>)}
+              {audit.people.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
             </select>
             ) : (
               <span className="text-sm font-semibold">{tr(lang, 'Your entries', 'आपकी एंट्री')}: {user?.name}</span>
@@ -267,7 +270,13 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
                 <input type="hidden" name="personId" value={p.id} />
                 <div className="flex flex-wrap items-center gap-2">
                   <b>{p.name}</b>
-                  <span className="small muted">{[p.designation, p.mobile, p.login ? `login ${p.login}` : 'no login', p.pending ? 'awaiting Puja' : null].filter(Boolean).join(' · ')}</span>
+                  <span className="small muted">{[p.designation, p.mobile, p.email, p.login ? `login ${p.login}` : 'no login', p.pending ? 'awaiting Puja' : null].filter(Boolean).join(' · ')}</span>
+                  <label className="small">{tr(lang, 'Reports to', 'किसको रिपोर्ट')}{' '}
+                    <select name="reportsToId" defaultValue={p.reportsToId ?? ''} disabled={!ppl.canManage} className={field}>
+                      <option value="">–</option>
+                      {ppl.people.filter((x) => x.id !== p.id).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                    </select>
+                  </label>
                   <span className="flex-1" />
                   {ppl.canManage && <button className={btn}>{tr(lang, 'Save', 'सेव')}</button>}
                 </div>
@@ -549,58 +558,84 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
             </div>
           );
         };
-        // Stage tonnage: done = Σ BOM kg × stage % over the orders where the stage applies; pending = the rest.
+        // Stage tonnage (user 05-12-2026): every row against the total fabricated BOM kg of the open orders; done = the
+        // sum of the order-level stage kg (same figures as the order rows / order pages); stock-covered apart.
+        const fabTotal = progress.reduce((t, o) => t + o.fabKg, 0);
         const labels = progress[0]?.stages.map((x) => x.label) ?? [];
         const bars = labels.map((label) => {
-          let all = 0;
           let done = 0;
+          let stockKg = 0;
+          let needed = false;
+          let pendingLimits = false;
           for (const o of progress) {
             const st = o.stages.find((x) => x.label === label);
-            if (!st || st.pct < 0) continue;
-            all += o.bomKg;
-            done += (o.bomKg * st.pct) / 100;
+            if (!st) continue;
+            if (st.pct === -2) pendingLimits = true;
+            if (!st.needed) continue;
+            needed = true;
+            done += st.doneKg;
+            stockKg += st.stockKg ?? 0;
           }
-          return { label, done, pending: Math.max(0, all - done), all };
+          return { label, done, stockKg: Math.min(stockKg, Math.max(0, fabTotal - done)), needed, pendingLimits };
         });
-        const maxAll = Math.max(1, ...bars.map((b) => b.all));
+        const W = (v: number) => (fabTotal ? (380 * v) / fabTotal : 0);
+        const sb = sp.sb && labels.includes(sp.sb) ? sp.sb : null;
+        const breakup = sb
+          ? progress
+              .map((o) => ({ o, st: o.stages.find((x) => x.label === sb)! }))
+              .filter((x) => x.st?.needed)
+              .sort((a, b) => (a.o.deliveryDue ?? '9999').localeCompare(b.o.deliveryDue ?? '9999'))
+          : [];
         return (
           <>
-            <Card title={`${tr(lang, 'Orders in hand – share', 'हाथ में ऑर्डर – हिस्सा')} · ${mtf(total)} MT ${tr(lang, 'as on', 'तारीख')} ${asOn}`} icon="order">
-              <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(320px,1fr))', gap: 16 }}>
-                <div>
-                  <div className="small" style={{ fontWeight: 700, marginBottom: 4 }}>{tr(lang, 'By order', 'ऑर्डर वार')}</div>
-                  {pie(progress.map((o) => ({ label: o.poNumber, kg: o.bomKg, href: `/orders/${o.orderId}` })), tr(lang, 'Others', 'अन्य'))}
-                </div>
-                <div>
-                  <div className="small" style={{ fontWeight: 700, marginBottom: 4 }}>{tr(lang, 'By section', 'सेक्शन वार')}</div>
-                  {secShare.length ? pie(secShare.map((x) => ({ label: x.section, kg: x.kg })), tr(lang, 'Other sections', 'अन्य सेक्शन')) : <span className="small muted">–</span>}
-                </div>
+            {unmapped.entries > 0 && (
+              <div className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-800" style={{ marginBottom: 10 }}>
+                {unmapped.entries} {tr(lang, 'production entries', 'प्रोडक्शन एंट्री')} ({unmapped.pcs} pcs) {tr(lang, 'not mapped – the charts leave them out', 'मैप नहीं – चार्ट में नहीं')} · <Link className="underline" href="/production/daily/map">{tr(lang, 'map now', 'अभी मैप करें')} →</Link>
               </div>
-              <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Share = BOM weight ÷ total BOM weight of all open orders.', 'हिस्सा = BOM वज़न ÷ कुल।')}</p>
-            </Card>
-            <Card title={tr(lang, 'Stage-wise tonnage – done vs pending', 'स्टेज वार टन – हुआ बनाम बाकी')} icon="plan">
-              <svg width="100%" height={bars.length * 28 + 30} viewBox={`0 0 760 ${bars.length * 28 + 30}`} role="img" aria-label="Tonnage done and pending per stage">
-                {bars.map((b, n) => {
-                  const y = n * 28 + 4;
-                  const w = (v: number) => (560 * v) / maxAll;
-                  return (
-                    <g key={b.label}>
-                      <text x="140" y={y + 15} textAnchor="end" fontSize="12" fill="#334155">{b.label}</text>
-                      <rect x="150" y={y} width={w(b.done)} height="20" fill="#16a34a"><title>{`${b.label}: done ${mtf(b.done)} MT`}</title></rect>
-                      <rect x={150 + w(b.done)} y={y} width={w(b.pending)} height="20" fill="#f59e0b"><title>{`${b.label}: pending ${mtf(b.pending)} MT`}</title></rect>
-                      <text x={155 + w(b.all)} y={y + 15} fontSize="11" fill="#475569">{b.all ? `${mtf(b.done)} / ${mtf(b.all)} MT` : '–'}</text>
-                    </g>
-                  );
-                })}
-                <text x="150" y={bars.length * 28 + 24} fontSize="11" fill="#64748b">0</text>
-                <text x="710" y={bars.length * 28 + 24} fontSize="11" fill="#64748b" textAnchor="end">{mtf(maxAll)} MT</text>
-              </svg>
-              <div className="flex gap-4 small" style={{ marginTop: 4 }}>
-                <span><span style={{ display: 'inline-block', width: 12, height: 12, background: '#16a34a', borderRadius: 2 }} /> {tr(lang, 'Done', 'हुआ')}</span>
-                <span><span style={{ display: 'inline-block', width: 12, height: 12, background: '#f59e0b', borderRadius: 2 }} /> {tr(lang, 'Pending', 'बाकी')}</span>
+            )}
+            {/* User 05-12-2026: the three charts side by side in one row. */}
+            <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(340px,1fr))', gap: 12, marginBottom: 12 }}>
+              <Card title={`${tr(lang, 'Share by order', 'ऑर्डर वार हिस्सा')} · ${mtf(total)} MT · ${asOn}`} icon="order">
+                {pie(progress.map((o) => ({ label: o.poNumber, kg: o.bomKg, href: `/orders/${o.orderId}` })), tr(lang, 'Others', 'अन्य'))}
+              </Card>
+              <Card title={tr(lang, 'Share by section', 'सेक्शन वार हिस्सा')} icon="stock">
+                {secShare.length ? pie(secShare.map((x) => ({ label: x.section, kg: x.kg })), tr(lang, 'Other sections', 'अन्य सेक्शन')) : <span className="small muted">–</span>}
+              </Card>
+              <Card title={`${tr(lang, 'Stage-wise tonnage', 'स्टेज वार टन')} · ${mtf(fabTotal)} MT ${tr(lang, 'fabricated', 'फैब्रिकेटेड')}`} icon="plan">
+                <svg width="100%" height={bars.length * 24 + 24} viewBox={`0 0 600 ${bars.length * 24 + 24}`} role="img" aria-label="Tonnage reached per stage against the total fabricated BOM">
+                  {bars.map((b, n) => {
+                    const y = n * 24 + 2;
+                    return (
+                      <a key={b.label} href={`/receive?home=summary&sb=${encodeURIComponent(b.label)}#stage-breakup`}>
+                        <text x="104" y={y + 13} textAnchor="end" fontSize="11" fill={sb === b.label ? '#0f172a' : '#334155'} fontWeight={sb === b.label ? 700 : 400}>{b.label}</text>
+                        <rect x="110" y={y} width="380" height="17" fill="#e2e8f0" />
+                        {b.needed && <rect x="110" y={y} width={W(b.done)} height="17" fill="#16a34a"><title>{`${b.label}: done ${mtf(b.done)} MT`}</title></rect>}
+                        {b.needed && b.stockKg > 0 && <rect x={110 + W(b.done)} y={y} width={W(b.stockKg)} height="17" fill="#60a5fa"><title>{`${b.label}: from stock ${mtf(b.stockKg)} MT`}</title></rect>}
+                        <text x="496" y={y + 13} fontSize="10.5" fill="#475569">{b.pendingLimits && !b.needed ? 'Limits pending approval' : b.needed ? `${mtf(b.done)} / ${mtf(fabTotal)} MT` : '–'}</text>
+                      </a>
+                    );
+                  })}
+                </svg>
+                <div className="flex flex-wrap gap-3 small" style={{ marginTop: 4 }}>
+                  <span><span style={{ display: 'inline-block', width: 12, height: 12, background: '#16a34a', borderRadius: 2 }} /> {tr(lang, 'Done', 'हुआ')}</span>
+                  <span><span style={{ display: 'inline-block', width: 12, height: 12, background: '#60a5fa', borderRadius: 2 }} /> {tr(lang, 'Covered from stock', 'स्टॉक से')}</span>
+                  <span><span style={{ display: 'inline-block', width: 12, height: 12, background: '#e2e8f0', borderRadius: 2 }} /> {tr(lang, 'Pending', 'बाकी')}</span>
+                </div>
+                <p className="small muted" style={{ margin: '6px 0 0' }}>{tr(lang, 'Every row against the total fabricated BOM weight of the open orders (bought-outs apart). A stage counts what has reached at least that stage (dispatched / galvanised material counts as cut, holed, welded, marked). Click a bar for the order-wise break-up.', 'हर लाइन कुल फैब्रिकेटेड BOM पर; बार दबाएँ = ऑर्डर वार।')}</p>
+              </Card>
+            </div>
+            {sb && (
+              <div id="stage-breakup">
+              <Card title={`${sb} – ${tr(lang, 'order-wise', 'ऑर्डर वार')}`} icon="order">
+                <Tbl
+                  head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Due', 'देय'), tr(lang, 'Fabricated MT', 'फैब MT'), tr(lang, 'Done MT', 'हुआ MT'), tr(lang, 'Balance MT', 'बाकी MT'), '%']}
+                  rows={breakup.map(({ o, st }) => [mgmt ? <Link key="o" className="lnk" href={`/orders/${o.orderId}`}>{o.poNumber}</Link> : o.poNumber, o.deliveryDue ? o.deliveryDue.split('-').reverse().join('-') : '–', mtf(o.fabKg), mtf(st.doneKg), mtf(Math.max(0, o.fabKg - st.doneKg)), st.pct >= 0 ? `${st.pct}%` : '–'])}
+                  empty={tr(lang, 'No order needs this stage.', 'किसी ऑर्डर में यह स्टेज नहीं।')}
+                />
+                <p className="small muted" style={{ margin: '6px 0 0' }}><Link className="lnk" href="/receive?home=summary">{tr(lang, 'Close', 'बंद')}</Link></p>
+              </Card>
               </div>
-              <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Per stage: done = BOM tonnage × the order\'s % at that stage, over the orders where the stage applies; pending = the rest.', 'हर स्टेज: हुआ = BOM टन × %; बाकी = शेष।')}</p>
-            </Card>
+            )}
           </>
         );
       })()}
@@ -612,14 +647,29 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
                 <div className="flex flex-wrap items-center gap-2" style={{ marginBottom: 4 }}>
                   {mgmt ? <Link className="lnk" href={`/orders/${o.orderId}`}><b>{o.poNumber}</b></Link> : <b>{o.poNumber}</b>}
                   {o.client && <span className="small muted">{o.client}</span>}
+                  {o.boughtOut.lines > 0 && <span className="small muted">· {tr(lang, `Bought-outs: ${o.boughtOut.ready ?? '–'} of ${o.boughtOut.lines} ready`, `बॉट-आउट: ${o.boughtOut.lines} में ${o.boughtOut.ready ?? '–'} तैयार`)}</span>}
+                  <span className="flex-1" />
+                  {/* User 05-12-2026: factory manager closes / short-closes – management approves (bulk approval on the approvals page). */}
+                  <details>
+                    <summary className="small" style={{ cursor: 'pointer', color: 'var(--muted)' }}>{tr(lang, 'Close / short-close', 'बंद / शॉर्ट-क्लोज़')}</summary>
+                    <form action={orderCloseRequestForm} className="flex flex-wrap gap-1" style={{ marginTop: 4 }}>
+                      <input type="hidden" name="_back" value="/receive?home=summary" />
+                      <input type="hidden" name="orderId" value={o.orderId} />
+                      <input type="hidden" name="poNumber" value={o.poNumber} />
+                      <select name="action" defaultValue="CLOSE" className={field}><option value="CLOSE">{tr(lang, 'Close (complete)', 'बंद (पूरा)')}</option><option value="SHORT_CLOSE">{tr(lang, 'Short-close', 'शॉर्ट-क्लोज़')}</option></select>
+                      <input name="note" required minLength={5} placeholder={tr(lang, 'Reason', 'कारण')} className={`${field} w-48`} />
+                      <button className={btn}>{tr(lang, 'Send for approval', 'मंज़ूरी के लिए भेजें')}</button>
+                    </form>
+                  </details>
                 </div>
                 <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(78px,1fr))', gap: 6 }}>
                   {o.stages.map((s) => (
-                    <div key={s.label}>
-                      <div className="small muted">{tr(lang, s.label, s.label)} {s.pct >= 0 ? `${s.pct}%` : '–'}</div>
+                    <div key={s.label} title={s.text}>
+                      <div className="small muted">{tr(lang, s.label, s.label)} {s.pct >= 0 ? `${s.pct}%` : s.pct === -2 ? '' : '–'}</div>
                       <div style={{ height: 8, background: '#e2e8f0', borderRadius: 4 }}>
                         <div style={{ width: `${Math.max(0, s.pct)}%`, height: 8, borderRadius: 4, background: s.pct >= 100 ? 'var(--ok)' : s.pct > 0 ? 'var(--accent)' : 'transparent' }} />
                       </div>
+                      {s.text && <div className="text-[10px] leading-tight text-slate-500">{s.text}</div>}
                     </div>
                   ))}
                 </div>
@@ -627,6 +677,26 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
             ))}
           </div>
           <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Flow: BOM (validated = 100, draft = 50) → Indent (issued ÷ indented kg) → Material inward (received ÷ indented kg) → production stages (pcs done ÷ BOM pcs of the marks through the stage) → Galvanising, Inspection, DI, Dispatch (pcs ÷ BOM pcs) → Testing (weekly lots passed ÷ lots). – = not applicable / no data. Orders open from here only for management.', 'BOM → इंडेंट → माल आया → उत्पादन → गैल्वनाइजिंग → टेस्ट → इंस्पेक्शन → DI → डिस्पैच।')}</p>
+        </Card>
+      )}
+      {home === 'summary' && closed.length > 0 && (
+        <Card title={`${tr(lang, 'Closed orders – reopen for rework', 'बंद ऑर्डर – रीवर्क के लिए खोलें')} · ${closed.length}`} icon="order">
+          <Tbl
+            head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Status', 'स्थिति'), tr(lang, 'Closed on', 'कब'), '']}
+            rows={closed.map((c) => [
+              c.poNumber,
+              c.cancelStatus === 'SHORT_CLOSED' ? tr(lang, 'Short-closed', 'शॉर्ट-क्लोज़') : tr(lang, 'Closed', 'बंद'),
+              c.cancelDate ? c.cancelDate.toISOString().slice(0, 10).split('-').reverse().join('-') : '–',
+              <form key="r" action={orderCloseRequestForm} className="flex gap-1">
+                <input type="hidden" name="_back" value="/receive?home=summary" />
+                <input type="hidden" name="orderId" value={c.id} />
+                <input type="hidden" name="poNumber" value={c.poNumber} />
+                <input type="hidden" name="action" value="REOPEN" />
+                <input name="note" required minLength={5} placeholder={tr(lang, 'Rework reason', 'रीवर्क कारण')} className={`${field} w-48`} />
+                <button className={btn}>{tr(lang, 'Reopen – send for approval', 'खोलें – मंज़ूरी')}</button>
+              </form>,
+            ])}
+          />
         </Card>
       )}
       {home === 'summary' && (

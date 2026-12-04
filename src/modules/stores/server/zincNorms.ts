@@ -12,7 +12,7 @@ import { approvedSlabs, slabsToEnd, zincCalc, zincSentCheck, zincWithGalvaniser,
 const ymd = (d: Date | string | null) => (d ? (typeof d === 'string' ? d.slice(0, 10) : d.toISOString().slice(0, 10)) : null);
 const n = (v: unknown) => (v === null || v === undefined ? null : Number(v));
 
-type Raw = { id: number; party_id: number | null; party: string | null; thk_from_mm: unknown; thk_to_mm: unknown; zinc_pct: unknown; min_dft_um: unknown; effective_from: Date; effective_to: Date | null; note: string | null; status: string; approved_by: string | null; approved_at: Date | null };
+type Raw = { id: number; party_id: number | null; party: string | null; tol_pct?: unknown; thk_from_mm: unknown; thk_to_mm: unknown; zinc_pct: unknown; min_dft_um: unknown; effective_from: Date; effective_to: Date | null; note: string | null; status: string; approved_by: string | null; approved_at: Date | null };
 const toSlab = (r: Raw): ZincSlab => ({
   id: r.id,
   partyId: r.party_id,
@@ -21,6 +21,7 @@ const toSlab = (r: Raw): ZincSlab => ({
   thkToMm: n(r.thk_to_mm),
   zincPct: Number(r.zinc_pct),
   minCoatingUm: n(r.min_dft_um),
+  tolPct: r.tol_pct === undefined ? null : n(r.tol_pct),
   effectiveFrom: ymd(r.effective_from)!,
   effectiveTo: ymd(r.effective_to),
   note: r.note,
@@ -32,7 +33,7 @@ const toSlab = (r: Raw): ZincSlab => ({
 export async function zincSlabs(): Promise<{ slabs: ZincSlab[]; setUp: boolean; galvanisers: { id: number; name: string }[] }> {
   const galvanisers = await prisma.partyMaster.findMany({ where: { vendorCode: { not: null }, vendorTypes: { has: 'GALVANISER' } }, select: { id: true, name: true }, orderBy: { name: 'asc' } }).catch(() => []);
   try {
-    const rows = await prisma.$queryRaw<Raw[]>(Prisma.sql`SELECT z.id, z.party_id, p.name AS party, z.thk_from_mm, z.thk_to_mm, z.zinc_pct, z.min_dft_um, z.effective_from, z.effective_to, z.note, z.status, z.approved_by, z.approved_at
+    const rows = await prisma.$queryRaw<Raw[]>(Prisma.sql`SELECT z.id, z.party_id, p.name AS party, to_jsonb(z) -> 'tol_pct' AS tol_pct, z.thk_from_mm, z.thk_to_mm, z.zinc_pct, z.min_dft_um, z.effective_from, z.effective_to, z.note, z.status, z.approved_by, z.approved_at
       FROM galv_zinc_norms z LEFT JOIN party_master p ON p.id = z.party_id ORDER BY p.name NULLS LAST, z.thk_from_mm, z.effective_from DESC`);
     return { slabs: rows.map(toSlab), setUp: true, galvanisers };
   } catch {
@@ -69,9 +70,11 @@ export async function addZincSlab(i: Record<string, unknown>, user: AuthUser): P
   const eff = String(i.effectiveFrom ?? '');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(eff)) throw new UserError('Effective from is needed.');
   const note = String(i.note ?? '').trim().slice(0, 200) || null;
+  const tol = num(i.tolPct, 'Zinc tolerance ± %', 0, 50, false) ?? 2;
   try {
     const [r] = await prisma.$queryRaw<{ id: number }[]>(Prisma.sql`INSERT INTO galv_zinc_norms (party_id, thk_from_mm, thk_to_mm, zinc_pct, min_dft_um, effective_from, note, status, updated_by_name)
       VALUES (${partyId}, ${from}, ${to}, ${pct}, ${um}, ${eff}::date, ${note}, 'PENDING', ${user.name}) RETURNING id`);
+    await prisma.$executeRaw(Prisma.sql`UPDATE galv_zinc_norms SET tol_pct = ${tol} WHERE id = ${r.id}`).catch(() => 0);
     await prisma.editLog.create({ data: { tableName: 'galv_zinc_norms', recordId: r.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ partyId, from, to, pct, um, eff, note, status: 'PENDING' }), ...auditUser(user) } });
   } catch (e) {
     if (e instanceof UserError) throw e;
@@ -132,14 +135,17 @@ export async function lotZinc(challanId: number): Promise<LotZinc | null> {
     prisma.galvChallanExt.findUnique({ where: { challanId }, select: { zincSentKg: true } }),
     snapshotOf(challanId),
     zincSlabs(),
-    import('@/modules/tmpl/server/settings').then((m) => m.getTmplSettings()).then((s) => s.zincNormTolPct).catch(() => 2),
+    Promise.resolve(2),
     import('@/modules/registers/server/galvLots').then((m) => m.galvOverview(false)).catch(() => null),
   ]);
   const party = c.vendorId ? ((await prisma.partyMaster.findUnique({ where: { id: c.vendorId }, select: { name: true } }))?.name ?? c.jobWorker) : c.jobWorker;
+  // Tolerance: the galvaniser's approved slab (default ±2 %, user 05-12-2026).
+  const ap = approvedSlabs(slabs, c.vendorId, ymd(c.challanDate)!);
+  const tolG = ap.map((x) => x.tolPct).find((x) => x !== null && x !== undefined) ?? tol;
   const calc = snap ?? zincCalc(items.map((i) => ({ size: i.size, markNo: i.markNo, pieces: i.pieces, weightKg: i.weightKg === null ? null : Number(i.weightKg) })), approvedSlabs(slabs, c.vendorId, ymd(c.challanDate)!), party);
   const sent = ext?.zincSentKg === null || ext?.zincSentKg === undefined ? null : Number(ext.zincSentKg);
   const bal = ov?.balances.find((b) => (c.vendorId !== null ? b.partyId === c.vendorId : b.party === party)) ?? null;
-  return { ...calc, fromSnapshot: !!snap, galvaniser: party, sentKg: sent, check: zincSentCheck(sent, calc.zincKg || null, tol), tolPct: tol, withGalvaniser: zincWithGalvaniser(bal) };
+  return { ...calc, fromSnapshot: !!snap, galvaniser: party, sentKg: sent, check: zincSentCheck(sent, calc.zincKg || null, tolG), tolPct: tolG, withGalvaniser: zincWithGalvaniser(bal) };
 }
 
 /** Keep the norm version on the lot and flag zinc short / excess beyond the tolerance to Admin (Flags to Puja). */

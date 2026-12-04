@@ -106,6 +106,16 @@ async function apply(type: RequestType, orderId: number | null, p: Record<string
     case 'ORDER_CANCEL':
       await cancelOrder(oid, { reason: String(p.reason ?? ''), replacedByPo: String(p.replacedByPo ?? ''), cancelDate: String(p.cancelDate ?? new Date().toISOString().slice(0, 10)), note: `Requested by Production: ${String(p.note ?? '')} – ${remark}`.slice(0, 1000), file: null }, admin);
       return 'Order cancelled.';
+    case 'ORDER_CLOSE': {
+      const action = String(p.action ?? '');
+      const o = await prisma.order.findUnique({ where: { id: oid }, select: { cancelStatus: true, poNumber: true } });
+      if (!o) throw new UserError('Order not found.');
+      const next = action === 'REOPEN' ? null : action === 'SHORT_CLOSE' ? 'SHORT_CLOSED' : 'CLOSED';
+      if (action === 'REOPEN' && !o.cancelStatus) return `${o.poNumber} is already open.`;
+      await prisma.order.update({ where: { id: oid }, data: { cancelStatus: next, cancelNote: `${action === 'REOPEN' ? 'Reopened for rework' : action === 'SHORT_CLOSE' ? 'Short-closed' : 'Closed'}: ${String(p.note ?? '')} – approved: ${remark}`.slice(0, 1000), cancelDate: action === 'REOPEN' ? null : new Date(), cancelledByName: action === 'REOPEN' ? null : admin.name } });
+      await prisma.editLog.create({ data: { tableName: 'orders', recordId: oid, fieldName: 'cancel_status', oldValue: o.cancelStatus, newValue: next ?? 'OPEN (reopened for rework)', ...auditUser(admin) } });
+      return `${o.poNumber}: ${action === 'REOPEN' ? 'reopened for rework' : action === 'SHORT_CLOSE' ? 'short-closed' : 'closed'}.`;
+    }
     case 'QTY_CUT':
       await setCancelledMt(oid, p.mt, `Approved request: ${remark}`, admin);
       return `Cancelled qty set to ${String(p.mt)} MT.`;

@@ -1,7 +1,7 @@
 // Production approval requests (Puja 28-11-2026, Satya's Production role): the approvals that stay with
 // Admin; Production can only request them. Pure: types, labels and payload validation.
 
-export const REQUEST_TYPES = ['LOT_DECISION', 'NOT_TO_BE_CUT', 'REPLAN', 'SECTION_SUBSTITUTION', 'ORDER_CANCEL', 'QTY_CUT', 'PLAN_SETTINGS', 'MACHINE_CAPACITY', 'INSTRUMENT_ADD', 'STOCK_REASSIGN', 'STOCK_ALLOCATION', 'STOCK_SCRAP', 'STOCK_ASSIGN'] as const;
+export const REQUEST_TYPES = ['LOT_DECISION', 'NOT_TO_BE_CUT', 'REPLAN', 'SECTION_SUBSTITUTION', 'ORDER_CANCEL', 'QTY_CUT', 'PLAN_SETTINGS', 'MACHINE_CAPACITY', 'INSTRUMENT_ADD', 'STOCK_REASSIGN', 'STOCK_ALLOCATION', 'STOCK_SCRAP', 'STOCK_ASSIGN', 'ORDER_CLOSE'] as const;
 export type RequestType = (typeof REQUEST_TYPES)[number];
 
 export const REQUEST_LABELS: Record<RequestType, string> = {
@@ -20,6 +20,8 @@ export const REQUEST_LABELS: Record<RequestType, string> = {
   // Stock mail 01-12-2026 19:45: "Cut – not assigned" pieces are scrapped only with Puja's approval.
   STOCK_SCRAP: 'Stock out: scrap / rusted / physically not available',
   STOCK_ASSIGN: 'Assign free / unassigned stock to an order',
+  // User 05-12-2026: factory manager closes / short-closes an order, or reopens a closed one for rework – management approves.
+  ORDER_CLOSE: 'Close / short-close / reopen an order',
 };
 
 export const REQUEST_STATUS = ['PENDING', 'APPROVED', 'REJECTED', 'WITHDRAWN', 'FAILED'] as const;
@@ -49,6 +51,9 @@ export function payloadProblem(type: RequestType, p: P, orderId: number | null):
       return null;
     case 'ORDER_CANCEL':
       if (!txt(p.reason)) return 'Choose the cancellation reason.';
+      return null;
+    case 'ORDER_CLOSE':
+      if (!['CLOSE', 'SHORT_CLOSE', 'REOPEN'].includes(txt(p.action))) return 'Choose close, short-close or reopen.';
       return null;
     case 'QTY_CUT': {
       const mt = Number(p.mt);
@@ -94,6 +99,8 @@ export function requestSummary(type: RequestType, p: P): string {
       return `${txt(p.markNo)}: ${txt(p.fromSection)} → ${txt(p.toSection)}`;
     case 'ORDER_CANCEL':
       return `Cancel order (${txt(p.reason)})`;
+    case 'ORDER_CLOSE':
+      return `${txt(p.action) === 'CLOSE' ? 'Close' : txt(p.action) === 'SHORT_CLOSE' ? 'Short-close' : 'Reopen (rework)'} order ${txt(p.poNumber)}`.slice(0, 300);
     case 'QTY_CUT':
       return `Set cancelled (not to be supplied) qty to ${txt(p.mt)} MT`;
     case 'STOCK_REASSIGN':
