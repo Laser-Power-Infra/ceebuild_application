@@ -7,12 +7,14 @@ import { inspectionReadyOrders, type ReadyOrderRow } from '@/modules/inspection/
 import { labLots, qapMillTcFlags, type LotView } from '@/modules/qa/server/labLots';
 import { readAllTcsForm, saveLabSampleForm, setQapMillTcForm } from '@/app/actions/stores';
 import { Msg } from '@/modules/stores/ui/kit';
+import { EntryLog } from '@/components/hub/EntryLog';
+import { inspectionLog } from '@/modules/registers/server/entryLogs';
 import { Screen, PageHead, Card, Tbl, Chip, Lnk } from '@/components/hub/ui';
 
 export const metadata = { title: 'Inspection · Ceebuild' };
 export const dynamic = 'force-dynamic';
 
-type View = 'offer' | 'tc' | 'qap' | 'report' | 'chem' | 'mech' | 'calibration';
+type View = 'offer' | 'tc' | 'qap' | 'report' | 'chem' | 'mech' | 'calibration' | 'log';
 const VIEWS: { key: View; en: string; hi: string }[] = [
   { key: 'offer', en: 'Inspection offer', hi: 'इंस्पेक्शन ऑफर' },
   { key: 'tc', en: 'Internal TC', hi: 'इंटरनल TC' },
@@ -21,6 +23,7 @@ const VIEWS: { key: View; en: string; hi: string }[] = [
   { key: 'chem', en: 'Chemical tests', hi: 'केमिकल टेस्ट' },
   { key: 'mech', en: 'Mechanical tests', hi: 'मैकेनिकल टेस्ट' },
   { key: 'calibration', en: 'Calibration reports', hi: 'कैलिब्रेशन रिपोर्ट' },
+  { key: 'log', en: 'Entries log', hi: 'एंट्री लॉग' },
 ];
 const DONE = ['CANCELLED', 'CLOSED', 'ACCEPTED', 'REJECTED'];
 
@@ -43,6 +46,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
     labLots('MECH').catch(() => null),
   ]);
   const tests = view === 'chem' ? chem : view === 'mech' ? mech : null;
+  const inspLog = view === 'log' ? await inspectionLog().catch(() => []) : [];
   const millTc = view === 'qap' ? await qapMillTcFlags().catch(() => new Map<number, boolean>()) : new Map<number, boolean>();
   const pendingTests = (t: typeof chem) => (t ? t.lots.filter((l) => l.status !== 'PASS').length : 0);
   const today = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
@@ -60,8 +64,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
     chem: pendingTests(chem),
     mech: pendingTests(mech),
     calibration: calDue.length,
+    log: inspLog.length,
   };
-  const pending: Record<View, string> = { offer: 'orders ready', tc: 'to annex', qap: 'on file', report: 'calls open', chem: 'lots open / failed', mech: 'lots open / failed', calibration: 'due / expired' };
+  const pending: Record<View, string> = { offer: 'orders ready', tc: 'to annex', qap: 'on file', report: 'calls open', log: 'call lines', chem: 'lots open / failed', mech: 'lots open / failed', calibration: 'due / expired' };
 
   return (
     <Screen>
@@ -298,6 +303,12 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
           </Card>
         );
       })()}
+
+      {view === 'log' && (
+        <Card icon="qc" title={tr(lang, 'Entries done and what the app mapped them to – inspection', 'इंस्पेक्शन एंट्री लॉग')}>
+          <EntryLog rows={inspLog} admin={false} />
+        </Card>
+      )}
 
       {view === 'calibration' && (
         <Card icon="qc" title={`${tr(lang, 'Calibration reports (F-09)', 'कैलिब्रेशन रिपोर्ट')} · ${instruments.length}`} right={<Link className="lnk small" href="/quality/lab">{tr(lang, 'Instruments', 'इंस्ट्रूमेंट')} →</Link>}>

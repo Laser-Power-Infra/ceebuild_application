@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Entry logs: galvanising, job work, inspection
+
+- Same columns, filters, count and sorting as the production log on /factory/galvanising (OUT / IN challan lines, section / length / kg from the BOM mark), /production/outside (job-work challan lines with card, check and rejects) and Inspection → Entries log (call lines with inspected / accepted / rework).
+
 ## 2026-12-05 – Entry logs (production, receipts): full columns, filters, sort, Map now, trial-entry delete; migration runbook
 
 - Production stages "Entries done and what the app mapped them to" and Purchase entry → Received (history): one row per entry – When, By, Order, Section, Length, Mark / part code, Stage, Pcs, Kg, Card no., Auto-mapped to, Sample / remark, Status; never blank (red "Not mapped"); filters in one row (dates, order, section, mark / part, stage, entered by, status, search) with "x of y entries · pcs · kg"; headers re-sort, newest first. To-be-mapped rows: [Map now] (order → part / mark, logged). Admin: Delete trial entry (typed pcs, stage quantities reversed, kept in the audit log; card cutting entries refused).
