@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Summary: section-wise pie and stage-wise tonnage chart
+
+- Summary: second pie = each section's share of the BOM weight in hand; stage chart = horizontal bars per stage (BOM → … → Dispatch), tonnage on x, green done / amber pending.
+
 ## 2026-12-05 – Summary: order flow progress + share of orders pie
 
 - Factory entry → Summary: each order's progress in flow order BOM → Indent → Material inward → Cutting / Holing / Bending / Welding / Marking → Galvanising → Testing → Inspection → DI → Dispatch (% of the order's BOM); pie of each order's share of the total orders in hand (BOM weight) as on date.

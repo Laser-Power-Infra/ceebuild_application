@@ -1603,3 +1603,14 @@ export async function orderStageProgress(): Promise<{ orderId: number; poNumber:
   }
   return out;
 }
+
+/** Section-wise share of the BOM weight of all open orders (Summary pie, user 05-12-2026). */
+export async function sectionShare(): Promise<{ section: string; kg: number }[]> {
+  const rows = await prisma.$queryRaw<{ section: string; kg: number }[]>(sql`SELECT coalesce(m.label, p.section_key, p.section, '–') AS section, sum(coalesce(p.unit_wt_kg, 0) * coalesce(p.total_qty, 0))::float AS kg
+    FROM (SELECT DISTINCT ON (order_id) order_id, id FROM bom_uploads ORDER BY order_id, id DESC) u
+    JOIN orders o ON o.id = u.order_id AND o.cancel_status IS NULL
+    JOIN bom_pieces p ON p.upload_id = u.id
+    LEFT JOIN section_master m ON m.section_key = p.section_key
+    GROUP BY 1 HAVING sum(coalesce(p.unit_wt_kg, 0) * coalesce(p.total_qty, 0)) > 0 ORDER BY 2 DESC`).catch(() => []);
+  return rows.map((r) => ({ section: r.section, kg: Math.round(r.kg) }));
+}

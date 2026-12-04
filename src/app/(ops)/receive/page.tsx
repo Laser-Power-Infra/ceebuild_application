@@ -9,7 +9,7 @@ import { recentReceipts, tcPendingReceipts, vendorsWithOpenPo } from '@/modules/
 import { getNotifySettings } from '@/modules/vendor/server/master';
 import { savePurchaseEntryForm } from '@/app/actions/stores';
 import { orderIndentStatus } from '@/modules/drawingmap/server/validation';
-import { entryLines, orderStageProgress, recentStageEntries, stageSummary } from '@/modules/production/server/dailyPlan';
+import { entryLines, orderStageProgress, sectionShare, recentStageEntries, stageSummary } from '@/modules/production/server/dailyPlan';
 import { addFactoryPersonForm, addFoundStockForm, physicalCountForm, saveStageEntryForm, setDutiesForm, stockOutForm } from '@/app/actions/stores';
 import { factoryPeople, missingEntries, whoEnteredWhat } from '@/modules/satya/server/access';
 import { getJobCard, machineTiles } from '@/modules/factory/server/maintenance';
@@ -62,6 +62,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
   const stageLines = home === 'production' ? await entryLines({ operations: stage.ops }).catch(() => []) : [];
   const stageEntries = home === 'production' ? await recentStageEntries(stage.ops, 40).catch(() => []) : [];
   const progress = home === 'summary' ? await orderStageProgress().catch(() => []) : [];
+  const secShare = home === 'summary' ? await sectionShare().catch(() => []) : [];
   const barUse = home === 'stock' && sp.stage === 'used' ? await barsUsedByEntries(false, null).catch(() => []) : [];
   const summary = home === 'summary' ? await stageSummary(STAGES.map((x) => ({ key: x.key, label: tr(lang, x.en, x.hi), ops: x.ops }))).catch(() => []) : [];
   // User 05-12-2026: "Who entered what" shows each user only their own entries; Admin sees everyone.
@@ -509,42 +510,98 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
         </>
       )}
       {home === 'summary' && progress.length > 0 && (() => {
-        // User 05-12-2026: each order's share of the total orders in hand as on date (by BOM weight – no money here).
+        // User 05-12-2026: share of each order and of each section in the orders in hand (BOM weight – no money here),
+        // and per stage the tonnage done vs pending (horizontal bars, stage on y, tonnage on x).
+        const asOn = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10).split('-').reverse().join('-');
         const total = progress.reduce((t, o) => t + o.bomKg, 0);
-        const sorted = [...progress].filter((o) => o.bomKg > 0).sort((a, b) => b.bomKg - a.bomKg);
-        const top = sorted.slice(0, 9);
-        const rest = sorted.slice(9).reduce((t, o) => t + o.bomKg, 0);
-        const slices = [...top.map((o) => ({ label: o.poNumber, kg: o.bomKg, id: o.orderId as number | null })), ...(rest ? [{ label: tr(lang, `Others (${sorted.length - 9})`, 'अन्य'), kg: rest, id: null }] : [])];
+        const mtf = (kg: number) => (kg / 1000).toLocaleString('en-IN', { maximumFractionDigits: 1 });
         const COLORS = ['#2563eb', '#16a34a', '#d97706', '#dc2626', '#7c3aed', '#0891b2', '#db2777', '#65a30d', '#ea580c', '#64748b'];
-        let a0 = -Math.PI / 2;
-        const arcs = slices.map((sl, n) => {
-          const frac = total ? sl.kg / total : 0;
-          const a1 = a0 + frac * 2 * Math.PI;
-          const big = a1 - a0 > Math.PI ? 1 : 0;
-          const [x0, y0, x1, y1] = [100 + 90 * Math.cos(a0), 100 + 90 * Math.sin(a0), 100 + 90 * Math.cos(a1), 100 + 90 * Math.sin(a1)];
-          const d = frac >= 0.9999 ? 'M 100 10 A 90 90 0 1 1 99.99 10 Z' : `M 100 100 L ${x0.toFixed(2)} ${y0.toFixed(2)} A 90 90 0 ${big} 1 ${x1.toFixed(2)} ${y1.toFixed(2)} Z`;
-          a0 = a1;
-          return { ...sl, d, color: COLORS[n % COLORS.length], pct: Math.round(frac * 1000) / 10 };
-        });
-        return (
-          <Card title={`${tr(lang, 'Share of orders in hand', 'हाथ में ऑर्डर का हिस्सा')} · ${(total / 1000).toLocaleString('en-IN', { maximumFractionDigits: 1 })} MT ${tr(lang, 'as on', 'तारीख')} ${new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10).split('-').reverse().join('-')}`} icon="order">
-            <div className="flex flex-wrap items-center gap-6">
-              <svg width="200" height="200" viewBox="0 0 200 200" role="img" aria-label="Share of each order in the total orders in hand">
+        const pie = (items: { label: string; kg: number; href?: string | null }[], othersLabel: string) => {
+          const sorted = items.filter((x) => x.kg > 0).sort((a, b) => b.kg - a.kg);
+          const sum = sorted.reduce((t, x) => t + x.kg, 0);
+          const top = sorted.slice(0, 9);
+          const rest = sorted.slice(9).reduce((t, x) => t + x.kg, 0);
+          const sl = [...top, ...(rest ? [{ label: `${othersLabel} (${sorted.length - 9})`, kg: rest, href: null }] : [])];
+          let a0 = -Math.PI / 2;
+          const arcs = sl.map((x, n) => {
+            const frac = sum ? x.kg / sum : 0;
+            const a1 = a0 + frac * 2 * Math.PI;
+            const big = a1 - a0 > Math.PI ? 1 : 0;
+            const d = frac >= 0.9999 ? 'M 100 10 A 90 90 0 1 1 99.99 10 Z' : `M 100 100 L ${(100 + 90 * Math.cos(a0)).toFixed(2)} ${(100 + 90 * Math.sin(a0)).toFixed(2)} A 90 90 0 ${big} 1 ${(100 + 90 * Math.cos(a1)).toFixed(2)} ${(100 + 90 * Math.sin(a1)).toFixed(2)} Z`;
+            a0 = a1;
+            return { ...x, d, color: COLORS[n % COLORS.length], pct: Math.round(frac * 1000) / 10 };
+          });
+          return (
+            <div className="flex flex-wrap items-center gap-4">
+              <svg width="180" height="180" viewBox="0 0 200 200" role="img">
                 {arcs.map((x) => <path key={x.label} d={x.d} fill={x.color} stroke="#fff" strokeWidth="1"><title>{`${x.label}: ${x.pct}%`}</title></path>)}
               </svg>
-              <div className="grid" style={{ gap: 4 }}>
+              <div className="grid" style={{ gap: 3 }}>
                 {arcs.map((x) => (
                   <div key={x.label} className="flex items-center gap-2 text-sm">
                     <span style={{ width: 12, height: 12, background: x.color, borderRadius: 2, display: 'inline-block' }} />
-                    {mgmt && x.id ? <Link className="lnk" href={`/orders/${x.id}`}>{x.label}</Link> : <span>{x.label}</span>}
+                    {mgmt && x.href ? <Link className="lnk" href={x.href}>{x.label}</Link> : <span>{x.label}</span>}
                     <b>{x.pct}%</b>
-                    <span className="small muted">{(x.kg / 1000).toLocaleString('en-IN', { maximumFractionDigits: 2 })} MT</span>
+                    <span className="small muted">{mtf(x.kg)} MT</span>
                   </div>
                 ))}
               </div>
             </div>
-            <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Share = order BOM weight ÷ total BOM weight of all open orders.', 'हिस्सा = ऑर्डर BOM वज़न ÷ कुल।')}</p>
-          </Card>
+          );
+        };
+        // Stage tonnage: done = Σ BOM kg × stage % over the orders where the stage applies; pending = the rest.
+        const labels = progress[0]?.stages.map((x) => x.label) ?? [];
+        const bars = labels.map((label) => {
+          let all = 0;
+          let done = 0;
+          for (const o of progress) {
+            const st = o.stages.find((x) => x.label === label);
+            if (!st || st.pct < 0) continue;
+            all += o.bomKg;
+            done += (o.bomKg * st.pct) / 100;
+          }
+          return { label, done, pending: Math.max(0, all - done), all };
+        });
+        const maxAll = Math.max(1, ...bars.map((b) => b.all));
+        return (
+          <>
+            <Card title={`${tr(lang, 'Orders in hand – share', 'हाथ में ऑर्डर – हिस्सा')} · ${mtf(total)} MT ${tr(lang, 'as on', 'तारीख')} ${asOn}`} icon="order">
+              <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(320px,1fr))', gap: 16 }}>
+                <div>
+                  <div className="small" style={{ fontWeight: 700, marginBottom: 4 }}>{tr(lang, 'By order', 'ऑर्डर वार')}</div>
+                  {pie(progress.map((o) => ({ label: o.poNumber, kg: o.bomKg, href: `/orders/${o.orderId}` })), tr(lang, 'Others', 'अन्य'))}
+                </div>
+                <div>
+                  <div className="small" style={{ fontWeight: 700, marginBottom: 4 }}>{tr(lang, 'By section', 'सेक्शन वार')}</div>
+                  {secShare.length ? pie(secShare.map((x) => ({ label: x.section, kg: x.kg })), tr(lang, 'Other sections', 'अन्य सेक्शन')) : <span className="small muted">–</span>}
+                </div>
+              </div>
+              <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Share = BOM weight ÷ total BOM weight of all open orders.', 'हिस्सा = BOM वज़न ÷ कुल।')}</p>
+            </Card>
+            <Card title={tr(lang, 'Stage-wise tonnage – done vs pending', 'स्टेज वार टन – हुआ बनाम बाकी')} icon="plan">
+              <svg width="100%" height={bars.length * 28 + 30} viewBox={`0 0 760 ${bars.length * 28 + 30}`} role="img" aria-label="Tonnage done and pending per stage">
+                {bars.map((b, n) => {
+                  const y = n * 28 + 4;
+                  const w = (v: number) => (560 * v) / maxAll;
+                  return (
+                    <g key={b.label}>
+                      <text x="140" y={y + 15} textAnchor="end" fontSize="12" fill="#334155">{b.label}</text>
+                      <rect x="150" y={y} width={w(b.done)} height="20" fill="#16a34a"><title>{`${b.label}: done ${mtf(b.done)} MT`}</title></rect>
+                      <rect x={150 + w(b.done)} y={y} width={w(b.pending)} height="20" fill="#f59e0b"><title>{`${b.label}: pending ${mtf(b.pending)} MT`}</title></rect>
+                      <text x={155 + w(b.all)} y={y + 15} fontSize="11" fill="#475569">{b.all ? `${mtf(b.done)} / ${mtf(b.all)} MT` : '–'}</text>
+                    </g>
+                  );
+                })}
+                <text x="150" y={bars.length * 28 + 24} fontSize="11" fill="#64748b">0</text>
+                <text x="710" y={bars.length * 28 + 24} fontSize="11" fill="#64748b" textAnchor="end">{mtf(maxAll)} MT</text>
+              </svg>
+              <div className="flex gap-4 small" style={{ marginTop: 4 }}>
+                <span><span style={{ display: 'inline-block', width: 12, height: 12, background: '#16a34a', borderRadius: 2 }} /> {tr(lang, 'Done', 'हुआ')}</span>
+                <span><span style={{ display: 'inline-block', width: 12, height: 12, background: '#f59e0b', borderRadius: 2 }} /> {tr(lang, 'Pending', 'बाकी')}</span>
+              </div>
+              <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Per stage: done = BOM tonnage × the order\'s % at that stage, over the orders where the stage applies; pending = the rest.', 'हर स्टेज: हुआ = BOM टन × %; बाकी = शेष।')}</p>
+            </Card>
+          </>
         );
       })()}
       {home === 'summary' && (
