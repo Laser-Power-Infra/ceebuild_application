@@ -2,6 +2,15 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Chemical / mechanical tests on weekly production lots; test parameter master; internal TC feed
+
+- Inspection → Chemical tests / Mechanical tests: weekly lots per order + section (+ heats) from the cutting entries by ISO week (Monday 00:00), lot no. CL- / ML-<yyyy>-W<ww>-<order>-<section>, marks with pcs + kg; past weeks back to the first entry (backward traceability) and the running week as "Current lot – as on <date>", open at once. Tabs Open lots | Mark-wise pending | Test results | Failed / NCR; filters order, section, week, status; oldest week first.
+- Samples: default chemical 1 per heat per section (a heat already passed is not repeated), mechanical 1 per heat per section per lot. Entry boxes never prefilled; grey remark under each with the specified limit + permitted tolerance + IS no. / clause. Per parameter "Pass (within limit)", "Pass (within tolerance)" or "Fail"; sample / lot overall with name + time; Fail = NCR to Admin (open NCR blocks the inspection offer). Mill TC values of a heat appear as results with source Mill TC.
+- Admin → Masters → Test parameters (/admin/test-params): grade, section type, thickness, parameter, unit, limit, tolerance +/−, IS no., clause / table, effective, status; changes pending until Admin approves. IS 2062 E250 BR pre-fill is PENDING (CLAUDE.md R86: Kalyan verifies values / tolerances / clause first) – nothing is judged until approved.
+- Mill TC per heat traced backward (production → order's own receipt lot → heat → mill TC): under each entry box the mill TC value of THIS heat (heat, supplier, TC no. / date); no TC = "No mill TC for this lot – NABL test to be arranged" + the latest confirmed value of the same section from a previous purchase as REFERENCE only (never a result, never satisfies the lot, never on the TC). Only Admin-confirmed TCs satisfy a lot ("Satisfied by mill TC", source Mill TC). New tab "No mill TC / NABL pending" and source filter. "Read uploaded mill TCs (OCR)" (Admin) reads every uploaded TC not read yet (cached per file); values are confirmed / corrected on Mill TCs.
+- Internal TC: Pass lab results lot-wise / heat-wise (lot no., values, date, tested by, source); marks with untested lots make it "DRAFT – not a final TC".
+- Migration 20261205120000_lab_tests (new tables only; backup first).
+
 ## 2026-12-05 – Zinc norm per galvaniser with approval + zinc on every OUT lot; store pop-ups; QAP list
 
 - Zinc norm (/factory/galvanising/challans): galvaniser-wise slabs (thickness from–to, zinc % of steel, min coating µm, effective from / to, note, status) with tabs All | <galvaniser> | Pending confirmation (n). New / changed slabs are pending; Admin Approve (who + when; the previous approved slab of the same range ends the day before) / Reject (remark). Others view only. Existing 4 rows become Sinha's, pending (migration 20261204190000 – take a backup, then apply).

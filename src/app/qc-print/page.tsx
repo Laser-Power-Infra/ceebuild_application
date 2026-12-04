@@ -60,6 +60,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<Sp>
   }
 
   const data = await qcOverview(orderId);
+  // Lab results of the weekly lots (user 05-12-2026): Pass results only; untested lots = "Test pending" (not final).
+  const lab = kind === 'f13' ? null : await (await import('@/modules/qa/server/labLots')).itcLabFeed(orderId).catch(() => null);
   // Client documents (ITC, F-13): IS-conforming / verified lines only; never internal flags.
   const lots = kind === 'itr' ? data.lots : data.lots.filter((l) => l.status === 'Clear');
   const checks = kind === 'f13' ? data.summary.filter((s) => s.checked > 0) : data.summary;
@@ -67,6 +69,35 @@ export default async function Page({ searchParams }: { searchParams: Promise<Sp>
   return (
     <Sheet title={KINDS[kind]} sub={`${order.poNumber} · ${today}`}>
       {head}
+      {lab && lab.pendingMarks.length > 0 && kind === 'itc' && (
+        <p className="mt-3 border border-black p-2 text-sm font-bold">DRAFT – not a final TC: test pending for mark(s) {lab.pendingMarks.join(', ')}.</p>
+      )}
+      {lab && lab.rows.length > 0 && (
+        <table className="mt-3 w-full border-collapse">
+          <thead>
+            <tr className="bg-gray-100">
+              {['Test', 'Lot no.', 'Section', 'Heat', 'Marks (pcs)', 'Values', 'Test date', 'Tested by', 'Source'].map((h) => (
+                <th key={h} className={`${cell} text-left`}>{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {lab.rows.map((r, n) => (
+              <tr key={n}>
+                <td className={cell}>{r.kind === 'CHEM' ? 'Chemical' : 'Mechanical'}</td>
+                <td className={cell}>{r.lotNo}</td>
+                <td className={cell}>{r.section}</td>
+                <td className={cell}>{r.heat ?? ''}</td>
+                <td className={cell}>{r.marks}</td>
+                <td className={cell}>{r.values}</td>
+                <td className={cell}>{r.date ?? ''}</td>
+                <td className={cell}>{r.by ?? ''}</td>
+                <td className={cell}>{r.source}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
       {kind !== 'f13' && (
         <table className="mt-3 w-full border-collapse">
           <thead>

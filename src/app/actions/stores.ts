@@ -487,3 +487,31 @@ export async function scrapManyForm(fd: FormData) {
     return scrapMany(i as Record<string, string>, u);
   });
 }
+
+// ---------------------------------------------------------------- lab tests on weekly production lots (05-12-2026)
+export async function saveLabSampleForm(fd: FormData) {
+  await run(fd, rolesWith('production.edit'), async (u, i) => {
+    const { saveLabSample } = await import('@/modules/qa/server/labLots');
+    return saveLabSample(i.kind === 'MECH' ? 'MECH' : 'CHEM', String(i.lotNo ?? ''), String(i.sampleNo ?? ''), i, u);
+  });
+}
+export async function addParamRowForm(fd: FormData) {
+  await run(fd, ADMIN, async (u, i) => {
+    const { addParamRow } = await import('@/modules/qa/server/labLots');
+    return addParamRow(i, u);
+  });
+}
+export async function decideParamRowForm(fd: FormData) {
+  await run(fd, ADMIN, async (u, i) => {
+    const { decideParamRow } = await import('@/modules/qa/server/labLots');
+    return decideParamRow(id(i.rowId), i.decision === 'APPROVE', u);
+  });
+}
+/** Admin: OCR of every uploaded mill TC not read yet (cached per file); results wait for Admin confirmation. */
+export async function readAllTcsForm(fd: FormData) {
+  await run(fd, ADMIN, async (u) => {
+    const { readAllTcs } = await import('@/modules/qa/server/labLots');
+    const r = await readAllTcs(u);
+    return `Read ${r.read} mill TC(s)${r.left ? `, ${r.left} more – run again` : ''}${r.failed.length ? `; not read: ${r.failed.slice(0, 5).join('; ')}` : ''}. Confirm the values on Mill TCs (Approve; corrections allowed).`;
+  });
+}

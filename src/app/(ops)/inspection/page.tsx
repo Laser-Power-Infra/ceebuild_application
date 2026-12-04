@@ -4,7 +4,9 @@ import { hubContext } from '@/lib/ui/hubServer';
 import { tr } from '@/lib/ui/hub';
 import { prisma } from '@/lib/prisma';
 import { inspectionReadyOrders, type ReadyOrderRow } from '@/modules/inspection/server/calls';
-import { labTestView, TEST_PARAMS, type TestStatus } from '@/modules/qa/server/labTests';
+import { labLots, type LotView } from '@/modules/qa/server/labLots';
+import { readAllTcsForm, saveLabSampleForm } from '@/app/actions/stores';
+import { Msg } from '@/modules/stores/ui/kit';
 import { Screen, PageHead, Card, Tbl, Chip, Lnk } from '@/components/hub/ui';
 
 export const metadata = { title: 'Inspection · Ceebuild' };
@@ -28,22 +30,20 @@ const DONE = ['CANCELLED', 'CLOSED', 'ACCEPTED', 'REJECTED'];
  * signed copy per call (uploaded on the order's Inspection / MC tab); calibration reports from the F-09 register.
  * Part drawings, chemical / mechanical tests and instruments open their own screens from the left panel.
  */
-export default async function Page({ searchParams }: { searchParams: Promise<{ view?: string; by?: string }> }) {
+export default async function Page({ searchParams }: { searchParams: Promise<{ view?: string; by?: string; t?: string; order?: string; section?: string; week?: string; status?: string; source?: string; msg?: string }> }) {
   const sp = await searchParams;
   const view: View = VIEWS.some((v) => v.key === sp.view) ? (sp.view as View) : 'offer';
   const user = await getSessionUser().catch(() => null);
   const { lang } = await hubContext(user);
-  const by = sp.by === 'mark' ? 'mark' : sp.by === 'results' ? 'results' : 'section';
   const [rows, instruments, qaps, chem, mech] = await Promise.all([
     inspectionReadyOrders().catch((): ReadyOrderRow[] => []),
     prisma.qaInstrument.findMany({ where: { active: true }, orderBy: [{ dueDate: 'asc' }, { name: 'asc' }], select: { id: true, name: true, instrumentNo: true, calibrationDate: true, dueDate: true, certKey: true } }).catch(() => []),
     prisma.orderQap.findMany({ orderBy: { updatedAt: 'desc' }, select: { id: true, orderId: true, qapNo: true, rev: true, status: true, updatedAt: true, order: { select: { poNumber: true } }, template: { select: { templateId: true, version: true } } } }).catch(() => []),
-    labTestView('chem').catch(() => null),
-    labTestView('mech').catch(() => null),
+    labLots('CHEM').catch(() => null),
+    labLots('MECH').catch(() => null),
   ]);
   const tests = view === 'chem' ? chem : view === 'mech' ? mech : null;
-  const pendingTests = (t: typeof chem) => (t ? t.results.filter((r) => r.status !== 'PASS').length + t.sections.filter((s) => s.noHeat).length : 0);
-  const ST: Record<TestStatus, ['green' | 'amber' | 'red' | 'grey', string]> = { PASS: ['green', 'Pass'], FAIL: ['red', 'Fail'], PENDING: ['amber', 'Pending'], NO_HEAT: ['grey', 'Heat not recorded'] };
+  const pendingTests = (t: typeof chem) => (t ? t.lots.filter((l) => l.status !== 'PASS').length : 0);
   const today = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
   const ymd = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
   const dmy = (s: string | null) => (s ? s.slice(0, 10).split('-').reverse().join('-') : '–');
@@ -60,7 +60,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
     mech: pendingTests(mech),
     calibration: calDue.length,
   };
-  const pending: Record<View, string> = { offer: 'orders ready', tc: 'to annex', qap: 'on file', report: 'calls open', chem: 'pending / failed', mech: 'pending / failed', calibration: 'due / expired' };
+  const pending: Record<View, string> = { offer: 'orders ready', tc: 'to annex', qap: 'on file', report: 'calls open', chem: 'lots open / failed', mech: 'lots open / failed', calibration: 'due / expired' };
 
   return (
     <Screen>
@@ -163,63 +163,132 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
         </Card>
       )}
 
-      {tests && (view === 'chem' || view === 'mech') && (
-        <Card icon="qc" title={`${tr(lang, view === 'chem' ? 'Chemical tests' : 'Mechanical tests', view === 'chem' ? 'केमिकल टेस्ट' : 'मैकेनिकल टेस्ट')} · ${TEST_PARAMS[view].join(', ')} · ${tr(lang, 'as on', 'तारीख')} ${dmy(today)}`}>
-          <div className="tabs" style={{ marginBottom: 10 }}>
-            <Link aria-selected={by === 'section'} href={`/inspection?view=${view}&by=section`}>{tr(lang, 'Section-wise pending', 'सेक्शन वार बाकी')} ({tests.sections.filter((s) => s.pending || s.noHeat).length})</Link>
-            <Link aria-selected={by === 'mark'} href={`/inspection?view=${view}&by=mark`}>{tr(lang, 'Mark-wise pending', 'मार्क वार बाकी')} ({tests.marks.filter((m) => m.status !== 'PASS').length})</Link>
-            <Link aria-selected={by === 'results'} href={`/inspection?view=${view}&by=results`}>{tr(lang, 'Test results', 'टेस्ट रिज़ल्ट')} ({tests.results.length})</Link>
-          </div>
-          {by === 'section' && (
-            <Tbl
-              head={[tr(lang, 'Section', 'सेक्शन'), tr(lang, 'Orders in plan', 'प्लान में ऑर्डर'), tr(lang, 'Marks', 'मार्क'), 'kg', tr(lang, 'Heats', 'हीट'), tr(lang, 'Tested', 'टेस्ट हुआ'), tr(lang, 'Failed', 'फेल'), tr(lang, 'Pending', 'बाकी')]}
-              rows={tests.sections.map((s) => [
-                <b key="s">{s.section}</b>,
-                s.orders.join(', '),
-                s.marks,
-                s.kg.toLocaleString('en-IN'),
-                s.noHeat && !s.heats ? <Chip key="h" s="grey">{tr(lang, 'Heat not recorded', 'हीट दर्ज नहीं')}</Chip> : s.heats,
-                s.tested,
-                s.failed ? <b key="f" style={{ color: 'var(--bad)' }}>{s.failed}</b> : 0,
-                s.pending ? <b key="p" style={{ color: 'var(--warn)' }}>{s.pending}</b> : s.noHeat ? <Chip key="p" s="grey">?</Chip> : <Chip key="p" s="green">0</Chip>,
-              ])}
-              empty={tr(lang, 'No open production card – nothing to test.', 'कोई खुला कार्ड नहीं।')}
-            />
-          )}
-          {by === 'mark' && (
-            <Tbl
-              head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Mark', 'मार्क'), tr(lang, 'Section', 'सेक्शन'), tr(lang, 'Card', 'कार्ड'), tr(lang, 'Pcs', 'पीस'), 'kg', tr(lang, 'Heats', 'हीट'), tr(lang, 'Status', 'स्थिति')]}
-              rows={tests.marks.filter((m) => m.status !== 'PASS').concat(tests.marks.filter((m) => m.status === 'PASS')).map((m) => [
-                m.poNumber,
-                <span key="m">{m.partCode ? <b>{m.partCode} </b> : null}{m.markNo}</span>,
-                m.section,
-                `${m.cardNo} · ${dmy(m.cardDate)}`,
-                m.plannedPcs,
-                m.kg.toLocaleString('en-IN'),
-                m.heats.join(', ') || '–',
-                <Chip key="s" s={ST[m.status][0]}>{ST[m.status][1]}</Chip>,
-              ])}
-              empty={tr(lang, 'No open production card – nothing to test.', 'कोई खुला कार्ड नहीं।')}
-            />
-          )}
-          {by === 'results' && (
-            <Tbl
-              head={[tr(lang, 'Heat', 'हीट'), tr(lang, 'Section', 'सेक्शन'), tr(lang, 'Grade', 'ग्रेड'), tr(lang, 'Received for', 'किसके लिए'), tr(lang, 'Source', 'स्रोत'), tr(lang, 'Result', 'रिज़ल्ट'), tr(lang, 'Status', 'स्थिति')]}
-              rows={tests.results.map((r) => [
-                <b key="h">{r.heatNo}</b>,
-                r.section,
-                r.grade ?? '–',
-                r.poNumber ?? '–',
-                r.tcNo || r.mill ? `Mill TC ${r.tcNo ?? ''}${r.mill ? ` · ${r.mill}` : ''}${r.tcDate ? ` · ${dmy(r.tcDate)}` : ''}` : '–',
-                r.values ? <span key="v">{r.values}{r.flags.length ? <div className="small" style={{ color: 'var(--bad)' }}>{r.flags.join(' · ')}</div> : null}</span> : '–',
-                <Chip key="s" s={ST[r.status][0]}>{ST[r.status][1]}</Chip>,
-              ])}
-              empty={tr(lang, 'No heat recorded for the sections in the plan yet.', 'प्लान के सेक्शन की कोई हीट दर्ज नहीं।')}
-            />
-          )}
-          <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Provisional until the in-house lab register is set up: what must be tested comes from the open production cards as on date (order + section → heats received); one result per heat is needed. Results shown are the heat results on record (mill TC). Pending = heat without a result; "Heat not recorded" = the receipt lot has no heat number – enter it on the receipt.', 'अस्थायी: खुले कार्ड से – हर हीट का एक रिज़ल्ट चाहिए।')}</p>
-        </Card>
-      )}
+      {tests && (view === 'chem' || view === 'mech') && (() => {
+        // User 05-12-2026: weekly production lots per order + section; tabs Open lots | Mark-wise pending | Test results | Failed / NCR.
+        const kind = view === 'chem' ? 'CHEM' : 'MECH';
+        const t = sp.t === 'marks' || sp.t === 'results' || sp.t === 'failed' || sp.t === 'nabl' ? sp.t : 'open';
+        const f = { order: sp.order ?? '', section: sp.section ?? '', week: sp.week ?? '', status: sp.status ?? '', source: sp.source ?? '' };
+        const srcOf = (l: LotView) => (l.samples.some((x) => x.source === 'LAB') ? 'LAB' : l.samples.some((x) => x.source === 'MILL') ? 'MILL' : 'NONE');
+        const flt = (l: LotView) => (!f.order || String(l.orderId) === f.order) && (!f.section || l.sectionKey === f.section) && (!f.week || `${l.year}-W${String(l.week).padStart(2, '0')}` === f.week) && (!f.status || l.status === f.status) && (!f.source || srcOf(l) === f.source);
+        const all = tests.lots.filter(flt);
+        const open = all.filter((l) => l.status === 'OPEN');
+        const failed = all.filter((l) => l.status === 'FAIL');
+        const q = (o: Record<string, string>) => `/inspection?${new URLSearchParams({ view, t, ...f, ...o }).toString()}`;
+        const opts = (xs: [string, string][]) => [...new Map(xs).entries()].sort((a, b) => a[1].localeCompare(b[1]));
+        const lotHead = (l: LotView) => (
+          <span>
+            <b>{l.lotNo}</b> · {l.poNumber} · {l.sectionLabel} · {l.current ? <Chip s="amber">{tr(lang, `Current lot – as on ${dmy(tests.today)}`, 'चालू लॉट')}</Chip> : `${dmy(l.from)} – ${dmy(l.to)}`} · {l.pcs} pcs{l.kg !== null ? ` · ${l.kg.toLocaleString('en-IN')} kg` : ''}
+            <div className="small muted">{l.marks.map((m) => `${m.markNo} – ${m.pcs} pcs`).join(' · ')} = {l.pcs} pcs{l.heats.length ? ` · heat ${l.heats.join(', ')}` : ' · heat not recorded'}</div>
+          </span>
+        );
+        return (
+          <Card icon="qc" title={`${tr(lang, kind === 'CHEM' ? 'Chemical tests' : 'Mechanical tests', kind === 'CHEM' ? 'केमिकल टेस्ट' : 'मैकेनिकल टेस्ट')} – ${tr(lang, 'weekly production lots', 'साप्ताहिक लॉट')}`}>
+            <Msg msg={sp.msg} />
+            <form action={readAllTcsForm} className="flex flex-wrap items-center gap-2" style={{ marginBottom: 8 }}>
+              <input type="hidden" name="_back" value={q({})} />
+              <button className="h-8 rounded border border-slate-300 bg-white px-3 text-xs font-semibold">{tr(lang, 'Read uploaded mill TCs (OCR, Admin)', 'मिल TC पढ़ें (OCR)')}</button>
+              <Link className="lnk small" href="/quality/tc">{tr(lang, 'Confirm / correct OCR values on Mill TCs', 'मिल TC पर पुष्टि करें')} →</Link>
+            </form>
+            {!tests.setUp && <p className="small" style={{ color: 'var(--bad)' }}>{tr(lang, 'Lab tests are not set up on the server yet (migration 20261205120000_lab_tests) – lots are shown, saving works after the update.', 'सर्वर पर अभी चालू नहीं।')}</p>}
+            <div className="tabs" style={{ marginBottom: 8 }}>
+              <Link aria-selected={t === 'open'} href={q({ t: 'open' })}>{tr(lang, 'Open lots', 'खुले लॉट')} ({open.length})</Link>
+              <Link aria-selected={t === 'marks'} href={q({ t: 'marks' })}>{tr(lang, 'Mark-wise pending', 'मार्क वार बाकी')} ({all.filter((l) => l.status !== 'PASS').reduce((n, l) => n + l.marks.length, 0)})</Link>
+              <Link aria-selected={t === 'results'} href={q({ t: 'results' })}>{tr(lang, 'Test results', 'टेस्ट रिज़ल्ट')} ({all.reduce((n, l) => n + l.samples.filter((x) => x.values.length).length, 0)})</Link>
+              <Link aria-selected={t === 'nabl'} href={q({ t: 'nabl' })}>{tr(lang, 'No mill TC / NABL pending', 'मिल TC नहीं / NABL बाकी')} ({all.filter((l) => l.nablPending && l.status !== 'PASS').length})</Link>
+              <Link aria-selected={t === 'failed'} href={q({ t: 'failed' })}>{tr(lang, 'Failed / NCR', 'फेल / NCR')} ({failed.length})</Link>
+            </div>
+            <form action="/inspection" className="flex flex-wrap items-end gap-2" style={{ marginBottom: 10 }}>
+              <input type="hidden" name="view" value={view} />
+              <input type="hidden" name="t" value={t} />
+              <select name="order" defaultValue={f.order} className="h-9 rounded border px-2 text-sm"><option value="">{tr(lang, 'All orders', 'सभी ऑर्डर')}</option>{opts(tests.lots.map((l) => [String(l.orderId), l.poNumber])).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+              <select name="section" defaultValue={f.section} className="h-9 rounded border px-2 text-sm"><option value="">{tr(lang, 'All sections', 'सभी सेक्शन')}</option>{opts(tests.lots.map((l) => [l.sectionKey, l.sectionLabel])).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+              <select name="week" defaultValue={f.week} className="h-9 rounded border px-2 text-sm"><option value="">{tr(lang, 'All weeks', 'सभी सप्ताह')}</option>{opts(tests.lots.map((l) => { const w = `${l.year}-W${String(l.week).padStart(2, '0')}`; return [w, w]; })).map(([v]) => <option key={v} value={v}>{v}</option>)}</select>
+              <select name="status" defaultValue={f.status} className="h-9 rounded border px-2 text-sm"><option value="">{tr(lang, 'Any status', 'कोई भी')}</option><option value="OPEN">Open</option><option value="PASS">Pass</option><option value="FAIL">Fail</option></select>
+              <select name="source" defaultValue={f.source} className="h-9 rounded border px-2 text-sm"><option value="">{tr(lang, 'Any source', 'कोई भी स्रोत')}</option><option value="LAB">Lab</option><option value="MILL">Mill TC</option><option value="NONE">No result yet</option></select>
+              <button className="h-9 rounded bg-slate-800 px-3 text-sm font-semibold text-white">{tr(lang, 'Filter', 'फ़िल्टर')}</button>
+            </form>
+
+            {t === 'open' && (
+              <div className="grid" style={{ gap: 10 }}>
+                {open.map((l) => (
+                  <details key={l.lotNo} className="rounded-lg border p-2">
+                    <summary style={{ cursor: 'pointer' }}>{lotHead(l)} · <b>{l.samples.filter((x) => x.status === 'PENDING').length}</b> {tr(lang, 'sample(s) to test', 'सैंपल बाकी')}</summary>
+                    {l.samples.map((smp) => (
+                      <form key={smp.sampleNo} action={saveLabSampleForm} className="rounded border border-slate-200 p-2" style={{ marginTop: 8 }}>
+                        <input type="hidden" name="_back" value={q({ t: 'open' })} />
+                        <input type="hidden" name="kind" value={kind} />
+                        <input type="hidden" name="lotNo" value={l.lotNo} />
+                        <input type="hidden" name="sampleNo" value={smp.sampleNo} />
+                        <div className="small" style={{ color: 'var(--muted)' }}>{smp.millHeader}</div>
+                        <div className="small"><b>{smp.sampleNo}</b> · {tr(lang, 'mark', 'मार्क')} {smp.markNo ?? '–'} · {tr(lang, 'heat', 'हीट')} {smp.heatNo ?? tr(lang, 'not recorded', 'दर्ज नहीं')} · <Chip s={smp.status === 'PASS' ? 'green' : smp.status === 'FAIL' ? 'red' : 'amber'}>{smp.status}</Chip>{smp.source === 'MILL' ? ' · source Mill TC' : ''}</div>
+                        <div className="flex flex-wrap gap-3" style={{ marginTop: 6 }}>
+                          {l.limits.map((p) => (
+                            <label key={p.param} className="text-sm" style={{ width: 170 }}>
+                              {p.param}{p.master?.unit ? ` (${p.master.unit})` : ''}
+                              <input name={`v_${p.param}`} type="number" step="any" className="h-9 w-full rounded border px-2" />
+                              <span className="block text-[11px] leading-tight text-slate-500">{p.remark}</span>
+                              <span className="block text-[11px] leading-tight text-slate-500">{smp.millNote[p.param]}</span>
+                            </label>
+                          ))}
+                        </div>
+                        <button className="mt-2 h-9 rounded bg-blue-600 px-3 text-sm font-semibold text-white">{tr(lang, 'Save measured values', 'नापी वैल्यू सेव करें')}</button>
+                      </form>
+                    ))}
+                  </details>
+                ))}
+                {!open.length && <p className="small muted">{tr(lang, 'No open lot.', 'कोई खुला लॉट नहीं।')}</p>}
+              </div>
+            )}
+
+            {t === 'marks' && (
+              <Tbl
+                head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Mark', 'मार्क'), tr(lang, 'Section', 'सेक्शन'), tr(lang, 'Lot', 'लॉट'), tr(lang, 'Pcs', 'पीस'), 'kg', tr(lang, 'Lot status', 'स्थिति')]}
+                rows={all.filter((l) => l.status !== 'PASS').flatMap((l) => l.marks.map((m) => [l.poNumber, m.markNo, l.sectionLabel, l.lotNo, m.pcs, m.kg !== null ? m.kg.toLocaleString('en-IN') : '–', <Chip key="s" s={l.status === 'FAIL' ? 'red' : 'amber'}>{l.status === 'FAIL' ? 'Fail' : 'Test pending'}</Chip>]))}
+                empty={tr(lang, 'Nothing pending.', 'कुछ बाकी नहीं।')}
+              />
+            )}
+
+            {t === 'results' && (
+              <Tbl
+                head={[tr(lang, 'Lot', 'लॉट'), tr(lang, 'Sample', 'सैंपल'), tr(lang, 'Heat', 'हीट'), tr(lang, 'Values', 'वैल्यू'), tr(lang, 'Source', 'स्रोत'), tr(lang, 'Result', 'रिज़ल्ट'), tr(lang, 'By / when', 'किसने / कब')]}
+                rows={all.flatMap((l) => l.samples.filter((x) => x.values.length).map((x) => [
+                  <span key="l"><b>{l.lotNo}</b><div className="small muted">{l.poNumber} · {l.sectionLabel}</div></span>,
+                  x.sampleNo,
+                  x.heatNo ?? '–',
+                  <span key="v">{x.values.map((v) => <div key={v.param}>{v.param} {v.value} – <span style={{ color: v.result === 'FAIL' ? 'var(--bad)' : undefined }}>{v.label}</span></div>)}</span>,
+                  x.source === 'MILL' ? x.values[0]?.source ?? 'Mill TC' : 'Lab',
+                  <Chip key="r" s={x.status === 'PASS' ? 'green' : x.status === 'FAIL' ? 'red' : 'amber'}>{x.status}</Chip>,
+                  `${x.by ?? '–'}${x.at ? ` · ${new Date(x.at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}` : ''}`,
+                ]))}
+                empty={tr(lang, 'No result yet.', 'अभी कोई रिज़ल्ट नहीं।')}
+              />
+            )}
+
+            {t === 'nabl' && (
+              <Tbl
+                head={[tr(lang, 'Lot', 'लॉट'), tr(lang, 'Heat(s)', 'हीट'), tr(lang, 'Why', 'क्यों'), tr(lang, 'Status', 'स्थिति')]}
+                rows={all.filter((l) => l.nablPending && l.status !== 'PASS').map((l) => [lotHead(l), l.heats.join(', ') || '–', l.samples[0]?.millHeader ?? '–', <Chip key="s" s={l.status === 'FAIL' ? 'red' : 'amber'}>{l.status === 'FAIL' ? 'Fail' : 'NABL / in-house test to be arranged'}</Chip>])}
+                empty={tr(lang, 'Every lot has a confirmed mill TC for its own heat.', 'हर लॉट का मिल TC है।')}
+              />
+            )}
+
+            {t === 'failed' && (
+              <Tbl
+                head={[tr(lang, 'Lot', 'लॉट'), tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Failed sample', 'फेल सैंपल'), 'NCR', '']}
+                rows={failed.map((l) => [
+                  lotHead(l),
+                  l.poNumber,
+                  l.samples.filter((x) => x.status === 'FAIL').map((x) => `${x.sampleNo}${x.heatNo ? ` (heat ${x.heatNo})` : ''}: ${x.values.filter((v) => v.result === 'FAIL').map((v) => `${v.param} ${v.value}`).join(', ')}`).join('; '),
+                  l.samples.find((x) => x.ncrId)?.ncrId ? `#${l.samples.find((x) => x.ncrId)!.ncrId}` : '–',
+                  <Lnk key="n" href="/production/ncr">{tr(lang, 'Open NCR', 'NCR खोलें')}</Lnk>,
+                ])}
+                empty={tr(lang, 'No failed lot.', 'कोई फेल लॉट नहीं।')}
+              />
+            )}
+            <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Lots close every Monday 00:00 (ISO week) per order + section; the running week is the current lot, open for tests at once. Samples: QAP rule, else chemical 1 per heat per section and mechanical 1 per heat per section per lot. Only measured values are entered – never prefilled. A fail raises an NCR to Admin and blocks the lot from the inspection offer until it is closed. Mill TC values of a heat count as results (source Mill TC).', 'हर सोमवार लॉट बंद; सिर्फ़ नापी वैल्यू; फेल = NCR।')}</p>
+          </Card>
+        );
+      })()}
 
       {view === 'calibration' && (
         <Card icon="qc" title={`${tr(lang, 'Calibration reports (F-09)', 'कैलिब्रेशन रिपोर्ट')} · ${instruments.length}`} right={<Link className="lnk small" href="/quality/lab">{tr(lang, 'Instruments', 'इंस्ट्रूमेंट')} →</Link>}>
