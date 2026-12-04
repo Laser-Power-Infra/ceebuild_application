@@ -750,12 +750,14 @@ export async function machineLines(machineId: number, cardNoQ?: string | null): 
  * the line). `ready` = pieces done at the previous stage (or back from outside job work) not yet
  * made here; lines with work ready come first, in order priority.
  */
-export async function entryLines(q: { machineId?: number | null; cardNo?: string | null; cardLineId?: number | null }): Promise<EntryLine[]> {
-  if (!q.machineId && !q.cardNo && !q.cardLineId) return [];
+export async function entryLines(q: { machineId?: number | null; cardNo?: string | null; cardLineId?: number | null; operations?: string[] | null }): Promise<EntryLine[]> {
+  if (!q.machineId && !q.cardNo && !q.cardLineId && !q.operations?.length) return [];
   const cardNo = q.cardNo?.trim().toUpperCase() || null;
   const ops = await prisma.cardOperation.findMany({
     where: {
       ...(q.machineId ? { machineId: q.machineId } : {}),
+      // Factory entry stage tabs (user 04-12-2026): every released line of these stages, any machine.
+      ...(q.operations?.length ? { operation: { in: q.operations } } : {}),
       card: { plan: { status: 'RELEASED' }, ...(cardNo ? { cardNo } : {}), ...(q.cardLineId ? { lines: { some: { id: q.cardLineId } } } : {}) },
     },
     include: { card: { include: { lines: true } } },

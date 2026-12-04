@@ -9,6 +9,8 @@ import { recentReceipts, tcPendingReceipts, vendorsWithOpenPo } from '@/modules/
 import { getNotifySettings } from '@/modules/vendor/server/master';
 import { savePurchaseEntryForm } from '@/app/actions/stores';
 import { orderIndentStatus } from '@/modules/drawingmap/server/validation';
+import { entryLines } from '@/modules/production/server/dailyPlan';
+import { saveStageEntryForm } from '@/app/actions/stores';
 import { btn, field, Msg } from '@/modules/stores/ui/kit';
 import { Screen, PageHead, Card, Tbl, Chip, Lnk, PBar } from '@/components/hub/ui';
 
@@ -16,6 +18,17 @@ export const metadata = { title: 'Factory entry · Ceebuild' };
 export const dynamic = 'force-dynamic';
 
 const ROWS = 8;
+
+/** Stage tabs (Puja spec 04-12 FAC-PRD; user 04-12: entry tab per stage). Inspection / galvanising open their screens. */
+const STAGES: { key: string; en: string; hi: string; ops: string[]; href?: string }[] = [
+  { key: 'cut', en: 'Cutting', hi: 'कटिंग', ops: ['CROPPING', 'SHEARING'] },
+  { key: 'hole', en: 'Holing / punching', hi: 'होल / पंचिंग', ops: ['PUNCHING', 'DRILLING', 'NOTCHING'] },
+  { key: 'bend', en: 'Bending', hi: 'बेंडिंग', ops: ['BENDING'] },
+  { key: 'weld', en: 'Welding / assembly', hi: 'वेल्डिंग', ops: ['WELDING'] },
+  { key: 'mark', en: 'Marking', hi: 'मार्किंग', ops: ['NUMBERING'] },
+  { key: 'insp', en: 'Stage inspection', hi: 'स्टेज इंस्पेक्शन', ops: [], href: '/factory/qc' },
+  { key: 'galv', en: 'Galvanising OUT / IN', hi: 'गैल्वनाइजिंग', ops: [], href: '/factory/galvanising' },
+];
 type Tab = 'enter' | 'check' | 'tc' | 'history';
 
 /**
@@ -25,14 +38,16 @@ type Tab = 'enter' | 'check' | 'tc' | 'history';
  * PO / indent lines in the background and shows the result back (length check, balance, TC pending).
  * Layout rule: one table per tab, never stacked.
  */
-export default async function Page({ searchParams }: { searchParams: Promise<{ home?: string; tab?: string; vendor?: string; section?: string; msg?: string }> }) {
+export default async function Page({ searchParams }: { searchParams: Promise<{ home?: string; stage?: string; tab?: string; vendor?: string; section?: string; msg?: string }> }) {
   const sp = await searchParams;
   const user = await getSessionUser().catch(() => null);
   const { lang } = await hubContext(user);
   const edit = can(await currentRole(), 'receipt.edit');
   const tab: Tab = (['enter', 'check', 'tc', 'history'] as const).includes(sp.tab as Tab) ? (sp.tab as Tab) : 'enter';
   // User 04-12-2026: Satya's first tab = indent approval (draft indents, line by line), then purchase entry.
-  const home = sp.home === 'purchase' || sp.tab ? 'purchase' : 'indent';
+  const home = sp.home === 'production' || sp.stage ? 'production' : sp.home === 'purchase' || sp.tab ? 'purchase' : 'indent';
+  const stage = STAGES.find((x) => x.key === sp.stage) ?? STAGES[0];
+  const stageLines = home === 'production' ? await entryLines({ operations: stage.ops }).catch(() => []) : [];
   const [indents, vendors, recent, tcPending, ns] = await Promise.all([
     orderIndentStatus().then((r) => r.filter((x) => x.state === 'DRAFT')).catch(() => []),
     vendorsWithOpenPo().catch(() => []),
@@ -53,7 +68,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
       <Link aria-selected={home === 'indent'} href="/receive">{tr(lang, 'Indent approval', 'इंडेंट अप्रूवल')} <span className="small">({indents.length})</span></Link>
       <Link href="/factory/drawing-validation">{tr(lang, 'Part drawing approval', 'पार्ट ड्रॉइंग अप्रूवल')}</Link>
       <Link aria-selected={home === 'purchase'} href="/receive?home=purchase">{tr(lang, 'Purchase entry', 'माल आया')} <span className="small">({vendors.reduce((t, v) => t + v.sections.length, 0)})</span></Link>
-      <Link href="/factory/entry">{tr(lang, 'Production', 'उत्पादन')}</Link>
+      <Link aria-selected={home === 'production'} href="/receive?home=production">{tr(lang, 'Production', 'उत्पादन')}</Link>
       <Link href="/factory/qc">{tr(lang, 'Sampling (pending)', 'सैंपलिंग (बाकी)')}</Link>
     </div>
   );
@@ -84,6 +99,50 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
           />
           <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Check every line of the part list: Accept, or Correction with a remark. The indent is issued only when every line is approved.', 'हर लाइन जाँचें: Accept या Correction (रिमार्क के साथ)। सब लाइन अप्रूव होने पर ही इंडेंट जारी होगा।')}</p>
         </Card>
+      )}
+      {home === 'production' && (
+        <>
+          <div className="tabs" style={{ marginBottom: 12 }}>
+            {STAGES.map((x) => (
+              <Link key={x.key} aria-selected={x.key === stage.key} href={x.href ?? `/receive?home=production&stage=${x.key}`}>
+                {tr(lang, x.en, x.hi)}
+              </Link>
+            ))}
+          </div>
+          <Card title={`${tr(lang, stage.en, stage.hi)} · ${tr(lang, 'pcs done today', 'आज के पीस')}`} icon="plan">
+            <Tbl
+              head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Part / mark', 'पार्ट / मार्क'), tr(lang, 'Section × length', 'सेक्शन × लंबाई'), tr(lang, 'Planned', 'प्लान'), tr(lang, 'Done', 'हुआ'), tr(lang, 'Ready now', 'अभी तैयार'), tr(lang, 'Pcs today + sample check', 'आज के पीस + सैंपल जाँच')]}
+              rows={stageLines.map((l) => [
+                l.poNumber,
+                <span key="m">{l.partCode ? <b>{l.partCode}</b> : null} {l.partNo ?? ''} {l.markNo}<div className="small muted">{l.cardNo}</div></span>,
+                `${l.sectionLabel} × ${l.cutLengthMm}`,
+                l.plannedPcs,
+                l.made,
+                <b key="r">{l.ready}</b>,
+                l.ready > 0 ? (
+                  <form key="f" action={saveStageEntryForm} className="flex gap-1">
+                    <input type="hidden" name="_back" value={`/receive?home=production&stage=${stage.key}`} />
+                    <input type="hidden" name="cardLineId" value={l.cardLineId} />
+                    <input type="hidden" name="machineId" value={l.machineId ?? ''} />
+                    <input type="hidden" name="operation" value={l.operation} />
+                    <input name="qty" type="number" min={1} max={l.ready} required placeholder={tr(lang, 'pcs', 'पीस')} className={`${field} w-20`} />
+                    <input name="sampleValues" required placeholder={tr(lang, 'Sample: measured value(s)', 'सैंपल: नापी वैल्यू')} className={`${field} w-44`} />
+                    <select name="sampleResult" required defaultValue="" className={field}>
+                      <option value="" disabled>{tr(lang, 'Sample result', 'सैंपल रिज़ल्ट')}</option>
+                      <option value="OK">OK</option>
+                      <option value="FAIL">{tr(lang, 'Not OK', 'ठीक नहीं')}</option>
+                    </select>
+                    <button className={btn}>{tr(lang, 'Save', 'सेव')}</button>
+                  </form>
+                ) : (
+                  <span key="f" className="small muted">{l.prevOp ? tr(lang, `waiting for ${l.prevOp}`, `${l.prevOp} बाकी`) : '–'}</span>
+                ),
+              ])}
+              empty={tr(lang, 'Nothing released for this stage.', 'इस स्टेज के लिए कुछ नहीं।')}
+            />
+            <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Enter only the pieces done today with the sample check (actual measured values – never copied). A stage cannot take more than the previous stage has made; the app books it to the order and part. Sample Not OK = NCR to Puja.', 'सिर्फ़ आज के पीस भरें। पिछली स्टेज से ज़्यादा नहीं; ऑर्डर और पार्ट में ऐप ख़ुद जोड़ेगा।')}</p>
+          </Card>
+        </>
       )}
       {home === 'purchase' && (<>
       <div className="tabs" style={{ marginBottom: 12 }}>

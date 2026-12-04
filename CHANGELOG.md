@@ -2,6 +2,13 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-04 – Factory entry: Indent approval first, party items on order, stage-wise production tabs with mandatory sample check
+
+- Tabs (Satya, /receive): 1 Indent approval (draft indents, lines approved x / y) | 2 Part drawing approval | 3 Purchase entry (party dropdown shows its sections on order; picking a party lists everything on order: section, length, indent, ordered / received / balance) | 4 Production | 5 Sampling.
+- Production: one tab per stage – Cutting | Holing / punching | Bending | Welding / assembly | Marking (+ Stage inspection, Galvanising open their screens). Rows = released card lines of that stage (any machine, `entryLines({ operations })`), ready = previous stage made; only pcs done today, capped at ready; booked through saveEntry (production_entries, order / mark auto).
+- Sample check mandatory with every stage entry: actual measured value(s) (never pre-filled) + OK / Not OK, kept on the entry; Not OK raises an NCR to Puja (raiseNcr).
+- Test: log in as Production – /receive tabs; save a stage entry without a sample = refused.
+
 ## 2026-12-04 – Factory entry: Purchase entry (Puja's spec "Factory entry section – simplified redesign" rev0, FAC-PUR / MAP-AUTO)
 
 - What: new first tab for Production (`/receive`, PRODUCTION_HOME): home tabs Purchase entry | Drawings | Production | Sampling (pending); Purchase entry tabs Enter receipt | Length check | TC pending | Received – one table per tab. Entry = party (only with open PO) -> section (that party's open PO sections) -> rows length received + pcs -> TC file or "TC not received". No PO / client order picked.

@@ -1,5 +1,6 @@
 'use server';
 
+import { UserError } from '@/lib/actionResult';
 import { redirect } from 'next/navigation';
 import { write } from '@/lib/actionResult';
 import { rolesWith } from '@/lib/auth/permissions';
@@ -80,6 +81,27 @@ export async function savePurchaseEntryForm(fd: FormData) {
     const tc = f.get('tc');
     const r = await savePurchaseEntry({ vendorId: id(i.vendorId), sectionKey: String(i.sectionKey ?? ''), rows, tcNotReceived: i.tcNot === 'on', tcFile: tc instanceof File && tc.size > 0 ? tc : null }, u);
     return `Saved ${r.receiptNo} (${r.receipts} GRN).${r.outOfTol ? ` ${r.outOfTol} row(s) outside the length tolerance – sent to Puja.` : ''}${r.notes ? ` ${r.notes}` : ''}`;
+  });
+}
+/** Factory entry stage tab: pcs done today on one card line + stage (production_entries through saveEntry). */
+export async function saveStageEntryForm(fd: FormData) {
+  await run(fd, rolesWith('production.edit'), async (u, i) => {
+    // User 04-12-2026: a sample check is mandatory with every stage entry – actual measured values (never
+    // auto-filled) + OK / Not OK; Not OK raises an NCR to Puja.
+    const sample = String(i.sampleValues ?? '').trim().slice(0, 300);
+    const result = String(i.sampleResult ?? '');
+    if (!sample) throw new UserError('Enter the sample check: actual measured value(s) of the sampled piece(s).');
+    if (result !== 'OK' && result !== 'FAIL') throw new UserError('Choose the sample result: OK or Not OK.');
+    const { saveEntry } = await import('@/modules/production/server/dailyPlan');
+    await saveEntry({ cardLineId: i.cardLineId, machineId: i.machineId, operation: i.operation, qty: i.qty, operatorName: u.name, remark: `Sample check: ${sample} – ${result === 'OK' ? 'OK' : 'NOT OK'}` }, u);
+    if (result === 'FAIL') {
+      const { prisma } = await import('@/lib/prisma');
+      const { raiseNcr } = await import('@/modules/qa/server/phase2');
+      const l = await prisma.planCardLine.findUnique({ where: { id: Number(i.cardLineId) }, select: { orderId: true, markNo: true, cardNo: true } });
+      if (l) await raiseNcr(l.orderId, { lotType: 'ORDER', markNo: l.markNo, stage: String(i.operation ?? '').slice(0, 40), defect: `Stage sample check NOT OK on card ${l.cardNo}, mark ${l.markNo}, ${i.operation}: measured ${sample}` }, u);
+      return `Saved ${i.qty} pcs. Sample NOT OK – NCR raised to Puja.`;
+    }
+    return `Saved ${i.qty} pcs, sample OK.`;
   });
 }
 export async function requeueNoteForm(fd: FormData) {
