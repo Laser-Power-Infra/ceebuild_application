@@ -447,7 +447,24 @@ export async function vendorsWithOpenPo() {
  * (mapReceivedRows), then saved through saveInward (one GRN per indent, reservation, vendor checks, receipt
  * note; out-of-tolerance lots = "Proposed reject – Puja decides"). No TC = NABL test to be arranged (not blocked).
  */
-export async function savePurchaseEntry(input: { vendorId: number; sectionKey: string; rows: { lengthMm: number; pcs: number }[]; tcNotReceived: boolean; tcFile: File | null }, user: AuthUser) {
+/** Invoice / e-way bill photo or PDF read by AI (user 04-12-2026: picked by OCR, never typed). One cached call per file. */
+async function readInvoiceDoc(file: File): Promise<{ invoiceNo: string | null; invoiceDate: string | null; ewayBillNo: string | null; vehicleNo: string | null; fileKey: string | null }> {
+  const buf = Buffer.from(await file.arrayBuffer());
+  const mime = geminiMimeOf(file.name);
+  const fileKey = s3Configured ? await archiveFile('rm-receipts/invoice', file.name.slice(0, 200), buf, file.type || 'application/octet-stream').catch(() => null) : null;
+  if (!mime || !geminiConfigured()) return { invoiceNo: null, invoiceDate: null, ewayBillNo: null, vehicleNo: null, fileKey };
+  type Ex = { invoiceNo?: string; invoiceDate?: string; ewayBillNo?: string; vehicleNo?: string };
+  const r = await geminiJson<Ex>({
+    files: [{ name: file.name, mimeType: mime, data: buf }],
+    prompt: 'This is a supplier tax invoice and / or an e-way bill for steel delivered to our factory. Return the invoice number, the invoice date (YYYY-MM-DD), the e-way bill number (12 digits) and the vehicle number exactly as printed. Leave a field out when it is not printed.',
+    schema: { type: 'object', properties: { invoiceNo: { type: 'string' }, invoiceDate: { type: 'string' }, ewayBillNo: { type: 'string' }, vehicleNo: { type: 'string' } } },
+    purpose: 'invoice_read',
+  });
+  const t = (v: string | undefined, n: number) => (String(v ?? '').trim() ? String(v).trim().slice(0, n) : null);
+  return { invoiceNo: t(r.data.invoiceNo, 100), invoiceDate: t(r.data.invoiceDate, 10), ewayBillNo: t(r.data.ewayBillNo, 20), vehicleNo: t(r.data.vehicleNo, 30)?.toUpperCase() ?? null, fileKey };
+}
+
+export async function savePurchaseEntry(input: { vendorId: number; sectionKey: string; rows: { lengthMm: number; pcs: number }[]; tcNotReceived: boolean; tcFile: File | null; invoiceFile?: File | null }, user: AuthUser) {
   if (!input.vendorId) throw new UserError('Pick the party.');
   if (!input.sectionKey) throw new UserError('Pick the section.');
   const hasTc = !!input.tcFile && input.tcFile.size > 0;
@@ -459,7 +476,10 @@ export async function savePurchaseEntry(input: { vendorId: number; sectionKey: s
   if (!m.rows.length) throw new UserError('Enter at least one row: length received and pieces.');
   const ist = new Date(Date.now() + 5.5 * 3600_000).toISOString();
   const receiptNo = `RCV-${ist.slice(2, 10).replace(/-/g, '')}-${ist.slice(11, 19).replace(/:/g, '')}`;
-  const done = await saveInward({ vendorId: input.vendorId, date: ist.slice(0, 10), receiptNo, remarks: 'Factory purchase entry', rows: m.rows }, user);
+  // GRN no. is generated (above); invoice / e-way bill / vehicle nos are read from the uploaded document, never typed.
+  const doc = input.invoiceFile && input.invoiceFile.size > 0 ? await readInvoiceDoc(input.invoiceFile).catch((e) => { console.error('[purchase entry] invoice read', e); return null; }) : null;
+  const remarks = ['Factory purchase entry', doc?.ewayBillNo ? `E-way bill ${doc.ewayBillNo}` : null, doc?.invoiceDate ? `invoice date ${doc.invoiceDate}` : null, doc?.fileKey ? `invoice file ${doc.fileKey}` : null].filter(Boolean).join(' · ');
+  const done = await saveInward({ vendorId: input.vendorId, date: ist.slice(0, 10), receiptNo, invoiceNo: doc?.invoiceNo ?? null, vehicleNo: doc?.vehicleNo ?? null, remarks: remarks.slice(0, 500), rows: m.rows }, user);
   const notes: string[] = [];
   for (const d of done) {
     try {
@@ -470,6 +490,7 @@ export async function savePurchaseEntry(input: { vendorId: number; sectionKey: s
     }
     if (d.warning) notes.push(d.warning);
   }
+  if (input.invoiceFile && input.invoiceFile.size > 0) notes.push(doc?.invoiceNo || doc?.ewayBillNo ? `Read from the document: invoice ${doc?.invoiceNo ?? '–'}, e-way bill ${doc?.ewayBillNo ?? '–'}, vehicle ${doc?.vehicleNo ?? '–'}.` : 'Invoice / e-way bill could not be read – the file is kept with the receipt.');
   return { receiptNo, receipts: done.length, outOfTol: m.outOfTol, notes: notes.join(' ') || null };
 }
 

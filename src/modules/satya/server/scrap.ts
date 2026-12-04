@@ -12,6 +12,10 @@ import { createApprovalRequest } from '@/modules/approvalRequests/server';
 // they go to the keyway bin for G.M. Dalui, so the request is refused for them.
 
 type Source = 'CUT_PIECE' | 'STORE_OFFCUT';
+/** Why stock goes out (user 04-12-2026): scrap, wrong stock (physically not available – written off, no scrap kg) or rusted. */
+export const OUT_REASONS = { SCRAP: 'Scrap', NOT_FOUND: 'Wrong stock – physically not available', RUSTED: 'Rusted' } as const;
+export type OutReason = keyof typeof OUT_REASONS;
+const outReason = (v: unknown): OutReason => (String(v ?? '').toUpperCase() in OUT_REASONS ? (String(v).toUpperCase() as OutReason) : 'SCRAP');
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 const todayIst = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
 
@@ -36,8 +40,8 @@ async function loadRow(source: Source, id: number): Promise<StockRow> {
     return { source, id, sectionKey: c.sectionKey, section: c.sectionLabel || m?.label || c.sectionKey, lengthMm: c.lengthMm, pcs: c.pcs, markNo: c.markNo, kgPerPc: m ? (c.lengthMm * m.kgPerM.toNumber()) / 1000 : 0, ageDays: stockAgeDays(c.createdAt.toISOString(), todayIst()) };
   }
   const f = await prisma.rmStoreStock.findUnique({ where: { id } });
-  if (!f || !f.active || f.qty <= 0 || f.kind !== 'OFFCUT') throw new UserError('This offcut row is no longer free in the store.');
-  if (f.reservedIndentNo || f.notToCut) throw new UserError('This offcut is reserved / kept "not to be cut" – it is not in "Cut – not assigned".');
+  if (!f || !f.active || f.qty <= 0) throw new UserError('This stock row is no longer in the store.');
+  if (f.reservedIndentNo) throw new UserError('This stock is assigned to an order – Puja releases it first.');
   const m = await prisma.sectionMaster.findUnique({ where: { sectionKey: f.sectionKey }, select: { kgPerM: true, sectionType: true, label: true } });
   keyway(f.sectionKey, m?.sectionType);
   return { source, id, sectionKey: f.sectionKey, section: f.section || m?.label || f.sectionKey, lengthMm: f.lengthMm, pcs: f.qty, markNo: null, kgPerPc: m ? (f.lengthMm * m.kgPerM.toNumber()) / 1000 : 0, ageDays: stockAgeDays(f.createdAt.toISOString(), todayIst()) };
@@ -71,7 +75,7 @@ export async function requestStockScrap(input: Record<string, unknown>, user: Au
       type: 'STOCK_SCRAP',
       orderId: null,
       reason: String(input.reason ?? ''),
-      payload: { source, stockId: id, pcs, kg: r3(pcs * row.kgPerPc), section: row.section, sectionKey: row.sectionKey, lengthMm: row.lengthMm, markNo: row.markNo, ageDays: row.ageDays },
+      payload: { source, stockId: id, pcs, kg: r3(pcs * row.kgPerPc), section: row.section, sectionKey: row.sectionKey, lengthMm: row.lengthMm, markNo: row.markNo, ageDays: row.ageDays, outReason: outReason(input.outReason) },
     },
     user,
   );
@@ -87,6 +91,8 @@ export async function applyStockScrap(p: Record<string, unknown>, remark: string
   if (pcs > row.pcs) throw new UserError(`Only ${row.pcs} piece(s) left in this row – ask for a new request.`);
   const left = row.pcs - pcs;
   const kg = r3(pcs * row.kgPerPc);
+  const why = outReason(p.outReason);
+  if (why === 'NOT_FOUND') return writeOff(source, id, row, pcs, kg, remark, admin);
   if (kg <= 0) throw new UserError(`No kg/m for section ${row.sectionKey} in the Section Master – cannot book the scrap weight.`);
   const ref = `${source === 'CUT_PIECE' ? 'Cut piece' : 'Store offcut'} #${id}`;
   await prisma.$transaction(async (tx) => {
@@ -102,5 +108,16 @@ export async function applyStockScrap(p: Record<string, unknown>, remark: string
       ],
     });
   });
-  return `${pcs} pcs ${row.section} ${row.lengthMm} mm scrapped (${kg} kg booked to the scrap yard).`;
+  return `${pcs} pcs ${row.section} ${row.lengthMm} mm scrapped${why === 'RUSTED' ? ' (rusted)' : ''} (${kg} kg booked to the scrap yard).`;
+}
+
+/** "Wrong stock – physically not available": the pieces leave the book stock, no scrap kg is booked (logged). */
+async function writeOff(source: Source, id: number, row: StockRow, pcs: number, kg: number, remark: string, admin: AuthUser): Promise<string> {
+  const left = row.pcs - pcs;
+  await prisma.$transaction(async (tx) => {
+    if (source === 'CUT_PIECE') await tx.cutPieceStock.update({ where: { id }, data: { pcs: left, active: left > 0, updatedAt: new Date() } });
+    else await tx.rmStoreStock.update({ where: { id }, data: { qty: left, active: left > 0, updatedByName: admin.name } });
+    await tx.editLog.create({ data: { tableName: source === 'CUT_PIECE' ? 'cut_piece_stock' : 'rm_store_stock', recordId: id, fieldName: source === 'CUT_PIECE' ? 'pcs' : 'qty', oldValue: String(row.pcs), newValue: `${left} (written off ${pcs} pcs / ${kg} kg – physically not available; approved: ${remark})`.slice(0, 500), ...auditUser(admin) } });
+  });
+  return `${pcs} pcs ${row.section} ${row.lengthMm} mm written off (physically not available, ${kg} kg; no scrap booked).`;
 }

@@ -10,7 +10,8 @@ import { getNotifySettings } from '@/modules/vendor/server/master';
 import { savePurchaseEntryForm } from '@/app/actions/stores';
 import { orderIndentStatus } from '@/modules/drawingmap/server/validation';
 import { entryLines } from '@/modules/production/server/dailyPlan';
-import { saveStageEntryForm } from '@/app/actions/stores';
+import { addFoundStockForm, physicalCountForm, saveStageEntryForm, stockOutForm } from '@/app/actions/stores';
+import { hoOrderList, OPENING_STOCK_DATE, physicalStockView } from '@/modules/satya/server/physicalStock';
 import { btn, field, Msg } from '@/modules/stores/ui/kit';
 import { Screen, PageHead, Card, Tbl, Chip, Lnk, PBar } from '@/components/hub/ui';
 
@@ -45,7 +46,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
   const edit = can(await currentRole(), 'receipt.edit');
   const tab: Tab = (['enter', 'check', 'tc', 'history'] as const).includes(sp.tab as Tab) ? (sp.tab as Tab) : 'enter';
   // User 04-12-2026: Satya's first tab = indent approval (draft indents, line by line), then purchase entry.
-  const home = sp.home === 'production' || sp.stage ? 'production' : sp.home === 'purchase' || sp.tab ? 'purchase' : 'indent';
+  const home = sp.home === 'stock' ? 'stock' : sp.home === 'production' || sp.stage ? 'production' : sp.home === 'purchase' || sp.tab ? 'purchase' : 'indent';
+  const stockTab = sp.stage === 'found' || sp.stage === 'out' ? sp.stage : 'count';
+  const [phys, hoOrders] = home === 'stock' ? await Promise.all([physicalStockView().catch(() => null), hoOrderList().catch(() => [])] as const) : ([null, []] as const);
   const stage = STAGES.find((x) => x.key === sp.stage) ?? STAGES[0];
   const stageLines = home === 'production' ? await entryLines({ operations: stage.ops }).catch(() => []) : [];
   const [indents, vendors, recent, tcPending, ns] = await Promise.all([
@@ -69,6 +72,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
       <Link href="/factory/drawing-validation">{tr(lang, 'Part drawing approval', 'पार्ट ड्रॉइंग अप्रूवल')}</Link>
       <Link aria-selected={home === 'purchase'} href="/receive?home=purchase">{tr(lang, 'Purchase entry', 'माल आया')} <span className="small">({vendors.reduce((t, v) => t + v.sections.length, 0)})</span></Link>
       <Link aria-selected={home === 'production'} href="/receive?home=production">{tr(lang, 'Production', 'उत्पादन')}</Link>
+      <Link aria-selected={home === 'stock'} href="/receive?home=stock">{tr(lang, 'Stock', 'स्टॉक')}</Link>
       <Link href="/factory/qc">{tr(lang, 'Sampling (pending)', 'सैंपलिंग (बाकी)')}</Link>
     </div>
   );
@@ -144,6 +148,99 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
           </Card>
         </>
       )}
+      {home === 'stock' && phys && (
+        <>
+          <div className="tabs" style={{ marginBottom: 12 }}>
+            <Link aria-selected={stockTab === 'count'} href="/receive?home=stock">{tr(lang, `Physical check (opening ${OPENING_STOCK_DATE.split('-').reverse().join('-')})`, 'फिज़िकल जाँच')} ({phys.gapRows})</Link>
+            <Link aria-selected={stockTab === 'found'} href="/receive?home=stock&stage=found">{tr(lang, 'Add found stock', 'मिला हुआ स्टॉक जोड़ें')}</Link>
+            <Link aria-selected={stockTab === 'out'} href="/receive?home=stock&stage=out">{tr(lang, 'Scrap / not available', 'स्क्रैप / नहीं मिला')}</Link>
+          </div>
+          {stockTab === 'count' && (
+            <Card title={`${tr(lang, 'Book stock vs physical', 'बुक बनाम फिज़िकल')} · ${tr(lang, 'gap', 'अंतर')} ${phys.gapRows} ${tr(lang, 'rows', 'लाइन')} / ${phys.gapPcs} ${tr(lang, 'pcs', 'पीस')}`} icon="stock">
+              <Tbl
+                head={[tr(lang, 'Section', 'सेक्शन'), tr(lang, 'Length', 'लंबाई'), tr(lang, 'Cut / uncut', 'कटा / बिना कटा'), tr(lang, 'Book pcs', 'बुक पीस'), tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Physical', 'फिज़िकल')]}
+                rows={phys.rows.map((r) => [
+                  r.section,
+                  r.lengthMm,
+                  r.kind === 'CUT' ? tr(lang, 'Cut', 'कटा') : tr(lang, 'Uncut', 'बिना कटा'),
+                  r.bookQty,
+                  r.assignedTo ?? tr(lang, 'free', 'फ्री'),
+                  r.outPending ? (
+                    <Chip key="x" s="amber">{tr(lang, 'With HO for approval', 'HO के पास')}</Chip>
+                  ) : r.verified ? (
+                    <Chip key="x" s="green">{tr(lang, 'Verified', 'जाँचा')}</Chip>
+                  ) : (
+                    <form key="x" action={physicalCountForm} className="flex gap-1">
+                      <input type="hidden" name="_back" value="/receive?home=stock" />
+                      <input type="hidden" name="stockId" value={r.id} />
+                      <input name="foundQty" type="number" min={0} max={r.bookQty} required placeholder={tr(lang, 'found pcs', 'मिले पीस')} className={`${field} w-24`} />
+                      <button className={btn}>OK</button>
+                    </form>
+                  ),
+                ])}
+                empty={tr(lang, 'No stock rows.', 'कोई स्टॉक नहीं।')}
+              />
+              <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Opening stock as on 28-11 (app stock; ERP stock is not shown here). Enter the pieces physically found; the gap stays until you do. Fewer found = sent to Head Office as not physically available – nothing is deleted here.', '28-11 का ओपनिंग स्टॉक। मिले हुए पीस भरें; कम मिले तो HO के पास जाएगा – यहाँ कुछ डिलीट नहीं होता।')}</p>
+            </Card>
+          )}
+          {stockTab === 'found' && (
+            <Card title={tr(lang, 'Add stock found within the premises', 'परिसर में मिला स्टॉक जोड़ें')} icon="stock">
+              <form action={addFoundStockForm} className="space-y-3">
+                <input type="hidden" name="_back" value="/receive?home=stock&stage=found" />
+                <div className="flex flex-wrap gap-2">
+                  <select name="kind" required defaultValue="" className={field}>
+                    <option value="" disabled>{tr(lang, 'Cut / uncut', 'कटा / बिना कटा')}</option>
+                    <option value="UNCUT">{tr(lang, 'Uncut (full bar)', 'बिना कटा (पूरा बार)')}</option>
+                    <option value="CUT">{tr(lang, 'Cut (offcut / piece)', 'कटा (टुकड़ा)')}</option>
+                  </select>
+                  <input name="section" required placeholder={tr(lang, 'Section e.g. ISA 50X50X6', 'सेक्शन')} className={field} />
+                  <input name="lengthMm" type="number" min={100} max={20000} required placeholder={tr(lang, 'Length mm', 'लंबाई')} className={`${field} w-28`} />
+                  <input name="qty" type="number" min={1} required placeholder={tr(lang, 'Pcs', 'पीस')} className={`${field} w-20`} />
+                  <input name="location" placeholder={tr(lang, 'Where found', 'कहाँ मिला')} className={field} />
+                  <input name="note" placeholder={tr(lang, 'Remark', 'रिमार्क')} className={field} />
+                  <select name="proposeOrderId" defaultValue="" className={field}>
+                    <option value="">{tr(lang, 'Free – no order', 'फ्री – कोई ऑर्डर नहीं')}</option>
+                    {hoOrders.map((o) => <option key={o.id} value={o.id}>{tr(lang, 'Propose for', 'प्रस्ताव')}: {o.label}</option>)}
+                  </select>
+                </div>
+                <button className={btn}>{tr(lang, 'Add', 'जोड़ें')}</button>
+                <p className="small muted">{tr(lang, 'Every addition is logged with your name. Assigning to an order is only a proposal – Puja approves. Orders listed are those placed by Head Office.', 'हर एंट्री आपके नाम से। ऑर्डर पर देना सिर्फ़ प्रस्ताव – पूजा जी अप्रूव करेंगी।')}</p>
+              </form>
+            </Card>
+          )}
+          {stockTab === 'out' && (
+            <Card title={tr(lang, 'Scrap / rusted / wrong stock', 'स्क्रैप / जंग / गलत स्टॉक')} icon="stock">
+              <Tbl
+                head={[tr(lang, 'Section', 'सेक्शन'), tr(lang, 'Length', 'लंबाई'), tr(lang, 'Book pcs', 'बुक पीस'), tr(lang, 'Send out', 'बाहर करें')]}
+                rows={phys.rows.filter((r) => !r.assignedTo).map((r) => [
+                  r.section,
+                  r.lengthMm,
+                  r.bookQty,
+                  r.outPending ? (
+                    <Chip key="x" s="amber">{tr(lang, 'With HO for approval', 'HO के पास')}</Chip>
+                  ) : (
+                    <form key="x" action={stockOutForm} className="flex flex-wrap gap-1">
+                      <input type="hidden" name="_back" value="/receive?home=stock&stage=out" />
+                      <input type="hidden" name="stockId" value={r.id} />
+                      <input name="pcs" type="number" min={1} max={r.bookQty} required placeholder={tr(lang, 'pcs', 'पीस')} className={`${field} w-20`} />
+                      <select name="outReason" required defaultValue="" className={field}>
+                        <option value="" disabled>{tr(lang, 'Why', 'क्यों')}</option>
+                        <option value="SCRAP">{tr(lang, 'Scrap', 'स्क्रैप')}</option>
+                        <option value="RUSTED">{tr(lang, 'Rusted', 'जंग लगा')}</option>
+                        <option value="NOT_FOUND">{tr(lang, 'Wrong stock – not physically available', 'गलत स्टॉक – नहीं मिला')}</option>
+                      </select>
+                      <input name="reason" required minLength={5} placeholder={tr(lang, 'Remark', 'रिमार्क')} className={`${field} w-40`} />
+                      <button className={btn}>{tr(lang, 'Send to HO', 'HO को भेजें')}</button>
+                    </form>
+                  ),
+                ])}
+                empty={tr(lang, 'No free stock.', 'कोई फ्री स्टॉक नहीं।')}
+              />
+              <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Stock leaves only after Head Office approves. Assigned stock is released by Puja first.', 'HO के अप्रूव करने पर ही स्टॉक हटेगा।')}</p>
+            </Card>
+          )}
+        </>
+      )}
       {home === 'purchase' && (<>
       <div className="tabs" style={{ marginBottom: 12 }}>
         {sub('enter', tr(lang, 'Enter receipt', 'एंट्री करें'))}
@@ -203,9 +300,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
               <div className="flex flex-wrap items-center gap-3">
                 <label className="text-sm">{tr(lang, '4. TC (photo / PDF)', '4. TC (फोटो / PDF)')} <input type="file" name="tc" accept="image/*,application/pdf" /></label>
                 <label className="text-sm"><input type="checkbox" name="tcNot" /> {tr(lang, 'TC not received', 'TC नहीं आया')}</label>
+                <label className="text-sm">{tr(lang, '5. Invoice / e-way bill (photo / PDF)', '5. बिल / ई-वे बिल (फोटो / PDF)')} <input type="file" name="invoice" accept="image/*,application/pdf" /></label>
               </div>
               <button className={btn}>{tr(lang, 'Save', 'सेव करें')}</button>
-              <p className="small muted">{tr(lang, 'No PO or order to pick: the app matches each row to the open PO line with the same indented length (oldest first), works out the weight, checks length and pieces, and sends the vendor note. Rows outside the tolerance go to Puja – the factory never rejects.', 'PO / ऑर्डर नहीं चुनना है – ऐप ख़ुद मिलाएगा। टॉलरेंस से बाहर वाली लाइन पूजा जी के पास जाएगी।')}</p>
+              <p className="small muted">{tr(lang, 'GRN no. is made by the app; invoice, e-way bill and vehicle nos are read from the uploaded bill. No PO or order to pick: the app matches each row to the open PO line with the same indented length (oldest first), works out the weight, checks length and pieces, and sends the vendor note. Rows outside the tolerance go to Puja – the factory never rejects.', 'PO / ऑर्डर नहीं चुनना है – ऐप ख़ुद मिलाएगा। टॉलरेंस से बाहर वाली लाइन पूजा जी के पास जाएगी।')}</p>
             </form>
           )}
         </Card>

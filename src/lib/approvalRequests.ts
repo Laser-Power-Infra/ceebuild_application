@@ -18,7 +18,7 @@ export const REQUEST_LABELS: Record<RequestType, string> = {
   STOCK_REASSIGN: 'Reassign material to another order (same part code)',
   STOCK_ALLOCATION: 'Allocate open stock to an order (immediate start)',
   // Stock mail 01-12-2026 19:45: "Cut – not assigned" pieces are scrapped only with Puja's approval.
-  STOCK_SCRAP: 'Scrap "Cut – not assigned" stock',
+  STOCK_SCRAP: 'Stock out: scrap / rusted / physically not available',
 };
 
 export const REQUEST_STATUS = ['PENDING', 'APPROVED', 'REJECTED', 'WITHDRAWN', 'FAILED'] as const;
@@ -95,7 +95,7 @@ export function requestSummary(type: RequestType, p: P): string {
     case 'STOCK_REASSIGN':
       return `${txt(p.pcs)} pcs ${txt(p.markNo)}${txt(p.partCode) ? ` (${txt(p.partCode)})` : ''} → ${txt(p.toPoNumber) || `order #${txt(p.toOrderId)}`} ${txt(p.toMarkNo)}`;
     case 'STOCK_SCRAP':
-      return `Scrap ${txt(p.pcs)} pcs ${txt(p.section)}${txt(p.lengthMm) ? ` · ${txt(p.lengthMm)} mm` : ''}${txt(p.markNo) ? ` (${txt(p.markNo)})` : ''} – ${txt(p.kg)} kg, ${p.source === 'CUT_PIECE' ? 'cut piece' : 'store offcut'} #${txt(p.stockId)}${txt(p.ageDays) ? `, ${txt(p.ageDays)} d unassigned` : ''}`.slice(0, 300);
+      return `${txt(p.outReason) === 'NOT_FOUND' ? 'Write off (not physically available)' : txt(p.outReason) === 'RUSTED' ? 'Scrap (rusted)' : 'Scrap'} ${txt(p.pcs)} pcs ${txt(p.section)}${txt(p.lengthMm) ? ` · ${txt(p.lengthMm)} mm` : ''}${txt(p.markNo) ? ` (${txt(p.markNo)})` : ''} – ${txt(p.kg)} kg, ${p.source === 'CUT_PIECE' ? 'cut piece' : 'store offcut'} #${txt(p.stockId)}${txt(p.ageDays) ? `, ${txt(p.ageDays)} d unassigned` : ''}`.slice(0, 300);
     case 'STOCK_ALLOCATION':
       return `From stock: ${txt(p.pcs)} pcs / ${txt(p.kg)} kg in ${(p.allocationIds as unknown[]).length} line(s) – physical verification pending`;
     case 'PLAN_SETTINGS':

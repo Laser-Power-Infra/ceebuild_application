@@ -2,6 +2,14 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-04 – Factory stock rules, item-wise planning, frozen drawings / BOM, invoice OCR
+
+- Part drawings: a validated part drawing is never regenerated (generateDrawings keeps it, no new revision); the BOM line of a validated mark is fixed (updatePiece refuses – change via drawing revision, Puja approves).
+- Daily plan: when a draft plan has a line for one section of an item (order + assembly prefix), the item's other open sections are added as "Auto:" lines (their machines get them on card generation) if bars long enough are in stock, else listed as waiting and added after the next material receipt (`addCompanionLines`, run after savePlan and saveInward).
+- Factory entry → Stock tab: physical check of the opening stock as on 28-11 (book vs physical gap stays until counted; fewer found = "not physically available" request to HO); add found stock Cut / Uncut (logged; propose for an order = Puja approves); Scrap / Rusted / Wrong stock – not physically available, all with HO approval (STOCK_SCRAP now any free row + reason; NOT_FOUND = write-off without scrap kg). The factory can no longer deactivate (delete) stock rows. Order list = orders placed by HO after the cut-off + past open orders (Tally gap handled by Accounts).
+- Purchase entry: GRN no. auto; invoice / e-way bill photo or PDF read by AI (invoice no., date, e-way bill, vehicle) and saved on the receipt.
+- Purchase & stock (HO): stock value by order (reservation traced to the order; Costing Master RM rate until PO rates of old stock are loaded).
+
 ## 2026-12-04 – Part drawing validated once for an approved drawing = auto-approved after that
 
 - Rule (user 04-12): a part drawing validated for an approved drawing is never sent for validation again – it is set "auto-approved".

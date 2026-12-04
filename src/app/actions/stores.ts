@@ -79,7 +79,8 @@ export async function savePurchaseEntryForm(fd: FormData) {
       .map((k) => ({ lengthMm: n(i[`len_${k.slice(4)}`]), pcs: n(i[k]) }))
       .filter((r) => r.lengthMm || r.pcs);
     const tc = f.get('tc');
-    const r = await savePurchaseEntry({ vendorId: id(i.vendorId), sectionKey: String(i.sectionKey ?? ''), rows, tcNotReceived: i.tcNot === 'on', tcFile: tc instanceof File && tc.size > 0 ? tc : null }, u);
+    const inv = f.get('invoice');
+    const r = await savePurchaseEntry({ vendorId: id(i.vendorId), sectionKey: String(i.sectionKey ?? ''), rows, tcNotReceived: i.tcNot === 'on', tcFile: tc instanceof File && tc.size > 0 ? tc : null, invoiceFile: inv instanceof File && inv.size > 0 ? inv : null }, u);
     return `Saved ${r.receiptNo} (${r.receipts} GRN).${r.outOfTol ? ` ${r.outOfTol} row(s) outside the length tolerance – sent to Puja.` : ''}${r.notes ? ` ${r.notes}` : ''}`;
   });
 }
@@ -102,6 +103,26 @@ export async function saveStageEntryForm(fd: FormData) {
       return `Saved ${i.qty} pcs. Sample NOT OK – NCR raised to Puja.`;
     }
     return `Saved ${i.qty} pcs, sample OK.`;
+  });
+}
+// ---------------------------------------------------------------- physical stock (factory, user 04-12-2026)
+export async function physicalCountForm(fd: FormData) {
+  await run(fd, rolesWith('stock.edit'), async (u, i) => {
+    const { recordPhysicalCount } = await import('@/modules/satya/server/physicalStock');
+    return recordPhysicalCount(id(i.stockId), Number(i.foundQty), u);
+  });
+}
+export async function addFoundStockForm(fd: FormData) {
+  await run(fd, rolesWith('stock.edit'), async (u, i) => {
+    const { addFoundStock } = await import('@/modules/satya/server/physicalStock');
+    return addFoundStock(i, u);
+  });
+}
+export async function stockOutForm(fd: FormData) {
+  await run(fd, rolesWith('stock.edit'), async (u, i) => {
+    const { requestStockScrap } = await import('@/modules/satya/server/scrap');
+    await requestStockScrap({ source: 'STORE_OFFCUT', stockId: i.stockId, pcs: i.pcs, outReason: i.outReason, reason: i.reason }, u);
+    return 'Sent to Head Office for approval – the stock stays until approved.';
   });
 }
 export async function requeueNoteForm(fd: FormData) {

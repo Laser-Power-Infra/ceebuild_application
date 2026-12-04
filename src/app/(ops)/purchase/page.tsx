@@ -4,11 +4,12 @@ import { getSessionUser } from '@/lib/auth/server';
 import { sectionTiles } from '@/modules/orderExec/server/purchase';
 import { listIndents } from '@/modules/rm/server/indents';
 import { summaryData } from '@/modules/satya/server/summary';
+import { stockValueByOrder } from '@/modules/satya/server/physicalStock';
 import type { SectionListRow } from '@/modules/satya/types';
 import type { StockGroup } from '@/lib/satya/stock';
 import { hubContext } from '@/lib/ui/hubServer';
 import { tr } from '@/lib/ui/hub';
-import { mt, shortDate } from '@/lib/ui/format';
+import { inr, mt, shortDate } from '@/lib/ui/format';
 import { SectionIcon } from '@/components/hub/Icon';
 import { Screen, PageHead, Primary, Card, Chip, Tbl, Lnk, RuleTag, Mod, type Status } from '@/components/hub/ui';
 
@@ -30,10 +31,11 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ b
   const user = await getSessionUser().catch(() => null);
   const { lang, role: hubRole } = await hubContext(user);
   const prod = hubRole === 'production';
-  const [tiles, indents, sum] = await Promise.all([
+  const [tiles, indents, sum, sv] = await Promise.all([
     safe(sectionTiles(), []),
     safe(listIndents({ page: 1, pageSize: 25, sort: { key: 'createdAt', dir: 'desc' }, search: '', filters: {} }).then((p) => p.rows), []),
     safe(summaryData(role), null),
+    prod ? Promise.resolve(null) : safe(stockValueByOrder(), null),
   ]);
   const box = (await searchParams).box as Box | undefined;
   const rows = sum?.rows ?? [];
@@ -137,6 +139,14 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ b
           <Mod href="/stores/traceability" icon="tc">Stock traceability</Mod>
           <Mod href="/admin/costing" icon="money">Purchase master (rates)</Mod>
         </div>
+      </Card>
+      <Card id="stock-value" title={`Stock value by order · ${mt(sv?.totalKg ?? 0)} · ${inr(sv?.totalValue ?? 0)}`} icon="money" right={<RuleTag n={45} />}>
+        <Tbl
+          head={['Order', 'kg', 'Value', 'Rate basis']}
+          rows={(sv?.rows ?? []).map((r) => [r.orderId ? <Lnk key="o" href={`/orders/${r.orderId}`}>{r.poNumber}</Lnk> : r.poNumber, r.kg.toLocaleString('en-IN'), r.value !== null ? inr(r.value) : '–', <span key="n" className="small muted">{r.rateNote}</span>])}
+          empty="No stock."
+        />
+        <p className="small muted" style={{ margin: '8px 0 0' }}>Every stock row traced back to the order it is reserved for (free stock separately). Valued at the section's Costing Master RM rate of today until PO rates of old stock are loaded.</p>
       </Card>
     </Screen>
   );
