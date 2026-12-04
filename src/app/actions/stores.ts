@@ -148,6 +148,14 @@ export async function generateMaintCardForm(fd: FormData) {
     return `Maintenance job card made: ${r.lines} job(s).`;
   });
 }
+export async function maintPhotoForm(fd: FormData) {
+  await run(fd, rolesWith('machines.status'), async (u, i, f) => {
+    const file = f.get('photo');
+    if (!(file instanceof File) || !file.size) throw new UserError('Choose the photo of the filled job card.');
+    const { readJobCardPhoto } = await import('@/modules/factory/server/maintenance');
+    return readJobCardPhoto(String(i.date ?? ''), file, u);
+  });
+}
 export async function maintLineForm(fd: FormData) {
   await run(fd, rolesWith('machines.status'), async (u, i) => {
     const { updateJobLine } = await import('@/modules/factory/server/maintenance');

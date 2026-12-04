@@ -13,6 +13,18 @@ import { getFactorySettings } from './settings';
 
 const day = (s: string) => new Date(`${s}T00:00:00Z`);
 
+/**
+ * Maintenance day (user 04-12-2026): jobs from 09:00 to 18:00 with a 1-hour break. The break is taken out of a job's
+ * minutes when the job runs across it. Break window 13:00 – 14:00 IST (to confirm with Puja; one place to change).
+ */
+export const MAINT_DAY = { start: '09:00', end: '18:00', breakFrom: '13:00', breakTo: '14:00' } as const;
+function workMinutes(date: string, st: Date, en: Date): number {
+  const b1 = new Date(`${date}T${MAINT_DAY.breakFrom}:00+05:30`).getTime();
+  const b2 = new Date(`${date}T${MAINT_DAY.breakTo}:00+05:30`).getTime();
+  const overlap = Math.max(0, Math.min(en.getTime(), b2) - Math.max(st.getTime(), b1)) / 60000;
+  return Math.max(1, Math.round(minutesBetween(st, en) - overlap));
+}
+
 // ---------------------------------------------------------------- PM templates
 
 export async function listPmTemplates() {
@@ -160,7 +172,7 @@ export async function updateJobLine(id: number, raw: unknown, user: AuthUser) {
       const st = hm(i.start, 'Start');
       const en = hm(i.end, 'End');
       if (en <= st) throw new UserError('End must be after start.');
-      data = { startedAt: st, finishedAt: en, actualMinutes: Math.max(1, minutesBetween(st, en)), done: true, remarks: str(i.remarks, 300) ?? l.remarks };
+      data = { startedAt: st, finishedAt: en, actualMinutes: workMinutes(d10(l.card.cardDate)!, st, en), done: true, remarks: str(i.remarks, 300) ?? l.remarks };
     } else if (action === 'reopen') {
       data = { done: false, finishedAt: null, actualMinutes: null };
     } else if (action === 'notdone') {
@@ -299,4 +311,45 @@ export async function closeTicket(id: number, raw: unknown, user: AuthUser) {
     await logEdit(tx, user, 'machine_breakdowns', id, 'CLOSED', null, { toAt: toAt.toISOString(), actionTaken });
     return { id };
   });
+}
+
+/**
+ * Photo of the filled-in printed day job card (user 04-12-2026): AI reads each row (no., start, end, done, remark) and
+ * the times are filled in automatically (action "times", break taken out). Lines already done, or rows the AI could
+ * not read, are left for hand entry; the photo is kept with the card. One cached AI call per photo.
+ */
+export async function readJobCardPhoto(dateRaw: string | undefined, file: File, user: AuthUser): Promise<string> {
+  const v = await getJobCard(dateRaw);
+  if (!v.card) throw new UserError('No job card for this date.');
+  const { geminiConfigured, geminiJson, geminiMimeOf } = await import('@/lib/gemini');
+  const { archiveFile, s3Configured } = await import('@/lib/s3');
+  const buf = Buffer.from(await file.arrayBuffer());
+  const mime = geminiMimeOf(file.name) ?? (file.type.startsWith('image/') ? file.type : null);
+  if (s3Configured) await archiveFile(`maintenance/${v.date}`, file.name.slice(0, 200), buf, file.type || 'application/octet-stream').catch(() => null);
+  if (!mime || !geminiConfigured()) throw new UserError('The photo is kept, but AI reading is not available – enter the times by hand.');
+  type Row = { no?: number; machine?: string; start?: string; end?: string; done?: boolean; remark?: string };
+  const r = await geminiJson<{ rows: Row[] }>({
+    files: [{ name: file.name, mimeType: mime, data: buf }],
+    prompt: 'This is a filled-in printed maintenance job card. For every row return the row number (#), the machine, the handwritten start time and end time as HH:MM (24 h), whether it is marked done, and the remark. Leave a field out when nothing is written.',
+    schema: { type: 'object', properties: { rows: { type: 'array', items: { type: 'object', properties: { no: { type: 'number' }, machine: { type: 'string' }, start: { type: 'string' }, end: { type: 'string' }, done: { type: 'boolean' }, remark: { type: 'string' } } } } }, required: ['rows'] },
+    purpose: 'maintenance_card_read',
+  });
+  let filled = 0;
+  const skipped: string[] = [];
+  for (const row of r.data.rows ?? []) {
+    const l = row.no ? v.card.lines[row.no - 1] : v.card.lines.find((x) => row.machine && x.machine.toUpperCase() === row.machine.trim().toUpperCase());
+    if (!l) continue;
+    if (l.done) continue;
+    if (!row.start || !row.end) {
+      skipped.push(`#${row.no ?? '?'}`);
+      continue;
+    }
+    try {
+      await updateJobLine(l.id, { action: 'times', start: row.start, end: row.end, remarks: row.remark }, user);
+      filled++;
+    } catch (e) {
+      skipped.push(`#${row.no ?? '?'} (${(e as Error).message})`);
+    }
+  }
+  return `Filled ${filled} job(s) from the photo.${skipped.length ? ` Check by hand: ${skipped.slice(0, 8).join(', ')}.` : ''}`;
 }

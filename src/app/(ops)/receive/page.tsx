@@ -13,7 +13,7 @@ import { entryLines, recentStageEntries, stageSummary } from '@/modules/producti
 import { addFactoryPersonForm, addFoundStockForm, physicalCountForm, saveStageEntryForm, setDutiesForm, stockOutForm } from '@/app/actions/stores';
 import { factoryPeople, missingEntries } from '@/modules/satya/server/access';
 import { getJobCard } from '@/modules/factory/server/maintenance';
-import { generateMaintCardForm, maintLineForm } from '@/app/actions/stores';
+import { generateMaintCardForm, maintLineForm, maintPhotoForm } from '@/app/actions/stores';
 import { ENTRY_RIGHTS } from '@/lib/factory/entryRights';
 import { hoOrderList, OPENING_STOCK_DATE, physicalStockView } from '@/modules/satya/server/physicalStock';
 import { btn, field, Msg } from '@/modules/stores/ui/kit';
@@ -160,7 +160,15 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
               empty={tr(lang, 'No jobs on the card.', 'कार्ड पर कोई काम नहीं।')}
             />
           )}
-          <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'One card per day for the maintenance person (09:00 – 18:00): preventive jobs due per machine from the job master + open breakdowns. Start / End on the spot, or the times written on the printed card are entered afterwards by the supervisor. Standard time is never shown on the card.', 'रोज़ एक कार्ड (09:00 – 18:00): मशीन मास्टर से तय काम + ब्रेकडाउन। शुरू / खत्म यहीं, या प्रिंट कार्ड पर लिखा समय बाद में।')}</p>
+          {maint.card && (
+            <form action={maintPhotoForm} className="flex flex-wrap items-center gap-2" style={{ marginTop: 10 }}>
+              <input type="hidden" name="_back" value="/receive?home=maint" />
+              <input type="hidden" name="date" value={maint.date} />
+              <label className="text-sm">{tr(lang, 'Or upload a photo of the filled printed card – times filled automatically', 'या भरे हुए प्रिंट कार्ड की फोटो – समय अपने आप भरेगा')} <input type="file" name="photo" accept="image/*,application/pdf" capture="environment" required /></label>
+              <button className={btn}>{tr(lang, 'Read photo', 'फोटो पढ़ें')}</button>
+            </form>
+          )}
+          <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'One card per day for the maintenance person (09:00 – 18:00, 1-hour break 13:00 – 14:00 taken out of the job time): preventive jobs due per machine from the job master + open breakdowns. Start / End on the spot, or the times written on the printed card are entered afterwards by the supervisor. Standard time is never shown on the card.', 'रोज़ एक कार्ड (09:00 – 18:00): मशीन मास्टर से तय काम + ब्रेकडाउन। शुरू / खत्म यहीं, या प्रिंट कार्ड पर लिखा समय बाद में।')}</p>
         </Card>
       )}
       {home === 'people' && ppl && (
