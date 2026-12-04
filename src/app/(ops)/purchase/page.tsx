@@ -26,7 +26,7 @@ const BOX_OF: Record<StockGroup, Box> = {
 const IND: Record<string, Status> = { DRAFT: 'amber', ISSUED: 'green', CANCELLED: 'grey' };
 
 /** Purchase & stock (App Preview): indents, section needs, stock in four boxes, stock by order. */
-export default async function Page({ searchParams }: { searchParams: Promise<{ box?: string }> }) {
+export default async function Page({ searchParams }: { searchParams: Promise<{ box?: string; t?: string }> }) {
   const role = await currentRole();
   const user = await getSessionUser().catch(() => null);
   const { lang, role: hubRole } = await hubContext(user);
@@ -37,7 +37,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ b
     safe(summaryData(role), null),
     prod ? Promise.resolve(null) : safe(stockValueByOrder(), null),
   ]);
-  const box = (await searchParams).box as Box | undefined;
+  const sp = await searchParams;
+  const box = sp.box as Box | undefined;
+  const tileKey = sp.t ?? null;
   const rows = sum?.rows ?? [];
   const inBox = (b: Box) => rows.filter((r) => BOX_OF[r.group] === b);
   const kg = (rs: SectionListRow[]) => rs.reduce((t, r) => t + r.kg, 0);
@@ -100,10 +102,62 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ b
   );
 
   if (prod) {
+    // User 04-12-2026 + Puja's stock screen (01-12): five tiles – kg, pieces, sections; tap opens the list in big text with
+    // one action per row. No money at factory level.
+    const FIVE: { key: string; en: string; hi: string; color: string; groups: StockGroup[] }[] = [
+      { key: 'uf', en: 'Uncut – free', hi: 'बिना कटा – फ्री', color: '#15803d', groups: ['UNCUT_FREE'] },
+      { key: 'ua', en: 'Uncut – assigned', hi: 'बिना कटा – ऑर्डर पर', color: '#1d4ed8', groups: ['UNCUT_ASSIGNED'] },
+      { key: 'ca', en: 'Cut – assigned', hi: 'कटा – ऑर्डर पर', color: '#7e22ce', groups: ['CUT_ASSIGNED', 'READY'] },
+      { key: 'cm', en: 'Cut – for modification', hi: 'कटा – बदलाव के लिए', color: '#b45309', groups: ['FOR_MODIFICATION'] },
+      { key: 'cn', en: 'Cut – not assigned', hi: 'कटा – बिना ऑर्डर', color: '#475569', groups: ['CUT_NOT_ASSIGNED'] },
+    ];
+    const sel = FIVE.find((f) => f.key === tileKey) ?? null;
+    const of = (f: (typeof FIVE)[number]) => rows.filter((r) => f.groups.includes(r.group));
+    const list = sel ? of(sel).sort((a, b) => a.section.localeCompare(b.section) || (b.lengthMm ?? 0) - (a.lengthMm ?? 0)) : [];
+    const action = (r: SectionListRow) => {
+      if (r.group === 'UNCUT_FREE') return <Lnk href="/production/plan">{tr(lang, "Add to today's cutting", 'आज की कटिंग में')}</Lnk>;
+      if (r.group === 'CUT_NOT_ASSIGNED') return r.scrapRequestId ? <Chip s="amber">{tr(lang, 'Scrap – with Puja', 'स्क्रैप – पूजा जी')}</Chip> : <Lnk href="/receive?home=stock&stage=out">{tr(lang, 'Assign / modify / scrap', 'ऑर्डर / बदलाव / स्क्रैप')}</Lnk>;
+      if (r.divertiblePcs > 0 && r.canGoTo.length) return <Lnk href={`/factory/summary?order=${r.orderId ?? ''}`}>{tr(lang, 'Reassign (Puja approves)', 'दूसरे ऑर्डर पर (पूजा जी)')}</Lnk>;
+      return <span className="muted">{r.status}</span>;
+    };
     return (
       <Screen>
         <PageHead eyebrow={tr(lang, 'Stock', 'स्टॉक')} title={tr(lang, 'What is in the store', 'स्टोर में क्या है')} />
-        {stock}
+        <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fill,minmax(180px,1fr))', gap: 10, marginBottom: 14 }}>
+          {FIVE.map((f) => {
+            const rs = of(f);
+            const on = sel?.key === f.key;
+            return (
+              <Link key={f.key} href={on ? '/purchase' : `/purchase?t=${f.key}#stock-list`} className="rounded-xl p-3 text-white" style={{ background: f.color, outline: on ? '3px solid #0f172a' : 'none' }}>
+                <div style={{ fontWeight: 700, fontSize: 15 }}>{tr(lang, f.en, f.hi)}</div>
+                <div style={{ fontSize: 26, fontWeight: 800 }}>{mt(kg(rs))}</div>
+                <div style={{ fontSize: 13, opacity: 0.9 }}>{rs.reduce((t, r) => t + r.pcs, 0).toLocaleString('en-IN')} {tr(lang, 'pcs', 'पीस')} · {new Set(rs.map((r) => r.section)).size} {tr(lang, 'sections', 'सेक्शन')}</div>
+              </Link>
+            );
+          })}
+        </div>
+        {sel ? (
+          <Card id="stock-list" title={`${tr(lang, sel.en, sel.hi)} · ${mt(kg(list))}`} icon="stock" right={<Link className="lnk small" href="/purchase">{tr(lang, 'Close', 'बंद करें')}</Link>}>
+            <div style={{ fontSize: 15 }}>
+              <Tbl
+                head={[tr(lang, 'Section', 'सेक्शन'), tr(lang, 'Length mm', 'लंबाई'), tr(lang, 'Pcs', 'पीस'), 'kg', tr(lang, 'Order · mark', 'ऑर्डर · मार्क'), tr(lang, 'Age (days)', 'दिन'), tr(lang, 'Action', 'काम')]}
+                rows={list.slice(0, 200).map((r) => [
+                  <b key="s">{r.section}</b>,
+                  r.lengthMm != null ? r.lengthMm.toLocaleString('en-IN') : '–',
+                  <b key="p">{r.pcs}</b>,
+                  r.kg.toLocaleString('en-IN', { maximumFractionDigits: 1 }),
+                  r.poNumber ? `${r.poNumber}${r.markNo ? ` · ${r.markNo}` : ''}${r.partCode ? ` · ${r.partCode}` : ''}` : tr(lang, 'free', 'फ्री'),
+                  r.ageDays != null ? <span key="a" style={r.aged ? { color: 'var(--bad)', fontWeight: 700 } : undefined}>{r.ageDays}{r.aged ? ` – ${tr(lang, 'decide', 'फैसला')}` : ''}</span> : '–',
+                  action(r),
+                ])}
+                empty={tr(lang, 'Nothing here.', 'कुछ नहीं।')}
+              />
+            </div>
+            <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'The boxes update themselves from receipts, the cutting plan, production entries and allocations – no separate stock entry. Release, reassign and scrap need Puja’s approval.', 'बॉक्स अपने आप बदलते हैं। रिलीज़, बदली और स्क्रैप पर पूजा जी की मंज़ूरी।')}</p>
+          </Card>
+        ) : (
+          <p className="small muted">{tr(lang, 'Tap a tile to see its list.', 'लिस्ट देखने के लिए टाइल दबाएँ।')}</p>
+        )}
       </Screen>
     );
   }
