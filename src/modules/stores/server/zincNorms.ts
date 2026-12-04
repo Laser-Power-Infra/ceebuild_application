@@ -158,3 +158,30 @@ export async function keepLotZinc(challanId: number, user: AuthUser): Promise<vo
     await prisma.editLog.create({ data: { tableName: 'galv_challans', recordId: challanId, fieldName: 'zinc_flag', oldValue: null, newValue: remark, ...auditUser(user) } }).catch(() => null);
   }
 }
+
+/** IN challan review (user 04-12-2026): per linked OUT lot – zinc sent vs actual pick-up vs the norm, per galvaniser. */
+export async function inZincReview(inId: number): Promise<{ outNo: string; galvaniser: string | null; blackKg: number; galvKg: number | null; pickupPct: number | null; normPct: number | null; zincSentKg: number | null; zincRequiredKg: number | null }[]> {
+  const links = await prisma.galvLotLink.findMany({ where: { inChallanId: inId } });
+  if (!links.length) return [];
+  const { pickupPct } = await import('@/lib/stores/zincNorm');
+  const outs = await prisma.galvChallan.findMany({ where: { id: { in: links.map((l) => l.outChallanId) } }, select: { id: true, challanNo: true, jobWorker: true } });
+  const exts = await prisma.galvChallanExt.findMany({ where: { challanId: { in: outs.map((o) => o.id) } }, select: { challanId: true, zincSentKg: true } });
+  const res = [];
+  for (const l of links) {
+    const o = outs.find((x) => x.id === l.outChallanId);
+    const z = await lotZinc(l.outChallanId).catch(() => null);
+    const black = Number(l.blackKg);
+    const galv = l.galvKg === null ? null : Number(l.galvKg);
+    res.push({
+      outNo: o?.challanNo ?? `#${l.outChallanId}`,
+      galvaniser: z?.galvaniser ?? o?.jobWorker ?? null,
+      blackKg: black,
+      galvKg: galv,
+      pickupPct: pickupPct(black, galv),
+      normPct: z && z.steelKg > 0 ? Math.round((z.zincKg / z.steelKg) * 10000) / 100 : null,
+      zincSentKg: (() => { const e = exts.find((x) => x.challanId === l.outChallanId)?.zincSentKg; return e === null || e === undefined ? null : Number(e); })(),
+      zincRequiredKg: z ? z.zincKg : null,
+    });
+  }
+  return res;
+}

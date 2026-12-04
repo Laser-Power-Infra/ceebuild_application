@@ -6,6 +6,9 @@ import { listIndents } from '@/modules/rm/server/indents';
 import { summaryData } from '@/modules/satya/server/summary';
 import { stockValueByOrder } from '@/modules/satya/server/physicalStock';
 import type { SectionListRow } from '@/modules/satya/types';
+import { storePopupData } from '@/modules/satya/server/storePopups';
+import { StorePopups } from '@/modules/satya/ui/StorePopups';
+import { Msg } from '@/modules/stores/ui/kit';
 import type { StockGroup } from '@/lib/satya/stock';
 import { hubContext } from '@/lib/ui/hubServer';
 import { tr } from '@/lib/ui/hub';
@@ -26,7 +29,7 @@ const BOX_OF: Record<StockGroup, Box> = {
 const IND: Record<string, Status> = { DRAFT: 'amber', ISSUED: 'green', CANCELLED: 'grey' };
 
 /** Purchase & stock (App Preview): indents, section needs, stock in four boxes, stock by order. */
-export default async function Page({ searchParams }: { searchParams: Promise<{ box?: string; t?: string }> }) {
+export default async function Page({ searchParams }: { searchParams: Promise<{ box?: string; t?: string; msg?: string }> }) {
   const role = await currentRole();
   const user = await getSessionUser().catch(() => null);
   const { lang, role: hubRole } = await hubContext(user);
@@ -102,6 +105,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ b
   );
 
   if (prod) {
+    const pop = await storePopupData().catch(() => null);
     // User 04-12-2026 + Puja's stock screen (01-12): five tiles – kg, pieces, sections; tap opens the list in big text with
     // one action per row. No money at factory level.
     const FIVE: { key: string; en: string; hi: string; color: string; groups: StockGroup[] }[] = [
@@ -125,6 +129,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ b
     return (
       <Screen>
         <PageHead eyebrow={tr(lang, 'Stock', 'स्टॉक')} title={tr(lang, 'What is in the store', 'स्टोर में क्या है')} />
+        <Msg msg={sp.msg} />
+        {pop && <StorePopups sections={pop.sections} lines={pop.lines} back={`/purchase${tileKey ? `?t=${tileKey}` : ''}`} />}
         <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fill,minmax(180px,1fr))', gap: 10, marginBottom: 14 }}>
           {FIVE.map((f) => {
             const rs = of(f);

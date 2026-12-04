@@ -2,6 +2,14 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Zinc norm per galvaniser with approval + zinc on every OUT lot; store pop-ups; QAP list
+
+- Zinc norm (/factory/galvanising/challans): galvaniser-wise slabs (thickness from–to, zinc % of steel, min coating µm, effective from / to, note, status) with tabs All | <galvaniser> | Pending confirmation (n). New / changed slabs are pending; Admin Approve (who + when; the previous approved slab of the same range ends the day before) / Reject (remark). Others view only. Existing 4 rows become Sinha's, pending (migration 20261204190000 – take a backup, then apply).
+- Galvanising OUT lot: "Zinc to send" table (part / section, thickness, pcs, steel kg, zinc %, zinc kg, total) from the latest approved slab of that galvaniser on the dispatch date ("Zinc norm not approved for <galvaniser>" = warning, continues); zinc sent vs required (short / excess; beyond the tmpl tolerance flagged to Admin in Flags to Puja); zinc already lying with the galvaniser (issued − required, unadjusted) on every OUT; the norm version is kept on the lot on save; printed on the challan.
+- Galvanising IN: per linked lot zinc sent vs actual pick-up (galv − black) / black vs the norm %.
+- Store ("What is in the store"): "+ Add section found" pop-up (section dropdown, length, qty, cut / uncut, + Add section rows) and "Scrap / not available" pop-up (tick stock lines "to be marked as scrap" → Head Office approval; add scrap sections with length / qty / weight → scrap yard). Physical check / Add found stock / Scrap removed from the left panel.
+- Inspection → QAP lists only the QAPs on file (QAP no., rev, order, template, status, open PDF).
+
 ## 2026-12-05 – Add-entry pop-ups, job-work material picker, sample length + weight, auto-mapping, pending receipts basis, trial receipt reversal
 
 - Production entry: every sub-screen has "+ Add entry" (pop-up). In-house stages: pick the line (pieces ready), pcs, sample check. Rework: the add form is the pop-up. Fabrication and galvanising job work: pane on the page + pop-up with the material live to send out / receive back – searchable multi-select list with pcs per row (blank row when nothing is live); galvanising saves one challan per order (4.1 release and IN ≤ OUT checked as before).

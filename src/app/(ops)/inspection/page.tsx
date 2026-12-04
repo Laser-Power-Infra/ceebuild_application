@@ -34,9 +34,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
   const user = await getSessionUser().catch(() => null);
   const { lang } = await hubContext(user);
   const by = sp.by === 'mark' ? 'mark' : sp.by === 'results' ? 'results' : 'section';
-  const [rows, instruments, chem, mech] = await Promise.all([
+  const [rows, instruments, qaps, chem, mech] = await Promise.all([
     inspectionReadyOrders().catch((): ReadyOrderRow[] => []),
     prisma.qaInstrument.findMany({ where: { active: true }, orderBy: [{ dueDate: 'asc' }, { name: 'asc' }], select: { id: true, name: true, instrumentNo: true, calibrationDate: true, dueDate: true, certKey: true } }).catch(() => []),
+    prisma.orderQap.findMany({ orderBy: { updatedAt: 'desc' }, select: { id: true, orderId: true, qapNo: true, rev: true, status: true, updatedAt: true, order: { select: { poNumber: true } }, template: { select: { templateId: true, version: true } } } }).catch(() => []),
     labTestView('chem').catch(() => null),
     labTestView('mech').catch(() => null),
   ]);
@@ -53,13 +54,13 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
   const counts: Record<View, number> = {
     offer: ready.length,
     tc: ready.length,
-    qap: rows.filter((r) => r.qap && !r.qap.approved).length,
+    qap: qaps.length,
     report: calls.filter((c) => !DONE.includes(c.status)).length,
     chem: pendingTests(chem),
     mech: pendingTests(mech),
     calibration: calDue.length,
   };
-  const pending: Record<View, string> = { offer: 'orders ready', tc: 'to annex', qap: 'not approved', report: 'calls open', chem: 'pending / failed', mech: 'pending / failed', calibration: 'due / expired' };
+  const pending: Record<View, string> = { offer: 'orders ready', tc: 'to annex', qap: 'on file', report: 'calls open', chem: 'pending / failed', mech: 'pending / failed', calibration: 'due / expired' };
 
   return (
     <Screen>
@@ -122,17 +123,20 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
       )}
 
       {view === 'qap' && (
-        <Card icon="qc" title={tr(lang, 'QAP approval per order', 'ऑर्डर वार QAP')}>
+        // User 05-12-2026: the QAP sub-function only lists the QAPs available.
+        <Card icon="qc" title={`${tr(lang, 'QAPs', 'QAP')} · ${qaps.length}`}>
           <Tbl
-            head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Client', 'क्लाइंट'), 'QAP', tr(lang, 'Detail', 'विवरण'), '']}
-            rows={rows.map((r) => [
-              <b key="o">{r.poNumber}</b>,
-              r.client ?? '–',
-              !r.qap ? <Chip key="q" s="grey">{tr(lang, 'Not needed / not set', 'लागू नहीं')}</Chip> : r.qap.approved ? <Chip key="q" s="green">{tr(lang, 'Approved', 'मंज़ूर')}</Chip> : <Chip key="q" s="red">{tr(lang, 'Not approved', 'मंज़ूर नहीं')}</Chip>,
-              r.qap?.detail ?? '–',
-              <Lnk key="a" href={`/orders/${r.orderId}?tab=inspplan`}>{tr(lang, 'Open QAP', 'QAP खोलें')}</Lnk>,
+            head={[tr(lang, 'QAP no.', 'QAP नं.'), 'Rev', tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Template', 'टेम्पलेट'), tr(lang, 'Status', 'स्थिति'), tr(lang, 'Updated', 'अपडेट'), '']}
+            rows={qaps.map((q) => [
+              <b key="n">{q.qapNo}</b>,
+              q.rev,
+              q.order.poNumber,
+              `${q.template.templateId} v${q.template.version}`,
+              <Chip key="s" s={q.status === 'APPROVED' ? 'green' : q.status === 'COMMENTS_RECEIVED' ? 'red' : 'amber'}>{q.status.replace(/_/g, ' ')}</Chip>,
+              dmy(ymd(q.updatedAt)),
+              <Link key="o" className="lnk small" href={`/api/orders/${q.orderId}/qap/pdf`} target="_blank">{tr(lang, 'Open QAP', 'QAP खोलें')}</Link>,
             ])}
-            empty={tr(lang, 'No open order with a BOM.', 'कोई ऑर्डर नहीं।')}
+            empty={tr(lang, 'No QAP yet.', 'अभी कोई QAP नहीं।')}
           />
         </Card>
       )}

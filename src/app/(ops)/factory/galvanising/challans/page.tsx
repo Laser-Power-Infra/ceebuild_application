@@ -1,9 +1,10 @@
 import Link from 'next/link';
 import { currentRole } from '@/lib/useCanEdit';
 import { can } from '@/lib/auth/permissions';
-import { galvChallanDetail, galvChallanList, zincNorms } from '@/modules/stores/server/galv';
+import { galvChallanDetail, galvChallanList } from '@/modules/stores/server/galv';
+import { inZincReview, lotZinc, zincSlabs } from '@/modules/stores/server/zincNorms';
 import { num } from '@/modules/stores/server/common';
-import { addInItemsForm, addOutItemsForm, addZincNormForm, saveChallanExtForm, saveSampleForm } from '@/app/actions/stores';
+import { addInItemsForm, addOutItemsForm, addZincNormForm, decideZincSlabForm, saveChallanExtForm, saveSampleForm } from '@/app/actions/stores';
 import { Back, btn, btnGrey, Card, field, kg, Msg, Table, td, Tile } from '@/modules/stores/ui/kit';
 import { ChallanPrintButton } from '@/modules/stores/ui/ChallanPrintButton';
 import { DrawingLink, StatusPill, TemplateHeader, TemplateTable } from '@/components/ui/templateF';
@@ -24,20 +25,23 @@ export const dynamic = 'force-dynamic';
 
 const TYPES = ['ANGLE', 'CHANNEL', 'FLAT', 'PLATE', 'ROUND', 'SQUARE', 'PIPE', 'BEAM', 'ASSEMBLY', 'OTHER'];
 
-export default async function Page_({ searchParams }: { searchParams: Promise<{ id?: string; q?: string; mark?: string; msg?: string }> }) {
+export default async function Page_({ searchParams }: { searchParams: Promise<{ id?: string; q?: string; mark?: string; msg?: string; zg?: string }> }) {
   const sp = await searchParams;
   const role = await currentRole();
   const edit = can(role, 'galv.edit');
   const admin = role === 'Admin';
   const id = Number(sp.id) || 0;
-  if (!id) return <List q={sp.q ?? ''} msg={sp.msg} admin={admin} />;
+  if (!id) return <List q={sp.q ?? ''} msg={sp.msg} admin={admin} zg={sp.zg ?? 'all'} />;
   const d = await galvChallanDetail(id, sp.mark ?? '');
   const back = `/factory/galvanising/challans?id=${id}${sp.mark ? `&mark=${encodeURIComponent(sp.mark)}` : ''}`;
   const c = d.challan;
   const e = d.ext;
   const zincSent = num(e?.zincSentKg);
+  // Zinc to send (user 04-12-2026): approved galvaniser norm on the dispatch date (kept on the lot once saved).
+  const lz = c.direction === 'OUT' ? await lotZinc(c.id).catch(() => null) : null;
+  const inZinc = c.direction === 'IN' ? await inZincReview(c.id).catch(() => []) : [];
   // Template partials (FAC-01): lot G-nn, zinc vs norm > tolerance in red, pick-up band, own trips / day, marker dot.
-  const f = await galvFlags(c.id, { zincNormKg: d.zinc?.kg ?? null, zincSentKg: zincSent });
+  const f = await galvFlags(c.id, { zincNormKg: lz ? lz.zincKg || null : (d.zinc?.kg ?? null), zincSentKg: zincSent });
   const zincDiffPct = c.direction === 'OUT' ? f.zinc.diffPct : null;
   const shortPcs = c.direction === 'IN' ? (d.tree ?? []).reduce((t, g) => t + g.balancePcs, 0) : 0;
   return (
@@ -45,7 +49,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
       <TemplateHeader screen="FAC-01" title={`${c.direction === 'OUT' ? `Galvanising out – lot ${f.lotNo ?? '(not numbered)'} · challan` : 'Galvanising in – challan'} ${c.challanNo}`} sub={`${c.date} · ${c.jobWorker ?? ''} · ${c.poNumber}`} help={S.help}>
         {c.direction === 'OUT' && (
           <ChallanPrintButton
-            data={{ challanNo: c.challanNo, date: c.date ?? '', galvaniser: c.jobWorker, vehicleNo: e?.vehicleNo ?? null, ownVehicle: e?.ownVehicle ?? false, weighbridgeKg: num(e?.weighbridgeKg), weighbridgeSlip: e?.weighbridgeSlip ?? null, blackKg: c.blackKg, zincKg: zincSent, items: d.items.map((i) => ({ sectionType: i.sectionType, size: i.size, lengthMm: i.lengthMm, markNo: i.markNo, pieces: i.pieces, weightKg: i.weightKg })) }}
+            data={{ challanNo: c.challanNo, date: c.date ?? '', galvaniser: c.jobWorker, vehicleNo: e?.vehicleNo ?? null, ownVehicle: e?.ownVehicle ?? false, weighbridgeKg: num(e?.weighbridgeKg), weighbridgeSlip: e?.weighbridgeSlip ?? null, blackKg: c.blackKg, zincKg: zincSent, zincCalc: lz ? { lines: lz.lines, zincKg: lz.zincKg, warning: lz.warning, withGalvaniserKg: lz.withGalvaniser.lyingKg || null } : null, items: d.items.map((i) => ({ sectionType: i.sectionType, size: i.size, lengthMm: i.lengthMm, markNo: i.markNo, pieces: i.pieces, weightKg: i.weightKg })) }}
           />
         )}
       </TemplateHeader>
@@ -74,7 +78,8 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
       <div className="flex flex-wrap gap-2">
         <Tile label={c.direction === 'OUT' ? 'Black kg (challan)' : 'Galv kg (challan)'} value={kg(c.direction === 'OUT' ? c.blackKg : c.galvKg)} />
         <Tile label="Weighbridge (outside)" value={kg(num(e?.weighbridgeKg))} sub={d.weighbridge.diffKg === null ? '–' : `${d.weighbridge.diffKg > 0 ? '+' : ''}${d.weighbridge.diffKg} kg (${d.weighbridge.diffPct} %)`} tone={d.weighbridge.flag ? 'bg-red-50' : 'bg-white'} />
-        {d.zinc && <Tile label="Zinc norm (by thickness)" value={kg(d.zinc.kg)} sub={d.zinc.unknownKg ? `${d.zinc.unknownKg} kg without a band` : undefined} />}
+        {lz && <Tile label="Zinc required (approved norm)" value={kg(lz.zincKg)} sub={lz.warning ?? (lz.fromSnapshot ? 'norm version kept on this lot' : 'norm in force on the dispatch date')} tone={lz.warning ? 'bg-amber-50' : 'bg-white'} />}
+        {lz && <Tile label="Zinc lying with galvaniser (unadjusted)" value={kg(lz.withGalvaniser.lyingKg)} sub={lz.withGalvaniser.dueKg ? `${kg(lz.withGalvaniser.dueKg)} kg still due from us` : `${lz.galvaniser ?? ''} – issued less required on its lots`} tone={lz.withGalvaniser.lyingKg > 0 ? 'bg-amber-50' : 'bg-white'} />}
         {c.direction === 'OUT' && <Tile label="Zinc sent on this challan" value={kg(num(e?.zincSentKg))} sub={e?.zincIssueId ? `zinc ledger #${e.zincIssueId}` : 'not booked'} />}
         <Tile label="Own vehicle" value={e?.ownVehicle ? 'Yes' : 'No'} sub={`${d.ownVehicle.trips ?? '–'} trip(s) at ${d.ownVehicle.capacityKg} kg`} />
         {c.direction === 'IN' && <Tile label="Sample" value={d.sample?.result ?? 'not taken'} sub={`${d.sampleNeeded} pc(s) of ${d.recvPcs} · min DFT ${d.minDft ?? '–'} µm`} tone={d.sample?.result === 'FAIL' ? 'bg-red-50' : d.sample?.result === 'PASS' ? 'bg-green-50' : 'bg-white'} />}
@@ -90,11 +95,43 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
           <input name="vehicleNo" defaultValue={e?.vehicleNo ?? ''} placeholder="Vehicle" className={`${field} w-28`} />
           <label><input type="checkbox" name="ownVehicle" defaultChecked={e?.ownVehicle ?? false} /> own vehicle</label>
           <label><input type="checkbox" name="mixed" defaultChecked={e?.mixed ?? false} /> mixed entry</label>
-          {c.direction === 'OUT' && <input name="zincSentKg" type="number" step="0.001" defaultValue={num(e?.zincSentKg) ?? ''} placeholder={`Zinc sent kg (norm ${d.zinc?.kg ?? '–'})`} className={`${field} w-44`} />}
+          {c.direction === 'OUT' && <input name="zincSentKg" type="number" step="0.001" defaultValue={num(e?.zincSentKg) ?? ''} placeholder={`Zinc sent kg (required ${lz?.zincKg ?? '–'})`} className={`${field} w-44`} />}
           <input name="remarks" defaultValue={e?.remarks ?? ''} placeholder="Remarks" className={`${field} w-48`} />
           {edit && <button className={btn}>Save</button>}
         </form>
       </Card>
+
+      {lz && (
+        <Card title={`Zinc to send – ${lz.galvaniser ?? 'galvaniser'} · lot ${c.challanNo}`}>
+          {lz.warning && <p className="mb-2 rounded bg-amber-50 px-2 py-1 text-sm font-semibold text-amber-900">{lz.warning} – continue with care.</p>}
+          <Table head={['Part / section', 'Thickness mm', 'Pcs', 'Steel kg', 'Zinc %', 'Zinc kg']} min={600}>
+            {lz.lines.map((l, n) => (
+              <tr key={n}><td className={td}>{l.part}</td><td className={td}>{l.thicknessMm ?? '–'}</td><td className={td}>{l.pcs}</td><td className={td}>{l.steelKg}</td><td className={td}>{l.zincPct ?? '–'}</td><td className={td}>{l.zincKg ?? '–'}</td></tr>
+            ))}
+            {!lz.lines.length && <tr><td className={td} colSpan={6}>No items on this lot yet.</td></tr>}
+            <tr><td className={td} colSpan={5}><b>Total zinc required</b> (steel {lz.steelKg} kg)</td><td className={td}><b>{lz.zincKg}</b></td></tr>
+          </Table>
+          <div className="mt-2 flex flex-wrap items-center gap-3 text-sm">
+            <span>Zinc sent: <b>{lz.sentKg ?? '– (enter it above)'}</b> kg</span>
+            {lz.check.kind && (
+              <span className={`rounded px-2 py-0.5 font-semibold ${lz.check.flag ? 'bg-rose-600 text-white' : 'bg-green-100 text-green-800'}`}>
+                {lz.check.kind === 'OK' ? 'Exact' : `${lz.check.kind === 'SHORT' ? 'Short' : 'Excess'} ${Math.abs(lz.check.diffKg ?? 0)} kg (${lz.check.diffPct} %)`}{lz.check.flag ? ` – beyond ±${lz.tolPct} %, flagged to Admin` : ''}
+              </span>
+            )}
+            <span className="text-slate-600">Zinc already with {lz.galvaniser ?? 'the galvaniser'} (unadjusted): <b>{lz.withGalvaniser.lyingKg}</b> kg</span>
+          </div>
+        </Card>
+      )}
+
+      {inZinc.length > 0 && (
+        <Card title="Zinc review – sent vs actual pick-up against the norm (per lot)">
+          <Table head={['OUT lot', 'Galvaniser', 'Black kg', 'Galv kg', 'Pick-up %', 'Norm %', 'Zinc required kg', 'Zinc sent kg']} min={700}>
+            {inZinc.map((z, n) => (
+              <tr key={n}><td className={td}>{z.outNo}</td><td className={td}>{z.galvaniser ?? '–'}</td><td className={td}>{z.blackKg}</td><td className={td}>{z.galvKg ?? '–'}</td><td className={`${td} ${z.pickupPct !== null && z.normPct !== null && z.pickupPct > z.normPct ? 'font-semibold text-rose-700' : ''}`}>{z.pickupPct ?? '–'}</td><td className={td}>{z.normPct ?? '–'}</td><td className={td}>{z.zincRequiredKg ?? '–'}</td><td className={td}>{z.zincSentKg ?? '–'}</td></tr>
+            ))}
+          </Table>
+        </Card>
+      )}
 
       {c.direction === 'OUT' && (
         <Card title="Items (section type → size → length or mark)">
@@ -210,9 +247,9 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
   );
 }
 
-async function List({ q, msg, admin }: { q: string; msg?: string; admin: boolean }) {
+async function List({ q, msg, admin, zg }: { q: string; msg?: string; admin: boolean; zg: string }) {
   await ensureGalvLotNos();
-  const [rows, norms] = await Promise.all([galvChallanList(q), zincNorms()]);
+  const [rows, zs] = await Promise.all([galvChallanList(q), zincSlabs()]);
   const lots = await lotNoMap(rows.map((r) => r.id));
   return (
     <div className="space-y-3 p-3 text-slate-900">
@@ -279,24 +316,71 @@ async function List({ q, msg, admin }: { q: string; msg?: string; admin: boolean
           ),
         }))}
       />
-      <Card title="Zinc norm by thickness (effective-dated)">
-        <Table head={['Thickness', 'Zinc %', 'Min DFT µm', 'From', 'Note']} min={600}>
-          {norms.map((n) => (
-            <tr key={n.id}><td className={td}>{n.thkFromMm}–{n.thkToMm ?? '∞'} mm</td><td className={td}>{n.zincPct}</td><td className={td}>{n.minDftUm ?? '–'}</td><td className={td}>{n.effectiveFrom}</td><td className={td}>{n.note}</td></tr>
+      {/* Zinc norm per galvaniser with approval (user 04-12-2026). Admin: add / approve / reject; others view only. */}
+      <Card title="Zinc norm by thickness – galvaniser-wise (effective-dated, approved)">
+        {!zs.setUp && <p className="mb-2 text-xs text-amber-800">Galvaniser-wise norms are not set up on the server yet (migration 20261204190000) – the old rows are shown, pending.</p>}
+        <div className="mb-2 flex flex-wrap gap-1 text-xs">
+          {[{ k: 'all', l: 'All' }, ...zs.galvanisers.map((g) => ({ k: String(g.id), l: g.name })), { k: 'pending', l: `Pending confirmation (${zs.slabs.filter((x) => x.status === 'PENDING').length})` }].map((t) => (
+            <Link key={t.k} href={`/factory/galvanising/challans?zg=${t.k}${q ? `&q=${encodeURIComponent(q)}` : ''}`} className={`rounded px-2 py-1 font-semibold ${zg === t.k ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}`}>{t.l}</Link>
           ))}
+        </div>
+        <Table head={['Galvaniser', 'Thickness', 'Zinc % of steel', 'Min coating (µm)', 'Effective from', 'Effective to', 'Note', 'Status', ...(admin ? [''] : [])]} min={900}>
+          {zs.slabs
+            .filter((n) => (zg === 'all' ? true : zg === 'pending' ? n.status === 'PENDING' : String(n.partyId) === zg))
+            .map((n) => (
+              <tr key={n.id}>
+                <td className={td}>{n.party ?? '–'}</td>
+                <td className={td}>{n.thkFromMm}–{n.thkToMm ?? '∞'} mm</td>
+                <td className={td}>{n.zincPct}</td>
+                <td className={td}>{n.minCoatingUm ?? '–'}</td>
+                <td className={td}>{n.effectiveFrom}</td>
+                <td className={td}>{n.effectiveTo ?? '–'}</td>
+                <td className={td}>{n.note}</td>
+                <td className={td}>
+                  <StatusPill status={n.status === 'PENDING' ? 'Pending confirmation' : n.status === 'APPROVED' ? 'Approved' : 'Rejected'} tone={n.status === 'APPROVED' ? 'ok' : n.status === 'PENDING' ? 'due' : 'blocked'} />
+                  {n.approvedBy && <div className="text-[11px] text-slate-500">{n.approvedBy}{n.approvedAt ? ` · ${new Date(n.approvedAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' })}` : ''}</div>}
+                </td>
+                {admin && (
+                  <td className={td}>
+                    {n.status === 'PENDING' && zs.setUp && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <form action={decideZincSlabForm}>
+                          <Back to={`/factory/galvanising/challans?zg=${zg}`} />
+                          <input type="hidden" name="slabId" value={n.id} />
+                          <input type="hidden" name="decision" value="APPROVE" />
+                          <button className="text-xs font-semibold text-green-700 underline">Approve</button>
+                        </form>
+                        <form action={decideZincSlabForm} className="flex gap-1">
+                          <Back to={`/factory/galvanising/challans?zg=${zg}`} />
+                          <input type="hidden" name="slabId" value={n.id} />
+                          <input type="hidden" name="decision" value="REJECT" />
+                          <input name="remark" required placeholder="reason" className={`${field} h-7 w-28 text-xs`} />
+                          <button className="text-xs font-semibold text-rose-700 underline">Reject</button>
+                        </form>
+                      </div>
+                    )}
+                  </td>
+                )}
+              </tr>
+            ))}
         </Table>
-        {admin && (
+        {admin && zs.setUp && (
           <form action={addZincNormForm} className="mt-2 flex flex-wrap gap-1">
-            <Back to="/factory/galvanising/challans" />
+            <Back to={`/factory/galvanising/challans?zg=pending`} />
+            <select name="partyId" required defaultValue={/^\d+$/.test(zg) ? zg : ''} className={`${field} w-44`}>
+              <option value="">Galvaniser</option>
+              {zs.galvanisers.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+            </select>
             <input name="thkFromMm" type="number" step="0.01" placeholder="from mm" className={`${field} w-24`} required />
             <input name="thkToMm" type="number" step="0.01" placeholder="to mm (blank = ∞)" className={`${field} w-32`} />
-            <input name="zincPct" type="number" step="0.001" placeholder="zinc %" className={`${field} w-24`} required />
-            <input name="minDftUm" type="number" placeholder="min DFT µm" className={`${field} w-28`} />
+            <input name="zincPct" type="number" step="0.001" placeholder="zinc % of steel" className={`${field} w-28`} required />
+            <input name="minCoatingUm" type="number" placeholder="min coating µm" className={`${field} w-32`} />
             <input name="effectiveFrom" type="date" className={field} required />
             <input name="note" placeholder="note" className={`${field} w-40`} />
-            <button className={btn}>Add norm</button>
+            <button className={btn}>Add slab (pending)</button>
           </form>
         )}
+        <p className="mt-1 text-xs text-slate-500">A new or changed slab is pending until an Admin approves it; Galvanising OUT uses the latest approved slab of that galvaniser on the dispatch date, and the lot keeps that version.</p>
       </Card>
     </div>
   );

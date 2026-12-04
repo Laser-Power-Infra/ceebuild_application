@@ -34,9 +34,6 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
       { en: 'Semi-finished', hi: 'अधूरा', href: '/purchase?t=sf' },
       { en: 'Checks', hi: 'जाँच', head: true },
       { en: 'Indent lines to approve', hi: 'इंडेंट लाइन', href: '/receive?home=indent' },
-      { en: 'Physical check', hi: 'फिज़िकल जाँच', href: '/receive?home=stock' },
-      { en: 'Add found stock', hi: 'मिला हुआ स्टॉक', href: '/receive?home=stock&stage=found' },
-      { en: 'Scrap / not available', hi: 'स्क्रैप / नहीं मिला', href: '/receive?home=stock&stage=out' },
     ] },
     { en: '3 · Inspection', hi: 'इंस्पेक्शन', kids: [
       { en: 'Internal TC', hi: 'इंटरनल TC', href: '/inspection?view=tc' },

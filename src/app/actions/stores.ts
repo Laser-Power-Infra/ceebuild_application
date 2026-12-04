@@ -8,7 +8,7 @@ import type { Role } from '@/lib/auth/session';
 import type { AuthUser } from '@/lib/auth/server';
 import { flushOutbox, updateStoresSettings } from '@/modules/stores/server/common';
 import { decideLotReview, queueReceiptNote, readTcWithAi, reviewTc, saveChecklist, saveHeat, saveInward, savePurchaseEntry, uploadTc } from '@/modules/stores/server/inward';
-import { addChallanItems, addZincNorm, saveChallanExt, saveSample } from '@/modules/stores/server/galv';
+import { addChallanItems, saveChallanExt, saveSample } from '@/modules/stores/server/galv';
 import { addManualScrap, addScrapSale, deleteScrapEntry, generateScrapFromCuts } from '@/modules/stores/server/scrap';
 import { addComplaint, decideMinStock, deleteMove, issueItem, proposeMinStock, receiveItem, saveStoreItem, updateComplaint } from '@/modules/stores/server/storesMaster';
 import { addPurchaseRef, autoMatchPurchaseRefs, closeStockTake, confirmPurchaseRef, countLines, setStockGrade, startStockTake } from '@/modules/stores/server/trace';
@@ -251,7 +251,11 @@ export async function readTcAiForm(fd: FormData) {
 export async function saveChallanExtForm(fd: FormData) {
   await run(fd, rolesWith('galv.edit'), async (u, i) => {
     await saveChallanExt(id(i.challanId), i, u);
-    return 'Challan details saved.';
+    // Zinc on the OUT lot (user 04-12-2026): keep the norm version used and flag short / excess beyond tolerance.
+    const { keepLotZinc, lotZinc } = await import('@/modules/stores/server/zincNorms');
+    await keepLotZinc(id(i.challanId), u).catch(() => null);
+    const z = await lotZinc(id(i.challanId)).catch(() => null);
+    return `Challan details saved.${z?.check.flag ? ` Zinc ${z.check.kind === 'SHORT' ? 'SHORT' : 'EXCESS'} ${z.check.diffKg} kg (${z.check.diffPct} %) – flagged to Admin.` : ''}${z?.warning ? ` ${z.warning}.` : ''}`;
   });
 }
 export async function addOutItemsForm(fd: FormData) {
@@ -278,8 +282,15 @@ export async function saveSampleForm(fd: FormData) {
 }
 export async function addZincNormForm(fd: FormData) {
   await run(fd, ADMIN, async (u, i) => {
-    await addZincNorm(i, u);
-    return 'Zinc norm added.';
+    // Galvaniser-wise slab, saved PENDING until approved (user 04-12-2026).
+    const { addZincSlab } = await import('@/modules/stores/server/zincNorms');
+    return addZincSlab(i, u);
+  });
+}
+export async function decideZincSlabForm(fd: FormData) {
+  await run(fd, ADMIN, async (u, i) => {
+    const { decideZincSlab } = await import('@/modules/stores/server/zincNorms');
+    return decideZincSlab(id(i.slabId), i.decision === 'APPROVE', i.remark, u);
   });
 }
 
@@ -460,5 +471,19 @@ export async function deleteTrialReceiptForm(fd: FormData) {
     const r = await deleteReceipt(p.id, u);
     const x = r.reversed;
     return `Receipt ${r.receiptNo} deleted (PO ${p.poNumber}): ${x.lots} lot(s) / ${x.bars} bar(s) out of stock and indent mapping, ${x.tcDocs} TC doc(s) / ${x.heats} heat(s), ${x.nabl} TC-pending flag, ${x.checks} check(s), ${x.notice} vendor notice, ${x.messagesCancelled} unsent message(s) cancelled${x.messagesAlreadySent ? `, ${x.messagesAlreadySent} message(s) already sent (kept)` : ''}.${r.note ? ` ${r.note}` : ' Reservation re-run.'}`;
+  });
+}
+
+/** "What is in the store" pop-ups (user 05-12-2026): several found rows / scrap & not available in one save. */
+export async function addFoundManyForm(fd: FormData) {
+  await run(fd, rolesWith('stock.edit'), async (u, i) => {
+    const { addFoundMany } = await import('@/modules/satya/server/storePopups');
+    return addFoundMany(i as Record<string, string>, u);
+  });
+}
+export async function scrapManyForm(fd: FormData) {
+  await run(fd, rolesWith('stock.edit'), async (u, i) => {
+    const { scrapMany } = await import('@/modules/satya/server/storePopups');
+    return scrapMany(i as Record<string, string>, u);
   });
 }
