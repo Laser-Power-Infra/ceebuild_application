@@ -106,9 +106,9 @@ export function HubShell({ user, role, realRole, lang, badge, children }: {
     <div className="cb-app" data-role={role}>
       <header className="cb-top print:hidden">
         <div className="cb-top-in">
-          <Link className="cb-logo" href={SCREENS[ROLES[role].home].href}>
-            <span className="cb-logo-mark">CB</span>
-            <span>CEEBUILD</span>
+          <Link className="cb-logo" href={SCREENS[ROLES[role].home].href} aria-label="Ceebuild Company (P) Ltd. – home">
+            {/* Company logo (public/ceebuild-logo.png) on a white strip so it reads on every role colour. */}
+            <img src="/ceebuild-logo.png" alt="Ceebuild Company (P) Ltd." width={168} height={34} />
           </Link>
           <form className="cb-search" action="/search" role="search">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
