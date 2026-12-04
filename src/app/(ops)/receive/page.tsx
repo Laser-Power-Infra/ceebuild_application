@@ -9,13 +9,14 @@ import { recentReceipts, tcPendingReceipts, vendorsWithOpenPo } from '@/modules/
 import { getNotifySettings } from '@/modules/vendor/server/master';
 import { savePurchaseEntryForm } from '@/app/actions/stores';
 import { orderIndentStatus } from '@/modules/drawingmap/server/validation';
-import { entryLines, recentStageEntries, stageSummary } from '@/modules/production/server/dailyPlan';
+import { entryLines, orderStageProgress, recentStageEntries, stageSummary } from '@/modules/production/server/dailyPlan';
 import { addFactoryPersonForm, addFoundStockForm, physicalCountForm, saveStageEntryForm, setDutiesForm, stockOutForm } from '@/app/actions/stores';
 import { factoryPeople, missingEntries, whoEnteredWhat } from '@/modules/satya/server/access';
 import { getJobCard, machineTiles } from '@/modules/factory/server/maintenance';
 import { generateMaintCardForm, machineProblemForm, maintLineForm, maintPhotoForm } from '@/app/actions/stores';
 import { ENTRY_RIGHTS } from '@/lib/factory/entryRights';
-import { hoOrderList, OPENING_STOCK_DATE, physicalStockView } from '@/modules/satya/server/physicalStock';
+import { barsUsedByEntries, hoOrderList, OPENING_STOCK_DATE, physicalStockView } from '@/modules/satya/server/physicalStock';
+import { barsUsedForm } from '@/app/actions/stores';
 import { btn, field, Msg } from '@/modules/stores/ui/kit';
 import { Screen, PageHead, Card, Tbl, Chip, Lnk, PBar } from '@/components/hub/ui';
 
@@ -46,16 +47,19 @@ type Tab = 'enter' | 'check' | 'tc' | 'history';
 export default async function Page({ searchParams }: { searchParams: Promise<{ home?: string; stage?: string; who?: string; from?: string; to?: string; tab?: string; vendor?: string; section?: string; msg?: string }> }) {
   const sp = await searchParams;
   const user = await getSessionUser().catch(() => null);
-  const { lang } = await hubContext(user);
+  const { lang, role: hubRole } = await hubContext(user);
+  const mgmt = hubRole !== 'production';
   const edit = can(await currentRole(), 'receipt.edit');
   const tab: Tab = (['enter', 'check', 'tc', 'history'] as const).includes(sp.tab as Tab) ? (sp.tab as Tab) : 'enter';
   // User 04-12-2026: Satya's first tab = indent approval (draft indents, line by line), then purchase entry.
   const home = sp.home === 'audit' ? 'audit' : sp.home === 'maint' ? 'maint' : sp.home === 'people' ? 'people' : sp.home === 'summary' ? 'summary' : sp.home === 'stock' ? 'stock' : sp.home === 'production' || sp.stage ? 'production' : sp.home === 'purchase' || sp.tab ? 'purchase' : 'indent';
-  const stockTab = sp.stage === 'found' || sp.stage === 'out' ? sp.stage : 'count';
+  const stockTab = sp.stage === 'found' || sp.stage === 'out' || sp.stage === 'used' ? sp.stage : 'count';
   const [phys, hoOrders] = home === 'stock' || home === 'summary' ? await Promise.all([physicalStockView().catch(() => null), hoOrderList().catch(() => [])] as const) : ([null, []] as const);
   const stage = STAGES.find((x) => x.key === sp.stage) ?? STAGES[0];
   const stageLines = home === 'production' ? await entryLines({ operations: stage.ops }).catch(() => []) : [];
   const stageEntries = home === 'production' ? await recentStageEntries(stage.ops, 40).catch(() => []) : [];
+  const progress = home === 'summary' ? await orderStageProgress().catch(() => []) : [];
+  const barUse = home === 'stock' && sp.stage === 'used' ? await barsUsedByEntries(false, null).catch(() => []) : [];
   const summary = home === 'summary' ? await stageSummary(STAGES.map((x) => ({ key: x.key, label: tr(lang, x.en, x.hi), ops: x.ops }))).catch(() => []) : [];
   const audit = home === 'audit' ? await whoEnteredWhat({ who: sp.who ?? null, from: sp.from ?? null, to: sp.to ?? null }).catch(() => null) : null;
   const maint = home === 'maint' ? await getJobCard().catch(() => null) : null;
@@ -331,6 +335,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
             <Link aria-selected={stockTab === 'count'} href="/receive?home=stock">{tr(lang, `Physical check (opening ${OPENING_STOCK_DATE.split('-').reverse().join('-')})`, 'फिज़िकल जाँच')} ({phys.gapRows})</Link>
             <Link aria-selected={stockTab === 'found'} href="/receive?home=stock&stage=found">{tr(lang, 'Add found stock', 'मिला हुआ स्टॉक जोड़ें')}</Link>
             <Link aria-selected={stockTab === 'out'} href="/receive?home=stock&stage=out">{tr(lang, 'Scrap / not available', 'स्क्रैप / नहीं मिला')}</Link>
+            <Link aria-selected={stockTab === 'used'} href="/receive?home=stock&stage=used">{tr(lang, 'Bars used by entries', 'एंट्री में लगे बार')}</Link>
           </div>
           {stockTab === 'count' && (
             <Card title={`${tr(lang, 'Book stock vs physical', 'बुक बनाम फिज़िकल')} · ${tr(lang, 'gap', 'अंतर')} ${phys.gapRows} ${tr(lang, 'rows', 'लाइन')} / ${phys.gapPcs} ${tr(lang, 'pcs', 'पीस')}`} icon="stock">
@@ -358,6 +363,22 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
                 empty={tr(lang, 'No stock rows.', 'कोई स्टॉक नहीं।')}
               />
               <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Opening stock as on 28-11 (app stock; ERP stock is not shown here). Enter the pieces physically found; the gap stays until you do. Fewer found = sent to Head Office as not physically available – nothing is deleted here.', '28-11 का ओपनिंग स्टॉक। मिले हुए पीस भरें; कम मिले तो HO के पास जाएगा – यहाँ कुछ डिलीट नहीं होता।')}</p>
+            </Card>
+          )}
+          {stockTab === 'used' && (
+            <Card title={tr(lang, 'Bars / offcuts used by cutting entries since 01-12 (opening stock 27-11)', '01-12 से कटिंग में लगे बार')} icon="stock">
+              <Tbl
+                head={[tr(lang, 'Card', 'कार्ड'), tr(lang, 'Section × bar', 'सेक्शन × बार'), tr(lang, 'Source', 'स्रोत'), tr(lang, 'Pcs cut', 'कटे पीस'), tr(lang, 'Pcs / bar', 'पीस / बार'), tr(lang, 'Bars used', 'लगे बार'), tr(lang, 'Book before → after', 'बुक पहले → बाद'), tr(lang, 'State', 'स्थिति')]}
+                rows={barUse.map((b) => [b.cardNo, `${b.section} × ${b.barLengthMm}`, b.source, b.piecesCut, b.piecesPerBar || '–', <b key="u">{b.barsUsed}</b>, b.bookBefore != null ? `${b.bookBefore} → ${b.bookAfter}` : '–', b.done ? <Chip key="d" s="green">{tr(lang, 'Marked used', 'लगा दिया')}</Chip> : <span key="d" className="small">{b.note ?? tr(lang, 'to mark', 'बाकी')}</span>])}
+                empty={tr(lang, 'No cutting entry from old stock / offcuts since 01-12.', 'कोई एंट्री नहीं।')}
+              />
+              {hubRole === 'admin' && barUse.some((b) => !b.done && b.stockId && b.barsUsed > 0) && (
+                <form action={barsUsedForm} style={{ marginTop: 8 }}>
+                  <input type="hidden" name="_back" value="/receive?home=stock&stage=used" />
+                  <button className={btn}>{tr(lang, 'Mark these bars as used (Admin)', 'बार लगा दें (Admin)')}</button>
+                </form>
+              )}
+              <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'From now on every cutting entry takes its bars off stock by itself, against its order. This list catches up the entries made before that.', 'अब हर कटिंग एंट्री अपने आप बार घटाएगी।')}</p>
             </Card>
           )}
           {stockTab === 'found' && (
@@ -417,6 +438,31 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
             </Card>
           )}
         </>
+      )}
+      {home === 'summary' && (
+        <Card title={`${tr(lang, 'Orders in hand', 'हाथ में ऑर्डर')} · ${progress.length}`} icon="order">
+          <div className="space-y-2">
+            {progress.map((o) => (
+              <div key={o.orderId} className="rounded-lg border border-slate-200 p-2">
+                <div className="flex flex-wrap items-center gap-2" style={{ marginBottom: 4 }}>
+                  {mgmt ? <Link className="lnk" href={`/orders/${o.orderId}`}><b>{o.poNumber}</b></Link> : <b>{o.poNumber}</b>}
+                  {o.client && <span className="small muted">{o.client}</span>}
+                </div>
+                <div className="grid" style={{ gridTemplateColumns: 'repeat(5,minmax(0,1fr))', gap: 6 }}>
+                  {o.stages.map((s) => (
+                    <div key={s.label}>
+                      <div className="small muted">{tr(lang, s.label, s.label)} {s.pct >= 0 ? `${s.pct}%` : '–'}</div>
+                      <div style={{ height: 8, background: '#e2e8f0', borderRadius: 4 }}>
+                        <div style={{ width: `${Math.max(0, s.pct)}%`, height: 8, borderRadius: 4, background: s.pct >= 100 ? 'var(--ok)' : s.pct > 0 ? 'var(--accent)' : 'transparent' }} />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+          <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, '% = pieces done at the stage ÷ BOM pieces of the marks that go through it; – = stage not on this order. Orders open from here only for management.', '% = स्टेज पर बने पीस ÷ BOM पीस।')}</p>
+        </Card>
       )}
       {home === 'summary' && (
         <Card title={tr(lang, 'Operations in progress', 'चालू काम')} icon="plan">

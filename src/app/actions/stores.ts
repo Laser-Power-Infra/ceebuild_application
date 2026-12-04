@@ -170,6 +170,13 @@ export async function stockAssignForm(fd: FormData) {
     return 'Sent to Puja for approval – the bars are held from plans and cards until then.';
   });
 }
+export async function barsUsedForm(fd: FormData) {
+  await run(fd, ['Admin'], async (u) => {
+    const { barsUsedByEntries } = await import('@/modules/satya/server/physicalStock');
+    const r = await barsUsedByEntries(true, u);
+    return `${r.filter((x) => x.note?.startsWith('marked used now')).length} card(s) marked – bars taken off stock against their orders.`;
+  });
+}
 export async function maintLineForm(fd: FormData) {
   await run(fd, rolesWith('machines.status'), async (u, i) => {
     const { updateJobLine } = await import('@/modules/factory/server/maintenance');

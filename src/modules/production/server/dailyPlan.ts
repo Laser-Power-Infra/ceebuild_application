@@ -1065,6 +1065,11 @@ async function bookOnLine(tx: Tx, user: AuthUser, a: BookIn) {
         splitGroup: a.splitGroup ?? null,
       },
     });
+    // User 04-12-2026: a cutting entry takes its bars off stock, booked against the order (old stock / offcut cards).
+    if (operation === 'CROPPING' || operation === 'SHEARING') {
+      const { consumeBarsForCard } = await import('@/modules/satya/server/physicalStock');
+      await consumeBarsForCard(tx, l.cardId, user.name);
+    }
     await audit(tx, user, 'production_entry', e.id, 'ALL_FIELDS', 'NONE (New Record)', { card: l.cardNo, line: l.id, mark: l.markNo, op: operation, machine: m.code, qty, madeAfter: ch.madeAfter, remark: remark || null, date: head.date, shift: head.shift, operator: head.operatorName, source, photo: a.photo?.key ?? null, split: a.splitGroup ?? null });
   }
   if (firstPieceNote) await audit(tx, user, 'production_entry', e.id, 'FIRST_PIECE_OVERRIDE', null, firstPieceNote);
@@ -1471,6 +1476,35 @@ export async function stageSummary(groups: { key: string; label: string; ops: st
       ready: ls.reduce((a, l) => a + l.ready, 0),
       today: t._sum.qtyMade ?? 0,
     });
+  }
+  return out;
+}
+
+/** Orders in hand with % done per production stage (pieces made ÷ BOM pieces, over marks routed through the stage). */
+export async function orderStageProgress(): Promise<{ orderId: number; poNumber: string; client: string | null; stages: { label: string; pct: number }[] }[]> {
+  const orders = await prisma.order.findMany({ where: { cancelStatus: null }, select: { id: true, poNumber: true, client: true }, orderBy: [{ deliveryDue: 'asc' }, { id: 'asc' }] });
+  const groups: [string, string[]][] = [
+    ['Cutting', ['CROPPING', 'SHEARING']],
+    ['Holing', ['PUNCHING', 'DRILLING', 'NOTCHING']],
+    ['Bending', ['BENDING']],
+    ['Welding', ['WELDING']],
+    ['Marking', ['NUMBERING']],
+  ];
+  const out = [];
+  for (const o of orders) {
+    const marks = await orderMarkStages(o.id).catch(() => [] as MarkStageRow[]);
+    const stages = groups.map(([label, ops]) => {
+      let req = 0;
+      let done = 0;
+      for (const m of marks) {
+        const cells = m.stages.filter((s) => ops.includes(s.op));
+        if (!cells.length) continue;
+        req += m.required;
+        done += Math.min(m.required, Math.max(...cells.map((s) => s.doneNos)));
+      }
+      return { label, pct: req ? Math.round((100 * done) / req) : -1 };
+    });
+    out.push({ orderId: o.id, poNumber: o.poNumber, client: o.client, stages });
   }
   return out;
 }

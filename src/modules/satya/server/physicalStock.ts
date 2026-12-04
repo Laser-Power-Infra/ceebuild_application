@@ -17,8 +17,10 @@ import { requestAllocation } from './openStock';
 //   Head Office for approval (approval_requests STOCK_SCRAP), then leave the stock.
 // - Stock value is traced back to its order (reserved IND-<order>-...) at the section's Costing Master RM rate.
 
-/** Opening stock date (user 04-12-2026: "view of stock as on 28th Nov as opening stock"). */
-export const OPENING_STOCK_DATE = '2026-11-28';
+/** Opening stock (user 04-12-2026): stock as on 27-11-2026 is the opening stock of 01-12-2026. */
+export const OPENING_STOCK_DATE = '2026-11-27';
+/** First day of live entries after the opening stock. */
+export const LIVE_FROM_DATE = '2026-12-01';
 const openingCutoff = new Date(`${OPENING_STOCK_DATE}T23:59:59+05:30`);
 
 export interface PhysicalRow {
@@ -133,4 +135,110 @@ export async function stockValueByOrder(): Promise<{ rows: { orderId: number | n
 export async function hoOrderList(): Promise<{ id: number; poNumber: string; label: string }[]> {
   const orders = await prisma.order.findMany({ where: { cancelStatus: null }, select: { id: true, poNumber: true, client: true, createdAt: true }, orderBy: [{ createdAt: 'desc' }] });
   return orders.map((o) => ({ id: o.id, poNumber: o.poNumber, label: `${o.poNumber}${o.client ? ` · ${o.client}` : ''} – ${o.createdAt > openingCutoff ? 'placed by HO' : 'past open order (Tally)'}` }));
+}
+
+// ---------------------------------------------------------------- bars / offcuts used by entries (user 04-12-2026)
+
+export interface BarUseRow {
+  cardId: number;
+  cardNo: string;
+  cardDate: string;
+  section: string;
+  sectionKey: string;
+  barLengthMm: number;
+  source: string;
+  piecesCut: number;
+  piecesPerBar: number;
+  barsUsed: number;
+  stockId: number | null;
+  bookBefore: number | null;
+  bookAfter: number | null;
+  done: boolean;
+  note: string | null;
+}
+
+/**
+ * Cutting entries since LIVE_FROM_DATE on cards whose bars come from old stock / offcuts: bars actually used =
+ * ceil(pieces cut ÷ pieces per bar of the card's pattern), matched to the store row of the same section and bar length.
+ * Dry run lists the proposal; apply (Admin) deducts the bars once per card (edit_logs marker "used by card <no>").
+ */
+export async function barsUsedByEntries(apply: boolean, user: AuthUser | null): Promise<BarUseRow[]> {
+  if (apply && user?.role !== 'Admin') throw new UserError('Only an Admin marks the bars as used (after checking the list).');
+  const since = new Date(`${LIVE_FROM_DATE}T00:00:00+05:30`);
+  const ents = await prisma.cardEntry.findMany({ where: { operation: { in: ['CROPPING', 'SHEARING'] }, enteredAt: { gte: since }, cardLineId: { not: null } }, select: { cardLineId: true, qtyMade: true } });
+  const lines = await prisma.planCardLine.findMany({ where: { id: { in: [...new Set(ents.map((e) => e.cardLineId!))] } }, select: { id: true, cardId: true } });
+  const cardOf = new Map(lines.map((l) => [l.id, l.cardId]));
+  const cutBy = new Map<number, number>();
+  for (const e of ents) {
+    const cid = cardOf.get(e.cardLineId!);
+    if (cid) cutBy.set(cid, (cutBy.get(cid) ?? 0) + e.qtyMade);
+  }
+  const cards = await prisma.planCard.findMany({
+    where: { id: { in: [...cutBy.keys()] } },
+    select: { id: true, cardNo: true, cardDate: true, sectionKey: true, sectionLabel: true, barLengthMm: true, barsUsed: true, pieces: true, planLine: { select: { source: true } } },
+    orderBy: { id: 'asc' },
+  });
+  const doneLogs = await prisma.editLog.findMany({ where: { tableName: 'rm_store_stock', fieldName: 'used by entries' }, select: { newValue: true } });
+  const doneCards = new Set(doneLogs.map((l) => /used by card (\S+)/.exec(l.newValue ?? '')?.[1]).filter(Boolean) as string[]);
+  const out: BarUseRow[] = [];
+  for (const c of cards) {
+    const src = String(c.planLine?.source ?? '').toLowerCase();
+    if (!src.includes('old stock') && !src.includes('offcut')) continue;
+    const cut = cutBy.get(c.id) ?? 0;
+    const perBar = c.barsUsed && c.pieces ? Math.max(1, Math.floor(c.pieces / c.barsUsed)) : 0;
+    const bars = perBar ? Math.ceil(cut / perBar) : 0;
+    const done = doneCards.has(c.cardNo);
+    const st = await prisma.rmStoreStock.findFirst({ where: { active: true, sectionKey: c.sectionKey, lengthMm: c.barLengthMm, qty: { gt: 0 } }, orderBy: [{ createdAt: 'asc' }] });
+    const row: BarUseRow = {
+      cardId: c.id, cardNo: c.cardNo, cardDate: c.cardDate.toISOString().slice(0, 10), section: c.sectionLabel ?? c.sectionKey, sectionKey: c.sectionKey, barLengthMm: c.barLengthMm, source: c.planLine?.source ?? '–',
+      piecesCut: cut, piecesPerBar: perBar, barsUsed: bars, stockId: st?.id ?? null, bookBefore: st?.qty ?? null, bookAfter: st ? Math.max(0, st.qty - bars) : null, done,
+      note: done ? 'already marked used' : !perBar ? 'pieces per bar not known on the card – check by hand' : !st ? 'no stock row of this section and length – already used up or entered under another length' : st.qty < bars ? `book has only ${st.qty} bar(s)` : null,
+    };
+    if (apply && !done && st && bars > 0) {
+      const n = await prisma.$transaction((tx) => consumeBarsForCard(tx, c.id, user!.name));
+      row.done = true;
+      row.note = `marked used now (${n} bar(s))`;
+    }
+    out.push(row);
+  }
+  return out;
+}
+
+type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
+
+/**
+ * Bars used by a card's cutting (user 04-12-2026: "a cutting entry takes the bars off stock, marked against the order").
+ * Bars needed = ceil(pieces cut on the card ÷ pieces per bar of its pattern); the part not yet deducted is taken off
+ * the store row (the order's reserved bars first, else old stock / offcut of the same section and bar length) and
+ * logged "N bar(s) used by card <no> for <PO>". Bars from a new RM receipt are followed on the RM lot, not here.
+ * Idempotent: what a card already used is read back from the log. Returns the bars deducted now.
+ */
+export async function consumeBarsForCard(tx: Tx, cardId: number, byName: string): Promise<number> {
+  const c = await tx.planCard.findUnique({ where: { id: cardId }, select: { id: true, cardNo: true, sectionKey: true, barLengthMm: true, barsUsed: true, pieces: true, planLine: { select: { source: true } }, lines: { select: { id: true, orderId: true, poNumber: true } } } });
+  if (!c || !c.barsUsed || !c.pieces) return 0;
+  const src = String(c.planLine?.source ?? '').toLowerCase();
+  if (!src.includes('old stock') && !src.includes('offcut')) return 0;
+  const lineIds = c.lines.map((l) => l.id);
+  const cut = await tx.cardEntry.aggregate({ where: { cardLineId: { in: lineIds }, operation: { in: ['CROPPING', 'SHEARING'] } }, _sum: { qtyMade: true } });
+  const perBar = Math.max(1, Math.floor(c.pieces / c.barsUsed));
+  const need = Math.ceil((cut._sum.qtyMade ?? 0) / perBar);
+  const logs = await tx.editLog.findMany({ where: { tableName: 'rm_store_stock', fieldName: 'used by entries', newValue: { contains: `used by card ${c.cardNo} ` } }, select: { newValue: true } });
+  const already = logs.reduce((t, l) => t + (Number(/(\d+) bar\(s\) used by card/.exec(l.newValue ?? '')?.[1]) || 0), 0);
+  let todo = need - already;
+  if (todo <= 0) return 0;
+  const orderIds = [...new Set(c.lines.map((l) => l.orderId))];
+  const po = [...new Set(c.lines.map((l) => l.poNumber))].join(', ');
+  const rows = await tx.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, sectionKey: c.sectionKey, lengthMm: c.barLengthMm }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
+  const mine = (r: (typeof rows)[number]) => orderIds.some((o) => String(r.reservedIndentNo ?? '').startsWith(`IND-${o}-`));
+  const ordered = [...rows.filter(mine), ...rows.filter((r) => !r.reservedIndentNo)];
+  let taken = 0;
+  for (const r of ordered) {
+    if (todo <= 0) break;
+    const n = Math.min(todo, r.qty);
+    await tx.rmStoreStock.update({ where: { id: r.id }, data: { qty: r.qty - n, active: r.qty - n > 0, updatedByName: byName } });
+    await tx.editLog.create({ data: { tableName: 'rm_store_stock', recordId: r.id, fieldName: 'used by entries', oldValue: String(r.qty), newValue: `${r.qty - n} – ${n} bar(s) used by card ${c.cardNo} for ${po}`.slice(0, 500), userName: byName } });
+    todo -= n;
+    taken += n;
+  }
+  return taken;
 }
