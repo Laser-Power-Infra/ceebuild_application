@@ -8,8 +8,9 @@ import { lengthVsTolerance } from '@/lib/stores/inward';
 import { recentReceipts, tcPendingReceipts, vendorsWithOpenPo } from '@/modules/stores/server/inward';
 import { getNotifySettings } from '@/modules/vendor/server/master';
 import { savePurchaseEntryForm } from '@/app/actions/stores';
+import { orderIndentStatus } from '@/modules/drawingmap/server/validation';
 import { btn, field, Msg } from '@/modules/stores/ui/kit';
-import { Screen, PageHead, Card, Tbl, Chip } from '@/components/hub/ui';
+import { Screen, PageHead, Card, Tbl, Chip, Lnk, PBar } from '@/components/hub/ui';
 
 export const metadata = { title: 'Factory entry · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -24,13 +25,16 @@ type Tab = 'enter' | 'check' | 'tc' | 'history';
  * PO / indent lines in the background and shows the result back (length check, balance, TC pending).
  * Layout rule: one table per tab, never stacked.
  */
-export default async function Page({ searchParams }: { searchParams: Promise<{ tab?: string; vendor?: string; section?: string; msg?: string }> }) {
+export default async function Page({ searchParams }: { searchParams: Promise<{ home?: string; tab?: string; vendor?: string; section?: string; msg?: string }> }) {
   const sp = await searchParams;
   const user = await getSessionUser().catch(() => null);
   const { lang } = await hubContext(user);
   const edit = can(await currentRole(), 'receipt.edit');
   const tab: Tab = (['enter', 'check', 'tc', 'history'] as const).includes(sp.tab as Tab) ? (sp.tab as Tab) : 'enter';
-  const [vendors, recent, tcPending, ns] = await Promise.all([
+  // User 04-12-2026: Satya's first tab = indent approval (draft indents, line by line), then purchase entry.
+  const home = sp.home === 'purchase' || sp.tab ? 'purchase' : 'indent';
+  const [indents, vendors, recent, tcPending, ns] = await Promise.all([
+    orderIndentStatus().then((r) => r.filter((x) => x.state === 'DRAFT')).catch(() => []),
     vendorsWithOpenPo().catch(() => []),
     recentReceipts(40).catch(() => []),
     tcPendingReceipts().catch(() => []),
@@ -42,18 +46,19 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
   const section = vendor?.sections.find((s) => s.sectionKey === sp.section) ?? null;
   const checkRows = recent.flatMap((r) => r.lots.map((l) => ({ r, l, st: lengthVsTolerance(l.orderedLengthMm, l.measuredLengthMm, tol) })));
   const badLen = checkRows.filter((x) => x.st !== 'OK').length;
-  const back = `/receive?tab=enter${vendorId ? `&vendor=${vendorId}` : ''}`;
+  const back = `/receive?home=purchase&tab=enter${vendorId ? `&vendor=${vendorId}` : ''}`;
 
-  const home = (
+  const homeTabs = (
     <div className="tabs" style={{ marginBottom: 12 }}>
-      <Link aria-selected="true" href="/receive">{tr(lang, 'Purchase entry', 'माल आया')} <span className="small">({vendors.reduce((t, v) => t + v.sections.length, 0)})</span></Link>
-      <Link href="/factory/drawing-validation">{tr(lang, 'Drawings', 'ड्रॉइंग')}</Link>
+      <Link aria-selected={home === 'indent'} href="/receive">{tr(lang, 'Indent approval', 'इंडेंट अप्रूवल')} <span className="small">({indents.length})</span></Link>
+      <Link href="/factory/drawing-validation">{tr(lang, 'Part drawing approval', 'पार्ट ड्रॉइंग अप्रूवल')}</Link>
+      <Link aria-selected={home === 'purchase'} href="/receive?home=purchase">{tr(lang, 'Purchase entry', 'माल आया')} <span className="small">({vendors.reduce((t, v) => t + v.sections.length, 0)})</span></Link>
       <Link href="/factory/entry">{tr(lang, 'Production', 'उत्पादन')}</Link>
       <Link href="/factory/qc">{tr(lang, 'Sampling (pending)', 'सैंपलिंग (बाकी)')}</Link>
     </div>
   );
   const sub = (t: Tab, label: string, n?: number) => (
-    <Link key={t} aria-selected={tab === t} href={`/receive?tab=${t}`}>
+    <Link key={t} aria-selected={tab === t} href={`/receive?home=purchase&tab=${t}`}>
       {label}
       {n !== undefined ? ` (${n})` : ''}
     </Link>
@@ -61,9 +66,26 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
 
   return (
     <Screen>
-      <PageHead eyebrow={tr(lang, 'Factory entry', 'फैक्ट्री एंट्री')} title={tr(lang, 'Purchase entry – material received', 'माल आया – एंट्री')} />
-      {home}
+      <PageHead eyebrow={tr(lang, 'Factory entry', 'फैक्ट्री एंट्री')} title={home === 'indent' ? tr(lang, 'Indent approval', 'इंडेंट अप्रूवल') : tr(lang, 'Purchase entry – material received', 'माल आया – एंट्री')} />
+      {homeTabs}
       <Msg msg={sp.msg} />
+      {home === 'indent' && (
+        <Card title={`${tr(lang, 'Draft indents to approve', 'अप्रूव करने वाले इंडेंट')} · ${indents.length}`} icon="purchase">
+          <Tbl
+            head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Client', 'क्लाइंट'), tr(lang, 'Indent', 'इंडेंट'), tr(lang, 'Lines approved', 'लाइन अप्रूव'), '']}
+            rows={indents.map((v) => [
+              v.poNumber,
+              v.client ?? '–',
+              v.indentNo ?? '–',
+              <span key="p" style={{ minWidth: 140, display: 'block' }}><PBar pct={v.lines ? (100 * v.done) / v.lines : 0} /><span className="small muted num">{v.done} / {v.lines}</span></span>,
+              <Lnk key="a" href={`/orders/${v.orderId}?tab=mapping`}>{tr(lang, 'Approve lines', 'लाइन अप्रूव करें')} →</Lnk>,
+            ])}
+            empty={tr(lang, 'No indent waiting for approval.', 'कोई इंडेंट बाकी नहीं।')}
+          />
+          <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Check every line of the part list: Accept, or Correction with a remark. The indent is issued only when every line is approved.', 'हर लाइन जाँचें: Accept या Correction (रिमार्क के साथ)। सब लाइन अप्रूव होने पर ही इंडेंट जारी होगा।')}</p>
+        </Card>
+      )}
+      {home === 'purchase' && (<>
       <div className="tabs" style={{ marginBottom: 12 }}>
         {sub('enter', tr(lang, 'Enter receipt', 'एंट्री करें'))}
         {sub('check', tr(lang, 'Length check', 'लंबाई जाँच'), badLen)}
@@ -158,6 +180,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
           />
         </Card>
       )}
+      </>)}
     </Screen>
   );
 }
