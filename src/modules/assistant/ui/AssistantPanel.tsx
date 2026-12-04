@@ -275,7 +275,7 @@ export function AssistantPanel({ info }: { info: PanelInfo | null }) {
         onClick={() => setOpen(!open)}
         title="Ask Ceebuild"
         aria-label="Ask Ceebuild"
-        className="fixed bottom-14 right-3 z-40 flex items-center gap-1 rounded-full bg-blue-600 px-3 py-2 text-sm font-semibold text-white shadow-lg hover:bg-blue-700 print:hidden"
+        className="fixed bottom-14 right-3 z-40 flex min-h-[44px] items-center gap-1 rounded-full bg-blue-600 max-[820px]:bottom-[calc(84px+env(safe-area-inset-bottom,0px))] px-3 py-2 text-sm font-semibold text-white shadow-lg hover:bg-blue-700 print:hidden"
       >
         <MessageCircle className="h-4 w-4" />
         <span className="hidden sm:inline">Ask</span>

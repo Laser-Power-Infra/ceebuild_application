@@ -13,6 +13,7 @@ import { CF_AUTO_LOGIN_FLAG } from '@/components/CloudflareAutoLogin';
 import { Icon } from './Icon';
 import { TableSort } from './TableSort';
 import { GUIDE, type GuideStep } from '@/lib/ui/guide';
+import { SUB_NAV, activeSubHref } from '@/lib/ui/hubNav';
 import {
   LANGS, LANG_COOKIE, ROLES, SCREENS, VIEW_AS_COOKIE, navSub, screenOf,
   type HubRole, type HubScreen, type Lang,
@@ -44,6 +45,15 @@ export function HubShell({ user, role, realRole, lang, badge, children }: {
   const router = useRouter();
   const screens = ROLES[role].screens;
   const current = screenOf(pathname, screens);
+  const [search, setSearch] = useState('');
+  // Query string of the page (tabs inside a screen change only the query); read after each navigation.
+  useEffect(() => {
+    const read = () => setSearch(window.location.search);
+    read();
+    const t = setTimeout(read, 50);
+    window.addEventListener('popstate', read);
+    return () => { clearTimeout(t); window.removeEventListener('popstate', read); };
+  }, [pathname]);
   const [toastText, setToastText] = useState('');
   const [popKey, setPopKey] = useState(0);
   const [guide, setGuide] = useState<{ steps: GuideStep[]; i: number } | null>(null);
@@ -151,11 +161,36 @@ export function HubShell({ user, role, realRole, lang, badge, children }: {
                   </span>
                   {s === 'home' && role === 'admin' && !!badge && <span className="count">{badge}</span>}
                 </Link>
+                {SUB_NAV[s] && (() => {
+                  const nodes = SUB_NAV[s]!;
+                  const act = current === s || nodes.some((n) => [...(n.kids ?? []), n].some((k) => !!k.href && (pathname === k.href.split('?')[0] || pathname.startsWith(k.href.split('?')[0] + '/')))) ? activeSubHref(pathname, pathname === '/receive' && !search ? '?home=production&stage=cut' : pathname === '/receive' && /[?&]home=production/.test(search) && !/stage=/.test(search) ? `${search}&stage=cut` : search, nodes) : null;
+                  const L = (x: { en: string; hi: string }) => (lang === 'en' ? x.en : `${x.en} · ${x.hi}`);
+                  return (
+                    <div className="cb-subnav">
+                      {nodes.map((n) =>
+                        n.kids ? (
+                          <div key={n.en} className="grp">
+                            <div className="gh">{L(n)}</div>
+                            {n.kids.map((k) =>
+                              k.head || !k.href ? (
+                                <div key={`h-${k.en}`} className="sh">{L(k)}</div>
+                              ) : (
+                                <Link key={k.href} href={k.href} aria-current={act === k.href ? 'page' : undefined} onClick={() => setSearch(k.href!.includes('?') ? `?${k.href!.split('?')[1]}` : '')}>{L(k)}</Link>
+                              ),
+                            )}
+                          </div>
+                        ) : (
+                          <Link key={n.en} className="top" href={n.href!} aria-current={act === n.href ? 'page' : undefined} onClick={() => setSearch(n.href!.includes('?') ? `?${n.href!.split('?')[1]}` : '')}>{L(n)}</Link>
+                        ),
+                      )}
+                    </div>
+                  );
+                })()}
               </span>
             );
           })}
           <div className="cb-rail-foot">
-            <Link href="/all">All pages</Link>
+            {role !== 'production' && <Link href="/all">All pages</Link>}
             {user ? (
               <>
                 <span>{user.name} · {user.role}</span>

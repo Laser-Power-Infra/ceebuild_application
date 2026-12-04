@@ -129,7 +129,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
           v.poNumber, // user 04-12-2026: factory screens do not open the order (office) page
           v.state === 'NONE' ? <Chip key="i" s="grey">{tr(lang, 'Not made yet', 'अभी नहीं बना')}</Chip> : <span key="i">{v.indentNo} <Chip s={v.state === 'ISSUED' ? 'green' : 'amber'}>{v.state === 'ISSUED' ? tr(lang, 'Issued', 'जारी') : tr(lang, 'Draft', 'ड्राफ्ट')}</Chip></span>,
           v.state === 'DRAFT' && v.lines ? <span key="p" style={{ minWidth: 120, display: 'block' }}><PBar pct={(100 * v.done) / v.lines} /><span className="small muted num">{v.done} / {v.lines}</span></span> : v.state === 'ISSUED' ? '✓' : '–',
-          v.state === 'DRAFT' ? <Lnk key="g" href="/receive">{tr(lang, 'Approve', 'अप्रूव')} →</Lnk> : '',
+          v.state === 'DRAFT' ? <Lnk key="g" href="/receive?home=indent">{tr(lang, 'Approve', 'अप्रूव')} →</Lnk> : '',
         ])}
         empty="No live orders."
       />
@@ -164,10 +164,24 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
         <PageHead eyebrow={`${dayDate(new Date())}`} title={tr(lang, `${user?.name ?? 'Satya'} · pick your machine`, `${user?.name ?? 'सत्या'} · अपनी मशीन चुनें`)} />
         {tiles}
         <div style={{ marginTop: 16 }}>{cardArea}</div>
-        <Card id="checks-due" title={tr(lang, 'Checks due today', 'आज की जाँच')} style={{ marginTop: 16 }}>{checks}</Card>
-        <div style={{ marginTop: 14 }}>{validate}</div>
-        <div style={{ marginTop: 14 }}>{attend}</div>
-        <div style={{ marginTop: 14 }}>{more}</div>
+        {/* User 04-12-2026: Production sees each function once – indents, maintenance, stock live in Factory entry;
+            sample checks are in each stage entry; inspection offers on the Inspection tab. */}
+        <Card id="checks-due" title={tr(lang, 'Checks due today', 'आज की जाँच')} style={{ marginTop: 16 }}>
+          <div className="todo">
+            {t && t.checksDue > 0 && <TodoRow s="amber" avatar="QC" avatarBg="var(--warn)" title={tr(lang, `${t.checksDue} sample checks due (first piece / stage)`, `${t.checksDue} जाँच बाकी`)} href="/receive?home=production" button={tr(lang, 'Enter', 'एंट्री')} />}
+            {t && t.readyOffer > 0 && <TodoRow s="amber" avatar="MT" avatarBg="var(--warn)" title={`${mt(t.readyOfferKg)} ${tr(lang, 'ready, not offered', 'तैयार, ऑफर नहीं')}`} href="/inspection" button={tr(lang, 'Inspection', 'इंस्पेक्शन')} />}
+            {t && t.ncrsOpen > 0 && <TodoRow s="red" avatar="NCR" avatarBg="var(--bad)" title={`${tr(lang, 'NCRs open', 'खुले NCR')}: ${t.ncrsOpen}`} href="/production/ncr" button={tr(lang, 'Open', 'खोलें')} />}
+            {(!t || (!t.checksDue && !t.readyOffer && !t.ncrsOpen)) && <Empty icon="qc" title={tr(lang, 'Nothing due.', 'कुछ बाकी नहीं।')} />}
+          </div>
+        </Card>
+        <Card title={tr(lang, 'Also on the floor', 'फ़्लोर पर और')} style={{ marginTop: 14 }}>
+          <div className="modules">
+            <Mod href="/factory/rework" icon="plan">{tr(lang, 'Rework', 'रीवर्क')}</Mod>
+            <Mod href="/production/approval-requests" icon="plan">{tr(lang, 'My requests', 'मेरी रिक्वेस्ट')}</Mod>
+            <Mod href="/factory/scrap" icon="stock">{tr(lang, 'Scrap & offcuts', 'स्क्रैप')}</Mod>
+            <Mod href="/quality/lab" icon="qc">{tr(lang, 'Lab', 'लैब')}</Mod>
+          </div>
+        </Card>
       </Screen>
     );
   }

@@ -423,3 +423,11 @@ export async function deleteReworkCostForm(fd: FormData) {
     return 'Cost removed.';
   });
 }
+
+/** Factory attendance / overtime for one person and day (user 04-12-2026). */
+export async function saveAttendanceForm(fd: FormData) {
+  await run(fd, rolesWith('stock.edit'), async (u, i) => {
+    const { saveAttendance } = await import('@/modules/factory/server/attendance');
+    return saveAttendance(i as Record<string, string>, u);
+  });
+}

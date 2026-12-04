@@ -899,6 +899,8 @@ export interface PartApprovalRow {
   comment: string | null;
   /** Current geometry of the part drawing (pre-fills the Modify proposal). */
   data: DrawingData | null;
+  /** COMMENTS row that is a client query (Route B) rather than our next revision (Route A). */
+  query: boolean;
 }
 export interface PartApprovalGroup {
   itemKey: string;
@@ -980,6 +982,7 @@ export async function partApprovalView(orderId: number, user: AuthUser): Promise
       approvedAt: v?.status === 'VALIDATED' && v.validatedAt ? v.validatedAt.toISOString() : null,
       comment: req?.comment ?? (v?.status === 'CHANGE_REQUESTED' ? v.remarks : null) ?? null,
       data: c?.data ?? null,
+      query: status === 'COMMENTS' && (req?.route === 'B' || v?.status === 'CLARIFICATION_AWAITED'),
     };
     const g = groups.get(r0.itemKey) ?? { itemKey: r0.itemKey, itemLabel: r0.itemLabel, qty: r0.sets ?? null, parts: 0, approved: 0, rows: [] };
     g.parts++;
@@ -1125,4 +1128,77 @@ export async function itemPartDrawings(orderId: number, itemKey: string): Promis
   const withFile = rows.find((r) => r.approved?.file);
   const f = withFile?.approved?.file ?? null;
   return { itemLabel: rows[0].itemLabel, parts, approved: f ? { fileId: f.id, label: `${withFile!.approved!.drawingNo} r${f.revision}${f.sheet ? ` · sheet ${f.sheet}` : ''}` } : null };
+}
+
+// ------------------------------------------------------------------ drawing validation list (all open orders, user 04-12-2026)
+
+export type DvListTab = 'TO_VALIDATE' | 'VALIDATED' | 'COMMENTS' | 'QUERY' | 'NOT_MAPPED';
+export interface DvListGroup {
+  orderId: number;
+  poNumber: string;
+  client: string | null;
+  due: string | null;
+  itemKey: string;
+  itemLabel: string;
+  qty: number | null;
+  parts: number;
+  validated: number;
+  rows: (PartApprovalRow & { tab: DvListTab })[];
+}
+
+/**
+ * Drawing validation page, opened directly (user 04-12-2026): every open order with a BOM, item-wise, each part in one
+ * tab – To validate | Validated | Comments pending (Route A) | Client query (Route B) | Not mapped (no approved sheet, or
+ * part drawing not generated yet). Same data and rules as the order's part approval (partApprovalView).
+ */
+export async function dvValidationList(user: AuthUser, orderId: number | null): Promise<{ groups: DvListGroup[]; counts: Record<DvListTab, number>; canValidate: boolean; isAdmin: boolean; orders: { id: number; poNumber: string; client: string | null }[] }> {
+  const orders = await prisma.$queryRaw<{ id: number; po: string; client: string | null; due: Date | null; utility: string | null; state: string | null }[]>(Prisma.sql`
+    SELECT o.id, o.po_number AS po, coalesce(nullif(o.client, ''), d.party_name) AS client, o.delivery_due AS due,
+           d.utility, coalesce(nullif(o.state, ''), d.delivery_state, d.state) AS state
+    FROM orders o LEFT JOIN "docket-party-name" d ON d.id = o.docket_id
+    WHERE o.cancel_status IS NULL AND EXISTS (SELECT 1 FROM bom_uploads u WHERE u.order_id = o.id)
+    ORDER BY o.delivery_due NULLS LAST, o.id`);
+  const counts: Record<DvListTab, number> = { TO_VALIDATE: 0, VALIDATED: 0, COMMENTS: 0, QUERY: 0, NOT_MAPPED: 0 };
+  const groups: DvListGroup[] = [];
+  // Approved Drawings master with a current sheet: the fallback match by client / utility + state + item type.
+  const masters = await prisma.$queryRaw<{ drawingNo: string; revision: string; utility: string; state: string | null; itemType: string; fileId: number; sheet: string | null }[]>(Prisma.sql`
+    SELECT a.drawing_no AS "drawingNo", a.revision, a.utility, a.state, a.item_type AS "itemType", f.id AS "fileId", f.sheet
+    FROM approved_drawings a JOIN drawing_files f ON f.approved_drawing_id = a.id AND f.kind = 'APPROVED' AND f.status = 'CURRENT'
+    WHERE a.status = 'APPROVED'`).catch(() => []);
+  const words = (s: string | null) => new Set(String(s ?? '').toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').split(/\s+/).filter((w) => w.length > 1));
+  const masterFor = (utility: string | null, state: string | null, item: string) => {
+    const iw = words(item);
+    let best: { m: (typeof masters)[number]; score: number } | null = null;
+    for (const m of masters) {
+      if (!utility || m.utility.trim().toUpperCase() !== utility.trim().toUpperCase()) continue;
+      if (m.state && state && m.state.trim().toUpperCase() !== state.trim().toUpperCase()) continue;
+      const mw = words(m.itemType);
+      const common = [...iw].filter((w) => mw.has(w)).length;
+      const score = common / Math.max(1, Math.min(iw.size, mw.size));
+      if (score >= 0.6 && (!best || score > best.score)) best = { m, score };
+    }
+    return best?.m ?? null;
+  };
+  let canValidate = false;
+  for (const o of orders) {
+    if (orderId && o.id !== orderId) continue;
+    const v = await partApprovalView(o.id, user).catch((e) => {
+      console.error('[drawing validation list]', o.id, e);
+      return null;
+    });
+    if (!v) continue;
+    canValidate = v.canApprove;
+    for (const g of v.groups) {
+      const fb = g.rows.some((r) => !r.approvedDrawing) ? masterFor(o.utility, o.state, g.itemLabel) : null;
+      const rows = g.rows.map((r0) => {
+        const r = !r0.approvedDrawing && fb ? { ...r0, approvedDrawing: { label: `${fb.drawingNo} r${fb.revision}${fb.sheet ? ` · sheet ${fb.sheet}` : ''} (master: ${fb.itemType})`, url: `/api/drawings/open?id=${fb.fileId}` }, status: r0.status === 'NOT_MAPPED' ? ('TO_APPROVE' as const) : r0.status } : r0;
+        const tab: DvListTab = !r.partDrawing || r.status === 'NOT_MAPPED' ? 'NOT_MAPPED' : r.status === 'APPROVED' ? 'VALIDATED' : r.status === 'COMMENTS' ? (r.query ? 'QUERY' : 'COMMENTS') : 'TO_VALIDATE';
+        counts[tab]++;
+        return { ...r, tab };
+      });
+      groups.push({ orderId: o.id, poNumber: o.po, client: o.client, due: o.due ? o.due.toISOString().slice(0, 10) : null, itemKey: g.itemKey, itemLabel: g.itemLabel, qty: g.qty, parts: g.parts, validated: g.approved, rows });
+    }
+  }
+  if (!orderId && !groups.length) canValidate = await canApproveParts(user);
+  return { groups, counts, canValidate, isAdmin: user.role === 'Admin', orders: orders.map((o) => ({ id: o.id, poNumber: o.po, client: o.client })) };
 }

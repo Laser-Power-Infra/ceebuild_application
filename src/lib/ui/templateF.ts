@@ -6,18 +6,18 @@
 export type Tone = 'ok' | 'due' | 'blocked' | 'info' | 'neutral';
 
 export const TONE_BADGE: Record<Tone, string> = {
-  ok: 'bg-emerald-100 text-emerald-800',
-  due: 'bg-amber-100 text-amber-900',
-  blocked: 'bg-rose-100 text-rose-800',
+  ok: 'bg-cb-ok-soft text-cb-ok',
+  due: 'bg-cb-warn-soft text-cb-warn',
+  blocked: 'bg-cb-bad-soft text-cb-bad',
   info: 'bg-blue-100 text-blue-800',
-  neutral: 'bg-slate-100 text-slate-700',
+  neutral: 'bg-cb-idle-soft text-cb-idle',
 };
 export const TONE_TILE: Record<Tone, string> = {
-  ok: 'border-emerald-300 bg-emerald-50',
-  due: 'border-amber-300 bg-amber-50',
-  blocked: 'border-rose-300 bg-rose-50',
+  ok: 'border-cb-ok/40 bg-cb-ok-soft',
+  due: 'border-cb-warn/40 bg-cb-warn-soft',
+  blocked: 'border-cb-bad/40 bg-cb-bad-soft',
   info: 'border-blue-200 bg-blue-50',
-  neutral: 'border-slate-200 bg-white',
+  neutral: 'border-cb-line bg-white',
 };
 export const TONE_ROW: Record<Tone, string> = {
   ok: '',

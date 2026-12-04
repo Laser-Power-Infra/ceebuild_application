@@ -32,8 +32,8 @@ const STAGES: { key: string; en: string; hi: string; ops: string[]; href?: strin
   { key: 'bend', en: 'Bending', hi: 'बेंडिंग', ops: ['BENDING'] },
   { key: 'weld', en: 'Welding / assembly', hi: 'वेल्डिंग', ops: ['WELDING'] },
   { key: 'mark', en: 'Marking', hi: 'मार्किंग', ops: ['NUMBERING'] },
-  { key: 'insp', en: 'Stage inspection', hi: 'स्टेज इंस्पेक्शन', ops: [], href: '/factory/qc' },
-  { key: 'galv', en: 'Galvanising OUT / IN', hi: 'गैल्वनाइजिंग', ops: [], href: '/factory/galvanising' },
+  { key: 'fabjw', en: 'Fabrication job work', hi: 'फैब्रिकेशन जॉब वर्क', ops: [], href: '/production/outside' },
+  { key: 'galv', en: 'Galvanising job work', hi: 'गैल्वनाइजिंग जॉब वर्क', ops: [], href: '/factory/galvanising' },
 ];
 type Tab = 'enter' | 'check' | 'tc' | 'history';
 
@@ -52,7 +52,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
   const edit = can(await currentRole(), 'receipt.edit');
   const tab: Tab = (['enter', 'check', 'tc', 'history'] as const).includes(sp.tab as Tab) ? (sp.tab as Tab) : 'enter';
   // User 04-12-2026: Satya's first tab = indent approval (draft indents, line by line), then purchase entry.
-  const home = sp.home === 'audit' ? 'audit' : sp.home === 'maint' ? 'maint' : sp.home === 'people' ? 'people' : sp.home === 'summary' ? 'summary' : sp.home === 'stock' ? 'stock' : sp.home === 'production' || sp.stage ? 'production' : sp.home === 'purchase' || sp.tab ? 'purchase' : 'indent';
+  const home = sp.home === 'audit' ? 'audit' : sp.home === 'maint' ? 'maint' : sp.home === 'people' ? 'people' : sp.home === 'summary' ? 'summary' : sp.home === 'stock' ? 'stock' : sp.home === 'indent' ? 'indent' : sp.home === 'purchase' || sp.tab ? 'purchase' : 'production'; // user 04-12-2026: Production entry is function 1
   const stockTab = sp.stage === 'found' || sp.stage === 'out' || sp.stage === 'used' ? sp.stage : 'count';
   const [phys, hoOrders] = home === 'stock' || home === 'summary' ? await Promise.all([physicalStockView().catch(() => null), hoOrderList().catch(() => [])] as const) : ([null, []] as const);
   const stage = STAGES.find((x) => x.key === sp.stage) ?? STAGES[0];
@@ -85,20 +85,44 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
   const badLen = checkRows.filter((x) => x.st !== 'OK').length;
   const back = `/receive?home=purchase&tab=enter${vendorId ? `&vendor=${vendorId}` : ''}`;
 
+  // User 04-12-2026 "redefine the tabs … simplified": six top tabs, each function once; related screens are sub-tabs.
+  const group = home === 'indent' ? 'approve' : home === 'summary' || home === 'people' || home === 'audit' ? 'reports' : home;
+  const missingTotal = missing.reduce((t, m) => t + m.missing, 0);
   const homeTabs = (
-    <div className="tabs" style={{ marginBottom: 12 }}>
-      <Link aria-selected={home === 'indent'} href="/receive">{tr(lang, 'Indent approval', 'इंडेंट अप्रूवल')} <span className="small">({indents.length})</span></Link>
-      <Link href="/factory/drawing-validation">{tr(lang, 'Part drawing approval', 'पार्ट ड्रॉइंग अप्रूवल')}</Link>
-      <Link aria-selected={home === 'purchase'} href="/receive?home=purchase">{tr(lang, 'Purchase entry', 'माल आया')} <span className="small">({vendors.reduce((t, v) => t + v.sections.length, 0)})</span></Link>
-      <Link aria-selected={home === 'production'} href="/receive?home=production">{tr(lang, 'Production', 'उत्पादन')}</Link>
-      <Link aria-selected={home === 'stock'} href="/receive?home=stock">{tr(lang, 'Stock', 'स्टॉक')}</Link>
-      <Link aria-selected={home === 'maint'} href="/receive?home=maint">{tr(lang, 'Maintenance', 'मेंटेनेंस')}</Link>
-      <Link href="/factory/qc">{tr(lang, 'Sampling (pending)', 'सैंपलिंग (बाकी)')}</Link>
-      <Link aria-selected={home === 'summary'} href="/receive?home=summary">{tr(lang, 'Summary', 'सारांश')}</Link>
-      <Link aria-selected={home === 'people'} href="/receive?home=people">{tr(lang, 'Who does what', 'कौन क्या करेगा')}</Link>
-      <Link aria-selected={home === 'audit'} href="/receive?home=audit">{tr(lang, 'Who entered what', 'किसने क्या भरा')}</Link>
-    </div>
+    <>
+      <div className="tabs cb-pagetabs" style={{ marginBottom: 8 }}>
+        <Link aria-selected={group === 'production'} href="/receive?home=production">1 · {tr(lang, 'Production entry', 'उत्पादन एंट्री')}</Link>
+        <Link aria-selected={group === 'approve'} href="/receive?home=indent">2 · {tr(lang, 'Approve', 'अप्रूव')} <span className="small">({indents.length})</span></Link>
+        <Link aria-selected={group === 'purchase'} href="/receive?home=purchase">3 · {tr(lang, 'Material in', 'माल आया')} <span className="small">({vendors.reduce((t, v) => t + v.sections.length, 0)})</span></Link>
+        <Link aria-selected={group === 'stock'} href="/receive?home=stock">4 · {tr(lang, 'Stock', 'स्टॉक')}</Link>
+        <Link aria-selected={group === 'maint'} href="/receive?home=maint">5 · {tr(lang, 'Machines', 'मशीनें')}</Link>
+        <Link aria-selected={group === 'reports'} href="/receive?home=summary">6 · {tr(lang, 'Reports', 'रिपोर्ट')}{missingTotal ? <span className="small" style={{ color: 'var(--bad)' }}> ({missingTotal} {tr(lang, 'missing', 'बाकी')})</span> : null}</Link>
+      </div>
+      {group === 'approve' && (
+        <div className="tabs cb-pagetabs" style={{ marginBottom: 12 }}>
+          <Link aria-selected href="/receive?home=indent">{tr(lang, 'Indent lines', 'इंडेंट लाइन')} ({indents.length})</Link>
+          <Link href="/factory/drawing-validation">{tr(lang, 'Part drawings', 'पार्ट ड्रॉइंग')}</Link>
+        </div>
+      )}
+      {group === 'reports' && (
+        <div className="tabs cb-pagetabs" style={{ marginBottom: 12 }}>
+          <Link aria-selected={home === 'summary'} href="/receive?home=summary">{tr(lang, 'Orders progress', 'ऑर्डर प्रगति')}</Link>
+          <Link aria-selected={home === 'people'} href="/receive?home=people">{tr(lang, 'Who does what · missing entries', 'कौन क्या करेगा · बाकी एंट्री')}</Link>
+          <Link aria-selected={home === 'audit'} href="/receive?home=audit">{tr(lang, 'Who entered what', 'किसने क्या भरा')}</Link>
+        </div>
+      )}
+    </>
   );
+  const TITLE: Record<string, [string, string]> = {
+    indent: ['Approve indent lines', 'इंडेंट लाइन अप्रूव'],
+    purchase: ['Material in – purchase entry', 'माल आया – एंट्री'],
+    production: ['Production entry', 'उत्पादन एंट्री'],
+    stock: ['Stock', 'स्टॉक'],
+    maint: ['Machines & maintenance', 'मशीन और मेंटेनेंस'],
+    summary: ['Orders progress', 'ऑर्डर प्रगति'],
+    people: ['Who does what', 'कौन क्या करेगा'],
+    audit: ['Who entered what', 'किसने क्या भरा'],
+  };
   const sub = (t: Tab, label: string, n?: number) => (
     <Link key={t} aria-selected={tab === t} href={`/receive?home=purchase&tab=${t}`}>
       {label}
@@ -108,7 +132,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
 
   return (
     <Screen>
-      <PageHead eyebrow={tr(lang, 'Factory entry', 'फैक्ट्री एंट्री')} title={home === 'indent' ? tr(lang, 'Indent approval', 'इंडेंट अप्रूवल') : tr(lang, 'Purchase entry – material received', 'माल आया – एंट्री')} />
+      <PageHead eyebrow={tr(lang, 'Factory entry', 'फैक्ट्री एंट्री')} title={tr(lang, TITLE[home][0], TITLE[home][1])} />
       {homeTabs}
       <Msg msg={sp.msg} />
       {mine.length > 0 && (
@@ -281,7 +305,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
       )}
       {home === 'production' && (
         <>
-          <div className="tabs" style={{ marginBottom: 12 }}>
+          <div className="tabs cb-pagetabs" style={{ marginBottom: 12 }}>
             {STAGES.map((x) => (
               <Link key={x.key} aria-selected={x.key === stage.key} href={x.href ?? `/receive?home=production&stage=${x.key}`}>
                 {tr(lang, x.en, x.hi)}
@@ -331,7 +355,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
       )}
       {home === 'stock' && phys && (
         <>
-          <div className="tabs" style={{ marginBottom: 12 }}>
+          <div className="tabs cb-pagetabs" style={{ marginBottom: 12 }}>
+            <Link href="/purchase">{tr(lang, 'Stock boxes', 'स्टॉक बॉक्स')}</Link>
             <Link aria-selected={stockTab === 'count'} href="/receive?home=stock">{tr(lang, `Physical check (opening ${OPENING_STOCK_DATE.split('-').reverse().join('-')})`, 'फिज़िकल जाँच')} ({phys.gapRows})</Link>
             <Link aria-selected={stockTab === 'found'} href="/receive?home=stock&stage=found">{tr(lang, 'Add found stock', 'मिला हुआ स्टॉक जोड़ें')}</Link>
             <Link aria-selected={stockTab === 'out'} href="/receive?home=stock&stage=out">{tr(lang, 'Scrap / not available', 'स्क्रैप / नहीं मिला')}</Link>
@@ -475,7 +500,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
         </Card>
       )}
       {home === 'purchase' && (<>
-      <div className="tabs" style={{ marginBottom: 12 }}>
+      <div className="tabs cb-pagetabs" style={{ marginBottom: 12 }}>
         {sub('enter', tr(lang, 'Enter receipt', 'एंट्री करें'))}
         {sub('check', tr(lang, 'Length check', 'लंबाई जाँच'), badLen)}
         {sub('tc', tr(lang, 'TC pending', 'TC बाकी'), tcPending.length)}

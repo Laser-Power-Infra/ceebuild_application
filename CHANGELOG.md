@@ -2,6 +2,16 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-04 – Factory left panel = 8 main functions, Inspection hub, attendance, my tasks, drawing validation list
+
+- Left panel (Production): only the 8 main functions, each with its sub-functions nested in the panel and opening on the right: 1 Production entry (today on the floor, release cards, in-house stages, rework, fabrication job work, galvanising job work), 2 Stock (inwards pending, offcuts, assigned, unassigned, ready, semi-finished, checks), 3 Inspection (Internal TC, QAP, drawings, offer, report / signed copy, chemical / mechanical tests, instruments, calibration), 4 Others (stock other than RM, consumables MOQ, consumable indents, issue), 5 Maintenance (machines & job card, print), 6 Attendance & overtime, 7 Summary, 8 My pending tasks. On phones the pages keep their own tab rows. QC tab removed from production; duplicates removed from /plan.
+- /inspection: tiles + lists – offer (orders ready, Internal TC annexed), Internal TC / internal test report, QAP per order, calls with F-13 report and signed-copy upload, calibration due / expired.
+- Stock tiles: offcuts / assigned / unassigned / ready / semi-finished.
+- /attendance: status, in / out, OT per person per day, month totals (migration 20261204170000_attendance_days – not applied yet; screen shows "not set up" until then).
+- /my-tasks: missing entries of the logged-in person (Who does what) with an Update link each, plus their approval requests waiting.
+- Part drawing approval list (/factory/drawing-validation): tabs To validate / Validated / Comments / Client query / Not mapped, grouped Order → Item, side-by-side viewer.
+- Test: log in as Production; check the left panel, each link opens its screen; /inspection?view=report; /attendance (after the migration).
+
 ## 2026-12-04 – Stock reassignment + bulk approval, incoming material by order (MC) sequence, factory tabs
 
 - Maintenance tab (machine tiles day / week / month, idle in blood red, problem record with photo + AI causes; day job card 09:00–18:00 with start / end, printed card, photo auto-fill, 1-hour break); order Production tab always visible; no money on factory screens.

@@ -6,6 +6,7 @@ import { rolesWith } from '@/lib/auth/permissions';
 import { cleanChangeSet } from '@/lib/drawingValidation/data';
 import {
   approveParts,
+  dvValidationList,
   askClientPart,
   commentPart,
   modifyPart,
@@ -117,4 +118,11 @@ export async function askClientPartAction(orderId: unknown, mark: unknown, quest
 }
 export async function modifyPartAction(orderId: unknown, mark: unknown, changes: unknown, reason: unknown) {
   return write((u) => modifyPart(toId(orderId, 'order'), String(mark ?? ''), cleanChangeSet(changes), reason, u), { roles: VALIDATORS, fallback: 'Could not record the modification' });
+}
+export async function dvValidationListAction(orderId: unknown) {
+  return read(async () => {
+    const u = await getSessionUser();
+    if (!u) throw new Error('Not signed in');
+    return dvValidationList(u, Number(orderId) > 0 ? Number(orderId) : null);
+  }, 'Could not load the drawings');
 }

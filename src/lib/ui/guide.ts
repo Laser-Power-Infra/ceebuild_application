@@ -7,6 +7,9 @@ import type { HubRole, HubScreen } from './hub';
 export type GuideStep = [selector: string, title: string, text: string, roles?: HubRole[]];
 
 export const GUIDE: Record<HubScreen, GuideStep[]> = {
+  inspection: [
+    ['main', 'Inspection', 'Orders with pieces ready and not yet offered. Create the inspection offer on the order; the Internal TC goes with it.'],
+  ],
   receive: [
     ['main', 'Material received', 'Pick the open order, then the section from the list (only that order’s BOM sections), lengths, pieces, kg and heat no. Save.'],
   ],

@@ -6,7 +6,7 @@
 
 export type HubScreen =
   | 'home' | 'enquiry' | 'order' | 'receive' | 'purchase' | 'plan' | 'quality' | 'assets'
-  | 'dispatch' | 'money' | 'review' | 'masters' | 'open' | 'rules';
+  | 'dispatch' | 'money' | 'review' | 'masters' | 'open' | 'rules' | 'inspection';
 
 export type HubRole = 'admin' | 'office' | 'production' | 'accounts';
 export type Lang = 'en' | 'hi' | 'bn' | 'or';
@@ -36,12 +36,16 @@ export const SCREENS: Record<HubScreen, { en: string; hi: string; ic: IconKey; h
   masters: { en: 'Masters & access', hi: 'मास्टर और एक्सेस', ic: 'users', href: '/masters', match: ['/admin'] },
   open: { en: 'Open items · data pending', hi: 'बाकी डेटा', ic: 'rules', href: '/open', match: ['/home/pending-inputs'] },
   rules: { en: 'Rule book', hi: 'नियम', ic: 'rules', href: '/rules' },
+  // User 04-12-2026: orders ready for an inspection offer (Internal TC annexed).
+  inspection: { en: 'Inspection', hi: 'इंस्पेक्शन', ic: 'qc', href: '/inspection' },
 };
 
 export const ROLES: Record<HubRole, { label: string; screens: HubScreen[]; home: HubScreen }> = {
-  admin: { label: 'Admin', screens: ['home', 'enquiry', 'order', 'receive', 'purchase', 'plan', 'quality', 'assets', 'dispatch', 'money', 'review', 'masters', 'open', 'rules'], home: 'home' },
+  admin: { label: 'Admin', screens: ['home', 'enquiry', 'order', 'receive', 'purchase', 'plan', 'quality', 'inspection', 'assets', 'dispatch', 'money', 'review', 'masters', 'open', 'rules'], home: 'home' },
   office: { label: 'Office', screens: ['home', 'enquiry', 'order', 'purchase', 'dispatch', 'open'], home: 'home' },
-  production: { label: 'Production', screens: ['receive', 'plan', 'quality', 'assets', 'purchase', 'order', 'open'], home: 'receive' },
+  // User 04-12-2026: every function once for Production – stock, maintenance, indents, drawings live in Factory entry.
+  // User 04-12-2026: the left panel shows only the 8 main functions (nested under Factory entry, src/lib/ui/hubNav.ts).
+  production: { label: 'Production', screens: ['receive'], home: 'receive' },
   accounts: { label: 'Accounts', screens: ['money', 'dispatch', 'order', 'open'], home: 'money' },
 };
 

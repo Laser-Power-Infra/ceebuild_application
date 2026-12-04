@@ -5,11 +5,11 @@ import { ArrowLeft } from 'lucide-react';
 import { breadcrumb, tileLines, type TemplateTone, type TileDef } from '@/lib/ui/template';
 
 const TONE: Record<TemplateTone, string> = {
-  green: 'border-emerald-300 bg-emerald-50 text-emerald-900',
-  amber: 'border-amber-300 bg-amber-50 text-amber-900',
-  red: 'border-rose-300 bg-rose-50 text-rose-900',
-  blue: 'border-blue-300 bg-blue-50 text-blue-900',
-  grey: 'border-slate-200 bg-white text-slate-900',
+  green: 'border-cb-ok/40 bg-cb-ok-soft text-cb-fg',
+  amber: 'border-cb-warn/40 bg-cb-warn-soft text-cb-fg',
+  red: 'border-cb-bad/40 bg-cb-bad-soft text-cb-fg',
+  blue: 'border-blue-300 bg-blue-50 text-cb-fg',
+  grey: 'border-cb-line bg-white text-cb-fg',
 };
 
 /**
@@ -50,23 +50,23 @@ export function TemplateTiles({
           const on = active === t.key;
           const body = (
             <>
-              <div className="text-[11px] font-semibold uppercase tracking-wide opacity-80">{t.label}</div>
+              <div className="text-[0.78rem] font-semibold tracking-[.02em] text-cb-muted">{t.label}</div>
               <div className="mt-0.5 flex flex-wrap items-baseline gap-x-2">
-                {lines.length ? lines.map((l, i) => <span key={i} className={i === 0 ? 'text-lg font-bold tabular-nums' : 'text-xs font-semibold tabular-nums'}>{l}</span>) : <span className="text-lg font-bold">–</span>}
+                {lines.length ? lines.map((l, i) => <span key={i} className={i === 0 ? 'font-head text-[clamp(1.35rem,2.2vw,1.8rem)] font-extrabold leading-tight tabular-nums' : 'text-xs font-semibold tabular-nums'}>{l}</span>) : <span className="font-head text-2xl font-extrabold">–</span>}
               </div>
-              {t.sub && <div className="text-[11px] opacity-80">{t.sub}</div>}
+              {t.sub && <div className="text-[0.7rem] text-cb-faint">{t.sub}</div>}
             </>
           );
-          const cls = `min-w-[140px] flex-1 basis-[150px] rounded-lg border px-3 py-2 text-left sm:flex-none ${TONE[t.tone ?? 'grey']} ${on ? 'ring-2 ring-blue-500' : ''}`;
+          const cls = `min-w-[140px] flex-1 basis-[150px] rounded-[14px] border px-[14px] pb-[10px] pt-[14px] text-left shadow-cb sm:flex-none ${TONE[t.tone ?? 'grey']} ${on ? 'border-blue-600 outline outline-[3px] outline-offset-2 outline-blue-600' : ''}`;
           if (onSelect)
             return (
-              <button key={t.key} type="button" aria-pressed={on} onClick={() => onSelect(on ? null : t.key)} className={`${cls} hover:shadow-sm`} data-speak>
+              <button key={t.key} type="button" aria-pressed={on} onClick={() => onSelect(on ? null : t.key)} className={`${cls} hover:border-blue-600`} data-speak>
                 {body}
               </button>
             );
           if (t.href)
             return (
-              <Link key={t.key} href={t.href} className={`${cls} hover:shadow-sm`} data-speak>
+              <Link key={t.key} href={t.href} className={`${cls} hover:border-blue-600`} data-speak>
                 {body}
               </Link>
             );

@@ -78,3 +78,54 @@
 @media (prefers-reduced-motion: reduce) {
   .cell-saved { animation-duration: 150ms; }
 }
+
+/* ---- Ceebuild UI (App Preview 03-12-2026) for the older Tailwind screens ----------------------------
+   The role colour scale behind every blue-* class (tailwind.config.ts) and the table-kit tokens, so the
+   older pages inside the new shell (.cb-app, src/components/hub/HubShell.tsx) use the preview's colours,
+   fonts and cards. Visual only: no data, no logic. Default (no shell, e.g. login / prints) = Admin navy. */
+:root, .cb-app[data-role="admin"] {
+  --cb-blue-50: 242 243 248; --cb-blue-100: 228 231 241; --cb-blue-200: 201 208 227; --cb-blue-300: 160 172 206;
+  --cb-blue-400: 106 125 178; --cb-blue-500: 62 86 154; --cb-blue-600: 30 58 138; --cb-blue-700: 26 50 119;
+  --cb-blue-800: 22 43 102; --cb-blue-900: 19 36 86; --cb-blue-950: 14 28 66;
+}
+.cb-app[data-role="office"] {
+  --cb-blue-50: 241 247 246; --cb-blue-100: 226 239 238; --cb-blue-200: 197 222 220; --cb-blue-300: 154 197 194;
+  --cb-blue-400: 97 165 159; --cb-blue-500: 49 137 130; --cb-blue-600: 15 118 110; --cb-blue-700: 13 101 95;
+  --cb-blue-800: 11 87 81; --cb-blue-900: 9 73 68; --cb-blue-950: 7 57 53;
+}
+.cb-app[data-role="production"] {
+  --cb-blue-50: 251 244 240; --cb-blue-100: 248 232 226; --cb-blue-200: 240 209 197; --cb-blue-300: 229 175 153;
+  --cb-blue-400: 215 130 95; --cb-blue-500: 203 92 46; --cb-blue-600: 194 65 12; --cb-blue-700: 167 56 10;
+  --cb-blue-800: 144 48 9; --cb-blue-900: 120 40 7; --cb-blue-950: 93 31 6;
+}
+.cb-app[data-role="accounts"] {
+  --cb-blue-50: 246 242 253; --cb-blue-100: 237 229 250; --cb-blue-200: 220 203 246; --cb-blue-300: 194 165 239;
+  --cb-blue-400: 159 113 230; --cb-blue-500: 129 70 222; --cb-blue-600: 109 40 217; --cb-blue-700: 94 34 187;
+  --cb-blue-800: 81 30 161; --cb-blue-900: 68 25 135; --cb-blue-950: 52 19 104;
+}
+/* Table kit / shared ui tokens -> preview neutrals + role accent. */
+:root, .cb-app {
+  --foreground-rgb: 24 32 47;          --foreground: rgb(var(--foreground-rgb));
+  --primary-rgb: var(--cb-blue-600);   --primary: rgb(var(--primary-rgb));
+  --ring-rgb: var(--cb-blue-500);
+  --secondary-rgb: 247 248 251;        --secondary: rgb(var(--secondary-rgb));
+  --muted-rgb: 247 248 251;            --muted: rgb(var(--muted-rgb));
+  --muted-foreground-rgb: 93 103 121;
+  --border-rgb: 225 229 238;           --border: rgb(var(--border-rgb));  --color-border: var(--border);
+  --input-rgb: 225 229 238;
+  --radius: 0.75rem;
+}
+@layer base {
+  body { background: #F3F5F9; color: #18202F; font-family: "Noto Sans", "Noto Sans Devanagari", "Noto Sans Bengali", "Noto Sans Oriya", "Segoe UI", system-ui, sans-serif; }
+  /* Headings of the older screens in the preview's heading font. */
+  .cb-app main h1, .cb-app main h2, .cb-app main h3 { font-family: Manrope, "Segoe UI", system-ui, sans-serif; letter-spacing: -0.01em; }
+}
+/* Scrollbars in the preview's quiet greys and the role colour on hover. */
+::-webkit-scrollbar-track { background: #ECEEF2; }
+::-webkit-scrollbar-thumb { background: #8C95A6; border-color: #ECEEF2; }
+::-webkit-scrollbar-thumb:hover { background: rgb(var(--cb-blue-600)); }
+* { scrollbar-color: #8C95A6 #ECEEF2; }
+/* Phone (same breakpoint as the bottom menu): 16px text in form fields stops the phone zooming in on tap. */
+@media (max-width: 820px) {
+  .cb-app main input:not([type="checkbox"]):not([type="radio"]), .cb-app main select, .cb-app main textarea { font-size: 16px; }
+}

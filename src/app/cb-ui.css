@@ -48,6 +48,14 @@
 .cb-app .cb-navbtn .hi{display:block;font-weight:400;font-size:.74rem;color:var(--muted)}
 .cb-app .cb-navbtn .count{margin-left:auto;background:var(--bad);color:#fff;border-radius:99px;font-size:.72rem;padding:1px 7px}
 .cb-app .cb-rail-sep{height:1px;background:var(--line);margin:8px 6px}
+.cb-app .cb-subnav{display:flex;flex-direction:column;gap:1px;margin:0 0 6px 22px;padding-left:10px;border-left:2px solid var(--line)}
+.cb-app .cb-subnav .gh{font-size:.7rem;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);padding:6px 8px 2px}
+.cb-app .cb-subnav a{display:block;padding:5px 8px;border-radius:8px;font-size:.84rem;color:var(--fg);text-decoration:none}
+.cb-app .cb-subnav a.top{font-weight:600}
+.cb-app .cb-subnav .sh{font-size:.68rem;color:var(--muted);padding:4px 8px 0 14px;font-style:italic}
+.cb-app .cb-subnav a:hover{background:var(--surface-2)}
+.cb-app .cb-subnav a[aria-current="page"]{background:var(--accent-soft);font-weight:700}
+@media (min-width:821px){.cb-app .cb-pagetabs{display:none !important}}
 .cb-app .cb-rail-foot{margin-top:auto;padding:8px 6px 0;font-size:.8rem;color:var(--muted);display:flex;flex-direction:column;gap:6px}
 .cb-app .cb-rail-foot a,.cb-app .cb-rail-foot button{color:var(--muted);background:none;border:0;padding:0;text-align:left;font:inherit;cursor:pointer;text-decoration:underline}
 .cb-app main.cb-main{min-width:0;padding:20px 16px 120px}
@@ -72,7 +80,7 @@
   .cb-app .cb-shell{grid-template-columns:minmax(0,1fr)}
   .cb-app nav.cb-rail{position:fixed;top:auto;left:0;right:0;bottom:0;height:auto;flex-direction:row;overflow-x:auto;border-right:0;border-top:1px solid var(--line);z-index:50;padding:6px 8px calc(6px + env(safe-area-inset-bottom,0px));gap:2px}
   .cb-app .cb-navbtn{flex-direction:column;gap:3px;font-size:.66rem;padding:5px 6px;min-width:66px;text-align:center;min-height:56px}
-  .cb-app .cb-navbtn .hi,.cb-app .cb-navbtn .count,.cb-app .cb-rail-sep,.cb-app .cb-rail-foot{display:none}
+  .cb-app .cb-navbtn .hi,.cb-app .cb-navbtn .count,.cb-app .cb-rail-sep,.cb-app .cb-rail-foot,.cb-app .cb-subnav{display:none}
   .cb-app .cb-navbtn .ic{width:30px;height:30px}
   .cb-app .cb-search{display:none}
   .cb-app header.cb-top{position:static}

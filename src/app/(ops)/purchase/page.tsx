@@ -105,11 +105,12 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ b
     // User 04-12-2026 + Puja's stock screen (01-12): five tiles – kg, pieces, sections; tap opens the list in big text with
     // one action per row. No money at factory level.
     const FIVE: { key: string; en: string; hi: string; color: string; groups: StockGroup[] }[] = [
-      { key: 'uf', en: 'Uncut – free', hi: 'बिना कटा – फ्री', color: '#15803d', groups: ['UNCUT_FREE'] },
-      { key: 'ua', en: 'Uncut – assigned', hi: 'बिना कटा – ऑर्डर पर', color: '#1d4ed8', groups: ['UNCUT_ASSIGNED'] },
-      { key: 'ca', en: 'Cut – assigned', hi: 'कटा – ऑर्डर पर', color: '#7e22ce', groups: ['CUT_ASSIGNED', 'READY'] },
-      { key: 'cm', en: 'Cut – for modification', hi: 'कटा – बदलाव के लिए', color: '#b45309', groups: ['FOR_MODIFICATION'] },
-      { key: 'cn', en: 'Cut – not assigned', hi: 'कटा – बिना ऑर्डर', color: '#475569', groups: ['CUT_NOT_ASSIGNED'] },
+      // User 04-12-2026 (Stock = main function 2): offcuts, assigned, unassigned, ready, semi-finished (inwards pending is the receipt list).
+      { key: 'of', en: 'Offcuts (cut, no order)', hi: 'ऑफकट (बिना ऑर्डर)', color: '#475569', groups: ['CUT_NOT_ASSIGNED'] },
+      { key: 'as', en: 'Assigned (uncut, on an order)', hi: 'ऑर्डर पर (बिना कटा)', color: '#1d4ed8', groups: ['UNCUT_ASSIGNED'] },
+      { key: 'un', en: 'Unassigned (uncut, free)', hi: 'फ्री (बिना कटा)', color: '#15803d', groups: ['UNCUT_FREE'] },
+      { key: 'rd', en: 'Ready', hi: 'तैयार', color: '#0f766e', groups: ['READY'] },
+      { key: 'sf', en: 'Semi-finished (cut, in process)', hi: 'अधूरा (कटा, काम चालू)', color: '#7e22ce', groups: ['CUT_ASSIGNED', 'FOR_MODIFICATION'] },
     ];
     const sel = FIVE.find((f) => f.key === tileKey) ?? null;
     const of = (f: (typeof FIVE)[number]) => rows.filter((r) => f.groups.includes(r.group));

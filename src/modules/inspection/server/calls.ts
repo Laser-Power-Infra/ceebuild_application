@@ -890,3 +890,46 @@ export async function sendInspectionReminders() {
   }
   return { checked: calls.length, sent: out.filter((x) => x.ok).length, results: out };
 }
+
+// ---------------------------------------------------------------- Inspection tab: orders ready for an offer (user 04-12-2026)
+
+export interface ReadyOrderRow {
+  orderId: number;
+  poNumber: string;
+  client: string | null;
+  availablePcs: number;
+  availableKg: number;
+  marks: number;
+  blockers: string[];
+  openCalls: number;
+  qap: { approved: boolean; detail: string } | null;
+  calls: { id: number; callNo: string | null; status: string; callDate: string | null; inspectedDate: string | null; inspector: string | null; miccNo: string | null }[];
+}
+
+/** Every open order with a BOM: pieces ready and not yet offered (stage accepted + galvanised − already called), and what blocks an offer. */
+export async function inspectionReadyOrders(): Promise<ReadyOrderRow[]> {
+  const orders = await prisma.order.findMany({ where: { cancelStatus: null }, select: { id: true }, orderBy: [{ deliveryDue: 'asc' }, { id: 'asc' }] });
+  const out: ReadyOrderRow[] = [];
+  for (const o of orders) {
+    const v = await getOrderInspection(o.id).catch(() => null);
+    if (!v || v.bomMissing) continue;
+    const ok = v.marks.filter((m) => !m.supplyHold && m.available > 0);
+    const blockers: string[] = [];
+    if (v.qapApproval && !v.qapApproval.approved) blockers.push(`QAP not approved (${v.qapApproval.detail})`);
+    const flags = v.toBeArranged.reduce((t, l) => t + l.flags.length, 0);
+    if (flags) blockers.push(`${flags} TO BE ARRANGED item(s) (TC / NABL / records)`);
+    out.push({
+      orderId: v.orderId,
+      poNumber: v.poNumber,
+      client: v.client,
+      availablePcs: ok.reduce((t, m) => t + m.available, 0),
+      availableKg: Math.round(ok.reduce((t, m) => t + m.available * (m.unitWtKg ?? 0), 0)),
+      marks: ok.length,
+      blockers,
+      openCalls: v.calls.filter((c) => !['CANCELLED', 'CLOSED', 'ACCEPTED', 'REJECTED'].includes(String(c.status))).length,
+      qap: v.qapApproval ?? null,
+      calls: v.calls.map((c) => ({ id: c.id, callNo: c.callNo, status: String(c.status), callDate: c.callDate, inspectedDate: c.inspectedDate, inspector: c.inspector, miccNo: c.miccNo })),
+    });
+  }
+  return out.sort((a, b) => Number(b.availablePcs > 0) - Number(a.availablePcs > 0));
+}
