@@ -2,6 +2,12 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-04 – Order Production tab always visible; Maintenance as its own factory tab with the day job card
+
+- Order page: "Production cards" tab always shown (was hidden when the order had no cards).
+- Factory entry → Maintenance (separate subject): today's maintenance job card, 09:00 – 18:00, for the maintenance person – preventive jobs due per machine from the PM template master + open breakdowns; Start / End on the spot, or the times written on the printed card entered afterwards by a supervisor / factory manager (HH:MM, `updateJobLine` action "times"); make the day's card if missing.
+- /maintenance-print?date=: printed day job card with blank Start / End / Done / Remark / Sign boxes; standard time never printed (R85).
+
 ## 2026-12-04 – Factory "who does what" + missing-entries tracker
 
 - Factory entry → Who does what: the people master list (Satya adds people; a new person waits for Puja's approval); per person Satya ticks the entry types they are RESPONSIBLE for (26 types: indent / drawing approval, purchase entry, TC, kanta slip, each production stage, sample check, stage inspection, lab tests, test-limit confirmation, inspection, galvanising out / in, stock check / add / out, scrap, maintenance, machine checks, lab status, packing, people). Nobody is blocked from an entry.

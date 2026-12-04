@@ -137,7 +137,7 @@ export async function updateJobLine(id: number, raw: unknown, user: AuthUser) {
   const i = obj(raw);
   const action = String(i.action ?? '');
   return prisma.$transaction(async (tx) => {
-    const l = await tx.maintenanceJobLine.findUnique({ where: { id }, include: { card: { select: { deletedAt: true } } } });
+    const l = await tx.maintenanceJobLine.findUnique({ where: { id }, include: { card: { select: { deletedAt: true, cardDate: true } } } });
     if (!l || l.card.deletedAt) throw new UserError('Line not found.');
     const now = new Date();
     let data: Prisma.MaintenanceJobLineUpdateInput;
@@ -150,6 +150,17 @@ export async function updateJobLine(id: number, raw: unknown, user: AuthUser) {
     } else if (action === 'manual') {
       const mins = reqNum(i.actualMinutes, 'Actual minutes', { min: 1, max: 1440 });
       data = { actualMinutes: mins, done: true, finishedAt: l.finishedAt ?? now, remarks: str(i.remarks, 300) ?? l.remarks };
+    } else if (action === 'times') {
+      // User 04-12-2026: start / end time written on the printed day job card, entered afterwards (HH:MM, card date, IST).
+      const hm = (v: unknown, label: string) => {
+        const m = String(v ?? '').trim().match(/^([01]?\d|2[0-3])[:.]([0-5]\d)$/);
+        if (!m) throw new UserError(`${label}: write the time as HH:MM.`);
+        return new Date(`${d10(l.card.cardDate)}T${m[1].padStart(2, '0')}:${m[2]}:00+05:30`);
+      };
+      const st = hm(i.start, 'Start');
+      const en = hm(i.end, 'End');
+      if (en <= st) throw new UserError('End must be after start.');
+      data = { startedAt: st, finishedAt: en, actualMinutes: Math.max(1, minutesBetween(st, en)), done: true, remarks: str(i.remarks, 300) ?? l.remarks };
     } else if (action === 'reopen') {
       data = { done: false, finishedAt: null, actualMinutes: null };
     } else if (action === 'notdone') {
@@ -159,7 +170,7 @@ export async function updateJobLine(id: number, raw: unknown, user: AuthUser) {
       data = { done: false, finishedAt: null, actualMinutes: null, remarks: remark };
     } else throw new UserError('Unknown action.');
     await tx.maintenanceJobLine.update({ where: { id }, data });
-    if (action === 'notdone' || action === 'finish' || action === 'manual' || action === 'reopen') {
+    if (action === 'notdone' || action === 'finish' || action === 'manual' || action === 'times' || action === 'reopen') {
       const notDone = action === 'notdone';
       await tx.maintenanceLineOutcome.upsert({
         where: { lineId: id },

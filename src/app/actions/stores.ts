@@ -140,6 +140,21 @@ export async function addFactoryPersonForm(fd: FormData) {
     return r.awaitingApproval.length ? "Person added – waiting for Puja's approval." : 'Person added.';
   });
 }
+// ---------------------------------------------------------------- maintenance day job card (factory entry tab)
+export async function generateMaintCardForm(fd: FormData) {
+  await run(fd, rolesWith('machines.status'), async (u, i) => {
+    const { generateJobCard } = await import('@/modules/factory/server/maintenance');
+    const r = await generateJobCard({ date: i.date, assignee: i.assignee }, u);
+    return `Maintenance job card made: ${r.lines} job(s).`;
+  });
+}
+export async function maintLineForm(fd: FormData) {
+  await run(fd, rolesWith('machines.status'), async (u, i) => {
+    const { updateJobLine } = await import('@/modules/factory/server/maintenance');
+    await updateJobLine(id(i.lineId), { action: i.action, start: i.start, end: i.end, remarks: i.remarks }, u);
+    return i.action === 'start' ? 'Started.' : i.action === 'finish' ? 'Finished.' : i.action === 'times' ? 'Times saved from the printed card.' : 'Saved.';
+  });
+}
 export async function requeueNoteForm(fd: FormData) {
   await run(fd, rolesWith('receipt.edit'), async (u, i) => {
     const r = await queueReceiptNote(id(i.receiptId), u.name);

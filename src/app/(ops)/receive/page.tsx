@@ -12,6 +12,8 @@ import { orderIndentStatus } from '@/modules/drawingmap/server/validation';
 import { entryLines, recentStageEntries, stageSummary } from '@/modules/production/server/dailyPlan';
 import { addFactoryPersonForm, addFoundStockForm, physicalCountForm, saveStageEntryForm, setDutiesForm, stockOutForm } from '@/app/actions/stores';
 import { factoryPeople, missingEntries } from '@/modules/satya/server/access';
+import { getJobCard } from '@/modules/factory/server/maintenance';
+import { generateMaintCardForm, maintLineForm } from '@/app/actions/stores';
 import { ENTRY_RIGHTS } from '@/lib/factory/entryRights';
 import { hoOrderList, OPENING_STOCK_DATE, physicalStockView } from '@/modules/satya/server/physicalStock';
 import { btn, field, Msg } from '@/modules/stores/ui/kit';
@@ -48,13 +50,14 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
   const edit = can(await currentRole(), 'receipt.edit');
   const tab: Tab = (['enter', 'check', 'tc', 'history'] as const).includes(sp.tab as Tab) ? (sp.tab as Tab) : 'enter';
   // User 04-12-2026: Satya's first tab = indent approval (draft indents, line by line), then purchase entry.
-  const home = sp.home === 'people' ? 'people' : sp.home === 'summary' ? 'summary' : sp.home === 'stock' ? 'stock' : sp.home === 'production' || sp.stage ? 'production' : sp.home === 'purchase' || sp.tab ? 'purchase' : 'indent';
+  const home = sp.home === 'maint' ? 'maint' : sp.home === 'people' ? 'people' : sp.home === 'summary' ? 'summary' : sp.home === 'stock' ? 'stock' : sp.home === 'production' || sp.stage ? 'production' : sp.home === 'purchase' || sp.tab ? 'purchase' : 'indent';
   const stockTab = sp.stage === 'found' || sp.stage === 'out' ? sp.stage : 'count';
   const [phys, hoOrders] = home === 'stock' || home === 'summary' ? await Promise.all([physicalStockView().catch(() => null), hoOrderList().catch(() => [])] as const) : ([null, []] as const);
   const stage = STAGES.find((x) => x.key === sp.stage) ?? STAGES[0];
   const stageLines = home === 'production' ? await entryLines({ operations: stage.ops }).catch(() => []) : [];
   const stageEntries = home === 'production' ? await recentStageEntries(stage.ops, 40).catch(() => []) : [];
   const summary = home === 'summary' ? await stageSummary(STAGES.map((x) => ({ key: x.key, label: tr(lang, x.en, x.hi), ops: x.ops }))).catch(() => []) : [];
+  const maint = home === 'maint' ? await getJobCard().catch(() => null) : null;
   const ppl = user ? await factoryPeople(user).catch(() => null) : null;
   const missing = ppl ? await missingEntries(ppl.people).catch(() => []) : [];
   const me = ppl?.people.find((p) => p.login && p.login === user?.username) ?? null;
@@ -82,6 +85,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
       <Link aria-selected={home === 'purchase'} href="/receive?home=purchase">{tr(lang, 'Purchase entry', 'माल आया')} <span className="small">({vendors.reduce((t, v) => t + v.sections.length, 0)})</span></Link>
       <Link aria-selected={home === 'production'} href="/receive?home=production">{tr(lang, 'Production', 'उत्पादन')}</Link>
       <Link aria-selected={home === 'stock'} href="/receive?home=stock">{tr(lang, 'Stock', 'स्टॉक')}</Link>
+      <Link aria-selected={home === 'maint'} href="/receive?home=maint">{tr(lang, 'Maintenance', 'मेंटेनेंस')}</Link>
       <Link href="/factory/qc">{tr(lang, 'Sampling (pending)', 'सैंपलिंग (बाकी)')}</Link>
       <Link aria-selected={home === 'summary'} href="/receive?home=summary">{tr(lang, 'Summary', 'सारांश')}</Link>
       <Link aria-selected={home === 'people'} href="/receive?home=people">{tr(lang, 'Who does what', 'कौन क्या करेगा')}</Link>
@@ -106,6 +110,58 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ h
             <span key={m.key}>{i ? ' · ' : ''}{m.label}: <b>{m.missing}</b> {m.what}</span>
           ))}
         </div>
+      )}
+      {home === 'maint' && maint && (
+        <Card
+          title={`${tr(lang, 'Maintenance job card', 'मेंटेनेंस जॉब कार्ड')} · ${maint.date.split('-').reverse().join('-')} · 09:00 – 18:00${maint.card ? ` · ${maint.card.assignee}` : ''}`}
+          icon="card"
+          right={maint.card ? <a className="lnk small" href={`/maintenance-print?date=${maint.date}`} target="_blank" rel="noreferrer">{tr(lang, 'Print job card', 'जॉब कार्ड प्रिंट')} →</a> : null}
+        >
+          {!maint.card ? (
+            <form action={generateMaintCardForm} className="flex flex-wrap gap-2">
+              <input type="hidden" name="_back" value="/receive?home=maint" />
+              <input type="hidden" name="date" value={maint.date} />
+              <input name="assignee" defaultValue={maint.maintenancePerson ?? ''} placeholder={tr(lang, 'Maintenance person', 'मेंटेनेंस व्यक्ति')} className={field} required />
+              <button className={btn}>{tr(lang, "Make today's job card", 'आज का जॉब कार्ड बनाएँ')}</button>
+            </form>
+          ) : (
+            <Tbl
+              head={['#', tr(lang, 'Machine', 'मशीन'), tr(lang, 'Job', 'काम'), tr(lang, 'Status', 'स्थिति'), tr(lang, 'Start / End', 'शुरू / खत्म'), tr(lang, 'From printed card (HH:MM)', 'प्रिंट कार्ड से (HH:MM)')]}
+              rows={maint.card.lines.map((l, n) => {
+                const t = (s: string | null) => (s ? new Date(s).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false }) : '–');
+                return [
+                  n + 1,
+                  l.machine,
+                  <span key="j">{l.task}{l.kind === 'BREAKDOWN' ? <Chip s="red">{tr(lang, 'Breakdown', 'ब्रेकडाउन')}</Chip> : null}</span>,
+                  l.done ? <Chip key="s" s="green">{tr(lang, 'Done', 'पूरा')}</Chip> : l.notDone ? <Chip key="s" s="amber">{tr(lang, 'Not done', 'नहीं हुआ')}</Chip> : l.startedAt ? <Chip key="s" s="amber">{tr(lang, 'Running', 'चालू')}</Chip> : <Chip key="s" s="grey">{tr(lang, 'To do', 'बाकी')}</Chip>,
+                  <span key="se" className="flex items-center gap-1">
+                    {t(l.startedAt)} – {t(l.finishedAt)}
+                    {!l.done && (
+                      <form action={maintLineForm}>
+                        <input type="hidden" name="_back" value="/receive?home=maint" />
+                        <input type="hidden" name="lineId" value={l.id} />
+                        <input type="hidden" name="action" value={l.startedAt ? 'finish' : 'start'} />
+                        <button className={btn}>{l.startedAt ? tr(lang, 'End', 'खत्म') : tr(lang, 'Start', 'शुरू')}</button>
+                      </form>
+                    )}
+                  </span>,
+                  !l.done ? (
+                    <form key="m" action={maintLineForm} className="flex gap-1">
+                      <input type="hidden" name="_back" value="/receive?home=maint" />
+                      <input type="hidden" name="lineId" value={l.id} />
+                      <input type="hidden" name="action" value="times" />
+                      <input name="start" required pattern="[0-2]?[0-9][:.][0-5][0-9]" placeholder="09:30" className={`${field} w-20`} />
+                      <input name="end" required pattern="[0-2]?[0-9][:.][0-5][0-9]" placeholder="10:15" className={`${field} w-20`} />
+                      <button className={btn}>{tr(lang, 'Save', 'सेव')}</button>
+                    </form>
+                  ) : '–',
+                ];
+              })}
+              empty={tr(lang, 'No jobs on the card.', 'कार्ड पर कोई काम नहीं।')}
+            />
+          )}
+          <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'One card per day for the maintenance person (09:00 – 18:00): preventive jobs due per machine from the job master + open breakdowns. Start / End on the spot, or the times written on the printed card are entered afterwards by the supervisor. Standard time is never shown on the card.', 'रोज़ एक कार्ड (09:00 – 18:00): मशीन मास्टर से तय काम + ब्रेकडाउन। शुरू / खत्म यहीं, या प्रिंट कार्ड पर लिखा समय बाद में।')}</p>
+        </Card>
       )}
       {home === 'people' && ppl && (
         <>

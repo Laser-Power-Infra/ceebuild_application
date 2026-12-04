@@ -62,7 +62,8 @@ const TABS: OrderSectionDef<OrderTab>[] = [
   { key: 'receipt', label: 'RM Receipt (lengths) & Cutting Plan', group: 'indents' },
   { key: 'purchase', label: 'Indents by section', group: 'indents' },
   { key: 'execplan', label: 'Execution plan', group: 'production', alwaysShow: true },
-  { key: 'production', label: 'Production cards', group: 'production' },
+  // User 04-12-2026: the Production tab of the order page is always visible (empty state when no cards yet).
+  { key: 'production', label: 'Production cards', group: 'production', alwaysShow: true },
   { key: 'stage', label: 'Stage inspection', group: 'production' },
   { key: 'galv', label: 'Galvanising', group: 'production' },
   { key: 'qa', label: 'QA records & compliance', group: 'production', alwaysShow: true },
