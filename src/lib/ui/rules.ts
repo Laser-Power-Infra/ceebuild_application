@@ -106,7 +106,7 @@ export const RULES: [n: number, rule: string, status: RuleStatus][] = [
   [95, 'Unmapped entries matched in order: open BOM lines (section + length ±0/+20 + pending qty) → stock reuse plan → HO instruction mails → short-supply mails; several = earliest due; none = Puja approval list. Never deleted', 'Not done'],
   [96, 'Indent check before issue: every drawing mark has a BOM and an indent line, qty per set × sets = indent qty, section and length within +0/+20 mm; a miss blocks the issue (Puja)', 'Not done'],
   // Production gaps listed 05-12-2026 (order agreed: 100–102 first, then 103, 106, 107).
-  [97, 'Daily approval / validation queue for indent lines and part drawings (one tap per line, mismatches only) so cards reach the factory', 'Partly'],
+  [97, 'Daily approval / validation queue for indent lines and part drawings (one tap per line, mismatches only) so cards reach the factory', 'Built'],
   [98, 'Approved drawing sheets and old part drawings loaded so cards release without override (R40 / R43 / R54)', 'Not done'],
   [99, 'Every stage after cutting: lot entry with pcs, sample check, never more than the previous stage made; first-off gate (R15) checked', 'Built'],
   [100, 'Sample Not OK: NCR + lot held + rework entry; lot released only after a re-check', 'Partly'],

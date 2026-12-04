@@ -2,6 +2,19 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Batch: approval queue, order cost, Tally sales, action plans, client reports
+
+- Indent / part-drawing approval queue (Material in → Indent lines to approve): every pending line of the draft indents in one list, sections with free stock first, then due date; tick + Accept, Correction in a pop-up. R97 → Built.
+- Daily plan: rows already added to a plan (New plan lines / today's draft plans) are no longer offered again.
+- Zinc stock on the Galvanising screen: zinc receipts (new table `zinc_receipts`) minus issues to galvanisers.
+- Production entry log shows the open indent line each entry maps to, or "no open indent line".
+- Order cost: RM at the receipt's actual invoice rate first; new Job work line (outside challans OUT × vendor rate contract) and Zinc line split out of galvanising (same total).
+- Finance → Reconciliation: Tally T01 sales vs app invoices ("Tally mismatch – sales": amount, qty, not in Tally, not in app). Read only.
+- Action plans (/action-plans): per order action, owner, target, status, link; standard actions created automatically; overdue ones go to the cockpit.
+- Client execution reports (/client-reports, /client-report/<token>, n8n /api/n8n/client-report-weekly): weekly per order, no rates / values; first mail per order held for Puja's approval; mails only when CLIENT_REPORT_SEND=on; switch off per order.
+- Migrations to apply (runbook docs/MIGRATIONS_2026-12-05.md): 20261205170000_zinc_receipts, 20261205180000_order_actions, 20261205190000_client_reports.
+- Test: open each screen above; until the migrations run they show "not set up on the server yet".
+
 ## 2026-12-05 – Printable job card per machine
 
 - /machine-card?m=<machine>: every open card operation on the machine (card / plan, section × bar, order, mark / part code, cut length, planned / made / balance, blank boxes for pcs done and sample length, QR to Production Entry per line, operator / supervisor sign). Linked from each stage screen (per card and per machine).

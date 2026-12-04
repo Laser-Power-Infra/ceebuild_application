@@ -1,10 +1,10 @@
-# Applying the 7 pending migrations (04–05 Dec 2026) – steps for Niloy
+# Applying the 10 pending migrations (04–05 Dec 2026) – steps for Niloy
 
 Run these **on the server** (192.168.1.190), in the project folder that has the `.env` with `DATABASE_URL`.
 Never type the connection string or password on the command line – the commands below read it from `.env`.
 Do it when nobody is entering data (lunch or after 18:00).
 
-The 7 migrations (applied in this order by `prisma migrate deploy`):
+The 10 migrations (applied in this order by `prisma migrate deploy`):
 
 | # | Migration | What it does |
 |---|---|---|
@@ -15,6 +15,9 @@ The 7 migrations (applied in this order by `prisma migrate deploy`):
 | 5 | `20261205090000_production_entry_kg` | adds `kg` to `production_entry` / `production_entries` and **fills kg on existing entries** |
 | 6 | `20261205120000_lab_tests` | new tables `test_param_master` (E250 BR rows, PENDING), `lab_test_results`, `lab_test_samples` |
 | 7 | `20261205150000_mill_tc_switch_zinc_tol` | adds `orders.qap_accepts_mill_tc` (default yes) and `galv_zinc_norms.tol_pct` (default 2) |
+| 8 | `20261205170000_zinc_receipts` | new table `zinc_receipts` (zinc bought / received into stock) |
+| 9 | `20261205180000_order_actions` | new table `order_actions` (action plan per order) |
+| 10 | `20261205190000_client_reports` | new tables `client_report_orders` (on / off and first-mail approval per order), `client_report_links` (portal links), `client_report_log` (send log) |
 
 `prisma migrate deploy` also applies any older migration not yet applied (for example `20261204130000_puja_decisions_04_12`) – step 2a shows the list before anything runs.
 
@@ -48,7 +51,7 @@ a) See what is pending (changes nothing):
 npx prisma migrate status
 ```
 
-It lists the migrations not yet applied – expect the 7 above (and possibly older ones).
+It lists the migrations not yet applied – expect the 10 above (and possibly older ones).
 
 b) Apply:
 
@@ -78,10 +81,12 @@ psql "$DATABASE_URL" -c "SELECT party_id, status, tol_pct FROM galv_zinc_norms;"
 psql "$DATABASE_URL" -c "SELECT count(*) AS with_kg FROM production_entry WHERE kg IS NOT NULL;"
 psql "$DATABASE_URL" -c "SELECT kind, param, status FROM test_param_master ORDER BY kind, param;"  # 11 rows, PENDING
 psql "$DATABASE_URL" -c "SELECT count(*) FROM orders WHERE qap_accepts_mill_tc;"
+psql "$DATABASE_URL" -c "SELECT count(*) FROM zinc_receipts;"                           # 0, no error
+psql "$DATABASE_URL" -c "SELECT count(*) FROM order_actions;"                           # 0, no error
 ```
 
 Then open the app: Factory entry → Summary, Inspection → Chemical tests, Galvanising → challans (zinc norm
-master shows Sinha / Pending), Attendance – none should say "not set up on the server yet".
+master shows Sinha / Pending), Attendance, Action plans, Client execution reports – none should say "not set up on the server yet".
 
 If `galv_zinc_norms` shows `party_id` empty, Sinha is not in the vendor master as a GALVANISER – tell
 Minmoy; the rows stay PENDING and nothing breaks.
@@ -97,7 +102,7 @@ Minmoy; the rows stay PENDING and nothing breaks.
    ```
 
    (If you opened a new terminal, `STAMP` is gone – use the full file name from `ls backups/`.)
-3. Check: `npx prisma migrate status` now shows the 7 as not applied again.
+3. Check: `npx prisma migrate status` now shows the 10 as not applied again.
 4. Start the app: `docker start <container>`.
 5. Send Minmoy the error text printed by `prisma migrate deploy` (it names the migration and the SQL line).
    Do not try again until it is fixed.
