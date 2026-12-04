@@ -341,6 +341,13 @@ const PAGE_CAPS: [prefix: string, cap: Capability][] = [
   ['/growth', 'growth.view'],
   ['/api/growth', 'growth.view'],
   ['/management', 'management.open'],
+  // Ceebuild UI screens (App Preview 03-12-2026); Production's own screens (/plan, /quality, /assets, /purchase, /open) stay open.
+  ['/review', 'management.open'],
+  ['/money', 'billing.view'],
+  ['/dispatch', 'billing.view'],
+  ['/enquiry', 'dockets.view'],
+  ['/masters', 'approvals.view'],
+  ['/rules', 'approvals.view'],
   ['/api/management', 'management.open'],
 ];
 /** Capability a page / API path needs, or null. `/` (the quotation dashboard) needs dockets.view. */
@@ -353,7 +360,7 @@ export function pathCapability(pathname: string): Capability | null {
 }
 /** Where a Production user lands instead of a page they may not open. */
 // Satya's app Summary (spec 7A): the landing page of the Production role.
-export const PRODUCTION_HOME = '/factory/summary';
+export const PRODUCTION_HOME = '/plan'; // App Preview 03-12-2026: Satya lands on Daily plan & production (was /factory/summary)
 
 // ---- machines: fields Production may change (status / availability; rates stay read-only)
 export const MACHINE_STATUS_FIELDS = ['active', 'shiftsPerDay', 'hoursPerShift', 'utilisationPct', 'remarks'] as const;

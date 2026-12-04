@@ -1,0 +1,203 @@
+import Link from 'next/link';
+import { currentRole } from '@/lib/useCanEdit';
+import { getSessionUser } from '@/lib/auth/server';
+import { listMachines } from '@/modules/production/server/machines';
+import { productionData } from '@/modules/satya/server/stages';
+import { listTickets } from '@/modules/factory/server/maintenance';
+import { qcOverview } from '@/modules/satya/server/qc';
+import { validationQueue } from '@/modules/drawingmap/server/validation';
+import type { StageCardView } from '@/modules/satya/types';
+import { hubContext } from '@/lib/ui/hubServer';
+import { tr, type Lang } from '@/lib/ui/hub';
+import { dayDate, mt } from '@/lib/ui/format';
+import { SectionIcon } from '@/components/hub/Icon';
+import { Screen, PageHead, Primary, Card, Chip, Tbl, Lnk, PBar, ProgressRing, Empty, RuleTag, TodoRow, Mod } from '@/components/hub/ui';
+
+export const metadata = { title: 'Daily plan & production · Ceebuild' };
+export const dynamic = 'force-dynamic';
+
+const safe = <T,>(p: Promise<T>, fb: T) => p.catch((e) => { console.error('[plan]', e); return fb; });
+
+function CardBlock({ c, lang }: { c: StageCardView; lang: Lang }) {
+  const planned = c.lines.reduce((t, l) => t + l.planned, 0);
+  const done = c.lines.reduce((t, l) => t + l.done, 0);
+  const l0 = c.lines[0];
+  const pct = planned ? Math.round((100 * done) / planned) : 0;
+  return (
+    <div className="card" id="pc-card">
+      <div className="card-head">
+        <h3><Lnk href={`/factory/production?card=${c.id}`}>{c.cardNo}</Lnk> · {c.lines.map((l) => `${l.poNumber} ${l.markNo}`).slice(0, 3).join(', ')}{c.lines.length > 3 ? ' …' : ''}</h3>
+        <Chip s={pct >= 100 ? 'green' : c.status === 'OPEN' ? 'amber' : 'green'}>{pct >= 100 ? tr(lang, 'Done', 'पूरा') : tr(lang, 'In progress', 'चालू')}</Chip>
+      </div>
+      {l0 && (
+        <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
+          <div style={{ minWidth: 0 }}>
+            <div className="small muted"><SectionIcon section={l0.section} />{l0.section ?? '–'} · {tr(lang, 'Cut length', 'कटिंग लंबाई')}</div>
+            <div className="big-len">{l0.lengthMm != null ? `${l0.lengthMm.toLocaleString('en-IN')} mm` : '–'}</div>
+            <div className="small">{tr(lang, 'Mark', 'मार्क')} {l0.partCode ? `${l0.partCode} · ` : ''}{l0.markNo} · {c.operatorName}</div>
+          </div>
+          <div style={{ marginLeft: 'auto', textAlign: 'center' }}>
+            <ProgressRing pct={pct} text={String(done)} label={`${done} of ${planned} pieces`} />
+            <div className="small muted">{tr(lang, `of ${planned} pieces`, `${planned} में से`)}</div>
+          </div>
+        </div>
+      )}
+      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 14 }}>
+        <Link className="primary floor-btn" id="save-entry" href={`/production/daily`}>{tr(lang, 'Enter production', 'उत्पादन दर्ज करें')}</Link>
+        <Link className="secondary floor-btn" href={`/factory/production?card=${c.id}`}>{tr(lang, 'Open card', 'कार्ड खोलें')}</Link>
+      </div>
+    </div>
+  );
+}
+
+/** Daily plan & production (App Preview): machine tiles, the card on the picked machine, checks due, part drawings to validate. */
+export default async function Page({ searchParams }: { searchParams: Promise<{ m?: string }> }) {
+  const role = await currentRole();
+  const user = await getSessionUser().catch(() => null);
+  const { lang, role: hubRole } = await hubContext(user);
+  const prod = hubRole === 'production';
+  const [machines, pd, tickets, qc, vq] = await Promise.all([
+    safe(listMachines(), []),
+    safe(productionData(role, null), null),
+    safe(listTickets('OPEN'), []),
+    safe(qcOverview(null), null),
+    safe(validationQueue(), []),
+  ]);
+  const down = new Set(tickets.map((t) => t.machine));
+  const today = new Map((pd?.machines ?? []).map((m) => [m.code, m]));
+  const openCards = (pd?.cards ?? []).filter((c) => c.status !== 'CLOSED' && c.status !== 'DONE');
+  const busy = new Set(openCards.map((c) => c.machineCode).filter(Boolean) as string[]);
+  const active = machines.filter((m) => m.active);
+  const wanted = (await searchParams).m ?? null;
+  const sel = wanted ?? active.find((m) => busy.has(m.code))?.code ?? active[0]?.code ?? null;
+  const selCards = openCards.filter((c) => c.machineCode === sel);
+  const state = (code: string, status: string | null) =>
+    down.has(code) || status === 'Not working' ? 'down' : busy.has(code) || (today.get(code)?.madeKg ?? 0) > 0 ? 'run' : 'idle';
+
+  const tiles = (
+    <div className="machines" id="machines">
+      {active.map((m) => {
+        const st = state(m.code, m.machineStatus);
+        const t = today.get(m.code);
+        return (
+          <Link key={m.id} className={`mtile ${st === 'run' ? 'run' : st === 'down' ? 'down' : ''} ${sel === m.code ? 'sel' : ''}`} href={`/plan?m=${encodeURIComponent(m.code)}`}>
+            <span className="mn">{m.code}</span>
+            <span className="small muted">{m.operation}</span>
+            <span className="st" style={{ color: st === 'run' ? 'var(--ok)' : st === 'down' ? 'var(--bad)' : 'var(--idle)' }}>
+              ● {st === 'run' ? tr(lang, 'Running', 'चालू') : st === 'down' ? tr(lang, 'Down', 'ख़राब') : tr(lang, 'Idle', 'बंद')}
+            </span>
+            {t && t.plannedKg > 0 && <span className="small muted">{mt(t.madeKg)} / {mt(t.plannedKg)}</span>}
+          </Link>
+        );
+      })}
+    </div>
+  );
+
+  const cardArea = selCards.length ? (
+    <div className="grid" style={{ gap: 12 }}>{selCards.slice(0, 3).map((c) => <CardBlock key={c.id} c={c} lang={lang} />)}</div>
+  ) : (
+    <Empty
+      icon="card"
+      title={tr(lang, 'No card released for this machine.', 'इस मशीन के लिए कोई कार्ड नहीं।')}
+      text="Release cards from the Daily Plan."
+      action={<Link className="secondary" href="/production/plan">Daily Plan →</Link>}
+    />
+  );
+
+  const t = qc?.tiles;
+  const checks = (
+    <div className="todo">
+      {t ? (
+        <>
+          {t.checksDue > 0 && <TodoRow s="amber" avatar="QC" avatarBg="var(--warn)" title={tr(lang, `${t.checksDue} checks due (first piece / stage)`, `${t.checksDue} जाँच बाकी`)} href="/factory/qc" button={tr(lang, 'Open', 'खोलें')} />}
+          {t.flags > 0 && <TodoRow s="red" avatar="QC" avatarBg="var(--bad)" title={tr(lang, `${t.flags} TO BE ARRANGED flags (inspection call blocked)`, `${t.flags} व्यवस्था बाकी`)} href="/factory/qc" button={tr(lang, 'Open', 'खोलें')} />}
+          {t.awaiting41 > 0 && <TodoRow s="amber" avatar="4.1" avatarBg="var(--warn)" title={`${t.awaiting41} lot(s) waiting release 4.1`} href="/factory/qc" button={tr(lang, 'Open', 'खोलें')} />}
+          {t.readyOffer > 0 && <TodoRow s="amber" avatar="MT" avatarBg="var(--warn)" title={`${mt(t.readyOfferKg)} ready, not offered → inspection notice`} href="/factory/qc" button={tr(lang, 'Open', 'खोलें')} />}
+          <TodoRow s={t.ncrsOpen ? 'red' : 'green'} avatar="NCR" avatarBg={t.ncrsOpen ? 'var(--bad)' : 'var(--ok)'} title={`${tr(lang, 'NCRs open', 'खुले NCR')}: ${t.ncrsOpen || tr(lang, 'none', 'कोई नहीं')}`} href="/production/ncr" button={tr(lang, 'Open', 'खोलें')} />
+        </>
+      ) : (
+        <Empty icon="qc" title="QC figures not loaded." />
+      )}
+    </div>
+  );
+
+  const validate = (
+    <Card id="validate" title="Part drawings to validate before release" right={<RuleTag n={36} />}>
+      <Tbl
+        head={['Order', 'Indent', 'Validated', '']}
+        rows={vq.slice(0, 8).map((v) => [<Lnk key="o" href={`/orders/${v.orderId}`}>{v.poNumber}</Lnk>, v.indentNo ?? '–', <span key="p" style={{ minWidth: 120, display: 'block' }}><PBar pct={v.lines ? (100 * v.done) / v.lines : 0} /><span className="small muted num">{v.done} / {v.lines}{v.recheck ? ` · ${v.recheck} recheck` : ''}</span></span>, <Lnk key="g" href="/planning/validation">Validate →</Lnk>])}
+        empty="Nothing waiting for validation."
+      />
+      <p className="small muted" style={{ margin: '8px 0 0' }}>A card is released only after its part drawing is validated side by side with the approved drawing.</p>
+    </Card>
+  );
+
+  const more = (
+    <Card title={tr(lang, 'Also on the floor', 'फ़्लोर पर और')}>
+      <div className="modules">
+        <Mod href="/factory/entry" icon="plan">{tr(lang, 'Hourly entry', 'घंटे की एंट्री')}</Mod>
+        <Mod href="/factory/rework" icon="plan">{tr(lang, 'Rework', 'रीवर्क')}</Mod>
+        <Mod href="/production/approval-requests" icon="plan">{tr(lang, 'Reassign / approvals', 'बदली')}</Mod>
+        <Mod href="/factory/scrap" icon="stock">{tr(lang, 'Scrap & offcuts', 'स्क्रैप')}</Mod>
+        <Mod href="/factory/maintenance" icon="card">{tr(lang, 'Maintenance', 'मेंटेनेंस')}</Mod>
+        <Mod href="/factory/galvanising" icon="galv">{tr(lang, 'Galvanising', 'गैल्वनाइज़')}</Mod>
+        <Mod href="/factory/lot-test-manual" icon="qc">{tr(lang, 'Lot test manual', 'टेस्ट मैनुअल')}</Mod>
+        <Mod href="/quality/lab" icon="qc">{tr(lang, 'Lab', 'लैब')}</Mod>
+      </div>
+    </Card>
+  );
+
+  const attend = (
+    <Card id="attend" title={tr(lang, 'Attendance · check in / check out', 'हाज़िरी · आना / जाना')} right={<RuleTag n={49} />}>
+      <Empty icon="users" title="Attendance is not built yet." text="Rule 49: one tap at the gate; no check-in, no machine or job card. Needs the staff list (Open items)." action={<Link className="secondary" href="/open">Data pending →</Link>} />
+    </Card>
+  );
+
+  if (prod) {
+    return (
+      <Screen>
+        <PageHead eyebrow={`${dayDate(new Date())}`} title={tr(lang, `${user?.name ?? 'Satya'} · pick your machine`, `${user?.name ?? 'सत्या'} · अपनी मशीन चुनें`)} />
+        {tiles}
+        <div style={{ marginTop: 16 }}>{cardArea}</div>
+        <Card id="checks-due" title={tr(lang, 'Checks due today', 'आज की जाँच')} style={{ marginTop: 16 }}>{checks}</Card>
+        <div style={{ marginTop: 14 }}>{validate}</div>
+        <div style={{ marginTop: 14 }}>{attend}</div>
+        <div style={{ marginTop: 14 }}>{more}</div>
+      </Screen>
+    );
+  }
+  return (
+    <Screen>
+      <PageHead eyebrow="Daily plan & production" title="Today on the floor" action={<Primary href="/production/plan" icon="card">Release cards</Primary>} />
+      <div className="grid two">
+        <Card id="cards" title="Released cards">
+          <Tbl
+            head={['Machine', 'Card', 'Section', 'Done']}
+            rows={openCards.slice(0, 15).map((c) => {
+              const pl = c.lines.reduce((a, l) => a + l.planned, 0);
+              const dn = c.lines.reduce((a, l) => a + l.done, 0);
+              return [<span key="m" className="mono">{c.machineCode ?? c.operatorName}</span>, <Lnk key="c" href={`/factory/production?card=${c.id}`}>{c.cardNo} {c.lines[0] ? `· ${c.lines[0].poNumber} ${c.lines[0].markNo}` : ''}</Lnk>, c.lines[0]?.section ?? '–', <span key="p" style={{ minWidth: 120, display: 'block' }}><PBar pct={pl ? (100 * dn) / pl : 0} /><span className="small muted num">{dn} / {pl}</span></span>];
+            })}
+            empty="No cards released. Release cards from the Daily Plan."
+          />
+          <p className="small muted" style={{ margin: '8px 0 0' }}>A card is released only after its part drawing is validated <RuleTag n={36} /></p>
+        </Card>
+        <Card title={tr(lang, 'Machines', 'मशीनें')}>{tiles}</Card>
+      </div>
+      <div style={{ marginTop: 14 }}>{cardArea}</div>
+      <div className="grid two" style={{ marginTop: 14 }}>
+        <Card id="checks-due" title="Quality checks due today" right={<><RuleTag n={21} /><RuleTag n={22} /></>}>{checks}</Card>
+        <div className="grid" style={{ alignContent: 'start' }}>{validate}</div>
+      </div>
+      <div style={{ marginTop: 14 }}>{attend}</div>
+      <div style={{ marginTop: 14 }}>{more}</div>
+      {(pd?.attention ?? []).length > 0 && (
+        <Card title="Needs attention" style={{ marginTop: 14 }}>
+          <ul className="small" style={{ margin: 0, paddingLeft: 18 }}>
+            {pd!.attention.slice(0, 10).map((a, i) => <li key={i}>{a.href ? <Lnk href={a.href}>{a.text}</Lnk> : a.text}</li>)}
+          </ul>
+        </Card>
+      )}
+    </Screen>
+  );
+}
