@@ -117,8 +117,19 @@ function NotifySettingsCard() {
       <div className="mb-3 flex flex-wrap gap-2 text-xs">
         <Badge tone={s.envOn ? 'green' : 'slate'}>Server switch VENDOR_NOTIFY: {s.envOn ? 'on' : 'off'}</Badge>
         <Badge tone={s.enabled ? 'green' : 'slate'}>Settings switch: {s.enabled ? 'on' : 'off'}</Badge>
-        <Badge tone={s.waConfigured ? 'green' : 'amber'}>WhatsApp Business: {s.waConfigured ? 'configured' : 'not configured – messages queued'}</Badge>
+        <Badge tone={s.waConfigured ? 'green' : 'amber'}>WhatsApp: {s.waChannel ?? 'not configured – messages queued'}</Badge>
       </div>
+      {(!s.envOn || !s.enabled) && (
+        <div className="mb-3 rounded border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900">
+          <b>Vendor notices are not going out.</b> Every notice is still made and logged as "not sent". To send them:
+          <ol className="ml-4 list-decimal">
+            {!s.envOn && <li>Server: add <code>VENDOR_NOTIFY=on</code> to <code>.env.production</code> on the app server and restart (next deploy picks it up).</li>}
+            {!s.enabled && <li>Here: tick "Send vendor e-mails / WhatsApp" below and Save.</li>}
+            {!s.waConfigured && <li>WhatsApp: the server needs EVOLUTION_API_KEY (office WhatsApp) or the WhatsApp Business keys; e-mail goes without it.</li>}
+          </ol>
+          Real vendors will receive these mails once both switches are on.
+        </div>
+      )}
       <form
         className="grid grid-cols-1 gap-3 md:grid-cols-3"
         onSubmit={async (e) => {

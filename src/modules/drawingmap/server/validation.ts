@@ -32,29 +32,53 @@ export async function acceptLines(orderId: number, pieceIdsIn: unknown, user: Au
   if (flagged.length) throw new UserError(`Resolve the drawing flags first (${flagged.slice(0, 5).map((r) => `${r.markNo}: ${r.flags.find((f) => f.blocking)?.text}`).join('; ')}).`);
   const issued = await issuedIndentOn(m.bomUploadId);
   if (issued) throw new UserError(`Indent ${issued.indentNo} is already issued on this BOM.`);
-  await prisma.$transaction(async (tx) => {
-    for (const r of rows) {
-      const data = {
-        orderId,
-        bomUploadId: m.bomUploadId!,
-        markNo: r.markNo,
-        sectionKey: r.sectionKey,
-        lengthMm: r.lengthMm,
-        totalQty: r.totalQty,
-        status: 'ACCEPTED',
-        remark: null,
-        before: Prisma.JsonNull,
-        drawingRefs: r.drawingRefs,
-        validatedById: user.id,
-        validatedByName: user.name,
-        validatedAt: new Date(),
-      };
-      const v = await tx.partValidation.upsert({ where: { bomPieceId: r.pieceId }, create: { ...data, bomPieceId: r.pieceId }, update: data });
-      await tx.editLog.create({
-        data: { tableName: 'part_validations', recordId: v.id, fieldName: 'status', oldValue: r.validation ? r.validation.status : 'PENDING', newValue: `ACCEPTED ${r.markNo} (${r.drawingRefs})`, ...auditUser(user) },
-      });
-    }
+  // Bulk accept (fix 05-12-2026 "bulk accept hangs without saving"): two writes per line, one after another, inside
+  // one transaction ran past the 5 s transaction limit on a large BOM. Now new validations go in one insert, the
+  // edit_logs in one insert; only lines accepted before (re-accept) are updated one by one. Same records, same logs.
+  const existing = new Map(
+    (await prisma.partValidation.findMany({ where: { bomPieceId: { in: rows.map((r) => r.pieceId) } }, select: { id: true, bomPieceId: true, status: true } })).map((v) => [v.bomPieceId, v]),
+  );
+  const now = new Date();
+  const dataOf = (r: (typeof rows)[number]) => ({
+    orderId,
+    bomUploadId: m.bomUploadId!,
+    markNo: r.markNo,
+    sectionKey: r.sectionKey,
+    lengthMm: r.lengthMm,
+    totalQty: r.totalQty,
+    status: 'ACCEPTED',
+    remark: null,
+    drawingRefs: r.drawingRefs,
+    validatedById: user.id,
+    validatedByName: user.name,
+    validatedAt: now,
   });
+  await prisma.$transaction(
+    async (tx) => {
+      const fresh = rows.filter((r) => !existing.has(r.pieceId));
+      const created = fresh.length
+        ? await tx.partValidation.createManyAndReturn({ data: fresh.map((r) => ({ ...dataOf(r), bomPieceId: r.pieceId })), select: { id: true, bomPieceId: true } })
+        : [];
+      const idOf = new Map(created.map((c) => [c.bomPieceId, c.id]));
+      for (const r of rows) {
+        const v = existing.get(r.pieceId);
+        if (!v) continue;
+        await tx.partValidation.update({ where: { id: v.id }, data: { ...dataOf(r), before: Prisma.JsonNull } });
+        idOf.set(r.pieceId, v.id);
+      }
+      await tx.editLog.createMany({
+        data: rows.map((r) => ({
+          tableName: 'part_validations',
+          recordId: idOf.get(r.pieceId)!,
+          fieldName: 'status',
+          oldValue: existing.get(r.pieceId)?.status ?? 'PENDING',
+          newValue: `ACCEPTED ${r.markNo} (${r.drawingRefs})`,
+          ...auditUser(user),
+        })),
+      });
+    },
+    { timeout: 60_000, maxWait: 10_000 },
+  );
   return { accepted: rows.length };
 }
 

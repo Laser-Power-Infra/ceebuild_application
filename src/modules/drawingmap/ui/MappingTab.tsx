@@ -93,8 +93,15 @@ export function MappingTab({ orderId, role, onChanged }: { orderId: number; role
     setBusy(true);
     setError('');
     setMsg('');
-    const r = await fn();
-    setBusy(false);
+    // A failed / timed-out call must never leave the buttons greyed out ("bulk accept hangs", 05-12-2026).
+    let r: { success: boolean; error?: string };
+    try {
+      r = await fn();
+    } catch (e) {
+      r = { success: false, error: `Not saved – ${e instanceof Error ? e.message : 'the server did not answer'}. Reload and try again.` };
+    } finally {
+      setBusy(false);
+    }
     if (!r.success) return setError(r.error ?? 'Failed');
     setMsg(ok);
     await load();

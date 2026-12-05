@@ -43,8 +43,16 @@ export function ApprovalQueue({ lines, canApprove }: { lines: ApprovalLine[]; ca
     const by: Record<number, number[]> = {};
     for (const l of lines.filter((x) => ids.includes(x.pieceId))) (by[l.orderId] ??= []).push(l.pieceId);
     setBusy(true);
-    const r = await acceptQueueLinesAction(by);
-    setBusy(false);
+    setMsg({ ok: true, text: `Saving ${ids.length} line(s)…` });
+    // Never left greyed out on a failed / timed-out call ("bulk accept hangs", 05-12-2026).
+    let r: Awaited<ReturnType<typeof acceptQueueLinesAction>>;
+    try {
+      r = await acceptQueueLinesAction(by);
+    } catch (e) {
+      r = { success: false, error: `Not saved – ${e instanceof Error ? e.message : 'the server did not answer'}. Reload and try again.` } as typeof r;
+    } finally {
+      setBusy(false);
+    }
     setMsg(r.success ? { ok: true, text: r.data } : { ok: false, text: r.error });
     if (r.success) (setPick(new Set()), router.refresh());
   };

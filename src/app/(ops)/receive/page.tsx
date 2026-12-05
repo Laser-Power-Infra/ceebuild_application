@@ -102,7 +102,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   const maint = home === 'maint' ? await getJobCard().catch(() => null) : null;
   const tiles = home === 'maint' ? await machineTiles().catch(() => []) : [];
   const trend = (a: number, b: number) => (a > b ? <span style={{ color: 'var(--ok)' }}>▲ {a}</span> : a < b ? <span style={{ color: 'var(--bad)' }}>▼ {a}</span> : <span className="muted">= {a}</span>);
-  const ppl = user ? await factoryPeople(user).catch(() => null) : null;
+  // Never a silently empty page (05-12-2026): a failed read shows its reason.
+  let pplErr: string | null = null;
+  const ppl = user && home === 'people' ? await factoryPeople(user).catch((e) => ((pplErr = e instanceof Error ? e.message : String(e)), null)) : user ? await factoryPeople(user).catch(() => null) : null;
   const missing = ppl ? await missingEntries(ppl.people).catch(() => []) : [];
   const me = ppl?.people.find((p) => p.login && p.login === user?.username) ?? null;
   const mine = missing.filter((m) => m.missing > 0 && (!me?.duties || me.duties.includes(m.key)));
@@ -293,6 +295,11 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
           <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Every entry and change is kept with the name and time – nothing is deleted. Default: the last 7 days.', 'हर एंट्री नाम और समय के साथ रहती है – कुछ डिलीट नहीं होता। पहले 7 दिन दिखते हैं।')}</p>
         </Card>
       )}
+      {home === 'people' && !ppl && (
+        <Card title={tr(lang, 'Who does what', 'कौन क्या करेगा')} icon="users">
+          <p className="small" style={{ color: 'var(--bad)' }}>{tr(lang, 'The people list could not be read', 'लोगों की सूची नहीं पढ़ी जा सकी')}: {pplErr ?? '–'}</p>
+        </Card>
+      )}
       {home === 'people' && ppl && (
         <>
           <Card title={tr(lang, 'Missing entries and who is responsible', 'बाकी एंट्री और ज़िम्मेदार')} icon="review">
@@ -304,6 +311,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
           </Card>
           <Card title={tr(lang, 'Who does what – tick the entries each person is responsible for', 'कौन क्या करेगा – हर व्यक्ति की एंट्री चुनें')} icon="users">
             {!ppl.setUp && <p className="small muted">{tr(lang, 'Not set up on the server yet – the list is shown, saving works after the update.', 'सर्वर पर अभी चालू नहीं।')}</p>}
+            {!ppl.people.length && <p className="small" style={{ color: 'var(--bad)' }}>{tr(lang, 'Nobody in the people master yet – add each person below (or link them to their login under Masters → People).', 'लोगों की सूची खाली है – नीचे व्यक्ति जोड़ें।')}</p>}
+            {ppl.loginsWithoutPerson.length > 0 && (
+              <p className="small muted">{tr(lang, 'Logins not in the people master (add them so duties can be ticked)', 'लॉगिन जो लोगों की सूची में नहीं')}: {ppl.loginsWithoutPerson.map((u) => `${u.name || u.username} (${u.role})`).join(', ')}</p>
+            )}
             {ppl.people.map((p) => (
               <form key={p.id} action={setDutiesForm} className="rounded-lg border border-slate-200 p-2" style={{ marginBottom: 8 }}>
                 <input type="hidden" name="_back" value="/receive?home=people" />

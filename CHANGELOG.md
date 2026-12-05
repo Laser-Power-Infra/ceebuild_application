@@ -2,6 +2,13 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Fixes: bulk accept, vendor notices, Who does what
+
+- Bulk accept of part-list / indent lines (Factory → Approve indent lines, order Drawing mapping tab): saved in a few batched statements instead of two writes per line inside one transaction (which ran past the 5 s limit on large BOMs and saved nothing); the buttons are never left greyed out – a failed call shows "Not saved – …". Same records and edit_logs as before.
+- Vendor notices: WhatsApp now goes through the office WhatsApp (Evolution API, EVOLUTION_API_KEY) when WhatsApp Business is not set up; queued messages are sent on the next reminder run. The vendor settings page lists exactly what is still off (server VENDOR_NOTIFY, settings switch, WhatsApp). Nothing is sent until both switches are on. Deploy key check now also reports VENDOR_NOTIFY / WHATSAPP_BUSINESS_TOKEN (yes / no only).
+- Who does what (Factory → Reports): the people list no longer disappears when a newer people column is missing on the server (falls back to the base columns); a read error is shown with its reason; an empty people master and logins not yet in it are listed.
+- Test: accept 100+ lines at once on a large order; Admin → Vendors → settings banner; /receive?home=people.
+
 ## 2026-12-05 – Six roles, several roles per login
 
 - New roles: Management, Marketing / Execution (`Execution`), QC; Production is shown as Factory; Accounts and Purchase stay. Admin sees everything.

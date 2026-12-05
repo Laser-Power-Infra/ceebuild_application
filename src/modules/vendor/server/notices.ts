@@ -9,6 +9,7 @@ import { pickRate } from '@/lib/costing/calc';
 import { allRates } from '@/modules/costing/server/master';
 import { putObject, s3Configured } from '@/lib/s3';
 import { sendWaTemplate, waBusinessConfigured } from '@/lib/whatsappBusiness';
+import { evolutionConfigured, sendWhatsApp } from '@/lib/whatsapp';
 import { reminderDue, runReceiptChecks, worstDecision, type CheckItem, type LotIn, type PoLineIn } from '@/lib/vendor/checks';
 import { leaksIn, renderDebitNoteEmail, renderFlagEmail, renderNoticeEmail, renderWhatsApp, type NoticeFacts } from '@/lib/vendor/messages';
 import { renderDebitNotePdf } from '@/lib/vendor/debitNotePdf';
@@ -207,12 +208,27 @@ export async function sendEmail(o: { to: string[]; cc: string[]; subject: string
   }
 }
 
-async function sendWa(to: string | null, template: string, lang: string, params: string[], blocked: string | null) {
+/** A WhatsApp channel is set up: WhatsApp Business (Meta template) or, else, the office Evolution API (plain text). */
+const waReady = () => waBusinessConfigured() || evolutionConfigured();
+
+/**
+ * Vendor WhatsApp (fix 05-12-2026 "WhatsApp not configured"): WhatsApp Business template when that account is set up,
+ * else the office Evolution API (the same number that sends the escalation alerts) with the notice text. Queued only
+ * when neither is set up. The safety switch (VENDOR_NOTIFY + settings) is checked first, as before.
+ */
+async function sendWa(to: string | null, template: string, lang: string, params: string[], preview: string, blocked: string | null) {
   if (!to) return { status: 'NO_ADDRESS', error: 'no WhatsApp number in the vendor master' };
-  if (blocked) return { status: 'BLOCKED', error: `${blocked}${waBusinessConfigured() ? '' : '; WhatsApp Business not configured'}` };
-  const r = await sendWaTemplate(to, template, lang, params);
-  if (r.ok) return { status: 'SENT', providerId: r.id };
-  return { status: r.notConfigured ? 'PENDING_NOT_CONFIGURED' : 'FAILED', error: r.notConfigured ? 'pending – WhatsApp Business not configured' : r.error };
+  if (blocked) return { status: 'BLOCKED', error: `${blocked}${waReady() ? '' : '; WhatsApp not configured'}` };
+  if (waBusinessConfigured()) {
+    const r = await sendWaTemplate(to, template, lang, params);
+    if (r.ok) return { status: 'SENT', providerId: r.id };
+    return { status: r.notConfigured ? 'PENDING_NOT_CONFIGURED' : 'FAILED', error: r.notConfigured ? 'pending – WhatsApp not configured' : r.error };
+  }
+  if (evolutionConfigured()) {
+    const [r] = await sendWhatsApp([to], preview).catch((e: Error) => [{ to, ok: false, error: e.message, id: undefined }]);
+    return r?.ok ? { status: 'SENT', providerId: r.id ?? null } : { status: 'FAILED', error: r?.error ?? 'WhatsApp (Evolution) failed' };
+  }
+  return { status: 'PENDING_NOT_CONFIGURED', error: 'pending – WhatsApp not configured (WhatsApp Business or EVOLUTION_API_KEY)' };
 }
 
 /** E-mail + WhatsApp of a notice (initial or reminder) to the vendor; cc purchase + GM. Logged. */
@@ -231,7 +247,7 @@ async function notifyVendor(noticeId: number, kind: 'NOTICE' | 'REMINDER', remin
   const cc = [...list(s.purchaseCc), ...list(s.gmCc)];
   const e = await sendEmail({ to, cc, subject: mail.subject, text: mail.text, from: s.fromEmail, ref: { kind: `VENDOR_${kind}`, noticeId, noticeNo: n.noticeNo } }, blocked);
   await logMsg(noticeId, n.vendorId, { channel: 'EMAIL', kind, to: to.join(', ') || null, cc: cc.join(', '), subject: mail.subject, body: mail.text, ...e });
-  const w = await sendWa(v?.whatsapp || v?.mobile || null, kind === 'REMINDER' ? s.waReminderTemplate : s.waTemplate, s.waLang, wa.params, blocked);
+  const w = await sendWa(v?.whatsapp || v?.mobile || null, kind === 'REMINDER' ? s.waReminderTemplate : s.waTemplate, s.waLang, wa.params, wa.preview, blocked);
   await logMsg(noticeId, n.vendorId, { channel: 'WHATSAPP', kind, to: v?.whatsapp || v?.mobile || null, body: wa.preview, template: kind === 'REMINDER' ? s.waReminderTemplate : s.waTemplate, ...w });
   return { email: e.status, whatsapp: w.status, blocked };
 }
@@ -462,15 +478,15 @@ export async function runVendorReminders(now = new Date()) {
   }
   // Queued WhatsApp (not configured at the time) – last 7 days only.
   let flushed = 0;
-  if (waBusinessConfigured() && !notifyBlockedReason(s)) {
+  if (waReady() && !notifyBlockedReason(s)) {
     const queued = await prisma.vendorMessage.findMany({ where: { channel: 'WHATSAPP', status: 'PENDING_NOT_CONFIGURED', createdAt: { gte: new Date(now.getTime() - 7 * 86400_000) } } });
     for (const m of queued) {
       const n = m.noticeId ? await prisma.vendorNotice.findUnique({ where: { id: m.noticeId } }) : null;
       if (!n || !m.toAddr) continue;
       const wa = renderWhatsApp(n.facts as unknown as NoticeFacts, m.kind === 'REMINDER' ? 'REMINDER' : 'NOTICE');
-      const r = await sendWaTemplate(m.toAddr, m.template ?? s.waTemplate, s.waLang, wa.params);
-      await prisma.vendorMessage.update({ where: { id: m.id }, data: r.ok ? { status: 'SENT', providerId: r.id, sentAt: new Date(), error: null } : { status: 'FAILED', error: r.error } });
-      if (r.ok) flushed++;
+      const r = await sendWa(m.toAddr, m.template ?? s.waTemplate, s.waLang, wa.params, wa.preview, null);
+      await prisma.vendorMessage.update({ where: { id: m.id }, data: r.status === 'SENT' ? { status: 'SENT', providerId: r.providerId ?? null, sentAt: new Date(), error: null } : { status: r.status, error: r.error ?? null } });
+      if (r.status === 'SENT') flushed++;
     }
   }
   return { open: open.length, reminders: out.length, flushedWhatsApp: flushed, results: out };

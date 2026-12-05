@@ -12,6 +12,9 @@ const clean = (v: string | undefined) => (v || '').replace(/^["']|["']$/g, '').t
 const baseUrl = () => (clean(process.env.EVOLUTION_URL) || 'http://192.168.1.190:6026').replace(/\/+$/, '');
 const instance = () => clean(process.env.EVOLUTION_INSTANCE) || 'reminder-bot';
 
+/** True when the office Evolution API key is on the server (WhatsApp for alerts and vendor notices). */
+export const evolutionConfigured = () => !!clean(process.env.EVOLUTION_API_KEY);
+
 export async function sendWhatsApp(to: string[], text: string, key?: string | null): Promise<{ to: string; ok: boolean; id?: string; error?: string }[]> {
   const apiKey = clean(process.env.EVOLUTION_API_KEY) || clean(key ?? undefined);
   if (!apiKey) throw new Error('WhatsApp is not set up: EVOLUTION_API_KEY missing.');

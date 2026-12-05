@@ -39,12 +39,28 @@ export interface FactoryPerson {
   reportsToId: number | null;
 }
 
-/** People list with their duties (column missing → setUp false). */
-export async function factoryPeople(user: AuthUser): Promise<{ people: FactoryPerson[]; setUp: boolean; canManage: boolean }> {
+type PersonRow = { id: number; name: string; designation: string | null; mobile: string | null; email: string | null; reportsToId: number | null; userId: number | null; approvalStatus: string | null };
+
+/**
+ * Active people of the master. Fix 05-12-2026 ("Who does what is empty"): the typed read selects columns of later
+ * migrations (approval_status); when one is not on the server yet the whole list failed and the page showed nothing.
+ * Fallback = the base columns by raw SQL, so the list always shows.
+ */
+async function activePeople(): Promise<PersonRow[]> {
+  try {
+    return await prisma.person.findMany({ where: { deletedAt: null, status: 'ACTIVE' }, orderBy: { name: 'asc' }, select: { id: true, name: true, designation: true, mobile: true, email: true, reportsToId: true, userId: true, approvalStatus: true } });
+  } catch {
+    return prisma.$queryRaw<PersonRow[]>(Prisma.sql`SELECT id, name, designation, mobile, email, reports_to_id AS "reportsToId", user_id AS "userId", NULL::text AS "approvalStatus" FROM people WHERE status = 'ACTIVE' ORDER BY name`);
+  }
+}
+
+/** People list with their duties (column missing → setUp false) + active logins not yet in the people master. */
+export async function factoryPeople(user: AuthUser): Promise<{ people: FactoryPerson[]; setUp: boolean; canManage: boolean; loginsWithoutPerson: { id: number; username: string; name: string | null; role: string }[] }> {
   const [ps, users] = await Promise.all([
-    prisma.person.findMany({ where: { deletedAt: null, status: 'ACTIVE' }, orderBy: { name: 'asc' }, select: { id: true, name: true, designation: true, mobile: true, email: true, reportsToId: true, userId: true, approvalStatus: true } }),
-    prisma.user.findMany({ where: { isActive: true }, select: { id: true, username: true } }),
+    activePeople(),
+    prisma.user.findMany({ where: { isActive: true }, select: { id: true, username: true, name: true, role: true } }),
   ]);
+  const linked = new Set(ps.map((p) => p.userId).filter((x): x is number => x != null));
   const U = new Map(users.map((u) => [u.id, u.username]));
   let duties = new Map<number, string[] | null>();
   let setUp = true;
@@ -58,6 +74,7 @@ export async function factoryPeople(user: AuthUser): Promise<{ people: FactoryPe
     people: ps.map((p) => ({ id: p.id, name: p.name, designation: p.designation, mobile: p.mobile, email: p.email, reportsToId: p.reportsToId, login: p.userId ? (U.get(p.userId) ?? null) : null, pending: p.approvalStatus === 'PENDING', duties: duties.get(p.id) ?? null })),
     setUp,
     canManage: await canManage(user),
+    loginsWithoutPerson: users.filter((u) => !linked.has(u.id) && u.role !== 'Admin').map((u) => ({ id: u.id, username: u.username, name: u.name ?? null, role: u.role })),
   };
 }
 

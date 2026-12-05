@@ -24,7 +24,9 @@ export async function notifySettingsView() {
   return {
     enabled: s.enabled,
     envOn: String(process.env.VENDOR_NOTIFY ?? '').toLowerCase() === 'on',
-    waConfigured: !!(process.env.WHATSAPP_BUSINESS_TOKEN && process.env.WHATSAPP_BUSINESS_PHONE_ID),
+    waConfigured: !!(process.env.WHATSAPP_BUSINESS_TOKEN && process.env.WHATSAPP_BUSINESS_PHONE_ID) || !!String(process.env.EVOLUTION_API_KEY ?? '').trim(),
+    /** Which WhatsApp route the notices use (fix 05-12-2026). */
+    waChannel: process.env.WHATSAPP_BUSINESS_TOKEN && process.env.WHATSAPP_BUSINESS_PHONE_ID ? 'WhatsApp Business' : String(process.env.EVOLUTION_API_KEY ?? '').trim() ? 'office WhatsApp (Evolution)' : null,
     fromEmail: s.fromEmail,
     purchaseCc: s.purchaseCc,
     gmCc: s.gmCc,
