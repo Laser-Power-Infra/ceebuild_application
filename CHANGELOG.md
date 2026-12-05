@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Stage tiles on the order (% complete per head, times, expected delivery mapped)
+- Order → Summary (top) and Overview → Execution plan: one tile per head – RM received, Cutting / fabrication, Galvanising, Inspection, Dispatch – with % complete (kg done of kg required, bar), started date and days taken, days still needed and the expected end of the stage (same forecast as Home); not-galvanised / no-inspection orders show the head as not applicable. Done stages show their finish date; a stage ending after the due date is red, the delaying stage amber.
+- Last tile: expected delivery date vs due date (days late / early), % dispatched, days since PO and PO → delivery days. Orders without a due date are now forecast too (grey).
+- Test: open docket 531 / 533 / 538 order → Summary → tiles; compare with Home → Deliveries at risk.
+
 ## 2026-12-05 – Contract document repository (all documents of an order in folders / tiles)
 - Order → Documents → "All documents (folders)" (first sub-tab): 11 tiles (same folders as the order's Drive folder: PO, contract review, approved drawings, production drawings, QAP, indents, RM / TC, inspection, dispatch, billing, correspondence) with counts and latest date; a tile opens its nested sub-folders (e.g. Approved drawings › drawing no. › Rev n, Call › MICC, Receipt › TC).
 - Collected from where the app already keeps them – nothing copied: PO copy / order documents, our offers sent, deviation letter, BOM uploads, approved / GTP / production drawings and item drawing sets, approval register (as sent + client approved), QAP PDFs, QA records, stage inspection records, RM TCs, inspection call letters, MICC, nominations, QC mails, LC bill packs, order mail threads (Gmail links, by category).

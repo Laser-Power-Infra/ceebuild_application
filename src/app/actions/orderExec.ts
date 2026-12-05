@@ -87,6 +87,10 @@ export async function ackOutsideEditAction(orderId: unknown, key: unknown) {
 export async function orderPendingAction(orderId: unknown) {
   return read(async () => views.orderPending(toId(orderId, 'order'), can(await currentRole(), 'money.view')));
 }
+/** Stage tiles: % complete per head, days taken / left, expected end per stage, expected delivery vs due. */
+export async function orderStageTilesAction(orderId: unknown) {
+  return read(() => views.orderStageTiles(toId(orderId, 'order')));
+}
 export async function orderExecutionPlanAction(orderId: unknown) {
   return read(() => views.orderExecutionPlan(toId(orderId, 'order')));
 }

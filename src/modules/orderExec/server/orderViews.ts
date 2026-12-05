@@ -8,6 +8,10 @@ import { packagesCheck, dispatchInvoiceProblem } from '@/lib/orderExec/logistics
 import { ORDER_DRIVE_FOLDERS } from '@/lib/orderExec/driveFolders';
 import { execSettings, istToday, logEdit, num, ymd } from './common';
 import { orderForecasts } from './forecast';
+import { ORDER_STATS } from '@/modules/orders/server/query';
+import { ORDER_METRICS } from '@/modules/overview/server/query';
+import { stageTiles } from '@/lib/orders/stageTiles';
+import type { ForecastStage } from '@/lib/cockpit/forecast';
 import { orderLd } from './credit';
 
 const sql = Prisma.sql;
@@ -166,4 +170,66 @@ export async function setChecklistItemActive(id: number, active: boolean, user: 
 /** Today's settings snapshot for pages (non-Admin readers). */
 export async function execSettingsView() {
   return execSettings();
+}
+
+// ------------------------------------------------------------------ stage tiles (Puja 05-12-2026)
+type StageRow = {
+  po_date: Date | null; due: Date | null; ordered_kg: number | null; cut_kg: number | null; galv_kg: number | null; insp_kg: number | null; disp_kg: number | null;
+  galv: boolean; insp_required: boolean; indent_kg: number | null; received_kg: number | null; rm_received: boolean | null;
+  rm_first: Date | null; rm_last: Date | null; cut_first: Date | null; cut_last: Date | null; galv_first: Date | null; galv_last: Date | null;
+  insp_first: Date | null; insp_last: Date | null; disp_first: Date | null; disp_last: Date | null;
+};
+
+/** Stage tiles: % complete per head, days taken, days left, expected end per stage and the expected delivery vs due. */
+export async function orderStageTiles(orderId: number) {
+  const [rows, fcs] = await Promise.all([
+    prisma.$queryRaw<StageRow[]>(sql`
+      SELECT o.po_date, o.delivery_due AS due, m.ordered_kg::float AS ordered_kg, m.cut_kg::float AS cut_kg, m.galv_kg::float AS galv_kg, m.insp_kg::float AS insp_kg, s.disp_wt::float AS disp_kg,
+        (coalesce(btrim(o.galv_spec), '') <> '' OR EXISTS (SELECT 1 FROM galv_challans g WHERE g.order_id = o.id)
+          OR EXISTS (SELECT 1 FROM order_po_lines pl WHERE pl.order_id = o.id AND pl.description ~* '(galv|hdg|\\mGI\\M)')) AS galv,
+        NOT (coalesce(o.inspection, '') ~* '^\\s*(no|nil|not required|none)') AS insp_required,
+        s.rm_received,
+        (SELECT r.total_wt_kg FROM rm_indents r WHERE r.order_id = o.id AND r.status = 'ISSUED' ORDER BY r.id DESC LIMIT 1)::float AS indent_kg,
+        (SELECT sum(coalesce(l.wt_kg, 0)) FROM rm_receipts rr JOIN rm_receipt_lots l ON l.receipt_id = rr.id WHERE rr.order_id = o.id)::float AS received_kg,
+        (SELECT min(rr.receipt_date) FROM rm_receipts rr WHERE rr.order_id = o.id) AS rm_first,
+        (SELECT max(rr.receipt_date) FROM rm_receipts rr WHERE rr.order_id = o.id) AS rm_last,
+        (SELECT min(pe.entry_date) FROM production_entries pe WHERE pe.order_id = o.id) AS cut_first,
+        (SELECT max(pe.entry_date) FROM production_entries pe WHERE pe.order_id = o.id) AS cut_last,
+        (SELECT min(g.challan_date) FROM galv_challans g WHERE g.order_id = o.id) AS galv_first,
+        (SELECT max(g.challan_date) FROM galv_challans g WHERE g.order_id = o.id AND g.direction = 'IN') AS galv_last,
+        (SELECT min(c.call_date) FROM inspection_calls c WHERE c.order_id = o.id AND c.status <> 'CANCELLED') AS insp_first,
+        (SELECT max(i.inspection_date) FROM inspections i WHERE i.order_id = o.id) AS insp_last,
+        (SELECT min(d.dispatch_date) FROM dispatches d WHERE d.order_id = o.id) AS disp_first,
+        (SELECT max(d.dispatch_date) FROM dispatches d WHERE d.order_id = o.id) AS disp_last
+      FROM orders o ${ORDER_STATS} ${ORDER_METRICS}
+      WHERE o.id = ${orderId}`),
+    orderForecasts({ includeNoDue: true }),
+  ]);
+  const r = rows[0];
+  if (!r) throw new UserError('Order not found.');
+  const f = fcs.get(orderId) ?? null;
+  const today = istToday();
+  const cut = r.cut_kg ?? 0;
+  const disp = r.disp_kg ?? 0;
+  const out = stageTiles({
+    today,
+    poDate: ymd(r.po_date),
+    due: f?.due ?? ymd(r.due),
+    orderedKg: r.ordered_kg ?? 0,
+    rmRequiredKg: r.indent_kg,
+    rmReceivedKg: r.received_kg ?? 0,
+    rmTakenAsAvailable: !r.indent_kg && (!!r.rm_received || cut > 0.5 || disp > 0.5),
+    cutKg: cut,
+    galvRequired: r.galv,
+    galvKg: r.galv_kg ?? 0,
+    inspRequired: r.insp_required,
+    inspKg: r.insp_kg ?? 0,
+    dispatchedKg: disp,
+    first: { RM: ymd(r.rm_first), Production: ymd(r.cut_first), Galvanizing: ymd(r.galv_first), Inspection: ymd(r.insp_first), Dispatch: ymd(r.disp_first) },
+    last: { RM: ymd(r.rm_last), Production: ymd(r.cut_last), Galvanizing: ymd(r.galv_last), Inspection: ymd(r.insp_last), Dispatch: ymd(r.disp_last) },
+    steps: (f?.steps ?? []).map((s) => ({ ...s, stage: s.stage as ForecastStage })),
+    forecast: f?.forecast ?? null,
+  });
+  if (f && ['red', 'amber', 'green', 'grey'].includes(f.status)) out.delivery.tone = f.status as typeof out.delivery.tone;
+  return { ...out, today, delayingStage: f?.stage ?? null };
 }

@@ -13,6 +13,7 @@ import type { OrderDetail } from '@/modules/orders/server/query';
 import type { OrderSummary } from '../types';
 import { OrderProfitStrip } from '@/modules/finance/ui/OrderProfitView';
 import { FlagList } from './FlagList';
+import { StageTiles } from '@/modules/orderExec/ui/StageTiles';
 import { PipelineBars, rupees } from './PipelineBars';
 
 /** Order page "Summary": weight pipeline, money, red flags, bottleneck, contract terms. */
@@ -43,6 +44,7 @@ export function OrderSummaryTab({ order, role, onChanged }: { order: OrderDetail
 
   return (
     <div className="flex flex-col gap-4">
+      <StageTiles orderId={order.id} />
       <OrderNeeds orderId={order.id} canEdit={canEdit} />
       {money && <OrderProfitStrip orderId={order.id} />}
       <FormError error={error} />

@@ -15,7 +15,8 @@ export interface OrderForecast {
 }
 
 /** Cockpit forecast completion per order ("Full PO" lot) – the same numbers as Home → Deliveries at risk. */
-export async function orderForecasts(): Promise<Map<number, OrderForecast>> {
+/** includeNoDue: also forecast orders without a due date (status grey) – stage tiles. */
+export async function orderForecasts(opts: { includeNoDue?: boolean } = {}): Promise<Map<number, OrderForecast>> {
   const out = new Map<number, OrderForecast>();
   try {
     const today = istToday();
@@ -26,7 +27,7 @@ export async function orderForecasts(): Promise<Map<number, OrderForecast>> {
       avgDailyOutputKg(settings.outputWindowDays).catch(() => null),
       avgGalvTurnaroundDays().catch(() => null),
     ]);
-    const { risks } = await deliveriesAtRisk(cfg, avg ?? settings.defaultDailyKg, galv, plan.diAlertDays, today);
+    const { risks } = await deliveriesAtRisk(cfg, avg ?? settings.defaultDailyKg, galv, plan.diAlertDays, today, { includeNoDue: !!opts.includeNoDue });
     for (const r of risks) {
       if (r.lot !== 'Full PO' && out.has(r.orderId)) continue;
       if (r.lot === 'Full PO' || !out.has(r.orderId)) out.set(r.orderId, { due: r.due, forecast: r.forecast, slipDays: r.slipDays, status: r.status, stage: r.stage, steps: r.steps });

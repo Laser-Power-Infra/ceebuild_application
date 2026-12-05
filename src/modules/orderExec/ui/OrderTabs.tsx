@@ -1,4 +1,5 @@
 'use client';
+import { StageTiles } from './StageTiles';
 
 import { useState } from 'react';
 import { can } from '@/lib/auth/permissions';
@@ -137,6 +138,7 @@ export function ExecPlanTab({ orderId }: { orderId: number }) {
   const f = data.forecast;
   return (
     <div className="flex flex-col gap-4 py-3">
+      <StageTiles orderId={orderId} />
       <div className="flex flex-wrap gap-3">
         <Kpi label="Plan rank (Puja)" value={data.rank ?? '–'} />
         <Kpi label="Priority" value={data.priority ?? 'auto'} />
