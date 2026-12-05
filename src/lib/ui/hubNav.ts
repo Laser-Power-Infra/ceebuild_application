@@ -95,3 +95,74 @@ export function activeSubHref(pathname: string, search: string, nodes: NavNode[]
   }
   return best?.href ?? null;
 }
+
+/**
+ * The left panel in the six sections (Puja 05-12-2026: "admin, mgt, purchase, accounts, marketing/execution and
+ * production" – 6 views; "admin sidebar mein bhi duplicates check kro"). Each role sees only its own screens; a section
+ * header shows when the role sees more than one section.
+ */
+export const RAIL_SECTIONS: { key: string; en: string; hi: string; screens: HubScreen[] }[] = [
+  { key: 'admin', en: 'Admin', hi: 'एडमिन', screens: ['masters', 'rules'] },
+  { key: 'mgt', en: 'Management', hi: 'मैनेजमेंट', screens: ['home', 'review', 'open'] },
+  { key: 'purchase', en: 'Purchase', hi: 'ख़रीद', screens: ['purchase'] },
+  { key: 'accounts', en: 'Accounts', hi: 'अकाउंट्स', screens: ['money'] },
+  { key: 'execution', en: 'Sales & Execution', hi: 'सेल्स और एक्ज़ीक्यूशन', screens: ['enquiry', 'order', 'inspection', 'dispatch'] },
+  { key: 'production', en: 'Production', hi: 'प्रोडक्शन', screens: ['receive', 'plan', 'quality', 'assets'] },
+];
+
+export interface RailEntry {
+  screen: HubScreen;
+  nodes: NavNode[];
+}
+export interface RailSection {
+  key: string;
+  en: string;
+  hi: string;
+  entries: RailEntry[];
+}
+
+/**
+ * Sections of a role's screens with every link once (same href = shown once, first wins): a sub-link already shown is
+ * dropped, a group left without links is dropped, and a screen whose own link is already shown and has nothing left
+ * is dropped (Admin: "Daily plan & production" repeats Factory entry's first links).
+ */
+export function railLayout(screens: HubScreen[], screenHref: (s: HubScreen) => string, subNav: Partial<Record<HubScreen, NavNode[]>> = SUB_NAV): RailSection[] {
+  const seen = new Set<string>();
+  const out: RailSection[] = [];
+  const listed = new Set(RAIL_SECTIONS.flatMap((s) => s.screens));
+  const sections = [...RAIL_SECTIONS, { key: 'other', en: 'Other', hi: 'अन्य', screens: screens.filter((s) => !listed.has(s)) }];
+  for (const sec of sections) {
+    const entries: RailEntry[] = [];
+    for (const s of sec.screens.filter((x) => screens.includes(x))) {
+      const own = screenHref(s);
+      const ownDup = seen.has(own);
+      seen.add(own);
+      const nodes: NavNode[] = [];
+      for (const n of subNav[s] ?? []) {
+        if (!n.kids) {
+          if (n.href && !seen.has(n.href)) {
+            seen.add(n.href);
+            nodes.push(n);
+          }
+          continue;
+        }
+        const kids: NavLeaf[] = [];
+        for (const k of n.kids) {
+          if (k.head || !k.href) kids.push(k);
+          else if (!seen.has(k.href)) {
+            seen.add(k.href);
+            kids.push(k);
+          }
+        }
+        // Drop sub-heads with no link under them, then the group if no link is left.
+        const isLink = (k: NavLeaf | undefined) => !!k && !k.head && !!k.href;
+        const kept = kids.filter((k, i) => isLink(k) || isLink(kids[i + 1]));
+        if (kept.some((k) => !k.head && k.href)) nodes.push({ ...n, kids: kept });
+      }
+      if (ownDup && !nodes.length) continue;
+      entries.push({ screen: s, nodes });
+    }
+    if (entries.length) out.push({ key: sec.key, en: sec.en, hi: sec.hi, entries });
+  }
+  return out;
+}

@@ -14,7 +14,7 @@ import { Icon } from './Icon';
 import { TableSort } from './TableSort';
 import { TableSearch } from './TableSearch';
 import { GUIDE, type GuideStep } from '@/lib/ui/guide';
-import { SUB_NAV, activeSubHref } from '@/lib/ui/hubNav';
+import { activeSubHref, railLayout } from '@/lib/ui/hubNav';
 import {
   LANGS, LANG_COOKIE, ROLES, SCREENS, VIEW_AS_COOKIE, navSub, screenOf,
   type HubRole, type HubScreen, type Lang,
@@ -46,6 +46,8 @@ export function HubShell({ user, role, realRole, lang, badge, children }: {
   const router = useRouter();
   const screens = ROLES[role].screens;
   const current = screenOf(pathname, screens);
+  // Six sections, every link once (Puja 05-12-2026).
+  const rail = railLayout(screens, (x) => SCREENS[x].href);
   const [search, setSearch] = useState('');
   // Query string of the page (tabs inside a screen change only the query); read after each navigation.
   useEffect(() => {
@@ -148,12 +150,14 @@ export function HubShell({ user, role, realRole, lang, badge, children }: {
       </header>
       <div className="cb-shell">
         <nav className="cb-rail print:hidden" aria-label="Modules">
-          {screens.map((s) => {
+          {rail.map((sec, si) => (
+            <span key={sec.key} style={{ display: 'contents' }}>
+              {rail.length > 1 && <div className={`cb-rail-sec${si === 0 ? " first" : ""}`}>{lang === 'en' ? sec.en : `${sec.en} · ${sec.hi}`}</div>}
+          {sec.entries.map(({ screen: s, nodes: secNodes }) => {
             const m = SCREENS[s];
             const sub = navSub(lang, s);
             return (
               <span key={s} style={{ display: 'contents' }}>
-                {s === 'review' && <div className="cb-rail-sep" />}
                 <Link className="cb-navbtn" href={m.href} aria-current={current === s ? 'page' : undefined}>
                   <span className="ic"><Icon k={m.ic} /></span>
                   <span>
@@ -162,8 +166,8 @@ export function HubShell({ user, role, realRole, lang, badge, children }: {
                   </span>
                   {s === 'home' && role === 'admin' && !!badge && <span className="count">{badge}</span>}
                 </Link>
-                {SUB_NAV[s] && (() => {
-                  const nodes = SUB_NAV[s]!;
+                {secNodes.length > 0 && (() => {
+                  const nodes = secNodes;
                   const act = current === s || nodes.some((n) => [...(n.kids ?? []), n].some((k) => !!k.href && (pathname === k.href.split('?')[0] || pathname.startsWith(k.href.split('?')[0] + '/')))) ? activeSubHref(pathname, pathname === '/receive' && !search ? '?home=production&stage=cut' : pathname === '/receive' && /[?&]home=production/.test(search) && !/stage=/.test(search) ? `${search}&stage=cut` : search, nodes) : null;
                   const L = (x: { en: string; hi: string }) => (lang === 'en' ? x.en : `${x.en} · ${x.hi}`);
                   return (
@@ -190,6 +194,8 @@ export function HubShell({ user, role, realRole, lang, badge, children }: {
               </span>
             );
           })}
+            </span>
+          ))}
           <div className="cb-rail-foot">
             {role !== 'production' && <Link href="/all">All pages</Link>}
             {user ? (

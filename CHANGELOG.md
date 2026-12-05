@@ -2,6 +2,21 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Left panel in the six sections, every link once
+
+- **Why (Puja 05-12-2026):** "admin sidebar mein bhi duplicates check kro".
+- **Cause:** the left panel on every page is the hub menu (`src/lib/ui/hub.ts` + `hubNav.ts`), not the older sidebar component. The earlier six-section change only reached "All pages". On this panel, Admin saw "Daily plan & production" repeating the first links of Factory entry.
+- **Change** (`railLayout` in `src/lib/ui/hubNav.ts`, used by `HubShell`):
+  - The panel is grouped under the six section headers: Admin, Management, Purchase, Accounts, Sales & Execution, Production.
+  - A header shows only when the role sees more than one section.
+  - Every link shows once. A sub-link already shown is dropped, and so is a screen that has nothing new. For Admin, "Daily plan & production" is dropped because its links are under Factory entry.
+  - Production still sees its one section with the 8 functions. Office, Accounts and Purchase see only their own screens under their headers.
+- **No migration.**
+- **Test:**
+  - As Admin, the left panel shows six headers and no link twice.
+  - As Production, the 8 functions are unchanged.
+  - Tests: `tests/uxSimplify.test.ts`.
+
 ## 2026-12-05 – Admin panel: one index, no duplicated entries
 
 - **Why (Puja 05-12-2026):** "i still see duplicated segments in the main admin panel".
