@@ -55,6 +55,7 @@ export default async function Page() {
           <Mod href="/costing/items" icon="card">Items & standard BOMs</Mod>
           <Mod href="/admin/sections" icon="stock">Sections & weights</Mod>
           <Mod href="/admin/machines" icon="plan">Machines & capacity</Mod>
+          <Mod href="/factory/machine-stages" icon="plan">Machine stages (workflow order)</Mod>
           <Mod href="/admin/costing" icon="money">Costing master (rates)</Mod>
           <Mod href="/factory/settings" icon="plan">Shifts & rota</Mod>
           <Mod href="/admin/approval-matrix" icon="rules">Approval matrix</Mod>

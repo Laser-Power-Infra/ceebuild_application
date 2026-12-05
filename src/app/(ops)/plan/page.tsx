@@ -2,6 +2,8 @@ import Link from 'next/link';
 import { currentRole } from '@/lib/useCanEdit';
 import { getSessionUser } from '@/lib/auth/server';
 import { listMachines } from '@/modules/production/server/machines';
+import { machineStages } from '@/modules/factory/server/machineStages';
+import { groupByStage, stageHeader } from '@/lib/factory/machineStages';
 import { productionData } from '@/modules/satya/server/stages';
 import { listTickets } from '@/modules/factory/server/maintenance';
 import { qcOverview } from '@/modules/satya/server/qc';
@@ -56,12 +58,13 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
   const user = await getSessionUser().catch(() => null);
   const { lang, role: hubRole } = await hubContext(user);
   const prod = hubRole === 'production';
-  const [machines, pd, tickets, qc, vq] = await Promise.all([
+  const [machines, pd, tickets, qc, vq, mst] = await Promise.all([
     safe(listMachines(), []),
     safe(productionData(role, null), null),
     safe(listTickets('OPEN'), []),
     safe(qcOverview(null), null),
     safe(orderIndentStatus(), []),
+    safe(machineStages(), null),
   ]);
   const down = new Set(tickets.map((t) => t.machine));
   const today = new Map((pd?.machines ?? []).map((m) => [m.code, m]));
@@ -74,22 +77,42 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
   const state = (code: string, status: string | null) =>
     down.has(code) || status === 'Not working' ? 'down' : busy.has(code) || (today.get(code)?.madeKg ?? 0) > 0 ? 'run' : 'idle';
 
+  // Machines grouped by function in plant workflow order (Puja 05-12-2026): stages from the machine_stages master
+  // (Masters -> Machine stages, Satya / Admin reorder), left to right with arrows; stacked with down arrows on a phone.
+  const stageGroups = groupByStage(
+    active.map((m) => ({ ...m, stageId: mst?.stageOf.get(m.id) ?? null })),
+    mst?.stages ?? null,
+    (m) => state(m.code, m.machineStatus) as 'run' | 'idle' | 'down',
+  );
+  const L = (en: string, hi: string) => tr(lang, en, hi);
   const tiles = (
-    <div className="machines" id="machines">
-      {active.map((m) => {
-        const st = state(m.code, m.machineStatus);
-        const t = today.get(m.code);
-        return (
-          <Link key={m.id} className={`mtile ${st === 'run' ? 'run' : st === 'down' ? 'down' : ''} ${sel === m.code ? 'sel' : ''}`} href={`/plan?m=${encodeURIComponent(m.code)}`}>
-            <span className="mn">{m.code}</span>
-            <span className="small muted">{m.operation}</span>
-            <span className="st" style={{ color: st === 'run' ? 'var(--ok)' : st === 'down' ? 'var(--bad)' : 'var(--idle)' }}>
-              ● {st === 'run' ? tr(lang, 'Running', 'चालू') : st === 'down' ? tr(lang, 'Down', 'ख़राब') : tr(lang, 'Idle', 'बंद')}
-            </span>
-            {t && t.plannedKg > 0 && <span className="small muted">{mt(t.madeKg)} / {mt(t.plannedKg)}</span>}
-          </Link>
-        );
-      })}
+    <div className="mflow" id="machines">
+      {stageGroups.map((g, gi) => (
+        <div key={g.key} className="mflow-step">
+          {gi > 0 && <span className="mflow-arrow" aria-hidden="true" />}
+          <section className="mstage" aria-label={g.name}>
+            <h3 className="mstage-h">
+              <span className="mstage-n">{gi + 1}</span> {stageHeader(g, L, g.hiName)}
+            </h3>
+            <div className="machines">
+              {g.machines.map((m) => {
+                const st = state(m.code, m.machineStatus);
+                const t = today.get(m.code);
+                return (
+                  <Link key={m.id} className={`mtile ${st === 'run' ? 'run' : st === 'down' ? 'down' : ''} ${sel === m.code ? 'sel' : ''}`} href={`/plan?m=${encodeURIComponent(m.code)}`}>
+                    <span className="mn">{m.code}</span>
+                    <span className="small muted">{m.operation}</span>
+                    <span className="st" style={{ color: st === 'run' ? 'var(--ok)' : st === 'down' ? 'var(--bad)' : 'var(--idle)' }}>
+                      ● {st === 'run' ? tr(lang, 'Running', 'चालू') : st === 'down' ? tr(lang, 'Down', 'ख़राब') : tr(lang, 'Idle', 'बंद')}
+                    </span>
+                    {t && t.plannedKg > 0 && <span className="small muted">{mt(t.madeKg)} / {mt(t.plannedKg)}</span>}
+                  </Link>
+                );
+              })}
+            </div>
+          </section>
+        </div>
+      ))}
     </div>
   );
 

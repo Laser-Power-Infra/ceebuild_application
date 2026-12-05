@@ -72,6 +72,7 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
       { en: 'Print job card', hi: 'जॉब कार्ड प्रिंट', href: '/maintenance-print' },
       { en: 'Hourly Machine Entry', hi: 'घंटेवार मशीन एंट्री', href: '/factory/entry' },
       { en: 'Machine Capacity', hi: 'मशीन क्षमता', href: '/factory/capacity' },
+      { en: 'Machine stages (workflow order)', hi: 'मशीन स्टेज क्रम', href: '/factory/machine-stages' },
     ] },
     { en: '6 · Attendance & overtime', hi: 'हाज़िरी और ओवरटाइम', href: '/attendance' },
     { en: '7 · Summary', hi: 'सारांश', kids: [

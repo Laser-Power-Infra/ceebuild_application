@@ -638,3 +638,19 @@ export async function importFoundStockForm(fd: FormData) {
     return importFoundFile(file instanceof File ? file : null, u);
   });
 }
+
+// ---------------------------------------------------------------- machine stages (Puja 05-12-2026)
+// Order / names of the "pick your machine" stages; Satya or Admin (checked in the module).
+const STAGE_ROLES: Role[] = ['Admin', 'Production'];
+export async function moveMachineStageForm(fd: FormData) {
+  await run(fd, STAGE_ROLES, async (u, i) => (await import('@/modules/factory/server/machineStages')).reorderStage(id(i.stageId), i.dir === 'up' ? -1 : 1, u));
+}
+export async function renameMachineStageForm(fd: FormData) {
+  await run(fd, STAGE_ROLES, async (u, i) => (await import('@/modules/factory/server/machineStages')).renameStage(id(i.stageId), i.name, i.hiName, u));
+}
+export async function addMachineStageForm(fd: FormData) {
+  await run(fd, STAGE_ROLES, async (u, i) => (await import('@/modules/factory/server/machineStages')).addStage(i.name, i.hiName, u));
+}
+export async function setMachineStageForm(fd: FormData) {
+  await run(fd, STAGE_ROLES, async (u, i) => (await import('@/modules/factory/server/machineStages')).setMachineStage(id(i.machineId), Number(i.stageId) || null, u));
+}

@@ -2,6 +2,13 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Machine screen grouped by stage, plant workflow order
+
+- "Pick your machine" (/plan): machines grouped by function, the stages left to right like a flow chart with an arrow between them, each headed "Punching (9) – 1 running, 3 down"; Running / Idle / Down colours kept; on a phone the stages stack top to bottom with down arrows.
+- Stage order and names come from the new master **Machine stages** (Masters → Machine stages, also Factory → Maintenance; `/factory/machine-stages`): Satya or an Admin moves a stage up / down, renames it (English / Hindi), adds one, and sets each machine's stage; every change in edit_logs. Machines with no stage show last as "Not assigned".
+- Migration `20261207160000_machine_stages` (table machine_stages + machines.stage_id, seeded: Cutting UP-1 / PP1 / PP11 / SH1 → Notching BULL → Punching PP4 / PP5 / PP8 / PP9 / PP12 / PP14–PP17 → Bending PP3 / PP13 → Numbering PP6 / HYD-PRESS → Welding W1–W3 / ARC1 / 201I → Annealing ANN1). Apply on the server after a DB backup; before that the screen groups by machine operation.
+- Test: `tests/machineStages.test.ts`; open /plan on a desktop and a phone.
+
 ## 2026-12-05 – Two drawing types across the app
 
 - Only two kinds of drawing: the client's **Approved drawing** (linked, never generated) and our **Production drawing** (one page per part / mark, same layout everywhere: holes, slots, notches, bends, welds, marking, chain dimensions).
