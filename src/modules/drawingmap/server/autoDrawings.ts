@@ -15,7 +15,8 @@ import { approvedRefs } from './approvedRefs';
 import { drawingKey } from '@/lib/drawingmap/mapping';
 import { approvalRefText } from '@/lib/drawingmap/approvedRef';
 import { featureOperations, type DrawingData } from '@/lib/drawingValidation/data';
-import { markGeometry } from '@/modules/drawingValidation/server/service';
+import { markFeatures, markGeometry } from '@/modules/drawingValidation/server/service';
+import { featureOps, type PartFeature } from '@/lib/drawingmap/partLayout';
 
 // Missing drawings (Minmoy 30-11-2026): "if the drawing is not present, generate it, store it and give
 // the link". Only OUR production (part) drawings are generated: one page per BOM mark (section, cut
@@ -111,6 +112,7 @@ export async function generateMissingPartDrawings(orderId: number, user: AuthUse
     console.error('[part drawings] mark geometry', orderId, e);
     return new Map<string, DrawingData>();
   });
+  const featuresByMark: Map<string, PartFeature[]> = await markFeatures(orderId).catch(() => new Map());
   const out = await PDFDocument.create();
   // Page -> mark (drawing validation stamps each page by its mark's validation, spec section 2); page -> model, so
   // the page is re-drawn with the current part-drawing layout when opened (one part per page, ~70 % view).
@@ -125,6 +127,10 @@ export async function generateMissingPartDrawings(orderId: number, user: AuthUse
     const geo = l.marks.map((m) => geometry.get(m)).find((g) => g && (g.holes !== null || g.bends !== null));
     model.holes = geo?.holes ?? null;
     model.bends = geo?.bends ?? null;
+    // Production drawing: slots / notches / welds of the mark.
+    const feats: PartFeature[] = l.marks.map((m) => featuresByMark.get(m)).find((x) => x && x.length) ?? [];
+    model.features = feats;
+    if (feats.length) model.operations = [...model.operations, ...featureOps(feats)];
     if (geo) {
       model.operations = [...model.operations, ...featureOperations(geo)];
       model.toConfirm = model.toConfirm.filter((t) => !(geo.holes && /hole/i.test(t)) && !(geo.bends && /bend/i.test(t)));

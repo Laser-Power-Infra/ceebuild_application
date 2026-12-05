@@ -308,6 +308,8 @@ export interface ApprovalLine {
   approvedNo: string | null;
   /** Free store bars of the section long enough for the piece (pcs) – lines with stock are approved first. */
   stockBars: number;
+  /** Why the line was not auto-approved (Puja 05-12-2026 item 1); empty = passes, approved on the next run. */
+  autoReasons: string[];
 }
 
 /**
@@ -323,9 +325,12 @@ export async function approvalQueue(): Promise<{ lines: ApprovalLine[]; orders: 
   ]);
   const due = new Map(orders.map((o) => [o.id, o.deliveryDue ? o.deliveryDue.toISOString().slice(0, 10) : null]));
   const out: ApprovalLine[] = [];
+  const { autoContext, checkRows } = await import('./autoApprove');
+  const actx = await autoContext().catch(() => null);
   for (const q of qs) {
     const m = await loadMapping(q.orderId, { sync: false }).catch(() => null);
     if (!m) continue;
+    const auto = actx ? checkRows(m.rows, q.poNumber, actx) : new Map();
     for (const r of m.rows) {
       if (r.validationState === 'ACCEPTED' || r.validationState === 'CORRECTED') continue;
       const bars = r.sectionKey ? stock.filter((s) => s.sectionKey.toUpperCase() === r.sectionKey!.toUpperCase() && (!r.lengthMm || s.lengthMm >= r.lengthMm)).reduce((t, s) => t + s.qty, 0) : 0;
@@ -349,6 +354,7 @@ export async function approvalQueue(): Promise<{ lines: ApprovalLine[]; orders: 
         blocking: r.blocking,
         approvedNo: r.approvedNo,
         stockBars: bars,
+        autoReasons: auto.get(r.pieceId)?.reasons ?? (actx ? [] : ['Auto-approve rules could not be read']),
       });
     }
   }

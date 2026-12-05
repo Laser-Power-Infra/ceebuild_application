@@ -43,7 +43,13 @@ export async function setIndentLinesOrderedAction(lineIds: unknown, input: unkno
   );
 }
 export async function generateIndentAction(orderId: unknown, strategy: unknown, remarks: unknown) {
-  return write((user) => generateIndent(toId(orderId, 'order'), strategy, remarks, user), { fallback: 'Could not generate the indent' });
+  return write(async (user) => {
+    const id = toId(orderId, 'order');
+    const r = await generateIndent(id, strategy, remarks, user);
+    // Indent auto-approve (Puja 05-12-2026): lines passing the rules are accepted at once; the rest wait for Satya.
+    await (await import('@/modules/drawingmap/server/autoApprove')).runIndentAutoApprove({ orderIds: [id] }).catch(() => null);
+    return r;
+  }, { fallback: 'Could not generate the indent' });
 }
 /** Issue: drawing gate + production validation first (MD review 28-11); `override` = Admin remark for the drawing gate. */
 export async function issueIndentAction(id: unknown, override?: unknown) {

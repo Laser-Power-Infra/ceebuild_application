@@ -1,4 +1,5 @@
 import 'server-only';
+import { featureOps, type PartFeature } from '@/lib/drawingmap/partLayout';
 import { Prisma } from '@prisma/client';
 import { PDFDocument } from 'pdf-lib';
 import { prisma } from '@/lib/prisma';
@@ -183,7 +184,7 @@ export async function markGates(pairs: { orderId: number; markNo: string }[], db
 
 // ------------------------------------------------------------------ mark data
 
-type Feature = { drawingId: number | null; itemBomId: number | null; markNo: string; kind: string; positions: string | null; diaMm: Prisma.Decimal | null; offsetMm: Prisma.Decimal | null; count: number | null; bendAngle: Prisma.Decimal | null; source: string };
+type Feature = { drawingId: number | null; itemBomId: number | null; markNo: string; kind: string; positions: string | null; diaMm: Prisma.Decimal | null; offsetMm: Prisma.Decimal | null; count: number | null; bendAngle: Prisma.Decimal | null; source: string; face?: string | null; weldType?: string | null; weldSize?: Prisma.Decimal | null; weldLength?: Prisma.Decimal | null; weldPitch?: Prisma.Decimal | null; note?: string | null; toConfirm?: boolean };
 
 const nums = (s: string | null) =>
   String(s ?? '')
@@ -201,12 +202,34 @@ function bendsFrom(fs: Feature[]): Bend[] | null {
   if (!bs.length) return null;
   return bs.flatMap((f) => nums(f.positions).map((p) => ({ positionMm: p, angleDeg: f.bendAngle?.toNumber() ?? 90 })));
 }
+/**
+ * Slots / notches / welds of a mark for the production drawing (Puja 05-12-2026). Slot: dia = width, weld length =
+ * slot length when given; notch: dia = depth, weld length = width. One entry per position (weld without a position =
+ * along the joint). [] = captured, none.
+ */
+export function partFeaturesFrom(fs: Feature[]): PartFeature[] {
+  const d = (v: Prisma.Decimal | null | undefined) => (v == null ? null : v.toNumber());
+  const out: PartFeature[] = [];
+  for (const f of fs) {
+    if (f.kind !== 'SLOT' && f.kind !== 'NOTCH' && f.kind !== 'WELD') continue;
+    const ps = nums(f.positions);
+    const base = { kind: f.kind as PartFeature['kind'], gaugeMm: d(f.offsetMm), face: f.face ?? null, note: f.note ?? null, toConfirm: !!f.toConfirm };
+    const one = f.kind === 'WELD'
+      ? { ...base, sizeMm: d(f.weldSize), lengthMm: d(f.weldLength), weldType: f.weldType ?? 'FILLET', weldPitchMm: d(f.weldPitch) }
+      : { ...base, sizeMm: d(f.diaMm), lengthMm: d(f.weldLength) };
+    if (ps.length) for (const p of ps) out.push({ ...one, positionMm: p });
+    else out.push({ ...one, positionMm: null });
+  }
+  return out;
+}
 const countOf = (fs: Feature[], kind: string) => {
   const x = fs.filter((f) => f.kind === kind);
   return x.length ? x.reduce((a, f) => a + (f.count ?? (nums(f.positions).length || 1)), 0) : null;
 };
 
 interface MarkContext {
+  /** Slots / notches / welds of the mark (production drawing). */
+  features: PartFeature[];
   row: MappingRow | null;
   current: CurrentDrawing | null;
   data: DrawingData;
@@ -221,7 +244,7 @@ async function markContexts(orderId: number): Promise<{ marks: Map<string, MarkC
   const lastVals = await prisma.drawingValidation.findMany({ where: { orderId, unitKind: 'PART', deletedAt: null }, orderBy: { id: 'desc' } });
   const drawingIds = [...new Set(mapping.rows.map((r) => r.approved?.drawingId).filter((x): x is number => !!x))];
   const bomIds = [...new Set(mapping.rows.map((r) => r.itemBomId).filter((x): x is number => !!x))];
-  const feats: Feature[] = drawingIds.length || bomIds.length ? await prisma.drawingFeature.findMany({ where: { OR: [...(drawingIds.length ? [{ drawingId: { in: drawingIds } }] : []), ...(bomIds.length ? [{ itemBomId: { in: bomIds } }] : [])] }, select: { drawingId: true, itemBomId: true, markNo: true, kind: true, positions: true, diaMm: true, offsetMm: true, count: true, bendAngle: true, source: true } }) : [];
+  const feats: Feature[] = drawingIds.length || bomIds.length ? await prisma.drawingFeature.findMany({ where: { OR: [...(drawingIds.length ? [{ drawingId: { in: drawingIds } }] : []), ...(bomIds.length ? [{ itemBomId: { in: bomIds } }] : [])] }, select: { drawingId: true, itemBomId: true, markNo: true, kind: true, positions: true, diaMm: true, offsetMm: true, count: true, bendAngle: true, source: true, face: true, weldType: true, weldSize: true, weldLength: true, weldPitch: true, note: true, toConfirm: true } }) : [];
   const marks = new Map<string, MarkContext>();
   const rowsByMark = new Map<string, MappingRow>();
   for (const r of mapping.rows) {
@@ -246,7 +269,7 @@ async function markContexts(orderId: number): Promise<{ marks: Map<string, MarkC
         ? { drawingNo: approvedNo, section: null, lengthMm: null, holeCount: null, bendCount: null }
         : null;
     const approvedUrl = row?.approved?.file ? `/api/drawings/open?id=${row.approved.file.id}` : approvedNo ? `/api/drawings/open?kind=APPROVED&no=${encodeURIComponent(approvedNo)}&order=${orderId}` : null;
-    marks.set(m, { row, current: cur, data, approved, approvedUrl, approvedRevision: row?.approved?.file?.revision ?? row?.approved?.revision ?? null });
+    marks.set(m, { features: partFeaturesFrom(ownFeats), row, current: cur, data, approved, approvedUrl, approvedRevision: row?.approved?.file?.revision ?? row?.approved?.revision ?? null });
   }
   return { marks, mapping };
 }
@@ -915,6 +938,11 @@ export async function markGeometry(orderId: number): Promise<Map<string, Drawing
   const { marks } = await markContexts(orderId);
   return new Map([...marks].map(([m, c]) => [m, c.data]));
 }
+/** Slots / notches / welds per mark of the order (production drawings). */
+export async function markFeatures(orderId: number): Promise<Map<string, PartFeature[]>> {
+  const { marks } = await markContexts(orderId);
+  return new Map([...marks].map(([m, c]) => [m, c.features]));
+}
 
 /**
  * One page of a GENERATED production (part) drawing file, re-drawn with the current part-drawing layout
@@ -952,7 +980,7 @@ export async function generatedPartPagePdf(fileId: number, pageNo: number | null
   const ref = `DF:${f.id}`;
   let model = storedPartModel(f.meta, page);
   let c: MarkContext | null = null;
-  if (!model || model.holes === undefined) {
+  if (!model || model.holes === undefined || model.features === undefined) {
     const ctxs = (await markContexts(f.orderId)).marks;
     c = ctxs.get(mark) ?? ctxs.get(pageMark) ?? null;
   }
@@ -965,6 +993,11 @@ export async function generatedPartPagePdf(fileId: number, pageNo: number | null
     // Stored before holes were drawn: the mark's current (validated / captured) holes and bends.
     model.holes = c.data.holes;
     model.bends = c.data.bends;
+  }
+  // Production drawing (Puja 05-12-2026): slots / notches / welds of the mark, re-read on every open.
+  if (model.features === undefined && c) {
+    model.features = c.features;
+    if (c.features.length) model.operations = [...model.operations, ...featureOps(c.features)];
   }
   if (f.status !== 'CURRENT') model.ref = { ...model.ref, status: 'SUPERSEDED' };
   if (opts.outside) model.ctx = { ...model.ctx, client: null, projectRef: null };

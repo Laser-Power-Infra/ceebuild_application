@@ -2,6 +2,20 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Part drawings are production drawings
+
+- Every part / mark drawing is titled PRODUCTION DRAWING and now draws, besides holes (dia, position, gauge, chain edge – pitch – edge) and bends: slots (true width × length, gauge), notches (cut from the edge, depth × width), welds (weld symbol with type, size, length, pitch) – all from drawing_features (approved-drawing capture / entered per mark), slots and notches in the chain dimension.
+- Marking on each part: the part no. / mark is shown where to hard-stamp it (middle of the longest clear stretch of face A, off holes / slots / bends) with its position from end A; the PART DATA table lists slots / notches, welds and marking. Feature operations are added to the shop OPERATIONS list.
+- Existing part drawings show it when opened (pages are re-drawn from the model with the mark's current features). A feature not captured still prints "NOT CAPTURED – to confirm" in red.
+- Test: `tests/productionDrawing.test.ts`; open any part drawing from the order's Drawings tab.
+
+## 2026-12-05 – Indent auto-approve (automation item 1)
+
+- A part-list line of a draft indent is accepted automatically ("Auto – rules", part_validations + edit_logs) when every rule holds: drawing match (no drawing flag, approved drawing on the line); weight within ± Costing Master BOM_CHECK AUTO_APPROVE_WT_PCT (3 %) of the LOCKED standard kg/m × length × qty (section master stays Admin-only and locked); mark once on the BOM; client PO on the order. A line changed after validation (re-check) always goes to Satya. Rules: `src/lib/drawingmap/autoApprove.ts`.
+- Runs right after an indent is generated, hourly (scheduler job `indent-auto-approve`) and by the "Run auto-approve" button on Factory → Approve indent lines; the queue shows "Why not auto" per line.
+- Migration `20261207150000_indent_auto_approve` (seeds the 3 % tolerance and the job) – apply on the server after a DB backup; until then the button says the tolerance is not set and nothing is auto-approved.
+- Test: `tests/indentAutoApprove.test.ts`; on the server, generate an indent on a live order and check the queue.
+
 ## 2026-12-05 – Fixes: bulk accept, vendor notices, Who does what
 
 - Bulk accept of part-list / indent lines (Factory → Approve indent lines, order Drawing mapping tab): saved in a few batched statements instead of two writes per line inside one transaction (which ran past the 5 s limit on large BOMs and saved nothing); the buttons are never left greyed out – a failed call shows "Not saved – …". Same records and edit_logs as before.

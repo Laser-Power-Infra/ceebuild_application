@@ -161,3 +161,14 @@ export async function acceptQueueLinesAction(byOrder: unknown) {
     { roles: rolesWith('parts.validate') },
   );
 }
+
+/** Indent auto-approve (Puja 05-12-2026): run the rules now on every draft indent (also a scheduler job). */
+export async function runIndentAutoApproveAction() {
+  return write(
+    async () => {
+      const r = await (await import('@/modules/drawingmap/server/autoApprove')).runIndentAutoApprove();
+      return 'note' in r && r.note ? r.note : `${r.accepted} line(s) auto-approved on ${r.orders} draft indent(s); ${r.held} line(s) wait for Satya.`;
+    },
+    { roles: rolesWith('parts.validate') },
+  );
+}

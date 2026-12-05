@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { acceptQueueLinesAction, correctPartLineAction } from '@/app/actions/drawingmap';
+import { acceptQueueLinesAction, correctPartLineAction, runIndentAutoApproveAction } from '@/app/actions/drawingmap';
 import { AddEntryDialog } from '@/components/hub/AddEntryDialog';
 import type { ApprovalLine } from '@/modules/drawingmap/server/validation';
 
@@ -81,6 +81,25 @@ export function ApprovalQueue({ lines, canApprove }: { lines: ApprovalLine[]; ca
           <>
             <button className="h-8 rounded bg-slate-100 px-2 text-xs font-semibold" onClick={() => setPick(new Set(acceptable.map((l) => l.pieceId)))}>Tick all shown ({acceptable.length})</button>
             <button className="h-8 rounded bg-green-600 px-3 text-xs font-semibold text-white disabled:opacity-50" disabled={busy || !pick.size} onClick={() => void accept([...pick])}>Accept ticked ({pick.size})</button>
+            <button
+              className="h-8 rounded border border-green-600 px-2 text-xs font-semibold text-green-700 disabled:opacity-50"
+              disabled={busy}
+              title="Accept every line that passes the rules: drawing match, weight within ± tolerance of standard, mark unique, PO on file"
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  const r = await runIndentAutoApproveAction();
+                  setMsg(r.success ? { ok: true, text: r.data } : { ok: false, text: r.error });
+                  if (r.success) router.refresh();
+                } catch {
+                  setMsg({ ok: false, text: 'Not run – the server did not answer. Reload and try again.' });
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              Run auto-approve
+            </button>
           </>
         )}
       </div>
@@ -88,7 +107,7 @@ export function ApprovalQueue({ lines, canApprove }: { lines: ApprovalLine[]; ca
       <div className="max-h-[65vh] overflow-auto rounded border">
         <table className="w-full text-xs">
           <thead className="sticky top-0 bg-slate-50 text-left text-slate-600">
-            <tr>{['', 'Order', 'Mark / part', 'Item', 'Section', 'Length mm', 'Qty', 'Kg', 'Free stock bars', 'Drawing', ''].map((h, n) => <th key={n} className="p-1">{h}</th>)}</tr>
+            <tr>{['', 'Order', 'Mark / part', 'Item', 'Section', 'Length mm', 'Qty', 'Kg', 'Free stock bars', 'Drawing', 'Why not auto', ''].map((h, n) => <th key={n} className="p-1">{h}</th>)}</tr>
           </thead>
           <tbody>
             {shown.map((l) => (
@@ -103,6 +122,7 @@ export function ApprovalQueue({ lines, canApprove }: { lines: ApprovalLine[]; ca
                 <td className="p-1">{l.totalWtKg !== null ? Math.round(l.totalWtKg) : '–'}</td>
                 <td className="p-1">{l.stockBars > 0 ? <b className="text-green-700">{l.stockBars}</b> : '–'}</td>
                 <td className="max-w-[16rem] p-1">{l.approvedNo ?? '–'}{l.flags.length > 0 && <div className={l.blocking ? 'font-semibold text-rose-700' : 'text-amber-700'}>{l.flags.join(' · ')}</div>}</td>
+                <td className="max-w-[14rem] p-1 text-slate-600">{l.autoReasons.length ? l.autoReasons.join(' · ') : <span className="text-green-700">passes – auto-approved on the next run</span>}</td>
                 <td className="whitespace-nowrap p-1">
                   {canApprove && !l.blocking && <button className="mr-1 rounded bg-green-600 px-2 py-0.5 font-semibold text-white" disabled={busy} onClick={() => void accept([l.pieceId])}>Accept</button>}
                   {canApprove && (
@@ -119,7 +139,7 @@ export function ApprovalQueue({ lines, canApprove }: { lines: ApprovalLine[]; ca
                 </td>
               </tr>
             ))}
-            {!shown.length && <tr><td colSpan={11} className="p-2 text-slate-500">Nothing to approve.</td></tr>}
+            {!shown.length && <tr><td colSpan={12} className="p-2 text-slate-500">Nothing to approve.</td></tr>}
           </tbody>
         </table>
       </div>

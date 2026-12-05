@@ -25,6 +25,7 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   'wc-snapshot': async () => (await import('@/modules/tmpl/server/wc')).captureWcSnapshot(BY), // r3 template partials
   'production-triggers': async () => (await import('@/modules/satya/server/triggers')).runInspectionTriggers(BY),
   'approval-escalations': async () => (await import('@/modules/controls/server/approvalQueue')).runEscalations({ dryRun: false }),
+  'indent-auto-approve': async () => (await import('@/modules/drawingmap/server/autoApprove')).runIndentAutoApprove(),
   'vendor-reminders': async () => (await import('@/modules/vendor/server/notices')).runVendorReminders(),
   'wa-outbox': async () => {
     const r = await (await import('@/modules/stores/server/common')).flushOutbox(20);

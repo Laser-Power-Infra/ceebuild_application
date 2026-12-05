@@ -9,7 +9,7 @@ import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import type { DraftBom, DraftBomLine } from '@/lib/drawingCapture/types';
 import { A3_LANDSCAPE, GREY, LIGHT, MM, RED, Sheet } from './primitives';
 import { sectionGeom } from './standards';
-import { SECTION_COL, faceIndex, fitPartView, holeChain, labelRows, partPageLayout, scaleText, sectionFaces, type Box } from '../drawingmap/partLayout';
+import { SECTION_COL, faceIndex, featureLabel, fitPartView, holeChain, labelRows, markingSpot, partPageLayout, scaleText, sectionFaces, type Box, type PartFeature } from '../drawingmap/partLayout';
 
 export interface DrawingRef {
   drawingNo: string;
@@ -56,6 +56,8 @@ export interface PartDrawingModel {
    */
   holes?: PartHole[] | null;
   bends?: { positionMm: number; angleDeg: number }[] | null;
+  /** Slots / notches / welds (drawing features), drawn and dimensioned like the holes. Optional: older models have none. */
+  features?: PartFeature[] | null;
   /** Common part code (geometry shared across marks / POs), shown in front of the mark. */
   partCode?: string | null;
 }
@@ -168,6 +170,7 @@ export function buildAssemblyModel(bom: DraftBom, base: string, ref: DrawingRef,
 const [W, H] = A3_LANDSCAPE;
 const M = 10;
 const TBX = 250;
+const WHITE = rgb(1, 1, 1);
 
 export const APPROVED_NOT_AVAILABLE = 'Approved drawing not available';
 
@@ -222,7 +225,7 @@ function renderPart(s: Sheet, p: PartDrawingModel) {
   const fit = fitPartView(lay.view, { lengthMm: p.lengthMm, faces, section: true });
   const L = p.lengthMm && p.lengthMm > 0 ? p.lengthMm : null;
   const partNo = p.partCode && p.partCode !== p.mark ? `${p.partCode} · ` : '';
-  titleBlock(s, p.ref, p.ctx, `PART DRAWING – ${partNo}mark ${p.mark}: ${p.item}`, lay.title, fit.notToScale ? 'NOT TO SCALE – dims in mm' : `Scale ${scaleText(fit.sx)} – dims in mm`);
+  titleBlock(s, p.ref, p.ctx, `PRODUCTION DRAWING – ${partNo}mark ${p.mark}: ${p.item}`, lay.title, fit.notToScale ? 'NOT TO SCALE – dims in mm' : `Scale ${scaleText(fit.sx)} – dims in mm`);
 
   // Zones: view frame, bottom band (data | notes | title block), header strip.
   s.rect(lay.view.x, lay.view.y, lay.view.w, lay.view.h, { w: 0.4 });
@@ -267,7 +270,8 @@ function renderPart(s: Sheet, p: PartDrawingModel) {
       s.text(`${hs.length} hole${hs.length > 1 ? 's' : ''} Ø${r1(dia)}`, cx + 2, b.y + 1.2, { size: 6.5, bold: true });
     }
     // Chain above the strip: end A – hole – hole – end B (edge, pitch, edge).
-    const segs = holeChain(L, fh.map((h) => h.positionMm));
+    const fx = (p.features ?? []).filter((f) => f.kind !== 'WELD' && f.positionMm != null && faceIndex(f.face ?? null, fit.strips.length) === st.face);
+    const segs = holeChain(L, [...fh.map((h) => h.positionMm), ...fx.map((f) => f.positionMm!)]);
     if (segs.length) {
       const base = b.y + b.h + 4;
       const xs = (mm: number) => b.x + mm * fit.sx;
@@ -293,6 +297,44 @@ function renderPart(s: Sheet, p: PartDrawingModel) {
       const x = b.x + bd.positionMm * fit.sx;
       s.line(x, b.y - 1, x, b.y + b.h + 1, { w: 0.3, dash: [2, 1] });
       if (st.face === 0) s.text(`BEND ${r1(bd.angleDeg)}° @ ${r1(bd.positionMm)}`, x + 3.2, b.y + 1, { size: 6, rotate90: true, color: RED });
+    }
+    // Slots (elongated hole, true width / length) and notches (cut from the top edge), each with its callout.
+    for (const f of fx) {
+      const x = b.x + f.positionMm! * fit.sx;
+      if (f.kind === 'SLOT') {
+        const wdt = Math.min(Math.max((f.sizeMm ?? 14) * fit.sy, 1.4), b.h * 0.8);
+        const len = Math.max((f.lengthMm ?? (f.sizeMm ?? 14) * 2) * fit.sx, wdt + 0.6);
+        const cy = b.y + (f.gaugeMm != null && f.gaugeMm >= 0 ? f.gaugeMm : st.depthMm / 2) * fit.sy;
+        s.rect(x - len / 2 + wdt / 2, cy - wdt / 2, len - wdt, wdt, { w: 0.3 });
+        s.circle(x - len / 2 + wdt / 2, cy, wdt / 2, { w: 0.3 });
+        s.circle(x + len / 2 - wdt / 2, cy, wdt / 2, { w: 0.3 });
+        s.line(x, cy - wdt / 2 - 1, x, cy + wdt / 2 + 1, { w: 0.1 });
+      } else {
+        const nw = Math.max((f.lengthMm ?? 20) * fit.sx, 1.6);
+        const nd = Math.min(Math.max((f.sizeMm ?? 10) * fit.sy, 1.2), b.h * 0.6);
+        s.poly([[x - nw / 2, b.y + b.h], [x + nw / 2, b.y + b.h], [x + nw / 2, b.y + b.h - nd], [x - nw / 2, b.y + b.h - nd]], { fill: WHITE, w: 0.3 });
+      }
+      s.text(featureLabel(f), x + 1.5, b.y - 2.2, { size: 6, bold: true, color: f.toConfirm ? RED : undefined, maxWidth: 60 });
+    }
+    // Welds: weld symbol (arrow + reference line + fillet triangle) below the strip with size / length / pitch.
+    for (const [k, f] of (p.features ?? []).filter((x) => x.kind === 'WELD' && faceIndex(x.face ?? null, fit.strips.length) === st.face).entries()) {
+      const x = b.x + (f.positionMm != null ? f.positionMm : (L ?? 0) / 2) * fit.sx;
+      const ry = b.y - 7 - k * 6;
+      s.line(x, b.y, x + 5, ry, { w: 0.2 });
+      s.line(x + 5, ry, x + 30, ry, { w: 0.2 });
+      s.poly([[x + 8, ry], [x + 11, ry], [x + 8, ry - 3]], { w: 0.25 });
+      s.text(featureLabel(f), x + 12, ry + 0.8, { size: 6, bold: true, color: f.toConfirm ? RED : undefined, maxWidth: 90 });
+    }
+    // Marking (hard-stamp): the part no. / mark in the clearest stretch of face A, kept off holes, slots and bends.
+    if (st.face === 0) {
+      const spot = markingSpot(L, [...(holes ?? []).map((h) => h.positionMm), ...(p.features ?? []).filter((f) => f.positionMm != null).map((f) => f.positionMm!), ...(p.bends ?? []).map((bd) => bd.positionMm)]);
+      const txt = `${p.partCode && p.partCode !== p.mark ? `${p.partCode} ` : ''}${p.mark}`;
+      const x = spot != null ? b.x + spot * fit.sx : b.x + b.w / 2;
+      const tw = s.textWidth(txt, 7, true) + 3;
+      const bh = Math.min(4.2, b.h * 0.7);
+      s.rect(x - tw / 2, b.y + (b.h - bh) / 2, tw, bh, { w: 0.25, fill: WHITE });
+      s.text(txt, x, b.y + b.h / 2 - 1.1, { size: 7, bold: true, align: 'center' });
+      s.text(`STAMP MARK HERE${spot != null ? ` (@ ${r1(spot)} from A)` : ''}`, x, b.y + b.h + (b.h > 8 ? 1.5 : 9), { size: 5.5, align: 'center', color: GREY });
     }
   }
   if (holes === null) {
@@ -323,6 +365,9 @@ function renderPart(s: Sheet, p: PartDrawingModel) {
     ['Unit weight', p.unitWtKg != null ? `${p.unitWtKg} kg / pc` : '–'],
     ['Holes', holeSummary],
     ['Bends', p.bends === undefined || p.bends === null ? '–' : p.bends.length ? p.bends.map((b) => `${r1(b.angleDeg)}° @ ${r1(b.positionMm)}`).join(', ') : 'none'],
+    ['Slots / notches', (p.features ?? []).filter((f) => f.kind !== 'WELD').map(featureLabel).join(', ') || (p.features ? 'none' : '–')],
+    ['Welds', (p.features ?? []).filter((f) => f.kind === 'WELD').map(featureLabel).join(', ') || (p.features ? 'none' : '–')],
+    ['Marking', `hard-stamp ${p.partCode && p.partCode !== p.mark ? `${p.partCode} / ` : ''}${p.mark} on face A (position on the view)`],
     ['Finish', p.ctx.finish],
   ];
   const d = lay.data;

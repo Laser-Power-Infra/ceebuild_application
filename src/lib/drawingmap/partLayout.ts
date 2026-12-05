@@ -255,3 +255,50 @@ export function faceIndex(face: string | number | null | undefined, faces: numbe
   if (faces > 1 && /\b(B|LEG\s*B|FLANGE|2)\b/.test(s)) return 1;
   return 0;
 }
+
+/**
+ * Production-drawing features other than holes / bends (Puja 05-12-2026: "they are basically production drawings,
+ * not simply part drawings" – every slot, notch and weld drawn and dimensioned, with the part's marking).
+ */
+export interface PartFeature {
+  kind: 'SLOT' | 'NOTCH' | 'WELD';
+  /** From end A along the member, mm; null = not given (weld: along the full joint). */
+  positionMm: number | null;
+  /** Slot width (dia) / notch depth, mm. */
+  sizeMm?: number | null;
+  /** Slot length / notch width / weld length, mm. */
+  lengthMm?: number | null;
+  gaugeMm?: number | null;
+  face?: number | string | null;
+  weldType?: string | null;
+  weldPitchMm?: number | null;
+  note?: string | null;
+  toConfirm?: boolean;
+}
+
+/** Short callout of a feature, e.g. "SLOT 18 x 40", "NOTCH 20 x 30", "FILLET 6 x 50 @ 150". */
+export function featureLabel(f: PartFeature): string {
+  const n = (v: number | null | undefined) => (v == null ? '?' : fmt(v));
+  const tbc = f.toConfirm ? ' (TBC)' : '';
+  if (f.kind === 'SLOT') return `SLOT ${n(f.sizeMm)} x ${n(f.lengthMm)}${tbc}`;
+  if (f.kind === 'NOTCH') return `NOTCH${f.sizeMm || f.lengthMm ? ` ${n(f.sizeMm)} x ${n(f.lengthMm)}` : ''}${f.note ? ` – ${f.note}` : ''}${tbc}`;
+  return `${String(f.weldType || 'FILLET').toUpperCase()} WELD ${n(f.sizeMm)}${f.lengthMm ? ` x ${n(f.lengthMm)}` : ''}${f.weldPitchMm ? ` @ ${n(f.weldPitchMm)} c/c` : ''}${f.note ? ` – ${f.note}` : ''}${tbc}`;
+}
+
+/** Shop operation lines for the features (added to the drawing's OPERATIONS list). */
+export function featureOps(fs: PartFeature[]): string[] {
+  const at = (f: PartFeature) => (f.positionMm != null ? ` at ${fmt(f.positionMm)} mm from end A` : '');
+  return fs.map((f) => (f.kind === 'WELD' ? `Weld: ${featureLabel(f)}${at(f)}` : `${f.kind === 'SLOT' ? 'Punch / cut' : 'Cut'} ${featureLabel(f)}${at(f)}`));
+}
+
+/**
+ * Where the mark is hard-stamped: the middle of the longest clear stretch between the ends and every hole / slot /
+ * notch / bend position (keeps the stamp off the features). null when the length is not known.
+ */
+export function markingSpot(lengthMm: number | null, featurePositionsMm: number[]): number | null {
+  if (!lengthMm || lengthMm <= 0) return null;
+  const ps = [0, ...featurePositionsMm.filter((p) => Number.isFinite(p) && p > 0 && p < lengthMm), lengthMm].sort((a, b) => a - b);
+  let best = { from: 0, gap: -1 };
+  for (let i = 1; i < ps.length; i++) if (ps[i] - ps[i - 1] > best.gap) best = { from: ps[i - 1], gap: ps[i] - ps[i - 1] };
+  return round1(best.from + best.gap / 2);
+}
