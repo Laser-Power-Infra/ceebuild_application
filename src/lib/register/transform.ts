@@ -125,7 +125,7 @@ const ROUTE_WORDS: [RegExp, string][] = [
   [/^HIT ?BEND/, 'HIT_BENDING'],
   [/^CUT/, 'CUTTING'], [/^PUNCH/, 'PUNCHING'], [/^(BEND|BEDING)/, 'BENDING'], [/^WELD/, 'WELDING'], [/^NOTCH/, 'NOTCHING'],
   [/^(MARK|STAMP)/, 'MARKING'], [/^(THREAD|THEARED)/, 'THREADING'], [/^DRILL/, 'DRILLING'], [/^PACK/, 'PACKING'],
-  [/^(ANL|ANNEAL|HT$|HEAT)/, 'ANNEALING'], [/^(GAL|GI$)/, 'GALVANISING'], [/^SEGREG/, 'SEGREGATION'], [/^SALE/, 'SALE'],
+  [/^(ANL|ANIL|ANNEAL|HT$|HEAT)/, 'ANNEALING'], [/^(GAL|GI$)/, 'GALVANISING'], [/^SEGREG/, 'SEGREGATION'], [/^SALE/, 'SALE'],
   [/^(BROUGHT ?OUT|BOUGHT ?OUT)/, 'BOUGHT_OUT'],
 ];
 /** INVOLVE PROCESS -> ordered steps ("Cut, Punch, Stamp, Bend, HT & Galv." -> CUTTING ... GALVANISING). */

@@ -188,7 +188,8 @@ export function d5(lines: PlanLine[], tolPct: number): DiffRow[] {
 export const MOVE_PROCESS: [RegExp, string][] = [
   [/^RE-?GI/, 'RE-GALVANISING'],
   [/^GAL/, 'GALVANISING'],
-  [/^ANIL/, 'ANIL'],
+  // "ANIL" in the old sheets = annealing (user 05-12-2026).
+  [/^ANIL/, 'ANNEALING'],
   [/^JOB/, 'JOB WORK'],
 ];
 

@@ -199,6 +199,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: 'testParams', label: 'Test parameters (chem / mech)', icon: Layers, href: '/admin/test-params', sub: 'Masters' },
       { key: 'actionPlans', label: 'Action plans (per order)', icon: Layers, href: '/action-plans', sub: 'Orders' },
       { key: 'clientReports', label: 'Client execution reports', icon: Layers, href: '/client-reports', sub: 'Orders' },
+      { key: 'orderTrace', label: 'Order trace (BOM → dispatch, supplier invoices)', icon: Layers, href: '/execution/order-trace', sub: 'Orders' },
       { key: 'part-codes', label: 'Part Codes', icon: Layers, href: '/planning/part-codes', sub: 'Masters' },
       { key: 'vendors', label: 'Vendor Master', icon: Building, href: '/admin/vendors', sub: 'Masters' },
       { key: 'customers', label: 'Customer Master', icon: Building, href: '/admin/customers', sub: 'Masters' },

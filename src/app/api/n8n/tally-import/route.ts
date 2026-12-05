@@ -39,6 +39,11 @@ export async function POST(req: Request) {
       }
     }
     const failed = results.filter((x) => 'error' in x).length;
+    // Save the reconciliation's matches in the Tally link table after a real load (display only; never blocks the import).
+    if (body?.dryRun !== true && failed < results.length) {
+      const { refreshTallyLinks } = await import('@/modules/finance/server/tallyLinks');
+      await refreshTallyLinks().catch(() => null);
+    }
     return Response.json(Array.isArray(body?.reports) ? { results } : results[0], { status: failed === results.length ? 400 : 200 });
   } catch (e) {
     if (e instanceof UserError) return Response.json({ error: e.message }, { status: 400 });

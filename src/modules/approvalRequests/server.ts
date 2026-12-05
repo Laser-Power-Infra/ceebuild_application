@@ -142,6 +142,28 @@ async function apply(type: RequestType, orderId: number | null, p: Record<string
       const { applyAllocation } = await import('@/modules/satya/server/openStock');
       return applyAllocation(oid, p, remark, admin);
     }
+    case 'ENTRY_MAPPING': {
+      // R95: the proposal (earliest due) or the pick written in the remark: "bom:<id>", "lot:<id>" or "card:<id>".
+      const pick = remark.match(/\b(bom|lot|card)\s*:\s*(\d+)/i);
+      const kind = pick ? pick[1].toLowerCase() : Number(p.lotLineId) > 0 ? 'lot' : Number(p.bomLineId) > 0 ? 'bom' : Number(p.cardLineId) > 0 ? 'card' : null;
+      const id = pick ? Number(pick[2]) : Number(kind === 'lot' ? p.lotLineId : kind === 'bom' ? p.bomLineId : p.cardLineId);
+      if (!kind || !(id > 0)) throw new UserError('No proposal: write the pick in the remark – bom:<id>, lot:<id> or card:<id> (from the options listed).');
+      const entryId = Number(p.entryId);
+      if (kind === 'lot') {
+        const { mapEntryToLot } = await import('@/modules/production/server/addlSupply');
+        return (await mapEntryToLot(entryId, id, `approved by ${admin.name}`, admin)).note;
+      }
+      const { mapManualEntry } = await import('@/modules/production/server/dailyPlan');
+      const { setMapSource } = await import('@/modules/production/server/addlSupply');
+      const r = await mapManualEntry({ entryId, ...(kind === 'bom' ? { bomLineId: id } : { cardLineId: id }) }, admin);
+      await setMapSource(entryId, `${kind} ${id} (approved by ${admin.name})`);
+      return r.note;
+    }
+    case 'INDENT_CHECK': {
+      const { issueIndent } = await import('@/modules/rm/server/indents');
+      await issueIndent(Number(p.indentId), admin, { override: `Puja approved despite the R96 check: ${remark}` });
+      return `Indent ${String(p.indentNo ?? p.indentId)} issued (R96 check overridden).`;
+    }
   }
 }
 

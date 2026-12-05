@@ -68,6 +68,8 @@ export async function getReconciliation(): Promise<ReconView> {
   const view: ReconView = { asOf, settings, loaded: { T05: loaded.T05, T06: loaded.T06, T01: loaded.T01 }, purchase: null, jobwork: null, sales: null, drill, notes: {} };
   if (!loaded.T05 && !loaded.T06 && !loaded.T01) return view;
 
+  const { tallyLinkCounts } = await import('./tallyLinks');
+  view.linkCounts = await tallyLinkCounts();
   const notes = await prisma.reconExceptionNote.findMany({ orderBy: { createdAt: 'asc' } });
   for (const n of notes) view.notes[n.exceptionKey] = { status: n.status, remark: n.remark, by: n.createdByName, at: n.createdAt.toISOString() };
 

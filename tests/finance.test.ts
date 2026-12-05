@@ -236,3 +236,15 @@ test('Tally sales vs app invoices: amount / qty beyond tolerance, missing both w
   assert.equal(r.matched, 2);
   assert.deepEqual(r.mismatches.map((m) => m.kind).sort(), ['AMOUNT_DIFF', 'NOT_IN_APP']); // 170 is younger than 15 days
 });
+
+test('Tally link table: matched sales give one link per voucher; unmatched none', () => {
+  const s = { qtyTolPct: 1, rateTolPct: 1, poWaitDays: 15, jwWaitDays: 15 } as Parameters<typeof reconcileSales>[2];
+  const r = reconcileSales(
+    [{ id: 7, orderId: 1, poNumber: 'P1', invoiceNo: 'CB/165/2026', date: '2026-11-20', amount: 1000, kg: 100 }, { id: 8, orderId: 1, poNumber: 'P1', invoiceNo: 'CB/170/2026', date: '2026-12-04', amount: 500, kg: 50 }],
+    [{ id: '91', voucherNo: 'CB-165-2026', date: '2026-11-20', party: 'X', amount: 1000, kg: 100 }],
+    s,
+    '2026-12-05',
+  );
+  assert.equal(r.links.length, 1);
+  assert.deepEqual([r.links[0].appTable, r.links[0].appId, r.links[0].tallyId, r.links[0].basis], ['invoices', '7', '91', 'invoice no.']);
+});

@@ -1,0 +1,25 @@
+{
+  "_note": "R93 short supplies (Puja 05-12-2026). One entry per shortage; the mapping-fix dry run lists further 'short supply' mails for Puja to add here. Entry mark 'mark': null = Satya to confirm (sent to Puja's list with both options).",
+  "shortages": [
+    {
+      "key": "ASSAM-CB165",
+      "order": { "poLike": "OZ26826", "invoiceNo": "CB/165/2026" },
+      "invoiceRef": "CB/165/2026",
+      "receivedAt": "Rangia store",
+      "receivedOn": "2026-11-21",
+      "cause": "WRONG_INDENT",
+      "causeNote": "Wrong indent: the mesh clamp strips were missing – 315 GI flats short",
+      "bomRev": "Rev 2 (28-11-2026)",
+      "indentNo": null,
+      "indentMissing": "Mesh clamp strips M1 / M2 (flat 75x6 x 1450) not on the indent",
+      "lines": [
+        { "markNo": "M1", "section": "FLAT 75x6", "lengthMm": 1450, "qtyShort": 225, "note": "without holes" },
+        { "markNo": "M2", "section": "FLAT 75x6", "lengthMm": 1450, "qtyShort": 90, "note": "with 4 holes" }
+      ],
+      "entries": [
+        { "entryId": 10, "mark": null, "note": "04-12-2026 Satya, 75x6 x 1450, Cropping, 28 pcs, 'verbal instruction of puja mam' – from the assigned 75x6 off-cut bars; M1 or M2 as Satya confirms" }
+      ],
+      "balanceCheck": { "poLike": "OZ26826-003", "sets": 33, "note": "Balance 33 sets already carry M1 / M2 (on hold for the hole confirmation): lot pieces are booked as <mark>/<lot no>, never against these BOM lines" }
+    }
+  ]
+}

@@ -45,6 +45,22 @@ export const RECON_KINDS: Record<ReconCheck, ReconKind[]> = {
   JOBWORK: ['JW_NO_MOVEMENT', 'MOVEMENT_NO_CHARGE', 'JW_QTY_DIFF', 'JW_RATE_DIFF', 'JW_NO_CONTRACT'],
 };
 
+/**
+ * A matched pair of an app record and a Tally voucher (user 05-12-2026: Tally link table). Saved in
+ * tally_links so each order cost line shows its voucher; Tally stays read-only and the app cost never
+ * depends on it.
+ */
+export interface ReconLink {
+  appTable: 'rm_indent_lines' | 'galv_challans' | 'outside_challans' | 'invoices';
+  appId: string;
+  tallyTable: 'tl_purchase' | 'tl_jobwork' | 'tl_sales';
+  tallyId: string;
+  voucherNo: string | null;
+  voucherDate: string | null;
+  /** How it was matched: PO ref, supplier + section, challan no., PO + party, invoice no. */
+  basis: string;
+}
+
 export interface ReconException {
   /** Stable key (for remarks): kind + the rows it is about. */
   key: string;
@@ -178,6 +194,7 @@ function weightedRate(lines: AppPoLine[]): number | null {
 
 export interface PurchaseRecon {
   exceptions: ReconException[];
+  links: ReconLink[];
   counts: { appLines: number; tallyRm: number; tallyOther: number; matchedGroups: number; waiting: number };
 }
 
@@ -225,6 +242,7 @@ export function reconcilePurchase(app: AppPoLine[], tally: TallyPurchaseRow[], s
 
   let waiting = 0;
   let matched = 0;
+  const links: ReconLink[] = [];
   const compare = (g: Group, lines: AppPoLine[], rows: TallyPurchaseRow[], section: string | null, keySuffix: string) => {
     const c: Compare = { appKg: sum(lines, (l) => l.kg), appRate: weightedRate(lines), tallyKg: rows.some((r) => r.qtyKg === null) ? null : sum(rows, (r) => r.qtyKg ?? 0), tallyAmount: sum(rows, (r) => r.amount ?? 0) };
     const refDate = lines.map((l) => l.refDate).filter((d): d is string => !!d).sort()[0] ?? null;
@@ -239,6 +257,7 @@ export function reconcilePurchase(app: AppPoLine[], tally: TallyPurchaseRow[], s
       return;
     }
     matched += 1;
+    for (const l of lines) for (const t of rows) links.push({ appTable: 'rm_indent_lines', appId: String(l.id), tallyTable: 'tl_purchase', tallyId: t.id, voucherNo: t.voucherNo, voucherDate: t.date, basis: g.ref ? 'PO ref' : 'supplier + section' });
     const tallyRate = c.tallyKg ? c.tallyAmount / c.tallyKg : null;
     if (c.tallyKg !== null && c.appKg > 0) {
       const d = diffPct(c.tallyKg, c.appKg)!;
@@ -264,7 +283,7 @@ export function reconcilePurchase(app: AppPoLine[], tally: TallyPurchaseRow[], s
       }
     } else compare(g, g.lines, g.rows, sections.length === 1 ? (g.lines[0].sectionLabel ?? sections[0]) : `${sections.length} sections`, '');
   }
-  return { exceptions: ex, counts: { appLines: app.length, tallyRm: tally.filter((t) => t.isRm).length, tallyOther, matchedGroups: matched, waiting } };
+  return { exceptions: ex, links, counts: { appLines: app.length, tallyRm: tally.filter((t) => t.isRm).length, tallyOther, matchedGroups: matched, waiting } };
 }
 
 // ---------------------------------------------------------------- job work vs movements and rate contracts
@@ -314,7 +333,7 @@ export function processKey(s: string | null | undefined): string | null {
   if (!t.trim()) return null;
   if (/GALV|HDG|ZINC|HOT\s*DIP/.test(t)) return 'GALV';
   if (/THREAD/.test(t)) return 'THREADING';
-  if (/ANNEAL/.test(t)) return 'ANNEALING';
+  if (/ANNEAL|ANIL/.test(t)) return 'ANNEALING'; // "ANIL" = annealing in the old sheets / Tally narrations
   if (/KEYWAY/.test(t)) return 'KEYWAY';
   if (/CUT|CROP|SHEAR/.test(t)) return 'CUTTING';
   if (/PUNCH|HOL|DRILL/.test(t)) return 'HOLING';
@@ -335,6 +354,7 @@ export function contractFor(lines: JobContract[], partyId: number | null, date: 
 
 export interface JobRecon {
   exceptions: ReconException[];
+  links: ReconLink[];
   counts: { moves: number; movesIn: number; tallyRows: number; matchedRows: number; waiting: number };
 }
 
@@ -399,7 +419,9 @@ export function reconcileJobwork(moves: AppJobMove[], tally: TallyJobRow[], cont
     });
   }
 
+  const links: ReconLink[] = [];
   for (const [key, g] of groups) {
+    for (const m of g.moves) for (const t of g.rows) links.push({ appTable: m.kind === 'GALV' ? 'galv_challans' : 'outside_challans', appId: m.id.replace(/^[GO]:/, ''), tallyTable: 'tl_jobwork', tallyId: t.id, voucherNo: t.voucherNo, voucherDate: t.date, basis: g.how });
     const back = g.moves.filter((m) => m.direction === 'IN');
     const basis = back.length ? back : g.moves;
     const appKg = basis.some((m) => m.kg === null) ? null : sum(basis, (m) => m.kg ?? 0);
@@ -443,7 +465,7 @@ export function reconcileJobwork(moves: AppJobMove[], tally: TallyJobRow[], cont
         ex.push({ ...base, key: `JW_RATE_DIFF:${key}`, kind: 'JW_RATE_DIFF', appQty: appKg === null ? null : r2(appKg), tallyQty: tallyKg === null ? null : r2(tallyKg), appRate: null, tallyRate: tallyKg ? r2(amount / tallyKg) : null, expected: r2(expected), charged: r2(amount), diffPct: d, message: `Charged Rs ${r2(amount)} vs contract Rs ${r2(expected)}${g.rows.length === 1 ? ` (${rateTxt})` : ''} (${d > 0 ? '+' : ''}${d} %, tolerance ${s.rateTolPct} %)` });
     }
   }
-  return { exceptions: ex, counts: { moves: moves.length, movesIn: ins.length, tallyRows: tally.length, matchedRows, waiting } };
+  return { exceptions: ex, links, counts: { moves: moves.length, movesIn: ins.length, tallyRows: tally.length, matchedRows, waiting } };
 }
 
 // ------------------------------------------------------------- Tally sales ↔ app invoices / dispatches (05-12-2026)
@@ -457,7 +479,7 @@ export interface SalesMismatch { key: string; kind: 'AMOUNT_DIFF' | 'QTY_DIFF' |
 
 const invKey = (s: string | null | undefined) => (s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 
-export function reconcileSales(app: AppInvoiceRow[], tally: TallySaleRow[], s: ReconSettingsInput, asOf: string): { matched: number; mismatches: SalesMismatch[] } {
+export function reconcileSales(app: AppInvoiceRow[], tally: TallySaleRow[], s: ReconSettingsInput, asOf: string): { matched: number; mismatches: SalesMismatch[]; links: ReconLink[] } {
   const T = new Map<string, TallySaleRow[]>();
   for (const t of tally) {
     const k = invKey(t.voucherNo);
@@ -465,6 +487,7 @@ export function reconcileSales(app: AppInvoiceRow[], tally: TallySaleRow[], s: R
   }
   const used = new Set<string>();
   const out: SalesMismatch[] = [];
+  const links: ReconLink[] = [];
   let matched = 0;
   const pct = (a: number, b: number) => (b ? Math.round(((a - b) / b) * 10000) / 100 : null);
   for (const a of app) {
@@ -477,6 +500,7 @@ export function reconcileSales(app: AppInvoiceRow[], tally: TallySaleRow[], s: R
     }
     used.add(k);
     matched++;
+    for (const t of ts) links.push({ appTable: 'invoices', appId: String(a.id), tallyTable: 'tl_sales', tallyId: t.id, voucherNo: t.voucherNo, voucherDate: t.date, basis: 'invoice no.' });
     const tAmt = ts.reduce((t, x) => t + (x.amount ?? 0), 0);
     const tKg = ts.some((x) => x.kg !== null) ? ts.reduce((t, x) => t + (x.kg ?? 0), 0) : null;
     const dA = a.amount !== null ? pct(tAmt, a.amount) : null;
@@ -489,5 +513,5 @@ export function reconcileSales(app: AppInvoiceRow[], tally: TallySaleRow[], s: R
     const t = ts[0];
     out.push({ key: `S:TL:${t.id}`, kind: 'NOT_IN_APP', invoiceNo: t.voucherNo, order: null, appAmount: null, tallyAmount: ts.reduce((x, y) => x + (y.amount ?? 0), 0), appKg: null, tallyKg: ts.some((x) => x.kg !== null) ? ts.reduce((x, y) => x + (y.kg ?? 0), 0) : null, diffPct: null, date: t.date });
   }
-  return { matched, mismatches: out.sort((a, b) => (a.date ?? '').localeCompare(b.date ?? '')) };
+  return { matched, links, mismatches: out.sort((a, b) => (a.date ?? '').localeCompare(b.date ?? '')) };
 }

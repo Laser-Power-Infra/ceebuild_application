@@ -111,7 +111,10 @@ export async function entriesWorkbook(f: ListFilters): Promise<Buffer> {
 
 /** "Other / Manual – to be mapped" entries with the card lines and BOM marks they can be mapped to. */
 export async function unmappedEntries(orderId: number | null): Promise<UnmappedEntry[]> {
-  const ents = await prisma.cardEntry.findMany({ where: { mapStatus: 'MANUAL', ...(orderId ? { orderId } : {}) }, orderBy: { id: 'asc' }, take: 300 });
+  // Entries sent to Puja ("Which order / mark?", R95 mapping fix) leave the factory screen until she decides.
+  const { entriesWithPuja } = await import('./addlSupply');
+  const withPuja = [...(await entriesWithPuja())];
+  const ents = await prisma.cardEntry.findMany({ where: { mapStatus: 'MANUAL', ...(orderId ? { orderId } : {}), ...(withPuja.length ? { id: { notIn: withPuja } } : {}) }, orderBy: { id: 'asc' }, take: 300 });
   if (!ents.length) return [];
   const orderIds = [...new Set(ents.map((e) => e.orderId).filter((x): x is number => !!x))];
   const [orders, lines] = await Promise.all([

@@ -27,6 +27,8 @@ import { routeWithSplit, sectionTotals, type RoutingConfig, type SplitConfig } f
 import { netFromStock } from '@/lib/satya/openStock';
 import { fromStockForOrder } from '@/modules/satya/server/openStock';
 import { capSectionsToMaxBar } from '@/lib/planning/indentView';
+import { checkIndent, cutsFromPatterns, type IndentMiss } from '@/lib/rm/indentCheck';
+import { isBoughtOut } from '@/lib/bom/checks';
 import { requireVendor, resolveVendorByName } from '@/modules/vendor/server/master';
 
 const sql = Prisma.sql;
@@ -204,7 +206,37 @@ async function lockIndent(tx: Tx, id: number) {
  * Issue (lock) a draft. Only one ISSUED primary indent per order: cancel the old one to re-issue.
  * A primary indent made from an older BOM upload cannot be issued.
  */
-export async function issueIndent(id: number, user: AuthUser) {
+/**
+ * R96 (Puja 05-12-2026): primary indent vs approved drawing and BOM, mark by mark (every drawing mark has a BOM line
+ * and an indent cut; qty per set × sets = BOM qty; indent pieces ≥ BOM qty less approved stock; section and length
+ * within +0 / +20 mm). Drawing marks = the latest validated / released drawing capture of the order (none = skipped, noted).
+ */
+export async function indentCheckFor(indentId: number): Promise<{ misses: IndentMiss[]; notes: string[]; indentNo: string; orderId: number } | null> {
+  const ind = await prisma.rmIndent.findUnique({ where: { id: indentId }, select: { id: true, indentNo: true, orderId: true, kind: true, bomUploadId: true, plan: true } });
+  if (!ind || ind.kind !== 'PRIMARY' || !ind.bomUploadId) return null;
+  const [pieces, caps, stock] = await Promise.all([
+    prisma.bomPiece.findMany({ where: { uploadId: ind.bomUploadId }, select: { markNo: true, sectionKey: true, lengthMm: true, qtyPerSet: true, sets: true, totalQty: true, raw: true } }),
+    prisma.drawingCapture.findMany({ where: { orderId: ind.orderId, status: { in: ['VALIDATED', 'RELEASED'] }, supersededById: null }, orderBy: { id: 'desc' }, select: { bom: true } }),
+    fromStockForOrder(prisma, ind.orderId),
+  ]);
+  const n = (d: Prisma.Decimal | null) => (d === null ? null : d.toNumber());
+  const bom = pieces.filter((p) => p.markNo?.trim()).map((p) => ({ markNo: p.markNo!.trim(), sectionKey: p.sectionKey, lengthMm: p.lengthMm, qtyPerSet: n(p.qtyPerSet), sets: n(p.sets), totalQty: n(p.totalQty), boughtOut: isBoughtOut((p.raw ?? null) as Record<string, unknown> | null) }));
+  const capLines = caps.flatMap((c) => (((c.bom as { lines?: { mark?: string; category?: string }[] } | null)?.lines ?? []).filter((l) => l.category !== 'BOUGHT_OUT').map((l) => String(l.mark ?? '').trim()).filter(Boolean)));
+  const fromStock = new Map<string, number>();
+  for (const s of stock) fromStock.set(s.markNo.toUpperCase().replace(/\s+/g, ''), (fromStock.get(s.markNo.toUpperCase().replace(/\s+/g, '')) ?? 0) + s.pcs);
+  const patterns = ((ind.plan as { patterns?: BarPattern[] } | null)?.patterns ?? []) as BarPattern[];
+  const r = checkIndent(bom, cutsFromPatterns(patterns), capLines.length ? [...new Set(capLines)] : null, fromStock);
+  return { ...r, indentNo: ind.indentNo, orderId: ind.orderId };
+}
+
+export async function issueIndent(id: number, user: AuthUser, opts: { override?: string } = {}) {
+  // R96: a miss blocks the issue and goes to Puja's approval list (Approve there issues it with the override logged).
+  const chk = await indentCheckFor(id);
+  if (chk?.misses.length && !opts.override) {
+    const { createApprovalRequest } = await import('@/modules/approvalRequests/server');
+    await createApprovalRequest({ type: 'INDENT_CHECK', orderId: chk.orderId, reason: `R96 indent check: ${chk.misses.length} miss(es) on ${chk.indentNo}`, payload: { indentId: id, indentNo: chk.indentNo, misses: chk.misses.map((m) => m.detail), notes: chk.notes } }, user).catch(() => null);
+    throw new UserError(`Indent check (R96) failed – sent to Puja for approval: ${chk.misses.slice(0, 4).map((m) => m.detail).join('; ')}${chk.misses.length > 4 ? ` … (+${chk.misses.length - 4})` : ''}`);
+  }
   return prisma.$transaction(async (tx) => {
     const ind = await lockIndent(tx, id);
     if (ind.status !== 'DRAFT') throw new UserError(`Indent ${ind.indentNo} is ${ind.status.toLowerCase()}; only drafts can be issued.`);
@@ -220,7 +252,7 @@ export async function issueIndent(id: number, user: AuthUser) {
     await tx.rmIndent.update({ where: { id }, data: { status: 'ISSUED', issuedByName: user.name, issuedAt: new Date() } });
     const issued = await tx.rmIndent.findUnique({ where: { id }, select: { plan: true, indentNo: true } });
     await reserveStockForIndent(tx, (issued?.plan as { stock?: StockUse[] } | null)?.stock, issued?.indentNo ?? String(id), user);
-    await audit(tx, user, 'rm_indents', id, 'status', 'DRAFT', 'ISSUED');
+    await audit(tx, user, 'rm_indents', id, 'status', 'DRAFT', opts.override ? `ISSUED – ${opts.override}`.slice(0, 1000) : chk?.notes.length ? `ISSUED (R96: ${chk.notes.join(' ')})` : 'ISSUED');
     return { id };
   });
 }

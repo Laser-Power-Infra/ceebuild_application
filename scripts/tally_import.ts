@@ -49,6 +49,12 @@ async function main() {
   console.log(`rows read ${res.rowsIn} | inserted ${res.inserted} | updated ${res.updated} | unchanged ${res.unchanged} | before 01-04-2025 ${res.skippedBeforeFrom} | rejected ${res.rejected}`);
   if (dryRun) console.log(`would load ${res.rowsIn - res.skippedBeforeFrom - res.rejected} rows`);
   for (const e of res.errors.slice(0, 30)) console.log(`  row ${e.row}: ${e.error}`);
+  if (!dryRun) {
+    // Tally link table: save the reconciliation's matches so order cost lines show their voucher.
+    const { refreshTallyLinks } = await import('../src/modules/finance/server/tallyLinks');
+    const l = await refreshTallyLinks().catch((e: Error) => ({ error: e.message }));
+    console.log('error' in l ? `tally links: ${l.error}` : `tally links: ${l.saved} new, ${l.seen} already saved`);
+  }
   process.exit(0);
 }
 

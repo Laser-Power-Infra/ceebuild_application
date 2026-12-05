@@ -4,7 +4,8 @@ import { Fragment, useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { fieldCls } from '@/components/Modal';
 import { Button } from '@/components/ui/button';
-import { reconNoteAction, reconSettingsAction, reconciliationAction } from '@/app/actions/finance';
+import { reconNoteAction, reconSettingsAction, reconciliationAction, tallyLinkDecideAction, tallyLinksListAction, tallyLinksRefreshAction } from '@/app/actions/finance';
+import type { TallyLinkRow } from '../server/tallyLinks';
 import { RECON_KIND_LABEL, RECON_KINDS, type ReconCheck, type ReconException, type ReconKind } from '@/lib/finance/reconcile';
 import { Card } from '@/modules/rm/ui/parts';
 import type { ReconView } from '../types';
@@ -47,6 +48,7 @@ export function ReconciliationPage({ isAdmin }: { isAdmin: boolean }) {
         <>
           <CheckSection check="PURCHASE" d={d} loaded={d.loaded.T05} report="T05" onChanged={load} onError={setError} />
           <CheckSection check="JOBWORK" d={d} loaded={d.loaded.T06} report="T06" onChanged={load} onError={setError} />
+          <TallyLinks d={d} isAdmin={isAdmin} onError={setError} />
           {/* Tally mismatch – sales vs app invoices / dispatches (user 05-12-2026, read only). */}
           <Card title={`Tally mismatch – sales vs invoices / dispatches${d.sales ? ` · ${d.sales.mismatches.length} (matched ${d.sales.matched})` : ''}`}>
             {!d.loaded.T01 ? (
@@ -235,5 +237,76 @@ function Drill({ e, d, check, onChanged, onError }: { e: ReconException; d: Reco
         <Button type="submit" variant="outline">{isExplained ? 'Re-open' : 'Mark explained'}</Button>
       </form>
     </div>
+  );
+}
+
+const APP_LABEL: Record<string, string> = { rm_indent_lines: 'Indent / PO line', galv_challans: 'Galv challan', outside_challans: 'Job-work challan', invoices: 'Invoice' };
+
+/** Tally link table (user 05-12-2026): the voucher each app record was matched to – saved, shown on the order cost lines; Admin confirms / rejects. */
+function TallyLinks({ d, isAdmin, onError }: { d: ReconView; isAdmin: boolean; onError: (e: string) => void }) {
+  const [rows, setRows] = useState<TallyLinkRow[] | null>(null);
+  const [status, setStatus] = useState('AUTO');
+  const [msg, setMsg] = useState('');
+  const [why, setWhy] = useState<Record<number, string>>({});
+  const list = useCallback(async (st: string) => {
+    const r = await tallyLinksListAction(st);
+    if (r.success) setRows(r.data ?? []);
+    else onError(r.error);
+  }, [onError]);
+  useEffect(() => {
+    void list(status);
+  }, [list, status]);
+  const c = d.linkCounts;
+  const save = async () => {
+    const r = await tallyLinksRefreshAction();
+    if (!r.success) return onError(r.error);
+    setMsg('error' in r.data ? r.data.error : `Saved ${r.data.saved} new match(es); ${r.data.seen} already saved.`);
+    void list(status);
+  };
+  const decide = async (id: number, decision: 'CONFIRMED' | 'REJECTED') => {
+    const r = await tallyLinkDecideAction(id, decision, why[id] ?? '');
+    if (!r.success) return onError(r.error);
+    void list(status);
+  };
+  return (
+    <Card title={`Tally link table – matched vouchers${c ? ` · auto ${c.AUTO ?? 0}, confirmed ${c.CONFIRMED ?? 0}, rejected ${c.REJECTED ?? 0}` : ' · not set up on the server yet'}`}>
+      <p className="mb-2 text-xs text-slate-600">Each match found above is saved here so the order cost lines show their Tally voucher. Read only towards Tally: the app cost never comes from Tally. Saved also after every Tally import. A rejected match is never linked again.</p>
+      <div className="mb-2 flex flex-wrap items-center gap-2 text-sm">
+        <Button type="button" size="sm" onClick={save}>Save matched vouchers</Button>
+        {(['AUTO', 'CONFIRMED', 'REJECTED'] as const).map((s) => (
+          <button key={s} type="button" onClick={() => setStatus(s)} className={`rounded border px-2 py-0.5 text-xs ${status === s ? 'border-slate-700 bg-slate-800 text-white' : 'border-slate-300'}`}>{s === 'AUTO' ? 'Auto (to confirm)' : s === 'CONFIRMED' ? 'Confirmed' : 'Rejected'}</button>
+        ))}
+        {msg && <span className="text-xs text-slate-700">{msg}</span>}
+      </div>
+      {rows === null ? <p className="text-sm text-slate-500">Loading…</p> : !rows.length ? <p className="text-sm text-slate-500">None.</p> : (
+        <div className="max-h-96 overflow-auto">
+          <table className="w-full text-xs">
+            <thead><tr className="text-left text-slate-500"><th className="p-1">App record</th><th className="p-1">Tally voucher</th><th className="p-1">Date</th><th className="p-1">Matched by</th><th className="p-1">Status</th>{isAdmin && <th className="p-1" />}</tr></thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.id} className="border-t border-slate-100">
+                  <td className="p-1">{APP_LABEL[r.appTable] ?? r.appTable} #{r.appId}</td>
+                  <td className="p-1">{r.voucherNo ?? '–'} <span className="text-slate-400">({r.tallyTable})</span></td>
+                  <td className="p-1">{r.voucherDate ?? '–'}</td>
+                  <td className="p-1">{r.basis ?? '–'}</td>
+                  <td className="p-1">{r.status}{r.decidedBy ? ` · ${r.decidedBy}` : ''}{r.remark ? ` – ${r.remark}` : ''}</td>
+                  {isAdmin && (
+                    <td className="p-1 whitespace-nowrap">
+                      {r.status !== 'CONFIRMED' && <Button type="button" size="sm" variant="outline" onClick={() => decide(r.id, 'CONFIRMED')}>Confirm</Button>}{' '}
+                      {r.status !== 'REJECTED' && (
+                        <>
+                          <input className={`${fieldCls} w-32`} placeholder="reason to reject" value={why[r.id] ?? ''} onChange={(e) => setWhy({ ...why, [r.id]: e.target.value })} />{' '}
+                          <Button type="button" size="sm" variant="outline" onClick={() => decide(r.id, 'REJECTED')}>Reject</Button>
+                        </>
+                      )}
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Card>
   );
 }

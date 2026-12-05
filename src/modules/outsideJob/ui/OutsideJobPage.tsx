@@ -14,6 +14,7 @@ import {
   updateOutsideCardAction,
 } from '@/app/actions/outsideJob';
 import { AddEntryDialog } from '@/components/hub/AddEntryDialog';
+import { CopiesCell } from '@/modules/registers/ui/CopyUpload';
 import { MaterialPicker, type PickRow } from '@/components/hub/MaterialPicker';
 import type { ChallanView, MarkOutsideRow, OutsideCardView, PartyBalance, ProcessRow } from '../types';
 
@@ -240,7 +241,7 @@ export function OutsideJobPage({ canEdit, admin }: { canEdit: boolean; admin: bo
 
       {tab === 'new' && ov && <NewCard ov={ov} run={run} busy={busy} canEdit={canEdit} />}
       {tab === 'marks' && ov && <MarksTab orders={ov.orders} canEdit={canEdit} />}
-      {tab === 'challans' && <ChallansTab />}
+      {tab === 'challans' && <ChallansTab canEdit={canEdit} />}
       {tab === 'master' && ov && admin && <MasterTab ov={ov} run={run} />}
     </div>
   );
@@ -379,13 +380,13 @@ function MarksTab({ orders, canEdit }: { orders: { id: number; poNumber: string 
   );
 }
 
-function ChallansTab() {
+function ChallansTab({ canEdit }: { canEdit: boolean }) {
   const [rows, setRows] = useState<ChallanView[]>([]);
   useEffect(() => void outsideChallansAction('').then((r) => r.success && setRows(r.data)), []);
   return (
     <table className="w-full border-collapse bg-white">
       <thead>
-        <tr>{['Challan', 'Date', 'Kind', 'Out / in', 'Party', 'Lines', 'By'].map((h) => <th key={h} className={th}>{h}</th>)}</tr>
+        <tr>{['Challan', 'Date', 'Kind', 'Out / in', 'Party', 'Lines', 'By', 'Copies (OCR)'].map((h) => <th key={h} className={th}>{h}</th>)}</tr>
       </thead>
       <tbody>
         {rows.map((c) => (
@@ -397,6 +398,8 @@ function ChallansTab() {
             <td className={td}>{c.partyName}{c.partyRef ? ` (${c.partyRef})` : ''}</td>
             <td className={td}>{c.lines.map((l, k) => <div key={k}>{l.cardNo ? `${l.cardNo} ` : ''}{l.description} × {l.qty}</div>)}</td>
             <td className={td}>{c.createdBy}</td>
+            {/* Annealing / threading challan copies, out and party's return (user 05-12-2026: "ANIL in / out" = annealing). */}
+            <td className={td}><CopiesCell register="outside" entryId={c.id} canAttach={canEdit} /></td>
           </tr>
         ))}
       </tbody>

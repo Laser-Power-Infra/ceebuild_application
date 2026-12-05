@@ -1,10 +1,10 @@
-# Applying the 10 pending migrations (04–05 Dec 2026) – steps for Niloy
+# Applying the 13 pending migrations (04–05 Dec 2026) – steps for Niloy
 
 Run these **on the server** (192.168.1.190), in the project folder that has the `.env` with `DATABASE_URL`.
 Never type the connection string or password on the command line – the commands below read it from `.env`.
 Do it when nobody is entering data (lunch or after 18:00).
 
-The 10 migrations (applied in this order by `prisma migrate deploy`):
+The 13 migrations (applied in this order by `prisma migrate deploy`):
 
 | # | Migration | What it does |
 |---|---|---|
@@ -18,6 +18,9 @@ The 10 migrations (applied in this order by `prisma migrate deploy`):
 | 8 | `20261205170000_zinc_receipts` | new table `zinc_receipts` (zinc bought / received into stock) |
 | 9 | `20261205180000_order_actions` | new table `order_actions` (action plan per order) |
 | 10 | `20261205190000_client_reports` | new tables `client_report_orders` (on / off and first-mail approval per order), `client_report_links` (portal links), `client_report_log` (send log) |
+| 11 | `20261205200000_mapping_fix_additional_supply` | new tables `additional_supply_lots`, `additional_supply_lot_lines`, `additional_supply_cost_lines`; adds `production_entry.addl_lot_line_id`, `production_entry.map_source` |
+| 12 | `20261205210000_tally_links` | new table `tally_links` (Tally voucher matched to each indent line / challan / invoice) |
+| 13 | `20261205220000_dispatch_docs` | adds `ref_table`, `ref_id`, `file_hash`, `ai_extract`, `ai_model` to `order_documents`; new tables `dispatch_section_lines`, `supplied_trace` |
 
 `prisma migrate deploy` also applies any older migration not yet applied (for example `20261204130000_puja_decisions_04_12`) – step 2a shows the list before anything runs.
 
@@ -51,7 +54,7 @@ a) See what is pending (changes nothing):
 npx prisma migrate status
 ```
 
-It lists the migrations not yet applied – expect the 10 above (and possibly older ones).
+It lists the migrations not yet applied – expect the 13 above (and possibly older ones).
 
 b) Apply:
 
@@ -83,6 +86,8 @@ psql "$DATABASE_URL" -c "SELECT kind, param, status FROM test_param_master ORDER
 psql "$DATABASE_URL" -c "SELECT count(*) FROM orders WHERE qap_accepts_mill_tc;"
 psql "$DATABASE_URL" -c "SELECT count(*) FROM zinc_receipts;"                           # 0, no error
 psql "$DATABASE_URL" -c "SELECT count(*) FROM order_actions;"                           # 0, no error
+psql "$DATABASE_URL" -c "SELECT count(*) FROM additional_supply_lots;"                   # 0, no error
+psql "$DATABASE_URL" -c "SELECT count(*) FROM tally_links;"                              # 0, no error
 ```
 
 Then open the app: Factory entry → Summary, Inspection → Chemical tests, Galvanising → challans (zinc norm
@@ -90,6 +95,17 @@ master shows Sinha / Pending), Attendance, Action plans, Client execution report
 
 If `galv_zinc_norms` shows `party_id` empty, Sinha is not in the vendor master as a GALVANISER – tell
 Minmoy; the rows stay PENDING and nothing breaks.
+
+### After the migrations – two dry runs to send to Puja (they write nothing)
+
+```bash
+node --env-file=.env --conditions=react-server --import tsx scripts/load_oldstock_cut_0112.ts      # -> scratch/oldstock_cut_0112_dryrun.xlsx
+node --env-file=.env --conditions=react-server --import tsx scripts/mapping_fix.ts                 # -> reports/mapping-fix-<date>.xlsx
+node --env-file=.env --conditions=react-server --import tsx scripts/backfill_supplied.ts           # -> reports/supplied-backfill-<date>.xlsx (last 2 years)
+```
+
+Send the three files to Puja. Run them with `--apply --by <your admin username>` **only after she approves**, after a fresh backup (step 1).
+Order: old-stock loader first (its lines are locked and the mapping fix skips them), then the mapping fix, then the supplied backfill.
 
 ## 4. If anything fails – roll back from the backup
 
@@ -102,7 +118,7 @@ Minmoy; the rows stay PENDING and nothing breaks.
    ```
 
    (If you opened a new terminal, `STAMP` is gone – use the full file name from `ls backups/`.)
-3. Check: `npx prisma migrate status` now shows the 10 as not applied again.
+3. Check: `npx prisma migrate status` now shows the 13 as not applied again.
 4. Start the app: `docker start <container>`.
 5. Send Minmoy the error text printed by `prisma migrate deploy` (it names the migration and the SQL line).
    Do not try again until it is fixed.

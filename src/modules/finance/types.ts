@@ -167,7 +167,9 @@ export interface ReconView {
   purchase: PurchaseRecon | null;
   jobwork: JobRecon | null;
   /** Tally sales vs app invoices / dispatches (user 05-12-2026; read only). */
-  sales?: { matched: number; mismatches: import('@/lib/finance/reconcile').SalesMismatch[] } | null;
+  sales?: { matched: number; mismatches: import('@/lib/finance/reconcile').SalesMismatch[]; links?: import('@/lib/finance/reconcile').ReconLink[] } | null;
+  /** Saved Tally links by status (null = table not set up yet). */
+  linkCounts?: Record<string, number> | null;
   /** Keys: "A:<indent line id>" / "A:G:<id>" / "A:O:<id>" / "T:<tl table>:<id>". */
   drill: Record<string, ReconDrill>;
   /** Latest remark per exception key. */

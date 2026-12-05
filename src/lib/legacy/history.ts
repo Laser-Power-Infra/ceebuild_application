@@ -72,8 +72,9 @@ export function moveType(purpose: string): { type: MoveType; process: string | n
     [/^RE-?GI IN$/, 'RE-GI IN', 'RE-GALVANISING', 'IN'],
     [/^GAL OUT$/, 'GAL OUT', 'GALVANISING', 'OUT'],
     [/^GAL IN$/, 'GAL IN', 'GALVANISING', 'IN'],
-    [/^ANIL OUT$/, 'ANIL OUT', 'ANIL', 'OUT'],
-    [/^ANIL IN$/, 'ANIL IN', 'ANIL', 'IN'],
+    // "ANIL" in the old sheets = annealing (user 05-12-2026).
+    [/^ANIL OUT$/, 'ANIL OUT', 'ANNEALING', 'OUT'],
+    [/^ANIL IN$/, 'ANIL IN', 'ANNEALING', 'IN'],
     [/^JOB OUT$/, 'JOB OUT', 'JOB WORK', 'OUT'],
     [/^JOB IN$/, 'JOB IN', 'JOB WORK', 'IN'],
     [/^SEGREGATION$/, 'SEGREGATION', null, null],

@@ -71,3 +71,6 @@ config/users.json
 backups/
 docs/m14-rev2-reference/pbi-*/
 docker-compose.envprod.yml
+
+# mapping-fix / loader reports (business data, not in git)
+/reports/

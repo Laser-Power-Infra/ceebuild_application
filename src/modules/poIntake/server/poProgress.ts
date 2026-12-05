@@ -10,6 +10,7 @@ import { getPlanSettings } from '@/modules/settings/server';
 import { orderedRatesBySection } from '@/lib/planning/indentView';
 import { ORDER_STATS, STATUS_SQL } from '@/modules/orders/server/query';
 import { REWORK_COST_LABELS, type ReworkCostKind } from '@/modules/rework/types';
+import { vouchersFor } from '@/modules/finance/server/tallyLinks';
 
 // Live cost progress / interest / net profit per PO (Puja 28-11-2026). Reads the entries of each
 // order and hands them to the pure calculator (src/lib/costing/poProgress.ts). Nothing is stored:
@@ -81,8 +82,8 @@ async function costingFacts(itemIdsByOrder: Map<number, number[]>): Promise<Map<
 }
 
 /** Everything the calculator needs for a set of orders, in a fixed number of queries. */
-async function loadInputs(orderIds: number[]): Promise<Map<number, { order: { orderId: number; poNumber: string; client: string | null }; input: PoProgressInput }>> {
-  const out = new Map<number, { order: { orderId: number; poNumber: string; client: string | null }; input: PoProgressInput }>();
+async function loadInputs(orderIds: number[]): Promise<Map<number, { order: { orderId: number; poNumber: string; client: string | null }; input: PoProgressInput; tally: Map<string, string> }>> {
+  const out = new Map<number, { order: { orderId: number; poNumber: string; client: string | null }; input: PoProgressInput; tally: Map<string, string> }>();
   if (!orderIds.length) return out;
   const where = { orderId: { in: orderIds } };
   const [orders, sections, rates, settings, uploads] = await Promise.all([
@@ -105,14 +106,14 @@ async function loadInputs(orderIds: number[]): Promise<Map<number, { order: { or
     prisma.bomPiece.findMany({ where: { uploadId: { in: uploadIds } }, select: { orderId: true, sectionKey: true, markNo: true, totalQty: true, totalWtKg: true } }),
     prisma.rmReceiptLot.findMany({
       where: { receipt: { orderId: { in: orderIds } } },
-      select: { id: true, sectionKey: true, decision: true, wtKg: true, measuredLengthMm: true, nos: true, debitAmount: true, receipt: { select: { orderId: true, receiptNo: true, receiptDate: true, invoiceRate: true } } },
+      select: { id: true, sectionKey: true, decision: true, wtKg: true, measuredLengthMm: true, nos: true, debitAmount: true, receipt: { select: { orderId: true, receiptNo: true, receiptDate: true, invoiceRate: true, indentId: true } } },
     }),
     prisma.productionJobBooking.findMany({
       where: { barsPulled: { gt: 0 }, jobLine: { job: { orderId: { in: orderIds }, sourceType: 'STOCK' } } },
       select: { id: true, entryDate: true, barsPulled: true, jobLine: { select: { job: { select: { orderId: true, jobNo: true, sectionKey: true, barLengthMm: true } } } } },
     }),
     prisma.productionEntry.findMany({ where: { ...where, operation: { in: CUT_OPS } }, select: { id: true, orderId: true, entryDate: true, markNo: true, pieces: true } }),
-    prisma.galvChallan.findMany({ where, select: { orderId: true, challanNo: true, direction: true, challanDate: true, blackWtKg: true, galvWtKg: true, lines: { select: { markNo: true, pieces: true } } } }),
+    prisma.galvChallan.findMany({ where, select: { id: true, orderId: true, challanNo: true, direction: true, challanDate: true, blackWtKg: true, galvWtKg: true, lines: { select: { markNo: true, pieces: true } } } }),
     prisma.dispatch.findMany({ where, select: { id: true, orderId: true, dispatchDate: true, wtKg: true, invoiceNo: true } }),
     prisma.invoice.findMany({ where, select: { orderId: true, invoiceNo: true, invoiceDate: true, taxableAmount: true, totalAmount: true, wtKg: true } }),
     // Indent lines with an ordered rate ("Ordered to", Puja 28-11): their rate is the RM cost.
@@ -136,7 +137,7 @@ async function loadInputs(orderIds: number[]): Promise<Map<number, { order: { or
   const sectionKgm = Object.fromEntries(sections.map((s) => [s.sectionKey, s.kgPerM.toNumber()]));
   // Outside job work sent (OUT challan lines on cards of these orders) at the vendor rate contract (KG / PIECE).
   const [jwLines, contracts] = await Promise.all([
-    prisma.outsideChallanLine.findMany({ where: { challan: { direction: 'OUT' }, card: { orderId: { in: orderIds } } }, select: { id: true, qty: true, weightKg: true, challan: { select: { challanNo: true, challanDate: true, partyId: true, partyName: true } }, card: { select: { orderId: true, process: true, unitWtKg: true, markNo: true } } } }).catch(() => []),
+    prisma.outsideChallanLine.findMany({ where: { challan: { direction: 'OUT' }, card: { orderId: { in: orderIds } } }, select: { id: true, qty: true, weightKg: true, challan: { select: { id: true, challanNo: true, challanDate: true, partyId: true, partyName: true } }, card: { select: { orderId: true, process: true, unitWtKg: true, markNo: true } } } }).catch(() => []),
     prisma.vendorRateContract.findMany({ select: { partyId: true, process: true, rateBasis: true, rate: true, effectiveFrom: true, validTo: true } }).catch(() => []),
   ]);
   const jobWork = jwLines.filter((l) => l.card).map((l) => {
@@ -146,8 +147,23 @@ async function loadInputs(orderIds: number[]): Promise<Map<number, { order: { or
       .filter((x) => x.partyId === l.challan.partyId && (!x.process || !l.card!.process || x.process.toUpperCase() === l.card!.process.toUpperCase()) && ymd(x.effectiveFrom)! <= d && (!x.validTo || ymd(x.validTo)! >= d))
       .sort((a, b) => b.effectiveFrom.getTime() - a.effectiveFrom.getTime())[0];
     const amount = !c ? null : c.rateBasis === 'PIECE' ? l.qty * c.rate.toNumber() : c.rateBasis === 'KG' ? kg * c.rate.toNumber() : null;
-    return { orderId: l.card!.orderId, ref: `Job-work challan ${l.challan.challanNo} (${l.card!.markNo} x ${l.qty})`, date: d, kg, amount, note: c ? `${l.challan.partyName ?? ''} contract ${c.rateBasis} Rs ${c.rate.toNumber()}` : `no rate contract for ${l.challan.partyName ?? 'the party'} – cost 0` };
+    return { challanId: l.challan.id, orderId: l.card!.orderId, ref: `Job-work challan ${l.challan.challanNo} (${l.card!.markNo} x ${l.qty})`, date: d, kg, amount, note: c ? `${l.challan.partyName ?? ''} contract ${c.rateBasis} Rs ${c.rate.toNumber()}` : `no rate contract for ${l.challan.partyName ?? 'the party'} – cost 0` };
   });
+
+  // Tally voucher of each cost line (tally_links, user 05-12-2026): shown on the line only – the cost never comes from Tally.
+  const receiptIndentIds = [...new Set(lots.map((l) => l.receipt.indentId).filter((x): x is number => !!x))];
+  const indentLines = receiptIndentIds.length ? await prisma.rmIndentLine.findMany({ where: { indentId: { in: receiptIndentIds } }, select: { id: true, indentId: true, sectionKey: true } }) : [];
+  const vouchers = await vouchersFor([
+    ...indentLines.map((l) => ({ appTable: 'rm_indent_lines', appId: String(l.id) })),
+    ...challans.map((c) => ({ appTable: 'galv_challans', appId: String(c.id) })),
+    ...[...new Set(jobWork.map((j) => j.challanId))].map((id) => ({ appTable: 'outside_challans', appId: String(id) })),
+  ]);
+  // Additional-supply lots (R93): their loss lines are booked to the original order (guarded until the migration runs).
+  const addlCosts = await prisma
+    .$queryRaw<{ id: number; order_id: number; lot_no: string; head: string; amount: number | null; note: string | null; created_at: Date }[]>(
+      sql`SELECT c.id, l.order_id, l.lot_no, c.head, c.amount::float AS amount, c.note, c.created_at FROM additional_supply_cost_lines c JOIN additional_supply_lots l ON l.id = c.lot_id WHERE l.order_id IN (${Prisma.join(orderIds)})`,
+    )
+    .catch(() => []);
 
   // Items quoted for each order: PO lines' quoted item, else the order lines' docket items.
   const itemIdsByOrder = new Map<number, number[]>();
@@ -192,7 +208,21 @@ async function loadInputs(orderIds: number[]): Promise<Map<number, { order: { or
     const gst = dec(o.gstPct) ?? 18;
     const fallbackPoValue = dec(o.basicValue) ?? (o.lines.reduce((a, l) => a + (toNum(l.qty) ?? 0) * (toNum(l.price) ?? 0), 0) || (dec(o.contractValue) ?? null));
 
+    const tally = new Map<string, string>();
+    for (const l of lots.filter((x) => x.receipt.orderId === o.id && x.receipt.indentId)) {
+      const t = indentLines.filter((il) => il.indentId === l.receipt.indentId && il.sectionKey === l.sectionKey).map((il) => vouchers.get(`rm_indent_lines:${il.id}`)).filter(Boolean);
+      if (t.length) tally.set(`Receipt ${l.receipt.receiptNo} lot #${l.id}`, [...new Set(t)].join(', '));
+    }
+    for (const c of challans.filter((x) => x.orderId === o.id)) {
+      const t = vouchers.get(`galv_challans:${c.id}`);
+      if (t) tally.set(`Galv challan ${c.challanNo} (${c.direction === 'OUT' ? 'OUT' : 'IN'})`, t);
+    }
+    for (const j of jobWork.filter((x) => x.orderId === o.id)) {
+      const t = vouchers.get(`outside_challans:${j.challanId}`);
+      if (t) tally.set(j.ref, t);
+    }
     out.set(o.id, {
+      tally,
       order: { orderId: o.id, poNumber: o.poNumber, client: o.client || o.docket.partyName },
       input: {
         asOf,
@@ -246,11 +276,18 @@ async function loadInputs(orderIds: number[]): Promise<Map<number, { order: { or
         reworkCosts: reworkCosts
           .filter((c) => c.rework.parentOrderId === o.id)
           .map((c) => ({ ref: `Rework ${c.rework.reworkNo}: ${REWORK_COST_LABELS[c.kind as ReworkCostKind] ?? c.kind}${c.ref ? ` (${c.ref})` : ''} #${c.id}`, date: ymd(c.costDate), amount: c.amount.toNumber(), note: c.note }))
-          .concat(reworkItemCosts.filter((c) => c.item.orderId === o.id).map((c) => ({ ref: `Rework item ${c.item.itemNo}: ${c.head} #${c.id}`, date: ymd(c.costDate), amount: c.amount.toNumber(), note: c.note }))),
+          .concat(reworkItemCosts.filter((c) => c.item.orderId === o.id).map((c) => ({ ref: `Rework item ${c.item.itemNo}: ${c.head} #${c.id}`, date: ymd(c.costDate), amount: c.amount.toNumber(), note: c.note })))
+          .concat(addlCosts.filter((c) => c.order_id === o.id && c.amount !== null).map((c) => ({ ref: `Additional supply ${c.lot_no} (loss): ${c.head} #${c.id}`, date: ymd(c.created_at), amount: c.amount!, note: c.note }))),
       },
     });
   }
   return out;
+}
+
+/** Tally voucher added to the note of each matched cost line (display only). */
+function withTally(r: PoProgressResult, tally: Map<string, string>): PoProgressResult {
+  if (!tally.size) return r;
+  return { ...r, items: r.items.map((i) => (tally.has(i.ref) ? { ...i, note: [i.note, `Tally ${tally.get(i.ref)}`].filter(Boolean).join('; ') } : i)) };
 }
 
 /** Cost progress, interest and net profit of one order (PO details tab, Admin only). */
@@ -260,13 +297,13 @@ export async function getPoProgress(orderId: number): Promise<PoProgressResult> 
   const m = await loadInputs([orderId]);
   const x = m.get(orderId);
   if (!x) throw new UserError('Order not found.');
-  return computePoProgress(x.input);
+  return withTally(computePoProgress(x.input), x.tally);
 }
 
 /** Cost progress of several orders in one load (finance module, src/modules/finance). */
 export async function getPoProgressMany(orderIds: number[]): Promise<Map<number, PoProgressResult>> {
   const m = await loadInputs(orderIds);
-  return new Map([...m].map(([id, x]) => [id, computePoProgress(x.input)]));
+  return new Map([...m].map(([id, x]) => [id, withTally(computePoProgress(x.input), x.tally)]));
 }
 
 /** Net profit of every open PO (not cancelled / superseded, not closed) for the Control Tower. */

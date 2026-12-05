@@ -7,7 +7,9 @@ const GALV_TYPES = ['GALVANISER', 'JOB_WORKER'];
 import { Plus, Trash2 } from 'lucide-react';
 import { Modal, FormError, fieldCls, labelCls } from '@/components/Modal';
 import { Button } from '@/components/ui/button';
-import { addRegisterEntryAction, registerOptionsAction } from '@/app/actions/registers';
+import { addRegisterEntryAction, linkCopiesAction, registerOptionsAction } from '@/app/actions/registers';
+import { CopyUpload, SectionLinesTable, type CopyResult } from './CopyUpload';
+import type { SectionLine } from '@/lib/registers/dispatchTrace';
 import { HOLD_NOTE, type HoldSummary } from '@/lib/assembly/partNo';
 import { COLLECTION_MODES, REGISTER_LABELS, SECURITY_KINDS, SECURITY_STATUSES, STAGE_NAMES, type RegisterKey } from '../columns';
 
@@ -44,6 +46,16 @@ export function RegisterForm({ register, orderId, onClose, onSaved }: { register
   const [opts, setOpts] = useState<Opts>({ marks: [], dis: [], dispatches: [], invoices: [] });
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  // Copies attached in this form (OCR proposal) – linked to the entry once it is saved.
+  const [docIds, setDocIds] = useState<number[]>([]);
+  const [secLines, setSecLines] = useState<SectionLine[]>([]);
+  const copyRegister = register === 'dispatch' || register === 'invoice' || register === 'galv' ? register : null;
+  const onRead = (c: CopyResult) => {
+    setDocIds((d) => [...d, c.docId]);
+    setV((s) => ({ ...s, ...c.fields }));
+    if (c.lines.length) setSecLines(c.lines);
+    if (register === 'galv' && c.lines.some((l) => l.markNo)) setLines(c.lines.filter((l) => l.markNo).map((l) => ({ markNo: l.markNo!, pieces: l.pcs !== null ? String(l.pcs) : '' })));
+  };
 
   useEffect(() => {
     void registerOptionsAction(orderId).then((r) => r.success && setOpts(r.data));
@@ -70,15 +82,23 @@ export function RegisterForm({ register, orderId, onClose, onSaved }: { register
     setError('');
     const payload = register === 'galv' ? { ...v, lines } : v;
     const r = await addRegisterEntryAction(register, orderId, payload);
+    if (r.success && copyRegister && (docIds.length || secLines.length)) {
+      const l = await linkCopiesAction(copyRegister, r.data.id, docIds, secLines);
+      if (!l.success) {
+        setSaving(false);
+        return onSaved(`${r.data.warning ? `${r.data.warning} ` : ''}Entry saved; the copy could not be linked: ${l.error}`);
+      }
+    }
     setSaving(false);
     if (r.success) onSaved(r.data.warning);
     else setError(r.error);
   };
 
   return (
-    <Modal title={`Add ${REGISTER_LABELS[register]} entry`} onClose={onClose} wide={register === 'galv'}>
+    <Modal title={`Add ${REGISTER_LABELS[register]} entry`} onClose={onClose} wide={register === 'galv' || register === 'dispatch' || register === 'invoice'}>
       <form onSubmit={submit} className="flex flex-col gap-3">
         <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
+          {copyRegister && <CopyUpload register={copyRegister} orderId={orderId} onRead={onRead} />}
           {register === 'galv' && (
             <>
               <Field id="f-challanNo" label="Challan no">{input('challanNo', { required: true, maxLength: 100 })}</Field>
@@ -239,6 +259,7 @@ export function RegisterForm({ register, orderId, onClose, onSaved }: { register
           </div>
         )}
 
+        {copyRegister && copyRegister !== 'galv' && <SectionLinesTable lines={secLines} onChange={setSecLines} />}
         <Field id="f-remarks" label="Remarks">
           <textarea id="f-remarks" rows={2} maxLength={1000} className={fieldCls} value={v.remarks ?? ''} onChange={(e) => setV((s) => ({ ...s, remarks: e.target.value }))} />
         </Field>

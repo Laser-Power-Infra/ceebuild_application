@@ -75,3 +75,25 @@ export async function saveGalvEntriesAction(input: unknown) {
     { roles: rolesWith('galv.edit'), fallback: 'Could not save the challan' },
   );
 }
+
+// Invoice / dispatch / galvanising / annealing challan copies (user 05-12-2026): link on save, list per row, backward trace.
+export async function linkCopiesAction(register: unknown, entryId: unknown, docIds: unknown, lines: unknown) {
+  return write(async (user) => {
+    const { isCopyRegister, linkCopies } = await import('@/modules/registers/server/dispatchDocs');
+    if (!isCopyRegister(register)) throw new UserError('Unknown register.');
+    if (!can(user.role, register === 'outside' ? 'production.edit' : registerEditCap(register))) throw new UserError('Your account cannot make this change.');
+    const ids = (Array.isArray(docIds) ? docIds : []).map(Number).filter((n) => Number.isInteger(n) && n > 0);
+    const ls = (Array.isArray(lines) ? lines : []) as import('@/lib/registers/dispatchTrace').SectionLine[];
+    return linkCopies(register, toId(entryId, 'entry'), ids, ls.slice(0, 200), user);
+  });
+}
+export async function copiesForAction(register: unknown, ids: unknown) {
+  return read(async () => {
+    const { isCopyRegister, copiesFor } = await import('@/modules/registers/server/dispatchDocs');
+    if (!isCopyRegister(register)) throw new UserError('Unknown register.');
+    if (register === 'invoice' || register === 'dispatch') {
+      if (!can(await currentRole(), 'billing.view')) return [];
+    }
+    return copiesFor(register, (Array.isArray(ids) ? ids : []).map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 500));
+  });
+}

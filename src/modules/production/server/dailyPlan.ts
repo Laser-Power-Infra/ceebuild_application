@@ -1711,7 +1711,10 @@ export async function orderStageProgress(): Promise<OrderProgressRow[]> {
 
 /** Unmapped ("to be mapped") production entries: count and pieces (red note on the summary). */
 export async function unmappedCount(): Promise<{ entries: number; pcs: number }> {
-  const r = await prisma.cardEntry.aggregate({ where: { mapStatus: 'MANUAL' }, _count: { _all: true }, _sum: { qtyMade: true } }).catch(() => null);
+  // Entries sent to Puja ("Which order / mark?", R95) are off the factory screens.
+  const { entriesWithPuja } = await import('./addlSupply');
+  const withPuja = [...(await entriesWithPuja())];
+  const r = await prisma.cardEntry.aggregate({ where: { mapStatus: 'MANUAL', ...(withPuja.length ? { id: { notIn: withPuja } } : {}) }, _count: { _all: true }, _sum: { qtyMade: true } }).catch(() => null);
   return { entries: r?._count._all ?? 0, pcs: r?._sum.qtyMade ?? 0 };
 }
 

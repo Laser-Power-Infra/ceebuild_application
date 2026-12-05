@@ -9,6 +9,7 @@ import type { DataColumn } from '@/components/data-table/types';
 import { deleteRegisterEntryAction, listRegisterAction, listRegisterFacetAction, updateSecurityStatusAction } from '@/app/actions/registers';
 import { REGISTER_KPIS, REGISTER_LABELS, registerColumns, type RegisterKey, type RegisterRow } from '../columns';
 import { RegisterForm } from './RegisterForm';
+import { CopiesCell } from './CopyUpload';
 
 /** One register as a server-paged table: per order (orderId) or across all orders. */
 export function RegisterTable({ register, orderId, role, onChanged }: { register: RegisterKey; orderId?: number; role: string; onChanged?: () => void }) {
@@ -27,6 +28,13 @@ export function RegisterTable({ register, orderId, role, onChanged }: { register
     const cols: DataColumn<RegisterRow>[] = registerColumns(register, !orderId).map((c) =>
       c.key === 'poNumber' ? { ...c, render: (r) => <a className="font-bold text-blue-700 hover:underline" href={`/orders/${r.orderId}`}>{r.poNumber}</a> } : c,
     );
+    if (register === 'dispatch' || register === 'invoice' || register === 'galv') {
+      // Invoice / dispatch / galvanising challan copies (user 05-12-2026): open, or attach one (OCR read kept on the copy).
+      cols.push({ key: '_copies', label: 'Copies', kind: 'text', width: 130, render: (r) => <CopiesCell register={register} entryId={r.id} canAttach={canEdit} /> });
+    }
+    if (register === 'dispatch' || register === 'invoice') {
+      cols.push({ key: '_trace', label: 'Trace', kind: 'text', width: 90, render: (r) => <a className="text-xs font-semibold text-blue-700 hover:underline" href={`/execution/order-trace?order=${r.orderId}`} onClick={(e) => e.stopPropagation()}>BOM → dispatch</a> });
+    }
     if (register === 'dispatch') {
       // QA dossier per consignment (one PDF: QAP, TC / NABL, records, closed NCRs, galvanizing, final, DCC).
       cols.push({
@@ -67,7 +75,7 @@ export function RegisterTable({ register, orderId, role, onChanged }: { register
     }
     return cols;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [register, orderId, role]);
+  }, [register, orderId, role, canEdit]);
 
   return (
     <div className="flex flex-col gap-3">
