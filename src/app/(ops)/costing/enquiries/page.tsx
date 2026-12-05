@@ -11,6 +11,7 @@ import { lostReasonCodes } from '@/modules/growth/server/settings';
 import { EnquiryPipelinePanel } from '@/modules/growth/ui/EnquiryPipelinePanel';
 import { EnquiryDriveButton } from '@/modules/itemMaster/ui/forms';
 import { PIPE_LABEL } from '@/lib/enquiry/summary';
+import { AttachAnnexureButton, LogEnquiryForm } from '@/modules/enquiry/ui/AnnexureForms';
 
 export const metadata = { title: 'Enquiries · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -40,6 +41,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ p
         </p>
       </div>
       <AiServiceBanner status={ai} />
+      {/* User 05-12-2026: log an enquiry by hand with its annexure; attach the annexure to any enquiry (items filled from it). */}
+      {can(role, 'costing.edit') && <LogEnquiryForm isAdmin={isAdmin} />}
       <EnquiryPipelinePanel data={pipeline} party={party ?? null} money={can(role, 'money.view')} canEdit={can(role, 'costing.edit')} expandLaser={sp.expand === 'laser'} />
       <div className={`${card} overflow-x-auto p-0`}>
         <table className="w-full min-w-[1300px] border-collapse">
@@ -117,6 +120,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ p
                     {can(role, 'costing.edit') && pipeOf.get(r.id) && (
                       <EnquiryDriveButton intakeId={r.id} status={pipeOf.get(r.id)!.driveStatus} url={pipeOf.get(r.id)!.driveUrl} won={pipeOf.get(r.id)!.pipe === 'WON'} />
                     )}
+                    {can(role, 'costing.edit') && <AttachAnnexureButton intakeId={r.id} items={r.items} />}
                     {isAdmin && <EnquiryActions id={r.id} status={r.status} outcome={r.outcome} codes={codes} />}
                   </td>
                 </tr>

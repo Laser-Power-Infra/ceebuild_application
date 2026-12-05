@@ -315,3 +315,33 @@ export function allocateByDelivery(pool: number, demands: MarkDemand[]): Map<str
   }
   return out;
 }
+
+/**
+ * Holes and bends of a part code from its canonical features ("d=18;g=28;f=LEG A;x=50/475;p=425"), for the part
+ * drawing view. null = not captured (no features, or only "cut only" / marking); unknown values ("?") are skipped.
+ */
+export function codeGeometry(features: CanonFeature[] | null | undefined): {
+  holes: { diaMm: number; positionMm: number; gaugeMm: number | null; face: string | null }[] | null;
+  bends: { positionMm: number; angleDeg: number }[] | null;
+} {
+  const fs = features ?? [];
+  if (!fs.length) return { holes: null, bends: null };
+  const kv = (t: string) => Object.fromEntries(t.split(';').map((s) => [s.slice(0, s.indexOf('=')), s.slice(s.indexOf('=') + 1)]));
+  const xs = (v: string | undefined) => String(v ?? '').split('/').map(Number).filter((n) => Number.isFinite(n) && String(v ?? '') !== '');
+  const val = (v: string | undefined) => (v === undefined || v === '' || v === '?' || v === '-' ? null : Number.isFinite(Number(v)) ? Number(v) : null);
+  const holes = fs
+    .filter((f) => f.kind === 'HOLE' || f.kind === 'SLOT')
+    .flatMap((f) => {
+      const k = kv(f.text);
+      const d = val(k.d);
+      return d ? xs(k.x).map((x) => ({ diaMm: d, positionMm: x, gaugeMm: val(k.g), face: k.f && k.f !== '-' ? k.f : null })) : [];
+    });
+  const bends = fs
+    .filter((f) => f.kind === 'BEND')
+    .flatMap((f) => {
+      const k = kv(f.text);
+      return xs(k.x).map((x) => ({ positionMm: x, angleDeg: val(k.a) ?? 90 }));
+    });
+  const cutOnly = fs.every((f) => f.kind === 'CUT_ONLY');
+  return { holes: cutOnly ? [] : holes, bends: cutOnly ? [] : bends };
+}

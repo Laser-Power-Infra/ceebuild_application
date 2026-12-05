@@ -3,7 +3,7 @@ import { requireUser } from '@/lib/auth/server';
 import { rolesWith } from '@/lib/auth/permissions';
 import { getObject, s3Configured } from '@/lib/s3';
 import { resolveDrawing } from '@/modules/drawingmap/server/files';
-import { stampDrawingFile } from '@/modules/drawingValidation/server/service';
+import { generatedPartPagePdf, stampDrawingFile } from '@/modules/drawingValidation/server/service';
 import { PDFDocument } from 'pdf-lib';
 
 export const dynamic = 'force-dynamic';
@@ -26,6 +26,7 @@ const INLINE: Record<string, string> ={ pdf: 'application/pdf', png: 'image/png'
  *   ?kind=APPROVED|PRODUCTION|GTP&no=<drawing no>[&sheet=][&order=]  latest revision
  *   ?kind=FAB&no=<CB/...>                                             latest generated revision
  *   ?id=<drawing file id> | ?set=<fab set id>                          that exact revision (history)
+ *   &page=N (1-based) | &mark=<mark>                                   one part drawing of a generated part-drawing file
  */
 export async function GET(req: NextRequest) {
   const auth = await requireUser(rolesWith('drawings.file'));
@@ -38,6 +39,22 @@ export async function GET(req: NextRequest) {
       const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
       const html = `<!doctype html><meta charset="utf-8"><title>Drawing not uploaded</title><body style="font:14px system-ui;margin:40px;color:#0f172a"><h3 style="color:#b91c1c">Approved drawing not available</h3><p>No file has been uploaded for ${no ? `drawing <b>${esc(no)}</b>` : 'this drawing'} yet.</p><p>Upload the approved sheet in the <a href="/admin/drawings">Approved Drawing Library</a> (the "upload" link beside the drawing no.). Every link to it opens the new file after that.</p></body>`;
       return new NextResponse(html, { status: 404, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
+    }
+    const pageNo = Number(req.nextUrl.searchParams.get('page'));
+    const markQ = req.nextUrl.searchParams.get('mark');
+    // Generated part drawing: re-drawn one part per page with the part's dimensional view on ~70 % of the page
+    // (Puja 05-12-2026), stamped with that mark's factory validation. Uploaded files are served as stored.
+    if (hit.fileId && /.pdf$/i.test(hit.fileName)) {
+      const part = await generatedPartPagePdf(hit.fileId, Number.isInteger(pageNo) && pageNo > 0 ? pageNo - 1 : null, markQ).catch((e) => {
+        console.error('drawings/open part page:', e);
+        return null;
+      });
+      if (part) {
+        return new Response(Buffer.from(part), {
+          status: 200,
+          headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="${hit.fileName.replace(/[^a-zA-Z0-9._-]/g, '_')}"`, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store' },
+        });
+      }
     }
     const object = await getObject(hit.s3Key);
     if (!object) return NextResponse.json({ error: 'File not found' }, { status: 404 });
@@ -55,7 +72,6 @@ export async function GET(req: NextRequest) {
     }
     // ?page=N (1-based): only that page, as a one-page PDF – one part drawing per part no. (Puja 05-12-2026: Satya was
     // confused by the whole multi-part sheet set opening at a page).
-    const pageNo = Number(req.nextUrl.searchParams.get('page'));
     if (ext === 'pdf' && Number.isInteger(pageNo) && pageNo > 0) {
       try {
         body = await singlePage(body, pageNo);

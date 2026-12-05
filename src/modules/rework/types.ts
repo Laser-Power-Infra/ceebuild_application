@@ -89,10 +89,57 @@ export const totalKg = (items: Pick<ReworkItem, 'kg'>[]) => r3(items.reduce((a, 
 export const reworkNumber = (parentPo: string, n: number) => `RW-${parentPo.trim()}-${n}`;
 
 /**
- * Production routing of a rework mark from the rework operation wording: no cutting (the pieces exist);
- * threading / welding / bending / drilling as named. Nothing recognised = numbering only (one pass).
+ * Stages a rework needs, picked on the rework entry (user 05-12-2026: "stages reqd for rework be added as a multiple
+ * selection option … to define what is to be done"), in flow order. Stored in rework_orders.operation as
+ * "Stages: Cutting + Re-galvanising — <detail>" (no schema change); the fabrication stages set the routing.
+ */
+export const REWORK_STAGES = [
+  { key: 'CUTTING', label: 'Cutting', hint: 'new / re-cut pieces' },
+  { key: 'HOLING', label: 'Holing', hint: 'punching / drilling' },
+  { key: 'NOTCHING', label: 'Notching', hint: '' },
+  { key: 'BENDING', label: 'Bending', hint: 'incl. straightening' },
+  { key: 'WELDING', label: 'Welding', hint: '' },
+  { key: 'THREADING', label: 'Threading', hint: 'outside (G.M. Dalui)' },
+  { key: 'MARKING', label: 'Marking', hint: 'stamping / numbering' },
+  { key: 'DEGALV', label: 'De-galvanising', hint: 'pickling / stripping' },
+  { key: 'GALVANISING', label: 'Re-galvanising', hint: '' },
+  { key: 'PAINTING', label: 'Painting', hint: 'touch-up / zinc-rich paint' },
+  { key: 'INSPECTION', label: 'Inspection', hint: '' },
+  { key: 'PACKING', label: 'Packing', hint: '' },
+  { key: 'DISPATCH', label: 'Dispatch', hint: '' },
+] as const;
+export type ReworkStage = (typeof REWORK_STAGES)[number]['key'];
+const STAGE_SEP = ' — ';
+
+/** Operation text from the stages picked (flow order) + an optional detail. */
+export function reworkOperationText(stages: readonly string[], detail: string | null | undefined): string {
+  const picked = REWORK_STAGES.filter((s) => stages.includes(s.key)).map((s) => s.label);
+  const d = String(detail ?? '').trim();
+  return picked.length ? `Stages: ${picked.join(' + ')}${d ? `${STAGE_SEP}${d}` : ''}` : d;
+}
+
+/** Stages + detail back from the operation text (older free-text operations: no stages, all text is the detail). */
+export function reworkStagesOf(operation: string | null | undefined): { stages: ReworkStage[]; detail: string } {
+  const t = String(operation ?? '').trim();
+  const m = t.match(/^Stages:\s*(.*?)(?:\s+—\s+([\s\S]*))?$/);
+  if (!m) return { stages: [], detail: t };
+  const names = m[1].split('+').map((x) => x.trim().toLowerCase());
+  return { stages: REWORK_STAGES.filter((s) => names.includes(s.label.toLowerCase())).map((s) => s.key), detail: (m[2] ?? '').trim() };
+}
+
+/**
+ * Production routing of a rework mark. Stages picked: cutting / holing / notching / bending / welding / threading /
+ * marking as picked (non-fabrication stages only = numbering pass). Older free-text operations: from the wording – no
+ * cutting (the pieces exist); threading / welding / bending / drilling as named. Nothing recognised = numbering only.
  */
 export function reworkRouting(operation: string | null | undefined): Routing {
+  const { stages } = reworkStagesOf(operation);
+  if (stages.length) {
+    const has = (k: ReworkStage) => (stages.includes(k) ? 1 : 0);
+    const r: Routing = { cutOp: has('CUTTING') ? 'CROPPING' : 'NONE', holes: has('HOLING'), notches: has('NOTCHING'), bends: has('BENDING'), welds: has('WELDING'), threads: has('THREADING'), numbering: !!has('MARKING') };
+    if (r.cutOp === 'NONE' && !r.holes && !r.notches && !r.bends && !r.welds && !r.threads) r.numbering = true;
+    return r;
+  }
   const t = String(operation ?? '').toLowerCase();
   const r: Routing = { cutOp: 'NONE', holes: 0, notches: 0, bends: 0, welds: 0, threads: 0, numbering: false };
   if (/thread/.test(t)) r.threads = 1;

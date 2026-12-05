@@ -15,7 +15,7 @@ import {
   searchBasisMailsAction,
   updateReworkAction,
 } from '@/app/actions/rework';
-import { REWORK_COST_KINDS, REWORK_COST_LABELS, REWORK_STATUSES, REWORK_STATUS_LABELS, WHERE_DONE, WHERE_DONE_LABELS, type ReworkView } from '../types';
+import { REWORK_COST_KINDS, REWORK_COST_LABELS, REWORK_STAGES, reworkOperationText, reworkStagesOf, REWORK_STATUSES, REWORK_STATUS_LABELS, WHERE_DONE, WHERE_DONE_LABELS, type ReworkView } from '../types';
 
 // Rework order panel on the order page (Puja 30-11-2026): basis mail, items, operation, where, target,
 // status; returned-material receipt; cost of rework (booked against the parent PO). Production entry,
@@ -112,12 +112,26 @@ export function ReworkPanel({ orderId, role, onChanged }: { orderId: number; rol
 }
 
 function Fields({ rw, canEdit, onSave }: { rw: ReworkView; canEdit: boolean; onSave: (i: Record<string, string>) => void }) {
-  const [f, setF] = useState({ operation: rw.operation ?? '', whereDone: rw.whereDone as string, whereNote: rw.whereNote ?? '', jobWorker: rw.jobWorker ?? '', targetDate: rw.targetDate ?? '', status: rw.status as string, statusNote: rw.statusNote ?? '' });
+  const init = reworkStagesOf(rw.operation);
+  const [stages, setStages] = useState<string[]>(init.stages);
+  const [f, setF] = useState({ operation: init.detail, whereDone: rw.whereDone as string, whereNote: rw.whereNote ?? '', jobWorker: rw.jobWorker ?? '', targetDate: rw.targetDate ?? '', status: rw.status as string, statusNote: rw.statusNote ?? '' });
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
   return (
     <div className="mt-3 grid grid-cols-2 gap-2 md:grid-cols-4">
+      {/* Stages required (user 05-12-2026: multiple selection). */}
+      <div className="col-span-2 md:col-span-4">
+        <span className={labelCls}>Stages required</span>
+        <div className="mt-1 flex flex-wrap gap-1">
+          {REWORK_STAGES.map((s) => (
+            <label key={s.key} title={s.hint} className={`flex items-center gap-1 rounded border px-2 py-0.5 text-xs ${stages.includes(s.key) ? 'border-violet-600 bg-violet-50 font-semibold' : 'border-slate-200'}`}>
+              <input type="checkbox" disabled={!canEdit} checked={stages.includes(s.key)} onChange={(e) => setStages((x) => (e.target.checked ? [...x, s.key] : x.filter((k) => k !== s.key)))} />
+              {s.label}
+            </label>
+          ))}
+        </div>
+      </div>
       <div>
-        <label className={labelCls} htmlFor="rwf-op">Rework operation</label>
+        <label className={labelCls} htmlFor="rwf-op">Details</label>
         <input id="rwf-op" disabled={!canEdit} className={fieldCls} value={f.operation} onChange={set('operation')} />
       </div>
       <div>
@@ -150,7 +164,7 @@ function Fields({ rw, canEdit, onSave }: { rw: ReworkView; canEdit: boolean; onS
       </div>
       {canEdit && (
         <div className="col-span-2 md:col-span-4">
-          <Button size="sm" onClick={() => onSave(f)}>Save rework details</Button>
+          <Button size="sm" onClick={() => onSave({ ...f, operation: reworkOperationText(stages, f.operation) })}>Save rework details</Button>
         </div>
       )}
     </div>

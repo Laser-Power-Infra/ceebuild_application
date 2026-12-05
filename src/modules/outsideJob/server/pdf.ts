@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import { getObject, s3Configured } from '@/lib/s3';
 import { getChallan, listCards } from './service';
+import { generatedPartPagePdf } from '@/modules/drawingValidation/server/service';
 
 // Outside job-work card PDF (part drawing appended) and the job-work / keyway challan PDF.
 // Documents go outside (G.M. Dalui): order / mark no. only, never our client's name, no money.
@@ -69,7 +70,12 @@ export async function outsideCardPdf(id: number): Promise<{ bytes: Uint8Array; f
   t('The mark moves to the next stage only after this check is entered in the app.', 30, y, 9);
   y -= 40;
   t('Issued by ______________________          Received by (party) ______________________', 30, y, 10);
-  if (c.partDrawingFileId && s3Configured) {
+  // Generated part drawing: only this mark's page, one part per page (Puja 05-12-2026), without the client name; else the stored file.
+  const own = c.partDrawingFileId ? await generatedPartPagePdf(c.partDrawingFileId, null, c.markNo, { outside: true }).catch(() => null) : null;
+  if (own) {
+    const src = await PDFDocument.load(own);
+    for (const p of await doc.copyPages(src, src.getPageIndices())) doc.addPage(p);
+  } else if (c.partDrawingFileId && s3Configured) {
     const f = await prisma.drawingFile.findUnique({ where: { id: c.partDrawingFileId }, select: { s3Key: true, fileName: true } });
     if (f && /\.pdf$/i.test(f.fileName)) {
       const obj = await getObject(f.s3Key).catch(() => null);

@@ -9,6 +9,7 @@ import { norm } from '@/lib/drawingmap/mapping';
 import { splitMark, type JobStep } from '@/lib/planning/jobSteps';
 import {
   allocateByDelivery,
+  codeGeometry,
   codeProgress,
   detachReason,
   gradeFromText,
@@ -408,6 +409,9 @@ export async function generateCodeDrawing(id: number, user: AuthUser | null) {
     basis: `Part code ${code.code} (grade ${code.grade ?? '–'}), confirmed by ${code.confirmedByName ?? '–'}. Marks: ${used.join('; ')}. Stamp each piece with its own mark no.`,
     toConfirm: [],
     assemblyDrawingNo: 'per mark / item (see each PO)',
+    // The one dimensioned view of the code (Puja 05-12-2026: one part no. = one drawing, ~70 % of the page).
+    partCode: code.code,
+    ...(code.geometryKey.endsWith('|CUT_ONLY') ? { holes: [], bends: [] } : codeGeometry(feats)),
   };
   const out = await PDFDocument.load(await renderGeneratedDrawingPdf(model));
   const bytes = Buffer.from(await out.save());
@@ -421,6 +425,7 @@ export async function generateCodeDrawing(id: number, user: AuthUser | null) {
       { kind: 'PRODUCTION', orderId: o.id, approvedDrawingId: null, drawingNo, basisDrawingNo: null, revision: String(rev), sheet: null, marks, fileName, s3Key: key, mimeType: 'application/pdf', sizeBytes: bytes.length, source: 'GENERATED', orderDocumentId: null },
       user,
     );
+    await prisma.drawingFile.update({ where: { id: saved.id }, data: { meta: JSON.parse(JSON.stringify({ partModel: model })) } });
     firstId ??= saved.id;
   }
   await prisma.$transaction(async (tx) => {

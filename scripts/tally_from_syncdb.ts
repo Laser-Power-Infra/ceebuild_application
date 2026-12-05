@@ -5,6 +5,8 @@
 //   TALLY_SYNC_DB_URL=postgresql://user:pass@192.168.1.190:5432/ceebuild_tally_data \
 //   node --env-file=.env --conditions=react-server --import tsx scripts/tally_from_syncdb.ts [--apply] [--only T03,T12]
 
+export {};
+
 async function main() {
   const args = process.argv.slice(2);
   const apply = args.includes('--apply');

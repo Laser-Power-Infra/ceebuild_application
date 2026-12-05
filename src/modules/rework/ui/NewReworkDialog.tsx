@@ -5,7 +5,7 @@ import { Plus, Trash2 } from 'lucide-react';
 import { Modal, FormError, fieldCls, labelCls } from '@/components/Modal';
 import { Button } from '@/components/ui/button';
 import { createReworkAction, searchBasisMailsAction, searchParentOrdersAction } from '@/app/actions/rework';
-import { REWORK_STATUSES, REWORK_STATUS_LABELS, WHERE_DONE, WHERE_DONE_LABELS } from '../types';
+import { REWORK_STAGES, REWORK_STATUSES, REWORK_STATUS_LABELS, WHERE_DONE, WHERE_DONE_LABELS, reworkOperationText } from '../types';
 
 // Orders → Add rework order (Puja 30-11-2026): against an existing parent order; the basis is the
 // client's return / rejection mail (upload .eml / .pdf, or link a mail from the archive). Rs 0 billing.
@@ -22,6 +22,8 @@ export function NewReworkDialog({ onClose, onCreated }: { onClose: () => void; o
   const [parent, setParent] = useState<Parent | null>(null);
   const [reason, setReason] = useState('');
   const [lines, setLines] = useState<Line[]>([{ ...blank }]);
+  // Stages needed (user 05-12-2026: multiple selection instead of free text) + optional detail.
+  const [stages, setStages] = useState<string[]>([]);
   const [operation, setOperation] = useState('');
   const [whereDone, setWhereDone] = useState('TO_CONFIRM');
   const [whereNote, setWhereNote] = useState('');
@@ -58,13 +60,14 @@ export function NewReworkDialog({ onClose, onCreated }: { onClose: () => void; o
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!parent) return setError('Choose the parent order (the original PO).');
+    if (!stages.length) return setError('Tick the stages the rework needs.');
     setSaving(true);
     setError('');
     const fd = new FormData();
     fd.set('parentOrderId', String(parent.id));
     fd.set('reason', reason);
     fd.set('items', JSON.stringify(lines));
-    fd.set('operation', operation);
+    fd.set('operation', reworkOperationText(stages, operation));
     fd.set('whereDone', whereDone);
     fd.set('whereNote', whereNote);
     fd.set('targetDate', targetDate);
@@ -153,9 +156,20 @@ export function NewReworkDialog({ onClose, onCreated }: { onClose: () => void; o
             <span>Total weight: <b>{(total / 1000).toFixed(3)} MT</b></span>
           </div>
         </div>
+        <div>
+          <span className={labelCls}>Stages required for the rework *</span>
+          <div className="mt-1 grid grid-cols-2 gap-1 sm:grid-cols-4">
+            {REWORK_STAGES.map((s) => (
+              <label key={s.key} className={`flex cursor-pointer items-start gap-1.5 rounded border px-2 py-1 text-xs ${stages.includes(s.key) ? 'border-blue-600 bg-blue-50' : 'border-slate-200'}`}>
+                <input type="checkbox" className="mt-0.5" checked={stages.includes(s.key)} onChange={(e) => setStages((x) => (e.target.checked ? [...x, s.key] : x.filter((k) => k !== s.key)))} />
+                <span><b>{s.label}</b>{s.hint && <span className="block text-[10px] text-slate-500">{s.hint}</span>}</span>
+              </label>
+            ))}
+          </div>
+        </div>
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className={labelCls} htmlFor="rw-op">Rework operation</label>
+            <label className={labelCls} htmlFor="rw-op">Details (optional)</label>
             <input id="rw-op" className={fieldCls} placeholder="e.g. re-threading to M16 x 2" value={operation} onChange={(e) => setOperation(e.target.value)} />
           </div>
           <div>

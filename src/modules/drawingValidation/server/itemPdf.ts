@@ -3,7 +3,7 @@ import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import { generatedDrawingPdf } from '@/modules/drawingCapture/server/service';
-import { itemPartDrawings, stampGeneratedDrawing, type ItemPartDrawing } from './service';
+import { generatedPartPagePdf, itemPartDrawings, stampGeneratedDrawing, type ItemPartDrawing } from './service';
 
 // Validation PDF of one item (user 04-12-2026): every part drawing of the item in ONE file, either one drawing per page
 // or 5 per A3 landscape page (5-in-1, each labelled with part code / mark), to be scrolled next to the item's approved
@@ -19,6 +19,9 @@ async function partPage(p: ItemPartDrawing): Promise<{ doc: PDFDocument; index: 
     const stamped = await stampGeneratedDrawing(p.current.id, bytes).catch(() => bytes);
     return { doc: await PDFDocument.load(stamped), index: 0 };
   }
+  // Generated part drawing file: the mark's page re-drawn one part per page (Puja 05-12-2026), stamped.
+  const one = await generatedPartPagePdf(p.current.id, p.current.page, p.mark).catch(() => null);
+  if (one) return { doc: await PDFDocument.load(one), index: 0 };
   const f = await prisma.drawingFile.findUnique({ where: { id: p.current.id }, select: { s3Key: true } });
   if (!f?.s3Key) return null;
   const { getObject } = await import('@/lib/s3');

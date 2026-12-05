@@ -9,7 +9,7 @@ import { clientLabel, projectRef } from '@/lib/orders/clientRef';
 import { CLIENT_LABEL_SQL } from '@/modules/orders/server/query';
 import { drawingKey, norm, type MappingRow } from '@/lib/drawingmap/mapping';
 import { approvalRefText } from '@/lib/drawingmap/approvedRef';
-import { buildPartModels, renderGeneratedDrawingPdf, type DrawingContext, type PartDrawingModel } from '@/lib/fabdrawing/partAssembly';
+import { buildPartModels, renderGeneratedDrawingPdf, type DrawingContext, type DrawingRef, type PartDrawingModel } from '@/lib/fabdrawing/partAssembly';
 import type { DraftBom, DraftBomLine } from '@/lib/drawingCapture/types';
 import { applyChanges, featureOperations, fieldDiff, sameGeometry, type Bend, type ChangeSet, type DiffRow, type DrawingData, type Hole } from '@/lib/drawingValidation/data';
 import { classifyRoute, ruleChecks, type ApprovedFix, type RuleCheck } from '@/lib/drawingValidation/route';
@@ -91,6 +91,12 @@ export interface CurrentDrawing {
   page: number | null;
   createdAt: Date;
   model: PartDrawingModel | null;
+  /**
+   * An uploaded (not generated) sheet holding several marks with no page per mark: someone's whole sheet. It is the
+   * mark's production drawing only when no single-part drawing exists (Puja 05-12-2026: one part no. = one drawing;
+   * a sheet of many parts is never cropped – it stays linked as it is).
+   */
+  multiPart?: boolean;
 }
 
 const pageMarksOf = (meta: unknown): string[] | null => {
@@ -98,25 +104,31 @@ const pageMarksOf = (meta: unknown): string[] | null => {
   return Array.isArray(pm) ? pm.map((x) => norm(String(x))) : null;
 };
 
-/** Current production (part) drawing of each order + mark: the newest CURRENT drawing file or generated part drawing. */
+/**
+ * Current production (part) drawing of each order + mark: the newest CURRENT drawing file or generated part drawing;
+ * a single-part drawing (generated, or a file with a page per mark / one mark) wins over an uploaded multi-part sheet.
+ */
 export async function currentPartDrawings(orderIds: number[], db: Db = prisma): Promise<Map<string, CurrentDrawing>> {
   const out = new Map<string, CurrentDrawing>();
   if (!orderIds.length) return out;
   const [files, gens] = await Promise.all([
-    db.drawingFile.findMany({ where: { orderId: { in: orderIds }, kind: 'PRODUCTION', status: 'CURRENT' }, orderBy: { id: 'desc' }, select: { id: true, orderId: true, marks: true, drawingNo: true, revision: true, createdAt: true, meta: true } }),
+    db.drawingFile.findMany({ where: { orderId: { in: orderIds }, kind: 'PRODUCTION', status: 'CURRENT' }, orderBy: { id: 'desc' }, select: { id: true, orderId: true, marks: true, drawingNo: true, revision: true, createdAt: true, meta: true, source: true } }),
     db.generatedDrawing.findMany({ where: { orderId: { in: orderIds }, kind: 'PART', status: { not: 'SUPERSEDED' } }, orderBy: { id: 'desc' }, select: { id: true, orderId: true, markNo: true, drawingNo: true, rev: true, createdAt: true, data: true } }),
   ]);
   const put = (k: string, d: CurrentDrawing) => {
     const cur = out.get(k);
-    if (!cur || d.createdAt > cur.createdAt) out.set(k, d);
+    const rank = (x: CurrentDrawing) => (x.multiPart ? 0 : 1);
+    if (!cur || rank(d) > rank(cur) || (rank(d) === rank(cur) && d.createdAt > cur.createdAt)) out.set(k, d);
   };
   for (const f of files) {
     const pm = pageMarksOf(f.meta);
-    for (const m of String(f.marks ?? '').split(',').map(norm).filter(Boolean)) {
+    const fileMarks = [...new Set(String(f.marks ?? '').split(',').map(norm).filter(Boolean))];
+    for (const m of fileMarks) {
       const k = `${f.orderId}|${m}`;
-      if (out.has(k) && out.get(k)!.kind === 'DF') continue; // newest file first
+      if (out.has(k) && out.get(k)!.kind === 'DF' && !out.get(k)!.multiPart) continue; // newest file first
       const idx = pm ? pm.indexOf(m) : -1;
-      put(k, { ref: `DF:${f.id}`, kind: 'DF', id: f.id, drawingNo: f.drawingNo, revision: f.revision, page: idx >= 0 ? idx : null, createdAt: f.createdAt, model: null });
+      const multiPart = f.source !== 'GENERATED' && idx < 0 && fileMarks.length > 1;
+      put(k, { ref: `DF:${f.id}`, kind: 'DF', id: f.id, drawingNo: f.drawingNo, revision: f.revision, page: idx >= 0 ? idx : null, createdAt: f.createdAt, model: null, multiPart });
     }
   }
   for (const g of gens) {
@@ -577,17 +589,17 @@ export async function rejectRequest(requestId: number, reason: unknown, user: Au
 
 // ------------------------------------------------------------------ new revision
 
-async function issueRevision(orderId: number, mark: string, c: MarkContext, after: DrawingData, note: string, user: AuthUser) {
-  if (!s3Configured) throw new UserError('File storage (S3) is not configured on the server.');
-  const cur = c.current!;
-  const order = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, poNumber: true, docketNo: true, client: true, state: true, project: true, endClient: true, scheme: true, poDate: true, galvSpec: true } });
+const ORDER_SELECT = { id: true, poNumber: true, docketNo: true, client: true, state: true, project: true, endClient: true, scheme: true, poDate: true, galvSpec: true } as const;
+
+/**
+ * Part drawing model of one order mark from its mapping row and drawing data (section, length, holes, bends):
+ * used by a new revision (Route A / client reply) and to re-draw a stored generated part drawing that has no
+ * stored model (files made before 05-12-2026) with the one-part-per-page layout.
+ */
+async function markPartModel(orderId: number, mark: string, c: MarkContext, data: DrawingData, ref: DrawingRef, preparedBy: string, basisNote: string | null): Promise<{ model: PartDrawingModel; parentNo: string | null }> {
+  const order = await prisma.order.findUnique({ where: { id: orderId }, select: ORDER_SELECT });
   if (!order) throw new UserError('Order not found.');
   const base = `CB/${order.docketNo ?? `ORD-${order.id}`}/PD`;
-  const drawingNo = `${base}/P-${mark.replace(/\s+/g, '')}`;
-  // Letter after the highest revision of this mark's drawing (0 / batch sheet -> A).
-  const own = await prisma.drawingFile.findMany({ where: { orderId, kind: 'PRODUCTION', drawingNo }, select: { revision: true } });
-  const letters = [cur.revision, ...own.map((o) => o.revision)].filter((x) => /^[A-Z]+$/i.test(x)).map((x) => x.toUpperCase()).sort((a, b) => a.length - b.length || a.localeCompare(b));
-  const revision = nextRevisionLetter(letters.length ? letters[letters.length - 1] : cur.revision);
   const parentNo = c.row?.approved?.drawingNo ?? c.row?.approvedNo ?? c.approved?.drawingNo ?? null;
   const refs = await approvedRefs([parentNo], orderId);
   const pr = parentNo ? refs.get(drawingKey(parentNo)) : undefined;
@@ -600,36 +612,53 @@ async function issueRevision(orderId: number, mark: string, c: MarkContext, afte
     parent: pr ? { drawingNo: pr.drawingNo, revision: pr.revision, approvalRef: approvalRefText(pr), available: pr.state === 'AVAILABLE' } : { drawingNo: parentNo, revision: null, approvalRef: null, available: false },
     finish: order.galvSpec || 'Hot-dip galvanised',
     date: new Date().toISOString().slice(0, 10),
-    preparedBy: user.name,
+    preparedBy,
   };
   const row = c.row;
-  const prevModel = cur.model;
+  const prevModel = c.current?.model ?? null;
   const qty = row?.totalQty ?? prevModel?.totalQty ?? 0;
   const line: DraftBomLine = {
     mark: row?.approved?.mark ?? row?.markNo ?? prevModel?.mark ?? mark,
     member: row?.description ?? prevModel?.member ?? mark,
     item: row?.itemLabel ?? prevModel?.item ?? '',
-    section: after.section ?? '',
+    section: data.section ?? '',
     kgPerM: null,
-    lengthMm: after.lengthMm,
+    lengthMm: data.lengthMm,
     qtyPerSet: row?.qtyPerSet ?? prevModel?.qtyPerSet ?? 0,
-    unitWtKg: null,
+    unitWtKg: row?.totalWtKg && qty ? Math.round((row.totalWtKg / qty) * 1000) / 1000 : null,
     wtPerSetKg: null,
     totalQty: qty,
     totalWtKg: null,
     category: 'STRUCTURE',
     group: row?.itemLabel ?? prevModel?.item ?? '',
-    basis: `${row ? `Order BOM line ${row.rowNo}` : prevModel?.basis ?? 'Order BOM'}${parentNo ? ` · approved drawing ${parentNo}` : ''} · Rev ${revision}: ${note}`,
+    basis: `${row ? `Order BOM line ${row.rowNo}` : prevModel?.basis ?? 'Order BOM'}${parentNo ? ` · approved drawing ${parentNo}` : ''}${basisNote ? ` · ${basisNote}` : ''}`,
     confidence: 1,
-    flags: [],
+    flags: data.holes === null ? [`Holes / notches / bends: take from the approved drawing${parentNo ? ` ${parentNo}` : ''} (not captured yet) – production to confirm`] : [],
   };
   const sets = row?.sets ?? prevModel?.sets ?? (line.qtyPerSet ? Math.round((qty / line.qtyPerSet) * 1000) / 1000 : 1);
   const bom: DraftBom = { template: 'AI_TAKEOFF', sets, lines: [line], wtPerSetKg: 0, totalWtKg: 0, openPoints: [] };
-  const [model] = buildPartModels(bom, base, () => ({ drawingNo, rev: revision, status: 'DRAFT' }), ctx);
+  const [model] = buildPartModels(bom, base, () => ref, ctx);
   if (!model) throw new UserError('The part drawing could not be built.');
   model.assemblyDrawingNo = prevModel?.assemblyDrawingNo ?? 'none (order BOM, no item drawing yet)';
-  model.operations = [...model.operations, ...featureOperations(after)];
-  model.toConfirm = model.toConfirm.filter((t) => !(after.holes && /hole/i.test(t)) && !(after.bends && /bend/i.test(t)));
+  model.operations = [...model.operations, ...featureOperations(data)];
+  model.toConfirm = model.toConfirm.filter((t) => !(data.holes && /hole/i.test(t)) && !(data.bends && /bend/i.test(t)));
+  model.holes = data.holes;
+  model.bends = data.bends;
+  return { model, parentNo };
+}
+
+async function issueRevision(orderId: number, mark: string, c: MarkContext, after: DrawingData, note: string, user: AuthUser) {
+  if (!s3Configured) throw new UserError('File storage (S3) is not configured on the server.');
+  const cur = c.current!;
+  const order = await prisma.order.findUnique({ where: { id: orderId }, select: ORDER_SELECT });
+  if (!order) throw new UserError('Order not found.');
+  const base = `CB/${order.docketNo ?? `ORD-${order.id}`}/PD`;
+  const drawingNo = `${base}/P-${mark.replace(/\s+/g, '')}`;
+  // Letter after the highest revision of this mark's drawing (0 / batch sheet -> A).
+  const own = await prisma.drawingFile.findMany({ where: { orderId, kind: 'PRODUCTION', drawingNo }, select: { revision: true } });
+  const letters = [cur.revision, ...own.map((o) => o.revision)].filter((x) => /^[A-Z]+$/i.test(x)).map((x) => x.toUpperCase()).sort((a, b) => a.length - b.length || a.localeCompare(b));
+  const revision = nextRevisionLetter(letters.length ? letters[letters.length - 1] : cur.revision);
+  const { model, parentNo } = await markPartModel(orderId, mark, c, after, { drawingNo, rev: revision, status: 'DRAFT' }, user.name, `Rev ${revision}: ${note}`);
   const one = await PDFDocument.load(await renderGeneratedDrawingPdf(model));
   const bytes = Buffer.from(await one.save());
   const fileName = `${drawingNo.replace(/\//g, '_')}_Rev${revision}.pdf`;
@@ -640,7 +669,7 @@ async function issueRevision(orderId: number, mark: string, c: MarkContext, afte
     user,
   );
   await prisma.$transaction(async (tx) => {
-    await tx.drawingFile.update({ where: { id: saved.id }, data: { meta: json({ pageMarks: [mark], revisionNote: note, supersedes: cur.ref }) } });
+    await tx.drawingFile.update({ where: { id: saved.id }, data: { meta: json({ pageMarks: [mark], pageModels: [model], revisionNote: note, supersedes: cur.ref }) } });
     // The mark's previous drawing is superseded for this mark (a batch sheet stays current for its other marks).
     if (cur.kind === 'GD') {
       await tx.generatedDrawing.update({ where: { id: cur.id }, data: { status: 'SUPERSEDED', supersededAt: new Date() } });
@@ -869,6 +898,80 @@ export async function stampDrawingFile(fileId: number, bytes: Uint8Array): Promi
   // No page map (older batch file): approved only when every mark on it is validated.
   const all = [...byMark.values()];
   const st = all.length && all.every((s) => s.kind === 'APPROVED') ? all[0] : factoryStamp({ kind: 'PART', needsClientApproval: null, clientApproved: true, validation: null });
+  return applyFactoryStamps(bytes, () => st);
+}
+
+// ------------------------------------------------------------------ one part = one page (Puja 05-12-2026)
+
+/** Stored model of a generated part drawing page (meta.pageModels by page, or meta.partModel for a one-part file). */
+function storedPartModel(meta: unknown, page: number): PartDrawingModel | null {
+  const m = meta as { pageModels?: unknown; partModel?: unknown } | null;
+  const x = (Array.isArray(m?.pageModels) ? m.pageModels[page] : undefined) ?? m?.partModel ?? null;
+  return x && typeof x === 'object' && (x as { kind?: unknown }).kind === 'PART' ? (structuredClone(x) as PartDrawingModel) : null;
+}
+
+/** Drawing data (section, length, holes, bends) of every mark of an order: validated data of the current drawing, else captured features. */
+export async function markGeometry(orderId: number): Promise<Map<string, DrawingData>> {
+  const { marks } = await markContexts(orderId);
+  return new Map([...marks].map(([m, c]) => [m, c.data]));
+}
+
+/**
+ * One page of a GENERATED production (part) drawing file, re-drawn with the current part-drawing layout
+ * (src/lib/drawingmap/partLayout.ts: the part's dimensional view on ~70 % of the page) and stamped with the
+ * mark's factory validation. Page from `pageNo` (0-based) or `mark`. The stored model is used when the file has
+ * one (files from 05-12-2026); an older file is re-drawn from the mark's current drawing data only while it is
+ * the mark's current drawing (else null and the stored page is served unchanged). null = not a generated part
+ * drawing (uploaded sheets are never re-drawn or cropped). outside: a copy that goes outside (job-work party) –
+ * no client / project name on it.
+ */
+export async function generatedPartPagePdf(fileId: number, pageNo: number | null, markIn: string | null, opts: { outside?: boolean } = {}): Promise<Uint8Array | null> {
+  const f = await prisma.drawingFile.findUnique({ where: { id: fileId }, select: { id: true, kind: true, source: true, orderId: true, marks: true, meta: true, drawingNo: true, revision: true, status: true } });
+  if (!f || f.kind !== 'PRODUCTION' || f.source !== 'GENERATED' || !f.orderId) return null;
+  const pm = pageMarksOf(f.meta);
+  const marks = [...new Set(String(f.marks ?? '').split(',').map(norm).filter(Boolean))];
+  const hasPartModel = !!(f.meta as { partModel?: unknown } | null)?.partModel;
+  // A file with no page map is one part (per-mark revision, part code drawing) – unless it is an old multi-page batch.
+  const onePart = !pm && (hasPartModel || f.drawingNo.startsWith('CB/PC/') || marks.length === 1);
+  if (!pm && !onePart) return null; // old multi-page batch without a page map: served as stored
+  // The caller's mark may be the BOM mark while the page map holds the approved-drawing mark: page wins then.
+  const want = markIn ? norm(markIn) : null;
+  let page = want && pm ? pm.indexOf(want) : -1;
+  if (page < 0 && pageNo !== null) page = pageNo;
+  if (page < 0 && !pm) page = 0;
+  if (page < 0 && pm?.length === 1) page = 0;
+  if (page < 0 && want && pm && marks.includes(want)) {
+    // BOM mark of a batch file whose page map holds the approved-drawing mark of that BOM line.
+    const approvedMark = (await markContexts(f.orderId)).marks.get(want)?.row?.approved?.mark;
+    if (approvedMark) page = pm.indexOf(norm(approvedMark));
+  }
+  if (page < 0 || (pm ? page >= pm.length : page > 0)) return null;
+  const pageMark = pm ? pm[page] : want && marks.includes(want) ? want : (marks[0] ?? null);
+  if (!pageMark) return null;
+  const mark = want && (!pm || pm[page] === want || marks.includes(want)) ? want : pageMark;
+  const ref = `DF:${f.id}`;
+  let model = storedPartModel(f.meta, page);
+  let c: MarkContext | null = null;
+  if (!model || model.holes === undefined) {
+    const ctxs = (await markContexts(f.orderId)).marks;
+    c = ctxs.get(mark) ?? ctxs.get(pageMark) ?? null;
+  }
+  const isCurrent = c?.current?.ref === ref;
+  if (!model) {
+    if (!c || !isCurrent) return null;
+    const drawingNo = f.drawingNo.includes('/P-') || f.drawingNo.startsWith('CB/PC/') ? f.drawingNo : `${f.drawingNo}/P-${mark.replace(/\s+/g, '')}`;
+    model = (await markPartModel(f.orderId, mark, c, c.data, { drawingNo, rev: f.revision, status: f.drawingNo.startsWith('CB/PC/') ? 'RELEASED' : 'DRAFT' }, 'system', null)).model;
+  } else if (model.holes === undefined && c && isCurrent) {
+    // Stored before holes were drawn: the mark's current (validated / captured) holes and bends.
+    model.holes = c.data.holes;
+    model.bends = c.data.bends;
+  }
+  if (f.status !== 'CURRENT') model.ref = { ...model.ref, status: 'SUPERSEDED' };
+  if (opts.outside) model.ctx = { ...model.ctx, client: null, projectRef: null };
+  const bytes = await renderGeneratedDrawingPdf(model);
+  const vs = (await validationsFor(f.orderId, [ref])).filter((x) => x.unitKind === 'PART');
+  const v = vs.find((x) => norm(x.markNo) === mark) ?? vs.find((x) => norm(x.markNo) === pageMark);
+  const st = factoryStamp({ kind: 'PART', needsClientApproval: null, clientApproved: true, validation: f.status !== 'CURRENT' ? { status: 'SUPERSEDED', by: null, at: null, remarks: null } : vInfo(v) });
   return applyFactoryStamps(bytes, () => st);
 }
 

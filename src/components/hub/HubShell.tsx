@@ -12,6 +12,7 @@ import { signOut } from 'next-auth/react';
 import { CF_AUTO_LOGIN_FLAG } from '@/components/CloudflareAutoLogin';
 import { Icon } from './Icon';
 import { TableSort } from './TableSort';
+import { TableSearch } from './TableSearch';
 import { GUIDE, type GuideStep } from '@/lib/ui/guide';
 import { SUB_NAV, activeSubHref } from '@/lib/ui/hubNav';
 import {
@@ -203,6 +204,7 @@ export function HubShell({ user, role, realRole, lang, badge, children }: {
         </nav>
         <main className="cb-main" id="cb-main">{children}</main>
         <TableSort />
+        <TableSearch />
       </div>
 
       {guide && (

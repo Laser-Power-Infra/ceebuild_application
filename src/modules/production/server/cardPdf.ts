@@ -8,6 +8,7 @@ import { patternText } from '@/lib/planning/dailyPlan';
 import { HOLD_NOTE, markLabel } from '@/lib/assembly/partNo';
 import { entryUrl } from '@/lib/planning/prodStages';
 import { encodeQr } from '@/lib/qr';
+import { generatedPartPagePdf } from '@/modules/drawingValidation/server/service';
 
 // Production card PDF (Puja build guide step 4): card no. (large) + QR (opens Production Entry for the card), date, section, bar length, cutting
 // pattern, then per mark: order, mark, cut length, pieces, operations with machine; a QR sheet (one QR
@@ -40,8 +41,23 @@ export async function cardPdf(q: { cardId?: number | null; planId?: number | nul
   if (fileIds.length && s3Configured) {
     const rows = await prisma.drawingFile.findMany({ where: { id: { in: fileIds } }, select: { id: true, s3Key: true, fileName: true } });
     const files = fileIds.map((id) => rows.find((r) => r.id === id)).filter((r): r is (typeof rows)[number] => !!r);
+    // Generated part drawings: only each card mark's own page, one part per page (Puja 05-12-2026), never the whole batch.
+    const partMarks = new Map<number, Set<string>>();
+    for (const l of cards.flatMap((c) => c.lines)) if (l.partDrawingFileId) partMarks.set(l.partDrawingFileId, (partMarks.get(l.partDrawingFileId) ?? new Set()).add(l.markNo));
     for (const f of files) {
       if (!/\.pdf$/i.test(f.fileName)) continue;
+      const own: Uint8Array[] = [];
+      for (const mark of partMarks.get(f.id) ?? []) {
+        const one = await generatedPartPagePdf(f.id, null, mark).catch(() => null);
+        if (one) own.push(one);
+      }
+      if (own.length) {
+        for (const b of own) {
+          const src = await PDFDocument.load(b);
+          for (const p of await doc.copyPages(src, src.getPageIndices())) doc.addPage(p);
+        }
+        continue;
+      }
       const obj = await getObject(f.s3Key).catch(() => null);
       if (!obj) continue;
       try {

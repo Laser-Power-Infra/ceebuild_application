@@ -137,4 +137,15 @@
   body[data-print-only] .print-section { position: absolute; left: 0; top: 0; width: 100%; }
   body[data-print-only] .print-section details, body[data-print-only] .print-section form { display: none !important; }
   body[data-print-only] .print-section .rounded-lg { break-inside: avoid; }
+  /* Coloured PDF as on the screen (user 05-12-2026): keep bar / chip colours, A4 landscape, no sideways scroll box. */
+  body[data-print-only] .print-section, body[data-print-only] .print-section * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body[data-print-only] .print-section { page: wide; }
+  body[data-print-only] .print-section [style*="overflow-x"] { overflow: visible !important; }
+  body[data-print-only] .print-section [style*="min-width"] { min-width: 0 !important; }
 }
+@page wide { size: A4 landscape; margin: 10mm; }
+
+/* Search on every list (TableSearch, user 05-12-2026). */
+.cb-tsearch { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 12px; color: #5D6779; }
+.cb-tsearch input { width: min(320px, 100%); border: 1px solid #CBD5E1; border-radius: 6px; padding: 4px 8px; font-size: 13px; background: #fff; }
+@media print { .cb-tsearch { display: none !important; } }

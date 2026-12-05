@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { RateRow } from '../src/lib/costing/calc';
 import { computePoProgress, type PoProgressInput } from '../src/lib/costing/poProgress';
-import { markFrom, parseReworkItems, reworkLabel, reworkNumber, reworkRouting, totalKg } from '../src/modules/rework/types';
+import { markFrom, parseReworkItems, reworkLabel, reworkNumber, reworkOperationText, reworkRouting, reworkStagesOf, totalKg } from '../src/modules/rework/types';
 import { basisEml } from '../src/modules/rework/eml';
 
 // Rework order (Puja 30-11-2026): returned items, routing, number, and the cost booked against the PARENT PO.
@@ -87,4 +87,14 @@ test('basis .eml keeps headers and body', () => {
   const e = basisEml({ from: 'A <a@x.com>', to: 'b@y.com', date: new Date('2026-11-28T10:16:00Z'), subject: 'Re: Urgent: Thread\nMismatch', body: 'Line 1\nLine 2' });
   assert.match(e, /^From: A <a@x.com>\r\nTo: b@y.com\r\nDate: Sat, 28 Nov 2026 10:16:00 \+0000\r\nSubject: Re: Urgent: Thread Mismatch\r\n/);
   assert.match(e, /\r\n\r\nLine 1\r\nLine 2\r\n$/);
+});
+
+test('rework stages: multiple selection stored as text, read back, routing from the stages (user 05-12-2026)', () => {
+  const op = reworkOperationText(['GALVANISING', 'CUTTING', 'HOLING'], 'flat 75x6 short supply');
+  assert.equal(op, 'Stages: Cutting + Holing + Re-galvanising — flat 75x6 short supply');
+  assert.deepEqual(reworkStagesOf(op), { stages: ['CUTTING', 'HOLING', 'GALVANISING'], detail: 'flat 75x6 short supply' });
+  assert.deepEqual(reworkRouting(op), { cutOp: 'CROPPING', holes: 1, notches: 0, bends: 0, welds: 0, threads: 0, numbering: false });
+  assert.equal(reworkRouting(reworkOperationText(['GALVANISING', 'INSPECTION'], '')).numbering, true);
+  assert.deepEqual(reworkStagesOf('Re-threading to M16 x 2'), { stages: [], detail: 'Re-threading to M16 x 2' });
+  assert.equal(reworkOperationText([], 'free text only'), 'free text only');
 });

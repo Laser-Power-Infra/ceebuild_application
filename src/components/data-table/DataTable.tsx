@@ -142,7 +142,7 @@ export function DataTable<Row>({
         aria-busy={loading || refreshing}
         className="min-h-0 flex-1 overflow-auto overscroll-contain outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40"
       >
-        <table ref={tableRef} className="table-fixed border-separate border-spacing-0 text-[13px] leading-tight" style={{ width: totalWidth }}>
+        <table ref={tableRef} data-no-autosearch className="table-fixed border-separate border-spacing-0 text-[13px] leading-tight" style={{ width: totalWidth }}>
           <thead className="sticky top-0 z-20">
             <tr>
               {columns.map((c, i) => {

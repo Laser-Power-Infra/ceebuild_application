@@ -27,8 +27,9 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
       const current = (await currentPartDrawings([orderId])).get(`${orderId}|${norm(mark)}`);
       if (current?.kind === 'DF') {
         // Relative Location: behind the server's proxy req.url carries the container's internal host.
-        // One part = one single-page PDF (Puja 05-12-2026: Satya sees only that part, never the whole sheet set).
-        const to = `/api/drawings/open?id=${current.id}${current.page !== null ? `&page=${current.page + 1}` : ''}`;
+        // One part = one single-page PDF (Puja 05-12-2026: Satya sees only that part, never the whole sheet set); a
+        // generated file is re-drawn there with the part's dimensional view on ~70 % of the page.
+        const to = `/api/drawings/open?id=${current.id}${current.page !== null ? `&page=${current.page + 1}` : ''}&mark=${encodeURIComponent(mark)}`;
         return new Response(null, { status: 302, headers: { Location: to, 'Cache-Control': 'no-store' } });
       }
       const found = current?.kind === 'GD' ? current.id : await partDrawingIdFor(orderId, mark);

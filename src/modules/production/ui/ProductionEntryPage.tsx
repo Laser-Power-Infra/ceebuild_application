@@ -304,7 +304,7 @@ export function ProductionEntryPage({ role, showOldEntries = true }: { role: str
               {l.sectionLabel} · cut <b>{l.cutLengthMm} mm</b> · {l.opLabel}{(qr?.line || !machineId) && l.machineCode ? ` @ ${l.machineCode}` : ''} · {l.poNumber}
               {l.priority && l.priority !== 'NORMAL' && <span className={`ml-1 rounded px-1 text-xs font-semibold ${l.priority === 'HIGH' ? 'bg-red-100 text-red-800' : 'bg-slate-100 text-slate-600'}`}>{l.priority === 'HIGH' ? 'High' : 'Low'}</span>}
               {l.partCode && <> · {l.partCode}</>}
-              {l.partDrawingFileId && <> · <a className="text-blue-700 underline" href={`/api/drawings/open?id=${l.partDrawingFileId}`} target="_blank" rel="noreferrer">drawing</a></>}
+              {l.partDrawingFileId && <> · <a className="text-blue-700 underline" href={`/api/drawings/open?id=${l.partDrawingFileId}&mark=${encodeURIComponent(l.markNo)}`} target="_blank" rel="noreferrer">drawing</a></>}
             </div>
             <div className="mt-1 grid grid-cols-3 gap-1 text-center text-sm">
               <div className="rounded bg-slate-100 p-1">Planned<br /><b>{l.plannedPcs}</b></div>

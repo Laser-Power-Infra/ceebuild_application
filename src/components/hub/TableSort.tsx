@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
+import { applyRowVisibility } from './TableSearch';
 
 /**
  * Sort and date filter on every page (user 04-12-2026), for every screen table (`.cb .tw table`, the hub Tbl):
@@ -59,7 +60,9 @@ function addDateFilter(wrap: HTMLElement) {
     for (const r of rows) {
       const d = date((r.cells[col]?.innerText ?? '').trim());
       const ok = (f === null || (d !== null && d >= f)) && (t === null || (d !== null && d <= t));
-      r.style.display = ok ? '' : 'none';
+      // Shown only when the list search lets it through too (TableSearch, data-hs).
+      r.dataset.hd = ok ? '' : '1';
+      applyRowVisibility(r);
       if (ok) shown++;
     }
     count.textContent = f !== null || t !== null ? `${shown} of ${rows.length}` : '';

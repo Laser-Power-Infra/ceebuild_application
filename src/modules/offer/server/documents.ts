@@ -51,10 +51,15 @@ export async function offerDocuments(docketId: number): Promise<OfferDoc[]> {
   }
   for (const c of caps) out.push({ name: c.fileName, kind: 'Drawing / GTP', s3Key: c.s3Key });
   for (const it of intakes) {
-    const tid = it.threadRef.replace(/^(puja:)?thread:/, '');
-    out.push({ name: `Enquiry mail – ${it.subject ?? tid}`, kind: 'Enquiry mail', link: `https://mail.google.com/mail/#all/${tid}` });
-    for (const f of Array.isArray(it.files) ? (it.files as { name?: string | null; kind?: string | null; link?: string | null }[]) : []) {
-      if (f?.link) out.push({ name: f.name ?? 'Enquiry document', kind: `Enquiry ${String(f.kind ?? 'document').toLowerCase()}`, link: f.link });
+    // Mail link only for mailed enquiries (logged by hand = "manual:…", leads = "lead:…" have no mail thread).
+    if (/^(puja:)?thread:/.test(it.threadRef)) {
+      const tid = it.threadRef.replace(/^(puja:)?thread:/, '');
+      out.push({ name: `Enquiry mail – ${it.subject ?? tid}`, kind: 'Enquiry mail', link: `https://mail.google.com/mail/#all/${tid}` });
+    }
+    for (const f of Array.isArray(it.files) ? (it.files as { name?: string | null; kind?: string | null; link?: string | null; key?: string | null }[]) : []) {
+      // Annexure uploaded in the app (user 05-12-2026): stored in S3, goes with the offer like the other files.
+      if (f?.key) out.push({ name: f.name ?? 'Enquiry annexure', kind: 'Enquiry annexure', s3Key: f.key });
+      else if (f?.link) out.push({ name: f.name ?? 'Enquiry document', kind: `Enquiry ${String(f.kind ?? 'document').toLowerCase()}`, link: f.link });
     }
   }
   const seen = new Set<string>();

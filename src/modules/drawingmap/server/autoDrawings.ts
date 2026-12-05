@@ -14,6 +14,8 @@ import { partDrawingGate } from '@/modules/assembly/server/service';
 import { approvedRefs } from './approvedRefs';
 import { drawingKey } from '@/lib/drawingmap/mapping';
 import { approvalRefText } from '@/lib/drawingmap/approvedRef';
+import { featureOperations, type DrawingData } from '@/lib/drawingValidation/data';
+import { markGeometry } from '@/modules/drawingValidation/server/service';
 
 // Missing drawings (Minmoy 30-11-2026): "if the drawing is not present, generate it, store it and give
 // the link". Only OUR production (part) drawings are generated: one page per BOM mark (section, cut
@@ -104,19 +106,34 @@ export async function generateMissingPartDrawings(orderId: number, user: AuthUse
     preparedBy: user?.name ?? 'system',
   });
 
+  // Holes / bends captured for the marks (drawing features), drawn and dimensioned on the part view.
+  const geometry = await markGeometry(orderId).catch((e) => {
+    console.error('[part drawings] mark geometry', orderId, e);
+    return new Map<string, DrawingData>();
+  });
   const out = await PDFDocument.create();
-  // Page -> mark (drawing validation stamps each page by its mark's validation, spec section 2).
+  // Page -> mark (drawing validation stamps each page by its mark's validation, spec section 2); page -> model, so
+  // the page is re-drawn with the current part-drawing layout when opened (one part per page, ~70 % view).
   const pageMarks: string[] = [];
+  const pageModels: unknown[] = [];
   for (const l of lines) {
     const bom: DraftBom = { template: 'AI_TAKEOFF', sets: l.sets, lines: [l], wtPerSetKg: 0, totalWtKg: l.totalWtKg ?? 0, openPoints: [] };
     const [model] = buildPartModels(bom, base, () => ({ drawingNo: `${base}/P-${l.mark.replace(/\s+/g, '')}`, rev, status: 'DRAFT' }), ctx(l.parent));
     if (!model) continue;
     // Order BOM lines have no item / assembly drawing here: say so instead of naming one that does not exist.
     model.assemblyDrawingNo = 'none (order BOM, no item drawing yet)';
+    const geo = l.marks.map((m) => geometry.get(m)).find((g) => g && (g.holes !== null || g.bends !== null));
+    model.holes = geo?.holes ?? null;
+    model.bends = geo?.bends ?? null;
+    if (geo) {
+      model.operations = [...model.operations, ...featureOperations(geo)];
+      model.toConfirm = model.toConfirm.filter((t) => !(geo.holes && /hole/i.test(t)) && !(geo.bends && /bend/i.test(t)));
+    }
     const one = await PDFDocument.load(await renderGeneratedDrawingPdf(model));
     for (const p of await out.copyPages(one, one.getPageIndices())) {
       out.addPage(p);
       pageMarks.push(norm(l.mark));
+      pageModels.push(model);
     }
   }
   const bytes = Buffer.from(await out.save());
@@ -142,6 +159,6 @@ export async function generateMissingPartDrawings(orderId: number, user: AuthUse
     },
     user,
   );
-  await prisma.drawingFile.update({ where: { id: saved.id }, data: { meta: { pageMarks } } });
+  await prisma.drawingFile.update({ where: { id: saved.id }, data: { meta: JSON.parse(JSON.stringify({ pageMarks, pageModels })) } });
   return { orderId, generated: lines.length, fileId: saved.id, note: `${lines.length} part drawing(s) generated as ${base} sheet ${batch} (${lines.length} page(s)).${gateNote}` };
 }

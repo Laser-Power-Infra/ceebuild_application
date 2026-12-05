@@ -34,7 +34,7 @@ export default async function Page() {
   const won = rows.filter((r) => r.ordered || r.outcome === 'PO').length;
   return (
     <Screen>
-      <PageHead eyebrow={`Enquiry & offer · ${tr(lang, 'Quotation', 'कोटेशन')}`} title="Every enquiry gets an offer" action={<Primary href="/costing/enquiries" icon="enquiry">New enquiry</Primary>} />
+      <PageHead eyebrow={`Enquiry & offer · ${tr(lang, 'Quotation', 'कोटेशन')}`} title="Every enquiry gets an offer" action={<Primary href="/costing/enquiries#new" icon="enquiry">New enquiry</Primary>} />
       <div className="grid tiles">
         <Tile label="Open enquiries" value={open.length} href="/costing/enquiries" src="Enquiry tracker (mail → docket → BOM → costed → offer)" />
         <Tile label="BOM required" value={noBom} href="/costing/enquiries" src="No offer until every line has a BOM (C1–C12)" />

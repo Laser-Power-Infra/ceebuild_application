@@ -27,6 +27,7 @@ import { productionEntryLog } from '@/modules/production/server/entryList';
 import { deleteTrialReceiptForm, editReceiptLotForm, orderCloseRequestForm, setCardMachineForm, stageFromStockForm } from '@/app/actions/stores';
 import { Screen, PageHead, Card, Tbl, Chip, Lnk } from '@/components/hub/ui';
 import { PrintSectionButton } from '@/components/hub/PrintSectionButton';
+import { cleanInHandSort, SORT_LABEL, sortInHand } from '@/lib/orders/inHand';
 
 export const metadata = { title: 'Factory entry · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -79,15 +80,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   const stageLog = home === 'production' ? await productionEntryLog(stage.ops.length ? stage.ops : null).catch(() => []) : [];
   const progress = home === 'summary' ? await orderStageProgress().catch(() => []) : [];
   // Orders in hand date sort (user 05-12-2026): due (default) / PO / MC received / indent / production start; blanks last.
-  const osort = ['due', 'po', 'mc', 'indent', 'prod'].includes(sp.osort ?? '') ? (sp.osort as string) : 'due';
+  const osort = cleanInHandSort(sp.osort);
   const odesc = sp.odir === 'desc';
-  const dateKey = (o: (typeof progress)[number]): string | null =>
-    osort === 'po' ? o.dates.po : osort === 'mc' ? o.dates.mc : osort === 'indent' ? o.dates.indent : osort === 'prod' ? o.dates.prodStart : o.deliveryDue;
-  const sortedProgress = [...progress].sort((a, b) => {
-    const x = dateKey(a), y = dateKey(b);
-    if (!x || !y) return x ? -1 : y ? 1 : 0;
-    return odesc ? y.localeCompare(x) : x.localeCompare(y);
-  });
+  const sortedProgress = sortInHand(progress, osort, odesc);
   const dmy = (d: string | null) => (d ? d.slice(0, 10).split('-').reverse().join('-') : '–');
   const secShare = home === 'summary' ? await sectionShare().catch(() => []) : [];
   const unmapped = home === 'summary' ? await unmappedCount().catch(() => ({ entries: 0, pcs: 0 })) : { entries: 0, pcs: 0 };
@@ -760,8 +755,14 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
       })()}
       {home === 'summary' && (
         <div className="print-section">
-        <Card id="orders-in-hand" title={`${tr(lang, 'Orders in hand', 'हाथ में ऑर्डर')} · ${progress.length}`} icon="order" right={<PrintSectionButton target="orders-in-hand" label={tr(lang, 'Print all orders', 'सभी ऑर्डर प्रिंट')} />}>
-          <p className="small muted hidden print:block" style={{ margin: '0 0 6px' }}>Ceebuild · {tr(lang, 'Orders progress as on', 'ऑर्डर प्रगति')} {new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 16).replace('T', ' ')}</p>
+        <Card id="orders-in-hand" title={`${tr(lang, 'Orders in hand', 'हाथ में ऑर्डर')} · ${progress.length}`} icon="order" right={
+          <span className="flex gap-2 print:hidden">
+            {/* User 05-12-2026: the summary as a coloured PDF (print → Save as PDF, colours kept) or as Excel, in the order shown. */}
+            <PrintSectionButton target="orders-in-hand" label={tr(lang, 'PDF (colour) / Print', 'PDF (रंगीन) / प्रिंट')} />
+            <a className="rounded border border-slate-400 px-3 py-1 text-xs font-semibold" href={`/api/production/orders-in-hand/export?osort=${osort}&odir=${odesc ? 'desc' : 'asc'}`}>{tr(lang, 'Excel', 'एक्सेल')}</a>
+          </span>
+        }>
+          <p className="small muted hidden print:block" style={{ margin: '0 0 6px' }}>Ceebuild · {tr(lang, 'Orders in hand as on', 'हाथ में ऑर्डर')} {new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 16).replace('T', ' ')} · {tr(lang, 'sorted by', 'क्रम')} {SORT_LABEL[osort]}{odesc ? ' ↓' : ''} · {sortedProgress.length} {tr(lang, 'orders', 'ऑर्डर')}</p>
           {(() => {
             const sorts: [string, string][] = [['due', tr(lang, 'Due date', 'देय तिथि')], ['po', tr(lang, 'PO date', 'PO तिथि')], ['mc', tr(lang, 'MC received', 'MC मिला')], ['indent', tr(lang, 'Indent', 'इंडेंट')], ['prod', tr(lang, 'Production start', 'उत्पादन शुरू')]];
             return (
@@ -779,7 +780,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
               </div>
             );
           })()}
-          <div className="space-y-2" style={{ overflowX: 'auto' }}>
+          <div className="space-y-2" style={{ overflowX: 'auto' }} data-searchlist="orders (PO, client, dates)">
             {sortedProgress.map((o) => (
               <div key={o.orderId} className="rounded-lg border border-slate-200 p-2" style={{ minWidth: 720 }}>
                 <div className="flex flex-wrap items-center gap-2" style={{ marginBottom: 4 }}>

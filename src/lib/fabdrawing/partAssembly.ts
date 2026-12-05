@@ -9,6 +9,7 @@ import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import type { DraftBom, DraftBomLine } from '@/lib/drawingCapture/types';
 import { A3_LANDSCAPE, GREY, LIGHT, MM, RED, Sheet } from './primitives';
 import { sectionGeom } from './standards';
+import { SECTION_COL, faceIndex, fitPartView, holeChain, labelRows, partPageLayout, scaleText, sectionFaces, type Box } from '../drawingmap/partLayout';
 
 export interface DrawingRef {
   drawingNo: string;
@@ -49,6 +50,24 @@ export interface PartDrawingModel {
   basis: string;
   toConfirm: string[];
   assemblyDrawingNo: string;
+  /**
+   * Holes captured for the part (validated drawing data, drawing features or the part code geometry):
+   * undefined / null = not captured (the view says so in red), [] = no holes. Optional: older stored models have none.
+   */
+  holes?: PartHole[] | null;
+  bends?: { positionMm: number; angleDeg: number }[] | null;
+  /** Common part code (geometry shared across marks / POs), shown in front of the mark. */
+  partCode?: string | null;
+}
+
+export interface PartHole {
+  diaMm: number;
+  /** From end A along the member (mm). */
+  positionMm: number;
+  /** Gauge / edge distance across the face (mm). */
+  gaugeMm?: number | null;
+  /** Face: 0 = leg A / web / face, 1 = leg B / flange (or the captured text, e.g. "LEG B"). */
+  face?: number | string | null;
 }
 
 export interface AssemblyDrawingModel {
@@ -160,12 +179,9 @@ export function approvedDrawingLine(p: DrawingContext['parent']): { text: string
   return { text: `${APPROVED_NOT_AVAILABLE}${p.drawingNo ? ` (${ref}${p.revision || p.approvalRef ? ' – sheet not uploaded' : ''})` : ' (no drawing no. on the BOM line)'}`, red: true };
 }
 
-function titleBlock(s: Sheet, ref: DrawingRef, ctx: DrawingContext, title: string) {
+function titleBlock(s: Sheet, ref: DrawingRef, ctx: DrawingContext, title: string, box: Box = { x: TBX, y: M + 2, w: W - M - 2 - TBX, h: 50 }, scaleNote = 'Not to scale – dims in mm') {
   s.rect(M, M, W - 2 * M, H - 2 * M, { w: 0.6 });
-  const x = TBX;
-  const y = M + 2;
-  const w = W - M - 2 - x;
-  const h = 50;
+  const { x, y, w, h } = box;
   s.rect(x, y, w, h, { w: 0.5 });
   const rows: [string, number, boolean][] = [
     [ctx.company.toUpperCase(), 10, true],
@@ -174,7 +190,7 @@ function titleBlock(s: Sheet, ref: DrawingRef, ctx: DrawingContext, title: strin
     [`Drg no. ${ref.drawingNo}   Rev ${ref.rev}   ${ctx.date}`, 7.5, true],
     [approvedDrawingLine(ctx.parent).text, 7, approvedDrawingLine(ctx.parent).red],
     [`Prepared: ${ctx.preparedBy} (auto)   Validated: ________   Finish: ${ctx.finish}`, 7, false],
-    [`Status: ${ref.status}${ref.status === 'SUPERSEDED' ? ' – DO NOT USE' : ref.status === 'DRAFT' ? ' – not for production until validated' : ''} · Not to scale – dims in mm`, 7, false],
+    [`Status: ${ref.status}${ref.status === 'SUPERSEDED' ? ' – DO NOT USE' : ref.status === 'DRAFT' ? ' – not for production until validated' : ''} · ${scaleNote}`, 7, false],
   ];
   let yy = y + h;
   const rh = h / rows.length;
@@ -193,52 +209,191 @@ function bullet(s: Sheet, title: string, items: string[], x: number, y: number, 
   return y - 3;
 }
 
+/**
+ * One part = one A3 page (Puja 05-12-2026: "each part no one drawing with 70 % of the page covering the dimensional
+ * view of the part"). Zones from partPageLayout (view ~71 % of the page); the part is fitted into the view by
+ * fitPartView (aspect kept, slender members: length to scale, depth enlarged and the sheet marked NOT TO SCALE –
+ * the figures are always the true mm). Holes are dimensioned edge – pitch – edge from end A with their gauge.
+ */
 function renderPart(s: Sheet, p: PartDrawingModel) {
-  titleBlock(s, p.ref, p.ctx, `PART DRAWING – mark ${p.mark}: ${p.item}`);
-  s.text(`MARK ${p.mark}`, 20, H - 24, { size: 16, bold: true });
-  s.text(`${p.member} – ${p.item}`, 62, H - 24, { size: 10 });
-  s.text(`${p.section}  ·  cut length ${p.lengthMm ?? 'TO CONFIRM'} mm  ·  ${p.qtyPerSet} / set × ${p.sets} sets = ${p.totalQty} nos  ·  ${p.unitWtKg ?? '?'} kg / pc`, 20, H - 32, { size: 9 });
-  // Bar elevation with the cut length.
-  const x0 = 30;
-  const maxW = 300;
-  const L = p.lengthMm ?? 0;
-  const k = L > 0 ? Math.min(maxW / L, 0.2) : 0;
-  const dl = L > 0 ? L * k : maxW;
+  const lay = partPageLayout({ w: W, h: H });
   const g = sectionGeom(p.section);
-  const bh = Math.max(5, Math.min(14, (g.a ?? 40) * k * 2.5));
-  const by = H - 80;
-  s.rect(x0, by, dl, bh, { fill: LIGHT, w: 0.4 });
-  if (g.shape === 'ANGLE') s.line(x0, by + bh * 0.2, x0 + dl, by + bh * 0.2, { w: 0.15 });
-  s.text('A', x0 - 4, by + bh / 2 - 1, { size: 8, bold: true });
-  s.text('B', x0 + dl + 2, by + bh / 2 - 1, { size: 8, bold: true });
-  if (L > 0) s.dimH(x0, x0 + dl, by - 8, `${L}`, by);
-  else s.text('CUT LENGTH TO CONFIRM', x0 + dl / 2, by - 8, { size: 8, color: RED, align: 'center' });
-  if (/Post/i.test(p.member) && L > 0) {
-    // Earthing hole: position not dimensioned on the approved drawing.
-    s.circle(x0 + dl * 0.75, by + bh / 2, 1.2);
-    s.text('18 dia earthing hole – position TO CONFIRM', x0 + dl * 0.75, by + bh + 3, { size: 7, color: RED, align: 'center' });
-  }
-  // Section sketch.
-  const cx = 375;
-  const cy = by + 4;
-  if (g.shape === 'ANGLE' && g.a) {
-    const kk = 30 / g.a;
-    const t = Math.max((g.t ?? 6) * kk, 1.5);
-    s.poly([[cx - 15, cy - 15], [cx + 15, cy - 15], [cx + 15, cy - 15 + t], [cx - 15 + t, cy - 15 + t], [cx - 15 + t, cy + 15], [cx - 15, cy + 15]], { fill: LIGHT });
-  } else if (g.shape === 'FLAT' && g.a) {
-    s.rect(cx - 15, cy - 2, 30, 4, { fill: LIGHT });
-  } else if (g.shape === 'ROUND' || g.shape === 'PIPE') {
-    s.circle(cx, cy, 8, { fill: LIGHT });
-  } else {
-    s.rect(cx - 6, cy - 6, 12, 12, { fill: LIGHT });
-  }
-  s.text(`SECTION ${p.section}`, cx, cy - 22, { size: 7.5, bold: true, align: 'center' });
+  const faces = sectionFaces(g);
+  const fit = fitPartView(lay.view, { lengthMm: p.lengthMm, faces, section: true });
+  const L = p.lengthMm && p.lengthMm > 0 ? p.lengthMm : null;
+  const partNo = p.partCode && p.partCode !== p.mark ? `${p.partCode} · ` : '';
+  titleBlock(s, p.ref, p.ctx, `PART DRAWING – ${partNo}mark ${p.mark}: ${p.item}`, lay.title, fit.notToScale ? 'NOT TO SCALE – dims in mm' : `Scale ${scaleText(fit.sx)} – dims in mm`);
 
-  let y = by - 22;
-  y = bullet(s, 'OPERATIONS (shop sequence)', p.operations, 20, y, 220);
-  y = bullet(s, 'BASIS (from the approved drawing / template)', [p.basis, `BOM line ${p.mark} · assembly drawing ${p.assemblyDrawingNo}`], 20, y, 220);
-  bullet(s, 'TO BE CONFIRMED BY PRODUCTION BEFORE CUTTING', p.toConfirm.length ? p.toConfirm : ['Nothing open.'], 20, y, 220, p.toConfirm.length ? RED : undefined);
+  // Zones: view frame, bottom band (data | notes | title block), header strip.
+  s.rect(lay.view.x, lay.view.y, lay.view.w, lay.view.h, { w: 0.4 });
+  s.rect(lay.notes.x, lay.notes.y, lay.notes.w, lay.notes.h, { w: 0.3 });
+  const hy = lay.header.y + 2.6;
+  const head = `${partNo}MARK ${p.mark}`;
+  s.text(head, lay.header.x + 3, hy, { size: 13, bold: true, maxWidth: 70 });
+  s.text(`${p.member} – ${p.item}`, lay.header.x + 6 + Math.min(70, s.textWidth(head, 13, true)), hy, { size: 8, maxWidth: 110 - Math.min(70, s.textWidth(head, 13, true)) });
+  s.text(`${p.section} · L ${L ?? 'TO CONFIRM'} mm · ${p.totalQty} nos`, lay.header.x + lay.header.w - 3, hy, { size: 9, bold: true, align: 'right', maxWidth: 110 });
+
+  // ---- dimensional view
+  s.text(fit.scaleNote, lay.view.x + 3, lay.view.y + 2.5, { size: fit.notToScale ? 8 : 7, bold: fit.notToScale, color: fit.notToScale ? RED : GREY, maxWidth: lay.view.w - SECTION_COL - 8 });
+  const holes = p.holes ?? null;
+  const first = fit.strips[0];
+  const last = fit.strips[fit.strips.length - 1];
+  for (const st of fit.strips) {
+    const b = st.box;
+    s.rect(b.x, b.y, b.w, b.h, { fill: LIGHT, w: 0.45 });
+    // Angle: the other leg's thickness along the heel (hidden edge); channel: flange / web thickness.
+    if ((g.shape === 'ANGLE' || g.shape === 'CHANNEL') && g.t && g.t * fit.sy < b.h / 2) s.line(b.x, b.y + g.t * fit.sy, b.x + b.w, b.y + g.t * fit.sy, { w: 0.15, dash: [1.5, 1] });
+    if (g.shape === 'PIPE' || g.shape === 'ROUND') s.line(b.x - 3, b.y + b.h / 2, b.x + b.w + 3, b.y + b.h / 2, { w: 0.12, dash: [4, 1, 1, 1] });
+    s.text(st.label, b.x, b.y - 4, { size: 6.5, color: GREY });
+    s.text('A', b.x - 5, b.y + b.h / 2 - 1.2, { size: 9, bold: true });
+    s.text('B', b.x + b.w + 2, b.y + b.h / 2 - 1.2, { size: 9, bold: true });
+
+    const fh = (holes ?? []).filter((h) => faceIndex(h.face, fit.strips.length) === st.face && h.diaMm > 0);
+    // Holes: circle + centre lines at the true position / gauge.
+    for (const h of fh) {
+      const cx = b.x + h.positionMm * fit.sx;
+      const cy = b.y + (h.gaugeMm != null && h.gaugeMm >= 0 ? h.gaugeMm : st.depthMm / 2) * fit.sy;
+      const r = Math.min(Math.max((h.diaMm * Math.min(fit.sx, fit.sy)) / 2, 1.1), b.h / 2);
+      s.circle(cx, cy, r, { w: 0.3 });
+      s.line(cx - r - 1, cy, cx + r + 1, cy, { w: 0.1 });
+      s.line(cx, cy - r - 1, cx, cy + r + 1, { w: 0.1 });
+    }
+    // Hole callouts per dia (at the first hole of each dia).
+    const byDia = new Map<number, PartHole[]>();
+    for (const h of fh) byDia.set(h.diaMm, [...(byDia.get(h.diaMm) ?? []), h]);
+    for (const [dia, hs] of byDia) {
+      const h0 = hs.reduce((a, h) => (h.positionMm < a.positionMm ? h : a), hs[0]);
+      const cx = b.x + h0.positionMm * fit.sx;
+      s.text(`${hs.length} hole${hs.length > 1 ? 's' : ''} Ø${r1(dia)}`, cx + 2, b.y + 1.2, { size: 6.5, bold: true });
+    }
+    // Chain above the strip: end A – hole – hole – end B (edge, pitch, edge).
+    const segs = holeChain(L, fh.map((h) => h.positionMm));
+    if (segs.length) {
+      const base = b.y + b.h + 4;
+      const xs = (mm: number) => b.x + mm * fit.sx;
+      for (const mm of new Set(segs.flatMap((sg) => [sg.fromMm, sg.toMm]))) s.line(xs(mm), b.y + b.h + 0.6, xs(mm), base + 1.5, { w: 0.12 });
+      s.line(xs(segs[0].fromMm), base, xs(segs[segs.length - 1].toMm), base, { w: 0.18 });
+      const rows = labelRows(segs.map((sg) => ({ center: (xs(sg.fromMm) + xs(sg.toMm)) / 2, width: s.textWidth(sg.label, 6.5) })));
+      segs.forEach((sg, i) => {
+        const x1 = xs(sg.fromMm);
+        const x2 = xs(sg.toMm);
+        const len = Math.min(1.6, Math.abs(x2 - x1) / 3);
+        if (len > 0.3) {
+          s.arrow(x1, base, x1 - x2, 0, len);
+          s.arrow(x2, base, x2 - x1, 0, len);
+        }
+        s.text(sg.label, (x1 + x2) / 2, base + 1 + rows[i] * 4.2, { size: 6.5, align: 'center', color: sg.kind === 'EDGE' ? GREY : undefined });
+      });
+    }
+    // Gauges (distance across the face, from the heel / bottom edge).
+    const gauges = [...new Set(fh.map((h) => h.gaugeMm).filter((x): x is number => x != null && x > 0))].sort((a, c) => a - c).slice(0, 3);
+    gauges.forEach((gv, k) => s.dimV(b.y, b.y + gv * fit.sy, b.x - 9 - k * 5.5, `g ${r1(gv)}`, 6));
+    // Bends: dashed line across the face.
+    for (const bd of p.bends ?? []) {
+      const x = b.x + bd.positionMm * fit.sx;
+      s.line(x, b.y - 1, x, b.y + b.h + 1, { w: 0.3, dash: [2, 1] });
+      if (st.face === 0) s.text(`BEND ${r1(bd.angleDeg)}° @ ${r1(bd.positionMm)}`, x + 3.2, b.y + 1, { size: 6, rotate90: true, color: RED });
+    }
+  }
+  if (holes === null) {
+    s.text('Holes / notches / slots NOT CAPTURED – take them from the approved drawing (TO CONFIRM before cutting)', first.box.x + first.box.w / 2, first.box.y + first.box.h + 5, { size: 8, bold: true, color: RED, align: 'center', maxWidth: Math.max(first.box.w, 120) });
+  } else if (!holes.length) {
+    s.text('No holes', first.box.x + first.box.w / 2, first.box.y + first.box.h + 5, { size: 7, color: GREY, align: 'center' });
+  }
+  // Overall cut length.
+  if (L) s.dimH(last.box.x, last.box.x + last.box.w, last.box.y - 9, `${r1(L)}`, last.box.y, 8);
+  else s.text('CUT LENGTH TO CONFIRM', last.box.x + last.box.w / 2, last.box.y - 9, { size: 8, bold: true, color: RED, align: 'center' });
+
+  // ---- cross-section (own enlarged scale)
+  if (fit.sectionBox) drawSection(s, fit.sectionBox, g, p.section);
+
+  // ---- part data (bottom left)
+  const holeSummary =
+    holes === null
+      ? 'NOT CAPTURED – to confirm'
+      : holes.length
+        ? [...holes.reduce((m, h) => m.set(h.diaMm, (m.get(h.diaMm) ?? 0) + 1), new Map<number, number>())].map(([d, n]) => `${n} × Ø${r1(d)}`).join(', ')
+        : 'none';
+  const rows: [string, string][] = [
+    ['Part no. / mark', `${p.partCode ?? '–'} / ${p.mark}`],
+    ['Member', `${p.member} – ${p.item}`],
+    ['Section', p.section || '–'],
+    ['Cut length', L ? `${r1(L)} mm` : 'TO CONFIRM'],
+    ['Quantity', p.qtyPerSet ? `${p.qtyPerSet} / set × ${p.sets} sets = ${p.totalQty} nos` : `${p.totalQty} nos`],
+    ['Unit weight', p.unitWtKg != null ? `${p.unitWtKg} kg / pc` : '–'],
+    ['Holes', holeSummary],
+    ['Bends', p.bends === undefined || p.bends === null ? '–' : p.bends.length ? p.bends.map((b) => `${r1(b.angleDeg)}° @ ${r1(b.positionMm)}`).join(', ') : 'none'],
+    ['Finish', p.ctx.finish],
+  ];
+  const d = lay.data;
+  const rowH = (d.h - 2) / (rows.length + 1);
+  s.table(d.x + 1, d.y + d.h - 1, [{ title: 'PART DATA', w: 26 }, { title: '', w: d.w - 3 - 26 }], rows.map(([k, v]) => ({ cells: [k, v], bold: false })), rowH, 6.3);
+
+  // ---- notes (bottom middle), clipped to the box
+  const n = lay.notes;
+  let y = n.y + n.h - 4;
+  const floor = n.y + 3;
+  const section = (title: string, items: string[], color?: typeof RED) => {
+    if (y < floor + 3) return;
+    s.text(title, n.x + 2, y, { size: 6.8, bold: true, color, maxWidth: n.w - 4 });
+    y -= 3.2;
+    for (const [i, t] of items.entries()) {
+      if (y < floor) {
+        s.text(`… ${items.length - i} more – see the drawing validation page`, n.x + 2, floor - 1.5, { size: 5.5, color: GREY });
+        return;
+      }
+      y = s.para(`${i + 1}. ${t}`, n.x + 2, y, n.w - 4, { size: 5.8, indent: 3, color }) - 0.4;
+    }
+    y -= 1.2;
+  };
+  section('OPERATIONS (shop sequence)', p.operations);
+  section('TO BE CONFIRMED BEFORE CUTTING', p.toConfirm.length ? p.toConfirm : ['Nothing open.'], p.toConfirm.length ? RED : undefined);
+  section('BASIS', [p.basis, `Assembly drawing ${p.assemblyDrawingNo}`]);
 }
+
+/** Cross-section of the member in its own enlarged scale, with its size dims. */
+function drawSection(s: Sheet, box: Box, g: ReturnType<typeof sectionGeom>, section: string) {
+  const cx = box.x + box.w / 2;
+  const top = box.y + box.h;
+  s.text('SECTION (enlarged)', cx, top - 4, { size: 7.5, bold: true, align: 'center' });
+  s.text(section || '–', cx, top - 8.5, { size: 7, align: 'center', maxWidth: box.w });
+  const a = g.a ?? 0;
+  const b = g.b ?? a;
+  const t = g.t ?? 0;
+  const size = Math.min(box.w - 16, 46);
+  const ox = cx - size / 2;
+  const oy = top - 16 - size;
+  if (g.shape === 'ANGLE' && a > 0) {
+    const k = size / Math.max(a, b);
+    const tt = Math.max(t * k, 1.2);
+    s.poly([[ox, oy], [ox + b * k, oy], [ox + b * k, oy + tt], [ox + tt, oy + tt], [ox + tt, oy + a * k], [ox, oy + a * k]], { fill: LIGHT, w: 0.35 });
+    s.dimV(oy, oy + a * k, ox - 4, `${a}`, 6.5);
+    s.dimH(ox, ox + b * k, oy - 5, `${b}`, oy, 6.5);
+    if (t) s.text(`t = ${t}`, ox + b * k * 0.55, oy + tt + 2, { size: 6.5 });
+  } else if (g.shape === 'CHANNEL' && a > 0 && b > 0) {
+    const k = size / Math.max(a, b);
+    const tt = Math.max(t * k, 1.2);
+    s.poly([[ox, oy], [ox + b * k, oy], [ox + b * k, oy + tt], [ox + tt, oy + tt], [ox + tt, oy + a * k - tt], [ox + b * k, oy + a * k - tt], [ox + b * k, oy + a * k], [ox, oy + a * k]], { fill: LIGHT, w: 0.35 });
+    s.dimV(oy, oy + a * k, ox - 4, `${a}`, 6.5);
+    s.dimH(ox, ox + b * k, oy - 5, `${b}`, oy, 6.5);
+    if (t) s.text(`t = ${t}`, ox + tt + 2, oy + (a * k) / 2, { size: 6.5 });
+  } else if (g.shape === 'FLAT' && a > 0) {
+    const k = size / a;
+    const tt = Math.max((t || a / 10) * k, 1.5);
+    s.rect(ox, oy + size / 2 - tt / 2, a * k, tt, { fill: LIGHT, w: 0.35 });
+    s.dimH(ox, ox + a * k, oy + size / 2 - tt / 2 - 6, `${a}`, oy + size / 2 - tt / 2, 6.5);
+    s.text(`t = ${t || '?'}`, cx, oy + size / 2 + tt / 2 + 2, { size: 6.5, align: 'center' });
+  } else if ((g.shape === 'ROUND' || g.shape === 'PIPE') && a > 0) {
+    s.circle(cx, oy + size / 2, size / 2.4, { fill: LIGHT, w: 0.35 });
+    if (g.shape === 'PIPE') s.circle(cx, oy + size / 2, size / 3.2, { w: 0.25 });
+    s.text(`${g.shape === 'PIPE' ? 'NB' : 'dia'} ${a}`, cx, oy - 3, { size: 6.5, align: 'center' });
+  } else {
+    s.text('Section size not read –', cx, oy + size / 2, { size: 6.5, color: RED, align: 'center' });
+    s.text('see the BOM / approved drawing', cx, oy + size / 2 - 3.5, { size: 6.5, color: RED, align: 'center' });
+  }
+}
+
+const r1 = (v: number) => Math.round(v * 10) / 10;
 
 function renderAssembly(s: Sheet, a: AssemblyDrawingModel) {
   titleBlock(s, a.ref, a.ctx, `ASSEMBLY DRAWING – ${a.title} (1 set)`);

@@ -15,6 +15,7 @@ import {
   parseReworkItems,
   reworkNumber,
   reworkRouting,
+  reworkStagesOf,
   totalKg,
   type ReworkCostKind,
   type ReworkItem,
@@ -147,6 +148,8 @@ export async function createRework(input: ReworkInput, user: AuthUser, basis: { 
   const targetDate = optDate(input.targetDate, 'Target date');
   const orderDate = optDate(input.orderDate, 'Order date') ?? (basis.mail ? new Date(`${ymd(basis.mail.date)}T00:00:00Z`) : new Date(`${ymd(new Date())}T00:00:00Z`));
   const operation = str(input.operation, 300);
+  // Stages required (user 05-12-2026): a new rework names what is to be done.
+  if (!reworkStagesOf(operation).stages.length) throw new UserError('Tick the stages the rework needs (cutting, holing, galvanising …).');
   return prisma.$transaction(
     async (tx) => {
       await tx.$queryRaw`SELECT id FROM orders WHERE id = ${input.parentOrderId} FOR UPDATE`;
