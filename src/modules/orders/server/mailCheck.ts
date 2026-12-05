@@ -20,6 +20,7 @@ import {
   type OrderMailStatus,
   type OrderNeeds,
 } from '@/lib/orders/mailCheck';
+import { orderClientLabel } from '@/lib/orders/clientRef';
 
 // Order mail check: n8n asks for the open orders' mail threads (GET /api/n8n/order-mails), downloads
 // the files not attached yet from Drive onto the order, has Gemini read the threads and posts the
@@ -201,7 +202,7 @@ export async function orderNeedsList(orderIds?: number[]): Promise<OrderNeedsRow
   return (await factsOf(orderIds)).map(({ order, facts, mail }) => ({
     orderId: order.id,
     poNumber: order.poNumber,
-    client: order.client,
+    client: orderClientLabel(order),
     docketNo: order.docketNo,
     project: order.project ?? order.endClient,
     checkedAt: order.mailStatusAt?.toISOString() ?? null,

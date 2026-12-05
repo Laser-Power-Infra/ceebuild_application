@@ -91,6 +91,18 @@ export const CLIENT_SQL = sql`(CASE WHEN coalesce(nullif(o.client, ''), d.party_
   THEN ${LASER_CLIENT} ELSE coalesce(nullif(o.client, ''), d.party_name) END)`;
 /** Project ref. = project / end client / scheme (searchable). */
 export const PROJECT_REF_SQL = sql`nullif(concat_ws(' / ', nullif(btrim(o.project), ''), nullif(btrim(o.end_client), ''), nullif(btrim(o.scheme), '')), '')`;
+/**
+ * The client as clientLabel() shows it, in SQL (registers, searchable / filterable as text):
+ * LASER POWER & INFRA LIMITED (State – project ref · PO dt dd-mm-yyyy); other clients: the name.
+ * Needs only the `orders o` alias (the docket party name is read by sub-select), so any query on orders can use it.
+ */
+const PARTY_SQL = sql`coalesce(nullif(o.client, ''), (SELECT dp.party_name FROM "docket-party-name" dp WHERE dp.id = o.docket_id))`;
+export const CLIENT_LABEL_SQL = sql`(CASE WHEN ${PARTY_SQL} ~* 'laser[[:space:]]*power[[:space:]]*(&|and)?[[:space:]]*infra'
+  THEN CAST(${LASER_CLIENT.toUpperCase()} AS text) || ' (' || coalesce(nullif(btrim(o.state), ''), 'State missing') || ' – '
+    || CASE WHEN nullif(btrim(o.project), '') IS NOT NULL THEN ${PROJECT_REF_SQL}
+            ELSE concat_ws(' / ', 'Project ref. missing', nullif(btrim(o.end_client), ''), nullif(btrim(o.scheme), '')) END
+    || coalesce(' · PO dt ' || to_char(o.po_date, 'DD-MM-YYYY'), '') || ')'
+  ELSE ${PARTY_SQL} END)`;
 
 const mt = (e: Prisma.Sql) => ({ text: sql`round((${e})::numeric, 3)::text`, raw: sql`round((${e})::numeric, 3)::float` });
 const rs = (e: Prisma.Sql) => ({ text: sql`round((${e})::numeric, 0)::text`, raw: sql`round((${e})::numeric, 2)::float` });
@@ -196,11 +208,13 @@ export interface OrderDetail {
   parentPo: string | null;
   /** Rework orders made against this order. */
   reworks: { orderId: number; poNumber: string }[];
-  lines: { id: number; itemName: string | null; ourItemName: string | null; uom: string | null; qty: string | null; price: string | null; weightPerPiece: string | null }[];
+  /** Latest client PO copy on file (file name + date it was attached); null = none. Hidden for roles without po.view. */
+  poCopy: { fileName: string; attachedOn: string } | null;
+  lines:{ id: number; itemName: string | null; ourItemName: string | null; uom: string | null; qty: string | null; price: string | null; weightPerPiece: string | null }[];
 }
 
 export async function getOrder(id: number): Promise<OrderDetail | null> {
-  const rows = await prisma.$queryRaw<Omit<OrderDetail, 'lines' | 'reworks'>[]>(sql`SELECT o.id, o.docket_id AS "docketId",
+  const rows = await prisma.$queryRaw<Omit<OrderDetail, 'lines' | 'reworks' | 'poCopy'>[]>(sql`SELECT o.id, o.docket_id AS "docketId",
       coalesce(d.docket_no_qtn_no, o.docket_no) AS "docketNo", o.po_number AS "poNumber",
       to_char(o.po_date, 'YYYY-MM-DD') AS "poDate", ${CLIENT_SQL} AS client,
       d.utility, o.remarks, nullif(btrim(o.state), '') AS state, o.project, o.end_client AS "endClient", o.scheme,
@@ -225,7 +239,16 @@ export async function getOrder(id: number): Promise<OrderDetail | null> {
     select: { id: true, itemName: true, ourItemName: true, uom: true, qty: true, price: true, weightPerPiece: true },
   });
   const reworks = await prisma.order.findMany({ where: { parentOrderId: id }, orderBy: { id: 'asc' }, select: { id: true, poNumber: true } });
-  return { ...plain(rows)[0], lines, reworks: reworks.map((r) => ({ orderId: r.id, poNumber: r.poNumber })) };
+  // Latest PO copy attached to the order (opened via /api/orders/<id>/po-copy).
+  const po = await prisma.orderDocument.findFirst({
+    where: { orderId: id, kind: 'PO', s3Key: { not: null } },
+    orderBy: { id: 'desc' },
+    select: { s3Key: true, fileName: true, createdAt: true },
+  });
+  const poCopy = po?.s3Key
+    ? { fileName: po.fileName, attachedOn: new Date(po.createdAt.getTime() + 330 * 60_000).toISOString().slice(0, 10) /* IST */ }
+    : null;
+  return { ...plain(rows)[0], lines, reworks: reworks.map((r) => ({ orderId: r.id, poNumber: r.poNumber })), poCopy };
 }
 
 /** Dockets for the "New order" picker: number or party contains `q`. */

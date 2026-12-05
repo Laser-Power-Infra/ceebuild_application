@@ -11,6 +11,7 @@ import { orderedRatesBySection } from '@/lib/planning/indentView';
 import { ORDER_STATS, STATUS_SQL } from '@/modules/orders/server/query';
 import { REWORK_COST_LABELS, type ReworkCostKind } from '@/modules/rework/types';
 import { vouchersFor } from '@/modules/finance/server/tallyLinks';
+import { orderClientLabel } from '@/lib/orders/clientRef';
 
 // Live cost progress / interest / net profit per PO (Puja 28-11-2026). Reads the entries of each
 // order and hands them to the pure calculator (src/lib/costing/poProgress.ts). Nothing is stored:
@@ -90,7 +91,7 @@ async function loadInputs(orderIds: number[]): Promise<Map<number, { order: { or
     prisma.order.findMany({
       where: { id: { in: orderIds } },
       select: {
-        id: true, poNumber: true, client: true, deliveryDue: true, creditDays: true, state: true, contractValue: true, basicValue: true, gstPct: true,
+        id: true, poNumber: true, client: true, project: true, endClient: true, scheme: true, poDate: true, deliveryDue: true, creditDays: true, state: true, contractValue: true, basicValue: true, gstPct: true,
         docket: { select: { partyName: true, state: true, deliveryState: true } },
         poLines: { orderBy: { lineNo: 'asc' } },
         lines: { select: { sourceItemId: true, qty: true, price: true } },
@@ -223,7 +224,7 @@ async function loadInputs(orderIds: number[]): Promise<Map<number, { order: { or
     }
     out.set(o.id, {
       tally,
-      order: { orderId: o.id, poNumber: o.poNumber, client: o.client || o.docket.partyName },
+      order: { orderId: o.id, poNumber: o.poNumber, client: orderClientLabel({ ...o, state: o.state ?? o.docket.deliveryState ?? o.docket.state ?? null }) },
       input: {
         asOf,
         rates,

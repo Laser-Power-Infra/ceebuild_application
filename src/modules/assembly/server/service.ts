@@ -438,7 +438,7 @@ async function supersede(orderId: number, itemKey: string, newId: number, revisi
  */
 export async function generateAssemblyDrawings(orderId: number, user: AuthUser | null, opts: { force?: boolean; prefixes?: string[] } = {}) {
   if (!s3Configured) throw new UserError('File storage (S3) is not configured on the server.');
-  const order = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, poNumber: true, docketNo: true, client: true, state: true, project: true, endClient: true, scheme: true } });
+  const order = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, poNumber: true, docketNo: true, client: true, state: true, project: true, endClient: true, scheme: true, poDate: true } });
   if (!order) throw new UserError('Order not found.');
   await autoAssignParts(orderId, user);
   const sheets = await prisma.assemblySheet.findMany({ where: { orderId }, include: { regions: { orderBy: { seq: 'asc' } } }, orderBy: [{ drawingFileId: 'asc' }, { pageNo: 'asc' }] });

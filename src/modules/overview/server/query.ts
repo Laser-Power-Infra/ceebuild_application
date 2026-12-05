@@ -4,7 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { fetchFacet, fetchPage, plain, type TableSpec } from '@/lib/serverTable';
 import type { TablePage, TableQuery } from '@/components/data-table/types';
 import { getPlanSettings } from '@/modules/settings/server';
-import { ORDER_STATS, OUTSTANDING_SQL, STATUS_SQL } from '@/modules/orders/server/query';
+import { CLIENT_LABEL_SQL, ORDER_STATS, OUTSTANDING_SQL, STATUS_SQL } from '@/modules/orders/server/query';
 import { CLOSED_STATUSES, ORDER_STATUSES } from '@/modules/orders/columns';
 import { orderBottlenecks } from '@/modules/production/server/bottleneck';
 import { AGEING_SQL, INVOICE_OUTSTANDING } from '@/modules/registers/server/query';
@@ -50,7 +50,7 @@ async function overviewSpec(): Promise<TableSpec> {
       id: { text: sql`o.id::text`, raw: sql`o.id`, kind: 'number', searchable: false },
       poNumber: { text: sql`o.po_number`, kind: 'text' },
       poDate: { text: sql`to_char(o.po_date, 'YYYY-MM-DD')`, raw: sql`o.po_date`, kind: 'date', searchable: false },
-      client: { text: sql`coalesce(nullif(o.client, ''), d.party_name)`, kind: 'text' },
+      client: { text: CLIENT_LABEL_SQL, kind: 'text' },
       docketNo: { text: sql`coalesce(d.docket_no_qtn_no, o.docket_no)`, kind: 'text' },
       status: { text: STATUS_SQL, kind: 'text' },
       daysSincePo: { text: sql`(CURRENT_DATE - o.po_date)::text`, raw: sql`(CURRENT_DATE - o.po_date)`, kind: 'number', searchable: false },

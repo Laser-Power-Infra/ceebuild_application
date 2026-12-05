@@ -176,7 +176,7 @@ export interface RegisterRow {
 const attach = (k: string | null) => (k ? `/api/attachments/${encodeURIComponent(k)}` : null);
 
 async function toRows(rows: Awaited<ReturnType<typeof prisma.approvalRegister.findMany>>): Promise<RegisterRow[]> {
-  const orders = await prisma.order.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.orderId))] } }, select: { id: true, poNumber: true, client: true, state: true, project: true, endClient: true, scheme: true } });
+  const orders = await prisma.order.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.orderId))] } }, select: { id: true, poNumber: true, client: true, state: true, project: true, endClient: true, scheme: true, poDate: true } });
   const byId = new Map(orders.map((o) => [o.id, o]));
   const today = todayYmd();
   return rows.map((r) => {

@@ -2,6 +2,7 @@ import 'server-only';
 import { reserveStockForIndent, stockLotsFor } from './storeStock';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
+import { CLIENT_LABEL_SQL } from '@/modules/orders/server/query';
 import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
 import { fetchFacet, fetchPage, plain, type FieldSql, type TableSpec } from '@/lib/serverTable';
@@ -30,6 +31,7 @@ import { capSectionsToMaxBar } from '@/lib/planning/indentView';
 import { checkIndent, cutsFromPatterns, type IndentMiss } from '@/lib/rm/indentCheck';
 import { isBoughtOut } from '@/lib/bom/checks';
 import { requireVendor, resolveVendorByName } from '@/modules/vendor/server/master';
+import { orderClientLabel } from '@/lib/orders/clientRef';
 
 const sql = Prisma.sql;
 /** Planning a large BOM can take longer than Prisma's 5 s default. */
@@ -307,11 +309,11 @@ function orderedOf(l: { orderedToKind: string; orderedToName: string | null; ord
 export async function listOrderIndents(orderId: number, money = true): Promise<IndentDetail[]> {
   const [rows, order, settings, receipts] = await Promise.all([
     prisma.rmIndent.findMany({ where: { orderId }, orderBy: { id: 'desc' }, include: { lines: { orderBy: { id: 'asc' } } } }),
-    prisma.order.findUnique({ where: { id: orderId }, select: { id: true, poNumber: true, client: true, docket: { select: { partyName: true } } } }),
+    prisma.order.findUnique({ where: { id: orderId }, select: { id: true, poNumber: true, client: true, state: true, project: true, endClient: true, scheme: true, poDate: true, docket: { select: { partyName: true } } } }),
     getPlanSettings(),
     prisma.rmReceipt.findMany({ where: { orderId }, select: { indentId: true, supplier: true, lots: { select: { id: true, sectionKey: true, orderedLengthMm: true, nos: true, wtKg: true, decision: true } } } }),
   ]);
-  const orderRef = { orderId, poNumber: order?.poNumber ?? String(orderId), client: order?.client || order?.docket.partyName || null };
+  const orderRef = { orderId, poNumber: order?.poNumber ?? String(orderId), client: order ? orderClientLabel(order) : null };
   const rule: SupplierRule = { stepMm: settings.supplierStepMm, maxBarMm: settings.supplierMaxBarMm };
   // Receipts with no indent go against the current primary indent (issued, else the latest draft).
   const current = rows.find((r) => r.kind === 'PRIMARY' && r.status === 'ISSUED') ?? rows.find((r) => r.kind === 'PRIMARY' && r.status === 'DRAFT');
@@ -528,7 +530,7 @@ const SPEC: TableSpec = {
     orderId: { text: sql`r.order_id::text`, raw: sql`r.order_id`, kind: 'number', searchable: false },
     indentNo: txt(sql`r.indent_no`),
     poNumber: txt(sql`o.po_number`),
-    client: txt(sql`coalesce(nullif(o.client, ''), d.party_name)`),
+    client: txt(CLIENT_LABEL_SQL),
     kind: txt(sql`(CASE r.kind WHEN 'SUPPLEMENTARY' THEN 'Supplementary' ELSE 'Primary' END)`),
     strategy: txt(sql`(CASE r.strategy WHEN 'STANDARD' THEN '6 m only' ELSE 'Mixed' END)`),
     status: txt(sql`initcap(r.status)`),

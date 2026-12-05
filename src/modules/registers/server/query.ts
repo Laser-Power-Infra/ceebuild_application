@@ -4,7 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { fetchFacet, fetchPage, plain, type FieldSql, type TableSpec } from '@/lib/serverTable';
 import type { TablePage, TableQuery } from '@/components/data-table/types';
 import { REGISTER_KEYS, type RegisterKey, type RegisterRow } from '../columns';
-import { CLIENT_SQL, PROJECT_REF_SQL } from '@/modules/orders/server/query';
+import { CLIENT_LABEL_SQL, PROJECT_REF_SQL } from '@/modules/orders/server/query';
 import { supplyHoldFor } from '@/modules/assembly/server/partNos';
 
 const sql = Prisma.sql;
@@ -17,7 +17,8 @@ const ORDER_JOIN = sql`JOIN orders o ON o.id = r.order_id JOIN "docket-party-nam
 const ORDER_FIELDS: Record<string, FieldSql> = {
   orderId: { text: sql`r.order_id::text`, raw: sql`r.order_id`, kind: 'number', searchable: false },
   poNumber: txt(sql`o.po_number`),
-  client: txt(CLIENT_SQL),
+  // Laser: "(State – project ref · PO dt dd-mm-yyyy)" as on every screen (clientLabel).
+  client: txt(CLIENT_LABEL_SQL),
   // Puja 28-11: State and project ref. carried into the dispatch / billing views.
   state: txt(sql`nullif(btrim(o.state), '')`),
   projectRef: txt(PROJECT_REF_SQL),

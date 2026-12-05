@@ -811,7 +811,7 @@ export async function jobCardPrint(cardId: number): Promise<JobCardPrint> {
   const cards = await prisma.productionCard.findMany({
     where: first.combinedNo ? { combinedNo: first.combinedNo } : { id: cardId },
     orderBy: { id: 'asc' },
-    include: { job: { include: { order: { select: { id: true, poNumber: true, client: true, project: true, state: true, endClient: true, scheme: true } }, lines: { orderBy: { id: 'asc' } } } } },
+    include: { job: { include: { order: { select: { id: true, poNumber: true, client: true, project: true, state: true, endClient: true, scheme: true, poDate: true } }, lines: { orderBy: { id: 'asc' } } } } },
   });
   const c = cards.find((x) => x.id === cardId) ?? cards[0];
   const j = c.job;

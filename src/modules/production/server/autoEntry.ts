@@ -12,6 +12,7 @@ import { cuttingGate } from '@/modules/fabdrawings/server/sets';
 import { audit, lockOrder, type Tx } from '@/modules/rm/server/common';
 import { SHIFTS } from '../columns';
 import type { AutoEntryOptions, AutoEntryPreview } from '../autoEntryTypes';
+import { orderClientLabel } from '@/lib/orders/clientRef';
 
 // Daily production entry, shop-floor version (Puja 28-11-2026 messages 8 + 9): machine (mandatory,
 // from the machine master; the operation follows from it), section, cut length, pieces, operator,
@@ -41,7 +42,7 @@ async function lineRows(db: Db, where: { sectionKey?: string; lengthMm?: number;
       bookings: { select: { piecesCut: true, stepsDone: true } },
       job: {
         include: {
-          order: { select: { id: true, poNumber: true, client: true, project: true, state: true, deliveryDue: true, docket: { select: { partyName: true, state: true, deliveryState: true } } } },
+          order: { select: { id: true, poNumber: true, client: true, project: true, endClient: true, scheme: true, poDate: true, state: true, deliveryDue: true, docket: { select: { partyName: true, state: true, deliveryState: true } } } },
           cards: { where: { status: 'IN_PROGRESS' }, orderBy: { startedAt: 'asc' }, select: { id: true, cardNo: true, startedAt: true } },
         },
       },
@@ -63,7 +64,7 @@ function candidateOf(l: LineRow, op: string): MapCandidate | null {
     jobNo: l.job.jobNo,
     orderId: o.id,
     poNumber: o.poNumber,
-    client: o.client || o.docket?.partyName || null,
+    client: orderClientLabel({ ...o, state: o.state ?? o.docket?.deliveryState ?? o.docket?.state ?? null }),
     projectRef: o.project ?? null,
     state: o.state ?? o.docket?.deliveryState ?? o.docket?.state ?? null,
     markNo: l.markNo,

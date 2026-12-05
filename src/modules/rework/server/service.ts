@@ -1,6 +1,7 @@
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
+import { orderClientLabel } from '@/lib/orders/clientRef';
 import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { can } from '@/lib/auth/permissions';
@@ -91,9 +92,9 @@ export async function searchParentOrders(q: string) {
     },
     orderBy: { poDate: 'desc' },
     take: 20,
-    select: { id: true, poNumber: true, poDate: true, client: true, state: true, project: true, docketNo: true, cancelStatus: true },
+    select: { id: true, poNumber: true, poDate: true, client: true, state: true, project: true, endClient: true, scheme: true, docketNo: true, cancelStatus: true, docket: { select: { partyName: true } } },
   });
-  return rows.map((r) => ({ id: r.id, poNumber: r.poNumber, poDate: ymd(r.poDate), client: r.client, state: r.state, project: r.project, docketNo: r.docketNo, cancelled: !!r.cancelStatus }));
+  return rows.map((r) => ({ id: r.id, poNumber: r.poNumber, poDate: ymd(r.poDate), client: orderClientLabel(r), state: r.state, project: r.project, docketNo: r.docketNo, cancelled: !!r.cancelStatus }));
 }
 
 /** Search the mail archive for the client's return / rejection mail. */

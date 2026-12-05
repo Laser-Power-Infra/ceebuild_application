@@ -7,6 +7,7 @@ import { can } from '@/lib/auth/permissions';
 import { issueBlockers } from '@/lib/drawingmap/mapping';
 import { loadMapping } from './load';
 import type { ValidationQueueRow } from '../types';
+import { CLIENT_LABEL_SQL } from '@/modules/orders/server/query';
 
 // Validation before issue (MD review 28-11, point 5): production (Satya) confirms the part list of the
 // order line by line – Accepted, or Correction with remark (the BOM line's length / qty is changed and
@@ -198,7 +199,7 @@ export async function checkIndentGate(indentId: number, overrideIn: unknown, use
 /** Orders with a draft primary indent whose part list is not fully validated (the "Validation" view). */
 export async function validationQueue(): Promise<ValidationQueueRow[]> {
   const rows = await prisma.$queryRaw<{ orderId: number; poNumber: string; client: string | null; indentNo: string; lines: number; done: number; since: Date }[]>(Prisma.sql`
-    SELECT o.id AS "orderId", o.po_number AS "poNumber", coalesce(nullif(o.client, ''), d.party_name) AS client, r.indent_no AS "indentNo",
+    SELECT o.id AS "orderId", o.po_number AS "poNumber", ${CLIENT_LABEL_SQL} AS client, r.indent_no AS "indentNo",
            count(p.id)::int AS lines, count(v.id)::int AS done, r.created_at AS since
     FROM rm_indents r
     JOIN orders o ON o.id = r.order_id AND o.cancel_status IS NULL
@@ -237,7 +238,7 @@ export interface OrderIndentRow {
  */
 export async function orderIndentStatus(): Promise<OrderIndentRow[]> {
   const rows = await prisma.$queryRaw<{ orderId: number; poNumber: string; client: string | null; indentNo: string | null; status: string | null; lines: number; done: number; due: Date | null }[]>(Prisma.sql`
-    SELECT o.id AS "orderId", o.po_number AS "poNumber", coalesce(nullif(o.client, ''), d.party_name) AS client,
+    SELECT o.id AS "orderId", o.po_number AS "poNumber", ${CLIENT_LABEL_SQL} AS client,
            r.indent_no AS "indentNo", r.status,
            (SELECT count(*)::int FROM bom_pieces p WHERE p.upload_id = r.bom_upload_id) AS lines,
            (SELECT count(*)::int FROM bom_pieces p JOIN part_validations v ON v.bom_piece_id = p.id WHERE p.upload_id = r.bom_upload_id) AS done,

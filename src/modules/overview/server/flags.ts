@@ -1,6 +1,7 @@
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
+import { CLIENT_LABEL_SQL } from '@/modules/orders/server/query';
 import { getPlanSettings, type PlanSettingsValues } from '@/modules/settings/server';
 import { STALE_RATE_DAYS, staleCurrentRates, staleFreightRates, zincStaleText } from '@/lib/costing/calc';
 import { allRates, zincMaxAgeDays } from '@/modules/costing/server/master';
@@ -286,7 +287,7 @@ export async function listFlags(orderIds?: number[]): Promise<OrderFlag[]> {
   const where = orderIds?.length ? sql`WHERE o.cancel_status IS NULL AND f.order_id IN (${Prisma.join(orderIds)})` : sql`WHERE o.cancel_status IS NULL`;
   const rows = await prisma.$queryRaw<
     { orderId: number; poNumber: string; client: string | null; code: string; severity: FlagSeverity; title: string; detail: string; since: Date | null; tab: string; days: number | null }[]
-  >(sql`SELECT f.order_id AS "orderId", o.po_number AS "poNumber", coalesce(nullif(o.client, ''), d.party_name) AS client,
+  >(sql`SELECT f.order_id AS "orderId", o.po_number AS "poNumber", ${CLIENT_LABEL_SQL} AS client,
       f.code, f.severity, f.title, f.detail, f.since, f.tab, (CURRENT_DATE - f.since)::int AS days
     FROM (${flagsSql(cfg)}) f JOIN orders o ON o.id = f.order_id JOIN "docket-party-name" d ON d.id = o.docket_id
     ${where}`);

@@ -1,7 +1,7 @@
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { normaliseClientName } from '@/lib/orders/clientRef';
+import { normaliseClientName, orderClientLabel } from '@/lib/orders/clientRef';
 import { refId } from '@/lib/planning/partCodes';
 import { activeCodesFor } from '@/modules/partcodes/server/partCodes';
 import { CUT_OPS, type MarkFacts } from '@/lib/satya/stock';
@@ -36,7 +36,7 @@ export interface OrderFacts {
 export async function loadOrderFacts(orderIds?: number[]): Promise<OrderFacts[]> {
   const orders = await prisma.order.findMany({
     where: { cancelStatus: null, ...(orderIds ? { id: { in: orderIds } } : {}) },
-    select: { id: true, poNumber: true, client: true, endClient: true, project: true, deliveryDue: true, docket: { select: { partyName: true } } },
+    select: { id: true, poNumber: true, client: true, state: true, endClient: true, scheme: true, poDate: true, project: true, deliveryDue: true, docket: { select: { partyName: true } } },
   });
   if (!orders.length) return [];
   const ids = orders.map((o) => o.id);
@@ -151,7 +151,8 @@ export async function loadOrderFacts(orderIds?: number[]): Promise<OrderFacts[]>
       orderId: o.id,
       poNumber: o.poNumber,
       party: normaliseClientName(o.client || o.docket?.partyName) ?? '–',
-      client: o.client,
+      // Display label (Laser: State – project ref · PO dt); `party` stays the plain name (grouping key).
+      client: orderClientLabel(o),
       endClient: o.endClient,
       project: o.project,
       deliveryDue: o.deliveryDue ? o.deliveryDue.toISOString().slice(0, 10) : null,

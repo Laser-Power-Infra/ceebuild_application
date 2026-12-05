@@ -2,6 +2,12 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Laser client label with PO date everywhere; client name links to the PO copy
+
+- **Client label:** Laser orders read "LASER POWER & INFRA LIMITED (State – project ref · PO dt dd-mm-yyyy)" on every screen, register, print, drawing title block and export that names the client (`clientLabel` / `orderClientLabel` in `src/lib/orders/clientRef.ts`, `CLIENT_LABEL_SQL` in `src/modules/orders/server/query.ts` for SQL lists / registers). Other clients unchanged. Not changed: Drive folder names, AI prompts, audit JSON, stored values, name matching, supplier-facing documents (no party names there).
+- **PO copy link:** new `/api/orders/<id>/po-copy` opens the latest client PO copy of the order (signed-in, `po.view` only; 404 note when none). The client label on the order page header and in the Orders list is that link. Order header shows an amber "PO copy not attached" tag when there is none; Production gets no link (stripped server-side in `moneySafeOrder`).
+- How to test: Orders list → click a Laser client label → the PO PDF opens; the label shows State, project ref and PO date. Open the same order's registers (galvanising, dispatch), cockpit, daily plan / job card → same label. Typed-in order without a PO copy → amber tag. Log in as Production → label without link.
+
 ## 2026-12-05 – Enquiries from both mailboxes, BOM as per IS, offers with all linked documents, entry rights, order tiles, mail copies
 
 - **Enquiries from two mailboxes** (migration `20261206090000_enquiry_mailboxes`): the Ceebuild mailbox (as today, n8n `GET /api/n8n/enquiry-mails`) and Puja's mailbox (n8n reads it with its own Gmail credential: `POST /api/n8n/enquiry-threads-check` {mailbox:"puja", threads:[{threadId, messageId, subject, date}]} → toRead + prompt / schema, then `/api/n8n/enquiry-intake` with mailbox:"puja", messageId). One enquiry per unique thread: the same thread again returns the existing row; the same enquiry seen in the other mailbox (same Message-ID, else same subject within 3 days) is kept only as a DUPLICATE row linked to the first – never a second docket. Items come from the AI read of the mail as before; nothing waits for a BOM.

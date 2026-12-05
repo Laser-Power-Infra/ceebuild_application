@@ -6,6 +6,7 @@ import { normRef } from '@/lib/finance/profit';
 import { OPENING_HEAD_LABEL, openingCost, parseSplit, tagState, type TagState } from '@/lib/accounts/orderMapping';
 import { getPoProgressMany } from '@/modules/poIntake/server/poProgress';
 import { matchContext, tallyHref, type Alloc } from '@/modules/finance/server/tally';
+import { orderClientLabel } from '@/lib/orders/clientRef';
 import { accSettings, asDate, dec, Form, logCreate, logEdit, orderIdFromPo, sText, ymd } from './common';
 
 // Accounts → Order mapping (Puja 01-12-2026, mail E): opening cost as on 01-12-2026 per open order (from the
@@ -26,7 +27,7 @@ const openOrders = () =>
   prisma.order.findMany({
     where: { cancelStatus: null, orderType: { not: 'REWORK' } },
     orderBy: [{ poDate: 'asc' }, { id: 'asc' }],
-    select: { id: true, poNumber: true, client: true, project: true, docket: { select: { partyName: true } } },
+    select: { id: true, poNumber: true, client: true, state: true, project: true, endClient: true, scheme: true, poDate: true, docket: { select: { partyName: true } } },
   });
 
 /** Opening cost per open order: computed (app items before the as-on date) vs frozen rows. */
@@ -50,7 +51,7 @@ export async function openingCostView() {
     return {
       orderId: o.id,
       po: o.poNumber,
-      client: o.client || o.docket.partyName,
+      client: orderClientLabel(o) ?? '',
       project: o.project,
       calc,
       frozen: fr.map((f) => ({ id: f.id, head: f.head, label: OPENING_HEAD_LABEL[f.head] ?? f.head, amount: f.amount.toNumber(), kg: dec(f.kg), source: f.source, remarks: f.remarks, by: f.createdByName })),

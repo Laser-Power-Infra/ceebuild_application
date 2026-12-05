@@ -40,6 +40,7 @@ import { REWORK_ORDER_STATUSES } from '../columns';
 import { RequestCancelButtons } from '@/modules/approvalRequests/ui/RequestCancelButtons';
 import { SetupTab } from '@/modules/orderExec/ui/SetupTab';
 import { OrderOverviewTiles } from './OrderOverviewTiles';
+import { dmy } from '@/modules/orderExec/ui/shared';
 import { DriveTab, ExecPlanTab, FinancialTab, InspPlanTab, LdCreditTab, OrderIndentTiles, OrderLogisticsTab, PendingTab } from '@/modules/orderExec/ui/OrderTabs';
 
 // Sub-sections of the order page, in business-process order: plan -> make -> inspect/galvanise -> ship -> bill.
@@ -178,7 +179,23 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
             ) : (
               <>PO {order.poNumber}</>
             )}{' '}
-            <span className="text-base font-bold text-slate-500">· {clientLabel(order)}</span>
+            <span className="text-base font-bold text-slate-500">
+              ·{' '}
+              {order.poCopy ? (
+                // Client name with (State – project ref · PO dt) opens the client's PO copy.
+                <a
+                  href={`/api/orders/${order.id}/po-copy`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-sky-700 underline hover:text-sky-900"
+                  title={`Open the client PO copy: ${order.poCopy.fileName} (attached ${dmy(order.poCopy.attachedOn)})`}
+                >
+                  {clientLabel(order)}
+                </a>
+              ) : (
+                clientLabel(order)
+              )}
+            </span>
           </h1>
           <p className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
             State: {order.state ?? <span className="rounded bg-rose-100 px-1.5 font-semibold text-rose-800">State missing</span>}
@@ -186,7 +203,11 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
             {refFlags.projectMissing ? <span className="rounded bg-rose-100 px-1.5 font-semibold text-rose-800">Project ref. missing</span> : (projectRef(order) ?? '–')}
           </p>
           <p className="text-xs text-slate-500">
-            PO date {order.poDate} · docket {order.docketNo ?? '–'}
+            PO date {dmy(order.poDate)}
+            {!order.poCopy && !rework && canViewOrderTab(role, 'po') && (
+              <span className="ml-1 rounded bg-amber-100 px-1.5 font-semibold text-amber-800">PO copy not attached</span>
+            )}
+            {' · '}docket {order.docketNo ?? '–'}
             {order.utility ? ` · ${order.utility}` : ''} · created by {order.createdByName ?? '–'}
             {order.remarks ? ` · ${order.remarks}` : ''}
           </p>

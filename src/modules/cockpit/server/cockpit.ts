@@ -5,7 +5,7 @@ import { ymd } from '@/lib/cockpit/forecast';
 import { getPlanSettings } from '@/modules/settings/server';
 import { listFlags } from '@/modules/overview/server/flags';
 import { overviewStats } from '@/modules/overview/server/query';
-import { ORDER_STATS, STATUS_SQL } from '@/modules/orders/server/query';
+import { CLIENT_LABEL_SQL, ORDER_STATS, STATUS_SQL } from '@/modules/orders/server/query';
 import { ORDER_METRICS } from '@/modules/overview/server/query';
 import { CLOSED_STATUSES } from '@/modules/orders/columns';
 import { listPoProfit } from '@/modules/poIntake/server/poProgress';
@@ -141,7 +141,7 @@ async function kpis(money: boolean, profit: PoProfitRow[] | null, fin: FinanceDa
 async function board(actions: ActionItem[], profit: PoProfitRow[] | null, fin: FinanceData, today: string): Promise<OrderBoardRow[]> {
   const rows = await prisma.$queryRaw<{ id: number; po: string; client: string | null; stage: string; bal: number | null; due: Date | null }[]>(sql`
     SELECT x.* FROM (
-      SELECT o.id, o.po_number AS po, coalesce(nullif(o.client, ''), d.party_name) AS client, ${STATUS_SQL} AS stage,
+      SELECT o.id, o.po_number AS po, ${CLIENT_LABEL_SQL} AS client, ${STATUS_SQL} AS stage,
         (greatest(coalesce(m.ordered_kg, 0) - coalesce(s.disp_wt, 0), 0) / 1000)::float AS bal, o.delivery_due AS due
       FROM orders o JOIN "docket-party-name" d ON d.id = o.docket_id ${ORDER_STATS} ${ORDER_METRICS}
       WHERE o.cancel_status IS NULL

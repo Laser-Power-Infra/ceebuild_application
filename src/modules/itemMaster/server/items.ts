@@ -16,6 +16,7 @@ import {
   type MasterBomLine,
   type MasterItemLite,
 } from '@/lib/itemMaster/rules';
+import { orderClientLabel } from '@/lib/orders/clientRef';
 
 // Item / BOM master (Puja's enquiries/admin mail 01-12-2026 §6): one BOM per item with an item code,
 // duplicates blocked (likely matches shown), revisions only from approved drawings / approved revisions,
@@ -222,7 +223,7 @@ export async function bomItemDetail(id: number) {
   const it = await prisma.bomItem.findUnique({ where: { id }, include: { revisions: { orderBy: { revNo: 'desc' } }, uses: true, orderRevs: true } });
   if (!it || it.deletedAt) return null;
   const docketIds = [...new Set(it.uses.map((u) => u.docketId).filter((x): x is number => !!x))];
-  const orders = docketIds.length ? await prisma.order.findMany({ where: { docketId: { in: docketIds } }, select: { id: true, poNumber: true, docketId: true, docketNo: true, client: true, cancelStatus: true } }) : [];
+  const orders = docketIds.length ? await prisma.order.findMany({ where: { docketId: { in: docketIds } }, select: { id: true, poNumber: true, docketId: true, docketNo: true, client: true, state: true, project: true, endClient: true, scheme: true, poDate: true, cancelStatus: true, docket: { select: { partyName: true } } } }) : [];
   const revNo = (rid: number | null | undefined) => it.revisions.find((r) => r.id === rid)?.revNo ?? null;
   const drawings = await prisma.approvedDrawing.findMany({ where: { status: 'APPROVED' }, select: { id: true, drawingNo: true, revision: true, utility: true, itemType: true }, orderBy: { drawingNo: 'asc' } });
   return {
@@ -256,7 +257,7 @@ export async function bomItemDetail(id: number) {
       const pin = it.orderRevs.find((p) => p.orderId === o.id);
       const use = it.uses.find((u) => u.docketId === o.docketId);
       const rid = pin?.revId ?? use?.revId ?? it.currentRevId;
-      return { orderId: o.id, poNumber: o.poNumber, docketNo: o.docketNo, client: o.client, closed: !!o.cancelStatus, revId: rid, revNo: revNo(rid), pinned: !!pin, movedBy: pin?.movedByName ?? null };
+      return { orderId: o.id, poNumber: o.poNumber, docketNo: o.docketNo, client: orderClientLabel(o), closed: !!o.cancelStatus, revId: rid, revNo: revNo(rid), pinned: !!pin, movedBy: pin?.movedByName ?? null };
     }),
     uses: it.uses.map((u) => ({ itemId: u.itemId, docketId: u.docketId, revNo: revNo(u.revId), source: u.source })),
     drawings: drawings.map((d) => ({ id: d.id, label: `${d.drawingNo} rev ${d.revision} · ${d.utility} · ${d.itemType}` })),

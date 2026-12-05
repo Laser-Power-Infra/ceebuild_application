@@ -1,6 +1,8 @@
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
+import { CLIENT_LABEL_SQL } from '@/modules/orders/server/query';
+import { orderClientLabel } from '@/lib/orders/clientRef';
 import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
 import { sectionKey as toSectionKey } from '@/lib/bom/parse';
@@ -84,7 +86,7 @@ export async function receiptOptions(orderId: number): Promise<ReceiptOptions> {
       select: { id: true, indentNo: true, kind: true, status: true, lines: { orderBy: { id: 'asc' }, select: { id: true, sectionKey: true, sectionLabel: true, barLengthMm: true, orderedToKind: true, orderedToName: true, orderRef: true, orderedBars: true, bars: true, bufferBars: true, vendorId: true, orderNote: true } } },
     }),
     getPlanSettings(),
-    prisma.order.findUnique({ where: { id: orderId }, select: { poNumber: true, client: true, docket: { select: { partyName: true } } } }),
+    prisma.order.findUnique({ where: { id: orderId }, select: { poNumber: true, client: true, state: true, project: true, endClient: true, scheme: true, poDate: true, docket: { select: { partyName: true } } } }),
     prisma.sectionMaster.findMany({ select: { sectionKey: true, kgPerM: true } }),
   ]);
   const lengths = new Map<string, { sectionKey: string; barLengthMm: number }>();
@@ -94,7 +96,7 @@ export async function receiptOptions(orderId: number): Promise<ReceiptOptions> {
     indents: indents.map((i) => ({ id: i.id, indentNo: i.indentNo, kind: i.kind, status: i.status })),
     orderedLengths: [...lengths.values()].sort((a, b) => a.sectionKey.localeCompare(b.sectionKey) || b.barLengthMm - a.barLengthMm),
     tolPlusMm: settings.tolPlusMm,
-    orderLabel: order ? `${order.poNumber}${order.client || order.docket.partyName ? ` · ${order.client || order.docket.partyName}` : ''}` : `Order ${orderId}`,
+    orderLabel: order ? `${order.poNumber}${orderClientLabel(order) ? ` · ${orderClientLabel(order)}` : ''}` : `Order ${orderId}`,
     sectionKgm: Object.fromEntries(masters.map((m) => [m.sectionKey, m.kgPerM.toNumber()])),
     poLines: indents.flatMap((i) =>
       i.lines
@@ -782,7 +784,7 @@ const LOT_SPEC: TableSpec = {
     id: { text: sql`l.id::text`, raw: sql`l.id`, kind: 'number', searchable: false },
     orderId: { text: sql`r.order_id::text`, raw: sql`r.order_id`, kind: 'number', searchable: false },
     poNumber: txt(sql`o.po_number`),
-    client: txt(sql`coalesce(nullif(o.client, ''), d.party_name)`),
+    client: txt(CLIENT_LABEL_SQL),
     receiptNo: txt(sql`r.receipt_no`),
     receiptDate: { text: sql`to_char(r.receipt_date, 'YYYY-MM-DD')`, raw: sql`r.receipt_date`, kind: 'date', searchable: false },
     supplier: txt(sql`r.supplier`),

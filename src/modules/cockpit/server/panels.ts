@@ -9,6 +9,7 @@ import { enquiryReminders } from '@/modules/enquiry/server/intake';
 import { erpIndentOverdue } from '@/modules/rm/server/erpLink';
 import { followUpCategory } from '@/lib/cockpit/followupCategory';
 import { informedRiskKeys } from './completionHistory';
+import { CLIENT_LABEL_SQL } from '@/modules/orders/server/query';
 
 const sql = Prisma.sql;
 
@@ -150,7 +151,7 @@ export async function listActions(
     // Production approval requests waiting for Admin (Puja 28-11-2026).
     safe('Approval requests', warnings, async () => {
       const rows = await prisma.$queryRaw<{ id: number; type: string; order_id: number | null; summary: string | null; requested_by_name: string | null; requested_at: Date; po: string | null; client: string | null }[]>(sql`
-        SELECT a.id, a.type, a.order_id, a.summary, a.requested_by_name, a.requested_at, o.po_number AS po, o.client
+        SELECT a.id, a.type, a.order_id, a.summary, a.requested_by_name, a.requested_at, o.po_number AS po, ${CLIENT_LABEL_SQL} AS client
         FROM approval_requests a LEFT JOIN orders o ON o.id = a.order_id
         WHERE a.status = 'PENDING'`);
       return rows.map<Base>((r) => ({
@@ -222,10 +223,10 @@ export async function listActions(
     // Drawings for approval prepared but not sent to the client.
     safe('Drawings to send', warnings, async () => {
       const rows = await prisma.$queryRaw<{ order_id: number; po: string; client: string | null; n: number; since: Date }[]>(sql`
-        SELECT f.order_id, o.po_number AS po, o.client, count(*)::int AS n, min(f.created_at) AS since
+        SELECT f.order_id, o.po_number AS po, ${CLIENT_LABEL_SQL} AS client, count(*)::int AS n, min(f.created_at) AS since
         FROM drawing_files f JOIN orders o ON o.id = f.order_id
         WHERE f.kind = 'FOR_APPROVAL' AND f.status = 'CURRENT' AND coalesce(f.approval_status, 'DRAFT') = 'DRAFT' AND o.cancel_status IS NULL
-        GROUP BY 1, 2, 3`);
+        GROUP BY 1, o.id`);
       return rows.map<Base>((r) => ({
         key: `drawsend:${r.order_id}`,
         orderId: r.order_id,
@@ -242,7 +243,7 @@ export async function listActions(
     // QAP: draft / internal review to send, or client comments to answer.
     safe('QAP', warnings, async () => {
       const rows = await prisma.$queryRaw<{ id: number; order_id: number; po: string; client: string | null; rev: number; status: string; created_at: Date; comments_date: Date | null }[]>(sql`
-        SELECT x.id, q.order_id, o.po_number AS po, o.client, x.rev, x.status, x.created_at, x.comments_date
+        SELECT x.id, q.order_id, o.po_number AS po, ${CLIENT_LABEL_SQL} AS client, x.rev, x.status, x.created_at, x.comments_date
         FROM order_qaps q JOIN orders o ON o.id = q.order_id
         JOIN LATERAL (SELECT r.* FROM order_qap_revisions r WHERE r.qap_id = q.id ORDER BY r.rev DESC LIMIT 1) x ON TRUE
         WHERE x.status IN ('DRAFT', 'INTERNAL_REVIEW', 'COMMENTS_RECEIVED') AND o.cancel_status IS NULL`);
@@ -387,11 +388,11 @@ export async function listFollowUps(flags: OrderFlag[], cfg: CockpitSettingsView
     // Drawings submitted to the client for approval.
     safe('Drawings awaiting approval', warnings, async () => {
       const rows = await prisma.$queryRaw<{ order_id: number; po: string; client: string | null; day: Date; sent_to: string | null; n: number; email: string | null; phone: string | null }[]>(sql`
-        SELECT f.order_id, o.po_number AS po, coalesce(nullif(o.client, ''), dp.party_name) AS client, f.submitted_at::date AS day,
+        SELECT f.order_id, o.po_number AS po, ${CLIENT_LABEL_SQL} AS client, f.submitted_at::date AS day,
                max(f.submitted_to) AS sent_to, count(*)::int AS n, o.contact_email AS email, o.contact_phone AS phone
         FROM drawing_files f JOIN orders o ON o.id = f.order_id JOIN "docket-party-name" dp ON dp.id = o.docket_id
         WHERE f.kind = 'FOR_APPROVAL' AND f.status = 'CURRENT' AND f.approval_status = 'SUBMITTED' AND o.cancel_status IS NULL
-        GROUP BY 1, 2, 3, 4, 7, 8`);
+        GROUP BY 1, o.id, 4`);
       return rows.map<FBase>((r) => ({
         key: `drawing:${r.order_id}:${d(r.day)}`,
         orderId: r.order_id,
@@ -409,7 +410,7 @@ export async function listFollowUps(flags: OrderFlag[], cfg: CockpitSettingsView
     // QAP sent, not approved.
     safe('QAP awaiting approval', warnings, async () => {
       const rows = await prisma.$queryRaw<{ id: number; order_id: number; po: string; client: string | null; rev: number; sent_date: Date | null; sent_to: string | null; email: string | null; phone: string | null }[]>(sql`
-        SELECT x.id, q.order_id, o.po_number AS po, coalesce(nullif(o.client, ''), dp.party_name) AS client, x.rev, x.sent_date, x.sent_to,
+        SELECT x.id, q.order_id, o.po_number AS po, ${CLIENT_LABEL_SQL} AS client, x.rev, x.sent_date, x.sent_to,
                o.contact_email AS email, o.contact_phone AS phone
         FROM order_qaps q JOIN orders o ON o.id = q.order_id JOIN "docket-party-name" dp ON dp.id = o.docket_id
         JOIN LATERAL (SELECT r.* FROM order_qap_revisions r WHERE r.qap_id = q.id ORDER BY r.rev DESC LIMIT 1) x ON TRUE
@@ -431,7 +432,7 @@ export async function listFollowUps(flags: OrderFlag[], cfg: CockpitSettingsView
     // Inspection calls: date awaited (SENT) and MC / MICC awaited (ACCEPTED).
     safe('Inspection calls', warnings, async () => {
       const rows = await prisma.$queryRaw<{ id: number; call_no: string | null; status: string; order_id: number; po: string; client: string | null; sent_date: Date | null; scheduled_date: Date | null; email: string | null; phone: string | null }[]>(sql`
-        SELECT c.id, c.call_no, c.status, c.order_id, o.po_number AS po, coalesce(nullif(o.client, ''), dp.party_name) AS client, c.sent_date, c.scheduled_date,
+        SELECT c.id, c.call_no, c.status, c.order_id, o.po_number AS po, ${CLIENT_LABEL_SQL} AS client, c.sent_date, c.scheduled_date,
                coalesce(nullif(o.inspection_to, ''), o.contact_email) AS email, o.contact_phone AS phone
         FROM inspection_calls c JOIN orders o ON o.id = c.order_id JOIN "docket-party-name" dp ON dp.id = o.docket_id
         WHERE o.cancel_status IS NULL AND ((c.status = 'SENT' AND c.scheduled_date IS NULL) OR c.status IN ('ACCEPTED', 'INSPECTED'))`);
@@ -474,7 +475,7 @@ export async function listFollowUps(flags: OrderFlag[], cfg: CockpitSettingsView
     // Rework: material to come back from the client.
     safe('Rework returns', warnings, async () => {
       const rows = await prisma.$queryRaw<{ order_id: number; rework_no: string; po: string; client: string | null; created_at: Date; basis_thread_id: string | null; email: string | null; phone: string | null }[]>(sql`
-        SELECT r.order_id, r.rework_no, p.po_number AS po, coalesce(nullif(p.client, ''), dp.party_name) AS client, r.created_at, r.basis_thread_id,
+        SELECT r.order_id, r.rework_no, p.po_number AS po, (SELECT ${CLIENT_LABEL_SQL} FROM orders o WHERE o.id = p.id) AS client, r.created_at, r.basis_thread_id,
                p.contact_email AS email, p.contact_phone AS phone
         FROM rework_orders r JOIN orders p ON p.id = r.parent_order_id JOIN "docket-party-name" dp ON dp.id = p.docket_id
         WHERE r.status = 'AWAITING_RETURN'`);

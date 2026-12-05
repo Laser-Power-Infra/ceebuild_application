@@ -2,6 +2,7 @@ import 'server-only';
 import { repeatMessage, repeatSince } from '@/lib/dedupe';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
+import { CLIENT_LABEL_SQL } from '@/modules/orders/server/query';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { UserError } from '@/lib/actionResult';
 import { cuttingGate } from '@/modules/fabdrawings/server/sets';
@@ -41,7 +42,7 @@ function spec(orderId: number | null): TableSpec {
       id: { text: sql`e.id::text`, raw: sql`e.id`, kind: 'number', searchable: false },
       orderId: { text: sql`e.order_id::text`, raw: sql`e.order_id`, kind: 'number', searchable: false },
       poNumber: txt(sql`o.po_number`),
-      client: txt(sql`coalesce(nullif(o.client, ''), d.party_name)`),
+      client: txt(CLIENT_LABEL_SQL),
       entryDate: { text: sql`to_char(e.entry_date, 'YYYY-MM-DD')`, raw: sql`e.entry_date`, kind: 'date', searchable: false },
       shift: txt(sql`e.shift`),
       machineCode: txt(sql`m.code`),
@@ -95,7 +96,7 @@ export async function searchOrders(q: string) {
   const term = q.trim().slice(0, 100);
   const like = `%${term.replace(/([\\%_])/g, '\\$1')}%`;
   return prisma.$queryRaw<{ id: number; poNumber: string; client: string | null; docketNo: string | null }[]>(sql`
-    SELECT o.id, o.po_number AS "poNumber", coalesce(nullif(o.client, ''), d.party_name) AS client,
+    SELECT o.id, o.po_number AS "poNumber", ${CLIENT_LABEL_SQL} AS client,
       coalesce(d.docket_no_qtn_no, o.docket_no) AS "docketNo"
     FROM orders o JOIN "docket-party-name" d ON d.id = o.docket_id
     WHERE EXISTS (SELECT 1 FROM bom_uploads u WHERE u.order_id = o.id)

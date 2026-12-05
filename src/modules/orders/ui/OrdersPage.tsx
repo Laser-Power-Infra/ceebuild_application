@@ -38,7 +38,18 @@ export function OrdersPage({ role }: { role: string }) {
             ),
         }
       : c.key === 'client'
-        ? { ...c, render: (r: OrderRow) => <span title={r.client ?? ''}>{clientLabel(r)}</span> }
+        ? {
+            ...c,
+            // Client (State – project ref · PO dt) opens the client's PO copy (roles with po.view only).
+            render: (r: OrderRow) =>
+              can(role, 'po.view') && r.orderType !== 'REWORK' ? (
+                <a href={`/api/orders/${r.id}/po-copy`} target="_blank" rel="noreferrer" className="text-sky-700 hover:underline" title={`Open the client PO copy · ${r.client ?? ''}`}>
+                  {clientLabel(r)}
+                </a>
+              ) : (
+                <span title={r.client ?? ''}>{clientLabel(r)}</span>
+              ),
+          }
         : c.key === 'state'
           ? { ...c, render: (r: OrderRow) => r.state ?? <MissingBadge>State missing</MissingBadge> }
           : c.key === 'projectRef'

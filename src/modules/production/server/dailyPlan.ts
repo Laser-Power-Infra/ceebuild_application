@@ -5,7 +5,7 @@ import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
 import { isBoughtOut } from '@/lib/bom/checks';
-import { clientLabel } from '@/lib/orders/clientRef';
+import { clientLabel, orderClientLabel } from '@/lib/orders/clientRef';
 import { cutStep } from '@/lib/planning/jobSteps';
 import { isOperation, OPERATION_LABELS, type Operation } from '@/lib/planning/machines';
 import { refId } from '@/lib/planning/partCodes';
@@ -65,7 +65,7 @@ interface Demand extends OpenLine {
 export async function openDemand(db: Db, sectionKey: string | null, barLengthMm: number | null, excludePlanId: number | null = null, prio?: Map<number, OrderPriority>): Promise<{ lines: Demand[]; draftBoms: string[] }> {
   const orders = await db.order.findMany({
     where: { cancelStatus: null },
-    select: { id: true, poNumber: true, client: true, project: true, endClient: true, scheme: true, state: true, deliveryDue: true, createdAt: true, docket: { select: { partyName: true, state: true, deliveryState: true } } },
+    select: { id: true, poNumber: true, client: true, project: true, endClient: true, scheme: true, poDate: true, state: true, deliveryDue: true, createdAt: true, docket: { select: { partyName: true, state: true, deliveryState: true } } },
   });
   const uploads = await db.$queryRaw<{ orderId: number; id: number; status: string }[]>(sql`SELECT DISTINCT ON (order_id) order_id AS "orderId", id, status FROM bom_uploads ORDER BY order_id, id DESC`);
   const upBy = new Map(uploads.map((u) => [u.orderId, u]));
@@ -138,7 +138,7 @@ export async function openDemand(db: Db, sectionKey: string | null, barLengthMm:
       key: String(p.id),
       orderId: o.id,
       poNumber: o.poNumber,
-      client: clientLabel({ client: o.client || o.docket?.partyName, state, project: o.project, endClient: o.endClient, scheme: o.scheme }) || null,
+      client: clientLabel({ client: o.client || o.docket?.partyName, state, project: o.project, endClient: o.endClient, scheme: o.scheme, poDate: o.poDate }) || null,
       markNo: p.markNo.trim(),
       lengthMm: planLen,
       bomLengthMm: p.lengthMm!,
@@ -1576,7 +1576,7 @@ export interface OrderProgressRow { orderId: number; poNumber: string; client: s
  *  - Indent / Material inward also against the fabricated kg; stock-covered kg (reserved store bars) shown apart.
  */
 export async function orderStageProgress(): Promise<OrderProgressRow[]> {
-  const orders = await prisma.order.findMany({ where: { cancelStatus: null }, select: { id: true, poNumber: true, client: true, deliveryDue: true }, orderBy: [{ deliveryDue: 'asc' }, { id: 'asc' }] });
+  const orders = await prisma.order.findMany({ where: { cancelStatus: null }, select: { id: true, poNumber: true, client: true, state: true, project: true, endClient: true, scheme: true, poDate: true, deliveryDue: true, docket: { select: { partyName: true } } }, orderBy: [{ deliveryDue: 'asc' }, { id: 'asc' }] });
   if (!orders.length) return [];
   const ids = orders.map((o) => o.id);
   const q = <T,>(x: Prisma.Sql) => prisma.$queryRaw<T[]>(x).catch(() => [] as T[]);
@@ -1715,7 +1715,7 @@ export async function orderStageProgress(): Promise<OrderProgressRow[]> {
       ucell('Ready to dispatch', und(Math.max(P.get(o.id)?.kg ?? 0, chain[8]))),
     ];
     for (const c of ux) if (c.baseKg === undefined) c.baseKg = Math.round(unexec);
-    out.push({ orderId: o.id, poNumber: o.poNumber, client: o.client, deliveryDue: o.deliveryDue ? o.deliveryDue.toISOString().slice(0, 10) : null, bomKg: Math.round(fabKg + boKg), fabKg: Math.round(fabKg), boughtOut: { lines: bo.length, ready: null }, stages, dispatchedKg: Math.round(dispKg), unexecKg: Math.round(unexec), ux, routingUndefinedKg: Math.round(routingUndefinedKg) });
+    out.push({ orderId: o.id, poNumber: o.poNumber, client: orderClientLabel(o), deliveryDue: o.deliveryDue ? o.deliveryDue.toISOString().slice(0, 10) : null, bomKg: Math.round(fabKg + boKg), fabKg: Math.round(fabKg), boughtOut: { lines: bo.length, ready: null }, stages, dispatchedKg: Math.round(dispKg), unexecKg: Math.round(unexec), ux, routingUndefinedKg: Math.round(routingUndefinedKg) });
   }
   return out;
 }

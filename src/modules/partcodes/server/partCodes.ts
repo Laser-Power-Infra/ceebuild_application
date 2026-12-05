@@ -371,7 +371,7 @@ export async function generateCodeDrawing(id: number, user: AuthUser | null) {
   if (!code || code.status !== 'CONFIRMED') throw new UserError('Only a confirmed part code gets its part drawing.');
   const orders = await prisma.order.findMany({
     where: { id: { in: [...new Set(code.marks.map((m) => m.orderId))] } },
-    select: { id: true, poNumber: true, client: true, state: true, project: true, endClient: true, scheme: true },
+    select: { id: true, poNumber: true, client: true, state: true, project: true, endClient: true, scheme: true, poDate: true },
   });
   const po = new Map(orders.map((o) => [o.id, o]));
   const qty = await prisma.bomPiece.findMany({ where: { id: { in: code.marks.map((m) => m.bomPieceId).filter((x): x is number => !!x) } }, select: { id: true, totalQty: true, description: true } });
@@ -386,7 +386,7 @@ export async function generateCodeDrawing(id: number, user: AuthUser | null) {
     ctx: {
       company: 'Ceebuild Company Pvt. Ltd.',
       poNumber: orders.map((o) => o.poNumber).join(' + '),
-      client: [...new Set(orders.map((o) => o.client ?? clientLabel(o)).filter(Boolean))].join(' + ') || null,
+      client: [...new Set(orders.map((o) => clientLabel(o) || o.client).filter(Boolean))].join(' + ') || null,
       projectRef: [...new Set(orders.map((o) => projectRef(o)).filter(Boolean))].join(' + ') || null,
       state: [...new Set(orders.map((o) => o.state).filter(Boolean))].join(' + ') || null,
       parent: { drawingNo: [...new Set(code.marks.map((m) => m.drawingNo).filter(Boolean))].join(', ') || null, revision: null, approvalRef: null },

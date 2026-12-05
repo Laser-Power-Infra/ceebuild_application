@@ -105,6 +105,15 @@ export interface OrderRefInput {
   project?: string | null;
   endClient?: string | null;
   scheme?: string | null;
+  /** PO date (YYYY-MM-DD or Date): shown in the Laser bracket as "PO dt dd-mm-yyyy". */
+  poDate?: string | Date | null;
+}
+
+/** dd-mm-yyyy from a YYYY-MM-DD string or a Date (date part only); null when blank / invalid. */
+export function poDateDmy(d: string | Date | null | undefined): string | null {
+  if (!d) return null;
+  const ymd = d instanceof Date ? (Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10)) : String(d).slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(ymd) ? `${ymd.slice(8, 10)}-${ymd.slice(5, 7)}-${ymd.slice(0, 4)}` : null;
 }
 
 const norm = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]+/g, '');
@@ -134,8 +143,9 @@ export function orderRefFlags(o: OrderRefInput): OrderRefFlags {
 
 /**
  * Client as shown in lists and headers. Laser:
- *   LASER POWER & INFRA LIMITED (Assam – AIIB BONGAIGAON / APDCL / RDSS)
- * with "State missing" / "Project ref. missing" in place of a blank. Others: the client name.
+ *   LASER POWER & INFRA LIMITED (Assam – AIIB BONGAIGAON / APDCL / RDSS · PO dt 12-11-2026)
+ * with "State missing" / "Project ref. missing" in place of a blank (the date only when the PO date
+ * is passed). Others: the client name. Used on every screen, print and export that names the client.
  */
 export function clientLabel(o: OrderRefInput): string {
   const name = normaliseClientName(o.client) ?? '';
@@ -144,5 +154,14 @@ export function clientLabel(o: OrderRefInput): string {
   const ref = String(o.project ?? '').trim()
     ? projectRef(o)
     : ['Project ref. missing', projectRef({ endClient: o.endClient, scheme: o.scheme })].filter(Boolean).join(' / ');
-  return `${LASER_CLIENT.toUpperCase()} (${state} – ${ref})`;
+  const dt = poDateDmy(o.poDate);
+  return `${LASER_CLIENT.toUpperCase()} (${state} – ${ref}${dt ? ` · PO dt ${dt}` : ''})`;
+}
+
+/**
+ * clientLabel() for an order row as loaded by Prisma: client, else the docket's party name.
+ * Select client, state, project, endClient, scheme, poDate and docket.partyName for the full label.
+ */
+export function orderClientLabel(o: OrderRefInput & { docket?: { partyName?: string | null } | null }): string | null {
+  return clientLabel({ ...o, client: o.client || o.docket?.partyName || null }) || null;
 }

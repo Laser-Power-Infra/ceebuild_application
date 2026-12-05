@@ -1,7 +1,7 @@
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { ORDER_STATS, STATUS_SQL } from '@/modules/orders/server/query';
+import { CLIENT_LABEL_SQL, ORDER_STATS, STATUS_SQL } from '@/modules/orders/server/query';
 import { ORDER_METRICS } from '@/modules/overview/server/query';
 import type { PendingOrderRow } from '../types';
 
@@ -41,7 +41,7 @@ export async function pendingOrders(asOn: string, includeCompleted = false): Pro
       { id: number; po: string; client: string | null; project: string | null; po_date: Date; planned_kg: number | null; disp_kg: number | null; stage: string; due: Date | null; lg_planned_kg: number | null; lg_disp_kg: number | null; dup: number }[]
     >(sql`
       WITH dl AS MATERIALIZED ${DEDUP_PLANNING_LINES}
-      SELECT o.id, o.po_number AS po, coalesce(nullif(o.client, ''), d.party_name) AS client, nullif(btrim(o.project), '') AS project, o.po_date,
+      SELECT o.id, o.po_number AS po, ${CLIENT_LABEL_SQL} AS client, nullif(btrim(o.project), '') AS project, o.po_date,
         m.ordered_kg::float AS planned_kg,
         (SELECT sum(x.wt_kg) FROM dispatches x WHERE x.order_id = o.id AND x.dispatch_date <= ${asOn}::date)::float AS disp_kg,
         ${STATUS_SQL} AS stage, o.delivery_due AS due,

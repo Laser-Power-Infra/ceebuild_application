@@ -7,6 +7,7 @@ import { allRates } from '@/modules/costing/server/master';
 import { saveStoreStock } from '@/modules/rm/server/storeStock';
 import { requestStockScrap } from './scrap';
 import { requestAllocation } from './openStock';
+import { clientLabel } from '@/lib/orders/clientRef';
 
 // Physical stock for the factory (Puja / user 04-12-2026):
 // - The view starts from the opening stock as on 28-11-2026 (app store stock; ERP stock is not shown to the factory).
@@ -133,8 +134,8 @@ export async function stockValueByOrder(): Promise<{ rows: { orderId: number | n
  * the cut-off date, plus the past open orders as they stand (Tally); any gap with Tally is settled by Accounts.
  */
 export async function hoOrderList(): Promise<{ id: number; poNumber: string; label: string }[]> {
-  const orders = await prisma.order.findMany({ where: { cancelStatus: null }, select: { id: true, poNumber: true, client: true, createdAt: true }, orderBy: [{ createdAt: 'desc' }] });
-  return orders.map((o) => ({ id: o.id, poNumber: o.poNumber, label: `${o.poNumber}${o.client ? ` · ${o.client}` : ''} – ${o.createdAt > openingCutoff ? 'placed by HO' : 'past open order (Tally)'}` }));
+  const orders = await prisma.order.findMany({ where: { cancelStatus: null }, select: { id: true, poNumber: true, client: true, state: true, project: true, endClient: true, scheme: true, poDate: true, createdAt: true }, orderBy: [{ createdAt: 'desc' }] });
+  return orders.map((o) => ({ id: o.id, poNumber: o.poNumber, label: `${o.poNumber}${o.client ? ` · ${clientLabel(o)}` : ''} – ${o.createdAt > openingCutoff ? 'placed by HO' : 'past open order (Tally)'}` }));
 }
 
 // ---------------------------------------------------------------- bars / offcuts used by entries (user 04-12-2026)

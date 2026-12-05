@@ -1,5 +1,6 @@
 import 'server-only';
 import { prisma } from '@/lib/prisma';
+import { orderClientLabel } from '@/lib/orders/clientRef';
 import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { callN8n } from '@/lib/n8n';
@@ -20,13 +21,13 @@ import { getTmplSettings } from './settings';
 const istNow = () => new Date(Date.now() + 330 * 60_000).toISOString().replace('T', ' ').slice(0, 16);
 
 export async function qcPdfData(orderId: number): Promise<QcPdfData> {
-  const o = await prisma.order.findUnique({ where: { id: orderId }, select: { poNumber: true, client: true } });
+  const o = await prisma.order.findUnique({ where: { id: orderId }, select: { poNumber: true, client: true, state: true, project: true, endClient: true, scheme: true, poDate: true, docket: { select: { partyName: true } } } });
   if (!o) throw new UserError('Order not found.');
   const ov = await qcOverview(orderId);
   const t = ov.tiles;
   return {
     poNumber: o.poNumber,
-    client: o.client,
+    client: orderClientLabel(o),
     generatedAt: istNow(),
     tiles: [
       { label: 'Checks due', value: String(t.checksDue) },

@@ -8,6 +8,7 @@ import { fileLink } from '@/lib/drawingmap/links';
 import { splitMark } from '@/lib/planning/jobSteps';
 import { NOT_AVAILABLE, approvalRefText, needsFormingDefault, pickApprovedRef, planCutLength, sortForShop, type ApprovedRef } from '@/lib/drawingmap/approvedRef';
 import { audit, type Tx } from '@/modules/rm/server/common';
+import { orderClientLabel } from '@/lib/orders/clientRef';
 
 // Approved drawing behind every part drawing / production card line (Puja 01-12-2026, message 7).
 // Link key = Drawing No. of the BOM line, resolved here; nothing is linked by hand per part.
@@ -155,10 +156,10 @@ export interface MarkBoard {
 
 /** Part drawing + approved drawing per mark of an order's current BOM; cut angle / channel marks first. */
 export async function markBoard(orderId: number): Promise<MarkBoard> {
-  const order = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, poNumber: true, client: true } });
+  const order = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, poNumber: true, client: true, state: true, project: true, endClient: true, scheme: true, poDate: true, docket: { select: { partyName: true } } } });
   if (!order) throw new UserError('Order not found.');
   const u = await prisma.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true, status: true } });
-  if (!u) return { orderId, poNumber: order.poNumber, client: order.client, bomStatus: null, rows: [], missing: [] };
+  if (!u) return { orderId, poNumber: order.poNumber, client: orderClientLabel(order), bomStatus: null, rows: [], missing: [] };
   const pieces = await prisma.bomPiece.findMany({ where: { uploadId: u.id }, orderBy: { rowNo: 'asc' }, select: { id: true, markNo: true, section: true, sectionKey: true, description: true, lengthMm: true, totalQty: true, raw: true } });
   const ps = pieces.filter((p) => p.markNo?.trim());
   const cut = await prisma.$queryRaw<{ mark: string; pieces: number }[]>(Prisma.sql`SELECT upper(btrim(mark_no)) AS mark, coalesce(sum(pieces), 0)::int AS pieces
@@ -200,7 +201,7 @@ export async function markBoard(orderId: number): Promise<MarkBoard> {
     m.marks++;
     miss.set(k, m);
   }
-  return { orderId, poNumber: order.poNumber, client: order.client, bomStatus: u.status, rows: sortForShop(rows), missing: [...miss.values()].sort((a, b) => a.drawingNo.localeCompare(b.drawingNo, undefined, { numeric: true })) };
+  return { orderId, poNumber: order.poNumber, client: orderClientLabel(order), bomStatus: u.status, rows: sortForShop(rows), missing: [...miss.values()].sort((a, b) => a.drawingNo.localeCompare(b.drawingNo, undefined, { numeric: true })) };
 }
 
 /** Orders with a BOM, for the screen's order picker (open orders first). */

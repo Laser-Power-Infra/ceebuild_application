@@ -2,7 +2,7 @@ import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { forecastCompletion, ymd, addDays, type ForecastSettings } from '@/lib/cockpit/forecast';
-import { ORDER_STATS, STATUS_SQL } from '@/modules/orders/server/query';
+import { CLIENT_LABEL_SQL, ORDER_STATS, STATUS_SQL } from '@/modules/orders/server/query';
 import { ORDER_METRICS } from '@/modules/overview/server/query';
 import { CLOSED_STATUSES } from '@/modules/orders/columns';
 import type { DeliveryRisk } from '../types';
@@ -54,7 +54,7 @@ export async function deliveriesAtRisk(
   const closed = Prisma.join([...CLOSED_STATUSES, 'Dispatched', 'Billed']);
   const rows = await prisma.$queryRaw<Row[]>(sql`
     SELECT x.* FROM (
-      SELECT o.id, o.po_number AS po, coalesce(nullif(o.client, ''), d.party_name) AS client, ${STATUS_SQL} AS status, o.delivery_due AS due,
+      SELECT o.id, o.po_number AS po, ${CLIENT_LABEL_SQL} AS client, ${STATUS_SQL} AS status, o.delivery_due AS due,
         m.ordered_kg::float AS ordered_kg, m.cut_kg::float AS cut_kg, m.galv_kg::float AS galv_kg, m.insp_kg::float AS insp_kg, s.disp_wt::float AS disp_kg,
         (coalesce(btrim(o.galv_spec), '') <> ''
           OR EXISTS (SELECT 1 FROM galv_challans g WHERE g.order_id = o.id)

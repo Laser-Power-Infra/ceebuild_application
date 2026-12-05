@@ -143,7 +143,7 @@ export async function requestAdDriveUpload(orderId: number, input: Record<string
   const s = await execSettings();
   if (!boolSetting(s, 'AD_DRIVE_UPLOAD_ENABLED')) throw new UserError('Drive upload is switched off (Execution settings AD_DRIVE_UPLOAD_ENABLED). Use "Mark as sent to client" with the in-app links.');
   if (!n8nConfigured()) throw new UserError('n8n is not set up on this server (N8N_WEBHOOK_URL / N8N_WEBHOOK_KEY).');
-  const order = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, poNumber: true, docketNo: true, client: true, state: true, project: true, endClient: true, scheme: true, contactEmail: true } });
+  const order = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, poNumber: true, docketNo: true, client: true, state: true, project: true, endClient: true, scheme: true, poDate: true, contactEmail: true } });
   if (!order) throw new UserError('Order not found.');
   const want = (Array.isArray(input.prefixes) ? input.prefixes : []).map(String);
   const ads = await prisma.drawingFile.findMany({ where: { orderId, kind: ASSEMBLY, status: 'CURRENT' }, orderBy: { drawingNo: 'asc' } });
@@ -221,7 +221,7 @@ export async function applyAdDriveResult(id: number, result: DriveResult, user: 
     await log(user, id, 'status', row.status, `FAILED: ${error}`);
     return { status: 'FAILED', mailStatus: row.mailStatus, note: error };
   }
-  const order = await prisma.order.findUniqueOrThrow({ where: { id: row.orderId }, select: { poNumber: true, docketNo: true, client: true, state: true, project: true, endClient: true, scheme: true } });
+  const order = await prisma.order.findUniqueOrThrow({ where: { id: row.orderId }, select: { poNumber: true, docketNo: true, client: true, state: true, project: true, endClient: true, scheme: true, poDate: true } });
   const url = new Map(result.files.map((f) => [f.fileId, f]));
   // Register: Drive links on the entries already logged for these drawings (doc no. + rev).
   const items: MailItem[] = [];

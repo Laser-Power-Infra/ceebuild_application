@@ -212,12 +212,12 @@ type Scope = { orderId: number; itemId: null } | { orderId: null; itemId: number
 
 async function scopeHeader(scope: Scope) {
   if (scope.orderId) {
-    const o = await prisma.order.findUnique({ where: { id: scope.orderId }, select: { poNumber: true, docketNo: true, client: true, state: true, project: true, endClient: true, scheme: true, docket: { select: { docketNoQtnNo: true } } } });
+    const o = await prisma.order.findUnique({ where: { id: scope.orderId }, select: { poNumber: true, docketNo: true, client: true, state: true, project: true, endClient: true, scheme: true, poDate: true, docket: { select: { docketNoQtnNo: true } } } });
     if (!o) throw new UserError('Order not found.');
     return {
       poNumber: o.poNumber,
       docketNo: o.docketNo ?? o.docket.docketNoQtnNo,
-      client: normaliseClientName(o.client) ?? clientLabel(o),
+      client: clientLabel(o) || normaliseClientName(o.client),
       projectRef: projectRef(o) ?? (isLaserClient(o.client) ? 'project ref. missing' : null),
       state: o.state?.trim() || 'State missing',
     };

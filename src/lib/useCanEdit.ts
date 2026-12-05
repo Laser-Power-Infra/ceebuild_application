@@ -48,9 +48,11 @@ export async function moneySafe<T extends object>(obj: T): Promise<T> {
  * Order detail for the current role: PO value / prices only with money.view, the quotation lines only
  * with dockets.view (Production gets neither).
  */
-export async function moneySafeOrder<T extends { lines: object[] } | null>(order: T): Promise<T> {
-  if (!order) return order;
+export async function moneySafeOrder<T extends { lines: object[] } | null>(input: T): Promise<T> {
+  if (!input) return input;
   const role = await currentRole();
+  // The client PO copy carries PO values and rates: only for roles with po.view (not Production).
+  const order: NonNullable<T> = 'poCopy' in input && input.poCopy && !can(role, 'po.view') ? { ...input, poCopy: null } : input;
   if (can(role, 'money.view') && can(role, 'dockets.view')) return order;
   const o = can(role, 'money.view') ? order : redactMoney(order);
   return { ...o, lines: can(role, 'dockets.view') ? order.lines.map((l) => (can(role, 'money.view') ? l : redactMoney(l))) : [] };

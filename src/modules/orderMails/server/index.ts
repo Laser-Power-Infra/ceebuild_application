@@ -1,5 +1,6 @@
 import 'server-only';
 import { prisma } from '@/lib/prisma';
+import { orderClientLabel } from '@/lib/orders/clientRef';
 import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { getMailThread, mailDbConfigured } from '@/lib/mailDb';
@@ -306,7 +307,7 @@ export interface AwaitingReplyThread extends OrderMailThreadRow {
 export async function awaitingReplyThreads(opts: { orderIds?: number[]; limit?: number } = {}): Promise<AwaitingReplyThread[]> {
   const rows = await prisma.orderMailThread.findMany({
     where: { removed: false, order: { cancelStatus: null }, ...(opts.orderIds ? { orderId: { in: opts.orderIds } } : {}) },
-    include: { order: { select: { poNumber: true, client: true } } },
+    include: { order: { select: { poNumber: true, client: true, state: true, project: true, endClient: true, scheme: true, poDate: true, docket: { select: { partyName: true } } } } },
   });
   const now = Date.now();
   return rows
@@ -316,7 +317,7 @@ export async function awaitingReplyThreads(opts: { orderIds?: number[]; limit?: 
       ...row,
       orderId: r.orderId,
       poNumber: r.order.poNumber,
-      client: r.order.client,
+      client: orderClientLabel(r.order),
       daysWaiting: r.lastDate ? Math.floor((now - r.lastDate.getTime()) / 86400_000) : null,
     }))
     .sort((a, b) => (b.daysWaiting ?? -1) - (a.daysWaiting ?? -1))

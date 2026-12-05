@@ -6,6 +6,7 @@ import { getPlanSettings } from '@/modules/settings/server';
 import { cuttableByMark } from '@/modules/rm/server/cuttable';
 import type { OrderMachinePlan, PlanBasis, ShopPlan, ShopPlanOrder } from '../columns';
 import { loadBoms, loadPlanMachines, loadProduced, loadSavedRoutings, planMarks } from './data';
+import { CLIENT_LABEL_SQL } from '@/modules/orders/server/query';
 
 const sql = Prisma.sql;
 
@@ -60,7 +61,7 @@ export async function orderMachinePlan(orderId: number, basis: PlanBasis): Promi
 /** Orders with a BOM that are not fully dispatched (dispatched weight below BOM weight). */
 export async function openOrderIds(): Promise<{ id: number; poNumber: string; client: string | null }[]> {
   return prisma.$queryRaw(sql`
-    SELECT o.id, o.po_number AS "poNumber", coalesce(nullif(o.client, ''), d.party_name) AS client
+    SELECT o.id, o.po_number AS "poNumber", ${CLIENT_LABEL_SQL} AS client
     FROM orders o JOIN "docket-party-name" d ON d.id = o.docket_id
     LEFT JOIN LATERAL (SELECT sum(p.total_wt_kg) AS wt FROM bom_pieces p
       WHERE p.upload_id = (SELECT max(u.id) FROM bom_uploads u WHERE u.order_id = o.id)) b ON TRUE

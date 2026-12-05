@@ -6,7 +6,7 @@ import { UserError } from '@/lib/actionResult';
 import { dormancy, isReviewDecision, latestDate, type ReviewDecision } from '@/lib/orders/dormant';
 import { logEdit } from '@/modules/registers/server/parse';
 import { cancelOrder } from './mutations';
-import { ORDER_STATS, STATUS_SQL } from './query';
+import { CLIENT_LABEL_SQL, ORDER_STATS, STATUS_SQL } from './query';
 
 // Dormant open orders (Puja 01-12-2026, item 24): open app orders and open past (legacy) orders with no
 // production / movement / galvanising / inspection / dispatch for N days, with a bulk decision
@@ -48,7 +48,7 @@ export async function dormantOrders(days: number): Promise<{ days: number; rows:
   const app = await prisma.$queryRaw<
     { id: number; po: string; client: string | null; project: string | null; po_date: Date; status: string; quoted_mt: number | null; disp_kg: number | null; lg_disp_kg: number | null; acts: [string, Date | null][] }[]
   >(sql`
-    SELECT o.id, o.po_number AS po, coalesce(nullif(o.client, ''), d.party_name) AS client, nullif(btrim(o.project), '') AS project, o.po_date,
+    SELECT o.id, o.po_number AS po, ${CLIENT_LABEL_SQL} AS client, nullif(btrim(o.project), '') AS project, o.po_date,
       ${STATUS_SQL} AS status, s.quoted_mt::float AS quoted_mt, s.disp_wt::float AS disp_kg,
       (SELECT sum(coalesce(ld.kg_std, ld.kg_legacy)) FROM lg_v_dispatch ld WHERE ld.eff_order_id = o.id)::float AS lg_disp_kg,
       json_build_array(

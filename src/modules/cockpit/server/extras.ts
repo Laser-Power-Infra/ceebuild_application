@@ -5,7 +5,8 @@ import { addDays, followUpOverdue, ymd } from '@/lib/cockpit/forecast';
 import { firstEmail, latestComplianceAlerts, overdueReceivableGroups, qaOfferBlockers, registerFollowUpFlag, registerToAnswer } from '@/lib/cockpit/integrations';
 import { compareRev } from '@/lib/approvals/register';
 import { complianceStatus, COMPLIANCE_DOC_LABEL, type ComplianceDocType } from '@/lib/vendor/contractor';
-import { ORDER_STATS, STATUS_SQL } from '@/modules/orders/server/query';
+import { CLIENT_LABEL_SQL, ORDER_STATS, STATUS_SQL } from '@/modules/orders/server/query';
+import { orderClientLabel } from '@/lib/orders/clientRef';
 import { CLOSED_STATUSES } from '@/modules/orders/columns';
 import { getFinanceOverview, getPayablesSummary, getReceivablesSummary } from '@/modules/finance/server';
 import { tallyLoaded } from '@/modules/finance/server/tally';
@@ -84,7 +85,7 @@ async function qaBlocking(): Promise<ExtrasData['qa']> {
   // Open orders with galvanised lots (marks ready for the next inspection offer).
   const orders = await prisma.$queryRaw<{ id: number; po: string; client: string | null }[]>(sql`
     SELECT x.id, x.po, x.client FROM (
-      SELECT o.id, o.po_number AS po, o.client, ${STATUS_SQL} AS stage
+      SELECT o.id, o.po_number AS po, ${CLIENT_LABEL_SQL} AS client, ${STATUS_SQL} AS stage
       FROM orders o ${ORDER_STATS}
       WHERE o.cancel_status IS NULL AND EXISTS (SELECT 1 FROM galv_challans g WHERE g.order_id = o.id AND g.direction = 'IN')
     ) x WHERE x.stage NOT IN (${Prisma.join([...CLOSED_STATUSES])})`);
@@ -131,13 +132,13 @@ export async function loadExtras(today: string, warnings: string[]): Promise<Ext
   const answer = registerToAnswer(answerRows, compareRev);
   const ids = [...new Set([...register.map((r) => r.orderId), ...outside.map((c) => c.orderId), ...answer.map((r) => r.orderId)])];
   const cs = ids.length
-    ? await prisma.order.findMany({ where: { id: { in: ids } }, select: { id: true, poNumber: true, client: true, cancelStatus: true, contactEmail: true, contactPhone: true } }).catch(() => [])
+    ? await prisma.order.findMany({ where: { id: { in: ids } }, select: { id: true, poNumber: true, client: true, state: true, project: true, endClient: true, scheme: true, poDate: true, docket: { select: { partyName: true } }, cancelStatus: true, contactEmail: true, contactPhone: true } }).catch(() => [])
     : [];
   const contacts = new Map(cs.map((c) => [c.id, { email: c.contactEmail, phone: c.contactPhone }]));
   const orderOf = new Map(cs.map((c) => [c.id, c]));
   const toAnswer = answer.flatMap((r) => {
     const o = orderOf.get(r.orderId);
-    return o && !o.cancelStatus ? [{ ...r, po: o.poNumber, client: o.client }] : [];
+    return o && !o.cancelStatus ? [{ ...r, po: o.poNumber, client: orderClientLabel(o) }] : [];
   });
   // Party contacts for the outside job-work cards.
   const partyIds = [...new Set(outside.map((c) => c.partyId).filter((x): x is number => !!x))];

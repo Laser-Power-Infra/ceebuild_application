@@ -43,7 +43,7 @@ const n = (d: Prisma.Decimal | null | undefined) => (d === null || d === undefin
 async function orderHead(db: Db, orderId: number) {
   const o = await db.order.findUnique({
     where: { id: orderId },
-    select: { id: true, poNumber: true, client: true, project: true, endClient: true, scheme: true, state: true, deliveryDue: true, cancelStatus: true, docket: { select: { partyName: true, state: true, deliveryState: true } } },
+    select: { id: true, poNumber: true, client: true, project: true, endClient: true, scheme: true, poDate: true, state: true, deliveryDue: true, cancelStatus: true, docket: { select: { partyName: true, state: true, deliveryState: true } } },
   });
   if (!o) throw new UserError('Order not found.');
   if (o.cancelStatus) throw new UserError(`PO ${o.poNumber} is cancelled.`);
@@ -52,8 +52,8 @@ async function orderHead(db: Db, orderId: number) {
   return {
     orderId: o.id,
     poNumber: o.poNumber,
-    client: client ? clientLabel({ client, state, project: o.project, endClient: o.endClient, scheme: o.scheme }) : null,
-    projectRef: projectRef({ project: o.project, endClient: o.endClient, scheme: o.scheme }),
+    client: client ? clientLabel({ client, state, project: o.project, endClient: o.endClient, scheme: o.scheme, poDate: o.poDate }) : null,
+    projectRef: projectRef({ project: o.project, endClient: o.endClient, scheme: o.scheme, poDate: o.poDate }),
     state,
     deliveryDue: o.deliveryDue ? day(o.deliveryDue) : null,
   };
@@ -113,7 +113,7 @@ export async function dailyOptions(): Promise<DailyOptions> {
     prisma.machine.findMany({ where: { active: true }, orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }], select: { id: true, code: true, name: true, operation: true } }),
     prisma.order.findMany({
       where: { cancelStatus: null },
-      select: { id: true, poNumber: true, client: true, project: true, endClient: true, scheme: true, state: true, docket: { select: { partyName: true, state: true, deliveryState: true } } },
+      select: { id: true, poNumber: true, client: true, project: true, endClient: true, scheme: true, poDate: true, state: true, docket: { select: { partyName: true, state: true, deliveryState: true } } },
       orderBy: { id: 'asc' },
     }),
     prisma.$queryRaw<{ id: number; bom: boolean; plan: boolean; manual: number }[]>(sql`SELECT o.id,
@@ -134,7 +134,7 @@ export async function dailyOptions(): Promise<DailyOptions> {
         return {
           id: o.id,
           poNumber: o.poNumber,
-          client: clientLabel({ client: o.client || o.docket?.partyName, state, project: o.project, endClient: o.endClient, scheme: o.scheme }),
+          client: clientLabel({ client: o.client || o.docket?.partyName, state, project: o.project, endClient: o.endClient, scheme: o.scheme, poDate: o.poDate }),
           state,
           hasBom: !!x?.bom,
           hasPlan: !!x?.plan,

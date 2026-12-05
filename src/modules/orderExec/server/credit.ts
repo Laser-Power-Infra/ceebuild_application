@@ -4,7 +4,8 @@ import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
 import { N8N_USER } from '@/lib/n8n';
-import { normaliseClientName } from '@/lib/orders/clientRef';
+import { normaliseClientName, orderClientLabel } from '@/lib/orders/clientRef';
+import { CLIENT_LABEL_SQL } from '@/modules/orders/server/query';
 import {
   actualPaymentDays,
   creditCheck,
@@ -50,6 +51,8 @@ interface InvRow {
   id: number;
   order_id: number;
   client: string | null;
+  /** Display label (Laser: State – project ref · PO dt); `client` stays the raw name for party grouping. */
+  client_label: string | null;
   po: string;
   invoice_no: string;
   invoice_date: Date;
@@ -61,7 +64,7 @@ interface InvRow {
 
 async function invoiceRows(): Promise<InvRow[]> {
   return prisma.$queryRaw<InvRow[]>(sql`
-    SELECT i.id, i.order_id, coalesce(nullif(o.client, ''), d.party_name) AS client, o.po_number AS po, i.invoice_no, i.invoice_date, i.due_date, o.credit_days,
+    SELECT i.id, i.order_id, coalesce(nullif(o.client, ''), d.party_name) AS client, ${CLIENT_LABEL_SQL} AS client_label, o.po_number AS po, i.invoice_no, i.invoice_date, i.due_date, o.credit_days,
       i.total_amount::float AS total, coalesce((SELECT sum(c.amount) FROM collections c WHERE c.invoice_id = i.id), 0)::float AS received
     FROM invoices i JOIN orders o ON o.id = i.order_id JOIN "docket-party-name" d ON d.id = o.docket_id`);
 }
@@ -289,13 +292,13 @@ export async function listReminders(filter: { orderId?: number; open?: boolean }
       invoiceNo: i.invoice_no,
       orderId: i.order_id,
       poNumber: i.po,
-      client: normaliseClientName(i.client) ?? '–',
+      client: i.client_label ?? normaliseClientName(i.client) ?? '–',
       stage: r.stage,
       dueOn,
       escalateTo: r.escalateTo,
       status: balance <= 0 ? 'PAID' : r.status,
       balance,
-      draft: reminderText({ client: i.client ?? '', invoiceNo: i.invoice_no, invoiceDate: ymd(i.invoice_date)!, amount: balance, dueOn, daysPastDue: Number(r.stage.match(/-?\d+/)?.[0] ?? 0), poNumber: i.po }),
+      draft: reminderText({ client: i.client_label ?? i.client ?? '', invoiceNo: i.invoice_no, invoiceDate: ymd(i.invoice_date)!, amount: balance, dueOn, daysPastDue: Number(r.stage.match(/-?\d+/)?.[0] ?? 0), poNumber: i.po }),
       note: r.note,
     };
   });
@@ -363,7 +366,7 @@ async function ldFor(orderIds: number[], fcs: Map<number, { forecast: string }>)
     return {
       orderId: o.id,
       poNumber: o.poNumber,
-      client: normaliseClientName(o.client || o.docket.partyName),
+      client: orderClientLabel(o),
       dueDate: due,
       forecastDate: forecast,
       contractValue: value,

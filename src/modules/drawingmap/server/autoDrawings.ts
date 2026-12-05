@@ -28,7 +28,7 @@ export async function generateMissingPartDrawings(orderId: number, user: AuthUse
   if (!s3Configured) throw new UserError('File storage (S3) is not configured on the server.');
   const order = await prisma.order.findUnique({
     where: { id: orderId },
-    select: { id: true, poNumber: true, docketNo: true, client: true, state: true, project: true, endClient: true, scheme: true, galvSpec: true },
+    select: { id: true, poNumber: true, docketNo: true, client: true, state: true, project: true, endClient: true, scheme: true, poDate: true, galvSpec: true },
   });
   if (!order) throw new UserError('Order not found.');
   const m = await loadMapping(orderId);
@@ -95,7 +95,7 @@ export async function generateMissingPartDrawings(orderId: number, user: AuthUse
     company: 'Ceebuild Company Pvt. Ltd.',
     poNumber: order.poNumber,
     // Plain client: the renderer adds the project ref. in brackets itself.
-    client: order.client ?? clientLabel(order),
+    client: clientLabel(order) || order.client,
     projectRef: projectRef(order),
     state: order.state ?? null,
     parent: parentOf(parent),

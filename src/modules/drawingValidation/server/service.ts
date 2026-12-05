@@ -6,6 +6,7 @@ import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { archiveFile, s3Configured } from '@/lib/s3';
 import { clientLabel, projectRef } from '@/lib/orders/clientRef';
+import { CLIENT_LABEL_SQL } from '@/modules/orders/server/query';
 import { drawingKey, norm, type MappingRow } from '@/lib/drawingmap/mapping';
 import { approvalRefText } from '@/lib/drawingmap/approvedRef';
 import { buildPartModels, renderGeneratedDrawingPdf, type DrawingContext, type PartDrawingModel } from '@/lib/fabdrawing/partAssembly';
@@ -246,7 +247,7 @@ const valView = (v: { id: number; status: string; drawingRef: string; revision: 
 /** Orders with generated / production drawings, with pending and clarification-awaited counts. */
 export async function dvOrders(): Promise<DvOrderOption[]> {
   const rows = await prisma.$queryRaw<{ id: number; po: string; client: string | null }[]>(Prisma.sql`
-    SELECT o.id, o.po_number AS po, o.client FROM orders o
+    SELECT o.id, o.po_number AS po, ${CLIENT_LABEL_SQL} AS client FROM orders o
     WHERE o.cancel_status IS NULL AND (
       EXISTS (SELECT 1 FROM drawing_files f WHERE f.order_id = o.id AND f.kind IN ('PRODUCTION', 'FOR_APPROVAL') AND f.status = 'CURRENT')
       OR EXISTS (SELECT 1 FROM generated_drawings g WHERE g.order_id = o.id AND g.kind = 'PART' AND g.status <> 'SUPERSEDED'))
@@ -283,7 +284,7 @@ function requestView(r: { id: number; route: string; status: string; comment: st
 export async function orderValidationView(orderId: number): Promise<DvOrderView> {
   await syncQueryDecisions(orderId).catch((e) => console.error('[drawing validation] sync', e));
   await autoApproveFromPrior(orderId).catch((e) => console.error('[drawing validation] auto-approve', e));
-  const order = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, poNumber: true, client: true, state: true, project: true, endClient: true, scheme: true, createdAt: true } });
+  const order = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, poNumber: true, client: true, state: true, project: true, endClient: true, scheme: true, poDate: true, createdAt: true } });
   if (!order) throw new UserError('Order not found.');
   const [settings, setup, { marks }, vals, reqs, overrides, gaFiles, queries] = await Promise.all([
     loadDvSettings(),
@@ -360,7 +361,7 @@ export async function orderValidationView(orderId: number): Promise<DvOrderView>
     };
   });
   return {
-    order: { id: order.id, poNumber: order.poNumber, client: order.client ?? clientLabel(order), project: projectRef(order), needsClientApproval: setup?.drawingsNeedClientApproval ?? null, gateApplies: gateApplies(order.createdAt, settings.gateFrom) },
+    order: { id: order.id, poNumber: order.poNumber, client: clientLabel(order) || order.client, project: projectRef(order), needsClientApproval: setup?.drawingsNeedClientApproval ?? null, gateApplies: gateApplies(order.createdAt, settings.gateFrom) },
     marks: markRows,
     gas,
     queries: queryRows,
@@ -579,7 +580,7 @@ export async function rejectRequest(requestId: number, reason: unknown, user: Au
 async function issueRevision(orderId: number, mark: string, c: MarkContext, after: DrawingData, note: string, user: AuthUser) {
   if (!s3Configured) throw new UserError('File storage (S3) is not configured on the server.');
   const cur = c.current!;
-  const order = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, poNumber: true, docketNo: true, client: true, state: true, project: true, endClient: true, scheme: true, galvSpec: true } });
+  const order = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, poNumber: true, docketNo: true, client: true, state: true, project: true, endClient: true, scheme: true, poDate: true, galvSpec: true } });
   if (!order) throw new UserError('Order not found.');
   const base = `CB/${order.docketNo ?? `ORD-${order.id}`}/PD`;
   const drawingNo = `${base}/P-${mark.replace(/\s+/g, '')}`;
@@ -593,7 +594,7 @@ async function issueRevision(orderId: number, mark: string, c: MarkContext, afte
   const ctx: DrawingContext = {
     company: COMPANY,
     poNumber: order.poNumber,
-    client: order.client ?? clientLabel(order),
+    client: clientLabel(order) || order.client,
     projectRef: projectRef(order),
     state: order.state ?? null,
     parent: pr ? { drawingNo: pr.drawingNo, revision: pr.revision, approvalRef: approvalRefText(pr), available: pr.state === 'AVAILABLE' } : { drawingNo: parentNo, revision: null, approvalRef: null, available: false },
@@ -663,10 +664,10 @@ export async function draftClientQuery(orderId: number, user: AuthUser) {
   const settings = await loadDvSettings();
   const reqs = await prisma.drawingChangeRequest.findMany({ where: { orderId, route: 'B', status: 'ROUTE_B_OPEN', deletedAt: null }, orderBy: { id: 'asc' } });
   if (!reqs.length) throw new UserError('No open client query (Route B) on this order.');
-  const order = await prisma.order.findUnique({ where: { id: orderId }, select: { poNumber: true, client: true, state: true, project: true, endClient: true, scheme: true, docketNo: true } });
+  const order = await prisma.order.findUnique({ where: { id: orderId }, select: { poNumber: true, client: true, state: true, project: true, endClient: true, scheme: true, poDate: true, docketNo: true } });
   if (!order) throw new UserError('Order not found.');
   const vals = await prisma.drawingValidation.findMany({ where: { id: { in: reqs.map((r) => r.validationId).filter((x): x is number => !!x) } }, select: { id: true, approvedDrawingNo: true } });
-  const header = { poNumber: order.poNumber, client: order.client ?? clientLabel(order), project: projectRef(order), docketNo: order.docketNo };
+  const header = { poNumber: order.poNumber, client: clientLabel(order) || order.client, project: projectRef(order), docketNo: order.docketNo };
   const items: QueryItem[] = reqs.map((r) => ({ requestId: r.id, mark: r.markNo, approvedDrawingNo: vals.find((v) => v.id === r.validationId)?.approvedDrawingNo ?? null, comment: r.comment, diff: (r.diff as unknown as DiffRow[]) ?? [], reasons: ((r.routeReasons as { reasons?: string[] } | null)?.reasons ?? []) }));
   let body = plainQueryLetter(header, items);
   let aiUsed = false;
@@ -1153,7 +1154,7 @@ export interface DvListGroup {
  */
 export async function dvValidationList(user: AuthUser, orderId: number | null): Promise<{ groups: DvListGroup[]; counts: Record<DvListTab, number>; canValidate: boolean; isAdmin: boolean; orders: { id: number; poNumber: string; client: string | null }[] }> {
   const orders = await prisma.$queryRaw<{ id: number; po: string; client: string | null; due: Date | null; utility: string | null; state: string | null }[]>(Prisma.sql`
-    SELECT o.id, o.po_number AS po, coalesce(nullif(o.client, ''), d.party_name) AS client, o.delivery_due AS due,
+    SELECT o.id, o.po_number AS po, ${CLIENT_LABEL_SQL} AS client, o.delivery_due AS due,
            d.utility, coalesce(nullif(o.state, ''), d.delivery_state, d.state) AS state
     FROM orders o LEFT JOIN "docket-party-name" d ON d.id = o.docket_id
     WHERE o.cancel_status IS NULL AND EXISTS (SELECT 1 FROM bom_uploads u WHERE u.order_id = o.id)

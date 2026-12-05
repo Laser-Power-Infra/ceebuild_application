@@ -1,5 +1,6 @@
 import 'server-only';
 import { prisma } from '@/lib/prisma';
+import { orderClientLabel } from '@/lib/orders/clientRef';
 import { UserError } from '@/lib/actionResult';
 import { pickRate, type RateRow } from '@/lib/costing/calc';
 import type { PoProgressResult } from '@/lib/costing/poProgress';
@@ -238,7 +239,7 @@ async function shared(orderIds: number[]): Promise<Shared> {
 
 /** Revenue, actual cost to date, interest, earned / projected profit and VA % of one order (exported for the home cockpit). */
 export async function getOrderProfit(orderId: number): Promise<OrderProfit> {
-  const order = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, poNumber: true, client: true, project: true, orderType: true, docket: { select: { partyName: true } } } });
+  const order = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, poNumber: true, client: true, state: true, project: true, endClient: true, scheme: true, poDate: true, orderType: true, docket: { select: { partyName: true } } } });
   if (!order) throw new UserError('Order not found.');
   if (order.orderType === 'REWORK') throw new UserError('Rework order: its cost is booked against the parent PO.');
   const [s, ctx, baseMap, rec, pay] = await Promise.all([shared([orderId]), matchContext(), getPoProgressMany([orderId]), getReceivablesSummary(), getPayablesSummary()]);
@@ -246,7 +247,8 @@ export async function getOrderProfit(orderId: number): Promise<OrderProfit> {
   if (!base) throw new UserError('Order not found.');
   const alloc = await allocateTally(ctx);
   const mine = <T extends { orderId: number | null; amount: number }>(rows: T[]) => r2(rows.filter((r) => r.orderId === orderId).reduce((a, r) => a + r.amount, 0));
-  return computeOrder({ ...order, client: order.client || order.docket.partyName }, base, alloc.get(orderId) ?? EMPTY, s, {
+  // Display label (Laser: State – project ref · PO dt); this view is per order, nothing is grouped by it.
+  return computeOrder({ ...order, client: orderClientLabel(order) }, base, alloc.get(orderId) ?? EMPTY, s, {
     receivable: rec.loaded ? mine(rec.rows) : null,
     payable: pay.loaded ? mine(pay.rows) : null,
     recNote: rec.loaded ? null : rec.note,
@@ -259,22 +261,24 @@ export async function getFinanceOverview(): Promise<FinanceOverview> {
   const orders = await prisma.order.findMany({
     where: { cancelStatus: null, orderType: { not: 'REWORK' } },
     orderBy: [{ poDate: 'asc' }, { id: 'asc' }],
-    select: { id: true, poNumber: true, client: true, project: true, docket: { select: { partyName: true } } },
+    select: { id: true, poNumber: true, client: true, state: true, project: true, endClient: true, scheme: true, poDate: true, docket: { select: { partyName: true } } },
   });
   const [s, ctx, baseMap, status] = await Promise.all([shared(orders.map((o) => o.id)), matchContext(), getPoProgressMany(orders.map((o) => o.id)), tallyStatus()]);
   const alloc = await allocateTally(ctx);
   const rows: FinanceOverview['orders'] = [];
   const trend: TrendEntry[] = [];
+  const rawClient = new Map<number, string | null>();
   let minVa = 8;
   const missing = new Set<string>();
   for (const o of orders) {
     const base = baseMap.get(o.id);
     if (!base) continue;
     const p = computeOrder({ ...o, client: o.client || o.docket.partyName }, base, alloc.get(o.id) ?? EMPTY, s);
+    rawClient.set(o.id, p.client);
     minVa = p.minVaPct;
     p.tallyMissing.forEach((m) => missing.add(m));
     rows.push({
-      orderId: p.orderId, poNumber: p.poNumber, client: p.client, project: p.project, poValue: p.poValue, billed: p.billed.value, collected: p.collected.value,
+      orderId: p.orderId, poNumber: p.poNumber, client: orderClientLabel(o) ?? p.client, project: p.project, poValue: p.poValue, billed: p.billed.value, collected: p.collected.value,
       actualCost: p.actualCost, knownCost: p.knownCost, costOfDispatched: p.costOfDispatched, earnedProfit: p.earnedProfit, projectedProfit: p.projectedProfit,
       earnedVaPct: p.earnedVaPct, projectedVaPct: p.projectedVaPct, quotedVaPct: p.quotedVaPct, flag: p.flag, interestToDate: p.interestToDate, bankCharges: p.bankCharges,
       incomplete: p.incomplete, tallyMissing: p.tallyMissing, appNet: p.appEstimate.net,
@@ -282,7 +286,8 @@ export async function getFinanceOverview(): Promise<FinanceOverview> {
     for (const m of p.trend) trend.push({ date: `${m.month}-01`, kind: 'BILLED', amount: m.billed }, { date: `${m.month}-01`, kind: 'COST', amount: m.cost }, { date: `${m.month}-01`, kind: 'COLLECTED', amount: m.collected });
   }
   const earnedRows = rows.filter((r) => r.billed !== null && r.costOfDispatched !== null && r.earnedProfit !== null);
-  const profitRows = earnedRows.map((r) => ({ orderId: r.orderId, project: r.project, client: r.client, revenue: r.billed!, cost: r.costOfDispatched!, profit: r.earnedProfit! }));
+  // Roll-ups group by the raw client name (one row per client), not the per-order label.
+  const profitRows = earnedRows.map((r) => ({ orderId: r.orderId, project: r.project, client: rawClient.get(r.orderId) ?? r.client, revenue: r.billed!, cost: r.costOfDispatched!, profit: r.earnedProfit! }));
   const allKnown = rows.length > 0 && earnedRows.length === rows.length;
   return {
     asOf: today(),

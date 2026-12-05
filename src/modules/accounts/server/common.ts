@@ -2,6 +2,7 @@ import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
+import { orderClientLabel } from '@/lib/orders/clientRef';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 
 // Shared helpers of the Accounts area: settings (acc_settings), edit_logs, FormData parsing.
@@ -107,6 +108,7 @@ export async function orderIdFromPo(po: string | null): Promise<number | null> {
 export async function orderLabels(ids: (number | null)[]): Promise<Map<number, { po: string; client: string | null }>> {
   const xs = [...new Set(ids.filter((x): x is number => !!x))];
   if (!xs.length) return new Map();
-  const os = await prisma.order.findMany({ where: { id: { in: xs } }, select: { id: true, poNumber: true, client: true } });
-  return new Map(os.map((o) => [o.id, { po: o.poNumber, client: o.client }]));
+  const os = await prisma.order.findMany({ where: { id: { in: xs } }, select: { id: true, poNumber: true, client: true, state: true, project: true, endClient: true, scheme: true, poDate: true, docket: { select: { partyName: true } } } });
+  // Display label: Laser = State – project ref · PO dt (clientLabel).
+  return new Map(os.map((o) => [o.id, { po: o.poNumber, client: orderClientLabel(o) }]));
 }

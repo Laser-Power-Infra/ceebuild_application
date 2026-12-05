@@ -17,6 +17,7 @@ import { audit } from '@/modules/rm/server/common';
 import type { CaptureList, CaptureView, GeneratedDrawingView } from '../types';
 import { cachedReading, sha256, storeReading } from '@/modules/bomCheck/server/extract';
 import { requestBomCheck } from '@/modules/bomCheck/server/trigger';
+import { orderClientLabel } from '@/lib/orders/clientRef';
 
 // Drawing / GTP -> BOM auto-capture and auto production drawings (Puja 28-11-2026, messages 10-11).
 // Flow: upload (linked under PO documents) -> AI capture (Gemini; or dimensions entered by hand when
@@ -388,12 +389,12 @@ async function ctxFor(r: Row, cap: CaptureResult, preparedBy: string): Promise<D
 }
 
 async function orderCtx(orderId: number, cap: CaptureResult, preparedBy: string): Promise<DrawingContext & { poNumber: string }> {
-  const o = await prisma.order.findUnique({ where: { id: orderId }, select: { poNumber: true, client: true, project: true, state: true, docket: { select: { partyName: true, state: true, deliveryState: true } } } });
+  const o = await prisma.order.findUnique({ where: { id: orderId }, select: { poNumber: true, client: true, project: true, endClient: true, scheme: true, poDate: true, state: true, docket: { select: { partyName: true, state: true, deliveryState: true } } } });
   if (!o) throw new UserError('Order not found.');
   return {
     company: COMPANY,
     poNumber: o.poNumber,
-    client: o.client || o.docket.partyName || null,
+    client: orderClientLabel({ ...o, state: o.state ?? o.docket.deliveryState ?? o.docket.state ?? null }),
     projectRef: o.project,
     state: o.state ?? o.docket.deliveryState ?? o.docket.state ?? null,
     parent: { drawingNo: cap.header.drawingNo.value, revision: cap.header.revision.value, approvalRef: cap.header.approvalRef.value },

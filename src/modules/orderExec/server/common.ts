@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { EXEC_DEFAULTS, type SettingsMap } from '@/lib/orderExec/settings';
-import { ORDER_STATS, STATUS_SQL } from '@/modules/orders/server/query';
+import { CLIENT_LABEL_SQL, ORDER_STATS, STATUS_SQL } from '@/modules/orders/server/query';
 import { ORDER_METRICS } from '@/modules/overview/server/query';
 import { CLOSED_STATUSES } from '@/modules/orders/columns';
 import { normaliseClientName } from '@/lib/orders/clientRef';
@@ -72,7 +72,7 @@ export async function openOrders(includeDone = false): Promise<OpenOrderRow[]> {
     { id: number; po: string; client: string | null; docket_no: string | null; status: string; due: Date | null; po_date: Date | null; value: number | null; ordered_kg: number | null; cut_kg: number | null; disp_kg: number | null }[]
   >(sql`
     SELECT x.* FROM (
-      SELECT o.id, o.po_number AS po, coalesce(nullif(o.client, ''), d.party_name) AS client, coalesce(d.docket_no_qtn_no, o.docket_no) AS docket_no,
+      SELECT o.id, o.po_number AS po, ${CLIENT_LABEL_SQL} AS client, coalesce(d.docket_no_qtn_no, o.docket_no) AS docket_no,
         ${STATUS_SQL} AS status, o.delivery_due AS due, o.po_date,
         coalesce(o.basic_value, o.contract_value)::float AS value,
         m.ordered_kg::float AS ordered_kg, m.cut_kg::float AS cut_kg, s.disp_wt::float AS disp_kg

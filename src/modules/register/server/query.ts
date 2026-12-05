@@ -1,6 +1,7 @@
 import 'server-only';
 import { prisma } from '@/lib/prisma';
 import { REGISTER_SOURCE, poKey } from '@/lib/register/transform';
+import { CLIENT_LABEL_SQL } from '@/modules/orders/server/query';
 
 // Read-only views of the migrated planning register (source REGISTER_2811), for Satya to validate
 // open orders. Nothing here writes: corrections go through the importer (--correction) or the app.
@@ -202,7 +203,8 @@ export interface RegisterPoRow {
 export async function listRegisterPos(): Promise<RegisterPoRow[]> {
   const rows = await prisma.$queryRaw<
     { po_number: string; order_id: number | null; client: string | null; project: string | null; state: string | null; lots: bigint; lines: bigint; req_kg: number | null; tbc: bigint; split_unclear: bigint; kgm_diff: bigint; last_planning: Date | null }[]
-  >`SELECT l.po_number, max(l.order_id) AS order_id, max(l.client) AS client, max(l.project) AS project, max(l.state) AS state,
+  >`SELECT l.po_number, max(l.order_id) AS order_id,
+      coalesce((SELECT ${CLIENT_LABEL_SQL} FROM orders o WHERE o.id = max(l.order_id)), max(l.client)) AS client, max(l.project) AS project, max(l.state) AS state,
       count(DISTINCT l.lot_id) AS lots, count(*) AS lines, sum(l.req_kg)::float AS req_kg,
       count(*) FILTER (WHERE 'TBC' = ANY(l.flags)) AS tbc,
       count(*) FILTER (WHERE 'QTY_SPLIT_UNCLEAR' = ANY(l.flags)) AS split_unclear,
