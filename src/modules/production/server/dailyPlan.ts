@@ -1,4 +1,5 @@
 import 'server-only';
+import { repeatMessage, repeatSince } from '@/lib/dedupe';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
@@ -959,8 +960,13 @@ export async function saveEntry(i: Record<string, unknown>, user: AuthUser, phot
   if (!Number.isSafeInteger(cardLineId) || cardLineId <= 0) throw new UserError('Card line missing.');
   const head = header(i);
   const out = await prisma.$transaction(
-    (tx) =>
-      bookOnLine(tx, user, {
+    async (tx) => {
+      // No duplicate entry (05-12-2026): the same card line + operation + machine + qty just saved = double tap.
+      if (i.confirmRepeat !== true) {
+        const rep = await tx.cardEntry.findFirst({ where: { cardLineId, operation: String(i.operation ?? '').toUpperCase(), machineId: Number(i.machineId), qtyMade: Number(String(i.qty ?? '').trim()), enteredById: user.id, enteredAt: { gte: repeatSince() } }, select: { id: true } });
+        if (rep) throw new UserError(repeatMessage('entry', rep.id));
+      }
+      return bookOnLine(tx, user, {
         cardLineId,
         machineId: Number(i.machineId),
         operation: String(i.operation ?? '').toUpperCase(),
@@ -969,7 +975,8 @@ export async function saveEntry(i: Record<string, unknown>, user: AuthUser, phot
         device: String(i.device ?? '').slice(0, 200) || null,
         head,
         photo,
-      }),
+      });
+    },
     { timeout: 30_000, maxWait: 10_000 },
   );
   await fillEntryKg().catch(() => 0);
@@ -1220,6 +1227,10 @@ export async function saveOther(i: Record<string, unknown>, user: AuthUser, phot
   const head = header(i);
   const sectionKey = String(i.sectionKey ?? '').trim().slice(0, 60) || null;
   return prisma.$transaction(async (tx) => {
+    if (i.confirmRepeat !== true) {
+      const rep = await tx.cardEntry.findFirst({ where: { unplanned: true, machineId: m.id, operation, qtyMade: pieces, lengthMm, orderId, enteredById: user.id, enteredAt: { gte: repeatSince() } }, select: { id: true } });
+      if (rep) throw new UserError(repeatMessage('"Other" entry', rep.id));
+    }
     const o = orderId ? await tx.order.findUnique({ where: { id: orderId }, select: { id: true, poNumber: true } }) : null;
     if (orderId && !o) throw new UserError('Order not found.');
     const label = o ? `${MANUAL_LABEL}: ${o.poNumber} mark ${manualMarkNo} ${lengthMm} mm` : 'Other (not planned)';

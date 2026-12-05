@@ -1,4 +1,5 @@
 import 'server-only';
+import { repeatMessage, repeatSince } from '@/lib/dedupe';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
@@ -145,6 +146,11 @@ export async function addEntry(orderId: number, i: Record<string, unknown>, user
     if (!machine.active) throw new UserError(`Machine ${machine.code} is inactive.`);
     if (!isOperation(machine.operation)) throw new UserError(`Machine ${machine.code} has an unknown operation.`);
     const op = machine.operation;
+    // No duplicate entry (05-12-2026): the same order + mark + operation + machine + pieces just saved = double tap.
+    if (i.confirmRepeat !== true) {
+      const rep = await tx.productionEntry.findFirst({ where: { orderId, markNo, operation: op, entryDate, machineId, pieces, createdById: user.id, createdAt: { gte: repeatSince() } }, select: { id: true } });
+      if (rep) throw new UserError(repeatMessage('production entry', rep.id));
+    }
 
     // M14 part 2 cutting gate: cropping / shearing only after production confirmed the fabrication
     // drawing (orders whose docket has drawings). Admin may override with a reason (audited).

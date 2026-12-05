@@ -59,6 +59,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   const isAdmin = user?.role === 'Admin';
   const myRole = await currentRole();
   const edit = can(myRole, 'receipt.edit');
+  // Production entries: shop floor only, never at office level (user 05-12-2026).
+  const canEntry = can(myRole, 'productionEntry.edit');
   const canParts = can(myRole, 'parts.validate');
   const tab: Tab = (['enter', 'check', 'tc', 'history'] as const).includes(sp.tab as Tab) ? (sp.tab as Tab) : 'enter';
   // User 04-12-2026: Satya's first tab = indent approval (draft indents, line by line), then purchase entry.
@@ -330,7 +332,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
               </Link>
             ))}
           </div>
-          {stage.ops.length > 0 && (
+          {stage.ops.length > 0 && canEntry && (
             <div style={{ marginBottom: 10 }}>
               <AddEntryDialog title={`${tr(lang, stage.en, stage.hi)} – ${tr(lang, 'add entry', 'एंट्री जोड़ें')}`} label={`+ ${tr(lang, 'Add entry', 'एंट्री जोड़ें')} – ${tr(lang, stage.en, stage.hi)}`}>
                 {stageLines.some((l) => l.ready > 0) ? (
@@ -418,7 +420,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                   w.cutPcs,
                   w.doneHere,
                   <b key="w">{w.waiting}</b>,
-                  edit ? (
+                  canEntry ? (
                     <form key="f" action={stageFromStockForm} className="flex flex-wrap gap-1">
                       <input type="hidden" name="_back" value={`/receive?home=production&stage=${stage.key}`} />
                       <input type="hidden" name="ops" value={stage.ops.join(',')} />

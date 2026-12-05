@@ -39,7 +39,8 @@ const lsSet = (k: string, v: string) => {
 };
 
 export function ProductionEntryPage({ role, showOldEntries = true }: { role: string; showOldEntries?: boolean }) {
-  const canEdit = can(role, 'production.edit');
+  // Shop floor only (Production / Admin) – no production entry at office level (user 05-12-2026).
+  const canEdit = can(role, 'productionEntry.edit');
   const [machines, setMachines] = useState<EntryMachine[]>([]);
   const [machineId, setMachineId] = useState('');
   useEffect(() => {

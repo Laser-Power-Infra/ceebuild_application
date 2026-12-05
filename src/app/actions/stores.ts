@@ -547,7 +547,7 @@ export async function setCardMachineForm(fd: FormData) {
  * to its BOM line), never more than the pieces cut and waiting, with the sample length check.
  */
 export async function stageFromStockForm(fd: FormData) {
-  await run(fd, rolesWith('production.edit'), async (u, i) => {
+  await run(fd, rolesWith('productionEntry.edit'), async (u, i) => {
     const { cutWaiting, saveOther } = await import('@/modules/production/server/dailyPlan');
     const ops = String(i.ops ?? '').split(',').filter(Boolean);
     const row = (await cutWaiting(ops)).find((r) => r.orderId === Number(i.orderId) && r.markNo === String(i.markNo ?? ''));

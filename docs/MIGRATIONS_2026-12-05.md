@@ -1,10 +1,10 @@
-# Applying the 13 pending migrations (04–05 Dec 2026) – steps for Niloy
+# Applying the 15 pending migrations (04–05 Dec 2026) – steps for Niloy
 
 Run these **on the server** (192.168.1.190), in the project folder that has the `.env` with `DATABASE_URL`.
 Never type the connection string or password on the command line – the commands below read it from `.env`.
 Do it when nobody is entering data (lunch or after 18:00).
 
-The 13 migrations (applied in this order by `prisma migrate deploy`):
+The 15 migrations (applied in this order by `prisma migrate deploy`):
 
 | # | Migration | What it does |
 |---|---|---|
@@ -21,6 +21,8 @@ The 13 migrations (applied in this order by `prisma migrate deploy`):
 | 11 | `20261205200000_mapping_fix_additional_supply` | new tables `additional_supply_lots`, `additional_supply_lot_lines`, `additional_supply_cost_lines`; adds `production_entry.addl_lot_line_id`, `production_entry.map_source` |
 | 12 | `20261205210000_tally_links` | new table `tally_links` (Tally voucher matched to each indent line / challan / invoice) |
 | 13 | `20261205220000_dispatch_docs` | adds `ref_table`, `ref_id`, `file_hash`, `ai_extract`, `ai_model` to `order_documents`; new tables `dispatch_section_lines`, `supplied_trace` |
+| 14 | `20261205230000_copy_sources` | adds `drive_url`, `source_ref` to `order_documents`, `weight_check` to `dispatch_section_lines`; new table `legacy_corrections`; adds `supplied_trace.corrections` |
+| 15 | `20261206090000_enquiry_mailboxes` | adds `mailbox`, `message_id`, `subject_key`, `dup_of_id` to `enquiry_intakes` |
 
 `prisma migrate deploy` also applies any older migration not yet applied (for example `20261204130000_puja_decisions_04_12`) – step 2a shows the list before anything runs.
 
@@ -54,7 +56,7 @@ a) See what is pending (changes nothing):
 npx prisma migrate status
 ```
 
-It lists the migrations not yet applied – expect the 13 above (and possibly older ones).
+It lists the migrations not yet applied – expect the 15 above (and possibly older ones).
 
 b) Apply:
 
@@ -102,10 +104,11 @@ Minmoy; the rows stay PENDING and nothing breaks.
 node --env-file=.env --conditions=react-server --import tsx scripts/load_oldstock_cut_0112.ts      # -> scratch/oldstock_cut_0112_dryrun.xlsx
 node --env-file=.env --conditions=react-server --import tsx scripts/mapping_fix.ts                 # -> reports/mapping-fix-<date>.xlsx
 node --env-file=.env --conditions=react-server --import tsx scripts/backfill_supplied.ts           # -> reports/supplied-backfill-<date>.xlsx (last 2 years)
+node --env-file=.env --conditions=react-server --import tsx scripts/read_mail_copies.ts           # -> reports/mail-copies-<date>.xlsx (no download, no AI call)
 ```
 
-Send the three files to Puja. Run them with `--apply --by <your admin username>` **only after she approves**, after a fresh backup (step 1).
-Order: old-stock loader first (its lines are locked and the mapping fix skips them), then the mapping fix, then the supplied backfill.
+Send the four files to Puja. Run them with `--apply --by <your admin username>` **only after she approves**, after a fresh backup (step 1).
+Order: old-stock loader first (its lines are locked and the mapping fix skips them), then the mapping fix, then the mail copies (`--apply --by <admin> --limit 200`), then the supplied backfill.
 
 ## 4. If anything fails – roll back from the backup
 
@@ -118,7 +121,7 @@ Order: old-stock loader first (its lines are locked and the mapping fix skips th
    ```
 
    (If you opened a new terminal, `STAMP` is gone – use the full file name from `ls backups/`.)
-3. Check: `npx prisma migrate status` now shows the 13 as not applied again.
+3. Check: `npx prisma migrate status` now shows the 15 as not applied again.
 4. Start the app: `docker start <container>`.
 5. Send Minmoy the error text printed by `prisma migrate deploy` (it names the migration and the SQL line).
    Do not try again until it is fixed.
@@ -144,3 +147,16 @@ A failed migration that left nothing half-done can instead be marked and retried
 6. Schedule it daily at 01:00: `crontab -e` and add
    `0 1 * * * cd /path/to/ceebuild_application && bash scripts/backup_to_drive.sh >> backups/backup.log 2>&1`
 7. Restore from Drive = download the dump, then step 4 above (`pg_restore --clean --if-exists --no-owner …`).
+
+## 6. Google Drive links in mails (optional, once)
+
+Private Drive files linked in mails are read only with Drive read access on the mailbox sign-in:
+`npm run gmail-auth -- --drive` (sign in as info@ceebuildcompany.com), put the new `GMAIL_REFRESH_TOKEN` and `GMAIL_DRIVE=on`
+in `.env`, restart the app. Without it those files are listed "Drive login required" and are attached by hand on Order trace.
+
+## 7. Enquiries from Puja's mailbox (n8n, once)
+
+In n8n add a workflow with Puja's Gmail credential (her own sign-in, in n8n only): every 15 min list new threads →
+`POST /api/n8n/enquiry-threads-check` (header x-api-key) with `{ mailbox: "puja", threads: [{ threadId, messageId, subject, date }] }`
+→ for each `toRead` thread read the mail with Gemini (prompt / schema / model from the answer) →
+`POST /api/n8n/enquiry-intake` with `{ mailbox: "puja", messageId, threadId, subject, sender, date, files, gemini, model }`.

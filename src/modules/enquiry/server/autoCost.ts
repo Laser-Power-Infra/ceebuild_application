@@ -10,6 +10,7 @@ import { saveCosting } from '@/modules/costing/server/compute';
 import { autoItemBom } from '@/modules/costing/server/autoBom';
 import { detectFinish } from '@/lib/finish';
 import { NOT_COSTED_BOM_REQUIRED } from '@/lib/offerBom';
+import { AS_PER_IS_NOTE, isStandardsFor, specAttached } from '@/lib/enquiry/isBasis';
 
 // Rev 2 §2 E4-E5 (stage 2, first part): as soon as an enquiry docket exists, every item gets a draft
 // price the same day, without waiting for missing inputs:
@@ -28,7 +29,10 @@ export interface AutoCostLine {
   ourItemName: string | null;
   qty: string | null;
   uom: string | null;
-  basis: 'APPROVED_DRAWING' | 'LAST_QUOTED' | 'NONE';
+  /** AS_PER_IS = no technical specification came with the enquiry: BOM listed as per IS (user 05-12-2026). */
+  basis: 'APPROVED_DRAWING' | 'AS_PER_IS' | 'LAST_QUOTED' | 'NONE';
+  /** Standards the BOM is listed to (no spec attached); printed on the offer. */
+  isStandards?: string[];
   drawing?: string | null;
   bomId?: number;
   costingId?: number;
@@ -55,16 +59,22 @@ export async function autoCostEnquiry(intakeId: number): Promise<AutoCostResult 
   const docket = await prisma.dockerPartyName.findUnique({ where: { id: intake.docketId } });
   if (!docket?.docketNoQtnNo) return null;
   const items = await prisma.itemTable.findMany({ where: { docketNoQtnNo: normalizeDocketNo(docket.docketNoQtnNo) }, orderBy: { id: 'asc' } });
-  const raw = (intake.extracted ?? {}) as { items?: { description?: string; libraryType?: string | null }[] };
+  const raw = (intake.extracted ?? {}) as { items?: { description?: string; libraryType?: string | null }[]; documents?: { type?: string | null }[] };
+  // No technical specification attached: the BOM is listed as per IS (standard sections / weights), and said so.
+  const asPerIs = !specAttached(raw.documents);
   const quoteDate = new Date().toISOString().slice(0, 10);
   const lines: AutoCostLine[] = [];
   for (const [i, it] of items.entries()) {
     const base = { itemId: it.id, description: it.itemNameParty, ourItemName: it.ourItemName, qty: it.qty, uom: it.uom };
     const libraryType = raw.items?.[i]?.libraryType?.trim() || null;
     try {
-      const existing = await prisma.itemBom.findFirst({ where: { itemId: it.id }, orderBy: { id: 'desc' } });
+      let existing = await prisma.itemBom.findFirst({ where: { itemId: it.id }, orderBy: { id: 'desc' } });
       const drawing = !existing && libraryType ? await prisma.approvedDrawing.findFirst({ where: { status: 'APPROVED', itemType: libraryType }, orderBy: { approvalDate: 'desc' } }) : null;
+      // No spec and no library drawing: the standard BOM as per IS – plain section supply with IS 808 / flat weights, or
+      // the same product made before (autoItemBom); never a guess when neither applies.
+      if (!existing && !drawing && asPerIs && (await autoItemBom(it.id, SYSTEM))) existing = await prisma.itemBom.findFirst({ where: { itemId: it.id }, orderBy: { id: 'desc' } });
       const bomId = existing?.id ?? (drawing ? (await createBomFromDrawing(it.id, drawing.id, libraryType, SYSTEM)).id : null);
+      const isStd = asPerIs ? isStandardsFor(it.itemNameParty, it.finish) : undefined;
       if (bomId) {
         const c = await saveCosting(bomId, { quoteDate, apply: false }, SYSTEM);
         const row = await prisma.itemCosting.findUnique({ where: { id: c.id } });
@@ -72,7 +82,8 @@ export async function autoCostEnquiry(intakeId: number): Promise<AutoCostResult 
         const perKg = /^(KG|KGS|MT)$/i.test(it.uom ?? '') || !row?.sellPerSet || row.sellPerSet.toNumber() === 0;
         lines.push({
           ...base,
-          basis: 'APPROVED_DRAWING',
+          basis: asPerIs && !drawing ? 'AS_PER_IS' : 'APPROVED_DRAWING',
+          isStandards: isStd,
           drawing: drawing ? `${drawing.drawingNo} rev ${drawing.revision}` : existing?.drawingRef ?? null,
           bomId,
           costingId: c.id,
@@ -80,7 +91,7 @@ export async function autoCostEnquiry(intakeId: number): Promise<AutoCostResult 
           rateUnit: perKg ? 'Rs/kg' : 'Rs/set',
           total: row ? row.sellTotal.toNumber() : null,
           ok: !!flags.ok,
-          note: `Costed from the approved drawing (BOM is a DRAFT to check)${flags.ok ? '' : `; open points: ${(flags.messages ?? []).slice(0, 3).join(' ')}`}`,
+          note: `${asPerIs ? `${AS_PER_IS_NOTE} (${(isStd ?? []).join('; ')}). ` : ''}Costed from the ${drawing || !asPerIs ? 'approved drawing' : 'standard BOM'} (BOM is a DRAFT to check)${flags.ok ? '' : `; open points: ${(flags.messages ?? []).slice(0, 3).join(' ')}`}`,
         });
         continue;
       }
@@ -90,7 +101,7 @@ export async function autoCostEnquiry(intakeId: number): Promise<AutoCostResult 
         lines.push({ ...base, basis: 'LAST_QUOTED', rate: last.value, rateUnit: `Rs/${last.unit.toLowerCase()}`, total: null, ok: false, note: `${NOT_COSTED_BOM_REQUIRED}. Reference only (grey): same item last quoted Rs ${last.value}/${last.unit.toLowerCase()} (${last.ref}) – no current RM rate, zinc / galvanising or freight` });
         continue;
       }
-      lines.push({ ...base, basis: 'NONE', note: 'No approved drawing or earlier price: BOM / drawing needed from the party' });
+      lines.push({ ...base, basis: 'NONE', isStandards: isStd, note: asPerIs ? `${AS_PER_IS_NOTE}: no standard BOM for this item yet – make the BOM as per ${(isStd ?? []).join('; ')}` : 'No approved drawing or earlier price: BOM / drawing needed from the party' });
     } catch (e) {
       lines.push({ ...base, basis: 'NONE', note: `Could not cost: ${(e as Error).message.slice(0, 200)}` });
     }
@@ -100,7 +111,7 @@ export async function autoCostEnquiry(intakeId: number): Promise<AutoCostResult 
     at: new Date().toISOString(),
     quoteDate,
     lines,
-    budgetary: lines.some((l) => l.basis !== 'APPROVED_DRAWING' || !l.ok),
+    budgetary: lines.some((l) => (l.basis !== 'APPROVED_DRAWING' && l.basis !== 'AS_PER_IS') || !l.ok),
     total: totals.length ? Math.round(totals.reduce((a, b) => a + b, 0) * 100) / 100 : null,
     needs: lines.filter((l) => l.basis === 'NONE' || l.basis === 'LAST_QUOTED').map((l) => `${l.description ?? 'item'}: BOM / drawing (${NOT_COSTED_BOM_REQUIRED.toLowerCase()})`),
   };

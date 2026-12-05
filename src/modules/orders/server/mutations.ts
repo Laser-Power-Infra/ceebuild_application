@@ -1,6 +1,6 @@
 import 'server-only';
 import { normaliseClientName } from '@/lib/orders/clientRef';
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { UserError } from '@/lib/actionResult';
@@ -37,6 +37,12 @@ export async function createOrderInTx(tx: Prisma.TransactionClient, input: NewOr
     const docket = await tx.dockerPartyName.findUnique({ where: { id: input.docketId } });
     if (!docket) throw new UserError('Docket not found.');
     if (await tx.order.findUnique({ where: { poNumber } })) throw new UserError(`PO ${poNumber} already has an order.`);
+    // No duplicate entry (05-12-2026): the same PO no. written differently (case, spaces, / or -) is the same order.
+    {
+      const { normNo, normSql } = await import('@/lib/dedupe');
+      const same = await tx.$queryRaw<{ id: number; po_number: string }[]>(Prisma.sql`SELECT id, po_number FROM orders WHERE ${Prisma.raw(normSql('po_number'))} = ${normNo(poNumber)} LIMIT 1`);
+      if (same.length) throw new UserError(`PO ${poNumber} already has an order (${same[0].po_number}, #${same[0].id}).`);
+    }
 
     const items = docket.docketNoQtnNo
       ? await tx.itemTable.findMany({ where: { docketNoQtnNo: { equals: normalizeDocketNo(docket.docketNoQtnNo), mode: 'insensitive' } }, orderBy: { id: 'asc' } })

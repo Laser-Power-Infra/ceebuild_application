@@ -45,7 +45,7 @@ export async function saveDailyAction(form: FormData) {
       }
       return saveDaily(input, photo, user);
     },
-    { roles: rolesWith('production.edit'), fallback: 'Could not save the production entry' },
+    { roles: rolesWith('productionEntry.edit'), fallback: 'Could not save the production entry' },
   );
 }
 

@@ -1,4 +1,5 @@
 import 'server-only';
+import { repeatMessage, repeatSince } from '@/lib/dedupe';
 import { firstPieceState } from '@/modules/qa/server/phase2';
 import { firstPieceGate } from '@/lib/qa/limits';
 import { prisma } from '@/lib/prisma';
@@ -202,6 +203,11 @@ export async function saveAutoEntryIn(tx: Tx, i: Record<string, unknown>, user: 
   return (async () => {
       for (const id of orderIds) await lockOrder(tx, id);
       const p = await parse(tx, i);
+      // No duplicate entry (05-12-2026): the same machine + section + length + pieces + date just saved = double tap.
+      if (i.confirmRepeat !== true) {
+        const rep = await tx.productionLog.findFirst({ where: { entryDate: new Date(`${p.date}T00:00:00Z`), shift: p.shift, machineId: p.machine.id, sectionKey: p.sectionKey, lengthMm: p.lengthMm, pieces: p.pieces, createdById: user.id, createdAt: { gte: repeatSince() } }, select: { id: true } });
+        if (rep) throw new UserError(repeatMessage('production entry', `log ${rep.id}`));
+      }
       const { rows, cands } = await candidates(tx, p);
       const r = splitOf(cands, p.pieces, i.split);
       // Pieces that match marks on hold are required, not excess: they wait for the hold to clear.

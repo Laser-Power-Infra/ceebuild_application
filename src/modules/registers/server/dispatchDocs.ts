@@ -79,6 +79,15 @@ export async function storeCopy(
   }
   const buf = i.buf;
   const hash = createHash('sha256').update(buf).digest('hex');
+  // No duplicate entry (05-12-2026): the same file already stored for this register is not stored again – its earlier
+  // copy (and OCR reading) is returned.
+  const same = await prisma
+    .$queryRaw<{ id: number; file_name: string; kind: string; ai_extract: DocExtract | null }[]>(sql`SELECT id, file_name, kind, ai_extract FROM order_documents WHERE file_hash = ${hash} AND s3_key LIKE ${`dispatch-docs/${i.register}/%`} ORDER BY id LIMIT 1`)
+    .catch(() => []);
+  if (same.length) {
+    const ex0 = same[0].ai_extract;
+    return { docId: same[0].id, fileName: same[0].file_name, docType: (COPY_TYPES as readonly string[]).includes(same[0].kind) ? (same[0].kind as CopyType) : docType, cached: true, fields: {}, lines: ex0 ? sectionLinesOf(ex0) : [], note: `This copy is already in the app (#${same[0].id}) – not stored twice.`, extract: ex0 };
+  }
   const { archiveFile } = await import('@/lib/s3');
   const key = await archiveFile(`dispatch-docs/${i.register}`, i.name.slice(0, 200), buf, mime);
   if (!key) throw new UserError('File storage is not configured on the server.');

@@ -45,20 +45,22 @@ export default async function Page() {
   const user = await getSessionUser().catch(() => null);
   const lang = await hubLang(user);
   const page = await listOrders({ page: 1, pageSize: 200, sort: { key: 'deliveryDue', dir: 'asc' }, search: '', filters: {} }, ordersScopeFor(role)).catch(() => null);
-  const open = (page?.rows ?? []).filter((o) => !CLOSED_STATUSES.includes(o.status));
+  // Tiles only for live pending orders (user 05-12-2026): closed / cancelled and completed (fully dispatched, billed)
+  // orders are not tiles – they stay in the table below.
+  const open = (page?.rows ?? []).filter((o) => !CLOSED_STATUSES.includes(o.status) && stepsDone(o.status) < 8);
   open.sort((a, b) => (daysTo(a.deliveryDue) ?? 1e9) - (daysTo(b.deliveryDue) ?? 1e9));
   return (
     <>
       <Screen>
         <PageHead
           eyebrow={tr(lang, 'Order', 'ऑर्डर')}
-          title={`${tr(lang, 'All open orders', 'सभी खुले ऑर्डर')} · ${open.length}`}
+          title={`${tr(lang, 'Live pending orders', 'चालू बाकी ऑर्डर')} · ${open.length}`}
           action={role === 'Admin' || role === 'User' ? <Primary href="/orders/new" icon="order">New order</Primary> : undefined}
         />
         <div className="grid" id="order-list" style={{ gridTemplateColumns: 'repeat(auto-fill,minmax(300px,1fr))' }}>
-          {open.length ? open.map((o) => <OrderCard key={o.id} o={o} lang={lang} />) : <Empty icon="order" title="No open orders." text="When a PO mail arrives the app reads it and the order opens here." />}
+          {open.length ? open.map((o) => <OrderCard key={o.id} o={o} lang={lang} />) : <Empty icon="order" title="No live pending orders." text="When a PO mail arrives the app reads it and the order opens here." />}
         </div>
-        <h3 style={{ margin: '22px 0 8px' }}>All orders · table</h3>
+        <h3 style={{ margin: '22px 0 8px' }}>{tr(lang, 'All orders incl. completed · table', 'सभी ऑर्डर (पूरे हुए भी) · तालिका')}</h3>
       </Screen>
       <OrdersPage role={role} />
     </>

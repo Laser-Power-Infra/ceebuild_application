@@ -127,7 +127,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
                     )}
                   </td>
                   <td className={`${td} text-right`}>{l?.basis === 'LAST_QUOTED' ? '–' : inr(l?.total ?? null, 0)}</td>
-                  <td className={`${td} text-[12px]`}>{l ? (l.basis === 'APPROVED_DRAWING' ? `Approved drawing ${l.drawing ?? ''}` : l.basis === 'LAST_QUOTED' ? `${NOT_COSTED_BOM_REQUIRED} (estimate only)` : 'Needs BOM / drawing') : 'Not costed yet'}</td>
+                  <td className={`${td} text-[12px]`}>{l ? (l.basis === 'AS_PER_IS' ? `BOM as per IS (no spec attached): ${(l.isStandards ?? []).join('; ')}` : l.basis === 'APPROVED_DRAWING' ? `Approved drawing ${l.drawing ?? ''}` : l.basis === 'LAST_QUOTED' ? `${NOT_COSTED_BOM_REQUIRED} (estimate only)` : 'Needs BOM / drawing') : 'Not costed yet'}</td>
                 </tr>
               );
             })}

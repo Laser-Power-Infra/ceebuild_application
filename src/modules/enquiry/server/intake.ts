@@ -13,6 +13,7 @@ import { nextDocketNumber, isUniqueViolation } from '@/lib/docketNumber';
 import { autoCostEnquiry, itemKey } from './autoCost';
 import { detectFinish } from '@/lib/finish';
 import { classifyMail, enquiryCandidate, enquiryNoKey, MAIL_CLASSES, partyKey, type MailClass } from '@/lib/enquiry/classify';
+import { isMailbox, MAILBOXES, messageIdKey, sameEnquiryMail, subjectKey, threadRefFor, type Mailbox } from '@/lib/enquiry/mailboxes';
 
 // Rev 2 §2 stage 1 (E1-E3, E6 tracker): n8n lists new mails of info@ that look like enquiries
 // (mail archive search), reads each with Gemini (same paid key as PO intake) and posts the answer
@@ -48,8 +49,14 @@ export const ENQUIRY_SCHEMA = {
   required: ['mailClass', 'items', 'documents', 'notes'],
 };
 
-export function enquiryPrompt(today: string, ourItems: string[] = [], libraryTypes: string[] = []) {
-  return `You are reading a mail thread received by CEEBUILD COMPANY (info@ceebuildcompany.com), a maker of galvanised steel
+export function enquiryPrompt(today: string, ourItems: string[] = [], libraryTypes: string[] = [], mailbox: Mailbox = 'ceebuild') {
+  const where =
+    mailbox === 'puja'
+      ? `in the mailbox of PUJA AGARWAL (${MAILBOXES.puja.address}), GM of LASER POWER & INFRA LIMITED and of CEEBUILD COMPANY. An enquiry for the
+products below counts as an enquiry to Ceebuild whichever company it was addressed to. Puja's own forwards are not the party.
+The company is CEEBUILD COMPANY`
+      : `received by CEEBUILD COMPANY (${MAILBOXES.ceebuild.address})`;
+  return `You are reading a mail thread ${where}, a maker of galvanised steel
 fabricated structures for power distribution / transmission (cross arms, channels, clamps, earthing, fencing, stay sets ...).
 Its group company is LASER POWER & INFRA LIMITED. Attached documents (BOQ, drawings, GTP, specifications) may be scanned: read
 them by OCR. Today is ${today}. Return JSON matching the schema.
@@ -97,9 +104,9 @@ async function mappingLists() {
   };
 }
 
-export async function enquiryRequestSpec() {
+export async function enquiryRequestSpec(mailbox: Mailbox = 'ceebuild') {
   const { ourItems, libraryTypes } = await mappingLists();
-  return { model: getGeminiModel(), prompt: enquiryPrompt(new Date().toISOString().slice(0, 10), ourItems, libraryTypes), schema: ENQUIRY_SCHEMA };
+  return { model: getGeminiModel(), prompt: enquiryPrompt(new Date().toISOString().slice(0, 10), ourItems, libraryTypes, mailbox), schema: ENQUIRY_SCHEMA };
 }
 
 export const threadRef = (threadId: string) => `thread:${threadId}`;
@@ -107,13 +114,14 @@ const MAX_FAILS = 3;
 const OWN_SENDER = /@ceebuildcompany\.com/i;
 
 /** Threads already handled (any status but FAILED, or FAILED 3 times). */
-async function handledThreads(ids: string[]) {
+async function handledThreads(ids: string[], mailbox: Mailbox = 'ceebuild') {
   if (!ids.length) return new Set<string>();
-  const rows = await prisma.enquiryIntake.findMany({ where: { threadRef: { in: ids.map(threadRef) } }, select: { threadRef: true, status: true, error: true } });
+  const prefix = MAILBOXES[mailbox].refPrefix;
+  const rows = await prisma.enquiryIntake.findMany({ where: { threadRef: { in: ids.map((id) => threadRefFor(mailbox, id)) } }, select: { threadRef: true, status: true, error: true } });
   const fails = new Map<string, number>();
   const done = new Set<string>();
   for (const r of rows) {
-    const id = r.threadRef.slice('thread:'.length);
+    const id = r.threadRef.slice(prefix.length);
     if (r.status === 'FAILED') {
       if (countsAsFail(r)) fails.set(id, (fails.get(id) ?? 0) + 1);
     }
@@ -136,6 +144,46 @@ const forN8n = (t: MailThread, cls: MailClass) => ({
     .map((f) => ({ name: f.name, driveId: f.driveId, kind: f.kind, link: f.link })),
 });
 
+/** An earlier enquiry row (other mailbox, or another thread of the same mail) this mail duplicates, or null. */
+async function crossMailboxDuplicate(mailbox: Mailbox, messageId: string | null, sKey: string | null, mailDate: Date | null) {
+  if (!messageId && !sKey) return null;
+  const from = mailDate ? new Date(mailDate.getTime() - 3 * 86400_000) : null;
+  const to = mailDate ? new Date(mailDate.getTime() + 3 * 86400_000) : null;
+  const rows = await prisma
+    .$queryRaw<{ id: number; mailbox: string | null; message_id: string | null; subject_key: string | null; mail_date: Date | null; status: string; docket_id: number | null; docket_no: string | null }[]>(Prisma.sql`
+      SELECT id, mailbox, message_id, subject_key, mail_date, status, docket_id, docket_no FROM enquiry_intakes
+      WHERE status NOT IN ('FAILED', 'DUPLICATE') AND (${messageId ? Prisma.sql`message_id = ${messageId}` : Prisma.sql`false`}
+        OR ${sKey && from && to ? Prisma.sql`(subject_key = ${sKey} AND mail_date BETWEEN ${from} AND ${to})` : Prisma.sql`false`})
+      ORDER BY id LIMIT 5`)
+    .catch(() => []);
+  return rows.find((r) => sameEnquiryMail({ mailbox, messageId, subjectKey: sKey, mailDate }, { mailbox: r.mailbox, messageId: r.message_id, subjectKey: r.subject_key, mailDate: r.mail_date })) ?? null;
+}
+
+/**
+ * For n8n reading Puja's mailbox (or any second mailbox): which of these threads to read with the AI – not handled yet
+ * and not the same enquiry already recorded from the other mailbox – with the prompt / schema / model.
+ */
+export async function checkEnquiryThreads(mailboxRaw: unknown, threads: { threadId?: string; messageId?: string | null; subject?: string | null; date?: string | null }[]) {
+  const mailbox: Mailbox = isMailbox(mailboxRaw) ? mailboxRaw : 'ceebuild';
+  const ids = threads.map((t) => String(t.threadId ?? '').trim()).filter((id) => /^[0-9a-zA-Z_-]{6,64}$/.test(id));
+  const done = await handledThreads(ids, mailbox);
+  const toRead: string[] = [];
+  const skipped: { threadId: string; reason: string }[] = [];
+  for (const t of threads) {
+    const id = String(t.threadId ?? '').trim();
+    if (!ids.includes(id)) continue;
+    if (done.has(id)) {
+      skipped.push({ threadId: id, reason: 'already read' });
+      continue;
+    }
+    const d = t.date ? new Date(String(t.date).replace(' ', 'T')) : null;
+    const dup = await crossMailboxDuplicate(mailbox, messageIdKey(t.messageId), subjectKey(t.subject), d && !Number.isNaN(d.getTime()) ? d : null);
+    if (dup) skipped.push({ threadId: id, reason: `same enquiry already recorded (#${dup.id}${dup.docket_no ? `, ${dup.docket_no}` : ''})` });
+    else toRead.push(id);
+  }
+  return { ...(await enquiryRequestSpec(mailbox)), mailbox, toRead, skipped };
+}
+
 /** For n8n: mails of the last `days` days that look like enquiries and were not read yet (oldest first). */
 export async function n8nEnquiryMails(days: number, wanted: number, backfill = false) {
   const limit = probeLimit((await readAiServiceStatus()).down, wanted);
@@ -151,11 +199,16 @@ export async function n8nEnquiryMails(days: number, wanted: number, backfill = f
     .map((t) => ({ t, cls: classifyMail(t.subject, t.text) }))
     .filter((x) => x.cls === 'ENQUIRY' || x.cls === 'AMENDMENT' || x.cls === 'CLARIFICATION');
   const done = await handledThreads(cands.map((c) => c.t.threadId));
-  const mails = cands
-    .filter((c) => !done.has(c.t.threadId))
-    .sort((a, b) => String(a.t.date).localeCompare(String(b.t.date)))
-    .slice(0, limit)
-    .map((c) => forN8n(c.t, c.cls));
+  const fresh = cands.filter((c) => !done.has(c.t.threadId)).sort((a, b) => String(a.t.date).localeCompare(String(b.t.date)));
+  // Same enquiry already recorded from Puja's mailbox: not read again (one enquiry per unique thread, user 05-12-2026).
+  const keep: typeof fresh = [];
+  for (const c of fresh) {
+    if (keep.length >= limit) break;
+    const d = c.t.date ? new Date(c.t.date.replace(' ', 'T') + '+05:30') : null;
+    if (await crossMailboxDuplicate('ceebuild', null, subjectKey(c.t.subject), d && !Number.isNaN(d.getTime()) ? d : null)) continue;
+    keep.push(c);
+  }
+  const mails = keep.map((c) => forN8n(c.t, c.cls));
   return { ...(await enquiryRequestSpec()), backfill, candidates: cands.length, mails };
 }
 
@@ -183,6 +236,10 @@ interface RawEnquiry {
 
 export interface N8nEnquiryPayload {
   threadId?: string;
+  /** ceebuild (default) | puja – which mailbox the thread is from. */
+  mailbox?: string | null;
+  /** Message-ID header of the thread's first message (cross-mailbox duplicate check). */
+  messageId?: string | null;
   subject?: string | null;
   sender?: string | null;
   date?: string | null;
@@ -297,10 +354,40 @@ export function noItemsHold(e: { items?: unknown; notes?: unknown }, sender: str
   return { outcome: null, outcomeNote: null, error: `No item list in the mail${notes ? ` – ${notes}` : ''}`.slice(0, 1000) };
 }
 
+/**
+ * One mail read by n8n, from either mailbox (user 05-12-2026). One enquiry per unique thread: the same thread again
+ * returns the existing row; the same enquiry already recorded from the other mailbox is kept only as a DUPLICATE row
+ * linked to the first (so it is not read again) – never a second enquiry / docket.
+ */
 export async function ingestEnquiry(p: N8nEnquiryPayload) {
   const threadId = String(p.threadId ?? '').trim();
   if (!/^[0-9a-zA-Z_-]{6,64}$/.test(threadId)) throw new UserError('threadId is missing or invalid.');
-  const ref = threadRef(threadId);
+  const mailbox: Mailbox = isMailbox(p.mailbox) ? p.mailbox : 'ceebuild';
+  const ref = threadRefFor(mailbox, threadId);
+  const messageId = messageIdKey(p.messageId);
+  const sKey = subjectKey(p.subject);
+  const mailDate = p.date ? new Date(String(p.date).replace(' ', 'T') + '+05:30') : null;
+  const same = await prisma.enquiryIntake.findFirst({ where: { threadRef: ref, status: { not: 'FAILED' } }, orderBy: { id: 'desc' } });
+  if (same) return { id: same.id, status: same.status, docketId: same.docketId, docketNo: same.docketNo, duplicate: true };
+  const dup = await crossMailboxDuplicate(mailbox, messageId, sKey, mailDate && !Number.isNaN(mailDate.getTime()) ? mailDate : null);
+  if (dup) {
+    const row = await prisma.enquiryIntake.create({
+      data: { threadRef: ref, subject: str(p.subject, 500), sender: str(p.sender, 300), mailDate: mailDate && !Number.isNaN(mailDate.getTime()) ? mailDate : null, classification: 'ENQUIRY', status: 'DUPLICATE', docketId: dup.docket_id, docketNo: dup.docket_no, error: `Same enquiry already recorded from ${MAILBOXES[(dup.mailbox as Mailbox) ?? 'ceebuild']?.label ?? 'the other mailbox'} (#${dup.id})` },
+    });
+    await stamp(row.id, mailbox, messageId, sKey, dup.id);
+    return { id: row.id, status: 'DUPLICATE', docketId: dup.docket_id, docketNo: dup.docket_no, duplicate: true, duplicateOf: dup.id };
+  }
+  const out = await ingestEnquiryThread(p, ref);
+  if (out?.id) await stamp(out.id, mailbox, messageId, sKey, null);
+  return out;
+}
+
+/** Mailbox, Message-ID and subject key on the row (raw: columns of migration 20261206090000; skipped until applied). */
+async function stamp(id: number, mailbox: Mailbox, messageId: string | null, sKey: string | null, dupOf: number | null) {
+  await prisma.$executeRaw(Prisma.sql`UPDATE enquiry_intakes SET mailbox = ${mailbox}, message_id = ${messageId}, subject_key = ${sKey}, dup_of_id = ${dupOf} WHERE id = ${id}`).catch(() => null);
+}
+
+async function ingestEnquiryThread(p: N8nEnquiryPayload, ref: string) {
   const existing = await prisma.enquiryIntake.findFirst({ where: { threadRef: ref, status: { not: 'FAILED' } }, orderBy: { id: 'desc' } });
   if (existing) return { id: existing.id, status: existing.status, docketId: existing.docketId, docketNo: existing.docketNo, duplicate: true };
 

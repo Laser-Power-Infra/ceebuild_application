@@ -269,6 +269,11 @@ export async function addZincIssue(raw: unknown, user: AuthUser) {
       const c = await tx.galvChallan.findUnique({ where: { id: outChallanId }, select: { direction: true, vendorId: true } });
       if (!c || c.direction !== 'OUT') throw new UserError('Lot (OUT challan) not found.');
       if (c.vendorId !== null && c.vendorId !== vendor.id) throw new UserError('The lot belongs to another galvaniser.');
+      // One zinc issue per lot (05-12-2026: no duplicate entry); a return (negative kg) is a separate entry.
+      if (kg > 0) {
+        const had = await tx.zincIssue.findFirst({ where: { outChallanId, kg: { gt: 0 } }, select: { id: true } });
+        if (had) throw new UserError(`Zinc for this lot is already issued (#${had.id}). Not entered again – correct that entry instead.`);
+      }
     }
     const row = await tx.zincIssue.create({
       data: { issueDate, partyId: vendor.id, kg, rate, outChallanId, lotRef: str(i.lotRef, 100), docNo: str(i.docNo, 100), remarks: str(i.remarks, 300), createdByName: user.name },

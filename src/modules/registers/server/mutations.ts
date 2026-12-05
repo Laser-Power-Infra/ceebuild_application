@@ -11,6 +11,7 @@ import { assertDispatchCleared, assertGalvReleased } from '@/modules/qap/server/
 import { assertLcDispatchOk } from '@/modules/accounts/server/lcbgGate';
 import { requireVendor } from '@/modules/vendor/server/master';
 import { COLLECTION_MODES, SECURITY_KINDS, SECURITY_STATUSES, type RegisterKey } from '../columns';
+import { dupMessage, normNo, normSql } from '@/lib/dedupe';
 
 type Input = Record<string, unknown>;
 type Tx = Prisma.TransactionClient;
@@ -66,6 +67,13 @@ async function galvTotals(tx: Tx, orderId: number, marks: string[]) {
 }
 
 /** Galvanising challan. Pieces coming back IN for a mark can never exceed what went OUT for it. */
+/** No duplicate data entry (user 05-12-2026): refuse when the normalised business number is already there. */
+async function refuseDup(tx: Tx, q: Prisma.Sql, what: string) {
+  const r = await tx.$queryRaw<{ id: number }[]>(q);
+  if (r.length) throw new UserError(dupMessage(what, r[0].id));
+}
+const N = (col: string) => Prisma.raw(normSql(col));
+
 async function addGalv(tx: Tx, orderId: number, i: Input, user: AuthUser) {
   const direction = i.direction === 'IN' ? 'IN' : i.direction === 'OUT' ? 'OUT' : null;
   if (!direction) throw new UserError('Choose Out or In.');
@@ -92,6 +100,7 @@ async function addGalv(tx: Tx, orderId: number, i: Input, user: AuthUser) {
   }
   // Vendor master (Puja 01-12-2026): the galvaniser / job worker is picked from the master, never typed.
   const vendor = await requireVendor(tx, i.vendorId, ['GALVANISER', 'JOB_WORKER'], 'Galvaniser');
+  await refuseDup(tx, sql`SELECT id FROM galv_challans WHERE ${N('challan_no')} = ${normNo(String(i.challanNo ?? ''))} AND direction = ${direction} AND (order_id = ${orderId} OR vendor_id = ${vendor.id})`, `Galvanising ${direction} challan ${String(i.challanNo ?? '')}`);
   return tx.galvChallan.create({
     data: {
       orderId,
@@ -110,6 +119,7 @@ async function addGalv(tx: Tx, orderId: number, i: Input, user: AuthUser) {
 }
 
 async function addInspection(tx: Tx, orderId: number, i: Input, user: AuthUser) {
+  await refuseDup(tx, sql`SELECT id FROM inspections WHERE order_id = ${orderId} AND ${N('inspection_no')} = ${normNo(String(i.inspectionNo ?? ''))}`, `Inspection ${String(i.inspectionNo ?? '')}`);
   return tx.inspection.create({
     data: {
       orderId,
@@ -125,6 +135,7 @@ async function addInspection(tx: Tx, orderId: number, i: Input, user: AuthUser) 
 }
 
 async function addDi(tx: Tx, orderId: number, i: Input, user: AuthUser) {
+  await refuseDup(tx, sql`SELECT id FROM dispatch_instructions WHERE order_id = ${orderId} AND ${N('di_no')} = ${normNo(String(i.diNo ?? ''))}`, `DI ${String(i.diNo ?? '')}`);
   return tx.dispatchInstruction.create({
     data: {
       orderId,
@@ -158,6 +169,9 @@ async function addDispatch(tx: Tx, orderId: number, i: Input, user: AuthUser) {
     const err = checkDispatchPieces({ held, dispatchedBefore: before._sum.pieces ?? 0, pieces: optInt(i.pieces, 'Pieces') });
     if (err) throw new UserError(err);
   }
+  // One dispatch per invoice no. / e-way bill no. (across orders).
+  if (str(i.invoiceNo, 100)) await refuseDup(tx, sql`SELECT id FROM dispatches WHERE ${N('invoice_no')} = ${normNo(String(i.invoiceNo))}`, `Dispatch with invoice ${String(i.invoiceNo)}`);
+  if (str(i.ewayBillNo, 50)) await refuseDup(tx, sql`SELECT id FROM dispatches WHERE ${N('eway_bill_no')} = ${normNo(String(i.ewayBillNo))}`, `Dispatch with e-way bill ${String(i.ewayBillNo)}`);
   return tx.dispatch.create({
     data: {
       orderId,
@@ -205,6 +219,13 @@ async function addStage(tx: Tx, orderId: number, i: Input, user: AuthUser) {
   const rejected = optInt(i.piecesRejected, 'Pieces rejected') ?? 0;
   if (offered <= 0) throw new UserError('Pieces offered must be more than 0.');
   if (accepted + rejected > offered) throw new UserError(`Accepted (${accepted}) + rejected (${rejected}) is more than offered (${offered}).`);
+  const sd = reqDate(i.date, 'Date');
+  const sm = str(i.markNo, 100)?.toUpperCase() ?? null;
+  await refuseDup(
+    tx,
+    sql`SELECT id FROM stage_inspections WHERE order_id = ${orderId} AND inspection_date = ${sd} AND upper(stage) = ${reqStr(i.stage, 'Stage', 100).toUpperCase()} AND coalesce(mark_no, '') = ${sm ?? ''} AND pieces_offered = ${offered} AND pieces_accepted = ${accepted}`,
+    'The same stage inspection (date, stage, mark, pieces)',
+  );
   return tx.stageInspection.create({
     data: {
       orderId,
@@ -279,6 +300,11 @@ async function addCollection(tx: Tx, orderId: number, i: Input, user: AuthUser) 
     }
     invoiceId = inv.id;
   }
+  // Same UTR / cheque / LC ref on this order, or (no ref) the same amount on the same date = already entered.
+  const ref = str(i.reference, 100);
+  const rDate = reqDate(i.date, 'Receipt date');
+  if (ref) await refuseDup(tx, sql`SELECT id FROM collections WHERE order_id = ${orderId} AND ${N('reference')} = ${normNo(ref)}`, `Receipt with reference ${ref}`);
+  else await refuseDup(tx, sql`SELECT id FROM collections WHERE order_id = ${orderId} AND receipt_date = ${rDate} AND amount = ${amount} AND reference IS NULL`, `A receipt of Rs ${amount.toLocaleString('en-IN')} on this date without reference`);
   return tx.collection.create({
     data: {
       orderId,
@@ -300,6 +326,8 @@ async function addSecurity(tx: Tx, orderId: number, i: Input, user: AuthUser) {
   const expiryDate = optDate(i.expiryDate, 'Expiry date');
   if (issueDate && expiryDate && expiryDate < issueDate) throw new UserError('Expiry date cannot be before the issue date.');
   const status = oneOf(i.status, SECURITY_STATUSES, 'Status', 'ACTIVE');
+  const kind = oneOf(i.kind, SECURITY_KINDS, 'Type');
+  if (str(i.refNo, 100)) await refuseDup(tx, sql`SELECT id FROM order_securities WHERE kind = ${kind} AND ${N('ref_no')} = ${normNo(String(i.refNo))}`, `${kind} ${String(i.refNo)}`);
   return tx.orderSecurity.create({
     data: {
       orderId,

@@ -1,4 +1,5 @@
 import 'server-only';
+import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
@@ -74,6 +75,12 @@ export async function addScrapSale(input: Record<string, unknown>, user: AuthUse
   const kg = reqNum(input.kg, 'Sold kg', 0.001, 1e7);
   const yard = (await scrapYard()).yardKg;
   if (kg > yard + 1e-6) throw new UserError(`Only ${yard} kg scrap is booked in the yard.`);
+  // No duplicate entry (05-12-2026): one scrap sale per challan no.
+  if (str(input.challanNo, 60)) {
+    const { normNo, normSql, dupMessage } = await import('@/lib/dedupe');
+    const d = await prisma.$queryRaw<{ id: number }[]>(Prisma.sql`SELECT id FROM scrap_sales WHERE ${Prisma.raw(normSql('challan_no'))} = ${normNo(String(input.challanNo))}`);
+    if (d.length) throw new UserError(dupMessage(`Scrap sale challan ${String(input.challanNo)}`, d[0].id));
+  }
   const row = await prisma.scrapSale.create({ data: { saleDate: reqDate(input.date, 'Date'), buyer: reqStr(input.buyer, 'Buyer', 120), challanNo: str(input.challanNo, 60), kg, rate: optNum(input.rate, 'Rate', 0, 1e6), weighbridgeSlip: str(input.weighbridgeSlip, 60), remarks: str(input.remarks, 300), createdByName: user.name } });
   await audit(prisma, user, 'scrap_sales', row.id, 'ALL_FIELDS', 'NONE (New Record)', input);
 }

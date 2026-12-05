@@ -21,7 +21,7 @@ const bigBtn = 'h-12 w-full rounded-lg px-4 text-base font-semibold disabled:opa
 const EMPTY = { orderId: '', machineId: '', operation: '', sectionKey: '', lengthMm: '', manualMarkNo: '', pieces: '', source: 'NEW_BAR', stockId: '', operatorName: '', remarks: '', date: today(), shift: 'A', overrideReason: '' };
 
 export function DailyEntryPage({ role }: { role: string }) {
-  const canEdit = can(role, 'production.edit');
+  const canEdit = can(role, 'productionEntry.edit'); // shop floor only, never office (05-12-2026)
   const [opts, setOpts] = useState<DailyOptions | null>(null);
   const [ord, setOrd] = useState<DailyOrderOptions | null>(null);
   const [v, setV] = useState({ ...EMPTY });

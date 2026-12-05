@@ -87,7 +87,7 @@ export async function clearExceptionAction(id: unknown, note: unknown) {
 }
 
 export async function saveEntryAction(input: unknown) {
-  return write((user) => saveEntry(obj(input), user), { roles: rolesWith('production.edit'), fallback: 'Could not save the entry' });
+  return write((user) => saveEntry(obj(input), user), { roles: rolesWith('productionEntry.edit'), fallback: 'Could not save the entry' });
 }
 /** FormData: `input` (JSON) + optional `photo` (stored in S3 first), or a plain object. */
 export async function saveOtherAction(input: unknown) {
@@ -100,7 +100,7 @@ export async function saveOtherAction(input: unknown) {
       await autoMapManualEntries(user).catch(() => null);
       return r;
     },
-    { roles: rolesWith('production.edit'), fallback: 'Could not save the entry' },
+    { roles: rolesWith('productionEntry.edit'), fallback: 'Could not save the entry' },
   );
 }
 /** One cut length over several marks: the confirmed split (pieces per card line) saved together. */

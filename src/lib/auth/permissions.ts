@@ -23,6 +23,8 @@ const ALL: readonly AppRole[] = ['Admin', 'User', 'Viewer', 'Production', 'Accou
 const NOT_PRODUCTION: readonly AppRole[] = ['Admin', 'User', 'Viewer', 'Accounts', 'Guest'];
 const EDITORS: readonly AppRole[] = ['Admin', 'User'];
 const SHOP_FLOOR: readonly AppRole[] = ['Admin', 'User', 'Production'];
+// Production entries are made on the shop floor only – not at office level (user 05-12-2026).
+const FLOOR_ENTRY: readonly AppRole[] = ['Admin', 'Production'];
 const ADMIN: readonly AppRole[] = ['Admin'];
 const SIGNED_IN: readonly AppRole[] = ['Admin', 'User', 'Viewer', 'Production', 'Accounts'];
 const ACCOUNTS_EDITORS: readonly AppRole[] = ['Admin', 'User', 'Accounts'];
@@ -55,7 +57,8 @@ export const CAPABILITIES = {
   'controls.view': ALL, // leakage & control checks (Satya gives reasons / counts)
 
   // ---- shop floor (Production may do these)
-  'production.edit': SHOP_FLOOR, // routing, machine plan, job cards, start production, daily entries
+  'production.edit': SHOP_FLOOR, // routing, machine plan, job cards, start production
+  'productionEntry.edit': FLOOR_ENTRY, // production entries (daily / card / other / stage from stock) – shop floor only, never office
   'stock.edit': SHOP_FLOOR, // store stock: add, correct, return remnants, mark short
   'receipt.edit': SHOP_FLOOR, // RM receipt: enter lots, re-plan on received RM
   'stage.edit': SHOP_FLOOR, // stage inspection

@@ -1,4 +1,5 @@
 import 'server-only';
+import { repeatMessage, repeatSince } from '@/lib/dedupe';
 import { assertOutsideClearedForEntry } from '@/modules/outsideJob/server/service';
 import { Prisma } from '@prisma/client';
 import * as XLSX from 'xlsx';
@@ -372,6 +373,11 @@ export async function saveDaily(i: Record<string, unknown>, photo: { key: string
     async (tx) => {
       const p = await parse(tx, i);
       await lockOrder(tx, p.orderId);
+      // No duplicate entry (05-12-2026): the same daily entry by the same person just saved = double tap / re-submit.
+      if (i.confirmRepeat !== true) {
+        const rep = await tx.dailyProductionEntry.findFirst({ where: { entryDate: new Date(`${p.date}T00:00:00Z`), shift: p.shift, machineId: p.machine.id, operation: p.operation, orderId: p.orderId, sectionKey: p.sectionKey, lengthMm: p.lengthMm, pieces: p.pieces, createdById: user.id, createdAt: { gte: repeatSince() } }, select: { id: true } });
+        if (rep) throw new UserError(repeatMessage('production entry', rep.id));
+      }
       const basis = await basisOf(tx, p);
       if (p.stockId) {
         const st = await tx.rmStoreStock.findUnique({ where: { id: p.stockId }, select: { id: true, notToCut: true, reservedIndentNo: true } });

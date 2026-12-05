@@ -117,7 +117,11 @@ export async function weeklyClientReports(baseUrl: string): Promise<{ held: numb
   const sendOn = String(process.env.CLIENT_REPORT_SEND ?? '').toLowerCase() === 'on';
   const res = { held: 0, wouldSend: 0, sent: 0, noContact: 0, failed: 0 };
   const log = (orderId: number, status: string, to: string | null, token: string | null, note: string | null) => prisma.$executeRaw(Prisma.sql`INSERT INTO client_report_log (order_id, status, to_mails, token, note) VALUES (${orderId}, ${status}, ${to}, ${token}, ${note})`);
-  for (const r of rows.filter((x) => x.enabled)) {
+  // No duplicate mail (05-12-2026): an order already mailed (or logged "would send") in the last 6 days is skipped.
+  const recent = new Set(
+    (await prisma.$queryRaw<{ order_id: number }[]>(Prisma.sql`SELECT DISTINCT order_id FROM client_report_log WHERE status IN ('SENT', 'WOULD_SEND') AND created_at >= now() - interval '6 days'`).catch(() => [])).map((x) => x.order_id),
+  );
+  for (const r of rows.filter((x) => x.enabled && !recent.has(x.orderId))) {
     if (!r.contacts) {
       res.noContact++;
       await log(r.orderId, 'NO_CONTACT', null, null, 'no client contact set');

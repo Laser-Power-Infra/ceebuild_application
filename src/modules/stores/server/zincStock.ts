@@ -34,6 +34,12 @@ export async function addZincReceipt(i: Record<string, unknown>, user: AuthUser)
   const rate = String(i.rate ?? '').trim() === '' ? null : Number(i.rate);
   const supplier = String(i.supplier ?? '').trim().slice(0, 120) || null;
   const inv = String(i.invoiceNo ?? '').trim().slice(0, 60) || null;
+  // No duplicate entry (05-12-2026): the same supplier invoice is entered once.
+  if (inv) {
+    const { normNo, normSql, dupMessage } = await import('@/lib/dedupe');
+    const d = await prisma.$queryRaw<{ id: number }[]>(Prisma.sql`SELECT id FROM zinc_receipts WHERE ${Prisma.raw(normSql('invoice_no'))} = ${normNo(inv)} AND ${Prisma.raw(normSql('supplier'))} = ${normNo(supplier)}`).catch(() => []);
+    if (d.length) throw new UserError(dupMessage(`Zinc invoice ${inv}`, d[0].id));
+  }
   try {
     const [r] = await prisma.$queryRaw<{ id: number }[]>(Prisma.sql`INSERT INTO zinc_receipts (receipt_date, supplier, invoice_no, kg, rate, remarks, created_by) VALUES (${date}::date, ${supplier}, ${inv}, ${kg}, ${rate}, ${String(i.remarks ?? '').trim().slice(0, 300) || null}, ${user.name}) RETURNING id`);
     await prisma.editLog.create({ data: { tableName: 'zinc_receipts', recordId: r.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ date, supplier, inv, kg, rate }), ...auditUser(user) } });

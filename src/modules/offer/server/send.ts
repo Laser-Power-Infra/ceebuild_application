@@ -13,6 +13,7 @@ import { offerPdfName, renderOfferPdf, type OfferPdfLine } from '@/lib/offer/off
 import { currentFingerprint } from '@/modules/bomCheck/server/load';
 import { MAIL_FROM } from '@/modules/inspection/server/calls';
 import { loadOfferData, type OfferLine } from './data';
+import { offerAttachments, offerDocuments } from './documents';
 import { offerUnitOfQtn } from '@/lib/offer/offerUnit';
 
 // Offer auto-send (Puja Agarwal, GM, 01-12-2026). After a BOM check passes ("Approved – auto") or Puja
@@ -188,6 +189,11 @@ export async function processOffer(docketId: number, runId: number, mode: OfferM
     }
   }
   const cc = await approverEmails();
+  // Copies of every linked document go with the offer (user 05-12-2026); listed on the offer log either way.
+  const docs = decision.action !== 'HELD' ? await offerDocuments(docketId).catch(() => []) : [];
+  const extra = decision.action === 'SEND' && pdfBytes ? await offerAttachments(docs, pdfBytes.length).catch(() => ({ attachments: [], enclosures: [] })) : { attachments: [], enclosures: docs.map((x) => `${x.kind}: ${x.name}${x.link ? ` – ${x.link}` : ''}`) };
+  (report as Record<string, unknown>).documents = extra.enclosures;
+  const isBasis = await asPerIsBasis(docketId);
   if (decision.action === 'SEND' && pdfBytes && fileName) {
     try {
       const res = await callN8n<{ ok?: boolean; messageId?: string; error?: string }>(
@@ -197,8 +203,8 @@ export async function processOffer(docketId: number, runId: number, mode: OfferM
           to: emails.to,
           cc,
           subject: `CEEBUILD : Offer ${d.docketNoQtnNo ?? d.id} – ${d.utility ?? 'supply'}`,
-          body: offerMailBody(d.partyName, d.docketNoQtnNo ?? String(d.id), d.utility),
-          attachments: [{ fileName, mimeType: 'application/pdf', base64: Buffer.from(pdfBytes).toString('base64') }],
+          body: offerMailBody(d.partyName, d.docketNoQtnNo ?? String(d.id), d.utility, extra.enclosures, isBasis),
+          attachments: [{ fileName, mimeType: 'application/pdf', base64: Buffer.from(pdfBytes).toString('base64') }, ...extra.attachments],
           ref: { kind: 'OFFER', docketId, docketNo: d.docketNoQtnNo, runId: run.id, mode },
         },
         AbortSignal.timeout(60_000),
@@ -251,11 +257,20 @@ async function approverEmails(): Promise<string[]> {
   return (ps?.bomCheckApproverEmail ?? '').split(/[;,\s]+/).filter((x) => /@/.test(x));
 }
 
-export function offerMailBody(party: string | null, offerNo: string, utility: string | null): string {
+/** Lines whose BOM was listed as per IS (no technical specification with the enquiry): stated in the offer. */
+async function asPerIsBasis(docketId: number): Promise<string[]> {
+  const intake = await prisma.enquiryIntake.findFirst({ where: { docketId, status: { not: 'FAILED' } }, orderBy: { id: 'desc' }, select: { autoCost: true } });
+  const lines = ((intake?.autoCost ?? null) as { lines?: { description?: string | null; basis?: string; isStandards?: string[] }[] } | null)?.lines ?? [];
+  return lines.filter((l) => l.basis === 'AS_PER_IS' || (l.isStandards?.length ?? 0) > 0).map((l) => `${(l.description ?? 'Item').slice(0, 80)}: ${(l.isStandards ?? []).join('; ')}`);
+}
+
+export function offerMailBody(party: string | null, offerNo: string, utility: string | null, enclosures: string[] = [], isBasis: string[] = []): string {
   return [
     'Dear Sir / Madam,',
     '',
     `Please find attached our offer ${offerNo}${utility ? ` for supply under ${utility}` : ''}${party ? ` for ${party}` : ''}, with the price schedule (Annexure-A) and our terms and conditions.`,
+    ...(isBasis.length ? ['', 'No technical specification was attached to your enquiry: the bill of material is as per the Indian Standards –', ...isBasis.map((x) => `  • ${x}`)] : []),
+    ...(enclosures.length ? ['', 'Enclosures (documents of this enquiry / offer):', ...enclosures.map((x) => `  • ${x}`)] : []),
     'We look forward to your valued order. Please feel free to contact us for any clarification.',
     '',
     'Thanks & Regards,',

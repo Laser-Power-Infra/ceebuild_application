@@ -93,7 +93,7 @@ export async function searchProductionOrdersAction(q: unknown) {
   return read(() => searchOrders(String(q ?? '')));
 }
 export async function addEntryAction(orderId: unknown, input: unknown) {
-  return write((user) => addEntry(toId(orderId, 'order'), obj(input), user), { roles: rolesWith('production.edit') });
+  return write((user) => addEntry(toId(orderId, 'order'), obj(input), user), { roles: rolesWith('productionEntry.edit') });
 }
 export async function deleteEntryAction(id: unknown) {
   return write((user) => deleteEntry(toId(id, 'entry'), user), { roles: ADMIN_ROLES });
@@ -107,7 +107,7 @@ export async function previewAutoEntryAction(input: unknown) {
   return read(() => previewAutoEntry(obj(input)));
 }
 export async function saveAutoEntryAction(input: unknown) {
-  return write((user) => saveAutoEntry(obj(input), user), { roles: rolesWith('production.edit'), fallback: 'Could not save the production entry' });
+  return write((user) => saveAutoEntry(obj(input), user), { roles: rolesWith('productionEntry.edit'), fallback: 'Could not save the production entry' });
 }
 
 // ---- Stock-based production plan (Puja 28-11-2026)

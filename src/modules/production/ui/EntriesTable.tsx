@@ -13,7 +13,7 @@ import { AutoEntryForm } from './AutoEntryForm';
 
 /** Daily production entries, for one order (orderId) or across all orders. */
 export function EntriesTable({ orderId, role, onChanged }: { orderId?: number; role: string; onChanged?: () => void }) {
-  const canEdit = can(role, 'production.edit');
+  const canEdit = can(role, 'productionEntry.edit'); // shop floor only, never office (05-12-2026)
   const [adding, setAdding] = useState<false | 'auto' | 'mark'>(false);
   const [reload, setReload] = useState(0);
   const [notice, setNotice] = useState<{ tone: 'red' | 'green'; text: string } | null>(null);
