@@ -209,6 +209,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: 'plan-settings', label: 'Planning Settings', icon: Settings2, href: '/admin/planning', sub: 'Masters' },
       { key: 'master', label: 'Master Dropdowns', icon: Sliders, href: '/?tab=master', tab: 'master', roles: ['Admin'], sub: 'Masters' },
       { key: 'finance-profit', label: 'Profit (orders / projects / clients)', icon: Gauge, href: '/finance', roles: ['Admin', 'User', 'Viewer', 'Accounts'], match: ['/finance/orders'], sub: 'Finance' },
+      { key: 'finance-review', label: 'Management review (EBITDA, stock, order profit)', icon: Gauge, href: '/finance/review', roles: ['Admin', 'User', 'Viewer', 'Accounts'], sub: 'Finance' },
       { key: 'finance-receivables', label: 'Receivables', icon: IndianRupee, href: '/finance/receivables', roles: ['Admin', 'User', 'Viewer', 'Accounts'], sub: 'Finance' },
       { key: 'finance-payables', label: 'Payables', icon: IndianRupee, href: '/finance/payables', roles: ['Admin', 'User', 'Viewer', 'Accounts'], sub: 'Finance' },
       { key: 'finance-recon', label: 'Reconciliation (Tally ↔ app)', icon: FileSpreadsheet, href: '/finance/reconciliation', roles: ['Admin', 'User', 'Viewer', 'Accounts'], sub: 'Finance' },

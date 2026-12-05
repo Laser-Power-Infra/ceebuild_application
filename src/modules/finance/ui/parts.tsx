@@ -50,6 +50,7 @@ export function Table({ head, children }: { head: string[]; children: ReactNode 
 
 export const FINANCE_TABS = [
   { href: '/finance', label: 'Profit' },
+  { href: '/finance/review', label: 'Management review' },
   { href: '/finance/receivables', label: 'Receivables' },
   { href: '/finance/payables', label: 'Payables' },
   { href: '/finance/reconciliation', label: 'Reconciliation' },

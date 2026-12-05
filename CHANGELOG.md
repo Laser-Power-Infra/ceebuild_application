@@ -2,6 +2,40 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Management review: EBITDA, steel stock movement, order-wise profit from the Tally history
+
+- **Why (Puja 05-12-2026):** "tally ka last 2 yrs ka data agya h usko backward mapping krk order wise profit assesment dikhao – ek lot production k waqt ek hi part ka lot bnta h to us period ka cost usi order k against lot hoga"; "overview management perspective review k lie – EBITDA, stock movement".
+- **New page `/finance/review`** (Finance → Management review; money.view only). Default period = the last 2 financial years to today, with From / To.
+  - **Tiles:** revenue, EBITDA (operating) and %, output MT, steel bought, steel stock now (MT + value at the average rate), and sales not mapped to an order.
+  - **FY summary and month by month:** sales, scrap, then steel stock movement (opening + bought − scrap − closing = consumed, Tally T13 month end). The stock change is valued at the month's average steel purchase rate. Then material, galvanising / zinc, job work, consumables, contractor labour, EBITDA, EBITDA %, sales and cost Rs/kg.
+  - **EBITDA is before fixed overheads.** Salaries, power, rent and admin are not in the loaded Tally reports, because the P&L is never loaded. The page says this.
+  - A month without its Tally stock is flagged "material = purchases", never estimated.
+- **Order-wise profit (backward mapping):**
+  - **Sales:** Tally T01 is matched to an order through the Tally order link, else the order / SO reference, else the dispatch challan. Anything left over is listed as "not mapped".
+  - **Direct cost:**
+    - Steel purchases go to orders through our PO no. on the legacy / app indent lines, split by kg.
+    - Galvanising / job-work charges go through the challan of the GI-out movement, else the order reference.
+  - **Lot-wise period cost:** one lot = one part of one order. So a month's untied cost (steel, zinc, consumables, unmatched job work, contractor labour) goes to the orders whose lots went out that month, by kg.
+    - A month with no lot out carries its cost forward.
+    - Cost after the last output is shown as "not allocated".
+  - **Columns:** sales, cost by head, profit, VA % (red below Costing Master MIN_VA_PCT) and direct %.
+  - Legacy excluded / duplicate rows (lg_row_flags) are ignored.
+- **No migration.** The page only reads data and writes nothing.
+- **Test:** open /finance/review.
+  - The FY rows should add up to the month rows.
+  - Consumed MT = opening + bought − scrap − closing.
+  - Search for an order and check its sales against Tally.
+  - Tests: `tests/backwardProfit.test.ts`.
+
+## 2026-12-05 – Takeover date + ready-stock list; mass balance and contractor bill check page
+
+- **Why (Puja 05-12-2026):** "Takeover date is not known. Use 01-04-2025 (earliest Tally data) as the provisional start date … mark all results provisional … Add a field in Admin → Company profile for Takeover date and an upload for the takeover ready-stock list; when I fill them, re-run the mass balance and the contractor bill checks automatically."
+- **Admin → Company profile → "Takeover date & ready stock":** takeover date (blank = not known → start 01-04-2025) and upload of the takeover ready-stock list (Excel / CSV with Mark, Section, Length, Pcs, kg, PO; a new upload replaces the list, the old one is kept inactive; file kept in S3). Saving the date or uploading the list **re-runs the monthly mass balance and the contractor bill checks** and stores the run (ready_stock_runs). "Provisional" banner while the date or the list is missing.
+- **New page `/finance/ready-stock`:** month by month from the start: RM purchased (Tally T05, steel items, kg / MT), scrap sold, RM closing (Tally T13 month end), RM consumed, output (black kg to the galvaniser / dispatched black: legacy S6 report + app GI-out challans, a challan counted once), GI-out matched to the ready-stock list (FIFO by mark), ready stock and labour-due kg; then each contractor bill (acc_contractor_bills from the start month) claimed vs payable – the per-kg lines lose the ready-stock kg of the bill period at the bill's own Rs/kg. No entry in the app (Puja 05-12: accounts entries stay in Tally, the app only highlights gaps): a bill whose kg lines are not in the Tally data shows the red GAP "bill lines (kg) not in the Tally data – bill cannot be checked". Every figure says "Provisional – takeover date and ready-stock list pending" until both are filled. "Re-run & store" by hand too.
+- A month without Tally stock / purchases loaded shows its status (NO_OPENING / NO_CLOSING) – never an estimate.
+- **Migration `20261207140000_takeover_ready_stock` – apply on the server after a DB backup.** New tables only (takeover_settings, ready_stock_lots, contractor_bill_lines, ready_stock_runs).
+- **Test:** Admin → Company profile → upload a list with Mark / kg → message shows lines + kg and "re-run"; set a takeover date → run again from that date, banner goes once both are in; /finance/ready-stock → a bill without kg lines shows the red GAP. Tests: `tests/takeover.test.ts` (+ `tests/readyStock.test.ts`).
+
 ## 2026-12-05 – Stores: items from all indents, semi-finished / finished products with stage done + work left, physical count, issue to employee
 
 - **Why (Puja 05-12-2026):** "kuch items jo store m add krne k h wo to other than just available sections honge – jis bhi trh k indents aj tak bane h unk sabhi sections include krne h"; "alternate option reqd to input finished product"; "jo store m add hoga usme specify hona chahie ki kitna kaam baki h ya current production stage completed till"; earlier: physical stock entry (Satya confirms), issue against machine or employee code mapped back to client orders.

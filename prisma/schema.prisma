@@ -9525,3 +9525,67 @@ model StoreCount {
   @@index([itemId, countDate], map: "store_counts_item_idx")
   @@map("store_counts")
 }
+
+// Takeover date + ready-stock list (Puja 05-12-2026, migration 20261207140000): contractor bill check point 9.
+model TakeoverSettings {
+  id               Int       @id @default(1)
+  takeoverDate     DateTime? @map("takeover_date") @db.Date
+  provisionalStart DateTime  @default(dbgenerated("'2025-04-01'::date")) @map("provisional_start") @db.Date
+  listFileKey      String?   @map("list_file_key")
+  listFileName     String?   @map("list_file_name")
+  listUploadedBy   String?   @map("list_uploaded_by")
+  listUploadedAt   DateTime? @map("list_uploaded_at") @db.Timestamptz(6)
+  updatedByName    String?   @map("updated_by_name")
+  updatedAt        DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("takeover_settings")
+}
+
+model ReadyStockLot {
+  id           Int      @id @default(autoincrement())
+  markNo       String   @map("mark_no")
+  sectionKey   String?  @map("section_key")
+  sectionLabel String?  @map("section_label")
+  lengthMm     Int?     @map("length_mm")
+  pcs          Int?
+  kg           Decimal  @db.Decimal(14, 3)
+  orderRef     String?  @map("order_ref")
+  remarks      String?
+  active       Boolean  @default(true)
+  uploadedBy   String?  @map("uploaded_by")
+  uploadedAt   DateTime @default(now()) @map("uploaded_at") @db.Timestamptz(6)
+
+  @@map("ready_stock_lots")
+}
+
+model ContractorBillLine {
+  id          Int       @id @default(autoincrement())
+  billId      Int       @map("bill_id")
+  lineNo      Int       @default(1) @map("line_no")
+  description String
+  uom         String?
+  qty         Decimal?  @db.Decimal(16, 3)
+  rate        Decimal?  @db.Decimal(14, 4)
+  amount      Decimal?  @db.Decimal(16, 2)
+  periodFrom  DateTime? @map("period_from") @db.Date
+  periodTo    DateTime? @map("period_to") @db.Date
+  createdBy   String?   @map("created_by")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([billId], map: "contractor_bill_lines_bill_idx")
+  @@map("contractor_bill_lines")
+}
+
+model ReadyStockRun {
+  id          Int      @id @default(autoincrement())
+  runAt       DateTime @default(now()) @map("run_at") @db.Timestamptz(6)
+  runBy       String?  @map("run_by")
+  reason      String?
+  startDate   DateTime @map("start_date") @db.Date
+  provisional Boolean
+  months      Json     @default("[]")
+  bills       Json     @default("[]")
+  note        String?
+
+  @@map("ready_stock_runs")
+}
