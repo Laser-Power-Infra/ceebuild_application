@@ -8,7 +8,7 @@ import type { SectionLine } from '@/lib/registers/dispatchTrace';
 // Invoice / dispatch / galvanising / annealing challan copies (user 05-12-2026): upload → OCR reads it once (cached
 // per file) → the fields and section-wise lines are proposed; the user checks them before saving.
 
-export type CopyRegisterKey = 'dispatch' | 'invoice' | 'galv' | 'outside';
+export type CopyRegisterKey = 'dispatch' | 'invoice' | 'galv' | 'outside' | 'legacy';
 export interface CopyResult { docId: number; fileName: string; docType: string; cached: boolean; fields: Record<string, string>; lines: SectionLine[]; note: string | null }
 
 const TYPES: Record<CopyRegisterKey, { value: string; label: string }[]> = {
@@ -26,6 +26,11 @@ const TYPES: Record<CopyRegisterKey, { value: string; label: string }[]> = {
     { value: 'CHALLAN_COPY', label: 'Our challan copy (out)' },
     { value: 'PARTY_CHALLAN', label: "Galvaniser's return challan (in)" },
     { value: 'WEIGHMENT_SLIP', label: 'Weighment slip' },
+  ],
+  legacy: [
+    { value: 'INVOICE_COPY', label: 'Invoice / dispatch copy' },
+    { value: 'EWAY_BILL', label: 'E-way bill' },
+    { value: 'LR_COPY', label: 'LR / consignment note' },
   ],
   outside: [
     { value: 'CHALLAN_COPY', label: 'Our challan copy (out)' },

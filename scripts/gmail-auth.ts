@@ -12,7 +12,8 @@ import { createServer } from 'http';
 import { readFileSync, existsSync } from 'fs';
 import { resolve } from 'path';
 
-const SCOPE = 'https://www.googleapis.com/auth/gmail.readonly';
+// `--drive` adds read-only Drive access (Drive links in mails, user 05-12-2026); then set GMAIL_DRIVE=on in .env.
+const SCOPE = process.argv.includes('--drive') ? 'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/drive.readonly' : 'https://www.googleapis.com/auth/gmail.readonly';
 
 function envFile(): Record<string, string> {
   const p = resolve(process.cwd(), '.env');
@@ -27,7 +28,7 @@ function envFile(): Record<string, string> {
 }
 
 function client(): { id: string; secret: string } {
-  const arg = process.argv[2];
+  const arg = process.argv.slice(2).find((a) => !a.startsWith('--'));
   if (arg) {
     const j = JSON.parse(readFileSync(resolve(arg), 'utf8')) as { installed?: { client_id: string; client_secret: string }; web?: { client_id: string; client_secret: string } };
     const c = j.installed ?? j.web;

@@ -14,7 +14,7 @@ import fs from 'fs';
 import path from 'path';
 import * as XLSX from 'xlsx';
 import { Prisma } from '@prisma/client';
-import { BACKFILL_TAG, entriesToBackfill, markStatus, purchaseFor, type ErpPoRow } from '../src/lib/legacy/supplyBackfill';
+import { BACKFILL_TAG, entriesToBackfill, markStatus, purchaseFor, sanityCorrect, type Correction, type ErpPoRow } from '../src/lib/legacy/supplyBackfill';
 
 const sql = Prisma.sql;
 const argv = process.argv.slice(2);
@@ -63,7 +63,7 @@ async function main() {
   // ---- register marks of those orders (repeated lines ignored)
   const lines = await prisma.registerLine.findMany({
     where: { orderId: { in: orderIds }, duplicateOfId: null },
-    select: { id: true, orderId: true, poNumber: true, sheetRow: true, markNo: true, section: true, sectionKey: true, bomPieceId: true, indentKind: true, indentNo: true, processDone: true, jobActualReturnDate: true, reqNos: true, reqKg: true, lot: { select: { planningDate: true } } },
+    select: { id: true, orderId: true, poNumber: true, sheetRow: true, markNo: true, section: true, sectionKey: true, bomPieceId: true, indentKind: true, indentNo: true, processDone: true, jobActualReturnDate: true, reqNos: true, reqKg: true, unitWtKg: true, lot: { select: { planningDate: true } } },
   });
   const done = await prisma.$queryRaw<{ order_id: number; mark: string; op: string; pcs: number }[]>(sql`SELECT order_id, upper(regexp_replace(mark_no, '\\s+', '', 'g')) AS mark, operation AS op, coalesce(sum(pieces),0)::int AS pcs FROM production_entries WHERE order_id IN (${Prisma.join(orderIds.length ? orderIds : [0])}) GROUP BY 1, 2, 3`);
   const D = new Map<string, Map<string, number>>();
@@ -83,10 +83,20 @@ async function main() {
   const tl = poNos.length ? await prisma.tlPurchase.findMany({ where: { orderRef: { in: poNos } }, select: { id: true, voucherNo: true, voucherDate: true, orderRef: true } }).catch(() => []) : [];
   const machineFor = (op: string) => machines.find((m) => m.operation === op) ?? (op === 'CROPPING' ? machines.find((m) => m.operation === 'SHEARING') : undefined);
 
-  type Mark = { line: (typeof lines)[number]; status: string[]; backfill: ReturnType<typeof entriesToBackfill>; purchase: ReturnType<typeof purchaseFor>; appIndent: (typeof appIndents)[number] | undefined; supplied: { nos: number | null; kg: number | null } };
+  // Absurd figures (user 05-12-2026): checked by rules with the Costing Master weight tolerance; the rule figure is used.
+  const tolRow = await prisma.costRate.findFirst({ where: { kind: 'BOM_CHECK', subject: 'WT_TOL_PCT', withdrawnAt: null }, orderBy: { effectiveFrom: 'desc' }, select: { value: true } });
+  const tolPct = tolRow ? tolRow.value.toNumber() : 0;
+  const bomUnit = new Map<number, number>();
+  const bp = await prisma.bomPiece.findMany({ where: { id: { in: lines.map((l) => l.bomPieceId).filter((x): x is number => !!x) } }, select: { id: true, totalWtKg: true, totalQty: true } });
+  for (const p of bp) if (p.totalQty && p.totalWtKg && p.totalQty.toNumber() > 0) bomUnit.set(p.id, p.totalWtKg.toNumber() / p.totalQty.toNumber());
+  type Mark = { line: (typeof lines)[number]; corrections: Correction[]; flags: string[]; status: string[]; backfill: ReturnType<typeof entriesToBackfill>; purchase: ReturnType<typeof purchaseFor>; appIndent: (typeof appIndents)[number] | undefined; supplied: { nos: number | null; kg: number | null } };
   const marks: Mark[] = [];
   for (const l of lines) {
-    const pd = (l.processDone ?? {}) as Record<string, { nos: number | null | 'TBC'; kg: number | null | 'TBC' }>;
+    const raw = (l.processDone ?? {}) as Record<string, { nos: number | null | 'TBC'; kg: number | null | 'TBC' }>;
+    const unitKg = (l.bomPieceId ? bomUnit.get(l.bomPieceId) : undefined) ?? dec(l.unitWtKg);
+    const sc = sanityCorrect(raw, dec(l.reqNos), unitKg ?? null, tolPct);
+    // TBC (#N/A) stays TBC; every other figure is the rule-checked one.
+    const pd: typeof raw = Object.fromEntries(Object.entries(raw).map(([k, q]) => [k, q && (q.nos === 'TBC' || q.kg === 'TBC') ? q : (sc.fixed[k] ?? q)]));
     const sale = pd.SALE;
     const supplied = { nos: typeof sale?.nos === 'number' ? sale.nos : null, kg: typeof sale?.kg === 'number' ? sale.kg : null };
     if (!supplied.nos && !Object.keys(pd).length) continue; // nothing done on this mark
@@ -94,7 +104,7 @@ async function main() {
     const purchase = l.indentKind === 'INDENT' ? purchaseFor(l.indentNo, l.sectionKey, po) : { lines: [], note: l.indentKind === 'FROM_STOCK' ? 'From old stock' : null };
     const appIndent = l.indentNo ? AI.get(up(l.indentNo)) : undefined;
     const status = markStatus({ hasOrder: !!l.orderId, bomPieceId: l.bomPieceId, indentKind: l.indentKind, indentNo: l.indentNo, appIndent: !!appIndent, purchaseLines: purchase.lines.length, backfill: backfill.entries.length });
-    marks.push({ line: l, status, backfill, purchase, appIndent, supplied });
+    marks.push({ line: l, corrections: sc.corrections, flags: sc.flags, status: sc.corrections.length ? [...status, `${sc.corrections.length} absurd figure(s) replaced by the rule figure`] : status, backfill, purchase, appIndent, supplied });
   }
 
   // ---- report
@@ -105,6 +115,8 @@ async function main() {
     }),
     'Marks – backward record': marks.map((m) => ({ Order: O.get(m.line.orderId!)?.poNumber ?? m.line.poNumber, 'Register row': m.line.sheetRow, Mark: m.line.markNo, Section: m.line.section, 'Supplied nos': m.supplied.nos ?? '', 'Supplied kg': m.supplied.kg ?? '', 'BOM line': m.line.bomPieceId ?? 'MISSING', Indent: `${m.line.indentKind}${m.line.indentNo ? ` ${m.line.indentNo}` : ''}`, 'App indent': m.appIndent?.indentNo ?? '', 'Purchase in': m.purchase.lines.map((p) => `${p.poNo ?? '–'} ${p.supplier ?? ''} GRN ${p.grnQty ?? '–'}`).join(' | '), 'Purchase note': m.purchase.note ?? '', Gaps: m.status.join('; ') || 'OK' })),
     'Production to backfill': marks.flatMap((m) => m.backfill.entries.map((e) => ({ Order: O.get(m.line.orderId!)?.poNumber ?? '', Mark: m.line.markNo, Operation: e.operation, 'Register nos': e.registerNos, 'App nos': e.appNos, 'Backfill pcs': e.pcs, Machine: machineFor(e.operation)?.code ?? 'NO MACHINE – skipped', Date: ymd(m.line.jobActualReturnDate) ?? ymd(m.line.lot.planningDate) ?? firstDispatch.get(m.line.orderId!) ?? today }))),
+    'Corrected figures (highlight)': marks.flatMap((m) => m.corrections.map((c) => ({ Order: O.get(m.line.orderId!)?.poNumber ?? '', 'Register row': m.line.sheetRow, Mark: m.line.markNo, Field: c.field, 'Legacy figure': c.legacy, 'Rule figure (used)': c.corrected, Rule: c.rule }))),
+    'Flags (not corrected)': marks.flatMap((m) => m.flags.map((f) => ({ Order: O.get(m.line.orderId!)?.poNumber ?? '', Mark: m.line.markNo, Flag: f }))),
     'Not backfilled (#N/A in sheet)': marks.filter((m) => m.backfill.tbc.length).map((m) => ({ Order: O.get(m.line.orderId!)?.poNumber ?? '', Mark: m.line.markNo, Processes: m.backfill.tbc.join(', '), Note: 'To be confirmed – never taken as zero or backfilled' })),
     'Purchase in (ERP PO / GRN)': marks.flatMap((m) => m.purchase.lines.map((p) => ({ Order: O.get(m.line.orderId!)?.poNumber ?? '', Mark: m.line.markNo, Indent: m.line.indentNo, PO: p.poNo, Supplier: p.supplier, Item: p.item, Rate: p.rate ?? '', 'PO qty': p.poQty ?? '', 'GRN qty': p.grnQty ?? '', Date: p.date ?? '', 'Tally vouchers': tl.filter((t) => t.orderRef === p.poNo).map((t) => `${t.voucherNo ?? '–'} ${ymd(t.voucherDate) ?? ''}`).join(', '), Basis: p.basis }))),
     'Dispatches without app order': [...noOrder].map(([po2, c]) => ({ 'PO (legacy)': po2, 'Dispatch rows': c.rows, kg: Math.round(c.kg), Action: 'Confirm the PO (Orders → dispatches without PO) – then re-run' })),
@@ -152,12 +164,17 @@ async function main() {
       backfilled.push({ op: e.operation, pcs: e.pcs, id: pe.id });
       made++;
     }
+    for (const c of m.corrections) {
+      await prisma.$executeRaw(sql`INSERT INTO legacy_corrections (source_table, source_id, field, legacy_value, corrected, rule, order_id, created_by_name)
+        VALUES ('register_lines', ${String(m.line.id)}, ${c.field}, ${c.legacy}, ${c.corrected}, ${c.rule}, ${m.line.orderId}, ${user!.name})
+        ON CONFLICT (source_table, source_id, field) DO UPDATE SET legacy_value = EXCLUDED.legacy_value, corrected = EXCLUDED.corrected, rule = EXCLUDED.rule`);
+    }
     await prisma.$executeRaw(sql`
-      INSERT INTO supplied_trace (register_line_id, order_id, po_number, mark_no, section_key, bom_piece_id, indent_kind, indent_no, app_indent_id, purchase, supplied_pcs, supplied_kg, backfilled, gaps, created_by_name)
+      INSERT INTO supplied_trace (register_line_id, order_id, po_number, mark_no, section_key, bom_piece_id, indent_kind, indent_no, app_indent_id, purchase, supplied_pcs, supplied_kg, backfilled, gaps, corrections, created_by_name)
       VALUES (${m.line.id}, ${m.line.orderId}, ${O.get(m.line.orderId!)?.poNumber ?? m.line.poNumber}, ${m.line.markNo}, ${m.line.sectionKey}, ${m.line.bomPieceId}, ${m.line.indentKind}, ${m.line.indentNo}, ${m.appIndent?.id ?? null},
-        ${JSON.stringify(m.purchase)}::jsonb, ${m.supplied.nos}, ${m.supplied.kg}, ${JSON.stringify(backfilled)}::jsonb, ${m.status.filter((s) => !s.includes('to backfill'))}, ${user!.name})
+        ${JSON.stringify(m.purchase)}::jsonb, ${m.supplied.nos}, ${m.supplied.kg}, ${JSON.stringify(backfilled)}::jsonb, ${m.status.filter((s) => !s.includes('to backfill'))}, ${JSON.stringify(m.corrections)}::jsonb, ${user!.name})
       ON CONFLICT (register_line_id) DO UPDATE SET purchase = EXCLUDED.purchase, supplied_pcs = EXCLUDED.supplied_pcs, supplied_kg = EXCLUDED.supplied_kg, app_indent_id = EXCLUDED.app_indent_id, bom_piece_id = EXCLUDED.bom_piece_id,
-        backfilled = supplied_trace.backfilled || EXCLUDED.backfilled, gaps = EXCLUDED.gaps, updated_at = now()`);
+        backfilled = supplied_trace.backfilled || EXCLUDED.backfilled, gaps = EXCLUDED.gaps, corrections = EXCLUDED.corrections, updated_at = now()`);
   }
   console.log(`APPLIED. ${made} production entries backfilled, ${skipped} skipped (no machine / no mark), ${marks.length} marks in supplied_trace. Report: ${write('-apply')}`);
 }

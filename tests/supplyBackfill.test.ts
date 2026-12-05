@@ -31,3 +31,15 @@ test('mark status lists every gap', () => {
   assert.deepEqual(markStatus({ hasOrder: true, bomPieceId: 5, indentKind: 'INDENT', indentNo: 'CIND/1', appIndent: true, purchaseLines: 1, backfill: 0 }), []);
   assert.deepEqual(markStatus({ hasOrder: false, bomPieceId: null, indentKind: 'INDENT', indentNo: 'CIND/1', appIndent: false, purchaseLines: 0, backfill: 2 }), ['No app order', 'BOM line missing', 'Purchase in not found', 'ERP indent not linked to an app indent', '2 production entries to backfill']);
 });
+
+test('absurd legacy figures are replaced by the rule figure (flagged), never guessed', async () => {
+  const { sanityCorrect } = await import('../src/lib/legacy/supplyBackfill');
+  const r = sanityCorrect({ CUTTING: { nos: 12000, kg: 50 }, PUNCHING: { nos: 100, kg: 520 }, SALE: { nos: -5, kg: null } }, 120, 5, 2);
+  assert.deepEqual(r.fixed.CUTTING, { nos: 120, kg: 600 });
+  assert.deepEqual(r.corrections.map((c) => c.field), ['CUTTING nos', 'CUTTING kg', 'PUNCHING kg', 'SALE nos']);
+  assert.equal(r.fixed.PUNCHING.kg, 500);
+  // no required nos / unit weight: nothing replaced, only flagged
+  const n = sanityCorrect({ CUTTING: { nos: 12000, kg: 50 } }, null, null, 2);
+  assert.equal(n.corrections.length, 0);
+  assert.match(n.flags[0], /no unit weight/);
+});

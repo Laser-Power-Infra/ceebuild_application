@@ -74,6 +74,8 @@ export interface MailItem {
   date: string;
   snippet: string;
   attachments: MailAttachment[];
+  /** Plain text (paged search only). */
+  text?: string;
 }
 
 const header = (p: GPart | undefined, name: string) => p?.headers?.find((h) => h.name.toLowerCase() === name)?.value ?? '';
@@ -140,4 +142,64 @@ export async function downloadAttachment(messageId: string, attachmentId: string
   const a = await gmail<{ data?: string; size?: number }>(`messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}`);
   if (!a.data) throw new UserError('The attachment is empty.');
   return Buffer.from(a.data.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
+}
+
+/**
+ * All matching mails (paged, up to `max`), newest first, with attachments – for the copy read-back (user 05-12-2026).
+ * Mails without attachments are kept when their text may hold a Google Drive link.
+ */
+export async function searchMailboxPaged(q: string, max = 500): Promise<MailItem[]> {
+  const ids: string[] = [];
+  let page: string | undefined;
+  do {
+    const list = await gmail<{ messages?: { id: string }[]; nextPageToken?: string }>(`messages?maxResults=100&q=${encodeURIComponent(q)}${page ? `&pageToken=${encodeURIComponent(page)}` : ''}`);
+    ids.push(...(list.messages ?? []).map((m) => m.id));
+    page = list.nextPageToken;
+  } while (page && ids.length < max);
+  const out: MailItem[] = [];
+  for (let i = 0; i < Math.min(ids.length, max); i += 10) {
+    const batch = await Promise.all(ids.slice(i, i + 10).map((id) => gmail<GMessage>(`messages/${id}?format=full`)));
+    out.push(...batch.map((m) => ({ ...toItem(m), text: textOf(m.payload) })));
+  }
+  return out;
+}
+
+/** Plain text of a message (text/plain parts, else text/html stripped) – for Drive links in the body. */
+function textOf(p: GPart | undefined): string {
+  if (!p) return '';
+  const dec = (d?: string) => (d ? Buffer.from(d.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8') : '');
+  if (p.mimeType === 'text/plain') return dec(p.body?.data);
+  if (p.mimeType === 'text/html') return dec(p.body?.data).replace(/<a [^>]*href="([^"]+)"[^>]*>/gi, ' $1 ').replace(/<[^>]+>/g, ' ');
+  return (p.parts ?? []).map(textOf).join('\n');
+}
+
+/**
+ * A Google Drive file: with Drive read access on the mailbox sign-in (GMAIL_DRIVE=on after `npm run gmail-auth --
+ * --drive`) through the Drive API, else the public download link. A private file without access = UserError
+ * "Drive login required" (the record is then left for upload + scan).
+ */
+export async function driveDownload(fileId: string): Promise<{ data: Buffer; mimeType: string; fileName: string }> {
+  const id = encodeURIComponent(fileId);
+  if (env('GMAIL_DRIVE') === 'on') {
+    const meta = await fetch(`https://www.googleapis.com/drive/v3/files/${id}?fields=name,mimeType&supportsAllDrives=true`, { headers: { Authorization: `Bearer ${await accessToken()}` } });
+    if (meta.ok) {
+      const m = (await meta.json()) as { name?: string; mimeType?: string };
+      const res = await fetch(`https://www.googleapis.com/drive/v3/files/${id}?alt=media&supportsAllDrives=true`, { headers: { Authorization: `Bearer ${await accessToken()}` } });
+      if (res.ok) return { data: Buffer.from(await res.arrayBuffer()), mimeType: m.mimeType || res.headers.get('content-type') || 'application/octet-stream', fileName: m.name || `drive_${fileId}` };
+    }
+  }
+  const res = await fetch(`https://drive.google.com/uc?export=download&id=${id}`, { redirect: 'follow' });
+  const type = res.headers.get('content-type') || '';
+  if (res.ok && !/text\/html/.test(type)) {
+    const name = (res.headers.get('content-disposition') ?? '').match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i)?.[1] ?? `drive_${fileId}`;
+    return { data: Buffer.from(await res.arrayBuffer()), mimeType: type, fileName: decodeURIComponent(name) };
+  }
+  const html = res.ok ? await res.text() : '';
+  const { parseDriveConfirm } = await import('@/lib/legacyFiles');
+  const next = html ? parseDriveConfirm(html, fileId) : null;
+  if (next) {
+    const r2 = await fetch(next, { redirect: 'follow' });
+    if (r2.ok && !/text\/html/.test(r2.headers.get('content-type') || '')) return { data: Buffer.from(await r2.arrayBuffer()), mimeType: r2.headers.get('content-type') || 'application/octet-stream', fileName: `drive_${fileId}` };
+  }
+  throw new UserError('Drive login required');
 }

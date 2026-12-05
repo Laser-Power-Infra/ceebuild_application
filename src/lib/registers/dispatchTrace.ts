@@ -32,6 +32,8 @@ export interface DocExtract {
 }
 
 export interface SectionLine {
+  /** Weight check result (validateLineWeights); null = not checked. */
+  check?: string | null;
   sectionKey: string | null;
   sectionLabel: string | null;
   markNo: string | null;
@@ -146,4 +148,51 @@ export function traceBack(dispatches: DispatchRow[], lots: ReceiptLotRow[]): Tra
       const note = [noRate ? 'a supplier invoice has no rate in the app' : null, uncovered > 0 ? `${uncovered} kg not from a receipt of this order (store stock / old stock / not received in the app)` : null].filter(Boolean).join('; ') || null;
       return { ref: d.ref, date: d.date, sectionKey: d.sectionKey, kg: d.kg, from, uncoveredKg: uncovered, cost, note };
     });
+}
+
+export interface WeightRef {
+  /** BOM unit weight (black kg per piece) per mark of the order. */
+  markUnitKg: Map<string, number>;
+  /** Section master kg/m per section key. */
+  sectionKgm: Map<string, number>;
+  /** Pieces of a section's marks (to check kg / pcs when no mark is printed): BOM unit kg per section, if one length only. */
+  sectionUnitKg: Map<string, number>;
+  /** Galvanised: weight = black × (1 + zinc %). */
+  zincPct: number;
+  galvanised: boolean;
+  /** Costing Master BOM_CHECK WT_TOL_PCT; null = no tolerance set (lines are not judged). */
+  tolPct: number | null;
+}
+
+/**
+ * Weights read from a copy are validated by rules, never taken as read (user 05-12-2026): per line, kg per piece vs the
+ * BOM unit weight of its mark (else of its section, else the section must have a kg/m in the master), galvanised =
+ * black × (1 + zinc %); and the lines must add up to the total. Out of tolerance = flagged on the line.
+ */
+export function validateLineWeights(lines: SectionLine[], totalKg: number | null, ref: WeightRef): { lines: SectionLine[]; notes: string[] } {
+  const notes: string[] = [];
+  const f = ref.galvanised ? 1 + ref.zincPct / 100 : 1;
+  if (ref.tolPct === null) notes.push('Weight tolerance (BOM_CHECK WT_TOL_PCT) not set in the Costing Master – weights not judged');
+  const tol = ref.tolPct ?? Infinity;
+  const pct = (a: number, b: number) => Math.round(((a - b) / b) * 1000) / 10;
+  const out = lines.map((l) => {
+    if (l.wtKg === null || !l.pcs) return { ...l, check: l.wtKg === null ? 'kg not read' : 'pcs not read – kg per piece not checked' };
+    const per = l.wtKg / l.pcs;
+    const markKg = l.markNo ? ref.markUnitKg.get(l.markNo.toUpperCase().replace(/\s+/g, '')) : undefined;
+    const secKg = l.sectionKey ? ref.sectionUnitKg.get(l.sectionKey.toUpperCase()) : undefined;
+    const std = markKg ?? secKg;
+    if (std === undefined) {
+      if (l.sectionKey && !ref.sectionKgm.has(l.sectionKey.toUpperCase())) return { ...l, check: `Section ${l.sectionKey} has no kg/m in the section master` };
+      return { ...l, check: 'No BOM unit weight for this mark / section – not checked' };
+    }
+    const exp = std * f;
+    const d = pct(per, exp);
+    return { ...l, check: Math.abs(d) <= tol ? `OK (${d > 0 ? '+' : ''}${d} % vs ${Math.round(exp * 1000) / 1000} kg/pc)` : `WEIGHT OFF ${d > 0 ? '+' : ''}${d} %: ${Math.round(per * 1000) / 1000} kg/pc read vs ${Math.round(exp * 1000) / 1000} kg/pc ${markKg !== undefined ? 'BOM mark' : 'BOM section'}${ref.galvanised ? ' incl. zinc' : ''}` };
+  });
+  const sum = lines.reduce((a, l) => a + (l.wtKg ?? 0), 0);
+  if (totalKg && sum > 0) {
+    const d = pct(sum, totalKg);
+    if (Math.abs(d) > (ref.tolPct ?? 0)) notes.push(`Line weights add up to ${Math.round(sum)} kg vs total ${Math.round(totalKg)} kg on the copy (${d > 0 ? '+' : ''}${d} %)`);
+  }
+  return { lines: out, notes };
 }

@@ -1,7 +1,9 @@
 import { prisma } from '@/lib/prisma';
 import { can } from '@/lib/auth/permissions';
 import { currentRole } from '@/lib/useCanEdit';
-import { traceOrder } from '@/modules/registers/server/dispatchDocs';
+import { recordsWithoutCopy, suppliedRecord, traceOrder, unmatchedCopies } from '@/modules/registers/server/dispatchDocs';
+import { CopiesCell } from '@/modules/registers/ui/CopyUpload';
+import { LooseCopies } from '@/modules/registers/ui/LooseCopies';
 
 export const metadata = { title: 'Order trace – BOM to dispatch · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -22,6 +24,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
   const orderId = Number(sp.order) || null;
   const from = /^\d{4}-\d{2}-\d{2}$/.test(sp.from ?? '') ? sp.from! : new Date(Date.now() - 2 * 365 * 86400_000).toISOString().slice(0, 10);
   const t = orderId ? await traceOrder(orderId, from) : null;
+  const [missing, loose, supplied] = orderId ? await Promise.all([recordsWithoutCopy(orderId, from), unmatchedCopies(orderId), suppliedRecord(orderId)]) : [[], [], null];
+  const canAttach = can(role, 'dispatch.edit') || can(role, 'billing.edit') || can(role, 'production.edit');
   return (
     <div className="flex flex-col gap-4 p-4">
       <div>
@@ -62,6 +66,67 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
               </tbody>
             </table>
           </section>
+          {supplied && supplied.length > 0 && (
+            <section>
+              <h2 className="mb-1 font-semibold">Backward record – supplied marks (BOM · indent · purchase in)</h2>
+              <p className="mb-1 text-xs text-slate-600">A figure that failed the rules is replaced by the rule figure, marked <span className="rounded bg-amber-100 px-1 font-semibold text-amber-900">like this</span>, with the error and the old figure underneath.</p>
+              <table className="w-full text-xs">
+                <thead><tr className="text-left text-slate-500"><th className="p-1">Mark</th><th className="p-1">Section</th><th className="p-1">BOM line</th><th className="p-1">Indent</th><th className="p-1">Purchase in</th><th className="p-1 text-right">Supplied nos</th><th className="p-1 text-right">Supplied kg</th><th className="p-1">Gaps / corrected stages</th></tr></thead>
+                <tbody>
+                  {supplied.map((r) => {
+                    const fix = (f: string) => r.corrections.find((c) => c.field === f);
+                    const cell = (v: number | null, f: string) => {
+                      const c = fix(f);
+                      return c ? (
+                        <td className={`${td} bg-amber-100 text-right`}><b className="text-amber-900">{kg(c.corrected)}</b><div className="text-[10px] font-normal text-rose-700">Error: was {kg(c.legacy)} – {c.rule}</div></td>
+                      ) : <td className={`${td} text-right`}>{v === null ? '–' : kg(v)}</td>;
+                    };
+                    const others = r.corrections.filter((c) => !c.field.startsWith('SALE '));
+                    return (
+                      <tr key={r.registerLineId}>
+                        <td className={td}>{r.markNo ?? '–'}</td>
+                        <td className={td}>{r.sectionKey ?? '–'}</td>
+                        <td className={`${td} ${r.bomPieceId ? '' : 'text-rose-700'}`}>{r.bomPieceId ? `#${r.bomPieceId}` : 'missing'}</td>
+                        <td className={td}>{r.indent}</td>
+                        <td className={td}>{r.purchase}</td>
+                        {cell(r.suppliedPcs, 'SALE nos')}
+                        {cell(r.suppliedKg, 'SALE kg')}
+                        <td className={td}>
+                          {r.gaps.join('; ')}
+                          {others.map((c) => <div key={c.field} className="mt-0.5 rounded bg-amber-100 px-1 text-amber-900">{c.field}: <b>{kg(c.corrected)}</b><span className="ml-1 text-[10px] text-rose-700">Error: was {kg(c.legacy)} – {c.rule}</span></div>)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </section>
+          )}
+          <section>
+            <h2 className="mb-1 font-semibold">Copies to scan – records without a copy ({missing.length})</h2>
+            <p className="mb-1 text-xs text-slate-600">Copies found in the mailbox are read and linked automatically. For the rest, attach the copy here: OCR reads it once, the section weights are checked by the rules and saved on the record.</p>
+            {!missing.length ? <p className="text-xs text-slate-500">Every record in this period has a copy.</p> : (
+              <table className="w-full text-xs">
+                <thead><tr className="text-left text-slate-500"><th className="p-1">Record</th><th className="p-1">No.</th><th className="p-1">Date</th><th className="p-1">Copy</th></tr></thead>
+                <tbody>
+                  {missing.map((m) => (
+                    <tr key={`${m.register}-${m.id}`}>
+                      <td className={td}>{m.what}</td>
+                      <td className={td}>{m.no}</td>
+                      <td className={td}>{m.date ?? '–'}</td>
+                      <td className={td}><CopiesCell register={m.register} entryId={m.id} canAttach={canAttach} /></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </section>
+          {loose.length > 0 && (
+            <section>
+              <h2 className="mb-1 font-semibold">Copies read, not matched to a record ({loose.length})</h2>
+              <LooseCopies copies={loose} records={missing.map((m) => ({ key: `${m.register}:${m.id}`, label: `${m.what} ${m.no} ${m.date ?? ''}` }))} />
+            </section>
+          )}
           <section>
             <h2 className="mb-1 font-semibold">Dispatch → incoming supplier invoices</h2>
             {!t.lines.length ? <p className="text-xs text-slate-500">No section-wise dispatch lines in this period.</p> : (

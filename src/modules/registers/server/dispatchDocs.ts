@@ -10,7 +10,7 @@ import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { geminiConfigured, geminiJson, geminiMimeOf } from '@/lib/gemini';
 import { ACCEPTED_DECISIONS, lotKg } from '@/lib/costing/poProgress';
-import { execGap, sectionLinesOf, traceBack, type DocExtract, type ExecMapRow, type SectionLine, type TraceLine } from '@/lib/registers/dispatchTrace';
+import { execGap, sectionLinesOf, traceBack, validateLineWeights, type DocExtract, type ExecMapRow, type SectionLine, type TraceLine, type WeightRef } from '@/lib/registers/dispatchTrace';
 
 const sql = Prisma.sql;
 const NOT_SET_UP = 'Dispatch / invoice copies are not set up on the server yet (migration 20261205220000_dispatch_docs).';
@@ -21,7 +21,8 @@ export const COPY_LABELS: Record<CopyType, string> = { INVOICE_COPY: 'Invoice co
 /** Copies OCR reads (photos / POD are only stored). */
 const OCR_TYPES: CopyType[] = ['INVOICE_COPY', 'EWAY_BILL', 'LR_COPY', 'WEIGHMENT_SLIP', 'PACKING_LIST', 'CHALLAN_COPY', 'PARTY_CHALLAN'];
 // Dispatch, invoice, galvanising challan (in / out) and outside job-work challan – annealing / threading (in / out), user 05-12-2026.
-const REF_TABLE = { dispatch: 'dispatches', invoice: 'invoices', galv: 'galv_challans', outside: 'outside_challans' } as const;
+// legacy = a dispatch of the old sheets (lg_dispatch, by lg_row_id): scanned back for the 2-year record.
+const REF_TABLE = { dispatch: 'dispatches', invoice: 'invoices', galv: 'galv_challans', outside: 'outside_challans', legacy: 'lg_dispatch' } as const;
 export const isCopyRegister = (v: unknown): v is CopyRegister => typeof v === 'string' && v in REF_TABLE;
 export type CopyRegister = keyof typeof REF_TABLE;
 
@@ -49,26 +50,41 @@ export interface CopyUpload {
   fields: Record<string, string>;
   lines: SectionLine[];
   note: string | null;
+  /** The OCR answer (for matching the copy to its record). */
+  extract?: DocExtract | null;
 }
 
 /** Store the copy (S3 + order_documents) and read it by OCR (cached per file hash). The entry is linked on save. */
 export async function uploadCopy(i: { orderId: number | null; register: CopyRegister; docType: string; file: File }, user: AuthUser): Promise<CopyUpload> {
-  const docType = (COPY_TYPES as readonly string[]).includes(i.docType) ? (i.docType as CopyType) : 'INVOICE_COPY';
   if (!i.file || !i.file.size) throw new UserError('Choose the file.');
-  if (i.file.size > 15 * 1024 * 1024) throw new UserError('File is larger than 15 MB.');
-  const mime = geminiMimeOf(i.file.name);
+  return storeCopy({ orderId: i.orderId, register: i.register, docType: i.docType, name: i.file.name, buf: Buffer.from(await i.file.arrayBuffer()) }, user);
+}
+
+/**
+ * Same as an upload, for a file read from the mailbox (attachment or Google Drive link): source MAILBOX with the mail
+ * id, the Drive link kept on the copy. `sourceRef` (mail id + file / Drive id) makes a re-run skip a file already stored.
+ */
+export async function storeCopy(
+  i: { orderId: number | null; register: CopyRegister; docType: string; name: string; buf: Buffer; source?: 'UPLOAD' | 'MAILBOX'; gmailMessageId?: string | null; driveUrl?: string | null; sourceRef?: string | null },
+  user: { id: number | null; name: string },
+): Promise<CopyUpload> {
+  const docType = (COPY_TYPES as readonly string[]).includes(i.docType) ? (i.docType as CopyType) : 'INVOICE_COPY';
+  if (!i.buf.length) throw new UserError('Choose the file.');
+  if (i.buf.length > 15 * 1024 * 1024) throw new UserError('File is larger than 15 MB.');
+  const mime = geminiMimeOf(i.name);
   if (!mime) throw new UserError('Only PDF or a photo (JPG / PNG / WEBP / HEIC).');
   if (i.orderId) {
     const o = await prisma.order.findUnique({ where: { id: i.orderId }, select: { id: true } });
     if (!o) throw new UserError('Order not found.');
   }
-  const buf = Buffer.from(await i.file.arrayBuffer());
+  const buf = i.buf;
   const hash = createHash('sha256').update(buf).digest('hex');
   const { archiveFile } = await import('@/lib/s3');
-  const key = await archiveFile(`dispatch-docs/${i.register}`, i.file.name.slice(0, 200), buf, mime);
+  const key = await archiveFile(`dispatch-docs/${i.register}`, i.name.slice(0, 200), buf, mime);
   if (!key) throw new UserError('File storage is not configured on the server.');
-  const doc = await prisma.orderDocument.create({ data: { orderId: i.orderId, kind: docType, fileName: i.file.name.slice(0, 255), s3Key: key, mimeType: mime, sizeBytes: buf.length, source: 'UPLOAD', uploadedByName: user.name } });
-  await prisma.editLog.create({ data: { tableName: 'order_documents', recordId: doc.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ kind: docType, register: i.register, file: i.file.name, sha256: hash }), ...auditUser(user) } });
+  const doc = await prisma.orderDocument.create({ data: { orderId: i.orderId, kind: docType, fileName: i.name.slice(0, 255), s3Key: key, mimeType: mime, sizeBytes: buf.length, source: i.source ?? 'UPLOAD', gmailMessageId: i.gmailMessageId ?? null, uploadedByName: user.name } });
+  await prisma.editLog.create({ data: { tableName: 'order_documents', recordId: doc.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ kind: docType, register: i.register, file: i.name, sha256: hash, source: i.source ?? 'UPLOAD', drive: i.driveUrl ?? null }), userId: user.id, userName: user.name } });
+  if (i.driveUrl || i.sourceRef) await prisma.$executeRaw(sql`UPDATE order_documents SET drive_url = ${i.driveUrl ?? null}, source_ref = ${i.sourceRef ?? null} WHERE id = ${doc.id}`).catch(() => null);
   let ex: DocExtract | null = null;
   let cached = false;
   let note: string | null = null;
@@ -86,7 +102,7 @@ export async function uploadCopy(i: { orderId: number | null; register: CopyRegi
     if (!geminiConfigured()) note = 'OCR is not set up on the server – the copy is kept; enter the fields by hand.';
     else {
       try {
-        const r = await geminiJson<DocExtract>({ files: [{ name: i.file.name, mimeType: mime, data: buf }], prompt: PROMPT, schema: SCHEMA, purpose: 'dispatch_copy_read', refTable: 'order_documents', refId: doc.id });
+        const r = await geminiJson<DocExtract>({ files: [{ name: i.name, mimeType: mime, data: buf }], prompt: PROMPT, schema: SCHEMA, purpose: 'dispatch_copy_read', refTable: 'order_documents', refId: doc.id });
         ex = r.data;
         await prisma.$executeRaw(sql`UPDATE order_documents SET ai_extract = ${JSON.stringify(ex)}::jsonb, ai_model = ${r.model} WHERE id = ${doc.id}`).catch(() => null);
       } catch (e) {
@@ -119,7 +135,65 @@ export async function uploadCopy(i: { orderId: number | null; register: CopyRegi
       set('totalAmount', ex.totalAmount);
     }
   }
-  return { docId: doc.id, fileName: doc.fileName, docType, cached, fields, lines: ex ? sectionLinesOf(ex) : [], note };
+  let lines = ex ? sectionLinesOf(ex) : [];
+  if (ex && i.orderId && lines.length) {
+    const v = validateLineWeights(lines, ex.totalWtKg ?? null, await weightRefFor(i.orderId));
+    lines = v.lines;
+    if (v.notes.length) note = [note, ...v.notes].filter(Boolean).join(' · ');
+  }
+  return { docId: doc.id, fileName: doc.fileName, docType, cached, fields, lines, note, extract: ex };
+}
+
+/**
+ * Reference weights of an order for the weight check (user 05-12-2026: "weights against each section validated by
+ * logics"): BOM unit kg per mark (latest BOM), per section when all its marks weigh the same per piece, section master
+ * kg/m, zinc % (Costing Master ZINC_PCT) when the order is galvanised (has galvanising challans), tolerance BOM_CHECK WT_TOL_PCT.
+ */
+export async function weightRefFor(orderId: number): Promise<WeightRef> {
+  const up = await prisma.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true } });
+  const [pieces, sm, zinc, tol, galv] = await Promise.all([
+    up ? prisma.bomPiece.findMany({ where: { uploadId: up.id }, select: { markNo: true, sectionKey: true, totalWtKg: true, totalQty: true } }) : Promise.resolve([]),
+    prisma.sectionMaster.findMany({ select: { sectionKey: true, kgPerM: true } }),
+    prisma.costRate.findFirst({ where: { kind: 'ZINC_PCT', withdrawnAt: null }, orderBy: { effectiveFrom: 'desc' }, select: { value: true } }),
+    prisma.costRate.findFirst({ where: { kind: 'BOM_CHECK', subject: 'WT_TOL_PCT', withdrawnAt: null }, orderBy: { effectiveFrom: 'desc' }, select: { value: true } }),
+    prisma.galvChallan.count({ where: { orderId } }),
+  ]);
+  const markUnitKg = new Map<string, number>();
+  const bySec = new Map<string, Set<number>>();
+  for (const p of pieces) {
+    const q = p.totalQty?.toNumber() ?? 0;
+    const kg = p.totalWtKg?.toNumber() ?? 0;
+    if (!p.markNo || q <= 0 || kg <= 0) continue;
+    const u = Math.round((kg / q) * 1000) / 1000;
+    markUnitKg.set(p.markNo.toUpperCase().replace(/\s+/g, ''), u);
+    if (p.sectionKey) bySec.set(p.sectionKey.toUpperCase(), (bySec.get(p.sectionKey.toUpperCase()) ?? new Set()).add(u));
+  }
+  const sectionUnitKg = new Map([...bySec].filter(([, v]) => v.size === 1).map(([k, v]) => [k, [...v][0]]));
+  return { markUnitKg, sectionUnitKg, sectionKgm: new Map(sm.map((x) => [x.sectionKey.toUpperCase(), x.kgPerM.toNumber()])), zincPct: zinc?.value.toNumber() ?? 0, galvanised: galv > 0, tolPct: tol ? tol.value.toNumber() : null };
+}
+
+/** A mail file already stored (re-runs skip it). */
+export async function copyStored(sourceRef: string): Promise<boolean> {
+  const r = await prisma.$queryRaw<{ n: number }[]>(sql`SELECT count(*)::int AS n FROM order_documents WHERE source_ref = ${sourceRef}`).catch(() => [{ n: 0 }]);
+  return (r[0]?.n ?? 0) > 0;
+}
+
+/** Records a read copy can belong to (by no.): invoices, dispatches, galvanising / outside challans, legacy dispatches. */
+export async function recordRefs(): Promise<import('@/lib/registers/mailCopies').RecordRef[]> {
+  const [inv, dis, galv, out, lg] = await Promise.all([
+    prisma.invoice.findMany({ select: { id: true, orderId: true, invoiceNo: true } }),
+    prisma.dispatch.findMany({ where: { invoiceNo: { not: null } }, select: { id: true, orderId: true, invoiceNo: true } }),
+    prisma.galvChallan.findMany({ select: { id: true, orderId: true, challanNo: true } }),
+    prisma.outsideChallan.findMany({ select: { id: true, challanNo: true, partyRef: true, lines: { select: { card: { select: { orderId: true } } }, take: 1 } } }),
+    prisma.$queryRaw<{ id: number; order_id: number | null; no: string | null }[]>(sql`SELECT lg_row_id::int AS id, eff_order_id AS order_id, challan_no AS no FROM lg_v_dispatch WHERE challan_no IS NOT NULL`).catch(() => []),
+  ]);
+  return [
+    ...inv.map((x) => ({ register: 'invoice' as const, id: x.id, orderId: x.orderId, no: x.invoiceNo })),
+    ...dis.map((x) => ({ register: 'dispatch' as const, id: x.id, orderId: x.orderId, no: x.invoiceNo! })),
+    ...galv.map((x) => ({ register: 'galv' as const, id: x.id, orderId: x.orderId, no: x.challanNo })),
+    ...out.flatMap((x) => [x.challanNo, x.partyRef].filter((n): n is string => !!n).map((no) => ({ register: 'outside' as const, id: x.id, orderId: x.lines[0]?.card?.orderId ?? null, no }))),
+    ...lg.filter((x) => x.no).map((x) => ({ register: 'legacy' as const, id: x.id, orderId: x.order_id, no: x.no! })),
+  ];
 }
 
 /** Order of an entry (outside challan: the order of its first card line; may be none). Null = entry not found. */
@@ -127,26 +201,34 @@ async function entryOrder(register: CopyRegister, id: number): Promise<{ orderId
   if (register === 'dispatch') return prisma.dispatch.findUnique({ where: { id }, select: { orderId: true } });
   if (register === 'invoice') return prisma.invoice.findUnique({ where: { id }, select: { orderId: true } });
   if (register === 'galv') return prisma.galvChallan.findUnique({ where: { id }, select: { orderId: true } });
+  if (register === 'legacy') {
+    const r = await prisma.$queryRaw<{ order_id: number | null }[]>(sql`SELECT eff_order_id AS order_id FROM lg_v_dispatch WHERE lg_row_id = ${id}`).catch(() => []);
+    return r.length ? { orderId: r[0].order_id } : null;
+  }
   const c = await prisma.outsideChallan.findUnique({ where: { id }, select: { id: true, lines: { select: { card: { select: { orderId: true } } }, take: 1 } } });
   return c ? { orderId: c.lines[0]?.card?.orderId ?? null } : null;
 }
 
 /** On save: link the copies to the new entry and store its section-wise lines (as checked by the user). */
-export async function linkCopies(register: CopyRegister, entryId: number, docIds: number[], lines: SectionLine[], user: AuthUser) {
+export async function linkCopies(register: CopyRegister, entryId: number, docIds: number[], lines: SectionLine[], user: { id: number | null; name: string }) {
   const table = REF_TABLE[register];
   const row = await entryOrder(register, entryId);
   if (!row) throw new UserError('Entry not found.');
+  // Weights validated by the rules again on save (the client's copy of the check is never trusted).
+  const keep = row.orderId ? lines.filter((x) => x.sectionKey || x.description || x.wtKg) : [];
+  const checked = keep.length && row.orderId ? validateLineWeights(keep, null, await weightRefFor(row.orderId)).lines : keep;
   try {
     await prisma.$transaction(async (tx) => {
       for (const id of docIds) {
         await tx.$executeRaw(sql`UPDATE order_documents SET ref_table = ${table}, ref_id = ${entryId}, order_id = coalesce(order_id, ${row.orderId}) WHERE id = ${id}`);
-        await tx.editLog.create({ data: { tableName: 'order_documents', recordId: id, fieldName: 'ref', oldValue: null, newValue: `${table} #${entryId}`, ...auditUser(user) } });
+        await tx.editLog.create({ data: { tableName: 'order_documents', recordId: id, fieldName: 'ref', oldValue: null, newValue: `${table} #${entryId}`, userId: user.id, userName: user.name } });
       }
-      for (const l of row.orderId ? lines.filter((x) => x.sectionKey || x.description || x.wtKg) : []) {
+      for (const l of checked) {
         await tx.$executeRaw(sql`INSERT INTO dispatch_section_lines (ref_table, ref_id, order_id, section_key, section_label, mark_no, description, pcs, wt_kg, rate, amount, source_doc_id, created_by_name)
           VALUES (${table}, ${entryId}, ${row.orderId}, ${l.sectionKey}, ${l.sectionLabel}, ${l.markNo}, ${l.description}, ${l.pcs}, ${l.wtKg}, ${l.rate}, ${l.amount}, ${docIds[0] ?? null}, ${user.name})`);
+        if (l.check) await tx.$executeRaw(sql`UPDATE dispatch_section_lines SET weight_check = ${l.check} WHERE id = (SELECT max(id) FROM dispatch_section_lines WHERE ref_table = ${table} AND ref_id = ${entryId})`).catch(() => null);
       }
-      if (lines.length) await tx.editLog.create({ data: { tableName: table, recordId: entryId, fieldName: 'section_lines', oldValue: null, newValue: JSON.stringify(lines).slice(0, 4000), ...auditUser(user) } });
+      if (lines.length) await tx.editLog.create({ data: { tableName: table, recordId: entryId, fieldName: 'section_lines', oldValue: null, newValue: JSON.stringify(lines).slice(0, 4000), userId: user.id, userName: user.name } });
     });
   } catch (e) {
     if (e instanceof UserError) throw e;
@@ -195,11 +277,12 @@ export async function traceOrder(orderId: number, from: string | null = null): P
   let dl: { ref_table: string; ref_id: number; section_key: string | null; wt_kg: number | null; d: Date | null; no: string | null }[] = [];
   try {
     dl = await prisma.$queryRaw(sql`
-      SELECT s.ref_table, s.ref_id, s.section_key, s.wt_kg::float AS wt_kg, coalesce(d.dispatch_date, i.invoice_date) AS d, coalesce(d.invoice_no, i.invoice_no) AS no
+      SELECT s.ref_table, s.ref_id, s.section_key, s.wt_kg::float AS wt_kg, coalesce(d.dispatch_date, i.invoice_date, g.dispatch_date) AS d, coalesce(d.invoice_no, i.invoice_no, g.challan_no) AS no
       FROM dispatch_section_lines s
       LEFT JOIN dispatches d ON s.ref_table = 'dispatches' AND d.id = s.ref_id
       LEFT JOIN invoices i ON s.ref_table = 'invoices' AND i.id = s.ref_id
-      WHERE s.order_id = ${orderId} AND s.ref_table IN ('dispatches', 'invoices') AND coalesce(d.dispatch_date, i.invoice_date) >= ${since}::date`);
+      LEFT JOIN lg_dispatch g ON s.ref_table = 'lg_dispatch' AND g.lg_row_id = s.ref_id
+      WHERE s.order_id = ${orderId} AND s.ref_table IN ('dispatches', 'invoices', 'lg_dispatch') AND coalesce(d.dispatch_date, i.invoice_date, g.dispatch_date) >= ${since}::date`);
   } catch {
     return { lines: [], map: [], notes: [NOT_SET_UP] };
   }
@@ -223,7 +306,7 @@ export async function traceOrder(orderId: number, from: string | null = null): P
   const lotRows = lots
     .filter((l) => (ACCEPTED_DECISIONS as readonly string[]).includes(l.decision))
     .map((l) => ({ lotId: l.id, receiptNo: l.receipt.receiptNo, receiptDate: l.receipt.receiptDate.toISOString().slice(0, 10), supplier: l.receipt.supplier, invoiceNo: l.receipt.invoiceNo, invoiceRate: l.receipt.invoiceRate ? l.receipt.invoiceRate.toNumber() : null, sectionKey: l.sectionKey, kg: lotKg({ wtKg: l.wtKg ? l.wtKg.toNumber() : null, measuredLengthMm: l.measuredLengthMm, nos: l.nos, sectionKey: l.sectionKey }, kgm) }));
-  const disp = rows.map((r) => ({ ref: `${r.ref_table === 'dispatches' ? 'Dispatch' : 'Invoice'} #${r.ref_id}${r.no ? ` (inv ${r.no})` : ''}`, date: r.d ? r.d.toISOString().slice(0, 10) : since, sectionKey: r.section_key, kg: Math.round(((r.wt_kg ?? 0) / (1 + zinc)) * 1000) / 1000 }));
+  const disp = rows.map((r) => ({ ref: `${r.ref_table === 'dispatches' ? 'Dispatch' : r.ref_table === 'lg_dispatch' ? 'Old-sheet dispatch' : 'Invoice'} #${r.ref_id}${r.no ? ` (inv ${r.no})` : ''}`, date: r.d ? r.d.toISOString().slice(0, 10) : since, sectionKey: r.section_key, kg: Math.round(((r.wt_kg ?? 0) / (1 + zinc)) * 1000) / 1000 }));
   const lines = traceBack(disp, lotRows);
 
   // Execution map (user 05-12-2026): each section of the order through BOM → indent → received → produced → dispatched (kg).
@@ -264,4 +347,86 @@ export async function traceOrder(orderId: number, from: string | null = null): P
     .map((x) => ({ ...x, gap: execGap(x, tol) }))
     .sort((a, b) => b.bomKg - a.bomKg);
   return { lines, map, notes };
+}
+
+export interface MissingCopy { register: CopyRegister; id: number; no: string; date: string | null; what: string }
+
+/** Upload + scan back (user 05-12-2026): records of the order in the window that have no copy yet. */
+export async function recordsWithoutCopy(orderId: number, from: string): Promise<MissingCopy[]> {
+  const since = new Date(`${from}T00:00:00Z`);
+  const [dis, inv, galv, outs, lg, has] = await Promise.all([
+    prisma.dispatch.findMany({ where: { orderId, dispatchDate: { gte: since } }, select: { id: true, invoiceNo: true, dispatchDate: true, wtKg: true } }),
+    prisma.invoice.findMany({ where: { orderId, invoiceDate: { gte: since } }, select: { id: true, invoiceNo: true, invoiceDate: true } }),
+    prisma.galvChallan.findMany({ where: { orderId, challanDate: { gte: since } }, select: { id: true, challanNo: true, direction: true, challanDate: true } }),
+    prisma.outsideChallan.findMany({ where: { challanDate: { gte: since }, lines: { some: { card: { orderId } } } }, select: { id: true, challanNo: true, direction: true, challanDate: true, partyName: true } }),
+    prisma.$queryRaw<{ id: number; no: string | null; d: Date | null; kg: number | null }[]>(sql`SELECT lg_row_id::int AS id, challan_no AS no, dispatch_date AS d, coalesce(kg_std, kg_legacy)::float AS kg FROM lg_v_dispatch WHERE eff_order_id = ${orderId} AND dispatch_date >= ${from}::date AND lg_row_active(lg_row_id)`).catch(() => []),
+    prisma.$queryRaw<{ ref_table: string; ref_id: number }[]>(sql`SELECT DISTINCT ref_table, ref_id FROM order_documents WHERE ref_table IS NOT NULL AND (order_id = ${orderId} OR order_id IS NULL)`).catch(() => []),
+  ]);
+  const H = new Set(has.map((h) => `${h.ref_table}|${h.ref_id}`));
+  const no = (t: string, id: number) => !H.has(`${t}|${id}`);
+  const d = (x: Date | null) => (x ? x.toISOString().slice(0, 10) : null);
+  return [
+    ...dis.filter((x) => no('dispatches', x.id)).map((x) => ({ register: 'dispatch' as const, id: x.id, no: x.invoiceNo ?? `#${x.id}`, date: d(x.dispatchDate), what: `Dispatch${x.wtKg ? ` ${x.wtKg.toNumber()} kg` : ''}` })),
+    ...inv.filter((x) => no('invoices', x.id)).map((x) => ({ register: 'invoice' as const, id: x.id, no: x.invoiceNo, date: d(x.invoiceDate), what: 'Invoice' })),
+    ...galv.filter((x) => no('galv_challans', x.id)).map((x) => ({ register: 'galv' as const, id: x.id, no: x.challanNo, date: d(x.challanDate), what: `Galvanising ${x.direction}` })),
+    ...outs.filter((x) => no('outside_challans', x.id)).map((x) => ({ register: 'outside' as const, id: x.id, no: x.challanNo, date: d(x.challanDate), what: `Job work ${x.direction} – ${x.partyName}` })),
+    ...lg.filter((x) => no('lg_dispatch', x.id)).map((x) => ({ register: 'legacy' as const, id: x.id, no: x.no ?? `row ${x.id}`, date: d(x.d), what: `Old-sheet dispatch${x.kg ? ` ${Math.round(x.kg)} kg` : ''}` })),
+  ].sort((a, b) => (a.date ?? '').localeCompare(b.date ?? ''));
+}
+
+export interface LooseCopy { id: number; kind: string; fileName: string; driveUrl: string | null; readNo: string | null; at: string }
+
+/** Copies read from mail / uploaded but not matched to a record (order known, or none). */
+export async function unmatchedCopies(orderId: number | null): Promise<LooseCopy[]> {
+  const rows = await prisma
+    .$queryRaw<{ id: number; kind: string; file_name: string; drive_url: string | null; ai_extract: DocExtract | null; created_at: Date }[]>(sql`
+      SELECT id, kind, file_name, drive_url, ai_extract, created_at FROM order_documents
+      WHERE s3_key LIKE 'dispatch-docs/%' AND ref_table IS NULL ${orderId ? sql`AND (order_id = ${orderId} OR order_id IS NULL)` : sql``} ORDER BY id DESC LIMIT 300`)
+    .catch(() => []);
+  return rows.map((r) => ({ id: r.id, kind: r.kind, fileName: r.file_name, driveUrl: r.drive_url, readNo: r.ai_extract?.invoiceNo ?? r.ai_extract?.challanNo ?? r.ai_extract?.partyChallanNo ?? null, at: r.created_at.toISOString() }));
+}
+
+/** Link a loose copy to a record; its read section lines are saved when the record has none. */
+export async function linkLooseCopy(docId: number, register: CopyRegister, entryId: number, user: AuthUser) {
+  const r = await prisma.$queryRaw<{ ai_extract: DocExtract | null }[]>(sql`SELECT ai_extract FROM order_documents WHERE id = ${docId} AND ref_table IS NULL`).catch(() => []);
+  if (!r.length) throw new UserError('Copy not found or already linked.');
+  const has = await prisma.$queryRaw<{ n: number }[]>(sql`SELECT count(*)::int AS n FROM dispatch_section_lines WHERE ref_table = ${REF_TABLE[register]} AND ref_id = ${entryId}`).catch(() => [{ n: 0 }]);
+  return linkCopies(register, entryId, [docId], has[0]?.n || !r[0].ai_extract ? [] : sectionLinesOf(r[0].ai_extract), user);
+}
+
+export interface SuppliedRow {
+  registerLineId: number;
+  markNo: string | null;
+  sectionKey: string | null;
+  bomPieceId: number | null;
+  indent: string;
+  purchase: string;
+  suppliedPcs: number | null;
+  suppliedKg: number | null;
+  gaps: string[];
+  /** Absurd legacy figures replaced by the rule figure: field → remark shown under the corrected entry. */
+  corrections: { field: string; legacy: number; corrected: number; rule: string }[];
+}
+
+/** Backward record of what was supplied for the order (supplied_trace), with the corrected figures. */
+export async function suppliedRecord(orderId: number): Promise<SuppliedRow[] | null> {
+  try {
+    const rows = await prisma.$queryRaw<{ register_line_id: number; mark_no: string | null; section_key: string | null; bom_piece_id: number | null; indent_kind: string | null; indent_no: string | null; purchase: { lines?: { poNo: string | null; supplier: string | null; grnQty: number | null }[]; note?: string | null } | null; supplied_pcs: number | null; supplied_kg: number | null; gaps: string[]; corrections: SuppliedRow['corrections'] | null }[]>(sql`
+      SELECT register_line_id, mark_no, section_key, bom_piece_id, indent_kind, indent_no, purchase, supplied_pcs::float AS supplied_pcs, supplied_kg::float AS supplied_kg, gaps, corrections
+      FROM supplied_trace WHERE order_id = ${orderId} ORDER BY mark_no`);
+    return rows.map((r) => ({
+      registerLineId: r.register_line_id,
+      markNo: r.mark_no,
+      sectionKey: r.section_key,
+      bomPieceId: r.bom_piece_id,
+      indent: `${r.indent_kind ?? ''}${r.indent_no ? ` ${r.indent_no}` : ''}`.trim() || '–',
+      purchase: (r.purchase?.lines ?? []).map((p) => `${p.poNo ?? '–'} ${p.supplier ?? ''}${p.grnQty !== null ? ` GRN ${p.grnQty}` : ''}`).join('; ') || r.purchase?.note || '–',
+      suppliedPcs: r.supplied_pcs,
+      suppliedKg: r.supplied_kg,
+      gaps: r.gaps ?? [],
+      corrections: r.corrections ?? [],
+    }));
+  } catch {
+    return null;
+  }
 }

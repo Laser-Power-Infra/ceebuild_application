@@ -13,7 +13,7 @@ export const dynamic = 'force-dynamic';
 
 const editCap = (r: CopyRegister): Capability => (r === 'outside' ? 'production.edit' : registerEditCap(r));
 // Invoice copies carry prices: billing.view (never Production). Others: registers.view. Decided by the stored key's folder.
-const viewCap = (key: string): Capability => (key.startsWith('dispatch-docs/invoice/') || key.startsWith('dispatch-docs/dispatch/') ? 'billing.view' : 'registers.view');
+const viewCap = (key: string): Capability => (key.startsWith('dispatch-docs/invoice/') || key.startsWith('dispatch-docs/dispatch/') || key.startsWith('dispatch-docs/legacy/') ? 'billing.view' : 'registers.view');
 
 export async function POST(req: NextRequest) {
   const form = await req.formData().catch(() => null);

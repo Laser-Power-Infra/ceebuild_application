@@ -85,3 +85,49 @@ export function markStatus(m: { hasOrder: boolean; bomPieceId: number | null; in
   if (m.backfill) out.push(`${m.backfill} production entr${m.backfill === 1 ? 'y' : 'ies'} to backfill`);
   return out;
 }
+
+/** A legacy figure that fails the rules, with the figure the rules give (shown highlighted; the legacy row is never changed). */
+export interface Correction { field: string; legacy: number; corrected: number; rule: string }
+
+/**
+ * Absurd-figure check of one register mark (user 05-12-2026): nos done at a stage cannot exceed the required nos
+ * (+ tolerance) nor the nos of the stage before; kg must equal nos × unit weight within tolerance. A failing figure is
+ * replaced by the rule figure: nos capped at the lower bound, kg = nos × unit weight. Never a guess from nothing –
+ * without required nos / unit weight the figure is only flagged.
+ */
+export function sanityCorrect(processDone: Record<string, Q>, reqNos: number | null, unitKg: number | null, tolPct: number): { fixed: Record<string, { nos: number | null; kg: number | null }>; corrections: Correction[]; flags: string[] } {
+  const ORDER = ['CUTTING', 'PUNCHING', 'DRILLING', 'NOTCHING', 'BENDING', 'HIT_BENDING', 'WELDING', 'THREADING', 'MARKING', 'PACKING', 'SEGREGATION', 'READY_FOR_SALE', 'SALE'];
+  const fixed: Record<string, { nos: number | null; kg: number | null }> = {};
+  const corrections: Correction[] = [];
+  const flags: string[] = [];
+  const cap = reqNos && reqNos > 0 ? Math.floor(reqNos * (1 + tolPct / 100)) : null;
+  let prev: number | null = null;
+  for (const k of [...ORDER, ...Object.keys(processDone).filter((x) => !ORDER.includes(x))]) {
+    const q = processDone[k];
+    if (!q) continue;
+    let nos = typeof q.nos === 'number' ? q.nos : null;
+    let kg = typeof q.kg === 'number' ? q.kg : null;
+    if (nos !== null && nos < 0) {
+      corrections.push({ field: `${k} nos`, legacy: nos, corrected: 0, rule: 'negative pieces' });
+      nos = 0;
+    }
+    if (nos !== null && cap !== null && nos > cap) {
+      corrections.push({ field: `${k} nos`, legacy: nos, corrected: Math.round(reqNos!), rule: `more than required ${reqNos} (+${tolPct} %)` });
+      nos = Math.round(reqNos!);
+    }
+    // Cutting is the first stage; later production stages cannot exceed the stage before (bought / stock pieces aside).
+    if (nos !== null && prev !== null && k !== 'CUTTING' && ORDER.indexOf(k) > 0 && ORDER.indexOf(k) <= ORDER.indexOf('MARKING') && nos > prev * (1 + tolPct / 100)) {
+      flags.push(`${k} ${nos} > stage before ${prev}`);
+    }
+    if (nos !== null && unitKg && unitKg > 0) {
+      const exp = Math.round(nos * unitKg * 1000) / 1000;
+      if (kg !== null && exp > 0 && Math.abs(kg - exp) / exp > tolPct / 100) {
+        corrections.push({ field: `${k} kg`, legacy: kg, corrected: exp, rule: `nos ${nos} × unit ${unitKg} kg` });
+        kg = exp;
+      }
+    } else if (kg !== null && nos !== null && nos > 0 && !unitKg) flags.push(`${k} kg not checked – no unit weight`);
+    fixed[k] = { nos, kg };
+    if (nos !== null && ORDER.indexOf(k) <= ORDER.indexOf('MARKING')) prev = nos;
+  }
+  return { fixed, corrections, flags };
+}

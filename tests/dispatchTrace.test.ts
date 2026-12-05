@@ -61,3 +61,17 @@ test('execution map: first gap in BOM → indent → received → produced → d
   assert.equal(execGap({ ...base, dispatchedKg: 400 }, 1), 'Produced, not yet dispatched');
   assert.equal(execGap({ ...base, bomKg: 0 }, 1), 'Not in the BOM');
 });
+
+test('weights read from a copy are validated by rules', async () => {
+  const { validateLineWeights } = await import('../src/lib/registers/dispatchTrace');
+  const ref = { markUnitKg: new Map([['M1', 5]]), sectionKgm: new Map([['ISA50X50X6', 4.5], ['FLAT75X6', 3.53]]), sectionUnitKg: new Map([['ISA50X50X6', 10]]), zincPct: 4, galvanised: true, tolPct: 2 };
+  const line = (o: object) => ({ sectionKey: 'FLAT75X6', sectionLabel: null, markNo: null, description: null, pcs: 10, wtKg: 52, rate: null, amount: null, ...o });
+  const r = validateLineWeights([line({ markNo: 'M1' }), line({ markNo: 'M1', wtKg: 60 }), line({ sectionKey: 'ISA50X50X6', wtKg: 104 }), line({ sectionKey: 'PLATE10', wtKg: 5 }), line({ pcs: null })], 400, ref);
+  assert.match(r.lines[0].check ?? '', /^OK/); // 5 kg × 1.04 = 5.2 kg/pc
+  assert.match(r.lines[1].check ?? '', /^WEIGHT OFF \+15\.4 %/);
+  assert.match(r.lines[2].check ?? '', /^OK/); // section unit 10 × 1.04
+  assert.match(r.lines[3].check ?? '', /no kg\/m in the section master/);
+  assert.match(r.lines[4].check ?? '', /pcs not read/);
+  assert.match(r.notes.join(' '), /add up to/);
+  assert.match(validateLineWeights([line({ markNo: 'M1' })], null, { ...ref, tolPct: null }).notes[0], /not set/);
+});

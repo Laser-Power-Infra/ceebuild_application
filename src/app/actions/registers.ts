@@ -97,3 +97,11 @@ export async function copiesForAction(register: unknown, ids: unknown) {
     return copiesFor(register, (Array.isArray(ids) ? ids : []).map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 500));
   });
 }
+export async function linkLooseCopyAction(docId: unknown, register: unknown, entryId: unknown) {
+  return write(async (user) => {
+    const { isCopyRegister, linkLooseCopy } = await import('@/modules/registers/server/dispatchDocs');
+    if (!isCopyRegister(register)) throw new UserError('Unknown register.');
+    if (!can(user.role, register === 'outside' ? 'production.edit' : registerEditCap(register))) throw new UserError('Your account cannot make this change.');
+    return linkLooseCopy(toId(docId, 'copy'), register, toId(entryId, 'entry'), user);
+  });
+}
