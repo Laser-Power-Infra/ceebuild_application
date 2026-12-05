@@ -86,6 +86,8 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   'leakage-summary': async () => (await import('@/modules/controls/server/leakage')).leakageSummaryFor(lastMonthIst()),
   // WP12 r3: registered DISABLED in scheduled_jobs; pulls only sources that are enabled and have their key set.
   'lead-pull': async () => (await import('@/modules/growth/server/leads')).runLeadPull(),
+  // Approved drawings / GTP shared on order threads as attachments or Drive links (user 05-12-2026).
+  'drawings-from-mail': async () => (await import('@/modules/drawingmap/server/mailDrawings')).pullDrawingsFromMailAll(),
   'mis-monthly': async () => (await import('@/modules/management/server/mis')).misMonthlyRun({ baseUrl: baseUrl() }),
 };
 

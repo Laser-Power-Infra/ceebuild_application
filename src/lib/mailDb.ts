@@ -29,6 +29,8 @@ export interface MailThread {
   files: MailFile[];
   /** The thread for the AI: messages in date order, quoted replies removed, newest kept (about 5.9k chars). */
   text: string;
+  /** The stored body as is (quoted replies kept) – for links shared in an earlier, quoted mail. */
+  raw: string;
 }
 
 interface Row {
@@ -53,6 +55,7 @@ const toThread = (r: Row): MailThread => ({
   files: pairFiles(r.attach_names, r.attach_links),
   // The sync stores line breaks as the two characters backslash + n.
   // The latest message decides the status: messages go to the AI in date order, newest kept.
+  raw: (r.body_head ?? '').replace(/\\r/g, '').replace(/\r/g, '').replace(/\\n/g, '\n'),
   text: threadForAi((r.body_head ?? '').replace(/\\r/g, '').replace(/\r/g, '').replace(/\\n/g, '\n').replace(/[ \t]+\n/g, '\n'), r.date, r.msg_count),
 });
 

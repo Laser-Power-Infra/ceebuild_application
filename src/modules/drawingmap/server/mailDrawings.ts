@@ -1,0 +1,94 @@
+import 'server-only';
+import { createHash } from 'crypto';
+import { Prisma } from '@prisma/client';
+import { prisma } from '@/lib/prisma';
+import { driveLinksIn } from '@/lib/registers/mailCopies';
+import { drawingLinkContext } from '@/lib/drawingmap/mailLinks';
+
+// Approved drawings never missed (user 05-12-2026, PO LIL/SBPDCL/RDSS/.../112): the SBPDCL-approved GTP & drawings
+// (letter 2333) were shared on the order thread as a Google Drive LINK, not an attachment, so the PO intake never
+// stored them. Every mapped mail thread of an open order is now read for (a) drawing / GTP attachments and (b) Drive
+// links next to the words drawing / GTP / approved / approval; each file is stored once as an order document kind
+// DRAWING and syncOrderDocuments turns it into the order's approved drawing (or GTP) file. Daily job
+// 'drawings-from-mail'; also runs when an order's drawings are opened.
+
+const sql = Prisma.sql;
+const BY = { id: null as number | null, name: 'system: drawings from mail' };
+
+export interface MailDrawingResult {
+  orderId: number;
+  threads: number;
+  found: number;
+  stored: { file: string; from: string }[];
+  skipped: { file: string; reason: string }[];
+}
+
+export async function pullDrawingsFromMail(orderId: number): Promise<MailDrawingResult> {
+  const out: MailDrawingResult = { orderId, threads: 0, found: 0, stored: [], skipped: [] };
+  const { getMailThread, mailDbConfigured } = await import('@/lib/mailDb');
+  if (!mailDbConfigured()) return { ...out, skipped: [{ file: '–', reason: 'Mail archive not configured (MAIL_API_URL)' }] };
+  const threads = await prisma.orderMailThread.findMany({ where: { orderId, removed: false }, select: { threadId: true } });
+  // Files already stored for this order (by Drive id in source_ref / drive_url, or by file hash).
+  const have = await prisma.$queryRaw<{ source_ref: string | null; drive_url: string | null; file_hash: string | null }[]>(
+    sql`SELECT source_ref, drive_url, file_hash FROM order_documents WHERE order_id = ${orderId}`,
+  );
+  const haveRef = new Set(have.flatMap((h) => [h.source_ref, h.drive_url].filter((x): x is string => !!x)));
+  const haveHash = new Set(have.map((h) => h.file_hash).filter(Boolean));
+  const seen = new Set<string>();
+  for (const t of threads) {
+    const th = await getMailThread(t.threadId).catch(() => null);
+    if (!th) continue;
+    out.threads++;
+    const cands: { id: string; url: string; label: string }[] = [];
+    for (const f of th.files) if (f.kind === 'DRAWING' && f.driveId) cands.push({ id: f.driveId, url: f.link, label: f.name });
+    const body = th.raw || th.text;
+    for (const l of driveLinksIn(body)) if (drawingLinkContext(body, l.url)) cands.push({ id: l.id, url: l.url, label: `Drive link in "${th.subject ?? 'mail'}"` });
+    for (const c of cands) {
+      if (seen.has(c.id)) continue;
+      seen.add(c.id);
+      out.found++;
+      const ref = `drive:${c.id}`;
+      if (haveRef.has(ref) || haveRef.has(c.url)) continue;
+      try {
+        const { driveDownload } = await import('@/lib/mailbox');
+        const d = await driveDownload(c.id);
+        const hash = createHash('sha256').update(d.data).digest('hex');
+        if (haveHash.has(hash)) continue;
+        if (!/pdf|image\//i.test(d.mimeType) && !/\.(pdf|png|jpe?g|tiff?)$/i.test(d.fileName)) {
+          out.skipped.push({ file: d.fileName, reason: `not a drawing file (${d.mimeType})` });
+          continue;
+        }
+        const { archiveFile } = await import('@/lib/s3');
+        const key = await archiveFile('order-docs/drawings', d.fileName.slice(0, 200), d.data, d.mimeType);
+        if (!key) {
+          out.skipped.push({ file: d.fileName, reason: 'file storage not configured' });
+          continue;
+        }
+        const doc = await prisma.orderDocument.create({ data: { orderId, kind: 'DRAWING', fileName: d.fileName.slice(0, 255), s3Key: key, mimeType: d.mimeType, sizeBytes: d.data.length, source: 'MAILBOX', uploadedByName: BY.name } });
+        await prisma.$executeRaw(sql`UPDATE order_documents SET drive_url = ${c.url}, source_ref = ${ref}, file_hash = ${hash} WHERE id = ${doc.id}`);
+        await prisma.editLog.create({ data: { tableName: 'order_documents', recordId: doc.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ kind: 'DRAWING', file: d.fileName, from: c.label, drive: c.url, thread: t.threadId }), userId: BY.id, userName: BY.name } });
+        haveRef.add(ref);
+        haveHash.add(hash);
+        out.stored.push({ file: d.fileName, from: c.label });
+      } catch (e) {
+        out.skipped.push({ file: c.label, reason: (e as Error).message.slice(0, 200) });
+      }
+    }
+  }
+  if (out.stored.length) {
+    const { syncOrderDocuments } = await import('./files');
+    await syncOrderDocuments(orderId);
+  }
+  return out;
+}
+
+/** Daily job over every open order with mapped mail threads. */
+export async function pullDrawingsFromMailAll() {
+  const orders = await prisma.order.findMany({ where: { cancelStatus: null, mailThreads: { some: { removed: false } } }, select: { id: true, poNumber: true } });
+  const rows: { po: string; stored: number; skipped: number }[] = [];
+  for (const o of orders) {
+    const r = await pullDrawingsFromMail(o.id).catch((e) => ({ stored: [], skipped: [{ file: '–', reason: (e as Error).message }] }) as unknown as MailDrawingResult);
+    if (r.stored.length || r.skipped.length) rows.push({ po: o.poNumber, stored: r.stored.length, skipped: r.skipped.length });
+  }
+  return { orders: orders.length, stored: rows.reduce((t, r) => t + r.stored, 0), rows };
+}
