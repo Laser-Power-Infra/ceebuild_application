@@ -26,6 +26,7 @@ import { approvalQueue } from '@/modules/drawingmap/server/validation';
 import { productionEntryLog } from '@/modules/production/server/entryList';
 import { deleteTrialReceiptForm, editReceiptLotForm, orderCloseRequestForm, setCardMachineForm, stageFromStockForm } from '@/app/actions/stores';
 import { Screen, PageHead, Card, Tbl, Chip, Lnk } from '@/components/hub/ui';
+import { PrintSectionButton } from '@/components/hub/PrintSectionButton';
 
 export const metadata = { title: 'Factory entry · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -747,7 +748,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
         );
       })()}
       {home === 'summary' && (
-        <Card title={`${tr(lang, 'Orders in hand', 'हाथ में ऑर्डर')} · ${progress.length}`} icon="order">
+        <div className="print-section">
+        <Card id="orders-in-hand" title={`${tr(lang, 'Orders in hand', 'हाथ में ऑर्डर')} · ${progress.length}`} icon="order" right={<PrintSectionButton target="orders-in-hand" label={tr(lang, 'Print all orders', 'सभी ऑर्डर प्रिंट')} />}>
+          <p className="small muted hidden print:block" style={{ margin: '0 0 6px' }}>Ceebuild · {tr(lang, 'Orders progress as on', 'ऑर्डर प्रगति')} {new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 16).replace('T', ' ')}</p>
           <div className="space-y-2">
             {progress.map((o) => (
               <div key={o.orderId} className="rounded-lg border border-slate-200 p-2">
@@ -785,6 +788,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
           </div>
           <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Flow: BOM (validated = 100, draft = 50) → Indent (issued ÷ indented kg) → Material inward (received ÷ indented kg) → production stages (pcs done ÷ BOM pcs of the marks through the stage) → Galvanising, Inspection, DI, Dispatch (pcs ÷ BOM pcs) → Testing (weekly lots passed ÷ lots). – = not applicable / no data. Orders open from here only for management.', 'BOM → इंडेंट → माल आया → उत्पादन → गैल्वनाइजिंग → टेस्ट → इंस्पेक्शन → DI → डिस्पैच।')}</p>
         </Card>
+        </div>
       )}
       {home === 'summary' && closed.length > 0 && (
         <Card title={`${tr(lang, 'Closed orders – reopen for rework', 'बंद ऑर्डर – रीवर्क के लिए खोलें')} · ${closed.length}`} icon="order">

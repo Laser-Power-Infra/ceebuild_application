@@ -129,3 +129,12 @@
 @media (max-width: 820px) {
   .cb-app main input:not([type="checkbox"]):not([type="radio"]), .cb-app main select, .cb-app main textarea { font-size: 16px; }
 }
+
+/* Print one section only (PrintSectionButton, user 05-12-2026). */
+@media print {
+  body[data-print-only] * { visibility: hidden; }
+  body[data-print-only] .print-section, body[data-print-only] .print-section * { visibility: visible; }
+  body[data-print-only] .print-section { position: absolute; left: 0; top: 0; width: 100%; }
+  body[data-print-only] .print-section details, body[data-print-only] .print-section form { display: none !important; }
+  body[data-print-only] .print-section .rounded-lg { break-inside: avoid; }
+}
