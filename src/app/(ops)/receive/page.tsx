@@ -38,6 +38,8 @@ const STAGES: { key: string; en: string; hi: string; ops: string[]; href?: strin
   { key: 'hole', en: 'Holing / punching', hi: 'होल / पंचिंग', ops: ['PUNCHING', 'DRILLING', 'NOTCHING'] },
   { key: 'bend', en: 'Bending', hi: 'बेंडिंग', ops: ['BENDING'] },
   { key: 'weld', en: 'Welding / assembly', hi: 'वेल्डिंग', ops: ['WELDING'] },
+  // R108 (Puja 05-12-2026): annealing is done in-house – same lot entry as the other stages.
+  { key: 'anneal', en: 'Annealing', hi: 'एनीलिंग', ops: ['ANNEALING'] },
   { key: 'mark', en: 'Marking', hi: 'मार्किंग', ops: ['NUMBERING'] },
   { key: 'fabjw', en: 'Fabrication job work', hi: 'फैब्रिकेशन जॉब वर्क', ops: [], href: '/production/outside' },
   { key: 'galv', en: 'Galvanising job work', hi: 'गैल्वनाइजिंग जॉब वर्क', ops: [], href: '/factory/galvanising' },
@@ -196,6 +198,15 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
               <input type="hidden" name="_back" value="/receive?home=maint" />
               <input type="hidden" name="date" value={maint.date} />
               <input name="assignee" defaultValue={maint.maintenancePerson ?? ''} placeholder={tr(lang, 'Maintenance person', 'मेंटेनेंस व्यक्ति')} className={field} required />
+              {/* R109: machine entry first – the card is made only after this answer. */}
+              <label className="text-sm">
+                {tr(lang, 'Currently working on which machine?', 'अभी किस मशीन पर काम चल रहा है?')}{' '}
+                <select name="currentMachine" required defaultValue="" className={field}>
+                  <option value="" disabled>–</option>
+                  <option value="NONE">{tr(lang, 'None – free', 'कोई नहीं – खाली')}</option>
+                  {(maint.machines ?? []).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+                </select>
+              </label>
               <button className={btn}>{tr(lang, "Make today's job card", 'आज का जॉब कार्ड बनाएँ')}</button>
             </form>
           ) : (

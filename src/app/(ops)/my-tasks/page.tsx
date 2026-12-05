@@ -19,6 +19,7 @@ const WHERE: Partial<Record<EntryRight, string>> = {
   STAGE_HOLING: '/receive?home=production&stage=hole',
   STAGE_BENDING: '/receive?home=production&stage=bend',
   STAGE_WELDING: '/receive?home=production&stage=weld',
+  STAGE_ANNEALING: '/receive?home=production&stage=anneal',
   STAGE_MARKING: '/receive?home=production&stage=mark',
   INSPECTION_CALL: '/inspection?view=offer',
   GALV_OUT: '/factory/galvanising',

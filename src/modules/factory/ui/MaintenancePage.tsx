@@ -43,6 +43,7 @@ export function MaintenancePage({ role }: { role: string }) {
   const [machines, setMachines] = useState<{ id: number; code: string }[]>([]);
   const [error, setError] = useState('');
   const [assignee, setAssignee] = useState('');
+  const [currentMachine, setCurrentMachine] = useState('');
   const [ticketForm, setTicketForm] = useState<{ machineId: string; reason: string; priority: string; assignedTo: string } | null>(null);
   const [closeForm, setCloseForm] = useState<{ id: number; actionTaken: string; rootCause: string; sparesUsed: string } | null>(null);
   const [tplForm, setTplForm] = useState<{ id?: number; machineType: string; task: string; frequencyDays: string; stdMinutes: string; active: boolean } | null>(null);
@@ -88,7 +89,16 @@ export function MaintenancePage({ role }: { role: string }) {
             {canEdit && (
               <>
                 <input className="rounded border border-slate-200 px-2 py-1" placeholder={card?.maintenancePerson ?? 'Maintenance person (pending input)'} value={assignee} onChange={(e) => setAssignee(e.target.value)} />
-                <Button type="button" size="sm" onClick={() => void run(generateJobCardAction({ date, assignee }))}>Create job card</Button>
+                {/* R109: machine entry first – the card is made only after this answer. */}
+                <label className="flex items-center gap-1">
+                  <span className="text-slate-600">Currently working on which machine?</span>
+                  <select className="rounded border border-slate-200 px-2 py-1" value={currentMachine} onChange={(e) => setCurrentMachine(e.target.value)}>
+                    <option value="">–</option>
+                    <option value="NONE">None – free</option>
+                    {machines.map((m) => <option key={m.id} value={m.id}>{m.code}</option>)}
+                  </select>
+                </label>
+                <Button type="button" size="sm" disabled={!currentMachine} onClick={() => void run(generateJobCardAction({ date, assignee, currentMachine }))}>Create job card</Button>
               </>
             )}
           </div>

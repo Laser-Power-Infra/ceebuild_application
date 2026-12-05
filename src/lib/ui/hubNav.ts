@@ -19,6 +19,7 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
       { en: 'Holing / punching', hi: 'होल / पंचिंग', href: '/receive?home=production&stage=hole' },
       { en: 'Bending', hi: 'बेंडिंग', href: '/receive?home=production&stage=bend' },
       { en: 'Welding / assembly', hi: 'वेल्डिंग', href: '/receive?home=production&stage=weld' },
+      { en: 'Annealing', hi: 'एनीलिंग', href: '/receive?home=production&stage=anneal' },
       { en: 'Marking', hi: 'मार्किंग', href: '/receive?home=production&stage=mark' },
       { en: 'Rework', hi: 'रीवर्क', href: '/factory/rework' },
       { en: 'Job work', hi: 'जॉब वर्क', head: true },

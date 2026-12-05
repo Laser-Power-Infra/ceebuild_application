@@ -172,8 +172,8 @@ export async function addFactoryPersonForm(fd: FormData) {
 export async function generateMaintCardForm(fd: FormData) {
   await run(fd, rolesWith('machines.status'), async (u, i) => {
     const { generateJobCard } = await import('@/modules/factory/server/maintenance');
-    const r = await generateJobCard({ date: i.date, assignee: i.assignee }, u);
-    return `Maintenance job card made: ${r.lines} job(s).`;
+    const r = await generateJobCard({ date: i.date, assignee: i.assignee, currentMachine: i.currentMachine }, u);
+    return `Maintenance job card made: ${r.lines} job(s)${r.continued ? `, current job continued` : ''}${r.skipped ? `, ${r.skipped} machine(s) under work by others left off` : ''}.`;
   });
 }
 export async function maintPhotoForm(fd: FormData) {

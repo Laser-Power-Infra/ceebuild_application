@@ -185,11 +185,12 @@ export async function productionData(role: string, orderId: number | null): Prom
   const facts = await loadOrderFacts(orderId ? [orderId] : undefined);
   const s = await getSatyaSettings();
   const filt = (items: ReadyItem[]) => (orderId ? items.filter((i) => i.orderId === orderId) : items);
-  const [opts, holing, bending, welding, marking, si, galv, post, machines, attention, cards] = await Promise.all([
+  const [opts, holing, bending, welding, annealing, marking, si, galv, post, machines, attention, cards] = await Promise.all([
     planOptions().catch(() => null),
     readyItems('HOLING'),
     readyItems('BENDING'),
     readyItems('WELDING'),
+    readyItems('ANNEALING'),
     readyItems('MARKING'),
     readyItems('STAGE_INSPECTION', facts),
     readyItems('GALVANISING', facts),
@@ -209,6 +210,7 @@ export async function productionData(role: string, orderId: number | null): Prom
     HOLING: { kg: sum(holing), items: filt(holing).length },
     BENDING: { kg: sum(bending), items: filt(bending).length },
     WELDING: { kg: sum(welding), items: filt(welding).length },
+    ANNEALING: { kg: sum(annealing), items: filt(annealing).length },
     MARKING: { kg: sum(marking), items: filt(marking).length },
     STAGE_INSPECTION: { kg: sum(si), items: filt(si).length },
     GALVANISING: { kg: sum(galv), items: filt(galv).length },

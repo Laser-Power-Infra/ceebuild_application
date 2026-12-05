@@ -117,4 +117,6 @@ export const RULES: [n: number, rule: string, status: RuleStatus][] = [
   [105, 'Machine plan and capacity: machine-wise section queue (R47), hourly machine job cards (R84), capacity per section band (R81), machine hours per order (R71)', 'Partly'],
   [106, 'One-tap "machine stopped" with reason and phone check-in (R49) – downtime explains shortfall against plan', 'Not done'],
   [107, 'Galvanising weights by photo OCR at galv out / in (weight out, weight in, zinc pick-up per lot) and a flag for lots out too long (R68)', 'Partly'],
+  [108, 'Annealing (in-house) is a production stage: own stage tab and left-panel link, same lot entry (pcs, sample check, OK / Not OK), never more than the previous stage; in the order stage flow and the machine-wise plan', 'Built'],
+  [109, 'Maintenance job card: "Currently working on which machine?" (machine or None – free) is entered first; the card is made only after it, the current job continues on the card and a machine under work is not given to anyone else (feeds R48 / R85)', 'Built'],
 ];

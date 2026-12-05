@@ -66,10 +66,11 @@ export async function savePmTemplate(raw: unknown, user: AuthUser) {
 export async function getJobCard(dateRaw?: string) {
   const date = isoDate(dateRaw) ?? istClock(new Date()).date;
   const card = await prisma.maintenanceJobCard.findFirst({ where: { cardDate: day(date), deletedAt: null }, include: { lines: { orderBy: { id: 'asc' } } } });
-  const machines = await prisma.machine.findMany({ select: { id: true, code: true } });
+  const machines = await prisma.machine.findMany({ select: { id: true, code: true, name: true, active: true }, orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }] });
   const code = new Map(machines.map((m) => [m.id, m.code]));
   const s = await getFactorySettings();
-  if (!card) return { date, card: null, maintenancePerson: s.maintenancePerson };
+  // R109: the machine pick-list for "Currently working on which machine?" (asked before the card is made).
+  if (!card) return { date, card: null, maintenancePerson: s.maintenancePerson, machines: machines.filter((m) => m.active).map((m) => ({ id: m.id, label: `${m.code} – ${m.name}` })) };
   // Template FAC-04: Not done + remark, photo per line (maintenance_line_outcomes).
   const outcomes = new Map((await prisma.maintenanceLineOutcome.findMany({ where: { lineId: { in: card.lines.map((l) => l.id) } } })).map((o) => [o.lineId, o]));
   return {
@@ -103,9 +104,17 @@ export async function getJobCard(dateRaw?: string) {
 /**
  * Create the day's job card for the maintenance person: PM tasks due (by template frequency and the last
  * time each was done) + open breakdown tickets not on an open card. One card per date.
+ *
+ * R109 (Puja 05-12-2026): first the maintenance person answers "Currently working on which machine?" (a machine,
+ * or NONE = free). The card is made only after that. The job running on the picked machine continues on the new
+ * card (first line, already started); machines someone else is working on are not put on this card.
  */
 export async function generateJobCard(raw: unknown, user: AuthUser) {
   const i = obj(raw);
+  const cur = String(i.currentMachine ?? '').trim().toUpperCase();
+  if (!cur) throw new UserError('First answer "Currently working on which machine?" – pick the machine, or "None – free".');
+  const curMachineId = cur === 'NONE' ? null : Number(cur) || null;
+  if (cur !== 'NONE' && !curMachineId) throw new UserError('Pick the machine you are working on, or "None – free".');
   const date = isoDate(i.date) ?? istClock(new Date()).date;
   const s = await getFactorySettings();
   const assignee = str(i.assignee, 100) ?? s.maintenancePerson;
@@ -119,6 +128,15 @@ export async function generateJobCard(raw: unknown, user: AuthUser) {
     prisma.machineBreakdown.findMany({ where: { toAt: null, deletedAt: null }, select: { id: true, machineId: true, reason: true, ticketNo: true } }),
     prisma.maintenanceJobLine.findMany({ where: { breakdownId: { not: null }, done: false, card: { deletedAt: null } }, select: { breakdownId: true } }),
   ]);
+  // Jobs under work now: started, not finished, not done, on a live card (any date).
+  const running = await prisma.maintenanceJobLine.findMany({ where: { startedAt: { not: null }, finishedAt: null, done: false, machineId: { not: null }, card: { deletedAt: null } }, select: { id: true, machineId: true, templateId: true, breakdownId: true, kind: true, task: true, stdMinutes: true, startedAt: true, card: { select: { assignee: true } } } });
+  if (curMachineId && !machines.some((m) => m.id === curMachineId)) throw new UserError('That machine is not active in the machine master.');
+  const mine = curMachineId ? running.filter((r) => r.machineId === curMachineId) : [];
+  const busyByOthers = new Set(running.filter((r) => r.machineId !== curMachineId && r.card.assignee.toLowerCase() !== assignee.toLowerCase()).map((r) => r.machineId!));
+  if (curMachineId && busyByOthers.has(curMachineId)) {
+    const who = running.find((r) => r.machineId === curMachineId)?.card.assignee;
+    throw new UserError(`That machine is already under work by ${who ?? 'someone else'} – it is not given to anyone else. Pick your own machine or "None – free".`);
+  }
   const last = new Map<string, string>();
   for (const l of done) {
     const k = `${l.machineId}|${l.templateId}`;
@@ -128,7 +146,17 @@ export async function generateJobCard(raw: unknown, user: AuthUser) {
   const pm = pmDueLines(machines, templates, last, date);
   const code = new Map(machines.map((m) => [m.id, m.code]));
   const taken = new Set(onCards.map((x) => x.breakdownId));
-  const bdLines = bds.filter((b) => !taken.has(b.id)).map((b) => ({ machineId: b.machineId, breakdownId: b.id, kind: 'BREAKDOWN', task: `${code.get(b.machineId) ?? ''}: ${b.ticketNo ?? 'Breakdown'} – ${b.reason}`.trim(), stdMinutes: null }));
+  const now = new Date();
+  // The current job continues on the card (first, already started); a machine with no open line gets a "continue" line.
+  const carry = curMachineId
+    ? mine.length
+      ? mine.map((r) => ({ machineId: r.machineId, templateId: r.templateId, breakdownId: r.breakdownId, kind: r.kind, task: r.task.startsWith('(continued) ') ? r.task : `(continued) ${r.task}`, stdMinutes: r.stdMinutes, startedAt: r.startedAt ?? now }))
+      : [{ machineId: curMachineId, templateId: null, breakdownId: bds.find((b) => b.machineId === curMachineId && !taken.has(b.id))?.id ?? null, kind: bds.some((b) => b.machineId === curMachineId && !taken.has(b.id)) ? 'BREAKDOWN' : 'PM', task: `${machines.find((m) => m.id === curMachineId)?.code ?? ''}: current work (continued)`.trim(), stdMinutes: null, startedAt: now }]
+    : [];
+  for (const c of carry) if (c.breakdownId) taken.add(c.breakdownId);
+  const skip = (machineId: number | null) => !!machineId && (busyByOthers.has(machineId) || machineId === curMachineId);
+  const bdLines = bds.filter((b) => !taken.has(b.id) && !busyByOthers.has(b.machineId)).map((b) => ({ machineId: b.machineId, breakdownId: b.id, kind: 'BREAKDOWN', task: `${code.get(b.machineId) ?? ''}: ${b.ticketNo ?? 'Breakdown'} – ${b.reason}`.trim(), stdMinutes: null }));
+  const pmLines = pm.filter((p) => !skip(p.machineId));
   return prisma.$transaction(async (tx) => {
     if (exists?.deletedAt) await tx.maintenanceJobCard.delete({ where: { id: exists.id } });
     const card = await tx.maintenanceJobCard.create({
@@ -136,11 +164,14 @@ export async function generateJobCard(raw: unknown, user: AuthUser) {
         cardDate: day(date),
         assignee,
         createdByName: user.name,
-        lines: { create: [...bdLines, ...pm.map((p) => ({ machineId: p.machineId, templateId: p.templateId, kind: 'PM', task: p.task, stdMinutes: p.stdMinutes }))] },
+        remarks: curMachineId ? `Currently working on: ${machines.find((m) => m.id === curMachineId)?.code ?? curMachineId}` : 'Currently working on: none (free)',
+        lines: { create: [...carry, ...bdLines, ...pmLines.map((p) => ({ machineId: p.machineId, templateId: p.templateId, kind: 'PM', task: p.task, stdMinutes: p.stdMinutes }))] },
       },
     });
-    await logEdit(tx, user, 'maintenance_job_cards', card.id, 'CREATED', null, { date, assignee, pm: pm.length, breakdowns: bdLines.length });
-    return { id: card.id, lines: pm.length + bdLines.length };
+    // The carried job's old line is closed as "continued" so the machine is under work on one card only.
+    if (mine.length) await tx.maintenanceJobLine.updateMany({ where: { id: { in: mine.map((r) => r.id) } }, data: { finishedAt: now, remarks: `Continued on the job card of ${date}` } });
+    await logEdit(tx, user, 'maintenance_job_cards', card.id, 'CREATED', null, { date, assignee, currentMachine: curMachineId ?? 'NONE', continued: carry.length, pm: pmLines.length, breakdowns: bdLines.length, skippedBusyMachines: [...busyByOthers] });
+    return { id: card.id, lines: carry.length + pmLines.length + bdLines.length, continued: carry.length, skipped: busyByOthers.size };
   });
 }
 

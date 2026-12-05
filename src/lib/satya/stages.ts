@@ -7,6 +7,7 @@ export const PIPELINE_STAGES = [
   { key: 'HOLING', label: 'Holing', ops: ['PUNCHING', 'DRILLING'], machine: true },
   { key: 'BENDING', label: 'Bending', ops: ['NOTCHING', 'BENDING'], machine: true },
   { key: 'WELDING', label: 'Welding', ops: ['WELDING'], machine: true },
+  { key: 'ANNEALING', label: 'Annealing', ops: ['ANNEALING'], machine: true },
   { key: 'MARKING', label: 'Marking', ops: ['NUMBERING'], machine: true },
   { key: 'STAGE_INSPECTION', label: 'Stage inspection', ops: [], machine: false },
   { key: 'GALVANISING', label: 'Galvanising', ops: [], machine: false },
@@ -15,7 +16,7 @@ export const PIPELINE_STAGES = [
 ] as const;
 export type PipelineStage = (typeof PIPELINE_STAGES)[number]['key'];
 /** Stages Satya can plan (Ready is the end of the line). */
-export const PLANNABLE_STAGES: PipelineStage[] = ['CUTTING', 'HOLING', 'BENDING', 'WELDING', 'MARKING', 'STAGE_INSPECTION', 'GALVANISING', 'POST_GALV'];
+export const PLANNABLE_STAGES: PipelineStage[] = ['CUTTING', 'HOLING', 'BENDING', 'WELDING', 'ANNEALING', 'MARKING', 'STAGE_INSPECTION', 'GALVANISING', 'POST_GALV'];
 export const isPipelineStage = (v: unknown): v is PipelineStage => PIPELINE_STAGES.some((s) => s.key === v);
 export const stageDef = (k: PipelineStage) => PIPELINE_STAGES.find((s) => s.key === k)!;
 

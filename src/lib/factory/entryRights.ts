@@ -13,6 +13,7 @@ export const ENTRY_RIGHTS = [
   { key: 'STAGE_HOLING', group: 'Production', label: 'Holing / punching entry' },
   { key: 'STAGE_BENDING', group: 'Production', label: 'Bending entry' },
   { key: 'STAGE_WELDING', group: 'Production', label: 'Welding / assembly entry' },
+  { key: 'STAGE_ANNEALING', group: 'Production', label: 'Annealing entry' },
   { key: 'STAGE_MARKING', group: 'Production', label: 'Marking entry' },
   { key: 'SAMPLE_CHECK', group: 'Quality', label: 'Sample check with a stage entry' },
   { key: 'STAGE_INSPECTION', group: 'Quality', label: 'Stage inspection' },
@@ -44,5 +45,6 @@ export const STAGE_RIGHT: Record<string, EntryRight> = {
   NOTCHING: 'STAGE_HOLING',
   BENDING: 'STAGE_BENDING',
   WELDING: 'STAGE_WELDING',
+  ANNEALING: 'STAGE_ANNEALING',
   NUMBERING: 'STAGE_MARKING',
 };
