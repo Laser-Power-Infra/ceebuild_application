@@ -54,6 +54,7 @@ export type OrderTab =
   | 'financial'
   | 'setup'
   | 'drive'
+  | 'repository'
   | 'purchase'
   | 'execplan'
   | 'inspplan'

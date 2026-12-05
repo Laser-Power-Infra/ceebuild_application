@@ -2,6 +2,12 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Contract document repository (all documents of an order in folders / tiles)
+- Order → Documents → "All documents (folders)" (first sub-tab): 11 tiles (same folders as the order's Drive folder: PO, contract review, approved drawings, production drawings, QAP, indents, RM / TC, inspection, dispatch, billing, correspondence) with counts and latest date; a tile opens its nested sub-folders (e.g. Approved drawings › drawing no. › Rev n, Call › MICC, Receipt › TC).
+- Collected from where the app already keeps them – nothing copied: PO copy / order documents, our offers sent, deviation letter, BOM uploads, approved / GTP / production drawings and item drawing sets, approval register (as sent + client approved), QAP PDFs, QA records, stage inspection records, RM TCs, inspection call letters, MICC, nominations, QC mails, LC bill packs, order mail threads (Gmail links, by category).
+- Older revisions are grey "Superseded" (tick "Hide superseded revisions"). PO / contract folders need PO view, billing needs money view; files open through /api/orders/<id>/docs (row must belong to the order). No migration.
+- Test: open order (Lanarsy / UPCL) → Documents → All documents → click "03 Client approved drawings & GTP" → drawing › Rev folders; open a file.
+
 ## 2026-12-05 – Contract review against the offer (additional points for Puja, "AI recommends") + receivable party-wise
 - Order → Set-up → Contract review: every row is prefilled from the order copy and checked against our offer (latest frozen quotation of the docket – its terms as printed and the quoted items) and our standard. New columns: Our offer · Offer check (Same as offer / Differs / PO silent – offer applies / Additional – not in offer / Wording differs) · AI recommends (logic): accept the PO term, send the deviation proposed, or Puja to decide – with an "Accept AI" button per row and "Accept AI on all undecided".
 - Rows now include one row per PO line (PO qty / unit / rate vs the offer item; rate below the offer = deviation) and every other PO condition (read in the same PO reading as "CLAUSE:" lines – no extra AI call; manual "Add other term" still works).

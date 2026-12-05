@@ -98,3 +98,11 @@ export async function reopenOrderAction(id: unknown, why: unknown) {
 export async function setCancelledMtAction(id: unknown, mt: unknown, why: unknown) {
   return write((user) => setCancelledMt(toId(id, 'order'), mt, String(why ?? ''), user), { roles: ADMIN_ROLES });
 }
+
+/** Contract document repository: every document of the order in the 11 folders, nested (Puja 05-12-2026). */
+export async function orderRepositoryAction(id: unknown) {
+  return read(async () => {
+    const { orderRepository } = await import('@/modules/orders/server/docRepository');
+    return orderRepository(toId(id, 'order'), (await currentRole()) ?? 'Guest');
+  });
+}

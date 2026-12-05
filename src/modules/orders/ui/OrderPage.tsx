@@ -40,6 +40,7 @@ import { REWORK_ORDER_STATUSES } from '../columns';
 import { RequestCancelButtons } from '@/modules/approvalRequests/ui/RequestCancelButtons';
 import { SetupTab } from '@/modules/orderExec/ui/SetupTab';
 import { OrderOverviewTiles } from './OrderOverviewTiles';
+import { RepositoryTab } from './RepositoryTab';
 import { dmy } from '@/modules/orderExec/ui/shared';
 import { DriveTab, ExecPlanTab, FinancialTab, InspPlanTab, LdCreditTab, OrderIndentTiles, OrderLogisticsTab, PendingTab } from '@/modules/orderExec/ui/OrderTabs';
 
@@ -51,6 +52,8 @@ const TABS: OrderSectionDef<OrderTab>[] = [
   { key: 'pending', label: 'Pending', group: 'pending', alwaysShow: true },
   { key: 'setup', label: 'Order set-up / contract review', group: 'overview', alwaysShow: true },
   { key: 'financial', label: 'Financial status', group: 'financial', alwaysShow: true },
+  // Puja 05-12-2026: every document of the contract in folders / tiles (first in Documents).
+  { key: 'repository', label: 'All documents (folders)', group: 'documents', alwaysShow: true },
   { key: 'po', label: 'PO details', group: 'documents', alwaysShow: true },
   { key: 'drive', label: 'Drive folders', group: 'documents', alwaysShow: true },
   { key: 'bom', label: 'BOM', group: 'documents', alwaysShow: true },
@@ -419,6 +422,7 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
         )}
         {tab === 'financial' && <FinancialTab orderId={order.id} />}
         {tab === 'drive' && <DriveTab orderId={order.id} role={role} />}
+        {tab === 'repository' && <RepositoryTab orderId={order.id} />}
         {tab === 'purchase' && <OrderIndentTiles orderId={order.id} />}
         {tab === 'execplan' && <ExecPlanTab orderId={order.id} />}
         {tab === 'inspplan' && <InspPlanTab orderId={order.id} />}
