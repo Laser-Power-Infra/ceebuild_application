@@ -2,6 +2,16 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Contractor bill check 9 (old ready stock): rules module
+
+- **Rules (Puja 05-12-2026), no screen yet:** `src/lib/finance/readyStock.ts`, tests in `tests/readyStock.test.ts`.
+  - **Monthly mass balance per section:** RM consumed = opening RM + purchases − closing RM − scrap sold, cumulative from the start date, so work in progress carries to the next month. Output (GI-out / dispatch kg) above it = "From ready stock".
+  - **Ready-stock list:** FIFO matching by mark / section = "Supplied from ready stock – no labour due".
+  - **Claimed vs payable per contractor bill:** per-kg lines lose the period's ready kg at the bill's own average Rs/kg; per-piece lines are not touched.
+  - Every result is "Provisional – takeover date and ready-stock list pending" until both are filled in. Provisional start: 01-04-2025.
+- **Next:** backward mapping of every GI-out / dispatch to order → mark → BOM section, which the per-section balance needs; then the Takeover date field and ready-stock upload under Admin → Company profile, and the report.
+- No DB change.
+
 ## 2026-12-05 – Contractor master, rate chart and last bills loader
 
 - **Loader (Puja's mail to Minmoy 05-12-2026):** `scripts/contractor_load.ts <file.json>` with the JSON attached to that mail (`ceebuild_contractor_master_and_rates.json`). The file holds PAN / GSTIN / phones, so it is NOT in the repo: copy it to the server for the run. Planning logic and rules in `src/lib/vendor/contractorFile.ts`. Dry run by default: writes nothing and makes the reconciliation report `reports/contractor-load-<date>.xlsx` (Summary, Parties, Workers, Rates, Bills, Issues).
