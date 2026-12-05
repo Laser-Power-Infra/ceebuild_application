@@ -14,7 +14,7 @@ import fs from 'fs';
 import path from 'path';
 import * as XLSX from 'xlsx';
 import { Prisma } from '@prisma/client';
-import { BACKFILL_TAG, entriesToBackfill, markStatus, purchaseFor, sanityCorrect, type Correction, type ErpPoRow } from '../src/lib/legacy/supplyBackfill';
+import { BACKFILL_TAG, entriesToBackfill, markStatus, PRODUCTION_DATE_HELD, productionDateOf, purchaseFor, sanityCorrect, type Correction, type ErpPoRow } from '../src/lib/legacy/supplyBackfill';
 
 const sql = Prisma.sql;
 const argv = process.argv.slice(2);
@@ -114,7 +114,9 @@ async function main() {
       return { Order: O.get(id)?.poNumber ?? id, Client: O.get(id)?.client ?? '', 'First dispatch': firstDispatch.get(id) ?? '', Marks: m.length, 'Marks with gaps': m.filter((x) => x.status.some((s) => !s.includes('to backfill'))).length, 'Entries to backfill': m.reduce((a, x) => a + x.backfill.entries.length, 0) };
     }),
     'Marks – backward record': marks.map((m) => ({ Order: O.get(m.line.orderId!)?.poNumber ?? m.line.poNumber, 'Register row': m.line.sheetRow, Mark: m.line.markNo, Section: m.line.section, 'Supplied nos': m.supplied.nos ?? '', 'Supplied kg': m.supplied.kg ?? '', 'BOM line': m.line.bomPieceId ?? 'MISSING', Indent: `${m.line.indentKind}${m.line.indentNo ? ` ${m.line.indentNo}` : ''}`, 'App indent': m.appIndent?.indentNo ?? '', 'Purchase in': m.purchase.lines.map((p) => `${p.poNo ?? '–'} ${p.supplier ?? ''} GRN ${p.grnQty ?? '–'}`).join(' | '), 'Purchase note': m.purchase.note ?? '', Gaps: m.status.join('; ') || 'OK' })),
-    'Production to backfill': marks.flatMap((m) => m.backfill.entries.map((e) => ({ Order: O.get(m.line.orderId!)?.poNumber ?? '', Mark: m.line.markNo, Operation: e.operation, 'Register nos': e.registerNos, 'App nos': e.appNos, 'Backfill pcs': e.pcs, Machine: machineFor(e.operation)?.code ?? 'NO MACHINE – skipped', Date: ymd(m.line.jobActualReturnDate) ?? ymd(m.line.lot.planningDate) ?? firstDispatch.get(m.line.orderId!) ?? today }))),
+    'Production to backfill': marks.flatMap((m) => m.backfill.entries.map((e) => ({ Order: O.get(m.line.orderId!)?.poNumber ?? '', Mark: m.line.markNo, Operation: e.operation, 'Register nos': e.registerNos, 'App nos': e.appNos, 'Backfill pcs': e.pcs, Machine: machineFor(e.operation)?.code ?? 'NO MACHINE – skipped', Date: productionDateOf({ jobActualReturnDate: ymd(m.line.jobActualReturnDate) }).date ?? PRODUCTION_DATE_HELD }))),
+    // Puja 05-12-2026: no production date = very old stock, no contractor labour cost; the dispatch date is for reference only.
+    'Old stock – no labour cost': marks.filter((m) => m.backfill.entries.length && !productionDateOf({ jobActualReturnDate: ymd(m.line.jobActualReturnDate) }).date).map((m) => ({ Order: O.get(m.line.orderId!)?.poNumber ?? '', 'Register row': m.line.sheetRow, Mark: m.line.markNo, 'Entries not booked': m.backfill.entries.length, 'Pieces (old stock)': m.backfill.entries.reduce((a, e) => a + e.pcs, 0), 'Planning date (plan, not used)': ymd(m.line.lot.planningDate) ?? '', 'First dispatch (reference)': firstDispatch.get(m.line.orderId!) ?? '', Status: PRODUCTION_DATE_HELD })),
     'Corrected figures (highlight)': marks.flatMap((m) => m.corrections.map((c) => ({ Order: O.get(m.line.orderId!)?.poNumber ?? '', 'Register row': m.line.sheetRow, Mark: m.line.markNo, Field: c.field, 'Legacy figure': c.legacy, 'Rule figure (used)': c.corrected, Rule: c.rule }))),
     'Flags (not corrected)': marks.flatMap((m) => m.flags.map((f) => ({ Order: O.get(m.line.orderId!)?.poNumber ?? '', Mark: m.line.markNo, Flag: f }))),
     'Not backfilled (#N/A in sheet)': marks.filter((m) => m.backfill.tbc.length).map((m) => ({ Order: O.get(m.line.orderId!)?.poNumber ?? '', Mark: m.line.markNo, Processes: m.backfill.tbc.join(', '), Note: 'To be confirmed – never taken as zero or backfilled' })),
@@ -132,6 +134,7 @@ async function main() {
       { Item: 'Marks fully traced (no gap)', Value: marks.filter((m) => !m.status.length).length },
       { Item: 'Production entries to backfill', Value: marks.reduce((a, m) => a + m.backfill.entries.length, 0) },
       { Item: 'Pieces to backfill', Value: marks.reduce((a, m) => a + m.backfill.entries.reduce((b, e) => b + e.pcs, 0), 0) },
+      { Item: 'Marks from very old stock – no production date, no contractor labour cost', Value: marks.filter((m) => m.backfill.entries.length && !productionDateOf({ jobActualReturnDate: ymd(m.line.jobActualReturnDate) }).date).length },
     ];
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(summary), 'Summary');
     for (const [k, v] of Object.entries(sheets)) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(v.length ? v : [{ '': 'none' }]), k.slice(0, 31));
@@ -148,11 +151,18 @@ async function main() {
   // ---- APPLY
   let made = 0;
   let skipped = 0;
+  let held = 0;
   for (const m of marks) {
-    const date = ymd(m.line.jobActualReturnDate) ?? ymd(m.line.lot.planningDate) ?? firstDispatch.get(m.line.orderId!) ?? today;
+    // Production date = job actual return date only (Puja 05-12-2026); none = very old stock (her fallback): nothing booked, no contractor labour cost.
+    const date = productionDateOf({ jobActualReturnDate: ymd(m.line.jobActualReturnDate) }).date;
+    if (!date && m.backfill.entries.length) {
+      held += m.backfill.entries.length;
+      m.status.push(PRODUCTION_DATE_HELD);
+    }
     const backfilled: { op: string; pcs: number; id: number }[] = [];
     for (const e of m.backfill.entries) {
       const mc = machineFor(e.operation);
+      if (!date) break; // very old stock: no production entry, no labour cost
       if (!mc || !m.line.markNo) {
         skipped++;
         continue;
@@ -176,7 +186,7 @@ async function main() {
       ON CONFLICT (register_line_id) DO UPDATE SET purchase = EXCLUDED.purchase, supplied_pcs = EXCLUDED.supplied_pcs, supplied_kg = EXCLUDED.supplied_kg, app_indent_id = EXCLUDED.app_indent_id, bom_piece_id = EXCLUDED.bom_piece_id,
         backfilled = supplied_trace.backfilled || EXCLUDED.backfilled, gaps = EXCLUDED.gaps, corrections = EXCLUDED.corrections, updated_at = now()`);
   }
-  console.log(`APPLIED. ${made} production entries backfilled, ${skipped} skipped (no machine / no mark), ${marks.length} marks in supplied_trace. Report: ${write('-apply')}`);
+  console.log(`APPLIED. ${made} production entries backfilled, ${skipped} skipped (no machine / no mark), ${held} not booked (very old stock – no production date, no contractor labour cost), ${marks.length} marks in supplied_trace. Report: ${write('-apply')}`);
 }
 
 main()

@@ -2,6 +2,13 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Supplied-data backfill: production date rule and old-stock fallback
+
+- **Production date (Puja 05-12-2026):** `scripts/backfill_supplied.ts` books a legacy production entry only on the job's recorded actual return date (`productionDateOf` in `src/lib/legacy/supplyBackfill.ts`). It no longer uses the planning date, the dispatch date or today.
+- **No date given = very old stock (Puja's fallback):** the mark is treated as supplied from very old stock. No production entry is booked for it, and no contractor labour cost is charged to it against any contractor bill. The report has a new sheet "Old stock – no labour cost" and a count in the summary. The status reads "Very old stock – no production date; no contractor labour cost (Puja 05-12-2026)".
+- No DB change.
+- How to test: run `npx tsx scripts/backfill_supplied.ts` (a dry run) on the server. Check that the "Production to backfill" dates match the register's job actual return dates, and that undated marks appear only on the "Old stock – no labour cost" sheet.
+
 ## 2026-12-05 – Purchase role
 
 - **New role "Purchase"** (the purchaser, Puja 05-12-2026): Admin → Users → role "Purchase". Lands on Purchase & stock (`/purchase`); the left rail shows only Purchase. Can view indents, stock, vendors, orders (without money) and edit purchasing ("Ordered to" on indent lines, PO proposals, delivery follow-up; new capabilities `purchase.view` / `purchase.edit` for the coming Purchase section). No client money, client PO copies, dockets, costing, billing, audit log or approvals; Home cockpit, factory entry and plan pages redirect to `/purchase`. No DB change (users.role is free text).

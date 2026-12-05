@@ -131,3 +131,16 @@ export function sanityCorrect(processDone: Record<string, Q>, reqNos: number | n
   }
   return { fixed, corrections, flags };
 }
+
+/**
+ * Production date of a backfilled mark (Puja 05-12-2026: "if dates of production are given, mark accordingly; if not
+ * given, the fallback plan I shall give"). The only production date the register holds is the job card's actual
+ * return date (fabrication job completed). Planning date, target date, dispatch date and today are NOT production
+ * dates: without the actual return date the mark was supplied from very old stock (Puja 05-12-2026 fallback): no production
+ * entry is booked and no contractor labour cost is charged to it against any contractor bill.
+ */
+export const PRODUCTION_DATE_HELD = 'Very old stock – no production date; no contractor labour cost (Puja 05-12-2026)';
+export function productionDateOf(line: { jobActualReturnDate: string | null }): { date: string | null; basis: 'JOB_ACTUAL_RETURN' | 'OLD_STOCK' } {
+  const d = line.jobActualReturnDate && /^\d{4}-\d{2}-\d{2}/.test(line.jobActualReturnDate) ? line.jobActualReturnDate.slice(0, 10) : null;
+  return d ? { date: d, basis: 'JOB_ACTUAL_RETURN' } : { date: null, basis: 'OLD_STOCK' };
+}

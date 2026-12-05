@@ -43,3 +43,11 @@ test('absurd legacy figures are replaced by the rule figure (flagged), never gue
   assert.equal(n.corrections.length, 0);
   assert.match(n.flags[0], /no unit weight/);
 });
+
+test('production date: the job actual return date when given, else held for Puja\'s fallback (never planning / dispatch / today)', async () => {
+  const { productionDateOf } = await import('../src/lib/legacy/supplyBackfill');
+  assert.deepEqual(productionDateOf({ jobActualReturnDate: '2025-08-14' }), { date: '2025-08-14', basis: 'JOB_ACTUAL_RETURN' });
+  assert.deepEqual(productionDateOf({ jobActualReturnDate: '2025-08-14T00:00:00.000Z' }), { date: '2025-08-14', basis: 'JOB_ACTUAL_RETURN' });
+  assert.deepEqual(productionDateOf({ jobActualReturnDate: null }), { date: null, basis: 'OLD_STOCK' });
+  assert.deepEqual(productionDateOf({ jobActualReturnDate: '#N/A' }), { date: null, basis: 'OLD_STOCK' });
+});
