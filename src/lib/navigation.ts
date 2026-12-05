@@ -154,6 +154,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: 'accounts-receivables', label: 'Short Payments & Deductions', icon: IndianRupee, href: '/accounts/receivables', roles: ['Admin', 'User', 'Viewer', 'Accounts'] },
       { key: 'accounts-billmatch', label: 'Job-work Bill Check', icon: IndianRupee, href: '/accounts/bill-match', roles: ['Admin', 'User', 'Viewer', 'Accounts'] },
       { key: 'accounts-mapping', label: 'Order Cost Mapping', icon: Calculator, href: '/accounts/mapping', roles: ['Admin', 'User', 'Viewer', 'Accounts'] },
+      { key: 'acc-order-ledger', label: 'Order Cost Ledger', icon: Calculator, href: '/finance/review/order', roles: ['Admin', 'User', 'Viewer', 'Accounts'] },
       { key: 'accounts-group', label: 'Inter-company (group)', icon: Building, href: '/accounts/group', roles: ['Admin', 'User', 'Viewer', 'Accounts'] },
       { key: 'accounts-settings', label: 'Accounts settings', icon: Settings2, href: '/accounts/settings', roles: ['Admin', 'User', 'Viewer', 'Accounts'] },
       { key: 'finance-receivables', label: 'Receivables (Tally)', icon: IndianRupee, href: '/finance/receivables', roles: ['Admin', 'User', 'Viewer', 'Accounts'], sub: "Tally & finance" },

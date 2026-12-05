@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { challanKey } from '@/lib/legacy/s6Map';
 import { isRmItem, kgOfQty } from '@/lib/finance/takeover';
-import { allocatePeriods, fyTotals, jobHead, managementMonths, orderPnl, purchaseHead, refKey, splitBy, type CostHead, type Heads, type MgmtIn, type MgmtOut, type OrderPnlOut } from '@/lib/finance/backwardProfit';
+import { allocatePeriods, fyTotals, jobHead, lotShare, managementMonths, orderPnl, poolTargets, purchaseHead, refKey, splitBy, type CostHead, type Heads, type MgmtIn, type MgmtOut, type OrderPnlOut } from '@/lib/finance/backwardProfit';
 
 // Order-wise profit from the Tally history, mapped backward (Puja 05-12-2026). See src/lib/finance/backwardProfit.ts.
 // Reads the tl_* tables (Tally as loaded), the legacy history (lg_order, lg_indent_line, lg_movement_link, lg_dispatch)
@@ -36,6 +36,29 @@ export interface BackwardProfit {
   mgmt: MgmtOut[];
   fy: ReturnType<typeof fyTotals>;
   notes: string[];
+  /** Only when asked for one order (orderLedger): every transaction and its effect on that order. */
+  ledger?: LedgerEntry[];
+  /** Gaps of that order (data that does not match at some level). */
+  gaps?: string[];
+}
+
+/** One Tally / app transaction and what it does to one order (Puja 05-12-2026 order cost-centre ledger). */
+export interface LedgerEntry {
+  date: string | null;
+  kind: 'SALE' | 'COST';
+  head: CostHead | null;
+  source: string;
+  voucher: string | null;
+  party: string | null;
+  item: string | null;
+  ref: string | null;
+  /** Whole voucher amount (credit notes negative). */
+  voucherAmount: number;
+  /** Part of it that falls on this order. */
+  amount: number;
+  share: number;
+  how: 'DIRECT' | 'LOT';
+  basis: string;
 }
 
 async function q<T>(p: Promise<T>, fb: T, what: string, notes: string[]): Promise<T> {
@@ -47,8 +70,13 @@ async function q<T>(p: Promise<T>, fb: T, what: string, notes: string[]): Promis
   }
 }
 
-export async function backwardProfit(from: string, to: string): Promise<BackwardProfit> {
+export async function backwardProfit(from: string, to: string, ledgerFor?: string): Promise<BackwardProfit> {
   const notes: string[] = [];
+  const ledger: LedgerEntry[] = [];
+  const gaps: string[] = [];
+  type PoolItem = { month: string; e: Omit<LedgerEntry, 'amount' | 'share' | 'how' | 'basis'> };
+  const poolItems: PoolItem[] = [];
+  const pct = (x: number) => `${(x * 100).toFixed(x < 0.1 ? 1 : 0)} %`;
   const dFrom = new Date(`${from}T00:00:00Z`);
   const dTo = new Date(`${to}T23:59:59Z`);
 
@@ -156,12 +184,18 @@ export async function backwardProfit(from: string, to: string): Promise<Backward
     const sign = /credit/i.test(s.vt ?? '') ? -1 : 1;
     const l = linkBy.get(String(s.id));
     if (l?.length) {
-      for (const x of l) sales.set(`A${x.order_id}`, r2((sales.get(`A${x.order_id}`) ?? 0) + sign * amt * x.share));
+      for (const x of l) {
+        sales.set(`A${x.order_id}`, r2((sales.get(`A${x.order_id}`) ?? 0) + sign * amt * x.share));
+        if (ledgerFor === `A${x.order_id}`)
+          ledger.push({ date: ymd(s.d), kind: 'SALE', head: null, source: 'Tally T01 sale', voucher: s.voucher_no, party: s.party_name, item: null, ref: s.order_ref ?? s.dispatch_ref, voucherAmount: sign * amt, amount: r2(sign * amt * x.share), share: x.share, how: 'DIRECT', basis: `Linked on Accounts → Order Cost Mapping (${pct(x.share)})` });
+      }
       continue;
     }
     const k = byRef(s.order_ref) ?? (s.dispatch_ref ? (dispIdx.get(challanKey(s.dispatch_ref)) ?? null) : null);
     if (k) {
       sales.set(k, r2((sales.get(k) ?? 0) + sign * amt));
+      if (ledgerFor === k)
+        ledger.push({ date: ymd(s.d), kind: 'SALE', head: null, source: 'Tally T01 sale', voucher: s.voucher_no, party: s.party_name, item: null, ref: s.order_ref ?? s.dispatch_ref, voucherAmount: sign * amt, amount: r2(sign * amt), share: 1, how: 'DIRECT', basis: byRef(s.order_ref) ? `Order ref ${s.order_ref} on the invoice` : `Dispatch challan ${s.dispatch_ref}` });
       continue;
     }
     unmatched.count++;
@@ -183,16 +217,16 @@ export async function backwardProfit(from: string, to: string): Promise<Backward
     pools.set(m, cur);
   };
   const [pur, lgInd, appInd, jobs, bills] = await Promise.all([
-    q(prisma.$queryRaw<{ d: Date; item_name: string | null; order_ref: string | null; qty: number | null; uom: string | null; amount: number | null }[]>(sql`
-      SELECT voucher_date AS d, item_name, order_ref, qty::float AS qty, uom, amount::float AS amount FROM tl_purchase WHERE voucher_date BETWEEN ${dFrom} AND ${dTo}`), [], 'Tally T05 purchases', notes),
+    q(prisma.$queryRaw<{ d: Date; voucher_no: string | null; party_name: string | null; item_name: string | null; order_ref: string | null; qty: number | null; uom: string | null; amount: number | null }[]>(sql`
+      SELECT voucher_date AS d, voucher_no, party_name, item_name, order_ref, qty::float AS qty, uom, amount::float AS amount FROM tl_purchase WHERE voucher_date BETWEEN ${dFrom} AND ${dTo}`), [], 'Tally T05 purchases', notes),
     q(prisma.$queryRaw<{ po_no: string | null; lg_order_id: number | null; kg: number | null }[]>(sql`
       SELECT il.po_no, pl.lg_order_id, coalesce(il.rm_received_kg, il.rm_order_kg)::float AS kg
       FROM lg_indent_line il JOIN lg_planning_line pl ON pl.lg_row_id = il.planning_lg_row_id WHERE il.po_no IS NOT NULL AND pl.lg_order_id IS NOT NULL`), [], 'Legacy indents (lg_indent_line)', notes),
     prisma.$queryRaw<{ order_ref: string; order_id: number; kg: number | null }[]>(sql`
       SELECT l.order_ref, ri.order_id, l.wt_kg::float AS kg FROM rm_indent_lines l JOIN rm_indents ri ON ri.id = l.indent_id WHERE l.order_ref IS NOT NULL`),
-    q(prisma.$queryRaw<{ d: Date; challan_no: string | null; order_ref: string | null; process: string | null; item_name: string | null; amount: number | null }[]>(sql`
-      SELECT voucher_date AS d, challan_no, order_ref, process, item_name, amount::float AS amount FROM tl_jobwork WHERE voucher_date BETWEEN ${dFrom} AND ${dTo}`), [], 'Tally T06 job work', notes),
-    prisma.accContractorBill.findMany({ where: { deletedAt: null, wageMonth: { gte: dFrom, lte: dTo } }, select: { wageMonth: true, amount: true } }),
+    q(prisma.$queryRaw<{ d: Date; voucher_no: string | null; party_name: string | null; challan_no: string | null; order_ref: string | null; process: string | null; item_name: string | null; amount: number | null }[]>(sql`
+      SELECT voucher_date AS d, voucher_no, party_name, challan_no, order_ref, process, item_name, amount::float AS amount FROM tl_jobwork WHERE voucher_date BETWEEN ${dFrom} AND ${dTo}`), [], 'Tally T06 job work', notes),
+    prisma.accContractorBill.findMany({ where: { deletedAt: null, wageMonth: { gte: dFrom, lte: dTo } }, select: { id: true, wageMonth: true, amount: true } }),
   ]);
   // Our PO no. -> orders (kg weights) from the legacy and app indent lines.
   const poOrders = new Map<string, Map<string, number>>();
@@ -219,8 +253,16 @@ export async function backwardProfit(from: string, to: string): Promise<Backward
     } else if (head === 'ZINC_GALV') x.zincGalvRs += amt;
     else x.consumableRs += amt;
     const orders = head === 'STEEL' ? poOrders.get(refKey(p.order_ref)) : undefined;
-    if (orders?.size) for (const [k, v] of splitBy(amt, orders)) addDirect(k, head, v);
-    else addPool(month(p.d), head, amt);
+    const base = { date: ymd(p.d), kind: 'COST' as const, head, source: 'Tally T05 purchase', voucher: p.voucher_no, party: p.party_name, item: p.item_name, ref: p.order_ref, voucherAmount: amt };
+    if (orders?.size) {
+      for (const [k, v] of splitBy(amt, orders)) {
+        addDirect(k, head, v);
+        if (k === ledgerFor) ledger.push({ ...base, amount: v, share: amt ? v / amt : 0, how: 'DIRECT', basis: `Our PO ${p.order_ref}: ${pct(amt ? v / amt : 0)} of that PO's indent kg` });
+      }
+    } else {
+      addPool(month(p.d), head, amt);
+      if (ledgerFor) poolItems.push({ month: month(p.d), e: base });
+    }
   }
   for (const j of jobs) {
     const amt = j.amount ?? 0;
@@ -230,12 +272,23 @@ export async function backwardProfit(from: string, to: string): Promise<Backward
     else mm(month(j.d)).jobWorkRs += amt;
     const orders = j.challan_no ? challanOrders.get(challanKey(j.challan_no)) : undefined;
     const k = orders?.size ? null : byRef(j.order_ref);
-    if (orders?.size) for (const [o, v] of splitBy(amt, orders)) addDirect(o, head, v);
-    else if (k) addDirect(k, head, amt);
-    else addPool(month(j.d), head, amt);
+    const base = { date: ymd(j.d), kind: 'COST' as const, head, source: 'Tally T06 job work', voucher: j.voucher_no, party: j.party_name, item: [j.process, j.item_name].filter(Boolean).join(' · ') || null, ref: j.challan_no ?? j.order_ref, voucherAmount: amt };
+    if (orders?.size) {
+      for (const [o, v] of splitBy(amt, orders)) {
+        addDirect(o, head, v);
+        if (o === ledgerFor) ledger.push({ ...base, amount: v, share: amt ? v / amt : 0, how: 'DIRECT', basis: `Challan ${j.challan_no}: ${pct(amt ? v / amt : 0)} of the challan kg` });
+      }
+    } else if (k) {
+      addDirect(k, head, amt);
+      if (k === ledgerFor) ledger.push({ ...base, amount: amt, share: 1, how: 'DIRECT', basis: `Order ref ${j.order_ref}` });
+    } else {
+      addPool(month(j.d), head, amt);
+      if (ledgerFor) poolItems.push({ month: month(j.d), e: base });
+    }
   }
   for (const b of bills) {
     addPool(month(b.wageMonth), 'LABOUR', b.amount.toNumber());
+    if (ledgerFor) poolItems.push({ month: month(b.wageMonth), e: { date: ymd(b.wageMonth), kind: 'COST', head: 'LABOUR', source: 'Contractor bill (wage month)', voucher: `#${b.id}`, party: null, item: null, ref: null, voucherAmount: b.amount.toNumber() } });
     mm(month(b.wageMonth)).labourRs += b.amount.toNumber();
   }
   // Scrap sales + steel stock (Tally T13 month end, steel items) for the stock movement.
@@ -266,6 +319,31 @@ export async function backwardProfit(from: string, to: string): Promise<Backward
   const mgmt = managementMonths(openingKg, [...mg.values()]);
 
   const alloc = allocatePeriods(pools, output);
+  if (ledgerFor) {
+    // Month pools -> this order's share of the lots going out (cost of a month with no lot out rides to the next one).
+    const targets = poolTargets([...pools.keys()], output);
+    for (const it of poolItems) {
+      const t = targets.get(it.month) ?? null;
+      const sh = lotShare(output, t, ledgerFor);
+      if (!sh) continue;
+      const carried = t !== it.month ? `${it.month} had no lot out – carried to ${t}; ` : '';
+      ledger.push({ ...it.e, amount: r2(it.e.voucherAmount * sh.share), share: sh.share, how: 'LOT', basis: `${carried}lots out ${t}: ${Math.round(sh.kg).toLocaleString('en-IN')} of ${Math.round(sh.total).toLocaleString('en-IN')} kg (${pct(sh.share)})` });
+    }
+    ledger.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+    // Gaps of this order: data that does not match at some level (nothing is entered here – fix at the source).
+    const sOut = outKg.get(ledgerFor) ?? 0;
+    const sSale = sales.get(ledgerFor) ?? 0;
+    if (sOut > 0 && !sSale) gaps.push(`Lots went out (${(sOut / 1000).toFixed(1)} MT) but no Tally sale is mapped to this order – map it on Accounts → Order Cost Mapping.`);
+    if (sSale && sOut <= 0) gaps.push('Sales mapped but no GI-out / dispatch kg in the period – month costs (zinc, consumables, labour) cannot reach this order.');
+    const purRefs = new Set(pur.map((p) => refKey(p.order_ref)).filter(Boolean));
+    const myPos = [...poOrders.entries()].filter(([, m]) => m.has(ledgerFor)).map(([po]) => po);
+    const missingPo = myPos.filter((po) => !purRefs.has(po));
+    if (missingPo.length) gaps.push(`Our PO no(s). on this order's indents not found in Tally T05 purchases of the period: ${missingPo.slice(0, 15).join(', ')}${missingPo.length > 15 ? ' …' : ''} (bill not booked, booked without our PO no., or outside the period).`);
+    if (sSale && !direct.get(ledgerFor)?.STEEL) gaps.push('No steel purchase tied to this order by our PO no. – its steel cost is only a month share.');
+    const jobKeys = new Set(jobs.map((j) => challanKey(j.challan_no)).filter(Boolean));
+    const noBill = [...challanOrders.entries()].filter(([c, m]) => m.has(ledgerFor) && !jobKeys.has(c)).map(([c]) => c);
+    if (noBill.length) gaps.push(`GI-out challan(s) of this order with no job-work bill in Tally T06: ${noBill.slice(0, 15).join(', ')}${noBill.length > 15 ? ' …' : ''}.`);
+  }
   const keys = new Set<string>([...sales.keys(), ...direct.keys(), ...alloc.byOrder.keys()]);
   const rows = [...keys]
     .map((k) => ({ ...orderPnl({ key: k, sales: sales.get(k) ?? 0, direct: direct.get(k) ?? {}, allocated: alloc.byOrder.get(k) ?? {}, overheadKg: 0, outKg: Math.round(outKg.get(k) ?? 0) }, null), info: info.get(k) ?? { key: k, orderId: null, lgOrderId: null, poNo: k, poDate: null, client: null, project: null, state: null } }))
@@ -286,6 +364,7 @@ export async function backwardProfit(from: string, to: string): Promise<Backward
     unallocated: alloc.unallocated,
     mgmt,
     fy: fyTotals(mgmt),
+    ...(ledgerFor ? { ledger, gaps } : {}),
     poolByMonth: months.map((m) => ({ month: m, pool: r2(Object.values(pools.get(m) ?? {}).reduce((a, b) => a + (b ?? 0), 0)), outKg: Math.round([...(output.get(m)?.values() ?? [])].reduce((a, b) => a + b, 0)) })),
     notes,
   };

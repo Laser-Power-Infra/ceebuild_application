@@ -2,6 +2,36 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Order cost-centre ledger (every Tally transaction per order, with its effect and the gaps)
+
+- **Why (Puja 05-12-2026):**
+  - "accounts will show a detailed view of all transactions and effect on the respective order cost, order wise cost centers"
+  - "entry yha kuch ni hoga only gaps highlight honge for matching data at all levels"
+- **Accounts → Order Cost Ledger** (`/finance/review/order`), also the "Ledger" link on each order of Management Review.
+  - With no order chosen, it lists every order with Tally sales / cost in the period. "No sale mapped" is red.
+  - **Per order:**
+    - Tiles: sales, cost, profit, VA %, direct %, out MT, gaps.
+    - Cost by head, direct vs lot-wise.
+    - One line per transaction:
+      - **Sources:** T01 sales, T05 purchases, T06 job work, contractor bills.
+      - **Columns:** voucher, party, item, ref, voucher ₹, share and ₹ on this order.
+      - **Basis:**
+        - **Direct:** our PO no. split by that PO's indent kg / GI challan split by challan kg / order ref on the invoice.
+        - **Lot-wise:** the month's untied cost over the orders whose lots went out that month, by kg. A month with no lot out is carried to the next.
+  - **Gaps for the order** (red, nothing is entered here – fix in Tally or the app entry):
+    - lots out but no sale mapped;
+    - sales but no out kg;
+    - indent PO nos. not found in Tally purchases;
+    - no steel tied by PO;
+    - GI-out challans without a job-work bill.
+  - The ledger total is checked against the order's profit row (same calculation as Management Review).
+  - Read only; needs money view.
+- **No migration.**
+- **Test:**
+  - Open Management Review, then "Ledger" on an order: the ledger total equals that row.
+  - Lot-wise lines show the month and the kg share.
+  - Tests: `tests/backwardProfit.test.ts`.
+
 ## 2026-12-05 – TC pending: all incoming steel as per Tally, section back-mapped through the indent
 
 - **Why (Puja 05-12-2026):** "for pending tc's why did the list of incoming materials as against tally data not reflect under the production view … the item mentioned is only angle, how if we have backward mapping of indent done for section identification".

@@ -115,7 +115,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
             <tbody>
               {rows.map((o) => (
                 <tr key={o.key}>
-                  <td className={td}>{o.info.orderId ? <a className="text-blue-700 underline" href={`/orders/${o.info.orderId}`}>{o.info.poNo}</a> : o.info.poNo}{o.info.poDate ? <div className="text-xs text-slate-500">{o.info.poDate.split('-').reverse().join('-')}</div> : null}</td>
+                  <td className={td}>{o.info.orderId ? <a className="text-blue-700 underline" href={`/orders/${o.info.orderId}`}>{o.info.poNo}</a> : o.info.poNo}{' '}<a className="text-xs font-semibold text-blue-700 underline" href={`/finance/review/order?key=${o.key}&from=${from}&to=${to}`}>Ledger</a>{o.info.poDate ? <div className="text-xs text-slate-500">{o.info.poDate.split('-').reverse().join('-')}</div> : null}</td>
                   <td className={`${td} text-left`}>{o.info.client ?? '–'}</td>
                   <td className={`${td} text-left`}>{[o.info.project, o.info.state].filter(Boolean).join(' · ') || '–'}</td>
                   <td className={td}>{mt(o.outKg)}</td>

@@ -85,3 +85,25 @@ test('poolTargets: own month with output, else next with output, else null; lotS
   assert.equal(lotShare(output, '2025-05', 'A9'), null);
   assert.equal(lotShare(output, null, 'A1'), null);
 });
+
+test('order ledger: per-voucher lot shares add up to the allocated pool of the order (carry included)', async () => {
+  const { allocatePeriods, poolTargets, lotShare } = await import('../src/lib/finance/backwardProfit');
+  const vouchers = [
+    { m: '2026-04', head: 'ZINC_GALV' as const, amt: 1000 },
+    { m: '2026-05', head: 'CONSUMABLE' as const, amt: 300 }, // no lot out in May -> carried to June
+    { m: '2026-06', head: 'LABOUR' as const, amt: 600 },
+  ];
+  const pools = new Map<string, Record<string, number>>();
+  for (const v of vouchers) pools.set(v.m, { ...(pools.get(v.m) ?? {}), [v.head]: (pools.get(v.m)?.[v.head] ?? 0) + v.amt });
+  const output = new Map([
+    ['2026-04', new Map([['A1', 750], ['A2', 250]])],
+    ['2026-06', new Map([['A1', 100], ['A2', 300]])],
+  ]);
+  const alloc = allocatePeriods(pools, output);
+  const t = poolTargets([...pools.keys()], output);
+  for (const k of ['A1', 'A2']) {
+    const ledger = vouchers.reduce((a, v) => a + v.amt * (lotShare(output, t.get(v.m) ?? null, k)?.share ?? 0), 0);
+    const pnl = Object.values(alloc.byOrder.get(k) ?? {}).reduce((a, b) => a + (b ?? 0), 0);
+    assert.ok(Math.abs(ledger - pnl) < 0.01, `${k}: ${ledger} vs ${pnl}`);
+  }
+});
