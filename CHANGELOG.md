@@ -2,6 +2,21 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Backward mapping of the S6 AD report (weighed challans → marks, orders, sections)
+
+- **Why (Puja 05-12-2026):** "backward mapping has to be done, only then we shall be able to identify the difference". Bill check 9 (old ready stock) needs every GI-out / dispatch kg section by section, and Tally's job-work lines carry no section.
+- **What:** `scripts/legacy_history.ts` step 11b, with rules in `src/lib/legacy/s6Map.ts`, builds `lg_s6_movement`: one row per S6 OUT / IN-OUT row (AD report, 2024-25 to 30-08-2025).
+  - **Type:** GI-out (party = galvaniser), job out, dispatch black / GI (to the client), scrap sale, zinc issue, purchase, GI in, job in. The party type comes from the party master; an unknown party is listed so its type can be set.
+  - **Tied back to S1:** the S1 movement lines of the same challan (normalised challan no., else same date + serial) give marks, orders and sections (item master). The weighed kg S1 does not explain is split by the sections named in the description, e.g. "MS FLAT 45X5 & 50X10" → FLAT 45x5, FLAT 50x10; evenly when several, flagged MIXED.
+  - **Status per row:** MAPPED_S1 / PARTLY_S1 / SECTION_FROM_TEXT / MIXED_TEXT / UNMAPPED.
+  - **Consumption tab:** the sheet's RM weight and scrap per challan, from 01-04-2025, are joined by challan no. as a cross-check.
+- **DB:** new table `lg_s6_movement`, migration `20261207100000_lg_s6_movement` (additive). Only the script uses it; no screen reads it yet. Legacy rows are never changed.
+- How to run on the server:
+  1. Take a DB backup and apply the migration.
+  2. Load S6 with the legacy loader if not loaded.
+  3. Dry run: `node --env-file=.env --conditions=react-server --import tsx scripts/legacy_history.ts`. Step 11b of the report shows the counts per status and the exceptions, e.g. parties without a type.
+  4. Re-run with `--apply`.
+
 ## 2026-12-05 – Contractor bill check 9 (old ready stock): rules module
 
 - **Rules (Puja 05-12-2026), no screen yet:** `src/lib/finance/readyStock.ts`, tests in `tests/readyStock.test.ts`.

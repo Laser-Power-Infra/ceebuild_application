@@ -38,6 +38,9 @@ import {
   stdKg,
 } from '../src/lib/legacy/history';
 import { parseLegacyDate } from '../src/lib/legacy/diffRules';
+import { BLACK_OUTPUT, challanKey, challanSerial, classifyIn, classifyOut, legacyAmount, mapChallan, sectionsInText, type S1Line } from '../src/lib/legacy/s6Map';
+import { sectionSig } from '../src/lib/finance/reconcile';
+import { sectionBucket } from '../src/lib/finance/readyStock';
 import { legacyNum } from '../src/lib/legacy/sectionWeights';
 import { legacySection } from '../src/lib/legacy/sectionWeights';
 import { normMark, planningMark } from '../src/lib/legacy/masters';
@@ -527,7 +530,7 @@ async function log(table: string, payload: unknown) {
       kg_std: stdKg(pcs, it?.std ?? null),
     };
   });
-  report('11', 'lg_movement_link', 'S1 every movement row (S6 IN-OUT / OUT: pending source)', s1.length, mvRows.length, mvExc, ['All rows loaded; exceptions are loaded with the link left blank']);
+  report('11', 'lg_movement_link', 'S1 every movement row (S6 IN-OUT / OUT: step 11b)', s1.length, mvRows.length, mvExc, ['All rows loaded; exceptions are loaded with the link left blank']);
   if (apply) {
     await upsert(
       'lg_movement_link',
@@ -538,6 +541,91 @@ async function log(table: string, payload: unknown) {
     );
     await log('lg_movement_link', { rows: mvRows.length });
   }
+
+  // ---------------------------------------------------------------- step 11b: S6 AD report backward mapping
+  // Puja 05-12-2026: every weighed S6 challan (OUT: GI-out / job / dispatch / scrap / zinc; IN-OUT: purchases, GI-in)
+  // tied back to the S1 movement lines of the same challan (marks, orders, sections) and split by section, so the
+  // mass balance (contractor bill check 9, ready stock) sees the difference section by section.
+  const [s6out, s6in, s6cons] = await Promise.all([view('lg_ad_out'), view('lg_ad_inout'), view('lg_ad_consumption')]);
+  if (s6out.length || s6in.length) {
+    const kinds = new Map((await prisma.partyMaster.findMany({ select: { id: true, partyTypes: true, vendorTypes: true } })).map((p) => [p.id, { types: p.partyTypes, vendorTypes: p.vendorTypes }]));
+    const items = new Map(
+      (await prisma.$queryRawUnsafe<{ id: number; mark_no: string; section_key: string | null }[]>(`SELECT id, mark_no, section_key FROM item_master`)).map((i) => [i.id, i]),
+    );
+    const s1Lines: S1Line[] = mvRows
+      .filter((m) => m.challan_no)
+      .map((m) => {
+        const it = m.item_id ? items.get(m.item_id) : undefined;
+        return { challanKey: challanKey(m.challan_no), serial: challanSerial(m.challan_no), date: m.move_date, markNo: it?.mark_no ?? null, sectionKey: it?.section_key ?? null, kgStd: m.kg_std, kgLegacy: m.kg_legacy, lgOrderId: m.lg_order_id };
+      });
+    const bucketOf = (k: string | null) => (k ? sectionBucket(sectionSig(k)) : null);
+    const consOf = new Map(s6cons.map((r) => [challanKey(s(r, 'OUR CHALLAN NO')), { rm: legacyAmount(s(r, 'RAW MATERIAL WEIGHT')), scrap: legacyAmount(s(r, 'SCRAP')) }]));
+    const s6Exc = new Map<string, string[]>();
+    const s6Rows: Record<string, unknown>[] = [];
+    const one = (r: Row, tab: 'OUT' | 'IN-OUT') => {
+      const out = tab === 'OUT';
+      const party = s(r, 'PARTY NAME');
+      const p = partyOf(party);
+      const desc = out ? s(r, 'MATERIALS DESCRIPTION') : s(r, 'DESCRIPTION OF GOODS');
+      const challan = out ? s(r, 'OUR CHALLAN NO') : s(r, 'GRN /JOB IN NO') || s(r, 'INVOICE NO');
+      const date = parseLegacyDate(out ? s(r, 'DATE') : s(r, 'RECEIVED DATE'));
+      const unit = s(r, 'UNIT').toUpperCase();
+      // OUT "WT. (MT)" holds kg (unit KG); IN-OUT RECEIVE QTY in its unit – kg only for KG / MT.
+      const kg = out ? legacyAmount(s(r, 'WT. (MT)')) ?? legacyAmount(s(r, 'SELL WT.(MT)')) : /^(KG|KGS|MT|MTS|TON|TONNE)$/.test(unit) ? (legacyAmount(s(r, 'RECEIVE QTY')) ?? 0) * (/^(MT|MTS|TON|TONNE)$/.test(unit) ? 1000 : 1) : null;
+      if (!desc && !challan && !party) return;
+      const cls = (out ? classifyOut : classifyIn)(party, desc, p ? kinds.get(p.id) ?? null : null);
+      const ex = `${tab} row ${s(r, 'source_row')} ${challan}`;
+      if (!date) addExc(s6Exc, 'Date not readable', ex);
+      if (kg === null) addExc(s6Exc, out ? 'No weight on the challan' : 'Quantity not in kg / MT (sets, nos) – no kg', ex);
+      if (cls.type === 'OTHER') addExc(s6Exc, `Type not known (${cls.why}) – set the party type in the party master and re-run`, `${ex}: ${party}`);
+      const m = kg !== null && BLACK_OUTPUT.includes(cls.type) ? mapChallan({ challanNo: challan, date, kg, desc }, s1Lines, bucketOf) : null;
+      if (m && (m.status === 'MIXED_TEXT' || m.status === 'UNMAPPED' || m.status === 'PARTLY_S1')) addExc(s6Exc, `Output ${m.status}`, `${ex}: ${m.note ?? desc}`);
+      const cons = out ? consOf.get(challanKey(challan)) : undefined;
+      const text = sectionsInText(desc);
+      s6Rows.push({
+        lg_row_id: id(r),
+        tab,
+        move_date: date,
+        challan_no: challan || null,
+        challan_key: challanKey(challan) || null,
+        party_id: p?.id ?? null,
+        party_raw: party || null,
+        description: desc || null,
+        move_type: cls.type,
+        type_why: cls.why,
+        kg,
+        amount: legacyAmount(s(r, 'AMOUNT')),
+        rm_kg_sheet: cons?.rm ?? null,
+        scrap_kg_sheet: cons?.scrap ?? null,
+        s1_rows: m?.s1Rows ?? 0,
+        s1_kg: m?.s1Kg ?? null,
+        marks: m?.marks.join(', ') || null,
+        lg_order_ids: m?.lgOrderIds.join(',') || null,
+        by_section: JSON.stringify(m ? m.bySection : kg !== null && text.length === 1 ? { [text[0]]: kg } : kg !== null && text.length > 1 ? Object.fromEntries(text.map((t) => [t, Math.round((kg / text.length) * 10) / 10])) : {}),
+        map_status: m ? m.status : text.length ? 'SECTION_FROM_TEXT' : 'NOT_OUTPUT',
+        note: m?.note ?? null,
+      });
+    };
+    for (const r of s6out) one(r, 'OUT');
+    for (const r of s6in) one(r, 'IN-OUT');
+    const count = (st: string) => s6Rows.filter((x) => x.map_status === st).length;
+    const kgOf = (t: string) => Math.round(s6Rows.filter((x) => x.move_type === t).reduce((a, x) => a + Number(x.kg ?? 0), 0));
+    report('11b', 'lg_s6_movement', 'S6 AD report OUT + IN-OUT (+ Consumption RM / scrap per challan)', s6out.length + s6in.length, s6Rows.length, s6Exc, [
+      `Output (GI-out + black dispatch): mapped to S1 ${count('MAPPED_S1')}, partly ${count('PARTLY_S1')}, section from text ${count('SECTION_FROM_TEXT')}, mixed ${count('MIXED_TEXT')}, unmapped ${count('UNMAPPED')}`,
+      `kg: GI-out ${kgOf('GI_OUT')}, job out ${kgOf('JOB_OUT')}, dispatch black ${kgOf('DISPATCH_BLACK')}, dispatch GI ${kgOf('DISPATCH_GI')}, scrap sold ${kgOf('SCRAP_SALE')}, purchases ${kgOf('PURCHASE')}, GI in ${kgOf('GI_IN')}`,
+      `${s6cons.length} Consumption rows (RM weight / scrap per challan) joined by challan no.`,
+    ]);
+    if (apply) {
+      await upsert(
+        'lg_s6_movement',
+        [['lg_row_id', 'bigint'], ['tab', 'text'], ['move_date', 'date'], ['challan_no', 'text'], ['challan_key', 'text'], ['party_id', 'int'], ['party_raw', 'text'], ['description', 'text'], ['move_type', 'text'], ['type_why', 'text'], ['kg', 'numeric'], ['amount', 'numeric'], ['rm_kg_sheet', 'numeric'], ['scrap_kg_sheet', 'numeric'], ['s1_rows', 'int'], ['s1_kg', 'numeric'], ['marks', 'text'], ['lg_order_ids', 'text'], ['by_section', 'jsonb'], ['map_status', 'text'], ['note', 'text'], ['updated_at', 'timestamptz']],
+        s6Rows.map((x) => ({ ...x, updated_at: new Date().toISOString() })),
+        '(lg_row_id)',
+        ['tab', 'move_date', 'challan_no', 'challan_key', 'party_id', 'party_raw', 'description', 'move_type', 'type_why', 'kg', 'amount', 'rm_kg_sheet', 'scrap_kg_sheet', 's1_rows', 's1_kg', 'marks', 'lg_order_ids', 'by_section', 'map_status', 'note', 'updated_at'],
+      );
+      await log('lg_s6_movement', { rows: s6Rows.length });
+    }
+  } else report('11b', 'lg_s6_movement', 'S6 AD report OUT + IN-OUT', 0, 0, new Map(), ['S6 not loaded yet (lg_ad_out / lg_ad_inout) – load S6 with the legacy loader, then re-run']);
 
   // ---------------------------------------------------------------- step 12: production progress
   const prodExc = new Map<string, string[]>();
