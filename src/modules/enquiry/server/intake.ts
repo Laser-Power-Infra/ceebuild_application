@@ -279,6 +279,17 @@ const stateKey = (s: string | null | undefined) => String(s ?? '').trim().toUppe
  * of that utility; same party + same delivery state; the party's only docket. Window: dockets made
  * from 60 days before the mail on.
  */
+/** Open order this enquiry mail is really a request on (see src/lib/enquiry/orderRequest.ts). */
+async function orderRequestFor(e: RawEnquiry, subject: string | null) {
+  const { orderRequestMatch } = await import('@/lib/enquiry/orderRequest');
+  const orders = await prisma.order.findMany({ where: { cancelStatus: null }, select: { id: true, poNumber: true, client: true, project: true, docketNo: true } });
+  const x = e as unknown as { project?: string | null; notes?: string[] | null; terms?: string | null; items?: { qty?: unknown }[] | null };
+  return orderRequestMatch(
+    { party: e.party ?? null, project: x.project ?? null, enquiryNo: e.enquiryNo ?? null, subject, text: [...(x.notes ?? []), x.terms ?? ''].join(' '), items: (x.items ?? []).map((i) => ({ qty: i?.qty })) },
+    orders,
+  );
+}
+
 async function existingDocket(e: RawEnquiry, mailDate: Date | null, subject: string | null, excludeIntakeId?: number) {
   const from = new Date((mailDate ?? new Date()).getTime() - 60 * 86400000);
   const dockets = await prisma.dockerPartyName.findMany({
@@ -430,6 +441,20 @@ async function ingestEnquiryThread(p: N8nEnquiryPayload, ref: string) {
     }
     return { id: row.id, status: row.status, docketId: linkId, docketNo: d?.docketNoQtnNo ?? null };
   }
+  // A request on an EXISTING order (same party + its project / PO / docket, or items without quantities) is not a
+  // new enquiry: no docket (user 05-12-2026, LCC "Requirement of Embedded Materials ... Chelligada" -> CEE-000543).
+  const onOrder = await orderRequestFor(e, base.subject);
+  if (onOrder) {
+    const row = await prisma.enquiryIntake.create({ data: { ...common, status: 'ORDER_REQUEST', error: `Request on order ${onOrder.order.poNumber} (${onOrder.reason}) – no new docket` } });
+    try {
+      const { addKnownThread } = await import('@/modules/orderMails/server');
+      await addKnownThread(onOrder.order.id, { threadId: String(p.threadId), subject: base.subject, sender: base.sender, date: base.mailDate }, { source: 'ENQUIRY_INTAKE', note: 'Request on this order (enquiry intake)' });
+    } catch (err) {
+      console.error('[enquiry intake] map thread to order', (err as Error).message);
+    }
+    return { id: row.id, status: row.status, orderId: onOrder.order.id, docketId: null, docketNo: null };
+  }
+
   // 90-day backfill (E1): list the old enquiry with no docket; no docket number is taken without approval.
   if (p.backfill) {
     const row = await prisma.enquiryIntake.create({ data: { ...common, status: 'BACKLOG' } });
@@ -566,7 +591,8 @@ export async function setEnquiryOutcome(intakeId: number, outcome: string | null
 export async function approveBacklog(intakeId: number, user: Actor) {
   if (user.role !== 'Admin') throw new UserError('Only an Admin can give an enquiry its docket number.');
   const r = await prisma.enquiryIntake.findUnique({ where: { id: intakeId } });
-  if (!r || r.status !== 'BACKLOG') throw new UserError('Only a backlog enquiry can be approved.');
+  // ORDER_REQUEST: a mail read as a request on an open order; if it really is a new enquiry, the Admin makes the docket.
+  if (!r || (r.status !== 'BACKLOG' && r.status !== 'ORDER_REQUEST')) throw new UserError('Only a backlog enquiry can be approved.');
   return createDocketForIntake(intakeId, user.name);
 }
 
@@ -591,6 +617,7 @@ export async function enquiryReminders(opts: { skipMissedMails?: boolean } = {})
   for (const r of rows) {
     const base = { id: r.id, partyName: r.partyName, subject: r.subject, docketNo: r.docketNo, dueDate: r.dueDate, daysToDue: r.daysToDue, docketId: r.docketId, quoted: r.quoted };
     // Backlog (90-day backfill) first: old enquiries are a decision list, not an alarm.
+    if (r.status === 'ORDER_REQUEST') continue; // a request on an open order, not an enquiry to quote
     if (r.status === 'BACKLOG') out.push({ ...base, reason: 'Old enquiry without a docket – approve (docket no.), Lost or Regret', severity: 'INFO' });
     else if (r.daysToDue !== null && r.daysToDue < 0) out.push({ ...base, reason: `Due date passed ${-r.daysToDue} day(s) ago without an offer sent`, severity: 'RED' });
     else if (r.daysToDue !== null && r.daysToDue <= 2) out.push({ ...base, reason: `Due in ${r.daysToDue} day(s) – offer not sent`, severity: 'RED' });
@@ -647,7 +674,7 @@ const ymd = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
 
 /** E6 tracker: each enquiry with its stage (received -> docket -> BOM -> costed -> offer -> sent -> PO / lost). */
 export async function enquiryTracker(): Promise<EnquiryRow[]> {
-  const rows = await prisma.enquiryIntake.findMany({ where: { status: { in: ['CREATED', 'LINKED', 'BACKLOG'] } }, orderBy: { id: 'desc' }, take: 300 });
+  const rows = await prisma.enquiryIntake.findMany({ where: { status: { in: ['CREATED', 'LINKED', 'BACKLOG', 'ORDER_REQUEST'] } }, orderBy: { id: 'desc' }, take: 300 });
   const ids = [...new Set(rows.map((r) => r.docketId).filter((x): x is number => !!x))];
   const dockets = ids.length ? await prisma.dockerPartyName.findMany({ where: { id: { in: ids } }, select: { id: true, docketNoQtnNo: true, createdAt: true } }) : [];
   const nos = dockets.map((d) => d.docketNoQtnNo).filter((x): x is string => !!x);
@@ -699,6 +726,8 @@ export async function enquiryTracker(): Promise<EnquiryRow[]> {
                     ? 'No item list – get BOQ, then approve'
                     : r.status === 'BACKLOG'
                     ? 'Backlog – no docket (approve to create)'
+                    : r.status === 'ORDER_REQUEST'
+                    ? `${r.error ?? 'Request on an open order – no new docket'} (approve only if it is a new enquiry)`
                     : 'Received';
     return {
       id: r.id,

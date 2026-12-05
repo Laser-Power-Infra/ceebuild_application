@@ -38,7 +38,7 @@ export function EnquiryActions({ id, status, outcome, codes = [] }: { id: number
   };
   return (
     <div className="flex flex-wrap gap-1">
-      {status === 'BACKLOG' && !outcome && (
+      {(status === 'BACKLOG' || status === 'ORDER_REQUEST') && !outcome && (
         <button
           className={btn}
           disabled={busy}
