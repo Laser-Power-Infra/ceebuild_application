@@ -7,7 +7,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { signOut } from 'next-auth/react';
 import { CF_AUTO_LOGIN_FLAG } from '@/components/CloudflareAutoLogin';
 import { ChevronDown, LogIn, LogOut, Menu, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
-import { NAV_GROUPS, type NavItem, type QuotationTab } from '@/lib/navigation';
+import { dedupeNav, NAV_GROUPS, type NavItem, type QuotationTab } from '@/lib/navigation';
 import { filterNavGroups, type HiddenRule } from '@/lib/moduleVisibility';
 
 export type { QuotationTab };
@@ -100,7 +100,11 @@ export function AppSidebar({
   const allGroups = filterNavGroups(NAV_GROUPS, hidden ?? fetchedHidden).map((g) => ({ ...g, items: g.items.filter(visible) })).filter((g) => g.items.length);
   // Role views (permissions.ts): e.g. Production sees Factory + Quality only; office staff see Orders first,
   // the other sections under "More sections" (opened automatically when the current page is in one).
-  const { main: mainGroups, more: moreGroups } = splitNavSections(user?.role, allGroups);
+  // A page shared by two sections shows once for a role that sees both (Admin) – Puja 05-12-2026.
+  const split = splitNavSections(user?.role, allGroups);
+  const deduped = dedupeNav([...split.main, ...split.more]);
+  const mainGroups = deduped.filter((g) => split.main.some((m) => m.key === g.key));
+  const moreGroups = deduped.filter((g) => split.more.some((m) => m.key === g.key));
   const moreOpen = showMore || moreGroups.some((g) => g.items.some(isActive));
   const groups = moreOpen ? [...mainGroups, ...moreGroups] : mainGroups;
 

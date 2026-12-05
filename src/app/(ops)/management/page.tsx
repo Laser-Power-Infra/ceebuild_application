@@ -11,7 +11,7 @@ import { WcTrendChart, wcPointsFromTable } from '@/modules/tmpl/ui/WcTrendChart'
 import { managementEmbeds, type MgmtEmbeds } from '@/modules/tmpl/server/mgmtEmbed';
 import { captureWcSnapshotForm } from '@/app/actions/tmpl';
 
-export const metadata = { title: 'Management · Ceebuild' };
+export const metadata = { title: 'MIS Dashboard · Ceebuild' };
 export const dynamic = 'force-dynamic';
 
 const pick = (d: MisData, key: string, label: string): Fig | null => d.sections.find((s) => s.key === key)?.figures.find((f) => f.label === label) ?? null;
@@ -60,7 +60,7 @@ export default async function Page() {
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
-          <h1 className="text-xl font-semibold text-slate-900">Management page</h1>
+          <h1 className="text-xl font-semibold text-slate-900">MIS Dashboard</h1>
           <p className="text-xs text-slate-700">
             Admin users only. {month} to date, live from Tally (tl_*) and the app&apos;s orders / production. A figure whose data is not loaded shows &quot;–&quot; with the reason – never an estimate.
             MIS: auto PDF on the 5th after the Tally sync; the month is then locked.

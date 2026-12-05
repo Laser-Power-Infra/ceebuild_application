@@ -7,7 +7,7 @@ import { TemplateHeader } from '@/components/ui/templateF';
 import { FACTORY_SCREENS } from '@/lib/ui/factoryScreens';
 import { LineWiseApproval } from '@/modules/tmpl/ui/LineWiseApproval';
 
-export const metadata = { title: 'Can start now from stock · Ceebuild' };
+export const metadata = { title: 'Start from Stock · Ceebuild' };
 export const dynamic = 'force-dynamic';
 
 const S = FACTORY_SCREENS['SAT-05'];

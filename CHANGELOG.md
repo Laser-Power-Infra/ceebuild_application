@@ -2,6 +2,52 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Six sidebar views, one design, sort / filter / view on every list, clearer page names
+
+- **Why (Puja 05-12-2026):**
+  - "ui k design ko thoda similarity pr lao na har section alag sa dikh rha h"; the model is the order page Overview / Production.
+  - Six views: Admin, Management, Purchase, Accounts, Marketing / Execution, Production.
+  - Pages two sections need are listed in both, but never duplicated for one user.
+  - "every segment to have sort view filters as and where applicable"
+  - Page naming suggestions, all applied.
+- **Sidebar** (`src/lib/navigation.ts`): six sections.
+  - Admin, Management, Purchase, Accounts, Sales & Execution (was "Marketing / Execution"), Production.
+  - Billing, credit control, packing lists, vendors, RM inward and quality registers appear in each section that needs them.
+  - A user who sees several sections (Admin) gets each page once (`dedupeNav`).
+  - Role views (`permissions.ts`):
+    - Production: Production only.
+    - User / Viewer: Sales & Execution + Management first.
+    - Accounts: Accounts.
+    - Purchase: Purchase.
+- **One design** (`src/components/ui/ds.tsx` tokens + components).
+  - Applied to the shared kits: stores, factory (templateF), office template table, accounts, finance and the hub CSS (`cb-ui.css`).
+  - The look: breadcrumb + semibold title, rounded white panels, grey table heads with roomy cells, segmented tabs, mini KPI tiles, blue buttons.
+- **Sort / filter / view on every list** (`src/components/hub/TableSort.tsx`, `src/lib/ui/tableTools.ts`):
+  - Click any column heading to sort (numbers, dates, text; blanks last). Click again to reverse.
+  - Above a list of 5+ rows, only what applies:
+    - From / To on its date column;
+    - a drop-down per column with a few repeating values;
+    - "Columns" to hide / show columns (remembered per page);
+    - "Clear filters" and an "n of m" count.
+  - Works together with the search box.
+  - Lists with their own tools (template tables, dockets grid, server tables) are left alone. Grouped tables (merged rows) are not sorted.
+- **Renamed pages** (sidebar + browser tab / heading):
+  - Purchase Desk, Indents & Stock, RM Purchase Plan, RM Inward
+  - MIS Dashboard, Management Review, Profitability
+  - Accounts Dashboard, Short Payments & Deductions, Receivables (Tally), Payment Plan, Payables (Tally), Job-work Bill Check, Order Cost Mapping, Tally Imports, Tally Coverage
+  - Sales Pipeline, Costing & Offers, Drawing & QAP Approvals, Vehicle Indents, Quality Registers
+  - Factory Summary, Stage-wise Production, Production Dashboard, Production Entries (list / Excel), Start from Stock, Offcut Stock, Drawing Validation, Requests to Admin, Lot Test Manual
+  - Admin Home, Audit Settings & Locks, Edit Log, Dropdown Lists, Setup Checklist, Legacy Planning Register, Assistant Settings
+- **No migration.**
+- **Test:**
+  - Log in as Production: only the Production section shows.
+  - As Admin: Billing shows once.
+  - On any list of 5+ rows:
+    - click a heading to sort;
+    - pick a status in a drop-down;
+    - hide a column, reload, and it stays hidden.
+  - Tests: `tests/tableTools.test.ts`, `tests/uxSimplify.test.ts`.
+
 ## 2026-12-05 – Stores: Excel import of receipts; found stock by production stage + bulk upload; templates with dropdowns
 
 - **Why (Puja 05-12-2026):**

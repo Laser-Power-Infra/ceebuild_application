@@ -63,11 +63,11 @@ export function PageHelp({ title, steps, notes }: { title: string; steps: string
  */
 export function TemplateHeader({ screen, title, sub, help, notes, children }: { screen?: string; title: string; sub?: ReactNode; help: string[]; notes?: string[]; children?: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-start gap-2">
+    <div className="flex flex-wrap items-start gap-4">
       <div className="min-w-0 flex-1">
-        <h1 className="flex flex-wrap items-center gap-2 text-lg font-bold text-slate-900">
+        <h1 className="flex flex-wrap items-center gap-2 text-xl font-semibold text-slate-900">
           {title}
-          {screen && <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-500">{screen}</span>}
+          {screen && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500">{screen}</span>}
         </h1>
         {sub && <div className="text-xs text-slate-600">{sub}</div>}
       </div>

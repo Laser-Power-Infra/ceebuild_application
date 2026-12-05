@@ -119,7 +119,7 @@ export function TemplateTable(p: TemplateTableProps) {
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder={p.searchPlaceholder ?? 'Search'}
-            className="h-8 w-full rounded-lg border border-slate-300 bg-white pl-7 pr-2 text-sm"
+            className="h-9 w-full rounded-lg border border-slate-300 bg-white pl-7 pr-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
             aria-label="Search the table"
           />
         </label>
@@ -139,23 +139,23 @@ export function TemplateTable(p: TemplateTableProps) {
         <span className="text-[11px] text-slate-500">
           {visible.length.toLocaleString('en-IN')} of {p.rows.length.toLocaleString('en-IN')}
         </span>
-        <button type="button" onClick={() => void exportXlsx()} className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+        <button type="button" onClick={() => void exportXlsx()} className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50">
           <Download className="h-3.5 w-3.5" /> Export Excel
         </button>
       </div>
-      <div className="overflow-auto rounded-lg border border-slate-200" style={{ maxHeight: p.maxHeight ?? '70vh' }}>
-        <table className={`min-w-full ${text}`}>
+      <div className="overflow-auto rounded-xl border border-slate-200 bg-white" style={{ maxHeight: p.maxHeight ?? '70vh' }}>
+        <table data-no-autosearch className={`min-w-full ${text}`}>
           <thead>
             <tr>
               {columns.map((c) => (
-                <th key={c.key} className={`sticky top-0 z-10 whitespace-nowrap border-b border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] font-semibold uppercase text-slate-600 ${align(c)}`}>
+                <th key={c.key} className={`sticky top-0 z-10 whitespace-nowrap border-b border-slate-200 bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-500 ${align(c)}`}>
                   <span className="inline-flex items-center gap-1">
                     {c.sort === false ? (
                       c.label
                     ) : (
                       <button
                         type="button"
-                        className="inline-flex items-center gap-0.5 uppercase hover:text-slate-900"
+                        className="inline-flex items-center gap-0.5 hover:text-slate-900"
                         onClick={() => setSort(sort.key !== c.key ? { key: c.key, dir: 'asc' } : sort.dir === 'asc' ? { key: c.key, dir: 'desc' } : { key: null, dir: 'asc' })}
                         title="Sort"
                       >
@@ -175,23 +175,23 @@ export function TemplateTable(p: TemplateTableProps) {
                   </span>
                 </th>
               ))}
-              {hasAction && <th className="sticky top-0 z-10 whitespace-nowrap border-b border-slate-200 bg-slate-50 px-2 py-1.5 text-right text-[11px] font-semibold uppercase text-slate-600">{p.actionLabel ?? 'Action'}</th>}
+              {hasAction && <th className="sticky top-0 z-10 whitespace-nowrap border-b border-slate-200 bg-slate-50 px-4 py-2 text-right text-xs font-semibold text-slate-500">{p.actionLabel ?? 'Action'}</th>}
             </tr>
           </thead>
           <tbody>
             {shown.map((r) => (
-              <tr key={r.id} className={`border-b border-slate-100 align-top ${TONE_ROW[r.tone ?? 'neutral']}`}>
+              <tr key={r.id} className={`border-t border-slate-100 align-top ${TONE_ROW[r.tone ?? 'neutral']}`}>
                 {columns.map((c) => (
-                  <td key={c.key} className={`px-2 py-1.5 ${align(c)}`}>
+                  <td key={c.key} className={`px-4 py-2 text-slate-700 ${align(c)}`}>
                     {r.cells && c.key in r.cells ? r.cells[c.key] : cellText(r.values[c.key]) || '–'}
                   </td>
                 ))}
-                {hasAction && <td className="whitespace-nowrap px-2 py-1.5 text-right">{r.action}</td>}
+                {hasAction && <td className="whitespace-nowrap px-4 py-2 text-right">{r.action}</td>}
               </tr>
             ))}
             {!shown.length && (
               <tr>
-                <td colSpan={columns.length + (hasAction ? 1 : 0)} className="px-2 py-6 text-center text-slate-500">
+                <td colSpan={columns.length + (hasAction ? 1 : 0)} className="px-4 py-6 text-center text-slate-500">
                   {p.empty ?? 'Nothing in this selection.'}
                 </td>
               </tr>

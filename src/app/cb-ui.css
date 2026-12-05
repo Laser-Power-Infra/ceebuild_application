@@ -269,8 +269,43 @@
 .cb .src-note{font-size:.72rem;color:var(--faint);margin:8px 0 0}
 
 /* Sortable headers (TableSort, user 04-12-2026) */
-.cb .tw th{cursor:pointer;user-select:none}
-.cb .tw th:hover{color:var(--accent)}
 .cb .cb-datefilter{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 6px;font-size:12px;color:var(--muted)}
 .cb .cb-datefilter input{border:1px solid var(--line);border-radius:6px;padding:2px 6px;font-size:12px}
 .cb .cb-datefilter button{border:1px solid var(--line);border-radius:6px;padding:2px 8px;background:#fff;font-size:12px}
+
+/* ---- Design-system alignment (Puja 05-12-2026: "ui k design ko similarity pr lao"; model = order page Overview /
+   Production, src/components/ui/ds.tsx). Same title, panels, tables, buttons and links as every Tailwind page.
+   Shell / sidebar colours per role stay as they are; only the screen content is aligned. */
+.cb{font-size:14px;color:#0f172a}
+.cb h1,.cb h2,.cb h3,.cb h4{font-family:inherit;font-weight:600;letter-spacing:0;color:#0f172a}
+.cb h2,.cb h3,.cb h4{font-size:.875rem}
+.cb .page-head{align-items:flex-start;margin-bottom:16px;gap:16px}
+.cb .page-head .eyebrow{font-size:12px;letter-spacing:0;text-transform:none;font-weight:700;color:#64748b}
+.cb .page-head h1{font-size:1.25rem;font-weight:600;margin-top:0}
+.cb .muted{color:#64748b}
+.cb .small{font-size:12px}
+.cb .grid{gap:16px}
+.cb .card{border:1px solid #e2e8f0;border-radius:12px;box-shadow:none;padding:16px}
+.cb .card-head{margin:-16px -16px 12px;padding:10px 16px;border-bottom:1px solid #f1f5f9}
+.cb .card h2,.cb .card h3{margin-bottom:0}
+.cb .msec,.cb .tw{border-color:#e2e8f0;border-radius:12px;background:#fff}
+.cb .primary{background:#2563eb;border-radius:8px;min-height:36px;padding:0 16px;font-size:14px;font-weight:600;box-shadow:0 1px 2px rgba(15,23,42,.06)}
+.cb .primary:hover{filter:none;background:#1d4ed8}
+.cb .primary.small{min-height:28px;padding:0 10px;font-size:12px;border-radius:6px}
+.cb .secondary{border:1px solid #cbd5e1;border-radius:8px;min-height:36px;padding:0 16px;font-size:14px;font-weight:600;color:#334155;background:#fff}
+.cb .secondary:hover{background:#f8fafc}
+.cb .secondary.small{min-height:28px;padding:0 10px;font-size:12px;border-radius:6px}
+.cb .lnk{color:#1d4ed8;border-bottom:0}
+.cb .lnk:hover{text-decoration:underline}
+.cb table{font-size:14px}
+.cb th{font-size:12px;text-transform:none;letter-spacing:0;color:#64748b;background:#f8fafc;padding:8px 16px;border-bottom:1px solid #e2e8f0;white-space:nowrap}
+.cb td{padding:8px 16px;border-bottom:1px solid #f1f5f9;color:#334155}
+.cb .tabs{border-bottom-color:#e2e8f0}
+.cb .tabs a,.cb .tabs button{padding:8px 16px;font-size:14px;color:#64748b;border-bottom-width:2px}
+.cb .tabs [aria-selected="true"]{color:#1d4ed8;border-bottom-color:#2563eb}
+.cb .chip{font-size:12px;font-weight:600}
+.cb .rule{border-radius:999px;border-color:#e2e8f0;background:#f8fafc}
+.cb .todo-row,.cb .ocard{border-color:#e2e8f0;border-radius:12px;box-shadow:none}
+.cb .pbar{height:4px;background:#f1f5f9}
+.cb .pbar i{background:#3b82f6}
+.cb input:not([type=checkbox]):not([type=radio]),.cb select,.cb textarea{border-radius:8px;border-color:#cbd5e1}

@@ -4,7 +4,7 @@ import { allRates } from '@/modules/costing/server/master';
 import { pickRate } from '@/lib/costing/calc';
 import { COST_HEADS, COST_HEAD_LABELS } from '@/lib/finance/backwardProfit';
 
-export const metadata = { title: 'Management review · Ceebuild' };
+export const metadata = { title: 'Management Review · Ceebuild' };
 export const dynamic = 'force-dynamic';
 
 // Management review (Puja 05-12-2026): Tally history of the last 2 years mapped backward – FY / monthly revenue,
@@ -154,7 +154,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
   return (
     <div className="space-y-3 p-3 text-slate-900">
       <div className="flex flex-wrap items-end gap-3">
-        <h1 className="text-lg font-bold">Management review – EBITDA, stock movement, order profit</h1>
+        <h1 className="text-lg font-bold">Management Review – EBITDA, stock movement, order profit</h1>
         <form className="flex items-end gap-2 text-xs">
           <label>From<br /><input type="date" name="from" defaultValue={from} className={field} /></label>
           <label>To<br /><input type="date" name="to" defaultValue={to} className={field} /></label>

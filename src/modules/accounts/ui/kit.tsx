@@ -1,13 +1,14 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { accountsFormAction } from '@/app/actions/accounts';
+import { ds, KpiTile } from '@/components/ui/ds';
 
 // Server-rendered building blocks of the Accounts pages (same look as the finance / RM pages).
 // Forms post to accountsFormAction with a hidden op + back; the result comes back as ?ok= / ?err=.
 
 export const rs = (n: number | null | undefined) => (n === null || n === undefined ? '–' : Math.round(n).toLocaleString('en-IN'));
 export const lakh = (n: number | null | undefined) => (n === null || n === undefined ? '–' : `${(n / 1e5).toLocaleString('en-IN', { maximumFractionDigits: 2 })} L`);
-export const fieldCls = 'rounded-md border border-slate-300 bg-white px-2 py-1 text-xs focus:border-blue-500 focus:outline-none';
+export const fieldCls = ds.field;
 
 export const ACCOUNTS_TABS = [
   { href: '/accounts', label: 'Dashboard' },
@@ -28,20 +29,20 @@ export const ACCOUNTS_TABS = [
 
 export function AccountsHeader({ title, sub, active, msg }: { title: string; sub: string; active: string; msg?: { ok?: string; err?: string } }) {
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-3">
       <div>
-        <h1 className="text-xl font-semibold tracking-tight text-slate-900">{title}</h1>
-        <p className="mt-0.5 text-[13px] text-slate-500">{sub}</p>
+        <h1 className={ds.h1}>{title}</h1>
+        <p className={ds.sub}>{sub}</p>
       </div>
-      <nav className="flex flex-wrap gap-2 text-xs">
+      <nav className={ds.chipRow}>
         {ACCOUNTS_TABS.map((t) => (
-          <Link key={t.href} href={t.href} className={`rounded-full border px-3 py-1 ${t.href === active ? 'border-blue-600 bg-blue-50 font-semibold text-blue-700' : 'border-slate-200 text-slate-600 hover:border-blue-300'}`}>
+          <Link key={t.href} href={t.href} className={t.href === active ? ds.chipOn : ds.chip}>
             {t.label}
           </Link>
         ))}
       </nav>
-      {msg?.err && <div className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-800">{msg.err}</div>}
-      {msg?.ok && <div className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">{msg.ok}</div>}
+      {msg?.err && <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm text-rose-800">{msg.err}</div>}
+      {msg?.ok && <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800">{msg.ok}</div>}
     </div>
   );
 }
@@ -50,7 +51,7 @@ export function Section({ id, title, actions, children, tone }: { id?: string; t
   const border = tone === 'red' ? 'border-rose-300' : tone === 'amber' ? 'border-amber-300' : 'border-slate-200';
   return (
     <section id={id} className={`rounded-xl border ${border} bg-white`}>
-      <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-4 py-3">
+      <div className={ds.panelHead}>
         <h3 className="text-sm font-semibold text-slate-900">{title}</h3>
         <div className="flex-1" />
         {actions}
@@ -63,28 +64,22 @@ export function Section({ id, title, actions, children, tone }: { id?: string; t
 export function Tbl({ head, children, empty }: { head: string[]; children: ReactNode; empty?: string | false }) {
   return (
     <div className="overflow-x-auto">
-      <table className="min-w-full text-xs">
+      <table className={ds.table}>
         <thead>
-          <tr className="border-b border-slate-100 text-left text-slate-500">{head.map((h, i) => <th key={`${h}${i}`} className="whitespace-nowrap px-2 py-1 font-semibold">{h}</th>)}</tr>
+          <tr className="bg-slate-50 text-left">{head.map((h, i) => <th key={`${h}${i}`} className={ds.th}>{h}</th>)}</tr>
         </thead>
-        <tbody className="divide-y divide-slate-50">{children}</tbody>
+        <tbody className="divide-y divide-slate-100">{children}</tbody>
       </table>
-      {empty && <p className="px-2 py-3 text-xs text-slate-500">{empty}</p>}
+      {empty && <p className="px-4 py-4 text-sm text-slate-500">{empty}</p>}
     </div>
   );
 }
-export const Td = ({ children, r, cls = '' }: { children?: ReactNode; r?: boolean; cls?: string }) => <td className={`whitespace-nowrap px-2 py-1 align-top ${r ? 'text-right tabular-nums' : ''} ${cls}`}>{children}</td>;
+export const Td = ({ children, r, cls = '' }: { children?: ReactNode; r?: boolean; cls?: string }) => <td className={`whitespace-nowrap px-4 py-2 align-top text-slate-700 ${r ? 'text-right tabular-nums' : ''} ${cls}`}>{children}</td>;
 
 export function Kpi({ label, value, sub, tone, href }: { label: string; value: ReactNode; sub?: ReactNode; tone?: 'red' | 'amber' | 'green'; href?: string }) {
-  const c = tone === 'red' ? 'border-rose-300 bg-rose-50' : tone === 'amber' ? 'border-amber-300 bg-amber-50' : tone === 'green' ? 'border-emerald-200 bg-emerald-50' : 'border-slate-200 bg-white';
-  const body = (
-    <div className={`rounded-xl border px-3 py-2 ${c}`}>
-      <div className="text-[11px] text-slate-500">{label}</div>
-      <div className="text-lg font-semibold tabular-nums text-slate-900">{value}</div>
-      {sub && <div className="text-[11px] text-slate-500">{sub}</div>}
-    </div>
-  );
-  return href ? <Link href={href}>{body}</Link> : body;
+  // Mini tile like every page (design system); the sub line goes to the hover text.
+  const txt = (x: ReactNode) => (typeof x === 'string' || typeof x === 'number' ? String(x) : '');
+  return <KpiTile label={label} value={value} tone={tone ?? 'neutral'} href={href} title={[label, txt(value), txt(sub)].filter(Boolean).join(' · ')} />;
 }
 
 export function Badge({ children, tone }: { children: ReactNode; tone?: 'red' | 'amber' | 'green' | 'blue' | 'grey' }) {
@@ -107,7 +102,7 @@ export function AForm({ op, back, children, canEdit = true, className = 'flex fl
 }
 export function F({ label, name, type = 'text', def, w = 'w-28', required, step, placeholder }: { label: string; name: string; type?: string; def?: string | number | null; w?: string; required?: boolean; step?: string; placeholder?: string }) {
   return (
-    <label className="flex flex-col gap-0.5 text-[11px] text-slate-600">
+    <label className={ds.label}>
       {label}
       <input name={name} type={type} defaultValue={def ?? undefined} required={required} step={step ?? (type === 'number' ? 'any' : undefined)} placeholder={placeholder} className={`${fieldCls} ${w}`} />
     </label>
@@ -115,7 +110,7 @@ export function F({ label, name, type = 'text', def, w = 'w-28', required, step,
 }
 export function Sel({ label, name, options, def, w = 'w-32' }: { label: string; name: string; options: readonly (string | [string, string])[]; def?: string | null; w?: string }) {
   return (
-    <label className="flex flex-col gap-0.5 text-[11px] text-slate-600">
+    <label className={ds.label}>
       {label}
       <select name={name} defaultValue={def ?? undefined} className={`${fieldCls} ${w}`}>
         {options.map((o) => {
@@ -129,12 +124,12 @@ export function Sel({ label, name, options, def, w = 'w-32' }: { label: string; 
 export const Hidden = ({ name, value }: { name: string; value: string | number }) => <input type="hidden" name={name} value={value} />;
 export function Submit({ children = 'Save', tone }: { children?: ReactNode; tone?: 'red' | 'green' }) {
   const c = tone === 'red' ? 'border-rose-300 text-rose-700 hover:bg-rose-50' : tone === 'green' ? 'border-emerald-400 bg-emerald-600 text-white hover:bg-emerald-700' : 'border-blue-600 bg-blue-600 text-white hover:bg-blue-700';
-  return <button type="submit" className={`rounded-md border px-3 py-1 text-xs font-semibold ${c}`}>{children}</button>;
+  return <button type="submit" className={`inline-flex h-9 items-center rounded-lg border px-4 text-sm font-semibold ${c}`}>{children}</button>;
 }
 /** Collapsible "add / edit" block. */
 export function Add({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <details className="mt-3 rounded-lg border border-dashed border-slate-300 px-3 py-2">
+    <details className="mt-3 rounded-xl border border-dashed border-slate-300 px-4 py-2.5">
       <summary className="cursor-pointer text-xs font-semibold text-blue-700">{label}</summary>
       <div className="mt-2">{children}</div>
     </details>

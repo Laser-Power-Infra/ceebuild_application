@@ -2,7 +2,7 @@ import { currentRole } from '@/lib/useCanEdit';
 import { DrawingValidationPage } from '@/modules/drawingValidation/ui/DrawingValidationPage';
 import { ValidationListPage } from '@/modules/drawingValidation/ui/ValidationListPage';
 
-export const metadata = { title: 'Drawing validation · Ceebuild' };
+export const metadata = { title: 'Drawing Validation · Ceebuild' };
 
 /**
  * Drawing validation (user 04-12-2026): opens on the list of drawings waiting for validation across all open orders;

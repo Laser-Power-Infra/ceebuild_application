@@ -7,7 +7,7 @@ import { paymentPlanView, threeWayMatch } from '@/modules/accounts/server/paymen
 import { AForm, AccountsHeader, Add, Badge, F, Hidden, Section, Sel, Submit, Tbl, Td, readSP, rs, type SP } from '@/modules/accounts/ui/kit';
 import { PayablesDetail } from '@/modules/accounts/ui/PayablesDetail';
 
-export const metadata = { title: 'Payables & payment plan · Accounts' };
+export const metadata = { title: 'Payment Plan · Accounts' };
 export const dynamic = 'force-dynamic';
 
 const twTone = (s: string | null) => (!s ? 'grey' : PAYABLE_STATUSES.has(s as ThreeWayStatus) ? 'green' : 'red');
@@ -25,7 +25,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
   const mismatches = tw.rows.filter((r) => !PAYABLE_STATUSES.has(r.status));
   return (
     <div className="flex flex-col gap-4">
-      <AccountsHeader title="Payables & weekly payment plan" sub={`Three-way match PO ↔ GRN ↔ bill, then the week's payments – prepared by Accounts, approved by ${v.approver} (maker-checker: the preparer cannot approve).`} active="/accounts/payments" msg={msg} />
+      <AccountsHeader title="Payment Plan (weekly)" sub={`Three-way match PO ↔ GRN ↔ bill, then the week's payments – prepared by Accounts, approved by ${v.approver} (maker-checker: the preparer cannot approve).`} active="/accounts/payments" msg={msg} />
 
       <Section
         title={`Payment plan – week ${v.weekStart} to ${v.weekEnd}`}

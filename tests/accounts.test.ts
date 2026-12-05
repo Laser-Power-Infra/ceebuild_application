@@ -150,7 +150,7 @@ test('Accounts role: own login view, money + billing, edits the Accounts area, n
   for (const cap of ['money.view', 'billing.view', 'billing.edit', 'accounts.edit'] as const) assert.ok(can('Accounts', cap), cap);
   for (const cap of ['accounts.approve', 'production.edit', 'orders.edit', 'settings.edit', 'users.manage'] as const) assert.ok(!can('Accounts', cap), cap);
   assert.ok(!can('Production', 'accounts.edit') && !can('Viewer', 'accounts.edit'));
-  assert.deepEqual(navSectionsFor('Accounts').sections, ['orders', 'admin']);
+  assert.deepEqual(navSectionsFor('Accounts').sections, ['accounts']);
   assert.equal(pathCapability('/accounts/banking'), 'billing.view');
   assert.ok('accounts.approve' in CAPABILITIES);
 });

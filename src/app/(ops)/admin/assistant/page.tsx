@@ -1,7 +1,7 @@
 import { currentRole } from '@/lib/useCanEdit';
 import { AssistantAdminPage } from '@/modules/assistant/ui/AssistantAdminPage';
 
-export const metadata = { title: 'Ask Ceebuild – Admin · Ceebuild' };
+export const metadata = { title: 'Assistant Settings · Ceebuild' };
 export const dynamic = 'force-dynamic';
 
 export default async function Page({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {

@@ -18,7 +18,7 @@ export function FlagBadge({ flag }: { flag: VaFlag | null }) {
 export function Missing({ reports, extra }: { reports: string[]; extra?: string[] }) {
   if (!reports.length && !extra?.length) return null;
   return (
-    <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+    <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-900">
       {reports.length > 0 && <div>Tally {reports.join(', ')} not loaded – those figures show “–” (load them with scripts/tally_import.ts or the n8n daily sync).</div>}
       {extra?.map((e) => <div key={e}>{e}</div>)}
     </div>
@@ -37,10 +37,10 @@ export function Money({ value, note, href }: { value: number | null; note?: stri
 
 export function Table({ head, children }: { head: string[]; children: ReactNode }) {
   return (
-    <div className="overflow-x-auto">
-      <table className="min-w-full text-xs">
+    <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+      <table className="min-w-full text-sm">
         <thead>
-          <tr className="text-left text-slate-500">{head.map((h) => <th key={h} className="whitespace-nowrap px-2 py-1 font-semibold">{h}</th>)}</tr>
+          <tr className="bg-slate-50 text-left">{head.map((h) => <th key={h} className="whitespace-nowrap px-4 py-2 text-xs font-semibold text-slate-500">{h}</th>)}</tr>
         </thead>
         <tbody>{children}</tbody>
       </table>
@@ -59,14 +59,14 @@ export const FINANCE_TABS = [
 
 export function FinanceHeader({ title, sub, active }: { title: string; sub: string; active: string }) {
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-3">
       <div>
-        <h1 className="text-xl font-semibold tracking-tight text-slate-900">{title}</h1>
-        <p className="mt-0.5 text-[13px] text-slate-500">{sub}</p>
+        <h1 className="text-xl font-semibold text-slate-900">{title}</h1>
+        <p className="text-xs text-slate-600">{sub}</p>
       </div>
-      <nav className="flex gap-2 text-xs">
+      <nav className="flex flex-wrap items-center gap-1">
         {FINANCE_TABS.map((t) => (
-          <Link key={t.href} href={t.href} className={`rounded-full border px-3 py-1 ${t.href === active ? 'border-blue-600 bg-blue-50 font-semibold text-blue-700' : 'border-slate-200 text-slate-600 hover:border-blue-300'}`}>
+          <Link key={t.href} href={t.href} className={t.href === active ? 'rounded-full bg-slate-800 px-3 py-1 text-xs font-semibold text-white' : 'rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-200'}>
             {t.label}
           </Link>
         ))}

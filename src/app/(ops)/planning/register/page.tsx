@@ -2,7 +2,7 @@ import { getRegisterForPo, listRegisterPos } from '@/modules/register/server/que
 import { RegisterView, registerTitle } from '@/modules/register/ui/RegisterView';
 import { poLabel } from '@/lib/register/transform';
 
-export const metadata = { title: 'Planning register · Ceebuild' };
+export const metadata = { title: 'Legacy Planning Register · Ceebuild' };
 
 // The migrated planning register by PO: also the POs / planning refs with no order in the app.
 export default async function Page({ searchParams }: { searchParams: Promise<{ po?: string }> }) {
@@ -15,7 +15,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ p
   return (
     <div className="flex flex-col gap-4">
       <div>
-        <h1 className="text-xl font-semibold text-slate-900">Planning register (migrated)</h1>
+        <h1 className="text-xl font-semibold text-slate-900">Legacy Planning Register</h1>
         <p className="text-xs text-slate-500">
           Samrat&apos;s &quot;CEEBUILD ORDER TO EXECUTION&quot; register, snapshot 28-11-2026, by PO. Read-only: the sheet is retired and new entries are made in the app.
         </p>

@@ -4,7 +4,7 @@ import { pageRequires } from '@/lib/useCanEdit';
 import { billMatchView } from '@/modules/accounts/server/billMatch';
 import { AForm, AccountsHeader, Badge, F, Hidden, Kpi, Section, Sel, Submit, Tbl, Td, readSP, rs, type SP } from '@/modules/accounts/ui/kit';
 
-export const metadata = { title: 'Galvaniser & job-work bills · Accounts' };
+export const metadata = { title: 'Job-work Bill Check · Accounts' };
 export const dynamic = 'force-dynamic';
 
 const BACK = '/accounts/bill-match';
@@ -28,7 +28,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
   return (
     <div className="flex flex-col gap-4">
       <AccountsHeader
-        title="Galvaniser & job-work bills"
+        title="Job-work Bill Check (galvaniser / job work)"
         sub={`Every Tally T06 bill matched to its challans: galvaniser = challan (black sent) / received (lot links) / bill, on ${v.basis === 'BLACK' ? 'black' : 'galvanised'} weight${v.basisPending ? ' (basis pending from Puja)' : ''}; pick-up above norm and shortages are deducted. Job work = challan out / in (pieces back OK). Tolerance qty ${v.tol.qtyPct} %, rate ${v.tol.ratePct} %.`}
         active={BACK}
         msg={msg}

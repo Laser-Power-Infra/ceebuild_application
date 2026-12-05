@@ -8,7 +8,7 @@ import { isVaultOwner } from '@/modules/admin/server/settings';
 import { prisma } from '@/lib/prisma';
 import { filterLinks, hiddenRules } from '@/lib/moduleVisibility';
 
-export const metadata = { title: 'Admin panel · Ceebuild' };
+export const metadata = { title: 'Admin Home · Ceebuild' };
 export const dynamic = 'force-dynamic';
 
 /** Admin / master panel: the single index of every master and register (spec 7C / 7D). */
@@ -24,7 +24,7 @@ export default async function AdminIndexPage() {
   return (
     <div className="flex flex-col gap-4">
       <div>
-        <h1 className="text-xl font-semibold text-slate-900">Admin index – masters & registers</h1>
+        <h1 className="text-xl font-semibold text-slate-900">Admin Home – masters & registers</h1>
         <p className="text-xs text-slate-500">The one place for every master and register. Grey &quot;coming&quot; entries are not built yet.</p>
       </div>
       {pending.length > 0 && (

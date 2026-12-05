@@ -8,7 +8,7 @@ import { TemplateHeader } from '@/components/ui/templateF';
 import { FACTORY_SCREENS } from '@/lib/ui/factoryScreens';
 import { QapStageChecks } from '@/modules/qa/ui/QapStageChecks';
 
-export const metadata = { title: 'Production – plan a stage · Ceebuild' };
+export const metadata = { title: 'Stage-wise Production · Ceebuild' };
 export const dynamic = 'force-dynamic';
 
 const S = FACTORY_SCREENS['SAT-02'];

@@ -5,7 +5,7 @@ import { OPENING_HEAD_LABEL } from '@/lib/accounts/orderMapping';
 import { openingCostView, voucherTagView } from '@/modules/accounts/server/mapping';
 import { AForm, AccountsHeader, Add, Badge, F, Hidden, Kpi, Section, Submit, Tbl, Td, readSP, rs, type SP } from '@/modules/accounts/ui/kit';
 
-export const metadata = { title: 'Order cost mapping · Accounts' };
+export const metadata = { title: 'Order Cost Mapping · Accounts' };
 export const dynamic = 'force-dynamic';
 
 const BACK = '/accounts/mapping';
@@ -31,7 +31,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
   return (
     <div className="flex flex-col gap-4">
       <AccountsHeader
-        title="Order cost mapping"
+        title="Order Cost Mapping"
         sub={`Opening cost as on ${oc.asOn} for every open order (app cost items before that date: indent → PO → inward, galvanising lots, contractor work, freight), the Tally cost centre per order, and vouchers from ${oc.tagFrom} tagged / split to orders. The app keeps its own mapping regardless of Tally.`}
         active={BACK}
         msg={msg}

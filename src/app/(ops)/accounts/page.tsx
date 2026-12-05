@@ -7,7 +7,7 @@ import { TemplateTable } from '@/components/ui/template/TemplateTable';
 import { fmtLakh as lakh } from '@/lib/ui/template';
 import { ACC_STRIP, ACC_TABS, accStripKey } from '@/lib/ui/officeTemplates';
 
-export const metadata = { title: 'Accounts · Ceebuild' };
+export const metadata = { title: 'Accounts Dashboard · Ceebuild' };
 export const dynamic = 'force-dynamic';
 
 const KIND_TONE: Record<string, 'red' | 'amber' | 'blue' | 'grey' | 'green'> = { STATUTORY: 'blue', LICENCE: 'amber', INSURANCE: 'amber', BANK: 'blue', FOLLOW_UP: 'amber', PAYMENT_PLAN: 'green', LOAN: 'grey', TO_BILL: 'red', MSME: 'amber', STOCK_STATEMENT: 'blue', LIMIT_RENEWAL: 'blue', ITC04: 'amber', RECEIVABLE: 'green', HOLD: 'grey' };
@@ -21,7 +21,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
   const cashTone = d.cash.minCash === null ? undefined : d.cash.redWeeks.length ? 'red' : 'green';
   return (
     <div className="flex flex-col gap-4">
-      <AccountsHeader title="Accounts dashboard" sub="Due dates, to-bill, receivables, payables, banking and statutory in one place. Tally is the book of record – the app reads Tally exports, never connects to Tally." active="/accounts" msg={msg} />
+      <AccountsHeader title="Accounts Dashboard" sub="Due dates, to-bill, receivables, payables, banking and statutory in one place. Tally is the book of record – the app reads Tally exports, never connects to Tally." active="/accounts" msg={msg} />
 
       <nav className="flex flex-wrap gap-2 text-xs" aria-label="Accounts tabs">
         {ACC_TABS.map((t) => (

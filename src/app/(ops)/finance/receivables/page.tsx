@@ -2,7 +2,7 @@ import { pageRequires } from '@/lib/useCanEdit';
 import { ReceivablesPage } from '@/modules/finance/ui/OutstandingPages';
 import { TallyOrderBillingCard } from '@/modules/finance/ui/TallyCards';
 
-export const metadata = { title: 'Receivables · Ceebuild' };
+export const metadata = { title: 'Receivables (Tally) · Ceebuild' };
 export const dynamic = 'force-dynamic';
 
 export default async function Page() {

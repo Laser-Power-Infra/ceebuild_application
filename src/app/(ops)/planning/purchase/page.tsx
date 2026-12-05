@@ -4,7 +4,7 @@ import { PurchasePage } from '@/modules/orderExec/ui/Pages';
 import { TallyPoOutstandingCard } from '@/modules/finance/ui/TallyCards';
 import { PurchaseExtras } from '@/modules/purchaseExtras/ui/PurchaseExtras';
 
-export const metadata = { title: 'Purchase · Ceebuild' };
+export const metadata = { title: 'RM Purchase Plan · Ceebuild' };
 export const dynamic = 'force-dynamic';
 
 export default async function Page() {

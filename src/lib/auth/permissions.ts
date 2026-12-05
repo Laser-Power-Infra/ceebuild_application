@@ -165,6 +165,13 @@ export const canEditRegister = (role: string | null | undefined, key: string) =>
 const ORDER_TAB_CAPS: Record<string, Capability> = {
   po: 'po.view',
   billing: 'billing.view',
+  // Copies of shared pages in a second section (six views, 05-12-2026) carry the same capability.
+  'acc-billing': 'billing.view',
+  'acc-credit-control': 'billing.view',
+  'admin-vendors': 'vendors.view',
+  'purchase-rm-inward': 'receipt.view',
+  'exec-quality-registers': 'registers.view',
+  'purchase-stock': 'stock.view',
   quotation: 'dockets.view',
   financial: 'money.view', // Overview → Financial status (cost, profit, LD exposure)
   ldcredit: 'money.view', // Dispatch & Billing → LD & credit
@@ -277,14 +284,15 @@ export const canSeeNav = (role: string | null | undefined, key: string) => (NAV_
 //    sections stay one click away under "More sections" (nothing they could open before is taken away).
 //  - Admin (Puja runs Ceebuild single-handed, msg 10): every section, open.
 export type RoleView = { sections: string[] | null; strict: boolean };
+// Six views (Puja 05-12-2026): admin, mgt, purchase, accounts, execution (marketing / execution), production.
 const ROLE_VIEWS: Record<string, RoleView> = {
-  Production: { sections: ['factory', 'quality'], strict: true },
-  User: { sections: ['home', 'orders'], strict: false },
-  Viewer: { sections: ['home', 'orders'], strict: false },
-  // Accounts (02-12-2026): Orders (billing + the Accounts area) first, the rest under "More sections".
-  Accounts: { sections: ['orders', 'admin'], strict: false },
-  // Purchase (05-12-2026): its own section only (the hub rail shows just Purchase).
-  Purchase: { sections: [], strict: true },
+  Production: { sections: ['production'], strict: true },
+  User: { sections: ['execution', 'mgt'], strict: false },
+  Viewer: { sections: ['execution', 'mgt'], strict: false },
+  // Accounts (02-12-2026): the Accounts view first, the rest under "More sections".
+  Accounts: { sections: ['accounts'], strict: false },
+  // Purchase (05-12-2026): its own section only.
+  Purchase: { sections: ['purchase'], strict: true },
 };
 /** Sidebar sections (NavGroup.key) `role` works in; sections null = all. */
 export function navSectionsFor(role: string | null | undefined): RoleView {

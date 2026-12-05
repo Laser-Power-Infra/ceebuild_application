@@ -154,9 +154,10 @@ test('approval requests: machine capacity and instrument add need no order', () 
   assert.ok(requestSummary('MACHINE_CAPACITY', { machine: 'CR-1', band: 'ISA 25–65 mm', capacity: '4000 kg/shift' }).includes('CR-1'));
 });
 
-test('factory floor pages sit in the Factory section; settings Admin only', () => {
-  const f = NAV_GROUPS.find((g) => g.key === 'factory')!;
-  for (const k of ['factory-hourly', 'factory-capacity', 'factory-dimension', 'factory-maintenance', 'factory-lab', 'factory-manual', 'factory-settings']) assert.ok(f.items.some((i) => i.key === k), k);
+test('factory floor pages sit in the Production section (settings under Admin, Admin only)', () => {
+  const f = NAV_GROUPS.find((g) => g.key === 'production')!;
+  assert.ok(NAV_GROUPS.find((g) => g.key === 'admin')!.items.some((i) => i.key === 'factory-settings'));
+  for (const k of ['factory-hourly', 'factory-capacity', 'factory-dimension', 'factory-maintenance', 'factory-lab', 'factory-manual']) assert.ok(f.items.some((i) => i.key === k), k);
   assert.ok(canSeeNav('Production', 'factory-hourly'));
   assert.ok(!canSeeNav('Production', 'factory-settings'));
 });

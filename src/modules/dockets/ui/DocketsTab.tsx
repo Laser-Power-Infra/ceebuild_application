@@ -539,7 +539,7 @@ export const DocketsTab = memo(function DocketsTab(props: DocketsTabProps) {
         onBlur={hideTip}
         className="min-h-0 w-full min-w-0 flex-1 overflow-auto overscroll-contain outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-blue-500"
       >
-        <table ref={tableRef} className="border-separate border-spacing-0 text-left text-xs" style={{ tableLayout: 'fixed', width: tableWidth }}>
+        <table ref={tableRef} data-no-autosearch className="border-separate border-spacing-0 text-left text-xs" style={{ tableLayout: 'fixed', width: tableWidth }}>
           <colgroup>
             {layout.cols.map((c) => (
               <col key={c.key} data-key={c.key} style={{ width: layout.width(c) }} />

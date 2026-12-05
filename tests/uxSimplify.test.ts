@@ -5,11 +5,22 @@ import { can, canSeeNav, navSectionsFor, ordersScopeFor, pageInRoleView, splitNa
 import { ORDER_GROUPS, filterRows, nextAction, splitSections, type OrderSectionDef } from '../src/lib/orders/orderLayout';
 import { buildAskPrompt, cleanText, scrubMoney, speakable } from '../src/lib/ai/askAbout';
 
-test('sidebar has the 6 sections in order', () => {
+test('sidebar has the 6 views in order (Puja 05-12-2026)', () => {
   assert.deepEqual(
     NAV_GROUPS.map((g) => g.label),
-    ['Home', 'Enquiries & Offers', 'Orders', 'Factory', 'Quality', 'Masters & Admin'],
+    ['Admin', 'Management', 'Purchase', 'Accounts', 'Sales & Execution', 'Production'],
   );
+});
+
+test('a page shared by two sections shows once for a role that sees both', async () => {
+  const { dedupeNav } = await import('../src/lib/navigation');
+  const all = dedupeNav(NAV_GROUPS);
+  const hrefs = all.flatMap((g) => g.items.map((i) => i.href));
+  assert.equal(new Set(hrefs).size, hrefs.length);
+  assert.equal(all.find((g) => g.key === 'accounts')!.items.filter((i) => i.href === '/billing').length, 1);
+  assert.ok(!all.find((g) => g.key === 'execution')!.items.some((i) => i.href === '/billing'), 'billing once (first section)');
+  // Each section alone still lists its shared pages.
+  assert.ok(NAV_GROUPS.find((g) => g.key === 'execution')!.items.some((i) => i.href === '/billing'));
 });
 
 test('every screen linked before the simplification is still in the sidebar', () => {
@@ -26,20 +37,21 @@ test('every screen linked before the simplification is still in the sidebar', ()
   assert.equal(new Set(keys).size, keys.length, 'nav keys unique');
 });
 
-test('legacy, admin and finance pages sit under Masters & Admin', () => {
-  const admin = NAV_GROUPS.find((g) => g.key === 'admin')!;
-  for (const k of ['legacy', 'legacy-files', 'planning-register', 'logs', 'master', 'finance-profit', 'finance-tally'])
-    assert.ok(admin.items.some((i) => i.key === k), k);
+test('legacy / masters under Admin, finance under Management and Accounts', () => {
+  const g = (k: string) => NAV_GROUPS.find((x) => x.key === k)!;
+  for (const k of ['legacy', 'legacy-files', 'planning-register', 'logs', 'master']) assert.ok(g('admin').items.some((i) => i.key === k), k);
+  assert.ok(g('mgt').items.some((i) => i.key === 'finance-profit'));
+  assert.ok(g('accounts').items.some((i) => i.key === 'finance-tally'));
 });
 
 test('Production sees only Factory and Quality, strict; office staff see Orders first; Admin all', () => {
   const { main, more } = splitNavSections('Production', NAV_GROUPS);
-  assert.deepEqual(main.map((g) => g.key), ['factory', 'quality']);
+  assert.deepEqual(main.map((g) => g.key), ['production']);
   assert.deepEqual(more, []);
   const office = splitNavSections('User', NAV_GROUPS);
-  assert.deepEqual(office.main.map((g) => g.key), ['home', 'orders']);
+  assert.deepEqual(office.main.map((g) => g.key), ['mgt', 'execution']);
   assert.equal(office.main.length + office.more.length, NAV_GROUPS.length);
-  assert.ok(office.main.find((g) => g.key === 'orders')!.items.some((i) => i.href === '/execution'), 'dispatch in Orders');
+  assert.ok(office.main.find((g) => g.key === 'execution')!.items.some((i) => i.href === '/execution'), 'dispatch in Sales & Execution');
   assert.equal(splitNavSections('Admin', NAV_GROUPS).main.length, NAV_GROUPS.length);
   assert.equal(navSectionsFor(null).sections, null);
 });

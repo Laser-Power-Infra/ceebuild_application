@@ -3,7 +3,7 @@ import { can } from '@/lib/auth/permissions';
 import { growthHome } from '@/modules/growth/server/home';
 import { GrowthHeader, Pending, Tile, pctTxt, rs } from '@/modules/growth/ui/parts';
 
-export const metadata = { title: 'Growth · Ceebuild' };
+export const metadata = { title: 'Sales Pipeline · Ceebuild' };
 export const dynamic = 'force-dynamic';
 
 /** Growth home (Puja 01-12-2026, 7D): horizontal tiles, each opens its list. */
@@ -14,7 +14,7 @@ export default async function Page() {
   const f = h.funnel;
   return (
     <div className="flex flex-col gap-4">
-      <GrowthHeader title="Growth" active="/growth">
+      <GrowthHeader title="Sales Pipeline" active="/growth">
         On top of Enquiries and the master production plan. Ceebuild quotes only to EPCs and Laser (no direct tendering). Each tile opens its list.
       </GrowthHeader>
       <div className="flex gap-3 overflow-x-auto pb-2">

@@ -16,7 +16,7 @@ import { inr, mt, shortDate } from '@/lib/ui/format';
 import { SectionIcon } from '@/components/hub/Icon';
 import { Screen, PageHead, Primary, Card, Chip, Tbl, Lnk, RuleTag, Mod, type Status } from '@/components/hub/ui';
 
-export const metadata = { title: 'Purchase & stock · Ceebuild' };
+export const metadata = { title: 'Indents & Stock · Ceebuild' };
 export const dynamic = 'force-dynamic';
 
 const safe = <T,>(p: Promise<T>, fb: T) => p.catch((e) => { console.error('[purchase]', e); return fb; });

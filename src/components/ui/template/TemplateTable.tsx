@@ -80,13 +80,13 @@ export function TemplateTable({
           onChange={(e) => setQ(e.target.value)}
           placeholder="Search"
           aria-label="Search the table"
-          className="w-full rounded-md border border-slate-300 px-2 py-1 text-xs sm:w-56"
+          className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 sm:w-64"
         />
         <button
           type="button"
           onClick={() => setShowFilters((x) => !x)}
           aria-expanded={showFilters}
-          className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs font-semibold ${showFilters || Object.values(filters).some(Boolean) ? 'border-blue-400 bg-blue-50 text-blue-800' : 'border-slate-300 bg-white text-slate-700'}`}
+          className={`inline-flex h-9 items-center gap-1 rounded-lg border px-3 text-xs font-semibold ${showFilters || Object.values(filters).some(Boolean) ? 'border-blue-400 bg-blue-50 text-blue-800' : 'border-slate-300 bg-white text-slate-700'}`}
         >
           <Filter className="h-3 w-3" /> Column filters
         </button>
@@ -101,18 +101,18 @@ export function TemplateTable({
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {toolbar}
           {exportName && (
-            <button type="button" onClick={() => void exportExcel()} className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+            <button type="button" onClick={() => void exportExcel()} className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50">
               <Download className="h-3 w-3" /> Export Excel
             </button>
           )}
         </div>
       </div>
-      <div className="overflow-auto rounded-lg border border-slate-200 bg-white" style={{ maxHeight }}>
-        <table className="min-w-full text-xs">
+      <div className="overflow-auto rounded-xl border border-slate-200 bg-white" style={{ maxHeight }}>
+        <table data-no-autosearch className="min-w-full text-sm">
           <thead className="sticky top-0 z-10 bg-slate-50 shadow-[0_1px_0_0_#e2e8f0]">
             <tr>
               {columns.map((c) => (
-                <th key={c.key} className={`whitespace-nowrap px-2 py-1.5 font-semibold text-slate-600 ${c.align === 'right' ? 'text-right' : 'text-left'}`}>
+                <th key={c.key} className={`whitespace-nowrap px-4 py-2 text-xs font-semibold text-slate-500 ${c.align === 'right' ? 'text-right' : 'text-left'}`}>
                   {c.sort === false ? (
                     c.label
                   ) : (
@@ -123,12 +123,12 @@ export function TemplateTable({
                   )}
                 </th>
               ))}
-              {hasAction && <th className="px-2 py-1.5 text-left font-semibold text-slate-600">{actionLabel}</th>}
+              {hasAction && <th className="px-4 py-2 text-left text-xs font-semibold text-slate-500">{actionLabel}</th>}
             </tr>
             {showFilters && (
               <tr>
                 {columns.map((c) => (
-                  <th key={c.key} className="px-2 pb-1.5 font-normal">
+                  <th key={c.key} className="px-4 pb-2 font-normal">
                     {c.filter === false ? null : c.filter === 'select' ? (
                       <select className="w-full min-w-20 rounded border border-slate-300 px-1 py-0.5 text-[11px]" value={filters[c.key] ?? ''} onChange={(e) => setFilters({ ...filters, [c.key]: e.target.value })} aria-label={`Filter ${c.label}`}>
                         <option value="">All</option>
@@ -150,7 +150,7 @@ export function TemplateTable({
           <tbody>
             {shown.length === 0 && (
               <tr>
-                <td colSpan={columns.length + (hasAction ? 1 : 0)} className="px-3 py-6 text-center text-slate-500">
+                <td colSpan={columns.length + (hasAction ? 1 : 0)} className="px-4 py-6 text-center text-slate-500">
                   {rows.length === 0 ? empty : 'No row matches the search / filters.'}
                 </td>
               </tr>
@@ -158,11 +158,11 @@ export function TemplateTable({
             {shown.map((r) => (
               <tr key={r.key} id={r.id} className={`border-t border-slate-100 align-top ${ROW_TONE[r.tone ?? 'grey']}`}>
                 {columns.map((c) => (
-                  <td key={c.key} className={`px-2 py-1.5 text-slate-700 ${c.align === 'right' ? 'text-right tabular-nums' : ''}`}>
+                  <td key={c.key} className={`px-4 py-2 text-slate-700 ${c.align === 'right' ? 'text-right tabular-nums' : ''}`}>
                     {r.cells?.[c.key] ?? (r.values[c.key] === null || r.values[c.key] === undefined || r.values[c.key] === '' ? '–' : String(r.values[c.key]))}
                   </td>
                 ))}
-                {hasAction && <td className="px-2 py-1.5">{r.action}</td>}
+                {hasAction && <td className="px-4 py-2">{r.action}</td>}
               </tr>
             ))}
           </tbody>

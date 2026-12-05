@@ -20,7 +20,7 @@ const RULES = [
   'Open-market purchase: tick "Open market" on the receipt – NABL TC to be arranged and attached to the order.',
 ];
 
-export const metadata = { title: 'RM inward · Ceebuild' };
+export const metadata = { title: 'RM Inward · Ceebuild' };
 export const dynamic = 'force-dynamic';
 
 // RM inward (Puja 01-12-2026, spec 7B): vendor -> open PO -> section / length rows. No rejection at the factory

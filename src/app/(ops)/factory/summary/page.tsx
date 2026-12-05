@@ -9,7 +9,7 @@ import { SummaryPage } from '@/modules/satya/ui/SummaryPage';
 import { TemplateHeader } from '@/components/ui/templateF';
 import { FACTORY_SCREENS } from '@/lib/ui/factoryScreens';
 
-export const metadata = { title: 'Summary · Factory · Ceebuild' };
+export const metadata = { title: 'Factory Summary · Ceebuild' };
 export const dynamic = 'force-dynamic';
 
 const S = FACTORY_SCREENS['SAT-01'];
