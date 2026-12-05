@@ -2,6 +2,25 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Contractor master, rate chart and last bills loader
+
+- **Loader (Puja's mail to Minmoy 05-12-2026):** `scripts/contractor_load.ts <file.json>` with the JSON attached to that mail (`ceebuild_contractor_master_and_rates.json`). The file holds PAN / GSTIN / phones, so it is NOT in the repo: copy it to the server for the run. Planning logic and rules in `src/lib/vendor/contractorFile.ts`. Dry run by default: writes nothing and makes the reconciliation report `reports/contractor-load-<date>.xlsx` (Summary, Parties, Workers, Rates, Bills, Issues).
+- **What it loads:**
+  - **Contractors → vendor master (`party_master`):** matched by GSTIN, else by name / alias. The existing vendor code is kept, else a new V-nnnn. Maa Bhagabati = FAB_CONTRACTOR; Shree Krishna = LOADING_CONTRACTOR, kept out of the fabrication labour cost. All name spellings are stored as aliases. Bank name, branch and IFSC, the billing rules (incl. BR-02 kanta difference at Rs 1.60/kg), GST and compliance status go in the vendor remarks.
+  - **Workers → `contractor_workers`:** 17 (role and phone in the remarks).
+  - **Rates → `vendor_rate_contracts`:**
+    - Only LOAD rows: 17 of 19. RT-008 and RT-015 (40 NB tube drilling Rs 16 / Rs 100) wait for confirmation (OI-01).
+    - RT-005, -006, -011, -013 and -016 carry "TO CONFIRM" in the remarks.
+    - Only RT-001 (plain fabrication, Rs 1.60/kg) is the general per-kg labour rate used by the finance labour cost. Item rates load as KG_ITEM / PCS_ITEM and are never added together or picked by mark name until Satya confirms the mark-to-rate split (OI-03 / OI-12). Loading / unloading rates are per MT.
+    - The chart has no dates (OI-09), so rates run from the earliest bill period in the file (01-09-2026). Pass `--effective-from YYYY-MM-DD` to use another date.
+    - A changed rate on re-run closes the old line the day before and opens a new one.
+  - **Bills → `acc_contractor_bills`:** 4 bills, as reference history only, not new payables. Status "approved" (already passed); the bill lines are in the remarks.
+  - **Never loaded:** bank account numbers (vendor master maker-checker step only).
+- Every insert / change is written to `edit_logs`; re-running keeps what is already there. No DB schema change.
+- How to run on the server (after a DB backup for the apply):
+  - Dry run: `node --env-file=.env --conditions=react-server --import tsx scripts/contractor_load.ts /path/to/ceebuild_contractor_master_and_rates.json`
+  - Check the report, then re-run with `--apply`.
+
 ## 2026-12-05 – Order BOM -> indent continues by itself when MC and the approved drawing arrive
 
 - **Why (KESCo fencing):** the order was put on hold at PO confirm (drawing approval / MC pending). The later mails only updated the order's checklist, so the BOM → indent job never ran again.
