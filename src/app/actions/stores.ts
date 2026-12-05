@@ -529,9 +529,16 @@ export async function readAllTcsForm(fd: FormData) {
 /** Factory manager: close / short-close / reopen-for-rework an order – an approval request to management (user 05-12-2026). */
 export async function orderCloseRequestForm(fd: FormData) {
   await run(fd, rolesWith('stock.edit'), async (u, i) => {
-    const { createApprovalRequest } = await import('@/modules/approvalRequests/server');
-    await createApprovalRequest({ type: 'ORDER_CLOSE', orderId: id(i.orderId), reason: String(i.note ?? ''), payload: { action: i.action, poNumber: i.poNumber, note: i.note } }, u);
-    return 'Sent to management for approval.';
+    const { createApprovalRequest, decideApprovalRequest } = await import('@/modules/approvalRequests/server');
+    // Admin (Puja 05-12-2026): her own close / short-close / reopen applies at once – recorded as an approved request
+    // (approval_requests + edit_logs); the order status drives every section (cancel_status). Others: sent for approval.
+    const admin = u.role === 'Admin';
+    const note = String(i.note ?? '').trim();
+    const reason = note.length >= 5 ? note : admin ? `Admin decision${note ? ` – ${note}` : ''}` : note;
+    const r = await createApprovalRequest({ type: 'ORDER_CLOSE', orderId: id(i.orderId), reason, payload: { action: i.action, poNumber: i.poNumber, note: i.note } }, u);
+    if (!admin) return 'Sent to management for approval.';
+    const d = await decideApprovalRequest(r.id, true, 'Direct – Admin', u);
+    return d.result ?? 'Done.';
   });
 }
 export async function setQapMillTcForm(fd: FormData) {

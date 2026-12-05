@@ -145,11 +145,15 @@ export function orderRefFlags(o: OrderRefInput): OrderRefFlags {
  * Client as shown in lists and headers. Laser:
  *   LASER POWER & INFRA LIMITED (Assam – AIIB BONGAIGAON / APDCL / RDSS · PO dt 12-11-2026)
  * with "State missing" / "Project ref. missing" in place of a blank (the date only when the PO date
- * is passed). Others: the client name. Used on every screen, print and export that names the client.
+ * is passed). Others: the client name + " (PO dt dd-mm-yyyy)" when the PO date is passed. Used on every screen, print and export that names the client.
  */
 export function clientLabel(o: OrderRefInput): string {
   const name = normaliseClientName(o.client) ?? '';
-  if (!isLaserClient(name)) return name;
+  if (!isLaserClient(name)) {
+    // PO date on every order, not only Laser (Puja 05-12-2026).
+    const d = poDateDmy(o.poDate);
+    return name && d ? `${name} (PO dt ${d})` : name;
+  }
   const state = String(o.state ?? '').trim() || 'State missing';
   const ref = String(o.project ?? '').trim()
     ? projectRef(o)

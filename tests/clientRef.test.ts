@@ -43,7 +43,7 @@ test('Laser label carries State and project ref; blanks are flagged', () => {
   // PO date in the bracket (string or Prisma Date).
   assert.equal(clientLabel({ ...o, poDate: '2026-11-12' }), 'LASER POWER & INFRA LIMITED (Assam – AIIB - BONGAIGAON / APDCL / RDSS · PO dt 12-11-2026)');
   assert.equal(clientLabel({ ...o, poDate: new Date('2026-11-12T00:00:00Z') }), 'LASER POWER & INFRA LIMITED (Assam – AIIB - BONGAIGAON / APDCL / RDSS · PO dt 12-11-2026)');
-  assert.equal(clientLabel({ client: 'Lanarsy Infra Limited', poDate: '2026-11-12' }), 'Lanarsy Infra Limited');
+  assert.equal(clientLabel({ client: 'Lanarsy Infra Limited', poDate: '2026-11-12' }), 'Lanarsy Infra Limited (PO dt 12-11-2026)');
   assert.deepEqual(orderRefFlags({ client: 'Laser Power & Infra Limited' }), { stateMissing: true, projectMissing: true });
   assert.deepEqual(orderRefFlags({ client: 'Lanarsy', state: 'Bihar' }), { stateMissing: false, projectMissing: false });
 });

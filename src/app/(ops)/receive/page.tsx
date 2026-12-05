@@ -759,7 +759,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                   {o.client && <span className="small muted">{o.client}</span>}
                   {o.boughtOut.lines > 0 && <span className="small muted">· {tr(lang, `Bought-outs: ${o.boughtOut.ready ?? '–'} of ${o.boughtOut.lines} ready`, `बॉट-आउट: ${o.boughtOut.lines} में ${o.boughtOut.ready ?? '–'} तैयार`)}</span>}
                   <span className="flex-1" />
-                  {/* User 05-12-2026: factory manager closes / short-closes – management approves (bulk approval on the approvals page). */}
+                  {/* User 05-12-2026: factory manager closes / short-closes – management approves; Admin (Puja) applies at once. */}
                   <details>
                     <summary className="small" style={{ cursor: 'pointer', color: 'var(--muted)' }}>{tr(lang, 'Close / short-close', 'बंद / शॉर्ट-क्लोज़')}</summary>
                     <form action={orderCloseRequestForm} className="flex flex-wrap gap-1" style={{ marginTop: 4 }}>
@@ -767,8 +767,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                       <input type="hidden" name="orderId" value={o.orderId} />
                       <input type="hidden" name="poNumber" value={o.poNumber} />
                       <select name="action" defaultValue="CLOSE" className={field}><option value="CLOSE">{tr(lang, 'Close (complete)', 'बंद (पूरा)')}</option><option value="SHORT_CLOSE">{tr(lang, 'Short-close', 'शॉर्ट-क्लोज़')}</option></select>
-                      <input name="note" required minLength={5} placeholder={tr(lang, 'Reason', 'कारण')} className={`${field} w-48`} />
-                      <button className={btn}>{tr(lang, 'Send for approval', 'मंज़ूरी के लिए भेजें')}</button>
+                      <input name="note" required={!isAdmin} minLength={isAdmin ? undefined : 5} placeholder={tr(lang, 'Reason', 'कारण')} className={`${field} w-48`} />
+                      <button className={btn}>{isAdmin ? tr(lang, 'Apply now', 'अभी लागू करें') : tr(lang, 'Send for approval', 'मंज़ूरी के लिए भेजें')}</button>
                     </form>
                   </details>
                 </div>
@@ -803,8 +803,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                 <input type="hidden" name="orderId" value={c.id} />
                 <input type="hidden" name="poNumber" value={c.poNumber} />
                 <input type="hidden" name="action" value="REOPEN" />
-                <input name="note" required minLength={5} placeholder={tr(lang, 'Rework reason', 'रीवर्क कारण')} className={`${field} w-48`} />
-                <button className={btn}>{tr(lang, 'Reopen – send for approval', 'खोलें – मंज़ूरी')}</button>
+                <input name="note" required={!isAdmin} minLength={isAdmin ? undefined : 5} placeholder={tr(lang, 'Rework reason', 'रीवर्क कारण')} className={`${field} w-48`} />
+                <button className={btn}>{isAdmin ? tr(lang, 'Reopen now', 'अभी खोलें') : tr(lang, 'Reopen – send for approval', 'खोलें – मंज़ूरी')}</button>
               </form>,
             ])}
           />

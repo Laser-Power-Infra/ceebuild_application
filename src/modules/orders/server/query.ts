@@ -102,7 +102,7 @@ export const CLIENT_LABEL_SQL = sql`(CASE WHEN ${PARTY_SQL} ~* 'laser[[:space:]]
     || CASE WHEN nullif(btrim(o.project), '') IS NOT NULL THEN ${PROJECT_REF_SQL}
             ELSE concat_ws(' / ', 'Project ref. missing', nullif(btrim(o.end_client), ''), nullif(btrim(o.scheme), '')) END
     || coalesce(' · PO dt ' || to_char(o.po_date, 'DD-MM-YYYY'), '') || ')'
-  ELSE ${PARTY_SQL} END)`;
+  ELSE ${PARTY_SQL} || coalesce(' (PO dt ' || to_char(o.po_date, 'DD-MM-YYYY') || ')', '') END)`;
 
 const mt = (e: Prisma.Sql) => ({ text: sql`round((${e})::numeric, 3)::text`, raw: sql`round((${e})::numeric, 3)::float` });
 const rs = (e: Prisma.Sql) => ({ text: sql`round((${e})::numeric, 0)::text`, raw: sql`round((${e})::numeric, 2)::float` });

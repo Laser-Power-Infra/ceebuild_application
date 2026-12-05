@@ -2,6 +2,19 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – PO date on every order; Admin close / short-close applies at once
+
+- **PO date everywhere (Puja 05-12-2026):** every client label now reads "Client (PO dt dd-mm-yyyy)", not only Laser orders: `clientLabel` and `CLIENT_LABEL_SQL`. Laser keeps its bracket "(State – project ref · PO dt …)".
+- **Close / short-close / reopen (Orders in hand, `/receive?home=summary`):**
+  - When an Admin (Puja) does it, the change applies at once. The button reads "Apply now" / "Reopen now" and the reason is optional. It is still recorded as an approved request (`approval_requests` + `edit_logs`).
+  - The order's status (`cancel_status`) takes it off every section's open lists.
+  - Others still send it for Admin approval, with a reason of 5+ characters. Before this fix, a short reason made the request fail.
+- No DB change.
+- How to test:
+  - As Admin, short-close a test order on Orders in hand. It leaves the open list at once and shows under Closed, and the approvals page shows it as approved.
+  - As Production, the same action shows "Sent to management for approval".
+  - Any non-Laser order list shows "(PO dt …)" after the client.
+
 ## 2026-12-05 – Unexecuted orders: tonnage per production stage includes marks not yet on cards
 
 - **Orders in hand → "Unexecuted as on" chart (`/receive`):** the Cutting / Holing / Bending / Welding / Marking rows were empty for orders without released production cards, because only carded marks were counted. Every fabricated BOM mark not yet on a card now counts with its planned route (`plannedRoute` in `src/lib/planning/prodStages.ts`). The route uses the same order as card generation: edited route, else the approved drawing's steps, else the planning register's PROCESS ROUTE, else cutting only. Nothing is counted as done for these marks until production is entered, so each stage shows the total MT still to cut / hole / bend.
