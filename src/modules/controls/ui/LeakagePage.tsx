@@ -1,3 +1,4 @@
+import { hasAnyRole } from '@/lib/auth/session';
 import { leakageSummaryFor, listCycleCount, listFlags, loadTolerances } from '../server/leakage';
 import {
   closeFlagAction,
@@ -19,7 +20,7 @@ export async function LeakagePage({ role, status, month, msg, err }: { role: str
   const st = status ?? 'ACTIVE';
   const [tols, flags, counts, summary] = await Promise.all([loadTolerances(), listFlags(st), listCycleCount(m), leakageSummaryFor(m).catch(() => null)]);
   const isAdmin = role === 'Admin';
-  const canAct = ['Admin', 'User', 'Production'].includes(role);
+  const canAct = hasAnyRole(role, ['Admin', 'User', 'Production', 'Execution', 'QC']);
   const here = `/admin/leakage?status=${st}&month=${m}`;
   const label = new Map(tols.map((t) => [t.code, t.label]));
   return (

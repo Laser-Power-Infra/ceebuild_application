@@ -1,3 +1,4 @@
+import { hasAnyRole } from '@/lib/auth/session';
 import { listPendingInputs } from '../server/pendingInputs';
 import { lastRemindedByOwner } from '../server/pendingReminder';
 import { PI_STATUS_LABEL, type PiStatus } from '@/lib/controls/pendingInputs';
@@ -24,7 +25,7 @@ export async function PendingInputsPage({ role, status, mine, msg, err }: { role
   };
   const rows = mine ? byStatus.filter((p) => isMine(p.ownerName)) : byStatus;
   const isAdmin = role === 'Admin';
-  const canPost = ['Admin', 'User', 'Production'].includes(role);
+  const canPost = hasAnyRole(role, ['Admin', 'User', 'Production', 'Execution', 'QC']);
   const here = `/home/pending-inputs${status ? `?status=${st}` : ''}`;
   return (
     <div className="flex flex-col gap-4">

@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { getToken } from 'next-auth/jwt';
-import { can, homeForRole, pageInRoleView, pathCapability } from '@/lib/auth/permissions';
+import { can, homeForRole, landingFor, pageInRoleView, pathCapability } from '@/lib/auth/permissions';
 import { hiddenModules, isPathHidden } from '@/lib/moduleVisibility';
 
 /**
@@ -44,7 +44,7 @@ export async function proxy(req: NextRequest) {
   // "/?tab=…" (dockets, terms, logs, master) stays the dockets dashboard.
   if (pathname === '/' && SAFE_METHODS.has(method) && !req.nextUrl.searchParams.has('tab') && !req.headers.get('next-action')) {
     const role = (session?.role as string | undefined) ?? '';
-    const home = role === 'Production' || role === 'Purchase' ? homeForRole(role) : role === 'Accounts' ? '/money' : '/home';
+    const home = landingFor(role);
     return NextResponse.redirect(new URL(home, req.url));
   }
 

@@ -2,6 +2,14 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Six roles, several roles per login
+
+- New roles: Management, Marketing / Execution (`Execution`), QC; Production is shown as Factory; Accounts and Purchase stay. Admin sees everything.
+- One login may hold several roles (Admin → Users: tick more than one), stored as "Accounts+Execution" in `users.role` (no migration). The login may do what any of its roles may do; the left panel shows all its roles' menus, each link once.
+- Per-role menus in the left panel: Accounts (Accounts / Tally / Statutory), Marketing / Execution (Sales, Orders, Dispatch), Management (Control Tower, Pending Orders, Approval Queue, MIS, Management Review, Profitability), Factory (Planning, Production, Store incl. RM Inward, Machines, Drawings, Summary), QC (Lab, Registers, Inward & order-wise), Purchase.
+- Each role opens on its own work (QC → /quality, Execution → /orders, Accounts → /money, Management → /home); other pages via "More (view only)".
+- Test: create a user with Accounts + Marketing / Execution, sign in, check the menu and landing page; `tests/multiRole.test.ts`.
+
 ## 2026-12-05 – Left panel in the six sections, every link once
 
 - **Why (Puja 05-12-2026):** "admin sidebar mein bhi duplicates check kro".

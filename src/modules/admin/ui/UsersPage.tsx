@@ -4,7 +4,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { FormError, fieldCls } from '@/components/Modal';
 import { Badge, Card, SimpleTable } from '@/modules/rm/ui/parts';
-import { ROLES } from '@/lib/auth/session';
+import { COMBINABLE_ROLES, ROLE_LABEL, ROLES, joinRoles, roleParts } from '@/lib/auth/session';
 import { createUserWithTempPasswordAction } from '@/app/actions/account';
 import {
   addTaskAction,
@@ -53,11 +53,7 @@ export function UsersPage() {
               <div className="font-medium text-slate-900">{u.name}</div>
               <div className="text-[11px] text-slate-500">{u.email ?? u.username}</div>
             </div>,
-            <select key="r" aria-label={`Role of ${u.name}`} className="rounded border border-slate-300 px-1 py-0.5 text-xs" value={u.role} disabled={busy || !u.isActive} onChange={(e) => void run(setUserRoleAction(u.id, e.target.value))}>
-              {ROLES.map((r) => (
-                <option key={r}>{r}</option>
-              ))}
-            </select>,
+            <RolePicker key="r" name={u.name} value={u.role} disabled={busy || !u.isActive} onChange={(v) => void run(setUserRoleAction(u.id, v))} />,
             <div key="x" className="flex items-center gap-1 text-xs">
               <input type="checkbox" aria-label={`Admin-exempt ${u.name}`} checked={u.isAdminExempt} disabled={busy || !u.isActive || u.neverExempt} onChange={(e) => void run(setUserExemptAction(u.id, e.target.checked))} />
               {u.neverExempt && <span className="text-[10px] text-slate-500">normal rules</span>}
@@ -116,9 +112,7 @@ export function UsersPage() {
           <Field label="Full name"><TextIn value={nu.name} onChange={(v) => setNu({ ...nu, name: v })} /></Field>
           <Field label="Email"><TextIn value={nu.email} onChange={(v) => setNu({ ...nu, email: v })} /></Field>
           <Field label="Role">
-            <select className={fieldCls} value={nu.role} onChange={(e) => setNu({ ...nu, role: e.target.value })}>
-              {ROLES.map((r) => <option key={r}>{r}</option>)}
-            </select>
+            <RolePicker name="the new user" value={nu.role} disabled={busy} onChange={(v) => setNu({ ...nu, role: v })} />
           </Field>
           <div className="flex items-end">
             <Btn disabled={busy} onClick={async () => {
@@ -178,5 +172,35 @@ export function UsersPage() {
         />
       </Card>
     </div>
+  );
+}
+
+/**
+ * Role(s) of a login (Puja 05-12-2026: one login may hold more than one role, e.g. Billing + Credit Control =
+ * Accounts + Marketing / Execution). Admin is alone; the others can be combined. Stored as "Accounts+Execution".
+ */
+function RolePicker({ name, value, disabled, onChange }: { name: string; value: string; disabled?: boolean; onChange: (v: string) => void }) {
+  const parts = roleParts(value);
+  const label = parts.map((p) => ROLE_LABEL[p] ?? p).join(' + ') || '–';
+  const toggle = (r: string, on: boolean) => {
+    if (r === 'Admin') return onChange(on ? 'Admin' : 'User');
+    const next = on ? [...parts.filter((p) => p !== 'Admin'), r] : parts.filter((p) => p !== r);
+    if (next.length) onChange(joinRoles(next));
+  };
+  return (
+    <details className="relative text-xs">
+      <summary className={`cursor-pointer list-none rounded border border-slate-300 bg-white px-2 py-0.5 ${disabled ? 'opacity-50' : ''}`} aria-label={`Roles of ${name}`}>
+        {label} ▾
+      </summary>
+      <div className="absolute z-20 mt-1 flex min-w-48 flex-col gap-1 rounded-lg border border-slate-200 bg-white p-2 shadow-lg">
+        {(['Admin', ...COMBINABLE_ROLES] as string[]).filter((r) => (ROLES as readonly string[]).includes(r)).map((r) => (
+          <label key={r} className="flex items-center gap-1.5 whitespace-nowrap">
+            <input type="checkbox" disabled={disabled} checked={parts.includes(r)} onChange={(e) => toggle(r, e.target.checked)} />
+            {ROLE_LABEL[r] ?? r}
+          </label>
+        ))}
+        <span className="text-[10px] text-slate-500">Tick more than one for a person in two departments.</span>
+      </div>
+    </details>
   );
 }

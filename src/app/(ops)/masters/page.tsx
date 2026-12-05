@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { prisma } from '@/lib/prisma';
 import { pageRequires } from '@/lib/useCanEdit';
-import { hubRoleOf, ROLES, SCREENS } from '@/lib/ui/hub';
+import { hubRoleOf, hubRolesOf, screensOfRoles, SCREENS } from '@/lib/ui/hub';
 import { daysTo, shortDate } from '@/lib/ui/format';
 import { Screen, PageHead, Card, Chip, Tbl, Lnk, RuleTag, Mod, type Status } from '@/components/hub/ui';
 
@@ -15,6 +15,10 @@ const ROLE_SEES: Record<string, string> = {
   office: 'Home, Enquiry, Orders (incl. inspection, DI, dispatch, billing), Purchase',
   production: 'Factory and Quality only, his orders only. No rates or money. Validates part drawings',
   accounts: 'Money, billing, Tally mapping, banking. Own login',
+  purchase: 'Purchase Desk, indents, RM purchase plan, vendors. Stores / offcuts view only',
+  management: 'To-dos, approvals, pending orders, control tower, MIS, management review, profitability. Everything else view only',
+  execution: 'Enquiries, offers, orders, approvals of drawings / QAP, dispatch, vehicle indents, packing lists',
+  qc: 'Lab, quality registers, NCR, calibration, mill TCs, QC order-wise, inspection. No money',
 };
 
 /** Masters & access (App Preview, Admin): users and what each sees, documents, drawing gallery, every master in one place. */
@@ -70,7 +74,7 @@ export default async function Page() {
             return [
               <span key="p"><span className="avatar" style={{ background: ROLE_COL[hr], width: 28, height: 28, display: 'inline-grid', fontSize: '.7rem', verticalAlign: 'middle', marginRight: 6 }}>{u.name.slice(0, 2).toUpperCase()}</span>{u.name}</span>,
               u.role,
-              <span key="m" className="small" title={ROLE_SEES[hr]}>{ROLES[hr].screens.map((s) => SCREENS[s].en).join(' · ')}</span>,
+              <span key="m" className="small" title={ROLE_SEES[hr]}>{screensOfRoles(hubRolesOf(u.role)).map((s) => SCREENS[s].en).join(' · ')}</span>,
               langBy.get(u.id) ?? <span key="l" className="muted small">not set</span>,
               u.lastLoginAt ? shortDate(u.lastLoginAt) : '–',
             ];

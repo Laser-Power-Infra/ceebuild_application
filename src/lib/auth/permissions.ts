@@ -18,23 +18,27 @@
  * Writes default to Admin + User (write() in src/lib/actionResult.ts): an action opens to Production
  * only when it passes `roles: rolesWith('<capability>')`.
  */
-import type { Role } from './session';
+import { roleParts, type Role } from './session';
 
 export type AppRole = Role | 'Guest';
 
-const ALL: readonly AppRole[] = ['Admin', 'User', 'Viewer', 'Production', 'Accounts', 'Purchase', 'Guest'];
-const NOT_PRODUCTION: readonly AppRole[] = ['Admin', 'User', 'Viewer', 'Accounts', 'Guest'];
-const EDITORS: readonly AppRole[] = ['Admin', 'User'];
-const SHOP_FLOOR: readonly AppRole[] = ['Admin', 'User', 'Production'];
+// Six roles (Puja 05-12-2026): Management = view all + management pages; Execution = office editor (like User);
+// QC = quality records on the shop floor (no money); Production = Factory.
+const ALL: readonly AppRole[] = ['Admin', 'User', 'Viewer', 'Production', 'Accounts', 'Purchase', 'Management', 'Execution', 'QC', 'Guest'];
+const NOT_PRODUCTION: readonly AppRole[] = ['Admin', 'User', 'Viewer', 'Accounts', 'Management', 'Execution', 'Guest'];
+const EDITORS: readonly AppRole[] = ['Admin', 'User', 'Execution'];
+const SHOP_FLOOR: readonly AppRole[] = ['Admin', 'User', 'Production', 'Execution'];
+// Quality records: the floor + QC.
+const QC_EDIT: readonly AppRole[] = ['Admin', 'User', 'Production', 'Execution', 'QC'];
 // Production entries are made on the shop floor only – not at office level (user 05-12-2026).
 const FLOOR_ENTRY: readonly AppRole[] = ['Admin', 'Production'];
 const ADMIN: readonly AppRole[] = ['Admin'];
-const SIGNED_IN: readonly AppRole[] = ['Admin', 'User', 'Viewer', 'Production', 'Accounts', 'Purchase'];
-const PURCHASE_VIEW: readonly AppRole[] = ['Admin', 'User', 'Viewer', 'Purchase', 'Guest']; // viewing is public, as for every .view
+const SIGNED_IN: readonly AppRole[] = ['Admin', 'User', 'Viewer', 'Production', 'Accounts', 'Purchase', 'Management', 'Execution', 'QC'];
+const PURCHASE_VIEW: readonly AppRole[] = ['Admin', 'User', 'Viewer', 'Purchase', 'Management', 'Execution', 'Guest']; // viewing is public, as for every .view
 const PURCHASE_EDIT: readonly AppRole[] = ['Admin', 'User', 'Purchase'];
 const ACCOUNTS_EDITORS: readonly AppRole[] = ['Admin', 'User', 'Accounts'];
 const VALIDATORS: readonly AppRole[] = ['Admin', 'Production'];
-const OFFICE_SIGNED_IN: readonly AppRole[] = ['Admin', 'User', 'Viewer'];
+const OFFICE_SIGNED_IN: readonly AppRole[] = ['Admin', 'User', 'Viewer', 'Management', 'Execution'];
 
 export const CAPABILITIES = {
   // ---- viewing
@@ -66,12 +70,12 @@ export const CAPABILITIES = {
   'productionEntry.edit': FLOOR_ENTRY, // production entries (daily / card / other / stage from stock) – shop floor only, never office
   'stock.edit': SHOP_FLOOR, // store stock: add, correct, return remnants, mark short
   'receipt.edit': SHOP_FLOOR, // RM receipt: enter lots, re-plan on received RM
-  'stage.edit': SHOP_FLOOR, // stage inspection
+  'stage.edit': QC_EDIT, // stage inspection
   'galv.edit': SHOP_FLOOR, // galvanising register (send / receive)
-  'inspectionCall.raise': SHOP_FLOOR, // raise an inspection call
-  'inspection.edit': SHOP_FLOOR, // inspection / MC results
+  'inspectionCall.raise': QC_EDIT, // raise an inspection call
+  'inspection.edit': QC_EDIT, // inspection / MC results
   'packing.edit': SHOP_FLOOR, // packing / weight lists per inspection lot / DI / dispatch (Production can prepare them)
-  'qa.edit': SHOP_FLOOR, // QA records (F-formats, TC / NABL uploads) and the F-09 calibration register
+  'qa.edit': QC_EDIT, // QA records (F-formats, TC / NABL uploads) and the F-09 calibration register
   'machines.status': SHOP_FLOOR, // machine status / availability (not rates)
   'vehicle.indent': SHOP_FLOOR, // vehicle indent for a movement (RM inward, galvanising, job work, dispatch, scrap, GMD) – no quotes / amounts
   'bundle.tick': SHOP_FLOOR, // supervisor ticks loaded bundles on the packing list (no QR process)
@@ -122,7 +126,7 @@ export const CAPABILITIES = {
   'growth.view': NOT_PRODUCTION, // Growth tab: pipeline, prospects, registrations, credentials, social, tenders, pricing
   'growth.edit': EDITORS, // prospects, registrations, follow-ups, drafts, campaigns
   'growth.approve': ADMIN, // approve social posts / posters, Growth settings, lock MIS (Puja; backup Devesh Goel)
-  'management.open': ADMIN, // Management page + monthly MIS (admin users only)
+  'management.open': ['Admin', 'Management'], // Management page + monthly MIS (admin users only)
   // ---- admin panel (02-12-2026, src/lib/admin/registry.ts)
   'admin.view': OFFICE_SIGNED_IN, // admin / master panel index (each linked page checks its own capability)
   'people.view': SHOP_FLOOR, // employee master (mobiles, emails); Production = Satya maintains it (r3 WP3)
@@ -136,13 +140,15 @@ export const CAPABILITIES = {
 
 export type Capability = keyof typeof CAPABILITIES;
 
+/** A login with several roles ("Accounts+Execution") may do what any of its roles may do. */
 export function can(role: string | null | undefined, cap: Capability): boolean {
-  return (CAPABILITIES[cap] as readonly string[]).includes(role || 'Guest');
+  const parts = roleParts(role);
+  return (parts.length ? parts : ['Guest']).some((r) => (CAPABILITIES[cap] as readonly string[]).includes(r));
 }
 
 /** Signed-in roles holding `cap`, for write(fn, { roles }) / requireUser(roles). */
 export function rolesWith(cap: Capability): Role[] {
-  return CAPABILITIES[cap].filter((r): r is Role => r !== 'Guest');
+  return (CAPABILITIES[cap] as readonly AppRole[]).filter((r) => r !== 'Guest') as Role[];
 }
 
 // ---- registers (keys of src/modules/registers/columns.ts)
@@ -294,9 +300,19 @@ const ROLE_VIEWS: Record<string, RoleView> = {
   Accounts: { sections: ['accounts'], strict: false },
   // Purchase (05-12-2026): its own section only.
   Purchase: { sections: ['purchase'], strict: true },
+  Management: { sections: ['mgt'], strict: false },
+  Execution: { sections: ['execution'], strict: false },
+  QC: { sections: ['production'], strict: true },
 };
 /** Sidebar sections (NavGroup.key) `role` works in; sections null = all. */
 export function navSectionsFor(role: string | null | undefined): RoleView {
+  const parts = roleParts(role);
+  if (parts.length > 1) {
+    // Several roles: their sections together; strict only when every role is strict.
+    const vs = parts.map((p) => ROLE_VIEWS[p] ?? { sections: null, strict: false });
+    if (vs.some((v) => !v.sections)) return { sections: null, strict: false };
+    return { sections: [...new Set(vs.flatMap((v) => v.sections!))], strict: vs.every((v) => v.strict) };
+  }
   return ROLE_VIEWS[role || ''] ?? { sections: null, strict: false };
 }
 /** Split sidebar sections into the role's main ones and the "More sections" rest (empty when strict). */
@@ -307,12 +323,15 @@ export function splitNavSections<T extends { key: string }>(role: string | null 
   return { main: groups.filter(inView), more: v.strict ? [] : groups.filter((g) => !inView(g)) };
 }
 /** Orders list scope: Production sees only orders with production activity or an open plan ("his orders"). */
-export const ordersScopeFor = (role: string | null | undefined): 'production' | 'all' => (role === 'Production' ? 'production' : 'all');
+export const ordersScopeFor = (role: string | null | undefined): 'production' | 'all' => (roleParts(role).every((r) => r === 'Production' || r === 'QC') && roleParts(role).length ? 'production' : 'all');
 /** Pages outside a strict role view (Production): the Home cockpit and the Control Tower. */
-const ROLE_HIDDEN_PAGES: Record<string, string[]> = { Production: ['/home', '/overview'], Purchase: ['/home', '/overview', '/receive', '/plan'] };
+const ROLE_HIDDEN_PAGES: Record<string, string[]> = { Production: ['/home', '/overview'], Purchase: ['/home', '/overview', '/receive', '/plan'], QC: ['/home', '/overview'] };
 /** False when `pathname` lies outside the role's view (proxy.ts redirects to PRODUCTION_HOME). */
 export function pageInRoleView(role: string | null | undefined, pathname: string): boolean {
-  const hidden = ROLE_HIDDEN_PAGES[role || ''] ?? [];
+  // Several roles: a page is hidden only when every role hides it.
+  const parts = roleParts(role);
+  const lists = parts.map((p) => ROLE_HIDDEN_PAGES[p] ?? []);
+  const hidden = lists.length ? lists.reduce((a, b) => a.filter((x) => b.includes(x))) : [];
   return !hidden.some((p) => pathname === p || pathname.startsWith(p + '/'));
 }
 
@@ -388,7 +407,16 @@ export function pathCapability(pathname: string): Capability | null {
 export const PRODUCTION_HOME = '/receive'; // user 04-12-2026: Satya's first tab = material received entry (was /plan)
 /** Landing page of a role that cannot open a page (proxy redirect). */
 export const PURCHASE_HOME = '/purchase/section';
-export const homeForRole = (role: string | null | undefined): string => (role === 'Purchase' ? PURCHASE_HOME : PRODUCTION_HOME);
+/** Landing page of a role that cannot open a page (proxy redirect); several roles = the first one's. */
+export const homeForRole = (role: string | null | undefined): string => {
+  const r = roleParts(role)[0] ?? '';
+  return r === 'Purchase' ? PURCHASE_HOME : r === 'QC' ? '/quality' : r === 'Accounts' ? '/money' : r === 'Execution' ? '/orders' : r === 'Management' ? '/home' : PRODUCTION_HOME;
+};
+/** First screen after sign-in ("My work" of the role). */
+export const landingFor = (role: string | null | undefined): string => {
+  const r = roleParts(role)[0] ?? '';
+  return r === 'Production' || r === 'Purchase' || r === 'QC' || r === 'Accounts' || r === 'Execution' ? homeForRole(r) : '/home';
+};
 
 // ---- machines: fields Production may change (status / availability; rates stay read-only)
 export const MACHINE_STATUS_FIELDS = ['active', 'shiftsPerDay', 'hoursPerShift', 'utilisationPct', 'remarks'] as const;

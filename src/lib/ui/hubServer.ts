@@ -3,7 +3,7 @@ import { cookies } from 'next/headers';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import type { AuthUser } from '@/lib/auth/server';
-import { LANG_COOKIE, VIEW_AS_COOKIE, hubRoleOf, isLang, ROLES, type HubRole, type Lang } from './hub';
+import { LANG_COOKIE, VIEW_AS_COOKIE, hubRoleOf, hubRolesOf, isLang, ROLES, screensOfRoles, type HubRole, type HubScreen, type Lang } from './hub';
 
 /** The user's saved language (user_ui_prefs), null when not saved or the table is not there yet. */
 export async function savedLang(userId: number): Promise<Lang | null> {
@@ -30,13 +30,15 @@ export async function logGuideDone(userId: number | null, screen: string): Promi
 }
 
 /** Default language per role when the user has not picked one (App Preview: Satya's screens in Hindi). */
-const ROLE_LANG: Record<HubRole, Lang> = { admin: 'en', office: 'en', production: 'hi', accounts: 'en', purchase: 'en' };
+const ROLE_LANG: Record<HubRole, Lang> = { admin: 'en', office: 'en', production: 'hi', accounts: 'en', purchase: 'en', management: 'en', execution: 'en', qc: 'hi' };
 
 export interface HubContext {
   lang: Lang;
   /** Shell role shown (Admin may preview another role's menu with the view-as switch). */
   role: HubRole;
   realRole: HubRole;
+  /** Screens of the left panel: every role the login holds (several roles = their menus together, each link once). */
+  screens: HubScreen[];
 }
 
 /** Language (saved > cookie > role default) and shell role for the current request. */
@@ -48,7 +50,8 @@ export async function hubContext(user: AuthUser | null): Promise<HubContext> {
   const lang: Lang = saved ?? (isLang(cookieLang) ? cookieLang : ROLE_LANG[realRole]);
   const va = jar.get(VIEW_AS_COOKIE)?.value as HubRole | undefined;
   const role: HubRole = realRole === 'admin' && va && va in ROLES ? va : realRole;
-  return { lang, role, realRole };
+  const screens = role === realRole ? screensOfRoles(hubRolesOf(user?.role)) : ROLES[role].screens;
+  return { lang, role, realRole, screens };
 }
 
 /** Language only (screens call this to label in the user's language). */

@@ -31,12 +31,14 @@ export const toast = (text: string) => window.dispatchEvent(new CustomEvent('cb:
 /** Check mark pop on a real win (under 1 s). */
 export const popCheck = () => window.dispatchEvent(new Event('cb:pop'));
 
-export function HubShell({ user, role, realRole, lang, badge, children }: {
+export function HubShell({ user, role, realRole, screens: screensIn, lang, badge, children }: {
   user: ShellUser;
   /** Shell role shown (Admin may preview another role's menu). */
   role: HubRole;
   /** The user's own shell role. */
   realRole: HubRole;
+  /** Screens of every role the login holds (several roles). */
+  screens?: HubScreen[];
   lang: Lang;
   /** Red count on Home (Admin). */
   badge?: number;
@@ -44,7 +46,7 @@ export function HubShell({ user, role, realRole, lang, badge, children }: {
 }) {
   const pathname = usePathname() ?? '/';
   const router = useRouter();
-  const screens = ROLES[role].screens;
+  const screens = screensIn ?? ROLES[role].screens;
   const current = screenOf(pathname, screens);
   // Six sections, every link once (Puja 05-12-2026).
   const rail = railLayout(screens, (x) => SCREENS[x].href);
@@ -169,7 +171,7 @@ export function HubShell({ user, role, realRole, lang, badge, children }: {
                 {secNodes.length > 0 && (() => {
                   const nodes = secNodes;
                   const act = current === s || nodes.some((n) => [...(n.kids ?? []), n].some((k) => !!k.href && (pathname === k.href.split('?')[0] || pathname.startsWith(k.href.split('?')[0] + '/')))) ? activeSubHref(pathname, pathname === '/receive' && !search ? '?home=production&stage=cut' : pathname === '/receive' && /[?&]home=production/.test(search) && !/stage=/.test(search) ? `${search}&stage=cut` : search, nodes) : null;
-                  const L = (x: { en: string; hi: string }) => (lang === 'en' ? x.en : `${x.en} · ${x.hi}`);
+                  const L = (x: { en: string; hi: string }) => (lang === 'en' || !x.hi || x.hi === x.en ? x.en : `${x.en} · ${x.hi}`);
                   return (
                     <div className="cb-subnav">
                       {nodes.map((n) =>
@@ -197,7 +199,8 @@ export function HubShell({ user, role, realRole, lang, badge, children }: {
             </span>
           ))}
           <div className="cb-rail-foot">
-            {role !== 'production' && <Link href="/all">All pages</Link>}
+            {/* Other sections, view only (Puja 05-12-2026): every page the role may open; edits follow its permissions. */}
+            {role !== 'production' && role !== 'qc' && <Link href="/all">More (view only)</Link>}
             {user ? (
               <>
                 <span>{user.name} · {user.role}</span>

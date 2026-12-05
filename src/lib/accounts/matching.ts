@@ -1,3 +1,4 @@
+import { hasAnyRole } from '@/lib/auth/session';
 // Three-way match (PO <-> GRN <-> bill), maker-checker for the payment plan, bank reconciliation matching,
 // budget variance and group (inter-company) price check. Pure; tolerances come from acc_settings.
 import { daysBetween } from './dates';
@@ -45,7 +46,7 @@ export function threeWay(x: ThreeWayInput, tol: { qtyPct: number; ratePct: numbe
 export type PlanStatus = 'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'REJECTED';
 /** Who may do what with a weekly payment plan. Checker = Admin (Puja) and never the preparer. */
 export function planCan(action: 'edit' | 'submit' | 'approve' | 'reopen' | 'markPaid', plan: { status: PlanStatus; preparedById: number | null }, user: { id: number; role: string }): string | null {
-  const editor = ['Admin', 'User', 'Accounts'].includes(user.role);
+  const editor = hasAnyRole(user.role, ['Admin', 'User', 'Accounts']);
   switch (action) {
     case 'edit':
     case 'submit':

@@ -9,7 +9,7 @@ import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { prisma } from '@/lib/prisma';
 import { authOptions } from './options';
-import { isRole, type Role } from './session';
+import { hasAnyRole, isRole, type Role } from './session';
 // LEGACY (custom cookie auth, replaced by NextAuth on 2026-11-17):
 // import { cookies } from 'next/headers';
 // import { SESSION_COOKIE, verifySessionToken, isRole, type Role } from './session';
@@ -62,7 +62,7 @@ export async function requireUser(allowedRoles?: Role[]): Promise<AuthResult> {
   if (user.mustChangePassword) {
     return { error: NextResponse.json({ error: 'Change your temporary password first (/change-password).' }, { status: 403 }) };
   }
-  if (allowedRoles && !allowedRoles.includes(user.role)) {
+  if (allowedRoles && !hasAnyRole(user.role, allowedRoles)) {
     return {
       error: NextResponse.json(
         { error: `Forbidden: requires role ${allowedRoles.join(' or ')}` },
@@ -75,7 +75,7 @@ export async function requireUser(allowedRoles?: Role[]): Promise<AuthResult> {
 
 /** Roles allowed to create / edit records. Viewers are read-only; Production edits only the shop-floor
  *  records that pass rolesWith(...) from ./permissions. */
-export const EDITOR_ROLES: Role[] = ['Admin', 'User'];
+export const EDITOR_ROLES: Role[] = ['Admin', 'User', 'Execution'];
 /** Roles allowed to delete records and manage master dropdowns. */
 export const ADMIN_ROLES: Role[] = ['Admin'];
 

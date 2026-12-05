@@ -22,11 +22,42 @@
 
 // Accounts (02-12-2026): the accountant's own login – Accounts area (banking, payment plan, statutory) + billing.
 // Purchase (Puja 05-12-2026): the purchaser – Purchase section only (indents, enquiries, Tally PO + annexure, follow-up), no client money.
-export const ROLES = ['Admin', 'User', 'Viewer', 'Production', 'Accounts', 'Purchase'] as const;
+// Six roles (Puja 05-12-2026): Accounts, Marketing / Execution (Execution), Management, Factory (Production), QC,
+// Purchase; Admin above them. User / Viewer stay for existing office logins.
+export const ROLES = ['Admin', 'User', 'Viewer', 'Production', 'Accounts', 'Purchase', 'Management', 'Execution', 'QC'] as const;
+/** One role, or several held by one login joined with "+" (e.g. "Accounts+Execution"; Admin is never combined). */
 export type Role = (typeof ROLES)[number];
+/** Roles a login may hold together (Puja 05-12-2026: "one login can hold more than one role"). */
+export const COMBINABLE_ROLES = ['Management', 'Accounts', 'Execution', 'Production', 'QC', 'Purchase', 'User', 'Viewer'] as const;
+/** Display name of a role (Production = Factory, Execution = Marketing / Execution). */
+export const ROLE_LABEL: Record<string, string> = { Production: 'Factory', Execution: 'Marketing / Execution', User: 'Office (user)', Viewer: 'Office (view only)' };
+
+/** The single roles in a role value ("Accounts+Execution" -> ['Accounts', 'Execution']). */
+export function roleParts(role: string | null | undefined): string[] {
+  return String(role ?? '')
+    .split('+')
+    .map((r) => r.trim())
+    .filter(Boolean);
+}
 
 export function isRole(value: unknown): value is Role {
-  return typeof value === 'string' && (ROLES as readonly string[]).includes(value);
+  if (typeof value !== 'string') return false;
+  const parts = roleParts(value);
+  if (!parts.length || new Set(parts).size !== parts.length) return false;
+  if (parts.length === 1) return (ROLES as readonly string[]).includes(parts[0]);
+  return parts.every((p) => (COMBINABLE_ROLES as readonly string[]).includes(p));
+}
+
+/** Join roles into one stored value (sorted in the ROLES order, Admin alone). */
+export function joinRoles(parts: string[]): string {
+  const uniq = [...new Set(parts.map((p) => p.trim()).filter(Boolean))];
+  if (uniq.includes('Admin')) return 'Admin';
+  return uniq.sort((a, b) => ROLES.indexOf(a as Role) - ROLES.indexOf(b as Role)).join('+');
+}
+
+/** True when the login holds any of `wanted`. */
+export function hasAnyRole(role: string | null | undefined, wanted: readonly string[]): boolean {
+  return roleParts(role).some((r) => wanted.includes(r));
 }
 
 // export interface SessionPayload {

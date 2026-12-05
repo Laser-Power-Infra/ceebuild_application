@@ -8,7 +8,7 @@ export type HubScreen =
   | 'home' | 'enquiry' | 'order' | 'receive' | 'purchase' | 'plan' | 'quality' | 'assets'
   | 'dispatch' | 'money' | 'review' | 'masters' | 'open' | 'rules' | 'inspection';
 
-export type HubRole = 'admin' | 'office' | 'production' | 'accounts' | 'purchase';
+export type HubRole = 'admin' | 'office' | 'production' | 'accounts' | 'purchase' | 'management' | 'execution' | 'qc';
 export type Lang = 'en' | 'hi' | 'bn' | 'or';
 export const LANGS: Record<Lang, string> = { en: 'English', hi: 'हिन्दी Hindi', bn: 'বাংলা Bengali', or: 'ଓଡ଼ିଆ Odia' };
 export const isLang = (x: unknown): x is Lang => x === 'en' || x === 'hi' || x === 'bn' || x === 'or';
@@ -45,19 +45,31 @@ export const ROLES: Record<HubRole, { label: string; screens: HubScreen[]; home:
   office: { label: 'Office', screens: ['home', 'enquiry', 'order', 'purchase', 'dispatch', 'open'], home: 'home' },
   // User 04-12-2026: every function once for Production – stock, maintenance, indents, drawings live in Factory entry.
   // User 04-12-2026: the left panel shows only the 8 main functions (nested under Factory entry, src/lib/ui/hubNav.ts).
-  production: { label: 'Production', screens: ['receive'], home: 'receive' },
+  production: { label: 'Factory', screens: ['receive'], home: 'receive' },
   accounts: { label: 'Accounts', screens: ['money', 'dispatch', 'order', 'open'], home: 'money' },
   // Purchase role (Puja 05-12-2026): the Purchase section only.
   purchase: { label: 'Purchase', screens: ['purchase'], home: 'purchase' },
+  // Six roles (Puja 05-12-2026): each opens on its own work, sees only its own menu; the rest via More (view only).
+  management: { label: 'Management', screens: ['home', 'review', 'open'], home: 'home' },
+  execution: { label: 'Marketing / Execution', screens: ['enquiry', 'order', 'inspection', 'dispatch'], home: 'order' },
+  qc: { label: 'QC', screens: ['quality', 'inspection'], home: 'quality' },
 };
 
 /** App role (users.role) -> shell role. User / Viewer are the office team. */
 export function hubRoleOf(role: string | null | undefined): HubRole {
-  if (role === 'Admin') return 'admin';
-  if (role === 'Production') return 'production';
-  if (role === 'Accounts') return 'accounts';
-  if (role === 'Purchase') return 'purchase';
-  return 'office';
+  return hubRolesOf(role)[0];
+}
+
+const HUB_OF: Record<string, HubRole> = { Admin: 'admin', Production: 'production', Accounts: 'accounts', Purchase: 'purchase', Management: 'management', Execution: 'execution', QC: 'qc' };
+/** Shell roles of a login (several roles "Accounts+Execution" -> both); User / Viewer = office. */
+export function hubRolesOf(role: string | null | undefined): HubRole[] {
+  const parts = String(role ?? '').split('+').map((r) => r.trim()).filter(Boolean);
+  const out = [...new Set(parts.map((p) => HUB_OF[p] ?? 'office'))];
+  return out.length ? out : ['office'];
+}
+/** Screens of several shell roles together (each once, in the six-section order of the left panel). */
+export function screensOfRoles(roles: HubRole[]): HubScreen[] {
+  return [...new Set(roles.flatMap((r) => ROLES[r].screens))];
 }
 
 /** Screen whose href (or match prefix) owns `pathname`; null for pages outside the 13 screens. */
