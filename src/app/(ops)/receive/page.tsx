@@ -11,7 +11,7 @@ import { getNotifySettings } from '@/modules/vendor/server/master';
 import { savePurchaseEntryForm } from '@/app/actions/stores';
 import { orderIndentStatus } from '@/modules/drawingmap/server/validation';
 import { cutWaiting, entryLines, orderStageProgress, sectionShare, stageCards, unmappedCount, stageSummary } from '@/modules/production/server/dailyPlan';
-import { addFactoryPersonForm, addFoundStockForm, physicalCountForm, saveStageEntryForm, setDutiesForm, stockOutForm } from '@/app/actions/stores';
+import { addFactoryPersonForm, addFoundStockForm, importFoundStockForm, physicalCountForm, saveStageEntryForm, setDutiesForm, stockOutForm } from '@/app/actions/stores';
 import { factoryPeople, missingEntries, whoEnteredWhat } from '@/modules/satya/server/access';
 import { getJobCard, machineTiles } from '@/modules/factory/server/maintenance';
 import { generateMaintCardForm, machineProblemForm, maintLineForm, maintPhotoForm } from '@/app/actions/stores';
@@ -27,6 +27,7 @@ import { productionEntryLog } from '@/modules/production/server/entryList';
 import { deleteTrialReceiptForm, editReceiptLotForm, orderCloseRequestForm, setCardMachineForm, stageFromStockForm } from '@/app/actions/stores';
 import { Screen, PageHead, Card, Tbl, Chip, Lnk } from '@/components/hub/ui';
 import { PrintSectionButton } from '@/components/hub/PrintSectionButton';
+import { FOUND_STAGES } from '@/lib/stores/foundStock';
 import { cleanInHandSort, SORT_LABEL, sortInHand } from '@/lib/orders/inHand';
 
 export const metadata = { title: 'Factory entry · Ceebuild' };
@@ -552,15 +553,15 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
               <form action={addFoundStockForm} className="space-y-3">
                 <input type="hidden" name="_back" value="/receive?home=stock&stage=found" />
                 <div className="flex flex-wrap gap-2">
-                  <select name="kind" required defaultValue="" className={field}>
-                    <option value="" disabled>{tr(lang, 'Cut / uncut', 'कटा / बिना कटा')}</option>
-                    <option value="UNCUT">{tr(lang, 'Uncut (full bar)', 'बिना कटा (पूरा बार)')}</option>
-                    <option value="CUT">{tr(lang, 'Cut (offcut / piece)', 'कटा (टुकड़ा)')}</option>
+                  <select name="stage" required defaultValue="" className={field}>
+                    <option value="" disabled>{tr(lang, 'Production stage', 'प्रोडक्शन स्टेज')}</option>
+                    {FOUND_STAGES.map((s) => <option key={s.key} value={s.key}>{tr(lang, s.label, s.hi)}</option>)}
                   </select>
                   <input name="section" required placeholder={tr(lang, 'Section e.g. ISA 50X50X6', 'सेक्शन')} className={field} />
                   <input name="lengthMm" type="number" min={100} max={20000} required placeholder={tr(lang, 'Length mm', 'लंबाई')} className={`${field} w-28`} />
                   <input name="qty" type="number" min={1} required placeholder={tr(lang, 'Pcs', 'पीस')} className={`${field} w-20`} />
                   <input name="location" placeholder={tr(lang, 'Where found', 'कहाँ मिला')} className={field} />
+                  <input name="markNo" placeholder={tr(lang, 'Mark (if known)', 'मार्क (अगर पता हो)')} className={`${field} w-28`} />
                   <input name="note" placeholder={tr(lang, 'Remark', 'रिमार्क')} className={field} />
                   <select name="proposeOrderId" defaultValue="" className={field}>
                     <option value="">{tr(lang, 'Free – no order', 'फ्री – कोई ऑर्डर नहीं')}</option>
@@ -568,8 +569,20 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                   </select>
                 </div>
                 <button className={btn}>{tr(lang, 'Add', 'जोड़ें')}</button>
-                <p className="small muted">{tr(lang, 'Every addition is logged with your name. Assigning to an order is only a proposal – Puja approves. Orders listed are those placed by Head Office.', 'हर एंट्री आपके नाम से। ऑर्डर पर देना सिर्फ़ प्रस्ताव – पूजा जी अप्रूव करेंगी।')}</p>
+                <p className="small muted">{tr(lang, 'Every addition is logged with your name. Full bar / Cut go to RM store stock; a later stage goes to stores as semi-finished (stage done + stages left) or finished. Assigning to an order is only a proposal – Puja approves. Orders listed are those placed by Head Office.', 'हर एंट्री आपके नाम से। ऑर्डर पर देना सिर्फ़ प्रस्ताव – पूजा जी अप्रूव करेंगी।')}</p>
               </form>
+            </Card>
+          )}
+          {stockTab === 'found' && (
+            <Card title={tr(lang, 'Bulk upload (Excel)', 'एक साथ अपलोड (Excel)')} icon="stock">
+              <form action="/api/stores/found-import" method="post" encType="multipart/form-data" className="flex flex-wrap items-center gap-2">
+                <input type="hidden" name="_back" value="/receive?home=stock&stage=found" />
+                <a className="lnk small" href="/api/stores/found-import">{tr(lang, 'Download template', 'टेम्पलेट डाउनलोड')}</a>
+                <input type="file" name="file" accept=".xlsx,.xls,.csv" required className={field} />
+                <button className="secondary">{tr(lang, 'Check file (report)', 'फ़ाइल जाँचें (रिपोर्ट)')}</button>
+                <button formAction={importFoundStockForm} className={btn}>{tr(lang, 'Upload', 'अपलोड')}</button>
+              </form>
+              <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Template columns: Section, Length mm, Pcs, Stage, Where found, Mark, Remark – Section and Stage are dropdowns. Upload saves every valid row; rows with a mistake are skipped and listed so only those need correcting. "Check file" gives the row-by-row report without saving.', 'सही पंक्तियाँ सेव होंगी, गलत वाली छोड़ी जाएँगी और दिखेंगी।')}</p>
             </Card>
           )}
           {stockTab === 'out' && (

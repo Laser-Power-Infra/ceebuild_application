@@ -210,3 +210,41 @@ export async function employeeIssues() {
   }
   return out;
 }
+
+// ---------------------------------------------------------------- found within the premises at a production stage
+/**
+ * A piece found in the premises after cutting (Puja 05-12-2026: "kis production stage pr h wo mention hone se btr"):
+ * stores item "WIP <section> x <length> mm – <stage> done (found)" (FINISHED = finished product), receipt with the
+ * stage done and the stages left in store_move_details. No order is assigned here (assignment stays a proposal).
+ */
+export async function addFoundWip(
+  input: { section: string; lengthMm: number; pcs: number; stage: string; location?: string | null; markNo?: string | null; note?: string | null; proposal?: string | null },
+  user: AuthUser,
+): Promise<string> {
+  const kind: StoreItemKind = input.stage === 'FINISHED' ? 'FINISHED' : 'SEMI_FINISHED';
+  const stageDone = kind === 'FINISHED' ? 'PACKING' : input.stage;
+  if (kind === 'SEMI_FINISHED' && !WIP_STAGES.some((s) => s.key === stageDone)) throw new UserError('Choose the production stage.');
+  const section = input.section.trim().toUpperCase().slice(0, 60);
+  const left = stagesLeft(kind, stageDone, null);
+  const stageTxt = kind === 'FINISHED' ? 'finished' : `${WIP_STAGES.find((s) => s.key === stageDone)!.label.toLowerCase()} done`;
+  const name = `${kind === 'FINISHED' ? 'FG' : 'WIP'} ${section} x ${input.lengthMm} mm – ${stageTxt} (found)`.slice(0, 200);
+  const key = itemKey(`FOUND|${kind}|${section}|${input.lengthMm}|${stageDone}`);
+  const markNo = input.markNo?.trim().toUpperCase().slice(0, 40) || null;
+  const remarks = [`Found in premises (${user.name})`, input.note?.trim(), markNo ? `mark ${markNo}` : null, input.proposal].filter(Boolean).join(' – ').slice(0, 300);
+  await prisma
+    .$transaction(async (tx) => {
+      const item = await tx.storeItem.upsert({
+        where: { itemKey: key },
+        create: { itemKey: key, name, category: kind, uom: 'NOS', spec: section, location: input.location?.slice(0, 60) ?? null, source: 'FOUND_STOCK' },
+        update: { active: true, updatedAt: new Date() },
+      });
+      const mv = await tx.storeMove.create({ data: { itemId: item.id, moveDate: new Date(`${todayIst()}T00:00:00Z`), direction: 'IN', qty: input.pcs, kind: kind === 'FINISHED' ? 'FG_IN' : 'WIP_IN', remarks, createdByName: user.name } });
+      await tx.storeMoveDetail.create({ data: { moveId: mv.id, itemKind: kind, markNo, pcs: input.pcs, stageDone, stagesLeft: left, workLeft: `Found in premises – ${input.lengthMm} mm` } });
+      await audit(tx, user, 'store_moves', mv.id, 'ALL_FIELDS', 'NONE (New Record)', { item: name, kind, pcs: input.pcs, stageDone, left, location: input.location ?? null, markNo, source: 'Found in premises' });
+    })
+    .catch((e) => {
+      if (missing(e)) throw new UserError(MIGRATION);
+      throw e;
+    });
+  return `Added ${input.pcs} pcs ${section} x ${input.lengthMm} mm – ${wipText(kind, stageDone, left, null)} (stores → Semi-finished / finished).`;
+}

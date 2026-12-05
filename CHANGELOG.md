@@ -2,6 +2,40 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Stores: Excel import of receipts; found stock by production stage + bulk upload; templates with dropdowns
+
+- **Why (Puja 05-12-2026):**
+  - "add provision for direct excel import in the system against stores addition entry"
+  - "section type m only full bar, off stock as option h – instead kis production stage pr h wo mention hone se btr hoga"
+  - "bulk upload feature with template download option bhi chahie"
+  - "jo valid h wo input le le ya fir template m prefil dropdowns hi ho"
+- **Stores → Purchase / fasteners inward → Excel import** (`/factory/stores?tab=inward`)
+  - **Download template:** Item, Type and PO are dropdowns, filled from the stores master and the orders.
+  - **Check file:** a row-by-row Excel report (OK / new item / duplicate / error and why). Nothing is saved.
+  - **Import:**
+    - Saves every valid row; rows with a mistake are skipped and listed.
+    - Receipts already in stores (same item + date + qty + invoice) are skipped.
+    - "Add missing items to the master" creates the new items.
+  - Blank Type / Date take the values chosen on the form. Rates are not imported on this factory screen.
+  - Each row is written to edit_logs, and its remark says "Excel import <file> row n".
+- **Add stock found within the premises** (`/receive?home=stock&stage=found`)
+  - The Cut / Uncut choice is replaced by the **production stage**: Full bar (uncut), Cut (offcut / piece), Punching / drilling done, Notching done, Bending done, Welding done, Threading done, Marking done, Galvanising done, Painting done, Inspection done, Packing done, Finished product.
+  - Full bar / Cut go to RM store stock as before.
+  - Any later stage goes to stores as **semi-finished** (stage done + stages left) or **finished**, shown in Stores → Semi-finished / finished.
+  - New optional "Mark" field.
+  - Choosing an order stays a proposal (Puja approves).
+- **Bulk upload (Excel)** on the same tab:
+  - The template has Section and Stage dropdowns (section master, stage list).
+  - Check file gives the report.
+  - Upload saves the valid rows and lists the skipped ones.
+- **No migration.** Uses the stores tables of 20261207130000 (applied).
+- **Test:**
+  - Download both templates; the dropdowns should show in Excel.
+  - Upload a file with one bad row: the other rows are saved, and the message lists the bad row.
+  - "Check file" downloads the report.
+  - Add a found piece with stage "Welding done": it shows under Stores → Semi-finished / finished.
+  - Tests: `tests/storesImport.test.ts`.
+
 ## 2026-12-05 – Fix: stock section back on /purchase, Purchase section on its own page
 
 - **Why (Puja 05-12-2026):** "purchase section humare stock section m hi changes krdia h – error ko fix kro phle". The purchase section (e2a46bd) had taken over `/purchase`, so office users no longer saw the stock section there.

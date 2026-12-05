@@ -620,3 +620,21 @@ export async function decideCountForm(fd: FormData) {
   // Satya (Production) or Admin confirms the count.
   await run(fd, ['Admin', 'Production'], (u, i) => wip.decideCount(id(i.countId), i.decision === 'confirm', u));
 }
+
+// ---------------------------------------------------------------- stores addition by Excel (Puja 05-12-2026)
+export async function importReceiptsForm(fd: FormData) {
+  await run(fd, rolesWith('stock.edit'), async (u, i, f) => {
+    const { importReceiptFile, importOpts } = await import('@/modules/stores/server/receiptImport');
+    const file = f.get('file');
+    // Factory screens show no rates (User 04-12-2026): a rate column in the file is not imported here.
+    return importReceiptFile(file instanceof File ? file : null, importOpts(i, false), u);
+  });
+}
+/** Found-stock bulk upload (Puja 05-12-2026): valid rows saved, invalid rows skipped and listed. */
+export async function importFoundStockForm(fd: FormData) {
+  await run(fd, rolesWith('stock.edit'), async (u, _i, f) => {
+    const { importFoundFile } = await import('@/modules/stores/server/foundImport');
+    const file = f.get('file');
+    return importFoundFile(file instanceof File ? file : null, u);
+  });
+}

@@ -8,6 +8,8 @@ import { saveStoreStock } from '@/modules/rm/server/storeStock';
 import { requestStockScrap } from './scrap';
 import { requestAllocation } from './openStock';
 import { clientLabel } from '@/lib/orders/clientRef';
+import { foundRowProblems, foundStageOf, isRmStage } from '@/lib/stores/foundStock';
+import { addFoundWip } from '@/modules/stores/server/wip';
 
 // Physical stock for the factory (Puja / user 04-12-2026):
 // - The view starts from the opening stock as on 28-11-2026 (app store stock; ERP stock is not shown to the factory).
@@ -87,7 +89,19 @@ export async function recordPhysicalCount(stockId: number, foundQty: number, use
 
 /** Stock found within the premises: Cut or Uncut, free; optional proposal to assign it to an order (Puja approves). */
 export async function addFoundStock(input: Record<string, unknown>, user: AuthUser): Promise<string> {
-  const kind = String(input.kind) === 'UNCUT' ? 'FULL' : 'OFFCUT';
+  // Puja 05-12-2026: the production stage replaces Cut / Uncut; after cutting the piece is semi-finished / finished.
+  const stage = foundStageOf(input.stage ?? input.kind);
+  if (!stage) throw new UserError('Choose the production stage (Full bar / Cut / … / Finished).');
+  if (!isRmStage(stage)) {
+    const lengthMm = Number(input.lengthMm);
+    const pcs = Number(input.qty);
+    const bad = foundRowProblems({ section: String(input.section ?? '').trim(), lengthMm: Number.isFinite(lengthMm) ? lengthMm : null, pcs: Number.isFinite(pcs) ? pcs : null, stage, stageRaw: String(input.stage ?? '') });
+    if (bad.length) throw new UserError(bad.join('; '));
+    const orderId = Number(input.proposeOrderId) || 0;
+    const po = orderId ? (await prisma.order.findUnique({ where: { id: orderId }, select: { poNumber: true } }))?.poNumber : null;
+    return addFoundWip({ section: String(input.section), lengthMm, pcs, stage, location: String(input.location ?? '').trim() || null, markNo: String(input.markNo ?? '').trim() || null, note: String(input.note ?? '').trim() || null, proposal: po ? `proposed for PO ${po} (Puja approves)` : null }, user);
+  }
+  const kind = stage === 'UNCUT' ? 'FULL' : 'OFFCUT';
   const note = `Found in premises (${user.name})${String(input.note ?? '').trim() ? ` – ${String(input.note).trim()}` : ''}`.slice(0, 300);
   await saveStoreStock({ section: input.section, lengthMm: input.lengthMm, qty: input.qty, kind, location: input.location, note }, user);
   const orderId = Number(input.proposeOrderId) || 0;

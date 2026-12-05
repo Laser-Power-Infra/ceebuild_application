@@ -12,6 +12,7 @@ import {
   issueItemForm,
   proposeMinForm,
   receiveItemForm,
+  importReceiptsForm,
   saveStoreItemForm,
   saveStoresSettingsForm,
   updateComplaintForm,
@@ -242,6 +243,24 @@ async function Inward({ edit, money, back }: { edit: boolean; money: boolean; ba
             {orders.map((o) => <option key={o.id} value={o.id}>{o.poNumber}</option>)}
           </select>
           <button className={btn}>Receive</button>
+        </form>
+      )}
+      {edit && (
+        <form action="/api/stores/receipt-import" method="post" encType="multipart/form-data" className="flex flex-wrap items-center gap-2 rounded border border-slate-200 bg-slate-50 p-2">
+          <Back to={back} />
+          <b className="text-sm">Excel import</b>
+          <a className="text-sm text-blue-700 underline" href="/api/stores/receipt-import">Download template</a>
+          <select name="kind" className={field} defaultValue="PURCHASE" title="Type for rows with a blank Type">
+            <option value="PURCHASE">Blank type = Purchase</option>
+            <option value="FASTENER_INWARD">Blank type = Fasteners</option>
+            <option value="OPENING">Blank type = Opening</option>
+          </select>
+          <input name="date" type="date" defaultValue={todayIst()} className={field} title="Date for rows with a blank date" />
+          <label className="text-xs"><input type="checkbox" name="addMissing" /> add missing items to the master</label>
+          <input type="file" name="file" accept=".xlsx,.xls,.csv" required className={field} />
+          <button className="h-8 rounded border border-slate-400 bg-white px-3 text-sm">Check file (report)</button>
+          <button formAction={importReceiptsForm} className={btn}>Import</button>
+          <span className="w-full text-xs text-slate-600">Item, Type and PO are dropdowns in the template. Import saves every valid row; rows with a mistake are skipped and listed (correct and upload only those); receipts already in stores are skipped. "Check file" gives the row-by-row report without saving.</span>
         </form>
       )}
       <MovesTable moves={moves} back={back} money={money} canDelete={edit} machines={machines} name="stores-moves" />
