@@ -4,10 +4,21 @@ import { rolesWith } from '@/lib/auth/permissions';
 import { getObject, s3Configured } from '@/lib/s3';
 import { resolveDrawing } from '@/modules/drawingmap/server/files';
 import { stampDrawingFile } from '@/modules/drawingValidation/server/service';
+import { PDFDocument } from 'pdf-lib';
 
 export const dynamic = 'force-dynamic';
 
-const INLINE: Record<string, string> = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' };
+/** Page `pageNo` (1-based) of a PDF as its own one-page PDF; the whole file when the page does not exist. */
+async function singlePage(pdf: Uint8Array, pageNo: number): Promise<Uint8Array> {
+  const src = await PDFDocument.load(pdf, { ignoreEncryption: true });
+  if (pageNo > src.getPageCount()) return pdf;
+  const out = await PDFDocument.create();
+  const [page] = await out.copyPages(src, [pageNo - 1]);
+  out.addPage(page);
+  return out.save();
+}
+
+const INLINE: Record<string, string> ={ pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' };
 
 /**
  * Opens a drawing inside the app (Puja's mail 9): signed-in users with drawings.file only, never a
@@ -40,6 +51,16 @@ export async function GET(req: NextRequest) {
         body = await stampDrawingFile(hit.fileId, object.body);
       } catch (e) {
         console.error('drawings/open stamp:', e);
+      }
+    }
+    // ?page=N (1-based): only that page, as a one-page PDF – one part drawing per part no. (Puja 05-12-2026: Satya was
+    // confused by the whole multi-part sheet set opening at a page).
+    const pageNo = Number(req.nextUrl.searchParams.get('page'));
+    if (ext === 'pdf' && Number.isInteger(pageNo) && pageNo > 0) {
+      try {
+        body = await singlePage(body, pageNo);
+      } catch (e) {
+        console.error('drawings/open page:', e);
       }
     }
     return new Response(Buffer.from(body), {

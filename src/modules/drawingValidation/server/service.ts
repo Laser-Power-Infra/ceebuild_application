@@ -127,7 +127,7 @@ export async function currentPartDrawings(orderIds: number[], db: Db = prisma): 
   return out;
 }
 
-const drawingUrl = (d: { kind: 'DF' | 'GD'; id: number; page: number | null }) => (d.kind === 'DF' ? `/api/drawings/open?id=${d.id}${d.page !== null ? `#page=${d.page + 1}` : ''}` : `/api/generated-drawings/${d.id}`);
+const drawingUrl = (d: { kind: 'DF' | 'GD'; id: number; page: number | null }) => (d.kind === 'DF' ? `/api/drawings/open?id=${d.id}${d.page !== null ? `&page=${d.page + 1}` : ''}` : `/api/generated-drawings/${d.id}`); // single page per part (Puja 05-12-2026)
 
 // ------------------------------------------------------------------ gate (daily plan)
 
