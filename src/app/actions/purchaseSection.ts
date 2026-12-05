@@ -24,7 +24,7 @@ const obj = (f: FormData) => {
 
 function backTo(f: FormData) {
   const b = str(f, 'back');
-  const u = new URL(b.startsWith('/') && !b.startsWith('//') ? b : '/purchase', 'http://x');
+  const u = new URL(b.startsWith('/') && !b.startsWith('//') ? b : '/purchase/section', 'http://x');
   u.searchParams.delete('msg');
   u.searchParams.delete('err');
   return `${u.pathname}${u.search}`;
@@ -33,7 +33,7 @@ function backTo(f: FormData) {
 async function run(f: FormData, roles: Role[], fn: (user: AuthUser) => Promise<string>) {
   const r = await write(fn, { roles });
   const back = backTo(f);
-  revalidatePath('/purchase');
+  revalidatePath('/purchase/section');
   const q = r.success ? `msg=${encodeURIComponent(r.data || 'Saved.')}` : `err=${encodeURIComponent(r.error)}`;
   redirect(`${back}${back.includes('?') ? '&' : '?'}${q}`);
 }

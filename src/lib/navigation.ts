@@ -101,6 +101,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: 'orders', label: 'Orders', icon: Package, href: '/orders' },
       { key: 'order-setup', label: 'Order Set-up / Contract Review', icon: FileCheck, href: '/orders/setup' },
       { key: 'purchase', label: 'Purchase', icon: ListChecks, href: '/planning/purchase' },
+      { key: 'purchase-section', label: 'Purchase section (enquiries, POs, pending)', icon: ListChecks, href: '/purchase/section' },
       { key: 'logistics', label: 'Logistics – vehicle indents', icon: Truck, href: '/logistics', match: ['/execution/logistics'] },
       { key: 'credit-control', label: 'Credit Control & LD', icon: IndianRupee, href: '/billing/credit' },
       { key: 'approvals', label: 'Documents for Approval', icon: FileCheck, href: '/planning/approvals' },

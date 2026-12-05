@@ -75,3 +75,13 @@ test('FY of a month and FY totals', () => {
   const t = fyTotals(managementMonths(0, [m('2025-03', { salesRs: 100, closingKg: 0 }), m('2025-04', { salesRs: 200, closingKg: 0 }), m('2025-05', { salesRs: 300, closingKg: 0 })]));
   assert.deepEqual(t.map((x) => [x.fy, x.months, x.salesRs, x.ebitdaRs]), [['2024-25', 1, 100, 100], ['2025-26', 2, 500, 500]]);
 });
+
+test('poolTargets: own month with output, else next with output, else null; lotShare by kg', async () => {
+  const { poolTargets, lotShare } = await import('../src/lib/finance/backwardProfit');
+  const output = new Map([['2025-05', new Map([['A1', 30], ['A2', 10]])]]);
+  const t = poolTargets(['2025-04', '2025-05', '2025-06'], output);
+  assert.deepEqual([...t].sort(), [['2025-04', '2025-05'], ['2025-05', '2025-05'], ['2025-06', null]]);
+  assert.deepEqual(lotShare(output, '2025-05', 'A1'), { kg: 30, total: 40, share: 0.75 });
+  assert.equal(lotShare(output, '2025-05', 'A9'), null);
+  assert.equal(lotShare(output, null, 'A1'), null);
+});

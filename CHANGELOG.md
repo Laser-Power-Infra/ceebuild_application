@@ -2,6 +2,19 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Fix: stock section back on /purchase, Purchase section on its own page
+
+- **Why (Puja 05-12-2026):** "purchase section humare stock section m hi changes krdia h – error ko fix kro phle". The purchase section (e2a46bd) had taken over `/purchase`, so office users no longer saw the stock section there.
+- `/purchase` again shows the stock section for everyone: indents, stock boxes, offcuts / assigned / unassigned / ready / semi-finished.
+- **Purchase section is now `/purchase/section`.**
+  - It has its own sidebar entry: "Purchase section (enquiries, POs, pending)".
+  - The stock page links to it, and it links back.
+  - Its forms return to it.
+  - The Purchase role lands there after login.
+- **Test:**
+  - Open /purchase: the stock section shows.
+  - Open /purchase/section: the 8 purchase views show, and a save there returns to the same view.
+
 ## 2026-12-05 – Management review: EBITDA, steel stock movement, order-wise profit from the Tally history
 
 - **Why (Puja 05-12-2026):** "tally ka last 2 yrs ka data agya h usko backward mapping krk order wise profit assesment dikhao – ek lot production k waqt ek hi part ka lot bnta h to us period ka cost usi order k against lot hoga"; "overview management perspective review k lie – EBITDA, stock movement".

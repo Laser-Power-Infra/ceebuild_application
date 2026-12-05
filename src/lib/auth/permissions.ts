@@ -378,7 +378,7 @@ export function pathCapability(pathname: string): Capability | null {
 // Satya's app Summary (spec 7A): the landing page of the Production role.
 export const PRODUCTION_HOME = '/receive'; // user 04-12-2026: Satya's first tab = material received entry (was /plan)
 /** Landing page of a role that cannot open a page (proxy redirect). */
-export const PURCHASE_HOME = '/purchase';
+export const PURCHASE_HOME = '/purchase/section';
 export const homeForRole = (role: string | null | undefined): string => (role === 'Purchase' ? PURCHASE_HOME : PRODUCTION_HOME);
 
 // ---- machines: fields Production may change (status / availability; rates stay read-only)

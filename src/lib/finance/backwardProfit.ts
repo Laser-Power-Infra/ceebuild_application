@@ -251,3 +251,30 @@ export function fyTotals(months: MgmtOut[]) {
     };
   });
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Order cost centre (Puja 05-12-2026: "accounts will show a detailed view of all transactions and effect on the
+// respective order cost – order wise cost centers"; "entry yha kuch ni hoga, only gaps highlight honge"). Every Tally
+// line is listed against the order(s) it lands on with its basis; nothing is entered in the app.
+
+/** Month whose lots carry a month's pooled cost: the same month if it has output, else the next month with output; null = none (not allocated). */
+export function poolTargets(months: string[], output: Map<string, Map<string, number>>): Map<string, string | null> {
+  const has = (m: string) => [...(output.get(m)?.values() ?? [])].some((v) => v > 0);
+  const all = [...new Set([...months, ...output.keys()])].sort();
+  const out = new Map<string, string | null>();
+  let next: string | null = null;
+  for (let i = all.length - 1; i >= 0; i--) {
+    if (has(all[i])) next = all[i];
+    out.set(all[i], next);
+  }
+  return out;
+}
+
+/** Share of an order in a month's lots (kg / all kg out that month). */
+export function lotShare(output: Map<string, Map<string, number>>, month: string | null, order: string): { kg: number; total: number; share: number } | null {
+  if (!month) return null;
+  const o = output.get(month);
+  const total = o ? [...o.values()].reduce((a, b) => a + Math.max(0, b), 0) : 0;
+  const kg = o?.get(order) ?? 0;
+  return total > 0 && kg > 0 ? { kg, total, share: kg / total } : null;
+}

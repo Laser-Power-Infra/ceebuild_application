@@ -53,7 +53,7 @@ export async function PurchaseSection({ sp, role }: { sp: Record<string, string 
   const edit = can(role, 'purchase.edit');
   const admin = can(role, 'purchase.approve');
   const money = edit || can(role, 'money.view');
-  const back = `/purchase?${new URLSearchParams(Object.entries({ v: view, g: sp.g, s: sp.s, asOf: sp.asOf }).filter(([, x]) => !!x) as [string, string][]).toString()}`;
+  const back = `/purchase/section?${new URLSearchParams(Object.entries({ v: view, g: sp.g, s: sp.s, asOf: sp.asOf }).filter(([, x]) => !!x) as [string, string][]).toString()}`;
   const hidden = <input type="hidden" name="back" value={back} />;
 
   let body: ReactNode;
@@ -84,7 +84,7 @@ export async function PurchaseSection({ sp, role }: { sp: Record<string, string 
     const shown = inGroup.filter((l) => (st === 'all' ? true : st === 'toorder' ? l.status === 'TO_ORDER' || l.status === 'QUOTE_AWAITED' : st === 'ordered' ? l.status === 'ORDERED' : l.status !== 'RECEIVED'));
     const count = (x: PurchaseGroup) => lines.filter((l) => l.group === x && (l.status === 'TO_ORDER' || l.status === 'QUOTE_AWAITED')).length;
     const tab = (x: PurchaseGroup) => (
-      <Link key={x} href={`/purchase?v=lines&g=${x}`} className="lnk" style={{ padding: '6px 10px', borderRadius: 8, fontWeight: 600, background: g === x ? 'rgb(var(--cb-blue-100))' : 'transparent' }}>
+      <Link key={x} href={`/purchase/section?v=lines&g=${x}`} className="lnk" style={{ padding: '6px 10px', borderRadius: 8, fontWeight: 600, background: g === x ? 'rgb(var(--cb-blue-100))' : 'transparent' }}>
         {PURCHASE_GROUP_LABELS[x]} <Chip s={count(x) ? 'red' : 'green'}>{count(x)} to order</Chip>
       </Link>
     );
@@ -94,7 +94,7 @@ export async function PurchaseSection({ sp, role }: { sp: Record<string, string 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>{PURCHASE_GROUPS.map(tab)}</div>
         <div style={row}>
           {[['open', 'Open'], ['toorder', 'To order'], ['ordered', 'Ordered (pending)'], ['all', 'All']].map(([k, t]) => (
-            <Link key={k} href={`/purchase?v=lines&g=${g}&s=${k}`} className="lnk small" style={{ fontWeight: st === k ? 700 : 400 }}>{t}</Link>
+            <Link key={k} href={`/purchase/section?v=lines&g=${g}&s=${k}`} className="lnk small" style={{ fontWeight: st === k ? 700 : 400 }}>{t}</Link>
           ))}
           <span className="small muted">· {shown.length} lines · {kg(kgSum)} kg</span>
           {g === 'BOUGHT_OUT' && edit && (
@@ -436,12 +436,12 @@ export async function PurchaseSection({ sp, role }: { sp: Record<string, string 
 
   return (
     <Screen>
-      <PageHead eyebrow="Purchase" title="Purchase section" action={<Link className="lnk small" href="/purchase?v=stock">Stock & indents overview →</Link>} />
+      <PageHead eyebrow="Purchase" title="Purchase section" action={<Link className="lnk small" href="/purchase">Stock & indents overview →</Link>} />
       <Msg msg={sp.msg ? sp.msg : sp.err ? `ERR:${sp.err}` : undefined} />
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(170px, 210px) 1fr', gap: 14, alignItems: 'start', marginTop: 8 }}>
         <nav aria-label="Purchase functions" style={{ display: 'flex', flexDirection: 'column', gap: 2, position: 'sticky', top: 8, background: '#fff', border: '1px solid #E1E5EE', borderRadius: 12, padding: 6 }}>
           {VIEWS.map(([k, t]) => (
-            <Link key={k} href={`/purchase?v=${k}`} style={{ padding: '8px 10px', borderRadius: 8, fontSize: 14, fontWeight: view === k ? 700 : 500, background: view === k ? 'rgb(var(--cb-blue-100))' : 'transparent', color: view === k ? 'rgb(var(--cb-blue-800))' : '#18202F' }}>
+            <Link key={k} href={`/purchase/section?v=${k}`} style={{ padding: '8px 10px', borderRadius: 8, fontSize: 14, fontWeight: view === k ? 700 : 500, background: view === k ? 'rgb(var(--cb-blue-100))' : 'transparent', color: view === k ? 'rgb(var(--cb-blue-800))' : '#18202F' }}>
               {t}
             </Link>
           ))}

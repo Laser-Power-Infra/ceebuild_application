@@ -151,7 +151,7 @@ test('Purchase role (Puja 05-12-2026): purchasing only, no client money / PO cop
   for (const cap of ['purchase.view', 'purchase.edit', 'purchase.propose', 'indent.order', 'indent.view', 'stock.view', 'vendors.view', 'orders.view'] as Capability[]) assert.ok(can('Purchase', cap), cap);
   for (const cap of ['money.view', 'po.view', 'dockets.view', 'costing.view', 'billing.view', 'purchase.approve', 'logs.view', 'approvals.view', 'productionEntry.edit', 'users.manage'] as Capability[]) assert.ok(!can('Purchase', cap), cap);
   assert.ok(!can('Production', 'purchase.edit') && !can('Viewer', 'purchase.edit') && !can('Accounts', 'purchase.edit'));
-  assert.equal(homeForRole('Purchase'), '/purchase');
+  assert.equal(homeForRole('Purchase'), '/purchase/section');
   assert.equal(homeForRole('Production'), '/receive');
   assert.ok(!pageInRoleView('Purchase', '/home') && !pageInRoleView('Purchase', '/receive') && pageInRoleView('Purchase', '/purchase'));
 });
