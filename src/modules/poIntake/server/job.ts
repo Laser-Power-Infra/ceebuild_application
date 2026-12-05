@@ -244,3 +244,28 @@ export async function setHold(orderId: number, on: boolean, reason: string, user
   // Releasing the hold continues the job; setting it records the stop.
   return runIndentJob(orderId, user);
 }
+
+const AUTO_USER: AuthUser = { id: 0, username: 'system', name: 'System (auto: MC + drawing received)', role: 'User' };
+
+/**
+ * Continue an order's BOM -> indent job after new mail facts or drawings (Puja 05-12-2026): releases a drawing / MC hold
+ * once MC and the approved drawing are in (autoReleaseHold, logged in edit_logs), else re-runs a job that has not made
+ * its indent yet. The job's own gates (BOM flags, mapping, Satya's validation) still apply. Never throws.
+ */
+export async function continueOrderJob(orderId: number, why: string): Promise<JobResult | null> {
+  try {
+    const { autoReleaseHold } = await import('@/lib/orders/mailCheck');
+    const o = await prisma.order.findUnique({ where: { id: orderId }, select: { onHold: true, holdReason: true, jobStatus: true, drawingStatus: true, mailStatus: true, cancelStatus: true } });
+    if (!o || o.cancelStatus) return null;
+    const t = (o.mailStatus as { topics?: Record<string, { status?: string }> } | null)?.topics;
+    if (o.onHold) {
+      if (!autoReleaseHold({ onHold: true, holdReason: o.holdReason, mc: t?.mc?.status, drawing: t?.drawing?.status, drawingStatus: o.drawingStatus })) return null;
+      return await setHold(orderId, false, `Auto-released: MC and drawing approval received (${why})`, AUTO_USER);
+    }
+    if (o.jobStatus === 'INDENT_DRAFTED') return null;
+    return await runIndentJob(orderId, AUTO_USER);
+  } catch (e) {
+    console.error('[indent job] continue', orderId, e);
+    return null;
+  }
+}

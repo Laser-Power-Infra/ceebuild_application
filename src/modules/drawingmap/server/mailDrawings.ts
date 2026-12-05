@@ -78,6 +78,9 @@ export async function pullDrawingsFromMail(orderId: number): Promise<MailDrawing
   if (out.stored.length) {
     const { syncOrderDocuments } = await import('./files');
     await syncOrderDocuments(orderId);
+    // New drawing in: continue the order's BOM -> indent job (hold rules apply; Puja 05-12-2026).
+    const { continueOrderJob } = await import('@/modules/poIntake/server/job');
+    await continueOrderJob(orderId, 'drawing received by mail');
   }
   return out;
 }

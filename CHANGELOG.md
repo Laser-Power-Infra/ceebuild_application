@@ -2,6 +2,17 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Order BOM -> indent continues by itself when MC and the approved drawing arrive
+
+- **Why (KESCo fencing):** the order was put on hold at PO confirm (drawing approval / MC pending). The later mails only updated the order's checklist, so the BOM → indent job never ran again.
+- **Now:**
+  - When the n8n order-mail check saves MC = done and drawing = approved (or the drawing status is APPROVED), a hold for the drawing / BOM / MC / pending mails is released by itself and the job continues: BOM → confirm → draft RM indent. The rule is `autoReleaseHold`, run by `continueOrderJob` in `src/modules/poIntake/server/job.ts`.
+  - A drawing pulled from mail also re-runs the job for an order that is not on hold and has no indent yet.
+  - The release and the job result are logged in `edit_logs` as "System (auto: MC + drawing received)".
+  - A hold for any other reason (e.g. payment) stays until released by hand. The job's own gates still apply: BOM flags, drawing mapping, Satya's validation before the indent is issued.
+- No DB change.
+- How to test: run "Check mails now" on the KESCo fencing order. The hold is released and the PO tab's job note shows the draft indent, or which gate still stops it (e.g. "No BOM yet" when only a drawing PDF came and no BOM workbook).
+
 ## 2026-12-05 – PO date on every order; Admin close / short-close applies at once
 
 - **PO date everywhere (Puja 05-12-2026):** every client label now reads "Client (PO dt dd-mm-yyyy)", not only Laser orders: `clientLabel` and `CLIENT_LABEL_SQL`. Laser keeps its bracket "(State – project ref · PO dt …)".

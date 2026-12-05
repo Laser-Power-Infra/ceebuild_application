@@ -129,7 +129,10 @@ export async function saveOrderMailStatus(p: { orderId?: unknown; threads?: unkn
   await prisma.editLog.create({
     data: { tableName: 'orders', recordId: orderId, fieldName: 'MAIL_CHECK', oldValue: null, newValue: JSON.stringify({ threads: meta.threads, pending: status.pending.length, latest: status.latest }).slice(0, 5000), ...auditUser(N8N_USER) },
   });
-  return { orderId, saved: true };
+  // MC + approved drawing now in the mails: release a drawing / MC hold and continue BOM -> indent (Puja 05-12-2026).
+  const { continueOrderJob } = await import('@/modules/poIntake/server/job');
+  const job = await continueOrderJob(orderId, 'order mail check');
+  return { orderId, saved: true, job: job ? job.status : null };
 }
 
 /** "Check mails now" on the dashboard: n8n reads these orders' mails at once. */

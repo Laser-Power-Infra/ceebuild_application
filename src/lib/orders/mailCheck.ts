@@ -248,3 +248,15 @@ export function orderNeeds(f: OrderFacts, m: OrderMailStatus | null): OrderNeeds
   if (!m) needs.push({ item: 'Mail check', from: 'Dashboard', note: 'The order mails have not been read yet (n8n reads them every hour).' });
   return { have, needs };
 }
+
+/**
+ * Hold released by itself (Puja 05-12-2026, KESCo fencing: approved drawing and MC were in but nothing moved): the
+ * order is on hold for the drawing / BOM / MC / mails pending, and the mails now show MC done and the drawing approved
+ * (or the order's drawing status is APPROVED). A hold for any other reason stays until released by hand.
+ */
+export function autoReleaseHold(o: { onHold: boolean; holdReason: string | null; mc: string | null | undefined; drawing: string | null | undefined; drawingStatus: string | null }): boolean {
+  if (!o.onHold) return false;
+  if (o.mc !== 'DONE') return false;
+  if (o.drawing !== 'DONE' && o.drawingStatus !== 'APPROVED') return false;
+  return /drawing|bom|gtp|(?<![a-z])mc(?![a-z])|manufactur|clearance|approv|pending at the latest mail/i.test(o.holdReason ?? '');
+}
