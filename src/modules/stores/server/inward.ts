@@ -533,12 +533,13 @@ export async function savePurchaseEntry(input: { vendorId: number; sectionKey: s
   const receiptNo = `RCV-${ist.slice(2, 10).replace(/-/g, '')}-${ist.slice(11, 19).replace(/:/g, '')}`;
   // GRN no. is generated (above); invoice / e-way bill / vehicle nos are read from the uploaded document, never typed.
   const doc = input.invoiceFile && input.invoiceFile.size > 0 ? await readInvoiceDoc(input.invoiceFile).catch((e) => { console.error('[purchase entry] invoice read', e); return null; }) : null;
-  // No duplicate entry (05-12-2026): the same supplier invoice for the same section is received once (any order).
+  // Same invoice may be entered more than once (user 05-12-2026: several entries per invoice) – not blocked, only noted.
+  let dupNote: string | null = null;
   if (doc?.invoiceNo) {
-    const { normNo, normSql, dupMessage } = await import('@/lib/dedupe');
+    const { normNo, normSql } = await import('@/lib/dedupe');
     const d = await prisma.$queryRaw<{ id: number; receipt_no: string }[]>(Prisma.sql`SELECT r.id, r.receipt_no FROM rm_receipts r JOIN rm_receipt_lots l ON l.receipt_id = r.id
       WHERE ${Prisma.raw(normSql('r.invoice_no'))} = ${normNo(doc.invoiceNo)} AND l.section_key = ${input.sectionKey} AND (r.vendor_id = ${input.vendorId} OR r.vendor_id IS NULL) LIMIT 1`);
-    if (d.length) throw new UserError(dupMessage(`Invoice ${doc.invoiceNo} for ${input.sectionKey}`, d[0].receipt_no));
+    if (d.length) dupNote = `Invoice ${doc.invoiceNo} also has earlier entry ${d[0].receipt_no}.`;
   }
   // Actual weight averaged to kg/m against the section standard (user 05-12-2026) – goes on the receipt and the internal TC.
   const missingKg = input.rows.filter((r) => r.pcs > 0 && !(r.actualKg && r.actualKg > 0)).length;
@@ -560,6 +561,7 @@ export async function savePurchaseEntry(input: { vendorId: number; sectionKey: s
   }
   if (input.invoiceFile && input.invoiceFile.size > 0) notes.push(doc?.invoiceNo || doc?.ewayBillNo ? `Read from the document: invoice ${doc?.invoiceNo ?? '–'}, e-way bill ${doc?.ewayBillNo ?? '–'}, vehicle ${doc?.vehicleNo ?? '–'}.` : 'Invoice / e-way bill could not be read – the file is kept with the receipt.');
   notes.unshift(`Weight check: ${wc.text}.`);
+  if (dupNote) notes.push(dupNote);
   return { receiptNo, receipts: done.length, outOfTol: m.outOfTol, notes: notes.join(' ') || null };
 }
 
