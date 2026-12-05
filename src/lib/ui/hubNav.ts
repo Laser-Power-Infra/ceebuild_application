@@ -51,8 +51,8 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
     { en: '3 · Inspection', hi: 'इंस्पेक्शन', kids: [
       { en: 'Internal TC', hi: 'इंटरनल TC', href: '/inspection?view=tc' },
       { en: 'QAP', hi: 'QAP', href: '/inspection?view=qap' },
-      { en: 'Drawings (part drawing approval)', hi: 'ड्रॉइंग', href: '/factory/drawing-validation' },
-      { en: 'Part & Approved Drawings', hi: 'पार्ट और अप्रूव्ड ड्रॉइंग', href: '/production/drawings' },
+      { en: 'Drawings (production drawing approval)', hi: 'ड्रॉइंग', href: '/factory/drawing-validation' },
+      { en: 'Production & Approved Drawings', hi: 'पार्ट और अप्रूव्ड ड्रॉइंग', href: '/production/drawings' },
       { en: 'Inspection offer', hi: 'इंस्पेक्शन ऑफर', href: '/inspection?view=offer' },
       { en: 'Inspection report · signed copy', hi: 'रिपोर्ट · साइन कॉपी', href: '/inspection?view=report' },
       { en: 'Chemical tests', hi: 'केमिकल टेस्ट', href: '/inspection?view=chem' },

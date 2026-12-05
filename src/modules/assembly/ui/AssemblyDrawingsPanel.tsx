@@ -40,7 +40,7 @@ function AdLinks({ f }: { f: AdFileView }) {
 /**
  * Item-wise assembly drawings (Puja 01-12-2026, message 8): tag the views on the client's approved
  * sheets, generate one AD per assembly (CB/<docket>/AD-<prefix>) + the AD-00 index, track sending /
- * approval in the approval register. Part drawings wait for the AD approval.
+ * approval in the approval register. Production drawings wait for the AD approval.
  */
 export function AssemblyDrawingsPanel({ orderId, role }: { orderId: number; role: string }) {
   const [ws, setWs] = useState<AssemblyWorkspace | null>(null);
@@ -146,7 +146,7 @@ export function AssemblyDrawingsPanel({ orderId, role }: { orderId: number; role
                     {p.history.length > 0 && <div className="text-[10px] text-slate-400">superseded: {p.history.map((h) => h.revision).join(', ')}</div>}
                   </td>
                   <td className="py-1.5 pr-2">
-                    {p.approved ? <Badge tone="green">Approved – part drawings released</Badge> : p.current?.register ? <Badge tone="blue">{p.current.register.status}{p.current.register.dateSent ? ` ${p.current.register.dateSent}` : ''}</Badge> : <Badge>Not sent</Badge>}
+                    {p.approved ? <Badge tone="green">Approved – production drawings released</Badge> : p.current?.register ? <Badge tone="blue">{p.current.register.status}{p.current.register.dateSent ? ` ${p.current.register.dateSent}` : ''}</Badge> : <Badge>Not sent</Badge>}
                   </td>
                   <td className="max-w-[340px] py-1.5 pr-2">
                     {p.current?.disclaimers.map((d, i) => (

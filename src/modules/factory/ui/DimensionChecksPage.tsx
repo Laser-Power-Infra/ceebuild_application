@@ -155,7 +155,7 @@ export function DimensionChecksPage({ role }: { role: string }) {
             </p>
           )}
 
-          <h3 className="mt-3 text-xs font-bold text-slate-700">Dimensions to check (from the part drawing)</h3>
+          <h3 className="mt-3 text-xs font-bold text-slate-700">Dimensions to check (from the production drawing)</h3>
           {params.map((p, j) => (
             <div key={j} className="mt-1 grid grid-cols-5 gap-1">
               <input className={fieldCls} placeholder="Dimension" value={p.param} onChange={(e) => setParams(params.map((x, k) => (k === j ? { ...x, param: e.target.value } : x)))} />

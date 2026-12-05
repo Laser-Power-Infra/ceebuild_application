@@ -1,4 +1,7 @@
 import 'server-only';
+import { PDFDocument } from 'pdf-lib';
+import { renderGeneratedDrawingPdf } from '@/lib/fabdrawing/partAssembly';
+import { memberPartModel } from '@/lib/fabdrawing/memberPart';
 import { createHash } from 'node:crypto';
 import { prisma } from '@/lib/prisma';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
@@ -113,8 +116,21 @@ export async function generateFabDrawings(bomId: number, opts: { itemCode?: unkn
   const changeNote = String(opts.changeNote ?? '').trim().slice(0, 500) || null;
   if (rev > 0 && !reuse && !changeNote) throw new UserError(`Rev ${rev - 1} of ${drawingNoBase} is ${latest!.status.toLowerCase()}: give a change note for Rev ${rev}.`);
   const model = { ...first.model, header: { ...first.model.header, rev } };
-  const bytes = await renderFabPdf(model, ceebuildLogoPng());
-  const pageCount = sheetPlan(model).total;
+  // One drawing type (Puja 05-12-2026): sheet 1 (notes, decisions, to confirm) + one PRODUCTION DRAWING per mark (the
+  // same page as the order's part drawings: holes, slots, notches, bends, welds, marking) + the cutting list.
+  const fab = await PDFDocument.load(await renderFabPdf(model, ceebuildLogoPng(), { memberSheets: false }));
+  const out = await PDFDocument.create();
+  const [cover, ...cutting] = await out.copyPages(fab, fab.getPageIndices());
+  out.addPage(cover);
+  const finish = bom.galvanised ? 'Hot-dip galvanised' : bom.painted ? 'Painted' : 'MS / black';
+  for (const m of model.members) {
+    const one = await PDFDocument.load(await renderGeneratedDrawingPdf(memberPartModel(model, m, features, { finish, rev, status: model.header.status })));
+    for (const p of await out.copyPages(one, one.getPageIndices())) out.addPage(p);
+  }
+  for (const p of cutting) out.addPage(p);
+  out.setTitle(`${model.drawingNoBase} Rev ${rev} – production drawings`);
+  const bytes = await out.save();
+  const pageCount = out.getPageCount();
   const hash = cuttingHash(model);
   const snapshot = { standards, geometry: features, geometryReusedFromBom: reusedFrom, decisions: model.decisions, toConfirm: model.toConfirm, marks: [...new Set(model.cutting.flatMap((g) => g.rows.map((r) => r.markNo.toUpperCase())))],
     // Per-mark cut rows: the item mapping compares them with the order BOM (MD review 28-11).

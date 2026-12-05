@@ -109,13 +109,13 @@ export function MappingTab({ orderId, role, onChanged }: { orderId: number; role
   };
 
   if (!m) return <p className="text-sm text-slate-500">{error || 'Loading the item mapping…'}</p>;
-  if (!m.bomUploadId) return <Notice tone="amber">No BOM yet: the part drawings start from the order&apos;s BOM lines.</Notice>;
+  if (!m.bomUploadId) return <Notice tone="amber">No BOM yet: the production drawings start from the order&apos;s BOM lines.</Notice>;
   const acceptable = rows.filter((r) => !r.blocking && r.validationState !== 'ACCEPTED' && r.validationState !== 'CORRECTED');
   const drawingNos = [...new Set(m.rows.map((r) => r.approvedNo).filter((x): x is string => !!x))];
 
   return (
     <div className="flex flex-col gap-4">
-      {/* User 04-12-2026: the first thing on this tab is the item-wise list of part drawings to approve (tabs, no empty boxes on top). */}
+      {/* User 04-12-2026: the first thing on this tab is the item-wise list of production drawings to approve (tabs, no empty boxes on top). */}
       <PartApprovalPanel orderId={orderId} onChanged={() => { void load(); onChanged?.(); }} />
       <details className="rounded-xl border border-slate-200 bg-white p-3">
         <summary className="cursor-pointer text-sm font-semibold text-slate-700">Full mapping: BOM → approved drawing → production drawing → indent / job card, GA and assembly drawings</summary>
@@ -133,15 +133,15 @@ export function MappingTab({ orderId, role, onChanged }: { orderId: number; role
                   size="sm"
                   variant="outline"
                   disabled={busy}
-                  title="Generates a part drawing (section, cut length, qty, parent approved drawing) for every BOM line without a production drawing, stores the PDF and links it"
+                  title="Generates a production drawing (section, cut length, qty, parent approved drawing) for every BOM line without a production drawing, stores the PDF and links it"
                   onClick={() =>
                     act(async () => {
                       const r = await generateMissingDrawingsAction(orderId);
                       return r.success ? { success: true } : r;
-                    }, 'Missing part drawings generated, stored and linked.')
+                    }, 'Missing production drawings generated, stored and linked.')
                   }
                 >
-                  <FileCog /> Generate missing part drawings
+                  <FileCog /> Generate missing production drawings
                 </Button>
               )}
               <Button size="sm" variant="outline" onClick={() => setUpload(true)}>

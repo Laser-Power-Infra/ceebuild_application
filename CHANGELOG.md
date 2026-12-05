@@ -2,6 +2,13 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Two drawing types across the app
+
+- Only two kinds of drawing: the client's **Approved drawing** (linked, never generated) and our **Production drawing** (one page per part / mark, same layout everywhere: holes, slots, notches, bends, welds, marking, chain dimensions).
+- Item costing page: "Generate production drawings" (was "fabrication drawings") now makes sheet 1 (notes, decisions, to confirm) + one production drawing page per mark (`src/lib/fabdrawing/memberPart.ts`) + the cutting list; the old four-members-per-sheet bands are no longer printed.
+- Wording: "part drawing" / "fabrication drawing" read "production drawing" on every screen and menu (e.g. Factory → Production & Approved Drawings). Assembly drawings (AD) and the GA sent for client approval are unchanged.
+- Test: `tests/productionDrawing.test.ts`; item costing page → Generate production drawings.
+
 ## 2026-12-05 – Part drawings are production drawings
 
 - Every part / mark drawing is titled PRODUCTION DRAWING and now draws, besides holes (dia, position, gauge, chain edge – pitch – edge) and bends: slots (true width × length, gauge), notches (cut from the edge, depth × width), welds (weld symbol with type, size, length, pitch) – all from drawing_features (approved-drawing capture / entered per mark), slots and notches in the chain dimension.

@@ -2,7 +2,7 @@
 //  - one PART drawing per mark (section, cut length, holes / bends / welds as known, finish, qty,
 //    parent drawing, order and BOM line; anything assumed is listed "to confirm"),
 //  - one ASSEMBLY drawing per item (plan + elevation schematic, exploded gate view, parts table
-//    linking each part drawing, joints, fastener list, overall dims, fit-up sequence).
+//    linking each production drawing, joints, fastener list, overall dims, fit-up sequence).
 // Pure: models from the BOM, PDF bytes from a model.
 
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
@@ -146,7 +146,7 @@ export function buildAssemblyModel(bom: DraftBom, base: string, ref: DrawingRef,
   const fasteners = bom.lines.filter((l) => l.category === 'BOUGHT_OUT' || l.group === 'Latch' || l.group === 'Hardware').map((l) => ({ item: `${l.mark} – ${l.item}`, qtyPerSet: l.qtyPerSet }));
   if (dtr) fasteners.push({ item: 'Bolts / nuts for M1 / M2 clamp strips – size and qty TO CONFIRM', qtyPerSet: 0 });
   const fitUp = dtr
-    ? ['Cut and drill all parts (part drawings).', 'Fabricate gate G1: frame G-1 + KIT-2, then infill bars KIT-3 @ pitch; weld.', 'Weld latch kit L1 to the gate; latch pipe A2 KIT to post A2.', 'Paint: steel primer + two coats synthetic enamel (GTP).', 'Site: erect posts A1 / A2 / A3 in PCC, weld belting B1 / B2 / B3, fix mesh MW with M1 / M2, hang the gate.']
+    ? ['Cut and drill all parts (production drawings).', 'Fabricate gate G1: frame G-1 + KIT-2, then infill bars KIT-3 @ pitch; weld.', 'Weld latch kit L1 to the gate; latch pipe A2 KIT to post A2.', 'Paint: steel primer + two coats synthetic enamel (GTP).', 'Site: erect posts A1 / A2 / A3 in PCC, weld belting B1 / B2 / B3, fix mesh MW with M1 / M2, hang the gate.']
     : ['Fit-up as per the approved drawing – sequence to confirm.'];
   return {
     kind: 'ASSEMBLY',
@@ -536,7 +536,7 @@ function renderAssemblyTables(s: Sheet, a: AssemblyDrawingModel) {
     { title: 'Section', w: 30 },
     { title: 'Length', w: 16, align: 'right' as const },
     { title: 'Qty/set', w: 14, align: 'right' as const },
-    { title: 'Part drawing', w: 70 },
+    { title: 'Production drawing', w: 70 },
   ];
   s.text(`PARTS TABLE (1 set, ${a.wtPerSetKg} kg; ${a.sets} sets)`, 20, 178, { size: 9, bold: true });
   s.table(20, 175, cols, rows, 5, 6.5);

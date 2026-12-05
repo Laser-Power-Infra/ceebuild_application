@@ -66,8 +66,8 @@ export function ApprovalQueue({ lines, canApprove }: { lines: ApprovalLine[]; ca
           </button>
         ))}
         <a href="/factory/drawing-validation" className="rounded-xl bg-slate-700 p-3 text-white" style={{ textDecoration: 'none' }}>
-          <div className="text-sm font-bold">Part drawings to validate</div>
-          <div className="text-xs opacity-90">open the part drawing list →</div>
+          <div className="text-sm font-bold">Production drawings to validate</div>
+          <div className="text-xs opacity-90">open the production drawing list →</div>
         </a>
       </div>
       <div className="flex flex-wrap items-center gap-1">

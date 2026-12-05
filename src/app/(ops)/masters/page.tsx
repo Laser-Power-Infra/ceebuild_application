@@ -13,7 +13,7 @@ const ROLE_COL: Record<string, string> = { admin: 'var(--admin)', office: 'var(-
 const ROLE_SEES: Record<string, string> = {
   admin: 'Everything. Approves prices, BOMs, drawings, overrides, new people and role changes',
   office: 'Home, Enquiry, Orders (incl. inspection, DI, dispatch, billing), Purchase',
-  production: 'Factory and Quality only, his orders only. No rates or money. Validates part drawings',
+  production: 'Factory and Quality only, his orders only. No rates or money. Validates production drawings',
   accounts: 'Money, billing, Tally mapping, banking. Own login',
   purchase: 'Purchase Desk, indents, RM purchase plan, vendors. Stores / offcuts view only',
   management: 'To-dos, approvals, pending orders, control tower, MIS, management review, profitability. Everything else view only',

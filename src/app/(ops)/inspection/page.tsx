@@ -31,7 +31,7 @@ const DONE = ['CANCELLED', 'CLOSED', 'ACCEPTED', 'REJECTED'];
  * Inspection (user 04-12-2026, main function 3): tiles on top, the list of the picked view below. Offer = orders with
  * pieces ready and not yet offered; Internal TC is annexed to the offer; QAP approval per order; inspection report /
  * signed copy per call (uploaded on the order's Inspection / MC tab); calibration reports from the F-09 register.
- * Part drawings, chemical / mechanical tests and instruments open their own screens from the left panel.
+ * Production drawings, chemical / mechanical tests and instruments open their own screens from the left panel.
  */
 export default async function Page({ searchParams }: { searchParams: Promise<{ view?: string; by?: string; t?: string; order?: string; section?: string; week?: string; status?: string; source?: string; msg?: string }> }) {
   const sp = await searchParams;

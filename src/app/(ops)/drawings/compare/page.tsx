@@ -4,7 +4,7 @@ import { itemPartDrawings } from '@/modules/drawingValidation/server/service';
 import { aiCheckItem, type AiPartFinding } from '@/modules/drawingValidation/server/itemPdf';
 import { Screen, PageHead, Card, Tbl, Chip } from '@/components/hub/ui';
 
-export const metadata = { title: 'Validate part drawings · Ceebuild' };
+export const metadata = { title: 'Validate production drawings · Ceebuild' };
 export const dynamic = 'force-dynamic';
 
 /**
@@ -16,7 +16,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
   const user = await getSessionUser();
   const orderId = Number(sp.order);
   const item = sp.item ?? '';
-  if (!user || !orderId || !item) return <Screen><PageHead eyebrow="Validate" title="Pick an item from the order's part drawing tab" /></Screen>;
+  if (!user || !orderId || !item) return <Screen><PageHead eyebrow="Validate" title="Pick an item from the order's production drawing tab" /></Screen>;
   const per = sp.per === '5' ? '5' : '1';
   const data = await itemPartDrawings(orderId, item).catch((e: Error) => e);
   if (data instanceof Error) return <Screen><PageHead eyebrow="Validate" title={data.message} /></Screen>;
@@ -27,7 +27,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
   return (
     <Screen>
       <PageHead
-        eyebrow="Validate part drawings"
+        eyebrow="Validate production drawings"
         title={data.itemLabel}
         action={<Link className="secondary" href={`/orders/${orderId}?tab=mapping`}>Back to the order</Link>}
       />
@@ -35,10 +35,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
         <Link aria-selected={per === '1'} href={q({ per: '1' })}>One per page</Link>
         <Link aria-selected={per === '5'} href={q({ per: '5' })}>5 per page</Link>
         <Link href={q({ ai: '1' })}>AI check against the approved drawing</Link>
-        <a href={pdf} target="_blank" rel="noreferrer">Open part drawings PDF</a>
+        <a href={pdf} target="_blank" rel="noreferrer">Open production drawings PDF</a>
       </div>
       {ai && (
-        <Card title="AI check – part drawings vs approved drawing" icon="qc">
+        <Card title="AI check – production drawings vs approved drawing" icon="qc">
           {ai instanceof Error ? (
             <p className="small" style={{ color: 'var(--bad)' }}>{ai.message}</p>
           ) : (
@@ -61,8 +61,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
             <p className="small" style={{ color: 'var(--bad)' }}>No approved / pre-approved drawing sheet is mapped to this item – flagged to Puja.</p>
           )}
         </Card>
-        <Card title={`Part drawings · ${data.parts.length} part(s)`} icon="drawing">
-          <iframe title="Part drawings" src={pdf} style={{ width: '100%', height: '78vh', border: 0 }} />
+        <Card title={`Production drawings · ${data.parts.length} part(s)`} icon="drawing">
+          <iframe title="Production drawings" src={pdf} style={{ width: '100%', height: '78vh', border: 0 }} />
         </Card>
       </div>
     </Screen>

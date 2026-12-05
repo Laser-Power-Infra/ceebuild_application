@@ -11,7 +11,7 @@ import type { DrawingStandardRow } from '../server/standards';
 type Draft = { numValue: string; textValue: string; note: string; active: boolean };
 const toDraft = (r: DrawingStandardRow): Draft => ({ numValue: r.numValue === null ? '' : String(r.numValue), textValue: r.textValue ?? '', note: r.note ?? '', active: r.active });
 
-/** Admin master of the rules used on fabrication drawings when the BOM has no geometry. */
+/** Admin master of the rules used on production drawings when the BOM has no geometry. */
 export function DrawingStandardsPage({ initial }: { initial: DrawingStandardRow[] }) {
   const [rows, setRows] = useState(initial);
   const [drafts, setDrafts] = useState<Record<number, Draft>>(() => Object.fromEntries(initial.map((r) => [r.id, toDraft(r)])));
@@ -36,7 +36,7 @@ export function DrawingStandardsPage({ initial }: { initial: DrawingStandardRow[
       <div>
         <h1 className="text-xl font-semibold text-slate-900">Drawing Standards</h1>
         <p className="text-xs text-slate-500">
-          Rules for fabrication drawings where the BOM / approved drawing gives no geometry: hole = bolt dia + clearance, IS SP:6 gauge by angle leg, edge distance, weld and
+          Rules for production drawings where the BOM / approved drawing gives no geometry: hole = bolt dia + clearance, IS SP:6 gauge by angle leg, edge distance, weld and
           finish notes. Each use is printed on the drawing as a design decision for production to confirm. Every change is written to the audit log.
         </p>
       </div>

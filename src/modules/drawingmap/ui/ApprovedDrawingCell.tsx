@@ -11,7 +11,7 @@ export interface ApprovedCellData {
 }
 
 /**
- * "Approved drawing" link next to a part drawing (Puja 01-12-2026, message 7): drawing no., revision and
+ * "Approved drawing" link next to a production drawing (Puja 01-12-2026, message 7): drawing no., revision and
  * approval reference; red "Approved drawing not available" when the Drawing No. has no approved sheet.
  */
 export function ApprovedDrawingCell({ a, compact }: { a: ApprovedCellData | null; compact?: boolean }) {

@@ -10,7 +10,7 @@ type Status = 'ALL' | 'PENDING' | 'DONE';
 const poLabel = (m: MarkLoad) => m.po?.poNumber ?? '–';
 const poSub = (m: MarkLoad) => [m.po?.projectRef, m.po?.state].filter(Boolean).join(' · ');
 
-/** Links of a mark: its job card (order production plan) and its part drawing (in-app viewer). */
+/** Links of a mark: its job card (order production plan) and its production drawing (in-app viewer). */
 export function MarkLinks({ m }: { m: MarkLoad }) {
   if (!m.po) return null;
   const q = `orderId=${m.po.orderId}&mark=${encodeURIComponent(m.markNo)}`;

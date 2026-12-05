@@ -59,7 +59,7 @@ export function PartCodesPage() {
         <h1 className="text-xl font-semibold text-slate-900">Part codes</h1>
         <p className="text-xs text-slate-500">
           Marks with identical geometry (section, grade, cut length, holes – dia / position / pitch / edge distance –, notches / end cuts, bends, weld prep) across all open orders share one part code and
-          one part drawing. The app only suggests; production confirms. Cutting, punching, drilling and bending run by part code; marking / stamping onwards by mark and PO (delivery-date priority).
+          one production drawing. The app only suggests; production confirms. Cutting, punching, drilling and bending run by part code; marking / stamping onwards by mark and PO (delivery-date priority).
           Finish, client mark and stamping stay on the mark.
         </p>
       </div>
@@ -100,7 +100,7 @@ export function PartCodesPage() {
                 </span>
                 {c.drawingFileId && (
                   <a className="text-xs font-normal text-blue-700 underline" href={fileLink(c.drawingFileId)} target="_blank" rel="noreferrer">
-                    part drawing {c.drawingNo}
+                    production drawing {c.drawingNo}
                   </a>
                 )}
               </span>

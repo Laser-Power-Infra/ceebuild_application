@@ -48,8 +48,9 @@ export function cuttingTableRows(model: FabModel): TableRow[] {
   return rows;
 }
 
-export function sheetPlan(model: FabModel) {
-  const memberSheets = Math.ceil(model.members.length / MEMBERS_PER_SHEET);
+export function sheetPlan(model: FabModel, opts: { memberSheets?: boolean } = {}) {
+  // One drawing type (Puja 05-12-2026): members are drawn as production drawings, one page per mark, not here.
+  const memberSheets = opts.memberSheets === false ? 0 : Math.ceil(model.members.length / MEMBERS_PER_SHEET);
   const cutSheets = Math.max(1, Math.ceil(cuttingTableRows(model).length / CUT_ROWS_PER_SHEET));
   return { memberSheets, cutSheets, total: 1 + memberSheets + cutSheets };
 }
@@ -278,7 +279,7 @@ function cuttingSheet(s: Sheet, model: FabModel, rows: TableRow[], last: boolean
 }
 
 /** Render the model to a PDF (bytes). */
-export async function renderFabPdf(model: FabModel, logoPng: Uint8Array | null = null): Promise<Uint8Array> {
+export async function renderFabPdf(model: FabModel, logoPng: Uint8Array | null = null, opts: { memberSheets?: boolean } = {}): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
   const font = await doc.embedFont(StandardFonts.Helvetica);
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
@@ -289,7 +290,7 @@ export async function renderFabPdf(model: FabModel, logoPng: Uint8Array | null =
   doc.setCreator('Ceebuild dashboard – M14 fabrication drawings');
   doc.setProducer('pdf-lib');
 
-  const plan = sheetPlan(model);
+  const plan = sheetPlan(model, opts);
   const newSheet = () => new Sheet(doc.addPage([W * MM, H * MM]), font, bold);
   let no = 1;
 

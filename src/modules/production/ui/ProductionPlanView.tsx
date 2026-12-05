@@ -687,7 +687,7 @@ function OperationsModal({ orderId, held, onClose, onSaved }: { orderId: number;
   );
 }
 
-/** In-app links to the auto part drawing of a mark and the item assembly drawing (latest revision). */
+/** In-app links to the auto production drawing of a mark and the item assembly drawing (latest revision). */
 export function DrawingLinks({ mark, drawings }: { mark: string; drawings: PlanView['drawings'] }) {
   const part = drawings.parts[mark.trim().toUpperCase()];
   if (!part && !drawings.assembly) return null;

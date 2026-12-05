@@ -76,7 +76,7 @@ export function ValidationListPage({ initialOrderId }: { initialOrderId: number 
     <div className="flex flex-col gap-3">
       <div>
         <h1 className="text-xl font-semibold text-slate-900">Drawing validation</h1>
-        <p className="text-xs text-slate-500">Validate each part drawing against the client-approved sheet. No production card until validated.</p>
+        <p className="text-xs text-slate-500">Validate each production drawing against the client-approved sheet. No production card until validated.</p>
       </div>
       <div role="tablist" className="flex gap-1 overflow-x-auto border-b border-slate-200">
         {TABS.map((t) => (
@@ -104,7 +104,7 @@ export function ValidationListPage({ initialOrderId }: { initialOrderId: number 
         <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
           <table className="min-w-full text-xs">
             <thead className="bg-slate-50 text-left text-slate-500">
-              <tr>{['Part code / mark', 'Description', 'Qty', 'Approved drawing', 'Part drawing', 'Status', 'Actions'].map((h) => <th key={h} className="px-2 py-2 font-bold">{h}</th>)}</tr>
+              <tr>{['Part code / mark', 'Description', 'Qty', 'Approved drawing', 'Production drawing', 'Status', 'Actions'].map((h) => <th key={h} className="px-2 py-2 font-bold">{h}</th>)}</tr>
             </thead>
             {groups.map((g) => {
               const key = `${g.orderId}|${g.itemKey}`;
@@ -175,7 +175,7 @@ export function ValidationListPage({ initialOrderId }: { initialOrderId: number 
                               <Button size="sm" variant="outline" onClick={() => setViewer(null)}>Close</Button>
                             </div>
                             <div className="grid grid-cols-2 gap-2">
-                              {r.partDrawing ? <iframe title="our drawing" src={r.partDrawing.url} className="h-[70vh] w-full rounded border bg-white" /> : <p className="text-amber-700">Part drawing not generated yet.</p>}
+                              {r.partDrawing ? <iframe title="our drawing" src={r.partDrawing.url} className="h-[70vh] w-full rounded border bg-white" /> : <p className="text-amber-700">Production drawing not generated yet.</p>}
                               {r.approvedDrawing ? <iframe title="approved drawing" src={r.approvedDrawing.url} className="h-[70vh] w-full rounded border bg-white" /> : <p className="font-semibold text-rose-700">No approved sheet mapped.</p>}
                             </div>
                           </td>

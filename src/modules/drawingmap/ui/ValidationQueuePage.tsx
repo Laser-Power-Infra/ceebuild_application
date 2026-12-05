@@ -21,7 +21,7 @@ export function ValidationQueuePage() {
       <div>
         <h1 className="text-xl font-semibold text-slate-900">Part Validation</h1>
         <p className="text-xs text-slate-500">
-          Part list per order (mark, section, length, qty, drawing ref) with the party and part drawings. Confirm every line – Accepted, or Correction with remark – before the indent can be issued to
+          Part list per order (mark, section, length, qty, drawing ref) with the party and production drawings. Confirm every line – Accepted, or Correction with remark – before the indent can be issued to
           purchase.
         </p>
       </div>

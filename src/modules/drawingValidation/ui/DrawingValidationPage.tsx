@@ -106,7 +106,7 @@ export function DrawingValidationPage({ initialOrderId, role }: { initialOrderId
       <div>
         <h1 className="text-xl font-semibold text-slate-900">Drawing validation</h1>
         <p className="mt-1 max-w-4xl text-xs text-slate-500">
-          Generated GA / part drawings are internal production drawings. Validate each one side by side with the client-approved sheet. No production card for a mark until its drawing is validated. A change to anything fixed by the approved drawing (section, overall dimensions, hole pattern shown) goes to the client as a query (Route B); other changes make the next revision (Route A).
+          Generated GA / production drawings are internal production drawings. Validate each one side by side with the client-approved sheet. No production card for a mark until its drawing is validated. A change to anything fixed by the approved drawing (section, overall dimensions, hole pattern shown) goes to the client as a query (Route B); other changes make the next revision (Route A).
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -129,7 +129,7 @@ export function DrawingValidationPage({ initialOrderId, role }: { initialOrderId
         </select>
         {view && canShop && (
           <button className={btnOutline} disabled={busy} onClick={() => run(dvGeneratePartDrawingsAction(view.order.id), (d) => d.note)}>
-            Generate missing part drawings
+            Generate missing production drawings
           </button>
         )}
       </div>
@@ -150,7 +150,7 @@ export function DrawingValidationPage({ initialOrderId, role }: { initialOrderId
 
           <div className="grid gap-4 lg:grid-cols-[340px_1fr]">
             <section className="rounded-xl border border-slate-200 bg-white">
-              <h3 className="border-b border-slate-100 px-3 py-2 text-sm font-semibold">Part drawings ({view.marks.length})</h3>
+              <h3 className="border-b border-slate-100 px-3 py-2 text-sm font-semibold">Production drawings ({view.marks.length})</h3>
               <div className="max-h-[70vh] overflow-auto">
                 <table className="w-full">
                   <thead>
@@ -176,7 +176,7 @@ export function DrawingValidationPage({ initialOrderId, role }: { initialOrderId
                     {!view.marks.length && (
                       <tr>
                         <td className={td} colSpan={3}>
-                          No BOM marks / part drawings on this order yet.
+                          No BOM marks / production drawings on this order yet.
                         </td>
                       </tr>
                     )}
@@ -184,7 +184,7 @@ export function DrawingValidationPage({ initialOrderId, role }: { initialOrderId
                 </table>
               </div>
             </section>
-            <div className="space-y-4">{mark ? <MarkPanel key={mark.mark + (mark.drawing?.ref ?? '')} m={mark} orderId={view.order.id} busy={busy} run={run} canValidate={canValidate} isAdmin={isAdmin} /> : <p className="rounded-xl border border-dashed border-slate-300 p-6 text-sm text-slate-500">Choose a mark to see its part drawing next to the approved drawing.</p>}</div>
+            <div className="space-y-4">{mark ? <MarkPanel key={mark.mark + (mark.drawing?.ref ?? '')} m={mark} orderId={view.order.id} busy={busy} run={run} canValidate={canValidate} isAdmin={isAdmin} /> : <p className="rounded-xl border border-dashed border-slate-300 p-6 text-sm text-slate-500">Choose a mark to see its production drawing next to the approved drawing.</p>}</div>
           </div>
 
           <GaSection view={view} busy={busy} run={run} canValidate={canValidate} />
@@ -230,7 +230,7 @@ function MarkPanel({ m, orderId, busy, run, canValidate, isAdmin }: { m: DvMarkR
           <b>{m.mark}</b>
           <Badge tone={STATE_TONE[m.state] ?? 'bg-slate-100'}>{m.stateLabel}</Badge>
           <span className="text-xs text-slate-500">
-            {m.drawing ? `${m.drawing.drawingNo} Rev ${m.drawing.revision}` : 'no part drawing'} · approved {m.approved.drawingNo ?? '–'}
+            {m.drawing ? `${m.drawing.drawingNo} Rev ${m.drawing.revision}` : 'no production drawing'} · approved {m.approved.drawingNo ?? '–'}
             {m.approved.revision ? ` Rev ${m.approved.revision}` : ''}
           </span>
           {m.validation?.status === 'VALIDATED' && (
@@ -243,7 +243,7 @@ function MarkPanel({ m, orderId, busy, run, canValidate, isAdmin }: { m: DvMarkR
         <div className="grid gap-2 md:grid-cols-2">
           <div>
             <div className="mb-1 text-[11px] font-semibold uppercase text-slate-500">Generated drawing (stamped)</div>
-            {m.drawing ? <iframe title="generated" src={m.drawing.url} className="h-[520px] w-full rounded border" /> : <p className="text-xs text-slate-500">No part drawing generated yet – use "Generate missing part drawings".</p>}
+            {m.drawing ? <iframe title="generated" src={m.drawing.url} className="h-[520px] w-full rounded border" /> : <p className="text-xs text-slate-500">No production drawing generated yet – use "Generate missing production drawings".</p>}
           </div>
           <div>
             <div className="mb-1 text-[11px] font-semibold uppercase text-slate-500">Client-approved drawing</div>

@@ -22,7 +22,7 @@ export function BomTab({ orderId, role, quotedMt, onChanged }: { orderId: number
   const [confirming, setConfirming] = useState(false);
   const [note, setNote] = useState('');
   const [reload, setReload] = useState(0);
-  // Drawing column (Puja 01-12-2026, message 7): part drawing + approved drawing per BOM line.
+  // Drawing column (Puja 01-12-2026, message 7): production drawing + approved drawing per BOM line.
   const [drg, setDrg] = useState<Map<number, MarkBoardRow>>(new Map());
 
   const refresh = useCallback(async () => {
@@ -51,7 +51,7 @@ export function BomTab({ orderId, role, quotedMt, onChanged }: { orderId: number
         if (!d) return <span className="text-slate-400">–</span>;
         return (
           <div className="flex flex-col gap-0.5 text-[11px]">
-            {d.partDrawing ? <DrawingLink href={d.partDrawing.href} title="Generated part drawing">{`Part drawing ${d.partDrawing.drawingNo} r${d.partDrawing.revision}`}</DrawingLink> : <span className="text-amber-700">Part drawing not generated</span>}
+            {d.partDrawing ? <DrawingLink href={d.partDrawing.href} title="Generated production drawing">{`Production drawing ${d.partDrawing.drawingNo} r${d.partDrawing.revision}`}</DrawingLink> : <span className="text-amber-700">Production drawing not generated</span>}
             <ApprovedDrawingCell a={d.approved ? { ...d.approved, ref: d.approvalRef } : { drawingNo: d.drawingNo, revision: null, ref: null, href: null, state: 'MISSING' }} />
           </div>
         );

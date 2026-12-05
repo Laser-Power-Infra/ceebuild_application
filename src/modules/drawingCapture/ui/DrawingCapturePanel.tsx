@@ -319,7 +319,7 @@ function CaptureCard({ c, canEdit, canValidate, busy, run, onItemBom }: { c: Cap
               Assembly {assy.drawingNo} Rev {assy.rev} ({assy.status.toLowerCase()})
             </a>
           )}
-          {parts.length > 0 && <span className="text-slate-500">Part drawings:</span>}
+          {parts.length > 0 && <span className="text-slate-500">Production drawings:</span>}
           {parts.map((d) => (
             <a key={d.id} className="text-blue-700 underline" href={`/api/generated-drawings/${d.id}`} target="_blank" rel="noreferrer" title={`${d.drawingNo} Rev ${d.rev} (${d.status})`}>
               {d.markNo}

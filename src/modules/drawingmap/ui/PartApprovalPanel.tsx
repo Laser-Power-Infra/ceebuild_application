@@ -22,8 +22,8 @@ const TONE: Record<PartApprovalStatus, Tone> = { TO_APPROVE: 'amber', APPROVED: 
 type Dialog = { kind: 'comment' | 'ask' | 'modify'; row: PartApprovalRow } | null;
 
 /**
- * Order → Documents → Drawings & mapping, first view (user 04-12-2026): part drawings to approve, item-wise, in four
- * tabs (one table at a time). Each row: part code, part drawing, the client approved / pre-approved sheet of that item,
+ * Order → Documents → Drawings & mapping, first view (user 04-12-2026): production drawings to approve, item-wise, in four
+ * tabs (one table at a time). Each row: part code, production drawing, the client approved / pre-approved sheet of that item,
  * qty, status and Approve / Comment / Ask client / Modify (Puja and Satya; others view).
  */
 export function PartApprovalPanel({ orderId, onChanged }: { orderId: number; onChanged?: () => void }) {
@@ -58,7 +58,7 @@ export function PartApprovalPanel({ orderId, onChanged }: { orderId: number; onC
     onChanged?.();
   };
 
-  if (!v) return <p className="text-sm text-slate-500">{error || 'Loading the part drawings…'}</p>;
+  if (!v) return <p className="text-sm text-slate-500">{error || 'Loading the production drawings…'}</p>;
   const groups = v.groups.map((g) => ({ ...g, shown: g.rows.filter((r) => r.status === tab) })).filter((g) => g.shown.length);
 
   return (
@@ -77,7 +77,7 @@ export function PartApprovalPanel({ orderId, onChanged }: { orderId: number; onC
           </button>
         ))}
       </div>
-      {!v.canApprove && <p className="text-xs text-slate-500">View only: Puja and Satya approve part drawings.</p>}
+      {!v.canApprove && <p className="text-xs text-slate-500">View only: Puja and Satya approve production drawings.</p>}
       <FormError error={error} />
       {msg && <p role="status" className="text-xs font-bold text-emerald-700">{msg}</p>}
 
@@ -88,7 +88,7 @@ export function PartApprovalPanel({ orderId, onChanged }: { orderId: number; onC
           <table className="min-w-full text-xs">
             <thead className="bg-slate-50 text-left text-slate-500">
               <tr>
-                {['Part code', 'Part drawing', 'Client approved / pre-approved drawing', 'Qty', 'Status', 'Actions'].map((h) => (
+                {['Part code', 'Production drawing', 'Client approved / pre-approved drawing', 'Qty', 'Status', 'Actions'].map((h) => (
                   <th key={h} className="px-2 py-2 font-bold">{h}</th>
                 ))}
               </tr>
@@ -118,7 +118,7 @@ export function PartApprovalPanel({ orderId, onChanged }: { orderId: number; onC
                         {g.qty !== null && <span className="text-slate-500">Qty {g.qty}</span>}
                         <span className="text-slate-500">{g.approved} of {g.parts} parts approved</span>
                         <a className="text-blue-700 underline" href={`/drawings/compare?order=${orderId}&item=${encodeURIComponent(g.itemKey)}`} target="_blank" rel="noreferrer">
-                          Validate side by side (approved | all part drawings)
+                          Validate side by side (approved | all production drawings)
                         </a>
                         <span className="flex-1" />
                         {v.canApprove && tab === 'TO_APPROVE' && openToApprove.length > 0 && (
@@ -204,7 +204,7 @@ const holesText = (r: PartApprovalRow) => (r.data?.holes ?? []).map((h) => `${h.
 const bendsText = (r: PartApprovalRow) => (r.data?.bends ?? []).map((b) => `${b.angleDeg}@${b.positionMm}`).join(', ');
 const parseList = (s: string) => s.split(/[,;]+/).map((x) => x.trim()).filter(Boolean);
 
-/** Modify: a proposal to edit the auto-generated part drawing (only changed fields are sent). */
+/** Modify: a proposal to edit the auto-generated production drawing (only changed fields are sent). */
 function ModifyDialog({ row, busy, onClose, onSave }: { row: PartApprovalRow; busy: boolean; onClose: () => void; onSave: (changes: Record<string, unknown>, reason: string) => void }) {
   const [section, setSection] = useState(row.data?.section ?? '');
   const [length, setLength] = useState(row.data?.lengthMm != null ? String(row.data.lengthMm) : '');
@@ -220,7 +220,7 @@ function ModifyDialog({ row, busy, onClose, onSave }: { row: PartApprovalRow; bu
     onSave(c, reason);
   };
   return (
-    <Modal title={`Modify part drawing · ${row.partCode ?? row.mark}`} onClose={onClose}>
+    <Modal title={`Modify production drawing · ${row.partCode ?? row.mark}`} onClose={onClose}>
       <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); submit(); }}>
         <div className="grid grid-cols-2 gap-3">
           <div>

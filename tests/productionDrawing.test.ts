@@ -49,3 +49,20 @@ test('production drawing renders with holes, slots, notches, welds and marking',
   const pdf = await renderGeneratedDrawingPdf(model);
   assert.ok(pdf.length > 1000);
 });
+
+test('item drawing set: each member becomes a production drawing page model', async () => {
+  const { buildFabModel } = await import('../src/lib/fabdrawing/model');
+  const { memberPartModel } = await import('../src/lib/fabdrawing/memberPart');
+  const model = buildFabModel({
+    bom: { structureType: 'Enclosure', drawingRef: 'A-1', galvanised: true, painted: false, fabType: null, groups: [{ id: 1, name: 'Type A', drawingNo: null, sets: 10 }], lines: [{ groupId: 1, rowNo: 1, markNo: 'SC-1', description: 'Stay', section: 'ISA 50x50x6', lengthMm: 1200, qtyPerSet: 2, category: 'STRUCTURE', scope: 'IN_SCOPE', fabCat: null }] },
+    header: { company: 'Ceebuild', project: 'Test', clientCode: 'T', itemCode: 'ENC', rev: 0, date: '05-12-2026', basis: 'test', preparedBy: 'test', checkedBy: null, approvedBy: null, status: 'DRAFT' },
+    geometry: [{ markNo: 'SC-1', kind: 'WELD', positionsMm: [], diaMm: null, offsetMm: null, face: null, count: null, bendAngle: null, bendRadius: null, weldType: 'FILLET', weldSize: 6, weldLength: 50, weldPitch: null, source: 'MANUAL', toConfirm: false, note: null }],
+  } as never);
+  const m = model.members[0];
+  const p = memberPartModel(model, m, [{ markNo: 'SC-1', kind: 'WELD', positionsMm: [], diaMm: null, offsetMm: null, face: null, count: null, bendAngle: null, bendRadius: null, weldType: 'FILLET', weldSize: 6, weldLength: 50, weldPitch: null, source: 'MANUAL', toConfirm: false, note: null }], { finish: 'Hot-dip galvanised', rev: 0, status: 'DRAFT' });
+  assert.equal(p.kind, 'PART');
+  assert.equal(p.ref.drawingNo, 'CB/T/ENC/P-SC-1');
+  assert.equal(p.features?.[0].kind, 'WELD');
+  assert.ok(p.operations.some((o) => /Hard-stamp mark SC-1/.test(o)));
+  assert.ok((await renderGeneratedDrawingPdf(p)).length > 1000);
+});

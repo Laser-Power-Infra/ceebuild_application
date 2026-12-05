@@ -143,7 +143,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
       {group === 'approve' && (
         <div className="tabs cb-pagetabs" style={{ marginBottom: 12 }}>
           <Link aria-selected href="/receive?home=indent">{tr(lang, 'Indent lines', 'इंडेंट लाइन')} ({indents.length})</Link>
-          <Link href="/factory/drawing-validation">{tr(lang, 'Part drawings', 'पार्ट ड्रॉइंग')}</Link>
+          <Link href="/factory/drawing-validation">{tr(lang, 'Production drawings', 'पार्ट ड्रॉइंग')}</Link>
         </div>
       )}
       {group === 'reports' && (
@@ -759,7 +759,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                   ))}
                   <text x="496" y={bars.length * 24 + 20} fontSize="9.5" fill="#64748b">MT</text>
                 </svg>
-                {undefinedKg > 0 && <p className="small" style={{ margin: '4px 0', color: '#64748b' }}>{tr(lang, `Routing not defined: ${mtf(undefinedKg)} MT (part drawings not validated / no production card yet) – not counted in the production stage rows`, `रूटिंग तय नहीं: ${mtf(undefinedKg)} MT`)}</p>}
+                {undefinedKg > 0 && <p className="small" style={{ margin: '4px 0', color: '#64748b' }}>{tr(lang, `Routing not defined: ${mtf(undefinedKg)} MT (production drawings not validated / no production card yet) – not counted in the production stage rows`, `रूटिंग तय नहीं: ${mtf(undefinedKg)} MT`)}</p>}
                 <div className="flex flex-wrap gap-3 small" style={{ marginTop: 4 }}>
                   <span><span style={{ display: 'inline-block', width: 12, height: 12, background: '#16a34a', borderRadius: 2 }} /> {tr(lang, 'Done', 'हुआ')}</span>
                   <span><span style={{ display: 'inline-block', width: 12, height: 12, background: '#f59e0b', borderRadius: 2 }} /> {tr(lang, 'Not done', 'बाकी')}</span>

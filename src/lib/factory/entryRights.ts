@@ -5,7 +5,7 @@
  */
 export const ENTRY_RIGHTS = [
   { key: 'INDENT_APPROVAL', group: 'Indent & drawings', label: 'Indent approval (part list lines)' },
-  { key: 'PART_DRAWING_APPROVAL', group: 'Indent & drawings', label: 'Part drawing approval / comment / modify / ask client' },
+  { key: 'PART_DRAWING_APPROVAL', group: 'Indent & drawings', label: 'Production drawing approval / comment / modify / ask client' },
   { key: 'PURCHASE_ENTRY', group: 'Material in', label: 'Purchase entry (material received)' },
   { key: 'TC_UPLOAD', group: 'Material in', label: 'TC upload / attach TC' },
   { key: 'KANTA_SLIP', group: 'Material in', label: 'Kanta (weighbridge) slip entry' },

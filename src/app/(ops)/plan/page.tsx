@@ -50,7 +50,7 @@ function CardBlock({ c, lang }: { c: StageCardView; lang: Lang }) {
   );
 }
 
-/** Daily plan & production (App Preview): machine tiles, the card on the picked machine, checks due, part drawings to validate. */
+/** Daily plan & production (App Preview): machine tiles, the card on the picked machine, checks due, production drawings to validate. */
 export default async function Page({ searchParams }: { searchParams: Promise<{ m?: string }> }) {
   const role = await currentRole();
   const user = await getSessionUser().catch(() => null);
@@ -133,7 +133,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
         ])}
         empty="No live orders."
       />
-      <p className="small muted" style={{ margin: '8px 0 0' }}>A card is released only after its part drawing is validated side by side with the approved drawing.</p>
+      <p className="small muted" style={{ margin: '8px 0 0' }}>A card is released only after its production drawing is validated side by side with the approved drawing.</p>
     </Card>
   );
 
@@ -199,7 +199,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
             })}
             empty="No cards released. Release cards from the Daily Plan."
           />
-          <p className="small muted" style={{ margin: '8px 0 0' }}>A card is released only after its part drawing is validated <RuleTag n={36} /></p>
+          <p className="small muted" style={{ margin: '8px 0 0' }}>A card is released only after its production drawing is validated <RuleTag n={36} /></p>
         </Card>
         <Card title={tr(lang, 'Machines', 'मशीनें')}>{tiles}</Card>
       </div>

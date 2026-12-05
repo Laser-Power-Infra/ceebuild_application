@@ -16,7 +16,7 @@ function downloadPdf(base64: string, fileName: string) {
   URL.revokeObjectURL(a.href);
 }
 
-/** "Generate fabrication drawings" for a confirmed item BOM: downloads the PDF (a DRAFT revision). */
+/** "Generate production drawings" for a confirmed item BOM: downloads the PDF (a DRAFT revision). */
 export function FabDrawingsButton({ bomId, onError }: { bomId: number; onError: (e: string) => void }) {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState('');
@@ -37,7 +37,7 @@ export function FabDrawingsButton({ bomId, onError }: { bomId: number; onError: 
   return (
     <>
       <Button size="sm" variant="outline" disabled={busy} onClick={() => void run()} title="A3 PDF from this confirmed BOM: notes, design decisions, member sheets and the cutting list (DRAFT until production confirms)">
-        <DraftingCompass /> {busy ? 'Generating…' : 'Generate fabrication drawings'}
+        <DraftingCompass /> {busy ? 'Generating…' : 'Generate production drawings'}
       </Button>
       {done && <span className="self-center text-xs text-slate-600">{done}</span>}
     </>

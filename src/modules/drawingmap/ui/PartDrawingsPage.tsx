@@ -7,7 +7,7 @@ import type { MarkBoard, MarkBoardRow } from '../server/approvedRefs';
 import { DrawingLink } from './DrawingLink';
 import { ApprovedDrawingCell } from './ApprovedDrawingCell';
 
-// Part drawing + approved drawing per mark (Puja 01-12-2026, message 7), for Satya's shop floor:
+// Production drawing + approved drawing per mark (Puja 01-12-2026, message 7), for Satya's shop floor:
 // angle / channel marks already cut come first (hole making, notching, welding next). Forming items
 // (flats, clamps, bent, large-radius) need a first-off sample: the verified blank length unlocks the
 // batch and becomes the mark's cut length in the daily (cutting) plan.
@@ -84,7 +84,7 @@ export function PartDrawingsPage({ role, initialOrderId }: { role: string | null
             <table className="min-w-full text-xs">
               <thead className="sticky top-0 bg-slate-50 text-left text-slate-600">
                 <tr>
-                  {['Mark', 'Section', 'Member', 'BOM mm', 'Qty', 'Cut', 'Part drawing', 'Approved drawing', 'Forming / first-off', 'Plan cut mm'].map((h) => (
+                  {['Mark', 'Section', 'Member', 'BOM mm', 'Qty', 'Cut', 'Production drawing', 'Approved drawing', 'Forming / first-off', 'Plan cut mm'].map((h) => (
                     <th key={h} className="px-2 py-1">{h}</th>
                   ))}
                 </tr>
@@ -113,7 +113,7 @@ function Row({ r, orderId, edit, busy, run }: { r: MarkBoardRow; orderId: number
       <td className="px-2 py-1 text-right tabular-nums">{r.lengthMm}</td>
       <td className="px-2 py-1 text-right tabular-nums">{r.totalQty}</td>
       <td className={`px-2 py-1 text-right tabular-nums ${r.cutPcs > 0 ? 'font-semibold text-green-700' : 'text-slate-400'}`}>{r.cutPcs}</td>
-      <td className="px-2 py-1">{r.partDrawing ? <DrawingLink href={r.partDrawing.href} title="Generated part drawing">{`${r.partDrawing.drawingNo} r${r.partDrawing.revision}`}</DrawingLink> : <span className="text-amber-700">not generated</span>}</td>
+      <td className="px-2 py-1">{r.partDrawing ? <DrawingLink href={r.partDrawing.href} title="Generated production drawing">{`${r.partDrawing.drawingNo} r${r.partDrawing.revision}`}</DrawingLink> : <span className="text-amber-700">not generated</span>}</td>
       <td className="px-2 py-1">
         <ApprovedDrawingCell a={r.approved ? { ...r.approved, ref: r.approvalRef } : { drawingNo: r.drawingNo, revision: null, ref: null, href: null, state: 'MISSING' }} />
       </td>

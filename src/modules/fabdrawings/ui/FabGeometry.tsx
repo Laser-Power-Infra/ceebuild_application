@@ -41,7 +41,7 @@ export function FabGeometryButtons({ bomId, role, onError }: { bomId: number; ro
   return (
     <>
       {canEdit && (
-        <Button size="sm" variant="outline" onClick={() => setOpen('geo')} title="Holes, slots, bends, welds and notches per mark – printed on the fabrication drawing (entered once per approved drawing)">
+        <Button size="sm" variant="outline" onClick={() => setOpen('geo')} title="Holes, slots, bends, welds and notches per mark – printed on the production drawing (entered once per approved drawing)">
           <Ruler /> Holes / bends / welds
         </Button>
       )}
@@ -251,7 +251,7 @@ function GeometryEditor({ bomId, onClose }: { bomId: number; onClose: () => void
               </tbody>
             </table>
           </div>
-          <p className="text-[11px] text-slate-500">After changes, press "Generate fabrication drawings" again: a draft Rev is overwritten; after an issued Rev a new Rev is made.</p>
+          <p className="text-[11px] text-slate-500">After changes, press "Generate production drawings" again: a draft Rev is overwritten; after an issued Rev a new Rev is made.</p>
         </div>
       )}
     </Modal>
@@ -304,7 +304,7 @@ function DrawingSets({ bomId, role, onClose, onError }: { bomId: number; role: s
   };
 
   return (
-    <Modal title="Fabrication drawing revisions" onClose={onClose} wide>
+    <Modal title="Production drawing revisions" onClose={onClose} wide>
       <div className="flex flex-col gap-3">
         <p className="text-xs text-slate-600">
           Draft → <b>Issue</b> to production (Satya, cc management) → <b>Confirmed by production</b>. Cropping / shearing of an order on this docket is held until the latest Rev is confirmed (Admin can override with a reason).
@@ -313,7 +313,7 @@ function DrawingSets({ bomId, role, onClose, onError }: { bomId: number; role: s
         {sets === null ? (
           <p className="text-sm text-slate-500">Loading…</p>
         ) : sets.length === 0 ? (
-          <p className="text-sm text-slate-500">No drawing made yet: press "Generate fabrication drawings".</p>
+          <p className="text-sm text-slate-500">No drawing made yet: press "Generate production drawings".</p>
         ) : (
           sets.map((s) => (
             <div key={s.id} className="rounded-lg border border-slate-200 p-2 text-xs">
