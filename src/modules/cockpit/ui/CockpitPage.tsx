@@ -596,6 +596,7 @@ export function CockpitPage({ data, admin }: { data: CockpitData; admin: boolean
       </div>
 
       {data.warnings.length > 0 && <p className="rounded-md bg-amber-50 px-3 py-1.5 text-xs text-amber-800">Some sources did not load: {data.warnings.join('; ')}.</p>}
+      {data.receivableSplit && <ReceivableSplitPanel split={data.receivableSplit} />}
 
       <ActionsPanel rows={data.actions} />
       <FollowUpsPanel rows={data.followUps} />
@@ -615,5 +616,56 @@ export function CockpitPage({ data, admin }: { data: CockpitData; admin: boolean
         .
       </p>
     </div>
+  );
+}
+
+/** Receivable party-wise (Puja 05-12-2026): every ledger on its own line, group companies apart from customers. */
+function ReceivableSplitPanel({ split }: { split: import('@/lib/finance/receivableSplit').ReceivableSplit }) {
+  const rsF = (n: number) => `Rs ${Math.round(n).toLocaleString('en-IN')}`;
+  const side = (title: string, rows: typeof split.group, tot: { amount: number; overdue: number }) => (
+    <div className="min-w-0">
+      <div className="mb-1 flex items-baseline justify-between text-xs">
+        <b className="text-slate-700">{title}</b>
+        <span className="text-slate-500">
+          {rsF(tot.amount)} · <span className={tot.overdue ? 'font-semibold text-rose-700' : ''}>overdue {rsF(tot.overdue)}</span>
+        </span>
+      </div>
+      <div className="max-h-64 overflow-auto rounded border border-slate-100">
+        <table className="w-full text-xs">
+          <thead className="sticky top-0 bg-slate-50 text-left text-slate-500">
+            <tr>
+              <th className="p-1">Party (Tally ledger)</th>
+              <th className="p-1 text-right">Receivable</th>
+              <th className="p-1 text-right">Overdue</th>
+              <th className="p-1 text-right">Bills</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.party} className="border-t border-slate-100">
+                <td className="p-1">{r.party}</td>
+                <td className="p-1 text-right tabular-nums">{rsF(r.amount)}</td>
+                <td className={`p-1 text-right tabular-nums ${r.overdue ? 'font-semibold text-rose-700' : 'text-slate-400'}`}>{r.overdue ? rsF(r.overdue) : '–'}</td>
+                <td className="p-1 text-right tabular-nums">{r.bills}</td>
+              </tr>
+            ))}
+            {!rows.length && (
+              <tr>
+                <td colSpan={4} className="p-2 text-slate-400">None</td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+  return (
+    <section className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
+      <h2 className="mb-2 text-sm font-semibold text-slate-800">Receivable – party-wise (Tally T10)</h2>
+      <div className="grid gap-3 lg:grid-cols-2">
+        {side('Group companies (inter-company) – each ledger', split.group, split.groupTotal)}
+        {side('Customers', split.customers, split.customerTotal)}
+      </div>
+    </section>
   );
 }

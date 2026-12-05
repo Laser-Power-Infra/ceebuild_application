@@ -2,6 +2,20 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Contract review against the offer (additional points for Puja, "AI recommends") + receivable party-wise
+- Order → Set-up → Contract review: every row is prefilled from the order copy and checked against our offer (latest frozen quotation of the docket – its terms as printed and the quoted items) and our standard. New columns: Our offer · Offer check (Same as offer / Differs / PO silent – offer applies / Additional – not in offer / Wording differs) · AI recommends (logic): accept the PO term, send the deviation proposed, or Puja to decide – with an "Accept AI" button per row and "Accept AI on all undecided".
+- Rows now include one row per PO line (PO qty / unit / rate vs the offer item; rate below the offer = deviation) and every other PO condition (read in the same PO reading as "CLAUSE:" lines – no extra AI call; manual "Add other term" still works).
+- Additional points (PO lines for items not in our offer, PO terms our offer is silent on, other PO conditions) are flagged red "Additional – Puja": only an Admin (Puja) sets their decision; the review can be submitted with them open, but Puja's approval is blocked until each is decided. Not accepted (Reject / Deviation) points go into the deviation letter. All decisions in edit_logs. No migration.
+- Home: "Receivable – party-wise (Tally T10)" – every ledger on its own line, group companies (each Laser state ledger, GMD …) apart from customers, with sub-totals; the Total receivable tile shows overdue split customers / group companies.
+- Test: open an order with a frozen quotation → Set-up → "Re-read PO (replace rows)" → PO lines and terms show the offer column; a term not in the offer shows "Additional – Puja"; as Execution its decision is locked; as Admin Accept AI / decide, then Approve.
+
+## 2026-12-05 – Map to order on Flags to Puja (cut pieces are short supply, never excess)
+- Production → Daily Plan → "Flags to Puja": every Other / beyond-the-card row has **Map to order**. Search by order no., client or state (e.g. Assam); suggested lines first (same section + cut length with a pending balance, short-supply / rework orders on top). Pcs default to the flagged qty and can be split over several orders.
+- Same section, same cut length and within the line's pending balance = booked at once as "cut – assigned" on the order's production ("Auto – within Puja rules"); anything else waits for Admin (Approve / Reject with remark). Pcs not mapped stay "cut – free" and are listed below the flags with their own Map to order button. The flag closes when nothing is free or pending.
+- Production Entry → Other: "Against order: ___" – pick the order and, within the rules, it is booked straight away with no flag.
+- Every mapping / decision is in edit_logs. New table `flag_allocations` – migration `20261207170000_flag_allocations` to apply on the server (until then the button shows "Not set up").
+- Test: flag an Other entry (FLAT 75x6, 1450 mm, 30 pcs) → Map to order → search "Assam" → the rework order line shows first → save 30 → order progress +30, flag cleared.
+
 ## 2026-12-05 – Machine screen grouped by stage, plant workflow order
 
 - "Pick your machine" (/plan): machines grouped by function, the stages left to right like a flow chart with an arrow between them, each headed "Punching (9) – 1 running, 3 down"; Running / Idle / Down colours kept; on a phone the stages stack top to bottom with down arrows.

@@ -147,6 +147,8 @@ export interface CockpitData {
   noDueDate: number;
   board: OrderBoardRow[];
   factory: FactoryToday;
+  /** Receivable per Tally ledger, group companies apart (money roles; null when T10 is not loaded). */
+  receivableSplit?: import('@/lib/finance/receivableSplit').ReceivableSplit | null;
   /** Monthly billed / collected (Tally T01 / T09), oldest first; null when not loaded or not Admin. */
   trend?: { month: string; billed: number; collected: number }[] | null;
   settings: CockpitSettingsView;

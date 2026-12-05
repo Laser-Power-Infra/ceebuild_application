@@ -37,6 +37,10 @@ export async function runContractReviewAllAction() {
 export async function updateReviewRowAction(id: unknown, input: unknown) {
   return write((u) => setup.updateReviewRow(toId(id, 'row'), obj(input), u), { roles: rolesWith('setup.edit') });
 }
+/** "Accept AI" on one row (rowId) or on every undecided row (rowId null); additional points only Puja. */
+export async function acceptAiAdviceAction(orderId: unknown, rowId: unknown) {
+  return write((u) => setup.acceptAiAdvice(toId(orderId, 'order'), rowId === null || rowId === undefined ? null : toId(rowId, 'row'), u), { roles: rolesWith('setup.edit') });
+}
 export async function addOtherTermAction(orderId: unknown, input: unknown) {
   return write((u) => setup.addOtherTerm(toId(orderId, 'order'), obj(input), u), { roles: rolesWith('setup.edit') });
 }

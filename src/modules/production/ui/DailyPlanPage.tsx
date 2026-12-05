@@ -4,6 +4,7 @@ import { PartMark } from '@/modules/assembly/ui/PartMark';
 import { NO_FILTERS, PlanFilterBar, PlanTabs, filterDrafts, filterRows, type BoardFilters, type BoardTab } from './PlanBoard';
 import { barsForOrder, nestPieces, planPrefill, scrapTone, type SmRow } from '@/lib/planning/stockMissing';
 import { MoreList } from '@/components/MoreList';
+import { FreeCutPanel, MapToOrderButton } from './MapToOrder';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   clearExceptionAction,
@@ -462,23 +463,29 @@ export function DailyPlanPage({ role }: { role: string }) {
 
       {tab === 'flags' && (
         <section className="rounded border bg-white p-3 text-sm">
-          <h2 className="mb-2 font-semibold">Flags to Puja (over-production, Other – not planned)</h2>
+          <h2 className="mb-2 font-semibold">Flags to Puja (cut beyond the card / Other – short supply, map to its order)</h2>
           {flags.length === 0 && <p className="text-slate-500">No open flags.</p>}
           <table className="w-full text-xs">
             <tbody>
               {flags.map((f) => (
                 <tr key={f.id} className="border-t align-top">
                   <td className="p-1">{new Date(f.createdAt).toLocaleString('en-IN')}</td>
-                  <td className={f.kind === 'OVERRUN' ? 'font-semibold text-red-700' : 'font-semibold text-amber-700'}>{f.kind === 'OVERRUN' ? 'More than planned' : 'Other (not planned)'}</td>
+                  <td className={f.kind === 'OVERRUN' ? 'font-semibold text-red-700' : 'font-semibold text-amber-700'}>{f.kind === 'OVERRUN' ? 'Beyond the card – short supply' : f.kind === 'UNPLANNED' ? 'Other – short supply, map to order' : f.kind}</td>
                   <td>{f.machineCode} · {f.operation}</td>
                   <td>{f.cardNo ?? ''} {f.sectionKey ?? ''} {f.lengthMm ? `${f.lengthMm} mm` : ''}</td>
                   <td>{f.pieces} pcs</td>
                   <td>{f.remark}</td>
-                  <td>{admin && <button className="text-blue-700 underline" onClick={() => { const n = prompt('Decision / note'); if (n) void run(clearExceptionAction(f.id, n), () => 'Flag cleared.'); }}>clear</button>}</td>
+                  <td className="whitespace-nowrap">
+                    {(f.kind === 'OVERRUN' || f.kind === 'UNPLANNED') && f.pieces > 0 && (
+                      <MapToOrderButton exceptionId={f.id} onDone={(m) => { setMsg({ tone: 'green', text: m }); load(); }} />
+                    )}{' '}
+                    {admin && <button className="text-blue-700 underline" onClick={() => { const n = prompt('Decision / note'); if (n) void run(clearExceptionAction(f.id, n), () => 'Flag cleared.'); }}>clear</button>}
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
+          <FreeCutPanel admin={admin} onDone={(m) => { setMsg({ tone: 'green', text: m }); load(); }} />
         </section>
       )}
     </div>

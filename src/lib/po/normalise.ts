@@ -415,7 +415,7 @@ export function normaliseExtraction(raw: RawExtraction, model: string, at = new 
   // schema has no room for more properties - see extract.ts).
   const allWarnings = (Array.isArray(raw.warnings) ? raw.warnings : []).map(str).filter((w): w is string => !!w);
   const tagged = (tag: string) => allWarnings.filter((w) => w.toUpperCase().startsWith(`${tag}:`)).map((w) => w.slice(tag.length + 1).trim());
-  const warnings = allWarnings.filter((w) => !/^(DOC|PENDING|LATEST|OTHER_PO):/i.test(w)).slice(0, 20);
+  const warnings = allWarnings.filter((w) => !/^(DOC|PENDING|LATEST|OTHER_PO|CLAUSE):/i.test(w)).slice(0, 20);
   const rawDocs = [...(Array.isArray(raw.documents) ? raw.documents : []), ...tagged('DOC')];
   const rawPending = [...(Array.isArray(raw.pending) ? raw.pending : []), ...tagged('PENDING')];
   const documents: PoDocumentRead[] = rawDocs
@@ -452,7 +452,9 @@ export function normaliseExtraction(raw: RawExtraction, model: string, at = new 
     })
     .filter((x): x is { poNumber: string; fileName: string | null } => !!x)
     .slice(0, 10);
-  return { fields, lines, bomPieces, documentType: str(raw.documentType), warnings, documents, pending, latestPosition, otherPos, model, at };
+  // Contract review (Puja 05-12-2026): PO conditions beyond the listed fields, one per CLAUSE: line.
+  const otherClauses = [...new Set(tagged('CLAUSE').map((t) => t.slice(0, 600)).filter(Boolean))].slice(0, 30);
+  return { fields, lines, bomPieces, documentType: str(raw.documentType), warnings, documents, pending, latestPosition, otherPos, otherClauses, model, at };
 }
 
 /** Customer + PO no. key for the duplicate check: case, spaces and punctuation ignored. */

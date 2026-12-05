@@ -191,3 +191,21 @@ export async function setProposedVendorAction(orderId: unknown, sectionKey: unkn
 export async function setOrderPriorityAction(orderId: unknown, priority: unknown, reason: unknown) {
   return write((user) => setOrderPriority(toId(orderId, 'order'), priority, reason, user), { roles: [...ADMIN], fallback: 'Could not set the priority' });
 }
+
+// ---------------------------------------------------------------- Map to order (Puja 05-12-2026)
+/** Flag dialog data: free pcs, mappings so far, order lines (suggested first; q = order no. / client / state). */
+export async function flagMapDataAction(exceptionId: unknown, q: unknown) {
+  return read(async () => (await import('@/modules/production/server/flagMapping')).flagMapData(toId(exceptionId, 'flag'), typeof q === 'string' ? q : ''));
+}
+/** Map a flag's pcs to order lines (split allowed): within Puja's rules booked at once, else waits for Admin. */
+export async function mapFlagAction(exceptionId: unknown, parts: unknown) {
+  return write(async (user) => (await import('@/modules/production/server/flagMapping')).mapFlag(toId(exceptionId, 'flag'), parts, user), { roles: rolesWith('productionEntry.edit'), fallback: 'Could not map the pieces' });
+}
+/** Admin: approve / reject a mapping outside the rules. */
+export async function decideFlagMappingAction(id: unknown, approve: unknown, note: unknown) {
+  return write(async (user) => (await import('@/modules/production/server/flagMapping')).decideAllocation(toId(id, 'mapping'), approve === true, note, user), { roles: [...ADMIN] });
+}
+/** Cut – free stock and mappings waiting for Admin. */
+export async function freeCutStockAction() {
+  return read(async () => (await import('@/modules/production/server/flagMapping')).freeCutStock());
+}

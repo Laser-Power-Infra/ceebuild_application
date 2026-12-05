@@ -20,6 +20,17 @@ import { extraActions, extraFollowUps, loadExtras, loadFinance, type FinanceData
 import { manualFollowUps, receivableFollowUps } from '@/modules/controls/server/followups';
 import { boardVa, profitToDate } from '@/lib/cockpit/integrations';
 import type { ActionItem, CockpitData, CockpitKpi, FactoryToday, OrderBoardRow } from '../types';
+import { splitReceivables, type ReceivableSplit } from '@/lib/finance/receivableSplit';
+import { groupCompanyOf } from '@/lib/accounts/matching';
+import { isLaserClient } from '@/lib/orders/clientRef';
+
+/** Each receivable ledger on its own line, group companies (master, else Laser / GMD names) apart (Puja 05-12-2026). */
+async function receivableSplit(fin: FinanceData): Promise<ReceivableSplit | null> {
+  if (!fin.receivables?.loaded) return null;
+  const cos = await prisma.accGroupCompany.findMany({ select: { name: true, aliases: true } }).catch(() => []);
+  const isGroup = (p: string) => !!groupCompanyOf(p, cos) || isLaserClient(p) || /\bg\.?\s*m\.?\s*d(alui)?\b/i.test(p);
+  return splitReceivables(fin.receivables.byClient, isGroup);
+}
 
 const sql = Prisma.sql;
 
@@ -47,7 +58,7 @@ const NEXT_BY_STAGE: Record<string, string> = {
   Billed: 'Collect payment',
 };
 
-async function kpis(money: boolean, profit: PoProfitRow[] | null, fin: FinanceData, warnings: string[]): Promise<CockpitKpi[]> {
+async function kpis(money: boolean, profit: PoProfitRow[] | null, fin: FinanceData, warnings: string[], split: ReceivableSplit | null = null): Promise<CockpitKpi[]> {
   const [st, pend] = await Promise.all([
     overviewStats().catch((e) => {
       console.error('[cockpit] stats', e);
@@ -110,7 +121,7 @@ async function kpis(money: boolean, profit: PoProfitRow[] | null, fin: FinanceDa
       value: receivable,
       unit: 'Rs',
       money: true,
-      sub: recOverdue !== null ? `overdue ${rs(recOverdue)}` : null,
+      sub: recOverdue !== null ? (split ? `overdue: customers ${rs(split.customerTotal.overdue)} · group cos ${rs(split.groupTotal.overdue)}` : `overdue ${rs(recOverdue)}`) : null,
       hint: rec ? `Tally T10 receivables as on ${rec.asOnDate} (overdue = past due date)` : 'App invoices less collections (Tally T10 not loaded)',
       tone: recOverdue ? 'red' : null,
     },
@@ -211,11 +222,12 @@ export async function cockpitData(opts: { money: boolean; admin: boolean }): Pro
     return [];
   });
   const [extras, fin, manualFu] = await Promise.all([extrasP, finP, safe('Manual follow-ups', warnings, manualFollowUps)]);
+  const recSplit = opts.money ? await receivableSplit(fin).catch(() => null) : null;
   const fuExtra = [...extraFollowUps(extras, today, settings.followupFlagWd), ...manualFu, ...(fin.receivables?.loaded ? receivableFollowUps(fin.receivables.rows) : [])];
   const [actionsAll, followUps, kpiList] = await Promise.all([
     listActions(flags, risks, settings, today, warnings, extraActions(extras, fin, today), { tallyReceivables: !!fin.receivables?.loaded }),
     listFollowUps(flags, settings, fcfg.workDaysPerWeek, today, warnings, fuExtra),
-    kpis(opts.money, profit, fin, warnings),
+    kpis(opts.money, profit, fin, warnings, recSplit),
   ]);
   const actions = opts.money ? actionsAll : actionsAll.filter((a) => !a.money);
   const boardRows = await board(actions, profit, fin, today).catch((e) => {
@@ -226,5 +238,5 @@ export async function cockpitData(opts: { money: boolean; admin: boolean }): Pro
   const readinessRisk = await readinessRiskP;
   // Monthly billed / collected from Tally (T01 / T09) for the Home sparklines (App Preview, 03-12-2026).
   const trend = fin.overview?.trend ?? null;
-  return { today, money: opts.money, kpis: kpiList, actions, followUps, deliveries: risks, readinessRisk, noDueDate, board: boardRows, factory, settings, warnings, trend };
+  return { today, money: opts.money, kpis: kpiList, actions, followUps, deliveries: risks, readinessRisk, noDueDate, board: boardRows, factory, settings, warnings, trend, receivableSplit: recSplit };
 }

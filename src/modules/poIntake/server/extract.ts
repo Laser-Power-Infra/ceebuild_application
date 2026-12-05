@@ -65,6 +65,10 @@ Besides real warnings, the "warnings" array carries tagged lines (exact prefixes
   carry several POs: read ONE PO fully (the first PO document) into fields / lines, and list every other PO this way - each is
   read separately as its own order. Never mix lines or values of two POs. Material clearances (MC), summary sheets and
   letters are not POs.
+- "CLAUSE: text" - one per commercial / technical CONDITION of the PO that is NOT already one of the fields below (e.g. price
+  firm till completion, third-party inspection at supplier's cost, dispatch only after DI, part supply not allowed, performance
+  guarantee, insurance, packing / marking, documents with every invoice, arbitration / jurisdiction). Short, as printed
+  (gist, max ~40 words). Leave out the fields' own terms (payment, LD, warranty, PBG, SD ...) and boilerplate headings.
 
 Document TYPE is one of: PO = the customer's
 purchase / work order or its revision / corrigendum; OFFER = a price offer / quotation / revised price list made by US (Ceebuild /

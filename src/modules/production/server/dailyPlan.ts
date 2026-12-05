@@ -1259,9 +1259,11 @@ export async function saveOther(i: Record<string, unknown>, user: AuthUser, phot
         photoName: photo?.name ?? null,
       },
     });
-    const x = await tx.dailyException.create({ data: { kind: 'UNPLANNED', entryId: e.id, machineCode: m.code, operation, sectionKey, lengthMm, pieces, remark: `${label}${remark ? ` – ${remark}` : ''}`.slice(0, 1000) } });
-    await audit(tx, user, 'production_entry', e.id, 'ALL_FIELDS', 'NONE (New Record)', { other: true, machine: m.code, operation, order: o?.poNumber ?? null, manualMarkNo, sectionKey, lengthMm, pieces, remark, flag: x.id, date: head.date, shift: head.shift, operator: head.operatorName, labour: head.labourBy, contractor: head.contractorPartyId, photo: photo?.key ?? null });
-    return { entryId: e.id, savedAt: e.enteredAt.toISOString() };
+    // "Against order: ___" (Puja 05-12-2026): within Puja's rules the pieces are booked on the order at once – no flag.
+    const auto = orderId && pieces > 0 ? await (await import('./flagMapping')).autoMapOtherEntry(tx, user, { id: e.id, orderId, manualMarkNo, sectionKey, lengthMm, pieces, operation, machineId: m.id }).catch(() => null) : null;
+    const x = auto ? null : await tx.dailyException.create({ data: { kind: 'UNPLANNED', entryId: e.id, machineCode: m.code, operation, sectionKey, lengthMm, pieces, remark: `${label}${remark ? ` – ${remark}` : ''}`.slice(0, 1000) } });
+    await audit(tx, user, 'production_entry', e.id, 'ALL_FIELDS', 'NONE (New Record)', { autoMapped: auto, other: true, machine: m.code, operation, order: o?.poNumber ?? null, manualMarkNo, sectionKey, lengthMm, pieces, remark, flag: x?.id ?? null, date: head.date, shift: head.shift, operator: head.operatorName, labour: head.labourBy, contractor: head.contractorPartyId, photo: photo?.key ?? null });
+    return { entryId: e.id, savedAt: e.enteredAt.toISOString(), autoMapped: auto };
   });
 }
 

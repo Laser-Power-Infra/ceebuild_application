@@ -202,7 +202,7 @@ export function ProductionEntryPage({ role, showOldEntries = true }: { role: str
     if (otherPhoto) fd.set('photo', otherPhoto);
     const r = await saveOtherAction(fd);
     if (!r.success) return setOtherMsg(r.error);
-    setOtherMsg(`Saved ${tm(r.data.savedAt)} – ${other.orderId ? '“Manual – to be mapped”: map it on the mapping screen' : 'flagged to Puja (not planned)'}.`);
+    setOtherMsg(`Saved ${tm(r.data.savedAt)} – ${'autoMapped' in r.data && r.data.autoMapped ? `booked on ${r.data.autoMapped} (Auto – within Puja rules), no flag` : other.orderId ? 'does not fit the order line – map it on the mapping screen / Flags to Puja' : 'flagged to Puja (map it to its order)'}.`);
     setOther({ open: false, operation: '', orderId: '', manualMarkNo: '', sectionKey: '', lengthMm: '', pieces: '', remark: '' });
     setOtherPhoto(null);
   };
@@ -357,10 +357,10 @@ export function ProductionEntryPage({ role, showOldEntries = true }: { role: str
             <button className="h-12 w-full rounded-lg bg-white text-base font-semibold text-amber-800" onClick={() => setOther((o) => ({ ...o, open: true, operation: machine.operation }))}>Other / Manual – to be mapped …</button>
           ) : (
             <div className="space-y-2">
-              <b>Other / Manual – to be mapped (flagged to Puja)</b>
+              <b>Other – against order (short supply)</b>
               <div className="text-xs text-slate-600">Order not on a card yet (BOM / cutting plan not loaded): choose the order and type the mark no. + cut length – mapped later to the card line / BOM mark. Without an order a remark is required.</div>
               <select className={field} value={other.orderId} onChange={(e) => setOther((o) => ({ ...o, orderId: e.target.value }))}>
-                <option value="">Order (PO) – optional</option>
+                <option value="">Against order: ___ (optional – else flagged to map later)</option>
                 {orders.map((o) => <option key={o.id} value={o.id}>{o.poNumber} – {o.client}</option>)}
               </select>
               {other.orderId && <input className={field} placeholder="Mark no. (as on the drawing / BOM)" value={other.manualMarkNo} onChange={(e) => setOther((o) => ({ ...o, manualMarkNo: e.target.value.toUpperCase() }))} />}

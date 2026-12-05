@@ -7,7 +7,9 @@ import { putObject, s3Configured } from '@/lib/s3';
 import { ceebuildLogoPng } from '@/lib/ceebuildLogo';
 import { clientLabel } from '@/lib/orders/clientRef';
 import type { PoExtraction } from '@/lib/po/fields';
-import { deviationPoints, isDecision, otherTermLabel, parseLd, proposeRows, submitProblem, type StandardDef } from '@/lib/orderExec/contractReview';
+import { deviationPoints, isDecision, otherTermLabel, parseLd, proposeRows, submitProblem, type ProposedRow, type StandardDef } from '@/lib/orderExec/contractReview';
+import { additionalOpen, adviseClause, adviseLine, adviseTerm, compareTerm, lineLabel, lineOfferValue, linePoValue, rowKind, MATCH_LABEL, type Advice, type OfferItemIn, type OfferMatch, type OfferTerms, type PoLineIn } from '@/lib/orderExec/offerCompare';
+import { can } from '@/lib/auth/permissions';
 import { renderLetterPdf } from '@/lib/orderExec/deviationLetterPdf';
 import { istToday, logEdit, num, openOrders, optDate, optNum, optText, txt, ymd } from './common';
 import { orderForecasts } from './forecast';
@@ -25,6 +27,14 @@ export interface ReviewRowView {
   finalComment: string | null;
   isOtherTerm: boolean;
   source: string;
+  /** TERM | LINE (PO line vs offer item) | CLAUSE (other PO condition). */
+  kind: 'TERM' | 'LINE' | 'CLAUSE';
+  /** What our offer said for this row (null = not in the offer). */
+  offerValue: string | null;
+  offerMatch: OfferMatch | null;
+  offerMatchLabel: string | null;
+  /** "AI recommends": accept the PO term / send the deviation proposed / Puja decides (additional point). */
+  advice: Pick<Advice, 'action' | 'decision' | 'additional' | 'label' | 'logic'>;
 }
 
 export interface OrderSetupView {
@@ -33,6 +43,10 @@ export interface OrderSetupView {
   client: string;
   hasExtraction: boolean;
   forecast: string | null;
+  /** The offer the PO is checked against (latest frozen quotation of the docket), null = none on file. */
+  offer: { docketNo: string | null; quotedOn: string | null; items: number } | null;
+  /** Additional points (not in our offer) Puja has not decided yet. */
+  additionalOpen: number;
   setup: {
     drawingsNeedClientApproval: boolean | null;
     qapRequired: boolean | null;
@@ -68,7 +82,7 @@ async function standards(): Promise<StandardDef[]> {
 }
 
 async function orderBase(orderId: number) {
-  const o = await prisma.order.findUnique({ where: { id: orderId }, include: { docket: { select: { partyName: true } } } });
+  const o = await prisma.order.findUnique({ where: { id: orderId }, include: { docket: true } });
   if (!o) throw new UserError('Order not found.');
   return o;
 }
@@ -104,12 +118,16 @@ export async function getOrderSetup(orderId: number): Promise<OrderSetupView> {
     prisma.contractReviewRow.findMany({ where: { orderId, deletedAt: null }, orderBy: [{ isOtherTerm: 'asc' }, { seq: 'asc' }, { id: 'asc' }] }),
     orderForecasts().then((m) => m.get(orderId) ?? null),
   ]);
+  const ctx = await offerContext(o);
+  const advised = rows.map((r) => ({ r, a: adviceFor(r, ctx) }));
   return {
     orderId,
     poNumber: o.poNumber,
     client: clientLabel({ ...o, client: o.client || o.docket.partyName }),
     hasExtraction: !!o.poExtract,
     forecast: fc?.forecast ?? null,
+    offer: ctx.offer ? { docketNo: ctx.offer.docketNo, quotedOn: ctx.offer.quotedOn, items: ctx.items.size } : null,
+    additionalOpen: advised.filter(({ r, a }) => a.advice.additional && !r.decision).length,
     setup: {
       drawingsNeedClientApproval: s?.drawingsNeedClientApproval ?? null,
       qapRequired: s?.qapRequired ?? null,
@@ -134,7 +152,7 @@ export async function getOrderSetup(orderId: number): Promise<OrderSetupView> {
       kickoffByName: s?.kickoffByName ?? null,
       kickoffNote: s?.kickoffNote ?? null,
     },
-    rows: rows.map((r) => ({
+    rows: advised.map(({ r, a }) => ({
       id: r.id,
       seq: r.seq,
       paramKey: r.paramKey,
@@ -146,6 +164,11 @@ export async function getOrderSetup(orderId: number): Promise<OrderSetupView> {
       finalComment: r.finalComment,
       isOtherTerm: r.isOtherTerm,
       source: r.source,
+      kind: rowKind(r),
+      offerValue: a.offerValue,
+      offerMatch: a.match,
+      offerMatchLabel: a.match ? MATCH_LABEL[a.match] : null,
+      advice: { action: a.advice.action, decision: a.advice.decision, additional: a.advice.additional, label: a.advice.label, logic: a.advice.logic },
     })),
   };
 }
@@ -168,16 +191,27 @@ async function assertEditable(orderId: number, user: AuthUser, what = 'The contr
 export async function runContractReview(orderId: number, user: AuthUser, opts: { force?: boolean; forecast?: string | null } = {}) {
   const o = await orderBase(orderId);
   const s = await assertEditable(orderId, user);
-  const existing = await prisma.contractReviewRow.findMany({ where: { orderId, deletedAt: null, isOtherTerm: false } });
-  if (existing.length && !opts.force) return { created: 0, skipped: true };
+  const existing = await prisma.contractReviewRow.findMany({ where: { orderId, deletedAt: null, OR: [{ isOtherTerm: false }, { source: 'AI' }] } });
+  if (existing.some((e) => !e.isOtherTerm) && !opts.force) return { created: 0, skipped: true };
   const fc = opts.forecast !== undefined ? opts.forecast : ((await orderForecasts()).get(orderId)?.forecast ?? null);
   const stds = await standards();
-  const proposed = proposeRows(stds, { values: reviewValues(o), forecastDate: fc });
+  const std = proposeRows(stds, { values: reviewValues(o), forecastDate: fc });
+  const ctx = await offerContext(o);
+  // Each row prefilled from the order copy, checked against our offer (Puja 05-12-2026); additional points wait for Puja.
+  const proposed: { paramKey: string; label: string; poValue: string | null; standardValue: string | null; decision: string | null; aiComment: string | null; isOtherTerm: boolean; seq: number }[] = std.map((p, i) => {
+    const a = adviseTerm(p, compareTerm(p.paramKey, p.poValue, ctx.offer, { poDate: ymd(o.poDate) }));
+    return { paramKey: p.paramKey, label: p.label, poValue: p.poValue, standardValue: p.standardValue, decision: a.additional ? null : a.decision, aiComment: a.comment ?? p.aiComment, isOtherTerm: false, seq: i + 1 };
+  });
+  ctx.lines.forEach((l, i) => {
+    const a = adviseLine(l, l.quotedItemId !== null ? (ctx.items.get(l.quotedItemId) ?? null) : null, !!ctx.offer);
+    proposed.push({ paramKey: `LINE:${l.id}`, label: lineLabel(l), poValue: linePoValue(l), standardValue: null, decision: a.additional ? null : a.decision, aiComment: a.comment, isOtherTerm: false, seq: 50 + i });
+  });
+  ctx.clauses.forEach((c, i) => proposed.push({ paramKey: `CLAUSE_${i + 1}`, label: `PO condition ${i + 1}`, poValue: c, standardValue: null, decision: null, aiComment: null, isOtherTerm: true, seq: 200 + i }));
   const ld = parseLd(o.ldPenalty);
   await prisma.$transaction(async (tx) => {
     if (existing.length) await tx.contractReviewRow.updateMany({ where: { id: { in: existing.map((e) => e.id) } }, data: { deletedAt: new Date(), updatedByName: user.name } });
     await tx.contractReviewRow.createMany({
-      data: proposed.map((p, i) => ({ orderId, seq: i + 1, paramKey: p.paramKey, label: p.label, poValue: p.poValue, standardValue: p.standardValue, decision: p.decision, aiComment: p.aiComment, source: o.poExtract ? 'AI' : 'RULE', updatedByName: user.name })),
+      data: proposed.map((p) => ({ orderId, seq: p.seq, paramKey: p.paramKey, label: p.label, poValue: p.poValue, standardValue: p.standardValue, decision: p.decision, aiComment: p.aiComment, isOtherTerm: p.isOtherTerm, source: p.isOtherTerm || o.poExtract ? 'AI' : 'RULE', updatedByName: user.name })),
     });
     await tx.orderSetup.update({
       where: { orderId },
@@ -223,6 +257,10 @@ export async function updateReviewRow(id: number, input: Record<string, unknown>
   if ('decision' in input) {
     const d = txt(input.decision) || null;
     if (d !== null && !isDecision(d)) throw new UserError('Decision must be Accept, Reject or Deviation.');
+    if (!can(user.role, 'setup.approve')) {
+      const a = adviceFor(r, await offerContext(await orderBase(r.orderId)));
+      if (a.advice.additional) throw new UserError('Additional point (not in our offer) – only Puja decides whether it is accepted.');
+    }
     data.decision = d;
     await logEdit(user, 'contract_review_rows', id, 'decision', r.decision, d);
   }
@@ -296,7 +334,9 @@ export async function saveOrderSettings(orderId: number, input: Record<string, u
 export async function submitReview(orderId: number, user: AuthUser) {
   const s = await assertEditable(orderId, user);
   const rows = await prisma.contractReviewRow.findMany({ where: { orderId, deletedAt: null } });
-  const p = submitProblem(rows);
+  const ctx = await offerContext(await orderBase(orderId));
+  // Additional points go to Puja undecided; everything else is decided before submitting.
+  const p = submitProblem(rows.filter((r) => r.decision || !adviceFor(r, ctx).advice.additional));
   if (p) throw new UserError(p);
   if (s.drawingsNeedClientApproval === null || s.qapRequired === null) throw new UserError('Set the order settings first: "Our drawings need client approval" and "QAP required".');
   await prisma.orderSetup.update({ where: { orderId }, data: { reviewStatus: 'SUBMITTED', submittedAt: new Date(), submittedByName: user.name } });
@@ -311,6 +351,12 @@ export async function decideReview(orderId: number, approve: boolean, remark: st
   const s = await ensureSetup(orderId);
   if (s.reviewStatus !== 'SUBMITTED') throw new UserError('Only a submitted review can be approved or returned.');
   if (!approve && !remark.trim()) throw new UserError('Give a remark when returning the review.');
+  if (approve) {
+    const rows = await prisma.contractReviewRow.findMany({ where: { orderId, deletedAt: null }, orderBy: [{ seq: 'asc' }] });
+    const ctx = await offerContext(await orderBase(orderId));
+    const p = additionalOpen(rows.map((r) => ({ label: r.label, decision: r.decision, additional: adviceFor(r, ctx).advice.additional })));
+    if (p) throw new UserError(p);
+  }
   if (approve && (await prisma.creditCheck.findFirst({ where: { orderId, stage: 'ACCEPTANCE', status: 'OPEN' } })))
     throw new UserError('The order is on credit hold at acceptance – decide it first (Billing → Credit control).');
   await prisma.orderSetup.update({
@@ -409,4 +455,92 @@ export async function setupList(): Promise<SetupListRow[]> {
       qapRequired: s?.qapRequired ?? null,
     };
   });
+}
+
+// ------------------------------------------------------------------ offer comparison (Puja 05-12-2026)
+
+type OrderRow = Awaited<ReturnType<typeof orderBase>>;
+interface OfferContext {
+  offer: OfferTerms | null;
+  items: Map<number, OfferItemIn>;
+  lines: (PoLineIn & { id: number })[];
+  clauses: string[];
+  std: Map<string, ProposedRow>;
+  poDate: string | null;
+}
+
+const sv = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+
+/** The offer (latest frozen quotation of the order's docket; its terms as printed then, else the docket's), PO lines and PO conditions. */
+async function offerContext(o: OrderRow): Promise<OfferContext> {
+  const [snap, lines, stds, fc] = await Promise.all([
+    prisma.quotationSnapshot.findFirst({ where: { docketId: o.docketId }, orderBy: [{ rev: 'desc' }] }),
+    prisma.orderPoLine.findMany({ where: { orderId: o.id }, orderBy: { lineNo: 'asc' } }),
+    standards(),
+    orderForecasts().then((m) => m.get(o.id)?.forecast ?? null).catch(() => null),
+  ]);
+  const p = (snap?.payload ?? null) as { docket?: Record<string, unknown>; items?: Record<string, unknown>[] } | null;
+  const d = (p?.docket ?? null) as Record<string, unknown> | null;
+  const live = o.docket as unknown as Record<string, unknown>;
+  const term = (k: string) => sv(d?.[k]) ?? sv(live[k]);
+  const offer: OfferTerms | null = snap
+    ? { docketNo: snap.docketNo ?? sv(live.docketNoQtnNo), quotedOn: ymd(snap.quotedOn), price: term('price'), payment: term('payment'), delivery: term('delivery'), warranty: term('warranty'), approval: term('approval'), inspection: term('inspection'), deliveryLocation: term('deliveryLocation') }
+    : null;
+  const items = new Map<number, OfferItemIn>();
+  for (const it of p?.items ?? []) {
+    const id = Number(it.itemId);
+    if (Number.isFinite(id)) items.set(id, { itemId: id, name: sv(it.itemNameParty) ?? sv(it.ourItemName), qty: sv(it.qty), uom: sv(it.uom), price: sv(it.price), uomOfQtn: sv(it.uomOfQtn), wtPerSetKg: typeof it.wtPerSetKg === 'number' ? it.wtPerSetKg : null });
+  }
+  const ex = (o.poExtract ?? null) as unknown as PoExtraction | null;
+  const proposedStd = proposeRows(stds, { values: reviewValues(o), forecastDate: fc });
+  return {
+    offer,
+    items,
+    lines: lines.map((l) => ({ id: l.id, lineNo: l.lineNo, description: l.description, qty: l.qty?.toNumber() ?? null, unit: l.unit, unitRate: l.unitRate?.toNumber() ?? null, quotedItemId: l.quotedItemId })),
+    clauses: ex?.otherClauses ?? [],
+    std: new Map(proposedStd.map((s) => [s.paramKey, s])),
+    poDate: ymd(o.poDate),
+  };
+}
+
+/** Offer value, match and "AI recommends" for one stored row. */
+function adviceFor(r: { paramKey: string; isOtherTerm: boolean; label: string; poValue: string | null; standardValue: string | null }, ctx: OfferContext): { offerValue: string | null; match: OfferMatch | null; advice: Advice } {
+  const kind = rowKind(r);
+  if (kind === 'CLAUSE') return { offerValue: null, match: ctx.offer ? 'NOT_IN_OFFER' : null, advice: adviseClause() };
+  if (kind === 'LINE') {
+    const l = ctx.lines.find((x) => `LINE:${x.id}` === r.paramKey);
+    if (!l) return { offerValue: null, match: null, advice: { action: 'CHECK', decision: null, additional: false, label: 'Read and decide', logic: 'PO line no longer on the order – re-read the PO.', comment: null } };
+    const it = l.quotedItemId !== null ? (ctx.items.get(l.quotedItemId) ?? null) : null;
+    const a = adviseLine(l, it, !!ctx.offer);
+    return { offerValue: lineOfferValue(it), match: a.match, advice: a };
+  }
+  const std: ProposedRow = ctx.std.get(r.paramKey) ?? { paramKey: r.paramKey, label: r.label, poValue: r.poValue, standardValue: r.standardValue ?? '', decision: null, aiComment: null };
+  const cmp = compareTerm(r.paramKey, r.poValue, ctx.offer, { poDate: ctx.poDate });
+  return { offerValue: cmp.offerValue, match: cmp.match, advice: adviseTerm({ ...std, poValue: r.poValue }, cmp) };
+}
+
+/**
+ * "Accept AI": sets the decision AI recommends on one row, or on every undecided row (rowId null).
+ * Additional points only for Puja (Admin); rows with no AI proposal are left to read. Each change in edit_logs.
+ */
+export async function acceptAiAdvice(orderId: number, rowId: number | null, user: AuthUser) {
+  await assertEditable(orderId, user);
+  const puja = can(user.role, 'setup.approve');
+  const rows = await prisma.contractReviewRow.findMany({ where: { orderId, deletedAt: null, ...(rowId ? { id: rowId } : { decision: null }) } });
+  const ctx = await offerContext(await orderBase(orderId));
+  let done = 0;
+  let skipped = 0;
+  for (const r of rows) {
+    const { advice } = adviceFor(r, ctx);
+    if (!advice.decision || (advice.additional && !puja)) {
+      skipped++;
+      continue;
+    }
+    await prisma.contractReviewRow.update({ where: { id: r.id }, data: { decision: advice.decision, aiComment: r.aiComment ?? advice.comment, updatedByName: user.name, updatedAt: new Date() } });
+    await logEdit(user, 'contract_review_rows', r.id, 'decision', r.decision, `${advice.decision} (AI recommendation accepted)`);
+    done++;
+  }
+  if (done) await prisma.orderSetup.update({ where: { orderId }, data: { reviewStatus: 'DRAFT' } }).catch(() => null);
+  if (rowId && !done) throw new UserError(rows.length ? 'No AI proposal to accept on this row (or it is an additional point – Puja decides).' : 'Review row not found.');
+  return { done, skipped };
 }

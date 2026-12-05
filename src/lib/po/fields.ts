@@ -186,6 +186,8 @@ export interface PoExtraction {
   latestPosition?: string | null;
   /** Other, separate POs found in the same mail (each becomes its own intake). */
   otherPos?: { poNumber: string; fileName: string | null }[];
+  /** PO conditions not covered by the fields ("CLAUSE: " lines) – contract review additional points (older readings: absent). */
+  otherClauses?: string[];
   model: string;
   at: string;
 }
