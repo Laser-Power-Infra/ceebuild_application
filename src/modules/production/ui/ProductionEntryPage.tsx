@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { can } from '@/lib/auth/permissions';
+import { EMPTY_LABOUR, LabourPicker, labourMissing, type LabourValue } from './LabourPicker';
 import { attachEntryPhotoAction, entryLinesAction, entryMachinesAction, machineLinesAction, saveEntryAction, saveOtherAction, saveSplitAction } from '@/app/actions/dailyPlan';
 import { dailyOptionsAction } from '@/app/actions/dailyProduction';
 import { proposeSplit } from '@/lib/planning/entryDetails';
@@ -59,6 +60,17 @@ export function ProductionEntryPage({ role, showOldEntries = true }: { role: str
     setHead((h) => ({ ...h, [k]: v }));
     if (k === 'shift') lsSet('entry.shift', v);
     if (k === 'operatorName') lsSet('entry.operator', v);
+  };
+  // In-house / contractor labour (user 05-12-2026): applies to every entry saved, remembered on the phone.
+  const [labour, setLabourState] = useState<LabourValue>(EMPTY_LABOUR);
+  useEffect(() => {
+    const lb = lsGet('entry.labour');
+    if (lb === 'INHOUSE' || lb === 'CONTRACTOR') setLabourState({ labourBy: lb, contractorPartyId: lsGet('entry.contractor') });
+  }, []);
+  const setLabour = (v: LabourValue) => {
+    setLabourState(v);
+    lsSet('entry.labour', v.labourBy);
+    lsSet('entry.contractor', v.contractorPartyId);
   };
   const [orders, setOrders] = useState<{ id: number; poNumber: string; client: string }[]>([]);
   useEffect(() => void dailyOptionsAction().then((r) => r.success && setOrders(r.data.orders)), []);
@@ -119,10 +131,12 @@ export function ProductionEntryPage({ role, showOldEntries = true }: { role: str
     const qty = Number(raw);
     if (!Number.isInteger(qty) || qty === 0) return setSt((s) => ({ ...s, [k]: { state: 'error', text: 'Whole number (negative only to correct, with remark)' } }));
     if (qty < 0 && !(remark[k] ?? '').trim()) return setSt((s) => ({ ...s, [k]: { state: 'error', text: 'Correction: type a remark first' } }));
+    const lm = labourMissing(labour);
+    if (lm) return setSt((s) => ({ ...s, [k]: { state: 'error', text: lm } }));
     setSt((s) => ({ ...s, [k]: { state: 'saving', text: 'saving…' } }));
     const mId = qr?.line || !machineId ? (l.machineId ?? machineId) : machineId;
     if (!mId) return setSt((s) => ({ ...s, [k]: { state: 'error', text: 'No machine on this stage – choose your machine' } }));
-    const r = await saveEntryAction({ cardLineId: l.cardLineId, operation: l.operation, machineId: mId, qty, remark: remark[k] ?? '', device: navigator.userAgent, ...head });
+    const r = await saveEntryAction({ cardLineId: l.cardLineId, operation: l.operation, machineId: mId, qty, remark: remark[k] ?? '', device: navigator.userAgent, ...head, ...labour });
     if (!r.success) return setSt((s) => ({ ...s, [k]: { state: 'error', text: r.error } }));
     setVal((v) => ({ ...v, [k]: '' }));
     setRemark((v) => ({ ...v, [k]: '' }));
@@ -162,8 +176,10 @@ export function ProductionEntryPage({ role, showOldEntries = true }: { role: str
     const sp = split[gk];
     if (!sp) return;
     const l0 = ls[0];
+    const lm = labourMissing(labour);
+    if (lm) return setSplit((s) => ({ ...s, [gk]: { ...sp, msg: lm, ok: false } }));
     const mId = qr?.line || !machineId ? (l0.machineId ?? machineId) : machineId;
-    const r = await saveSplitAction({ total: Number(sp.total), operation: l0.operation, machineId: mId, split: ls.map((l) => ({ cardLineId: l.cardLineId, pieces: Number(sp.pcs[l.cardLineId] || 0) })), device: navigator.userAgent, ...head });
+    const r = await saveSplitAction({ total: Number(sp.total), operation: l0.operation, machineId: mId, split: ls.map((l) => ({ cardLineId: l.cardLineId, pieces: Number(sp.pcs[l.cardLineId] || 0) })), device: navigator.userAgent, ...head, ...labour });
     if (!r.success) return setSplit((s) => ({ ...s, [gk]: { ...sp, msg: r.error, ok: false } }));
     setSplit((s) => ({ ...s, [gk]: { total: '', pcs: {}, ok: true, msg: `Saved: ${r.data.lines.map((x) => `${x.markNo} → made ${x.made}`).join(', ')}${r.data.lines.some((x) => x.warnings.length) ? ' ⚠ ' + r.data.lines.flatMap((x) => x.warnings).join(' ') : ''}` } }));
     load();
@@ -179,8 +195,10 @@ export function ProductionEntryPage({ role, showOldEntries = true }: { role: str
 
   const saveOther = async () => {
     setOtherMsg(null);
+    const lm = labourMissing(labour);
+    if (lm) return setOtherMsg(lm);
     const fd = new FormData();
-    fd.set('input', JSON.stringify({ machineId, operation: other.operation || machine?.operation, orderId: other.orderId, manualMarkNo: other.manualMarkNo, sectionKey: other.sectionKey, lengthMm: other.lengthMm, pieces: other.pieces, remark: other.remark, device: navigator.userAgent, ...head }));
+    fd.set('input', JSON.stringify({ machineId, operation: other.operation || machine?.operation, orderId: other.orderId, manualMarkNo: other.manualMarkNo, sectionKey: other.sectionKey, lengthMm: other.lengthMm, pieces: other.pieces, remark: other.remark, device: navigator.userAgent, ...head, ...labour }));
     if (otherPhoto) fd.set('photo', otherPhoto);
     const r = await saveOtherAction(fd);
     if (!r.success) return setOtherMsg(r.error);
@@ -217,6 +235,7 @@ export function ProductionEntryPage({ role, showOldEntries = true }: { role: str
           <option value="NEW_BAR">New material bar</option>
         </select>
       </div>
+      <LabourPicker value={labour} onChange={setLabour} big idPrefix="pe" />
       {head.date !== istToday() && <p className="rounded bg-amber-50 p-2 text-sm font-semibold text-amber-800">Back-entry: entries are saved for {head.date}, shift {head.shift}.</p>}
 
       <label className="block text-sm font-semibold text-slate-700">Machine</label>

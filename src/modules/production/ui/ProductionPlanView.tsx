@@ -23,6 +23,7 @@ import {
   startProductionAction,
 } from '@/app/actions/production';
 import type { StartOption } from '../jobTypes';
+import { EMPTY_LABOUR, LabourPicker, labourMissing } from './LabourPicker';
 import { RequestApprovalButton } from '@/modules/approvalRequests/ui/RequestApprovalButton';
 import { SubstitutionRequestButton } from '@/modules/approvalRequests/ui/SubstitutionRequestButton';
 import { can } from '@/lib/auth/permissions';
@@ -565,14 +566,17 @@ function BookingModal({ job, line, onClose, onSaved }: { job: JobView; line: Job
   const [remarks, setRemarks] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [labour, setLabour] = useState(EMPTY_LABOUR);
   return (
     <Modal title={`Book: ${job.jobNo} · ${line.markNo}`} onClose={onClose}>
       <form
         className="flex flex-col gap-3"
         onSubmit={async (e) => {
           e.preventDefault();
+          const lm = labourMissing(labour);
+          if (lm) return setError(lm);
           setSaving(true);
-          const r = await bookJobLineAction(line.id, { date, shift, piecesCut: cut, stepsDone: steps, barsPulled: bars, remnantsReturned: rem, remarks });
+          const r = await bookJobLineAction(line.id, { date, shift, piecesCut: cut, stepsDone: steps, barsPulled: bars, remnantsReturned: rem, remarks, ...labour });
           setSaving(false);
           if (r.success) onSaved();
           else setError(r.error);
@@ -622,6 +626,7 @@ function BookingModal({ job, line, onClose, onSaved }: { job: JobView; line: Job
           <label className={labelCls} htmlFor="bk-m">Remarks</label>
           <input id="bk-m" maxLength={500} className={fieldCls} value={remarks} onChange={(e) => setRemarks(e.target.value)} />
         </div>
+        <LabourPicker value={labour} onChange={setLabour} idPrefix="bk" />
         <FormError error={error} />
         <div className="flex justify-end gap-2">
           <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>

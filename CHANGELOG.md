@@ -2,6 +2,16 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Production entry: in-house or contractor labour
+
+- **Why (user 05-12-2026):** "against each production entry two options to be given: production done by in-house labour or the contractor labour".
+- **What:** every production entry screen has a required choice "Production done by: In-house labour / Contractor labour". With contractor labour, the contractor is picked from the active party master rows of type Fabrication contractor (chosen by itself when there is only one). Screens: Production Entry (card / QR, split, Other – remembered on the phone), Daily production entry, Add production entry (order), Auto entry, job-line Book.
+- **Stored:** `labour_by` (INHOUSE / CONTRACTOR) + `contractor_party_id` on `production_entry`, `daily_production_entries`, `production_logs` and the `production_entries` rows booked from them. Older and system rows (stock allocation, reassign) stay empty = "Not stated". Logged in edit_logs with the entry.
+- **Finance:** in-house entries carry no contractor labour – order profit fabrication labour shows them at Rs 0 ("in-house labour – no contractor labour"; overhead still applies), and per piece / hole / cut / weld contractor lines skip them. "Not stated" entries are charged as before.
+- **Lists:** the daily entry list and its Excel show "Production done by".
+- **Migration (apply BEFORE deploying this code, after a DB backup):** `prisma/migrations/20261207110000_production_labour_by/migration.sql` (additive, IF NOT EXISTS). Without it the production entry screens fail, because the new columns are read and written on every entry.
+- **Test:** /factory/production entry → save without choosing = "Choose who did the work…"; choose In-house, save, check the daily list shows "In-house labour"; order → Profit: that entry is Rs 0 under fabrication labour.
+
 ## 2026-12-05 – Orders in hand: key dates + date sort; sideways scroll when zoomed
 
 - **Why (user 05-12-2026):** "orders in hand should be visible with date sorting option with marking of mc recvd date, indent recvd date, production start date"; "screen zoom krne pr right scroll ka provision ni h".

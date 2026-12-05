@@ -5,6 +5,7 @@ import { can } from '@/lib/auth/permissions';
 import { dailyOptionsAction, dailyOrderOptionsAction, listDailyAction, mapManualAction, previewDailyAction, saveDailyAction } from '@/app/actions/dailyProduction';
 import { MANUAL_LABEL } from '@/lib/planning/dailyEntry';
 import { SHIFTS } from '../columns';
+import { EMPTY_LABOUR, LabourPicker, labourMissing } from './LabourPicker';
 import type { DailyList, DailyOptions, DailyOrderOptions, DailyPreview } from '../dailyEntryTypes';
 
 // Daily production entry, phone screen (Puja 30-11, items 10 + 6): one column, large touch targets.
@@ -25,6 +26,8 @@ export function DailyEntryPage({ role }: { role: string }) {
   const [opts, setOpts] = useState<DailyOptions | null>(null);
   const [ord, setOrd] = useState<DailyOrderOptions | null>(null);
   const [v, setV] = useState({ ...EMPTY });
+  // In-house / contractor labour (user 05-12-2026); kept for the next entry.
+  const [labour, setLabour] = useState(EMPTY_LABOUR);
   const [preview, setPreview] = useState<DailyPreview | null>(null);
   const [split, setSplit] = useState<Record<number, string>>({});
   const [confirmExcess, setConfirmExcess] = useState(false);
@@ -65,6 +68,7 @@ export function DailyEntryPage({ role }: { role: string }) {
 
   const input = (withSplit: boolean) => ({
     ...v,
+    ...labour,
     ...(withSplit && preview && preview.basis !== 'MANUAL' ? { split: preview.split.map((s) => ({ jobLineId: s.jobLineId, pieces: Number(split[s.jobLineId] ?? 0) || 0 })) } : {}),
   });
   const splitChanged = preview ? preview.split.some((s) => String(s.pieces) !== (split[s.jobLineId] ?? '0')) : false;
@@ -87,6 +91,8 @@ export function DailyEntryPage({ role }: { role: string }) {
 
   const save = async () => {
     if (!preview) return check();
+    const lm = labourMissing(labour);
+    if (lm) return setMsg({ tone: 'red', text: lm });
     setBusy(true);
     setMsg(null);
     const fd = new FormData();
@@ -272,6 +278,7 @@ export function DailyEntryPage({ role }: { role: string }) {
             )}
           </div>
 
+          <LabourPicker value={labour} onChange={setLabour} big idPrefix="de" />
           <div>
             <label className={label} htmlFor="de-operator">Operator name</label>
             <input id="de-operator" maxLength={100} className={field} value={v.operatorName} onChange={(e) => set('operatorName', e.target.value)} />
@@ -395,7 +402,7 @@ export function DailyEntryPage({ role }: { role: string }) {
                   </div>
                   <div className="text-slate-600">PO {r.poNumber} · {r.marks}</div>
                   <div className="text-slate-500">
-                    {r.operation} · {kg(r.wtKg)} kg · {r.source === 'OLD_STOCK' ? `old stock${r.stockId ? ` #${r.stockId}` : ''}` : 'new bar'}{r.operatorName ? ` · ${r.operatorName}` : ''}
+                    {r.operation} · {kg(r.wtKg)} kg · {r.source === 'OLD_STOCK' ? `old stock${r.stockId ? ` #${r.stockId}` : ''}` : 'new bar'}{` · ${r.labour}`}{r.operatorName ? ` · ${r.operatorName}` : ''}
                     {r.photoKey && (
                       <>
                         {' · '}

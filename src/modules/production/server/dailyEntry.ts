@@ -28,6 +28,8 @@ import { cuttingGate } from '@/modules/fabdrawings/server/sets';
 import { activeCodesFor } from '@/modules/partcodes/server/partCodes';
 import { audit, lockOrder, type Tx } from '@/modules/rm/server/common';
 import { SHIFTS } from '../columns';
+import { labourLabel, parseLabour } from '@/lib/planning/entryDetails';
+import { resolveLabour, stampLabour } from './labour';
 import type { DailyList, DailyOptions, DailyOrderOptions, DailyPreview, DailyRow } from '../dailyEntryTypes';
 import { planLengths, planLineState, previewAutoEntry, saveAutoEntryIn } from './autoEntry';
 
@@ -369,6 +371,8 @@ async function writeBomSplit(tx: Tx, p: Parsed, r: MapResult, user: AuthUser, ex
 export async function saveDaily(i: Record<string, unknown>, photo: { key: string | null; name: string } | null, user: AuthUser) {
   const operatorName = String(i.operatorName ?? '').trim().slice(0, 100) || null;
   const remarks = String(i.remarks ?? '').trim().slice(0, 1000) || null;
+  // In-house / contractor labour (user 05-12-2026), stamped on the log and its production_entries rows.
+  const labour = await resolveLabour(parseLabour(i));
   return prisma.$transaction(
     async (tx) => {
       const p = await parse(tx, i);
@@ -408,6 +412,7 @@ export async function saveDaily(i: Record<string, unknown>, photo: { key: string
         allocated = r.allocated;
         excess = r.excess;
       }
+      if (logId) await stampLabour(tx, logId, labour);
       // Outside job work (threading at G.M. Dalui): stages after cutting take only pieces back and
       // checked – same block as the card-based Production Entry (checkNextStage), per order + mark.
       if (logId) {
@@ -439,6 +444,8 @@ export async function saveDaily(i: Record<string, unknown>, photo: { key: string
           source: p.source,
           stockId: p.stockId,
           operatorName,
+          labourBy: labour.labourBy,
+          contractorPartyId: labour.contractorPartyId,
           remarks,
           photoKey: photo?.key ?? null,
           photoName: photo?.name ?? null,
@@ -466,6 +473,8 @@ export async function saveDaily(i: Record<string, unknown>, photo: { key: string
         basis: basis.kind,
         manualMarkNo: row.manualMarkNo,
         logId,
+        labour: labour.labourBy,
+        contractor: labour.contractorPartyId,
         photo: photo?.key ?? null,
       });
       return { id: row.id, basis: basis.kind, marks, allocated, excess, status: row.status };
@@ -519,6 +528,7 @@ export async function mapManualEntries(orderId: number, user: AuthUser) {
         const take = Math.min(bal, d.pieces);
         const r: MapResult = { split: [{ ...bomCandidates([line], line.sectionKey!, d.lengthMm, new Map(), { orderId, poNumber: '', client: null, projectRef: null, state: null, deliveryDue: null })[0], pending: bal, pieces: take }], allocated: take, excess: d.pieces - take, edited: false };
         const w = await writeBomSplit(tx, p, r, user, { operatorName: d.operatorName, remarks: d.remarks, note: `Mapped from manual daily entry #${d.id} (typed ${d.manualMarkNo})` });
+        await stampLabour(tx, w.logId, { labourBy: cur.labourBy, contractorPartyId: cur.contractorPartyId });
         await tx.dailyProductionEntry.update({ where: { id: d.id }, data: { status: 'MAPPED', basis: 'BOM', sectionKey: line.sectionKey, sectionLabel: line.section, logId: w.logId, allocated: take, excess: d.pieces - take, mappedAt: new Date(), mappedByName: user.name, mapNote: `${m.note}${d.pieces > take ? ` ${d.pieces - take} piece(s) beyond the BOM balance.` : ''}`.slice(0, 500) } });
         await audit(tx, user, 'daily_production_entries', d.id, 'status', 'MANUAL', `MAPPED → ${line.markNo} (${line.sectionKey} ${d.lengthMm} mm) ×${take}${d.pieces > take ? `, excess ${d.pieces - take}` : ''}, log #${w.logId}`);
         mapped++;
@@ -558,10 +568,10 @@ export function cleanFilters(v: Record<string, unknown>): DailyFilters {
 
 /** Entries of the period (filters), totals per machine per day, done vs pending per mark of the order. */
 export async function listDaily(f: DailyFilters): Promise<DailyList> {
-  const rows = await prisma.$queryRaw<(Omit<DailyRow, 'marks' | 'wtKg'> & { kgPerM: number | null; bomUnitWt: number | null })[]>(sql`
+  const rows = await prisma.$queryRaw<(Omit<DailyRow, 'marks' | 'wtKg' | 'labour'> & { kgPerM: number | null; bomUnitWt: number | null; labourBy: string | null; contractor: string | null })[]>(sql`
     SELECT d.id, to_char(d.entry_date, 'YYYY-MM-DD') AS date, d.shift, m.code AS "machineCode", d.operation, d.order_id AS "orderId",
       o.po_number AS "poNumber", d.section_key AS "sectionKey", coalesce(d.section_label, d.section_key) AS "sectionLabel", d.length_mm AS "lengthMm",
-      d.pieces, d.source, d.stock_id AS "stockId", d.operator_name AS "operatorName", d.remarks, d.photo_key AS "photoKey", d.status, d.basis,
+      d.pieces, d.source, d.stock_id AS "stockId", d.operator_name AS "operatorName", d.labour_by AS "labourBy", cp.name AS contractor, d.remarks, d.photo_key AS "photoKey", d.status, d.basis,
       d.manual_mark_no AS "manualMarkNo", d.log_id AS "logId", d.allocated, d.excess, d.map_note AS "mapNote", d.created_by_name AS "createdByName",
       coalesce(sm.kg_per_m, (SELECT max(p.kg_per_m) FROM bom_pieces p WHERE p.upload_id = (SELECT max(u.id) FROM bom_uploads u WHERE u.order_id = d.order_id)
         AND p.section_key = d.section_key))::float AS "kgPerM",
@@ -569,16 +579,18 @@ export async function listDaily(f: DailyFilters): Promise<DailyList> {
         AND upper(btrim(p.mark_no)) = upper(btrim(d.manual_mark_no)) AND p.length_mm = d.length_mm) AS "bomUnitWt"
     FROM daily_production_entries d JOIN machines m ON m.id = d.machine_id JOIN orders o ON o.id = d.order_id
       LEFT JOIN section_master sm ON sm.section_key = d.section_key
+      LEFT JOIN party_master cp ON cp.id = d.contractor_party_id
     WHERE d.entry_date BETWEEN ${f.from}::date AND ${f.to}::date
       ${f.machineId ? sql`AND d.machine_id = ${f.machineId}` : sql``}
       ${f.orderId ? sql`AND d.order_id = ${f.orderId}` : sql``}
     ORDER BY d.entry_date DESC, d.id DESC LIMIT 2000`);
   const logIds = rows.map((r) => r.logId).filter((x): x is number => !!x);
   const ents = logIds.length ? await prisma.productionEntry.findMany({ where: { logId: { in: logIds } }, select: { logId: true, markNo: true, pieces: true } }) : [];
-  const out: DailyRow[] = rows.map(({ kgPerM, bomUnitWt, ...r }) => {
+  const out: DailyRow[] = rows.map(({ kgPerM, bomUnitWt, labourBy, contractor, ...r }) => {
     const uw = unitWeightKg(r.lengthMm, kgPerM, bomUnitWt);
     return {
       ...r,
+      labour: labourLabel(labourBy, contractor),
       wtKg: uw === null ? null : Math.round(uw * r.pieces * 1000) / 1000,
       marks: r.status === 'MANUAL' ? `${r.manualMarkNo ?? '?'} (${MANUAL_LABEL})` : ents.filter((e) => e.logId === r.logId).map((e) => `${e.markNo} × ${e.pieces}`).join(', ') || '–',
     };
@@ -608,8 +620,8 @@ export async function listDaily(f: DailyFilters): Promise<DailyList> {
 export async function dailyWorkbook(f: DailyFilters): Promise<Buffer> {
   const l = await listDaily(f);
   const wb = XLSX.utils.book_new();
-  const head = ['Date', 'Shift', 'Machine', 'Operation', 'PO', 'Section', 'Cut length mm', 'Pieces', 'Wt kg', 'Source', 'Stock line', 'Marks (split)', 'Status', 'Operator', 'Remarks', 'Entered by'];
-  const aoa = [head, ...l.rows.map((r) => [r.date, r.shift, r.machineCode, OPERATION_LABELS[r.operation as Operation] ?? r.operation, r.poNumber, r.sectionLabel ?? '', r.lengthMm, r.pieces, r.wtKg ?? '', SOURCE_LABELS[r.source as EntrySource] ?? r.source, r.stockId ? `#${r.stockId}` : '', r.marks, r.status === 'MANUAL' ? MANUAL_LABEL : 'Mapped', r.operatorName ?? '', r.remarks ?? '', r.createdByName ?? ''])];
+  const head = ['Date', 'Shift', 'Machine', 'Operation', 'PO', 'Section', 'Cut length mm', 'Pieces', 'Wt kg', 'Source', 'Stock line', 'Marks (split)', 'Status', 'Production done by', 'Operator', 'Remarks', 'Entered by'];
+  const aoa = [head, ...l.rows.map((r) => [r.date, r.shift, r.machineCode, OPERATION_LABELS[r.operation as Operation] ?? r.operation, r.poNumber, r.sectionLabel ?? '', r.lengthMm, r.pieces, r.wtKg ?? '', SOURCE_LABELS[r.source as EntrySource] ?? r.source, r.stockId ? `#${r.stockId}` : '', r.marks, r.status === 'MANUAL' ? MANUAL_LABEL : 'Mapped', r.labour, r.operatorName ?? '', r.remarks ?? '', r.createdByName ?? ''])];
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'Entries');
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Date', 'Machine', 'Entries', 'Pieces', 'MT', 'Weight incomplete'], ...l.totals.map((t) => [t.date, t.machineCode, t.entries, t.pieces, t.mt, t.kgMissing ? 'yes' : ''])]), 'Per machine per day');
   if (l.progress) {

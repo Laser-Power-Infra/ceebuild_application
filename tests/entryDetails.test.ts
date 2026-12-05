@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkOther, checkSplit, cleanListFilters, parseEntryHeader, proposeSplit, rankCardLines, sourceFromBar, validationGate } from '../src/lib/planning/entryDetails';
+import { checkOther, checkSplit, cleanListFilters, contractorLabourDue, labourLabel, parseEntryHeader, parseLabour, resolveContractor, proposeSplit, rankCardLines, sourceFromBar, validationGate } from '../src/lib/planning/entryDetails';
 
 // Production Entry details, split confirmation, manual "to be mapped" and Satya's card validation
 // (Puja build guide 01-12-2026, messages 1-4).
@@ -8,9 +8,9 @@ import { checkOther, checkSplit, cleanListFilters, parseEntryHeader, proposeSpli
 const TODAY = '2026-12-02';
 
 test('header: date defaults to today, no future, back-entry limit, shift A/B/C, source', () => {
-  assert.deepEqual(parseEntryHeader({}, TODAY), { date: TODAY, shift: 'A', operatorName: null, materialSource: null });
+  assert.deepEqual(parseEntryHeader({}, TODAY), { date: TODAY, shift: 'A', operatorName: null, materialSource: null, labourBy: null, contractorPartyId: null });
   const h = parseEntryHeader({ date: '2026-11-28', shift: 'b', operatorName: '  Ramesh   Das ', materialSource: 'old_stock' }, TODAY);
-  assert.deepEqual(h, { date: '2026-11-28', shift: 'B', operatorName: 'Ramesh Das', materialSource: 'OLD_STOCK' });
+  assert.deepEqual(h, { date: '2026-11-28', shift: 'B', operatorName: 'Ramesh Das', materialSource: 'OLD_STOCK', labourBy: null, contractorPartyId: null });
   assert.throws(() => parseEntryHeader({ date: '2026-12-03' }, TODAY), /future/);
   assert.throws(() => parseEntryHeader({ date: '2026-08-01' }, TODAY), /days back/);
   assert.throws(() => parseEntryHeader({ shift: 'D' }, TODAY), /Shift/);
@@ -81,4 +81,33 @@ test('list filters: range defaults, from <= to, max 92 days, machine / order', (
   assert.deepEqual(cleanListFilters({ from: '2026-12-01', to: '2026-11-01', machineId: '3', orderId: 'x' }, TODAY), { from: '2026-12-01', to: '2026-12-01', machineId: 3, orderId: null });
   assert.equal(cleanListFilters({ from: '2026-01-01', to: '2026-12-31' }, TODAY).to, '2026-04-02');
   assert.equal(cleanListFilters({ date: '2026-11-30' }, TODAY).from, '2026-11-30');
+});
+
+test('labour: in-house / contractor parsed, contractor only with CONTRACTOR (user 05-12-2026)', () => {
+  assert.deepEqual(parseLabour({ labourBy: 'INHOUSE', contractorPartyId: 7 }), { labourBy: 'INHOUSE', contractorPartyId: null });
+  assert.deepEqual(parseLabour({ labourBy: 'in-house' }), { labourBy: 'INHOUSE', contractorPartyId: null });
+  assert.deepEqual(parseLabour({ labourBy: 'CONTRACTOR', contractorPartyId: '7' }), { labourBy: 'CONTRACTOR', contractorPartyId: 7 });
+  assert.deepEqual(parseLabour({}), { labourBy: null, contractorPartyId: null });
+  assert.equal(parseEntryHeader({ labourBy: 'CONTRACTOR' }, '2026-12-05').labourBy, 'CONTRACTOR');
+});
+
+test('labour: contractor resolved from the active fabrication contractors', () => {
+  const one = [{ id: 3, name: 'Fab A' }];
+  const two = [...one, { id: 4, name: 'Fab B' }];
+  assert.equal(resolveContractor('INHOUSE', 3, two), null);
+  assert.equal(resolveContractor(null, null, two), null);
+  assert.equal(resolveContractor('CONTRACTOR', null, one), 3);
+  assert.equal(resolveContractor('CONTRACTOR', 4, two), 4);
+  assert.throws(() => resolveContractor('CONTRACTOR', null, two), /Choose the contractor/);
+  assert.throws(() => resolveContractor('CONTRACTOR', 9, two), /not an active fabrication contractor/);
+  assert.throws(() => resolveContractor('CONTRACTOR', null, []), /No active fabrication contractor/);
+});
+
+test('labour: contractor labour due unless in-house; labels', () => {
+  assert.equal(contractorLabourDue('INHOUSE'), false);
+  assert.equal(contractorLabourDue('CONTRACTOR'), true);
+  assert.equal(contractorLabourDue(null), true);
+  assert.equal(labourLabel('CONTRACTOR', 'Fab A'), 'Contractor labour – Fab A');
+  assert.equal(labourLabel('INHOUSE'), 'In-house labour');
+  assert.equal(labourLabel(null), 'Not stated');
 });

@@ -1014,6 +1014,10 @@ model ProductionEntry {
   markNo        String   @map("mark_no")
   pieces        Int
   operatorName  String?  @map("operator_name")
+  // Who did the work (user 05-12-2026): INHOUSE | CONTRACTOR; null = not stated (older / system rows).
+  labourBy          String?  @map("labour_by")
+  // Contractor (party_master, vendor type FAB_CONTRACTOR) when labour_by = CONTRACTOR.
+  contractorPartyId Int?     @map("contractor_party_id")
   remarks       String?
   createdById   Int?     @map("created_by_id")
   createdByName String?  @map("created_by_name")
@@ -2372,6 +2376,10 @@ model ProductionLog {
   // The split was changed by hand from the plan-priority split.
   splitEdited   Boolean  @default(false) @map("split_edited")
   operatorName  String?  @map("operator_name")
+  // Who did the work (user 05-12-2026): INHOUSE | CONTRACTOR; null = not stated (older / system rows).
+  labourBy          String?  @map("labour_by")
+  // Contractor (party_master, vendor type FAB_CONTRACTOR) when labour_by = CONTRACTOR.
+  contractorPartyId Int?     @map("contractor_party_id")
   remarks       String?
   createdById   Int?     @map("created_by_id")
   createdByName String?  @map("created_by_name")
@@ -2552,6 +2560,10 @@ model DailyProductionEntry {
   source        String    @default("NEW_BAR")
   stockId       Int?      @map("stock_id")
   operatorName  String?   @map("operator_name")
+  // Who did the work (user 05-12-2026): INHOUSE | CONTRACTOR; null = not stated (older / system rows).
+  labourBy          String?  @map("labour_by")
+  // Contractor (party_master, vendor type FAB_CONTRACTOR) when labour_by = CONTRACTOR.
+  contractorPartyId Int?     @map("contractor_party_id")
   remarks       String?
   photoKey      String?   @map("photo_key")
   photoName     String?   @map("photo_name")
@@ -3032,6 +3044,10 @@ model CardEntry {
   entryDate           DateTime? @map("entry_date") @db.Date
   shift               String?
   operatorName        String?   @map("operator_name")
+  // Who did the work (user 05-12-2026): INHOUSE | CONTRACTOR; null = not stated (older / system rows).
+  labourBy          String?  @map("labour_by")
+  // Contractor (party_master, vendor type FAB_CONTRACTOR) when labour_by = CONTRACTOR.
+  contractorPartyId Int?     @map("contractor_party_id")
   // Optional photo from the phone camera (S3 key).
   photoKey            String?   @map("photo_key")
   photoName           String?   @map("photo_name")

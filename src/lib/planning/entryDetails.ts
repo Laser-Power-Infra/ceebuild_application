@@ -12,7 +12,47 @@ export interface EntryHeader {
   operatorName: string | null;
   /** null = take it from the bar of the card (plan line source). */
   materialSource: EntrySource | null;
+  /** Who did the work; null = not stated (older / system entries). */
+  labourBy: LabourBy | null;
+  /** Contractor party (FAB_CONTRACTOR) when labourBy = CONTRACTOR; null = not chosen (server fills the only one). */
+  contractorPartyId: number | null;
 }
+
+// In-house / contractor labour on every production entry (user 05-12-2026: "against each production entry two
+// options to be given: production done by in-house labour or the contractor labour").
+export const LABOUR_BY = ['INHOUSE', 'CONTRACTOR'] as const;
+export type LabourBy = (typeof LABOUR_BY)[number];
+export const LABOUR_LABELS: Record<LabourBy, string> = { INHOUSE: 'In-house labour', CONTRACTOR: 'Contractor labour' };
+export const LABOUR_NOT_STATED = 'Not stated';
+
+/** Labour from the form: INHOUSE / CONTRACTOR (anything else = not stated); a contractor only with CONTRACTOR. */
+export function parseLabour(i: Record<string, unknown>): { labourBy: LabourBy | null; contractorPartyId: number | null } {
+  const v = String(i.labourBy ?? '').trim().toUpperCase().replace(/[\s-]+/g, '');
+  const labourBy = v === 'INHOUSE' || v === 'CONTRACTOR' ? (v as LabourBy) : null;
+  const id = Number(i.contractorPartyId);
+  return { labourBy, contractorPartyId: labourBy === 'CONTRACTOR' && Number.isSafeInteger(id) && id > 0 ? id : null };
+}
+
+/**
+ * Contractor for a CONTRACTOR entry: the chosen one (must be an active fabrication contractor), else the only active
+ * one; several and none chosen = error. INHOUSE / not stated = no contractor. Throws Error with the message to show.
+ */
+export function resolveContractor(labourBy: LabourBy | null, chosen: number | null, contractors: { id: number; name: string }[]): number | null {
+  if (labourBy !== 'CONTRACTOR') return null;
+  if (chosen) {
+    if (!contractors.some((c) => c.id === chosen)) throw new Error('The contractor chosen is not an active fabrication contractor.');
+    return chosen;
+  }
+  if (contractors.length === 1) return contractors[0].id;
+  if (!contractors.length) throw new Error('No active fabrication contractor in the party master (vendor type FAB_CONTRACTOR) – add one, or choose In-house labour.');
+  throw new Error('Choose the contractor who did the work.');
+}
+
+/** Contractor labour is due on the entry: contractor work, or not stated (older entries – as before). In-house = no. */
+export const contractorLabourDue = (labourBy: string | null | undefined) => labourBy !== 'INHOUSE';
+
+export const labourLabel = (labourBy: string | null | undefined, contractor?: string | null) =>
+  labourBy === 'INHOUSE' ? LABOUR_LABELS.INHOUSE : labourBy === 'CONTRACTOR' ? `${LABOUR_LABELS.CONTRACTOR}${contractor ? ` – ${contractor}` : ''}` : LABOUR_NOT_STATED;
 
 /**
  * Date (default today, back-entry allowed up to `maxBackDays`, never in the future), shift A / B / C,
@@ -29,7 +69,7 @@ export function parseEntryHeader(i: Record<string, unknown>, today: string, maxB
   const operatorName = String(i.operatorName ?? '').trim().replace(/\s+/g, ' ').slice(0, 100) || null;
   const ms = String(i.materialSource ?? '').trim().toUpperCase();
   const materialSource = ms === 'OLD_STOCK' || ms === 'NEW_BAR' ? (ms as EntrySource) : null;
-  return { date: raw, shift, operatorName, materialSource };
+  return { date: raw, shift, operatorName, materialSource, ...parseLabour(i) };
 }
 
 /** Material source from the bar of the plan line ("old stock …", "offcut", "reserved new bar"). */

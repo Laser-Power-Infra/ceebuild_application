@@ -73,6 +73,8 @@ export interface DailyRow {
   source: string;
   stockId: number | null;
   operatorName: string | null;
+  /** "In-house labour" / "Contractor labour – <name>" / "Not stated" (user 05-12-2026). */
+  labour: string;
   remarks: string | null;
   photoKey: string | null;
   status: string;

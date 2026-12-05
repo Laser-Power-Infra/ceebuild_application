@@ -14,6 +14,8 @@ import { isOperation, operationsOf, OPERATION_LABELS, unitsPerPiece, type Operat
 import type { TablePage, TableQuery } from '@/components/data-table/types';
 import { SHIFTS, type EntriesMeta, type EntryOptions, type EntryRow } from '../columns';
 import { effectiveRouting, loadBoms, loadSavedRoutings, normMark } from './data';
+import { parseLabour } from '@/lib/planning/entryDetails';
+import { resolveLabour } from './labour';
 
 const sql = Prisma.sql;
 type Tx = Prisma.TransactionClient;
@@ -130,6 +132,8 @@ async function lockOrder(tx: Tx, orderId: number) {
  * cumulative pieces for (mark, operation) may not exceed the BOM quantity.
  */
 export async function addEntry(orderId: number, i: Record<string, unknown>, user: AuthUser) {
+  // In-house / contractor labour (user 05-12-2026).
+  const labour = await resolveLabour(parseLabour(i));
   const entryDate = parseDate(i.date);
   const shift = String(i.shift ?? 'A').toUpperCase();
   if (!(SHIFTS as readonly string[]).includes(shift)) throw new UserError('Shift must be A, B or C.');
@@ -203,6 +207,8 @@ export async function addEntry(orderId: number, i: Record<string, unknown>, user
         markNo,
         pieces,
         operatorName: str(i.operatorName, 100),
+        labourBy: labour.labourBy,
+        contractorPartyId: labour.contractorPartyId,
         remarks: str(i.remarks, 1000),
         createdById: user.id,
         createdByName: user.name,
@@ -214,7 +220,7 @@ export async function addEntry(orderId: number, i: Record<string, unknown>, user
         recordId: row.id,
         fieldName: 'CREATED',
         oldValue: null,
-        newValue: JSON.stringify({ orderId, date: i.date, shift, machine: machine.code, operation: op, markNo, pieces }),
+        newValue: JSON.stringify({ orderId, date: i.date, shift, machine: machine.code, operation: op, markNo, pieces, labour: labour.labourBy, contractor: labour.contractorPartyId }),
         ...auditUser(user),
       },
     });

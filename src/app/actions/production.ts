@@ -150,3 +150,9 @@ export async function setMarkOperationsAction(orderId: unknown, drawingId: unkno
 export async function releaseLineHoldAction(lineId: unknown, remark: unknown) {
   return write((user) => releaseLineHold(toId(lineId, 'job line'), String(remark ?? ''), user), { roles: ADMIN_ROLES });
 }
+
+// In-house / contractor labour on production entries (user 05-12-2026): active fabrication contractors for the picker.
+export async function labourOptionsAction() {
+  const { fabContractors } = await import('@/modules/production/server/labour');
+  return read(() => fabContractors());
+}

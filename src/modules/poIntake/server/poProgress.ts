@@ -113,7 +113,7 @@ async function loadInputs(orderIds: number[]): Promise<Map<number, { order: { or
       where: { barsPulled: { gt: 0 }, jobLine: { job: { orderId: { in: orderIds }, sourceType: 'STOCK' } } },
       select: { id: true, entryDate: true, barsPulled: true, jobLine: { select: { job: { select: { orderId: true, jobNo: true, sectionKey: true, barLengthMm: true } } } } },
     }),
-    prisma.productionEntry.findMany({ where: { ...where, operation: { in: CUT_OPS } }, select: { id: true, orderId: true, entryDate: true, markNo: true, pieces: true } }),
+    prisma.productionEntry.findMany({ where: { ...where, operation: { in: CUT_OPS } }, select: { id: true, orderId: true, entryDate: true, markNo: true, pieces: true, labourBy: true } }),
     prisma.galvChallan.findMany({ where, select: { id: true, orderId: true, challanNo: true, direction: true, challanDate: true, blackWtKg: true, galvWtKg: true, lines: { select: { markNo: true, pieces: true } } } }),
     prisma.dispatch.findMany({ where, select: { id: true, orderId: true, dispatchDate: true, wtKg: true, invoiceNo: true } }),
     prisma.invoice.findMany({ where, select: { orderId: true, invoiceNo: true, invoiceDate: true, taxableAmount: true, totalAmount: true, wtKg: true } }),
@@ -250,7 +250,7 @@ async function loadInputs(orderIds: number[]): Promise<Map<number, { order: { or
         stockPulls: pulls
           .filter((b) => b.jobLine.job.orderId === o.id)
           .map((b) => ({ bookingId: b.id, jobNo: b.jobLine.job.jobNo, date: ymd(b.entryDate), sectionKey: b.jobLine.job.sectionKey, barLengthMm: b.jobLine.job.barLengthMm ?? 0, barsPulled: b.barsPulled })),
-        produced: entries.filter((e) => e.orderId === o.id).map((e) => ({ ref: `Production entry #${e.id} (${e.markNo} x ${e.pieces})`, date: ymd(e.entryDate), kg: e.pieces * unitWt(e.markNo) })),
+        produced: entries.filter((e) => e.orderId === o.id).map((e) => ({ ref: `Production entry #${e.id} (${e.markNo} x ${e.pieces})`, date: ymd(e.entryDate), kg: e.pieces * unitWt(e.markNo), labourBy: e.labourBy })),
         galvOut,
         galvIn,
         dispatches: dispatches.filter((d) => d.orderId === o.id).map((d) => ({ ref: `Dispatch #${d.id}${d.invoiceNo ? ` (inv ${d.invoiceNo})` : ''}`, date: ymd(d.dispatchDate), kg: dec(d.wtKg) ?? 0 })),

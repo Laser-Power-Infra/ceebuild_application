@@ -11,6 +11,8 @@ import type { JobStep } from '@/lib/planning/jobSteps';
 import { cuttingGate } from '@/modules/fabdrawings/server/sets';
 import { audit, lockOrder, type Tx } from '@/modules/rm/server/common';
 import { SHIFTS } from '../columns';
+import { parseLabour } from '@/lib/planning/entryDetails';
+import { resolveLabour, stampLabour } from './labour';
 import type { AutoEntryOptions, AutoEntryPreview } from '../autoEntryTypes';
 import { orderClientLabel } from '@/lib/orders/clientRef';
 
@@ -192,7 +194,16 @@ export async function previewAutoEntry(i: Record<string, unknown>): Promise<Auto
 
 /** Save: bookings on the job lines, production entries per mark, bars consumed, excess to stock. */
 export async function saveAutoEntry(i: Record<string, unknown>, user: AuthUser) {
-  return prisma.$transaction((tx) => saveAutoEntryIn(tx, i, user), { timeout: 60_000, maxWait: 10_000 });
+  // In-house / contractor labour (user 05-12-2026) on the log and its production_entries rows.
+  const labour = await resolveLabour(parseLabour(i));
+  return prisma.$transaction(
+    async (tx) => {
+      const r = await saveAutoEntryIn(tx, i, user);
+      await stampLabour(tx, r.logId, labour);
+      return r;
+    },
+    { timeout: 60_000, maxWait: 10_000 },
+  );
 }
 
 /** saveAutoEntry inside the caller's transaction (the daily entry screen saves its own row with it). */

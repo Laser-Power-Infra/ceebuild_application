@@ -84,6 +84,8 @@ export interface CostItem {
   payDate: string;
   interestToDate: number;
   interestProjected: number;
+  /** FAB items: who did the work (INHOUSE = no contractor labour in finance); absent / null = not stated. */
+  labourBy?: string | null;
 }
 
 export interface ReceiptLotIn {
@@ -113,6 +115,8 @@ export interface QtyEntryIn {
   ref: string;
   date: string;
   kg: number;
+  /** Production entries: INHOUSE | CONTRACTOR | null (not stated). */
+  labourBy?: string | null;
 }
 
 export interface InvoiceIn {
@@ -412,7 +416,7 @@ export function computePoProgress(input: PoProgressInput): PoProgressResult {
   const fabRate = input.fabPerKg?.value ?? (fabRow && fabRow.unit === 'Rs/kg' ? fabRow.value : 0);
   const fabRates: RateRef[] = input.fabPerKg ? [{ kind: 'COSTING_FAB', subject: input.fabPerKg.ref, value: r2(input.fabPerKg.value), unit: 'Rs/kg', effectiveFrom: '' }] : fabRow ? [ref(fabRow)] : [];
   if (!input.fabPerKg) notes.push(fabRow ? `No applied costing: fabrication at FAB_RATE ${FAB_FALLBACK_CAT} Rs ${fabRow.value}/kg.` : 'No applied costing and no FAB_RATE: fabrication costed at 0.');
-  for (const p of input.produced) push({ category: 'FAB', basis: 'STANDARD', date: p.date, kg: r3(p.kg), amount: r2(p.kg * fabRate), ref: p.ref, rates: fabRates, note: null });
+  for (const p of input.produced) push({ category: 'FAB', basis: 'STANDARD', date: p.date, kg: r3(p.kg), amount: r2(p.kg * fabRate), ref: p.ref, rates: fabRates, note: null, labourBy: p.labourBy ?? null });
   const producedKg = sum(input.produced, (p) => p.kg);
   // ---- Outside job work (threading at GMD etc.) at the rate contract.
   for (const j of input.jobWork ?? []) push({ category: 'JOB_WORK', basis: j.amount === null ? 'STANDARD' : 'ACTUAL', date: j.date, kg: r3(j.kg), amount: r2(j.amount ?? 0), ref: j.ref, rates: [], note: j.note });

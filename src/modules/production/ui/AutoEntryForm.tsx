@@ -5,6 +5,7 @@ import { Modal, FormError, fieldCls, labelCls } from '@/components/Modal';
 import { Button } from '@/components/ui/button';
 import { autoEntryOptionsAction, previewAutoEntryAction, saveAutoEntryAction } from '@/app/actions/production';
 import { SHIFTS } from '../columns';
+import { EMPTY_LABOUR, LabourPicker, labourMissing } from './LabourPicker';
 import type { AutoEntryOptions, AutoEntryPreview } from '../autoEntryTypes';
 
 const today = () => {
@@ -25,6 +26,7 @@ export function AutoEntryForm({ orderId, role, onClose, onSaved }: { orderId?: n
   const [split, setSplit] = useState<Record<number, string>>({});
   const [confirmExcess, setConfirmExcess] = useState(false);
   const [error, setError] = useState('');
+  const [labour, setLabour] = useState(EMPTY_LABOUR);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -62,9 +64,11 @@ export function AutoEntryForm({ orderId, role, onClose, onSaved }: { orderId?: n
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!preview) return showSplit();
+    const lm = labourMissing(labour);
+    if (lm) return setError(lm);
     setBusy(true);
     setError('');
-    const r = await saveAutoEntryAction({ ...input(true), confirmExcess });
+    const r = await saveAutoEntryAction({ ...input(true), ...labour, confirmExcess });
     setBusy(false);
     if (!r.success) return setError(r.error);
     onSaved(`Saved: ${r.data.marks.join(', ') || 'no mark'}${r.data.excess ? ` · ${r.data.excess} excess piece(s) kept as stock (#${r.data.excessStockId ?? '–'})` : ''}.`);
@@ -216,6 +220,7 @@ export function AutoEntryForm({ orderId, role, onClose, onSaved }: { orderId?: n
             )}
           </div>
         )}
+        <LabourPicker value={labour} onChange={setLabour} idPrefix="ae" />
         <FormError error={error} />
         {/FIRST PIECE INSPECTION/.test(error) && role === 'Admin' && !preview?.cuttingHeld.length && (
           <div className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">

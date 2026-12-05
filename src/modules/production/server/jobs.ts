@@ -17,6 +17,8 @@ import { nablOpenLots } from '@/modules/qa/server/service';
 import { partFor } from '@/lib/assembly/partNo';
 import { partIndexFor } from '@/modules/assembly/server/partNos';
 import { drawingKey } from '@/lib/drawingmap/mapping';
+import { parseLabour } from '@/lib/planning/entryDetails';
+import { resolveLabour } from './labour';
 import type { FeatureInput, JobCardPrint, JobLineView, JobStatus, JobView, NotToBeCut, PlanSummary, ProductionPlanView, StartOption, StepProgress } from '../jobTypes';
 
 // Stock-based production plan (Puja 28-11-2026): store stock first, then accepted receipt lots,
@@ -494,6 +496,8 @@ const int = (v: unknown, label: string, max = 1_000_000) => {
  * remnants returned. Updates the store stock and feeds the production entries (order stage).
  */
 export async function bookJobLine(lineId: number, i: Input, user: AuthUser) {
+  // In-house / contractor labour (user 05-12-2026).
+  const labour = await resolveLabour(parseLabour(i as Record<string, unknown>));
   return prisma.$transaction(async (tx) => {
     const line = await tx.productionJobLine.findUnique({ where: { id: lineId }, include: { job: true, bookings: true } });
     if (!line) throw new UserError('Job line not found.');
@@ -559,7 +563,7 @@ export async function bookJobLine(lineId: number, i: Input, user: AuthUser) {
     const entry = async (op: string, pieces: number) => {
       const m = machines.find((x) => x.operation === op);
       if (!m || pieces <= 0) return;
-      await tx.productionEntry.create({ data: { orderId: line.job.orderId, entryDate: new Date(`${date}T00:00:00Z`), shift, machineId: m.id, operation: op, markNo: line.markNo, pieces, remarks: `Job ${line.job.jobNo}`, createdById: user.id, createdByName: user.name } });
+      await tx.productionEntry.create({ data: { orderId: line.job.orderId, entryDate: new Date(`${date}T00:00:00Z`), shift, machineId: m.id, operation: op, markNo: line.markNo, pieces, labourBy: labour.labourBy, contractorPartyId: labour.contractorPartyId, remarks: `Job ${line.job.jobNo}`, createdById: user.id, createdByName: user.name } });
     };
     if (piecesCut) await entry(cutStep(line.job.sectionKey).op, piecesCut);
     for (const s of steps) if (stepsDone[s.key] && s.perPiece > 0) await entry(s.op, Math.floor(stepsDone[s.key] / s.perPiece));

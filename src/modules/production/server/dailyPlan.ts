@@ -15,6 +15,7 @@ import { activeCodesFor } from '@/modules/partcodes/server/partCodes';
 import { generateMissingPartDrawings } from '@/modules/drawingmap/server/autoDrawings';
 import { audit, type Tx } from '@/modules/rm/server/common';
 import { markInfos } from './jobs';
+import { resolveLabour } from './labour';
 import { firstPieceState } from '@/modules/qa/server/phase2';
 import { firstPieceGate } from '@/lib/qa/limits';
 import { approvedRefs, cardDrawingGaps, firstOffFor, pieceDrawingNo } from '@/modules/drawingmap/server/approvedRefs';
@@ -958,7 +959,7 @@ export async function orderMarkStages(orderId: number): Promise<MarkStageRow[]> 
 export async function saveEntry(i: Record<string, unknown>, user: AuthUser, photo: EntryPhoto | null = null) {
   const cardLineId = Number(i.cardLineId);
   if (!Number.isSafeInteger(cardLineId) || cardLineId <= 0) throw new UserError('Card line missing.');
-  const head = header(i);
+  const head = await resolveLabour(header(i));
   const out = await prisma.$transaction(
     async (tx) => {
       // No duplicate entry (05-12-2026): the same card line + operation + machine + qty just saved = double tap.
@@ -1090,7 +1091,7 @@ async function bookOnLine(tx: Tx, user: AuthUser, a: BookIn) {
         operation,
         markNo: upper(l.markNo),
         pieces: ch.booked,
-        operatorName: head.operatorName,
+        operatorName: head.operatorName, labourBy: head.labourBy, contractorPartyId: head.contractorPartyId,
         remarks: `Card ${l.cardNo}${a.mapEntryId ? ` (mapped from manual entry #${a.mapEntryId})` : ''}${ch.booked < 0 ? ` (correction: ${remark})` : ''}`,
         createdById: user.id,
         createdByName: user.name,
@@ -1127,7 +1128,7 @@ async function bookOnLine(tx: Tx, user: AuthUser, a: BookIn) {
         device: a.device,
         entryDate,
         shift: head.shift,
-        operatorName: head.operatorName,
+        operatorName: head.operatorName, labourBy: head.labourBy, contractorPartyId: head.contractorPartyId,
         materialSource: source,
         photoKey: a.photo?.key ?? null,
         photoName: a.photo?.name ?? null,
@@ -1139,7 +1140,7 @@ async function bookOnLine(tx: Tx, user: AuthUser, a: BookIn) {
       const { consumeBarsForCard } = await import('@/modules/satya/server/physicalStock');
       await consumeBarsForCard(tx, l.cardId, user.name);
     }
-    await audit(tx, user, 'production_entry', e.id, 'ALL_FIELDS', 'NONE (New Record)', { card: l.cardNo, line: l.id, mark: l.markNo, op: operation, machine: m.code, qty, madeAfter: ch.madeAfter, remark: remark || null, date: head.date, shift: head.shift, operator: head.operatorName, source, photo: a.photo?.key ?? null, split: a.splitGroup ?? null });
+    await audit(tx, user, 'production_entry', e.id, 'ALL_FIELDS', 'NONE (New Record)', { card: l.cardNo, line: l.id, mark: l.markNo, op: operation, machine: m.code, qty, madeAfter: ch.madeAfter, remark: remark || null, date: head.date, shift: head.shift, operator: head.operatorName, labour: head.labourBy, contractor: head.contractorPartyId, source, photo: a.photo?.key ?? null, split: a.splitGroup ?? null });
   }
   if (firstPieceNote) await audit(tx, user, 'production_entry', e.id, 'FIRST_PIECE_OVERRIDE', null, firstPieceNote);
   if (ch.excess > 0) {
@@ -1176,7 +1177,7 @@ export async function saveSplit(i: Record<string, unknown>, user: AuthUser, phot
   const operation = String(i.operation ?? '').toUpperCase();
   const machineId = Number(i.machineId);
   const alloc = (Array.isArray(i.split) ? i.split : []).map((x) => ({ key: String((x as { cardLineId?: unknown }).cardLineId ?? ''), pieces: Number((x as { pieces?: unknown }).pieces) }));
-  const head = header(i);
+  const head = await resolveLabour(header(i));
   const ids = alloc.map((a) => Number(a.key)).filter((n) => Number.isSafeInteger(n) && n > 0);
   const lines = await prisma.planCardLine.findMany({ where: { id: { in: ids } }, select: { id: true, cardId: true, markNo: true, cutLengthMm: true, plannedPcs: true } });
   if (!lines.length || lines.length !== ids.length || new Set(lines.map((l) => `${l.cardId}|${l.cutLengthMm}`)).size !== 1) throw new UserError('The split must be lines of one card and one cut length.');
@@ -1224,7 +1225,7 @@ export async function saveOther(i: Record<string, unknown>, user: AuthUser, phot
   const lengthMm = Number(i.lengthMm) > 0 ? Math.round(Number(i.lengthMm)) : null;
   const err = checkOther({ orderId, manualMarkNo, lengthMm, pieces, remark });
   if (err) throw new UserError(err);
-  const head = header(i);
+  const head = await resolveLabour(header(i));
   const sectionKey = String(i.sectionKey ?? '').trim().slice(0, 60) || null;
   return prisma.$transaction(async (tx) => {
     if (i.confirmRepeat !== true) {
@@ -1252,14 +1253,14 @@ export async function saveOther(i: Record<string, unknown>, user: AuthUser, phot
         device: String(i.device ?? '').slice(0, 200) || null,
         entryDate: new Date(`${head.date}T00:00:00Z`),
         shift: head.shift,
-        operatorName: head.operatorName,
+        operatorName: head.operatorName, labourBy: head.labourBy, contractorPartyId: head.contractorPartyId,
         materialSource: head.materialSource,
         photoKey: photo?.key ?? null,
         photoName: photo?.name ?? null,
       },
     });
     const x = await tx.dailyException.create({ data: { kind: 'UNPLANNED', entryId: e.id, machineCode: m.code, operation, sectionKey, lengthMm, pieces, remark: `${label}${remark ? ` – ${remark}` : ''}`.slice(0, 1000) } });
-    await audit(tx, user, 'production_entry', e.id, 'ALL_FIELDS', 'NONE (New Record)', { other: true, machine: m.code, operation, order: o?.poNumber ?? null, manualMarkNo, sectionKey, lengthMm, pieces, remark, flag: x.id, date: head.date, shift: head.shift, operator: head.operatorName, photo: photo?.key ?? null });
+    await audit(tx, user, 'production_entry', e.id, 'ALL_FIELDS', 'NONE (New Record)', { other: true, machine: m.code, operation, order: o?.poNumber ?? null, manualMarkNo, sectionKey, lengthMm, pieces, remark, flag: x.id, date: head.date, shift: head.shift, operator: head.operatorName, labour: head.labourBy, contractor: head.contractorPartyId, photo: photo?.key ?? null });
     return { entryId: e.id, savedAt: e.enteredAt.toISOString() };
   });
 }
@@ -1281,7 +1282,7 @@ export async function mapManualEntry(i: Record<string, unknown>, user: AuthUser)
       const e = await tx.cardEntry.findUnique({ where: { id: entryId } });
       if (!e) throw new UserError('Entry not found.');
       if (e.mapStatus !== 'MANUAL') throw new UserError(`Entry #${entryId} is already mapped.`);
-      const head: EntryHeader = { date: e.entryDate ? day(e.entryDate) : day(new Date(e.enteredAt.getTime() + 5.5 * 3600_000)), shift: e.shift ?? 'A', operatorName: e.operatorName, materialSource: (e.materialSource as EntryHeader['materialSource']) ?? null };
+      const head: EntryHeader = { date: e.entryDate ? day(e.entryDate) : day(new Date(e.enteredAt.getTime() + 5.5 * 3600_000)), shift: e.shift ?? 'A', operatorName: e.operatorName, materialSource: (e.materialSource as EntryHeader['materialSource']) ?? null, labourBy: (e.labourBy as EntryHeader['labourBy']) ?? null, contractorPartyId: e.contractorPartyId };
       let note: string;
       if (cardLineId) {
         const r = await bookOnLine(tx, user, { cardLineId, machineId: e.machineId, operation: e.operation, qty: e.qtyMade, remark: `mapped from manual entry #${e.id}`, device: null, head, mapEntryId: e.id });
@@ -1292,7 +1293,7 @@ export async function mapManualEntry(i: Record<string, unknown>, user: AuthUser)
         const orderId = p.upload.orderId;
         if (e.orderId && e.orderId !== orderId) throw new UserError('The BOM line is of another order than the entry.');
         const pe = await tx.productionEntry.create({
-          data: { orderId, entryDate: new Date(`${head.date}T00:00:00Z`), shift: head.shift, machineId: e.machineId, operation: e.operation, markNo: upper(p.markNo), pieces: e.qtyMade, operatorName: head.operatorName, remarks: `Mapped from manual entry #${e.id} (typed ${e.manualMarkNo ?? '–'} ${e.lengthMm ?? '–'} mm)`, createdById: user.id, createdByName: user.name, sectionKey: p.sectionKey, lengthMm: p.lengthMm ?? e.lengthMm, autoMapped: true },
+          data: { orderId, entryDate: new Date(`${head.date}T00:00:00Z`), shift: head.shift, machineId: e.machineId, operation: e.operation, markNo: upper(p.markNo), pieces: e.qtyMade, operatorName: head.operatorName, labourBy: head.labourBy, contractorPartyId: head.contractorPartyId, remarks: `Mapped from manual entry #${e.id} (typed ${e.manualMarkNo ?? '–'} ${e.lengthMm ?? '–'} mm)`, createdById: user.id, createdByName: user.name, sectionKey: p.sectionKey, lengthMm: p.lengthMm ?? e.lengthMm, autoMapped: true },
         });
         await audit(tx, user, 'production_entries', pe.id, 'CREATED (manual entry mapped to BOM)', null, { entry: e.id, mark: p.markNo, pieces: e.qtyMade });
         await tx.cardEntry.update({ where: { id: e.id }, data: { orderId, productionEntriesId: pe.id, mappedBomLineId: p.id, mapStatus: 'MAPPED', mappedBy: user.name, mappedAt: new Date(), mapNote: `→ BOM ${p.markNo} (${p.lengthMm ?? '–'} mm)`, sectionKey: e.sectionKey ?? p.sectionKey, lengthMm: e.lengthMm ?? p.lengthMm } });

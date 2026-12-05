@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { OPERATION_LABELS } from '@/lib/planning/machines';
 import { addEntryAction, entryOptionsAction, searchProductionOrdersAction } from '@/app/actions/production';
 import { SHIFTS, type EntryOptions } from '../columns';
+import { EMPTY_LABOUR, LabourPicker, labourMissing } from './LabourPicker';
 
 const today = () => {
   const d = new Date();
@@ -23,6 +24,7 @@ export function EntryForm({ orderId: fixedOrderId, onClose, onSaved }: { orderId
   const [opts, setOpts] = useState<EntryOptions | null>(null);
   const [v, setV] = useState({ date: today(), shift: 'A', machineId: '', markNo: '', pieces: '', operatorName: '', remarks: '', overrideReason: '', firstPieceOverride: '' });
   const [error, setError] = useState('');
+  const [labour, setLabour] = useState(EMPTY_LABOUR);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -45,9 +47,11 @@ export function EntryForm({ orderId: fixedOrderId, onClose, onSaved }: { orderId
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!orderId) return setError('Choose an order.');
+    const lm = labourMissing(labour);
+    if (lm) return setError(lm);
     setSaving(true);
     setError('');
-    const r = await addEntryAction(orderId, v);
+    const r = await addEntryAction(orderId, { ...v, ...labour });
     setSaving(false);
     if (r.success) onSaved(`Saved. ${r.data.remaining} pieces of ${v.markNo} left on ${machine ? OPERATION_LABELS[machine.operation] : 'this operation'}.`);
     else setError(r.error);
@@ -141,6 +145,7 @@ export function EntryForm({ orderId: fixedOrderId, onClose, onSaved }: { orderId
             )}
           </div>
         )}
+        <LabourPicker value={labour} onChange={setLabour} idPrefix="pe" />
         <FormError error={error} />
         <div className="flex justify-end gap-2">
           <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
