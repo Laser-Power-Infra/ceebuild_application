@@ -156,3 +156,11 @@ test('ADM-00: all 24 template links, each to a built page; ADM-01 AI cost', () =
   assert.equal(fmtUsd(0.4234), '$0.423');
   assert.equal(fmtUsd(12.5), '$12.50');
 });
+
+test('Admin panel: one index, every page once (template links merged into the registry groups)', async () => {
+  const { ADMIN_REGISTRY, mergedIndex } = await import('../src/lib/admin/registry');
+  const all = mergedIndex(ADMIN_REGISTRY, ADMIN_TEMPLATE_LINKS);
+  const paths = all.map((e) => e.href.split(/[?#]/)[0]);
+  assert.equal(new Set(paths).size, paths.length);
+  for (const l of ADMIN_TEMPLATE_LINKS) assert.ok(paths.includes(l.href.split(/[?#]/)[0]), l.label);
+});

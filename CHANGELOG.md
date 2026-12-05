@@ -2,6 +2,21 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Admin panel: one index, no duplicated entries
+
+- **Why (Puja 05-12-2026):** "i still see duplicated segments in the main admin panel".
+- **Admin Home** (`/admin`):
+  - The separate "Admin index" link row is gone. It repeated 19 of the entries already in the group panels.
+  - The template links that had no panel entry are now in their groups:
+    - Items/BOM and Stores → Masters;
+    - Lab instruments → Assets & compliance;
+    - Budget → Money & approvals;
+    - Quick-question master → Access & usage.
+  - Every page shows once (`mergedIndex` in `src/lib/admin/registry.ts`).
+  - Statutory licences and the insurance register were two entries for the same page. They are now one entry: "Statutory licences, compliance calendar & insurance".
+- **No migration.**
+- **Test:** open `/admin`; no link appears twice. Tests: `tests/officeTemplates.test.ts`.
+
 ## 2026-12-05 – Tally ↔ app, both ways, over the whole process flow: missing entries pending in their own section
 
 - **Why (Puja 05-12-2026):**

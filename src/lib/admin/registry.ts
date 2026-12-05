@@ -57,8 +57,8 @@ export const ADMIN_REGISTRY: AdminEntry[] = [
   // assets & compliance
   { key: 'assets', label: 'Asset register', group: 'Assets & compliance', href: '/admin/assets', live: true, cap: 'assets.view' },
   { key: 'lab-instruments', label: 'Lab instruments / calibration (F-09)', group: 'Assets & compliance', href: '/quality/lab', live: true },
-  { key: 'licences', label: 'Statutory licences & compliance calendar', group: 'Assets & compliance', href: '/accounts/statutory', live: true },
-  { key: 'insurance', label: 'Insurance register', group: 'Assets & compliance', href: '/accounts/statutory', live: true },
+  // One page holds both (Puja 05-12-2026: no duplicated entries in the Admin panel).
+  { key: 'licences', label: 'Statutory licences, compliance calendar & insurance', group: 'Assets & compliance', href: '/accounts/statutory', live: true },
   { key: 'maintenance', label: 'Maintenance (PM / breakdowns)', group: 'Assets & compliance', href: '/factory/maintenance', live: true },
   // access & usage
   { key: 'users', label: 'Users, roles & admin-exempt list', group: 'Access & usage', href: '/admin/users', live: true, cap: 'users.manage' },
@@ -74,6 +74,34 @@ export const ADMIN_REGISTRY: AdminEntry[] = [
 ];
 
 /** Entries a role can see (vault entries only for the vault owner). */
+/** Admin-template links (ADM-00) that have no registry entry yet, placed in their group – so every link shows once. */
+export const TEMPLATE_GROUP: Record<string, AdminGroup> = {
+  '/costing/items': 'Masters',
+  '/stores': 'Masters',
+  '/production/instruments': 'Assets & compliance',
+  '/accounts/budget': 'Money & approvals',
+  '/admin/assistant': 'Access & usage',
+};
+
+/** Registry entries + template links not already in it; one entry per page (same path = shown once, first wins). */
+export function mergedIndex(entries: AdminEntry[], templateLinks: { label: string; href: string }[]): AdminEntry[] {
+  const base = (h: string) => h.split(/[?#]/)[0];
+  const seen = new Set<string>();
+  const out: AdminEntry[] = [];
+  for (const e of entries) {
+    if (seen.has(base(e.href))) continue;
+    seen.add(base(e.href));
+    out.push(e);
+  }
+  for (const l of templateLinks) {
+    const b = base(l.href);
+    if (seen.has(b)) continue;
+    seen.add(b);
+    out.push({ key: `tpl-${b}`, label: l.label, group: TEMPLATE_GROUP[b] ?? 'Masters', href: l.href, live: true });
+  }
+  return out;
+}
+
 export function visibleEntries(can: (cap: Capability) => boolean, isVaultOwner: boolean): AdminEntry[] {
   return ADMIN_REGISTRY.filter((e) => (e.vault ? isVaultOwner : !e.cap || can(e.cap)));
 }
