@@ -64,6 +64,7 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
     { en: '4 · Others (consumables)', hi: 'अन्य (कंज़्यूमेबल)', kids: [
       { en: 'Stock other than RM', hi: 'RM के अलावा स्टॉक', href: '/factory/stores?tab=items' },
       { en: 'Common consumables · MOQ', hi: 'कंज़्यूमेबल · MOQ', href: '/factory/stores?tab=reorder' },
+      { en: 'Common spares (from purchases)', hi: 'कॉमन स्पेयर्स', href: '/factory/stores?tab=spares' },
       { en: 'Indents for consumables', hi: 'कंज़्यूमेबल इंडेंट', href: '/factory/stores?tab=indents' },
       { en: 'Issue', hi: 'इश्यू', href: '/factory/stores?tab=issue' },
     ] },

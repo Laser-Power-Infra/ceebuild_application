@@ -2,6 +2,12 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 05-12-2026 – Common spares list from past purchases (Stores)
+- Factory → Stores → **Common spares (from purchases)** (menu 4 · Others (consumables)): items bought 2+ times in the last 30 months (stores purchase inward + Tally T05 lines; steel, zinc, fasteners, tax / freight lines left out), window and "bought at least" adjustable.
+- Per row: times / qty bought, last purchase (date, vendor), book stock, box for **current stock** (goes as a physical count – Satya confirms), use per 100 MT and formula MOQ / reorder level (R82, Costing Master CONSUMABLE_MOQ, load = average dispatched MT/month), **MOQ** box (within DEVIATION_PCT of the formula = applied, beyond = to Puja; Admin approves / rejects on the same tab), **machines used on** (multi-select), "used for" note; Save adds the item to the stores master if it came only from Tally and marks it on the spares master (rows saved stay on the list). At / below reorder = red row with "Indent MOQ" (raises a stores indent).
+- Consumable cost per machine (issues to a machine, else split over the item's tagged machines) is computed (`sparesMachineCost`); hidden on the factory page (no money on factory screens).
+- Migration `20261207180000_store_item_spares` (new table only; list shows before it, saving needs it). Test: tests/sparesList.test.ts.
+
 ## 2026-12-05 – Stage tiles on the order (% complete per head, times, expected delivery mapped)
 - Order → Summary (top) and Overview → Execution plan: one tile per head – RM received, Cutting / fabrication, Galvanising, Inspection, Dispatch – with % complete (kg done of kg required, bar), started date and days taken, days still needed and the expected end of the stage (same forecast as Home); not-galvanised / no-inspection orders show the head as not applicable. Done stages show their finish date; a stage ending after the due date is red, the delaying stage amber.
 - Last tile: expected delivery date vs due date (days late / early), % dispatched, days since PO and PO → delivery days. Orders without a due date are now forecast too (grey).

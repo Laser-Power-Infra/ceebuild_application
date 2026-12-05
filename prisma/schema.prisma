@@ -4981,6 +4981,28 @@ model StoreItem {
   @@map("store_items")
 }
 
+// Common spares list (Puja 05-12-2026): machines (multi), MOQ and usage per stores item; a row = on the spares master.
+model StoreItemSpare {
+  id                Int       @id @default(autoincrement())
+  itemId            Int       @unique(map: "store_item_spares_item_key") @map("item_id")
+  machineIds        Int[]     @default([]) @map("machine_ids")
+  moq               Decimal?  @db.Decimal(14, 3)
+  moqProposed       Decimal?  @map("moq_proposed") @db.Decimal(14, 3)
+  moqStatus         String?   @map("moq_status")
+  moqFormula        Decimal?  @map("moq_formula") @db.Decimal(14, 3)
+  moqByName         String?   @map("moq_by_name")
+  moqAt             DateTime? @map("moq_at") @db.Timestamptz(6)
+  moqApprovedByName String?   @map("moq_approved_by_name")
+  moqApprovedAt     DateTime? @map("moq_approved_at") @db.Timestamptz(6)
+  usedFor           String?   @map("used_for")
+  confirmedByName   String?   @map("confirmed_by_name")
+  confirmedAt       DateTime? @map("confirmed_at") @db.Timestamptz(6)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("store_item_spares")
+}
+
 model StoreMove {
   id            Int       @id @default(autoincrement())
   itemId        Int       @map("item_id")

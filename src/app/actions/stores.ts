@@ -13,6 +13,7 @@ import { addManualScrap, addScrapSale, deleteScrapEntry, generateScrapFromCuts }
 import { addComplaint, decideMinStock, deleteMove, issueItem, proposeMinStock, receiveItem, saveStoreItem, updateComplaint } from '@/modules/stores/server/storesMaster';
 import { addPurchaseRef, autoMatchPurchaseRefs, closeStockTake, confirmPurchaseRef, countLines, setStockGrade, startStockTake } from '@/modules/stores/server/trace';
 import * as wip from '@/modules/stores/server/wip';
+import { decideSpareMoq, saveSpareRow } from '@/modules/stores/server/spares';
 import { addReworkItem, addReworkItemCost, approveRework, deleteReworkItem, deleteReworkItemCost, setReworkStatus } from '@/modules/rework/server/items';
 
 // Stores, scrap, RM inward / TC, galvanising receipt, rework tab, traceability (02-12-2026).
@@ -653,4 +654,13 @@ export async function addMachineStageForm(fd: FormData) {
 }
 export async function setMachineStageForm(fd: FormData) {
   await run(fd, STAGE_ROLES, async (u, i) => (await import('@/modules/factory/server/machineStages')).setMachineStage(id(i.machineId), Number(i.stageId) || null, u));
+}
+
+// ---------------------------------------------------------------- common spares list (Puja 05-12-2026)
+export async function saveSpareRowForm(fd: FormData) {
+  const machineIds = fd.getAll('machineIds').map((v) => Number(v)).filter((n) => Number.isInteger(n) && n > 0);
+  await run(fd, rolesWith('stock.edit'), (u, i) => saveSpareRow(i, machineIds, u));
+}
+export async function decideSpareMoqForm(fd: FormData) {
+  await run(fd, ADMIN, (u, i) => decideSpareMoq(id(i.itemId), String(i.decision) === 'APPROVE', u));
 }

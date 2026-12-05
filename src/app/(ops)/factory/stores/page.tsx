@@ -26,6 +26,7 @@ import { openIndentQtyByItem, storesIndents } from '@/modules/tmpl/server/indent
 import { moveStoresIndentForm, raiseStoresIndentForm } from '@/app/actions/tmpl';
 import { netOfOpenIndents } from '@/lib/tmpl/rules';
 import { CountTab, EmployeeIssues, SyncIndentItems, WipTab } from '@/modules/stores/ui/WipTabs';
+import { SparesTab } from '@/modules/stores/ui/SparesTab';
 
 export const metadata = { title: 'Stores · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -36,7 +37,7 @@ const S = FACTORY_SCREENS['FAC-03'];
 // (248 items from purchases, importer scripts/import_store_items.ts), Satya proposes min stock -> Puja approves, issue
 // against a machine / card, reorder list, fasteners inward, complaints register. Settings + WhatsApp outbox for Admin.
 
-export default async function Page_({ searchParams }: { searchParams: Promise<{ tab?: string; status?: string; msg?: string; q?: string; order?: string }> }) {
+export default async function Page_({ searchParams }: { searchParams: Promise<{ tab?: string; status?: string; msg?: string; q?: string; order?: string; win?: string; buys?: string }> }) {
   const sp = await searchParams;
   const role = await currentRole();
   const edit = can(role, 'stock.edit');
@@ -45,7 +46,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
   const admin = role === 'Admin';
   const tab = sp.tab ?? 'items';
   const back = `/factory/stores?tab=${tab}`;
-  const tabs: [string, string][] = [['items', 'Items & min stock'], ['issue', 'Issue'], ['inward', 'Purchase / fasteners inward'], ['wip', 'Semi-finished / finished'], ['count', 'Physical count'], ['reorder', 'Reorder list'], ['indents', 'Stores indents (pending)'], ['complaints', 'Complaints register']];
+  const tabs: [string, string][] = [['items', 'Items & min stock'], ['issue', 'Issue'], ['inward', 'Purchase / fasteners inward'], ['wip', 'Semi-finished / finished'], ['count', 'Physical count'], ['reorder', 'Reorder list'], ['spares', 'Common spares (from purchases)'], ['indents', 'Stores indents (pending)'], ['complaints', 'Complaints register']];
   tabs.push(['tally', 'Tally book stock']); // read-only Tally T13 stock summary (02-12-2026 r2)
   if (admin) tabs.push(['settings', 'Settings & WhatsApp outbox']);
   const today = todayIst();
@@ -73,6 +74,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
       {tab === 'wip' && <WipTab edit={edit} back={back} orderId={Number(sp.order) > 0 ? Number(sp.order) : null} />}
       {tab === 'count' && <CountTab edit={edit} confirm={role === 'Admin' || role === 'Production'} back={back} />}
       {tab === 'reorder' && <Reorder money={money} rows={short} edit={edit} />}
+      {tab === 'spares' && <SparesTab edit={edit} admin={admin} money={money} q={sp.q ?? ''} win={Number(sp.win) || 30} minBuys={Number(sp.buys) || 2} />}
       {tab === 'indents' && <Indents money={money} edit={edit} />}
       {tab === 'complaints' && <Complaints status={sp.status ?? 'OPEN'} edit={can(role, 'production.edit')} back={back} />}
       {tab === 'tally' && <TallyStockCard q={sp.q ?? ''} />}
