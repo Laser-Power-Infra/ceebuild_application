@@ -190,7 +190,7 @@ async function logMsg(noticeId: number | null, vendorId: number | null, m: { cha
   });
 }
 
-async function sendEmail(o: { to: string[]; cc: string[]; subject: string; text: string; from: string | null; attachments?: { fileName: string; mimeType: string; base64: string }[]; ref: Record<string, unknown> }, blocked: string | null) {
+export async function sendEmail(o: { to: string[]; cc: string[]; subject: string; text: string; from: string | null; attachments?: { fileName: string; mimeType: string; base64: string }[]; ref: Record<string, unknown> }, blocked: string | null) {
   if (!o.to.length) return { status: 'NO_ADDRESS', error: 'no e-mail address in the vendor master / settings' };
   if (blocked) return { status: 'BLOCKED', error: blocked };
   if (!n8nConfigured()) return { status: 'FAILED', error: 'n8n mail not set up on this server' };

@@ -9298,3 +9298,190 @@ model PendingInputReminderSend {
   @@index([createdAt], map: "pending_input_reminder_sends_created_idx")
   @@map("pending_input_reminder_sends")
 }
+
+// ---------------------------------------------------------------------------
+// Purchase section (Puja 05-12-2026, migration 20261207090000). New tables only; the purchase state of an RM indent
+// line lives in purchase_line_state (src RM / BO + line id), never as new columns on rm_indent_lines.
+// ---------------------------------------------------------------------------
+
+model PurchaseSettings {
+  id               Int      @id @default(1)
+  closeTolPct      Decimal  @default(2) @map("close_tol_pct") @db.Decimal(5, 2)
+  enquiryReplyDays Int      @default(3) @map("enquiry_reply_days")
+  followupDays     Int      @default(2) @map("followup_days")
+  updatedByName    String?  @map("updated_by_name")
+  updatedAt        DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("purchase_settings")
+}
+
+/// Non-RM (bought-out) indent line: a BOM line whose Category is "Bought-out" (foundation bolts, fasteners).
+model BoIndentLine {
+  id            Int       @id @default(autoincrement())
+  orderId       Int       @map("order_id")
+  bomUploadId   Int       @map("bom_upload_id")
+  bomPieceId    Int       @unique @map("bom_piece_id")
+  markNo        String?   @map("mark_no")
+  partNo        String?   @map("part_no")
+  description   String
+  spec          String?
+  qty           Decimal   @default(0) @db.Decimal(14, 3)
+  unit          String    @default("Nos")
+  wtKg          Decimal?  @map("wt_kg") @db.Decimal(16, 3)
+  superseded    Boolean   @default(false)
+  vendorId      Int?      @map("vendor_id")
+  orderedToName String?   @map("ordered_to_name")
+  orderRef      String?   @map("order_ref")
+  orderDate     DateTime? @map("order_date") @db.Date
+  orderRate     Decimal?  @map("order_rate") @db.Decimal(12, 2)
+  rateUnit      String?   @map("rate_unit")
+  orderQty      Decimal?  @map("order_qty") @db.Decimal(14, 3)
+  deliveryDate  DateTime? @map("delivery_date") @db.Date
+  orderedByName String?   @map("ordered_by_name")
+  orderedAt     DateTime? @map("ordered_at") @db.Timestamptz(6)
+  receivedQty   Decimal   @default(0) @map("received_qty") @db.Decimal(14, 3)
+  receivedNote  String?   @map("received_note")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([orderId], map: "bo_indent_lines_order_idx")
+  @@map("bo_indent_lines")
+}
+
+/// Purchase state of an indent line: annexure, close / short-close (auto or Admin), alternate size proposal.
+model PurchaseLineState {
+  id               Int       @id @default(autoincrement())
+  src              String
+  lineId           Int       @map("line_id")
+  annexureId       Int?      @map("annexure_id")
+  purchaseStatus   String?   @map("purchase_status")
+  closeQty         Decimal?  @map("close_qty") @db.Decimal(16, 3)
+  closeReason      String?   @map("close_reason")
+  closeBasis       String?   @map("close_basis")
+  closedByName     String?   @map("closed_by_name")
+  closedAt         DateTime? @map("closed_at") @db.Timestamptz(6)
+  closeReqStatus   String?   @map("close_req_status")
+  closeReqReason   String?   @map("close_req_reason")
+  closeReqByName   String?   @map("close_req_by_name")
+  closeReqAt       DateTime? @map("close_req_at") @db.Timestamptz(6)
+  altSectionKey    String?   @map("alt_section_key")
+  altSectionLabel  String?   @map("alt_section_label")
+  altKgPerM        Decimal?  @map("alt_kg_per_m") @db.Decimal(10, 3)
+  altStatus        String?   @map("alt_status")
+  altReason        String?   @map("alt_reason")
+  altByName        String?   @map("alt_by_name")
+  altAt            DateTime? @map("alt_at") @db.Timestamptz(6)
+  altDecidedByName String?   @map("alt_decided_by_name")
+  altDecidedAt     DateTime? @map("alt_decided_at") @db.Timestamptz(6)
+  altRemark        String?   @map("alt_remark")
+  altOldSection    String?   @map("alt_old_section")
+
+  @@unique([src, lineId])
+  @@index([annexureId], map: "purchase_line_state_annexure_idx")
+  @@map("purchase_line_state")
+}
+
+/// PO annexure (one per supplier + Tally PO): the detailed document the supplier gets instead of the Tally PO.
+model PurchaseAnnexure {
+  id            Int       @id @default(autoincrement())
+  annexureNo    String    @unique @map("annexure_no")
+  vendorId      Int       @map("vendor_id")
+  tallyPoNo     String    @map("tally_po_no")
+  tallyPoDate   DateTime? @map("tally_po_date") @db.Date
+  deliveryDate  DateTime? @map("delivery_date") @db.Date
+  terms         String?
+  lines         Json      @default("[]")
+  totalKg       Decimal?  @map("total_kg") @db.Decimal(16, 3)
+  totalValue    Decimal?  @map("total_value") @db.Decimal(16, 2)
+  pdfS3Key      String?   @map("pdf_s3_key")
+  status        String    @default("DRAFT")
+  sendStatus    String?   @map("send_status")
+  sendError     String?   @map("send_error")
+  sentAt        DateTime? @map("sent_at") @db.Timestamptz(6)
+  sentByName    String?   @map("sent_by_name")
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([vendorId], map: "purchase_annexures_vendor_idx")
+  @@index([tallyPoNo], map: "purchase_annexures_po_idx")
+  @@map("purchase_annexures")
+}
+
+model PurchaseEnquiry {
+  id            Int                     @id @default(autoincrement())
+  enquiryNo     String                  @unique @map("enquiry_no")
+  replyBy       DateTime?               @map("reply_by") @db.Date
+  note          String?
+  status        String                  @default("OPEN")
+  createdByName String?                 @map("created_by_name")
+  createdAt     DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  lines         PurchaseEnquiryLine[]
+  vendors       PurchaseEnquiryVendor[]
+
+  @@map("purchase_enquiries")
+}
+
+model PurchaseEnquiryLine {
+  id         Int             @id @default(autoincrement())
+  enquiryId  Int             @map("enquiry_id")
+  enquiry    PurchaseEnquiry @relation(fields: [enquiryId], references: [id], onDelete: Cascade)
+  // RM = rm_indent_lines.id, BO = bo_indent_lines.id
+  src        String
+  lineId     Int             @map("line_id")
+  item       String
+  sectionKey String?         @map("section_key")
+  lengthMm   Int?            @map("length_mm")
+  qtyNos     Decimal?        @map("qty_nos") @db.Decimal(14, 3)
+  qtyKg      Decimal?        @map("qty_kg") @db.Decimal(16, 3)
+  unit       String?
+  quotes     PurchaseQuote[]
+
+  @@index([enquiryId], map: "purchase_enquiry_lines_enq_idx")
+  @@index([src, lineId], map: "purchase_enquiry_lines_line_idx")
+  @@map("purchase_enquiry_lines")
+}
+
+model PurchaseEnquiryVendor {
+  id         Int             @id @default(autoincrement())
+  enquiryId  Int             @map("enquiry_id")
+  enquiry    PurchaseEnquiry @relation(fields: [enquiryId], references: [id], onDelete: Cascade)
+  vendorId   Int             @map("vendor_id")
+  sendStatus String?         @map("send_status")
+  sendError  String?         @map("send_error")
+  sentAt     DateTime?       @map("sent_at") @db.Timestamptz(6)
+
+  @@unique([enquiryId, vendorId])
+  @@map("purchase_enquiry_vendors")
+}
+
+model PurchaseQuote {
+  id            Int                 @id @default(autoincrement())
+  enquiryLineId Int                 @map("enquiry_line_id")
+  enquiryLine   PurchaseEnquiryLine @relation(fields: [enquiryLineId], references: [id], onDelete: Cascade)
+  vendorId      Int                 @map("vendor_id")
+  rate          Decimal             @db.Decimal(12, 2)
+  rateUnit      String              @default("KG") @map("rate_unit")
+  deliveryDays  Int?                @map("delivery_days")
+  validTill     DateTime?           @map("valid_till") @db.Date
+  remarks       String?
+  enteredByName String?             @map("entered_by_name")
+  enteredAt     DateTime            @default(now()) @map("entered_at") @db.Timestamptz(6)
+
+  @@unique([enquiryLineId, vendorId])
+  @@map("purchase_quotes")
+}
+
+model PurchaseLineFollowup {
+  id           Int       @id @default(autoincrement())
+  tallyPoNo    String?   @map("tally_po_no")
+  src          String?
+  lineId       Int?      @map("line_id")
+  promisedDate DateTime? @map("promised_date") @db.Date
+  nextDate     DateTime? @map("next_date") @db.Date
+  note         String
+  byName       String?   @map("by_name")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([tallyPoNo], map: "purchase_line_followups_po_idx")
+  @@index([src, lineId], map: "purchase_line_followups_line_idx")
+  @@map("purchase_line_followups")
+}

@@ -2,6 +2,23 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Purchase section (purchase side of the indents, not the sale orders)
+
+- **Why (Puja 05-12-2026):** "purchase section jo organise krne bole the wo kyun ni hua h" / "purchase section ka ni h ye to open orders ka h – sale orders ka h". The Purchase page showed the open sale orders' indents and stock; the purchaser needs the buying side.
+- **Screen `/purchase`** (office, Admin, Purchase role; Production keeps its stock tiles): left panel of functions, work on the right –
+  - **Indent lines to buy** in 3 groups: standard sections (standard bar length, nested), differential lengths, non-RM / bought-out (BOM lines with category Bought-out – never in the RM bar indent; "Refresh bought-out lines from the BOMs" lists them, a line dropped from a newer BOM is marked "BOM changed"). Plates / flats show thickness as the section, width and length as dimensions. Tick lines → (1) one enquiry to all ticked vendors at once, (2) record the Tally PO no. + vendor + date + rate + delivery, (3) close / short-close.
+  - **Enquiries & comparative:** quotes per vendor, comparative statement L1 / L2 …, value at the line qty, % against the target price (latest approved PO rate of the section, else the Costing Master rate of the day).
+  - **Tally PO & annexure:** Tally makes the PO; the app makes the PO annexure per Tally PO + supplier (sizes, lengths, bars, kg, rate, value, delivery, the 4 supply conditions, approved makes; checked so no client / order name goes out), PDF, "Send to supplier". The Tally PO itself is never sent.
+  - **Pending as on date** per Tally PO (overdue / due soon / on time), with **follow-up** notes (what the supplier said, promised date, next follow-up); follow-up due after the set days without news.
+  - **Alternate sizes:** purchaser proposes (kg/m from the section master), Admin approves – the indent line then carries the new section and weight (old section kept in the log).
+  - **Close / short-close:** within Puja's rules (balance within the tolerance %, indent / client order cancelled, replaced by an approved alternate) the line closes at once "Auto - within Puja rules"; anything else waits for Admin (approve / reject with remark).
+  - **Indent ↔ client order:** kg indented / ordered / received and purchase value per client order (internal only).
+  - **Settings** (Admin): auto-close tolerance % (2), enquiry reply days (3), follow-up days (2) – table `purchase_settings`, never constants.
+- The old "Purchase & stock" overview is at `/purchase?v=stock`.
+- Mails to vendors (enquiry, annexure) go only when vendor messages are switched on (env VENDOR_NOTIFY=on + vendor notification settings); otherwise they are logged as BLOCKED and the PDF is downloaded. Nothing is ordered to Sanjay Steel (refused). Every change is in edit_logs.
+- **Migration `20261207090000_purchase_section` – apply on the server after a DB backup.** New tables only (purchase_settings, bo_indent_lines, purchase_line_state, purchase_annexures, purchase_enquiries / _lines / _vendors, purchase_quotes, purchase_line_followups); no column added to rm_indent_lines or any other table, so the rest of the app works before it is applied – only the Purchase section shows "apply migration" until then.
+- **Test:** `/purchase` → Standard group → tick 2 lines → tick vendors → Send enquiry → Enquiries: enter 2 quotes → comparative L1 + target; tick the lines → Record Tally PO → Tally PO & annexure → Make annexure → PDF (no client name); Pending → follow-up; propose alternate → Admin approves → line section / kg changed. Tests: `tests/purchaseSection.test.ts`.
+
 ## 2026-12-05 – Rework: stages required as a multiple selection; short-supply rework script
 
 - **Why (user 05-12-2026):** "under rework entry creation … stages reqd for rework be added as a multiple selection option of the multiple stages to define what is to be done instead"; "assam short supply 100 sets k against jo 75 x 6 ka flat h uska rework request create krk indent create krk auto approve krdo – assam ka jo previous order h wo identify krk usi k against marking krna h".

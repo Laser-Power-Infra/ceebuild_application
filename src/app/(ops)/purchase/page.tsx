@@ -14,6 +14,7 @@ import { hubContext } from '@/lib/ui/hubServer';
 import { tr } from '@/lib/ui/hub';
 import { inr, mt, shortDate } from '@/lib/ui/format';
 import { SectionIcon } from '@/components/hub/Icon';
+import { PurchaseSection } from '@/modules/purchase/ui/PurchaseSection';
 import { Screen, PageHead, Primary, Card, Chip, Tbl, Lnk, RuleTag, Mod, type Status } from '@/components/hub/ui';
 
 export const metadata = { title: 'Purchase & stock · Ceebuild' };
@@ -29,11 +30,16 @@ const BOX_OF: Record<StockGroup, Box> = {
 const IND: Record<string, Status> = { DRAFT: 'amber', ISSUED: 'green', CANCELLED: 'grey' };
 
 /** Purchase & stock (App Preview): indents, section needs, stock in four boxes, stock by order. */
-export default async function Page({ searchParams }: { searchParams: Promise<{ box?: string; t?: string; msg?: string }> }) {
+export default async function Page({ searchParams }: { searchParams: Promise<{ box?: string; t?: string; msg?: string; err?: string; v?: string; g?: string; s?: string; asOf?: string }> }) {
   const role = await currentRole();
   const user = await getSessionUser().catch(() => null);
   const { lang, role: hubRole } = await hubContext(user);
   const prod = hubRole === 'production';
+  // Purchase section (Puja 05-12-2026): office / purchaser land on the purchase side; the stock + indent overview is ?v=stock.
+  if (!prod) {
+    const sp0 = await searchParams;
+    if (sp0.v !== 'stock') return <PurchaseSection sp={sp0} role={role} />;
+  }
   const [tiles, indents, sum, sv] = await Promise.all([
     safe(sectionTiles(), []),
     safe(listIndents({ page: 1, pageSize: 25, sort: { key: 'createdAt', dir: 'desc' }, search: '', filters: {} }).then((p) => p.rows), []),
@@ -171,7 +177,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ b
   }
   return (
     <Screen>
-      <PageHead eyebrow="Purchase & stock" title="Indents, offers and stock" action={<Primary href="/planning/indent" icon="purchase">Raise indent</Primary>} />
+      <PageHead eyebrow="Purchase & stock" title="Indents, offers and stock" action={<span className="flex gap-3"><Link className="lnk small" href="/purchase">← Purchase section</Link><Primary href="/planning/indent" icon="purchase">Raise indent</Primary></span>} />
       <div className="grid two">
         <Card id="indents" title="Indents" icon="purchase" right={<Link className="lnk small" href="/planning/indent">All indents →</Link>}>
           <Tbl
