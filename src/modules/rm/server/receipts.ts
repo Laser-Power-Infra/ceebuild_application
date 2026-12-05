@@ -387,6 +387,53 @@ export async function updateLot(lotId: number, i: Input, user: AuthUser) {
 }
 
 /**
+ * Edit a received lot from "Entries done" (user 05-12-2026): length received, pieces, actual weight, heat no.
+ * Each changed field goes to edit_logs (shown as "last edit by"); the length check and the order's mapping /
+ * reservation are re-run. Refused once the lot has QA records or NCRs.
+ */
+export async function editReceiptLot(lotId: number, i: Input, user: AuthUser) {
+  const settings = await getPlanSettings();
+  const out = await prisma.$transaction(async (tx) => {
+    const lot = await tx.rmReceiptLot.findUnique({ where: { id: lotId }, include: { receipt: { select: { id: true, orderId: true, receiptNo: true } } } });
+    if (!lot) throw new UserError('Lot not found.');
+    await lockOrder(tx, lot.receipt.orderId);
+    const [qa, ncr] = await Promise.all([tx.qaRecord.count({ where: { lotType: 'RM_LOT', lotId } }), tx.qaNcr.count({ where: { lotType: 'RM_LOT', lotId } })]);
+    if (qa || ncr) throw new UserError(`Lot of ${lot.receipt.receiptNo} is in use (${qa} QA record(s), ${ncr} NCR(s)) – it cannot be edited.`);
+    const measured = int(i.measuredLengthMm, 'Length received (mm)', 100, 20000);
+    const nos = int(i.nos, 'Pieces', 1, 1_000_000);
+    const wtKg = optKg(i.wtKg, 'Actual weight (kg)');
+    const heatNo = str(i.heatNo, 50);
+    const next = { measuredLengthMm: measured, nos, wtKg, heatNo, lengthStatus: lengthStatusOf(lot.orderedLengthMm, measured, settings.tolPlusMm) };
+    const was: Record<string, unknown> = { measuredLengthMm: lot.measuredLengthMm, nos: lot.nos, wtKg: lot.wtKg === null ? null : Number(lot.wtKg), heatNo: lot.heatNo };
+    const names: Record<string, string> = { measuredLengthMm: 'length received (mm)', nos: 'pieces', wtKg: 'actual weight (kg)', heatNo: 'heat no' };
+    const changed = Object.keys(names).filter((k) => String(was[k] ?? '') !== String((next as Record<string, unknown>)[k] ?? ''));
+    if (!changed.length) throw new UserError('Nothing changed.');
+    await tx.rmReceiptLot.update({ where: { id: lotId }, data: next });
+    for (const k of changed) await audit(tx, user, 'rm_receipt_lots', lotId, names[k], was[k], (next as Record<string, unknown>)[k]);
+    await tx.rmReceipt.update({ where: { id: lot.receipt.id }, data: { updatedAt: new Date() } });
+    await remapOrder(tx, lot.receipt.orderId);
+    return { orderId: lot.receipt.orderId, receiptNo: lot.receipt.receiptNo, changed: changed.map((k) => names[k]) };
+  }, PLAN_TX);
+  let note: string | null = null;
+  try {
+    const { generateProductionPlan } = await import('@/modules/production/server/jobs');
+    await generateProductionPlan(out.orderId, user, 'INCREMENTAL');
+  } catch (e) {
+    note = `Reservation not re-run: ${(e as Error).message}`;
+  }
+  return { ...out, note };
+}
+
+/** Last edit per receipt lot (who + when + what), for the "Entries done" table. */
+export async function lastLotEdits(lotIds: number[]) {
+  if (!lotIds.length) return new Map<number, { at: Date; by: string | null; field: string; from: string | null; to: string | null }>();
+  const logs = await prisma.editLog.findMany({ where: { tableName: 'rm_receipt_lots', recordId: { in: lotIds } }, orderBy: { id: 'desc' }, select: { recordId: true, createdAt: true, userName: true, fieldName: true, oldValue: true, newValue: true } });
+  const m = new Map<number, { at: Date; by: string | null; field: string; from: string | null; to: string | null }>();
+  for (const l of logs) if (!m.has(l.recordId)) m.set(l.recordId, { at: l.createdAt, by: l.userName, field: l.fieldName, from: l.oldValue, to: l.newValue });
+  return m;
+}
+
+/**
  * Admin: delete a (trial) receipt and reverse what it added (user 04-12-2026): its lots (= the bars it put in stock and
  * their indent-line mapping), TC documents + heats, TC / NABL status, lot reviews, incoming checks, vendor notice,
  * lot grades and the unsent receipt-note messages; then the order's bar reservation is re-run. Refused when the lots

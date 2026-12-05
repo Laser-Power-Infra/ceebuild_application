@@ -24,7 +24,7 @@ import { EntryLog } from '@/components/hub/EntryLog';
 import { ApprovalQueue } from '@/modules/drawingmap/ui/ApprovalQueue';
 import { approvalQueue } from '@/modules/drawingmap/server/validation';
 import { productionEntryLog } from '@/modules/production/server/entryList';
-import { deleteTrialReceiptForm, orderCloseRequestForm, setCardMachineForm, stageFromStockForm } from '@/app/actions/stores';
+import { deleteTrialReceiptForm, editReceiptLotForm, orderCloseRequestForm, setCardMachineForm, stageFromStockForm } from '@/app/actions/stores';
 import { Screen, PageHead, Card, Tbl, Chip, Lnk } from '@/components/hub/ui';
 
 export const metadata = { title: 'Factory entry · Ceebuild' };
@@ -889,8 +889,39 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
           )}
           <h4 style={{ margin: '16px 0 6px' }}>{tr(lang, 'Entries done and what the app mapped them to', 'की गई एंट्री और ऐप की मैपिंग')}</h4>
           <Tbl
-            head={[tr(lang, 'GRN', 'GRN'), tr(lang, 'Party', 'पार्टी'), tr(lang, 'Section × length × pcs', 'सेक्शन × लंबाई × पीस'), tr(lang, 'Mapped to order', 'ऑर्डर पर मैप'), tr(lang, 'Indented length', 'इंडेंट लंबाई'), tr(lang, 'State', 'स्थिति')]}
-            rows={recent.slice(0, 20).flatMap((r) => r.lots.map((l) => [r.receiptNo, r.supplier ?? '–', `${l.sectionLabel ?? l.sectionKey} × ${l.measuredLengthMm} × ${l.nos}`, r.poNumber, l.orderedLengthMm, l.state.label]))}
+            head={[tr(lang, 'GRN', 'GRN'), tr(lang, 'Party', 'पार्टी'), tr(lang, 'Section × length × pcs', 'सेक्शन × लंबाई × पीस'), tr(lang, 'Mapped to order', 'ऑर्डर पर मैप'), tr(lang, 'Indented length', 'इंडेंट लंबाई'), tr(lang, 'State', 'स्थिति'), tr(lang, 'Last edit', 'आख़िरी बदलाव'), ...(edit ? [''] : [])]}
+            rows={recent.slice(0, 20).flatMap((r) => r.lots.map((l) => [
+              r.receiptNo,
+              r.supplier ?? '–',
+              `${l.sectionLabel ?? l.sectionKey} × ${l.measuredLengthMm} × ${l.nos}${l.wtKg !== null ? ` · ${Number(l.wtKg)} kg` : ''}`,
+              r.poNumber,
+              l.orderedLengthMm,
+              l.state.label,
+              // Last edit + editor name (user 05-12-2026), from edit_logs.
+              l.lastEdit ? (
+                <span key="le" className="small" title={`${l.lastEdit.field}: ${l.lastEdit.from ?? '–'} → ${l.lastEdit.to ?? '–'}`}>
+                  {new Date(l.lastEdit.at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} · <b>{l.lastEdit.by ?? '–'}</b>
+                  <br />
+                  <span className="muted">{l.lastEdit.field}: {l.lastEdit.from ?? '–'} → {l.lastEdit.to ?? '–'}</span>
+                </span>
+              ) : <span key="le" className="small muted">–</span>,
+              ...(edit
+                ? [
+                    <details key="e">
+                      <summary className="small lnk" style={{ cursor: 'pointer' }}>{tr(lang, 'Edit', 'बदलें')}</summary>
+                      <form action={editReceiptLotForm} className="flex flex-wrap items-end gap-1" style={{ marginTop: 4 }}>
+                        <input type="hidden" name="_back" value={back} />
+                        <input type="hidden" name="lotId" value={l.id} />
+                        <label className="small">{tr(lang, 'Length mm', 'लंबाई')}<br /><input name="measuredLengthMm" type="number" min={100} max={20000} required defaultValue={l.measuredLengthMm} className={`${field} w-24`} /></label>
+                        <label className="small">{tr(lang, 'Pcs', 'पीस')}<br /><input name="nos" type="number" min={1} required defaultValue={l.nos} className={`${field} w-20`} /></label>
+                        <label className="small">{tr(lang, 'Kg', 'kg')}<br /><input name="wtKg" type="number" min={0} step="0.001" defaultValue={l.wtKg === null ? '' : Number(l.wtKg)} className={`${field} w-24`} /></label>
+                        <label className="small">{tr(lang, 'Heat no', 'हीट नं')}<br /><input name="heatNo" defaultValue={l.heatNo ?? ''} className={`${field} w-24`} /></label>
+                        <button className={btn}>{tr(lang, 'Save', 'सेव')}</button>
+                      </form>
+                    </details>,
+                  ]
+                : []),
+            ]))}
             empty={tr(lang, 'No receipts yet.', 'अभी कोई एंट्री नहीं।')}
           />
         </Card>

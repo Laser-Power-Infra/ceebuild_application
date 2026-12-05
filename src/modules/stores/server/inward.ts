@@ -203,6 +203,7 @@ export async function recentReceipts(limit = 40) {
     prisma.rmLotReview.findMany({ where: { lotId: { in: rs.flatMap((r) => r.lots.map((l) => l.id)) } } }),
   ]);
   const rv = new Map(reviews.map((x) => [x.lotId, x]));
+  const edits = await import('@/modules/rm/server/receipts').then((x) => x.lastLotEdits(rs.flatMap((r) => r.lots.map((l) => l.id)))).catch(() => new Map());
   return rs.map((r) => ({
     id: r.id,
     receiptNo: r.receiptNo,
@@ -210,7 +211,7 @@ export async function recentReceipts(limit = 40) {
     supplier: r.supplier,
     poNumber: r.order.poNumber,
     orderId: r.orderId,
-    lots: r.lots.map((l) => ({ ...l, state: factoryLotState(l.decision, rv.get(l.id) ?? null) })),
+    lots: r.lots.map((l) => ({ ...l, state: factoryLotState(l.decision, rv.get(l.id) ?? null), lastEdit: (edits.get(l.id) ?? null) as { at: Date; by: string | null; field: string; from: string | null; to: string | null } | null })),
     note: notes.find((n) => n.refId === r.id)?.status ?? null,
     complaint: notices.find((n) => n.receiptId === r.id) ?? null,
     checks: checks.find((c) => c.receiptId === r.id)?._count._all ?? 0,

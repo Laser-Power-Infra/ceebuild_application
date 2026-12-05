@@ -85,6 +85,14 @@ export async function savePurchaseEntryForm(fd: FormData) {
     return `Saved ${r.receiptNo} (${r.receipts} GRN).${r.outOfTol ? ` ${r.outOfTol} row(s) outside the length tolerance – sent to Puja.` : ''}${r.notes ? ` ${r.notes}` : ''}`;
   });
 }
+/** Edit a received lot from "Entries done" (user 05-12-2026): length, pcs, actual kg, heat no – logged with the editor. */
+export async function editReceiptLotForm(fd: FormData) {
+  await run(fd, rolesWith('receipt.edit'), async (u, i) => {
+    const { editReceiptLot } = await import('@/modules/rm/server/receipts');
+    const r = await editReceiptLot(id(i.lotId), i, u);
+    return `${r.receiptNo} updated: ${r.changed.join(', ')}.${r.note ? ` ${r.note}` : ''}`;
+  });
+}
 /** Factory entry stage tab: pcs done today on one card line + stage (production_entries through saveEntry). */
 export async function saveStageEntryForm(fd: FormData) {
   await run(fd, rolesWith('production.edit'), async (u, i) => {
