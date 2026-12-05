@@ -2,6 +2,17 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Stores: items from all indents, semi-finished / finished products with stage done + work left, physical count, issue to employee
+
+- **Why (Puja 05-12-2026):** "kuch items jo store m add krne k h wo to other than just available sections honge – jis bhi trh k indents aj tak bane h unk sabhi sections include krne h"; "alternate option reqd to input finished product"; "jo store m add hoga usme specify hona chahie ki kitna kaam baki h ya current production stage completed till"; earlier: physical stock entry (Satya confirms), issue against machine or employee code mapped back to client orders.
+- **Screen `/factory/stores`:**
+  - **Items & min stock → "Add items from all indents":** every section / item of every indent made so far – RM bar indents (sections, category RM_SECTION, kg), bought-out BOM lines (after the purchase migration), ERP indents (CIND…) – that is not yet in the master is added (by item key, no duplicates; logged). New categories RM_SECTION, BOUGHT_OUT, SEMI_FINISHED, FINISHED.
+  - **New tab "Semi-finished / finished":** choose the order → mark (from its BOM) → Semi-finished or Finished product, pieces, kg, rack; for semi-finished the **stage completed till** (Cutting … Packing) and the **work still to be done** (tick the stages; none ticked = every stage after the one completed) + work left in words. One store item per order + mark (WIP … / FG …); the list shows pcs in store, stage completed and work left per order + mark.
+  - **New tab "Physical count":** count entered per item (book vs physical, difference); Satya (Production) or Admin confirms → the book is adjusted by the difference (COUNT_ADJ move, logged) or sends it back for a recount.
+  - **Issue:** new "Employee code" (people master) – an issue may be against a machine, a card or an employee; "Issues by employee code → client orders" lists the orders that employee worked on that day (production entries as operator), else "not mapped".
+- **Migration `20261207130000_stores_wip_counts` – apply on the server after a DB backup.** New tables only (store_move_details, store_counts); store_items / store_moves unchanged, so the screens work before it – only the new tabs say "apply migration".
+- **Test:** Stores → Items → Add items from all indents (count by source); Semi-finished / finished → order → mark → Welding done, tick Galvanising + Inspection → Receive → listed with "Welding done · left: Galvanising, Inspection"; Physical count → save → log in as Satya → Confirm → item balance = physical. Tests: `tests/storesWip.test.ts`, `tests/stores.test.ts`.
+
 ## 2026-12-05 – Purchase section (purchase side of the indents, not the sale orders)
 
 - **Why (Puja 05-12-2026):** "purchase section jo organise krne bole the wo kyun ni hua h" / "purchase section ka ni h ye to open orders ka h – sale orders ka h". The Purchase page showed the open sale orders' indents and stock; the purchaser needs the buying side.

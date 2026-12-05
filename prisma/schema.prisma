@@ -9485,3 +9485,43 @@ model PurchaseLineFollowup {
   @@index([src, lineId], map: "purchase_line_followups_line_idx")
   @@map("purchase_line_followups")
 }
+
+// Stores (Puja 05-12-2026, migration 20261207130000): WIP / finished-product receipt details and employee issues.
+model StoreMoveDetail {
+  moveId     Int      @id @map("move_id")
+  itemKind   String   @map("item_kind")
+  orderId    Int?     @map("order_id")
+  markNo     String?  @map("mark_no")
+  partNo     String?  @map("part_no")
+  pcs        Int?
+  kg         Decimal? @db.Decimal(14, 3)
+  stageDone  String?  @map("stage_done")
+  stagesLeft String[] @default([]) @map("stages_left")
+  workLeft   String?  @map("work_left")
+  personId   Int?     @map("person_id")
+  empCode    String?  @map("emp_code")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([orderId, markNo], map: "store_move_details_order_idx")
+  @@index([empCode], map: "store_move_details_emp_idx")
+  @@map("store_move_details")
+}
+
+/// Physical stock count of a stores item: entered on the floor, confirmed by Satya -> ADJ move.
+model StoreCount {
+  id              Int       @id @default(autoincrement())
+  itemId          Int       @map("item_id")
+  countDate       DateTime  @map("count_date") @db.Date
+  bookQty         Decimal   @map("book_qty") @db.Decimal(14, 3)
+  physicalQty     Decimal   @map("physical_qty") @db.Decimal(14, 3)
+  status          String    @default("ENTERED")
+  remarks         String?
+  countedByName   String?   @map("counted_by_name")
+  countedAt       DateTime  @default(now()) @map("counted_at") @db.Timestamptz(6)
+  confirmedByName String?   @map("confirmed_by_name")
+  confirmedAt     DateTime? @map("confirmed_at") @db.Timestamptz(6)
+  adjMoveId       Int?      @map("adj_move_id")
+
+  @@index([itemId, countDate], map: "store_counts_item_idx")
+  @@map("store_counts")
+}

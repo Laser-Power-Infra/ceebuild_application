@@ -58,13 +58,23 @@ export async function issueItem(input: Record<string, unknown>, user: AuthUser) 
   const qty = reqNum(input.qty, 'Qty', 0.001, 1e7);
   const machineId = optInt(input.machineId, 'Machine', 1);
   const cardNo = str(input.cardNo, 40)?.toUpperCase() ?? null;
+  // Employee code (Puja 05-12-2026): issue against a person of the people master (emp code), recorded in store_move_details.
+  const empCode = str(input.empCode, 30)?.toUpperCase() ?? null;
+  const person = empCode ? await prisma.person.findFirst({ where: { empCode: { equals: empCode, mode: 'insensitive' } }, select: { id: true, name: true, empCode: true } }) : null;
+  if (empCode && !person) throw new UserError(`Employee code ${empCode} is not in the people master.`);
   const items = await storeItems();
   const it = items.find((i) => i.id === itemId);
   if (!it) throw new UserError('Item not found.');
-  const err = checkIssue(it.balance, qty, { machineId, cardNo });
+  const err = checkIssue(it.balance, qty, { machineId, cardNo, empCode });
   if (err) throw new UserError(err);
-  const row = await prisma.storeMove.create({ data: { itemId, moveDate: reqDate(input.date ?? todayIst(), 'Date'), direction: 'OUT', qty, kind: 'ISSUE', machineId, cardNo, issuedTo: str(input.issuedTo, 80), remarks: str(input.remarks, 300), createdByName: user.name } });
-  await audit(prisma, user, 'store_moves', row.id, 'ALL_FIELDS', 'NONE (New Record)', { item: it.name, qty, machineId, cardNo });
+  const row = await prisma.storeMove.create({ data: { itemId, moveDate: reqDate(input.date ?? todayIst(), 'Date'), direction: 'OUT', qty, kind: 'ISSUE', machineId, cardNo, issuedTo: str(input.issuedTo, 80) ?? (person ? `${person.empCode} ${person.name}` : null), remarks: str(input.remarks, 300), createdByName: user.name } });
+  if (person) {
+    await prisma.storeMoveDetail
+      .create({ data: { moveId: row.id, itemKind: 'ISSUE_EMPLOYEE', personId: person.id, empCode: person.empCode } })
+      .catch(() => undefined); // table missing until migration 20261207130000: the name stays on issued_to
+  }
+  await audit(prisma, user, 'store_moves', row.id, 'ALL_FIELDS', 'NONE (New Record)', { item: it.name, qty, machineId, cardNo, empCode });
+  return row.id;
 }
 
 /** Receipt into stores: purchase or fasteners inward (size / grade / lot / TC). */

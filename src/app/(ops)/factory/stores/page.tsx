@@ -24,6 +24,7 @@ import { TallyStockCard } from '@/modules/finance/ui/TallyCards';
 import { openIndentQtyByItem, storesIndents } from '@/modules/tmpl/server/indents';
 import { moveStoresIndentForm, raiseStoresIndentForm } from '@/app/actions/tmpl';
 import { netOfOpenIndents } from '@/lib/tmpl/rules';
+import { CountTab, EmployeeIssues, SyncIndentItems, WipTab } from '@/modules/stores/ui/WipTabs';
 
 export const metadata = { title: 'Stores · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -34,7 +35,7 @@ const S = FACTORY_SCREENS['FAC-03'];
 // (248 items from purchases, importer scripts/import_store_items.ts), Satya proposes min stock -> Puja approves, issue
 // against a machine / card, reorder list, fasteners inward, complaints register. Settings + WhatsApp outbox for Admin.
 
-export default async function Page_({ searchParams }: { searchParams: Promise<{ tab?: string; status?: string; msg?: string; q?: string }> }) {
+export default async function Page_({ searchParams }: { searchParams: Promise<{ tab?: string; status?: string; msg?: string; q?: string; order?: string }> }) {
   const sp = await searchParams;
   const role = await currentRole();
   const edit = can(role, 'stock.edit');
@@ -43,7 +44,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
   const admin = role === 'Admin';
   const tab = sp.tab ?? 'items';
   const back = `/factory/stores?tab=${tab}`;
-  const tabs: [string, string][] = [['items', 'Items & min stock'], ['issue', 'Issue'], ['inward', 'Purchase / fasteners inward'], ['reorder', 'Reorder list'], ['indents', 'Stores indents (pending)'], ['complaints', 'Complaints register']];
+  const tabs: [string, string][] = [['items', 'Items & min stock'], ['issue', 'Issue'], ['inward', 'Purchase / fasteners inward'], ['wip', 'Semi-finished / finished'], ['count', 'Physical count'], ['reorder', 'Reorder list'], ['indents', 'Stores indents (pending)'], ['complaints', 'Complaints register']];
   tabs.push(['tally', 'Tally book stock']); // read-only Tally T13 stock summary (02-12-2026 r2)
   if (admin) tabs.push(['settings', 'Settings & WhatsApp outbox']);
   const today = todayIst();
@@ -68,6 +69,8 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
       {tab === 'items' && <Items edit={edit} admin={admin} money={money} back={back} />}
       {tab === 'issue' && <Issue edit={edit} back={back} />}
       {tab === 'inward' && <Inward edit={edit} money={money} back={back} />}
+      {tab === 'wip' && <WipTab edit={edit} back={back} orderId={Number(sp.order) > 0 ? Number(sp.order) : null} />}
+      {tab === 'count' && <CountTab edit={edit} confirm={role === 'Admin' || role === 'Production'} back={back} />}
       {tab === 'reorder' && <Reorder money={money} rows={short} edit={edit} />}
       {tab === 'indents' && <Indents money={money} edit={edit} />}
       {tab === 'complaints' && <Complaints status={sp.status ?? 'OPEN'} edit={can(role, 'production.edit')} back={back} />}
@@ -81,6 +84,7 @@ async function Items({ edit, admin, money, back }: { edit: boolean; admin: boole
   const items = await storeItems();
   return (
     <>
+      {edit && <SyncIndentItems back={back} />}
       {edit && (
         <form action={saveStoreItemForm} className="flex flex-wrap gap-2">
           <Back to={back} />
@@ -189,6 +193,10 @@ async function Issue({ edit, back }: { edit: boolean; back: string }) {
             </datalist>
           </label>
           <label className="text-xs font-semibold text-slate-600">
+            Employee code
+            <input name="empCode" placeholder="e.g. CB-014" className={`${field} block w-28`} />
+          </label>
+          <label className="text-xs font-semibold text-slate-600">
             Issued to
             <input name="issuedTo" className={`${field} block w-32`} />
           </label>
@@ -200,6 +208,7 @@ async function Issue({ edit, back }: { edit: boolean; back: string }) {
         </form>
       )}
       <MovesTable moves={moves} back={back} money={false} canDelete={false} machines={machines} name="stores-issues" />
+      <EmployeeIssues />
     </>
   );
 }

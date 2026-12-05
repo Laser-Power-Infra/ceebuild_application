@@ -3,7 +3,7 @@
 // stock, Puja approves; issue against a machine / production card; reorder list = balance below the approved
 // min stock. Fasteners inward and the complaints register live here too. Pure rules (tests/stores.test.ts).
 
-export const STORE_CATEGORIES = ['CONSUMABLE', 'SPARE', 'TOOL', 'EARTHING', 'GI_PIPE', 'FASTENER', 'SAFETY', 'ELECTRICAL', 'PAINT', 'OTHER'] as const;
+export const STORE_CATEGORIES = ['CONSUMABLE', 'SPARE', 'TOOL', 'EARTHING', 'GI_PIPE', 'FASTENER', 'SAFETY', 'ELECTRICAL', 'PAINT', 'OTHER', 'RM_SECTION', 'BOUGHT_OUT', 'SEMI_FINISHED', 'FINISHED'] as const;
 export type StoreCategory = (typeof STORE_CATEGORIES)[number];
 
 /** Category guessed from the item name (importer / new item). */
@@ -70,9 +70,10 @@ export function balanceOf(moves: { direction: string; qty: number }[]): number {
 }
 
 /** An issue may not take the balance below zero. */
-export function checkIssue(balance: number, qty: number, target: { machineId: number | null; cardNo: string | null }): string | null {
+export function checkIssue(balance: number, qty: number, target: { machineId: number | null; cardNo: string | null; empCode?: string | null }): string | null {
   if (!(qty > 0)) return 'Issue qty must be above 0.';
-  if (!target.machineId && !target.cardNo) return 'Issue against a machine or a production card.';
+  // Puja 05-12-2026: an issue is against a machine code, a production card or an employee code.
+  if (!target.machineId && !target.cardNo && !target.empCode) return 'Issue against a machine, a production card or an employee code.';
   if (qty > balance) return `Only ${balance} in stock.`;
   return null;
 }

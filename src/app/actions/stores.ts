@@ -12,6 +12,7 @@ import { addChallanItems, saveChallanExt, saveSample } from '@/modules/stores/se
 import { addManualScrap, addScrapSale, deleteScrapEntry, generateScrapFromCuts } from '@/modules/stores/server/scrap';
 import { addComplaint, decideMinStock, deleteMove, issueItem, proposeMinStock, receiveItem, saveStoreItem, updateComplaint } from '@/modules/stores/server/storesMaster';
 import { addPurchaseRef, autoMatchPurchaseRefs, closeStockTake, confirmPurchaseRef, countLines, setStockGrade, startStockTake } from '@/modules/stores/server/trace';
+import * as wip from '@/modules/stores/server/wip';
 import { addReworkItem, addReworkItemCost, approveRework, deleteReworkItem, deleteReworkItemCost, setReworkStatus } from '@/modules/rework/server/items';
 
 // Stores, scrap, RM inward / TC, galvanising receipt, rework tab, traceability (02-12-2026).
@@ -602,4 +603,20 @@ export async function saveClientReportSettingForm(fd: FormData) {
     const { saveClientReportSetting } = await import('@/modules/orders/server/clientReport');
     return saveClientReportSetting(i, u);
   });
+}
+
+// ---------------------------------------------------------------- stores additions (Puja 05-12-2026)
+// Items from every indent, semi-finished / finished receipt with stage done + work left, counts (Satya confirms).
+export async function syncIndentItemsForm(fd: FormData) {
+  await run(fd, rolesWith('stock.edit'), (u) => wip.syncItemsFromIndents(u));
+}
+export async function receiveWipForm(fd: FormData) {
+  await run(fd, rolesWith('stock.edit'), (u, i) => wip.receiveWip(i, u));
+}
+export async function enterCountForm(fd: FormData) {
+  await run(fd, rolesWith('stock.edit'), (u, i) => wip.enterCount(i, u));
+}
+export async function decideCountForm(fd: FormData) {
+  // Satya (Production) or Admin confirms the count.
+  await run(fd, ['Admin', 'Production'], (u, i) => wip.decideCount(id(i.countId), i.decision === 'confirm', u));
 }

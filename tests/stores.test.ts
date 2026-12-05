@@ -172,7 +172,8 @@ describe('stores master', () => {
   });
   it('balance and issue checks', () => {
     assert.equal(balanceOf([{ direction: 'IN', qty: 10 }, { direction: 'OUT', qty: 3 }, { direction: 'ADJ', qty: -1 }]), 6);
-    assert.equal(checkIssue(6, 2, { machineId: null, cardNo: null }), 'Issue against a machine or a production card.');
+    assert.equal(checkIssue(6, 2, { machineId: null, cardNo: null }), 'Issue against a machine, a production card or an employee code.');
+    assert.equal(checkIssue(6, 2, { machineId: null, cardNo: null, empCode: 'CB-014' }), null);
     assert.equal(checkIssue(6, 7, { machineId: 1, cardNo: null }), 'Only 6 in stock.');
     assert.equal(checkIssue(6, 2, { machineId: 1, cardNo: null }), null);
   });
