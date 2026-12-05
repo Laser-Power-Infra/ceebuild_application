@@ -156,7 +156,14 @@ in `.env`, restart the app. Without it those files are listed "Drive login requi
 
 ## 7. Enquiries from Puja's mailbox (n8n, once)
 
-In n8n add a workflow with Puja's Gmail credential (her own sign-in, in n8n only): every 15 min list new threads →
-`POST /api/n8n/enquiry-threads-check` (header x-api-key) with `{ mailbox: "puja", threads: [{ threadId, messageId, subject, date }] }`
-→ for each `toRead` thread read the mail with Gemini (prompt / schema / model from the answer) →
-`POST /api/n8n/enquiry-intake` with `{ mailbox: "puja", messageId, threadId, subject, sender, date, files, gemini, model }`.
+The workflow exists in n8n (switched off): "Ceebuild – Read enquiry mails (Puja's mailbox → dashboard)",
+https://pujagrwal1506.app.n8n.cloud/workflow/5xchTyqNseUUFUcG (Puja's personal project). Every 15 min it lists her enquiry-looking
+threads → `POST /api/n8n/enquiry-threads-check` → reads each new thread with Gemini → `POST /api/n8n/enquiry-intake` (mailbox "puja").
+
+Before switching it on:
+1. Apply migration 15 (`20261206090000_enquiry_mailboxes`) – without it the cross-mailbox duplicate check is skipped.
+2. In n8n: check the Gmail credential on both Gmail nodes is Puja's mailbox ("Puja@laser" was auto-assigned).
+3. Create the credential "Ceebuild dashboard API (n8n key)" (type: templated custom auth) with the headers `x-api-key`,
+   `CF-Access-Client-Id`, `CF-Access-Client-Secret` – same values as the Ceebuild enquiry workflow – and select it on the two
+   dashboard nodes; select "PAID API" on "Gemini reads the enquiry".
+4. Run it once by hand, check Quotation → Enquiries, then switch it on.
