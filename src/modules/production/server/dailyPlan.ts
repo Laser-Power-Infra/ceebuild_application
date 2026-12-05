@@ -1561,7 +1561,9 @@ export interface OrderProgressRow { orderId: number; poNumber: string; client: s
   /** Unexecuted balance (user 05-12-2026): fabricated − dispatched, and per stage the UNDISPATCHED kg reached (no Dispatch row; Ready to dispatch = packing list prepared). */
   dispatchedKg: number; unexecKg: number; ux: StageCell[];
   /** Unexecuted kg of parts with no routing yet (drawing not validated / no card) – shown apart, never pending in every stage. */
-  routingUndefinedKg: number }
+  routingUndefinedKg: number;
+  /** Key dates (user 05-12-2026: date sorting + MC received, indent, production start), YYYY-MM-DD or null. */
+  dates: { po: string | null; mc: string | null; mcFrom: string | null; indent: string | null; indentDraft: boolean; prodStart: string | null } }
 
 /**
  * Orders in hand – progress per stage in flow order (user 05-12-2026): BOM → Indent → Material inward → Cutting →
@@ -1576,11 +1578,11 @@ export interface OrderProgressRow { orderId: number; poNumber: string; client: s
  *  - Indent / Material inward also against the fabricated kg; stock-covered kg (reserved store bars) shown apart.
  */
 export async function orderStageProgress(): Promise<OrderProgressRow[]> {
-  const orders = await prisma.order.findMany({ where: { cancelStatus: null }, select: { id: true, poNumber: true, client: true, state: true, project: true, endClient: true, scheme: true, poDate: true, deliveryDue: true, docket: { select: { partyName: true } } }, orderBy: [{ deliveryDue: 'asc' }, { id: 'asc' }] });
+  const orders = await prisma.order.findMany({ where: { cancelStatus: null }, select: { id: true, poNumber: true, client: true, state: true, project: true, endClient: true, scheme: true, poDate: true, deliveryDue: true, mailStatus: true, docket: { select: { partyName: true } } }, orderBy: [{ deliveryDue: 'asc' }, { id: 'asc' }] });
   if (!orders.length) return [];
   const ids = orders.map((o) => o.id);
   const q = <T,>(x: Prisma.Sql) => prisma.$queryRaw<T[]>(x).catch(() => [] as T[]);
-  const [ups, ind, recd, galv, insp, di, stock, pack] = await Promise.all([
+  const [ups, ind, recd, galv, insp, di, stock, pack, mcDoc, mcLg, indDt, prodDt] = await Promise.all([
     q<{ o: number; id: number; status: string }>(sql`SELECT DISTINCT ON (order_id) order_id AS o, id, status FROM bom_uploads WHERE order_id IN (${Prisma.join(ids)}) ORDER BY order_id, id DESC`),
     // Indented = issued indents + lines whose order is already placed (PO no. / marked ordered), user 05-12-2026.
     q<{ o: number; issued: number; total: number }>(sql`SELECT i.order_id AS o, coalesce(sum(l.wt_kg) FILTER (WHERE i.status = 'ISSUED' OR l.order_ref IS NOT NULL OR l.ordered_by_name IS NOT NULL), 0)::float AS issued, coalesce(sum(l.wt_kg), 0)::float AS total
@@ -1595,7 +1597,19 @@ export async function orderStageProgress(): Promise<OrderProgressRow[]> {
     // Ready to dispatch = packing list prepared (galvanised kg, else black kg) – dispatched is taken off below.
     q<{ o: number; kg: number }>(sql`SELECT p.order_id AS o, coalesce(sum(coalesce(l.galv_kg, l.black_kg)), 0)::float AS kg FROM packing_lists p JOIN packing_list_lines l ON l.packing_list_id = p.id
       WHERE p.status <> 'CANCELLED' AND p.order_id IN (${Prisma.join(ids)}) GROUP BY 1`),
+    // Key dates (user 05-12-2026): MC document on the order, legacy MC register, first indent, first production entry.
+    q<{ o: number; d: string }>(sql`SELECT order_id AS o, min(created_at)::date::text AS d FROM order_documents WHERE kind = 'MC' AND order_id IN (${Prisma.join(ids)}) GROUP BY 1`),
+    q<{ o: number; d: string }>(sql`SELECT lo.order_id AS o, min(m.mc_date)::text AS d FROM lg_order_mc m JOIN lg_order lo ON lo.id = m.lg_order_id WHERE m.mc_date IS NOT NULL AND lo.order_id IN (${Prisma.join(ids)}) GROUP BY 1`),
+    q<{ o: number; issued: string | null; drafted: string | null }>(sql`SELECT order_id AS o, min(issued_at)::date::text AS issued, min(created_at)::date::text AS drafted FROM rm_indents WHERE status <> 'CANCELLED' AND order_id IN (${Prisma.join(ids)}) GROUP BY 1`),
+    q<{ o: number; d: string }>(sql`SELECT o, min(d)::text AS d FROM (
+        SELECT order_id AS o, min(coalesce(entry_date, (entered_at AT TIME ZONE 'Asia/Kolkata')::date)) AS d FROM production_entry WHERE order_id IN (${Prisma.join(ids)}) GROUP BY 1
+        UNION ALL SELECT order_id AS o, min(entry_date) AS d FROM production_entries WHERE order_id IN (${Prisma.join(ids)}) GROUP BY 1) x GROUP BY 1`),
   ]);
+  const MD = new Map(mcDoc.map((x) => [x.o, x.d])), ML = new Map(mcLg.map((x) => [x.o, x.d])), ID = new Map(indDt.map((x) => [x.o, x])), PD = new Map(prodDt.map((x) => [x.o, x.d]));
+  const mailMc = (ms: unknown) => {
+    const t = (ms as { topics?: { mc?: { status?: string; date?: string | null } } } | null)?.topics?.mc;
+    return t?.status === 'DONE' && t.date && /^\d{4}-\d{2}-\d{2}/.test(t.date) ? t.date.slice(0, 10) : null;
+  };
   const { getPoProgressMany } = await import('@/modules/poIntake/server/poProgress');
   const pp = await getPoProgressMany(ids).catch((e) => (console.error('[summary] PO progress', e), new Map()));
   const pieces = ups.length ? await prisma.bomPiece.findMany({ where: { uploadId: { in: ups.map((u) => u.id) } }, select: { uploadId: true, markNo: true, totalQty: true, unitWtKg: true, raw: true, sectionKey: true, lengthMm: true } }) : [];
@@ -1719,7 +1733,11 @@ export async function orderStageProgress(): Promise<OrderProgressRow[]> {
       ucell('Ready to dispatch', und(Math.max(P.get(o.id)?.kg ?? 0, chain[8]))),
     ];
     for (const c of ux) if (c.baseKg === undefined) c.baseKg = Math.round(unexec);
-    out.push({ orderId: o.id, poNumber: o.poNumber, client: orderClientLabel(o), deliveryDue: o.deliveryDue ? o.deliveryDue.toISOString().slice(0, 10) : null, bomKg: Math.round(fabKg + boKg), fabKg: Math.round(fabKg), boughtOut: { lines: bo.length, ready: null }, stages, dispatchedKg: Math.round(dispKg), unexecKg: Math.round(unexec), ux, routingUndefinedKg: Math.round(routingUndefinedKg) });
+    out.push({ orderId: o.id, poNumber: o.poNumber, client: orderClientLabel(o), deliveryDue: o.deliveryDue ? o.deliveryDue.toISOString().slice(0, 10) : null, bomKg: Math.round(fabKg + boKg), fabKg: Math.round(fabKg), boughtOut: { lines: bo.length, ready: null }, stages, dispatchedKg: Math.round(dispKg), unexecKg: Math.round(unexec), ux, routingUndefinedKg: Math.round(routingUndefinedKg), dates: (() => {
+      const mcs = [[mailMc(o.mailStatus), 'client mail'], [MD.get(o.id) ?? null, 'MC document'], [ML.get(o.id) ?? null, 'past register']].filter((x): x is [string, string] => !!x[0]).sort((a, b) => a[0].localeCompare(b[0]));
+      const ix = ID.get(o.id);
+      return { po: o.poDate ? o.poDate.toISOString().slice(0, 10) : null, mc: mcs[0]?.[0] ?? null, mcFrom: mcs[0]?.[1] ?? null, indent: ix?.issued ?? ix?.drafted ?? null, indentDraft: !ix?.issued && !!ix?.drafted, prodStart: PD.get(o.id) ?? null };
+    })() });
   }
   return out;
 }

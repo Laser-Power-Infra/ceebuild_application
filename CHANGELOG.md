@@ -2,6 +2,14 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Orders in hand: key dates + date sort; sideways scroll when zoomed
+
+- **Why (user 05-12-2026):** "orders in hand should be visible with date sorting option with marking of mc recvd date, indent recvd date, production start date"; "screen zoom krne pr right scroll ka provision ni h".
+- **What:** Home → Summary → Orders in hand shows on every order: PO dt, MC recd (earliest of the client mail check, the MC document or the past register; the source shows on hover), Indent (issued date, else the drafted date marked "draft"), Prod start (first production entry) and Due. A missing date shows "–" in amber.
+- **Sort bar:** Due date (default), PO date, MC received, Indent, Production start. Click again to reverse; orders without that date go last. Dates come from `orderStageProgress` (`src/modules/production/server/dailyPlan.ts`).
+- **Zoom:** the app shell no longer clips sideways overflow (`src/app/cb-ui.css`), so a zoomed screen gets a horizontal scrollbar. The Orders in hand list also scrolls sideways inside its card.
+- **Test:** /receive?home=summary → click each sort chip and check the order; zoom the browser to 200 % and scroll right.
+
 ## 2026-12-05 – Backward mapping of the S6 AD report (weighed challans → marks, orders, sections)
 
 - **Why (Puja 05-12-2026):** "backward mapping has to be done, only then we shall be able to identify the difference". Bill check 9 (old ready stock) needs every GI-out / dispatch kg section by section, and Tally's job-work lines carry no section.

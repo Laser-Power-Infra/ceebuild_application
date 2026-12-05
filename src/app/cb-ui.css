@@ -11,7 +11,7 @@
   --f-head:var(--font-manrope),"Manrope","Segoe UI",system-ui,sans-serif;
   --f-body:var(--font-noto),var(--font-noto-deva),"Noto Sans","Noto Sans Devanagari","Noto Sans Bengali","Noto Sans Oriya","Segoe UI",system-ui,sans-serif;
   --f-mono:var(--font-plex-mono),"IBM Plex Mono",ui-monospace,Consolas,monospace;
-  background:var(--bg);color:var(--fg);font-family:var(--f-body);font-size:15px;line-height:1.45;min-height:100vh;overflow-x:clip;
+  background:var(--bg);color:var(--fg);font-family:var(--f-body);font-size:15px;line-height:1.45;min-height:100vh;/* no overflow-x clip: zoomed screens must scroll sideways (user 05-12-2026) */
 }
 .cb-app[data-role="admin"]{--accent:var(--admin);--solid:var(--admin-h)}
 .cb-app[data-role="office"]{--accent:var(--office);--solid:var(--office-h)}

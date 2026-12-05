@@ -54,7 +54,7 @@ type Tab = 'enter' | 'check' | 'tc' | 'history';
  * PO / indent lines in the background and shows the result back (length check, balance, TC pending).
  * Layout rule: one table per tab, never stacked.
  */
-export default async function Page({ searchParams }: { searchParams: Promise<{ sb?: string; home?: string; stage?: string; who?: string; from?: string; to?: string; tab?: string; vendor?: string; section?: string; msg?: string }> }) {
+export default async function Page({ searchParams }: { searchParams: Promise<{ sb?: string; home?: string; stage?: string; who?: string; from?: string; to?: string; tab?: string; vendor?: string; section?: string; msg?: string; osort?: string; odir?: string }> }) {
   const sp = await searchParams;
   const user = await getSessionUser().catch(() => null);
   const { lang, role: hubRole } = await hubContext(user);
@@ -78,6 +78,17 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   const aq = home === 'indent' ? await approvalQueue().catch(() => ({ lines: [], orders: 0 })) : { lines: [], orders: 0 };
   const stageLog = home === 'production' ? await productionEntryLog(stage.ops.length ? stage.ops : null).catch(() => []) : [];
   const progress = home === 'summary' ? await orderStageProgress().catch(() => []) : [];
+  // Orders in hand date sort (user 05-12-2026): due (default) / PO / MC received / indent / production start; blanks last.
+  const osort = ['due', 'po', 'mc', 'indent', 'prod'].includes(sp.osort ?? '') ? (sp.osort as string) : 'due';
+  const odesc = sp.odir === 'desc';
+  const dateKey = (o: (typeof progress)[number]): string | null =>
+    osort === 'po' ? o.dates.po : osort === 'mc' ? o.dates.mc : osort === 'indent' ? o.dates.indent : osort === 'prod' ? o.dates.prodStart : o.deliveryDue;
+  const sortedProgress = [...progress].sort((a, b) => {
+    const x = dateKey(a), y = dateKey(b);
+    if (!x || !y) return x ? -1 : y ? 1 : 0;
+    return odesc ? y.localeCompare(x) : x.localeCompare(y);
+  });
+  const dmy = (d: string | null) => (d ? d.slice(0, 10).split('-').reverse().join('-') : '–');
   const secShare = home === 'summary' ? await sectionShare().catch(() => []) : [];
   const unmapped = home === 'summary' ? await unmappedCount().catch(() => ({ entries: 0, pcs: 0 })) : { entries: 0, pcs: 0 };
   const closed = home === 'summary' ? await prisma.order.findMany({ where: { cancelStatus: { in: ['CLOSED', 'SHORT_CLOSED'] } }, orderBy: { cancelDate: 'desc' }, take: 50, select: { id: true, poNumber: true, cancelStatus: true, cancelDate: true } }).catch(() => []) : [];
@@ -751,14 +762,45 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
         <div className="print-section">
         <Card id="orders-in-hand" title={`${tr(lang, 'Orders in hand', 'हाथ में ऑर्डर')} · ${progress.length}`} icon="order" right={<PrintSectionButton target="orders-in-hand" label={tr(lang, 'Print all orders', 'सभी ऑर्डर प्रिंट')} />}>
           <p className="small muted hidden print:block" style={{ margin: '0 0 6px' }}>Ceebuild · {tr(lang, 'Orders progress as on', 'ऑर्डर प्रगति')} {new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 16).replace('T', ' ')}</p>
-          <div className="space-y-2">
-            {progress.map((o) => (
-              <div key={o.orderId} className="rounded-lg border border-slate-200 p-2">
+          {(() => {
+            const sorts: [string, string][] = [['due', tr(lang, 'Due date', 'देय तिथि')], ['po', tr(lang, 'PO date', 'PO तिथि')], ['mc', tr(lang, 'MC received', 'MC मिला')], ['indent', tr(lang, 'Indent', 'इंडेंट')], ['prod', tr(lang, 'Production start', 'उत्पादन शुरू')]];
+            return (
+              <div className="flex flex-wrap items-center gap-2 print:hidden" style={{ marginBottom: 8 }}>
+                <span className="small muted">{tr(lang, 'Sort by', 'क्रम')}:</span>
+                {sorts.map(([k, l]) => {
+                  const on = osort === k;
+                  const dir = on && !odesc ? 'desc' : 'asc';
+                  return (
+                    <Link key={k} href={`/receive?home=summary&osort=${k}&odir=${dir}#orders-in-hand`} className={`small rounded border px-2 py-0.5 ${on ? 'border-slate-700 bg-slate-700 text-white' : 'border-slate-300'}`}>
+                      {l}{on ? (odesc ? ' ↓' : ' ↑') : ''}
+                    </Link>
+                  );
+                })}
+              </div>
+            );
+          })()}
+          <div className="space-y-2" style={{ overflowX: 'auto' }}>
+            {sortedProgress.map((o) => (
+              <div key={o.orderId} className="rounded-lg border border-slate-200 p-2" style={{ minWidth: 720 }}>
                 <div className="flex flex-wrap items-center gap-2" style={{ marginBottom: 4 }}>
                   {mgmt ? <Link className="lnk" href={`/orders/${o.orderId}`}><b>{o.poNumber}</b></Link> : <b>{o.poNumber}</b>}
                   {o.client && <span className="small muted">{o.client}</span>}
                   {o.boughtOut.lines > 0 && <span className="small muted">· {tr(lang, `Bought-outs: ${o.boughtOut.ready ?? '–'} of ${o.boughtOut.lines} ready`, `बॉट-आउट: ${o.boughtOut.lines} में ${o.boughtOut.ready ?? '–'} तैयार`)}</span>}
                   <span className="flex-1" />
+                  {/* User 05-12-2026: key dates on every order (MC received, indent, production start). */}
+                  <span className="small" style={{ whiteSpace: 'nowrap' }}>
+                    {([
+                      ['po', tr(lang, 'PO dt', 'PO'), o.dates.po, null],
+                      ['mc', tr(lang, 'MC recd', 'MC'), o.dates.mc, o.dates.mcFrom],
+                      ['indent', o.dates.indentDraft ? tr(lang, 'Indent (draft)', 'इंडेंट (ड्राफ्ट)') : tr(lang, 'Indent', 'इंडेंट'), o.dates.indent, null],
+                      ['prod', tr(lang, 'Prod start', 'उत्पादन'), o.dates.prodStart, null],
+                      ['due', tr(lang, 'Due', 'देय'), o.deliveryDue, null],
+                    ] as [string, string, string | null, string | null][]).map(([k, l, d, from]) => (
+                      <span key={k} title={from ?? undefined} className={`ml-1 rounded px-1.5 py-0.5 ${osort === k ? 'bg-slate-700 text-white' : d ? 'bg-slate-100' : 'bg-amber-50 text-amber-800'}`}>
+                        {l} {dmy(d)}
+                      </span>
+                    ))}
+                  </span>
                   {/* User 05-12-2026: factory manager closes / short-closes – management approves; Admin (Puja) applies at once. */}
                   <details>
                     <summary className="small" style={{ cursor: 'pointer', color: 'var(--muted)' }}>{tr(lang, 'Close / short-close', 'बंद / शॉर्ट-क्लोज़')}</summary>
