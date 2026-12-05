@@ -10,6 +10,9 @@
  *                without money, no quotation / costing / billing / audit log / users.
  *  - Accounts    the accountant (02-12-2026): views everything an office user sees, edits billing and the
  *                Accounts area (banking, payment plan as maker, statutory, cash flow); Puja (Admin) approves.
+ *  - Purchase    the purchaser (05-12-2026): the Purchase section only – indents to order, enquiries to vendors, quotes,
+ *                Tally PO no. + PO annexure, alternate sizes, close requests, delivery follow-up; stock and vendors read-only.
+ *                No client money, client PO copies, dockets, costing or billing.
  *  - Guest       not signed in. Viewing is public (src/proxy.ts), so a guest sees what a Viewer sees.
  *
  * Writes default to Admin + User (write() in src/lib/actionResult.ts): an action opens to Production
@@ -19,14 +22,16 @@ import type { Role } from './session';
 
 export type AppRole = Role | 'Guest';
 
-const ALL: readonly AppRole[] = ['Admin', 'User', 'Viewer', 'Production', 'Accounts', 'Guest'];
+const ALL: readonly AppRole[] = ['Admin', 'User', 'Viewer', 'Production', 'Accounts', 'Purchase', 'Guest'];
 const NOT_PRODUCTION: readonly AppRole[] = ['Admin', 'User', 'Viewer', 'Accounts', 'Guest'];
 const EDITORS: readonly AppRole[] = ['Admin', 'User'];
 const SHOP_FLOOR: readonly AppRole[] = ['Admin', 'User', 'Production'];
 // Production entries are made on the shop floor only – not at office level (user 05-12-2026).
 const FLOOR_ENTRY: readonly AppRole[] = ['Admin', 'Production'];
 const ADMIN: readonly AppRole[] = ['Admin'];
-const SIGNED_IN: readonly AppRole[] = ['Admin', 'User', 'Viewer', 'Production', 'Accounts'];
+const SIGNED_IN: readonly AppRole[] = ['Admin', 'User', 'Viewer', 'Production', 'Accounts', 'Purchase'];
+const PURCHASE_VIEW: readonly AppRole[] = ['Admin', 'User', 'Viewer', 'Purchase', 'Guest']; // viewing is public, as for every .view
+const PURCHASE_EDIT: readonly AppRole[] = ['Admin', 'User', 'Purchase'];
 const ACCOUNTS_EDITORS: readonly AppRole[] = ['Admin', 'User', 'Accounts'];
 const VALIDATORS: readonly AppRole[] = ['Admin', 'Production'];
 const OFFICE_SIGNED_IN: readonly AppRole[] = ['Admin', 'User', 'Viewer'];
@@ -75,7 +80,7 @@ export const CAPABILITIES = {
 
   // ---- office editors
   'lot.decide': EDITORS, // lot accept / reject / debit note (Production can only request)
-  'indent.order': EDITORS, // "Ordered to" on indent lines: supplier, order ref, rate (purchase)
+  'indent.order': PURCHASE_EDIT, // "Ordered to" on indent lines: supplier, order ref, rate (purchase)
   'orders.edit': EDITORS,
   'po.edit': EDITORS,
   'bom.edit': EDITORS,
@@ -92,7 +97,7 @@ export const CAPABILITIES = {
   'setup.edit': EDITORS, // order set-up / contract review rows, order settings, Drive folders (spec 7C)
   'logistics.edit': EDITORS, // transporter quotes, dispatch tracking, vehicle details
   'credit.edit': EDITORS, // client credit master, credit checks, collection reminders, LD events
-  'purchase.propose': EDITORS, // purchase PO proposals (checklist), delivery follow-up
+  'purchase.propose': PURCHASE_EDIT, // purchase PO proposals (checklist), delivery follow-up
 
   // ---- Admin only (approvals Production can only request)
   'machines.edit': ADMIN, // machine master incl. rates
@@ -107,7 +112,10 @@ export const CAPABILITIES = {
   'setup.approve': ADMIN, // Puja approves the contract review, locks / unlocks order settings, sets master-plan priority
   'logistics.approve': ADMIN, // Puja approves the transporter quote
   'credit.approve': ADMIN, // Puja decides credit holds (offer / acceptance / dispatch)
-  'purchase.approve': ADMIN, // every PO proposed for Puja's approval
+  'purchase.approve': ADMIN, // every PO proposed for Puja's approval; alternate sizes; purchase closes outside Puja's rules
+  // ---- Purchase section (05-12-2026)
+  'purchase.view': PURCHASE_VIEW, // Purchase section: indent groups, enquiries, comparatives, target prices, pending, follow-up
+  'purchase.edit': PURCHASE_EDIT, // record Tally PO no., make / send PO annexure + enquiries, enter quotes, propose alternate size, request close
   'indent.gateOverride': ADMIN, // issue an indent whose BOM lines lack drawing mapping / have mismatches (remark, audited)
 
   // ---- Growth + management (Puja 01-12-2026, 7D)
@@ -275,6 +283,8 @@ const ROLE_VIEWS: Record<string, RoleView> = {
   Viewer: { sections: ['home', 'orders'], strict: false },
   // Accounts (02-12-2026): Orders (billing + the Accounts area) first, the rest under "More sections".
   Accounts: { sections: ['orders', 'admin'], strict: false },
+  // Purchase (05-12-2026): its own section only (the hub rail shows just Purchase).
+  Purchase: { sections: [], strict: true },
 };
 /** Sidebar sections (NavGroup.key) `role` works in; sections null = all. */
 export function navSectionsFor(role: string | null | undefined): RoleView {
@@ -290,7 +300,7 @@ export function splitNavSections<T extends { key: string }>(role: string | null 
 /** Orders list scope: Production sees only orders with production activity or an open plan ("his orders"). */
 export const ordersScopeFor = (role: string | null | undefined): 'production' | 'all' => (role === 'Production' ? 'production' : 'all');
 /** Pages outside a strict role view (Production): the Home cockpit and the Control Tower. */
-const ROLE_HIDDEN_PAGES: Record<string, string[]> = { Production: ['/home', '/overview'] };
+const ROLE_HIDDEN_PAGES: Record<string, string[]> = { Production: ['/home', '/overview'], Purchase: ['/home', '/overview', '/receive', '/plan'] };
 /** False when `pathname` lies outside the role's view (proxy.ts redirects to PRODUCTION_HOME). */
 export function pageInRoleView(role: string | null | undefined, pathname: string): boolean {
   const hidden = ROLE_HIDDEN_PAGES[role || ''] ?? [];
@@ -336,6 +346,8 @@ const PAGE_CAPS: [prefix: string, cap: Capability][] = [
   ['/orders/new', 'po.view'],
   ['/orders/setup', 'po.view'], // contract review of all open orders (PO terms)
   ['/planning/purchase', 'po.view'], // purchase proposals with values
+  ['/purchase/section', 'purchase.view'], // Purchase section (05-12-2026)
+  ['/api/purchase', 'purchase.view'], // PO annexure / enquiry PDFs
   ['/api/dockets', 'dockets.view'],
   ['/api/items', 'dockets.view'],
   ['/api/quotation', 'dockets.view'],
@@ -365,6 +377,9 @@ export function pathCapability(pathname: string): Capability | null {
 /** Where a Production user lands instead of a page they may not open. */
 // Satya's app Summary (spec 7A): the landing page of the Production role.
 export const PRODUCTION_HOME = '/receive'; // user 04-12-2026: Satya's first tab = material received entry (was /plan)
+/** Landing page of a role that cannot open a page (proxy redirect). */
+export const PURCHASE_HOME = '/purchase';
+export const homeForRole = (role: string | null | undefined): string => (role === 'Purchase' ? PURCHASE_HOME : PRODUCTION_HOME);
 
 // ---- machines: fields Production may change (status / availability; rates stay read-only)
 export const MACHINE_STATUS_FIELDS = ['active', 'shiftsPerDay', 'hoursPerShift', 'utilisationPct', 'remarks'] as const;

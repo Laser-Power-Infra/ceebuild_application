@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Purchase role
+
+- **New role "Purchase"** (the purchaser, Puja 05-12-2026): Admin → Users → role "Purchase". Lands on Purchase & stock (`/purchase`); the left rail shows only Purchase. Can view indents, stock, vendors, orders (without money) and edit purchasing ("Ordered to" on indent lines, PO proposals, delivery follow-up; new capabilities `purchase.view` / `purchase.edit` for the coming Purchase section). No client money, client PO copies, dockets, costing, billing, audit log or approvals; Home cockpit, factory entry and plan pages redirect to `/purchase`. No DB change (users.role is free text).
+- How to test: Admin → Users → set a test user to Purchase → sign in as that user → lands on Purchase & stock, rail shows only Purchase; opening /home or /money returns to /purchase.
+
 ## 2026-12-05 – Laser client label with PO date everywhere; client name links to the PO copy
 
 - **Client label:** Laser orders read "LASER POWER & INFRA LIMITED (State – project ref · PO dt dd-mm-yyyy)" on every screen, register, print, drawing title block and export that names the client (`clientLabel` / `orderClientLabel` in `src/lib/orders/clientRef.ts`, `CLIENT_LABEL_SQL` in `src/modules/orders/server/query.ts` for SQL lists / registers). Other clients unchanged. Not changed: Drive folder names, AI prompts, audit JSON, stored values, name matching, supplier-facing documents (no party names there).

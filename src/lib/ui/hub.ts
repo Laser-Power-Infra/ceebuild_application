@@ -8,7 +8,7 @@ export type HubScreen =
   | 'home' | 'enquiry' | 'order' | 'receive' | 'purchase' | 'plan' | 'quality' | 'assets'
   | 'dispatch' | 'money' | 'review' | 'masters' | 'open' | 'rules' | 'inspection';
 
-export type HubRole = 'admin' | 'office' | 'production' | 'accounts';
+export type HubRole = 'admin' | 'office' | 'production' | 'accounts' | 'purchase';
 export type Lang = 'en' | 'hi' | 'bn' | 'or';
 export const LANGS: Record<Lang, string> = { en: 'English', hi: 'हिन्दी Hindi', bn: 'বাংলা Bengali', or: 'ଓଡ଼ିଆ Odia' };
 export const isLang = (x: unknown): x is Lang => x === 'en' || x === 'hi' || x === 'bn' || x === 'or';
@@ -47,6 +47,8 @@ export const ROLES: Record<HubRole, { label: string; screens: HubScreen[]; home:
   // User 04-12-2026: the left panel shows only the 8 main functions (nested under Factory entry, src/lib/ui/hubNav.ts).
   production: { label: 'Production', screens: ['receive'], home: 'receive' },
   accounts: { label: 'Accounts', screens: ['money', 'dispatch', 'order', 'open'], home: 'money' },
+  // Purchase role (Puja 05-12-2026): the Purchase section only.
+  purchase: { label: 'Purchase', screens: ['purchase'], home: 'purchase' },
 };
 
 /** App role (users.role) -> shell role. User / Viewer are the office team. */
@@ -54,6 +56,7 @@ export function hubRoleOf(role: string | null | undefined): HubRole {
   if (role === 'Admin') return 'admin';
   if (role === 'Production') return 'production';
   if (role === 'Accounts') return 'accounts';
+  if (role === 'Purchase') return 'purchase';
   return 'office';
 }
 

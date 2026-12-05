@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { getToken } from 'next-auth/jwt';
-import { can, pageInRoleView, pathCapability, PRODUCTION_HOME } from '@/lib/auth/permissions';
+import { can, homeForRole, pageInRoleView, pathCapability } from '@/lib/auth/permissions';
 import { hiddenModules, isPathHidden } from '@/lib/moduleVisibility';
 
 /**
@@ -44,7 +44,7 @@ export async function proxy(req: NextRequest) {
   // "/?tab=…" (dockets, terms, logs, master) stays the dockets dashboard.
   if (pathname === '/' && SAFE_METHODS.has(method) && !req.nextUrl.searchParams.has('tab') && !req.headers.get('next-action')) {
     const role = (session?.role as string | undefined) ?? '';
-    const home = role === 'Production' ? PRODUCTION_HOME : role === 'Accounts' ? '/money' : '/home';
+    const home = role === 'Production' || role === 'Purchase' ? homeForRole(role) : role === 'Accounts' ? '/money' : '/home';
     return NextResponse.redirect(new URL(home, req.url));
   }
 
@@ -64,11 +64,11 @@ export async function proxy(req: NextRequest) {
     const cap = pathCapability(pathname);
     if (cap && !can(session.role, cap)) {
       if (pathname.startsWith('/api/')) return jsonError('Forbidden for your role', 403);
-      return NextResponse.redirect(new URL(PRODUCTION_HOME, req.url));
+      return NextResponse.redirect(new URL(homeForRole(session.role as string), req.url));
     }
     // Role views (Puja 01-12-2026): Production works in Factory + Quality only (no Home cockpit / Control Tower).
     if (!pathname.startsWith('/api/') && SAFE_METHODS.has(method) && !pageInRoleView(session.role as string, pathname)) {
-      return NextResponse.redirect(new URL(PRODUCTION_HOME, req.url));
+      return NextResponse.redirect(new URL(homeForRole(session.role as string), req.url));
     }
   }
 
