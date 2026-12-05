@@ -2,6 +2,30 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – TC pending: all incoming steel as per Tally, section back-mapped through the indent
+
+- **Why (Puja 05-12-2026):** "for pending tc's why did the list of incoming materials as against tally data not reflect under the production view … the item mentioned is only angle, how if we have backward mapping of indent done for section identification".
+- **Cause:** the TC pending list read only receipts entered in the app (`rm_receipt_nabl` TO_BE_ARRANGED). It never read Tally, so material received in Tally but not entered in the app never showed.
+- **Receive → Material inwards → TC pending** (`/receive?home=purchase&tab=tc`) now has a second list: **all incoming steel as per Tally (last 120 days)**.
+  - **Source:** Tally receipt notes (`tl_grn`), plus purchase lines (`tl_purchase`) where no receipt note of the same party + PO covers them. Steel items only.
+  - **Section:**
+    - From the Tally item name when it has the size; grade words such as IS 2062 / E250 are ignored.
+    - Else **back-mapped through our PO no.** to the indent lines of that PO (app indents + legacy indents, flagged legacy rows left out), same family only: "ANGLE" takes only the angles on that PO.
+    - One size = that size. Several sizes = split by indent kg, marked "confirm with the GRN".
+    - The order(s) of those indent lines are shown.
+  - **TC status:** matched to the app receipt by the same supplier and invoice / challan no., else the same supplier and section within 7 days.
+    - **TC received:** TC uploaded, or NABL attached / not needed.
+    - **TC pending.**
+    - **Not in app – TC pending** (red gap): received as per Tally but not entered in the app.
+  - The TC pending tile counts the app receipts without TC plus the Tally-only gaps.
+  - Read only, no money. Tally stays the source.
+- **No migration.**
+- **Test:**
+  - Open the TC pending tab after a Tally GRN / purchase load.
+  - A line "ANGLE" with our PO no. shows the angle size(s) from that PO's indent.
+  - A receipt not entered in the app is red.
+  - Tests: `tests/tallyIncoming.test.ts`.
+
 ## 2026-12-05 – Six sidebar views, one design, sort / filter / view on every list, clearer page names
 
 - **Why (Puja 05-12-2026):**

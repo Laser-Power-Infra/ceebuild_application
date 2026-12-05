@@ -7,6 +7,7 @@ import { hubContext } from '@/lib/ui/hubServer';
 import { tr } from '@/lib/ui/hub';
 import { lengthVsTolerance } from '@/lib/stores/inward';
 import { recentReceipts, tcPendingReceipts, vendorsWithOpenPo } from '@/modules/stores/server/inward';
+import { tallyIncoming } from '@/modules/stores/server/tallyIncoming';
 import { getNotifySettings } from '@/modules/vendor/server/master';
 import { savePurchaseEntryForm } from '@/app/actions/stores';
 import { orderIndentStatus } from '@/modules/drawingmap/server/validation';
@@ -112,6 +113,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
     tcPendingReceipts().catch(() => []),
     getNotifySettings().catch(() => null),
   ]);
+  // All incoming steel as per Tally with section (indent back-mapping) and TC status (Puja 05-12-2026).
+  const incoming = home === 'purchase' ? await tallyIncoming().catch(() => null) : null;
+  const tcGap = incoming?.counts.notInApp ?? 0;
   const tol = ns?.defaultTolPlusMaxMm ?? 30;
   const vendorId = Number(sp.vendor) || 0;
   const vendor = vendors.find((v) => v.id === vendorId) ?? null;
@@ -882,7 +886,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
         {([
           ['enter', tr(lang, 'Material inwards pending', 'माल आना बाकी'), vendors.reduce((t, v) => t + v.sections.length, 0), tr(lang, 'section(s) on order', 'सेक्शन ऑर्डर पर'), '#1d4ed8'],
           ['check', tr(lang, 'Length check', 'लंबाई जाँच'), badLen, tr(lang, 'row(s) outside tolerance', 'टॉलरेंस से बाहर'), badLen ? '#b91c1c' : '#475569'],
-          ['tc', tr(lang, 'TC pending', 'TC बाकी'), tcPending.length, tr(lang, 'receipt(s) without TC', 'बिना TC'), tcPending.length ? '#b45309' : '#475569'],
+          ['tc', tr(lang, 'TC pending', 'TC बाकी'), tcPending.length + tcGap, tcGap ? tr(lang, `without TC (${tcGap} in Tally, not in the app)`, `बिना TC (${tcGap} सिर्फ Tally में)`) : tr(lang, 'receipt(s) without TC', 'बिना TC'), tcPending.length + tcGap ? '#b45309' : '#475569'],
           ['history', tr(lang, 'Received (history)', 'आया हुआ माल'), recent.length, tr(lang, 'recent receipts', 'हाल की रसीदें'), '#0f766e'],
         ] as const).map(([t, label, n, sub2, color]) => (
           <Link key={t} href={`/receive?home=purchase&tab=${t}`} className="rounded-xl p-3 text-white" style={{ background: color, outline: tab === t ? '3px solid #0f172a' : 'none', textDecoration: 'none' }}>
@@ -1016,6 +1020,47 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
             empty={tr(lang, 'No TC pending.', 'कोई TC बाकी नहीं।')}
           />
           <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Material may go to production; the flag must be closed before the inspection offer.', 'माल उत्पादन में जा सकता है; इंस्पेक्शन से पहले TC/NABL ज़रूरी।')}</p>
+        </Card>
+      )}
+      {tab === 'tc' && incoming && (
+        <Card
+          title={tr(lang, `All incoming steel as per Tally (since ${incoming.from}) – TC status`, `Tally के अनुसार सारा आया माल (${incoming.from} से) – TC`)}
+          icon="tc"
+        >
+          <p className="small" style={{ margin: '0 0 8px' }}>
+            {tr(
+              lang,
+              `${incoming.counts.total} line(s): ${incoming.counts.tcReceived} TC received · ${incoming.counts.tcPending} TC pending · ${incoming.counts.notInApp} in Tally but not entered in the app (gap – TC pending) · ${incoming.counts.split} size split by indent · ${incoming.counts.noSection} section not found.`,
+              `${incoming.counts.total} लाइन: ${incoming.counts.tcReceived} TC मिला · ${incoming.counts.tcPending} TC बाकी · ${incoming.counts.notInApp} सिर्फ Tally में (ऐप में एंट्री नहीं) · ${incoming.counts.noSection} सेक्शन नहीं मिला`,
+            )}
+          </p>
+          <Tbl
+            head={[tr(lang, 'Date', 'तारीख'), tr(lang, 'Tally', 'Tally'), tr(lang, 'Party', 'पार्टी'), tr(lang, 'Item (Tally)', 'आइटम (Tally)'), tr(lang, 'Our PO', 'हमारा PO'), 'kg', tr(lang, 'Section', 'सेक्शन'), tr(lang, 'Section from', 'सेक्शन कहाँ से'), tr(lang, 'Order(s)', 'ऑर्डर'), tr(lang, 'TC status', 'TC'), tr(lang, 'App receipt', 'ऐप रसीद')]}
+            rows={incoming.rows.map((r) => [
+              r.date,
+              `${r.source} ${r.voucherNo ?? ''}`.trim(),
+              r.party ?? '–',
+              r.item ?? '–',
+              r.orderRef ?? '–',
+              r.kg === null ? '–' : Math.round(r.kg).toLocaleString('en-IN'),
+              r.sections || '–',
+              <span key="b" title={r.basisNote}>{r.basis === 'ITEM' ? tr(lang, 'Item name', 'आइटम नाम') : r.basis === 'INDENT' ? tr(lang, 'Indent of the PO', 'PO का इंडेंट') : r.basis === 'INDENT_SPLIT' ? tr(lang, 'Indent – split by kg', 'इंडेंट – kg से बाँटा') : tr(lang, 'Not found', 'नहीं मिला')}</span>,
+              r.orders || '–',
+              <Chip key="t" s={r.tc === 'TC_RECEIVED' ? 'green' : r.tc === 'TC_PENDING' ? 'amber' : 'red'}>
+                {r.tc === 'TC_RECEIVED' ? tr(lang, 'TC received', 'TC मिला') : r.tc === 'TC_PENDING' ? tr(lang, 'TC pending', 'TC बाकी') : tr(lang, 'Not in app – TC pending', 'ऐप में नहीं – TC बाकी')}
+              </Chip>,
+              <span key="r" title={r.matchHow}>{r.receiptNo ?? '–'}</span>,
+            ])}
+            empty={tr(lang, 'No steel receipts in the Tally data for this period (load the Tally GRN / purchase export).', 'इस अवधि में Tally में कोई स्टील रसीद नहीं।')}
+          />
+          {incoming.notes.length > 0 && <p className="small" style={{ margin: '8px 0 0', color: '#b91c1c' }}>{incoming.notes.join(' ')}</p>}
+          <p className="small muted" style={{ margin: '8px 0 0' }}>
+            {tr(
+              lang,
+              'Read from Tally (receipt notes; purchase lines where no receipt note covers them). When the Tally item has no size (e.g. "ANGLE"), the section comes from the indent lines of the same PO no. and family; several sizes on that PO are split by indent kg – confirm against the GRN. Red = received as per Tally but not entered in the app: enter the receipt with its TC.',
+              'Tally से पढ़ा। आइटम में साइज़ न हो (जैसे "ANGLE") तो उसी PO के इंडेंट से सेक्शन लिया। लाल = Tally में आया, ऐप में एंट्री नहीं – TC के साथ एंट्री करें।',
+            )}
+          </p>
         </Card>
       )}
 
