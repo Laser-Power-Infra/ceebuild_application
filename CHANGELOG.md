@@ -2,6 +2,43 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Tally ↔ app, both ways, over the whole process flow: missing entries pending in their own section
+
+- **Why (Puja 05-12-2026):**
+  - "both way mapping krna h"
+  - "gap page separate ni chahie – koi missing entry reflect as a pending entry under the respective sections"
+  - "jo entries yha h wo tally m ni wo pending marked dikhenge and vice versa"
+  - "sirf production kyun – complete process flow se"
+- **One matcher** for every stage (`src/lib/factory/tallyGaps.ts`):
+  - A Tally voucher and an app entry are the same when an invoice / challan / voucher / PO no. matches and the party is the same; else the same party within a few days.
+  - Several app entries on one Tally voucher are summed.
+  - kg is compared with the Reconciliation tolerance.
+  - Tally is compared only from the first app entry of that stage, so older Tally is not pending.
+  - An app entry younger than the wait days (Reconciliation settings) is "waiting", not pending.
+- **Flow stages** (`src/modules/finance/server/flowGaps.ts`): where an entry that is in Tally but not in the app shows as pending (red, with kg differences).
+
+  | Step | Stage | Tally source | App source | Pending under |
+  |---|---|---|---|---|
+  | 1 | Sales orders | tl_so_lines | orders | Orders |
+  | 2 | Purchase orders | tl_po_lines | PO annexures / indent PO nos. | Purchase Desk |
+  | 3 | Material receipts | tl_grn | RM receipts | Receive → Material inwards |
+  | 4 | Job-work out | tl_jobwork_movement | GI / outside challans | Galvanising Challans + Outside Job Work |
+  | 5 | Job-work bills | T06 | challans | Job-work Bill Check |
+  | 6 | Delivery notes | tl_delivery_note | dispatches | Inspection, DI & Dispatch |
+  | 7 | E-way bills | tl_eway | dispatch e-way nos. | Inspection, DI & Dispatch |
+  | 8 | Invoices | T01 | invoices | Billing & Collection |
+  | 9 | Collections | tl_receipts | collections | Billing & Collection |
+
+  - Material receipts short vs Tally show "Short received – debit note".
+  - **Stock:** Tally T13 month-end steel by section vs store stock (full bars + offcuts), both ways, on Offcut Stock.
+- **Accounts Dashboard:** "In the app, not in Tally – pending Tally entry" for every stage, step-wise, with links to each section for the other direction. Collections (₹) only for money roles.
+- Read only. Nothing is entered; a pending entry clears when the missing entry is made (in Tally or the app). Factory screens show kg only.
+- **No migration.**
+- **Test:**
+  - After a Tally load, a GRN not entered in the app shows under Receive → Material inwards.
+  - An app dispatch with no Tally delivery note shows on the Accounts Dashboard.
+  - Tests: `tests/tallyGaps.test.ts`.
+
 ## 2026-12-05 – Order cost-centre ledger (every Tally transaction per order, with its effect and the gaps)
 
 - **Why (Puja 05-12-2026):**

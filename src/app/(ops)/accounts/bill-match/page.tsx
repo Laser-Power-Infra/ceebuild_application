@@ -1,3 +1,4 @@
+import { TallyPendingHere } from '@/modules/finance/ui/FlowPending';
 import Link from 'next/link';
 import { can } from '@/lib/auth/permissions';
 import { pageRequires } from '@/lib/useCanEdit';
@@ -33,6 +34,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
         active={BACK}
         msg={msg}
       />
+      <TallyPendingHere flows={['jwbill']} />
       {!v.loaded && <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800">Tally T06 (job work) not loaded – nothing to match yet.</div>}
       <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
         <Kpi label="Matched" value={v.counts.MATCHED} tone="green" href={link('status', 'MATCHED')} />

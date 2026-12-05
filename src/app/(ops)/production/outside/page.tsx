@@ -1,3 +1,4 @@
+import { TallyPendingHere } from '@/modules/finance/ui/FlowPending';
 import { currentRole } from '@/lib/useCanEdit';
 import { can } from '@/lib/auth/permissions';
 import { OutsideJobPage } from '@/modules/outsideJob/ui/OutsideJobPage';
@@ -12,6 +13,9 @@ export default async function Page() {
   const rows = await jobWorkLog().catch(() => []);
   return (
     <>
+      <div className="flex flex-col gap-2 px-3 pt-3">
+        <TallyPendingHere flows={['jwout']} />
+      </div>
       <OutsideJobPage canEdit={can(role, 'production.edit')} admin={role === 'Admin'} />
       <section className="m-3 rounded-lg border border-slate-200 bg-white p-3">
         <h2 className="mb-2 text-sm font-bold">Entries done and what the app mapped them to – job work</h2>

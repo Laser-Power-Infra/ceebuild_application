@@ -1,3 +1,4 @@
+import { TallyPendingHere } from '@/modules/finance/ui/FlowPending';
 import { currentRole } from '@/lib/useCanEdit';
 import { can } from '@/lib/auth/permissions';
 import { ExecutionPage } from '@/modules/registers/ui/ExecutionPage';
@@ -12,6 +13,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
   const quality = view === 'quality';
   return (
     <div className="flex flex-col gap-4">
+      {!quality && <TallyPendingHere flows={['dn', 'eway']} />}
       <ExecutionPage role={role} view={quality ? 'quality' : 'all'} />
       {/* Dispatch: Tally e-way bills / e-invoices, read-only (billing roles; not on the Quality view). */}
       {!quality && can(role, 'billing.view') && <TallyEwayCard />}

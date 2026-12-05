@@ -1,3 +1,4 @@
+import { TallyPendingHere } from '@/modules/finance/ui/FlowPending';
 import Link from 'next/link';
 import { prisma } from '@/lib/prisma';
 import { getSessionUser } from '@/lib/auth/server';
@@ -897,6 +898,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
         ))}
       </div>
 
+      {tab === 'enter' && home === 'purchase' && <div className="mb-3 flex flex-col gap-2"><TallyPendingHere flows={['grn']} /></div>}
       {tab === 'enter' && (
         <Card title={tr(lang, 'Enter receipt', 'एंट्री करें')} icon="stock">
           <form className="flex flex-wrap items-end gap-2" action="/receive">

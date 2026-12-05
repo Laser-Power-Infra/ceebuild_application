@@ -1,3 +1,5 @@
+import { can } from '@/lib/auth/permissions';
+import { TallyPendingAccounts } from '@/modules/finance/ui/FlowPending';
 import Link from 'next/link';
 import { pageRequires } from '@/lib/useCanEdit';
 import { accountsDashboard } from '@/modules/accounts/server/dashboard';
@@ -14,7 +16,7 @@ const KIND_TONE: Record<string, 'red' | 'amber' | 'blue' | 'grey' | 'green'> = {
 
 /** Accounts dashboard (spec §2 / §7C): opens with the Due dates strip and its triggers. */
 export default async function Page({ searchParams }: { searchParams: SP }) {
-  await pageRequires('billing.view');
+  const role = await pageRequires('billing.view');
   const { msg, get } = await readSP(searchParams);
   const chip = get('strip') ?? '';
   const d = await accountsDashboard();
@@ -22,6 +24,8 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
   return (
     <div className="flex flex-col gap-4">
       <AccountsHeader title="Accounts Dashboard" sub="Due dates, to-bill, receivables, payables, banking and statutory in one place. Tally is the book of record – the app reads Tally exports, never connects to Tally." active="/accounts" msg={msg} />
+
+      <TallyPendingAccounts money={can(role, 'money.view')} />
 
       <nav className="flex flex-wrap gap-2 text-xs" aria-label="Accounts tabs">
         {ACC_TABS.map((t) => (

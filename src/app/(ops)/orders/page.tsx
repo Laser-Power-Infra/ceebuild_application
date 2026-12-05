@@ -1,3 +1,4 @@
+import { TallyPendingHere } from '@/modules/finance/ui/FlowPending';
 import Link from 'next/link';
 import { currentRole } from '@/lib/useCanEdit';
 import { ordersScopeFor } from '@/lib/auth/permissions';
@@ -61,6 +62,7 @@ export default async function Page() {
           {open.length ? open.map((o) => <OrderCard key={o.id} o={o} lang={lang} />) : <Empty icon="order" title="No live pending orders." text="When a PO mail arrives the app reads it and the order opens here." />}
         </div>
         <h3 style={{ margin: '22px 0 8px' }}>{tr(lang, 'All orders incl. completed · table', 'सभी ऑर्डर (पूरे हुए भी) · तालिका')}</h3>
+        <TallyPendingHere flows={['so']} />
       </Screen>
       <OrdersPage role={role} />
     </>

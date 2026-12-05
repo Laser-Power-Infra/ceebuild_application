@@ -1,3 +1,4 @@
+import { TallyPendingHere } from '@/modules/finance/ui/FlowPending';
 import Link from 'next/link';
 import { currentRole } from '@/lib/useCanEdit';
 import { can } from '@/lib/auth/permissions';
@@ -253,6 +254,7 @@ async function List({ q, msg, admin, zg }: { q: string; msg?: string; admin: boo
   const lots = await lotNoMap(rows.map((r) => r.id));
   return (
     <div className="space-y-3 p-3 text-slate-900">
+      <TallyPendingHere flows={['jwout']} />
       <TemplateHeader screen="FAC-01" title="Galvanising out / in – challans" sub="Out: lot from items cleared at 4.1, zinc on the same challan, weighbridge, vehicle · In: receipt against the lot, samples" help={S.help} />
       <div className="flex flex-wrap gap-3 text-sm">
         <Link href="/factory/galvanising" className="text-blue-700 underline">← lots &amp; zinc</Link>
