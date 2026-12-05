@@ -864,25 +864,18 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                 {tr(lang, 'Indented lengths', 'इंडेंट लंबाई')}: {section.lengths.map((l) => `${l} mm`).join(', ')} · {tr(lang, 'balance', 'बाकी')} {section.balance} {tr(lang, 'pcs', 'पीस')} · {tr(lang, 'tolerance', 'टॉलरेंस')} +0 / +{tol} mm
               </p>
               <Tbl
-                head={[tr(lang, '3. Length received (mm)', '3. आई लंबाई (mm)'), tr(lang, 'No. of pieces', 'पीस'), tr(lang, 'Actual weight (kg, weighed)', 'असली वज़न (kg, तौला)'), tr(lang, 'Bill', 'बिल')]}
+                head={[tr(lang, '3. Length received (mm)', '3. आई लंबाई (mm)'), tr(lang, 'No. of pieces', 'पीस'), tr(lang, 'Actual weight (kg, weighed)', 'असली वज़न (kg, तौला)')]}
                 rows={Array.from({ length: ROWS }, (_, n) => [
                   <input key="l" name={`len_${n}`} type="number" min={100} max={20000} placeholder={String(section.lengths[0] ?? 6000)} className={`${field} w-32`} />,
                   <input key="p" name={`pcs_${n}`} type="number" min={1} className={`${field} w-24`} />,
                   <input key="k" name={`kg_${n}`} type="number" min={0.001} step="0.001" className={`${field} w-28`} />,
-                  <select key="b" name={`bill_${n}`} defaultValue="1" className={field}>{[1, 2, 3, 4].map((b) => <option key={b} value={b}>{tr(lang, `Bill ${b}`, `बिल ${b}`)}</option>)}</select>,
                 ])}
               />
               <div className="flex flex-wrap items-center gap-3">
                 <label className="text-sm">{tr(lang, '4. TC (photo / PDF)', '4. TC (फोटो / PDF)')} <input type="file" name="tc" accept="image/*,application/pdf" /></label>
                 <label className="text-sm"><input type="checkbox" name="tcNot" /> {tr(lang, 'TC not received', 'TC नहीं आया')}</label>
-                </div>
-              {/* Several invoices in one entry (user 05-12-2026): rows pick Bill 1-4; one GRN per bill. */}
-              <div className="flex flex-wrap items-center gap-3">
-                {[1, 2, 3, 4].map((b) => (
-                  <label key={b} className="text-sm">{b === 1 ? tr(lang, '5. Invoice / e-way bill – Bill 1 (photo / PDF)', '5. बिल / ई-वे बिल – बिल 1') : tr(lang, `Bill ${b}`, `बिल ${b}`)} <input type="file" name={b === 1 ? 'invoice' : `invoice_${b}`} accept="image/*,application/pdf" /></label>
-                ))}
+                <label className="text-sm">{tr(lang, '5. Invoice / e-way bill (photo / PDF)', '5. बिल / ई-वे बिल (फोटो / PDF)')} <input type="file" name="invoice" accept="image/*,application/pdf" /></label>
               </div>
-              <p className="small muted">{tr(lang, 'More than one invoice in this lot? Pick the bill on each row and upload each bill – every bill is saved as its own GRN.', 'एक से ज़्यादा बिल? हर लाइन पर बिल चुनें और हर बिल अपलोड करें – हर बिल की अलग GRN बनेगी।')}</p>
               <button className={btn}>{tr(lang, 'Save', 'सेव करें')}</button>
               <p className="small muted">{tr(lang, 'GRN no. is made by the app; invoice, e-way bill and vehicle nos are read from the uploaded bill. No PO or order to pick: the app matches each row to the open PO line with the same indented length (oldest first), works out the weight, checks length and pieces, and sends the vendor note. Rows outside the tolerance go to Puja – the factory never rejects.', 'PO / ऑर्डर नहीं चुनना है – ऐप ख़ुद मिलाएगा। टॉलरेंस से बाहर वाली लाइन पूजा जी के पास जाएगी।')}</p>
             </form>

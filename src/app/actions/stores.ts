@@ -76,12 +76,11 @@ export async function savePurchaseEntryForm(fd: FormData) {
     const n = (v: unknown) => Number(String(v ?? '').replace(/,/g, '')) || 0;
     const rows = Object.keys(i)
       .filter((k) => k.startsWith('pcs_'))
-      .map((k) => ({ lengthMm: n(i[`len_${k.slice(4)}`]), pcs: n(i[k]), actualKg: n(i[`kg_${k.slice(4)}`]) || null, bill: n(i[`bill_${k.slice(4)}`]) || 1 }))
+      .map((k) => ({ lengthMm: n(i[`len_${k.slice(4)}`]), pcs: n(i[k]), actualKg: n(i[`kg_${k.slice(4)}`]) || null }))
       .filter((r) => r.lengthMm || r.pcs);
     const tc = f.get('tc');
     const inv = f.get('invoice');
-    const invoiceFiles = [1, 2, 3, 4].map((b) => { const x = f.get(b === 1 ? 'invoice' : `invoice_${b}`); return x instanceof File && x.size > 0 ? x : null; });
-    const r = await savePurchaseEntry({ vendorId: id(i.vendorId), sectionKey: String(i.sectionKey ?? ''), rows, tcNotReceived: i.tcNot === 'on', tcFile: tc instanceof File && tc.size > 0 ? tc : null, invoiceFile: inv instanceof File && inv.size > 0 ? inv : null, invoiceFiles }, u);
+    const r = await savePurchaseEntry({ vendorId: id(i.vendorId), sectionKey: String(i.sectionKey ?? ''), rows, tcNotReceived: i.tcNot === 'on', tcFile: tc instanceof File && tc.size > 0 ? tc : null, invoiceFile: inv instanceof File && inv.size > 0 ? inv : null }, u);
     return `Saved ${r.receiptNo} (${r.receipts} GRN).${r.outOfTol ? ` ${r.outOfTol} row(s) outside the length tolerance – sent to Puja.` : ''}${r.notes ? ` ${r.notes}` : ''}`;
   });
 }

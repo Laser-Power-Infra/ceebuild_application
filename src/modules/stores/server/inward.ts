@@ -519,30 +519,7 @@ async function readInvoiceDoc(file: File): Promise<{ invoiceNo: string | null; i
   return { invoiceNo: t(r.data.invoiceNo, 100), invoiceDate: t(r.data.invoiceDate, 10), ewayBillNo: t(r.data.ewayBillNo, 20), vehicleNo: t(r.data.vehicleNo, 30)?.toUpperCase() ?? null, fileKey };
 }
 
-/**
- * Several invoices in one entry (user 05-12-2026): each row names its bill (1, 2, ...); rows of one bill become one
- * GRN with that bill's invoice read. Rows without a bill number go with bill 1.
- */
-export async function savePurchaseEntry(input: { vendorId: number; sectionKey: string; rows: { lengthMm: number; pcs: number; actualKg?: number | null; bill?: number }[]; tcNotReceived: boolean; tcFile: File | null; invoiceFile?: File | null; invoiceFiles?: (File | null)[] }, user: AuthUser) {
-  if (!input.vendorId) throw new UserError('Pick the party.');
-  if (!input.sectionKey) throw new UserError('Pick the section.');
-  if (!(input.tcFile && input.tcFile.size > 0) && !input.tcNotReceived) throw new UserError('Upload the TC, or tick "TC not received".');
-  const files = input.invoiceFiles?.length ? input.invoiceFiles : [input.invoiceFile ?? null];
-  const bills = [...new Set(input.rows.map((r) => r.bill || 1))].sort((a, b) => a - b);
-  for (const b of bills) if (bills.length > 1 && !(files[b - 1] && files[b - 1]!.size > 0)) throw new UserError(`Upload the invoice for bill ${b} (rows are split across ${bills.length} bills).`);
-  const out: { receiptNo: string; receipts: number; outOfTol: number; notes: string | null }[] = [];
-  for (const [k, b] of bills.entries()) {
-    try {
-      out.push(await savePurchaseEntryOne({ ...input, rows: input.rows.filter((r) => (r.bill || 1) === b), invoiceFile: files[b - 1] ?? null, suffix: bills.length > 1 ? `-B${b}` : '' }, user));
-    } catch (e) {
-      if (!k) throw e;
-      out.push({ receiptNo: `bill ${b}`, receipts: 0, outOfTol: 0, notes: `Bill ${b} not saved: ${(e as Error).message}` });
-    }
-  }
-  return { receiptNo: out.map((o) => o.receiptNo).join(', '), receipts: out.reduce((t, o) => t + o.receipts, 0), outOfTol: out.reduce((t, o) => t + o.outOfTol, 0), notes: out.map((o) => o.notes).filter(Boolean).join(' ') || null };
-}
-
-async function savePurchaseEntryOne(input: { vendorId: number; sectionKey: string; rows: { lengthMm: number; pcs: number; actualKg?: number | null }[]; tcNotReceived: boolean; tcFile: File | null; invoiceFile?: File | null; suffix: string }, user: AuthUser) {
+export async function savePurchaseEntry(input: { vendorId: number; sectionKey: string; rows: { lengthMm: number; pcs: number; actualKg?: number | null }[]; tcNotReceived: boolean; tcFile: File | null; invoiceFile?: File | null }, user: AuthUser) {
   if (!input.vendorId) throw new UserError('Pick the party.');
   if (!input.sectionKey) throw new UserError('Pick the section.');
   const hasTc = !!input.tcFile && input.tcFile.size > 0;
@@ -553,7 +530,7 @@ async function savePurchaseEntryOne(input: { vendorId: number; sectionKey: strin
   if (m.errors.length) throw new UserError(m.errors.join(' '));
   if (!m.rows.length) throw new UserError('Enter at least one row: length received and pieces.');
   const ist = new Date(Date.now() + 5.5 * 3600_000).toISOString();
-  const receiptNo = `RCV-${ist.slice(2, 10).replace(/-/g, '')}-${ist.slice(11, 19).replace(/:/g, '')}${input.suffix}`;
+  const receiptNo = `RCV-${ist.slice(2, 10).replace(/-/g, '')}-${ist.slice(11, 19).replace(/:/g, '')}`;
   // GRN no. is generated (above); invoice / e-way bill / vehicle nos are read from the uploaded document, never typed.
   const doc = input.invoiceFile && input.invoiceFile.size > 0 ? await readInvoiceDoc(input.invoiceFile).catch((e) => { console.error('[purchase entry] invoice read', e); return null; }) : null;
   // No duplicate entry (05-12-2026): the same supplier invoice for the same section is received once (any order).
