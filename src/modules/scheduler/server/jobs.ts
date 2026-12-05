@@ -88,6 +88,8 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   'lead-pull': async () => (await import('@/modules/growth/server/leads')).runLeadPull(),
   // Approved drawings / GTP shared on order threads as attachments or Drive links (user 05-12-2026).
   'drawings-from-mail': async () => (await import('@/modules/drawingmap/server/mailDrawings')).pullDrawingsFromMailAll(),
+  // Tally sync PostgreSQL ceebuild_tally_data -> tl_* tables (user 05-12-2026).
+  'tally-sync-load': async () => (await import('@/modules/finance/server/tallySyncDb')).tallySyncLoadJob(),
   'mis-monthly': async () => (await import('@/modules/management/server/mis')).misMonthlyRun({ baseUrl: baseUrl() }),
 };
 
