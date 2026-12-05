@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
+import { MINI_LABEL, MINI_TILE, MINI_VALUE, miniTitle } from '@/lib/ui/miniTile';
 
 // Small server-rendered building blocks shared by the stores / scrap / inward / TC / rework pages.
 
@@ -48,12 +49,13 @@ export function Card({ title, children, tone = '' }: { title?: string; children:
   );
 }
 
+/** Stores tile as a 1 cm mini tile (Puja 05-12-2026, src/lib/ui/miniTile.ts); the sub-text shows on hover. */
 export function Tile({ label, value, sub, tone = 'bg-white' }: { label: string; value: ReactNode; sub?: ReactNode; tone?: string }) {
+  const txt = (x: ReactNode) => (typeof x === 'string' || typeof x === 'number' ? String(x) : null);
   return (
-    <div className={`min-w-[150px] rounded border border-slate-200 px-3 py-2 ${tone}`}>
-      <div className="text-xs font-semibold uppercase text-slate-500">{label}</div>
-      <div className="text-xl font-bold">{value}</div>
-      {sub && <div className="text-xs text-slate-600">{sub}</div>}
+    <div className={`${MINI_TILE} border-slate-200 ${tone}`} title={miniTitle(label, txt(value), txt(sub ?? null))}>
+      <span className={MINI_LABEL}>{label}</span>
+      <span className={MINI_VALUE}>{value}</span>
     </div>
   );
 }

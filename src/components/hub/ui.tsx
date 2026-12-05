@@ -6,6 +6,7 @@ import Link from 'next/link';
 import type { ReactNode } from 'react';
 import type { IconKey } from '@/lib/ui/hub';
 import { Icon } from './Icon';
+import { miniTitle } from '@/lib/ui/miniTile';
 
 export type Status = 'green' | 'amber' | 'red' | 'grey';
 
@@ -122,7 +123,10 @@ export function Tile({ label, value, delta, deltaUp, spark, src, href, sparkColo
       {src && <span className="src">Source: {src}</span>}
     </>
   );
-  return href ? <Link className="tile" href={href}>{body}</Link> : <div className="tile">{body}</div>;
+  // 1 cm mini tile (Puja 05-12-2026): the sparkline and source are hidden (cb-ui.css), so they go in the hover title.
+  const txt = (x: ReactNode) => (typeof x === 'string' || typeof x === 'number' ? String(x) : null);
+  const title = miniTitle(txt(label) ?? '', txt(value), txt(delta), src ? (txt(src) ? `Source: ${txt(src)}` : null) : null) || undefined;
+  return href ? <Link className="tile" href={href} title={title}>{body}</Link> : <div className="tile" title={title}>{body}</div>;
 }
 
 /** VA ring against a floor (rule 39: 20% floor for per-set items). */

@@ -9,6 +9,7 @@ import { useServerTable } from '@/components/data-table/useServerTable';
 import type { DataColumn, TablePage, TableQuery } from '@/components/data-table/types';
 import { initialTable, opsActions } from '@/lib/opsSlice';
 import { useAppDispatch, useAppSelector } from '@/lib/store';
+import { MINI_LABEL, MINI_TILE, MINI_VALUE, miniTitle } from '@/lib/ui/miniTile';
 
 type Result<T> = { success: true; data: T } | { success: false; error: string };
 
@@ -178,7 +179,7 @@ export function ServerTable<Row, Meta = unknown>({
   );
 }
 
-/** Small KPI tile used above tables. `active` highlights a tile that acts as a filter toggle. */
+/** Summary tile: a 1 cm mini tile (Puja 05-12-2026, src/lib/ui/miniTile.ts); the full label shows on hover. */
 export function Kpi({ label, value, tone, active, onClick }: { label: string; value: ReactNode; tone?: 'red' | 'green' | 'amber'; active?: boolean; onClick?: () => void }) {
   const toneCls = tone === 'red' ? 'text-rose-700' : tone === 'green' ? 'text-emerald-700' : tone === 'amber' ? 'text-amber-700' : 'text-slate-900';
   const Tag = onClick ? 'button' : 'div';
@@ -187,10 +188,11 @@ export function Kpi({ label, value, tone, active, onClick }: { label: string; va
       type={onClick ? 'button' : undefined}
       onClick={onClick}
       aria-pressed={onClick ? !!active : undefined}
-      className={`min-w-36 rounded-xl border bg-white px-4 py-3 text-left shadow-sm ${active ? 'border-blue-500 ring-2 ring-blue-500/20' : 'border-slate-200'} ${onClick ? 'hover:border-blue-300' : ''}`}
+      title={typeof value === 'string' || typeof value === 'number' ? miniTitle(label, value) : label}
+      className={`${MINI_TILE} bg-white ${active ? 'border-blue-500 ring-2 ring-blue-500/20' : 'border-slate-200'} ${onClick ? 'hover:border-blue-300' : ''}`}
     >
-      <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">{label}</div>
-      <div className={`mt-1 text-xl font-semibold tabular-nums ${toneCls}`}>{value}</div>
+      <span className={MINI_LABEL}>{label}</span>
+      <span className={`${MINI_VALUE} ${toneCls}`}>{value}</span>
     </Tag>
   );
 }
