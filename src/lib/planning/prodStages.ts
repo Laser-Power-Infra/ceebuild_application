@@ -141,3 +141,15 @@ export function entryUrl(base: string, q: { line?: number | null; card?: string 
   if (q.line) p.set('line', String(q.line));
   return `${b}/production/daily?${p.toString()}`;
 }
+
+/**
+ * Planned route of a mark that is not on a production card yet (orders in hand / unexecuted stage tonnage, user
+ * 05-12-2026): same precedence as card generation – edited route > drawing steps > register PROCESS ROUTE > cutting
+ * only – in stage order with exactly one cutting stage first.
+ */
+export function plannedRoute(m: { cutOp: Operation; edited?: readonly string[] | null; drawingOps?: readonly string[] | null; registerOps?: readonly string[] | null }): { ops: Operation[]; source: 'EDITED' | 'DRAWING' | 'REGISTER' | 'CUT_ONLY' } {
+  if (m.edited?.length) return { ops: orderRoute(m.edited, (m.edited.find((o) => CUT_STAGES.includes(o)) as Operation | undefined) ?? m.cutOp), source: 'EDITED' };
+  if (m.drawingOps?.length) return { ops: orderRoute(m.drawingOps, (m.drawingOps.find((o) => CUT_STAGES.includes(o)) as Operation | undefined) ?? m.cutOp), source: 'DRAWING' };
+  if (m.registerOps?.length) return { ops: orderRoute(m.registerOps, m.cutOp), source: 'REGISTER' };
+  return { ops: [m.cutOp], source: 'CUT_ONLY' };
+}

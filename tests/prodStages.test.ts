@@ -90,3 +90,11 @@ test('QR link of a card line opens Production Entry pre-filled', () => {
   assert.equal(entryUrl('https://ceebuild.gmdalui.co.in/', { card: 'PC-261202-001', line: 42 }), 'https://ceebuild.gmdalui.co.in/production/daily?card=PC-261202-001&line=42');
   assert.equal(entryUrl('http://x', { card: 'PC-1' }), 'http://x/production/daily?card=PC-1');
 });
+
+test('planned route of an uncarded mark: edited > drawing > register > cutting only, stage order', async () => {
+  const { plannedRoute } = await import('../src/lib/planning/prodStages');
+  assert.deepEqual(plannedRoute({ cutOp: 'CROPPING', edited: ['BENDING', 'PUNCHING'], drawingOps: ['CROPPING', 'DRILLING'] }), { ops: ['CROPPING', 'PUNCHING', 'BENDING'], source: 'EDITED' });
+  assert.deepEqual(plannedRoute({ cutOp: 'CROPPING', drawingOps: ['SHEARING', 'NUMBERING', 'DRILLING'], registerOps: ['BENDING'] }), { ops: ['SHEARING', 'DRILLING', 'NUMBERING'], source: 'DRAWING' });
+  assert.deepEqual(plannedRoute({ cutOp: 'SHEARING', registerOps: ['PUNCHING', 'BENDING'] }), { ops: ['SHEARING', 'PUNCHING', 'BENDING'], source: 'REGISTER' });
+  assert.deepEqual(plannedRoute({ cutOp: 'CROPPING' }), { ops: ['CROPPING'], source: 'CUT_ONLY' });
+});

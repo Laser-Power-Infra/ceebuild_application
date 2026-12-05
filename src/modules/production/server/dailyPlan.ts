@@ -26,7 +26,7 @@ import { partIndexFor } from '@/modules/assembly/server/partNos';
 import { clearedForLine, createCardsForPlan, marksNeedingOutside, outsideInfoForLines, type MarkOutside } from '@/modules/outsideJob/server/service';
 import { checkOther, checkSplit, parseEntryHeader, sourceFromBar, validationGate, cleanListFilters, type EntryHeader } from '@/lib/planning/entryDetails';
 import { MANUAL_LABEL } from '@/lib/planning/dailyEntry';
-import { CUT_STAGES, entryUrl, markStages, orderRoute, parseRouteEdit, PRIORITY_LABEL, readyQty, stageLabel, STAGE_ORDER, stockMissing } from '@/lib/planning/prodStages';
+import { CUT_STAGES, entryUrl, markStages, orderRoute, parseRouteEdit, plannedRoute, PRIORITY_LABEL, readyQty, stageLabel, STAGE_ORDER, stockMissing } from '@/lib/planning/prodStages';
 import { orderPriorities, priorityRows, type OrderPriority } from './priority';
 import { markGates } from '@/modules/drawingValidation/server/service';
 import { stockMissingRows, type SmLot } from './stockMissing';
@@ -1598,7 +1598,10 @@ export async function orderStageProgress(): Promise<OrderProgressRow[]> {
   ]);
   const { getPoProgressMany } = await import('@/modules/poIntake/server/poProgress');
   const pp = await getPoProgressMany(ids).catch((e) => (console.error('[summary] PO progress', e), new Map()));
-  const pieces = ups.length ? await prisma.bomPiece.findMany({ where: { uploadId: { in: ups.map((u) => u.id) } }, select: { uploadId: true, markNo: true, totalQty: true, unitWtKg: true, raw: true } }) : [];
+  const pieces = ups.length ? await prisma.bomPiece.findMany({ where: { uploadId: { in: ups.map((u) => u.id) } }, select: { uploadId: true, markNo: true, totalQty: true, unitWtKg: true, raw: true, sectionKey: true, lengthMm: true } }) : [];
+  // Marks not on a card yet get their planned route (user 05-12-2026: the unexecuted chart showed no tonnage per stage).
+  const overrides = new Map((await prisma.markRouteOverride.findMany({ where: { orderId: { in: ids } } }).catch(() => [])).map((r) => [`${r.orderId}|${upper(r.markNo)}`, r.route]));
+  const regRoutes = new Map((await prisma.registerLine.findMany({ where: { orderId: { in: ids }, duplicateOfId: null }, select: { orderId: true, markNo: true, route: true } }).catch(() => [])).filter((r) => r.markNo && r.orderId && r.route.length).map((r) => [`${r.orderId}|${upper(r.markNo!)}`, r.route]));
   const by = <T extends { o: number }>(xs: T[]) => new Map(xs.map((x) => [x.o, x]));
   const U = by(ups), I = by(ind), R = by(recd), N = by(insp), D = by(di), S = by(stock), P = by(pack);
   const mt = (kg: number) => (kg / 1000).toLocaleString('en-IN', { maximumFractionDigits: 1 });
@@ -1625,7 +1628,8 @@ export async function orderStageProgress(): Promise<OrderProgressRow[]> {
     const boKg = bo.reduce((t, p) => t + wt(p), 0);
     const unitOf = new Map(fab.filter((p) => p.markNo).map((p) => [upper(p.markNo!), Number(p.unitWtKg ?? 0)]));
     const qtyOf = new Map(fab.filter((p) => p.markNo).map((p) => [upper(p.markNo!), Number(p.totalQty ?? 0)]));
-    const marks = await orderMarkStages(o.id).catch(() => [] as MarkStageRow[]);
+    const carded = await orderMarkStages(o.id).catch(() => [] as MarkStageRow[]);
+    const marks = [...carded, ...(u ? await uncardedMarks(o.id, u.id, fab, new Set(carded.map((m) => upper(m.markNo))), overrides, regRoutes) : [])];
     // Part level: kg reached at each production stage; a stage the part does not need = done for that part.
     const partKg = groups.map(([, ops]) => {
       let done = 0;
@@ -1718,6 +1722,46 @@ export async function orderStageProgress(): Promise<OrderProgressRow[]> {
     out.push({ orderId: o.id, poNumber: o.poNumber, client: orderClientLabel(o), deliveryDue: o.deliveryDue ? o.deliveryDue.toISOString().slice(0, 10) : null, bomKg: Math.round(fabKg + boKg), fabKg: Math.round(fabKg), boughtOut: { lines: bo.length, ready: null }, stages, dispatchedKg: Math.round(dispKg), unexecKg: Math.round(unexec), ux, routingUndefinedKg: Math.round(routingUndefinedKg) });
   }
   return out;
+}
+
+/**
+ * BOM marks of an order not on any released card yet, as stage rows with nothing done and their planned route
+ * (plannedRoute: edited > drawing steps > register process route > cutting only), so the unexecuted stage tonnage
+ * counts them (user 05-12-2026).
+ */
+async function uncardedMarks(
+  orderId: number,
+  uploadId: number,
+  fab: { markNo: string | null; totalQty: Prisma.Decimal | null; unitWtKg: Prisma.Decimal | null; sectionKey: string | null; lengthMm: number | null }[],
+  carded: Set<string>,
+  overrides: Map<string, string[]>,
+  regRoutes: Map<string, string[]>,
+): Promise<MarkStageRow[]> {
+  const left = new Map<string, typeof fab>();
+  for (const p of fab) {
+    if (!p.markNo?.trim() || carded.has(upper(p.markNo))) continue;
+    left.set(upper(p.markNo), [...(left.get(upper(p.markNo)) ?? []), p]);
+  }
+  if (!left.size) return [];
+  const info = await markInfos(prisma, orderId, uploadId).catch(() => new Map<string, Awaited<ReturnType<typeof markInfos>> extends Map<string, infer V> ? V : never>());
+  return [...left.entries()].map(([mark, ps]) => {
+    const qty = ps.reduce((t, p) => t + Number(p.totalQty ?? 0), 0);
+    const kg = ps.reduce((t, p) => t + Number(p.totalQty ?? 0) * Number(p.unitWtKg ?? 0), 0);
+    const unit = qty > 0 ? kg / qty : null;
+    const mi = ps.map((p) => info.get(`${mark}|${p.lengthMm}`)).find((x) => x && !x.hold && x.steps.length);
+    const r = plannedRoute({ cutOp: cutStep(ps.find((p) => p.sectionKey)?.sectionKey ?? '').op, edited: overrides.get(`${orderId}|${mark}`), drawingOps: mi?.steps.map((st) => st.op), registerOps: routeFromRegister(regRoutes.get(`${orderId}|${mark}`) ?? []) });
+    const required = Math.floor(qty);
+    return {
+      markNo: ps[0].markNo!.trim(),
+      section: ps[0].sectionKey,
+      required,
+      unitWtKg: unit,
+      routeSource: r.source,
+      route: r.ops.map(stageLabel),
+      stages: r.ops.map((op) => ({ op, label: stageLabel(op), doneNos: 0, doneKg: 0, balanceNos: required, balanceKg: unit === null ? null : required * unit })),
+      cards: [],
+    };
+  });
 }
 
 /** Unmapped ("to be mapped") production entries: count and pieces (red note on the summary). */

@@ -2,6 +2,12 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-05 – Unexecuted orders: tonnage per production stage includes marks not yet on cards
+
+- **Orders in hand → "Unexecuted as on" chart (`/receive`):** the Cutting / Holing / Bending / Welding / Marking rows were empty for orders without released production cards, because only carded marks were counted. Every fabricated BOM mark not yet on a card now counts with its planned route (`plannedRoute` in `src/lib/planning/prodStages.ts`). The route uses the same order as card generation: edited route, else the approved drawing's steps, else the planning register's PROCESS ROUTE, else cutting only. Nothing is counted as done for these marks until production is entered, so each stage shows the total MT still to cut / hole / bend.
+- No DB change.
+- How to test: open Orders in hand on an order with a BOM but no production card. The Cutting row shows the order's full unexecuted MT, and Holing / Bending show the MT of the marks whose drawing or register route has those steps. Click a bar for the order-wise break-up.
+
 ## 2026-12-05 – Supplied-data backfill: production date rule and old-stock fallback
 
 - **Production date (Puja 05-12-2026):** `scripts/backfill_supplied.ts` books a legacy production entry only on the job's recorded actual return date (`productionDateOf` in `src/lib/legacy/supplyBackfill.ts`). It no longer uses the planning date, the dispatch date or today.
