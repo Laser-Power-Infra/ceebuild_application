@@ -325,6 +325,7 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
       L('Tally sales ↔ orders', '/accounts/sales-map', ['Sales not mapped', 'Sales not mapped (Tally sales ↔ orders)']),
       L('Job-work bill check', '/accounts/bill-match', ['Galv / job-work / contractor bills', 'Job-work Bill Check']),
       L('Job-work bills → orders', '/accounts/jw-orders', ['Galvanising bills to orders', 'Galvaniser rate / zinc %', 'Job-work cost per order']),
+      L('Tally delivery notes → orders', '/accounts/dn-orders', ['Delivery notes not in the app', 'Tally delivery notes', 'Delivery note kg difference']),
       L('Tally reconciliation', '/finance/reconciliation'),
       L('Tally party names', '/accounts/party-map'),
     ]),

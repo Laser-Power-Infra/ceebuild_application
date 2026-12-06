@@ -17,6 +17,8 @@
 //    the Tally party = order state).
 //  - A ref saved on the wrong order (another party / another state / the PO no. names another order) is not followed:
 //    it is flagged for Admin (aliasFlags) until an Admin confirms it.
+//  - Fix list 7 (Puja 06-12-2026): every voucher still gets the same-party, same-state orders (PO not after the
+//    invoice) as scored Fix candidates (PARTY_ITEM) – never auto-linked, never "Link best", never an AI auto-link.
 
 import { normRef } from './profit';
 import { billCore, normDocNo } from './docMatch';
@@ -31,7 +33,7 @@ export const SM_RULE_LABEL: Record<SmRule, string> = {
   DISPATCH_REF: 'Dispatch ref = app dispatch (invoice / LR / e-way bill no.)',
   PARTY_QTY_DATE: 'Same party, same kg, app invoice / dispatch within the date window',
   REF_SIBLING: 'Same PO base, another suffix (Tally names a different -00n) – check',
-  PARTY_ITEM: 'Same party, item named in the order',
+  PARTY_ITEM: 'Same party, same state – PO not after the invoice (check)',
 };
 /** Rules that link on their own when they find exactly one order. */
 export const AUTO_RULES: SmRule[] = ['ALIAS', 'ORDER_REF', 'INVOICE_NO', 'DISPATCH_REF', 'PARTY_QTY_DATE'];
@@ -117,6 +119,33 @@ export function aliasProblem(v: Pick<SmVoucher, 'party' | 'state' | 'orderRef'>,
   if (v.state && o.state && stateKey(v.state) && stateKey(o.state) && !sameState(v.state, o.state)) return `saved on PO ${o.po} of ${o.state}; Tally party is in ${v.state}`;
   return null;
 }
+/** Most same-party candidates listed per voucher (the Fix dropdown still lists every same-party order). */
+export const PARTY_CAND_MAX = 15;
+
+/**
+ * Same-party, same-state orders as Fix candidates (Puja 06-12-2026, fix list 7): never auto-linked, only offered.
+ * Excluded: a PO dated after the invoice, an order of another state (both states known), another party, and the
+ * orders in `skip`. Score 0.3 + 0.3 × item-word overlap + 0.1 open order − 0.1 state not known, capped at `cap`
+ * (vouchers with a Tally ref: 0.45, so "Link best" never takes one; without a ref: 0.75).
+ */
+export function partyStateCandidates(v: SmVoucher, orders: SmOrder[], skip: Set<number>, cap: number, max = PARTY_CAND_MAX): SmCandidate[] {
+  if (!v.party) return [];
+  const out: (SmCandidate & { poDate: string })[] = [];
+  for (const o of orders) {
+    if (skip.has(o.id) || !o.parties.some((p) => sameParty(p, v.party))) continue;
+    if (!poNotAfter(o.poDate, v.date)) continue;
+    const known = !!stateKey(v.state) && !!stateKey(o.state);
+    if (known && !sameState(v.state, o.state)) continue;
+    const ov = itemOverlap(v.items, o.items);
+    const score = Math.min(cap, Math.round((0.3 + 0.3 * ov + (o.open ? 0.1 : 0) - (known ? 0 : 0.1)) * 100) / 100);
+    const why = `Same party${known ? ', same state' : ' (state not known)'}${o.poDate ? `, PO of ${o.poDate}` : ''}${ov ? `, items ${Math.round(ov * 100)} % alike` : ''}${o.open ? '' : ', closed order'} – check`;
+    out.push({ orderId: o.id, rule: 'PARTY_ITEM', score, why, poDate: o.poDate ?? '' });
+  }
+  // Best score first, then the PO closest before the invoice.
+  out.sort((a, b) => b.score - a.score || b.poDate.localeCompare(a.poDate) || b.orderId - a.orderId);
+  return out.slice(0, max).map((c) => ({ orderId: c.orderId, rule: c.rule, score: c.score, why: c.why }));
+}
+
 export interface SmSettings {
   /** ± days between the Tally voucher and the app invoice / dispatch. */
   days: number;
@@ -235,7 +264,17 @@ export function matchSalesVoucher(v: SmVoucher, orders: SmOrder[], docs: SmDoc[]
     // A ref with our SO no. and the client's PO ("PF25Y-00267 / CB-SO/5/2025-26"): the order is the client's PO.
     const client = hasOwnSoRef(v.orderRef) ? clientRefOf(v.orderRef) : String(v.orderRef).trim();
     const vp = refParts(client);
-    return { kind: 'NONE', orderId: null, rule: null, why: `No app order with PO no. "${client ?? v.orderRef}" – create it from Tally`, candidates: [], createRef: vp?.ref ?? (client || null), ...flags };
+    // Same-party, same-state orders are still offered on Fix (Puja 06-12-2026, fix list 7) – never linked on their own.
+    const pc = partyStateCandidates(v, orders, new Set(aliasFlags.map((f) => f.orderId)), 0.45);
+    return {
+      kind: pc.length ? 'SUGGEST' : 'NONE',
+      orderId: null,
+      rule: pc.length ? 'PARTY_ITEM' : null,
+      why: `No app order with PO no. "${client ?? v.orderRef}" – create it from Tally${pc.length ? `, or pick one of ${pc.length} same-party order(s)` : ''}`,
+      candidates: pc,
+      createRef: vp?.ref ?? (client || null),
+      ...flags,
+    };
   }
   return matchNoRef(v, docs, byId, partyOk, one, result, s);
 }
@@ -285,10 +324,12 @@ function matchNoRef(
     }
     for (const id of ids) if (!cands.some((c) => c.orderId === id)) cands.push({ orderId: id, rule: 'PARTY_QTY_DATE', score: 0.8, why: `Same party, same state, same kg within ${s.days} days` });
   }
-  // No guess by party name / item words (Puja 06-12-2026): what is left goes to Fix (FIFO / split / create / no order).
+  // Same-party, same-state orders are offered (scored), never auto-linked (Puja 06-12-2026, fix list 7).
+  const kgIds = new Set(cands.map((c) => c.orderId));
   cands.sort((a, b) => b.score - a.score || b.orderId - a.orderId);
+  cands.push(...partyStateCandidates(v, orders, kgIds, 0.75));
   return cands.length
-    ? { kind: 'SUGGEST', orderId: null, rule: cands[0].rule, why: `${cands.length} possible order(s) – Billing confirms`, candidates: cands, createRef }
+    ? { kind: 'SUGGEST', orderId: null, rule: cands[0].rule, why: kgIds.size ? `${cands.length} possible order(s) – Billing confirms` : `No order with this kg – ${cands.length} same-party, same-state order(s) to check`, candidates: cands, createRef }
     : { kind: 'NONE', orderId: null, rule: null, why: v.party ? (v.state ? 'No order ref in Tally and no same-party, same-state order with this kg – fix by hand' : 'No order ref in Tally and the party state is unknown (no GSTIN) – fix by hand') : 'No party / order ref on the voucher', candidates: [], createRef };
 }
 
@@ -334,10 +375,14 @@ export function refParts(ref: string | null | undefined): { ref: string; base: s
   return { ref: `${m[1]}-${m[2]}`, base: normRef(m[1]), suffix: m[2].padStart(3, '0') };
 }
 
-/** One-tap "Link best": only one candidate, or the top is a strong rule (score ≥ 0.8) at least 0.2 above the next. */
+/** One-tap "Link best": only one candidate, or the top is a strong rule (score ≥ 0.8) at least 0.2 above the next;
+ * never a same-party-only candidate (PARTY_ITEM) or another suffix (REF_SIBLING). */
 export function clearBest(c: SmCandidate[]): SmCandidate | null {
-  if (!c.length) return null;
-  const [a, b] = [...c].sort((x, y) => y.score - x.score);
+  // Same-party-only candidates are listed for Fix, never one-tap, and do not compete with the rules' candidates.
+  const ruled = c.filter((x) => x.rule !== 'PARTY_ITEM');
+  if (!ruled.length) return null;
+  const [a, b] = [...ruled].sort((x, y) => y.score - x.score);
+  // Another suffix is a check candidate: Billing picks it on Fix.
   if (a.rule === 'REF_SIBLING') return null;
   if (!b) return a.score >= 0.5 ? a : null;
   return a.score >= 0.8 && a.score - b.score >= 0.2 ? a : null;

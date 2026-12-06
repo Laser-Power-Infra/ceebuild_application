@@ -12,7 +12,15 @@
  *             (JW_LEGACY_WINDOW_DAYS) with kg close to the billed kg.
  * One order = auto link (recorded); several = Fix with the top candidates; none = Fix ("no order" = repairs, trials,
  * own use – marked by Accounts with a reason).
+ * Fix list 8 (Puja 06-12-2026, back-map every old T06 bill from 01-04-2025): a "–" / NA ref is no ref; rule 3 keeps
+ * only the orders that sent material to this job worker before the bill when any did; a bill without qty still lists
+ * the orders that sent material to the party in the window (Fix candidates, never linked by themselves).
  */
+/** A Tally order ref that is really written ("–", "-", NA, NIL, NONE = no ref). Anything else is a ref, never overridden. */
+export const jwHasRef = (ref: string | null | undefined) => {
+  const s = String(ref ?? '').trim();
+  return !!s && !/^(?:[-–—.\s]+|N\.?\s?A\.?|NIL|NONE|NO)$/i.test(s);
+};
 
 export type JwRule = 'REF' | 'CHALLAN' | 'SALES' | 'RUNNING';
 export const JW_RULE_LABEL: Record<JwRule, string> = {
@@ -111,8 +119,8 @@ function decide(cands: JwCandidate[], rule: JwRule, whyOne: string, whyMany: str
 }
 
 export function matchJwBill(bill: JwBill, moves: JwOrderMove[], sales: JwSale[], o: JwMatchOpts): JwMatch {
-  // 1 Tally order ref – never overridden.
-  if (bill.orderRef && bill.orderRef.trim()) {
+  // 1 Tally order ref – never overridden ("–" / NA = no ref).
+  if (jwHasRef(bill.orderRef) && bill.orderRef) {
     const ids = o.ordersOfRef(bill.orderRef);
     if (ids.length) return decide(ids.map((id) => ({ orderId: id, rule: 'REF', why: `Tally order ref "${bill.orderRef}"`, score: 1 })), 'REF', `Tally order ref "${bill.orderRef}"`, `Tally order ref "${bill.orderRef}" names ${ids.length} orders`);
     return { state: 'UNCLEAR', rule: 'REF', orderId: null, candidates: [], why: `Tally order ref "${bill.orderRef}" is not an app order – book the PO (never a duplicate order) or pick the order`, refNotInApp: bill.orderRef };
@@ -128,9 +136,14 @@ export function matchJwBill(bill: JwBill, moves: JwOrderMove[], sales: JwSale[],
       return decide(cands, 'CHALLAN', cands[0].why, `the bill's challans carry material of ${cands.length} orders`);
     }
   }
+  const d0 = day(bill.date);
+  // Orders that sent material OUT to this job worker in the window before the bill (kg per order).
+  const sentKg = new Map<number, number>();
+  for (const m of moves)
+    if (m.dir === 'OUT' && m.orderIds.length && o.partyOk(m) && day(m.date) <= d0 && day(m.date) >= d0 - o.windowDays)
+      for (const id of m.orderIds) sentKg.set(id, (sentKg.get(id) ?? 0) + m.kg / m.orderIds.length);
   // 3 Sales to the client in the weeks after the bill, similar kg and items.
   if (bill.kg && bill.kg > 0) {
-    const d0 = day(bill.date);
     const by = new Map<number, { kg: number; items: string[] }>();
     for (const s of sales) {
       const d = day(s.date);
@@ -146,7 +159,11 @@ export function matchJwBill(bill: JwBill, moves: JwOrderMove[], sales: JwSale[],
       if (fit < 0.5 || !close(x.kg, bill.kg, o.kgTolPct)) continue;
       cands.push({ orderId, rule: 'SALES', why: `sold ${Math.round(x.kg)} kg within ${o.salesDays} days after the bill (billed ${Math.round(bill.kg)} kg)`, score: 0.6 + 0.4 * (1 - Math.abs(x.kg - bill.kg) / bill.kg), kg: Math.round(x.kg) });
     }
-    if (cands.length) return decide(cands, 'SALES', cands[0].why, `${cands.length} orders sold a similar kg after the bill`);
+    // Back-mapping: an order that sent material to this job worker before the bill comes first (others dropped).
+    const sent = cands.filter((c) => sentKg.has(c.orderId));
+    if (sent.length) for (const c of sent) c.why += ' · material sent to this job worker before the bill';
+    const use = sent.length ? sent : cands;
+    if (use.length) return decide(use, 'SALES', use[0].why, `${use.length} orders sold a similar kg after the bill`);
     // 4 Galvaniser + kg + date window against the orders running then.
     const outs = moves.filter((m) => m.dir === 'OUT' && m.orderIds.length && o.partyOk(m) && day(m.date) <= d0 && day(m.date) >= d0 - o.windowDays);
     const kgBy = new Map<number, number>();
@@ -156,6 +173,11 @@ export function matchJwBill(bill: JwBill, moves: JwOrderMove[], sales: JwSale[],
     // Nearest running orders as hints (never linked by themselves).
     const near = [...kgBy].map(([orderId, kg]) => ({ orderId, rule: 'RUNNING' as const, why: `sent ${Math.round(kg)} kg to the party before the bill (billed ${Math.round(bill.kg!)} kg)`, score: Math.max(0, 0.4 * (1 - Math.abs(kg - bill.kg!) / Math.max(kg, bill.kg!))), kg: Math.round(kg) }));
     if (near.length) return { state: 'UNCLEAR', rule: null, orderId: null, candidates: near.sort((a, b) => b.score - a.score).slice(0, 5), why: 'no order fits the bill kg – nearest running orders of this party listed', refNotInApp: null };
+  }
+  // No qty in the Tally bill: the orders that sent material to the party in the window are listed (never linked).
+  if (!(bill.kg && bill.kg > 0)) {
+    const hint = [...sentKg].filter(([id]) => o.runningAt(id, bill.date)).map(([orderId, kg]) => ({ orderId, rule: 'RUNNING' as const, why: `sent ${Math.round(kg)} kg to the party in the ${o.windowDays} days before the bill (no qty in the Tally bill)`, score: 0.3, kg: Math.round(kg) }));
+    if (hint.length) return { state: 'UNCLEAR', rule: null, orderId: null, candidates: hint.sort((a, b) => (b.kg ?? 0) - (a.kg ?? 0)).slice(0, 5), why: 'no ref or challan, and no qty in the Tally bill – orders that sent material to the party listed', refNotInApp: null };
   }
   return { state: 'NONE', rule: null, orderId: null, candidates: [], why: bill.kg ? 'no ref, challan, sale or running order found' : 'no ref or challan, and no qty in the Tally bill', refNotInApp: null };
 }

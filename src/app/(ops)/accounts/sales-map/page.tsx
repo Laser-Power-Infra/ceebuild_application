@@ -80,6 +80,8 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
               const clear = s === 'PENDING' ? (r.match.kind === 'AUTO' && r.match.orderId ? { orderId: r.match.orderId } : clearBest(r.match.candidates)) : null;
               const fifo = s === 'PENDING' && edit ? await fifoPreview(r, d) : null;
               const nCand = r.match.candidates.length;
+              // Only same-party, same-state orders offered (fix list 7): Billing checks them on Fix, or creates the order.
+              const partyOnly = nCand > 0 && r.match.candidates.every((x) => x.rule === 'PARTY_ITEM');
               const splitOpts = [...r.match.candidates.map((x) => x.orderId), ...d.orders.filter((o) => o.open && r.party && o.parties.some((p) => sameParty(p, r.party))).map((o) => o.id)].filter((v, i, a) => a.indexOf(v) === i).slice(0, 40);
               return (
                 <tr key={r.key}>
@@ -97,7 +99,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                     {s === 'PENDING' ? (
                       <>
                         <Badge tone={r.match.kind === 'AUTO' ? 'blue' : r.match.kind === 'NO_ORDER' ? 'grey' : r.match.kind === 'SUGGEST' ? 'amber' : 'red'}>
-                          {r.match.kind === 'AUTO' ? 'links on the next run' : r.match.kind === 'NO_ORDER' ? 'scrap – no order' : r.match.kind === 'SUGGEST' ? 'best candidate' : 'nothing found'}
+                          {r.match.kind === 'AUTO' ? 'links on the next run' : r.match.kind === 'NO_ORDER' ? 'scrap – no order' : r.match.kind === 'SUGGEST' ? (partyOnly ? 'same-party orders to check' : 'best candidate') : 'nothing found'}
                         </Badge>
                         <div className="text-[11px] text-slate-600">
                           {best ? `PO ${best.po} · ${best.client}${bal.get(best.id) ? ` · balance ${kg(bal.get(best.id)!)} kg` : ''} – ` : ''}
@@ -134,7 +136,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                                 </button>
                               </AForm>
                             )}
-                            {(r.match.kind === 'NONE' || r.match.createRef) && r.party && (
+                            {(r.match.kind === 'NONE' || r.match.createRef || partyOnly) && r.party && (
                               <Link href={`${BACK}/create?k=${encodeURIComponent(r.key)}`} className={`${btn} border-blue-600 text-blue-700`}>
                                 {r.match.ownSo ? 'Create order from Tally (type the client PO no.)' : `Create order ${r.match.createRef ?? r.orderRef ?? ''} from Tally`}
                               </Link>

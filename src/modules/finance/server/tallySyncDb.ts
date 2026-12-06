@@ -67,5 +67,10 @@ export async function loadFromTallySyncDb(opts: { apply: boolean; only?: Set<str
 export async function tallySyncLoadJob() {
   if (!tallySyncDbConfigured()) return { skipped: 'TALLY_SYNC_DB_URL not set' };
   const r = await loadFromTallySyncDb({ apply: true, byName: 'job: tally-sync-load' });
-  return { syncDate: r.syncDate, inserted: r.reports.reduce((t, x) => t + (x.inserted ?? 0), 0), updated: r.reports.reduce((t, x) => t + (x.updated ?? 0), 0), empty: r.reports.filter((x) => x.note !== 'loaded').map((x) => `${x.code} ${x.note}`) };
+  // After the load (fix list 6 / 10): sales map (rules only, saved links kept), then receipts -> orders = app collections.
+  const { N8N_USER } = await import('@/lib/n8n');
+  const u = { ...N8N_USER, username: 'scheduler', name: 'job: tally-sync-load' };
+  const sales = await (await import('./salesOrderMap')).runSalesOrderAutoLink(u, { ai: false }).catch((e) => ({ error: String(e) }));
+  const receipts = await (await import('./receiptMap')).runReceiptAutoLink(u).catch((e) => ({ error: String(e) }));
+  return { sales, receipts, syncDate: r.syncDate, inserted: r.reports.reduce((t, x) => t + (x.inserted ?? 0), 0), updated: r.reports.reduce((t, x) => t + (x.updated ?? 0), 0), empty: r.reports.filter((x) => x.note !== 'loaded').map((x) => `${x.code} ${x.note}`) };
 }

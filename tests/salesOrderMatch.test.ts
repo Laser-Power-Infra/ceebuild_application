@@ -48,13 +48,18 @@ test('invoice no. / dispatch ref / party + kg + date', () => {
   assert.equal(q.kind, 'AUTO');
   assert.equal(q.rule, 'PARTY_QTY_DATE');
   assert.equal(q.orderId, 1);
-  // 3 % off – not the same kg: no guess by party name / items (Puja 06-12-2026)
+  // 3 % off – not the same kg: never auto-linked; the same-party, same-state order is offered on Fix (fix list 7).
   const n = matchSalesVoucher(v({ kg: 1860, date: '2026-11-08' }), orders, docs, idx, S);
-  assert.equal(n.kind, 'NONE');
-  assert.equal(n.candidates.length, 0);
-  // Same party + kg but another state: never matched; state unknown: never matched.
-  assert.equal(matchSalesVoucher(v({ kg: 1805, date: '2026-11-08', state: 'Assam' }), orders, docs, idx, S).kind, 'NONE');
-  assert.equal(matchSalesVoucher(v({ kg: 1805, date: '2026-11-08', state: null }), orders, docs, idx, S).kind, 'NONE');
+  assert.equal(n.kind, 'SUGGEST');
+  assert.deepEqual(n.candidates.map((c) => [c.orderId, c.rule]), [[1, 'PARTY_ITEM']]);
+  // Same party + kg but another state: never the Odisha order – only the Assam order of the party, as a check.
+  const as = matchSalesVoucher(v({ kg: 1805, date: '2026-11-08', state: 'Assam' }), orders, docs, idx, S);
+  assert.notEqual(as.kind, 'AUTO');
+  assert.deepEqual(as.candidates.map((c) => c.orderId), [3]);
+  // State unknown: never auto; the party's orders are offered with a lower score.
+  const un = matchSalesVoucher(v({ kg: 1805, date: '2026-11-08', state: null }), orders, docs, idx, S);
+  assert.notEqual(un.kind, 'AUTO');
+  assert.ok(un.candidates.length && un.candidates.every((c) => c.rule === 'PARTY_ITEM' && /state not known/.test(c.why)));
   // "–" in Tally = no order ref: party + kg applies.
   assert.equal(matchSalesVoucher(v({ kg: 1805, date: '2026-11-08', orderRef: '–' }), orders, docs, idx, S).orderId, 1);
 });
@@ -111,9 +116,10 @@ test('exact Tally ref first: OZ26826-001 / -002 before -003; only -003 = check +
   assert.equal(matchSalesVoucher(v({ party: 'UNIVERSAL MEP', orderRef: 'OZ26826-002' }), os, [], idx, S).orderId, 13);
   const only3 = [os[0]];
   const b = matchSalesVoucher(v({ party: 'UNIVERSAL MEP', orderRef: 'OZ26826-001' }), only3, [], buildRefIndex(only3, []), S);
-  // Puja 06-12-2026: a ref with no such order = create it from Tally; no candidate from another suffix / party.
-  assert.equal(b.kind, 'NONE');
-  assert.equal(b.candidates.length, 0);
+  // Puja 06-12-2026: a ref with no such order = create it from Tally; the same-party order is only a check candidate.
+  assert.notEqual(b.kind, 'AUTO');
+  assert.deepEqual(b.candidates.map((c) => [c.orderId, c.rule]), [[11, 'PARTY_ITEM']]);
+  assert.ok(b.candidates[0].score <= 0.45);
   assert.equal(b.createRef, 'OZ26826-001');
   assert.equal(clearBest(b.candidates), null);
   assert.deepEqual(refParts('PO No. OZ26826/1'), { ref: 'OZ26826-1', base: 'OZ26826', suffix: '001' });
@@ -136,15 +142,18 @@ test('order ref rule (Puja 06-12-2026): ref links only to its PO; never a party 
   assert.equal(hasOrderRef('NA'), false);
   assert.equal(hasOrderRef('O225Y-00062'), true);
   const idx = buildRefIndex(orders, []);
-  // A ref with no app order: no candidate even though party + kg would fit order 1.
+  // A ref with no app order: never linked by party + kg; the same-party, same-state order is a check candidate only.
   const r = matchSalesVoucher(v({ orderRef: 'ZZ99Y-01234', kg: 1805, date: '2026-11-08' }), orders, docs, idx, S);
-  assert.equal(r.kind, 'NONE');
-  assert.equal(r.candidates.length, 0);
+  assert.notEqual(r.kind, 'AUTO');
+  assert.deepEqual(r.candidates.map((c) => [c.orderId, c.rule]), [[1, 'PARTY_ITEM']]);
   assert.ok(r.createRef);
-  // Ref saved on an order of another party: not followed, flagged.
+  const { clearBest } = await import('../src/lib/finance/salesOrderMatch');
+  assert.equal(clearBest(r.candidates), null);
+  // Ref saved on an order of another party: not followed, flagged; that order is never a candidate.
   const bad = buildRefIndex(orders, [{ key: 'LCCCHELLIGARA', orderId: 2 }]);
   const f = matchSalesVoucher(v({ orderRef: 'LCC CHELLIGARA' }), orders, docs, bad, S);
-  assert.equal(f.kind, 'NONE');
+  assert.notEqual(f.kind, 'AUTO');
+  assert.ok(!f.candidates.some((c) => c.orderId === 2));
   assert.equal(f.aliasFlags?.[0].orderId, 2);
   assert.match(f.aliasFlags![0].why, /another party/);
   // Admin confirmed the saved ref: followed again.
@@ -154,4 +163,59 @@ test('order ref rule (Puja 06-12-2026): ref links only to its PO; never a party 
   const c = matchSalesVoucher(v({ orderRef: 'O225Y-00062' }), orders, docs, clash, S);
   assert.equal(c.orderId, 1);
   assert.equal(c.aliasFlags?.[0].orderId, 3);
+});
+
+test('fix list 7: same-party, same-state POs always offered (scored), never a later PO / other state / other party', async () => {
+  const { clearBest, partyStateCandidates } = await import('../src/lib/finance/salesOrderMatch');
+  const os: SmOrder[] = [
+    { id: 21, po: 'AA25Y-00001', refs: [], parties: ['Laser Power & Infra Limited'], items: ['GI Fabricated structure DTR'], open: true, state: 'Odisha', poDate: '2026-05-01' },
+    { id: 22, po: 'AA25Y-00002', refs: [], parties: ['Laser Power & Infra Limited'], items: ['Stay rod set'], open: false, state: 'Odisha', poDate: '2026-06-01' },
+    { id: 23, po: 'AA25Y-00003', refs: [], parties: ['Laser Power & Infra Limited'], items: ['GI structure'], open: true, state: 'Odisha', poDate: '2026-12-01' },
+    { id: 24, po: 'AA25Y-00004', refs: [], parties: ['Laser Power & Infra Limited'], items: ['GI structure'], open: true, state: 'Assam', poDate: '2026-05-01' },
+    { id: 25, po: 'AA25Y-00005', refs: [], parties: ['LCC Projects'], items: ['GI structure'], open: true, state: 'Odisha', poDate: '2026-05-01' },
+  ];
+  const c = partyStateCandidates(v({ items: ['GI Fabricated structure DTR'] }), os, new Set(), 0.75);
+  // 23 = PO after the invoice, 24 = other state, 25 = other party: never offered.
+  assert.deepEqual(c.map((x) => x.orderId), [21, 22]);
+  assert.ok(c[0].score > c[1].score && c[0].score <= 0.75);
+  // Party candidates never make a one-tap "Link best" and never hide a rule's single candidate.
+  assert.equal(clearBest(c), null);
+  const withRule = [{ orderId: 9, rule: 'PARTY_QTY_DATE' as const, score: 0.8, why: '' }, ...c];
+  assert.equal(clearBest(withRule)?.orderId, 9);
+});
+
+test('fix list 6: a link lost without an Undo is put back; an Undo is never reversed', async () => {
+  const { linksToRestore, parseSalesLinkLog, linkedByHand } = await import('../src/lib/finance/salesLinkRestore');
+  const po = (p: string) => ({ 'A-1': 1, 'B-2': 2 })[p] ?? null;
+  const logs = [
+    { id: 1, recordId: 100, fieldName: 'tl_sales.order', newValue: JSON.stringify({ orderId: 1, by: 'Asmita' }), userName: 'Asmita' },
+    { id: 2, recordId: 200, fieldName: 'tl_sales.order', newValue: JSON.stringify({ orderId: 2, by: 'Auto – x' }), userName: 'n8n' },
+    { id: 3, recordId: 200, fieldName: 'tl_sales.order', newValue: 'UNDONE – voucher open again', userName: 'Puja' },
+    { id: 4, recordId: 300, fieldName: 'tl_sales.order', newValue: JSON.stringify({ orderId: 1, split: [{ po: 'A-1', share: 0.6 }, { po: 'B-2', share: 0.4 }], by: 'FIFO' }), userName: 'Puja' },
+    { id: 5, recordId: 401, fieldName: 'tl_sales.tag', newValue: JSON.stringify([{ orderId: 2, share: 1 }]), userName: 'Tanmoy' },
+    { id: 6, recordId: 500, fieldName: 'tl_sales.order', newValue: JSON.stringify({ orderId: 99, by: 'x' }), userName: 'x' },
+  ];
+  const vs = [
+    { key: 'a', ids: ['100', '101'], linked: false, noOrder: false },
+    { key: 'b', ids: ['200'], linked: false, noOrder: false },
+    { key: 'c', ids: ['300'], linked: false, noOrder: false },
+    { key: 'd', ids: ['400', '401'], linked: false, noOrder: false },
+    { key: 'e', ids: ['500'], linked: false, noOrder: false },
+    { key: 'f', ids: ['600'], linked: true, noOrder: false },
+  ];
+  const r = linksToRestore(logs, vs, (id) => id === 1 || id === 2, po);
+  assert.deepEqual(
+    r.map((x) => [x.key, x.rowIds, x.parts.map((p) => [p.orderId, p.share]), x.by]),
+    [
+      ['a', ['100', '101'], [[1, 1]], 'Asmita'],
+      ['c', ['300'], [[1, 0.6], [2, 0.4]], 'FIFO'],
+      ['d', ['401'], [[2, 1]], 'Tanmoy'],
+    ],
+  );
+  // Already linked again / marked no order: nothing to do (idempotent).
+  assert.equal(linksToRestore(logs, vs.map((x) => ({ ...x, linked: true })), () => true, po).length, 0);
+  assert.equal(parseSalesLinkLog({ id: 9, recordId: 1, fieldName: 'tl_sales.order', newValue: 'not json', userName: null }, po), null);
+  assert.equal(linkedByHand('Asmita'), true);
+  assert.equal(linkedByHand('Auto – Tally order ref'), false);
+  assert.equal(linkedByHand('Rule – Order ref = PO'), false);
 });

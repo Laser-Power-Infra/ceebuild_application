@@ -74,7 +74,7 @@ export async function loadJwoData(): Promise<JwoData> {
       SELECT guid, line_no, voucher_date, party_name, voucher_no, order_ref,
         coalesce(weight_kg, CASE WHEN upper(coalesce(uom, '')) LIKE 'KG%' THEN qty WHEN upper(coalesce(uom, '')) IN ('MT', 'TON', 'TONNE') THEN qty * 1000 END)::float AS kg
       FROM tl_delivery_note`), []),
-    prisma.tlSales.findMany({ select: { id: true, voucherDate: true, itemName: true, qty: true, uom: true, voucherType: true } }).catch(() => []),
+    prisma.tlSales.findMany({ select: { id: true, guid: true, voucherDate: true, itemName: true, qty: true, uom: true, voucherType: true, orderRef: true } }).catch(() => []),
     prisma.tlOrderLink.findMany({ where: { tlTable: 'tl_sales' } }),
   ]);
 
@@ -119,13 +119,25 @@ export async function loadJwoData(): Promise<JwoData> {
   const saleById = new Map(sales.map((x) => [String(x.id), x]));
   const jwSales: JwSale[] = [];
   const lastSale = new Map<number, string>();
-  for (const l of saleLinks) {
-    const x = saleById.get(String(l.tlRowId));
-    if (!x || /credit/i.test(x.voucherType ?? '')) continue;
+  const addSale = (x: (typeof sales)[number], orderId: number, share: number) => {
+    if (/credit/i.test(x.voucherType ?? '')) return;
     const kg = kgOfQty(x.qty == null ? null : Number(x.qty), x.uom);
     const date = ymd(x.voucherDate)!;
-    if (date > (lastSale.get(l.orderId) ?? '')) lastSale.set(l.orderId, date);
-    if (kg) jwSales.push({ orderId: l.orderId, date, kg: kg * Number(l.share ?? 1), items: x.itemName ? [x.itemName] : [] });
+    if (date > (lastSale.get(orderId) ?? '')) lastSale.set(orderId, date);
+    if (kg) jwSales.push({ orderId, date, kg: kg * share, items: x.itemName ? [x.itemName] : [] });
+  };
+  const linkedSale = new Set<string>();
+  for (const l of saleLinks) {
+    const x = saleById.get(String(l.tlRowId));
+    if (!x) continue;
+    linkedSale.add(String(l.tlRowId));
+    addSale(x, l.orderId, Number(l.share ?? 1));
+  }
+  // Sales not on the sales map yet: their own Tally order ref, when it names exactly one order (fix list 8).
+  for (const x of sales) {
+    if (linkedSale.has(String(x.id)) || !x.orderRef) continue;
+    const ids = ordersOfRef(x.orderRef);
+    if (ids.length === 1) addSale(x, ids[0], 1);
   }
   const runningAt = (orderId: number, date: string) => {
     const o = orderMap.get(orderId);
