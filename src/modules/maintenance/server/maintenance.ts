@@ -1,0 +1,276 @@
+import 'server-only';
+import fs from 'node:fs';
+import path from 'node:path';
+import { Client } from 'pg';
+import { prisma } from '@/lib/prisma';
+import { UserError } from '@/lib/actionResult';
+import type { AuthUser } from '@/lib/auth/server';
+import { reportBuffer, type JobCtx, type JobReport } from './jobTypes';
+import { PBI_FILES, runPbiImport } from './jobPbi';
+import { runLegacyIndents } from './jobLegacyIndents';
+import { runSuppliedBackfill } from './jobBackfill';
+
+/**
+ * Admin maintenance (Puja 06-12-2026: "maintenance page bana do"): pending DB migrations and the legacy data jobs run
+ * from the app (it already holds the DB connection), with an in-DB table backup before every apply and an Undo per
+ * run. Tables are created here on first use (the page has to work before any migration). Every step is in edit_logs.
+ */
+
+/** First migration not yet on the server when the page was built (06-12-2026); older ones were applied by hand. */
+export const MAINT_FROM_MIGRATION = '20261207210000';
+const MIGRATIONS_DIR = () => path.join(process.cwd(), 'prisma', 'migrations');
+
+export const JOBS = {
+  PBI: { label: 'Power BI legacy files (progress / PO / indent) + old work entries', files: Object.values(PBI_FILES), run: runPbiImport, tag: 'pbi-0612' },
+  LEGACY_INDENTS: { label: 'Old indents of closed contracts with a sale (LEGACY)', files: [] as string[], run: runLegacyIndents, tag: 'legacy-indents' },
+  SUPPLIED_BACKFILL: { label: 'Supplied backfill (backward production entries, no scrap)', files: [] as string[], run: runSuppliedBackfill, tag: 'supplied-backfill' },
+} as const;
+export type JobKey = keyof typeof JOBS;
+export const JOB_KEYS = Object.keys(JOBS) as JobKey[];
+
+/** Tables an apply can change (copied before the run; Undo restores changed register lines from the copy). */
+const BACKUP_TABLES = ['register_lines', 'register_planning_lots', 'production_entries', 'rm_indents', 'rm_indent_lines'];
+
+async function withPg<T>(fn: (c: Client) => Promise<T>): Promise<T> {
+  const c = new Client({ connectionString: process.env.DATABASE_URL, connectionTimeoutMillis: 10_000 });
+  await c.connect();
+  try {
+    return await fn(c);
+  } finally {
+    await c.end().catch(() => undefined);
+  }
+}
+
+let ensured = false;
+export async function ensureMaintTables() {
+  if (ensured) return;
+  await withPg((c) =>
+    c.query(`
+      CREATE TABLE IF NOT EXISTS app_maintenance_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now(), applied_by text, how text);
+      CREATE TABLE IF NOT EXISTS app_maintenance_files (name text PRIMARY KEY, bytes bytea NOT NULL, size int NOT NULL, uploaded_at timestamptz NOT NULL DEFAULT now(), uploaded_by text);
+      CREATE TABLE IF NOT EXISTS app_maintenance_runs (
+        id serial PRIMARY KEY, job text NOT NULL, mode text NOT NULL, status text NOT NULL, run_user text, by_name text,
+        started_at timestamptz NOT NULL DEFAULT now(), finished_at timestamptz, summary jsonb, error text, report bytea,
+        backup_tables text[] NOT NULL DEFAULT '{}', undone_at timestamptz, undone_by text, undo_note text, params jsonb);`),
+  );
+  ensured = true;
+}
+
+async function log(user: AuthUser, field: string, oldValue: string | null, newValue: unknown) {
+  await prisma.editLog.create({ data: { tableName: 'app_maintenance', recordId: 0, fieldName: field.slice(0, 100), oldValue, newValue: JSON.stringify(newValue).slice(0, 4000), userId: user.id, userName: user.name } });
+}
+
+// ------------------------------------------------------------------ migrations
+export interface MigrationRow {
+  name: string;
+  state: 'APPLIED' | 'PENDING';
+  how: string | null;
+  at: string | null;
+}
+
+export async function listMigrations(): Promise<MigrationRow[]> {
+  await ensureMaintTables();
+  const dir = MIGRATIONS_DIR();
+  const names = fs.existsSync(dir) ? fs.readdirSync(dir).filter((n) => n >= MAINT_FROM_MIGRATION && fs.existsSync(path.join(dir, n, 'migration.sql'))).sort() : [];
+  return withPg(async (c) => {
+    const mine = new Map((await c.query<{ name: string; applied_at: Date; how: string | null; applied_by: string | null }>('SELECT name, applied_at, how, applied_by FROM app_maintenance_migrations')).rows.map((r) => [r.name, r]));
+    const prismaDone = new Set<string>(
+      (await c.query<{ migration_name: string }>('SELECT migration_name FROM _prisma_migrations WHERE finished_at IS NOT NULL').catch(() => ({ rows: [] as { migration_name: string }[] }))).rows.map((r) => r.migration_name),
+    );
+    return names.map((name) => {
+      const m = mine.get(name);
+      if (m) return { name, state: 'APPLIED' as const, how: `${m.how ?? 'applied'} by ${m.applied_by ?? '–'}`, at: m.applied_at.toISOString() };
+      if (prismaDone.has(name)) return { name, state: 'APPLIED' as const, how: 'prisma migrate', at: null };
+      return { name, state: 'PENDING' as const, how: null, at: null };
+    });
+  });
+}
+
+/** Applies one migration in a transaction (all are additive, IF NOT EXISTS / ON CONFLICT – safe to repeat). */
+export async function applyMigration(name: string, user: AuthUser): Promise<string> {
+  await ensureMaintTables();
+  if (!/^\d{14}_[a-z0-9_]+$/.test(name) || name < MAINT_FROM_MIGRATION) throw new UserError('Unknown migration.');
+  const file = path.join(MIGRATIONS_DIR(), name, 'migration.sql');
+  if (!fs.existsSync(file)) throw new UserError(`Migration file not found: ${name}`);
+  const sqlText = fs.readFileSync(file, 'utf8');
+  await withPg(async (c) => {
+    await c.query('BEGIN');
+    try {
+      await c.query(sqlText);
+      await c.query(`INSERT INTO app_maintenance_migrations (name, applied_by, how) VALUES ($1, $2, 'Maintenance page') ON CONFLICT (name) DO UPDATE SET applied_at = now(), applied_by = EXCLUDED.applied_by, how = EXCLUDED.how`, [name, user.name]);
+      await c.query('COMMIT');
+    } catch (e) {
+      await c.query('ROLLBACK').catch(() => undefined);
+      throw new UserError(`Migration ${name} failed and was rolled back: ${(e as Error).message}`);
+    }
+  });
+  await log(user, `migration ${name}`, null, { applied: name });
+  return `Migration ${name} applied.`;
+}
+
+/** Records a migration already applied by hand (nothing is run). */
+export async function markMigrationApplied(name: string, user: AuthUser): Promise<string> {
+  await ensureMaintTables();
+  if (!/^\d{14}_[a-z0-9_]+$/.test(name)) throw new UserError('Unknown migration.');
+  await withPg((c) => c.query(`INSERT INTO app_maintenance_migrations (name, applied_by, how) VALUES ($1, $2, 'marked as applied by hand') ON CONFLICT (name) DO NOTHING`, [name, user.name]));
+  await log(user, `migration ${name}`, null, { markedApplied: name });
+  return `${name} marked as applied.`;
+}
+
+// ------------------------------------------------------------------ input files
+export const MAX_FILE_BYTES = 20 * 1024 * 1024;
+export const ALL_FILES: string[] = [...new Set(JOB_KEYS.flatMap((k) => [...JOBS[k].files]))];
+
+export async function saveMaintFile(name: string, bytes: Buffer, user: AuthUser): Promise<string> {
+  await ensureMaintTables();
+  if (!ALL_FILES.includes(name)) throw new UserError(`Unexpected file name: ${name}. Expected one of ${ALL_FILES.join(', ')}.`);
+  if (!bytes.length || bytes.length > MAX_FILE_BYTES) throw new UserError(`${name}: empty or larger than 20 MB.`);
+  await withPg((c) => c.query(`INSERT INTO app_maintenance_files (name, bytes, size, uploaded_by) VALUES ($1, $2, $3, $4) ON CONFLICT (name) DO UPDATE SET bytes = EXCLUDED.bytes, size = EXCLUDED.size, uploaded_at = now(), uploaded_by = EXCLUDED.uploaded_by`, [name, bytes, bytes.length, user.name]));
+  await log(user, `file ${name}`, null, { uploaded: name, bytes: bytes.length });
+  return `${name} uploaded (${Math.round(bytes.length / 1024)} KB).`;
+}
+
+export async function listMaintFiles(): Promise<{ name: string; size: number; at: string; by: string | null }[]> {
+  await ensureMaintTables();
+  return withPg(async (c) => (await c.query<{ name: string; size: number; uploaded_at: Date; uploaded_by: string | null }>('SELECT name, size, uploaded_at, uploaded_by FROM app_maintenance_files ORDER BY name')).rows.map((r) => ({ name: r.name, size: r.size, at: r.uploaded_at.toISOString(), by: r.uploaded_by })));
+}
+
+async function loadFiles(names: readonly string[]): Promise<Record<string, Buffer>> {
+  if (!names.length) return {};
+  return withPg(async (c) => {
+    const rows = (await c.query<{ name: string; bytes: Buffer }>('SELECT name, bytes FROM app_maintenance_files WHERE name = ANY($1)', [names])).rows;
+    const out: Record<string, Buffer> = {};
+    for (const r of rows) out[r.name] = r.bytes;
+    const missing = names.filter((n) => !out[n]);
+    if (missing.length) throw new UserError(`Upload first: ${missing.join(', ')}`);
+    return out;
+  });
+}
+
+// ------------------------------------------------------------------ runs
+export interface RunRow {
+  id: number;
+  job: JobKey;
+  mode: 'DRY' | 'APPLY';
+  status: 'RUNNING' | 'OK' | 'FAILED';
+  byName: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+  summary: Record<string, unknown>[] | null;
+  error: string | null;
+  hasReport: boolean;
+  backupTables: string[];
+  undoneAt: string | null;
+  undoNote: string | null;
+}
+
+export async function listRuns(limit = 30): Promise<RunRow[]> {
+  await ensureMaintTables();
+  return withPg(async (c) =>
+    (
+      await c.query(
+        `SELECT id, job, mode, status, by_name, started_at, finished_at, summary, error, report IS NOT NULL AS has_report, backup_tables, undone_at, undo_note FROM app_maintenance_runs ORDER BY id DESC LIMIT $1`,
+        [limit],
+      )
+    ).rows.map((r) => ({
+      id: r.id, job: r.job, mode: r.mode, status: r.status, byName: r.by_name, startedAt: r.started_at.toISOString(), finishedAt: r.finished_at?.toISOString() ?? null,
+      summary: r.summary, error: r.error, hasReport: r.has_report, backupTables: r.backup_tables ?? [], undoneAt: r.undone_at?.toISOString() ?? null, undoNote: r.undo_note,
+    })),
+  );
+}
+
+export async function runReport(id: number): Promise<{ name: string; bytes: Buffer } | null> {
+  await ensureMaintTables();
+  return withPg(async (c) => {
+    const r = (await c.query<{ job: string; mode: string; started_at: Date; report: Buffer | null }>('SELECT job, mode, started_at, report FROM app_maintenance_runs WHERE id = $1', [id])).rows[0];
+    if (!r?.report) return null;
+    return { name: `maintenance-${id}-${r.job.toLowerCase()}-${r.mode.toLowerCase()}-${r.started_at.toISOString().slice(0, 10)}.xlsx`, bytes: r.report };
+  });
+}
+
+/** Starts a job in the background (one at a time); the page shows its status. Apply copies the tables first. */
+export async function startJob(job: JobKey, mode: 'DRY' | 'APPLY', user: AuthUser, from?: string | null): Promise<string> {
+  await ensureMaintTables();
+  const def = JOBS[job];
+  if (!def) throw new UserError('Unknown job.');
+  const files = await loadFiles(def.files);
+  const id = await withPg(async (c) => {
+    const busy = (await c.query(`SELECT id FROM app_maintenance_runs WHERE status = 'RUNNING' AND started_at > now() - interval '3 hours'`)).rows[0];
+    if (busy) throw new UserError(`Run #${busy.id} is still running – wait for it to finish.`);
+    return (await c.query<{ id: number }>(`INSERT INTO app_maintenance_runs (job, mode, status, by_name, params) VALUES ($1, $2, 'RUNNING', $3, $4) RETURNING id`, [job, mode, user.name, { from: from ?? null }])).rows[0].id;
+  });
+  const runUser = mode === 'APPLY' ? { id: user.id, name: `system:maint#${id} ${def.tag} (${user.name})` } : null;
+  await log(user, `run #${id} ${job} ${mode}`, null, { job, mode });
+  void (async () => {
+    try {
+      const backups: string[] = [];
+      if (mode === 'APPLY') {
+        await withPg(async (c) => {
+          await c.query('UPDATE app_maintenance_runs SET run_user = $2 WHERE id = $1', [id, runUser!.name]);
+          for (const t of BACKUP_TABLES) {
+            const bk = `bk_maint${id}_${t}`;
+            await c.query(`CREATE TABLE IF NOT EXISTS ${bk} AS SELECT * FROM ${t}`);
+            backups.push(bk);
+          }
+          await c.query('UPDATE app_maintenance_runs SET backup_tables = $2 WHERE id = $1', [id, backups]);
+        });
+      }
+      const ctx: JobCtx = { apply: mode === 'APPLY', user: runUser, files, from: from ?? undefined };
+      const report: JobReport = await def.run(ctx);
+      await withPg((c) => c.query(`UPDATE app_maintenance_runs SET status = 'OK', finished_at = now(), summary = $2, report = $3 WHERE id = $1`, [id, JSON.stringify(report.Summary ?? []), reportBuffer(report)]));
+    } catch (e) {
+      console.error(`[maintenance] run #${id} failed:`, e);
+      await withPg((c) => c.query(`UPDATE app_maintenance_runs SET status = 'FAILED', finished_at = now(), error = $2 WHERE id = $1`, [id, String((e as Error)?.message ?? e).slice(0, 4000)])).catch(() => undefined);
+    }
+  })();
+  return `Run #${id} started (${def.label}, ${mode === 'APPLY' ? 'APPLY' : 'dry run'}). Refresh to see the result.`;
+}
+
+/** Undo of an apply run: rows made by the run are deleted, register lines it completed are restored from its copy. */
+export async function undoRun(id: number, user: AuthUser): Promise<string> {
+  await ensureMaintTables();
+  const note = await withPg(async (c) => {
+    const r = (await c.query(`SELECT job, mode, status, run_user, started_at, backup_tables, undone_at FROM app_maintenance_runs WHERE id = $1`, [id])).rows[0];
+    if (!r) throw new UserError('Run not found.');
+    if (r.mode !== 'APPLY') throw new UserError('Only an apply run can be undone.');
+    if (r.status === 'RUNNING') throw new UserError('The run is still running.');
+    if (r.undone_at) throw new UserError('This run was already undone.');
+    if (!r.run_user) throw new UserError('The run made no changes (it failed before starting).');
+    const bk = (t: string) => (r.backup_tables as string[]).find((x) => x === `bk_maint${id}_${t}`);
+    const done: string[] = [];
+    await c.query('BEGIN');
+    try {
+      const pe = await c.query('DELETE FROM production_entries WHERE created_by_name = $1', [r.run_user]);
+      done.push(`${pe.rowCount} production entries deleted`);
+      const ind = await c.query('DELETE FROM rm_indents WHERE created_by_name = $1', [r.run_user]);
+      done.push(`${ind.rowCount} indents (with their lines) deleted`);
+      const hasLink = (await c.query(`SELECT 1 FROM information_schema.columns WHERE table_name = 'register_lines' AND column_name = 'app_indent_line_id'`)).rowCount;
+      if (hasLink) {
+        const ul = await c.query('UPDATE register_lines SET app_indent_line_id = NULL WHERE app_indent_line_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM rm_indent_lines l WHERE l.id = register_lines.app_indent_line_id)');
+        done.push(`${ul.rowCount} register links cleared`);
+      }
+      const bl = bk('register_lines');
+      if (r.job === 'PBI' && bl) {
+        const nl = await c.query(`DELETE FROM register_lines WHERE source = 'PBI_0612' AND NOT EXISTS (SELECT 1 FROM ${bl} b WHERE b.id = register_lines.id)`);
+        done.push(`${nl.rowCount} new register lines deleted`);
+        const bp = bk('register_planning_lots');
+        if (bp) {
+          const lots = await c.query(`DELETE FROM register_planning_lots WHERE source = 'PBI_0612' AND NOT EXISTS (SELECT 1 FROM ${bp} b WHERE b.id = register_planning_lots.id)`);
+          done.push(`${lots.rowCount} new planning lots deleted`);
+        }
+        const cols = ['rm_order_qty', 'rm_order_length_mm', 'rm_received_qty', 'job_allocated_date', 'job_actual_return_date', 'drawing_url', 'indent_kind', 'indent_no', 'indent_note', 'process_done', 'job_work', 'flags', 'corrected_at', 'correction'];
+        const rs = await c.query(`UPDATE register_lines r SET ${cols.map((x) => `${x} = b.${x}`).join(', ')} FROM ${bl} b WHERE r.id = b.id AND r.corrected_at IS DISTINCT FROM b.corrected_at AND r.corrected_at >= $1`, [r.started_at]);
+        done.push(`${rs.rowCount} completed register lines restored`);
+      }
+      const n = `${done.join('; ')}. Not undone: legacy store rows (append-only), supplied_trace / legacy_corrections (rebuilt on the next run), edit_logs (audit).`;
+      await c.query(`UPDATE app_maintenance_runs SET undone_at = now(), undone_by = $2, undo_note = $3 WHERE id = $1`, [id, user.name, n]);
+      await c.query('COMMIT');
+      return n;
+    } catch (e) {
+      await c.query('ROLLBACK').catch(() => undefined);
+      throw new UserError(`Undo failed and was rolled back: ${(e as Error).message}`);
+    }
+  });
+  await log(user, `undo run #${id}`, null, { undone: id, note });
+  return `Run #${id} undone: ${note}`;
+}

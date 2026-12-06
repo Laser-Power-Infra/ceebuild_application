@@ -2,6 +2,32 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 06-12-2026 – Admin Maintenance page: migrations and legacy jobs from the app
+
+- **New screen** `/admin/maintenance` (Admin only; menu Admin > Data imports > Maintenance). The server DB cannot be reached from outside, so these steps now run from the app.
+  1. **Migrations** from 20261207210000 are listed as applied / pending.
+     - "Apply" runs one migration in a transaction (in order). "Mark applied" records one that was already applied by hand.
+     - Both are recorded in `app_maintenance_migrations`.
+  2. **Input files**: the 3 Power BI exports are uploaded and kept in `app_maintenance_files`.
+  3. **Jobs**: Power BI legacy files, old indents of closed contracts, supplied backfill.
+     - Dry run gives a report (xlsx).
+     - Apply needs the "checked the report" tick and copies `register_lines`, `register_planning_lots`, `production_entries`, `rm_indents` and `rm_indent_lines` to `bk_maint<run>_…` first.
+     - Runs go in the background, one at a time; the page refreshes itself while a run is going on.
+  4. **Undo** per apply run:
+     - deletes the production entries and indents the run made (`created_by_name = system:maint#<run> …`), new Power BI register lines and lots;
+     - restores the register lines it completed from the copy.
+     - Legacy store rows, `supplied_trace` and `edit_logs` stay.
+- The tables are created by the page itself on first use. Every action is in `edit_logs` (table `app_maintenance`).
+- The job logic moved to `src/modules/maintenance/server/job*.ts`. The scripts (`m14_import_pbi_0612.ts`, `legacy_indents_closed.ts`, `backfill_supplied.ts`) are thin wrappers (`scripts/_jobcli.ts`) and work as before.
+- **How to test:**
+  1. Log in as Admin and open `/admin/maintenance`.
+  2. Apply the pending migrations.
+  3. Upload the 3 files.
+  4. Run the dry run of each job and download its report.
+  5. Apply.
+  6. Run the dry run again: it must show 0 new.
+  7. Undo one run and check the summary.
+
 ## 06-12-2026 – Supplied backfill follows the old-work rule (no scrap, legacy labour)
 
 - `scripts/backfill_supplied.ts` now dates backward production entries with `backfillDateOf` (`src/lib/legacy/supplyBackfill.ts`):

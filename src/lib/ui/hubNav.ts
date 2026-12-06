@@ -245,6 +245,7 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
     { en: 'Data imports', hi: 'डेटा इम्पोर्ट', kids: [
       { en: 'Tally data (imports)', hi: 'टैली डेटा', href: '/finance/tally' },
       { en: 'Tally coverage', hi: 'टैली कवरेज', href: '/finance/tally-coverage' },
+      { en: 'Maintenance (migrations & legacy jobs)', hi: 'मेंटेनेंस (DB)', href: '/admin/maintenance' },
     ] },
     { en: 'Audit trail', hi: 'ऑडिट', href: '/admin/audit' },
     { en: 'Ask Ceebuild (admin)', hi: 'Ask Ceebuild', href: '/admin/assistant' },
