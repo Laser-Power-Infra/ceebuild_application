@@ -30,7 +30,10 @@ import {
   docsAskedByLc,
   lcBalance,
   lcDispatchProblems,
+  looksLikeLc,
+  normName,
   normaliseLcRead,
+  ordersNamedIn,
   presentationDeadline,
   ruleDiscrepancies,
   shouldBeDue,
@@ -293,6 +296,84 @@ export async function uploadLc(f: Form, user: AuthUser) {
   }
   await syncLcInstrument(lcId, user);
   return lcId;
+}
+
+// ================================================================== LC copy from mail (Puja 06-12-2026)
+/**
+ * "LC copy AI auto read krega mail se and build in krega": n8n posts each attachment of an LC mail. First step is
+ * always the AI read (once per file – cached by hash; the same file again is skipped). Not an LC = skipped, nothing
+ * stored. Same LC no. already in the list = the copy is attached there (only empty fields filled); else a new LC.
+ * The order is taken from the PO no. / saved order ref named in the mail subject or the LC text (one order only).
+ * The LC stays unconfirmed until Accounts checks it against the copy – the manual upload on the LC screen stays as
+ * the alternate way.
+ */
+export async function ingestLcMail(o: { name: string; bytes: Buffer; mimeType: string | null; subject: string | null; from: string | null; mailDate: string | null; mailId: string | null }, user: AuthUser) {
+  if (!o.bytes.length) throw new UserError('Empty file.');
+  if (o.bytes.length > 20 * 1024 * 1024) throw new UserError('File is over 20 MB.');
+  const hash = sha256(o.bytes);
+  const dup = await prisma.accLc.findFirst({ where: { fileHash: hash, deletedAt: null }, select: { id: true } });
+  if (dup) return { status: 'DUPLICATE_FILE' as const, lcId: dup.id, note: 'Same LC copy already in the list – skipped.' };
+  const mime = geminiMimeOf(o.name);
+  if (!mime) return { status: 'SKIPPED' as const, lcId: null, note: `${o.name}: not a PDF / image – not read.` };
+  const mailRef = `mail "${(o.subject ?? '').slice(0, 150)}"${o.from ? ` from ${o.from.slice(0, 120)}` : ''}${o.mailDate ? ` (${o.mailDate.slice(0, 10)})` : ''}`;
+  let read: ReturnType<typeof normaliseLcRead> | null = null;
+  let aiStatus = 'MANUAL';
+  let aiNote: string;
+  if (!geminiConfigured()) aiNote = `From ${mailRef}: AI is not set up – enter the terms by hand.`;
+  else {
+    try {
+      const r = await accountsAiJson<Record<string, unknown>>({ purpose: 'LC_READ', hash, files: [{ mimeType: mime, data: o.bytes, name: o.name }], prompt: LC_PROMPT, schema: LC_SCHEMA });
+      read = normaliseLcRead(r.data);
+      aiStatus = r.cached ? 'CACHED' : 'READ';
+      aiNote = `From ${mailRef}: read automatically by ${r.cached ? 'the cached AI answer' : (r.model ?? 'AI')} – check every value against the LC copy and confirm.`;
+    } catch (e) {
+      aiStatus = 'FAILED';
+      aiNote = `From ${mailRef}: AI could not read the copy (${(e as Error).message.slice(0, 200)}) – enter the terms by hand.`;
+    }
+  }
+  if (aiStatus !== 'FAILED' && read && !looksLikeLc(read)) return { status: 'NOT_LC' as const, lcId: null, note: `${o.name}: AI found no LC no. / amount + expiry – not an LC copy, nothing stored.` };
+
+  // Order: PO no. / saved order ref named in the subject or the LC text (one order only).
+  const [orders, aliases] = await Promise.all([
+    prisma.order.findMany({ where: { cancelStatus: null }, select: { id: true, poNumber: true } }),
+    prisma.$queryRaw<{ order_id: number; alias: string }[]>(Prisma.sql`SELECT order_id, alias FROM order_ref_aliases`).catch(() => [] as { order_id: number; alias: string }[]),
+  ]);
+  const refs = new Map<number, (string | null)[]>(orders.map((x) => [x.id, [x.poNumber]]));
+  for (const a of aliases) refs.get(a.order_id)?.push(a.alias);
+  const text = [o.subject, read?.applicant, read?.beneficiary, read?.specialClauses, ...(read?.documentsRequired ?? [])].filter(Boolean).join(' \n ');
+  const named = ordersNamedIn(text, [...refs].map(([id, r]) => ({ id, refs: r })));
+  const orderId = named.length === 1 ? named[0] : null;
+  const orderNote = named.length === 1 ? '' : named.length ? ` Several orders named (${named.length}) – pick the PO.` : ' No PO no. found in the mail / LC – pick the PO.';
+
+  const file = new File([new Uint8Array(o.bytes)], o.name, { type: o.mimeType ?? mime });
+  const st = await store('accounts/lc', file);
+  const fill = {
+    lcNo: read?.lcNo ?? null, issuingBank: read?.issuingBank ?? null, advisingBank: read?.advisingBank ?? null,
+    amount: read?.amount ?? null, tolerancePct: read?.tolerancePct ?? null, expiryDate: asD(read?.expiryDate), lastShipmentDate: asD(read?.lastShipmentDate),
+    presentationDays: read?.presentationDays ?? null, usanceDays: read?.usanceDays ?? null, partialShipment: read?.partialShipment ?? null,
+    beneficiaryText: read?.beneficiary ?? null, applicantText: read?.applicant ?? null, specialClauses: read?.specialClauses ?? null,
+  };
+  const fileData = { fileKey: st.key, fileName: o.name, fileHash: hash, aiStatus, aiRead: read ? (read as unknown as Prisma.InputJsonValue) : Prisma.JsonNull, aiNote: `${aiNote}${orderNote}`.slice(0, 2000), updatedAt: new Date() };
+  const same = fill.lcNo ? (await prisma.accLc.findMany({ where: { deletedAt: null, lcNo: { not: null } } })).find((x) => normName(x.lcNo) === normName(fill.lcNo)) : undefined;
+  let lcId: number;
+  let status: 'CREATED' | 'UPDATED';
+  if (same) {
+    const patch: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(fill)) if (v !== null && (same as unknown as Record<string, unknown>)[k] === null) patch[k] = v;
+    if (read?.documentsRequired?.length && !(same.documentsRequired as unknown[]).length) patch.documentsRequired = read.documentsRequired;
+    if (!same.orderId && orderId) patch.orderId = orderId;
+    await prisma.accLc.update({ where: { id: same.id }, data: { ...fileData, ...patch } });
+    await logEdit('acc_lcs', same.id, 'LC_COPY (mail)', { fileKey: same.fileKey }, { fileKey: st.key, aiStatus, filled: Object.keys(patch), mail: mailRef, mailId: o.mailId }, user);
+    lcId = same.id;
+    status = 'UPDATED';
+  } else {
+    const r = await prisma.accLc.create({ data: { ...fill, documentsRequired: read?.documentsRequired ?? [], orderId, ...fileData, createdByName: user.name } });
+    await logCreate('acc_lcs', r.id, { from: 'LC mail (auto read)', file: o.name, aiStatus, mail: mailRef, mailId: o.mailId, orderId }, user);
+    lcId = r.id;
+    status = 'CREATED';
+  }
+  await syncLcInstrument(lcId, user);
+  return { status, lcId, note: fileData.aiNote };
 }
 
 // ================================================================== dispatch gate (hooked into dispatch + vehicle assignment)

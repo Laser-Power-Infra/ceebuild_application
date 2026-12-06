@@ -416,3 +416,26 @@ export function normaliseLcRead(x: Record<string, unknown>): Partial<LcTerms> & 
     specialClauses: s(x.specialClauses),
   };
 }
+
+// ------------------------------------------------------------------ LC copy from mail (Puja 06-12-2026)
+
+/** Alphanumeric key of a PO / reference (case, spaces and punctuation ignored). */
+const refKey = (s: string | null | undefined) => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+/**
+ * Orders named in an LC mail / LC copy: a PO no. (or saved order ref alias) found in the text. Only keys of 6+
+ * characters count (short numbers match by chance). Several = unclear (Accounts picks the PO).
+ */
+export function ordersNamedIn(text: string, orders: { id: number; refs: (string | null)[] }[]): number[] {
+  const t = refKey(text);
+  if (!t) return [];
+  const hit = new Set<number>();
+  for (const o of orders) for (const r of o.refs) {
+    const k = refKey(r);
+    if (k.length >= 6 && t.includes(k)) hit.add(o.id);
+  }
+  return [...hit];
+}
+
+/** The AI read looks like an LC (an LC no. or an amount with an expiry date); else the attachment is not an LC. */
+export const looksLikeLc = (r: { lcNo?: string | null; amount?: number | null; expiryDate?: string | null } | null) => !!r && (!!r.lcNo || (r.amount != null && !!r.expiryDate));

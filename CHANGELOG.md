@@ -2,6 +2,20 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 06-12-2026 – LC copy read automatically from mail
+
+- New n8n endpoint `POST /api/n8n/lc-copy?name=&subject=&from=&date=&mailId=`. The body is the attachment (raw bytes).
+- Logic in `ingestLcMail` (`src/modules/accounts/server/lcbg.ts`) and `ordersNamedIn` / `looksLikeLc` (`src/lib/accounts/lcbg.ts`); tests in `tests/lcMail.test.ts`.
+- The first step is always the AI read, once per file (cached by hash).
+  - The same file sent again is skipped.
+  - If it is not an LC, nothing is stored.
+  - If the LC no. is already in the list, the copy is attached to that LC and only empty fields are filled.
+  - Otherwise a new LC is created in Accounts › LC / BG, unconfirmed, with a note naming the mail.
+- The order comes from the PO no. or saved order ref in the mail subject / LC text, only if exactly one order matches. Otherwise the note says "pick the PO".
+- Manual upload on the LC screen stays as the alternate way.
+- The n8n workflow (Gmail search for LC mails → post each attachment) is still to be set up, after Puja confirms.
+- **How to test:** POST an LC PDF with the n8n key. Check the new LC row (terms, note, PO). Post the same file again: the answer is DUPLICATE_FILE.
+
 ## 06-12-2026 – Admin Maintenance page: migrations and legacy jobs from the app
 
 - **New screen** `/admin/maintenance` (Admin only; menu Admin > Data imports > Maintenance). The server DB cannot be reached from outside, so these steps now run from the app.
