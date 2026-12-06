@@ -20,6 +20,8 @@ export interface AutoLostInput {
   receivedOn: string | null;
   /** yyyy-mm-dd of the last offer sent (a late offer gets its own full wait for the reply). */
   offerSentOn?: string | null;
+  /** yyyy-mm-dd: Puja chose "Keep open" in the Regret? list – not closed (nor listed) before this date. */
+  keepOpenUntil?: string | null;
 }
 
 export interface AutoLostPick {
@@ -43,6 +45,7 @@ export function autoLostPicks(rows: AutoLostInput[], today: string, days: number
   const out: AutoLostPick[] = [];
   for (const r of rows) {
     if (r.outcome || r.ordered || r.status === 'ORDER_REQUEST') continue;
+    if (r.keepOpenUntil && r.keepOpenUntil > today) continue;
     let basis: AutoLostPick['basis'] = r.dueDate ? 'DUE' : 'RECEIVED';
     let d = r.dueDate ?? r.receivedOn;
     if (r.offerSentOn && (!d || r.offerSentOn > d)) {

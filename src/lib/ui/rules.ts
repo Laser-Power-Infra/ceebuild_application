@@ -149,7 +149,7 @@ export const RULES: [n: number, rule: string, status: RuleStatus, note?: string]
   [135, 'Old indents of closed contracts with a sale created as LEGACY indents (record only)', 'Done', 'src/lib/legacy/legacyIndent.ts · scripts/legacy_indents_closed.ts'],
   [136, 'Maintenance page runs migrations and legacy jobs on the server: dry run, report tick, backup copy, undo', 'Done', '/admin/maintenance · src/modules/maintenance'],
   [137, 'LC copy from mail read by AI once; attached to the same LC no. or a new unconfirmed LC', 'Done', '/api/n8n/lc-copy · src/modules/accounts/server/lcbg.ts'],
-  [138, 'Enquiry auto-close: open enquiries past due by the set days closed as "Lost – no response (auto)", can be reopened', 'Done', 'src/lib/enquiry/autoLost.ts · Admin › Planning Settings'],
+  [138, 'Enquiry auto-close: open enquiries past due by the set days closed as "Lost – no response (auto)", can be reopened; overdue ones in one "Regret?" list (Regret / Lost / Keep open); approved offers not sent on top with Send; one docket = one enquiry; PO booked = Won', 'Done', 'src/lib/enquiry/autoLost.ts · src/lib/enquiry/offerQueue.ts · /costing/enquiries · My tasks · Admin › Planning Settings'],
   [139, 'Every tile opens exactly the records behind its number with Back; tiles without a list are listed for Admin', 'Done', '/drill/[key] · src/modules/drill · /admin/tiles'],
   [140, 'Item-wise assembly drawings and part nos. (BO-n / JB-n) on every shop screen; supply-hold lines not indented or dispatched', 'Done', 'src/lib/assembly · src/lib/assembly/partNo.ts'],
   [141, 'Common part codes: identical geometry = one part code, suggested by the app, merged only when Satya confirms', 'Done', '/planning/part-codes · src/modules/partcodes'],

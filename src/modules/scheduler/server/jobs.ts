@@ -66,7 +66,12 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   'enquiry-reminders': async () => (await import('@/modules/enquiry/server/intake')).enquiryReminders(),
   // Puja 06-12-2026: enquiries / offers past their due date by more than plan_settings.enquiry_auto_lost_days are
   // closed as "Lost – no response (auto)" (logged, reopen on the enquiry list) and drop out of approvals / My tasks.
-  'enquiry-auto-lost': async () => (await import('@/modules/enquiry/server/autoLost')).runEnquiryAutoLost({ by: BY }),
+  // Fix 31: enquiries whose docket already has an order are first marked PO received (Won), logged.
+  'enquiry-auto-lost': async () => {
+    const won = await (await import('@/modules/enquiry/server/offerQueue')).backfillEnquiryWon(BY);
+    const lost = await (await import('@/modules/enquiry/server/autoLost')).runEnquiryAutoLost({ by: BY });
+    return { ...lost, markedWon: won.marked };
+  },
   // Puja 06-12-2026: Tally receipts (T09) -> orders by rules; one fit = auto-link (app collection), rest on Fix (rcptorder).
   'tally-receipt-link': async () => {
     const { N8N_USER } = await import('@/lib/n8n');

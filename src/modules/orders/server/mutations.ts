@@ -7,6 +7,7 @@ import { UserError } from '@/lib/actionResult';
 import { normalizeDocketNo } from '@/lib/dockets';
 import { copyQuotationBomToOrder } from '@/modules/costing/server/orderLink';
 import { matchQuotedItems } from '@/lib/po/checks';
+import { markEnquiryWon } from '@/modules/enquiry/server/offerQueue';
 
 export interface NewOrderInput {
   docketId: number;
@@ -99,6 +100,8 @@ export async function createOrderInTx(
         ...auditUser(user),
       },
     });
+    // Fix 31 (Puja 06-12-2026): the PO booked against the docket marks its enquiry PO received (Won), logged.
+    await markEnquiryWon(tx, docket.id, poNumber, user.name, user.id);
     if (fromTally) return { id: order.id, quotationBom: null };
     // M14: the BOM the quotation was costed on becomes the order's first BOM (draft, re-checked).
     const bom = await copyQuotationBomToOrder(tx, order.id, items.map((i) => i.id), user);
@@ -154,6 +157,7 @@ export async function changeOrderDocket(orderId: number, docketId: number, reaso
           ...auditUser(user),
         },
       });
+      await markEnquiryWon(tx, docket.id, order.poNumber, user.name, user.id);
       const bom = await copyQuotationBomToOrder(tx, orderId, items.map((i) => i.id), user);
       return { orderId, docketNo: docket.docketNoQtnNo, quotationLines: items.length, removedDraftBoms: stale.length, quotationBom: !!bom };
     },
