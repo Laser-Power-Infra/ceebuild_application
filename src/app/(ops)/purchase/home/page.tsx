@@ -6,11 +6,13 @@ import { can } from '@/lib/auth/permissions';
 import { rmEnquiryPanel } from '@/modules/costing/server/rmEnquiry';
 import { SteelRatePanel } from '@/modules/costing/ui/SteelRatePanel';
 import { Msg } from '@/modules/stores/ui/kit';
+import { sectionTiles } from '@/modules/orderExec/server/purchase';
 
 export const metadata = { title: 'Purchase · Ceebuild' };
 export const dynamic = 'force-dynamic';
 
 const kg = (n: number) => Math.round(n).toLocaleString('en-IN');
+const mtx = (n: number) => (n / 1000).toFixed(1);
 const todayYmd = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
 
 /**
@@ -21,7 +23,9 @@ const todayYmd = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice
 export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
   const today = todayYmd();
-  const [lines, pending, user] = await Promise.all([ps.purchaseLines().catch(() => null), ps.pendingAsOn(today).catch(() => null), getSessionUser().catch(() => null)]);
+  const [lines, pending, user, tiles] = await Promise.all([ps.purchaseLines().catch(() => null), ps.pendingAsOn(today).catch(() => null), getSessionUser().catch(() => null), sectionTiles().catch(() => null)]);
+  // Raw material on indents by indent status (Puja 06-12-2026: Draft and legacy indents were not counted anywhere).
+  const rm = tiles ? { issued: tiles.reduce((a, t) => a + t.requiredKg, 0), draft: tiles.reduce((a, t) => a + t.draftKg, 0), legacy: tiles.reduce((a, t) => a + t.legacyKg, 0) } : null;
   const f = purchaseHomeFigures(lines, pending);
   // Steel rate enquiry (Puja 06-12-2026): open enquiries, Send for drafts, offers waiting for Puja, hand entry.
   const steel = user && can(user.role, 'purchase.view') ? await rmEnquiryPanel().catch(() => null) : null;
@@ -40,6 +44,17 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
           info={<>Indent lines (RM, bought-out, consumables) with status &quot;To order&quot; or &quot;Quote awaited&quot;, all groups. The list it opens shows the same lines.</>}
         >
           {f.toPlace && <span className="delta">{kg(f.toPlace.kg)} kg</span>}
+        </Tile>
+        <Tile
+          label="Raw material on indents (MT)"
+          value={rm ? mtx(rm.issued + rm.draft + rm.legacy) : '–'}
+          href="/purchase#pend-ind"
+          asOf={today}
+          today={today}
+          src={rm ? 'RM indent lines of all indents: issued + draft + legacy' : 'Indent lines not loaded'}
+          info={<>Steel on every RM indent, by indent status: Issued (open – counts in To order), Draft (not issued yet) and Legacy (old indents of closed contracts – record only, purchase traced via Tally, never pending). The table it opens lists the same figures by section.</>}
+        >
+          {rm && <span className="delta">Issued {mtx(rm.issued)} · Draft {mtx(rm.draft)} · Legacy {mtx(rm.legacy)}</span>}
         </Tile>
         <Tile
           label="Open POs"

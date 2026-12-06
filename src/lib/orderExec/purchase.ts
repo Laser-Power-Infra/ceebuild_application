@@ -25,6 +25,8 @@ export interface IndentLineIn {
   sectionLabel: string | null;
   requiredKg: number;
   orderedKg: number;
+  /** Indent status: ISSUED (open, counts in Needed / To order), DRAFT (not issued yet) or LEGACY (record only). */
+  kind?: 'ISSUED' | 'DRAFT' | 'LEGACY';
 }
 
 export interface SectionTile {
@@ -35,6 +37,10 @@ export interface SectionTile {
   orderedPendingKg: number;
   toOrderKg: number;
   orders: number;
+  /** kg on Draft indents (not issued yet) – shown, never in To order. */
+  draftKg: number;
+  /** kg on LEGACY indents (old indents of closed contracts) – record only, never pending. */
+  legacyKg: number;
 }
 
 /** Combined tiles per section over all open indents: received / ordered-pending / to order. */
@@ -42,10 +48,15 @@ export function indentTiles(lines: (IndentLineIn & { orderId: number })[], recei
   const by = new Map<string, SectionTile & { orderSet: Set<number> }>();
   for (const l of lines) {
     const k = l.sectionKey.toUpperCase();
-    const t = by.get(k) ?? { sectionKey: k, label: l.sectionLabel || l.sectionKey, requiredKg: 0, receivedKg: 0, orderedPendingKg: 0, toOrderKg: 0, orders: 0, orderSet: new Set<number>() };
-    t.requiredKg += l.requiredKg;
-    t.orderedPendingKg += l.orderedKg;
-    t.orderSet.add(l.orderId);
+    const t = by.get(k) ?? { sectionKey: k, label: l.sectionLabel || l.sectionKey, requiredKg: 0, receivedKg: 0, orderedPendingKg: 0, toOrderKg: 0, orders: 0, draftKg: 0, legacyKg: 0, orderSet: new Set<number>() };
+    const kind = l.kind ?? 'ISSUED';
+    if (kind === 'DRAFT') t.draftKg += l.requiredKg;
+    else if (kind === 'LEGACY') t.legacyKg += l.requiredKg;
+    else {
+      t.requiredKg += l.requiredKg;
+      t.orderedPendingKg += l.orderedKg;
+      t.orderSet.add(l.orderId);
+    }
     by.set(k, t);
   }
   const r = (n: number) => Math.round(n);
@@ -53,9 +64,9 @@ export function indentTiles(lines: (IndentLineIn & { orderId: number })[], recei
     .map(({ orderSet, ...t }) => {
       const received = Math.min(receivedBySection.get(t.sectionKey) ?? 0, t.requiredKg);
       const ordered = Math.max(t.orderedPendingKg, received);
-      return { ...t, requiredKg: r(t.requiredKg), receivedKg: r(received), orderedPendingKg: r(Math.max(0, ordered - received)), toOrderKg: r(Math.max(0, t.requiredKg - ordered)), orders: orderSet.size };
+      return { ...t, requiredKg: r(t.requiredKg), receivedKg: r(received), orderedPendingKg: r(Math.max(0, ordered - received)), toOrderKg: r(Math.max(0, t.requiredKg - ordered)), orders: orderSet.size, draftKg: r(t.draftKg), legacyKg: r(t.legacyKg) };
     })
-    .sort((a, b) => b.toOrderKg - a.toOrderKg || b.requiredKg - a.requiredKg);
+    .sort((a, b) => b.toOrderKg - a.toOrderKg || b.requiredKg - a.requiredKg || b.draftKg - a.draftKg || b.legacyKg - a.legacyKg);
 }
 
 /** Checklist lines not ticked (all must be ticked before a PO is proposed). */

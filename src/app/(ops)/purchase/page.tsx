@@ -119,12 +119,16 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ b
           />
           <p className="small muted" style={{ margin: '8px 0 0' }}>No PO without an approved indent, and no indent without an approved BOM. <RuleTag n={46} /> <RuleTag n={52} /></p>
         </Card>
-        <Card id="pend-ind" title="Section needs over open indents" right={<Link className="lnk small" href="/planning/purchase">Purchase →</Link>}>
+        <Card id="pend-ind" title={`Raw material on indents · ${mt(tiles.reduce((a, t) => a + t.requiredKg + t.draftKg + t.legacyKg, 0))}`} right={<Link className="lnk small" href="/planning/purchase">Purchase →</Link>}>
           <Tbl
-            head={['Section', 'Needed', 'Received', 'Ordered', 'To order', 'Orders']}
-            rows={tiles.slice().sort((a, b) => b.toOrderKg - a.toOrderKg).slice(0, 20).map((t) => [<span key="s"><SectionIcon section={t.label} />{t.label}</span>, mt(t.requiredKg), mt(t.receivedKg), mt(t.orderedPendingKg), t.toOrderKg > 0 ? <Chip key="o" s="amber">{mt(t.toOrderKg)}</Chip> : <Chip key="o" s="green">0</Chip>, t.orders])}
-            empty="No open indent lines."
+            head={['Section', 'Issued', 'Received', 'Ordered', 'To order', 'Draft', 'Legacy', 'Orders']}
+            rows={tiles.slice(0, 30).map((t) => [<span key="s"><SectionIcon section={t.label} />{t.label}</span>, mt(t.requiredKg), mt(t.receivedKg), mt(t.orderedPendingKg), t.toOrderKg > 0 ? <Chip key="o" s="amber">{mt(t.toOrderKg)}</Chip> : <Chip key="o" s="green">0</Chip>, t.draftKg > 0 ? mt(t.draftKg) : '–', t.legacyKg > 0 ? <span key="l" className="muted">{mt(t.legacyKg)}</span> : '–', t.orders])}
+            empty="No indent lines."
           />
+          <p className="small muted" style={{ margin: '8px 0 0' }}>
+            Issued {mt(tiles.reduce((a, t) => a + t.requiredKg, 0))} · Draft – not issued yet {mt(tiles.reduce((a, t) => a + t.draftKg, 0))} · Legacy – old indents of closed contracts {mt(tiles.reduce((a, t) => a + t.legacyKg, 0))}.
+            Only issued indents count in To order; Draft lines are ordered once the indent is issued; Legacy lines are a record (purchase traced via Tally), never pending.
+          </p>
         </Card>
       </div>
       <div style={{ marginTop: 14 }}>{stock}</div>

@@ -13,18 +13,19 @@ const sql = Prisma.sql;
 /** Combined RM indent tiles by section over the issued indents of open orders (or one order). */
 export async function sectionTiles(orderId?: number): Promise<SectionTile[]> {
   const where = orderId ? sql`ri.order_id = ${orderId}` : sql`o.cancel_status IS NULL`;
-  const lines = await prisma.$queryRaw<{ order_id: number; section_key: string; section_label: string | null; wt: number | null; ordered: number | null }[]>(sql`
-    SELECT ri.order_id, l.section_key, l.section_label, coalesce(l.wt_kg, 0)::float AS wt,
+  // Open (ISSUED) and Draft indents of live orders; LEGACY indents (closed contracts, record only) whatever the order's state.
+  const lines = await prisma.$queryRaw<{ order_id: number; status: string; section_key: string; section_label: string | null; wt: number | null; ordered: number | null }[]>(sql`
+    SELECT ri.order_id, ri.status, l.section_key, l.section_label, coalesce(l.wt_kg, 0)::float AS wt,
       (CASE WHEN l.ordered_to_kind <> 'NOT_ORDERED' THEN coalesce(l.wt_kg * coalesce(l.ordered_bars, l.bars)::numeric / nullif(l.bars, 0), l.wt_kg) ELSE 0 END)::float AS ordered
     FROM rm_indent_lines l JOIN rm_indents ri ON ri.id = l.indent_id JOIN orders o ON o.id = ri.order_id
-    WHERE ri.status = 'ISSUED' AND l.line_type <> 'STOCK' AND ${where}`);
+    WHERE l.line_type <> 'STOCK' AND ((ri.status IN ('ISSUED', 'DRAFT') AND ${where}) OR (ri.status = 'LEGACY' AND ${orderId ? sql`ri.order_id = ${orderId}` : sql`TRUE`}))`);
   const rec = await prisma.$queryRaw<{ section_key: string; kg: number | null }[]>(sql`
     SELECT upper(l.section_key) AS section_key, sum(coalesce(l.wt_kg, 0))::float AS kg
     FROM rm_receipt_lots l JOIN rm_receipts r ON r.id = l.receipt_id JOIN orders o ON o.id = r.order_id
     WHERE l.decision <> 'REJECTED' AND ${orderId ? sql`r.order_id = ${orderId}` : sql`o.cancel_status IS NULL`}
     GROUP BY upper(l.section_key)`);
   return indentTiles(
-    lines.map((l) => ({ orderId: l.order_id, sectionKey: l.section_key, sectionLabel: l.section_label, requiredKg: l.wt ?? 0, orderedKg: l.ordered ?? 0 })),
+    lines.map((l) => ({ orderId: l.order_id, sectionKey: l.section_key, sectionLabel: l.section_label, requiredKg: l.wt ?? 0, orderedKg: l.ordered ?? 0, kind: (l.status === 'DRAFT' || l.status === 'LEGACY' ? l.status : 'ISSUED') as 'ISSUED' | 'DRAFT' | 'LEGACY' })),
     new Map(rec.map((r) => [r.section_key, r.kg ?? 0])),
   );
 }

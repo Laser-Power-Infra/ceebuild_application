@@ -127,6 +127,17 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
   3. Open `/purchase?t=of`: it goes to `/factory/stock?f=of`.
   4. Open `/planning/validation`: Section release opens on step 1.
   5. On RM inward, add a slip photo and check the yellow fields.
+### Purchase screen counts Draft and legacy indents (Puja 06-12-2026)
+- **`/purchase` card "Raw material on indents · N MT"** (was "Section needs over open indents", issued only = 2.1 MT LCC plates):
+  - Per section: Issued · Received · Ordered · To order · Draft · Legacy · Orders.
+  - A footer line gives the totals by status.
+- **Counting rules:**
+  - Only issued indents count in To order.
+  - Draft = not issued yet.
+  - Legacy = old indents of closed contracts. They are a record only and are never pending; the purchase is traced via Tally.
+  - Legacy lines are counted whatever the order's state.
+- **Purchase home:** new tile "Raw material on indents (MT)" showing Issued / Draft / Legacy. It opens the card above.
+- **How to test:** open `/purchase/home` and `/purchase`. The tile total must equal the card total.
 ## Indent job: no new draft when the BOM is already fully dispatched (Puja 06-12-2026)
 - **What the job checks now:** before the indent job makes a draft indent, it compares the current BOM weight with what the order has already dispatched.
 - **Dispatched weight:** the highest of app dispatches, the legacy dispatch register and the Tally sales linked to the order. These are the same sources as Pending orders.
