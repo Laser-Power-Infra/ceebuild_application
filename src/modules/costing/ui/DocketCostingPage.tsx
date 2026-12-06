@@ -4,9 +4,10 @@ import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, Calculator, Check, FileDown, FileText, X } from 'lucide-react';
 import { FormError } from '@/components/Modal';
-import { docketCostingAction, reviewManualPricesAction } from '@/app/actions/costing';
-import { masterFlagsAction } from '@/app/actions/overview';
-import type { MasterFlag } from '@/modules/overview/types';
+import { docketCostingAction, overrideRateAgeAction, reviewManualPricesAction } from '@/app/actions/costing';
+import type { DocketRateAge } from '../server/rateAge';
+import { RateAgeBanner } from './RateAgeBanner';
+import { WeldBasisPanel } from './WeldBasisPanel';
 import { MATCH_LABELS, type MatchLevel } from '@/lib/costing/drawings';
 import type { DocketCostRow } from '../server/compute';
 import { Badge, card, inr, td, th } from './shared';
@@ -26,6 +27,7 @@ type Data = {
   destination?: { state: string | null; source: string | null; note: string };
   freightFlag?: string | null;
   priceExWorks?: boolean;
+  rateAge?: DocketRateAge | null;
 };
 
 const UNIT_LABEL: Record<string, string> = { KG: 'kg', MT: 'MT', SET: 'set', NOS: 'no.', MTR: 'm' };
@@ -37,10 +39,6 @@ export function DocketCostingPage({ docketId, isAdmin = false, canPdf = false }:
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [remarks, setRemarks] = useState('');
   const [busy, setBusy] = useState(false);
-  const [stale, setStale] = useState<MasterFlag[]>([]);
-  useEffect(() => {
-    void masterFlagsAction().then((r) => r.success && setStale(r.data));
-  }, []);
   const load = useCallback(async () => {
     const r = await docketCostingAction(docketId);
     if (r.success) setData(r.data);
@@ -112,13 +110,24 @@ export function DocketCostingPage({ docketId, isAdmin = false, canPdf = false }:
           Price basis is ex-works, but freight to {data.destination.state} is in the costing – check the price basis or the delivery state.
         </div>
       )}
-      {/* C2: zinc / steel rates older than 7 days are red-flagged on the costing screen. */}
-      {stale.map((f) => (
-        <div key={f.code} className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-900">
-          <b>RED FLAG – {f.title}:</b> {f.detail}.{' '}
-          <Link href={f.href} className="font-semibold text-blue-800 hover:underline">Update the Costing Master</Link>
-        </div>
-      ))}
+      {/* Puja 06-12-2026: one-line banner + collapsed table of only the rates this docket's costings use. */}
+      {data.rateAge && (
+        <RateAgeBanner
+          report={data.rateAge.report}
+          gate={data.rateAge.gate}
+          override={data.rateAge.override}
+          backHref={`/costing/docket/${docket.id}`}
+          isAdmin={isAdmin}
+          onOverride={async (reason) => {
+            setBusy(true);
+            const r = await overrideRateAgeAction(docket.id, reason);
+            setBusy(false);
+            if (!r.success) return setError(r.error);
+            await load();
+          }}
+        />
+      )}
+      <WeldBasisPanel docketId={docketId} canEdit={canPdf} onSaved={load} />
       {data.blocked.length > 0 && (
         <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-900">
           <b>The offer cannot be finalised yet:</b>

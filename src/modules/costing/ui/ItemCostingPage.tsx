@@ -35,6 +35,7 @@ import type { MixedGroup } from '@/lib/costing/mixedBom';
 import type { DrawingRow } from '../server/drawings';
 import type { CostingPreview, SavedCosting } from '../server/compute';
 import { Badge, DraftLinesEditor, DrawingExtractor, card, cellInput, inr, td, th } from './shared';
+import { RateAgeBanner } from './RateAgeBanner';
 import { runBomCheckForBomAction } from '@/app/actions/bomCheck';
 import { FabDrawingsButton } from '@/modules/fabdrawings/ui/FabDrawingsButton';
 import { FabGeometryButtons } from '@/modules/fabdrawings/ui/FabGeometry';
@@ -796,6 +797,20 @@ function CostingCard({ data, bom, canEdit, role, reload, onError }: { data: Data
             </p>
           )}
 
+          {/* Puja 06-12-2026: one-line rate banner + collapsed table of only the rates this costing uses. */}
+          {p?.rateAge && (
+            <div className="mt-3">
+              <RateAgeBanner report={p.rateAge} backHref={`/costing/${data.item.id}`} />
+            </div>
+          )}
+          {res.weld && (
+            <p className="mt-2 text-xs text-slate-700">
+              Welding ({res.weld.label ?? 'basis'}): {res.weld.weldedPct}% welded = {inr(res.weld.weldedKg / 1000, 3)} MT
+              {res.weld.weldMPerMt ? ` × ${res.weld.weldMPerMt} weld-m/MT = ${inr(res.weld.weldM)} weld-m` : ' – weld-m per MT not set'} · labour ₹{inr(res.weld.labour, 0)} + consumables ₹{inr(res.weld.consumable, 0)} + grinding ₹
+              {inr(res.weld.grinding, 0)}
+              {res.weld.extraZinc ? ` + extra zinc ₹${inr(res.weld.extraZinc, 0)}` : ''} = ₹{inr(res.weld.total, 0)} (before VA). Change the basis on the docket costing page.
+            </p>
+          )}
           <div className="mt-3 flex flex-col gap-1">
             {res.checks.messages.map((m, i) => (
               <div key={i} className={`flex items-start gap-1.5 text-xs ${/below|blank|not in|zero|draft|No line|reference|RED FLAG|BLOCKED|mismatch|default – confirm/.test(m) ? 'text-rose-800' : 'text-slate-700'}`}>
@@ -877,7 +892,7 @@ function CostingCard({ data, bom, canEdit, role, reload, onError }: { data: Data
                       {l.rmInterim && <span className="ml-1 text-[11px] font-semibold text-amber-700">(interim)</span>}
                     </td>
                     <td className={`${td} text-right`}>{inr(l.rm)}</td>
-                    <td className={`${td} text-right`} title={l.fabCat ? `${fabCatLabel(l.fabCat)}${l.fabRate !== null ? ` @ Rs ${l.fabRate} ${FAB_CAT_BY_CODE[l.fabCat]?.unit === 'Rs/pc' ? '/pc' : '/kg'}` : ''}` : ''}>{inr(l.fab)}</td>
+                    <td className={`${td} text-right`} title={l.fabCat ? `${fabCatLabel(l.fabCat)}${l.fabRate !== null ? ` @ Rs ${l.fabRate} ${FAB_CAT_BY_CODE[l.fabCat]?.unit === 'Rs/pc' ? '/pc' : '/kg'}` : ''}${l.weld ? ` + welding ${inr(l.weld)}` : ''}` : ''}>{inr(l.fab + (l.weld ?? 0))}{l.weld ? '*' : ''}</td>
                     <td className={`${td} text-right`} title={l.galvZinc !== undefined ? `labour ${inr(l.galvLabour ?? 0)} + zinc ${inr(l.galvZinc)} + GI transport ${inr(l.galvTransport ?? 0)}` : ''}>{inr(l.galv)}</td>
                     <td className={`${td} text-right`}>{inr(l.freight)}</td>
                     <td className={`${td} text-right`}>{inr(l.inspPack + (l.paint ?? 0))}</td>

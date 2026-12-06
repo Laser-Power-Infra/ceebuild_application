@@ -56,6 +56,12 @@ export default function QuotationPage({ params }: { params: Promise<{ id: string
   const [loading, setLoading] = useState(true);
   /** Puja 01-12: BOM check gate – no PDF / print until "Approved – auto" or "Approved – Puja". */
   const [bomGate, setBomGate] = useState<{ ok: boolean; label: string; reason: string | null } | null>(null);
+  /** Puja 06-12-2026: a used rate older than RATE_AGE_DAYS RED_DAYS blocks the PDF (Admin override on the docket costing page). */
+  const [rateGate, setRateGate] = useState<{ ok: boolean; reason: string | null } | null>(null);
+  /** Welding Assumptions / variation clauses (printed after the other terms). */
+  const [weldTerms, setWeldTerms] = useState<{ label: string; text: string }[]>([]);
+  const gateBlocked = (!!bomGate && !bomGate.ok) || (!!rateGate && !rateGate.ok);
+  const gateTitle = bomGate && !bomGate.ok ? `BOM check: ${bomGate.label}` : rateGate && !rateGate.ok ? 'Rates too old' : '';
   const [downloading, setDownloading] = useState(false);
   const quotationRef = useRef<HTMLDivElement>(null);
 
@@ -68,6 +74,8 @@ export default function QuotationPage({ params }: { params: Promise<{ id: string
         if (data.items) setItems(data.items);
         setApprovalTerm(data.approvalTerm ?? null);
         if (data.bomGate) setBomGate(data.bomGate);
+        if (data.rateGate) setRateGate(data.rateGate);
+        setWeldTerms(Array.isArray(data.weldTerms) ? data.weldTerms : []);
       } catch (err) {
         console.error(err);
       } finally {
@@ -126,7 +134,7 @@ export default function QuotationPage({ params }: { params: Promise<{ id: string
   // Download PDF function using html2pdf.js dynamically loaded
   const handleDownloadPDF = async () => {
     if (!quotationRef.current || !docket) return;
-    if (bomGate && !bomGate.ok) return;
+    if (gateBlocked) return;
     setDownloading(true);
 
     try {
@@ -305,6 +313,11 @@ export default function QuotationPage({ params }: { params: Promise<{ id: string
           BOM check: {bomGate.label}. {bomGate.reason} The offer PDF cannot be generated until the BOM is &quot;Approved – auto&quot; or &quot;Approved – Puja&quot; (see the docket costing page).
         </div>
       )}
+      {rateGate && !rateGate.ok && (
+        <div className="pdf-hide w-full max-w-4xl mb-3 rounded-xl border border-rose-400 bg-rose-50 px-4 py-2 text-sm font-semibold text-rose-900 print:hidden">
+          {rateGate.reason} The offer PDF cannot be generated until the rates are updated and the items re-costed, or an Admin overrides it on the docket costing page.
+        </div>
+      )}
 
       {/* Top Action Bar (Hidden on Print) */}
       <div className="w-full max-w-4xl mb-6 flex flex-wrap items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-slate-300 shadow-md print:hidden">
@@ -342,8 +355,8 @@ export default function QuotationPage({ params }: { params: Promise<{ id: string
 
           <button
             onClick={() => window.print()}
-            disabled={!!bomGate && !bomGate.ok}
-            title={bomGate && !bomGate.ok ? `BOM check: ${bomGate.label}` : ''}
+            disabled={gateBlocked}
+            title={gateTitle}
             className="flex items-center space-x-2 bg-slate-800 hover:bg-slate-900 text-white font-bold text-sm px-4 py-2.5 rounded-xl shadow-md transition-all"
           >
             <Printer className="w-4 h-4" />
@@ -352,8 +365,8 @@ export default function QuotationPage({ params }: { params: Promise<{ id: string
 
           <button
             onClick={handleDownloadPDF}
-            disabled={downloading || (!!bomGate && !bomGate.ok)}
-            title={bomGate && !bomGate.ok ? `BOM check: ${bomGate.label}` : ''}
+            disabled={downloading || gateBlocked}
+            title={gateTitle}
             className="flex items-center space-x-2 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white font-bold text-sm px-5 py-2.5 rounded-xl shadow-md transition-all"
           >
             {downloading ? (
@@ -374,7 +387,7 @@ export default function QuotationPage({ params }: { params: Promise<{ id: string
       {/* Printable Quotation Document Container */}
       <div
         ref={quotationRef}
-        className={`w-full max-w-4xl space-y-6 print:space-y-0 ${bomGate && !bomGate.ok ? 'print:hidden' : ''}`}
+        className={`w-full max-w-4xl space-y-6 print:space-y-0 ${gateBlocked ? 'print:hidden' : ''}`}
       >
         {/* PAGE 1: COVER LETTER & COMMERCIAL TERMS */}
         <div className="pdf-page bg-white p-2 box-border shadow-md">
@@ -485,6 +498,13 @@ export default function QuotationPage({ params }: { params: Promise<{ id: string
                       <span className="col-span-2 text-slate-800">{approvalTerm.text}</span>
                     </div>
                   )}
+                  {/* Welding content (Puja 06-12-2026): Assumptions + variation per extra weld-m. */}
+                  {weldTerms.map((t, i) => (
+                    <div key={t.label} className="grid grid-cols-3 pt-0.5">
+                      <span className="font-bold text-blue-900">{(approvalTerm ? 9 : 8) + i}. {t.label}</span>
+                      <span className="col-span-2 text-slate-800">{t.text}</span>
+                    </div>
+                  ))}
                 </div>
               </div>
 
