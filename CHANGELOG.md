@@ -2,6 +2,12 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Job-work bills → orders (Puja 06-12-2026)
+- What: every galvanising / job-work bill in Tally (T06, `tl_jobwork`) is linked to its order. The rules are tried in order: (1) the Tally order ref on the bill, which is never overridden; a ref that is not in the app is flagged and no order is ever created twice. (2) A challan / DC no. on the bill = our OUT challan (app galvanising challans, gate sheet, Tally job-work movements / delivery notes) → that order. (3) Our sales to the client within JW_ORDER_SALES_DAYS (30) after the bill, with the same item and the kg within JW_ORDER_KG_TOL_PCT (5 %). (4) Galvaniser + kg + JW_LEGACY_WINDOW_DAYS window against the orders running then. One order = auto-linked (`tl_order_links`, "Auto – …", edit_logs). Unclear = Fix list `jworder` with the candidates. "No order – repairs, trials, own use" needs a reason. A linked bill is never re-matched.
+- Back-mapping: galvanising / job-work cost per order; per galvaniser Rs/kg vs today's rate contract ("above contract" in red), weight gain % (galvanised billed vs black sent) and the P10–P90 gain band.
+- Screens: Accounts › Tally checks › Job-work bills → orders (`/accounts/jw-orders`), with a "Run auto-link now" button. The scheduler job `jw-bill-legacy` also runs the auto-link.
+- Files: `src/lib/accounts/jwOrderMatch.ts`, `src/modules/accounts/server/jwOrders.ts`, `src/modules/fix/server/jwOrderProvider.ts`. No migration.
+- Test: `tests/jwOrderMatch.test.ts`. On the server, open the page, run the auto-link and check a few auto-linked bills against their challans.
 ## Indent job: no new draft when the BOM is already fully dispatched (Puja 06-12-2026)
 - **What the job checks now:** before the indent job makes a draft indent, it compares the current BOM weight with what the order has already dispatched.
 - **Dispatched weight:** the highest of app dispatches, the legacy dispatch register and the Tally sales linked to the order. These are the same sources as Pending orders.

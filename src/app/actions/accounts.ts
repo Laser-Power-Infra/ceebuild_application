@@ -15,6 +15,7 @@ import { savePriceCheck, saveCompany, saveGroupRecon } from '@/modules/accounts/
 import { acceptSuggestion, deleteOpeningLine, freezeOpeningCost, requestAllCostCentres, saveCostCentre, saveOpeningAdjustment, tagVoucher } from '@/modules/accounts/server/mapping';
 import { adjustAdvance, createIntimation, deleteMsmeVendor, holdBill, releaseHold, saveAdvance, saveBankSubmission, saveMsmeVendor, saveSplit, sendIntimation } from '@/modules/accounts/server/detail';
 import { runJwLegacyMatch, saveBillMatchAction } from '@/modules/accounts/server/billMatch';
+import { runJwOrderAutoLink } from '@/modules/accounts/server/jwOrders';
 import { uploadPartyStatement } from '@/modules/accounts/server/accountChecks';
 import { markGap, unmarkGap } from '@/modules/accounts/server/gapRegister';
 import { decidePartyMap, runPartyAutoLinkForm } from '@/modules/accounts/server/partyMap';
@@ -79,6 +80,7 @@ const OPS: Record<string, Op> = {
     cap: SMAP_CAP,
     run: (f, u) => createOrderFromTally({ guid: f.req('key', 'Voucher', 200), poNumber: f.req('po', 'PO no.', 100), poDate: f.req('poDate', 'PO date', 10), docketId: f.id('docket', 'Docket'), state: f.req('state', 'State', 60) }, u),
   },
+  'jwo.run': { cap: 'accounts.edit', run: async (_f, u) => { const r = await runJwOrderAutoLink(u); return `Auto-link run – ${r.linked} bill(s) linked by the rules, ${r.unclear} unclear (Fix), ${r.none} with no order found${r.refNotInApp ? `, ${r.refNotInApp} with a Tally ref not in the app` : ''}`; } },
   'smap.run': { cap: 'accounts.edit', run: async (_f, u) => { const r = await runSalesOrderAutoLink(u); return `${r.linked} linked by the rules, ${r.ai} by AI (in Puja's review), ${r.noOrder} scrap = no order`; } },
   'map.adjust': { cap: 'accounts.approve', run: saveOpeningAdjustment },
   'map.deleteLine': { cap: 'accounts.approve', run: deleteOpeningLine },

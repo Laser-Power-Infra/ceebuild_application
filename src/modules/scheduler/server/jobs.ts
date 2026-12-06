@@ -42,7 +42,11 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   'po-copy-finder': async () => (await import('@/modules/orders/server/poCopyFinder')).runPoCopyFinder(),
   'jw-bill-legacy': async () => {
     const { N8N_USER } = await import('@/lib/n8n');
-    return (await import('@/modules/accounts/server/billMatch')).runJwLegacyMatch({ ...N8N_USER, username: 'scheduler', name: BY });
+    const u = { ...N8N_USER, username: 'scheduler', name: BY };
+    const legacy = await (await import('@/modules/accounts/server/billMatch')).runJwLegacyMatch(u);
+    // Puja 06-12-2026: then link the job-work bills to their orders (one order by the rules only).
+    const orders = await (await import('@/modules/accounts/server/jwOrders')).runJwOrderAutoLink(u).catch((e) => ({ error: String(e) }));
+    return { legacy, orders };
   },
   'collection-reminders': async () => {
     const m = await import('@/modules/orderExec/server/credit');
