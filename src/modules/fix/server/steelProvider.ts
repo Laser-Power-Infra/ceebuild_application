@@ -153,7 +153,7 @@ async function apply(rowKey: string, input: FixInput, user: AuthUser): Promise<s
     const s = m.suggestions.find((x) => x.choice === input.choice);
     if (!s) throw new UserError('That suggestion is no longer valid – reopen the Fix screen.');
     const also = s.choice.startsWith('link:') ? [s.choice.slice(5)] : [];
-    const r = await saveFix({ listKey: 'steel', rowKey, alsoCloses: also, action: s.choice === 'confirm' ? 'CONFIRM' : 'LINK', ruleOk: s.ruleOk, ruleNote: s.ruleNote, targetRef: also[0] ?? null, targetLabel: s.title, owner }, user);
+    const r = await saveFix({ listKey: 'steel', rowKey, alsoCloses: also, action: s.choice === 'confirm' ? 'CONFIRM' : 'LINK', ruleOk: s.ruleOk, ruleNote: s.ruleNote, targetRef: also[0] ?? null, targetLabel: s.title, owner, ai: !!s.ai }, user);
     return r.status === 'AUTO' ? `Linked – ${s.title} (Auto – within Puja rules). The gap is closed.` : `Linked – waiting for Admin (${s.ruleNote}).`;
   }
   if (input.kind === 'na') {
@@ -173,6 +173,9 @@ async function apply(rowKey: string, input: FixInput, user: AuthUser): Promise<s
     const notSteel = input.value === '__NOT_STEEL__';
     const how = notSteel ? 'not steel stock (Fix screen)' : input.value === m.map.suggested ? `suggested by ${m.map.suggestedBy ?? 'rule'} (Fix screen)` : 'chosen on the Fix screen';
     const r = await saveItemMap({ itemName: item, sectionKey: notSteel ? null : input.value, notSteel, how }, user);
+    // The AI's pick taken as it is: recorded for Puja's review (06-12-2026).
+    if (!notSteel && input.value === m.map.suggested && m.map.suggestedBy === 'AI')
+      await saveFix({ listKey: 'steel', rowKey, action: 'MAP', ruleOk: true, targetLabel: `Tally item "${item}" mapped to ${input.value}`, owner, ai: true }, user);
     return `Mapped "${item}" ${notSteel ? 'as not steel stock' : `to ${input.value}`} – applies to every voucher with this item${r.covered.length ? ` and ${r.covered.length} similar name(s)` : ''} from now on.`;
   }
   throw new UserError('Unknown fix.');

@@ -6,7 +6,7 @@ import { UserError, write } from '@/lib/actionResult';
 import { isAdminRole } from '@/lib/auth/session';
 import type { Role } from '@/lib/auth/session';
 import { canFix, providerOf } from '@/modules/fix/server/registry';
-import { decideFix, undoFix } from '@/modules/fix/server/records';
+import { decideFix, reviewAiFix, undoFix } from '@/modules/fix/server/records';
 import type { FixInput } from '@/modules/fix/server/types';
 
 // The shared Fix screen posts here (Puja 06-12-2026). The provider re-builds the screen on the server and decides
@@ -28,6 +28,14 @@ export async function fixFormAction(fd: FormData): Promise<void> {
   const r = await write<string>(
     async (u) => {
       if (!p) throw new UserError('Unknown list.');
+      if (op === 'review') {
+        if (!isAdminRole(u.role)) throw new UserError('Only Admin (Puja) reviews AI fixes.');
+        const id = Number(str(fd, 'id', 20));
+        if (!Number.isInteger(id) || id <= 0) throw new UserError('Fix missing.');
+        const ok = str(fd, 'ok', 5) === '1';
+        await reviewAiFix(id, ok, str(fd, 'remark'), u);
+        return ok ? 'Reviewed – AI fix OK.' : 'Reviewed – AI fix undone, the row is open again.';
+      }
       if (op === 'decide' || op === 'undo') {
         const id = Number(str(fd, 'id', 20));
         if (!Number.isInteger(id) || id <= 0) throw new UserError('Fix missing.');

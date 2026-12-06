@@ -2,6 +2,20 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-06 – AI-applied fixes reviewed by Puja; old AD Report → app entries (server part)
+
+- **AI fixes for review.** Any fix that uses the AI's suggestion is recorded as "AI applied – for Puja's review". This covers the Tally steel gap links and the Tally item → section mapping when the AI's pick is taken as it is.
+  - The Fix screen shows a violet box. Admin (Puja) gives a remark and picks **OK**, or **Not OK – undo**, which needs a remark and reopens the row.
+  - Review and remark are kept on the fix and logged in `edit_logs`.
+  - New migration `20261208130000_fix_ai_review` (additive). Before it runs, the AI note still shows in the fix's rule note.
+- **Old AD Report → app entries, server part** (`src/modules/legacy/server/adReport.ts`). It reads the AD Report rows, the old movement sheet (S1) lines and the old dispatch register for the same challan, and every app entry that may already hold the row.
+  - Creates the app entry: galvanising challan out / in with marks per order, dispatch, job-work challan, scrap sale or zinc issue.
+  - Every created entry carries `[AD Report row N]` in its remarks.
+  - No double entries. A row is never created again when any of these already has it: an app entry with the same challan no. (any source), the old dispatch register, or an entry made from that row before (even after an undo).
+  - S1 lines are only the detail of their AD challan, never created on their own.
+  - AI suggests the order only when the rules cannot tell. The answer is cached, and a fix using it goes to Puja's review.
+  - The screen ("Old AD Report – entries to map") comes next.
+
 ## 2026-12-06 – Old AD Report → app entries: matching rules (step 1 of 3)
 
 - Rules for mapping every old AD Report row (galvanising out / in, job work out / in, dispatch, scrap sale, zinc issue, purchase) to an app entry (`src/lib/legacy/adMap.ts`).

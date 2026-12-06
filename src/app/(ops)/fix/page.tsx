@@ -4,7 +4,7 @@ import { currentRole } from '@/lib/useCanEdit';
 import { isAdminRole } from '@/lib/auth/session';
 import { FIX_STATUS_LABEL, type FixStatus } from '@/lib/fix/core';
 import { canFix, providerOf } from '@/modules/fix/server/registry';
-import { fixTableMissing, FIX_MIGRATION_TEXT } from '@/modules/fix/server/records';
+import { aiReviewOf, fixTableMissing, FIX_MIGRATION_TEXT } from '@/modules/fix/server/records';
 import { prisma } from '@/lib/prisma';
 import { fixFormAction } from '@/app/actions/fix';
 import { CopiesCell, type CopyRegisterKey } from '@/modules/registers/ui/CopyUpload';
@@ -46,6 +46,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
     </>
   );
   const open = !m?.state || m.state.state === 'REJECTED' || m.state.state === 'NOTED';
+  const ai = m?.state ? await aiReviewOf(m.state.recordId) : null;
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-3 p-3">
       <div className="flex items-center gap-2">
@@ -92,6 +93,25 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                   <CopiesCell register={c.register as CopyRegisterKey} entryId={c.entryId} canAttach={can(role, c.register === 'invoice' ? 'billing.edit' : c.register === 'scrap' ? 'stock.edit' : 'accounts.edit')} />
                 </div>
               ))}
+            </div>
+          )}
+
+          {ai && (
+            <div className={`${box} ${ai.reviewedAt ? 'border-slate-200' : 'border-violet-300 bg-violet-50'}`}>
+              <h2 className="text-sm font-bold">AI applied – for Puja&apos;s review</h2>
+              {ai.reviewedAt ? (
+                <p className="mt-1 text-sm">Reviewed: {ai.reviewRemark} · {ai.reviewedByName}, {when(new Date(ai.reviewedAt))}</p>
+              ) : admin ? (
+                <form action={fixFormAction} className="mt-2 flex flex-wrap items-center gap-2">
+                  {hidden('review')}
+                  <input type="hidden" name="id" value={ai.id} />
+                  <input name="remark" placeholder="review remark (needed if not OK)" className={`${field} w-72`} />
+                  <button type="submit" name="ok" value="1" className={`${btn} border-emerald-500 bg-emerald-600 text-white`}>OK</button>
+                  <button type="submit" name="ok" value="0" className={`${btn} border-red-300 text-red-700`}>Not OK – undo</button>
+                </form>
+              ) : (
+                <p className="mt-1 text-xs text-slate-600">Waiting for Puja&apos;s review remark.</p>
+              )}
             </div>
           )}
 

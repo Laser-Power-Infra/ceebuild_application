@@ -1,5 +1,6 @@
 import 'server-only';
 import { cache } from 'react';
+import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
@@ -43,10 +44,15 @@ export interface SaveFix {
   targetLabel?: string | null;
   reason?: string | null;
   owner?: string | null;
+  /** The fix used the AI's suggestion: kept for Puja's review with a remark (Puja 06-12-2026). */
+  ai?: boolean;
 }
+
+export const AI_REVIEW_NOTE = "AI applied – for Puja's review";
 
 export async function saveFix(f: SaveFix, user: AuthUser) {
   const status: FixStatus = f.noted ? 'NOTED' : f.ruleOk ? 'AUTO' : 'PENDING_ADMIN';
+  if (f.ai) f = { ...f, ruleNote: f.ruleNote ? `${AI_REVIEW_NOTE}; ${f.ruleNote}` : AI_REVIEW_NOTE };
   const who = auditUser(user);
   const row = await prisma.fixRecord
     .create({
@@ -69,8 +75,48 @@ export async function saveFix(f: SaveFix, user: AuthUser) {
       if (missing(e)) throw new UserError(MIGRATION);
       throw e;
     });
-  await log(row.id, 'FIX', null, { list: f.listKey, row: f.rowKey, action: f.action, status, target: f.targetLabel, reason: f.reason, ruleNote: f.ruleNote, alsoCloses: f.alsoCloses }, who);
+  if (f.ai) await prisma.$executeRaw`UPDATE fix_records SET ai_applied = true WHERE id = ${row.id}`.catch(() => null);
+  await log(row.id, 'FIX', null, { list: f.listKey, row: f.rowKey, action: f.action, status, target: f.targetLabel, reason: f.reason, ruleNote: f.ruleNote, alsoCloses: f.alsoCloses, ai: !!f.ai }, who);
   return { id: row.id, status };
+}
+
+// ------------------------------------------------------------------ AI-applied fixes: Puja's review with a remark
+
+export interface AiReview {
+  id: number;
+  listKey: string;
+  rowKey: string;
+  targetLabel: string | null;
+  ruleNote: string | null;
+  status: string;
+  fixedByName: string;
+  fixedAt: Date;
+  reviewRemark: string | null;
+  reviewedByName: string | null;
+  reviewedAt: Date | null;
+}
+const AI_SELECT = Prisma.sql`SELECT id, list_key AS "listKey", row_key AS "rowKey", target_label AS "targetLabel", rule_note AS "ruleNote", status, fixed_by_name AS "fixedByName", fixed_at AS "fixedAt", review_remark AS "reviewRemark", reviewed_by_name AS "reviewedByName", reviewed_at AS "reviewedAt" FROM fix_records`;
+
+/** AI-applied fixes not reviewed yet (null = migration 20261208130000_fix_ai_review not applied). */
+export async function aiReviewList(all = false): Promise<AiReview[] | null> {
+  return prisma.$queryRaw<AiReview[]>`${AI_SELECT} WHERE ai_applied AND status <> 'UNDONE' ${all ? Prisma.empty : Prisma.sql`AND reviewed_at IS NULL`} ORDER BY fixed_at DESC LIMIT 500`.catch(() => null);
+}
+
+export async function aiReviewOf(id: number): Promise<AiReview | null> {
+  const r = await prisma.$queryRaw<AiReview[]>`${AI_SELECT} WHERE id = ${id} AND ai_applied`.catch(() => []);
+  return r[0] ?? null;
+}
+
+/** Puja reviews an AI-applied fix: OK (remark optional) or not OK (remark needed – the fix is undone, the row opens). */
+export async function reviewAiFix(id: number, ok: boolean, remark: string | null, user: AuthUser) {
+  const r = await aiReviewOf(id);
+  if (!r) throw new UserError('This fix was not applied by AI (or the review columns are not on the server yet – migration 20261208130000_fix_ai_review).');
+  if (!ok && !remark) throw new UserError('Give a remark when the AI fix is not right.');
+  const text = `${ok ? 'OK' : 'Not OK'}${remark ? ` – ${remark}` : ''}`.slice(0, 1000);
+  await prisma.$executeRaw`UPDATE fix_records SET review_remark = ${text}, reviewed_by_name = ${user.name}, reviewed_at = now() WHERE id = ${id}`;
+  await log(id, 'AI_REVIEW', { reviewRemark: r.reviewRemark }, { reviewRemark: text }, auditUser(user));
+  if (!ok && r.status !== 'REJECTED') await undoFix(id, user, true);
+  return { listKey: r.listKey, rowKey: r.rowKey };
 }
 
 /** Admin approves / rejects a fix that broke a rule (reject needs a remark). */
