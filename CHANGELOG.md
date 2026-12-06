@@ -2,6 +2,18 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-06 – Tally steel gaps: billed vs actual weight shown as a profit adjustment only
+
+- Example: Tally bills a sale of 5 MT, but 4.98 MT actually left the factory. Stock goes down by 4.98 in the factory and by 5 in Tally.
+- Differences like this, within the recon tolerance (±1 %, `recon_settings`), are no longer a stock gap and no longer land in "f. Unexplained".
+- They are summed per month and type (sales, scrap, purchases) into one line, "Profit adjustment – billed vs actual weight". It is marked "✓ Auto – within Puja rules" and has no Fix button.
+- Rupee sign of the adjustment:
+  - Sales or scrap billed for more than was sent = gain (+).
+  - Purchases billed for more than was received = loss (−).
+- A green box on the steel gaps panel shows the total profit adjustment. The a–e gap chips count only real gaps.
+- Screens: Accounts › Tally entries › Steel stock (`/accounts/tally?t=steel`), Management Review › Steel stock reco.
+- To test: `tests/steelRecon.test.ts`, "sale 5 MT in Tally, 4.98 MT out of the factory".
+
 ## 2026-12-06 – Fix button + Fix screen (Tally steel gaps a–e, Tally ↔ app entries)
 
 - **Shared Fix screen** `/fix` (one component for every list): what is wrong in plain words, the suggested match (best first, rule check shown), one-tap **Link / Confirm**, **Save mapping**, **Create the entry** (goes to the right screen), **To be booked in Tally** (note – closes after the next Tally load), **Mark as not applicable + reason**. Within Puja rules = applied at once ("Auto – within Puja rules"); a rule break waits for Admin (Approve / Reject with remark on the same screen). History of every fix; undo (owner while waiting, Admin always). Never shows tables, ids or SQL.

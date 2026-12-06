@@ -63,6 +63,19 @@ test('Tally stock not loaded: says so with the last data date, never "–"', () 
   assert.equal(r.diffKg, null);
 });
 
+test('d: sale 5 MT in Tally, 4.98 MT out of the factory – the 20 kg is explained automatically, not unexplained', () => {
+  const r = steelRecon(base({ tally: { asOn: '2026-11-30', kg: 99980, lastDataDate: '2026-11-30' }, dispatch: [{ doc: 'Invoice CB/5', date: '2026-11-20', party: 'Laser', appKg: 4980, tallyKg: 5000, href: '/o' }] }));
+  // factory 100000 (reduced by 4980), Tally 99980 – i.e. Tally reduced by 20 kg more
+  const auto = r.lines.find((l) => l.autoOk)!;
+  assert.equal(auto.kind, 'DISPATCH_DIFF');
+  assert.equal(auto.effectKg, -20);
+  assert.equal(r.unexplainedKg, 0);
+  assert.equal(r.byKind.DISPATCH_DIFF.count, 0, 'nothing to fix');
+  assert.equal(r.byKind.DISPATCH_DIFF.effectKg, 0, 'not a stock gap');
+  assert.equal(r.profitAdjLines, 1);
+  if (auto.profitRs != null) assert.ok(auto.profitRs > 0, 'billed 20 kg more than sent = profit gain');
+});
+
 test('d: billed in PCS / SET in Tally – listed for the mapping review, no kg effect', () => {
   const r = steelRecon(base({ dispatch: [{ doc: 'Invoice CB/9', date: '2026-11-20', party: 'KESCo', appKg: 3500, tallyKg: 0, href: '/o', tallyUnit: 'SET' }] }));
   const d = r.lines.find((l) => l.kind === 'DISPATCH_DIFF')!;

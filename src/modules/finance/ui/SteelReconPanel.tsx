@@ -48,6 +48,11 @@ export async function SteelReconPanel({ gapCells = false, canEdit = false, limit
           </span>
         ))}
       </div>
+      {r.profitAdjLines > 0 && (
+        <div className="rounded border border-emerald-300 bg-emerald-50 p-2 text-xs text-emerald-900">
+          <b>Profit adjustment – billed vs actual weight:</b> {r.profitAdjRs == null ? 'rate not known' : `${r.profitAdjRs >= 0 ? '+' : '−'}${rs(Math.abs(r.profitAdjRs))}`} ({r.profitAdjLines} month line(s)). Small differences within the tolerance between the billed kg (Tally) and the actual kg (factory) are not a stock gap – they show only here, as a profit gain (billed more than sent) or loss (paid for more than received).
+        </div>
+      )}
       {r.escalate && <div className="rounded border border-red-300 bg-red-50 p-2 text-xs font-semibold text-red-800">Unexplained difference {mt(Math.abs(r.unexplainedKg ?? 0))} MT is above {r.escalatePct}% of stock – escalated to Puja.</div>}
       <div className="overflow-x-auto">
         <table className="min-w-[1100px] border-collapse">
@@ -56,21 +61,22 @@ export async function SteelReconPanel({ gapCells = false, canEdit = false, limit
           </thead>
           <tbody>
             {lines.slice(0, limit).map((l, i) => (
-              <tr key={`${l.kind}${i}`} className={l.closed ? 'opacity-60' : ''}>
+              <tr key={`${l.kind}${i}`} className={l.closed || l.autoOk ? 'opacity-70' : ''}>
                 <td className={td}><b>{l.letter}.</b> {l.label}</td>
                 <td className={`${td} whitespace-nowrap`}>{dmy(l.date)}</td>
                 <td className={td}>{l.doc}</td>
                 <td className={td}>{l.party ?? 'party not given'}</td>
                 <td className={`${td} text-right tabular-nums`}>{l.kg.toLocaleString('en-IN')}</td>
                 <td className={`${td} text-right tabular-nums ${l.effectKg < 0 ? 'text-red-700' : ''}`}>{l.effectKg > 0 ? '+' : ''}{l.effectKg.toLocaleString('en-IN')}</td>
-                <td className={`${td} text-right tabular-nums`}>{l.valueRs != null ? rs(l.valueRs) : 'rate not known'}</td>
+                <td className={`${td} text-right tabular-nums`}>{l.autoOk ? (l.profitRs == null ? 'rate not known' : `profit ${l.profitRs >= 0 ? '+' : '−'}${rs(Math.abs(l.profitRs))}`) : l.valueRs != null ? rs(l.valueRs) : 'rate not known'}</td>
                 <td className={td}>{l.owner}</td>
                 <td className={`${td} max-w-[28rem] text-xs ${/PAID/.test(l.note) ? 'font-semibold text-red-700' : 'text-slate-700'}`}>{l.note}</td>
                 <td className={`${td} whitespace-nowrap text-xs`}>
-                  <FixButton list="steel" k={l.key} back={back} />
+                  {l.autoOk ? <span className="text-[11px] text-emerald-700">✓ Auto – within Puja rules</span> : <FixButton list="steel" k={l.key} back={back} />}
                   {admin && l.href && <div><Link className="text-[11px] text-slate-500 underline" href={l.href}>record</Link>{l.href2 && <> · <Link className="text-[11px] text-slate-500 underline" href={l.href2}>other side</Link></>}</div>}
                 </td>
-                {gapCells && <GapCell check="steel" k={steelGapKey(l)} date={l.date} text={l.doc} amount={l.valueRs} canEdit={canEdit} back="/accounts/tally?t=steel" />}
+                {gapCells && l.autoOk && <td className={td} />}
+                {gapCells && !l.autoOk && <GapCell check="steel" k={steelGapKey(l)} date={l.date} text={l.doc} amount={l.valueRs} canEdit={canEdit} back="/accounts/tally?t=steel" />}
               </tr>
             ))}
           </tbody>
