@@ -242,6 +242,9 @@ export async function overdueCount(): Promise<number> {
 
 /** QAP gate of the inspection offer (in-app QAP status or the register's QAP entries). */
 export async function qapStatusForOrder(orderId: number, db: Tx = prisma): Promise<{ approved: boolean; detail: string }> {
+  // Bihar / KESCo / Assam (exec_settings QAP_NOT_REQUIRED_FOR): no QAP, the standard MQP is annexed – no gate.
+  const notReq = await (await import('@/modules/qa/server/qapScope')).qapNotRequiredReason(orderId, db).catch(() => null);
+  if (notReq) return { approved: true, detail: notReq };
   const [q, entries] = await Promise.all([
     db.orderQap.findUnique({ where: { orderId }, select: { status: true } }),
     db.approvalRegister.findMany({ where: { orderId, docType: 'QAP' }, select: { docNo: true, rev: true, status: true, dateSent: true } }),

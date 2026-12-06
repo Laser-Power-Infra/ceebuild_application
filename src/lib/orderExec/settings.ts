@@ -36,6 +36,8 @@ export const EXEC_DEFAULTS: SettingsMap = {
   VENDOR_LATE_DAYS: '3',
   // RM receipt (Puja 06-12-2026): supplier length step – ordered length rounded up before the + tolerance check.
   RM_SUPPLY_STEP_MM: '100',
+  // Puja 06-12-2026 ("for the time being"): no QAP for these orders – standard MQP annexed (src/lib/qa/qapScope.ts).
+  QAP_NOT_REQUIRED_FOR: 'STATE:Bihar; STATE:Assam; PARTY:KESCO; PARTY:Kanpur Electricity',
   // WP11 logistics extras (r3)
   DETENTION_FREE_HOURS: '24',
   DETENTION_RATE_PER_DAY: '0',

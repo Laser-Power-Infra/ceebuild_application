@@ -193,6 +193,7 @@ export function InspPlanTab({ orderId }: { orderId: number }) {
     <div className="flex flex-col gap-4 py-3">
       <div className="flex flex-wrap gap-3">
         <Kpi label="QAP required" value={data.qapRequired === null ? 'not set' : data.qapRequired ? 'Yes' : 'No'} tone={data.qapRequired === null ? 'amber' : undefined} />
+        {data.qapNotRequired && <Kpi label="Standard MQP (annexed)" value="Open" href={`/orders/${orderId}/standard-mqp`} />}
         <Kpi label="QAP" value={data.qap ? `${data.qap.status} (rev ${data.qap.rev})` : '–'} tone={data.qapRequired && data.qap?.status !== 'APPROVED' ? 'amber' : undefined} />
         <Kpi label="Inspection load" value={data.inspectionLoadMt ? `${data.inspectionLoadMt} MT / call` : 'not set'} />
         <Kpi label="BOM MT" value={data.bomMt} href={`/orders/${orderId}?tab=bom`} />

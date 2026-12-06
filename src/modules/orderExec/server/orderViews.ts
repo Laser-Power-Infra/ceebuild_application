@@ -37,7 +37,8 @@ export async function orderPending(orderId: number, money: boolean): Promise<Pen
   ]);
   const missing: string[] = [];
   if (setup?.drawingsNeedClientApproval == null) missing.push('Our drawings need client approval');
-  if (setup?.qapRequired == null) missing.push('QAP required');
+  const qapOff = await (await import('@/modules/qa/server/qapScope')).qapNotRequiredReason(orderId).catch(() => null);
+  if (setup?.qapRequired == null && !qapOff) missing.push('QAP required');
   if (setup?.inspectionLoadMt == null) missing.push('Inspection load MT');
   return pendingItems({
     reviewStatus: setup?.reviewStatus ?? null,
@@ -45,7 +46,7 @@ export async function orderPending(orderId: number, money: boolean): Promise<Pen
     setupMissing: missing,
     driveMissing: ORDER_DRIVE_FOLDERS.length - folders.filter((f) => f.status === 'CREATED').length,
     outsideEdits: folders.filter((f) => f.outsideEdit).length,
-    qapRequired: setup?.qapRequired ?? null,
+    qapRequired: qapOff ? false : (setup?.qapRequired ?? null),
     qapApproved: qap?.status === 'APPROVED',
     approvalsPending: approvals,
     indentsIssued: indents,
@@ -98,12 +99,15 @@ export async function orderInspectionPlan(orderId: number) {
     prisma.dispatch.aggregate({ where: { orderId }, _sum: { wtKg: true } }),
     orderForecasts(),
   ]);
+  const qapOff = await (await import('@/modules/qa/server/qapScope')).qapNotRequiredReason(orderId).catch(() => null);
   const bomMt = (num(bom._sum.totalWtKg) ?? 0) / 1000;
   const loadMt = num(setup?.inspectionLoadMt);
   const plannedCalls = loadMt && loadMt > 0 && bomMt > 0 ? Math.ceil(bomMt / loadMt) : null;
   const insp = fcs.get(orderId)?.steps.find((s) => s.stage === 'Inspection') ?? null;
   return {
-    qapRequired: setup?.qapRequired ?? null,
+    qapRequired: qapOff ? false : (setup?.qapRequired ?? null),
+    /** Set when the order is out of the QAP (Bihar / KESCo / Assam): standard MQP annexed. */
+    qapNotRequired: qapOff,
     drawingsNeedClientApproval: setup?.drawingsNeedClientApproval ?? null,
     inspectionLoadMt: loadMt,
     bomMt: Math.round(bomMt * 1000) / 1000,
