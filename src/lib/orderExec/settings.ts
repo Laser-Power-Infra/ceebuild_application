@@ -22,6 +22,9 @@ export const EXEC_DEFAULTS: SettingsMap = {
   AD_DRIVE_UPLOAD_ENABLED: 'false',
   AD_LINK_MAIL_AUTO_SEND: 'false',
   PLAN_WEEKS: '8',
+  // Machine plan – next 5 days (Puja 06-12-2026, src/lib/planning/machineDays.ts).
+  MACHINE_PLAN_DAYS: '5',
+  PLAN_STAGE_LAG_DAYS: '1',
   CAP_KG_DAY_CUTTING: '5000',
   CAP_KG_DAY_PUNCHING: '3000',
   CAP_KG_DAY_NOTCHING: '2000',

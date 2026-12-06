@@ -31,7 +31,7 @@ import {
   updateExecSettingAction,
   updateProposalDeliveryAction,
 } from '@/app/actions/orderExec';
-import { PROCESSES, PROCESS_LABEL } from '@/lib/orderExec/capacity';
+import { PROCESSES, PROCESS_LABEL, daysOfCapacity } from '@/lib/orderExec/capacity';
 import { DELAY_LABEL } from '@/lib/orderExec/ldCredit';
 import { CATEGORY_LABEL, PURCHASE_CATEGORIES } from '@/lib/orderExec/purchase';
 import { Badge, Card, dmy, inputCls, kg, rs, run, td, th, useLoad } from './shared';
@@ -209,14 +209,17 @@ export function MasterPlanPage({ role }: { role: string }) {
           </table>
         </div>
       </Card>
-      <Card title={`Capacity load by process / week (kg; ${data.workDaysPerWeek} working days)`}>
+      <Card title={`Capacity load by process / week (kg; ${data.workDaysPerWeek} working days a week, this week = days left)`}>
         <div className="overflow-x-auto">
           <table className="min-w-full">
             <thead>
               <tr>
                 <th className={th}>Process (kg/day)</th>
-                {data.load.weeks.map((w) => (
-                  <th key={w} className={th}>wk {dmy(w)}</th>
+                {data.load.weeks.map((w, i) => (
+                  <th key={w} className={th}>
+                    wk {dmy(w)}
+                    <div className="text-[10px] font-normal normal-case">{data.load.workDays[i]} working day(s)</div>
+                  </th>
                 ))}
               </tr>
             </thead>
@@ -228,11 +231,46 @@ export function MasterPlanPage({ role }: { role: string }) {
                     <div className="text-[11px] text-slate-500">{data.capacitySource[p]}</div>
                   </td>
                   {data.load.cells[p].map((c, i) => {
-                    const pct = c.capacityKg ? Math.round((c.loadKg / c.capacityKg) * 100) : 0;
+                    const pct = c.capacityKg ? Math.round((c.loadKg / c.capacityKg) * 100) : null;
                     return (
-                      <td key={i} className={`${td} text-xs tabular-nums ${c.overKg > 0 ? 'bg-rose-100 font-semibold text-rose-900' : pct > 85 ? 'bg-amber-50' : ''}`}>
+                      <td key={i} className={`${td} text-xs tabular-nums ${c.overKg > 0 ? 'bg-rose-100 font-semibold text-rose-900' : (pct ?? 0) > 85 ? 'bg-amber-50' : ''}`}>
                         {Math.round(c.loadKg / 1000 * 10) / 10} / {Math.round(c.capacityKg / 1000 * 10) / 10} MT
-                        <div className="text-[11px]">{pct}%</div>
+                        <div className="text-[11px]">{pct === null ? (c.loadKg > 0 ? 'no working day' : '–') : `${pct}%`}</div>
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="mt-3 text-xs text-slate-600">Outside the weeks (not added into this week): MT and the working days of capacity it takes (kg ÷ kg/day).</p>
+        <div className="overflow-x-auto">
+          <table className="min-w-full">
+            <thead>
+              <tr>
+                <th className={th}>Load</th>
+                {PROCESSES.map((p) => (
+                  <th key={p} className={th}>{PROCESS_LABEL[p]}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {([
+                ['Overdue backlog', data.load.backlog, data.load.backlogOrders, 'bg-rose-50/60'],
+                ['No due date', data.load.noDue, data.load.noDueOrders, ''],
+              ] as const).map(([label, kgs, n, tone]) => (
+                <tr key={label} className={`border-t border-slate-100 ${tone}`}>
+                  <td className={`${td} text-xs`}>
+                    <span className="font-semibold">{label}</span>
+                    <div className="text-[11px] text-slate-500">{n} order(s)</div>
+                  </td>
+                  {PROCESSES.map((p) => {
+                    const d = daysOfCapacity(kgs[p], data.capacityKgDay[p]);
+                    return (
+                      <td key={p} className={`${td} text-xs tabular-nums`}>
+                        {kgs[p] > 0 ? `${Math.round((kgs[p] / 1000) * 10) / 10} MT` : '–'}
+                        {kgs[p] > 0 && <div className="text-[11px]">{d === null ? 'no capacity set' : `${d} day(s) of capacity`}</div>}
                       </td>
                     );
                   })}
@@ -249,16 +287,16 @@ export function MasterPlanPage({ role }: { role: string }) {
           <table className="min-w-full">
             <thead>
               <tr>
-                {['Process', 'Week', 'Over capacity', 'Overtime', 'Extra shift', 'Outsource'].map((h) => (
+                {['Process', 'Week', 'Over capacity / backlog', 'Overtime', 'Extra shift', 'Outsource'].map((h) => (
                   <th key={h} className={th}>{h}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
               {data.bottlenecks.map((b) => (
-                <tr key={`${b.process}${b.week}`} className="border-t border-slate-100">
+                <tr key={`${b.process}${b.week ?? b.kind}`} className={`border-t border-slate-100 ${b.kind === 'BACKLOG' ? 'bg-rose-50/60' : ''}`}>
                   <td className={td}>{PROCESS_LABEL[b.process]}</td>
-                  <td className={td}>{dmy(b.week)}</td>
+                  <td className={td}>{b.kind === 'BACKLOG' ? 'Overdue backlog' : dmy(b.week)}</td>
                   <td className={td}>{kg(b.overKg)}</td>
                   {b.options.map((o) => (
                     <td key={o.kind} className={`${td} text-xs ${o.cheapest ? 'bg-emerald-50 font-semibold' : ''} ${o.feasible ? '' : 'text-slate-400 line-through'}`}>
