@@ -19,6 +19,9 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
   const status = get('status') ?? null;
   const kind = get('kind') ?? null;
   const v = await billMatchView({ status, kind });
+  const show = get('show') ?? null;
+  const topRise = v.rateUp.overall[0] ?? null;
+  const dmy = (d: string) => d.split('-').reverse().join('-');
   const link = (k: string, val: string | null) => {
     const p = new URLSearchParams();
     if (k !== 'status' && status) p.set('status', status);
@@ -36,12 +39,44 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
       />
       <TallyPendingHere flows={['jwbill']} />
       {!v.loaded && <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800">Tally T06 (job work) not loaded – nothing to match yet.</div>}
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-6">
         <Kpi label="Matched" value={v.counts.MATCHED} tone="green" href={link('status', 'MATCHED')} />
         <Kpi label="Difference – debit note" value={v.counts.DIFFERENCE} tone={v.counts.DIFFERENCE ? 'red' : undefined} href={link('status', 'DIFFERENCE')} />
         <Kpi label="No receipt" value={v.counts.NO_RECEIPT} tone={v.counts.NO_RECEIPT ? 'amber' : undefined} href={link('status', 'NO_RECEIPT')} />
         <Kpi label="Open (no action yet)" value={v.counts.open} tone={v.counts.open ? 'amber' : 'green'} />
+        <Kpi label="Rate increased (party + process)" value={topRise ? `${v.rateUp.overall.length} · max +${topRise.pct} %` : 0} sub={topRise ? `${topRise.party} ${topRise.process}: Rs ${topRise.fromRate} (${dmy(topRise.fromDate)}) → Rs ${topRise.toRate} (${dmy(topRise.toDate)})` : 'no bill rate rise'} tone={topRise ? 'red' : 'green'} href={`${BACK}?show=rates`} />
+        <Kpi label="Legacy receipts – linked / to fix" value={`${v.legacyCounts.linked} / ${v.legacyCounts.toFix}`} tone={v.legacyCounts.toFix ? 'amber' : 'green'} />
       </div>
+      <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-600">
+        <AForm op="bill.legacyRun" back={BACK} canEdit={edit} className="inline">
+          <Submit>Re-run legacy match (all bills)</Submit>
+        </AForm>
+        <span>Bills with no app challan: receipts of the same party {v.windowDays} days before the bill, weight within {v.tol.qtyPct} % – one fit links by itself (Auto - legacy match), the rest go to Fix. Sources: App → Gate sheet (AD Report) → Server 242 → Tally.</span>
+        {v.notLoaded.length > 0 && <span className="text-amber-700">Not loaded: {v.notLoaded.join('; ')}.</span>}
+      </div>
+      {show === 'rates' && (
+        <Section title={`Rate increases between bill dates (above ${v.riseTol} %)`}>
+          <Tbl head={['Party', 'Process', 'Earlier bill', 'Rate', 'Later bill', 'Rate', '% increase']} empty={v.rateUp.steps.length ? false : 'No bill rate went up.'}>
+            {v.rateUp.steps.map((x, i) => (
+              <tr key={i}>
+                <Td>{x.party}</Td>
+                <Td>{x.process}</Td>
+                <Td>{x.fromBill} · {dmy(x.fromDate)}</Td>
+                <Td r>{x.fromRate}</Td>
+                <Td>{x.toBill} · {dmy(x.toDate)}</Td>
+                <Td r>{x.toRate}</Td>
+                <Td r><Badge tone="red">+{x.pct} %</Badge></Td>
+              </tr>
+            ))}
+          </Tbl>
+          {v.rateUp.overall.length > 0 && (
+            <div className="mt-2 text-[11px] text-slate-600">
+              First → latest bill: {v.rateUp.overall.map((x) => `${x.party} ${x.process} Rs ${x.fromRate} (${dmy(x.fromDate)}) → Rs ${x.toRate} (${dmy(x.toDate)}) +${x.pct} %`).join(' · ')}
+            </div>
+          )}
+          <Link href={BACK} className="text-[11px] text-blue-700">hide</Link>
+        </Section>
+      )}
       <nav className="flex gap-2 text-xs">
         <Link href={link('kind', null)} className={`rounded-full border px-2 py-0.5 ${!kind ? 'border-blue-600 font-semibold' : 'border-slate-200'}`}>all</Link>
         <Link href={link('kind', 'GALV')} className={`rounded-full border px-2 py-0.5 ${kind === 'GALV' ? 'border-blue-600 font-semibold' : 'border-slate-200'}`}>galvaniser</Link>
@@ -59,10 +94,19 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
               <Td><a href={r.href} className="text-blue-700">{r.billNo}</a></Td>
               <Td>
                 <div className="max-w-[10rem] whitespace-normal">{r.challans.join(', ') || '–'}</div>
-                {r.matchedChallans.length > 0 && <div className="text-[10px] text-slate-500">lots: {r.matchedChallans.join(', ')}</div>}
+                {r.siteTags.length > 0 && <div className="text-[10px] text-slate-500">site: {r.siteTags.join(', ')}</div>}
+                {r.matchedChallans.length > 0 && <div className="text-[10px] text-slate-500">{r.legacy?.state === 'LINKED' ? 'receipts' : 'lots'}: {r.matchedChallans.join(', ')}</div>}
               </Td>
-              <Td r>{rs(r.sentQty)}</Td>
-              <Td r>{rs(r.receivedQty)}<div className="text-[10px] text-slate-400">{r.basis}</div></Td>
+              <Td r>{rs(r.sentQty)}{r.sentSource && <div className="text-[10px] text-slate-400">{r.sentSource}</div>}</Td>
+              <Td r>
+                {rs(r.receivedQty)}
+                <div className="text-[10px] text-slate-400">{r.receivedSource ? `${r.receivedSource} · ` : ''}{r.basis}</div>
+                {r.legacy && (
+                  <a href={r.legacy.fixHref} className={`text-[10px] font-semibold ${r.legacy.state === 'LINKED' || r.legacy.state === 'NO_RECEIPT_OK' ? 'text-slate-500' : 'text-blue-700'}`} title={r.legacy.why}>
+                    {r.legacy.state === 'LINKED' ? `linked${r.legacy.by ? ` · ${r.legacy.by}` : ''}` : r.legacy.state === 'NO_RECEIPT_OK' ? 'no receipt (noted)' : 'Fix'}
+                  </a>
+                )}
+              </Td>
               <Td r>{rs(r.billedKg)}</Td>
               <Td r>{rs(r.billedAmount)}</Td>
               <Td r>{r.billRate ?? '–'} / {r.contractRate ?? '–'}</Td>

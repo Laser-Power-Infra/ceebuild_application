@@ -9,6 +9,7 @@ import { reportBuffer, type JobCtx, type JobReport } from './jobTypes';
 import { PBI_FILES, runPbiImport } from './jobPbi';
 import { runLegacyIndents } from './jobLegacyIndents';
 import { runSuppliedBackfill } from './jobBackfill';
+import { GALV_FILES, runGalvMasters } from './jobGalvMasters';
 
 /**
  * Admin maintenance (Puja 06-12-2026: "maintenance page bana do"): pending DB migrations and the legacy data jobs run
@@ -24,12 +25,13 @@ export const JOBS = {
   PBI: { label: 'Power BI legacy files (progress / PO / indent) + old work entries', files: Object.values(PBI_FILES), run: runPbiImport, tag: 'pbi-0612' },
   LEGACY_INDENTS: { label: 'Old indents of closed contracts with a sale (LEGACY)', files: [] as string[], run: runLegacyIndents, tag: 'legacy-indents' },
   SUPPLIED_BACKFILL: { label: 'Supplied backfill (backward production entries, no scrap)', files: [] as string[], run: runSuppliedBackfill, tag: 'supplied-backfill' },
+  GALV_MASTERS: { label: 'Galvanising masters – Solitare / Unique / DC Power / Sinha labour, zinc %, GI transport routes, UIC zinc rate (Satya 01-12-2026)', files: Object.values(GALV_FILES), run: runGalvMasters, tag: 'galv-masters' },
 } as const;
 export type JobKey = keyof typeof JOBS;
 export const JOB_KEYS = Object.keys(JOBS) as JobKey[];
 
 /** Tables an apply can change (copied before the run; Undo restores changed register lines from the copy). */
-const BACKUP_TABLES = ['register_lines', 'register_planning_lots', 'production_entries', 'rm_indents', 'rm_indent_lines'];
+const BACKUP_TABLES = ['register_lines', 'register_planning_lots', 'production_entries', 'rm_indents', 'rm_indent_lines', 'cost_rates'];
 
 async function withPg<T>(fn: (c: Client) => Promise<T>): Promise<T> {
   const c = new Client({ connectionString: process.env.DATABASE_URL, connectionTimeoutMillis: 10_000 });
@@ -240,6 +242,10 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
     const done: string[] = [];
     await c.query('BEGIN');
     try {
+      const cr = await c.query('DELETE FROM cost_rates WHERE created_by_name = $1', [r.run_user]);
+      if (cr.rowCount) done.push(`${cr.rowCount} Costing Master rows deleted`);
+      const wd = await c.query('UPDATE cost_rates SET withdrawn_at = NULL, withdrawn_reason = NULL, withdrawn_by_name = NULL WHERE withdrawn_by_name = $1', [r.run_user]);
+      if (wd.rowCount) done.push(`${wd.rowCount} withdrawn rates restored`);
       const pe = await c.query('DELETE FROM production_entries WHERE created_by_name = $1', [r.run_user]);
       done.push(`${pe.rowCount} production entries deleted`);
       const ind = await c.query('DELETE FROM rm_indents WHERE created_by_name = $1', [r.run_user]);

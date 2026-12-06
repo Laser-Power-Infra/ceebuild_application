@@ -14,7 +14,7 @@ import { deleteStatutory, saveClaim, saveComplianceItem, saveFiling, saveLicence
 import { savePriceCheck, saveCompany, saveGroupRecon } from '@/modules/accounts/server/group';
 import { acceptSuggestion, deleteOpeningLine, freezeOpeningCost, requestAllCostCentres, saveCostCentre, saveOpeningAdjustment, tagVoucher } from '@/modules/accounts/server/mapping';
 import { adjustAdvance, createIntimation, deleteMsmeVendor, holdBill, releaseHold, saveAdvance, saveBankSubmission, saveMsmeVendor, saveSplit, sendIntimation } from '@/modules/accounts/server/detail';
-import { saveBillMatchAction } from '@/modules/accounts/server/billMatch';
+import { runJwLegacyMatch, saveBillMatchAction } from '@/modules/accounts/server/billMatch';
 import { uploadPartyStatement } from '@/modules/accounts/server/accountChecks';
 import { markGap, unmarkGap } from '@/modules/accounts/server/gapRegister';
 import { decidePartyMap, runPartyAutoLinkForm } from '@/modules/accounts/server/partyMap';
@@ -77,6 +77,8 @@ const OPS: Record<string, Op> = {
   'pay.advanceAdjust': { cap: 'accounts.edit', run: adjustAdvance },
   'bank.submission': { cap: 'accounts.edit', run: saveBankSubmission },
   'bill.action': { cap: 'accounts.edit', run: saveBillMatchAction },
+  // Job-work Bill Check from legacy records (Puja 06-12-2026): re-run of the legacy match over every bill
+  'bill.legacyRun': { cap: 'accounts.edit', run: (_f, u) => runJwLegacyMatch(u) },
   'stat.import': { cap: 'accounts.edit', run: importStatStatement },
   'party.statement': { cap: 'accounts.edit', run: uploadPartyStatement },
   'gap.mark': { cap: 'accounts.edit', run: markGap },

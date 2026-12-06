@@ -72,7 +72,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
       </section>
 
       <section className={card}>
-        <h2 className="mb-2 text-sm font-bold">2. Input files (Power BI exports)</h2>
+        <h2 className="mb-2 text-sm font-bold">2. Input files (Power BI exports, galvanising masters)</h2>
         <ul className="mb-2 text-xs">
           {ALL_FILES.map((f) => {
             const x = files.find((y) => y.name === f);
@@ -87,7 +87,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
           <input type="hidden" name="op" value="upload" />
           <input type="file" name="files" multiple accept=".xlsx" className="text-xs" />
           <button className={`${btn} bg-blue-600`}>Upload</button>
-          <span className="text-[11px] text-slate-500">File names must stay as above (Google Drive folder "Ceebuild Power BI Legacy Data").</span>
+          <span className="text-[11px] text-slate-500">File names must stay as above (Power BI: Google Drive folder "Ceebuild Power BI Legacy Data"; galvanising: Satya's mail 01-12-2026).</span>
         </form>
       </section>
 

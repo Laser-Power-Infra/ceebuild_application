@@ -2,6 +2,34 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 06-12-2026 – Job-work Bill Check from legacy records + rate increase tile; galvanising masters on the Maintenance page
+
+**Job-work Bill Check (`/accounts/bill-match`)**
+- A bill with no app challan behind it now takes Sent / Received from the older records, in this order: app challans → AD Report gate sheet (`lg_s6_movement`: OUT = sent, IN-OUT = back) → server 242 job-work challans → Tally job-work movements / delivery notes. The same challan in several records counts once (App first).
+- "ARGES" / "arges" (any challan field without a digit) is a site tag, shown as "site: ARGES", never a challan no.
+- Match rule (`src/lib/accounts/jwLegacyMatch.ts`, tests `tests/jwLegacyMatch.test.ts`):
+  - same party;
+  - receipts dated bill date − `JW_LEGACY_WINDOW_DAYS` (60) to the bill date;
+  - total weight within `JOB_BILL_QTY_TOL_PCT` (1 %);
+  - one challan or a run of consecutive challans.
+- Exactly one fit = auto-linked by "Re-run legacy match (all bills)" and recorded "Auto - legacy match" (fix record, list `jwbill`). Several fits or none = **Fix** link on the row.
+- The Fix screen is for Accounts. It shows the rule candidates with the AI's pick on top (one lite call, cached), or one receipt from a dropdown, or "No receipt" (Admin confirms). A pick outside the tolerance waits for Admin. The AI's own pick stays in Puja's AI review. Undo / reject frees the receipts.
+- Sent / Received show their source under the figure (App / Gate sheet / Server / Tally). Legacy Sent = the out challans of the party in the window, not challan-linked (said on the row).
+- The re-run message gives the Matched / Difference / No receipt counts before and after.
+- New tile **Rate increased (party + process)**: the bill rate (Rs/kg) of every party + process, earliest vs latest bill, with the highest % rise. Clicking it lists every rise between two bill dates (earlier bill, rate → later bill, rate, % increase) above `JW_RATE_RISE_TOL_PCT` (1 %).
+- Migration `20261208210000_jw_bill_legacy` adds the two acc_settings rows. It is additive; apply it from `/admin/maintenance`.
+- Not loaded yet: AD Report Sheet13/14/15 (older challan lists) and the server 242 job-work challans. The page names them under the tiles.
+
+**Galvanising masters (Satya's mail 01-12-2026: Solitare / Unique / DC Power)**
+- The loader is now a Maintenance job, "Galvanising masters" (`src/modules/maintenance/server/jobGalvMasters.ts`; `scripts/item26_galv_masters.ts` is a thin wrapper). It loads:
+  - galvaniser labour by class from the bills and GI master.xlsx;
+  - 95 contractual zinc % rows (galvaniser | item | IS / CS);
+  - 50 GI transporter routes (chart from 01-04-2026);
+  - UIC zinc rates;
+  - coating mass and efficiency.
+- Upload "GI master.xlsx" and "TRANSPORTER RATE CHART EFFCT FROM 01-04-26.xlsx" on the page, run the dry run (report lists every rate: would add / already present), then apply.
+- The load is idempotent. `cost_rates` is copied before apply. Undo deletes the run's rows and restores the withdrawn LME zinc estimate. Every row is in `edit_logs`.
+
 ## 06-12-2026 – LC copy read automatically from mail
 
 - New n8n endpoint `POST /api/n8n/lc-copy?name=&subject=&from=&date=&mailId=`. The body is the attachment (raw bytes).
