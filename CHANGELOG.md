@@ -79,6 +79,18 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
   1. Run the dry runs on Planning Settings and the receipts page.
   2. Tap each Home tile.
   3. Open a docket costing with old rates.
+### Tile drill-down – the remaining tiles (Puja 06-12-2026 tile rule)
+- **Money / management / accounts** (`src/modules/drill/server/moneySources.ts`, `src/components/hub/FilterHead.tsx`):
+  - Pages: Control Tower PO profit, Home VA vs floor, Management review, MIS strip, Accounts dashboard (bank, cash red weeks, BG/LC alerts, licences, payment plan), Money Billed FY, Finance → Profit, Receivables / Payables ageing, Approvals, Pending inputs, and every Accounts sub-page (bill check, job-work orders, sales map, party map, LC/BG, mapping, short payments, GST/TDS).
+  - Each tile opens `/drill/<key>`, or filters the list on its own page with a heading line (Back · tile · figure · rows · list = tile check).
+  - A ratio tile (VA %) opens its parts.
+  - EBITDA, Net profit and Cash open with "not loaded", never 0.
+- **Factory / quality / sales / admin / record pages** (`src/modules/drill/server/opsSources.ts`, `src/components/hub/TileFilter.tsx`):
+  - Quality / QC, Enquiry, Growth (8 of 13), Assets, Scrap and the vendor page open `/drill/<key>` lists.
+  - Stock grades, Vendors, Machines, Asset register, Usage, Legacy data, Legacy dispatch PO, the order page and the galvanising challan filter their own list. The filter is kept in the URL, with a heading and "Why 0".
+  - Shared-table tiles show "tile · kg · N rows".
+- **Left without a list:** statuses, dates, ratios and averages (e.g. Growth utilisation / funnel, vendor score, order dates), order ledger "Out (MT)", and a few order-page tab totals. Each is listed with its reason on Admin → Tiles without a list.
+- **Test:** open each tile on these pages. The heading should repeat tile + figure, "List total = tile ✓" should show, a row should open its record, and Back should return with the filters kept.
 ## Indent job: no new draft when the BOM is already fully dispatched (Puja 06-12-2026)
 - **What the job checks now:** before the indent job makes a draft indent, it compares the current BOM weight with what the order has already dispatched.
 - **Dispatched weight:** the highest of app dispatches, the legacy dispatch register and the Tally sales linked to the order. These are the same sources as Pending orders.

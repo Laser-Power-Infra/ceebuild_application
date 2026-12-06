@@ -9,6 +9,7 @@ import {
   distinctValues,
   exportFileName,
   exportMatrix,
+  fmtKg,
   filterRows,
   searchRows,
   sortRows,
@@ -19,6 +20,7 @@ import {
   type TRow,
 } from '@/lib/ui/templateF';
 import { TemplateTiles } from './TemplateTiles';
+import { filterHeading } from '@/lib/ui/drill';
 import { TemplateBreadcrumb } from './TemplateBreadcrumb';
 
 export type TemplateRow = TRow & {
@@ -91,7 +93,8 @@ export function TemplateTable(p: TemplateTableProps) {
   const shown = showAll ? visible : visible.slice(0, pageSize);
   const hasAction = p.rows.some((r) => r.action !== undefined && r.action !== null);
   const activeFilters = Object.entries(filters).filter(([, v]) => v.length);
-  const tileLabel = tiles?.find((t) => t.key === tile)?.label;
+  const activeTile = tiles?.find((t) => t.key === tile) ?? null;
+  const tileLabel = activeTile?.label;
 
   const exportXlsx = async () => {
     const XLSX = await import('xlsx');
@@ -110,6 +113,13 @@ export function TemplateTable(p: TemplateTableProps) {
         <>
           <TemplateTiles tiles={tiles} money={money} active={tile} onSelect={setTile} />
           {tile && <TemplateBreadcrumb trail={[{ label: p.rootLabel ?? 'All', onClick: () => setTile(null) }, { label: tileLabel ?? tile }]} onBack={() => setTile(null)} />}
+          {activeTile && (
+            // Tile rule (Puja 06-12-2026): the filtered list repeats tile + figure + rows; a 0 tile says why.
+            <p className="text-xs font-semibold text-slate-800" data-tile-heading>
+              {filterHeading(activeTile.label, activeTile.count ?? 0, { figure: activeTile.kg != null ? fmtKg(activeTile.kg) : null })}
+              {!activeTile.count && <span className="ml-2 font-normal text-amber-700">Why 0: no row of this list is “{activeTile.label}”{p.empty ? ` – ${p.empty}` : ''}</span>}
+            </p>
+          )}
         </>
       )}
       <div className="flex flex-wrap items-center gap-2">

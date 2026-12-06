@@ -3,6 +3,7 @@
 import { useCallback, useState } from 'react';
 import { FormError, fieldCls } from '@/components/Modal';
 import { Kpi } from '@/components/ServerTable';
+import { TileFilterHead, useUrlFilter } from '@/components/hub/TileFilter';
 import { Badge, Card } from '@/modules/rm/ui/parts';
 import { TemplateTable } from '@/components/ui/template/TemplateTable';
 import { fmtUsd } from '@/lib/ui/officeTemplates';
@@ -17,11 +18,22 @@ const daysAgo = (n: number) => new Date(Date.now() + 5.5 * 3_600_000 - n * 86_40
 export function UsagePage() {
   const [from, setFrom] = useState(daysAgo(6));
   const [to, setTo] = useState(istToday());
-  const [flaggedOnly, setFlaggedOnly] = useState(false);
+  // Tile rule (Puja 06-12-2026): tiles filter the user list below (URL ?show=, Back keeps it).
+  const [show, setShow] = useUrlFilter('show');
+  const flaggedOnly = show === 'flagged';
+  const setFlaggedOnly = (on: boolean) => setShow(on ? 'flagged' : '');
   const load = useCallback(() => usageReportAction(from, to), [from, to]);
   const { data, error } = useAdminData(load);
-  const rows = (data?.rows ?? []).filter((r) => !flaggedOnly || r.flags.length);
   const all = data?.rows ?? [];
+  type U = (typeof all)[number];
+  const TILE: Record<string, { label: string; pick: (r: U) => boolean; why: string }> = {
+    loggedin: { label: 'Logged in', pick: (r) => r.logins > 0 || r.pageViews > 0, why: 'no user logged in or opened a page in this period.' },
+    flagged: { label: 'Flagged', pick: (r) => r.flags.length > 0, why: 'no user has a flag (no login on a working day / overdue tasks).' },
+    actions: { label: 'Actions', pick: (r) => r.actions > 0, why: 'no action was logged in this period.' },
+  };
+  const sel = TILE[show] ?? null;
+  const rows = sel ? all.filter(sel.pick) : all;
+  const kpi = (k: string) => ({ active: show === k, onClick: () => setShow(show === k ? '' : k) });
   return (
     <div className="flex flex-col gap-4">
       <PageHead title="Usage report">
@@ -35,12 +47,23 @@ export function UsagePage() {
         <label className="flex items-center gap-1 font-semibold text-slate-700"><input type="checkbox" checked={flaggedOnly} onChange={(e) => setFlaggedOnly(e.target.checked)} /> Flagged only</label>
       </div>
       <div className="grid grid-cols-2 gap-2 md:grid-cols-5">
-        <Kpi label="Active users" value={all.length} />
-        <Kpi label="Logged in" value={all.filter((r) => r.logins > 0 || r.pageViews > 0).length} />
-        <Kpi label="Flagged" value={all.filter((r) => r.flags.length).length} tone={all.some((r) => r.flags.length) ? 'red' : undefined} />
-        <Kpi label="Actions" value={all.reduce((a, r) => a + r.actions, 0)} />
+        <Kpi label="Active users" value={all.length} active={!show} onClick={() => setShow('')} />
+        <Kpi label="Logged in" value={all.filter((r) => r.logins > 0 || r.pageViews > 0).length} {...kpi('loggedin')} />
+        <Kpi label="Flagged" value={all.filter((r) => r.flags.length).length} tone={all.some((r) => r.flags.length) ? 'red' : undefined} {...kpi('flagged')} />
+        <Kpi label="Actions" value={all.reduce((a, r) => a + r.actions, 0)} {...kpi('actions')} />
         <Kpi label="Working days" value={data?.workingDays.length ?? '–'} />
       </div>
+      {sel && (
+        <TileFilterHead
+          tile={sel.label}
+          n={rows.length}
+          figure={show === 'actions' ? `${rows.reduce((a, r) => a + r.actions, 0).toLocaleString('en-IN')} actions` : null}
+          noun={['user', 'users']}
+          filter={`${from.split('-').reverse().join('-')} to ${to.split('-').reverse().join('-')}`}
+          whyZero={sel.why}
+          onClear={() => setShow('')}
+        />
+      )}
       <p className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-900">
         Rule: auto logout after 30 min idle for non-admin users (warning at 25 min, drafts kept) – Admin settings IDLE_LOGOUT_MIN / IDLE_WARN_MIN.
       </p>

@@ -4,6 +4,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { FormError, fieldCls } from '@/components/Modal';
 import { Kpi } from '@/components/ServerTable';
+import { TileFilterHead, useUrlFilter } from '@/components/hub/TileFilter';
 import { Badge, Card, SimpleTable } from '@/modules/rm/ui/parts';
 import { ASSET_CATEGORIES, ASSET_COST_KINDS, DISPOSAL_METHODS } from '@/lib/admin/assets';
 import {
@@ -41,7 +42,18 @@ export function AssetsPage({ canEdit, money }: { canEdit: boolean; money: boolea
   const [cost, setCost] = useState({ date: today(), kind: 'REPAIR', amountRs: '', remarks: '' });
   const [ver, setVer] = useState({ date: today(), found: true, condition: '', photoKey: '', remarks: '' });
   const [disp, setDisp] = useState({ method: 'SCRAP', reason: '', expectedValueRs: '' });
-  const rows = data?.rows ?? [];
+  const all = data?.rows ?? [];
+  // Tile rule (Puja 06-12-2026): each tile filters the register below (URL ?show=, Back keeps it).
+  const [show, setShow] = useUrlFilter('show');
+  const TILE: Record<string, { label: string; pick: (r: (typeof all)[number]) => boolean; why: string }> = {
+    assets: { label: 'Assets', pick: (r) => r.status !== 'DISPOSED', why: 'no asset in the register (all disposed or none added).' },
+    verify: { label: 'Verification due', pick: (r) => !!r.verificationDue && r.status !== 'DISPOSED', why: 'every asset was verified within its cycle.' },
+    repair: { label: 'Repair or replace?', pick: (r) => r.repairReplace.flag, why: 'no asset crosses the repair-or-replace rule.' },
+    disposal: { label: 'Disposal pending', pick: (r) => r.status === 'DISPOSAL_PENDING', why: 'no disposal is waiting.' },
+  };
+  const sel = TILE[show] ?? null;
+  const rows = sel ? all.filter(sel.pick) : all;
+  const kpi = (k: string) => ({ active: show === k, onClick: () => setShow(show === k ? '' : k) });
   const rs = (n: number | null) => (money ? fmtRs(n) : '–');
   return (
     <div className="flex flex-col gap-4">
@@ -51,12 +63,16 @@ export function AssetsPage({ canEdit, money }: { canEdit: boolean; money: boolea
       </PageHead>
       <FormError error={error} />
       <div className="grid grid-cols-2 gap-2 md:grid-cols-5">
-        <Kpi label="Assets" value={rows.filter((r) => r.status !== 'DISPOSED').length} />
-        <Kpi label="Verification due" value={rows.filter((r) => r.verificationDue && r.status !== 'DISPOSED').length} tone={rows.some((r) => r.verificationDue) ? 'amber' : undefined} />
-        <Kpi label="Repair or replace?" value={rows.filter((r) => r.repairReplace.flag).length} tone={rows.some((r) => r.repairReplace.flag) ? 'red' : undefined} />
-        <Kpi label="Disposal pending" value={rows.filter((r) => r.status === 'DISPOSAL_PENDING').length} />
-        <Kpi label="Machines not tagged" value={data?.unregisteredMachines.length ?? 0} tone={data?.unregisteredMachines.length ? 'amber' : undefined} />
+        <Kpi label="Assets" value={all.filter(TILE.assets.pick).length} {...kpi('assets')} />
+        <Kpi label="Verification due" value={all.filter(TILE.verify.pick).length} tone={all.some((r) => r.verificationDue) ? 'amber' : undefined} {...kpi('verify')} />
+        <Kpi label="Repair or replace?" value={all.filter(TILE.repair.pick).length} tone={all.some((r) => r.repairReplace.flag) ? 'red' : undefined} {...kpi('repair')} />
+        <Kpi label="Disposal pending" value={all.filter(TILE.disposal.pick).length} {...kpi('disposal')} />
+        <Kpi label="Machines not tagged" value={data?.unregisteredMachines.length ?? 0} tone={data?.unregisteredMachines.length ? 'amber' : undefined} {...kpi('untagged')} />
       </div>
+      {sel && <TileFilterHead tile={sel.label} n={rows.length} noun={['asset', 'assets']} filter="asset register" whyZero={sel.why} onClear={() => setShow('')} />}
+      {show === 'untagged' && (
+        <TileFilterHead tile="Machines not tagged" n={data?.unregisteredMachines.length ?? 0} noun={['machine', 'machines']} filter="machine master, not in the asset register (listed below)" whyZero="every machine of the machine master has an asset tag." onClear={() => setShow('')} />
+      )}
       {!!data?.unregisteredMachines.length && <p className="text-[11px] text-slate-500">Not in the register yet (one-time tagging – Satya, date TBD): {data.unregisteredMachines.join(', ')}</p>}
       {canEdit && <div><Btn onClick={() => setF({ ...blankA })}>Add asset</Btn></div>}
       {f && (

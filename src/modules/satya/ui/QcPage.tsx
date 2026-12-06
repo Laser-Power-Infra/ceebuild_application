@@ -10,6 +10,7 @@ import { NcrRegister } from '@/modules/qa/ui/NcrRegister';
 import { StatusPill, TemplateBreadcrumb, TemplateHeader, TemplateTable, TemplateTiles } from '@/components/ui/templateF';
 import { screenOf } from '@/lib/ui/factoryScreens';
 import { fmtKg } from '@/lib/ui/templateF';
+import { drillHref } from '@/lib/ui/drill';
 import type { QcOverview } from '../server/qc';
 import { QcEmailButton } from '@/modules/tmpl/ui/QcEmailButton';
 
@@ -48,7 +49,13 @@ export function QcPage({ role, orderId, orders, overview }: { role: string; orde
           money={false}
           active={tile}
           onSelect={(k) => (k === 'awaiting41' || k === 'ready' ? undefined : setTile(k))}
-          hrefFor={{ awaiting41: orderId ? '#compliance' : '/factory/qc', ready: '/factory/summary' }}
+          // Tile rule (Puja 06-12-2026): every tile opens exactly its records (shared list, Back returns here).
+          hrefFor={Object.fromEntries(
+            ([['due', 'qc-due'], ['done', 'qc-done'], ['ncr', 'qc-ncr'], ['flag', 'qc-flags'], ['awaiting41', 'qc-hold41'], ['ready', 'qc-ready']] as const).map(([k, key]) => [
+              k,
+              drillHref(key, orderId ? `/factory/qc?order=${orderId}` : '/factory/qc', { order: orderId }),
+            ]),
+          )}
           tiles={[
             { key: 'due', label: 'Checks due', count: t.checksDue, countLabel: 'check lines', tone: t.checksDue ? 'due' : 'ok' },
             { key: 'done', label: 'Checks done', count: t.checksDone, countLabel: 'check lines', tone: 'ok' },

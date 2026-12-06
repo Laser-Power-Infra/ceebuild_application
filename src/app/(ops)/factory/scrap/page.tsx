@@ -1,4 +1,5 @@
 import { isAdminRole } from '@/lib/auth/session';
+import { drillHref } from '@/lib/ui/drill';
 import { currentRole } from '@/lib/useCanEdit';
 import { can } from '@/lib/auth/permissions';
 import { scrapLists, scrapYard } from '@/modules/stores/server/scrap';
@@ -39,6 +40,8 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
       <Msg msg={sp.msg} />
       <TemplateTiles
         money={money}
+        // Tile rule (Puja 06-12-2026): each kg tile opens its entries / sales (all of them, kg adds up to the tile).
+        hrefFor={{ yard: drillHref('scrap-yard', back), booked: drillHref('scrap-booked', back), auto: drillHref('scrap-auto', back), sold: drillHref('scrap-sold', back), voice: '#scrap-voice' }}
         tiles={[
           { key: 'yard', label: 'Scrap ready (yard)', kg: y.yardKg, sub: y.ready ? 'Threshold reached – ready for sale' : `Threshold ${kg(y.thresholdKg)}`, tone: y.ready ? 'due' : 'neutral' },
           { key: 'booked', label: 'Booked', kg: y.bookedKg, count: l.entries.length, countLabel: 'entries' },
@@ -88,7 +91,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
           </form>
         </Card>
       )}
-      <Card title="Scrap entries">
+      <Card title="Scrap entries" id="scrap-entries">
         <TemplateTable
           exportName="scrap-entries"
           searchPlaceholder="Search section, ref, remarks"
@@ -121,7 +124,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
           }))}
         />
       </Card>
-      <Card title="Sales">
+      <Card title="Sales" id="scrap-sales">
         <TemplateTable
           exportName="scrap-sales"
           money={money}
@@ -136,7 +139,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
           rows={l.sales.map((s) => ({ id: s.id, values: { date: ymd(s.saleDate), buyer: s.buyer, kg: Number(s.kg), rate: money && s.rate !== null ? Number(s.rate) : null, challan: s.challanNo ?? '' }, action: money ? <CopiesCell register="scrap" entryId={s.id} canAttach={edit} /> : undefined }))}
         />
       </Card>
-      <Card title="Voice notes to Rakhi ma'am">
+      <Card title="Voice notes to Rakhi ma'am" id="scrap-voice">
         <TemplateTable
           exportName="scrap-voice-notes"
           maxHeight="40vh"

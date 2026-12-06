@@ -1,5 +1,6 @@
 import { ToValidateStrip } from '@/modules/drawingValidation/ui/ToValidateStrip';
 import Link from 'next/link';
+import { drillHref } from '@/lib/ui/drill';
 import { getSessionUser } from '@/lib/auth/server';
 import { qcOverview } from '@/modules/satya/server/qc';
 import { listNcrs } from '@/modules/qa/server/phase2';
@@ -48,12 +49,12 @@ export default async function Page() {
       <div className="grid tiles" id="qc-tiles">
         {t ? (
           <>
-            {tile('Checks due today', 'आज की जाँच', t.checksDue, t.checksDue ? 'amber' : 'green', '/factory/qc')}
-            {tile('Checks done', 'हुई जाँच', t.checksDone, 'green', '/factory/qc')}
-            {tile('NCRs open', 'खुले NCR', t.ncrsOpen, t.ncrsOpen ? 'red' : 'green', '/production/ncr')}
-            {tile('TO BE ARRANGED', 'व्यवस्था बाकी', t.flags, t.flags ? 'red' : 'green', '/factory/qc')}
-            {tile('Waiting release 4.1', 'रिलीज़ 4.1 बाकी', t.awaiting41, t.awaiting41 ? 'amber' : 'green', '/factory/qc')}
-            {tile('Ready to offer', 'जाँच के लिए तैयार', mt(t.readyOfferKg), t.readyOffer ? 'amber' : 'green', '/factory/qc')}
+            {tile('Checks due today', 'आज की जाँच', t.checksDue, t.checksDue ? 'amber' : 'green', drillHref('qc-due', '/quality'))}
+            {tile('Checks done', 'हुई जाँच', t.checksDone, 'green', drillHref('qc-done', '/quality'))}
+            {tile('NCRs open', 'खुले NCR', t.ncrsOpen, t.ncrsOpen ? 'red' : 'green', drillHref('qc-ncr', '/quality'))}
+            {tile('TO BE ARRANGED', 'व्यवस्था बाकी', t.flags, t.flags ? 'red' : 'green', drillHref('qc-flags', '/quality'))}
+            {tile('Waiting release 4.1', 'रिलीज़ 4.1 बाकी', t.awaiting41, t.awaiting41 ? 'amber' : 'green', drillHref('qc-hold41', '/quality'))}
+            {tile('Ready to offer', 'जाँच के लिए तैयार', mt(t.readyOfferKg), t.readyOffer ? 'amber' : 'green', drillHref('qc-ready', '/quality'))}
           </>
         ) : (
           <p className="small muted">– QC figures not loaded.</p>

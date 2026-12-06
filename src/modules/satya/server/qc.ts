@@ -41,6 +41,13 @@ export interface QcOverview {
   lots: QcLotRow[];
   /** Orders with open TO BE ARRANGED flags (an inspection call is blocked for them). */
   flaggedOrders: { orderId: number; poNumber: string; flags: number }[];
+  /** The records behind the tiles (tile drill-down lists, Puja 06-12-2026): the same rows the tiles count. */
+  detail: {
+    flags: { orderId: number; poNumber: string; lot: string; label: string; detail: string | null }[];
+    ncrs: { id: number; ncrNo: string; orderId: number; poNumber: string; markNo: string | null; stage: string | null; raisedDate: string; defect: string }[];
+    holds41: { orderId: number; poNumber: string; title: string; plannedDate: string | null; callStatus: string | null }[];
+    ready: { orderId: number; poNumber: string; status: string; readyKg: number; on: string }[];
+  };
 }
 
 const fmtJson = (o: unknown, keys: string[]) => {
@@ -59,12 +66,15 @@ export async function qcOverview(orderId: number | null): Promise<QcOverview> {
   const lots: QcLotRow[] = [];
   const flaggedOrders: QcOverview['flaggedOrders'] = [];
   let flagsTotal = 0;
-  if (!ids.length) return { tiles: { checksDue: 0, checksDone: 0, ncrsOpen: 0, flags: 0, awaiting41: 0, readyOffer: 0, readyOfferKg: 0 }, summary, lots, flaggedOrders };
+  const detail: QcOverview['detail'] = { flags: [], ncrs: [], holds41: [], ready: [] };
+  if (!ids.length) return { tiles: { checksDue: 0, checksDone: 0, ncrsOpen: 0, flags: 0, awaiting41: 0, readyOffer: 0, readyOfferKg: 0 }, summary, lots, flaggedOrders, detail };
+  const poOf = new Map(orders.map((o) => [o.id, o.poNumber]));
+  const ymd = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
 
   const [ncrs, holds, notices, heats, grades] = await Promise.all([
-    prisma.qaNcr.findMany({ where: { orderId: { in: ids }, status: 'OPEN' }, select: { orderId: true, lotType: true, lotId: true } }),
-    prisma.orderQapCheckpoint.findMany({ where: { qap: { orderId: { in: ids } }, sl: GALV_RELEASE_CHECKPOINT }, select: { releasedDate: true, qap: { select: { orderId: true } } } }),
-    prisma.execPlanLog.findMany({ where: { orderId: { in: ids }, kind: 'INSPECTION_NOTICE' }, orderBy: { id: 'desc' }, select: { orderId: true, status: true, readyKg: true } }),
+    prisma.qaNcr.findMany({ where: { orderId: { in: ids }, status: 'OPEN' }, orderBy: { raisedDate: 'asc' }, select: { id: true, ncrNo: true, orderId: true, lotType: true, lotId: true, markNo: true, stage: true, raisedDate: true, defect: true } }),
+    prisma.orderQapCheckpoint.findMany({ where: { qap: { orderId: { in: ids } }, sl: GALV_RELEASE_CHECKPOINT }, select: { releasedDate: true, title: true, plannedDate: true, callStatus: true, qap: { select: { orderId: true } } } }),
+    prisma.execPlanLog.findMany({ where: { orderId: { in: ids }, kind: 'INSPECTION_NOTICE' }, orderBy: { id: 'desc' }, select: { orderId: true, status: true, readyKg: true, createdAt: true } }),
     prisma.rmTcHeat.findMany({
       where: { tc: { active: true, receiptId: { in: (await prisma.rmReceipt.findMany({ where: { orderId: { in: ids } }, select: { id: true } })).map((r) => r.id) } } },
       select: { heatNo: true, grade: true, chem: true, mech: true, clear: true, lotId: true, flags: true, tc: { select: { mill: true, status: true, receiptId: true } } },
@@ -78,6 +88,7 @@ export async function qcOverview(orderId: number | null): Promise<QcOverview> {
     const f = await orderQaFlags(prisma, o.id);
     flagsTotal += f.flags.length;
     if (f.flags.length) flaggedOrders.push({ orderId: o.id, poNumber: o.poNumber, flags: f.flags.length });
+    for (const x of f.flags) detail.flags.push({ orderId: o.id, poNumber: o.poNumber, lot: x.lotLabel, label: x.label, detail: x.detail ?? null });
     for (const s of f.sampling) {
       const lotNcr = ncrs.filter((n) => n.orderId === o.id && n.lotType === s.lotType && n.lotId === s.lotId).length;
       const lotFlags = f.flags.filter((x) => x.lotType === s.lotType && x.lotId === s.lotId).length;
@@ -131,9 +142,12 @@ export async function qcOverview(orderId: number | null): Promise<QcOverview> {
   }
 
   // Latest inspection notice per order: not held = ready for the inspection offer.
-  const latest = new Map<number, { status: string; readyKg: number }>();
-  for (const n of notices) if (!latest.has(n.orderId)) latest.set(n.orderId, { status: n.status, readyKg: Number(n.readyKg ?? 0) });
+  const latest = new Map<number, { orderId: number; status: string; readyKg: number; on: string }>();
+  for (const n of notices) if (!latest.has(n.orderId)) latest.set(n.orderId, { orderId: n.orderId, status: n.status, readyKg: Number(n.readyKg ?? 0), on: ymd(n.createdAt)! });
   const ready = [...latest.values()].filter((n) => ['SENT', 'WOULD_SEND'].includes(n.status));
+  detail.ncrs = ncrs.map((n) => ({ id: n.id, ncrNo: n.ncrNo, orderId: n.orderId, poNumber: poOf.get(n.orderId) ?? '', markNo: n.markNo, stage: n.stage, raisedDate: ymd(n.raisedDate)!, defect: n.defect }));
+  detail.holds41 = holds.filter((h) => !h.releasedDate).map((h) => ({ orderId: h.qap.orderId, poNumber: poOf.get(h.qap.orderId) ?? '', title: h.title, plannedDate: ymd(h.plannedDate), callStatus: h.callStatus }));
+  detail.ready = ready.map((n) => ({ ...n, poNumber: poOf.get(n.orderId) ?? '' }));
   return {
     tiles: {
       checksDue: summary.filter((s) => s.checked < s.required).length,
@@ -147,5 +161,6 @@ export async function qcOverview(orderId: number | null): Promise<QcOverview> {
     summary,
     lots,
     flaggedOrders,
+    detail,
   };
 }

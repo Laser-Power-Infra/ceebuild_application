@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Plus } from 'lucide-react';
 import { Kpi, fmtNum } from '@/components/ServerTable';
+import { TileFilterHead, useUrlFilter } from '@/components/hub/TileFilter';
 import { FormError, fieldCls, labelCls } from '@/components/Modal';
 import { Button } from '@/components/ui/button';
 import { listVendorsAction, notifySettingsAction, updateNotifySettingsAction } from '@/app/actions/vendors';
@@ -18,14 +19,17 @@ export function VendorsPage({ role, money }: { role: string; money: boolean }) {
   const [rows, setRows] = useState<VendorRow[] | null>(null);
   const [error, setError] = useState('');
   const [q, setQ] = useState('');
-  const [type, setType] = useState('');
+  // Tile rule (Puja 06-12-2026): a tile filters the list below (type / ON_HOLD in the URL, Back keeps it).
+  const [type, setType] = useUrlFilter('type');
   useEffect(() => {
     void listVendorsAction().then((r) => (r.success ? setRows(r.data) : setError(r.error)));
   }, []);
+  const tileRows = useMemo(() => (rows ?? []).filter((r) => (!type ? true : type === 'ON_HOLD' ? r.vendorStatus === 'ON_HOLD' : r.vendorTypes.includes(type))), [rows, type]);
   const shown = useMemo(() => {
     const s = q.trim().toUpperCase();
-    return (rows ?? []).filter((r) => (!type || r.vendorTypes.includes(type)) && (!s || r.name.toUpperCase().includes(s) || (r.vendorCode ?? '').includes(s) || r.aliases.some((a) => a.toUpperCase().includes(s)) || (r.gstNo ?? '').includes(s)));
-  }, [rows, q, type]);
+    return tileRows.filter((r) => !s || r.name.toUpperCase().includes(s) || (r.vendorCode ?? '').includes(s) || r.aliases.some((a) => a.toUpperCase().includes(s)) || (r.gstNo ?? '').includes(s));
+  }, [tileRows, q]);
+  const typeLabel = type === 'ON_HOLD' ? 'On hold' : (VENDOR_TYPE_LABEL[type as VendorType] ?? type);
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-3">
@@ -42,13 +46,14 @@ export function VendorsPage({ role, money }: { role: string; money: boolean }) {
       <FormError error={error} />
       {rows && (
         <div className="flex flex-wrap gap-3">
-          <Kpi label="Vendors" value={fmtNum(rows.length, 0)} />
+          <Kpi label="Vendors" value={fmtNum(rows.length, 0)} active={!type} onClick={() => setType('')} />
           {VENDOR_TYPES.map((t) => (
             <Kpi key={t} label={VENDOR_TYPE_LABEL[t]} value={fmtNum(rows.filter((r) => r.vendorTypes.includes(t)).length, 0)} active={type === t} onClick={() => setType(type === t ? '' : t)} />
           ))}
-          <Kpi label="On hold" value={fmtNum(rows.filter((r) => r.vendorStatus === 'ON_HOLD').length, 0)} tone="amber" />
+          <Kpi label="On hold" value={fmtNum(rows.filter((r) => r.vendorStatus === 'ON_HOLD').length, 0)} tone="amber" active={type === 'ON_HOLD'} onClick={() => setType(type === 'ON_HOLD' ? '' : 'ON_HOLD')} />
         </div>
       )}
+      {rows && type && <TileFilterHead tile={typeLabel} n={tileRows.length} noun={['vendor', 'vendors']} filter="vendor master" whyZero={`no vendor in the master is ${typeLabel}.`} onClear={() => setType('')} />}
       <Card title="Vendors">
         <input aria-label="Search vendors" placeholder="Search name, old spelling, code, GSTIN" className={`${fieldCls} mb-3 max-w-md`} value={q} onChange={(e) => setQ(e.target.value)} />
         {!rows ? (

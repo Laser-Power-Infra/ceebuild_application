@@ -364,9 +364,10 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
       )}
       {group === 'overview' && (
         <div className="flex flex-wrap gap-3">
-          <Kpi label="Quoted MT" value={fmtNum(order.quotedMt, 3)} />
-          <Kpi label="BOM MT" value={fmtNum(order.bomMt, 3)} />
-          <Kpi label="Dispatched MT" value={fmtNum(order.dispatchedMt, 3)} tone="green" />
+          {/* Tile rule (Puja 06-12-2026): each figure opens the tab whose lines add up to it (quotation lines, BOM, dispatch register). */}
+          <Kpi label="Quoted MT" value={fmtNum(order.quotedMt, 3)} href={tabs.some((t) => t.key === 'quotation') ? `/orders/${order.id}?tab=quotation` : undefined} />
+          <Kpi label="BOM MT" value={fmtNum(order.bomMt, 3)} href={tabs.some((t) => t.key === 'bom') ? `/orders/${order.id}?tab=bom` : undefined} />
+          <Kpi label="Dispatched MT" value={fmtNum(order.dispatchedMt, 3)} tone="green" href={tabs.some((t) => t.key === 'dispatch') ? `/orders/${order.id}?tab=dispatch` : undefined} />
         </div>
       )}
       {group === 'overview' && (

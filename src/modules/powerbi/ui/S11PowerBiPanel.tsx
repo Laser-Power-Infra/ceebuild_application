@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { Play, Search } from 'lucide-react';
 import { Kpi, fmtNum } from '@/components/ServerTable';
+import { filterHeading } from '@/lib/ui/drill';
 import { FormError } from '@/components/Modal';
 import { Button } from '@/components/ui/button';
 import { runPowerBiNowAction } from '@/app/actions/powerbi';
@@ -48,8 +49,8 @@ export function S11PowerBiPanel({ data, isAdmin }: { data: S11Overview; isAdmin:
       <FormError error={error} />
       <div className="flex flex-wrap items-center gap-3">
         <Kpi label="Access" value={data.configured ? (data.authMode === 'service_principal' ? 'Service principal' : 'Delegated') : 'Not configured'} tone={data.configured ? 'green' : 'amber'} />
-        <Kpi label="Tables" value={fmtNum(data.tables.length, 0)} />
-        <Kpi label="Rows in Power BI" value={fmtNum(data.tables.reduce((a, t) => a + (t.pbiRows ?? 0), 0), 0)} />
+        <Kpi label="Tables" value={fmtNum(data.tables.length, 0)} href="#pbi-tables" />
+        <Kpi label="Rows in Power BI" value={fmtNum(data.tables.reduce((a, t) => a + (t.pbiRows ?? 0), 0), 0)} href="#pbi-tables" />
         <Kpi label="Last run" value={last ? `#${last.id} ${last.status}` : 'none'} tone={last && last.status !== 'OK' ? 'amber' : undefined} />
         <Kpi label="Last refresh" value={dt(lastOk?.finishedAt ?? null)} />
         {isAdmin && (
@@ -64,7 +65,8 @@ export function S11PowerBiPanel({ data, isAdmin }: { data: S11Overview; isAdmin:
         )}
       </div>
 
-      <h3 className="text-sm font-semibold text-slate-800">Tables</h3>
+      {/* Tile rule (Puja 06-12-2026): Tables / Rows open this list; its heading repeats both figures. */}
+      <h3 id="pbi-tables" className="text-sm font-semibold text-slate-800">{filterHeading('Tables', data.tables.length, { figure: `${fmtNum(data.tables.reduce((a, t) => a + (t.pbiRows ?? 0), 0), 0)} rows in Power BI`, noun: ['table', 'tables'], filter: 'Power BI legacy data (S11)' })}</h3>
       <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
         <table className="min-w-full text-sm">
           <thead className="bg-slate-50 text-left text-xs font-semibold text-slate-500">

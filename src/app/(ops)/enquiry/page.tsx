@@ -1,4 +1,6 @@
 import Link from 'next/link';
+import { drillHref } from '@/lib/ui/drill';
+import { enquiryTileRows } from '@/lib/enquiry/tiles';
 import { getSessionUser } from '@/lib/auth/server';
 import { pageRequires } from '@/lib/useCanEdit';
 import { enquiryTracker, type EnquiryRow } from '@/modules/enquiry/server/intake';
@@ -10,7 +12,6 @@ import { Screen, PageHead, Primary, Card, Chip, Tbl, Lnk, RuleTag, Mod, Tile, ty
 export const metadata = { title: 'Enquiry & offer · Ceebuild' };
 export const dynamic = 'force-dynamic';
 
-const done = (r: EnquiryRow) => r.ordered || r.outcome === 'PO' || r.outcome === 'LOST' || r.outcome === 'REGRET';
 function stageChip(r: EnquiryRow): [Status, string] {
   if (r.ordered || r.outcome === 'PO') return ['green', 'Ordered'];
   if (r.outcome === 'LOST' || r.outcome === 'REGRET') return ['grey', r.outcome === 'LOST' ? 'Lost' : 'Regret'];
@@ -27,20 +28,21 @@ export default async function Page() {
   const user = await getSessionUser().catch(() => null);
   const lang = await hubLang(user);
   const rows = await enquiryTracker().catch((e) => { console.error('[enquiry]', e); return [] as EnquiryRow[]; });
-  const open = rows.filter((r) => !done(r)).sort((a, b) => (a.daysToDue ?? 999) - (b.daysToDue ?? 999));
-  const noBom = open.filter((r) => r.items && r.bomReady < r.items).length;
-  const toSend = open.filter((r) => r.quoted && !r.sentOn).length;
-  const sent = rows.filter((r) => r.sentOn && !done(r)).length;
-  const won = rows.filter((r) => r.ordered || r.outcome === 'PO').length;
+  // Tiles and their lists (/drill/enq-*) use the same filters (src/lib/enquiry/tiles.ts).
+  const open = enquiryTileRows(rows, 'open');
+  const noBom = enquiryTileRows(rows, 'bom').length;
+  const toSend = enquiryTileRows(rows, 'tosend').length;
+  const sent = enquiryTileRows(rows, 'sent').length;
+  const won = enquiryTileRows(rows, 'won').length;
   return (
     <Screen>
       <PageHead eyebrow={`Enquiry & offer · ${tr(lang, 'Quotation', 'कोटेशन')}`} title="Every enquiry gets an offer" action={<Primary href="/costing/enquiries#new" icon="enquiry">New enquiry</Primary>} />
       <div className="grid tiles">
-        <Tile label="Open enquiries" value={open.length} href="/costing/enquiries" src="Enquiry tracker (mail → docket → BOM → costed → offer)" />
-        <Tile label="BOM required" value={noBom} href="/costing/enquiries" src="No offer until every line has a BOM (C1–C12)" />
-        <Tile label="Approved, not sent" value={toSend} href="/costing/enquiries" src="Offer ready to go" />
-        <Tile label="Offers out (waiting)" value={sent} href="/growth" src="Follow up on day 3 and day 7" />
-        <Tile label="Converted (all)" value={won} href="/growth" src="Enquiry pipeline" />
+        <Tile label="Open enquiries" value={open.length} href={drillHref('enq-open', '/enquiry')} src="Enquiry tracker (mail → docket → BOM → costed → offer)" />
+        <Tile label="BOM required" value={noBom} href={drillHref('enq-bom', '/enquiry')} src="No offer until every line has a BOM (C1–C12)" />
+        <Tile label="Approved, not sent" value={toSend} href={drillHref('enq-tosend', '/enquiry')} src="Offer ready to go" />
+        <Tile label="Offers out (waiting)" value={sent} href={drillHref('enq-sent', '/enquiry')} src="Follow up on day 3 and day 7" />
+        <Tile label="Converted (all)" value={won} href={drillHref('enq-won', '/enquiry')} src="Enquiry pipeline" />
       </div>
       <Card id="enq-list" title="Open enquiries" icon="enquiry" right={<><RuleTag n={2} /><RuleTag n={27} /><RuleTag n={39} /></>} style={{ marginTop: 14 }}>
         <Tbl

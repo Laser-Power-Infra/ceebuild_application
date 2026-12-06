@@ -99,10 +99,10 @@ export function OrderSummaryTab({ order, role, onChanged }: { order: OrderDetail
 
       {money && (
       <div className="flex flex-wrap gap-3">
-        <Kpi label="Billed (Rs)" value={p ? fmtNum(p.billedRs, 0) : '–'} />
-        <Kpi label="Collected (Rs)" value={p ? fmtNum(p.collectedRs, 0) : '–'} tone="green" />
-        <Kpi label="Retention held (Rs)" value={p ? fmtNum(p.retentionRs, 0) : '–'} tone="amber" />
-        <Kpi label="Outstanding (Rs)" value={p ? fmtNum(p.outstandingRs, 0) : '–'} tone={p && p.outstandingRs > 0 ? 'amber' : undefined} />
+        <Kpi label="Billed (Rs)" value={p ? fmtNum(p.billedRs, 0) : '–'} href={`/orders/${order.id}?tab=invoice`} />
+        <Kpi label="Collected (Rs)" value={p ? fmtNum(p.collectedRs, 0) : '–'} tone="green" href={`/orders/${order.id}?tab=collection`} />
+        <Kpi label="Retention held (Rs)" value={p ? fmtNum(p.retentionRs, 0) : '–'} tone="amber" href={`/orders/${order.id}?tab=security`} />
+        <Kpi label="Outstanding (Rs)" value={p ? fmtNum(p.outstandingRs, 0) : '–'} tone={p && p.outstandingRs > 0 ? 'amber' : undefined} href={`/orders/${order.id}?tab=billing`} />
         <Kpi
           label="Billed vs contract"
           value={p && p.contractValue ? `${fmtNum((p.billedRs / p.contractValue) * 100, 1)}%` : '–'}

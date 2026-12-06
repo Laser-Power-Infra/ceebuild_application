@@ -78,9 +78,9 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
         title={c.direction === 'OUT' ? `QAP checks – fabrication, fab lot ${c.challanNo}` : `QAP checks – galvanizing inspection, GI lot ${c.challanNo}`}
       />
       <div className="flex flex-wrap gap-2">
-        <Tile label={c.direction === 'OUT' ? 'Black kg (challan)' : 'Galv kg (challan)'} value={kg(c.direction === 'OUT' ? c.blackKg : c.galvKg)} />
+        <Tile label={c.direction === 'OUT' ? 'Black kg (challan)' : 'Galv kg (challan)'} value={kg(c.direction === 'OUT' ? c.blackKg : c.galvKg)} href={c.direction === 'OUT' ? '#challan-items' : undefined} />
         <Tile label="Weighbridge (outside)" value={kg(num(e?.weighbridgeKg))} sub={d.weighbridge.diffKg === null ? '–' : `${d.weighbridge.diffKg > 0 ? '+' : ''}${d.weighbridge.diffKg} kg (${d.weighbridge.diffPct} %)`} tone={d.weighbridge.flag ? 'bg-red-50' : 'bg-white'} />
-        {lz && <Tile label="Zinc required (approved norm)" value={kg(lz.zincKg)} sub={lz.warning ?? (lz.fromSnapshot ? 'norm version kept on this lot' : 'norm in force on the dispatch date')} tone={lz.warning ? 'bg-amber-50' : 'bg-white'} />}
+        {lz && <Tile label="Zinc required (approved norm)" value={kg(lz.zincKg)} href="#zinc-lines" sub={lz.warning ?? (lz.fromSnapshot ? 'norm version kept on this lot' : 'norm in force on the dispatch date')} tone={lz.warning ? 'bg-amber-50' : 'bg-white'} />}
         {lz && <Tile label="Zinc lying with galvaniser (unadjusted)" value={kg(lz.withGalvaniser.lyingKg)} sub={lz.withGalvaniser.dueKg ? `${kg(lz.withGalvaniser.dueKg)} kg still due from us` : `${lz.galvaniser ?? ''} – issued less required on its lots`} tone={lz.withGalvaniser.lyingKg > 0 ? 'bg-amber-50' : 'bg-white'} />}
         {c.direction === 'OUT' && <Tile label="Zinc sent on this challan" value={kg(num(e?.zincSentKg))} sub={e?.zincIssueId ? `zinc ledger #${e.zincIssueId}` : 'not booked'} />}
         <Tile label="Own vehicle" value={e?.ownVehicle ? 'Yes' : 'No'} sub={`${d.ownVehicle.trips ?? '–'} trip(s) at ${d.ownVehicle.capacityKg} kg`} />
@@ -104,7 +104,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
       </Card>
 
       {lz && (
-        <Card title={`Zinc to send – ${lz.galvaniser ?? 'galvaniser'} · lot ${c.challanNo}`}>
+        <Card id="zinc-lines" title={`Zinc to send – ${lz.galvaniser ?? 'galvaniser'} · lot ${c.challanNo}`}>
           {lz.warning && <p className="mb-2 rounded bg-amber-50 px-2 py-1 text-sm font-semibold text-amber-900">{lz.warning} – continue with care.</p>}
           <Table head={['Part / section', 'Thickness mm', 'Pcs', 'Steel kg', 'Zinc %', 'Zinc kg']} min={600}>
             {lz.lines.map((l, n) => (
@@ -136,7 +136,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
       )}
 
       {c.direction === 'OUT' && (
-        <Card title="Items (section type → size → length or mark)">
+        <Card id="challan-items" title="Items (section type → size → length or mark)">
           <TemplateTable
             exportName={`galv-out-${c.challanNo}`}
             maxHeight="45vh"
@@ -179,7 +179,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
 
       {c.direction === 'IN' && (
         <>
-          <Card title="Still at the galvaniser (only what was sent) – section type → size → length">
+          <Card id="challan-items" title="Still at the galvaniser (only what was sent) – section type → size → length">
             <Table head={['Type', 'Size', 'Length', 'Sent', 'Received', 'Balance', 'Marks']} min={800}>
               {(d.tree ?? []).map((g) => (
                 <tr key={`${g.sectionType}|${g.size}|${g.lengthMm}`} className={g.balancePcs ? '' : 'text-slate-400'}>
