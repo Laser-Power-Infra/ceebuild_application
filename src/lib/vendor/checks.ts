@@ -20,6 +20,8 @@
 //                      condition 3) -> noted, accepted (no debit; counts against the vendor).
 //  + SPACERS           flats not bundled on wooden spacers with sling clearance (condition 4) -> noted.
 
+import { steppedLength } from '@/lib/rm/supplyLength';
+
 export const CHECK_CODES = ['LENGTH_SHORT', 'LENGTH_EXCESS', 'LENGTH_UNORDERED', 'QTY', 'SECTION', 'UNDERWEIGHT', 'NO_MILL_TC', 'RATE_DIFF', 'BUNDLING', 'SPACERS'] as const;
 export type CheckCode = (typeof CHECK_CODES)[number];
 export const CHECK_LABEL: Record<CheckCode, string> = {
@@ -77,6 +79,8 @@ export interface LotIn {
   mappingDecision: string | null;
   /** Debit note value of a re-planned short lot (auto-mapping). */
   mappingDebit: number | null;
+  /** Typed weighbridge kg (rm_receipt_lots.weighed_kg; the lot kg is the standard kg). undefined = use wtKg (older callers). */
+  weighedKg?: number | null;
 }
 
 export interface CheckConfig {
@@ -88,6 +92,8 @@ export interface CheckConfig {
   scrapRate: number | null;
   /** IS weight per section (section master); preferred over the line's kg/m. */
   stdKgPerM: Record<string, number>;
+  /** Supplier length step (exec_settings RM_SUPPLY_STEP_MM): the ordered length rounds UP to it before the + tolerance (0 = off). */
+  stepMm?: number;
 }
 
 export interface ReceiptIn {
@@ -208,14 +214,16 @@ export function runReceiptChecks(receipt: ReceiptIn, lots: LotIn[], lines: PoLin
       });
     }
     // 2 above ordered + agreed tolerance: accepted with D20 debit.
-    if (diff > cfg.tolPlusMm) {
+    // Puja 06-12-2026: the ordered length rounds UP to the supplier step first (5496 -> 5500; 5510 = OK).
+    const allowedOver = steppedLength(line.lengthMm, cfg.stepMm ?? 0) - line.lengthMm + cfg.tolPlusMm;
+    if (diff > allowedOver) {
       const rateDiff = receipt.invoiceRate !== null && line.ratePerKg !== null ? receipt.invoiceRate - line.ratePerKg : 0;
       const d = d20Debit({ excessMm: diff, nos: lot.nos, kgPerM: kgm ?? 0, scrapRate: cfg.scrapRate, rateDiff, kg });
       out.push({
         ...base(lot, line),
         code: 'LENGTH_EXCESS',
         receivedKg: kg,
-        discrepancy: `${sign(diff)} mm on ${lot.nos} nos (agreed tolerance +${cfg.tolPlusMm} mm), excess ${r3((diff / 1000) * lot.nos * (kgm ?? 0))} kg`,
+        discrepancy: `${sign(diff)} mm on ${lot.nos} nos (agreed tolerance +${cfg.tolPlusMm} mm${allowedOver > cfg.tolPlusMm ? ` over the ${cfg.stepMm} mm step` : ''}), excess ${r3((diff / 1000) * lot.nos * (kgm ?? 0))} kg`,
         decision: 'ACCEPTED_DEBIT',
         debit: d.amount,
         debitWorking: d.working,
@@ -225,14 +233,15 @@ export function runReceiptChecks(receipt: ReceiptIn, lots: LotIn[], lines: PoLin
       out.push({ ...base(lot, line), code: 'RATE_DIFF', receivedKg: kg, discrepancy: `invoice Rs ${receipt.invoiceRate}/kg vs PO Rs ${line.ratePerKg}/kg`, decision: 'ACCEPTED_DEBIT', debit: d.amount, debitWorking: d.working });
     }
     // 6 underweight (needs a weighed lot).
-    if (kgm && lot.wtKg !== null && lot.wtKg > 0) {
-      const actual = lot.wtKg / ((lot.measuredLengthMm / 1000) * lot.nos);
+    const weighed = lot.weighedKg !== undefined ? lot.weighedKg : lot.wtKg;
+    if (kgm && weighed !== null && weighed > 0) {
+      const actual = weighed / ((lot.measuredLengthMm / 1000) * lot.nos);
       const pct = ((actual - kgm) / kgm) * 100;
       if (pct < -cfg.underweightPct) {
         out.push({
           ...base(lot, line),
           code: 'UNDERWEIGHT',
-          receivedKg: lot.wtKg,
+          receivedKg: weighed,
           orderedKg: r3((lot.measuredLengthMm / 1000) * lot.nos * kgm),
           discrepancy: `${r3(actual)} kg/m vs IS ${kgm} kg/m (${sign(pct, 1)} %, limit −${cfg.underweightPct} %)`,
           decision: 'ON_HOLD',
@@ -252,7 +261,7 @@ export function runReceiptChecks(receipt: ReceiptIn, lots: LotIn[], lines: PoLin
     const due = !line.deliveryDate || receipt.date >= line.deliveryDate;
     const pctN = line.orderedNos > 0 ? ((nos - line.orderedNos) / line.orderedNos) * 100 : 0;
     // kg band: ordered length (lower) to ordered length + the agreed plus tolerance (upper).
-    const maxKg = kgm ? r3(((line.lengthMm + cfg.tolPlusMm) / 1000) * line.orderedNos * kgm) : null;
+    const maxKg = kgm ? r3(((steppedLength(line.lengthMm, cfg.stepMm ?? 0) + cfg.tolPlusMm) / 1000) * line.orderedNos * kgm) : null;
     const pctK = orderedKg && maxKg ? (kg > maxKg ? ((kg - maxKg) / maxKg) * 100 : kg < orderedKg ? ((kg - orderedKg) / orderedKg) * 100 : 0) : 0;
     // A kg difference already explained by excess length / underweight on the line is not counted twice.
     const kgExplained = out.some((i) => i.lineId === lineId && (i.code === 'LENGTH_EXCESS' || i.code === 'UNDERWEIGHT'));

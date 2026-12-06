@@ -36,7 +36,20 @@ export function ReceiptLotsTable({ receipts, kgm, canDecide, onEdit, orderLabel 
       render: (l) => <span className={l.measuredLengthMm < l.orderedLengthMm ? 'font-semibold text-rose-700' : ''}>{`${l.measuredLengthMm - l.orderedLengthMm > 0 ? '+' : ''}${l.measuredLengthMm - l.orderedLengthMm}`}</span>,
     },
     { key: 'nos', label: 'Bars', value: (l) => l.nos, align: 'right', total: true },
-    { key: 'mt', label: 'MT', value: (l) => lotKg(l, kgm) / 1000, align: 'right', total: true, decimals: 3 },
+    { key: 'mt', label: 'MT (standard)', value: (l) => lotKg(l, kgm) / 1000, align: 'right', total: true, decimals: 3 },
+    // Weighbridge kg typed at receipt: information only, with its difference to the standard kg (Puja 06-12-2026).
+    {
+      key: 'weighed',
+      label: 'Weighbridge kg (info)',
+      value: (l) => l.weighedKg ?? null,
+      align: 'right',
+      render: (l) => {
+        if (l.weighedKg == null) return <span className="text-slate-400">–</span>;
+        const std = lotKg(l, kgm);
+        const d = l.weighedKg - std;
+        return <span title="Typed weighbridge figure – not used as the lot kg">{fmtNum(l.weighedKg, 0)}{std > 0 ? <span className="text-slate-500"> ({d >= 0 ? '+' : ''}{fmtNum(d, 0)} kg, {d >= 0 ? '+' : ''}{fmtNum((d / std) * 100, 1)} %)</span> : null}</span>;
+      },
+    },
     {
       key: 'heatNo',
       label: 'Heat no',

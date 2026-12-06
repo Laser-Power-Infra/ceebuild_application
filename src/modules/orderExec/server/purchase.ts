@@ -3,31 +3,68 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
-import { PURCHASE_CATEGORIES, categoriesOfVendor, checklistMissing, deliveryFollowUp, indentTiles, isCategory, vendorRating, type SectionTile, type VendorRating } from '@/lib/orderExec/purchase';
+import { PURCHASE_CATEGORIES, categoriesOfVendor, checklistMissing, deliveryFollowUp, isCategory, vendorRating, type SectionTile, type VendorRating } from '@/lib/orderExec/purchase';
 import { numSetting } from '@/lib/orderExec/settings';
+import { purchasePosition } from '@/lib/purchase/position';
 import { assertVendorApprovedForPo } from '@/modules/admin/server/masters';
 import { execSettings, istToday, logEdit, num, optDate, optNum, optText, txt, ymd } from './common';
 
 const sql = Prisma.sql;
 
-/** Combined RM indent tiles by section over the issued indents of open orders (or one order). */
-export async function sectionTiles(orderId?: number): Promise<SectionTile[]> {
-  const where = orderId ? sql`ri.order_id = ${orderId}` : sql`o.cancel_status IS NULL`;
-  // Open (ISSUED) and Draft indents of live orders; LEGACY indents (closed contracts, record only) whatever the order's state.
-  const lines = await prisma.$queryRaw<{ order_id: number; status: string; section_key: string; section_label: string | null; wt: number | null; ordered: number | null }[]>(sql`
-    SELECT ri.order_id, ri.status, l.section_key, l.section_label, coalesce(l.wt_kg, 0)::float AS wt,
-      (CASE WHEN l.ordered_to_kind <> 'NOT_ORDERED' THEN coalesce(l.wt_kg * coalesce(l.ordered_bars, l.bars)::numeric / nullif(l.bars, 0), l.wt_kg) ELSE 0 END)::float AS ordered
-    FROM rm_indent_lines l JOIN rm_indents ri ON ri.id = l.indent_id JOIN orders o ON o.id = ri.order_id
-    WHERE l.line_type <> 'STOCK' AND ((ri.status IN ('ISSUED', 'DRAFT') AND ${where}) OR (ri.status = 'LEGACY' AND ${orderId ? sql`ri.order_id = ${orderId}` : sql`TRUE`}))`);
-  const rec = await prisma.$queryRaw<{ section_key: string; kg: number | null }[]>(sql`
-    SELECT upper(l.section_key) AS section_key, sum(coalesce(l.wt_kg, 0))::float AS kg
-    FROM rm_receipt_lots l JOIN rm_receipts r ON r.id = l.receipt_id JOIN orders o ON o.id = r.order_id
-    WHERE l.decision <> 'REJECTED' AND ${orderId ? sql`r.order_id = ${orderId}` : sql`o.cancel_status IS NULL`}
-    GROUP BY upper(l.section_key)`);
-  return indentTiles(
-    lines.map((l) => ({ orderId: l.order_id, sectionKey: l.section_key, sectionLabel: l.section_label, requiredKg: l.wt ?? 0, orderedKg: l.ordered ?? 0, kind: (l.status === 'DRAFT' || l.status === 'LEGACY' ? l.status : 'ISSUED') as 'ISSUED' | 'DRAFT' | 'LEGACY' })),
-    new Map(rec.map((r) => [r.section_key, r.kg ?? 0])),
+/**
+ * Purchase position per order × section (Puja 06-12-2026): required (Issued + Draft indents), ordered (PO ref / ordered
+ * to a supplier / local purchase / stock – Draft too; mail POs are booked on indent lines), received (lots not
+ * rejected, standard kg), to order (never negative, Draft counts), not indented (BOM of live orders without an indent;
+ * "BOM on hold" for held lines / orders) and legacy (record only). One order, or all live orders.
+ */
+export async function purchasePositionData(orderId?: number): Promise<ReturnType<typeof purchasePosition>> {
+  const live = orderId ? sql`o.id = ${orderId}` : sql`o.cancel_status IS NULL`;
+  const legacyScope = orderId ? sql`ri.order_id = ${orderId}` : sql`TRUE`;
+  const [lines, rec, bom] = await Promise.all([
+    prisma.$queryRaw<{ order_id: number; po_number: string; indent_no: string; status: string; section_key: string; section_label: string | null; wt: number | null; ordered: number | null; po_ref: string | null }[]>(sql`
+      SELECT ri.order_id, o.po_number, ri.indent_no, ri.status, l.section_key, l.section_label, coalesce(l.wt_kg, 0)::float AS wt,
+        (CASE WHEN l.order_ref IS NOT NULL OR l.ordered_to_kind IN ('SUPPLIER', 'LOCAL_PURCHASE', 'STOCK')
+          THEN coalesce(l.wt_kg * coalesce(l.ordered_bars, l.bars)::numeric / nullif(l.bars, 0), l.wt_kg) ELSE 0 END)::float AS ordered,
+        coalesce(l.order_ref, CASE l.ordered_to_kind WHEN 'STOCK' THEN 'from stock' WHEN 'LOCAL_PURCHASE' THEN 'local – ' || coalesce(l.ordered_to_name, 'purchase') WHEN 'SUPPLIER' THEN coalesce(l.ordered_to_name, 'supplier') END) AS po_ref
+      FROM rm_indent_lines l JOIN rm_indents ri ON ri.id = l.indent_id JOIN orders o ON o.id = ri.order_id
+      WHERE l.line_type <> 'STOCK' AND ((ri.status IN ('ISSUED', 'DRAFT') AND ${live}) OR (ri.status = 'LEGACY' AND ${legacyScope}))`),
+    // Lot kg = standard kg (measured length × nos × section master kg/m), whatever was typed (Puja 06-12-2026).
+    prisma.$queryRaw<{ order_id: number; po_number: string; section_key: string; label: string | null; kg: number | null }[]>(sql`
+      SELECT r.order_id, o.po_number, upper(l.section_key) AS section_key, max(coalesce(sm.label, l.section_label)) AS label,
+        sum(CASE WHEN sm.kg_per_m > 0 THEN l.measured_length_mm / 1000.0 * l.nos * sm.kg_per_m ELSE coalesce(l.wt_kg, 0) END)::float AS kg
+      FROM rm_receipt_lots l JOIN rm_receipts r ON r.id = l.receipt_id JOIN orders o ON o.id = r.order_id LEFT JOIN section_master sm ON sm.section_key = l.section_key
+      WHERE l.decision <> 'REJECTED' AND ${live}
+      GROUP BY 1, 2, 3`),
+    // Live orders whose BOM has no indent yet (no Issued / Draft / Legacy indent): BOM kg by steel section (raw material only).
+    prisma.$queryRaw<{ order_id: number; po_number: string; section_key: string; label: string | null; kg: number | null; note: string | null }[]>(sql`
+      SELECT o.id AS order_id, o.po_number, p.section_key, max(coalesce(sm.label, p.section)) AS label, sum(coalesce(p.total_wt_kg, 0))::float AS kg,
+        (CASE WHEN o.on_hold OR p.supply_hold THEN 'BOM on hold' WHEN u.status <> 'CORRECT' THEN 'BOM not confirmed' END) AS note
+      FROM orders o JOIN bom_uploads u ON u.id = (SELECT max(x.id) FROM bom_uploads x WHERE x.order_id = o.id)
+        JOIN bom_pieces p ON p.upload_id = u.id JOIN section_master sm ON sm.section_key = p.section_key AND sm.is_raw_material
+      WHERE ${live} AND NOT EXISTS (SELECT 1 FROM rm_indents ri WHERE ri.order_id = o.id AND ri.status IN ('ISSUED', 'DRAFT', 'LEGACY'))
+      GROUP BY 1, 2, 3, 6`),
+  ]);
+  return purchasePosition(
+    lines.map((l) => ({ orderId: l.order_id, poNumber: l.po_number, indentNo: l.indent_no, indentStatus: l.status, sectionKey: l.section_key, sectionLabel: l.section_label, wtKg: l.wt ?? 0, orderedKg: l.ordered ?? 0, poRef: l.po_ref })),
+    bom.filter((b) => (b.kg ?? 0) > 0).map((b) => ({ orderId: b.order_id, poNumber: b.po_number, sectionKey: b.section_key, sectionLabel: b.label, kg: b.kg ?? 0, note: b.note })),
+    rec.map((x) => ({ orderId: x.order_id, poNumber: x.po_number, sectionKey: x.section_key, sectionLabel: x.label, kg: x.kg ?? 0 })),
   );
+}
+
+/** Section roll-up of the purchase position (the /purchase card, Purchase home tile, order Purchase tab). */
+export async function sectionTiles(orderId?: number): Promise<SectionTile[]> {
+  return (await purchasePositionData(orderId)).sections.map((s) => ({
+    sectionKey: s.sectionKey,
+    label: s.label,
+    requiredKg: s.requiredKg,
+    receivedKg: Math.min(s.receivedKg, s.requiredKg),
+    orderedPendingKg: Math.max(0, Math.max(s.orderedKg, s.receivedKg) - s.receivedKg),
+    toOrderKg: s.toOrderKg,
+    orders: s.orders,
+    draftKg: s.draftKg,
+    legacyKg: s.legacyKg,
+    notIndentedKg: s.notIndentedKg,
+  }));
 }
 
 export interface SupplierRow {

@@ -415,7 +415,7 @@ function AddReceiptModal({ orderId, opts, money, onClose, onSaved }: { orderId: 
             <table className="min-w-full text-sm">
               <thead>
                 <tr className="text-left text-xs text-slate-500">
-                  {['PO line', 'Section', 'Ordered (mm)', 'Measured (mm)', 'Nos', 'Wt (kg)', 'Heat no', 'Length', ''].map((h) => (
+                  {['PO line', 'Section', 'Ordered (mm)', 'Measured (mm)', 'Nos', 'Weighbridge kg (info)', 'Heat no', 'Length', ''].map((h) => (
                     <th key={h} className="px-1 pb-1 font-semibold">{h}</th>
                   ))}
                 </tr>

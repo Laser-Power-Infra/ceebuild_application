@@ -3,7 +3,8 @@ import { redirect } from 'next/navigation';
 import { legacyStockHref, STOCK_PAGE } from '@/lib/factory/stockFilter';
 import { currentRole } from '@/lib/useCanEdit';
 import { getSessionUser } from '@/lib/auth/server';
-import { sectionTiles } from '@/modules/orderExec/server/purchase';
+import { purchasePositionData } from '@/modules/orderExec/server/purchase';
+import { PurchasePositionCard } from '@/modules/orderExec/ui/PurchasePosition';
 import { listIndents } from '@/modules/rm/server/indents';
 import { summaryData } from '@/modules/satya/server/summary';
 import { stockValueByOrder } from '@/modules/satya/server/physicalStock';
@@ -28,7 +29,7 @@ const BOX_OF: Record<StockGroup, Box> = {
 const IND: Record<string, Status> = { DRAFT: 'amber', ISSUED: 'green', CANCELLED: 'grey' };
 
 /** Purchase & stock (App Preview): indents, section needs, stock in four boxes, stock by order. */
-export default async function Page({ searchParams }: { searchParams: Promise<{ box?: string; t?: string; msg?: string; err?: string; v?: string; g?: string; s?: string; asOf?: string }> }) {
+export default async function Page({ searchParams }: { searchParams: Promise<{ box?: string; pos?: string; t?: string; msg?: string; err?: string; v?: string; g?: string; s?: string; asOf?: string }> }) {
   const role = await currentRole();
   const user = await getSessionUser().catch(() => null);
   const { lang, role: hubRole } = await hubContext(user);
@@ -38,8 +39,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ b
   const sp0 = await searchParams;
   const legacy = legacyStockHref('/purchase', sp0.t);
   if (legacy || prod) redirect(legacy ?? STOCK_PAGE);
-  const [tiles, indents, sum, sv] = await Promise.all([
-    safe(sectionTiles(), []),
+  const [pos, indents, sum, sv] = await Promise.all([
+    safe(purchasePositionData(), null),
     safe(listIndents({ page: 1, pageSize: 25, sort: { key: 'createdAt', dir: 'desc' }, search: '', filters: {} }).then((p) => p.rows), []),
     safe(summaryData(role), null),
     prod ? Promise.resolve(null) : safe(stockValueByOrder(), null),
@@ -122,18 +123,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ b
           />
           <p className="small muted" style={{ margin: '8px 0 0' }}>No PO without an approved indent, and no indent without an approved BOM. <RuleTag n={46} /> <RuleTag n={52} /></p>
         </Card>
-        <Card id="pend-ind" title={`Raw material on indents · ${mt(tiles.reduce((a, t) => a + t.requiredKg + t.draftKg + t.legacyKg, 0))}`} right={<Link className="lnk small" href="/planning/purchase">Purchase →</Link>}>
-          <Tbl
-            head={['Section', 'Issued', 'Received', 'Ordered', 'To order', 'Draft', 'Legacy', 'Orders']}
-            rows={tiles.slice(0, 30).map((t) => [<span key="s"><SectionIcon section={t.label} />{t.label}</span>, mt(t.requiredKg), mt(t.receivedKg), mt(t.orderedPendingKg), t.toOrderKg > 0 ? <Chip key="o" s="amber">{mt(t.toOrderKg)}</Chip> : <Chip key="o" s="green">0</Chip>, t.draftKg > 0 ? mt(t.draftKg) : '–', t.legacyKg > 0 ? <span key="l" className="muted">{mt(t.legacyKg)}</span> : '–', t.orders])}
-            empty="No indent lines."
-          />
-          <p className="small muted" style={{ margin: '8px 0 0' }}>
-            Issued {mt(tiles.reduce((a, t) => a + t.requiredKg, 0))} · Draft – not issued yet {mt(tiles.reduce((a, t) => a + t.draftKg, 0))} · Legacy – old indents of closed contracts {mt(tiles.reduce((a, t) => a + t.legacyKg, 0))}.
-            Only issued indents count in To order; Draft lines are ordered once the indent is issued; Legacy lines are a record (purchase traced via Tally), never pending.
-          </p>
-        </Card>
       </div>
+      {/* Purchase position per section and order (Puja 06-12-2026): Draft indents, mail POs and orders without an indent count. */}
+      <div style={{ marginTop: 14 }}><PurchasePositionCard p={pos} focus={sp.pos} /></div>
       <div style={{ marginTop: 14 }}>{stock}</div>
       <Card title="More" style={{ marginTop: 14 }}>
         <div className="modules">

@@ -12,6 +12,8 @@
 //                     the existing vendor discrepancy notice (mail + WhatsApp, src/modules/vendor/server/notices.ts).
 //  - Messages to vendors never carry client / party names (stripped + asserted).
 
+import { steppedLength } from '@/lib/rm/supplyLength';
+
 export interface OpenPoLine {
   lineId: number;
   indentId: number;
@@ -107,6 +109,19 @@ export const RECEIPT_WT_FALLBACK_PCT = 25;
 export function standardLotKg(lengthMm: number, nos: number, kgPerM: number | null | undefined): number | null {
   if (!kgPerM || kgPerM <= 0 || !(lengthMm > 0) || !(nos > 0)) return null;
   return Math.round((lengthMm / 1000) * nos * kgPerM * 1000) / 1000;
+}
+
+/**
+ * Lot kg rule (Puja 06-12-2026, "Weights are standard, never typed"): the lot kg is the standard kg; a typed
+ * weighbridge figure is kept apart (weighedKg) with its difference. No section master kg/m = the typed kg stays the
+ * lot kg (nothing better known) and is flagged by the caller.
+ */
+export function lotWeights(o: { typedKg: number | null | undefined; lengthMm: number; nos: number; kgPerM: number | null | undefined }): { wtKg: number | null; weighedKg: number | null; diffKg: number | null; diffPct: number | null; standard: boolean } {
+  const std = standardLotKg(o.lengthMm, o.nos, o.kgPerM);
+  const typed = o.typedKg !== null && o.typedKg !== undefined && o.typedKg > 0 ? Math.round(o.typedKg * 1000) / 1000 : null;
+  if (std === null) return { wtKg: typed, weighedKg: typed, diffKg: null, diffPct: null, standard: false };
+  const diffKg = typed === null ? null : Math.round((typed - std) * 1000) / 1000;
+  return { wtKg: std, weighedKg: typed, diffKg, diffPct: diffKg === null ? null : Math.round((diffKg / std) * 1000) / 10, standard: true };
 }
 
 export interface ReceiptWtVerdict {
@@ -233,6 +248,8 @@ export function mapReceivedRows(
   tolPlusMaxMm: number,
   /** Order sequence (user 04-12-2026): MC received date per order (ms); earlier MC is served first, whichever order raised the indent. */
   mcRank?: Map<number, number>,
+  /** Supplier length step (exec_settings RM_SUPPLY_STEP_MM): the ordered length rounds up to it before the + tolerance. */
+  stepMm = 0,
 ): { rows: InwardRow[]; outOfTol: number; errors: string[] } {
   const rank = (l: OpenPoLine) => mcRank?.get(l.orderId) ?? Number.MAX_SAFE_INTEGER;
   const own = lines.filter((l) => l.sectionKey === sectionKey).sort((a, b) => rank(a) - rank(b) || a.indentId - b.indentId || a.lineId - b.lineId);
@@ -248,7 +265,7 @@ export function mapReceivedRows(
     if (!r.pcs && !r.lengthMm) return;
     if (!Number.isInteger(r.pcs) || r.pcs <= 0) return void errors.push(`Row ${i + 1}: pieces must be a whole number above 0.`);
     if (!Number.isInteger(r.lengthMm) || r.lengthMm < 100 || r.lengthMm > 20000) return void errors.push(`Row ${i + 1}: length must be 100–20000 mm.`);
-    const match = own.filter((l) => r.lengthMm >= l.barLengthMm && r.lengthMm <= l.barLengthMm + tolPlusMaxMm);
+    const match = own.filter((l) => r.lengthMm >= l.barLengthMm && r.lengthMm <= steppedLength(l.barLengthMm, stepMm) + tolPlusMaxMm);
     if (!match.length) {
       outOfTol++;
       const near = [...own].sort((a, b) => Math.abs(a.barLengthMm - r.lengthMm) - Math.abs(b.barLengthMm - r.lengthMm) || a.indentId - b.indentId)[0];

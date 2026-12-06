@@ -34,6 +34,8 @@ export const EXEC_DEFAULTS: SettingsMap = {
   OUTSOURCE_COST_KG: '4',
   PO_APPROVER: 'Puja',
   VENDOR_LATE_DAYS: '3',
+  // RM receipt (Puja 06-12-2026): supplier length step – ordered length rounded up before the + tolerance check.
+  RM_SUPPLY_STEP_MM: '100',
   // WP11 logistics extras (r3)
   DETENTION_FREE_HOURS: '24',
   DETENTION_RATE_PER_DAY: '0',
