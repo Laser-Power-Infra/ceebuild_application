@@ -39,7 +39,7 @@ test('stage-wise done / balance per mark (nos and kg), summed over card lines', 
     ['NUMBERING', 10, 90, 25, 225],
   ]);
   const out = markStages(10, null, [{ route: ['CROPPING', 'NUMBERING'], made: { CROPPING: 10, NUMBERING: 2 }, outsideCleared: 6 }]);
-  assert.deepEqual(out.map((s) => [s.label, s.doneNos, s.balanceNos, s.doneKg]), [['Cropping', 10, 0, null], ['Threading (outside)', 6, 4, null], ['Marking (numbering)', 2, 8, null]]);
+  assert.deepEqual(out.map((s) => [s.label, s.doneNos, s.balanceNos, s.doneKg]), [['Cropping', 10, 0, null], ['Threading (outside)', 6, 4, null], ['Marking / numbering', 2, 8, null]]);
 });
 
 test('default priority from due date and forecast slip; manual rank order', () => {

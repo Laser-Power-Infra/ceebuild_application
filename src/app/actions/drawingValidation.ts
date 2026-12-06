@@ -121,8 +121,9 @@ export async function modifyPartAction(orderId: unknown, mark: unknown, changes:
   return write((u) => modifyPart(toId(orderId, 'order'), String(mark ?? ''), cleanChangeSet(changes), reason, u), { roles: VALIDATORS, fallback: 'Could not record the modification' });
 }
 /** Validate every matching mark of one approved sheet (Puja 06-12-2026); non-matching marks stay as exceptions. */
-export async function validateSheetAction(orderId: unknown, sheetKey: unknown) {
-  return write((u) => validateSheet(toId(orderId, 'order'), String(sheetKey ?? ''), u), { roles: VALIDATORS, fallback: 'Could not validate the sheet' });
+export async function validateSheetAction(orderId: unknown, sheetKey: unknown, except?: unknown) {
+  const ticked = Array.isArray(except) ? except.map((m) => String(m ?? '').slice(0, 60)).slice(0, 500) : [];
+  return write((u) => validateSheet(toId(orderId, 'order'), String(sheetKey ?? ''), u, ticked), { roles: VALIDATORS, fallback: 'Could not validate the sheet' });
 }
 export async function dvValidationListAction(orderId: unknown) {
   return read(async () => {

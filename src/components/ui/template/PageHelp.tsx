@@ -45,7 +45,6 @@ export function PageHelp({ help, className = '' }: { help?: PageHelpEntry; class
         <div role="dialog" aria-label={entry.title} className="absolute right-0 top-full z-40 mt-1 w-[min(92vw,26rem)] rounded-lg border border-slate-200 bg-white p-3 text-xs text-slate-700 shadow-lg">
           <div className="mb-1 flex items-center gap-2">
             <span className="font-semibold text-slate-900">{entry.title}</span>
-            {entry.screen && <span className="rounded bg-slate-100 px-1.5 text-[10px] font-semibold text-slate-500">{entry.screen}</span>}
             <button type="button" className="ml-auto rounded p-0.5 text-slate-500 hover:bg-slate-100" onClick={() => setOpen(false)} aria-label="Close help">
               <X className="h-3.5 w-3.5" />
             </button>

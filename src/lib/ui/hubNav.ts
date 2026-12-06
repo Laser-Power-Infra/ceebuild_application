@@ -9,7 +9,10 @@ import { BILLING_KEYS, EXECUTION_KEYS, REGISTER_LABELS } from '@/modules/registe
  * under the item, opened by its first sub-item, own URL each). On phones the left panel is the menu drawer with the
  * same nesting.
  */
-export interface NavLeaf { en: string; hi: string; href?: string; head?: boolean; /** Old names (still found by page search). */ aka?: string[]; /** Shown only when the role does not have this screen (its own head). */ unless?: HubScreen; /** Admin / Management only. */ admin?: boolean; /** Admin only (not Management). */ adminOnly?: boolean; /** Shown only to these shell roles (Admin / Management always see it). */ only?: HubRole[]; /** Shown only to exactly these shell roles (Admin / Management only when listed; Puja 06-12-2026 Management review list). */ roleOnly?: HubRole[]; /** For a role with a short main menu (Management): listed under "More (view only)" instead. */ more?: boolean; /** Page tabs nested under this item (filled by railLayout from PAGE_TABS). */ tabs?: NavLeaf[] }
+export interface NavLeaf { en: string; hi: string; href?: string; head?: boolean; /** Old names (still found by page search). */ aka?: string[]; /** Shown only when the role does not have this screen (its own head). */ unless?: HubScreen; /** Admin / Management only. */ admin?: boolean; /** Admin only (not Management). */ adminOnly?: boolean; /** Shown only to these shell roles (Admin / Management always see it). */ only?: HubRole[]; /** Shown only to exactly these shell roles (Admin / Management only when listed; Puja 06-12-2026 Management review list). */ roleOnly?: HubRole[]; /** For a role with a short main menu (Management): listed under "More (view only)" instead. */ more?: boolean; /** Page tabs nested under this item (filled by railLayout from PAGE_TABS). */ tabs?: NavLeaf[]; /** Hidden while this data set is empty (railLayout `empty`, Fix 25: Stores items before the master has items). */ ifData?: MenuData; /** Shown only while this data set is empty (the set-up link that replaces the hidden items). */ whenEmpty?: MenuData }
+
+/** Data sets whose menu items depend on having data (Fix 25, Puja 06-12-2026). */
+export type MenuData = 'stores';
 export interface NavNode { en: string; hi: string; href?: string; kids?: NavLeaf[]; tabs?: NavLeaf[]; aka?: string[]; more?: boolean; roleOnly?: HubRole[] }
 
 const T = (en: string, href?: string, extra: Partial<NavLeaf> = {}): NavLeaf => ({ en, hi: en, href, ...extra });
@@ -187,7 +190,7 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
       L('Today on the floor (machines)', '/plan', ['Daily plan & production']),
     ]),
     G('Production entry', [
-      L('Stage entry', '/receive?home=production', ['Production entry', 'Cutting', 'Holing / punching', 'Punching', 'Drilling', 'Bending', 'Welding / assembly', 'Annealing', 'Marking', 'Rework', 'Lot entry', 'Sample check']),
+      L('Stage entry', '/receive?home=production', ['Production entry', 'Cutting', 'Holing / punching', 'Punching', 'Drilling', 'Bending', 'Welding / assembly', 'Annealing', 'Marking / numbering', 'Marking', 'Numbering', 'Stamping', 'Notching', 'Rework', 'Lot entry', 'Sample check']),
       L('Production entries list', '/production/daily/list', ['Production Entries list']),
       L('Stage-wise production', '/factory/production', ['Stage-wise Production']),
     ]),
@@ -213,11 +216,14 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
       L('Traceability', '/stores/traceability'),
       L('Stock at job workers', '/factory/job-worker-stock'),
     ], ['Purchase & stock']),
+    // Fix 25 (Puja 06-12-2026): Issue / Inward / Physical count are hidden while the stores item master is empty; the
+    // set-up link (Items tab with "Add items from all indents") is shown instead.
     G('Stores', [
-      L('Issue', '/factory/stores?tab=issue'),
+      L('Issue', '/factory/stores?tab=issue', [], { ifData: 'stores' }),
       // Shown here for the Factory login; Admin / Management see it once, under Purchase › Inward follow-up.
-      L('Inward', '/factory/stores?tab=inward', ['Purchase / fasteners inward', 'Stores inward']),
-      L('Physical count', '/factory/stores?tab=count', ['Physical count (stores)']),
+      L('Inward', '/factory/stores?tab=inward', ['Purchase / fasteners inward', 'Stores inward'], { ifData: 'stores' }),
+      L('Physical count', '/factory/stores?tab=count', ['Physical count (stores)'], { ifData: 'stores' }),
+      L('Set up stores items', '/factory/stores?tab=items', ['Add items from all indents', 'Stores items'], { whenEmpty: 'stores' }),
     ], ['Consumables & stores', 'Others (consumables)']),
     G('Machines & maintenance', [
       L('Machines & job card', '/receive?home=maint'),
@@ -430,7 +436,7 @@ export interface RailSection {
  * dropped, a group left without links is dropped, and a screen whose own link is already shown and has nothing left
  * is dropped (Admin: "Daily plan & production" repeats Factory entry's first links).
  */
-export function railLayout(screens: HubScreen[], screenHref: (s: HubScreen) => string, subNav: Partial<Record<HubScreen, NavNode[]>> = SUB_NAV, opts: { admin?: boolean; adminOnly?: boolean; roles?: HubRole[]; pageTabs?: Record<string, NavLeaf[]>; /** Screens of the short main menu (others under More). */ main?: HubScreen[] } = {}): RailSection[] {
+export function railLayout(screens: HubScreen[], screenHref: (s: HubScreen) => string, subNav: Partial<Record<HubScreen, NavNode[]>> = SUB_NAV, opts: { admin?: boolean; adminOnly?: boolean; roles?: HubRole[]; pageTabs?: Record<string, NavLeaf[]>; /** Screens of the short main menu (others under More). */ main?: HubScreen[]; /** Data sets known to be empty (ifData items hidden, whenEmpty items shown). */ empty?: MenuData[] } = {}): RailSection[] {
   const seen = new Set<string>();
   // Per-role items (seven roles, Puja 06-12-2026): `only` lists the roles that see an item; Admin / Management see all.
   // Without roles (old callers) every item shows.
@@ -439,6 +445,8 @@ export function railLayout(screens: HubScreen[], screenHref: (s: HubScreen) => s
   const shown = (k: NavLeaf | NavNode) => {
     const l = k as NavLeaf;
     if (l.adminOnly && !opts.adminOnly) return false;
+    if (l.ifData && opts.empty?.includes(l.ifData)) return false;
+    if (l.whenEmpty && !opts.empty?.includes(l.whenEmpty)) return false;
     // Exact roles (Management review list): not implied for Admin / Management, hidden for callers without roles.
     if (l.roleOnly) return !!roles && l.roleOnly.some((r) => roles.includes(r));
     return !l.only || allItems || l.only.some((r) => roles!.includes(r));

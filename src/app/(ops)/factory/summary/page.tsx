@@ -25,7 +25,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
   return (
     <div className="space-y-4 p-3 sm:p-4">
       <SatyaTabs active="summary" orderId={orderId} orderLabel={order?.poNumber ?? null} />
-      <TemplateHeader screen={S.id} title={`${S.title} (Satya landing page)`} sub="Stock tile tree → section list · order progress · inspection triggers" help={S.help} />
+      <TemplateHeader screen={S.id} title={S.title} sub="Stock tile tree → section list · order progress · inspection triggers" help={S.help} />
       <SummaryPage data={data} startNow={startNow} />
     </div>
   );

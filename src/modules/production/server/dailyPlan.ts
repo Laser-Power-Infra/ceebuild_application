@@ -1627,7 +1627,7 @@ export async function orderStageProgress(): Promise<OrderProgressRow[]> {
     ['Holing', ['PUNCHING', 'DRILLING', 'NOTCHING']],
     ['Bending', ['BENDING']],
     ['Welding', ['WELDING']],
-    ['Marking', ['NUMBERING']],
+    ['Marking / numbering', ['NUMBERING']],
   ];
   const { labLots, paramMaster } = await import('@/modules/qa/server/labLots');
   const pm = await paramMaster().catch(() => ({ rows: [], setUp: false }));

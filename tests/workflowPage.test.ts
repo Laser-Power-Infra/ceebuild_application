@@ -35,7 +35,7 @@ test('workflow: stages in the business order', () => {
     ['Enquiry', 'Costing / offer', 'PO intake', 'Order', 'Drawings / BOM / approvals', 'Indent / purchase', 'RM receipt', 'Production stages', 'Galvanising', 'QC / inspection', 'Packing / dispatch', 'Billing / Tally', 'Collections'],
   );
   const prod = STAGES.find((s) => s.id === 'production');
-  assert.deepEqual(prod?.steps, ['Cutting', 'Punching / drilling', 'Notching', 'Bending', 'Welding', 'Threading (outside, G.M. Dalui)', 'Marking']);
+  assert.deepEqual(prod?.steps, ['Cutting', 'Punching / drilling', 'Notching', 'Bending', 'Welding', 'Threading (outside, G.M. Dalui)', 'Marking / numbering']);
   assert.equal(new Set(STAGES.map((s) => s.id)).size, STAGES.length);
 });
 

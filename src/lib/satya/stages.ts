@@ -8,7 +8,7 @@ export const PIPELINE_STAGES = [
   { key: 'BENDING', label: 'Bending', ops: ['NOTCHING', 'BENDING'], machine: true },
   { key: 'WELDING', label: 'Welding', ops: ['WELDING'], machine: true },
   { key: 'ANNEALING', label: 'Annealing', ops: ['ANNEALING'], machine: true },
-  { key: 'MARKING', label: 'Marking', ops: ['NUMBERING'], machine: true },
+  { key: 'MARKING', label: 'Marking / numbering', ops: ['NUMBERING'], machine: true },
   { key: 'STAGE_INSPECTION', label: 'Stage inspection', ops: [], machine: false },
   { key: 'GALVANISING', label: 'Galvanising', ops: [], machine: false },
   { key: 'POST_GALV', label: 'Post-galvanising', ops: [], machine: false },

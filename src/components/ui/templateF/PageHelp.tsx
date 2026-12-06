@@ -67,7 +67,7 @@ export function TemplateHeader({ screen, title, sub, help, notes, children }: { 
       <div className="min-w-0 flex-1">
         <h1 className="flex flex-wrap items-center gap-2 text-xl font-semibold text-slate-900">
           {title}
-          {screen && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500">{screen}</span>}
+          {/* Fix 25 (Puja 06-12-2026): no internal screen codes (SAT-01, FAC-02 …) shown to users; the code only goes with Report issue. */}
         </h1>
         {sub && <div className="text-xs text-slate-600">{sub}</div>}
       </div>

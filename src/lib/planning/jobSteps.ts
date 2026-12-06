@@ -22,7 +22,7 @@ export const FEATURE_LABELS: Record<FeatureKind, string> = {
   CHAMFER: 'Chamfer / taper cut',
   BEND: 'Bending',
   WELD: 'Welding',
-  MARKING: 'Numbering / marking',
+  MARKING: 'Marking / numbering',
   NONE: 'No other operation (cut only)',
 };
 
@@ -107,7 +107,7 @@ export function stepsFromFeatures(sectionKey: string, drawingFound: boolean, fea
         add('WELD', 'WELDING', 'Welding', n);
         break;
       case 'MARKING':
-        add('MARKING', 'NUMBERING', 'Numbering / marking', 1);
+        add('MARKING', 'NUMBERING', 'Marking / numbering', 1);
         break;
       default:
         return { steps, hold: `Drawing detail missing – unknown operation ${f.kind}` };

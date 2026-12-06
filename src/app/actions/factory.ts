@@ -10,6 +10,7 @@ import { deleteHourlyEntry, hourlyGrid, listHourlyAlerts, listTools, missedHourl
 import { deleteCapacityBand, listCapacityBands, proposeCapacityBand } from '@/modules/factory/server/capacity';
 import { deleteDimensionCheck, dimensionFormOptions, listDimensionChecks, previewSample, saveDimensionCheck } from '@/modules/factory/server/dimension';
 import { calibratedInstrumentList, listInstrumentTypes, listLabChecklist, listLabInstruments, listLotTestManual, saveLabChecklistItem, saveLabInstrument, saveLabInstrumentsBulk, saveLotTestManual } from '@/modules/factory/server/lab';
+import { listInstrumentNeeds, markInstrumentNeed, saveInstrumentNeedSpec } from '@/modules/factory/server/instrumentNeeds';
 import { assignTicket, closeTicket, generateJobCard, getJobCard, listPmTemplates, listTickets, maintenanceEfficiency, raiseTicket, saveJobLinePhoto, savePmTemplate, updateJobLine } from '@/modules/factory/server/maintenance';
 
 // Factory floor (spec 7B, 02-12-2026). Shop-floor writes are open to Production; settings / manual text = Admin.
@@ -109,6 +110,16 @@ export async function saveLabInstrumentAction(input: unknown) {
 }
 export async function saveLabInstrumentsBulkAction(input: unknown) {
   return write((u) => saveLabInstrumentsBulk(input, u), qa);
+}
+// Required instruments (Fix 22): Satya / QC mark them; Admin edits the required spec; Puja approves spec mismatches.
+export async function instrumentNeedsAction() {
+  return read(() => listInstrumentNeeds());
+}
+export async function markInstrumentNeedAction(input: unknown) {
+  return write((u) => markInstrumentNeed(input, u), qa);
+}
+export async function saveInstrumentNeedSpecAction(input: unknown) {
+  return write((u) => saveInstrumentNeedSpec(input, u), admin);
 }
 export async function calibratedInstrumentsAction(onDate?: string) {
   return read(() => calibratedInstrumentList(onDate));

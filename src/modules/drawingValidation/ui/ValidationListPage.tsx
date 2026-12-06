@@ -100,8 +100,8 @@ export function ValidationListPage({ initialOrderId }: { initialOrderId: number 
 
       {v && tab === 'TO_VALIDATE' && (
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <b>{v.summary.marks} mark(s) on {v.summary.sheets} approved sheet(s) to validate</b>
-          <span className="text-slate-500">· {v.summary.ready} match their sheet (one click per sheet) · earliest due {dmy(v.summary.due)}</span>
+          <b>To validate: {v.summary.marks} · not mapped: {v.summary.notMapped} · due {dmy(v.summary.due)}</b>
+          <span className="text-slate-500">· {v.summary.ready} match their approved sheet ({v.summary.sheets} sheet(s), one click per sheet)</span>
           <span className="flex-1" />
           <Button size="sm" variant="outline" onClick={() => setByMark(!byMark)}>{byMark ? 'Show by approved sheet' : 'Show every mark'}</Button>
         </div>
@@ -109,7 +109,7 @@ export function ValidationListPage({ initialOrderId }: { initialOrderId: number 
       {!v ? (
         <p className="text-sm text-slate-500">Loading the drawings…</p>
       ) : tab === 'TO_VALIDATE' && !byMark ? (
-        <SheetList v={v} q={q} busy={busy} onSheet={(orderId, key) => void act(() => validateSheetAction(orderId, key))} onMark={(orderId, mark, kind) => (kind === 'validate' ? void act(() => approvePartsAction(orderId, [mark])) : setDialog({ kind, orderId, mark }))} />
+        <SheetList v={v} q={q} busy={busy} onSheet={(orderId, key, except) => void act(() => validateSheetAction(orderId, key, except))} onMark={(orderId, mark, kind) => (kind === 'validate' ? void act(() => approvePartsAction(orderId, [mark])) : setDialog({ kind, orderId, mark }))} />
       ) : !groups.length ? (
         <p className="rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-500">Nothing in this tab.</p>
       ) : (
@@ -219,7 +219,10 @@ export function ValidationListPage({ initialOrderId }: { initialOrderId: number 
  * Approved sheets with marks to validate (Puja 06-12-2026): one "Validate sheet" per sheet for the marks that match it;
  * only the marks that do not match are listed, each with its reasons and its own actions.
  */
-function SheetList({ v, q, busy, onSheet, onMark }: { v: View; q: string; busy: boolean; onSheet: (orderId: number, key: string) => void; onMark: (orderId: number, mark: string, kind: 'validate' | 'comment' | 'query') => void }) {
+function SheetList({ v, q, busy, onSheet, onMark }: { v: View; q: string; busy: boolean; onSheet: (orderId: number, key: string, except: string[]) => void; onMark: (orderId: number, mark: string, kind: 'validate' | 'comment' | 'query') => void }) {
+  // Fix 24: matching marks ticked as exceptions are left out of "Validate whole sheet".
+  const [ticked, setTicked] = useState<Record<string, string[]>>({});
+  const toggle = (k: string, m: string) => setTicked((t) => ({ ...t, [k]: (t[k] ?? []).includes(m) ? (t[k] ?? []).filter((x) => x !== m) : [...(t[k] ?? []), m] }));
   const s = q.trim().toUpperCase();
   const orders = v.sheets
     .map((o) => ({ ...o, groups: o.groups.filter((g) => !s || [o.poNumber, g.label, ...g.matching, ...g.exceptions.map((e) => e.mark)].some((x) => String(x ?? '').toUpperCase().includes(s))) }))
@@ -243,11 +246,27 @@ function SheetList({ v, q, busy, onSheet, onMark }: { v: View; q: string; busy: 
                 {g.exceptions.length > 0 && <Badge tone="red">{g.exceptions.length} exception(s)</Badge>}
                 {g.done > 0 && <span className="text-slate-500">{g.done} already done</span>}
                 <span className="flex-1" />
-                {v.canValidate && g.matching.length > 0 && (
-                  <Button size="sm" disabled={busy} title={g.matching.join(', ')} onClick={() => onSheet(o.orderId, g.key)}>Validate sheet ({g.matching.length})</Button>
-                )}
+                {v.canValidate && g.matching.length > 0 && (() => {
+                  const out = ticked[`${o.orderId}|${g.key}`] ?? [];
+                  const n = g.matching.filter((m) => !out.includes(m)).length;
+                  return <Button size="sm" disabled={busy || !n} title={g.matching.filter((m) => !out.includes(m)).join(', ')} onClick={() => { onSheet(o.orderId, g.key, out); setTicked((t) => ({ ...t, [`${o.orderId}|${g.key}`]: [] })); }}>Validate whole sheet ({n}{out.length ? `, ${out.length} left out` : ''})</Button>;
+                })()}
               </div>
-              {g.matching.length > 0 && <div className="mt-1 text-slate-500">Matching: {g.matching.join(', ')}</div>}
+              {g.matching.length > 0 && (
+                <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-600">
+                  <span className="text-slate-500">Matching{v.canValidate ? ' (tick to leave out as an exception)' : ''}:</span>
+                  {g.matching.map((m) =>
+                    v.canValidate ? (
+                      <label key={m} className="inline-flex items-center gap-1">
+                        <input type="checkbox" checked={(ticked[`${o.orderId}|${g.key}`] ?? []).includes(m)} onChange={() => toggle(`${o.orderId}|${g.key}`, m)} aria-label={`Leave ${m} out`} />
+                        <span className={(ticked[`${o.orderId}|${g.key}`] ?? []).includes(m) ? 'text-rose-700 line-through' : ''}>{m}</span>
+                      </label>
+                    ) : (
+                      <span key={m}>{m}</span>
+                    ),
+                  )}
+                </div>
+              )}
               {g.exceptions.length > 0 && (
                 <table className="mt-2 min-w-full">
                   <tbody>
