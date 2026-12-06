@@ -74,3 +74,11 @@ test('apply to similar lines: same drawing, same difference / same old value', (
   assert.deepEqual(similarLines(rows, t, 'FIX', ['sectionKey']).map((r) => r.pieceId), [2, 5]);
   assert.deepEqual(similarLines(rows, t, 'FIX', ['markNo']), [], 'marks are never copied');
 });
+
+// Offer party mail (Puja 06-12-2026): no docket mail -> enquiry sender, else PO sender, else order threads; never ours.
+import { pickPartyEmails } from '../src/lib/offer/autoSend';
+test('offer party mail fallback: enquiry, then PO sender, never our own domain', () => {
+  assert.deepEqual(pickPartyEmails([{ source: 'docket offer mail', text: '' }, { source: 'enquiry mail sender', text: 'Satya <x@ceebuildcompany.com>' }, { source: 'PO mail sender', text: 'Buyer <po@upcl.org>' }]), { to: ['po@upcl.org'], source: 'PO mail sender' });
+  assert.equal(pickPartyEmails([{ source: 'enquiry mail sender', text: 'a@lanarsy.com' }, { source: 'PO mail sender', text: 'po@upcl.org' }]).source, 'enquiry mail sender');
+  assert.equal(pickPartyEmails([{ source: 'x', text: 'office@ceebuildcompany.com' }]).source, 'none');
+});

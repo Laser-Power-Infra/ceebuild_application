@@ -2,12 +2,12 @@
 
 import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { acceptQueueLinesAction, correctPartLineAction, runIndentAutoApproveAction } from '@/app/actions/drawingmap';
-import { AddEntryDialog } from '@/components/hub/AddEntryDialog';
+import { acceptQueueLinesAction, runIndentAutoApproveAction } from '@/app/actions/drawingmap';
+import { FixLineDialog } from './FixLineDialog';
 import type { ApprovalLine } from '@/modules/drawingmap/server/validation';
 
 // One approval queue (user 05-12-2026, R97): tiles on top, one table of every pending indent line; sections with free
-// stock first; Accept (tick many) or Correction with remark right here – no separate page. Lines with a blocking
+// stock first; Accept (tick many) or Fix line (M14) right here – no separate page. Lines with a blocking
 // drawing flag cannot be accepted until the flag is cleared.
 
 const fld = 'h-8 rounded border border-slate-300 bg-white px-1 text-xs';
@@ -125,17 +125,8 @@ export function ApprovalQueue({ lines, canApprove }: { lines: ApprovalLine[]; ca
                 <td className="max-w-[14rem] p-1 text-slate-600">{l.autoReasons.length ? l.autoReasons.join(' · ') : <span className="text-green-700">passes – auto-approved on the next run</span>}</td>
                 <td className="whitespace-nowrap p-1">
                   {canApprove && !l.blocking && <button className="mr-1 rounded bg-green-600 px-2 py-0.5 font-semibold text-white" disabled={busy} onClick={() => void accept([l.pieceId])}>Accept</button>}
-                  {canApprove && (
-                    <AddEntryDialog title={`Correction – ${l.poNumber} ${l.markNo}`} label="Correction" className="rounded border border-amber-400 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
-                      <form className="grid gap-2 text-sm" onSubmit={async (e) => { e.preventDefault(); const d = new FormData(e.currentTarget); const r = await correctPartLineAction(l.orderId, l.pieceId, { lengthMm: d.get('lengthMm'), totalQty: d.get('totalQty'), remark: d.get('remark') }); setMsg(r.success ? { ok: true, text: `${l.markNo} corrected.` } : { ok: false, text: r.error }); if (r.success) router.refresh(); }}>
-                        <p className="text-xs text-slate-600">{l.item} · {l.section} · now {l.lengthMm ?? '–'} mm × {l.totalQty ?? '–'}</p>
-                        <label>Length mm<input name="lengthMm" type="number" defaultValue={l.lengthMm ?? ''} className="h-9 w-full rounded border px-2" /></label>
-                        <label>Total qty<input name="totalQty" type="number" defaultValue={l.totalQty ?? ''} className="h-9 w-full rounded border px-2" /></label>
-                        <label>Remark (what is wrong, what it should be)<input name="remark" required className="h-9 w-full rounded border px-2" /></label>
-                        <button className="h-9 rounded bg-amber-600 px-3 font-semibold text-white">Save correction (logged)</button>
-                      </form>
-                    </AddEntryDialog>
-                  )}
+                  {/* M14 Fix line (Puja 06-12-2026) replaces Correction: BOM owner / Admin fix, others see it read-only. */}
+                  <FixLineDialog orderId={l.orderId} pieceId={l.pieceId} label={l.blocking ? 'Fix line' : 'Fix / view'} onDone={(t, ok) => setMsg({ ok, text: t })} />
                 </td>
               </tr>
             ))}

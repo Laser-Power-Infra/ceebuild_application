@@ -182,8 +182,8 @@ registerApprovalSource({
   label: 'Offer held',
   async load() {
     const rows = await prisma.$queryRaw<{ id: number; docket_id: number; docket_no: string | null; party_name: string | null; reason: string | null; created_at: Date; offer_value: unknown }[]>(sql`
-      SELECT x.* FROM (SELECT DISTINCT ON (s.docket_id) s.id, s.docket_id, s.docket_no, s.party_name, s.reason, s.status, s.created_at, s.offer_value
-        FROM offer_sends s ORDER BY s.docket_id, s.id DESC) x WHERE x.status = 'HELD'`);
+      SELECT x.* FROM (SELECT DISTINCT ON (s.docket_id) s.id, s.docket_id, s.docket_no, s.party_name, s.reason, s.status, s.bom_check_run_id, s.created_at, s.offer_value
+        FROM offer_sends s ORDER BY s.docket_id, s.id DESC) x WHERE x.status = 'HELD' AND NOT EXISTS (SELECT 1 FROM bom_check_runs b WHERE b.docket_id = x.docket_id AND b.id > COALESCE(x.bom_check_run_id, 0) AND b.status IN ('APPROVED_AUTO', 'APPROVED_PUJA'))`);
     return rows.map((r) => ({
       ref: String(r.id),
       approvalType: 'OFFER_HELD',

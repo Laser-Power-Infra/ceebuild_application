@@ -9,7 +9,7 @@ import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { callN8n, n8nConfigured } from '@/lib/n8n';
 import { FINISH_LABEL, isFinish } from '@/lib/finish';
 import { offerHsn } from '@/lib/po/hsn';
-import { decideOffer, extractEmails, offerBlockers, offerContentHash, partyKey, type OfferDecision, type OfferMode } from '@/lib/offer/autoSend';
+import { decideOffer, extractEmails, offerBlockers, pickPartyEmails, offerContentHash, partyKey, type OfferDecision, type OfferMode } from '@/lib/offer/autoSend';
 import { offerPdfName, renderOfferPdf, type OfferPdfLine } from '@/lib/offer/offerPdf';
 import { currentFingerprint } from '@/modules/bomCheck/server/load';
 import { MAIL_FROM } from '@/modules/inspection/server/calls';
@@ -42,12 +42,20 @@ export async function offerAutoSendOn(): Promise<boolean> {
 export async function partyEmails(docketId: number, offerEmail: string | null): Promise<{ to: string[]; source: string }> {
   const own = extractEmails(offerEmail);
   if (own.length) return { to: own, source: 'docket offer mail' };
-  const intakes = await prisma.enquiryIntake.findMany({ where: { docketId, classification: 'ENQUIRY' }, orderBy: { id: 'desc' }, select: { sender: true, extracted: true } });
-  for (const i of intakes) {
-    const e = extractEmails(i.sender);
-    if (e.length) return { to: e.slice(0, 3), source: 'enquiry mail sender' };
-  }
-  return { to: [], source: 'none' };
+  // No party mail on the docket: enquiry sender, else the PO sender, else other mails / the order's mail threads
+  // (Puja 06-12-2026) – taken on its own instead of holding the offer.
+  const [intakes, threads] = await Promise.all([
+    prisma.enquiryIntake.findMany({ where: { docketId }, orderBy: { id: 'desc' }, select: { sender: true, classification: true } }),
+    prisma.orderMailThread.findMany({ where: { removed: false, order: { docketId } }, orderBy: { lastDate: 'desc' }, select: { lastSender: true, participants: true } }).catch(() => []),
+  ]);
+  const of = (cls: string) => intakes.filter((i) => i.classification === cls);
+  return pickPartyEmails([
+    ...of('ENQUIRY').map((i) => ({ source: 'enquiry mail sender', text: i.sender })),
+    ...of('PO').map((i) => ({ source: 'PO mail sender', text: i.sender })),
+    ...intakes.filter((i) => i.classification !== 'ENQUIRY' && i.classification !== 'PO').map((i) => ({ source: `${i.classification.toLowerCase()} mail sender`, text: i.sender })),
+    ...threads.map((t) => ({ source: 'order mail thread', text: t.lastSender })),
+    ...threads.map((t) => ({ source: 'order mail thread', text: t.participants })),
+  ]);
 }
 
 export const logoBytes = (() => {
@@ -163,6 +171,9 @@ export async function processOffer(docketId: number, runId: number, mode: OfferM
     emailSource: emails.source,
   };
 
+  // A newer BOM check passed and the offer is no longer held: older HELD entries of the docket are cleared so they
+  // stop showing as held (CEE-000541, Puja 06-12-2026). Logged, never deleted.
+  if (decision.action !== 'HELD') await clearOldHeld(docketId, run.id, `BOM check run #${run.id} ${run.status}`);
   if (decision.action !== 'HELD') {
     const dup = await prisma.offerSend.findFirst({ where: { docketId, contentHash: hash, status: { in: decision.action === 'SEND' ? ['SENT'] : ['SENT', 'WOULD_SEND'] } }, select: { id: true, status: true } });
     if (dup) return { offerSendId: dup.id, decision, skipped: `same offer already ${dup.status === 'SENT' ? 'sent' : 'logged'} (#${dup.id})` };
@@ -251,6 +262,16 @@ export async function processOffer(docketId: number, runId: number, mode: OfferM
     },
   });
   return { offerSendId: row.id, decision };
+}
+
+/** Older HELD offer rows of a docket -> CLEARED (reason kept + note); edit_logs per row. */
+export async function clearOldHeld(docketId: number, runId: number, why: string): Promise<number> {
+  const old = await prisma.offerSend.findMany({ where: { docketId, status: 'HELD', OR: [{ bomCheckRunId: null }, { bomCheckRunId: { lt: runId } }] }, select: { id: true, reason: true } });
+  for (const o of old) {
+    await prisma.offerSend.update({ where: { id: o.id }, data: { status: 'CLEARED', reason: `${o.reason ?? ''} – cleared: ${why}`.slice(0, 2000) } });
+    await prisma.editLog.create({ data: { tableName: 'offer_sends', recordId: o.id, fieldName: 'status', oldValue: 'HELD', newValue: `CLEARED – ${why}`, userName: LOG_USER } });
+  }
+  return old.length;
 }
 
 async function approverEmails(): Promise<string[]> {

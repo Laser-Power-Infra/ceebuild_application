@@ -2,6 +2,50 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## Offer: party mail taken on its own, old "held" entries cleared (Puja 06-12-2026)
+- **No party mail on the docket:** the offer takes the first address it finds, in this order:
+  1. the enquiry mail sender;
+  2. the PO mail sender;
+  3. other mails of the docket (amendment / clarification);
+  4. the order's mail threads.
+- Our own domain never counts. The offer log shows the source ("PO mail sender" …). It is held only when none of these has an address.
+- **Old "held" entries:** when a newer BOM check passes and the offer is no longer held, older HELD entries of the docket become CLEARED. They show as "Was held – cleared (newer check passed)", with the reason kept and the change in edit_logs. They no longer show under Approvals / Home.
+- This fixes CEE-000541 still showing as held. The old entry clears at the docket's next offer run, e.g. when the BOM check runs again.
+- `offer_auto_send` stays OFF: still "would send", nothing mailed.
+- Tests: `tests/fixLine.test.ts` (pickPartyEmails).
+
+## M14 Fix line – part 2: the screen (Puja 06-12-2026)
+- **Where:** Factory › Approve indent lines. "Correction" is replaced by **Fix line**: "Fix line" on a flagged line, "Fix / view" on the rest.
+- **The panel shows:**
+  - the BOM line against the drawing record;
+  - the flags and auto-check reasons;
+  - the weight explanation, with "Use master kg/m" and "Set section <other>" when the kg/m belongs to another section;
+  - the indent re-check: Covered, or Short by X pcs / Y m;
+  - mark suggestions for a blank mark (drawing + section + cut length + qty per set);
+  - the history.
+- **Fixing a line:**
+  - Mark, drawing no., section, cut length, qty per set, sets and kg/m can be edited.
+  - A reason is required; a reference document is optional (S3 `bom-fixes/<order>`).
+  - "Check the fix" previews the changes, then "Save". "Apply to N similar lines" lets you tick which lines to include.
+- **BOM vs drawing difference:** two buttons.
+  - **BOM is right – update drawing record:** changes `approved_drawing_lines`; the old value is kept in `approved_drawing_line_history`.
+  - **Drawing is right – update BOM.**
+- **After saving:**
+  - Every change goes into `edit_logs` and `bom_line_fixes`.
+  - A line accepted before goes to Re-check, and the auto rules run again. The result shows per line ("Ready to accept" / still flagged).
+  - On the draft indent, renamed marks follow on the bar plan, so the indent stays issuable.
+  - A qty shortfall adds draft extra lines ("Extra – Fix line …", route before issue).
+  - A section / length change asks you to generate the draft again.
+- **Access:** Admin, or the BOM owner who uploaded the BOM. Production sees the panel read-only. Nothing can be fixed once the indent on the BOM is issued.
+- **Migration:** `20261209110000_fix_line` (Admin › Maintenance).
+- **How to test (IND-2-3, LANARSY):**
+  1. Fix the blank marks to HT-008 (eye bolt 16 dia 355), HT-023 (eye hook 16 dia 236) and HT-022C (back clamp FL 50X8 500).
+  2. On HT-014 R07, click "BOM is right" with reason "Lanarsy mail 21-11"; the drawing record becomes FL 45X5.
+  3. All 4 lines show Ready to accept. Accept them and issue IND-2-3.
+
+## Left panel slides open / closed (Puja 06-12-2026)
+- On a desktop window, the menu button (☰, top left) hides or shows the left panel. The choice is remembered per browser. Phones keep the menu drawer.
+
 ## M14 Fix line – part 1: rules and tables (Puja 06-12-2026)
 - `src/lib/drawingmap/fixLine.ts` (pure, tests `tests/fixLine.test.ts`) does five things:
   - **New line values.** Works out a BOM line's new values from Fix line: mark, drawing no., section, cut length, qty per set, sets and a kg/m override. Total = qty per set × sets; weights come from kg/m.

@@ -55,6 +55,16 @@ export function HubShell({ user, role, realRole, screens: screensIn, lang, badge
   // Phones: the left panel is the menu drawer (Puja 06-12-2026), closed after each navigation.
   const [menuOpen, setMenuOpen] = useState(false);
   useEffect(() => setMenuOpen(false), [pathname]);
+  // Desktop: the left panel slides closed / open from the same menu button (Puja 06-12-2026); remembered per browser.
+  const [railClosed, setRailClosed] = useState(false);
+  useEffect(() => setRailClosed(localStorage.getItem('cb-rail-closed') === '1'), []);
+  const toggleMenu = () => {
+    if (window.matchMedia('(max-width:820px)').matches) return setMenuOpen((o) => !o);
+    setRailClosed((c) => {
+      localStorage.setItem('cb-rail-closed', c ? '0' : '1');
+      return !c;
+    });
+  };
   const [search, setSearch] = useState('');
   // Query string of the page (tabs inside a screen change only the query); read after each navigation.
   useEffect(() => {
@@ -127,7 +137,7 @@ export function HubShell({ user, role, realRole, screens: screensIn, lang, badge
     <div className="cb-app" data-role={role}>
       <header className="cb-top print:hidden">
         <div className="cb-top-in">
-          <button type="button" className="cb-menubtn" aria-label="Menu" aria-expanded={menuOpen} onClick={() => setMenuOpen((o) => !o)}>
+          <button type="button" className="cb-menubtn" aria-label={railClosed ? 'Show the left panel' : 'Menu / hide the left panel'} title={railClosed ? 'Show the left panel' : 'Hide the left panel'} aria-expanded={menuOpen || !railClosed} onClick={toggleMenu}>
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
           </button>
           <Link className="cb-logo" href={SCREENS[ROLES[role].home].href} aria-label="Ceebuild Company (P) Ltd. – home">
@@ -174,7 +184,7 @@ export function HubShell({ user, role, realRole, screens: screensIn, lang, badge
           </div>
         </div>
       </header>
-      <div className="cb-shell">
+      <div className={`cb-shell${railClosed ? ' rail-closed' : ''}`}>
         {menuOpen && <button type="button" className="cb-scrim" aria-label="Close menu" onClick={() => setMenuOpen(false)} />}
         <nav className={`cb-rail print:hidden${menuOpen ? ' open' : ''}`} aria-label="Modules">
           {rail.map((sec, si) => (

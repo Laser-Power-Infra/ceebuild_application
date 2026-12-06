@@ -172,3 +172,32 @@ export async function runIndentAutoApproveAction() {
     { roles: rolesWith('parts.validate') },
   );
 }
+
+// ---- M14 "Fix line" on Approve indent lines (Puja 06-12-2026)
+/** Panel data: line vs drawing record, suggestions, weight explanation, indent cover, history (Production: view only). */
+export async function fixLineContextAction(orderId: unknown, pieceId: unknown) {
+  return write(async (user) => {
+    const { fixLineContext } = await import('@/modules/drawingmap/server/fixLine');
+    return fixLineContext(toId(orderId, 'order'), toId(pieceId, 'line'), user);
+  }, { roles: rolesWith('bom.view') });
+}
+/** What the fix changes on the line and on the similar lines (before saving). */
+export async function fixLinePreviewAction(orderId: unknown, pieceId: unknown, mode: unknown, input: unknown) {
+  return read(async () => {
+    await assertCan('bom.view');
+    const { fixLinePreview } = await import('@/modules/drawingmap/server/fixLine');
+    const m = mode === 'BOM_RIGHT' || mode === 'DRAWING_RIGHT' ? mode : 'FIX';
+    return fixLinePreview(toId(orderId, 'order'), toId(pieceId, 'line'), m, (input && typeof input === 'object' ? input : {}) as Record<string, unknown>);
+  });
+}
+/** Save a fix (BOM owner / Admin; the server checks the owner). */
+export async function fixLineSaveAction(form: FormData) {
+  return write(
+    async (user) => {
+      if (!(form instanceof FormData)) throw new UserError('Nothing to save.');
+      const { fixLineSave } = await import('@/modules/drawingmap/server/fixLine');
+      return fixLineSave(form, user);
+    },
+    { roles: rolesWith('bom.view'), fallback: 'Fix not saved' },
+  );
+}

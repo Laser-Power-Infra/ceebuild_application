@@ -45,7 +45,7 @@ export function decideOffer(i: OfferDecisionInput): OfferDecision {
   if (i.blockers.length) return { action: 'HELD', reason: `Offer blocked: ${i.blockers.join('; ')}` };
   if (i.mode === 'AUTO' && i.docketHold) return { action: 'HELD', reason: `Hold for Puja (docket)${i.docketHold.reason ? `: ${i.docketHold.reason}` : ''}` };
   if (i.mode === 'AUTO' && i.partyHold) return { action: 'HELD', reason: `Hold for Puja (party)${i.partyHold.reason ? `: ${i.partyHold.reason}` : ''}` };
-  if (!i.to.length) return { action: 'HELD', reason: 'No party mail address (enquiry sender / docket offer mail) – add it on the docket.' };
+  if (!i.to.length) return { action: 'HELD', reason: 'No party mail address (docket offer mail, enquiry / PO sender, order mail threads) – add it on the docket.' };
   if (!i.globalOn) return { action: 'WOULD_SEND', reason: 'OFFER_AUTO_SEND is OFF – generated and logged, not mailed to the party.' };
   if (i.mailGuard) return { action: 'WOULD_SEND', reason: `Not mailed: ${i.mailGuard}.` };
   return { action: 'SEND', reason: i.mode === 'AUTO' ? 'All checks passed – sent automatically.' : 'Approved by Puja – sent.' };
@@ -66,6 +66,19 @@ export function partyKey(name: string | null | undefined): string {
 export const OWN_MAIL_DOMAINS = ['ceebuildcompany.com'];
 
 /** Mail addresses in a text ("Name <a@b>, c@d"), lower-case, unique, our own domains removed. */
+/**
+ * Party mail for the offer (Puja 06-12-2026): the first source that has a party address, in this order – docket offer
+ * mail, enquiry mail sender, PO mail sender, other mails of the docket, the order's mail threads. Our own domains
+ * never count. Taken on its own – the offer is not held for a missing address while any of these has one.
+ */
+export function pickPartyEmails(sources: { source: string; text: string | null | undefined }[]): { to: string[]; source: string } {
+  for (const s of sources) {
+    const e = extractEmails(s.text);
+    if (e.length) return { to: e.slice(0, 3), source: s.source };
+  }
+  return { to: [], source: 'none' };
+}
+
 export function extractEmails(text: string | null | undefined, own: string[] = OWN_MAIL_DOMAINS): string[] {
   const out = new Set<string>();
   for (const m of String(text ?? '').matchAll(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi)) {

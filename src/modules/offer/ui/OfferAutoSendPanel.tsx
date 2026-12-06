@@ -11,8 +11,8 @@ import { Badge, card, td, th } from '@/modules/costing/ui/shared';
 // party), party mail, server offer PDF and the log of every offer generated (check report, PDF, sent time).
 
 type Panel = Extract<Awaited<ReturnType<typeof offerPanelAction>>, { success: true }>['data'];
-const TONE: Record<string, 'green' | 'amber' | 'red' | 'blue' | 'slate'> = { SENT: 'green', WOULD_SEND: 'blue', HELD: 'amber', FAILED: 'red' };
-const LABEL: Record<string, string> = { SENT: 'Sent', WOULD_SEND: 'Would send (auto-send OFF)', HELD: 'Held for Puja', FAILED: 'Failed' };
+const TONE: Record<string, 'green' | 'amber' | 'red' | 'blue' | 'slate'> = { SENT: 'green', WOULD_SEND: 'blue', HELD: 'amber', FAILED: 'red', CLEARED: 'slate' };
+const LABEL: Record<string, string> = { SENT: 'Sent', WOULD_SEND: 'Would send (auto-send OFF)', HELD: 'Held for Puja', FAILED: 'Failed', CLEARED: 'Was held – cleared (newer check passed)' };
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short' }) : '–');
 
 export function OfferAutoSendPanel({ docketId, isAdmin, canEdit }: { docketId: number; isAdmin: boolean; canEdit: boolean }) {

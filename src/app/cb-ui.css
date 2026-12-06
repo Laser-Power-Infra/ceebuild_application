@@ -39,7 +39,13 @@
 .cb-app .cb-hbtn{border:1px solid rgba(255,255,255,.45);background:none;color:#fff;border-radius:9px;padding:6px 11px;font-size:.84rem;font-weight:600;cursor:pointer;text-decoration:none}
 .cb-app select.cb-hbtn option{color:#111827}
 .cb-app .cb-hbtn.solid{background:#fff;color:#111827;border-color:#fff}
-.cb-app .cb-shell{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:calc(100vh - 60px)}
+.cb-app .cb-shell{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:calc(100vh - 60px);transition:grid-template-columns .2s}
+/* Left panel slide open / close on a desktop window (menu button, remembered per browser). */
+@media (min-width:821px){
+  .cb-app .cb-top .cb-menubtn{display:inline-grid;place-items:center}
+  .cb-app .cb-shell.rail-closed{grid-template-columns:0 minmax(0,1fr)}
+  .cb-app .cb-shell.rail-closed nav.cb-rail{visibility:hidden;padding:0;border:0;overflow:hidden}
+}
 .cb-app nav.cb-rail{border-right:1px solid var(--line);background:var(--surface);padding:14px 10px;display:flex;flex-direction:column;gap:4px;position:sticky;top:60px;align-self:start;height:calc(100vh - 60px);overflow:auto}
 .cb-app .cb-navbtn{display:flex;align-items:center;gap:11px;border:0;background:none;padding:10px 11px;border-radius:11px;text-align:left;font-weight:600;font-size:.92rem;color:var(--fg);min-height:48px;text-decoration:none}
 .cb-app .cb-navbtn .ic{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;background:var(--surface-2);color:var(--muted);flex:none}
