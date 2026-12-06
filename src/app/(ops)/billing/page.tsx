@@ -1,6 +1,7 @@
 import { TallyPendingHere } from '@/modules/finance/ui/FlowPending';
 import { pageRequires } from '@/lib/useCanEdit';
 import { BillingTab } from '@/modules/billing/ui/BillingTab';
+import { GenericSalePanel } from '@/modules/fix/ui/GenericSalePanel';
 
 export const metadata = { title: 'Billing & Collection · Ceebuild' };
 
@@ -14,6 +15,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ r
         <p className="mt-0.5 text-[13px] text-slate-500">Invoices, receipts, retention and PBG / LC across all orders. Entries are added from each order&apos;s Billing tab.</p>
       </div>
       <TallyPendingHere flows={['inv', 'rcpt']} />
+      <GenericSalePanel back="/billing" />
       <BillingTab key={reg ?? 'invoice'} role={role} reg={reg ?? null} />
     </div>
   );

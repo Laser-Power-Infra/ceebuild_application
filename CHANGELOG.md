@@ -2,6 +2,29 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-06 – No values on factory screens (Fix screen + Stores)
+
+- **What changed** (Puja: "factory part again showing values … wo backend pr rkho only"):
+  - **Fix screen for roles without money.view (Production / Stores):** value / rate facts are removed, ₹ amounts are blanked in every text (notes, suggestions, history), and the bill copies are hidden (`moneySafeFix` in `src/lib/fix/core.ts`).
+  - **Stores → Stock:** the "Steel – size pending" totals box is removed from the factory screen. It stays only in the backend (Accounts → Tally entries & gaps → steel), and the size Fix returns there.
+- **How to test.** Log in as Production, open a steel gap Fix: no ₹ / rate. Stores → Stock shows no Tally totals.
+
+## 2026-12-06 – Tally sales of generic steel items: list + Fix screen
+
+- **What changed.** Every Tally sale voucher with a generic steel item ("MS FLAT", "MS Angle" …) is mapped like a purchase, but on the sales route:
+  1. **App invoice:** the same no., else the number part within 7 days, or a link made by hand.
+  2. **Dispatch / DI.**
+  3. **Packing & weight list:** by drawing / mark of the order, else the order items by weight.
+  - Fabricated items never map to a raw section size. Scrap stays by weight only.
+  - No invoice found = "Size pending – link the invoice" with Billing / Dispatch. The kg is still counted in the MT totals.
+- **Fix screen** (list `ssize`):
+  - shows Category (auto), voucher, party, item, kg;
+  - choose the app invoice (dated within 30 days, the rule's match preselected), or "Enter the invoice / dispatch";
+  - the link is logged in `edit_logs`.
+- **Screens.** Billing & Collection and Accounts → Tally entries & gaps → steel: box "Tally sales of generic steel items – order item / drawing" with pending rows first and Fix / Change per row.
+- **Server.** Migration `20261208170000_tally_sale_map` (DB backup first) is needed only for links made by hand; matching by invoice no. works without it.
+- **How to test.** Billing: a Tally sale "MS FLAT" whose voucher no. is an app invoice shows "PO … · Dwg … (marks)"; one without a matching invoice shows pending → Fix → choose the invoice → mapped.
+
 ## 2026-12-06 – Generic steel items: purchase routing order, sale mapping rule
 
 - **Purchases** (Puja 06-12-2026, "routed same as for purchases"). The size per voucher now follows the purchase route:

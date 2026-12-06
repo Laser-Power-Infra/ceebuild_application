@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { currentRole } from '@/lib/useCanEdit';
 import { isAdminRole } from '@/lib/auth/session';
-import { FIX_STATUS_LABEL, type FixStatus } from '@/lib/fix/core';
+import { FIX_STATUS_LABEL, moneySafeFix, stripMoney, type FixStatus } from '@/lib/fix/core';
 import { canFix, providerOf } from '@/modules/fix/server/registry';
 import { aiReviewOf, fixTableMissing, FIX_MIGRATION_TEXT } from '@/modules/fix/server/records';
 import { prisma } from '@/lib/prisma';
@@ -30,10 +30,13 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
   const k = sp.k ?? '';
   const back = sp.back && sp.back.startsWith('/') && !sp.back.startsWith('//') ? sp.back : '/accounts/tally';
   if (!p) return <div className="p-4 text-sm">Unknown list.</div>;
-  const m = await p.load(k).catch((e) => {
+  const loaded = await p.load(k).catch((e) => {
     if (fixTableMissing(e)) return null;
     throw e;
   });
+  // Factory roles (no money.view) never see ₹ / rates on the Fix screen.
+  const money = can(role, 'money.view');
+  const m = loaded && !money ? moneySafeFix(loaded) : loaded;
   const admin = isAdminRole(role);
   const mayFix = canFix(role, p);
   const history = await prisma.fixRecord.findMany({ where: { listKey: p.listKey, OR: [{ rowKey: k }, { alsoCloses: { has: k } }] }, orderBy: { fixedAt: 'desc' }, take: 10 }).catch(() => null);
@@ -223,8 +226,8 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
           <ul className="mt-1 text-xs text-slate-700">
             {history.map((h) => (
               <li key={h.id}>
-                {when(h.fixedAt)} · {h.fixedByName} · {h.targetLabel ?? h.action}
-                {h.reason ? ` (${h.reason})` : ''} · {FIX_STATUS_LABEL[h.status as FixStatus] ?? h.status}
+                {when(h.fixedAt)} · {h.fixedByName} · {money ? (h.targetLabel ?? h.action) : stripMoney(h.targetLabel ?? h.action)}
+                {h.reason ? ` (${money ? h.reason : stripMoney(h.reason)})` : ''} · {FIX_STATUS_LABEL[h.status as FixStatus] ?? h.status}
                 {h.decidedByName ? ` · ${h.status === 'APPROVED' ? 'approved' : 'decided'} by ${h.decidedByName}${h.decisionRemark ? `: ${h.decisionRemark}` : ''}` : ''}
               </li>
             ))}

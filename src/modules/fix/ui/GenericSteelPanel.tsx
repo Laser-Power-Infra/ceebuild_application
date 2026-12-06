@@ -58,7 +58,7 @@ export async function GenericSteelPanel({ back, limit = 100, open = false }: { b
             ))}
           </DataTable>
         )}
-        {pending.length > limit && <p className={ds.muted}>{pending.length - limit} more – <Link href="/receive?home=stock">open the full list</Link>.</p>}
+        {pending.length > limit && <p className={ds.muted}>{pending.length - limit} more – <Link href="/accounts/tally?t=steel">open the full list</Link>.</p>}
       </div>
     </details>
   );

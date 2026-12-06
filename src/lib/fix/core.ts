@@ -158,3 +158,24 @@ export interface FixModel {
   /** Where to go back to. */
   back: string;
 }
+
+// ---------------------------------------------------------------- no money for factory roles (Puja: "factory part
+// again showing values"): the Fix screen of a role without money.view shows kg / docs only.
+
+const MONEY_LABEL = /\b(value|rate|amount|price|paid|payment|₹|rs\.?)\b|₹/i;
+/** Drop ₹ amounts from a text ("Vendor PAID … ₹1,20,000" -> "Vendor PAID … ₹ –"). */
+export const stripMoney = (s: string) => s.replace(/(?:₹|\bRs\.?)\s?-?[\d,]+(?:\.\d+)?(?:\s?(?:lakh|lac|cr|crore|k))?/gi, '₹ –').replace(/@\s?[\d,.]+/g, '@ –');
+
+/** The Fix screen model without money: value / rate facts removed, ₹ amounts blanked in every text. */
+export function moneySafeFix(m: FixModel): FixModel {
+  return {
+    ...m,
+    whatsWrong: stripMoney(m.whatsWrong),
+    facts: m.facts.filter((f) => !MONEY_LABEL.test(f.label) && !/₹/.test(f.value)).map((f) => ({ ...f, value: stripMoney(f.value) })),
+    suggestions: m.suggestions.map((s) => ({ ...s, title: stripMoney(s.title), detail: stripMoney(s.detail), ruleNote: s.ruleNote ? stripMoney(s.ruleNote) : s.ruleNote })),
+    map: m.map ? { ...m.map, options: m.map.options.map((o) => ({ ...o, label: stripMoney(o.label), hint: o.hint ? stripMoney(o.hint) : o.hint })), help: m.map.help ? stripMoney(m.map.help) : m.map.help } : m.map,
+    notApplicable: m.notApplicable ? { ...m.notApplicable, ruleNote: m.notApplicable.ruleNote ? stripMoney(m.notApplicable.ruleNote) : null } : m.notApplicable,
+    // Bill / invoice copies carry amounts: not for roles without money.
+    copies: undefined,
+  };
+}

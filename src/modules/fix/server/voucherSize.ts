@@ -299,7 +299,7 @@ async function load(rowKey: string): Promise<FixModel | null> {
     suggestions: [],
     creates: [{ label: 'Open the GRN / material receipt entry', href: '/receive?home=purchase&tab=enter', note: 'Read the sizes from the GRN of this bill, then choose the size below.' }],
     state: states.get(rowKey),
-    back: '/receive?home=stock',
+    back: '/accounts/tally?t=steel',
   };
   if (r.status === 'FOUND')
     m.suggestions.push({ choice: 'rule', title: `Sizes from ${r.how.split(':')[0]}`, detail: sizesTxt(r.lines), ruleOk: true, ruleNote: null, score: 1 });

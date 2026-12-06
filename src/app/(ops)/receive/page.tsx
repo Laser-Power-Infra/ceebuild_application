@@ -32,7 +32,6 @@ import { productionEntryLog } from '@/modules/production/server/entryList';
 import { deleteTrialReceiptForm, editReceiptLotForm, orderCloseRequestForm, setCardMachineForm, stageFromStockForm } from '@/app/actions/stores';
 import { Screen, PageHead, Card, Tbl, Chip, Lnk } from '@/components/hub/ui';
 import { PrintSectionButton } from '@/components/hub/PrintSectionButton';
-import { GenericSteelPanel } from '@/modules/fix/ui/GenericSteelPanel';
 import { FOUND_STAGES } from '@/lib/stores/foundStock';
 import { cleanInHandSort, SORT_LABEL, sortInHand } from '@/lib/orders/inHand';
 
@@ -517,7 +516,6 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
           </Card>
         </>
       )}
-      {home === 'stock' && can(user?.role, 'stock.view') && <div className="mb-3"><GenericSteelPanel back="/receive?home=stock" limit={300} /></div>}
       {home === 'stock' && phys && (
         <>
           <div className="tabs cb-pagetabs" style={{ marginBottom: 12 }}>

@@ -1,5 +1,6 @@
 import { SteelReconPanel } from './SteelReconPanel';
 import { GenericSteelPanel } from '@/modules/fix/ui/GenericSteelPanel';
+import { GenericSalePanel } from '@/modules/fix/ui/GenericSalePanel';
 import { FixCell } from '@/components/fix/FixCell';
 import { flowRowKey } from '@/modules/fix/server/flowProvider';
 import Link from 'next/link';
@@ -107,6 +108,7 @@ export async function TallyEntriesPage({ selected, money, isAdmin, stmtId = null
       </Link>
       {selected === 'steel' && <SteelReconPanel gapCells={money} canEdit={canEdit} limit={1000} role={role} />}
       {selected === 'steel' && <GenericSteelPanel back="/accounts/tally?t=steel" limit={300} />}
+      {selected === 'steel' && <GenericSalePanel back="/accounts/tally?t=steel" limit={300} />}
       {sel && <Detail table={sel.table} label={sel.label} flow={flowOf.get(sel.table) ?? null} stock={stock} money={money} isAdmin={isAdmin} canEdit={canEdit} />}
       {money && (
         <>
