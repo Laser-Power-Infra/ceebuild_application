@@ -4,7 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { getObject, s3Configured } from '@/lib/s3';
 import type { CardView } from '../dailyPlanTypes';
 import { appBaseUrl, printCards } from './dailyPlan';
-import { patternText } from '@/lib/planning/dailyPlan';
+import { barPatternLines } from '@/lib/planning/dailyPlan';
 import { HOLD_NOTE, markLabel } from '@/lib/assembly/partNo';
 import { entryUrl } from '@/lib/planning/prodStages';
 import { encodeQr } from '@/lib/qr';
@@ -94,10 +94,30 @@ async function drawCard(doc: PDFDocument, c: CardView, font: PDFFont, bold: PDFF
   text(`Date ${c.cardDate} | Plan ${c.planNo} (${c.planStatus}) | Section ${c.sectionLabel} | Bar ${c.barLengthMm} mm | Bars ${c.barsUsed} | Pieces ${c.pieces} | Scrap ${c.scrapPct}% (${c.scrapMm} mm/bar)`, 30, 10);
   y -= 18;
   text('Cutting pattern:', 30, 10, bold);
-  for (const p of c.pattern) {
-    y -= 13;
-    text(`${p.bars} bar(s): ${patternText(p.cuts)} mm  | scrap ${p.scrapMm} mm (${p.scrapPct}%)`, 40, 9);
-  }
+  // Per bar with the order tag (PO + mark) of every cut, so pieces of different orders are not mixed up.
+  const barLines = barPatternLines(c.pattern, c.barLengthMm);
+  c.pattern.forEach((p, k) => {
+    const full = `${barLines[k]}  | scrap ${p.scrapMm} mm (${p.scrapPct}%)`;
+    // Wrap long patterns at " + " (about 150 characters a line at 9 pt).
+    const rows: string[] = [];
+    let cur = '';
+    for (const part of full.split(' + ')) {
+      const next = cur ? `${cur} + ${part}` : part;
+      if (cur && next.length > 150) {
+        rows.push(`${cur} +`);
+        cur = `    ${part}`;
+      } else cur = next;
+    }
+    rows.push(cur);
+    for (const r of rows) {
+      y -= 13;
+      if (y < 40) {
+        page = doc.addPage([842, 595]);
+        y = 560;
+      }
+      text(r, 40, 9);
+    }
+  });
   y -= 16;
   text('Operations:', 30, 10, bold);
   y -= 13;

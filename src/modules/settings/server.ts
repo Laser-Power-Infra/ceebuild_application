@@ -11,7 +11,7 @@ const DEFAULTS: PlanSettingsValues = {
   stdBarMm: 6000,
   maxCustomMm: 6000,
   endAllowanceMm: 0,
-  kerfMm: 0,
+  kerfMm: 3,
   tolPlusMm: 20,
   bufferPct: 0,
   replanScrapLimitPct: 2,

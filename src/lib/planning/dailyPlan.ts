@@ -2,15 +2,16 @@
 // in tests/dailyPlan.test.ts.
 //
 //  STEP 1  Daily Plan (Admin / Puja every morning): section + bar length + bars. Kg = bars x length x kg/m.
-//  STEP 3  Auto mapping: open BOM lines of the section in priority order (priority level, delivery due,
-//          oldest planning date; bars reserved for the line first). Pieces are taken from the top of
-//          that list and nested first-fit-decreasing into the bars; the left-over of each bar is filled
-//          with the next pieces that still fit. Cut pieces of one length go to the BOM lines in
-//          priority order. One card per plan line, card lines per mark.
+//  STEP 3  Auto mapping: open BOM lines of the section (all orders) in priority order (priority level,
+//          delivery due, oldest planning date; bars reserved for the line first), an order's marks in
+//          BOM set rounds. Each bar takes the next pieces of that list, the left-over is filled with
+//          the best fit of the other pieces (mixed lengths / orders allowed, kerf per cut, Puja
+//          06-12-2026: 5940 ISMC 75x40 = 3x1476 + 3x385 + 4x75). Every cut carries its order tag
+//          (PO + mark). One card per plan line, card lines per mark.
 //  STEP 6  Entry: every quantity typed is a new row (corrections are negative rows with a remark).
 //          Above planned -> flag to Puja; more than the previous operation -> warning.
 
-import { consumedMm } from './lotMapping';
+import { bestFill, consumedMm } from './lotMapping';
 import type { Operation } from './machines';
 
 /** One open BOM line of the section (demand still to cut). */
@@ -32,6 +33,11 @@ export interface OpenLine {
   /** Planning date (planning register / order date) YYYY-MM-DD, null = unknown. */
   planDate: string | null;
   partCode: string | null;
+  /**
+   * Pieces of this mark per set of its order (BOM qty per set). When set, the order's lines are cut in
+   * set rounds (qty per set of every mark per round), so whole sets come out. Not set = the line on its own.
+   */
+  qtyPerSet?: number | null;
 }
 
 const last = (s: string | null) => s ?? '9999-12-31';
@@ -57,9 +63,21 @@ export interface CutSettingsLite {
   endAllowanceMm: number;
 }
 
+/** One cut piece of a bar with its order tag (PO + mark), printed on the card so pieces are not mixed up. */
+export interface CutTag {
+  lengthMm: number;
+  orderId: number;
+  poNumber?: string;
+  markNo: string;
+  /** Open line key (BOM piece id). */
+  key: string;
+}
+
 export interface BarPatternOut {
   /** Cut lengths of one bar (mm), longest first. */
   cuts: number[];
+  /** The same cuts with their order tag (same order as `cuts`). Missing on plans made before 06-12-2026. */
+  tags?: CutTag[];
   bars: number;
   /** Scrap / left-over per bar (mm) after cuts, kerf and end trim. */
   scrapMm: number;
@@ -80,91 +98,174 @@ export interface CutPlanOut {
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
+interface SeqPiece extends CutTag {
+  /** Set round (whole set of an order, or one piece of a line without qty per set). */
+  round: number;
+}
+
+const tagOf = (l: CutTag): CutTag => ({ lengthMm: l.lengthMm, orderId: l.orderId, poNumber: l.poNumber, markNo: l.markNo, key: l.key });
+
 /**
- * Cut `bars` bars of `barMm` for the open lines (sorted here by priority).
- *  1. Pieces are taken from the top of the priority list until they would fill the bars.
- *  2. They are nested first-fit-decreasing into the bars.
- *  3. The left-over of each bar is filled with the next pieces (priority order) that still fit.
- *  4. The pieces of each length go to the lines in priority order.
- * Bars cut alike are one pattern repeated.
+ * Pieces of the open lines (already in priority order) in cutting order. Lines of an order with a qty per
+ * set are one group cut in set rounds (qty per set of every mark per round); a line without it is a
+ * group of its own. Groups come in the order of their first line.
+ */
+export function setRoundSequence(lines: OpenLine[]): SeqPiece[] {
+  const groups = new Map<string, OpenLine[]>();
+  for (const l of lines) {
+    const g = l.qtyPerSet && l.qtyPerSet > 0 ? `o${l.orderId}` : `k${l.key}`;
+    const list = groups.get(g) ?? [];
+    list.push(l);
+    groups.set(g, list);
+  }
+  const out: SeqPiece[] = [];
+  let round = 0;
+  for (const g of groups.values()) {
+    const sets = !!(g[0].qtyPerSet && g[0].qtyPerSet > 0);
+    const left = new Map(g.map((l) => [l.key, l.open]));
+    let more = true;
+    while (more) {
+      more = false;
+      round++;
+      for (const l of g) {
+        const has = left.get(l.key)!;
+        const n = sets ? Math.min(has, Math.max(1, Math.round(l.qtyPerSet!))) : has;
+        for (let i = 0; i < n; i++) out.push({ ...tagOf(l), round: sets ? round : ++round });
+        left.set(l.key, has - n);
+        if (has - n > 0) more = true;
+      }
+    }
+  }
+  return out;
+}
+
+const countLens = (lens: number[]) => {
+  const m = new Map<number, number>();
+  for (const l of lens) m.set(l, (m.get(l) ?? 0) + 1);
+  return m;
+};
+
+/** Lengths of `after` that are not in `before` (multiset difference). */
+function extraLens(after: number[], before: number[]): number[] {
+  const b = countLens(before);
+  const out: number[] = [];
+  for (const l of after) {
+    const n = b.get(l) ?? 0;
+    if (n > 0) b.set(l, n - 1);
+    else out.push(l);
+  }
+  return out;
+}
+
+/**
+ * Cut `bars` bars of `barMm` for the open lines of a section (all orders; sorted here by priority).
+ *  1. The pieces are lined up in priority order, an order's marks in BOM set rounds (`qtyPerSet`), and
+ *     whole rounds are taken from the top until they fill the bars (the "window").
+ *  2. Each bar takes the next pieces of the window as long as they fit (so a bar carries a set mix), then
+ *     the left-over is filled with the best fit (least left-over) from all open pieces of the section, a
+ *     length always from the highest-priority piece first. Mixed lengths and orders on one bar are
+ *     allowed; kerf per cut, end trim per bar.
+ *  3. Every cut keeps its order tag (PO + mark); `alloc` = pieces per line from the tags.
+ * Bars cut alike (same tags) are one pattern repeated.
  */
 export function planBars(barMm: number, bars: number, lines: OpenLine[], s: CutSettingsLite): CutPlanOut {
-  const order = sortOpen(lines).filter((l) => l.open > 0 && l.lengthMm > 0 && consumedMm([l.lengthMm], s.kerfMm) + s.endAllowanceMm <= barMm);
-  const fits = (cuts: number[], len: number) => consumedMm([...cuts, len], s.kerfMm) + s.endAllowanceMm <= barMm;
-  const capacity = bars * (barMm - s.endAllowanceMm + s.kerfMm);
-  // 1. Pool from the top of the list.
-  const left = new Map(order.map((l) => [l.key, l.open]));
-  const pool: number[] = [];
-  let need = capacity;
-  for (const l of order) {
-    while (need > 0 && left.get(l.key)! > 0) {
-      pool.push(l.lengthMm);
-      left.set(l.key, left.get(l.key)! - 1);
-      need -= l.lengthMm + s.kerfMm;
+  const usable = barMm - s.endAllowanceMm;
+  const order = sortOpen(lines).filter((l) => l.open > 0 && l.lengthMm > 0 && consumedMm([l.lengthMm], s.kerfMm) <= usable);
+  const seq = setRoundSequence(order);
+  const used = seq.map(() => false);
+  // 1. Window: whole rounds from the top until the bars are full.
+  let need = bars * (usable + s.kerfMm);
+  let win = 0;
+  while (win < seq.length && (need > 0 || seq[win].round === seq[win - 1]?.round)) {
+    need -= seq[win].lengthMm + s.kerfMm;
+    win++;
+  }
+  const counts = (from: number, to: number, extra: number[] = []) => {
+    const m = countLens(extra);
+    for (let i = from; i < to; i++) if (!used[i]) m.set(seq[i].lengthMm, (m.get(seq[i].lengthMm) ?? 0) + 1);
+    return m;
+  };
+  /** Take the first free pieces of [from, to) with these lengths. */
+  const take = (lens: number[], from: number, to: number) => {
+    const got: SeqPiece[] = [];
+    for (const len of lens) {
+      for (let i = from; i < to; i++) {
+        if (used[i] || seq[i].lengthMm !== len) continue;
+        used[i] = true;
+        got.push(seq[i]);
+        break;
+      }
     }
-    if (need <= 0) break;
-  }
-  // 2. First-fit decreasing.
-  const binCuts: number[][] = [];
-  const unplaced: number[] = [];
-  for (const len of [...pool].sort((a, b) => b - a)) {
-    const bin = binCuts.find((c) => fits(c, len));
-    if (bin) bin.push(len);
-    else if (binCuts.length < bars) binCuts.push([len]);
-    else unplaced.push(len);
-  }
-  // Pool pieces not placed go back to the open list.
-  const back = new Map<number, number>();
-  for (const len of unplaced) back.set(len, (back.get(len) ?? 0) + 1);
-  for (const l of order) {
-    const b = back.get(l.lengthMm) ?? 0;
-    if (!b) continue;
-    const taken = l.open - left.get(l.key)!;
-    const ret = Math.min(b, taken);
-    left.set(l.key, left.get(l.key)! + ret);
-    back.set(l.lengthMm, b - ret);
-  }
-  // 3. Fill the left-over with the next pieces that fit (priority order).
-  for (const l of order) {
-    while (left.get(l.key)! > 0) {
-      const bin = binCuts.find((c) => fits(c, l.lengthMm)) ?? (binCuts.length < bars ? (binCuts.push([]), binCuts[binCuts.length - 1]) : null);
-      if (!bin) break;
-      bin.push(l.lengthMm);
-      left.set(l.key, left.get(l.key)! - 1);
+    return got;
+  };
+  const barTags: SeqPiece[][] = [];
+  const index = new Map(seq.map((p, i) => [p, i]));
+  for (let b = 0; b < bars; b++) {
+    if (!used.slice(0, win).includes(false)) win = seq.length; // window done: the rest moves up
+    // 2a. Next pieces of the window as long as they fit.
+    const cur: SeqPiece[] = [];
+    for (let i = 0; i < win; i++) {
+      if (used[i]) continue;
+      if (consumedMm([...cur.map((p) => p.lengthMm), seq[i].lengthMm], s.kerfMm) > usable) break;
+      cur.push(seq[i]);
     }
+    if (!cur.length) break;
+    const prefix = cur.map((p) => p.lengthMm);
+    for (const p of cur) used[index.get(p)!] = true;
+    // 2b. Best fill of the left-over from all open pieces (any length / order); a length is taken from
+    //     the highest-priority piece first.
+    const fill = bestFill(usable, prefix, counts(0, seq.length, prefix), s.kerfMm, new Set());
+    cur.push(...take(extraLens(fill, prefix), 0, seq.length));
+    barTags.push(cur.sort((x, y) => y.lengthMm - x.lengthMm || index.get(x)! - index.get(y)!));
   }
-  // 4. Pieces per length to the lines in priority order.
-  const perLen = new Map<number, number>();
-  for (const c of binCuts) for (const len of c) perLen.set(len, (perLen.get(len) ?? 0) + 1);
-  const alloc = new Map<string, number>();
-  for (const l of order) {
-    const avail = perLen.get(l.lengthMm) ?? 0;
-    const n = Math.min(avail, l.open);
-    if (n > 0) {
-      alloc.set(l.key, n);
-      perLen.set(l.lengthMm, avail - n);
-    }
-  }
+  // 3. Patterns (same tags = one pattern repeated) and pieces per line.
   const groups = new Map<string, BarPatternOut>();
+  const alloc = new Map<string, number>();
   let scrapSum = 0;
-  for (const c of binCuts.filter((x) => x.length)) {
-    const cuts = [...c].sort((a, b) => b - a);
-    const scrap = Math.max(0, barMm - consumedMm(cuts, s.kerfMm) - s.endAllowanceMm);
+  for (const t of barTags) {
+    const cuts = t.map((p) => p.lengthMm);
+    const scrap = Math.max(0, usable - consumedMm(cuts, s.kerfMm));
     scrapSum += scrap;
-    const k = cuts.join(',');
+    for (const p of t) alloc.set(p.key, (alloc.get(p.key) ?? 0) + 1);
+    const k = t.map((p) => `${p.lengthMm}:${p.key}`).join('|');
     const g = groups.get(k);
     if (g) g.bars++;
-    else groups.set(k, { cuts, bars: 1, scrapMm: scrap, scrapPct: r2((scrap / barMm) * 100) });
+    else groups.set(k, { cuts, tags: t.map(tagOf), bars: 1, scrapMm: scrap, scrapPct: r2((scrap / barMm) * 100) });
   }
-  const used = binCuts.filter((x) => x.length).length;
+  const usedBars = barTags.length;
   return {
-    patterns: [...groups.values()].sort((a, b) => b.bars - a.bars),
+    patterns: [...groups.values()],
     alloc,
-    barsUsed: used,
-    barsIdle: Math.max(0, bars - used),
+    barsUsed: usedBars,
+    barsIdle: Math.max(0, bars - usedBars),
     pieces: [...alloc.values()].reduce((a, n) => a + n, 0),
-    scrapPct: used ? r2((scrapSum / (used * barMm)) * 100) : 0,
+    scrapPct: usedBars ? r2((scrapSum / (usedBars * barMm)) * 100) : 0,
   };
+}
+
+const tagText = (t: CutTag | undefined) => (t ? `[${[t.poNumber, t.markNo].filter(Boolean).join(' ')}]` : '[–]');
+
+/**
+ * Card lines per bar pattern: "Bar 1 (5940): 1476 [PO-A SC-1] ×3 + 385 [PO-B CL-12] ×3 + 75 [PO-A SC-9] ×4".
+ * Repeated bars read "Bars 2–5 (…)". Plans without tags (before 06-12-2026) show "[–]".
+ */
+export function barPatternLines(patterns: { cuts: number[]; tags?: CutTag[] | null; bars: number }[], barMm: number): string[] {
+  const out: string[] = [];
+  let n = 1;
+  for (const p of patterns) {
+    const tags = Array.isArray(p.tags) && p.tags.length === p.cuts.length ? p.tags : null;
+    const parts: { len: number; tag: string; qty: number }[] = [];
+    p.cuts.forEach((len, i) => {
+      const tag = tagText(tags?.[i]);
+      const prev = parts[parts.length - 1];
+      if (prev && prev.len === len && prev.tag === tag) prev.qty++;
+      else parts.push({ len, tag, qty: 1 });
+    });
+    const head = p.bars > 1 ? `Bars ${n}–${n + p.bars - 1}` : `Bar ${n}`;
+    out.push(`${head} (${barMm}): ${parts.map((x) => `${x.len} ${x.tag}${x.qty > 1 ? ` ×${x.qty}` : ''}`).join(' + ')}`);
+    n += p.bars;
+  }
+  return out;
 }
 
 export interface MachineLite {

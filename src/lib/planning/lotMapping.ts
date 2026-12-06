@@ -163,7 +163,7 @@ const fitsIn = (usable: number, lengths: number[], kerf: number) => consumedMm(l
  * Least-leftover fill of `usable` mm from the lengths available (counts capped by the demand).
  * Ties: more pieces of `prefer` lengths, then longer pieces first. Bounded search.
  */
-function bestFill(usable: number, start: number[], avail: Map<number, number>, kerf: number, prefer: Set<number>): number[] {
+export function bestFill(usable: number, start: number[], avail: Map<number, number>, kerf: number, prefer: Set<number>): number[] {
   const lens = [...avail.keys()].filter((l) => (avail.get(l) ?? 0) > 0).sort((a, b) => b - a);
   let best = [...start];
   let bestUsed = consumedMm(best, kerf);

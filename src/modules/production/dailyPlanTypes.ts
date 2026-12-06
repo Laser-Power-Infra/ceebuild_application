@@ -1,4 +1,5 @@
 import type { SmRow } from '@/lib/planning/stockMissing';
+import type { CutTag } from '@/lib/planning/dailyPlan';
 
 // Client-safe types of Daily Plan -> production card -> entry (Puja build guide 01-12-2026). No money / rates.
 
@@ -130,7 +131,8 @@ export interface CardView {
   planStatus: string;
   sectionLabel: string;
   barLengthMm: number;
-  pattern: { cuts: number[]; bars: number; scrapMm: number; scrapPct: number }[];
+  /** Bar patterns; `tags` = order tag (PO + mark) per cut, missing on plans made before 06-12-2026. */
+  pattern: { cuts: number[]; tags?: CutTag[] | null; bars: number; scrapMm: number; scrapPct: number }[];
   barsUsed: number;
   scrapMm: number;
   scrapPct: number;
