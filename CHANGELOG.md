@@ -33,6 +33,22 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 - **Test:**
   1. Apply the migration and re-run Galvanising masters. A DC Power bill at Rs 10/kg against the Rs 6 contract should be flagged.
   2. Upload the AD Report and/or the server 242 export to JW_LEGACY. Run the dry run, then apply.
+### Executed orders + Unbilled dispatch check (Puja 06-12-2026)
+- **Executed qty / value:** an order's executed qty and value are now the Tally sales invoices mapped to it, plus dispatches dated before Tally data starts. App dispatch entries alone count only as "material out". This shows on Pending orders (Executed MT with its source, and Material out MT) and on the order page card "Where this order is".
+- **New page `/dispatch/unbilled`:** Dispatch → Unbilled dispatch; for Accounts, under Accounts → Tally checks.
+  - Every OUT from the app, the gate sheet or Tally is checked. Server 242 is shown as "not loaded".
+  - Each OUT is matched against a Tally invoice within 15 days, or a return / job-work receipt within 60 days.
+  - A match needs the same party and size, and the weight within ±1 %. A galvanised return may weigh up to 10 % more.
+  - Unmatched lots: 0–7 days = amber "Awaiting bill", older = red "Unbilled dispatch – check".
+- **Fix button on each row:** Link invoice, Link return, or Mark as sample / replacement / inter-company. Marks and links outside the rules need Admin.
+- **Home tile:** "Unbilled dispatch: N lots · X MT · ₹Y". The red lots are also counted in "Gaps to fix".
+- **Auto-linking:** the daily job `unbilled-dispatch` and the "Run check now" button record the rule matches.
+- **Migration:** 20261210100000_unbilled_dispatch (settings + scheduler job).
+- **Test:**
+  1. Tap the Home tile.
+  2. On each row, check the source, vehicle and weight, and the amber / red states.
+  3. Use Fix → Link invoice on one row.
+  4. Compare the executed MT on Pending orders with the sales map for dockets 531 / 538.
 ## Indent job: no new draft when the BOM is already fully dispatched (Puja 06-12-2026)
 - **What the job checks now:** before the indent job makes a draft indent, it compares the current BOM weight with what the order has already dispatched.
 - **Dispatched weight:** the highest of app dispatches, the legacy dispatch register and the Tally sales linked to the order. These are the same sources as Pending orders.
