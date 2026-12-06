@@ -9,7 +9,8 @@ import { PAGE_TABS, railLayout, SUB_NAV, type NavLeaf } from './hubNav';
 
 /** Pages every signed-in role may open (own account, tasks, search, prints / links of one record). */
 export const COMMON_PAGES = [
-  '/my-tasks', '/change-password', '/account', '/search', '/assistant', '/fix', '/login', '/signup', '/_module-hidden',
+  // Puja 06-12-2026: the workflow explainer is for every role.
+  '/my-tasks', '/workflow', '/change-password', '/account', '/search', '/assistant', '/fix', '/login', '/signup', '/_module-hidden',
   '/approve', '/client-report', '/vendor-ack', '/qa-form', '/job-card', '/qc-print', '/machine-card', '/nomination-print', '/maintenance-print',
   // Record page of an order: opened from every role's lists (money / PO tabs follow the capabilities).
   '/orders',

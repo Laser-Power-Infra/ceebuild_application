@@ -14,7 +14,7 @@ test('page tabs nest under their menu item; first sub-item = the page itself (Pu
   // Left panel regroup (Puja 06-12-2026): Accounts pages are menu items under their heads; LC / BG tabs nest under it.
   const rail = railLayout(ROLES.accounts.screens, href);
   const nodes = rail.flatMap((s) => s.entries.flatMap((e) => e.nodes));
-  assert.deepEqual(nodes.map((n) => n.en), ['Bills to clients', 'Money to collect', 'Money to pay', 'Tally checks', 'GST / TDS & statutory', 'Budget']);
+  assert.deepEqual(nodes.map((n) => n.en), ['Bills to clients', 'Money to collect', 'Money to pay', 'Tally checks', 'GST / TDS & statutory', 'Budget', 'How the app works (workflow)']);
   const pay = nodes.find((n) => n.en === 'Money to pay')!;
   assert.ok(pay.kids!.some((k) => k.href === '/accounts/payments'));
   const lc = pay.kids!.find((k) => k.href === '/accounts/lc-bg');

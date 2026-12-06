@@ -22,6 +22,7 @@ import { decideApprovalRequest } from '@/modules/approvalRequests/server';
 import { decideBomCheck } from '@/modules/bomCheck/server/query';
 import { reviewManualPrices } from '@/modules/costing/server/manualReview';
 import { decideMakerChecker, decideUnlock } from './audit';
+import { DOCKET_NOT_CLOSED } from '@/modules/enquiry/server/autoLost';
 import { loadControlSettings, loadMatrix } from './settings';
 
 const sql = Prisma.sql;
@@ -123,7 +124,7 @@ registerApprovalSource({
     const rows = await prisma.$queryRaw<{ id: number; docket_id: number; docket_no: string | null; party: string | null; fail_count: number; hard_fail: boolean; created_at: Date }[]>(sql`
       SELECT r.id, r.docket_id, r.docket_no, d.party_name AS party, r.fail_count, r.hard_fail, r.created_at
       FROM bom_check_runs r LEFT JOIN "docket-party-name" d ON d.id = r.docket_id
-      WHERE r.status = 'PENDING_PUJA' AND r.superseded_by_id IS NULL`);
+      WHERE r.status = 'PENDING_PUJA' AND r.superseded_by_id IS NULL AND ${DOCKET_NOT_CLOSED(sql`r.docket_id`)}`);
     return rows.map((r) => ({
       ref: String(r.id),
       approvalType: 'BOM_CHECK',
@@ -152,6 +153,7 @@ registerApprovalSource({
       SELECT d.id AS docket_id, i.docket_no_qtn_no AS docket_no, max(d.party_name) AS party, count(*)::int AS n, min(d.created_at) AS first
       FROM "iteam-table" i LEFT JOIN "docket-party-name" d ON d.docket_no_qtn_no = i.docket_no_qtn_no
       WHERE i.price_source = 'MANUAL' AND i.price_review IS NULL AND i.price_approved_by IS NULL AND coalesce(btrim(i.price), '') <> ''
+        AND (d.id IS NULL OR ${DOCKET_NOT_CLOSED(sql`d.id`)})
       GROUP BY 1, 2`);
     return rows
       .filter((r) => r.docket_no)
@@ -183,7 +185,8 @@ registerApprovalSource({
   async load() {
     const rows = await prisma.$queryRaw<{ id: number; docket_id: number; docket_no: string | null; party_name: string | null; reason: string | null; created_at: Date; offer_value: unknown }[]>(sql`
       SELECT x.* FROM (SELECT DISTINCT ON (s.docket_id) s.id, s.docket_id, s.docket_no, s.party_name, s.reason, s.status, s.bom_check_run_id, s.created_at, s.offer_value
-        FROM offer_sends s ORDER BY s.docket_id, s.id DESC) x WHERE x.status = 'HELD' AND NOT EXISTS (SELECT 1 FROM bom_check_runs b WHERE b.docket_id = x.docket_id AND b.id > COALESCE(x.bom_check_run_id, 0) AND b.status IN ('APPROVED_AUTO', 'APPROVED_PUJA'))`);
+        FROM offer_sends s ORDER BY s.docket_id, s.id DESC) x WHERE x.status = 'HELD' AND NOT EXISTS (SELECT 1 FROM bom_check_runs b WHERE b.docket_id = x.docket_id AND b.id > COALESCE(x.bom_check_run_id, 0) AND b.status IN ('APPROVED_AUTO', 'APPROVED_PUJA'))
+          AND ${DOCKET_NOT_CLOSED(sql`x.docket_id`)}`);
     return rows.map((r) => ({
       ref: String(r.id),
       approvalType: 'OFFER_HELD',

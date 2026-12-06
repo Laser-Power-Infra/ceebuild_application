@@ -56,6 +56,14 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   },
   'accounts-due-reminders': async () => (await import('@/modules/accounts/server/dueItems')).accountsDueReminders(),
   'enquiry-reminders': async () => (await import('@/modules/enquiry/server/intake')).enquiryReminders(),
+  // Puja 06-12-2026: enquiries / offers past their due date by more than plan_settings.enquiry_auto_lost_days are
+  // closed as "Lost – no response (auto)" (logged, reopen on the enquiry list) and drop out of approvals / My tasks.
+  'enquiry-auto-lost': async () => (await import('@/modules/enquiry/server/autoLost')).runEnquiryAutoLost({ by: BY }),
+  // Puja 06-12-2026: Tally receipts (T09) -> orders by rules; one fit = auto-link (app collection), rest on Fix (rcptorder).
+  'tally-receipt-link': async () => {
+    const { N8N_USER } = await import('@/lib/n8n');
+    return (await import('@/modules/finance/server/receiptMap')).runReceiptAutoLink({ ...N8N_USER, username: 'scheduler', name: BY });
+  },
   'completion-forecast-snapshot': async () => (await import('@/modules/cockpit/server/completionHistory')).snapshotCompletionForecasts(),
   'cockpit-digest': async () => (await import('@/modules/cockpit/server/digest')).cockpitDigest(baseUrl()),
   'scrap-voice': async () => {

@@ -18,6 +18,7 @@ import { actionOwner } from '@/lib/cockpit/homeGroups';
 import { avgGalvTurnaroundDays, factoryToday } from './factory';
 import { deliveriesAtRisk } from './deliveries';
 import { readinessRiskCard } from './completionHistory';
+import { linkedReceiptsRs } from '@/modules/finance/server/receiptMap';
 import { listActions, listFollowUps, safe } from './panels';
 import { extraActions, extraFollowUps, loadExtras, loadFinance, type FinanceData } from './extras';
 import { manualFollowUps, receivableFollowUps } from '@/modules/controls/server/followups';
@@ -97,6 +98,7 @@ async function kpis(money: boolean, profit: PoProfitRow[] | null, fin: FinanceDa
       .catch(() => null),
   ]);
   const rs = (n: number) => `Rs ${Math.round(n).toLocaleString('en-IN')}`;
+  const rcptLinked = money ? await linkedReceiptsRs().catch(() => null) : null;
   const complete = (profit ?? []).filter((r) => !r.incomplete);
   const net = complete.reduce((a, r) => a + r.net, 0);
   const base = complete.reduce((a, r) => a + r.projectedCost + r.projectedInterest, 0);
@@ -113,7 +115,17 @@ async function kpis(money: boolean, profit: PoProfitRow[] | null, fin: FinanceDa
     { key: 'pendingMt', label: 'Pending orders', value: pend?.mt ?? null, value2: money && pend ? pend.rs : null, asOf: pend ? today : null, unit: 'MT', sub: money && pend ? `${rs(pend.rs)} unbilled` : null, hint: 'Open app orders: BOM (else quoted) weight less dispatched; Rs = PO value less billed' },
     { key: 'dispatchedMonth', label: 'Dispatched this month', value: st?.dispatchedThisMonthMt ?? null, asOf: st ? today : null, unit: 'MT', hint: 'Dispatch register (app), this calendar month', tone: 'green' },
     { key: 'billed', label: 'Billed', value: st?.billedRs ?? null, unit: 'Rs', money: true, hint: 'Invoices entered in Billing & Collection (Tally sales T01 when loaded)' },
-    { key: 'collected', label: 'Collected', value: st?.collectedRs ?? null, unit: 'Rs', money: true, hint: 'Collections entered in Billing & Collection', tone: 'green' },
+    {
+      key: 'collected',
+      label: 'Collected',
+      value: st?.collectedRs ?? null,
+      unit: 'Rs',
+      money: true,
+      // Puja 06-12-2026: Tally receipts linked to orders are app collections (Accounts › Tally receipts → orders).
+      sub: rcptLinked !== null && rcptLinked > 0 ? `${rs(rcptLinked)} linked to orders` : null,
+      hint: st?.moneySource === 'Tally' ? 'Tally receipts (T09); per order from the receipts linked to orders' : 'Collections in Billing & Collection, incl. Tally receipts linked to orders',
+      tone: 'green',
+    },
     { key: 'outstanding', label: 'Outstanding', value: st?.outstandingRs ?? null, unit: 'Rs', money: true, hint: 'Billed less collected less retention', tone: 'amber' },
     {
       key: 'profit',
