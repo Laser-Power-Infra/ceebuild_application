@@ -79,7 +79,11 @@ export async function runRmFix(ctx: JobCtx): Promise<JobReport> {
   let lotsFixed = 0;
   let receiptsRechecked = 0;
   if (ctx.apply && user) {
+    // The typed figure is kept as the weighbridge kg (information) once migration 20261211170000 is applied.
+    const { hasWeighedKgColumn } = await import('@/modules/rm/server/receiptWeight');
+    const keepTyped = await hasWeighedKgColumn();
     for (const w of wrong) {
+      if (keepTyped) await prisma.$executeRaw`UPDATE rm_receipt_lots SET weighed_kg = coalesce(weighed_kg, ${w.oldKg}) WHERE id = ${w.lotId}`;
       await prisma.$transaction([
         prisma.rmReceiptLot.update({ where: { id: w.lotId }, data: { wtKg: w.newKg } }),
         prisma.editLog.create({ data: { tableName: 'rm_receipt_lots', recordId: w.lotId, fieldName: 'actual weight (kg) – corrected to the standard weight (Fix 16)', oldValue: String(w.oldKg), newValue: String(w.newKg), userId: user.id, userName: user.name } }),

@@ -170,6 +170,7 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
     ]),
     G('Purchase orders', [
       L('Purchase orders', '/purchase/section', ['Purchase Desk', 'Tally PO link']),
+      L('PO placed by mail', '/purchase/mail-po', ['Record PO placed by mail', 'Mail PO', 'R-PO amendment']),
       L('Suppliers & rates', '/admin/vendors', ['Vendor Master']),
     ]),
     G('Inward follow-up', [

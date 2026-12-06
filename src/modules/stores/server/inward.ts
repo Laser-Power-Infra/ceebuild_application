@@ -598,7 +598,8 @@ export async function savePurchaseEntry(input: { vendorId: number; sectionKey: s
     if (drafts.length) throw new UserError(`Indent ${drafts.join(', ')} is still a Draft – issue the indent first, then enter the receipt.`);
   }
   const tol = vendor?.tolPlusMaxMm ?? ns.defaultTolPlusMaxMm;
-  const m = mapReceivedRows(input.sectionKey, input.rows, lines, tol, await orderMcRank([...new Set(lines.map((l) => l.orderId))]));
+  const { supplyStepMm } = await import('@/modules/rm/server/receiptWeight');
+  const m = mapReceivedRows(input.sectionKey, input.rows, lines, tol, await orderMcRank([...new Set(lines.map((l) => l.orderId))]), await supplyStepMm().catch(() => 0));
   if (m.errors.length) throw new UserError(m.errors.join(' '));
   if (!m.rows.length) throw new UserError('Enter at least one row: length received and pieces.');
   // Fix 16: each row's weight against its standard weight (MT typed as kg, a truck total typed on every row …).

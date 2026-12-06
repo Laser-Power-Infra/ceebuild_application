@@ -181,10 +181,14 @@ export async function purchaseLines(opts: { includeClosed?: boolean } = {}): Pro
           l.line_type, l.for_mark, l.bars, l.buffer_bars, l.kg_per_m::float AS kg_per_m, l.wt_kg::float AS wt_kg, l.ordered_to_kind, l.ordered_to_name, l.vendor_id,
           l.order_ref, l.order_date, l.order_rate::float AS order_rate, l.ordered_bars, l.delivery_date
         FROM rm_indent_lines l JOIN rm_indents ri ON ri.id = l.indent_id JOIN orders o ON o.id = ri.order_id
-        WHERE l.line_type <> 'STOCK' AND (ri.status = 'ISSUED' OR (ri.status = 'CANCELLED' AND l.order_ref IS NOT NULL))`),
+        WHERE l.line_type <> 'STOCK' AND (ri.status = 'ISSUED' OR (ri.status IN ('CANCELLED', 'DRAFT') AND l.order_ref IS NOT NULL))`),
+      // ^ Draft lines with a PO no. (mail POs such as Aanchal R-PO-138 on Lanarsy IND-2-2, Puja 06-12-2026) are open POs too.
+      // Received = standard kg (measured length × nos × section master kg/m), never the typed weight.
       prisma.$queryRaw<{ order_id: number; section_key: string; kg: number | null }[]>(sql`
-        SELECT r.order_id, upper(l.section_key) AS section_key, sum(coalesce(l.wt_kg, 0))::float AS kg
-        FROM rm_receipt_lots l JOIN rm_receipts r ON r.id = l.receipt_id WHERE l.decision <> 'REJECTED' GROUP BY 1, 2`),
+        SELECT r.order_id, upper(l.section_key) AS section_key,
+          sum(CASE WHEN sm.kg_per_m > 0 THEN l.measured_length_mm / 1000.0 * l.nos * sm.kg_per_m ELSE coalesce(l.wt_kg, 0) END)::float AS kg
+        FROM rm_receipt_lots l JOIN rm_receipts r ON r.id = l.receipt_id LEFT JOIN section_master sm ON sm.section_key = l.section_key
+        WHERE l.decision <> 'REJECTED' GROUP BY 1, 2`),
       prisma.$queryRaw<{ id: number; order_id: number; po_number: string; client: string | null; cancel_status: string | null; mark_no: string | null; part_no: string | null; description: string; spec: string | null; qty: number; unit: string; wt_kg: number | null; superseded: boolean; vendor_id: number | null; ordered_to_name: string | null; order_ref: string | null; order_date: Date | null; order_rate: number | null; rate_unit: string | null; order_qty: number | null; delivery_date: Date | null; received_qty: number }[]>(sql`
         SELECT b.id, b.order_id, o.po_number, o.client, o.cancel_status, b.mark_no, b.part_no, b.description, b.spec, b.qty::float AS qty, b.unit, b.wt_kg::float AS wt_kg, b.superseded,
           b.vendor_id, b.ordered_to_name, b.order_ref, b.order_date, b.order_rate::float AS order_rate, b.rate_unit, b.order_qty::float AS order_qty, b.delivery_date, b.received_qty::float AS received_qty

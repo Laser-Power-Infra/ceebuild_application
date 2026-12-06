@@ -31,7 +31,9 @@ import { assertItemsVerified, audit, loadPlanningInput, lockOrder, type Planning
 import { saveIndent } from './indents';
 import { requireVendor } from '@/modules/vendor/server/master';
 import { nablOpenLots } from '@/modules/qa/server/service';
-import { assertPlausibleWeights } from './receiptWeight';
+import { assertPlausibleWeights, hasWeighedKgColumn, kgPerMOf, saveWeighedKg, supplyStepMm } from './receiptWeight';
+import { supplyLengthStatus } from '@/lib/rm/supplyLength';
+import { lotWeights } from '@/lib/stores/inward';
 
 const yesNo = (v: unknown): boolean | null => (v === true || v === 'YES' || v === 'yes' ? true : v === false || v === 'NO' || v === 'no' ? false : null);
 const sql = Prisma.sql;
@@ -62,11 +64,12 @@ const reqDate = (v: unknown, label: string) => {
   return new Date(`${s}T00:00:00Z`);
 };
 
-/** OK / SHORT (below ordered: no negative tolerance) / OVER_TOL (above ordered + plus tolerance). */
-export function lengthStatusOf(ordered: number, measured: number, tolPlusMm: number): 'OK' | 'SHORT' | 'OVER_TOL' {
-  if (measured < ordered) return 'SHORT';
-  if (measured > ordered + tolPlusMm) return 'OVER_TOL';
-  return 'OK';
+/**
+ * OK / SHORT (below ordered: no negative tolerance) / OVER_TOL (above the ordered length rounded UP to the supplier
+ * step (exec_settings RM_SUPPLY_STEP_MM) + plus tolerance – Puja 06-12-2026: 5510 against 5496 = OK).
+ */
+export function lengthStatusOf(ordered: number, measured: number, tolPlusMm: number, stepMm = 0): 'OK' | 'SHORT' | 'OVER_TOL' {
+  return supplyLengthStatus(ordered, measured, tolPlusMm, stepMm).status;
 }
 
 /** Sections the order's current BOM uses (key -> label), GTP label first. */
@@ -196,7 +199,7 @@ async function computeMapping(tx: Tx | typeof prisma, orderId: number): Promise<
 }
 
 /** Re-run the mapping and store each lot's decision, reason, mapping and debit note value. */
-async function remapOrder(tx: Tx, orderId: number) {
+export async function remapOrder(tx: Tx, orderId: number) {
   const run = await computeMapping(tx, orderId);
   if ('error' in run) return run;
   for (const m of run.result.lots) {
@@ -256,6 +259,9 @@ export async function receiptMapping(orderId: number): Promise<ReceiptMappingVie
 /** GRN with its lots. Every lot is saved as "Received – pending mapping", then auto-mapped (no rejection at entry). */
 export async function addReceipt(orderId: number, i: Input, user: AuthUser) {
   const settings = await getPlanSettings();
+  const [stepMm, weighedCol] = await Promise.all([supplyStepMm().catch(() => 0), hasWeighedKgColumn()]);
+  const rawSections = (Array.isArray(i.lots) ? (i.lots as Input[]) : []).map((l) => String(l?.section ?? '').trim()).filter(Boolean);
+  const kgm = await kgPerMOf([...rawSections, ...rawSections.map((s) => toSectionKey(s) ?? '')]);
   return prisma.$transaction(async (tx) => {
     await lockOrder(tx, orderId);
     const receiptNo = str(i.receiptNo, 100)?.toUpperCase();
@@ -296,7 +302,7 @@ export async function addReceipt(orderId: number, i: Input, user: AuthUser) {
         const ordered = int(l.orderedLengthMm, `${label}: ordered length (mm)`, 100, 20000);
         const measured = int(l.measuredLengthMm, `${label}: measured length (mm)`, 100, 20000);
         const nos = int(l.nos, `${label}: nos`, 1, 1_000_000);
-        const status = lengthStatusOf(ordered, measured, settings.tolPlusMm);
+        const status = lengthStatusOf(ordered, measured, settings.tolPlusMm, stepMm);
         const lineId = Number(l.indentLineId) || null;
         if (lineId && !lineIds.has(lineId)) throw new UserError(`${label}: that PO line is not on the chosen indent.`);
         return {
@@ -318,6 +324,12 @@ export async function addReceipt(orderId: number, i: Input, user: AuthUser) {
     // Fix 16: a typed weight far from the standard (MT typed as kg, truck total on each row) is refused.
     await assertPlausibleWeights(lots.map((l, n) => ({ label: `Lot ${n + 1} (${l.sectionLabel})`, sectionKey: l.sectionKey, lengthMm: l.measuredLengthMm, nos: l.nos, wtKg: l.wtKg })));
 
+    // Lot kg = standard kg (length × nos × section master kg/m); the typed weighbridge kg is kept apart (weighed_kg).
+    const weighed = lots.map((l) => {
+      const w = lotWeights({ typedKg: l.wtKg, lengthMm: l.measuredLengthMm, nos: l.nos, kgPerM: kgm.get(l.sectionKey) ?? null });
+      l.wtKg = w.wtKg;
+      return w.weighedKg;
+    });
     const receipt = await tx.rmReceipt.create({
       data: {
         orderId,
@@ -344,7 +356,11 @@ export async function addReceipt(orderId: number, i: Input, user: AuthUser) {
       },
       select: { id: true },
     });
-    await audit(tx, user, 'rm_receipts', receipt.id, 'ALL_FIELDS', 'NONE (New Record)', { orderId, receiptNo, indentId, vendorId: vendor.id, vendor: vendor.name, vehicleNo: i.vehicleNo ?? null, millTc: !!millTcKey, bundlingOk: yesNo(i.bundlingOk), spacersOk: yesNo(i.spacersOk), photos: photos.length, lots });
+    await audit(tx, user, 'rm_receipts', receipt.id, 'ALL_FIELDS', 'NONE (New Record)', { orderId, receiptNo, indentId, vendorId: vendor.id, vendor: vendor.name, vehicleNo: i.vehicleNo ?? null, millTc: !!millTcKey, bundlingOk: yesNo(i.bundlingOk), spacersOk: yesNo(i.spacersOk), photos: photos.length, lots, weighbridgeKg: weighed });
+    if (weighedCol && weighed.some((w) => w !== null)) {
+      const ids = (await tx.rmReceiptLot.findMany({ where: { receiptId: receipt.id }, orderBy: { id: 'asc' }, select: { id: true } })).map((l) => l.id);
+      await saveWeighedKg(tx, ids.map((id, n) => ({ lotId: id, kg: weighed[n] ?? null })));
+    }
 
     const notes: string[] = [];
     const run = await remapOrder(tx, orderId);
@@ -413,9 +429,15 @@ export async function editReceiptLot(lotId: number, i: Input, user: AuthUser) {
     const wtKg = optKg(i.wtKg, 'Actual weight (kg)');
     const heatNo = str(i.heatNo, 50);
     await assertPlausibleWeights([{ label: lot.receipt.receiptNo, sectionKey: lot.sectionKey, lengthMm: measured, nos, wtKg }]);
-    const next ={ measuredLengthMm: measured, nos, wtKg, heatNo, lengthStatus: lengthStatusOf(lot.orderedLengthMm, measured, settings.tolPlusMm) };
+    // Lot kg = standard kg; the typed figure is the weighbridge kg (kept apart, information only).
+    const lw = lotWeights({ typedKg: wtKg, lengthMm: measured, nos, kgPerM: (await kgPerMOf([lot.sectionKey])).get(lot.sectionKey) ?? null });
+    if (lw.weighedKg !== null && (await hasWeighedKgColumn())) {
+      await saveWeighedKg(tx, [{ lotId, kg: lw.weighedKg }]);
+      await audit(tx, user, 'rm_receipt_lots', lotId, 'weighbridge kg (information)', null, lw.weighedKg);
+    }
+    const next ={ measuredLengthMm: measured, nos, wtKg: lw.wtKg, heatNo, lengthStatus: lengthStatusOf(lot.orderedLengthMm, measured, settings.tolPlusMm, await supplyStepMm().catch(() => 0)) };
     const was: Record<string, unknown> = { measuredLengthMm: lot.measuredLengthMm, nos: lot.nos, wtKg: lot.wtKg === null ? null : Number(lot.wtKg), heatNo: lot.heatNo };
-    const names: Record<string, string> = { measuredLengthMm: 'length received (mm)', nos: 'pieces', wtKg: 'actual weight (kg)', heatNo: 'heat no' };
+    const names: Record<string, string> = { measuredLengthMm: 'length received (mm)', nos: 'pieces', wtKg: 'lot kg (standard)', heatNo: 'heat no' };
     const changed = Object.keys(names).filter((k) => String(was[k] ?? '') !== String((next as Record<string, unknown>)[k] ?? ''));
     if (!changed.length) throw new UserError('Nothing changed.');
     await tx.rmReceiptLot.update({ where: { id: lotId }, data: next });
@@ -557,6 +579,7 @@ export async function listOrderReceipts(orderId: number): Promise<ReceiptView[]>
   });
   const match = await supplierOrderMatch(orderId, rows);
   const nabl = await nablOpenLots(prisma, { rmLotIds: rows.flatMap((r) => r.lots.filter((l) => l.decision !== 'REJECTED').map((l) => l.id)) });
+  const weighed = await import('./receiptWeight').then((m) => m.weighedKgOf(rows.flatMap((r) => r.lots.map((l) => l.id)))).catch(() => new Map<number, number>());
   return rows.map((r) => ({
     id: r.id,
     receiptNo: r.receiptNo,
@@ -578,6 +601,7 @@ export async function listOrderReceipts(orderId: number): Promise<ReceiptView[]>
       measuredLengthMm: l.measuredLengthMm,
       nos: l.nos,
       wtKg: n(l.wtKg),
+      weighedKg: weighed.get(l.id) ?? null,
       heatNo: l.heatNo,
       nablFlag: nabl.rmLots.has(l.id),
       lengthStatus: l.lengthStatus as 'OK' | 'SHORT' | 'OVER_TOL',

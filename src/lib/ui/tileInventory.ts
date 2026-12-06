@@ -100,6 +100,8 @@ export const TILE_INVENTORY: TileEntry[] = [
     ['Indents to place', '/purchase/section?v=lines&s=toorder', 'list', 'own list page with Back (same count)'],
     ['Open POs', '/purchase/section?v=pending', 'list', 'own list page with Back (same count)'],
     ['Inwards pending', '/purchase/home#inwards-pending', 'filter', 'table on the same page lists the same lines (Fix 19)'],
+    ['Raw material on indents (MT)', '/purchase#pend-ind', 'list', 'purchase position card: section roll-up + order × section rows, totals row = tile (Puja 06-12-2026)'],
+    ['RM to order (MT, incl. Draft)', '/purchase?pos=toorder#pend-ind-orders', 'list', 'order × section rows with To order; heading shows the list total next to the tile figure'],
   ]),
   ...T('/factory/summary', 'Factory summary', 'src/modules/satya/ui/SummaryPage.tsx', [['Stock tile tree (total → group → party → order)', null, 'filter', 'filters the stock list below']]),
   ...T('/factory/stores', 'Stock other than RM', 'src/app/(ops)/factory/stores/page.tsx', [['Store tiles', null, 'filter']]),

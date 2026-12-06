@@ -86,3 +86,13 @@ export async function purchaseSettingsAction(f: FormData) {
 export async function syncBoAction(f: FormData) {
   await run(f, EDIT(), async () => `${await ps.syncBoLines()} new bought-out line(s) from the BOMs.`);
 }
+/** PO placed by mail (Puja 06-12-2026, Aanchal R-PO-138): lines booked on the indent lines they cover, else extra lines. */
+export async function mailPoAction(f: FormData) {
+  await run(f, EDIT(), async (u) => {
+    const { recordMailPoForm } = await import('@/modules/purchase/server/mailPo');
+    const msg = await recordMailPoForm(obj(f), { id: u.id, name: u.name });
+    revalidatePath('/purchase/mail-po');
+    revalidatePath('/purchase');
+    return msg;
+  });
+}

@@ -52,7 +52,7 @@ test('Purchase menu and home', () => {
   assert.deepEqual(Object.keys(m), ['Today', 'Purchase']);
   assert.equal(screenHrefFor(['purchase'], 'home'), '/my-tasks');
   assert.equal(SCREENS.purchase.href, '/purchase/home');
-  assert.deepEqual(m.Purchase, ['RM indent', 'RM purchase plan', 'Indent lines to approve', 'Indents for consumables', 'Purchase orders', 'Suppliers & rates', 'Material inwards pending', 'Purchase / fasteners inward']);
+  assert.deepEqual(m.Purchase, ['RM indent', 'RM purchase plan', 'Indent lines to approve', 'Indents for consumables', 'Purchase orders', 'PO placed by mail', 'Suppliers & rates', 'Material inwards pending', 'Purchase / fasteners inward']);
   const f = purchaseHomeFigures([{ status: 'TO_ORDER', kg: 100 }, { status: 'QUOTE_AWAITED', kg: 50 }, { status: 'ORDERED', kg: 9 }], [{ balanceKg: 10, followUpDue: true }]);
   assert.deepEqual(f.toPlace, { n: 2, kg: 150 });
   assert.equal(f.openPos!.n, 1);

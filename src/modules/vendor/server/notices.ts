@@ -144,6 +144,7 @@ export async function evaluateReceipt(db: Db, r: ReceiptLike, noticeNo: string, 
     underweightPct: ctx.settings.underweightPct,
     scrapRate: ctx.scrapRate,
     stdKgPerM: ctx.stdKgPerM,
+    stepMm: await import('@/modules/rm/server/receiptWeight').then((m) => m.supplyStepMm()).catch(() => 0),
   });
   const used = ctx.lines.filter((l) => items.some((i) => i.lineId === l.id));
   const ref = (used.find((l) => l.orderRef) ?? ctx.lines.find((l) => l.orderRef))?.orderRef ?? null;
@@ -270,6 +271,7 @@ async function forbiddenFor(orderId: number) {
 export async function checkReceiptAndNotify(receiptId: number, byName: string, opts: { notify?: boolean } = {}) {
   const r = await prisma.rmReceipt.findUnique({ where: { id: receiptId }, include: { lots: { orderBy: { id: 'asc' } } } });
   if (!r) throw new UserError('Receipt not found.');
+  const weighed = await import('@/modules/rm/server/receiptWeight').then((m) => m.weighedKgOf(r.lots.map((l) => l.id))).catch(() => new Map<number, number>());
   const existing = await prisma.vendorNotice.findUnique({ where: { receiptId } });
   const token = existing?.token ?? randomBytes(24).toString('base64url');
   const noticeNo = existing?.noticeNo ?? `VN-${String(receiptId).padStart(5, '0')}`;
@@ -298,6 +300,7 @@ export async function checkReceiptAndNotify(receiptId: number, byName: string, o
         measuredLengthMm: l.measuredLengthMm,
         nos: l.nos,
         wtKg: num(l.wtKg),
+        weighedKg: weighed.get(l.id) ?? null,
         indentLineId: l.indentLineId,
         mappingDecision: l.decision,
         mappingDebit: num(l.debitAmount),

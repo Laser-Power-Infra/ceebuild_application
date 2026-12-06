@@ -34,3 +34,37 @@ export async function assertPlausibleWeights(lots: { label: string; sectionKey: 
   const bad = typed.map((l) => receiptWtCheck({ actualKg: l.wtKg, lengthMm: l.lengthMm, nos: l.nos, kgPerM: kgm.get(l.sectionKey) ?? null, limitPct: limit, label: l.label })).filter((v) => !v.ok);
   if (bad.length) throw new UserError(bad.map((v) => v.message).join(' '));
 }
+
+// ---------------------------------------------------------------- lot kg = standard kg; weighbridge kg kept apart
+// Puja 06-12-2026 ("902 bars show only ~1.95 MT"; CLAUDE.md "Weights are standard, never typed"): the lot's kg
+// (rm_receipt_lots.wt_kg) is always the standard kg = measured length × nos × section master kg/m. A typed weighbridge
+// figure goes to rm_receipt_lots.weighed_kg (migration 20261211170000) as information, shown with its difference.
+
+let weighedCol: boolean | null = null;
+/** weighed_kg column present (migration 20261211170000 applied)? Checked once per process (true is cached). */
+export async function hasWeighedKgColumn(): Promise<boolean> {
+  if (weighedCol) return true;
+  const r = await prisma.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM information_schema.columns WHERE table_name = 'rm_receipt_lots' AND column_name = 'weighed_kg'`.catch(() => [{ n: 0 }]);
+  weighedCol = (r[0]?.n ?? 0) > 0;
+  return weighedCol;
+}
+
+type Db = { $executeRaw: typeof prisma.$executeRaw };
+/** Stores the typed weighbridge kg of lots (no-op before the migration). Call only after hasWeighedKgColumn(). */
+export async function saveWeighedKg(db: Db, rows: { lotId: number; kg: number | null }[]): Promise<void> {
+  for (const r of rows) await db.$executeRaw`UPDATE rm_receipt_lots SET weighed_kg = ${r.kg} WHERE id = ${r.lotId}`;
+}
+
+/** Weighbridge kg per lot id (empty before the migration). */
+export async function weighedKgOf(lotIds: number[]): Promise<Map<number, number>> {
+  if (!lotIds.length || !(await hasWeighedKgColumn())) return new Map();
+  const rows = await prisma.$queryRaw<{ id: number; kg: number | null }[]>`SELECT id, weighed_kg::float AS kg FROM rm_receipt_lots WHERE id = ANY(${lotIds}::int[]) AND weighed_kg IS NOT NULL`.catch(() => []);
+  return new Map(rows.filter((r) => r.kg !== null).map((r) => [r.id, r.kg as number]));
+}
+
+/** Supplier length step (exec_settings RM_SUPPLY_STEP_MM, default 100 mm). */
+export async function supplyStepMm(): Promise<number> {
+  const { execSettings } = await import('@/modules/orderExec/server/common');
+  const { numSetting } = await import('@/lib/orderExec/settings');
+  return numSetting(await execSettings(), 'RM_SUPPLY_STEP_MM');
+}

@@ -25,7 +25,7 @@ export interface IndentLineIn {
   sectionLabel: string | null;
   requiredKg: number;
   orderedKg: number;
-  /** Indent status: ISSUED (open, counts in Needed / To order), DRAFT (not issued yet) or LEGACY (record only). */
+  /** Indent status: ISSUED (open) or DRAFT (not issued yet) – both count in Required / To order (Puja 06-12-2026); LEGACY = record only. */
   kind?: 'ISSUED' | 'DRAFT' | 'LEGACY';
 }
 
@@ -37,10 +37,12 @@ export interface SectionTile {
   orderedPendingKg: number;
   toOrderKg: number;
   orders: number;
-  /** kg on Draft indents (not issued yet) – shown, never in To order. */
+  /** kg on Draft indents (not issued yet) – part of requiredKg and To order (Puja 06-12-2026). */
   draftKg: number;
   /** kg on LEGACY indents (old indents of closed contracts) – record only, never pending. */
   legacyKg: number;
+  /** BOM kg of live orders with no indent yet (purchase position); absent when not computed. */
+  notIndentedKg?: number;
 }
 
 /** Combined tiles per section over all open indents: received / ordered-pending / to order. */
@@ -50,9 +52,10 @@ export function indentTiles(lines: (IndentLineIn & { orderId: number })[], recei
     const k = l.sectionKey.toUpperCase();
     const t = by.get(k) ?? { sectionKey: k, label: l.sectionLabel || l.sectionKey, requiredKg: 0, receivedKg: 0, orderedPendingKg: 0, toOrderKg: 0, orders: 0, draftKg: 0, legacyKg: 0, orderSet: new Set<number>() };
     const kind = l.kind ?? 'ISSUED';
-    if (kind === 'DRAFT') t.draftKg += l.requiredKg;
-    else if (kind === 'LEGACY') t.legacyKg += l.requiredKg;
+    if (kind === 'LEGACY') t.legacyKg += l.requiredKg;
     else {
+      // Draft indents count in Required / To order too (Puja 06-12-2026: "to order, including draft indents").
+      if (kind === 'DRAFT') t.draftKg += l.requiredKg;
       t.requiredKg += l.requiredKg;
       t.orderedPendingKg += l.orderedKg;
       t.orderSet.add(l.orderId);

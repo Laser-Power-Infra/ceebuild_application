@@ -100,7 +100,10 @@ export interface ReceiptLotView {
   orderedLengthMm: number;
   measuredLengthMm: number;
   nos: number;
+  /** Lot kg = standard kg (measured length × nos × section master kg/m). */
   wtKg: number | null;
+  /** Typed weighbridge kg – information only, shown with its difference to the standard (Puja 06-12-2026). */
+  weighedKg?: number | null;
   heatNo: string | null;
   /** No traceable mill TC / NABL report: "NABL TEST TO BE ARRANGED" (QAP 1.2), never a block. */
   nablFlag?: boolean;

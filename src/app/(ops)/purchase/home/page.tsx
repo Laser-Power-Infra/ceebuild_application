@@ -8,7 +8,7 @@ import { can } from '@/lib/auth/permissions';
 import { rmEnquiryPanel } from '@/modules/costing/server/rmEnquiry';
 import { SteelRatePanel } from '@/modules/costing/ui/SteelRatePanel';
 import { Msg } from '@/modules/stores/ui/kit';
-import { sectionTiles } from '@/modules/orderExec/server/purchase';
+import { purchasePositionData } from '@/modules/orderExec/server/purchase';
 
 export const metadata = { title: 'Purchase · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -25,9 +25,11 @@ const todayYmd = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice
 export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
   const today = todayYmd();
-  const [lines, pending, user, tiles] = await Promise.all([ps.purchaseLines().catch(() => null), ps.pendingAsOn(today).catch(() => null), getSessionUser().catch(() => null), sectionTiles().catch(() => null)]);
+  const [lines, pending, user, pos] = await Promise.all([ps.purchaseLines().catch(() => null), ps.pendingAsOn(today).catch(() => null), getSessionUser().catch(() => null), purchasePositionData().catch(() => null)]);
   // Raw material on indents by indent status (Puja 06-12-2026: Draft and legacy indents were not counted anywhere).
-  const rm = tiles ? { issued: tiles.reduce((a, t) => a + t.requiredKg, 0), draft: tiles.reduce((a, t) => a + t.draftKg, 0), legacy: tiles.reduce((a, t) => a + t.legacyKg, 0) } : null;
+  // Purchase position (Puja 06-12-2026): required = Issued + Draft, to order counts Draft, legacy record only; the
+  // /purchase card's totals row shows the same figures (list total = tile).
+  const rm = pos?.totals ?? null;
   const f = purchaseHomeFigures(lines, pending);
   // Inwards pending (Fix 19, Puja 06-12-2026): issued indent lines ordered to a party with bars still to receive.
   const [inw, draftRcpts] = await Promise.all([inwardsPending().catch(() => null), receiptsOnDraftIndents().catch(() => null)]);
@@ -74,14 +76,25 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
         </Tile>
         <Tile
           label="Raw material on indents (MT)"
-          value={rm ? mtx(rm.issued + rm.draft + rm.legacy) : '–'}
+          value={rm ? mtx(rm.requiredKg) : '–'}
           href="/purchase#pend-ind"
           asOf={today}
           today={today}
-          src={rm ? 'RM indent lines of all indents: issued + draft + legacy' : 'Indent lines not loaded'}
-          info={<>Steel on every RM indent, by status: Issued (open – counts in To order), Draft (not issued yet) and Legacy (old indents of closed contracts – record only, never pending, never in open indent MT). The table it opens shows the same total by section.</>}
+          src={rm ? 'RM indent lines of Issued + Draft indents of live orders' : 'Indent lines not loaded'}
+          info={<>Steel required on the RM indents of live orders, Issued + Draft (Puja 06-12-2026). Ordered includes POs placed by mail; received = lots not rejected at standard kg. Legacy indents (old closed contracts) are shown apart as a record, never pending. The card it opens shows the same totals by section and by order.</>}
         >
-          {rm && <span className="delta">Issued {mtx(rm.issued)} · Draft {mtx(rm.draft)} · Legacy {mtx(rm.legacy)} (record)</span>}
+          {rm && <span className="delta">Draft {mtx(rm.draftKg)} · ordered {mtx(rm.orderedKg)} · received {mtx(rm.receivedKg)} · legacy {mtx(rm.legacyKg)} (record)</span>}
+        </Tile>
+        <Tile
+          label="RM to order (MT, incl. Draft)"
+          value={rm ? mtx(rm.toOrderKg) : '–'}
+          href="/purchase?pos=toorder#pend-ind-orders"
+          asOf={today}
+          today={today}
+          src={rm ? 'Required (Issued + Draft indents) − ordered, per order and section' : 'Indent lines not loaded'}
+          info={<>Steel still to be ordered: per order and section, required (Issued + Draft indents) less ordered (PO no. / supplier / local purchase / stock, mail POs included) – never negative. Not indented = the BOM of live orders with no indent yet, shown apart. The list it opens shows only the rows with To order; their total is this figure.</>}
+        >
+          {rm && <span className="delta">on Draft indents {mtx(rm.draftToOrderKg)} · not indented {mtx(rm.notIndentedKg)}{rm.notIndentedOnHoldKg ? ` (BOM on hold ${mtx(rm.notIndentedOnHoldKg)})` : ''}</span>}
         </Tile>
         <Tile
           label="Steel rate enquiries"
