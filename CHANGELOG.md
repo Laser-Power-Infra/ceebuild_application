@@ -8,6 +8,11 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 - Screens: Accounts › Tally checks › Job-work bills → orders (`/accounts/jw-orders`), with a "Run auto-link now" button. The scheduler job `jw-bill-legacy` also runs the auto-link.
 - Files: `src/lib/accounts/jwOrderMatch.ts`, `src/modules/accounts/server/jwOrders.ts`, `src/modules/fix/server/jwOrderProvider.ts`. No migration.
 - Test: `tests/jwOrderMatch.test.ts`. On the server, open the page, run the auto-link and check a few auto-linked bills against their challans.
+### Duplicate-PO warnings: same items and quantities only (Puja 06-12-2026)
+- What: the "another PO for the same party and project" check now needs both POs to have the same items and quantities. Lines are compared regardless of their order, and units like MT / MTS and NO / NOS count as the same. The PO lines as printed are used, else the order lines. A PO without lines is never flagged. Laser issues separate POs per project / package, so the 13 warnings on the Laser Assam POs were false alarms.
+- Old open checks that no longer qualify are closed on the next scan, never deleted. They get status Dismissed, remark "Auto – items / quantities differ", decided by "system", and an edit_logs entry.
+- Screens: Orders → PO checks box, and the PO checks on the order page.
+- Test: `tests/poLifecycle.test.ts`. On the server, open Orders; the Laser Assam pairs should be gone after the scan runs.
 ## Indent job: no new draft when the BOM is already fully dispatched (Puja 06-12-2026)
 - **What the job checks now:** before the indent job makes a draft indent, it compares the current BOM weight with what the order has already dispatched.
 - **Dispatched weight:** the highest of app dispatches, the legacy dispatch register and the Tally sales linked to the order. These are the same sources as Pending orders.

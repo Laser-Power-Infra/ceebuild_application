@@ -109,12 +109,34 @@ export interface OrderBrief {
   /** Project, site, delivery location – any text that names where the material goes. */
   place: string | null;
   poDate: Date | null;
+  /** PO lines (item text, unit, qty). Puja 06-12-2026: only POs with the same items and quantities are flagged. */
+  lines?: { item: string | null; unit: string | null; qty: number | null }[];
+}
+
+const normItem = (s: string | null | undefined) => String(s ?? '').toUpperCase().replace(/[^0-9A-Z.]+/g, ' ').replace(/s+/g, ' ').trim();
+const UNIT_ALIAS: Record<string, string> = { NO: 'NOS', NOS: 'NOS', NUMBER: 'NOS', NUMBERS: 'NOS', PCS: 'NOS', PC: 'NOS', SET: 'SETS', SETS: 'SETS', KG: 'KG', KGS: 'KG', MT: 'MT', MTS: 'MT', TON: 'MT', TONNE: 'MT', M: 'M', MTR: 'M', MTRS: 'M', METER: 'M', METRE: 'M' };
+const normUnit = (s: string | null | undefined) => {
+  const u = String(s ?? '').toUpperCase().replace(/[^A-Z]/g, '');
+  return UNIT_ALIAS[u] ?? u;
+};
+/** Line key: item words + unit + qty (3 decimals). */
+const lineKey = (l: { item: string | null; unit: string | null; qty: number | null }) => `${normItem(l.item)}|${normUnit(l.unit)}|${l.qty == null || !Number.isFinite(l.qty) ? '' : (Math.round(l.qty * 1000) / 1000).toString()}`;
+
+/** True when both POs list the same items with the same quantities (order of the lines ignored). No lines = never "same". */
+export function sameItemsAndQty(a: OrderBrief, b: OrderBrief): boolean {
+  const la = (a.lines ?? []).filter((l) => normItem(l.item) && l.qty != null);
+  const lb = (b.lines ?? []).filter((l) => normItem(l.item) && l.qty != null);
+  if (!la.length || la.length !== lb.length) return false;
+  const ka = la.map(lineKey).sort();
+  const kb = lb.map(lineKey).sort();
+  return ka.every((k, i) => k === kb[i]);
 }
 
 /**
  * Pairs [earlier, later] of open orders of the same party with the same project / site, PO dates within `days`.
  * Different PO no. only (the same PO no. is the revision check). Party = at least one shared significant word;
- * project = at least two shared significant words (one when the project has only one).
+ * project = at least two shared significant words (one when the project has only one). Puja 06-12-2026: Laser issues
+ * separate POs per project / package, so a pair is flagged only when both POs have the same items and quantities.
  */
 export function sameProjectPairs(orders: OrderBrief[], days = 60): { earlier: OrderBrief; later: OrderBrief; common: string[] }[] {
   const out: { earlier: OrderBrief; later: OrderBrief; common: string[] }[] = [];
@@ -131,7 +153,7 @@ export function sameProjectPairs(orders: OrderBrief[], days = 60): { earlier: Or
       if (![...ta.p].some((w) => tb.p.has(w))) continue;
       const common = [...ta.w].filter((w) => tb.w.has(w));
       const need = Math.min(2, ta.w.size, tb.w.size);
-      if (need > 0 && common.length >= need) out.push({ earlier: a, later: b, common });
+      if (need > 0 && common.length >= need && sameItemsAndQty(a, b)) out.push({ earlier: a, later: b, common });
     }
   return out;
 }
@@ -141,7 +163,7 @@ export const WATCH_LABEL: Record<WatchKind, string> = {
   CANCEL_MAIL: 'Client mail says the PO is rejected / cancelled',
   DRAFT_PO: 'Order booked from a draft PO copy',
   REVISION: 'Same PO received again (revised / corrected copy)',
-  SAME_PROJECT: 'Another PO for the same party and project within 60 days',
+  SAME_PROJECT: 'Another PO for the same party and project with the same items and quantities',
 };
 /** What Puja can do with each check. */
 export const WATCH_ACTIONS: Record<WatchKind, ('CANCEL' | 'SUPERSEDE' | 'BOOK_REVISION' | 'DISMISS')[]> = {

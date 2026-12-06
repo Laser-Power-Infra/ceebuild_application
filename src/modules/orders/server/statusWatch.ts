@@ -131,23 +131,45 @@ export async function scanStatusWatch(): Promise<{ raised: number } | null> {
   // 3. Same party + same project / site, PO dates within the window (Planning Settings, default 60 days).
   const win = await prisma.$queryRaw<{ d: number | null }[]>`SELECT po_same_project_days AS d FROM plan_settings LIMIT 1`.catch(() => [{ d: 60 }]);
   const days = Number(win[0]?.d ?? 60) || 60;
-  const pairs = sameProjectPairs(
-    open.map((o) => ({
+  // PO lines as printed (order_po_lines), else the order lines (quotation snapshot).
+  const [poLines, ordLines] = await Promise.all([
+    prisma.orderPoLine.findMany({ where: { orderId: { in: open.map((o) => o.id) } }, select: { orderId: true, description: true, unit: true, qty: true } }),
+    prisma.orderLine.findMany({ where: { orderId: { in: open.map((o) => o.id) } }, select: { orderId: true, itemName: true, uom: true, qty: true } }),
+  ]);
+  const linesOf = new Map<number, { item: string | null; unit: string | null; qty: number | null }[]>();
+  for (const l of poLines) linesOf.set(l.orderId, [...(linesOf.get(l.orderId) ?? []), { item: l.description, unit: l.unit, qty: l.qty == null ? null : Number(l.qty) }]);
+  const hasPo = new Set(poLines.map((p) => p.orderId));
+  for (const l of ordLines) {
+    if (hasPo.has(l.orderId)) continue;
+    const q = l.qty == null ? NaN : Number(String(l.qty).replace(/,/g, ''));
+    linesOf.set(l.orderId, [...(linesOf.get(l.orderId) ?? []), { item: l.itemName, unit: l.uom, qty: Number.isFinite(q) ? q : null }]);
+  }
+  const briefs = open.map((o) => ({
       id: o.id,
       poNumber: o.poNumber,
       party: o.client || o.docket?.partyName || null,
       place: [o.project, o.docket?.deliveryLocation, o.deliveryAddress].filter(Boolean).join(' '),
       poDate: o.poDate,
-    })),
-    days,
-  );
+      lines: linesOf.get(o.id) ?? [],
+    }));
+  const pairs = sameProjectPairs(briefs, days);
+  // Open SAME_PROJECT checks raised before the items + qty rule and no longer a pair are closed (logged), never deleted.
+  const keep = new Set(pairs.map((p) => `${p.earlier.id}|${p.later.id}`));
+  const stale = await prisma.$queryRaw<{ id: number; order_id: number | null; related_order_id: number | null; evidence: string | null }[]>`
+    SELECT id, order_id, related_order_id, evidence FROM order_status_watch WHERE kind = 'SAME_PROJECT' AND status = 'OPEN'`;
+  for (const w of stale) {
+    if (keep.has(`${w.order_id}|${w.related_order_id}`)) continue;
+    const note = 'Auto – items / quantities differ (Puja 06-12-2026: only POs with the same items and quantities are flagged)';
+    await prisma.$executeRaw`UPDATE order_status_watch SET status = 'DISMISSED', decision = 'DISMISS', remark = ${note}, decided_by_name = 'system', decided_at = now() WHERE id = ${w.id} AND status = 'OPEN'`;
+    await prisma.editLog.create({ data: { tableName: 'order_status_watch', recordId: w.id, fieldName: 'decision', oldValue: `SAME_PROJECT ${w.evidence ?? ''}`.slice(0, 5000), newValue: note, userName: 'system' } });
+  }
   for (const p of pairs)
     if (
       await raise({
         kind: 'SAME_PROJECT',
         orderId: p.earlier.id,
         relatedOrderId: p.later.id,
-        evidence: `PO ${p.earlier.poNumber} (${p.earlier.poDate?.toISOString().slice(0, 10)}) and PO ${p.later.poNumber} (${p.later.poDate?.toISOString().slice(0, 10)}): same party, same project / site (${p.common.join(', ')}). Is the later PO a replacement?`,
+        evidence: `PO ${p.earlier.poNumber} (${p.earlier.poDate?.toISOString().slice(0, 10)}) and PO ${p.later.poNumber} (${p.later.poDate?.toISOString().slice(0, 10)}): same party, same project / site (${p.common.join(', ')}) and the same items and quantities. Is the later PO a replacement?`,
       })
     )
       raised++;
