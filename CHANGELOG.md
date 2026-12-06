@@ -2,6 +2,39 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-06 – Left panel: Accounts = accounts pages only; Order under Office, Dispatch under Factory; Open items to Management
+
+What changed (Puja 06-12-2026), in `src/lib/ui/hub.ts` and `hubNav.ts`:
+
+- **Accounts tab** shows accounts pages only:
+  - Tally entries & gaps
+  - Billing:
+    - Billing & collection (invoices)
+    - Dispatch & billing register
+    - Credit control & LD
+  - Payments & receivables:
+    - Payment plan
+    - Receivables (Tally)
+    - Payables (Tally)
+    - Short payments & deductions
+  - Tally figures:
+    - Tally data
+    - coverage
+- **Accounts login** sees only the Accounts tab (no more Dispatch, Order or Open items).
+- **Office section** (was "Sales & Execution") holds:
+  - Enquiry & offer
+  - Order: Order set-up, Drawing & QAP approvals, Action plans, Client execution reports, Order trace
+- **Factory section** (was "Production") adds:
+  - Inspection
+  - **Dispatch**: Inspection, DI & Dispatch / Vehicle indents / Packing & weight lists. It opens /execution and shows no money.
+- **Factory login** also gets Dispatch.
+- **"Open items · data pending"** is Management only (removed from Admin, Office and Accounts).
+- **One section per page**: every page sits in one section only. A role that also uses a page sees it under that page's own section, never as a copy.
+
+How to test:
+1. Log in (or use "view as") as Accounts, Office, Factory, Management and Admin.
+2. Check each left panel: no link should repeat.
+
 ## 2026-12-06 – Accounts: Tally payments (T19), gap ageing / escalation, "Fixed in Tally" tick, monthly gap mail
 
 What changed (Puja 06-12-2026, "include all u suggested"):

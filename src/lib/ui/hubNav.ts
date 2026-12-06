@@ -103,8 +103,24 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
   ],
   // Accounts (Puja 06-12-2026: "accounts m only phle tally entries dif types jo bhi h aur unka gap from execution sirf
   // utna hi chahie"): one screen – Tally entries by type with their gap from execution, tax portals and bank statement.
+  // Puja 06-12-2026: Accounts = accounts pages only – Tally entries & gaps, billing, payments, receivables, Tally figures.
   money: [
     { en: 'Tally entries & gaps', hi: 'टैली एंट्री और गैप', href: '/accounts/tally' },
+    { en: 'Billing', hi: 'बिलिंग', kids: [
+      { en: 'Billing & collection (invoices)', hi: 'बिल और वसूली', href: '/billing' },
+      { en: 'Dispatch & billing register', hi: 'डिस्पैच और बिल रजिस्टर', href: '/dispatch' },
+      { en: 'Credit control & LD', hi: 'क्रेडिट कंट्रोल', href: '/billing/credit' },
+    ] },
+    { en: 'Payments & receivables', hi: 'भुगतान और प्राप्य', kids: [
+      { en: 'Payment plan', hi: 'भुगतान योजना', href: '/accounts/payments' },
+      { en: 'Receivables (Tally)', hi: 'प्राप्य (टैली)', href: '/finance/receivables' },
+      { en: 'Payables (Tally)', hi: 'देय (टैली)', href: '/finance/payables' },
+      { en: 'Short payments & deductions', hi: 'कम भुगतान और कटौती', href: '/accounts/receivables' },
+    ] },
+    { en: 'Tally figures', hi: 'टैली आंकड़े', kids: [
+      { en: 'Tally data (imports)', hi: 'टैली डेटा', href: '/finance/tally' },
+      { en: 'Tally coverage', hi: 'टैली कवरेज', href: '/finance/tally-coverage' },
+    ] },
   ],
   enquiry: [
     { en: 'Sales', hi: 'Sales', kids: [
@@ -197,8 +213,9 @@ export const RAIL_SECTIONS: { key: string; en: string; hi: string; screens: HubS
   { key: 'mgt', en: 'Management', hi: 'मैनेजमेंट', screens: ['home', 'review', 'open'] },
   { key: 'purchase', en: 'Purchase', hi: 'ख़रीद', screens: ['purchase'] },
   { key: 'accounts', en: 'Accounts', hi: 'अकाउंट्स', screens: ['money'] },
-  { key: 'execution', en: 'Sales & Execution', hi: 'सेल्स और एक्ज़ीक्यूशन', screens: ['enquiry', 'order', 'inspection', 'dispatch'] },
-  { key: 'production', en: 'Production', hi: 'प्रोडक्शन', screens: ['receive', 'plan', 'quality', 'assets'] },
+  // Puja 06-12-2026: Order pages under Office, Dispatch under Factory; every page in one section only.
+  { key: 'office', en: 'Office', hi: 'ऑफ़िस', screens: ['enquiry', 'order'] },
+  { key: 'production', en: 'Factory', hi: 'फैक्ट्री', screens: ['receive', 'plan', 'quality', 'inspection', 'assets', 'dispatch'] },
 ];
 
 export interface RailEntry {

@@ -124,7 +124,7 @@ test('hub left panel: six sections, every link once for Admin (Puja 05-12-2026)'
   const { railLayout } = await import('../src/lib/ui/hubNav');
   const { ROLES, SCREENS } = await import('../src/lib/ui/hub');
   const rail = railLayout(ROLES.admin.screens, (s) => SCREENS[s].href);
-  assert.deepEqual(rail.map((s) => s.en), ['Admin', 'Management', 'Purchase', 'Accounts', 'Sales & Execution', 'Production']);
+  assert.deepEqual(rail.map((s) => s.en), ['Admin', 'Management', 'Purchase', 'Accounts', 'Office', 'Factory']);
   const hrefs = rail.flatMap((sec) => sec.entries.flatMap((e) => [SCREENS[e.screen].href, ...e.nodes.flatMap((n) => [n.href, ...(n.kids ?? []).map((k) => k.href)]).filter((h): h is string => !!h)]));
   // A screen kept only for its sub-links may repeat its own link; every sub-link is once.
   const subs = rail.flatMap((sec) => sec.entries.flatMap((e) => e.nodes.flatMap((n) => [n.href, ...(n.kids ?? []).map((k) => k.href)]).filter((h): h is string => !!h)));

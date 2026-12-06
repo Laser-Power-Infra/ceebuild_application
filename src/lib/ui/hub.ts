@@ -30,8 +30,9 @@ export const SCREENS: Record<HubScreen, { en: string; hi: string; ic: IconKey; h
   plan: { en: 'Daily plan & production', hi: 'दैनिक योजना और उत्पादन', ic: 'plan', href: '/plan', match: ['/production', '/factory', '/planning/production', '/planning/master-plan'] },
   quality: { en: 'Quality (QC)', hi: 'क्वालिटी (QC)', ic: 'qc', href: '/quality' },
   assets: { en: 'Assets, maintenance & calibration', hi: 'मशीन, मेंटेनेंस और कैलिब्रेशन', ic: 'card', href: '/assets', match: ['/admin/machines', '/admin/assets', '/factory/maintenance'] },
-  dispatch: { en: 'Dispatch & billing', hi: 'डिस्पैच और बिल', ic: 'dispatch', href: '/dispatch', match: ['/execution', '/billing', '/logistics'] },
-  money: { en: 'Accounts', hi: 'अकाउंट्स', ic: 'money', href: '/accounts/tally', match: ['/finance', '/accounts', '/money'] },
+  // Puja 06-12-2026: Dispatch lives under Factory (no money); billing / the dispatch & billing register under Accounts.
+  dispatch: { en: 'Dispatch', hi: 'डिस्पैच', ic: 'dispatch', href: '/execution', match: ['/logistics'] },
+  money: { en: 'Accounts', hi: 'अकाउंट्स', ic: 'money', href: '/accounts/tally', match: ['/finance', '/accounts', '/money', '/billing', '/dispatch'] },
   review: { en: 'Management review', hi: 'प्रबंधन समीक्षा', ic: 'review', href: '/review', match: ['/management'] },
   masters: { en: 'Masters & access', hi: 'मास्टर और एक्सेस', ic: 'users', href: '/masters', match: ['/admin'] },
   open: { en: 'Open items · data pending', hi: 'बाकी डेटा', ic: 'rules', href: '/open', match: ['/home/pending-inputs'] },
@@ -41,12 +42,14 @@ export const SCREENS: Record<HubScreen, { en: string; hi: string; ic: IconKey; h
 };
 
 export const ROLES: Record<HubRole, { label: string; screens: HubScreen[]; home: HubScreen }> = {
-  admin: { label: 'Admin', screens: ['home', 'enquiry', 'order', 'receive', 'purchase', 'plan', 'quality', 'inspection', 'assets', 'dispatch', 'money', 'review', 'masters', 'open', 'rules'], home: 'home' },
-  office: { label: 'Office', screens: ['home', 'enquiry', 'order', 'purchase', 'dispatch', 'open'], home: 'home' },
+  // Puja 06-12-2026: "Open items · data pending" is Management's only.
+  admin: { label: 'Admin', screens: ['home', 'enquiry', 'order', 'receive', 'purchase', 'plan', 'quality', 'inspection', 'assets', 'dispatch', 'money', 'review', 'masters', 'rules'], home: 'home' },
+  office: { label: 'Office', screens: ['home', 'enquiry', 'order', 'purchase', 'dispatch'], home: 'home' },
   // User 04-12-2026: every function once for Production – stock, maintenance, indents, drawings live in Factory entry.
   // User 04-12-2026: the left panel shows only the 8 main functions (nested under Factory entry, src/lib/ui/hubNav.ts).
-  production: { label: 'Factory', screens: ['receive'], home: 'receive' },
-  accounts: { label: 'Accounts', screens: ['money', 'dispatch', 'order', 'open'], home: 'money' },
+  production: { label: 'Factory', screens: ['receive', 'dispatch'], home: 'receive' },
+  // Puja 06-12-2026: the Accounts tab shows accounts pages only (Tally, billing, payments, receivables).
+  accounts: { label: 'Accounts', screens: ['money'], home: 'money' },
   // Purchase role (Puja 05-12-2026): the Purchase section only.
   purchase: { label: 'Purchase', screens: ['purchase'], home: 'purchase' },
   // Six roles (Puja 05-12-2026): each opens on its own work, sees only its own menu; the rest via More (view only).
@@ -89,8 +92,8 @@ export function screenOf(pathname: string, screens: HubScreen[]): HubScreen | nu
 
 /** Bengali / Odia labels (Hindi is given inline with each label). */
 const TR: Record<'bn' | 'or', Record<string, string>> = {
-  bn: { Home: 'হোম', 'Factory entry': 'ফ্যাক্টরি এন্ট্রি', 'Enquiry & offer': 'জিজ্ঞাসা ও অফার', Order: 'অর্ডার', 'Purchase & stock': 'কেনাকাটা ও স্টক', 'Daily plan & production': 'দৈনিক পরিকল্পনা ও উৎপাদন', 'Dispatch & billing': 'ডিসপ্যাচ ও বিল', Money: 'টাকা', 'Quality (QC)': 'কোয়ালিটি (QC)', 'Assets, maintenance & calibration': 'মেশিন, রক্ষণাবেক্ষণ ও ক্যালিব্রেশন', 'Management review': 'ব্যবস্থাপনা পর্যালোচনা', 'Masters & access': 'মাস্টার ও অ্যাক্সেস', 'Rule book': 'নিয়ম বই', 'Open items · data pending': 'বাকি ডেটা', Running: 'চালু', Idle: 'বন্ধ', Done: 'সম্পূর্ণ', 'Not started': 'শুরু হয়নি', 'Checks due today': 'আজকের পরীক্ষা', Machines: 'মেশিন', 'Expected completion': 'সম্ভাব্য শেষের তারিখ', Due: 'শেষ তারিখ', 'of this order is done': 'অর্ডার সম্পূর্ণ', Name: 'নাম', Status: 'অবস্থা', Machine: 'মেশিন', Priority: 'অগ্রাধিকার', Open: 'খুলুন', 'What needs you today': 'আজ আপনার কাজ', Orders: 'অর্ডার', Modules: 'মডিউল' },
-  or: { Home: 'ହୋମ', 'Factory entry': 'ଫ୍ୟାକ୍ଟ୍ରି ଏଣ୍ଟ୍ରି', 'Enquiry & offer': 'ପଚରାଉଚରା ଓ ଅଫର', Order: 'ଅର୍ଡର', 'Purchase & stock': 'କ୍ରୟ ଓ ଷ୍ଟକ', 'Daily plan & production': 'ଦୈନିକ ଯୋଜନା ଓ ଉତ୍ପାଦନ', 'Dispatch & billing': 'ଡିସପ୍ୟାଚ ଓ ବିଲ', Money: 'ଟଙ୍କା', 'Quality (QC)': 'ଗୁଣବତ୍ତା (QC)', 'Assets, maintenance & calibration': 'ମେସିନ, ରକ୍ଷଣାବେକ୍ଷଣ ଓ କାଲିବ୍ରେସନ', 'Management review': 'ପରିଚାଳନା ସମୀକ୍ଷା', 'Masters & access': 'ମାଷ୍ଟର ଓ ଆକ୍ସେସ', 'Rule book': 'ନିୟମ ବହି', 'Open items · data pending': 'ବାକି ଡାଟା', Running: 'ଚାଲୁ', Idle: 'ବନ୍ଦ', Done: 'ସମ୍ପୂର୍ଣ୍ଣ', 'Not started': 'ଆରମ୍ଭ ହୋଇନି', 'Checks due today': 'ଆଜିର ଯାଞ୍ଚ', Machines: 'ମେସିନ', 'Expected completion': 'ସମ୍ଭାବ୍ୟ ଶେଷ ତାରିଖ', Due: 'ଶେଷ ତାରିଖ', 'of this order is done': 'ଅର୍ଡର ସମ୍ପୂର୍ଣ୍ଣ', Name: 'ନାମ', Status: 'ସ୍ଥିତି', Machine: 'ମେସିନ', Priority: 'ପ୍ରାଥମିକତା', Open: 'ଖୋଲନ୍ତୁ', 'What needs you today': 'ଆଜି ଆପଣଙ୍କ କାମ', Orders: 'ଅର୍ଡର', Modules: 'ମଡ୍ୟୁଲ' },
+  bn: { Home: 'হোম', 'Factory entry': 'ফ্যাক্টরি এন্ট্রি', 'Enquiry & offer': 'জিজ্ঞাসা ও অফার', Order: 'অর্ডার', 'Purchase & stock': 'কেনাকাটা ও স্টক', 'Daily plan & production': 'দৈনিক পরিকল্পনা ও উৎপাদন', Dispatch: 'ডিসপ্যাচ', Money: 'টাকা', 'Quality (QC)': 'কোয়ালিটি (QC)', 'Assets, maintenance & calibration': 'মেশিন, রক্ষণাবেক্ষণ ও ক্যালিব্রেশন', 'Management review': 'ব্যবস্থাপনা পর্যালোচনা', 'Masters & access': 'মাস্টার ও অ্যাক্সেস', 'Rule book': 'নিয়ম বই', 'Open items · data pending': 'বাকি ডেটা', Running: 'চালু', Idle: 'বন্ধ', Done: 'সম্পূর্ণ', 'Not started': 'শুরু হয়নি', 'Checks due today': 'আজকের পরীক্ষা', Machines: 'মেশিন', 'Expected completion': 'সম্ভাব্য শেষের তারিখ', Due: 'শেষ তারিখ', 'of this order is done': 'অর্ডার সম্পূর্ণ', Name: 'নাম', Status: 'অবস্থা', Machine: 'মেশিন', Priority: 'অগ্রাধিকার', Open: 'খুলুন', 'What needs you today': 'আজ আপনার কাজ', Orders: 'অর্ডার', Modules: 'মডিউল' },
+  or: { Home: 'ହୋମ', 'Factory entry': 'ଫ୍ୟାକ୍ଟ୍ରି ଏଣ୍ଟ୍ରି', 'Enquiry & offer': 'ପଚରାଉଚରା ଓ ଅଫର', Order: 'ଅର୍ଡର', 'Purchase & stock': 'କ୍ରୟ ଓ ଷ୍ଟକ', 'Daily plan & production': 'ଦୈନିକ ଯୋଜନା ଓ ଉତ୍ପାଦନ', Dispatch: 'ଡିସପ୍ୟାଚ', Money: 'ଟଙ୍କା', 'Quality (QC)': 'ଗୁଣବତ୍ତା (QC)', 'Assets, maintenance & calibration': 'ମେସିନ, ରକ୍ଷଣାବେକ୍ଷଣ ଓ କାଲିବ୍ରେସନ', 'Management review': 'ପରିଚାଳନା ସମୀକ୍ଷା', 'Masters & access': 'ମାଷ୍ଟର ଓ ଆକ୍ସେସ', 'Rule book': 'ନିୟମ ବହି', 'Open items · data pending': 'ବାକି ଡାଟା', Running: 'ଚାଲୁ', Idle: 'ବନ୍ଦ', Done: 'ସମ୍ପୂର୍ଣ୍ଣ', 'Not started': 'ଆରମ୍ଭ ହୋଇନି', 'Checks due today': 'ଆଜିର ଯାଞ୍ଚ', Machines: 'ମେସିନ', 'Expected completion': 'ସମ୍ଭାବ୍ୟ ଶେଷ ତାରିଖ', Due: 'ଶେଷ ତାରିଖ', 'of this order is done': 'ଅର୍ଡର ସମ୍ପୂର୍ଣ୍ଣ', Name: 'ନାମ', Status: 'ସ୍ଥିତି', Machine: 'ମେସିନ', Priority: 'ପ୍ରାଥମିକତା', Open: 'ଖୋଲନ୍ତୁ', 'What needs you today': 'ଆଜି ଆପଣଙ୍କ କାମ', Orders: 'ଅର୍ଡର', Modules: 'ମଡ୍ୟୁଲ' },
 };
 
 /** "हिन्दी / English" style label for the user's language; English alone when no translation. */
