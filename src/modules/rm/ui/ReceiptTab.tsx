@@ -34,6 +34,7 @@ import {
 import { Badge, Card, Notice, PatternTable, SimpleTable, type Tone } from './parts';
 import { DECISION_TONE, LotMappingPanel } from './LotMappingPanel';
 import { CuttingPlanTables, ReceiptLotsTable } from './ReceiptTables';
+import { canReallocate } from './LotAllocation';
 import { MarkDrawingIndex } from '@/modules/drawingmap/ui/MarkDrawingIndex';
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -153,7 +154,7 @@ export function ReceiptTab({ orderId, role, onChanged }: { orderId: number; role
             ))}
           </div>
         )}
-        {receipts.length > 0 && <ReceiptLotsTable receipts={receipts} kgm={opts?.sectionKgm ?? {}} canDecide={can(role, 'lot.decide')} onEdit={setEditLot} orderLabel={opts?.orderLabel ?? `Order ${orderId}`} />}
+        {receipts.length > 0 && <ReceiptLotsTable receipts={receipts} kgm={opts?.sectionKgm ?? {}} canDecide={can(role, 'lot.decide')} onEdit={setEditLot} orderLabel={opts?.orderLabel ?? `Order ${orderId}`} canRealloc={canReallocate(role)} onChanged={() => { void load(); onChanged?.(); }} />}
       </Card>
 
       <VendorNoticesPanel orderId={orderId} role={role} receipts={receipts} reload={receipts} />

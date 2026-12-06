@@ -10,6 +10,7 @@ import { cutStep, cutsPerBar, FEATURE_KINDS, machineFor, splitMark, stepsFromFea
 import { getPlanSettings } from '@/modules/settings/server';
 import { audit, loadPlanningInput, lockOrder, type Tx } from '@/modules/rm/server/common';
 import { lotInputs } from '@/modules/rm/server/receipts';
+import { lotShares } from '@/modules/rm/server/lotAllocationRead';
 import { USABLE_DECISIONS } from '@/modules/rm/columns';
 import { activeCodesFor } from '@/modules/partcodes/server/partCodes';
 import { refId } from '@/lib/planning/partCodes';
@@ -93,7 +94,21 @@ export async function generateProductionPlan(orderId: number, user: AuthUser, mo
     const settings = await getPlanSettings();
     const order = await tx.order.findUnique({ where: { id: orderId }, select: { poNumber: true } });
     const existing = await tx.productionJob.findMany({ where: { orderId }, include: { cards: { select: { id: true } }, lines: { include: { _count: { select: { bookings: true } } } } } });
-    const usableLotIds = new Set((await tx.rmReceiptLot.findMany({ where: { receipt: { orderId }, decision: { in: [...USABLE_DECISIONS] } }, select: { id: true } })).map((l) => l.id));
+    // Lots with a share for this order (Puja 06-12-2026, rm_lot_allocations): its own receipts' lots and lots received on
+    // another order's receipt but allocated here; each lot only up to this order's bars. Read outside the transaction.
+    const sharedIds = (await prisma.$queryRaw<{ lot_id: number }[]>`SELECT lot_id FROM rm_lot_allocations WHERE active AND order_id = ${orderId}`.catch(() => [] as { lot_id: number }[])).map((r) => r.lot_id);
+    // A lot still "pending mapping" only because the receipt's order cannot be planned (e.g. its BOM is a draft) but with
+    // the length OK is usable for the shares of other orders.
+    const lotWhere = {
+      AND: [
+        { OR: [{ receipt: { orderId } }, ...(sharedIds.length ? [{ id: { in: sharedIds } }] : [])] },
+        { OR: [{ decision: { in: [...USABLE_DECISIONS] } }, { decision: 'PENDING', lengthStatus: 'OK' }] },
+      ],
+    };
+    const usableAll = await tx.rmReceiptLot.findMany({ where: lotWhere, select: { id: true } });
+    const shares = await lotShares(usableAll.map((l) => l.id));
+    const myBars = new Map(usableAll.map((l) => [l.id, (shares.get(l.id) ?? []).filter((s) => s.orderId === orderId).reduce((a, s) => a + s.bars, 0)]));
+    const usableLotIds = new Set(usableAll.filter((l) => (myBars.get(l.id) ?? 0) > 0).map((l) => l.id));
     const stockNow = new Map((await tx.rmStoreStock.findMany({ where: { id: { in: existing.filter((j) => j.sourceType === 'STOCK' && j.sourceId).map((j) => j.sourceId!) } }, select: { id: true, qty: true, active: true, notToCut: true } })).map((s) => [s.id, s]));
     const busy = (j: (typeof existing)[number]) => j.cards.length > 0 || j.lines.some((l) => l._count.bookings > 0);
     const sourceGone = (j: (typeof existing)[number]) =>
@@ -237,10 +252,10 @@ export async function generateProductionPlan(orderId: number, user: AuthUser, mo
     }
 
     // 2. Accepted receipt lots (as decided by the receipt mapping), on what stock left over.
-    const lots = await tx.rmReceiptLot.findMany({ where: { receipt: { orderId }, decision: { in: [...USABLE_DECISIONS] } }, include: { receipt: { select: { receiptNo: true } } }, orderBy: { id: 'asc' } });
+    const lots = await tx.rmReceiptLot.findMany({ where: lotWhere, include: { receipt: { select: { receiptNo: true } } }, orderBy: { id: 'asc' } });
     const usedLotBars = new Map<number, number>();
     for (const j of keep) if (j.sourceType === 'RECEIPT' && j.sourceId) usedLotBars.set(j.sourceId, (usedLotBars.get(j.sourceId) ?? 0) + j.bars);
-    const free = lots.map((l) => ({ ...l, nos: l.nos - (usedLotBars.get(l.id) ?? 0) })).filter((l) => l.nos > 0);
+    const free = lots.map((l) => ({ ...l, nos: Math.min(l.nos, myBars.get(l.id) ?? 0) - (usedLotBars.get(l.id) ?? 0) })).filter((l) => l.nos > 0);
     let fromReceipts = 0;
     if (free.length) {
       const inputs = (await lotInputs(tx, orderId, input, free)).map((l) => ({ ...l, overrideDecision: free.find((x) => x.id === l.id)!.decision as MapLotInput['overrideDecision'] }));

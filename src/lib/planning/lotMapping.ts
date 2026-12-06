@@ -11,7 +11,8 @@
 //  - The decision is per lot (section + length, all nos together), never per bar.
 //  - Remnants >= minOffcutMm go back to store; shorter leftovers are scrap.
 
-export type LotDecisionCode = 'PENDING' | 'ACCEPTED' | 'ACCEPTED_REPLANNED' | 'REJECTED' | 'DEBIT_NOTE';
+/** VENDOR_HOLD (Puja 06-12-2026): waiting for the vendor's reply – kept like an override, its bars are not cut. */
+export type LotDecisionCode = 'PENDING' | 'ACCEPTED' | 'ACCEPTED_REPLANNED' | 'REJECTED' | 'DEBIT_NOTE' | 'VENDOR_HOLD';
 
 export interface DemandPiece {
   orderId: number;
@@ -359,7 +360,7 @@ export function mapLots(lots: MapLotInput[], demand: Record<string, DemandPiece[
       }
     }
     const decision = lot.overrideDecision && lot.overrideDecision !== 'PENDING' ? lot.overrideDecision : auto;
-    const accepted = decision !== 'REJECTED';
+    const accepted = decision !== 'REJECTED' && decision !== 'VENDOR_HOLD';
     if (accepted && chosen) pools.set(lot.sectionKey, chosen.pool);
     const sum = summarise(lot, planned, chosen?.patterns ?? [], chosen?.unusedBars ?? lot.nos, s);
     const debit = accepted && short;
@@ -370,7 +371,7 @@ export function mapLots(lots: MapLotInput[], demand: Record<string, DemandPiece[
       method: chosen?.method ?? 'NONE',
       autoDecision: auto,
       decision,
-      reason: decision !== auto ? `Admin override (auto: ${auto}). ${reason}` : reason,
+      reason: decision === 'VENDOR_HOLD' ? `On hold – vendor's reply (auto: ${auto}). ${reason}` : decision !== auto ? `Admin override (auto: ${auto}). ${reason}` : reason,
       debitKg: debit ? shortKg : 0,
       debitAmount: debit && lot.ratePerKg !== null ? r2(shortKg * lot.ratePerKg) : null,
     });

@@ -8,6 +8,7 @@ import { DECISION_LABELS, LENGTH_STATUS_LABELS, type CuttingPlanView, type Recei
 import { Badge, type Tone } from './parts';
 import { FilterTable, type FtCol, type FtToggle } from './FilterTable';
 import { DECISION_TONE } from './LotMappingPanel';
+import { AllocatedTo, ReallocateButton } from './LotAllocation';
 
 const LEN_TONE: Record<string, Tone> = { OK: 'green', SHORT: 'red', OVER_TOL: 'amber' };
 const MATCH_TONE: Record<string, Tone> = { OK: 'green', SHORT: 'amber', EXCESS: 'red', NOT_ON_INDENT: 'slate' };
@@ -17,7 +18,23 @@ type LotRow = ReceiptLotView & { receipt: ReceiptView };
 const lotKg = (l: LotRow, kgm: Record<string, number>) => l.wtKg ?? (l.measuredLengthMm / 1000) * l.nos * (kgm[l.sectionKey] ?? 0);
 
 /** Every lot of every receipt: sort / filter / totals / Excel, matched against the supplier order. */
-export function ReceiptLotsTable({ receipts, kgm, canDecide, onEdit, orderLabel }: { receipts: ReceiptView[]; kgm: Record<string, number>; canDecide: boolean; onEdit: (l: ReceiptLotView) => void; orderLabel: string }) {
+export function ReceiptLotsTable({
+  receipts,
+  kgm,
+  canDecide,
+  onEdit,
+  orderLabel,
+  canRealloc = false,
+  onChanged,
+}: {
+  receipts: ReceiptView[];
+  kgm: Record<string, number>;
+  canDecide: boolean;
+  onEdit: (l: ReceiptLotView) => void;
+  orderLabel: string;
+  canRealloc?: boolean;
+  onChanged?: () => void;
+}) {
   const rows: LotRow[] = receipts.flatMap((r) => r.lots.map((l) => ({ ...l, receipt: r })));
   const cols: FtCol<LotRow>[] = [
     { key: 'receiptNo', label: 'Receipt', value: (l) => l.receipt.receiptNo, filter: 'select' },
@@ -71,6 +88,23 @@ export function ReceiptLotsTable({ receipts, kgm, canDecide, onEdit, orderLabel 
         <span className="flex flex-wrap items-center gap-1">
           <Badge tone={DECISION_TONE[l.decision]}>{DECISION_LABELS[l.decision]}</Badge>
           {l.debitNoteNo && <span className="text-xs text-slate-500">DN {l.debitNoteNo}</span>}
+          {/* Why it waits (Puja 06-12-2026): "Pending – BOM draft (validate BOM)", vendor-hold remark … */}
+          {(l.decision === 'PENDING' || l.decision === 'VENDOR_HOLD') && (l.overrideRemark || l.decisionReason) && (
+            <span className="block max-w-xs text-[11px] text-amber-800" title={l.overrideRemark ?? l.decisionReason ?? ''}>
+              {(l.decision === 'VENDOR_HOLD' ? (l.remarks ?? l.decisionReason) : l.decisionReason)?.split(':')[0]}
+            </span>
+          )}
+        </span>
+      ),
+    },
+    {
+      key: 'allocated',
+      label: 'Allocated to',
+      value: (l) => (l.allocations ?? []).map((a) => `${a.orderId ? a.poNumber : 'Free stock'}: ${a.bars} bars (${a.basis})`).join('; ') || null,
+      render: (l) => (
+        <span className="flex flex-col gap-1">
+          <AllocatedTo allocations={l.allocations} />
+          {canRealloc && l.decision !== 'REJECTED' && <ReallocateButton lotId={l.id} label={`${l.receipt.receiptNo} · ${l.sectionLabel ?? l.sectionKey} ${l.measuredLengthMm} mm × ${l.nos}`} onDone={() => onChanged?.()} />}
         </span>
       ),
     },

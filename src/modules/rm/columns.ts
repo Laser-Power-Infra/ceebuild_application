@@ -5,7 +5,8 @@ import type { BarPattern, IndentLine, PlanComparison, ReplanResult, CutSettings 
 export const INDENT_STATUSES = ['DRAFT', 'ISSUED', 'CANCELLED', 'LEGACY'] as const;
 export type IndentStatus = (typeof INDENT_STATUSES)[number];
 /** Lot decision per size lot (Puja 28-11): set by the auto-mapping, Admin can override. DEBIT_NOTE = older entries. */
-export const LOT_DECISIONS = ['PENDING', 'ACCEPTED', 'ACCEPTED_REPLANNED', 'REJECTED', 'DEBIT_NOTE'] as const;
+// VENDOR_HOLD (Puja 06-12-2026): over-length / short lot waiting for the vendor's reply – kept by the re-mapping like an override.
+export const LOT_DECISIONS = ['PENDING', 'ACCEPTED', 'ACCEPTED_REPLANNED', 'REJECTED', 'DEBIT_NOTE', 'VENDOR_HOLD'] as const;
 export type LotDecision = (typeof LOT_DECISIONS)[number];
 /** Decisions an Admin can set by override. */
 export const OVERRIDE_DECISIONS = ['ACCEPTED', 'ACCEPTED_REPLANNED', 'REJECTED'] as const;
@@ -15,7 +16,18 @@ export const DECISION_LABELS: Record<LotDecision, string> = {
   ACCEPTED_REPLANNED: 'Accept – re-planned',
   REJECTED: 'Reject (whole lot)',
   DEBIT_NOTE: 'Accepted on debit note',
+  VENDOR_HOLD: "On hold – vendor's reply",
 };
+/** Share of a received lot per order (rm_lot_allocations; null order = Free stock). */
+export interface LotAllocShare {
+  orderId: number | null;
+  poNumber: string | null;
+  bars: number;
+  kg: number;
+  /** INDENT / PRIORITY / MANUAL / FREE */
+  basis: string;
+}
+export const ALLOC_BASIS_LABELS: Record<string, string> = { INDENT: 'Indent line', PRIORITY: 'By priority', MANUAL: 'Re-allocated', FREE: 'Free stock' };
 /** Decisions whose bars feed the cutting plan. */
 export const USABLE_DECISIONS = ['ACCEPTED', 'ACCEPTED_REPLANNED', 'DEBIT_NOTE'] as const;
 
@@ -120,6 +132,8 @@ export interface ReceiptLotView {
   remarks: string | null;
   /** Match against the indent line's supplier order (short / excess). */
   orderMatch: { flag: import('@/lib/planning/indentView').SupplyFlag; message: string; orderedTo: string | null } | null;
+  /** "Allocated to": orders sharing the lot's bars (Puja 06-12-2026). */
+  allocations?: LotAllocShare[];
 }
 
 export interface ReceiptView {
@@ -224,6 +238,10 @@ export interface LotRow {
   lengthStatus: string;
   decision: string;
   debitNoteNo: string | null;
+  /** Pending reason / auto-decision reason. */
+  decisionReason?: string | null;
+  /** "Allocated to" (filled after the page query). */
+  allocations?: LotAllocShare[];
 }
 
 export interface LotsMeta {
@@ -249,4 +267,5 @@ export const LOT_COLUMNS: DataColumn<LotRow>[] = [
   { key: 'lengthStatus', label: 'Length', kind: 'text', sortable: true, filter: true, width: 120 },
   { key: 'decision', label: 'Decision', kind: 'text', sortable: true, filter: true, width: 170 },
   { key: 'debitNoteNo', label: 'Debit note', kind: 'text', sortable: true, width: 120 },
+  { key: 'allocations', label: 'Allocated to', kind: 'text', width: 260 },
 ];

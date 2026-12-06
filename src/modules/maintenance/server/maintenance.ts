@@ -17,6 +17,7 @@ import { JW_LEGACY_FILES, runJwLegacyLoad } from './jobJwLegacy';
 import { runRmFix } from './jobRmFix';
 import { runAilRemap } from './jobAilRemap';
 import { runBomBackfill } from './jobBomBackfill';
+import { runLotAlloc } from './jobLotAlloc';
 
 /**
  * Admin maintenance (Puja 06-12-2026: "maintenance page bana do"): pending DB migrations and the legacy data jobs run
@@ -38,6 +39,7 @@ export const JOBS = {
   RM_FIX_0612: { label: 'RM fixes 06-12-2026: wrong receipt weights -> standard kg (vendor checks re-run without messages, unsent notes rebuilt), legacy indent bars; report of received MT by date, same invoice twice, receipts on Draft indents', files: [] as string[], run: runRmFix, tag: 'rm-fix-0612', backup: ['rm_receipt_lots', 'wa_outbox', 'vendor_notices'] },
   AIL_REMAP_0612: { label: 'Aanchal receipts 04/05-12 (inv AIL/P/26-27/1340, 1344): R-PO-138 4700 mm line for Badarpur, RCV-261205-191833 5000 mm × 84 moved to it (over length +300 mm, offcut pending vendor reply), 4270 mm × 1 to LCC 4P-6, Flat 50x8 5550 accepted, standard weights', files: [] as string[], run: runAilRemap, tag: 'ail-remap-0612', backup: ['rm_receipt_lots', 'rm_receipts', 'rm_indent_lines', 'rm_indents'] },
   BOM_BACKFILL_0612: { label: 'BOM backfill: every order gets a BOM (register > quotation > Tally sales, DRAFT – not validated) + LEGACY / DRAFT indent, and the old cycle of LEGACY indents closed: PO (Tally purchase) -> stock assigned -> sold (Tally sales) – needs migration 20261211210000_legacy_cycle_entries', files: [] as string[], run: runBomBackfill, tag: 'bom-backfill-0612', backup: ['bom_uploads', 'bom_pieces', 'register_lines', 'rm_indents', 'rm_indent_lines', 'legacy_cycle_entries'] },
+  LOT_ALLOC_0612: { label: 'RM lots -> orders: every received lot (not rejected, no allocation yet) split over the indent line\'s order, then other live orders by priority (High > Normal > Low, due date), the rest Free stock – needs migration 20261211230000_rm_lot_allocations', files: [] as string[], run: runLotAlloc, tag: 'lot-alloc-0612', backup: ['rm_lot_allocations'] },
   ROLES_7: { label: 'Seven roles: Marketing / Execution logins move to Office (Execution+Purchase -> Office + Purchase)', files: [] as string[], run: runRoles7, tag: 'roles-7', backup: ['users'] },
 } as const;
 export type JobKey = keyof typeof JOBS;
@@ -311,6 +313,11 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
           const du = await c.query('DELETE FROM bom_uploads WHERE id = ANY($1::int[])', [ups]);
           done.push(`${du.rowCount} BOM uploads (with their pieces) deleted`);
         }
+      }
+      // RM lot allocation (LOT_ALLOC_0612): the rows the run wrote go (the lots fall back to their receipt's order).
+      if (r.job === 'LOT_ALLOC_0612' && (await c.query("SELECT to_regclass('rm_lot_allocations') AS t")).rows[0]?.t) {
+        const la = await c.query('DELETE FROM rm_lot_allocations WHERE created_by_name = $1', [r.run_user]);
+        done.push(`${la.rowCount} lot allocation rows deleted`);
       }
       const pe = await c.query('DELETE FROM production_entries WHERE created_by_name = $1', [r.run_user]);
       done.push(`${pe.rowCount} production entries deleted`);

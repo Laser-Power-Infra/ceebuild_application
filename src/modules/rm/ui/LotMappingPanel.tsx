@@ -33,7 +33,7 @@ function LotRequest({ lot, orderId }: { lot: ReceiptLotView; orderId: number }) 
   );
 }
 
-export const DECISION_TONE: Record<string, Tone> = { PENDING: 'slate', ACCEPTED: 'green', ACCEPTED_REPLANNED: 'blue', REJECTED: 'red', DEBIT_NOTE: 'amber' };
+export const DECISION_TONE: Record<string, Tone> = { PENDING: 'slate', ACCEPTED: 'green', ACCEPTED_REPLANNED: 'blue', REJECTED: 'red', DEBIT_NOTE: 'amber', VENDOR_HOLD: 'amber' };
 
 const plannedText = (l: ReceiptLotView) => {
   const p = l.mapping?.planned;
