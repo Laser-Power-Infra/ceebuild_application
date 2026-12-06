@@ -2,6 +2,23 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-06 – LCC Chheligada PO rates (order #5, PO 42008150, docket CEE-000523)
+
+- **What changed** (Puja: "LCC ka PO rate theek karo"; the docket was correct, but the PO tab had wrong lines mapped): new one-off script `scripts/lcc_po_lines_fix.ts`. It resets the order's PO lines and values to the approved PO copy (mail 06-10-2026):
+  1. GI Fabricated Structures 11,605.82 kg @ 95
+  2. GI Pipe 50NB Medium 61 kg @ 80
+  3. GI Pipe 25NB Medium 98 kg @ 55
+  4. GI Foundation bolt M20 x 615 46 kg @ 95
+  5. Fasteners 33 kg @ 130
+  - Totals: Basic 11,21,482.90, GST 18 % 2,01,866.92, Total 13,23,350.
+  - Our quoted rate per line is matched again from the docket.
+  - The old lines and values are kept in `edit_logs`.
+- **Run (server).**
+  1. Dry run: `node --env-file=.env --conditions=react-server --import tsx scripts/lcc_po_lines_fix.ts --dry`
+  2. Apply: the same command without `--dry`.
+  - Running it again does nothing once the lines match.
+- **How to test.** Open order #5 → PO tab: 5 lines with the rates above, total ₹13,23,350, and a quoted rate next to each line.
+
 ## 2026-12-06 – No values on factory screens (Fix screen + Stores)
 
 - **What changed** (Puja: "factory part again showing values … wo backend pr rkho only"):
