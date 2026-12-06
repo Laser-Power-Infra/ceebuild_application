@@ -2,6 +2,29 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 06-12-2026 – Left panel regrouped: one head per page, old names searchable
+
+**Left panel** (`src/lib/ui/hubNav.ts`). The heads in order:
+
+| Head | Items |
+|---|---|
+| Home | Today (was Home), Orders overview (was Control Tower), Approvals (was Approval Queue), Things to fix (`/home/gaps`, all Fix lists), My pending tasks, Business review (was Management review: MIS, EBITDA, profitability), Open items |
+| Sales | Enquiries, Costing & offers, Sales pipeline, Terms |
+| Orders | Orders, New order (Order set-up / Contract review), Drawings & QAP, Order status (Pending orders, Order trace, Action plans), Client reports |
+| Purchase | Indents (RM indent, RM purchase plan), Purchase orders (Purchase desk), Suppliers & rates (Vendor master) |
+| Factory | Material in, Stock (incl. consumables / stores), Plan & job cards (incl. part drawings, summary, attendance), Production entry, Machines & maintenance, Scrap, Job work & galvanising |
+| Quality (QC) | Tests & lab, Inspections |
+| Dispatch | Dispatch & documents, Vehicles, Packing & weight lists |
+| Accounts | Bills to clients, Money to collect, Money to pay (+ bank & cash), Tally checks (Tally entries & gaps, Job-work bill check, Sales not mapped, reconciliation, party names), GST / TDS & statutory, Budget |
+| Admin | Users & masters, Data imports, Rule book, Audit trail, Maintenance |
+
+- Every old menu link is still in the menu, each once (checked old vs new).
+- **Old names stay searchable:** the top search now lists "Pages" by new or old name, e.g. "Control Tower" finds Orders overview.
+- **Production** (Satya) now sees Factory + Quality (QC) + Dispatch. The QC pages moved out of Factory entry into Quality.
+- **Management login** keeps Users & masters and Rule book under Business review. It does not get the Admin section.
+
+**How to test:** log in as Admin and check the heads. Search "Control Tower", "Vendor Master" and "Management review": each opens the right page. Log in as Production: Factory shows its 7 items, and Quality and Dispatch are there.
+
 ## 06-12-2026 – Control Tower: one money source, stages that add up, rework as a flag
 
 **Screen:** `/overview` (Control Tower).

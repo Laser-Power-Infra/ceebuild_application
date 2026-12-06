@@ -124,15 +124,16 @@ test('hub left panel: six sections, every link once for Admin (Puja 05-12-2026)'
   const { railLayout } = await import('../src/lib/ui/hubNav');
   const { ROLES, SCREENS } = await import('../src/lib/ui/hub');
   const rail = railLayout(ROLES.admin.screens, (s) => SCREENS[s].href);
-  assert.deepEqual(rail.map((s) => s.en), ['Admin', 'Management', 'Purchase', 'Accounts', 'Office', 'Factory']);
+  // Left panel regroup (Puja 06-12-2026): one head per page.
+  assert.deepEqual(rail.map((s) => s.en), ['Home', 'Sales', 'Orders', 'Purchase', 'Factory', 'Quality (QC)', 'Dispatch', 'Accounts', 'Admin']);
   const hrefs = rail.flatMap((sec) => sec.entries.flatMap((e) => [SCREENS[e.screen].href, ...e.nodes.flatMap((n) => [n.href, ...(n.kids ?? []).map((k) => k.href)]).filter((h): h is string => !!h)]));
   // A screen kept only for its sub-links may repeat its own link; every sub-link is once.
   const subs = rail.flatMap((sec) => sec.entries.flatMap((e) => e.nodes.flatMap((n) => [n.href, ...(n.kids ?? []).map((k) => k.href)]).filter((h): h is string => !!h)));
   assert.equal(new Set(subs).size, subs.length);
   assert.ok(!rail.some((sec) => sec.entries.some((e) => e.screen === 'plan')), 'Daily plan repeats Factory entry – dropped for Admin');
   assert.ok(hrefs.includes('/plan'));
-  // Production still sees its one section with all 8 functions.
+  // Production: Factory (7 functions) + Quality (QC) + Dispatch.
   const prod = railLayout(ROLES.production.screens, (s) => SCREENS[s].href);
-  assert.deepEqual(prod.map((s) => s.key), ['production']);
-  assert.equal(prod[0].entries[0].nodes.length, 8);
+  assert.deepEqual(prod.map((s) => s.key), ['production', 'quality', 'dispatch']);
+  assert.deepEqual(prod[0].entries[0].nodes.map((n) => n.en), ['Material in', 'Stock', 'Plan & job cards', 'Production entry', 'Machines & maintenance', 'Scrap', 'Job work & galvanising']);
 });

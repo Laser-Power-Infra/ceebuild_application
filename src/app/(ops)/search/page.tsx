@@ -3,6 +3,8 @@ import { can } from '@/lib/auth/permissions';
 import { currentRole } from '@/lib/useCanEdit';
 import { Screen, PageHead, Card, Tbl, Lnk, Empty } from '@/components/hub/ui';
 import { shortDate } from '@/lib/ui/format';
+import { searchMenu } from '@/lib/ui/hubNav';
+import { SCREENS } from '@/lib/ui/hub';
 
 export const metadata = { title: 'Search · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -31,9 +33,19 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ q
       ? prisma.approvedDrawing.findMany({ where: { drawingNo: like }, select: { id: true, drawingNo: true, revision: true, utility: true, state: true, status: true }, orderBy: { id: 'desc' }, take: 20 })
       : Promise.resolve([]),
   ]);
+  // Pages by their new or old menu names (Puja 06-12-2026 left-panel regroup: old names stay searchable).
+  const pages = searchMenu(q, SCREENS).slice(0, 20);
   return (
     <Screen>
       <PageHead eyebrow="Search" title={<>Results for “{q}”</>} />
+      {pages.length > 0 && (
+        <Card title="Pages" icon="rules">
+          <Tbl
+            head={['Page', 'Where in the menu', 'Old name']}
+            rows={pages.map((p) => [<Lnk key="p" href={p.href}>{p.label}</Lnk>, p.path, p.matchedOld ?? '–'])}
+          />
+        </Card>
+      )}
       <div className="grid two">
         <Card title="Orders" icon="order">
           <Tbl

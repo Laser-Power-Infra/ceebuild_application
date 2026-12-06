@@ -9,8 +9,8 @@ import { BILLING_KEYS, EXECUTION_KEYS, REGISTER_LABELS } from '@/modules/registe
  * under the item, opened by its first sub-item, own URL each). On phones the left panel is the menu drawer with the
  * same nesting.
  */
-export interface NavLeaf { en: string; hi: string; href?: string; head?: boolean; /** Admin / Management only. */ admin?: boolean; /** Page tabs nested under this item (filled by railLayout from PAGE_TABS). */ tabs?: NavLeaf[] }
-export interface NavNode { en: string; hi: string; href?: string; kids?: NavLeaf[]; tabs?: NavLeaf[] }
+export interface NavLeaf { en: string; hi: string; href?: string; head?: boolean; /** Old names (still found by page search). */ aka?: string[]; /** Shown only when the role does not have this screen (its own head). */ unless?: HubScreen; /** Admin / Management only. */ admin?: boolean; /** Page tabs nested under this item (filled by railLayout from PAGE_TABS). */ tabs?: NavLeaf[] }
+export interface NavNode { en: string; hi: string; href?: string; kids?: NavLeaf[]; tabs?: NavLeaf[]; aka?: string[] }
 
 const T = (en: string, href?: string, extra: Partial<NavLeaf> = {}): NavLeaf => ({ en, hi: en, href, ...extra });
 const H = (en: string): NavLeaf => ({ en, hi: en, head: true });
@@ -20,28 +20,6 @@ const H = (en: string): NavLeaf => ({ en, hi: en, head: true });
  * page's default (its href = the page itself), so clicking the head opens it. Long lists have small sub-headings.
  */
 export const PAGE_TABS: Record<string, NavLeaf[]> = {
-  '/accounts': [
-    T('Dashboard', '/accounts'),
-    H('Payables & receivables'),
-    T('Payables & payment plan', '/accounts/payments'),
-    T('Receivables – short payments', '/accounts/receivables'),
-    T('Galv / job-work / contractor bills', '/accounts/bill-match'),
-    T('Order cost mapping', '/accounts/mapping'),
-    T('Tally sales ↔ orders', '/accounts/sales-map'),
-    H('Bank & cash'),
-    T('Banking', '/accounts/banking'),
-    T('LC / BG for banker', '/accounts/lc-bg'),
-    T('13-week cash flow', '/accounts/cashflow'),
-    T('Budget', '/accounts/budget'),
-    H('Statutory'),
-    T('Statutory & insurance', '/accounts/statutory'),
-    T('GST / TDS checks', '/accounts/statutory-checks'),
-    H('Other'),
-    T('Inter-company', '/accounts/group'),
-    T('Tally reconciliation', '/finance/reconciliation'),
-    T('Tally party names', '/accounts/party-map'),
-    T('Settings', '/accounts/settings'),
-  ],
   '/accounts/lc-bg': [
     T('LCs', '/accounts/lc-bg'),
     T('LC bills', '/accounts/lc-bg?tab=bills'),
@@ -120,192 +98,205 @@ export const PAGE_TABS: Record<string, NavLeaf[]> = {
   ],
 };
 
+// Left panel regrouped (Puja 06-12-2026, approved old -> new list): HOME · SALES · ORDERS · PURCHASE · FACTORY ·
+// QUALITY · DISPATCH · ACCOUNTS · ADMIN, each page under ONE head only. `aka` = the old names, still found by search.
+const L = (en: string, href: string, aka: string[] = [], extra: Partial<NavLeaf> = {}): NavLeaf => ({ en, hi: en, href, ...(aka.length ? { aka } : {}), ...extra });
+const G = (en: string, kids: NavLeaf[], aka: string[] = []): NavNode => ({ en, hi: en, kids, ...(aka.length ? { aka } : {}) });
+
 export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
-  // User 04-12-2026: the factory left panel = these 8 main functions only, each with its sub-functions.
-  receive: [
-    { en: '1 · Production entry', hi: 'उत्पादन एंट्री', kids: [
-      { en: 'Today on the floor (machines)', hi: 'आज फ़्लोर पर', href: '/plan' },
-      { en: 'Release cards (daily plan)', hi: 'कार्ड जारी', href: '/production/plan' },
-      { en: 'Planning', hi: 'प्लानिंग', head: true },
-      { en: 'Master Production Plan', hi: 'मास्टर प्लान', href: '/planning/master-plan' },
-      { en: 'Machine Plan', hi: 'मशीन प्लान', href: '/planning/production' },
-      { en: 'Part Validation', hi: 'पार्ट वैलिडेशन', href: '/planning/validation' },
-      { en: 'RM Receipt & Cutting Plan', hi: 'RM रसीद और कटिंग प्लान', href: '/planning/receipt' },
-      { en: 'Production Entries list', hi: 'एंट्री लिस्ट', href: '/production/daily/list' },
-      { en: 'In-house', hi: 'इन-हाउस', head: true },
-      { en: 'Cutting', hi: 'कटिंग', href: '/receive?home=production&stage=cut' },
-      { en: 'Holing / punching', hi: 'होल / पंचिंग', href: '/receive?home=production&stage=hole' },
-      { en: 'Bending', hi: 'बेंडिंग', href: '/receive?home=production&stage=bend' },
-      { en: 'Welding / assembly', hi: 'वेल्डिंग', href: '/receive?home=production&stage=weld' },
-      { en: 'Annealing', hi: 'एनीलिंग', href: '/receive?home=production&stage=anneal' },
-      { en: 'Marking', hi: 'मार्किंग', href: '/receive?home=production&stage=mark' },
-      { en: 'Rework', hi: 'रीवर्क', href: '/factory/rework' },
-      { en: 'Job work', hi: 'जॉब वर्क', head: true },
-      { en: 'Fabrication job work', hi: 'फैब्रिकेशन जॉब वर्क', href: '/production/outside' },
-      { en: 'Galvanising job work', hi: 'गैल्वनाइजिंग जॉब वर्क', href: '/factory/galvanising' },
-    ] },
-    { en: '2 · Stock', hi: 'स्टॉक', kids: [
-      { en: 'Material inwards pending', hi: 'माल आना बाकी', href: '/receive?home=purchase&tab=enter' },
-      { en: 'Offcuts', hi: 'ऑफकट', href: '/purchase?t=of' },
-      { en: 'Assigned', hi: 'ऑर्डर पर', href: '/purchase?t=as' },
-      { en: 'Unassigned', hi: 'फ्री', href: '/purchase?t=un' },
-      { en: 'Ready', hi: 'तैयार', href: '/purchase?t=rd' },
-      { en: 'Semi-finished', hi: 'अधूरा', href: '/purchase?t=sf' },
-      { en: 'Checks', hi: 'जाँच', head: true },
-      { en: 'Indent lines to approve', hi: 'इंडेंट लाइन', href: '/receive?home=indent' },
-      { en: 'Physical stock check', hi: 'फिज़िकल जाँच', href: '/receive?home=stock' },
-      { en: 'Store', hi: 'स्टोर', head: true },
-      { en: 'RM Inward', hi: 'RM इनवर्ड', href: '/factory/rm-inward' },
-      { en: 'Offcut Stock', hi: 'ऑफकट स्टॉक', href: '/planning/store-stock' },
-      { en: 'Stores', hi: 'स्टोर्स', href: '/factory/stores' },
-      { en: 'Scrap', hi: 'स्क्रैप', href: '/factory/scrap' },
-      { en: 'Start from Stock', hi: 'स्टॉक से शुरू', href: '/factory/from-stock' },
-      { en: 'Traceability', hi: 'ट्रेसबिलिटी', href: '/stores/traceability' },
-      { en: 'Stock at job workers', hi: 'जॉब वर्कर के पास स्टॉक', href: '/factory/job-worker-stock' },
-    ] },
-    { en: '3 · Inspection', hi: 'इंस्पेक्शन', kids: [
-      { en: 'Internal TC', hi: 'इंटरनल TC', href: '/inspection?view=tc' },
-      { en: 'QAP', hi: 'QAP', href: '/inspection?view=qap' },
-      { en: 'Drawings (production drawing approval)', hi: 'ड्रॉइंग', href: '/factory/drawing-validation' },
-      { en: 'Production & Approved Drawings', hi: 'पार्ट और अप्रूव्ड ड्रॉइंग', href: '/production/drawings' },
-      { en: 'Inspection offer', hi: 'इंस्पेक्शन ऑफर', href: '/inspection?view=offer' },
-      { en: 'Inspection report · signed copy', hi: 'रिपोर्ट · साइन कॉपी', href: '/inspection?view=report' },
-      { en: 'Chemical tests', hi: 'केमिकल टेस्ट', href: '/inspection?view=chem' },
-      { en: 'Mechanical tests', hi: 'मैकेनिकल टेस्ट', href: '/inspection?view=mech' },
-      { en: 'Mill TCs', hi: 'मिल TC', href: '/quality/tc' },
-      { en: 'Instruments', hi: 'इंस्ट्रूमेंट', href: '/quality/lab' },
-      { en: 'Calibration reports', hi: 'कैलिब्रेशन रिपोर्ट', href: '/inspection?view=calibration' },
-    ] },
-    { en: '4 · Others (consumables)', hi: 'अन्य (कंज़्यूमेबल)', kids: [
-      { en: 'Stock other than RM', hi: 'RM के अलावा स्टॉक', href: '/factory/stores?tab=items' },
-      { en: 'Common consumables · MOQ', hi: 'कंज़्यूमेबल · MOQ', href: '/factory/stores?tab=reorder' },
-      { en: 'Common spares (from purchases)', hi: 'कॉमन स्पेयर्स', href: '/factory/stores?tab=spares' },
-      { en: 'Indents for consumables', hi: 'कंज़्यूमेबल इंडेंट', href: '/factory/stores?tab=indents' },
-      { en: 'Issue', hi: 'इश्यू', href: '/factory/stores?tab=issue' },
-      { en: 'Purchase / fasteners inward', hi: 'फास्टनर इनवर्ड', href: '/factory/stores?tab=inward' },
-      { en: 'Semi-finished / finished (stores)', hi: 'अधूरा / तैयार', href: '/factory/stores?tab=wip' },
-      { en: 'Physical count', hi: 'फिज़िकल काउंट', href: '/factory/stores?tab=count' },
-      { en: 'Complaints register', hi: 'शिकायत रजिस्टर', href: '/factory/stores?tab=complaints' },
-      { en: 'Tally book stock', hi: 'टैली बुक स्टॉक', href: '/factory/stores?tab=tally' },
-      { en: 'Stores settings & WhatsApp outbox', hi: 'स्टोर सेटिंग', href: '/factory/stores?tab=settings', admin: true },
-    ] },
-    { en: '5 · Maintenance', hi: 'मेंटेनेंस', kids: [
-      { en: 'Machines & job card', hi: 'मशीन और जॉब कार्ड', href: '/receive?home=maint' },
-      { en: 'Print job card', hi: 'जॉब कार्ड प्रिंट', href: '/maintenance-print' },
-      { en: 'Hourly Machine Entry', hi: 'घंटेवार मशीन एंट्री', href: '/factory/entry' },
-      { en: 'Machine Capacity', hi: 'मशीन क्षमता', href: '/factory/capacity' },
-      { en: 'Machine stages (workflow order)', hi: 'मशीन स्टेज क्रम', href: '/factory/machine-stages' },
-    ] },
-    { en: '6 · Attendance & overtime', hi: 'हाज़िरी और ओवरटाइम', href: '/attendance' },
-    { en: '7 · Summary', hi: 'सारांश', kids: [
-      { en: 'Orders progress (graphs)', hi: 'ऑर्डर प्रगति', href: '/receive?home=summary' },
-      { en: 'Who does what', hi: 'कौन क्या करेगा', href: '/receive?home=people' },
-      { en: 'Who entered what', hi: 'किसने क्या भरा', href: '/receive?home=audit' },
-      { en: 'Factory Summary', hi: 'फैक्ट्री सारांश', href: '/factory/summary' },
-      { en: 'Stage-wise Production', hi: 'स्टेज-वार उत्पादन', href: '/factory/production' },
-    ] },
-    { en: '8 · My pending tasks', hi: 'मेरे बाकी काम', href: '/my-tasks' },
+  // HOME – screen button "Today" (/home)
+  home: [
+    L('Orders overview', '/overview', ['Control Tower']),
+    L('Approvals', '/approvals', ['Approval Queue']),
+    L('Things to fix', '/home/gaps', ['Fix lists', 'Gaps to fix']),
+    L('My pending tasks', '/my-tasks'),
   ],
-  // Six roles (Puja 05-12-2026): each role's own menu under its screens. Admin sees all, every link once (railLayout).
+  // HOME – screen button "Business review" (/review)
   review: [
-    { en: 'Management', hi: 'Management', kids: [
-      { en: 'Control Tower', hi: 'Control Tower', href: '/overview' },
-      { en: 'Pending Orders', hi: 'Pending Orders', href: '/home/pending-orders' },
-      { en: 'Approval Queue', hi: 'Approval Queue', href: '/approvals' },
-      { en: 'MIS Dashboard', hi: 'MIS Dashboard', href: '/management' },
-      { en: 'EBITDA, stock & order profit', hi: 'EBITDA, stock & order profit', href: '/finance/review' },
-      { en: 'Profitability', hi: 'Profitability', href: '/finance' },
-    ] },
-    // Management login (Puja) – masters and rules inside the Management tab; the Admin section stays Minmoy's.
-    { en: 'Masters & rules', hi: 'मास्टर और नियम', kids: [
-      { en: 'Masters & access', hi: 'मास्टर और एक्सेस', href: '/masters' },
-      { en: 'Rule book', hi: 'नियम', href: '/rules' },
-    ] },
+    L('MIS dashboard', '/management', ['MIS Dashboard']),
+    L('EBITDA, stock & order profit', '/finance/review'),
+    L('Profitability', '/finance'),
+    // Management login (no Admin section – that stays Minmoy's): masters and rules here; Admin sees them under Admin.
+    L('Users & masters', '/masters', ['Masters & access'], { unless: 'masters' }),
+    L('Rule book', '/rules', [], { unless: 'rules' }),
   ],
-  // Accounts (Puja 06-12-2026: "accounts m only phle tally entries dif types jo bhi h aur unka gap from execution sirf
-  // utna hi chahie"): one screen – Tally entries by type with their gap from execution, tax portals and bank statement.
-  // Puja 06-12-2026: Accounts = accounts pages only – Tally entries & gaps, billing, payments, receivables, Tally figures.
-  money: [
-    { en: 'Tally entries & gaps', hi: 'टैली एंट्री और गैप', href: '/accounts/tally' },
-    { en: 'Accounts', hi: 'अकाउंट्स', href: '/accounts' },
-    { en: 'Billing', hi: 'बिलिंग', kids: [
-      { en: 'Billing & collection (invoices)', hi: 'बिल और वसूली', href: '/billing' },
-      { en: 'Dispatch & billing register', hi: 'डिस्पैच और बिल रजिस्टर', href: '/dispatch' },
-      { en: 'Credit control & LD', hi: 'क्रेडिट कंट्रोल', href: '/billing/credit' },
-    ] },
-    { en: 'Payments & receivables', hi: 'भुगतान और प्राप्य', kids: [
-      { en: 'Payment plan', hi: 'भुगतान योजना', href: '/accounts/payments' },
-      { en: 'Receivables (Tally)', hi: 'प्राप्य (टैली)', href: '/finance/receivables' },
-      { en: 'Payables (Tally)', hi: 'देय (टैली)', href: '/finance/payables' },
-      { en: 'Short payments & deductions', hi: 'कम भुगतान और कटौती', href: '/accounts/receivables' },
-    ] },
-  ],
-  // Puja 06-12-2026: Tally figures (imports, coverage) are Admin only, under Admin > Data imports.
-  masters: [
-    { en: 'Data imports', hi: 'डेटा इम्पोर्ट', kids: [
-      { en: 'Tally data (imports)', hi: 'टैली डेटा', href: '/finance/tally' },
-      { en: 'Tally coverage', hi: 'टैली कवरेज', href: '/finance/tally-coverage' },
-      { en: 'Maintenance (migrations & legacy jobs)', hi: 'मेंटेनेंस (DB)', href: '/admin/maintenance' },
-    ] },
-    { en: 'Audit trail', hi: 'ऑडिट', href: '/admin/audit' },
-    { en: 'Ask Ceebuild (admin)', hi: 'Ask Ceebuild', href: '/admin/assistant' },
-  ],
+  // SALES – screen button "Enquiry & offer"
   enquiry: [
-    { en: 'Sales', hi: 'Sales', kids: [
-      { en: 'Enquiries', hi: 'Enquiries', href: '/costing/enquiries' },
-      { en: 'Costing & Offers', hi: 'Costing & Offers', href: '/?tab=dockets' },
-      { en: 'Sales Pipeline', hi: 'Sales Pipeline', href: '/growth' },
-      { en: 'Terms & Conditions', hi: 'Terms & Conditions', href: '/?tab=terms' },
-      { en: 'Audit log (costing)', hi: 'Audit log', href: '/?tab=logs', admin: true },
-      { en: 'Master dropdowns', hi: 'Master dropdowns', href: '/?tab=master', admin: true },
-    ] },
+    G('Sales', [
+      L('Enquiries', '/costing/enquiries'),
+      L('Costing & offers', '/?tab=dockets', ['Costing & Offers']),
+      L('Sales pipeline', '/growth', ['Sales Pipeline']),
+      L('Terms & conditions', '/?tab=terms', ['Terms & Conditions']),
+      L('Audit log (costing)', '/?tab=logs', [], { admin: true }),
+      L('Master dropdowns', '/?tab=master', [], { admin: true }),
+    ]),
   ],
+  // ORDERS (Office) – screen button "Orders" (/orders)
   order: [
-    { en: 'Orders', hi: 'Orders', kids: [
-      { en: 'Orders', hi: 'Orders', href: '/orders' },
-      { en: 'Order Set-up / Contract Review', hi: 'Order Set-up / Contract Review', href: '/orders/setup' },
-      { en: 'Drawing & QAP Approvals', hi: 'Drawing & QAP Approvals', href: '/planning/approvals' },
-      { en: 'Action plans', hi: 'Action plans', href: '/action-plans' },
-      { en: 'Client execution reports', hi: 'Client execution reports', href: '/client-reports' },
-      { en: 'Order trace', hi: 'Order trace', href: '/execution/order-trace' },
-    ] },
+    L('New order', '/orders/setup', ['Order Set-up', 'Contract Review', 'Order Set-up / Contract Review']),
+    G('Drawings & QAP', [
+      L('Drawing & QAP approvals', '/planning/approvals', ['Drawing & QAP Approvals']),
+      L('QAP', '/inspection?view=qap'),
+    ]),
+    G('Order status', [
+      L('Pending orders', '/home/pending-orders', ['Pending Orders']),
+      L('Order trace', '/execution/order-trace'),
+      L('Action plans', '/action-plans'),
+    ]),
+    L('Client reports', '/client-reports', ['Client execution reports']),
   ],
-  dispatch: [
-    { en: 'Dispatch', hi: 'Dispatch', kids: [
-      { en: 'Inspection, DI & Dispatch', hi: 'Inspection, DI & Dispatch', href: '/execution' },
-      { en: 'Vehicle Indents', hi: 'Vehicle Indents', href: '/logistics' },
-      { en: 'Packing & Weight Lists', hi: 'Packing & Weight Lists', href: '/execution/packing' },
-    ] },
-  ],
-  quality: [
-    { en: 'Lab', hi: 'Lab', kids: [
-      { en: 'Lab Basics Checklist', hi: 'Lab Basics Checklist', href: '/factory/lab' },
-      { en: 'Lot Test Manual', hi: 'Lot Test Manual', href: '/factory/lot-test-manual' },
-      { en: 'QA Check Lines', hi: 'QA Check Lines', href: '/production/qa-checks' },
-    ] },
-    { en: 'Registers', hi: 'Registers', kids: [
-      { en: 'Quality Registers', hi: 'Quality Registers', href: '/execution?view=quality' },
-      { en: 'NCR Register (F-10)', hi: 'NCR Register (F-10)', href: '/production/ncr' },
-      { en: 'Calibration (F-09)', hi: 'Calibration (F-09)', href: '/quality/lab' },
-      { en: 'Inspector register', hi: 'Inspector register', href: '/quality/inspectors' },
-    ] },
-    { en: 'Inward & order-wise', hi: 'Inward & order-wise', kids: [
-      { en: 'Mill TCs (RM inward)', hi: 'Mill TCs (RM inward)', href: '/quality/tc' },
-      { en: 'QC (order-wise)', hi: 'QC (order-wise)', href: '/factory/qc' },
-    ] },
-  ],
+  // PURCHASE – screen button "Purchase" (/purchase = indents & stock)
   purchase: [
-    { en: 'Purchase', hi: 'Purchase', kids: [
-      { en: 'Purchase Desk', hi: 'Purchase Desk', href: '/purchase/section' },
-      { en: 'RM Purchase Plan', hi: 'RM Purchase Plan', href: '/planning/purchase' },
-      { en: 'RM Indent', hi: 'RM Indent', href: '/planning/indent' },
-      { en: 'Indents & Stock', hi: 'Indents & Stock', href: '/purchase' },
-      { en: 'Vendor Master', hi: 'Vendor Master', href: '/admin/vendors' },
-    ] },
+    G('Indents', [
+      L('RM indent', '/planning/indent', ['RM Indent']),
+      L('RM purchase plan', '/planning/purchase', ['RM Purchase Plan']),
+    ]),
+    L('Purchase orders', '/purchase/section', ['Purchase Desk', 'Tally PO link']),
+    L('Suppliers & rates', '/admin/vendors', ['Vendor Master']),
   ],
-  plan: [
-    { en: 'Today on the floor', hi: 'आज फ़्लोर पर', href: '/plan' },
-    { en: 'Release cards', hi: 'कार्ड जारी', href: '/production/plan' },
+  // FACTORY – screen button "Factory entry" (/receive)
+  receive: [
+    G('Material in', [
+      L('RM inward', '/factory/rm-inward', ['RM Inward']),
+      L('Material inwards pending', '/receive?home=purchase&tab=enter'),
+      L('Indent lines to approve', '/receive?home=indent'),
+    ], ['RM inward']),
+    G('Stock', [
+      L('Physical stock check', '/receive?home=stock'),
+      L('Assigned', '/purchase?t=as'),
+      L('Unassigned (free)', '/purchase?t=un', ['Unassigned']),
+      L('Offcuts', '/purchase?t=of'),
+      L('Ready', '/purchase?t=rd'),
+      L('Semi-finished', '/purchase?t=sf'),
+      L('Offcut stock (store)', '/planning/store-stock', ['Offcut Stock']),
+      L('Start from stock', '/factory/from-stock', ['Start from Stock']),
+      L('Traceability', '/stores/traceability'),
+      L('Stock at job workers', '/factory/job-worker-stock'),
+      H('Consumables & stores'),
+      L('Stores', '/factory/stores'),
+      L('Stock other than RM', '/factory/stores?tab=items'),
+      L('Common consumables · MOQ', '/factory/stores?tab=reorder'),
+      L('Common spares (from purchases)', '/factory/stores?tab=spares'),
+      L('Indents for consumables', '/factory/stores?tab=indents'),
+      L('Issue', '/factory/stores?tab=issue'),
+      L('Purchase / fasteners inward', '/factory/stores?tab=inward'),
+      L('Semi-finished / finished (stores)', '/factory/stores?tab=wip'),
+      L('Physical count (stores)', '/factory/stores?tab=count', ['Physical count']),
+      L('Complaints register', '/factory/stores?tab=complaints'),
+      L('Tally book stock', '/factory/stores?tab=tally'),
+      L('Stores settings & WhatsApp outbox', '/factory/stores?tab=settings', [], { admin: true }),
+    ], ['Purchase & stock', 'Others (consumables)']),
+    G('Plan & job cards', [
+      L('Today on the floor (machines)', '/plan', ['Daily plan & production']),
+      L('Release cards (daily plan)', '/production/plan', ['Release cards']),
+      L('Master production plan', '/planning/master-plan', ['Master Production Plan']),
+      L('Machine plan', '/planning/production', ['Machine Plan']),
+      L('Part validation', '/planning/validation', ['Part Validation']),
+      L('RM receipt & cutting plan', '/planning/receipt', ['RM Receipt & Cutting Plan']),
+      L('Part drawings (validation)', '/factory/drawing-validation', ['Drawings (production drawing approval)']),
+      L('Production & approved drawings', '/production/drawings', ['Production & Approved Drawings']),
+      H('Summary & people'),
+      L('Orders progress (graphs)', '/receive?home=summary'),
+      L('Factory summary', '/factory/summary', ['Factory Summary']),
+      L('Who does what', '/receive?home=people'),
+      L('Who entered what', '/receive?home=audit'),
+      L('Attendance & overtime', '/attendance'),
+    ]),
+    G('Production entry', [
+      L('Cutting', '/receive?home=production&stage=cut'),
+      L('Holing / punching', '/receive?home=production&stage=hole'),
+      L('Bending', '/receive?home=production&stage=bend'),
+      L('Welding / assembly', '/receive?home=production&stage=weld'),
+      L('Annealing', '/receive?home=production&stage=anneal'),
+      L('Marking', '/receive?home=production&stage=mark'),
+      L('Rework', '/factory/rework'),
+      L('Production entries list', '/production/daily/list', ['Production Entries list']),
+      L('Stage-wise production', '/factory/production', ['Stage-wise Production']),
+    ]),
+    G('Machines & maintenance', [
+      L('Machines & job card', '/receive?home=maint'),
+      L('Print job card', '/maintenance-print'),
+      L('Hourly machine entry', '/factory/entry', ['Hourly Machine Entry']),
+      L('Machine capacity', '/factory/capacity', ['Machine Capacity']),
+      L('Machine stages (workflow order)', '/factory/machine-stages'),
+    ], ['Maintenance']),
+    L('Scrap', '/factory/scrap'),
+    G('Job work & galvanising', [
+      L('Fabrication job work', '/production/outside'),
+      L('Galvanising job work', '/factory/galvanising'),
+    ]),
+  ],
+  // QUALITY (QC) – screen buttons "Tests & lab" (/quality) and "Inspections" (/inspection)
+  quality: [
+    L('Chemical tests', '/inspection?view=chem'),
+    L('Mechanical tests', '/inspection?view=mech'),
+    L('Mill TCs (RM inward)', '/quality/tc', ['Mill TCs']),
+    L('Instruments & calibration (F-09)', '/quality/lab', ['Instruments', 'Calibration (F-09)']),
+    L('Calibration reports', '/inspection?view=calibration'),
+    L('Lab basics checklist', '/factory/lab', ['Lab Basics Checklist']),
+    L('Lot test manual', '/factory/lot-test-manual', ['Lot Test Manual']),
+    L('QA check lines', '/production/qa-checks', ['QA Check Lines']),
+    L('NCR register (F-10)', '/production/ncr', ['NCR Register (F-10)']),
+  ],
+  inspection: [
+    L('Inspection offer', '/inspection?view=offer'),
+    L('Inspection report · signed copy', '/inspection?view=report'),
+    L('Internal TC', '/inspection?view=tc'),
+    L('QC (order-wise)', '/factory/qc'),
+    L('Quality registers', '/execution?view=quality', ['Quality Registers']),
+    L('Inspector register', '/quality/inspectors'),
+  ],
+  // DISPATCH – screen button "Dispatch & documents" (/execution)
+  dispatch: [
+    L('Dispatch & documents', '/execution', ['Inspection, DI & Dispatch']),
+    L('Vehicles', '/logistics', ['Vehicle Indents']),
+    L('Packing & weight lists', '/execution/packing', ['Packing & Weight Lists']),
+  ],
+  // ACCOUNTS – screen button "Accounts" (/accounts/tally)
+  money: [
+    G('Bills to clients', [
+      L('Billing & collection (invoices)', '/billing', ['Billing']),
+      L('Dispatch & billing register', '/dispatch'),
+      L('Credit control & LD', '/billing/credit'),
+    ]),
+    G('Money to collect', [
+      L('Receivables (Tally)', '/finance/receivables', ['Receivables']),
+      L('Short payments & deductions', '/accounts/receivables', ['Receivables – short payments']),
+    ]),
+    G('Money to pay', [
+      L('Payables (Tally)', '/finance/payables', ['Payables']),
+      L('Payment plan', '/accounts/payments', ['Payables & payment plan']),
+      H('Bank & cash'),
+      L('Banking', '/accounts/banking'),
+      L('LC / BG for banker', '/accounts/lc-bg'),
+      L('13-week cash flow', '/accounts/cashflow'),
+      L('Inter-company', '/accounts/group'),
+      L('Order cost mapping', '/accounts/mapping'),
+    ]),
+    G('Tally checks', [
+      L('Tally entries & gaps', '/accounts/tally'),
+      L('Job-work bill check', '/accounts/bill-match', ['Galv / job-work / contractor bills', 'Job-work Bill Check']),
+      L('Sales not mapped (Tally sales ↔ orders)', '/accounts/sales-map', ['Tally sales ↔ orders']),
+      L('Tally reconciliation', '/finance/reconciliation'),
+      L('Tally party names', '/accounts/party-map'),
+      L('Accounts dashboard', '/accounts', ['Accounts']),
+      L('Accounts settings', '/accounts/settings', ['Settings']),
+    ]),
+    G('GST / TDS & statutory', [
+      L('Statutory & insurance', '/accounts/statutory'),
+      L('GST / TDS checks', '/accounts/statutory-checks'),
+    ]),
+    L('Budget', '/accounts/budget'),
+  ],
+  // ADMIN – screen buttons "Users & masters" (/masters) and "Rule book" (/rules)
+  masters: [
+    G('Data imports', [
+      L('Tally data (imports)', '/finance/tally'),
+      L('Tally coverage', '/finance/tally-coverage'),
+    ]),
+    L('Audit trail', '/admin/audit'),
+    L('Maintenance (migrations & legacy jobs)', '/admin/maintenance'),
+    L('Ask Ceebuild (admin)', '/admin/assistant'),
   ],
 };
 
@@ -340,13 +331,16 @@ export function activeSubHref(pathname: string, search: string, nodes: NavNode[]
  * header shows when the role sees more than one section.
  */
 export const RAIL_SECTIONS: { key: string; en: string; hi: string; screens: HubScreen[] }[] = [
-  { key: 'admin', en: 'Admin', hi: 'एडमिन', screens: ['masters', 'rules'] },
-  { key: 'mgt', en: 'Management', hi: 'मैनेजमेंट', screens: ['home', 'review', 'open'] },
+  // Puja 06-12-2026: one head per page.
+  { key: 'mgt', en: 'Home', hi: 'होम', screens: ['home', 'review', 'open'] },
+  { key: 'sales', en: 'Sales', hi: 'सेल्स', screens: ['enquiry'] },
+  { key: 'office', en: 'Orders', hi: 'ऑर्डर', screens: ['order'] },
   { key: 'purchase', en: 'Purchase', hi: 'ख़रीद', screens: ['purchase'] },
+  { key: 'production', en: 'Factory', hi: 'फैक्ट्री', screens: ['receive', 'plan', 'assets'] },
+  { key: 'quality', en: 'Quality (QC)', hi: 'क्वालिटी', screens: ['quality', 'inspection'] },
+  { key: 'dispatch', en: 'Dispatch', hi: 'डिस्पैच', screens: ['dispatch'] },
   { key: 'accounts', en: 'Accounts', hi: 'अकाउंट्स', screens: ['money'] },
-  // Puja 06-12-2026: Order pages under Office, Dispatch under Factory; every page in one section only.
-  { key: 'office', en: 'Office', hi: 'ऑफ़िस', screens: ['enquiry', 'order'] },
-  { key: 'production', en: 'Factory', hi: 'फैक्ट्री', screens: ['receive', 'plan', 'quality', 'inspection', 'assets', 'dispatch'] },
+  { key: 'admin', en: 'Admin', hi: 'एडमिन', screens: ['masters', 'rules'] },
 ];
 
 export interface RailEntry {
@@ -398,8 +392,11 @@ export function railLayout(screens: HubScreen[], screenHref: (s: HubScreen) => s
       let ownListed = ownDup;
       const nodes: NavNode[] = [];
       for (const n of subNav[s] ?? []) {
+        if ((n as NavLeaf).unless && screens.includes((n as NavLeaf).unless!)) continue;
         if (!n.kids) {
-          if (n.href && !seen.has(n.href)) {
+          // The screen's own page again only when it has page tabs to nest (Dispatch & documents registers).
+          if (n.href && (!seen.has(n.href) || (n.href === own && !!pageTabs[own] && !ownListed))) {
+            ownListed ||= n.href === own;
             seen.add(n.href);
             nodes.push(withTabs(n));
           }
@@ -425,5 +422,42 @@ export function railLayout(screens: HubScreen[], screenHref: (s: HubScreen) => s
     }
     if (entries.length) out.push({ key: sec.key, en: sec.en, hi: sec.hi, entries });
   }
+  return out;
+}
+
+/** Old screen names (Puja 06-12-2026 regroup), still found by page search. */
+export const SCREEN_AKA: Partial<Record<HubScreen, string[]>> = {
+  home: ['Home', 'What needs you today'],
+  order: ['Order'],
+  purchase: ['Purchase & stock', 'Indents & Stock'],
+  quality: ['Quality (QC)', 'Lab'],
+  inspection: ['Inspection'],
+  dispatch: ['Dispatch'],
+  review: ['Management review', 'Management'],
+  masters: ['Masters & access', 'Masters & rules'],
+  receive: ['Factory'],
+};
+
+export interface PageHit { label: string; path: string; href: string; matchedOld: string | null }
+
+/** Page search (Puja 06-12-2026): menu items by their new or old names (aka), each page once. */
+export function searchMenu(q: string, screens: Partial<Record<HubScreen, { en: string; href: string }>> = {}): PageHit[] {
+  const screenLabel = (s: HubScreen) => screens[s]?.en ?? s;
+  const t = q.trim().toLowerCase();
+  if (t.length < 2) return [];
+  const out: PageHit[] = [];
+  const seen = new Set<string>();
+  const sec = (s: HubScreen) => RAIL_SECTIONS.find((r) => r.screens.includes(s))?.en ?? '';
+  const visit = (l: NavLeaf | NavNode, path: string) => {
+    const old = (l.aka ?? []).find((a) => a.toLowerCase().includes(t)) ?? null;
+    if (l.href && !seen.has(l.href) && (l.en.toLowerCase().includes(t) || old)) {
+      seen.add(l.href);
+      out.push({ label: l.en, path, href: l.href, matchedOld: old });
+    }
+    for (const k of [...(('kids' in l && l.kids) || []), ...(l.tabs ?? [])]) visit(k, `${path} › ${l.en}`);
+    for (const k of (l.href ? PAGE_TABS[l.href] ?? [] : [])) if (k.href !== l.href) visit(k, `${path} › ${l.en}`);
+  };
+  for (const [s, m] of Object.entries(screens) as [HubScreen, { en: string; href: string }][]) visit({ en: m.en, hi: m.en, href: m.href, aka: SCREEN_AKA[s] }, sec(s));
+  for (const [s, nodes] of Object.entries(SUB_NAV) as [HubScreen, NavNode[]][]) for (const n of nodes) visit(n, `${sec(s)} › ${screenLabel(s)}`);
   return out;
 }

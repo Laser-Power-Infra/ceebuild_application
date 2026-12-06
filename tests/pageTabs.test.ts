@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { PAGE_TABS, SUB_NAV, activeSubHref, railLayout, type NavLeaf } from '../src/lib/ui/hubNav';
+import { PAGE_TABS, SUB_NAV, activeSubHref, railLayout, searchMenu, type NavLeaf } from '../src/lib/ui/hubNav';
 import { SCREENS, ROLES } from '../src/lib/ui/hub';
 import { fmtDay, fmtStamp, tallyFreshLine } from '../src/lib/finance/tallyFreshness';
 import { autoLink, partyKey, resolverOf } from '../src/lib/finance/partyMap';
@@ -11,14 +11,15 @@ const flat = (ls: NavLeaf[]): NavLeaf[] => ls.flatMap((l) => [l, ...flat((l.tabs
 
 test('page tabs nest under their menu item; first sub-item = the page itself (Puja 06-12-2026)', () => {
   for (const [h, tabs] of Object.entries(PAGE_TABS)) assert.equal(tabs[0].href, h, `${h} first tab`);
+  // Left panel regroup (Puja 06-12-2026): Accounts pages are menu items under their heads; LC / BG tabs nest under it.
   const rail = railLayout(ROLES.accounts.screens, href);
   const nodes = rail.flatMap((s) => s.entries.flatMap((e) => e.nodes));
-  const acc = nodes.find((n) => n.href === '/accounts');
-  assert.ok(acc?.tabs, 'Accounts has sub-items');
-  const hrefs = flat(acc!.tabs!).map((t) => t.href).filter(Boolean);
-  assert.ok(hrefs.includes('/accounts/payments'));
-  assert.ok(hrefs.includes('/accounts/lc-bg?tab=bills'), 'LC / BG tabs nested one level deeper');
-  assert.ok(acc!.tabs!.some((t) => t.head), 'long list grouped under sub-headings');
+  assert.deepEqual(nodes.map((n) => n.en), ['Bills to clients', 'Money to collect', 'Money to pay', 'Tally checks', 'GST / TDS & statutory', 'Budget']);
+  const pay = nodes.find((n) => n.en === 'Money to pay')!;
+  assert.ok(pay.kids!.some((k) => k.href === '/accounts/payments'));
+  const lc = pay.kids!.find((k) => k.href === '/accounts/lc-bg');
+  assert.ok(lc?.tabs && flat(lc.tabs).some((t) => t.href === '/accounts/lc-bg?tab=bills'), 'LC / BG tabs nested one level deeper');
+  assert.ok(pay.kids!.some((t) => t.head), 'long list grouped under sub-headings');
 });
 
 test('every link once across the rail, incl. page tabs', () => {
@@ -86,6 +87,25 @@ test('party map: same GSTIN / exact name auto-link; unclear waits for Accounts',
 });
 
 test('Tally party names page is a sub-item under Accounts', () => {
-  assert.ok(PAGE_TABS['/accounts'].some((t) => t.href === '/accounts/party-map'));
-  assert.equal(activeSubHref('/accounts/party-map', '', PAGE_TABS['/accounts']), '/accounts/party-map');
+  const nodes = railLayout(ROLES.accounts.screens, href).flatMap((s) => s.entries.flatMap((e) => e.nodes));
+  assert.ok(nodes.find((n) => n.en === 'Tally checks')!.kids!.some((t) => t.href === '/accounts/party-map'));
+  assert.equal(activeSubHref('/accounts/party-map', '', nodes), '/accounts/party-map');
+});
+
+test('page search finds pages by new and old menu names (Puja 06-12-2026 regroup)', () => {
+  const ct = searchMenu('control tower', SCREENS);
+  assert.equal(ct[0]?.href, '/overview');
+  assert.equal(ct[0]?.label, 'Orders overview');
+  assert.equal(searchMenu('vendor master', SCREENS)[0]?.href, '/admin/vendors');
+  assert.ok(searchMenu('management review', SCREENS).some((p) => p.href === '/review'));
+  assert.ok(searchMenu('things to fix', SCREENS).some((p) => p.href === '/home/gaps'));
+});
+
+test('management login: masters / rule book under Business review; Admin sees them under Admin only', () => {
+  const m = railLayout(ROLES.management.screens, href).flatMap((s) => s.entries.flatMap((e) => e.nodes.map((n) => n.href)));
+  assert.ok(m.includes('/masters') && m.includes('/rules'));
+  const a = railLayout(ROLES.admin.screens, href, SUB_NAV, { admin: true });
+  const home = a.find((s) => s.en === 'Home')!.entries.flatMap((e) => e.nodes.map((n) => n.href));
+  assert.ok(!home.includes('/masters'));
+  assert.ok(a.find((s) => s.en === 'Admin')!.entries.some((e) => e.screen === 'masters'));
 });

@@ -3,17 +3,17 @@ import { pageRequires } from '@/lib/useCanEdit';
 import { gapsTile } from '@/modules/cockpit/server/homeTiles';
 import { Screen, PageHead, Card, Chip, Tbl } from '@/components/hub/ui';
 
-export const metadata = { title: 'Gaps to fix · Ceebuild' };
+export const metadata = { title: 'Things to fix · Ceebuild' };
 export const dynamic = 'force-dynamic';
 
-/** Home "Gaps to fix" (Puja 06-12-2026): pending Fix rows per list, escalated apart; each opens its own list. */
+/** Home > Things to fix (Puja 06-12-2026): every Fix list in one place – pending rows per list, escalated apart; each opens its own list. */
 export default async function Page() {
   await pageRequires('money.view');
   const warn: string[] = [];
   const g = await gapsTile(warn);
   return (
     <Screen>
-      <PageHead eyebrow="Home" title={`Gaps to fix – ${g.open} open${g.escalated ? `, ${g.escalated} escalated` : ''}`} />
+      <PageHead eyebrow="Home" title={`Things to fix – ${g.open} open${g.escalated ? `, ${g.escalated} escalated` : ''}`} />
       <Card title="Where the gaps are">
         <Tbl
           head={['List', 'Open', 'Escalated', '']}

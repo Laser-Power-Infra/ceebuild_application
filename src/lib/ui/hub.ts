@@ -21,24 +21,25 @@ export type IconKey =
   | 'review' | 'rules' | 'stock' | 'tc' | 'invoice' | 'galv' | 'card' | 'bolt' | 'scan' | 'users' | 'ask' | 'mail';
 
 export const SCREENS: Record<HubScreen, { en: string; hi: string; ic: IconKey; href: string; match?: string[] }> = {
-  home: { en: 'Home', hi: 'होम', ic: 'home', href: '/home', match: ['/overview'] },
+  // Names per the left-panel regroup (Puja 06-12-2026); old names in hubNav SCREEN_AKA (page search).
+  home: { en: 'Today', hi: 'आज', ic: 'home', href: '/home', match: ['/overview'] },
   enquiry: { en: 'Enquiry & offer', hi: 'पूछताछ और ऑफ़र', ic: 'enquiry', href: '/enquiry', match: ['/costing', '/growth'] },
-  order: { en: 'Order', hi: 'ऑर्डर', ic: 'order', href: '/orders' },
+  order: { en: 'Orders', hi: 'ऑर्डर', ic: 'order', href: '/orders' },
   // User 04-12-2026: Satya's first tab – only the entry of received material (order -> section dropdown).
   receive: { en: 'Factory entry', hi: 'फैक्ट्री एंट्री', ic: 'stock', href: '/receive' },
-  purchase: { en: 'Purchase & stock', hi: 'ख़रीद और स्टॉक', ic: 'purchase', href: '/purchase', match: ['/planning/purchase', '/planning/indent', '/planning/store-stock', '/stores'] },
+  purchase: { en: 'Purchase', hi: 'ख़रीद', ic: 'purchase', href: '/purchase', match: ['/planning/purchase', '/planning/indent', '/planning/store-stock', '/stores'] },
   plan: { en: 'Daily plan & production', hi: 'दैनिक योजना और उत्पादन', ic: 'plan', href: '/plan', match: ['/production', '/factory', '/planning/production', '/planning/master-plan'] },
-  quality: { en: 'Quality (QC)', hi: 'क्वालिटी (QC)', ic: 'qc', href: '/quality' },
+  quality: { en: 'Tests & lab', hi: 'टेस्ट और लैब', ic: 'qc', href: '/quality' },
   assets: { en: 'Assets, maintenance & calibration', hi: 'मशीन, मेंटेनेंस और कैलिब्रेशन', ic: 'card', href: '/assets', match: ['/admin/machines', '/admin/assets', '/factory/maintenance'] },
   // Puja 06-12-2026: Dispatch lives under Factory (no money); billing / the dispatch & billing register under Accounts.
-  dispatch: { en: 'Dispatch', hi: 'डिस्पैच', ic: 'dispatch', href: '/execution', match: ['/logistics'] },
+  dispatch: { en: 'Dispatch & documents', hi: 'डिस्पैच और दस्तावेज़', ic: 'dispatch', href: '/execution', match: ['/logistics'] },
   money: { en: 'Accounts', hi: 'अकाउंट्स', ic: 'money', href: '/accounts/tally', match: ['/finance', '/accounts', '/money', '/billing', '/dispatch'] },
-  review: { en: 'Management review', hi: 'प्रबंधन समीक्षा', ic: 'review', href: '/review', match: ['/management'] },
-  masters: { en: 'Masters & access', hi: 'मास्टर और एक्सेस', ic: 'users', href: '/masters', match: ['/admin'] },
+  review: { en: 'Business review', hi: 'बिज़नेस समीक्षा', ic: 'review', href: '/review', match: ['/management'] },
+  masters: { en: 'Users & masters', hi: 'यूज़र और मास्टर', ic: 'users', href: '/masters', match: ['/admin'] },
   open: { en: 'Open items · data pending', hi: 'बाकी डेटा', ic: 'rules', href: '/open', match: ['/home/pending-inputs'] },
   rules: { en: 'Rule book', hi: 'नियम', ic: 'rules', href: '/rules' },
   // User 04-12-2026: orders ready for an inspection offer (Internal TC annexed).
-  inspection: { en: 'Inspection', hi: 'इंस्पेक्शन', ic: 'qc', href: '/inspection' },
+  inspection: { en: 'Inspections', hi: 'इंस्पेक्शन', ic: 'qc', href: '/inspection' },
 };
 
 export const ROLES: Record<HubRole, { label: string; screens: HubScreen[]; home: HubScreen }> = {
@@ -47,7 +48,8 @@ export const ROLES: Record<HubRole, { label: string; screens: HubScreen[]; home:
   office: { label: 'Office', screens: ['home', 'enquiry', 'order', 'purchase', 'dispatch'], home: 'home' },
   // User 04-12-2026: every function once for Production – stock, maintenance, indents, drawings live in Factory entry.
   // User 04-12-2026: the left panel shows only the 8 main functions (nested under Factory entry, src/lib/ui/hubNav.ts).
-  production: { label: 'Factory', screens: ['receive', 'dispatch'], home: 'receive' },
+  // Puja 06-12-2026: Production sees Factory + Quality (QC) (+ Dispatch); QC pages moved out of Factory entry.
+  production: { label: 'Factory', screens: ['receive', 'quality', 'inspection', 'dispatch'], home: 'receive' },
   // Puja 06-12-2026: the Accounts tab shows accounts pages only (Tally, billing, payments, receivables).
   accounts: { label: 'Accounts', screens: ['money'], home: 'money' },
   // Purchase role (Puja 05-12-2026): the Purchase section only.
