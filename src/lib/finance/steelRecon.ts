@@ -12,6 +12,8 @@
  *   f UNEXPLAINED            – what is left; escalated to Puja above STEEL_GAP_ESCALATE_PCT (acc_settings, 2 %)
  * Effect sign: + = makes Tally higher than the factory (Tally − factory). Pure.
  */
+import { sameParty } from '@/lib/stores/tallyIncoming';
+import { sameBill } from './docMatch';
 
 export type SteelGapKind = 'PURCHASE_NOT_IN_TALLY' | 'TALLY_NOT_IN_FACTORY' | 'CONSUMPTION_NOT_BOOKED' | 'DISPATCH_DIFF' | 'SCRAP_DIFF' | 'UNEXPLAINED';
 export const STEEL_GAP: Record<SteelGapKind, { letter: string; label: string; owner: string }> = {
@@ -143,6 +145,7 @@ export interface SteelReconResult {
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
 export const normDoc = (s: string | null | undefined) => String(s ?? '').toUpperCase().replace(/^0+/, '').replace(/[^A-Z0-9]/g, '').replace(/^0+/, '');
+export { billCore, sameBill } from './docMatch';
 const normParty = (s: string | null | undefined) => String(s ?? '').toUpperCase().replace(/M\/S\.?/g, '').replace(/\b(PVT|PRIVATE|LTD|LIMITED|CO|COMPANY|THE)\b/g, '').replace(/[^A-Z0-9]/g, '');
 const days = (a: string, b: string) => Math.round((Date.parse(a) - Date.parse(b)) / 86400000);
 const dmy = (d: string | null) => (d ? d.split('-').reverse().join('-') : '');
@@ -156,10 +159,13 @@ export function matchReceipts(receipts: FactoryReceipt[], purchases: TallyPurcha
   // 1. invoice no. (a Tally voucher can have several lines: all of them)
   for (const r of receipts) {
     const inv = normDoc(r.invoiceNo);
-    const hits = inv ? purchases.filter((p) => !used.has(p.key) && normDoc(p.invoiceNo) === inv && (!r.supplier || !p.party || pk(p.party) === pk(r.supplier) || pk(p.party).includes(pk(r.supplier)) || pk(r.supplier).includes(pk(p.party)))) : [];
+    const party = (p: TallyPurchase) => !!(r.supplier && p.party && (pk(p.party) === pk(r.supplier) || pk(p.party).includes(pk(r.supplier)) || pk(r.supplier).includes(pk(p.party)) || sameParty(partyOf(p.party) ?? p.party, r.supplier)));
+    const hits = inv ? purchases.filter((p) => !used.has(p.key) && (sameBill(r.invoiceNo, p.invoiceNo, party(p)) && (party(p) || !r.supplier || !p.party))) : [];
+    hits.sort((a, b) => Number(normDoc(b.invoiceNo) === inv) - Number(normDoc(a.invoiceNo) === inv));
     if (hits.length) {
       const v = hits[0].voucherNo;
-      const same = purchases.filter((p) => !used.has(p.key) && p.voucherNo === v && normDoc(p.invoiceNo) === inv);
+      const bill = hits[0].invoiceNo;
+      const same = purchases.filter((p) => !used.has(p.key) && p.voucherNo === v && normDoc(p.invoiceNo) === normDoc(bill));
       same.forEach((p) => used.add(p.key));
       pairs.push({ r, p: same, how: 'INVOICE' });
     } else left.push(r);

@@ -4,9 +4,10 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { TALLY_FROM_DATE } from '@/lib/finance/tally';
 import { isRmItem, kgOfQty } from '@/lib/finance/takeover';
-import { isSteelItem } from '@/lib/stores/tallyIncoming';
+import { isSteelItem, sameParty } from '@/lib/stores/tallyIncoming';
 import { CUT_OPS } from '@/lib/satya/stock';
-import { normDoc, steelRecon, type DocKg, type FactoryReceipt, type MonthKg, type SteelReconResult, type TallyPayment, type TallyPurchase } from '@/lib/finance/steelRecon';
+import { findDocKey } from '@/lib/finance/docMatch';
+import { sameBill, normDoc, steelRecon, type DocKg, type FactoryReceipt, type MonthKg, type SteelReconResult, type TallyPayment, type TallyPurchase } from '@/lib/finance/steelRecon';
 import { summaryData } from '@/modules/satya/server/summary';
 import { galvOverview } from '@/modules/registers/server/galvLots';
 import { partyResolver } from '@/modules/accounts/server/partyMap';
@@ -58,7 +59,7 @@ export const steelReconView = cache(async (): Promise<SteelRecon> => {
   const [summary, receiptsRaw, purchRaw, payRaw, cutRows, sjRaw, invRaw, salesRaw, scrapApp, scrapTally, rs, setting, resolve] = await Promise.all([
     summaryData('Admin').catch(() => null),
     prisma.rmReceipt.findMany({ where: { receiptDate: range }, select: { id: true, orderId: true, receiptNo: true, receiptDate: true, supplier: true, invoiceNo: true, invoiceRate: true, lots: { select: { wtKg: true, decision: true, nos: true, measuredLengthMm: true, sectionKey: true } } } }),
-    prisma.tlPurchase.findMany({ where: { voucherDate: range }, select: { id: true, guid: true, voucherNo: true, voucherDate: true, partyName: true, supplierInvoiceNo: true, itemName: true, qty: true, uom: true, amount: true } }).catch(() => []),
+    prisma.tlPurchase.findMany({ where: { voucherDate: range }, select: { id: true, guid: true, voucherNo: true, voucherDate: true, partyName: true, supplierInvoiceNo: true, itemName: true, ledgerName: true, qty: true, uom: true, amount: true } }).catch(() => []),
     prisma.tlPayment.findMany({ where: { voucherDate: { gte: new Date(from) } }, select: { partyName: true, billRef: true, voucherDate: true, amount: true, voucherNo: true } }).catch(() => []),
     prisma.$queryRaw<{ m: string; kg: number }[]>(Prisma.sql`
       SELECT to_char(pe.entry_date, 'YYYY-MM') AS m, SUM(pe.pieces * pe.length_mm / 1000.0 * sm.kg_per_m)::float AS kg
@@ -102,7 +103,10 @@ export const steelReconView = cache(async (): Promise<SteelRecon> => {
   let buyRs = 0;
   for (const p of purchRaw) {
     const rm = isRm(p.itemName);
-    if (!rm && !isSteelItem(p.itemName)) continue;
+    // A voucher whose supplier bill no. is on a factory receipt is always taken, whatever its item / ledger name
+    // (Puja 06-12-2026: "Tally invoice no. should have matched").
+    const billed = !!p.supplierInvoiceNo && receipts.some((r) => sameBill(r.invoiceNo, p.supplierInvoiceNo, sameParty(resolve(p.partyName) ?? p.partyName, r.supplier)));
+    if (!rm && !isSteelItem(p.itemName ?? p.ledgerName) && !billed) continue;
     const kg = kgOfQty(num(p.qty), p.uom) ?? 0;
     const amount = num(p.amount) ?? 0;
     if (rm && kg > 0) {
@@ -140,8 +144,10 @@ export const steelReconView = cache(async (): Promise<SteelRecon> => {
   }
   const dispatch: DocKg[] = [];
   const seenInv = new Set<string>();
+  // Same no. as written, else the same number part within 7 days ("CB/26-27/045" ↔ "45") – Puja 06-12-2026.
+  const salesCands = [...salesBy].map(([key, t]) => ({ key, no: key, date: t.date }));
   for (const v of invRaw) {
-    const k = normDoc(v.invoiceNo);
+    const k = findDocKey(v.invoiceNo, ymd(v.invoiceDate), salesCands, seenInv)?.key ?? normDoc(v.invoiceNo);
     seenInv.add(k);
     const t = salesBy.get(k);
     dispatch.push({ doc: `Invoice ${v.invoiceNo}`, date: ymd(v.invoiceDate), party: t?.party ?? null, appKg: num(v.wtKg) ?? 0, tallyKg: t?.kg ?? 0, href: `/orders/${v.orderId}?tab=billing`, tallyUnit: t && !t.kg ? t.unit : null, ref: `inv:${v.id}` });
@@ -155,7 +161,8 @@ export const steelReconView = cache(async (): Promise<SteelRecon> => {
     const no = normDoc(a.challanNo);
     const kg = num(a.kg) ?? 0;
     const date = ymd(a.saleDate)!;
-    const t = tScrap.find((x) => !x.used && no && x.no === no) ?? tScrap.find((x) => !x.used && x.date === date && Math.abs(x.kg - kg) <= Math.max(1, kg * 0.01));
+    const byNo = findDocKey(a.challanNo, date, tScrap.filter((x) => !x.used).map((x) => ({ key: String(x.id), no: x.no, date: x.date })), new Set());
+    const t = (byNo ? tScrap.find((x) => String(x.id) === byNo.key) : undefined) ?? tScrap.find((x) => !x.used && no && x.no === no) ?? tScrap.find((x) => !x.used && x.date === date && Math.abs(x.kg - kg) <= Math.max(1, kg * 0.01));
     if (t) t.used = true;
     scrap.push({ doc: `Scrap sale ${a.challanNo ?? `#${a.id}`}`, date, party: a.buyer, appKg: kg, tallyKg: t?.kg ?? 0, href: '/factory/scrap', ref: `sc:${a.id}` });
   }

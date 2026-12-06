@@ -18,6 +18,7 @@
 //     JW_NO_CONTRACT     the party has no rate contract in force on the voucher date
 
 import { normRef, refMatches } from './profit';
+import { findDocKey } from './docMatch';
 
 export interface ReconSettingsInput {
   qtyTolPct: number;
@@ -490,8 +491,10 @@ export function reconcileSales(app: AppInvoiceRow[], tally: TallySaleRow[], s: R
   const links: ReconLink[] = [];
   let matched = 0;
   const pct = (a: number, b: number) => (b ? Math.round(((a - b) / b) * 10000) / 100 : null);
+  // Same no. as written, else the same number part within 7 days (Puja 06-12-2026: "CB/26-27/045" ↔ "45").
+  const cands = [...T].map(([key, ts]) => ({ key, no: ts[0].voucherNo, date: ts[0].date }));
   for (const a of app) {
-    const k = invKey(a.invoiceNo);
+    const k = findDocKey(a.invoiceNo, a.date, cands, used)?.key ?? invKey(a.invoiceNo);
     const ts = T.get(k);
     if (!ts?.length) {
       const age = Math.round((Date.parse(`${asOf}T00:00:00Z`) - Date.parse(`${a.date}T00:00:00Z`)) / 86_400_000);

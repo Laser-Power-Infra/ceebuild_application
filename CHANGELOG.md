@@ -2,6 +2,18 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-06 – Tally bill / invoice no. matching: purchase, sale and scrap
+
+- **Problem (Puja: "Tally invoice no. should have matched – sirf purchase ni sale?").** App ↔ Tally matched only when the no. was written exactly the same, and a purchase voucher without a steel-looking item name was not looked at.
+- **New rule** (`src/lib/finance/docMatch.ts`):
+  - same no. as written first;
+  - else the same number part without the financial year ("AS/123/26-27" ↔ "123", "CB/26-27/045" ↔ "45");
+  - purchases need the same supplier and at least 3 digits;
+  - sales invoices and scrap sales need the Tally voucher within 7 days, and exactly one candidate.
+- **Purchases.** A Tally voucher whose supplier bill no. is on a factory receipt is always taken, whatever its item / ledger name. A slightly different party spelling ("Aanchal Steel" / "Aanchal Steels") still matches.
+- **Screens.** Accounts → Tally entries & gaps (steel lines a, b, d, e), Finance reconciliation (sales ↔ invoices), Management Review steel stock.
+- **How to test.** The Aanchal receipt whose bill is in Tally no longer shows as "Purchase entry pending in Tally"; an app invoice "CB/26-27/045" pairs with Tally voucher "45" of the same week.
+
 ## 2026-12-06 – Generic Tally steel items = category only (step 1)
 
 - **What changed.** A generic Tally item without a size ("MS FLAT", "MS Angle", "MS Channel", Beam, Plate, Pipe …) is no longer mapped to one size. It maps to its category ("Steel / RM – Flat", shown as "Category (auto)" on the Fix screen). These purchases now count as steel bought (kg / MT) and as Tally steel stock, not as consumables, unless the item is saved as "not steel".
