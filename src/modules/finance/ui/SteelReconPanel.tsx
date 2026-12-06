@@ -38,7 +38,7 @@ export async function SteelReconPanel({ gapCells = false, canEdit = false, limit
         {tile('Steel received – factory', `${mt(r.boughtFactoryKg)} MT`, `receipts in the same period · difference ${mt(r.boughtTallyKg - r.boughtFactoryKg)} MT`, Math.abs(r.boughtTallyKg - r.boughtFactoryKg) > r.boughtFactoryKg * 0.01 ? 'text-amber-700' : '')}
       </div>
       <div className="flex flex-wrap gap-1 text-xs">
-        {(Object.keys(STEEL_GAP) as SteelGapKind[]).map((k) => (
+        {(Object.keys(STEEL_GAP) as SteelGapKind[]).filter((k) => k !== 'CONSUMPTION_NOT_BOOKED').map((k) => (
           <span key={k} className={`rounded border px-2 py-1 ${r.byKind[k].count ? (k === 'UNEXPLAINED' && r.escalate ? 'border-red-300 bg-red-50 text-red-800' : 'border-amber-300 bg-amber-50 text-amber-900') : 'border-slate-200 bg-white text-slate-600'}`}>
             <b>{STEEL_GAP[k].letter}.</b> {STEEL_GAP[k].label}: {r.byKind[k].count} line(s), {r.byKind[k].effectKg > 0 ? '+' : ''}{mt(r.byKind[k].effectKg)} MT, {rs(r.byKind[k].valueRs)} · owner {k === 'UNEXPLAINED' && r.escalate ? 'Puja (escalated)' : STEEL_GAP[k].owner}
           </span>
@@ -75,7 +75,7 @@ export async function SteelReconPanel({ gapCells = false, canEdit = false, limit
         {lines.length > limit && <p className="p-2 text-xs text-slate-500">Showing the {limit} largest of {lines.length} lines – the full list is on Accounts → Tally entries &amp; gaps.</p>}
       </div>
       <p className="text-[11px] text-slate-500">
-        Period {dmy(r.from)} to {dmy(r.to)}. Factory stock = RM steel in the factory now (uncut bars free and on orders + offcuts); Tally = stock summary (T13) on its last date, RM steel items. Receipts are matched to Tally purchase vouchers by invoice no., else same party (party map) + kg within the recon tolerance within {r.matched.length ? 'the PO wait days' : 'the PO wait days'}. {r.matched.length} receipt(s) matched.
+        Period {dmy(r.from)} to {dmy(r.to)}. Tally books only purchases, sales and scrap sales, so every form of our steel is still Tally stock until sold. Factory = all steel not yet sold: store, received uncut, cut pieces, fabricated not dispatched, scrap yard, at galvanisers / job workers (finished galvanised pieces are counted at their weight incl. zinc). Tally = stock summary (T13) on its last date, steel items. Receipts are matched to Tally purchase vouchers by invoice no., else same party (party map) + kg within the recon tolerance within {r.matched.length ? 'the PO wait days' : 'the PO wait days'}. {r.matched.length} receipt(s) matched.
       </p>
     </div>
   );

@@ -12,6 +12,8 @@ import { galvOverview } from '@/modules/registers/server/galvLots';
 import { partyResolver } from '@/modules/accounts/server/partyMap';
 import { rmItemTest } from '@/modules/fix/server/itemMap';
 import { fixStates } from '@/modules/fix/server/records';
+import { stockCheckView } from '@/modules/satya/server/stockCheck';
+import { STOCK_GROUP_LABEL, type StockGroup } from '@/lib/satya/stockCheck';
 import { reconSettings } from './reconcile';
 import { tallyHref } from './tally';
 import { tallyFreshness } from './tallyFreshness';
@@ -73,20 +75,13 @@ export const steelReconView = cache(async (): Promise<SteelRecon> => {
     partyResolver(),
   ]);
 
-  // Factory RM steel now.
-  const parts = new Map<string, number>();
-  for (const r of summary?.rows ?? []) if (RM_GROUPS.has(r.group)) parts.set(r.group, (parts.get(r.group) ?? 0) + (r.kg ?? 0));
-  // Our steel lying with job workers is our stock too (Puja 06-12-2026): galvanisers' black due + outside challans.
-  const [galv, outLines] = await Promise.all([
-    galvOverview(false).catch(() => null),
-    prisma.outsideChallanLine.findMany({ select: { weightKg: true, challan: { select: { direction: true } } } }).catch(() => []),
-  ]);
-  const galvDue = (galv?.balances ?? []).reduce((t, b) => t + Math.max(0, b.blackDueKg), 0);
-  const outDue = Math.max(0, outLines.reduce((t, l) => t + (l.challan.direction === 'OUT' ? 1 : -1) * (l.weightKg ? Number(l.weightKg) : 0), 0));
-  if (galvDue) parts.set('AT_GALV', galvDue);
-  if (outDue) parts.set('AT_JOBWORK', outDue);
-  const factoryParts = [...parts].map(([g, kg]) => ({ label: GROUP_LABEL[g] ?? g, kg: Math.round(kg) }));
-  const factoryKg = [...parts.values()].reduce((t, k) => t + k, 0);
+  // Factory side = all our steel not yet sold (Puja 06-12-2026: Tally books only purchase, sale and scrap sale – the
+  // rest is all stock): store, received uncut, cut pieces, fabricated not dispatched, scrap yard, at galvanisers / job
+  // workers. Same figures as the Stock check and Management Review "Steel stock now".
+  void summary;
+  const chk = await stockCheckView();
+  const factoryParts = (Object.keys(STOCK_GROUP_LABEL) as StockGroup[]).filter((g) => chk.summary.groups[g].kg > 0).map((g) => ({ label: STOCK_GROUP_LABEL[g], kg: Math.round(chk.summary.groups[g].kg) }));
+  const factoryKg = chk.summary.totalKg;
 
   // Factory receipts (accepted lots).
   const kgpm = new Map((await prisma.sectionMaster.findMany({ select: { sectionKey: true, kgPerM: true } })).map((s) => [s.sectionKey, Number(s.kgPerM)]));
@@ -173,8 +168,9 @@ export const steelReconView = cache(async (): Promise<SteelRecon> => {
     receipts,
     purchases,
     payments,
-    cutByMonth,
-    tallyConsumedByMonth,
+    // Tally books no production / consumption: no consumption line (Puja 06-12-2026).
+    cutByMonth: [] as MonthKg[],
+    tallyConsumedByMonth: [] as MonthKg[],
     dispatch,
     scrap,
     partyOf: (n) => resolve(n),

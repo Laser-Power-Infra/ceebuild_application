@@ -141,6 +141,13 @@ export async function physicalCountForm(fd: FormData) {
     return recordPhysicalCount(id(i.stockId), Number(i.foundQty), u);
   });
 }
+/** Stock check (Puja 06-12-2026): count of a row of any physical group (store / received uncut / cut pieces). */
+export async function stockCountForm(fd: FormData) {
+  await run(fd, rolesWith('stock.edit'), async (u, i) => {
+    const { recordStockCount } = await import('@/modules/satya/server/stockCheck');
+    return recordStockCount(String(i.key ?? ''), Number(i.foundQty), u);
+  });
+}
 export async function addFoundStockForm(fd: FormData) {
   await run(fd, rolesWith('stock.edit'), async (u, i) => {
     const { addFoundStock } = await import('@/modules/satya/server/physicalStock');

@@ -14,7 +14,9 @@ import { getNotifySettings } from '@/modules/vendor/server/master';
 import { savePurchaseEntryForm } from '@/app/actions/stores';
 import { orderIndentStatus } from '@/modules/drawingmap/server/validation';
 import { cutWaiting, entryLines, orderStageProgress, sectionShare, stageCards, unmappedCount, stageSummary } from '@/modules/production/server/dailyPlan';
-import { addFactoryPersonForm, addFoundStockForm, importFoundStockForm, physicalCountForm, saveStageEntryForm, setDutiesForm, stockOutForm } from '@/app/actions/stores';
+import { addFactoryPersonForm, addFoundStockForm, importFoundStockForm, physicalCountForm, saveStageEntryForm, setDutiesForm, stockCountForm, stockOutForm } from '@/app/actions/stores';
+import { stockCheckView } from '@/modules/satya/server/stockCheck';
+import { STOCK_GROUP_LABEL, isPhysical, isStale, type StockGroup } from '@/lib/satya/stockCheck';
 import { factoryPeople, missingEntries, whoEnteredWhat } from '@/modules/satya/server/access';
 import { getJobCard, machineTiles } from '@/modules/factory/server/maintenance';
 import { generateMaintCardForm, machineProblemForm, maintLineForm, maintPhotoForm } from '@/app/actions/stores';
@@ -75,6 +77,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   const home = sp.home === 'audit' ? 'audit' : sp.home === 'maint' ? 'maint' : sp.home === 'people' ? 'people' : sp.home === 'summary' ? 'summary' : sp.home === 'stock' ? 'stock' : sp.home === 'indent' ? 'indent' : sp.home === 'purchase' || sp.tab ? 'purchase' : 'production'; // user 04-12-2026: Production entry is function 1
   const stockTab = sp.stage === 'found' || sp.stage === 'out' || sp.stage === 'used' ? sp.stage : 'count';
   const [phys, hoOrders] = home === 'stock' || home === 'summary' ? await Promise.all([physicalStockView().catch(() => null), hoOrderList().catch(() => [])] as const) : ([null, []] as const);
+  // Stock check over everything Management Review counts (Puja 06-12-2026).
+  const chk = (home === 'stock' && (sp.stage ?? 'count') === 'count') || home === 'summary' ? await stockCheckView().catch(() => null) : null;
   const stage = STAGES.find((x) => x.key === sp.stage) ?? STAGES[0];
   const stageLines = home === 'production' ? await entryLines({ operations: stage.ops }).catch(() => []) : [];
   const rLog = home === 'purchase' && sp.tab === 'history' ? await (await import('@/modules/stores/server/inward')).receiptLog().catch(() => []) : [];
@@ -516,38 +520,56 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
         <>
           <div className="tabs cb-pagetabs" style={{ marginBottom: 12 }}>
             <Link href="/purchase">{tr(lang, 'Stock boxes', 'स्टॉक बॉक्स')}</Link>
-            <Link aria-selected={stockTab === 'count'} href="/receive?home=stock">{tr(lang, `Physical check (opening ${OPENING_STOCK_DATE.split('-').reverse().join('-')})`, 'फिज़िकल जाँच')} ({phys.gapRows})</Link>
+            <Link aria-selected={stockTab === 'count'} href="/receive?home=stock">{tr(lang, `Physical check (opening ${OPENING_STOCK_DATE.split('-').reverse().join('-')})`, 'फिज़िकल जाँच')} ({chk?.summary.gapRows ?? phys.gapRows})</Link>
             <Link aria-selected={stockTab === 'found'} href="/receive?home=stock&stage=found">{tr(lang, 'Add found stock', 'मिला हुआ स्टॉक जोड़ें')}</Link>
             <Link aria-selected={stockTab === 'out'} href="/receive?home=stock&stage=out">{tr(lang, 'Scrap / not available', 'स्क्रैप / नहीं मिला')}</Link>
             <Link aria-selected={stockTab === 'used'} href="/receive?home=stock&stage=used">{tr(lang, 'Bars used by entries', 'एंट्री में लगे बार')}</Link>
           </div>
-          {stockTab === 'count' && (
-            <Card title={`${tr(lang, 'Book stock vs physical', 'बुक बनाम फिज़िकल')} · ${tr(lang, 'gap', 'अंतर')} ${phys.gapRows} ${tr(lang, 'rows', 'लाइन')} / ${phys.gapPcs} ${tr(lang, 'pcs', 'पीस')}`} icon="stock">
-              <Tbl
-                head={[tr(lang, 'Section', 'सेक्शन'), tr(lang, 'Length', 'लंबाई'), tr(lang, 'Cut / uncut', 'कटा / बिना कटा'), tr(lang, 'Book pcs', 'बुक पीस'), tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Physical', 'फिज़िकल')]}
-                rows={phys.rows.map((r) => [
-                  r.section,
-                  r.lengthMm,
-                  r.kind === 'CUT' ? tr(lang, 'Cut', 'कटा') : tr(lang, 'Uncut', 'बिना कटा'),
-                  r.bookQty,
-                  r.assignedTo ? <span key="a">{r.assignedTo} <Link className="lnk small" href={`/stock/assign?id=${r.id}`}>{tr(lang, 'Reassign', 'दूसरे ऑर्डर पर')}</Link></span> : <Link key="a" className="lnk small" href={`/stock/assign?id=${r.id}`}>{tr(lang, 'Assign', 'ऑर्डर पर दें')}</Link>,
-                  r.outPending ? (
-                    <Chip key="x" s="amber">{tr(lang, 'With HO for approval', 'HO के पास')}</Chip>
-                  ) : r.verified ? (
-                    <Chip key="x" s="green">{tr(lang, 'Verified', 'जाँचा')}</Chip>
-                  ) : (
-                    <form key="x" action={physicalCountForm} className="flex gap-1">
-                      <input type="hidden" name="_back" value="/receive?home=stock" />
-                      <input type="hidden" name="stockId" value={r.id} />
-                      <input name="foundQty" type="number" min={0} max={r.bookQty} required placeholder={tr(lang, 'found pcs', 'मिले पीस')} className={`${field} w-24`} />
-                      <button className={btn}>OK</button>
-                    </form>
-                  ),
-                ])}
-                empty={tr(lang, 'No stock rows.', 'कोई स्टॉक नहीं।')}
-              />
-              <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Opening stock as on 28-11 (app stock; ERP stock is not shown here). Enter the pieces physically found; the gap stays until you do. Fewer found = sent to Head Office as not physically available – nothing is deleted here.', '28-11 का ओपनिंग स्टॉक। मिले हुए पीस भरें; कम मिले तो HO के पास जाएगा – यहाँ कुछ डिलीट नहीं होता।')}</p>
-            </Card>
+          {stockTab === 'count' && chk && (
+            <>
+              <Card title={`${tr(lang, 'Stock check – everything we hold', 'स्टॉक जाँच – सारा माल')} · ${(chk.summary.totalKg / 1000).toLocaleString('en-IN', { maximumFractionDigits: 1 })} MT`} icon="stock">
+                <p className="small" style={{ margin: 0 }}>
+                  {tr(lang, 'Physically verified', 'जाँचा हुआ')} <b>{(chk.summary.verifiedKg / 1000).toLocaleString('en-IN', { maximumFractionDigits: 1 })} MT ({chk.summary.verifiedPct ?? 0}%)</b> {tr(lang, 'of', 'में से')} {(chk.summary.physicalKg / 1000).toLocaleString('en-IN', { maximumFractionDigits: 1 })} MT {tr(lang, 'countable', 'गिनने लायक')} · {tr(lang, 'last count', 'आखिरी गिनती')} {chk.summary.lastCount ? chk.summary.lastCount.split('-').reverse().join('-') : tr(lang, 'none yet', 'अभी नहीं')} · {tr(lang, 'gap', 'अंतर')} {chk.summary.gapRows} {tr(lang, 'rows', 'लाइन')} / {chk.summary.gapPcs} pcs
+                  {chk.summary.staleRows > 0 && <span style={{ color: '#b45309' }}> · {chk.summary.staleRows} {tr(lang, 'row(s) not counted for over 30 days', 'लाइन 30 दिन से नहीं गिनी')}</span>}
+                </p>
+              </Card>
+              {(Object.keys(STOCK_GROUP_LABEL) as StockGroup[]).map((g) => {
+                const rs = chk.rows.filter((r) => r.group === g);
+                const gs = chk.summary.groups[g];
+                return (
+                  <Card key={g} title={`${STOCK_GROUP_LABEL[g]} · ${gs.pcs} pcs · ${Math.round(gs.kg).toLocaleString('en-IN')} kg${isPhysical(g) ? ` · ${tr(lang, 'verified', 'जाँचा')} ${Math.round(gs.verifiedKg).toLocaleString('en-IN')} kg` : ''}`} icon="stock">
+                    <Tbl
+                      head={[tr(lang, 'Section', 'सेक्शन'), tr(lang, 'Length', 'लंबाई'), 'Pcs', 'Kg', tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Where', 'कहाँ'), tr(lang, 'Note', 'नोट'), isPhysical(g) ? tr(lang, 'Physical', 'फिज़िकल') : tr(lang, 'How counted', 'कैसे गिना')]}
+                      rows={rs.map((r) => [
+                        r.section,
+                        r.lengthMm ?? '',
+                        r.pcs || '',
+                        Math.round(r.kg).toLocaleString('en-IN'),
+                        r.group === 'STORE' && r.storeId ? (r.assignedLabel ? <span key="a">{r.assignedLabel} <Link className="lnk small" href={`/stock/assign?id=${r.storeId}`}>{tr(lang, 'Reassign', 'दूसरे ऑर्डर पर')}</Link></span> : <Link key="a" className="lnk small" href={`/stock/assign?id=${r.storeId}`}>{tr(lang, 'Assign', 'ऑर्डर पर दें')}</Link>) : (r.onOrder ?? ''),
+                        r.location ?? '',
+                        <span key="n" style={isStale(r, chk.today) ? { color: '#b45309' } : undefined}>{[r.note, isStale(r, chk.today) && tr(lang, 'not counted for over 30 days', '30 दिन से नहीं गिना')].filter(Boolean).join(' · ')}</span>,
+                        !isPhysical(g) ? (
+                          <span key="x" className="small muted">{g === 'AT_PARTY' ? tr(lang, 'Challan balance – confirm with the party statement', 'चालान बैलेंस') : g === 'SCRAP' ? tr(lang, 'Scrap entries − sales', 'स्क्रैप एंट्री − बिक्री') : tr(lang, 'From production entries', 'प्रोडक्शन एंट्री से')}</span>
+                        ) : r.pendingOut ? (
+                          <Chip key="x" s="amber">{tr(lang, 'Short – with Head Office', 'कम – HO के पास')}</Chip>
+                        ) : r.verified ? (
+                          <Chip key="x" s="green">{tr(lang, 'Verified', 'जाँचा')}</Chip>
+                        ) : (
+                          <form key="x" action={stockCountForm} className="flex gap-1">
+                            <input type="hidden" name="_back" value="/receive?home=stock" />
+                            <input type="hidden" name="key" value={r.key} />
+                            <input name="foundQty" type="number" min={0} max={r.pcs} required placeholder={tr(lang, 'found pcs', 'मिले पीस')} className={`${field} w-24`} />
+                            <button className={btn}>OK</button>
+                          </form>
+                        ),
+                      ])}
+                      empty={tr(lang, 'Nothing in this group.', 'इसमें कुछ नहीं।')}
+                    />
+                  </Card>
+                );
+              })}
+              <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Tally books only purchases, sales and scrap sales – everything here is still steel stock in Tally until it is sold. Enter the pieces physically found; the gap stays until you do. Fewer found = sent to Head Office as not physically available (also when the row is on an order) – nothing is deleted here. Steel at galvanisers / job workers comes from the challan balance; fabricated pieces and the scrap yard from the entries.', 'Tally में सिर्फ़ खरीद, बिक्री और स्क्रैप बिक्री; बाकी सब स्टॉक है। मिले हुए पीस भरें; कम मिले तो HO के पास जाएगा।')}</p>
+            </>
           )}
           {stockTab === 'used' && (
             <Card title={tr(lang, 'Bars / offcuts used by cutting entries since 01-12 (opening stock 27-11)', '01-12 से कटिंग में लगे बार')} icon="stock">

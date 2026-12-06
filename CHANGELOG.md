@@ -2,6 +2,13 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-06 – Stock check over all stock; Steel stock now on Management Review; Tally books no production
+
+- **Factory entry > Stock > Physical check** is now a stock check over everything we hold, one table per group with pcs and kg: store bars and offcuts, received steel on orders not yet cut, loose cut pieces (counted physically – "found pcs" + OK), fabricated pieces not dispatched and the scrap yard (from entries), steel at galvanisers / job workers (challan balance – confirm with the party's statement). Short counts: store rows and cut pieces go to Head Office as "not physically available" (also on an order); received lots stay in the gap "short N pcs – Head Office to decide". Rows not counted for over 30 days are amber.
+- **Management Review "Steel stock now"**: total MT, "physically verified X MT (Y %) of Z MT countable · last count <date>", split by group (amber when old rows are uncounted).
+- **Tally rule (Puja 06-12-2026):** Tally books only purchases, sales and scrap sales – all other steel is still stock in Tally. The Tally vs factory check now compares Tally stock with all steel not yet sold (same figures as the stock check); the "consumption not booked in Tally" line (c) is gone.
+- Test: count a received lot short → stays in the gap; Management Review shows the verified share and the group split; Tally vs factory "Factory stock" tile lists the same groups.
+
 ## 2026-12-06 – Physical count on assigned rows, PO no. + party instead of IND codes, party names auto-apply, Fix framework (base)
 
 - **Physical check flaw fixed** (Factory entry > Stock > Book stock vs physical): a short count on a row assigned to an order now also raises "Wrong stock – not physically available" to Head Office, flagged "On order PO <no.> · <party>". The row stays in the gap count until Admin approves. On approval the bars leave the stock, the order's reservation of them is released and the order's plan is re-run.

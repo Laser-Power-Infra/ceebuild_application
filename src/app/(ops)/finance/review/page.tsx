@@ -1,4 +1,5 @@
 import { SteelReconPanel } from '@/modules/finance/ui/SteelReconPanel';
+import { StockNowPanel } from '@/modules/finance/ui/StockNowPanel';
 import { pageRequires } from '@/lib/useCanEdit';
 import { TallyFreshLine } from '@/modules/finance/ui/TallyFreshLine';
 import { backwardProfit } from '@/modules/finance/server/backwardProfit';
@@ -62,7 +63,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
           {tile('Sales not mapped to an order', `₹${lakh(r.unmatchedSales.amount)} L`, `${r.unmatchedSales.count} line(s)`, r.unmatchedSales.count ? 'text-amber-700' : '')}
         </div>
         {/* Puja 06-12-2026: Tally is the book figure; the difference from the factory stock is shown as gap lines. */}
-        <h2 className="mt-2 text-base font-bold">Steel stock now and steel bought – Tally (book) vs factory</h2>
+        <h2 className="mt-2 text-base font-bold">Steel stock now</h2>
+        <StockNowPanel />
+        <h2 className="mt-2 text-base font-bold">Tally (book) vs factory – steel stock and steel bought</h2>
         <SteelReconPanel limit={30} />
         <div className="rounded bg-amber-50 p-2 text-xs text-amber-900">
           EBITDA (operating) = revenue − material consumed − galvanising / zinc − job work − consumables − contractor labour. <b>Before fixed overheads</b> (salaries, power, rent, admin, interest) – the Tally P&amp;L is not loaded into the app. ₹ in lakh, kg in MT.

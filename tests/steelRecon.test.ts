@@ -45,15 +45,13 @@ test('b, c, d, e lines and the unexplained rest with escalation above the settin
   const r = steelRecon(base({
     tally: { asOn: '2026-11-30', kg: 120000, lastDataDate: '2026-11-30' },
     purchases: [tp('z', 'INV-1', 4000)],
-    cutByMonth: [{ month: '2026-11', kg: 9000 }],
-    tallyConsumedByMonth: [{ month: '2026-11', kg: 6000 }],
     dispatch: [{ doc: 'Invoice CB/1', date: '2026-11-15', party: 'Laser', appKg: 2000, tallyKg: 0, href: '/o' }],
     scrap: [{ doc: 'Scrap sale S1', date: '2026-11-18', party: 'Buyer', appKg: 500, tallyKg: 0, href: '/s' }],
   }));
   const kinds = r.lines.map((l) => l.kind);
-  for (const k of ['TALLY_NOT_IN_FACTORY', 'CONSUMPTION_NOT_BOOKED', 'DISPATCH_DIFF', 'SCRAP_DIFF', 'UNEXPLAINED']) assert.ok(kinds.includes(k as never), k);
-  // diff 20000 = 4000 + 3000 + 2000 + 500 + 10500 unexplained
-  assert.equal(r.unexplainedKg, 10500);
+  for (const k of ['TALLY_NOT_IN_FACTORY', 'DISPATCH_DIFF', 'SCRAP_DIFF', 'UNEXPLAINED']) assert.ok(kinds.includes(k as never), k);
+  // diff 20000 = 4000 + 2000 + 500 + 13500 unexplained (Tally books no consumption – no c line)
+  assert.equal(r.unexplainedKg, 13500);
   assert.equal(r.escalate, true);
   assert.equal(r.lines.find((l) => l.kind === 'UNEXPLAINED')!.owner, 'Puja (escalated)');
 });
