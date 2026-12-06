@@ -10,7 +10,8 @@ import { getGeminiModel, parseGeminiAnswer } from '@/lib/gemini';
 import { recentCeebuildThreads, type MailThread } from '@/lib/mailDb';
 import { missedMails, missedMailsText, type MissedMail } from '@/lib/mailCoverage';
 import { countsAsFail } from '@/lib/po/threadHandled';
-import { nextDocketNumber, isUniqueViolation } from '@/lib/docketNumber';
+import { lockDocketNumbers, nextDocketNumber, isUniqueViolation } from '@/lib/docketNumber';
+import { differentEnquiryNo } from '@/lib/enquiry/offerQueue';
 import { autoCostEnquiry, itemKey } from './autoCost';
 import { detectFinish } from '@/lib/finish';
 import { classifyMail, enquiryCandidate, enquiryNoKey, MAIL_CLASSES, partyKey, type MailClass } from '@/lib/enquiry/classify';
@@ -425,7 +426,13 @@ async function ingestEnquiryThread(p: N8nEnquiryPayload, ref: string) {
   const extracted = e as unknown as Prisma.InputJsonValue;
   const common = { ...base, classification: cls, extracted, partyName: str(e.party, 300), enquiryNo: str(e.enquiryNo, 100), dueDate: dateOf(e.dueDate) };
   // An amendment / clarification belongs to its docket (a revised BOQ updates the existing docket, E2).
-  const linkId = cls === 'ENQUIRY' || cls === 'AMENDMENT' || cls === 'CLARIFICATION' ? await existingDocket(e, base.mailDate, base.subject) : null;
+  let linkId = cls === 'ENQUIRY' || cls === 'AMENDMENT' || cls === 'CLARIFICATION' ? await existingDocket(e, base.mailDate, base.subject) : null;
+  // Fix 31 (CEE-000543 on two enquiries): a new ENQUIRY whose enquiry no. differs from the docket's enquiry is a
+  // separate enquiry – it gets its own docket number instead of sharing that docket.
+  if (linkId && cls === 'ENQUIRY') {
+    const onDocket = await prisma.enquiryIntake.findMany({ where: { docketId: linkId, classification: 'ENQUIRY' }, select: { enquiryNo: true } });
+    if (differentEnquiryNo(e.enquiryNo, onDocket.map((x) => x.enquiryNo))) linkId = null;
+  }
   if (cls !== 'ENQUIRY' && !linkId) {
     const row = await prisma.enquiryIntake.create({ data: { ...common, status: 'NOT_ENQUIRY' } });
     return { id: row.id, status: row.status, classification: cls, docketId: null, docketNo: null };
@@ -489,6 +496,8 @@ export async function createDocketForIntake(intakeId: number, byName: string) {
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const out = await prisma.$transaction(async (tx) => {
+        // Fix 31: one allocation at a time (advisory lock until commit); the unique index stays the final check.
+        await lockDocketNumbers(tx);
         const { nextDocketNo } = await nextDocketNumber(tx);
         const d = await tx.dockerPartyName.create({
           data: {

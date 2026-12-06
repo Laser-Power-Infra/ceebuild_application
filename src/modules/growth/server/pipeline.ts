@@ -137,7 +137,7 @@ export async function enquiryPipeline(f: PipelineFilter | string | null) {
   const funnel = pipelineFunnel(rows, laserPatterns, prospects);
   const stages = { ENQUIRY: 0, QUOTED: 0, CONVERTED: 0, LOST: 0, REGRET: 0 } as Record<string, number>;
   for (const r of rows) stages[stageOf(r)]++;
-  const sumRows = rows.map((r) => ({ id: r.id, group: r.group, state: r.state, stage: r.pipe, quoted: !!r.quotedOn, qtyMt: r.qtyMt, value: r.value, vaPct: r.vaPct, lostReason: r.lostReason }));
+  const sumRows = rows.map((r) => ({ id: r.id, group: r.group, state: r.state, stage: r.pipe, quoted: !!r.quotedOn || r.pipe === 'WON', qtyMt: r.qtyMt, value: r.value, vaPct: r.vaPct, lostReason: r.lostReason }));
   return {
     conversion,
     funnel,

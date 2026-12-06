@@ -37,6 +37,25 @@ export async function runEnquiryAutoLostAction(dryRun: unknown) {
   return write(async (user) => (await import('@/modules/enquiry/server/autoLost')).runEnquiryAutoLost({ dryRun: dryRun !== false, by: user.name }), { roles: ADMIN_ROLES });
 }
 
+// Fix 31 (Puja 06-12-2026): approved offers not sent (Send = offer auto-send path; OFFER_AUTO_SEND off = "would send"),
+// one docket = one enquiry (Admin renumbers / marks duplicate), Regret? batch list (Regret / Lost / Keep open).
+export async function sendApprovedOffersAction(docketIds: unknown) {
+  return write(
+    async (user) => (await import('@/modules/enquiry/server/offerQueue')).sendApprovedOffers((Array.isArray(docketIds) ? docketIds : [docketIds]).map((x) => toId(x, 'docket')), user),
+    { roles: ADMIN_ROLES },
+  );
+}
+export async function resolveDocketDuplicateAction(intakeId: unknown, action: unknown) {
+  return write(async (user) => (await import('@/modules/enquiry/server/offerQueue')).resolveDocketDuplicate(toId(intakeId, 'enquiry'), String(action ?? ''), user), { roles: ADMIN_ROLES });
+}
+export async function batchEnquiryDecisionAction(ids: unknown, decision: unknown, reason: unknown, code: unknown) {
+  return write(
+    async (user) =>
+      (await import('@/modules/enquiry/server/offerQueue')).batchEnquiryDecision(Array.isArray(ids) ? ids : [], String(decision ?? ''), String(reason ?? ''), typeof code === 'string' && code ? code : null, user),
+    { roles: ADMIN_ROLES },
+  );
+}
+
 // Enquiry annexure upload + enquiry logged by hand (user 05-12-2026). FormData: `input` (JSON) and `files` (one or more).
 const ANNEX_MAX = 12 * 1024 * 1024;
 async function upFiles(form: FormData) {

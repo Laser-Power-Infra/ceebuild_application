@@ -15,7 +15,7 @@ import { AUTO_LOST_CODE, autoLostDays, autoLostNote, autoLostPicks, type AutoLos
 const sql = Prisma.sql;
 const BY = 'Scheduler (automatic)';
 const ymd = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : null);
-const istToday = () => new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10);
+export const istToday = () => new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10);
 
 /** SQL: the docket `col` has no enquiry closed as Lost / Regret (held offers, BOM checks, manual prices of it). */
 export const DOCKET_NOT_CLOSED = (col: Prisma.Sql) =>
@@ -54,10 +54,8 @@ export interface AutoLostResult {
   picks: (AutoLostPick & { party: string | null; subject: string | null; docketNo: string | null })[];
 }
 
-/** Daily job (and the Admin "run now"): closes every pick; dryRun lists them only. */
-export async function runEnquiryAutoLost(opts: { dryRun?: boolean; by?: string } = {}): Promise<AutoLostResult> {
-  const today = istToday();
-  const { days } = await getAutoLostDays();
+/** Open enquiries as auto-close inputs (shared with the Regret? batch list, fix 31). */
+export async function autoLostInputs() {
   const rows = await prisma.enquiryIntake.findMany({
     where: { outcome: null, status: { in: ['CREATED', 'LINKED', 'BACKLOG'] } },
     select: { id: true, status: true, outcome: true, dueDate: true, mailDate: true, createdAt: true, docketId: true, docketNo: true, partyName: true, subject: true },
@@ -79,11 +77,21 @@ export async function runEnquiryAutoLost(opts: { dryRun?: boolean; by?: string }
   };
   for (const s of sends) seen(s.docketId, s.sentAt ?? s.createdAt);
   for (const s of snaps) seen(s.docketId, s.quotedOn);
-  const picks = autoLostPicks(
-    rows.map((r) => ({ id: r.id, status: r.status, outcome: r.outcome, ordered: !!r.docketId && ordered.has(r.docketId), dueDate: ymd(r.dueDate), receivedOn: ymd(r.mailDate ?? r.createdAt), offerSentOn: r.docketId ? (sentOn.get(r.docketId) ?? null) : null })),
-    today,
-    days,
-  );
+  // "Keep open" chosen in the Regret? list (fix 31, table enquiry_keep_open; none before the migration).
+  const keep = await prisma
+    .$queryRaw<{ intake_id: number; keep_until: Date }[]>(sql`SELECT intake_id, keep_until FROM enquiry_keep_open`)
+    .catch(() => [] as { intake_id: number; keep_until: Date }[]);
+  const keepBy = new Map(keep.map((k) => [Number(k.intake_id), ymd(k.keep_until)]));
+  const inputs = rows.map((r) => ({ id: r.id, status: r.status, outcome: r.outcome, ordered: !!r.docketId && ordered.has(r.docketId), dueDate: ymd(r.dueDate), receivedOn: ymd(r.mailDate ?? r.createdAt), offerSentOn: r.docketId ? (sentOn.get(r.docketId) ?? null) : null, keepOpenUntil: keepBy.get(r.id) ?? null }));
+  return { rows, inputs };
+}
+
+/** Daily job (and the Admin "run now"): closes every pick; dryRun lists them only. */
+export async function runEnquiryAutoLost(opts: { dryRun?: boolean; by?: string } = {}): Promise<AutoLostResult> {
+  const today = istToday();
+  const { days } = await getAutoLostDays();
+  const { rows, inputs } = await autoLostInputs();
+  const picks = autoLostPicks(inputs, today, days);
   const byId = new Map(rows.map((r) => [r.id, r]));
   const out = picks.map((p) => ({ ...p, party: byId.get(p.id)?.partyName ?? null, subject: byId.get(p.id)?.subject ?? null, docketNo: byId.get(p.id)?.docketNo ?? null }));
   if (opts.dryRun) return { date: today, days, dryRun: true, closed: 0, picks: out };

@@ -5,6 +5,11 @@ import { prisma } from '@/lib/prisma';
 import { factoryPeople, missingEntries, peopleUnder } from '@/modules/satya/server/access';
 import type { EntryRight } from '@/lib/factory/entryRights';
 import { Screen, PageHead, Card, Tbl, Chip, Lnk } from '@/components/hub/ui';
+import { can } from '@/lib/auth/permissions';
+import { isAdminRole } from '@/lib/auth/session';
+import { approvedNotSentList } from '@/modules/enquiry/server/offerQueue';
+import { offerAutoSendOn } from '@/modules/offer/server/send';
+import { ApprovedNotSentPanel } from '@/modules/enquiry/ui/OfferQueuePanels';
 
 export const metadata = { title: 'My pending tasks · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -51,9 +56,17 @@ export default async function Page() {
   const requests = user
     ? await prisma.approvalRequest.findMany({ where: { status: 'PENDING', requestedById: { in: [user.id, ...under.userIds] } }, orderBy: { requestedAt: 'desc' }, take: 200, select: { id: true, type: true, summary: true, requestedAt: true, requestedByName: true } }).catch(() => [])
     : [];
+  // Fix 31 (Puja 06-12-2026): approved offers not yet sent to the party, with Send (Admin; auto-send off = "would send").
+  const offerRole = can(user?.role, 'costing.view');
+  const [notSent, autoSendOn] = offerRole ? await Promise.all([approvedNotSentList().catch(() => []), offerAutoSendOn().catch(() => false)]) : [[], false];
   return (
     <Screen>
-      <PageHead eyebrow={tr(lang, 'My pending tasks', 'मेरे बाकी काम')} title={`${user?.name ?? ''} · ${mine.length + requests.length} ${tr(lang, 'pending', 'बाकी')}`} />
+      <PageHead eyebrow={tr(lang, 'My pending tasks', 'मेरे बाकी काम')} title={`${user?.name ?? ''} · ${mine.length + requests.length + notSent.length} ${tr(lang, 'pending', 'बाकी')}`} />
+      {notSent.length > 0 && (
+        <div style={{ marginBottom: 14 }}>
+          <ApprovedNotSentPanel rows={notSent} isAdmin={isAdminRole(user?.role)} autoSendOn={autoSendOn} />
+        </div>
+      )}
       <Card icon="review" title={`${tr(lang, 'Entries to update', 'अपडेट करने वाली एंट्री')} · ${mine.length}`}>
         <Tbl
           head={[tr(lang, 'Task', 'काम'), tr(lang, 'Pending', 'बाकी'), tr(lang, 'What', 'क्या'), '']}

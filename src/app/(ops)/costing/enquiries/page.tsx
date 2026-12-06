@@ -13,6 +13,9 @@ import { EnquiryPipelinePanel } from '@/modules/growth/ui/EnquiryPipelinePanel';
 import { EnquiryDriveButton } from '@/modules/itemMaster/ui/forms';
 import { PIPE_LABEL } from '@/lib/enquiry/summary';
 import { AttachAnnexureButton, LogEnquiryForm } from '@/modules/enquiry/ui/AnnexureForms';
+import { ApprovedNotSentPanel, DocketDuplicatesPanel, RegretBatchPanel } from '@/modules/enquiry/ui/OfferQueuePanels';
+import { approvedNotSentList, docketDuplicateList, regretList } from '@/modules/enquiry/server/offerQueue';
+import { offerAutoSendOn } from '@/modules/offer/server/send';
 
 export const metadata = { title: 'Enquiries · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -30,6 +33,13 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ p
   const rows = pipeline.rows.map((r) => r.row);
   const pipeOf = new Map(pipeline.rows.map((r) => [r.id, r]));
   const isAdmin = isAdminRole(role);
+  // Fix 31 (Puja 06-12-2026): approved offers not sent on top; Admin: same docket on two enquiries, Regret? batch list.
+  const [notSent, dups, regret, autoSendOn] = await Promise.all([
+    approvedNotSentList().catch(() => []),
+    isAdmin ? docketDuplicateList().catch(() => []) : Promise.resolve([]),
+    isAdmin ? regretList().catch(() => ({ days: 30, rows: [] })) : Promise.resolve({ days: 30, rows: [] }),
+    offerAutoSendOn().catch(() => false),
+  ]);
   const open = rows.filter((r) => !r.outcome && !r.ordered && !r.sentOn);
   const late = open.filter((r) => r.daysToDue !== null && r.daysToDue <= 2);
   return (
@@ -42,6 +52,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ p
         </p>
       </div>
       <AiServiceBanner status={ai} />
+      <ApprovedNotSentPanel rows={notSent} isAdmin={isAdmin} autoSendOn={autoSendOn} />
+      {isAdmin && <DocketDuplicatesPanel groups={dups} />}
+      {isAdmin && <RegretBatchPanel rows={regret.rows} days={regret.days} codes={codes} />}
       {/* User 05-12-2026: log an enquiry by hand with its annexure; attach the annexure to any enquiry (items filled from it). */}
       {can(role, 'costing.edit') && <LogEnquiryForm isAdmin={isAdmin} />}
       <EnquiryPipelinePanel data={pipeline} party={party ?? null} money={can(role, 'money.view')} canEdit={can(role, 'costing.edit')} expandLaser={sp.expand === 'laser'} />

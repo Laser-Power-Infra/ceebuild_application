@@ -6,7 +6,7 @@ import { prisma } from '@/lib/prisma';
 import { requireUser, auditUser, pickFields, EDITOR_ROLES, ADMIN_ROLES } from '@/lib/auth/server';
 import { DOCKET_TYPES, isDocketType, normalizeDocketNo } from '@/lib/dockets';
 import { buildDocketWhere, buildItemWhere, docketNoIn } from '@/lib/docketWhere';
-import { AUTO_DOCKET_NO, nextDocketNumber, isUniqueViolation } from '@/lib/docketNumber';
+import { AUTO_DOCKET_NO, lockDocketNumbers, nextDocketNumber, isUniqueViolation } from '@/lib/docketNumber';
 import { detectFinish, isFinish } from '@/lib/finish';
 
 // Fields a client may change through PUT /api/dockets (id, timestamps etc. are never writable).
@@ -196,6 +196,7 @@ export async function POST(req: Request) {
     }
 
     const requestedDocketNo = normalizeDocketNo(typeof docketNoQtnNo === 'string' ? docketNoQtnNo : '');
+    const autoNumbered = !requestedDocketNo || AUTO_DOCKET_NO.test(requestedDocketNo);
 
     // Prepare attachments JSON string
     const attachmentsJson = attachments
@@ -213,8 +214,14 @@ export async function POST(req: Request) {
     // The docket number is unique in the database. If an auto-style number (CEE-NNNNNN, usually the
     // suggestion shown in the form) was taken by someone saving at the same time, the next free number
     // is used instead; a hand-typed number that is taken is rejected.
-    const create = (finalDocketNo: string) =>
+    const create = (wantedDocketNo: string) =>
       prisma.$transaction(async (tx) => {
+        // Fix 31: one allocation at a time (advisory lock until commit); an auto-style number taken meanwhile is
+        // replaced by the next free one inside the same lock. The unique index stays the final check.
+        await lockDocketNumbers(tx);
+        let finalDocketNo = wantedDocketNo;
+        if (autoNumbered && (await tx.dockerPartyName.findUnique({ where: { docketNoQtnNo: finalDocketNo }, select: { id: true } })))
+          finalDocketNo = (await nextDocketNumber(tx)).nextDocketNo;
         const createdDocket = await tx.dockerPartyName.create({
           data: {
             docketNoQtnNo: finalDocketNo,
@@ -272,15 +279,16 @@ export async function POST(req: Request) {
             ...auditUser(user),
           },
         });
-        return createdDocket;
+        return { createdDocket, finalDocketNo };
       });
 
-    let createdDocket: Awaited<ReturnType<typeof create>> | null = null;
+    let createdDocket: Awaited<ReturnType<typeof create>>['createdDocket'] | null = null;
     let finalDocketNo = requestedDocketNo || (await nextDocketNumber()).nextDocketNo;
-    const autoNumbered = !requestedDocketNo || AUTO_DOCKET_NO.test(requestedDocketNo);
     for (let attempt = 0; attempt < 5 && !createdDocket; attempt++) {
       try {
-        createdDocket = await create(finalDocketNo);
+        const made = await create(finalDocketNo);
+        createdDocket = made.createdDocket;
+        finalDocketNo = made.finalDocketNo;
       } catch (err) {
         if (!isUniqueViolation(err)) throw err;
         if (!autoNumbered) {
