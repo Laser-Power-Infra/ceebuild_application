@@ -13,9 +13,10 @@ test('page tabs nest under their menu item; first sub-item = the page itself (Pu
   for (const [h, tabs] of Object.entries(PAGE_TABS)) assert.equal(tabs[0].href, h, `${h} first tab`);
   // Left panel regroup (Puja 06-12-2026): Accounts pages are menu items under their heads; LC / BG tabs nest under it.
   const rail = railLayout(ROLES.accounts.screens, href);
-  const nodes = rail.flatMap((s) => s.entries.flatMap((e) => e.nodes));
-  assert.deepEqual(nodes.map((n) => n.en), ['Bills to clients', 'Money to collect', 'Money to pay', 'Tally checks', 'GST / TDS & statutory', 'Budget', 'How the app works (workflow)']);
-  const pay = nodes.find((n) => n.en === 'Money to pay')!;
+  const nodes = rail.flatMap((s) => s.entries.filter((e) => e.screen === 'money').flatMap((e) => e.nodes));
+  // Puja 06-12-2026: Accounts in 4 groups (the screen button = Accounts dashboard).
+  assert.deepEqual(nodes.map((n) => n.en), ['Billing', 'Collections', 'Payments & bank', 'Tally checks']);
+  const pay = nodes.find((n) => n.en === 'Payments & bank')!;
   assert.ok(pay.kids!.some((k) => k.href === '/accounts/payments'));
   const lc = pay.kids!.find((k) => k.href === '/accounts/lc-bg');
   assert.ok(lc?.tabs && flat(lc.tabs).some((t) => t.href === '/accounts/lc-bg?tab=bills'), 'LC / BG tabs nested one level deeper');

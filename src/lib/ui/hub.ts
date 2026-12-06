@@ -35,7 +35,8 @@ export const SCREENS: Record<HubScreen, { en: string; hi: string; ic: IconKey; h
   assets: { en: 'Assets, maintenance & calibration', hi: 'मशीन, मेंटेनेंस और कैलिब्रेशन', ic: 'card', href: '/assets', match: ['/admin/machines', '/admin/assets', '/factory/maintenance'] },
   // Puja 06-12-2026: Dispatch lives under Factory (no money); billing / the dispatch & billing register under Accounts.
   dispatch: { en: 'Dispatch & documents', hi: 'डिस्पैच और दस्तावेज़', ic: 'dispatch', href: '/execution', match: ['/logistics'] },
-  money: { en: 'Accounts', hi: 'अकाउंट्स', ic: 'money', href: '/accounts/tally', match: ['/finance', '/accounts', '/money', '/billing', '/dispatch'] },
+  // Puja 06-12-2026: the Accounts button opens the Accounts dashboard (top of the Accounts menu).
+  money: { en: 'Accounts', hi: 'अकाउंट्स', ic: 'money', href: '/accounts', match: ['/finance', '/accounts', '/money', '/billing', '/dispatch'] },
   review: { en: 'Business review', hi: 'बिज़नेस समीक्षा', ic: 'review', href: '/review', match: ['/management'] },
   masters: { en: 'Users & masters', hi: 'यूज़र और मास्टर', ic: 'users', href: '/masters', match: ['/admin'] },
   open: { en: 'Open items · data pending', hi: 'बाकी डेटा', ic: 'rules', href: '/open', match: ['/home/pending-inputs'] },
@@ -44,9 +45,9 @@ export const SCREENS: Record<HubScreen, { en: string; hi: string; ic: IconKey; h
   inspection: { en: 'Inspections', hi: 'इंस्पेक्शन', ic: 'qc', href: '/inspection' },
 };
 
-export const ROLES: Record<HubRole, { label: string; screens: HubScreen[]; home: HubScreen }> = {
-  // Puja 06-12-2026: "Open items · data pending" is Management's only.
-  admin: { label: 'Admin', screens: ['home', 'enquiry', 'order', 'receive', 'purchase', 'plan', 'quality', 'inspection', 'assets', 'dispatch', 'money', 'review', 'masters', 'rules'], home: 'home' },
+export const ROLES: Record<HubRole, { label: string; screens: HubScreen[]; home: HubScreen; /** Short main menu; the other screens under "More (view only)" (Puja 06-12-2026). */ main?: HubScreen[] }> = {
+  // Puja 06-12-2026: "Open items · data pending" also in Admin's ADMIN block.
+  admin: { label: 'Admin', screens: ['home', 'enquiry', 'order', 'receive', 'purchase', 'plan', 'quality', 'inspection', 'assets', 'dispatch', 'money', 'review', 'masters', 'open', 'rules'], home: 'home' },
   // Seven roles (Puja 06-12-2026): Office = Today · Sales · Orders · Client inspection · Dispatch (Marketing / Execution
   // merged in); purchase pages are the Purchase role's.
   office: { label: 'Office', screens: ['home', 'enquiry', 'order', 'inspection', 'dispatch'], home: 'home' },
@@ -55,14 +56,17 @@ export const ROLES: Record<HubRole, { label: string; screens: HubScreen[]; home:
   // Puja 06-12-2026: Production sees Factory + Quality (QC) (+ Dispatch); QC pages moved out of Factory entry.
   production: { label: 'Factory', screens: ['receive', 'quality', 'inspection', 'dispatch'], home: 'receive' },
   // Puja 06-12-2026: the Accounts tab shows accounts pages only (Tally, billing, payments, receivables).
-  accounts: { label: 'Accounts', screens: ['money'], home: 'money' },
+  // Puja 06-12-2026: starts with Today (My tasks); the Accounts button = the Accounts dashboard.
+  accounts: { label: 'Accounts', screens: ['home', 'money'], home: 'money' },
   // Purchase role (Puja 05-12-2026): the Purchase section only.
   // Puja 06-12-2026: Today (My tasks) + Indents · Purchase orders · Inward follow-up.
   purchase: { label: 'Purchase', screens: ['home', 'purchase'], home: 'purchase' },
   // Six roles (Puja 05-12-2026): each opens on its own work, sees only its own menu; the rest via More (view only).
   // Puja 06-12-2026: management pages grouped first, then every other section with its own information (view; approvals as Admin).
-  management: { label: 'Management', screens: ['home', 'review', 'enquiry', 'order', 'purchase', 'receive', 'plan', 'quality', 'inspection', 'assets', 'dispatch', 'money', 'open'], home: 'home' },
-  qc: { label: 'QC', screens: ['quality', 'inspection'], home: 'quality' },
+  management: { label: 'Management', screens: ['home', 'review', 'enquiry', 'order', 'purchase', 'receive', 'plan', 'quality', 'inspection', 'assets', 'dispatch', 'money', 'open'], home: 'home', main: ['home', 'review', 'open'] },
+  // Puja 06-12-2026: Management keeps about 10 review items (main); every other screen sits under the collapsible
+  // "More (view only)" – Management still opens every page. QC starts with Today (My tasks).
+  qc: { label: 'QC', screens: ['home', 'quality', 'inspection'], home: 'quality' },
 };
 
 /**
@@ -72,6 +76,11 @@ export const ROLES: Record<HubRole, { label: string; screens: HubScreen[]; home:
 export function screenHrefFor(roles: HubRole[], s: HubScreen): string {
   if (s === 'home' && !roles.some((r) => r === 'admin' || r === 'office' || r === 'management')) return '/my-tasks';
   return SCREENS[s].href;
+}
+
+/** Main-menu screens of a login (Management's short list); undefined = every screen in the main menu. */
+export function mainScreensFor(roles: HubRole[]): HubScreen[] | undefined {
+  return roles.length === 1 ? ROLES[roles[0]].main : undefined;
 }
 
 /** App role (users.role) -> shell role. User / Viewer are the office team. */

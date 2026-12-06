@@ -419,7 +419,7 @@ export const PURCHASE_HOME = '/purchase/home';
 export const homeForRole = (role: string | null | undefined): string => {
   const r = roleParts(role)[0] ?? '';
   // Seven roles (Puja 06-12-2026): Office (User / Viewer / the merged Marketing / Execution) and Management open Today.
-  return r === 'Purchase' ? PURCHASE_HOME : r === 'QC' ? '/quality' : r === 'Accounts' ? '/accounts/tally' : r === 'Production' ? PRODUCTION_HOME : '/home';
+  return r === 'Purchase' ? PURCHASE_HOME : r === 'QC' ? '/quality' : r === 'Accounts' ? '/accounts' /* Puja 06-12-2026: Accounts dashboard at the top */ : r === 'Production' ? PRODUCTION_HOME : '/home';
 };
 /** First screen after sign-in ("My work" of the role). */
 export const landingFor = (role: string | null | undefined): string => {

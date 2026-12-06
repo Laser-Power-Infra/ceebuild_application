@@ -45,7 +45,18 @@
   .cb-app .cb-top .cb-menubtn{display:inline-grid;place-items:center}
   .cb-app .cb-shell.rail-closed{grid-template-columns:0 minmax(0,1fr)}
   .cb-app .cb-shell.rail-closed nav.cb-rail{visibility:hidden;padding:0;border:0;overflow:hidden}
+  /* Puja 06-12-2026: hide / show buttons on the panel itself – « on the panel, » tab on the window edge when closed. */
+  .cb-app .cb-rail-hide{display:flex;align-self:flex-end;align-items:center;gap:4px;border:1px solid var(--line);background:var(--surface);color:var(--muted);border-radius:8px;padding:2px 8px;font-size:.74rem;cursor:pointer;margin-bottom:2px}
+  .cb-app .cb-rail-hide:hover{color:var(--fg);background:var(--surface-2)}
+  .cb-app .cb-rail-show{display:grid;place-items:center;position:fixed;left:0;top:50%;transform:translateY(-50%);z-index:40;width:18px;height:56px;border:1px solid var(--line);border-left:0;border-radius:0 9px 9px 0;background:var(--surface);color:var(--muted);cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.12);font-weight:700}
+  .cb-app .cb-rail-show:hover{color:var(--fg);width:22px}
 }
+.cb-app .cb-rail-hide,.cb-app .cb-rail-show{display:none}
+@media (min-width:821px){.cb-app .cb-rail-hide{display:flex}.cb-app .cb-rail-show{display:grid}}
+/* Management: the collapsible "More (view only)" group (Puja 06-12-2026). */
+.cb-app .cb-rail-more{display:flex;flex-direction:column;gap:4px;border-top:1px solid var(--line);margin-top:8px;padding-top:6px}
+.cb-app .cb-rail-more-btn{border:0;background:none;text-align:left;font:inherit;font-size:.8rem;font-weight:700;color:var(--muted);padding:6px 11px;cursor:pointer;border-radius:8px}
+.cb-app .cb-rail-more-btn:hover{background:var(--surface-2);color:var(--fg)}
 .cb-app nav.cb-rail{border-right:1px solid var(--line);background:var(--surface);padding:14px 10px;display:flex;flex-direction:column;gap:4px;position:sticky;top:60px;align-self:start;height:calc(100vh - 60px);overflow:auto}
 .cb-app .cb-navbtn{display:flex;align-items:center;gap:11px;border:0;background:none;padding:10px 11px;border-radius:11px;text-align:left;font-weight:600;font-size:.92rem;color:var(--fg);min-height:48px;text-decoration:none}
 .cb-app .cb-navbtn .ic{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;background:var(--surface-2);color:var(--muted);flex:none}
