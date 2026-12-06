@@ -74,14 +74,14 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
         </Tile>
         <Tile
           label="Raw material on indents (MT)"
-          value={rm ? mtx(rm.issued + rm.draft) : '–'}
+          value={rm ? mtx(rm.issued + rm.draft + rm.legacy) : '–'}
           href="/purchase#pend-ind"
           asOf={today}
           today={today}
-          src={rm ? 'RM indent lines of open indents: issued + draft (legacy shown apart)' : 'Indent lines not loaded'}
-          info={<>Steel on open RM indents: Issued (counts in To order) and Draft (not issued yet). Legacy indents (old closed contracts – record only, never pending) are shown apart, not in the figure. The table it opens lists the same figures by section.</>}
+          src={rm ? 'RM indent lines of all indents: issued + draft + legacy' : 'Indent lines not loaded'}
+          info={<>Steel on every RM indent, by status: Issued (open – counts in To order), Draft (not issued yet) and Legacy (old indents of closed contracts – record only, never pending, never in open indent MT). The table it opens shows the same total by section.</>}
         >
-          {rm && <span className="delta">Issued {mtx(rm.issued)} · Draft {mtx(rm.draft)} · Legacy {mtx(rm.legacy)} (not counted)</span>}
+          {rm && <span className="delta">Issued {mtx(rm.issued)} · Draft {mtx(rm.draft)} · Legacy {mtx(rm.legacy)} (record)</span>}
         </Tile>
         <Tile
           label="Steel rate enquiries"
