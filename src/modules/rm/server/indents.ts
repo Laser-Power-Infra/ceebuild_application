@@ -74,7 +74,7 @@ export async function saveIndent(
   const smallKeys = [...sectionTotals(plan.lines)].filter(([, kg]) => split.splitMinKg > 0 && kg < split.splitMinKg).map(([k]) => k);
   const heldLines = smallKeys.length
     ? await tx.rmIndentLine.findMany({
-        where: { orderedToKind: 'HELD', indent: { status: { not: 'CANCELLED' } }, sectionKey: { in: smallKeys, mode: 'insensitive' } },
+        where: { orderedToKind: 'HELD', indent: { status: { notIn: ['CANCELLED', 'LEGACY'] } }, sectionKey: { in: smallKeys, mode: 'insensitive' } },
         select: { id: true, indentId: true, sectionKey: true, wtKg: true },
       })
     : [];
@@ -534,7 +534,8 @@ const SPEC: TableSpec = {
     kind: txt(sql`(CASE r.kind WHEN 'SUPPLEMENTARY' THEN 'Supplementary' ELSE 'Primary' END)`),
     strategy: txt(sql`(CASE r.strategy WHEN 'STANDARD' THEN '6 m only' ELSE 'Mixed' END)`),
     status: txt(sql`initcap(r.status)`),
-    totalBars: { text: sql`r.total_bars::text`, raw: sql`r.total_bars`, kind: 'number', searchable: false },
+    // Fix 17: a legacy indent without a known bar count shows "–" (never pieces read as bars).
+    totalBars: { text: sql`(CASE WHEN r.status = 'LEGACY' AND r.total_bars = 0 THEN '–' ELSE r.total_bars::text END)`, raw: sql`r.total_bars`, kind: 'number', searchable: false },
     totalMt: { text: sql`round(r.total_wt_kg / 1000, 3)::text`, raw: sql`round(r.total_wt_kg / 1000, 3)::float`, kind: 'number', searchable: false },
     createdAt: { text: sql`to_char(r.created_at, 'YYYY-MM-DD')`, raw: sql`r.created_at`, kind: 'date', searchable: false },
     createdByName: txt(sql`r.created_by_name`),
@@ -542,7 +543,8 @@ const SPEC: TableSpec = {
 };
 
 const AGG = sql`count(*)::int AS total,
-  coalesce(sum(r.total_wt_kg) FILTER (WHERE r.status <> 'CANCELLED'), 0)::float / 1000 AS "totalMt",
+  coalesce(sum(r.total_wt_kg) FILTER (WHERE r.status IN ('DRAFT', 'ISSUED') AND o.cancel_status IS NULL), 0)::float / 1000 AS "totalMt",
+  coalesce(sum(r.total_wt_kg) FILTER (WHERE r.status = 'LEGACY'), 0)::float / 1000 AS "legacyMt",
   coalesce(sum(r.total_wt_kg) FILTER (WHERE r.status = 'ISSUED'), 0)::float / 1000 AS "issuedMt",
   count(*) FILTER (WHERE r.status = 'DRAFT')::int AS drafts`;
 

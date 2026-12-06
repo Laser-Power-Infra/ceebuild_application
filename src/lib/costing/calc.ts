@@ -120,7 +120,7 @@ export const RATE_META: Record<RateKind, { label: string; units: string[]; subje
   BOUGHT_OUT: { label: 'Bought-out item', units: ['Rs/no'], subject: 'Item name (danger board, stay set ...)', perSubject: true },
   BO_MARGIN_PCT: { label: 'Bought-out margin %', units: ['%'], subject: 'DEFAULT', perSubject: false },
   // BOM auto-check tolerances (Puja 01-12-2026): LEN_TOL_MM, WT_TOL_PCT, HIST_WT_PCT, KGM_TOL_PCT, RATE_BAND_PCT, RATE_BAND_MONTHS.
-  BOM_CHECK: { label: 'BOM check tolerance', units: ['mm', '%', 'months'], subject: 'LEN_TOL_MM / WT_TOL_PCT / HIST_WT_PCT / KGM_TOL_PCT / RATE_BAND_PCT / RATE_BAND_MONTHS', perSubject: true },
+  BOM_CHECK: { label: 'BOM check tolerance', units: ['mm', '%', 'months'], subject: 'LEN_TOL_MM / WT_TOL_PCT / HIST_WT_PCT / KGM_TOL_PCT / RATE_BAND_PCT / RATE_BAND_MONTHS / RECEIPT_WT_PCT (RM receipt typed kg vs standard)', perSubject: true },
   // Item 26 (Puja 30-11): theoretical zinc pick-up = surface m²/kg x coating mass x galvaniser efficiency.
   COATING_GSM: { label: 'Coating mass required (zinc pick-up)', units: ['g/m2'], subject: 'DEFAULT (610) or ISO1461|THK<1.5 / ISO1461|THK<=3 / ISO1461|THK<=6 / ISO1461|THK>6', perSubject: true },
   GALV_EFFICIENCY: { label: 'Galvaniser efficiency (actual zinc / theoretical)', units: ['x'], subject: 'DEFAULT (default galvaniser, 1.0) or galvaniser name', perSubject: true },

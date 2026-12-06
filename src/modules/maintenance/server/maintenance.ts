@@ -14,6 +14,7 @@ import { GALV_FILES, runGalvMasters } from './jobGalvMasters';
 import { runTallyHistory } from '@/modules/finance/server/tallyHistoryOrders';
 import { runRoles7 } from './jobRoles7';
 import { JW_LEGACY_FILES, runJwLegacyLoad } from './jobJwLegacy';
+import { runRmFix } from './jobRmFix';
 
 /**
  * Admin maintenance (Puja 06-12-2026: "maintenance page bana do"): pending DB migrations and the legacy data jobs run
@@ -32,6 +33,7 @@ export const JOBS = {
   GALV_MASTERS: { label: 'Galvanising masters – Solitare / Unique / DC Power / Sinha labour, zinc %, GI transport routes, UIC zinc rate (Satya 01-12-2026)', files: Object.values(GALV_FILES), run: runGalvMasters, tag: 'galv-masters', backup: ['vendor_rate_contracts'] },
   JW_LEGACY: { label: 'Job-work Bill Check legacy records – AD Report gate sheet (OUT / IN-OUT) and server 242 job-work challans (xlsx / csv, either or both), then re-run the legacy match', files: Object.values(JW_LEGACY_FILES), optional: true, run: runJwLegacyLoad, tag: 'jw-legacy', backup: ['jw_legacy_moves', 'fix_records'] },
   TALLY_HISTORY: { label: 'Tally sales ↔ orders: unlink wrong links, create supply-history orders per Tally order ref (Puja sheet 06-12-2026), re-run auto-link', files: [] as string[], run: runTallyHistory, tag: 'tally-history', backup: ['tl_order_links', 'order_ref_aliases'] },
+  RM_FIX_0612: { label: 'RM fixes 06-12-2026: wrong receipt weights -> standard kg (vendor checks re-run without messages, unsent notes rebuilt), legacy indent bars; report of received MT by date, same invoice twice, receipts on Draft indents', files: [] as string[], run: runRmFix, tag: 'rm-fix-0612', backup: ['rm_receipt_lots', 'wa_outbox', 'vendor_notices'] },
   ROLES_7: { label: 'Seven roles: Marketing / Execution logins move to Office (Execution+Purchase -> Office + Purchase)', files: [] as string[], run: runRoles7, tag: 'roles-7', backup: ['users'] },
 } as const;
 export type JobKey = keyof typeof JOBS;
@@ -310,6 +312,24 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
         if (made.length) {
           const del = await c.query('DELETE FROM orders WHERE id = ANY($1)', [made]);
           done.push(`${del.rowCount} supply-history orders deleted`);
+        }
+      }
+      // RM fixes: lot weights, legacy bars / bar lengths and indent bar totals back from the run's copy.
+      if (r.job === 'RM_FIX_0612') {
+        const bl = bk('rm_receipt_lots');
+        if (bl) {
+          const w = await c.query(`UPDATE rm_receipt_lots x SET wt_kg = b.wt_kg FROM ${bl} b WHERE x.id = b.id AND x.wt_kg IS DISTINCT FROM b.wt_kg`);
+          done.push(`${w.rowCount} receipt lot weights restored (vendor checks: press Re-check on the receipt)`);
+        }
+        const bil = bk('rm_indent_lines');
+        if (bil) {
+          const w = await c.query(`UPDATE rm_indent_lines x SET bars = b.bars, bar_length_mm = b.bar_length_mm FROM ${bil} b JOIN rm_indents i ON i.id = b.indent_id AND i.status = 'LEGACY' WHERE x.id = b.id AND (x.bars IS DISTINCT FROM b.bars OR x.bar_length_mm IS DISTINCT FROM b.bar_length_mm)`);
+          done.push(`${w.rowCount} legacy indent lines restored`);
+        }
+        const bi = bk('rm_indents');
+        if (bi) {
+          const w = await c.query(`UPDATE rm_indents x SET total_bars = b.total_bars FROM ${bi} b WHERE x.id = b.id AND x.status = 'LEGACY' AND x.total_bars IS DISTINCT FROM b.total_bars`);
+          done.push(`${w.rowCount} legacy indent bar totals restored`);
         }
       }
       // Seven roles: logins get their old role back from the run's copy (sessions renewed).

@@ -182,7 +182,10 @@ export interface IndentRow {
 }
 
 export interface IndentsMeta {
+  /** Open indents only: Draft + Issued of live orders (never Legacy / Cancelled – Fix 17, 06-12-2026). */
   totalMt: number;
+  /** Legacy indents (old closed contracts) – record only. */
+  legacyMt?: number;
   issuedMt: number;
   drafts: number;
 }

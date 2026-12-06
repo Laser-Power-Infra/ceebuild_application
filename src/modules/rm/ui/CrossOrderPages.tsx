@@ -10,7 +10,7 @@ const poLink = <R extends { orderId: number; poNumber: string }>(r: R) => (
     {r.poNumber}
   </a>
 );
-const STATUS_TONE: Record<string, Tone> = { Draft: 'amber', Issued: 'green', Cancelled: 'slate' };
+const STATUS_TONE: Record<string, Tone> = { Draft: 'amber', Issued: 'green', Cancelled: 'slate', Legacy: 'slate' };
 const LEN_TONE: Record<string, Tone> = { OK: 'green', Short: 'red', 'Over tolerance': 'amber' };
 const DEC_TONE: Record<string, Tone> = { Accepted: 'green', Rejected: 'red', 'Accepted on debit note': 'amber' };
 
@@ -49,7 +49,8 @@ export function IndentsPage() {
             <Kpi label="Indents" value={fmtNum(total, 0)} />
             <Kpi label="Drafts" value={fmtNum(meta?.drafts, 0)} tone={meta?.drafts ? 'amber' : undefined} />
             <Kpi label="Issued MT" value={fmtNum(meta?.issuedMt, 3)} tone="green" />
-            <Kpi label="All open MT" value={fmtNum(meta?.totalMt, 3)} />
+            <Kpi label="All open MT (draft + issued)" value={fmtNum(meta?.totalMt, 3)} />
+            <Kpi label="Legacy MT (record only)" value={fmtNum(meta?.legacyMt, 3)} />
           </div>
         )}
       />

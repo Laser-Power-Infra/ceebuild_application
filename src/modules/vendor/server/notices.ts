@@ -267,7 +267,7 @@ async function forbiddenFor(orderId: number) {
  * failure creates / refreshes the receipt's notice and notifies the vendor immediately (subject to
  * the safety switch). A notice already notified is refreshed but not sent twice.
  */
-export async function checkReceiptAndNotify(receiptId: number, byName: string) {
+export async function checkReceiptAndNotify(receiptId: number, byName: string, opts: { notify?: boolean } = {}) {
   const r = await prisma.rmReceipt.findUnique({ where: { id: receiptId }, include: { lots: { orderBy: { id: 'asc' } } } });
   if (!r) throw new UserError('Receipt not found.');
   const existing = await prisma.vendorNotice.findUnique({ where: { receiptId } });
@@ -336,7 +336,8 @@ export async function checkReceiptAndNotify(receiptId: number, byName: string) {
     return n;
   });
   const already = await prisma.vendorMessage.count({ where: { noticeId: notice.id, kind: 'NOTICE', status: { in: ['SENT', 'PENDING_NOT_CONFIGURED'] } } });
-  const sent = already ? null : await notifyVendor(notice.id, 'NOTICE');
+  // A data correction re-run (opts.notify false) refreshes the notice and the vendor score but never messages the vendor.
+  const sent = already || opts.notify === false ? null : await notifyVendor(notice.id, 'NOTICE');
   return { noticeId: notice.id, items: items.length, sent };
 }
 

@@ -34,7 +34,7 @@ export async function stockMissingRows(lots: SmLot[]): Promise<{ rows: SmRow[]; 
   const today = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
   const [indentLines, receiptLots, history, quotesRaw, ov] = await Promise.all([
     prisma.rmIndentLine.findMany({
-      where: { sectionKey: { in: keys, mode: 'insensitive' }, indent: { orderId: { in: orderIds }, status: { not: 'CANCELLED' } } },
+      where: { sectionKey: { in: keys, mode: 'insensitive' }, indent: { orderId: { in: orderIds }, status: { notIn: ['CANCELLED', 'LEGACY'] } } },
       select: { id: true, sectionKey: true, barLengthMm: true, orderedToName: true, orderRef: true, orderDate: true, deliveryDate: true, wtKg: true, indent: { select: { id: true, orderId: true, indentNo: true, status: true, issuedAt: true, createdAt: true, supplierPromisedDate: true } } },
       orderBy: { id: 'desc' },
     }),
