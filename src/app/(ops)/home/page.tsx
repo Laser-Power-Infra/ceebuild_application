@@ -270,11 +270,11 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
           </DrillTile>
         )}
         {money && (
-          <Tile
+          <DrillTile
             {...t}
             label="Unbilled dispatch"
             value={unb?.summary ? `${unb.summary.lots} lots` : '–'}
-            href="/dispatch/unbilled"
+            drill="/dispatch/unbilled?from=/home"
             asOf={unb?.asOf ?? null}
             src={unb?.summary ? 'Material out (App, gate sheet, Tally) vs Tally invoices / returns' : unb ? 'Tally sales not loaded' : 'Unbilled dispatch not loaded'}
             info={
@@ -286,7 +286,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
           >
             {unb?.summary && <span className="delta">{(unb.summary.kg / 1000).toFixed(1)} MT · {inrShort(unb.summary.value)}{unb.summary.noValue ? ` (+${unb.summary.noValue} without value)` : ''}</span>}
             {unb?.summary && unb.summary.red > 0 && <Chip s="red">{unb.summary.red} to check</Chip>}
-          </Tile>
+          </DrillTile>
         )}
         {appr && (
           <DrillTile
