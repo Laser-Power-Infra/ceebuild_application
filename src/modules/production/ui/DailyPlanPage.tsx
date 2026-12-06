@@ -157,6 +157,7 @@ export function DailyPlanPage({ role }: { role: string }) {
             {t === 'plan' ? 'Plan & cards' : t === 'report' ? 'Machine day report' : `Flags to Puja (${flags.length})`}
           </button>
         ))}
+        <a className="text-sm text-blue-700 underline" href="/factory/machine-plan">Machine plan – next 5 days →</a>
         <a className="text-sm text-blue-700 underline" href="/production/daily">Production Entry →</a>
       </div>
       {msg && <div className={`rounded p-2 text-sm ${msg.tone === 'red' ? 'bg-red-50 text-red-800' : msg.tone === 'amber' ? 'bg-amber-50 text-amber-900' : 'bg-green-50 text-green-800'}`}>{msg.text}</div>}

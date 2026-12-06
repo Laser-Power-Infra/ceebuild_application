@@ -34,7 +34,8 @@ export interface MasterPlan {
   load: LoadResult;
   capacityKgDay: Record<Process, number>;
   capacitySource: Record<Process, string>;
-  bottlenecks: { process: Process; week: string; overKg: number; options: BottleneckOption[] }[];
+  /** kind BACKLOG = overdue orders' balance (week null), WEEK = over capacity in that week. */
+  bottlenecks: { process: Process; week: string | null; kind: 'BACKLOG' | 'WEEK'; overKg: number; options: BottleneckOption[] }[];
   workDaysPerWeek: number;
   pendingInputs: string[];
 }
@@ -128,9 +129,12 @@ export async function masterPlan(): Promise<MasterPlan> {
     workDaysPerWeek: wd,
   };
   const bottlenecks: MasterPlan['bottlenecks'] = [];
+  // Overdue backlog first, raised on its own (never added into this week).
+  for (const p of PROCESSES)
+    if (load.backlog[p] > 0) bottlenecks.push({ process: p, week: null, kind: 'BACKLOG', overKg: load.backlog[p], options: bottleneckOptions(load.backlog[p], cap.kg[p], costs) });
   for (const p of PROCESSES)
     load.cells[p].forEach((c, i) => {
-      if (c.overKg > 0) bottlenecks.push({ process: p, week: load.weeks[i], overKg: c.overKg, options: bottleneckOptions(c.overKg, cap.kg[p], costs) });
+      if (c.overKg > 0) bottlenecks.push({ process: p, week: load.weeks[i], kind: 'WEEK', overKg: c.overKg, options: bottleneckOptions(c.overKg, cap.kg[p], costs) });
     });
   const pending = await prisma.execSetting.findMany({ where: { pendingInput: true, grp: 'Production plan' }, select: { label: true } }).catch(() => []);
   return { rows, load, capacityKgDay: cap.kg, capacitySource: cap.source, bottlenecks, workDaysPerWeek: wd, pendingInputs: pending.map((p) => p.label) };

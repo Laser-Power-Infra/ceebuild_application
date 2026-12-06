@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { deviationPoints, parseLd, proposeRow, submitProblem, type StandardDef } from '../src/lib/orderExec/contractReview';
 import { actualPaymentDays, creditCheck, extensionLetterText, ldExposure, parseDays, proposeCreditLimit, ratingFor, reminderStagesDue } from '../src/lib/orderExec/ldCredit';
 import { bundleTickSummary, chooseVehicle, dispatchInvoiceProblem, masterTripAmount, ownTripProblem, packagesCheck, quoteVsMaster, trackingMail, type VehicleTypeDef } from '../src/lib/orderExec/logistics';
-import { bottleneckOptions, capacityLoad, processShares, sortPlan, weekStart } from '../src/lib/orderExec/capacity';
+import { bottleneckOptions, capacityLoad, daysOfCapacity, isWorkDay, processShares, sortPlan, weekStart } from '../src/lib/orderExec/capacity';
 import { checklistMissing, deliveryFollowUp, indentTiles, vendorRating, categoriesOfVendor } from '../src/lib/orderExec/purchase';
 import { ORDER_DRIVE_FOLDERS, isOutsideEdit, orderFolderName } from '../src/lib/orderExec/driveFolders';
 import { numSetting, pendingItems, settingProblem } from '../src/lib/orderExec/settings';
@@ -168,13 +168,18 @@ test('master plan: priority order, capacity load by process/week, costed bottlen
   assert.equal(shares.PUNCHING, 0.6);
   assert.equal(shares.BENDING, 0.4);
   const cap = { CUTTING: 1000, PUNCHING: 1000, NOTCHING: 1000, BENDING: 100, WELDING: 100 };
+  // Wed 02-12: week 0 has 4 working days left (Wed–Sat), weeks 1–2 six each; spread by working days (4 / 16).
   const r = capacityLoad([{ orderId: 1, po: 'A', client: null, rank: 1, dueDate: '2026-12-14', balanceKg: 12000, shares }], cap, '2026-12-02', 4, 6);
   assert.equal(r.weeks.length, 4);
-  assert.equal(r.cells.CUTTING[0].loadKg, 4000);
+  assert.deepEqual(r.workDays, [4, 6, 6, 6]);
+  assert.equal(r.cells.CUTTING[0].capacityKg, 4000);
+  assert.equal(r.cells.CUTTING[0].loadKg, 3000);
+  assert.equal(r.cells.CUTTING[1].loadKg, 4500);
   assert.equal(r.cells.CUTTING[0].overKg, 0);
-  assert.equal(r.cells.BENDING[0].loadKg, 1600);
-  assert.equal(r.cells.BENDING[0].overKg, 1000);
+  assert.equal(r.cells.BENDING[0].loadKg, 1200);
+  assert.equal(r.cells.BENDING[0].overKg, 800);
   assert.equal(r.cells.CUTTING[3].loadKg, 0);
+  assert.equal(r.backlog.CUTTING, 0);
   const opts = bottleneckOptions(1000, 100, { overtimeHoursDay: 2, overtimeCostHour: 250, shiftHours: 8, extraShiftCost: 3500, outsourceCostKg: 4, workDaysPerWeek: 6 });
   assert.equal(opts.find((o) => o.kind === 'OVERTIME')!.feasible, false);
   assert.equal(opts.find((o) => o.kind === 'EXTRA_SHIFT')!.feasible, false);
@@ -184,6 +189,37 @@ test('master plan: priority order, capacity load by process/week, costed bottlen
   const small = bottleneckOptions(100, 100, { overtimeHoursDay: 2, overtimeCostHour: 250, shiftHours: 8, extraShiftCost: 3500, outsourceCostKg: 4, workDaysPerWeek: 6 });
   assert.equal(small.find((o) => o.cheapest)!.kind, 'OUTSOURCE');
   assert.equal(small.find((o) => o.kind === 'OVERTIME')!.costRs, 2000);
+});
+
+test('master plan: overdue backlog and no due date stay out of this week (Puja 06-12-2026)', () => {
+  const cap = { CUTTING: 5000, PUNCHING: 3000, NOTCHING: 0, BENDING: 1500, WELDING: 1000 };
+  const orders = [
+    { orderId: 1, po: 'LATE', client: null, rank: 1, dueDate: '2026-10-15', balanceKg: 300000, shares: { PUNCHING: 0.5 } },
+    { orderId: 2, po: 'NODATE', client: null, rank: 2, dueDate: null, balanceKg: 20000, shares: {} },
+    { orderId: 3, po: 'NEXT', client: null, rank: 3, dueDate: '2026-12-12', balanceKg: 12000, shares: {} },
+  ];
+  // Thursday 10-12: Thu, Fri, Sat left in week 0.
+  const r = capacityLoad(orders, cap, '2026-12-10', 4, 6);
+  assert.equal(r.workDays[0], 3);
+  assert.equal(r.cells.CUTTING[0].capacityKg, 15000);
+  assert.equal(r.cells.CUTTING[0].loadKg, 12000); // only the order due this week
+  assert.equal(r.cells.CUTTING[0].overKg, 0);
+  assert.equal(r.backlog.CUTTING, 300000);
+  assert.equal(r.backlog.PUNCHING, 150000);
+  assert.equal(r.backlogOrders, 1);
+  assert.equal(r.noDue.CUTTING, 20000);
+  assert.equal(r.noDueOrders, 1);
+  assert.equal(daysOfCapacity(r.backlog.CUTTING, cap.CUTTING), 60);
+  assert.equal(daysOfCapacity(1000, cap.NOTCHING), null);
+  assert.equal(r.perOrder.find((o) => o.orderId === 1)!.bucket, 'BACKLOG');
+  // Sunday 06-12: no working day left this week -> an order due today goes to next week, never a % of 0.
+  const sun = capacityLoad([{ orderId: 4, po: 'TODAY', client: null, rank: 1, dueDate: '2026-12-06', balanceKg: 6000, shares: {} }], cap, '2026-12-06', 3, 6);
+  assert.equal(sun.workDays[0], 0);
+  assert.equal(sun.cells.CUTTING[0].loadKg, 0);
+  assert.equal(sun.cells.CUTTING[1].loadKg, 6000);
+  assert.equal(isWorkDay('2026-12-06', 6), false);
+  assert.equal(isWorkDay('2026-12-05', 6), true);
+  assert.equal(isWorkDay('2026-12-05', 5), false);
 });
 
 test('purchase: indent tiles by section, checklist, vendor rating, follow-up, categories', () => {

@@ -198,6 +198,8 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
     G('Plan & job cards', [
       L('Release cards (daily plan)', '/production/plan', ['Release cards']),
       L('Master production plan', '/planning/master-plan', ['Master Production Plan']),
+      // Puja 06-12-2026: machine-wise daily capacity assessment for the next 5 working days (assessment only).
+      L('Machine plan – next 5 days', '/factory/machine-plan', ['capacity', '5 day plan', 'Capacity assessment', 'Machine-wise plan', 'Daily capacity']),
       L('Machine plan', '/planning/production', ['Machine Plan']),
       L('Section release', '/factory/section-release', ['Part validation', 'Part Validation', 'Part drawings (validation)', 'Drawings (production drawing approval)', 'Drawing validation', 'Production & approved drawings', 'Production & Approved Drawings', 'Bar lengths']),
       L('RM receipt & cutting plan', '/planning/receipt', ['RM Receipt & Cutting Plan']),
