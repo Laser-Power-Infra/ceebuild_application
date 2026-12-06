@@ -105,8 +105,7 @@ export const STAGES: FlowStage[] = [
     ],
     links: [
       { label: 'Drawing & QAP approvals', href: '/planning/approvals' },
-      { label: 'Part drawings (validation)', href: '/factory/drawing-validation' },
-      { label: 'Production & approved drawings', href: '/production/drawings' },
+      { label: 'Section release (part list, bar lengths, both drawings)', href: '/factory/section-release' },
     ],
   },
   {
@@ -124,7 +123,7 @@ export const STAGES: FlowStage[] = [
       { label: 'RM indent', href: '/planning/indent' },
       { label: 'RM purchase plan', href: '/planning/purchase' },
       { label: 'Purchase orders', href: '/purchase/section' },
-      { label: 'Indent lines to approve', href: '/receive?home=indent' },
+      { label: 'Indent lines to approve', href: '/planning/indent/approve' },
     ],
   },
   {
@@ -159,7 +158,7 @@ export const STAGES: FlowStage[] = [
     ],
     links: [
       { label: 'Release cards (daily plan)', href: '/production/plan' },
-      { label: 'Cutting', href: '/receive?home=production&stage=cut' },
+      { label: 'Stage entry (cutting, holing, bending …)', href: '/receive?home=production' },
       { label: 'Production entries list', href: '/production/daily/list' },
       { label: 'Fabrication job work', href: '/production/outside' },
     ],

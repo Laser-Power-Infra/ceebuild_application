@@ -1,4 +1,6 @@
 import Link from 'next/link';
+import { redirect } from 'next/navigation';
+import { legacyStockHref, STOCK_PAGE } from '@/lib/factory/stockFilter';
 import { currentRole } from '@/lib/useCanEdit';
 import { getSessionUser } from '@/lib/auth/server';
 import { sectionTiles } from '@/modules/orderExec/server/purchase';
@@ -6,9 +8,6 @@ import { listIndents } from '@/modules/rm/server/indents';
 import { summaryData } from '@/modules/satya/server/summary';
 import { stockValueByOrder } from '@/modules/satya/server/physicalStock';
 import type { SectionListRow } from '@/modules/satya/types';
-import { storePopupData } from '@/modules/satya/server/storePopups';
-import { StorePopups } from '@/modules/satya/ui/StorePopups';
-import { Msg } from '@/modules/stores/ui/kit';
 import type { StockGroup } from '@/lib/satya/stock';
 import { hubContext } from '@/lib/ui/hubServer';
 import { tr } from '@/lib/ui/hub';
@@ -34,6 +33,11 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ b
   const user = await getSessionUser().catch(() => null);
   const { lang, role: hubRole } = await hubContext(user);
   const prod = hubRole === 'production';
+  // Puja 06-12-2026: the factory stock views (?t=as|un|of|rd|sf, the Factory login's stock tiles) are one Stock page
+  // with filters (/factory/stock); old links land there with the same filter.
+  const sp0 = await searchParams;
+  const legacy = legacyStockHref('/purchase', sp0.t);
+  if (legacy || prod) redirect(legacy ?? STOCK_PAGE);
   const [tiles, indents, sum, sv] = await Promise.all([
     safe(sectionTiles(), []),
     safe(listIndents({ page: 1, pageSize: 25, sort: { key: 'createdAt', dir: 'desc' }, search: '', filters: {} }).then((p) => p.rows), []),
@@ -42,7 +46,6 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ b
   ]);
   const sp = await searchParams;
   const box = sp.box as Box | undefined;
-  const tileKey = sp.t ?? null;
   const rows = sum?.rows ?? [];
   const inBox = (b: Box) => rows.filter((r) => BOX_OF[r.group] === b);
   const kg = (rs: SectionListRow[]) => rs.reduce((t, r) => t + r.kg, 0);
@@ -104,71 +107,6 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ b
     </Card>
   );
 
-  if (prod) {
-    const pop = await storePopupData().catch(() => null);
-    // User 04-12-2026 + Puja's stock screen (01-12): five tiles – kg, pieces, sections; tap opens the list in big text with
-    // one action per row. No money at factory level.
-    const FIVE: { key: string; en: string; hi: string; color: string; groups: StockGroup[] }[] = [
-      // User 04-12-2026 (Stock = main function 2): offcuts, assigned, unassigned, ready, semi-finished (inwards pending is the receipt list).
-      { key: 'of', en: 'Offcuts (cut, no order)', hi: 'ऑफकट (बिना ऑर्डर)', color: '#475569', groups: ['CUT_NOT_ASSIGNED'] },
-      { key: 'as', en: 'Assigned (uncut, on an order)', hi: 'ऑर्डर पर (बिना कटा)', color: '#1d4ed8', groups: ['UNCUT_ASSIGNED'] },
-      { key: 'un', en: 'Unassigned (uncut, free)', hi: 'फ्री (बिना कटा)', color: '#15803d', groups: ['UNCUT_FREE'] },
-      { key: 'rd', en: 'Ready', hi: 'तैयार', color: '#0f766e', groups: ['READY'] },
-      { key: 'sf', en: 'Semi-finished (cut, in process)', hi: 'अधूरा (कटा, काम चालू)', color: '#7e22ce', groups: ['CUT_ASSIGNED', 'FOR_MODIFICATION'] },
-    ];
-    const sel = FIVE.find((f) => f.key === tileKey) ?? null;
-    const of = (f: (typeof FIVE)[number]) => rows.filter((r) => f.groups.includes(r.group));
-    const list = sel ? of(sel).sort((a, b) => a.section.localeCompare(b.section) || (b.lengthMm ?? 0) - (a.lengthMm ?? 0)) : [];
-    const action = (r: SectionListRow) => {
-      const assign = r.key.startsWith('STORE|') && r.sourceId ? <Lnk href={`/stock/assign?id=${r.sourceId}`}>{tr(lang, 'Assign to order', 'ऑर्डर पर दें')}</Lnk> : null;
-      if (r.group === 'UNCUT_FREE') return <span className="flex gap-3">{assign}<Lnk href="/production/plan">{tr(lang, "Add to today's cutting", 'आज की कटिंग में')}</Lnk></span>;
-      if (r.group === 'CUT_NOT_ASSIGNED') return r.scrapRequestId ? <Chip s="amber">{tr(lang, 'Scrap – with Puja', 'स्क्रैप – पूजा जी')}</Chip> : <span className="flex gap-3">{assign}<Lnk href="/receive?home=stock&stage=out">{tr(lang, 'Scrap', 'स्क्रैप')}</Lnk></span>;
-      if (r.divertiblePcs > 0 && r.canGoTo.length) return <Lnk href={`/factory/summary?order=${r.orderId ?? ''}`}>{tr(lang, 'Reassign (Puja approves)', 'दूसरे ऑर्डर पर (पूजा जी)')}</Lnk>;
-      return <span className="muted">{r.status}</span>;
-    };
-    return (
-      <Screen>
-        <PageHead eyebrow={tr(lang, 'Stock', 'स्टॉक')} title={tr(lang, 'What is in the store', 'स्टोर में क्या है')} />
-        <Msg msg={sp.msg} />
-        {pop && <StorePopups sections={pop.sections} lines={pop.lines} back={`/purchase${tileKey ? `?t=${tileKey}` : ''}`} />}
-        <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fill,minmax(180px,1fr))', gap: 10, marginBottom: 14 }}>
-          {FIVE.map((f) => {
-            const rs = of(f);
-            const on = sel?.key === f.key;
-            return (
-              <Link key={f.key} href={on ? '/purchase' : `/purchase?t=${f.key}#stock-list`} className="rounded-xl p-3 text-white" style={{ background: f.color, outline: on ? '3px solid #0f172a' : 'none' }}>
-                <div style={{ fontWeight: 700, fontSize: 15 }}>{tr(lang, f.en, f.hi)}</div>
-                <div style={{ fontSize: 26, fontWeight: 800 }}>{mt(kg(rs))}</div>
-                <div style={{ fontSize: 13, opacity: 0.9 }}>{rs.reduce((t, r) => t + r.pcs, 0).toLocaleString('en-IN')} {tr(lang, 'pcs', 'पीस')} · {new Set(rs.map((r) => r.section)).size} {tr(lang, 'sections', 'सेक्शन')}</div>
-              </Link>
-            );
-          })}
-        </div>
-        {sel ? (
-          <Card id="stock-list" title={`${tr(lang, sel.en, sel.hi)} · ${mt(kg(list))}`} icon="stock" right={<Link className="lnk small" href="/purchase">{tr(lang, 'Close', 'बंद करें')}</Link>}>
-            <div style={{ fontSize: 15 }}>
-              <Tbl
-                head={[tr(lang, 'Section', 'सेक्शन'), tr(lang, 'Length mm', 'लंबाई'), tr(lang, 'Pcs', 'पीस'), 'kg', tr(lang, 'Order · mark', 'ऑर्डर · मार्क'), tr(lang, 'Age (days)', 'दिन'), tr(lang, 'Action', 'काम')]}
-                rows={list.slice(0, 200).map((r) => [
-                  <b key="s">{r.section}</b>,
-                  r.lengthMm != null ? r.lengthMm.toLocaleString('en-IN') : '–',
-                  <b key="p">{r.pcs}</b>,
-                  r.kg.toLocaleString('en-IN', { maximumFractionDigits: 1 }),
-                  r.poNumber ? `${r.poNumber}${r.markNo ? ` · ${r.markNo}` : ''}${r.partCode ? ` · ${r.partCode}` : ''}` : tr(lang, 'free', 'फ्री'),
-                  r.ageDays != null ? <span key="a" style={r.aged ? { color: 'var(--bad)', fontWeight: 700 } : undefined}>{r.ageDays}{r.aged ? ` – ${tr(lang, 'decide', 'फैसला')}` : ''}</span> : '–',
-                  action(r),
-                ])}
-                empty={tr(lang, 'Nothing here.', 'कुछ नहीं।')}
-              />
-            </div>
-            <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'The boxes update themselves from receipts, the cutting plan, production entries and allocations – no separate stock entry. Release, reassign and scrap need Puja’s approval.', 'बॉक्स अपने आप बदलते हैं। रिलीज़, बदली और स्क्रैप पर पूजा जी की मंज़ूरी।')}</p>
-          </Card>
-        ) : (
-          <p className="small muted">{tr(lang, 'Tap a tile to see its list.', 'लिस्ट देखने के लिए टाइल दबाएँ।')}</p>
-        )}
-      </Screen>
-    );
-  }
   return (
     <Screen>
       <PageHead eyebrow="Purchase & stock" title="Indents, offers and stock" action={<span className="flex gap-3"><Link className="lnk small" href="/purchase/section">Purchase section →</Link><Primary href="/planning/indent" icon="purchase">Raise indent</Primary></span>} />

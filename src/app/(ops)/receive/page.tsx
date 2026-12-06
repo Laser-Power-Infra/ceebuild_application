@@ -35,24 +35,18 @@ import { Screen, PageHead, Card, Tbl, Chip, Lnk } from '@/components/hub/ui';
 import { PrintSectionButton } from '@/components/hub/PrintSectionButton';
 import { FOUND_STAGES } from '@/lib/stores/foundStock';
 import { cleanInHandSort, SORT_LABEL, sortInHand } from '@/lib/orders/inHand';
+import { ENTRY_STAGES, pickStage } from '@/lib/factory/stageEntry';
+import { StagePicker } from '@/modules/factory/ui/StagePicker';
 
 export const metadata = { title: 'Factory entry · Ceebuild' };
 export const dynamic = 'force-dynamic';
 
 const ROWS = 8;
 
-/** Stage tabs (Puja spec 04-12 FAC-PRD; user 04-12: entry tab per stage). Inspection / galvanising open their screens. */
-const STAGES: { key: string; en: string; hi: string; ops: string[]; href?: string }[] = [
-  { key: 'cut', en: 'Cutting', hi: 'कटिंग', ops: ['CROPPING', 'SHEARING'] },
-  { key: 'hole', en: 'Holing / punching', hi: 'होल / पंचिंग', ops: ['PUNCHING', 'DRILLING', 'NOTCHING'] },
-  { key: 'bend', en: 'Bending', hi: 'बेंडिंग', ops: ['BENDING'] },
-  { key: 'weld', en: 'Welding / assembly', hi: 'वेल्डिंग', ops: ['WELDING'] },
-  // R108 (Puja 05-12-2026): annealing is done in-house – same lot entry as the other stages.
-  { key: 'anneal', en: 'Annealing', hi: 'एनीलिंग', ops: ['ANNEALING'] },
-  { key: 'mark', en: 'Marking', hi: 'मार्किंग', ops: ['NUMBERING'] },
-  { key: 'fabjw', en: 'Fabrication job work', hi: 'फैब्रिकेशन जॉब वर्क', ops: [], href: '/production/outside' },
-  { key: 'galv', en: 'Galvanising job work', hi: 'गैल्वनाइजिंग जॉब वर्क', ops: [], href: '/factory/galvanising' },
-];
+/** Stage tabs (Puja spec 04-12 FAC-PRD; user 04-12: entry tab per stage). Inspection / galvanising open their screens.
+ * Puja 06-12-2026: one "Stage entry" screen – the stages are a picker (src/lib/factory/stageEntry.ts); Rework is in the
+ * picker and opens its own screen. */
+const STAGES = ENTRY_STAGES.filter((x) => x.key !== 'rework');
 type Tab = 'enter' | 'check' | 'tc' | 'history';
 
 /**
@@ -72,7 +66,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   const edit = can(myRole, 'receipt.edit');
   // Production entries: shop floor only, never at office level (user 05-12-2026).
   const canEntry = can(myRole, 'productionEntry.edit');
-  const canParts = can(myRole, 'parts.validate');
+  const canParts = can(myRole, 'indent.approve');
   const tab: Tab = (['enter', 'check', 'tc', 'history'] as const).includes(sp.tab as Tab) ? (sp.tab as Tab) : 'enter';
   // User 04-12-2026: Satya's first tab = indent approval (draft indents, line by line), then purchase entry.
   const home = sp.home === 'audit' ? 'audit' : sp.home === 'maint' ? 'maint' : sp.home === 'people' ? 'people' : sp.home === 'summary' ? 'summary' : sp.home === 'stock' ? 'stock' : sp.home === 'indent' ? 'indent' : sp.home === 'purchase' || sp.tab ? 'purchase' : 'production'; // user 04-12-2026: Production entry is function 1
@@ -80,7 +74,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   const [phys, hoOrders] = home === 'stock' || home === 'summary' ? await Promise.all([physicalStockView().catch(() => null), hoOrderList().catch(() => [])] as const) : ([null, []] as const);
   // Stock check over everything Management Review counts (Puja 06-12-2026).
   const chk = (home === 'stock' && (sp.stage ?? 'count') === 'count') || home === 'summary' ? await stockCheckView().catch(() => null) : null;
-  const stage = STAGES.find((x) => x.key === sp.stage) ?? STAGES[0];
+  const stage = pickStage(sp.stage);
   const stageLines = home === 'production' ? await entryLines({ operations: stage.ops }).catch(() => []) : [];
   const rLog = home === 'purchase' && sp.tab === 'history' ? await (await import('@/modules/stores/server/inward')).receiptLog().catch(() => []) : [];
   const sCards = home === 'production' ? await stageCards(stage.ops).catch(() => ({ cards: [], machines: [] })) : { cards: [], machines: [] };
@@ -139,8 +133,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   const homeTabs = (
     <>
       <div className="tabs cb-pagetabs" style={{ marginBottom: 8 }}>
-        <Link aria-selected={group === 'production'} href="/receive?home=production">1 · {tr(lang, 'Production entry', 'उत्पादन एंट्री')}</Link>
-        <Link aria-selected={group === 'approve'} href="/receive?home=indent">2 · {tr(lang, 'Approve', 'अप्रूव')} <span className="small">({indents.length})</span></Link>
+        <Link aria-selected={group === 'production'} href="/receive?home=production">1 · {tr(lang, 'Stage entry', 'स्टेज एंट्री')}</Link>
+        {/* Puja 06-12-2026: indent lines are released from HO (Purchase / Office) – not a Factory tab. */}
+        {mgmt && <Link aria-selected={group === 'approve'} href="/receive?home=indent">2 · {tr(lang, 'Approve', 'अप्रूव')} <span className="small">({indents.length})</span></Link>}
         <Link aria-selected={group === 'purchase'} href="/receive?home=purchase">3 · {tr(lang, 'Material in', 'माल आया')} <span className="small">({vendors.reduce((t, v) => t + v.sections.length, 0)})</span></Link>
         <Link aria-selected={group === 'stock'} href="/receive?home=stock">4 · {tr(lang, 'Stock', 'स्टॉक')}</Link>
         <Link aria-selected={group === 'maint'} href="/receive?home=maint">5 · {tr(lang, 'Machines', 'मशीनें')}</Link>
@@ -164,7 +159,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   const TITLE: Record<string, [string, string]> = {
     indent: ['Approve indent lines', 'इंडेंट लाइन अप्रूव'],
     purchase: ['Material in – purchase entry', 'माल आया – एंट्री'],
-    production: ['Production entry', 'उत्पादन एंट्री'],
+    production: ['Stage entry', 'स्टेज एंट्री'],
     stock: ['Stock', 'स्टॉक'],
     maint: ['Machines & maintenance', 'मशीन और मेंटेनेंस'],
     summary: ['Orders progress', 'ऑर्डर प्रगति'],
@@ -367,13 +362,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
       )}
       {home === 'production' && (
         <>
-          <div className="tabs cb-pagetabs" style={{ marginBottom: 12 }}>
-            {STAGES.map((x) => (
-              <Link key={x.key} aria-selected={x.key === stage.key} href={x.href ?? `/receive?home=production&stage=${x.key}`}>
-                {tr(lang, x.en, x.hi)}
-              </Link>
-            ))}
-          </div>
+          <StagePicker active={stage.key} lang={lang} />
           {stage.ops.length > 0 && canEntry && (
             <div style={{ marginBottom: 10 }}>
               <AddEntryDialog title={`${tr(lang, stage.en, stage.hi)} – ${tr(lang, 'add entry', 'एंट्री जोड़ें')}`} label={`+ ${tr(lang, 'Add entry', 'एंट्री जोड़ें')} – ${tr(lang, stage.en, stage.hi)}`}>

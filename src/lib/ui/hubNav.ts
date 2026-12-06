@@ -167,63 +167,50 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
     ]),
   ],
   // FACTORY – screen button "Factory entry" (/receive)
+  // Factory menu restructure (Puja 06-12-2026): starts with Today; the 7 stage items are one "Stage entry" (stage
+  // picker, lot by lot with sampling); the 6 stock views are one Stock page with filters; Part validation + Part
+  // drawings (validation) + Production & approved drawings are one "Section release"; Stores = Issue · Inward ·
+  // Physical count. Moved out (Indent lines to approve -> Purchase / Office; Who entered what, Attendance, Tally book
+  // stock -> Management / Admin; other stores pages) stay under "Factory records (Admin)" – only Admin / Management
+  // see it, everyone finds them by search (old names in `aka`).
   receive: [
-    G('Material in', [
-      L('RM inward', '/factory/rm-inward', ['RM Inward']),
-      // Material inwards pending: under Purchase › Inward follow-up (Puja 06-12-2026, one head per page).
-      L('Indent lines to approve', '/receive?home=indent'),
-    ], ['RM inward']),
-    G('Stock', [
-      L('Physical stock check', '/receive?home=stock'),
-      L('Assigned', '/purchase?t=as'),
-      L('Unassigned (free)', '/purchase?t=un', ['Unassigned']),
-      L('Offcuts', '/purchase?t=of'),
-      L('Ready', '/purchase?t=rd'),
-      L('Semi-finished', '/purchase?t=sf'),
-      L('Offcut stock (store)', '/planning/store-stock', ['Offcut Stock']),
-      L('Start from stock', '/factory/from-stock', ['Start from Stock']),
-      L('Traceability', '/stores/traceability'),
-      L('Stock at job workers', '/factory/job-worker-stock'),
-      H('Consumables & stores'),
-      L('Stores', '/factory/stores'),
-      L('Stock other than RM', '/factory/stores?tab=items'),
-      L('Common consumables · MOQ', '/factory/stores?tab=reorder'),
-      L('Common spares (from purchases)', '/factory/stores?tab=spares'),
-      // Indents for consumables, Purchase / fasteners inward: under Purchase (Puja 06-12-2026).
-      L('Issue', '/factory/stores?tab=issue'),
-      L('Semi-finished / finished (stores)', '/factory/stores?tab=wip'),
-      L('Physical count (stores)', '/factory/stores?tab=count', ['Physical count']),
-      L('Complaints register', '/factory/stores?tab=complaints'),
-      L('Tally book stock', '/factory/stores?tab=tally'),
-      L('Stores settings & WhatsApp outbox', '/factory/stores?tab=settings', [], { admin: true }),
-    ], ['Purchase & stock', 'Others (consumables)']),
-    G('Plan & job cards', [
+    G('Today', [
+      L('My tasks', '/my-tasks', ['My pending tasks', 'Today']),
       L('Today on the floor (machines)', '/plan', ['Daily plan & production']),
+    ]),
+    G('Production entry', [
+      L('Stage entry', '/receive?home=production', ['Production entry', 'Cutting', 'Holing / punching', 'Punching', 'Drilling', 'Bending', 'Welding / assembly', 'Annealing', 'Marking', 'Rework', 'Lot entry', 'Sample check']),
+      L('Production entries list', '/production/daily/list', ['Production Entries list']),
+      L('Stage-wise production', '/factory/production', ['Stage-wise Production']),
+    ]),
+    G('Plan & job cards', [
       L('Release cards (daily plan)', '/production/plan', ['Release cards']),
       L('Master production plan', '/planning/master-plan', ['Master Production Plan']),
       L('Machine plan', '/planning/production', ['Machine Plan']),
-      L('Part validation', '/planning/validation', ['Part Validation']),
+      L('Section release', '/factory/section-release', ['Part validation', 'Part Validation', 'Part drawings (validation)', 'Drawings (production drawing approval)', 'Drawing validation', 'Production & approved drawings', 'Production & Approved Drawings', 'Bar lengths']),
       L('RM receipt & cutting plan', '/planning/receipt', ['RM Receipt & Cutting Plan']),
-      L('Part drawings (validation)', '/factory/drawing-validation', ['Drawings (production drawing approval)']),
-      L('Production & approved drawings', '/production/drawings', ['Production & Approved Drawings']),
       H('Summary & people'),
       L('Orders progress (graphs)', '/receive?home=summary'),
       L('Factory summary', '/factory/summary', ['Factory Summary']),
       L('Who does what', '/receive?home=people'),
-      L('Who entered what', '/receive?home=audit'),
-      L('Attendance & overtime', '/attendance'),
     ]),
-    G('Production entry', [
-      L('Cutting', '/receive?home=production&stage=cut'),
-      L('Holing / punching', '/receive?home=production&stage=hole'),
-      L('Bending', '/receive?home=production&stage=bend'),
-      L('Welding / assembly', '/receive?home=production&stage=weld'),
-      L('Annealing', '/receive?home=production&stage=anneal'),
-      L('Marking', '/receive?home=production&stage=mark'),
-      L('Rework', '/factory/rework'),
-      L('Production entries list', '/production/daily/list', ['Production Entries list']),
-      L('Stage-wise production', '/factory/production', ['Stage-wise Production']),
-    ]),
+    G('Material in', [
+      L('RM inward', '/factory/rm-inward', ['RM Inward', 'Weighbridge slip', 'Challan photo']),
+      // Material inwards pending: under Purchase › Inward follow-up (Puja 06-12-2026, one head per page).
+    ], ['RM inward']),
+    G('Stock', [
+      L('Stock', '/factory/stock', ['Assigned', 'Unassigned (free)', 'Unassigned', 'Offcuts', 'Ready', 'Semi-finished', 'Offcut stock (store)', 'Offcut Stock']),
+      L('Physical stock check', '/receive?home=stock'),
+      L('Start from stock', '/factory/from-stock', ['Start from Stock']),
+      L('Traceability', '/stores/traceability'),
+      L('Stock at job workers', '/factory/job-worker-stock'),
+    ], ['Purchase & stock']),
+    G('Stores', [
+      L('Issue', '/factory/stores?tab=issue'),
+      // Shown here for the Factory login; Admin / Management see it once, under Purchase › Inward follow-up.
+      L('Inward', '/factory/stores?tab=inward', ['Purchase / fasteners inward', 'Stores inward']),
+      L('Physical count', '/factory/stores?tab=count', ['Physical count (stores)']),
+    ], ['Consumables & stores', 'Others (consumables)']),
     G('Machines & maintenance', [
       L('Machines & job card', '/receive?home=maint'),
       L('Print job card', '/maintenance-print'),
@@ -234,7 +221,22 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
     L('Scrap', '/factory/scrap'),
     G('Job work & galvanising', [
       L('Fabrication job work', '/production/outside'),
-      L('Galvanising job work', '/factory/galvanising'),
+      L('Galvanising job work', '/factory/galvanising', ['Galvanising challans', 'Galvanising OUT / IN']),
+    ]),
+    // Out of the Factory menu (Puja 06-12-2026) – nothing deleted: Admin / Management see these, everyone finds them by
+    // search. Indent lines to approve belongs to Purchase / Office (indents are released from HO).
+    G('Factory records (Admin)', [
+      L('Indent lines to approve', '/planning/indent/approve', ['Approve indent lines', 'Indent lines', 'Approve'], { only: [] }),
+      L('Who entered what', '/receive?home=audit', [], { only: [] }),
+      L('Attendance & overtime', '/attendance', ['Attendance', 'Overtime'], { only: [] }),
+      L('Tally book stock', '/factory/stores?tab=tally', [], { only: [] }),
+      L('Stores (all tabs)', '/factory/stores', ['Stores'], { only: [] }),
+      L('Stock other than RM', '/factory/stores?tab=items', [], { only: [] }),
+      L('Common consumables · MOQ', '/factory/stores?tab=reorder', [], { only: [] }),
+      L('Common spares (from purchases)', '/factory/stores?tab=spares', [], { only: [] }),
+      L('Semi-finished / finished (stores)', '/factory/stores?tab=wip', [], { only: [] }),
+      L('Complaints register', '/factory/stores?tab=complaints', [], { only: [] }),
+      L('Stores settings & WhatsApp outbox', '/factory/stores?tab=settings', [], { only: [], adminOnly: true }),
     ]),
     WORKFLOW_ELSE,
   ],

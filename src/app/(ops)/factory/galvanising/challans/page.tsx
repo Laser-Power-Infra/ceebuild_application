@@ -14,6 +14,8 @@ import { FACTORY_SCREENS } from '@/lib/ui/factoryScreens';
 import { ensureGalvLotNos, galvFlags, lotNoMap } from '@/modules/tmpl/server/galv';
 import { saveSampleMarkerForm } from '@/app/actions/tmpl';
 import { QapStageChecks } from '@/modules/qa/ui/QapStageChecks';
+import { AddPhotosButton } from '@/modules/factory/ui/AddPhotosButton';
+import { listFactoryPhotos } from '@/modules/factory/server/photos';
 
 const S = FACTORY_SCREENS['FAC-01'];
 
@@ -45,6 +47,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
   // Template partials (FAC-01): lot G-nn, zinc vs norm > tolerance in red, pick-up band, own trips / day, marker dot.
   const f = await galvFlags(c.id, { zincNormKg: lz ? lz.zincKg || null : (d.zinc?.kg ?? null), zincSentKg: zincSent });
   const zincDiffPct = c.direction === 'OUT' ? f.zinc.diffPct : null;
+  const photos = await listFactoryPhotos(c.direction === 'OUT' ? 'GALV_OUT' : 'GALV_IN', `challan:${c.id}`).catch(() => []);
   const shortPcs = c.direction === 'IN' ? (d.tree ?? []).reduce((t, g) => t + g.balancePcs, 0) : 0;
   return (
     <div className="space-y-3 p-3 text-slate-900">
@@ -88,7 +91,12 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
       </div>
 
       <Card title="Weighbridge, vehicle and zinc">
-        <form action={saveChallanExtForm} className="flex flex-wrap items-end gap-2 text-sm">
+        {/* Puja 06-12-2026: Add photos on galvanising OUT / IN – the slip / challan is read and the fields below pre-filled. */}
+        <div className="mb-2"><AddPhotosButton kind={c.direction === 'OUT' ? 'GALV_OUT' : 'GALV_IN'} refKey={`challan:${c.id}`} formId="galv-ext-form" canEdit={edit} /></div>
+        {photos.length > 0 && (
+          <p className="mb-2 text-xs text-slate-600">Photos: {photos.map((p, i) => <span key={p.id}>{i ? ' · ' : ''}{p.url ? <a className="text-blue-700 underline" href={p.url} target="_blank" rel="noreferrer">{p.fileName}</a> : p.fileName} ({p.summary})</span>)}</p>
+        )}
+        <form id="galv-ext-form" action={saveChallanExtForm} className="flex flex-wrap items-end gap-2 text-sm">
           <Back to={back} />
           <input type="hidden" name="challanId" value={c.id} />
           <input name="weighbridgeName" defaultValue={e?.weighbridgeName ?? ''} placeholder="Outside weighbridge" className={`${field} w-40`} />

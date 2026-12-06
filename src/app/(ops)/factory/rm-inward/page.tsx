@@ -11,6 +11,7 @@ import { FACTORY_SCREENS } from '@/lib/ui/factoryScreens';
 import { receiptNablMap } from '@/modules/tmpl/server/rm';
 import { fillReceiptHeatsForm, setReceiptNablForm } from '@/app/actions/tmpl';
 import { QapStageChecks } from '@/modules/qa/ui/QapStageChecks';
+import { AddPhotosButton } from '@/modules/factory/ui/AddPhotosButton';
 
 const S = FACTORY_SCREENS['FAC-02'];
 /** Rules of the UI template FAC-02, shown on the page. */
@@ -74,8 +75,10 @@ async function Entry({ vendorId, edit, back }: { vendorId: number; edit: boolean
       </form>
       {vendorId > 0 && !groups.length && <p className="text-sm text-slate-600">No open PO lines for this vendor (issued indent lines ordered to it with a balance).</p>}
       {groups.length > 0 && (
-        <form action={saveInwardForm} className="space-y-3">
+        <form id="rm-inward-form" action={saveInwardForm} className="space-y-3">
           <Back to={back} />
+          {/* Puja 06-12-2026: one Add photos button – challan / weighbridge slip read by the app, the form pre-filled. */}
+          <AddPhotosButton kind="RM_INWARD" refKey={`vendor:${vendorId}`} formId="rm-inward-form" canEdit={edit} />
           <input type="hidden" name="vendorId" value={vendorId} />
           <div className="flex flex-wrap gap-2">
             <input name="receiptNo" placeholder="GRN / receipt no." className={field} required />
