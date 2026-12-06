@@ -15,6 +15,7 @@ import {
   type ZincRateRow,
 } from '@/lib/registers/galvLots';
 import { requireVendor } from '@/modules/vendor/server/master';
+import { assertGalvaniserAllowed } from '@/modules/vendor/server/galvOptions';
 import { d10, logEdit, numOf, obj, optNum, reqDate, reqNum, str, type Input } from './parse';
 
 // Galvanising lots (OUT challan = lot, IN challans linked with black / galv kg) and zinc issued by us,
@@ -265,6 +266,8 @@ export async function addZincIssue(raw: unknown, user: AuthUser) {
   const outChallanId = i.outChallanId === null || i.outChallanId === undefined || i.outChallanId === '' ? null : Number(i.outChallanId);
   return prisma.$transaction(async (tx) => {
     const vendor = await requireVendor(tx, i.partyId, ['GALVANISER', 'JOB_WORKER'], 'Galvaniser');
+    // Fix 20: zinc goes only to a galvaniser with a GI master contract (Admin: any). Returns (negative kg) always allowed.
+    if (kg > 0) await assertGalvaniserAllowed(vendor.id, user.role, issueDate.toISOString().slice(0, 10), tx);
     if (outChallanId !== null) {
       const c = await tx.galvChallan.findUnique({ where: { id: outChallanId }, select: { direction: true, vendorId: true } });
       if (!c || c.direction !== 'OUT') throw new UserError('Lot (OUT challan) not found.');

@@ -7,6 +7,8 @@ import { partyKey } from '@/lib/legacy/masters';
 import { vendorScore, type ScoreWeights, type VendorStats } from '@/lib/vendor/checks';
 import { CHECK_LABEL, type CheckCode } from '@/lib/vendor/checks';
 import { COMPLIANCE_DOC_TYPES, RATE_BASES, RATE_BASIS_UNIT, VENDOR_DOC_PREFIX, complianceStatus, type RateBasis } from '@/lib/vendor/contractor';
+import { vendorGaps } from '@/lib/vendor/merge';
+import { mergedVendorIds } from './merge';
 import { VENDOR_STATUSES, VENDOR_TYPES, type NoticeView, type VendorDetail, type VendorOption, type VendorPerf, type VendorRow } from '../types';
 
 type Db = typeof prisma | Prisma.TransactionClient;
@@ -116,7 +118,9 @@ const EMPTY_PERF: VendorPerf = { receipts: 0, receiptsWithDiscrepancy: 0, discre
 // ---------------------------------------------------------------- list / detail / options
 
 export async function listVendors(money: boolean): Promise<VendorRow[]> {
-  const rows = await prisma.partyMaster.findMany({ where: { vendorCode: { not: null } }, orderBy: { vendorCode: 'asc' }, include: { aliases: { select: { alias: true } } } });
+  const [all, merged] = await Promise.all([prisma.partyMaster.findMany({ where: { vendorCode: { not: null } }, orderBy: { vendorCode: 'asc' }, include: { aliases: { select: { alias: true } } } }), mergedVendorIds()]);
+  // A vendor merged into another (fix 20) is not listed; its name is an old spelling of the kept vendor.
+  const rows = all.filter((r) => !merged.has(r.id));
   const perf = await vendorPerformance();
   return rows.map((r) => {
     const p = perf.get(r.id) ?? EMPTY_PERF;
@@ -133,17 +137,22 @@ export async function listVendors(money: boolean): Promise<VendorRow[]> {
       emailQuality: r.emailQuality,
       itemsSupplied: r.itemsSupplied,
       aliases: r.aliases.map((a) => a.alias),
+      gaps: vendorGaps(r),
       perf: money ? p : { ...p, debitValue: null },
     };
   });
 }
 
 export async function vendorOptions(types?: string[]): Promise<VendorOption[]> {
-  const rows = await prisma.partyMaster.findMany({
-    where: { vendorCode: { not: null }, ...(types?.length ? { vendorTypes: { hasSome: types } } : {}) },
-    orderBy: { name: 'asc' },
-    include: { aliases: { select: { alias: true } } },
-  });
+  const [all, merged] = await Promise.all([
+    prisma.partyMaster.findMany({
+      where: { vendorCode: { not: null }, ...(types?.length ? { vendorTypes: { hasSome: types } } : {}) },
+      orderBy: { name: 'asc' },
+      include: { aliases: { select: { alias: true } } },
+    }),
+    mergedVendorIds(),
+  ]);
+  const rows = all.filter((r) => !merged.has(r.id));
   const perf = await vendorPerformance(rows.map((r) => r.id));
   return rows.map((r) => ({ id: r.id, code: r.vendorCode, name: r.name, types: r.vendorTypes, status: r.vendorStatus, score: perf.get(r.id)?.score ?? null, aliases: r.aliases.map((a) => a.alias) }));
 }
@@ -193,6 +202,7 @@ export async function getVendor(id: number, money: boolean): Promise<VendorDetai
     partyTypes: r.partyTypes,
     source: r.source,
     aliases: r.aliases.map((a) => a.alias),
+    gaps: vendorGaps(r),
     perf: money ? p : { ...p, debitValue: null },
     rateContracts: money
       ? r.rateContracts.map((c) => ({

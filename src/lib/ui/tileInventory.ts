@@ -212,7 +212,7 @@ export const TILE_INVENTORY: TileEntry[] = [
     ['Short lots', null, 'filter'],
   ]),
   ...T('/orders/:id', 'Order registers (billing tab)', 'src/modules/registers/ui/RegisterTable.tsx', [['Entries / register totals', null, 'filter', 'totals of the table below']]),
-  ...T('/admin/vendors', 'Vendors', 'src/modules/vendor/ui/VendorsPage.tsx', [['Vendors / per type / On hold', '?type=…', 'filter', 'filters the vendor list (URL), heading tile + count']]),
+  ...T('/admin/vendors', 'Vendors', 'src/modules/vendor/ui/VendorsPage.tsx', [['Vendors / per type / On hold / Missing mobile / WhatsApp / GSTIN', '?type=…', 'filter', 'filters the vendor list (URL), heading tile + count']]),
   ...T('/admin/sections', 'Sections', 'src/modules/sections/ui/SectionsPage.tsx', [['Sections', null, 'filter']]),
   ...T('/admin/machines', 'Machines', 'src/modules/production/ui/MachinesPage.tsx', [['Machines / Active / Rates to confirm', '?show=…', 'filter', 'filters the machine table (URL), heading tile + count']]),
   ...T('/admin/assets', 'Assets register', 'src/modules/admin/ui/AssetPages.tsx', [['Assets / Verification due / Repair or replace / Disposal pending / Machines not tagged', '?show=…', 'filter']]),

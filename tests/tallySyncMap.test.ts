@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { TALLY_REPORTS, mapTallyRow, mapTallyRows, reportKeys } from '../src/lib/finance/tally';
-import { SYNC_MAP, lastSyncDate, mapSyncRows } from '../src/lib/finance/tallySyncMap';
+import { RAW_ONLY_KEYS, SYNC_MAP, lastSyncDate, mapSyncRows } from '../src/lib/finance/tallySyncMap';
 import { coverageOf } from '../src/lib/finance/tallyCoverage';
 
 const by = (code: string) => SYNC_MAP.find((m) => m.code === code)!;
@@ -30,7 +30,7 @@ test('sync mapping: every mapped column exists in the report definition', () => 
   const sample: Record<string, unknown> = new Proxy({}, { get: (_, k) => (String(k).includes('date') ? '2026-05-01' : String(k).match(/qty|amount|rate|kg|total|gst|tds|conversion|km|alter|line/) ? 1 : 'x') });
   for (const m of SYNC_MAP) {
     const cols = new Set(TALLY_REPORTS[m.code].cols.map((c) => c.col));
-    for (const k of Object.keys(m.row(sample))) assert.ok(cols.has(k), `${m.code}: ${k} is not a column of ${TALLY_REPORTS[m.code].table}`);
+    for (const k of Object.keys(m.row(sample))) if (!RAW_ONLY_KEYS.has(k)) assert.ok(cols.has(k), `${m.code}: ${k} is not a column of ${TALLY_REPORTS[m.code].table}`);
   }
 });
 

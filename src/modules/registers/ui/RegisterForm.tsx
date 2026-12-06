@@ -110,7 +110,7 @@ export function RegisterForm({ register, orderId, onClose, onSaved }: { register
               </Field>
               <Field id="f-date" label="Challan date">{input('date', { type: 'date', required: true })}</Field>
               <Field id="f-vendorId" label="Galvaniser (job worker) – vendor master">
-                <VendorPicker id="f-vendorId" required types={GALV_TYPES} value={v.vendorId ? Number(v.vendorId) : null} onChange={setGalvaniser} />
+                <VendorPicker id="f-vendorId" required galv={v.direction !== 'IN'} types={GALV_TYPES} value={v.vendorId ? Number(v.vendorId) : null} onChange={setGalvaniser} />
               </Field>
               <Field id="f-blackWtKg" label="Black wt (kg)">{input('blackWtKg', { inputMode: 'decimal' })}</Field>
               <Field id="f-galvWtKg" label="Galvanised wt (kg)">{input('galvWtKg', { inputMode: 'decimal' })}</Field>

@@ -5,7 +5,7 @@ import { ADMIN_ROLES, EDITOR_ROLES, getSessionUser } from '@/lib/auth/server';
 import { rolesWith } from '@/lib/auth/permissions';
 import { assertCan } from '@/lib/useCanEdit';
 import { listSettings, setSetting } from '@/modules/admin/server/settings';
-import { addTask, closeTask, linkExemptPerson, listTasks, listUsers, reactivateUser, recordExit, resetTwoStep, setTwoStepRequired, setUserExempt, setUserRole } from '@/modules/admin/server/users';
+import { addTask, closeTask, deactivateDuplicateUser, linkExemptPerson, listTasks, listUsers, reactivateUser, recordExit, resetTwoStep, setTwoStepRequired, setUserExempt, setUserRole } from '@/modules/admin/server/users';
 import { confirmTwoStep, disableTwoStep, myTwoStep, startTwoStep } from '@/modules/admin/server/twoStep';
 import { deleteDigitalAsset, exportDigitalAssets, listDigitalAssets, listIntegrations, revealPassword, saveDigitalAsset, saveIntegration } from '@/modules/admin/server/vault';
 import { approvePersonChanges, decideVendor, deletePerson, getCompany, listPeople, listVendorApprovals, saveCompany, savePerson, savePersonPhoto } from '@/modules/admin/server/masters';
@@ -68,6 +68,10 @@ export async function resetTwoStepAction(id: unknown) {
 }
 export async function reactivateUserAction(id: unknown) {
   return write((u) => reactivateUser(toId(id, 'user'), u), { roles: ADMIN_ROLES });
+}
+/** Fix 29: deactivate a duplicate / demo login (never deleted; Reactivate undoes it). */
+export async function deactivateDuplicateUserAction(id: unknown, reason: unknown) {
+  return write((u) => deactivateDuplicateUser(toId(id, 'user'), reason, u), { roles: ADMIN_ROLES });
 }
 export async function recordExitAction(input: { userId?: unknown; personId?: unknown; date?: unknown; reason?: unknown }) {
   return write((u) => recordExit({ userId: Number(input?.userId) || null, personId: Number(input?.personId) || null, date: input?.date, reason: input?.reason }, u), { roles: ADMIN_ROLES });

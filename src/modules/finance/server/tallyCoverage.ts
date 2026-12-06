@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { normRef } from '@/lib/finance/profit';
 import { coverageOf, type CoverageNote } from '@/lib/finance/tallyCoverage';
+import { ewayStatus, pickEwayNo, type EwayRow } from '@/lib/finance/ewayField';
 import { tallyStatus } from './tallyImport';
 
 // Tally coverage page + the read-only Tally displays on other screens (02-12-2026 r2). Every query tolerates a
@@ -87,23 +88,38 @@ export async function tallyStockSummary(q = '') {
 /** Tally e-way bills / e-invoices (T18) – latest 100, plus sales invoices (T01) with no e-way bill no. / no IRN. */
 export async function tallyEway(limit = 100) {
   const rows = await safe(
-    prisma.$queryRaw<{ voucher_no: string | null; voucher_date: Date; party_name: string | null; eway_bill_no: string | null; eway_bill_date: Date | null; vehicle_no: string | null; transporter: string | null; distance_km: Prisma.Decimal | null; irn: string | null; ack_no: string | null }[]>(sql`
-      SELECT voucher_no, voucher_date, party_name, eway_bill_no, eway_bill_date, vehicle_no, transporter, distance_km, irn, ack_no
+    prisma.$queryRaw<{ voucher_no: string | null; voucher_date: Date; party_name: string | null; eway_bill_no: string | null; eway_bill_date: Date | null; vehicle_no: string | null; transporter: string | null; distance_km: Prisma.Decimal | null; irn: string | null; ack_no: string | null; raw: unknown }[]>(sql`
+      SELECT voucher_no, voucher_date, party_name, eway_bill_no, eway_bill_date, vehicle_no, transporter, distance_km, irn, ack_no, raw
       FROM tl_eway ORDER BY voucher_date DESC, voucher_no DESC LIMIT ${limit}`),
   );
   if (!rows) return null;
   const [c] =
     (await safe(
-      prisma.$queryRaw<{ invoices: bigint; no_eway: bigint; no_irn: bigint }[]>(sql`
+      prisma.$queryRaw<{ invoices: bigint; no_irn: bigint }[]>(sql`
         SELECT count(DISTINCT s.guid) AS invoices,
-               count(DISTINCT s.guid) FILTER (WHERE NOT EXISTS (SELECT 1 FROM tl_eway e WHERE e.guid = s.guid AND coalesce(e.eway_bill_no, '') <> '')) AS no_eway,
                count(DISTINCT s.guid) FILTER (WHERE NOT EXISTS (SELECT 1 FROM tl_eway e WHERE e.guid = s.guid AND coalesce(e.irn, '') <> '')) AS no_irn
         FROM tl_sales s`),
     )) ?? [];
+  // Fix 15 (06-12-2026): e-way no. by any Tally name (column, else the raw row's UDF / EWAYBILLDETAILS fields, else
+  // the sales voucher's own raw e-way fields); "not loaded" (field never read) kept apart from "missing".
+  const [inv, ew] = await Promise.all([
+    safe(prisma.$queryRaw<{ guid: string; voucher_no: string | null; raw: unknown }[]>(sql`SELECT DISTINCT ON (guid) guid, voucher_no, raw FROM tl_sales ORDER BY guid, line_no`)),
+    safe(prisma.$queryRaw<{ guid: string; voucher_no: string | null; eway_bill_no: string | null; raw: unknown }[]>(sql`SELECT guid, voucher_no, eway_bill_no, raw FROM tl_eway`)),
+  ]);
+  const ewRows: EwayRow[] = (ew ?? []).map((e) => ({ guid: e.guid, voucherNo: e.voucher_no, ewayNo: e.eway_bill_no || pickEwayNo(e.raw) }));
+  // An e-way no. carried on the sales voucher itself counts as a T18 row of that invoice.
+  for (const s of inv ?? []) {
+    const no = pickEwayNo(s.raw);
+    if (no) ewRows.push({ guid: s.guid, voucherNo: s.voucher_no, ewayNo: no });
+  }
+  const st = inv ? ewayStatus(inv.map((s) => ({ guid: s.guid, voucherNo: s.voucher_no })), ewRows) : null;
   return {
     invoices: c ? Number(c.invoices) : null,
-    noEway: c ? Number(c.no_eway) : null,
+    /** Loaded and empty only – never counted while the e-way field is not read from Tally. */
+    noEway: st ? st.missing : null,
+    ewayNotLoaded: st ? st.notLoaded : null,
+    ewayFieldLoaded: st ? st.fieldLoaded : null,
     noIrn: c ? Number(c.no_irn) : null,
-    rows: rows.map((r) => ({ invoiceNo: r.voucher_no, date: ymd(r.voucher_date), party: r.party_name, ewayNo: r.eway_bill_no, ewayDate: ymd(r.eway_bill_date), vehicle: r.vehicle_no, transporter: r.transporter, km: n(r.distance_km), irn: r.irn, ackNo: r.ack_no })),
+    rows: rows.map((r) => ({ invoiceNo: r.voucher_no, date: ymd(r.voucher_date), party: r.party_name, ewayNo: r.eway_bill_no || pickEwayNo(r.raw), ewayDate: ymd(r.eway_bill_date), vehicle: r.vehicle_no, transporter: r.transporter, km: n(r.distance_km), irn: r.irn, ackNo: r.ack_no })),
   };
 }

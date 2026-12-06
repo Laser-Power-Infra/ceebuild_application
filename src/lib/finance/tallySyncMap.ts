@@ -4,6 +4,11 @@
 // UTR / account fields. Used by scripts/tally_from_sqlite.ts; tested in tests/tallySyncMap.test.ts.
 // (No '@/' imports: the CLI script imports this file.)
 
+import { ewaySourceFields, pickEwayDate, pickEwayNo } from './ewayField';
+
+/** Keys a mapped row may carry that are not table columns: stored only in raw (e-way source fields, fix 15). */
+export const RAW_ONLY_KEYS = new Set(['eway_src']);
+
 export type SyncRow = Record<string, unknown>;
 export interface SyncMap {
   code: string;
@@ -51,6 +56,8 @@ export const SYNC_MAP: SyncMap[] = [
       taxable_value: r.amount,
       tax_amount: sumOrNull(r.cgst, r.sgst, r.igst),
       voucher_total: r.total,
+      // The invoice's own e-way fields (if the sync sends them) – raw only, read by the e-way check.
+      eway_src: ewaySourceFields(r),
     }),
   },
   {
@@ -286,8 +293,10 @@ export const SYNC_MAP: SyncMap[] = [
     row: (r) => ({
       ...head(r, r.invoice_no, r.invoice_date),
       party_name: r.buyer_ledger,
-      eway_bill_no: r.eway_bill_no,
-      eway_bill_date: r.eway_bill_date,
+      // Any of Tally's names (EWAYBILLNO, eWayBillNumber, UDF / EWAYBILLDETAILS …) – fix 15, 06-12-2026.
+      eway_bill_no: pickEwayNo(r),
+      eway_bill_date: pickEwayDate(r),
+      eway_src: ewaySourceFields(r),
       vehicle_no: r.vehicle_no,
       transporter: r.transporter,
       distance_km: r.distance_km,

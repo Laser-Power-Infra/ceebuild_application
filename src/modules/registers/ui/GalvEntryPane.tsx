@@ -11,7 +11,7 @@ const today = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0,
 
 /** Galvanising job work: pane on the page + the same picker in the "+ Add entry" pop-up (user 04-12-2026). */
 export function GalvEntryPane({ canEdit, onSaved }: { canEdit: boolean; onSaved?: () => void }) {
-  const [data, setData] = useState<{ rows: GalvReadyRow[]; vendors: { id: number; name: string }[] } | null>(null);
+  const [data, setData] = useState<GalvData | null>(null);
   const [err, setErr] = useState('');
   const load = useCallback(() => void galvReadyAction().then((r) => (r.success ? setData(r.data) : setErr(r.error))), []);
   useEffect(load, [load]);
@@ -31,7 +31,10 @@ export function GalvEntryPane({ canEdit, onSaved }: { canEdit: boolean; onSaved?
   );
 }
 
-function GalvEntryForm({ data, onSaved, readOnly }: { data: { rows: GalvReadyRow[]; vendors: { id: number; name: string }[] } | null; onSaved?: () => void; readOnly?: boolean }) {
+/** vendors = OUT (galvanisers with a GI master contract; Admin also "other"), vendorsIn = any galvaniser (fix 20). */
+type GalvData = { rows: GalvReadyRow[]; vendors: { id: number; name: string }[]; vendorsIn?: { id: number; name: string }[] };
+
+function GalvEntryForm({ data, onSaved, readOnly }: { data: GalvData | null; onSaved?: () => void; readOnly?: boolean }) {
   const [direction, setDirection] = useState<'OUT' | 'IN'>('OUT');
   const [pick, setPick] = useState<Record<string, string>>({});
   const [h, setH] = useState({ challanNo: '', date: today(), vendorId: '', blackWtKg: '', galvWtKg: '', remarks: '' });
@@ -70,7 +73,7 @@ function GalvEntryForm({ data, onSaved, readOnly }: { data: { rows: GalvReadyRow
             <input type="date" className={field} value={h.date} onChange={(e) => setH({ ...h, date: e.target.value })} />
             <select className={field} value={h.vendorId} onChange={(e) => setH({ ...h, vendorId: e.target.value })}>
               <option value="">Galvaniser (vendor master)</option>
-              {(data?.vendors ?? []).map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+              {((direction === 'IN' ? data?.vendorsIn : data?.vendors) ?? data?.vendors ?? []).map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
             </select>
             <input className={`${field} w-28`} placeholder="Black kg" inputMode="decimal" value={h.blackWtKg} onChange={(e) => setH({ ...h, blackWtKg: e.target.value })} />
             {direction === 'IN' && <input className={`${field} w-28`} placeholder="Galv kg" inputMode="decimal" value={h.galvWtKg} onChange={(e) => setH({ ...h, galvWtKg: e.target.value })} />}

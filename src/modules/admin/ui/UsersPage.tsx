@@ -10,6 +10,7 @@ import {
   addTaskAction,
   adminUsersAction,
   closeTaskAction,
+  deactivateDuplicateUserAction,
   linkExemptPersonAction,
   reactivateUserAction,
   recordExitAction,
@@ -35,6 +36,7 @@ export function UsersPage() {
 
   const users = data?.users ?? [];
   const active = users.filter((u) => u.isActive);
+  const dupActive = active.filter((u) => u.duplicate && !u.duplicate.keep).length;
   return (
     <div className="flex flex-col gap-4">
       <PageHead title="Users, roles & access">
@@ -45,13 +47,22 @@ export function UsersPage() {
       <FormError error={error || tasks.error} />
       {exitMsg && <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800">{exitMsg}</div>}
 
-      <Card title={`Users (${active.length} active)`}>
+      <Card title={`Users (${active.length} active${dupActive ? ` · ${dupActive} duplicate / demo login${dupActive === 1 ? '' : 's'} to check` : ''})`}>
         <SimpleTable
           head={['Name / login', 'Role', 'Admin-exempt', '2-step', 'Last login', 'Status', '']}
           rows={users.map((u) => [
             <div key="n">
               <div className="font-medium text-slate-900">{u.name}</div>
               <div className="text-[11px] text-slate-500">{u.email ?? u.username}</div>
+              {u.duplicate && (
+                <div className="mt-0.5 text-[11px]">
+                  <Badge tone={u.duplicate.keep ? 'slate' : 'amber'}>{u.duplicate.demo ? 'Demo login' : u.duplicate.keep ? 'Keep (other logins below)' : 'Duplicate login'}</Badge>{' '}
+                  <span className="text-slate-500">
+                    {u.duplicate.why.join(', ')}
+                    {u.duplicate.sameAsNames.length ? ` · same as ${u.duplicate.sameAsNames.join(', ')}` : ''}
+                  </span>
+                </div>
+              )}
             </div>,
             <RolePicker key="r" name={u.name} value={u.role} disabled={busy || !u.isActive} onChange={(v) => void run(setUserRoleAction(u.id, v))} />,
             <div key="x" className="flex items-center gap-1 text-xs">
@@ -73,9 +84,24 @@ export function UsersPage() {
             <span key="l" className="text-xs">{fmtDT(u.lastLoginAt)}</span>,
             u.isActive ? <Badge key="s" tone="green">Active</Badge> : <span key="s" className="text-xs text-slate-500">Exited {fmtDT(u.exitedAt)}{u.exitReason ? ` – ${u.exitReason}` : ''}</span>,
             u.isActive ? (
-              <Btn key="b" small tone="red" disabled={busy} onClick={() => setExit({ userId: u.id, name: u.name, reason: '', date: new Date().toISOString().slice(0, 10) })}>
-                Staff exit
-              </Btn>
+              <div key="b" className="flex flex-col gap-1">
+                <Btn small tone="red" disabled={busy} onClick={() => setExit({ userId: u.id, name: u.name, reason: '', date: new Date().toISOString().slice(0, 10) })}>
+                  Staff exit
+                </Btn>
+                {u.duplicate && !u.duplicate.keep && (
+                  <Btn
+                    small
+                    tone="slate"
+                    disabled={busy}
+                    onClick={() => {
+                      const why = prompt(`Deactivate the login of ${u.name} (${u.email ?? u.username})? It is not deleted – Reactivate undoes it.\nReason:`, u.duplicate!.demo ? 'demo login' : `duplicate of ${u.duplicate!.sameAsNames.join(', ')}`);
+                      if (why !== null) void run(deactivateDuplicateUserAction(u.id, why));
+                    }}
+                  >
+                    Deactivate
+                  </Btn>
+                )}
+              </div>
             ) : (
               <Btn key="b" small tone="slate" disabled={busy} onClick={() => void run(reactivateUserAction(u.id))}>
                 Reactivate

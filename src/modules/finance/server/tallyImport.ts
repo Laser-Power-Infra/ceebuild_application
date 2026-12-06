@@ -80,7 +80,10 @@ export async function importTallyRows(code: string, input: Record<string, unknow
   const watch = def.changeCols ?? nonKey;
   const when =
     def.kind === 'VOUCHER'
-      ? sql`WHERE EXCLUDED.alter_id IS NOT NULL AND (${table}.alter_id IS NULL OR EXCLUDED.alter_id > ${table}.alter_id)`
+      ? def.fillCols?.length
+        ? // Same ALTERID, but a field the app could not read before now has a value (e-way bill no., fix 15).
+          sql`WHERE (EXCLUDED.alter_id IS NOT NULL AND (${table}.alter_id IS NULL OR EXCLUDED.alter_id > ${table}.alter_id)) OR ${Prisma.raw(def.fillCols.map((c) => `(${def.table}.${c} IS NULL AND EXCLUDED.${c} IS NOT NULL)`).join(' OR '))}`
+        : sql`WHERE EXCLUDED.alter_id IS NOT NULL AND (${table}.alter_id IS NULL OR EXCLUDED.alter_id > ${table}.alter_id)`
       : sql`WHERE (${Prisma.raw(watch.map((c) => `${def.table}.${c}`).join(', '))}) IS DISTINCT FROM (${Prisma.raw(watch.map((c) => `EXCLUDED.${c}`).join(', '))})`;
   const typeOf = new Map(def.cols.map((c) => [c.col, c.type]));
 

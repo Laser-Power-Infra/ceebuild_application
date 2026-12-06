@@ -169,7 +169,15 @@ export async function TallyEwayCard() {
   return (
     <Box
       title="E-way bills / e-invoices (Tally)"
-      sub={d ? `Tally T18, latest ${d.rows.length}. Sales invoices (T01): ${d.invoices ?? '–'} · without e-way bill no.: ${d.noEway ?? '–'} · without IRN: ${d.noIrn ?? '–'}. Read-only.` : undefined}
+      sub={
+        d
+          ? `Tally T18, latest ${d.rows.length}. Sales invoices (T01): ${d.invoices ?? '–'} · ${
+              d.ewayFieldLoaded === false
+                ? `e-way bill no. not loaded from Tally (vehicle / IRN came, the e-way field did not – reload after the sync sends it): ${d.ewayNotLoaded ?? '–'} not checked`
+                : `without e-way bill no.: ${d.noEway ?? '–'}${d.ewayNotLoaded ? ` · no e-way data loaded: ${d.ewayNotLoaded}` : ''}`
+            } · without IRN: ${d.noIrn ?? '–'}. Read-only.`
+          : undefined
+      }
     >
       {!d ? (
         <NotLoaded code="T18" />
@@ -180,7 +188,7 @@ export async function TallyEwayCard() {
               <td className={td}>{r.invoiceNo}</td>
               <td className={td}>{dmy(r.date)}</td>
               <td className={td}>{r.party}</td>
-              <td className={td}>{r.ewayNo ?? <span className="text-rose-700">none</span>}</td>
+              <td className={td}>{r.ewayNo ?? (d.ewayFieldLoaded === false ? <span className="text-slate-500">not loaded</span> : <span className="text-rose-700">none</span>)}</td>
               <td className={td}>{dmy(r.ewayDate)}</td>
               <td className={td}>{r.vehicle}</td>
               <td className={td}>{r.transporter}</td>
