@@ -60,6 +60,8 @@ Besides real warnings, the "warnings" array carries tagged lines (exact prefixes
   e.g. "DOC: OFFER | AKS_Revised Price.pdf".
 - "PENDING: item | dd-mm-yyyy | who must act" - see pending below.
 - "LATEST: dd-mm-yyyy: ..." - see latestPosition below (one line at most).
+- "PO STATUS: Draft | Rejected | Cancelled | Withdrawn | Revised" - only when the PO document or the latest mail says so
+  (e.g. "PO Status: Draft" printed on the PO, "PO stands cancelled", "revised PO"). Never for an approved / released PO.
 - "OTHER_PO: po number | file name" - one per OTHER, SEPARATE customer PO in the documents (a different PO number, not a
   revision / amendment / annexure of the PO you read), e.g. "OTHER_PO: NC26Y-00008 | PO Ceebuild1 NC26Y-00008.PDF". A mail may
   carry several POs: read ONE PO fully (the first PO document) into fields / lines, and list every other PO this way - each is

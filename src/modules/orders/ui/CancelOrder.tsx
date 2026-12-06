@@ -9,6 +9,7 @@ import type { OrderDetail } from '../server/query';
 
 const REASONS: [string, string][] = [
   ['CLIENT_CANCELLED', 'Cancelled by client'],
+  ['PO_REJECTED', 'PO rejected / withdrawn by client'],
   ['SUPERSEDED', 'Superseded by new PO'],
   ['DUPLICATE', 'Duplicate entry'],
   ['SHORT_CLOSED', 'Short-closed (balance not to be supplied)'],

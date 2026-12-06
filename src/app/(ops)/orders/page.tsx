@@ -12,6 +12,8 @@ import { tr, type Lang } from '@/lib/ui/hub';
 import { STAGES, stepsDone } from '@/lib/ui/journey';
 import { dayDate, daysTo, relDays } from '@/lib/ui/format';
 import { Icon } from '@/components/hub/Icon';
+import { can } from '@/lib/auth/permissions';
+import { PoChecksBox } from '@/modules/orders/ui/PoChecksBox';
 import { Screen, PageHead, Chip, SegBar, Empty, Primary } from '@/components/hub/ui';
 
 export const metadata = { title: 'Orders · Ceebuild' };
@@ -42,7 +44,8 @@ function OrderCard({ o, lang }: { o: OrderRow; lang: Lang }) {
 }
 
 /** Orders (App Preview): every open order as a card with its 10-step bar; the full table stays below. */
-export default async function Page() {
+export default async function Page({ searchParams }: { searchParams: Promise<{ pocheck?: string; pocheckErr?: string }> }) {
+  const sp = await searchParams;
   const role = await currentRole();
   const user = await getSessionUser().catch(() => null);
   const lang = await hubLang(user);
@@ -59,6 +62,7 @@ export default async function Page() {
           title={`${tr(lang, 'Live pending orders', 'चालू बाकी ऑर्डर')} · ${open.length}`}
           action={isAdminRole(role) || role === 'User' ? <Primary href="/orders/new" icon="order">New order</Primary> : undefined}
         />
+        {role !== 'Production' && <PoChecksBox canDecide={can(role, 'orders.cancel')} back="/orders" ok={sp.pocheck} err={sp.pocheckErr} />}
         <div className="grid" id="order-list" style={{ gridTemplateColumns: 'repeat(auto-fill,minmax(300px,1fr))' }}>
           {open.length ? open.map((o) => <OrderCard key={o.id} o={o} lang={lang} />) : <Empty icon="order" title="No live pending orders." text="When a PO mail arrives the app reads it and the order opens here." />}
         </div>

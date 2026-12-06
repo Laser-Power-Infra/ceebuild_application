@@ -198,7 +198,7 @@ export async function updateOrderTerms(id: number, input: { contractValue?: unkn
   });
 }
 
-export const CANCEL_REASONS = { CLIENT_CANCELLED: 'Cancelled by client', SUPERSEDED: 'Superseded by new PO', DUPLICATE: 'Duplicate entry', SHORT_CLOSED: 'Short-closed (balance not to be supplied)' } as const;
+export const CANCEL_REASONS = { CLIENT_CANCELLED: 'Cancelled by client', PO_REJECTED: 'PO rejected / withdrawn by client', SUPERSEDED: 'Superseded by new PO', DUPLICATE: 'Duplicate entry', SHORT_CLOSED: 'Short-closed (balance not to be supplied)' } as const;
 
 export interface CancelOrderInput {
   reason: string;
@@ -215,7 +215,7 @@ export interface CancelOrderInput {
  */
 export async function cancelOrder(id: number, input: CancelOrderInput, user: AuthUser) {
   const reason = String(input.reason ?? '').trim();
-  if (!(reason in CANCEL_REASONS)) throw new UserError('Choose a reason: cancelled by client, superseded by a new PO, duplicate entry or short-closed.');
+  if (!(reason in CANCEL_REASONS)) throw new UserError('Choose a reason: cancelled by client, PO rejected / withdrawn, superseded by a new PO, duplicate entry or short-closed.');
   const date = String(input.cancelDate ?? '').trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date))) throw new UserError('Cancellation date is required.');
   const replPo = String(input.replacedByPo ?? '').trim();

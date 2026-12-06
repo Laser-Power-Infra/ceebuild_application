@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { fieldCls, labelCls } from '@/components/Modal';
 import { RequestApprovalButton } from './RequestApprovalButton';
 
-const REASONS = { CLIENT_CANCELLED: 'Cancelled by client', SUPERSEDED: 'Superseded by new PO', DUPLICATE: 'Duplicate entry', SHORT_CLOSED: 'Short-closed (balance not to be supplied)' };
+const REASONS = { CLIENT_CANCELLED: 'Cancelled by client', PO_REJECTED: 'PO rejected / withdrawn by client', SUPERSEDED: 'Superseded by new PO', DUPLICATE: 'Duplicate entry', SHORT_CLOSED: 'Short-closed (balance not to be supplied)' };
 
 /** Production: request an order cancellation / quantity reduction (Admin decides on Approval Requests). */
 export function RequestCancelButtons({ orderId }: { orderId: number }) {

@@ -23,6 +23,13 @@ export async function GET(req: Request) {
   } catch (e) {
     console.error('[n8n po-mails] auto orders', e);
   }
+  // PO lifecycle checks (rejected / draft / same PO again / same project): raised for Puja, never applied.
+  try {
+    const { scanStatusWatch } = await import('@/modules/orders/server/statusWatch');
+    await scanStatusWatch();
+  } catch (e) {
+    console.error('[n8n po-mails] PO checks', e);
+  }
   // AI spend guard: while AI is paused (budget) n8n gets no mails to send to Gemini.
   if (await aiPausedNow()) return Response.json({ aiPaused: true, message: AI_PAUSED_MESSAGE, mails: [], autoOrders });
   try {

@@ -2,6 +2,18 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-06 – PO checks: rejected / draft / revised PO, same project (rule book)
+
+- **What changed.** An order booked automatically from a PO mail is now checked against later mails (Puja 06-12-2026: LCC 42008150 booked from the first copy; a Lanarsy PO rejected but still open). A "PO check" is raised – never applied by itself – when:
+  - a mail of the order (subject or body, sent by n8n) or a PO mail says the PO is rejected / cancelled / withdrawn;
+  - the order was booked from a Draft copy ("PO Status: Draft");
+  - the same PO no. arrives again (revised / amended / corrected copy);
+  - another PO of the same party + project / site arrives within 60 days (`plan_settings.po_same_project_days`).
+- **Puja's decision.** Cancel (new reason "PO rejected / withdrawn by client"), Book as revision "<PO> R1" / Later PO supersedes (open indents, stock reservations, drawings move; BOM / production move only when nothing of the earlier order is dispatched and the later has no BOM; dispatches / invoices stay and show as "supplied against the earlier PO"), or Keep open with a remark. Everything in `edit_logs`; both orders stay in the repository.
+- **Screens.** Orders page and order page: red "PO checks – confirm before work continues" box (Admin buttons; "Check mails now"). The PO reader also tags "PO STATUS: Draft / Rejected / Cancelled / Revised".
+- **Server.** Migration `20261208140000_order_status_watch` (DB backup first). Until it is applied the box says so and nothing else changes. n8n `/api/n8n/po-mails` and `/api/n8n/order-mail-threads` run the checks.
+- **How to test.** After the migration: Orders → "Check mails now"; LCC order #5 should show a "same PO again" check if the approved copy is waiting; a Lanarsy thread with "PO … cancelled / rejected" shows "Client mail says the PO is rejected / cancelled" → "Cancel order".
+
 ## 2026-12-06 – AI-applied fixes reviewed by Puja; old AD Report → app entries (server part)
 
 - **AI fixes for review.** Any fix that uses the AI's suggestion is recorded as "AI applied – for Puja's review". This covers the Tally steel gap links and the Tally item → section mapping when the AI's pick is taken as it is.

@@ -8,11 +8,13 @@ import { getOrderProfit } from '@/modules/finance/server/profit';
 import { orderCompletionView } from '@/modules/cockpit/server/completionHistory';
 import { hubLang } from '@/lib/ui/hubServer';
 import { OrderJourney } from '@/components/hub/OrderJourney';
+import { PoChecksBox } from '@/modules/orders/ui/PoChecksBox';
 
 export const metadata = { title: 'Order · Ceebuild' };
 
-export default async function Page({ params }: { params: Promise<{ id: string }> }) {
+export default async function Page({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ pocheck?: string; pocheckErr?: string }> }) {
   const { id } = await params;
+  const sp = await searchParams;
   const n = Number(id);
   if (!Number.isInteger(n) || n <= 0) notFound();
   const [order, role, user] = await Promise.all([getOrder(n), currentRole(), getSessionUser().catch(() => null)]);
@@ -43,6 +45,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
             collected: profit?.collected.value ?? null,
           }}
         />
+        {role !== 'Production' && <PoChecksBox orderId={n} canDecide={can(role, 'orders.cancel')} back={`/orders/${n}`} ok={sp.pocheck} err={sp.pocheckErr} />}
       </div>
       <OrderPage initial={await moneySafeOrder(order)} role={role} />
     </>

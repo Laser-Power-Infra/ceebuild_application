@@ -1,6 +1,7 @@
 import { isN8nRequest } from '@/lib/n8n';
 import { UserError } from '@/lib/actionResult';
 import { poPhrases, projectPhrase } from '@/lib/orders/mailThreads';
+import { watchFromThreadTexts } from '@/modules/orders/server/statusWatch';
 import { mapThreads, openOrderKeys, type ArchiveThreadInput } from '@/modules/orderMails/server';
 
 export const dynamic = 'force-dynamic';
@@ -65,7 +66,10 @@ export async function POST(req: Request) {
     });
     const orderId = body.orderId == null || body.orderId === '' ? undefined : Number(body.orderId);
     if (orderId !== undefined && !(Number.isInteger(orderId) && orderId > 0)) throw new UserError('orderId is not valid.');
-    return Response.json(await mapThreads(threads, { source: 'N8N', orderId, by: 'n8n' }));
+    const mapped = await mapThreads(threads, { source: 'N8N', orderId, by: 'n8n' });
+    // PO rejected / cancelled mails raise a check for Puja (Puja 06-12-2026); never blocks the mapping.
+    const poChecks = await watchFromThreadTexts(threads).catch(() => 0);
+    return Response.json({ ...mapped, poChecks });
   } catch (e) {
     if (e instanceof UserError) return Response.json({ error: e.message }, { status: 400 });
     console.error('[n8n order-mail-threads POST]', e);
