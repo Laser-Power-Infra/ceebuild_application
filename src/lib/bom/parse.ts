@@ -139,6 +139,50 @@ export function sectionKey(section: string | null | undefined): string | null {
   return k;
 }
 
+/**
+ * Section master as seen by the key functions: key -> section_type (CHANNEL / FLAT / ANGLE …, null = not typed).
+ * Build it with `sectionMasterIndex(rows)`; keys of the master are re-keyed with sectionKey() so an old spelling in
+ * the master still counts.
+ */
+export type SectionMasterIndex = ReadonlyMap<string, string | null>;
+
+export function sectionMasterIndex(rows: Iterable<{ sectionKey: string; sectionType?: string | null }>): Map<string, string | null> {
+  const m = new Map<string, string | null>();
+  for (const r of rows) {
+    const t = r.sectionType ? r.sectionType.toUpperCase() : null;
+    m.set(r.sectionKey, t);
+    const k = sectionKey(r.sectionKey);
+    if (k && !m.has(k)) m.set(k, t);
+  }
+  return m;
+}
+
+/** Is the master row a channel / a flat? (section_type first, else the family of its key) */
+const isChannelRow = (idx: SectionMasterIndex, key: string) => idx.has(key) && (idx.get(key) ? idx.get(key) === 'CHANNEL' : key.startsWith('ISMC'));
+const isFlatRow = (idx: SectionMasterIndex, key: string) => idx.has(key) && (idx.get(key) ? idx.get(key) === 'FLAT' : key.startsWith('FLAT'));
+
+/**
+ * sectionKey() with the section master deciding FT / FL (Puja 06-12-2026, point 2): "FT" / "FL" is used by customers
+ * for a flat AND for a channel, so a two-figure FT / FL size with a CHANNEL row in the master and no FLAT row is the
+ * channel (ISMC), and the reverse. Both or neither in the master = the size rule of sectionKey() stands.
+ * `storedKey` = the text is an already stored key ("FLAT50X25", spelling lost): FLAT is then just as ambiguous.
+ */
+export function sectionKeyWithMaster(text: string | null | undefined, master: SectionMasterIndex | null | undefined, opts: { storedKey?: boolean } = {}): string | null {
+  const base = sectionKey(text);
+  if (!base || !master || !master.size || !text) return base;
+  const k = text.toUpperCase().replace(/[×*]/g, 'X').replace(/(\d)\s*MM(?![A-Z])/g, '$1').replace(/[\s\-_.]/g, '');
+  const prefix = opts.storedKey ? /^(?:MS)?(?:FT|FL|FLAT)(\d+(?:\.\d+)?)X(\d+(?:\.\d+)?)$/ : /^(?:MS)?(?:FT|FL)(\d+(?:\.\d+)?)X(\d+(?:\.\d+)?)$/;
+  const m = k.match(prefix);
+  if (!m) return base;
+  const flat = `FLAT${m[1]}X${m[2]}`;
+  const channel = `ISMC${m[1]}X${m[2]}`;
+  const hasFlat = isFlatRow(master, flat);
+  const hasChannel = isChannelRow(master, channel);
+  if (hasChannel && !hasFlat) return channel;
+  if (hasFlat && !hasChannel) return flat;
+  return base;
+}
+
 /** Size part of a section key: "ISMC75X40" -> "75X40", "RB16" -> "16". */
 export const sectionDims = (key: string) => key.replace(/^[A-Z]+/, '');
 

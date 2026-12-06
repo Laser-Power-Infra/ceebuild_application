@@ -10,47 +10,42 @@
 import { legacyBars, LEGACY_INDENT_STATUS } from '@/lib/legacy/legacyIndent';
 import { RECEIPT_WT_FALLBACK_PCT, receiptWtCheck } from '@/lib/stores/inward';
 import { normNo } from '@/lib/dedupe';
+import { currentKeyKgm } from '@/lib/bom/sectionRekey';
 import { needUser, type JobCtx, type JobReport } from './jobTypes';
 
 const ymd = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : null);
 const ist = (d: Date) => new Date(d.getTime() + 5.5 * 3600_000).toISOString().slice(0, 10);
 const mt = (kg: number) => Math.round(kg) / 1000;
 
-export async function runRmFix(ctx: JobCtx): Promise<JobReport> {
+/**
+ * Step "lot weights" (shared by RM_FIX_0612 and SECTION_REKEY_0612): every lot whose typed kg is outside the limit of
+ * its standard kg (incl. a figure typed in MT: × 1000 fits) gets the standard kg. The kg/m is found for the stored key,
+ * else through the current key function (old keys "FT75X40" / "L75X75X6", FT / FL by the master), else the lot label –
+ * so lots with keys from before the 28-11 rules are no longer skipped. Lots still without a kg/m are listed.
+ */
+export async function lotWeightStep(ctx: JobCtx) {
   const user = needUser(ctx);
   const { prisma } = await import('@/lib/prisma');
   const { pickRate } = await import('@/lib/costing/calc');
   const { allRates } = await import('@/modules/costing/server/master');
-  const { getPlanSettings } = await import('@/modules/settings/server');
-  const { Prisma } = await import('@prisma/client');
   const today = ist(new Date());
   const rates = await allRates().catch(() => []);
   const limit = pickRate(rates, 'BOM_CHECK', 'RECEIPT_WT_PCT', today, false)?.value ?? RECEIPT_WT_FALLBACK_PCT;
-
-  // ---------------------------------------------------------------- 1. receipt weights
   const lots = await prisma.rmReceiptLot.findMany({
     orderBy: { id: 'asc' },
     select: { id: true, sectionKey: true, sectionLabel: true, measuredLengthMm: true, nos: true, wtKg: true, decision: true, receipt: { select: { id: true, receiptNo: true, receiptDate: true, createdAt: true, supplier: true, vendorId: true, invoiceNo: true, indent: { select: { indentNo: true, status: true } } } } },
   });
-  const kgm = new Map((await prisma.sectionMaster.findMany({ select: { sectionKey: true, kgPerM: true } })).map((s) => [s.sectionKey, Number(s.kgPerM)]));
+  const master = (await prisma.sectionMaster.findMany({ select: { sectionKey: true, sectionType: true, kgPerM: true } })).map((s) => ({ sectionKey: s.sectionKey, sectionType: s.sectionType, kgPerM: Number(s.kgPerM) }));
+  const kgmOf = currentKeyKgm(master);
   const wrong: { lotId: number; receiptId: number; row: Record<string, unknown>; oldKg: number; newKg: number }[] = [];
-  const byRecDate = new Map<string, { before: number; after: number; lots: number }>();
-  const byEntryDate = new Map<string, { before: number; after: number; lots: number }>();
+  const noKgm: Record<string, unknown>[] = [];
+  const perLot = new Map<number, { before: number; after: number }>();
   for (const l of lots) {
-    const k = kgm.get(l.sectionKey) ?? null;
+    const k = kgmOf(l.sectionKey, l.sectionLabel);
     const typed = l.wtKg === null ? null : Number(l.wtKg);
     const v = receiptWtCheck({ actualKg: typed, lengthMm: l.measuredLengthMm, nos: l.nos, kgPerM: k, limitPct: limit });
-    const before = typed && typed > 0 ? typed : (v.stdKg ?? 0);
-    const after = typed && typed > 0 && v.ok ? typed : (v.stdKg ?? typed ?? 0);
-    if (l.decision !== 'REJECTED') {
-      for (const [m, d] of [[byRecDate, ymd(l.receipt.receiptDate)!], [byEntryDate, ist(l.receipt.createdAt)]] as const) {
-        const c = m.get(d) ?? { before: 0, after: 0, lots: 0 };
-        c.before += before;
-        c.after += after;
-        c.lots++;
-        m.set(d, c);
-      }
-    }
+    perLot.set(l.id, { before: typed && typed > 0 ? typed : (v.stdKg ?? 0), after: typed && typed > 0 && v.ok ? typed : (v.stdKg ?? typed ?? 0) });
+    if (k === null) noKgm.push({ Receipt: l.receipt.receiptNo, 'Received on': ymd(l.receipt.receiptDate), Supplier: l.receipt.supplier ?? '', Section: l.sectionLabel ?? l.sectionKey, 'Stored key': l.sectionKey, Nos: l.nos, 'Length mm': l.measuredLengthMm, 'Typed kg': typed, Note: 'No kg/m in the section master – weight not checked; add the section with its standard kg/m, then run again' });
     if (!v.ok && v.stdKg !== null) {
       wrong.push({
         lotId: l.id,
@@ -61,21 +56,6 @@ export async function runRmFix(ctx: JobCtx): Promise<JobReport> {
       });
     }
   }
-
-  // Same invoice entered more than once (same supplier + invoice no. + section): counted twice as received.
-  const dupKey = new Map<string, typeof lots>();
-  for (const l of lots) {
-    const inv = normNo(l.receipt.invoiceNo);
-    if (!inv) continue;
-    const key = `${l.receipt.vendorId ?? l.receipt.supplier ?? ''}|${inv}|${l.sectionKey}`;
-    dupKey.set(key, [...(dupKey.get(key) ?? []), l]);
-  }
-  const dups = [...dupKey.values()].filter((ls) => new Set(ls.map((l) => l.receipt.id)).size > 1);
-
-  // Receipts on Draft indents (Fix 18) – listed, never deleted.
-  const onDraft = [...new Map(lots.filter((l) => l.receipt.indent?.status === 'DRAFT').map((l) => [l.receipt.id, l])).values()];
-
-  const perfBefore = await import('@/modules/vendor/server/master').then((m) => m.vendorPerformance()).catch(() => new Map());
   let lotsFixed = 0;
   let receiptsRechecked = 0;
   if (ctx.apply && user) {
@@ -98,6 +78,45 @@ export async function runRmFix(ctx: JobCtx): Promise<JobReport> {
       receiptsRechecked++;
     }
   }
+  return { limit, lots, wrong, noKgm, perLot, lotsFixed, receiptsRechecked, kgmOf };
+}
+
+export async function runRmFix(ctx: JobCtx): Promise<JobReport> {
+  const user = needUser(ctx);
+  const { prisma } = await import('@/lib/prisma');
+  const { getPlanSettings } = await import('@/modules/settings/server');
+  const { Prisma } = await import('@prisma/client');
+
+  // ---------------------------------------------------------------- 1. receipt weights
+  const perfBefore = await import('@/modules/vendor/server/master').then((m) => m.vendorPerformance()).catch(() => new Map());
+  const { limit, lots, wrong, noKgm, perLot, lotsFixed, receiptsRechecked, kgmOf } = await lotWeightStep(ctx);
+  const byRecDate = new Map<string, { before: number; after: number; lots: number }>();
+  const byEntryDate = new Map<string, { before: number; after: number; lots: number }>();
+  for (const l of lots) {
+    if (l.decision === 'REJECTED') continue;
+    const p = perLot.get(l.id)!;
+    for (const [m, d] of [[byRecDate, ymd(l.receipt.receiptDate)!], [byEntryDate, ist(l.receipt.createdAt)]] as const) {
+      const c = m.get(d) ?? { before: 0, after: 0, lots: 0 };
+      c.before += p.before;
+      c.after += p.after;
+      c.lots++;
+      m.set(d, c);
+    }
+  }
+
+  // Same invoice entered more than once (same supplier + invoice no. + section): counted twice as received.
+  const dupKey = new Map<string, typeof lots>();
+  for (const l of lots) {
+    const inv = normNo(l.receipt.invoiceNo);
+    if (!inv) continue;
+    const key = `${l.receipt.vendorId ?? l.receipt.supplier ?? ''}|${inv}|${l.sectionKey}`;
+    dupKey.set(key, [...(dupKey.get(key) ?? []), l]);
+  }
+  const dups = [...dupKey.values()].filter((ls) => new Set(ls.map((l) => l.receipt.id)).size > 1);
+
+  // Receipts on Draft indents (Fix 18) – listed, never deleted.
+  const onDraft = [...new Map(lots.filter((l) => l.receipt.indent?.status === 'DRAFT').map((l) => [l.receipt.id, l])).values()];
+
   const perfAfter = ctx.apply ? await import('@/modules/vendor/server/master').then((m) => m.vendorPerformance()).catch(() => new Map()) : perfBefore;
   const vendors = await prisma.partyMaster.findMany({ where: { id: { in: [...perfBefore.keys()] } }, select: { id: true, name: true } });
 
@@ -113,7 +132,7 @@ export async function runRmFix(ctx: JobCtx): Promise<JobReport> {
   const barFix: { id: number; indentId: number; indentNo: string; oldBars: number; newBars: number; oldLen: number; newLen: number; row: Record<string, unknown> }[] = [];
   for (const l of legacy) {
     const r = regLen.get(l.id);
-    const k = l.kgPerM === null ? (kgm.get(l.sectionKey) ?? null) : Number(l.kgPerM);
+    const k = l.kgPerM === null ? kgmOf(l.sectionKey) : Number(l.kgPerM);
     const b = legacyBars({ kg: l.wtKg === null ? null : Number(l.wtKg), kgPerM: k, registerLenMm: r ? r.reg : l.barLengthMm, pieceLenMm: r?.piece ?? null, stdBarMm: ps.stdBarMm });
     if (b.bars === l.bars && b.barLengthMm === l.barLengthMm) continue;
     barFix.push({ id: l.id, indentId: l.indentId, indentNo: l.indent.indentNo, oldBars: l.bars, newBars: b.bars, oldLen: l.barLengthMm, newLen: b.barLengthMm, row: { Indent: l.indent.indentNo, Mark: l.forMark ?? '', Section: l.sectionKey, Kg: l.wtKg === null ? null : Number(l.wtKg), 'kg/m': k, 'Bar mm (old)': l.barLengthMm, 'Bar mm (new)': b.barLengthMm, 'Bars (old)': l.bars, 'Bars (new)': b.bars === 0 ? '– (not known)' : b.bars, Basis: b.basis } });
@@ -157,6 +176,7 @@ export async function runRmFix(ctx: JobCtx): Promise<JobReport> {
       { Item: 'Receipt weight limit (BOM_CHECK RECEIPT_WT_PCT, ±%)', Value: limit },
       { Item: ctx.apply ? 'Receipt lots set to the standard weight' : 'Receipt lots with a wrong typed weight', Value: ctx.apply ? lotsFixed : wrong.length },
       { Item: '… of these typed in MT (× 1000 fits)', Value: wrong.filter((w) => w.row['Looks like MT']).length },
+      { Item: 'Receipt lots without a kg/m in the section master (weight not checked – see sheet)', Value: noKgm.length },
       { Item: 'Receipts re-checked (vendor checks re-run, no vendor message; unsent notes rebuilt)', Value: ctx.apply ? receiptsRechecked : new Set(wrong.map((w) => w.receiptId)).size },
       { Item: 'Same invoice entered more than once (supplier + invoice + section)', Value: dups.length },
       { Item: 'Receipts on Draft indents (Fix 18 – listed, not deleted)', Value: onDraft.length },
@@ -164,6 +184,7 @@ export async function runRmFix(ctx: JobCtx): Promise<JobReport> {
       { Item: 'Register link column (piece length) on the server', Value: hasLink ? 'yes' : 'no – register bar length kept' },
     ],
     'Wrong receipt weights': wrong.map((w) => w.row),
+    'Lots without kg-m': noKgm,
     'Received MT by receipt date': dates(byRecDate),
     'Received MT by entry date': dates(byEntryDate),
     'Same invoice twice': dups.flatMap((ls) => ls.map((l) => ({ Supplier: l.receipt.supplier ?? '', Invoice: l.receipt.invoiceNo, Section: l.sectionLabel ?? l.sectionKey, Receipt: l.receipt.receiptNo, 'Received on': ymd(l.receipt.receiptDate), 'Entered on': ist(l.receipt.createdAt), Nos: l.nos, 'Length mm': l.measuredLengthMm, Kg: l.wtKg === null ? null : Number(l.wtKg) }))),

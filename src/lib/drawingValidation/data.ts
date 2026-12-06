@@ -1,6 +1,7 @@
 // Drawing validation (spec section 2, 02-12-2026 r2): the drawing data of one part (mark) that Satya
 // validates and modifies – section, cut length, holes, bends – and the field-level before / after diff.
 // Pure (tested).
+import { sectionKey } from '@/lib/bom/parse';
 
 export interface Hole {
   /** Hole diameter (mm). */
@@ -44,7 +45,8 @@ export interface DiffRow {
 }
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
-const normSection = (s: string | null | undefined) => String(s ?? '').trim().toUpperCase().replace(/\s+/g, ' ').replace(/\s*[X×*]\s*/g, 'X');
+// One key for every spelling (Puja 06-12-2026, point 2): "FT 75X40" = "ISMC 75x40", "L75X75X6" = "ISA 75x75x6".
+const normSection = (s: string | null | undefined) => sectionKey(s) ?? String(s ?? '').trim().toUpperCase().replace(/\s+/g, ' ').replace(/\s*[X×*]\s*/g, 'X');
 
 export function sameSection(a: string | null | undefined, b: string | null | undefined) {
   return normSection(a) === normSection(b);

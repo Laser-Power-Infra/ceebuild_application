@@ -166,4 +166,5 @@ export const RULES: [n: number, rule: string, status: RuleStatus, note?: string]
   [152, 'Fix line: BOM owner / Admin fixes an indent line or settles a BOM vs drawing difference, with reason and log, before the indent is issued', 'Done', 'src/lib/drawingmap/fixLine.ts · Approve indent lines'],
   [153, 'Home tiles show "as of" date and an "i" note; a failed source shows "–", never 0; actions grouped Approve / Collect / Decide / Fix', 'Done', 'src/modules/cockpit/server/homeTiles.ts · src/lib/cockpit/homeGroups.ts'],
   [154, '"How the app works" page: flow from enquiry to collection with who does each step and links', 'Done', '/workflow'],
+  [155, 'One key per section everywhere (FT 75X40 = ISMC 75x40, FL 50X8 = Flat 50x8, L75X75X6 = ISA75X75X6); FT / FL decided by the section master; old stored keys re-keyed; sections that cannot be mapped are listed; lot weights always kg', 'Partly', 'src/lib/bom/parse.ts (sectionKeyWithMaster) · maintenance job SECTION_REKEY_0612 · unmappedSections() in src/modules/sections/server/keys.ts. Pending – run the job on the server; "Section not mapped" shown in Flags to Puja'],
 ];

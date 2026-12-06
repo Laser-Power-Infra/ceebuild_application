@@ -5,7 +5,7 @@ import { prisma } from '@/lib/prisma';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { UserError } from '@/lib/actionResult';
 import { archiveFile } from '@/lib/s3';
-import { autoMapHeaders, findHeaderRow, parsePieces, sectionKey, toNum, PIECE_FIELDS, type ColumnMap } from '@/lib/bom/parse';
+import { autoMapHeaders, findHeaderRow, parsePieces, sectionKeyWithMaster, sectionMasterIndex, toNum, PIECE_FIELDS, type ColumnMap } from '@/lib/bom/parse';
 import { checkPieces, type SectionStd } from '@/lib/bom/checks';
 import { readWorkbook, sheetCells } from './workbook';
 import { EDITABLE_PIECE_FIELDS, type EditablePieceField } from '../columns';
@@ -41,6 +41,11 @@ async function sectionMaster(tx: Tx | typeof prisma): Promise<Map<string, Sectio
   return new Map(rows.map((r) => [r.sectionKey, { kgPerM: r.kgPerM.toNumber(), approved: r.approved }]));
 }
 
+/** Section master index (key -> type): FT / FL decided by the master (Puja 06-12-2026, point 2). */
+async function masterIndex(tx: Tx | typeof prisma) {
+  return sectionMasterIndex(await tx.sectionMaster.findMany({ select: { sectionKey: true, sectionType: true } }));
+}
+
 /** Only real header names, one per field. */
 function cleanMap(map: unknown, headers: string[]): ColumnMap {
   const out: ColumnMap = {};
@@ -68,7 +73,8 @@ export async function importBom(
   if (!map.totalQty && !map.qtyPerSet) throw new UserError('Map a quantity column (Total qty or Qty per set).');
 
   const { cells } = sheetCells(readWorkbook(file.buffer), preview.sheetName);
-  const pieces = parsePieces(cells, preview.headerRow, map);
+  const idx = await masterIndex(prisma);
+  const pieces = parsePieces(cells, preview.headerRow, map).map((p) => ({ ...p, sectionKey: sectionKeyWithMaster(p.section, idx) }));
   if (pieces.length === 0) throw new UserError('No data rows found under the header row.');
   const negativeRows = pieces.filter((p) => p.negative.length > 0);
   if (negativeRows.length) {
@@ -231,7 +237,7 @@ export async function updatePiece(pieceId: number, field: string, value: string,
     if (f === 'markNo') data.markNo = text || null;
     else if (f === 'section') {
       data.section = text || null;
-      data.sectionKey = sectionKey(text);
+      data.sectionKey = sectionKeyWithMaster(text, await masterIndex(tx));
     } else {
       const n = text === '' ? null : toNum(text);
       if (text !== '' && n === null) throw new UserError('Enter a number.');

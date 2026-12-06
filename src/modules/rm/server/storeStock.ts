@@ -107,7 +107,7 @@ const int = (v: unknown, label: string, min: number, max: number) => {
 /** Add a lot, or edit one (id given). */
 export async function saveStoreStock(input: Record<string, unknown>, user: AuthUser) {
   const section = String(input.section ?? '').trim().slice(0, 100);
-  const key = sectionKey(section);
+  const key = await import('@/modules/sections/server/keys').then((m) => m.keyWithMaster(section)).catch(() => sectionKey(section));
   if (!key) throw new UserError('Give the section (e.g. FLAT 50X8, ISA 50X50X6).');
   const data = {
     section,
