@@ -82,14 +82,14 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
               return (
                 <li key={f} className="flex flex-wrap items-center gap-2">
                   <span className="font-mono">{f}</span> – {x ? <span className="text-green-700">uploaded {ist(x.at)} by {x.by ?? '–'} ({Math.round(x.size / 1024)} KB)</span> : <span className="text-red-700">not uploaded</span>}
-                  <input type="file" name={`slot:${f}`} accept=".xlsx" className="text-xs" title={`Saved as ${f}, whatever the file is called`} />
+                  <input type="file" name={`slot:${f}`} accept=".xlsx,.xls,.csv" className="text-xs" title={`Saved as ${f}, whatever the file is called`} />
                 </li>
               );
             })}
           </ul>
           <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2">
             <span className="text-xs text-slate-600">Or several at once:</span>
-            <input type="file" name="files" multiple accept=".xlsx" className="text-xs" />
+            <input type="file" name="files" multiple accept=".xlsx,.xls,.csv" className="text-xs" />
             <button className={`${btn} bg-blue-600`}>Upload</button>
           </div>
           <span className="text-[11px] text-slate-500">A box next to a file saves under that name. In the common box the name is matched by letters / digits ("GI master (1).xlsx" is fine). Power BI: Google Drive folder "Ceebuild Power BI Legacy Data"; galvanising: Satya's mail 01-12-2026.</span>
@@ -102,12 +102,14 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
         <div className="flex flex-col gap-3">
           {JOB_KEYS.map((k) => {
             const j = JOBS[k];
-            const missing = j.files.filter((f) => !have.has(f));
+            // Optional files (JW_LEGACY): any one of them is enough.
+            const missing0 = j.files.filter((f) => !have.has(f));
+            const missing = (j as { optional?: boolean }).optional && missing0.length < j.files.length ? [] : missing0;
             const lastDry = runs.find((r) => r.job === k && r.mode === 'DRY' && r.status === 'OK');
             return (
               <div key={k} className="rounded-lg border border-slate-200 p-3">
                 <div className="text-sm font-semibold">{j.label}</div>
-                {missing.length > 0 && <div className="text-xs text-red-700">Upload first: {missing.join(', ')}</div>}
+                {missing.length > 0 && <div className="text-xs text-red-700">Upload first: {missing.join((j as { optional?: boolean }).optional ? ' or ' : ', ')}</div>}
                 <div className="mt-2 flex flex-wrap items-center gap-3">
                   <form method="post" action={ACTION} className="flex items-center gap-2">
                     <input type="hidden" name="op" value="run" />

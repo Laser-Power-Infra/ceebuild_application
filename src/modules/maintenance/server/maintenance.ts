@@ -13,6 +13,7 @@ import { matchMaintFile } from '@/lib/maintenance/fileName';
 import { GALV_FILES, runGalvMasters } from './jobGalvMasters';
 import { runTallyHistory } from '@/modules/finance/server/tallyHistoryOrders';
 import { runRoles7 } from './jobRoles7';
+import { JW_LEGACY_FILES, runJwLegacyLoad } from './jobJwLegacy';
 
 /**
  * Admin maintenance (Puja 06-12-2026: "maintenance page bana do"): pending DB migrations and the legacy data jobs run
@@ -28,7 +29,8 @@ export const JOBS = {
   PBI: { label: 'Power BI legacy files (progress / PO / indent) + old work entries', files: Object.values(PBI_FILES), run: runPbiImport, tag: 'pbi-0612' },
   LEGACY_INDENTS: { label: 'Old indents of closed contracts with a sale (LEGACY)', files: [] as string[], run: runLegacyIndents, tag: 'legacy-indents' },
   SUPPLIED_BACKFILL: { label: 'Supplied backfill (backward production entries, no scrap)', files: [] as string[], run: runSuppliedBackfill, tag: 'supplied-backfill' },
-  GALV_MASTERS: { label: 'Galvanising masters – Solitare / Unique / DC Power / Sinha labour, zinc %, GI transport routes, UIC zinc rate (Satya 01-12-2026)', files: Object.values(GALV_FILES), run: runGalvMasters, tag: 'galv-masters' },
+  GALV_MASTERS: { label: 'Galvanising masters – Solitare / Unique / DC Power / Sinha labour, zinc %, GI transport routes, UIC zinc rate (Satya 01-12-2026)', files: Object.values(GALV_FILES), run: runGalvMasters, tag: 'galv-masters', backup: ['vendor_rate_contracts'] },
+  JW_LEGACY: { label: 'Job-work Bill Check legacy records – AD Report gate sheet (OUT / IN-OUT) and server 242 job-work challans (xlsx / csv, either or both), then re-run the legacy match', files: Object.values(JW_LEGACY_FILES), optional: true, run: runJwLegacyLoad, tag: 'jw-legacy', backup: ['jw_legacy_moves', 'fix_records'] },
   TALLY_HISTORY: { label: 'Tally sales ↔ orders: unlink wrong links, create supply-history orders per Tally order ref (Puja sheet 06-12-2026), re-run auto-link', files: [] as string[], run: runTallyHistory, tag: 'tally-history', backup: ['tl_order_links', 'order_ref_aliases'] },
   ROLES_7: { label: 'Seven roles: Marketing / Execution logins move to Office (Execution+Purchase -> Office + Purchase)', files: [] as string[], run: runRoles7, tag: 'roles-7', backup: ['users'] },
 } as const;
@@ -144,14 +146,15 @@ export async function listMaintFiles(): Promise<{ name: string; size: number; at
   return withPg(async (c) => (await c.query<{ name: string; size: number; uploaded_at: Date; uploaded_by: string | null }>('SELECT name, size, uploaded_at, uploaded_by FROM app_maintenance_files ORDER BY name')).rows.map((r) => ({ name: r.name, size: r.size, at: r.uploaded_at.toISOString(), by: r.uploaded_by })));
 }
 
-async function loadFiles(names: readonly string[]): Promise<Record<string, Buffer>> {
+/** Files of a job; optional = any one of them is enough (the job reads what is there). */
+async function loadFiles(names: readonly string[], optional = false): Promise<Record<string, Buffer>> {
   if (!names.length) return {};
   return withPg(async (c) => {
     const rows = (await c.query<{ name: string; bytes: Buffer }>('SELECT name, bytes FROM app_maintenance_files WHERE name = ANY($1)', [names])).rows;
     const out: Record<string, Buffer> = {};
     for (const r of rows) out[r.name] = r.bytes;
     const missing = names.filter((n) => !out[n]);
-    if (missing.length) throw new UserError(`Upload first: ${missing.join(', ')}`);
+    if (optional ? missing.length === names.length : missing.length) throw new UserError(`Upload first: ${missing.join(optional ? ' or ' : ', ')}`);
     return out;
   });
 }
@@ -213,7 +216,7 @@ export async function startJob(job: JobKey, mode: 'DRY' | 'APPLY', user: AuthUse
   await ensureMaintTables();
   const def = JOBS[job];
   if (!def) throw new UserError('Unknown job.');
-  const files = await loadFiles(def.files);
+  const files = await loadFiles(def.files, (def as { optional?: boolean }).optional === true);
   const id = await withPg(async (c) => {
     const busy = (await c.query(`SELECT id FROM app_maintenance_runs WHERE status = 'RUNNING' AND started_at > now() - make_interval(mins => ${STALE_MIN})`)).rows[0];
     if (busy) throw new UserError(`Run #${busy.id} is still running – wait for it to finish.`);
@@ -267,6 +270,14 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
       if (cr.rowCount) done.push(`${cr.rowCount} Costing Master rows deleted`);
       const wd = await c.query('UPDATE cost_rates SET withdrawn_at = NULL, withdrawn_reason = NULL, withdrawn_by_name = NULL WHERE withdrawn_by_name = $1', [r.run_user]);
       if (wd.rowCount) done.push(`${wd.rowCount} withdrawn rates restored`);
+      // GI master contract lines (GALV_MASTERS) and job-work legacy records + their auto links (JW_LEGACY).
+      const vrc = await c.query('DELETE FROM vendor_rate_contracts WHERE created_by_name = $1', [r.run_user]);
+      if (vrc.rowCount) done.push(`${vrc.rowCount} GI contract lines deleted`);
+      if (r.job === 'JW_LEGACY') {
+        const fx = await c.query("DELETE FROM fix_records WHERE list_key = 'jwbill' AND strpos(fixed_by_name, $1) > 0", [r.run_user]);
+        const jm = await c.query('DELETE FROM jw_legacy_moves WHERE created_by_name = $1', [r.run_user]);
+        done.push(`${jm.rowCount} legacy job-work movements and ${fx.rowCount} auto links deleted`);
+      }
       const pe = await c.query('DELETE FROM production_entries WHERE created_by_name = $1', [r.run_user]);
       done.push(`${pe.rowCount} production entries deleted`);
       const ind = await c.query('DELETE FROM rm_indents WHERE created_by_name = $1', [r.run_user]);
