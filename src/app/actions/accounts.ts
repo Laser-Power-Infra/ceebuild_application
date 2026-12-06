@@ -17,6 +17,7 @@ import { adjustAdvance, createIntimation, deleteMsmeVendor, holdBill, releaseHol
 import { saveBillMatchAction } from '@/modules/accounts/server/billMatch';
 import { uploadPartyStatement } from '@/modules/accounts/server/accountChecks';
 import { markGap, unmarkGap } from '@/modules/accounts/server/gapRegister';
+import { decidePartyMap, runPartyAutoLinkForm } from '@/modules/accounts/server/partyMap';
 import { decideContractorBill, importStatement as importStatStatement, saveContractorBill, saveTdsSection } from '@/modules/accounts/server/statChecks';
 
 // Accounts area (02-12-2026): every form posts here with a hidden `op` and `back` (the page to return to).
@@ -77,6 +78,8 @@ const OPS: Record<string, Op> = {
   'party.statement': { cap: 'accounts.edit', run: uploadPartyStatement },
   'gap.mark': { cap: 'accounts.edit', run: markGap },
   'gap.unmark': { cap: 'accounts.edit', run: unmarkGap },
+  'partymap.run': { cap: 'accounts.edit', run: runPartyAutoLinkForm },
+  'partymap.decide': { cap: 'accounts.edit', run: decidePartyMap },
   'stat.tdsSection': { cap: 'accounts.edit', run: saveTdsSection },
   'cbill.save': { cap: 'accounts.edit', run: saveContractorBill },
   'cbill.decide': { cap: 'accounts.approve', run: decideContractorBill }, // Puja approves; PF / ESI gate in decideContractorBill
@@ -106,7 +109,7 @@ export async function accountsFormAction(fd: FormData): Promise<void> {
     : { success: false as const, error: 'Unknown action.' };
   revalidatePath(back.split('?')[0]);
   const sep = back.includes('?') ? '&' : '?';
-  const extra = r.success && typeof r.data === 'number' ? (f.str('op') === 'bank.automatch' ? `${r.data} line(s) matched` : ['map.freeze', 'map.costCentreAll', 'stat.import', 'party.statement'].includes(f.str('op') ?? '') ? `Saved – ${r.data} row(s)` : 'Saved') : 'Saved';
+  const extra = r.success && typeof r.data === 'number' ? (f.str('op') === 'bank.automatch' ? `${r.data} line(s) matched` : f.str('op') === 'partymap.run' ? `Auto-link run – ${r.data} Tally name(s) checked` : ['map.freeze', 'map.costCentreAll', 'stat.import', 'party.statement'].includes(f.str('op') ?? '') ? `Saved – ${r.data} row(s)` : 'Saved') : 'Saved';
   redirect(`${back}${sep}${r.success ? `ok=${encodeURIComponent(extra)}` : `err=${encodeURIComponent(r.error)}`}`);
 }
 

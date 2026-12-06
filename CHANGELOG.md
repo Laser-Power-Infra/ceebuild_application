@@ -2,6 +2,14 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-06 – Accounts: Tally party names (confirm page)
+
+- New page **Accounts > Other > Tally party names** (`/accounts/party-map`): every Tally party name with its app party link. Tiles: To confirm / Auto – same GSTIN / Auto – same name / Confirmed by Accounts / Not an app party; search box; opens on "To confirm".
+- Per row: pick a suggestion (or the current link), or type the app party (party master name, alias or order client – list offered), optional remark; **Confirm link**, **Not an app party**, **Reopen**. Who / when shown; every decision in edit_logs. A typed name wins over the suggestion list.
+- **Run auto-link** (accounts.edit): re-checks all Tally names; never overwrites Accounts' decisions.
+- Needs migration `20261207210000_tally_party_map` on the server (page says so until applied).
+- Test: open the page, Run auto-link, confirm one pending name, check it moves to "Confirmed by Accounts" and appears in the audit trail.
+
 ## 2026-12-06 – Steel stock: Tally (book) vs factory with gap lines; stock at job workers; fit-to-window view
 
 - **Why (Puja 06-12-2026):** Management Review "Steel stock now" / "Steel bought" must use Tally as the book figure and show the difference from the factory as gaps; "validate and show line by line gaps against each purchase at factory level not accounted in Tally – all vendors are already paid so why stock should not be in books"; billed vs actual can differ (billed in pcs instead of sets) – review the mapping; stock at job workers as a tab under Factory > Stock; view fit to the window with an option to expand.

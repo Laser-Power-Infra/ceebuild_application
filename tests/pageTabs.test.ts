@@ -84,3 +84,8 @@ test('party map: same GSTIN / exact name auto-link; unclear waits for Accounts',
   assert.equal(r('Solitare Metallic Company '.toUpperCase()), 'Solitare Metallic Company');
   assert.equal(r('X'), 'X');
 });
+
+test('Tally party names page is a sub-item under Accounts', () => {
+  assert.ok(PAGE_TABS['/accounts'].some((t) => t.href === '/accounts/party-map'));
+  assert.equal(activeSubHref('/accounts/party-map', '', PAGE_TABS['/accounts']), '/accounts/party-map');
+});

@@ -38,6 +38,7 @@ export const PAGE_TABS: Record<string, NavLeaf[]> = {
     H('Other'),
     T('Inter-company', '/accounts/group'),
     T('Tally reconciliation', '/finance/reconciliation'),
+    T('Tally party names', '/accounts/party-map'),
     T('Settings', '/accounts/settings'),
   ],
   '/accounts/lc-bg': [

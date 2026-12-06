@@ -136,7 +136,8 @@ export async function decidePartyMap(f: Form, user: AuthUser) {
     const typed = f.str('appName', 300);
     let partyId: number | null = null;
     let appName: string | null = null;
-    if (pick && pick.includes('|')) {
+    // A typed name wins over the suggestion list (the list defaults to the first suggestion).
+    if (!typed && pick && pick.includes('|')) {
       const [pid, ...rest] = pick.split('|');
       partyId = Number(pid) || null;
       appName = rest.join('|') || null;
@@ -164,6 +165,12 @@ export async function partyMapView(filter: { status?: string | null; q?: string 
   const q = (filter.q ?? '').trim().toUpperCase();
   const list = rows.rows.filter((r) => (!filter.status || r.status === filter.status) && (!q || r.tallyName.toUpperCase().includes(q) || (r.appName ?? '').toUpperCase().includes(q)));
   return { ready: rows.ready, counts, total: rows.rows.length, rows: list.map((r) => ({ ...r, candidates: (Array.isArray(r.candidates) ? r.candidates : []) as unknown as Candidate[] })) };
+}
+
+/** App party names for the "type the app party" box (master names, aliases, order clients). */
+export async function appPartyNames(): Promise<string[]> {
+  const apps = await appParties();
+  return [...new Set(apps.map((a) => a.name.trim()).filter(Boolean))].sort((x, y) => x.localeCompare(y));
 }
 
 /** Tally name -> app name for the gap checks (per request). */
