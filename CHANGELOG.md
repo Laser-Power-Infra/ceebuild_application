@@ -2,6 +2,25 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-06 – Generic Tally steel items: size per voucher (step 2)
+
+- **What changed.** Every Tally purchase of a generic steel item ("MS FLAT", "MS Angle" …) gets its size per voucher:
+  - **Rules, applied automatically:**
+    1. the GRN with the same supplier bill no., split by its lines when the bill has several sizes;
+    2. else the GRN of the same supplier within the PO wait days, kg within tolerance;
+    3. else the AD Report gate inward (Souvik);
+    4. else the indent / our PO ref.
+  - **Nothing found = "Steel – size pending".** Still counted in steel MT. Stores fills it from the GRN on the Fix screen.
+  - **AI.** It suggests one size of the category only when the rules find nothing (lite model, cached per voucher). An AI-applied size is kept for Puja's review with a remark.
+- **Fix screen** (list `vsize`):
+  - shows Category (auto), voucher, supplier, bill no., kg;
+  - "Sizes from GRN …" (split), the AI suggestion, or a size of that category for the whole voucher;
+  - no mapping of the item name to one size.
+- **Totals.** Re-run of the past vouchers: steel bought in Tally and Tally steel stock, old rule → new rule, kg per category, sizes saved / found / pending.
+- **Screens.** Stores → Stock (`/receive?home=stock`) and Accounts → Tally entries & gaps → steel: "Steel – size pending" box (kg only, no money).
+- **Server.** Migration `20261208150000_tally_voucher_size` (DB backup first). Before it, sizes found by the rules are shown but cannot be saved.
+- **How to test.** Stores → Stock: the box lists MS FLAT vouchers without a GRN; Fix → choose the size → the row leaves the pending list, and the totals show the saved kg.
+
 ## 2026-12-06 – Tally bill / invoice no. matching: purchase, sale and scrap
 
 - **Problem (Puja: "Tally invoice no. should have matched – sirf purchase ni sale?").** App ↔ Tally matched only when the no. was written exactly the same, and a purchase voucher without a steel-looking item name was not looked at.

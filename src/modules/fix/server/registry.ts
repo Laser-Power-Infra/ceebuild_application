@@ -2,12 +2,14 @@ import 'server-only';
 import { can } from '@/lib/auth/permissions';
 import { steelProvider } from './steelProvider';
 import { flowProvider } from './flowProvider';
+import { vsizeProvider } from './voucherSize';
 import type { FixProvider } from './types';
 
 // Every list that uses the shared Fix screen (Puja 06-12-2026). Add a provider here to give a list its Fix button.
 export const FIX_PROVIDERS: Record<string, FixProvider> = {
   steel: steelProvider,
   flow: flowProvider,
+  vsize: vsizeProvider,
 };
 
 export const providerOf = (list: string | null | undefined): FixProvider | null => (list ? (FIX_PROVIDERS[list] ?? null) : null);
