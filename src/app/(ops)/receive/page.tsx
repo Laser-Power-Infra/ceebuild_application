@@ -973,7 +973,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                 {tr(lang, 'Indented lengths', 'इंडेंट लंबाई')}: {section.lengths.map((l) => `${l} mm`).join(', ')} · {tr(lang, 'balance', 'बाकी')} {section.balance} {tr(lang, 'pcs', 'पीस')} · {tr(lang, 'tolerance', 'टॉलरेंस')} +0 / +{tol} mm
               </p>
               <Tbl
-                head={[tr(lang, '3. Length received (mm)', '3. आई लंबाई (mm)'), tr(lang, 'No. of pieces', 'पीस'), tr(lang, 'Actual weight (kg, weighed)', 'असली वज़न (kg, तौला)')]}
+                head={[tr(lang, '3. Length received (mm)', '3. आई लंबाई (mm)'), tr(lang, 'No. of pieces', 'पीस'), tr(lang, 'Actual weight of this row (kg – not MT, not the truck total)', 'इस लाइन का वज़न (kg – MT नहीं, पूरी गाड़ी नहीं)')]}
                 rows={Array.from({ length: ROWS }, (_, n) => [
                   <input key="l" name={`len_${n}`} type="number" min={100} max={20000} placeholder={String(section.lengths[0] ?? 6000)} className={`${field} w-32`} />,
                   <input key="p" name={`pcs_${n}`} type="number" min={1} className={`${field} w-24`} />,
@@ -981,6 +981,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                 ])}
               />
               <div className="flex flex-wrap items-center gap-3">
+                <label className="text-sm">{tr(lang, 'Material received on', 'माल आने की तारीख')} <input type="date" name="recvDate" defaultValue={new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10)} max={new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10)} className={field} required /></label>
                 <label className="text-sm">{tr(lang, '4. TC (photo / PDF)', '4. TC (फोटो / PDF)')} <input type="file" name="tc" accept="image/*,application/pdf" /></label>
                 <label className="text-sm"><input type="checkbox" name="tcNot" /> {tr(lang, 'TC not received', 'TC नहीं आया')}</label>
                 <label className="text-sm">{tr(lang, '5. Invoice / e-way bill (photo / PDF)', '5. बिल / ई-वे बिल (फोटो / PDF)')} <input type="file" name="invoice" accept="image/*,application/pdf" /></label>

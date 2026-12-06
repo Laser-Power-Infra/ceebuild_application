@@ -99,6 +99,7 @@ export const TILE_INVENTORY: TileEntry[] = [
   ...T('/purchase/home', 'Purchase home', 'src/app/(ops)/purchase/home/page.tsx', [
     ['Indents to place', '/purchase/section?v=lines&s=toorder', 'list', 'own list page with Back (same count)'],
     ['Open POs', '/purchase/section?v=pending', 'list', 'own list page with Back (same count)'],
+    ['Inwards pending', '/purchase/home#inwards-pending', 'filter', 'table on the same page lists the same lines (Fix 19)'],
   ]),
   ...T('/factory/summary', 'Factory summary', 'src/modules/satya/ui/SummaryPage.tsx', [['Stock tile tree (total → group → party → order)', null, 'filter', 'filters the stock list below']]),
   ...T('/factory/stores', 'Stock other than RM', 'src/app/(ops)/factory/stores/page.tsx', [['Store tiles', null, 'filter']]),

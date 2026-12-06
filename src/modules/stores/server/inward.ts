@@ -11,7 +11,7 @@ import { setReceiptNabl } from '@/modules/tmpl/server/rm';
 import { generateProductionPlan } from '@/modules/production/server/jobs';
 import { checkReceiptAndNotify } from '@/modules/vendor/server/notices';
 import { getNotifySettings } from '@/modules/vendor/server/master';
-import { checklistFor, checklistState, factoryLotState, groupInwardRows, mapReceivedRows, weighCheck, openPoGroups, receiptNoteText, vendorMessagesFor, type CheckResult, type InwardRow, type OpenPoLine } from '@/lib/stores/inward';
+import { checklistFor, checklistState, factoryLotState, groupInwardRows, lotKgShown, mapReceivedRows, weighCheck, openPoGroups, receiptNoteText, vendorMessagesFor, type CheckResult, type InwardRow, type OpenPoLine } from '@/lib/stores/inward';
 import { heatClear, heatFlags, itcAllowed, parseHeatNos, tcDiff, type TcHeat, type TcLimit } from '@/lib/stores/tc';
 import { audit, forbiddenNames, getStoresSettings, num, optDate, optNum, queueWa, reqDate, reqStr, str, ymd } from './common';
 
@@ -26,23 +26,19 @@ export async function rmVendors() {
  * Pending receipt lines of a party (user 04-12-2026: never dependent on Tally). An indent line is pending when an
  * order is placed for it: PO no. on the line, "Ordered to" marked in the office / admin indent screen, an order mail
  * of the order naming the indent, or the supplier routing (rate contract). Local purchases (bought through the
- * purchaser – Avirup / Pandeyji – from any shop) are pending for whichever party delivers. Draft indents count when
- * the order is already placed (PO no. / marked). Cancelled indents never.
+ * purchaser – Avirup / Pandeyji – from any shop) are pending for whichever party delivers. Only issued indents
+ * (Fix 18, 06-12-2026: a Draft indent is issued first – see draftLinesFor); Cancelled / Legacy never.
  */
 export async function openPoLines(vendorId: number): Promise<OpenPoLine[]> {
   const v = await prisma.partyMaster.findUnique({ where: { id: vendorId }, select: { name: true } });
   if (!v) return [];
   const placed = { OR: [{ orderRef: { not: null } }, { orderedByName: { not: null } }] };
+  // Fix 18 (Puja 06-12-2026): only ISSUED indents take a receipt – a Draft indent is issued first (receipts were
+  // entered on Draft IND-2-2 / IND-2-3); a LEGACY indent is a record only.
   const lines = await prisma.rmIndentLine.findMany({
     where: {
-      indent: { status: { not: 'CANCELLED' } },
-      OR: [
-        { indent: { status: 'ISSUED' }, vendorId },
-        { indent: { status: 'ISSUED' }, vendorId: null, orderedToName: { equals: v.name, mode: 'insensitive' } },
-        { indent: { status: 'DRAFT' }, vendorId, ...placed },
-        { indent: { status: 'DRAFT' }, vendorId: null, orderedToName: { equals: v.name, mode: 'insensitive' }, ...placed },
-        { orderedToKind: 'LOCAL_PURCHASE', ...placed },
-      ],
+      indent: { status: 'ISSUED' },
+      OR: [{ vendorId }, { vendorId: null, orderedToName: { equals: v.name, mode: 'insensitive' } }, { orderedToKind: 'LOCAL_PURCHASE', ...placed }],
     },
     include: { indent: { select: { id: true, indentNo: true, orderId: true, erpIndentNo: true } } },
     orderBy: [{ indentId: 'asc' }, { sectionKey: 'asc' }, { barLengthMm: 'asc' }],
@@ -83,6 +79,63 @@ export async function openPoLines(vendorId: number): Promise<OpenPoLine[]> {
 }
 export async function openPoView(vendorId: number) {
   return openPoGroups(await openPoLines(vendorId));
+}
+
+/** Draft indents that have lines of this party (+ section) ordered: named in the "Issue the indent first" message. */
+export async function draftIndentsFor(vendorId: number, sectionKey?: string | null): Promise<string[]> {
+  const v = await prisma.partyMaster.findUnique({ where: { id: vendorId }, select: { name: true } });
+  if (!v) return [];
+  const rows = await prisma.rmIndentLine.findMany({
+    where: { indent: { status: 'DRAFT' }, ...(sectionKey ? { sectionKey } : {}), OR: [{ vendorId }, { vendorId: null, orderedToName: { equals: v.name, mode: 'insensitive' } }, { orderedToKind: 'LOCAL_PURCHASE' }] },
+    select: { indent: { select: { indentNo: true } } },
+  });
+  return [...new Set(rows.map((r) => r.indent.indentNo))].sort();
+}
+
+export interface InwardPendingRow {
+  lineId: number;
+  vendor: string;
+  indentNo: string;
+  orderId: number;
+  poRef: string | null;
+  section: string;
+  lengthMm: number;
+  ordered: number;
+  received: number;
+  balance: number;
+  balanceKg: number | null;
+  basis: string;
+}
+
+/**
+ * Inwards pending (Purchase home, Puja 06-12-2026 Fix 19): issued indent lines ordered to a party (PO no. / marked
+ * ordered / routed / local purchase) with bars still to receive – the same lines the factory receives against on
+ * Material inwards pending. A local-purchase line shows once (not once per party).
+ */
+export async function inwardsPending(): Promise<InwardPendingRow[]> {
+  const out = new Map<number, InwardPendingRow>();
+  for (const v of await rmVendors()) {
+    for (const l of await openPoLines(v.id)) {
+      const balance = l.orderedBars - l.receivedBars;
+      if (balance <= 0 || out.has(l.lineId)) continue;
+      const local = (l.basis ?? '').startsWith('Local purchase');
+      out.set(l.lineId, {
+        lineId: l.lineId,
+        vendor: local ? (l.basis ?? 'Local purchase') : v.name,
+        indentNo: l.indentNo,
+        orderId: l.orderId,
+        poRef: l.orderRef,
+        section: l.sectionLabel,
+        lengthMm: l.barLengthMm,
+        ordered: l.orderedBars,
+        received: l.receivedBars,
+        balance,
+        balanceKg: l.kgPerM ? Math.round((l.barLengthMm / 1000) * balance * l.kgPerM) : null,
+        basis: l.basis ?? '–',
+      });
+    }
+  }
+  return [...out.values()].sort((a, b) => a.vendor.localeCompare(b.vendor) || a.section.localeCompare(b.section) || a.lengthMm - b.lengthMm);
 }
 
 /**
@@ -158,9 +211,12 @@ export async function proposeReviews(receiptId: number) {
 }
 
 /** Receipt note to the vendor (every receipt): indented vs received, no client names. Queued; flag decides sending. */
-export async function queueReceiptNote(receiptId: number, byName: string) {
+export async function queueReceiptNote(receiptId: number, byName: string, opts: { refreshUnsent?: boolean } = {}) {
   const r = await prisma.rmReceipt.findUnique({ where: { id: receiptId }, include: { lots: true, indent: { select: { indentNo: true } } } });
   if (!r) throw new UserError('Receipt not found.');
+  // Fix 16: the note shows the weighed kg only when it is plausible against the standard weight, else the standard kg.
+  const { receiptWtLimitPct, kgPerMOf } = await import('@/modules/rm/server/receiptWeight');
+  const [wtLimit, kgm] = await Promise.all([receiptWtLimitPct(), kgPerMOf(r.lots.map((l) => l.sectionKey))]);
   const [s, ns, vendor] = await Promise.all([getStoresSettings(), getNotifySettings(), r.vendorId ? prisma.partyMaster.findUnique({ where: { id: r.vendorId }, select: { name: true, whatsapp: true, mobile: true, tolPlusMaxMm: true } }) : null]);
   const lineIds = r.lots.map((l) => l.indentLineId).filter((x): x is number => !!x);
   const lines = await prisma.rmIndentLine.findMany({ where: { id: { in: lineIds } }, select: { id: true, bars: true, bufferBars: true, orderedBars: true, orderRef: true } });
@@ -177,7 +233,7 @@ export async function queueReceiptNote(receiptId: number, byName: string) {
       vehicleNo: r.vehicleNo,
       lines: r.lots.map((l) => {
         const pl = l.indentLineId ? lm.get(l.indentLineId) : null;
-        return { sectionLabel: l.sectionLabel ?? l.sectionKey, orderedLengthMm: l.orderedLengthMm, measuredLengthMm: l.measuredLengthMm, indentedNos: pl ? (pl.orderedBars ?? pl.bars + pl.bufferBars) : null, receivedNos: l.nos, receivedKg: num(l.wtKg) };
+        return { sectionLabel: l.sectionLabel ?? l.sectionKey, orderedLengthMm: l.orderedLengthMm, measuredLengthMm: l.measuredLengthMm, indentedNos: pl ? (pl.orderedBars ?? pl.bars + pl.bufferBars) : null, receivedNos: l.nos, receivedKg: lotKgShown({ wtKg: num(l.wtKg), lengthMm: l.measuredLengthMm, nos: l.nos, kgPerM: kgm.get(l.sectionKey) ?? null, limitPct: wtLimit }) };
       }),
     },
     forbidden,
@@ -185,7 +241,14 @@ export async function queueReceiptNote(receiptId: number, byName: string) {
   const tol = vendor?.tolPlusMaxMm ?? ns.defaultTolPlusMaxMm;
   const kinds = vendorMessagesFor(r.lots, tol);
   const existing = await prisma.waOutbox.findFirst({ where: { refTable: 'rm_receipts', refId: receiptId, kind: 'RM_RECEIPT_NOTE', status: { not: 'CANCELLED' } } });
-  if (existing) return { id: existing.id, status: existing.status, complaint: kinds.complaint };
+  if (existing) {
+    // A note not sent yet is rebuilt with the corrected figures (recompute job); a sent note is never changed.
+    if (opts.refreshUnsent && existing.status !== 'SENT' && existing.body !== body) {
+      await prisma.waOutbox.update({ where: { id: existing.id }, data: { body } });
+      await audit(prisma, { name: byName }, 'wa_outbox', existing.id, 'body (receipt note rebuilt – corrected kg)', existing.body, body);
+    }
+    return { id: existing.id, status: existing.status, complaint: kinds.complaint };
+  }
   const row = await queueWa(prisma, { kind: 'RM_RECEIPT_NOTE', to: vendor?.whatsapp || vendor?.mobile || null, toName: vendor?.name ?? null, body, refTable: 'rm_receipts', refId: receiptId, autoSend: s.receiptNoteAutoSend, byName });
   await audit(prisma, { name: byName }, 'wa_outbox', row.id, 'ALL_FIELDS', 'NONE (New Record)', { kind: 'RM_RECEIPT_NOTE', receiptId, status: row.status, complaint: kinds.complaint });
   return { id: row.id, status: row.status, complaint: kinds.complaint };
@@ -519,17 +582,28 @@ async function readInvoiceDoc(file: File): Promise<{ invoiceNo: string | null; i
   return { invoiceNo: t(r.data.invoiceNo, 100), invoiceDate: t(r.data.invoiceDate, 10), ewayBillNo: t(r.data.ewayBillNo, 20), vehicleNo: t(r.data.vehicleNo, 30)?.toUpperCase() ?? null, fileKey };
 }
 
-export async function savePurchaseEntry(input: { vendorId: number; sectionKey: string; rows: { lengthMm: number; pcs: number; actualKg?: number | null }[]; tcNotReceived: boolean; tcFile: File | null; invoiceFile?: File | null }, user: AuthUser) {
+export async function savePurchaseEntry(input: { vendorId: number; sectionKey: string; date?: string | null; rows: { lengthMm: number; pcs: number; actualKg?: number | null }[]; tcNotReceived: boolean; tcFile: File | null; invoiceFile?: File | null }, user: AuthUser) {
   if (!input.vendorId) throw new UserError('Pick the party.');
   if (!input.sectionKey) throw new UserError('Pick the section.');
   const hasTc = !!input.tcFile && input.tcFile.size > 0;
   if (!hasTc && !input.tcNotReceived) throw new UserError('Upload the TC, or tick "TC not received".');
+  const ist = new Date(Date.now() + 5.5 * 3600_000).toISOString();
+  // Material received date (Puja 06-12-2026: "all 101.7 MT received on 04–05 Dec"): the day the material came, typed
+  // by the factory (back-entry allowed, never future) – no longer the day the entry was made.
+  const recvDate = /^\d{4}-\d{2}-\d{2}$/.test(String(input.date ?? '')) ? String(input.date) : ist.slice(0, 10);
+  if (recvDate > ist.slice(0, 10)) throw new UserError('The received date cannot be in the future.');
   const [lines, ns, vendor] = await Promise.all([openPoLines(input.vendorId), getNotifySettings(), prisma.partyMaster.findUnique({ where: { id: input.vendorId }, select: { tolPlusMaxMm: true } })]);
+  if (!lines.some((l) => l.sectionKey === input.sectionKey)) {
+    const drafts = await draftIndentsFor(input.vendorId, input.sectionKey).catch(() => []);
+    if (drafts.length) throw new UserError(`Indent ${drafts.join(', ')} is still a Draft – issue the indent first, then enter the receipt.`);
+  }
   const tol = vendor?.tolPlusMaxMm ?? ns.defaultTolPlusMaxMm;
   const m = mapReceivedRows(input.sectionKey, input.rows, lines, tol, await orderMcRank([...new Set(lines.map((l) => l.orderId))]));
   if (m.errors.length) throw new UserError(m.errors.join(' '));
   if (!m.rows.length) throw new UserError('Enter at least one row: length received and pieces.');
-  const ist = new Date(Date.now() + 5.5 * 3600_000).toISOString();
+  // Fix 16: each row's weight against its standard weight (MT typed as kg, a truck total typed on every row …).
+  const { assertPlausibleWeights } = await import('@/modules/rm/server/receiptWeight');
+  await assertPlausibleWeights(input.rows.filter((r) => r.pcs > 0).map((r, n) => ({ label: `Row ${n + 1} (${r.pcs} nos × ${r.lengthMm} mm)`, sectionKey: input.sectionKey, lengthMm: r.lengthMm, nos: r.pcs, wtKg: r.actualKg ?? null })));
   const receiptNo = `RCV-${ist.slice(2, 10).replace(/-/g, '')}-${ist.slice(11, 19).replace(/:/g, '')}`;
   // GRN no. is generated (above); invoice / e-way bill / vehicle nos are read from the uploaded document, never typed.
   const doc = input.invoiceFile && input.invoiceFile.size > 0 ? await readInvoiceDoc(input.invoiceFile).catch((e) => { console.error('[purchase entry] invoice read', e); return null; }) : null;
@@ -548,7 +622,7 @@ export async function savePurchaseEntry(input: { vendorId: number; sectionKey: s
   const { pickRate } = await import('@/lib/costing/calc');
   const wc = weighCheck(input.rows, sm ? Number(sm.kgPerM) : null, pickRate(rates, 'BOM_CHECK', 'KGM_TOL_PCT', ist.slice(0, 10), false)?.value ?? null);
   const remarks = ['Factory purchase entry', `Weight check: ${wc.text}`, doc?.ewayBillNo ? `E-way bill ${doc.ewayBillNo}` : null, doc?.invoiceDate ? `invoice date ${doc.invoiceDate}` : null, doc?.fileKey ? `invoice file ${doc.fileKey}` : null].filter(Boolean).join(' · ');
-  const done = await saveInward({ vendorId: input.vendorId, date: ist.slice(0, 10), receiptNo, invoiceNo: doc?.invoiceNo ?? null, vehicleNo: doc?.vehicleNo ?? null, remarks: remarks.slice(0, 1000), rows: m.rows }, user);
+  const done = await saveInward({ vendorId: input.vendorId, date: recvDate, receiptNo, invoiceNo: doc?.invoiceNo ?? null, vehicleNo: doc?.vehicleNo ?? null, remarks: remarks.slice(0, 1000), rows: m.rows }, user);
   const notes: string[] = [];
   for (const d of done) {
     try {

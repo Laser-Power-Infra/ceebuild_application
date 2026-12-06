@@ -60,7 +60,8 @@ export async function runLegacyIndents(ctx: JobCtx): Promise<JobReport> {
   const po = poRaw.map((p) => ({ poNo: p.poNo, indentNo: p.indentNo, party: p.party, itemName: p.itemName, rate: num(p.rate), poQty: num(p.poQty), grnQty: num(p.grnQty), orderDate: ymd(p.orderDate) }));
   const kgm = new Map(sm.map((s) => [s.sectionKey.toUpperCase(), Number(s.kgPerM)]));
   const O = new Map(orders.map((o) => [o.id, o]));
-  const plan = planLegacyIndents(lines, po, (k) => kgm.get(k.toUpperCase()) ?? null);
+  const stdBar = (await import('@/modules/settings/server').then((m) => m.getPlanSettings()).catch(() => null))?.stdBarMm ?? undefined;
+  const plan = planLegacyIndents(lines, po, (k) => kgm.get(k.toUpperCase()) ?? null, stdBar);
   const poNos = [...new Set(plan.indents.flatMap((i) => i.lines.map((l) => l.orderRef)).filter((x): x is string => !!x))];
   const tl = poNos.length ? await prisma.tlPurchase.findMany({ where: { orderRef: { in: poNos } }, select: { voucherNo: true, voucherDate: true, orderRef: true } }).catch(() => []) : [];
   const tallyOf = (ref: string | null) => (ref ? tl.filter((t) => t.orderRef === ref).map((t) => `${t.voucherNo ?? '–'} ${ymd(t.voucherDate) ?? ''}`).join(', ') : '');

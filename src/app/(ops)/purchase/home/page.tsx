@@ -1,4 +1,6 @@
-import { Screen, PageHead, Tile } from '@/components/hub/ui';
+import { Screen, PageHead, Tile, Card, Tbl, Lnk, Chip } from '@/components/hub/ui';
+import { inwardsPending } from '@/modules/stores/server/inward';
+import { receiptsOnDraftIndents } from '@/modules/fix/server/draftReceiptProvider';
 import * as ps from '@/modules/purchase/server/section';
 import { purchaseHomeFigures } from '@/lib/purchase/homeTiles';
 import { getSessionUser } from '@/lib/auth/server';
@@ -27,6 +29,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
   // Raw material on indents by indent status (Puja 06-12-2026: Draft and legacy indents were not counted anywhere).
   const rm = tiles ? { issued: tiles.reduce((a, t) => a + t.requiredKg, 0), draft: tiles.reduce((a, t) => a + t.draftKg, 0), legacy: tiles.reduce((a, t) => a + t.legacyKg, 0) } : null;
   const f = purchaseHomeFigures(lines, pending);
+  // Inwards pending (Fix 19, Puja 06-12-2026): issued indent lines ordered to a party with bars still to receive.
+  const [inw, draftRcpts] = await Promise.all([inwardsPending().catch(() => null), receiptsOnDraftIndents().catch(() => null)]);
+  const inwKg = inw ? inw.reduce((a, r) => a + (r.balanceKg ?? 0), 0) : 0;
   // Steel rate enquiry (Puja 06-12-2026): open enquiries, Send for drafts, offers waiting for Puja, hand entry.
   const steel = user && can(user.role, 'purchase.view') ? await rmEnquiryPanel().catch(() => null) : null;
   return (
@@ -46,17 +51,6 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
           {f.toPlace && <span className="delta">{kg(f.toPlace.kg)} kg</span>}
         </Tile>
         <Tile
-          label="Raw material on indents (MT)"
-          value={rm ? mtx(rm.issued + rm.draft + rm.legacy) : '–'}
-          href="/purchase#pend-ind"
-          asOf={today}
-          today={today}
-          src={rm ? 'RM indent lines of all indents: issued + draft + legacy' : 'Indent lines not loaded'}
-          info={<>Steel on every RM indent, by indent status: Issued (open – counts in To order), Draft (not issued yet) and Legacy (old indents of closed contracts – record only, purchase traced via Tally, never pending). The table it opens lists the same figures by section.</>}
-        >
-          {rm && <span className="delta">Issued {mtx(rm.issued)} · Draft {mtx(rm.draft)} · Legacy {mtx(rm.legacy)}</span>}
-        </Tile>
-        <Tile
           label="Open POs"
           value={f.openPos ? String(f.openPos.n) : '–'}
           href="/purchase/section?v=pending&from=home"
@@ -66,6 +60,28 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
           info={<>Tally POs placed on or before today with a balance still to be received (one row per PO and supplier). {f.openPos ? `${f.openPos.followUpDue} follow-up due.` : ''}</>}
         >
           {f.openPos && <span className="delta">{kg(f.openPos.balanceKg)} kg balance</span>}
+        </Tile>
+        <Tile
+          label="Inwards pending"
+          value={inw ? String(inw.length) : '–'}
+          href="/purchase/home#inwards-pending"
+          asOf={today}
+          today={today}
+          src={inw ? 'Issued indent lines ordered to a party with bars still to receive' : 'Indent lines not loaded'}
+          info={<>Issued indent lines with the order placed (PO no., marked ordered, routed to the supplier or local purchase) and bars still to be received in the app – the same lines the factory receives against on Material inwards pending. The table below lists the same lines.</>}
+        >
+          {inw && <span className="delta">{kg(inwKg)} kg balance</span>}
+        </Tile>
+        <Tile
+          label="Raw material on indents (MT)"
+          value={rm ? mtx(rm.issued + rm.draft) : '–'}
+          href="/purchase#pend-ind"
+          asOf={today}
+          today={today}
+          src={rm ? 'RM indent lines of open indents: issued + draft (legacy shown apart)' : 'Indent lines not loaded'}
+          info={<>Steel on open RM indents: Issued (counts in To order) and Draft (not issued yet). Legacy indents (old closed contracts – record only, never pending) are shown apart, not in the figure. The table it opens lists the same figures by section.</>}
+        >
+          {rm && <span className="delta">Issued {mtx(rm.issued)} · Draft {mtx(rm.draft)} · Legacy {mtx(rm.legacy)} (not counted)</span>}
         </Tile>
         <Tile
           label="Steel rate enquiries"
@@ -88,6 +104,24 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
           info={<>Offers that failed a check (GST, basis, TC, quantity, validity, band) or moved more than RM_AUTO_MAX_MOVE_PCT from the last firm rate. Puja approves or rejects them in Approvals; the table below lists the same offers.</>}
         />
       </div>
+      {inw && (
+        <Card id="inwards-pending" title={`Inwards pending · ${inw.length} line(s) · ${kg(inwKg)} kg`} right={<Lnk href="/receive?home=purchase&tab=enter">Material inwards pending →</Lnk>}>
+          <Tbl
+            head={['Party', 'Indent', 'Order PO', 'Section', 'Bar mm', 'Ordered', 'Received', 'Balance', 'Balance kg', 'Order placed (basis)']}
+            rows={inw.map((r) => [r.vendor, r.indentNo, <Lnk key="o" href={`/orders/${r.orderId}?tab=indent`}>{r.poRef ?? 'order'}</Lnk>, r.section, r.lengthMm, r.ordered, r.received, <b key="b">{r.balance}</b>, r.balanceKg === null ? '–' : kg(r.balanceKg), <span key="s" className="small">{r.basis}</span>])}
+            empty="Nothing pending to receive."
+          />
+        </Card>
+      )}
+      {draftRcpts && draftRcpts.length > 0 && (
+        <Card id="draft-receipts" title={`Receipts on Draft indents · ${draftRcpts.length}`}>
+          <p className="small muted" style={{ margin: '0 0 8px' }}>Material entered against an indent that is still a Draft. New receipts on a Draft indent are refused (&quot;Issue the indent first&quot;). Issue the indent, or keep the receipt with a reason (Admin decides). Nothing is deleted.</p>
+          <Tbl
+            head={['Receipt', 'Date', 'Supplier', 'Order', 'Draft indent', 'Lots', 'Kg', 'State', '']}
+            rows={draftRcpts.map((r) => [r.receiptNo, r.date, r.supplier ?? '–', <Lnk key="o" href={`/orders/${r.orderId}?tab=indent`}>{r.poNumber}</Lnk>, r.indents.join(', '), r.lots, kg(r.kg), r.state ? <Chip key="s" s="green">{r.state}</Chip> : <Chip key="s" s="red">Issue the indent</Chip>, <Lnk key="f" href={r.fixHref}>Fix</Lnk>])}
+          />
+        </Card>
+      )}
       {steel && <SteelRatePanel p={steel} canEdit={!!user && can(user.role, 'purchase.edit')} offerMailId={sp.offer ? Number(sp.offer) || null : null} />}
     </Screen>
   );

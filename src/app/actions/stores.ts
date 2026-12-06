@@ -83,7 +83,7 @@ export async function savePurchaseEntryForm(fd: FormData) {
       .filter((r) => r.lengthMm || r.pcs);
     const tc = f.get('tc');
     const inv = f.get('invoice');
-    const r = await savePurchaseEntry({ vendorId: id(i.vendorId), sectionKey: String(i.sectionKey ?? ''), rows, tcNotReceived: i.tcNot === 'on', tcFile: tc instanceof File && tc.size > 0 ? tc : null, invoiceFile: inv instanceof File && inv.size > 0 ? inv : null }, u);
+    const r = await savePurchaseEntry({ vendorId: id(i.vendorId), sectionKey: String(i.sectionKey ?? ''), date: String(i.recvDate ?? '') || null, rows, tcNotReceived: i.tcNot === 'on', tcFile: tc instanceof File && tc.size > 0 ? tc : null, invoiceFile: inv instanceof File && inv.size > 0 ? inv : null }, u);
     return `Saved ${r.receiptNo} (${r.receipts} GRN).${r.outOfTol ? ` ${r.outOfTol} row(s) outside the length tolerance – sent to Puja.` : ''}${r.notes ? ` ${r.notes}` : ''}`;
   });
 }

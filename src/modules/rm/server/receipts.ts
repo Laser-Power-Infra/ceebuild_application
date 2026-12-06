@@ -31,6 +31,7 @@ import { assertItemsVerified, audit, loadPlanningInput, lockOrder, type Planning
 import { saveIndent } from './indents';
 import { requireVendor } from '@/modules/vendor/server/master';
 import { nablOpenLots } from '@/modules/qa/server/service';
+import { assertPlausibleWeights } from './receiptWeight';
 
 const yesNo = (v: unknown): boolean | null => (v === true || v === 'YES' || v === 'yes' ? true : v === false || v === 'NO' || v === 'no' ? false : null);
 const sql = Prisma.sql;
@@ -264,9 +265,12 @@ export async function addReceipt(orderId: number, i: Input, user: AuthUser) {
     }
     let indentId: number | null = null;
     if (i.indentId !== null && i.indentId !== undefined && i.indentId !== '') {
-      const ind = await tx.rmIndent.findUnique({ where: { id: Number(i.indentId) || 0 }, select: { id: true, orderId: true, status: true } });
+      const ind = await tx.rmIndent.findUnique({ where: { id: Number(i.indentId) || 0 }, select: { id: true, orderId: true, status: true, indentNo: true } });
       if (!ind || ind.orderId !== orderId) throw new UserError('That indent is not on this order.');
       if (ind.status === 'CANCELLED') throw new UserError('That indent is cancelled.');
+      // Fix 18 (Puja 06-12-2026, IND-2-2 / IND-2-3 Lanarsy): no receipt against a Draft indent; a legacy indent is a record only.
+      if (ind.status === 'DRAFT') throw new UserError(`Indent ${ind.indentNo} is still a Draft – issue the indent first, then enter the receipt.`);
+      if (ind.status === 'LEGACY') throw new UserError(`Indent ${ind.indentNo} is a legacy record (old closed contract) – no receipt can be entered on it.`);
       indentId = ind.id;
     }
     // Vendor master (Puja 01-12-2026): the supplier is picked from the master, never typed.
@@ -311,6 +315,8 @@ export async function addReceipt(orderId: number, i: Input, user: AuthUser) {
         };
       });
     if (lots.length === 0) throw new UserError('Add at least one lot (section, lengths, nos).');
+    // Fix 16: a typed weight far from the standard (MT typed as kg, truck total on each row) is refused.
+    await assertPlausibleWeights(lots.map((l, n) => ({ label: `Lot ${n + 1} (${l.sectionLabel})`, sectionKey: l.sectionKey, lengthMm: l.measuredLengthMm, nos: l.nos, wtKg: l.wtKg })));
 
     const receipt = await tx.rmReceipt.create({
       data: {
@@ -406,7 +412,8 @@ export async function editReceiptLot(lotId: number, i: Input, user: AuthUser) {
     const nos = int(i.nos, 'Pieces', 1, 1_000_000);
     const wtKg = optKg(i.wtKg, 'Actual weight (kg)');
     const heatNo = str(i.heatNo, 50);
-    const next = { measuredLengthMm: measured, nos, wtKg, heatNo, lengthStatus: lengthStatusOf(lot.orderedLengthMm, measured, settings.tolPlusMm) };
+    await assertPlausibleWeights([{ label: lot.receipt.receiptNo, sectionKey: lot.sectionKey, lengthMm: measured, nos, wtKg }]);
+    const next ={ measuredLengthMm: measured, nos, wtKg, heatNo, lengthStatus: lengthStatusOf(lot.orderedLengthMm, measured, settings.tolPlusMm) };
     const was: Record<string, unknown> = { measuredLengthMm: lot.measuredLengthMm, nos: lot.nos, wtKg: lot.wtKg === null ? null : Number(lot.wtKg), heatNo: lot.heatNo };
     const names: Record<string, string> = { measuredLengthMm: 'length received (mm)', nos: 'pieces', wtKg: 'actual weight (kg)', heatNo: 'heat no' };
     const changed = Object.keys(names).filter((k) => String(was[k] ?? '') !== String((next as Record<string, unknown>)[k] ?? ''));

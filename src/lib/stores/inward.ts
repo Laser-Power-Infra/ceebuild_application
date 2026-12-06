@@ -94,6 +94,53 @@ export interface NoteLine {
   receivedKg?: number | null;
 }
 
+// ---------------------------------------------------------------- receipt weight (Fix 16, Puja 06-12-2026)
+// "318 nos ISMC 75x40 × 5940 mm shown 13.6 kg, should be ≈12.8 MT": the weighed weight was typed in MT into the kg
+// field and the receipt note / vendor checks took it as kg (Aanchal at 100 % discrepancy). The standard weight is
+// length (m) × nos × kg/m of the section master; a typed weight further from it than the gross limit (Costing Master
+// BOM_CHECK RECEIPT_WT_PCT) is refused at entry and never used for the note or the checks.
+
+/** Fallback only when the Costing Master has no BOM_CHECK RECEIPT_WT_PCT row yet (migration not applied). */
+export const RECEIPT_WT_FALLBACK_PCT = 25;
+
+/** Standard weight of a lot: measured length (m) × nos × kg/m (section master); null without kg/m. */
+export function standardLotKg(lengthMm: number, nos: number, kgPerM: number | null | undefined): number | null {
+  if (!kgPerM || kgPerM <= 0 || !(lengthMm > 0) || !(nos > 0)) return null;
+  return Math.round((lengthMm / 1000) * nos * kgPerM * 1000) / 1000;
+}
+
+export interface ReceiptWtVerdict {
+  /** true = the typed weight can be used (or nothing to compare with). */
+  ok: boolean;
+  stdKg: number | null;
+  /** Typed vs standard, %. */
+  devPct: number | null;
+  /** The typed figure × 1000 is within the limit: it was typed in MT. */
+  likelyMt: boolean;
+  message: string | null;
+}
+
+const fmtKg = (n: number) => Math.round(n).toLocaleString('en-IN');
+
+/** Typed (weighed) weight of a lot against its standard weight; outside ±limitPct = not usable. */
+export function receiptWtCheck(o: { actualKg: number | null | undefined; lengthMm: number; nos: number; kgPerM: number | null | undefined; limitPct: number; label?: string }): ReceiptWtVerdict {
+  const std = standardLotKg(o.lengthMm, o.nos, o.kgPerM);
+  const a = o.actualKg ?? null;
+  if (a === null || !(a > 0) || std === null || std <= 0) return { ok: true, stdKg: std, devPct: null, likelyMt: false, message: null };
+  const dev = Math.round(((a - std) / std) * 1000) / 10;
+  if (Math.abs(dev) <= o.limitPct) return { ok: true, stdKg: std, devPct: dev, likelyMt: false, message: null };
+  const likelyMt = Math.abs(((a * 1000 - std) / std) * 100) <= o.limitPct;
+  const what = `${o.label ? `${o.label}: ` : ''}weight ${a.toLocaleString('en-IN')} kg is ${dev > 0 ? '+' : ''}${dev} % from the standard ${fmtKg(std)} kg (${o.nos} nos × ${o.lengthMm} mm × ${o.kgPerM} kg/m, limit ±${o.limitPct} %).`;
+  return { ok: false, stdKg: std, devPct: dev, likelyMt, message: `${what} ${likelyMt ? `Looks like MT – enter ${fmtKg(a * 1000)} kg.` : 'Check the weighbridge slip and enter the weight in kg.'}` };
+}
+
+/** Kg shown for a lot (receipt note, checks): the weighed kg when plausible, else the standard kg. */
+export function lotKgShown(o: { wtKg: number | null | undefined; lengthMm: number; nos: number; kgPerM: number | null | undefined; limitPct: number }): number | null {
+  const v = receiptWtCheck({ actualKg: o.wtKg, lengthMm: o.lengthMm, nos: o.nos, kgPerM: o.kgPerM, limitPct: o.limitPct });
+  if (o.wtKg && o.wtKg > 0 && v.ok) return o.wtKg;
+  return v.stdKg;
+}
+
 /** Remove every forbidden (client / party) name from a text, case-insensitive, whole phrase. */
 export function stripNames(text: string, forbidden: string[]): string {
   let t = text;
@@ -114,7 +161,7 @@ export function receiptNoteText(o: { company: string; vendorName: string; receip
   const rows = o.lines.map((l) => {
     const ind = l.indentedNos === null ? '–' : String(l.indentedNos);
     const len = l.measuredLengthMm === l.orderedLengthMm ? `${l.orderedLengthMm} mm` : `${l.orderedLengthMm} mm (recd ${l.measuredLengthMm} mm)`;
-    const kg = l.receivedKg ? `, ${Math.round(l.receivedKg * 10) / 10} kg` : '';
+    const kg = l.receivedKg ? `, ${Math.round(l.receivedKg).toLocaleString('en-IN')} kg` : '';
     return `• ${l.sectionLabel} × ${len}: indented ${ind} nos, received ${l.receivedNos} nos${kg}`;
   });
   const text = [
