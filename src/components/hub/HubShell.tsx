@@ -17,7 +17,7 @@ import { FitView } from './FitView';
 import { GUIDE, type GuideStep } from '@/lib/ui/guide';
 import { activeSubHref, railLayout, SUB_NAV, type NavLeaf } from '@/lib/ui/hubNav';
 import {
-  LANGS, LANG_COOKIE, ROLES, SCREENS, VIEW_AS_COOKIE, hubRolesOf, navSub, screenHrefFor, screenOf,
+  LANGS, LANG_COOKIE, ROLES, SCREENS, VIEW_AS_COOKIE, hubRolesOf, mainScreensFor, navSub, screenHrefFor, screenOf,
   type HubRole, type HubScreen, type Lang,
 } from '@/lib/ui/hub';
 
@@ -53,7 +53,13 @@ export function HubShell({ user, role, realRole, screens: screensIn, lang, badge
   // Admin-only sub-items for Admin / Management logins (Management holds every Admin right).
   // Seven roles (Puja 06-12-2026): per-role items follow the role shown (Admin's view-as shows that role's menu exactly).
   const roles = role === realRole ? hubRolesOf(user?.role) : [role];
-  const rail = railLayout(screens, (x) => screenHrefFor(roles, x), SUB_NAV, { admin: realRole === 'admin' || realRole === 'management', adminOnly: realRole === 'admin' && role === 'admin', roles });
+  // Management (Puja 06-12-2026): a short main menu, the rest in the collapsible "More (view only)" group.
+  const rail = railLayout(screens, (x) => screenHrefFor(roles, x), SUB_NAV, { admin: realRole === 'admin' || realRole === 'management', adminOnly: realRole === 'admin' && role === 'admin', roles, main: mainScreensFor(roles) });
+  const railMain = rail.filter((s) => !s.more);
+  const railMore = rail.filter((s) => s.more);
+  const inMore = railMore.some((sec) => sec.entries.some((e) => e.screen === current && !e.headless));
+  const [moreOpen, setMoreOpen] = useState(false);
+  useEffect(() => { if (inMore) setMoreOpen(true); }, [inMore]);
   // Phones: the left panel is the menu drawer (Puja 06-12-2026), closed after each navigation.
   const [menuOpen, setMenuOpen] = useState(false);
   useEffect(() => setMenuOpen(false), [pathname]);
@@ -188,15 +194,26 @@ export function HubShell({ user, role, realRole, screens: screensIn, lang, badge
       </header>
       <div className={`cb-shell${railClosed ? ' rail-closed' : ''}`}>
         {menuOpen && <button type="button" className="cb-scrim" aria-label="Close menu" onClick={() => setMenuOpen(false)} />}
+        {/* Desktop: a slim tab on the window edge opens the closed left panel again (Puja 06-12-2026). */}
+        {railClosed && (
+          <button type="button" className="cb-rail-show print:hidden" onClick={toggleMenu} aria-label="Show the left panel" title="Show the left panel">
+            <span aria-hidden="true">»</span>
+          </button>
+        )}
         <nav className={`cb-rail print:hidden${menuOpen ? ' open' : ''}`} aria-label="Modules">
-          {rail.map((sec, si) => (
+          <button type="button" className="cb-rail-hide" onClick={toggleMenu} aria-label="Hide the left panel" title="Hide the left panel (open again with » on the left edge)">
+            <span aria-hidden="true">«</span> Hide panel
+          </button>
+          {(() => {
+            const renderSec = (sec: (typeof rail)[number], si: number, many: boolean) => (
             <span key={sec.key} style={{ display: 'contents' }}>
-              {rail.length > 1 && <div className={`cb-rail-sec${si === 0 ? " first" : ""}`}>{lang === 'en' ? sec.en : `${sec.en} · ${sec.hi}`}</div>}
-          {sec.entries.map(({ screen: s, nodes: secNodes }) => {
+              {many && (sec.hideHead ? si > 0 && <div className="cb-rail-sep" /> : <div className={`cb-rail-sec${si === 0 ? " first" : ""}`}>{lang === 'en' ? sec.en : `${sec.en} · ${sec.hi}`}</div>)}
+          {sec.entries.map(({ screen: s, nodes: secNodes, headless }) => {
             const m = SCREENS[s];
             const sub = navSub(lang, s);
             return (
               <span key={s} style={{ display: 'contents' }}>
+                {!headless && (
                 <Link className="cb-navbtn" href={screenHrefFor(roles, s)} aria-current={current === s ? 'page' : undefined}>
                   <span className="ic"><Icon k={m.ic} /></span>
                   <span>
@@ -205,6 +222,7 @@ export function HubShell({ user, role, realRole, screens: screensIn, lang, badge
                   </span>
                   {s === 'home' && role === 'admin' && !!badge && <span className="count">{badge}</span>}
                 </Link>
+                )}
                 {secNodes.length > 0 && (() => {
                   const nodes = secNodes;
                   const flat = (ls: NavLeaf[]): NavLeaf[] => ls.flatMap((l) => [l, ...flat(l.tabs ?? [])]);
@@ -253,10 +271,24 @@ export function HubShell({ user, role, realRole, screens: screensIn, lang, badge
             );
           })}
             </span>
-          ))}
+            );
+            return (
+              <>
+                {railMain.map((sec, si) => renderSec(sec, si, rail.length > 1))}
+                {railMore.length > 0 && (
+                  <div className="cb-rail-more">
+                    <button type="button" className="cb-rail-more-btn" aria-expanded={moreOpen} onClick={() => setMoreOpen((o) => !o)}>
+                      <span aria-hidden="true">{moreOpen ? '▾' : '▸'}</span> More (view only)
+                    </button>
+                    {moreOpen && railMore.map((sec, si) => renderSec(sec, si + 1, true))}
+                  </div>
+                )}
+              </>
+            );
+          })()}
           <div className="cb-rail-foot">
             {/* Other sections, view only (Puja 05-12-2026): every page the role may open; edits follow its permissions. */}
-            {role !== 'production' && role !== 'qc' && <Link href="/all">More (view only)</Link>}
+            {role !== 'production' && role !== 'qc' && <Link href="/all">All pages (view only)</Link>}
           </div>
         </nav>
         <main className="cb-main" id="cb-main">{children}</main>

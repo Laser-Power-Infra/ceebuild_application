@@ -1,4 +1,4 @@
-import type { HubRole, HubScreen } from './hub';
+import { SCREENS, type HubRole, type HubScreen } from './hub';
 import { BILLING_KEYS, EXECUTION_KEYS, REGISTER_LABELS } from '@/modules/registers/columns';
 
 /**
@@ -9,8 +9,8 @@ import { BILLING_KEYS, EXECUTION_KEYS, REGISTER_LABELS } from '@/modules/registe
  * under the item, opened by its first sub-item, own URL each). On phones the left panel is the menu drawer with the
  * same nesting.
  */
-export interface NavLeaf { en: string; hi: string; href?: string; head?: boolean; /** Old names (still found by page search). */ aka?: string[]; /** Shown only when the role does not have this screen (its own head). */ unless?: HubScreen; /** Admin / Management only. */ admin?: boolean; /** Admin only (not Management). */ adminOnly?: boolean; /** Shown only to these shell roles (Admin / Management always see it). */ only?: HubRole[]; /** Page tabs nested under this item (filled by railLayout from PAGE_TABS). */ tabs?: NavLeaf[] }
-export interface NavNode { en: string; hi: string; href?: string; kids?: NavLeaf[]; tabs?: NavLeaf[]; aka?: string[] }
+export interface NavLeaf { en: string; hi: string; href?: string; head?: boolean; /** Old names (still found by page search). */ aka?: string[]; /** Shown only when the role does not have this screen (its own head). */ unless?: HubScreen; /** Admin / Management only. */ admin?: boolean; /** Admin only (not Management). */ adminOnly?: boolean; /** Shown only to these shell roles (Admin / Management always see it). */ only?: HubRole[]; /** Shown only to exactly these shell roles (Admin / Management only when listed; Puja 06-12-2026 Management review list). */ roleOnly?: HubRole[]; /** For a role with a short main menu (Management): listed under "More (view only)" instead. */ more?: boolean; /** Page tabs nested under this item (filled by railLayout from PAGE_TABS). */ tabs?: NavLeaf[] }
+export interface NavNode { en: string; hi: string; href?: string; kids?: NavLeaf[]; tabs?: NavLeaf[]; aka?: string[]; more?: boolean; roleOnly?: HubRole[] }
 
 const T = (en: string, href?: string, extra: Partial<NavLeaf> = {}): NavLeaf => ({ en, hi: en, href, ...extra });
 const H = (en: string): NavLeaf => ({ en, hi: en, head: true });
@@ -111,33 +111,40 @@ const WORKFLOW_ELSE = { ...WORKFLOW, unless: 'home' as HubScreen };
 export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
   // HOME – screen button "Today" (/home)
   // Seven roles (Puja 06-12-2026): Office "Today" = My tasks + Approvals; Purchase "Today" = My tasks.
+  // Puja 06-12-2026 menu fixes: every role starts with "My tasks / Today" (Today = My tasks for roles without the
+  // cockpit – Purchase, Accounts, QC). Management keeps a short main list; `more` items go under "More (view only)".
   home: [
     L('My tasks', '/my-tasks', ['My pending tasks']),
     L('Approvals', '/approvals', ['Approval Queue'], { only: ['office'] }),
-    L('Orders overview', '/overview', ['Control Tower'], { only: [] }),
-    L('Things to fix', '/home/gaps', ['Fix lists', 'Gaps to fix'], { only: [] }),
-    WORKFLOW,
+    L('Orders overview', '/overview', ['Control Tower'], { only: [], more: true }),
+    L('Things to fix', '/home/gaps', ['Fix lists', 'Gaps to fix'], { only: [], more: true }),
+    { ...WORKFLOW, more: true },
   ],
-  // HOME – screen button "Business review" (/review)
+  // HOME – screen button "Business review" (/review = Management review)
+  // Management (Puja 06-12-2026): about 10 items – Today, Approvals, Management review, MIS, EBITDA & profit, Order trace,
+  // Client reports, Receivables / payables summary, 13-week cash flow, Budget; everything else under More (view only).
   review: [
-    L('MIS dashboard', '/management', ['MIS Dashboard']),
-    L('EBITDA, stock & order profit', '/finance/review'),
-    L('Profitability', '/finance'),
-    // Management login (no Admin section – that stays Minmoy's): masters and rules here; Admin sees them under Admin.
-    L('Users & masters', '/masters', ['Masters & access'], { unless: 'masters' }),
-    L('Rule book', '/rules', [], { unless: 'rules' }),
+    L('MIS dashboard', '/management', ['MIS Dashboard', 'MIS']),
+    L('EBITDA, stock & order profit', '/finance/review', ['EBITDA & profit']),
+    L('Profitability', '/finance', [], { more: true }),
+    L('Order trace', '/execution/order-trace', [], { roleOnly: ['management'] }),
+    L('Client reports', '/client-reports', ['Client execution reports'], { roleOnly: ['management'] }),
+    L('Receivables / payables summary', '/accounts', ['Accounts dashboard', 'Receivables', 'Payables'], { roleOnly: ['management'] }),
+    L('13-week cash flow', '/accounts/cashflow', ['Cash flow'], { roleOnly: ['management'] }),
+    L('Budget', '/accounts/budget', [], { roleOnly: ['management'] }),
+    // Puja 06-12-2026: Order cost mapping and Inter-company fit Management (moved out of the Accounts menu).
+    L('Order cost mapping', '/accounts/mapping', [], { roleOnly: ['management', 'admin'], more: true }),
+    L('Inter-company', '/accounts/group', ['Group companies'], { roleOnly: ['management', 'admin'], more: true }),
+    // Management login (no Admin section – that stays Minmoy's): masters and rules under More; Admin sees them under Admin.
+    L('Users & masters', '/masters', ['Masters & access'], { unless: 'masters', more: true }),
+    L('Rule book', '/rules', [], { unless: 'rules', more: true }),
   ],
-  // SALES – screen button "Enquiry & offer"
+  // SALES – screen button "Enquiry & offer" (no "Sales" heading inside the Sales section, Puja 06-12-2026)
   enquiry: [
-    G('Sales', [
-      L('Enquiries', '/costing/enquiries'),
-      L('Costing & offers', '/?tab=dockets', ['Costing & Offers']),
-      L('Sales pipeline', '/growth', ['Sales Pipeline']),
-      // Puja 06-12-2026: Admin only.
-      L('Terms & conditions', '/?tab=terms', ['Terms & Conditions'], { adminOnly: true }),
-      L('Audit log (costing)', '/?tab=logs', [], { adminOnly: true }),
-      L('Master dropdowns', '/?tab=master', [], { adminOnly: true }),
-    ]),
+    L('Enquiries', '/costing/enquiries'),
+    L('Costing & offers', '/?tab=dockets', ['Costing & Offers']),
+    L('Sales pipeline', '/growth', ['Sales Pipeline']),
+    // Terms & conditions, costing audit log, master dropdowns: Admin only, in the ADMIN block (masters).
   ],
   // ORDERS (Office) – screen button "Orders" (/orders)
   // Office (Puja 06-12-2026): Orders · New order · Drawing & QAP approvals · Pending orders · Order trace · Client reports.
@@ -239,16 +246,23 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
     WORKFLOW_ELSE,
   ],
   // QUALITY (QC) – screen buttons "Tests & lab" (/quality) and "Inspections" (/inspection)
+  // QC (Puja 06-12-2026): "Lot sampling / stage inspection" first – QC logs against the same lots the factory enters
+  // (stage entry sample checks, first piece, F-02/03/04 per order + stage); the registers lower down.
   quality: [
-    L('Chemical tests', '/inspection?view=chem'),
-    L('Mechanical tests', '/inspection?view=mech'),
-    L('Mill TCs (RM inward)', '/quality/tc', ['Mill TCs']),
-    L('Instruments & calibration (F-09)', '/quality/lab', ['Instruments', 'Calibration (F-09)']),
-    L('Calibration reports', '/inspection?view=calibration'),
-    L('Lab basics checklist', '/factory/lab', ['Lab Basics Checklist']),
-    L('Lot test manual', '/factory/lot-test-manual', ['Lot Test Manual']),
-    L('QA check lines', '/production/qa-checks', ['QA Check Lines']),
-    L('NCR register (F-10)', '/production/ncr', ['NCR Register (F-10)']),
+    G('Tests', [
+      L('Lot sampling / stage inspection', '/factory/qc', ['QC (order-wise)', 'Stage inspection', 'First piece', 'Sample check', 'Lot sampling']),
+      L('Chemical tests', '/inspection?view=chem'),
+      L('Mechanical tests', '/inspection?view=mech'),
+      L('Mill TCs (RM inward)', '/quality/tc', ['Mill TCs']),
+      L('Lot test manual', '/factory/lot-test-manual', ['Lot Test Manual']),
+      L('QA check lines', '/production/qa-checks', ['QA Check Lines']),
+    ]),
+    G('Registers', [
+      L('NCR register (F-10)', '/production/ncr', ['NCR Register (F-10)']),
+      L('Instruments & calibration (F-09)', '/quality/lab', ['Instruments', 'Calibration (F-09)']),
+      L('Calibration reports', '/inspection?view=calibration'),
+      L('Lab basics checklist', '/factory/lab', ['Lab Basics Checklist']),
+    ]),
     WORKFLOW_ELSE,
   ],
   inspection: [
@@ -256,7 +270,7 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
     L('Inspection report · signed copy', '/inspection?view=report'),
     L('Internal TC', '/inspection?view=tc'),
     // Office sees only the three above ("Client inspection"); the rest is the floor's / QC's.
-    L('QC (order-wise)', '/factory/qc', [], { only: ['production', 'qc'] }),
+    // QC (order-wise) = "Lot sampling / stage inspection" at the top of Tests & lab (Puja 06-12-2026).
     L('Quality registers', '/execution?view=quality', ['Quality Registers'], { only: ['production', 'qc'] }),
     L('Inspector register', '/quality/inspectors', [], { only: ['production', 'qc'] }),
     L('QAP', '/inspection?view=qap', [], { only: ['production', 'qc'] }),
@@ -271,53 +285,76 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
     L('Unbilled dispatch', '/dispatch/unbilled', ['Dispatch not billed', 'Material out without invoice', 'Awaiting bill'], { only: ['office'] }),
   ],
   // ACCOUNTS – screen button "Accounts" (/accounts/tally)
+  // Accounts (Puja 06-12-2026): the screen button is the Accounts dashboard (top); the rest in 4 groups – Billing,
+  // Collections, Payments & bank, Tally checks. Order cost mapping / Inter-company moved to Management (review);
+  // Accounts settings to Admin.
   money: [
-    G('Bills to clients', [
+    G('Billing', [
       L('Billing & collection (invoices)', '/billing', ['Billing']),
       L('Dispatch & billing register', '/dispatch'),
       L('Credit control & LD', '/billing/credit'),
-    ]),
-    G('Money to collect', [
+      L('Unbilled dispatch', '/dispatch/unbilled', ['Dispatch not billed', 'Material out without invoice'], { unless: 'dispatch' }),
+    ], ['Bills to clients']),
+    G('Collections', [
       L('Receivables (Tally)', '/finance/receivables', ['Receivables']),
       L('Short payments & deductions', '/accounts/receivables', ['Receivables – short payments']),
-    ]),
-    G('Money to pay', [
+      L('Tally receipts → orders', '/accounts/receipts-map', ['Collections from Tally', 'Receipts to orders', 'Tally receipts', 'Tally receipts → orders (collections)']),
+    ], ['Money to collect']),
+    G('Payments & bank', [
       L('Payables (Tally)', '/finance/payables', ['Payables']),
       L('Payment plan', '/accounts/payments', ['Payables & payment plan']),
-      H('Bank & cash'),
       L('Banking', '/accounts/banking'),
       L('LC / BG for banker', '/accounts/lc-bg'),
       L('13-week cash flow', '/accounts/cashflow'),
-      L('Inter-company', '/accounts/group'),
-      L('Order cost mapping', '/accounts/mapping'),
-    ]),
-    G('Tally checks', [
-      L('Tally entries & gaps', '/accounts/tally'),
-      L('Job-work bill check', '/accounts/bill-match', ['Galv / job-work / contractor bills', 'Job-work Bill Check']),
-      L('Job-work bills → orders', '/accounts/jw-orders', ['Galvanising bills to orders', 'Galvaniser rate / zinc %', 'Job-work cost per order']),
-      L('Sales not mapped (Tally sales ↔ orders)', '/accounts/sales-map', ['Tally sales ↔ orders']),
-      L('Unbilled dispatch', '/dispatch/unbilled', ['Dispatch not billed', 'Material out without invoice'], { unless: 'dispatch' }),
-      L('Tally receipts → orders (collections)', '/accounts/receipts-map', ['Collections from Tally', 'Receipts to orders', 'Tally receipts']),
-      L('Tally reconciliation', '/finance/reconciliation'),
-      L('Tally party names', '/accounts/party-map'),
-      L('Accounts dashboard', '/accounts', ['Accounts']),
-      L('Accounts settings', '/accounts/settings', ['Settings']),
-    ]),
-    G('GST / TDS & statutory', [
+      L('Budget', '/accounts/budget'),
+      H('GST / TDS & statutory'),
       L('Statutory & insurance', '/accounts/statutory'),
       L('GST / TDS checks', '/accounts/statutory-checks'),
+    ], ['Money to pay', 'Bank & cash']),
+    G('Tally checks', [
+      L('Tally entries & gaps', '/accounts/tally'),
+      L('Tally sales ↔ orders', '/accounts/sales-map', ['Sales not mapped', 'Sales not mapped (Tally sales ↔ orders)']),
+      L('Job-work bill check', '/accounts/bill-match', ['Galv / job-work / contractor bills', 'Job-work Bill Check']),
+      L('Job-work bills → orders', '/accounts/jw-orders', ['Galvanising bills to orders', 'Galvaniser rate / zinc %', 'Job-work cost per order']),
+      L('Tally reconciliation', '/finance/reconciliation'),
+      L('Tally party names', '/accounts/party-map'),
     ]),
-    L('Budget', '/accounts/budget'),
     WORKFLOW_ELSE,
   ],
-  // ADMIN – screen buttons "Users & masters" (/masters) and "Rule book" (/rules)
+  // ADMIN – screen buttons "Users & masters" (/masters), "Open items · data pending" (/open) and "Rule book" (/rules).
+  // Puja 06-12-2026: every setting, master and import in the ADMIN block (Admin only).
   masters: [
+    G('Settings', [
+      L('Costing Master (rates, VA, zinc)', '/admin/costing', ['Costing Master', 'Rates master']),
+      L('Planning settings', '/admin/planning', ['Planning Settings', 'Plan settings']),
+      L('Execution settings', '/admin/exec-settings'),
+      L('Accounts settings', '/accounts/settings', ['Settings (accounts)']),
+      L('Factory settings', '/factory/settings'),
+      L('Stores settings & WhatsApp outbox', '/factory/stores?tab=settings'),
+      L('Freight master review', '/admin/freight-review', ['Freight review']),
+      L('Scheduler (server jobs)', '/admin/scheduler', ['Scheduler']),
+      L('Integrations', '/admin/integrations'),
+      L('Admin settings', '/admin/settings'),
+      L('Terms & conditions', '/?tab=terms', ['Terms & Conditions'], { adminOnly: true }),
+      L('Audit log (costing)', '/?tab=logs', [], { adminOnly: true }),
+      L('Master dropdowns', '/?tab=master', [], { adminOnly: true }),
+    ]),
+    G('Masters', [
+      L('Users, roles & access', '/admin/users', ['Users']),
+      L('Customer master', '/admin/customers', ['Customers', 'Parties']),
+      L('GTP sections', '/admin/sections', ['Section master']),
+      L('Machines', '/admin/machines', ['Machine master']),
+      L('Approved drawing library', '/admin/drawings', ['Approved Drawing Library']),
+      L('Approval matrix', '/admin/approval-matrix'),
+      L('Test parameter master', '/admin/test-params', ['Test parameters']),
+    ]),
     G('Data imports', [
       L('Tally data (imports)', '/finance/tally'),
       L('Tally coverage', '/finance/tally-coverage'),
+      L('Legacy data', '/admin/legacy', ['Legacy imports']),
+      L('Maintenance (migrations & legacy jobs)', '/admin/maintenance'),
     ]),
     L('Audit trail', '/admin/audit'),
-    L('Maintenance (migrations & legacy jobs)', '/admin/maintenance'),
     L('Tiles without a list', '/admin/tiles', ['Tile inventory', 'Drill-down']),
     L('Ask Ceebuild (admin)', '/admin/assistant'),
   ],
@@ -355,7 +392,8 @@ export function activeSubHref(pathname: string, search: string, nodes: NavNode[]
  */
 export const RAIL_SECTIONS: { key: string; en: string; hi: string; screens: HubScreen[]; /** Heading for a role (Puja 06-12-2026 seven roles). */ roleEn?: Partial<Record<HubRole, string>> }[] = [
   // Puja 06-12-2026: one head per page.
-  { key: 'mgt', en: 'Home', hi: 'होम', screens: ['home', 'review', 'open'], roleEn: { office: 'Today', purchase: 'Today' } },
+  // Puja 06-12-2026: every role starts with "My tasks / Today".
+  { key: 'mgt', en: 'Home', hi: 'होम', screens: ['home', 'review'], roleEn: { office: 'Today', purchase: 'Today', accounts: 'Today', qc: 'Today', management: 'Today' } },
   { key: 'sales', en: 'Sales', hi: 'सेल्स', screens: ['enquiry'] },
   { key: 'office', en: 'Orders', hi: 'ऑर्डर', screens: ['order'] },
   { key: 'purchase', en: 'Purchase', hi: 'ख़रीद', screens: ['purchase'] },
@@ -363,18 +401,25 @@ export const RAIL_SECTIONS: { key: string; en: string; hi: string; screens: HubS
   { key: 'quality', en: 'Quality (QC)', hi: 'क्वालिटी', screens: ['quality', 'inspection'], roleEn: { office: 'Client inspection' } },
   { key: 'dispatch', en: 'Dispatch', hi: 'डिस्पैच', screens: ['dispatch'] },
   { key: 'accounts', en: 'Accounts', hi: 'अकाउंट्स', screens: ['money'] },
-  { key: 'admin', en: 'Admin', hi: 'एडमिन', screens: ['masters', 'rules'] },
+  // Puja 06-12-2026: "Open items · data pending" in the ADMIN block too (Management sees it as "Data pending").
+  { key: 'admin', en: 'Admin', hi: 'एडमिन', screens: ['masters', 'open', 'rules'], roleEn: { management: 'Data pending' } },
 ];
 
 export interface RailEntry {
   screen: HubScreen;
   nodes: NavNode[];
+  /** The screen's own page is already listed above (e.g. Management's summary): no screen button, only its items. */
+  headless?: boolean;
 }
 export interface RailSection {
   key: string;
   en: string;
   hi: string;
   entries: RailEntry[];
+  /** Inside the collapsible "More (view only)" group (Management, Puja 06-12-2026). */
+  more?: boolean;
+  /** One screen whose name is the section name: no separate section heading (no "Accounts" over "Accounts"). */
+  hideHead?: boolean;
 }
 
 /**
@@ -382,7 +427,7 @@ export interface RailSection {
  * dropped, a group left without links is dropped, and a screen whose own link is already shown and has nothing left
  * is dropped (Admin: "Daily plan & production" repeats Factory entry's first links).
  */
-export function railLayout(screens: HubScreen[], screenHref: (s: HubScreen) => string, subNav: Partial<Record<HubScreen, NavNode[]>> = SUB_NAV, opts: { admin?: boolean; adminOnly?: boolean; roles?: HubRole[]; pageTabs?: Record<string, NavLeaf[]> } = {}): RailSection[] {
+export function railLayout(screens: HubScreen[], screenHref: (s: HubScreen) => string, subNav: Partial<Record<HubScreen, NavNode[]>> = SUB_NAV, opts: { admin?: boolean; adminOnly?: boolean; roles?: HubRole[]; pageTabs?: Record<string, NavLeaf[]>; /** Screens of the short main menu (others under More). */ main?: HubScreen[] } = {}): RailSection[] {
   const seen = new Set<string>();
   // Per-role items (seven roles, Puja 06-12-2026): `only` lists the roles that see an item; Admin / Management see all.
   // Without roles (old callers) every item shows.
@@ -391,6 +436,8 @@ export function railLayout(screens: HubScreen[], screenHref: (s: HubScreen) => s
   const shown = (k: NavLeaf | NavNode) => {
     const l = k as NavLeaf;
     if (l.adminOnly && !opts.adminOnly) return false;
+    // Exact roles (Management review list): not implied for Admin / Management, hidden for callers without roles.
+    if (l.roleOnly) return !!roles && l.roleOnly.some((r) => roles.includes(r));
     return !l.only || allItems || l.only.some((r) => roles!.includes(r));
   };
   const pageTabs = opts.pageTabs ?? PAGE_TABS;
@@ -414,48 +461,64 @@ export function railLayout(screens: HubScreen[], screenHref: (s: HubScreen) => s
   };
   const out: RailSection[] = [];
   const listed = new Set(RAIL_SECTIONS.flatMap((s) => s.screens));
-  const sections = [...RAIL_SECTIONS, { key: 'other', en: 'Other', hi: 'अन्य', screens: screens.filter((s) => !listed.has(s)) }];
-  for (const sec of sections) {
-    const entries: RailEntry[] = [];
-    for (const s of sec.screens.filter((x) => screens.includes(x))) {
-      const own = screenHref(s);
-      const ownDup = seen.has(own);
-      seen.add(own);
-      let ownListed = ownDup;
-      const nodes: NavNode[] = [];
-      for (const n of subNav[s] ?? []) {
-        if ((n as NavLeaf).unless && screens.includes((n as NavLeaf).unless!)) continue;
-        if (!shown(n)) continue;
-        if (!n.kids) {
-          // The screen's own page again only when it has page tabs to nest (Dispatch & documents registers).
-          if (n.href && (!seen.has(n.href) || (n.href === own && !!pageTabs[own] && !ownListed))) {
-            ownListed ||= n.href === own;
-            seen.add(n.href);
-            nodes.push(withTabs(n));
+  const sections = [...RAIL_SECTIONS, { key: 'other', en: 'Other', hi: 'अन्य', screens: screens.filter((s) => !listed.has(s)) } as (typeof RAIL_SECTIONS)[number]];
+  // Short main menu (Management, Puja 06-12-2026): only the `main` screens without their `more` items first; then the
+  // rest (other screens, and the `more` items of the main screens) in a "More (view only)" group.
+  const main = opts.main;
+  const passes: ('main' | 'more')[] = main ? ['main', 'more'] : ['main'];
+  for (const pass of passes) {
+    for (const sec of sections) {
+      const entries: RailEntry[] = [];
+      for (const s of sec.screens.filter((x) => screens.includes(x))) {
+        const isMain = !main || main.includes(s);
+        if (pass === 'main' && !isMain) continue;
+        // Which items of this screen belong to this pass.
+        const inPass = (more: boolean | undefined) => (!main ? true : pass === 'main' ? !more : isMain ? !!more : true);
+        const own = screenHref(s);
+        const ownDup = seen.has(own);
+        seen.add(own);
+        let ownListed = ownDup;
+        const nodes: NavNode[] = [];
+        for (const n of subNav[s] ?? []) {
+          if ((n as NavLeaf).unless && screens.includes((n as NavLeaf).unless!)) continue;
+          if (!shown(n)) continue;
+          if (!n.kids) {
+            if (!inPass(n.more)) continue;
+            // The screen's own page again only when it has page tabs to nest (Dispatch & documents registers).
+            if (n.href && (!seen.has(n.href) || (n.href === own && !!pageTabs[own] && !ownListed))) {
+              ownListed ||= n.href === own;
+              seen.add(n.href);
+              nodes.push(withTabs(n));
+            }
+            continue;
           }
-          continue;
-        }
-        const kids: NavLeaf[] = [];
-        for (const k of n.kids) {
-          if ((k.admin && !opts.admin) || !shown(k)) continue;
-          if (k.head || !k.href) kids.push(k);
-          // The screen's own page is listed again only when it has page tabs to nest (e.g. Dispatch registers).
-          else if (!seen.has(k.href) || (k.href === own && !!pageTabs[own] && !ownListed)) {
-            ownListed ||= k.href === own;
-            seen.add(k.href);
-            // The screen's own page inside its registers group: listed plainly (its tabs are the group).
-            kids.push(k.href === own ? k : withTabs(k));
+          const kids: NavLeaf[] = [];
+          for (const k of n.kids) {
+            if ((k.admin && !opts.admin) || !shown(k)) continue;
+            if (!inPass(k.more || n.more)) continue;
+            if (k.head || !k.href) kids.push(k);
+            // The screen's own page is listed again only when it has page tabs to nest (e.g. Dispatch registers).
+            else if (!seen.has(k.href) || (k.href === own && !!pageTabs[own] && !ownListed)) {
+              ownListed ||= k.href === own;
+              seen.add(k.href);
+              // The screen's own page inside its registers group: listed plainly (its tabs are the group).
+              kids.push(k.href === own ? k : withTabs(k));
+            }
           }
+          // Drop sub-heads with no link under them, then the group if no link is left.
+          const kept = kids.filter((k, i) => isLink(k) || isLink(kids[i + 1]));
+          if (kept.some((k) => !k.head && k.href)) nodes.push({ ...n, kids: kept });
         }
-        // Drop sub-heads with no link under them, then the group if no link is left.
-        const kept = kids.filter((k, i) => isLink(k) || isLink(kids[i + 1]));
-        if (kept.some((k) => !k.head && k.href)) nodes.push({ ...n, kids: kept });
+        if (ownDup && !nodes.length) continue;
+        // Own page already listed (e.g. Management's "Receivables / payables summary" = the Accounts dashboard): items only.
+        entries.push(ownDup ? { screen: s, nodes, headless: true } : { screen: s, nodes });
       }
-      if (ownDup && !nodes.length) continue;
-      entries.push({ screen: s, nodes });
+      if (!entries.length) continue;
+      const roleEn = pass === 'main' ? roles?.map((r) => sec.roleEn?.[r]).find(Boolean) : undefined;
+      const en = roleEn ?? sec.en;
+      const one = entries.length === 1 && !entries[0].headless ? SCREENS[entries[0].screen].en : null;
+      out.push({ key: pass === 'more' && sec.screens.some((x) => main!.includes(x)) ? `${sec.key}-more` : sec.key, en, hi: roleEn ?? sec.hi, entries, ...(pass === 'more' ? { more: true } : {}), ...(one && one.toLowerCase() === en.toLowerCase() ? { hideHead: true } : {}) });
     }
-    const roleEn = roles?.map((r) => sec.roleEn?.[r]).find(Boolean);
-    if (entries.length) out.push({ key: sec.key, en: roleEn ?? sec.en, hi: roleEn ?? sec.hi, entries });
   }
   return out;
 }
