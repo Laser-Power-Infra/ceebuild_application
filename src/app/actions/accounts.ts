@@ -18,6 +18,7 @@ import { saveBillMatchAction } from '@/modules/accounts/server/billMatch';
 import { uploadPartyStatement } from '@/modules/accounts/server/accountChecks';
 import { markGap, unmarkGap } from '@/modules/accounts/server/gapRegister';
 import { decidePartyMap, runPartyAutoLinkForm } from '@/modules/accounts/server/partyMap';
+import { runSalesOrderAutoLink } from '@/modules/finance/server/salesOrderMap';
 import { decideContractorBill, importStatement as importStatStatement, saveContractorBill, saveTdsSection } from '@/modules/accounts/server/statChecks';
 
 // Accounts area (02-12-2026): every form posts here with a hidden `op` and `back` (the page to return to).
@@ -57,6 +58,8 @@ const OPS: Record<string, Op> = {
   'group.price': { cap: 'accounts.edit', run: savePriceCheck },
   // r3 (02-12-2026): order mapping, receivables / payables detail, bank submissions, bill match, statutory checks
   'map.freeze': { cap: 'accounts.edit', run: freezeOpeningCost },
+  // Tally sales <-> order mapping (Puja 06-12-2026): rules + AI (AI links stay in Puja's review list)
+  'smap.run': { cap: 'accounts.edit', run: async (_f, u) => { const r = await runSalesOrderAutoLink(u); return `${r.linked} linked by the rules, ${r.ai} by AI (in Puja's review), ${r.noOrder} scrap = no order`; } },
   'map.adjust': { cap: 'accounts.approve', run: saveOpeningAdjustment },
   'map.deleteLine': { cap: 'accounts.approve', run: deleteOpeningLine },
   'map.costCentre': { cap: 'accounts.edit', run: saveCostCentre },
@@ -109,7 +112,7 @@ export async function accountsFormAction(fd: FormData): Promise<void> {
     : { success: false as const, error: 'Unknown action.' };
   revalidatePath(back.split('?')[0]);
   const sep = back.includes('?') ? '&' : '?';
-  const extra = r.success && typeof r.data === 'number' ? (f.str('op') === 'bank.automatch' ? `${r.data} line(s) matched` : f.str('op') === 'partymap.run' ? `Auto-link run – ${r.data} Tally name(s) checked` : f.str('op') === 'partymap.decide' ? (r.data ? `Saved – ${r.data} similar name(s) linked the same way` : 'Saved') : ['map.freeze', 'map.costCentreAll', 'stat.import', 'party.statement'].includes(f.str('op') ?? '') ? `Saved – ${r.data} row(s)` : 'Saved') : 'Saved';
+  const extra = r.success && typeof r.data === 'number' ? (f.str('op') === 'bank.automatch' ? `${r.data} line(s) matched` : f.str('op') === 'partymap.run' ? `Auto-link run – ${r.data} Tally name(s) checked` : f.str('op') === 'partymap.decide' ? (r.data ? `Saved – ${r.data} similar name(s) linked the same way` : 'Saved') : ['map.freeze', 'map.costCentreAll', 'stat.import', 'party.statement'].includes(f.str('op') ?? '') ? `Saved – ${r.data} row(s)` : 'Saved') : r.success && typeof r.data === 'string' && f.str('op') === 'smap.run' ? `Auto-link run – ${r.data}` : 'Saved';
   redirect(`${back}${sep}${r.success ? `ok=${encodeURIComponent(extra)}` : `err=${encodeURIComponent(r.error)}`}`);
 }
 

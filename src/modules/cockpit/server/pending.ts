@@ -38,7 +38,7 @@ const LEGACY_STAGE = sql`(SELECT CASE
 export async function pendingOrders(asOn: string, includeCompleted = false): Promise<PendingOrderRow[]> {
   const [app, legacy] = await Promise.all([
     prisma.$queryRaw<
-      { id: number; po: string; client: string | null; project: string | null; po_date: Date; planned_kg: number | null; disp_kg: number | null; stage: string; due: Date | null; lg_planned_kg: number | null; lg_disp_kg: number | null; dup: number }[]
+      { id: number; po: string; client: string | null; project: string | null; po_date: Date; planned_kg: number | null; disp_kg: number | null; stage: string; due: Date | null; lg_planned_kg: number | null; lg_disp_kg: number | null; tally_kg: number | null; dup: number }[]
     >(sql`
       WITH dl AS MATERIALIZED ${DEDUP_PLANNING_LINES}
       SELECT o.id, o.po_number AS po, ${CLIENT_LABEL_SQL} AS client, nullif(btrim(o.project), '') AS project, o.po_date,
@@ -50,6 +50,12 @@ export async function pendingOrders(asOn: string, includeCompleted = false): Pro
           (SELECT sum(coalesce(ld.kg_std, ld.kg_legacy)) FROM lg_v_dispatch ld JOIN lg_order lo ON lo.id = ld.eff_lg_order_id
              WHERE lo.order_id = o.id AND ld.dispatch_date <= ${asOn}::date),
           (SELECT sum(p.sale_kg_std) FROM dl p JOIN lg_order lo ON lo.id = p.lg_order_id WHERE lo.order_id = o.id))::float AS lg_disp_kg,
+        -- Tally sales linked to the order (sales <-> order mapping, Puja 06-12-2026): billed kg closes the balance
+        (SELECT sum(l.share * CASE
+            WHEN upper(regexp_replace(coalesce(s.uom, ''), '[^A-Za-z]', '', 'g')) IN ('KG', 'KGS', 'KILOGRAM', 'KILOGRAMS') THEN s.qty
+            WHEN upper(regexp_replace(coalesce(s.uom, ''), '[^A-Za-z]', '', 'g')) IN ('MT', 'MTS', 'TON', 'TONS', 'TONNE', 'TONNES') THEN s.qty * 1000 END)
+           FROM tl_order_links l JOIN tl_sales s ON s.id = l.tl_row_id
+           WHERE l.tl_table = 'tl_sales' AND l.order_id = o.id AND s.voucher_date <= ${asOn}::date AND coalesce(s.voucher_type, '') NOT ILIKE '%credit%')::float AS tally_kg,
         ((SELECT count(*) FROM lg_planning_line l JOIN lg_order lo ON lo.id = l.lg_order_id WHERE lo.order_id = o.id)
           - (SELECT count(*) FROM dl p JOIN lg_order lo ON lo.id = p.lg_order_id WHERE lo.order_id = o.id))::int AS dup
       FROM orders o JOIN "docket-party-name" d ON d.id = o.docket_id ${ORDER_STATS} ${ORDER_METRICS}
@@ -79,7 +85,7 @@ export async function pendingOrders(asOn: string, includeCompleted = false): Pro
   for (const r of app) {
     const usesLegacy = !(r.planned_kg && r.planned_kg > 0) && (r.lg_planned_kg ?? 0) > 0;
     const planned = usesLegacy ? (r.lg_planned_kg ?? 0) : (r.planned_kg ?? 0);
-    const disp = Math.max(r.disp_kg ?? 0, r.lg_disp_kg ?? 0);
+    const disp = Math.max(r.disp_kg ?? 0, r.lg_disp_kg ?? 0, r.tally_kg ?? 0);
     const balance = Math.max(0, planned - disp);
     const due = r.due ? r.due.toISOString().slice(0, 10) : null;
     rows.push({

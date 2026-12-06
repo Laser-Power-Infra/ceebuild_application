@@ -17,4 +17,6 @@ export interface FixProvider {
   caps: Capability[];
   load(rowKey: string): Promise<FixModel | null>;
   apply(rowKey: string, input: FixInput, user: AuthUser): Promise<string>;
+  /** Reverse the effect of a fix that was undone / rejected (AI review not OK, Admin reject, undo). targetRef = the undone fix's target. */
+  onUndo?(rowKey: string, user: AuthUser, targetRef: string | null, action: string): Promise<void>;
 }

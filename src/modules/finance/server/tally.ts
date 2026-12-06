@@ -2,6 +2,7 @@ import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { normRef, purchaseHead, refMatches, weightedAvgRate, type PurchaseHead } from '@/lib/finance/profit';
+import { orderRefKeys } from '@/lib/finance/salesOrderMatch';
 import type { DrillItem } from '../types';
 
 // Tally rows matched to orders (finance module). Everything is read once per request and matched in
@@ -38,13 +39,16 @@ export async function tallyLoaded(): Promise<Record<string, boolean>> {
 
 /** Match context: orders, app invoices, indent "Ordered to" refs, galv challans and manual links. */
 export async function matchContext() {
-  const [orders, invoices, indentLines, challans, links] = await Promise.all([
+  const [orders, invoices, indentLines, challans, links, aliases] = await Promise.all([
     prisma.order.findMany({ where: { orderType: { not: 'REWORK' } }, select: { id: true, poNumber: true, client: true, project: true, creditDays: true, docket: { select: { partyName: true } } } }),
     prisma.invoice.findMany({ select: { invoiceNo: true, orderId: true } }),
     prisma.rmIndentLine.findMany({ where: { orderRef: { not: null }, indent: { status: { not: 'CANCELLED' } } }, select: { orderRef: true, wtKg: true, indent: { select: { orderId: true } } } }),
     prisma.galvChallan.findMany({ select: { challanNo: true, orderId: true } }),
     prisma.tlOrderLink.findMany(),
+    // Tally order refs saved on orders by the sales <-> order mapping (migration 20261208180000_sales_order_map).
+    prisma.$queryRaw<{ alias_key: string; order_id: number }[]>(Prisma.sql`SELECT alias_key, order_id FROM order_ref_aliases`).catch(() => []),
   ]);
+  const aliasOrder = new Map(aliases.map((a) => [a.alias_key, Number(a.order_id)]));
   const invoiceOrder = new Map(invoices.map((i) => [normRef(i.invoiceNo), i.orderId]));
   const indentRef = new Map<string, Map<number, number>>();
   for (const l of indentLines) {
@@ -66,6 +70,10 @@ export async function matchContext() {
     if (!n) return null;
     const exact = orders.find((o) => normRef(o.poNumber) === n);
     if (exact) return exact.id;
+    for (const k of orderRefKeys(ref)) {
+      const a = aliasOrder.get(k);
+      if (a) return a;
+    }
     const contains = orders.filter((o) => refMatches(ref, o.poNumber));
     return contains.length === 1 ? contains[0].id : null;
   };

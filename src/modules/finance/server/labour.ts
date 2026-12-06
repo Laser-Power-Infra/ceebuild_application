@@ -16,8 +16,9 @@ export async function productionCounts(orderIds: number[], withFeatures: boolean
   const out = new Map<number, ProdCount[]>();
   if (!orderIds.length) return out;
   const entries = await prisma.productionEntry.findMany({
-    // In-house labour (user 05-12-2026) is not contractor work: no per piece / hole / cut / weld labour on it.
-    where: { orderId: { in: orderIds }, OR: [{ labourBy: null }, { labourBy: { not: 'INHOUSE' } }] },
+    // In-house labour (user 05-12-2026) and legacy work before job cards (Puja 06-12-2026) are not contractor work:
+    // no per piece / hole / cut / weld labour on them.
+    where: { orderId: { in: orderIds }, OR: [{ labourBy: null }, { labourBy: { notIn: ['INHOUSE', 'LEGACY'] } }] },
     orderBy: [{ entryDate: 'asc' }, { id: 'asc' }],
     select: { id: true, orderId: true, entryDate: true, operation: true, markNo: true, pieces: true, sectionKey: true },
   });

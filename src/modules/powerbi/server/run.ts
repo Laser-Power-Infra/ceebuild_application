@@ -280,6 +280,42 @@ async function appendToLegacy(runId: number, t: DiscoveredTable, ext: Extracted,
 }
 
 /**
+ * A Power BI export FILE of one table (manual export while the API access is pending, Puja 06-12-2026), appended to
+ * the same S11 legacy store by key, exactly like an extract. The caller leaves out rows already in other legacy data.
+ * dry = counts only (nothing written, no run row).
+ */
+export async function appendPbiFile(o: { table: string; header: string[]; rows: string[][]; key: string[]; triggeredBy: string; dry: boolean }) {
+  if (o.dry) {
+    const pt = await prisma.powerbiTable.findUnique({ where: { tableName: o.table } }).catch(() => null);
+    const src = pt?.sourceId ? await prisma.lgSource.findUnique({ where: { id: pt.sourceId } }) : await prisma.lgSource.findUnique({ where: { sourceFile_sourceTab: { sourceFile: sourceFile(), sourceTab: o.table } } });
+    const sameHeader = !!src && JSON.stringify(src.header) === JSON.stringify(o.header);
+    const existing = src && sameHeader ? await existingKeys(src.id, specText(o.key)) : new Map<string, ExistingVersion>();
+    const plan = planAppend(o.header, o.rows, o.key, existing);
+    return { runId: null, newRows: plan.newRows, newVersions: plan.newVersions, unchanged: plan.unchanged, duplicateKeys: plan.duplicateKeys, inserted: 0, legacyTable: src?.legacyTable ?? null, newSource: !src || !sameHeader };
+  }
+  const runId = await startRun('EXTRACT', o.triggeredBy);
+  await prisma.powerbiTable.upsert({
+    where: { tableName: o.table },
+    create: { tableName: o.table, rowCount: o.rows.length, header: o.header, reportPage: o.table, keyUsed: o.key, lastExtractRows: o.rows.length, lastRefresh: new Date() },
+    update: { rowCount: o.rows.length, header: o.header, lastExtractRows: o.rows.length, lastRefresh: new Date() },
+  });
+  const t: DiscoveredTable = { name: o.table, rowCount: o.rows.length, columns: [] };
+  const ext: Extracted = { table: o.table, header: o.header, rows: o.rows, queries: 0, paging: { column: null, perPage: 0 }, countMismatch: null };
+  const errors: RunError[] = [];
+  let tr: TableRun | null = null;
+  try {
+    tr = await appendToLegacy(runId, t, ext, o.key);
+    await prisma.powerbiTable.update({ where: { tableName: o.table }, data: { lastInserted: tr.inserted, lastVersions: tr.newVersions } });
+  } catch (e) {
+    errors.push({ step: 'file', table: o.table, message: msg(e) });
+  }
+  await prisma.powerbiRun.update({ where: { id: runId }, data: { status: tr ? 'OK' : 'FAILED', finishedAt: new Date(), rows: (tr ? { [o.table]: tr } : {}) as never, errors: errors as never, notes: `Power BI export file loaded by ${o.triggeredBy}` } });
+  await prisma.editLog.create({ data: { tableName: 'powerbi_runs', recordId: runId, fieldName: 'POWERBI_FILE', oldValue: null, newValue: JSON.stringify({ table: o.table, inserted: tr?.inserted ?? 0, versions: tr?.newVersions ?? 0, errors: errors.length, by: o.triggeredBy }), userName: o.triggeredBy } });
+  if (errors.length) throw new Error(errors[0].message);
+  return { runId, newRows: tr!.newRows, newVersions: tr!.newVersions, unchanged: tr!.unchanged, duplicateKeys: tr!.duplicateKeys, inserted: tr!.inserted, legacyTable: tr!.legacyTable, newSource: false };
+}
+
+/**
  * Key spec changed (e.g. TBD -> confirmed key): register the rows loaded so far under the new key, pointing
  * at the existing legacy rows (latest version under the previous spec, else every row). Nothing is copied.
  */

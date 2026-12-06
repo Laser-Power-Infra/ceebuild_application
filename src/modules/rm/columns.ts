@@ -1,7 +1,8 @@
 import type { DataColumn } from '@/components/data-table/types';
 import type { BarPattern, IndentLine, PlanComparison, ReplanResult, CutSettings } from '@/lib/planning/cutting';
 
-export const INDENT_STATUSES = ['DRAFT', 'ISSUED', 'CANCELLED'] as const;
+// LEGACY (Puja 06-12-2026): old indent of a closed contract, auto-created from the register – a record only, never pending.
+export const INDENT_STATUSES = ['DRAFT', 'ISSUED', 'CANCELLED', 'LEGACY'] as const;
 export type IndentStatus = (typeof INDENT_STATUSES)[number];
 /** Lot decision per size lot (Puja 28-11): set by the auto-mapping, Admin can override. DEBIT_NOTE = older entries. */
 export const LOT_DECISIONS = ['PENDING', 'ACCEPTED', 'ACCEPTED_REPLANNED', 'REJECTED', 'DEBIT_NOTE'] as const;

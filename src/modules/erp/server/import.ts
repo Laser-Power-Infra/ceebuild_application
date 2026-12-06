@@ -158,6 +158,17 @@ function mapRows(source: ErpSource, rows: Row[], exceptions: ErpException[]) {
 
 const dec = (v: number | null) => (v === null ? null : new Prisma.Decimal(v));
 
+/**
+ * The rows of a batch as the import maps and hashes them (same hash as a real load), without writing. Used by the
+ * Power BI file loader (scripts/m14_import_pbi_0612.ts) to skip lines already loaded (Puja 06-12-2026).
+ */
+export function prepareErpRows(source: 'PO' | 'INDENT', rows: Row[]) {
+  const exceptions: ErpException[] = [];
+  const mapped = mapRows(source, rows, exceptions);
+  const hashes = rowHashes(mapped.map((m) => m.key));
+  return { rows: mapped.map((m, i) => ({ row: i + 1, hash: hashes[i], d: m.d as Record<string, unknown> })), exceptions };
+}
+
 /** Upsert one batch of rows of one source. Returns new rows and the exception list. */
 export async function importErpRows(source: ErpSource, rows: Row[], label: string, userName = 'n8n (Power BI feed)') {
   if (!(ERP_SOURCES as readonly string[]).includes(source)) throw new UserError(`source must be one of ${ERP_SOURCES.join(', ')}.`);

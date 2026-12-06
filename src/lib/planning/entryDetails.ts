@@ -25,6 +25,9 @@ export const LABOUR_BY = ['INHOUSE', 'CONTRACTOR'] as const;
 export type LabourBy = (typeof LABOUR_BY)[number];
 export const LABOUR_LABELS: Record<LabourBy, string> = { INHOUSE: 'In-house labour', CONTRACTOR: 'Contractor labour' };
 export const LABOUR_NOT_STATED = 'Not stated';
+/** Old work before job cards, booked backwards from the legacy register / Power BI (Puja 06-12-2026): no contractor labour cost. */
+export const LABOUR_LEGACY = 'LEGACY';
+export const LABOUR_LEGACY_LABEL = 'Legacy – before job cards (no labour cost)';
 
 /** Labour from the form: INHOUSE / CONTRACTOR (anything else = not stated); a contractor only with CONTRACTOR. */
 export function parseLabour(i: Record<string, unknown>): { labourBy: LabourBy | null; contractorPartyId: number | null } {
@@ -50,10 +53,10 @@ export function resolveContractor(labourBy: LabourBy | null, chosen: number | nu
 }
 
 /** Contractor labour is due on the entry: contractor work, or not stated (older entries – as before). In-house = no. */
-export const contractorLabourDue = (labourBy: string | null | undefined) => labourBy !== 'INHOUSE';
+export const contractorLabourDue = (labourBy: string | null | undefined) => labourBy !== 'INHOUSE' && labourBy !== LABOUR_LEGACY;
 
 export const labourLabel = (labourBy: string | null | undefined, contractor?: string | null) =>
-  labourBy === 'INHOUSE' ? LABOUR_LABELS.INHOUSE : labourBy === 'CONTRACTOR' ? `${LABOUR_LABELS.CONTRACTOR}${contractor ? ` – ${contractor}` : ''}` : LABOUR_NOT_STATED;
+  labourBy === 'INHOUSE' ? LABOUR_LABELS.INHOUSE : labourBy === LABOUR_LEGACY ? LABOUR_LEGACY_LABEL : labourBy === 'CONTRACTOR' ? `${LABOUR_LABELS.CONTRACTOR}${contractor ? ` – ${contractor}` : ''}` : LABOUR_NOT_STATED;
 
 /**
  * Date (default today, back-entry allowed up to `maxBackDays`, never in the future), shift A / B / C,

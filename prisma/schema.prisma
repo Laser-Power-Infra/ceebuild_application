@@ -2244,6 +2244,8 @@ model RegisterLine {
   lgRowId             BigInt?             @map("lg_row_id")
   // Repeated line (same planning no + PO + mark + item + qty): id of the kept line. Ignored by the screens.
   duplicateOfId       Int?                @map("duplicate_of_id")
+  // Indent line auto-created for this mark (old indents of closed contracts, rm_indents.status LEGACY).
+  appIndentLineId     Int?                @map("app_indent_line_id")
 
   @@unique([source, rowKey], map: "register_lines_key")
   @@index([orderId], map: "register_lines_order_idx")

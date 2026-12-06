@@ -17,6 +17,7 @@ export const ACCOUNTS_TABS = [
   { href: '/accounts/receivables', label: 'Receivables – short payments' },
   { href: '/accounts/bill-match', label: 'Galv / job-work bills' },
   { href: '/accounts/mapping', label: 'Order cost mapping' },
+  { href: '/accounts/sales-map', label: 'Tally sales ↔ orders' },
   { href: '/accounts/banking', label: 'Banking' },
   { href: '/accounts/lc-bg', label: 'LC / BG for banker' },
   { href: '/accounts/cashflow', label: '13-week cash flow' },

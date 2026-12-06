@@ -25,7 +25,7 @@ import {
   type TrendEntry,
 } from '@/lib/finance/profit';
 import { productionCounts } from './labour';
-import { contractorLabourDue, LABOUR_LABELS } from '@/lib/planning/entryDetails';
+import { contractorLabourDue, labourLabel } from '@/lib/planning/entryDetails';
 import { allRates } from '@/modules/costing/server/master';
 import { getPoProgressMany } from '@/modules/poIntake/server/poProgress';
 import { HEAD_LABEL, type CostHead, type DrillItem, type FinanceOverview, type HeadKey, type OrderProfit } from '../types';
@@ -111,7 +111,7 @@ function computeOrder(order: { id: number; poNumber: string; client: string | nu
     // In-house labour (user 05-12-2026): no contractor labour on the entry; overhead still applies.
     const inhouse = !contractorLabourDue(p.labourBy);
     const rate = inhouse ? { value: 0, processes: [] as { process: string }[] } : contractorRatePerKg(s.contracts, p.date);
-    if (inhouse) fabItems.push({ date: p.date, ref: p.ref, party: LABOUR_LABELS.INHOUSE, amount: 0, kg: p.kg, note: `${r2(p.kg)} kg by in-house labour – no contractor labour`, href: `/orders/${order.id}?tab=production`, source: 'Production entry (in-house labour)' });
+    if (inhouse) fabItems.push({ date: p.date, ref: p.ref, party: labourLabel(p.labourBy), amount: 0, kg: p.kg, note: `${r2(p.kg)} kg – ${labourLabel(p.labourBy)}: no contractor labour`, href: `/orders/${order.id}?tab=production`, source: `Production entry (${labourLabel(p.labourBy)})` });
     else if (rate.value === null) {
       if (hasKgLines || !unit.hasUnitLines) fabMissing = true;
     } else fabItems.push({ date: p.date, ref: p.ref, party: rate.processes.map((x) => x.process).join(' + '), amount: p.kg * rate.value, kg: p.kg, note: `${r2(p.kg)} kg × Rs ${rate.value}/kg`, href: `/orders/${order.id}?tab=production`, source: 'Production entry × contractor rate' });

@@ -2,6 +2,7 @@ import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { challanKey } from '@/lib/legacy/s6Map';
+import { orderRefKeys } from '@/lib/finance/salesOrderMatch';
 import { isRmItem, kgOfQty } from '@/lib/finance/takeover';
 import { allocatePeriods, fyTotals, jobHead, lotShare, managementMonths, orderPnl, poolTargets, purchaseHead, refKey, splitBy, type CostHead, type Heads, type MgmtIn, type MgmtOut, type OrderPnlOut } from '@/lib/finance/backwardProfit';
 
@@ -108,9 +109,14 @@ export async function backwardProfit(from: string, to: string, ledgerFor?: strin
     addRef(o.tally_so_no, k);
     for (const s of String(o.po_spellings ?? '').split(/[|;\n]+/)) addRef(s, k);
   }
+  // Tally order refs saved on app orders by the sales <-> order mapping (Puja 06-12-2026).
+  const aliasRows = await prisma.$queryRaw<{ alias_key: string; order_id: number }[]>(sql`SELECT alias_key, order_id FROM order_ref_aliases`).catch(() => []);
+  const aliasIdx = new Map(aliasRows.map((a) => [a.alias_key, `A${a.order_id}`]));
   const byRef = (ref: string | null | undefined) => {
     const r = refKey(ref);
-    return r.length >= 4 ? (refIdx.get(r) ?? null) : null;
+    if (r.length >= 4 && refIdx.has(r)) return refIdx.get(r)!;
+    for (const k of orderRefKeys(ref)) if (aliasIdx.has(k)) return aliasIdx.get(k)!;
+    return null;
   };
 
   // ---------------------------------------------------------------- output kg per month per order (lots going out)
@@ -155,12 +161,15 @@ export async function backwardProfit(from: string, to: string, ledgerFor?: strin
 
   // ---------------------------------------------------------------- sales -> orders
   const sales = new Map<string, number>();
-  const [tlSales, links, lgDisp] = await Promise.all([
-    q(prisma.$queryRaw<{ id: bigint; voucher_no: string | null; d: Date; party_name: string | null; order_ref: string | null; dispatch_ref: string | null; amt: number | null; vt: string | null }[]>(sql`
-      SELECT id, voucher_no, voucher_date AS d, party_name, order_ref, dispatch_ref, taxable_value::float AS amt, voucher_type AS vt FROM tl_sales WHERE voucher_date BETWEEN ${dFrom} AND ${dTo}`), [], 'Tally T01 sales', notes),
+  const [tlSales, links, lgDisp, noOrder] = await Promise.all([
+    q(prisma.$queryRaw<{ id: bigint; guid: string; voucher_no: string | null; d: Date; party_name: string | null; order_ref: string | null; dispatch_ref: string | null; amt: number | null; vt: string | null }[]>(sql`
+      SELECT id, guid, voucher_no, voucher_date AS d, party_name, order_ref, dispatch_ref, taxable_value::float AS amt, voucher_type AS vt FROM tl_sales WHERE voucher_date BETWEEN ${dFrom} AND ${dTo}`), [], 'Tally T01 sales', notes),
     q(prisma.$queryRaw<{ tl_row_id: bigint; order_id: number; share: number }[]>(sql`SELECT tl_row_id, order_id, share::float AS share FROM tl_order_links WHERE tl_table = 'tl_sales'`), [], 'Tally sales links', notes),
     q(prisma.$queryRaw<{ challan_no: string | null; lg_order_id: number | null; order_id: number | null }[]>(sql`SELECT challan_no, lg_order_id, order_id FROM lg_dispatch WHERE challan_no IS NOT NULL`), [], 'Legacy dispatches', notes),
+    // "No order – scrap / misc sale" (sales <-> order mapping): not an unmapped sale.
+    prisma.$queryRaw<{ guid: string }[]>(sql`SELECT tl_sales_guid AS guid FROM tally_sale_no_order`).catch(() => []),
   ]);
+  const noOrderGuids = new Set(noOrder.map((x) => x.guid));
   const linkBy = new Map<string, { order_id: number; share: number }[]>();
   for (const l of links) linkBy.set(String(l.tl_row_id), [...(linkBy.get(String(l.tl_row_id)) ?? []), l]);
   const dispIdx = new Map<string, string>();
@@ -198,6 +207,7 @@ export async function backwardProfit(from: string, to: string, ledgerFor?: strin
         ledger.push({ date: ymd(s.d), kind: 'SALE', head: null, source: 'Tally T01 sale', voucher: s.voucher_no, party: s.party_name, item: null, ref: s.order_ref ?? s.dispatch_ref, voucherAmount: sign * amt, amount: r2(sign * amt), share: 1, how: 'DIRECT', basis: byRef(s.order_ref) ? `Order ref ${s.order_ref} on the invoice` : `Dispatch challan ${s.dispatch_ref}` });
       continue;
     }
+    if (noOrderGuids.has(s.guid)) continue;
     unmatched.count++;
     unmatched.amount = r2(unmatched.amount + sign * amt);
     if (unmatched.sample.length < 50) unmatched.sample.push({ voucher: s.voucher_no, date: ymd(s.d), party: s.party_name, ref: s.order_ref ?? s.dispatch_ref, amount: sign * amt });

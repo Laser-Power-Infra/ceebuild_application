@@ -2,6 +2,94 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 06-12-2026 – Old indents of closed contracts (sale effected), linked to the marks
+
+- Script `scripts/legacy_indents_closed.ts` (rules in `src/lib/legacy/legacyIndent.ts`, tests in `tests/legacyIndent.test.ts`).
+  - DRY RUN by default; it writes `reports/legacy-indents-<date>.xlsx`.
+  - `--apply --by <admin>` writes the data, only after the DB backup and migration `20261208190000_legacy_indent_link`.
+- Which orders: only orders where a sale has been made – a linked Tally sale, an app invoice / dispatch, or a legacy dispatch.
+- What it creates for each order:
+  - one app indent `LG-<order>-<CIND…>` per old indent;
+  - one indent `LG-<order>-STOCK` for marks supplied from old stock;
+  - one line per register mark. The mark is linked through the new column `register_lines.app_indent_line_id` and the line's `for_mark`.
+- New indent status `LEGACY` = record only:
+  - never pending in RM, cockpit or cash-flow;
+  - no receipt is created and no stock is added (that steel was bought, cut and sold long ago).
+- Purchase: the Power BI PO lines of the indent fill supplier, PO no., rate and date. The PO no. links the Tally purchase (T05 recon, voucher size rule).
+- `edit_logs` are written for every new indent and every link. Re-runs add nothing.
+- **How to test:**
+  1. Run the dry run and check the sheets Indents, Lines (mark mapping) and Not indented.
+  2. Run with `--apply`.
+  3. Open the order's Indent tab: the LG- indent shows with status "legacy".
+  4. Run again: it must add 0.
+
+## 06-12-2026 – Power BI export files loaded as legacy data; old work entered by backward mapping (no scrap)
+
+**What changed**
+- `scripts/m14_import_pbi_0612.ts` loads `legacy_import/powerbi_{progress_report,po_details,indent_details}.xlsx`.
+  - DRY RUN by default: it writes `reports/pbi-0612-reconciliation-<date>.xlsx` and nothing else.
+  - `--apply --by <admin>` writes the data, only after the DB backup.
+  - A re-run adds nothing.
+- **Progress Report** (99 job cards, 2,537 lines):
+  - Lines already in the migrated register (planning no + BOM sl + mark) are **not loaded again**.
+    - The register line only gets what it lacks (blank / "TBC"). A value already there is never overwritten; differences are listed.
+    - The line gets flag `LEGACY_PBI_0612`. Old values are kept in `register_lines.correction` and `edit_logs`, with the remark "Legacy – Power BI Progress Report export 06-12-2026".
+  - New lines go to the legacy store (S11 "Progress Report", as-is) and become new register lines (source `PBI_0612`).
+  - Flags on these lines:
+    - `NO_JOB_CARD`: no job issue date. This is work from before job cards, so no job or scrap figures are made up.
+    - `NO_APP_ORDER`
+    - `PO_REF_NOT_PO`
+    - `QTY_SPLIT_UNCLEAR`
+- **Old work** is entered by backward mapping: production entries = register process nos − app nos, per order + mark.
+  - Job card line: the entry is dated on the job's actual return date.
+  - Before job cards: the entry is dated on the order's first dispatch date, with the new labour type `LEGACY` ("Legacy – before job cards (no labour cost)"). There is no contractor labour cost on these entries (`contractorLabourDue`, finance labour counts).
+  - No date found: the line is listed only.
+  - **No scrap is declared and no cut length is written.** RM − pieces made stays as accumulated stock in the Tally book stock.
+- **PO / indent details** ("erp ni h only tally"):
+  - Loaded only as legacy reference (S11 "Power BI PO details" / "Power BI indent details"). Nothing goes into `erp_*`; purchases, GRN and stock come from Tally.
+  - Rows already in the app (25-11 seed) are skipped.
+  - The same line with other GRN / PO figures is listed, not loaded.
+
+**How to test**
+1. Copy the 3 files to `legacy_import/`.
+2. Run the dry run and check the report sheets:
+   - Summary
+   - Progress_filled / Progress_differs_kept
+   - Progress_new_lines
+   - Old_work_entries
+   - PO / INDENT reference sheets
+3. Take the DB backup.
+4. Run `--apply --by <admin>`.
+5. Run it again: it must add 0.
+
+## 2026-12-06 – Tally sales ↔ app orders (mapping, Fix screen, aliases, tile)
+
+- **What changed.** New page Accounts → **Tally sales ↔ orders** (`/accounts/sales-map`). Every Tally sales voucher from 01-04-2025 gets one of four states: Mapped, Auto-linked, Pending fix, or No order.
+- **Rules** (`src/lib/finance/salesOrderMatch.ts`), tried in this order:
+  1. Tally order ref saved on an order earlier.
+  2. Order ref = PO no. / Tally SO no. "PO No." and "CB-SO/" are ignored, and tokens such as O225Y-00062 or 42008150 are read out of the ref.
+  3. Voucher no. = app invoice no. (else the number part within ± `SALES_MAP_DAYS`).
+  4. Dispatch ref = an app dispatch's invoice / LR / e-way bill no.
+  5. Same party + same kg (recon qty tolerance) + an app invoice / dispatch within ± days.
+  - One order found = auto-linked (`tl_order_links`, "Auto – …") and recorded as a fix.
+  - A ref of another party never auto-links.
+- **Unclear vouchers** go to the Fix screen (list `smap`, Billing). It shows the rules' candidates, the same party's orders first, and "No order – scrap / misc sale".
+  - Scrap items are marked "no order" automatically. A misc sale waits for Admin.
+- **AI** ranks only the candidates of unclear vouchers, at most `SALES_MAP_AI_MAX` (20) per run.
+  - Its links are applied but stay in the **AI review list for Puja**. "Not OK" undoes the link.
+- **Fix framework:** Admin reject / undo / AI "not OK" now reverses the effect through the provider's new `onUndo`.
+- **Aliases.** Each link saves the Tally order ref on the order (`order_ref_aliases`). The finance matching (order P&L, receivables, backward profit) then maps later invoices with that ref by itself.
+- **Reverse side.**
+  - The page lists open app orders with a balance whose party has unmapped Tally sales.
+  - Pending orders now count the Tally kg linked to an order as dispatched, so linking closes the pending qty.
+- **Tile.** Management Review shows "Tally sales ↔ orders": pending fix / mapped / auto-linked (AI in review) / no order. No-order vouchers drop out of the "not mapped" list.
+- **Runs** after every Tally T01 load from n8n, and with the "Run auto-link now" button.
+- **Server.** Migration `20261208180000_sales_order_map` (DB backup first) is needed for aliases and no-order marks. Links work without it.
+- **How to test.**
+  1. Open `/accounts/sales-map` → Pending fix → Fix a Laser voucher → choose the PO → it moves to Mapped.
+  2. The order now shows the Tally sale. The next voucher with the same order ref maps by itself.
+  3. Run auto-link: rule matches move to Auto-linked, scrap moves to No order.
+
 ## 2026-12-06 – LCC Chheligada PO rates (order #5, PO 42008150, docket CEE-000523)
 
 - **What changed** (Puja: "LCC ka PO rate theek karo"; the docket was correct, but the PO tab had wrong lines mapped): new one-off script `scripts/lcc_po_lines_fix.ts`. It resets the order's PO lines and values to the approved PO copy (mail 06-10-2026):

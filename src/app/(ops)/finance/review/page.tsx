@@ -3,6 +3,7 @@ import { StockNowPanel } from '@/modules/finance/ui/StockNowPanel';
 import { pageRequires } from '@/lib/useCanEdit';
 import { TallyFreshLine } from '@/modules/finance/ui/TallyFreshLine';
 import { backwardProfit } from '@/modules/finance/server/backwardProfit';
+import { salesMapCounts } from '@/modules/finance/server/salesOrderMap';
 import { allRates } from '@/modules/costing/server/master';
 import { pickRate } from '@/lib/costing/calc';
 import { COST_HEADS, COST_HEAD_LABELS } from '@/lib/finance/backwardProfit';
@@ -39,7 +40,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
   const q = (sp.q ?? '').trim().toLowerCase();
   let body: React.ReactNode;
   try {
-    const [r, rates] = await Promise.all([backwardProfit(from, to), allRates()]);
+    const [r, rates, sm] = await Promise.all([backwardProfit(from, to), allRates(), salesMapCounts(from, to)]);
     const minVa = pickRate(rates, 'MIN_VA_PCT', null, to)?.value ?? null;
     const rows = q ? r.rows.filter((x) => `${x.info.poNo} ${x.info.client ?? ''} ${x.info.project ?? ''} ${x.info.state ?? ''}`.toLowerCase().includes(q)) : r.rows;
     const tot = r.fy.reduce(
@@ -60,7 +61,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
           {tile('Revenue (sales + scrap)', `₹${lakh(tot.revenue)} L`)}
           {tile('EBITDA (operating)', `₹${lakh(tot.ebitda)} L`, tot.revenue > 0 ? `${((tot.ebitda / tot.revenue) * 100).toFixed(1)}% of revenue` : undefined, neg(tot.ebitda))}
           {tile('Output (GI-out / dispatch)', `${mt(tot.out)} MT`)}
-          {tile('Sales not mapped to an order', `₹${lakh(r.unmatchedSales.amount)} L`, `${r.unmatchedSales.count} line(s)`, r.unmatchedSales.count ? 'text-amber-700' : '')}
+          {/* Sales <-> order mapping (Puja 06-12-2026): vouchers mapped / auto-linked / pending fix / no order (genuine). */}
+          <a href="/accounts/sales-map" className="block">
+            {tile('Tally sales ↔ orders (vouchers)', `${sm.pending} pending fix`, `mapped ${sm.mapped} · auto-linked ${sm.auto}${sm.aiAuto ? ` (AI ${sm.aiAuto} in review)` : ''} · no order ${sm.noOrder} · pending ₹${lakh(sm.pendingAmount)} L`, sm.pending ? 'text-amber-700' : '')}
+          </a>
         </div>
         {/* Puja 06-12-2026: Tally is the book figure; the difference from the factory stock is shown as gap lines. */}
         <h2 className="mt-2 text-base font-bold">Steel stock now</h2>
@@ -145,7 +149,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
         )}
         {r.unmatchedSales.count > 0 && (
           <details className="rounded border border-amber-200 bg-amber-50 p-2">
-            <summary className="cursor-pointer text-sm font-semibold text-amber-900">Sales not mapped to an order – {r.unmatchedSales.count} line(s), ₹{lakh(r.unmatchedSales.amount)} L (map them on <a className="underline" href="/accounts/mapping">Accounts → Order cost mapping</a>)</summary>
+            <summary className="cursor-pointer text-sm font-semibold text-amber-900">Sales not mapped to an order – {r.unmatchedSales.count} line(s), ₹{lakh(r.unmatchedSales.amount)} L (map them on <a className="underline" href="/accounts/sales-map">Accounts → Tally sales ↔ orders</a>)</summary>
             <table className="mt-2 border-collapse">
               <thead><tr>{['Voucher', 'Date', 'Party', 'Ref in Tally', '₹'].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
               <tbody>{r.unmatchedSales.sample.map((s, i) => <tr key={i}><td className={td}>{s.voucher ?? '–'}</td><td className={td}>{s.date ?? '–'}</td><td className={`${td} text-left`}>{s.party ?? '–'}</td><td className={`${td} text-left`}>{s.ref ?? '–'}</td><td className={td}>{rs(s.amount)}</td></tr>)}</tbody>

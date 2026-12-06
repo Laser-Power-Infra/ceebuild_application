@@ -27,6 +27,7 @@ export const PAGE_TABS: Record<string, NavLeaf[]> = {
     T('Receivables – short payments', '/accounts/receivables'),
     T('Galv / job-work / contractor bills', '/accounts/bill-match'),
     T('Order cost mapping', '/accounts/mapping'),
+    T('Tally sales ↔ orders', '/accounts/sales-map'),
     H('Bank & cash'),
     T('Banking', '/accounts/banking'),
     T('LC / BG for banker', '/accounts/lc-bg'),

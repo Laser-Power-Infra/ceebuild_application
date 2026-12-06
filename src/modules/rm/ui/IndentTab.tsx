@@ -19,7 +19,7 @@ import { IndentLinesTable } from './IndentLinesTable';
 import { ErpIndentPanel } from './ErpIndentPanel';
 import { IndentDrawingPanel } from '@/modules/drawingmap/ui/IndentDrawingPanel';
 
-export const STATUS_TONE: Record<string, Tone> = { DRAFT: 'amber', ISSUED: 'green', CANCELLED: 'slate' };
+export const STATUS_TONE: Record<string, Tone> = { DRAFT: 'amber', ISSUED: 'green', CANCELLED: 'slate', LEGACY: 'slate' };
 
 function downloadCsv(ind: IndentDetail) {
   // INTERNAL (Ordered to / status); suppliers get the Supplier copy.

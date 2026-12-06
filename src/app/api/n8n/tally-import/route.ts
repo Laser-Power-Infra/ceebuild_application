@@ -1,4 +1,4 @@
-import { isN8nRequest } from '@/lib/n8n';
+import { N8N_USER, isN8nRequest } from '@/lib/n8n';
 import { UserError } from '@/lib/actionResult';
 import { importTallyRows } from '@/modules/finance/server/tallyImport';
 
@@ -43,6 +43,11 @@ export async function POST(req: Request) {
     if (body?.dryRun !== true && failed < results.length) {
       const { refreshTallyLinks } = await import('@/modules/finance/server/tallyLinks');
       await refreshTallyLinks().catch(() => null);
+      // Sales <-> order mapping (Puja 06-12-2026): rule matches link, scrap = no order, AI picks stay in the AI review list.
+      if (list.some((r) => String(r?.report ?? '').toUpperCase() === 'T01')) {
+        const { runSalesOrderAutoLink } = await import('@/modules/finance/server/salesOrderMap');
+        await runSalesOrderAutoLink(N8N_USER).catch((e) => console.error('[n8n tally-import] sales map', e));
+      }
     }
     return Response.json(Array.isArray(body?.reports) ? { results } : results[0], { status: failed === results.length ? 400 : 200 });
   } catch (e) {
