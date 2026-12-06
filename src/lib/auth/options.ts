@@ -10,6 +10,20 @@ import type { Provider } from 'next-auth/providers/index';
 import CredentialsProvider from 'next-auth/providers/credentials';
 import GoogleProvider from 'next-auth/providers/google';
 import { prisma } from '@/lib/prisma';
+import { DB_UNAVAILABLE_CODE, DB_UNAVAILABLE_MSG, isTransientDbError } from '@/lib/db/transient';
+
+/** A database restart / recovery during sign-in shows "Database restarting" (login page retries), never the raw Prisma error. */
+async function dbGuard<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    if (isTransientDbError(e)) {
+      console.warn('[auth] database unavailable during sign-in:', String((e as Error)?.message ?? e).split(/\r?\n/).filter(Boolean).pop());
+      throw new Error(DB_UNAVAILABLE_MSG);
+    }
+    throw e;
+  }
+}
 import { verifyPassword, getDummyHash, hashPassword, generatePassword } from './password';
 import { isRole, type Role } from './session';
 import { CF_ACCESS_ENABLED, verifyCloudflareAccessJwt } from './cloudflareAccess';
@@ -118,6 +132,7 @@ const providers: Provider[] = [
       },
       // Thrown messages are shown on the login page (signIn() returns them as `error`).
       async authorize(credentials, req) {
+        return dbGuard(async () => {
         const email = (credentials?.email || '').trim().toLowerCase();
         const password = credentials?.password || '';
         if (!email || !password) throw new Error('User ID and password are required.');
@@ -151,6 +166,7 @@ const providers: Provider[] = [
         await recordLoginEvent(user.id, parseDevice(headers['user-agent']), ip);
 
         return { id: String(user.id), name: user.name, username: user.username, role: user.role, sv: user.sessionVersion, mcp: user.mustChangePassword };
+        });
       },
     }),
 ];
@@ -164,6 +180,7 @@ if (CF_ACCESS_ENABLED) {
       name: 'Cloudflare Access',
       credentials: {},
       async authorize(_credentials, req) {
+        return dbGuard(async () => {
         const headers = (req?.headers || {}) as Record<string, string | undefined>;
         const email = await verifyCloudflareAccessJwt(headers['cf-access-jwt-assertion']).catch((err) => {
           console.error('[auth] Cloudflare Access check failed:', err);
@@ -180,6 +197,7 @@ if (CF_ACCESS_ENABLED) {
         await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
         await recordLoginEvent(user.id, parseDevice(headers['user-agent']), (headers['x-forwarded-for'] || '').split(',')[0].trim() || null);
         return { id: String(user.id), name: user.name, username: user.username, role: user.role as Role, sv: user.sessionVersion, mcp: user.mustChangePassword };
+        });
       },
     })
   );
@@ -207,20 +225,17 @@ export const authOptions: NextAuthOptions = {
   callbacks: {
     async signIn({ account, profile }) {
       if (account?.provider !== 'google') return true;
-      const p = profile as { email?: string; email_verified?: boolean; name?: string } | undefined;
-      const email = (p?.email || '').trim().toLowerCase();
-      if (!email || p?.email_verified !== true) return '/login?error=GoogleUnverified';
-      if (!isAllowedSsoEmail(email)) return '/login?error=GoogleDomain';
-      const user = await findOrCreateGoogleUser(email, (p?.name || '').trim());
-      if (!user) return '/login?error=AccountDisabled';
-      await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
-      await recordLoginEvent(user.id, 'Google sign-in', null);
-      return true;
+      try {
+        return await googleSignIn(profile);
+      } catch (e) {
+        if (isTransientDbError(e)) return `/login?error=${DB_UNAVAILABLE_CODE}`;
+        throw e;
+      }
     },
     async jwt({ token, user, account }) {
       if (account?.provider === 'google') {
         // `user` is the Google profile here; swap in the dashboard user (signIn above made sure it exists).
-        const dbUser = await prisma.user.findUnique({ where: { email: (token.email || '').toLowerCase() } });
+        const dbUser = await dbGuard(() => prisma.user.findUnique({ where: { email: (token.email || '').toLowerCase() } }));
         if (dbUser) {
           token.uid = dbUser.id;
           token.username = dbUser.username;
@@ -246,3 +261,17 @@ export const authOptions: NextAuthOptions = {
     },
   },
 };
+
+/** Google sign-in check (was inline in the signIn callback). */
+async function googleSignIn(profile: unknown): Promise<string | true> {
+    const p = profile as { email?: string; email_verified?: boolean; name?: string } | undefined;
+    const email = (p?.email || '').trim().toLowerCase();
+    if (!email || p?.email_verified !== true) return '/login?error=GoogleUnverified';
+    if (!isAllowedSsoEmail(email)) return '/login?error=GoogleDomain';
+    const user = await findOrCreateGoogleUser(email, (p?.name || '').trim());
+    if (!user) return '/login?error=AccountDisabled';
+    await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
+    await recordLoginEvent(user.id, 'Google sign-in', null);
+    return true;
+}
+

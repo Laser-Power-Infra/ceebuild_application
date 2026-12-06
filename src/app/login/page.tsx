@@ -5,6 +5,8 @@ import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { getProviders, signIn } from 'next-auth/react';
 import { Mail, KeyRound, ShieldCheck } from 'lucide-react';
+import { DB_UNAVAILABLE_CODE, DB_UNAVAILABLE_MSG, isTransientDbError } from '@/lib/db/transient';
+import { DbWait } from '@/components/DbWait';
 
 // Errors NextAuth / our signIn callback send back as /login?error=...
 const LOGIN_ERRORS: Record<string, string> = {
@@ -17,7 +19,11 @@ const LOGIN_ERRORS: Record<string, string> = {
   OAuthCallback: 'Google sign-in failed. Please try again.',
   Callback: 'Google sign-in failed. Please try again.',
   OAuthAccountNotLinked: 'This email is already linked to another sign-in method.',
+  [DB_UNAVAILABLE_CODE]: DB_UNAVAILABLE_MSG,
 };
+
+/** A raw database error in the URL (e.g. "…the database system is in recovery mode") reads as "Database restarting". */
+const loginErrorText = (e: string) => LOGIN_ERRORS[e] || (isTransientDbError(e) ? DB_UNAVAILABLE_MSG : 'Sign-in failed. Please try again.');
 
 function GoogleIcon() {
   return (
@@ -44,7 +50,8 @@ function LoginForm() {
   const [otp, setOtp] = useState('');
   const [showOtp, setShowOtp] = useState(false);
   const urlError = searchParams.get('error');
-  const [error, setError] = useState(urlError ? LOGIN_ERRORS[urlError] || 'Sign-in failed. Please try again.' : '');
+  const [error, setError] = useState(urlError ? loginErrorText(urlError) : '');
+  const dbDown = error === DB_UNAVAILABLE_MSG;
   const [submitting, setSubmitting] = useState(false);
   const [googleEnabled, setGoogleEnabled] = useState(false);
 
@@ -54,6 +61,15 @@ function LoginForm() {
       .then((p) => setGoogleEnabled(Boolean(p?.google)))
       .catch(() => setGoogleEnabled(false));
   }, []);
+
+  // Database back: clear the message; a failed silent / Google sign-in is tried again by reloading without the error.
+  const dbReady = React.useCallback(() => {
+    if (urlError) {
+      const u = new URL(window.location.href);
+      u.searchParams.delete('error');
+      window.location.replace(u.toString());
+    } else setError('');
+  }, [urlError]);
 
   const handleGoogle = () => {
     setError('');
@@ -83,7 +99,7 @@ function LoginForm() {
       }
       if (res?.error && /2-step code/i.test(res.error)) setShowOtp(true);
       // "CredentialsSignin" is NextAuth's generic code; our own messages come through as-is.
-      setError(res?.error && res.error !== 'CredentialsSignin' ? res.error : 'Login failed. Please try again.');
+      setError(res?.error && res.error !== 'CredentialsSignin' ? (isTransientDbError(res.error) ? DB_UNAVAILABLE_MSG : res.error) : 'Login failed. Please try again.');
     } catch {
       setError('Could not reach the server. Please try again.');
     } finally {
@@ -109,6 +125,11 @@ function LoginForm() {
           className="bg-rose-50 border border-rose-200 text-rose-700 px-4 py-3 rounded-xl text-xs font-bold text-center"
         >
           {error}
+          {dbDown && (
+            <div className="mt-1 font-medium">
+              <DbWait onReady={dbReady} />
+            </div>
+          )}
         </div>
       )}
 

@@ -198,6 +198,19 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
   - "Regret?" batch list.
   - Migration 20261211160000_enquiry_offer_fix31.
 - **How to test:** apply the migrations on `/admin/maintenance`, then do dry runs of TALLY_HISTORY (expect 130 to create, 2 CB-SO skipped) and RM_FIX_0612. Then open `/accounts/sales-map` (Run auto-link), `/accounts/dn-orders`, `/accounts/receipts-map`, `/quality/lab` and `/costing/enquiries`.
+### Database restart / recovery handled (Puja 06-12-2026, after "the database system is in recovery mode" on login)
+- **Connection retry** (`src/lib/prisma.ts`, `src/lib/db/transient.ts`):
+  - While PostgreSQL restarts or recovers (57P03), refuses new connections (53300 too many connections) or cannot be reached, the app retries opening the connection: 0.5 s, 1 s, 2 s, 4 s … within DB_CONNECT_RETRY_MS (default 15 s).
+  - Only the connect step is retried. No SQL has run at that point, so a save is never done twice.
+  - An idle connection dropped by a DB restart no longer crashes the app.
+- **Sign-in:** a database error during login (password, Google, Cloudflare silent sign-in) shows "The database is restarting…" instead of the raw Prisma text. The login page checks every 10 s and reloads itself when the database is back.
+- **Every app page:** a new error screen asks `/api/health?db=1`.
+  - Database restarting = "Database restarting", and the page reloads by itself when it is back.
+  - Any other error = "Something went wrong" + Try again, with the reference for the administrator.
+- **`/api/health?db=1`:** reports db ok / restarting / error, always with status 200, so the deploy check is unchanged.
+- **How to test:**
+  1. Stop PostgreSQL for a minute and open the login page: "database is restarting" shows, and it signs in again once PostgreSQL is back.
+  2. Open `/api/health?db=1`.
 ## Indent job: no new draft when the BOM is already fully dispatched (Puja 06-12-2026)
 - **What the job checks now:** before the indent job makes a draft indent, it compares the current BOM weight with what the order has already dispatched.
 - **Dispatched weight:** the highest of app dispatches, the legacy dispatch register and the Tally sales linked to the order. These are the same sources as Pending orders.
