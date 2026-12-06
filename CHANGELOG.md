@@ -91,6 +91,9 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
   - Shared-table tiles show "tile · kg · N rows".
 - **Left without a list:** statuses, dates, ratios and averages (e.g. Growth utilisation / funnel, vendor score, order dates), order ledger "Out (MT)", and a few order-page tab totals. Each is listed with its reason on Admin → Tiles without a list.
 - **Test:** open each tile on these pages. The heading should repeat tile + figure, "List total = tile ✓" should show, a row should open its record, and Back should return with the filters kept.
+### PO no. booked without the "PO NO-" label (Puja 06-12-2026)
+- **What changed:** "PO NO-PF25Y-00267" (also "P.O. No.:", "PO Number", "PO #") is now saved as PF25Y-00267 when an order is booked. This applies to PO intake confirm, a PO no. edited on the order, new orders, and Create order from Tally. The duplicate check compares the numbers without the label, so both spellings land on one order and never create a second one. A bare "PO-1234" is kept as written. Code: `src/lib/orders/poNumber.ts`.
+- **Test:** confirm a PO whose number reads "PO NO-PF25Y-00267" while PF25Y-00267 is already an order. It is refused as a duplicate of that order. Booked fresh, it is saved as PF25Y-00267 (`tests/poNumberLabel.test.ts`).
 ## Indent job: no new draft when the BOM is already fully dispatched (Puja 06-12-2026)
 - **What the job checks now:** before the indent job makes a draft indent, it compares the current BOM weight with what the order has already dispatched.
 - **Dispatched weight:** the highest of app dispatches, the legacy dispatch register and the Tally sales linked to the order. These are the same sources as Pending orders.

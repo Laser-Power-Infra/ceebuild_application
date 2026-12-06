@@ -3,6 +3,7 @@
 // keeps the raw text but drops to "low" confidence so it is highlighted for the user.
 
 import { LASER_CLIENT, canonicalState, deriveState, isLaserClient } from '@/lib/orders/clientRef';
+import { poNoKey } from '@/lib/orders/poNumber';
 import {
   AI_DOC_TYPES,
   DRAWING_STATUSES,
@@ -460,7 +461,7 @@ export function normaliseExtraction(raw: RawExtraction, model: string, at = new 
 /** Customer + PO no. key for the duplicate check: case, spaces and punctuation ignored. */
 export function poKey(customer: string | null | undefined, poNumber: string) {
   const c = companyTokens(customer ?? '').join(' ');
-  const p = poNumber.toUpperCase().replace(/[^0-9A-Z]/g, '');
+  const p = poNoKey(poNumber);
   return `${c}|${p}`;
 }
 

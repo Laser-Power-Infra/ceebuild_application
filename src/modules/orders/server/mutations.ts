@@ -29,7 +29,9 @@ export async function createOrder(input: NewOrderInput, user: AuthUser) {
  * typed form (createOrder) and the PO-copy intake (M15), which adds the PO fields afterwards.
  */
 export async function createOrderInTx(tx: Prisma.TransactionClient, input: NewOrderInput & { poSource?: string }, user: AuthUser) {
-  const poNumber = input.poNumber.trim();
+  // Puja 06-12-2026: a leading "PO NO-" label is dropped ("PO NO-PF25Y-00267" = PF25Y-00267).
+  const { stripPoLabel, poNoKey, poNoKeySql } = await import('@/lib/orders/poNumber');
+  const poNumber = stripPoLabel(input.poNumber);
   // One master name for every Laser Power & Infra spelling (Puja 28-11).
   const client = normaliseClientName(input.client?.slice(0, 200)) ?? null;
   const remarks = input.remarks?.trim().slice(0, 1000) || null;
@@ -39,8 +41,7 @@ export async function createOrderInTx(tx: Prisma.TransactionClient, input: NewOr
     if (await tx.order.findUnique({ where: { poNumber } })) throw new UserError(`PO ${poNumber} already has an order.`);
     // No duplicate entry (05-12-2026): the same PO no. written differently (case, spaces, / or -) is the same order.
     {
-      const { normNo, normSql } = await import('@/lib/dedupe');
-      const same = await tx.$queryRaw<{ id: number; po_number: string }[]>(Prisma.sql`SELECT id, po_number FROM orders WHERE ${Prisma.raw(normSql('po_number'))} = ${normNo(poNumber)} LIMIT 1`);
+      const same = await tx.$queryRaw<{ id: number; po_number: string }[]>(Prisma.sql`SELECT id, po_number FROM orders WHERE ${Prisma.raw(poNoKeySql('po_number'))} = ${poNoKey(poNumber)} LIMIT 1`);
       if (same.length) throw new UserError(`PO ${poNumber} already has an order (${same[0].po_number}, #${same[0].id}).`);
     }
 

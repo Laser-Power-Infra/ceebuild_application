@@ -576,7 +576,8 @@ export async function tallyOrderDraft(guid: string): Promise<TallyOrderDraft> {
 /** Office confirms the draft: the order is created (PO lines from Tally) and every invoice of the draft links to it. */
 export async function createOrderFromTally(f: { guid: string; poNumber: string; poDate: string; docketId: number; state: string }, user: AuthUser) {
   const draft = await tallyOrderDraft(f.guid);
-  const poNumber = f.poNumber.trim();
+  // "PO NO-PF25Y-00267" is booked as PF25Y-00267 (Puja 06-12-2026).
+  const poNumber = (await import('@/lib/orders/poNumber')).stripPoLabel(f.poNumber);
   if (!poNumber) throw new UserError('Give the PO no.');
   if (!f.state.trim()) throw new UserError('State is mandatory on every PO.');
   const { historyDocketId, tagSupplyHistory } = await import('@/modules/finance/server/tallyHistoryOrders');

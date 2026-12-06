@@ -3,6 +3,7 @@ import { Prisma, type Order } from '@prisma/client';
 import { UserError } from '@/lib/actionResult';
 import { PO_FIELDS, PO_FIELD_KEYS, type PoFieldKey } from '@/lib/po/fields';
 import { normaliseField } from '@/lib/po/normalise';
+import { stripPoLabel } from '@/lib/orders/poNumber';
 
 // M15: PO field key <-> orders column. Most keys are the column name; these differ.
 const COLUMN: Partial<Record<PoFieldKey, keyof Order>> = {
@@ -37,7 +38,8 @@ export function columnsFromFields(fields: Partial<Record<PoFieldKey, string | nu
     const raw = fields[f.key];
     const n = normaliseField(f.type, { value: raw, confidence: 'high' });
     if (n.value !== null && n.confidence === 'low' && f.type !== 'gstin') throw new UserError(`${f.label}: ${n.note ?? 'not valid'}.`);
-    const v = n.value;
+    // Puja 06-12-2026: "PO NO-PF25Y-00267" is booked as PF25Y-00267 (the label is not part of the PO no.).
+    const v = f.key === 'poNumber' && n.value !== null ? stripPoLabel(n.value) : n.value;
     clean[f.key] = v;
     const col = columnOf(f.key) as string;
     if (v === null) {

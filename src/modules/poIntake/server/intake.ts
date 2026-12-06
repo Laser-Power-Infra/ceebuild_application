@@ -14,6 +14,7 @@ import { normalizeDocketNo } from '@/lib/dockets';
 import { PO_FIELDS, type PoExtraction, type PoFieldKey, type PoLineDraft, type PoPendingItem } from '@/lib/po/fields';
 import { enrichExtraction } from '@/lib/po/enrich';
 import { guardOwnFields, normaliseLine, parseDate, poKey, companyTokens } from '@/lib/po/normalise';
+import { poNoKey, poNoKeySql } from '@/lib/orders/poNumber';
 import { autoDocketPick, matchQuotedItems, rankDockets, runPoChecks, type DocketCandidate } from '@/lib/po/checks';
 import { getPlanSettings } from '@/modules/settings/server';
 import { createOrderInTx } from '@/modules/orders/server/mutations';
@@ -132,10 +133,11 @@ export async function startIntakeFromMail(messageId: string, picks: { fileName: 
 export async function findDuplicate(customer: string | null, poNumber: string | null, excludeOrderId?: number) {
   if (!poNumber) return null;
   const key = poKey(customer, poNumber);
-  const p = poNumber.toUpperCase().replace(/[^0-9A-Z]/g, '');
+  // "PO NO-PF25Y-00267" = PF25Y-00267 (Puja 06-12-2026).
+  const p = poNoKey(poNumber);
   const rows = await prisma.$queryRaw<{ id: number; po_number: string; client: string | null }[]>(
     sql`SELECT o.id, o.po_number, coalesce(nullif(o.client, ''), d.party_name) AS client FROM orders o JOIN "docket-party-name" d ON d.id = o.docket_id
-        WHERE regexp_replace(upper(o.po_number), '[^0-9A-Z]', '', 'g') = ${p}`,
+        WHERE ${Prisma.raw(poNoKeySql('o.po_number'))} = ${p}`,
   );
   const hit = rows.find((r) => r.id !== excludeOrderId && (poKey(r.client, r.po_number) === key || !customer));
   // Same PO no. for another customer is allowed by the rule, but po_number is unique in the table.
