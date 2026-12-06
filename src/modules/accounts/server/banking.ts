@@ -1,4 +1,5 @@
 import 'server-only';
+import { isCashPayment } from '@/lib/finance/tallySyncMap';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
@@ -249,6 +250,19 @@ export async function importStatement(f: Form, user: AuthUser) {
   return { rows: rows.length, errors };
 }
 
+/** T19 Tally bank payment vouchers (cash left out – it never reaches the bank), one figure per voucher (Puja 06-12-2026). */
+async function tallyBankPayments(lo: Date, hi: Date) {
+  const rows = await prisma.tlPayment.findMany({ where: { voucherDate: { gte: lo, lte: hi } }, select: { guid: true, voucherDate: true, voucherNo: true, voucherType: true, partyName: true, billRef: true, amount: true, mode: true } }).catch(() => []);
+  const by = new Map<string, { key: string; date: string; amount: number; ref: string | null; voucherNo: string | null; party: string | null }>();
+  for (const p of rows) {
+    if (isCashPayment(p.mode, p.voucherType)) continue;
+    const v = by.get(p.guid) ?? { key: `TALLY_PAYMENT:${p.guid}`, date: ymd(p.voucherDate)!, amount: 0, ref: p.billRef ?? p.voucherNo, voucherNo: p.voucherNo, party: p.partyName };
+    v.amount += Math.abs(dec(p.amount) ?? 0);
+    by.set(p.guid, v);
+  }
+  return [...by.values()];
+}
+
 /** Auto-match unmatched statement lines with Tally receipts (T09) and paid payment-plan lines. */
 export async function autoMatch(user: AuthUser) {
   const s = await accSettings();
@@ -256,15 +270,18 @@ export async function autoMatch(user: AuthUser) {
   const lines = await prisma.accBankStatementLine.findMany({ where: { deletedAt: null, status: 'UNMATCHED' } });
   if (!lines.length) return 0;
   const min = new Date(Math.min(...lines.map((l) => l.txnDate.getTime())) - 30 * 86_400_000);
-  const [receipts, paid, used] = await Promise.all([
+  const [receipts, paid, used, payVch] = await Promise.all([
     prisma.tlReceipt.findMany({ where: { voucherDate: { gte: min } }, select: { id: true, voucherDate: true, amount: true, billRef: true, voucherNo: true, partyName: true } }),
     prisma.accPaymentPlanLine.findMany({ where: { deletedAt: null, paidDate: { gte: min }, paidAmount: { not: null } }, select: { id: true, paidDate: true, paidAmount: true, billRef: true, party: true } }),
     prisma.accBankStatementLine.findMany({ where: { deletedAt: null, status: 'MATCHED' }, select: { matchedKind: true, matchedRef: true } }),
+    tallyBankPayments(min, new Date(Date.now() + 86_400_000)),
   ]);
+  const usePlan = payVch.length === 0;
   const taken = new Set(used.map((u) => `${u.matchedKind}:${u.matchedRef}`));
   const book: BookEntry[] = [
     ...receipts.map((r) => ({ key: `TALLY_RECEIPT:${r.id}`, date: ymd(r.voucherDate)!, amount: dec(r.amount) ?? 0, ref: r.billRef ?? r.voucherNo, label: `${r.partyName ?? ''} ${r.voucherNo ?? ''}` })),
-    ...paid.map((p) => ({ key: `PLAN_PAYMENT:${p.id}`, date: ymd(p.paidDate)!, amount: -(dec(p.paidAmount) ?? 0), ref: p.billRef, label: p.party })),
+    ...payVch.map((p) => ({ key: p.key, date: p.date, amount: -p.amount, ref: p.ref, label: `${p.party ?? ''} ${p.voucherNo ?? ''}` })),
+    ...(usePlan ? paid : []).map((p) => ({ key: `PLAN_PAYMENT:${p.id}`, date: ymd(p.paidDate)!, amount: -(dec(p.paidAmount) ?? 0), ref: p.billRef, label: p.party })),
   ].filter((b) => !taken.has(b.key));
   const matches = matchStatement(lines.map((l) => ({ id: l.id, date: ymd(l.txnDate)!, debit: dec(l.debit), credit: dec(l.credit), ref: l.ref, narration: l.narration })), book, tol);
   for (const m of matches) {
@@ -303,20 +320,25 @@ export async function bankGaps() {
     prisma.accBankAccount.findMany({ where: { deletedAt: null }, select: { id: true, name: true, bank: true } }),
   ]);
   const acct = new Map(accounts.map((a) => [a.id, `${a.bank} ${a.name}`.trim()]));
-  if (!lines.length) return { loaded: false, from: null as string | null, to: null as string | null, stmtOnly: [], bookOnly: [], matched: 0, explained: 0, lines: 0 };
+  if (!lines.length) return { loaded: false, paymentsFromTally: false, from: null as string | null, to: null as string | null, stmtOnly: [], bookOnly: [], matched: 0, explained: 0, lines: 0 };
   const from = new Date(Math.min(...lines.map((l) => l.txnDate.getTime())));
   const to = new Date(Math.max(...lines.map((l) => l.txnDate.getTime())));
   const lo = new Date(from.getTime() - tol * 86_400_000);
   const hi = new Date(to.getTime() + tol * 86_400_000);
-  const [receipts, paid] = await Promise.all([
+  const [receipts, paid, payList] = await Promise.all([
     prisma.tlReceipt.findMany({ where: { voucherDate: { gte: lo, lte: hi } }, select: { id: true, voucherDate: true, amount: true, billRef: true, voucherNo: true, partyName: true, mode: true } }).catch(() => []),
     prisma.accPaymentPlanLine.findMany({ where: { deletedAt: null, paidDate: { gte: lo, lte: hi }, paidAmount: { not: null } }, select: { id: true, paidDate: true, paidAmount: true, billRef: true, party: true } }),
+    tallyBankPayments(lo, hi),
   ]);
+  const payVch = payList;
+  // Tally payments loaded = they are the books; the payment plan is used only while T19 is not loaded (no double count).
+  const usePlan = payVch.length === 0;
   const taken = new Set(lines.filter((l) => l.status === 'MATCHED').map((l) => `${l.matchedKind}:${l.matchedRef}`));
   const book: (BookEntry & { party: string | null; src: string })[] = [
     // Cash receipts never reach the bank.
     ...receipts.filter((r) => !/\bCASH\b/i.test(r.mode ?? '')).map((r) => ({ key: `TALLY_RECEIPT:${r.id}`, date: ymd(r.voucherDate)!, amount: dec(r.amount) ?? 0, ref: r.billRef ?? r.voucherNo, label: `Tally receipt ${r.voucherNo ?? ''}`.trim(), party: r.partyName, src: 'Tally receipt (T09)' })),
-    ...paid.map((p) => ({ key: `PLAN_PAYMENT:${p.id}`, date: ymd(p.paidDate)!, amount: -(dec(p.paidAmount) ?? 0), ref: p.billRef, label: `Payment ${p.billRef ?? ''}`.trim(), party: p.party, src: 'Payment plan (paid)' })),
+    ...payVch.map((p) => ({ key: p.key, date: p.date, amount: -p.amount, ref: p.ref, label: `Tally payment ${p.voucherNo ?? ''}`.trim(), party: p.party, src: 'Tally payment (T19)' })),
+    ...(usePlan ? paid : []).map((p) => ({ key: `PLAN_PAYMENT:${p.id}`, date: ymd(p.paidDate)!, amount: -(dec(p.paidAmount) ?? 0), ref: p.billRef, label: `Payment ${p.billRef ?? ''}`.trim(), party: p.party, src: 'Payment plan (paid)' })),
   ];
   const open = lines.filter((l) => l.status === 'UNMATCHED');
   const free = book.filter((b) => !taken.has(b.key));
@@ -333,5 +355,5 @@ export async function bankGaps() {
     .filter((b) => !liveKeys.has(b.key) && b.date >= fromS && b.date <= toS)
     .map((b) => ({ key: b.key, date: b.date, src: b.src, label: b.label, party: b.party, ref: b.ref, amount: b.amount }))
     .sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount));
-  return { loaded: true, from: fromS, to: toS, stmtOnly, bookOnly, matched: lines.filter((l) => l.status === 'MATCHED').length + live.length, explained: lines.filter((l) => l.status === 'EXPLAINED').length, lines: lines.length };
+  return { loaded: true, paymentsFromTally: !usePlan, from: fromS, to: toS, stmtOnly, bookOnly, matched: lines.filter((l) => l.status === 'MATCHED').length + live.length, explained: lines.filter((l) => l.status === 'EXPLAINED').length, lines: lines.length };
 }

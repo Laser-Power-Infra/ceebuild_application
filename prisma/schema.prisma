@@ -7631,6 +7631,51 @@ model TlEway {
   @@map("tl_eway")
 }
 
+// T19 Tally payment vouchers, bank + cash (Puja 06-12-2026). Migration 20261207200000_tally_payments_gap_marks.
+// mode = CASH / BANK (+ instrument word); the bank ledger / account no. is never stored.
+model TlPayment {
+  id          BigInt   @id @default(autoincrement())
+  guid        String
+  lineNo      Int      @default(0) @map("line_no")
+  alterId     BigInt?  @map("alter_id")
+  voucherNo   String?  @map("voucher_no")
+  voucherDate DateTime @map("voucher_date") @db.Date
+  voucherType String?  @map("voucher_type")
+  partyName   String?  @map("party_name")
+  billRef     String?  @map("bill_ref")
+  orderRef    String?  @map("order_ref")
+  amount      Decimal? @db.Decimal(16, 2)
+  tdsAmount   Decimal? @map("tds_amount") @db.Decimal(16, 2)
+  mode        String?
+  narration   String?
+  raw         Json     @default("{}")
+  loadRunId   Int?     @map("load_run_id")
+  loadedAt    DateTime @default(now()) @map("loaded_at") @db.Timestamptz(6)
+
+  @@unique([guid, lineNo], map: "tl_payments_key")
+  @@map("tl_payments")
+}
+
+// "Fixed in Tally" tick with a remark on an Accounts gap (Puja 06-12-2026). One row per check + gap key; an undo
+// sets cleared_at (history in edit_logs). A gap still found after a later Tally load shows "still open".
+model AccGapMark {
+  id            Int       @id @default(autoincrement())
+  checkKey      String    @map("check_key") @db.VarChar(40)
+  gapKey        String    @map("gap_key") @db.VarChar(200)
+  status        String    @default("FIXED") @db.VarChar(20)
+  remark        String
+  gapText       String?   @map("gap_text")
+  gapDate       DateTime? @map("gap_date") @db.Date
+  amount        Decimal?  @db.Decimal(16, 2)
+  markedByName  String?   @map("marked_by_name")
+  markedAt      DateTime  @default(now()) @map("marked_at") @db.Timestamptz(6)
+  clearedAt     DateTime? @map("cleared_at") @db.Timestamptz(6)
+  clearedByName String?   @map("cleared_by_name")
+
+  @@unique([checkKey, gapKey], map: "acc_gap_marks_key")
+  @@map("acc_gap_marks")
+}
+
 // ===== ACC-02 LC / BG DOCUMENTATION FOR BANKER (02-12-2026 r2) =====
 // Migration 20261203120000_lc_bg_banker_docs. Extends acc_bank_instruments (LC_RECEIVED / BOE / BG rows) and
 // order_securities (issued BGs) by id columns (no relations). Logic: src/lib/accounts/lcbg.ts, server:

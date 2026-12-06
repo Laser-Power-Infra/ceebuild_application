@@ -20,6 +20,7 @@ export const GAP_OF_TABLE: Record<string, GapSource> = {
   tl_receipts: { kind: 'FLOW', flow: 'rcpt', vs: 'Collections' },
   tl_stock: { kind: 'STOCK', vs: 'Store steel stock by section' },
   tl_purchase: { kind: 'RECON', vs: 'Indent / PO lines (purchase), job-work challans, rate contracts' },
+  tl_payments: { kind: 'NONE', why: 'Compared with the bank statement (section 2), cash buys and party statements (section 3)' },
 };
 
 export function gapOf(table: string): GapSource {

@@ -2,6 +2,53 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-06 – Accounts: Tally payments (T19), gap ageing / escalation, "Fixed in Tally" tick, monthly gap mail
+
+What changed (Puja 06-12-2026, "include all u suggested"):
+
+- **T19 Payments (bank / cash)**
+  - New Tally report `tl_payments`. It holds party, bill ref, amount, TDS and mode (CASH / BANK + instrument).
+  - The bank ledger name / account no. is never stored.
+  - It loads like the other reports:
+    - from the sync DB `tl_payments` (skipped while the sync tool does not export it);
+    - from a file (`scripts/tally_import.ts T19`);
+    - from n8n (`/api/n8n/tally-import`).
+  - Once T19 is loaded, the bank statement vs books check and the auto-match use the Tally bank payments. The payment plan is used only while T19 has none, so nothing is counted twice.
+  - Cash triggers include the Tally cash payment vouchers: above the cash limit, and matched with the app's cash buys.
+  - Party ledger reco uses the Tally payments, including TDS.
+
+- **Gap ageing / escalation**
+  - Every gap row on Accounts › Tally entries & gaps shows its age in days.
+  - A gap is amber after GAP_WARN_DAYS (7 days) and red "escalated" after GAP_ESCALATE_DAYS (30 days); both are Accounts settings.
+  - A strip on top shows:
+    - the open gaps by age bucket;
+    - the escalated gaps;
+    - the ticked gaps, and the ticked gaps still in Tally;
+    - the open gaps per check.
+
+- **"Fixed in Tally" tick with a remark**
+  - It is on every gap row: Tally ↔ execution, stock, GSTR-1 / 2B / 7, 26AS, TDS return, bank, wrong head, cash and party reco.
+  - A ticked gap is set aside until the next load of its Tally reports.
+  - If the gap is still there after that load, it shows red "Marked fixed – still in Tally".
+  - A tick can be undone. Every tick and undo goes to edit_logs.
+
+- **Monthly gap mail**
+  - Scheduler job `accounts-gaps-monthly`, on the 5th at 09:30, to Admin + Management (ADMINS).
+  - It lists the totals, the ageing, each check, every escalated gap, and the checks whose data is not loaded.
+  - Auto-send is OFF: the run is only logged as "would send" until it is switched on in the scheduler.
+
+Migration `20261207200000_tally_payments_gap_marks`:
+- New tables `tl_payments` and `acc_gap_marks`.
+- Settings GAP_WARN_DAYS and GAP_ESCALATE_DAYS.
+- The scheduler row for the monthly mail.
+- Take a DB backup first. Until the migration is applied, the page works but the tick shows "needs migration".
+
+How to test:
+1. Open Accounts › Tally entries & gaps and check the ageing strip.
+2. Open a gap tile, enter a remark and click "Fixed in Tally". The row turns green.
+3. Load Tally again. The gap clears, or turns red if it is still there.
+4. In the scheduler, run accounts-gaps-monthly. The result shows "auto-send OFF – would send".
+
 ## 06-12-2026 – Management login = all Admin rights (Puja); Management menu
 - A Management login now holds every Admin right (approvals, overrides, masters, settings, users) – `isAdminRole` / `hasAnyRole` / `can()` treat Management as Admin; 230 direct "role is Admin" checks in 141 files now read "Admin or Management"; approval queue and approval-matrix decisions likewise; "notify all admins" mails also reach Management logins. Minmoy stays the only Admin login; Puja's login moves to Management on Admin → Users (not done by the app).
 - Management left panel: Management tab first (Home, Control Tower, Pending orders, Approval queue, MIS, Management review, EBITDA / stock / order profit, Profitability, Masters & rules), then every other section with its own pages (Purchase, Accounts, Sales & Execution, Production); every link once (checked – no duplicate links; "Management Review" finance page renamed "EBITDA, stock & order profit" so it is not confused with the Management review screen).

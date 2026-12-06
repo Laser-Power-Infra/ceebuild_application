@@ -16,6 +16,7 @@ import { acceptSuggestion, deleteOpeningLine, freezeOpeningCost, requestAllCostC
 import { adjustAdvance, createIntimation, deleteMsmeVendor, holdBill, releaseHold, saveAdvance, saveBankSubmission, saveMsmeVendor, saveSplit, sendIntimation } from '@/modules/accounts/server/detail';
 import { saveBillMatchAction } from '@/modules/accounts/server/billMatch';
 import { uploadPartyStatement } from '@/modules/accounts/server/accountChecks';
+import { markGap, unmarkGap } from '@/modules/accounts/server/gapRegister';
 import { decideContractorBill, importStatement as importStatStatement, saveContractorBill, saveTdsSection } from '@/modules/accounts/server/statChecks';
 
 // Accounts area (02-12-2026): every form posts here with a hidden `op` and `back` (the page to return to).
@@ -74,6 +75,8 @@ const OPS: Record<string, Op> = {
   'bill.action': { cap: 'accounts.edit', run: saveBillMatchAction },
   'stat.import': { cap: 'accounts.edit', run: importStatStatement },
   'party.statement': { cap: 'accounts.edit', run: uploadPartyStatement },
+  'gap.mark': { cap: 'accounts.edit', run: markGap },
+  'gap.unmark': { cap: 'accounts.edit', run: unmarkGap },
   'stat.tdsSection': { cap: 'accounts.edit', run: saveTdsSection },
   'cbill.save': { cap: 'accounts.edit', run: saveContractorBill },
   'cbill.decide': { cap: 'accounts.approve', run: decideContractorBill }, // Puja approves; PF / ESI gate in decideContractorBill

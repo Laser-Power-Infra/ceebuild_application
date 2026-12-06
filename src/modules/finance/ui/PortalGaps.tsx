@@ -2,6 +2,9 @@ import Link from 'next/link';
 import { statChecksView } from '@/modules/accounts/server/statChecks';
 import { bankGaps } from '@/modules/accounts/server/banking';
 import { DataTable, Pill, ds } from '@/components/ui/ds';
+import { cachedChecks } from '@/modules/accounts/server/gapRegister';
+import { GK } from '@/lib/finance/gapMarks';
+import { GapCell } from './GapCell';
 
 // Tax portals and bank statement vs Tally entries (Puja 06-12-2026: "bank statement vs bank entry gaps", "gst returns
 // vs entry gaps", "tds deductions vs the site data – rather all such tax portals and gap in entry in tally"). Read
@@ -32,7 +35,7 @@ interface Tile {
 }
 
 export async function loadPortals(month?: string | null) {
-  const [v, b] = await Promise.all([statChecksView({ month: month ?? null }).catch(() => null), bankGaps().catch(() => null)]);
+  const [v, b] = await Promise.all([(month ? statChecksView({ month }) : cachedChecks.stat()).catch(() => null), cachedChecks.bank().catch(() => null)]);
   return { v, b };
 }
 
@@ -85,7 +88,7 @@ export function PortalTiles({ v, b, selected }: { v: V | null; b: B | null; sele
   );
 }
 
-export function PortalDetail({ v, b, k }: { v: V | null; b: B | null; k: PortalKey }) {
+export function PortalDetail({ v, b, k, canEdit = false }: { v: V | null; b: B | null; k: PortalKey; canEdit?: boolean }) {
   const t = tiles(v, b).find((x) => x.key === k);
   if (!t) return null;
   const head = (
@@ -101,7 +104,7 @@ export function PortalDetail({ v, b, k }: { v: V | null; b: B | null; k: PortalK
       <section className={`${ds.panel} flex flex-col gap-3 p-3`}>
         {head}
         <h3 className="text-sm font-semibold">In the bank statement, not in the books ({b.stmtOnly.length})</h3>
-        <DataTable head={['Date', 'Account', 'Narration', 'Ref', 'Amount (+ in / − out)']} num={[4]} empty="None.">
+        <DataTable head={['Date', 'Account', 'Narration', 'Ref', 'Amount (+ in / − out)', 'Age / fixed']} num={[4]} empty="None.">
           {b.stmtOnly.map((x) => (
             <tr key={x.id} className={ds.tr}>
               <td className={ds.td}>{dmy(x.date)}</td>
@@ -109,11 +112,12 @@ export function PortalDetail({ v, b, k }: { v: V | null; b: B | null; k: PortalK
               <td className={ds.td}>{x.narration ?? '–'}</td>
               <td className={ds.td}>{x.ref ?? '–'}</td>
               <td className={ds.tdNum}>{rs(x.amount)}</td>
+              <GapCell check="bank" k={GK.bankStmt(x.id)} date={x.date} text={x.narration} amount={x.amount} canEdit={canEdit} />
             </tr>
           ))}
         </DataTable>
         <h3 className="text-sm font-semibold">In the books, not in the bank statement ({b.bookOnly.length})</h3>
-        <DataTable head={['Date', 'Source', 'Entry', 'Party', 'Ref', 'Amount (+ in / − out)']} num={[5]} empty="None.">
+        <DataTable head={['Date', 'Source', 'Entry', 'Party', 'Ref', 'Amount (+ in / − out)', 'Age / fixed']} num={[5]} empty="None.">
           {b.bookOnly.map((x) => (
             <tr key={x.key} className={ds.tr}>
               <td className={ds.td}>{dmy(x.date)}</td>
@@ -122,10 +126,11 @@ export function PortalDetail({ v, b, k }: { v: V | null; b: B | null; k: PortalK
               <td className={ds.td}>{x.party ?? '–'}</td>
               <td className={ds.td}>{x.ref ?? '–'}</td>
               <td className={ds.tdNum}>{rs(x.amount)}</td>
+              <GapCell check="bank" k={GK.bankBook(x.key)} date={x.date} text={x.label} amount={x.amount} canEdit={canEdit} />
             </tr>
           ))}
         </DataTable>
-        <p className={ds.muted}>Books = Tally receipts (T09, cash left out) and payments marked paid in the payment plan; Tally bank payments are not in a Tally report the app loads yet. Same entry = same amount and ref, else same amount within the date tolerance (Accounts settings). Lines explained on Banking are not gaps.</p>
+        <p className={ds.muted}>Books = Tally receipts (T09) and Tally payments (T19), cash left out{b.paymentsFromTally ? '' : ' – T19 not loaded for this period, so payments marked paid in the payment plan are used'}. Same entry = same amount and ref, else same amount within the date tolerance (Accounts settings). Lines explained on Banking are not gaps.</p>
       </section>
     );
   }
@@ -135,7 +140,7 @@ export function PortalDetail({ v, b, k }: { v: V | null; b: B | null; k: PortalK
     return (
       <section className={`${ds.panel} flex flex-col gap-2 p-3`}>
         {head}
-        <DataTable head={['Gap', 'GSTIN', 'Party', 'Invoice', 'Date', 'Tally taxable', 'Portal taxable', 'Diff']} num={[5, 6, 7]} empty="No gaps.">
+        <DataTable head={['Gap', 'GSTIN', 'Party', 'Invoice', 'Date', 'Tally taxable', 'Portal taxable', 'Diff', 'Age / fixed']} num={[5, 6, 7]} empty="No gaps.">
           {rows.map((r, i) => (
             <tr key={`${r.gstin}-${r.invoiceNo}-${i}`} className={ds.tr}>
               <td className={ds.td}><Pill tone={r.status === 'VALUE_DIFF' ? 'amber' : 'red'}>{r.label}</Pill></td>
@@ -146,6 +151,7 @@ export function PortalDetail({ v, b, k }: { v: V | null; b: B | null; k: PortalK
               <td className={ds.tdNum}>{rs(r.books)}</td>
               <td className={ds.tdNum}>{rs(r.portal)}</td>
               <td className={ds.tdNum}>{rs(r.diff)}</td>
+              <GapCell check={k} k={GK.inv(r)} date={r.date} text={`${r.label} ${r.invoiceNo ?? ''}`} amount={r.diff ?? r.books ?? r.portal} canEdit={canEdit} />
             </tr>
           ))}
         </DataTable>
@@ -157,7 +163,7 @@ export function PortalDetail({ v, b, k }: { v: V | null; b: B | null; k: PortalK
   return (
     <section className={`${ds.panel} flex flex-col gap-2 p-3`}>
       {head}
-      <DataTable head={['Gap', 'Party', k === 'tdsret' ? 'PAN' : 'GSTIN / TAN', k === 'tdsret' ? 'TDS due (Tally bills)' : 'Books', k === 'tdsret' ? 'TDS in return' : 'Portal', 'Diff']} num={[3, 4, 5]} empty="No gaps.">
+      <DataTable head={['Gap', 'Party', k === 'tdsret' ? 'PAN' : 'GSTIN / TAN', k === 'tdsret' ? 'TDS due (Tally bills)' : 'Books', k === 'tdsret' ? 'TDS in return' : 'Portal', 'Diff', 'Age / fixed']} num={[3, 4, 5]} empty="No gaps.">
         {rows.map((r, i) => (
           <tr key={`${r.party}-${i}`} className={ds.tr}>
             <td className={ds.td}><Pill tone={r.status.includes('PORTAL') && r.status !== 'NOT_IN_PORTAL' ? 'amber' : 'red'}>{r.label}</Pill></td>
@@ -166,6 +172,7 @@ export function PortalDetail({ v, b, k }: { v: V | null; b: B | null; k: PortalK
             <td className={ds.tdNum}>{rs(r.books)}</td>
             <td className={ds.tdNum}>{rs(r.portal)}</td>
             <td className={ds.tdNum}>{rs(r.diff)}</td>
+            <GapCell check={k} k={GK.credit(r)} date={null} text={`${r.label} ${r.party}`} amount={r.diff ?? r.books ?? r.portal} canEdit={canEdit} />
           </tr>
         ))}
       </DataTable>

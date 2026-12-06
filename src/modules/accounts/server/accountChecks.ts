@@ -8,6 +8,7 @@ import { sameParty } from '@/lib/accounts/gstChecks';
 import { extraNum } from '@/lib/purchase/extras';
 import { extraSettings } from '@/modules/purchaseExtras/server/extras';
 import { cashTriggers, isCashLine, parsePartyStatement, partyReco, theirsSigned, wrongHeads, type RecoEntry } from '@/lib/finance/accountChecks';
+import { isCashPayment } from '@/lib/finance/tallySyncMap';
 import { csvRows } from './statChecks';
 import { accSettings, asDate, dec, Form, logCreate, sNum, today, ymd } from './common';
 
@@ -45,10 +46,11 @@ export async function cashTriggerList() {
   const waitDays = sNum(s, 'CASH_BILL_WAIT_DAYS', 7) ?? 7;
   const cashLimitRs = extraNum(ex, 'SMALL_CASH_MAX_RS');
   const since = new Date(Date.now() - 365 * 86_400_000);
-  const [buys, adv, tally] = await Promise.all([
+  const [buys, adv, tally, pays] = await Promise.all([
     prisma.purchaseCashBuy.findMany({ where: { deletedAt: null, buyDate: { gte: since } }, select: { id: true, buyNo: true, buyDate: true, vendorName: true, items: true, amount: true, billFileKey: true, status: true } }).catch(() => []),
     prisma.accVendorAdvance.findMany({ where: { deletedAt: null } }).catch(() => []),
     prisma.tlPurchase.findMany({ where: { voucherDate: { gte: since } }, select: { id: true, voucherDate: true, voucherNo: true, partyName: true, ledgerName: true, itemName: true, amount: true } }).catch(() => []),
+    prisma.tlPayment.findMany({ where: { voucherDate: { gte: since } }, select: { guid: true, voucherDate: true, voucherNo: true, voucherType: true, partyName: true, narration: true, amount: true, mode: true } }).catch(() => []),
   ]);
   // A cash voucher = party or ledger "Cash"; one figure per voucher.
   const byVch = new Map<string, { key: string; date: string; party: string | null; ledger: string | null; voucherNo: string | null; item: string | null; amount: number }>();
@@ -59,13 +61,21 @@ export async function cashTriggerList() {
     v.amount += dec(t.amount) ?? 0;
     byVch.set(k, v);
   }
+  // T19 cash payment vouchers (Puja 06-12-2026: cash paid in Tally, matched to the app's cash buys; above the limit flagged).
+  for (const p of pays) {
+    if (!isCashPayment(p.mode, p.voucherType)) continue;
+    const k = `PAY:${p.guid}`;
+    const v = byVch.get(k) ?? { key: k, date: ymd(p.voucherDate)!, party: p.partyName, ledger: 'Cash payment', voucherNo: p.voucherNo, item: p.narration, amount: 0 };
+    v.amount += Math.abs(dec(p.amount) ?? 0);
+    byVch.set(k, v);
+  }
   const rows = cashTriggers(
     buys.map((b) => ({ id: b.id, no: b.buyNo, date: ymd(b.buyDate)!, vendor: b.vendorName, items: b.items, amount: Number(b.amount), hasBill: !!b.billFileKey, status: b.status })),
     adv.map((a) => ({ id: a.id, party: a.partyName, date: ymd(a.paidOn)!, amount: Number(a.amount), adjusted: Number(a.adjustedAmount), purpose: a.purpose })),
     [...byVch.values()],
     { today: today(), waitDays, cashLimitRs },
   );
-  return { rows, waitDays, cashLimitRs };
+  return { rows, waitDays, cashLimitRs, tallyPaymentsLoaded: pays.length > 0 };
 }
 
 // ---------------------------------------------------------------- party statement reco
@@ -128,14 +138,17 @@ export async function partyRecoView(stmtId: number) {
   const words = p.toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').split(/\s+/).filter((w) => w.length >= 3 && !/^(PVT|LTD|LIMITED|PRIVATE|THE|AND|CO|COMPANY)$/.test(w));
   const like = words[0] ? { contains: words[0], mode: 'insensitive' as const } : { equals: p };
   const range = { gte: from, lte: to };
-  const [sales, rcpts, purch, jw, notes, paid] = await Promise.all([
+  const [sales, rcpts, purch, jw, notes, paid, tPaid] = await Promise.all([
     prisma.tlSales.findMany({ where: { voucherDate: range, partyName: like }, select: { voucherNo: true, voucherDate: true, partyName: true, voucherTotal: true, voucherType: true } }).catch(() => []),
     prisma.tlReceipt.findMany({ where: { voucherDate: range, partyName: like }, select: { id: true, voucherNo: true, voucherDate: true, partyName: true, amount: true, tdsAmount: true, billRef: true } }).catch(() => []),
     prisma.tlPurchase.findMany({ where: { voucherDate: range, partyName: like }, select: { voucherNo: true, supplierInvoiceNo: true, voucherDate: true, partyName: true, amount: true } }).catch(() => []),
     prisma.tlJobwork.findMany({ where: { voucherDate: range, partyName: like }, select: { voucherNo: true, supplierInvoiceNo: true, voucherDate: true, partyName: true, amount: true } }).catch(() => []),
     prisma.tlDrCrNotes.findMany({ where: { voucherDate: range, partyName: like }, select: { voucherNo: true, voucherDate: true, partyName: true, noteType: true, amount: true } }).catch(() => []),
     prisma.accPaymentPlanLine.findMany({ where: { deletedAt: null, paidDate: range, paidAmount: { not: null }, party: like }, select: { id: true, paidDate: true, paidAmount: true, billRef: true, party: true } }).catch(() => []),
+    prisma.tlPayment.findMany({ where: { voucherDate: range, partyName: like }, select: { guid: true, voucherNo: true, voucherDate: true, partyName: true, billRef: true, amount: true, tdsAmount: true } }).catch(() => []),
   ]);
+  // T19 loaded for the party = Tally payments are our side; the payment plan only while T19 has none (no double count).
+  const tPaidOwn = tPaid.filter((x) => sameParty(x.partyName, p));
   const same = (n: string | null) => sameParty(n, p);
   const agg = new Map<string, RecoEntry>();
   const add = (key: string, date: string, docNo: string | null, text: string, amt: number) => {
@@ -148,9 +161,10 @@ export async function partyRecoView(stmtId: number) {
   for (const x of purch) if (same(x.partyName)) add(`P:${x.voucherNo}`, ymd(x.voucherDate)!, x.supplierInvoiceNo ?? x.voucherNo, 'Purchase bill', -(dec(x.amount) ?? 0));
   for (const x of jw) if (same(x.partyName)) add(`J:${x.voucherNo}`, ymd(x.voucherDate)!, x.supplierInvoiceNo ?? x.voucherNo, 'Job-work bill', -(dec(x.amount) ?? 0));
   for (const n of notes) if (same(n.partyName)) add(`N:${n.voucherNo}`, ymd(n.voucherDate)!, n.voucherNo, /debit/i.test(n.noteType ?? '') ? 'Debit note' : 'Credit note', (/debit/i.test(n.noteType ?? '') ? 1 : -1) * Math.abs(dec(n.amount) ?? 0));
-  for (const x of paid) if (same(x.party)) add(`PAY:${x.id}`, ymd(x.paidDate)!, x.billRef, 'Payment (payment plan)', dec(x.paidAmount) ?? 0);
+  for (const x of tPaidOwn) add(`TP:${x.guid}`, ymd(x.voucherDate)!, x.billRef ?? x.voucherNo, 'Payment (Tally, incl. TDS)', Math.abs(dec(x.amount) ?? 0) + Math.abs(dec(x.tdsAmount) ?? 0));
+  if (!tPaidOwn.length) for (const x of paid) if (same(x.party)) add(`PAY:${x.id}`, ymd(x.paidDate)!, x.billRef, 'Payment (payment plan)', dec(x.paidAmount) ?? 0);
   const ours = [...agg.values()].map((e) => ({ ...e, amount: Math.round(e.amount * 100) / 100 }));
   const theirs: RecoEntry[] = st.lines.map((l) => ({ key: `T:${l.id}`, date: ymd(l.docDate) ?? '', docNo: l.docNo, text: l.narration ?? '', amount: theirsSigned({ date: null, docNo: null, narration: null, debit: dec(l.debit), credit: dec(l.credit) }) }));
   const r = partyReco(ours, theirs, { tolRs, dayWindow });
-  return { stmt: { id: st.id, party: p, from: ymd(st.periodFrom), to: ymd(st.periodTo), theirClosing: dec(st.theirClosing), file: st.fileName, fileKey: st.fileKey }, tolRs, ...r, sources: { sales: sales.length, receipts: rcpts.length, purchases: purch.length, jobwork: jw.length, notes: notes.length, payments: paid.length } };
+  return { stmt: { id: st.id, party: p, from: ymd(st.periodFrom), to: ymd(st.periodTo), theirClosing: dec(st.theirClosing), file: st.fileName, fileKey: st.fileKey }, tolRs, ...r, sources: { sales: sales.length, receipts: rcpts.length, purchases: purch.length, jobwork: jw.length, notes: notes.length, payments: tPaidOwn.length || paid.length, paymentsFrom: tPaidOwn.length ? 'Tally (T19)' : 'payment plan' } };
 }

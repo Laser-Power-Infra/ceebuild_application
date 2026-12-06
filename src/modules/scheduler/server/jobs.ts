@@ -91,6 +91,8 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   'drawings-from-mail': async () => (await import('@/modules/drawingmap/server/mailDrawings')).pullDrawingsFromMailAll(),
   // Tally sync PostgreSQL ceebuild_tally_data -> tl_* tables (user 05-12-2026).
   'tally-sync-load': async () => (await import('@/modules/finance/server/tallySyncDb')).tallySyncLoadJob(),
+  // Puja 06-12-2026: monthly Accounts gap mail (open / escalated / marked fixed, ageing) – auto-send OFF by default.
+  'accounts-gaps-monthly': async () => (await import('@/modules/accounts/server/gapRegister')).gapMonthlyRun({ baseUrl: baseUrl() }),
   'mis-monthly': async () => (await import('@/modules/management/server/mis')).misMonthlyRun({ baseUrl: baseUrl() }),
 };
 

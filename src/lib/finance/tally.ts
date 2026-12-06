@@ -474,6 +474,25 @@ export const TALLY_REPORTS: Record<string, ReportDef> = {
       c('ack_date', 'date', ['ack date']),
     ],
   },
+  // Puja 06-12-2026 ("load the Tally bank payment vouchers"): payment vouchers (bank + cash) for the bank statement,
+  // cash and party-ledger checks. Only party, bill ref, amount, TDS and mode – never the bank ledger / account no.
+  T19: {
+    code: 'T19',
+    spec: 'T19',
+    syncTable: 'tl_payments',
+    table: 'tl_payments',
+    label: 'Payments (bank / cash)',
+    kind: 'VOUCHER',
+    cols: [
+      ...VOUCHER_HEAD,
+      c('party_name', 'text', ['party', 'party name', 'party ledger', 'particulars', 'paid to']),
+      c('bill_ref', 'text', ['bill ref', 'against ref', 'bill no', 'invoice no', 'agst ref', 'reference']),
+      c('order_ref', 'text', ['order no', 'order ref', 'po no', 'cost centre']),
+      c('amount', 'num', ['amount', 'debit', 'paid']),
+      c('tds_amount', 'num', ['tds', 'tds amount', 'tds deducted']),
+      c('mode', 'text', ['mode', 'payment mode', 'instrument type', 'transaction type']),
+    ],
+  },
 };
 
 export const TALLY_CODES = Object.keys(TALLY_REPORTS);

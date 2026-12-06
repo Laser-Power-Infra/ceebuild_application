@@ -1,5 +1,8 @@
 import Link from 'next/link';
-import { cashTriggerList, partyRecoView, partyStatements, wrongHeadEntries } from '@/modules/accounts/server/accountChecks';
+import { partyRecoView, partyStatements } from '@/modules/accounts/server/accountChecks';
+import { cachedChecks } from '@/modules/accounts/server/gapRegister';
+import { GK } from '@/lib/finance/gapMarks';
+import { GapCell } from './GapCell';
 import { lcBgTriggers } from '@/modules/accounts/server/lcbgTriggers';
 import { AForm, F, fileHref, Submit } from '@/modules/accounts/ui/kit';
 import { DataTable, Pill, ds } from '@/components/ui/ds';
@@ -14,7 +17,7 @@ export const CHECK_KEYS = ['wronghead', 'cash', 'party', 'lcbg'] as const;
 export type CheckKey = (typeof CHECK_KEYS)[number];
 
 export async function AccountChecks({ selected, stmtId, canEdit }: { selected: CheckKey | null; stmtId: number | null; canEdit: boolean }) {
-  const [wh, cash, ps, lb] = await Promise.all([wrongHeadEntries().catch(() => null), cashTriggerList().catch(() => null), partyStatements().catch(() => ({ ready: false, rows: [] })), lcBgTriggers().catch(() => null)]);
+  const [wh, cash, ps, lb] = await Promise.all([cachedChecks.wrong().catch(() => null), cachedChecks.cash().catch(() => null), partyStatements().catch(() => ({ ready: false, rows: [] })), lcBgTriggers().catch(() => null)]);
   const lbBy = (g: string) => (lb?.rows ?? []).filter((r) => r.group === g).length;
   const cashBy = (k: string) => (cash?.rows ?? []).filter((r) => r.kind === k);
   const tiles: { key: CheckKey; label: string; tone: keyof typeof TONE; main: string; sub: string }[] = [
@@ -61,7 +64,7 @@ export async function AccountChecks({ selected, stmtId, canEdit }: { selected: C
       {selected === 'wronghead' && wh && (
         <section className={`${ds.panel} flex flex-col gap-2 p-3`}>
           <Head title="Wrong head – entries to correct in Tally (last 12 months)" />
-          <DataTable head={['Check', 'Date', 'Voucher', 'Party', 'Ledger (group)', 'Item / narration', 'Amount']} num={[6]} empty="Nothing posted to a wrong head.">
+          <DataTable head={['Check', 'Date', 'Voucher', 'Party', 'Ledger (group)', 'Item / narration', 'Amount', 'Age / fixed']} num={[6]} empty="Nothing posted to a wrong head.">
             {wh.rows.map((r) => (
               <tr key={r.key} className={ds.tr}>
                 <td className={ds.td}><Pill tone="red">{r.label}</Pill></td>
@@ -71,6 +74,7 @@ export async function AccountChecks({ selected, stmtId, canEdit }: { selected: C
                 <td className={ds.td}>{r.ledger ?? '–'}{r.group ? <div className="text-[11px] text-slate-500">{r.group}</div> : null}</td>
                 <td className={ds.td}>{r.item ?? '–'}{r.narration ? <div className="text-[11px] text-slate-500">{r.narration}</div> : null}</td>
                 <td className={ds.tdNum}>{rs(r.amount)}</td>
+                <GapCell check="wronghead" k={GK.wronghead(r)} date={r.date} text={`${r.label} ${r.voucherNo ?? ''}`} amount={r.amount} canEdit={canEdit} />
               </tr>
             ))}
           </DataTable>
@@ -80,7 +84,7 @@ export async function AccountChecks({ selected, stmtId, canEdit }: { selected: C
       {selected === 'cash' && cash && (
         <section className={`${ds.panel} flex flex-col gap-2 p-3`}>
           <Head title="Cash triggers" />
-          <DataTable head={['Trigger', 'Date', 'Days', 'Party / person', 'What', 'Ref', 'Source', 'Amount']} num={[2, 7]} empty="No cash trigger.">
+          <DataTable head={['Trigger', 'Date', 'Days', 'Party / person', 'What', 'Ref', 'Source', 'Amount', 'Age / fixed']} num={[2, 7]} empty="No cash trigger.">
             {cash.rows.map((r, i) => (
               <tr key={`${r.kind}-${r.ref}-${i}`} className={ds.tr}>
                 <td className={ds.td}><Pill tone={r.kind === 'CASH_ABOVE_LIMIT' ? 'amber' : 'red'}>{r.label}</Pill></td>
@@ -91,11 +95,12 @@ export async function AccountChecks({ selected, stmtId, canEdit }: { selected: C
                 <td className={ds.td}>{r.ref ?? '–'}</td>
                 <td className={ds.td}>{r.source}</td>
                 <td className={ds.tdNum}>{rs(r.amount)}</td>
+                <GapCell check="cash" k={GK.cash(r)} date={r.date} text={`${r.label} ${r.ref ?? r.who ?? ''}`} amount={r.amount} canEdit={canEdit} />
               </tr>
             ))}
           </DataTable>
           <p className={ds.muted}>
-            Cash buys from Purchase → Emergency / small cash, advances from the vendor-advance register, Tally cash vouchers = party or ledger &quot;Cash&quot; on Tally purchases. Bill / Tally entry is due after {cash.waitDays} days (Accounts setting CASH_BILL_WAIT_DAYS); cash limit {rs(cash.cashLimitRs)} (Purchase setting SMALL_CASH_MAX_RS). Tally cash payment vouchers are not in a report the app loads yet, so only cash purchases are checked there.
+            Cash buys from Purchase → Emergency / small cash, advances from the vendor-advance register, Tally cash vouchers = party or ledger &quot;Cash&quot; on Tally purchases, plus Tally cash payment vouchers (T19{cash.tallyPaymentsLoaded ? '' : ' – not loaded yet'}). Bill / Tally entry is due after {cash.waitDays} days (Accounts setting CASH_BILL_WAIT_DAYS); cash limit {rs(cash.cashLimitRs)} (Purchase setting SMALL_CASH_MAX_RS).
           </p>
         </section>
       )}
@@ -172,15 +177,15 @@ async function PartySection({ rows, ready, stmtId, canEdit }: { rows: Awaited<Re
             {v.stmt.theirClosing !== null && <> · their closing {rs(v.stmt.theirClosing)}</>} · {v.matched} matched, {v.differ.length} differ, {v.theirsOnly.length} only theirs, {v.oursOnly.length} only ours. Our entries read: {v.sources.sales} sales, {v.sources.receipts} receipts, {v.sources.purchases} purchase lines, {v.sources.jobwork} job-work lines, {v.sources.notes} notes, {v.sources.payments} payments.
           </p>
           <h4 className="text-xs font-semibold">In their statement, not in our books ({v.theirsOnly.length})</h4>
-          <DataTable head={['Date', 'Doc no.', 'Particulars', 'Amount (+ owes us)']} num={[3]} empty="None.">
+          <DataTable head={['Date', 'Doc no.', 'Particulars', 'Amount (+ owes us)', 'Age / fixed']} num={[3]} empty="None.">
             {v.theirsOnly.map((e) => (
-              <tr key={e.key} className={ds.tr}><td className={ds.td}>{dmy(e.date)}</td><td className={ds.tdStrong}>{e.docNo ?? '–'}</td><td className={ds.td}>{e.text}</td><td className={ds.tdNum}>{rs(e.amount)}</td></tr>
+              <tr key={e.key} className={ds.tr}><td className={ds.td}>{dmy(e.date)}</td><td className={ds.tdStrong}>{e.docNo ?? '–'}</td><td className={ds.td}>{e.text}</td><td className={ds.tdNum}>{rs(e.amount)}</td><GapCell check="party" k={GK.party(v.stmt.id, e.key)} date={e.date || null} text={`${v.stmt.party}: ${e.docNo ?? e.text}`} amount={e.amount} canEdit={canEdit} back={`/accounts/tally?t=party&s=${v.stmt.id}`} /></tr>
             ))}
           </DataTable>
           <h4 className="text-xs font-semibold">In our books, not in their statement ({v.oursOnly.length})</h4>
-          <DataTable head={['Date', 'Doc no.', 'Entry', 'Amount (+ owes us)']} num={[3]} empty="None.">
+          <DataTable head={['Date', 'Doc no.', 'Entry', 'Amount (+ owes us)', 'Age / fixed']} num={[3]} empty="None.">
             {v.oursOnly.map((e) => (
-              <tr key={e.key} className={ds.tr}><td className={ds.td}>{dmy(e.date)}</td><td className={ds.tdStrong}>{e.docNo ?? '–'}</td><td className={ds.td}>{e.text}</td><td className={ds.tdNum}>{rs(e.amount)}</td></tr>
+              <tr key={e.key} className={ds.tr}><td className={ds.td}>{dmy(e.date)}</td><td className={ds.tdStrong}>{e.docNo ?? '–'}</td><td className={ds.td}>{e.text}</td><td className={ds.tdNum}>{rs(e.amount)}</td><GapCell check="party" k={GK.party(v.stmt.id, e.key)} date={e.date || null} text={`${v.stmt.party}: ${e.docNo ?? e.text}`} amount={e.amount} canEdit={canEdit} back={`/accounts/tally?t=party&s=${v.stmt.id}`} /></tr>
             ))}
           </DataTable>
           {v.differ.length > 0 && (
@@ -193,7 +198,7 @@ async function PartySection({ rows, ready, stmtId, canEdit }: { rows: Awaited<Re
               </DataTable>
             </>
           )}
-          <p className={ds.muted}>Matched by doc no., else same amount within ₹{v.tolRs} (Accounts setting PARTY_RECO_TOL_RS) and a few days. Tally bank payments to suppliers are not loaded – supplier payments come from the payment plan.</p>
+          <p className={ds.muted}>Matched by doc no., else same amount within ₹{v.tolRs} (Accounts setting PARTY_RECO_TOL_RS) and a few days. Supplier payments from {v.sources.paymentsFrom}.</p>
         </div>
       )}
     </section>

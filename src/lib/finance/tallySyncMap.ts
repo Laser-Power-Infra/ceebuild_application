@@ -296,7 +296,34 @@ export const SYNC_MAP: SyncMap[] = [
       ack_date: r.ack_date,
     }),
   },
+  {
+    // T19 payments (Puja 06-12-2026). The bank / cash ledger name is read only to tell CASH from BANK – never stored.
+    code: 'T19',
+    table: 'tl_payments',
+    kind: 'VOUCHER',
+    row: (r) => ({
+      ...head(r, r.voucher_no),
+      party_name: r.party_ledger,
+      bill_ref: r.against_bill_no ?? r.bill_ref,
+      order_ref: r.cost_centre,
+      amount: r.amount,
+      tds_amount: r.tds_deducted,
+      mode: payMode(r.payment_mode ?? r.bill_type, r.paid_from_ledger ?? r.cash_bank_ledger, r.voucher_type),
+    }),
+  },
 ];
+
+/** CASH / BANK (+ the instrument word when given) from a payment voucher – the ledger name itself is never kept. */
+export function payMode(mode: unknown, ledger: unknown, vtype: unknown): string | null {
+  const isCash = /\bcash\b/i.test(`${ledger ?? ''} ${vtype ?? ''} ${mode ?? ''}`);
+  const m = typeof mode === 'string' && mode.trim() ? mode.trim().replace(/\d{4,}/g, '').trim().slice(0, 40) : null;
+  if (isCash) return m && /cash/i.test(m) ? m : 'CASH';
+  if (ledger || m) return m ? (/^bank\b/i.test(m) ? m : `BANK ${m}`) : 'BANK';
+  return null;
+}
+
+/** A payment / cash line is cash when its mode or voucher type says so. */
+export const isCashPayment = (mode: string | null | undefined, vtype: string | null | undefined) => /\bcash\b/i.test(`${mode ?? ''} ${vtype ?? ''}`);
 
 /** Rows to load from one sync table: cancelled vouchers dropped, then mapped. */
 export function mapSyncRows(m: SyncMap, src: SyncRow[]): SyncRow[] {

@@ -25,7 +25,7 @@ export interface DeliveryPlan {
   whatsappTo: string[];
 }
 
-export const DELIVERABLE_JOBS = ['cash-alert', 'usage-summary-daily', 'usage-summary-weekly', 'enquiry-reminders', 'cockpit-digest', 'growth-daily', 'approvals-report', 'leakage-summary', 'mis-monthly', 'accounts-due-reminders', 'dispatch-tracking', 'pending-inputs-reminder'] as const;
+export const DELIVERABLE_JOBS = ['cash-alert', 'usage-summary-daily', 'usage-summary-weekly', 'enquiry-reminders', 'cockpit-digest', 'growth-daily', 'approvals-report', 'leakage-summary', 'mis-monthly', 'accounts-due-reminders', 'dispatch-tracking', 'pending-inputs-reminder', 'accounts-gaps-monthly'] as const;
 export type DeliverableJob = (typeof DELIVERABLE_JOBS)[number];
 export const isDeliverable = (k: string): k is DeliverableJob => (DELIVERABLE_JOBS as readonly string[]).includes(k);
 
@@ -86,6 +86,9 @@ function content(jobKey: DeliverableJob, r: Any): { has: boolean; why?: string; 
       ].join('\n');
       return { has: num(r.total) > 0, why: 'no flags in the month', subject: `Ceebuild leakage summary – ${String(r.period ?? '')}`, text };
     }
+    case 'accounts-gaps-monthly':
+      // Puja 06-12-2026: monthly Accounts gap summary with ageing / escalation (src/lib/finance/gapMarks.ts).
+      return { has: num(r.open) + num(r.marked) > 0, why: 'no open gap', subject: String(r.subject ?? 'Ceebuild accounts gaps'), text: String(r.text ?? '') };
     case 'mis-monthly': {
       if (r.status === 'NOT_DUE') return { has: false, why: `MIS not due (${String(r.due ?? '')})`, subject: '', text: '' };
       if (r.sendAllowed !== true) return { has: false, why: String(r.note ?? 'MIS not locked / commentary not approved – not sent'), subject: '', text: '' };

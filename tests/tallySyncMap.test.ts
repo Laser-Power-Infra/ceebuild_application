@@ -13,8 +13,8 @@ const V = { guid: 'g-1', line_no: 1, alter_id: 19571, voucher_type: 'X', is_canc
 
 test('all 18 of Puja\'s reports have an app table and a sync mapping', () => {
   const specs = new Set(Object.values(TALLY_REPORTS).map((r) => r.spec));
-  assert.equal(specs.size, 18);
-  for (let i = 1; i <= 18; i++) assert.ok(specs.has(`T${String(i).padStart(2, '0')}`), `T${i}`);
+  assert.equal(specs.size, 19);
+  for (let i = 1; i <= 19; i++) assert.ok(specs.has(`T${String(i).padStart(2, '0')}`), `T${i}`);
   for (const m of SYNC_MAP) {
     const def = TALLY_REPORTS[m.code];
     assert.ok(def, m.code);

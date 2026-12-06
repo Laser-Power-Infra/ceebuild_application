@@ -6,6 +6,8 @@ import { tallySummaries } from '@/modules/finance/server/tallyEntries';
 import { loadPortals, PortalDetail, PortalTiles, PORTAL_KEYS, type PortalKey } from './PortalGaps';
 import { AccountChecks, CHECK_KEYS, type CheckKey } from './AccountChecks';
 import { ReconciliationPage } from './ReconciliationPage';
+import { GapAgeing, GapCell } from './GapCell';
+import { GK } from '@/lib/finance/gapMarks';
 import { DataTable, Pill, ds } from '@/components/ui/ds';
 
 const dmy = (s: string | null | undefined) => (s ? s.slice(0, 10).split('-').reverse().join('-') : '–');
@@ -55,6 +57,7 @@ export async function TallyEntriesPage({ selected, money, isAdmin, stmtId = null
           <Link className={ds.link} href="/finance/tally">Load / view Tally data</Link>
         </p>
       </div>
+      {money && <GapAgeing />}
       <h2 className={ds.h2}>1 · Tally entries by type – gap from execution</h2>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
         {rows.map((r) => {
@@ -92,12 +95,12 @@ export async function TallyEntriesPage({ selected, money, isAdmin, stmtId = null
           );
         })}
       </div>
-      {sel && <Detail table={sel.table} label={sel.label} flow={flowOf.get(sel.table) ?? null} stock={stock} money={money} isAdmin={isAdmin} />}
+      {sel && <Detail table={sel.table} label={sel.label} flow={flowOf.get(sel.table) ?? null} stock={stock} money={money} isAdmin={isAdmin} canEdit={canEdit} />}
       {money && (
         <>
           <h2 className={ds.h2}>2 · Tax portals and bank statement – gap in Tally entries</h2>
           <PortalTiles v={portals.v} b={portals.b} selected={portalSel} />
-          {portalSel && <PortalDetail v={portals.v} b={portals.b} k={portalSel} />}
+          {portalSel && <PortalDetail v={portals.v} b={portals.b} k={portalSel} canEdit={canEdit} />}
           <h2 className={ds.h2}>3 · Checks – wrong heads, cash, party ledger reco, LC / BG / BOE</h2>
           <AccountChecks selected={(CHECK_KEYS as readonly string[]).includes(selected ?? '') ? (selected as CheckKey) : null} stmtId={stmtId} canEdit={canEdit} />
         </>
@@ -107,7 +110,7 @@ export async function TallyEntriesPage({ selected, money, isAdmin, stmtId = null
   );
 }
 
-async function Detail({ table, label, flow, stock, money, isAdmin }: { table: string; label: string; flow: FlowResult | null; stock: Awaited<ReturnType<typeof stockGaps>> | null; money: boolean; isAdmin: boolean }) {
+async function Detail({ table, label, flow, stock, money, isAdmin, canEdit }: { table: string; label: string; flow: FlowResult | null; stock: Awaited<ReturnType<typeof stockGaps>> | null; money: boolean; isAdmin: boolean; canEdit: boolean }) {
   const g = gapOf(table);
   const head = (
     <div className="flex flex-wrap items-baseline gap-2">
@@ -124,7 +127,7 @@ async function Detail({ table, label, flow, stock, money, isAdmin }: { table: st
       <section className={`${ds.panel} flex flex-col gap-2 p-3`}>
         {head}
         {!stock?.loaded ? <p className={ds.muted}>Tally stock (T13) not loaded.</p> : (
-          <DataTable head={['Section', `Tally ${dmy(stock.asOn)} kg`, 'Store stock kg', 'Diff', 'Gap']} num={[1, 2, 3]} empty="Every section matches.">
+          <DataTable head={['Section', `Tally ${dmy(stock.asOn)} kg`, 'Store stock kg', 'Diff', 'Gap', 'Age / fixed']} num={[1, 2, 3]} empty="Every section matches.">
             {bad.map((r) => (
               <tr key={r.sectionKey} className={ds.tr}>
                 <td className={ds.tdStrong}>{r.sectionKey}</td>
@@ -132,6 +135,7 @@ async function Detail({ table, label, flow, stock, money, isAdmin }: { table: st
                 <td className={ds.tdNum}>{r.appKg?.toLocaleString('en-IN') ?? '–'}</td>
                 <td className={ds.tdNum}>{r.diffPct === null ? '–' : `${r.diffPct}%`}</td>
                 <td className={ds.td}><Pill tone={r.status === 'DIFF' ? 'amber' : 'red'}>{r.status === 'TALLY_ONLY' ? 'In Tally, not in store' : r.status === 'APP_ONLY' ? 'In store, not in Tally' : 'kg differs'}</Pill></td>
+                <GapCell check="tl_stock" k={GK.stock(r.sectionKey)} date={stock.asOn} text={r.sectionKey} canEdit={canEdit && money} />
               </tr>
             ))}
           </DataTable>
@@ -150,7 +154,7 @@ async function Detail({ table, label, flow, stock, money, isAdmin }: { table: st
       {head}
       {flow.note && <p className={ds.muted}>{flow.note}</p>}
       <h3 className="text-sm font-semibold">In Tally, not in execution ({flow.r.tallyOnly.length}) – {f.appName.toLowerCase()} to be entered in {f.appSection}</h3>
-      <DataTable head={['Date', f.tallyName, 'Party', 'Doc / ref nos.', 'Item', f.unit ?? '']} num={[5]} empty="None.">
+      <DataTable head={['Date', f.tallyName, 'Party', 'Doc / ref nos.', 'Item', f.unit ?? '', 'Age / fixed']} num={[5]} empty="None.">
         {flow.r.tallyOnly.map((t) => (
           <tr key={t.key} className={ds.tr}>
             <td className={ds.td}>{dmy(t.date)}</td>
@@ -159,11 +163,12 @@ async function Detail({ table, label, flow, stock, money, isAdmin }: { table: st
             <td className={ds.td}>{docs(t.docs)}</td>
             <td className={ds.td}>{t.detail ?? '–'}</td>
             <td className={ds.tdNum}>{fmt(t.kg, f.unit)}</td>
+            <GapCell check={table} k={GK.flowTally(t.key)} date={t.date || null} text={t.label} amount={f.unit === '₹' ? t.kg : null} canEdit={canEdit && money} />
           </tr>
         ))}
       </DataTable>
       <h3 className="text-sm font-semibold">In execution, not in Tally ({appOnly.length}) – Tally entry pending</h3>
-      <DataTable head={['Date', f.appName, 'Party', 'Doc nos.', 'Order / detail', f.unit ?? '']} num={[5]} empty="None.">
+      <DataTable head={['Date', f.appName, 'Party', 'Doc nos.', 'Order / detail', f.unit ?? '', 'Age / fixed']} num={[5]} empty="None.">
         {appOnly.map((a) => (
           <tr key={a.key} className={ds.tr}>
             <td className={ds.td}>{dmy(a.date)}</td>
@@ -172,13 +177,14 @@ async function Detail({ table, label, flow, stock, money, isAdmin }: { table: st
             <td className={ds.td}>{docs(a.docs)}</td>
             <td className={ds.td}>{a.detail ?? '–'}</td>
             <td className={ds.tdNum}>{fmt(a.kg, f.unit)}</td>
+            <GapCell check={table} k={GK.flowApp(a.key)} date={a.date || null} text={a.label} amount={f.unit === '₹' ? a.kg : null} canEdit={canEdit && money} />
           </tr>
         ))}
       </DataTable>
       {diff.length > 0 && (
         <>
           <h3 className="text-sm font-semibold">On both sides but the {f.unit ?? 'figure'} differs ({diff.length})</h3>
-          <DataTable head={['Date', f.tallyName, 'Party', 'Execution entry', `Tally ${f.unit ?? ''}`, `Execution ${f.unit ?? ''}`, 'Diff']} num={[4, 5, 6]}>
+          <DataTable head={['Date', f.tallyName, 'Party', 'Execution entry', `Tally ${f.unit ?? ''}`, `Execution ${f.unit ?? ''}`, 'Diff', 'Age / fixed']} num={[4, 5, 6]}>
             {diff.map((p) => (
               <tr key={p.tally.key} className={ds.tr}>
                 <td className={ds.td}>{dmy(p.tally.date)}</td>
@@ -188,6 +194,7 @@ async function Detail({ table, label, flow, stock, money, isAdmin }: { table: st
                 <td className={ds.tdNum}>{fmt(p.tallyKg, f.unit)}</td>
                 <td className={ds.tdNum}>{fmt(p.appKg, f.unit)}</td>
                 <td className={ds.tdNum}>{p.diffPct}%</td>
+                <GapCell check={table} k={GK.flowDiff(p.tally.key)} date={p.tally.date || null} text={p.tally.label} canEdit={canEdit && money} />
               </tr>
             ))}
           </DataTable>
