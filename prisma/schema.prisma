@@ -9713,3 +9713,48 @@ model ReadyStockRun {
 
   @@map("ready_stock_runs")
 }
+
+// Shared "Fix" record for every flag / gap / pending list (Puja 06-12-2026). status AUTO (within the rules) /
+// PENDING_ADMIN / APPROVED / REJECTED / UNDONE / NOTED. also_closes = other rows the same fix closes (e.g. both sides
+// of a link). History stays; the latest record per row decides the row's state.
+model FixRecord {
+  id             Int       @id @default(autoincrement())
+  listKey        String    @map("list_key") @db.VarChar(40)
+  rowKey         String    @map("row_key") @db.VarChar(300)
+  alsoCloses     String[]  @default([]) @map("also_closes")
+  action         String    @db.VarChar(20)
+  status         String    @db.VarChar(20)
+  targetRef      String?   @map("target_ref")
+  targetLabel    String?   @map("target_label")
+  reason         String?
+  ruleNote       String?   @map("rule_note")
+  owner          String?
+  fixedById      Int?      @map("fixed_by_id")
+  fixedByName    String    @map("fixed_by_name")
+  fixedAt        DateTime  @default(now()) @map("fixed_at") @db.Timestamptz(6)
+  decidedByName  String?   @map("decided_by_name")
+  decidedAt      DateTime? @map("decided_at") @db.Timestamptz(6)
+  decisionRemark String?   @map("decision_remark")
+
+  @@index([listKey, rowKey], map: "fix_records_list_idx")
+  @@index([status], map: "fix_records_status_idx")
+  @@map("fix_records")
+}
+
+// Tally item name -> app section (Puja 06-12-2026): saved once from a Fix, applies to every voucher with the same
+// item name (and the same normalised name) from then on. not_steel = the item is not steel stock.
+model TallyItemMap {
+  id           Int      @id @default(autoincrement())
+  itemName     String   @unique(map: "tally_item_map_name_key") @map("item_name")
+  itemKey      String   @map("item_key")
+  sectionKey   String?  @map("section_key")
+  notSteel     Boolean  @default(false) @map("not_steel")
+  status       String   @default("CONFIRMED") @db.VarChar(20)
+  how          String?
+  aiSectionKey String?  @map("ai_section_key")
+  mappedByName String?  @map("mapped_by_name")
+  mappedAt     DateTime @default(now()) @map("mapped_at") @db.Timestamptz(6)
+
+  @@index([itemKey], map: "tally_item_map_key_idx")
+  @@map("tally_item_map")
+}

@@ -11,6 +11,7 @@ import { requestAllocation } from './openStock';
 import { clientLabel } from '@/lib/orders/clientRef';
 import { foundRowProblems, foundStageOf, isRmStage } from '@/lib/stores/foundStock';
 import { addFoundWip } from '@/modules/stores/server/wip';
+import { indentLabel, indentLabeller } from '@/modules/orders/server/indentLabel';
 
 // Physical stock for the factory (Puja / user 04-12-2026):
 // - The view starts from the opening stock as on 28-11-2026 (app store stock; ERP stock is not shown to the factory).
@@ -49,6 +50,7 @@ export async function physicalStockView(): Promise<{ rows: PhysicalRow[]; gapRow
     prisma.approvalRequest.findMany({ where: { type: 'STOCK_SCRAP', status: 'PENDING', refTable: 'rm_store_stock' }, select: { refId: true } }),
   ]);
   const verified = new Set(grades.filter((g) => !g.physicalVerificationPending).map((g) => g.lotId));
+  const label = await indentLabeller();
   const out = new Set(pending.map((p) => p.refId));
   const rows: PhysicalRow[] = stock.map((s) => ({
     id: s.id,
@@ -58,12 +60,13 @@ export async function physicalStockView(): Promise<{ rows: PhysicalRow[]; gapRow
     bookQty: s.qty,
     kind: s.kind === 'FULL' ? 'UNCUT' : 'CUT',
     location: s.location,
-    assignedTo: s.reservedIndentNo,
+    assignedTo: label(s.reservedIndentNo),
     verified: verified.has(s.id),
     outPending: out.has(s.id),
     opening: s.createdAt <= openingCutoff,
   }));
-  const gap = rows.filter((r) => r.opening && !r.verified);
+  // A short count waiting for Head Office stays in the gap until approved (Puja 06-12-2026).
+  const gap = rows.filter((r) => (r.opening && !r.verified) || r.outPending);
   return { rows, gapRows: gap.length, gapPcs: gap.reduce((t, r) => t + r.bookQty, 0) };
 }
 
@@ -83,9 +86,11 @@ export async function recordPhysicalCount(stockId: number, foundQty: number, use
   });
   const missing = s.qty - foundQty;
   if (!missing) return `${s.section} ${s.lengthMm} mm: ${foundQty} pcs found – verified.`;
-  if (s.reservedIndentNo) return `${s.section} ${s.lengthMm} mm: ${missing} pcs short on an assigned row – Puja releases it first, then mark it not available.`;
+  // Puja 06-12-2026: also on an assigned row – the request is flagged "on order <PO · party>"; on approval the order's
+  // reservation of those bars is released and its plan re-run.
+  const onOrder = s.reservedIndentNo ? await indentLabel(s.reservedIndentNo) : null;
   await requestStockScrap({ source: 'STORE_OFFCUT', stockId, pcs: missing, outReason: 'NOT_FOUND', reason: `Physical count ${foundQty} of ${s.qty} – ${missing} pcs not physically available` }, user);
-  return `${s.section} ${s.lengthMm} mm: ${foundQty} of ${s.qty} found – ${missing} pcs sent to Head Office as not physically available.`;
+  return `${s.section} ${s.lengthMm} mm: ${foundQty} of ${s.qty} found – ${missing} pcs sent to Head Office as not physically available${onOrder ? ` (on order ${onOrder})` : ''}.`;
 }
 
 /** Stock found within the premises: Cut or Uncut, free; optional proposal to assign it to an order (Puja approves). */

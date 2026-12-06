@@ -10,6 +10,8 @@ import { normDoc, steelRecon, type DocKg, type FactoryReceipt, type MonthKg, typ
 import { summaryData } from '@/modules/satya/server/summary';
 import { galvOverview } from '@/modules/registers/server/galvLots';
 import { partyResolver } from '@/modules/accounts/server/partyMap';
+import { rmItemTest } from '@/modules/fix/server/itemMap';
+import { fixStates } from '@/modules/fix/server/records';
 import { reconSettings } from './reconcile';
 import { tallyHref } from './tally';
 import { tallyFreshness } from './tallyFreshness';
@@ -27,6 +29,8 @@ export type SteelRecon = SteelReconResult & { from: string; to: string; factoryP
 
 export const steelReconView = cache(async (): Promise<SteelRecon> => {
   const from = TALLY_FROM_DATE;
+  // Saved Tally item mappings first (Fix "map the item"), then the name rule.
+  const [isRm, states] = await Promise.all([rmItemTest(), fixStates('steel')]);
   // Tally book stock: latest stock summary date, RM steel items only (same filter as Management Review).
   const stockDate = await prisma.tlStock.aggregate({ _max: { asOnDate: true } }).catch(() => null);
   const asOn = ymd(stockDate?._max.asOnDate ?? null);
@@ -36,7 +40,7 @@ export const steelReconView = cache(async (): Promise<SteelRecon> => {
     let kg = 0;
     let any = false;
     for (const r of rows) {
-      if (!isRmItem(r.itemName)) continue;
+      if (!isRm(r.itemName)) continue;
       const k = num(r.closingWeightKg) ?? kgOfQty(num(r.closingQty), r.uom);
       if (k != null) {
         kg += k;
@@ -60,7 +64,7 @@ export const steelReconView = cache(async (): Promise<SteelRecon> => {
       WHERE pe.operation IN (${Prisma.join(CUT_OPS)}) AND pe.length_mm IS NOT NULL AND pe.entry_date BETWEEN ${new Date(from)} AND ${new Date(to)}
       GROUP BY 1`).catch(() => []),
     prisma.tlStockJournal.findMany({ where: { voucherDate: range }, select: { voucherDate: true, direction: true, itemName: true, qty: true, uom: true } }).catch(() => []),
-    prisma.invoice.findMany({ where: { invoiceDate: range }, select: { invoiceNo: true, invoiceDate: true, wtKg: true, orderId: true } }).catch(() => []),
+    prisma.invoice.findMany({ where: { invoiceDate: range }, select: { id: true, invoiceNo: true, invoiceDate: true, wtKg: true, orderId: true } }).catch(() => []),
     prisma.tlSales.findMany({ where: { voucherDate: range }, select: { id: true, voucherNo: true, voucherDate: true, voucherType: true, partyName: true, qty: true, uom: true } }).catch(() => []),
     prisma.scrapSale.findMany({ where: { deletedAt: null, saleDate: range }, select: { id: true, saleDate: true, buyer: true, challanNo: true, kg: true } }).catch(() => []),
     prisma.tlScrapSales.findMany({ where: { voucherDate: range }, select: { id: true, voucherNo: true, voucherDate: true, partyName: true, qty: true, uom: true, weightKg: true } }).catch(() => []),
@@ -102,7 +106,7 @@ export const steelReconView = cache(async (): Promise<SteelRecon> => {
   let buyKg = 0;
   let buyRs = 0;
   for (const p of purchRaw) {
-    const rm = isRmItem(p.itemName);
+    const rm = isRm(p.itemName);
     if (!rm && !isSteelItem(p.itemName)) continue;
     const kg = kgOfQty(num(p.qty), p.uom) ?? 0;
     const amount = num(p.amount) ?? 0;
@@ -119,7 +123,7 @@ export const steelReconView = cache(async (): Promise<SteelRecon> => {
   for (const s of sjRaw) {
     const q = num(s.qty) ?? 0;
     const out = /out|consum|source|issue/i.test(s.direction ?? '') || q < 0;
-    if (!out || !isRmItem(s.itemName)) continue;
+    if (!out || !isRm(s.itemName)) continue;
     const kg = kgOfQty(Math.abs(q), s.uom);
     if (kg == null) continue;
     const mo = ymd(s.voucherDate)!.slice(0, 7);
@@ -145,9 +149,9 @@ export const steelReconView = cache(async (): Promise<SteelRecon> => {
     const k = normDoc(v.invoiceNo);
     seenInv.add(k);
     const t = salesBy.get(k);
-    dispatch.push({ doc: `Invoice ${v.invoiceNo}`, date: ymd(v.invoiceDate), party: t?.party ?? null, appKg: num(v.wtKg) ?? 0, tallyKg: t?.kg ?? 0, href: `/orders/${v.orderId}?tab=billing`, tallyUnit: t && !t.kg ? t.unit : null });
+    dispatch.push({ doc: `Invoice ${v.invoiceNo}`, date: ymd(v.invoiceDate), party: t?.party ?? null, appKg: num(v.wtKg) ?? 0, tallyKg: t?.kg ?? 0, href: `/orders/${v.orderId}?tab=billing`, tallyUnit: t && !t.kg ? t.unit : null, ref: `inv:${v.id}` });
   }
-  for (const [k, t] of salesBy) if (!seenInv.has(k) && (t.kg > 0 || t.unit)) dispatch.push({ doc: `Tally sales ${k}`, date: t.date, party: t.party, appKg: 0, tallyKg: t.kg, href: tallyHref('tl_sales', t.id), tallyUnit: t.kg ? null : t.unit });
+  for (const [k, t] of salesBy) if (!seenInv.has(k) && (t.kg > 0 || t.unit)) dispatch.push({ doc: `Tally sales ${k}`, date: t.date, party: t.party, appKg: 0, tallyKg: t.kg, href: tallyHref('tl_sales', t.id), tallyUnit: t.kg ? null : t.unit, ref: `ts:${t.id}` });
 
   // Scrap: challan no. ↔ voucher no., else same date and kg.
   const tScrap = scrapTally.map((s) => ({ id: s.id, no: normDoc(s.voucherNo), date: ymd(s.voucherDate)!, party: s.partyName, kg: num(s.weightKg) ?? kgOfQty(num(s.qty), s.uom) ?? 0, used: false }));
@@ -158,9 +162,9 @@ export const steelReconView = cache(async (): Promise<SteelRecon> => {
     const date = ymd(a.saleDate)!;
     const t = tScrap.find((x) => !x.used && no && x.no === no) ?? tScrap.find((x) => !x.used && x.date === date && Math.abs(x.kg - kg) <= Math.max(1, kg * 0.01));
     if (t) t.used = true;
-    scrap.push({ doc: `Scrap sale ${a.challanNo ?? `#${a.id}`}`, date, party: a.buyer, appKg: kg, tallyKg: t?.kg ?? 0, href: '/factory/scrap' });
+    scrap.push({ doc: `Scrap sale ${a.challanNo ?? `#${a.id}`}`, date, party: a.buyer, appKg: kg, tallyKg: t?.kg ?? 0, href: '/factory/scrap', ref: `sc:${a.id}` });
   }
-  for (const t of tScrap) if (!t.used && t.kg > 0) scrap.push({ doc: `Tally scrap ${t.no || t.id}`, date: t.date, party: t.party, appKg: 0, tallyKg: t.kg, href: tallyHref('tl_scrap_sales', t.id) });
+  for (const t of tScrap) if (!t.used && t.kg > 0) scrap.push({ doc: `Tally scrap ${t.no || t.id}`, date: t.date, party: t.party, appKg: 0, tallyKg: t.kg, href: tallyHref('tl_scrap_sales', t.id), ref: `tsc:${t.id}` });
 
   const escalatePct = setting?.numValue != null ? Number(setting.numValue) : 2;
   const res = steelRecon({
@@ -179,6 +183,7 @@ export const steelReconView = cache(async (): Promise<SteelRecon> => {
     qtyTolPct: rs.qtyTolPct,
     escalatePct,
     today: new Date().toISOString().slice(0, 10),
+    closedKeys: new Set([...states].filter(([, s]) => s.state === 'CLOSED').map(([k]) => k)),
   });
   return { ...res, from, to, factoryParts, tallyAsOn: asOn, boughtTallyKg: Math.round(buyKg), boughtFactoryKg: Math.round(receipts.reduce((t, r) => t + r.kg, 0)), escalatePct };
 });

@@ -109,7 +109,7 @@ export async function accountsFormAction(fd: FormData): Promise<void> {
     : { success: false as const, error: 'Unknown action.' };
   revalidatePath(back.split('?')[0]);
   const sep = back.includes('?') ? '&' : '?';
-  const extra = r.success && typeof r.data === 'number' ? (f.str('op') === 'bank.automatch' ? `${r.data} line(s) matched` : f.str('op') === 'partymap.run' ? `Auto-link run – ${r.data} Tally name(s) checked` : ['map.freeze', 'map.costCentreAll', 'stat.import', 'party.statement'].includes(f.str('op') ?? '') ? `Saved – ${r.data} row(s)` : 'Saved') : 'Saved';
+  const extra = r.success && typeof r.data === 'number' ? (f.str('op') === 'bank.automatch' ? `${r.data} line(s) matched` : f.str('op') === 'partymap.run' ? `Auto-link run – ${r.data} Tally name(s) checked` : f.str('op') === 'partymap.decide' ? (r.data ? `Saved – ${r.data} similar name(s) linked the same way` : 'Saved') : ['map.freeze', 'map.costCentreAll', 'stat.import', 'party.statement'].includes(f.str('op') ?? '') ? `Saved – ${r.data} row(s)` : 'Saved') : 'Saved';
   redirect(`${back}${sep}${r.success ? `ok=${encodeURIComponent(extra)}` : `err=${encodeURIComponent(r.error)}`}`);
 }
 

@@ -65,9 +65,17 @@ export interface DocKg {
   href: string;
   /** Tally billed in a non-weight unit (PCS / SET / NOS): kg not comparable – listed for the mapping review, no kg effect. */
   tallyUnit?: string | null;
+  /** Source reference for the Fix screen (e.g. inv:12, ts:345). */
+  ref?: string | null;
 }
 
 export interface SteelGapLine {
+  /** Stable row key (kind|doc) – the Fix record key. */
+  key: string;
+  /** Source reference for the Fix screen: rc:<receipt>, tp:<tally purchase>, pair:<receipt>|<tally>, month:YYYY-MM, inv:/ts:/sc:/tsc:<id>. */
+  ref: string | null;
+  /** Closed by a Fix (no longer counted in the explained difference). */
+  closed?: boolean;
   kind: SteelGapKind;
   letter: string;
   label: string;
@@ -103,6 +111,8 @@ export interface SteelReconInput {
   qtyTolPct: number;
   escalatePct: number;
   today: string;
+  /** Row keys closed by a Fix (Puja 06-12-2026): shown as closed, not counted. */
+  closedKeys?: Set<string>;
 }
 
 export interface SteelReconResult {
@@ -166,13 +176,20 @@ function paidNote(r: FactoryReceipt, payments: TallyPayment[], partyOf: SteelRec
   return 'No Tally payment found for this invoice yet';
 }
 
+type LineIn = Omit<SteelGapLine, 'key' | 'ref' | 'closed'> & { ref?: string | null };
+export const steelLineKey = (l: { kind: string; doc: string }) => `${l.kind}|${l.doc}`;
+
 export function steelRecon(i: SteelReconInput): SteelReconResult {
   const lines: SteelGapLine[] = [];
+  const push = (l: LineIn) => {
+    const key = steelLineKey(l);
+    lines.push({ ...l, key, ref: l.ref ?? null, ...(i.closedKeys?.has(key) ? { closed: true } : {}) });
+  };
   const val = (kg: number, rate: number | null) => (rate ?? i.avgRate) != null ? Math.round(kg * (rate ?? i.avgRate)!) : null;
   const m = matchReceipts(i.receipts, i.purchases, i.partyOf, i.matchDays, i.qtyTolPct);
   // a. factory receipts with no Tally purchase (older ones first)
   for (const r of m.receiptsOnly) {
-    lines.push({ kind: 'PURCHASE_NOT_IN_TALLY', ...STEEL_GAP.PURCHASE_NOT_IN_TALLY, date: r.date, doc: `Receipt ${r.receiptNo}${r.invoiceNo ? ` · inv ${r.invoiceNo}` : ''}`, party: r.supplier, kg: r1(r.kg), effectKg: -r1(r.kg), valueRs: val(r.kg, r.rate), note: paidNote(r, i.payments, i.partyOf), href: r.href });
+    push({ ref: `rc:${r.id}`, kind: 'PURCHASE_NOT_IN_TALLY', ...STEEL_GAP.PURCHASE_NOT_IN_TALLY, date: r.date, doc: `Receipt ${r.receiptNo}${r.invoiceNo ? ` · inv ${r.invoiceNo}` : ''}`, party: r.supplier, kg: r1(r.kg), effectKg: -r1(r.kg), valueRs: val(r.kg, r.rate), note: paidNote(r, i.payments, i.partyOf), href: r.href });
   }
   // matched with a kg difference beyond tolerance: the difference is a purchase gap too
   for (const pr of m.pairs) {
@@ -180,12 +197,12 @@ export function steelRecon(i: SteelReconInput): SteelReconResult {
     const d = tk - pr.r.kg;
     if (Math.abs(d) > Math.max(1, (pr.r.kg * i.qtyTolPct) / 100)) {
       const kind: SteelGapKind = d < 0 ? 'PURCHASE_NOT_IN_TALLY' : 'TALLY_NOT_IN_FACTORY';
-      lines.push({ kind, ...STEEL_GAP[kind], date: pr.r.date, doc: `Receipt ${pr.r.receiptNo} ↔ Tally ${pr.p[0].voucherNo ?? '?'}`, party: pr.r.supplier, kg: r1(Math.abs(d)), effectKg: r1(d), valueRs: val(Math.abs(d), pr.r.rate), note: `Factory ${r1(pr.r.kg)} kg, Tally ${r1(tk)} kg on the same invoice`, href: pr.r.href, href2: pr.p[0].href });
+      push({ ref: `pair:${pr.r.id}|${pr.p[0].key}`, kind, ...STEEL_GAP[kind], date: pr.r.date, doc: `Receipt ${pr.r.receiptNo} ↔ Tally ${pr.p[0].voucherNo ?? '?'}`, party: pr.r.supplier, kg: r1(Math.abs(d)), effectKg: r1(d), valueRs: val(Math.abs(d), pr.r.rate), note: `Factory ${r1(pr.r.kg)} kg, Tally ${r1(tk)} kg on the same invoice`, href: pr.r.href, href2: pr.p[0].href });
     }
   }
   // b. Tally purchases with no factory receipt / unmapped item
   for (const p of m.tallyOnly) {
-    lines.push({ kind: 'TALLY_NOT_IN_FACTORY', ...STEEL_GAP.TALLY_NOT_IN_FACTORY, date: p.date, doc: `Tally ${p.voucherNo ?? '?'}${p.invoiceNo ? ` · inv ${p.invoiceNo}` : ''}`, party: p.party, kg: r1(p.kg), effectKg: r1(p.kg), valueRs: Math.round(p.amount), note: p.itemUnmapped ? 'Tally item name not read as a steel section – map the item' : 'No factory receipt for this invoice – receipt not entered, or the party / invoice no. differs (party map)', href: p.href });
+    push({ ref: `tp:${p.key}`, kind: 'TALLY_NOT_IN_FACTORY', ...STEEL_GAP.TALLY_NOT_IN_FACTORY, date: p.date, doc: `Tally ${p.voucherNo ?? '?'}${p.invoiceNo ? ` · inv ${p.invoiceNo}` : ''}`, party: p.party, kg: r1(p.kg), effectKg: r1(p.kg), valueRs: Math.round(p.amount), note: p.itemUnmapped ? 'Tally item name not read as a steel section – map the item' : 'No factory receipt for this invoice – receipt not entered, or the party / invoice no. differs (party map)', href: p.href });
   }
   // c. consumption per month: factory cut kg vs Tally stock-journal consumption
   const months = [...new Set([...i.cutByMonth.map((x) => x.month), ...i.tallyConsumedByMonth.map((x) => x.month)])].sort();
@@ -194,39 +211,40 @@ export function steelRecon(i: SteelReconInput): SteelReconResult {
     const tc = i.tallyConsumedByMonth.find((x) => x.month === mo)?.kg ?? 0;
     const d = cut - tc;
     if (Math.abs(d) > Math.max(1, (Math.max(cut, tc) * i.qtyTolPct) / 100)) {
-      lines.push({ kind: 'CONSUMPTION_NOT_BOOKED', ...STEEL_GAP.CONSUMPTION_NOT_BOOKED, date: `${mo}-01`, doc: `Month ${mo}`, party: null, kg: r1(Math.abs(d)), effectKg: r1(d), valueRs: val(Math.abs(d), null), note: `Cut in the factory ${r1(cut)} kg, Tally stock journal ${r1(tc)} kg${tc === 0 ? ' (no stock journal booked)' : ''}`, href: `/production/daily/list?month=${mo}`, href2: '/accounts/tally?t=tl_stock_journal' });
+      push({ ref: `month:${mo}`, kind: 'CONSUMPTION_NOT_BOOKED', ...STEEL_GAP.CONSUMPTION_NOT_BOOKED, date: `${mo}-01`, doc: `Month ${mo}`, party: null, kg: r1(Math.abs(d)), effectKg: r1(d), valueRs: val(Math.abs(d), null), note: `Cut in the factory ${r1(cut)} kg, Tally stock journal ${r1(tc)} kg${tc === 0 ? ' (no stock journal booked)' : ''}`, href: `/production/daily/list?month=${mo}`, href2: '/accounts/tally?t=tl_stock_journal' });
     }
   }
   // d. dispatch / sales (billed vs actual may differ, e.g. billed in pcs instead of sets – Puja 06-12-2026: listed for a
   // proper mapping review, never counted as a kg difference)
   for (const x of i.dispatch) {
     if (x.tallyUnit) {
-      lines.push({ kind: 'DISPATCH_DIFF', ...STEEL_GAP.DISPATCH_DIFF, date: x.date, doc: x.doc, party: x.party, kg: r1(x.appKg), effectKg: 0, valueRs: null, note: `Billed in Tally in ${x.tallyUnit}, not kg – billed vs actual can differ; review the kg-per-${x.tallyUnit.toLowerCase()} mapping (BOM / sqm per set) so the stock reco is right. App ${r1(x.appKg)} kg`, href: x.href });
+      push({ ref: x.ref, kind: 'DISPATCH_DIFF', ...STEEL_GAP.DISPATCH_DIFF, date: x.date, doc: x.doc, party: x.party, kg: r1(x.appKg), effectKg: 0, valueRs: null, note: `Billed in Tally in ${x.tallyUnit}, not kg – billed vs actual can differ; review the kg-per-${x.tallyUnit.toLowerCase()} mapping (BOM / sqm per set) so the stock reco is right. App ${r1(x.appKg)} kg`, href: x.href });
       continue;
     }
     const d = x.appKg - x.tallyKg;
     if (Math.abs(d) > Math.max(1, (Math.max(x.appKg, x.tallyKg) * i.qtyTolPct) / 100)) {
-      lines.push({ kind: 'DISPATCH_DIFF', ...STEEL_GAP.DISPATCH_DIFF, date: x.date, doc: x.doc, party: x.party, kg: r1(Math.abs(d)), effectKg: r1(d), valueRs: val(Math.abs(d), null), note: x.tallyKg === 0 ? `Dispatched ${r1(x.appKg)} kg in the app, not in Tally sales` : x.appKg === 0 ? `Tally sales ${r1(x.tallyKg)} kg, not in the app` : `App ${r1(x.appKg)} kg, Tally ${r1(x.tallyKg)} kg`, href: x.href });
+      push({ ref: x.ref, kind: 'DISPATCH_DIFF', ...STEEL_GAP.DISPATCH_DIFF, date: x.date, doc: x.doc, party: x.party, kg: r1(Math.abs(d)), effectKg: r1(d), valueRs: val(Math.abs(d), null), note: x.tallyKg === 0 ? `Dispatched ${r1(x.appKg)} kg in the app, not in Tally sales` : x.appKg === 0 ? `Tally sales ${r1(x.tallyKg)} kg, not in the app` : `App ${r1(x.appKg)} kg, Tally ${r1(x.tallyKg)} kg`, href: x.href });
     }
   }
   // e. scrap
   for (const x of i.scrap) {
     const d = x.appKg - x.tallyKg;
     if (Math.abs(d) > Math.max(1, (Math.max(x.appKg, x.tallyKg) * i.qtyTolPct) / 100)) {
-      lines.push({ kind: 'SCRAP_DIFF', ...STEEL_GAP.SCRAP_DIFF, date: x.date, doc: x.doc, party: x.party, kg: r1(Math.abs(d)), effectKg: r1(d), valueRs: val(Math.abs(d), null), note: x.tallyKg === 0 ? `Scrap sold ${r1(x.appKg)} kg in the factory, not in Tally` : x.appKg === 0 ? `Tally scrap sale ${r1(x.tallyKg)} kg, not in the factory register` : `Factory ${r1(x.appKg)} kg, Tally ${r1(x.tallyKg)} kg`, href: x.href });
+      push({ ref: x.ref, kind: 'SCRAP_DIFF', ...STEEL_GAP.SCRAP_DIFF, date: x.date, doc: x.doc, party: x.party, kg: r1(Math.abs(d)), effectKg: r1(d), valueRs: val(Math.abs(d), null), note: x.tallyKg === 0 ? `Scrap sold ${r1(x.appKg)} kg in the factory, not in Tally` : x.appKg === 0 ? `Tally scrap sale ${r1(x.tallyKg)} kg, not in the factory register` : `Factory ${r1(x.appKg)} kg, Tally ${r1(x.tallyKg)} kg`, href: x.href });
     }
   }
   const loaded = i.tally.kg != null;
   const diff = loaded ? r1(i.tally.kg! - i.factory.kg) : null;
-  const explained = lines.reduce((t, l) => t + l.effectKg, 0);
+  const explained = lines.reduce((t, l) => t + (l.closed ? 0 : l.effectKg), 0);
   const unexplained = diff == null ? null : r1(diff - explained);
   const base = Math.max(i.tally.kg ?? 0, i.factory.kg);
   const escalate = unexplained != null && base > 0 && (Math.abs(unexplained) / base) * 100 > i.escalatePct;
   if (unexplained != null && Math.abs(unexplained) >= 1) {
-    lines.push({ kind: 'UNEXPLAINED', ...STEEL_GAP.UNEXPLAINED, owner: escalate ? 'Puja (escalated)' : 'Accounts + Stores', date: i.tally.asOn, doc: `Tally stock ${dmy(i.tally.asOn)} vs factory now`, party: null, kg: r1(Math.abs(unexplained)), effectKg: unexplained, valueRs: val(Math.abs(unexplained), null), note: `${escalate ? `Above ${i.escalatePct} % of stock – escalated to Puja. ` : ''}Left after a–e: opening stock difference, physical count, or entries outside the loaded period`, href: '/receive?home=stock' });
+    push({ kind: 'UNEXPLAINED', ...STEEL_GAP.UNEXPLAINED, owner: escalate ? 'Puja (escalated)' : 'Accounts + Stores', date: i.tally.asOn, doc: `Tally stock ${dmy(i.tally.asOn)} vs factory now`, party: null, kg: r1(Math.abs(unexplained)), effectKg: unexplained, valueRs: val(Math.abs(unexplained), null), note: `${escalate ? `Above ${i.escalatePct} % of stock – escalated to Puja. ` : ''}Left after a–e: opening stock difference, physical count, or entries outside the loaded period`, href: '/receive?home=stock' });
   }
   const byKind = Object.fromEntries((Object.keys(STEEL_GAP) as SteelGapKind[]).map((k) => [k, { count: 0, effectKg: 0, valueRs: 0 }])) as SteelReconResult['byKind'];
   for (const l of lines) {
+    if (l.closed) continue;
     byKind[l.kind].count++;
     byKind[l.kind].effectKg = r1(byKind[l.kind].effectKg + l.effectKg);
     byKind[l.kind].valueRs += l.valueRs ?? 0;

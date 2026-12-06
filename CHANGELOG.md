@@ -2,6 +2,15 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-06 – Physical count on assigned rows, PO no. + party instead of IND codes, party names auto-apply, Fix framework (base)
+
+- **Physical check flaw fixed** (Factory entry > Stock > Book stock vs physical): a short count on a row assigned to an order now also raises "Wrong stock – not physically available" to Head Office, flagged "On order PO <no.> · <party>". The row stays in the gap count until Admin approves. On approval the bars leave the stock, the order's reservation of them is released and the order's plan is re-run.
+- **Plain words for reservations:** IND-<order>-… codes now show as "PO <no.> · <party>" on the physical check, Assign / Reassign, store stock, daily entry stock list, daily plan stock and Ask Ceebuild.
+- **Tally party names:** confirming one name (or "Not an app party") applies the same decision to every waiting name with the same normalised name or GSTIN, now and in later Tally loads – status "Auto – same as a name Accounts fixed", recorded with who fixed the first one. Looser look-alikes still wait.
+- **Fix framework (base, no screen yet):** tables `fix_records` (who / when, Auto within rules vs waiting for Admin, rows closed) and `tally_item_map` (Tally item name -> section, applies to the same / similar names); steel gap lines a–e carry a stable key and close when fixed; steel stock check uses saved item mappings. AI best-match for an unread item name only when the rules find none (purpose fix_suggest, cached).
+- Needs migration `20261208090000_fix_framework` on the server (after a DB backup); without it nothing changes.
+- Test: count fewer pieces on an assigned store row → request shows "On order PO …", gap count keeps the row; approve in Approval requests → row reduced, order plan re-run.
+
 ## 2026-12-06 – Gap checks use the Tally party names map
 
 - Tally ↔ app flow gaps (SO, PO, GRN, job-work out / bills, delivery notes, e-way, invoices, collections): a Tally party name linked on Accounts > Tally party names is compared as its app party, so spelling differences no longer leave both sides "pending".

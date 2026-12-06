@@ -10,16 +10,17 @@
  * (CONFIRMED / NOT_IN_APP) are never overwritten by a later auto run.
  */
 
-export type MapStatus = 'AUTO_EXACT' | 'AUTO_GSTIN' | 'CONFIRMED' | 'PENDING' | 'NOT_IN_APP';
+export type MapStatus = 'AUTO_EXACT' | 'AUTO_GSTIN' | 'AUTO_SIMILAR' | 'CONFIRMED' | 'PENDING' | 'NOT_IN_APP';
 export const MAP_STATUS_LABEL: Record<MapStatus, string> = {
   AUTO_EXACT: 'Auto – same name',
   AUTO_GSTIN: 'Auto – same GSTIN',
+  AUTO_SIMILAR: 'Auto – same as a name Accounts fixed',
   CONFIRMED: 'Confirmed by Accounts',
   PENDING: 'To confirm',
   NOT_IN_APP: 'Not an app party',
 };
 /** Statuses whose link is used by the gap checks. */
-export const LINKED: MapStatus[] = ['AUTO_EXACT', 'AUTO_GSTIN', 'CONFIRMED'];
+export const LINKED: MapStatus[] = ['AUTO_EXACT', 'AUTO_GSTIN', 'AUTO_SIMILAR', 'CONFIRMED'];
 
 export interface AppParty {
   name: string;
@@ -114,6 +115,29 @@ export function suggest(name: string, apps: AppParty[], n = 3): Candidate[] {
     .filter((c) => c.score >= 0.5)
     .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name))
     .slice(0, n);
+}
+
+/** A name Accounts already decided (Confirmed / Not an app party). */
+export interface DecidedName {
+  tallyName: string;
+  tallyGstin: string | null;
+  status: 'CONFIRMED' | 'NOT_IN_APP';
+  partyId: number | null;
+  appName: string | null;
+  by: string | null;
+}
+
+/**
+ * "If one vendor name is fixed by a Tally user then others with similar fixes are auto applied" (Puja 06-12-2026):
+ * a name with the same normalised name or the same GSTIN as a name Accounts decided takes that decision. Looser
+ * look-alikes never auto-apply (they stay suggestions). Two decisions pointing different ways = no auto.
+ */
+export function sameAsDecided(t: { name: string; gstin: string | null }, decided: DecidedName[]): DecidedName | null {
+  const k = partyKey(t.name);
+  const g = normGstinStrict(t.gstin);
+  const hits = decided.filter((d) => d.tallyName.trim().toUpperCase() !== t.name.trim().toUpperCase() && ((k.length >= 3 && partyKey(d.tallyName) === k) || (!!g && normGstinStrict(d.tallyGstin) === g)));
+  const apps = new Set(hits.map((h) => (h.status === 'NOT_IN_APP' ? 'NA' : `${h.partyId ?? ''}|${h.appName}`)));
+  return apps.size === 1 ? hits[0] : null;
 }
 
 /** Tally name → app name for the gap checks (linked rows only); unmapped names stay as they are. */

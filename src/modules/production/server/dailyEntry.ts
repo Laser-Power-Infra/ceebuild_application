@@ -179,6 +179,8 @@ export async function orderOptions(orderId: number): Promise<DailyOrderOptions> 
       return { sectionKey: k, label: label.get(k) ?? fab.find((l) => l.sectionKey === k)?.section ?? k, lengths: [...lens.values()].sort((a, b) => b.lengthMm - a.lengthMm) };
     })
     .sort((a, b) => a.label.localeCompare(b.label));
+  const { indentLabeller } = await import('@/modules/orders/server/indentLabel');
+  const lbl = await indentLabeller();
   return {
     order: head,
     hasBom: bom.lines.length > 0,
@@ -187,7 +189,7 @@ export async function orderOptions(orderId: number): Promise<DailyOrderOptions> 
     sections,
     stock: stock
       .filter((s) => !s.reservedIndentNo || s.reservedIndentNo.startsWith(`IND-${orderId}-`))
-      .map((s) => ({ id: s.id, sectionKey: s.sectionKey, reserved: !!s.reservedIndentNo, label: `${s.section} ${s.lengthMm} mm × ${s.qty}${s.kind === 'OFFCUT' ? ' (offcut)' : ''}${s.reservedIndentNo ? ` – reserved ${s.reservedIndentNo}` : ''}${s.notToCut ? ' – NOT TO BE CUT' : ''}` })),
+      .map((s) => ({ id: s.id, sectionKey: s.sectionKey, reserved: !!s.reservedIndentNo, label: `${s.section} ${s.lengthMm} mm × ${s.qty}${s.kind === 'OFFCUT' ? ' (offcut)' : ''}${s.reservedIndentNo ? ` – reserved ${lbl(s.reservedIndentNo)}` : ''}${s.notToCut ? ' – NOT TO BE CUT' : ''}` })),
     unmapped,
   };
 }

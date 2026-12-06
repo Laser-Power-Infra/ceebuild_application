@@ -95,7 +95,9 @@ const RUNNERS: Record<QuestionKey, Run> = {
       orderBy: [{ sectionKey: 'asc' }, { lengthMm: 'desc' }],
       take: 500,
     });
-    const rows = stock.map((s) => [s.section, s.kind === 'FULL' ? 'Full bar' : 'Offcut', s.lengthMm, s.qty, s.location ?? '–', s.notToCut ? `Not to be cut: ${s.notToCut}` : s.reservedIndentNo ? `Reserved ${s.reservedIndentNo}` : 'Free']);
+    const { indentLabeller } = await import('@/modules/orders/server/indentLabel');
+    const lbl = await indentLabeller();
+    const rows = stock.map((s) => [s.section, s.kind === 'FULL' ? 'Full bar' : 'Offcut', s.lengthMm, s.qty, s.location ?? '–', s.notToCut ? `Not to be cut: ${s.notToCut}` : s.reservedIndentNo ? `Reserved ${lbl(s.reservedIndentNo)}` : 'Free']);
     const free = stock.filter((s) => !s.notToCut).reduce((n, s) => n + s.qty, 0);
     return answer('section_stock', rows, ['Section', 'Kind', 'Length mm', 'Nos', 'Location', 'Status'], limit, rows.length ? `${free} bar(s) / piece(s) usable in ${new Set(stock.map((s) => s.sectionKey)).size} section(s).` : 'No stock found.');
   },

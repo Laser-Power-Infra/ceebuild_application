@@ -70,7 +70,7 @@ export async function assignCandidates(stockId: number): Promise<{ row: { id: nu
     if (!n) continue;
     candidates.push({ orderId, poNumber: c.poNumber, client: c.client, openPcs: c.pieces.reduce((t, p) => t + p.open, 0), piecesPerBar: n, scrapPct: Math.round(((s.lengthMm - (usable - rem)) / s.lengthMm) * 1000) / 10, lengths: [...new Set(c.pieces.map((p) => p.len))].sort((a, b) => b - a) });
   }
-  return { row: { id: s.id, section: s.section, lengthMm: s.lengthMm, qty: s.qty, assignedTo: s.reservedIndentNo }, candidates: candidates.sort((a, b) => a.scrapPct - b.scrapPct) };
+  return { row: { id: s.id, section: s.section, lengthMm: s.lengthMm, qty: s.qty, assignedTo: s.reservedIndentNo ? await (await import('@/modules/orders/server/indentLabel')).indentLabel(s.reservedIndentNo) : null }, candidates: candidates.sort((a, b) => a.scrapPct - b.scrapPct) };
 }
 
 /** The factory asks to assign the row (all or some bars) to an order; Puja approves. The row is held meanwhile. */
@@ -85,7 +85,7 @@ export async function requestStockAssign(input: { stockId: number; orderId: numb
     {
       type: 'STOCK_ASSIGN',
       orderId: input.orderId,
-      reason: input.reason?.trim() || `${s.reservedIndentNo ? `Reassign from ${s.reservedIndentNo}:` : 'Free stock'} ${s.section} ${s.lengthMm} mm × ${pcs} proposed for ${c.poNumber}: ${c.piecesPerBar} pcs per bar, scrap ${c.scrapPct} %`,
+      reason: input.reason?.trim() || `${s.reservedIndentNo ? `Reassign from ${await (await import('@/modules/orders/server/indentLabel')).indentLabel(s.reservedIndentNo)}:` : 'Free stock'} ${s.section} ${s.lengthMm} mm × ${pcs} proposed for ${c.poNumber}: ${c.piecesPerBar} pcs per bar, scrap ${c.scrapPct} %`,
       payload: { source: 'STORE_OFFCUT', stockId: s.id, fromIndent: s.reservedIndentNo, pcs, section: s.section, lengthMm: s.lengthMm, poNumber: c.poNumber, piecesPerBar: c.piecesPerBar, scrapPct: c.scrapPct },
     },
     user,

@@ -30,6 +30,8 @@ export interface StoreStockRow {
   note: string | null;
   active: boolean;
   reservedIndentNo: string | null;
+  /** PO no. + party of the reservation (plain words, never the raw code). */
+  reservedLabel: string | null;
   /** Set = never planned / cut, listed "Not to be cut" with this reason. */
   notToCut: string | null;
   /** No mill TC / NABL report on record: "NABL TEST TO BE ARRANGED" (QAP 1.2), not a block. */
@@ -52,6 +54,7 @@ export interface StoreStockList {
 
 /** Register with weights: kg per line, per section and overall, in store and reserved (Puja 28-11). */
 export async function listStoreStock(): Promise<StoreStockList> {
+  const label = await (await import('@/modules/orders/server/indentLabel')).indentLabeller();
   const [rows, masters, jobs] = await Promise.all([
     prisma.rmStoreStock.findMany({ orderBy: [{ active: 'desc' }, { sectionKey: 'asc' }, { lengthMm: 'desc' }] }),
     prisma.sectionMaster.findMany({ select: { sectionKey: true, kgPerM: true } }),
@@ -83,6 +86,7 @@ export async function listStoreStock(): Promise<StoreStockList> {
     note: r.note,
     active: r.active,
     reservedIndentNo: r.reservedIndentNo,
+    reservedLabel: label(r.reservedIndentNo),
     notToCut: r.notToCut,
     nablFlag: nabl.stock.has(r.id),
     updatedByName: r.updatedByName,

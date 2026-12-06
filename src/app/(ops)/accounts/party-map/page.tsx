@@ -13,8 +13,8 @@ export const dynamic = 'force-dynamic';
 // Accounts' decisions are never overwritten by a later auto run. Every change is in edit_logs.
 
 const BACK = '/accounts/party-map';
-const ORDER: MapStatus[] = ['PENDING', 'AUTO_GSTIN', 'AUTO_EXACT', 'CONFIRMED', 'NOT_IN_APP'];
-const TONE: Record<MapStatus, 'amber' | 'green' | 'blue' | 'grey'> = { PENDING: 'amber', AUTO_GSTIN: 'green', AUTO_EXACT: 'green', CONFIRMED: 'blue', NOT_IN_APP: 'grey' };
+const ORDER: MapStatus[] = ['PENDING', 'AUTO_GSTIN', 'AUTO_EXACT', 'AUTO_SIMILAR', 'CONFIRMED', 'NOT_IN_APP'];
+const TONE: Record<MapStatus, 'amber' | 'green' | 'blue' | 'grey'> = { PENDING: 'amber', AUTO_GSTIN: 'green', AUTO_EXACT: 'green', AUTO_SIMILAR: 'green', CONFIRMED: 'blue', NOT_IN_APP: 'grey' };
 const fmt = (d: Date | null) => (d ? d.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '');
 
 export default async function Page({ searchParams }: { searchParams: SP }) {
@@ -42,7 +42,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
       />
       {!v.ready && <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800">Party map table missing – apply migration 20261207210000_tally_party_map on the server (after a DB backup).</div>}
       {v.ready && v.total === 0 && <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">No Tally names checked yet – press &quot;Run auto-link&quot; once Tally data is loaded.</div>}
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-5">
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-6">
         {ORDER.map((s) => (
           <Kpi key={s} label={MAP_STATUS_LABEL[s]} value={v.counts[s] ?? 0} tone={s === 'PENDING' ? (v.counts[s] ? 'amber' : 'green') : undefined} href={link(s)} />
         ))}
@@ -110,7 +110,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
         </datalist>
       )}
       <p className="text-xs text-slate-500">
-        Auto-link never overwrites &quot;Confirmed by Accounts&quot; or &quot;Not an app party&quot;. A typed name must be a party master name, alias or order client – add a new party to the master first. Every link and decision is recorded in the audit trail.
+        Confirming one name also links every waiting name with the same normalised name or GSTIN ("Auto – same as a name Accounts fixed"), now and in later Tally loads. Auto-link never overwrites &quot;Confirmed by Accounts&quot; or &quot;Not an app party&quot;. A typed name must be a party master name, alias or order client – add a new party to the master first. Every link and decision is recorded in the audit trail.
       </p>
     </div>
   );

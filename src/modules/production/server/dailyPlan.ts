@@ -186,7 +186,9 @@ async function barStock(db: Db, keys: string[], excludePlanId: number | null = n
     } else list.push({ lengthMm: len, nos, onPlans: 0, available: 0, source });
     out.set(k, list);
   };
-  for (const s of stock) add(s.sectionKey, s.lengthMm, s.qty, s.kind === 'OFFCUT' ? 'offcut' : s.reservedIndentNo ? `old stock (reserved ${s.reservedIndentNo})` : 'old stock');
+  const { indentLabeller } = await import('@/modules/orders/server/indentLabel');
+  const lbl = await indentLabeller();
+  for (const s of stock) add(s.sectionKey, s.lengthMm, s.qty, s.kind === 'OFFCUT' ? 'offcut' : s.reservedIndentNo ? `old stock (reserved ${lbl(s.reservedIndentNo)})` : 'old stock');
   for (const l of lots) add(l.sectionKey, l.measuredLengthMm, l.nos, 'reserved new bar');
   for (const [k, list] of out) {
     for (const b of list) {

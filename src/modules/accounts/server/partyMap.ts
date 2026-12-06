@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
-import { autoLink, LINKED, normGstinStrict, resolverOf, type AppParty, type Candidate, type MapStatus, type TallyParty } from '@/lib/finance/partyMap';
+import { autoLink, LINKED, normGstinStrict, resolverOf, sameAsDecided, type AppParty, type Candidate, type DecidedName, type MapStatus, type TallyParty } from '@/lib/finance/partyMap';
 import type { Form } from './common';
 
 // Tally party name -> app party (Puja 06-12-2026, owned by Accounts). Auto run: exact name / same GSTIN link and are
@@ -87,15 +87,22 @@ export async function runPartyAutoLink(who: { userId?: number | null; userName: 
     }),
   ]);
   const byName = new Map(existing.map((r) => [r.tallyName.toUpperCase(), r]));
-  const counts = { names: tally.length, autoExact: 0, autoGstin: 0, pending: 0, kept: 0, changed: 0, added: 0 };
+  const decided: DecidedName[] = existing.filter((r) => r.status === 'CONFIRMED' || r.status === 'NOT_IN_APP').map((r) => ({ tallyName: r.tallyName, tallyGstin: r.tallyGstin, status: r.status as 'CONFIRMED' | 'NOT_IN_APP', partyId: r.partyId, appName: r.appName, by: r.confirmedByName }));
+  const counts = { names: tally.length, autoExact: 0, autoGstin: 0, autoSimilar: 0, pending: 0, kept: 0, changed: 0, added: 0 };
   for (const t of tally) {
     const cur = byName.get(t.name.toUpperCase());
     if (cur && (cur.status === 'CONFIRMED' || cur.status === 'NOT_IN_APP')) {
       counts.kept++;
       continue;
     }
-    const r = autoLink(t, apps);
-    if (r.status === 'AUTO_EXACT') counts.autoExact++;
+    const auto = autoLink(t, apps);
+    // A name Accounts decided for the same party (same normalised name / GSTIN) wins over a still-unclear auto result.
+    const same = auto.status === 'PENDING' ? sameAsDecided(t, decided) : null;
+    const r: { status: MapStatus; app: AppParty | null; why: string; candidates: Candidate[] } = same
+      ? { status: same.status === 'NOT_IN_APP' ? 'NOT_IN_APP' : 'AUTO_SIMILAR', app: same.appName ? { name: same.appName, partyId: same.partyId, gstin: null, source: 'Accounts fix' } : null, why: `Auto – same as "${same.tallyName}" fixed by ${same.by ?? 'Accounts'}`, candidates: auto.candidates }
+      : auto;
+    if (same) counts.autoSimilar++;
+    else if (r.status === 'AUTO_EXACT') counts.autoExact++;
     else if (r.status === 'AUTO_GSTIN') counts.autoGstin++;
     else counts.pending++;
     const data = { tallyGstin: t.gstin, sources: t.sources, partyId: r.app?.partyId ?? null, appName: r.app?.name ?? null, status: r.status, why: r.why, candidates: r.candidates as unknown as Prisma.InputJsonValue, updatedAt: new Date() };
@@ -153,6 +160,21 @@ export async function decidePartyMap(f: Form, user: AuthUser) {
   }
   await prisma.tallyPartyMap.update({ where: { id }, data: { ...data, remarks, confirmedByName: user.name, confirmedAt: new Date(), updatedAt: new Date() } });
   await log(id, 'DECISION', { status: row.status, app: row.appName }, { ...data, remarks }, auditUser(user));
+  // Similar names (same normalised name / GSTIN) still waiting take the same decision at once (Puja 06-12-2026).
+  if (data.status === 'CONFIRMED' || data.status === 'NOT_IN_APP') {
+    const waiting = await prisma.tallyPartyMap.findMany({ where: { status: 'PENDING', id: { not: id } } });
+    const me: DecidedName = { tallyName: row.tallyName, tallyGstin: row.tallyGstin, status: data.status, partyId: data.partyId, appName: data.appName, by: user.name };
+    let n = 0;
+    for (const w of waiting) {
+      if (!sameAsDecided({ name: w.tallyName, gstin: w.tallyGstin }, [me])) continue;
+      const nd = { status: data.status === 'NOT_IN_APP' ? 'NOT_IN_APP' : 'AUTO_SIMILAR', partyId: data.partyId, appName: data.appName, why: `Auto – same as "${row.tallyName}" fixed by ${user.name}`, updatedAt: new Date() };
+      await prisma.tallyPartyMap.update({ where: { id: w.id }, data: nd });
+      await log(w.id, 'AUTO_SIMILAR', { status: w.status }, nd, auditUser(user));
+      n++;
+    }
+    return n;
+  }
+  return 0;
 }
 
 export async function partyMapView(filter: { status?: string | null; q?: string | null } = {}) {
@@ -160,7 +182,7 @@ export async function partyMapView(filter: { status?: string | null; q?: string 
     if (missing(e)) return { ready: false, rows: [] as Awaited<ReturnType<typeof prisma.tallyPartyMap.findMany>> };
     throw e;
   });
-  const counts: Record<string, number> = { AUTO_EXACT: 0, AUTO_GSTIN: 0, CONFIRMED: 0, PENDING: 0, NOT_IN_APP: 0 };
+  const counts: Record<string, number> = { AUTO_EXACT: 0, AUTO_GSTIN: 0, AUTO_SIMILAR: 0, CONFIRMED: 0, PENDING: 0, NOT_IN_APP: 0 };
   for (const r of rows.rows) counts[r.status] = (counts[r.status] ?? 0) + 1;
   const q = (filter.q ?? '').trim().toUpperCase();
   const list = rows.rows.filter((r) => (!filter.status || r.status === filter.status) && (!q || r.tallyName.toUpperCase().includes(q) || (r.appName ?? '').toUpperCase().includes(q)));
