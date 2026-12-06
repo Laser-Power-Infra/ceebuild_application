@@ -7,6 +7,9 @@ import { orderQaFlags } from '@/modules/qa/server/service';
 import { loadOrderFacts } from './facts';
 import { getSatyaSettings, vehicleLoads } from './settings';
 
+const inspectionContactMobile = async () =>
+  ((await prisma.inspectionSettings.findUnique({ where: { id: 1 }, select: { contactMobile: true } }).catch(() => null))?.contactMobile ?? '').trim();
+
 /**
  * Inspection trigger (spec 7A): for every vehicle load ready and not yet offered, a notice to Arpan
  * (LCC orders: Puja only) to arrange the inspection, logged in the order's execution plan
@@ -43,7 +46,8 @@ export async function runInspectionTriggers(by: string | null = null): Promise<{
     let status: string = d.status;
     let reason = d.reason;
     if (status === 'SENT') {
-      const mobile = d.recipient === 'Puja' ? s.pujaMobile : s.noticeMobile;
+      // Arpan's notice mobile falls back to the inspection contact mobile (Planning settings › Inspection calls).
+      const mobile = d.recipient === 'Puja' ? s.pujaMobile : s.noticeMobile || (await inspectionContactMobile());
       if (!mobile) {
         status = 'WOULD_SEND';
         reason = `${d.recipient}'s mobile not set (pending input) – logged only`;

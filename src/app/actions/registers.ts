@@ -62,7 +62,11 @@ export async function updateSecurityStatusAction(id: unknown, status: unknown) {
 export async function galvReadyAction() {
   return read(async () => {
     const { galvReady } = await import('@/modules/registers/server/galvReady');
-    return galvReady();
+    const { galvaniserList } = await import('@/modules/vendor/server/galvOptions');
+    const { currentRole } = await import('@/lib/useCanEdit');
+    const [d, vendors] = await Promise.all([galvReady(), currentRole().then((r) => galvaniserList(r))]);
+    // Fix 20: OUT only to galvanisers with a GI master contract (Admin also "other"); IN from any galvaniser.
+    return { ...d, vendors, vendorsIn: d.vendors };
   });
 }
 export async function saveGalvEntriesAction(input: unknown) {

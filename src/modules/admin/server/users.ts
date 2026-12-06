@@ -9,6 +9,7 @@ import { emailList } from '@/lib/admin/vault';
 import { d10, isoDate, logEdit, str } from '@/modules/registers/server/parse';
 import { getSettings } from './settings';
 import { ownerMatches, pickReassignee } from '@/lib/admin/people';
+import { userDuplicateFlags } from '@/lib/admin/userDupes';
 
 // Users / roles (spec 7C "users / roles / access", 7D "individual logins, role-based access, 2-step for
 // admins and accountant, same-day exit removal"; admin-exempt users for the auto logout).
@@ -17,12 +18,15 @@ export async function listUsers() {
   const [users, sec, people, exemptPeople, s] = await Promise.all([
     prisma.user.findMany({ orderBy: [{ isActive: 'desc' }, { name: 'asc' }] }),
     prisma.userSecurity.findMany().catch(() => []),
-    prisma.person.findMany({ where: { deletedAt: null, userId: { not: null } }, select: { id: true, userId: true, name: true } }).catch(() => []),
+    prisma.person.findMany({ where: { deletedAt: null, userId: { not: null } }, select: { id: true, userId: true, name: true, mobile: true } }).catch(() => []),
     prisma.adminExemptPerson.findMany({ orderBy: { id: 'asc' } }).catch(() => []),
     getSettings(),
   ]);
   const S = new Map(sec.map((x) => [x.userId, x]));
   const P = new Map(people.map((p) => [p.userId!, p]));
+  // Fix 29 (06-12-2026): duplicate / demo logins flagged for the Admin's "Deactivate".
+  const dup = userDuplicateFlags(users.map((u) => ({ id: u.id, name: u.name, username: u.username, email: u.email, mobile: P.get(u.id)?.mobile ?? null, isActive: u.isActive, lastLoginAt: u.lastLoginAt?.toISOString() ?? null })));
+  const nameOf = new Map(users.map((u) => [u.id, u.name]));
   return {
     twoStepEnforced: s.TWO_STEP_ENFORCED === 'true',
     users: users.map((u) => ({
@@ -42,6 +46,7 @@ export async function listUsers() {
       totpEnabled: S.get(u.id)?.totpEnabled ?? false,
       twoStepRequired: S.get(u.id)?.twoStepRequired ?? false,
       personId: P.get(u.id)?.id ?? null,
+      duplicate: dup.has(u.id) ? { ...dup.get(u.id)!, sameAsNames: dup.get(u.id)!.sameAs.map((id) => `${nameOf.get(id) ?? '?'} (#${id})`) } : null,
     })),
     exemptPeople: exemptPeople.map((p) => ({ id: p.id, name: p.name, userId: p.userId, status: p.status, remarks: p.remarks })),
   };
@@ -102,6 +107,26 @@ export async function resetTwoStep(id: number, actor: AuthUser) {
     await tx.userSecurity.upsert({ where: { userId: id }, create: { userId: id }, update: { totpEnabled: false, totpSecretEnc: null, totpEnabledAt: null } });
     await logEdit(tx, actor, 'user_security', id, 'totp', 'enabled', 'reset by admin');
   });
+}
+
+/**
+ * Deactivate a duplicate / demo login (fix 29): login disabled at once (open sessions end), never deleted,
+ * logged; "Reactivate" undoes it. Not the own login, not the last active Admin.
+ */
+export async function deactivateDuplicateUser(id: number, reasonIn: unknown, actor: AuthUser) {
+  const u = await loadUser(id);
+  if (u.id === actor.id) throw new UserError('You cannot deactivate your own login.');
+  if (!u.isActive) throw new UserError('This login is already inactive.');
+  if (isAdminRole(u.role)) {
+    const admins = (await prisma.user.findMany({ where: { isActive: true }, select: { id: true, role: true } })).filter((x) => isAdminRole(x.role) && x.id !== u.id);
+    if (!admins.length) throw new UserError('This is the last active Admin login – not deactivated.');
+  }
+  const reason = `Duplicate login – ${str(reasonIn, 200) ?? 'deactivated by Admin'}`;
+  await prisma.$transaction(async (tx) => {
+    await tx.user.update({ where: { id }, data: { isActive: false, exitedAt: new Date(), exitReason: reason, isAdminExempt: false, sessionVersion: { increment: 1 } } });
+    await logEdit(tx, actor, 'users', id, 'is_active', { isActive: true, isAdminExempt: u.isAdminExempt }, { isActive: false, reason });
+  });
+  return { id };
 }
 
 export async function reactivateUser(id: number, actor: AuthUser) {

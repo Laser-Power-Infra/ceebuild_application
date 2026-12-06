@@ -3,7 +3,9 @@
 import { read, write, toId } from '@/lib/actionResult';
 import { ADMIN_ROLES } from '@/lib/auth/server';
 import { rolesWith } from '@/lib/auth/permissions';
-import { assertCan, currentCan } from '@/lib/useCanEdit';
+import { assertCan, currentCan, currentRole } from '@/lib/useCanEdit';
+import { galvaniserOptions } from '@/modules/vendor/server/galvOptions';
+import { dismissMergePair, mergeVendors, undoVendorMerge, vendorMergeOverview, vendorMergePreview } from '@/modules/vendor/server/merge';
 import { addAlias, addComplianceDoc, attachComplianceFile, addRateContract, addWorker, getVendor, setWorkerActive, listOrderNotices, listVendors, saveVendor, vendorOptions } from '@/modules/vendor/server/master';
 import { checkReceiptAndNotify, setNoticeOutcome } from '@/modules/vendor/server/notices';
 import { notifySettingsView, updateNotifySettings } from '@/modules/vendor/server/settings';
@@ -30,6 +32,36 @@ export async function vendorOptionsAction(types?: unknown) {
     await assertCan('vendors.view');
     return vendorOptions(Array.isArray(types) ? types.map(String) : undefined);
   });
+}
+/** Galvaniser picker (fix 20): galvanisers with a GI master contract (zinc % / rate shown); Admin also "other". */
+export async function galvaniserOptionsAction() {
+  return read(async () => {
+    await assertCan('vendors.view');
+    return galvaniserOptions(await currentRole());
+  });
+}
+
+// ---- vendor clean-up (fix 20): merge candidates, preview, merge / undo, "not the same firm" (Admin)
+export async function vendorMergeOverviewAction() {
+  return read(async () => {
+    await assertCan('vendors.edit');
+    return vendorMergeOverview();
+  });
+}
+export async function vendorMergePreviewAction(keepId: unknown, mergedId: unknown) {
+  return read(async () => {
+    await assertCan('vendors.edit');
+    return vendorMergePreview(toId(keepId, 'vendor'), toId(mergedId, 'vendor'));
+  });
+}
+export async function mergeVendorsAction(keepId: unknown, mergedId: unknown, reason: unknown) {
+  return write((user) => mergeVendors(toId(keepId, 'vendor'), toId(mergedId, 'vendor'), reason, user), { roles: ADMIN_ROLES });
+}
+export async function undoVendorMergeAction(mergeId: unknown) {
+  return write((user) => undoVendorMerge(toId(mergeId, 'merge'), user), { roles: ADMIN_ROLES });
+}
+export async function dismissVendorPairAction(aId: unknown, bId: unknown, reason: unknown) {
+  return write((user) => dismissMergePair(toId(aId, 'vendor'), toId(bId, 'vendor'), reason, user), { roles: ADMIN_ROLES });
 }
 export async function saveVendorAction(id: unknown, input: unknown) {
   return write((user) => saveVendor(id === null || id === undefined || id === '' ? null : toId(id, 'vendor'), obj(input), user), { roles: ADMIN_ROLES });

@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import { listVendorsAction, notifySettingsAction, updateNotifySettingsAction } from '@/app/actions/vendors';
 import { Badge, Card } from '@/modules/rm/ui/parts';
 import type { NotifySettingsView } from '../server/settings';
+import { VendorMergeCard } from './VendorMergeCard';
 import { VENDOR_TYPES, VENDOR_TYPE_LABEL, type VendorRow, type VendorType } from '../types';
 
 /** Vendor master list (Admin edits; Production read-only without rates / debit values). */
@@ -24,12 +25,13 @@ export function VendorsPage({ role, money }: { role: string; money: boolean }) {
   useEffect(() => {
     void listVendorsAction().then((r) => (r.success ? setRows(r.data) : setError(r.error)));
   }, []);
-  const tileRows = useMemo(() => (rows ?? []).filter((r) => (!type ? true : type === 'ON_HOLD' ? r.vendorStatus === 'ON_HOLD' : r.vendorTypes.includes(type))), [rows, type]);
+  const reload = () => void listVendorsAction().then((r) => (r.success ? setRows(r.data) : setError(r.error)));
+  const tileRows = useMemo(() => (rows ?? []).filter((r) => (!type ? true : type === 'ON_HOLD' ? r.vendorStatus === 'ON_HOLD' : type === 'MISSING' ? r.gaps.length > 0 : r.vendorTypes.includes(type))), [rows, type]);
   const shown = useMemo(() => {
     const s = q.trim().toUpperCase();
     return tileRows.filter((r) => !s || r.name.toUpperCase().includes(s) || (r.vendorCode ?? '').includes(s) || r.aliases.some((a) => a.toUpperCase().includes(s)) || (r.gstNo ?? '').includes(s));
   }, [tileRows, q]);
-  const typeLabel = type === 'ON_HOLD' ? 'On hold' : (VENDOR_TYPE_LABEL[type as VendorType] ?? type);
+  const typeLabel = type === 'ON_HOLD' ? 'On hold' : type === 'MISSING' ? 'Missing mobile / WhatsApp / GSTIN' : (VENDOR_TYPE_LABEL[type as VendorType] ?? type);
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-3">
@@ -51,6 +53,7 @@ export function VendorsPage({ role, money }: { role: string; money: boolean }) {
             <Kpi key={t} label={VENDOR_TYPE_LABEL[t]} value={fmtNum(rows.filter((r) => r.vendorTypes.includes(t)).length, 0)} active={type === t} onClick={() => setType(type === t ? '' : t)} />
           ))}
           <Kpi label="On hold" value={fmtNum(rows.filter((r) => r.vendorStatus === 'ON_HOLD').length, 0)} tone="amber" active={type === 'ON_HOLD'} onClick={() => setType(type === 'ON_HOLD' ? '' : 'ON_HOLD')} />
+          <Kpi label="Missing mobile / WhatsApp / GSTIN" value={fmtNum(rows.filter((r) => r.gaps.length > 0).length, 0)} tone="red" active={type === 'MISSING'} onClick={() => setType(type === 'MISSING' ? '' : 'MISSING')} />
         </div>
       )}
       {rows && type && <TileFilterHead tile={typeLabel} n={tileRows.length} noun={['vendor', 'vendors']} filter="vendor master" whyZero={`no vendor in the master is ${typeLabel}.`} onClear={() => setType('')} />}
@@ -63,7 +66,7 @@ export function VendorsPage({ role, money }: { role: string; money: boolean }) {
             <table className="min-w-full text-xs">
               <thead>
                 <tr className="text-left text-slate-500">
-                  {['Code', 'Vendor', 'Type', 'Status', 'GSTIN', 'State', 'Mobile / WhatsApp', 'Quality e-mail', 'Supplies', 'Receipts', 'Discrepancy %', 'Lots rejected', 'Avg delay (d)', ...(money ? ['Debit Rs'] : []), 'Response (h)', 'Score', 'Old spellings'].map((h) => (
+                  {['Code', 'Vendor', 'Type', 'Status', 'To fill in', 'GSTIN', 'State', 'Mobile / WhatsApp', 'Quality e-mail', 'Supplies', 'Receipts', 'Discrepancy %', 'Lots rejected', 'Avg delay (d)', ...(money ? ['Debit Rs'] : []), 'Response (h)', 'Score', 'Old spellings'].map((h) => (
                     <th key={h} className="whitespace-nowrap px-2 py-1 font-semibold">{h}</th>
                   ))}
                 </tr>
@@ -77,6 +80,15 @@ export function VendorsPage({ role, money }: { role: string; money: boolean }) {
                     </td>
                     <td className="px-2 py-1">{r.vendorTypes.map((t) => VENDOR_TYPE_LABEL[t as VendorType] ?? t).join(', ')}</td>
                     <td className="px-2 py-1">{r.vendorStatus === 'ON_HOLD' ? <Badge tone="amber">On hold</Badge> : <Badge tone="green">Active</Badge>}</td>
+                    <td className="whitespace-nowrap px-2 py-1">
+                      {r.gaps.length ? (
+                        <Link className="text-rose-700 underline" href={`/admin/vendors/${r.id}`} title="Open the vendor to fill these in">
+                          Missing {r.gaps.join(', ')}
+                        </Link>
+                      ) : (
+                        <span className="text-emerald-700">complete</span>
+                      )}
+                    </td>
                     <td className="px-2 py-1 font-mono">{r.gstNo ?? '–'}</td>
                     <td className="px-2 py-1">{r.state ?? '–'}</td>
                     <td className="px-2 py-1">{[r.mobile, r.whatsapp && r.whatsapp !== r.mobile ? `WA ${r.whatsapp}` : null].filter(Boolean).join(' / ') || '–'}</td>
@@ -98,6 +110,7 @@ export function VendorsPage({ role, money }: { role: string; money: boolean }) {
         )}
         <p className="mt-2 text-[11px] text-slate-500">Score (0–100, auto): receipts with discrepancy, lots rejected, delay vs delivery schedule and response time to discrepancy notices; weights in the notification settings.</p>
       </Card>
+      {isAdmin && <VendorMergeCard onChanged={reload} />}
       {isAdmin && <NotifySettingsCard />}
     </div>
   );

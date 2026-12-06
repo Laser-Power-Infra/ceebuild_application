@@ -16,7 +16,7 @@ const obj = (v: unknown) => (v && typeof v === 'object' ? (v as Record<string, u
 const SHOP = { roles: rolesWith('production.edit') };
 
 export async function stagePlanAction(stage: unknown, orderId: unknown) {
-  return read(() => stagePlanData(stage, Number(orderId) > 0 ? Number(orderId) : null));
+  return read(async () => stagePlanData(stage, Number(orderId) > 0 ? Number(orderId) : null, await currentRole()));
 }
 export async function createStageCardAction(input: unknown) {
   return write((user) => createStageCard(obj(input), user), SHOP);

@@ -2,7 +2,8 @@
 
 import { read, write, toId } from '@/lib/actionResult';
 import { can, rolesWith } from '@/lib/auth/permissions';
-import { assertCan, currentCan } from '@/lib/useCanEdit';
+import { assertCan, currentCan, currentRole } from '@/lib/useCanEdit';
+import { galvaniserList } from '@/modules/vendor/server/galvOptions';
 import { addLotLink, addZincIssue, deleteLotLink, deleteZincIssue, galvOverview, proposeLotSplit, setLotZincPct } from '@/modules/registers/server/galvLots';
 
 // Galvanising lots + zinc issued (Puja / Satya 01-12-2026). View: registers.view (rates with money.view);
@@ -11,7 +12,9 @@ import { addLotLink, addZincIssue, deleteLotLink, deleteZincIssue, galvOverview,
 export async function galvOverviewAction() {
   return read(async () => {
     await assertCan('registers.view');
-    return galvOverview(await currentCan('money.view'));
+    const [ov, galvanisers] = await Promise.all([galvOverview(await currentCan('money.view')), currentRole().then((r) => galvaniserList(r))]);
+    // Fix 20: the zinc-issue dropdown lists galvanisers with a GI master contract (Admin also "other").
+    return { ...ov, galvanisers };
   });
 }
 export async function proposeLotSplitAction(inId: unknown) {

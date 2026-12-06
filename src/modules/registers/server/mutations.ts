@@ -10,6 +10,7 @@ import { getPlanSettings } from '@/modules/settings/server';
 import { assertDispatchCleared, assertGalvReleased } from '@/modules/qap/server/guard';
 import { assertLcDispatchOk } from '@/modules/accounts/server/lcbgGate';
 import { requireVendor } from '@/modules/vendor/server/master';
+import { assertGalvaniserAllowed } from '@/modules/vendor/server/galvOptions';
 import { COLLECTION_MODES, SECURITY_KINDS, SECURITY_STATUSES, type RegisterKey } from '../columns';
 import { dupMessage, normNo, normSql } from '@/lib/dedupe';
 
@@ -100,15 +101,20 @@ async function addGalv(tx: Tx, orderId: number, i: Input, user: AuthUser) {
   }
   // Vendor master (Puja 01-12-2026): the galvaniser / job worker is picked from the master, never typed.
   const vendor = await requireVendor(tx, i.vendorId, ['GALVANISER', 'JOB_WORKER'], 'Galvaniser');
+  // Fix 20 (06-12-2026): material goes OUT only to a galvaniser with a GI master rate contract (Admin: any);
+  // the lot takes the contract zinc % when the contract has one.
+  const challanDate = reqDate(i.date, 'Date');
+  const contract = direction === 'OUT' ? await assertGalvaniserAllowed(vendor.id, user.role, challanDate.toISOString().slice(0, 10), tx) : null;
   await refuseDup(tx, sql`SELECT id FROM galv_challans WHERE ${N('challan_no')} = ${normNo(String(i.challanNo ?? ''))} AND direction = ${direction} AND (order_id = ${orderId} OR vendor_id = ${vendor.id})`, `Galvanising ${direction} challan ${String(i.challanNo ?? '')}`);
   return tx.galvChallan.create({
     data: {
       orderId,
       challanNo: reqStr(i.challanNo, 'Challan no'),
       direction,
-      challanDate: reqDate(i.date, 'Date'),
+      challanDate,
       jobWorker: vendor.name,
       vendorId: vendor.id,
+      ...(contract?.zincPct != null ? { contractZincPct: contract.zincPct } : {}),
       blackWtKg: optNum(i.blackWtKg, 'Black wt'),
       galvWtKg: optNum(i.galvWtKg, 'Galv wt'),
       remarks: str(i.remarks, 1000),

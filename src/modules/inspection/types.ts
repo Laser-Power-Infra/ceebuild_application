@@ -8,6 +8,8 @@ export type { CheckItem, MarkReadiness };
 export interface InspectionSettingsValues {
   contactPerson: string | null;
   contactMobile: string | null;
+  /** Puja's mobile for LCC notices (satya_settings PUJA_NOTICE_MOBILE, used by the inspection trigger) – fix 21. */
+  lccNoticeMobile: string | null;
   place: string;
   lastCallNo: number;
   lastCallFy: string | null;

@@ -11,6 +11,7 @@ import { dayReport, generateCards, planOptions, savePlan, saveEntry, setOperatio
 import { addRegisterEntry } from '@/modules/registers/server/mutations';
 import { getFabReleases } from '@/modules/qa/server/phase2';
 import { rateContractOn, vendorOptions } from '@/modules/vendor/server/master';
+import { galvaniserList } from '@/modules/vendor/server/galvOptions';
 import { loadOrderFacts, type OrderFacts } from './facts';
 import { getSatyaSettings } from './settings';
 import { computeOpenStock } from './openStock';
@@ -240,7 +241,7 @@ async function attentionList(): Promise<AttentionItem[]> {
   return out;
 }
 
-export async function stagePlanData(stageIn: unknown, orderId: number | null): Promise<StagePlanData> {
+export async function stagePlanData(stageIn: unknown, orderId: number | null, role = ''): Promise<StagePlanData> {
   if (!isPipelineStage(stageIn) || stageIn === 'READY') throw new UserError('Choose a stage to plan.');
   const stage = stageIn;
   const [items, mrows, all, contractors, galvanisers, operators] = await Promise.all([
@@ -248,7 +249,8 @@ export async function stagePlanData(stageIn: unknown, orderId: number | null): P
     machineRows(),
     prisma.machine.findMany({ where: { active: true }, orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }] }),
     vendorOptions(['FAB_CONTRACTOR', 'JOB_WORKER']).catch(() => []),
-    vendorOptions(['GALVANISER', 'JOB_WORKER']).catch(() => []),
+    // Fix 20: galvanisers with a GI master contract only (Admin also "other").
+    galvaniserList(role).catch(() => []),
     prisma.$queryRaw<{ name: string }[]>(sql`SELECT DISTINCT operator_name AS name FROM (SELECT operator_name FROM production_entry WHERE operator_name IS NOT NULL ORDER BY entered_at DESC LIMIT 500) x UNION SELECT name FROM contractor_workers WHERE active`).catch(() => []),
   ]);
   const mBy = new Map(mrows.map((m) => [m.machineId, m]));

@@ -11,6 +11,8 @@
 // The JSON with the exact Tally paths was not available, so the column names below are the usual
 // Tally export headers plus common spellings; unknown headers stay in `raw`.
 
+import { pickEwayDate, pickEwayNo } from './ewayField';
+
 export const TALLY_FROM_DATE = '2025-04-01';
 
 export type ColType = 'text' | 'num' | 'date' | 'int';
@@ -35,6 +37,8 @@ export interface ReportDef {
   keys?: string[];
   /** SNAPSHOT / MASTER: a row is rewritten only when one of these differs (default: every non-key column). */
   changeCols?: string[];
+  /** VOUCHER: a row is also rewritten (same ALTERID) when one of these was empty and the new load has a value. */
+  fillCols?: string[];
   /** Puja's report no. in Ceebuild_Tally_Reports_Required_01-12-2026.json (the app's own codes T01 / T05 / T06 differ). */
   spec: string;
   /** Table of the Tally sync tool (ceebuild_tally.db) this report is loaded from. */
@@ -461,11 +465,13 @@ export const TALLY_REPORTS: Record<string, ReportDef> = {
     table: 'tl_eway',
     label: 'E-way bills / e-invoices',
     kind: 'VOUCHER',
+    fillCols: ['eway_bill_no', 'eway_bill_date'],
     cols: [
       ...VOUCHER_HEAD,
       c('party_name', 'text', ['party', 'buyer', 'buyer ledger']),
-      c('eway_bill_no', 'text', ['e-way bill no', 'eway bill no']),
-      c('eway_bill_date', 'date', ['e-way bill date']),
+      // Fix 15 (06-12-2026): every name Tally / n8n uses; nested UDF / EWAYBILLDETAILS blocks via pickEwayNo below.
+      c('eway_bill_no', 'text', ['e-way bill no', 'eway bill no', 'e-way bill number', 'ewaybillnumber', 'eway bill num', 'ewb no', 'ewb number', 'e-way no', 'eway no']),
+      c('eway_bill_date', 'date', ['e-way bill date', 'ewb date']),
       c('vehicle_no', 'text', ['vehicle', 'vehicle no']),
       c('transporter', 'text', []),
       c('distance_km', 'num', ['distance']),
@@ -603,6 +609,9 @@ export function mapTallyRow(code: string, input: Record<string, unknown>, opts: 
     }
     row[col.col] = out;
   }
+  // E-way bill no. nested in a UDF / EWAYBILLDETAILS block or under another name (fix 15).
+  if ('eway_bill_no' in row && !row.eway_bill_no) row.eway_bill_no = pickEwayNo(input);
+  if ('eway_bill_date' in row && !row.eway_bill_date) row.eway_bill_date = parseDate(pickEwayDate(input));
   if (def.kind === 'SNAPSHOT' && !row.as_on_date) row.as_on_date = opts.asOnDate ?? null;
   for (const col of def.cols) if (col.required && (row[col.col] === null || row[col.col] === undefined)) return { ok: false, error: `${col.col} is missing.` };
   // Snapshot / master keys are NOT NULL: an empty text key part (e.g. no godown) is stored as '' so a reload matches it.
@@ -668,7 +677,15 @@ export function parseTallyXml(xml: string): Record<string, unknown>[] {
     const body = vm[2];
     let head = body;
     for (const t of LIST_TAGS) head = strip(head, t);
+    // E-way bill block (EWAYBILLDETAILS.LIST: BILLNUMBER / BILLDATE): read apart so its DATE never replaces the voucher date.
+    const ewb = /<EWAYBILLDETAILS\.LIST(?:\s[^>]*)?>([\s\S]*?)<\/EWAYBILLDETAILS\.LIST>/.exec(head);
+    head = strip(head, 'EWAYBILLDETAILS\\.LIST');
     const vf = simple(head);
+    if (ewb) {
+      const e = simple(ewb[1]);
+      if (!vf.EWAYBILLNO && e.BILLNUMBER) vf.EWAYBILLNO = e.BILLNUMBER;
+      if (!vf.EWAYBILLDATE && (e.BILLDATE ?? e.DATE)) vf.EWAYBILLDATE = e.BILLDATE ?? e.DATE;
+    }
     const attrs = vm[1] ?? '';
     const vt = /VCHTYPE="([^"]*)"/.exec(attrs);
     if (vt && !vf.VOUCHERTYPENAME) vf.VOUCHERTYPENAME = decode(vt[1]);

@@ -15,6 +15,7 @@ export function InspectionSettingsForm({ initial, role }: { initial: InspectionS
   const [d, setD] = useState({
     contactPerson: initial.contactPerson ?? '',
     contactMobile: initial.contactMobile ?? '',
+    lccNoticeMobile: initial.lccNoticeMobile ?? '',
     place: initial.place,
     lastCallNo: String(initial.lastCallNo),
     lastCallFy: initial.lastCallFy ?? '',
@@ -50,7 +51,8 @@ export function InspectionSettingsForm({ initial, role }: { initial: InspectionS
       </div>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {field('contactPerson', 'Contact person', 'Named in the call letter (place of inspection).')}
-        {field('contactMobile', 'Contact mobile', 'Shown next to the contact person.')}
+        {field('contactMobile', 'Contact mobile', 'Shown next to the contact person. Inspection notices (20 MT ready) go here when no own notice mobile is set.')}
+        {field('lccNoticeMobile', "Puja's mobile (LCC notices)", 'LCC orders: the inspection notice goes to Puja only, on this WhatsApp number. Blank = logged only.')}
         {field('defaultLeadDays', 'Default lead days', 'Used when the order has no lead days of its own.', 'number')}
         {field('lastCallNo', 'Last CCPL running no used', 'The next approved call takes this + 1 (restarts at 1 in a new FY).', 'number')}
         {field('lastCallFy', 'FY of that number', 'e.g. 2026-27')}

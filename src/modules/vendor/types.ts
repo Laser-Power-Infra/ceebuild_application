@@ -39,6 +39,8 @@ export interface VendorRow {
   emailQuality: string | null;
   itemsSupplied: string | null;
   aliases: string[];
+  /** Missing mobile / WhatsApp / GSTIN (fix 20) – for the team to fill in. */
+  gaps: string[];
   perf: VendorPerf;
 }
 
@@ -110,6 +112,12 @@ export interface VendorOption {
   status: string;
   score: number | null;
   aliases: string[];
+  /** Galvaniser pickers (fix 20): "zinc 12 % · Rs 9.5/kg" from the GI master contract. */
+  contract?: string | null;
+  /** Contract zinc % when every contract line agrees. */
+  contractZincPct?: number | null;
+  /** Admin-only fallback: no galvanising rate contract. */
+  other?: boolean;
 }
 
 export interface NoticeView {

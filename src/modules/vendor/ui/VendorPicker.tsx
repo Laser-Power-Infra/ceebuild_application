@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { fieldCls } from '@/components/Modal';
-import { vendorOptionsAction } from '@/app/actions/vendors';
+import { galvaniserOptionsAction, vendorOptionsAction } from '@/app/actions/vendors';
 import type { VendorOption } from '../types';
 
 /**
@@ -17,7 +17,10 @@ export function VendorPicker({
   types,
   required,
   hint,
+  galv,
 }: {
+  /** Galvanising entries (fix 20): only galvanisers with a GI master contract; Admin also "other". */
+  galv?: boolean;
   id: string;
   value: number | null;
   onChange: (id: number | null, v: VendorOption | null) => void;
@@ -30,8 +33,8 @@ export function VendorPicker({
   const [q, setQ] = useState('');
   const typesKey = (types ?? []).join(',');
   useEffect(() => {
-    void vendorOptionsAction(typesKey ? typesKey.split(',') : undefined).then((r) => setOpts(r.success ? r.data : []));
-  }, [typesKey]);
+    void (galv ? galvaniserOptionsAction() : vendorOptionsAction(typesKey ? typesKey.split(',') : undefined)).then((r) => setOpts(r.success ? r.data : []));
+  }, [typesKey, galv]);
   useEffect(() => {
     if (!opts || value || !hint) return;
     const h = hint.trim().toUpperCase();
@@ -57,15 +60,26 @@ export function VendorPicker({
           onChange(v?.id ?? null, v);
         }}
       >
-        <option value="">{opts.length ? 'Choose vendor…' : 'No vendor of this type in the master'}</option>
-        {shown.map((o) => (
+        <option value="">{opts.length ? 'Choose vendor…' : galv ? 'No galvaniser with a GI master rate contract' : 'No vendor of this type in the master'}</option>
+        {shown.filter((o) => !o.other).map((o) => (
           <option key={o.id} value={o.id}>
             {o.code} · {o.name}
             {o.status === 'ON_HOLD' ? ' (ON HOLD)' : ''}
+            {o.contract ? ` · ${o.contract}` : ''}
             {o.score !== null ? ` – score ${o.score}` : ''}
           </option>
         ))}
+        {shown.some((o) => o.other) && (
+          <optgroup label="Other – no GI contract (Admin only)">
+            {shown.filter((o) => o.other).map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.code} · {o.name} (other)
+              </option>
+            ))}
+          </optgroup>
+        )}
       </select>
+      {galv && value !== null && opts.find((o) => o.id === value)?.contract && <p className="text-[11px] text-slate-500">GI master contract: {opts.find((o) => o.id === value)!.contract}</p>}
     </div>
   );
 }
