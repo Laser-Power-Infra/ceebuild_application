@@ -2,6 +2,7 @@
 // list (Excel / CSV rows) -> lots; kg of a Tally qty; month buckets. The mass balance and bill check rules live in
 // ./readyStock.ts.
 import { sectionSig } from './reconcile';
+import { genericFamily } from '@/lib/fix/genericSteel';
 
 export interface ReadyListLot {
   markNo: string;
@@ -91,10 +92,14 @@ export function kgOfQty(qty: number | null | undefined, uom: string | null | und
   return null;
 }
 
-/** A Tally item is steel raw material when its name carries a section family + size. */
+/**
+ * A Tally item is steel raw material when its name carries a section family + size, or when it is a generic steel
+ * item with a family and no size ("MS FLAT", "MS Angle" – Puja 06-12-2026: category "Steel / RM – Flat", counted as
+ * steel bought and stock; the size comes per voucher from the GRN).
+ */
 export const isRmItem = (name: string | null | undefined) => {
   const s = sectionSig(name);
-  return !!s.family && s.dims.length > 0;
+  return (!!s.family && s.dims.length > 0) || !!genericFamily(name);
 };
 
 export const monthOf = (ymd: string) => ymd.slice(0, 7);

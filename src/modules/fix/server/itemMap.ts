@@ -8,6 +8,7 @@ import { accountsAiJson } from '@/lib/accounts/ai';
 import { geminiConfigured } from '@/lib/gemini';
 import { itemKey, ruleSectionMatch, type SectionOpt } from '@/lib/fix/itemMatch';
 import { isRmItem } from '@/lib/finance/takeover';
+import { categoryLabel, genericFamily } from '@/lib/fix/genericSteel';
 import { FIX_MIGRATION_TEXT, fixTableMissing } from './records';
 
 // Tally item name -> section (Puja 06-12-2026): saved once from a Fix, applies to every voucher with that item name and
@@ -40,6 +41,8 @@ export const rmItemTest = cache(async () => {
   const look = await itemMapLookup();
   return (name: string | null | undefined) => {
     const h = look(name);
+    // Generic steel item ("MS FLAT"): category only – steel unless saved as not steel (Puja 06-12-2026).
+    if (genericFamily(name)) return !h?.notSteel;
     if (h) return !h.notSteel && !!h.sectionKey;
     return isRmItem(name);
   };
@@ -77,6 +80,8 @@ export async function suggestSection(itemName: string): Promise<{ sectionKey: st
 export async function saveItemMap(o: { itemName: string; sectionKey: string | null; notSteel: boolean; how: string }, user: AuthUser) {
   const name = o.itemName.trim();
   if (!name) throw new UserError('Item name missing.');
+  if (!o.notSteel && genericFamily(o.itemName))
+    throw new UserError(`"${o.itemName}" has no size: it maps to the category ${categoryLabel(genericFamily(o.itemName)!)} only. The size is taken per voucher from the GRN (Fix screen of the voucher).`);
   if (!o.notSteel) {
     if (!o.sectionKey) throw new UserError('Choose the section.');
     const s = await prisma.sectionMaster.findUnique({ where: { sectionKey: o.sectionKey }, select: { sectionKey: true } });

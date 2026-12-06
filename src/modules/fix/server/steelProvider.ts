@@ -11,6 +11,7 @@ import { partyResolver } from '@/modules/accounts/server/partyMap';
 import { fixStates, saveFix } from './records';
 import { saveItemMap, sectionOptions, suggestSection } from './itemMap';
 import { copyTargetOf } from '@/lib/registers/copyTarget';
+import { categoryLabel, genericFamily } from '@/lib/fix/genericSteel';
 import type { FixInput, FixProvider } from './types';
 
 // Fix screen for the steel stock gaps a–e (Puja 06-12-2026, Accounts > Tally entries & gaps / Management Review).
@@ -97,7 +98,9 @@ async function load(rowKey: string): Promise<FixModel | null> {
     const p = await prisma.tlPurchase.findUnique({ where: { id }, select: { itemName: true, ledgerName: true, qty: true, uom: true, rate: true, supplierInvoiceNo: true } }).catch(() => null);
     const item = p?.itemName ?? p?.ledgerName ?? null;
     if (p) base.facts.push({ label: 'Tally item', value: item ?? 'not given' }, { label: 'Tally qty / rate', value: `${p.qty ?? '?'} ${p.uom ?? ''} @ ${p.rate ?? '?'}` });
-    if (/map the item/.test(line.note) && item) {
+    // A generic item ("MS FLAT") is never mapped to one size: it is category-only and counts as steel (Puja 06-12-2026).
+    if (item && genericFamily(item)) base.facts.push({ label: 'Category (auto)', value: `${categoryLabel(genericFamily(item)!)} – size per voucher from the GRN` });
+    if (/map the item/.test(line.note) && item && !genericFamily(item)) {
       const [opts, sug] = await Promise.all([sectionOptions(), suggestSection(item)]);
       const order = sug.sectionKey ? [sug.sectionKey, ...sug.others, ...opts.map((o) => o.sectionKey).filter((k) => k !== sug.sectionKey && !sug.others.includes(k))] : opts.map((o) => o.sectionKey);
       const lab = new Map(opts.map((o) => [o.sectionKey, o.label]));

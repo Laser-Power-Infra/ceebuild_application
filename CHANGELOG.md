@@ -2,6 +2,19 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-06 – Generic Tally steel items = category only (step 1)
+
+- **What changed.** A generic Tally item without a size ("MS FLAT", "MS Angle", "MS Channel", Beam, Plate, Pipe …) is no longer mapped to one size. It maps to its category ("Steel / RM – Flat", shown as "Category (auto)" on the Fix screen). These purchases now count as steel bought (kg / MT) and as Tally steel stock, not as consumables, unless the item is saved as "not steel".
+- **Removed.** Saving a generic item to a single size is refused. The section dropdown is not offered for such items.
+- **Rules.** The size per voucher rules are ready in `src/lib/fix/genericSteel.ts` with tests:
+  1. GRN with the same supplier bill no., split by its lines;
+  2. else a GRN of the same supplier within the PO wait days and kg tolerance;
+  3. else the AD Report gate inward;
+  4. else the indent / our PO ref;
+  5. else "Steel – size pending".
+- **Not built yet.** The per-voucher size screen (AI suggestion, Stores filling the pending sizes) and the before / after totals follow in the next push.
+- **How to test.** Accounts → Tally entries & gaps → steel: "MS FLAT" vouchers no longer show as "item not mapped"; steel bought MT goes up by their kg.
+
 ## 2026-12-06 – PO checks: rejected / draft / revised PO, same project (rule book)
 
 - **What changed.** An order booked automatically from a PO mail is now checked against later mails (Puja 06-12-2026: LCC 42008150 booked from the first copy; a Lanarsy PO rejected but still open). A "PO check" is raised – never applied by itself – when:
