@@ -9,8 +9,12 @@ import { geminiConfigured } from '@/lib/gemini';
 import { TALLY_FROM_DATE } from '@/lib/finance/tally';
 import { kgOfQty } from '@/lib/finance/takeover';
 import { normRef } from '@/lib/finance/profit';
+import { GST_STATE_CODES } from '@/lib/admin/gstin';
 import {
   SM_RULE_LABEL,
+  aliasProblem,
+  hasOrderRef,
+  orderRefKeys,
   aliasKeysToSave,
   buildRefIndex,
   clearBest,
@@ -46,6 +50,8 @@ export const smapRowKey = (guid: string) => `sm:${guid}`;
 const ymd = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : null);
 const AUTO_PREFIX = 'Auto – ';
 const AI_PREFIX = 'AI – ';
+/** Approval queue source of "ref saved on the wrong order" flags. */
+const ALIAS_FLAG_SOURCE = 'salesref';
 
 export type SmState = 'MAPPED' | 'AUTO' | 'NO_ORDER' | 'PENDING';
 export const SM_STATE_LABEL: Record<SmState, string> = { MAPPED: 'Mapped', AUTO: 'Auto-linked', NO_ORDER: 'No order (genuine)', PENDING: 'Pending fix' };
@@ -91,7 +97,7 @@ export async function salesMapDataFresh() {
     prisma.tlSales
       .findMany({
         where: { voucherDate: { gte: new Date(TALLY_FROM_DATE) } },
-        select: { id: true, guid: true, voucherNo: true, voucherDate: true, voucherType: true, partyName: true, orderRef: true, dispatchRef: true, itemName: true, qty: true, uom: true, taxableValue: true },
+        select: { id: true, guid: true, voucherNo: true, voucherDate: true, voucherType: true, partyName: true, partyGstin: true, orderRef: true, dispatchRef: true, itemName: true, qty: true, uom: true, taxableValue: true },
         orderBy: [{ voucherDate: 'asc' }, { id: 'asc' }],
       })
       .catch(() => []),
@@ -108,9 +114,16 @@ export async function salesMapDataFresh() {
     prisma.orderLine.findMany({ select: { orderId: true, itemName: true, ourItemName: true } }).catch(() => []),
     prisma.invoice.findMany({ select: { id: true, orderId: true, invoiceNo: true, invoiceDate: true, wtKg: true } }),
     prisma.dispatch.findMany({ select: { orderId: true, invoiceNo: true, lrNo: true, ewayBillNo: true, dispatchDate: true, wtKg: true } }),
-    prisma.$queryRaw<{ alias_key: string; order_id: number }[]>`SELECT alias_key, order_id FROM order_ref_aliases`.catch(() => null),
+    prisma.$queryRaw<{ id: number; alias_key: string; order_id: number }[]>`SELECT id, alias_key, order_id FROM order_ref_aliases`.catch(() => null),
     prisma.$queryRaw<{ guid: string; reason: string; remark: string | null; by: string | null }[]>`SELECT tl_sales_guid AS guid, reason, remark, set_by_name AS by FROM tally_sale_no_order`.catch(() => null),
   ]);
+  // Refs saved on an order that an Admin confirmed after a "wrong order" flag (Puja 06-12-2026) are followed again.
+  const aliasDecisions = await prisma.approvalQueueItem
+    .findMany({ where: { source: ALIAS_FLAG_SOURCE, refTable: 'order_ref_aliases' }, orderBy: { id: 'asc' }, select: { refId: true, status: true } })
+    .catch(() => []);
+  const aliasStatus = new Map(aliasDecisions.map((d) => [d.refId, d.status]));
+  const aliasIdByKey = new Map((aliases ?? []).map((a) => [a.alias_key, Number(a.id)]));
+  const confirmedAlias = new Set((aliases ?? []).filter((a) => aliasStatus.get(Number(a.id)) === 'APPROVED').map((a) => a.alias_key));
   const migrated = aliases !== null && noOrders !== null;
 
   // Orders with their refs, parties and items.
@@ -134,20 +147,21 @@ export async function salesMapDataFresh() {
   });
   const smOrders: SmOrder[] = olite.map((o) => {
     const lg = lgBy.get(o.id) ?? [];
-    return { id: o.id, po: o.po, refs: lg.flatMap((l) => [l.po_no, l.tally_so_no, ...String(l.po_spellings ?? '').split(/[|;\n]+/)]).filter((x): x is string => !!x && !!x.trim()), parties: o.parties, items: o.items, open: o.open };
+    return { id: o.id, po: o.po, refs: lg.flatMap((l) => [l.po_no, l.tally_so_no, ...String(l.po_spellings ?? '').split(/[|;\n]+/)]).filter((x): x is string => !!x && !!x.trim()), parties: o.parties, items: o.items, open: o.open, state: o.state };
   });
   const orderById = new Map(olite.map((o) => [o.id, o]));
   const docs: SmDoc[] = [
     ...invoices.map((i) => ({ orderId: i.orderId, kind: 'INVOICE' as const, nos: [i.invoiceNo], date: ymd(i.invoiceDate), kg: i.wtKg == null ? null : Number(i.wtKg) })),
     ...dispatches.map((d) => ({ orderId: d.orderId, kind: 'DISPATCH' as const, nos: [d.invoiceNo, d.lrNo, d.ewayBillNo], date: ymd(d.dispatchDate), kg: d.wtKg == null ? null : Number(d.wtKg) })),
   ];
+  const smById = new Map(smOrders.map((o) => [o.id, o]));
   const idx = buildRefIndex(smOrders, (aliases ?? []).map((a) => ({ key: a.alias_key, orderId: Number(a.order_id) })));
   const settings = { days: sNum(acc, 'SALES_MAP_DAYS', 7) ?? 7, qtyTolPct: rs.qtyTolPct };
 
   // Vouchers (one row per Tally voucher; every line of it maps to the same order).
-  const byGuid = new Map<string, { ids: bigint[]; voucherNo: string | null; date: string; voucherType: string | null; party: string | null; orderRef: string | null; dispatchRef: string | null; items: Set<string>; kg: number; kgKnown: boolean; amount: number }>();
+  const byGuid = new Map<string, { ids: bigint[]; voucherNo: string | null; date: string; voucherType: string | null; party: string | null; state: string | null; orderRef: string | null; dispatchRef: string | null; items: Set<string>; kg: number; kgKnown: boolean; amount: number }>();
   for (const s of sales) {
-    const c = byGuid.get(s.guid) ?? { ids: [], voucherNo: s.voucherNo, date: ymd(s.voucherDate)!, voucherType: s.voucherType, party: s.partyName, orderRef: null, dispatchRef: null, items: new Set<string>(), kg: 0, kgKnown: false, amount: 0 };
+    const c = byGuid.get(s.guid) ?? { ids: [], voucherNo: s.voucherNo, date: ymd(s.voucherDate)!, voucherType: s.voucherType, party: s.partyName, state: GST_STATE_CODES[String(s.partyGstin ?? '').trim().slice(0, 2)] ?? null, orderRef: null, dispatchRef: null, items: new Set<string>(), kg: 0, kgKnown: false, amount: 0 };
     c.ids.push(s.id);
     c.orderRef ??= s.orderRef?.trim() || null;
     c.dispatchRef ??= s.dispatchRef?.trim() || null;
@@ -166,7 +180,7 @@ export async function salesMapDataFresh() {
 
   const rows: SmRow[] = [];
   for (const [guid, v] of byGuid) {
-    const sv: SmVoucher = { key: guid, voucherNo: v.voucherNo, date: v.date, voucherType: v.voucherType, party: v.party, orderRef: v.orderRef, dispatchRef: v.dispatchRef, items: [...v.items], kg: v.kgKnown ? v.kg : null };
+    const sv: SmVoucher = { key: guid, voucherNo: v.voucherNo, date: v.date, voucherType: v.voucherType, party: v.party, state: v.state, orderRef: v.orderRef, dispatchRef: v.dispatchRef, items: [...v.items], kg: v.kgKnown ? v.kg : null };
     const base = { key: guid, ids: v.ids.map(String), voucherNo: v.voucherNo, date: v.date, voucherType: v.voucherType, party: v.party, orderRef: v.orderRef, dispatchRef: v.dispatchRef, items: sv.items, kg: sv.kg, amount: Math.round(v.amount * 100) / 100, href: tallyHref('tl_sales', v.ids[0]) };
     const ls = v.ids.flatMap((id) => linkBy.get(String(id)) ?? []);
     const none = { kind: 'NONE' as const, orderId: null, rule: null, why: '', candidates: [] };
@@ -183,17 +197,25 @@ export async function salesMapDataFresh() {
       rows.push({ ...base, state: 'NO_ORDER', orderId: null, how: `${no.reason === 'SCRAP' ? 'Scrap sale' : 'Misc sale'}${no.remark ? ` – ${no.remark}` : ''}`, ai: false, noOrder: { reason: no.reason, remark: no.remark, by: no.by }, match: none });
       continue;
     }
-    const fin = ctx.poOrder(v.orderRef);
+    // Order ref = PO no. / ref saved on the order. A ref saved on the WRONG order (another party / state, or the PO no.
+    // names another order) is not followed – the matcher flags it for Admin (Puja 06-12-2026).
+    let fin = hasOrderRef(v.orderRef) ? ctx.poOrder(v.orderRef) : null;
+    if (fin) {
+      const o = smById.get(fin);
+      const viaPo = orderRefKeys(v.orderRef).some((k) => idx.refs.get(k)?.has(fin!));
+      const viaConfirmed = orderRefKeys(v.orderRef).some((k) => confirmedAlias.has(k));
+      if (o && !viaPo && !viaConfirmed && aliasProblem(sv, o, [])) fin = null;
+    }
     const finInv = fin ? null : (ctx.invoiceOrder.get(normRef(v.voucherNo)) ?? null);
     if (fin || finInv) {
       rows.push({ ...base, state: 'MAPPED', orderId: fin ?? finInv, how: fin ? `Order ref ${v.orderRef} = PO no. / ref saved on the order` : `Voucher ${v.voucherNo} = app invoice`, ai: false, noOrder: null, match: none });
       continue;
     }
-    const m = matchSalesVoucher(sv, smOrders, docs, idx, settings);
+    const m = matchSalesVoucher(sv, smOrders, docs, idx, settings, confirmedAlias);
     rows.push({ ...base, state: 'PENDING', orderId: null, how: m.why, ai: false, noOrder: null, match: m });
   }
   rows.sort((a, b) => b.date.localeCompare(a.date));
-  return { migrated, rows, orders: olite, orderById, idx, settings };
+  return { migrated, rows, orders: olite, orderById, idx, settings, aliasIdByKey, aliasStatus };
 }
 export const salesMapData = cache(salesMapDataFresh);
 
@@ -342,9 +364,33 @@ export async function runSalesOrderAutoLink(user: AuthUser, opts: { ai?: boolean
   let linked = 0;
   let noOrder = 0;
   let ai = 0;
+  let flagged = 0;
   for (const r of data.rows) {
     if (r.state !== 'PENDING') continue;
     const m = r.match;
+    // Ref saved on the wrong order: flagged once for Admin (Approvals); not followed until an Admin approves it.
+    for (const f of m.aliasFlags ?? []) {
+      const aliasId = data.aliasIdByKey.get(f.key);
+      if (!aliasId || data.aliasStatus.has(aliasId)) continue;
+      const { submitForApproval } = await import('@/modules/controls/server/approvalQueue');
+      const o = data.orderById.get(f.orderId);
+      await submitForApproval(
+        {
+          source: ALIAS_FLAG_SOURCE,
+          approvalType: 'SALES_REF_WRONG_ORDER',
+          title: `Tally order ref "${r.orderRef}" saved on the wrong order? (PO ${o?.po ?? f.orderId})`,
+          detail: `Tally voucher ${r.voucherNo ?? r.key} of ${r.date}, party ${r.party ?? '–'}: ${f.why}. Not followed. Approve = the ref is right for PO ${o?.po ?? f.orderId} (followed again); Reject = stays ignored – remove the ref from the order.`,
+          refTable: 'order_ref_aliases',
+          refId: aliasId,
+          orderId: f.orderId,
+          party: r.party,
+          href: `/accounts/sales-map?q=${encodeURIComponent(r.orderRef ?? '')}`,
+        },
+        { id: user.id, name: user.name },
+      );
+      data.aliasStatus.set(aliasId, 'PENDING');
+      flagged++;
+    }
     if (m.kind === 'AUTO' && m.orderId) {
       const o = await linkVoucher(r, m.orderId, `${AUTO_PREFIX}${SM_RULE_LABEL[m.rule!]}`, user, true, data);
       await saveFix({ listKey: SMAP_LIST, rowKey: smapRowKey(r.key), action: 'LINK', ruleOk: true, ruleNote: m.why, targetRef: String(m.orderId), targetLabel: `PO ${o.po}`, owner: 'Billing' }, user);
@@ -361,7 +407,7 @@ export async function runSalesOrderAutoLink(user: AuthUser, opts: { ai?: boolean
       ai++;
     }
   }
-  return { linked, noOrder, ai };
+  return { linked, noOrder, ai, flagged };
 }
 
 // ------------------------------------------------------------------ used by the Fix provider

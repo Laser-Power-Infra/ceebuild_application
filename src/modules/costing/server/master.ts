@@ -154,7 +154,7 @@ export async function zincMaxAgeDays(): Promise<number> {
 export async function allRates(): Promise<RateRow[]> {
   // Withdrawn versions (item 26) are never used for a new costing.
   const rows = await prisma.costRate.findMany({ where: { withdrawnAt: null } });
-  return rows.map((r) => ({ id: r.id, kind: r.kind, subject: r.subject, value: r.value.toNumber(), unit: r.unit, effectiveFrom: ymd(r.effectiveFrom), source: r.source, rateType: r.rateType, updateFreqDays: r.updateFreqDays, validTo: r.validTo ? ymd(r.validTo) : null }));
+  return rows.map((r) => ({ id: r.id, kind: r.kind, subject: r.subject, value: r.value.toNumber(), unit: r.unit, effectiveFrom: ymd(r.effectiveFrom), source: r.source, rateType: r.rateType, supplier: r.supplier, updateFreqDays: r.updateFreqDays, validTo: r.validTo ? ymd(r.validTo) : null }));
 }
 
 /** New version of a rate. Old versions are kept untouched. */

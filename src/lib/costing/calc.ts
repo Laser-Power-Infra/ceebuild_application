@@ -36,6 +36,7 @@
 
 import { STALE_LANE_TEXT, chooseTrucks, laneRefOf, parseLaneSubject, truckPlanText, type TruckPlan } from '../freight/lanes';
 import { zincPickup, type PickupContext } from './zinc';
+import { REGULAR_SUPPLIERS_DEFAULT, RM_FIRM_MAX_DAYS_DEFAULT, baseRate, shortCutExtra, steelLot, type BaseRate, type SteelLot } from './rmRate';
 
 export const RATE_KINDS = [
   'RM_RATE',
@@ -71,6 +72,15 @@ export const RATE_KINDS = [
   'NB_SMALL_LOT_KG',
   'MACHINE_ISSUE',
   'CONSUMABLE_MOQ',
+  // Steel rate logic (Puja 06-12-2026): quantity slabs, size extras, market index, firm-rate age, enquiry rules.
+  'RM_LOT_EXTRA',
+  'RM_LOT_SLAB_KG',
+  'RM_SIZE_EXTRA',
+  'RM_INDEX',
+  'RM_FIRM_MAX_DAYS',
+  'RM_AUTO_MAX_MOVE_PCT',
+  'RM_ENQUIRY_MIN_MT',
+  'RM_REPLY_WAIT_DAYS',
 ] as const;
 export type RateKind = (typeof RATE_KINDS)[number];
 
@@ -119,6 +129,15 @@ export const RATE_META: Record<RateKind, { label: string; units: string[]; subje
   MACHINE_ISSUE: { label: 'Machine problem deadlines (hourly check → job card)', units: ['min', 'days'], subject: 'P1_ASSESS_MIN / P1_FIX_MIN / P2_ASSESS_MIN / P2_FIX_SHIFT / P3_FIX_DAYS', perSubject: true },
   // R82 (Puja 04-12-2026): consumable MOQ by formula; a manual change over DEVIATION_PCT needs Puja.
   CONSUMABLE_MOQ: { label: 'Consumable MOQ (months of need, reorder weeks, approval %)', units: ['months', 'weeks', '%'], subject: 'MOQ_MONTHS / REORDER_WEEKS / DEVIATION_PCT', perSubject: true },
+  // Steel rate logic (Puja 06-12-2026): rates Rs/kg excl. GST, landed Dhulagarh, full-truck basis.
+  RM_LOT_EXTRA: { label: 'Steel quantity adder (whole costing slab; short cut-length line)', units: ['Rs/kg'], subject: 'TRUCK_10MT / PART_5MT / SMALL_1MT / LOOSE / SHORT_CUT_LINE', perSubject: true },
+  RM_LOT_SLAB_KG: { label: 'Steel quantity slab – from (kg)', units: ['kg'], subject: 'TRUCK_10MT / PART_5MT / SMALL_1MT', perSubject: true },
+  RM_SIZE_EXTRA: { label: 'Steel size extra (on the family rate only)', units: ['Rs/kg'], subject: 'Section key, e.g. FLAT25X3', perSubject: true },
+  RM_INDEX: { label: 'Steel market index (provisional rate when the firm rate is old)', units: ['Rs/kg'], subject: 'CHANNEL / ANGLE / FLAT / ROD', perSubject: true },
+  RM_FIRM_MAX_DAYS: { label: 'Steel firm rate valid for (days)', units: ['days'], subject: 'DEFAULT', perSubject: false },
+  RM_AUTO_MAX_MOVE_PCT: { label: 'Steel reply auto-accepted within ± % of the last firm rate', units: ['%'], subject: 'DEFAULT', perSubject: false },
+  RM_ENQUIRY_MIN_MT: { label: 'Steel rate enquiry quantity (MT)', units: ['MT'], subject: 'DEFAULT', perSubject: false },
+  RM_REPLY_WAIT_DAYS: { label: 'Steel enquiry – days to wait for a reply', units: ['days'], subject: 'DEFAULT', perSubject: false },
 };
 
 export const FAB_TYPES = ['PLAIN_CUT', 'CLAMP_BENT', 'WELDED'] as const;
@@ -147,6 +166,8 @@ export interface RateRow {
   source?: string | null;
   /** ESTIMATE | QUOTE | PO | GRN | ACTUAL (Rev 2 §4.1). */
   rateType?: string | null;
+  /** Supplier of a QUOTE / PO rate (steel: only regular suppliers' quotes are firm). */
+  supplier?: string | null;
   /** Update frequency in days set on the master row (freight rates are flagged when older). */
   updateFreqDays?: number | null;
   /** yyyy-mm-dd end of validity (Admin freight lane override: expires automatically). */
@@ -257,6 +278,10 @@ export interface CostInput {
   galvSpec?: string | null;
   /** Item 26: zinc rate older than this many days is flagged (plan_settings, 15); default STALE_RATE_DAYS. */
   zincMaxAgeDays?: number;
+  /** Steel rate logic: regular suppliers whose quotes are firm (plan setting RM_REGULAR_SUPPLIERS). */
+  rmRegulars?: string[];
+  /** Standard bar length (Planning Settings): a line of another length is a cut length. */
+  stdBarMm?: number;
 }
 
 export const LOAD_BASES = ['WEIGHT', 'SPACE'] as const;
@@ -367,6 +392,8 @@ export interface LineResult {
   rmRate: number | null;
   /** RM rate is provisional (marked INTERIM in the Costing Master). */
   rmInterim: boolean;
+  /** Steel rate parts (Puja 06-12-2026): base (firm / provisional / old / estimate) + slab + short cut line + size extra = rmRate. */
+  rmParts?: { base: number; basis: BaseRate['basis']; label: string; tone: BaseRate['tone']; ageDays: number; slab: number; shortCut: number; size: number };
   fabCat: string | null;
   fabRate: number | null;
   fabUnit: string | null;
@@ -447,6 +474,8 @@ export interface CostResult {
   /** Structure only, all sets. */
   structure: Bucket & { sellPerKg: number; costPerKg: number; billedWtKg: number; nonBillableWtKg: number };
   nutsBolts: { cost: number; sell: number; perSetSell: number | null; lot?: NbLot };
+  /** Steel quantity slab of the whole costing (Puja 06-12-2026). */
+  steelLot?: SteelLot;
   boughtOut: { cost: number; sell: number; perSetSell: number | null };
   grandSell: number;
   /** Cost base of everything costed (structure + N&B + bought-out), Rs. */
@@ -679,6 +708,29 @@ export function computeCosting(input: CostInput): CostResult {
   const nbThresholdRow = nbTotalKg > 0 ? pickRate(input.rates, 'NB_SMALL_LOT_KG', null, input.quoteDate) : null;
   const nbLot = nbTotalKg > 0 ? nbLotRule(nbTotalKg, nbThresholdRow ? nbThresholdRow.value : NB_SMALL_LOT_KG_DEFAULT, nbSmallRow && nbSmallRow.unit === 'Rs/kg' ? nbSmallRow.value : null) : null;
 
+  // Steel rate logic (Puja 06-12-2026): the whole costing's black steel (all sections, all sets – one truck carries
+  // mixed sections) decides the quantity slab; per section + length the kg for the short cut-length rule.
+  const rmOpts = { regulars: input.rmRegulars ?? REGULAR_SUPPLIERS_DEFAULT, maxDays: pickRate(input.rates, 'RM_FIRM_MAX_DAYS', null, input.quoteDate)?.value ?? RM_FIRM_MAX_DAYS_DEFAULT };
+  let steelKg = 0;
+  const cutKg = new Map<string, number>();
+  for (const l of input.lines) {
+    if (l.category !== 'STRUCTURE' || l.scope !== 'IN_SCOPE' || !l.sectionKey || !input.purchaseItems[l.sectionKey] || !(l.lengthMm && l.lengthMm > 0)) continue;
+    const k = input.sectionKgm[l.sectionKey] ?? standardKgm(l.sectionKey) ?? (l.kgPerM && l.kgPerM > 0 ? l.kgPerM : null);
+    if (!k) continue;
+    const kg = ((l.qtyPerSet ?? 0) * l.lengthMm * k * (l.sets ?? 0)) / 1000;
+    steelKg += kg;
+    const ck = `${l.sectionKey}|${l.lengthMm}`;
+    cutKg.set(ck, (cutKg.get(ck) ?? 0) + kg);
+  }
+  const lotVal = (kind: 'RM_LOT_EXTRA' | 'RM_LOT_SLAB_KG', subj: string) => take(kind, subj, false)?.value;
+  const lot = steelKg > 0
+    ? steelLot(steelKg, { TRUCK_10MT: lotVal('RM_LOT_SLAB_KG', 'TRUCK_10MT'), PART_5MT: lotVal('RM_LOT_SLAB_KG', 'PART_5MT'), SMALL_1MT: lotVal('RM_LOT_SLAB_KG', 'SMALL_1MT') }, Object.fromEntries((['TRUCK_10MT', 'PART_5MT', 'SMALL_1MT', 'LOOSE'] as const).map((s) => [s, pickRate(input.rates, 'RM_LOT_EXTRA', s, input.quoteDate, false)?.value]).filter(([, v]) => v !== undefined)))
+    : null;
+  if (lot) take('RM_LOT_EXTRA', lot.slab, false);
+  const rmBases: BaseRate[] = [];
+  const useRow = (r: RateRow) =>
+    used.set(r.id, { id: r.id, kind: r.kind, subject: r.subject, value: r.value, unit: r.unit, effectiveFrom: r.effectiveFrom, source: r.source ?? null, rateType: r.rateType ?? (isInterim(r) ? 'ESTIMATE' : null) });
+
   const lines: LineResult[] = input.lines.map((l) => {
     const qty = l.qtyPerSet ?? 0;
     const base: LineResult = {
@@ -797,18 +849,30 @@ export function computeCosting(input: CostInput): CostResult {
       blank.push(`${label(l)}: ${!kgm ? 'kg/m (not in GTP sections)' : 'length'} is blank`);
       return { ...base, status: 'FLAGGED', note: !kgm ? 'kg/m blank – add the section to GTP Sections' : 'Length blank', kgPerM: kgm };
     }
-    // C3: once the purchase order / GRN is in, its rate wins over an older quote for the size
-    // (PO rates come in per family from the ERP feed, so a newer PO/GRN family rate is preferred).
-    const sizeRow = onList ? pickRate(input.rates, 'RM_RATE', key, input.quoteDate, false) : null;
-    const preferFam = !!sizeRow && !!famRate && preferPurchaseRate(sizeRow, famRate);
-    const sizeRate = onList && !preferFam ? take('RM_RATE', key, false) : null;
-    const rmRate = sizeRate ?? (fam ? take('RM_RATE', fam, false) : null);
-    if (!rmRate) {
+    // Steel rate logic (Puja 06-12-2026): base = firm (fresh PO / GRN / regular quote) or provisional (old firm +
+    // index move) – size row first, else family; C3 kept: a newer family PO / GRN beats an older size quote.
+    void famRate;
+    const br = baseRate(input.rates, key, input.quoteDate, rmOpts);
+    if (!br) {
       blank.push(`${label(l)}: no RM rate for ${itemLabel}`);
       return { ...base, status: 'FLAGGED', note: `No RM rate for ${itemLabel}`, kgPerM: kgm, kgPerMSource: kgmSource };
     }
-    if (!sizeRate && !preferFam) familyLines.push(`${label(l)}: ${itemLabel} at the ${fam} family rate`);
-    if (preferFam) poRateLines.push(`${label(l)}: ${itemLabel} at the ${rmRate.rateType} rate ${rmRate.value} of ${rmRate.effectiveFrom}`);
+    useRow(br.row);
+    for (const r of br.indexRows) useRow(r);
+    rmBases.push(br);
+    const sizeRow = pickRate(input.rates, 'RM_RATE', key, input.quoteDate, false);
+    const preferFam = br.from === 'FAMILY' && !!sizeRow;
+    if (br.from === 'FAMILY' && !preferFam) familyLines.push(`${label(l)}: ${itemLabel} at the ${fam} family rate`);
+    if (preferFam) poRateLines.push(`${label(l)}: ${itemLabel} at the ${br.row.rateType} rate ${br.row.value} of ${br.row.effectiveFrom}`);
+    // Size extra only on a family rate (a size row already includes it); slab adder on every line; a short
+    // cut-length line of a full-truck costing gets its own small adder.
+    const sizeX = br.from === 'FAMILY' ? (take('RM_SIZE_EXTRA', key, false)?.value ?? 0) : 0;
+    const slabX = lot?.adder ?? 0;
+    const shortRow = lot?.slab === 'TRUCK_10MT' ? pickRate(input.rates, 'RM_LOT_EXTRA', 'SHORT_CUT_LINE', input.quoteDate, false) : null;
+    const cutX = shortCutExtra(lot?.slab ?? 'LOOSE', cutKg.get(`${key}|${l.lengthMm}`) ?? 0, !!input.stdBarMm && l.lengthMm !== input.stdBarMm, pickRate(input.rates, 'RM_LOT_SLAB_KG', 'PART_5MT', input.quoteDate, false)?.value, shortRow?.value);
+    if (cutX && shortRow) useRow(shortRow);
+    const rmRate = { ...br.row, value: r2(br.value + slabX + cutX + sizeX) };
+    const rmParts = { base: br.value, basis: br.basis, label: br.label, tone: br.tone, ageDays: br.ageDays, slab: slabX, shortCut: cutX, size: sizeX };
     if (!l.fabCat) {
       blank.push(`${label(l)}: no fabrication category matches (set it on the line)`);
       return { ...base, status: 'FLAGGED', note: 'No fabrication category matches – not costed', kgPerM: kgm, kgPerMSource: kgmSource };
@@ -882,6 +946,7 @@ export function computeCosting(input: CostInput): CostResult {
       wastagePct: r2(wastagePct),
       wastageSource,
       rmRate: rmRate.value,
+      rmParts,
       rmInterim,
       fabRate: fabRateRow.value,
       fabUnit: fabRateRow.unit,
@@ -979,9 +1044,19 @@ export function computeCosting(input: CostInput): CostResult {
   // C2 (Puja 28-11): steel rates older than 7 days on the costing date are red-flagged; item 26: the
   // zinc rate older than the plan-settings age limit (15 days) – "Zinc rate older than 15 days".
   const zincAge = input.zincMaxAgeDays ?? STALE_RATE_DAYS;
-  const staleRates = [...used.values()]
-    .filter((r) => (r.kind === 'ZINC_RATE' && daysBetween(r.effectiveFrom, input.quoteDate) > zincAge) || (r.kind === 'RM_RATE' && daysBetween(r.effectiveFrom, input.quoteDate) > STALE_RATE_DAYS))
-    .map((r) => (r.kind === 'ZINC_RATE' ? `${zincStaleText(zincAge)}: Rs ${r.value}/kg dated ${r.effectiveFrom} (${daysBetween(r.effectiveFrom, input.quoteDate)} days)` : `RM ${r.subject} Rs ${r.value} dated ${r.effectiveFrom} (${daysBetween(r.effectiveFrom, input.quoteDate)} days)`));
+  // Steel (Puja 06-12-2026): a firm rate older than RM_FIRM_MAX_DAYS is red only when no index moves it on
+  // ("Old rate – enquiry pending") or there is no firm rate at all; a provisional (index) rate is grey, not red.
+  const oldSteel = new Map<number, BaseRate>();
+  for (const b of rmBases) if ((b.basis === 'OLD' || b.basis === 'ESTIMATE') && b.ageDays > rmOpts.maxDays) oldSteel.set(b.row.id, b);
+  const staleRates = [
+    ...[...used.values()]
+      .filter((r) => r.kind === 'ZINC_RATE' && daysBetween(r.effectiveFrom, input.quoteDate) > zincAge)
+      .map((r) => `${zincStaleText(zincAge)}: Rs ${r.value}/kg dated ${r.effectiveFrom} (${daysBetween(r.effectiveFrom, input.quoteDate)} days)`),
+    ...[...oldSteel.values()].map((b) => `RM ${b.row.subject} Rs ${b.row.value} dated ${b.row.effectiveFrom} (${b.ageDays} days) – ${b.label}`),
+  ];
+  if (lot) messages.unshift(lot.text);
+  const prov = rmBases.filter((b) => b.basis === 'PROVISIONAL');
+  if (prov.length) messages.push(`Steel rate provisional (firm rate older than ${rmOpts.maxDays} days, moved by the market index): ${[...new Set(prov.map((b) => `${b.row.subject} ${b.value}`))].slice(0, 5).join('; ')}.`);
   if (staleRates.length) messages.push(`RED FLAG – rate too old: ${staleRates.join('; ')}. Update the Costing Master.`);
   // 30-11: freight rates older than their update frequency (30 days when none is set).
   const staleFreight = [...used.values()]
@@ -1061,6 +1136,7 @@ export function computeCosting(input: CostInput): CostResult {
     perSet,
     structure,
     nutsBolts,
+    ...(lot ? { steelLot: lot } : {}),
     boughtOut,
     grandSell,
     costTotal,

@@ -263,21 +263,28 @@ export async function refreshDerivedMasters(source: ErpSource, asOf = new Date()
     };
     const since = new Date(eff.getTime() - 62 * 86400000);
     const po = await prisma.erpPoLine.findMany({ where: { orderDate: { gte: since }, rate: { gt: 0 }, poQty: { gt: 0 } } });
-    const latest = new Map<string, { date: string; qty: number; amt: number; party: string }>();
+    // Steel rate logic (Puja 06-12-2026): only PO lines of a part lot and above (Costing Master RM_LOT_SLAB_KG
+    // PART_5MT, 5 MT) set the family rate – smaller lines carry lot premiums.
+    const slab = await prisma.costRate.findFirst({ where: { kind: 'RM_LOT_SLAB_KG', subject: 'PART_5MT', withdrawnAt: null, effectiveFrom: { lte: eff } }, orderBy: [{ effectiveFrom: 'desc' }, { id: 'desc' }] });
+    const minKg = slab ? slab.value.toNumber() : 5000;
+    const latest = new Map<string, { date: string; qty: number; amt: number; party: string; pos: Set<string> }>();
     for (const p of po) {
       const f = fam(p.itemName);
       const d = ymd(p.orderDate);
       if (!f || !d || !/^KGS?$/i.test(p.uom ?? '')) continue;
       const q = p.poQty!.toNumber();
+      if (q < minKg) continue;
       const cur = latest.get(f);
-      if (!cur || d > cur.date) latest.set(f, { date: d, qty: q, amt: q * p.rate!.toNumber(), party: p.party ?? '' });
+      if (!cur || d > cur.date) latest.set(f, { date: d, qty: q, amt: q * p.rate!.toNumber(), party: p.party ?? '', pos: new Set(p.poNo ? [p.poNo] : []) });
       else if (d === cur.date) {
         cur.qty += q;
         cur.amt += q * p.rate!.toNumber();
+        if (p.poNo) cur.pos.add(p.poNo);
       }
     }
+    const dmy = (x: string) => x.split('-').reverse().join('-');
     for (const [f, m] of latest)
-      rows.push({ kind: 'RM_RATE', subject: f, value: Math.round((m.amt / m.qty) * 100) / 100, unit: 'Rs/kg', effectiveFrom: new Date(`${m.date}T00:00:00Z`), rateType: 'PO', supplier: m.party.slice(0, 120), owner: 'Purchase', updateFreqDays: 1, source: `Power BI PO details (${m.date}, qty-weighted)`, ...who });
+      rows.push({ kind: 'RM_RATE', subject: f, value: Math.round((m.amt / m.qty) * 100) / 100, unit: 'Rs/kg', effectiveFrom: new Date(`${m.date}T00:00:00Z`), rateType: 'PO', supplier: m.party.slice(0, 120), owner: 'Purchase', updateFreqDays: 1, source: `PO ${[...m.pos].join(', ') || '–'} dt ${dmy(m.date)}, ${Math.round(m.qty / 100) / 10} MT, qty-weighted (lines ${Math.round(minKg / 100) / 10} MT+)`.slice(0, 500), ...who });
   }
   if (!rows.length) return { rates: 0 };
   // Skip a row when the same kind/subject already has that value on or before its date (no change),

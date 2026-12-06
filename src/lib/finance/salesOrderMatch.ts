@@ -7,8 +7,16 @@
 //   3 INVOICE_NO     the voucher no. is an app invoice no. (same no., else the number part within the date window)
 //   4 DISPATCH_REF   the Tally dispatch ref is an app dispatch's invoice / LR / e-way bill no.
 //   5 PARTY_QTY_DATE same party, an app invoice / dispatch within ± the date window with the same kg (qty tolerance)
-// One order found by a rule = auto-link (recorded). Several, or only party + item = suggestions for the Fix screen.
+// One order found by a rule = auto-link (recorded). Several = suggestions for the Fix screen.
 // Scrap sales (item / voucher type says scrap) = "No order – scrap / misc sale".
+//
+// Matching rule (Puja 06-12-2026):
+//  - A voucher WITH an order ref links only to the app order with that PO no. (or that ref saved on the order). No
+//    such order = "Create order from Tally"; never a "best candidate" from party name, item words, kg or another suffix.
+//  - Party + kg matching only for vouchers with NO order ref ("–"), and only within the same state (GSTIN state of
+//    the Tally party = order state).
+//  - A ref saved on the wrong order (another party / another state / the PO no. names another order) is not followed:
+//    it is flagged for Admin (aliasFlags) until an Admin confirms it.
 
 import { normRef } from './profit';
 import { billCore, normDocNo } from './docMatch';
@@ -37,6 +45,8 @@ export interface SmOrder {
   /** Item names of the order lines. */
   items: string[];
   open: boolean;
+  /** Delivery state of the order (PO / delivery address). */
+  state?: string | null;
 }
 export interface SmDoc {
   orderId: number;
@@ -56,6 +66,8 @@ export interface SmVoucher {
   dispatchRef: string | null;
   items: string[];
   kg: number | null;
+  /** State of the Tally party (from its GSTIN). */
+  state?: string | null;
 }
 export interface SmCandidate {
   orderId: number;
@@ -71,6 +83,34 @@ export interface SmResult {
   candidates: SmCandidate[];
   /** No order has the Tally ref exactly: offer "Create order <ref>" (e.g. OZ26826-001 when only -003 exists). */
   createRef?: string | null;
+  /** Refs saved on the wrong order – not followed, flagged for Admin. */
+  aliasFlags?: AliasFlag[];
+}
+export interface AliasFlag {
+  key: string;
+  orderId: number;
+  why: string;
+}
+
+/** Tally order ref is really a ref (not blank / "–" / NA). */
+export function hasOrderRef(ref: string | null | undefined): boolean {
+  const s = String(ref ?? '').trim();
+  return !!s && !/^(?:[-–—.\s]+|N\.?\s?A\.?|NIL|NONE|NO)$/i.test(s) && orderRefKeys(s).length > 0;
+}
+
+const stateKey = (s: string | null | undefined) => String(s ?? '').toUpperCase().replace(/[^A-Z]/g, '').replace(/^ORISSA$/, 'ODISHA');
+/** Both states known and the same. */
+export const sameState = (a: string | null | undefined, b: string | null | undefined) => !!stateKey(a) && stateKey(a) === stateKey(b);
+
+/**
+ * Why a ref saved on an order is wrong for this voucher (null = fine): the PO no. of the ref names another order,
+ * the order's party differs from the Tally party, or both states are known and differ.
+ */
+export function aliasProblem(v: Pick<SmVoucher, 'party' | 'state' | 'orderRef'>, o: SmOrder, poIds: number[]): string | null {
+  if (poIds.length && !poIds.includes(o.id)) return `ref "${v.orderRef}" is the PO no. of another order`;
+  if (v.party && o.parties.length && !o.parties.some((p) => sameParty(p, v.party))) return `saved on PO ${o.po} of another party (${o.parties[0]})`;
+  if (v.state && o.state && stateKey(v.state) && stateKey(o.state) && !sameState(v.state, o.state)) return `saved on PO ${o.po} of ${o.state}; Tally party is in ${v.state}`;
+  return null;
 }
 export interface SmSettings {
   /** ± days between the Tally voucher and the app invoice / dispatch. */
@@ -141,7 +181,7 @@ const docNoMatch = (a: string | null | undefined, b: string | null | undefined) 
 };
 
 /** The order of one Tally sales voucher by the rules (see the header). */
-export function matchSalesVoucher(v: SmVoucher, orders: SmOrder[], docs: SmDoc[], idx: ReturnType<typeof buildRefIndex>, s: SmSettings): SmResult {
+export function matchSalesVoucher(v: SmVoucher, orders: SmOrder[], docs: SmDoc[], idx: ReturnType<typeof buildRefIndex>, s: SmSettings, confirmedAlias: Set<string> = new Set()): SmResult {
   const byId = new Map(orders.map((o) => [o.id, o]));
   const partyOk = (orderId: number) => !!v.party && (byId.get(orderId)?.parties ?? []).some((p) => sameParty(p, v.party));
   const one = (ids: Iterable<number>) => {
@@ -158,18 +198,32 @@ export function matchSalesVoucher(v: SmVoucher, orders: SmOrder[], docs: SmDoc[]
 
   if (isScrapSale(v)) return { kind: 'NO_ORDER', orderId: null, rule: null, why: 'Scrap sale – no order', candidates: [] };
 
-  const keys = orderRefKeys(v.orderRef);
-  // 1 alias
-  const aliasIds = one(keys.map((k) => idx.alias.get(k)).filter((x): x is number => x != null));
-  const r1 = result('ALIAS', aliasIds, () => `Tally order ref "${v.orderRef}" saved on this order earlier`);
-  if (r1) return r1;
-  // 2 order ref
-  // Exact whole ref first (OZ26826-001 before an order that only shares a part of the ref).
-  const whole = normRef(String(v.orderRef ?? '').toUpperCase().replace(PREFIX, ' '));
-  const exactIds = whole.length >= 4 ? one([...(idx.refs.get(whole) ?? [])]) : [];
-  const refIds = exactIds.length ? exactIds : one(keys.flatMap((k) => [...(idx.refs.get(k) ?? [])]));
-  const r2 = result('ORDER_REF', refIds, (id) => `Tally order ref "${v.orderRef}" = PO ${byId.get(id)?.po}`);
-  if (r2) return r2;
+  if (hasOrderRef(v.orderRef)) {
+    const keys = orderRefKeys(v.orderRef);
+    // Exact whole ref first (OZ26826-001 before an order that only shares a part of the ref).
+    const whole = normRef(String(v.orderRef ?? '').toUpperCase().replace(PREFIX, ' '));
+    const exactIds = whole.length >= 4 ? one([...(idx.refs.get(whole) ?? [])]) : [];
+    const refIds = exactIds.length ? exactIds : one(keys.flatMap((k) => [...(idx.refs.get(k) ?? [])]));
+    // 1 ref saved on an order – only when it is not on the wrong order (else flagged for Admin, not followed).
+    const aliasFlags: AliasFlag[] = [];
+    const aliasIds: number[] = [];
+    for (const k of keys) {
+      const id = idx.alias.get(k);
+      if (id == null || !byId.has(id) || aliasIds.includes(id)) continue;
+      const bad = confirmedAlias.has(k) ? null : aliasProblem(v, byId.get(id)!, refIds);
+      if (bad) aliasFlags.push({ key: k, orderId: id, why: bad });
+      else aliasIds.push(id);
+    }
+    const flags = aliasFlags.length ? { aliasFlags } : {};
+    const r1 = result('ALIAS', aliasIds, () => `Tally order ref "${v.orderRef}" saved on this order earlier`);
+    if (r1) return { ...r1, ...flags };
+    // 2 the PO no. / Tally SO no. of the order
+    const r2 = result('ORDER_REF', refIds, (id) => `Tally order ref "${v.orderRef}" = PO ${byId.get(id)?.po}`);
+    if (r2) return { ...r2, ...flags };
+    // No order with this ref: create it from Tally – never a guess by party / items / kg / another suffix.
+    const vp = refParts(v.orderRef);
+    return { kind: 'NONE', orderId: null, rule: null, why: `No app order with PO no. "${v.orderRef}" – create it from Tally`, candidates: [], createRef: vp?.ref ?? (String(v.orderRef).trim() || null), ...flags };
+  }
   // 3 invoice no.
   const invs = docs.filter((d) => d.kind === 'INVOICE');
   let invIds = one(invs.filter((d) => d.nos.some((n) => docNoMatch(n, v.voucherNo))).map((d) => d.orderId));
@@ -185,39 +239,24 @@ export function matchSalesVoucher(v: SmVoucher, orders: SmOrder[], docs: SmDoc[]
     const r4 = result('DISPATCH_REF', dIds, () => `Dispatch ref ${v.dispatchRef} = app dispatch`);
     if (r4) return r4;
   }
-  // 5 party + kg + date
+  // 5 party + kg + date – only for vouchers without an order ref, and only orders of the same state.
   const cands: SmCandidate[] = [];
-  // Same PO base, another suffix (Tally OZ26826-001, app only OZ26826-003): a candidate to check, never auto; the
-  // exact order can be created from Tally instead.
-  const vp = refParts(v.orderRef);
-  const createRef = vp && !exactIds.length ? vp.ref : null;
-  if (vp)
-    for (const o of orders) {
-      const op = [o.po, ...o.refs].map(refParts).find((p) => p && p.base === vp.base && p.suffix !== vp.suffix);
-      if (op) cands.push({ orderId: o.id, rule: 'REF_SIBLING', score: 0.45, why: `PO ${o.po} has suffix -${op.suffix}; Tally says -${vp.suffix}` });
-    }
+  const createRef = null;
   if (v.party && v.kg && v.kg > 0) {
-    const hits = docs.filter((d) => d.kg && partyOk(d.orderId) && dayDiff(d.date, v.date) <= s.days && (Math.abs(d.kg - v.kg!) / v.kg!) * 100 <= s.qtyTolPct);
+    const stateOk = (orderId: number) => sameState(v.state, byId.get(orderId)?.state);
+    const hits = docs.filter((d) => d.kg && partyOk(d.orderId) && stateOk(d.orderId) && dayDiff(d.date, v.date) <= s.days && (Math.abs(d.kg - v.kg!) / v.kg!) * 100 <= s.qtyTolPct);
     const ids = one(hits.map((d) => d.orderId));
-    if (ids.length === 1 && !cands.length) {
+    if (ids.length === 1) {
       const d = hits[0];
       return { kind: 'AUTO', orderId: ids[0], rule: 'PARTY_QTY_DATE', why: `Same party, ${Math.round(v.kg)} kg, app ${d.kind === 'INVOICE' ? 'invoice' : 'dispatch'} ${d.nos.find(Boolean) ?? ''} of ${d.date}`, candidates: [{ orderId: ids[0], rule: 'PARTY_QTY_DATE', score: 1, why: 'same party + kg + date' }] };
     }
-    for (const id of ids) if (!cands.some((c) => c.orderId === id)) cands.push({ orderId: id, rule: 'PARTY_QTY_DATE', score: 0.8, why: `Same party, same kg within ${s.days} days` });
+    for (const id of ids) if (!cands.some((c) => c.orderId === id)) cands.push({ orderId: id, rule: 'PARTY_QTY_DATE', score: 0.8, why: `Same party, same state, same kg within ${s.days} days` });
   }
-  // 6 party + item (suggestion only)
-  if (v.party) {
-    for (const o of orders) {
-      if (cands.some((c) => c.orderId === o.id) || !o.parties.some((p) => sameParty(p, v.party))) continue;
-      const ov = itemOverlap(v.items, o.items);
-      if (ov <= 0 && !o.open) continue;
-      cands.push({ orderId: o.id, rule: 'PARTY_ITEM', score: Math.round((0.3 + 0.4 * ov + (o.open ? 0.1 : 0)) * 100) / 100, why: ov > 0 ? `Same party, ${Math.round(ov * 100)} % of the item words in the order` : 'Same party, open order' });
-    }
-  }
+  // No guess by party name / item words (Puja 06-12-2026): what is left goes to Fix (FIFO / split / create / no order).
   cands.sort((a, b) => b.score - a.score || b.orderId - a.orderId);
   return cands.length
     ? { kind: 'SUGGEST', orderId: null, rule: cands[0].rule, why: `${cands.length} possible order(s) – Billing confirms`, candidates: cands, createRef }
-    : { kind: 'NONE', orderId: null, rule: null, why: v.party ? 'No order of this party in the app' : 'No party / order ref on the voucher', candidates: [], createRef };
+    : { kind: 'NONE', orderId: null, rule: null, why: v.party ? (v.state ? 'No order ref in Tally and no same-party, same-state order with this kg – fix by hand' : 'No order ref in Tally and the party state is unknown (no GSTIN) – fix by hand') : 'No party / order ref on the voucher', candidates: [], createRef };
 }
 
 /**

@@ -1,4 +1,5 @@
 import { isAdminRole } from '@/lib/auth/session';
+import { rmPlanSettings } from './rmSettings';
 import 'server-only';
 import { freightChangeText, freightChanges } from '@/lib/freight/review';
 import { requestBomCheck } from '@/modules/bomCheck/server/trigger';
@@ -198,6 +199,9 @@ export async function previewCosting(bomId: number, opts: { vaPct?: number | nul
     // Item 26: coating mass from the BOM's galvanising spec; zinc rate age limit from the settings.
     galvSpec: bom.galvSpec,
     zincMaxAgeDays: settingsToday.zincRateMaxAgeDays,
+    // Steel rate logic (Puja 06-12-2026): regular suppliers' quotes are firm; another length than the standard bar = cut length.
+    rmRegulars: (await rmPlanSettings()).regulars,
+    stdBarMm: settings.stdBarMm,
   };
   const qty = toNum(item.qty);
   const uomU = String(item.uom ?? '').trim().toUpperCase().replace(/[.s]/g, '');

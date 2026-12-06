@@ -2,6 +2,42 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## Steel RM rate – firm vs provisional, quantity slab, size extras (Puja 06-12-2026, stage A)
+- **Firm rate:** the latest PO / GRN / ACTUAL row for the size, else for its family. A QUOTE counts as firm only if it is from a regular supplier or "approved by Puja".
+  - Regular suppliers: plan_settings `rm_regular_suppliers`, default Aanchal Ispat and Sanjay Steel.
+  - A newer family PO / GRN beats an older size quote.
+- **Firm rate older than RM_FIRM_MAX_DAYS (30):**
+  - Index available: provisional rate = firm + RM_INDEX move of the family since the firm date, shown grey "Provisional – index".
+  - No index: the old rate, shown amber "Old rate – enquiry pending".
+  - No firm row at all: "Estimate – no firm rate", amber.
+- **Quantity slab:** the whole costing's steel kg chooses the slab (RM_LOT_SLAB_KG: 10 MT truck / 5–10 MT / 1–5 MT / under 1 MT). RM_LOT_EXTRA of that slab is added to every steel line, and the costing messages show it (e.g. "Steel 3.2 MT → 1–5 MT slab +3.50/kg").
+  - In a full-truck costing, a cut-length line (length ≠ the standard bar) under the 5 MT slab kg gets RM_LOT_EXTRA SHORT_CUT_LINE on that line only.
+- **Size extras:** RM_SIZE_EXTRA (e.g. Flat 30x3, ISA ≥ 90) is added only when the rate came from the family row.
+- **ERP / Power BI PO import:** only PO lines of 5 MT and above (RM_LOT_SLAB_KG PART_5MT) set the family RM_RATE. The source shows the PO nos., date and MT.
+- **Control Tower:** RM_RATE_STALE is now raised per family ("Steel rate for ANGLE is N days old – <enquiry status>, provisional X in use").
+- **Migration `20261209120000_steel_rate`:**
+  - New plan_settings columns.
+  - Seeded Costing Master rows: lot extras, slab kg, size extras, FIRM_MAX_DAYS 30, AUTO_MAX_MOVE 5 %, ENQUIRY_MIN_MT 10, REPLY_WAIT_DAYS 3. All rate type ESTIMATE, owner Purchase – Baptu; edit them in the Costing Master.
+  - Run it on `/admin/maintenance`.
+- **Still to come:**
+  - Costing Master columns: Firm / Provisional, Age, Enquiry status.
+  - Auto rate enquiry to suppliers and `/api/n8n/rm-quote`.
+- **How to test:** cost a docket of about 3 MT steel. Every steel line should show +slab, and the line detail should say Firm / Provisional.
+- Files: `src/lib/costing/rmRate.ts`, `src/lib/costing/calc.ts`, `src/modules/costing/server/rmSettings.ts`, `src/modules/erp/server/import.ts`, `src/modules/overview/server/flags.ts`. Tests: `tests/rmRate.test.ts`.
+## Tally sales ↔ orders: matching rule tightened (Puja 06-12-2026)
+- **Tally invoice with an order ref:**
+  - It links only to the app order with that PO no. / Tally SO no., or a ref saved on that order.
+  - If there is no such order, the row offers "Create order from Tally".
+  - There is no more "best candidate" from party name, item words, kg or another PO suffix: the old PARTY_ITEM and REF_SIBLING suggestions are gone.
+- **Invoices already linked:** left as they are; they are never matched again.
+- **Party + kg matching:**
+  - Used only for invoices with no order ref ("–", blank, NA).
+  - Used only for orders in the same state. The Tally party's state comes from its GSTIN; the order's state from the PO. An unknown state is never matched.
+- **Ref saved on the wrong order** (another party, another state, or the PO no. names another order):
+  - It is not followed. The auto-link run puts it in Approvals as "Tally order ref … saved on the wrong order?", raised once.
+  - Approve = the ref is right and is followed again. Reject = it stays ignored.
+- Files: `src/lib/finance/salesOrderMatch.ts` (hasOrderRef, sameState, aliasProblem), `src/modules/finance/server/salesOrderMap.ts`. Tests: `tests/salesOrderMatch.test.ts`.
+
 ## Offer: party mail taken on its own, old "held" entries cleared (Puja 06-12-2026)
 - **No party mail on the docket:** the offer takes the first address it finds, in this order:
   1. the enquiry mail sender;

@@ -300,6 +300,15 @@ export async function listFlags(orderIds?: number[]): Promise<OrderFlag[]> {
  * C2 (Puja 28-11): zinc and steel RM rates in force today that are older than 7 days - one red flag
  * for zinc and one for the steel rates (each rate named), shown on the Control Tower.
  */
+/** Latest steel rate enquiry per family ("enquiry sent 06-12") – empty until the enquiry table exists. */
+async function rmEnquiryStatus(): Promise<Map<string, string>> {
+  const rows = await prisma.$queryRaw<{ family: string; status: string; sent_at: Date | null; created_at: Date }[]>`
+    SELECT DISTINCT ON (f) f AS family, e.status, e.sent_at, e.created_at
+    FROM rm_rate_enquiries e, unnest(e.families) AS f ORDER BY f, e.id DESC`.catch(() => []);
+  const dm = (d: Date) => d.toISOString().slice(5, 10).split('-').reverse().join('-');
+  return new Map(rows.map((r) => [r.family, r.status === 'SENT' && r.sent_at ? `enquiry sent ${dm(r.sent_at)}` : r.status === 'DRAFT' ? `enquiry drafted ${dm(r.created_at)} (not sent)` : `enquiry ${r.status.toLowerCase()}`]));
+}
+
 export async function masterFlags(today = new Date().toISOString().slice(0, 10)): Promise<MasterFlag[]> {
   const [rates, zincAge] = await Promise.all([allRates(), zincMaxAgeDays()]);
   // Item 26: zinc = actual UIC purchase rate (UIC RM RATE sheet via n8n); age limit from plan settings (15 days).
@@ -314,15 +323,23 @@ export async function masterFlags(today = new Date().toISOString().slice(0, 10))
       detail: zinc.map((r) => `Rs ${r.value}/kg dated ${r.effectiveFrom} (${r.days} days old) – latest ZINC row of the UIC RM RATE sheet (Samrat) not received; check the n8n zinc-rate workflow`).join('; '),
       href: '/admin/costing',
     });
-  const steel = stale.filter((r) => r.kind === 'RM_RATE');
-  if (steel.length)
+  // Steel rate logic (Puja 06-12-2026): per family, firm rate older than RM_FIRM_MAX_DAYS (30), with what is used
+  // instead (provisional by index, else the old rate) and the enquiry status.
+  const { staleSteelFamilies, RM_FIRM_MAX_DAYS_DEFAULT } = await import('@/lib/costing/rmRate');
+  const { rmPlanSettings } = await import('@/modules/costing/server/rmSettings');
+  const { pickRate } = await import('@/lib/costing/calc');
+  const maxDays = pickRate(rates, 'RM_FIRM_MAX_DAYS', null, today)?.value ?? RM_FIRM_MAX_DAYS_DEFAULT;
+  const steel = staleSteelFamilies(rates, today, { regulars: (await rmPlanSettings()).regulars, maxDays });
+  const enq = await rmEnquiryStatus();
+  for (const s of steel)
     out.push({
       code: 'RM_RATE_STALE',
-      severity: 'high',
-      title: `${steel.length} steel RM rate(s) older than ${STALE_RATE_DAYS} days`,
-      detail: steel.map((r) => `${r.subject} Rs ${r.value} (${r.effectiveFrom}, ${r.days} d)`).join('; '),
-      href: '/admin/costing',
+      severity: s.base.basis === 'PROVISIONAL' ? 'medium' : 'high',
+      title: `Steel rate for ${s.family} is ${s.base.ageDays} days old – ${enq.get(s.family) ?? 'no enquiry yet'}, ${s.base.basis === 'PROVISIONAL' ? `provisional ${s.base.value.toFixed(2)} in use` : `old rate ${s.base.value.toFixed(2)} in use`}`,
+      detail: `${s.base.label}; firm rate ${s.base.row.value} (${s.base.row.rateType ?? '–'} ${s.base.row.effectiveFrom}) – limit ${maxDays} days (Costing Master RM_FIRM_MAX_DAYS)`,
+      href: '/admin/costing?kind=RM_RATE',
     });
+  void STALE_RATE_DAYS;
   // 30-11: freight rates older than their update frequency (30 days when none is set).
   const freight = staleFreightRates(rates, today);
   if (freight.length)

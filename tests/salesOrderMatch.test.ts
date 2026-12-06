@@ -4,16 +4,16 @@ import { aliasKeysToSave, buildRefIndex, isScrapSale, matchSalesVoucher, orderRe
 
 const S = { days: 7, qtyTolPct: 1 };
 const orders: SmOrder[] = [
-  { id: 1, po: 'O225Y-00062', refs: ['CB-SO/25-26/117'], parties: ['Laser Power & Infra Limited'], items: ['GI Fabricated structure DTR'], open: true },
-  { id: 2, po: '42008150', refs: [], parties: ['LCC Projects Pvt Ltd'], items: ['GI Fabricated Structures', 'GI Pipe 50NB'], open: true },
-  { id: 3, po: 'NC26Y-00008', refs: [], parties: ['Laser Power & Infra Ltd.'], items: ['Stay rod set'], open: true },
+  { id: 1, po: 'O225Y-00062', refs: ['CB-SO/25-26/117'], parties: ['Laser Power & Infra Limited'], items: ['GI Fabricated structure DTR'], open: true, state: 'Odisha' },
+  { id: 2, po: '42008150', refs: [], parties: ['LCC Projects Pvt Ltd'], items: ['GI Fabricated Structures', 'GI Pipe 50NB'], open: true, state: 'Bihar' },
+  { id: 3, po: 'NC26Y-00008', refs: [], parties: ['Laser Power & Infra Ltd.'], items: ['Stay rod set'], open: true, state: 'Assam' },
 ];
 const docs: SmDoc[] = [
   { orderId: 2, kind: 'INVOICE', nos: ['CB/26-27/045'], date: '2026-10-20', kg: 5000 },
   { orderId: 3, kind: 'DISPATCH', nos: ['INV-77', 'LR 9981', 'EWB 1234567'], date: '2026-11-02', kg: 2400 },
   { orderId: 1, kind: 'DISPATCH', nos: ['INV-80'], date: '2026-11-05', kg: 1800 },
 ];
-const v = (x: Partial<SmVoucher>): SmVoucher => ({ key: 'g', voucherNo: null, date: '2026-11-03', voucherType: 'Sales', party: 'LASER POWER & INFRA LTD', orderRef: null, dispatchRef: null, items: ['GI STRUCTURE'], kg: null, ...x });
+const v = (x: Partial<SmVoucher>): SmVoucher => ({ key: 'g', voucherNo: null, date: '2026-11-03', voucherType: 'Sales', party: 'LASER POWER & INFRA LTD', state: 'ODISHA', orderRef: null, dispatchRef: null, items: ['GI STRUCTURE'], kg: null, ...x });
 
 test('order ref keys drop prefixes and pick PO tokens', () => {
   assert.deepEqual(orderRefKeys('PO No. O225Y-00062'), ['O225Y00062']);
@@ -31,7 +31,7 @@ test('order ref / Tally SO no. / alias auto-link', () => {
   assert.equal(a.orderId, 1);
   assert.equal(a.rule, 'ORDER_REF');
   assert.equal(matchSalesVoucher(v({ orderRef: 'CB-SO/25-26/117' }), orders, docs, idx, S).orderId, 1);
-  const al = matchSalesVoucher(v({ party: 'LCC PROJECTS PVT LTD', orderRef: 'LCC CHELLIGARA' }), orders, docs, idx, S);
+  const al = matchSalesVoucher(v({ party: 'LCC PROJECTS PVT LTD', state: 'Bihar', orderRef: 'LCC CHELLIGARA' }), orders, docs, idx, S);
   assert.equal(al.rule, 'ALIAS');
   assert.equal(al.orderId, 2);
 });
@@ -48,10 +48,15 @@ test('invoice no. / dispatch ref / party + kg + date', () => {
   assert.equal(q.kind, 'AUTO');
   assert.equal(q.rule, 'PARTY_QTY_DATE');
   assert.equal(q.orderId, 1);
-  // 3 % off – not the same kg: only party suggestions
+  // 3 % off – not the same kg: no guess by party name / items (Puja 06-12-2026)
   const n = matchSalesVoucher(v({ kg: 1860, date: '2026-11-08' }), orders, docs, idx, S);
-  assert.equal(n.kind, 'SUGGEST');
-  assert.deepEqual(n.candidates.map((c) => c.orderId).sort(), [1, 3]);
+  assert.equal(n.kind, 'NONE');
+  assert.equal(n.candidates.length, 0);
+  // Same party + kg but another state: never matched; state unknown: never matched.
+  assert.equal(matchSalesVoucher(v({ kg: 1805, date: '2026-11-08', state: 'Assam' }), orders, docs, idx, S).kind, 'NONE');
+  assert.equal(matchSalesVoucher(v({ kg: 1805, date: '2026-11-08', state: null }), orders, docs, idx, S).kind, 'NONE');
+  // "–" in Tally = no order ref: party + kg applies.
+  assert.equal(matchSalesVoucher(v({ kg: 1805, date: '2026-11-08', orderRef: '–' }), orders, docs, idx, S).orderId, 1);
 });
 
 test('a ref of another party never auto-links', () => {
@@ -106,10 +111,11 @@ test('exact Tally ref first: OZ26826-001 / -002 before -003; only -003 = check +
   assert.equal(matchSalesVoucher(v({ party: 'UNIVERSAL MEP', orderRef: 'OZ26826-002' }), os, [], idx, S).orderId, 13);
   const only3 = [os[0]];
   const b = matchSalesVoucher(v({ party: 'UNIVERSAL MEP', orderRef: 'OZ26826-001' }), only3, [], buildRefIndex(only3, []), S);
-  assert.equal(b.kind, 'SUGGEST');
-  assert.equal(b.candidates[0].rule, 'REF_SIBLING');
+  // Puja 06-12-2026: a ref with no such order = create it from Tally; no candidate from another suffix / party.
+  assert.equal(b.kind, 'NONE');
+  assert.equal(b.candidates.length, 0);
   assert.equal(b.createRef, 'OZ26826-001');
-  assert.equal(clearBest(b.candidates), null, 'another suffix is never one-tap');
+  assert.equal(clearBest(b.candidates), null);
   assert.deepEqual(refParts('PO No. OZ26826/1'), { ref: 'OZ26826-1', base: 'OZ26826', suffix: '001' });
   assert.equal(refParts('42008150'), null);
 
@@ -121,4 +127,31 @@ test('exact Tally ref first: OZ26826-001 / -002 before -003; only -003 = check +
   assert.deepEqual(f?.parts.map((p) => [p.orderId, Math.round(p.kg)]), [[1, 3000], [2, 2000]]);
   assert.match(f!.note, /Assumed – first order executed first/);
   assert.equal(fifoSplit(1000, [{ orderId: 1, poDate: '2025-01-01', balanceKg: 500, state: 'Odisha' }, { orderId: 2, poDate: '2025-02-01', balanceKg: 500, state: 'Assam' }]), null);
+});
+
+test('order ref rule (Puja 06-12-2026): ref links only to its PO; never a party / kg guess; wrong saved ref flagged', async () => {
+  const { hasOrderRef } = await import('../src/lib/finance/salesOrderMatch');
+  assert.equal(hasOrderRef('–'), false);
+  assert.equal(hasOrderRef(' - '), false);
+  assert.equal(hasOrderRef('NA'), false);
+  assert.equal(hasOrderRef('O225Y-00062'), true);
+  const idx = buildRefIndex(orders, []);
+  // A ref with no app order: no candidate even though party + kg would fit order 1.
+  const r = matchSalesVoucher(v({ orderRef: 'ZZ99Y-01234', kg: 1805, date: '2026-11-08' }), orders, docs, idx, S);
+  assert.equal(r.kind, 'NONE');
+  assert.equal(r.candidates.length, 0);
+  assert.ok(r.createRef);
+  // Ref saved on an order of another party: not followed, flagged.
+  const bad = buildRefIndex(orders, [{ key: 'LCCCHELLIGARA', orderId: 2 }]);
+  const f = matchSalesVoucher(v({ orderRef: 'LCC CHELLIGARA' }), orders, docs, bad, S);
+  assert.equal(f.kind, 'NONE');
+  assert.equal(f.aliasFlags?.[0].orderId, 2);
+  assert.match(f.aliasFlags![0].why, /another party/);
+  // Admin confirmed the saved ref: followed again.
+  assert.equal(matchSalesVoucher(v({ orderRef: 'LCC CHELLIGARA' }), orders, docs, bad, S, new Set(['LCCCHELLIGARA'])).orderId, 2);
+  // Saved ref whose PO no. belongs to another order: the PO wins, the saved ref is flagged.
+  const clash = buildRefIndex(orders, [{ key: 'O225Y00062', orderId: 3 }]);
+  const c = matchSalesVoucher(v({ orderRef: 'O225Y-00062' }), orders, docs, clash, S);
+  assert.equal(c.orderId, 1);
+  assert.equal(c.aliasFlags?.[0].orderId, 3);
 });
