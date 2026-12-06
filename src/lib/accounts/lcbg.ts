@@ -344,7 +344,9 @@ export function bgAlert(b: { state: string; expiryDate: string | null; claimExpi
 }
 
 // ---- amendment / extension
-export const AMENDMENT_KINDS = ['EXTENSION', 'AMENDMENT', 'ENHANCEMENT'] as const;
+// REINSTATEMENT (Puja 06-12-2026, Lanarsy): LC lapsed before the BOE / documents were lodged – payment waits for the
+// issuing bank to reinstate the LC.
+export const AMENDMENT_KINDS = ['EXTENSION', 'AMENDMENT', 'ENHANCEMENT', 'REINSTATEMENT'] as const;
 export const AMENDMENT_STATES = ['REQUESTED', 'CLIENT_LETTER', 'WITH_BANK', 'RECEIVED', 'SENT_TO_CLIENT', 'REJECTED'] as const;
 const AMD_NEXT: Record<string, string[]> = {
   REQUESTED: ['CLIENT_LETTER', 'WITH_BANK', 'RECEIVED', 'REJECTED'],

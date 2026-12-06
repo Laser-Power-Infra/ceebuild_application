@@ -410,7 +410,7 @@ export const PURCHASE_HOME = '/purchase/section';
 /** Landing page of a role that cannot open a page (proxy redirect); several roles = the first one's. */
 export const homeForRole = (role: string | null | undefined): string => {
   const r = roleParts(role)[0] ?? '';
-  return r === 'Purchase' ? PURCHASE_HOME : r === 'QC' ? '/quality' : r === 'Accounts' ? '/money' : r === 'Execution' ? '/orders' : r === 'Management' ? '/home' : PRODUCTION_HOME;
+  return r === 'Purchase' ? PURCHASE_HOME : r === 'QC' ? '/quality' : r === 'Accounts' ? '/accounts/tally' : r === 'Execution' ? '/orders' : r === 'Management' ? '/home' : PRODUCTION_HOME;
 };
 /** First screen after sign-in ("My work" of the role). */
 export const landingFor = (role: string | null | undefined): string => {

@@ -21,6 +21,8 @@ import {
   salesVsDispatch,
   sameParty,
   TWO_B_LABEL,
+  GSTR1_LABEL,
+  TDS_RETURN_LABEL,
   zincFifo,
   type ImportKind,
   type ImportLine,
@@ -34,7 +36,7 @@ import { accSettings, asDate, dec, Form, logCreate, logEdit, sNum, today, ymd, t
 // the GST / TRACES portals). Contractor bills are approved only with the wage month's PF / ESI challans.
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
-const KINDS: ImportKind[] = ['GSTR2B', 'AS26', 'GST_TDS'];
+const KINDS: ImportKind[] = ['GSTR2B', 'AS26', 'GST_TDS', 'GSTR1', 'TDS_RETURN'];
 
 // ---------------------------------------------------------------- file import
 /** Split CSV / TSV text into rows (quotes respected). */
@@ -101,7 +103,7 @@ export function parseUpload(kind: ImportKind, name: string, buf: Buffer): { line
 export async function importStatement(f: Form, user: AuthUser) {
   const kind = f.oneOf('kind', KINDS);
   const period = f.req('period', 'Period', 10);
-  if (!/^\d{4}-\d{2}$/.test(period)) throw new UserError(kind === 'AS26' ? 'Period = financial year, e.g. 2026-27.' : 'Period = month, e.g. 2026-11.');
+  if (!/^\d{4}-\d{2}$/.test(period)) throw new UserError(kind === 'AS26' || kind === 'TDS_RETURN' ? 'Period = financial year, e.g. 2026-27.' : 'Period = month, e.g. 2026-11.');
   const file = f.file('file');
   const pasted = f.str('text', 2_000_000);
   if (!file && !pasted) throw new UserError('Choose the downloaded file (Excel / CSV / JSON) or paste the rows.');
@@ -150,7 +152,7 @@ export async function statChecksView(opts: { month?: string | null; fy?: string 
 
   const [dispatches, sales, purchases, jobwork, ledgers, twoB, gstTdsImp, as26Imp, receipts, splits, sections, imports] = await Promise.all([
     prisma.dispatch.findMany({ where: { dispatchDate: { gte: mFrom, lte: mTo } }, select: { id: true, orderId: true, dispatchDate: true, wtKg: true, invoiceNo: true, invoices: { select: { invoiceNo: true } } } }),
-    prisma.tlSales.findMany({ where: { voucherDate: { gte: mFrom, lte: mTo } }, select: { voucherNo: true, voucherDate: true, partyName: true, qty: true, uom: true, taxableValue: true, voucherType: true } }),
+    prisma.tlSales.findMany({ where: { voucherDate: { gte: mFrom, lte: mTo } }, select: { voucherNo: true, voucherDate: true, partyName: true, partyGstin: true, qty: true, uom: true, taxableValue: true, voucherType: true } }),
     prisma.tlPurchase.findMany({ where: { OR: [{ supplierInvoiceDate: { gte: mFrom, lte: mTo } }, { supplierInvoiceDate: null, voucherDate: { gte: mFrom, lte: mTo } }] }, select: { id: true, partyName: true, partyGstin: true, supplierInvoiceNo: true, voucherNo: true, supplierInvoiceDate: true, voucherDate: true, amount: true } }),
     prisma.tlJobwork.findMany({ where: { voucherDate: { gte: fyR.from, lte: fyR.to } }, select: { id: true, partyName: true, partyGstin: true, supplierInvoiceNo: true, voucherNo: true, voucherDate: true, amount: true } }),
     prisma.tlLedgerMaster.findMany({ where: { gstin: { not: null } }, select: { ledgerName: true, gstin: true } }),
@@ -162,6 +164,7 @@ export async function statChecksView(opts: { month?: string | null; fy?: string 
     prisma.accTdsPartySection.findMany({ where: { deletedAt: null }, orderBy: { partyName: 'asc' } }),
     prisma.accStatImport.findMany({ where: { deletedAt: null }, orderBy: [{ kind: 'asc' }, { period: 'desc' }], take: 60 }),
   ]);
+  const [gstr1Imp, tdsRetImp] = await Promise.all([importLines('GSTR1', [month]), importLines('TDS_RETURN', [fy])]);
   const gstinOf = new Map(ledgers.map((l) => [l.ledgerName.toUpperCase(), normGstin(l.gstin)]));
 
   // GST: sales vs dispatches (only sales vouchers, not credit notes).
@@ -214,10 +217,31 @@ export async function statChecksView(opts: { month?: string | null; fy?: string 
       return { id: x.id, party: x.partyName, section: x.section, ratePct: rule.ratePct, remarks: x.remarks, bills: bills.length, ...expectedTds(bills, rule) };
     });
 
+  // GSTR-1 (sales filed, month) vs Tally sales invoices of the month (credit / debit notes left out).
+  const salesBooks = new Map<string, { key: string; gstin: string | null; party: string | null; invoiceNo: string | null; date: string; taxable: number }>();
+  for (const x of sales) {
+    if (/credit|debit/i.test(String(x.voucherType ?? ''))) continue;
+    const gstin = normGstin(x.partyGstin) || gstinOf.get(String(x.partyName ?? '').toUpperCase()) || null;
+    const k = `${gstin ?? x.partyName}|${x.voucherNo}`;
+    const b = salesBooks.get(k) ?? { key: `tl_sales:${x.voucherNo}`, gstin, party: x.partyName, invoiceNo: x.voucherNo, date: ymd(x.voucherDate)!, taxable: 0 };
+    b.taxable += dec(x.taxableValue) ?? 0;
+    salesBooks.set(k, b);
+  }
+  const gstr1Lines: ImportLine[] = gstr1Imp.flatMap((i) => i.lines.map((l) => ({ partyId: l.partyId, partyName: l.partyName, docNo: l.docNo, docDate: ymd(l.docDate), section: l.section, amount: dec(l.amount), taxable: dec(l.taxable), tax: dec(l.tax) })));
+  const s1 = gstr1Imp.length ? purchasesVs2B([...salesBooks.values()], gstr1Lines, gstTol) : [];
+
+  // TDS return filed (FY) vs TDS due on the Tally bills (parties with a section).
+  const retLines = tdsRetImp.flatMap((i) => i.lines.map((l) => ({ partyId: l.partyId, party: l.partyName, amount: dec(l.tax) ?? 0 })));
+  const tdsRet = tdsRetImp.length ? creditVsBooks(tdsDue.filter((x) => x.applies).map((x) => ({ party: x.party, amount: x.tds })), retLines, tdsTol) : [];
+
   return {
     month,
     fy,
     gstTol,
+    gstr1Loaded: gstr1Imp.length > 0,
+    salesGstr1: s1.map((r) => ({ ...r, label: GSTR1_LABEL[r.status] })),
+    tdsReturnLoaded: tdsRetImp.length > 0,
+    tdsReturn: tdsRet.map((r) => ({ ...r, label: TDS_RETURN_LABEL[r.status] })),
     tdsTol,
     imports: imports.map((i) => ({ id: i.id, kind: i.kind, label: IMPORT_KIND_LABEL[i.kind as ImportKind] ?? i.kind, period: i.period, rows: i.rowCount, file: i.fileName, fileKey: i.fileKey, by: i.createdByName, at: i.createdAt.toISOString().slice(0, 10) })),
     tallyLoaded: { sales: sales.length > 0, purchase: purchases.length > 0, receipts: receipts.length > 0 },

@@ -328,3 +328,14 @@
 .cb .pbar{height:4px;background:#f1f5f9}
 .cb .pbar i{background:#3b82f6}
 .cb input:not([type=checkbox]):not([type=radio]),.cb select,.cb textarea{border-radius:8px;border-color:#cbd5e1}
+
+/* Login toggle, top right (Puja 06-12-2026) */
+.cb-app .cb-user{position:relative}
+.cb-app .cb-user>summary{list-style:none;display:inline-flex;align-items:center;gap:6px}
+.cb-app .cb-user>summary::-webkit-details-marker{display:none}
+.cb-app .cb-user>summary span{color:#86efac;font-size:.7rem}
+.cb-app .cb-user-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:60;min-width:190px;background:#fff;color:#111827;border:1px solid #e5e7eb;border-radius:10px;box-shadow:0 10px 25px rgba(0,0,0,.15);padding:8px;display:flex;flex-direction:column;gap:4px}
+.cb-app .cb-user-menu .who{font-weight:600;font-size:.85rem;padding:2px 6px 6px;border-bottom:1px solid #f1f5f9}
+.cb-app .cb-user-menu .who span{display:block;font-weight:400;font-size:.75rem;color:#64748b}
+.cb-app .cb-user-menu a,.cb-app .cb-user-menu button{text-align:left;font-size:.84rem;padding:5px 6px;border-radius:6px;background:none;border:0;color:#111827;cursor:pointer;text-decoration:none}
+.cb-app .cb-user-menu a:hover,.cb-app .cb-user-menu button:hover{background:#f1f5f9}

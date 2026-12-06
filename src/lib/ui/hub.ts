@@ -31,7 +31,7 @@ export const SCREENS: Record<HubScreen, { en: string; hi: string; ic: IconKey; h
   quality: { en: 'Quality (QC)', hi: 'क्वालिटी (QC)', ic: 'qc', href: '/quality' },
   assets: { en: 'Assets, maintenance & calibration', hi: 'मशीन, मेंटेनेंस और कैलिब्रेशन', ic: 'card', href: '/assets', match: ['/admin/machines', '/admin/assets', '/factory/maintenance'] },
   dispatch: { en: 'Dispatch & billing', hi: 'डिस्पैच और बिल', ic: 'dispatch', href: '/dispatch', match: ['/execution', '/billing', '/logistics'] },
-  money: { en: 'Money', hi: 'पैसा', ic: 'money', href: '/money', match: ['/finance', '/accounts'] },
+  money: { en: 'Accounts', hi: 'अकाउंट्स', ic: 'money', href: '/accounts/tally', match: ['/finance', '/accounts', '/money'] },
   review: { en: 'Management review', hi: 'प्रबंधन समीक्षा', ic: 'review', href: '/review', match: ['/management'] },
   masters: { en: 'Masters & access', hi: 'मास्टर और एक्सेस', ic: 'users', href: '/masters', match: ['/admin'] },
   open: { en: 'Open items · data pending', hi: 'बाकी डेटा', ic: 'rules', href: '/open', match: ['/home/pending-inputs'] },

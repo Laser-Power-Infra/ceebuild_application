@@ -147,6 +147,21 @@ export function HubShell({ user, role, realRole, screens: screensIn, lang, badge
               ))}
             </select>
             <button className="cb-hbtn solid" type="button" onClick={startGuide}>? Guide this screen</button>
+            {/* Login toggle at the top right (Puja 06-12-2026). */}
+            {user ? (
+              <details className="cb-user">
+                <summary className="cb-hbtn" title={`${user.name} · ${user.role}`}>
+                  <span aria-hidden="true">●</span> {user.name.split(' ')[0]}
+                </summary>
+                <div className="cb-user-menu">
+                  <div className="who">{user.name}<span>{user.role}</span></div>
+                  <Link href="/change-password">Change password</Link>
+                  <button type="button" onClick={out}>Sign out</button>
+                </div>
+              </details>
+            ) : (
+              <Link className="cb-hbtn" href={`/login?callbackUrl=${encodeURIComponent(pathname)}`}>Sign in</Link>
+            )}
           </div>
         </div>
       </header>
@@ -201,14 +216,6 @@ export function HubShell({ user, role, realRole, screens: screensIn, lang, badge
           <div className="cb-rail-foot">
             {/* Other sections, view only (Puja 05-12-2026): every page the role may open; edits follow its permissions. */}
             {role !== 'production' && role !== 'qc' && <Link href="/all">More (view only)</Link>}
-            {user ? (
-              <>
-                <span>{user.name} · {user.role}</span>
-                <button type="button" onClick={out}>Sign out</button>
-              </>
-            ) : (
-              <Link href={`/login?callbackUrl=${encodeURIComponent(pathname)}`}>Sign in</Link>
-            )}
           </div>
         </nav>
         <main className="cb-main" id="cb-main">{children}</main>

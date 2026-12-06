@@ -7791,7 +7791,7 @@ model AccInstrumentAmendment {
   // LC | BG
   subjectType     String    @map("subject_type")
   subjectId       Int       @map("subject_id")
-  // EXTENSION | AMENDMENT | ENHANCEMENT
+  // EXTENSION | AMENDMENT | ENHANCEMENT | REINSTATEMENT
   kind            String
   reason          String?
   newExpiryDate   DateTime? @map("new_expiry_date") @db.Date
@@ -8482,6 +8482,40 @@ model AccBillMatchAction {
 
   @@index([billKey], map: "acc_bill_match_actions_key_idx")
   @@map("acc_bill_match_actions")
+}
+
+// Party ledger reco for audit (Puja 06-12-2026): party's statement as uploaded, compared with our Tally entries.
+model AccPartyStmt {
+  id            Int                @id @default(autoincrement())
+  partyName     String             @map("party_name")
+  periodFrom    DateTime?          @map("period_from") @db.Date
+  periodTo      DateTime?          @map("period_to") @db.Date
+  theirClosing  Decimal?           @map("their_closing") @db.Decimal(16, 2)
+  fileName      String?            @map("file_name")
+  fileKey       String?            @map("file_key")
+  rowCount      Int                @default(0) @map("row_count")
+  remarks       String?
+  createdByName String?            @map("created_by_name")
+  createdAt     DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt     DateTime?          @map("deleted_at") @db.Timestamptz(6)
+  lines         AccPartyStmtLine[]
+
+  @@index([partyName], map: "acc_party_stmts_party_idx")
+  @@map("acc_party_stmts")
+}
+
+model AccPartyStmtLine {
+  id        Int          @id @default(autoincrement())
+  stmtId    Int          @map("stmt_id")
+  stmt      AccPartyStmt @relation(fields: [stmtId], references: [id], onDelete: Cascade)
+  docDate   DateTime?    @map("doc_date") @db.Date
+  docNo     String?      @map("doc_no")
+  narration String?
+  debit     Decimal?     @db.Decimal(16, 2)
+  credit    Decimal?     @db.Decimal(16, 2)
+
+  @@index([stmtId], map: "acc_party_stmt_lines_stmt_idx")
+  @@map("acc_party_stmt_lines")
 }
 
 model AccStatImport {

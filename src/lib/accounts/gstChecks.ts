@@ -23,8 +23,8 @@ export const sameParty = (a: string | null | undefined, b: string | null | undef
 };
 
 // ---------------------------------------------------------------- upload parsing (CSV / TSV / XLSX rows / 2B JSON)
-export type ImportKind = 'GSTR2B' | 'AS26' | 'GST_TDS';
-export const IMPORT_KIND_LABEL: Record<ImportKind, string> = { GSTR2B: 'GSTR-2B (purchases ITC)', AS26: 'Form 26AS (TDS by clients)', GST_TDS: 'GST-TDS credit (GSTR-7 by clients)' };
+export type ImportKind = 'GSTR2B' | 'AS26' | 'GST_TDS' | 'GSTR1' | 'TDS_RETURN';
+export const IMPORT_KIND_LABEL: Record<ImportKind, string> = { GSTR2B: 'GSTR-2B (purchases ITC)', AS26: 'Form 26AS (TDS by clients)', GST_TDS: 'GST-TDS credit (GSTR-7 by clients)', GSTR1: 'GSTR-1 (sales filed, B2B)', TDS_RETURN: 'TDS return filed (24Q / 26Q, TDS we deducted)' };
 export interface ImportLine {
   partyId: string | null; // GSTIN / TAN
   partyName: string | null;
@@ -46,6 +46,26 @@ const HEADS: Record<ImportKind, Record<keyof ImportLine, RegExp>> = {
     amount: /invoice\s*value|note\s*value|document\s*value/i,
     taxable: /taxable/i,
     tax: /^$/, // summed from IGST / CGST / SGST / cess
+  },
+  GSTR1: {
+    partyId: /gstin|uin/i,
+    partyName: /receiver|recipient|trade|legal|name/i,
+    docNo: /invoices*(no|number)|notes*(no|number)|documents*(no|number)/i,
+    docDate: /invoices*date|notes*date|documents*date|date/i,
+    section: /invoices*type|type/i,
+    amount: /invoices*value|notes*value|documents*value/i,
+    taxable: /taxable/i,
+    tax: /^$/,
+  },
+  TDS_RETURN: {
+    partyId: /pan|pan of|deductee pan/i,
+    partyName: /deductee|party|name/i,
+    docNo: /^$/,
+    docDate: /date of (payment|credit)|payment date|credit date|date/i,
+    section: /section/i,
+    amount: /amounts*(paid|credited)|amount/i,
+    taxable: /^$/,
+    tax: /tds|taxs*deducted|totals*tax/i,
   },
   AS26: {
     partyId: /tan/i,
@@ -129,7 +149,7 @@ export function parseImportRows(kind: ImportKind, rows: unknown[][]): { lines: I
       taxable: toNum(g(c.taxable)),
       tax,
     };
-    if (kind === 'GSTR2B' && !line.docNo) errors.push(`Row ${hi + k + 2}: invoice no. missing`);
+    if ((kind === 'GSTR2B' || kind === 'GSTR1') && !line.docNo) errors.push(`Row ${hi + k + 2}: invoice no. missing`);
     else lines.push(line);
   });
   return { lines, errors: errors.slice(0, 20) };
@@ -210,6 +230,23 @@ export function purchasesVs2B(books: BookBill[], twoB: ImportLine[], tolRs: numb
   }
   return rows;
 }
+
+/** GSTR-1 (sales filed) vs Tally sales: same matching as 2B, books = Tally sales invoices (Puja 06-12-2026). */
+export const GSTR1_LABEL: Record<TwoBStatus, string> = {
+  MATCHED: 'Matched',
+  VALUE_DIFF: 'Taxable value differs',
+  NOT_IN_2B: 'In Tally sales, not in GSTR-1 – amend / file',
+  NOT_IN_BOOKS: 'In GSTR-1, not in Tally sales',
+  NO_GSTIN: 'Tally sale without buyer GSTIN (B2C / check ledger)',
+};
+/** TDS return filed (24Q / 26Q) vs TDS due on the Tally bills of the FY (Puja 06-12-2026). */
+export const TDS_RETURN_LABEL: Record<CreditStatus, string> = {
+  MATCHED: 'Matched',
+  SHORT_IN_PORTAL: 'Return shows less TDS than due on Tally bills',
+  EXCESS_IN_PORTAL: 'Return shows more TDS than the Tally bills need',
+  NOT_IN_PORTAL: 'TDS due on Tally bills, not in the return',
+  NOT_IN_BOOKS: 'In the return, no Tally bills for the party',
+};
 
 // ---------------------------------------------------------------- sales vs dispatches
 export type SalesDispatchStatus = 'MATCHED' | 'DISPATCH_NO_INVOICE' | 'INVOICE_NOT_IN_TALLY' | 'TALLY_INVOICE_NO_DISPATCH' | 'QTY_DIFF';

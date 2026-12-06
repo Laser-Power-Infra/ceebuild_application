@@ -289,3 +289,49 @@ export async function statementLines() {
   const rows = await prisma.accBankStatementLine.findMany({ where: { deletedAt: null }, orderBy: [{ txnDate: 'desc' }, { id: 'desc' }], take: 300 });
   return rows.map((r) => ({ id: r.id, bankAccountId: r.bankAccountId, date: ymd(r.txnDate)!, narration: r.narration, ref: r.ref, debit: dec(r.debit), credit: dec(r.credit), status: r.status, matched: r.matchedKind ? `${r.matchedKind} #${r.matchedRef}` : null, remark: r.remark }));
 }
+
+/**
+ * Bank statement vs bank entries, both ways (Puja 06-12-2026, Accounts tile; read only – nothing is matched or saved):
+ * statement lines with no book entry (not matched / explained and no match now), and book entries (Tally receipts T09,
+ * payment-plan payments marked paid) dated inside the statement period that no statement line carries.
+ */
+export async function bankGaps() {
+  const s = await accSettings();
+  const tol = sNum(s, 'BANK_RECON_DATE_TOL_DAYS', 3) ?? 3;
+  const [lines, accounts] = await Promise.all([
+    prisma.accBankStatementLine.findMany({ where: { deletedAt: null } }),
+    prisma.accBankAccount.findMany({ where: { deletedAt: null }, select: { id: true, name: true, bank: true } }),
+  ]);
+  const acct = new Map(accounts.map((a) => [a.id, `${a.bank} ${a.name}`.trim()]));
+  if (!lines.length) return { loaded: false, from: null as string | null, to: null as string | null, stmtOnly: [], bookOnly: [], matched: 0, explained: 0, lines: 0 };
+  const from = new Date(Math.min(...lines.map((l) => l.txnDate.getTime())));
+  const to = new Date(Math.max(...lines.map((l) => l.txnDate.getTime())));
+  const lo = new Date(from.getTime() - tol * 86_400_000);
+  const hi = new Date(to.getTime() + tol * 86_400_000);
+  const [receipts, paid] = await Promise.all([
+    prisma.tlReceipt.findMany({ where: { voucherDate: { gte: lo, lte: hi } }, select: { id: true, voucherDate: true, amount: true, billRef: true, voucherNo: true, partyName: true, mode: true } }).catch(() => []),
+    prisma.accPaymentPlanLine.findMany({ where: { deletedAt: null, paidDate: { gte: lo, lte: hi }, paidAmount: { not: null } }, select: { id: true, paidDate: true, paidAmount: true, billRef: true, party: true } }),
+  ]);
+  const taken = new Set(lines.filter((l) => l.status === 'MATCHED').map((l) => `${l.matchedKind}:${l.matchedRef}`));
+  const book: (BookEntry & { party: string | null; src: string })[] = [
+    // Cash receipts never reach the bank.
+    ...receipts.filter((r) => !/\bCASH\b/i.test(r.mode ?? '')).map((r) => ({ key: `TALLY_RECEIPT:${r.id}`, date: ymd(r.voucherDate)!, amount: dec(r.amount) ?? 0, ref: r.billRef ?? r.voucherNo, label: `Tally receipt ${r.voucherNo ?? ''}`.trim(), party: r.partyName, src: 'Tally receipt (T09)' })),
+    ...paid.map((p) => ({ key: `PLAN_PAYMENT:${p.id}`, date: ymd(p.paidDate)!, amount: -(dec(p.paidAmount) ?? 0), ref: p.billRef, label: `Payment ${p.billRef ?? ''}`.trim(), party: p.party, src: 'Payment plan (paid)' })),
+  ];
+  const open = lines.filter((l) => l.status === 'UNMATCHED');
+  const free = book.filter((b) => !taken.has(b.key));
+  const live = matchStatement(open.map((l) => ({ id: l.id, date: ymd(l.txnDate)!, debit: dec(l.debit), credit: dec(l.credit), ref: l.ref, narration: l.narration })), free, tol);
+  const liveLines = new Set(live.map((m) => m.lineId));
+  const liveKeys = new Set(live.map((m) => m.key));
+  const stmtOnly = open
+    .filter((l) => !liveLines.has(l.id))
+    .map((l) => ({ id: l.id, date: ymd(l.txnDate)!, account: acct.get(l.bankAccountId) ?? `#${l.bankAccountId}`, narration: l.narration, ref: l.ref, amount: (dec(l.credit) ?? 0) - (dec(l.debit) ?? 0) }))
+    .sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount));
+  const fromS = ymd(from)!;
+  const toS = ymd(to)!;
+  const bookOnly = free
+    .filter((b) => !liveKeys.has(b.key) && b.date >= fromS && b.date <= toS)
+    .map((b) => ({ key: b.key, date: b.date, src: b.src, label: b.label, party: b.party, ref: b.ref, amount: b.amount }))
+    .sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount));
+  return { loaded: true, from: fromS, to: toS, stmtOnly, bookOnly, matched: lines.filter((l) => l.status === 'MATCHED').length + live.length, explained: lines.filter((l) => l.status === 'EXPLAINED').length, lines: lines.length };
+}

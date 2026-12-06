@@ -15,6 +15,7 @@ import { savePriceCheck, saveCompany, saveGroupRecon } from '@/modules/accounts/
 import { acceptSuggestion, deleteOpeningLine, freezeOpeningCost, requestAllCostCentres, saveCostCentre, saveOpeningAdjustment, tagVoucher } from '@/modules/accounts/server/mapping';
 import { adjustAdvance, createIntimation, deleteMsmeVendor, holdBill, releaseHold, saveAdvance, saveBankSubmission, saveMsmeVendor, saveSplit, sendIntimation } from '@/modules/accounts/server/detail';
 import { saveBillMatchAction } from '@/modules/accounts/server/billMatch';
+import { uploadPartyStatement } from '@/modules/accounts/server/accountChecks';
 import { decideContractorBill, importStatement as importStatStatement, saveContractorBill, saveTdsSection } from '@/modules/accounts/server/statChecks';
 
 // Accounts area (02-12-2026): every form posts here with a hidden `op` and `back` (the page to return to).
@@ -72,6 +73,7 @@ const OPS: Record<string, Op> = {
   'bank.submission': { cap: 'accounts.edit', run: saveBankSubmission },
   'bill.action': { cap: 'accounts.edit', run: saveBillMatchAction },
   'stat.import': { cap: 'accounts.edit', run: importStatStatement },
+  'party.statement': { cap: 'accounts.edit', run: uploadPartyStatement },
   'stat.tdsSection': { cap: 'accounts.edit', run: saveTdsSection },
   'cbill.save': { cap: 'accounts.edit', run: saveContractorBill },
   'cbill.decide': { cap: 'accounts.approve', run: decideContractorBill }, // Puja approves; PF / ESI gate in decideContractorBill
@@ -101,7 +103,7 @@ export async function accountsFormAction(fd: FormData): Promise<void> {
     : { success: false as const, error: 'Unknown action.' };
   revalidatePath(back.split('?')[0]);
   const sep = back.includes('?') ? '&' : '?';
-  const extra = r.success && typeof r.data === 'number' ? (f.str('op') === 'bank.automatch' ? `${r.data} line(s) matched` : ['map.freeze', 'map.costCentreAll', 'stat.import'].includes(f.str('op') ?? '') ? `Saved – ${r.data} row(s)` : 'Saved') : 'Saved';
+  const extra = r.success && typeof r.data === 'number' ? (f.str('op') === 'bank.automatch' ? `${r.data} line(s) matched` : ['map.freeze', 'map.costCentreAll', 'stat.import', 'party.statement'].includes(f.str('op') ?? '') ? `Saved – ${r.data} row(s)` : 'Saved') : 'Saved';
   redirect(`${back}${sep}${r.success ? `ok=${encodeURIComponent(extra)}` : `err=${encodeURIComponent(r.error)}`}`);
 }
 

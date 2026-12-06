@@ -96,32 +96,10 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
       { en: 'Profitability', hi: 'Profitability', href: '/finance' },
     ] },
   ],
+  // Accounts (Puja 06-12-2026: "accounts m only phle tally entries dif types jo bhi h aur unka gap from execution sirf
+  // utna hi chahie"): one screen – Tally entries by type with their gap from execution, tax portals and bank statement.
   money: [
-    { en: 'Accounts', hi: 'Accounts', kids: [
-      { en: 'Accounts Dashboard', hi: 'Accounts Dashboard', href: '/accounts' },
-      { en: 'Payment Plan', hi: 'Payment Plan', href: '/accounts/payments' },
-      { en: 'Banking (BG / LC / BOE)', hi: 'Banking (BG / LC / BOE)', href: '/accounts/banking' },
-      { en: 'LC / BG documents', hi: 'LC / BG documents', href: '/accounts/lc-bg' },
-      { en: '13-week cash flow', hi: '13-week cash flow', href: '/accounts/cashflow' },
-      { en: 'Budget vs actual', hi: 'Budget vs actual', href: '/accounts/budget' },
-      { en: 'Billing & Collection', hi: 'Billing & Collection', href: '/billing' },
-      { en: 'Credit Control & LD', hi: 'Credit Control & LD', href: '/billing/credit' },
-      { en: 'Short Payments & Deductions', hi: 'Short Payments & Deductions', href: '/accounts/receivables' },
-      { en: 'Job-work Bill Check', hi: 'Job-work Bill Check', href: '/accounts/bill-match' },
-      { en: 'Order Cost Mapping', hi: 'Order Cost Mapping', href: '/accounts/mapping' },
-      { en: 'Order Cost Ledger', hi: 'Order Cost Ledger', href: '/finance/review/order' },
-      { en: 'Inter-company', hi: 'Inter-company', href: '/accounts/group' },
-    ] },
-    { en: 'Tally', hi: 'Tally', kids: [
-      { en: 'Receivables (Tally)', hi: 'Receivables (Tally)', href: '/finance/receivables' },
-      { en: 'Payables (Tally)', hi: 'Payables (Tally)', href: '/finance/payables' },
-      { en: 'Reconciliation', hi: 'Reconciliation', href: '/finance/reconciliation' },
-      { en: 'Tally Imports', hi: 'Tally Imports', href: '/finance/tally' },
-    ] },
-    { en: 'Statutory', hi: 'Statutory', kids: [
-      { en: 'GST / TDS / PF-ESI / ITC-04', hi: 'GST / TDS / PF-ESI / ITC-04', href: '/accounts/statutory-checks' },
-      { en: 'Licences & insurance', hi: 'Licences & insurance', href: '/accounts/statutory' },
-    ] },
+    { en: 'Tally entries & gaps', hi: 'टैली एंट्री और गैप', href: '/accounts/tally' },
   ],
   enquiry: [
     { en: 'Sales', hi: 'Sales', kids: [
