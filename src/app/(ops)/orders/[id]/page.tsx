@@ -9,6 +9,7 @@ import { orderCompletionView } from '@/modules/cockpit/server/completionHistory'
 import { hubLang } from '@/lib/ui/hubServer';
 import { OrderJourney } from '@/components/hub/OrderJourney';
 import { PoChecksBox } from '@/modules/orders/ui/PoChecksBox';
+import { orderExecuted } from '@/modules/dispatch/server/executed';
 
 export const metadata = { title: 'Order · Ceebuild' };
 
@@ -21,10 +22,11 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   if (!order) notFound();
   const money = can(role, 'money.view');
   // Journey card (App Preview): forecast from the cockpit, money from the finance module; each one optional.
-  const [lang, profit, completion] = await Promise.all([
+  const [lang, profit, completion, executed] = await Promise.all([
     hubLang(user),
     money && order.orderType !== 'REWORK' ? getOrderProfit(n).catch(() => null) : Promise.resolve(null),
     orderCompletionView(n).catch(() => null),
+    orderExecuted(n).catch(() => null),
   ]);
   const expected = completion?.lots.map((l) => l.forecast).filter(Boolean).sort().at(-1) ?? null;
   return (
@@ -39,7 +41,9 @@ export default async function Page({ params, searchParams }: { params: Promise<{
             due: order.deliveryDue,
             expected,
             quotedMt: order.quotedMt,
-            dispatchedMt: order.dispatchedMt,
+            // Puja 06-12-2026: executed = Tally invoices mapped to the order; app dispatch entries = material out only
+            dispatchedMt: executed ? executed.kg / 1000 : order.dispatchedMt,
+            executed: executed ? { label: executed.label, invoices: executed.invoices, value: money ? executed.value : null, outMt: executed.outKg / 1000 } : null,
             contractValue: money ? order.contractValue : null,
             billed: profit?.billed.value ?? null,
             collected: profit?.collected.value ?? null,

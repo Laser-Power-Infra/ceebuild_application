@@ -10,6 +10,7 @@ import { dayReport } from '@/modules/production/server/dailyPlan';
 import { gapRegister } from '@/modules/accounts/server/gapRegister';
 import { salesMapCounts } from '@/modules/finance/server/salesOrderMap';
 import { billMatchView } from '@/modules/accounts/server/billMatch';
+import { unbilledTile } from '@/modules/dispatch/server/unbilled';
 import { RULE_BREAK_SOURCES, loadApprovalQueue } from '@/modules/controls/server/approvalQueue';
 import { tallyFreshness } from '@/modules/finance/server/tallyFreshness';
 
@@ -62,11 +63,18 @@ export async function prodTile(today: string): Promise<ProdTile> {
 
 /** Pending Fix rows of every list, escalated apart (Tally gaps older than GAP_ESCALATE_DAYS). */
 export async function gapsTile(warnings: string[] = []): Promise<GapsTile> {
-  const [reg, sm, jw] = await Promise.all([ok(gapRegister(), 'Tally gaps', warnings), ok(salesMapCounts(), 'Sales map', warnings), ok(billMatchView(), 'Job-work bills', warnings)]);
+  const [reg, sm, jw, ub] = await Promise.all([
+    ok(gapRegister(), 'Tally gaps', warnings),
+    ok(salesMapCounts(), 'Sales map', warnings),
+    ok(billMatchView(), 'Job-work bills', warnings),
+    ok(unbilledTile(), 'Unbilled dispatch', warnings),
+  ]);
   const parts: GapPart[] = [
     { key: 'tally', label: 'Tally gaps (entries, steel, cash, bank, checks)', open: reg ? reg.summary.open : null, escalated: reg?.summary.escalated ?? 0, href: '/accounts/tally', note: reg && reg.notLoaded.length ? `not loaded: ${reg.notLoaded.join(', ')}` : undefined },
     { key: 'smap', label: 'Tally sales not mapped to an order', open: sm ? sm.pending : null, escalated: 0, href: '/accounts/sales-map' },
     { key: 'jwbill', label: 'Job-work bills not matched', open: jw ? jw.counts.open : null, escalated: 0, href: '/accounts/bill-match' },
+    // Puja 06-12-2026: material out with no Tally invoice / return after the wait days (red only; amber = awaiting bill)
+    { key: 'unbilled', label: 'Unbilled dispatch – check', open: ub?.summary ? ub.summary.red : null, escalated: 0, href: '/dispatch/unbilled?v=RED', note: ub && !ub.summary ? 'Tally sales not loaded' : undefined },
   ];
   return { open: parts.reduce((s, p) => s + (p.open ?? 0), 0), escalated: parts.reduce((s, p) => s + p.escalated, 0), parts, complete: parts.every((p) => p.open !== null) };
 }

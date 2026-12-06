@@ -16,7 +16,10 @@ export interface JourneyFacts {
   /** Latest forecast completion over the order's lots (cockpit forecast). */
   expected: string | null;
   quotedMt: number | null;
+  /** Executed MT (Tally invoices mapped to the order, Puja 06-12-2026). */
   dispatchedMt: number | null;
+  /** Source of the executed figure + material out from the app dispatch entries (optional). */
+  executed?: { label: string; invoices: number; value: number | null; outMt: number } | null;
   contractValue: number | null;
   billed: number | null;
   collected: number | null;
@@ -69,6 +72,12 @@ export function OrderJourney({ f, lang, money, extra }: { f: JourneyFacts; lang:
         </div>
       )}
       {extra}
+      {f.executed && (
+        <p className="src-note">
+          Executed {(f.dispatchedMt ?? 0).toFixed(1)} MT ({f.executed.label}{f.executed.invoices ? `, ${f.executed.invoices} invoice${f.executed.invoices === 1 ? '' : 's'}` : ''}{money && f.executed.value != null ? `, ${inrShort(f.executed.value)}` : ''}) · material out (app dispatch entries) {f.executed.outMt.toFixed(1)} MT
+          {f.executed.outMt - (f.dispatchedMt ?? 0) > 0.5 && <> – <Link className="lnk" href="/dispatch/unbilled">more out than billed, see Unbilled dispatch</Link></>}
+        </p>
+      )}
       <p className="src-note">Money from the finance module (Tally T01 / T09, same as Money and Management review). <RuleTag n={45} /></p>
     </Card>
   );

@@ -4,6 +4,7 @@ import { can } from '@/lib/auth/permissions';
 import { pageRequires } from '@/lib/useCanEdit';
 import { getSessionUser } from '@/lib/auth/server';
 import { cockpitData } from '@/modules/cockpit/server/cockpit';
+import { unbilledTile } from '@/modules/dispatch/server/unbilled';
 import { activeAndPastHolds, approvalsTile, dataHealth, gapsTile, prodTile, stockTile, type ProdFigures } from '@/modules/cockpit/server/homeTiles';
 import type { CockpitKpi, OrderBoardRow } from '@/modules/cockpit/types';
 import { GROUP_HINT, groupActions, homeActions, type HomeAction } from '@/lib/cockpit/homeGroups';
@@ -104,12 +105,13 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
   const office = hubRole === 'office';
   const staleDays = data.settings.dataStaleDays;
 
-  const [stock, prod, gaps, appr, holds] = await Promise.all([
+  const [stock, prod, gaps, appr, holds, unb] = await Promise.all([
     safe(stockTile(), 'Steel stock', warn),
     safe(prodTile(today), 'Production', warn),
     money ? safe(gapsTile(warn), 'Gaps to fix', warn) : Promise.resolve(null),
     admin ? safe(approvalsTile(), 'Approvals', warn) : Promise.resolve(null),
     activeAndPastHolds(),
+    money ? safe(unbilledTile(), 'Unbilled dispatch', warn) : Promise.resolve(null),
   ]);
   const health = await dataHealth(staleDays, stock?.lastCount ?? null).catch(() => []);
 
@@ -262,6 +264,25 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
             info={<ul>{gaps.parts.map((p) => <li key={p.key}>{p.label}: {p.open ?? '– not loaded'}{p.escalated ? ` (${p.escalated} escalated)` : ''}</li>)}</ul>}
           >
             {gaps.escalated > 0 && <Chip s="red">{gaps.escalated} escalated</Chip>}
+          </Tile>
+        )}
+        {money && (
+          <Tile
+            {...t}
+            label="Unbilled dispatch"
+            value={unb?.summary ? `${unb.summary.lots} lots` : '–'}
+            href="/dispatch/unbilled"
+            asOf={unb?.asOf ?? null}
+            src={unb?.summary ? 'Material out (App, gate sheet, Tally) vs Tally invoices / returns' : unb ? 'Tally sales not loaded' : 'Unbilled dispatch not loaded'}
+            info={
+              <>
+                Every lot that left the factory without a Tally sales invoice (within the invoice window) or a return / job-work receipt (within the return window), same party, size and weight ±tolerance. Red = older than the wait days, owner Accounts + Dispatch.
+                {unb?.notLoaded.length ? ` Not loaded: ${unb.notLoaded.join(' · ')}.` : ''}
+              </>
+            }
+          >
+            {unb?.summary && <span className="delta">{(unb.summary.kg / 1000).toFixed(1)} MT · {inrShort(unb.summary.value)}{unb.summary.noValue ? ` (+${unb.summary.noValue} without value)` : ''}</span>}
+            {unb?.summary && unb.summary.red > 0 && <Chip s="red">{unb.summary.red} to check</Chip>}
           </Tile>
         )}
         {appr && (

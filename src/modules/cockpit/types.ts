@@ -175,7 +175,14 @@ export interface PendingOrderRow {
   project: string | null;
   poDate: string | null;
   plannedMt: number;
+  /** Executed MT (Puja 06-12-2026): Tally sales invoices mapped to the order (+ dispatches before Tally data starts). */
   dispatchedMt: number;
+  /** Where the executed figure comes from (Tally invoices / … / Tally sales not loaded). */
+  executedSource: string;
+  /** Taxable value of the mapped Tally invoices (null = Tally sales not loaded / legacy order). */
+  executedValue: number | null;
+  /** Material out (app dispatch entries / legacy sheet) – checked against the bills on Unbilled dispatch. */
+  outMt: number;
   balanceMt: number;
   stage: string;
   deliveryDate: string | null;
