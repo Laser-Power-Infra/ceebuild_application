@@ -2,6 +2,17 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-06 – Old AD Report → app entries: matching rules (step 1 of 3)
+
+- Rules for mapping every old AD Report row (galvanising out / in, job work out / in, dispatch, scrap sale, zinc issue, purchase) to an app entry (`src/lib/legacy/adMap.ts`).
+- Each row is cross-checked with the other old sheet data for the same challan:
+  - the old movement sheet (S1): weight, date, party and order;
+  - the old dispatch register;
+  - the same challan appearing twice in the AD Report.
+- Any conflict waits for Puja (Admin). A clean row with its order known is created at once.
+- Not on any screen yet. Next steps: the "Old AD Report – entries to map" screen with Fix buttons and "map all within rules" (step 2), then production derived from the challans for Satya to confirm (step 3).
+- To test: `tests/adMap.test.ts`.
+
 ## 2026-12-06 – Upload bill / challan / packing list copies against each sale bill, challan and packing list
 
 - Every sale bill, challan and packing list now has "+ attach", with a type choice. The copy is stored in S3, logged in `edit_logs`, and opens from the link.
