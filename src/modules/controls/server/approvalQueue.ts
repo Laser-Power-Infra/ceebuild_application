@@ -282,6 +282,32 @@ registerApprovalSource({
   },
 });
 
+// Steel offers that failed a check or moved more than RM_AUTO_MAX_MOVE_PCT (Puja 06-12-2026): Puja Approves (new RM_RATE
+// QUOTE row) or Rejects (remark) – the reasons in plain words.
+registerApprovalSource({
+  id: 'rmquote',
+  label: 'Steel rate offer',
+  async load() {
+    const rows = await (await import('@/modules/costing/server/rmEnquiry')).pendingQuotesForQueue();
+    return rows.map((q) => ({
+      ref: String(q.id),
+      approvalType: 'RM_RATE_QUOTE',
+      title: `Steel offer ${q.supplier}: ${q.subjectLabel ?? q.subjectKey} ${q.rateNet ?? '–'}/kg${q.lastFirm !== null ? ` (last firm ${q.lastFirm})` : ''}`,
+      detail: [...q.fails, ...q.notes].join(' · '),
+      orderId: null,
+      order: null,
+      party: q.supplier,
+      amount: null,
+      requestedBy: q.via === 'MANUAL' ? 'Purchase' : 'n8n (supplier reply)',
+      requestedAt: q.createdAt,
+      href: '/purchase/home#steel-rate',
+    }));
+  },
+  async decide(ref, approve, remark, actor) {
+    return (await import('@/modules/costing/server/rmEnquiry')).decideRmQuote(Number(ref), approve, remark, actor);
+  },
+});
+
 /** Fix list key -> label for the queue (src/modules/fix/server/registry.ts). */
 const FIX_LIST_LABEL: Record<string, string> = { steel: 'Tally steel item', flow: 'Tally ↔ app entry', vsize: 'Steel size per voucher', ssize: 'Sale size', smap: 'Tally sale ↔ order', jwbill: 'Job-work bill' };
 
@@ -313,7 +339,7 @@ registerApprovalSource({
 });
 
 /** Approval sources that are rule breaks (Home "Approvals waiting": routine maker-checker / module sign-offs excluded). */
-export const RULE_BREAK_SOURCES = ['apprreq', 'bomcheck', 'manualprice', 'offer', 'unlock', 'fixrec'] as const;
+export const RULE_BREAK_SOURCES = ['apprreq', 'bomcheck', 'manualprice', 'offer', 'unlock', 'fixrec', 'rmquote'] as const;
 
 // ---------------------------------------------------------------- generic registration for modules
 

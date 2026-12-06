@@ -14,6 +14,8 @@ const FEED_USER = 'n8n – UIC RM RATE sheet';
 export async function versionRateFromFeed(body: Record<string, unknown>) {
   const c = checkFeed(body, ymd(new Date()));
   if (!c.ok) throw new UserError(c.error);
+  const index = c.kind === 'RM_INDEX';
+  const user = index ? 'n8n – steel index feed' : FEED_USER;
   return prisma.$transaction(async (tx) => {
     // Serialise concurrent posts of the same item.
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`feed:${c.kind}:${c.subject}`}))`;
@@ -34,10 +36,11 @@ export async function versionRateFromFeed(body: Record<string, unknown>) {
         value: c.value,
         unit: c.unit,
         effectiveFrom: new Date(`${c.date}T00:00:00Z`),
-        source: `ACTUAL – UIC zinc purchase rate, ${c.source}`.slice(0, 300),
-        rateType: 'ACTUAL',
-        owner: 'Samrat (UIC RM RATE sheet)',
-        createdByName: FEED_USER,
+        // RM_INDEX (Puja 06-12-2026): steel market index per family – moves an old firm steel rate (provisional).
+        source: (index ? `Steel market index, ${c.source}` : `ACTUAL – UIC zinc purchase rate, ${c.source}`).slice(0, 300),
+        rateType: index ? 'ESTIMATE' : 'ACTUAL',
+        owner: index ? 'Purchase – Baptu (BigMint / JPC)' : 'Samrat (UIC RM RATE sheet)',
+        createdByName: user,
       },
     });
     await tx.editLog.create({
@@ -45,9 +48,9 @@ export async function versionRateFromFeed(body: Record<string, unknown>) {
         tableName: 'cost_rates',
         recordId: row.id,
         fieldName: `${c.kind} ${c.subject}`,
-        oldValue: prev ? `${prev.value.toString()} Rs/kg from ${ymd(prev.effectiveFrom)}` : 'NONE (New Record)',
-        newValue: `${c.value} ${c.unit} from ${c.date} [ACTUAL] (${c.source})`,
-        userName: FEED_USER,
+        oldValue: prev ? `${prev.value.toString()} ${c.unit} from ${ymd(prev.effectiveFrom)}` : 'NONE (New Record)',
+        newValue: `${c.value} ${c.unit} from ${c.date} [${index ? 'INDEX' : 'ACTUAL'}] (${c.source})`,
+        userName: user,
       },
     });
     return { status: 'CREATED' as const, id: row.id, kind: c.kind, value: c.value, date: c.date };

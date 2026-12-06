@@ -51,6 +51,10 @@ const optNum = (v: unknown) => (v === null || v === undefined || v === '' ? null
 export async function costingMasterAction() {
   return read(async () => (await assertCan('costing.view'), { purchaseItems: await listPurchaseItems(), rates: await listRates() }));
 }
+/** Steel rate logic (Puja 06-12-2026): firm / provisional, age and enquiry status per section and family. */
+export async function rmMasterStatusAction() {
+  return read(async () => (await assertCan('costing.view'), await (await import('@/modules/costing/server/rmEnquiry')).rmMasterStatus()));
+}
 export async function upsertPurchaseItemAction(input: unknown) {
   return write((user) => upsertPurchaseItem(obj(input), user), { roles: ADMIN_ROLES });
 }

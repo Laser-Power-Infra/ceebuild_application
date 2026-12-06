@@ -6,17 +6,33 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { History, Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { FormError, Modal, fieldCls, labelCls } from '@/components/Modal';
-import { addRateAction, costingMasterAction, deleteRateAction, upsertPurchaseItemAction } from '@/app/actions/costing';
+import { addRateAction, costingMasterAction, deleteRateAction, rmMasterStatusAction, upsertPurchaseItemAction } from '@/app/actions/costing';
 import { RATE_KINDS, RATE_META, RATE_TYPES, isInterim, type RateKind } from '@/lib/costing/calc';
 import { FAB_CATS, FAB_CAT_BY_CODE, fabCatLabel } from '@/lib/costing/fab';
+import { INDEX_FAMILIES, LOT_SLAB_LABEL, type LotSlab } from '@/lib/costing/rmRate';
 import type { PurchaseItemRow, RateListRow } from '../server/master';
+import type { RmItemStatus } from '../server/rmEnquiry';
 import { Badge, card, inr, td, th } from './shared';
 
 const CATS = ['CHANNEL', 'ANGLE', 'FLAT', 'ROD', 'OTHER'];
 const today = () => new Date().toISOString().slice(0, 10);
 
+// Steel rate logic (Puja 06-12-2026): what the costing uses per section – tiles filter the RM table to their rows.
+const RM_FILTERS: { key: string; label: string; tone: 'green' | 'slate' | 'amber' | 'red'; match: (s: RmItemStatus | undefined) => boolean }[] = [
+  { key: 'FIRM', label: 'Firm', tone: 'green', match: (s) => s?.basis === 'FIRM' },
+  { key: 'PROVISIONAL', label: 'Provisional – index', tone: 'slate', match: (s) => s?.basis === 'PROVISIONAL' },
+  { key: 'OLD', label: 'Old rate – enquiry pending', tone: 'amber', match: (s) => s?.basis === 'OLD' },
+  { key: 'ESTIMATE', label: 'Estimate – no firm rate', tone: 'amber', match: (s) => s?.basis === 'ESTIMATE' },
+  { key: 'NONE', label: 'No rate', tone: 'red', match: (s) => !s || s.basis === null },
+];
+const TONE: Record<RmItemStatus['tone'], 'green' | 'slate' | 'amber' | 'red'> = { green: 'green', grey: 'slate', amber: 'amber', red: 'red' };
+const SLABS: LotSlab[] = ['TRUCK_10MT', 'PART_5MT', 'SMALL_1MT', 'LOOSE'];
+
 const GROUPS: { title: string; kinds: RateKind[] }[] = [
-  { title: 'Raw material', kinds: ['RM_RATE', 'WASTAGE_PCT'] },
+  {
+    title: 'Raw material (steel Rs/kg excl. GST, landed Dhulagarh, full truck). Firm = PO / GRN / regular-supplier quote not older than RM_FIRM_MAX_DAYS; older = moved by the market index (RM_INDEX). Quantity slabs and size extras are below.',
+    kinds: ['RM_RATE', 'WASTAGE_PCT', 'RM_INDEX', 'RM_FIRM_MAX_DAYS', 'RM_AUTO_MAX_MOVE_PCT', 'RM_ENQUIRY_MIN_MT', 'RM_REPLY_WAIT_DAYS'],
+  },
   { title: 'Fabrication / conversion', kinds: ['FAB_RATE'] },
   { title: 'Galvanising (GI cost master): labour + zinc pick-up % x zinc rate + transport. Zinc rate = actual UIC purchase rate (UIC RM RATE sheet, via n8n); pick-up by section = surface m²/kg x coating g/m² x galvaniser efficiency (flat zinc % only when the section cannot be measured)', kinds: ['GALV_RATE', 'ZINC_RATE', 'COATING_GSM', 'GALV_EFFICIENCY', 'ZINC_PCT', 'GALV_TRANSPORT'] },
   { title: 'Galvaniser data for reference (Satya 01-12-2026): contractual zinc consumption % per galvaniser and GI transport chart per route', kinds: ['GALV_ZINC_PCT', 'GALV_TRANSPORT_ROUTE'] },
@@ -51,15 +67,41 @@ export function CostingMasterPage({ role }: { role: string }) {
   const [rateForm, setRateForm] = useState<null | RateForm>(null);
   const [itemForm, setItemForm] = useState<null | { label: string; category: string; sortOrder: string; active: boolean }>(null);
 
+  const [rmStatus, setRmStatus] = useState<Map<string, RmItemStatus>>(new Map());
+  const [rmMaxDays, setRmMaxDays] = useState<number | null>(null);
+  // ?rm=FIRM|PROVISIONAL|OLD|ESTIMATE|NONE or a family (flag link): the RM table shows only those rows.
+  const [rmFilter, setRmFilterState] = useState<string | null>(null);
+  const setRmFilter = (f: string | null) => {
+    setRmFilterState(f);
+    const u = new URL(window.location.href);
+    if (f) u.searchParams.set('rm', f);
+    else u.searchParams.delete('rm');
+    window.history.replaceState(window.history.state, '', u.toString());
+  };
+
   const load = useCallback(async () => {
-    const r = await costingMasterAction();
+    const [r, s] = await Promise.all([costingMasterAction(), rmMasterStatusAction()]);
     if (!r.success) return setError(r.error);
     setItems(r.data.purchaseItems);
     setRates(r.data.rates);
+    if (s.success) {
+      setRmStatus(new Map(s.data.items.map((x) => [x.sectionKey, x])));
+      setRmMaxDays(s.data.maxDays);
+    }
   }, []);
   useEffect(() => {
     void load();
+    setRmFilterState(new URLSearchParams(window.location.search).get('rm')?.toUpperCase() || null);
   }, [load]);
+
+  const rmRows = useMemo(() => {
+    const fam = INDEX_FAMILIES.map((f) => ({ id: -1, sectionKey: f as string, label: `${f} – family base`, category: f as string, active: true, sortOrder: -1, kgPerM: null, inGtp: true, family: true }));
+    const all = [...fam, ...items.map((i) => ({ ...i, family: false }))];
+    if (!rmFilter) return all;
+    const f = RM_FILTERS.find((x) => x.key === rmFilter);
+    return all.filter((i) => (f ? f.match(rmStatus.get(i.sectionKey)) : i.category === rmFilter || i.sectionKey === rmFilter));
+  }, [items, rmFilter, rmStatus]);
+  const rmCount = (f: (typeof RM_FILTERS)[number]) => [...INDEX_FAMILIES, ...items.map((i) => i.sectionKey)].filter((k) => f.match(rmStatus.get(k))).length;
 
   const shown = useMemo(() => (showHistory ? rates : rates.filter((r) => r.current || r.effectiveFrom > today())), [rates, showHistory]);
   const labelOf = (kind: string, subject: string) =>
@@ -95,16 +137,43 @@ export function CostingMasterPage({ role }: { role: string }) {
         </div>
       )}
 
-      <section className={card}>
+      <section className={card} id="raw-material">
         <div className="mb-2 flex items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-semibold">RM purchase list</h2>
-            <p className="text-xs text-slate-700">Short, fixed list of sections actually bought. A BOM line must map to one of these (one rate); any other section is flagged, not costed.</p>
+            <p className="text-xs text-slate-700">
+              Short, fixed list of sections actually bought. A BOM line must map to one of these (one rate); any other section is flagged, not costed. &quot;Rate used&quot; is what a costing of today
+              takes: firm (PO / GRN / regular-supplier quote, not older than {rmMaxDays ?? '–'} days), else provisional (old firm rate moved by the steel index), else the old rate while the enquiry is
+              pending. Quantity slab and size extra are added per costing.
+            </p>
           </div>
           {isAdmin && (
             <Button size="sm" onClick={() => setItemForm({ label: '', category: 'CHANNEL', sortOrder: String(items.length + 1), active: true })}>
               <Plus /> Add item
             </Button>
+          )}
+        </div>
+        <div className="mb-2 flex flex-wrap gap-2">
+          {RM_FILTERS.map((f) => {
+            const nRows = rmCount(f);
+            const on = rmFilter === f.key;
+            return (
+              <button
+                key={f.key}
+                type="button"
+                onClick={() => setRmFilter(on ? null : f.key)}
+                className={`rounded-lg border px-3 py-1.5 text-left text-xs ${on ? 'border-blue-500 bg-blue-50' : 'border-slate-200 bg-white hover:bg-slate-50'}`}
+                title={`Show only the ${nRows} row(s) behind this number`}
+              >
+                <span className="block text-lg font-semibold text-slate-900">{nRows}</span>
+                <Badge tone={f.tone}>{f.label}</Badge>
+              </button>
+            );
+          })}
+          {rmFilter && (
+            <button type="button" className="text-xs font-semibold text-blue-800 hover:underline" onClick={() => setRmFilter(null)}>
+              Show all ({rmFilter.toLowerCase()} filter on)
+            </button>
           )}
         </div>
         <table className="w-full border-collapse">
@@ -113,7 +182,11 @@ export function CostingMasterPage({ role }: { role: string }) {
               <th className={th}>Section</th>
               <th className={th}>Category</th>
               <th className={`${th} text-right`}>kg/m (GTP)</th>
-              <th className={`${th} text-right`}>RM rate now (Rs/kg)</th>
+              <th className={`${th} text-right`}>Latest RM rate (Rs/kg)</th>
+              <th className={`${th} text-right`}>Rate used today</th>
+              <th className={th}>Firm / Provisional</th>
+              <th className={`${th} text-right`}>Age (days)</th>
+              <th className={th}>Enquiry status</th>
               <th className={th}>Status</th>
               {isAdmin && <th className={th} />}
             </tr>
@@ -121,30 +194,38 @@ export function CostingMasterPage({ role }: { role: string }) {
           <tbody>
             {items.length === 0 && (
               <tr>
-                <td className={`${td} py-4 text-center text-slate-700`} colSpan={6}>No purchase items yet. Add ISMC 75x40, ISMC 100x50, the angles, flats and round bar actually bought.</td>
+                <td className={`${td} py-4 text-center text-slate-700`} colSpan={10}>No purchase items yet. Add ISMC 75x40, ISMC 100x50, the angles, flats and round bar actually bought.</td>
               </tr>
             )}
-            {items.map((i) => {
+            {rmRows.map((i) => {
               const r = rates.find((x) => x.kind === 'RM_RATE' && x.subject === i.sectionKey && x.current);
+              const s = rmStatus.get(i.sectionKey);
+              const stale = !!s && s.ageDays !== null && rmMaxDays !== null && s.ageDays > rmMaxDays;
               return (
-                <tr key={i.id}>
-                  <td className={`${td} font-semibold`}>{i.label} <span className="font-normal text-slate-700">{i.sectionKey}</span></td>
-                  <td className={td}>{i.category}</td>
-                  <td className={`${td} text-right`}>{i.kgPerM ?? <Badge tone="amber">add in GTP Sections</Badge>}</td>
+                <tr key={`${i.family ? 'f' : 'i'}${i.sectionKey}`} className={i.family ? 'bg-slate-50' : ''}>
+                  <td className={`${td} font-semibold`}>{i.label} {!i.family && <span className="font-normal text-slate-700">{i.sectionKey}</span>}</td>
+                  <td className={td}>{i.family ? 'Family' : i.category}</td>
+                  <td className={`${td} text-right`}>{i.family ? '' : (i.kgPerM ?? <Badge tone="amber">add in GTP Sections</Badge>)}</td>
                   <td className={`${td} text-right`}>
-                    {r ? `${inr(r.value)} from ${r.effectiveFrom}` : <Badge tone="red">no rate</Badge>}
+                    {r ? `${inr(r.value)} from ${r.effectiveFrom}${r.rateType ? ` (${r.rateType})` : ''}` : i.family ? '–' : <Badge tone="slate">uses the family rate</Badge>}
                     {isAdmin && (
-                      <button type="button" className="ml-2 text-xs font-semibold text-blue-800 hover:underline" onClick={() => openRate('RM_RATE', i.label)}>
+                      <button type="button" className="ml-2 text-xs font-semibold text-blue-800 hover:underline" onClick={() => openRate('RM_RATE', i.family ? i.sectionKey : i.label)}>
                         new rate
                       </button>
                     )}
                   </td>
-                  <td className={td}>{i.active ? <Badge tone="green">Active</Badge> : <Badge tone="slate">Inactive</Badge>}</td>
+                  <td className={`${td} text-right font-semibold`}>{s?.value != null ? inr(s.value) : '–'}{s?.from === 'FAMILY' && !i.family ? <span className="block text-[11px] font-normal text-slate-600">family rate</span> : null}</td>
+                  <td className={td}>{s ? <span title={s.label}><Badge tone={TONE[s.tone]}>{s.basis === null ? 'No rate' : s.label}</Badge></span> : '–'}</td>
+                  <td className={`${td} text-right ${stale ? 'font-semibold text-rose-700' : ''}`}>{s?.ageDays ?? '–'}</td>
+                  <td className={`${td} text-xs`}>{s?.enquiry ?? '–'}</td>
+                  <td className={td}>{i.family ? '' : i.active ? <Badge tone="green">Active</Badge> : <Badge tone="slate">Inactive</Badge>}</td>
                   {isAdmin && (
                     <td className={td}>
-                      <button type="button" className="text-xs font-semibold text-blue-800 hover:underline" onClick={() => setItemForm({ label: i.label, category: i.category, sortOrder: String(i.sortOrder), active: i.active })}>
-                        edit
-                      </button>
+                      {!i.family && (
+                        <button type="button" className="text-xs font-semibold text-blue-800 hover:underline" onClick={() => setItemForm({ label: i.label, category: i.category, sortOrder: String(i.sortOrder), active: i.active })}>
+                          edit
+                        </button>
+                      )}
                     </td>
                   )}
                 </tr>
@@ -153,6 +234,92 @@ export function CostingMasterPage({ role }: { role: string }) {
           </tbody>
         </table>
       </section>
+
+      <div className="grid gap-4 md:grid-cols-2">
+        <section className={card} id="qty-slabs">
+          <h3 className="text-sm font-semibold">Qty slabs (steel, whole costing)</h3>
+          <p className="mb-2 text-xs text-slate-700">The whole costing&apos;s black steel decides the slab; the adder goes on every steel line. A short cut-length line in a full-truck costing adds the short-line extra on that line only.</p>
+          <table className="w-full border-collapse">
+            <thead>
+              <tr>
+                <th className={th}>Slab</th>
+                <th className={`${th} text-right`}>From (kg)</th>
+                <th className={`${th} text-right`}>Adder (Rs/kg)</th>
+                <th className={th}>Effective from</th>
+              </tr>
+            </thead>
+            <tbody>
+              {[...SLABS, 'SHORT_CUT_LINE' as const].map((slab) => {
+                const from = rates.find((x) => x.kind === 'RM_LOT_SLAB_KG' && x.subject === slab && x.current);
+                const add = rates.find((x) => x.kind === 'RM_LOT_EXTRA' && x.subject === slab && x.current);
+                const edit = (kind: RateKind, row: RateListRow | undefined) =>
+                  isAdmin && (
+                    <button type="button" className="ml-2 text-xs font-semibold text-blue-800 hover:underline" onClick={() => setRateForm({ kind, subject: slab, value: row ? String(row.value) : '', unit: RATE_META[kind].units[0], effectiveFrom: today(), source: '', ...blankMeta, owner: 'Purchase – Baptu' })}>
+                      change
+                    </button>
+                  );
+                return (
+                  <tr key={slab}>
+                    <td className={td}>{slab === 'SHORT_CUT_LINE' ? 'Short cut-length line (full truck)' : LOT_SLAB_LABEL[slab as LotSlab]}</td>
+                    <td className={`${td} text-right`}>
+                      {slab === 'LOOSE' ? 'below 1 MT slab' : slab === 'SHORT_CUT_LINE' ? 'line under 5 MT slab' : from ? inr(from.value, 0) : <Badge tone="red">not set</Badge>}
+                      {slab !== 'LOOSE' && slab !== 'SHORT_CUT_LINE' && edit('RM_LOT_SLAB_KG', from)}
+                    </td>
+                    <td className={`${td} text-right font-semibold`}>
+                      {add ? inr(add.value) : <Badge tone="red">not set</Badge>}
+                      {edit('RM_LOT_EXTRA', add)}
+                    </td>
+                    <td className={td}>{[add?.effectiveFrom, from?.effectiveFrom].filter(Boolean).sort().at(-1) ?? '–'}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </section>
+        <section className={card} id="size-extras">
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold">Size extras (on the family rate only)</h3>
+            {isAdmin && (
+              <Button size="xs" variant="outline" onClick={() => setRateForm({ kind: 'RM_SIZE_EXTRA', subject: '', value: '', unit: 'Rs/kg', effectiveFrom: today(), source: '', ...blankMeta, owner: 'Purchase – Baptu' })}>
+                <Plus /> Size extra
+              </Button>
+            )}
+          </div>
+          <p className="mb-2 text-xs text-slate-700">Added when a section is costed on its family rate; a size&apos;s own rate already includes it.</p>
+          <table className="w-full border-collapse">
+            <thead>
+              <tr>
+                <th className={th}>Section</th>
+                <th className={`${th} text-right`}>Extra (Rs/kg)</th>
+                <th className={th}>Effective from</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(showHistory ? rates : rates.filter((x) => x.current)).filter((x) => x.kind === 'RM_SIZE_EXTRA').length === 0 && (
+                <tr>
+                  <td className={`${td} py-3 text-center text-slate-700`} colSpan={3}>Not set</td>
+                </tr>
+              )}
+              {(showHistory ? rates : rates.filter((x) => x.current))
+                .filter((x) => x.kind === 'RM_SIZE_EXTRA')
+                .map((x) => (
+                  <tr key={x.id} className={x.current ? '' : 'text-slate-600'}>
+                    <td className={td}>{items.find((i) => i.sectionKey === x.subject)?.label ?? x.subject}</td>
+                    <td className={`${td} text-right font-semibold`}>
+                      {inr(x.value)}
+                      {isAdmin && x.current && (
+                        <button type="button" className="ml-2 text-xs font-semibold text-blue-800 hover:underline" onClick={() => setRateForm({ kind: 'RM_SIZE_EXTRA', subject: x.subject, value: String(x.value), unit: 'Rs/kg', effectiveFrom: today(), source: '', ...blankMeta, owner: 'Purchase – Baptu' })}>
+                          change
+                        </button>
+                      )}
+                    </td>
+                    <td className={td}>{x.effectiveFrom}</td>
+                  </tr>
+                ))}
+            </tbody>
+          </table>
+        </section>
+      </div>
 
       <div className="flex items-center justify-between">
         <h2 className="text-sm font-semibold">Rates</h2>
@@ -271,6 +438,10 @@ export function CostingMasterPage({ role }: { role: string }) {
                 {rateForm.kind === 'RM_RATE' || rateForm.kind === 'WASTAGE_PCT' ? (
                   <select id="r-subj" className={fieldCls} value={rateForm.subject} onChange={(e) => setRateForm({ ...rateForm, subject: e.target.value })}>
                     <option value="">{rateForm.kind === 'WASTAGE_PCT' ? 'DEFAULT (all sections without a plan)' : 'Choose…'}</option>
+                    {rateForm.kind === 'RM_RATE' &&
+                      INDEX_FAMILIES.map((f) => (
+                        <option key={f} value={f}>{f} – family base</option>
+                      ))}
                     {items.map((i) => (
                       <option key={i.id} value={i.label}>{i.label}</option>
                     ))}

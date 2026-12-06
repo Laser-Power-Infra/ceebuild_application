@@ -7,7 +7,8 @@ export const dynamic = 'force-dynamic';
 /**
  * Item 26 (Puja 30-11): n8n posts the latest ZINC row of the Google Sheet "UIC RM RATE" (owner Samrat):
  * { item: "ZINC", rate: 390, date: "26-11-2026", source: "UIC RM RATE sheet, 26-11-2026" }, or an array
- * of such rows. A changed rate becomes a new dated Costing Master version; a repeat changes nothing.
+ * of such rows. Steel market index (Puja 06-12-2026): { item: "RM_INDEX ANGLE", rate: 52.4, date, source: "BigMint …" }
+ * (or kind: "RM_INDEX", item: "ANGLE"), families CHANNEL / ANGLE / FLAT / ROD, Rs 35–90/kg. A changed rate becomes a new dated Costing Master version; a repeat changes nothing.
  * Reply per row: { status: CREATED | UNCHANGED | DUPLICATE, id, value, date } or { error }.
  */
 export async function POST(req: Request) {

@@ -222,9 +222,9 @@ export function OverviewPage({ role = 'Guest' }: { role?: string } = {}) {
         {masterFlags.length > 0 && (
           <ul className="mb-2 divide-y divide-rose-100 rounded-lg border border-rose-200 bg-rose-50">
             {masterFlags.map((f) => (
-              <li key={f.code} className="px-3 py-2 text-sm">
+              <li key={`${f.code}|${f.title}`} className="px-3 py-2 text-sm">
                 <span className="font-semibold text-rose-800">{f.title}</span>{' '}
-                <a href={f.href} className="text-xs font-medium text-blue-700 hover:underline">Costing Master</a>
+                <a href={f.href} className="text-xs font-medium text-blue-700 hover:underline">{f.action ?? 'Costing Master'}</a>
                 <p className="text-xs text-rose-900">{f.detail}</p>
               </li>
             ))}

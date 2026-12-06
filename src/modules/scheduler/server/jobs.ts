@@ -53,6 +53,9 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
     const { N8N_USER } = await import('@/lib/n8n');
     return (await import('@/modules/dispatch/server/unbilled')).runUnbilledAutoLink({ ...N8N_USER, username: 'scheduler', name: BY });
   },
+  // Steel rate logic (Puja 06-12-2026): stale firm rate per family -> one enquiry, one mail per regular supplier, queued
+  // for n8n (Laser mailbox) only when RM_ENQUIRY_AUTOSEND is on and the template is approved; else DRAFT.
+  'rm-rate-enquiry': async () => (await import('@/modules/costing/server/rmEnquiry')).runRmRateEnquiry(BY),
   'collection-reminders': async () => {
     const m = await import('@/modules/orderExec/server/credit');
     const { created } = await m.generateReminders();

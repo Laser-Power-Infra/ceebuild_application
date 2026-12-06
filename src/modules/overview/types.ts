@@ -128,6 +128,8 @@ export interface MasterFlag {
   detail: string;
   /** Page that fixes it. */
   href: string;
+  /** Link text (default "Costing Master"); "Fix" for rows that open the Fix screen. */
+  action?: string;
 }
 
 /** State-wise orders in hand and dispatches (Puja 28-11, msg 6). */
