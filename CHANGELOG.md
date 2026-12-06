@@ -13,6 +13,16 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 - Old open checks that no longer qualify are closed on the next scan, never deleted. They get status Dismissed, remark "Auto – items / quantities differ", decided by "system", and an edit_logs entry.
 - Screens: Orders → PO checks box, and the PO checks on the order page.
 - Test: `tests/poLifecycle.test.ts`. On the server, open Orders; the Laser Assam pairs should be gone after the scan runs.
+### QC instruments (F-09) entry; Home steel "No physical check yet" (Puja 06-12-2026)
+- **Lab & Instruments (`/quality/lab`):**
+  - QC can add several instruments in one table, with a certificate upload on each row. Each instrument goes to Puja for approval.
+  - A new calibration of an approved instrument (date, due date, lab, certificate) also goes to Puja (INSTRUMENT_CALIBRATION) and applies once she approves. The old calibration stays until then.
+  - Approved instruments that have a certificate and a due date not yet passed clear the "CALIBRATION F-09 TO BE ARRANGED" flag that blocks inspection calls.
+- **QC page:** shows "Instruments: N active · M awaiting approval · K calibration due". Each figure opens the filtered list with a Back link.
+- **Steel stock:** Home, the Stock page and Management Review now show "No physical check yet" instead of "0% verified". Only counts on or after acc_settings STEEL_STOCK_FROM (24-11-2026, migration 20261210160000) count as verified.
+- **Test:**
+  - As QC, add 2 instruments in the table and check both show as awaiting approval.
+  - Approve them, then check the QC page counts move and the order's QA tab no longer shows the F-09 flag.
 ## Indent job: no new draft when the BOM is already fully dispatched (Puja 06-12-2026)
 - **What the job checks now:** before the indent job makes a draft indent, it compares the current BOM weight with what the order has already dispatched.
 - **Dispatched weight:** the highest of app dispatches, the legacy dispatch register and the Tally sales linked to the order. These are the same sources as Pending orders.
