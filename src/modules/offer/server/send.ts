@@ -14,6 +14,7 @@ import { offerPdfName, renderOfferPdf, type OfferPdfLine } from '@/lib/offer/off
 import { currentFingerprint } from '@/modules/bomCheck/server/load';
 import { MAIL_FROM } from '@/modules/inspection/server/calls';
 import { loadOfferData, type OfferLine } from './data';
+import { docketRateGateBlocker } from '@/modules/costing/server/rateAge';
 import { offerAttachments, offerDocuments } from './documents';
 import { offerUnitOfQtn } from '@/lib/offer/offerUnit';
 
@@ -98,7 +99,7 @@ export async function offerPdf(docketId: number) {
     docket: { id: d.id, docketNo: d.docketNoQtnNo, partyName: d.partyName, address: d.address, utility: d.utility, deliveryLocation: d.deliveryLocation, price: d.price, payment: d.payment, delivery: d.delivery, warranty: d.warranty, approval: d.approval, inspection: d.inspection },
     lines: pdfLines(data.items),
     logoPng: logoBytes(),
-    extraTerms: data.approvalTerm ? [data.approvalTerm] : [],
+    extraTerms: [...(data.approvalTerm ? [data.approvalTerm] : []), ...data.weldTerms],
   });
   return { bytes, fileName: offerPdfName({ docketNo: d.docketNoQtnNo, id: d.id, partyName: d.partyName }), data };
 }
@@ -112,8 +113,9 @@ export async function previewOffer(docketId: number, checkStatus: string, mode: 
   if (!data) throw new UserError('Docket not found.');
   const d = data.docket;
   const pk = partyKey(d.partyName);
-  const [partyHold, globalOn, emails] = await Promise.all([pk ? prisma.offerPartyHold.findUnique({ where: { partyKey: pk } }) : null, offerAutoSendOn(), partyEmails(docketId, d.offerEmail)]);
-  const blockers = offerBlockers(data.items, isFinish);
+  const [partyHold, globalOn, emails, rateBlock] = await Promise.all([pk ? prisma.offerPartyHold.findUnique({ where: { partyKey: pk } }) : null, offerAutoSendOn(), partyEmails(docketId, d.offerEmail), docketRateGateBlocker(docketId)]);
+  // Puja 06-12-2026: a used rate older than RATE_AGE_DAYS RED_DAYS holds the offer (unless an Admin overrode it).
+  const blockers = [...offerBlockers(data.items, isFinish), ...(rateBlock ? [rateBlock] : [])];
   const decision = decideOffer({ mode, checkStatus, checkCurrent: true, globalOn, docketHold: d.offerHoldForPuja ? { reason: d.offerHoldReason } : null, partyHold: partyHold ? { reason: partyHold.reason } : null, blockers, to: emails.to, mailGuard: offerMailGuard() });
   const value = Math.round(data.items.reduce((a, i) => a + (i.offer?.value ?? 0), 0) * 100) / 100;
   return { decision, blockers, to: emails.to, toSource: emails.source, value, lines: data.items.length, globalOn };
@@ -145,7 +147,9 @@ export async function processOffer(docketId: number, runId: number, mode: OfferM
     offerAutoSendOn(),
     partyEmails(docketId, d.offerEmail),
   ]);
-  const blockers = offerBlockers(data.items, isFinish);
+  // Puja 06-12-2026: a used rate older than RATE_AGE_DAYS RED_DAYS holds the offer (unless an Admin overrode it).
+  const rateBlock = await docketRateGateBlocker(docketId);
+  const blockers = [...offerBlockers(data.items, isFinish), ...(rateBlock ? [rateBlock] : [])];
   const decision = decideOffer({
     mode,
     checkStatus: run.status,
@@ -159,7 +163,7 @@ export async function processOffer(docketId: number, runId: number, mode: OfferM
   });
   const value = Math.round(data.items.reduce((a, i) => a + (i.offer?.value ?? 0), 0) * 100) / 100;
   const lines = pdfLines(data.items);
-  const hash = offerContentHash({ docket: [d.partyName, d.address, d.utility, d.deliveryLocation, d.price, d.payment, d.delivery, d.warranty, d.approval, d.inspection], lines, to: emails.to });
+  const hash = offerContentHash({ docket: [d.partyName, d.address, d.utility, d.deliveryLocation, d.price, d.payment, d.delivery, d.warranty, d.approval, d.inspection], lines, to: emails.to, ...(data.weldTerms.length ? { terms: data.weldTerms } : {}) });
   const report = {
     runId: run.id,
     status: run.status,

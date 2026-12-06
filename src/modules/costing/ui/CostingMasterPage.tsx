@@ -7,7 +7,9 @@ import { History, Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { FormError, Modal, fieldCls, labelCls } from '@/components/Modal';
 import { addRateAction, costingMasterAction, deleteRateAction, rmMasterStatusAction, upsertPurchaseItemAction } from '@/app/actions/costing';
-import { RATE_KINDS, RATE_META, RATE_TYPES, isInterim, type RateKind } from '@/lib/costing/calc';
+import { RATE_KINDS, RATE_META, RATE_TYPES, familyOf, isInterim, type RateKind } from '@/lib/costing/calc';
+import Link from 'next/link';
+import { ArrowLeft } from 'lucide-react';
 import { FAB_CATS, FAB_CAT_BY_CODE, fabCatLabel } from '@/lib/costing/fab';
 import { INDEX_FAMILIES, LOT_SLAB_LABEL, type LotSlab } from '@/lib/costing/rmRate';
 import type { PurchaseItemRow, RateListRow } from '../server/master';
@@ -41,6 +43,11 @@ const GROUPS: { title: string; kinds: RateKind[] }[] = [
   { title: 'Finance and VA (interest = credit days ÷ 30 × % of selling value)', kinds: ['VA_PCT', 'MIN_VA_PCT', 'INTEREST_PCT', 'CREDIT_DAYS', 'LC_BG_PCT', 'INSPECTION', 'PACKING'] },
   { title: 'Nuts & bolts and bought-out items (separate offer lines; own margin %, else VA %)', kinds: ['NB_RATE', 'NB_SMALL_LOT_KG', 'NB_MARGIN_PCT', 'BOUGHT_OUT', 'BO_MARGIN_PCT'] },
   { title: 'Finance module – actual cost (not used in offers): consumables + factory overhead Rs/kg, one version per month (effective from the 1st)', kinds: ['OVERHEAD_PER_KG'] },
+  {
+    title: 'Welding content (Puja 06-12-2026): cost of the welded portion per weld-m + extra zinc of welded parts (ESTIMATE defaults – confirm), safe slab when an enquiry has no basis and no past orders, re-price limit',
+    kinds: ['WELD_COST', 'WELD_BASIS'],
+  },
+  { title: 'Rate age on the costing page (Puja 06-12-2026): up to OK_DAYS no flag, over RED_DAYS red and the offer PDF is blocked (Admin override with a reason)', kinds: ['RATE_AGE_DAYS'] },
 ];
 
 interface RateForm {
@@ -58,7 +65,7 @@ interface RateForm {
 }
 const blankMeta = { rateType: '', supplier: '', owner: '', updateFreqDays: '', validTo: '' };
 
-export function CostingMasterPage({ role }: { role: string }) {
+export function CostingMasterPage({ role, onlyIds = null, backHref = null }: { role: string; onlyIds?: number[] | null; backHref?: string | null }) {
   const isAdmin = isAdminRole(role);
   const [items, setItems] = useState<PurchaseItemRow[]>([]);
   const [rates, setRates] = useState<RateListRow[]>([]);
@@ -103,7 +110,38 @@ export function CostingMasterPage({ role }: { role: string }) {
   }, [items, rmFilter, rmStatus]);
   const rmCount = (f: (typeof RM_FILTERS)[number]) => [...INDEX_FAMILIES, ...items.map((i) => i.sectionKey)].filter((k) => f.match(rmStatus.get(k))).length;
 
-  const shown = useMemo(() => (showHistory ? rates : rates.filter((r) => r.current || r.effectiveFrom > today())), [rates, showHistory]);
+  // Puja 06-12-2026: opened from a costing's "Update rates" = only the rates (kind + subject) that costing uses.
+  const [focusOn, setFocusOn] = useState(!!onlyIds?.length);
+  const focus = useMemo(() => {
+    if (!focusOn || !onlyIds?.length) return null;
+    const ids = new Set(onlyIds);
+    return new Set(rates.filter((r) => ids.has(r.id)).map((r) => `${r.kind}|${r.subject}`));
+  }, [focusOn, onlyIds, rates]);
+  const shown = useMemo(() => {
+    const base = showHistory ? rates : rates.filter((r) => r.current || r.effectiveFrom > today());
+    return focus ? base.filter((r) => focus.has(`${r.kind}|${r.subject}`)) : base;
+  }, [rates, showHistory, focus]);
+  // Today's supplier offers (QUOTE rows with a supplier, effective or entered today) for the same kind + subject /
+  // section family, other than the version in force: suggested as the new rate.
+  const offersFor = (r: RateListRow) => {
+    const fam = r.kind === 'RM_RATE' ? (familyOf(r.subject) ?? r.subject) : null;
+    return rates.filter(
+      (x) =>
+        x.id !== r.id &&
+        x.kind === r.kind &&
+        x.rateType === 'QUOTE' &&
+        !!x.supplier &&
+        (x.effectiveFrom === today() || x.createdAt.slice(0, 10) === today()) &&
+        (x.subject === r.subject || (fam !== null && (x.subject === fam || familyOf(x.subject) === fam))),
+    );
+  };
+  const groupsShown = useMemo(() => {
+    if (!focus) return GROUPS;
+    const known = new Set(GROUPS.flatMap((g) => g.kinds as string[]));
+    const other = [...new Set(shown.map((r) => r.kind).filter((k) => !known.has(k)))] as RateKind[];
+    const gs = GROUPS.filter((g) => shown.some((r) => (g.kinds as string[]).includes(r.kind)));
+    return other.length ? [...gs, { title: 'Other rates this costing uses', kinds: other }] : gs;
+  }, [focus, shown]);
   const labelOf = (kind: string, subject: string) =>
     kind === 'RM_RATE' || kind === 'WASTAGE_PCT' ? items.find((i) => i.sectionKey === subject)?.label ?? subject : kind === 'FAB_RATE' ? fabCatLabel(subject) : subject;
 
@@ -124,6 +162,11 @@ export function CostingMasterPage({ role }: { role: string }) {
   return (
     <div className="flex flex-col gap-4">
       <div>
+        {backHref && (
+          <Link href={backHref} className="inline-flex items-center gap-1 text-xs text-slate-700 hover:text-slate-800">
+            <ArrowLeft className="h-3.5 w-3.5" /> Back to the costing
+          </Link>
+        )}
         <h1 className="text-xl font-semibold text-slate-900">Costing Master</h1>
         <p className="text-xs text-slate-700">
           Every factor used by the BOM costing is read from here – nothing is hard-coded. Each value has an effective date and is kept as a version: a new value is a new row, so an
@@ -131,12 +174,26 @@ export function CostingMasterPage({ role }: { role: string }) {
         </p>
       </div>
       <FormError error={error} />
-      {missing.length > 0 && (
+      {!!onlyIds?.length && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-900">
+          {focus ? <b>Showing only the rates this costing uses ({focus.size}). Enter today&apos;s rate as a new version, then re-cost the item.</b> : <b>Showing all rates.</b>}
+          <button type="button" className="font-semibold text-blue-800 hover:underline" onClick={() => setFocusOn(!focusOn)}>
+            {focus ? 'Show all rates' : 'Only the rates of the costing'}
+          </button>
+          {backHref && (
+            <Link href={backHref} className="font-semibold text-blue-800 hover:underline">
+              Back to the costing
+            </Link>
+          )}
+        </div>
+      )}
+      {!focus && missing.length > 0 && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
           <b>Not set yet ({missing.length}):</b> <MoreList items={missing} limit={12} sep=" · " />. Lines needing these are flagged and not costed.
         </div>
       )}
 
+      {!focus && (
       <section className={card} id="raw-material">
         <div className="mb-2 flex items-center justify-between gap-2">
           <div>
@@ -234,6 +291,7 @@ export function CostingMasterPage({ role }: { role: string }) {
           </tbody>
         </table>
       </section>
+      )}
 
       <div className="grid gap-4 md:grid-cols-2">
         <section className={card} id="qty-slabs">
@@ -328,7 +386,7 @@ export function CostingMasterPage({ role }: { role: string }) {
           <History className="h-3.5 w-3.5" /> Show all versions (history)
         </label>
       </div>
-      {GROUPS.map((g) => (
+      {groupsShown.map((g) => (
         <section key={g.title} className={card}>
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-semibold">{g.title}</h3>
@@ -387,7 +445,27 @@ export function CostingMasterPage({ role }: { role: string }) {
                       {r.current && r.kind.startsWith('FREIGHT') && /Freight rate stale/.test(r.source ?? '') && <Badge tone="amber">stale – confirm with logistics</Badge>} {r.supplier ? `${r.supplier} · ` : ''}
                       {r.source ?? ''}
                     </td>
-                    <td className={td}>{r.createdByName ?? ''}</td>
+                    <td className={td}>
+                      {r.createdByName ?? ''}
+                      {/* Puja 06-12-2026: today's supplier offers suggested for the rate in force. */}
+                      {r.current &&
+                        offersFor(r).map((o) => (
+                          <div key={o.id} className="mt-0.5 text-[11px] text-emerald-800">
+                            Today: {o.supplier} ₹{inr(o.value)} {o.unit.replace(/^Rs/, '')}
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                className="ml-1 font-semibold text-blue-800 hover:underline"
+                                onClick={() =>
+                                  setRateForm({ kind: r.kind as RateKind, subject: r.kind === 'RM_RATE' || r.kind === 'WASTAGE_PCT' ? labelOf(r.kind, r.subject) : r.subject === 'DEFAULT' ? '' : r.subject, value: String(o.value), unit: o.unit, effectiveFrom: today(), source: `${o.supplier} offer ${o.effectiveFrom}${o.source ? ` – ${o.source}` : ''}`.slice(0, 300), rateType: 'QUOTE', supplier: o.supplier ?? '', owner: r.owner ?? '', updateFreqDays: r.updateFreqDays ? String(r.updateFreqDays) : '', validTo: '' })
+                                }
+                              >
+                                use
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                    </td>
                     {isAdmin && (
                       <td className={td}>
                         <div className="flex gap-1">

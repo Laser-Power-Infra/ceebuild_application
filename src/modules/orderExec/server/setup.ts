@@ -15,6 +15,7 @@ import { renderLetterPdf } from '@/lib/orderExec/deviationLetterPdf';
 import { istToday, logEdit, num, openOrders, optDate, optNum, optText, txt, ymd } from './common';
 import { orderForecasts } from './forecast';
 import { runCreditCheck } from './credit';
+import { weldRepriceBlockers } from '@/modules/costing/server/weld';
 
 export interface ReviewRowView {
   id: number;
@@ -360,6 +361,15 @@ export async function decideReview(orderId: number, approve: boolean, remark: st
   }
   if (approve && (await prisma.creditCheck.findFirst({ where: { orderId, stage: 'ACCEPTANCE', status: 'OPEN' } })))
     throw new UserError('The order is on credit hold at acceptance – decide it first (Billing → Credit control).');
+  // Welding content (Puja 06-12-2026): the approved BOM's welded % differs from the priced basis by more than
+  // WELD_BASIS REPRICE_TOL_PCT = "Re-price" before acceptance; accepting anyway needs a remark (logged).
+  if (approve) {
+    const o = await prisma.order.findUnique({ where: { id: orderId }, select: { docketId: true } });
+    const reprice = o ? await weldRepriceBlockers(o.docketId) : [];
+    if (reprice.length && !remark.trim())
+      throw new UserError(`Re-price before order acceptance: ${reprice.join(' | ')}. Re-cost the item(s) on the docket costing page, or approve with a remark.`);
+    if (reprice.length) await logEdit(user, 'order_setup', orderId, 'weld_reprice_accepted', reprice.join(' | ').slice(0, 1000), remark.trim());
+  }
   await prisma.orderSetup.update({
     where: { orderId },
     data: approve

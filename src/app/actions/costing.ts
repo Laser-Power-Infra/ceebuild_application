@@ -42,6 +42,8 @@ import { costingDetail, docketCosting, listCostings, previewCosting, saveCosting
 import { extractFromSheet, extractWithAi } from '@/modules/costing/server/extract';
 import { freezeQuotation, quotationHistory } from '@/modules/costing/server/snapshot';
 import { reviewManualPrices } from '@/modules/costing/server/manualReview';
+import { overrideDocketRateAge } from '@/modules/costing/server/rateAge';
+import { docketWeld, saveDocketWeld } from '@/modules/costing/server/weld';
 
 const obj = (v: unknown) => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {});
 const optNum = (v: unknown) => (v === null || v === undefined || v === '' ? null : toNum(v));
@@ -239,6 +241,20 @@ export async function costingDetailAction(id: unknown) {
 
 export async function docketCostingAction(docketId: unknown) {
   return read(async () => (await assertCan('costing.view'), docketCosting(toId(docketId, 'docket'))));
+}
+
+// ---- Puja 06-12-2026: old-rate block override (Admin, reason) and the welding basis per docket ----
+export async function overrideRateAgeAction(docketId: unknown, reason: unknown) {
+  return write((user) => overrideDocketRateAge(toId(docketId, 'docket'), String(reason ?? ''), user), { roles: ADMIN_ROLES });
+}
+export async function docketWeldAction(docketId: unknown) {
+  return read(async () => (await assertCan('costing.view'), docketWeld(toId(docketId, 'docket'))));
+}
+export async function saveDocketWeldAction(docketId: unknown, input: unknown) {
+  return write(async (user) => {
+    if (!can(user.role, 'costing.edit')) throw new UserError('Your account cannot change the costing.');
+    return saveDocketWeld(toId(docketId, 'docket'), obj(input), user);
+  });
 }
 
 // ---- Rev 2 §11: frozen quotation snapshots + costing history ----

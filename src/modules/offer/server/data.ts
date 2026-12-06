@@ -6,6 +6,7 @@ import { unitCheck } from '@/lib/costing/units';
 import { toNum } from '@/lib/bom/parse';
 import { offerApprovalMarks } from './approvalWording';
 import { isServiceLine, SERVICE_SAC } from '@/lib/offer/serviceLine';
+import { weldTermsForOffer } from '@/modules/costing/server/weld';
 
 // The offer (quotation) content of a docket: the docket header / terms and the priced lines exactly as
 // the quotation page shows them. Shared by /api/quotation/[id] (the page) and the server-side offer
@@ -105,5 +106,7 @@ export async function loadOfferData(docketId: number) {
       extra('bo', 'Bought-out items', c.boSellTotal.toNumber());
     }
   }
-  return { docket, items, approvalTerm };
+  // Welding content (Puja 06-12-2026): Assumptions clause + variation per extra weld-m when the costing carries welding.
+  const weldTerms = await weldTermsForOffer(docket.id);
+  return { docket, items, approvalTerm, weldTerms };
 }

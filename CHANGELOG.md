@@ -49,6 +49,36 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
   2. On each row, check the source, vehicle and weight, and the amber / red states.
   3. Use Fix → Link invoice on one row.
   4. Compare the executed MT on Pending orders with the sales map for dockets 531 / 538.
+### Steel RM rate stage B; enquiry auto-close; /workflow; Tally receipts → orders; tile drill-down; rate banner + welding basis (Puja 06-12-2026)
+- **Steel rate (stage B), migration 20261210120000_rm_rate_enquiry:**
+  - **Costing Master:** the RM purchase list has new columns "Rate used today", "Firm / Provisional", "Age (days)" and "Enquiry status". Count tiles filter the table (`?rm=`). The Qty slabs and Size extras tables are Admin only.
+  - **Enquiry job `rm-rate-enquiry`:** one enquiry for the stale steel families, one mail per regular supplier, subject tag `[CB-RATE-id]`. n8n sends it from the Laser mailbox via GET / POST `/api/n8n/rm-enquiries`; the app never mails.
+  - **Enquiries stay DRAFT for now:** the enquiry text has not been approved yet. Each draft has a Send button on Purchase home.
+  - **Supplier replies** come in through `/api/n8n/rm-quote` or the hand entry on Purchase home. Replies that pass the checks become QUOTE rates; the others wait in Approvals as "Steel rate offer".
+  - **No reply:** the flag "No steel offer from <supplier>" has a Fix button. `/api/n8n/rm-rate` also takes RM_INDEX.
+- **Enquiry auto-close, migration 20261210150000:**
+  - The daily job `enquiry-auto-lost` closes an open enquiry once it is more than plan_settings.enquiry_auto_lost_days (30) past its due date. It is closed as "Lost – no response (auto)", logged, and can be reopened.
+  - The days, a dry run and "Close these now" are on Admin › Planning Settings.
+  - Lost / regret dockets drop out of Approvals, My tasks and the cockpit.
+- **New page `/workflow` ("How the app works"):** a graphical flow from enquiry to collections, showing for each step who does it, the rules and the page links. Every role can open it.
+- **Tally receipts → orders, `/accounts/receipts-map`, Fix list `rcptorder`:**
+  - Rules, in order: invoice ref → that invoice's order; order ref; advance / on account; party + amount = one open invoice.
+  - One fit = auto-linked, and the order gets a collection (reference TALLY-RCPT:id). A collection already typed in the app is reused, never doubled.
+  - Runs in the daily job `tally-receipt-link`.
+- **Tile drill-down:**
+  - Home, Control Tower, Accounts dashboard and Money tiles open `/drill/<key>`, the exact records behind the number.
+  - The heading shows the tile name, figure and count, and "List total = tile ✓/✗". Back keeps the page's filters. A 0 tile shows "why 0".
+  - Admin → "Tiles without a list" (`/admin/tiles`) lists the tiles that do not drill down yet.
+  - A note on Control Tower explains Outstanding tile vs the table line.
+- **Costing rate banner + welding basis, migration 20261210130000:**
+  - **Rate banner:** one-line banner, "Update rates" (opens the Costing Master filtered, with Back) and a table of only the rates the costing uses. Amber above RATE_AGE_DAYS OK_DAYS (7), red above RED_DAYS (30).
+  - **Offer blocked:** a red rate blocks the offer PDF / auto-send unless an Admin overrides with a reason.
+  - **Welding basis per docket:** welded %, weld-m and joints per MT, taken from the client's usual ratio, else past orders ("Assumed – from N past orders"), else the safe slab. Only a saved basis is costed (WELD_COST, ESTIMATE defaults – Puja to confirm). The offer then prints Assumptions and Variation (welding) terms.
+  - **Re-price:** the BOM welded % vs the priced % over 5 points shows "Re-price", and contract review approval then needs a remark.
+- **Test:** apply the migrations on /admin/maintenance, then:
+  1. Run the dry runs on Planning Settings and the receipts page.
+  2. Tap each Home tile.
+  3. Open a docket costing with old rates.
 ## Indent job: no new draft when the BOM is already fully dispatched (Puja 06-12-2026)
 - **What the job checks now:** before the indent job makes a draft indent, it compares the current BOM weight with what the order has already dispatched.
 - **Dispatched weight:** the highest of app dispatches, the legacy dispatch register and the Tally sales linked to the order. These are the same sources as Pending orders.

@@ -36,6 +36,7 @@
 
 import { STALE_LANE_TEXT, chooseTrucks, laneRefOf, parseLaneSubject, truckPlanText, type TruckPlan } from '../freight/lanes';
 import { zincPickup, type PickupContext } from './zinc';
+import { weldCostOf, weldPerM, weldRatesOn } from './weld';
 import { REGULAR_SUPPLIERS_DEFAULT, RM_FIRM_MAX_DAYS_DEFAULT, baseRate, shortCutExtra, steelLot, type BaseRate, type SteelLot } from './rmRate';
 
 export const RATE_KINDS = [
@@ -81,6 +82,11 @@ export const RATE_KINDS = [
   'RM_AUTO_MAX_MOVE_PCT',
   'RM_ENQUIRY_MIN_MT',
   'RM_REPLY_WAIT_DAYS',
+  // Costing-page rate banner (Puja 06-12-2026): OK_DAYS (no flag) / RED_DAYS (red, blocks the offer PDF).
+  'RATE_AGE_DAYS',
+  // Welding content (Puja 06-12-2026): cost of the welded portion, and the basis slab / re-price tolerance.
+  'WELD_COST',
+  'WELD_BASIS',
 ] as const;
 export type RateKind = (typeof RATE_KINDS)[number];
 
@@ -138,6 +144,9 @@ export const RATE_META: Record<RateKind, { label: string; units: string[]; subje
   RM_AUTO_MAX_MOVE_PCT: { label: 'Steel reply auto-accepted within ± % of the last firm rate', units: ['%'], subject: 'DEFAULT', perSubject: false },
   RM_ENQUIRY_MIN_MT: { label: 'Steel rate enquiry quantity (MT)', units: ['MT'], subject: 'DEFAULT', perSubject: false },
   RM_REPLY_WAIT_DAYS: { label: 'Steel enquiry – days to wait for a reply', units: ['days'], subject: 'DEFAULT', perSubject: false },
+  RATE_AGE_DAYS: { label: 'Rate age flag on the costing (days)', units: ['days'], subject: 'OK_DAYS (no flag up to it) / RED_DAYS (red over it, blocks the offer PDF)', perSubject: true },
+  WELD_COST: { label: 'Welding – cost of the welded portion', units: ['Rs/m', '%'], subject: 'LABOUR_PER_M / CONSUMABLE_PER_M / GRINDING_PER_M (Rs per weld-m) / EXTRA_ZINC_PCT (% of welded kg)', perSubject: true },
+  WELD_BASIS: { label: 'Welding basis – safe slab and re-price limit', units: ['%', 'm/MT', 'nos/MT'], subject: 'SAFE_WELDED_PCT / SAFE_WELD_M_PER_MT / SAFE_JOINTS_PER_MT / REPRICE_TOL_PCT', perSubject: true },
 };
 
 export const FAB_TYPES = ['PLAIN_CUT', 'CLAMP_BENT', 'WELDED'] as const;
@@ -282,6 +291,11 @@ export interface CostInput {
   rmRegulars?: string[];
   /** Standard bar length (Planning Settings): a line of another length is a cut length. */
   stdBarMm?: number;
+  /**
+   * Welding basis of the docket (Puja 06-12-2026): this % of every structure line's black kg is the welded
+   * portion, costed with WELD_COST per weld-m (weld-m per MT of welded steel) + extra zinc. Null = no welding cost.
+   */
+  weld?: { weldedPct: number; weldMPerMt: number | null; label?: string } | null;
 }
 
 export const LOAD_BASES = ['WEIGHT', 'SPACE'] as const;
@@ -410,6 +424,8 @@ export interface LineResult {
   galvLabour?: number;
   galvZinc?: number;
   galvTransport?: number;
+  /** Welding of the welded portion (Puja 06-12-2026): labour + consumables + grinding + extra zinc, Rs per set. */
+  weld?: number;
   freight: number;
   inspPack: number;
   /** Painting, Rs per set (painted finish). */
@@ -485,6 +501,8 @@ export interface CostResult {
   /** Discount block (null = no discount). Final price = discount.finalPrice, else grandSell. */
   discount: DiscountResult | null;
   freight: FreightResult;
+  /** Welded portion (Puja 06-12-2026), all sets; null = no welding basis. */
+  weld?: { weldedPct: number; weldMPerMt: number | null; label: string | null; weldedKg: number; weldM: number; labour: number; consumable: number; grinding: number; extraZinc: number; total: number; perM: number } | null;
   ratesUsed: RateUsed[];
   checks: {
     /** Effective VA (after any discount) below the minimum: blocked (cannot be applied). */
@@ -730,6 +748,11 @@ export function computeCosting(input: CostInput): CostResult {
   const rmBases: BaseRate[] = [];
   const useRow = (r: RateRow) =>
     used.set(r.id, { id: r.id, kind: r.kind, subject: r.subject, value: r.value, unit: r.unit, effectiveFrom: r.effectiveFrom, source: r.source ?? null, rateType: r.rateType ?? (isInterim(r) ? 'ESTIMATE' : null) });
+  // Welding basis (Puja 06-12-2026): only when a basis with a welded share is given.
+  const weldOn = input.weld && input.weld.weldedPct > 0 ? input.weld : null;
+  const weldRates = weldOn ? weldRatesOn(input.rates, input.quoteDate) : null;
+  if (weldRates) for (const r of weldRates.rows) useRow(r);
+  const weldAcc = { weldedKg: 0, weldM: 0, labour: 0, consumable: 0, grinding: 0, extraZinc: 0 };
 
   const lines: LineResult[] = input.lines.map((l) => {
     const qty = l.qtyPerSet ?? 0;
@@ -932,7 +955,18 @@ export function computeCosting(input: CostInput): CostResult {
     // Inspection / packing per kg of the weight handled (billed or not: the clamp is still packed).
     const inspPack = (inspection + packing) * (billingBasis === 'GALV' ? galvWt : black);
     const paint = paintRate * black;
-    const baseCost = rm + fab + galv + freight + inspPack + paint;
+    // Welded portion of the line (Puja 06-12-2026): weld-m x (labour + consumables + grinding) + extra zinc.
+    const wc = weldOn ? weldCostOf(black, weldOn, weldRates!, input.galvanised, zincRate) : null;
+    if (wc) {
+      weldAcc.weldedKg += wc.weldedKg * base.sets;
+      weldAcc.weldM += wc.weldM * base.sets;
+      weldAcc.labour += wc.labour * base.sets;
+      weldAcc.consumable += wc.consumable * base.sets;
+      weldAcc.grinding += wc.grinding * base.sets;
+      weldAcc.extraZinc += wc.extraZinc * base.sets;
+    }
+    const weld = wc ? wc.total : 0;
+    const baseCost = rm + fab + galv + freight + inspPack + paint + weld;
     const lc = baseCost * lcbg;
     const p = price(baseCost + lc, va);
     return {
@@ -959,6 +993,7 @@ export function computeCosting(input: CostInput): CostResult {
       galvLabour: r2(galvLabour),
       galvZinc: r2(galvZinc),
       galvTransport: r2(galvTr),
+      ...(wc ? { weld: r2(weld) } : {}),
       freight: r2(freight),
       inspPack: r2(inspPack),
       paint: r2(paint),
@@ -1057,7 +1092,8 @@ export function computeCosting(input: CostInput): CostResult {
   if (lot) messages.unshift(lot.text);
   const prov = rmBases.filter((b) => b.basis === 'PROVISIONAL');
   if (prov.length) messages.push(`Steel rate provisional (firm rate older than ${rmOpts.maxDays} days, moved by the market index): ${[...new Set(prov.map((b) => `${b.row.subject} ${b.value}`))].slice(0, 5).join('; ')}.`);
-  if (staleRates.length) messages.push(`RED FLAG – rate too old: ${staleRates.join('; ')}. Update the Costing Master.`);
+  // Puja 06-12-2026: the old rates are no longer listed here – the costing page shows one banner and a table of
+  // the rates this costing uses (src/lib/costing/rateAge.ts); staleRates stays in the checks (costing sheet PDF).
   // 30-11: freight rates older than their update frequency (30 days when none is set).
   const staleFreight = [...used.values()]
     .filter((r) => FREIGHT_KINDS.has(r.kind))
@@ -1123,6 +1159,29 @@ export function computeCosting(input: CostInput): CostResult {
   const totalSets = r3(groups.reduce((a, g) => a + g.sets, 0));
   if (!(totalSets > 0)) messages.push('No set count: check the item quantity / structure set counts.');
   if (costed.length === 0) messages.push('No line could be costed.');
+  const perM = weldRates ? weldPerM(weldRates) : 0;
+  const weld: CostResult['weld'] = weldOn
+    ? {
+        weldedPct: weldOn.weldedPct,
+        weldMPerMt: weldOn.weldMPerMt,
+        label: weldOn.label ?? null,
+        weldedKg: r3(weldAcc.weldedKg),
+        weldM: r2(weldAcc.weldM),
+        labour: r2(weldAcc.labour),
+        consumable: r2(weldAcc.consumable),
+        grinding: r2(weldAcc.grinding),
+        extraZinc: r2(weldAcc.extraZinc),
+        total: r2(weldAcc.labour + weldAcc.consumable + weldAcc.grinding + weldAcc.extraZinc),
+        perM: r2(perM),
+      }
+    : null;
+  if (weld) {
+    messages.push(
+      `Welding (${weld.label ?? 'basis'}): ${weld.weldedPct}% welded = ${r3(weld.weldedKg / 1000)} MT${weld.weldMPerMt ? ` x ${weld.weldMPerMt} weld-m/MT = ${weld.weldM} weld-m x Rs ${weld.perM}/m` : ' – weld-m per MT not set, no welding labour'}${weld.extraZinc ? ` + extra zinc Rs ${weld.extraZinc}` : ''} = Rs ${weld.total} (before VA).`,
+    );
+    if (weldRates && weldRates.rows.some((r) => isInterim(r))) messages.push('Welding rates are ESTIMATE defaults in the Costing Master (WELD_COST) – confirm.');
+    if (weldRates && !weldRates.rows.length) messages.push('Welding rates (WELD_COST) not in the Costing Master: 0 used.');
+  }
 
   return {
     lines,
@@ -1143,6 +1202,7 @@ export function computeCosting(input: CostInput): CostResult {
     vaAmount: r2(grandSell - costTotal),
     discount,
     freight,
+    weld,
     ratesUsed: [...used.values()].sort((a, b) => a.kind.localeCompare(b.kind) || a.subject.localeCompare(b.subject)),
     checks: {
       belowMinVa,

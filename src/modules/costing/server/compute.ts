@@ -20,6 +20,9 @@ import { getPlanSettings } from '@/modules/settings/server';
 import { planSettingsAsOn, sectionsAsOn } from '@/modules/masterVersions/server';
 import { cutSettingsOf } from '@/modules/rm/server/common';
 import { allRates } from './master';
+import { weldBasisForBom } from './weld';
+import { docketRateAge, type DocketRateAge } from './rateAge';
+import { rateAgeLimits, rateAgeReport, type RateAgeReport } from '@/lib/costing/rateAge';
 import { loadItem } from './itemBom';
 import { NOT_COSTED_BOM_REQUIRED, BOM_BASIS_LABEL, bomBasis, bomWtPerSet, isStructureItem, offerBomBlocker, type BomBasis } from '@/lib/offerBom';
 import { bomFinishMismatch, bomFlagsFor, detectFinish, FINISH_LABEL, FINISH_NOT_SPECIFIED, isFinish, matchEnquiryLine, offerLineBlockers, type Finish } from '@/lib/finish';
@@ -62,6 +65,10 @@ export interface CostingPreview {
   result: CostResult;
   /** The offer in the enquiry's unit (Puja 30-11): kg per unit, Rs/kg, rate per unit, value = qty x rate. */
   offer: OfferRate;
+  /** Rates this costing uses, their age and the one-line banner (Puja 06-12-2026). */
+  rateAge?: RateAgeReport;
+  /** Welding basis the costing used (Puja 06-12-2026); null = none (no welded lines, nothing entered). */
+  weldBasis?: { weldedPct: number; weldMPerMt: number | null; label: string; drawingRef: string | null } | null;
 }
 
 export interface SavedCosting {
@@ -279,7 +286,11 @@ export async function previewCosting(bomId: number, opts: { vaPct?: number | nul
   }
 
   const last = await lastQuoted(bom.structureType, item.ourItemName);
-  const result = computeCosting({ ...base, lines, vaPct: opts.vaPct ?? null, planWastagePct, lastPricePerKg: last, planConfirmed: settings.confirmed, discount: opts.discount ?? null });
+  // Welding basis of the docket (Puja 06-12-2026): saved > BOM welded lines; none for plain items.
+  const { basis: weldBasis, hint: weldHint } = await weldBasisForBom(bomId, docket?.id ?? null);
+  const result = computeCosting({ ...base, lines, vaPct: opts.vaPct ?? null, planWastagePct, lastPricePerKg: last, planConfirmed: settings.confirmed, discount: opts.discount ?? null, weld: weldBasis });
+  if (weldHint) result.checks.messages.push(weldHint);
+  const rateAge = rateAgeReport(result.ratesUsed, quoteDate, rateAgeLimits(rates, quoteDate));
 
   // Section-wise weight (net, all supplied pieces) for checking against an independent take-off.
   const bySection = new Map<string, { label: string; kg: number; billableKg: number; inGtp: boolean; approved: boolean }>();
@@ -364,7 +375,7 @@ export async function previewCosting(bomId: number, opts: { vaPct?: number | nul
     result.checks.ok = false;
     result.checks.messages.unshift(`BLOCKED – ${offer.mismatch.replace(/^unit/, 'Unit')}: set the enquiry unit / BOM set count before applying the price.`);
   } else if (offer.working) result.checks.messages.push(`Offer in the enquiry unit: ${offer.working}.`);
-  return { bomId, bomStatus: bom.status, quoteDate, itemQty: qty, itemUom: item.uom, setsBasis, destState: base.destState, destination, planNote, sectionWeights, netKg, result, offer };
+  return { bomId, bomStatus: bom.status, quoteDate, itemQty: qty, itemUom: item.uom, setsBasis, destState: base.destState, destination, planNote, sectionWeights, netKg, result, offer, rateAge, weldBasis };
 }
 
 export async function listCostings(itemId: number): Promise<SavedCosting[]> {
@@ -734,6 +745,11 @@ export async function docketCosting(docketId: number) {
       freight: freightOfItem(i.priceSource === 'MANUAL' ? null : (c?.detail ?? null), i.freightPerKg),
     };
   });
+  // Puja 06-12-2026: one banner + table of the rates the applied costings use; red (> RED_DAYS) blocks the offer PDF.
+  const rateAge: DocketRateAge | null = await docketRateAge(docket.id).catch((e) => {
+    console.error('[costing] rate age', e);
+    return null;
+  });
   const total = r2(rows.reduce((a, r) => a + (r.sellTotal ?? 0), 0));
   // Offer value in the client's unit, every priced line (costed or manual).
   const offerTotal = r2(rows.reduce((a, r) => a + (r.unit.offerValue ?? 0), 0));
@@ -747,7 +763,11 @@ export async function docketCosting(docketId: number) {
     total,
     offerTotal,
     minVaPct,
-    blocked: rows.filter((r) => r.blockers.length).map((r) => `#${r.itemId} ${(r.itemNameParty ?? '').slice(0, 40)}: ${r.blockers.join('; ')}`),
+    blocked: [
+      ...rows.filter((r) => r.blockers.length).map((r) => `#${r.itemId} ${(r.itemNameParty ?? '').slice(0, 40)}: ${r.blockers.join('; ')}`),
+      ...(rateAge && !rateAge.gate.ok ? [`Offer PDF: ${rateAge.gate.reason}`] : []),
+    ],
+    rateAge,
   };
 }
 
