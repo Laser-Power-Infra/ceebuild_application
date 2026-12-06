@@ -16,8 +16,11 @@ import type { MasterFlag, OrderFlag, OverviewMeta, OverviewRow, OverviewStats, S
 import { FlagList } from './FlagList';
 import { PoProfitPanel } from './PoProfitPanel';
 import { CLOSED_STATUSES } from '@/modules/orders/columns';
+import { drillHref } from '@/lib/ui/drill';
+import { outstandingGap } from '@/lib/overview/outstandingGap';
 
 const TABLE_ID = 'overview';
+const HERE = '/overview';
 
 const COLUMNS: DataColumn<OverviewRow>[] = [
   { key: 'poNumber', label: 'PO no', kind: 'text', sortable: true, sticky: true, width: 150 },
@@ -101,6 +104,13 @@ export function OverviewPage({ role = 'Guest' }: { role?: string } = {}) {
   const tallyMoney = stats?.moneySource === 'Tally';
   const moneyNote = stats ? (tallyMoney ? `Tally – receivable T10 as on ${stats.moneyAsOn ?? '–'}; billed / collected since ${stats.moneyFrom ?? '–'}` : 'App invoices / collections (Tally not loaded)') : '';
   const maxOrders = Math.max(1, ...funnel.map((f) => f.orders));
+  // Open orders / Balance MT: the table below with no filter = exactly the open orders (its line repeats the totals).
+  const showOpenOrders = () => {
+    dispatch(opsActions.clearFilters({ id: TABLE_ID }));
+    dispatch(opsActions.setExtra({ id: TABLE_ID, key: 'closed', value: null }));
+    dispatch(opsActions.setExtra({ id: TABLE_ID, key: 'flagged', value: null }));
+    document.getElementById('ct-orders')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   return (
     <div className="flex flex-col gap-5">
@@ -116,15 +126,17 @@ export function OverviewPage({ role = 'Guest' }: { role?: string } = {}) {
       <FormError error={error} />
 
       <div className="flex flex-wrap gap-3">
-        <Kpi label="Open orders" value={stats ? fmtNum(stats.openOrders, 0) : '–'} />
-        <Kpi label="Balance MT in pipeline" value={stats ? `${fmtNum(stats.pipelineMt, 1)} of ${fmtNum(stats.orderedMt, 1)} ordered` : '–'} />
-        <Kpi label="MT dispatched this month" value={stats ? fmtNum(stats.dispatchedThisMonthMt, 1) : '–'} tone="green" />
+        {/* Tile rule (Puja 06-12-2026): Open orders / Balance MT list the open orders in the table below (filters cleared);
+            every other tile opens its own list (/drill/<key>) whose total equals the tile. */}
+        <Kpi label="Open orders" value={stats ? fmtNum(stats.openOrders, 0) : '–'} onClick={showOpenOrders} />
+        <Kpi label="Balance MT in pipeline" value={stats ? `${fmtNum(stats.pipelineMt, 1)} of ${fmtNum(stats.orderedMt, 1)} ordered` : '–'} onClick={showOpenOrders} />
+        <Kpi label="MT dispatched this month" value={stats ? fmtNum(stats.dispatchedThisMonthMt, 1) : '–'} tone="green" href={drillHref('dispatched-month', HERE)} />
         {money && (
           <>
-            <Kpi label="Billed (Rs)" value={stats ? `${fmtNum(stats.billedRs, 0)}${stats.billedMt != null ? ` · ${fmtNum(stats.billedMt, 1)} MT` : ' · MT –'}` : '–'} />
-            <Kpi label="Collected (Rs)" value={stats ? fmtNum(stats.collectedRs, 0) : '–'} tone="green" />
-            <Kpi label="Outstanding (Rs)" value={stats ? `${fmtNum(stats.outstandingRs, 0)} · ${stats.outstandingOrders} orders` : '–'} tone="amber" onClick={() => window.location.assign('/accounts/receivables?from=/overview')} />
-            <Kpi label="Overdue (Rs)" value={stats ? fmtNum(stats.overdueRs, 0) : '–'} tone={stats?.overdueRs ? 'red' : undefined} />
+            <Kpi label="Billed (Rs)" value={stats ? `${fmtNum(stats.billedRs, 0)}${stats.billedMt != null ? ` · ${fmtNum(stats.billedMt, 1)} MT` : ' · MT –'}` : '–'} href={drillHref('billed', HERE)} />
+            <Kpi label="Collected (Rs)" value={stats ? fmtNum(stats.collectedRs, 0) : '–'} tone="green" href={drillHref('collected', HERE)} />
+            <Kpi label="Outstanding (Rs)" value={stats ? `${fmtNum(stats.outstandingRs, 0)} · ${stats.outstandingOrders} orders` : '–'} tone="amber" href={drillHref('receivable', HERE, { by: 'order', tile: 'outstanding' })} />
+            <Kpi label="Overdue (Rs)" value={stats ? fmtNum(stats.overdueRs, 0) : '–'} tone={stats?.overdueRs ? 'red' : undefined} href={drillHref('overdue', HERE, { by: 'order' })} />
           </>
         )}
         <Kpi
@@ -138,12 +150,13 @@ export function OverviewPage({ role = 'Guest' }: { role?: string } = {}) {
           label="Production entries to map"
           value={stats ? fmtNum(stats.unmappedProduction, 0) : '–'}
           tone={stats?.unmappedProduction ? 'amber' : undefined}
-          onClick={() => window.location.assign('/production/daily')}
+          href="/production/daily/map"
         />
         <Kpi
           label="Drawings awaiting client approval > 7 d"
           value={stats ? fmtNum(stats.approvalOverdue, 0) : '–'}
           tone={stats?.approvalOverdue ? 'amber' : undefined}
+          href={drillHref('drawings-awaiting', HERE)}
         />
       </div>
 
@@ -197,6 +210,7 @@ export function OverviewPage({ role = 'Guest' }: { role?: string } = {}) {
         </div>
       </section>
 
+      <div id="ct-orders" style={{ scrollMarginTop: 12 }}>
       <ServerTable<OverviewRow, OverviewMeta>
         tableId={TABLE_ID}
         columns={columns}
@@ -210,9 +224,15 @@ export function OverviewPage({ role = 'Guest' }: { role?: string } = {}) {
           <p className="text-xs text-slate-500">
             {fmtNum(total, 0)} {showClosed ? 'orders' : 'open orders'} · {fmtNum(meta?.orderedMt, 1)} MT ordered · {fmtNum(meta?.dispatchedMt, 1)} MT dispatched · {fmtNum(meta?.balanceMt, 1)} balance MT
             {money ? ` · Rs ${fmtNum(meta?.outstandingRs, 0)} outstanding on ${fmtNum(meta?.outstandingOrders ?? 0, 0)} of these orders (${meta?.moneySource === 'Tally' ? 'Tally T10' : 'app invoices'})` : ''}
+            {money && stats && meta ? (
+              <span className="block text-[11px] text-slate-500" id="ct-outstanding-gap">
+                {outstandingGap({ tile: stats.outstandingRs, line: meta.outstandingRs ?? 0, lineOrders: meta.outstandingOrders ?? 0, unmatched: stats.outstandingUnmatched, source: stats.moneySource, closedIncluded: showClosed })}
+              </span>
+            ) : null}
           </p>
         )}
       />
+      </div>
 
       {isAdminRole(role) && <PoProfitPanel reloadToken={reload} />}
 
