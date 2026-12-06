@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { getSessionUser } from '@/lib/auth/server';
 import { getObject, s3Configured } from '@/lib/s3';
+import { driveRedirect } from '@/lib/fileLink';
 import { repositoryFile } from '@/modules/orders/server/docRepository';
 
 export const dynamic = 'force-dynamic';
@@ -19,6 +20,9 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!Number.isInteger(orderId) || orderId <= 0 || !Number.isInteger(id) || id <= 0) return NextResponse.json({ error: 'Not found' }, { status: 404 });
   const hit = await repositoryFile(orderId, src, id, user.role);
   if (!hit) return NextResponse.json({ error: 'Not found or not allowed for your role' }, { status: 404 });
+  // Drive store: open the Drive link directly (anyone with the link), the app only checks access.
+  const toDrive = await driveRedirect(hit.key, req);
+  if (toDrive) return toDrive;
   const object = await getObject(hit.key);
   if (!object) return NextResponse.json({ error: 'File not found in storage' }, { status: 404 });
   const name = hit.name.replace(/[^a-zA-Z0-9._-]/g, '_');

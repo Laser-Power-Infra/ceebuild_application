@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { requireUser } from '@/lib/auth/server';
 import { rolesWith } from '@/lib/auth/permissions';
 import { getObject, s3Configured } from '@/lib/s3';
+import { driveRedirect } from '@/lib/fileLink';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,7 +12,7 @@ export const dynamic = 'force-dynamic';
  * Only keys stored on the request are served. SVGs were sanitised when stored and are sent with a
  * CSP that blocks any script / external load, so <img> and the PNG download (canvas) can use them.
  */
-export async function GET(_req: Request, { params }: { params: Promise<{ id: string; n: string }> }) {
+export async function GET(req: Request, { params }: { params: Promise<{ id: string; n: string }> }) {
   const auth = await requireUser(rolesWith('growth.view'));
   if (auth.error) return auth.error;
   if (!s3Configured) return NextResponse.json({ error: 'File storage is not configured on the server.' }, { status: 503 });
@@ -20,6 +21,9 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   const keys = ((r?.imageKeys as string[] | null) ?? []).filter((k) => typeof k === 'string' && k.startsWith('growth/posters/'));
   const key = r && !r.deletedAt ? keys[Number(n)] : undefined;
   if (!key) return NextResponse.json({ error: 'Poster not found' }, { status: 404 });
+  // Drive store: open the Drive link directly (anyone with the link), the app only checks access.
+  const toDrive = await driveRedirect(key, req);
+  if (toDrive) return toDrive;
   const obj = await getObject(key).catch(() => null);
   if (!obj) return NextResponse.json({ error: 'Poster not found' }, { status: 404 });
   const svg = key.endsWith('.svg');

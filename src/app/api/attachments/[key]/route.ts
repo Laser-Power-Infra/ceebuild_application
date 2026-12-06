@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getObject, s3Configured } from '@/lib/s3';
+import { driveRedirect } from '@/lib/fileLink';
 
 // Only these types may be shown inline (in-app preview). Everything else, notably HTML/SVG/XML,
 // is always sent as a download so an uploaded file can never run script on the app's origin.
@@ -28,6 +29,9 @@ export async function GET(req: Request, { params }: { params: Promise<{ key: str
       return NextResponse.json({ error: 'Invalid attachment key' }, { status: 400 });
     }
 
+    // Drive store: open the Drive link directly (anyone with the link), the app only checks access.
+    const toDrive = await driveRedirect(decodedKey, req);
+    if (toDrive) return toDrive;
     const object = await getObject(decodedKey);
     if (!object) {
       return NextResponse.json({ error: 'Attachment not found' }, { status: 404 });

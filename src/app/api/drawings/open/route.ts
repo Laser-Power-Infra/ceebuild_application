@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { requireUser } from '@/lib/auth/server';
 import { rolesWith } from '@/lib/auth/permissions';
 import { getObject, s3Configured } from '@/lib/s3';
+import { driveRedirect } from '@/lib/fileLink';
 import { resolveDrawing } from '@/modules/drawingmap/server/files';
 import { generatedPartPagePdf, stampDrawingFile } from '@/modules/drawingValidation/server/service';
 import { PDFDocument } from 'pdf-lib';
@@ -56,6 +57,9 @@ export async function GET(req: NextRequest) {
         });
       }
     }
+    // Drive store: open the Drive link directly (anyone with the link), the app only checks access.
+    const toDrive = await driveRedirect(hit.s3Key, req);
+    if (toDrive) return toDrive;
     const object = await getObject(hit.s3Key);
     if (!object) return NextResponse.json({ error: 'File not found' }, { status: 404 });
     const ext = (hit.fileName.match(/\.([a-z0-9]+)$/i)?.[1] || '').toLowerCase();

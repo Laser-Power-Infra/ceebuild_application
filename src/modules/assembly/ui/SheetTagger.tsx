@@ -60,7 +60,8 @@ export function SheetTagger({ ws, onClose, onSaved }: { ws: AssemblyWorkspace; o
     setLoading(`Loading ${file.fileName}${file.sizeBytes ? ` (${(file.sizeBytes / 1048576).toFixed(1)} MB)` : ''}…`);
     (async () => {
       try {
-        const res = await fetch(file.href, { credentials: 'same-origin' });
+        // raw=1: the bytes from the app (a Drive-stored file would otherwise redirect to Drive's viewer page).
+        const res = await fetch(`${file.href}${file.href.includes('?') ? '&' : '?'}raw=1`, { credentials: 'same-origin' });
         if (!res.ok) throw new Error(`Could not open the drawing (${res.status}).`);
         const buf = await res.arrayBuffer();
         if (cancelled) return;

@@ -237,6 +237,13 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
   1. Set the three variables and restart.
   2. Upload a TC: it appears in Drive › Ceebuild uploads › rm-receipts, shared by link.
   3. Open an old file: it still opens (from S3) until `drive-move` has copied it.
+### File links open on Google Drive directly (Puja 06-12-2026)
+- **Drive store on:** with FILE_STORE=drive, every file link in the app (attachments, drawings, order documents, QA records, record files, register copies, vendor docs, legacy files, posters, receipt photos, screenshots) first checks access in the app, then sends the browser straight to the Drive link. The link is "anyone with the link can view", so no Google sign-in is needed. The file then loads from Google, not through the app.
+- **Images** use Drive's direct image link, so they still show inside the page.
+- **Bytes from the app:** `?raw=1` keeps the bytes coming from the app (used by the drawing tagger, AI reads and PDF building).
+- **Not moved yet:** a file not on Drive yet is served by the app as before.
+- **Code:** `src/lib/fileLink.ts` (`driveRedirect`).
+- **How to test:** with Drive on, open a TC or drawing link: the browser lands on drive.google.com. Then open the same link with `?raw=1`: the app serves the file.
 ## Indent job: no new draft when the BOM is already fully dispatched (Puja 06-12-2026)
 - **What the job checks now:** before the indent job makes a draft indent, it compares the current BOM weight with what the order has already dispatched.
 - **Dispatched weight:** the highest of app dispatches, the legacy dispatch register and the Tally sales linked to the order. These are the same sources as Pending orders.

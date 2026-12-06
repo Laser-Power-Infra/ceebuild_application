@@ -3,6 +3,7 @@ import { requireUser } from '@/lib/auth/server';
 import { registerEditCap, rolesWith, type Capability } from '@/lib/auth/permissions';
 import { UserError } from '@/lib/actionResult';
 import { getObject, s3Configured } from '@/lib/s3';
+import { driveRedirect } from '@/lib/fileLink';
 import { attachToEntry, copyFile, isCopyRegister, uploadCopy, type CopyRegister } from '@/modules/registers/server/dispatchDocs';
 
 export const dynamic = 'force-dynamic';
@@ -45,6 +46,9 @@ export async function GET(req: NextRequest) {
   if (!f || f.key.includes('..')) return NextResponse.json({ error: 'Not found' }, { status: 404 });
   const auth = await requireUser(rolesWith(viewCap(f.key)));
   if (auth.error) return auth.error;
+  // Drive store: open the Drive link directly (anyone with the link), the app only checks access.
+  const toDrive = await driveRedirect(f.key, req);
+  if (toDrive) return toDrive;
   const object = await getObject(f.key);
   if (!object) return NextResponse.json({ error: 'File not found' }, { status: 404 });
   const name = f.name.replace(/[^a-zA-Z0-9._-]/g, '_');

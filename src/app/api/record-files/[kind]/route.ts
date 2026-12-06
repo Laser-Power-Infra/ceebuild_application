@@ -4,6 +4,7 @@ import { requireUser } from '@/lib/auth/server';
 import { rolesWith, type Capability } from '@/lib/auth/permissions';
 import { prisma } from '@/lib/prisma';
 import { cleanFileName, getObject, putObject, s3Configured } from '@/lib/s3';
+import { driveRedirect } from '@/lib/fileLink';
 
 export const dynamic = 'force-dynamic';
 
@@ -59,6 +60,9 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ kind: strin
   const row = await lookup(kind, id);
   const key = row?.key ?? '';
   if (!key.startsWith(k.prefix) || key.includes('..')) return NextResponse.json({ error: 'No file on this record' }, { status: 404 });
+  // Drive store: open the Drive link directly (anyone with the link), the app only checks access.
+  const toDrive = await driveRedirect(key, req);
+  if (toDrive) return toDrive;
   const object = await getObject(key);
   if (!object) return NextResponse.json({ error: 'File not found' }, { status: 404 });
   const name = (row?.name || key.split('/').pop()!).replace(/[^a-zA-Z0-9._-]/g, '_');
