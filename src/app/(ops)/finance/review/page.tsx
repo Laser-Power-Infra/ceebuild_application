@@ -66,7 +66,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
         <h2 className="mt-2 text-base font-bold">Steel stock now</h2>
         <StockNowPanel />
         <h2 className="mt-2 text-base font-bold">Tally (book) vs factory – steel stock and steel bought</h2>
-        <SteelReconPanel limit={30} />
+        <SteelReconPanel limit={30} back="/finance/review" />
         <div className="rounded bg-amber-50 p-2 text-xs text-amber-900">
           EBITDA (operating) = revenue − material consumed − galvanising / zinc − job work − consumables − contractor labour. <b>Before fixed overheads</b> (salaries, power, rent, admin, interest) – the Tally P&amp;L is not loaded into the app. ₹ in lakh, kg in MT.
           {r.notes.length > 0 && <div className="mt-1">{r.notes.join(' · ')}</div>}

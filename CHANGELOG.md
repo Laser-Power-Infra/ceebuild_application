@@ -2,6 +2,14 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-06 – Fix button + Fix screen (Tally steel gaps a–e, Tally ↔ app entries)
+
+- **Shared Fix screen** `/fix` (one component for every list): what is wrong in plain words, the suggested match (best first, rule check shown), one-tap **Link / Confirm**, **Save mapping**, **Create the entry** (goes to the right screen), **To be booked in Tally** (note – closes after the next Tally load), **Mark as not applicable + reason**. Within Puja rules = applied at once ("Auto – within Puja rules"); a rule break waits for Admin (Approve / Reject with remark on the same screen). History of every fix; undo (owner while waiting, Admin always). Never shows tables, ids or SQL.
+- **Tally steel gaps a–e** (Accounts > Tally entries & gaps > Steel stock, Management Review): "open" replaced by **Fix**. a receipt ↔ Tally purchase link (same party via party map, PO wait days, recon tolerance); b map the Tally item to a section (best match from the size in the name, AI only when none – saved once, applies to the same / similar item names) or link / enter the receipt; d sales bill ↔ invoice (same party, ±3 days, ±1 %), "Create dispatch entry", "Non-steel / service sale" (auto when the bill items are not steel, else Admin); e scrap sale link / enter / inter-company (Admin). Linked rows close on both sides and drop out of the explained difference. Each owner sees only their rows (Accounts a–e, Stores b, Billing d; Admin / Management / User all). Admin keeps a small "record" link.
+- **Tally ↔ app entries** (Accounts > Tally entries & gaps, every flow; the "pending entry" boxes on Billing, Orders, Dispatch, Receive, Purchase desk, Outside job work, Galvanising challans, Bill check, Accounts): Fix on every row – link to the matching entry on the other side, create the entry, to be booked in Tally, not applicable (Admin).
+- Needs migration `20261208090000_fix_framework`; until applied the screen says so.
+- Test: Accounts > Tally entries & gaps > Steel stock → Fix on a receipt row → Link the suggested Tally purchase → both rows show "✓ Linked … Auto – within Puja rules · <name>, <date>".
+
 ## 2026-12-06 – Stock check over all stock; Steel stock now on Management Review; Tally books no production
 
 - **Factory entry > Stock > Physical check** is now a stock check over everything we hold, one table per group with pcs and kg: store bars and offcuts, received steel on orders not yet cut, loose cut pieces (counted physically – "found pcs" + OK), fabricated pieces not dispatched and the scrap yard (from entries), steel at galvanisers / job workers (challan balance – confirm with the party's statement). Short counts: store rows and cut pieces go to Head Office as "not physically available" (also on an order); received lots stay in the gap "short N pcs – Head Office to decide". Rows not counted for over 30 days are amber.

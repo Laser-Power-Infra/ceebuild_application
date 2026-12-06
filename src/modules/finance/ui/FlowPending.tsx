@@ -1,6 +1,8 @@
 import Link from 'next/link';
 import { allFlowGaps, flowGaps, stockGaps, type FlowKey, type FlowResult } from '@/modules/finance/server/flowGaps';
 import { DataTable, Pill, ds } from '@/components/ui/ds';
+import { FixButton } from '@/components/fix/FixCell';
+import { flowRowKey } from '@/modules/fix/server/flowProvider';
 
 // Pending entries from the Tally ↔ app check, shown inside the section that has to act (Puja 05-12-2026: no separate
 // gap page; "koi missing entry reflect as a pending entry under the respective sections", both ways).
@@ -44,7 +46,7 @@ export async function TallyPendingHere({ flows }: { flows: FlowKey[] }) {
                     <td className={ds.td}>{docs(t.docs)}</td>
                     <td className={ds.td}>{t.detail ?? '–'}</td>
                     <td className={ds.tdNum}>{fmt(t.kg, f.def.unit)}</td>
-                    <td className={ds.td}><Pill tone="red">{`${f.def.appName} not entered`}</Pill></td>
+                    <td className={ds.td}><Pill tone="red">{`${f.def.appName} not entered`}</Pill> <FixButton list="flow" k={flowRowKey(f.def.key, 'T', t.key)} back={f.def.appHref} /></td>
                   </tr>
                 ))}
               </DataTable>
@@ -63,7 +65,8 @@ export async function TallyPendingHere({ flows }: { flows: FlowKey[] }) {
                     <td className={ds.td}>
                       <Pill tone={p.status === 'SHORT' ? 'red' : 'amber'}>
                         {p.status === 'SHORT' ? (f.def.key === 'grn' ? 'Short received – debit note' : 'App less than Tally') : 'App more than Tally'}
-                      </Pill>
+                      </Pill>{' '}
+                      <FixButton list="flow" k={flowRowKey(f.def.key, 'D', p.tally.key)} back={f.def.appHref} />
                     </td>
                   </tr>
                 ))}
@@ -96,7 +99,7 @@ export async function TallyPendingAccounts({ money }: { money: boolean }) {
             <td className={ds.td}>{docs(a.docs)}</td>
             <td className={ds.td}>{a.detail ?? '–'}</td>
             <td className={ds.tdNum}>{fmt(a.kg, f.def.unit)}</td>
-            <td className={ds.td}><Pill tone="red">{`${f.def.tallyName} missing`}</Pill></td>
+            <td className={ds.td}><Pill tone="red">{`${f.def.tallyName} missing`}</Pill> <FixButton list="flow" k={flowRowKey(f.def.key, 'A', a.key)} back="/accounts" /></td>
           </tr>
         ))}
       </DataTable>

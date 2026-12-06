@@ -2,6 +2,8 @@ import Link from 'next/link';
 import { STEEL_GAP, type SteelGapKind } from '@/lib/finance/steelRecon';
 import { steelReconView } from '@/modules/finance/server/steelRecon';
 import { GapCell } from './GapCell';
+import { FixButton } from '@/components/fix/FixCell';
+import { ownsSteelLine } from '@/modules/fix/server/steelProvider';
 
 // Steel stock: Tally (book) vs Factory with the gap lines a–f (Puja 06-12-2026). Server component; used on Management
 // Review and Accounts > Tally entries & gaps. Never shows "–": a missing figure says why.
@@ -13,7 +15,8 @@ const th = 'border-b border-slate-300 bg-slate-100 px-2 py-1.5 text-left text-xs
 const td = 'border-b border-slate-200 px-2 py-1 align-top text-[13px]';
 export const steelGapKey = (l: { kind: string; doc: string }) => `${l.kind}|${l.doc}`;
 
-export async function SteelReconPanel({ gapCells = false, canEdit = false, limit = 200 }: { gapCells?: boolean; canEdit?: boolean; limit?: number }) {
+export async function SteelReconPanel({ gapCells = false, canEdit = false, limit = 200, role = 'Admin', back = '/accounts/tally?t=steel' }: { gapCells?: boolean; canEdit?: boolean; limit?: number; role?: string; back?: string }) {
+  const admin = /Admin|Management/.test(role);
   let r: Awaited<ReturnType<typeof steelReconView>>;
   try {
     r = await steelReconView();
@@ -27,7 +30,8 @@ export async function SteelReconPanel({ gapCells = false, canEdit = false, limit
       <div className="text-xs text-slate-500">{sub}</div>
     </div>
   );
-  const lines = [...r.lines].sort((a, b) => Math.abs(b.effectKg) - Math.abs(a.effectKg));
+  // Each owner sees only their own rows (Puja 06-12-2026); closed rows go to the end.
+  const lines = r.lines.filter((l) => ownsSteelLine(role, l.kind)).sort((a, b) => Number(!!a.closed) - Number(!!b.closed) || Math.abs(b.effectKg) - Math.abs(a.effectKg));
   return (
     <div className="flex flex-col gap-2">
       <div className="grid grid-cols-2 gap-2 md:grid-cols-5">
@@ -48,11 +52,11 @@ export async function SteelReconPanel({ gapCells = false, canEdit = false, limit
       <div className="overflow-x-auto">
         <table className="min-w-[1100px] border-collapse">
           <thead>
-            <tr>{['Gap', 'Date', 'Doc no.', 'Party', 'Qty (kg)', 'Effect on Tally − factory', 'Value', 'Owner', 'What it means', 'Records', ...(gapCells ? ['Age / fixed in Tally'] : [])].map((h) => <th key={h} className={th}>{h}</th>)}</tr>
+            <tr>{['Gap', 'Date', 'Doc no.', 'Party', 'Qty (kg)', 'Effect on Tally − factory', 'Value', 'Owner', 'What it means', 'Fix', ...(gapCells ? ['Age / fixed in Tally'] : [])].map((h) => <th key={h} className={th}>{h}</th>)}</tr>
           </thead>
           <tbody>
             {lines.slice(0, limit).map((l, i) => (
-              <tr key={`${l.kind}${i}`}>
+              <tr key={`${l.kind}${i}`} className={l.closed ? 'opacity-60' : ''}>
                 <td className={td}><b>{l.letter}.</b> {l.label}</td>
                 <td className={`${td} whitespace-nowrap`}>{dmy(l.date)}</td>
                 <td className={td}>{l.doc}</td>
@@ -63,8 +67,8 @@ export async function SteelReconPanel({ gapCells = false, canEdit = false, limit
                 <td className={td}>{l.owner}</td>
                 <td className={`${td} max-w-[28rem] text-xs ${/PAID/.test(l.note) ? 'font-semibold text-red-700' : 'text-slate-700'}`}>{l.note}</td>
                 <td className={`${td} whitespace-nowrap text-xs`}>
-                  {l.href && <Link className="text-blue-700 underline" href={l.href}>open</Link>}
-                  {l.href2 && <> · <Link className="text-blue-700 underline" href={l.href2}>other side</Link></>}
+                  <FixButton list="steel" k={l.key} back={back} />
+                  {admin && l.href && <div><Link className="text-[11px] text-slate-500 underline" href={l.href}>record</Link>{l.href2 && <> · <Link className="text-[11px] text-slate-500 underline" href={l.href2}>other side</Link></>}</div>}
                 </td>
                 {gapCells && <GapCell check="steel" k={steelGapKey(l)} date={l.date} text={l.doc} amount={l.valueRs} canEdit={canEdit} back="/accounts/tally?t=steel" />}
               </tr>
