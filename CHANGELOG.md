@@ -2,6 +2,31 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 06-12-2026 – Sales "Pending fix": Action column (Link best, FIFO, split, no order, create order from Tally)
+
+**Screen:** `/accounts/sales-map` → Pending fix. Every row has an **Action** column (Billing / Office or Accounts):
+- **Fix**: the shared Fix screen.
+  - All candidates are listed, best first: the AI's pick of unclear vouchers on top (one lite call, cached), then the rules' order.
+  - Each candidate shows PO, client, balance kg, items, rule and score.
+  - Picking the AI's suggestion is applied but stays in Puja's AI review.
+- **Link best · PO …**: one tap. Shown only when the top candidate is clear: only one candidate, or score ≥ 0.8 and 0.2 above the next. Never for a different-suffix candidate.
+- **FIFO (assumed)**: Laser sales, old data. Only orders of the same state are used. The first order (PO date) takes the voucher kg up to its balance, the rest goes to the next order. Recorded "Assumed – first order executed first". Different states = not offered.
+- **Split by kg**: up to 4 orders with kg each. The total must equal the voucher kg (qty tolerance). Saved as shares in `tl_order_links`, so the order's billed / dispatched qty updates.
+- **Mark no order** with a reason. A scrap item applies at once; a misc sale waits for Admin.
+- **Create order … from Tally** (nothing found, or the exact ref is missing):
+  - Opens `/accounts/sales-map/create`, pre-filled with the party, the PO no. (exact Tally ref), PO date, and items + qty + rate of every pending invoice of the party with the same ref.
+  - Office picks the docket (offer) and the state (mandatory) and confirms.
+  - The order is created (PO lines from Tally, source TALLY) and every listed invoice links to it.
+- The row shows the best candidate and "+N more – all listed on Fix" (no more "10 candidates" with one visible).
+
+**Ranking (`src/lib/finance/salesOrderMatch.ts`, tests in `tests/salesOrderMatch.test.ts`)**
+- The exact Tally ref comes first: OZ26826-001 links to the -001 order even when -002 / -003 exist.
+- When only another suffix exists (Tally -001, app -003), that order is only a "check" candidate (REF_SIBLING): never auto, never AI, never one-tap. The row offers "Create order OZ26826-001".
+
+**Recording:** every action writes `tl_order_links` (linked by = the user, time), `edit_logs`, and a fix record on the `smap` list (who / when). Undo on the Fix screen opens the voucher again.
+
+**How to test:** open Pending fix, use Link best on a clear row. It moves to Mapped and the order's pending qty drops. For a Laser row with two orders in one state, use FIFO and check the split note. On a "nothing found" row, open Create order, confirm, and check the order and the linked invoices.
+
 ## 06-12-2026 – Ask Ceebuild: minimise button
 
 - The Ask Ceebuild panel header has a **Minimise** button (–) next to Close (`src/modules/assistant/ui/AssistantPanel.tsx`).

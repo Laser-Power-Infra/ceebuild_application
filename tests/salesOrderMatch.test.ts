@@ -92,3 +92,33 @@ test('reverse pairs: pending orders with unmapped Tally sales of the party', () 
   assert.deepEqual(p[0].vouchers.map((x) => x.key), ['b', 'a']);
   assert.equal(p[0].tallyKg, 1500);
 });
+
+test('exact Tally ref first: OZ26826-001 / -002 before -003; only -003 = check + "Create order -001"', async () => {
+  const { refParts, clearBest, fifoSplit } = await import('../src/lib/finance/salesOrderMatch');
+  const os: SmOrder[] = [
+    { id: 11, po: 'OZ26826-003', refs: [], parties: ['Universal MEP'], items: ['HDG structure'], open: true },
+    { id: 12, po: 'OZ26826-001', refs: [], parties: ['Universal MEP'], items: ['HDG structure'], open: true },
+    { id: 13, po: 'OZ26826-002', refs: [], parties: ['Universal MEP'], items: ['HDG structure'], open: true },
+  ];
+  const idx = buildRefIndex(os, []);
+  const a = matchSalesVoucher(v({ party: 'UNIVERSAL MEP', orderRef: 'OZ26826-001' }), os, [], idx, S);
+  assert.equal(a.orderId, 12);
+  assert.equal(matchSalesVoucher(v({ party: 'UNIVERSAL MEP', orderRef: 'OZ26826-002' }), os, [], idx, S).orderId, 13);
+  const only3 = [os[0]];
+  const b = matchSalesVoucher(v({ party: 'UNIVERSAL MEP', orderRef: 'OZ26826-001' }), only3, [], buildRefIndex(only3, []), S);
+  assert.equal(b.kind, 'SUGGEST');
+  assert.equal(b.candidates[0].rule, 'REF_SIBLING');
+  assert.equal(b.createRef, 'OZ26826-001');
+  assert.equal(clearBest(b.candidates), null, 'another suffix is never one-tap');
+  assert.deepEqual(refParts('PO No. OZ26826/1'), { ref: 'OZ26826-1', base: 'OZ26826', suffix: '001' });
+  assert.equal(refParts('42008150'), null);
+
+  // Laser old data: first order of the same state first, the rest on the next; other states never mixed.
+  const f = fifoSplit(5000, [
+    { orderId: 2, poDate: '2025-06-01', balanceKg: 4000, state: 'Odisha' },
+    { orderId: 1, poDate: '2025-04-01', balanceKg: 3000, state: 'ODISHA' },
+  ]);
+  assert.deepEqual(f?.parts.map((p) => [p.orderId, Math.round(p.kg)]), [[1, 3000], [2, 2000]]);
+  assert.match(f!.note, /Assumed – first order executed first/);
+  assert.equal(fifoSplit(1000, [{ orderId: 1, poDate: '2025-01-01', balanceKg: 500, state: 'Odisha' }, { orderId: 2, poDate: '2025-02-01', balanceKg: 500, state: 'Assam' }]), null);
+});

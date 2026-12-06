@@ -14,13 +14,14 @@ import { normRef } from './profit';
 import { billCore, normDocNo } from './docMatch';
 import { sameParty } from '../stores/tallyIncoming';
 
-export type SmRule = 'ALIAS' | 'ORDER_REF' | 'INVOICE_NO' | 'DISPATCH_REF' | 'PARTY_QTY_DATE' | 'PARTY_ITEM';
+export type SmRule = 'ALIAS' | 'ORDER_REF' | 'INVOICE_NO' | 'DISPATCH_REF' | 'PARTY_QTY_DATE' | 'REF_SIBLING' | 'PARTY_ITEM';
 export const SM_RULE_LABEL: Record<SmRule, string> = {
   ALIAS: 'Tally order ref saved on the order earlier',
   ORDER_REF: 'Tally order ref = PO no. / Tally SO no. of the order',
   INVOICE_NO: 'Voucher no. = app invoice no.',
   DISPATCH_REF: 'Dispatch ref = app dispatch (invoice / LR / e-way bill no.)',
   PARTY_QTY_DATE: 'Same party, same kg, app invoice / dispatch within the date window',
+  REF_SIBLING: 'Same PO base, another suffix (Tally names a different -00n) – check',
   PARTY_ITEM: 'Same party, item named in the order',
 };
 /** Rules that link on their own when they find exactly one order. */
@@ -68,6 +69,8 @@ export interface SmResult {
   rule: SmRule | null;
   why: string;
   candidates: SmCandidate[];
+  /** No order has the Tally ref exactly: offer "Create order <ref>" (e.g. OZ26826-001 when only -003 exists). */
+  createRef?: string | null;
 }
 export interface SmSettings {
   /** ± days between the Tally voucher and the app invoice / dispatch. */
@@ -161,7 +164,10 @@ export function matchSalesVoucher(v: SmVoucher, orders: SmOrder[], docs: SmDoc[]
   const r1 = result('ALIAS', aliasIds, () => `Tally order ref "${v.orderRef}" saved on this order earlier`);
   if (r1) return r1;
   // 2 order ref
-  const refIds = one(keys.flatMap((k) => [...(idx.refs.get(k) ?? [])]));
+  // Exact whole ref first (OZ26826-001 before an order that only shares a part of the ref).
+  const whole = normRef(String(v.orderRef ?? '').toUpperCase().replace(PREFIX, ' '));
+  const exactIds = whole.length >= 4 ? one([...(idx.refs.get(whole) ?? [])]) : [];
+  const refIds = exactIds.length ? exactIds : one(keys.flatMap((k) => [...(idx.refs.get(k) ?? [])]));
   const r2 = result('ORDER_REF', refIds, (id) => `Tally order ref "${v.orderRef}" = PO ${byId.get(id)?.po}`);
   if (r2) return r2;
   // 3 invoice no.
@@ -181,14 +187,23 @@ export function matchSalesVoucher(v: SmVoucher, orders: SmOrder[], docs: SmDoc[]
   }
   // 5 party + kg + date
   const cands: SmCandidate[] = [];
+  // Same PO base, another suffix (Tally OZ26826-001, app only OZ26826-003): a candidate to check, never auto; the
+  // exact order can be created from Tally instead.
+  const vp = refParts(v.orderRef);
+  const createRef = vp && !exactIds.length ? vp.ref : null;
+  if (vp)
+    for (const o of orders) {
+      const op = [o.po, ...o.refs].map(refParts).find((p) => p && p.base === vp.base && p.suffix !== vp.suffix);
+      if (op) cands.push({ orderId: o.id, rule: 'REF_SIBLING', score: 0.45, why: `PO ${o.po} has suffix -${op.suffix}; Tally says -${vp.suffix}` });
+    }
   if (v.party && v.kg && v.kg > 0) {
     const hits = docs.filter((d) => d.kg && partyOk(d.orderId) && dayDiff(d.date, v.date) <= s.days && (Math.abs(d.kg - v.kg!) / v.kg!) * 100 <= s.qtyTolPct);
     const ids = one(hits.map((d) => d.orderId));
-    if (ids.length === 1) {
+    if (ids.length === 1 && !cands.length) {
       const d = hits[0];
       return { kind: 'AUTO', orderId: ids[0], rule: 'PARTY_QTY_DATE', why: `Same party, ${Math.round(v.kg)} kg, app ${d.kind === 'INVOICE' ? 'invoice' : 'dispatch'} ${d.nos.find(Boolean) ?? ''} of ${d.date}`, candidates: [{ orderId: ids[0], rule: 'PARTY_QTY_DATE', score: 1, why: 'same party + kg + date' }] };
     }
-    for (const id of ids) cands.push({ orderId: id, rule: 'PARTY_QTY_DATE', score: 0.8, why: `Same party, same kg within ${s.days} days` });
+    for (const id of ids) if (!cands.some((c) => c.orderId === id)) cands.push({ orderId: id, rule: 'PARTY_QTY_DATE', score: 0.8, why: `Same party, same kg within ${s.days} days` });
   }
   // 6 party + item (suggestion only)
   if (v.party) {
@@ -201,8 +216,8 @@ export function matchSalesVoucher(v: SmVoucher, orders: SmOrder[], docs: SmDoc[]
   }
   cands.sort((a, b) => b.score - a.score || b.orderId - a.orderId);
   return cands.length
-    ? { kind: 'SUGGEST', orderId: null, rule: cands[0].rule, why: `${cands.length} possible order(s) – Billing confirms`, candidates: cands.slice(0, 10) }
-    : { kind: 'NONE', orderId: null, rule: null, why: v.party ? 'No order of this party in the app' : 'No party / order ref on the voucher', candidates: [] };
+    ? { kind: 'SUGGEST', orderId: null, rule: cands[0].rule, why: `${cands.length} possible order(s) – Billing confirms`, candidates: cands, createRef }
+    : { kind: 'NONE', orderId: null, rule: null, why: v.party ? 'No order of this party in the app' : 'No party / order ref on the voucher', candidates: [], createRef };
 }
 
 /**
@@ -237,4 +252,62 @@ export function pendingOrderPairs(
     out.push({ orderId: o.orderId, po: o.po, balanceKg: o.balanceKg, vouchers: vs.slice(0, 20), tallyKg: vs.reduce((t, v) => t + (v.kg ?? 0), 0) });
   }
   return out.sort((a, b) => b.tallyKg - a.tallyKg);
+}
+
+/** "OZ26826-001" -> base OZ26826, suffix 001 (the last 1–3 digits after - / or space); null when the ref has no suffix. */
+export function refParts(ref: string | null | undefined): { ref: string; base: string; suffix: string } | null {
+  const raw = String(ref ?? '').toUpperCase().replace(PREFIX, ' ').trim();
+  const m = raw.match(/([A-Z0-9]*[A-Z][A-Z0-9]*\d|\d{5,})\s*[-/ ]\s*(\d{1,3})$/);
+  if (!m) return null;
+  return { ref: `${m[1]}-${m[2]}`, base: normRef(m[1]), suffix: m[2].padStart(3, '0') };
+}
+
+/** One-tap "Link best": only one candidate, or the top is a strong rule (score ≥ 0.8) at least 0.2 above the next. */
+export function clearBest(c: SmCandidate[]): SmCandidate | null {
+  if (!c.length) return null;
+  const [a, b] = [...c].sort((x, y) => y.score - x.score);
+  if (a.rule === 'REF_SIBLING') return null;
+  if (!b) return a.score >= 0.5 ? a : null;
+  return a.score >= 0.8 && a.score - b.score >= 0.2 ? a : null;
+}
+
+export interface FifoOrder {
+  orderId: number;
+  poDate: string | null;
+  /** Balance still to supply (kg). */
+  balanceKg: number;
+  state: string | null;
+}
+
+/**
+ * Laser orders, old data (Puja 06-12-2026): a voucher whose order cannot be told apart is put on the FIRST order of the
+ * same state (PO date, then order id) up to its balance, the rest on the next one of that state – never across states.
+ * What is left after the last order's balance goes on the last order (over-supply, said in the note). All "Assumed".
+ */
+export function fifoSplit(kg: number, orders: FifoOrder[]): { parts: { orderId: number; kg: number; share: number }[]; state: string | null; note: string } | null {
+  if (!(kg > 0) || !orders.length) return null;
+  const states = [...new Set(orders.map((o) => (o.state ?? '').trim().toUpperCase()).filter(Boolean))];
+  if (states.length !== 1) return null;
+  const q = [...orders].sort((a, b) => String(a.poDate ?? '9999').localeCompare(String(b.poDate ?? '9999')) || a.orderId - b.orderId);
+  const parts: { orderId: number; kg: number; share: number }[] = [];
+  let left = kg;
+  for (const o of q) {
+    if (left <= 0.0005) break;
+    const take = Math.min(left, Math.max(0, o.balanceKg));
+    if (take <= 0.0005) continue;
+    parts.push({ orderId: o.orderId, kg: take, share: 0 });
+    left -= take;
+  }
+  let note = `Assumed – first order executed first (${states[0]})`;
+  if (left > 0.0005) {
+    const last = q[q.length - 1];
+    const p = parts.find((x) => x.orderId === last.orderId);
+    if (p) p.kg += left;
+    else parts.push({ orderId: last.orderId, kg: left, share: 0 });
+    note += `; ${Math.round(left)} kg over the order balances put on the last order`;
+  }
+  for (const p of parts) p.share = Math.round((p.kg / kg) * 10000) / 10000;
+  const diff = Math.round((1 - parts.reduce((t, p) => t + p.share, 0)) * 10000) / 10000;
+  if (diff) parts[parts.length - 1].share = Math.round((parts[parts.length - 1].share + diff) * 10000) / 10000;
+  return { parts, state: states[0], note };
 }

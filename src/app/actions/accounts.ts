@@ -18,13 +18,15 @@ import { runJwLegacyMatch, saveBillMatchAction } from '@/modules/accounts/server
 import { uploadPartyStatement } from '@/modules/accounts/server/accountChecks';
 import { markGap, unmarkGap } from '@/modules/accounts/server/gapRegister';
 import { decidePartyMap, runPartyAutoLinkForm } from '@/modules/accounts/server/partyMap';
-import { runSalesOrderAutoLink } from '@/modules/finance/server/salesOrderMap';
+import { createOrderFromTally, fifoAction, linkBestAction, markNoOrderAction, runSalesOrderAutoLink, splitAction } from '@/modules/finance/server/salesOrderMap';
 import { decideContractorBill, importStatement as importStatStatement, saveContractorBill, saveTdsSection } from '@/modules/accounts/server/statChecks';
 
 // Accounts area (02-12-2026): every form posts here with a hidden `op` and `back` (the page to return to).
 // Editors = accounts.edit (Admin, User, Accounts); approvals + settings = accounts.approve (Admin = Puja).
 
-type Op = { cap: 'accounts.edit' | 'accounts.approve'; run: (f: Form, u: AuthUser) => Promise<unknown> };
+type Op = { cap: 'accounts.edit' | 'accounts.approve' | ('accounts.edit' | 'billing.edit')[]; run: (f: Form, u: AuthUser) => Promise<unknown> };
+/** Sales map actions: Billing (Office) or Accounts. */
+const SMAP_CAP: ('accounts.edit' | 'billing.edit')[] = ['billing.edit', 'accounts.edit'];
 const OPS: Record<string, Op> = {
   'bank.account': { cap: 'accounts.edit', run: saveBankAccount },
   'bank.balance': { cap: 'accounts.edit', run: saveBalance },
@@ -59,6 +61,24 @@ const OPS: Record<string, Op> = {
   // r3 (02-12-2026): order mapping, receivables / payables detail, bank submissions, bill match, statutory checks
   'map.freeze': { cap: 'accounts.edit', run: freezeOpeningCost },
   // Tally sales <-> order mapping (Puja 06-12-2026): rules + AI (AI links stay in Puja's review list)
+  // Sales "Pending fix" row actions (Puja 06-12-2026): link best, mark no order, split by kg, FIFO (Laser, same state,
+  // "Assumed"), create order from Tally (Office confirms, then all its invoices link).
+  'smap.best': { cap: SMAP_CAP, run: (f, u) => linkBestAction(f.req('key', 'Voucher', 200), u) },
+  'smap.noOrder': { cap: SMAP_CAP, run: (f, u) => markNoOrderAction(f.req('key', 'Voucher', 200), f.str('reason', 300), u) },
+  'smap.fifo': { cap: SMAP_CAP, run: (f, u) => fifoAction(f.req('key', 'Voucher', 200), u) },
+  'smap.split': {
+    cap: SMAP_CAP,
+    run: (f, u) =>
+      splitAction(
+        f.req('key', 'Voucher', 200),
+        [1, 2, 3, 4].map((i) => ({ orderId: f.int(`o${i}`, 'Order') ?? 0, kg: f.num(`kg${i}`, 'kg') ?? 0 })),
+        u,
+      ),
+  },
+  'smap.create': {
+    cap: SMAP_CAP,
+    run: (f, u) => createOrderFromTally({ guid: f.req('key', 'Voucher', 200), poNumber: f.req('po', 'PO no.', 100), poDate: f.req('poDate', 'PO date', 10), docketId: f.id('docket', 'Docket'), state: f.req('state', 'State', 60) }, u),
+  },
   'smap.run': { cap: 'accounts.edit', run: async (_f, u) => { const r = await runSalesOrderAutoLink(u); return `${r.linked} linked by the rules, ${r.ai} by AI (in Puja's review), ${r.noOrder} scrap = no order`; } },
   'map.adjust': { cap: 'accounts.approve', run: saveOpeningAdjustment },
   'map.deleteLine': { cap: 'accounts.approve', run: deleteOpeningLine },
@@ -109,12 +129,12 @@ export async function accountsFormAction(fd: FormData): Promise<void> {
   const r = op
     ? await write(
         (u) => op.run(f, u),
-        { roles: rolesWith(op.cap) },
+        { roles: [...new Set((Array.isArray(op.cap) ? op.cap : [op.cap]).flatMap((c) => rolesWith(c)))] },
       )
     : { success: false as const, error: 'Unknown action.' };
   revalidatePath(back.split('?')[0]);
   const sep = back.includes('?') ? '&' : '?';
-  const extra = r.success && typeof r.data === 'number' ? (f.str('op') === 'bank.automatch' ? `${r.data} line(s) matched` : f.str('op') === 'partymap.run' ? `Auto-link run – ${r.data} Tally name(s) checked` : f.str('op') === 'partymap.decide' ? (r.data ? `Saved – ${r.data} similar name(s) linked the same way` : 'Saved') : ['map.freeze', 'map.costCentreAll', 'stat.import', 'party.statement'].includes(f.str('op') ?? '') ? `Saved – ${r.data} row(s)` : 'Saved') : r.success && typeof r.data === 'string' && f.str('op') === 'smap.run' ? `Auto-link run – ${r.data}` : 'Saved';
+  const extra = r.success && typeof r.data === 'number' ? (f.str('op') === 'bank.automatch' ? `${r.data} line(s) matched` : f.str('op') === 'partymap.run' ? `Auto-link run – ${r.data} Tally name(s) checked` : f.str('op') === 'partymap.decide' ? (r.data ? `Saved – ${r.data} similar name(s) linked the same way` : 'Saved') : ['map.freeze', 'map.costCentreAll', 'stat.import', 'party.statement'].includes(f.str('op') ?? '') ? `Saved – ${r.data} row(s)` : 'Saved') : r.success && typeof r.data === 'string' && f.str('op') === 'smap.run' ? `Auto-link run – ${r.data}` : r.success && typeof r.data === 'string' ? r.data : 'Saved';
   redirect(`${back}${sep}${r.success ? `ok=${encodeURIComponent(extra)}` : `err=${encodeURIComponent(r.error)}`}`);
 }
 

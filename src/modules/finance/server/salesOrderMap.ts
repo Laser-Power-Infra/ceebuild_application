@@ -13,6 +13,9 @@ import {
   SM_RULE_LABEL,
   aliasKeysToSave,
   buildRefIndex,
+  clearBest,
+  fifoSplit,
+  itemOverlap,
   matchSalesVoucher,
   pendingOrderPairs,
   type SmDoc,
@@ -25,6 +28,7 @@ import { accSettings, sNum } from '@/modules/accounts/server/common';
 import { pendingOrders } from '@/modules/cockpit/server/pending';
 import { reconSettings } from './reconcile';
 import { matchContext, tallyHref } from './tally';
+import { sameParty } from '@/lib/stores/tallyIncoming';
 
 // Tally sales <-> app order mapping (Puja 06-12-2026).
 //   * Every Tally sales voucher (T01, from 01-04-2025) is MAPPED (a link made by hand, or the finance module's own
@@ -69,9 +73,11 @@ export interface SmRow {
   match: SmResult;
 }
 
-interface OrderLite {
+export interface OrderLite {
   id: number;
   po: string;
+  poDate: string | null;
+  state: string | null;
   client: string;
   project: string | null;
   open: boolean;
@@ -79,7 +85,8 @@ interface OrderLite {
   items: string[];
 }
 
-export const salesMapData = cache(async () => {
+/** Fresh build (no per-request cache) – after creating an order in the same request. */
+export async function salesMapDataFresh() {
   const [sales, links, ctx, rs, acc, orders, lgOrders, lines, invoices, dispatches, aliases, noOrders] = await Promise.all([
     prisma.tlSales
       .findMany({
@@ -94,7 +101,7 @@ export const salesMapData = cache(async () => {
     accSettings(),
     prisma.order.findMany({
       where: { orderType: { not: 'REWORK' } },
-      select: { id: true, poNumber: true, client: true, project: true, state: true, endClient: true, scheme: true, cancelStatus: true, docket: { select: { partyName: true } } },
+      select: { id: true, poNumber: true, poDate: true, client: true, project: true, state: true, endClient: true, scheme: true, cancelStatus: true, docket: { select: { partyName: true } } },
     }),
     prisma.$queryRaw<{ order_id: number; po_no: string | null; tally_so_no: string | null; po_spellings: string | null; client: string | null }[]>`
       SELECT order_id, po_no, tally_so_no, po_spellings, client FROM lg_order WHERE order_id IS NOT NULL`.catch(() => []),
@@ -116,6 +123,8 @@ export const salesMapData = cache(async () => {
     return {
       id: o.id,
       po: o.poNumber,
+      poDate: ymd(o.poDate),
+      state: o.state ?? null,
       client: orderClientLabel(o) ?? o.client ?? '',
       project: o.project,
       open: !o.cancelStatus,
@@ -185,7 +194,8 @@ export const salesMapData = cache(async () => {
   }
   rows.sort((a, b) => b.date.localeCompare(a.date));
   return { migrated, rows, orders: olite, orderById, idx, settings };
-});
+}
+export const salesMapData = cache(salesMapDataFresh);
 
 /** Tile counts (optionally for a period). */
 export async function salesMapCounts(from?: string, to?: string) {
@@ -229,14 +239,23 @@ async function needTables() {
 /** Link every line of the voucher to one order; save the Tally order ref as alias (when the tables exist). */
 type SmData = Awaited<ReturnType<typeof salesMapData>>;
 async function linkVoucher(r: SmRow, orderId: number, by: string, user: AuthUser, saveAlias: boolean, d: SmData) {
+  return linkVoucherParts(r, [{ orderId, share: 1 }], by, user, saveAlias, d);
+}
+
+/** Link every line of the voucher to one or more orders (share of the voucher per order; shares add up to 1). */
+async function linkVoucherParts(r: SmRow, parts: { orderId: number; share: number }[], by: string, user: AuthUser, saveAlias: boolean, d: SmData) {
   const { idx, orderById } = d;
-  const o = orderById.get(orderId);
-  if (!o) throw new UserError('Order not found.');
+  if (!parts.length) throw new UserError('Choose the order(s).');
+  for (const p of parts) if (!orderById.get(p.orderId)) throw new UserError('Order not found.');
+  const total = parts.reduce((t, p) => t + p.share, 0);
+  if (Math.abs(total - 1) > 0.001) throw new UserError('The split must add up to the whole voucher.');
+  const orderId = parts[0].orderId;
+  const o = orderById.get(orderId)!;
   const ids = r.ids.map((x) => BigInt(x));
   const old = await prisma.tlOrderLink.findMany({ where: { tlTable: 'tl_sales', tlRowId: { in: ids } } });
   await prisma.$transaction([
     prisma.tlOrderLink.deleteMany({ where: { tlTable: 'tl_sales', tlRowId: { in: ids } } }),
-    prisma.tlOrderLink.createMany({ data: ids.map((id) => ({ tlTable: 'tl_sales', tlRowId: id, orderId, share: 1, linkedByName: by.slice(0, 200) })) }),
+    prisma.tlOrderLink.createMany({ data: ids.flatMap((id) => parts.map((p) => ({ tlTable: 'tl_sales', tlRowId: id, orderId: p.orderId, share: p.share, linkedByName: by.slice(0, 200) }))) }),
   ]);
   await prisma.$executeRaw`DELETE FROM tally_sale_no_order WHERE tl_sales_guid = ${r.key}`.catch(() => null);
   const keys = saveAlias ? aliasKeysToSave(r.orderRef, orderId, idx) : [];
@@ -249,7 +268,7 @@ async function linkVoucher(r: SmRow, orderId: number, by: string, user: AuthUser
       recordId: Number(r.ids[0]),
       fieldName: 'tl_sales.order',
       oldValue: old.length ? JSON.stringify(old.map((l) => ({ orderId: l.orderId, share: l.share.toNumber(), by: l.linkedByName }))) : null,
-      newValue: JSON.stringify({ voucher: r.voucherNo, date: r.date, orderId, po: o.po, by, aliases: keys }),
+      newValue: JSON.stringify({ voucher: r.voucherNo, date: r.date, orderId, po: o.po, split: parts.length > 1 ? parts.map((p) => ({ po: orderById.get(p.orderId)?.po, share: p.share })) : undefined, by, aliases: keys }),
       ...auditUser(user),
     },
   });
@@ -287,7 +306,7 @@ async function markNoOrder(r: SmRow, reason: 'SCRAP' | 'MISC', remark: string | 
 
 // ------------------------------------------------------------------ AI (only ranks the candidates of unclear vouchers)
 
-async function aiPick(r: SmRow, orderById: Map<number, OrderLite>): Promise<{ orderId: number; why: string } | null> {
+export async function aiPick(r: SmRow, orderById: Map<number, OrderLite>): Promise<{ orderId: number; why: string } | null> {
   const cands = r.match.candidates.map((c) => orderById.get(c.orderId)).filter((o): o is OrderLite => !!o);
   if (!geminiConfigured() || cands.length < 2) return null;
   const list = cands.map((o) => `#${o.id}: PO ${o.po} · ${o.client}${o.project ? ` · ${o.project}` : ''}${o.open ? '' : ' · closed'} · items: ${o.items.slice(0, 6).join('; ') || '–'}`);
@@ -334,7 +353,7 @@ export async function runSalesOrderAutoLink(user: AuthUser, opts: { ai?: boolean
       await markNoOrder(r, 'SCRAP', 'auto – scrap item', user);
       await saveFix({ listKey: SMAP_LIST, rowKey: smapRowKey(r.key), action: 'NOT_APPLICABLE', ruleOk: true, ruleNote: 'Scrap sale – no order', targetLabel: 'No order – scrap', owner: 'Billing' }, user);
       noOrder++;
-    } else if (m.kind === 'SUGGEST' && ai < aiMax && m.candidates.length >= 2) {
+    } else if (m.kind === 'SUGGEST' && ai < aiMax && m.candidates.length >= 2 && !m.createRef && m.candidates[0].rule !== 'REF_SIBLING') {
       const p = await aiPick(r, data.orderById);
       if (!p) continue;
       const o = await linkVoucher(r, p.orderId, `${AI_PREFIX}${p.why}`.slice(0, 200), user, true, data);
@@ -351,4 +370,163 @@ export async function salesMapRow(guid: string) {
   const d = await salesMapData();
   return { d, r: d.rows.find((x) => x.key === guid) ?? null };
 }
-export { linkVoucher, markNoOrder };
+export { linkVoucher, linkVoucherParts, markNoOrder };
+
+// ------------------------------------------------------------------ Pending-fix actions (Puja 06-12-2026)
+// Link best (one tap when the top candidate is clear), Mark no order (reason), Split by kg, FIFO split for Laser
+// orders of the same state (old data, "Assumed"), Create order from Tally (Office confirms, then all its invoices link).
+// Every action: tl_order_links by the user (who / when), edit_logs, and a fix record on the "smap" list.
+
+const LASER = /laser\s*power/i;
+const ASSUMED = 'Assumed – first order executed first';
+
+/** Balance (kg) per open app order (pending orders view). */
+export const orderBalances = cache(async () => {
+  const pend = await pendingOrders(new Date().toISOString().slice(0, 10)).catch(() => []);
+  return new Map(pend.filter((p) => p.orderId).map((p) => [p.orderId!, Math.round(p.balanceMt * 1000)]));
+});
+
+async function fixRecord(r: SmRow, action: 'LINK' | 'NOT_APPLICABLE', label: string, note: string | null, user: AuthUser, ruleOk = true, targetRef: string | null = null, reason: string | null = null) {
+  const { saveFix } = await import('@/modules/fix/server/records');
+  await saveFix({ listKey: SMAP_LIST, rowKey: smapRowKey(r.key), action, ruleOk, ruleNote: note, targetRef, targetLabel: label, reason, owner: 'Billing' }, user);
+}
+
+async function pendingRow(guid: string) {
+  const { d, r } = await salesMapRow(guid);
+  if (!r) throw new UserError('This Tally sale is no longer in the list.');
+  return { d, r };
+}
+
+/** "Link best": the top candidate when it is clear (see clearBest). */
+export async function linkBestAction(guid: string, user: AuthUser) {
+  const { d, r } = await pendingRow(guid);
+  const best = r.match.kind === 'AUTO' && r.match.orderId ? { orderId: r.match.orderId, rule: r.match.rule!, why: r.match.why } : clearBest(r.match.candidates);
+  if (!best) throw new UserError('No clear best order – open Fix and choose.');
+  const o = await linkVoucher(r, best.orderId, `${user.name} – link best: ${SM_RULE_LABEL[best.rule]}`, user, true, d);
+  await fixRecord(r, 'LINK', `PO ${o.po}`, best.why, user, true, String(best.orderId));
+  return `Voucher ${r.voucherNo} linked to PO ${o.po}.`;
+}
+
+/** "Mark no order": scrap applies at once; a misc sale (not a scrap item) waits for Admin. */
+export async function markNoOrderAction(guid: string, reason: string | null, user: AuthUser) {
+  const { r } = await pendingRow(guid);
+  const { isScrapSale } = await import('@/lib/finance/salesOrderMatch');
+  const scrap = isScrapSale({ items: r.items, voucherType: r.voucherType });
+  if (!reason && !scrap) throw new UserError('Give the reason (what was sold).');
+  if (r.state === 'MAPPED' || r.state === 'AUTO') await unlinkVoucher(r.key, user);
+  await markNoOrder(r, scrap ? 'SCRAP' : 'MISC', reason, user);
+  await fixRecord(r, 'NOT_APPLICABLE', scrap ? 'No order – scrap' : 'No order – misc', scrap ? 'Scrap sale – no order' : 'Misc sale – no order (not a scrap item)', user, scrap, null, reason);
+  return scrap ? 'Marked: no order – scrap sale.' : 'Marked: no order – misc sale (waits for Admin).';
+}
+
+/** Split of one voucher over several orders by kg (Office types the kg per order). */
+export async function splitAction(guid: string, parts: { orderId: number; kg: number }[], user: AuthUser) {
+  const { d, r } = await pendingRow(guid);
+  const ps = parts.filter((p) => p.orderId && p.kg > 0);
+  if (ps.length < 2) throw new UserError('A split needs two or more orders with kg.');
+  const total = ps.reduce((t, p) => t + p.kg, 0);
+  if (r.kg && Math.abs(total - r.kg) / r.kg > (d.settings.qtyTolPct || 1) / 100) throw new UserError(`The kg add up to ${Math.round(total)}, the voucher is ${Math.round(r.kg)} kg.`);
+  const shares = ps.map((p) => ({ orderId: p.orderId, share: Math.round((p.kg / total) * 10000) / 10000 }));
+  shares[shares.length - 1].share = Math.round((1 - shares.slice(0, -1).reduce((t, p) => t + p.share, 0)) * 10000) / 10000;
+  await linkVoucherParts(r, shares, `${user.name} – split by kg`, user, false, d);
+  const label = ps.map((p) => `PO ${d.orderById.get(p.orderId)?.po} ${Math.round(p.kg)} kg`).join(' + ');
+  await fixRecord(r, 'LINK', label, 'Split by kg', user, true, ps.map((p) => p.orderId).join('+'));
+  return `Voucher ${r.voucherNo} split: ${label}.`;
+}
+
+/** Laser orders of the voucher's party that could hold it (candidates + same party with the item), for FIFO. */
+export async function fifoPreview(r: SmRow, d: SmData) {
+  if (!r.party || !LASER.test(r.party) || !r.kg) return null;
+  const bal = await orderBalances();
+  const cand = new Set(r.match.candidates.filter((c) => c.rule !== 'REF_SIBLING').map((c) => c.orderId));
+  const pool = d.orders.filter((o) => (cand.has(o.id) || (o.parties.some((p) => sameParty(p, r.party)) && itemOverlap(r.items, o.items) > 0)) && LASER.test(o.client + o.parties.join(' ')));
+  const withBal = pool.filter((o) => (bal.get(o.id) ?? 0) > 0);
+  if (!withBal.length) return null;
+  return fifoSplit(r.kg, withBal.map((o) => ({ orderId: o.id, poDate: o.poDate, balanceKg: bal.get(o.id) ?? 0, state: o.state })));
+}
+
+/** FIFO split (Laser old data, same state only) – recorded as "Assumed". */
+export async function fifoAction(guid: string, user: AuthUser) {
+  const { d, r } = await pendingRow(guid);
+  const f = await fifoPreview(r, d);
+  if (!f) throw new UserError('No FIFO split: not a Laser sale, no order with a balance, or the orders are in different states – choose on Fix.');
+  await linkVoucherParts(r, f.parts.map((p) => ({ orderId: p.orderId, share: p.share })), `${ASSUMED} (${user.name})`, user, false, d);
+  const label = f.parts.map((p) => `PO ${d.orderById.get(p.orderId)?.po} ${Math.round(p.kg)} kg`).join(' + ');
+  await fixRecord(r, 'LINK', label, f.note, user, true, f.parts.map((p) => p.orderId).join('+'));
+  return `Voucher ${r.voucherNo}: ${label} – ${f.note}.`;
+}
+
+// ---- Create order from Tally
+
+export interface TallyOrderDraft {
+  guid: string;
+  poNumber: string;
+  poDate: string;
+  party: string;
+  vouchers: { guid: string; voucherNo: string | null; date: string; kg: number | null; amount: number }[];
+  lines: { item: string; qty: number; uom: string | null; rate: number | null; value: number }[];
+  dockets: { id: number; label: string }[];
+  states: string[];
+}
+
+/** Prefill from the Tally invoices: party, PO no. (Tally order ref / exact ref to create), items + qty of every pending
+ * invoice of the party with the same order ref. */
+export async function tallyOrderDraft(guid: string): Promise<TallyOrderDraft> {
+  const { d, r } = await pendingRow(guid);
+  if (!r.party) throw new UserError('The Tally sale has no party.');
+  const ref = r.match.createRef ?? r.orderRef ?? '';
+  const key = normRef(r.orderRef);
+  const same = d.rows.filter((x) => x.state === 'PENDING' && x.party && sameParty(x.party, r.party) && (key ? normRef(x.orderRef) === key : x.key === r.key));
+  const ids = same.flatMap((x) => x.ids.map((i) => BigInt(i)));
+  const lines = await prisma.tlSales.findMany({ where: { id: { in: ids } }, select: { itemName: true, qty: true, uom: true, rate: true, taxableValue: true } });
+  const by = new Map<string, { item: string; qty: number; uom: string | null; value: number }>();
+  for (const l of lines) {
+    const k = `${(l.itemName ?? '–').trim()}|${l.uom ?? ''}`;
+    const c = by.get(k) ?? { item: (l.itemName ?? '–').trim(), qty: 0, uom: l.uom, value: 0 };
+    c.qty += l.qty == null ? 0 : Number(l.qty);
+    c.value += l.taxableValue == null ? 0 : Number(l.taxableValue);
+    by.set(k, c);
+  }
+  const dockets = await prisma.dockerPartyName.findMany({ select: { id: true, docketNoQtnNo: true, partyName: true, createdAt: true }, orderBy: { id: 'desc' }, take: 3000 });
+  const states = [...new Set(d.orders.filter((o) => o.parties.some((p) => sameParty(p, r.party))).map((o) => o.state).filter((x): x is string => !!x))];
+  return {
+    guid,
+    poNumber: ref,
+    poDate: same.map((x) => x.date).sort()[0] ?? r.date,
+    party: r.party,
+    vouchers: same.map((x) => ({ guid: x.key, voucherNo: x.voucherNo, date: x.date, kg: x.kg, amount: x.amount })).sort((a, b) => a.date.localeCompare(b.date)),
+    lines: [...by.values()].map((l) => ({ ...l, qty: Math.round(l.qty * 1000) / 1000, value: Math.round(l.value * 100) / 100, rate: l.qty ? Math.round((l.value / l.qty) * 100) / 100 : null })),
+    dockets: dockets.filter((k) => sameParty(k.partyName, r.party)).map((k) => ({ id: k.id, label: `${k.docketNoQtnNo ?? `#${k.id}`} · ${k.partyName ?? ''} · ${k.createdAt.toISOString().slice(0, 10)}` })),
+    states,
+  };
+}
+
+/** Office confirms the draft: the order is created (PO lines from Tally) and every invoice of the draft links to it. */
+export async function createOrderFromTally(f: { guid: string; poNumber: string; poDate: string; docketId: number; state: string }, user: AuthUser) {
+  const draft = await tallyOrderDraft(f.guid);
+  const poNumber = f.poNumber.trim();
+  if (!poNumber) throw new UserError('Give the PO no.');
+  if (!f.state.trim()) throw new UserError('State is mandatory on every PO.');
+  if (!draft.dockets.some((k) => k.id === f.docketId)) throw new UserError('Choose the docket (offer) of this party.');
+  const { createOrderInTx } = await import('@/modules/orders/server/mutations');
+  const id = await prisma.$transaction(
+    async (tx) => {
+      const { id } = await createOrderInTx(tx, { docketId: f.docketId, poNumber, poDate: f.poDate, client: draft.party, remarks: `Created from Tally sales ${draft.vouchers.map((v) => v.voucherNo).join(', ')} – confirmed by ${user.name}`, poSource: 'TALLY' }, user);
+      await tx.order.update({ where: { id }, data: { state: f.state.trim() } });
+      if (draft.lines.length)
+        await tx.orderPoLine.createMany({ data: draft.lines.map((l, i) => ({ orderId: id, lineNo: i + 1, description: l.item.slice(0, 500), unit: l.uom, qty: l.qty, unitRate: l.rate, lineValue: l.value })) });
+      return id;
+    },
+    { timeout: 60_000 },
+  );
+  const d = await salesMapDataFresh();
+  let linked = 0;
+  for (const v of draft.vouchers) {
+    const r = d.rows.find((x) => x.key === v.guid);
+    if (!r || r.state !== 'PENDING') continue;
+    await linkVoucher(r, id, `${user.name} – order created from Tally`, user, true, d);
+    await fixRecord(r, 'LINK', `PO ${poNumber} (created from Tally)`, 'Order created from the Tally invoices', user, true, String(id));
+    linked++;
+  }
+  return `Order PO ${poNumber} created from Tally; ${linked} invoice(s) linked.`;
+}

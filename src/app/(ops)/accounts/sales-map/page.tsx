@@ -1,10 +1,11 @@
 import Link from 'next/link';
 import { can } from '@/lib/auth/permissions';
 import { pageRequires } from '@/lib/useCanEdit';
-import { SM_RULE_LABEL } from '@/lib/finance/salesOrderMatch';
+import { SM_RULE_LABEL, clearBest } from '@/lib/finance/salesOrderMatch';
+import { sameParty } from '@/lib/stores/tallyIncoming';
 import { FixButton } from '@/components/fix/FixCell';
-import { SALES_MAP_MIGRATION, SMAP_LIST, SM_STATE_LABEL, ordersBilledInTally, salesMapCounts, salesMapData, smapRowKey, type SmState } from '@/modules/finance/server/salesOrderMap';
-import { AForm, AccountsHeader, Badge, Kpi, Section, Submit, Tbl, Td, readSP, rs, type SP } from '@/modules/accounts/ui/kit';
+import { SALES_MAP_MIGRATION, SMAP_LIST, SM_STATE_LABEL, fifoPreview, orderBalances, ordersBilledInTally, salesMapCounts, salesMapData, smapRowKey, type SmState } from '@/modules/finance/server/salesOrderMap';
+import { AForm, AccountsHeader, Badge, F, Hidden, Kpi, Section, Submit, Tbl, Td, readSP, rs, type SP } from '@/modules/accounts/ui/kit';
 
 export const metadata = { title: 'Tally sales ↔ orders · Accounts' };
 export const dynamic = 'force-dynamic';
@@ -21,7 +22,9 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
   const { get, msg } = await readSP(searchParams);
   const edit = can(role, 'billing.edit') || can(role, 'accounts.edit');
   const s = (STATES as string[]).includes(get('s') ?? '') ? (get('s') as SmState) : 'PENDING';
-  const [d, c, pairs] = await Promise.all([salesMapData(), salesMapCounts(), ordersBilledInTally()]);
+  const [d, c, pairs, bal] = await Promise.all([salesMapData(), salesMapCounts(), ordersBilledInTally(), orderBalances()]);
+  const back = `${BACK}?s=${s}`;
+  const btn = 'inline-flex w-fit items-center rounded border px-2 py-0.5 text-xs font-semibold';
   const rows = d.rows.filter((r) => r.state === s).slice(0, 500);
   const po = (id: number | null) => (id ? d.orderById.get(id) : null);
   return (
@@ -56,11 +59,15 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
           </div>
         }
       >
-        <Tbl head={['Voucher', 'Date', 'Party', 'Tally order ref', 'Items', 'kg', 'Taxable ₹', s === 'PENDING' ? 'Rules found' : 'Order', '']} empty={rows.length ? false : 'Nothing here.'}>
+        <Tbl head={['Voucher', 'Date', 'Party', 'Tally order ref', 'Items', 'kg', 'Taxable ₹', s === 'PENDING' ? 'Rules found' : 'Order', 'Action']} empty={rows.length ? false : 'Nothing here.'}>
           {await Promise.all(
             rows.map(async (r) => {
               const o = po(r.orderId);
               const best = r.match.candidates[0] ? po(r.match.candidates[0].orderId) : null;
+              const clear = s === 'PENDING' ? (r.match.kind === 'AUTO' && r.match.orderId ? { orderId: r.match.orderId } : clearBest(r.match.candidates)) : null;
+              const fifo = s === 'PENDING' && edit ? await fifoPreview(r, d) : null;
+              const nCand = r.match.candidates.length;
+              const splitOpts = [...r.match.candidates.map((x) => x.orderId), ...d.orders.filter((o) => o.open && r.party && o.parties.some((p) => sameParty(p, r.party))).map((o) => o.id)].filter((v, i, a) => a.indexOf(v) === i).slice(0, 40);
               return (
                 <tr key={r.key}>
                   <Td>
@@ -77,9 +84,14 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                     {s === 'PENDING' ? (
                       <>
                         <Badge tone={r.match.kind === 'AUTO' ? 'blue' : r.match.kind === 'NO_ORDER' ? 'grey' : r.match.kind === 'SUGGEST' ? 'amber' : 'red'}>
-                          {r.match.kind === 'AUTO' ? 'links on the next run' : r.match.kind === 'NO_ORDER' ? 'scrap – no order' : r.match.kind === 'SUGGEST' ? `${r.match.candidates.length} candidate(s)` : 'nothing found'}
+                          {r.match.kind === 'AUTO' ? 'links on the next run' : r.match.kind === 'NO_ORDER' ? 'scrap – no order' : r.match.kind === 'SUGGEST' ? 'best candidate' : 'nothing found'}
                         </Badge>
-                        <div className="text-[11px] text-slate-600">{best ? `PO ${best.po} · ${best.client} – ` : ''}{r.match.rule ? SM_RULE_LABEL[r.match.rule] : r.match.why}</div>
+                        <div className="text-[11px] text-slate-600">
+                          {best ? `PO ${best.po} · ${best.client}${bal.get(best.id) ? ` · balance ${kg(bal.get(best.id)!)} kg` : ''} – ` : ''}
+                          {r.match.candidates[0] ? r.match.candidates[0].why : r.match.rule ? SM_RULE_LABEL[r.match.rule] : r.match.why}
+                        </div>
+                        {nCand > 1 && <div className="text-[11px] text-slate-500">+{nCand - 1} more – all listed on Fix</div>}
+                        {r.match.createRef && <div className="text-[11px] text-amber-700">No order {r.match.createRef} in the app</div>}
                       </>
                     ) : (
                       <>
@@ -89,7 +101,62 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                       </>
                     )}
                   </Td>
-                  <Td>{edit ? <FixButton list={SMAP_LIST} k={smapRowKey(r.key)} back={`${BACK}?s=${s}`} label={s === 'PENDING' ? 'Fix' : 'Change'} /> : null}</Td>
+                  <Td cls="whitespace-normal">
+                    {edit ? (
+                      <div className="flex min-w-[11rem] flex-col gap-1">
+                        <FixButton list={SMAP_LIST} k={smapRowKey(r.key)} back={back} label={s === 'PENDING' ? 'Fix' : 'Change'} />
+                        {s === 'PENDING' && (
+                          <>
+                            {clear && (
+                              <AForm op="smap.best" back={back} className="inline">
+                                <Hidden name="key" value={r.key} />
+                                <button type="submit" className={`${btn} border-emerald-600 bg-emerald-600 text-white`} title={`Link to PO ${po(clear.orderId)?.po}`}>Link best · PO {po(clear.orderId)?.po}</button>
+                              </AForm>
+                            )}
+                            {fifo && (
+                              <AForm op="smap.fifo" back={back} className="inline">
+                                <Hidden name="key" value={r.key} />
+                                <button type="submit" className={`${btn} border-violet-600 text-violet-800`} title={fifo.note}>
+                                  FIFO (assumed): {fifo.parts.map((p) => `PO ${po(p.orderId)?.po} ${kg(p.kg)} kg`).join(' + ')}
+                                </button>
+                              </AForm>
+                            )}
+                            {(r.match.kind === 'NONE' || r.match.createRef) && r.party && (
+                              <Link href={`${BACK}/create?k=${encodeURIComponent(r.key)}`} className={`${btn} border-blue-600 text-blue-700`}>
+                                Create order {r.match.createRef ?? r.orderRef ?? ''} from Tally
+                              </Link>
+                            )}
+                            <details>
+                              <summary className="cursor-pointer text-[11px] font-semibold text-blue-700">Split by kg</summary>
+                              <AForm op="smap.split" back={back} className="mt-1 flex flex-col gap-1">
+                                <Hidden name="key" value={r.key} />
+                                {[1, 2, 3, 4].map((i) => (
+                                  <div key={i} className="flex items-center gap-1">
+                                    <select name={`o${i}`} className="h-7 w-40 rounded border border-slate-300 text-xs" defaultValue="">
+                                      <option value="">– order –</option>
+                                      {splitOpts.map((id) => (
+                                        <option key={id} value={id}>PO {po(id)?.po}{bal.get(id) ? ` (bal ${kg(bal.get(id)!)} kg)` : ''}</option>
+                                      ))}
+                                    </select>
+                                    <input name={`kg${i}`} type="number" step="any" placeholder="kg" className="h-7 w-20 rounded border border-slate-300 px-1 text-xs" />
+                                  </div>
+                                ))}
+                                <Submit>Save split</Submit>
+                              </AForm>
+                            </details>
+                            <details>
+                              <summary className="cursor-pointer text-[11px] font-semibold text-slate-600">Mark no order</summary>
+                              <AForm op="smap.noOrder" back={back} className="mt-1 flex flex-wrap items-end gap-1">
+                                <Hidden name="key" value={r.key} />
+                                <F label="Reason (scrap / misc)" name="reason" w="w-40" />
+                                <Submit>Save</Submit>
+                              </AForm>
+                            </details>
+                          </>
+                        )}
+                      </div>
+                    ) : null}
+                  </Td>
                 </tr>
               );
             }),

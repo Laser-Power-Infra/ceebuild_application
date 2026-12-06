@@ -3,7 +3,7 @@ import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
 import { AUTO_RULES, SM_RULE_LABEL, isScrapSale } from '@/lib/finance/salesOrderMatch';
 import { sameParty } from '@/lib/stores/tallyIncoming';
-import { SMAP_LIST, SM_STATE_LABEL, linkVoucher, markNoOrder, salesMapRow, smapRowKey, unlinkVoucher } from '@/modules/finance/server/salesOrderMap';
+import { SMAP_LIST, SM_STATE_LABEL, aiPick, linkVoucher, markNoOrder, orderBalances, salesMapRow, smapRowKey, unlinkVoucher } from '@/modules/finance/server/salesOrderMap';
 import { fixStates, saveFix } from './records';
 import type { FixModel } from '@/lib/fix/core';
 import type { FixInput, FixProvider } from './types';
@@ -26,6 +26,11 @@ async function load(rowKey: string): Promise<FixModel | null> {
   const others = d.orders.filter((x) => x.open && !partyOrders.includes(x));
   const label = (x: (typeof d.orders)[number]) => `PO ${x.po} · ${x.client}${x.project ? ` · ${x.project}` : ''}${x.open ? '' : ' · closed'}`;
   const scrap = isScrapSale({ items: r.items, voucherType: r.voucherType });
+  // Best first: the AI's pick of unclear vouchers on top (one lite call, cached), then the rules' order. Every
+  // candidate is listed (Puja 06-12-2026: never "10 candidates" with only one visible).
+  const bal = await orderBalances();
+  const ai = r.state === 'PENDING' && r.match.candidates.length >= 2 && !r.match.createRef ? await aiPick(r, d.orderById) : null;
+  const cands = ai ? [...r.match.candidates.filter((c) => c.orderId === ai.orderId), ...r.match.candidates.filter((c) => c.orderId !== ai.orderId)] : r.match.candidates;
   return {
     listKey: SMAP_LIST,
     rowKey,
@@ -44,19 +49,22 @@ async function load(rowKey: string): Promise<FixModel | null> {
       { label: 'Quantity', value: kgTxt(r.kg) },
       { label: 'Taxable value', value: `₹${Math.round(r.amount).toLocaleString('en-IN')}` },
     ],
-    suggestions: r.match.candidates.map((c) => {
+    suggestions: cands.map((c, n) => {
       const x = d.orderById.get(c.orderId);
       const ok = AUTO_RULES.includes(c.rule) && !!x && !!r.party && x.parties.some((p) => sameParty(p, r.party));
       return {
         choice: `o:${c.orderId}`,
-        title: x ? label(x) : `Order #${c.orderId}`,
-        detail: `${SM_RULE_LABEL[c.rule]} – ${c.why}`,
+        title: x ? `${label(x)}${bal.get(c.orderId) ? ` · balance ${kgTxt(bal.get(c.orderId)!)}` : ''}` : `Order #${c.orderId}`,
+        detail: `${ai && n === 0 ? `AI: ${ai.why} · ` : ''}${SM_RULE_LABEL[c.rule]} – ${c.why}${x?.items.length ? ` · items: ${x.items.slice(0, 3).join(', ')}` : ''} · score ${Math.round(c.score * 100)}`,
         ruleOk: ok || (!!x && !!r.party && x.parties.some((p) => sameParty(p, r.party))),
         ruleNote: ok ? null : 'The party of the order differs from the Tally party – Admin confirms',
         score: c.score,
       };
     }),
-    creates: [{ label: 'Order not in the app yet', href: '/po-intake', note: 'Book the PO first; the voucher then maps by its order ref.' }],
+    creates: [
+      { label: `Create order${r.match.createRef ? ` ${r.match.createRef}` : r.orderRef ? ` ${r.orderRef}` : ''} from Tally`, href: `/accounts/sales-map/create?k=${encodeURIComponent(r.key)}`, note: 'Party, PO no., items and qty from the Tally invoices; Office confirms, then every invoice of it links.' },
+      { label: 'Order not in the app yet (PO copy)', href: '/po-intake', note: 'Book the PO from its copy; the voucher then maps by its order ref.' },
+    ],
     state: (await fixStates(SMAP_LIST)).get(rowKey),
     back: BACK,
     map: {
@@ -91,9 +99,11 @@ async function apply(rowKey: string, input: FixInput, user: AuthUser): Promise<s
   const o = Number.isInteger(orderId) ? d.orderById.get(orderId) : undefined;
   if (!o) throw new UserError('Choose the app order.');
   const sameP = !!r.party && o.parties.some((p) => sameParty(p, r.party));
+  // Picking the AI's own suggestion is applied but stays in Puja's AI review list.
+  const aiTop = input.kind === 'suggestion' && r.match.candidates.length >= 2 && !r.match.createRef ? await aiPick(r, d.orderById) : null;
   await linkVoucher(r, orderId, user.name, user, true, d);
   await saveFix(
-    { listKey: SMAP_LIST, rowKey, action: 'LINK', ruleOk: sameP, ruleNote: sameP ? null : 'The party of the order differs from the Tally party – Admin confirms', targetRef: String(orderId), targetLabel: `PO ${o.po}`, owner: 'Billing' },
+    { listKey: SMAP_LIST, rowKey, action: 'LINK', ruleOk: sameP, ruleNote: sameP ? null : 'The party of the order differs from the Tally party – Admin confirms', targetRef: String(orderId), targetLabel: `PO ${o.po}`, owner: 'Billing', ai: aiTop?.orderId === orderId },
     user,
   );
   return `Linked to PO ${o.po}${sameP ? '' : ' – waits for Admin (party differs)'}. The Tally order ref is saved on the order.`;
