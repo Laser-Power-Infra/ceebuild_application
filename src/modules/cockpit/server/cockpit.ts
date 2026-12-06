@@ -9,9 +9,12 @@ import { CLIENT_LABEL_SQL, ORDER_STATS, STATUS_SQL } from '@/modules/orders/serv
 import { ORDER_METRICS } from '@/modules/overview/server/query';
 import { CLOSED_STATUSES } from '@/modules/orders/columns';
 import { listPoProfit } from '@/modules/poIntake/server/poProgress';
+import { vaFloors } from '@/modules/poIntake/server/vaFloor';
+import { vaFloorLine, vaFloorSummary } from '@/lib/costing/vaFloor';
 import type { PoProfitRow } from '@/lib/costing/poProgress';
 import type { OrderFlag } from '@/modules/overview/types';
 import { forecastSettings, getCockpitSettings } from './settings';
+import { actionOwner } from '@/lib/cockpit/homeGroups';
 import { avgGalvTurnaroundDays, factoryToday } from './factory';
 import { deliveriesAtRisk } from './deliveries';
 import { readinessRiskCard } from './completionHistory';
@@ -40,6 +43,25 @@ export const istToday = () => ymd(new Date(Date.now() + 5.5 * 3600000));
 const TALLY_MISSING = 'Tally T11 (payables) not loaded';
 
 /** Default next step per stage when no open action exists for the order. */
+/** Owner of the default next step per stage (Puja 06-12-2026: "next step + owner" on each order). */
+const OWNER_BY_STAGE: Record<string, string> = {
+  'PO received': 'Office',
+  'BOM uploaded': 'Satya',
+  'BOM correct': 'Satya',
+  'On hold': 'Puja',
+  'RM indented': 'Purchase',
+  'RM received': 'Satya',
+  'In production': 'Satya',
+  'Stage inspected': 'Satya',
+  'At galvanising': 'Satya',
+  Galvanised: 'Office',
+  Inspected: 'Office',
+  'DI issued': 'Office',
+  'Part dispatched': 'Office',
+  Dispatched: 'Billing',
+  Billed: 'Accounts',
+};
+
 const NEXT_BY_STAGE: Record<string, string> = {
   'PO received': 'Get / upload the client BOM',
   'BOM uploaded': 'Confirm the BOM',
@@ -58,7 +80,7 @@ const NEXT_BY_STAGE: Record<string, string> = {
   Billed: 'Collect payment',
 };
 
-async function kpis(money: boolean, profit: PoProfitRow[] | null, fin: FinanceData, warnings: string[], split: ReceivableSplit | null = null): Promise<CockpitKpi[]> {
+async function kpis(money: boolean, profit: PoProfitRow[] | null, fin: FinanceData, warnings: string[], split: ReceivableSplit | null = null, today = istToday()): Promise<CockpitKpi[]> {
   const [st, pend] = await Promise.all([
     overviewStats().catch((e) => {
       console.error('[cockpit] stats', e);
@@ -78,6 +100,8 @@ async function kpis(money: boolean, profit: PoProfitRow[] | null, fin: FinanceDa
   const complete = (profit ?? []).filter((r) => !r.incomplete);
   const net = complete.reduce((a, r) => a + r.net, 0);
   const base = complete.reduce((a, r) => a + r.projectedCost + r.projectedInterest, 0);
+  // VA vs floor (Puja 06-12-2026, rule 39): value-weighted over the open orders with a cost basis; floor per order basis.
+  const vf = profit ? vaFloorSummary(profit, await vaFloors().catch(() => ({ weight: null, perSet: null }))) : null;
   // Profit to date: earned profit from the finance module (Tally), else the PO-progress estimate.
   const ptd = profitToDate(fin.overview?.orders ?? null, profit ? { net, orders: complete.length } : null);
   const rec = fin.receivables?.loaded ? fin.receivables : null;
@@ -86,8 +110,8 @@ async function kpis(money: boolean, profit: PoProfitRow[] | null, fin: FinanceDa
   const recOverdue = rec ? rec.ageing.overdue : (st?.overdueRs ?? null);
   const netPos = receivable !== null && pay ? receivable - pay.ageing.total : null;
   const out: CockpitKpi[] = [
-    { key: 'pendingMt', label: 'Pending orders', value: pend?.mt ?? null, unit: 'MT', sub: money && pend ? `${rs(pend.rs)} unbilled` : null, hint: 'Open app orders: BOM (else quoted) weight less dispatched; Rs = PO value less billed' },
-    { key: 'dispatchedMonth', label: 'Dispatched this month', value: st?.dispatchedThisMonthMt ?? null, unit: 'MT', hint: 'Dispatch register (app), this calendar month', tone: 'green' },
+    { key: 'pendingMt', label: 'Pending orders', value: pend?.mt ?? null, value2: money && pend ? pend.rs : null, asOf: pend ? today : null, unit: 'MT', sub: money && pend ? `${rs(pend.rs)} unbilled` : null, hint: 'Open app orders: BOM (else quoted) weight less dispatched; Rs = PO value less billed' },
+    { key: 'dispatchedMonth', label: 'Dispatched this month', value: st?.dispatchedThisMonthMt ?? null, asOf: st ? today : null, unit: 'MT', hint: 'Dispatch register (app), this calendar month', tone: 'green' },
     { key: 'billed', label: 'Billed', value: st?.billedRs ?? null, unit: 'Rs', money: true, hint: 'Invoices entered in Billing & Collection (Tally sales T01 when loaded)' },
     { key: 'collected', label: 'Collected', value: st?.collectedRs ?? null, unit: 'Rs', money: true, hint: 'Collections entered in Billing & Collection', tone: 'green' },
     { key: 'outstanding', label: 'Outstanding', value: st?.outstandingRs ?? null, unit: 'Rs', money: true, hint: 'Billed less collected less retention', tone: 'amber' },
@@ -109,11 +133,15 @@ async function kpis(money: boolean, profit: PoProfitRow[] | null, fin: FinanceDa
     {
       key: 'va',
       label: 'VA % achieved',
-      value: profit && base > 0 ? (net / base) * 100 : null,
+      value: vf?.avgPct ?? null,
       unit: '%',
       money: true,
-      hint: profit ? 'Net / (projected cost + interest), same basis as costing (VA on total cost incl. zinc)' : 'Admin only / PO progress not loaded',
-      tone: profit && base > 0 ? ((net / base) * 100 < 8 ? 'red' : null) : null,
+      sub: vf ? vaFloorLine(vf) : null,
+      floor: vf ? (vf.floors.perSet ?? vf.floors.weight) : null,
+      hint: vf
+        ? `Open orders (not quotes), as of today: total net / total (projected cost + interest), weighted by value. Cost to date at actual rates, balance at today's Costing Master rates (not the quote-day rate).${vf.noBasis ? ` ${vf.noBasis} order(s) without a cost basis left out.` : ''} Floor: per set / no. / m = Costing Master VA_FLOOR_PCT, per kg / MT = MIN_VA_PCT.`
+        : 'Admin only / PO progress not loaded',
+      tone: vf && vf.avgPct !== null ? (vf.below.length ? 'red' : null) : null,
     },
     {
       key: 'receivable',
@@ -122,6 +150,7 @@ async function kpis(money: boolean, profit: PoProfitRow[] | null, fin: FinanceDa
       unit: 'Rs',
       money: true,
       sub: recOverdue !== null ? (split ? `overdue: customers ${rs(split.customerTotal.overdue)} · group cos ${rs(split.groupTotal.overdue)}` : `overdue ${rs(recOverdue)}`) : null,
+      asOf: rec ? rec.asOnDate : st ? today : null,
       hint: rec ? `Tally T10 receivables as on ${rec.asOnDate} (overdue = past due date)` : 'App invoices less collections (Tally T10 not loaded)',
       tone: recOverdue ? 'red' : null,
     },
@@ -132,6 +161,8 @@ async function kpis(money: boolean, profit: PoProfitRow[] | null, fin: FinanceDa
       unit: 'Rs',
       money: true,
       sub: pay ? `overdue ${rs(pay.ageing.overdue)}` : 'overdue –',
+      value2: pay ? pay.ageing.dueSoon : null,
+      asOf: pay ? pay.asOnDate : null,
       hint: pay ? `Tally T11 payables as on ${pay.asOnDate}; due in the next 7 days ${rs(pay.ageing.dueSoon)}` : TALLY_MISSING,
       tone: pay?.ageing.overdue ? 'amber' : null,
     },
@@ -160,8 +191,8 @@ async function board(actions: ActionItem[], profit: PoProfitRow[] | null, fin: F
     ORDER BY x.due NULLS LAST, x.id`);
   const prof = new Map((profit ?? []).map((p) => [p.orderId, p]));
   const finBy = new Map((fin.overview?.orders ?? []).map((o) => [o.orderId, o]));
-  const firstAction = new Map<number, string>();
-  for (const a of actions) if (a.orderId && !firstAction.has(a.orderId)) firstAction.set(a.orderId, a.action);
+  const firstAction = new Map<number, ActionItem>();
+  for (const a of actions) if (a.orderId && !firstAction.has(a.orderId)) firstAction.set(a.orderId, a);
   return rows.map((r) => {
     const due = r.due ? ymd(r.due) : null;
     const late = due && due < today ? Math.round((Date.parse(today) - Date.parse(due)) / 86400000) : null;
@@ -173,7 +204,11 @@ async function board(actions: ActionItem[], profit: PoProfitRow[] | null, fin: F
       po: r.po,
       client: r.client,
       stage: r.stage,
-      nextAction: firstAction.get(r.id) ?? NEXT_BY_STAGE[r.stage] ?? '–',
+      nextAction: firstAction.get(r.id)?.action ?? NEXT_BY_STAGE[r.stage] ?? '–',
+      nextOwner: (() => {
+        const a = firstAction.get(r.id);
+        return a ? actionOwner(a) : (OWNER_BY_STAGE[r.stage] ?? 'Office');
+      })(),
       balanceMt: r.bal,
       due,
       daysLate: late,
@@ -227,7 +262,7 @@ export async function cockpitData(opts: { money: boolean; admin: boolean }): Pro
   const [actionsAll, followUps, kpiList] = await Promise.all([
     listActions(flags, risks, settings, today, warnings, extraActions(extras, fin, today), { tallyReceivables: !!fin.receivables?.loaded }),
     listFollowUps(flags, settings, fcfg.workDaysPerWeek, today, warnings, fuExtra),
-    kpis(opts.money, profit, fin, warnings, recSplit),
+    kpis(opts.money, profit, fin, warnings, recSplit, today),
   ]);
   const actions = opts.money ? actionsAll : actionsAll.filter((a) => !a.money);
   const boardRows = await board(actions, profit, fin, today).catch((e) => {

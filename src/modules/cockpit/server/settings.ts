@@ -18,10 +18,18 @@ const FIELDS: (keyof CockpitSettingsView)[] = [
   'followupFlagWd',
   'outputWindowDays',
   'priorityLowSlackDays',
+  'dataStaleDays',
 ];
 
+/** cockpit_settings.data_stale_days (migration 20261209100000_home_tiles); read apart so a server without the
+ *  migration still opens the cockpit – the column default (2) is used until then. */
+async function dataStaleDays(): Promise<number> {
+  const r = await prisma.$queryRawUnsafe<{ d: number }[]>('SELECT data_stale_days AS d FROM cockpit_settings WHERE id = 1').catch(() => null);
+  return r?.[0]?.d ?? 2;
+}
+
 export async function getCockpitSettings(): Promise<CockpitSettingsView> {
-  const r = await prisma.cockpitSettings.upsert({ where: { id: 1 }, create: { id: 1 }, update: {} });
+  const [r, staleDays] = await Promise.all([prisma.cockpitSettings.upsert({ where: { id: 1 }, create: { id: 1 }, update: {} }), dataStaleDays()]);
   return {
     rmDefaultDays: r.rmDefaultDays,
     defaultDailyKg: r.defaultDailyKg.toNumber(),
@@ -34,6 +42,7 @@ export async function getCockpitSettings(): Promise<CockpitSettingsView> {
     followupFlagWd: r.followupFlagWd,
     outputWindowDays: r.outputWindowDays,
     priorityLowSlackDays: r.priorityLowSlackDays,
+    dataStaleDays: staleDays,
   };
 }
 
@@ -63,7 +72,9 @@ export async function saveCockpitSettings(input: Record<string, unknown>, user: 
   }
   if (!Object.keys(data).length) return before;
   await prisma.$transaction(async (tx) => {
-    await tx.cockpitSettings.update({ where: { id: 1 }, data: { ...data, updatedByName: user.name, updatedAt: new Date() } });
+    const { dataStaleDays: stale, ...rest } = data;
+    await tx.cockpitSettings.update({ where: { id: 1 }, data: { ...rest, updatedByName: user.name, updatedAt: new Date() } });
+    if (stale !== undefined) await tx.$executeRawUnsafe('UPDATE cockpit_settings SET data_stale_days = $1 WHERE id = 1', stale);
     await tx.editLog.createMany({
       data: Object.entries(data).map(([k, v]) => ({
         tableName: 'cockpit_settings',

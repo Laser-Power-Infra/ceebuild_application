@@ -282,6 +282,39 @@ registerApprovalSource({
   },
 });
 
+/** Fix list key -> label for the queue (src/modules/fix/server/registry.ts). */
+const FIX_LIST_LABEL: Record<string, string> = { steel: 'Tally steel item', flow: 'Tally ↔ app entry', vsize: 'Steel size per voucher', ssize: 'Sale size', smap: 'Tally sale ↔ order', jwbill: 'Job-work bill' };
+
+// Fixes picked outside the rules (fix_records PENDING_ADMIN – the latest record of the row decides) are rule breaks
+// waiting for Admin (Puja 06-12-2026, Home "Approvals waiting"); Approve / Reject stays on the Fix screen.
+registerApprovalSource({
+  id: 'fixrec',
+  label: 'Fix outside the rules',
+  async load() {
+    const rows = await prisma.$queryRaw<{ id: number; list_key: string; row_key: string; target_label: string | null; rule_note: string | null; reason: string | null; owner: string | null; fixed_by_name: string; fixed_at: Date }[]>(sql`
+      SELECT * FROM (
+        SELECT DISTINCT ON (list_key, row_key) id, list_key, row_key, status, target_label, rule_note, reason, owner, fixed_by_name, fixed_at
+        FROM fix_records ORDER BY list_key, row_key, fixed_at DESC, id DESC
+      ) x WHERE x.status = 'PENDING_ADMIN'`);
+    return rows.map((r) => ({
+      ref: String(r.id),
+      approvalType: 'FIX_RULE_BREAK',
+      title: `${FIX_LIST_LABEL[r.list_key] ?? r.list_key}: ${r.target_label ?? 'fix'}`,
+      detail: [r.rule_note, r.reason].filter(Boolean).join(' · '),
+      orderId: null,
+      order: null,
+      party: null,
+      amount: null,
+      requestedBy: r.fixed_by_name,
+      requestedAt: iso(r.fixed_at),
+      href: `/fix?list=${encodeURIComponent(r.list_key)}&k=${encodeURIComponent(r.row_key)}&back=/approvals`,
+    }));
+  },
+});
+
+/** Approval sources that are rule breaks (Home "Approvals waiting": routine maker-checker / module sign-offs excluded). */
+export const RULE_BREAK_SOURCES = ['apprreq', 'bomcheck', 'manualprice', 'offer', 'unlock', 'fixrec'] as const;
+
 // ---------------------------------------------------------------- generic registration for modules
 
 /** Put an approval into the queue (PO, payment plan, reassignment, credit over limit, social post, ...). */

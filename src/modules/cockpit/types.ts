@@ -16,6 +16,12 @@ export interface CockpitKpi {
   hint: string;
   tone?: 'red' | 'amber' | 'green' | null;
   money?: boolean;
+  /** VA tile: the floor drawn on the ring (Costing Master VA_FLOOR_PCT, else MIN_VA_PCT). */
+  floor?: number | null;
+  /** Date of the data (yyyy-mm-dd): Tally "as on" date, else today for live app data. */
+  asOf?: string | null;
+  /** Second figure (order book: open value Rs). */
+  value2?: number | null;
 }
 
 export type Tone = 'red' | 'amber' | 'grey';
@@ -91,6 +97,8 @@ export interface OrderBoardRow {
   client: string | null;
   stage: string;
   nextAction: string;
+  /** Who does the next step (Puja 06-12-2026). */
+  nextOwner: string;
   balanceMt: number | null;
   due: string | null;
   daysLate: number | null;
@@ -132,6 +140,8 @@ export interface CockpitSettingsView {
   outputWindowDays: number;
   /** Production priority LOW when forecast is more than this many days before due (Daily Plan). */
   priorityLowSlackDays: number;
+  /** Home tiles: data older than this many days shows its "as of" date in amber (Puja 06-12-2026). */
+  dataStaleDays: number;
 }
 
 export interface CockpitData {

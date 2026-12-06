@@ -109,10 +109,36 @@ export function Spark({ vals, color = 'var(--accent)' }: { vals: (number | null)
   );
 }
 
-/** Big-number tile with sparkline, delta vs last week and source line. */
-export function Tile({ label, value, delta, deltaUp, spark, src, href, sparkColor, valueColor, children }: {
+export { asOfInfo } from '@/lib/ui/asOf';
+import { asOfInfo } from '@/lib/ui/asOf';
+
+/** Wraps a tile (or a custom tile) with the "i" toggle: a short summary of what the tile counts (Puja 06-12-2026). */
+export function TileBox({ info, stale, children }: { info?: ReactNode; stale?: boolean; children: ReactNode }) {
+  if (!info && !stale) return <>{children}</>;
+  return (
+    <span className={`tilebox${stale ? ' stale' : ''}`}>
+      {children}
+      {info && (
+        <details className="tinfo">
+          <summary aria-label="What this tile shows" title="What this tile shows">i</summary>
+          <div>{info}</div>
+        </details>
+      )}
+    </span>
+  );
+}
+
+/** Big-number tile with sparkline, delta vs last week and source line; optional "i" summary and "as of" date. */
+export function Tile({ label, value, delta, deltaUp, spark, src, href, sparkColor, valueColor, children, info, asOf, today, staleDays }: {
   label: ReactNode; value: ReactNode; delta?: ReactNode; deltaUp?: boolean; spark?: (number | null)[]; src?: ReactNode; href?: string; sparkColor?: string; valueColor?: string; children?: ReactNode;
+  /** What the tile counts, its source and basis (shown on the "i" toggle). */
+  info?: ReactNode;
+  /** Date of the data (yyyy-mm-dd); shown as "as of", amber when older than staleDays. */
+  asOf?: string | null;
+  today?: string;
+  staleDays?: number | null;
 }) {
+  const ao = today ? asOfInfo(asOf, today, staleDays) : null;
   const body = (
     <>
       <span className="lab">{label}</span>
@@ -120,13 +146,16 @@ export function Tile({ label, value, delta, deltaUp, spark, src, href, sparkColo
       {delta && <span className={`delta ${deltaUp ? 'up' : 'down'}`}>{delta}</span>}
       {spark && <Spark vals={spark} color={sparkColor} />}
       {children}
+      {ao && <span className="asof">{ao.text}{ao.stale ? ` · ${ao.age} d old` : ''}</span>}
       {src && <span className="src">Source: {src}</span>}
     </>
   );
   // 1 cm mini tile (Puja 05-12-2026): the sparkline and source are hidden (cb-ui.css), so they go in the hover title.
   const txt = (x: ReactNode) => (typeof x === 'string' || typeof x === 'number' ? String(x) : null);
   const title = miniTitle(txt(label) ?? '', txt(value), txt(delta), src ? (txt(src) ? `Source: ${txt(src)}` : null) : null) || undefined;
-  return href ? <Link className="tile" href={href} title={title}>{body}</Link> : <div className="tile" title={title}>{body}</div>;
+  const tile = href ? <Link className="tile" href={href} title={title}>{body}</Link> : <div className="tile" title={title}>{body}</div>;
+  // Every tile gets the "i" toggle: its own summary, else its source line.
+  return <TileBox info={info ?? (src ? <>Source: {src}</> : undefined)} stale={ao?.stale}>{tile}</TileBox>;
 }
 
 /** VA ring against a floor (rule 39: 20% floor for per-set items). */
@@ -243,7 +272,7 @@ export function Empty({ icon = 'order', title, text, action }: { icon?: IconKey;
 }
 
 /** "Needs you today" row: stripe, avatar, text, one button. */
-export function TodoRow({ s, avatar, avatarBg, title, sub, href, button }: { s: Status; avatar: ReactNode; avatarBg: string; title: ReactNode; sub?: ReactNode; href: string; button: string }) {
+export function TodoRow({ s, avatar, avatarBg, title, sub, href, button, extra }: { s: Status; avatar: ReactNode; avatarBg: string; title: ReactNode; sub?: ReactNode; href: string; button: string; extra?: ReactNode }) {
   return (
     <div className={`todo-row ${s}`}>
       <span className="stripe" />
@@ -254,6 +283,7 @@ export function TodoRow({ s, avatar, avatarBg, title, sub, href, button }: { s: 
       </span>
       <span className="act">
         <Link className="secondary" href={href}>{button}</Link>
+        {extra}
       </span>
     </div>
   );

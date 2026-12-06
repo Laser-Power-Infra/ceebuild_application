@@ -321,6 +321,9 @@ const WT_UNIT = (u: string | null) => {
   return /^(MT|MTS|TON|TONS|TONNE|TONNES)$/.test(x) ? 1000 : /^(KG|KGS)$/.test(x) ? 1 : null;
 };
 
+/** All PO lines priced per kg / MT (at least one line). */
+export const isWeightBasis = (units: (string | null)[]) => units.length > 0 && units.every((u) => WT_UNIT(u) !== null);
+
 function project(revenue: number, toDate: number, etc: number, iToDate: number, iProj: number, kg: number, quotedVaPct: number | null, minVa: number): Projection {
   const projectedCost = toDate + etc;
   const net = revenue - projectedCost - iProj;
@@ -638,6 +641,8 @@ export interface PoProfitRow {
   dispatchedPct: number;
   /** No cost basis (no BOM / costing / RM booked): projected cost is far below revenue, net % is not meaningful. */
   incomplete: boolean;
+  /** Every PO line is priced per kg / MT (VA floor = MIN_VA_PCT); else per set / no. / m (VA_FLOOR_PCT). */
+  weightBasis: boolean;
 }
 
 /** Fabricated steel never costs under half its selling value: below that the estimate is missing data. */
@@ -664,4 +669,5 @@ export const toProfitRow = (o: { orderId: number; poNumber: string; client: stri
   galvanisedPct: r.progress.galvanisedPct,
   dispatchedPct: r.progress.dispatchedPct,
   incomplete: r.total.revenue > 0 && r.total.projectedCost < r.total.revenue * MIN_COST_SHARE,
+  weightBasis: isWeightBasis(r.lines.map((l) => l.unit)),
 });

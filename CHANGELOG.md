@@ -2,6 +2,62 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 06-12-2026 – Home "What needs you today": as-of dates, "i" toggle on every tile, new tiles, grouped actions with hold, data health
+
+**Screen:** `/home`.
+- **Every tile has an "i" toggle** (top right) with a short summary of what it counts and from where. Tiles without their own summary show their source line. This covers all tiles in the app (shared `Tile`).
+- **No false 0:**
+  - A source that did not load shows "–" and is listed under "Not loaded".
+  - Each tile shows "as of <date>". It turns amber when the data is older than the Cockpit setting "Home tiles: data older than (days)" (`cockpit_settings.data_stale_days`, default 2).
+- **Receivable:** Customers and Group cos apart, each with its overdue amount. Tap opens `/accounts/receivables`.
+- **New tiles** (tap opens the list):
+  - Order book: open MT + value + late orders (`/home/pending-orders`).
+  - Steel stock: MT, verified %, free vs assigned; as of = last physical count (`/receive?home=stock`).
+  - Production: today's MT cut vs plan; the "i" shows today and this week, cut and marked vs released cards (`/production/plan`).
+  - Gaps to fix: open Tally gaps + unmapped Tally sales + unmatched job-work bills; escalated in red (`/home/gaps`, new).
+  - Approvals waiting (Admin): rule breaks only. These are approval requests, BOM check fails, manual prices, held offers, unlocks, and fixes done outside the rules. Fixes outside the rules are now also in `/approvals` (source "Fix outside the rules").
+  - Payables due this week: Tally T11, due in 7 days (`/accounts/payments`).
+- **Needs you today:**
+  - Grouped Approve / Collect / Decide / Fix.
+  - Within a group: biggest amount first, then red, then most overdue.
+  - The owner is on each row (action plan owner, else by source / type).
+  - **Hold** (reason required) pauses the due date: held days push it, held rows show grey and last. **Release** carries on. Both steps go to `edit_logs`.
+- **Orders panel:** a legend of the 10 progress-bar steps, and "Next: <step> · <owner>" on each order.
+- **Data health strip** at the bottom: Tally last updated, gate sheet last synced, mail last read, stock last counted. Amber when stale, red when never.
+
+**Migration:** `20261209100000_home_tiles` (`cockpit_settings.data_stale_days`, `cockpit_action_holds`). Additive. Until it is applied, the stale days are 2 and Hold shows an error.
+
+**Code:**
+- `src/lib/cockpit/homeGroups.ts`
+- `src/lib/ui/asOf.ts` (tests `tests/homeGroups.test.ts`)
+- `src/modules/cockpit/server/homeTiles.ts`
+- `holdActionForm` in `src/app/actions/cockpit.ts`
+- `TileBox` / `Tile` `info` / `asOf` in `src/components/hub/ui.tsx`
+
+**How to test:** apply the migration, then open Home as Admin.
+- Each tile shows "as of" and an "i".
+- Tiles open their lists.
+- Put an action on hold with a reason: it goes grey to the bottom of its group. Release it: the due date has moved by the held days.
+- The health strip shows the four dates.
+## 06-12-2026 – Home "VA vs floor" tile in plain words + below-floor list
+
+**Screen:** Home → tile "VA vs floor – open orders" (Admin). It now reads e.g. "Avg VA 34.3% on 12 open orders · floor 20% (per set) / 8% (per kg) · 2 below floor". Tap opens `/money/va-floor`: the orders below their floor (worst first), "show all open orders", and a short explanation.
+
+**How the figure is built (unchanged, now written on the screen):**
+- Records: open orders (won POs, not cancelled / closed, no rework). Not quotes, not invoices. No period: as of today.
+- Average: value-weighted (total net ÷ total projected cost + interest). Orders with no cost basis are left out and counted.
+- Material: cost to date at actual rates; the balance at today's Costing Master rates, not the quote-day rate.
+
+**Floor from the master, no constants:**
+- Orders priced per kg / MT use MIN_VA_PCT.
+- Per set / no. / m orders use the new Costing Master kind VA_FLOOR_PCT (20 %, rule 39).
+- The old hard-coded 20 % ring mark and the 8 % red limit are removed.
+- Migration `20261209090000_va_floor` (additive).
+
+**Code:** `src/lib/costing/vaFloor.ts` (tests `tests/vaFloor.test.ts`), `src/modules/poIntake/server/vaFloor.ts`, `PoProfitRow.weightBasis`. Rule book 39 is now "Partly": the quote-time block is not built yet.
+
+**How to test:** apply the migration on `/admin/maintenance`. Open Home as Admin: the tile line shows the count, floors and below-floor count. Tap it: the list's below-floor count must equal the tile's. Change VA_FLOOR_PCT in the Costing Master: the floor and the count change.
+
 ## 06-12-2026 – Sales "Pending fix": Action column (Link best, FIFO, split, no order, create order from Tally)
 
 **Screen:** `/accounts/sales-map` → Pending fix. Every row has an **Action** column (Billing / Office or Accounts):

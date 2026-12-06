@@ -3435,6 +3435,21 @@ model CockpitSettings {
   @@map("cockpit_settings")
 }
 
+/// Home "Needs you today": an action put on hold pauses its due date (Puja 06-12-2026). Released = the hold ends;
+/// the held days push the due date. Never deleted.
+model CockpitActionHold {
+  id             Int       @id @default(autoincrement())
+  actionKey      String    @map("action_key")
+  reason         String
+  heldByName     String    @map("held_by_name")
+  heldAt         DateTime  @default(now()) @map("held_at") @db.Timestamptz(6)
+  releasedAt     DateTime? @map("released_at") @db.Timestamptz(6)
+  releasedByName String?   @map("released_by_name")
+
+  @@index([actionKey], map: "cockpit_action_holds_key_idx")
+  @@map("cockpit_action_holds")
+}
+
 // ---- Item-wise assembly drawings from tagged regions of the approved sheets (Puja 01-12-2026, message 8)
 // One page of an approved drawing file (drawing_files kind APPROVED) that has been tagged.
 model AssemblySheet {

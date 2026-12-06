@@ -46,7 +46,7 @@ export const RULES: [n: number, rule: string, status: RuleStatus][] = [
   [36, 'Part drawings validated per production card', 'Built'],
   [37, 'Catch-up production card (as on date)', 'Partly'],
   [38, 'Live production entry; interim Excel template', 'Partly'],
-  [39, 'VA by unit: per kg/MT old rule; others 25–30%, floor 20%', 'Not done'],
+  [39, 'VA by unit: per kg/MT old rule (MIN_VA_PCT); others 25–30%, floor 20% (VA_FLOOR_PCT) – open orders checked on Home "VA vs floor"; quote-time block not yet', 'Partly'],
   [40, "Past drawings from Samrat's log loaded into the gallery", 'Not done'],
   [41, 'Rule zero: AI validation before save or upload', 'Partly'],
   [42, 'Each drawing stored once and linked everywhere', 'Not done'],
