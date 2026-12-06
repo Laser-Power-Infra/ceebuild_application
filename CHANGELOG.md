@@ -23,6 +23,16 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 - **Test:**
   - As QC, add 2 instruments in the table and check both show as awaiting approval.
   - Approve them, then check the QC page counts move and the order's QA tab no longer shows the F-09 flag.
+### Job-work Bill Check fixes + GI master as galvaniser rate contract (Puja 06-12-2026)
+- **Challan / site on the bill:** read from the Tally bill narration by whole words. "site: ARGES" (cut from "JOB WORK CHARGES") no longer appears, and "/" stays inside a challan no.
+- **Bills with no qty:** bills with no qty, or qty ≤ JW_BILL_MIN_QTY_KG (1), show "no qty in Tally bill". Their rate is checked on the challan weight, and they are kept out of the rate-increase tile.
+- **Rate increases:** compared only within the same process line.
+- **New Maintenance job JW_LEGACY:** loads the AD Report gate sheet (OUT / IN-OUT) and the server 242 job-work challans from xlsx / csv into `jw_legacy_moves` (dry run, apply, undo), then re-runs the legacy match.
+- **GI master as rate contract:** the Galvanising masters job now also writes the GI master as galvaniser rate-contract lines (item, IS/CS, zinc %, labour Rs/kg). Every galvaniser bill is checked against them with GI_CONTRACT_TOL_PCT (0 %). A bill above contract shows "above contract – debit note candidate", and a new tile opens those bills.
+- **Migration:** 20261210110000_jw_legacy_moves.
+- **Test:**
+  1. Apply the migration and re-run Galvanising masters. A DC Power bill at Rs 10/kg against the Rs 6 contract should be flagged.
+  2. Upload the AD Report and/or the server 242 export to JW_LEGACY. Run the dry run, then apply.
 ## Indent job: no new draft when the BOM is already fully dispatched (Puja 06-12-2026)
 - **What the job checks now:** before the indent job makes a draft indent, it compares the current BOM weight with what the order has already dispatched.
 - **Dispatched weight:** the highest of app dispatches, the legacy dispatch register and the Tally sales linked to the order. These are the same sources as Pending orders.
