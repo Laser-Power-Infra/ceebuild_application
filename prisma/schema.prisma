@@ -9775,3 +9775,48 @@ model TallyItemMap {
   @@index([itemKey], map: "tally_item_map_key_idx")
   @@map("tally_item_map")
 }
+
+// ---- M14 "Fix line" on Approve indent lines (Puja 06-12-2026)
+// Every fix of a BOM line from the approval queue: before / after values, reason, optional reference document (S3).
+model BomLineFix {
+  id          Int      @id @default(autoincrement())
+  orderId     Int      @map("order_id")
+  bomPieceId  Int      @map("bom_piece_id")
+  // FIX | BOM_RIGHT | DRAWING_RIGHT
+  kind        String
+  before      Json?
+  after       Json?
+  reason      String
+  refDocKey   String?  @map("ref_doc_key")
+  refDocName  String?  @map("ref_doc_name")
+  fromPieceId Int?     @map("from_piece_id")
+  indentNote  String?  @map("indent_note")
+  byId        Int?     @map("by_id")
+  byName      String   @map("by_name")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([bomPieceId], map: "bom_line_fixes_piece_idx")
+  @@index([orderId], map: "bom_line_fixes_order_idx")
+  @@map("bom_line_fixes")
+}
+
+// Drawing record (approved_drawing_lines) changes with the old value ("BOM is right – update drawing record").
+model ApprovedDrawingLineHistory {
+  id         Int      @id @default(autoincrement())
+  lineId     Int      @map("line_id")
+  drawingId  Int      @map("drawing_id")
+  drawingNo  String   @map("drawing_no")
+  markNo     String?  @map("mark_no")
+  field      String
+  oldValue   String?  @map("old_value")
+  newValue   String?  @map("new_value")
+  reason     String
+  refDocKey  String?  @map("ref_doc_key")
+  orderId    Int?     @map("order_id")
+  bomPieceId Int?     @map("bom_piece_id")
+  byName     String   @map("by_name")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([drawingId], map: "approved_drawing_line_history_drawing_idx")
+  @@map("approved_drawing_line_history")
+}

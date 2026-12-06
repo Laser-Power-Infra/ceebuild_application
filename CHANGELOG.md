@@ -2,6 +2,20 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## M14 Fix line – part 1: rules and tables (Puja 06-12-2026)
+- `src/lib/drawingmap/fixLine.ts` (pure, tests `tests/fixLine.test.ts`) does five things:
+  - **New line values.** Works out a BOM line's new values from Fix line: mark, drawing no., section, cut length, qty per set, sets and a kg/m override. Total = qty per set × sets; weights come from kg/m.
+  - **Blank-mark suggestion.** Matches on drawing no. + section + cut length (± BOM_CHECK LEN_TOL_MM) + qty per set. Marks already on the BOM are not offered.
+  - **Weight-flag explanation.** Line kg/m vs the section master. Also says when the kg/m belongs to another section.
+  - **Indent re-check.** Shows "Covered" or "Short by X pcs / Y m".
+  - **Similar lines.** Finds the same drawing with the same difference or the same old value, for "Apply to N similar lines".
+- Migration `20261209110000_fix_line` adds two tables:
+  - `bom_line_fixes`: before / after, reason, reference document.
+  - `approved_drawing_line_history`: drawing record changes with the old value.
+- The drawing map loader now uses a drawing no. set by Fix line (`raw.fixDrawingNo`).
+- The screen (the Fix line dialog that replaces Correction) comes in part 2. Nothing changes on screen yet.
+- How to test: `node --import tsx --test tests/fixLine.test.ts` (IND-2-3 cases HT-008 / HT-023 / HT-022C / HT-014).
+
 ## 06-12-2026 – Left panel regrouped: one head per page, old names searchable
 
 **Left panel** (`src/lib/ui/hubNav.ts`). The heads in order:

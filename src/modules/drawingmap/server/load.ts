@@ -91,15 +91,17 @@ export async function loadMapping(orderId: number, opts: { uploadId?: number; in
     let drawingMark: string;
     let itemKey: string;
     let itemLabel: string;
+    // Drawing no. set by "Fix line" (M14, Puja 06-12-2026) wins over the one read from the BOM.
+    const fixedNo = typeof raw.fixDrawingNo === 'string' && raw.fixDrawingNo.trim() ? raw.fixDrawingNo.trim() : null;
     if (bom) {
-      drawingNo = line?.group?.drawingNo ?? (typeof raw.drawingNo === 'string' ? raw.drawingNo : null) ?? bom.drawing?.drawingNo ?? bom.drawingRef;
+      drawingNo = fixedNo ?? line?.group?.drawingNo ?? (typeof raw.drawingNo === 'string' ? raw.drawingNo : null) ?? bom.drawing?.drawingNo ?? bom.drawingRef;
       drawingMark = norm(line?.markNo) || norm(p.markNo);
       const it = itemById.get(bom.itemId);
       const structure = line?.group?.name ?? (typeof raw.structure === 'string' ? raw.structure : null);
       itemKey = `bom:${bom.id}|${structure ?? ''}`;
       itemLabel = [it?.ourItemName || it?.itemNameParty || bom.structureType || `Item BOM #${bom.id}`, structure].filter(Boolean).join(' · ');
     } else {
-      const hint = raw.Drawing ?? raw.drawing ?? raw['Drawing No'];
+      const hint = fixedNo ?? raw.Drawing ?? raw.drawing ?? raw['Drawing No'];
       const s = splitMark(p.markNo ?? '', p.lengthMm, typeof hint === 'string' ? hint : null);
       drawingNo = s.drawingNo;
       drawingMark = s.mark;
