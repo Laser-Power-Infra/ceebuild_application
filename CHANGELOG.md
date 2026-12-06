@@ -2,6 +2,13 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 06-12-2026 – Ask Ceebuild: minimise button
+
+- The Ask Ceebuild panel header has a **Minimise** button (–) next to Close (`src/modules/assistant/ui/AssistantPanel.tsx`).
+- Minimised, the panel shrinks to a small bar at the bottom right, so the page behind stays usable. The conversation and any typed text are kept. While an answer is coming, the bar says "answering…".
+- Click the bar, the restore icon or the Ask button to open the panel again. × closes it.
+- How to test: open Ask, type something, minimise, use the page, restore – the text and messages are still there.
+
 ## 06-12-2026 – Server searches and updates by itself: PO copy finder + job-work bill legacy match (scheduler)
 
 - No connection from a laptop is needed. Two new jobs in the in-app scheduler (`/admin/scheduler`, can also be run by hand there); migration `20261208220000_auto_finders`, applied from `/admin/maintenance`:

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Bell, Bot, Camera, FileUp, Monitor, Loader2, MessageCircle, Mic, MicOff, Send, Sparkles, UserRoundCheck, X, Bug } from 'lucide-react';
+import { Bell, Bot, Camera, FileUp, Monitor, Loader2, MessageCircle, Mic, MicOff, Send, Sparkles, UserRoundCheck, X, Bug, Minus, Maximize2 } from 'lucide-react';
 import { ASK_EVENT, SpeakButton, speechLang, toggleSpeak, type AskDetail } from '@/components/SpeakAsk';
 import { fmtTime, type ChatMessageView, type GuidedAnswer } from '@/lib/assistant/types';
 import {
@@ -73,6 +73,12 @@ function plainForSpeech(m: ChatMessageView) {
 
 export function AssistantPanel({ info }: { info: PanelInfo | null }) {
   const [open, setOpen] = useState(false);
+  // Minimised (Puja 06-12-2026): the panel shrinks to a small bar, the conversation and typed text stay.
+  const [mini, setMini] = useState(false);
+  const show = () => {
+    show();
+    setMini(false);
+  };
   const [tab, setTab] = useState<Tab>('chat');
   const [lang, setLang] = useState('en');
   const [ai, setAi] = useState(false);
@@ -148,7 +154,7 @@ export function AssistantPanel({ info }: { info: PanelInfo | null }) {
     const on = (e: Event) => {
       const d = (e as CustomEvent<AskDetail>).detail;
       if (!d?.text) return;
-      setOpen(true);
+      show();
       setTab('chat');
       setSelection(d);
       if (signedIn) void send({ selection: d, text: ai ? text : '' }, `About: ${d.text.slice(0, 160)}${d.text.length > 160 ? '…' : ''}`);
@@ -159,7 +165,7 @@ export function AssistantPanel({ info }: { info: PanelInfo | null }) {
   // "Ask Ceebuild" button in the app header (App Preview, 03-12-2026) and the header language picker (rule 50).
   useEffect(() => {
     const onOpen = () => {
-      setOpen(true);
+      show();
       setTab('chat');
     };
     const onLang = (e: Event) => {
@@ -176,7 +182,7 @@ export function AssistantPanel({ info }: { info: PanelInfo | null }) {
   // "Report issue" button on every page (UI templates rev 1): opens the panel on Report / suggest.
   useEffect(() => {
     const on = () => {
-      setOpen(true);
+      show();
       setTab('report');
     };
     window.addEventListener('ceebuild:report', on);
@@ -186,7 +192,7 @@ export function AssistantPanel({ info }: { info: PanelInfo | null }) {
   // "Report issue" button of the template screens (src/components/ui/template/PageHelp.tsx): open the Report tab.
   useEffect(() => {
     const on = () => {
-      setOpen(true);
+      show();
       setTab('report');
     };
     window.addEventListener(REPORT_EVENT, on);
@@ -272,7 +278,7 @@ export function AssistantPanel({ info }: { info: PanelInfo | null }) {
       <button
         type="button"
         data-speakask-ui
-        onClick={() => setOpen(!open)}
+        onClick={() => (open && mini ? setMini(false) : setOpen(!open))}
         title="Ask Ceebuild"
         aria-label="Ask Ceebuild"
         className="fixed bottom-14 right-3 z-40 flex min-h-[44px] items-center gap-1 rounded-full bg-blue-600 max-[820px]:bottom-[calc(84px+env(safe-area-inset-bottom,0px))] px-3 py-2 text-sm font-semibold text-white shadow-lg hover:bg-blue-700 print:hidden"
@@ -282,8 +288,18 @@ export function AssistantPanel({ info }: { info: PanelInfo | null }) {
         {unread > 0 && <span className="ml-1 rounded-full bg-rose-500 px-1.5 text-[10px]">{unread}</span>}
       </button>
 
+      {open && mini && (
+        <div data-speakask-ui data-speak-off className="fixed bottom-28 right-3 z-[70] flex w-72 max-w-[calc(100vw-1.5rem)] items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm shadow-xl max-[820px]:bottom-[calc(140px+env(safe-area-inset-bottom,0px))] print:hidden" aria-label="Ask Ceebuild (minimised)">
+          <Bot className="h-4 w-4 shrink-0 text-blue-600" />
+          <button type="button" onClick={() => setMini(false)} className="min-w-0 flex-1 truncate text-left font-semibold" title="Open Ask Ceebuild again">
+            Ask Ceebuild{busy ? ' – answering…' : ''}
+          </button>
+          <button type="button" onClick={() => setMini(false)} aria-label="Restore" title="Restore" className="rounded p-1 hover:bg-slate-100"><Maximize2 className="h-4 w-4" /></button>
+          <button type="button" onClick={() => setOpen(false)} aria-label="Close" className="rounded p-1 hover:bg-slate-100"><X className="h-4 w-4" /></button>
+        </div>
+      )}
       {open && (
-        <aside data-speakask-ui data-speak-off className="fixed inset-y-0 right-0 z-[70] flex w-full max-w-[420px] flex-col border-l border-slate-200 bg-white text-sm shadow-2xl print:hidden" aria-label="Ask Ceebuild">
+        <aside data-speakask-ui data-speak-off className={`fixed inset-y-0 right-0 z-[70] ${mini ? 'hidden' : 'flex'} w-full max-w-[420px] flex-col border-l border-slate-200 bg-white text-sm shadow-2xl print:hidden`} aria-label="Ask Ceebuild">
           <header className="flex items-center gap-2 border-b border-slate-200 px-3 py-2">
             <Bot className="h-5 w-5 text-blue-600" />
             <div className="flex-1">
@@ -299,6 +315,7 @@ export function AssistantPanel({ info }: { info: PanelInfo | null }) {
                 <Sparkles className="h-3.5 w-3.5" /> AI
               </label>
             )}
+            <button type="button" onClick={() => setMini(true)} aria-label="Minimise" title="Minimise – keeps the conversation" className="rounded p-1 hover:bg-slate-100"><Minus className="h-4 w-4" /></button>
             <button type="button" onClick={() => setOpen(false)} aria-label="Close" className="rounded p-1 hover:bg-slate-100"><X className="h-4 w-4" /></button>
           </header>
 
