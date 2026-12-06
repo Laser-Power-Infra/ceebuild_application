@@ -16,6 +16,7 @@ import { runRoles7 } from './jobRoles7';
 import { JW_LEGACY_FILES, runJwLegacyLoad } from './jobJwLegacy';
 import { runRmFix } from './jobRmFix';
 import { runAilRemap } from './jobAilRemap';
+import { runBomBackfill } from './jobBomBackfill';
 
 /**
  * Admin maintenance (Puja 06-12-2026: "maintenance page bana do"): pending DB migrations and the legacy data jobs run
@@ -36,6 +37,7 @@ export const JOBS = {
   TALLY_HISTORY: { label: 'Tally sales ↔ orders: unlink wrong links, create supply-history orders per Tally order ref (Puja sheet 06-12-2026), re-run auto-link', files: [] as string[], run: runTallyHistory, tag: 'tally-history', backup: ['tl_order_links', 'order_ref_aliases'] },
   RM_FIX_0612: { label: 'RM fixes 06-12-2026: wrong receipt weights -> standard kg (vendor checks re-run without messages, unsent notes rebuilt), legacy indent bars; report of received MT by date, same invoice twice, receipts on Draft indents', files: [] as string[], run: runRmFix, tag: 'rm-fix-0612', backup: ['rm_receipt_lots', 'wa_outbox', 'vendor_notices'] },
   AIL_REMAP_0612: { label: 'Aanchal receipts 04/05-12 (inv AIL/P/26-27/1340, 1344): R-PO-138 4700 mm line for Badarpur, RCV-261205-191833 5000 mm × 84 moved to it (over length +300 mm, offcut pending vendor reply), 4270 mm × 1 to LCC 4P-6, Flat 50x8 5550 accepted, standard weights', files: [] as string[], run: runAilRemap, tag: 'ail-remap-0612', backup: ['rm_receipt_lots', 'rm_receipts', 'rm_indent_lines', 'rm_indents'] },
+  BOM_BACKFILL_0612: { label: 'BOM backfill: every order gets a BOM (register > quotation > Tally sales, DRAFT – not validated) + LEGACY / DRAFT indent, and the old cycle of LEGACY indents closed: PO (Tally purchase) -> stock assigned -> sold (Tally sales) – needs migration 20261211210000_legacy_cycle_entries', files: [] as string[], run: runBomBackfill, tag: 'bom-backfill-0612', backup: ['bom_uploads', 'bom_pieces', 'register_lines', 'rm_indents', 'rm_indent_lines', 'legacy_cycle_entries'] },
   ROLES_7: { label: 'Seven roles: Marketing / Execution logins move to Office (Execution+Purchase -> Office + Purchase)', files: [] as string[], run: runRoles7, tag: 'roles-7', backup: ['users'] },
 } as const;
 export type JobKey = keyof typeof JOBS;
@@ -237,7 +239,7 @@ export async function startJob(job: JobKey, mode: 'DRY' | 'APPLY', user: AuthUse
           const extra = ((def as { backup?: readonly string[] }).backup ?? []).filter((t) => /^[a-z_]+$/.test(t));
           const present = (await c.query<{ t: string }>(`SELECT unnest($1::text[]) AS t`, [extra])).rows.map((x) => x.t);
           const exists = present.length ? (await c.query<{ n: string }>(`SELECT relname AS n FROM pg_class WHERE relkind = 'r' AND relname = ANY($1)`, [present])).rows.map((x) => x.n) : [];
-          for (const t of [...BACKUP_TABLES, ...exists]) {
+          for (const t of [...new Set([...BACKUP_TABLES, ...exists])]) {
             const bk = `bk_maint${id}_${t}`;
             await c.query(`CREATE TABLE IF NOT EXISTS ${bk} AS SELECT * FROM ${t}`);
             backups.push(bk);
@@ -281,6 +283,34 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
         const fx = await c.query("DELETE FROM fix_records WHERE list_key = 'jwbill' AND strpos(fixed_by_name, $1) > 0", [r.run_user]);
         const jm = await c.query('DELETE FROM jw_legacy_moves WHERE created_by_name = $1', [r.run_user]);
         done.push(`${jm.rowCount} legacy job-work movements and ${fx.rowCount} auto links deleted`);
+      }
+      // BOM backfill: cycle entries, indent-line POs set by the cycle, register lines linked to the run's pieces (order /
+      // piece / flags back from the copy), then the run's BOM uploads (pieces go with them). Indents go below.
+      if (r.job === 'BOM_BACKFILL_0612') {
+        if ((await c.query("SELECT to_regclass('legacy_cycle_entries') AS t")).rows[0]?.t) {
+          const ce = await c.query('DELETE FROM legacy_cycle_entries WHERE created_by_name = $1', [r.run_user]);
+          done.push(`${ce.rowCount} legacy cycle entries deleted`);
+        }
+        const bil = bk('rm_indent_lines');
+        if (bil) {
+          const po = await c.query(
+            `UPDATE rm_indent_lines x SET ordered_to_kind = b.ordered_to_kind, ordered_to_name = b.ordered_to_name, order_ref = b.order_ref, order_rate = b.order_rate, order_date = b.order_date, order_note = b.order_note, ordered_by_name = b.ordered_by_name FROM ${bil} b WHERE x.id = b.id AND x.ordered_by_name = 'Legacy cycle (Tally purchase)' AND x.ordered_by_name IS DISTINCT FROM b.ordered_by_name`,
+          );
+          done.push(`${po.rowCount} indent-line POs restored`);
+        }
+        const ups = (await c.query<{ id: number }>('SELECT id FROM bom_uploads WHERE uploaded_by_name = $1', [r.run_user])).rows.map((x) => x.id);
+        const blr = bk('register_lines');
+        if (blr && ups.length) {
+          const rl = await c.query(
+            `UPDATE register_lines x SET order_id = b.order_id, bom_piece_id = b.bom_piece_id, flags = b.flags FROM ${blr} b WHERE x.id = b.id AND x.bom_piece_id IN (SELECT id FROM bom_pieces WHERE upload_id = ANY($1::int[]))`,
+            [ups],
+          );
+          done.push(`${rl.rowCount} register lines restored (order / BOM piece / flags)`);
+        }
+        if (ups.length) {
+          const du = await c.query('DELETE FROM bom_uploads WHERE id = ANY($1::int[])', [ups]);
+          done.push(`${du.rowCount} BOM uploads (with their pieces) deleted`);
+        }
       }
       const pe = await c.query('DELETE FROM production_entries WHERE created_by_name = $1', [r.run_user]);
       done.push(`${pe.rowCount} production entries deleted`);

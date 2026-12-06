@@ -20,7 +20,6 @@ import type { Prisma } from '@prisma/client';
 import {
   REGISTER_SOURCE,
   FLAG_LABELS,
-  draftPieces,
   markKey,
   poKey,
   poLabel,
@@ -38,7 +37,6 @@ const label = opt('label') ?? (correction ? 'Correction import' : 'Register snap
 const reportDir = opt('report');
 if (!file) throw new Error('Usage: m14_import_register_2811.ts <raw.json> [--po=A,B] [--correction] [--label=..] [--dry] [--report=<dir>]');
 
-const LINK_FLAGS = ['NO_APP_ORDER', 'MERGED_APP_BOM', 'MARK_NOT_IN_APP_BOM', 'DRAFT_BOM'];
 const d = (s: string | null) => (s ? new Date(`${s}T00:00:00Z`) : null);
 const chunk = <T>(xs: T[], n: number) => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
 
@@ -130,7 +128,7 @@ const plain = (v: unknown) => (v === null || v === undefined ? null : typeof v =
 async function main() {
   const { prisma } = await import('../src/lib/prisma');
   const { sectionKey } = await import('../src/lib/bom/parse');
-  const { checkPieces } = await import('../src/lib/bom/checks');
+  const { writeRegisterDraftBom, REGISTER_LINK_FLAGS: LINK_FLAGS } = await import('../src/lib/register/draftBomDb');
 
   const { applyRegisterDuplicates } = await import('../src/lib/legacy/planningCleanDb');
   const { s4Exclusion } = await import('../src/lib/legacy/planningClean');
@@ -271,51 +269,23 @@ async function main() {
       }
       bomSummary.push(`PO ${order.poNumber}: app BOM upload #${latest.id} kept; ${hit}/${lines.length} register lines merged on mark`);
     } else {
-      // Draft BOM from the register (rebuilt while it is a draft).
-      const pieces = draftPieces(lines.map((l) => ({
-        rowKey: l.rowKey, markNo: l.markNo, memberDescription: l.memberDescription, itemDescription: l.itemDescription, rmType: l.rmType,
-        section: l.section, lengthMm: l.lengthMm === null ? null : Number(l.lengthMm), qtyPerSet: l.qtyPerSet === null ? null : Number(l.qtyPerSet),
-        setsRequired: l.setsRequired === null ? null : Number(l.setsRequired), reqNos: l.reqNos === null ? null : Number(l.reqNos),
-        reqKg: l.reqKg === null ? null : Number(l.reqKg), rmKgPerM: l.rmKgPerM === null ? null : Number(l.rmKgPerM),
-        unitWtKg: l.unitWtKg === null ? null : Number(l.unitWtKg), flags: l.flags, planningNo: l.lot.planningNo,
-      })));
-      const keys = pieces.map((p) => sectionKey(p.section));
-      const flags = checkPieces(pieces.map((p, i) => ({ ...p, sectionKey: keys[i] })), master);
-      await prisma.$transaction(async (tx) => {
-        if (latest) await tx.bomUpload.delete({ where: { id: latest.id } });
-        const up = await tx.bomUpload.create({
-          data: {
+      // Draft BOM from the register (rebuilt while it is a draft) – shared with the Maintenance job BOM_BACKFILL_0612.
+      const made = await prisma.$transaction(
+        (tx) =>
+          writeRegisterDraftBom(tx, {
             orderId,
+            lines,
+            master,
             fileName: 'Planning register 28-11-2026 (BOM AGAINST PLANING)',
             sheetName: 'BOM AGAINST PLANING',
-            columnMap: { source: REGISTER_SOURCE, spreadsheetId: snap.spreadsheetId ?? null, note: 'One piece per mark; planning lots added up' } as Prisma.InputJsonValue,
-            rowCount: pieces.length,
-            status: 'DRAFT',
-            source: REGISTER_SOURCE,
+            columnMap: { source: REGISTER_SOURCE, spreadsheetId: snap.spreadsheetId ?? null, note: 'One piece per mark; planning lots added up' },
             uploadedByName: 'Register import (M14)',
-          },
-        });
-        await tx.bomPiece.createMany({
-          data: pieces.map((p, i) => {
-            const issues = [flags[i].issues, p.splitUnclear ? 'Qty split between POs unclear (Samrat to confirm): that lot is not in the total' : null].filter(Boolean).join('; ');
-            return {
-              uploadId: up.id, orderId, rowNo: p.rowNo, markNo: p.markNo, description: p.description, section: p.section, sectionKey: keys[i],
-              lengthMm: p.lengthMm, qtyPerSet: p.qtyPerSet, sets: p.sets, totalQty: p.totalQty, kgPerM: p.kgPerM, unitWtKg: p.unitWtKg,
-              totalWtKg: p.totalWtKg, raw: { source: REGISTER_SOURCE, planningNos: p.planningNos, rows: p.rowKeys.length } as Prisma.InputJsonValue,
-              ...flags[i], flagBlankQty: flags[i].flagBlankQty || p.totalQty === null, issues: issues || null,
-            };
+            replaceUploadId: latest?.id ?? null,
+            log: { userName: 'Register import (M14)', extra: { poNumber: order.poNumber } },
           }),
-        });
-        const made = await tx.bomPiece.findMany({ where: { uploadId: up.id }, select: { id: true, rowNo: true } });
-        const idByRow = new Map(made.map((m) => [m.rowNo, m.id]));
-        const lineByKey = new Map(lines.map((l) => [l.rowKey, l]));
-        for (const p of pieces) for (const k of p.rowKeys) {
-          const l = lineByKey.get(k)!;
-          await tx.registerLine.update({ where: { id: l.id }, data: { flags: [...l.flags.filter((f) => !LINK_FLAGS.includes(f)), 'DRAFT_BOM'], bomPieceId: idByRow.get(p.rowNo) ?? null } });
-        }
-        await tx.editLog.create({ data: { tableName: 'bom_uploads', recordId: up.id, fieldName: 'ALL_FIELDS', oldValue: latest ? `REGISTER draft #${latest.id} replaced` : 'NONE (New Record)', newValue: JSON.stringify({ orderId, poNumber: order.poNumber, source: REGISTER_SOURCE, pieces: pieces.length, lines: lines.length }), userName: 'Register import (M14)' } });
-      }, { timeout: 120_000 });
-      bomSummary.push(`PO ${order.poNumber}: draft BOM (${pieces.length} pieces from ${lines.length} register lines)${latest ? ` replaced draft #${latest.id}` : ''}`);
+        { timeout: 120_000 },
+      );
+      bomSummary.push(`PO ${order.poNumber}: draft BOM (${made.pieces} pieces from ${lines.length} register lines)${latest ? ` replaced draft #${latest.id}` : ''}`);
     }
 
     // Project / State on the order: filled only when blank.

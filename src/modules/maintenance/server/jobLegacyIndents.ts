@@ -12,7 +12,7 @@
 // APPLY – after Puja approves the report, after the DB backup and migration 20261208190000_legacy_indent_link:
 //   ... --apply --by <admin username>
 // A re-run adds nothing (linked marks are skipped, an existing LG- indent is reused).
-import { LEGACY_INDENT_LABEL, LEGACY_INDENT_STATUS, planLegacyIndents, type LegacyRegLine } from '@/lib/legacy/legacyIndent';
+import { LEGACY_INDENT_LABEL, LEGACY_INDENT_STATUS, planLegacyIndents, type LegacyIndentPlan, type LegacyRegLine } from '@/lib/legacy/legacyIndent';
 import { needUser, type JobCtx, type JobReport } from './jobTypes';
 
 const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
@@ -30,14 +30,7 @@ export async function runLegacyIndents(ctx: JobCtx): Promise<JobReport> {
   if (apply && !linkCol) throw new Error('Migration 20261208190000_legacy_indent_link is not applied – apply it first.');
 
   // ---- orders with a sale effected
-  const sold = new Map<number, Set<string>>();
-  const add = (rows: { order_id: number | null }[], how: string) => {
-    for (const r of rows) if (r.order_id) sold.set(r.order_id, (sold.get(r.order_id) ?? new Set()).add(how));
-  };
-  add(await prisma.$queryRaw<{ order_id: number }[]>(sql`SELECT DISTINCT order_id FROM tl_order_links WHERE tl_table = 'tl_sales'`).catch(() => []), 'Tally sale');
-  add(await prisma.$queryRaw<{ order_id: number }[]>(sql`SELECT DISTINCT order_id FROM invoices`).catch(() => []), 'app invoice');
-  add(await prisma.$queryRaw<{ order_id: number }[]>(sql`SELECT DISTINCT order_id FROM dispatches`).catch(() => []), 'app dispatch');
-  add(await prisma.$queryRaw<{ order_id: number | null }[]>(sql`SELECT DISTINCT eff_order_id AS order_id FROM lg_v_dispatch WHERE lg_row_active(lg_row_id)`).catch(() => []), 'legacy dispatch');
+  const sold = await loadSoldOrders();
   const orderIds = [...sold.keys()];
 
   const regRows = orderIds.length
@@ -70,30 +63,9 @@ export async function runLegacyIndents(ctx: JobCtx): Promise<JobReport> {
   let indentsMade = 0;
   let linesMade = 0;
   if (apply) {
-    for (const ip of plan.indents) {
-      await prisma.$transaction(async (tx) => {
-        let ind = await tx.rmIndent.findUnique({ where: { indentNo: ip.indentNo }, select: { id: true } });
-        if (!ind) {
-          ind = await tx.rmIndent.create({
-            data: { orderId: ip.orderId, indentNo: ip.indentNo, kind: 'PRIMARY', strategy: 'MIXED', status: LEGACY_INDENT_STATUS, settings: { legacy: true, source: 'register', remark: LEGACY_INDENT_LABEL }, totalBars: 0, totalWtKg: 0, remarks: `${LEGACY_INDENT_LABEL}${ip.oldIndentNo ? ` – old indent ${ip.oldIndentNo}` : ' – from old stock'}`, createdById: user!.id, createdByName: user!.name, erpIndentNo: ip.oldIndentNo },
-            select: { id: true },
-          });
-          await tx.editLog.create({ data: { tableName: 'rm_indents', recordId: ind.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ remark: LEGACY_INDENT_LABEL, orderId: ip.orderId, indentNo: ip.indentNo, oldIndentNo: ip.oldIndentNo }), userId: user!.id, userName: user!.name } });
-          indentsMade++;
-        }
-        for (const l of ip.lines) {
-          const line = await tx.rmIndentLine.create({
-            data: { indentId: ind.id, sectionKey: l.sectionKey, sectionLabel: l.sectionLabel, barLengthMm: l.barLengthMm, lineType: l.lineType, forMark: l.forMark, bars: l.bars, kgPerM: l.kgPerM, wtKg: l.wtKg, orderedToKind: l.orderedToKind, orderedToName: l.orderedToName, orderRef: l.orderRef, orderRate: l.orderRate, orderDate: l.orderDate ? new Date(`${l.orderDate}T00:00:00Z`) : null, orderNote: `${l.note} – register line #${l.registerLineId}`, orderedByName: 'Legacy (register)' },
-            select: { id: true },
-          });
-          await tx.$executeRaw(sql`UPDATE register_lines SET app_indent_line_id = ${line.id} WHERE id = ${l.registerLineId} AND app_indent_line_id IS NULL`);
-          await tx.editLog.create({ data: { tableName: 'register_lines', recordId: l.registerLineId, fieldName: 'app_indent_line_id', oldValue: null, newValue: JSON.stringify({ remark: LEGACY_INDENT_LABEL, indentNo: ip.indentNo, indentLineId: line.id }), userId: user!.id, userName: user!.name } });
-          linesMade++;
-        }
-        const tot = await tx.rmIndentLine.aggregate({ where: { indentId: ind.id }, _sum: { bars: true, wtKg: true } });
-        await tx.rmIndent.update({ where: { id: ind.id }, data: { totalBars: tot._sum.bars ?? 0, totalWtKg: tot._sum.wtKg ?? 0 } });
-      }, { timeout: 60_000 });
-    }
+    const w = await writeLegacyIndents(plan.indents, user!);
+    indentsMade = w.indentsMade;
+    linesMade = w.linesMade;
   }
 
   // ---- report
@@ -113,4 +85,58 @@ export async function runLegacyIndents(ctx: JobCtx): Promise<JobReport> {
     'Not indented': plan.skipped.map((s) => ({ Order: O.get(s.orderId)?.poNumber ?? s.orderId, 'Register line': s.registerLineId, Mark: s.mark, Reason: s.reason })),
   };
   return sheets;
+}
+
+/** Orders with a sale effected (Tally sale linked, app invoice / dispatch, legacy dispatch) and how. Shared with BOM_BACKFILL_0612. */
+export async function loadSoldOrders(): Promise<Map<number, Set<string>>> {
+  const { prisma } = await import('@/lib/prisma');
+  const { Prisma } = await import('@prisma/client');
+  const sql = Prisma.sql;
+  const sold = new Map<number, Set<string>>();
+  const add = (rows: { order_id: number | null }[], how: string) => {
+    for (const r of rows) if (r.order_id) sold.set(r.order_id, (sold.get(r.order_id) ?? new Set()).add(how));
+  };
+  add(await prisma.$queryRaw<{ order_id: number }[]>(sql`SELECT DISTINCT order_id FROM tl_order_links WHERE tl_table = 'tl_sales'`).catch(() => []), 'Tally sale');
+  add(await prisma.$queryRaw<{ order_id: number }[]>(sql`SELECT DISTINCT order_id FROM invoices`).catch(() => []), 'app invoice');
+  add(await prisma.$queryRaw<{ order_id: number }[]>(sql`SELECT DISTINCT order_id FROM dispatches`).catch(() => []), 'app dispatch');
+  add(await prisma.$queryRaw<{ order_id: number | null }[]>(sql`SELECT DISTINCT eff_order_id AS order_id FROM lg_v_dispatch WHERE lg_row_active(lg_row_id)`).catch(() => []), 'legacy dispatch');
+  return sold;
+}
+
+/**
+ * Writes LEGACY indents planned by planLegacyIndents (an existing LG- indent is reused), one line per register mark,
+ * register_lines.app_indent_line_id linked, edit_logs per indent / line. created_by_name = the run user (Undo).
+ * Shared with BOM_BACKFILL_0612.
+ */
+export async function writeLegacyIndents(indents: LegacyIndentPlan[], user: { id: number; name: string }): Promise<{ indentsMade: number; linesMade: number }> {
+  const { prisma } = await import('@/lib/prisma');
+  const { Prisma } = await import('@prisma/client');
+  const sql = Prisma.sql;
+  let indentsMade = 0;
+  let linesMade = 0;
+  for (const ip of indents) {
+    await prisma.$transaction(async (tx) => {
+      let ind = await tx.rmIndent.findUnique({ where: { indentNo: ip.indentNo }, select: { id: true } });
+      if (!ind) {
+        ind = await tx.rmIndent.create({
+          data: { orderId: ip.orderId, indentNo: ip.indentNo, kind: 'PRIMARY', strategy: 'MIXED', status: LEGACY_INDENT_STATUS, settings: { legacy: true, source: 'register', remark: LEGACY_INDENT_LABEL }, totalBars: 0, totalWtKg: 0, remarks: `${LEGACY_INDENT_LABEL}${ip.oldIndentNo ? ` – old indent ${ip.oldIndentNo}` : ' – from old stock'}`, createdById: user.id, createdByName: user.name, erpIndentNo: ip.oldIndentNo },
+          select: { id: true },
+        });
+        await tx.editLog.create({ data: { tableName: 'rm_indents', recordId: ind.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ remark: LEGACY_INDENT_LABEL, orderId: ip.orderId, indentNo: ip.indentNo, oldIndentNo: ip.oldIndentNo }), userId: user.id, userName: user.name } });
+        indentsMade++;
+      }
+      for (const l of ip.lines) {
+        const line = await tx.rmIndentLine.create({
+          data: { indentId: ind.id, sectionKey: l.sectionKey, sectionLabel: l.sectionLabel, barLengthMm: l.barLengthMm, lineType: l.lineType, forMark: l.forMark, bars: l.bars, kgPerM: l.kgPerM, wtKg: l.wtKg, orderedToKind: l.orderedToKind, orderedToName: l.orderedToName, orderRef: l.orderRef, orderRate: l.orderRate, orderDate: l.orderDate ? new Date(`${l.orderDate}T00:00:00Z`) : null, orderNote: `${l.note} – register line #${l.registerLineId}`, orderedByName: 'Legacy (register)' },
+          select: { id: true },
+        });
+        await tx.$executeRaw(sql`UPDATE register_lines SET app_indent_line_id = ${line.id} WHERE id = ${l.registerLineId} AND app_indent_line_id IS NULL`);
+        await tx.editLog.create({ data: { tableName: 'register_lines', recordId: l.registerLineId, fieldName: 'app_indent_line_id', oldValue: null, newValue: JSON.stringify({ remark: LEGACY_INDENT_LABEL, indentNo: ip.indentNo, indentLineId: line.id }), userId: user.id, userName: user.name } });
+        linesMade++;
+      }
+      const tot = await tx.rmIndentLine.aggregate({ where: { indentId: ind.id }, _sum: { bars: true, wtKg: true } });
+      await tx.rmIndent.update({ where: { id: ind.id }, data: { totalBars: tot._sum.bars ?? 0, totalWtKg: tot._sum.wtKg ?? 0 } });
+    }, { timeout: 60_000 });
+  }
+  return { indentsMade, linesMade };
 }
