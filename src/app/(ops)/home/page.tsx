@@ -121,6 +121,14 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
   const trend = data.trend ?? null;
   const month = today.slice(0, 7);
   const thisMonth = trend?.find((t) => t.month.startsWith(month)) ?? null;
+  // Puja 06-12-2026: "Collected (Dec)" is this month only – Tally receipts loaded but none yet this month = 0 (never the
+  // all-time total); last month shown under it.
+  const prevMonth = (() => {
+    const d = new Date(`${month}-01T00:00:00Z`);
+    d.setUTCMonth(d.getUTCMonth() - 1);
+    return d.toISOString().slice(0, 7);
+  })();
+  const lastMonth = trend?.find((t) => t.month.startsWith(prevMonth)) ?? null;
   const collectedApp = kpi(data.kpis, 'collected');
   const tallyAt = health.find((h) => h.key === 'tally')?.at?.slice(0, 10) ?? null;
   const split = data.receivableSplit ?? null;
@@ -128,6 +136,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
 
   const acts = homeActions(data.actions, holds, today, data.settings.actionAmberDays);
   const groups = groupActions(acts);
+  // Puja 06-12-2026: the tile and the "Approve" list below it show the same number; rule breaks are a part of it.
+  const approveN = groups.find((g) => g.group === 'Approve')?.items.length ?? 0;
   const reds = acts.filter((a) => a.tone === 'red').length;
   const held = acts.filter((a) => a.hold).length;
   const board = [...data.board].sort((a, b) => (b.daysLate ?? -1) - (a.daysLate ?? -1)).slice(0, 6);
@@ -195,12 +205,15 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
           <Tile
             {...t}
             label={`Collected (${new Date(today).toLocaleString('en-IN', { month: 'short' })})`}
-            value={thisMonth ? inrShort(thisMonth.collected) : kpiText(collectedApp)}
+            value={trend ? inrShort(thisMonth?.collected ?? 0) : '–'}
             spark={trend ? trend.slice(-8).map((x) => x.collected) : undefined}
-            href="/money"
-            asOf={thisMonth ? tallyAt : collectedApp?.value != null ? today : null}
-            src={thisMonth ? 'Tally receipts (T09), this month' : 'Billing & Collection (Tally T09 not loaded)'}
-          />
+            href="/finance/receivables"
+            asOf={trend ? tallyAt : null}
+            src={trend ? 'Tally receipts (T09) dated this month' : 'Tally receipts (T09) not loaded'}
+            info={<>Receipts dated in {new Date(today).toLocaleString('en-IN', { month: 'long', year: 'numeric' })} only (Tally T09, as of the last Tally load). Not the total since April. {collectedApp?.value != null ? '' : ''}</>}
+          >
+            {trend && <span className="delta">last month {inrShort(lastMonth?.collected ?? 0)}</span>}
+          </Tile>
         )}
         {money && (
           <Tile
@@ -250,12 +263,13 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
           <Tile
             {...t}
             label="Approvals waiting"
-            value={String(appr.n)}
+            value={String(approveN)}
             href="/approvals"
             asOf={today}
-            src="Approval queue – rule breaks only"
-            info={<>Rule breaks only (routine maker-checker sign-offs left out): {appr.bySource.length ? appr.bySource.map((s) => `${s.label} ${s.n}`).join(' · ') : 'none'}.</>}
+            src="Approve list below (same count); rule breaks apart"
+            info={<>Everything in the &quot;Approve&quot; list below: {approveN}. Of these, rule breaks (Approval queue): {appr.n}{appr.bySource.length ? ` – ${appr.bySource.map((s) => `${s.label} ${s.n}`).join(' · ')}` : ''}.</>}
           >
+            <span className="delta">{appr.n} rule break{appr.n === 1 ? '' : 's'}</span>
             {appr.escalated > 0 && <Chip s="red">{appr.escalated} escalated</Chip>}
           </Tile>
         )}

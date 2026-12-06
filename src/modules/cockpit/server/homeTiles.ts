@@ -41,7 +41,9 @@ export async function stockTile(): Promise<StockTile> {
   const store = rows.filter((r) => r.group === 'STORE');
   const assignedKg = store.filter((r) => r.onOrder || r.assignedLabel).reduce((s, r) => s + r.kg, 0);
   const storeKg = store.reduce((s, r) => s + r.kg, 0);
-  return { mt: summary.totalKg / 1000, verifiedPct: summary.verifiedPct, freeMt: (storeKg - assignedKg) / 1000, assignedMt: assignedKg / 1000, lastCount: summary.lastCount };
+  // Puja 06-12-2026: Home showed 41.7 MT vs 39.1 MT on Stock / Factory Summary – process scrap in the yard is not steel
+  // stock; it is left out here (shown on the stock check under "Scrap").
+  return { mt: (summary.totalKg - summary.groups.SCRAP.kg) / 1000, verifiedPct: summary.verifiedPct, freeMt: (storeKg - assignedKg) / 1000, assignedMt: assignedKg / 1000, lastCount: summary.lastCount };
 }
 
 const figures = (machines: { operation: string; plannedKg: number | null; madeKg: number | null }[]): ProdFigures => {

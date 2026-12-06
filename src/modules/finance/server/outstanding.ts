@@ -38,7 +38,7 @@ export async function getReceivablesSummary(asOf = today()): Promise<Receivables
       const orderId = ctx.linkMap.get(`tl_receivables|${String(r.id)}`)?.[0]?.orderId ?? salesOrder.get(normRef(r.billRef)) ?? ctx.invoiceOrder.get(normRef(r.billRef)) ?? ctx.poOrder(r.orderRef) ?? null;
       const o = orderId ? orderById.get(orderId) : undefined;
       const billDate = ymd(r.billDate);
-      const due = dueDateOf({ billDate, dueDate: ymd(r.dueDate), creditDays: r.creditDays ?? o?.creditDays ?? DEFAULT_TERMS_DAYS });
+      const due = dueDateOf({ billDate, dueDate: ymd(r.dueDate), creditDays: r.creditDays || o?.creditDays || DEFAULT_TERMS_DAYS });
       const amount = Math.abs(num(r.pendingAmount) ?? 0);
       return {
         id: String(r.id),

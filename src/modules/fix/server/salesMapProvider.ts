@@ -1,7 +1,7 @@
 import 'server-only';
 import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
-import { AUTO_RULES, SM_RULE_LABEL, isScrapSale } from '@/lib/finance/salesOrderMatch';
+import { AUTO_RULES, SM_RULE_LABEL, isScrapSale, poNotAfter, sameState } from '@/lib/finance/salesOrderMatch';
 import { sameParty } from '@/lib/stores/tallyIncoming';
 import { SMAP_LIST, SM_STATE_LABEL, aiPick, linkVoucher, markNoOrder, orderBalances, salesMapRow, smapRowKey, unlinkVoucher } from '@/modules/finance/server/salesOrderMap';
 import { fixStates, saveFix } from './records';
@@ -22,8 +22,13 @@ async function load(rowKey: string): Promise<FixModel | null> {
   const { d, r } = await salesMapRow(guidOf(rowKey));
   if (!r) return null;
   const o = r.orderId ? d.orderById.get(r.orderId) : null;
-  const partyOrders = d.orders.filter((x) => r.party && x.parties.some((p) => sameParty(p, r.party)));
-  const others = d.orders.filter((x) => x.open && !partyOrders.includes(x));
+  // Puja 06-12-2026: a PO dated after the invoice is never offered; Laser state units are different parties – same
+  // party = same name AND same state (when both are known); other-state orders only further down, marked.
+  const fits = (x: (typeof d.orders)[number]) => poNotAfter(x.poDate, r.date);
+  const vState = r.partyState ?? null;
+  const stateFits = (x: (typeof d.orders)[number]) => !vState || !x.state || sameState(vState, x.state);
+  const partyOrders = d.orders.filter((x) => fits(x) && stateFits(x) && !!r.party && x.parties.some((p) => sameParty(p, r.party)));
+  const others = d.orders.filter((x) => x.open && fits(x) && !partyOrders.includes(x));
   const label = (x: (typeof d.orders)[number]) => `PO ${x.po} · ${x.client}${x.project ? ` · ${x.project}` : ''}${x.open ? '' : ' · closed'}`;
   const scrap = isScrapSale({ items: r.items, voucherType: r.voucherType });
   // Best first: the AI's pick of unclear vouchers on top (one lite call, cached), then the rules' order. Every
@@ -69,7 +74,7 @@ async function load(rowKey: string): Promise<FixModel | null> {
     back: BACK,
     map: {
       label: 'App order of this Tally sale',
-      options: [...partyOrders, ...others].slice(0, 300).map((x) => ({ value: String(x.id), label: label(x), hint: partyOrders.includes(x) ? 'same party' : undefined })),
+      options: [...partyOrders, ...others].slice(0, 300).map((x) => ({ value: String(x.id), label: label(x), hint: partyOrders.includes(x) ? 'same party, same state' : vState && x.state && !sameState(vState, x.state) ? `other state (${x.state})` : undefined })),
       suggested: r.orderId ? String(r.orderId) : r.match.candidates[0] ? String(r.match.candidates[0].orderId) : null,
       suggestedBy: r.orderId || r.match.candidates.length ? 'rule' : null,
       help: 'Orders of the same party first. The Tally order ref is saved on the order, so the next invoices with that ref map by themselves.',

@@ -17,11 +17,16 @@ export function bucketOf(ageDays: number): AgeBucket {
   return '>90';
 }
 
-/** Due date: Tally's due date, else bill date + credit days (else default terms). */
+/**
+ * Due date: Tally's due date, else bill date + credit days (else default terms). A Tally due date on or before the bill
+ * date is Tally's default when no credit period was set (Puja 06-12-2026: every bill showed overdue) – not a real due
+ * date, so the credit days / default terms are used; 0 credit days = not given.
+ */
 export function dueDateOf(b: { billDate: string | null; dueDate: string | null; creditDays?: number | null }, defaultDays = DEFAULT_TERMS_DAYS): string | null {
-  if (b.dueDate) return b.dueDate;
+  if (b.dueDate && (defaultDays === 0 || !b.billDate || b.dueDate > b.billDate)) return b.dueDate;
+  if (!b.billDate) return b.dueDate;
   if (!b.billDate) return null;
-  return addDaysYmd(b.billDate, b.creditDays ?? defaultDays);
+  return addDaysYmd(b.billDate, b.creditDays || defaultDays);
 }
 
 /** Days past due (0 when not yet due or no due date). */

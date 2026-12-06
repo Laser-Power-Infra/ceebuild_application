@@ -59,6 +59,8 @@ export const SM_STATE_LABEL: Record<SmState, string> = { MAPPED: 'Mapped', AUTO:
 
 export interface SmRow {
   key: string;
+  /** State of the Tally party (GSTIN), null when unknown. */
+  partyState: string | null;
   ids: string[];
   voucherNo: string | null;
   date: string;
@@ -148,7 +150,7 @@ export async function salesMapDataFresh() {
   });
   const smOrders: SmOrder[] = olite.map((o) => {
     const lg = lgBy.get(o.id) ?? [];
-    return { id: o.id, po: o.po, refs: lg.flatMap((l) => [l.po_no, l.tally_so_no, ...String(l.po_spellings ?? '').split(/[|;\n]+/)]).filter((x): x is string => !!x && !!x.trim()), parties: o.parties, items: o.items, open: o.open, state: o.state };
+    return { id: o.id, po: o.po, refs: lg.flatMap((l) => [l.po_no, l.tally_so_no, ...String(l.po_spellings ?? '').split(/[|;\n]+/)]).filter((x): x is string => !!x && !!x.trim()), parties: o.parties, items: o.items, open: o.open, state: o.state, poDate: o.poDate };
   });
   const orderById = new Map(olite.map((o) => [o.id, o]));
   const docs: SmDoc[] = [
@@ -182,7 +184,7 @@ export async function salesMapDataFresh() {
   const rows: SmRow[] = [];
   for (const [guid, v] of byGuid) {
     const sv: SmVoucher = { key: guid, voucherNo: v.voucherNo, date: v.date, voucherType: v.voucherType, party: v.party, state: v.state, orderRef: v.orderRef, dispatchRef: v.dispatchRef, items: [...v.items], kg: v.kgKnown ? v.kg : null };
-    const base = { key: guid, ids: v.ids.map(String), voucherNo: v.voucherNo, date: v.date, voucherType: v.voucherType, party: v.party, orderRef: v.orderRef, dispatchRef: v.dispatchRef, items: sv.items, kg: sv.kg, amount: Math.round(v.amount * 100) / 100, href: tallyHref('tl_sales', v.ids[0]) };
+    const base = { key: guid, partyState: v.state, ids: v.ids.map(String), voucherNo: v.voucherNo, date: v.date, voucherType: v.voucherType, party: v.party, orderRef: v.orderRef, dispatchRef: v.dispatchRef, items: sv.items, kg: sv.kg, amount: Math.round(v.amount * 100) / 100, href: tallyHref('tl_sales', v.ids[0]) };
     const ls = v.ids.flatMap((id) => linkBy.get(String(id)) ?? []);
     const none = { kind: 'NONE' as const, orderId: null, rule: null, why: '', candidates: [] };
     if (ls.length) {

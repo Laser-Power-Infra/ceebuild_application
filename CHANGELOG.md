@@ -2,6 +2,24 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## Home numbers, Tally sales candidates, Purchase home (Puja 06-12-2026 review)
+- **Home "Collected (Dec)":**
+  - Now only receipts dated this month (Tally T09). If there are none yet this month it shows 0; it never falls back to the all-time collection total.
+  - "last month ₹…" shows under it.
+- **Home "Approvals waiting":** the same count as the "Approve" list below it, with "N rule breaks" as a sub-line.
+- **Receivables overdue:**
+  - A Tally due date on or before the bill date is Tally's default when no credit period is set, so it is no longer read as the due date.
+  - The order's credit days are used, else the default terms (45 days). Credit days 0 = not given. Payables keep Tally's due date.
+- **Home "Steel stock":** process scrap in the yard is no longer counted as steel stock.
+- **Tally sales ↔ orders:**
+  - A PO dated after the invoice is never a candidate, in the party + kg + date rule or in the Fix screen list.
+  - Same party = same name AND same state (GSTIN of the Tally party), so the Laser state units are different parties. Other-state orders are listed lower, marked "other state".
+- **Purchase:** the Purchase button opens the Purchase desk (indents to place, open POs, inwards), not Stock.
+- **How to test:**
+  1. Home: Collected shows December only.
+  2. Approvals waiting = the Approve count.
+  3. On `/fix`, a Tally sale (e.g. CB/542) no longer offers a PO dated after it.
+- Tests: `tests/finance.test.ts` (due date).
 ## Steel stock from the opening stock; bank / GST / TDS "not loaded" (Puja 06-12-2026)
 - **Steel stock Tally ↔ factory:**
   - Compared from the opening-stock date, 24-11-2026. The date is Accounts settings `STEEL_STOCK_FROM` (YYYY-MM-DD) and defaults to 24-11-2026.

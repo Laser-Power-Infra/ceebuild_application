@@ -45,6 +45,8 @@ export interface SmOrder {
   /** Item names of the order lines. */
   items: string[];
   open: boolean;
+  /** PO date (YYYY-MM-DD): a PO dated after the invoice is never a candidate (Puja 06-12-2026). */
+  poDate?: string | null;
   /** Delivery state of the order (PO / delivery address). */
   state?: string | null;
 }
@@ -181,6 +183,9 @@ const docNoMatch = (a: string | null | undefined, b: string | null | undefined) 
 };
 
 /** The order of one Tally sales voucher by the rules (see the header). */
+/** A PO dated after the invoice cannot be its order (unknown dates pass). */
+export const poNotAfter = (poDate: string | null | undefined, voucherDate: string | null | undefined) => !poDate || !voucherDate || poDate <= voucherDate;
+
 export function matchSalesVoucher(v: SmVoucher, orders: SmOrder[], docs: SmDoc[], idx: ReturnType<typeof buildRefIndex>, s: SmSettings, confirmedAlias: Set<string> = new Set()): SmResult {
   const byId = new Map(orders.map((o) => [o.id, o]));
   const partyOk = (orderId: number) => !!v.party && (byId.get(orderId)?.parties ?? []).some((p) => sameParty(p, v.party));
@@ -244,7 +249,8 @@ export function matchSalesVoucher(v: SmVoucher, orders: SmOrder[], docs: SmDoc[]
   const createRef = null;
   if (v.party && v.kg && v.kg > 0) {
     const stateOk = (orderId: number) => sameState(v.state, byId.get(orderId)?.state);
-    const hits = docs.filter((d) => d.kg && partyOk(d.orderId) && stateOk(d.orderId) && dayDiff(d.date, v.date) <= s.days && (Math.abs(d.kg - v.kg!) / v.kg!) * 100 <= s.qtyTolPct);
+    const notLater = (orderId: number) => poNotAfter(byId.get(orderId)?.poDate, v.date);
+    const hits = docs.filter((d) => d.kg && partyOk(d.orderId) && stateOk(d.orderId) && notLater(d.orderId) && dayDiff(d.date, v.date) <= s.days && (Math.abs(d.kg - v.kg!) / v.kg!) * 100 <= s.qtyTolPct);
     const ids = one(hits.map((d) => d.orderId));
     if (ids.length === 1) {
       const d = hits[0];

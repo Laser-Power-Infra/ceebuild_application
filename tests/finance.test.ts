@@ -248,3 +248,10 @@ test('Tally link table: matched sales give one link per voucher; unmatched none'
   assert.equal(r.links.length, 1);
   assert.deepEqual([r.links[0].appTable, r.links[0].appId, r.links[0].tallyId, r.links[0].basis], ['invoices', '7', '91', 'invoice no.']);
 });
+
+test('receivable due date: Tally due date = bill date (no credit period set) is not a due date', () => {
+  assert.equal(dueDateOf({ billDate: '2026-10-01', dueDate: '2026-10-01' }), '2026-11-15');
+  assert.equal(dueDateOf({ billDate: '2026-10-01', dueDate: '2026-10-01', creditDays: 0 }), '2026-11-15');
+  assert.equal(dueDateOf({ billDate: '2026-10-01', dueDate: '2026-10-21' }), '2026-10-21');
+  assert.equal(dueDateOf({ billDate: '2026-10-01', dueDate: '2026-10-01' }, 0), '2026-10-01', 'payables keep Tally as is');
+});

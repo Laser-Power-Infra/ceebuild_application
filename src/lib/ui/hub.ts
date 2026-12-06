@@ -27,7 +27,8 @@ export const SCREENS: Record<HubScreen, { en: string; hi: string; ic: IconKey; h
   order: { en: 'Orders', hi: 'ऑर्डर', ic: 'order', href: '/orders' },
   // User 04-12-2026: Satya's first tab – only the entry of received material (order -> section dropdown).
   receive: { en: 'Factory entry', hi: 'फैक्ट्री एंट्री', ic: 'stock', href: '/receive' },
-  purchase: { en: 'Purchase', hi: 'ख़रीद', ic: 'purchase', href: '/purchase', match: ['/planning/purchase', '/planning/indent', '/planning/store-stock', '/stores'] },
+  // Puja 06-12-2026: Purchase opens on purchase work (indents to place, open POs, inwards pending), not on Stock.
+  purchase: { en: 'Purchase', hi: 'ख़रीद', ic: 'purchase', href: '/purchase/section', match: ['/purchase', '/planning/purchase', '/planning/indent', '/planning/store-stock', '/stores'] },
   plan: { en: 'Daily plan & production', hi: 'दैनिक योजना और उत्पादन', ic: 'plan', href: '/plan', match: ['/production', '/factory', '/planning/production', '/planning/master-plan'] },
   quality: { en: 'Tests & lab', hi: 'टेस्ट और लैब', ic: 'qc', href: '/quality' },
   assets: { en: 'Assets, maintenance & calibration', hi: 'मशीन, मेंटेनेंस और कैलिब्रेशन', ic: 'card', href: '/assets', match: ['/admin/machines', '/admin/assets', '/factory/maintenance'] },
