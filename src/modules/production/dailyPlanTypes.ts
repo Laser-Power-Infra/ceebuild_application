@@ -38,7 +38,7 @@ export interface PlanOptions {
   /** Every section + order lot with open BOM balance: Plan now / Ordered – awaiting / Missing, indent / PO status, vendor (user 04-12-2026). */
   lots: SmRow[];
   /** Orders whose BOM is still a draft (not validated) – not planned. */
-  draftBomRows: { orderId: number; poNumber: string; client: string | null; deliveryDue: string | null; kg: number | null }[];
+  draftBomRows: DraftBomInfo[];
   /** Vendors the Admin can pick as proposed vendor. */
   vendorChoices: string[];
 }
@@ -289,4 +289,144 @@ export interface UnmappedEntry {
   suggestion: string | null;
   cardLines: { cardLineId: number; cardNo: string; poNumber: string; markNo: string; cutLengthMm: number; sectionLabel: string; planned: number; why: string }[];
   bomLines: { bomLineId: number; markNo: string; section: string | null; lengthMm: number | null; qty: number; suggested: boolean }[];
+}
+
+// ---------------------------------------------------------------- plan from received material (Puja 06-12-2026)
+
+/** One BOM row with an issue (flag text from the BOM check). */
+export interface BomIssueRow {
+  pieceId: number;
+  rowNo: number;
+  markNo: string | null;
+  section: string | null;
+  lengthMm: number | null;
+  qty: number | null;
+  issues: string;
+}
+
+/** An order whose latest BOM is not validated ("BOM not validated" tab / Provisional plan). */
+export interface DraftBomInfo {
+  orderId: number;
+  poNumber: string;
+  client: string | null;
+  deliveryDue: string | null;
+  kg: number | null;
+  uploadId: number | null;
+  status: string;
+  /** Rows with an issue flag (validation then needs an Admin + note). */
+  flaggedRows: number;
+  issues: BomIssueRow[];
+}
+
+export interface ReceiptPlanLine {
+  orderId: number;
+  poNumber: string;
+  markNo: string;
+  lengthMm: number;
+  pcs: number;
+  kg: number | null;
+  /** e.g. "Offcut use – <PO> <mark> (no indent yet)". */
+  tag: string | null;
+}
+
+/** One order + section + bar length of the combined plan (= one card). */
+export interface ReceiptPlanGroup {
+  key: string;
+  orderId: number;
+  poNumber: string;
+  sectionKey: string;
+  sectionLabel: string;
+  barLengthMm: number;
+  bars: number;
+  pieces: number;
+  kg: number | null;
+  scrapPct: number;
+  patterns: { cuts: number[]; bars: number; scrapPct: number }[];
+  lines: ReceiptPlanLine[];
+  provisional: boolean;
+}
+
+export interface ReceiptPlanOrder {
+  orderId: number;
+  poNumber: string;
+  client: string | null;
+  deliveryDue: string | null;
+  priority: string;
+  /** RECEIPT = material came for it; OFFCUT = MC received, no indent yet (offcuts only); APPROVED = Puja approved. */
+  role: 'RECEIPT' | 'OFFCUT' | 'APPROVED';
+  bomStatus: string;
+  uploadId: number | null;
+  provisional: boolean;
+  flaggedRows: number;
+  issues: BomIssueRow[];
+  pieces: number;
+  bars: number;
+  kg: number | null;
+  heldMarks: string[];
+}
+
+export interface ReceiptLotRow {
+  lotId: number;
+  receiptNo: string;
+  receiptDate: string;
+  supplier: string | null;
+  poNumber: string;
+  sectionKey: string;
+  section: string;
+  orderedLengthMm: number;
+  measuredLengthMm: number;
+  nos: number;
+  lengthStatus: string;
+  decision: string;
+  cls: 'OK' | 'DECIDED' | 'WAITING' | 'REJECTED';
+  shares: string;
+}
+
+/** Pieces of other orders that could use spare bars – only with Puja's approval. */
+export interface ApprovalNeed {
+  orderId: number;
+  poNumber: string;
+  sectionKey: string;
+  sectionLabel: string;
+  barLengthMm: number;
+  bars: number;
+  pcs: number;
+  kg: number | null;
+  marks: { markNo: string; bomPieceId: number; pcs: number; kg: number | null }[];
+}
+
+export interface ReceiptPlanPreview {
+  vendorId: number | null;
+  vendorName: string | null;
+  from: string;
+  to: string;
+  planDate: string;
+  receipts: number;
+  lots: ReceiptLotRow[];
+  orders: ReceiptPlanOrder[];
+  groups: ReceiptPlanGroup[];
+  needsApproval: ApprovalNeed[];
+  /** Approval requests of this plan date + filter (pending / decided). */
+  requests: { id: number; status: string; summary: string }[];
+  warnings: string[];
+  vendors: { id: number; name: string }[];
+}
+
+/** Received lots waiting for a decision (Flags to Puja), with the short-bar suggestion. */
+export interface LotDecisionRow {
+  lotId: number;
+  receiptNo: string;
+  receiptDate: string;
+  supplier: string | null;
+  poNumber: string;
+  orderId: number;
+  section: string;
+  orderedLengthMm: number;
+  measuredLengthMm: number;
+  nos: number;
+  wtKg: number | null;
+  lengthStatus: string;
+  decision: string;
+  reason: string | null;
+  fits: { poNumber: string; markNo: string; lengthMm: number; perBar: number; open: number; wastePct: number }[];
 }

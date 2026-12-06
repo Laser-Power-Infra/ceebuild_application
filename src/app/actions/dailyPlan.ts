@@ -68,6 +68,22 @@ export async function savePlanAction(input: unknown) {
 export async function generateCardsAction(planId: unknown) {
   return write((user) => generateCards(toId(planId, 'plan'), user), { roles: [...ADMIN], fallback: 'Could not generate the cards' });
 }
+// Plan from received material (Puja 06-12-2026): preview, cards for the next working day, other orders via Puja.
+export async function planFromReceiptsAction(q: unknown) {
+  return read(async () => (await import('@/modules/production/server/receiptPlan')).planFromReceipts(q));
+}
+export async function generateReceiptPlanAction(q: unknown) {
+  return write(async (user) => {
+    const m = await import('@/modules/production/server/receiptPlan');
+    return m.generateReceiptPlan(m.parseParams(q), user);
+  }, { roles: [...ADMIN], fallback: 'Could not generate the cards' });
+}
+export async function askPujaPlanExtraAction(q: unknown) {
+  return write(async (user) => (await import('@/modules/production/server/receiptPlan')).askPujaPlanExtra(q, user), { roles: [...ADMIN], fallback: 'Could not raise the approval' });
+}
+export async function lotsAwaitingDecisionAction() {
+  return read(async () => (await import('@/modules/production/server/receiptPlan')).lotsAwaitingDecision());
+}
 export async function setOperationMachineAction(opId: unknown, machineId: unknown) {
   return write((user) => setOperationMachine(toId(opId, 'operation'), toId(machineId, 'machine'), user), { roles: [...ADMIN] });
 }

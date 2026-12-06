@@ -29,7 +29,10 @@ import { entryUrl } from '@/lib/planning/prodStages';
 import { overrideCardDrawingAction } from '@/app/actions/approvedDrawings';
 import { ApprovedDrawingCell } from '@/modules/drawingmap/ui/ApprovedDrawingCell';
 import { patternText } from '@/lib/planning/dailyPlan';
-import type { DayReport, EntryMachine, ExceptionRow, PlanOptions, PlanView } from '../dailyPlanTypes';
+import type { DayReport, EntryMachine, ExceptionRow, LotDecisionRow, PlanOptions, PlanView } from '../dailyPlanTypes';
+import { LotDecisions, ReceiptPlanPanel } from './ReceiptPlan';
+import { lotsAwaitingDecisionAction } from '@/app/actions/dailyPlan';
+import { nextWorkingDay } from '@/lib/planning/receiptPlan';
 
 // Daily Plan (Puja / Admin every morning) -> production cards -> release (Puja build guide 01-12-2026).
 // Production role: view cards, machine plan and reports. No money / rates on this screen.
@@ -59,7 +62,11 @@ export function DailyPlanPage({ role }: { role: string }) {
     void run(setMarkRouteAction({ orderId, markNo, route: v, reason, planId }), (x) => `${x.markNo}: route ${x.route ? x.route.join(' → ') : 'back to drawing / register'}${x.regenerated ? ` – cards of ${x.regenerated} regenerated` : ' – applies to the next cards'}.`);
   };
   const [tab, setTab] = useState<'plan' | 'report' | 'flags'>('plan');
-  const [date, setDate] = useState(today());
+  // Puja 06-12-2026: plans are made for tomorrow (next working day, Sunday off).
+  const [date, setDate] = useState(() => nextWorkingDay(today()));
+  const [mode, setMode] = useState<'normal' | 'receipts'>('normal');
+  const [lotFlags, setLotFlags] = useState<LotDecisionRow[]>([]);
+  const say = useCallback((tone: 'red' | 'green' | 'amber', text: string) => setMsg({ tone, text }), []);
   const [opts, setOpts] = useState<PlanOptions | null>(null);
   const [plans, setPlans] = useState<PlanView[]>([]);
   const [machines, setMachines] = useState<EntryMachine[]>([]);
@@ -93,6 +100,7 @@ export function DailyPlanPage({ role }: { role: string }) {
     void listPlansAction(date).then((r) => (r.success ? setPlans(r.data) : setMsg({ tone: 'red', text: r.error })));
     void entryMachinesAction().then((r) => r.success && setMachines(r.data));
     void listExceptionsAction(false).then((r) => r.success && setFlags(r.data));
+    void lotsAwaitingDecisionAction().then((r) => r.success && setLotFlags(r.data));
   }, [date]);
   useEffect(load, [load]);
   useEffect(() => {
@@ -154,7 +162,7 @@ export function DailyPlanPage({ role }: { role: string }) {
         <input type="date" className={field} value={date} onChange={(e) => setDate(e.target.value)} />
         {(['plan', 'report', 'flags'] as const).map((t) => (
           <button key={t} className={`${btn} ${tab === t ? 'bg-blue-600 text-white' : 'bg-slate-100'}`} onClick={() => setTab(t)}>
-            {t === 'plan' ? 'Plan & cards' : t === 'report' ? 'Machine day report' : `Flags to Puja (${flags.length})`}
+            {t === 'plan' ? 'Plan & cards' : t === 'report' ? 'Machine day report' : `Flags to Puja (${flags.length + lotFlags.length})`}
           </button>
         ))}
         <a className="text-sm text-blue-700 underline" href="/production/daily">Production Entry →</a>
@@ -162,6 +170,14 @@ export function DailyPlanPage({ role }: { role: string }) {
       {msg && <div className={`rounded p-2 text-sm ${msg.tone === 'red' ? 'bg-red-50 text-red-800' : msg.tone === 'amber' ? 'bg-amber-50 text-amber-900' : 'bg-green-50 text-green-800'}`}>{msg.text}</div>}
 
       {tab === 'plan' && (
+        <div className="flex flex-wrap gap-1">
+          <button className={`${btn} ${mode === 'normal' ? 'bg-slate-700 text-white' : 'bg-slate-100'}`} onClick={() => setMode('normal')}>Plan by section</button>
+          <button className={`${btn} ${mode === 'receipts' ? 'bg-slate-700 text-white' : 'bg-slate-100'}`} onClick={() => setMode('receipts')}>Plan from received material</button>
+        </div>
+      )}
+      {tab === 'plan' && mode === 'receipts' && <ReceiptPlanPanel admin={admin} msg={say} onCards={(d) => (setDate(d), setMode('normal'))} />}
+
+      {tab === 'plan' && mode === 'normal' && (
         <>
           {opts && <PlanFilterBar rows={allLots} drafts={opts.draftBomRows ?? []} f={bf} setF={setBf} shown={lots.length + drafts.length} total={allLots.length + (opts.draftBomRows ?? []).length} />}
           {admin && (
@@ -248,6 +264,7 @@ export function DailyPlanPage({ role }: { role: string }) {
               vendorChoices={opts.vendorChoices ?? []}
               onAdd={addFromRow}
               onVendorChanged={(text, ok) => setMsg({ tone: ok ? 'green' : 'red', text })}
+              onBomValidated={(text, ok) => (setMsg({ tone: ok ? 'green' : 'red', text }), ok && load())}
             />
           )}
 
@@ -464,6 +481,7 @@ export function DailyPlanPage({ role }: { role: string }) {
 
       {tab === 'flags' && (
         <section className="rounded border bg-white p-3 text-sm">
+          <LotDecisions rows={lotFlags} admin={admin} onDone={(ok, text) => (setMsg({ tone: ok ? 'green' : 'red', text }), ok && load())} />
           <h2 className="mb-2 font-semibold">Flags to Puja (cut beyond the card / Other – short supply, map to its order)</h2>
           {flags.length === 0 && <p className="text-slate-500">No open flags.</p>}
           <table className="w-full text-xs">
