@@ -13,6 +13,8 @@ const DONE: Record<string, number> = {
   'At galvanising': 5, Galvanised: 6,
   Inspected: 7, 'DI issued': 7, 'Part dispatched': 7,
   Dispatched: 8, Billed: 9, Closed: 10,
+  // Old PO made from the Tally sales (fix list 1, Puja 06-12-2026): fully supplied and billed.
+  'Supply history (from Tally)': 9,
 };
 export function stepsDone(status: string | null | undefined): number {
   if (!status) return 2;

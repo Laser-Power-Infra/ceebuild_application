@@ -62,8 +62,8 @@ async function overviewSpec(): Promise<TableSpec> {
       daysSincePo: { text: sql`(CURRENT_DATE - o.po_date)::text`, raw: sql`(CURRENT_DATE - o.po_date)`, kind: 'number', searchable: false },
       deliveryDue: { text: sql`to_char(o.delivery_due, 'YYYY-MM-DD')`, raw: sql`o.delivery_due`, kind: 'date', searchable: false },
       daysLate: {
-        text: sql`(CASE WHEN o.delivery_due < CURRENT_DATE AND ${STATUS_SQL} NOT IN ('Dispatched', 'Billed', 'Closed', 'Cancelled', 'Short-closed', 'Superseded') THEN CURRENT_DATE - o.delivery_due END)::text`,
-        raw: sql`(CASE WHEN o.delivery_due < CURRENT_DATE AND ${STATUS_SQL} NOT IN ('Dispatched', 'Billed', 'Closed', 'Cancelled', 'Short-closed', 'Superseded') THEN CURRENT_DATE - o.delivery_due END)`,
+        text: sql`(CASE WHEN o.delivery_due < CURRENT_DATE AND ${STATUS_SQL} NOT IN ('Dispatched', 'Billed', 'Closed', 'Cancelled', 'Short-closed', 'Superseded', 'Supply history (from Tally)') THEN CURRENT_DATE - o.delivery_due END)::text`,
+        raw: sql`(CASE WHEN o.delivery_due < CURRENT_DATE AND ${STATUS_SQL} NOT IN ('Dispatched', 'Billed', 'Closed', 'Cancelled', 'Short-closed', 'Superseded', 'Supply history (from Tally)') THEN CURRENT_DATE - o.delivery_due END)`,
         kind: 'number',
         searchable: false,
       },
@@ -84,7 +84,7 @@ async function overviewSpec(): Promise<TableSpec> {
 /** Open orders only unless extra.closed = "1"; extra.flagged = "1" keeps orders with flags. */
 function overviewExtra(query: TableQuery): Prisma.Sql[] {
   const out: Prisma.Sql[] = [];
-  if (String(query.extra?.closed ?? '') !== '1') out.push(sql`${STATUS_SQL} NOT IN ('Closed', 'Cancelled', 'Short-closed', 'Superseded')`);
+  if (String(query.extra?.closed ?? '') !== '1') out.push(sql`${STATUS_SQL} NOT IN ('Closed', 'Cancelled', 'Short-closed', 'Superseded', 'Supply history (from Tally)')`);
   if (String(query.extra?.flagged ?? '') === '1') out.push(sql`coalesce(fc.n, 0) > 0`);
   return out;
 }

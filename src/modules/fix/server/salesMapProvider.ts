@@ -67,7 +67,7 @@ async function load(rowKey: string): Promise<FixModel | null> {
       };
     }),
     creates: [
-      { label: `Create order${r.match.createRef ? ` ${r.match.createRef}` : r.orderRef ? ` ${r.orderRef}` : ''} from Tally`, href: `/accounts/sales-map/create?k=${encodeURIComponent(r.key)}`, note: 'Party, PO no., items and qty from the Tally invoices; Office confirms, then every invoice of it links.' },
+      { label: r.match.ownSo ? `Create order from Tally – type the client PO no. (${r.orderRef} is our own SO no.)` : `Create order${r.match.createRef ? ` ${r.match.createRef}` : r.orderRef ? ` ${r.orderRef}` : ''} from Tally`, href: `/accounts/sales-map/create?k=${encodeURIComponent(r.key)}`, note: 'Party, PO no., items and qty from the Tally invoices; Office confirms, then every invoice of it links.' },
       { label: 'Order not in the app yet (PO copy)', href: '/po-intake', note: 'Book the PO from its copy; the voucher then maps by its order ref.' },
     ],
     state: (await fixStates(SMAP_LIST)).get(rowKey),

@@ -291,6 +291,16 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
       // the links and refs it removed or moved come back from the run's copy.
       if (r.job === 'TALLY_HISTORY') {
         const made = (await c.query<{ id: number }>('SELECT id FROM orders WHERE created_by_name = $1', [r.run_user])).rows.map((x) => x.id);
+        // Orders made from Tally earlier and only tagged by the run (fix list 1): the tag comes off.
+        const untag = await c.query<{ id: number }>(
+          "UPDATE orders SET cancel_status = NULL, cancel_reason = NULL, cancel_note = NULL, cancel_date = NULL, cancelled_by_name = NULL WHERE cancel_status = 'SUPPLY_HISTORY' AND cancelled_by_name = $1 AND NOT (id = ANY($2::int[])) RETURNING id",
+          [r.run_user, made],
+        );
+        if (untag.rowCount) {
+          if ((await c.query("SELECT to_regclass('order_supply_history') AS t")).rows[0]?.t)
+            await c.query('DELETE FROM order_supply_history WHERE order_id = ANY($1::int[])', [untag.rows.map((x) => x.id)]);
+          done.push(`${untag.rowCount} orders made from Tally earlier: supply-history tag removed`);
+        }
         const bLinks = bk('tl_order_links');
         const bAlias = bk('order_ref_aliases');
         if (made.length) {

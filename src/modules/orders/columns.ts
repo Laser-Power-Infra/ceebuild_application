@@ -75,12 +75,14 @@ export const ORDER_STATUSES = [
   'Cancelled',
   'Short-closed',
   'Superseded',
+  'Supply history (from Tally)',
   'Rework – dispatched back',
   'Rework – closed',
   'Rework – cancelled',
 ] as const;
 /** Statuses that are out of open orders, pipeline MT, flags and the daily alert. */
-export const CLOSED_STATUSES: readonly string[] = ['Closed', 'Cancelled', 'Short-closed', 'Superseded', 'Rework – closed', 'Rework – cancelled'];
+// Supply history (from Tally) = an old PO made from the Tally sales: fully supplied, closed (fix list 1, Puja 06-12-2026).
+export const CLOSED_STATUSES: readonly string[] = ['Closed', 'Cancelled', 'Short-closed', 'Superseded', 'Supply history (from Tally)', 'Rework – closed', 'Rework – cancelled'];
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
 
 export const ORDER_COLUMNS: DataColumn<OrderRow>[] = [

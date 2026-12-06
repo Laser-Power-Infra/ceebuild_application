@@ -34,7 +34,9 @@ test('the sheet: one order per ref; "PO NO-PF25Y-00267" is the same PO; existing
   assert.equal(by('OZ26826-002').kind, 'CREATE');
   assert.equal(by('BU25Y-00014').kind, 'DUP_ORDER', 'same PO no. written differently');
   assert.equal(by('OZ26515-001').kind, 'CREATE', 'its ref on the wrong order (being cleared) does not block it');
-  assert.equal(plan.filter((p) => p.kind === 'CREATE').length, 132);
+  assert.equal(plan.filter((p) => p.kind === 'CREATE').length, 130, '2 refs are our own Tally SO nos. (CB-SO/1, CB-SO/3) – never an order');
+  assert.equal(by('CB-SO/1/2025-26').kind, 'OWN_SO');
+  assert.equal(by('CB-SO/3/2025-26').kind, 'OWN_SO');
   assert.equal(rows.filter((r) => r.poCopyPending).length, 79);
   assert.equal(by('AH25Y-00005').row.tallySoNo, 'CB-SO/34/2025-26');
   assert.equal(by('AH25Y-00005').row.poDate, '2025-07-10');
