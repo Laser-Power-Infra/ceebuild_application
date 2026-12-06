@@ -8,6 +8,7 @@ import { CLIENT_LABEL_SQL, ORDER_STATS, OUTSTANDING_SQL, STATUS_SQL } from '@/mo
 import { CLOSED_STATUSES, ORDER_STATUSES } from '@/modules/orders/columns';
 import { orderBottlenecks } from '@/modules/production/server/bottleneck';
 import { AGEING_SQL, INVOICE_OUTSTANDING } from '@/modules/registers/server/query';
+import { tallyMoney } from './moneySource';
 import { flagCountsSql, listFlags } from './flags';
 import { AWAITING_APPROVAL_DAYS } from '@/lib/fabdrawing/approvalStatus';
 import type { AgeingBucket, OrderSummary, OverviewMeta, OverviewRow, OverviewStats, Pipeline, StateSummaryRow } from '../types';
@@ -53,6 +54,11 @@ async function overviewSpec(): Promise<TableSpec> {
       client: { text: CLIENT_LABEL_SQL, kind: 'text' },
       docketNo: { text: sql`coalesce(d.docket_no_qtn_no, o.docket_no)`, kind: 'text' },
       status: { text: STATUS_SQL, kind: 'text' },
+      rework: {
+        text: sql`(CASE WHEN o.order_type = 'REWORK' THEN 'Rework' WHEN EXISTS (SELECT 1 FROM orders rw WHERE rw.parent_order_id = o.id AND rw.order_type = 'REWORK' AND rw.cancel_status IS NULL) THEN 'Has rework' END)`,
+        kind: 'text',
+        searchable: false,
+      },
       daysSincePo: { text: sql`(CURRENT_DATE - o.po_date)::text`, raw: sql`(CURRENT_DATE - o.po_date)`, kind: 'number', searchable: false },
       deliveryDue: { text: sql`to_char(o.delivery_due, 'YYYY-MM-DD')`, raw: sql`o.delivery_due`, kind: 'date', searchable: false },
       daysLate: {
@@ -85,16 +91,28 @@ function overviewExtra(query: TableQuery): Prisma.Sql[] {
 
 export async function listOverview(query: TableQuery): Promise<TablePage<OverviewRow, OverviewMeta>> {
   const spec = await overviewSpec();
-  const { rows, agg } = await fetchPage<OverviewRow, OverviewMeta & { total: number }>(
-    spec,
-    query,
-    sql`count(*)::int AS total, coalesce(sum(m.ordered_kg), 0)::float / 1000 AS "orderedMt",
-      coalesce(sum(s.disp_wt), 0)::float / 1000 AS "dispatchedMt", coalesce(sum(${OUTSTANDING_SQL}), 0)::float AS "outstandingRs"`,
-    overviewExtra(query),
-  );
+  const [{ rows, agg }, tally] = await Promise.all([
+    fetchPage<OverviewRow, OverviewMeta & { total: number; ids: number[] | null; appOrders: number }>(
+      spec,
+      query,
+      sql`count(*)::int AS total, coalesce(sum(m.ordered_kg), 0)::float / 1000 AS "orderedMt",
+      coalesce(sum(s.disp_wt), 0)::float / 1000 AS "dispatchedMt", coalesce(sum(${OUTSTANDING_SQL}), 0)::float AS "outstandingRs",
+      coalesce(sum(greatest(coalesce(m.ordered_kg, 0) - coalesce(s.disp_wt, 0), 0)), 0)::float / 1000 AS "balanceMt",
+      count(*) FILTER (WHERE ${OUTSTANDING_SQL} > 0)::int AS "appOrders", array_agg(o.id) AS ids`,
+      overviewExtra(query),
+    ),
+    tallyMoney().catch(() => null),
+  ]);
+  // One source with the tiles (Puja 06-12-2026): Tally T10 per order for the orders in the table, when loaded.
+  const { ids, appOrders, ...aggRest } = agg;
+  const tl = tally ? (ids ?? []).map((id) => tally.byOrder.get(Number(id)) ?? 0) : null;
+  const money = tl
+    ? { outstandingRs: tl.reduce((a, x) => a + x, 0), outstandingOrders: tl.filter((x) => x > 0).length, moneySource: 'Tally' as const }
+    : { outstandingRs: aggRest.outstandingRs, outstandingOrders: appOrders, moneySource: 'App' as const };
   const page = plain(rows);
   const bn = page.length ? await orderBottlenecks(page.map((r) => r.id)).catch(() => new Map()) : new Map();
-  const { total, ...meta } = agg;
+  const { total, ...meta0 } = aggRest;
+  const meta = { ...meta0, ...money };
   return {
     rows: page.map((r) => {
       const b = bn.get(r.id);
@@ -112,9 +130,11 @@ export async function listOverviewFacet(key: string, query: TableQuery) {
 /** Headline numbers and the stage funnel for the Control Tower. */
 export async function overviewStats(): Promise<OverviewStats> {
   const [byStatus, money, month, flags] = await Promise.all([
-    prisma.$queryRaw<{ status: string; orders: number; mt: number }[]>(sql`SELECT ${STATUS_SQL} AS status, count(*)::int AS orders,
-        coalesce(sum(coalesce(nullif(s.bom_wt, 0), s.quoted_mt * 1000) - coalesce(s.disp_wt, 0)), 0)::float / 1000 AS mt
-      FROM orders o ${ORDER_STATS} GROUP BY 1`),
+    // One row per order, its latest stage (Puja 06-12-2026): balance per order never below 0; rework orders apart.
+    prisma.$queryRaw<{ id: number; po: string; status: string; rework: boolean; kg: number; bal: number }[]>(sql`SELECT o.id, o.po_number AS po, ${STATUS_SQL} AS status,
+        (o.order_type = 'REWORK') AS rework, coalesce(nullif(s.bom_wt, 0), s.quoted_mt * 1000, 0)::float AS kg,
+        greatest(coalesce(nullif(s.bom_wt, 0), s.quoted_mt * 1000, 0) - coalesce(s.disp_wt, 0), 0)::float AS bal
+      FROM orders o ${ORDER_STATS}`),
     prisma.$queryRaw<{ billed: number; collected: number; outstanding: number; overdue: number }[]>(sql`SELECT
         coalesce(sum(r.total_amount), 0)::float AS billed, coalesce(sum(ic.amt), 0)::float AS collected,
         coalesce(sum(${INVOICE_OUTSTANDING}), 0)::float AS outstanding,
@@ -127,16 +147,47 @@ export async function overviewStats(): Promise<OverviewStats> {
   ]);
   // Advance / on-account receipts are not on an invoice; add them to collected.
   const [onAccount] = await prisma.$queryRaw<{ amt: number }[]>(sql`SELECT coalesce(sum(amount), 0)::float AS amt FROM collections WHERE invoice_id IS NULL`);
-  const map = new Map(byStatus.map((r) => [r.status, r]));
-  const open = byStatus.filter((r) => !CLOSED_STATUSES.includes(r.status));
+  // One money source (Puja 06-12-2026): Tally when loaded, else the app invoices / collections.
+  const tally = await tallyMoney().catch(() => null);
+  const appOut = await prisma.$queryRaw<{ n: number }[]>(sql`SELECT count(*)::int AS n FROM orders o ${ORDER_STATS} WHERE ${OUTSTANDING_SQL} > 0`).catch(() => [{ n: 0 }]);
+  const orders = byStatus.filter((r) => !r.rework);
+  const openList = orders.filter((r) => !CLOSED_STATUSES.includes(r.status));
+  const map = new Map<string, { orders: number; mt: number; orderedMt: number }>();
+  for (const r of orders) {
+    const g = map.get(r.status) ?? { orders: 0, mt: 0, orderedMt: 0 };
+    g.orders += 1;
+    g.mt += r.bal / 1000;
+    g.orderedMt += r.kg / 1000;
+    map.set(r.status, g);
+  }
+  // Every stage present is shown (ORDER_STATUSES order, then any other) so the stages always add up.
+  const statuses = [...ORDER_STATUSES.filter((x) => !x.startsWith('Rework')), ...[...map.keys()].filter((k) => !(ORDER_STATUSES as readonly string[]).includes(k) || k.startsWith('Rework'))];
+  const funnel = [...new Set(statuses)].map((st) => ({ status: st, orders: map.get(st)?.orders ?? 0, mt: map.get(st)?.mt ?? 0, orderedMt: map.get(st)?.orderedMt ?? 0 }));
+  const openStages = funnel.filter((f) => !CLOSED_STATUSES.includes(f.status));
+  const shown = new Set(openStages.map((f) => f.status));
+  const offenders = openList.filter((r) => !shown.has(r.status)).map((r) => ({ id: r.id, po: r.po, status: r.status }));
+  const openOrders = openList.length;
+  const pipelineMt = openList.reduce((a, r) => a + r.bal / 1000, 0);
+  const stagesOrders = openStages.reduce((a, f) => a + f.orders, 0);
+  const stagesMt = openStages.reduce((a, f) => a + f.mt, 0);
+  const billedMt = tally?.billedMt ?? null;
   return {
-    openOrders: open.reduce((a, r) => a + r.orders, 0),
-    pipelineMt: open.reduce((a, r) => a + Math.max(0, r.mt), 0),
+    openOrders,
+    pipelineMt,
+    orderedMt: openList.reduce((a, r) => a + r.kg / 1000, 0),
+    billedMt,
+    reworkOpen: byStatus.filter((r) => r.rework && !CLOSED_STATUSES.includes(r.status)).length,
+    stageCheck: { stagesOrders, stagesMt, ok: stagesOrders === openOrders && Math.abs(stagesMt - pipelineMt) < 0.05 && !offenders.length, offenders },
     dispatchedThisMonthMt: month[0]?.mt ?? 0,
-    billedRs: money[0]?.billed ?? 0,
-    collectedRs: (money[0]?.collected ?? 0) + (onAccount?.amt ?? 0),
-    outstandingRs: money[0]?.outstanding ?? 0,
-    overdueRs: money[0]?.overdue ?? 0,
+    billedRs: tally ? (tally.billed ?? 0) : (money[0]?.billed ?? 0),
+    collectedRs: tally ? (tally.collected ?? 0) : (money[0]?.collected ?? 0) + (onAccount?.amt ?? 0),
+    outstandingRs: tally ? tally.outstanding : (money[0]?.outstanding ?? 0),
+    overdueRs: tally ? tally.overdue : (money[0]?.overdue ?? 0),
+    moneySource: tally ? 'Tally' : 'App',
+    moneyAsOn: tally?.asOn ?? null,
+    moneyFrom: tally?.from ?? null,
+    outstandingOrders: tally ? [...tally.byOrder.values()].filter((x) => x > 0).length : (appOut[0]?.n ?? 0),
+    outstandingUnmatched: tally?.unmatched ?? 0,
     flags: flags.length,
     highFlags: flags.filter((f) => f.severity === 'high').length,
     unmappedProduction: await prisma.dailyProductionEntry.count({ where: { status: 'MANUAL' } }),
@@ -144,7 +195,7 @@ export async function overviewStats(): Promise<OverviewStats> {
     approvalOverdue: await prisma.drawingFile.count({
       where: { kind: 'FOR_APPROVAL', status: 'CURRENT', approvalStatus: 'SUBMITTED', submittedAt: { lt: new Date(Date.now() - AWAITING_APPROVAL_DAYS * 86400000) } },
     }),
-    funnel: ORDER_STATUSES.map((st) => ({ status: st, orders: map.get(st)?.orders ?? 0, mt: Math.max(0, map.get(st)?.mt ?? 0) })),
+    funnel,
   };
 }
 

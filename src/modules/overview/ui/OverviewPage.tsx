@@ -15,6 +15,7 @@ import { listFlagsAction, listOverviewAction, listOverviewFacetAction, masterFla
 import type { MasterFlag, OrderFlag, OverviewMeta, OverviewRow, OverviewStats, StateSummaryRow } from '../types';
 import { FlagList } from './FlagList';
 import { PoProfitPanel } from './PoProfitPanel';
+import { CLOSED_STATUSES } from '@/modules/orders/columns';
 
 const TABLE_ID = 'overview';
 
@@ -65,7 +66,16 @@ export function OverviewPage({ role = 'Guest' }: { role?: string } = {}) {
   const columns = useMemo(
     () =>
       COLUMNS.filter((c) => money || !isMoneyKey(c.key)).map((c) => {
-        if (c.key === 'poNumber') return { ...c, render: (r: OverviewRow) => <a href={`/orders/${r.id}`} className="font-semibold text-blue-700 hover:underline">{r.poNumber}</a> };
+        if (c.key === 'poNumber')
+          return {
+            ...c,
+            render: (r: OverviewRow) => (
+              <span className="inline-flex items-center gap-1">
+                <a href={`/orders/${r.id}`} className="font-semibold text-blue-700 hover:underline">{r.poNumber}</a>
+                {r.rework && <span className="rounded bg-violet-50 px-1 text-[10px] font-semibold text-violet-700" title={r.rework === 'Rework' ? 'Rework order (cost on the parent order)' : 'An open rework order hangs on this order'}>{r.rework}</span>}
+              </span>
+            ),
+          };
         if (c.key === 'flags')
           return {
             ...c,
@@ -86,7 +96,10 @@ export function OverviewPage({ role = 'Guest' }: { role?: string } = {}) {
 
   const activeStage = st.filters.status?.length === 1 ? st.filters.status[0] : null;
   const showClosed = st.extra.closed === '1';
-  const funnel = stats?.funnel.filter((f) => showClosed || !['Closed', 'Cancelled', 'Superseded'].includes(f.status)) ?? [];
+  // Closed / short-closed / cancelled / superseded stages only with "Include closed orders" (Puja 06-12-2026).
+  const funnel = stats?.funnel.filter((f) => showClosed || !CLOSED_STATUSES.includes(f.status)) ?? [];
+  const tallyMoney = stats?.moneySource === 'Tally';
+  const moneyNote = stats ? (tallyMoney ? `Tally – receivable T10 as on ${stats.moneyAsOn ?? '–'}; billed / collected since ${stats.moneyFrom ?? '–'}` : 'App invoices / collections (Tally not loaded)') : '';
   const maxOrders = Math.max(1, ...funnel.map((f) => f.orders));
 
   return (
@@ -104,13 +117,13 @@ export function OverviewPage({ role = 'Guest' }: { role?: string } = {}) {
 
       <div className="flex flex-wrap gap-3">
         <Kpi label="Open orders" value={stats ? fmtNum(stats.openOrders, 0) : '–'} />
-        <Kpi label="MT in pipeline" value={stats ? fmtNum(stats.pipelineMt, 1) : '–'} />
+        <Kpi label="Balance MT in pipeline" value={stats ? `${fmtNum(stats.pipelineMt, 1)} of ${fmtNum(stats.orderedMt, 1)} ordered` : '–'} />
         <Kpi label="MT dispatched this month" value={stats ? fmtNum(stats.dispatchedThisMonthMt, 1) : '–'} tone="green" />
         {money && (
           <>
-            <Kpi label="Billed (Rs)" value={stats ? fmtNum(stats.billedRs, 0) : '–'} />
+            <Kpi label="Billed (Rs)" value={stats ? `${fmtNum(stats.billedRs, 0)}${stats.billedMt != null ? ` · ${fmtNum(stats.billedMt, 1)} MT` : ' · MT –'}` : '–'} />
             <Kpi label="Collected (Rs)" value={stats ? fmtNum(stats.collectedRs, 0) : '–'} tone="green" />
-            <Kpi label="Outstanding (Rs)" value={stats ? fmtNum(stats.outstandingRs, 0) : '–'} tone="amber" />
+            <Kpi label="Outstanding (Rs)" value={stats ? `${fmtNum(stats.outstandingRs, 0)} · ${stats.outstandingOrders} orders` : '–'} tone="amber" onClick={() => window.location.assign('/accounts/receivables?from=/overview')} />
             <Kpi label="Overdue (Rs)" value={stats ? fmtNum(stats.overdueRs, 0) : '–'} tone={stats?.overdueRs ? 'red' : undefined} />
           </>
         )}
@@ -146,6 +159,16 @@ export function OverviewPage({ role = 'Guest' }: { role?: string } = {}) {
             Include closed orders
           </label>
         </div>
+        {stats && (
+          <p className={`mb-2 text-xs ${stats.stageCheck.ok ? 'text-emerald-700' : 'font-semibold text-rose-700'}`}>
+            Stages total = Open orders {stats.stageCheck.ok ? '✓' : '✗'} · {fmtNum(stats.stageCheck.stagesOrders, 0)} orders / {fmtNum(stats.stageCheck.stagesMt, 1)} balance MT in the stages vs {fmtNum(stats.openOrders, 0)} open / {fmtNum(stats.pipelineMt, 1)} MT
+            {stats.reworkOpen ? ` · ${stats.reworkOpen} open rework order(s) shown as a flag, not a stage` : ''}
+            {!stats.stageCheck.ok && stats.stageCheck.offenders.length > 0 && (
+              <> · not in a stage: {stats.stageCheck.offenders.slice(0, 10).map((o, i) => <span key={o.id}>{i ? ', ' : ''}<a className="underline" href={`/orders/${o.id}`}>{o.po}</a> ({o.status})</span>)}</>
+            )}
+          </p>
+        )}
+        {money && stats && <p className="mb-2 text-[11px] text-slate-500">Money: {moneyNote}. Tile and table line use the same source; the table line counts only the orders listed{tallyMoney && stats.outstandingUnmatched > 0 ? `, and Rs ${fmtNum(stats.outstandingUnmatched, 0)} of the Tally receivable is not matched to any app order (Accounts → sales map)` : ''}.</p>}
         <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-8">
           {funnel.map((f) => {
             const active = activeStage === f.status;
@@ -163,7 +186,7 @@ export function OverviewPage({ role = 'Guest' }: { role?: string } = {}) {
                 <div className="truncate text-[11px] font-medium text-slate-500">{f.status}</div>
                 <div className="mt-0.5 flex items-baseline gap-1.5">
                   <span className="text-lg font-semibold tabular-nums text-slate-900">{f.orders}</span>
-                  {f.mt > 0 && <span className="text-[11px] tabular-nums text-slate-500">{fmtNum(f.mt, 1)} MT</span>}
+                  <span className="text-[11px] tabular-nums text-slate-500">{fmtNum(f.mt, 1)} balance MT</span>
                 </div>
                 <div className="mt-1 h-1 rounded-full bg-slate-100">
                   <div className="h-full rounded-full bg-blue-600" style={{ width: `${(f.orders / maxOrders) * 100}%` }} />
@@ -185,8 +208,8 @@ export function OverviewPage({ role = 'Guest' }: { role?: string } = {}) {
         searchPlaceholder="Search PO, client, docket, stage"
         header={({ meta, total }) => (
           <p className="text-xs text-slate-500">
-            {fmtNum(total, 0)} {showClosed ? 'orders' : 'open orders'} · {fmtNum(meta?.orderedMt, 1)} MT ordered · {fmtNum(meta?.dispatchedMt, 1)} MT dispatched
-            {money ? ` · Rs ${fmtNum(meta?.outstandingRs, 0)} outstanding` : ''}
+            {fmtNum(total, 0)} {showClosed ? 'orders' : 'open orders'} · {fmtNum(meta?.orderedMt, 1)} MT ordered · {fmtNum(meta?.dispatchedMt, 1)} MT dispatched · {fmtNum(meta?.balanceMt, 1)} balance MT
+            {money ? ` · Rs ${fmtNum(meta?.outstandingRs, 0)} outstanding on ${fmtNum(meta?.outstandingOrders ?? 0, 0)} of these orders (${meta?.moneySource === 'Tally' ? 'Tally T10' : 'app invoices'})` : ''}
           </p>
         )}
       />

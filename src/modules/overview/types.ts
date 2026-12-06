@@ -40,6 +40,8 @@ export interface OverviewRow {
   client: string | null;
   docketNo: string | null;
   status: string;
+  /** 'Rework' = this is a rework order; 'Has rework' = an open rework order hangs on it (flag, not a stage). */
+  rework: string | null;
   daysSincePo: number | null;
   deliveryDue: string | null;
   daysLate: number | null;
@@ -61,7 +63,13 @@ export interface OverviewRow {
 export interface OverviewMeta {
   orderedMt: number;
   dispatchedMt: number;
+  /** Outstanding of the orders in the table: Tally T10 per order when loaded, else app invoices less app collections. */
   outstandingRs: number;
+  /** Balance MT of the orders in the table: ordered (BOM, else quoted) less dispatched, never below 0 per order. */
+  balanceMt?: number;
+  /** Orders in the table that have an outstanding amount. */
+  outstandingOrders?: number;
+  moneySource?: 'Tally' | 'App';
 }
 
 export interface OverviewStats {
@@ -72,14 +80,32 @@ export interface OverviewStats {
   collectedRs: number;
   outstandingRs: number;
   overdueRs: number;
+  /** Where billed / collected / outstanding come from (one source for the tiles and the table line). */
+  moneySource: 'Tally' | 'App';
+  /** Tally T10 "as on" date; null for app data. */
+  moneyAsOn: string | null;
+  /** Billed / collected are since this date (first Tally voucher). */
+  moneyFrom: string | null;
+  /** Orders with an outstanding amount, and the part of it not matched to any app order. */
+  outstandingOrders: number;
+  outstandingUnmatched: number;
   flags: number;
   highFlags: number;
   /** Daily production entries "Manual – to be mapped" (BOM not loaded when entered). */
   unmappedProduction: number;
   /** Drawings for approval submitted to the client and awaiting approval for more than 7 days. */
   approvalOverdue: number;
-  /** Orders per status, every status in ORDER_STATUSES order (0 included). */
-  funnel: { status: string; orders: number; mt: number }[];
+  /** Orders per status (each order in exactly one, its latest), every status in ORDER_STATUSES order (0 included);
+   *  rework orders are not a stage (flag). mt = balance MT (ordered less dispatched, per order never below 0). */
+  funnel: { status: string; orders: number; mt: number; orderedMt: number }[];
+  /** Ordered MT of the open orders (same basis as the table footer). */
+  orderedMt: number;
+  /** Billed MT (Tally sales lines in kg / MT; app: dispatched weight of invoiced dispatches); null = not known. */
+  billedMt: number | null;
+  /** Open rework orders (shown as a flag on the parent order, not a stage). */
+  reworkOpen: number;
+  /** "Stages total = Open orders" check: open orders whose stage is not one of the shown stages. */
+  stageCheck: { stagesOrders: number; stagesMt: number; ok: boolean; offenders: { id: number; po: string; status: string }[] };
 }
 
 export interface OrderSummary {

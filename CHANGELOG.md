@@ -2,6 +2,30 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 06-12-2026 – Control Tower: one money source, stages that add up, rework as a flag
+
+**Screen:** `/overview` (Control Tower).
+
+**Money: one source, Tally first** (`src/modules/overview/server/moneySource.ts`).
+- Before, the Outstanding tile (Rs 5,15,88,724) added up every app invoice ever with no app collections, so Collected showed 0. The table line (Rs 2,57,66,199) covered only the orders listed.
+- Now, when Tally is loaded:
+  - Outstanding / Overdue = Tally T10 as on its date.
+  - Billed = T01 sales, now with its MT (sales lines in kg / MT).
+  - Collected = T09 receipts.
+  - The table line = T10 per order for the orders listed, "on N of these orders".
+- When Tally is not loaded, both use app invoices and say so.
+- A note under the tiles states the source and dates. It shows the Tally receivable not matched to any app order. The rest of any difference is orders not in the list.
+- Tapping Outstanding opens `/accounts/receivables`.
+
+**Orders by stage:**
+- Each order is in exactly one stage, its latest. Balance MT is counted per order, never below 0.
+- Every stage present is shown, so the stage counts add up to Open orders and the stage MT to the pipeline MT.
+- Closed / short-closed / cancelled / superseded stages show only with "Include closed orders".
+- Every tile says "balance MT". The pipeline tile reads "balance of ordered". The table footer shows ordered, dispatched and balance MT.
+- Check line under the stages: "Stages total = Open orders ✓". If it fails, it is red and lists the orders causing it.
+- Rework orders are no longer a stage. They show as a "Rework" / "Has rework" flag next to the PO no., and their count is in the check line.
+
+**How to test:** open the Control Tower. The check line shows ✓. Outstanding and the note give the Tally date. With no filter, open orders + their balance MT equal the stage totals.
 ## 06-12-2026 – Home "What needs you today": as-of dates, "i" toggle on every tile, new tiles, grouped actions with hold, data health
 
 **Screen:** `/home`.
