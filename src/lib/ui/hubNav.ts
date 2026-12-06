@@ -259,6 +259,8 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
     G('Registers', EXECUTION_KEYS.map((k, i) => L(REGISTER_LABELS[k], i === 0 ? '/execution' : `/execution?reg=${k}`, i === 0 ? ['Inspection, DI & Dispatch'] : []))),
     L('Vehicles', '/logistics', ['Vehicle Indents']),
     L('Packing & weight lists', '/execution/packing', ['Packing & Weight Lists']),
+    // Puja 06-12-2026: material out vs Tally invoices / returns (owner Accounts + Dispatch; Accounts finds it under Tally checks).
+    L('Unbilled dispatch', '/dispatch/unbilled', ['Dispatch not billed', 'Material out without invoice', 'Awaiting bill'], { only: ['office'] }),
   ],
   // ACCOUNTS – screen button "Accounts" (/accounts/tally)
   money: [
@@ -286,6 +288,7 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
       L('Job-work bill check', '/accounts/bill-match', ['Galv / job-work / contractor bills', 'Job-work Bill Check']),
       L('Job-work bills → orders', '/accounts/jw-orders', ['Galvanising bills to orders', 'Galvaniser rate / zinc %', 'Job-work cost per order']),
       L('Sales not mapped (Tally sales ↔ orders)', '/accounts/sales-map', ['Tally sales ↔ orders']),
+      L('Unbilled dispatch', '/dispatch/unbilled', ['Dispatch not billed', 'Material out without invoice'], { unless: 'dispatch' }),
       L('Tally reconciliation', '/finance/reconciliation'),
       L('Tally party names', '/accounts/party-map'),
       L('Accounts dashboard', '/accounts', ['Accounts']),

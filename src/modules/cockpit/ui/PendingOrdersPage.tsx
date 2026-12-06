@@ -30,7 +30,7 @@ export function PendingOrdersPage({ rows, asOn, all }: { rows: PendingOrderRow[]
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-slate-900">Pending orders as on {fmtDate(asOn)}</h1>
           <p className="mt-0.5 text-[13px] text-slate-500">
-            App and legacy (migrated sheet) orders. Legacy planning lines repeated under several BOM sl nos (same planning no + mark + length + pieces) are counted once.
+            App and legacy (migrated sheet) orders. Legacy planning lines repeated under several BOM sl nos (same planning no + mark + length + pieces) are counted once. Executed = Tally sales invoices mapped to the order; app dispatch entries alone are &quot;material out&quot; (checked on <a className="text-blue-700 underline" href="/dispatch/unbilled">Unbilled dispatch</a>).
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -56,7 +56,8 @@ export function PendingOrdersPage({ rows, asOn, all }: { rows: PendingOrderRow[]
         {[
           ['Orders', String(shown.length)],
           ['Planned MT', mt(tot((r) => r.plannedMt))],
-          ['Dispatched MT', mt(tot((r) => r.dispatchedMt))],
+          ['Executed MT (Tally)', mt(tot((r) => r.dispatchedMt))],
+          ['Material out MT', mt(tot((r) => r.outMt))],
           ['Balance MT', mt(tot((r) => r.balanceMt))],
           ['Overdue orders', String(shown.filter((r) => r.daysOverdue).length)],
         ].map(([l, v]) => (
@@ -75,7 +76,8 @@ export function PendingOrdersPage({ rows, asOn, all }: { rows: PendingOrderRow[]
               <th className={th}>Source</th>
               <th className={th}>PO date</th>
               <th className={`${th} text-right`}>Planned MT</th>
-              <th className={`${th} text-right`}>Dispatched MT</th>
+              <th className={`${th} text-right`} title="Tally sales invoices mapped to the order (+ dispatches before Tally data starts)">Executed MT</th>
+              <th className={`${th} text-right`} title="App dispatch entries / legacy sheet – checked against the bills on Unbilled dispatch">Material out MT</th>
               <th className={`${th} text-right`}>Balance MT</th>
               <th className={th}>Stage</th>
               <th className={th}>Delivery date</th>
@@ -104,7 +106,13 @@ export function PendingOrdersPage({ rows, asOn, all }: { rows: PendingOrderRow[]
                 </td>
                 <td className={`${td} whitespace-nowrap`}>{fmtDate(r.poDate)}</td>
                 <td className={`${td} text-right tabular-nums`}>{mt(r.plannedMt)}</td>
-                <td className={`${td} text-right tabular-nums`}>{mt(r.dispatchedMt)}</td>
+                <td className={`${td} text-right tabular-nums`}>
+                  {mt(r.dispatchedMt)}
+                  <div className="text-[10px] text-slate-500">{r.executedSource}</div>
+                </td>
+                <td className={`${td} text-right tabular-nums ${r.outMt - r.dispatchedMt > 0.5 ? 'text-amber-700' : ''}`} title={r.outMt - r.dispatchedMt > 0.5 ? 'More went out than is billed – see Unbilled dispatch' : undefined}>
+                  {mt(r.outMt)}
+                </td>
                 <td className={`${td} text-right font-semibold tabular-nums`}>{mt(r.balanceMt)}</td>
                 <td className={td}>{r.stage}</td>
                 <td className={`${td} whitespace-nowrap`}>{fmtDate(r.deliveryDate)}</td>

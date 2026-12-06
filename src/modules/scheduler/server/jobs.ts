@@ -48,6 +48,11 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
     const orders = await (await import('@/modules/accounts/server/jwOrders')).runJwOrderAutoLink(u).catch((e) => ({ error: String(e) }));
     return { legacy, orders };
   },
+  // Puja 06-12-2026: every material OUT against a Tally invoice / return; rule matches recorded, the rest on the list.
+  'unbilled-dispatch': async () => {
+    const { N8N_USER } = await import('@/lib/n8n');
+    return (await import('@/modules/dispatch/server/unbilled')).runUnbilledAutoLink({ ...N8N_USER, username: 'scheduler', name: BY });
+  },
   'collection-reminders': async () => {
     const m = await import('@/modules/orderExec/server/credit');
     const { created } = await m.generateReminders();
