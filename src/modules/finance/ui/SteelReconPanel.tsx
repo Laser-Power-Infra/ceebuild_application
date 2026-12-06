@@ -36,7 +36,7 @@ export async function SteelReconPanel({ gapCells = false, canEdit = false, limit
     </div>
   );
   // Each owner sees only their own rows (Puja 06-12-2026); closed rows go to the end.
-  const lines = r.lines.filter((l) => ownsSteelLine(role, l.kind)).sort((a, b) => Number(!!a.closed) - Number(!!b.closed) || Math.abs(b.effectKg) - Math.abs(a.effectKg));
+  const lines = r.lines.filter((l) => ownsSteelLine(role, l.kind)).sort((a, b) => Number(!!a.beforeApp) - Number(!!b.beforeApp) || Number(!!a.closed) - Number(!!b.closed) || Math.abs(b.effectKg) - Math.abs(a.effectKg));
   return (
     <div className="flex flex-col gap-2">
       <div className="grid grid-cols-2 gap-2 md:grid-cols-5">
@@ -46,6 +46,7 @@ export async function SteelReconPanel({ gapCells = false, canEdit = false, limit
         {tile('Steel bought – Tally', `${mt(r.boughtTallyKg)} MT`, `T05 purchases ${dmy(r.from)} to ${dmy(r.to)}`)}
         {tile('Steel received – factory', `${mt(r.boughtFactoryKg)} MT`, `receipts in the same period · difference ${mt(r.boughtTallyKg - r.boughtFactoryKg)} MT`, Math.abs(r.boughtTallyKg - r.boughtFactoryKg) > r.boughtFactoryKg * 0.01 ? 'text-amber-700' : '')}
       </div>
+      <p className="text-xs text-slate-600">Compared from the opening stock of {dmy(r.stockFrom)} (Accounts settings STEEL_STOCK_FROM). Documents dated before it are listed at the end as <b>Before app – for information</b>; they are not gaps and are not counted.</p>
       <div className="flex flex-wrap gap-1 text-xs">
         {(Object.keys(STEEL_GAP) as SteelGapKind[]).filter((k) => k !== 'CONSUMPTION_NOT_BOOKED').map((k) => (
           <span key={k} className={`rounded border px-2 py-1 ${r.byKind[k].count ? (k === 'UNEXPLAINED' && r.escalate ? 'border-red-300 bg-red-50 text-red-800' : 'border-amber-300 bg-amber-50 text-amber-900') : 'border-slate-200 bg-white text-slate-600'}`}>
@@ -66,7 +67,7 @@ export async function SteelReconPanel({ gapCells = false, canEdit = false, limit
           </thead>
           <tbody>
             {lines.slice(0, limit).map((l, i) => (
-              <tr key={`${l.kind}${i}`} className={l.closed || l.autoOk ? 'opacity-70' : ''}>
+              <tr key={`${l.kind}${i}`} className={l.closed || l.autoOk || l.beforeApp ? 'opacity-70' : ''}>
                 <td className={td}><b>{l.letter}.</b> {l.label}</td>
                 <td className={`${td} whitespace-nowrap`}>{dmy(l.date)}</td>
                 <td className={td}>{l.doc}</td>
@@ -77,15 +78,15 @@ export async function SteelReconPanel({ gapCells = false, canEdit = false, limit
                 <td className={td}>{l.owner}</td>
                 <td className={`${td} max-w-[28rem] text-xs ${/PAID/.test(l.note) ? 'font-semibold text-red-700' : 'text-slate-700'}`}>{l.note}</td>
                 <td className={`${td} whitespace-nowrap text-xs`}>
-                  {l.autoOk ? <span className="text-[11px] text-emerald-700">✓ Auto – within Puja rules</span> : <FixButton list="steel" k={l.key} back={back} />}
-                  {showCopies && !l.autoOk && copyTargetOf(l.ref) && (() => {
+                  {l.beforeApp ? <span className="text-[11px] text-slate-500">Before app – for information</span> : l.autoOk ? <span className="text-[11px] text-emerald-700">✓ Auto – within Puja rules</span> : <FixButton list="steel" k={l.key} back={back} />}
+                  {showCopies && !l.autoOk && !l.beforeApp && copyTargetOf(l.ref) && (() => {
                     const t = copyTargetOf(l.ref)!;
                     return <div className="mt-1"><span className="text-[11px] text-slate-500">{t.label} copy:</span><CopiesCell register={t.register} entryId={t.entryId} canAttach={attachCap[t.register]} /></div>;
                   })()}
                   {admin && l.href && <div><Link className="text-[11px] text-slate-500 underline" href={l.href}>record</Link>{l.href2 && <> · <Link className="text-[11px] text-slate-500 underline" href={l.href2}>other side</Link></>}</div>}
                 </td>
-                {gapCells && l.autoOk && <td className={td} />}
-                {gapCells && !l.autoOk && <GapCell check="steel" k={steelGapKey(l)} date={l.date} text={l.doc} amount={l.valueRs} canEdit={canEdit} back="/accounts/tally?t=steel" />}
+                {gapCells && (l.autoOk || l.beforeApp) && <td className={td} />}
+                {gapCells && !l.autoOk && !l.beforeApp && <GapCell check="steel" k={steelGapKey(l)} date={l.date} text={l.doc} amount={l.valueRs} canEdit={canEdit} back="/accounts/tally?t=steel" />}
               </tr>
             ))}
           </tbody>

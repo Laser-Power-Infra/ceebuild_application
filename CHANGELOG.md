@@ -2,6 +2,17 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## Steel stock from the opening stock; bank / GST / TDS "not loaded" (Puja 06-12-2026)
+- **Steel stock Tally ↔ factory:**
+  - Compared from the opening-stock date, 24-11-2026. The date is Accounts settings `STEEL_STOCK_FROM` (YYYY-MM-DD) and defaults to 24-11-2026.
+  - Documents dated before it are listed at the end as "Before app – for information", greyed.
+  - These older lines are not gaps. They are left out of the explained difference, the gap counts, the Home "Gaps to fix" tile, the monthly gap mail, the accounts daily mail and the Fix list.
+- **Bank statement, GSTR-1 / 2B / 7, 26AS and TDS return:**
+  - Until the file is uploaded they show grey "Not loaded – no gaps counted".
+  - The gap register already listed them under "not loaded", never as gaps.
+- **Tally orders job (`TALLY_HISTORY`):** the report now ends with a "Gap check" sheet, re-run after the orders and links, plus the open / escalated / not-loaded counts in the Summary.
+- **How to test:** open `/accounts/tally?t=steel`. October lines show "Before app – for information" and are not counted; the Gaps tile count drops.
+- Files: `src/lib/finance/steelRecon.ts`, `src/modules/finance/server/steelRecon.ts`, `src/modules/finance/ui/SteelReconPanel.tsx`, `src/modules/finance/ui/PortalGaps.tsx`, `src/modules/accounts/server/gapRegister.ts`. Tests: `tests/steelRecon.test.ts`.
 ## Orders from Tally – supply history + wrong links fixed (Puja 06-12-2026)
 - **New Maintenance job `TALLY_HISTORY`** on `/admin/maintenance`. Run the dry run first, then Apply with the tick. Undo works per run.
   1. Unlinks the wrong links: BT26Y-00003 (on UA25Y-00005), and OZ26515-001/002/003 + BA/BB/BC/BD/BF26Y-00001 (on AJ26Y-00002).

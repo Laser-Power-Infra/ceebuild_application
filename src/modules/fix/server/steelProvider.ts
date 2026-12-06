@@ -39,7 +39,7 @@ export const ownsSteelLine = (role: string, kind: SteelGapLine['kind']) => ['Adm
 async function context(rowKey: string) {
   const [v, rs, resolve, states] = await Promise.all([steelReconView(), reconSettings(), partyResolver(), fixStates('steel')]);
   const line = v.lines.find((l) => l.key === rowKey) ?? null;
-  const open = v.lines.filter((l) => !l.closed && !states.has(l.key) && l.key !== rowKey);
+  const open = v.lines.filter((l) => !l.closed && !l.beforeApp && !states.has(l.key) && l.key !== rowKey);
   const same = (a: string, b: string) => sameParty(resolve(a) ?? a, resolve(b) ?? b);
   return { v, rs, line, open, same, state: states.get(rowKey) };
 }

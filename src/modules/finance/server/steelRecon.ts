@@ -28,7 +28,9 @@ const num = (d: Prisma.Decimal | number | null | undefined) => (d == null ? null
 const RM_GROUPS = new Set(['UNCUT_FREE', 'UNCUT_ASSIGNED', 'CUT_NOT_ASSIGNED']);
 const GROUP_LABEL: Record<string, string> = { UNCUT_FREE: 'Uncut bars – free', UNCUT_ASSIGNED: 'Uncut bars – on orders', CUT_NOT_ASSIGNED: 'Offcuts / free cut pieces', AT_GALV: 'With galvanisers (black due)', AT_JOBWORK: 'With outside job workers' };
 
-export type SteelRecon = SteelReconResult & { from: string; to: string; factoryParts: { label: string; kg: number }[]; tallyAsOn: string | null; boughtTallyKg: number; boughtFactoryKg: number; escalatePct: number };
+/** Opening-stock date when acc_settings STEEL_STOCK_FROM is not set (Puja 06-12-2026). */
+export const STEEL_STOCK_FROM_DEFAULT = '2026-11-24';
+export type SteelRecon = SteelReconResult & { stockFrom: string; from: string; to: string; factoryParts: { label: string; kg: number }[]; tallyAsOn: string | null; boughtTallyKg: number; boughtFactoryKg: number; escalatePct: number };
 
 export const steelReconView = cache(async (): Promise<SteelRecon> => {
   const from = TALLY_FROM_DATE;
@@ -72,7 +74,7 @@ export const steelReconView = cache(async (): Promise<SteelRecon> => {
     prisma.scrapSale.findMany({ where: { deletedAt: null, saleDate: range }, select: { id: true, saleDate: true, buyer: true, challanNo: true, kg: true } }).catch(() => []),
     prisma.tlScrapSales.findMany({ where: { voucherDate: range }, select: { id: true, voucherNo: true, voucherDate: true, partyName: true, qty: true, uom: true, weightKg: true } }).catch(() => []),
     reconSettings(),
-    prisma.accSetting.findMany({ where: { key: { in: ['STEEL_GAP_ESCALATE_PCT', 'BILLING_DIFF_FLAG_PCT'] } } }).catch(() => []),
+    prisma.accSetting.findMany({ where: { key: { in: ['STEEL_GAP_ESCALATE_PCT', 'BILLING_DIFF_FLAG_PCT', 'STEEL_STOCK_FROM'] } } }).catch(() => []),
     partyResolver(),
   ]);
 
@@ -173,6 +175,9 @@ export const steelReconView = cache(async (): Promise<SteelRecon> => {
     return v != null ? Number(v) : dflt;
   };
   const escalatePct = accNum('STEEL_GAP_ESCALATE_PCT', 2);
+  // Opening-stock date (Puja 06-12-2026: comparison from 24-11-2026; older = before the app, for information).
+  const fromTxt = setting.find((s) => s.key === 'STEEL_STOCK_FROM')?.textValue?.trim();
+  const stockFrom = fromTxt && /^\d{4}-\d{2}-\d{2}$/.test(fromTxt) ? fromTxt : STEEL_STOCK_FROM_DEFAULT;
   const billingFlagPct = accNum('BILLING_DIFF_FLAG_PCT', 5);
   const res = steelRecon({
     tally: { asOn, kg: tallyKg, lastDataDate: fresh?.to ?? null },
@@ -193,6 +198,7 @@ export const steelReconView = cache(async (): Promise<SteelRecon> => {
     billingFlagPct,
     today: new Date().toISOString().slice(0, 10),
     closedKeys: new Set([...states].filter(([, s]) => s.state === 'CLOSED').map(([k]) => k)),
+    fromDate: stockFrom,
   });
-  return { ...res, from, to, factoryParts, tallyAsOn: asOn, boughtTallyKg: Math.round(buyKg), boughtFactoryKg: Math.round(receipts.reduce((t, r) => t + r.kg, 0)), escalatePct };
+  return { ...res, stockFrom, from, to, factoryParts, tallyAsOn: asOn, boughtTallyKg: Math.round(buyKg), boughtFactoryKg: Math.round(receipts.reduce((t, r) => t + r.kg, 0)), escalatePct };
 });

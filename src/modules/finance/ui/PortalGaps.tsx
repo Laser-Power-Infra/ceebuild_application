@@ -72,7 +72,7 @@ export function PortalTiles({ v, b, selected }: { v: V | null; b: B | null; sele
               <span className="text-[10px] text-slate-500">{t.period}</span>
             </div>
             {!t.loaded ? (
-              <div className="text-xs text-rose-700">Portal / statement file not uploaded – {t.upload.text.toLowerCase()}</div>
+              <div className="text-xs text-slate-600"><b>Not loaded</b> – no gaps counted until the file is uploaded ({t.upload.text.toLowerCase()})</div>
             ) : (
               <>
                 <div className="text-xs text-slate-700">

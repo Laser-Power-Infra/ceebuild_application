@@ -239,6 +239,9 @@ export async function runTallyHistory(ctx: JobCtx): Promise<JobReport> {
   const d = await salesMapDataFresh();
   const count = (s: string[]) => d.rows.filter((r) => s.includes(r.state)).length;
   const pendingCopy = created.filter((c) => c.poCopyPending).map((c) => ({ po: c.po, party: c.party, state: c.state }));
+  // Gap check re-run after the orders and links (Puja 06-12-2026): open gaps per check, not-loaded files apart.
+  const { gapRegister } = await import('@/modules/accounts/server/gapRegister');
+  const gaps = await gapRegister().catch(() => null);
   return {
     Summary: [
       { item: 'Mode', value: apply ? 'APPLIED' : 'DRY RUN – nothing written' },
@@ -255,7 +258,11 @@ export async function runTallyHistory(ctx: JobCtx): Promise<JobReport> {
       { item: 'no order', value: count(['NO_ORDER']) },
       { item: 'Orders marked "PO copy pending – upload gradually"', value: pendingCopy.length },
       { item: 'Sheet vs Tally differences (see sheet)', value: recon.length },
+      { item: `Gap check${apply ? ' (after the run)' : ' (now)'}: open gaps`, value: gaps ? gaps.summary.open : 'could not run' },
+      { item: 'escalated', value: gaps ? gaps.summary.escalated : '–' },
+      { item: 'not loaded (not counted as gaps)', value: gaps ? gaps.notLoaded.join(', ') || 'none' : '–' },
     ],
+    'Gap check': gaps ? gaps.summary.byCheck.map((c) => ({ check: c.label, open: c.open, escalated: c.escalated, fixedInTally: c.marked, rs: c.rs })) : [],
     Created: created,
     Skipped: skipped,
     'Wrong links': unlinks.map((x) => ({ voucher: x.voucherNo, date: x.date, tallyRef: x.ref, wronglyOn: x.fromPo })),

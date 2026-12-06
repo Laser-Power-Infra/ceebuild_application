@@ -84,6 +84,8 @@ export interface SteelGapLine {
   /** autoOk lines only: the difference as a profit adjustment (Puja 06-12-2026 "shown as a profit adjustment only"):
    *  sales / scrap billed more than sent = gain (+), purchases billed more than received = loss (−). */
   profitRs?: number | null;
+  /** Dated before the opening-stock date (Puja 06-12-2026): "Before app – for information", never a gap / counted. */
+  beforeApp?: boolean;
   kind: SteelGapKind;
   letter: string;
   label: string;
@@ -124,6 +126,9 @@ export interface SteelReconInput {
   today: string;
   /** Row keys closed by a Fix (Puja 06-12-2026): shown as closed, not counted. */
   closedKeys?: Set<string>;
+  /** Opening-stock date (acc_settings STEEL_STOCK_FROM, 24-11-2026): the comparison starts here; older documents are
+   *  listed "Before app – for information" only. */
+  fromDate?: string | null;
 }
 
 export interface SteelReconResult {
@@ -201,19 +206,21 @@ export function steelRecon(i: SteelReconInput): SteelReconResult {
   const lines: SteelGapLine[] = [];
   // Differences within the tolerance: still a real stock difference (factory moves the actual kg, Tally the billed kg),
   // so they are counted – one auto line per gap type and month, never left in "unexplained".
-  const small = new Map<string, { kind: SteelGapKind; month: string; effect: number; docs: number }>();
+  const before = (d: string | null | undefined) => !!i.fromDate && !!d && d < i.fromDate;
+  const small = new Map<string, { kind: SteelGapKind; month: string; effect: number; docs: number; beforeApp: boolean }>();
   const addSmall = (kind: SteelGapKind, date: string | null, d: number) => {
     if (Math.abs(d) < 0.5) return;
     const month = (date ?? i.tally.asOn ?? '').slice(0, 7) || 'no date';
-    const k = `${kind}|${month}`;
-    const c = small.get(k) ?? { kind, month, effect: 0, docs: 0 };
+    const b = before(date);
+    const k = `${kind}|${b ? 'BEFORE|' : ''}${month}`;
+    const c = small.get(k) ?? { kind, month, effect: 0, docs: 0, beforeApp: b };
     c.effect += d;
     c.docs++;
     small.set(k, c);
   };
   const push = (l: LineIn) => {
     const key = steelLineKey(l);
-    lines.push({ ...l, key, ref: l.ref ?? null, ...(i.closedKeys?.has(key) ? { closed: true } : {}) });
+    lines.push({ ...l, key, ref: l.ref ?? null, ...(i.closedKeys?.has(key) ? { closed: true } : {}), ...(before(l.date) ? { beforeApp: true, owner: 'Before app – for information' } : {}) });
   };
   // A bill on both sides: up to billingFlagPct = profit adjustment only; one side missing = always a gap.
   const billPct = (a: number, t: number) => (Math.max(a, t) > 0 ? (Math.abs(a - t) / Math.max(a, t)) * 100 : 0);
@@ -274,20 +281,20 @@ export function steelRecon(i: SteelReconInput): SteelReconResult {
     // effect = factory − Tally. Sales billed more than sent (effect < 0) = gain; purchases billed more than received (effect < 0) = loss.
     const v = val(Math.abs(s.effect), null);
     const profitRs = v == null ? null : (sale ? -1 : 1) * Math.sign(s.effect) * v;
-    lines.push({ key: `${s.kind}|SMALL|${s.month}`, ref: null, autoOk: true, profitRs, kind: s.kind, ...STEEL_GAP[s.kind], label: `Profit adjustment – billed vs actual weight (${sale ? (s.kind === 'SCRAP_DIFF' ? 'scrap' : 'sales') : 'purchases'})`, owner: 'Auto', date: `${s.month}-01`, doc: `Billed vs actual – ${s.month}`, party: null, kg: r1(Math.abs(s.effect)), effectKg: r1(s.effect), valueRs: val(Math.abs(s.effect), null), note: `${s.docs} document(s) within ±${sale ? i.billingFlagPct : i.qtyTolPct} % – ${what}. Stock moves by the actual kg in the factory and the billed kg in Tally; shown only as a profit adjustment, not a stock gap (Auto – within Puja rules).`, href: null });
+    lines.push({ key: `${s.kind}|SMALL|${s.beforeApp ? 'BEFORE|' : ''}${s.month}`, ref: null, autoOk: true, profitRs, ...(s.beforeApp ? { beforeApp: true } : {}), kind: s.kind, ...STEEL_GAP[s.kind], label: `Profit adjustment – billed vs actual weight (${sale ? (s.kind === 'SCRAP_DIFF' ? 'scrap' : 'sales') : 'purchases'})`, owner: 'Auto', date: `${s.month}-01`, doc: `Billed vs actual – ${s.month}`, party: null, kg: r1(Math.abs(s.effect)), effectKg: r1(s.effect), valueRs: val(Math.abs(s.effect), null), note: `${s.docs} document(s) within ±${sale ? i.billingFlagPct : i.qtyTolPct} % – ${what}. Stock moves by the actual kg in the factory and the billed kg in Tally; shown only as a profit adjustment, not a stock gap (Auto – within Puja rules).`, href: null });
   }
   const loaded = i.tally.kg != null;
   const diff = loaded ? r1(i.tally.kg! - i.factory.kg) : null;
-  const explained = lines.reduce((t, l) => t + (l.closed ? 0 : l.effectKg), 0);
+  const explained = lines.reduce((t, l) => t + (l.closed || l.beforeApp ? 0 : l.effectKg), 0);
   const unexplained = diff == null ? null : r1(diff - explained);
   const base = Math.max(i.tally.kg ?? 0, i.factory.kg);
   const escalate = unexplained != null && base > 0 && (Math.abs(unexplained) / base) * 100 > i.escalatePct;
   if (unexplained != null && Math.abs(unexplained) >= 1) {
-    push({ kind: 'UNEXPLAINED', ...STEEL_GAP.UNEXPLAINED, owner: escalate ? 'Puja (escalated)' : 'Accounts + Stores', date: i.tally.asOn, doc: `Tally stock ${dmy(i.tally.asOn)} vs factory now`, party: null, kg: r1(Math.abs(unexplained)), effectKg: unexplained, valueRs: val(Math.abs(unexplained), null), note: `${escalate ? `Above ${i.escalatePct} % of stock – escalated to Puja. ` : ''}Left after a–e: opening stock difference, physical count, or entries outside the loaded period`, href: '/receive?home=stock' });
+    push({ kind: 'UNEXPLAINED', ...STEEL_GAP.UNEXPLAINED, owner: escalate ? 'Puja (escalated)' : 'Accounts + Stores', date: i.tally.asOn, doc: `Tally stock ${dmy(i.tally.asOn)} vs factory now`, party: null, kg: r1(Math.abs(unexplained)), effectKg: unexplained, valueRs: val(Math.abs(unexplained), null), note: `${escalate ? `Above ${i.escalatePct} % of stock – escalated to Puja. ` : ''}Left after a–e: opening stock difference${i.fromDate ? ` (opening stock ${dmy(i.fromDate)} – older documents are before the app, for information only)` : ''}, physical count, or entries outside the loaded period`, href: '/receive?home=stock' });
   }
   const byKind = Object.fromEntries((Object.keys(STEEL_GAP) as SteelGapKind[]).map((k) => [k, { count: 0, effectKg: 0, valueRs: 0 }])) as SteelReconResult['byKind'];
   for (const l of lines) {
-    if (l.closed || l.autoOk) continue;
+    if (l.closed || l.autoOk || l.beforeApp) continue;
     byKind[l.kind].count++;
     byKind[l.kind].effectKg = r1(byKind[l.kind].effectKg + l.effectKg);
     byKind[l.kind].valueRs += l.valueRs ?? 0;
@@ -302,8 +309,8 @@ export function steelRecon(i: SteelReconInput): SteelReconResult {
     lines,
     byKind,
     unexplainedKg: unexplained,
-    profitAdjRs: lines.some((l) => l.autoOk && l.profitRs == null) ? null : lines.reduce((t, l) => t + (l.autoOk ? (l.profitRs ?? 0) : 0), 0),
-    profitAdjLines: lines.filter((l) => l.autoOk).length,
+    profitAdjRs: lines.some((l) => l.autoOk && !l.beforeApp && l.profitRs == null) ? null : lines.reduce((t, l) => t + (l.autoOk && !l.beforeApp ? (l.profitRs ?? 0) : 0), 0),
+    profitAdjLines: lines.filter((l) => l.autoOk && !l.beforeApp).length,
     escalate,
     matched: m.pairs.map((p) => ({ receipt: p.r.receiptNo, voucher: p.p[0].voucherNo ?? '?', how: p.how })),
   };

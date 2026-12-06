@@ -98,3 +98,18 @@ test('d: billed in PCS / SET in Tally – listed for the mapping review, no kg e
   assert.match(d.note, /kg-per-set mapping/);
   assert.equal(r.unexplainedKg, 0);
 });
+
+test('opening-stock date 24-11-2026: older documents are "before app – for information", not gaps', () => {
+  const r = steelRecon(base({
+    fromDate: '2026-11-24',
+    tally: { asOn: '2026-11-30', kg: 102000, lastDataDate: '2026-11-30' },
+    purchases: [tp('old', 'INV-OLD', 4000, '2026-10-05'), tp('new', 'INV-NEW', 2000, '2026-11-26')],
+  }));
+  const old = r.lines.find((l) => l.doc.includes('INV-OLD'))!;
+  const nw = r.lines.find((l) => l.doc.includes('INV-NEW'))!;
+  assert.equal(old.beforeApp, true);
+  assert.equal(old.owner, 'Before app – for information');
+  assert.equal(nw.beforeApp, undefined);
+  assert.equal(r.byKind.TALLY_NOT_IN_FACTORY.count, 1, 'only the one after the opening stock');
+  assert.equal(r.unexplainedKg, 0, 'diff 2000 = the new purchase only');
+});

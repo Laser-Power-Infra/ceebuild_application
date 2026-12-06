@@ -39,7 +39,7 @@ export async function accountsDailyMail(baseUrl: string) {
   const sections: MailSection[] = [];
 
   // 1. Material received at the factory, purchase not booked in Tally (e.g. Aanchal) – every day until booked.
-  const open = (steel?.lines ?? []).filter((l) => !l.closed && !l.autoOk);
+  const open = (steel?.lines ?? []).filter((l) => !l.closed && !l.autoOk && !l.beforeApp);
   sections.push({
     key: 'grn',
     title: 'Material received at factory, bill not booked in Tally',
