@@ -12,9 +12,9 @@ import { r3DueItems } from './dueItems';
 // Accounts dashboard (spec §2 + §7C): the accountant's opening screen starts with the Due dates strip (each item
 // with its trigger = what to do now), then to-bill, receivables, payables, bank position, cash red weeks, registers.
 
-/** Dispatches without an invoice (to bill). "No dispatch without invoice" itself is enforced by the dispatch screens. */
+/** Dispatches without an invoice (to bill) – all of them, so the tile count equals its list (/drill/to-bill). "No dispatch without invoice" itself is enforced by the dispatch screens. */
 export async function toBill() {
-  const rows = await prisma.dispatch.findMany({ where: { invoiceNo: null, invoices: { none: {} } }, orderBy: { dispatchDate: 'asc' }, take: 200, select: { id: true, orderId: true, dispatchDate: true, wtKg: true, vehicleNo: true } });
+  const rows = await prisma.dispatch.findMany({ where: { invoiceNo: null, invoices: { none: {} } }, orderBy: { dispatchDate: 'asc' }, select: { id: true, orderId: true, dispatchDate: true, wtKg: true, vehicleNo: true } });
   const labels = await orderLabels(rows.map((r) => r.orderId));
   return rows.map((r) => ({ id: r.id, orderId: r.orderId, po: labels.get(r.orderId)?.po ?? '', client: labels.get(r.orderId)?.client ?? null, date: ymd(r.dispatchDate)!, wtKg: dec(r.wtKg), vehicleNo: r.vehicleNo }));
 }

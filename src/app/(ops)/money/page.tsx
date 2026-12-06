@@ -9,6 +9,7 @@ import type { RegisterRow } from '@/modules/registers/columns';
 import { hubLang } from '@/lib/ui/hubServer';
 import { tr } from '@/lib/ui/hub';
 import { inr, inrShort, shortDate } from '@/lib/ui/format';
+import { drillHref } from '@/lib/ui/drill';
 import { Screen, PageHead, Primary, Card, Chip, Tbl, Lnk, Tile, Mod, RuleTag } from '@/components/hub/ui';
 
 export const metadata = { title: 'Money · Ceebuild' };
@@ -42,9 +43,9 @@ export default async function Page() {
       <PageHead eyebrow={`Money · ${tr(lang, 'Accounts', 'अकाउंट्स')}`} title="Billed, collected and owed" action={<Primary href="/finance/reconciliation" icon="money">Allocate receipt</Primary>} />
       <div className="grid tiles" id="money-tiles">
         <Tile label={`Billed (FY ${fy}-${String(fy + 1).slice(2)})`} value={inrShort(billedFy)} spark={trend.slice(-8).map((t) => t.billed)} href="/finance" src={billedFy == null ? 'Tally sales (T01) not loaded' : 'Tally sales (T01), linked to orders'} />
-        <Tile label={`Collected (${new Date().toLocaleString('en-IN', { month: 'short' })})`} value={inrShort(month?.collected ?? (trend.length ? 0 : null))} spark={trend.slice(-8).map((t) => t.collected)} href="/finance" src={trend.length ? 'Tally receipts (T09), bill-wise' : 'Tally receipts (T09) not loaded'} />
-        <Tile label="Receivable" value={loaded ? inrShort(rec!.ageing.total) : '–'} href="/finance/receivables" src={loaded ? `Tally T10 as on ${shortDate(rec!.asOnDate)}` : rec?.note ?? 'Tally T10 not loaded'} />
-        <Tile label="Overdue" value={loaded ? inrShort(rec!.ageing.overdue) : '–'} valueColor="var(--bad)" href="/accounts/receivables" src="Due = invoice date + credit days" />
+        <Tile label={`Collected (${new Date().toLocaleString('en-IN', { month: 'short' })})`} value={inrShort(month?.collected ?? (trend.length ? 0 : null))} spark={trend.slice(-8).map((t) => t.collected)} href={drillHref('collected-month', '/money')} src={trend.length ? 'Tally receipts (T09), bill-wise' : 'Tally receipts (T09) not loaded'} />
+        <Tile label="Receivable" value={loaded ? inrShort(rec!.ageing.total) : '–'} href={drillHref('receivable', '/money')} src={loaded ? `Tally T10 as on ${shortDate(rec!.asOnDate)}` : rec?.note ?? 'Tally T10 not loaded'} />
+        <Tile label="Overdue" value={loaded ? inrShort(rec!.ageing.overdue) : '–'} valueColor="var(--bad)" href={drillHref('overdue', '/money')} src="Due = invoice date + credit days" />
       </div>
       <div className="grid two" style={{ marginTop: 14 }}>
         <Card id="receivable-client" title="Receivable by client" right={<span className="legend"><Chip s="green">Not due</Chip><Chip s="red">Overdue</Chip></span>}>

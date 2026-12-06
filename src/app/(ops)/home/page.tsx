@@ -13,7 +13,9 @@ import { ROLES, SCREENS, tr, type Lang } from '@/lib/ui/hub';
 import { STAGES, stepsDone } from '@/lib/ui/journey';
 import { dayDate, inrShort, mtOf, relDays } from '@/lib/ui/format';
 import { Icon } from '@/components/hub/Icon';
-import { Screen, PageHead, Primary, Card, Tile, TileBox, Ring, TodoRow, Chip, SegBar, Mod, Empty, RuleTag, asOfInfo, type Status } from '@/components/hub/ui';
+import { DrillTile } from '@/components/hub/Drill';
+import { drillHref } from '@/lib/ui/drill';
+import { Screen, PageHead, Primary, Card, TileBox, Ring, TodoRow, Chip, SegBar, Mod, Empty, RuleTag, asOfInfo, type Status } from '@/components/hub/ui';
 
 export const metadata = { title: 'Home · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -88,6 +90,7 @@ function HoldForm({ a }: { a: HomeAction }) {
   );
 }
 
+const H = '/home';
 const prodLine = (f: ProdFigures) => `cut ${mt(f.cutKg)} / ${mt(f.cutPlanKg)} MT · marked ${mt(f.madeKg)} / ${mt(f.madePlanKg)} MT`;
 
 /** Home (App Preview, Puja 03-12-2026; tiles / groups / health strip Puja 06-12-2026). */
@@ -157,36 +160,36 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
       {sp.err && <p className="src-note" style={{ color: 'var(--bad)' }}>{sp.err}</p>}
 
       <div className="grid tiles" id="home-tiles">
-        <Tile
+        <DrillTile
           {...t}
           label="Order book"
           value={kpiText(pend)}
-          href="/home/pending-orders"
+          drill={drillHref('orderbook', H)}
           asOf={pend?.asOf}
           src="Open order lines (BOM weight less dispatched)"
           info={<>Open orders (not cancelled / closed): MT still to dispatch (BOM weight, else quoted, less dispatched){money ? ', value = PO value less billed' : ''}. Late = past the delivery due date. Live app data.</>}
         >
           {money && pend?.value2 != null && <span className="delta">{inrShort(pend.value2)}</span>}
           {lateOrders > 0 && <Chip s="red">{lateOrders} late</Chip>}
-        </Tile>
-        <Tile {...t} label={tr(lang, 'Dispatched this month', 'इस महीने डिस्पैच')} value={kpiText(disp)} href="/dispatch" asOf={disp?.asOf} src="Dispatch register" info="MT dispatched this calendar month from the dispatch register (app)." />
-        <Tile
+        </DrillTile>
+        <DrillTile {...t} label={tr(lang, 'Dispatched this month', 'इस महीने डिस्पैच')} value={kpiText(disp)} drill={drillHref('dispatched-month', H)} asOf={disp?.asOf} src="Dispatch register" info="MT dispatched this calendar month from the dispatch register (app)." />
+        <DrillTile
           {...t}
           label="Steel stock"
           value={stock ? `${stock.mt.toFixed(1)} MT` : '–'}
-          href="/receive?home=stock"
+          drill={drillHref('steel-stock', H)}
           asOf={stock?.lastCount}
           src={stock ? 'Stock check (store, lots, cut pieces)' : 'Stock check not loaded'}
           info={<>All steel we hold: store bars, receipt lots, cut pieces, at fabrication / galvaniser. Verified % = kg physically counted. Free = store bars not on any order; assigned = on an order. &quot;as of&quot; = last physical count.</>}
         >
           {stock && <span className="delta">{stock.verifiedPct == null ? 'verified –' : `${Math.round(stock.verifiedPct)}% verified`}</span>}
           {stock && <span className="delta">free {stock.freeMt.toFixed(1)} · assigned {stock.assignedMt.toFixed(1)}</span>}
-        </Tile>
-        <Tile
+        </DrillTile>
+        <DrillTile
           {...t}
           label="Production"
           value={prod?.today ? `${mt(prod.today.cutKg)} MT cut` : '–'}
-          href="/production/plan"
+          drill={drillHref('production-today', H)}
           asOf={prod ? today : null}
           src="Production entries vs released production cards"
           info={
@@ -200,27 +203,27 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
           }
         >
           {prod && <span className="delta">plan {mt(prod.today?.cutPlanKg ?? 0)} · week {mt(prod.week.cutKg)}/{mt(prod.week.cutPlanKg)}</span>}
-        </Tile>
+        </DrillTile>
         {money && (
-          <Tile
+          <DrillTile
             {...t}
             label={`Collected (${new Date(today).toLocaleString('en-IN', { month: 'short' })})`}
             value={trend ? inrShort(thisMonth?.collected ?? 0) : '–'}
             spark={trend ? trend.slice(-8).map((x) => x.collected) : undefined}
-            href="/finance/receivables"
+            drill={drillHref('collected-month', H)}
             asOf={trend ? tallyAt : null}
             src={trend ? 'Tally receipts (T09) dated this month' : 'Tally receipts (T09) not loaded'}
             info={<>Receipts dated in {new Date(today).toLocaleString('en-IN', { month: 'long', year: 'numeric' })} only (Tally T09, as of the last Tally load). Not the total since April. {collectedApp?.value != null ? '' : ''}</>}
           >
             {trend && <span className="delta">last month {inrShort(lastMonth?.collected ?? 0)}</span>}
-          </Tile>
+          </DrillTile>
         )}
         {money && (
-          <Tile
+          <DrillTile
             {...t}
             label="Receivable"
             value={kpiText(rec)}
-            href="/accounts/receivables"
+            drill={drillHref('receivable', H)}
             asOf={rec?.asOf}
             src={rec?.hint ?? ''}
             info={<>Tally T10 bills not yet paid. Customers and group companies apart; overdue = past the due date. Tap for the list per party.</>}
@@ -233,45 +236,45 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
             ) : (
               rec?.sub && <Chip s="red">{rec.sub.replace(/^overdue Rs /, 'overdue ₹')}</Chip>
             )}
-          </Tile>
+          </DrillTile>
         )}
         {money && (
-          <Tile
+          <DrillTile
             {...t}
             label="Payables due this week"
             value={pay?.value2 != null ? inrShort(pay.value2) : '–'}
-            href="/accounts/payments"
+            drill={drillHref('payables-week', H)}
             asOf={pay?.asOf}
             src={pay?.hint ?? ''}
             info={<>Tally T11: supplier bills falling due in the next 7 days. Total payable {kpiText(pay)}{pay?.sub ? `, ${pay.sub}` : ''}.</>}
           />
         )}
         {gaps && (
-          <Tile
+          <DrillTile
             {...t}
             label="Gaps to fix"
             value={gaps.complete || gaps.open ? String(gaps.open) : '–'}
-            href="/home/gaps"
+            drill="/home/gaps?from=/home"
             asOf={tallyAt}
             src="Pending Fix rows (Tally gaps, sales map, job-work bills)"
             info={<ul>{gaps.parts.map((p) => <li key={p.key}>{p.label}: {p.open ?? '– not loaded'}{p.escalated ? ` (${p.escalated} escalated)` : ''}</li>)}</ul>}
           >
             {gaps.escalated > 0 && <Chip s="red">{gaps.escalated} escalated</Chip>}
-          </Tile>
+          </DrillTile>
         )}
         {appr && (
-          <Tile
+          <DrillTile
             {...t}
             label="Approvals waiting"
             value={String(approveN)}
-            href="/approvals"
+            drill={drillHref('approve', H)}
             asOf={today}
             src="Approve list below (same count); rule breaks apart"
             info={<>Everything in the &quot;Approve&quot; list below: {approveN}. Of these, rule breaks (Approval queue): {appr.n}{appr.bySource.length ? ` – ${appr.bySource.map((s) => `${s.label} ${s.n}`).join(' · ')}` : ''}.</>}
           >
             <span className="delta">{appr.n} rule break{appr.n === 1 ? '' : 's'}</span>
             {appr.escalated > 0 && <Chip s="red">{appr.escalated} escalated</Chip>}
-          </Tile>
+          </DrillTile>
         )}
         {money && (
           <TileBox info={va?.hint} stale={vaAo?.stale}>

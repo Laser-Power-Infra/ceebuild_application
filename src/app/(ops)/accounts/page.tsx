@@ -8,6 +8,7 @@ import { TemplateTiles } from '@/components/ui/template/TemplateTiles';
 import { TemplateTable } from '@/components/ui/template/TemplateTable';
 import { fmtLakh as lakh } from '@/lib/ui/template';
 import { ACC_STRIP, accStripKey } from '@/lib/ui/officeTemplates';
+import { drillHref } from '@/lib/ui/drill';
 
 export const metadata = { title: 'Accounts Dashboard · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -71,9 +72,9 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
       </Section>
 
       <div className="grid grid-cols-2 gap-2 md:grid-cols-4 xl:grid-cols-8">
-        <Kpi label="To bill (dispatched, no invoice)" value={d.toBill.count} tone={d.toBill.count ? 'red' : 'green'} href="/billing" />
-        <Kpi label="Receivables" value={d.receivables.loaded ? lakh(d.receivables.ageing.total) : '–'} sub={d.receivables.loaded ? `overdue ${lakh(d.receivables.ageing.overdue)}` : d.receivables.note} href="/finance/receivables" />
-        <Kpi label="Payables" value={d.payables.loaded ? lakh(d.payables.ageing.total) : '–'} sub={d.payables.loaded ? `due ≤ 7 d ${lakh(d.payables.ageing.dueSoon)}` : d.payables.note} href="/finance/payables" />
+        <Kpi label="To bill (dispatched, no invoice)" value={d.toBill.count} tone={d.toBill.count ? 'red' : 'green'} href={drillHref('to-bill', '/accounts')} />
+        <Kpi label="Receivables" value={d.receivables.loaded ? lakh(d.receivables.ageing.total) : '–'} sub={d.receivables.loaded ? `overdue ${lakh(d.receivables.ageing.overdue)}` : d.receivables.note} href={drillHref('receivable', '/accounts')} />
+        <Kpi label="Payables" value={d.payables.loaded ? lakh(d.payables.ageing.total) : '–'} sub={d.payables.loaded ? `due ≤ 7 d ${lakh(d.payables.ageing.dueSoon)}` : d.payables.note} href={drillHref('payables', '/accounts')} />
         <Kpi label="Bank position" value={lakh(d.bank.total)} sub={d.bank.oldest ? `as of ${d.bank.oldest} · headroom ${lakh(d.bank.headroom)}` : 'enter balances'} href="/accounts/banking" />
         <Kpi label="Cash – red weeks (13)" value={d.cash.minCash === null ? '–' : d.cash.redWeeks.length} sub={d.cash.minCash === null ? 'min. cash pending input' : d.cash.redWeeks.length ? `gap ${lakh(d.cash.maxGap)}` : 'none'} tone={cashTone} href="/accounts/cashflow" />
         <Kpi label="BG / LC / BOE alerts" value={d.instruments.alerts} sub={`${d.instruments.open} open · ${d.instruments.pendingFollowUps} follow-up overdue`} tone={d.instruments.alerts || d.instruments.pendingFollowUps ? 'amber' : undefined} href="/accounts/banking#instruments" />

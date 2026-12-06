@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, type ReactNode } from 'react';
+import Link from 'next/link';
 import { DataTable } from '@/components/data-table/DataTable';
 import { Pagination } from '@/components/data-table/Pagination';
 import { SearchField } from '@/components/data-table/SearchField';
@@ -180,8 +181,16 @@ export function ServerTable<Row, Meta = unknown>({
 }
 
 /** Summary tile: a 1 cm mini tile (Puja 05-12-2026, src/lib/ui/miniTile.ts); the full label shows on hover. */
-export function Kpi({ label, value, tone, active, onClick }: { label: string; value: ReactNode; tone?: 'red' | 'green' | 'amber'; active?: boolean; onClick?: () => void }) {
+// `href` = the list behind the number (tile rule, /drill/<key>); `onClick` = filter this page.
+export function Kpi({ label, value, tone, active, onClick, href }: { label: string; value: ReactNode; tone?: 'red' | 'green' | 'amber'; active?: boolean; onClick?: () => void; href?: string }) {
   const toneCls = tone === 'red' ? 'text-rose-700' : tone === 'green' ? 'text-emerald-700' : tone === 'amber' ? 'text-amber-700' : 'text-slate-900';
+  if (href)
+    return (
+      <Link href={href} title={typeof value === 'string' || typeof value === 'number' ? miniTitle(label, value) : label} className={`${MINI_TILE} border-slate-200 bg-white hover:border-blue-300`}>
+        <span className={MINI_LABEL}>{label}</span>
+        <span className={`${MINI_VALUE} ${toneCls}`}>{value}</span>
+      </Link>
+    );
   const Tag = onClick ? 'button' : 'div';
   return (
     <Tag

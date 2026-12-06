@@ -305,6 +305,7 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
     ]),
     L('Audit trail', '/admin/audit'),
     L('Maintenance (migrations & legacy jobs)', '/admin/maintenance'),
+    L('Tiles without a list', '/admin/tiles', ['Tile inventory', 'Drill-down']),
     L('Ask Ceebuild (admin)', '/admin/assistant'),
   ],
 };
