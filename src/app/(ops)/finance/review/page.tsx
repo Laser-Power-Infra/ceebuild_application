@@ -1,4 +1,6 @@
+import { SteelReconPanel } from '@/modules/finance/ui/SteelReconPanel';
 import { pageRequires } from '@/lib/useCanEdit';
+import { TallyFreshLine } from '@/modules/finance/ui/TallyFreshLine';
 import { backwardProfit } from '@/modules/finance/server/backwardProfit';
 import { allRates } from '@/modules/costing/server/master';
 import { pickRate } from '@/lib/costing/calc';
@@ -57,10 +59,11 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
           {tile('Revenue (sales + scrap)', `₹${lakh(tot.revenue)} L`)}
           {tile('EBITDA (operating)', `₹${lakh(tot.ebitda)} L`, tot.revenue > 0 ? `${((tot.ebitda / tot.revenue) * 100).toFixed(1)}% of revenue` : undefined, neg(tot.ebitda))}
           {tile('Output (GI-out / dispatch)', `${mt(tot.out)} MT`)}
-          {tile('Steel bought', `${mt(tot.buy)} MT`)}
-          {tile('Steel stock now', `${mt(last?.closingKg)} MT`, last?.closingRs != null ? `₹${lakh(last.closingRs)} L at avg rate` : undefined)}
           {tile('Sales not mapped to an order', `₹${lakh(r.unmatchedSales.amount)} L`, `${r.unmatchedSales.count} line(s)`, r.unmatchedSales.count ? 'text-amber-700' : '')}
         </div>
+        {/* Puja 06-12-2026: Tally is the book figure; the difference from the factory stock is shown as gap lines. */}
+        <h2 className="mt-2 text-base font-bold">Steel stock now and steel bought – Tally (book) vs factory</h2>
+        <SteelReconPanel limit={30} />
         <div className="rounded bg-amber-50 p-2 text-xs text-amber-900">
           EBITDA (operating) = revenue − material consumed − galvanising / zinc − job work − consumables − contractor labour. <b>Before fixed overheads</b> (salaries, power, rent, admin, interest) – the Tally P&amp;L is not loaded into the app. ₹ in lakh, kg in MT.
           {r.notes.length > 0 && <div className="mt-1">{r.notes.join(' · ')}</div>}
@@ -155,6 +158,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
     <div className="space-y-3 p-3 text-slate-900">
       <div className="flex flex-wrap items-end gap-3">
         <h1 className="text-lg font-bold">Management Review – EBITDA, stock movement, order profit</h1>
+        <TallyFreshLine />
         <form className="flex items-end gap-2 text-xs">
           <label>From<br /><input type="date" name="from" defaultValue={from} className={field} /></label>
           <label>To<br /><input type="date" name="to" defaultValue={to} className={field} /></label>

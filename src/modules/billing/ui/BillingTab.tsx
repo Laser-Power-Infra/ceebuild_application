@@ -6,13 +6,17 @@ import { BILLING_KEYS, REGISTER_LABELS, type RegisterKey } from '@/modules/regis
 import { AgeingStrip } from './AgeingStrip';
 
 /** Billing & collection for one order (order page) or all orders (/billing when orderId is omitted). */
-export function BillingTab({ orderId, role, onChanged }: { orderId?: number; role: string; onChanged?: () => void }) {
-  const [tab, setTab] = useState<RegisterKey>('invoice');
+// /billing (all orders): the register comes from the URL (?reg=, left-panel sub-items, Puja 06-12-2026) and there is no
+// tab row; on one order's page the row stays (tabs of that record).
+export function BillingTab({ orderId, role, onChanged, reg = null }: { orderId?: number; role: string; onChanged?: () => void; reg?: string | null }) {
+  const fromUrl = orderId === undefined;
+  const [tab, setTab] = useState<RegisterKey>(fromUrl && (BILLING_KEYS as readonly string[]).includes(reg ?? '') ? (reg as RegisterKey) : 'invoice');
   const [reload, setReload] = useState(0);
   return (
     <div className="flex flex-col gap-4">
       <AgeingStrip orderId={orderId} reloadToken={reload} />
-      <div role="tablist" aria-label="Billing registers" className="flex gap-1 border-b border-slate-200">
+      {fromUrl && <h2 className="text-sm font-semibold text-slate-800">{REGISTER_LABELS[tab]}</h2>}
+      <div role="tablist" aria-label="Billing registers" className={`flex gap-1 border-b border-slate-200${fromUrl ? ' hidden' : ''}`}>
         {BILLING_KEYS.map((k) => (
           <button
             key={k}

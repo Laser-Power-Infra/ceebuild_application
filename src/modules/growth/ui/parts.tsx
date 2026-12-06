@@ -19,17 +19,6 @@ export const GROWTH_TABS = [
 export function GrowthHeader({ title, active, children }: { title: string; active: string; children?: ReactNode }) {
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex flex-wrap gap-1">
-        {GROWTH_TABS.map((t) => (
-          <Link
-            key={t.href}
-            href={t.href}
-            className={`rounded-full border px-3 py-0.5 text-[12px] font-semibold ${t.href === active ? 'border-blue-700 bg-blue-700 text-white' : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'}`}
-          >
-            {t.label}
-          </Link>
-        ))}
-      </div>
       <h1 className="text-xl font-semibold text-slate-900">{title}</h1>
       {children && <div className="text-xs text-slate-700">{children}</div>}
     </div>

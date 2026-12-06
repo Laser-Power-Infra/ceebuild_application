@@ -46,6 +46,7 @@ export const GK = {
 /** Tally reports behind each check: a tick is "still open" only after one of these is loaded again. */
 export const CHECK_REPORTS: Record<string, string[]> = {
   wronghead: ['T05', 'T06', 'T16'],
+  steel: ['T05', 'T13', 'T14', 'T01', 'T15'],
   cash: ['T05', 'T19'],
   bank: ['T09', 'T19'],
   gstr1: ['T01'],

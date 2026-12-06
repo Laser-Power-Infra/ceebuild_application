@@ -7656,6 +7656,29 @@ model TlPayment {
   @@map("tl_payments")
 }
 
+// Tally party name -> app party (Puja 06-12-2026, owned by Accounts). Migration 20261207210000_tally_party_map.
+// AUTO_EXACT / AUTO_GSTIN are set by the auto-link run (recorded in edit_logs); PENDING waits for Accounts;
+// CONFIRMED / NOT_IN_APP are Accounts' decisions and never overwritten by a later run. Rules: src/lib/finance/partyMap.ts.
+model TallyPartyMap {
+  id              Int       @id @default(autoincrement())
+  tallyName       String    @unique(map: "tally_party_map_name_key") @map("tally_name")
+  tallyGstin      String?   @map("tally_gstin")
+  sources         String[]  @default([])
+  partyId         Int?      @map("party_id")
+  appName         String?   @map("app_name")
+  status          String    @default("PENDING") @db.VarChar(20)
+  why             String?
+  candidates      Json      @default("[]")
+  confirmedByName String?   @map("confirmed_by_name")
+  confirmedAt     DateTime? @map("confirmed_at") @db.Timestamptz(6)
+  remarks         String?
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@index([status], map: "tally_party_map_status_idx")
+  @@map("tally_party_map")
+}
+
 // "Fixed in Tally" tick with a remark on an Accounts gap (Puja 06-12-2026). One row per check + gap key; an undo
 // sets cleared_at (history in edit_logs). A gap still found after a later Tally load shows "still open".
 model AccGapMark {

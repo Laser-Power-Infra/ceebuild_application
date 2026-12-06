@@ -22,7 +22,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
   const nextFy = `${Number(b.fy.slice(0, 4)) + 1}-${String((Number(b.fy.slice(0, 4)) + 2) % 100).padStart(2, '0')}`;
   return (
     <div className="flex flex-col gap-4">
-      <AccountsHeader title="Budget vs actual" sub={`Annual budget by month (sales, RM, conversion, job work, overheads, capex) and quarterly latest estimates; actuals from Tally; variance above ${b.threshold} % flagged for the MIS.`} active="/accounts/budget" msg={msg} />
+      <AccountsHeader tally title="Budget vs actual" sub={`Annual budget by month (sales, RM, conversion, job work, overheads, capex) and quarterly latest estimates; actuals from Tally; variance above ${b.threshold} % flagged for the MIS.`} active="/accounts/budget" msg={msg} />
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <Link className="text-blue-700 underline" href={`/accounts/budget?fy=${prevFy}&version=${b.version}`}>← {prevFy}</Link>
         <span className="font-semibold">FY {b.fy}</span>

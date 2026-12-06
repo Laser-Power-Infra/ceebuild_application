@@ -13,8 +13,9 @@ import { CF_AUTO_LOGIN_FLAG } from '@/components/CloudflareAutoLogin';
 import { Icon } from './Icon';
 import { TableSort } from './TableSort';
 import { TableSearch } from './TableSearch';
+import { FitView } from './FitView';
 import { GUIDE, type GuideStep } from '@/lib/ui/guide';
-import { activeSubHref, railLayout } from '@/lib/ui/hubNav';
+import { activeSubHref, railLayout, SUB_NAV, type NavLeaf } from '@/lib/ui/hubNav';
 import {
   LANGS, LANG_COOKIE, ROLES, SCREENS, VIEW_AS_COOKIE, navSub, screenOf,
   type HubRole, type HubScreen, type Lang,
@@ -49,7 +50,11 @@ export function HubShell({ user, role, realRole, screens: screensIn, lang, badge
   const screens = screensIn ?? ROLES[role].screens;
   const current = screenOf(pathname, screens);
   // Six sections, every link once (Puja 05-12-2026).
-  const rail = railLayout(screens, (x) => SCREENS[x].href);
+  // Admin-only sub-items for Admin / Management logins (Management holds every Admin right).
+  const rail = railLayout(screens, (x) => SCREENS[x].href, SUB_NAV, { admin: realRole === 'admin' || realRole === 'management' });
+  // Phones: the left panel is the menu drawer (Puja 06-12-2026), closed after each navigation.
+  const [menuOpen, setMenuOpen] = useState(false);
+  useEffect(() => setMenuOpen(false), [pathname]);
   const [search, setSearch] = useState('');
   // Query string of the page (tabs inside a screen change only the query); read after each navigation.
   useEffect(() => {
@@ -122,6 +127,9 @@ export function HubShell({ user, role, realRole, screens: screensIn, lang, badge
     <div className="cb-app" data-role={role}>
       <header className="cb-top print:hidden">
         <div className="cb-top-in">
+          <button type="button" className="cb-menubtn" aria-label="Menu" aria-expanded={menuOpen} onClick={() => setMenuOpen((o) => !o)}>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
+          </button>
           <Link className="cb-logo" href={SCREENS[ROLES[role].home].href} aria-label="Ceebuild Company (P) Ltd. – home">
             {/* Company logo (public/ceebuild-logo.png) on a white strip so it reads on every role colour. */}
             <img src="/ceebuild-logo.png" alt="Ceebuild Company (P) Ltd." width={168} height={34} />
@@ -146,6 +154,7 @@ export function HubShell({ user, role, realRole, screens: screensIn, lang, badge
                 <option key={k} value={k}>{LANGS[k]}</option>
               ))}
             </select>
+            <FitView pathname={pathname} />
             <button className="cb-hbtn solid" type="button" onClick={startGuide}>? Guide this screen</button>
             {/* Login toggle at the top right (Puja 06-12-2026). */}
             {user ? (
@@ -166,7 +175,8 @@ export function HubShell({ user, role, realRole, screens: screensIn, lang, badge
         </div>
       </header>
       <div className="cb-shell">
-        <nav className="cb-rail print:hidden" aria-label="Modules">
+        {menuOpen && <button type="button" className="cb-scrim" aria-label="Close menu" onClick={() => setMenuOpen(false)} />}
+        <nav className={`cb-rail print:hidden${menuOpen ? ' open' : ''}`} aria-label="Modules">
           {rail.map((sec, si) => (
             <span key={sec.key} style={{ display: 'contents' }}>
               {rail.length > 1 && <div className={`cb-rail-sec${si === 0 ? " first" : ""}`}>{lang === 'en' ? sec.en : `${sec.en} · ${sec.hi}`}</div>}
@@ -185,8 +195,27 @@ export function HubShell({ user, role, realRole, screens: screensIn, lang, badge
                 </Link>
                 {secNodes.length > 0 && (() => {
                   const nodes = secNodes;
-                  const act = current === s || nodes.some((n) => [...(n.kids ?? []), n].some((k) => !!k.href && (pathname === k.href.split('?')[0] || pathname.startsWith(k.href.split('?')[0] + '/')))) ? activeSubHref(pathname, pathname === '/receive' && !search ? '?home=production&stage=cut' : pathname === '/receive' && /[?&]home=production/.test(search) && !/stage=/.test(search) ? `${search}&stage=cut` : search, nodes) : null;
+                  const flat = (ls: NavLeaf[]): NavLeaf[] => ls.flatMap((l) => [l, ...flat(l.tabs ?? [])]);
+                  const act = current === s || nodes.some((n) => flat([...(n.kids ?? []), n]).some((k) => !!k.href && (pathname === k.href.split('?')[0] || pathname.startsWith(k.href.split('?')[0] + '/')))) ? activeSubHref(pathname, pathname === '/receive' && !search ? '?home=production&stage=cut' : pathname === '/receive' && /[?&]home=production/.test(search) && !/stage=/.test(search) ? `${search}&stage=cut` : search, nodes) : null;
                   const L = (x: { en: string; hi: string }) => (lang === 'en' || !x.hi || x.hi === x.en ? x.en : `${x.en} · ${x.hi}`);
+                  const go = (href: string) => () => setSearch(href.includes('?') ? `?${href.split('?')[1]}` : '');
+                  // A menu item with page tabs: the head opens its first tab and stays expanded (and marked) while one
+                  // of its tabs is open; the open tab is highlighted.
+                  const inside = (k: NavLeaf): boolean => act === k.href || (k.tabs ?? []).some(inside);
+                  const item = (k: NavLeaf, cls?: string): ReactNode => {
+                    if (!k.tabs) return <Link key={k.href} className={cls} href={k.href!} aria-current={act === k.href ? 'page' : undefined} onClick={go(k.href!)}>{L(k)}</Link>;
+                    const open = inside(k);
+                    return (
+                      <div key={k.href} className="tg">
+                        <Link className={`${cls ?? ''} th${open ? ' open' : ''}`} href={k.href!} aria-expanded={open} onClick={go(k.href!)}>{L(k)}</Link>
+                        {open && (
+                          <div className="tabs-nav">
+                            {k.tabs.map((t) => (t.head || !t.href ? <div key={`h-${t.en}`} className="sh">{L(t)}</div> : item(t)))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  };
                   return (
                     <div className="cb-subnav">
                       {nodes.map((n) =>
@@ -197,12 +226,12 @@ export function HubShell({ user, role, realRole, screens: screensIn, lang, badge
                               k.head || !k.href ? (
                                 <div key={`h-${k.en}`} className="sh">{L(k)}</div>
                               ) : (
-                                <Link key={k.href} href={k.href} aria-current={act === k.href ? 'page' : undefined} onClick={() => setSearch(k.href!.includes('?') ? `?${k.href!.split('?')[1]}` : '')}>{L(k)}</Link>
+                                item(k)
                               ),
                             )}
                           </div>
                         ) : (
-                          <Link key={n.en} className="top" href={n.href!} aria-current={act === n.href ? 'page' : undefined} onClick={() => setSearch(n.href!.includes('?') ? `?${n.href!.split('?')[1]}` : '')}>{L(n)}</Link>
+                          <span key={n.en} style={{ display: 'contents' }}>{item(n as NavLeaf, 'top')}</span>
                         ),
                       )}
                     </div>

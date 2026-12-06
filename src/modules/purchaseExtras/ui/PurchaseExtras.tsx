@@ -48,23 +48,16 @@ const TABS = [
 const RISK_TONE: Record<string, string> = { LATE: 'red', AT_RISK: 'red', SLIPPED: 'amber', OK: 'green', RECEIVED: 'green', NO_DATE: 'grey', AWAITING_APPROVAL: 'grey' };
 
 /** Purchase extras on /planning/purchase (GAPS WP7). */
-export function PurchaseExtras({ role }: { role: string }) {
-  const [tab, setTab] = useState<(typeof TABS)[number][0]>('deliveries');
+// Puja 06-12-2026: the extras are left-panel sub-items of RM Purchase Plan (?x=…); no button row.
+export function PurchaseExtras({ role, tab: urlTab = null }: { role: string; tab?: string | null }) {
+  const tab = (TABS.find(([k]) => k === urlTab)?.[0] ?? 'deliveries') as (typeof TABS)[number][0];
   const [month, setMonth] = useState(new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 7));
   const { data, error, setError, reload } = useLoad(() => purchaseExtrasAction(month), [month]);
   const act: Act = async (p) => setError(await run(p, reload));
   const admin = can(role, 'purchase.approve');
   const canPropose = can(role, 'purchase.propose');
-  const tabs = TABS.filter(([k]) => k !== 'suggest' || admin);
   return (
-    <Card title="Purchase extras – deliveries, cash purchases, vendor rating, acceptance rules, MIS">
-      <div className="mb-3 flex flex-wrap gap-1">
-        {tabs.map(([k, l]) => (
-          <button key={k} type="button" onClick={() => setTab(k)} className={`rounded-full px-3 py-1 text-xs ${tab === k ? 'bg-slate-800 text-white' : 'bg-slate-100 text-slate-700'}`}>
-            {l}
-          </button>
-        ))}
-      </div>
+    <Card title={`Purchase extras – ${TABS.find(([k]) => k === tab)?.[1] ?? ''}`}>
       <FormError error={error} />
       {!data ? (
         <p className="text-sm text-slate-500">Loading…</p>

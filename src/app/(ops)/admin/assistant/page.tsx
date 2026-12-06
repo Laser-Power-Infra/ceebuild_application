@@ -9,5 +9,5 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
   const role = await currentRole();
   if (!isAdminRole(role)) return <p className="text-sm text-slate-600">Ask Ceebuild administration is for Admin users only.</p>;
   const { tab } = await searchParams;
-  return <AssistantAdminPage initialTab={tab ?? 'queue'} />;
+  return <AssistantAdminPage key={tab ?? 'queue'} initialTab={tab ?? 'queue'} />;
 }

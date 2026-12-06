@@ -1,12 +1,122 @@
 import type { HubScreen } from './hub';
+import { BILLING_KEYS, EXECUTION_KEYS, REGISTER_LABELS } from '@/modules/registers/columns';
 
 /**
  * Left-panel functions nested under each subhead (user 04-12-2026: "show all functions nested under each subhead in
- * the left panel itself so each function opens on the right panel directly"). Client-safe. On phones the rail is a
- * bottom bar, so the pages keep their own tab rows there (class cb-pagetabs, shown only on small screens).
+ * the left panel itself so each function opens on the right panel directly"). Client-safe.
+ *
+ * Puja 06-12-2026: no tab bars inside pages – every page tab is a sub-item of its menu item (PAGE_TABS, nested
+ * under the item, opened by its first sub-item, own URL each). On phones the left panel is the menu drawer with the
+ * same nesting.
  */
-export interface NavLeaf { en: string; hi: string; href?: string; head?: boolean }
-export interface NavNode { en: string; hi: string; href?: string; kids?: NavLeaf[] }
+export interface NavLeaf { en: string; hi: string; href?: string; head?: boolean; /** Admin / Management only. */ admin?: boolean; /** Page tabs nested under this item (filled by railLayout from PAGE_TABS). */ tabs?: NavLeaf[] }
+export interface NavNode { en: string; hi: string; href?: string; kids?: NavLeaf[]; tabs?: NavLeaf[] }
+
+const T = (en: string, href?: string, extra: Partial<NavLeaf> = {}): NavLeaf => ({ en, hi: en, href, ...extra });
+const H = (en: string): NavLeaf => ({ en, hi: en, head: true });
+
+/**
+ * The tabs of each page, as sub-items of the menu item with the same href (Puja 06-12-2026). The first sub-item is the
+ * page's default (its href = the page itself), so clicking the head opens it. Long lists have small sub-headings.
+ */
+export const PAGE_TABS: Record<string, NavLeaf[]> = {
+  '/accounts': [
+    T('Dashboard', '/accounts'),
+    H('Payables & receivables'),
+    T('Payables & payment plan', '/accounts/payments'),
+    T('Receivables – short payments', '/accounts/receivables'),
+    T('Galv / job-work / contractor bills', '/accounts/bill-match'),
+    T('Order cost mapping', '/accounts/mapping'),
+    H('Bank & cash'),
+    T('Banking', '/accounts/banking'),
+    T('LC / BG for banker', '/accounts/lc-bg'),
+    T('13-week cash flow', '/accounts/cashflow'),
+    T('Budget', '/accounts/budget'),
+    H('Statutory'),
+    T('Statutory & insurance', '/accounts/statutory'),
+    T('GST / TDS checks', '/accounts/statutory-checks'),
+    H('Other'),
+    T('Inter-company', '/accounts/group'),
+    T('Tally reconciliation', '/finance/reconciliation'),
+    T('Settings', '/accounts/settings'),
+  ],
+  '/accounts/lc-bg': [
+    T('LCs', '/accounts/lc-bg'),
+    T('LC bills', '/accounts/lc-bg?tab=bills'),
+    T('BG requests', '/accounts/lc-bg?tab=bg'),
+    T('BG register', '/accounts/lc-bg?tab=register'),
+    T('Banker contacts', '/accounts/lc-bg?tab=contacts'),
+    T('Submissions log', '/accounts/lc-bg?tab=log'),
+  ],
+  '/billing': BILLING_KEYS.map((k, i) => T(REGISTER_LABELS[k], i === 0 ? '/billing' : `/billing?reg=${k}`)),
+  '/execution': EXECUTION_KEYS.map((k, i) => T(REGISTER_LABELS[k], i === 0 ? '/execution' : `/execution?reg=${k}`)),
+  '/execution?view=quality': (['stage', 'galv', 'inspection'] as const).map((k, i) => T(REGISTER_LABELS[k], i === 0 ? '/execution?view=quality' : `/execution?view=quality&reg=${k}`)),
+  '/growth': [
+    T('Home', '/growth'),
+    H('Pipeline'),
+    T('Prospects', '/growth/prospects'),
+    T('Follow-ups', '/growth/followups'),
+    T('Lost by reason', '/growth/lost'),
+    T('Tenders', '/growth/tenders'),
+    H('Marketing'),
+    T('Leads (portals, website)', '/growth/leads'),
+    T('Social, posters, campaigns', '/growth/social'),
+    T('Vendor registrations', '/growth/registrations'),
+    T('Credentials', '/growth/credentials'),
+    H('Pricing & settings'),
+    T('Pricing intelligence', '/growth/pricing'),
+    T('Settings', '/growth/settings'),
+  ],
+  '/receive?home=stock': [
+    T('Physical check (opening stock)', '/receive?home=stock'),
+    T('Add found stock', '/receive?home=stock&stage=found'),
+    T('Scrap / not available', '/receive?home=stock&stage=out'),
+    T('Bars used by entries', '/receive?home=stock&stage=used'),
+  ],
+  '/factory/rm-inward': [
+    T('Inward entry', '/factory/rm-inward'),
+    T('Receipts & notes', '/factory/rm-inward?tab=receipts'),
+    T('Puja decides (lots)', '/factory/rm-inward?tab=reviews'),
+    T('Incoming checklist (IS)', '/factory/rm-inward?tab=checklist'),
+  ],
+  '/factory/rework': [
+    T('Reassign · modify', '/factory/rework'),
+    T('Internal NCR rework', '/factory/rework?tab=INTERNAL_NCR'),
+    T('Client return', '/factory/rework?tab=CLIENT_RETURN'),
+  ],
+  '/stores/traceability': [
+    T('Stock grades', '/stores/traceability'),
+    T('Purchase reference (old indent × PO)', '/stores/traceability?tab=refs'),
+    T('Stock take', '/stores/traceability?tab=take'),
+  ],
+  '/planning/purchase': [
+    T('RM purchase plan', '/planning/purchase'),
+    H('Purchase extras'),
+    T('Deliveries – committed / revised', '/planning/purchase?x=deliveries'),
+    T('Emergency & small cash', '/planning/purchase?x=cash'),
+    T('Vendor rating A–D', '/planning/purchase?x=rating'),
+    T('Acceptance rules', '/planning/purchase?x=rules'),
+    T('Monthly purchase MIS', '/planning/purchase?x=mis'),
+    T('New vendors (AI)', '/planning/purchase?x=suggest'),
+  ],
+  '/admin/audit': [
+    T('Change log', '/admin/audit'),
+    T('Record timeline', '/admin/audit?view=timeline'),
+    T('Locks & unlock requests', '/admin/audit?view=locks'),
+    T('Maker-checker', '/admin/audit?view=maker-checker'),
+    T('Back-dated entries', '/admin/audit?view=backdated'),
+    T('Sync alerts', '/admin/audit?view=alerts'),
+  ],
+  '/admin/assistant': [
+    T('Ask-admin queue', '/admin/assistant'),
+    T('FAQ', '/admin/assistant?tab=faq'),
+    T('Feedback approval', '/admin/assistant?tab=feedback'),
+    T('Development backlog', '/admin/assistant?tab=backlog'),
+    T('Users & AI access', '/admin/assistant?tab=users'),
+    T('AI settings & spend', '/admin/assistant?tab=settings'),
+    T('Usage report', '/admin/assistant?tab=usage'),
+  ],
+};
 
 export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
   // User 04-12-2026: the factory left panel = these 8 main functions only, each with its sub-functions.
@@ -41,12 +151,15 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
       { en: 'Semi-finished', hi: 'अधूरा', href: '/purchase?t=sf' },
       { en: 'Checks', hi: 'जाँच', head: true },
       { en: 'Indent lines to approve', hi: 'इंडेंट लाइन', href: '/receive?home=indent' },
+      { en: 'Physical stock check', hi: 'फिज़िकल जाँच', href: '/receive?home=stock' },
       { en: 'Store', hi: 'स्टोर', head: true },
       { en: 'RM Inward', hi: 'RM इनवर्ड', href: '/factory/rm-inward' },
       { en: 'Offcut Stock', hi: 'ऑफकट स्टॉक', href: '/planning/store-stock' },
       { en: 'Stores', hi: 'स्टोर्स', href: '/factory/stores' },
       { en: 'Scrap', hi: 'स्क्रैप', href: '/factory/scrap' },
       { en: 'Start from Stock', hi: 'स्टॉक से शुरू', href: '/factory/from-stock' },
+      { en: 'Traceability', hi: 'ट्रेसबिलिटी', href: '/stores/traceability' },
+      { en: 'Stock at job workers', hi: 'जॉब वर्कर के पास स्टॉक', href: '/factory/job-worker-stock' },
     ] },
     { en: '3 · Inspection', hi: 'इंस्पेक्शन', kids: [
       { en: 'Internal TC', hi: 'इंटरनल TC', href: '/inspection?view=tc' },
@@ -67,6 +180,12 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
       { en: 'Common spares (from purchases)', hi: 'कॉमन स्पेयर्स', href: '/factory/stores?tab=spares' },
       { en: 'Indents for consumables', hi: 'कंज़्यूमेबल इंडेंट', href: '/factory/stores?tab=indents' },
       { en: 'Issue', hi: 'इश्यू', href: '/factory/stores?tab=issue' },
+      { en: 'Purchase / fasteners inward', hi: 'फास्टनर इनवर्ड', href: '/factory/stores?tab=inward' },
+      { en: 'Semi-finished / finished (stores)', hi: 'अधूरा / तैयार', href: '/factory/stores?tab=wip' },
+      { en: 'Physical count', hi: 'फिज़िकल काउंट', href: '/factory/stores?tab=count' },
+      { en: 'Complaints register', hi: 'शिकायत रजिस्टर', href: '/factory/stores?tab=complaints' },
+      { en: 'Tally book stock', hi: 'टैली बुक स्टॉक', href: '/factory/stores?tab=tally' },
+      { en: 'Stores settings & WhatsApp outbox', hi: 'स्टोर सेटिंग', href: '/factory/stores?tab=settings', admin: true },
     ] },
     { en: '5 · Maintenance', hi: 'मेंटेनेंस', kids: [
       { en: 'Machines & job card', hi: 'मशीन और जॉब कार्ड', href: '/receive?home=maint' },
@@ -106,6 +225,7 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
   // Puja 06-12-2026: Accounts = accounts pages only – Tally entries & gaps, billing, payments, receivables, Tally figures.
   money: [
     { en: 'Tally entries & gaps', hi: 'टैली एंट्री और गैप', href: '/accounts/tally' },
+    { en: 'Accounts', hi: 'अकाउंट्स', href: '/accounts' },
     { en: 'Billing', hi: 'बिलिंग', kids: [
       { en: 'Billing & collection (invoices)', hi: 'बिल और वसूली', href: '/billing' },
       { en: 'Dispatch & billing register', hi: 'डिस्पैच और बिल रजिस्टर', href: '/dispatch' },
@@ -117,10 +237,15 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
       { en: 'Payables (Tally)', hi: 'देय (टैली)', href: '/finance/payables' },
       { en: 'Short payments & deductions', hi: 'कम भुगतान और कटौती', href: '/accounts/receivables' },
     ] },
-    { en: 'Tally figures', hi: 'टैली आंकड़े', kids: [
+  ],
+  // Puja 06-12-2026: Tally figures (imports, coverage) are Admin only, under Admin > Data imports.
+  masters: [
+    { en: 'Data imports', hi: 'डेटा इम्पोर्ट', kids: [
       { en: 'Tally data (imports)', hi: 'टैली डेटा', href: '/finance/tally' },
       { en: 'Tally coverage', hi: 'टैली कवरेज', href: '/finance/tally-coverage' },
     ] },
+    { en: 'Audit trail', hi: 'ऑडिट', href: '/admin/audit' },
+    { en: 'Ask Ceebuild (admin)', hi: 'Ask Ceebuild', href: '/admin/assistant' },
   ],
   enquiry: [
     { en: 'Sales', hi: 'Sales', kids: [
@@ -128,6 +253,8 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
       { en: 'Costing & Offers', hi: 'Costing & Offers', href: '/?tab=dockets' },
       { en: 'Sales Pipeline', hi: 'Sales Pipeline', href: '/growth' },
       { en: 'Terms & Conditions', hi: 'Terms & Conditions', href: '/?tab=terms' },
+      { en: 'Audit log (costing)', hi: 'Audit log', href: '/?tab=logs', admin: true },
+      { en: 'Master dropdowns', hi: 'Master dropdowns', href: '/?tab=master', admin: true },
     ] },
   ],
   order: [
@@ -184,8 +311,9 @@ export function activeSubHref(pathname: string, search: string, nodes: NavNode[]
   const url = pathname + (search && search !== '?' ? search : '');
   const params = new URLSearchParams(search);
   let best: { href: string; score: number } | null = null;
+  const flat = (ls: NavLeaf[]): NavLeaf[] => ls.flatMap((l) => [l, ...flat(l.tabs ?? [])]);
   for (const n of nodes) {
-    for (const l of n.kids ?? (n.href ? [{ ...n, href: n.href }] : [])) {
+    for (const l of flat(n.kids ?? (n.href ? [{ ...n, href: n.href }] : []))) {
       if (!l.href) continue;
       const [p, q] = l.href.split('?');
       if (!(pathname === p || pathname.startsWith(p + '/'))) continue;
@@ -234,8 +362,27 @@ export interface RailSection {
  * dropped, a group left without links is dropped, and a screen whose own link is already shown and has nothing left
  * is dropped (Admin: "Daily plan & production" repeats Factory entry's first links).
  */
-export function railLayout(screens: HubScreen[], screenHref: (s: HubScreen) => string, subNav: Partial<Record<HubScreen, NavNode[]>> = SUB_NAV): RailSection[] {
+export function railLayout(screens: HubScreen[], screenHref: (s: HubScreen) => string, subNav: Partial<Record<HubScreen, NavNode[]>> = SUB_NAV, opts: { admin?: boolean; pageTabs?: Record<string, NavLeaf[]> } = {}): RailSection[] {
   const seen = new Set<string>();
+  const pageTabs = opts.pageTabs ?? PAGE_TABS;
+  const isLink = (k: NavLeaf | undefined) => !!k && !k.head && !!k.href;
+  // Page tabs of an item (recursive), each href once; the item's own href is its first tab.
+  const withTabs = <X extends NavLeaf | NavNode>(item: X, depth = 0): X => {
+    const list = item.href && depth < 3 ? pageTabs[item.href] : undefined;
+    if (!list) return item;
+    const kids: NavLeaf[] = [];
+    for (const t of list) {
+      if (t.admin && !opts.admin) continue;
+      if (t.head || !t.href) kids.push(t);
+      else if (t.href === item.href) kids.push(t);
+      else if (!seen.has(t.href)) {
+        seen.add(t.href);
+        kids.push(withTabs(t, depth + 1));
+      }
+    }
+    const kept = kids.filter((k, i) => isLink(k) || isLink(kids[i + 1]));
+    return kept.filter(isLink).length > 1 ? { ...item, tabs: kept } : item;
+  };
   const out: RailSection[] = [];
   const listed = new Set(RAIL_SECTIONS.flatMap((s) => s.screens));
   const sections = [...RAIL_SECTIONS, { key: 'other', en: 'Other', hi: 'अन्य', screens: screens.filter((s) => !listed.has(s)) }];
@@ -245,25 +392,28 @@ export function railLayout(screens: HubScreen[], screenHref: (s: HubScreen) => s
       const own = screenHref(s);
       const ownDup = seen.has(own);
       seen.add(own);
+      let ownListed = ownDup;
       const nodes: NavNode[] = [];
       for (const n of subNav[s] ?? []) {
         if (!n.kids) {
           if (n.href && !seen.has(n.href)) {
             seen.add(n.href);
-            nodes.push(n);
+            nodes.push(withTabs(n));
           }
           continue;
         }
         const kids: NavLeaf[] = [];
         for (const k of n.kids) {
+          if (k.admin && !opts.admin) continue;
           if (k.head || !k.href) kids.push(k);
-          else if (!seen.has(k.href)) {
+          // The screen's own page is listed again only when it has page tabs to nest (e.g. Dispatch registers).
+          else if (!seen.has(k.href) || (k.href === own && !!pageTabs[own] && !ownListed)) {
+            ownListed ||= k.href === own;
             seen.add(k.href);
-            kids.push(k);
+            kids.push(withTabs(k));
           }
         }
         // Drop sub-heads with no link under them, then the group if no link is left.
-        const isLink = (k: NavLeaf | undefined) => !!k && !k.head && !!k.href;
         const kept = kids.filter((k, i) => isLink(k) || isLink(kids[i + 1]));
         if (kept.some((k) => !k.head && k.href)) nodes.push({ ...n, kids: kept });
       }

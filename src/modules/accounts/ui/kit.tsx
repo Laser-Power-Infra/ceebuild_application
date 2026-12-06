@@ -2,6 +2,7 @@ import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { accountsFormAction } from '@/app/actions/accounts';
 import { ds, KpiTile } from '@/components/ui/ds';
+import { TallyFreshLine } from '@/modules/finance/ui/TallyFreshLine';
 
 // Server-rendered building blocks of the Accounts pages (same look as the finance / RM pages).
 // Forms post to accountsFormAction with a hidden op + back; the result comes back as ?ok= / ?err=.
@@ -27,20 +28,16 @@ export const ACCOUNTS_TABS = [
   { href: '/accounts/settings', label: 'Settings' },
 ];
 
-export function AccountsHeader({ title, sub, active, msg }: { title: string; sub: string; active: string; msg?: { ok?: string; err?: string } }) {
+// Puja 06-12-2026: the Accounts pages are sub-items of Accounts in the left panel (src/lib/ui/hubNav.ts PAGE_TABS) –
+// no tab row here. `tally`: the page uses Tally data → one line with the period and the last import.
+export function AccountsHeader({ title, sub, msg, tally = false }: { title: string; sub: string; active?: string; msg?: { ok?: string; err?: string }; tally?: boolean }) {
   return (
     <div className="flex flex-col gap-3">
       <div>
         <h1 className={ds.h1}>{title}</h1>
+        {tally && <TallyFreshLine />}
         <p className={ds.sub}>{sub}</p>
       </div>
-      <nav className={ds.chipRow}>
-        {ACCOUNTS_TABS.map((t) => (
-          <Link key={t.href} href={t.href} className={t.href === active ? ds.chipOn : ds.chip}>
-            {t.label}
-          </Link>
-        ))}
-      </nav>
       {msg?.err && <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm text-rose-800">{msg.err}</div>}
       {msg?.ok && <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800">{msg.ok}</div>}
     </div>

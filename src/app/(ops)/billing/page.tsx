@@ -4,8 +4,9 @@ import { BillingTab } from '@/modules/billing/ui/BillingTab';
 
 export const metadata = { title: 'Billing & Collection · Ceebuild' };
 
-export default async function Page() {
+export default async function Page({ searchParams }: { searchParams: Promise<{ reg?: string }> }) {
   const role = await pageRequires('billing.view');
+  const { reg } = await searchParams;
   return (
     <div className="flex flex-col gap-4">
       <div>
@@ -13,7 +14,7 @@ export default async function Page() {
         <p className="mt-0.5 text-[13px] text-slate-500">Invoices, receipts, retention and PBG / LC across all orders. Entries are added from each order&apos;s Billing tab.</p>
       </div>
       <TallyPendingHere flows={['inv', 'rcpt']} />
-      <BillingTab role={role} />
+      <BillingTab key={reg ?? 'invoice'} role={role} reg={reg ?? null} />
     </div>
   );
 }

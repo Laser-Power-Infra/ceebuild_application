@@ -1,4 +1,5 @@
 import { isAdminRole } from '@/lib/auth/session';
+import { TallyFreshLine } from '@/modules/finance/ui/TallyFreshLine';
 import Link from 'next/link';
 import { pageRequires } from '@/lib/useCanEdit';
 import { computeReadyStock, getTakeover } from '@/modules/finance/server/takeover';
@@ -91,6 +92,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
   return (
     <div className="space-y-3 p-3 text-slate-900">
       <h1 className="text-lg font-bold">Ready stock & contractor bill check</h1>
+      <TallyFreshLine />
       {sp.msg && <div className="rounded bg-green-50 p-2 text-sm text-green-800">{sp.msg}</div>}
       {sp.err && <div className="rounded bg-red-50 p-2 text-sm text-red-800">{sp.err}</div>}
       {body}

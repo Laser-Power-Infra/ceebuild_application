@@ -28,7 +28,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
   };
   return (
     <div className="flex flex-col gap-4">
-      <AccountsHeader
+      <AccountsHeader tally
         title="Job-work Bill Check (galvaniser / job work)"
         sub={`Every Tally T06 bill matched to its challans: galvaniser = challan (black sent) / received (lot links) / bill, on ${v.basis === 'BLACK' ? 'black' : 'galvanised'} weight${v.basisPending ? ' (basis pending from Puja)' : ''}; pick-up above norm and shortages are deducted. Job work = challan out / in (pieces back OK). Tolerance qty ${v.tol.qtyPct} %, rate ${v.tol.ratePct} %.`}
         active={BACK}
@@ -46,6 +46,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
         <Link href={link('kind', null)} className={`rounded-full border px-2 py-0.5 ${!kind ? 'border-blue-600 font-semibold' : 'border-slate-200'}`}>all</Link>
         <Link href={link('kind', 'GALV')} className={`rounded-full border px-2 py-0.5 ${kind === 'GALV' ? 'border-blue-600 font-semibold' : 'border-slate-200'}`}>galvaniser</Link>
         <Link href={link('kind', 'JOBWORK')} className={`rounded-full border px-2 py-0.5 ${kind === 'JOBWORK' ? 'border-blue-600 font-semibold' : 'border-slate-200'}`}>job work</Link>
+        <Link href={link('kind', 'CONTRACTOR')} className={`rounded-full border px-2 py-0.5 ${kind === 'CONTRACTOR' ? 'border-blue-600 font-semibold' : 'border-slate-200'}`}>contractor</Link>
         {status && <Link href={link('status', null)} className="rounded-full border border-slate-200 px-2 py-0.5">clear status</Link>}
       </nav>
       <Section title={`Bills (${v.rows.length})`}>
@@ -53,7 +54,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
           {v.rows.map((r) => (
             <tr key={r.key} className={r.action ? '' : r.status === 'DIFFERENCE' ? 'bg-rose-50' : r.status === 'NO_RECEIPT' ? 'bg-amber-50' : ''}>
               <Td>{r.date}</Td>
-              <Td>{r.kind === 'GALV' ? 'Galvaniser' : 'Job work'}</Td>
+              <Td>{r.kind === 'GALV' ? 'Galvaniser' : r.kind === 'CONTRACTOR' ? 'Contractor' : 'Job work'}</Td>
               <Td><div className="max-w-[10rem] truncate">{r.party}</div></Td>
               <Td><a href={r.href} className="text-blue-700">{r.billNo}</a></Td>
               <Td>

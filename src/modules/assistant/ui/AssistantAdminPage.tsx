@@ -46,7 +46,7 @@ const btnP = 'rounded bg-blue-600 px-2 py-0.5 text-xs font-semibold text-white h
 
 /** Admin side of Ask Ceebuild (spec 7D): queue, FAQ, feedback approval, Minmoy's backlog, AI access, spend, usage. */
 export function AssistantAdminPage({ initialTab }: { initialTab: string }) {
-  const [tab, setTab] = useState<Tab>((TABS.find(([k]) => k === initialTab)?.[0] ?? 'queue') as Tab);
+  const [tab] = useState<Tab>((TABS.find(([k]) => k === initialTab)?.[0] ?? 'queue') as Tab);
   return (
     <div className="flex flex-col gap-4">
       <div>
@@ -56,11 +56,8 @@ export function AssistantAdminPage({ initialTab }: { initialTab: string }) {
           Bug / change / feature reports are approved here and then worked in the backlog; the reporter is notified at each step. Release notes: <Link href="/assistant/whats-new" className="text-blue-700 underline">What&apos;s new</Link>.
         </p>
       </div>
-      <nav className="flex flex-wrap gap-1">
-        {TABS.map(([k, l]) => (
-          <button key={k} type="button" onClick={() => setTab(k)} className={`rounded-md px-3 py-1 text-sm ${tab === k ? 'bg-blue-600 text-white' : 'border border-slate-200 bg-white text-slate-700'}`}>{l}</button>
-        ))}
-      </nav>
+      {/* Tabs = left-panel sub-items (Admin > Ask Ceebuild, Puja 06-12-2026). */}
+      <h2 className="text-sm font-semibold text-slate-800">{TABS.find(([k]) => k === tab)?.[1]}</h2>
       {tab === 'queue' && <QueueTab />}
       {tab === 'faq' && <FaqTab />}
       {tab === 'feedback' && <FeedbackTab scope="queue" />}

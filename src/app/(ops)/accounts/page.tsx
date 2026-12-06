@@ -7,7 +7,7 @@ import { AccountsHeader, Badge, Kpi, Section, Tbl, Td, readSP, rs, type SP } fro
 import { TemplateTiles } from '@/components/ui/template/TemplateTiles';
 import { TemplateTable } from '@/components/ui/template/TemplateTable';
 import { fmtLakh as lakh } from '@/lib/ui/template';
-import { ACC_STRIP, ACC_TABS, accStripKey } from '@/lib/ui/officeTemplates';
+import { ACC_STRIP, accStripKey } from '@/lib/ui/officeTemplates';
 
 export const metadata = { title: 'Accounts Dashboard · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -23,17 +23,9 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
   const cashTone = d.cash.minCash === null ? undefined : d.cash.redWeeks.length ? 'red' : 'green';
   return (
     <div className="flex flex-col gap-4">
-      <AccountsHeader title="Accounts Dashboard" sub="Due dates, to-bill, receivables, payables, banking and statutory in one place. Tally is the book of record – the app reads Tally exports, never connects to Tally." active="/accounts" msg={msg} />
+      <AccountsHeader tally title="Accounts Dashboard" sub="Due dates, to-bill, receivables, payables, banking and statutory in one place. Tally is the book of record – the app reads Tally exports, never connects to Tally." active="/accounts" msg={msg} />
 
       <TallyPendingAccounts money={can(role, 'money.view')} />
-
-      <nav className="flex flex-wrap gap-2 text-xs" aria-label="Accounts tabs">
-        {ACC_TABS.map((t) => (
-          <Link key={t.label} href={t.href} className="rounded-md border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:border-blue-400 hover:text-blue-700">
-            {t.label}
-          </Link>
-        ))}
-      </nav>
 
       <Section title={`Due dates – next ${d.stripDays} days and overdue`} tone={d.strip.some((i) => i.overdue) ? 'red' : undefined}>
         <TemplateTiles

@@ -1,4 +1,6 @@
+import { SteelReconPanel } from './SteelReconPanel';
 import Link from 'next/link';
+import { TallyFreshLine } from './TallyFreshLine';
 import { getTallyCoverage } from '@/modules/finance/server/tallyCoverage';
 import { flowGaps, stockGaps, type FlowResult } from '@/modules/finance/server/flowGaps';
 import { gapOf, gapTone, type GapCount, type TallySummary } from '@/lib/finance/tallyEntries';
@@ -52,9 +54,10 @@ export async function TallyEntriesPage({ selected, money, isAdmin, stmtId = null
     <div className="flex flex-col gap-4">
       <div>
         <h1 className={ds.h1 ?? 'text-lg font-semibold'}>Accounts – Tally entries and their gap from execution</h1>
+        <TallyFreshLine />
         <p className={ds.muted}>
           Every Tally entry type loaded into the app, and against each one what execution (orders, purchase, receipts, job work, dispatch, billing, collection, stock) has that Tally does not, and the other way round. Entries are made in Tally only – this page only shows the gaps.{' '}
-          <Link className={ds.link} href="/finance/tally">Load / view Tally data</Link>
+          {isAdmin && <Link className={ds.link} href="/finance/tally">Load / view Tally data (Admin)</Link>}
         </p>
       </div>
       {money && <GapAgeing />}
@@ -95,6 +98,11 @@ export async function TallyEntriesPage({ selected, money, isAdmin, stmtId = null
           );
         })}
       </div>
+      {/* Steel stock Tally vs factory, split into gap lines a–f (Puja 06-12-2026). */}
+      <Link href="/accounts/tally?t=steel" className={`rounded-xl border px-3 py-2 text-sm shadow-sm hover:border-blue-400 ${selected === 'steel' ? 'ring-2 ring-blue-500' : ''} border-amber-300 bg-amber-50`}>
+        <b>Steel stock – Tally vs factory</b> · every factory receipt against its Tally purchase, consumption, dispatch and scrap not booked on one side – open for the gap lines
+      </Link>
+      {selected === 'steel' && <SteelReconPanel gapCells={money} canEdit={canEdit} limit={1000} />}
       {sel && <Detail table={sel.table} label={sel.label} flow={flowOf.get(sel.table) ?? null} stock={stock} money={money} isAdmin={isAdmin} canEdit={canEdit} />}
       {money && (
         <>

@@ -19,7 +19,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
   const unexplained = v.rows.filter((r) => r.result.status === 'UNEXPLAINED');
   return (
     <div className="flex flex-col gap-4">
-      <AccountsHeader
+      <AccountsHeader tally
         title="Short Payments & Deductions (follow-ups)"
         sub={`Bill − received = short payment, split into TDS, GST-TDS, retention, LD, debit notes and other (suggested from Tally T09 receipts and T04 notes; within Rs ${v.tol} = explained). Collections are followed up from 7 days before the due date (Credit control reminders −7 / 0 / +7 / +15 / +30).`}
         active={BACK}

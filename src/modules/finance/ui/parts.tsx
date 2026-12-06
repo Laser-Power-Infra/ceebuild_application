@@ -57,20 +57,15 @@ export const FINANCE_TABS = [
   { href: '/finance/tally', label: 'Tally data' },
 ];
 
-export function FinanceHeader({ title, sub, active }: { title: string; sub: string; active: string }) {
+// Puja 06-12-2026: no tab row (the pages are left-panel items); tallyLine = <TallyFreshLine /> from the server page.
+export function FinanceHeader({ title, sub, tallyLine }: { title: string; sub: string; active?: string; tallyLine?: ReactNode }) {
   return (
     <div className="flex flex-col gap-3">
       <div>
         <h1 className="text-xl font-semibold text-slate-900">{title}</h1>
+        {tallyLine}
         <p className="text-xs text-slate-600">{sub}</p>
       </div>
-      <nav className="flex flex-wrap items-center gap-1">
-        {FINANCE_TABS.map((t) => (
-          <Link key={t.href} href={t.href} className={t.href === active ? 'rounded-full bg-slate-800 px-3 py-1 text-xs font-semibold text-white' : 'rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-200'}>
-            {t.label}
-          </Link>
-        ))}
-      </nav>
     </div>
   );
 }

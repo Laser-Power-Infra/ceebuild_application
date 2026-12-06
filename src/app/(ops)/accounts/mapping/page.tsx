@@ -30,7 +30,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
   };
   return (
     <div className="flex flex-col gap-4">
-      <AccountsHeader
+      <AccountsHeader tally
         title="Order Cost Mapping"
         sub={`Opening cost as on ${oc.asOn} for every open order (app cost items before that date: indent → PO → inward, galvanising lots, contractor work, freight), the Tally cost centre per order, and vouchers from ${oc.tagFrom} tagged / split to orders. The app keeps its own mapping regardless of Tally.`}
         active={BACK}

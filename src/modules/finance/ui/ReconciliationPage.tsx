@@ -18,7 +18,7 @@ const CHECK_TITLE: Record<ReconCheck, string> = {
 };
 
 /** Finance → Reconciliation (Puja 01-12-2026 "Key checks"; legacy D15 / D16). */
-export function ReconciliationPage({ isAdmin }: { isAdmin: boolean }) {
+export function ReconciliationPage({ isAdmin, tallyLine }: { isAdmin: boolean; tallyLine?: React.ReactNode }) {
   const [d, setD] = useState<ReconView | null>(null);
   const [error, setError] = useState('');
   const load = useCallback(async () => {
@@ -31,7 +31,7 @@ export function ReconciliationPage({ isAdmin }: { isAdmin: boolean }) {
   useEffect(() => {
     void load();
   }, [load]);
-  const header = <FinanceHeader title="Reconciliation" sub="Tally purchase vs indent / PO and Tally job-work charges vs app movements and rate contracts – both directions. Exceptions only; explain them with a remark." active="/finance/reconciliation" />;
+  const header = <FinanceHeader title="Reconciliation" sub="Tally purchase vs indent / PO and Tally job-work charges vs app movements and rate contracts – both directions. Exceptions only; explain them with a remark." active="/finance/reconciliation" tallyLine={tallyLine} />;
   if (!d) return <div className="flex flex-col gap-4">{header}<p className="text-sm text-slate-600">{error || 'Loading…'}</p></div>;
   const none = !d.loaded.T05 && !d.loaded.T06 && !d.loaded.T01;
   return (

@@ -25,7 +25,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
   })();
   return (
     <div className="flex flex-col gap-4">
-      <AccountsHeader title="Inter-company (group)" sub="Group companies with GSTIN and agreed pricing basis; group prices checked against the basis and minimum VA; monthly group ledger reconciliation with Tally both ways; group share, ageing and margin." active={BACK} msg={msg} />
+      <AccountsHeader tally title="Inter-company (group)" sub="Group companies with GSTIN and agreed pricing basis; group prices checked against the basis and minimum VA; monthly group ledger reconciliation with Tally both ways; group share, ageing and margin." active={BACK} msg={msg} />
       <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
         Every group movement needs a vehicle indent + challan / invoice from the app: GMD threading = outside job-work challan (<Link className="text-blue-700 underline" href="/production/outside">Outside Job Work</Link>, ITC-04 in the <Link className="text-blue-700 underline" href="/accounts/statutory#calendar">compliance calendar</Link>), keyways to GMD = challan from the keyway bin, sales to Laser = order dispatch + invoice (<Link className="text-blue-700 underline" href="/billing">Billing</Link>), purchases from GMD = normal PO. Open with management: keyways sold or free; pricing basis for Laser orders and GMD job work.
       </div>

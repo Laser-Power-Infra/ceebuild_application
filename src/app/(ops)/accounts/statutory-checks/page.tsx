@@ -25,7 +25,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
   const gtBad = v.gstTds.filter((r) => !ok(r.status));
   return (
     <div className="flex flex-col gap-4">
-      <AccountsHeader
+      <AccountsHeader tally
         title="GST / TDS checks, contractor PF-ESI, ITC-04"
         sub={`Books = Tally (T01 sales, T05 purchase, T06 job work, T09 receipts); portal figures come from the files you download and upload here (GSTR-2B, Form 26AS, GST-TDS credit) – the app never logs in to a portal. Month ${v.month}, FY ${v.fy}.`}
         active={BACK}

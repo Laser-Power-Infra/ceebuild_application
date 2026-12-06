@@ -30,7 +30,7 @@ function RollUp({ title, rows }: { title: string; rows: RollUpRow[] }) {
 }
 
 /** Finance → Profit: every order's revenue / cost / profit, roll-ups and month-wise trend (Puja 01-12-2026). */
-export function FinanceOverviewPage() {
+export function FinanceOverviewPage({ tallyLine }: { tallyLine?: React.ReactNode } = {}) {
   const [d, setD] = useState<FinanceOverview | null>(null);
   const [error, setError] = useState('');
   const [q, setQ] = useState('');
@@ -38,7 +38,7 @@ export function FinanceOverviewPage() {
     void financeOverviewAction().then((r) => (r.success ? setD(r.data) : setError(r.error)));
   }, []);
   const orders = useMemo(() => (d?.orders ?? []).filter((o) => !q || `${o.poNumber} ${o.client ?? ''} ${o.project ?? ''}`.toLowerCase().includes(q.toLowerCase())), [d, q]);
-  const header = <FinanceHeader title="Finance – profit" sub="Revenue, actual cost to date, earned and projected profit per order, from Tally (T01 / T05 / T06 / T09 / T14) and the app's production entries." active="/finance" />;
+  const header = <FinanceHeader title="Finance – profit" sub="Revenue, actual cost to date, earned and projected profit per order, from Tally (T01 / T05 / T06 / T09 / T14) and the app's production entries." active="/finance" tallyLine={tallyLine} />;
   if (!d) return <div className="flex flex-col gap-4">{header}<p className="text-sm text-slate-600">{error || 'Loading…'}</p></div>;
   const company = d.rollups?.company[0] ?? null;
   const sum = (f: (o: FinanceOverview['orders'][number]) => number | null) => {

@@ -23,7 +23,7 @@ const orderLink = (orderId: number | null, po: string | null) => (orderId ? <Lin
 const billLink = (href: string | null, ref: string) => (href ? <Link className="text-blue-700 underline" href={href}>{ref}</Link> : ref);
 
 /** Finance → Receivables (Tally T10, latest as-on): client-wise, order-wise, bills with ageing. */
-export function ReceivablesPage() {
+export function ReceivablesPage({ tallyLine }: { tallyLine?: React.ReactNode } = {}) {
   const [d, setD] = useState<ReceivablesSummary | null>(null);
   const [error, setError] = useState('');
   const [q, setQ] = useState('');
@@ -31,7 +31,7 @@ export function ReceivablesPage() {
     void receivablesAction().then((r) => (r.success ? setD(r.data) : setError(r.error)));
   }, []);
   const rows = useMemo(() => (d?.rows ?? []).filter((r) => !q || `${r.party} ${r.billRef} ${r.poNumber ?? ''}`.toLowerCase().includes(q.toLowerCase())), [d, q]);
-  const header = <FinanceHeader title="Receivables" sub={`Bills outstanding from clients (Tally T10${d?.asOnDate ? `, as on ${d.asOnDate}` : ''}). Overdue = days past due; ageing on bill date.`} active="/finance/receivables" />;
+  const header = <FinanceHeader title="Receivables" sub={`Bills outstanding from clients (Tally T10${d?.asOnDate ? `, as on ${d.asOnDate}` : ''}). Overdue = days past due; ageing on bill date.`} active="/finance/receivables" tallyLine={tallyLine} />;
   if (!d) return <div className="flex flex-col gap-4">{header}<p className="text-sm text-slate-600">{error || 'Loading…'}</p></div>;
   if (!d.loaded) return <div className="flex flex-col gap-4">{header}<Missing reports={['T10']} /><p className="text-sm text-slate-600">– Invoices typed in the app are on <Link className="text-blue-700 underline" href="/billing">Billing &amp; Collection</Link>.</p></div>;
   return (
@@ -106,13 +106,13 @@ function PayTable({ rows }: { rows: PayableRow[] }) {
 }
 
 /** Finance → Payables (Tally T11, latest as-on): grouped by party type, next 7 days due separately. */
-export function PayablesPage() {
+export function PayablesPage({ tallyLine }: { tallyLine?: React.ReactNode } = {}) {
   const [d, setD] = useState<PayablesSummary | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
     void payablesAction().then((r) => (r.success ? setD(r.data) : setError(r.error)));
   }, []);
-  const header = <FinanceHeader title="Payables" sub={`Bills we owe (Tally T11${d?.asOnDate ? `, as on ${d.asOnDate}` : ''}), grouped by party type from the vendor master.`} active="/finance/payables" />;
+  const header = <FinanceHeader title="Payables" sub={`Bills we owe (Tally T11${d?.asOnDate ? `, as on ${d.asOnDate}` : ''}), grouped by party type from the vendor master.`} active="/finance/payables" tallyLine={tallyLine} />;
   if (!d) return <div className="flex flex-col gap-4">{header}<p className="text-sm text-slate-600">{error || 'Loading…'}</p></div>;
   if (!d.loaded) return <div className="flex flex-col gap-4">{header}<Missing reports={['T11']} /><p className="text-sm text-slate-600">–</p></div>;
   return (

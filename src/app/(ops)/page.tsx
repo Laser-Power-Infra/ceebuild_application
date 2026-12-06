@@ -2,6 +2,7 @@
 
 import { isAdminRole } from '@/lib/auth/session';
 import React, { useState, useEffect, useRef } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { autoDetectOurItemNot } from '@/lib/classifier';
 import {
   Search,
@@ -245,6 +246,12 @@ const STORE_DOCKET_PAGE_SIZE = 'ceebuild.dockets.pageSize';
 
 export default function Dashboard() {
   const [activeTab, setActiveTab] = useState<'dockets' | 'terms' | 'logs' | 'master'>('dockets');
+  // The tabs are left-panel sub-items now (Puja 06-12-2026): follow ?tab= on every navigation, not only on load.
+  const urlTab = useSearchParams()?.get('tab');
+  useEffect(() => {
+    if (urlTab === 'dockets' || urlTab === 'terms' || urlTab === 'logs' || urlTab === 'master') setActiveTab(urlTab);
+    else if (!urlTab) setActiveTab('dockets');
+  }, [urlTab]);
 
   // Authentication & User State
   // Viewing is public: visitors without a NextAuth session browse as a read-only Guest.
@@ -2390,7 +2397,7 @@ export default function Dashboard() {
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {/* Tabs of this screen (were in the old sidebar). Audit log / master dropdowns: Admin only. */}
       <div className="cb">
-        <div className="tabs" role="tablist" style={{ marginBottom: 6 }}>
+        <div className="tabs cb-pagetabs" role="tablist" style={{ marginBottom: 6 }}>
           {([['dockets', 'Dockets & offers'], ['terms', 'Terms & conditions'], ['logs', 'Audit log'], ['master', 'Master dropdowns']] as const)
             .filter(([k]) => k === 'dockets' || k === 'terms' || isAdminRole(currentUser?.role))
             .map(([k, label]) => (

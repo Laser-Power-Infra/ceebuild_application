@@ -16,16 +16,10 @@ export function Msg({ msg }: { msg?: string }) {
   return <FlashMsg msg={msg} />;
 }
 
-export function Tabs({ base, tabs, active, extra = '' }: { base: string; tabs: [key: string, label: string][]; active: string; extra?: string }) {
-  return (
-    <div role="tablist" className={ds.segWrap}>
-      {tabs.map(([k, l]) => (
-        <Link key={k} role="tab" aria-selected={active === k} href={`${base}?tab=${k}${extra}`} className={active === k ? ds.segOn : ds.seg}>
-          {l}
-        </Link>
-      ))}
-    </div>
-  );
+/** Puja 06-12-2026: page tabs are sub-items in the left panel – here only the open tab's name as a small heading. */
+export function Tabs({ tabs, active }: { base: string; tabs: [key: string, label: string][]; active: string; extra?: string }) {
+  const label = tabs.find(([k]) => k === active)?.[1];
+  return label ? <h2 className="text-sm font-semibold text-slate-800">{label}</h2> : null;
 }
 
 export function Page({ title, sub, children }: { title: string; sub?: string; children: ReactNode }) {

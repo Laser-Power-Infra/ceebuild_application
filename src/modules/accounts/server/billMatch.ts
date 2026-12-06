@@ -10,6 +10,7 @@ import { rateContractOn, resolveVendorByName } from '@/modules/vendor/server/mas
 import { reconSettings } from '@/modules/finance/server/reconcile';
 import { tallyHref } from '@/modules/finance/server/tally';
 import { accSettings, dec, Form, logCreate, sNum, sText, today, ymd } from './common';
+import { partyIdForTally } from './partyMap';
 
 // Bill matching beyond PO / GRN (WP5, Puja 01-12-2026 mail 7B §6 + mail E). Every Tally T06 job-work bill
 // (party + bill no.) is matched to the app's movements:
@@ -20,7 +21,7 @@ import { accSettings, dec, Form, logCreate, sNum, sText, today, ymd } from './co
 
 export interface BillMatchRow {
   key: string;
-  kind: 'GALV' | 'JOBWORK';
+  kind: 'GALV' | 'JOBWORK' | 'CONTRACTOR';
   party: string;
   billNo: string;
   date: string;
@@ -74,11 +75,11 @@ export async function billMatchView(filter: { status?: string | null; kind?: str
   }
 
   // Group T06 lines into bills.
-  const groups = new Map<string, { party: string; billNo: string; date: string; challans: Set<string>; kg: number; amount: number; hasKg: boolean; process: string; firstId: bigint }>();
+  const groups = new Map<string, { party: string; gstin: string | null; billNo: string; date: string; challans: Set<string>; kg: number; amount: number; hasKg: boolean; process: string; firstId: bigint }>();
   for (const b of bills) {
     const billNo = b.supplierInvoiceNo ?? b.voucherNo ?? b.guid;
     const key = `${String(b.partyName ?? '').toUpperCase().trim()}|${normRef(billNo)}`;
-    const g = groups.get(key) ?? { party: b.partyName ?? '–', billNo, date: ymd(b.voucherDate)!, challans: new Set<string>(), kg: 0, amount: 0, hasKg: false, process: '', firstId: b.id };
+    const g = groups.get(key) ?? { party: b.partyName ?? '–', gstin: b.partyGstin ?? null, billNo, date: ymd(b.voucherDate)!, challans: new Set<string>(), kg: 0, amount: 0, hasKg: false, process: '', firstId: b.id };
     if (b.challanNo) for (const c of b.challanNo.split(/[,;/&]+/)) if (c.trim()) g.challans.add(c.trim());
     if (dec(b.qtyKg) !== null) {
       g.kg += dec(b.qtyKg)!;
@@ -89,16 +90,51 @@ export async function billMatchView(filter: { status?: string | null; kind?: str
     groups.set(key, g);
   }
 
+  // Vendor of a Tally bill (Puja 06-12-2026: bills were not mapped with the master): the Tally party map (Accounts),
+  // else the same GSTIN on the party master, else the name / alias match.
   const vendorCache = new Map<string, number | null>();
-  const vendorId = async (name: string) => {
-    if (!vendorCache.has(name)) vendorCache.set(name, await resolveVendorByName(prisma, name).catch(() => null));
+  const vendorId = async (name: string, gstin: string | null = null) => {
+    if (!vendorCache.has(name)) vendorCache.set(name, (await partyIdForTally(name, gstin).catch(() => null)) ?? (await resolveVendorByName(prisma, name).catch(() => null)));
     return vendorCache.get(name) ?? null;
   };
+  const vendors = new Map((await prisma.partyMaster.findMany({ select: { id: true, name: true, vendorTypes: true } })).map((p) => [p.id, p]));
+  const isContractor = (pid: number | null) => !!pid && (vendors.get(pid)?.vendorTypes ?? []).some((t) => t === 'FAB_CONTRACTOR' || t === 'LOADING_CONTRACTOR');
+  // Galvaniser labour from the Costing Master (GALV_RATE per galvaniser | class, Satya's GI master 01-12-2026) when the
+  // galvaniser has no vendor rate contract.
+  const galvRates = await prisma.costRate.findMany({ where: { kind: 'GALV_RATE' }, select: { subject: true, value: true, effectiveFrom: true }, orderBy: { effectiveFrom: 'desc' } }).catch(() => []);
+  const galvRateOf = (partyId: number | null, partyName: string, process: string, date: string): { rate: number; subject: string } | null => {
+    const names = [vendors.get(partyId ?? -1)?.name, partyName].filter(Boolean).map((n) => String(n).toUpperCase());
+    const cls = /pipe|tube/i.test(process) ? 'PIPE' : /re.?gi|re.?galv/i.test(process) ? 'RE_GI' : /thin/i.test(process) ? 'THIN' : 'STRUCTURAL';
+    const heads = [...new Set(galvRates.map((r) => r.subject.split('|')[0]).filter((h) => h !== 'DEFAULT'))];
+    const head = heads.find((h) => names.some((n) => n.replace(/[^A-Z]/g, '').includes(h.replace(/[^A-Z]/g, ''))));
+    if (!head) return null;
+    const pick = (subject: string) => galvRates.find((r) => r.subject === subject && ymd(r.effectiveFrom)! <= date);
+    const r = pick(`${head}|${cls}`) ?? pick(head);
+    return r ? { rate: r.value.toNumber(), subject: r.subject } : null;
+  };
+  const contractorBills = await prisma.accContractorBill.findMany({ where: { deletedAt: null }, select: { id: true, partyId: true, billNo: true, billDate: true, amount: true, status: true } }).catch(() => []);
   const rateOn = async (partyId: number | null, date: string) => (partyId ? ((await rateContractOn(prisma, partyId, date).catch(() => null))?.rate?.toNumber() ?? null) : null);
 
   const rows: BillMatchRow[] = [];
   for (const [key, g] of groups) {
     const refs = [...g.challans];
+    // Contractor bills (Maa Bhagabati production job work, Shree Krishna loading – Satya 03-12 / Puja's file 05-12) come
+    // through Tally job-work charges: matched to the app's contractor bill (same party + bill no., else nearest date).
+    const cpid = await vendorId(g.party, g.gstin);
+    if (isContractor(cpid)) {
+      const a0 = lastAction.get(key);
+      const own = contractorBills.filter((c) => c.partyId === cpid);
+      const app = own.find((c) => normRef(c.billNo) === normRef(g.billNo)) ?? own.filter((c) => Math.abs(daysBetween(ymd(c.billDate)!, g.date)) <= 31).sort((x, y) => Math.abs(daysBetween(ymd(x.billDate)!, g.date)) - Math.abs(daysBetween(ymd(y.billDate)!, g.date)))[0];
+      const rate = await rateOn(cpid, g.date);
+      const appAmt = app ? app.amount.toNumber() : null;
+      const diff = appAmt === null ? null : Math.round((g.amount - appAmt) * 100) / 100;
+      const status: BillMatchStatus = appAmt === null ? 'NO_RECEIPT' : Math.abs(diff!) <= Math.max(1, (Math.abs(appAmt) * tol.ratePct) / 100) ? 'MATCHED' : 'DIFFERENCE';
+      const notes = [appAmt === null ? 'No contractor bill entered in the app for this bill (Accounts → Contractor bills)' : `App contractor bill ${app!.billNo} (${app!.status}) ₹${appAmt.toLocaleString('en-IN')}`];
+      if (diff) notes.push(`Tally − app = ₹${diff.toLocaleString('en-IN')}`);
+      if (rate === null) notes.push('No rate contract on the vendor master for the bill date');
+      rows.push({ key, kind: 'CONTRACTOR', party: g.party, billNo: g.billNo, date: g.date, challans: refs, matchedChallans: app ? [app.billNo] : [], billedKg: g.hasKg ? Math.round(g.kg * 1000) / 1000 : null, billedAmount: Math.round(g.amount * 100) / 100, sentQty: null, receivedQty: 0, basis: 'app contractor bill', contractRate: rate, expectedAmount: appAmt, billRate: g.hasKg && g.kg ? Math.round((g.amount / g.kg) * 100) / 100 : null, deductions: [], debitNote: status === 'DIFFERENCE' && diff && diff > 0 ? diff : null, status, label: BILL_MATCH_LABEL[status], notes, action: a0 ? { action: a0.action, amount: dec(a0.debitNoteAmount), ref: a0.debitNoteRef, remarks: a0.remarks, by: a0.createdByName, at: a0.createdAt.toISOString().slice(0, 10) } : null, href: tallyHref('tl_jobwork', g.firstId) });
+      continue;
+    }
     const outLots = refs.flatMap((c) => lotByOut.get(normRef(c)) ?? []);
     const inLinks = refs.flatMap((c) => linksByIn.get(normRef(c)) ?? []);
     const isGalv = /galv/i.test(g.process) || outLots.length > 0 || inLinks.length > 0;
@@ -125,12 +161,16 @@ export async function billMatchView(filter: { status?: string | null; kind?: str
       const pcts = [...lots.values()].map((l) => l.figures.contractZincPct).filter((p): p is number => p !== null);
       const lastIn = [...lots.values()].flatMap((l) => l.links.map((k) => k.inDate)).sort().pop() ?? null;
       const closed = outLots.length > 0 && [...lots.values()].every((l) => l.figures.status !== 'AT_GALVANISER') && !!lastIn && daysBetween(lastIn, t) > recon.jwWaitDays;
-      const pid = [...lots.values()][0]?.partyId ?? (await vendorId(g.party));
-      const rate = await rateOn(pid, g.date);
+      const pid = [...lots.values()][0]?.partyId ?? (await vendorId(g.party, g.gstin));
+      const contract = await rateOn(pid, g.date);
+      const cm = contract === null ? galvRateOf(pid, g.party, g.process, g.date) : null;
+      const rate = contract ?? cm?.rate ?? null;
       const ded = galvDeductions({ blackSentKg: outLots.length ? blackSent : blackRet, blackReturnedKg: blackRet, galvReceivedKg: galvRec, normPct: pcts.length ? Math.max(...pcts) : null, lossPct, lotsClosed: closed }, rate, shortRate);
       const recv = galvBasisQty(basis, { blackReturnedKg: blackRet, galvReceivedKg: galvRec });
       const m = matchJobBill({ receivedQty: Math.round(recv * 1000) / 1000, sentQty: outLots.length ? blackSent : null, billedQty: base.billedKg, billedAmount: base.billedAmount, contractRate: rate, deductions: ded, tol });
       if (!pcts.length && lots.size) m.notes.push('Contract zinc % not set on the lot / Costing Master – pick-up not checked');
+      if (cm) m.notes.push(`Rate from Costing Master GALV_RATE ${cm.subject} (no vendor rate contract)`);
+      if (rate === null) m.notes.push(pid ? 'No rate: no vendor rate contract and no Costing Master GALV_RATE for this galvaniser' : 'Galvaniser not found in the vendor master – link the Tally name on Accounts → Party names');
       if (!lots.size) m.notes.push(refs.length ? `Challan(s) ${refs.join(', ')} not found among galvanising challans` : 'No challan no. on the Tally bill');
       rows.push({ ...base, kind: 'GALV', matchedChallans: [...lots.values()].map((l) => l.challanNo), sentQty: outLots.length ? Math.round(blackSent * 1000) / 1000 : null, receivedQty: Math.round(recv * 1000) / 1000, basis: basis === 'BLACK' ? 'black kg returned' : 'galvanised kg received', contractRate: rate, expectedAmount: m.expectedAmount, billRate: m.billRate, deductions: m.deductions, debitNote: m.debitNote, status: m.status, label: BILL_MATCH_LABEL[m.status], notes: m.notes });
     } else {
@@ -152,11 +192,12 @@ export async function billMatchView(filter: { status?: string | null; kind?: str
             rejected += l.qtyRejected;
           }
         }
-      const pid = chs[0]?.partyId ?? (await vendorId(g.party));
+      const pid = chs[0]?.partyId ?? (await vendorId(g.party, g.gstin));
       const rate = await rateOn(pid, g.date);
       const ded: Deduction[] = rejected ? [{ code: 'REJECTED', label: 'Pieces failed the check on return', kg: null, amount: null, note: `${rejected} pc(s) rejected – not payable` }] : [];
       const m = matchJobBill({ receivedQty: Math.round(backKg * 1000) / 1000, sentQty: Math.round(sentKg * 1000) / 1000, billedQty: base.billedKg, billedAmount: base.billedAmount, contractRate: rate, deductions: ded, tol });
       if (!chs.length) m.notes.push(refs.length ? `Challan(s) ${refs.join(', ')} not found among job-work challans` : 'No challan no. on the Tally bill');
+      if (!pid) m.notes.push('Job worker not found in the vendor master – link the Tally name on Accounts → Party names');
       rows.push({ ...base, kind: 'JOBWORK', matchedChallans: related.map((c) => c.challanNo), sentQty: Math.round(sentKg * 1000) / 1000, receivedQty: Math.round(backKg * 1000) / 1000, basis: 'kg returned OK', contractRate: rate, expectedAmount: m.expectedAmount, billRate: m.billRate, deductions: m.deductions, debitNote: m.debitNote, status: m.status, label: BILL_MATCH_LABEL[m.status], notes: m.notes });
     }
   }

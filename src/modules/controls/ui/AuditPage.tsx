@@ -2,7 +2,7 @@ import { isAdminRole } from '@/lib/auth/session';
 import { backdatedEntries, listLocks, listMakerChecker, listSyncAlerts, loggedTables, recordTimeline, searchChangeLog } from '../server/audit';
 import { MAKER_CHECKER_KINDS, MAKER_CHECKER_LABEL, MAKER_CHECKER_TARGETS, TIMELINE_KINDS } from '@/lib/controls/audit';
 import { ackSyncAlertAction, lockRecordAction, proposeChangeAction, requestUnlockAction, withdrawChangeAction } from '@/app/actions/controls';
-import { Back, Badge, btn, btnOutline, Card, field, Flash, fmtDt, PageHead, Tabs, td, th } from './kit';
+import { Back, Badge, btn, btnOutline, Card, field, Flash, fmtDt, PageHead, td, th } from './kit';
 
 export interface AuditParams {
   view?: string;
@@ -75,7 +75,8 @@ export async function AuditPage({ role, p }: { role: string; p: AuditParams }) {
         maker-checker for rates, vendor bank / GST, payment plan, credit limits and price overrides, back-dated entries and app / Tally sync failures (spec 7D).
       </PageHead>
       <Flash msg={p.msg} err={p.err} />
-      <Tabs base="/admin/audit" current={view} tabs={TABS} />
+      {/* Tabs = left-panel sub-items (Admin > Audit trail, Puja 06-12-2026). */}
+      <h2 className="text-sm font-semibold text-slate-800">{TABS.find((t) => t.key === view)?.label}</h2>
       {view === 'log' && <LogView p={p} />}
       {view === 'timeline' && <TimelineView p={p} here={here} isAdmin={isAdmin} />}
       {view === 'locks' && <LocksView here={here} isAdmin={isAdmin} />}

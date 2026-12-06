@@ -165,11 +165,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
       </div>
 
       <nav className="flex flex-wrap gap-2 text-xs">
-        {TABS.map(([k, l]) => (
-          <Link key={k} href={`${BASE}?tab=${k}`} className={`rounded-md border px-3 py-1 ${k === tab ? 'border-slate-800 bg-slate-800 text-white' : 'border-slate-200 text-slate-700 hover:border-slate-400'}`}>
-            {l}
-          </Link>
-        ))}
+        <h2 className="text-sm font-semibold text-slate-900">{TABS.find(([k]) => k === tab)?.[1]}</h2>
         <span className="flex-1" />
         <Link href="/home/approvals" className="rounded-md border border-slate-200 px-3 py-1 text-slate-700">Approval queue ↗</Link>
       </nav>

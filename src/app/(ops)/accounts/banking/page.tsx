@@ -55,7 +55,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
   const unmatched = lines.filter((l) => l.status === 'UNMATCHED');
   return (
     <div className="flex flex-col gap-4">
-      <AccountsHeader title="Banking" sub="Bank position, limits and loans, BG / PBG / LC / BOE / discounting register with expiry alerts, bank charges allocated to orders, bank reconciliation. No account numbers are stored – use short names." active={BACK} msg={msg} />
+      <AccountsHeader tally title="Banking" sub="Bank position, limits and loans, BG / PBG / LC / BOE / discounting register with expiry alerts, bank charges allocated to orders, bank reconciliation. No account numbers are stored – use short names." active={BACK} msg={msg} />
 
       <Section title={`Bank position – total ${lakh(pos.total)} · limit headroom ${lakh(pos.headroom)}`}>
         <Tbl head={['Account', 'Bank', 'Kind', 'Balance', 'As of', 'Limit', 'Drawn', 'Used', 'Headroom', 'Interest %', 'EMI', 'Limit renewal', '']} empty={pos.rows.length ? false : 'No bank accounts yet – add one below.'}>

@@ -1,4 +1,5 @@
 import 'server-only';
+import { steelReconView } from '@/modules/finance/server/steelRecon';
 import { cache } from 'react';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
@@ -114,6 +115,9 @@ export const gapRegister = cache(async () => {
     for (const a of f.r.appOnly) if (!a.waiting) items.push({ check, checkLabel: label, key: GK.flowApp(a.key), date: a.date || null, party: a.party, ref: a.label, text: `In execution, not in Tally${qty(a.kg)}`, amount: amt(a.kg), href: href(table) });
     for (const p of f.r.pairs) if (p.status === 'SHORT' || p.status === 'OVER') items.push({ check, checkLabel: label, key: GK.flowDiff(p.tally.key), date: p.tally.date || null, party: p.tally.party, ref: p.tally.label, text: `${f.def.unit ?? 'Figure'} differs ${p.diffPct}%`, amount: f.def.unit === '₹' && p.tallyKg !== null && p.appKg !== null ? p.tallyKg - p.appKg : null, href: href(table) });
   }
+  // Steel stock Tally vs factory gap lines (Puja 06-12-2026).
+  const steel = await steelReconView().catch(() => null);
+  if (steel) for (const l of steel.lines) items.push({ check: 'steel', checkLabel: 'Steel stock (Tally ↔ factory)', key: `${l.kind}|${l.doc}`, date: l.date, party: l.party, ref: l.doc, text: `${l.letter}. ${l.label} – ${l.kg} kg (owner ${l.owner}). ${l.note}`, amount: l.valueRs, href: href('steel') });
   if (stock?.loaded) for (const r of stock.rows) if (r.status !== 'OK') items.push({ check: 'tl_stock', checkLabel: 'Steel stock (Tally ↔ store)', key: GK.stock(r.sectionKey), date: stock.asOn, party: null, ref: r.sectionKey, text: `${r.status === 'TALLY_ONLY' ? 'In Tally, not in store' : r.status === 'APP_ONLY' ? 'In store, not in Tally' : 'kg differs'} (Tally ${r.tallyKg ?? '–'} / store ${r.appKg ?? '–'} kg)`, amount: null, href: href('tl_stock') });
   if (wh?.loaded) for (const r of wh.rows) items.push({ check: 'wronghead', checkLabel: 'Wrong head', key: GK.wronghead(r), date: r.date, party: r.party, ref: r.voucherNo, text: `${r.label}: ${r.item ?? r.ledger ?? ''}`, amount: r.amount, href: href('wronghead') });
   else notLoaded.push('Wrong head (Tally purchases)');

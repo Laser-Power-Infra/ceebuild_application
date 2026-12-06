@@ -2,6 +2,39 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-06 – Steel stock: Tally (book) vs factory with gap lines; stock at job workers; fit-to-window view
+
+- **Why (Puja 06-12-2026):** Management Review "Steel stock now" / "Steel bought" must use Tally as the book figure and show the difference from the factory as gaps; "validate and show line by line gaps against each purchase at factory level not accounted in Tally – all vendors are already paid so why stock should not be in books"; billed vs actual can differ (billed in pcs instead of sets) – review the mapping; stock at job workers as a tab under Factory > Stock; view fit to the window with an option to expand.
+- **Rules (`src/lib/finance/steelRecon.ts`, tests `tests/steelRecon.test.ts`):** Tally stock (T13 last date, RM steel items) vs factory stock (uncut bars free + on orders + offcuts + our steel with galvanisers / outside job workers), split into gap lines with qty, value, doc no., owner and links:
+  - a. purchase entry pending in Tally – every factory receipt matched to a Tally purchase voucher by invoice no., else same party (party map) + kg within the recon tolerance within the PO wait days; unmatched receipts are listed one by one and say "Vendor PAID in Tally against this invoice … purchase not booked" when a Tally payment (T19) exists against the invoice (owner Accounts);
+  - b. Tally purchase with no factory receipt, or an item / party name that does not map (owner Stores + Accounts);
+  - c. consumption not booked – factory cut kg per month vs Tally stock journal (T14) (owner Accounts);
+  - d. dispatch / sales not matched – app invoice kg vs Tally sales qty (owner Billing). Invoices billed in PCS / SET / NOS are listed for the kg-per-set mapping review and never counted as a kg difference;
+  - e. scrap sold on one side only (factory scrap sales vs Tally T15);
+  - f. unexplained = what is left; escalated to Puja above `acc_settings.STEEL_GAP_ESCALATE_PCT` (2 %, seeded by migration 20261207210000).
+  - No "–": without Tally stock it says "Tally stock not loaded – last data up to <date>".
+- **Screens:** Management Review – the two steel tiles are replaced by the panel (Tally / factory / difference / bought Tally vs received factory, a–f summary, largest 30 lines). Accounts → Tally entries & gaps → "Steel stock – Tally vs factory" (all lines with age / "Fixed in Tally" tick; also in the gap register and monthly gap mail). Links to one Tally voucher open read-only for billing / accounts roles (the Tally data page itself stays Admin only).
+- **Stock at job workers (`/factory/job-worker-stock`, Factory > Stock):** per galvaniser black sent / returned / GI received / black due / zinc due; per outside job worker section / length pcs sent − returned (kg where the challan has weight). No money.
+- **Fit to window (`src/components/hub/FitView.tsx`):** wide tables in the right panel are scaled down (not below 60 %) to fit the window – no sideways scroll; "⤢ Expand view" in the header shows full size with scrolling; the choice is kept per browser.
+- **How to test:** /finance/review → steel panel; /accounts/tally?t=steel → lines with links; /factory/job-worker-stock; narrow the browser on a wide table page → table shrinks; Expand view → scrollbar.
+- **Server:** migration 20261207210000 (after a DB backup) adds the setting; until then 2 % is used.
+
+## 2026-12-06 – No tab bars inside pages: every page tab is a left-panel sub-item; Tally data line; bill check linked to the masters
+
+- **Why (Puja 06-12-2026):** "Remove all in-page tab bars … each tab becomes a sub-item in the left panel, nested under its head"; "Remove Tally figures from the Accounts menu … Admin > Data imports, Admin only"; "On every Accounts page that uses Tally data, show one small line under the title"; "why is the galvanisers bill / job workers bill not mapped with the master?"
+- **Left panel (`src/lib/ui/hubNav.ts` PAGE_TABS, `src/components/hub/HubShell.tsx`):**
+  - Page tabs are sub-items nested under their menu item, each with its own URL. Clicking the head opens the first sub-item; the head stays expanded (›) and the open sub-item is highlighted. Long lists have small sub-headings (Accounts: Payables & receivables / Bank & cash / Statutory / Other; Growth: Pipeline / Marketing / Pricing & settings). Every link still appears once.
+  - Moved in: Accounts (Dashboard … Settings, LC / BG tabs one level deeper), Billing registers (`/billing?reg=`), Dispatch and Quality registers (`/execution?reg=`), Sales pipeline (Growth pages), RM inward, Rework, Stores (remaining tabs under 4 · Others), Traceability, Physical stock check, RM purchase plan extras (`?x=`), costing Audit log / Master dropdowns (Admin only), Admin > Audit trail and Ask Ceebuild admin.
+  - Tab rows removed from the pages (Accounts header, Accounts dashboard links, LC / BG, Finance header, Growth header, Satya tabs – only the order filter chip stays, stores-kit tabs, Audit, Ask Ceebuild admin, Execution / Billing registers, Purchase extras, costing page, Factory entry rows). The page shows the open tab's name as a small heading instead. The costing page now follows `?tab=` on every navigation.
+  - Kept on purpose: one order's own tabs (order page, its billing / production tabs), status filters with counts (inspection lots, drawing validation, part approval, purchase desk) and the PO intake upload / mail switch.
+  - **Phones:** the left panel is a menu drawer (☰ top left) with the same nesting; the old bottom bar is gone.
+- **Tally figures → Admin > Data imports:** Tally data (imports) and Tally coverage are Admin / Management only and no longer in the Accounts menu.
+- **Tally data line:** "Tally data: 01-Apr-2026 to 30-Nov-2026 · last updated 05-Dec-2026 6:10 PM" under the title of every Accounts / finance page that uses Tally (period = loaded voucher dates, last import = last non-dry-run `tl_load_run`). Amber when the last import is older than `acc_settings.TALLY_STALE_DAYS` (7, seeded by migration 20261207210000).
+- **Bill check (`/accounts/bill-match`) linked to the masters:** vendor = the Tally party map (Accounts), else the same GSTIN on the party master, else name / alias. A galvaniser without a vendor rate contract is checked at the Costing Master GALV_RATE (galvaniser | class) of the bill date, noted on the line. Contractor bills (vendor type FAB / LOADING contractor) are a separate "Contractor" group matched to the app's contractor bill by bill no. (else nearest date ≤ 31 days) instead of showing "No challan no.".
+- **Party-name map (step 4, in progress):** table `tally_party_map` (migration 20261207210000), auto-link rules in `src/lib/finance/partyMap.ts`, server in `src/modules/accounts/server/partyMap.ts`. The Accounts page to confirm unclear names is not built yet.
+- **How to test:** open Accounts → the Accounts item expands; click Budget – highlighted, head stays open, URL /accounts/budget. LC / BG → its tabs nest below. Dispatch → Galvanising (`/execution?reg=galv`). Phone width: ☰ opens the drawer. Accounts login: no Tally figures item; /finance/tally says Admin only. Each Accounts page shows the Tally data line (amber if the last import is > 7 days old). Tests: `tests/pageTabs.test.ts`.
+- **Server:** apply migration 20261207210000_tally_party_map after a DB backup (table + TALLY_STALE_DAYS setting).
+
 ## 2026-12-06 – Left panel: Accounts = accounts pages only; Order under Office, Dispatch under Factory; Open items to Management
 
 What changed (Puja 06-12-2026), in `src/lib/ui/hub.ts` and `hubNav.ts`:
