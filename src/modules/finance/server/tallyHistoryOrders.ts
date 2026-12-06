@@ -101,12 +101,15 @@ export async function runTallyHistory(ctx: JobCtx): Promise<JobReport> {
 
   const rows = historyRows(TALLY_HISTORY_0612);
   const [orders, aliases, sales, links] = await Promise.all([
-    prisma.order.findMany({ select: { id: true, poNumber: true } }),
+    prisma.order.findMany({ select: { id: true, poNumber: true, poSource: true, cancelStatus: true } }),
     has[0]?.b ? prisma.$queryRaw<{ id: number; alias_key: string; alias: string; order_id: number; tl_sales_guid: string | null }[]>`SELECT id, alias_key, alias, order_id, tl_sales_guid FROM order_ref_aliases` : Promise.resolve([]),
     prisma.tlSales.findMany({ where: { orderRef: { not: null } }, select: { id: true, guid: true, voucherNo: true, voucherDate: true, partyName: true, partyGstin: true, orderRef: true, itemName: true, qty: true, uom: true, taxableValue: true } }),
     prisma.tlOrderLink.findMany({ where: { tlTable: 'tl_sales' }, select: { tlRowId: true, orderId: true, linkedByName: true } }),
   ]);
   const poById = new Map(orders.map((o) => [o.id, o.poNumber]));
+  const orderById = new Map(orders.map((o) => [o.id, o]));
+  // An order of the sheet already made from Tally (Create order from Tally) but not tagged: tagged now (fix list 1).
+  const retag: { orderId: number; po: string; row: (typeof rows)[number]; lastDate: string }[] = [];
   const orderByKey = new Map(orders.map((o) => [poKeyOf(o.poNumber), o.id]));
 
   // Vouchers by Tally ref key (the whole ref, or one of its keys – "PO NO-PF25Y-00267" = PF25Y00267).
@@ -155,8 +158,15 @@ export async function runTallyHistory(ctx: JobCtx): Promise<JobReport> {
 
   for (const p of plans) {
     const vs = vouchersOfKey(p.row.key);
+    if (p.kind === 'OWN_SO') {
+      skipped.push({ ref: p.row.ref, why: "Ceebuild's own Tally SO no. (CB-SO/…), not a client PO – no order made; its vouchers link to the client PO (other ref / saved ref / the order's Tally SO no.) or go to Fix", vouchers: vs.length });
+      continue;
+    }
     if (p.kind !== 'CREATE') {
       skipped.push({ ref: p.row.ref, why: p.kind === 'DUP_ORDER' ? `PO no. is already app order ${p.po}` : p.kind === 'DUP_SHEET' ? `Same PO as ${p.sameAs} (earlier in the sheet) – its vouchers go to that order` : `Ref already saved on order ${p.po}`, vouchers: vs.length });
+      const ex = p.kind === 'DUP_ORDER' ? orderById.get(p.orderId) : null;
+      if (ex && ex.poSource === 'TALLY' && !ex.cancelStatus && !retag.some((t) => t.orderId === ex.id))
+        retag.push({ orderId: ex.id, po: ex.poNumber, row: p.row, lastDate: vs.map((v) => v.date).sort().at(-1) ?? new Date().toISOString().slice(0, 10) });
       if (p.kind === 'DUP_ORDER' || p.kind === 'ALIAS_ON_ORDER')
         for (const v of vs) {
           const cur = linkedOrder(v.guid);
@@ -193,7 +203,7 @@ export async function runTallyHistory(ctx: JobCtx): Promise<JobReport> {
       const cur = linkedOrder(v.guid);
       if (cur && !unlinks.some((u) => u.guid === v.guid)) relinks.push({ guid: v.guid, voucherNo: v.voucherNo, date: v.date, ref: v.orderRef, fromPo: poById.get(cur) ?? `#${cur}`, toRef: p.row.ref, toOrderId: null });
     }
-    created.push({ po: p.row.ref, party, state: state ?? 'STATE MISSING', poDate: p.row.poDate ?? dates[0], poDateSource: p.row.poDate ? 'sheet' : 'first Tally invoice (PO date not known)', project: p.row.project, tallySoNo: p.row.tallySoNo, mcNo: p.row.mcNo, mcDate: p.row.mcDate, vouchers: vs.length, taxable, kg: Math.round(kg), lines: lines.length, status: p.row.status, poCopyPending: p.row.poCopyPending ? 'yes' : '' });
+    created.push({ po: p.row.ref, party, state: state ?? 'STATE MISSING', poDate: p.row.poDate ?? dates[0], poDateSource: p.row.poDate ? 'sheet' : 'first Tally invoice (PO date not known)', project: p.row.project, tallySoNo: p.row.tallySoNo, mcNo: p.row.mcNo, mcDate: p.row.mcDate, vouchers: vs.length, taxable, kg: kg > 0 ? Math.round(kg) : '– (no kg in Tally)', units: [...new Set(lines.map((l) => l.uom ?? '–'))].join(', '), lines: lines.length, status: p.row.status, poCopyPending: p.row.poCopyPending ? 'yes' : '' });
   }
 
   // ---- 3. apply
@@ -215,7 +225,11 @@ export async function runTallyHistory(ctx: JobCtx): Promise<JobReport> {
       const r = c.plan.row;
       const id = await prisma.$transaction(
         async (tx) => {
-          const { id } = await createOrderInTx(tx, { docketId, poNumber: r.ref, poDate: c.poDate, client: c.party, remarks: `${HISTORY_LABEL}: made from Tally sales ${c.vs.map((v) => v.voucherNo).join(', ')}`.slice(0, 1000), poSource: 'TALLY' }, u);
+          const { id } = await createOrderInTx(
+            tx,
+            { docketId, poNumber: r.ref, poDate: c.poDate, client: c.party, remarks: `${HISTORY_LABEL}: made from Tally sales ${c.vs.map((v) => v.voucherNo).join(', ')}`.slice(0, 1000), poSource: 'TALLY', tallyLines: c.lines.map((l) => ({ item: l.item, uom: l.uom, qty: l.qty, rate: l.rate })) },
+            u,
+          );
           await tx.order.update({ where: { id }, data: { state: c.state, project: r.project, basicValue: c.taxable } });
           if (c.lines.length) await tx.orderPoLine.createMany({ data: c.lines.map((l, i) => ({ orderId: id, lineNo: i + 1, description: l.item.slice(0, 500), unit: l.uom, qty: l.qty, unitRate: l.rate, lineValue: l.value })) });
           await tagSupplyHistory(tx, id, { ref: r.ref, lastDate: c.lastDate, status: r.status, note: r.note, poCopyPending: r.poCopyPending, poDateSource: c.poDateSource, tallySoNo: r.tallySoNo, mcNo: r.mcNo, mcDate: r.mcDate }, runUser!.name);
@@ -226,6 +240,10 @@ export async function runTallyHistory(ctx: JobCtx): Promise<JobReport> {
       newIdByKey.set(r.key, id);
       made++;
     }
+    for (const t of retag)
+      await prisma.$transaction((tx) =>
+        tagSupplyHistory(tx, t.orderId, { ref: t.row.ref, lastDate: t.lastDate, status: t.row.status, note: t.row.note, poCopyPending: t.row.poCopyPending, poDateSource: t.row.poDate ? 'Puja sheet 06-12-2026' : 'as typed on Create order from Tally', tallySoNo: t.row.tallySoNo, mcNo: t.row.mcNo, mcDate: t.row.mcDate }, runUser!.name),
+      );
     const pairs = [
       ...toCreate.flatMap((c) => c.vs.map((v) => ({ guid: v.guid, orderId: newIdByKey.get(c.plan.row.key)! }))),
       ...relinks.filter((x) => x.toOrderId).map((x) => ({ guid: x.guid, orderId: x.toOrderId! })),
@@ -247,6 +265,7 @@ export async function runTallyHistory(ctx: JobCtx): Promise<JobReport> {
       { item: 'Mode', value: apply ? 'APPLIED' : 'DRY RUN – nothing written' },
       { item: 'Sheet rows (Tally order refs)', value: rows.length },
       { item: apply ? 'Orders created' : 'Orders to create', value: apply ? made : toCreate.length },
+      { item: apply ? 'Orders made from Tally earlier, tagged supply history' : 'Orders made from Tally earlier, to tag supply history', value: retag.length },
       { item: 'Skipped (already an order / same PO / ref on an order / no voucher)', value: skipped.length },
       { item: 'Wrong links to unlink', value: unlinks.length },
       { item: 'Refs to remove from UA25Y-00005 / AJ26Y-00002', value: aliasDrops.length },
@@ -265,6 +284,7 @@ export async function runTallyHistory(ctx: JobCtx): Promise<JobReport> {
     'Gap check': gaps ? gaps.summary.byCheck.map((c) => ({ check: c.label, open: c.open, escalated: c.escalated, fixedInTally: c.marked, rs: c.rs })) : [],
     Created: created,
     Skipped: skipped,
+    'Tagged supply history': retag.map((t) => ({ po: t.po, ref: t.row.ref, lastInvoice: t.lastDate })),
     'Wrong links': unlinks.map((x) => ({ voucher: x.voucherNo, date: x.date, tallyRef: x.ref, wronglyOn: x.fromPo })),
     'Refs removed': aliasDrops.map((a) => ({ ref: a.alias, fromOrder: a.po })),
     Relinked: relinks.map((x) => ({ voucher: x.voucherNo, date: x.date, tallyRef: x.ref, from: x.fromPo ?? '(not linked)', to: x.toRef })),

@@ -159,7 +159,7 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
     flags.push({
       key: 'history',
       tone: 'amber',
-      text: `Supply history (from Tally) – old PO made from the Tally sales${order.supplyHistory ? ` of ref ${order.supplyHistory.ref}` : ''}; not in live pending orders or delivery risk${order.supplyHistory?.tallySoNo ? ` · Tally SO ${order.supplyHistory.tallySoNo}` : ''}${order.supplyHistory?.mcNo ? ` · MC ${order.supplyHistory.mcNo}${order.supplyHistory.mcDate ? ` dt ${order.supplyHistory.mcDate}` : ''}` : ''}${order.supplyHistory?.poDateSource ? ` · PO date: ${order.supplyHistory.poDateSource}` : ''}`,
+      text: `Supply history (from Tally) – old PO made from the Tally sales${order.supplyHistory ? ` of ref ${order.supplyHistory.ref}` : ''}; fully supplied and closed (Tally invoices count as dispatched, no balance); not in live pending orders or delivery risk${order.supplyHistory?.tallySoNo ? ` · Tally SO ${order.supplyHistory.tallySoNo}` : ''}${order.supplyHistory?.mcNo ? ` · MC ${order.supplyHistory.mcNo}${order.supplyHistory.mcDate ? ` dt ${order.supplyHistory.mcDate}` : ''}` : ''}${order.supplyHistory?.poDateSource ? ` · PO date: ${order.supplyHistory.poDateSource}` : ''}`,
     });
   else if (order.cancelStatus)
     flags.push({

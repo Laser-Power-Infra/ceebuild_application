@@ -33,7 +33,7 @@ import { pendingOrders } from '@/modules/cockpit/server/pending';
 import { reconSettings } from './reconcile';
 import { matchContext, tallyHref } from './tally';
 import { sameParty } from '@/lib/stores/tallyIncoming';
-import { HISTORY_DOCKET_LABEL } from '@/lib/finance/tallyHistory';
+import { HISTORY_DOCKET_LABEL, clientRefOf, defaultTallyDocket, hasOwnSoRef, isOwnSoOnly } from '@/lib/finance/tallyHistory';
 
 // Tally sales <-> app order mapping (Puja 06-12-2026).
 //   * Every Tally sales voucher (T01, from 01-04-2025) is MAPPED (a link made by hand, or the finance module's own
@@ -125,6 +125,11 @@ export async function salesMapDataFresh() {
     .findMany({ where: { source: ALIAS_FLAG_SOURCE, refTable: 'order_ref_aliases' }, orderBy: { id: 'asc' }, select: { refId: true, status: true } })
     .catch(() => []);
   const aliasStatus = new Map(aliasDecisions.map((d) => [d.refId, d.status]));
+  // Our Tally SO no. of a supply-history order (Puja's sheet): a voucher quoting only "CB-SO/…" links to that client PO.
+  const histSo = await prisma.$queryRaw<{ order_id: number; tally_so_no: string }[]>`
+    SELECT order_id, tally_so_no FROM order_supply_history WHERE nullif(btrim(tally_so_no), '') IS NOT NULL`.catch(() => []);
+  const soBy = new Map<number, string[]>();
+  for (const h of histSo) soBy.set(Number(h.order_id), [...(soBy.get(Number(h.order_id)) ?? []), ...h.tally_so_no.split(/[;,]+/).map((x) => x.trim()).filter(Boolean)]);
   const aliasIdByKey = new Map((aliases ?? []).map((a) => [a.alias_key, Number(a.id)]));
   const confirmedAlias = new Set((aliases ?? []).filter((a) => aliasStatus.get(Number(a.id)) === 'APPROVED').map((a) => a.alias_key));
   const migrated = aliases !== null && noOrders !== null;
@@ -150,7 +155,7 @@ export async function salesMapDataFresh() {
   });
   const smOrders: SmOrder[] = olite.map((o) => {
     const lg = lgBy.get(o.id) ?? [];
-    return { id: o.id, po: o.po, refs: lg.flatMap((l) => [l.po_no, l.tally_so_no, ...String(l.po_spellings ?? '').split(/[|;\n]+/)]).filter((x): x is string => !!x && !!x.trim()), parties: o.parties, items: o.items, open: o.open, state: o.state, poDate: o.poDate };
+    return { id: o.id, po: o.po, refs: [...lg.flatMap((l) => [l.po_no, l.tally_so_no, ...String(l.po_spellings ?? '').split(/[|;\n]+/)]), ...(soBy.get(o.id) ?? [])].filter((x): x is string => !!x && !!x.trim()), parties: o.parties, items: o.items, open: o.open, state: o.state, poDate: o.poDate };
   });
   const orderById = new Map(olite.map((o) => [o.id, o]));
   const docs: SmDoc[] = [
@@ -532,6 +537,11 @@ export interface TallyOrderDraft {
   vouchers: { guid: string; voucherNo: string | null; date: string; kg: number | null; amount: number }[];
   lines: { item: string; qty: number; uom: string | null; rate: number | null; value: number }[];
   dockets: { id: number; label: string }[];
+  /** Docket the form opens with (fix list 2): the party's docket made on or before the PO date, else "No offer – supply history". */
+  defaultDocketId: number | null;
+  historyDocketId: number | null;
+  /** The Tally ref is only our own SO no. (CB-SO/…): the client PO no. must be typed (fix list 4). */
+  ownSoRef: string | null;
   states: string[];
 }
 
@@ -540,7 +550,9 @@ export interface TallyOrderDraft {
 export async function tallyOrderDraft(guid: string): Promise<TallyOrderDraft> {
   const { d, r } = await pendingRow(guid);
   if (!r.party) throw new UserError('The Tally sale has no party.');
-  const ref = r.match.createRef ?? r.orderRef ?? '';
+  // Our own Tally SO no. is never the PO no. of the order (fix list 4): the client's part of the ref, else typed.
+  const ownSoRef = isOwnSoOnly(r.orderRef) ? (r.orderRef ?? '').trim() : null;
+  const ref = ownSoRef ? '' : (r.match.createRef ?? (hasOwnSoRef(r.orderRef) ? clientRefOf(r.orderRef) : r.orderRef) ?? '');
   const key = normRef(r.orderRef);
   const same = d.rows.filter((x) => x.state === 'PENDING' && x.party && sameParty(x.party, r.party) && (key ? normRef(x.orderRef) === key : x.key === r.key));
   const ids = same.flatMap((x) => x.ids.map((i) => BigInt(i)));
@@ -558,17 +570,23 @@ export async function tallyOrderDraft(guid: string): Promise<TallyOrderDraft> {
   const { historyDocketId } = await import('@/modules/finance/server/tallyHistoryOrders');
   const hist = await historyDocketId(true);
   const states = [...new Set(d.orders.filter((o) => o.parties.some((p) => sameParty(p, r.party))).map((o) => o.state).filter((x): x is string => !!x))];
+  const poDate = same.map((x) => x.date).sort()[0] ?? r.date;
+  const partyDockets = dockets.filter((k) => sameParty(k.partyName, r.party) && k.id !== hist);
+  const dmy = (s: string) => s.split('-').reverse().join('-');
   return {
     guid,
     poNumber: ref,
-    poDate: same.map((x) => x.date).sort()[0] ?? r.date,
+    poDate,
     party: r.party,
     vouchers: same.map((x) => ({ guid: x.key, voucherNo: x.voucherNo, date: x.date, kg: x.kg, amount: x.amount })).sort((a, b) => a.date.localeCompare(b.date)),
     lines: [...by.values()].map((l) => ({ ...l, qty: Math.round(l.qty * 1000) / 1000, value: Math.round(l.value * 100) / 100, rate: l.qty ? Math.round((l.value / l.qty) * 100) / 100 : null })),
     dockets: [
-      ...dockets.filter((k) => sameParty(k.partyName, r.party)).map((k) => ({ id: k.id, label: `${k.docketNoQtnNo ?? `#${k.id}`} · ${k.partyName ?? ''} · ${k.createdAt.toISOString().slice(0, 10)}` })),
       ...(hist ? [{ id: hist, label: HISTORY_DOCKET_LABEL }] : []),
+      ...partyDockets.map((k) => ({ id: k.id, label: `${k.docketNoQtnNo ?? `#${k.id}`} · ${k.partyName ?? ''} · ${dmy(k.createdAt.toISOString().slice(0, 10))}` })),
     ],
+    defaultDocketId: defaultTallyDocket(partyDockets.map((k) => ({ id: k.id, date: k.createdAt.toISOString().slice(0, 10) })), hist, poDate),
+    historyDocketId: hist,
+    ownSoRef,
     states,
   };
 }
@@ -579,6 +597,8 @@ export async function createOrderFromTally(f: { guid: string; poNumber: string; 
   // "PO NO-PF25Y-00267" is booked as PF25Y-00267 (Puja 06-12-2026).
   const poNumber = (await import('@/lib/orders/poNumber')).stripPoLabel(f.poNumber);
   if (!poNumber) throw new UserError('Give the PO no.');
+  // Our own Tally SO no. is never an order's PO no. (fix list 4).
+  if (hasOwnSoRef(poNumber)) throw new UserError(`"${poNumber}" is Ceebuild's own Tally SO no., not the client's PO no. – type the client PO no. (or link the invoice to the client PO on Fix).`);
   if (!f.state.trim()) throw new UserError('State is mandatory on every PO.');
   const { historyDocketId, tagSupplyHistory } = await import('@/modules/finance/server/tallyHistoryOrders');
   const history = f.docketId === (await historyDocketId(false));
@@ -586,7 +606,12 @@ export async function createOrderFromTally(f: { guid: string; poNumber: string; 
   const { createOrderInTx } = await import('@/modules/orders/server/mutations');
   const id = await prisma.$transaction(
     async (tx) => {
-      const { id } = await createOrderInTx(tx, { docketId: f.docketId, poNumber, poDate: f.poDate, client: draft.party, remarks: `Created from Tally sales ${draft.vouchers.map((v) => v.voucherNo).join(', ')} – confirmed by ${user.name}`, poSource: 'TALLY' }, user);
+      // Order lines = the Tally lines, unit and qty as billed (Nos / Mtr / Set kept – fix list 5).
+      const { id } = await createOrderInTx(
+        tx,
+        { docketId: f.docketId, poNumber, poDate: f.poDate, client: draft.party, remarks: `Created from Tally sales ${draft.vouchers.map((v) => v.voucherNo).join(', ')} – confirmed by ${user.name}`, poSource: 'TALLY', tallyLines: draft.lines.map((l) => ({ item: l.item, uom: l.uom, qty: l.qty, rate: l.rate })) },
+        user,
+      );
       await tx.order.update({ where: { id }, data: { state: f.state.trim() } });
       if (history) await tagSupplyHistory(tx, id, { ref: poNumber, lastDate: draft.vouchers.map((v) => v.date).sort().at(-1) ?? f.poDate, status: 'Created from Tally (no offer)', note: null, poCopyPending: true, poDateSource: 'typed on Create order from Tally', tallySoNo: null, mcNo: null, mcDate: null }, user.name);
       if (draft.lines.length)

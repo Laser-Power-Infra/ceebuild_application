@@ -28,7 +28,19 @@ export async function createOrder(input: NewOrderInput, user: AuthUser) {
  * The order + quotation snapshot + quotation BOM, inside the caller's transaction. Shared by the
  * typed form (createOrder) and the PO-copy intake (M15), which adds the PO fields afterwards.
  */
-export async function createOrderInTx(tx: Prisma.TransactionClient, input: NewOrderInput & { poSource?: string }, user: AuthUser) {
+export async function createOrderInTx(
+  tx: Prisma.TransactionClient,
+  input: NewOrderInput & {
+    poSource?: string;
+    /**
+     * Order made from Tally sales (Puja 06-12-2026, fix list 5): the order lines are the Tally lines (item, unit, qty,
+     * rate as billed – Nos / Mtr / Set kept, never turned into kg) instead of the docket's quotation snapshot, and no
+     * quotation BOM is copied (the goods are already supplied).
+     */
+    tallyLines?: { item: string; uom: string | null; qty: number; rate: number | null }[];
+  },
+  user: AuthUser,
+) {
   // Puja 06-12-2026: a leading "PO NO-" label is dropped ("PO NO-PF25Y-00267" = PF25Y-00267).
   const { stripPoLabel, poNoKey, poNoKeySql } = await import('@/lib/orders/poNumber');
   const poNumber = stripPoLabel(input.poNumber);
@@ -45,7 +57,8 @@ export async function createOrderInTx(tx: Prisma.TransactionClient, input: NewOr
       if (same.length) throw new UserError(`PO ${poNumber} already has an order (${same[0].po_number}, #${same[0].id}).`);
     }
 
-    const items = docket.docketNoQtnNo
+    const fromTally = !!input.tallyLines;
+    const items = docket.docketNoQtnNo && !fromTally
       ? await tx.itemTable.findMany({ where: { docketNoQtnNo: { equals: normalizeDocketNo(docket.docketNoQtnNo), mode: 'insensitive' } }, orderBy: { id: 'asc' } })
       : [];
 
@@ -61,15 +74,17 @@ export async function createOrderInTx(tx: Prisma.TransactionClient, input: NewOr
         createdById: user.id,
         createdByName: user.name,
         lines: {
-          create: items.map((i) => ({
-            sourceItemId: i.id,
-            itemName: i.itemNameParty,
-            ourItemName: i.ourItemName,
-            uom: i.uom,
-            qty: i.qty,
-            price: i.price,
-            weightPerPiece: i.weightPerPiece,
-          })),
+          create: fromTally
+            ? input.tallyLines!.map((l) => ({ itemName: l.item.slice(0, 500), uom: l.uom, qty: String(l.qty), price: l.rate == null ? null : String(l.rate) }))
+            : items.map((i) => ({
+                sourceItemId: i.id,
+                itemName: i.itemNameParty,
+                ourItemName: i.ourItemName,
+                uom: i.uom,
+                qty: i.qty,
+                price: i.price,
+                weightPerPiece: i.weightPerPiece,
+              })),
         },
       },
     });
@@ -80,10 +95,11 @@ export async function createOrderInTx(tx: Prisma.TransactionClient, input: NewOr
         recordId: order.id,
         fieldName: 'ALL_FIELDS',
         oldValue: 'NONE (New Record)',
-        newValue: JSON.stringify({ docketId: docket.id, docketNo: docket.docketNoQtnNo, poNumber, poDate: input.poDate, client: order.client, lines: items.length }),
+        newValue: JSON.stringify({ docketId: docket.id, docketNo: docket.docketNoQtnNo, poNumber, poDate: input.poDate, client: order.client, lines: fromTally ? input.tallyLines!.length : items.length, linesFrom: fromTally ? 'Tally sales' : 'docket quotation' }),
         ...auditUser(user),
       },
     });
+    if (fromTally) return { id: order.id, quotationBom: null };
     // M14: the BOM the quotation was costed on becomes the order's first BOM (draft, re-checked).
     const bom = await copyQuotationBomToOrder(tx, order.id, items.map((i) => i.id), user);
     return { id: order.id, quotationBom: bom };

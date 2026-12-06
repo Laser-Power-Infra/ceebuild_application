@@ -42,7 +42,8 @@ export default async function Page({ params, searchParams }: { params: Promise<{
             expected,
             quotedMt: order.quotedMt,
             // Puja 06-12-2026: executed = Tally invoices mapped to the order; app dispatch entries = material out only
-            dispatchedMt: executed ? executed.kg / 1000 : order.dispatchedMt,
+            // Supply history (made from Tally): fully supplied, never a balance (fix list 1).
+            dispatchedMt: order.cancelStatus === 'SUPPLY_HISTORY' ? Math.max(order.dispatchedMt ?? 0, executed ? executed.kg / 1000 : 0) : executed ? executed.kg / 1000 : order.dispatchedMt,
             executed: executed ? { label: executed.label, invoices: executed.invoices, value: money ? executed.value : null, outMt: executed.outKg / 1000 } : null,
             contractValue: money ? order.contractValue : null,
             billed: profit?.billed.value ?? null,

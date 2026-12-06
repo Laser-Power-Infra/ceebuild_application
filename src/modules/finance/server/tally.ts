@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { normRef, purchaseHead, refMatches, weightedAvgRate, type PurchaseHead } from '@/lib/finance/profit';
 import { orderRefKeys } from '@/lib/finance/salesOrderMatch';
+import { poNoKey } from '@/lib/orders/poNumber';
 import type { DrillItem } from '../types';
 
 // Tally rows matched to orders (finance module). Everything is read once per request and matched in
@@ -68,7 +69,9 @@ export async function matchContext() {
   const poOrder = (ref: string | null | undefined): number | null => {
     const n = normRef(ref);
     if (!n) return null;
-    const exact = orders.find((o) => normRef(o.poNumber) === n);
+    // "PO NO-PF25Y-00267" = PF25Y-00267: the PO label is not part of the number (poNoKey, Puja 06-12-2026).
+    const pk = poNoKey(ref);
+    const exact = orders.find((o) => normRef(o.poNumber) === n) ?? (pk ? orders.find((o) => poNoKey(o.poNumber) === pk) : undefined);
     if (exact) return exact.id;
     for (const k of orderRefKeys(ref)) {
       const a = aliasOrder.get(k);

@@ -81,7 +81,7 @@ export async function dormantOrders(days: number): Promise<{ days: number; rows:
     return [];
   });
 
-  const CLOSED = new Set(['Closed', 'Billed', 'Dispatched', 'Cancelled', 'Short-closed', 'Superseded']);
+  const CLOSED = new Set(['Closed', 'Billed', 'Dispatched', 'Cancelled', 'Short-closed', 'Superseded', 'Supply history (from Tally)']);
   const rows: DormantRow[] = [];
   for (const o of app) {
     if (CLOSED.has(o.status)) continue;

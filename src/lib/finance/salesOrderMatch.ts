@@ -21,6 +21,7 @@
 import { normRef } from './profit';
 import { billCore, normDocNo } from './docMatch';
 import { sameParty } from '../stores/tallyIncoming';
+import { clientRefOf, hasOwnSoRef, isOwnSoOnly } from './tallyHistory';
 
 export type SmRule = 'ALIAS' | 'ORDER_REF' | 'INVOICE_NO' | 'DISPATCH_REF' | 'PARTY_QTY_DATE' | 'REF_SIBLING' | 'PARTY_ITEM';
 export const SM_RULE_LABEL: Record<SmRule, string> = {
@@ -85,6 +86,8 @@ export interface SmResult {
   candidates: SmCandidate[];
   /** No order has the Tally ref exactly: offer "Create order <ref>" (e.g. OZ26826-001 when only -003 exists). */
   createRef?: string | null;
+  /** The Tally order ref is only our own SO no. (CB-SO/…): never an order of that name; link to the client PO. */
+  ownSo?: boolean;
   /** Refs saved on the wrong order – not followed, flagged for Admin. */
   aliasFlags?: AliasFlag[];
 }
@@ -225,10 +228,34 @@ export function matchSalesVoucher(v: SmVoucher, orders: SmOrder[], docs: SmDoc[]
     // 2 the PO no. / Tally SO no. of the order
     const r2 = result('ORDER_REF', refIds, (id) => `Tally order ref "${v.orderRef}" = PO ${byId.get(id)?.po}`);
     if (r2) return { ...r2, ...flags };
+    // Our own Tally SO no. only ("CB-SO/34/2025-26", fix list 4): never an order named after it – the voucher is
+    // treated as one without a client ref (rules 3-5 below), else Fix.
+    if (isOwnSoOnly(v.orderRef)) return withOwnSo(matchNoRef(v, docs, byId, partyOk, one, result, s), v.orderRef, flags);
     // No order with this ref: create it from Tally – never a guess by party / items / kg / another suffix.
-    const vp = refParts(v.orderRef);
-    return { kind: 'NONE', orderId: null, rule: null, why: `No app order with PO no. "${v.orderRef}" – create it from Tally`, candidates: [], createRef: vp?.ref ?? (String(v.orderRef).trim() || null), ...flags };
+    // A ref with our SO no. and the client's PO ("PF25Y-00267 / CB-SO/5/2025-26"): the order is the client's PO.
+    const client = hasOwnSoRef(v.orderRef) ? clientRefOf(v.orderRef) : String(v.orderRef).trim();
+    const vp = refParts(client);
+    return { kind: 'NONE', orderId: null, rule: null, why: `No app order with PO no. "${client ?? v.orderRef}" – create it from Tally`, candidates: [], createRef: vp?.ref ?? (client || null), ...flags };
   }
+  return matchNoRef(v, docs, byId, partyOk, one, result, s);
+}
+
+/** A voucher whose only ref is our own Tally SO no.: the rules' result, marked (no "Create order <SO no.>"). */
+function withOwnSo(r: SmResult, ref: string | null, flags: { aliasFlags?: AliasFlag[] }): SmResult {
+  const why = `"${ref}" is Ceebuild's own Tally SO no., not the client PO – link to the client PO`;
+  return { ...r, ...flags, ownSo: true, createRef: null, why: r.kind === 'NONE' ? `${why} on Fix (no other ref, no saved ref)` : `${r.why} (${why})` };
+}
+
+/** Rules 3-5 for a voucher without a client order ref. */
+function matchNoRef(
+  v: SmVoucher,
+  docs: SmDoc[],
+  byId: Map<number, SmOrder>,
+  partyOk: (orderId: number) => boolean,
+  one: (ids: Iterable<number>) => number[],
+  result: (rule: SmRule, ids: number[], why: (id: number) => string) => SmResult | null,
+  s: SmSettings,
+): SmResult {
   // 3 invoice no.
   const invs = docs.filter((d) => d.kind === 'INVOICE');
   let invIds = one(invs.filter((d) => d.nos.some((n) => docNoMatch(n, v.voucherNo))).map((d) => d.orderId));

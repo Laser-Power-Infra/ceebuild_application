@@ -52,13 +52,24 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
       </Section>
       <Section title="Confirm">
         {!d.dockets.length && <p className="px-4 text-xs text-red-700">No docket (offer) of this party in the app – every order needs its offer. Enter the docket first.</p>}
+        {d.ownSoRef && (
+          <p className="px-4 text-xs text-red-700">
+            Tally ref “{d.ownSoRef}” is Ceebuild’s own SO no., not the client PO – type the client’s PO no. (or go back and link the invoice to the client PO on Fix).
+          </p>
+        )}
+        {d.historyDocketId != null && d.defaultDocketId === d.historyDocketId && (
+          <p className="px-4 text-xs text-slate-600">No docket of this party dated on or before the PO date ({dmy(d.poDate)}) – the order goes on “No offer – supply history (old PO)” and is closed as fully supplied.</p>
+        )}
+        {d.lines.length > 0 && d.vouchers.every((v) => v.kg == null) && (
+          <p className="px-4 text-xs text-slate-600">No kg in Tally – the order keeps the Tally units and qty ({[...new Set(d.lines.map((l) => l.uom ?? '–'))].join(', ')}).</p>
+        )}
         <AForm op="smap.create" back={BACK} canEdit={edit} className="flex flex-wrap items-end gap-2 px-4 pb-3">
           <Hidden name="key" value={k} />
           <F label="PO no." name="po" def={d.poNumber} w="w-48" required />
           <F label="PO date" name="poDate" type="date" def={d.poDate} w="w-36" required />
           <label className="flex flex-col text-[11px] text-slate-600">
             Docket (offer)
-            <select name="docket" required className="h-9 w-72 rounded-lg border border-slate-300 px-2 text-sm" defaultValue={d.dockets[0]?.id ?? ''}>
+            <select name="docket" required className="h-9 w-72 rounded-lg border border-slate-300 px-2 text-sm" defaultValue={d.defaultDocketId ?? d.dockets[0]?.id ?? ''}>
               {d.dockets.map((x) => (
                 <option key={x.id} value={x.id}>{x.label}</option>
               ))}

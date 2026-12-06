@@ -11,12 +11,35 @@ const sql = Prisma.sql;
 const MT_UOMS = sql`('MT','MTS','TON','TONS','TONNE','TONNES')`;
 const KG_UOMS = sql`('KG','KGS')`;
 
+/** Tally unit, letters only, upper case ("Kgs." -> KGS). */
+const TL_UOM = sql`upper(regexp_replace(coalesce(ts.uom, ''), '[^A-Za-z]', '', 'g'))`;
+/** Tally sales lines linked to order o (sales <-> order map, shares applied), credit notes left out. */
+const TL_LINKED = sql`FROM tl_order_links tl JOIN tl_sales ts ON ts.id = tl.tl_row_id
+  WHERE tl.tl_table = 'tl_sales' AND tl.order_id = o.id AND coalesce(ts.voucher_type, '') NOT ILIKE '%credit%'`;
+
 /**
  * Per-order figures, one lateral row per order. The order's BOM is its latest upload.
  * Status is derived from what exists, so it can never go stale.
+ *
+ * Supplied (disp_wt) = the higher of the app dispatch entries and the Tally sales invoices mapped to the order
+ * (+ app dispatches before the first Tally sales voucher) – Puja 06-12-2026, fix list 1: Tally invoices count as
+ * dispatched. A supply-history order (made from Tally, cancel_status SUPPLY_HISTORY) is fully supplied: never a
+ * balance. app_disp_wt = the app dispatch entries alone; tally_kg / tally_n = mapped Tally kg / lines;
+ * tally_cover = the Tally invoices cover every PO line qty in its own unit (Nos / Mtr / Set orders have no kg).
  */
 export const ORDER_STATS = sql`LEFT JOIN LATERAL (
-  SELECT
+  SELECT x.*,
+    nullif(CASE WHEN o.cancel_status = 'SUPPLY_HISTORY'
+        THEN greatest(coalesce(x.app_disp_wt, 0), coalesce(x.tally_kg, 0) + coalesce(x.pre_disp_wt, 0), coalesce(nullif(x.bom_wt, 0), x.quoted_mt * 1000, 0))
+        ELSE greatest(coalesce(x.app_disp_wt, 0), coalesce(x.tally_kg, 0) + coalesce(x.pre_disp_wt, 0)) END, 0) AS disp_wt
+  FROM (SELECT
+    t.kg AS tally_kg, t.n AS tally_n,
+    (t.n > 0 AND EXISTS (SELECT 1 FROM order_po_lines pl WHERE pl.order_id = o.id)
+      AND NOT EXISTS (SELECT 1 FROM (SELECT upper(regexp_replace(coalesce(pl.unit, ''), '[^A-Za-z]', '', 'g')) AS u, sum(pl.qty) AS q
+          FROM order_po_lines pl WHERE pl.order_id = o.id GROUP BY 1) p
+        WHERE p.q > coalesce((SELECT sum(tl.share * ts.qty) ${TL_LINKED} AND ${TL_UOM} = p.u), 0) + 0.001)) AS tally_cover,
+    (SELECT sum(d.wt_kg) FROM dispatches d WHERE d.order_id = o.id
+       AND d.dispatch_date < coalesce((SELECT min(voucher_date) FROM tl_sales), DATE '9999-12-31')) AS pre_disp_wt,
     (SELECT u.status FROM bom_uploads u WHERE u.order_id = o.id ORDER BY u.id DESC LIMIT 1) AS bom_status,
     (SELECT sum(p.total_wt_kg) FROM bom_pieces p
        WHERE p.upload_id = (SELECT max(u.id) FROM bom_uploads u WHERE u.order_id = o.id)) AS bom_wt,
@@ -38,7 +61,7 @@ export const ORDER_STATS = sql`LEFT JOIN LATERAL (
     EXISTS (SELECT 1 FROM galv_challans g WHERE g.order_id = o.id AND g.direction = 'IN') AS galv_in,
     EXISTS (SELECT 1 FROM inspections i WHERE i.order_id = o.id) AS inspected,
     EXISTS (SELECT 1 FROM dispatch_instructions x WHERE x.order_id = o.id) AS di_issued,
-    (SELECT sum(d.wt_kg) FROM dispatches d WHERE d.order_id = o.id) AS disp_wt,
+    (SELECT sum(d.wt_kg) FROM dispatches d WHERE d.order_id = o.id) AS app_disp_wt,
     (SELECT count(*) FROM dispatches d WHERE d.order_id = o.id) AS disp_count,
     (SELECT count(*) FROM dispatches d WHERE d.order_id = o.id
        AND NOT EXISTS (SELECT 1 FROM invoices iv WHERE iv.dispatch_id = d.id)) AS disp_unbilled,
@@ -47,12 +70,28 @@ export const ORDER_STATS = sql`LEFT JOIN LATERAL (
     (SELECT sum(iv.total_amount) FROM invoices iv WHERE iv.order_id = o.id) AS inv_total,
     (SELECT sum(c.amount) FROM collections c WHERE c.order_id = o.id) AS coll_total,
     (SELECT sum(c.retention) FROM collections c WHERE c.order_id = o.id) AS ret_held
+  FROM (SELECT sum(tl.share * CASE WHEN ${TL_UOM} IN ('KG', 'KGS', 'KILOGRAM', 'KILOGRAMS') THEN ts.qty
+                                  WHEN ${TL_UOM} IN ('MT', 'MTS', 'TON', 'TONS', 'TONNE', 'TONNES') THEN ts.qty * 1000 END) AS kg,
+          count(*)::int AS n
+        ${TL_LINKED}) t
+  ) x
 ) s ON TRUE`;
 
-/** Every BOM kg dispatched. */
-const FULLY_DISPATCHED = sql`(s.disp_count > 0 AND coalesce(s.bom_wt, 0) > 0 AND s.disp_wt >= s.bom_wt)`;
-/** Fully dispatched and every dispatch billed (by invoice weight, or every dispatch linked to an invoice). */
-const FULLY_BILLED = sql`(${FULLY_DISPATCHED} AND s.inv_count > 0 AND (coalesce(s.inv_wt, 0) >= s.disp_wt OR s.disp_unbilled = 0))`;
+/**
+ * Every ordered kg supplied (app dispatches or Tally invoices, see ORDER_STATS): BOM weight, else the PO / quoted MT;
+ * or the mapped Tally invoices cover every PO line in its own unit (Nos / Mtr / Set).
+ */
+const FULLY_DISPATCHED = sql`((s.disp_count > 0 OR s.tally_n > 0) AND (
+  (coalesce(s.bom_wt, 0) > 0 AND s.disp_wt >= s.bom_wt)
+  OR (coalesce(s.bom_wt, 0) = 0 AND coalesce(s.quoted_mt, 0) > 0 AND s.disp_wt >= s.quoted_mt * 1000 - 0.001)
+  OR coalesce(s.tally_cover, false)))`;
+/**
+ * Fully dispatched and every dispatch billed: app invoices (by weight, or every dispatch linked to an invoice), or the
+ * Tally invoices mapped to the order cover what went out.
+ */
+const FULLY_BILLED = sql`(${FULLY_DISPATCHED} AND (
+  (s.inv_count > 0 AND (coalesce(s.inv_wt, 0) >= coalesce(s.app_disp_wt, 0) OR s.disp_unbilled = 0))
+  OR (s.tally_n > 0 AND (coalesce(s.tally_cover, false) OR coalesce(s.tally_kg, 0) + coalesce(s.pre_disp_wt, 0) >= coalesce(s.app_disp_wt, 0)))))`;
 
 const REWORK_STATUS_SQL = Prisma.raw(
   `(SELECT CASE rw.status ${Object.entries(REWORK_ORDER_STATUS)
@@ -73,7 +112,7 @@ export const STATUS_SQL = sql`(CASE
   WHEN ${FULLY_BILLED} AND coalesce(s.coll_total, 0) >= s.inv_total THEN 'Closed'
   WHEN ${FULLY_BILLED} THEN 'Billed'
   WHEN ${FULLY_DISPATCHED} THEN 'Dispatched'
-  WHEN s.disp_count > 0 THEN 'Part dispatched'
+  WHEN s.disp_count > 0 OR s.tally_n > 0 THEN 'Part dispatched'
   WHEN s.di_issued THEN 'DI issued'
   WHEN s.inspected THEN 'Inspected'
   WHEN s.galv_in THEN 'Galvanised'

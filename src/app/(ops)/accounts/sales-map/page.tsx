@@ -136,7 +136,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                             )}
                             {(r.match.kind === 'NONE' || r.match.createRef) && r.party && (
                               <Link href={`${BACK}/create?k=${encodeURIComponent(r.key)}`} className={`${btn} border-blue-600 text-blue-700`}>
-                                Create order {r.match.createRef ?? r.orderRef ?? ''} from Tally
+                                {r.match.ownSo ? 'Create order from Tally (type the client PO no.)' : `Create order ${r.match.createRef ?? r.orderRef ?? ''} from Tally`}
                               </Link>
                             )}
                             <details>
