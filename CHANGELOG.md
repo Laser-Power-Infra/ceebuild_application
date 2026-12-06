@@ -94,6 +94,21 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 ### PO no. booked without the "PO NO-" label (Puja 06-12-2026)
 - **What changed:** "PO NO-PF25Y-00267" (also "P.O. No.:", "PO Number", "PO #") is now saved as PF25Y-00267 when an order is booked. This applies to PO intake confirm, a PO no. edited on the order, new orders, and Create order from Tally. The duplicate check compares the numbers without the label, so both spellings land on one order and never create a second one. A bare "PO-1234" is kept as written. Code: `src/lib/orders/poNumber.ts`.
 - **Test:** confirm a PO whose number reads "PO NO-PF25Y-00267" while PF25Y-00267 is already an order. It is refused as a duplicate of that order. Booked fresh, it is saved as PF25Y-00267 (`tests/poNumberLabel.test.ts`).
+### Menus for every role except Factory; left panel hide / show; Rule book statuses (Puja 06-12-2026)
+- **Every role:** starts with Today / My tasks. No section heading is repeated over a screen of the same name, and Sales no longer has a "Sales" heading nested inside it.
+- **Accounts:**
+  - The Accounts button opens the Accounts dashboard. The rest is grouped as Billing · Collections · Payments & bank · Tally checks.
+  - "Sales not mapped" is renamed "Tally sales ↔ orders".
+  - Order cost mapping and Inter-company moved to Management; Accounts settings moved to Admin.
+- **QC:** "Lot sampling / stage inspection" (`/factory/qc`) is at the top. The NCR, instruments and calibration registers are lower down.
+- **Management:** about 10 review items; everything else is under a collapsible "More (view only)". Management can still open every page.
+- **Admin:** the ADMIN block holds Settings, Masters and Data imports, plus "Open items · data pending" and the Rule book.
+- **Left panel:** "« Hide panel" at the top of the panel and a "»" tab on the window edge to reopen it (desktop only, remembered).
+- **Rule book (`/rules`):** every rule was checked against the code and now notes where it is built, or "Pending – …". Rules R110–R154 were added. Counts: Done 90, Partly 55, Not done 10.
+- **How to test:**
+  - Use Admin's role buttons to view each role's menu.
+  - Open `/rules`.
+  - On desktop, click « and », then reload: the panel should stay as you left it.
 ## Indent job: no new draft when the BOM is already fully dispatched (Puja 06-12-2026)
 - **What the job checks now:** before the indent job makes a draft indent, it compares the current BOM weight with what the order has already dispatched.
 - **Dispatched weight:** the highest of app dispatches, the legacy dispatch register and the Tally sales linked to the order. These are the same sources as Pending orders.
