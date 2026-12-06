@@ -211,6 +211,16 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 - **How to test:**
   1. Stop PostgreSQL for a minute and open the login page: "database is restarting" shows, and it signs in again once PostgreSQL is back.
   2. Open `/api/health?db=1`.
+### Mill TC reading runs in the background (Puja 06-12-2026)
+- **New scheduler job `tc-read`**, hourly at :20:
+  - A mill TC attached directly on a receipt first gets a TC record.
+  - Then every uploaded TC file not read yet, new or old, is read once: one cached AI call per file hash, 40 files per run.
+  - It saves heat no., grade, C, Mn, S, P, Si, CE, yield, UTS and elongation per heat. The values wait for Admin confirmation on Mill TCs.
+  - A file that fails 3 times is skipped (logged in edit_logs).
+  - With AI reading off in Stores settings, nothing is read.
+- **Inspection › Chemical / Mechanical:** the old button becomes "Read now (Admin – also runs by itself every hour)".
+- **Migration:** 20261211190000_tc_read_job (registers the job).
+- **How to test:** apply the migration, wait for the next :20 run (or run `tc-read` from the scheduler), then open Mill TCs: read files show their heats and values.
 ## Indent job: no new draft when the BOM is already fully dispatched (Puja 06-12-2026)
 - **What the job checks now:** before the indent job makes a draft indent, it compares the current BOM weight with what the order has already dispatched.
 - **Dispatched weight:** the highest of app dispatches, the legacy dispatch register and the Tally sales linked to the order. These are the same sources as Pending orders.

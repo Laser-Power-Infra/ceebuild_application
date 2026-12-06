@@ -39,6 +39,12 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   'cash-alert': async () => (await import('@/modules/accounts/server/cashflow')).cashAlert(),
   // Puja 06-12-2026 ("backend pr configure kro ki wo auto search krk update kr ske"): no laptop connection – the server
   // finds missing PO copies in the mailbox and re-runs the job-work bill legacy match by itself.
+  // Puja 06-12-2026: mill TC OCR runs by itself (not on an Admin press) – new and old uploads, once per file.
+  'tc-read': async () => {
+    const { N8N_USER } = await import('@/lib/n8n');
+    const u = { ...N8N_USER, username: 'scheduler', name: BY };
+    return (await import('@/modules/qa/server/labLots')).readPendingTcs(u);
+  },
   'po-copy-finder': async () => (await import('@/modules/orders/server/poCopyFinder')).runPoCopyFinder(),
   'jw-bill-legacy': async () => {
     const { N8N_USER } = await import('@/lib/n8n');

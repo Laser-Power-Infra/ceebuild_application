@@ -279,9 +279,37 @@ export async function itcLabFeed(orderId: number): Promise<{ rows: { kind: TestK
  * grade, section, chemical, mechanical per heat, linked to the receipt). One cached AI call per file (same file =
  * no second call). The result waits for Admin confirmation (Approve on the TC screen; corrections allowed there).
  */
-export async function readAllTcs(user: AuthUser, limit = 40): Promise<{ read: number; failed: string[]; left: number }> {
+export async function readAllTcs(user: AuthUser, limit = 40): Promise<{ read: number; failed: string[]; left: number; added: number; skipped: number }> {
   if (!isAdminRole(user.role)) throw new UserError('Only an Admin can run the TC reading.');
-  const docs = await prisma.rmTcDoc.findMany({ where: { active: true, fileKey: { not: null }, aiExtract: { equals: Prisma.DbNull } }, select: { id: true, fileName: true }, orderBy: { id: 'asc' } });
+  return readPendingTcs(user, limit);
+}
+
+/** A TC file whose AI read failed this many times is not tried again by the background job (Admin can still press Read). */
+export const TC_READ_MAX_FAILS = 3;
+
+/**
+ * Background TC reading (Puja 06-12-2026: "the batch should run in the background, not on admin request"):
+ * scheduler job `tc-read` (hourly) – (1) a mill TC attached on a receipt (rm_receipts.mill_tc_key) without a TC record
+ * gets one, so it is read too; (2) every active TC file not read yet is read once (one cached AI call per file hash, the
+ * same file is never read twice), `limit` per run; results wait for Admin confirmation on Mill TCs. A file that failed
+ * TC_READ_MAX_FAILS times is skipped (logged in edit_logs); AI reading off in Stores settings = nothing is read.
+ */
+export async function readPendingTcs(user: AuthUser, limit = 40): Promise<{ read: number; failed: string[]; left: number; added: number; skipped: number }> {
+  // (1) receipt-level mill TCs without a TC record
+  const loose = await prisma.$queryRaw<{ id: number; key: string; name: string | null; make: string | null }[]>(Prisma.sql`
+    SELECT r.id, r.mill_tc_key AS key, r.mill_tc_name AS name, r.mill_tc_make AS make FROM rm_receipts r
+    WHERE r.mill_tc_key IS NOT NULL AND NOT EXISTS (SELECT 1 FROM rm_tc_docs d WHERE d.receipt_id = r.id AND d.file_key = r.mill_tc_key)`);
+  let added = 0;
+  for (const r of loose) {
+    const doc = await prisma.rmTcDoc.create({ data: { receiptId: r.id, fileKey: r.key, fileName: r.name ?? r.key.split('/').pop() ?? 'mill-tc', mill: r.make, header: { source: 'receipt mill TC' }, createdByName: user.name } });
+    await prisma.editLog.create({ data: { tableName: 'rm_tc_docs', recordId: doc.id, fieldName: 'ALL_FIELDS', oldValue: null, newValue: `TC record for the mill TC attached on receipt #${r.id} (background TC reading)`, ...auditUser(user) } });
+    added++;
+  }
+  // (2) read every active TC not read yet, skipping files that failed too often
+  const fails = await prisma.editLog.groupBy({ by: ['recordId'], where: { tableName: 'rm_tc_docs', fieldName: 'ai_read_failed' }, _count: { _all: true } });
+  const tooMany = new Set(fails.filter((f) => f._count._all >= TC_READ_MAX_FAILS).map((f) => f.recordId));
+  const all = await prisma.rmTcDoc.findMany({ where: { active: true, fileKey: { not: null }, aiExtract: { equals: Prisma.DbNull } }, select: { id: true, fileName: true }, orderBy: { id: 'asc' } });
+  const docs = all.filter((d) => !tooMany.has(d.id));
   const { readTcWithAi } = await import('@/modules/stores/server/inward');
   let read = 0;
   const failed: string[] = [];
@@ -290,10 +318,14 @@ export async function readAllTcs(user: AuthUser, limit = 40): Promise<{ read: nu
       await readTcWithAi(d.id, user);
       read++;
     } catch (e) {
-      failed.push(`${d.fileName ?? `#${d.id}`}: ${(e as Error).message}`);
+      const msg = (e as Error).message;
+      failed.push(`${d.fileName ?? `#${d.id}`}: ${msg}`);
+      // AI off / not set up is not the file's fault – stop, nothing counted against the files
+      if (/AI reading of TCs is off|AI is not set up/i.test(msg)) break;
+      await prisma.editLog.create({ data: { tableName: 'rm_tc_docs', recordId: d.id, fieldName: 'ai_read_failed', oldValue: null, newValue: msg.slice(0, 500), ...auditUser(user) } });
     }
   }
-  return { read, failed, left: Math.max(0, docs.length - limit) };
+  return { read, failed, left: Math.max(0, docs.length - limit), added, skipped: all.length - docs.length };
 }
 
 /** Admin: set whether the order's QAP accepts the mill TC (No = in-house / NABL tests required). */

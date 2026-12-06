@@ -201,7 +201,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
             <Msg msg={sp.msg} />
             <form action={readAllTcsForm} className="flex flex-wrap items-center gap-2" style={{ marginBottom: 8 }}>
               <input type="hidden" name="_back" value={q({})} />
-              <button className="h-8 rounded border border-slate-300 bg-white px-3 text-xs font-semibold">{tr(lang, 'Read uploaded mill TCs (OCR, Admin)', 'मिल TC पढ़ें (OCR)')}</button>
+              <button className="h-8 rounded border border-slate-300 bg-white px-3 text-xs font-semibold">{tr(lang, 'Read now (Admin – also runs by itself every hour)', 'अभी पढ़ें (हर घंटे अपने आप)')}</button>
               <Link className="lnk small" href="/quality/tc">{tr(lang, 'Confirm / correct OCR values on Mill TCs', 'मिल TC पर पुष्टि करें')} →</Link>
             </form>
             {!tests.setUp && <p className="small" style={{ color: 'var(--bad)' }}>{tr(lang, 'Lab tests are not set up on the server yet (migration 20261205120000_lab_tests) – lots are shown, saving works after the update.', 'सर्वर पर अभी चालू नहीं।')}</p>}
