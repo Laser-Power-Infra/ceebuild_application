@@ -2,6 +2,22 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-06 – Accounts daily mailer (one combined mail a day)
+
+- **What changed.** One combined accounts mail a day (Puja 06-12-2026: "material received at factory – arrange to collect bills and book to accounts, on email daily until booked; once a day club all emails related to accounts"). The mail lists each item with how many days it is pending (red after 7 days):
+  1. **Material received at the factory, bill not booked in Tally**, e.g. an Aanchal receipt. It carries the "vendor paid in Tally" note when one exists.
+  2. **App entries not in Tally**, per step: POs, job-work challans / bills, dispatches, e-way bills, invoices, collections.
+  3. **Billing differences** above the limit.
+  4. **Collection reminders** due.
+  5. **LC / BG actions.**
+  6. **Cash-flow alert.**
+- **How an item drops out.** The list is rebuilt from the data every day, so an item leaves the mail by itself once it is booked / entered.
+- **Server.**
+  - n8n endpoint `/api/n8n/accounts-daily`, GET / POST with x-api-key. It returns `{ to, cc, subject, html, text, sections, send, wouldSend }`. It is read only; n8n sends the mail.
+  - Migration `20261208160000_accounts_daily_mail` adds the acc_settings `ACCOUNTS_DAILY_MAIL_TO`, `ACCOUNTS_DAILY_MAIL_CC` and `ACCOUNTS_DAILY_AUTO_SEND`. Auto-send is 0 = off by default, which means "would send" only, nothing mailed.
+- **To do on n8n.** Schedule one daily run of this endpoint and stop the separate accounts mails, so accounts get one combined mail.
+- **How to test.** Call the endpoint: the Aanchal receipt that is not in Tally is in section 1 with its days pending; once it is booked and Tally is loaded again it is gone the next day.
+
 ## 2026-12-06 – Generic Tally steel items: size per voucher (step 2)
 
 - **What changed.** Every Tally purchase of a generic steel item ("MS FLAT", "MS Angle" …) gets its size per voucher:
