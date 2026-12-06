@@ -91,6 +91,16 @@ export async function cancelOrderAction(id: unknown, form: FormData) {
   }, { roles: ADMIN_ROLES });
 }
 
+/** Upload the client's PO copy on the order (supply-history orders: "PO copy pending – upload gradually"). */
+export async function uploadPoCopyAction(id: unknown, form: FormData) {
+  return write(async (user) => {
+    const f = form.get('file');
+    const file = f instanceof File && f.size > 0 ? { name: f.name, type: f.type, buffer: Buffer.from(await f.arrayBuffer()) } : null;
+    const { uploadPoCopy } = await import('@/modules/orders/server/poCopyUpload');
+    return uploadPoCopy(toId(id, 'order'), file, user);
+  });
+}
+
 export async function reopenOrderAction(id: unknown, why: unknown) {
   return write((user) => reopenOrder(toId(id, 'order'), String(why ?? ''), user), { roles: ADMIN_ROLES });
 }

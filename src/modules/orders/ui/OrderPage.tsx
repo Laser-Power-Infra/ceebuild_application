@@ -13,7 +13,7 @@ import { Button } from '@/components/ui/button';
 import { FormError } from '@/components/Modal';
 import { opsActions, type OrderTab } from '@/lib/opsSlice';
 import { useAppDispatch, useAppSelector } from '@/lib/store';
-import { deleteOrderAction, getOrderAction, orderSectionCountsAction } from '@/app/actions/orders';
+import { deleteOrderAction, getOrderAction, orderSectionCountsAction, uploadPoCopyAction } from '@/app/actions/orders';
 import { BomTab } from '@/modules/bom/ui/BomTab';
 import { DrawingCapturePanel } from '@/modules/drawingCapture/ui/DrawingCapturePanel';
 import { QapTab } from '@/modules/qap/ui/QapTab';
@@ -155,7 +155,13 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
   const groupsShown = ORDER_GROUPS.filter((g) => tabs.some((t) => groupOf(t) === g.key));
   // Red flags, all at the top.
   const flags: { key: string; text: string; tone: 'red' | 'amber'; onClick?: () => void }[] = [];
-  if (order.cancelStatus)
+  if (order.cancelStatus === 'SUPPLY_HISTORY')
+    flags.push({
+      key: 'history',
+      tone: 'amber',
+      text: `Supply history (from Tally) – old PO made from the Tally sales${order.supplyHistory ? ` of ref ${order.supplyHistory.ref}` : ''}; not in live pending orders or delivery risk${order.supplyHistory?.tallySoNo ? ` · Tally SO ${order.supplyHistory.tallySoNo}` : ''}${order.supplyHistory?.mcNo ? ` · MC ${order.supplyHistory.mcNo}${order.supplyHistory.mcDate ? ` dt ${order.supplyHistory.mcDate}` : ''}` : ''}${order.supplyHistory?.poDateSource ? ` · PO date: ${order.supplyHistory.poDateSource}` : ''}`,
+    });
+  else if (order.cancelStatus)
     flags.push({
       key: 'cancel',
       tone: 'red',
@@ -209,8 +215,9 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
           <p className="text-xs text-slate-500">
             PO date {dmy(order.poDate)}
             {!order.poCopy && !rework && canViewOrderTab(role, 'po') && (
-              <span className="ml-1 rounded bg-amber-100 px-1.5 font-semibold text-amber-800">PO copy not attached</span>
+              <span className="ml-1 rounded bg-amber-100 px-1.5 font-semibold text-amber-800">{order.supplyHistory?.poCopyPending ? 'PO copy pending – upload gradually' : 'PO copy not attached'}</span>
             )}
+            {!order.poCopy && !rework && canViewOrderTab(role, 'po') && <PoCopyUpload orderId={order.id} onDone={reloadOrder} />}
             {' · '}docket {order.docketNo ?? '–'}
             {order.utility ? ` · ${order.utility}` : ''} · created by {order.createdByName ?? '–'}
             {order.remarks ? ` · ${order.remarks}` : ''}
@@ -479,5 +486,34 @@ function QuotationLines({ order }: { order: OrderDetail }) {
               </button>
             )}
           </div>
+  );
+}
+
+/** Upload slot for the client PO copy (Puja 06-12-2026: "PO copy pending – upload gradually"). */
+function PoCopyUpload({ orderId, onDone }: { orderId: number; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  return (
+    <label className="ml-1 cursor-pointer rounded border border-slate-300 px-1.5 font-semibold text-sky-700 hover:bg-slate-50">
+      {busy ? 'Uploading…' : 'Upload PO copy'}
+      <input
+        type="file"
+        accept=".pdf,image/*"
+        className="hidden"
+        disabled={busy}
+        onChange={async (e) => {
+          const f = e.target.files?.[0];
+          if (!f) return;
+          setBusy(true);
+          const fd = new FormData();
+          fd.set('file', f);
+          const r = await uploadPoCopyAction(orderId, fd);
+          setBusy(false);
+          setMsg(r.success ? '' : r.error);
+          if (r.success) onDone();
+        }}
+      />
+      {msg && <span className="ml-1 text-rose-700">{msg}</span>}
+    </label>
   );
 }

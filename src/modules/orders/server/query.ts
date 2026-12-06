@@ -65,6 +65,7 @@ export const STATUS_SQL = sql`(CASE
   WHEN o.cancel_status = 'SUPERSEDED' THEN 'Superseded'
   WHEN o.cancel_status = 'CANCELLED' THEN 'Cancelled'
   WHEN o.cancel_status = 'SHORT_CLOSED' THEN 'Short-closed'
+  WHEN o.cancel_status = 'SUPPLY_HISTORY' THEN 'Supply history (from Tally)'
   -- Rework order (Puja 30-11): its own status until production / inspection / dispatch data exists,
   -- or once it is typed closed / cancelled.
   WHEN o.order_type = 'REWORK' AND (EXISTS (SELECT 1 FROM rework_orders rw WHERE rw.order_id = o.id AND rw.status IN ('CLOSED', 'CANCELLED'))
@@ -210,11 +211,13 @@ export interface OrderDetail {
   reworks: { orderId: number; poNumber: string }[];
   /** Latest client PO copy on file (file name + date it was attached); null = none. Hidden for roles without po.view. */
   poCopy: { fileName: string; attachedOn: string } | null;
+  /** Supply history (from Tally) details (Puja 06-12-2026); null = a normal order. */
+  supplyHistory: { ref: string; status: string | null; poCopyPending: boolean; tallySoNo: string | null; mcNo: string | null; mcDate: string | null; poDateSource: string | null } | null;
   lines:{ id: number; itemName: string | null; ourItemName: string | null; uom: string | null; qty: string | null; price: string | null; weightPerPiece: string | null }[];
 }
 
 export async function getOrder(id: number): Promise<OrderDetail | null> {
-  const rows = await prisma.$queryRaw<Omit<OrderDetail, 'lines' | 'reworks' | 'poCopy'>[]>(sql`SELECT o.id, o.docket_id AS "docketId",
+  const rows = await prisma.$queryRaw<Omit<OrderDetail, 'lines' | 'reworks' | 'poCopy' | 'supplyHistory'>[]>(sql`SELECT o.id, o.docket_id AS "docketId",
       coalesce(d.docket_no_qtn_no, o.docket_no) AS "docketNo", o.po_number AS "poNumber",
       to_char(o.po_date, 'YYYY-MM-DD') AS "poDate", ${CLIENT_SQL} AS client,
       d.utility, o.remarks, nullif(btrim(o.state), '') AS state, o.project, o.end_client AS "endClient", o.scheme,
@@ -248,7 +251,9 @@ export async function getOrder(id: number): Promise<OrderDetail | null> {
   const poCopy = po?.s3Key
     ? { fileName: po.fileName, attachedOn: new Date(po.createdAt.getTime() + 330 * 60_000).toISOString().slice(0, 10) /* IST */ }
     : null;
-  return { ...plain(rows)[0], lines, reworks: reworks.map((r) => ({ orderId: r.id, poNumber: r.poNumber })), poCopy };
+  const { supplyHistoryOf } = await import('@/modules/finance/server/tallyHistoryOrders');
+  const supplyHistory = await supplyHistoryOf(id);
+  return { ...plain(rows)[0], lines, reworks: reworks.map((r) => ({ orderId: r.id, poNumber: r.poNumber })), poCopy, supplyHistory };
 }
 
 /** Dockets for the "New order" picker: number or party contains `q`. */

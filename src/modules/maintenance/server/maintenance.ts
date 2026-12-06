@@ -11,6 +11,7 @@ import { runLegacyIndents } from './jobLegacyIndents';
 import { runSuppliedBackfill } from './jobBackfill';
 import { matchMaintFile } from '@/lib/maintenance/fileName';
 import { GALV_FILES, runGalvMasters } from './jobGalvMasters';
+import { runTallyHistory } from '@/modules/finance/server/tallyHistoryOrders';
 
 /**
  * Admin maintenance (Puja 06-12-2026: "maintenance page bana do"): pending DB migrations and the legacy data jobs run
@@ -27,6 +28,7 @@ export const JOBS = {
   LEGACY_INDENTS: { label: 'Old indents of closed contracts with a sale (LEGACY)', files: [] as string[], run: runLegacyIndents, tag: 'legacy-indents' },
   SUPPLIED_BACKFILL: { label: 'Supplied backfill (backward production entries, no scrap)', files: [] as string[], run: runSuppliedBackfill, tag: 'supplied-backfill' },
   GALV_MASTERS: { label: 'Galvanising masters – Solitare / Unique / DC Power / Sinha labour, zinc %, GI transport routes, UIC zinc rate (Satya 01-12-2026)', files: Object.values(GALV_FILES), run: runGalvMasters, tag: 'galv-masters' },
+  TALLY_HISTORY: { label: 'Tally sales ↔ orders: unlink wrong links, create supply-history orders per Tally order ref (Puja sheet 06-12-2026), re-run auto-link', files: [] as string[], run: runTallyHistory, tag: 'tally-history', backup: ['tl_order_links', 'order_ref_aliases'] },
 } as const;
 export type JobKey = keyof typeof JOBS;
 export const JOB_KEYS = Object.keys(JOBS) as JobKey[];
@@ -223,7 +225,10 @@ export async function startJob(job: JobKey, mode: 'DRY' | 'APPLY', user: AuthUse
       if (mode === 'APPLY') {
         await withPg(async (c) => {
           await c.query('UPDATE app_maintenance_runs SET run_user = $2 WHERE id = $1', [id, runUser!.name]);
-          for (const t of BACKUP_TABLES) {
+          const extra = ((def as { backup?: readonly string[] }).backup ?? []).filter((t) => /^[a-z_]+$/.test(t));
+          const present = (await c.query<{ t: string }>(`SELECT unnest($1::text[]) AS t`, [extra])).rows.map((x) => x.t);
+          const exists = present.length ? (await c.query<{ n: string }>(`SELECT relname AS n FROM pg_class WHERE relkind = 'r' AND relname = ANY($1)`, [present])).rows.map((x) => x.n) : [];
+          for (const t of [...BACKUP_TABLES, ...exists]) {
             const bk = `bk_maint${id}_${t}`;
             await c.query(`CREATE TABLE IF NOT EXISTS ${bk} AS SELECT * FROM ${t}`);
             backups.push(bk);
@@ -268,6 +273,31 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
       if (hasLink) {
         const ul = await c.query('UPDATE register_lines SET app_indent_line_id = NULL WHERE app_indent_line_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM rm_indent_lines l WHERE l.id = register_lines.app_indent_line_id)');
         done.push(`${ul.rowCount} register links cleared`);
+      }
+      // Supply-history orders (TALLY_HISTORY): orders made by the run go (their links / aliases / PO lines with them),
+      // the links and refs it removed or moved come back from the run's copy.
+      if (r.job === 'TALLY_HISTORY') {
+        const made = (await c.query<{ id: number }>('SELECT id FROM orders WHERE created_by_name = $1', [r.run_user])).rows.map((x) => x.id);
+        const bLinks = bk('tl_order_links');
+        const bAlias = bk('order_ref_aliases');
+        if (made.length) {
+          await c.query("DELETE FROM tl_order_links WHERE order_id = ANY($1)", [made]);
+          if (bAlias) await c.query('DELETE FROM order_ref_aliases WHERE order_id = ANY($1)', [made]);
+        }
+        if (bLinks) {
+          // Links of vouchers the run moved: back to the copy.
+          const moved = await c.query(`DELETE FROM tl_order_links l WHERE EXISTS (SELECT 1 FROM ${bLinks} b WHERE b.tl_table = l.tl_table AND b.tl_row_id = l.tl_row_id AND b.order_id <> l.order_id)`);
+          const back = await c.query(`INSERT INTO tl_order_links SELECT b.* FROM ${bLinks} b WHERE NOT EXISTS (SELECT 1 FROM tl_order_links l WHERE l.id = b.id) AND NOT EXISTS (SELECT 1 FROM tl_order_links l WHERE l.tl_table = b.tl_table AND l.tl_row_id = b.tl_row_id)`);
+          done.push(`${moved.rowCount} moved Tally links removed, ${back.rowCount} links restored from the copy`);
+        }
+        if (bAlias) {
+          const back = await c.query(`INSERT INTO order_ref_aliases SELECT b.* FROM ${bAlias} b WHERE NOT EXISTS (SELECT 1 FROM order_ref_aliases a WHERE a.id = b.id OR a.alias_key = b.alias_key)`);
+          done.push(`${back.rowCount} order refs restored`);
+        }
+        if (made.length) {
+          const del = await c.query('DELETE FROM orders WHERE id = ANY($1)', [made]);
+          done.push(`${del.rowCount} supply-history orders deleted`);
+        }
       }
       const bl = bk('register_lines');
       if (r.job === 'PBI' && bl) {

@@ -33,6 +33,7 @@ import { pendingOrders } from '@/modules/cockpit/server/pending';
 import { reconSettings } from './reconcile';
 import { matchContext, tallyHref } from './tally';
 import { sameParty } from '@/lib/stores/tallyIncoming';
+import { HISTORY_DOCKET_LABEL } from '@/lib/finance/tallyHistory';
 
 // Tally sales <-> app order mapping (Puja 06-12-2026).
 //   * Every Tally sales voucher (T01, from 01-04-2025) is MAPPED (a link made by hand, or the finance module's own
@@ -297,6 +298,23 @@ async function linkVoucherParts(r: SmRow, parts: { orderId: number; share: numbe
   return o;
 }
 
+/**
+ * Maintenance job TALLY_HISTORY (Puja 06-12-2026): link vouchers to orders by their Tally order ref (one fresh load,
+ * the ref saved as alias). A voucher linked elsewhere is moved (the old link is in edit_logs).
+ */
+export async function linkVouchersByRef(pairs: { guid: string; orderId: number }[], by: string, user: AuthUser): Promise<number> {
+  if (!pairs.length) return 0;
+  const d = await salesMapDataFresh();
+  let n = 0;
+  for (const p of pairs) {
+    const r = d.rows.find((x) => x.key === p.guid);
+    if (!r) continue;
+    await linkVoucher(r, p.orderId, by, user, true, d);
+    n++;
+  }
+  return n;
+}
+
 /** Undo: the voucher opens again (links, the aliases it saved and a no-order mark removed). */
 export async function unlinkVoucher(guid: string, user: AuthUser) {
   const { rows } = await salesMapData();
@@ -534,6 +552,9 @@ export async function tallyOrderDraft(guid: string): Promise<TallyOrderDraft> {
     by.set(k, c);
   }
   const dockets = await prisma.dockerPartyName.findMany({ select: { id: true, docketNoQtnNo: true, partyName: true, createdAt: true }, orderBy: { id: 'desc' }, take: 3000 });
+  // Old PO without an offer (Puja 06-12-2026): docket "No offer – supply history (old PO)", made on first use.
+  const { historyDocketId } = await import('@/modules/finance/server/tallyHistoryOrders');
+  const hist = await historyDocketId(true);
   const states = [...new Set(d.orders.filter((o) => o.parties.some((p) => sameParty(p, r.party))).map((o) => o.state).filter((x): x is string => !!x))];
   return {
     guid,
@@ -542,7 +563,10 @@ export async function tallyOrderDraft(guid: string): Promise<TallyOrderDraft> {
     party: r.party,
     vouchers: same.map((x) => ({ guid: x.key, voucherNo: x.voucherNo, date: x.date, kg: x.kg, amount: x.amount })).sort((a, b) => a.date.localeCompare(b.date)),
     lines: [...by.values()].map((l) => ({ ...l, qty: Math.round(l.qty * 1000) / 1000, value: Math.round(l.value * 100) / 100, rate: l.qty ? Math.round((l.value / l.qty) * 100) / 100 : null })),
-    dockets: dockets.filter((k) => sameParty(k.partyName, r.party)).map((k) => ({ id: k.id, label: `${k.docketNoQtnNo ?? `#${k.id}`} · ${k.partyName ?? ''} · ${k.createdAt.toISOString().slice(0, 10)}` })),
+    dockets: [
+      ...dockets.filter((k) => sameParty(k.partyName, r.party)).map((k) => ({ id: k.id, label: `${k.docketNoQtnNo ?? `#${k.id}`} · ${k.partyName ?? ''} · ${k.createdAt.toISOString().slice(0, 10)}` })),
+      ...(hist ? [{ id: hist, label: HISTORY_DOCKET_LABEL }] : []),
+    ],
     states,
   };
 }
@@ -553,12 +577,15 @@ export async function createOrderFromTally(f: { guid: string; poNumber: string; 
   const poNumber = f.poNumber.trim();
   if (!poNumber) throw new UserError('Give the PO no.');
   if (!f.state.trim()) throw new UserError('State is mandatory on every PO.');
-  if (!draft.dockets.some((k) => k.id === f.docketId)) throw new UserError('Choose the docket (offer) of this party.');
+  const { historyDocketId, tagSupplyHistory } = await import('@/modules/finance/server/tallyHistoryOrders');
+  const history = f.docketId === (await historyDocketId(false));
+  if (!history && !draft.dockets.some((k) => k.id === f.docketId)) throw new UserError('Choose the docket (offer) of this party.');
   const { createOrderInTx } = await import('@/modules/orders/server/mutations');
   const id = await prisma.$transaction(
     async (tx) => {
       const { id } = await createOrderInTx(tx, { docketId: f.docketId, poNumber, poDate: f.poDate, client: draft.party, remarks: `Created from Tally sales ${draft.vouchers.map((v) => v.voucherNo).join(', ')} – confirmed by ${user.name}`, poSource: 'TALLY' }, user);
       await tx.order.update({ where: { id }, data: { state: f.state.trim() } });
+      if (history) await tagSupplyHistory(tx, id, { ref: poNumber, lastDate: draft.vouchers.map((v) => v.date).sort().at(-1) ?? f.poDate, status: 'Created from Tally (no offer)', note: null, poCopyPending: true, poDateSource: 'typed on Create order from Tally', tallySoNo: null, mcNo: null, mcDate: null }, user.name);
       if (draft.lines.length)
         await tx.orderPoLine.createMany({ data: draft.lines.map((l, i) => ({ orderId: id, lineNo: i + 1, description: l.item.slice(0, 500), unit: l.uom, qty: l.qty, unitRate: l.rate, lineValue: l.value })) });
       return id;

@@ -2,6 +2,34 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## Orders from Tally – supply history + wrong links fixed (Puja 06-12-2026)
+- **New Maintenance job `TALLY_HISTORY`** on `/admin/maintenance`. Run the dry run first, then Apply with the tick. Undo works per run.
+  1. Unlinks the wrong links: BT26Y-00003 (on UA25Y-00005), and OZ26515-001/002/003 + BA/BB/BC/BD/BF26Y-00001 (on AJ26Y-00002).
+  2. Removes those refs from both orders' "Tally order ref saved on the order" list. OZ25302-001 on UA25Y-00005 and the Lanarsy vouchers on LIL/073 are not touched.
+  3. Creates one order per Tally order ref from Puja's sheet, all statuses (snapshot in `src/data/tallyHistory0612.ts`).
+     - Never created when the PO no. is already an app order (no spaces / symbols, case ignored, "PO NO-" dropped).
+     - "PO NO-PF25Y-00267" = PF25Y-00267.
+     - AJ25Y-00002, OZ26826-001 and OZ26826-002 are created as separate POs.
+  4. Party, state (GSTIN), items, qty and rate come from the Tally invoices. PO date, project, Tally SO no., MC no. and MC date come from the sheet where given; with no PO date, the first invoice date is used and the order says so.
+  5. Links every voucher to the order of its Tally ref, re-runs auto-link (rules only, no AI) and reports mapped / pending / no-order.
+- **Report sheets:** Created, Skipped (duplicates), Wrong links, Refs removed, Relinked, PO copy pending, Sheet vs Tally, Still pending.
+- **Docket "No offer – supply history (old PO)":**
+  - Orders created by the job use it.
+  - It is also offered on "Create order from Tally", where an order created on it is tagged the same way.
+- **Tag "Supply history (from Tally)"** (cancel_status SUPPLY_HISTORY): these orders never show in live pending orders, delivery risk, pipeline or flags. The order page shows the tag, ref, Tally SO and MC.
+- **"PO copy pending – upload gradually"**:
+  - Shown on the order header with an **Upload PO copy** slot (any order without a PO copy gets the slot).
+  - The flag clears when the copy is attached; the upload is logged.
+- **Migration `20261209130000_supply_history`** (order_supply_history): apply it before the job's Apply.
+- **How to test:**
+  1. Dry run the job: about 132 orders to create, 9+ wrong links.
+  2. Apply.
+  3. Open `/accounts/sales-map`: BT26Y-00003 should be on its own order, not UA25Y-00005.
+  4. Open an order with "PO copy pending" and upload a PDF.
+- Files:
+  - `src/lib/finance/tallyHistory.ts`, `src/modules/finance/server/tallyHistoryOrders.ts`
+  - `src/modules/maintenance/server/maintenance.ts`, `src/modules/orders/server/poCopyUpload.ts`, `src/modules/orders/ui/OrderPage.tsx`
+  - Tests: `tests/tallyHistory.test.ts`
 ## Steel RM rate – firm vs provisional, quantity slab, size extras (Puja 06-12-2026, stage A)
 - **Firm rate:** the latest PO / GRN / ACTUAL row for the size, else for its family. A QUOTE counts as firm only if it is from a regular supplier or "approved by Puja".
   - Regular suppliers: plan_settings `rm_regular_suppliers`, default Aanchal Ispat and Sanjay Steel.
