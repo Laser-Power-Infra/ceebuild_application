@@ -221,6 +221,22 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 - **Inspection › Chemical / Mechanical:** the old button becomes "Read now (Admin – also runs by itself every hour)".
 - **Migration:** 20261211190000_tc_read_job (registers the job).
 - **How to test:** apply the migration, wait for the next :20 run (or run `tc-read` from the scheduler), then open Mill TCs: read files show their heats and values.
+### Uploads saved in Google Drive (Puja 06-12-2026: Drive only, service account, anyone with the link)
+- **Where uploads go:** `src/lib/s3.ts` is the one file store for all uploads (PO copies, drawings, TCs, photos, challans …).
+  - With `FILE_STORE=drive`, every upload goes to Google Drive (`src/lib/driveStore.ts`), in a sub-folder per kind (rm-receipts, drawings …) under the Ceebuild uploads folder.
+  - Each file is shared "anyone with the link can view" (view only).
+  - The app finds a file by its key (sha1 in appProperties, full key in the description).
+- **Reads:** Drive first. During the move, the app falls back to S3 for files not moved yet.
+- **Job `drive-move`** (every 30 min, 300 files per run): copies every old S3 file to Drive under the same key and records it in `drive_moves`. S3 is never deleted by the app; once the job reports 0 left, S3_* can be removed from the server.
+- **Server environment** (never in the repo):
+  - `FILE_STORE=drive`
+  - `GOOGLE_DRIVE_SA_KEY` (the service-account JSON, raw or base64)
+  - `DRIVE_ROOT_FOLDER_ID` (a folder in a SHARED drive, with the service account as Content manager, and sharing outside the organisation allowed for "anyone with the link")
+- **Migration:** 20261211200000_drive_file_store.
+- **How to test:**
+  1. Set the three variables and restart.
+  2. Upload a TC: it appears in Drive › Ceebuild uploads › rm-receipts, shared by link.
+  3. Open an old file: it still opens (from S3) until `drive-move` has copied it.
 ## Indent job: no new draft when the BOM is already fully dispatched (Puja 06-12-2026)
 - **What the job checks now:** before the indent job makes a draft indent, it compares the current BOM weight with what the order has already dispatched.
 - **Dispatched weight:** the highest of app dispatches, the legacy dispatch register and the Tally sales linked to the order. These are the same sources as Pending orders.

@@ -1,0 +1,128 @@
+import 'server-only';
+import { createHash } from 'node:crypto';
+import { Readable } from 'node:stream';
+import { google, type drive_v3 } from 'googleapis';
+
+/**
+ * Google Drive file store (Puja 06-12-2026: "whatever uploads are done … saved directly under the Google Drive";
+ * Drive only, through a Google service account).
+ *
+ * Environment (never in the repo / a prompt / a log):
+ *   FILE_STORE=drive                 switch every upload / read to Drive
+ *   GOOGLE_DRIVE_SA_KEY              the service-account JSON key (raw JSON or base64 of it)
+ *   DRIVE_ROOT_FOLDER_ID             id of the Ceebuild uploads folder – it must be in a SHARED drive (a service account
+ *                                    has no storage of its own), with the service account added as Content manager.
+ *
+ * Every app file keeps its key (e.g. "rm-receipts/lq2x_tc.pdf"). On Drive the file sits in a sub-folder named after the
+ * first part of the key ("rm-receipts") under the root and carries sha1(key) in appProperties.cbk (Drive allows 124 bytes
+ * per property, keys can be longer) and the full key in its description; the file name is the last part of the key.
+ */
+
+const env = process.env;
+export const DRIVE_ROOT = env.DRIVE_ROOT_FOLDER_ID || '';
+export const driveConfigured = !!(env.GOOGLE_DRIVE_SA_KEY && DRIVE_ROOT);
+
+let api: drive_v3.Drive | null = null;
+function drive(): drive_v3.Drive {
+  if (!driveConfigured) throw new Error('Google Drive is not configured (GOOGLE_DRIVE_SA_KEY / DRIVE_ROOT_FOLDER_ID missing).');
+  if (api) return api;
+  const raw = env.GOOGLE_DRIVE_SA_KEY as string;
+  const json = raw.trim().startsWith('{') ? raw : Buffer.from(raw, 'base64').toString('utf8');
+  const key = JSON.parse(json) as { client_email: string; private_key: string };
+  const auth = new google.auth.JWT({ email: key.client_email, key: key.private_key, scopes: ['https://www.googleapis.com/auth/drive'] });
+  api = google.drive({ version: 'v3', auth });
+  return api;
+}
+
+const ALL = { supportsAllDrives: true } as const;
+const LIST = { supportsAllDrives: true, includeItemsFromAllDrives: true, corpora: 'allDrives' } as const;
+const q = (s: string) => s.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+
+/** sha1 of the app key – the Drive lookup value. */
+export const keyHash = (key: string) => createHash('sha1').update(key).digest('hex');
+
+/** Key → Drive file id (cache; a key is written once and never moved). */
+const idCache = new Map<string, string>();
+const folderCache = new Map<string, Promise<string>>();
+
+/** Sub-folder for the key's first part ("rm-receipts"), created once under the root. */
+function folderFor(key: string): Promise<string> {
+  const name = key.includes('/') ? key.split('/')[0] : '_root';
+  let p = folderCache.get(name);
+  if (!p) {
+    p = (async () => {
+      const d = drive();
+      const found = await d.files.list({ ...LIST, q: `'${q(DRIVE_ROOT)}' in parents and name = '${q(name)}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`, fields: 'files(id)', pageSize: 1 });
+      const id = found.data.files?.[0]?.id;
+      if (id) return id;
+      const made = await d.files.create({ ...ALL, requestBody: { name, mimeType: 'application/vnd.google-apps.folder', parents: [DRIVE_ROOT] }, fields: 'id' });
+      return made.data.id as string;
+    })();
+    p.catch(() => folderCache.delete(name));
+    folderCache.set(name, p);
+  }
+  return p;
+}
+
+/** Drive file id of an app key, or null when the key is not on Drive. */
+export async function driveIdOf(key: string): Promise<string | null> {
+  const hit = idCache.get(key);
+  if (hit) return hit;
+  const r = await drive().files.list({ ...LIST, q: `appProperties has { key='cbk' and value='${keyHash(key)}' } and trashed = false`, fields: 'files(id)', pageSize: 1 });
+  const id = r.data.files?.[0]?.id ?? null;
+  if (id) idCache.set(key, id);
+  return id;
+}
+
+/** Saves the file under its key (a second save of the same key replaces the content). */
+export async function drivePut(key: string, body: Buffer | Uint8Array, contentType: string): Promise<string> {
+  const d = drive();
+  const media = { mimeType: contentType || 'application/octet-stream', body: Readable.from(Buffer.from(body)) };
+  const existing = await driveIdOf(key);
+  if (existing) {
+    await d.files.update({ ...ALL, fileId: existing, media });
+    return existing;
+  }
+  const parent = await folderFor(key);
+  const name = key.split('/').pop() || key;
+  const r = await d.files.create({ ...ALL, requestBody: { name, parents: [parent], appProperties: { cbk: keyHash(key) }, description: key }, media, fields: 'id' });
+  const id = r.data.id as string;
+  idCache.set(key, id);
+  await shareAnyoneWithLink(id);
+  return id;
+}
+
+/**
+ * Every upload is "anyone with the link can view" (Puja 06-12-2026, so a link opens without a Google sign-in / app
+ * connection). View only, never edit. A shared drive that forbids sharing outside the organisation refuses it: the file
+ * is still saved and the refusal is logged once.
+ */
+let shareWarned = false;
+export async function shareAnyoneWithLink(fileId: string): Promise<boolean> {
+  try {
+    await drive().permissions.create({ ...ALL, fileId, requestBody: { type: 'anyone', role: 'reader', allowFileDiscovery: false } });
+    return true;
+  } catch (e) {
+    if (!shareWarned) console.warn('[drive] anyone-with-link sharing refused (check the shared drive sharing settings):', (e as Error).message);
+    shareWarned = true;
+    return false;
+  }
+}
+
+/** Reads the file by key; null when it is not on Drive. */
+export async function driveGet(key: string): Promise<{ body: Uint8Array; contentType: string } | null> {
+  const id = await driveIdOf(key);
+  if (!id) return null;
+  const d = drive();
+  const [meta, data] = await Promise.all([
+    d.files.get({ ...ALL, fileId: id, fields: 'mimeType' }),
+    d.files.get({ ...ALL, fileId: id, alt: 'media' }, { responseType: 'arraybuffer' }),
+  ]);
+  return { body: new Uint8Array(data.data as ArrayBuffer), contentType: meta.data.mimeType || 'application/octet-stream' };
+}
+
+/** Link to open the file in Drive (for Admin / reports). */
+export async function driveLink(key: string): Promise<string | null> {
+  const id = await driveIdOf(key);
+  return id ? `https://drive.google.com/file/d/${id}/view` : null;
+}

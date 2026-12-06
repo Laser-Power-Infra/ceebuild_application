@@ -45,6 +45,8 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
     const u = { ...N8N_USER, username: 'scheduler', name: BY };
     return (await import('@/modules/qa/server/labLots')).readPendingTcs(u);
   },
+  // Puja 06-12-2026: old uploads move from S3 to Google Drive (Drive only), 300 files per run.
+  'drive-move': async () => (await import('@/modules/files/server/driveMove')).runDriveMove(),
   'po-copy-finder': async () => (await import('@/modules/orders/server/poCopyFinder')).runPoCopyFinder(),
   'jw-bill-legacy': async () => {
     const { N8N_USER } = await import('@/lib/n8n');

@@ -1,14 +1,22 @@
 import 'server-only';
-import { S3Client, PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, PutObjectCommand, GetObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
+import { driveConfigured, driveGet, drivePut } from '@/lib/driveStore';
 
-// S3 reads credentials from the environment only (no fallback secrets).
-// Without S3_ACCESS_KEY/S3_SECRET_KEY uploads are refused and archiving is skipped.
+// The app's file store. Credentials come from the environment only (no fallback secrets).
+//
+// Puja 06-12-2026: uploads are saved in Google Drive ("Drive only, no S3", service account – src/lib/driveStore.ts).
+// FILE_STORE=drive (with GOOGLE_DRIVE_SA_KEY + DRIVE_ROOT_FOLDER_ID) sends every upload to Drive; a read looks in Drive
+// first and, while the old S3 files are being moved (job `drive-move`), falls back to S3. After the move S3_* can be
+// removed from the environment and the app runs on Drive alone. Without FILE_STORE=drive the S3 store is used as before.
 
 const env = process.env;
 export const S3_BUCKET = env.S3_BUCKET || 'ceebuild-docket';
-export const s3Configured = !!(env.S3_ACCESS_KEY && env.S3_SECRET_KEY);
+const s3Ready = !!(env.S3_ACCESS_KEY && env.S3_SECRET_KEY);
+export const useDrive = env.FILE_STORE === 'drive' && driveConfigured;
+/** True when uploads can be stored (Drive or S3). Name kept: 64 callers check it. */
+export const s3Configured = useDrive || s3Ready;
 
-const client = s3Configured
+const client = s3Ready
   ? new S3Client({
       endpoint: env.S3_ENDPOINT_URL || 'http://192.168.1.190:8500',
       region: env.S3_REGION || 'us-east-1',
@@ -18,29 +26,55 @@ const client = s3Configured
   : null;
 
 export const cleanFileName = (name: string) => name.replace(/[^a-zA-Z0-9._-]/g, '_');
+const NOT_SET = 'File storage is not configured (FILE_STORE=drive with GOOGLE_DRIVE_SA_KEY / DRIVE_ROOT_FOLDER_ID, or S3_ACCESS_KEY / S3_SECRET_KEY).';
 
-/** Stores the file and returns its key, or null when S3 is not configured. Upload errors propagate. */
+/** Stores the file and returns its key, or null when no store is configured. Upload errors propagate. */
 export async function archiveFile(prefix: string, fileName: string, body: Buffer, contentType: string): Promise<string | null> {
-  if (!client) return null;
+  if (!s3Configured) return null;
   const key = `${prefix}/${Date.now().toString(36)}_${cleanFileName(fileName)}`;
-  await client.send(
-    new PutObjectCommand({ Bucket: S3_BUCKET, Key: key, Body: body, ContentType: contentType || 'application/octet-stream' }),
-  );
+  await putObject(key, body, contentType);
   return key;
 }
 
-/** Uploads under an exact key. Throws when S3 is not configured. */
+/** Uploads under an exact key. Throws when no store is configured. */
 export async function putObject(key: string, body: Buffer, contentType: string): Promise<void> {
-  if (!client) throw new Error('File storage is not configured (S3_ACCESS_KEY / S3_SECRET_KEY missing).');
-  await client.send(
-    new PutObjectCommand({ Bucket: S3_BUCKET, Key: key, Body: body, ContentType: contentType || 'application/octet-stream' }),
-  );
+  if (useDrive) {
+    await drivePut(key, body, contentType);
+    return;
+  }
+  if (!client) throw new Error(NOT_SET);
+  await client.send(new PutObjectCommand({ Bucket: S3_BUCKET, Key: key, Body: body, ContentType: contentType || 'application/octet-stream' }));
 }
 
-/** Reads an object; returns null when it has no body. Throws when S3 is not configured. */
-export async function getObject(key: string): Promise<{ body: Uint8Array; contentType: string } | null> {
-  if (!client) throw new Error('File storage is not configured (S3_ACCESS_KEY / S3_SECRET_KEY missing).');
+async function s3Get(key: string): Promise<{ body: Uint8Array; contentType: string } | null> {
+  if (!client) return null;
   const res = await client.send(new GetObjectCommand({ Bucket: S3_BUCKET, Key: key }));
   if (!res.Body) return null;
   return { body: await res.Body.transformToByteArray(), contentType: res.ContentType || 'application/octet-stream' };
 }
+
+/** Reads a file; returns null when it has no body. Drive first, then S3 for files not moved yet. */
+export async function getObject(key: string): Promise<{ body: Uint8Array; contentType: string } | null> {
+  if (useDrive) {
+    const d = await driveGet(key);
+    if (d) return d;
+    if (client) return s3Get(key);
+    return null;
+  }
+  if (!client) throw new Error(NOT_SET);
+  return s3Get(key);
+}
+
+/** All S3 keys (for the move to Drive), page by page. */
+export async function* listS3Keys(): AsyncGenerator<{ key: string; size: number }> {
+  if (!client) return;
+  let token: string | undefined;
+  do {
+    const r = await client.send(new ListObjectsV2Command({ Bucket: S3_BUCKET, ContinuationToken: token, MaxKeys: 1000 }));
+    for (const o of r.Contents ?? []) if (o.Key) yield { key: o.Key, size: Number(o.Size ?? 0) };
+    token = r.IsTruncated ? r.NextContinuationToken : undefined;
+  } while (token);
+}
+
+/** S3 read for the move job (the S3 copy itself, never Drive). */
+export const getS3Object = s3Get;
