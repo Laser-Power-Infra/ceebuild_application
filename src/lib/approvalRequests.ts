@@ -1,7 +1,7 @@
 // Production approval requests (Puja 28-11-2026, Satya's Production role): the approvals that stay with
 // Admin; Production can only request them. Pure: types, labels and payload validation.
 
-export const REQUEST_TYPES = ['LOT_DECISION', 'NOT_TO_BE_CUT', 'REPLAN', 'SECTION_SUBSTITUTION', 'ORDER_CANCEL', 'QTY_CUT', 'PLAN_SETTINGS', 'MACHINE_CAPACITY', 'INSTRUMENT_ADD', 'INSTRUMENT_CALIBRATION', 'INSTRUMENT_SPEC', 'STOCK_REASSIGN', 'STOCK_ALLOCATION', 'STOCK_SCRAP', 'STOCK_ASSIGN', 'ORDER_CLOSE', 'ENTRY_MAPPING', 'INDENT_CHECK'] as const;
+export const REQUEST_TYPES = ['LOT_DECISION', 'NOT_TO_BE_CUT', 'REPLAN', 'SECTION_SUBSTITUTION', 'ORDER_CANCEL', 'QTY_CUT', 'PLAN_SETTINGS', 'MACHINE_CAPACITY', 'INSTRUMENT_ADD', 'INSTRUMENT_CALIBRATION', 'INSTRUMENT_SPEC', 'STOCK_REASSIGN', 'STOCK_ALLOCATION', 'STOCK_SCRAP', 'STOCK_ASSIGN', 'ORDER_CLOSE', 'ENTRY_MAPPING', 'INDENT_CHECK', 'PLAN_EXTRA_ORDERS'] as const;
 export type RequestType = (typeof REQUEST_TYPES)[number];
 
 export const REQUEST_LABELS: Record<RequestType, string> = {
@@ -30,6 +30,8 @@ export const REQUEST_LABELS: Record<RequestType, string> = {
   ENTRY_MAPPING: 'Production entry: which order / mark?',
   // R96: the indent misses a drawing / BOM mark, qty or length – issue only with Puja's approval.
   INDENT_CHECK: 'Indent check failed (drawing / BOM / indent)',
+  // Puja 06-12-2026: orders other than the receipt's own / offcut-use orders go on the plan from received material only with her approval (WhatsApp).
+  PLAN_EXTRA_ORDERS: 'Plan other orders from received material',
 };
 
 export const REQUEST_STATUS = ['PENDING', 'APPROVED', 'REJECTED', 'WITHDRAWN', 'FAILED'] as const;
@@ -42,7 +44,7 @@ const txt = (v: unknown) => String(v ?? '').trim();
 
 /** Problem with a request's payload, or null. Every type that changes an order needs orderId. */
 export function payloadProblem(type: RequestType, p: P, orderId: number | null): string | null {
-  const needOrder = type !== 'PLAN_SETTINGS' && type !== 'MACHINE_CAPACITY' && type !== 'INSTRUMENT_ADD' && type !== 'INSTRUMENT_CALIBRATION' && type !== 'INSTRUMENT_SPEC' && type !== 'STOCK_SCRAP' && type !== 'ENTRY_MAPPING';
+  const needOrder = type !== 'PLAN_SETTINGS' && type !== 'MACHINE_CAPACITY' && type !== 'INSTRUMENT_ADD' && type !== 'INSTRUMENT_CALIBRATION' && type !== 'INSTRUMENT_SPEC' && type !== 'STOCK_SCRAP' && type !== 'ENTRY_MAPPING' && type !== 'PLAN_EXTRA_ORDERS';
   if (needOrder && !orderId) return 'The order is missing.';
   switch (type) {
     case 'LOT_DECISION':
@@ -105,6 +107,10 @@ export function payloadProblem(type: RequestType, p: P, orderId: number | null):
     case 'INDENT_CHECK':
       if (!posInt(p.indentId)) return 'The indent is missing.';
       return null;
+    case 'PLAN_EXTRA_ORDERS':
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(txt(p.planDate))) return 'The plan date is missing.';
+      if (!Array.isArray(p.items) || !p.items.length) return 'No piece to approve.';
+      return null;
   }
 }
 
@@ -149,5 +155,10 @@ export function requestSummary(type: RequestType, p: P): string {
       return `Entry #${txt(p.entryId)} ${txt(p.section)} × ${txt(p.lengthMm)} mm, ${txt(p.pcs)} pcs – ${txt(p.proposal) || 'which order / mark?'}`.slice(0, 300);
     case 'INDENT_CHECK':
       return `Indent ${txt(p.indentNo)}: ${(Array.isArray(p.misses) ? (p.misses as unknown[]).length : 0)} miss(es) – ${(Array.isArray(p.misses) ? (p.misses as unknown[]).slice(0, 2).map(String).join('; ') : '')}`.slice(0, 300);
+    case 'PLAN_EXTRA_ORDERS': {
+      const items = Array.isArray(p.items) ? (p.items as P[]) : [];
+      const pos = [...new Set(items.map((i) => txt(i.poNumber)))];
+      return `Plan ${txt(p.planDate)}: ${items.reduce((a, i) => a + (Number(i.pcs) || 0), 0)} pcs / ${txt(p.kg)} kg of ${pos.slice(0, 3).join(', ')}${pos.length > 3 ? ' …' : ''} from received material (${txt(p.bars)} bar(s))`.slice(0, 300);
+    }
   }
 }

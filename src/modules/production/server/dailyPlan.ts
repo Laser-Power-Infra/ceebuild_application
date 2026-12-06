@@ -10,7 +10,7 @@ import { clientLabel, orderClientLabel } from '@/lib/orders/clientRef';
 import { cutStep } from '@/lib/planning/jobSteps';
 import { isOperation, OPERATION_LABELS, type Operation } from '@/lib/planning/machines';
 import { refId } from '@/lib/planning/partCodes';
-import { barsKg, cardNo, checkEntry, defaultMachine, idleGapMinutes, planBars, routeFromRegister, sortOpen, type OpenLine } from '@/lib/planning/dailyPlan';
+import { barsKg, cardNo, checkEntry, defaultMachine, idleGapMinutes, planBars, routeFromRegister, sortOpen, type CutPlanOut, type OpenLine } from '@/lib/planning/dailyPlan';
 import { getPlanSettings } from '@/modules/settings/server';
 import { activeCodesFor } from '@/modules/partcodes/server/partCodes';
 import { generateMissingPartDrawings } from '@/modules/drawingmap/server/autoDrawings';
@@ -32,7 +32,9 @@ import { CUT_STAGES, entryUrl, markStages, orderRoute, parseRouteEdit, plannedRo
 import { orderPriorities, priorityRows, type OrderPriority } from './priority';
 import { markGates } from '@/modules/drawingValidation/server/service';
 import { stockMissingRows, type SmLot } from './stockMissing';
-import type { BarStock, CardLineView, CardView, DayReport, EntryLine, EntryMachine, ExceptionRow, MarkStageRow, PlanOptions, PlanSection, PlanView } from '../dailyPlanTypes';
+import { USABLE_DECISIONS } from '@/modules/rm/columns';
+import { parseReceiptMarker, tagsOf } from '@/lib/planning/receiptPlan';
+import type { BarStock, BomIssueRow, CardLineView, CardView, DayReport, DraftBomInfo, EntryLine, EntryMachine, ExceptionRow, MarkStageRow, PlanOptions, PlanSection, PlanView } from '../dailyPlanTypes';
 
 // Daily Plan -> production card -> entry per machine (Puja's build guide 01-12-2026).
 // Pure rules (priority, first-fit-decreasing pattern, entry checks): src/lib/planning/dailyPlan.ts.
@@ -51,7 +53,7 @@ const opLabel = (op: string) => (isOperation(op) ? OPERATION_LABELS[op] : op);
 const upper = (s: string) => s.trim().toUpperCase();
 const OPEN_PLANS = ['DRAFT', 'RELEASED'];
 
-interface Demand extends OpenLine {
+export interface Demand extends OpenLine {
   sectionKey: string;
   client: string | null;
   bomPieceId: number;
@@ -61,12 +63,22 @@ interface Demand extends OpenLine {
   uploadId: number;
   /** BOM cut length (lengthMm is the plan cut length: the verified blank length of a forming item). */
   bomLengthMm: number;
+  /** Status of the order's latest BOM: CORRECT, else DRAFT (planned only as "Provisional", no cards). */
+  bomStatus: string;
+}
+
+export interface DemandOpts {
+  /** Only these orders. */
+  orderIds?: number[];
+  /** Also orders whose latest BOM is still a draft (plan from received material: "Provisional"). */
+  includeDraft?: boolean;
 }
 
 /** Open BOM lines (validated BOMs of open orders), one section or all; reserved rank for a bar length. */
-export async function openDemand(db: Db, sectionKey: string | null, barLengthMm: number | null, excludePlanId: number | null = null, prio?: Map<number, OrderPriority>): Promise<{ lines: Demand[]; draftBoms: string[] }> {
+export async function openDemand(db: Db, sectionKey: string | null, barLengthMm: number | null, excludePlanId: number | null = null, prio?: Map<number, OrderPriority>, dopts: DemandOpts = {}): Promise<{ lines: Demand[]; draftBoms: string[] }> {
+  if (dopts.orderIds && !dopts.orderIds.length) return { lines: [], draftBoms: [] };
   const orders = await db.order.findMany({
-    where: { cancelStatus: null },
+    where: { cancelStatus: null, ...(dopts.orderIds ? { id: { in: dopts.orderIds } } : {}) },
     select: { id: true, poNumber: true, client: true, project: true, endClient: true, scheme: true, poDate: true, state: true, deliveryDue: true, createdAt: true, docket: { select: { partyName: true, state: true, deliveryState: true } } },
   });
   const uploads = await db.$queryRaw<{ orderId: number; id: number; status: string }[]>(sql`SELECT DISTINCT ON (order_id) order_id AS "orderId", id, status FROM bom_uploads ORDER BY order_id, id DESC`);
@@ -75,13 +87,13 @@ export async function openDemand(db: Db, sectionKey: string | null, barLengthMm:
   const live = orders.filter((o) => {
     const u = upBy.get(o.id);
     if (u && u.status !== 'CORRECT') draftBoms.push(o.poNumber);
-    return u?.status === 'CORRECT';
+    return u?.status === 'CORRECT' || (!!u && !!dopts.includeDraft);
   });
   if (!live.length) return { lines: [], draftBoms };
   const ids = live.map((o) => o.id);
   const pieces = await db.bomPiece.findMany({
     where: { uploadId: { in: live.map((o) => upBy.get(o.id)!.id) }, ...(sectionKey ? { sectionKey } : { sectionKey: { not: null } }), lengthMm: { gt: 0 } },
-    select: { id: true, uploadId: true, markNo: true, description: true, section: true, sectionKey: true, lengthMm: true, totalQty: true, kgPerM: true, unitWtKg: true, raw: true },
+    select: { id: true, uploadId: true, markNo: true, description: true, section: true, sectionKey: true, lengthMm: true, totalQty: true, qtyPerSet: true, kgPerM: true, unitWtKg: true, raw: true },
     orderBy: { rowNo: 'asc' },
   });
   const [cut, onCards, planDates, codes, jobs, stock, masters] = await Promise.all([
@@ -157,6 +169,9 @@ export async function openDemand(db: Db, sectionKey: string | null, barLengthMm:
       drawingNo: pieceDrawingNo(p.markNo, raw, p.lengthMm),
       unitWtKg: kpm !== null ? r3((planLen * kpm) / 1000) : num(p.unitWtKg),
       uploadId: p.uploadId,
+      bomStatus: upBy.get(o.id)?.status ?? 'DRAFT',
+      // BOM qty per set of the mark: planBars balances the marks of a set (optimizer, 06-12-2026).
+      ...({ qtyPerSet: num(p.qtyPerSet) } as unknown as Partial<OpenLine>),
     });
   }
   return { lines, draftBoms };
@@ -168,13 +183,22 @@ async function heldIds(): Promise<number[]> {
   return heldStockIds();
 }
 
-async function barStock(db: Db, keys: string[], excludePlanId: number | null = null): Promise<Map<string, BarStock[]>> {
-  const [stock, lots, planned] = await Promise.all([
+export async function barStock(db: Db, keys: string[], excludePlanId: number | null = null): Promise<Map<string, BarStock[]>> {
+  const [stock, lots, planned, cutClosed] = await Promise.all([
     // Rows held by a pending STOCK_ASSIGN request (user 04-12-2026) are never planned until Puja approves.
     db.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, notToCut: null, sectionKey: { in: keys }, id: { notIn: await heldIds() } }, select: { sectionKey: true, lengthMm: true, qty: true, kind: true, reservedIndentNo: true } }),
-    db.rmReceiptLot.findMany({ where: { sectionKey: { in: keys }, decision: { in: ['ACCEPTED', 'ACCEPTED_REPLANNED'] } }, select: { sectionKey: true, measuredLengthMm: true, nos: true } }),
+    // Usable decisions (Puja 06-12-2026): accepted, accepted – re-planned and accepted on debit note.
+    db.rmReceiptLot.findMany({ where: { sectionKey: { in: keys }, decision: { in: [...USABLE_DECISIONS] } }, select: { sectionKey: true, measuredLengthMm: true, nos: true } }),
     db.$queryRaw<{ sectionKey: string; len: number; bars: number }[]>(sql`SELECT l.section_key AS "sectionKey", l.bar_length_mm AS len, sum(l.qty_bars)::int AS bars
       FROM daily_plan_line l JOIN daily_plan p ON p.plan_id = l.plan_id WHERE p.status IN ('DRAFT', 'RELEASED') ${excludePlanId ? sql`AND p.plan_id <> ${excludePlanId}` : sql``} GROUP BY 1, 2`),
+    // Bars of received lots already cut on CLOSED plans (pieces cut / pieces per bar of the card) – they are gone.
+    keys.length
+      ? db.$queryRaw<{ sectionKey: string; len: number; bars: number }[]>(sql`SELECT c.section_key AS "sectionKey", c.bar_length_mm AS len,
+          coalesce(sum(CASE WHEN c.pieces > 0 AND c.bars_used > 0 THEN ceil(coalesce((SELECT sum(e.qty_made) FROM production_entry e JOIN production_card_line cl ON cl.card_line_id = e.card_line_id
+              WHERE cl.card_id = c.card_id AND e.operation IN ('CROPPING', 'SHEARING')), 0)::numeric / (c.pieces::numeric / c.bars_used)) ELSE 0 END), 0)::int AS bars
+          FROM production_card c JOIN daily_plan p ON p.plan_id = c.plan_id JOIN daily_plan_line l ON l.line_id = c.plan_line_id
+          WHERE p.status = 'CLOSED' AND l.source ILIKE '%new bar%' AND c.section_key IN (${Prisma.join(keys)}) GROUP BY 1, 2`).catch(() => [])
+      : Promise.resolve([]),
   ]);
   const out = new Map<string, BarStock[]>();
   const add = (k: string, len: number, nos: number, source: string) => {
@@ -189,13 +213,46 @@ async function barStock(db: Db, keys: string[], excludePlanId: number | null = n
   const { indentLabeller } = await import('@/modules/orders/server/indentLabel');
   const lbl = await indentLabeller();
   for (const s of stock) add(s.sectionKey, s.lengthMm, s.qty, s.kind === 'OFFCUT' ? 'offcut' : s.reservedIndentNo ? `old stock (reserved ${lbl(s.reservedIndentNo)})` : 'old stock');
-  for (const l of lots) add(l.sectionKey, l.measuredLengthMm, l.nos, 'reserved new bar');
+  // Received bars less those already cut on closed plans (never below 0 per section + length).
+  const lotBars = new Map<string, number>();
+  for (const l of lots) lotBars.set(`${l.sectionKey}|${l.measuredLengthMm}`, (lotBars.get(`${l.sectionKey}|${l.measuredLengthMm}`) ?? 0) + l.nos);
+  for (const c of cutClosed) {
+    const k = `${c.sectionKey}|${c.len}`;
+    if (lotBars.has(k)) lotBars.set(k, Math.max(0, lotBars.get(k)! - Number(c.bars)));
+  }
+  for (const [k, nos] of lotBars) {
+    const [sk, len] = k.split('|');
+    if (nos > 0) add(sk, Number(len), nos, 'reserved new bar');
+  }
   for (const [k, list] of out) {
     for (const b of list) {
       b.onPlans = planned.find((p) => p.sectionKey === k && p.len === b.lengthMm)?.bars ?? 0;
       b.available = Math.max(0, b.nos - b.onPlans);
     }
     list.sort((a, b) => b.lengthMm - a.lengthMm);
+  }
+  return out;
+}
+
+/** BOM rows with an issue flag per upload (read-only; flagged rows are never fixed here). At most `limit` rows each. */
+export async function bomIssueRows(uploadIds: number[], limit = 100): Promise<Map<number, { flagged: number; rows: BomIssueRow[] }>> {
+  const out = new Map<number, { flagged: number; rows: BomIssueRow[] }>();
+  if (!uploadIds.length) return out;
+  const rows = await prisma.bomPiece
+    .findMany({
+      where: { uploadId: { in: uploadIds }, OR: [{ flagMarkLength: true }, { flagBlankQty: true }, { flagKgm: true }, { flagFractionalSets: true }, { flagSection: true }] },
+      select: { id: true, uploadId: true, rowNo: true, markNo: true, section: true, lengthMm: true, totalQty: true, issues: true, flagMarkLength: true, flagBlankQty: true, flagKgm: true, flagFractionalSets: true, flagSection: true },
+      orderBy: [{ uploadId: 'asc' }, { rowNo: 'asc' }],
+    })
+    .catch(() => []);
+  for (const r of rows) {
+    const e = out.get(r.uploadId) ?? { flagged: 0, rows: [] };
+    e.flagged++;
+    const why =
+      r.issues?.trim() ||
+      [r.flagMarkLength && 'mark / length', r.flagBlankQty && 'qty blank', r.flagKgm && 'kg/m', r.flagFractionalSets && 'fractional sets', r.flagSection && 'section not in master'].filter(Boolean).join(', ');
+    if (e.rows.length < limit) e.rows.push({ pieceId: r.id, rowNo: r.rowNo, markNo: r.markNo, section: r.section, lengthMm: r.lengthMm, qty: num(r.totalQty), issues: why });
+    out.set(r.uploadId, e);
   }
   return out;
 }
@@ -253,13 +310,25 @@ export async function planOptions(): Promise<PlanOptions> {
     lots.push(...[...by.values()].filter((e) => e.openPieces > 0));
   }
   // "BOM not validated": orders whose latest BOM upload is still a draft (not planned).
-  const drafts = await prisma.$queryRaw<{ orderId: number; poNumber: string; client: string | null; partyName: string | null; deliveryDue: string | null; kg: number | null }[]>(sql`
-    SELECT o.id AS "orderId", o.po_number AS "poNumber", o.client, d.party_name AS "partyName", to_char(o.delivery_due, 'YYYY-MM-DD') AS "deliveryDue",
+  const drafts = await prisma.$queryRaw<{ orderId: number; poNumber: string; client: string | null; partyName: string | null; deliveryDue: string | null; kg: number | null; uploadId: number; status: string }[]>(sql`
+    SELECT o.id AS "orderId", o.po_number AS "poNumber", o.client, d.party_name AS "partyName", to_char(o.delivery_due, 'YYYY-MM-DD') AS "deliveryDue", u.id AS "uploadId", u.status,
       (SELECT sum(coalesce(p.unit_wt_kg, 0) * coalesce(p.total_qty, 0))::float FROM bom_pieces p WHERE p.upload_id = u.id) AS kg
     FROM (SELECT DISTINCT ON (order_id) order_id, id, status FROM bom_uploads ORDER BY order_id, id DESC) u
     JOIN orders o ON o.id = u.order_id LEFT JOIN "docket-party-name" d ON d.id = o.docket_id
     WHERE u.status <> 'CORRECT' AND o.cancel_status IS NULL`).catch(() => []);
-  const draftBomRows = drafts.map((d) => ({ orderId: d.orderId, poNumber: d.poNumber, client: d.client || d.partyName || null, deliveryDue: d.deliveryDue, kg: d.kg ? Math.round(d.kg) : null }));
+  // Puja 06-12-2026: each draft shows its reason (Draft / N rows with issues), the issue rows and "Validate BOM".
+  const issues = await bomIssueRows(drafts.map((d) => d.uploadId));
+  const draftBomRows: DraftBomInfo[] = drafts.map((d) => ({
+    orderId: d.orderId,
+    poNumber: d.poNumber,
+    client: d.client || d.partyName || null,
+    deliveryDue: d.deliveryDue,
+    kg: d.kg ? Math.round(d.kg) : null,
+    uploadId: d.uploadId,
+    status: d.status,
+    flaggedRows: issues.get(d.uploadId)?.flagged ?? 0,
+    issues: issues.get(d.uploadId)?.rows ?? [],
+  }));
   const sm = await stockMissingRows(lots).catch(() => ({ rows: [], vendorChoices: [] }));
   return { date: istToday(), kerfMm: s.kerfMm, minOffcutMm: s.minOffcutMm, endAllowanceMm: s.endAllowanceMm, sections: sections.sort((a, b) => a.label.localeCompare(b.label)), draftBoms, priorities, stockMissing: missing, lots: sm.rows, vendorChoices: sm.vendorChoices, draftBomRows };
 }
@@ -293,7 +362,7 @@ const planDate = (v: unknown) => {
   return d;
 };
 
-async function lockPlans(tx: Tx) {
+export async function lockPlans(tx: Tx) {
   // One plan change at a time: cards take open work and bars, two at once would double-plan them.
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(20261201)`;
 }
@@ -349,33 +418,172 @@ export async function savePlan(i: Record<string, unknown>, user: AuthUser) {
 type RouteStep = { op: Operation; label: string };
 
 /** Generate (or regenerate) the cards of a draft plan: pattern, allocation, route, machines; then part drawings. */
+/** Shared state while the cards of one plan are written (normal plan and plan from received material). */
+export interface CardCtx {
+  tx: Tx;
+  plan: { id: number; planNo: string; planDate: Date };
+  user: AuthUser;
+  prio: Map<number, OrderPriority>;
+  overrides: Map<string, string[]>;
+  machines: { id: number; code: string; operation: string }[];
+  date: string;
+  n: number;
+  machineLoad: Map<number, number>;
+  infoCache: Map<number, Awaited<ReturnType<typeof markInfos>>>;
+  regRoutes: Map<string, string[]>;
+  outsideCache: Map<number, Map<string, MarkOutside>>;
+  taken: Map<string, number>;
+  warnings: string[];
+  cardIds: number[];
+  orderIds: Set<number>;
+}
+
+/** Card writer of a draft plan: removes its cards, then cards are numbered PC-YYMMDD-NNN. */
+export async function cardContext(tx: Tx, plan: { id: number; planNo: string; planDate: Date }, user: AuthUser, prio: Map<number, OrderPriority>): Promise<CardCtx> {
+  await tx.planCard.deleteMany({ where: { planId: plan.id } });
+  const overrides = new Map((await tx.markRouteOverride.findMany()).map((r) => [`${r.orderId}|${upper(r.markNo)}`, r.route]));
+  const machines = await tx.machine.findMany({ where: { active: true }, orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }], select: { id: true, code: true, operation: true } });
+  const date = day(plan.planDate);
+  const prefix = `PC-${date.slice(2, 4)}${date.slice(5, 7)}${date.slice(8, 10)}-`;
+  const n = await tx.planCard.count({ where: { cardNo: { startsWith: prefix } } });
+  return { tx, plan, user, prio, overrides, machines, date, n, machineLoad: new Map(), infoCache: new Map(), regRoutes: new Map(), outsideCache: new Map(), taken: new Map(), warnings: [], cardIds: [], orderIds: new Set() };
+}
+
+/**
+ * One production card for a plan line: pattern, card lines (route, drawing, priority) and machine operations.
+ * `avail` = the demand lines planned (pieces in cut.alloc), `dem` = the section's demand (outside-job marks),
+ * `tagOf` = a note per line key shown first on the card line (e.g. "Offcut use – <PO> <mark> (no indent yet)").
+ */
+export async function writeCard(ctx: CardCtx, pl: { id: number; sectionKey: string; sectionLabel: string | null; barLengthMm: number }, avail: Demand[], dem: Demand[], cut: CutPlanOut, tagOf: Map<string, string> = new Map()) {
+  const tx = ctx.tx;
+  const label = pl.sectionLabel ?? pl.sectionKey;
+  const scrapMm = cut.barsUsed ? Math.round(cut.patterns.reduce((a, p) => a + p.scrapMm * p.bars, 0) / cut.barsUsed) : 0;
+  const card = await tx.planCard.create({
+    data: { cardNo: cardNo(ctx.date, ++ctx.n), planId: ctx.plan.id, planLineId: pl.id, cardDate: ctx.plan.planDate, sectionKey: pl.sectionKey, sectionLabel: label, barLengthMm: pl.barLengthMm, cuttingPattern: cut.patterns as unknown as Prisma.InputJsonValue, barsUsed: cut.barsUsed, scrapMm, scrapPct: cut.scrapPct, pieces: cut.pieces },
+  });
+  ctx.cardIds.push(card.id);
+  const opTotals = new Map<Operation, { pcs: number; kg: number | null }>();
+  for (const d of sortOpen(avail)) {
+    const pcs = cut.alloc.get(d.key) ?? 0;
+    if (pcs <= 0) continue;
+    ctx.taken.set(d.key, (ctx.taken.get(d.key) ?? 0) + pcs);
+    ctx.orderIds.add(d.orderId);
+    if (!ctx.infoCache.has(d.orderId)) ctx.infoCache.set(d.orderId, await markInfos(tx, d.orderId, d.uploadId));
+    const mi = ctx.infoCache.get(d.orderId)!.get(`${upper(d.markNo)}|${d.bomLengthMm}`);
+    // Route: approved drawing steps; else the register "INVOLVE PROCESS"; else cutting only (flagged).
+    let route: RouteStep[];
+    let routeSource: string;
+    let hold: string | null = null;
+    const edited = ctx.overrides.get(`${d.orderId}|${upper(d.markNo)}`);
+    if (edited?.length) {
+      // Route edited by hand for this mark (Daily Plan / order): wins over drawing and register.
+      const cutOp = (edited.find((o) => CUT_STAGES.includes(o)) ?? cutStep(d.sectionKey).op) as Operation;
+      route = orderRoute(edited, cutOp).map((op) => ({ op, label: stageLabel(op) }));
+      routeSource = 'EDITED';
+    } else if (mi && !mi.hold && mi.steps.length) {
+      route = [];
+      for (const st of mi.steps) if (!route.some((r) => r.op === st.op)) route.push({ op: st.op, label: st.label });
+      routeSource = 'DRAWING';
+    } else {
+      const rk = `${d.orderId}|${upper(d.markNo)}`;
+      if (!ctx.regRoutes.has(rk)) {
+        const rr = await tx.registerLine.findMany({ where: { orderId: d.orderId, duplicateOfId: null }, select: { markNo: true, route: true } });
+        for (const r of rr) if (r.markNo && r.route.length) ctx.regRoutes.set(`${d.orderId}|${upper(r.markNo)}`, r.route);
+        if (!ctx.regRoutes.has(rk)) ctx.regRoutes.set(rk, []);
+      }
+      const reg = routeFromRegister(ctx.regRoutes.get(rk)!);
+      const c0 = cutStep(d.sectionKey);
+      route = [{ op: c0.op, label: c0.label }, ...reg.map((op) => ({ op, label: OPERATION_LABELS[op] }))];
+      routeSource = reg.length ? 'REGISTER' : 'CUT_ONLY';
+      hold = mi?.hold ?? 'Drawing missing – link the approved drawing for this mark';
+      if (!reg.length) hold = `${hold}; no process route in the planning register – cutting only`;
+    }
+    // Threading is not done at Ceebuild (Puja 01-12-2026): threaded marks go to the outside job-work
+    // card (G.M. Dalui) after cutting; THREADING leaves the in-house route, later stages wait for the fit check.
+    if (!ctx.outsideCache.has(d.orderId)) {
+      const ms = dem.filter((x) => x.orderId === d.orderId).map((x) => ({ markNo: x.markNo, description: x.member }));
+      ctx.outsideCache.set(d.orderId, await marksNeedingOutside(tx, d.orderId, ms));
+    }
+    const outside = ctx.outsideCache.get(d.orderId)!.get(upper(d.markNo)) ?? null;
+    // Shop stage order: cutting -> punching / drilling -> notching -> bending -> welding -> threading -> marking.
+    {
+      const cutOp = (route.find((r) => CUT_STAGES.includes(r.op))?.op ?? cutStep(d.sectionKey).op) as Operation;
+      const labels = new Map(route.map((r) => [r.op, r.label]));
+      route = orderRoute(route.map((r) => r.op), cutOp).map((op) => ({ op, label: labels.get(op) ?? stageLabel(op) }));
+    }
+    if (outside) route = route.filter((r, k) => k === 0 || r.op !== 'THREADING');
+    const kg = d.unitWtKg !== null ? r3(d.unitWtKg * pcs) : null;
+    if (d.lengthMm !== d.bomLengthMm) ctx.warnings.push(`${card.cardNo} ${d.markNo}: cut at the verified blank length ${d.lengthMm} mm (BOM ${d.bomLengthMm} mm).`);
+    for (const r of route) {
+      const t = opTotals.get(r.op) ?? { pcs: 0, kg: 0 };
+      t.pcs += pcs;
+      t.kg = t.kg === null || kg === null ? null : r3(t.kg + kg);
+      opTotals.set(r.op, t);
+    }
+    const line = await tx.planCardLine.create({
+      data: {
+        cardId: card.id,
+        cardNo: card.cardNo,
+        orderId: d.orderId,
+        poNumber: d.poNumber,
+        client: d.client,
+        markNo: d.markNo,
+        bomLineId: d.bomPieceId,
+        partCode: d.partCode,
+        member: d.member,
+        cutLengthMm: d.lengthMm,
+        plannedPcs: pcs,
+        unitWtKg: d.unitWtKg,
+        // Link key = Drawing No. of the BOM line (message 7, 01-12-2026).
+        approvedDrawingNo: d.drawingNo ?? (mi?.drawingId ? mi.drawingNo : null),
+        processRoute: route as unknown as Prisma.InputJsonValue,
+        routeSource,
+        routeHold: hold,
+        outsideProcess: outside?.process ?? null,
+        priority: ctx.prio.get(d.orderId)?.priority ?? null,
+        priorityNote: [tagOf.get(d.key) ?? null, d.reservedRank === 0 ? 'old stock / reserved bar' : d.reservedRank === 1 ? 'reserved new bar' : null, ctx.prio.get(d.orderId) ? `${PRIORITY_LABEL[ctx.prio.get(d.orderId)!.priority]} priority${ctx.prio.get(d.orderId)!.source === 'MANUAL' ? ' (set)' : ''}` : null, d.deliveryDue ? `due ${d.deliveryDue}` : 'no due date', d.planDate ? `planned ${d.planDate}` : null].filter(Boolean).join(' · '),
+      },
+    });
+    void line;
+  }
+  // Card operations: cutting first, then shop order; default machine of the operation.
+  const ops = [...opTotals.keys()].sort((a, b) => (CUT.includes(a) ? -1 : CUT.includes(b) ? 1 : STAGE_ORDER.indexOf(a) - STAGE_ORDER.indexOf(b)));
+  for (const [k, op] of ops.entries()) {
+    // User 05-12-2026: every card operation gets a machine – the machine of that stage with the fewest pieces
+    // already planned on it in this plan (first in the master when equal).
+    const cands = ctx.machines.filter((m) => m.operation === op);
+    const mch = cands.length ? cands.reduce((best, m) => ((ctx.machineLoad.get(m.id) ?? 0) < (ctx.machineLoad.get(best.id) ?? 0) ? m : best), cands[0]) : defaultMachine(op, ctx.machines);
+    if (mch) ctx.machineLoad.set(mch.id, (ctx.machineLoad.get(mch.id) ?? 0) + opTotals.get(op)!.pcs);
+    if (!mch) ctx.warnings.push(`${card.cardNo}: no working machine for ${OPERATION_LABELS[op]} – choose one before release.`);
+    await tx.cardOperation.create({ data: { cardId: card.id, cardNo: card.cardNo, operation: op, machineId: mch?.id ?? null, machineCode: mch?.code ?? null, sequence: k + 1, plannedPcs: opTotals.get(op)!.pcs, plannedKg: opTotals.get(op)!.kg } });
+  }
+  await audit(tx, ctx.user, 'production_card', card.id, 'ALL_FIELDS', 'NONE (New Record)', { cardNo: card.cardNo, plan: ctx.plan.planNo, section: pl.sectionKey, bar: pl.barLengthMm, barsUsed: cut.barsUsed, pieces: cut.pieces, scrapPct: cut.scrapPct, patterns: cut.patterns.map((p) => `${p.bars}x[${p.cuts.join(',')}]`), ops: ops.join(',') });
+  return card;
+}
+
 export async function generateCards(planId: number, user: AuthUser, opts: { generateDrawings?: boolean } = {}) {
+  // A plan made from received material is regenerated with its own rules (order-wise cards, lot shares).
+  const head = await prisma.dailyPlan.findUnique({ where: { id: planId }, select: { note: true } });
+  const marker = parseReceiptMarker(head?.note);
+  if (marker) {
+    const { generateReceiptPlan } = await import('./receiptPlan');
+    const r = await generateReceiptPlan({ ...marker, planId }, user, opts);
+    return { planNo: r.planNo, cards: r.cards, warnings: r.warnings, notes: r.notes };
+  }
   // Order priority (forecast) is computed outside the transaction: the plan fills bars in this order.
   const liveOrders = await prisma.order.findMany({ where: { cancelStatus: null }, select: { id: true } });
   const prio = await orderPriorities(liveOrders.map((o) => o.id));
-  const overrides = new Map((await prisma.markRouteOverride.findMany()).map((r) => [`${r.orderId}|${upper(r.markNo)}`, r.route]));
   const res = await prisma.$transaction(
     async (tx) => {
-      const machineLoad = new Map<number, number>(); // pcs planned per machine in this plan (least-loaded pick)
       await lockPlans(tx);
       const plan = await tx.dailyPlan.findUnique({ where: { id: planId }, include: { lines: { orderBy: { lineNo: 'asc' } } } });
       if (!plan) throw new UserError('Plan not found.');
       if (plan.status !== 'DRAFT') throw new UserError(`Plan ${plan.planNo} is ${plan.status.toLowerCase()}: cards are fixed.`);
-      await tx.planCard.deleteMany({ where: { planId } });
       const s = await getPlanSettings();
-      const machines = await tx.machine.findMany({ where: { active: true }, orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }], select: { id: true, code: true, operation: true } });
-      const date = day(plan.planDate);
-      const prefix = `PC-${date.slice(2, 4)}${date.slice(5, 7)}${date.slice(8, 10)}-`;
-      let n = await tx.planCard.count({ where: { cardNo: { startsWith: prefix } } });
-      const infoCache = new Map<number, Awaited<ReturnType<typeof markInfos>>>();
-      const regRoutes = new Map<string, string[]>();
-      const outsideCache = new Map<number, Map<string, MarkOutside>>();
-      const taken = new Map<string, number>();
-      const warnings: string[] = [];
+      const ctx = await cardContext(tx, plan, user, prio);
+      const { taken, warnings } = ctx;
       // Puja 06-12-2026: marks held for drawing validation are one count (with the list link), not a line per mark.
       const heldMarks = new Set<string>();
-      const cardIds: number[] = [];
-      const orderIds = new Set<number>();
       for (const pl of plan.lines) {
         const { lines: dem } = await openDemand(tx, pl.sectionKey, pl.barLengthMm, planId, prio);
         let avail = dem.map((d) => ({ ...d, open: d.open - (taken.get(d.key) ?? 0) })).filter((d) => d.open > 0);
@@ -393,110 +601,10 @@ export async function generateCards(planId: number, user: AuthUser, opts: { gene
         else if (!cut.pieces) warnings.push(`Line ${pl.lineNo} ${label}: no open cut length fits a ${pl.barLengthMm} mm bar.`);
         if (cut.barsIdle && cut.pieces) warnings.push(`Line ${pl.lineNo} ${label}: ${cut.barsIdle} bar(s) more than the open BOM balance – not used.`);
         if (!cut.pieces) continue;
-        const scrapMm = cut.barsUsed ? Math.round(cut.patterns.reduce((a, p) => a + p.scrapMm * p.bars, 0) / cut.barsUsed) : 0;
-        const card = await tx.planCard.create({
-          data: { cardNo: cardNo(date, ++n), planId, planLineId: pl.id, cardDate: plan.planDate, sectionKey: pl.sectionKey, sectionLabel: label, barLengthMm: pl.barLengthMm, cuttingPattern: cut.patterns as unknown as Prisma.InputJsonValue, barsUsed: cut.barsUsed, scrapMm, scrapPct: cut.scrapPct, pieces: cut.pieces },
-        });
-        cardIds.push(card.id);
-        const opTotals = new Map<Operation, { pcs: number; kg: number | null }>();
-        for (const d of sortOpen(avail)) {
-          const pcs = cut.alloc.get(d.key) ?? 0;
-          if (pcs <= 0) continue;
-          taken.set(d.key, (taken.get(d.key) ?? 0) + pcs);
-          orderIds.add(d.orderId);
-          if (!infoCache.has(d.orderId)) infoCache.set(d.orderId, await markInfos(tx, d.orderId, d.uploadId));
-          const mi = infoCache.get(d.orderId)!.get(`${upper(d.markNo)}|${d.bomLengthMm}`);
-          // Route: approved drawing steps; else the register "INVOLVE PROCESS"; else cutting only (flagged).
-          let route: RouteStep[];
-          let routeSource: string;
-          let hold: string | null = null;
-          const edited = overrides.get(`${d.orderId}|${upper(d.markNo)}`);
-          if (edited?.length) {
-            // Route edited by hand for this mark (Daily Plan / order): wins over drawing and register.
-            const cutOp = (edited.find((o) => CUT_STAGES.includes(o)) ?? cutStep(d.sectionKey).op) as Operation;
-            route = orderRoute(edited, cutOp).map((op) => ({ op, label: stageLabel(op) }));
-            routeSource = 'EDITED';
-          } else if (mi && !mi.hold && mi.steps.length) {
-            route = [];
-            for (const st of mi.steps) if (!route.some((r) => r.op === st.op)) route.push({ op: st.op, label: st.label });
-            routeSource = 'DRAWING';
-          } else {
-            const rk = `${d.orderId}|${upper(d.markNo)}`;
-            if (!regRoutes.has(rk)) {
-              const rr = await tx.registerLine.findMany({ where: { orderId: d.orderId, duplicateOfId: null }, select: { markNo: true, route: true } });
-              for (const r of rr) if (r.markNo && r.route.length) regRoutes.set(`${d.orderId}|${upper(r.markNo)}`, r.route);
-              if (!regRoutes.has(rk)) regRoutes.set(rk, []);
-            }
-            const reg = routeFromRegister(regRoutes.get(rk)!);
-            const c0 = cutStep(d.sectionKey);
-            route = [{ op: c0.op, label: c0.label }, ...reg.map((op) => ({ op, label: OPERATION_LABELS[op] }))];
-            routeSource = reg.length ? 'REGISTER' : 'CUT_ONLY';
-            hold = mi?.hold ?? 'Drawing missing – link the approved drawing for this mark';
-            if (!reg.length) hold = `${hold}; no process route in the planning register – cutting only`;
-          }
-          // Threading is not done at Ceebuild (Puja 01-12-2026): threaded marks go to the outside job-work
-          // card (G.M. Dalui) after cutting; THREADING leaves the in-house route, later stages wait for the fit check.
-          if (!outsideCache.has(d.orderId)) {
-            const ms = dem.filter((x) => x.orderId === d.orderId).map((x) => ({ markNo: x.markNo, description: x.member }));
-            outsideCache.set(d.orderId, await marksNeedingOutside(tx, d.orderId, ms));
-          }
-          const outside = outsideCache.get(d.orderId)!.get(upper(d.markNo)) ?? null;
-          // Shop stage order: cutting -> punching / drilling -> notching -> bending -> welding -> threading -> marking.
-          {
-            const cutOp = (route.find((r) => CUT_STAGES.includes(r.op))?.op ?? cutStep(d.sectionKey).op) as Operation;
-            const labels = new Map(route.map((r) => [r.op, r.label]));
-            route = orderRoute(route.map((r) => r.op), cutOp).map((op) => ({ op, label: labels.get(op) ?? stageLabel(op) }));
-          }
-          if (outside) route = route.filter((r, k) => k === 0 || r.op !== 'THREADING');
-          const kg = d.unitWtKg !== null ? r3(d.unitWtKg * pcs) : null;
-          if (d.lengthMm !== d.bomLengthMm) warnings.push(`${card.cardNo} ${d.markNo}: cut at the verified blank length ${d.lengthMm} mm (BOM ${d.bomLengthMm} mm).`);
-          for (const r of route) {
-            const t = opTotals.get(r.op) ?? { pcs: 0, kg: 0 };
-            t.pcs += pcs;
-            t.kg = t.kg === null || kg === null ? null : r3(t.kg + kg);
-            opTotals.set(r.op, t);
-          }
-          const line = await tx.planCardLine.create({
-            data: {
-              cardId: card.id,
-              cardNo: card.cardNo,
-              orderId: d.orderId,
-              poNumber: d.poNumber,
-              client: d.client,
-              markNo: d.markNo,
-              bomLineId: d.bomPieceId,
-              partCode: d.partCode,
-              member: d.member,
-              cutLengthMm: d.lengthMm,
-              plannedPcs: pcs,
-              unitWtKg: d.unitWtKg,
-              // Link key = Drawing No. of the BOM line (message 7, 01-12-2026).
-              approvedDrawingNo: d.drawingNo ?? (mi?.drawingId ? mi.drawingNo : null),
-              processRoute: route as unknown as Prisma.InputJsonValue,
-              routeSource,
-              routeHold: hold,
-              outsideProcess: outside?.process ?? null,
-              priority: prio.get(d.orderId)?.priority ?? null,
-              priorityNote: [d.reservedRank === 0 ? 'old stock / reserved bar' : d.reservedRank === 1 ? 'reserved new bar' : null, prio.get(d.orderId) ? `${PRIORITY_LABEL[prio.get(d.orderId)!.priority]} priority${prio.get(d.orderId)!.source === 'MANUAL' ? ' (set)' : ''}` : null, d.deliveryDue ? `due ${d.deliveryDue}` : 'no due date', d.planDate ? `planned ${d.planDate}` : null].filter(Boolean).join(' · '),
-            },
-          });
-          void line;
-        }
-        // Card operations: cutting first, then shop order; default machine of the operation.
-        const ops = [...opTotals.keys()].sort((a, b) => (CUT.includes(a) ? -1 : CUT.includes(b) ? 1 : STAGE_ORDER.indexOf(a) - STAGE_ORDER.indexOf(b)));
-        for (const [k, op] of ops.entries()) {
-          // User 05-12-2026: every card operation gets a machine – the machine of that stage with the fewest pieces
-          // already planned on it in this plan (first in the master when equal).
-          const cands = machines.filter((m) => m.operation === op);
-          const mch = cands.length ? cands.reduce((best, m) => ((machineLoad.get(m.id) ?? 0) < (machineLoad.get(best.id) ?? 0) ? m : best), cands[0]) : defaultMachine(op, machines);
-          if (mch) machineLoad.set(mch.id, (machineLoad.get(mch.id) ?? 0) + opTotals.get(op)!.pcs);
-          if (!mch) warnings.push(`${card.cardNo}: no working machine for ${OPERATION_LABELS[op]} – choose one before release.`);
-          await tx.cardOperation.create({ data: { cardId: card.id, cardNo: card.cardNo, operation: op, machineId: mch?.id ?? null, machineCode: mch?.code ?? null, sequence: k + 1, plannedPcs: opTotals.get(op)!.pcs, plannedKg: opTotals.get(op)!.kg } });
-        }
-        await audit(tx, user, 'production_card', card.id, 'ALL_FIELDS', 'NONE (New Record)', { cardNo: card.cardNo, plan: plan.planNo, section: pl.sectionKey, bar: pl.barLengthMm, barsUsed: cut.barsUsed, pieces: cut.pieces, scrapPct: cut.scrapPct, patterns: cut.patterns.map((p) => `${p.bars}x[${p.cuts.join(',')}]`), ops: ops.join(',') });
+        await writeCard(ctx, pl, avail, dem, cut, tagsOf(cut));
       }
       if (heldMarks.size) warnings.push(`Drawings to validate: ${heldMarks.size} mark(s) left out of the cards until validated (${[...heldMarks].slice(0, 6).join(", ")}${heldMarks.size > 6 ? " …" : ""}) – validate them sheet-wise on /factory/drawing-validation.`);
-      return { cardIds, orderIds: [...orderIds], warnings, planNo: plan.planNo };
+      return { cardIds: ctx.cardIds, orderIds: [...ctx.orderIds], warnings, planNo: plan.planNo };
     },
     { timeout: 120_000, maxWait: 10_000 },
   );
@@ -517,7 +625,7 @@ async function partDrawingFiles(orderIds: number[]) {
 }
 
 /** Attach the current part drawing to each card line; generate the missing ones first (never fails the plan). */
-async function attachPartDrawings(cardIds: number[], orderIds: number[], user: AuthUser | null, generate: boolean) {
+export async function attachPartDrawings(cardIds: number[], orderIds: number[], user: AuthUser | null, generate: boolean) {
   const notes: string[] = [];
   const lines = await prisma.planCardLine.findMany({ where: { cardId: { in: cardIds } }, select: { id: true, orderId: true, markNo: true } });
   let files = await partDrawingFiles(orderIds);

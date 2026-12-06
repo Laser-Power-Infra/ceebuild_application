@@ -66,7 +66,7 @@ export async function createApprovalRequest(input: Record<string, unknown>, user
     data: {
       type,
       orderId,
-      refTable: type === 'LOT_DECISION' ? 'rm_receipt_lots' : type === 'STOCK_ASSIGN' ? 'rm_store_stock' : type === 'STOCK_SCRAP' ? (payload.source === 'CUT_PIECE' ? 'cut_piece_stock' : 'rm_store_stock') : type === 'PLAN_SETTINGS' ? 'plan_settings' : type === 'STOCK_ALLOCATION' ? 'stock_allocations' : orderId ? 'orders' : null,
+      refTable: type === 'LOT_DECISION' ? 'rm_receipt_lots' : type === 'STOCK_ASSIGN' ? 'rm_store_stock' : type === 'STOCK_SCRAP' ? (payload.source === 'CUT_PIECE' ? 'cut_piece_stock' : 'rm_store_stock') : type === 'PLAN_SETTINGS' ? 'plan_settings' : type === 'STOCK_ALLOCATION' ? 'stock_allocations' : type === 'PLAN_EXTRA_ORDERS' ? 'daily_plan' : orderId ? 'orders' : null,
       refId,
       summary,
       payload: payload as Prisma.InputJsonValue,
@@ -174,6 +174,11 @@ async function apply(type: RequestType, orderId: number | null, p: Record<string
       const { issueIndent } = await import('@/modules/rm/server/indents');
       await issueIndent(Number(p.indentId), admin, { override: `Puja approved despite the R96 check: ${remark}` });
       return `Indent ${String(p.indentNo ?? p.indentId)} issued (R96 check overridden).`;
+    }
+    case 'PLAN_EXTRA_ORDERS': {
+      // Puja 06-12-2026: approved pieces go on that date's plan from received material (cards regenerated if drafted).
+      const { applyPlanExtra } = await import('@/modules/production/server/receiptPlan');
+      return applyPlanExtra(p, admin);
     }
   }
 }

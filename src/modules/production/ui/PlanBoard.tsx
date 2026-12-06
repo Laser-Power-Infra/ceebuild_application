@@ -1,7 +1,9 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import { setProposedVendorAction } from '@/app/actions/dailyPlan';
+import type { DraftBomInfo } from '../dailyPlanTypes';
+import { BomIssueTable, ValidateBom } from './ReceiptPlan';
 import {
   SECTION_TYPES, SM_NO_FILTERS, SM_STATUS_LABEL, scrapTone, smFilter, smTotals, vendorOf,
   type PlanTab, type SectionType, type SmFilters, type SmRow,
@@ -12,7 +14,7 @@ import {
 // clicking a header re-sorts (third click = default again).
 
 export type BoardTab = PlanTab | 'BOM';
-export type DraftBomRow = { orderId: number; poNumber: string; client: string | null; deliveryDue: string | null; kg: number | null };
+export type DraftBomRow = DraftBomInfo;
 export type BoardFilters = Omit<SmFilters, 'statuses'>;
 export const NO_FILTERS: BoardFilters = { orders: [], client: '', types: [], vendors: [], q: '' };
 
@@ -75,7 +77,7 @@ export function PlanFilterBar({ rows, drafts, f, setF, shown, total }: { rows: S
 type Col = { key: string; label: string; sort?: (a: SmRow, b: SmRow) => number; cell: (r: SmRow) => React.ReactNode };
 
 /** The one table with 4 tabs. */
-export function PlanTabs({ rows, drafts, tab, setTab, admin, vendorChoices, onAdd, onVendorChanged }: {
+export function PlanTabs({ rows, drafts, tab, setTab, admin, vendorChoices, onAdd, onVendorChanged, onBomValidated }: {
   rows: SmRow[];
   drafts: DraftBomRow[];
   tab: BoardTab;
@@ -84,8 +86,11 @@ export function PlanTabs({ rows, drafts, tab, setTab, admin, vendorChoices, onAd
   vendorChoices: string[];
   onAdd: (r: SmRow) => void;
   onVendorChanged: (msg: string, ok: boolean) => void;
+  /** After "Validate BOM" on the BOM not validated tab (refresh). */
+  onBomValidated?: (msg: string, ok: boolean) => void;
 }) {
   const [sort, setSort] = useState<{ key: string; dir: 1 | -1 } | null>(null);
+  const [openBom, setOpenBom] = useState<Record<number, boolean>>({});
   const [ovr, setOvr] = useState<Record<string, string>>({});
   const of = (t: PlanTab) => rows.filter((r) => r.tab === t);
   const counts: Record<BoardTab, { n: number; kg: number }> = {
@@ -180,18 +185,25 @@ export function PlanTabs({ rows, drafts, tab, setTab, admin, vendorChoices, onAd
       <div className="overflow-x-auto">
         {tab === 'BOM' ? (
           <table className="w-full text-xs">
-            <thead className="bg-slate-50 text-left text-slate-600"><tr><th className="p-1">Order</th><th className="p-1">Client</th><th className="p-1">Due</th><th className="p-1">BOM kg</th><th className="p-1">Action</th></tr></thead>
+            <thead className="bg-slate-50 text-left text-slate-600"><tr><th className="p-1">Order</th><th className="p-1">Client</th><th className="p-1">Due</th><th className="p-1">BOM kg</th><th className="p-1">Why not validated</th><th className="p-1">Action</th></tr></thead>
             <tbody>
               {drafted.map((d) => (
-                <tr key={d.orderId} className="border-t">
-                  <td className="p-1 font-semibold">{d.poNumber}</td>
-                  <td className="p-1">{d.client ?? '–'}</td>
-                  <td className="p-1">{dmy(d.deliveryDue)}</td>
-                  <td className="p-1">{kg(d.kg)}</td>
-                  <td className="p-1"><a className="text-blue-700 underline" href={`/orders/${d.orderId}?tab=bom`}>Open BOM</a></td>
-                </tr>
+                <Fragment key={d.orderId}>
+                  <tr className="border-t align-top">
+                    <td className="p-1 font-semibold">{d.poNumber}</td>
+                    <td className="p-1">{d.client ?? '–'}</td>
+                    <td className="p-1">{dmy(d.deliveryDue)}</td>
+                    <td className="p-1">{kg(d.kg)}</td>
+                    <td className="p-1">
+                      {d.flaggedRows ? <span className="font-semibold text-rose-700">Draft – {d.flaggedRows} row(s) with issues</span> : <span>Draft – no issue, ready to validate</span>}
+                      {d.flaggedRows > 0 && <button className="ml-1 text-blue-700 underline" onClick={() => setOpenBom((x) => ({ ...x, [d.orderId]: !x[d.orderId] }))}>{openBom[d.orderId] ? 'hide rows' : 'show rows'}</button>}
+                    </td>
+                    <td className="p-1"><ValidateBom orderId={d.orderId} uploadId={d.uploadId} flaggedRows={d.flaggedRows} admin={admin} onDone={(ok, t) => onBomValidated?.(`${d.poNumber}: ${t}`, ok)} /></td>
+                  </tr>
+                  {openBom[d.orderId] && <tr><td colSpan={6} className="p-1"><BomIssueTable rows={d.issues} more={d.flaggedRows - d.issues.length} /></td></tr>}
+                </Fragment>
               ))}
-              {!drafted.length && <tr><td colSpan={5} className="p-2 text-slate-500">No order with a draft BOM.</td></tr>}
+              {!drafted.length && <tr><td colSpan={6} className="p-2 text-slate-500">No order with a draft BOM.</td></tr>}
             </tbody>
           </table>
         ) : (
