@@ -156,6 +156,48 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
   - Home Collected = the sum of the Dec T09 receipts on the drill.
   - Home steel MT = `/factory/stock` "All stock".
   - Set "Not to be cut" on a free store row: it moves from Free to On hold.
+### Fix list 06-12-2026: items 1–10, 15–25, 31 (Puja)
+- **Supply history (1–5):**
+  - "Supply history (from Tally)" is a closed status. Mapped Tally invoices count as dispatched: supplied = the higher of app dispatches and Tally kg, and Nos / Mtr / Set orders close when Tally covers every PO line.
+  - TALLY_HISTORY tags orders already made from Tally (PF25Y-00267).
+  - Create order from Tally defaults the docket to one dated on or before the PO, else "No offer – supply history". The order lines are the Tally lines in the Tally unit; no BOM or quotation lines are copied.
+  - CB-SO/… refs are never an order.
+  - Migration 20261211100000_tally_supplied_index.
+- **Tally mapping (6–10):**
+  - Saved sales links are never undone: lost ones are put back from edit_logs, and rule matches are saved as "Rule – …".
+  - Same-party, same-state POs are offered on Fix.
+  - Job-work bill matching gaps are closed.
+  - New `/accounts/dn-orders` matches Tally delivery notes to orders (Fix list `dnorder`).
+  - Receipts link as collections even before the receipts migration, and the auto-link runs after every Tally load.
+- **E-way, vendors, settings, users (15, 20, 21, 29):**
+  - The e-way bill no. is read under every Tally name, and "not loaded" is no longer shown as "missing".
+  - Vendor "To fill in" column and duplicate-vendor merge (Admin, preview, Undo).
+  - Galvaniser dropdowns list GI-contract galvanisers only.
+  - New field "Puja's mobile (LCC notices)".
+  - Duplicate / demo logins are flagged with Deactivate.
+  - Migration 20261211140000_vendor_merges.
+- **RM receipts / indents (16–19):**
+  - A typed lot weight more than RECEIPT_WT_PCT (25 %) from length × nos × kg/m is refused, with a "Looks like MT" hint.
+  - The purchase entry has a "Material received on" date.
+  - Maintenance job RM_FIX_0612 corrects lot weights, recomputes vendor scores and legacy bars, and reports received MT by receipt date vs entry date.
+  - No receipt on Draft / Legacy indents; existing ones are in Fix list `rcptdraft`.
+  - "All open MT" leaves legacy out.
+  - New Purchase home tile: Inwards pending.
+  - Migration 20261211130000_receipt_weight_limit.
+- **Factory / QC (22–25):**
+  - "Required instruments" on `/quality/lab`; spec mismatches go to Puja.
+  - "Marking / numbering" is one stage name, and Notching is its own stage.
+  - Drawings to validate shows one count with a due date, plus "Validate whole sheet".
+  - Stores menu items are hidden while the item master is empty.
+  - Screen codes (SAT-01 …) are no longer shown.
+  - Migration 20261211150000_lab_instrument_needs.
+- **Enquiries (31):**
+  - "Approved – not sent" list.
+  - Docket numbers are allocated under a lock, one docket per enquiry; shared dockets are listed for Admin.
+  - A PO booked marks the enquiry Won.
+  - "Regret?" batch list.
+  - Migration 20261211160000_enquiry_offer_fix31.
+- **How to test:** apply the migrations on `/admin/maintenance`, then do dry runs of TALLY_HISTORY (expect 130 to create, 2 CB-SO skipped) and RM_FIX_0612. Then open `/accounts/sales-map` (Run auto-link), `/accounts/dn-orders`, `/accounts/receipts-map`, `/quality/lab` and `/costing/enquiries`.
 ## Indent job: no new draft when the BOM is already fully dispatched (Puja 06-12-2026)
 - **What the job checks now:** before the indent job makes a draft indent, it compares the current BOM weight with what the order has already dispatched.
 - **Dispatched weight:** the highest of app dispatches, the legacy dispatch register and the Tally sales linked to the order. These are the same sources as Pending orders.

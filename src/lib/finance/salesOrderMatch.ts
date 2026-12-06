@@ -327,7 +327,7 @@ function matchNoRef(
   // Same-party, same-state orders are offered (scored), never auto-linked (Puja 06-12-2026, fix list 7).
   const kgIds = new Set(cands.map((c) => c.orderId));
   cands.sort((a, b) => b.score - a.score || b.orderId - a.orderId);
-  cands.push(...partyStateCandidates(v, orders, kgIds, 0.75));
+  cands.push(...partyStateCandidates(v, [...byId.values()], kgIds, 0.75));
   return cands.length
     ? { kind: 'SUGGEST', orderId: null, rule: cands[0].rule, why: kgIds.size ? `${cands.length} possible order(s) – Billing confirms` : `No order with this kg – ${cands.length} same-party, same-state order(s) to check`, candidates: cands, createRef }
     : { kind: 'NONE', orderId: null, rule: null, why: v.party ? (v.state ? 'No order ref in Tally and no same-party, same-state order with this kg – fix by hand' : 'No order ref in Tally and the party state is unknown (no GSTIN) – fix by hand') : 'No party / order ref on the voucher', candidates: [], createRef };

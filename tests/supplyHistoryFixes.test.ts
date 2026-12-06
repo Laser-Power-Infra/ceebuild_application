@@ -40,7 +40,8 @@ test('fix 4: a CB-SO ref links to the client PO that carries it, never "Create o
   assert.equal(a.kind, 'AUTO');
   assert.equal(a.orderId, 1, "the order's Tally SO no.");
   const n = matchSalesVoucher(v({ orderRef: 'CB-SO/99/2025-26' }), orders, [], idx, S);
-  assert.equal(n.kind, 'NONE');
+  assert.ok(n.kind === 'NONE' || n.kind === 'SUGGEST', 'never auto-linked'); // fix 7: same-party, same-state POs may be offered on Fix
+  assert.equal(n.orderId, null);
   assert.equal(n.ownSo, true);
   assert.equal(n.createRef, null, 'no order named after our SO no.');
   assert.match(n.why, /own Tally SO no/);
@@ -50,7 +51,7 @@ test('fix 4: a CB-SO ref links to the client PO that carries it, never "Create o
   assert.equal(i.ownSo, true);
   // Our SO no. + a client PO: create is offered under the client PO.
   const m = matchSalesVoucher(v({ orderRef: 'PF25Y-00999 / CB-SO/98/2025-26' }), orders, [], idx, S);
-  assert.equal(m.kind, 'NONE');
+  assert.ok(m.kind === 'NONE' || m.kind === 'SUGGEST', 'never auto-linked');
   assert.equal(m.createRef, 'PF25Y-00999');
 });
 
