@@ -531,7 +531,14 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
             <>
               <Card title={`${tr(lang, 'Stock check – everything we hold', 'स्टॉक जाँच – सारा माल')} · ${(chk.summary.totalKg / 1000).toLocaleString('en-IN', { maximumFractionDigits: 1 })} MT`} icon="stock">
                 <p className="small" style={{ margin: 0 }}>
-                  {tr(lang, 'Physically verified', 'जाँचा हुआ')} <b>{(chk.summary.verifiedKg / 1000).toLocaleString('en-IN', { maximumFractionDigits: 1 })} MT ({chk.summary.verifiedPct ?? 0}%)</b> {tr(lang, 'of', 'में से')} {(chk.summary.physicalKg / 1000).toLocaleString('en-IN', { maximumFractionDigits: 1 })} MT {tr(lang, 'countable', 'गिनने लायक')} · {tr(lang, 'last count', 'आखिरी गिनती')} {chk.summary.lastCount ? chk.summary.lastCount.split('-').reverse().join('-') : tr(lang, 'none yet', 'अभी नहीं')} · {tr(lang, 'gap', 'अंतर')} {chk.summary.gapRows} {tr(lang, 'rows', 'लाइन')} / {chk.summary.gapPcs} pcs
+                  {chk.summary.checkedRows ? (
+                    <>
+                      {tr(lang, 'Physically verified', 'जाँचा हुआ')} <b>{(chk.summary.verifiedKg / 1000).toLocaleString('en-IN', { maximumFractionDigits: 1 })} MT ({chk.summary.verifiedPct ?? 0}%)</b>
+                    </>
+                  ) : (
+                    <b style={{ color: '#b45309' }}>{tr(lang, 'No physical check yet', 'अभी तक कोई फिज़िकल जाँच नहीं')}{chk.summary.stockFrom ? ` (${tr(lang, 'counts from', 'गिनती')} ${chk.summary.stockFrom.split('-').reverse().join('-')})` : ''}</b>
+                  )}{' '}
+                  {tr(lang, 'of', 'में से')} {(chk.summary.physicalKg / 1000).toLocaleString('en-IN', { maximumFractionDigits: 1 })} MT {tr(lang, 'countable', 'गिनने लायक')} · {tr(lang, 'last count', 'आखिरी गिनती')} {chk.summary.lastCount ? chk.summary.lastCount.split('-').reverse().join('-') : tr(lang, 'none yet', 'अभी नहीं')} · {tr(lang, 'gap', 'अंतर')} {chk.summary.gapRows} {tr(lang, 'rows', 'लाइन')} / {chk.summary.gapPcs} pcs
                   {chk.summary.staleRows > 0 && <span style={{ color: '#b45309' }}> · {chk.summary.staleRows} {tr(lang, 'row(s) not counted for over 30 days', 'लाइन 30 दिन से नहीं गिनी')}</span>}
                 </p>
               </Card>

@@ -93,3 +93,91 @@ export function calibrationTrigger(dueDate: string | null, leadDays: number, tod
 export function calibratedOn<T extends { active: boolean; approvalStatus?: string | null; dueDate: string | null }>(rows: T[], onDate: string): T[] {
   return rows.filter((r) => r.active && (r.approvalStatus ?? 'APPROVED') === 'APPROVED' && !!r.dueDate && r.dueDate >= onDate);
 }
+
+// ---------------------------------------------------------------- QC entry flow (Puja 06-12-2026)
+// QC enters instruments (one or a table of several); every new instrument and every new calibration of an
+// approved instrument waits for Puja's approval (approval_requests INSTRUMENT_ADD / INSTRUMENT_CALIBRATION).
+// On approval the instrument is active and the F-09 TO-BE-ARRANGED flag clears by itself (computeFlags).
+
+export interface CalibrationFields {
+  calibrationDate: string | null;
+  dueDate: string | null;
+  agency: string | null;
+  /** S3 key of the certificate; a blank new key = the old certificate stays. */
+  certKey: string | null;
+  certValues: Record<string, string>;
+}
+
+const same = (a: unknown, b: unknown) => String(a ?? '').trim() === String(b ?? '').trim();
+
+/** True when the calibration part (date, due, agency, certificate, certificate values) of an instrument changes. */
+export function calibrationChanged(before: CalibrationFields, after: CalibrationFields): boolean {
+  if (!same(before.calibrationDate, after.calibrationDate) || !same(before.dueDate, after.dueDate) || !same(before.agency, after.agency)) return true;
+  if (after.certKey && !same(before.certKey, after.certKey)) return true;
+  const keys = new Set([...Object.keys(before.certValues ?? {}), ...Object.keys(after.certValues ?? {})]);
+  return [...keys].some((k) => !same(before.certValues?.[k], after.certValues?.[k]));
+}
+
+export type InstrumentTag = 'ACTIVE' | 'PENDING' | 'DUE' | 'OK' | 'DUE_SOON' | 'EXPIRED' | 'CERT_BAD';
+
+export interface InstrumentState {
+  active: boolean;
+  approvalStatus: string | null;
+  /** calibrationTrigger state. */
+  triggerState: 'NO_DATE' | 'OK' | 'DUE_SOON' | 'OVERDUE';
+  /** A new calibration of this instrument waits for Puja. */
+  calibrationPending?: boolean;
+  certCheck?: string | null;
+}
+
+/**
+ * Drill-down tags of one instrument row. ACTIVE = approved and in use; PENDING = new instrument or new calibration
+ * waiting for Puja; DUE = active and calibration due soon, overdue or without a due date.
+ */
+export function instrumentTags(r: InstrumentState): InstrumentTag[] {
+  const approved = (r.approvalStatus ?? 'APPROVED') === 'APPROVED';
+  const tags: InstrumentTag[] = [];
+  if (approved && r.active) {
+    tags.push('ACTIVE');
+    if (r.triggerState === 'OK') tags.push('OK');
+    else tags.push('DUE', r.triggerState === 'DUE_SOON' ? 'DUE_SOON' : 'EXPIRED');
+  }
+  if (r.approvalStatus === 'PENDING' || r.calibrationPending) tags.push('PENDING');
+  if (r.certCheck === 'MISMATCH' || r.certCheck === 'INCOMPLETE') tags.push('CERT_BAD');
+  return tags;
+}
+
+/** QC page line "Instruments: N active · M awaiting approval · K calibration due". */
+export function instrumentCounts(rows: InstrumentState[]): { active: number; pending: number; due: number } {
+  const out = { active: 0, pending: 0, due: 0 };
+  for (const r of rows) {
+    const t = instrumentTags(r);
+    if (t.includes('ACTIVE')) out.active++;
+    if (t.includes('PENDING')) out.pending++;
+    if (t.includes('DUE')) out.due++;
+  }
+  return out;
+}
+
+/** Bulk entry: a table row with no name and no ID no. is blank (skipped); otherwise both are required. */
+export function bulkRowProblem(r: Record<string, unknown>): 'BLANK' | string | null {
+  const name = String(r.name ?? '').trim();
+  const no = String(r.instrumentNo ?? '').trim();
+  if (!name && !no) return 'BLANK';
+  if (!name) return 'Instrument name is missing.';
+  if (!no) return 'ID / serial no. is missing.';
+  return null;
+}
+
+/** ID nos. typed twice in one bulk table (upper case). */
+export function bulkDuplicateNos(rows: Record<string, unknown>[]): string[] {
+  const seen = new Set<string>();
+  const dup = new Set<string>();
+  for (const r of rows) {
+    const no = String(r.instrumentNo ?? '').trim().toUpperCase();
+    if (!no) continue;
+    if (seen.has(no)) dup.add(no);
+    seen.add(no);
+  }
+  return [...dup];
+}

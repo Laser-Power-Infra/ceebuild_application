@@ -9,7 +9,7 @@ import { getFactorySettings, listIdleReasons, saveIdleReason, updateFactorySetti
 import { deleteHourlyEntry, hourlyGrid, listHourlyAlerts, listTools, missedHourlyEntries, replaceTool, runHourlyCheck, saveHourlyEntry, saveTool } from '@/modules/factory/server/hourly';
 import { deleteCapacityBand, listCapacityBands, proposeCapacityBand } from '@/modules/factory/server/capacity';
 import { deleteDimensionCheck, dimensionFormOptions, listDimensionChecks, previewSample, saveDimensionCheck } from '@/modules/factory/server/dimension';
-import { calibratedInstrumentList, listInstrumentTypes, listLabChecklist, listLabInstruments, listLotTestManual, saveLabChecklistItem, saveLabInstrument, saveLotTestManual } from '@/modules/factory/server/lab';
+import { calibratedInstrumentList, listInstrumentTypes, listLabChecklist, listLabInstruments, listLotTestManual, saveLabChecklistItem, saveLabInstrument, saveLabInstrumentsBulk, saveLotTestManual } from '@/modules/factory/server/lab';
 import { assignTicket, closeTicket, generateJobCard, getJobCard, listPmTemplates, listTickets, maintenanceEfficiency, raiseTicket, saveJobLinePhoto, savePmTemplate, updateJobLine } from '@/modules/factory/server/maintenance';
 
 // Factory floor (spec 7B, 02-12-2026). Shop-floor writes are open to Production; settings / manual text = Admin.
@@ -106,6 +106,9 @@ export async function instrumentTypesAction() {
 }
 export async function saveLabInstrumentAction(input: unknown) {
   return write((u) => saveLabInstrument(input, u), qa);
+}
+export async function saveLabInstrumentsBulkAction(input: unknown) {
+  return write((u) => saveLabInstrumentsBulk(input, u), qa);
 }
 export async function calibratedInstrumentsAction(onDate?: string) {
   return read(() => calibratedInstrumentList(onDate));

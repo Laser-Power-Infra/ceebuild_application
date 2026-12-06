@@ -55,6 +55,10 @@ export interface StockCheckSummary {
   verifiedKg: number;
   verifiedPct: number | null;
   lastCount: string | null;
+  /** Countable rows with a physical count on / after the opening-stock date (0 = no physical check yet). */
+  checkedRows: number;
+  /** Opening-stock date the counts are taken from (acc_settings STEEL_STOCK_FROM), or null = all counts. */
+  stockFrom: string | null;
   groups: Record<StockGroup, { rows: number; pcs: number; kg: number; verifiedKg: number; staleRows: number }>;
   staleRows: number;
   gapRows: number;
@@ -65,12 +69,46 @@ const days = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) 
 export const isPhysical = (g: StockGroup) => PHYSICAL_GROUPS.includes(g);
 export const isStale = (r: StockCheckRow, today: string) => isPhysical(r.group) && !r.verified && !!r.since && days(r.since, today) > STALE_DAYS;
 
-export function summarise(rows: StockCheckRow[], today: string): StockCheckSummary {
+/** Opening-stock date when acc_settings STEEL_STOCK_FROM is not set (Puja 06-12-2026). */
+export const STEEL_STOCK_FROM_DEFAULT = '2026-11-24';
+
+/** acc_settings STEEL_STOCK_FROM text value -> yyyy-mm-dd (the default when blank / not a date). */
+export function stockFromSetting(text: string | null | undefined): string {
+  const t = String(text ?? '').trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(t) && !Number.isNaN(Date.parse(t)) ? t : STEEL_STOCK_FROM_DEFAULT;
+}
+
+/**
+ * Date of a physical count that counts for the stock check: the row was counted and the count is on / after the
+ * opening-stock date (a count before the opening stock is not a check of today's stock). Null = not counted.
+ */
+export function countFrom(counted: boolean, countDate: string | null, stockFrom: string | null): string | null {
+  if (!counted || !countDate) return null;
+  if (stockFrom && countDate < stockFrom) return null;
+  return countDate;
+}
+
+/**
+ * Verified text for Home / the Stock page (Puja 06-12-2026): "No physical check yet" when no countable row has a
+ * count from the opening-stock date – never a misleading "0% verified".
+ */
+export function verifiedText(s: Pick<StockCheckSummary, 'physicalKg' | 'verifiedPct' | 'checkedRows'>): { text: string; noCheck: boolean } {
+  if (!(s.physicalKg > 0)) return { text: 'nothing to count', noCheck: false };
+  if (!s.checkedRows) return { text: 'No physical check yet', noCheck: true };
+  return { text: `${Math.round(s.verifiedPct ?? 0)}% verified`, noCheck: false };
+}
+
+export function summarise(rows: StockCheckRow[], today: string, stockFrom: string | null = null): StockCheckSummary {
   const groups = Object.fromEntries((Object.keys(STOCK_GROUP_LABEL) as StockGroup[]).map((g) => [g, { rows: 0, pcs: 0, kg: 0, verifiedKg: 0, staleRows: 0 }])) as StockCheckSummary['groups'];
   let last: string | null = null;
   let gapRows = 0;
   let gapPcs = 0;
-  for (const r of rows) {
+  let checkedRows = 0;
+  for (const r0 of rows) {
+    // Only counts on / after the opening-stock date count (the view already applies it; kept here for any caller).
+    const counted = countFrom(!!r0.lastCount, r0.lastCount, stockFrom);
+    const r = stockFrom ? { ...r0, lastCount: counted, verified: r0.verified && !!counted } : r0;
+    if (isPhysical(r.group) && r.lastCount) checkedRows++;
     const g = groups[r.group];
     g.rows++;
     g.pcs += r.pcs;
@@ -97,6 +135,8 @@ export function summarise(rows: StockCheckRow[], today: string): StockCheckSumma
     verifiedKg: r1(verifiedKg),
     verifiedPct: physicalKg > 0 ? Math.round((verifiedKg / physicalKg) * 1000) / 10 : null,
     lastCount: last,
+    checkedRows,
+    stockFrom,
     groups,
     staleRows: Object.values(groups).reduce((t, g) => t + g.staleRows, 0),
     gapRows,

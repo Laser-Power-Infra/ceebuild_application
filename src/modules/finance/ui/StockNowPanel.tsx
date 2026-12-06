@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { STOCK_GROUP_LABEL, PHYSICAL_GROUPS, type StockGroup } from '@/lib/satya/stockCheck';
+import { STOCK_GROUP_LABEL, PHYSICAL_GROUPS, verifiedText, type StockGroup } from '@/lib/satya/stockCheck';
 import { stockCheckView } from '@/modules/satya/server/stockCheck';
 
 // Management Review "Steel stock now" (Puja 06-12-2026): total MT, physically verified X MT (Y %) · last count, and the
@@ -21,7 +21,15 @@ export async function StockNowPanel() {
       <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
         <div className="text-2xl font-bold">{mt(s.totalKg)} MT</div>
         <div className="text-sm">
-          physically verified <b>{mt(s.verifiedKg)} MT ({s.verifiedPct ?? 0}%)</b> of {mt(s.physicalKg)} MT countable · last count {dmy(s.lastCount)}
+          {s.checkedRows ? (
+            <>
+              physically verified <b>{mt(s.verifiedKg)} MT ({verifiedText(s).text})</b> of {mt(s.physicalKg)} MT countable · last count {dmy(s.lastCount)}
+            </>
+          ) : (
+            <>
+              <b className="text-amber-700">No physical check yet</b> ({mt(s.physicalKg)} MT countable{s.stockFrom ? `, counts from ${dmy(s.stockFrom)}` : ''})
+            </>
+          )}
           {s.staleRows > 0 && <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-amber-800">{s.staleRows} row(s) not counted for over 30 days</span>}
         </div>
         <Link href="/receive?home=stock" className="ml-auto text-xs text-blue-700 underline">Stock check</Link>

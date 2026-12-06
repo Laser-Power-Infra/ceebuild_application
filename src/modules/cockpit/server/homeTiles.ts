@@ -5,6 +5,7 @@ import { prisma } from '@/lib/prisma';
 import type { HoldRow } from '@/lib/cockpit/homeGroups';
 import { weekStart } from '@/lib/ui/asOf';
 import { stockCheckView } from '@/modules/satya/server/stockCheck';
+import { verifiedText } from '@/lib/satya/stockCheck';
 import { dayReport } from '@/modules/production/server/dailyPlan';
 import { gapRegister } from '@/modules/accounts/server/gapRegister';
 import { salesMapCounts } from '@/modules/finance/server/salesOrderMap';
@@ -28,7 +29,7 @@ export const CUT_OPS = ['CROPPING', 'SHEARING', 'CUTTING'];
 /** Marking / stamping = the last shop stage (pieces made). */
 export const MADE_OPS = ['NUMBERING'];
 
-export interface StockTile { mt: number; verifiedPct: number | null; freeMt: number; assignedMt: number; lastCount: string | null }
+export interface StockTile { mt: number; verifiedPct: number | null; verifiedText: string; noCheck: boolean; stockFrom: string | null; freeMt: number; assignedMt: number; lastCount: string | null }
 export interface ProdFigures { cutKg: number; cutPlanKg: number; madeKg: number; madePlanKg: number }
 export interface ProdTile { today: ProdFigures | null; week: ProdFigures; weekFrom: string; to: string }
 export interface GapPart { key: string; label: string; open: number | null; escalated: number; href: string; note?: string }
@@ -43,7 +44,9 @@ export async function stockTile(): Promise<StockTile> {
   const storeKg = store.reduce((s, r) => s + r.kg, 0);
   // Puja 06-12-2026: Home showed 41.7 MT vs 39.1 MT on Stock / Factory Summary – process scrap in the yard is not steel
   // stock; it is left out here (shown on the stock check under "Scrap").
-  return { mt: (summary.totalKg - summary.groups.SCRAP.kg) / 1000, verifiedPct: summary.verifiedPct, freeMt: (storeKg - assignedKg) / 1000, assignedMt: assignedKg / 1000, lastCount: summary.lastCount };
+  // Puja 06-12-2026: no physical check rows (from the opening-stock date) = "No physical check yet", never "0% verified".
+  const v = verifiedText(summary);
+  return { mt: (summary.totalKg - summary.groups.SCRAP.kg) / 1000, verifiedPct: summary.verifiedPct, verifiedText: v.text, noCheck: v.noCheck, stockFrom: summary.stockFrom, freeMt: (storeKg - assignedKg) / 1000, assignedMt: assignedKg / 1000, lastCount: summary.lastCount };
 }
 
 const figures = (machines: { operation: string; plannedKg: number | null; madeKg: number | null }[]): ProdFigures => {

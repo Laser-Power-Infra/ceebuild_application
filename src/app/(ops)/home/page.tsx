@@ -177,9 +177,14 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
           href="/receive?home=stock"
           asOf={stock?.lastCount}
           src={stock ? 'Stock check (store, lots, cut pieces)' : 'Stock check not loaded'}
-          info={<>All steel we hold: store bars, receipt lots, cut pieces, at fabrication / galvaniser. Verified % = kg physically counted. Free = store bars not on any order; assigned = on an order. &quot;as of&quot; = last physical count.</>}
+          info={
+            <>
+              All steel we hold: store bars, receipt lots, cut pieces, at fabrication / galvaniser. Verified % = kg of store bars, lots and cut pieces physically counted since the opening stock{stock?.stockFrom ? ` (${stock.stockFrom.split('-').reverse().join('-')})` : ''}; &quot;No physical check yet&quot; until the first count. Free = store bars not on any order; assigned = on an order. &quot;as of&quot; = last physical count.{' '}
+              <Link href="/receive?home=stock">Physical stock check →</Link>
+            </>
+          }
         >
-          {stock && <span className="delta">{stock.verifiedPct == null ? 'verified –' : `${Math.round(stock.verifiedPct)}% verified`}</span>}
+          {stock && <span className="delta" style={stock.noCheck ? { color: '#b45309' } : undefined}>{stock.noCheck ? 'No physical check yet – count →' : stock.verifiedText}</span>}
           {stock && <span className="delta">free {stock.freeMt.toFixed(1)} · assigned {stock.assignedMt.toFixed(1)}</span>}
         </Tile>
         <Tile

@@ -6,7 +6,8 @@ import { Plus, Printer } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { FormError, Modal, fieldCls, labelCls } from '@/components/Modal';
 import { can } from '@/lib/auth/permissions';
-import { instrumentTypesAction, labInstrumentsAction, saveLabInstrumentAction } from '@/app/actions/factory';
+import { instrumentTypesAction, labInstrumentsAction, saveLabInstrumentAction, saveLabInstrumentsBulkAction } from '@/app/actions/factory';
+import { instrumentTags } from '@/lib/factory/instruments';
 import type { LabInstrumentView } from '../server/lab';
 import { StatusPill, TemplateHeader, TemplateTable } from '@/components/ui/templateF';
 import { screenOf } from '@/lib/ui/factoryScreens';
@@ -55,7 +56,7 @@ const CERT: Record<string, [string, string]> = {
  * serial, type-specific specs, certificate values checked against the specs, due trigger with lead time, and
  * Puja's approval for a new instrument.
  */
-export function LabInstrumentsPage({ role }: { role: string }) {
+export function LabInstrumentsPage({ role, initialTile = null, backHref = null }: { role: string; initialTile?: string | null; backHref?: string | null }) {
   const canEdit = can(role, 'qa.edit');
   const [rows, setRows] = useState<LabInstrumentView[]>([]);
   const [types, setTypes] = useState<Types>([]);
@@ -64,6 +65,9 @@ export function LabInstrumentsPage({ role }: { role: string }) {
   const [cert, setCert] = useState<{ key: string; name: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
+  const [bulk, setBulk] = useState<BulkRow[] | null>(null);
+  const [bulkReason, setBulkReason] = useState('');
+  const [bulkResult, setBulkResult] = useState<{ row: number; instrumentNo: string; ok: boolean; status: string }[] | null>(null);
 
   const load = useCallback(async () => {
     const [r, t] = await Promise.all([labInstrumentsAction(), instrumentTypesAction()]);
@@ -111,8 +115,28 @@ export function LabInstrumentsPage({ role }: { role: string }) {
     const r = await saveLabInstrumentAction({ ...edit, certKey: cert?.key ?? '', certName: cert?.name ?? '' });
     setBusy(false);
     if (!r.success) return setError(r.error);
-    setNote(r.data.approvalStatus === 'PENDING' ? 'Sent to Puja for approval – the instrument is not in use until approved (Approval Requests).' : '');
+    setNote(
+      r.data.approvalStatus === 'PENDING'
+        ? 'Sent to Puja for approval – the instrument is not in use until approved (Approval Requests).'
+        : r.data.approvalStatus === 'CALIBRATION_PENDING'
+          ? 'New calibration sent to Puja – the old calibration stays on the instrument until she approves.'
+          : '',
+    );
     setEdit(null);
+    await load();
+  };
+
+  const saveBulk = async () => {
+    if (!bulk) return;
+    setBusy(true);
+    setError('');
+    const r = await saveLabInstrumentsBulkAction({ rows: bulk, reason: bulkReason });
+    setBusy(false);
+    if (!r.success) return setError(r.error);
+    setBulkResult(r.data.results);
+    // Keep only the rows that failed, so they can be corrected and sent again.
+    const failed = new Set(r.data.results.filter((x) => !x.ok).map((x) => x.row));
+    setBulk(failed.size ? bulk.filter((_, i) => failed.has(i + 1)) : null);
     await load();
   };
 
@@ -141,7 +165,40 @@ export function LabInstrumentsPage({ role }: { role: string }) {
             <Plus className="mr-1 h-4 w-4" /> Add instrument (Puja approves)
           </Button>
         )}
+        {canEdit && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              setError('');
+              setBulkResult(null);
+              setBulk(Array.from({ length: 5 }, () => ({ ...EMPTY_BULK })));
+            }}
+          >
+            <Plus className="mr-1 h-4 w-4" /> Add several (table)
+          </Button>
+        )}
       </TemplateHeader>
+      {backHref && (
+        <a
+          href={backHref}
+          onClick={(e) => {
+            if (window.history.length > 1) {
+              e.preventDefault();
+              window.history.back();
+            }
+          }}
+          className="inline-block text-xs font-semibold text-blue-700 hover:underline"
+        >
+          ← Back
+        </a>
+      )}
+      {bulkResult && !bulk && (
+        <p className="rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+          {bulkResult.filter((x) => x.ok).length} instrument(s) saved: {bulkResult.filter((x) => x.ok).map((x) => `${x.instrumentNo} (${x.status})`).join(', ')}.
+        </p>
+      )}
       {note && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">{note}</p>}
       <FormError error={error && !edit ? error : ''} />
       <TemplateTable
@@ -149,11 +206,14 @@ export function LabInstrumentsPage({ role }: { role: string }) {
         searchPlaceholder="Search Sl. No., instrument, make, serial"
         empty="No instruments yet."
         rootLabel="All instruments"
+        initialTile={initialTile}
         tiles={[
+          { key: 'ACTIVE', label: 'Active (approved, in use)', tone: 'ok' },
+          { key: 'DUE', label: 'Calibration due / overdue', tone: 'due' },
           { key: 'OK', label: 'Calibrated', tone: 'ok' },
           { key: 'DUE_SOON', label: 'Due – arrange calibration', tone: 'due' },
           { key: 'EXPIRED', label: 'Expired / certificate to be arranged', tone: 'blocked' },
-          { key: 'PENDING', label: 'Awaiting Puja', tone: 'info' },
+          { key: 'PENDING', label: 'Awaiting Puja (new / calibration)', tone: 'info' },
           { key: 'CERT_BAD', label: 'Certificate not matching spec', tone: 'blocked' },
         ]}
         columns={[
@@ -169,13 +229,16 @@ export function LabInstrumentsPage({ role }: { role: string }) {
           { key: 'status', label: 'Status' },
         ]}
         rows={rows.map((r) => {
-          const status = r.approvalStatus !== 'APPROVED' ? (r.approvalStatus === 'PENDING' ? 'Awaiting Puja' : 'Rejected') : !r.active ? 'Not in use' : TRIGGER[r.trigger.state][0];
+          const status =
+            r.approvalStatus !== 'APPROVED'
+              ? r.approvalStatus === 'PENDING'
+                ? 'Awaiting Puja'
+                : 'Rejected'
+              : !r.active
+                ? 'Not in use'
+                : `${TRIGGER[r.trigger.state][0]}${r.calibrationPending ? ` · new calibration (due ${r.calibrationPending.dueDate ?? '–'}) awaiting Puja` : ''}`;
           const tone: Tone = r.approvalStatus === 'PENDING' ? 'info' : r.approvalStatus !== 'APPROVED' ? 'blocked' : !r.active ? 'neutral' : r.trigger.state === 'OK' ? 'ok' : r.trigger.state === 'DUE_SOON' ? 'due' : 'blocked';
-          const tags = [
-            r.approvalStatus === 'PENDING' ? 'PENDING' : '',
-            r.approvalStatus === 'APPROVED' && r.active ? (r.trigger.state === 'OK' ? 'OK' : r.trigger.state === 'DUE_SOON' ? 'DUE_SOON' : 'EXPIRED') : '',
-            r.certCheck === 'MISMATCH' || r.certCheck === 'INCOMPLETE' ? 'CERT_BAD' : '',
-          ].filter(Boolean);
+          const tags: string[] = instrumentTags({ active: r.active, approvalStatus: r.approvalStatus, triggerState: r.trigger.state, calibrationPending: !!r.calibrationPending, certCheck: r.certCheck });
           return {
             id: r.id,
             tags,
@@ -289,7 +352,7 @@ export function LabInstrumentsPage({ role }: { role: string }) {
               {cert && <span className="text-[11px] text-emerald-700">✓ {cert.name}</span>}
             </label>
             <label className="sm:col-span-2"><span className={labelCls}>Remarks</span><input className={fieldCls} maxLength={1000} value={edit.remarks} onChange={set('remarks')} /></label>
-            {!edit.id && !isAdminRole(role) && <label className="sm:col-span-3"><span className={labelCls}>Why is it needed? (for Puja)</span><input className={fieldCls} maxLength={500} value={edit.reason} onChange={set('reason')} /></label>}
+            {!isAdminRole(role) && <label className="sm:col-span-3"><span className={labelCls}>{edit.id ? 'Note for Puja (a new calibration date / certificate goes to her approval)' : 'Why is it needed? (for Puja)'}</span><input className={fieldCls} maxLength={500} value={edit.reason} onChange={set('reason')} /></label>}
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={edit.active} onChange={(e) => setEdit({ ...edit, active: e.target.checked })} /> In use</label>
           </div>
           <div className="mt-3"><FormError error={error} /></div>
@@ -299,6 +362,80 @@ export function LabInstrumentsPage({ role }: { role: string }) {
           </div>
         </Modal>
       )}
+      {bulk && (
+        <Modal title="Add several instruments (Puja approves each)" onClose={() => setBulk(null)} wide>
+          <p className="mb-2 text-xs text-slate-600">One row per instrument. Blank rows are skipped. Due date blank = calibration date + the type&apos;s interval. Attach the calibration certificate on each row: an instrument without a certificate keeps the F-09 flag open.</p>
+          <div className="overflow-x-auto">
+            <table className="min-w-full text-xs">
+              <thead className="text-left text-slate-500">
+                <tr>
+                  {['Instrument', 'ID / serial no.', 'Type', 'Make', 'Range', 'Least count', 'Calibrated on', 'Due date', 'Lab (NABL)', 'Certificate', ''].map((h, k) => <th key={k} className="px-1 py-1">{h}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {bulk.map((b, n) => {
+                  const setB = (k: keyof BulkRow, v: string) => setBulk((rows) => (rows ? rows.map((x, j) => (j === n ? { ...x, [k]: v } : x)) : rows));
+                  const fail = bulkResult?.find((x) => !x.ok && x.instrumentNo === b.instrumentNo.trim());
+                  return (
+                    <tr key={n} className={fail ? 'bg-rose-50' : ''}>
+                      {(['name', 'instrumentNo'] as const).map((k) => <td key={k} className="px-1"><input className="w-32 rounded border border-slate-200 px-1 py-0.5" value={b[k]} onChange={(e) => setB(k, e.target.value)} /></td>)}
+                      <td className="px-1">
+                        <select className="w-28 rounded border border-slate-200 px-1 py-0.5" value={b.instrumentType} onChange={(e) => setB('instrumentType', e.target.value)}>
+                          <option value="">–</option>
+                          {types.map((t) => <option key={t.code} value={t.code}>{t.label}</option>)}
+                        </select>
+                      </td>
+                      {(['make', 'rangeText', 'leastCount'] as const).map((k) => <td key={k} className="px-1"><input className="w-24 rounded border border-slate-200 px-1 py-0.5" value={b[k]} onChange={(e) => setB(k, e.target.value)} /></td>)}
+                      {(['calibrationDate', 'dueDate'] as const).map((k) => <td key={k} className="px-1"><input type="date" className="rounded border border-slate-200 px-1 py-0.5" value={b[k]} onChange={(e) => setB(k, e.target.value)} /></td>)}
+                      <td className="px-1"><input className="w-28 rounded border border-slate-200 px-1 py-0.5" value={b.agency} onChange={(e) => setB('agency', e.target.value)} /></td>
+                      <td className="px-1">
+                        <input
+                          type="file"
+                          accept="application/pdf,image/*"
+                          className="w-40 text-[10px]"
+                          onChange={async (e) => {
+                            const f = e.target.files?.[0];
+                            if (!f) return;
+                            setBusy(true);
+                            const up = await uploadCert(f);
+                            setBusy(false);
+                            if ('error' in up) return setError(up.error);
+                            setBulk((rows) => (rows ? rows.map((x, j) => (j === n ? { ...x, certKey: up.key, certName: up.name } : x)) : rows));
+                          }}
+                        />
+                        {b.certName && <div className="text-[10px] text-emerald-700">✓ {b.certName}</div>}
+                      </td>
+                      <td className="px-1 text-[10px] text-rose-700">{fail?.status ?? ''}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <Button type="button" size="sm" variant="outline" onClick={() => setBulk((rows) => [...(rows ?? []), { ...EMPTY_BULK }])}>+ Row</Button>
+            {!isAdminRole(role) && <input className={`${fieldCls} max-w-md`} placeholder="Why are they needed? (for Puja)" maxLength={500} value={bulkReason} onChange={(e) => setBulkReason(e.target.value)} />}
+          </div>
+          <div className="mt-3"><FormError error={error} /></div>
+          <div className="mt-3 flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setBulk(null)}>Cancel</Button>
+            <Button type="button" disabled={busy} onClick={() => void saveBulk()}>{busy ? 'Saving…' : isAdminRole(role) ? 'Save all' : 'Send all for approval'}</Button>
+          </div>
+        </Modal>
+      )}
     </div>
   );
+}
+
+type BulkRow = { name: string; instrumentNo: string; instrumentType: string; make: string; rangeText: string; leastCount: string; calibrationDate: string; dueDate: string; agency: string; certKey: string; certName: string };
+const EMPTY_BULK: BulkRow = { name: '', instrumentNo: '', instrumentType: '', make: '', rangeText: '', leastCount: '', calibrationDate: '', dueDate: '', agency: '', certKey: '', certName: '' };
+
+/** Certificate upload to S3 (qa-records/…) through the QA upload route. */
+async function uploadCert(f: File): Promise<{ key: string; name: string } | { error: string }> {
+  const fd = new FormData();
+  fd.append('file', f);
+  const res = await fetch('/api/qa/upload', { method: 'POST', body: fd });
+  const j = (await res.json().catch(() => ({}))) as { key?: string; name?: string; error?: string };
+  if (!res.ok || !j.key) return { error: j.error ?? 'Upload failed' };
+  return { key: j.key, name: j.name ?? f.name };
 }

@@ -10,7 +10,7 @@ import { generateProductionPlan } from '@/modules/production/server/jobs';
 import { cancelOrder, setCancelledMt } from '@/modules/orders/server/mutations';
 import { updatePlanSettings } from '@/modules/settings/server';
 import { applyCapacityBand, rejectCapacityBand } from '@/modules/factory/server/capacity';
-import { applyInstrumentAdd, rejectInstrumentAdd } from '@/modules/factory/server/lab';
+import { applyInstrumentAdd, applyInstrumentCalibration, rejectInstrumentAdd } from '@/modules/factory/server/lab';
 
 /** Factory-floor requests keep a proposed row (band / instrument) that is closed when the request is rejected / withdrawn. */
 async function onNotApplied(type: string, payload: unknown, user: AuthUser) {
@@ -127,6 +127,8 @@ async function apply(type: RequestType, orderId: number | null, p: Record<string
       return applyCapacityBand(Number(p.bandId), admin);
     case 'INSTRUMENT_ADD':
       return applyInstrumentAdd(Number(p.instrumentId), admin);
+    case 'INSTRUMENT_CALIBRATION':
+      return applyInstrumentCalibration(p, admin);
     case 'STOCK_REASSIGN': {
       const { applyReassign } = await import('@/modules/satya/server/reassign');
       return applyReassign(oid, p, remark, admin);

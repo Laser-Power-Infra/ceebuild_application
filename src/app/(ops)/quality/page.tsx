@@ -4,6 +4,7 @@ import { getSessionUser } from '@/lib/auth/server';
 import { qcOverview } from '@/modules/satya/server/qc';
 import { listNcrs } from '@/modules/qa/server/phase2';
 import { listLabInstruments } from '@/modules/factory/server/lab';
+import { instrumentCounts } from '@/lib/factory/instruments';
 import { hubLang } from '@/lib/ui/hubServer';
 import { tr } from '@/lib/ui/hub';
 import { mt, shortDate } from '@/lib/ui/format';
@@ -19,7 +20,8 @@ const safe = <T,>(p: Promise<T>, fb: T) => p.catch((e) => { console.error('[qual
 export default async function Page() {
   const user = await getSessionUser().catch(() => null);
   const lang = await hubLang(user);
-  const [qc, ncrs, instruments] = await Promise.all([safe(qcOverview(null), null), safe(listNcrs({ status: 'OPEN' }), []), safe(listLabInstruments(), [])]);
+  const [qc, ncrs, instruments] = await Promise.all([safe(qcOverview(null), null), safe(listNcrs({ status: 'OPEN' }), []), safe<Awaited<ReturnType<typeof listLabInstruments>> | null>(listLabInstruments(), null)]);
+  const inst = instruments ? instrumentCounts(instruments.map((r) => ({ active: r.active, approvalStatus: r.approvalStatus, triggerState: r.trigger.state, calibrationPending: !!r.calibrationPending }))) : null;
   const t = qc?.tiles;
   const tile = (label: string, hi: string, v: string | number, s: Status, href: string) => (
     <Link className="tile" href={href}>
@@ -58,6 +60,15 @@ export default async function Page() {
         )}
       </div>
 
+      {instruments ? (
+        <p className="small" id="qc-instruments" style={{ margin: '10px 0 0' }}>
+          <b>{tr(lang, 'Instruments', 'औज़ार')}:</b> <Lnk href="/quality/lab?view=ACTIVE">{inst!.active} {tr(lang, 'active', 'चालू')}</Lnk> · <Lnk href="/quality/lab?view=PENDING">{inst!.pending} {tr(lang, 'awaiting approval', 'मंज़ूरी बाकी')}</Lnk> · <Lnk href="/quality/lab?view=DUE">{inst!.due} {tr(lang, 'calibration due', 'कैलिब्रेशन बाकी')}</Lnk>
+          {inst!.active === 0 && <span className="muted"> – {tr(lang, 'until an instrument is approved every QA record stays TO BE ARRANGED', 'मंज़ूर औज़ार के बिना हर जाँच व्यवस्था बाकी')}</span>}
+        </p>
+      ) : (
+        <p className="small muted" style={{ margin: '10px 0 0' }}>Instruments: – (register not loaded)</p>
+      )}
+
       <Card title={tr(lang, 'The quality path for every order', 'हर ऑर्डर का क्वालिटी रास्ता')} right={<RuleTag n={22} />} style={{ marginTop: 14 }}>
         <Tbl head={['#', tr(lang, 'Gate', 'जाँच'), tr(lang, 'What is checked', 'क्या देखा जाता है'), '']} rows={gates.map((g, i) => [<span key="n" className="mono">{i + 1}</span>, <b key="g">{tr(lang, g[0], g[1])}</b>, <span key="w" className="small">{g[2]}</span>, <Lnk key="l" href={g[3]}>Open →</Lnk>])} />
       </Card>
@@ -93,7 +104,7 @@ export default async function Page() {
         </Card>
       )}
 
-      <div style={{ marginTop: 14 }}><InstrumentsCard rows={instruments} lang={lang} /></div>
+      <div style={{ marginTop: 14 }}><InstrumentsCard rows={instruments ?? []} lang={lang} /></div>
 
       <Card title={tr(lang, 'Limits, instruments and manuals', 'सीमा, औज़ार और मैनुअल')} style={{ marginTop: 14 }}>
         <div className="modules">

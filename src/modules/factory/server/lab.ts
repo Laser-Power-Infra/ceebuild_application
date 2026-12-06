@@ -7,7 +7,7 @@ import { UserError } from '@/lib/actionResult';
 import { requestSummary } from '@/lib/approvalRequests';
 import { sendWhatsApp } from '@/lib/whatsapp';
 import { istClock } from '@/lib/factory/hourly';
-import { calibratedOn, calibrationTrigger, nextDueDate, parseSpecFields, validateCertificate } from '@/lib/factory/instruments';
+import { bulkDuplicateNos, bulkRowProblem, calibratedOn, calibrationChanged, calibrationTrigger, nextDueDate, parseSpecFields, validateCertificate } from '@/lib/factory/instruments';
 import { d10, isoDate, logEdit, obj, optInt, str } from '@/modules/registers/server/parse';
 import { getFactorySettings } from './settings';
 
@@ -28,13 +28,25 @@ export async function listInstrumentTypes() {
 
 /** Lab view of the F-09 register: type specs, certificate check, due trigger with lead time, approval. */
 export async function listLabInstruments() {
-  const [rows, types, s] = await Promise.all([prisma.qaInstrument.findMany({ orderBy: [{ active: 'desc' }, { instrumentNo: 'asc' }] }), listInstrumentTypes(), getFactorySettings()]);
+  const [rows, types, s, calReqs] = await Promise.all([
+    prisma.qaInstrument.findMany({ orderBy: [{ active: 'desc' }, { instrumentNo: 'asc' }] }),
+    listInstrumentTypes(),
+    getFactorySettings(),
+    prisma.approvalRequest.findMany({ where: { type: 'INSTRUMENT_CALIBRATION', status: 'PENDING' }, select: { id: true, refId: true, payload: true, requestedByName: true }, orderBy: { id: 'desc' } }).catch(() => []),
+  ]);
   const t = today();
   const typeLabel = new Map(types.map((x) => [x.code, x.label]));
+  const calPending = new Map<number, { requestId: number; calibrationDate: string | null; dueDate: string | null; certName: string | null; by: string | null }>();
+  for (const q of calReqs) {
+    if (!q.refId || calPending.has(q.refId)) continue;
+    const p = jsonObj(q.payload);
+    calPending.set(q.refId, { requestId: q.id, calibrationDate: p.calibrationDate ? String(p.calibrationDate) : null, dueDate: p.dueDate ? String(p.dueDate) : null, certName: p.certName ? String(p.certName) : null, by: q.requestedByName });
+  }
   return rows.map((r) => {
     const due = d10(r.dueDate);
     const lead = r.leadDays ?? s.calibrationLeadDays;
     return {
+      calibrationPending: calPending.get(r.id) ?? null,
       id: r.id,
       ceebuildSlNo: r.ceebuildSlNo,
       name: r.name,
@@ -122,6 +134,45 @@ export async function saveLabInstrument(raw: unknown, user: AuthUser) {
       const before = await tx.qaInstrument.findUnique({ where: { id } });
       if (!before) throw new UserError('Instrument not found.');
       const active = before.approvalStatus === 'APPROVED' ? wantActive : false;
+      // A new calibration of an approved instrument (QC, not Admin) waits for Puja: the other fields save now, the
+      // calibration (date, due, agency, certificate) goes to approval_requests INSTRUMENT_CALIBRATION.
+      const changed = calibrationChanged(
+        { calibrationDate: d10(before.calibrationDate), dueDate: d10(before.dueDate), agency: before.agency, certKey: before.certKey, certValues: cleanMap(before.certValues) },
+        { calibrationDate, dueDate, agency: data.agency, certKey, certValues },
+      );
+      if (!isAdmin && before.approvalStatus === 'APPROVED' && changed) {
+        if (!calibrationDate || !dueDate) throw new UserError('A new calibration needs the calibration date and the due date (or an instrument type with its interval).');
+        /* eslint-disable @typescript-eslint/no-unused-vars */
+        const { calibrationDate: _c, dueDate: _d, agency: _a, certValues: _v, certCheck: _k, certCheckNotes: _n, certKey: _ck, certName: _cn, ...restNoCert } = data as typeof data & { certKey?: string; certName?: string | null };
+        /* eslint-enable @typescript-eslint/no-unused-vars */
+        await tx.qaInstrument.update({ where: { id }, data: { ...restNoCert, active } });
+        await logEdit(tx, user, 'qa_instruments', id, 'ALL_FIELDS', { ...before, certKey: undefined }, { ...restNoCert, active, calibration: 'sent for approval' });
+        const payload = {
+          instrumentId: id,
+          instrumentNo,
+          name,
+          calibrationDate,
+          dueDate,
+          agency: data.agency,
+          certKey: certKey ?? before.certKey,
+          certName: certKey ? str(i.certName, 200) : before.certName,
+          certValues,
+          certCheck: data.certCheck,
+          certCheckNotes: data.certCheckNotes,
+          previous: { calibrationDate: d10(before.calibrationDate), dueDate: d10(before.dueDate), certName: before.certName },
+        };
+        const old = await tx.approvalRequest.findMany({ where: { type: 'INSTRUMENT_CALIBRATION', status: 'PENDING', refTable: 'qa_instruments', refId: id }, select: { id: true } });
+        for (const o of old) {
+          await tx.approvalRequest.update({ where: { id: o.id }, data: { status: 'WITHDRAWN', remark: 'Replaced by a newer calibration entry', decidedByName: user.name, decidedAt: new Date() } });
+          await tx.editLog.create({ data: { tableName: 'approval_requests', recordId: o.id, fieldName: 'status', oldValue: 'PENDING', newValue: 'WITHDRAWN (replaced by a newer calibration entry)', ...auditUser(user) } });
+        }
+        const reason = str(i.reason, 1000) ?? '';
+        const req = await tx.approvalRequest.create({
+          data: { type: 'INSTRUMENT_CALIBRATION', refTable: 'qa_instruments', refId: id, summary: requestSummary('INSTRUMENT_CALIBRATION', payload), payload: payload as Prisma.InputJsonValue, reason: reason.length >= 5 ? reason : 'New calibration certificate', requestedById: user.id, requestedByName: user.name },
+        });
+        await tx.editLog.create({ data: { tableName: 'approval_requests', recordId: req.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ type: 'INSTRUMENT_CALIBRATION', ...payload }), ...auditUser(user) } });
+        return { id, approvalStatus: 'CALIBRATION_PENDING', certCheck: data.certCheck };
+      }
       await tx.qaInstrument.update({ where: { id }, data: { ...data, active } });
       await logEdit(tx, user, 'qa_instruments', id, 'ALL_FIELDS', { ...before, certKey: undefined }, { ...data, active, certKey: undefined });
       return { id, approvalStatus: before.approvalStatus, certCheck: data.certCheck };
@@ -151,6 +202,74 @@ export async function applyInstrumentAdd(instrumentId: number, admin: AuthUser):
     await logEdit(tx, admin, 'qa_instruments', instrumentId, 'approval_status', r.approvalStatus, 'APPROVED');
     return `Instrument ${r.instrumentNo} approved and in use.`;
   });
+}
+
+/** Applied by the approval request (Puja approves a new calibration): dates, agency, certificate on the instrument, in use. */
+export async function applyInstrumentCalibration(p: Record<string, unknown>, admin: AuthUser): Promise<string> {
+  const instrumentId = Number(p.instrumentId);
+  const calibrationDate = isoDate(p.calibrationDate);
+  const dueDate = isoDate(p.dueDate);
+  if (!calibrationDate || !dueDate) throw new UserError('Calibration date / due date missing on the request.');
+  return prisma.$transaction(async (tx) => {
+    const r = await tx.qaInstrument.findUnique({ where: { id: instrumentId } });
+    if (!r) throw new UserError('Instrument not found.');
+    const certKey = typeof p.certKey === 'string' && p.certKey.startsWith('qa-records/') ? p.certKey : r.certKey;
+    const data = {
+      calibrationDate: day(calibrationDate),
+      dueDate: day(dueDate),
+      agency: str(p.agency, 200),
+      certKey,
+      certName: certKey === r.certKey ? r.certName : str(p.certName, 200),
+      certValues: cleanMap(p.certValues) as Prisma.InputJsonValue,
+      certCheck: str(p.certCheck, 20),
+      certCheckNotes: str(p.certCheckNotes, 1000),
+      active: true,
+      approvalStatus: 'APPROVED',
+      dueAlertSentFor: null,
+      updatedByName: admin.name,
+    };
+    await tx.qaInstrument.update({ where: { id: instrumentId }, data });
+    await logEdit(
+      tx,
+      admin,
+      'qa_instruments',
+      instrumentId,
+      'calibration',
+      { calibrationDate: d10(r.calibrationDate), dueDate: d10(r.dueDate), agency: r.agency, certName: r.certName, active: r.active },
+      { calibrationDate, dueDate, agency: data.agency, certName: data.certName, active: true },
+    );
+    return `Calibration of ${r.instrumentNo} approved: due ${dueDate}, in use.`;
+  });
+}
+
+/**
+ * Bulk entry (QC, a table of several instruments). Blank rows are skipped; each row is saved on its own (one bad row
+ * does not stop the others) and – for QC – goes to Puja as its own INSTRUMENT_ADD request.
+ */
+export async function saveLabInstrumentsBulk(raw: unknown, user: AuthUser) {
+  const i = obj(raw);
+  const rows = (Array.isArray(i.rows) ? i.rows : []).slice(0, 100).map((x) => obj(x));
+  const dups = bulkDuplicateNos(rows);
+  if (dups.length) throw new UserError(`ID no. typed twice in the table: ${dups.join(', ')}.`);
+  const reason = str(i.reason, 1000);
+  const results: { row: number; instrumentNo: string; ok: boolean; status: string }[] = [];
+  for (const [n, r] of rows.entries()) {
+    const problem = bulkRowProblem(r);
+    if (problem === 'BLANK') continue;
+    const no = String(r.instrumentNo ?? '').trim();
+    if (problem) {
+      results.push({ row: n + 1, instrumentNo: no, ok: false, status: problem });
+      continue;
+    }
+    try {
+      const s = await saveLabInstrument({ ...r, id: null, reason: reason ?? r.reason }, user);
+      results.push({ row: n + 1, instrumentNo: no, ok: true, status: s.approvalStatus === 'PENDING' ? 'Sent to Puja' : 'Saved – in use' });
+    } catch (e) {
+      results.push({ row: n + 1, instrumentNo: no, ok: false, status: e instanceof UserError ? e.message : 'Not saved' });
+    }
+  }
+  if (!results.length) throw new UserError('The table is empty – fill at least one row (instrument and ID no.).');
+  return { saved: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).length, results };
 }
 
 export async function rejectInstrumentAdd(instrumentId: number, user: AuthUser) {

@@ -1,7 +1,7 @@
 // Production approval requests (Puja 28-11-2026, Satya's Production role): the approvals that stay with
 // Admin; Production can only request them. Pure: types, labels and payload validation.
 
-export const REQUEST_TYPES = ['LOT_DECISION', 'NOT_TO_BE_CUT', 'REPLAN', 'SECTION_SUBSTITUTION', 'ORDER_CANCEL', 'QTY_CUT', 'PLAN_SETTINGS', 'MACHINE_CAPACITY', 'INSTRUMENT_ADD', 'STOCK_REASSIGN', 'STOCK_ALLOCATION', 'STOCK_SCRAP', 'STOCK_ASSIGN', 'ORDER_CLOSE', 'ENTRY_MAPPING', 'INDENT_CHECK'] as const;
+export const REQUEST_TYPES = ['LOT_DECISION', 'NOT_TO_BE_CUT', 'REPLAN', 'SECTION_SUBSTITUTION', 'ORDER_CANCEL', 'QTY_CUT', 'PLAN_SETTINGS', 'MACHINE_CAPACITY', 'INSTRUMENT_ADD', 'INSTRUMENT_CALIBRATION', 'STOCK_REASSIGN', 'STOCK_ALLOCATION', 'STOCK_SCRAP', 'STOCK_ASSIGN', 'ORDER_CLOSE', 'ENTRY_MAPPING', 'INDENT_CHECK'] as const;
 export type RequestType = (typeof REQUEST_TYPES)[number];
 
 export const REQUEST_LABELS: Record<RequestType, string> = {
@@ -14,6 +14,8 @@ export const REQUEST_LABELS: Record<RequestType, string> = {
   PLAN_SETTINGS: 'Planning Settings change',
   MACHINE_CAPACITY: 'Machine capacity (section band) change',
   INSTRUMENT_ADD: 'Add instrument to the Lab & Instruments master',
+  // Puja 06-12-2026: QC enters a new calibration (date, due, certificate) – in use only after Puja approves.
+  INSTRUMENT_CALIBRATION: 'New calibration of an instrument (F-09)',
   // Satya's app (spec 7A / 7D, Puja 02-12-2026): every reassignment and every open-stock allocation needs Puja.
   STOCK_REASSIGN: 'Reassign material to another order (same part code)',
   STOCK_ALLOCATION: 'Allocate open stock to an order (immediate start)',
@@ -38,7 +40,7 @@ const txt = (v: unknown) => String(v ?? '').trim();
 
 /** Problem with a request's payload, or null. Every type that changes an order needs orderId. */
 export function payloadProblem(type: RequestType, p: P, orderId: number | null): string | null {
-  const needOrder = type !== 'PLAN_SETTINGS' && type !== 'MACHINE_CAPACITY' && type !== 'INSTRUMENT_ADD' && type !== 'STOCK_SCRAP' && type !== 'ENTRY_MAPPING';
+  const needOrder = type !== 'PLAN_SETTINGS' && type !== 'MACHINE_CAPACITY' && type !== 'INSTRUMENT_ADD' && type !== 'INSTRUMENT_CALIBRATION' && type !== 'STOCK_SCRAP' && type !== 'ENTRY_MAPPING';
   if (needOrder && !orderId) return 'The order is missing.';
   switch (type) {
     case 'LOT_DECISION':
@@ -72,6 +74,11 @@ export function payloadProblem(type: RequestType, p: P, orderId: number | null):
       return null;
     case 'INSTRUMENT_ADD':
       if (!posInt(p.instrumentId)) return 'The instrument is missing.';
+      return null;
+    case 'INSTRUMENT_CALIBRATION':
+      if (!posInt(p.instrumentId)) return 'The instrument is missing.';
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(txt(p.calibrationDate))) return 'Give the calibration date.';
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(txt(p.dueDate))) return 'Give the calibration due date.';
       return null;
     case 'STOCK_REASSIGN':
       if (!txt(p.markNo) || !posInt(p.toOrderId) || !txt(p.toMarkNo) || !posInt(p.pcs)) return 'Give the mark, the receiving order / mark and the pieces.';
@@ -129,6 +136,8 @@ export function requestSummary(type: RequestType, p: P): string {
       return `${txt(p.machine)} · ${txt(p.band)}: ${txt(p.capacity)}${txt(p.previous) ? ` (was ${txt(p.previous)})` : ' (new band)'}`.slice(0, 300);
     case 'INSTRUMENT_ADD':
       return `${txt(p.instrumentNo)} ${txt(p.name)}${txt(p.slNo) ? ` (Sl. ${txt(p.slNo)})` : ''}`.trim().slice(0, 300);
+    case 'INSTRUMENT_CALIBRATION':
+      return `${txt(p.instrumentNo)} ${txt(p.name)}: calibrated ${txt(p.calibrationDate)}, due ${txt(p.dueDate)}${txt(p.agency) ? ` (${txt(p.agency)})` : ''}${txt(p.certName) ? ` – certificate ${txt(p.certName)}` : ''}`.trim().slice(0, 300);
     case 'ENTRY_MAPPING':
       return `Entry #${txt(p.entryId)} ${txt(p.section)} × ${txt(p.lengthMm)} mm, ${txt(p.pcs)} pcs – ${txt(p.proposal) || 'which order / mark?'}`.slice(0, 300);
     case 'INDENT_CHECK':

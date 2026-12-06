@@ -14,7 +14,7 @@ import { partyResolver } from '@/modules/accounts/server/partyMap';
 import { rmItemTest } from '@/modules/fix/server/itemMap';
 import { fixStates } from '@/modules/fix/server/records';
 import { stockCheckView } from '@/modules/satya/server/stockCheck';
-import { STOCK_GROUP_LABEL, type StockGroup } from '@/lib/satya/stockCheck';
+import { STEEL_STOCK_FROM_DEFAULT, STOCK_GROUP_LABEL, type StockGroup } from '@/lib/satya/stockCheck';
 import { reconSettings } from './reconcile';
 import { tallyHref } from './tally';
 import { tallyFreshness } from './tallyFreshness';
@@ -28,8 +28,8 @@ const num = (d: Prisma.Decimal | number | null | undefined) => (d == null ? null
 const RM_GROUPS = new Set(['UNCUT_FREE', 'UNCUT_ASSIGNED', 'CUT_NOT_ASSIGNED']);
 const GROUP_LABEL: Record<string, string> = { UNCUT_FREE: 'Uncut bars – free', UNCUT_ASSIGNED: 'Uncut bars – on orders', CUT_NOT_ASSIGNED: 'Offcuts / free cut pieces', AT_GALV: 'With galvanisers (black due)', AT_JOBWORK: 'With outside job workers' };
 
-/** Opening-stock date when acc_settings STEEL_STOCK_FROM is not set (Puja 06-12-2026). */
-export const STEEL_STOCK_FROM_DEFAULT = '2026-11-24';
+/** Opening-stock date when acc_settings STEEL_STOCK_FROM is not set (Puja 06-12-2026) – one default, shared with the stock check. */
+export { STEEL_STOCK_FROM_DEFAULT };
 export type SteelRecon = SteelReconResult & { stockFrom: string; from: string; to: string; factoryParts: { label: string; kg: number }[]; tallyAsOn: string | null; boughtTallyKg: number; boughtFactoryKg: number; escalatePct: number };
 
 export const steelReconView = cache(async (): Promise<SteelRecon> => {
