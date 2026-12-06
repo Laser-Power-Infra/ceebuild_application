@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import { pickRate } from '@/lib/costing/calc';
 import { RECEIPT_WT_FALLBACK_PCT, receiptWtCheck } from '@/lib/stores/inward';
+import { currentKeyKgm } from '@/lib/bom/sectionRekey';
 
 // Receipt weight check (Fix 16, Puja 06-12-2026): a typed (weighed) lot weight further from the standard weight
 // (length × nos × section master kg/m) than Costing Master BOM_CHECK RECEIPT_WT_PCT is refused at entry, so a figure
@@ -18,12 +19,21 @@ export async function receiptWtLimitPct(date = ymdIst()): Promise<number> {
   return v !== undefined && v > 0 ? v : RECEIPT_WT_FALLBACK_PCT;
 }
 
-/** kg/m per section key (section master). */
+/**
+ * kg/m per section key (section master). A key stored before the 28-11 key rules ("FT75X40", "L75X75X6") or an old
+ * spelling in the master still finds its kg/m through the current key function (Puja 06-12-2026, point 2 / 5), so a
+ * weight typed in MT is never let through for want of a standard.
+ */
 export async function kgPerMOf(keys: string[]): Promise<Map<string, number>> {
   const u = [...new Set(keys.filter(Boolean))];
   if (!u.length) return new Map();
   const rows = await prisma.sectionMaster.findMany({ where: { sectionKey: { in: u } }, select: { sectionKey: true, kgPerM: true } });
-  return new Map(rows.map((r) => [r.sectionKey, Number(r.kgPerM)]));
+  const out = new Map(rows.map((r) => [r.sectionKey, Number(r.kgPerM)]));
+  if (u.every((k) => out.has(k))) return out;
+  const all = await prisma.sectionMaster.findMany({ select: { sectionKey: true, sectionType: true, kgPerM: true } });
+  const fb = currentKeyKgm(all.map((r) => ({ sectionKey: r.sectionKey, sectionType: r.sectionType, kgPerM: Number(r.kgPerM) })));
+  for (const k of u) if (!out.has(k)) { const v = fb(k); if (v !== null) out.set(k, v); }
+  return out;
 }
 
 /** Refuses typed lot weights outside the gross limit (one message per bad lot). */

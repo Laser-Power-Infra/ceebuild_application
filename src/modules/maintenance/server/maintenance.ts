@@ -17,6 +17,7 @@ import { JW_LEGACY_FILES, runJwLegacyLoad } from './jobJwLegacy';
 import { runRmFix } from './jobRmFix';
 import { runAilRemap } from './jobAilRemap';
 import { runBomBackfill } from './jobBomBackfill';
+import { REKEY_BACKUP, runSectionRekey } from './jobSectionRekey';
 
 /**
  * Admin maintenance (Puja 06-12-2026: "maintenance page bana do"): pending DB migrations and the legacy data jobs run
@@ -38,6 +39,7 @@ export const JOBS = {
   RM_FIX_0612: { label: 'RM fixes 06-12-2026: wrong receipt weights -> standard kg (vendor checks re-run without messages, unsent notes rebuilt), legacy indent bars; report of received MT by date, same invoice twice, receipts on Draft indents', files: [] as string[], run: runRmFix, tag: 'rm-fix-0612', backup: ['rm_receipt_lots', 'wa_outbox', 'vendor_notices'] },
   AIL_REMAP_0612: { label: 'Aanchal receipts 04/05-12 (inv AIL/P/26-27/1340, 1344): R-PO-138 4700 mm line for Badarpur, RCV-261205-191833 5000 mm × 84 moved to it (over length +300 mm, offcut pending vendor reply), 4270 mm × 1 to LCC 4P-6, Flat 50x8 5550 accepted, standard weights', files: [] as string[], run: runAilRemap, tag: 'ail-remap-0612', backup: ['rm_receipt_lots', 'rm_receipts', 'rm_indent_lines', 'rm_indents'] },
   BOM_BACKFILL_0612: { label: 'BOM backfill: every order gets a BOM (register > quotation > Tally sales, DRAFT – not validated) + LEGACY / DRAFT indent, and the old cycle of LEGACY indents closed: PO (Tally purchase) -> stock assigned -> sold (Tally sales) – needs migration 20261211210000_legacy_cycle_entries', files: [] as string[], run: runBomBackfill, tag: 'bom-backfill-0612', backup: ['bom_uploads', 'bom_pieces', 'register_lines', 'rm_indents', 'rm_indent_lines', 'legacy_cycle_entries'] },
+  SECTION_REKEY_0612: { label: 'Section names the same everywhere: every stored section key re-keyed with the current key function (FT / FL decided by the section master), section master duplicates listed / merged, then receipt lot weights typed in MT -> standard kg; report of changed keys and sections that cannot be mapped', files: [] as string[], run: runSectionRekey, tag: 'section-rekey-0612', backup: REKEY_BACKUP },
   ROLES_7: { label: 'Seven roles: Marketing / Execution logins move to Office (Execution+Purchase -> Office + Purchase)', files: [] as string[], run: runRoles7, tag: 'roles-7', backup: ['users'] },
 } as const;
 export type JobKey = keyof typeof JOBS;
@@ -372,6 +374,33 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
         if (bi) {
           const w = await c.query(`UPDATE rm_indents x SET total_bars = b.total_bars FROM ${bi} b WHERE x.id = b.id AND x.status = 'LEGACY' AND x.total_bars IS DISTINCT FROM b.total_bars`);
           done.push(`${w.rowCount} legacy indent bar totals restored`);
+        }
+      }
+      // Section re-key: every *section_key (and master_versions.record_key, rm_purchase_items.active, section_master
+      // .active if present) back from the run's copy by id; lot weights as RM_FIX_0612.
+      if (r.job === 'SECTION_REKEY_0612') {
+        let keys = 0;
+        const skipped: string[] = [];
+        for (const b of r.backup_tables as string[]) {
+          const t = b.slice(`bk_maint${id}_`.length);
+          if (!/^[a-z_][a-z0-9_]*$/.test(t)) continue;
+          const cs = (await c.query<{ c: string }>(`SELECT column_name AS c FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1 AND (column_name LIKE '%section_key' OR (table_name = 'master_versions' AND column_name = 'record_key') OR (table_name IN ('rm_purchase_items', 'section_master') AND column_name = 'active'))`, [t])).rows.map((x) => x.c);
+          if (!cs.length) continue;
+          const hasId = (await c.query(`SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1 AND column_name = 'id'`, [t])).rowCount;
+          if (!hasId) {
+            skipped.push(t);
+            continue;
+          }
+          for (const col of cs) {
+            const u = await c.query(`UPDATE "${t}" x SET "${col}" = b."${col}" FROM ${b} b WHERE x.id = b.id AND x."${col}" IS DISTINCT FROM b."${col}"`);
+            keys += u.rowCount ?? 0;
+          }
+        }
+        done.push(`${keys} section keys / flags restored${skipped.length ? ` (no id column, not restored: ${skipped.join(', ')})` : ''}`);
+        const bl = bk('rm_receipt_lots');
+        if (bl) {
+          const w = await c.query(`UPDATE rm_receipt_lots x SET wt_kg = b.wt_kg FROM ${bl} b WHERE x.id = b.id AND x.wt_kg IS DISTINCT FROM b.wt_kg`);
+          done.push(`${w.rowCount} receipt lot weights restored (vendor checks: press Re-check on the receipt)`);
         }
       }
       // Seven roles: logins get their old role back from the run's copy (sessions renewed).
