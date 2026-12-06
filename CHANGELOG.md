@@ -2,6 +2,16 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## Indent job: no new draft when the BOM is already fully dispatched (Puja 06-12-2026)
+- **What the job checks now:** before the indent job makes a draft indent, it compares the current BOM weight with what the order has already dispatched.
+- **Dispatched weight:** the highest of app dispatches, the legacy dispatch register and the Tally sales linked to the order. These are the same sources as Pending orders.
+- **When it stops:** if the dispatched weight covers the BOM within the reconciliation qty tolerance (recon_settings, default 1 %), the job:
+  - stops with "BOM fully dispatched – no new indent: BOM … kg, dispatched … kg (source)";
+  - makes no draft.
+  - This is logged in edit_logs as job_status DISPATCHED.
+- **Unchanged:** an order not fully dispatched behaves as before.
+- **How to test:** re-run the indent job on an old order whose supply is complete. The PO tab shows "BOM fully dispatched – no new indent", and no new draft appears on the RM Indent tab.
+- Tests: `tests/dispatchDone.test.ts`.
 ## Drawings to validate: one count, sheet-wise validation (Puja 06-12-2026)
 - **Top strip on Factory (`/receive`) and QC (`/quality`):**
   - Shows "Drawings to validate: N", with the number of approved sheets and orders, how many are ready to validate sheet-wise, and the earliest due date (red when past). It opens the list.

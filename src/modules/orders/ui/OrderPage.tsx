@@ -314,7 +314,7 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
       </ol>
       )}
 
-      {!order.onHold && order.jobStatus && order.jobStatus !== 'INDENT_DRAFTED' && (
+      {!order.onHold && order.jobStatus && order.jobStatus !== 'INDENT_DRAFTED' && order.jobStatus !== 'DISPATCHED' && (
         <button
           type="button"
           onClick={() => canViewOrderTab(role, 'po') && dispatch(opsActions.setOrderTab('po'))}

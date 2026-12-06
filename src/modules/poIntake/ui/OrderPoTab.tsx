@@ -18,6 +18,7 @@ const JOB_LABEL: Record<string, string> = {
   BOM_FLAGS: 'BOM has flags to fix',
   DRAWING_PENDING: 'Drawing pending',
   INDENT_DRAFTED: 'Draft indent made',
+  DISPATCHED: 'BOM fully dispatched – no new indent',
   FAILED: 'Stopped',
 };
 
@@ -87,7 +88,7 @@ export function OrderPoTab({ orderId, role, onChanged }: { orderId: number; role
           </div>
           {view.job.status ? (
             <>
-              <p className={`text-xs font-bold ${view.job.status === 'INDENT_DRAFTED' ? 'text-emerald-700' : view.job.status === 'FAILED' ? 'text-rose-700' : 'text-amber-800'}`}>
+              <p className={`text-xs font-bold ${view.job.status === 'INDENT_DRAFTED' || view.job.status === 'DISPATCHED' ? 'text-emerald-700' : view.job.status === 'FAILED' ? 'text-rose-700' : 'text-amber-800'}`}>
                 {JOB_LABEL[view.job.status] ?? view.job.status} {view.job.at ? `· ${new Date(view.job.at).toLocaleString('en-IN')}` : ''}
               </p>
               <pre className="whitespace-pre-wrap font-sans text-xs text-slate-700">{view.job.note}</pre>

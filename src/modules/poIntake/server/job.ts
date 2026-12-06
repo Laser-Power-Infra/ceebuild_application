@@ -11,12 +11,28 @@ import type { PoBomPiece, PoExtraction } from '@/lib/po/fields';
 import { extractFromSheet } from '@/modules/costing/server/extract';
 import { confirmBom, importBom, previewBom } from '@/modules/bom/server/mutations';
 import { generateIndent } from '@/modules/rm/server/indents';
+import { bomFullyDispatched, dispatchDoneNote, type DispatchCover } from '@/lib/orders/dispatchDone';
+
+/** BOM weight of an upload vs what the order has dispatched (app / legacy register / Tally sales linked). */
+async function dispatchCover(orderId: number, uploadId: number): Promise<DispatchCover> {
+  const [r] = await prisma.$queryRaw<{ bom: number | null; app: number | null; lg: number | null; tally: number | null }[]>(Prisma.sql`
+    SELECT
+      (SELECT sum(p.total_wt_kg) FROM bom_pieces p WHERE p.upload_id = ${uploadId})::float AS bom,
+      (SELECT sum(x.wt_kg) FROM dispatches x WHERE x.order_id = ${orderId})::float AS app,
+      (SELECT sum(coalesce(ld.kg_std, ld.kg_legacy)) FROM lg_v_dispatch ld JOIN lg_order lo ON lo.id = ld.eff_lg_order_id WHERE lo.order_id = ${orderId})::float AS lg,
+      (SELECT sum(l.share * CASE
+          WHEN upper(regexp_replace(coalesce(s.uom, ''), '[^A-Za-z]', '', 'g')) IN ('KG', 'KGS', 'KILOGRAM', 'KILOGRAMS') THEN s.qty
+          WHEN upper(regexp_replace(coalesce(s.uom, ''), '[^A-Za-z]', '', 'g')) IN ('MT', 'MTS', 'TON', 'TONS', 'TONNE', 'TONNES') THEN s.qty * 1000 END)
+         FROM tl_order_links l JOIN tl_sales s ON s.id = l.tl_row_id
+         WHERE l.tl_table = 'tl_sales' AND l.order_id = ${orderId} AND coalesce(s.voucher_type, '') NOT ILIKE '%credit%')::float AS tally`);
+  return { bomKg: r?.bom ?? 0, appKg: r?.app ?? 0, legacyKg: r?.lg ?? 0, tallyKg: r?.tally ?? 0 };
+}
 
 // M15 step 4: on Confirm the indent job runs BOM -> drawing -> indent by itself and records how far
 // it got (orders.job_status / job_note). It never guesses: any gap stops it with the reason, and the
 // existing BOM / RM Indent tabs take over from there. "Re-run" on the PO tab runs it again.
 
-export type JobStatus = 'ON_HOLD' | 'BOM_NEEDED' | 'BOM_FLAGS' | 'DRAWING_PENDING' | 'INDENT_DRAFTED' | 'FAILED';
+export type JobStatus = 'ON_HOLD' | 'BOM_NEEDED' | 'BOM_FLAGS' | 'DRAWING_PENDING' | 'INDENT_DRAFTED' | 'DISPATCHED' | 'FAILED';
 export interface JobResult {
   status: JobStatus;
   note: string;
@@ -216,6 +232,12 @@ export async function runIndentJob(orderId: number, user: AuthUser): Promise<Job
 
     const existing = await prisma.rmIndent.findFirst({ where: { orderId, kind: 'PRIMARY', status: { in: ['DRAFT', 'ISSUED'] }, bomUploadId: latest.id }, select: { indentNo: true, status: true } });
     if (existing) return await record(orderId, { status: 'INDENT_DRAFTED', note: `Indent ${existing.indentNo} (${existing.status.toLowerCase()}) already made from the current BOM.`, steps }, user);
+
+    // Puja 06-12-2026: no new draft when the order's BOM is already fully dispatched (old / supply-history orders).
+    const cover = await dispatchCover(orderId, latest.id);
+    const { reconSettings } = await import('@/modules/finance/server/reconcile');
+    const tol = (await reconSettings().catch(() => null))?.qtyTolPct ?? 1;
+    if (bomFullyDispatched(cover, tol)) return await record(orderId, { status: 'DISPATCHED', note: dispatchDoneNote(cover), steps }, user);
 
     const ind = await generateIndent(orderId, 'MIXED', 'Made by the indent job when the order was confirmed from the PO copy.', user);
     return await record(orderId, { status: 'INDENT_DRAFTED', note: `Draft indent ${ind.indentNo} made (Mixed: custom + 6 m). Check and issue it on the RM Indent tab.`, steps }, user);
