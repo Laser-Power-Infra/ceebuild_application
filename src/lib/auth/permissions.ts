@@ -82,6 +82,8 @@ export const CAPABILITIES = {
   'vehicle.indent': SHOP_FLOOR, // vehicle indent for a movement (RM inward, galvanising, job work, dispatch, scrap, GMD) – no quotes / amounts
   'bundle.tick': SHOP_FLOOR, // supervisor ticks loaded bundles on the packing list (no QR process)
   'parts.validate': VALIDATORS, // part list validation before an indent is issued (Satya, MD review 28-11)
+  // Puja 06-12-2026: indents are released from HO – the indent-line approval queue is Office / Purchase's (Satya keeps it).
+  'indent.approve': ['Admin', 'User', 'Execution', 'Purchase', 'Production'] as readonly AppRole[],
   'drawingBom.validate': SHOP_FLOOR, // validate a drawing-captured BOM + auto drawings (Satya)
 
   // ---- office editors

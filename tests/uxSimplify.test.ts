@@ -132,8 +132,8 @@ test('hub left panel: six sections, every link once for Admin (Puja 05-12-2026)'
   assert.equal(new Set(subs).size, subs.length);
   assert.ok(!rail.some((sec) => sec.entries.some((e) => e.screen === 'plan')), 'Daily plan repeats Factory entry – dropped for Admin');
   assert.ok(hrefs.includes('/plan'));
-  // Production: Factory (7 functions) + Quality (QC) + Dispatch.
+  // Production: Factory + Quality (QC: floor inspections only – the lab is the QC role's) + Dispatch.
   const prod = railLayout(ROLES.production.screens, (s) => SCREENS[s].href);
   assert.deepEqual(prod.map((s) => s.key), ['production', 'quality', 'dispatch']);
-  assert.deepEqual(prod[0].entries[0].nodes.map((n) => n.en), ['Material in', 'Stock', 'Plan & job cards', 'Production entry', 'Machines & maintenance', 'Scrap', 'Job work & galvanising', 'How the app works (workflow)']);
+  assert.deepEqual(prod[0].entries[0].nodes.map((n) => n.en), ['Today', 'Production entry', 'Plan & job cards', 'Material in', 'Stock', 'Stores', 'Machines & maintenance', 'Scrap', 'Job work & galvanising', 'Factory records (Admin)', 'How the app works (workflow)']);
 });

@@ -11,6 +11,7 @@ import { DrawingLink, StatusPill, TemplateHeader, TemplateTable } from '@/compon
 import { fmtRs } from '@/lib/ui/templateF';
 import { FACTORY_SCREENS } from '@/lib/ui/factoryScreens';
 import { AddEntryDialog } from '@/components/hub/AddEntryDialog';
+import { StagePicker } from '@/modules/factory/ui/StagePicker';
 
 const S = FACTORY_SCREENS['SAT-06'];
 /** List names as in the UI template SAT-06. */
@@ -36,6 +37,8 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
   return (
     <div className="space-y-3 p-3 text-slate-900">
       <TemplateHeader screen="SAT-06" title={S.title} sub="Three lists: Reassign-modify, Internal NCR rework, Client return – the rework cost is booked to the order" help={S.help} />
+      {/* Puja 06-12-2026: Rework is a stage of the one Stage entry screen. */}
+      <StagePicker active="rework" />
       <Tabs base="/factory/rework" active={tab} tabs={REWORK_KINDS.map((k) => [k, TEMPLATE_LIST[k]])} />
       <Msg msg={sp.msg} />
       {tab === 'CLIENT_RETURN' && (

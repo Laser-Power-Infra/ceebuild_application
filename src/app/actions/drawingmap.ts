@@ -158,7 +158,7 @@ export async function acceptQueueLinesAction(byOrder: unknown) {
       if (!n && errs.length) throw new UserError(errs.join(' '));
       return `${n} line(s) accepted.${errs.length ? ` Not accepted: ${errs.join(' ')}` : ''}`;
     },
-    { roles: rolesWith('parts.validate') },
+    { roles: rolesWith('indent.approve') },
   );
 }
 
@@ -169,7 +169,7 @@ export async function runIndentAutoApproveAction() {
       const r = await (await import('@/modules/drawingmap/server/autoApprove')).runIndentAutoApprove();
       return 'note' in r && r.note ? r.note : `${r.accepted} line(s) auto-approved on ${r.orders} draft indent(s); ${r.held} line(s) wait for Satya.`;
     },
-    { roles: rolesWith('parts.validate') },
+    { roles: rolesWith('indent.approve') },
   );
 }
 

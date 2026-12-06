@@ -54,7 +54,9 @@ export const ROLES: Record<HubRole, { label: string; screens: HubScreen[]; home:
   // User 04-12-2026: every function once for Production – stock, maintenance, indents, drawings live in Factory entry.
   // User 04-12-2026: the left panel shows only the 8 main functions (nested under Factory entry, src/lib/ui/hubNav.ts).
   // Puja 06-12-2026: Production sees Factory + Quality (QC) (+ Dispatch); QC pages moved out of Factory entry.
-  production: { label: 'Factory', screens: ['receive', 'quality', 'inspection', 'dispatch'], home: 'receive' },
+  // Puja 06-12-2026 Factory menu: the QC lab section (Tests & lab) is the QC role's – Factory keeps the floor QC pages
+  // (Inspections: QC order-wise, quality registers, inspector register, QAP).
+  production: { label: 'Factory', screens: ['receive', 'inspection', 'dispatch'], home: 'receive' },
   // Puja 06-12-2026: the Accounts tab shows accounts pages only (Tally, billing, payments, receivables).
   // Puja 06-12-2026: starts with Today (My tasks); the Accounts button = the Accounts dashboard.
   accounts: { label: 'Accounts', screens: ['home', 'money'], home: 'money' },

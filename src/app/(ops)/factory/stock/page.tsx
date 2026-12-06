@@ -1,0 +1,117 @@
+import Link from 'next/link';
+import { currentRole } from '@/lib/useCanEdit';
+import { can } from '@/lib/auth/permissions';
+import { getSessionUser } from '@/lib/auth/server';
+import { summaryData } from '@/modules/satya/server/summary';
+import type { SectionListRow } from '@/modules/satya/types';
+import { storePopupData } from '@/modules/satya/server/storePopups';
+import { StorePopups } from '@/modules/satya/ui/StorePopups';
+import { StoreStockPage } from '@/modules/rm/ui/StoreStockPage';
+import { StockPending } from '@/modules/finance/ui/FlowPending';
+import { Msg } from '@/modules/stores/ui/kit';
+import { hubContext } from '@/lib/ui/hubServer';
+import { tr } from '@/lib/ui/hub';
+import { mt } from '@/lib/ui/format';
+import { FilterHead } from '@/components/hub/FilterHead';
+import { Screen, PageHead, Card, Chip, Tbl, Lnk } from '@/components/hub/ui';
+import { STOCK_FILTERS, STOCK_PAGE, rowsOfFilter, stockFilterHref, stockFilterOf, stockTotals } from '@/lib/factory/stockFilter';
+
+export const metadata = { title: 'Stock · Ceebuild' };
+export const dynamic = 'force-dynamic';
+
+/**
+ * Stock (Puja 06-12-2026, Factory menu restructure): one page with filter chips instead of the six stock views
+ * (Assigned, Unassigned, Offcuts, Ready, Semi-finished, Offcut stock (store)). The filter is in the URL (?f=), every
+ * chip shows its total, the list starts with the filter line (tile rule) and ends with the total line. No money.
+ */
+export default async function Page({ searchParams }: { searchParams: Promise<{ f?: string; msg?: string }> }) {
+  const sp = await searchParams;
+  const role = await currentRole();
+  const user = await getSessionUser().catch(() => null);
+  const { lang } = await hubContext(user);
+  const sel = stockFilterOf(sp.f);
+  let readErr: string | null = null;
+  const sum = await summaryData(role).catch((e) => ((readErr = e instanceof Error ? e.message : String(e)), null));
+  const rows = sum?.rows ?? [];
+  const pop = await storePopupData().catch(() => null);
+  const list = rowsOfFilter(rows, sel).slice().sort((a, b) => a.section.localeCompare(b.section) || (b.lengthMm ?? 0) - (a.lengthMm ?? 0));
+  const tot = stockTotals(list);
+  const back = `${STOCK_PAGE}${sel ? `?f=${sel.key}` : ''}`;
+
+  const action = (r: SectionListRow) => {
+    const assign = r.key.startsWith('STORE|') && r.sourceId ? <Lnk href={`/stock/assign?id=${r.sourceId}`}>{tr(lang, 'Assign to order', 'ऑर्डर पर दें')}</Lnk> : null;
+    if (r.group === 'UNCUT_FREE') return <span className="flex gap-3">{assign}<Lnk href="/production/plan">{tr(lang, "Add to today's cutting", 'आज की कटिंग में')}</Lnk></span>;
+    if (r.group === 'CUT_NOT_ASSIGNED') return r.scrapRequestId ? <Chip s="amber">{tr(lang, 'Scrap – with Puja', 'स्क्रैप – पूजा जी')}</Chip> : <span className="flex gap-3">{assign}<Lnk href="/receive?home=stock&stage=out">{tr(lang, 'Scrap', 'स्क्रैप')}</Lnk></span>;
+    if (r.divertiblePcs > 0 && r.canGoTo.length) return <Lnk href={`/factory/summary?order=${r.orderId ?? ''}`}>{tr(lang, 'Reassign (Puja approves)', 'दूसरे ऑर्डर पर (पूजा जी)')}</Lnk>;
+    return <span className="muted">{r.status}</span>;
+  };
+  const chip = (key: string | null, label: string, color: string, t: { kg: number; pcs: number; sections: number } | null) => {
+    const on = (sel?.key ?? null) === key;
+    return (
+      <Link key={key ?? 'all'} href={stockFilterHref(key)} className="rounded-xl p-3 text-white" style={{ background: color, outline: on ? '3px solid #0f172a' : 'none', textDecoration: 'none' }} aria-current={on ? 'page' : undefined}>
+        <div style={{ fontWeight: 700, fontSize: 14 }}>{label}</div>
+        {t ? (
+          <>
+            <div style={{ fontSize: 22, fontWeight: 800 }}>{mt(t.kg)}</div>
+            <div style={{ fontSize: 12, opacity: 0.9 }}>{t.pcs.toLocaleString('en-IN')} {tr(lang, 'pcs', 'पीस')} · {t.sections} {tr(lang, 'sections', 'सेक्शन')}</div>
+          </>
+        ) : (
+          <div style={{ fontSize: 12, opacity: 0.9, marginTop: 6 }}>{tr(lang, 'store register – offcuts kept for new indents', 'स्टोर रजिस्टर')}</div>
+        )}
+      </Link>
+    );
+  };
+
+  return (
+    <Screen>
+      <PageHead eyebrow={tr(lang, 'Factory · Stock', 'फैक्ट्री · स्टॉक')} title={tr(lang, 'Stock', 'स्टॉक')} />
+      <Msg msg={sp.msg} />
+      {pop && <StorePopups sections={pop.sections} lines={pop.lines} back={back} />}
+      <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fill,minmax(170px,1fr))', gap: 10, marginBottom: 14 }}>
+        {chip(null, tr(lang, 'All stock', 'पूरा स्टॉक'), '#0f172a', stockTotals(rows))}
+        {STOCK_FILTERS.map((f) => chip(f.key, tr(lang, f.en, f.hi), f.color, f.groups ? stockTotals(rowsOfFilter(rows, f)) : null))}
+      </div>
+      {sel && !sel.groups ? (
+        <Card id="stock-list" title={tr(lang, sel.en, sel.hi)} icon="stock" right={<Link className="lnk small" href={STOCK_PAGE}>{tr(lang, 'All stock', 'पूरा स्टॉक')}</Link>}>
+          <FilterHead back={STOCK_PAGE} tile={tr(lang, sel.en, sel.hi)} n={list.length} noun={['row', 'rows']} filter={tr(lang, 'store register (add / edit offcuts below)', 'स्टोर रजिस्टर')} />
+          <div className="flex flex-col gap-2 pt-2">
+            <StockPending />
+          </div>
+          <StoreStockPage canEdit={can(role, 'stock.edit')} />
+        </Card>
+      ) : (
+        <Card id="stock-list" title={`${sel ? tr(lang, sel.en, sel.hi) : tr(lang, 'All stock', 'पूरा स्टॉक')} · ${mt(tot.kg)}`} icon="stock">
+          <FilterHead
+            back={STOCK_PAGE}
+            tile={sel ? tr(lang, sel.en, sel.hi) : tr(lang, 'All stock', 'पूरा स्टॉक')}
+            figure={mt(tot.kg)}
+            n={list.length}
+            noun={['lot', 'lots']}
+            filter={sel ? null : tr(lang, 'no filter', 'कोई फ़िल्टर नहीं')}
+            why0={readErr ? `stock could not be read: ${readErr}` : tr(lang, 'no stock row in this filter today', 'आज इस फ़िल्टर में कुछ नहीं')}
+          />
+          <div style={{ fontSize: 15, marginTop: 8 }}>
+            <Tbl
+              head={[tr(lang, 'Section', 'सेक्शन'), tr(lang, 'Length mm', 'लंबाई'), tr(lang, 'Pcs', 'पीस'), 'kg', tr(lang, 'Order · mark', 'ऑर्डर · मार्क'), tr(lang, 'Age (days)', 'दिन'), tr(lang, 'Action', 'काम')]}
+              rows={list.slice(0, 300).map((r) => [
+                <b key="s">{r.section}</b>,
+                r.lengthMm != null ? r.lengthMm.toLocaleString('en-IN') : '–',
+                <b key="p">{r.pcs}</b>,
+                r.kg.toLocaleString('en-IN', { maximumFractionDigits: 1 }),
+                r.poNumber ? `${r.poNumber}${r.markNo ? ` · ${r.markNo}` : ''}${r.partCode ? ` · ${r.partCode}` : ''}` : tr(lang, 'free', 'फ्री'),
+                r.ageDays != null ? <span key="a" style={r.aged ? { color: 'var(--bad)', fontWeight: 700 } : undefined}>{r.ageDays}{r.aged ? ` – ${tr(lang, 'decide', 'फैसला')}` : ''}</span> : '–',
+                action(r),
+              ])}
+              empty={tr(lang, 'Nothing here.', 'कुछ नहीं।')}
+            />
+          </div>
+          <p className="small" style={{ margin: '8px 0 0', fontWeight: 700 }}>
+            {tr(lang, 'Total', 'कुल')}: {tot.kg.toLocaleString('en-IN', { maximumFractionDigits: 1 })} kg · {tot.pcs.toLocaleString('en-IN')} {tr(lang, 'pcs', 'पीस')} · {tot.rows} {tr(lang, 'lots', 'लॉट')} · {tot.sections} {tr(lang, 'sections', 'सेक्शन')}
+            {list.length > 300 ? <span className="muted" style={{ fontWeight: 400 }}> · {tr(lang, 'first 300 lots listed', 'पहले 300 लॉट')}</span> : null}
+          </p>
+          <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'The filters update themselves from receipts, the cutting plan, production entries and allocations – no separate stock entry. Release, reassign and scrap need Puja’s approval.', 'फ़िल्टर अपने आप बदलते हैं। रिलीज़, बदली और स्क्रैप पर पूजा जी की मंज़ूरी।')}</p>
+        </Card>
+      )}
+    </Screen>
+  );
+}
