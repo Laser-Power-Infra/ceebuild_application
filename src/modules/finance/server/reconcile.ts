@@ -18,6 +18,7 @@ import { reconcileSales,
   type TallyPurchaseRow,
 } from '@/lib/finance/reconcile';
 import type { ReconDrill, ReconView } from '../types';
+import { partyIdMap, partyResolver } from '@/modules/accounts/server/partyMap';
 import { tallyHref, tallyLoaded } from './tally';
 
 // Finance → Reconciliation (Puja 01-12-2026 "Key checks"; legacy D15 / D16). Loads the Tally rows
@@ -68,6 +69,8 @@ export async function getReconciliation(): Promise<ReconView> {
   const view: ReconView = { asOf, settings, loaded: { T05: loaded.T05, T06: loaded.T06, T01: loaded.T01 }, purchase: null, jobwork: null, sales: null, drill, notes: {} };
   if (!loaded.T05 && !loaded.T06 && !loaded.T01) return view;
 
+  // Tally party names linked on Accounts > Tally party names (Puja 06-12-2026): used before the name-spelling match.
+  const [mappedName, mappedId] = await Promise.all([partyResolver(), partyIdMap()]);
   const { tallyLinkCounts } = await import('./tallyLinks');
   view.linkCounts = await tallyLinkCounts();
   const notes = await prisma.reconExceptionNote.findMany({ orderBy: { createdAt: 'asc' } });
@@ -100,7 +103,7 @@ export async function getReconciliation(): Promise<ReconView> {
       const kg = kgm !== null ? (bars * l.barLengthMm * kgm) / 1000 : (dec(l.wtKg) ?? 0);
       return { id: l.id, orderId: l.indent.orderId, poNumber: l.indent.order.poNumber, indentNo: l.indent.indentNo, ref: l.orderRef, refDate: ymd(l.orderDate) ?? ymd(l.orderedAt), vendor: l.orderedToName, sectionKey: l.sectionKey, sectionLabel: l.sectionLabel, kg, rate: dec(l.orderRate) };
     });
-    const rows: TallyPurchaseRow[] = tally.map((p) => ({ id: String(p.id), date: ymd(p.voucherDate)!, voucherNo: p.voucherNo, party: p.partyName, ref: p.orderRef, item: p.itemName ?? p.ledgerName, qtyKg: qtyToKg(dec(p.qty), p.uom), amount: dec(p.amount), isRm: purchaseHead(p) === 'RM' }));
+    const rows: TallyPurchaseRow[] = tally.map((p) => ({ id: String(p.id), date: ymd(p.voucherDate)!, voucherNo: p.voucherNo, party: mappedName(p.partyName), ref: p.orderRef, item: p.itemName ?? p.ledgerName, qtyKg: qtyToKg(dec(p.qty), p.uom), amount: dec(p.amount), isRm: purchaseHead(p) === 'RM' }));
     view.purchase = reconcilePurchase(app, rows, settings, asOf);
     for (const a of app) drill[`A:${a.id}`] = { side: 'APP', label: `Indent ${a.indentNo} – ${a.sectionLabel ?? a.sectionKey}${a.ref ? ` · PO ${a.ref}` : ' · no PO ref'}`, date: a.refDate, party: a.vendor, qty: r2(a.kg), rate: a.rate, amount: a.rate === null ? null : r2(a.kg * a.rate), href: `/orders/${a.orderId}?tab=indent`, order: a.poNumber };
     for (const t of rows) drill[`T:tl_purchase:${t.id}`] = { side: 'TALLY', label: `Purchase ${t.voucherNo ?? ''} – ${t.item ?? ''}${t.ref ? ` · ref ${t.ref}` : ''}`, date: t.date, party: t.party, qty: t.qtyKg, rate: t.qtyKg ? r2((t.amount ?? 0) / t.qtyKg) : null, amount: t.amount, href: tallyHref('tl_purchase', BigInt(t.id)), order: null };
@@ -135,7 +138,7 @@ export async function getReconciliation(): Promise<ReconView> {
         };
       }),
     ];
-    const rows: TallyJobRow[] = tally.map((j) => ({ id: String(j.id), date: ymd(j.voucherDate)!, voucherNo: j.voucherNo, party: j.partyName, partyId: partyOf(j.partyName), challanNo: j.challanNo, ref: j.orderRef, process: j.process ?? j.itemName, qtyKg: dec(j.qtyKg), amount: dec(j.amount) }));
+    const rows: TallyJobRow[] = tally.map((j) => ({ id: String(j.id), date: ymd(j.voucherDate)!, voucherNo: j.voucherNo, party: j.partyName, partyId: (j.partyName ? mappedId.get(j.partyName.trim().toUpperCase()) : undefined) ?? partyOf(j.partyName), challanNo: j.challanNo, ref: j.orderRef, process: j.process ?? j.itemName, qtyKg: dec(j.qtyKg), amount: dec(j.amount) }));
     const jc: JobContract[] = contracts.map((c) => ({ partyId: c.partyId, process: c.process ?? (/galv|hdg/i.test(c.item) ? 'GALVANISING' : null), rateBasis: c.rateBasis, rate: c.rate.toNumber(), effectiveFrom: ymd(c.effectiveFrom)!, validTo: ymd(c.validTo) }));
     view.jobwork = reconcileJobwork(moves, rows, jc, settings, asOf);
     for (const m of moves) drill[`A:${m.id}`] = { side: 'APP', label: `${m.kind === 'GALV' ? 'Galv' : 'Outside'} challan ${m.challanNo} (${m.direction})${m.partyRef ? ` · party ref ${m.partyRef}` : ''}`, date: m.date, party: m.party, qty: m.kg, rate: null, amount: null, href: m.kind === 'GALV' ? `/orders/${m.orderIds[0]}?tab=galv` : '/production/outside', order: m.poNumbers.join(', ') || null };

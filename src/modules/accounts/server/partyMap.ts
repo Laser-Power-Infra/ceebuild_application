@@ -179,6 +179,12 @@ export const partyResolver = cache(async () => {
   return resolverOf(rows);
 });
 
+/** Tally name (upper case) -> app party id, from linked map rows with a master id (per request). */
+export const partyIdMap = cache(async (): Promise<Map<string, number>> => {
+  const rows = await prisma.tallyPartyMap.findMany({ where: { status: { in: LINKED }, partyId: { not: null } }, select: { tallyName: true, partyId: true } }).catch(() => []);
+  return new Map(rows.map((r) => [r.tallyName.trim().toUpperCase(), r.partyId!]));
+});
+
 /** App party (vendor master id) of a Tally party: linked map row, else same GSTIN on the party master, else null. */
 export async function partyIdForTally(name: string | null | undefined, gstin: string | null | undefined): Promise<number | null> {
   if (name) {

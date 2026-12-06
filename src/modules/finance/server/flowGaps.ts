@@ -5,6 +5,7 @@ import { prisma } from '@/lib/prisma';
 import { twoWay, compareStock, type GapSide, type TwoWay } from '@/lib/factory/tallyGaps';
 import { isSteelItem, lineKg, sectionFromItem } from '@/lib/stores/tallyIncoming';
 import { reconSettings } from '@/modules/finance/server/reconcile';
+import { partyResolver } from '@/modules/accounts/server/partyMap';
 
 // Tally vs app over the whole process flow, both ways (Puja 05-12-2026: "both way mapping krna h"; "gap page separate
 // ni chahie – koi missing entry reflect as a pending entry under the respective sections"; "jo entries yha h wo tally
@@ -138,13 +139,15 @@ async function appSide(key: FlowKey): Promise<GapSide[]> {
 
 async function tallySide(key: FlowKey, since: string): Promise<{ rows: GapSide[]; ok: boolean; table: string }> {
   const from = new Date(`${since}T00:00:00Z`);
+  // Tally party names linked on Accounts > Tally party names are compared as their app party (unlinked stay as is).
+  const party = await partyResolver();
   type R = { guid: string; voucher_no: string | null; d: Date; party_name: string | null; a: string | null; b: string | null; item_name: string | null; qty: number | null; uom: string | null; wkg: number | null };
   const q = (table: string, p: Promise<R[]>, label: string, filter: (r: R) => boolean = () => true, useQtyAsKg = false) =>
     tl(p).then(({ rows, ok }) => ({
       ok,
       table,
       rows: vouchers(
-        rows.filter(filter).map((r) => ({ guid: r.guid, voucher_no: r.voucher_no, d: r.d, party_name: r.party_name, docs: [r.a, r.b], kg: useQtyAsKg ? r.qty : lineKg(r.wkg, r.qty, r.uom), item: r.item_name })),
+        rows.filter(filter).map((r) => ({ guid: r.guid, voucher_no: r.voucher_no, d: r.d, party_name: party(r.party_name), docs: [r.a, r.b], kg: useQtyAsKg ? r.qty : lineKg(r.wkg, r.qty, r.uom), item: r.item_name })),
         label,
       ),
     }));

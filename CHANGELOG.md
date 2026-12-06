@@ -2,6 +2,13 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-06 – Gap checks use the Tally party names map
+
+- Tally ↔ app flow gaps (SO, PO, GRN, job-work out / bills, delivery notes, e-way, invoices, collections): a Tally party name linked on Accounts > Tally party names is compared as its app party, so spelling differences no longer leave both sides "pending".
+- Tally reconciliation: purchases (T05) match indent vendors by the linked name; job-work bills (T06) take the linked party id before the name-spelling match. Steel stock and bill checks already used the map.
+- Unlinked names behave as before. Needs migration `20261207210000_tally_party_map` (without it nothing changes).
+- Test: confirm a Tally name whose spelling differs from the app party, then check the pair disappears from both "pending" lists on Accounts > Tally entries & gaps.
+
 ## 2026-12-06 – Accounts: Tally party names (confirm page)
 
 - New page **Accounts > Other > Tally party names** (`/accounts/party-map`): every Tally party name with its app party link. Tiles: To confirm / Auto – same GSTIN / Auto – same name / Confirmed by Accounts / Not an app party; search box; opens on "To confirm".
