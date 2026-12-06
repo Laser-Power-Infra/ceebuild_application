@@ -1,13 +1,47 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dedupeMoves, matchBillToMoves, rateIncreases, sentFor, sourcesOf, splitChallanRefs, type Move } from '../src/lib/accounts/jwLegacyMatch';
+import { billChallanRefs, billQtyKg, dedupeMoves, isChargeWord, matchBillToMoves, processLine, rateIncreases, sentFor, sourcesOf, splitChallanRefs, type Move } from '../src/lib/accounts/jwLegacyMatch';
 
 const mv = (o: Partial<Move>): Move => ({ id: 'GATE:1', source: 'GATE', dir: 'IN', date: '2025-05-10', partyId: 5, party: 'SINHA ENTERPRISE', kg: 1000, challanNo: null, kind: 'GALV', ...o });
 const partyOk = (m: Move) => m.partyId === 5;
 const bill = { partyId: 5, party: 'Sinha Enterprise', date: '2025-06-01', kg: 3000, kind: 'GALV' as const };
 
-test('ARGES is a site tag, not a challan no.', () => {
-  assert.deepEqual(splitChallanRefs(['ARGES', 'arges', '123/25-26', ' ']), { refs: ['123/25-26'], siteTags: ['ARGES'] });
+test('a word without a digit is a site tag; ARGES (cut from CHARGES) and charge words are neither', () => {
+  assert.deepEqual(splitChallanRefs(['ARGES', 'arges', '123/25-26', ' ', 'ARAMBAG']), { refs: ['123/25-26'], siteTags: ['ARAMBAG'] });
+  assert.deepEqual(splitChallanRefs(['CHARGES', 'JOB WORK CHARGES', 'LABOUR CHARGES', 'HARGES', 'Labour']), { refs: [], siteTags: [] });
+  assert.equal(isChargeWord('ARGES'), true);
+  assert.equal(isChargeWord('KHARAGPUR'), false);
+});
+
+test('challan / site from the Tally bill narration: whole words only', () => {
+  assert.deepEqual(billChallanRefs(['ARGES'], ['BEING JOB WORK CHARGES']), { refs: [], siteTags: [] });
+  assert.deepEqual(billChallanRefs([null], ['Being labour charges against ch no 408/1/26-27 & 409/1/26-27 site: ARAMBAG']), { refs: ['408/1/26-27', '409/1/26-27'], siteTags: ['ARAMBAG'] });
+  assert.deepEqual(billChallanRefs(['CB/CHALLAN/25-26/177'], ['GALVANISING CHARGES CHALLAN NO. 177']), { refs: ['CB/CHALLAN/25-26/177', '177'], siteTags: [] });
+  assert.deepEqual(billChallanRefs(['12, 13 and 14'], [null]), { refs: ['12', '13', '14'], siteTags: [] });
+});
+
+test('process line of a bill line', () => {
+  assert.equal(processLine('GALVANISING CHARGES'), 'GALVANISING');
+  assert.equal(processLine('Job Work Charges - Straightening'), 'STRAIGHTENING');
+  assert.equal(processLine('Re-GI without zinc'), 'RE-GALVANISING');
+  assert.equal(processLine('JOB WORK CHARGES'), 'JOB WORK');
+  assert.equal(billQtyKg(1, 1), null, 'qty 1 = lump sum, no qty');
+  assert.equal(billQtyKg(null, 1), null);
+  assert.equal(billQtyKg(930, 1), 930);
+});
+
+test('rate increases only within the same process line; no qty = listed, never compared', () => {
+  const r = rateIncreases(
+    [
+      { party: 'DC Power', process: 'GALVANISING', date: '2025-04-01', rate: 6, billNo: '1' },
+      { party: 'DC Power', process: 'STRAIGHTENING', date: '2025-05-01', rate: 10, billNo: '2' },
+      { party: 'DC Power', process: 'GALVANISING', date: '2025-06-01', rate: 6, billNo: '3' },
+      { party: 'DC Power', process: 'GALVANISING', date: '2025-07-01', rate: null, billNo: '4' },
+    ],
+    0,
+  );
+  assert.equal(r.steps.length, 0, 'straightening at 10 is not a rise of galvanising at 6');
+  assert.deepEqual(r.noQty.map((x) => x.billNo), ['4']);
 });
 
 test('one set of receipts within 1 % in the 60-day window auto-links', () => {

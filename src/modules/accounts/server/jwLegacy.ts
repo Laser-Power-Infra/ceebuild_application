@@ -8,7 +8,8 @@ import { dedupeMoves } from '@/lib/accounts/jwLegacyMatch';
 // Movements behind the Job-work Bill Check from every record (Puja 06-12-2026), in priority order:
 //   APP   galv_challans (OUT black / IN galvanised) + outside job-work challans
 //   GATE  AD Report Ceebuild gate sheet (lg_s6_movement: OUT = sent to the galvaniser / job worker, IN-OUT = back)
-//   SERVER server 242 job-work challans (to Jul 2025) – not loaded in the app yet (no rows until the export is loaded)
+//   SERVER server 242 job-work challans (to Jul 2025) – jw_legacy_moves source SERVER (Maintenance job JW_LEGACY)
+//   (gate-sheet exports loaded by the same job are jw_legacy_moves source GATE, read with lg_s6_movement)
 //   TALLY Tally job-work movements (out / in) and delivery notes (out)
 // The same challan in several records is kept once (dedupeMoves). Links of a bill = fix_records of list "jwbill".
 
@@ -25,7 +26,7 @@ export interface MoveSet {
 }
 
 export async function loadJwMoves(): Promise<MoveSet> {
-  const [parties, galv, outside, gate, tjm, tdn] = await Promise.all([
+  const [parties, galv, outside, gate, tjm, tdn, fileMoves] = await Promise.all([
     prisma.partyMaster.findMany({ select: { id: true, name: true } }),
     safe(prisma.$queryRaw<{ id: number; challan_no: string; direction: string; challan_date: Date; black: number | null; galv: number | null; vendor_id: number | null }[]>(sql`
       SELECT id, challan_no, direction, challan_date, black_wt_kg::float AS black, galv_wt_kg::float AS galv, vendor_id FROM galv_challans`)),
@@ -45,6 +46,8 @@ export async function loadJwMoves(): Promise<MoveSet> {
       SELECT guid, line_no, voucher_date, party_name, voucher_no,
         coalesce(weight_kg, CASE WHEN upper(coalesce(uom, '')) LIKE 'KG%' THEN qty WHEN upper(coalesce(uom, '')) IN ('MT', 'TON', 'TONNE') THEN qty * 1000 END)::float AS kg
       FROM tl_delivery_note`)),
+    safe(prisma.$queryRaw<{ id: number; source: string; direction: string; move_date: Date; challan_no: string | null; party_raw: string | null; party_id: number | null; kind: string | null; kg: number }[]>(sql`
+      SELECT id, source, direction, move_date, challan_no, party_raw, party_id, kind, kg::float AS kg FROM jw_legacy_moves`)),
   ]);
   const pname = new Map(parties.map((p) => [p.id, p.name]));
   const moves: Move[] = [];
@@ -58,6 +61,11 @@ export async function loadJwMoves(): Promise<MoveSet> {
     if (!r.kg || !r.move_date) continue;
     moves.push({ id: `GATE:${r.lg_row_id}`, source: 'GATE', dir: r.move_type.endsWith('_OUT') ? 'OUT' : 'IN', date: ymd(r.move_date)!, partyId: r.party_id, party: r.party_id ? (pname.get(r.party_id) ?? r.party_raw) : r.party_raw, kg: r.kg, challanNo: r.challan_no, kind: r.move_type.startsWith('GI_') ? 'GALV' : 'JOBWORK' });
   }
+  for (const r of fileMoves) {
+    if (!r.kg) continue;
+    const src = r.source === 'SERVER' ? 'SERVER' : 'GATE';
+    moves.push({ id: `${src}:F${r.id}`, source: src, dir: r.direction === 'OUT' ? 'OUT' : 'IN', date: ymd(r.move_date)!, partyId: r.party_id, party: r.party_id ? (pname.get(r.party_id) ?? r.party_raw) : r.party_raw, kg: r.kg, challanNo: r.challan_no, kind: r.kind === 'GALV' ? 'GALV' : r.kind === 'JOBWORK' ? 'JOBWORK' : null });
+  }
   for (const t of tjm) {
     if (!t.kg) continue;
     moves.push({ id: `TALLY:M:${t.guid}:${t.line_no}`, source: 'TALLY', dir: /^IN/i.test(t.direction ?? '') ? 'IN' : 'OUT', date: ymd(t.voucher_date)!, partyId: null, party: t.party_name, kg: t.kg, challanNo: t.challan_no ?? t.voucher_no, kind: /galv/i.test(t.process ?? '') ? 'GALV' : null });
@@ -66,8 +74,9 @@ export async function loadJwMoves(): Promise<MoveSet> {
 
   const same = (a: Move, b: Move) => (a.partyId && b.partyId ? a.partyId === b.partyId : sameParty(a.party, b.party));
   const kept = dedupeMoves(moves, same);
-  const notLoaded = ['Server 242 job-work challans (export not loaded yet)'];
-  if (!gate.length) notLoaded.push('AD Report gate sheet (lg_s6_movement empty – run scripts/legacy_history.ts)');
+  const notLoaded: string[] = [];
+  if (!fileMoves.some((r) => r.source === 'SERVER')) notLoaded.push('Server 242 job-work challans (not loaded – Admin → Maintenance, job "Job-work Bill Check legacy records")');
+  if (!gate.length && !fileMoves.some((r) => r.source === 'GATE')) notLoaded.push('AD Report gate sheet IN-OUT / OUT (not loaded – Admin → Maintenance, same job)');
   if (!tjm.length && !tdn.length) notLoaded.push('Tally job-work movements / delivery notes');
   return { moves: kept, byId: new Map(kept.map((m) => [m.id, m])), notLoaded };
 }

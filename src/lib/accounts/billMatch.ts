@@ -62,14 +62,28 @@ export interface JobBillInput {
   contractRate: number | null;
   deductions: Deduction[];
   tol: { qtyPct: number; ratePct: number };
+  /** Contract check from the GI master (Puja 06-12-2026): own tolerance (0 %) and label of the excess. */
+  contract?: { tolPct: number; label: string; source: string } | null;
 }
 
 /** Three-way: challan / received / bill. */
 export function matchJobBill(x: JobBillInput): { status: BillMatchStatus; expectedAmount: number | null; billRate: number | null; deductions: Deduction[]; debitNote: number | null; notes: string[] } {
   const notes: string[] = [];
   const ded = [...x.deductions];
-  const billRate = x.billedQty && x.billedAmount !== null ? r2(x.billedAmount / x.billedQty) : null;
-  if (x.receivedQty <= 0) return { status: 'NO_RECEIPT', expectedAmount: null, billRate, deductions: ded, debitNote: null, notes: ['Nothing received back against the challan(s) on the bill'] };
+  // No qty in the Tally bill: the rate is the bill amount on the challan weight received, never amount ÷ 1.
+  const onChallan = !x.billedQty && x.billedAmount !== null && x.receivedQty > 0;
+  const billRate = x.billedQty && x.billedAmount !== null ? r2(x.billedAmount / x.billedQty) : onChallan ? r2(x.billedAmount! / x.receivedQty) : null;
+  if (x.receivedQty <= 0) {
+    const n = [x.billedQty ? 'Nothing received back against the challan(s) on the bill' : 'Nothing received back against the challan(s) on the bill; no qty in Tally bill – rate not checked'];
+    // The rate is still checked against the contract when the bill has its own qty.
+    if (x.contractRate !== null && billRate !== null && billRate > x.contractRate && !within(billRate, x.contractRate, x.contract ? x.contract.tolPct : x.tol.ratePct)) {
+      n.push(`Bill rate ${billRate} vs contract ${x.contractRate}${x.contract ? ` (${x.contract.source})` : ''}`);
+      ded.push({ code: 'RATE', label: x.contract?.label ?? 'Rate above contract', kg: null, amount: r2(x.billedQty! * (billRate - x.contractRate)), note: `${x.billedQty} × (${billRate} − ${x.contractRate})` });
+    }
+    return { status: 'NO_RECEIPT', expectedAmount: null, billRate, deductions: ded, debitNote: null, notes: n };
+  }
+  if (onChallan) notes.push(`No qty in Tally bill – rate on the challan weight ${x.receivedQty} kg`);
+  const rateTol = x.contract ? x.contract.tolPct : x.tol.ratePct;
   const expectedAmount = x.contractRate === null ? null : r2(x.receivedQty * x.contractRate);
   if (x.contractRate === null) notes.push('No rate contract in force – rate not checked');
   if (x.billedQty !== null && !within(x.billedQty, x.receivedQty, x.tol.qtyPct)) {
@@ -77,11 +91,11 @@ export function matchJobBill(x: JobBillInput): { status: BillMatchStatus; expect
     notes.push(`Billed ${x.billedQty} vs received ${x.receivedQty}`);
     if (diff > 0) ded.push({ code: 'QTY', label: 'Billed more than received', kg: diff, amount: billRate === null ? null : r2(diff * billRate), note: `${diff} × bill rate ${billRate ?? '–'}` });
   }
-  if (x.contractRate !== null && billRate !== null && !within(billRate, x.contractRate, x.tol.ratePct)) {
-    notes.push(`Bill rate ${billRate} vs contract ${x.contractRate}`);
+  if (x.contractRate !== null && billRate !== null && !within(billRate, x.contractRate, rateTol)) {
+    notes.push(`Bill rate ${billRate} vs contract ${x.contractRate}${x.contract ? ` (${x.contract.source}, tolerance ${rateTol} %)` : ''}`);
     if (billRate > x.contractRate) {
       const q = Math.min(x.billedQty ?? x.receivedQty, x.receivedQty);
-      ded.push({ code: 'RATE', label: 'Rate above contract', kg: null, amount: r2(q * (billRate - x.contractRate)), note: `${q} × (${billRate} − ${x.contractRate})` });
+      ded.push({ code: 'RATE', label: x.contract?.label ?? 'Rate above contract', kg: null, amount: r2(q * (billRate - x.contractRate)), note: `${q} × (${billRate} − ${x.contractRate})` });
     }
   }
   if (x.sentQty !== null && x.receivedQty > x.sentQty && !within(x.receivedQty, x.sentQty, x.tol.qtyPct)) notes.push(`Received ${x.receivedQty} more than sent ${x.sentQty} – check the challans`);

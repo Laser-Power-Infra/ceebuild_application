@@ -7,7 +7,7 @@ import { normRef } from '@/lib/finance/profit';
 import { kgOfQty } from '@/lib/finance/takeover';
 import { buildRefIndex, orderRefKeys, type SmOrder } from '@/lib/finance/salesOrderMatch';
 import { sameParty } from '@/lib/stores/tallyIncoming';
-import { splitChallanRefs } from '@/lib/accounts/jwLegacyMatch';
+import { billChallanRefs } from '@/lib/accounts/jwLegacyMatch';
 import { JW_AUTO_LABEL, JW_RULE_LABEL, costPerOrder, gainBand, matchJwBill, perGalvaniser, type JwBill, type JwLinkedBill, type JwMatch, type JwOrderMove, type JwSale } from '@/lib/accounts/jwOrderMatch';
 import { accSettings, dec, sNum, ymd } from './common';
 import { partyIdForTally } from './partyMap';
@@ -136,13 +136,14 @@ export async function loadJwoData(): Promise<JwoData> {
   };
 
   // Bills (party + bill no., as the job-work bill check groups them).
-  const groups = new Map<string, JwoRow & { gstin: string | null; challans: Set<string>; hasKg: boolean }>();
+  const groups = new Map<string, JwoRow & { gstin: string | null; challans: Set<string>; narrs: Set<string>; hasKg: boolean }>();
   for (const b of bills) {
     const billNo = b.supplierInvoiceNo ?? b.voucherNo ?? b.guid;
     const key = `${String(b.partyName ?? '').toUpperCase().trim()}|${normRef(billNo)}`;
-    const g = groups.get(key) ?? { key, party: b.partyName ?? '–', partyId: null, gstin: b.partyGstin ?? null, billNo, date: ymd(b.voucherDate)!, lineIds: [], refs: [], challans: new Set<string>(), orderRef: null, kg: null, hasKg: false, amount: 0, process: '', galv: false, state: 'PENDING' as const, orderId: null, linkedBy: null, noOrderReason: null, match: null };
+    const g = groups.get(key) ?? { key, party: b.partyName ?? '–', partyId: null, gstin: b.partyGstin ?? null, billNo, date: ymd(b.voucherDate)!, lineIds: [], refs: [], challans: new Set<string>(), narrs: new Set<string>(), orderRef: null, kg: null, hasKg: false, amount: 0, process: '', galv: false, state: 'PENDING' as const, orderId: null, linkedBy: null, noOrderReason: null, match: null };
     g.lineIds.push(String(b.id));
-    if (b.challanNo) for (const c of b.challanNo.split(/[,;/&]+/)) if (c.trim()) g.challans.add(c.trim());
+    if (b.challanNo) g.challans.add(b.challanNo);
+    if (b.narration) g.narrs.add(b.narration);
     g.orderRef ??= b.orderRef?.trim() || null;
     const kg = dec(b.qtyKg);
     if (kg !== null) {
@@ -164,7 +165,7 @@ export async function loadJwoData(): Promise<JwoData> {
   const rows: JwoRow[] = [];
   const pidCache = new Map<string, Promise<number | null>>();
   for (const g of groups.values()) {
-    const { refs } = splitChallanRefs([...g.challans]);
+    const { refs } = billChallanRefs([...g.challans], [...g.narrs]);
     g.refs = refs;
     g.galv = /galv|zinc|hdg|hot\s*dip/i.test(`${g.process} ${g.party}`);
     const pk = `${g.party.toUpperCase().trim()}|${g.gstin ?? ''}`;

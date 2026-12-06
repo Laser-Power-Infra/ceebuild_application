@@ -18,7 +18,8 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
   const edit = can(role, 'accounts.edit');
   const status = get('status') ?? null;
   const kind = get('kind') ?? null;
-  const v = await billMatchView({ status, kind });
+  const above = get('above') === '1';
+  const v = await billMatchView({ status, kind, above });
   const show = get('show') ?? null;
   const topRise = v.rateUp.overall[0] ?? null;
   const dmy = (d: string) => d.split('-').reverse().join('-');
@@ -39,12 +40,13 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
       />
       <TallyPendingHere flows={['jwbill']} />
       {!v.loaded && <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800">Tally T06 (job work) not loaded – nothing to match yet.</div>}
-      <div className="grid grid-cols-2 gap-2 md:grid-cols-6">
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-7">
         <Kpi label="Matched" value={v.counts.MATCHED} tone="green" href={link('status', 'MATCHED')} />
         <Kpi label="Difference – debit note" value={v.counts.DIFFERENCE} tone={v.counts.DIFFERENCE ? 'red' : undefined} href={link('status', 'DIFFERENCE')} />
         <Kpi label="No receipt" value={v.counts.NO_RECEIPT} tone={v.counts.NO_RECEIPT ? 'amber' : undefined} href={link('status', 'NO_RECEIPT')} />
         <Kpi label="Open (no action yet)" value={v.counts.open} tone={v.counts.open ? 'amber' : 'green'} />
-        <Kpi label="Rate increased (party + process)" value={topRise ? `${v.rateUp.overall.length} · max +${topRise.pct} %` : 0} sub={topRise ? `${topRise.party} ${topRise.process}: Rs ${topRise.fromRate} (${dmy(topRise.fromDate)}) → Rs ${topRise.toRate} (${dmy(topRise.toDate)})` : 'no bill rate rise'} tone={topRise ? 'red' : 'green'} href={`${BACK}?show=rates`} />
+        <Kpi label="Rate increased (party + process line)" value={topRise ? `${v.rateUp.overall.length} · max +${topRise.pct} %` : 0} sub={topRise ? `${topRise.party} ${topRise.process}: Rs ${topRise.fromRate} (${dmy(topRise.fromDate)}) → Rs ${topRise.toRate} (${dmy(topRise.toDate)})` : 'no bill rate rise'} tone={topRise ? 'red' : 'green'} href={`${BACK}?show=rates`} />
+        <Kpi label="Above GI contract – debit note candidate" value={v.aboveContract} sub={`GI master labour Rs/kg, tolerance ${v.giTol} %`} tone={v.aboveContract ? 'red' : 'green'} href={`${BACK}?above=1`} />
         <Kpi label="Legacy receipts – linked / to fix" value={`${v.legacyCounts.linked} / ${v.legacyCounts.toFix}`} tone={v.legacyCounts.toFix ? 'amber' : 'green'} />
       </div>
       <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-600">
@@ -55,7 +57,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
         {v.notLoaded.length > 0 && <span className="text-amber-700">Not loaded: {v.notLoaded.join('; ')}.</span>}
       </div>
       {show === 'rates' && (
-        <Section title={`Rate increases between bill dates (above ${v.riseTol} %)`}>
+        <Section title={`Rate increases between bill dates, same process line only (above ${v.riseTol} %)`}>
           <Tbl head={['Party', 'Process', 'Earlier bill', 'Rate', 'Later bill', 'Rate', '% increase']} empty={v.rateUp.steps.length ? false : 'No bill rate went up.'}>
             {v.rateUp.steps.map((x, i) => (
               <tr key={i}>
@@ -74,6 +76,11 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
               First → latest bill: {v.rateUp.overall.map((x) => `${x.party} ${x.process} Rs ${x.fromRate} (${dmy(x.fromDate)}) → Rs ${x.toRate} (${dmy(x.toDate)}) +${x.pct} %`).join(' · ')}
             </div>
           )}
+          {v.rateUp.noQty.length > 0 && (
+            <div className="mt-2 text-[11px] text-slate-600">
+              No qty in Tally bill – rate not compared ({v.rateUp.noQty.length}): {v.rateUp.noQty.slice(0, 30).map((x) => `${x.party} ${x.process} bill ${x.billNo} (${dmy(x.date)})`).join(' · ')}{v.rateUp.noQty.length > 30 ? ' …' : ''}
+            </div>
+          )}
           <Link href={BACK} className="text-[11px] text-blue-700">hide</Link>
         </Section>
       )}
@@ -82,6 +89,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
         <Link href={link('kind', 'GALV')} className={`rounded-full border px-2 py-0.5 ${kind === 'GALV' ? 'border-blue-600 font-semibold' : 'border-slate-200'}`}>galvaniser</Link>
         <Link href={link('kind', 'JOBWORK')} className={`rounded-full border px-2 py-0.5 ${kind === 'JOBWORK' ? 'border-blue-600 font-semibold' : 'border-slate-200'}`}>job work</Link>
         <Link href={link('kind', 'CONTRACTOR')} className={`rounded-full border px-2 py-0.5 ${kind === 'CONTRACTOR' ? 'border-blue-600 font-semibold' : 'border-slate-200'}`}>contractor</Link>
+        {above && <Link href={BACK} className="rounded-full border border-rose-300 px-2 py-0.5">above contract only – clear</Link>}
         {status && <Link href={link('status', null)} className="rounded-full border border-slate-200 px-2 py-0.5">clear status</Link>}
       </nav>
       <Section title={`Bills (${v.rows.length})`}>
@@ -107,9 +115,13 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                   </a>
                 )}
               </Td>
-              <Td r>{rs(r.billedKg)}</Td>
+              <Td r>{r.billedKg !== null ? rs(r.billedKg) : <span className="text-[10px] text-amber-700">no qty in Tally bill</span>}</Td>
               <Td r>{rs(r.billedAmount)}</Td>
-              <Td r>{r.billRate ?? '–'} / {r.contractRate ?? '–'}</Td>
+              <Td r>
+                {r.billRate ?? '–'} / {r.contractRate ?? '–'}
+                {r.contractCheck && <div className="text-[10px] text-slate-400">{r.contractCheck.source}</div>}
+                {r.aboveContract && <div className="text-[10px] font-semibold text-rose-700">above contract – debit note candidate</div>}
+              </Td>
               <Td r>{rs(r.expectedAmount)}</Td>
               <Td>
                 {r.deductions.map((d, i) => (

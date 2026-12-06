@@ -31,8 +31,23 @@ const r3 = (n: number) => Math.round(n * 1000) / 1000;
 const day = (s: string) => Date.parse(`${s.slice(0, 10)}T00:00:00Z`) / 86400000;
 const normChallan = (s: string | null) => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^0+/, '');
 
+/** Words of a charge ledger / narration – never a challan no. or a site tag ("JOB WORK CHARGES", "LABOUR CHARGES"). */
+const CHARGE_WORDS = ['CHARGES', 'CHARGE', 'CHGS', 'CHG', 'JOB', 'WORK', 'JOBWORK', 'LABOUR', 'LABOR', 'GALVANISING', 'GALVANIZING', 'GALVANISATION', 'GALVANIZATION', 'GALVANISED', 'GALVANIZED', 'STRAIGHTENING', 'THREADING', 'BENDING', 'CUTTING', 'PICKLING', 'PROCESSING', 'BILL', 'AMOUNT', 'BEING', 'TOWARDS', 'AGAINST', 'FOR', 'OF', 'THE', 'AND', 'ON', 'TO', 'NO', 'DT', 'DATED', 'KG', 'KGS', 'MT', 'RS', 'HDG', 'GI', 'MS', 'MATERIAL', 'MATERIALS', 'ZINC', 'PAYABLE', 'PURCHASE', 'GST', 'IGST', 'CGST', 'SGST'];
+const chargePiece = (p: string) => CHARGE_WORDS.includes(p) || (p.length >= 3 && CHARGE_WORDS.some((c) => c.length > p.length && c.endsWith(p)));
+
 /**
- * Challan refs of a Tally bill: a ref without any digit ("ARGES", "arges") is a site tag, not a challan no.
+ * A ref without a digit that is a charge word, a run of them ("JOB WORK CHARGES"), or a piece of one cut off at the
+ * front ("ARGES" from "CHARGES" – the Tally reader took "CH" for "challan"). Never a challan no. or a site tag
+ * (Puja 06-12-2026).
+ */
+export function isChargeWord(t: string): boolean {
+  const parts = t.toUpperCase().split(/[^A-Z]+/).filter(Boolean);
+  return !parts.length || parts.every(chargePiece);
+}
+
+/**
+ * Challan refs of a Tally bill: a ref with a digit is a challan no.; a ref without any digit is a site tag, unless it
+ * is a charge word or a cut-off piece of one ("ARGES" from "JOB WORK CHARGES") – then it is dropped.
  */
 export function splitChallanRefs(raw: string[]): { refs: string[]; siteTags: string[] } {
   const refs: string[] = [];
@@ -40,11 +55,69 @@ export function splitChallanRefs(raw: string[]): { refs: string[]; siteTags: str
   for (const r of raw) {
     const t = r.trim();
     if (!t) continue;
-    if (/\d/.test(t)) refs.push(t);
-    else if (!siteTags.some((x) => x.toUpperCase() === t.toUpperCase())) siteTags.push(t.toUpperCase());
+    if (/\d/.test(t)) {
+      if (!refs.some((x) => x.toUpperCase() === t.toUpperCase())) refs.push(t);
+    } else if (!isChargeWord(t) && !siteTags.includes(t.toUpperCase())) siteTags.push(t.toUpperCase());
   }
   return { refs, siteTags };
 }
+
+/** Refs of a Tally challan field: "," ";" "&" "+" " and " separate refs; "/" stays inside a challan no. */
+export const challanFieldRefs = (v: string | null | undefined) =>
+  String(v ?? '')
+    .split(/\s*(?:[,;&+]|\bAND\b)\s*/i)
+    .map((x) => x.trim())
+    .filter(Boolean);
+
+const CH_NO = String.raw`[A-Z0-9][A-Z0-9/.\-]*\d[A-Z0-9/.\-]*`;
+// "CH" / "CHALLAN" / "CHLN" / "D.C. NO" / "JOB IN" followed by a non-letter, so "CHARGES" is never read as "CH ARGES".
+const CH_RE = new RegExp(String.raw`\b(?:CHALLAN|CHALAN|CHLN|CH|D\.?\s?C\.?\s*NO|JOB\s*IN)(?![A-Z])\s*(?:NOS?\.?(?![A-Z]))?\s*[:.#\-]?\s*(${CH_NO}(?:\s*(?:,|&|\bAND\b)\s*${CH_NO})*)`, 'g');
+const SITE_RE = /\bSITE\s*[:\-]?\s*([A-Z][A-Z .]{1,40}?)\s*(?=[,;()\n]|\bCH|\bBILL\b|\bDT\b|$)/g;
+
+/**
+ * Challans and site tags of a Tally T06 bill from its challan field(s) and narration(s). The narration is read by
+ * whole words: "JOB WORK CHARGES" / "LABOUR CHARGES" give nothing, "CH NO 123, 124" gives 123 and 124,
+ * "SITE: ARAMBAG" gives the site tag ARAMBAG. Pure; tests in tests/jwLegacyMatch.test.ts.
+ */
+export function billChallanRefs(fields: (string | null | undefined)[], narrations: (string | null | undefined)[]): { refs: string[]; siteTags: string[] } {
+  const raw: string[] = fields.flatMap((f) => challanFieldRefs(f));
+  const sites: string[] = [];
+  for (const n of narrations) {
+    const text = String(n ?? '').toUpperCase();
+    if (!text.trim()) continue;
+    for (const m of text.matchAll(CH_RE)) for (const p of m[1].split(/\s*(?:,|&|\bAND\b)\s*/)) if (/\d/.test(p)) raw.push(p.trim().replace(/[./\-]+$/, ''));
+    for (const m of text.matchAll(SITE_RE)) {
+      const t = m[1].trim();
+      if (t && !isChargeWord(t)) sites.push(t);
+    }
+  }
+  const out = splitChallanRefs(raw);
+  for (const t of sites) if (!out.siteTags.includes(t)) out.siteTags.push(t);
+  return out;
+}
+
+/**
+ * Process line of a job-work bill line (charge ledger / item): galvanising, straightening, threading … Rate increases
+ * are compared only within the same line, never across processes of one party (Puja 06-12-2026).
+ */
+export function processLine(text: string | null | undefined): string {
+  const t = String(text ?? '').toUpperCase();
+  if (/RE.?GALV|\bRE.?GI\b|WITHOUT\s+ZINC/.test(t)) return 'RE-GALVANISING';
+  if (/GALVAN|\bHDG\b|HOT\s*DIP|\bGI\b|ZINC/.test(t)) return 'GALVANISING';
+  if (/STRAIGHT/.test(t)) return 'STRAIGHTENING';
+  if (/THREAD/.test(t)) return 'THREADING';
+  if (/BEND/.test(t)) return 'BENDING';
+  if (/PICKL/.test(t)) return 'PICKLING';
+  if (/DRILL|PUNCH/.test(t)) return 'DRILLING / PUNCHING';
+  if (/CUTT/.test(t)) return 'CUTTING';
+  if (/PAINT/.test(t)) return 'PAINTING';
+  if (/LOADING/.test(t)) return 'LOADING';
+  const rest = t.split(/[^A-Z]+/).filter((w) => w && !CHARGE_WORDS.includes(w)).join(' ');
+  return rest || 'JOB WORK';
+}
+
+/** Billed kg of a Tally bill: none, or up to minKg (qty 1 = a lump-sum line, not 1 kg) = no qty in the Tally bill. */
+export const billQtyKg = (kg: number | null | undefined, minKg: number): number | null => (kg === null || kg === undefined || !(kg > minKg) ? null : kg);
 
 /**
  * The same physical challan in several records (same party, direction, challan no., dates within 3 days) is kept
@@ -147,7 +220,8 @@ export interface BillRate {
   /** Process / rate class (e.g. GALVANISING, THREADING). */
   process: string;
   date: string;
-  rate: number;
+  /** Bill Rs / kg; null = no qty in the Tally bill (never compared). */
+  rate: number | null;
   billNo: string;
 }
 
@@ -164,19 +238,24 @@ export interface RateStep {
 }
 
 /**
- * Every rise of the bill rate (Rs/kg) of a party + process above the tolerance: the earlier bill vs the next bill
+ * Every rise of the bill rate (Rs/kg) of a party + process line above the tolerance (only bills with a qty; bills
+ * without one are listed in noQty as "no qty in Tally bill"): the earlier bill vs the next bill
  * with a different rate. `overall` = the earliest vs the latest bill per party + process when the latest is higher.
  */
-export function rateIncreases(bills: BillRate[], tolPct: number): { steps: RateStep[]; overall: RateStep[] } {
-  const by = new Map<string, BillRate[]>();
+export function rateIncreases(bills: BillRate[], tolPct: number): { steps: RateStep[]; overall: RateStep[]; noQty: BillRate[] } {
+  const by = new Map<string, (BillRate & { rate: number })[]>();
+  const noQty: BillRate[] = [];
   for (const b of bills) {
-    if (!(b.rate > 0)) continue;
+    if (b.rate === null || !(b.rate > 0)) {
+      noQty.push(b);
+      continue;
+    }
     const k = `${b.party.toUpperCase().trim()}|${b.process.toUpperCase().trim()}`;
-    by.set(k, [...(by.get(k) ?? []), b]);
+    by.set(k, [...(by.get(k) ?? []), { ...b, rate: b.rate }]);
   }
   const steps: RateStep[] = [];
   const overall: RateStep[] = [];
-  const step = (a: BillRate, b: BillRate): RateStep => ({ party: a.party, process: a.process, fromDate: a.date, fromRate: a.rate, fromBill: a.billNo, toDate: b.date, toRate: b.rate, toBill: b.billNo, pct: Math.round(((b.rate - a.rate) / a.rate) * 10000) / 100 });
+  const step = (a: BillRate & { rate: number }, b: BillRate & { rate: number }): RateStep => ({ party: a.party, process: a.process, fromDate: a.date, fromRate: a.rate, fromBill: a.billNo, toDate: b.date, toRate: b.rate, toBill: b.billNo, pct: Math.round(((b.rate - a.rate) / a.rate) * 10000) / 100 });
   for (const list of by.values()) {
     const s = [...list].sort((a, b) => a.date.localeCompare(b.date) || a.billNo.localeCompare(b.billNo));
     for (let i = 1; i < s.length; i++) {
@@ -190,5 +269,6 @@ export function rateIncreases(bills: BillRate[], tolPct: number): { steps: RateS
   }
   steps.sort((a, b) => b.toDate.localeCompare(a.toDate) || b.pct - a.pct);
   overall.sort((a, b) => b.pct - a.pct);
-  return { steps, overall };
+  noQty.sort((a, b) => b.date.localeCompare(a.date));
+  return { steps, overall, noQty };
 }

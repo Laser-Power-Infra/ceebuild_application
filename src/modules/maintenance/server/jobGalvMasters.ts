@@ -6,6 +6,7 @@
 // /admin/maintenance (dry run, then apply; Undo deletes the rows of the run) or scripts/item26_galv_masters.ts.
 import * as XLSX from 'xlsx';
 import { needUser, type JobCtx, type JobReport } from './jobTypes';
+import { GI_PROCESS, giBasis, type GiSpec } from '@/lib/accounts/giContract';
 
 export const GALV_FILES = { gi: 'GI master.xlsx', transport: 'TRANSPORTER RATE CHART EFFCT FROM 01-04-26.xlsx' } as const;
 
@@ -170,7 +171,54 @@ export async function runGalvMasters(ctx: JobCtx): Promise<JobReport> {
       prisma.editLog.create({ data: { tableName: 'cost_rates', recordId: r.id, fieldName: 'withdrawn', oldValue: `ZINC_RATE DEFAULT ${r.value.toString()} Rs/kg from ${r.effectiveFrom.toISOString().slice(0, 10)}`, newValue: `WITHDRAWN: ${why}`, ...by } }),
     ]);
   }
+  const contracts = await giContracts(gi, dry, by);
+  counts['vendor_rate_contracts (GI master)'] = { add: contracts.filter((r) => r.action !== 'already present' && r.action !== 'not loaded').length, skip: contracts.filter((r) => r.action === 'already present').length };
   const Summary: Record<string, unknown>[] = Object.entries(counts).map(([kind, c]) => ({ kind, [dry ? 'would add' : 'added']: c.add, 'already present': c.skip }));
+  const notLoaded = contracts.filter((r) => r.action === 'not loaded').length;
+  if (notLoaded) Summary.push({ kind: 'GI master lines not loaded as contract', count: notLoaded, note: 'galvaniser not in the vendor master or no labour Rs/kg – see sheet "GI contracts"' });
   Summary.push({ kind: 'ZINC_RATE LME estimate', withdrawn: lme.length, note: dry ? 'would be withdrawn (kept for old costings)' : 'withdrawn (kept for old costings)' });
-  return { Summary, Rates: rows, 'LME withdrawn': withdrawn };
+  return { Summary, Rates: rows, 'GI contracts': contracts, 'LME withdrawn': withdrawn };
+}
+
+// GI master as the galvaniser rate contract (Puja 06-12-2026): one vendor_rate_contracts line per galvaniser + item +
+// IS / CS coating, labour Rs/kg as the rate, zinc % in the basis ("IS coating · zinc 12 %"), process GALVANISING.
+// The bill check (/accounts/bill-match) checks every galvaniser bill against these lines (0 % tolerance).
+const GALV_PARTY: Record<string, string> = { SINHA: 'Sinha Enterprise', 'DC POWER': 'DC Power Products', SOLITARE: 'Solitare Metallic Company', UNIQUE: 'Unique Galvanizing Works' };
+const GI_EFFECTIVE = '2026-12-01';
+
+async function giContracts(buf: Buffer, dry: boolean, by: { userId: number | null; userName: string }): Promise<Record<string, unknown>[]> {
+  const { prisma } = await import('@/lib/prisma');
+  const { resolveVendorByName } = await import('@/modules/vendor/server/master');
+  const parties = await prisma.partyMaster.findMany({ select: { id: true, name: true } });
+  const letters = (s: string) => s.toUpperCase().replace(/[^A-Z]/g, '');
+  const partyOf = async (head: string) => (await resolveVendorByName(prisma, GALV_PARTY[head] ?? head).catch(() => null)) ?? parties.find((p) => letters(p.name).includes(letters(head)))?.id ?? null;
+  const eff = new Date(`${GI_EFFECTIVE}T00:00:00Z`);
+  const out: Record<string, unknown>[] = [];
+  for (const z of giMaster(buf)) {
+    const basis = giBasis(z.spec as GiSpec, z.zn);
+    const base = { galvaniser: z.galv, item: z.item, spec: z.spec, zincPct: z.zn, labourRsKg: z.lc, effectiveFrom: GI_EFFECTIVE };
+    if (z.lc === null) {
+      out.push({ action: 'not loaded', ...base, why: 'no labour Rs/kg in the GI master' });
+      continue;
+    }
+    const partyId = await partyOf(z.galv);
+    if (!partyId) {
+      out.push({ action: 'not loaded', ...base, why: `galvaniser "${GALV_PARTY[z.galv] ?? z.galv}" not in the vendor master` });
+      continue;
+    }
+    const dup = await prisma.vendorRateContract.findFirst({ where: { partyId, item: z.item, process: GI_PROCESS, basis, effectiveFrom: eff, rate: z.lc } });
+    if (dup) {
+      out.push({ action: 'already present', partyId, ...base });
+      continue;
+    }
+    out.push({ action: dry ? 'would add' : 'added', partyId, ...base });
+    if (dry) continue;
+    await prisma.$transaction(async (tx) => {
+      const c = await tx.vendorRateContract.create({
+        data: { partyId, item: z.item, rate: z.lc!, unit: 'Rs/kg', basis, effectiveFrom: eff, process: GI_PROCESS, rateBasis: 'KG', remarks: `GI master.xlsx (Satya 01-12-2026): ${z.spec === 'IS' ? 'IS 86 micron' : 'CS 40 micron'}, contractual zinc ${z.zn} %, labour Rs ${z.lc}/kg${z.qa ? `, QA ${z.qa}` : ''}`.slice(0, 300), createdByName: by.userName },
+      });
+      await tx.editLog.create({ data: { tableName: 'vendor_rate_contracts', recordId: c.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ partyId, item: z.item, spec: z.spec, zincPct: z.zn, rate: z.lc, from: GI_EFFECTIVE, source: 'GI master – galvaniser rate contract' }), ...by } });
+    });
+  }
+  return out;
 }
