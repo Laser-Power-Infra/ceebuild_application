@@ -44,3 +44,19 @@ test('nothing found = size pending (Stores)', () => {
   assert.equal(r.status, 'PENDING');
   assert.deepEqual(r.lines, []);
 });
+
+test('sale: packing list by drawing, else order items by weight, else one order line', async () => {
+  const { saleItems } = await import('../src/lib/fix/genericSteel');
+  const p = saleItems(1000, 'PO 42008150', [
+    { drawingNo: 'D-1', markNo: 'A1', partNo: null, kg: 300 },
+    { drawingNo: 'D-1', markNo: 'A2', partNo: null, kg: 300 },
+    { drawingNo: 'D-2', markNo: 'B1', partNo: 'BO-1', kg: 400 },
+  ], []);
+  assert.equal(p.source, 'PACKING');
+  assert.equal(p.lines.length, 2);
+  assert.match(p.lines[0].label, /Dwg D-1 \(A1, A2\)/);
+  assert.equal(p.lines.reduce((t, l) => t + l.kg, 0), 1000);
+  const o = saleItems(500, 'PO X', [], [{ name: 'GI Structure', kg: 900 }, { name: 'Bolts', kg: 100 }]);
+  assert.deepEqual(o.lines.map((l) => l.kg), [450, 50]);
+  assert.equal(saleItems(10, 'PO Y', [], []).lines[0].label, 'PO Y · order items');
+});

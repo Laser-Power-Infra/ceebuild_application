@@ -2,6 +2,18 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-06 – Generic steel items: purchase routing order, sale mapping rule
+
+- **Purchases** (Puja 06-12-2026, "routed same as for purchases"). The size per voucher now follows the purchase route:
+  1. GRN with the same supplier bill no. (split by its lines);
+  2. Tally PO / our PO ref → indent line;
+  3. GRN of the same supplier within the PO wait days, kg within tolerance;
+  4. AD Report gate inward;
+  5. else "size pending" with Stores.
+- **Sales – rule only, not yet on any screen.** `saleItems` in `src/lib/fix/genericSteel.ts`: a Tally sale of a generic steel item maps app invoice → dispatch / DI → packing & weight list. Finished fabricated items go by drawing / mark of the order, else to the order items by weight, never to a raw section size. Scrap stays by weight (kg), no size.
+- **Not built yet.** The sales list, its Fix screen (Billing / Dispatch) and the hand link to an invoice are not built.
+- **How to test.** Stores → Stock "Steel – size pending": a voucher with our PO ref now takes the indent size before a GRN found only by supplier + kg.
+
 ## 2026-12-06 – Accounts daily mailer (one combined mail a day)
 
 - **What changed.** One combined accounts mail a day (Puja 06-12-2026: "material received at factory – arrange to collect bills and book to accounts, on email daily until booked; once a day club all emails related to accounts"). The mail lists each item with how many days it is pending (red after 7 days):
