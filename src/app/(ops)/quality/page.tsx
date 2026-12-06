@@ -1,3 +1,4 @@
+import { ToValidateStrip } from '@/modules/drawingValidation/ui/ToValidateStrip';
 import Link from 'next/link';
 import { getSessionUser } from '@/lib/auth/server';
 import { qcOverview } from '@/modules/satya/server/qc';
@@ -41,6 +42,7 @@ export default async function Page() {
   return (
     <Screen>
       <PageHead eyebrow={tr(lang, 'Quality · QC tab', 'क्वालिटी · QC')} title={tr(lang, 'Every check, from BOM to MC', 'BOM से MC तक हर जाँच')} />
+      <ToValidateStrip user={user} />
       <div className="grid tiles" id="qc-tiles">
         {t ? (
           <>

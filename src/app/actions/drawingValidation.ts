@@ -24,6 +24,7 @@ import {
   submitQuery,
   undoValidation,
   validateDrawing,
+  validateSheet,
 } from '@/modules/drawingValidation/server/service';
 import { generateMissingPartDrawings } from '@/modules/drawingmap/server/autoDrawings';
 
@@ -118,6 +119,10 @@ export async function askClientPartAction(orderId: unknown, mark: unknown, quest
 }
 export async function modifyPartAction(orderId: unknown, mark: unknown, changes: unknown, reason: unknown) {
   return write((u) => modifyPart(toId(orderId, 'order'), String(mark ?? ''), cleanChangeSet(changes), reason, u), { roles: VALIDATORS, fallback: 'Could not record the modification' });
+}
+/** Validate every matching mark of one approved sheet (Puja 06-12-2026); non-matching marks stay as exceptions. */
+export async function validateSheetAction(orderId: unknown, sheetKey: unknown) {
+  return write((u) => validateSheet(toId(orderId, 'order'), String(sheetKey ?? ''), u), { roles: VALIDATORS, fallback: 'Could not validate the sheet' });
 }
 export async function dvValidationListAction(orderId: unknown) {
   return read(async () => {

@@ -1,3 +1,4 @@
+import { ToValidateStrip } from '@/modules/drawingValidation/ui/ToValidateStrip';
 import { isAdminRole } from '@/lib/auth/session';
 import { TallyPendingHere } from '@/modules/finance/ui/FlowPending';
 import Link from 'next/link';
@@ -174,6 +175,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   return (
     <Screen>
       <PageHead eyebrow={tr(lang, 'Factory entry', 'फैक्ट्री एंट्री')} title={tr(lang, TITLE[home][0], TITLE[home][1])} />
+      <ToValidateStrip user={user} />
       {homeTabs}
       <Msg msg={sp.msg} />
       {mine.length > 0 && (

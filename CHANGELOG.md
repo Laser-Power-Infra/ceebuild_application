@@ -2,6 +2,21 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## Drawings to validate: one count, sheet-wise validation (Puja 06-12-2026)
+- **Top strip on Factory (`/receive`) and QC (`/quality`):**
+  - Shows "Drawings to validate: N", with the number of approved sheets and orders, how many are ready to validate sheet-wise, and the earliest due date (red when past). It opens the list.
+  - Nothing to validate = no strip.
+  - The figure is kept for 10 minutes and refreshed after a validation.
+- **Validation list, To validate tab (`/factory/drawing-validation`):**
+  - Grouped by order → client-approved sheet.
+  - "Validate sheet (n)" validates in one click every mark on the sheet that matches it: part drawing generated, no section / length / qty / mapping / revision flag.
+  - Only the marks that do not match are listed, each with its reasons and Comment / Client query / Open.
+  - "Show every mark" gives the old mark-by-mark list.
+- **Daily plan, Generate cards:** marks held for validation are one line ("Drawings to validate: N mark(s) …"), not one warning per mark. The Admin override per mark is still on the mark's page for exceptions.
+- **How to test:**
+  1. Open Factory: the strip shows the count and due date.
+  2. Open the list: on a sheet whose marks all match, "Validate sheet" validates them together, and mismatched marks stay listed with their reasons.
+- Tests: `tests/sheetValidation.test.ts`.
 ## Seven roles and role menus (Puja 06-12-2026)
 - **Roles:** 8 → 7: Admin, Office, Factory, QC, Purchase, Accounts, Management.
   - Marketing / Execution is merged into Office. A login still stored as "Execution" already gets the Office menu.

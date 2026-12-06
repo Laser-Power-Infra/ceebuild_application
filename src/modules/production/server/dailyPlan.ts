@@ -372,6 +372,8 @@ export async function generateCards(planId: number, user: AuthUser, opts: { gene
       const outsideCache = new Map<number, Map<string, MarkOutside>>();
       const taken = new Map<string, number>();
       const warnings: string[] = [];
+      // Puja 06-12-2026: marks held for drawing validation are one count (with the list link), not a line per mark.
+      const heldMarks = new Set<string>();
       const cardIds: number[] = [];
       const orderIds = new Set<number>();
       for (const pl of plan.lines) {
@@ -382,13 +384,7 @@ export async function generateCards(planId: number, user: AuthUser, opts: { gene
         const gates = await markGates(avail.map((d) => ({ orderId: d.orderId, markNo: d.markNo })), tx);
         const held = avail.filter((d) => gates.get(`${d.orderId}|${upper(d.markNo)}`)?.ok === false);
         if (held.length) {
-          const seen = new Set<string>();
-          for (const d of held) {
-            const k = `${d.orderId}|${upper(d.markNo)}`;
-            if (seen.has(k)) continue;
-            seen.add(k);
-            warnings.push(`Line ${pl.lineNo} ${d.poNumber}: ${gates.get(k)!.reason}`);
-          }
+          for (const d of held) heldMarks.add(`${d.poNumber} ${upper(d.markNo)}`);
           avail = avail.filter((d) => !held.includes(d));
         }
         const cut = planBars(pl.barLengthMm, pl.qtyBars, avail, s);
@@ -499,6 +495,7 @@ export async function generateCards(planId: number, user: AuthUser, opts: { gene
         }
         await audit(tx, user, 'production_card', card.id, 'ALL_FIELDS', 'NONE (New Record)', { cardNo: card.cardNo, plan: plan.planNo, section: pl.sectionKey, bar: pl.barLengthMm, barsUsed: cut.barsUsed, pieces: cut.pieces, scrapPct: cut.scrapPct, patterns: cut.patterns.map((p) => `${p.bars}x[${p.cuts.join(',')}]`), ops: ops.join(',') });
       }
+      if (heldMarks.size) warnings.push(`Drawings to validate: ${heldMarks.size} mark(s) left out of the cards until validated (${[...heldMarks].slice(0, 6).join(", ")}${heldMarks.size > 6 ? " …" : ""}) – validate them sheet-wise on /factory/drawing-validation.`);
       return { cardIds, orderIds: [...orderIds], warnings, planNo: plan.planNo };
     },
     { timeout: 120_000, maxWait: 10_000 },

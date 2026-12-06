@@ -16,6 +16,7 @@ import type { DraftBom, DraftBomLine } from '@/lib/drawingCapture/types';
 import { applyChanges, featureOperations, fieldDiff, sameGeometry, type Bend, type ChangeSet, type DiffRow, type DrawingData, type Hole } from '@/lib/drawingValidation/data';
 import { classifyRoute, ruleChecks, type ApprovedFix, type RuleCheck } from '@/lib/drawingValidation/route';
 import { gateApplies, markGate, MARK_STATUS_LABEL, nextRevisionLetter, OPEN_ROUTE_B, type MarkGate } from '@/lib/drawingValidation/gate';
+import { SHEET_MISMATCH_FLAGS, sheetGroups, toValidateSummary, type SheetGroup, type ToValidateSummary } from '@/lib/drawingValidation/sheet';
 import { applyFactoryStamps, factoryStamp, type FactoryStamp } from '@/lib/drawingValidation/stamp';
 import {
   changeSetFromAi,
@@ -1039,6 +1040,11 @@ export interface PartApprovalRow {
   data: DrawingData | null;
   /** COMMENTS row that is a client query (Route B) rather than our next revision (Route A). */
   query: boolean;
+  /** Client-approved sheet of the mark (sheet-wise validation, Puja 06-12-2026); null = not mapped. */
+  sheetKey: string | null;
+  sheetLabel: string | null;
+  /** Why the mark does not match its approved sheet (drawing-map flags); empty = matches. */
+  mismatch: string[];
 }
 export interface PartApprovalGroup {
   itemKey: string;
@@ -1121,6 +1127,9 @@ export async function partApprovalView(orderId: number, user: AuthUser): Promise
       comment: req?.comment ?? (v?.status === 'CHANGE_REQUESTED' ? v.remarks : null) ?? null,
       data: c?.data ?? null,
       query: status === 'COMMENTS' && (req?.route === 'B' || v?.status === 'CLARIFICATION_AWAITED'),
+      sheetKey: apprFile ? `F${apprFile.id}` : null,
+      sheetLabel: apprFile ? `${r0.approved!.drawingNo} r${apprFile.revision}${apprFile.sheet ? ` · sheet ${apprFile.sheet}` : ''}` : null,
+      mismatch: [...new Set(rows.flatMap((x) => x.flags.filter((f) => (SHEET_MISMATCH_FLAGS as readonly string[]).includes(f.code)).map((f) => `${x.markNo}: ${f.text}`)))],
     };
     const g = groups.get(r0.itemKey) ?? { itemKey: r0.itemKey, itemLabel: r0.itemLabel, qty: r0.sets ?? null, parts: 0, approved: 0, rows: [] };
     g.parts++;
@@ -1159,6 +1168,7 @@ export async function approveParts(orderId: number, marksIn: string[], user: Aut
       skipped.push(`part list: ${(e as Error).message}`);
     }
   }
+  summaryCache = null;
   return `${done.length} part(s) approved by ${user.name}.${skipped.length ? ` Not approved: ${skipped.slice(0, 5).join('; ')}` : ''}`;
 }
 
@@ -1289,7 +1299,7 @@ export interface DvListGroup {
  * tab – To validate | Validated | Comments pending (Route A) | Client query (Route B) | Not mapped (no approved sheet, or
  * part drawing not generated yet). Same data and rules as the order's part approval (partApprovalView).
  */
-export async function dvValidationList(user: AuthUser, orderId: number | null): Promise<{ groups: DvListGroup[]; counts: Record<DvListTab, number>; canValidate: boolean; isAdmin: boolean; orders: { id: number; poNumber: string; client: string | null }[] }> {
+export async function dvValidationList(user: AuthUser, orderId: number | null): Promise<{ groups: DvListGroup[]; counts: Record<DvListTab, number>; canValidate: boolean; isAdmin: boolean; orders: { id: number; poNumber: string; client: string | null }[]; sheets: DvSheetOrder[]; summary: ToValidateSummary }> {
   const orders = await prisma.$queryRaw<{ id: number; po: string; client: string | null; due: Date | null; utility: string | null; state: string | null }[]>(Prisma.sql`
     SELECT o.id, o.po_number AS po, ${CLIENT_LABEL_SQL} AS client, o.delivery_due AS due,
            d.utility, coalesce(nullif(o.state, ''), d.delivery_state, d.state) AS state
@@ -1329,7 +1339,7 @@ export async function dvValidationList(user: AuthUser, orderId: number | null): 
     for (const g of v.groups) {
       const fb = g.rows.some((r) => !r.approvedDrawing) ? masterFor(o.utility, o.state, g.itemLabel) : null;
       const rows = g.rows.map((r0) => {
-        const r = !r0.approvedDrawing && fb ? { ...r0, approvedDrawing: { label: `${fb.drawingNo} r${fb.revision}${fb.sheet ? ` · sheet ${fb.sheet}` : ''} (master: ${fb.itemType})`, url: `/api/drawings/open?id=${fb.fileId}` }, status: r0.status === 'NOT_MAPPED' ? ('TO_APPROVE' as const) : r0.status } : r0;
+        const r = !r0.approvedDrawing && fb ? { ...r0, approvedDrawing: { label: `${fb.drawingNo} r${fb.revision}${fb.sheet ? ` · sheet ${fb.sheet}` : ''} (master: ${fb.itemType})`, url: `/api/drawings/open?id=${fb.fileId}` }, sheetKey: `F${fb.fileId}`, sheetLabel: `${fb.drawingNo} r${fb.revision}${fb.sheet ? ` · sheet ${fb.sheet}` : ''}`, status: r0.status === 'NOT_MAPPED' ? ('TO_APPROVE' as const) : r0.status } : r0;
         const tab: DvListTab = !r.partDrawing || r.status === 'NOT_MAPPED' ? 'NOT_MAPPED' : r.status === 'APPROVED' ? 'VALIDATED' : r.status === 'COMMENTS' ? (r.query ? 'QUERY' : 'COMMENTS') : 'TO_VALIDATE';
         counts[tab]++;
         return { ...r, tab };
@@ -1338,5 +1348,49 @@ export async function dvValidationList(user: AuthUser, orderId: number | null): 
     }
   }
   if (!orderId && !groups.length) canValidate = await canApproveParts(user);
-  return { groups, counts, canValidate, isAdmin: isAdminRole(user.role), orders: orders.map((o) => ({ id: o.id, poNumber: o.po, client: o.client })) };
+  const sheets = sheetsOf(groups);
+  summaryCache = orderId ? summaryCache : { at: Date.now(), value: toValidateSummary(sheets) };
+  return { groups, counts, canValidate, isAdmin: isAdminRole(user.role), orders: orders.map((o) => ({ id: o.id, poNumber: o.po, client: o.client })), sheets, summary: toValidateSummary(sheets) };
+}
+
+/** Sheet-wise view of the list (Puja 06-12-2026): per order, its approved sheets with marks to validate. */
+export interface DvSheetOrder { orderId: number; poNumber: string; client: string | null; due: string | null; groups: SheetGroup[] }
+function sheetsOf(groups: DvListGroup[]): DvSheetOrder[] {
+  const by = new Map<number, { o: DvListGroup; rows: DvListGroup['rows'] }>();
+  for (const g of groups) {
+    const x = by.get(g.orderId) ?? { o: g, rows: [] };
+    x.rows.push(...g.rows.filter((r) => r.tab !== 'NOT_MAPPED' || r.approvedDrawing));
+    by.set(g.orderId, x);
+  }
+  return [...by.values()]
+    .map(({ o, rows }) => ({
+      orderId: o.orderId, poNumber: o.poNumber, client: o.client, due: o.due,
+      groups: sheetGroups(rows.map((r) => ({ mark: r.mark, open: r.tab === 'TO_VALIDATE', sheetKey: r.sheetKey, sheetLabel: r.sheetLabel, sheetUrl: r.approvedDrawing?.url ?? null, hasPartDrawing: !!r.partDrawing, mismatch: r.mismatch }))),
+    }))
+    .filter((o) => o.groups.length)
+    .sort((a, b) => String(a.due ?? '9999').localeCompare(String(b.due ?? '9999')));
+}
+
+// "Drawings to validate" count for the top of Factory / QC: the full list is heavy (every open order), so the last
+// figure is kept for SUMMARY_TTL_MS; a validation clears it.
+const SUMMARY_TTL_MS = 10 * 60_000;
+let summaryCache: { at: number; value: ToValidateSummary } | null = null;
+export async function drawingsToValidate(user: AuthUser): Promise<ToValidateSummary> {
+  if (summaryCache && Date.now() - summaryCache.at < SUMMARY_TTL_MS) return summaryCache.value;
+  return (await dvValidationList(user, null)).summary;
+}
+
+/**
+ * Validate a whole approved sheet in one click (Puja 06-12-2026): every open mark of the order on that sheet that
+ * matches it (part drawing generated, no section / length / qty / mapping / revision flag) is validated; the others
+ * stay as exceptions with their reasons.
+ */
+export async function validateSheet(orderId: number, sheetKey: string, user: AuthUser): Promise<string> {
+  await assertApprover(user);
+  const v = await dvValidationList(user, orderId);
+  const g = v.sheets.find((o) => o.orderId === orderId)?.groups.find((x) => x.key === sheetKey);
+  if (!g) throw new UserError('Nothing to validate on this sheet.');
+  if (!g.matching.length) throw new UserError(`No mark of ${g.label} matches the sheet yet – ${g.exceptions.length} exception(s) to clear first.`);
+  const msg = await approveParts(orderId, g.matching, user);
+  return `${g.label}: ${msg}${g.exceptions.length ? ` ${g.exceptions.length} mark(s) not matching – left as exceptions: ${g.exceptions.map((e) => e.mark).join(', ')}.` : ''}`;
 }

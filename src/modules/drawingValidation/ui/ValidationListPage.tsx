@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { FormError, Modal, fieldCls } from '@/components/Modal';
-import { approvePartsAction, askClientPartAction, commentPartAction, dvGeneratePartDrawingsAction, dvValidationListAction } from '@/app/actions/drawingValidation';
+import { approvePartsAction, askClientPartAction, commentPartAction, dvGeneratePartDrawingsAction, dvValidationListAction, validateSheetAction } from '@/app/actions/drawingValidation';
 import type { DvListGroup, DvListTab, dvValidationList } from '@/modules/drawingValidation/server/service';
 import { Badge, type Tone } from '@/modules/rm/ui/parts';
 import { DrawingLink } from '@/modules/drawingmap/ui/DrawingLink';
@@ -41,6 +41,8 @@ export function ValidationListPage({ initialOrderId }: { initialOrderId: number 
   const [msg, setMsg] = useState('');
   const [dialog, setDialog] = useState<{ kind: 'comment' | 'query'; orderId: number; mark: string } | null>(null);
   const [viewer, setViewer] = useState<string | null>(null);
+  // To validate: by approved sheet (Puja 06-12-2026) – one click per sheet, exceptions only; "By mark" = the old list.
+  const [byMark, setByMark] = useState(false);
 
   const load = useCallback(async () => {
     const r = await dvValidationListAction(orderId ?? 0);
@@ -96,8 +98,18 @@ export function ValidationListPage({ initialOrderId }: { initialOrderId: number 
       <FormError error={error} />
       {msg && <p role="status" className="text-xs font-bold text-emerald-700">{msg}</p>}
 
+      {v && tab === 'TO_VALIDATE' && (
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <b>{v.summary.marks} mark(s) on {v.summary.sheets} approved sheet(s) to validate</b>
+          <span className="text-slate-500">· {v.summary.ready} match their sheet (one click per sheet) · earliest due {dmy(v.summary.due)}</span>
+          <span className="flex-1" />
+          <Button size="sm" variant="outline" onClick={() => setByMark(!byMark)}>{byMark ? 'Show by approved sheet' : 'Show every mark'}</Button>
+        </div>
+      )}
       {!v ? (
         <p className="text-sm text-slate-500">Loading the drawings…</p>
+      ) : tab === 'TO_VALIDATE' && !byMark ? (
+        <SheetList v={v} q={q} busy={busy} onSheet={(orderId, key) => void act(() => validateSheetAction(orderId, key))} onMark={(orderId, mark, kind) => (kind === 'validate' ? void act(() => approvePartsAction(orderId, [mark])) : setDialog({ kind, orderId, mark }))} />
       ) : !groups.length ? (
         <p className="rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-500">Nothing in this tab.</p>
       ) : (
@@ -199,6 +211,68 @@ export function ValidationListPage({ initialOrderId }: { initialOrderId: number 
           onSave={(t) => void act(() => (dialog.kind === 'comment' ? commentPartAction(dialog.orderId, dialog.mark, t) : askClientPartAction(dialog.orderId, dialog.mark, t)))}
         />
       )}
+    </div>
+  );
+}
+
+/**
+ * Approved sheets with marks to validate (Puja 06-12-2026): one "Validate sheet" per sheet for the marks that match it;
+ * only the marks that do not match are listed, each with its reasons and its own actions.
+ */
+function SheetList({ v, q, busy, onSheet, onMark }: { v: View; q: string; busy: boolean; onSheet: (orderId: number, key: string) => void; onMark: (orderId: number, mark: string, kind: 'validate' | 'comment' | 'query') => void }) {
+  const s = q.trim().toUpperCase();
+  const orders = v.sheets
+    .map((o) => ({ ...o, groups: o.groups.filter((g) => !s || [o.poNumber, g.label, ...g.matching, ...g.exceptions.map((e) => e.mark)].some((x) => String(x ?? '').toUpperCase().includes(s))) }))
+    .filter((o) => o.groups.length);
+  if (!orders.length) return <p className="rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-500">Nothing to validate.</p>;
+  return (
+    <div className="flex flex-col gap-3">
+      {orders.map((o) => (
+        <div key={o.orderId} className="rounded-xl border border-slate-200 bg-white">
+          <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 bg-slate-50/70 px-3 py-2 text-xs">
+            <b className="text-slate-800">{o.poNumber}</b>
+            {o.client && <span className="text-slate-600">{short(o.client)}</span>}
+            <span className="text-slate-500">Due {dmy(o.due)}</span>
+          </div>
+          {o.groups.map((g) => (
+            <div key={g.key} className="border-b border-slate-100 px-3 py-2 text-xs last:border-b-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-semibold">Approved sheet:</span>
+                {g.url ? <DrawingLink href={g.url}>{g.label}</DrawingLink> : <span className="font-semibold text-rose-700">{g.label}</span>}
+                <Badge tone={g.matching.length ? 'green' : 'amber'}>{g.matching.length} mark(s) match</Badge>
+                {g.exceptions.length > 0 && <Badge tone="red">{g.exceptions.length} exception(s)</Badge>}
+                {g.done > 0 && <span className="text-slate-500">{g.done} already done</span>}
+                <span className="flex-1" />
+                {v.canValidate && g.matching.length > 0 && (
+                  <Button size="sm" disabled={busy} title={g.matching.join(', ')} onClick={() => onSheet(o.orderId, g.key)}>Validate sheet ({g.matching.length})</Button>
+                )}
+              </div>
+              {g.matching.length > 0 && <div className="mt-1 text-slate-500">Matching: {g.matching.join(', ')}</div>}
+              {g.exceptions.length > 0 && (
+                <table className="mt-2 min-w-full">
+                  <tbody>
+                    {g.exceptions.map((e) => (
+                      <tr key={e.mark} className="border-t border-slate-100 align-top">
+                        <td className="whitespace-nowrap py-1 pr-3 font-semibold">{e.mark}</td>
+                        <td className="py-1 pr-3 text-rose-800">{e.reasons.join(' · ')}</td>
+                        <td className="whitespace-nowrap py-1">
+                          {v.canValidate && (
+                            <div className="flex flex-wrap gap-1">
+                              <Button size="sm" variant="outline" disabled={busy} onClick={() => onMark(o.orderId, e.mark, 'comment')}>Comment</Button>
+                              <Button size="sm" variant="outline" disabled={busy} onClick={() => onMark(o.orderId, e.mark, 'query')}>Client query</Button>
+                              <a className="inline-flex h-8 items-center rounded-md border border-slate-300 px-2 text-xs font-semibold" href={`/factory/drawing-validation?order=${o.orderId}&mark=${encodeURIComponent(e.mark)}`}>Open</a>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          ))}
+        </div>
+      ))}
     </div>
   );
 }
