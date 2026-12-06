@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -72,7 +73,7 @@ const SETTING_FIELDS = {
 } as const;
 
 export async function updateItemSetting(field: string, value: string, user: AuthUser) {
-  if (user.role !== 'Admin') throw new UserError('Only an Admin changes these settings.');
+  if (!isAdminRole(user.role)) throw new UserError('Only an Admin changes these settings.');
   const kind = SETTING_FIELDS[field as keyof typeof SETTING_FIELDS];
   if (!kind) throw new UserError('Unknown setting.');
   const v = value.trim();
@@ -269,7 +270,7 @@ export async function bomItemDetail(id: number) {
  * with the client approval ref. Running orders are first pinned to the revision they are on.
  */
 export async function reviseBomItem(id: number, input: Record<string, unknown>, user: AuthUser) {
-  if (user.role !== 'Admin') throw new UserError('Only Puja / an Admin revises the master BOM.');
+  if (!isAdminRole(user.role)) throw new UserError('Only Puja / an Admin revises the master BOM.');
   const source = String(input.source ?? '');
   const it = await prisma.bomItem.findUnique({ where: { id }, include: { revisions: { orderBy: { revNo: 'desc' } }, uses: true } });
   if (!it || it.deletedAt) throw new UserError('Item not found.');
@@ -333,7 +334,7 @@ export async function reviseBomItem(id: number, input: Record<string, unknown>, 
 
 /** Puja (Admin) moves a running order to another revision of the item. */
 export async function moveOrderRevision(bomItemId: number, orderId: number, revId: number, user: AuthUser) {
-  if (user.role !== 'Admin') throw new UserError('Only Puja / an Admin moves a running order to another revision.');
+  if (!isAdminRole(user.role)) throw new UserError('Only Puja / an Admin moves a running order to another revision.');
   const rev = await prisma.bomItemRevision.findUnique({ where: { id: revId } });
   if (!rev || rev.bomItemId !== bomItemId) throw new UserError('Revision not found for this item.');
   const old = await prisma.bomItemOrderRev.findUnique({ where: { bomItemId_orderId: { bomItemId, orderId } } });
@@ -347,7 +348,7 @@ export async function moveOrderRevision(bomItemId: number, orderId: number, revI
 
 /** Soft delete (Admin). */
 export async function deleteBomItem(id: number, reason: string, user: AuthUser) {
-  if (user.role !== 'Admin') throw new UserError('Only an Admin removes an item.');
+  if (!isAdminRole(user.role)) throw new UserError('Only an Admin removes an item.');
   if (!reason.trim()) throw new UserError('Give the reason.');
   const it = await prisma.bomItem.findUnique({ where: { id } });
   if (!it || it.deletedAt) throw new UserError('Item not found.');
@@ -363,7 +364,7 @@ export async function listUtilityRules() {
 }
 
 export async function saveUtilityRule(id: number | null, input: Record<string, unknown>, user: AuthUser) {
-  if (user.role !== 'Admin') throw new UserError('Only an Admin marks utilities state-specific mandatory.');
+  if (!isAdminRole(user.role)) throw new UserError('Only an Admin marks utilities state-specific mandatory.');
   const utility = t(input.utility, 200);
   if (!utility) throw new UserError('Utility is required.');
   const data = { utility, stateName: t(input.state, 100), mandatory: input.mandatory !== false && input.mandatory !== 'false', active: input.active !== false && input.active !== 'false', note: t(input.note, 500), updatedByName: user.name, updatedAt: new Date() };
@@ -380,7 +381,7 @@ export async function saveUtilityRule(id: number | null, input: Record<string, u
 }
 
 export async function deleteUtilityRule(id: number, user: AuthUser) {
-  if (user.role !== 'Admin') throw new UserError('Only an Admin removes a rule.');
+  if (!isAdminRole(user.role)) throw new UserError('Only an Admin removes a rule.');
   const r = await prisma.utilityDrawingRule.findUnique({ where: { id } });
   if (!r || r.deletedAt) throw new UserError('Rule not found.');
   await prisma.utilityDrawingRule.update({ where: { id }, data: { deletedAt: new Date(), updatedByName: user.name } });

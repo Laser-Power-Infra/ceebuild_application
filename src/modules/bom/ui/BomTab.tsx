@@ -1,5 +1,6 @@
 'use client';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, RotateCcw, Upload } from 'lucide-react';
 import { ServerTable, Kpi, fmtNum } from '@/components/ServerTable';
@@ -15,7 +16,7 @@ import { DrawingLink } from '@/modules/drawingmap/ui/DrawingLink';
 import { ApprovedDrawingCell } from '@/modules/drawingmap/ui/ApprovedDrawingCell';
 
 export function BomTab({ orderId, role, quotedMt, onChanged }: { orderId: number; role: string; quotedMt: number | null; onChanged: () => void }) {
-  const canEdit = role === 'Admin' || role === 'User';
+  const canEdit = isAdminRole(role) || role === 'User';
   const [upload, setUpload] = useState<UploadSummary | null | undefined>(undefined);
   const [error, setError] = useState('');
   const [importing, setImporting] = useState(false);
@@ -112,7 +113,7 @@ export function BomTab({ orderId, role, quotedMt, onChanged }: { orderId: number
               </Button>
             )}
             {/* An Admin override approval can only be reopened by an Admin (enforced on the server too). */}
-            {upload && locked && (!upload.overrideNote || role === 'Admin') && (
+            {upload && locked && (!upload.overrideNote || isAdminRole(role)) && (
               <Button
                 variant="outline"
                 onClick={async () => {
@@ -207,7 +208,7 @@ export function BomTab({ orderId, role, quotedMt, onChanged }: { orderId: number
             {upload.flagged > 0 ? (
               <>
                 <p className="font-bold text-rose-700">{upload.flagged} row(s) still have issues.</p>
-                {role === 'Admin' ? (
+                {isAdminRole(role) ? (
                   <div>
                     <label className={labelCls} htmlFor="override-note">Admin override: why is the BOM correct anyway?</label>
                     <textarea id="override-note" className={fieldCls} rows={3} value={note} onChange={(e) => setNote(e.target.value)} />
@@ -221,7 +222,7 @@ export function BomTab({ orderId, role, quotedMt, onChanged }: { orderId: number
             )}
             <div className="flex justify-end gap-2">
               <Button variant="outline" onClick={() => setConfirming(false)}>Cancel</Button>
-              <Button disabled={upload.flagged > 0 && (role !== 'Admin' || !note.trim())} onClick={confirm}>
+              <Button disabled={upload.flagged > 0 && (!isAdminRole(role) || !note.trim())} onClick={confirm}>
                 <CheckCircle2 /> Confirm
               </Button>
             </div>

@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { repeatMessage, repeatSince } from '@/lib/dedupe';
 import { firstPieceState } from '@/modules/qa/server/phase2';
@@ -242,7 +243,7 @@ export async function saveAutoEntryIn(tx: Tx, i: Record<string, unknown>, user: 
           if (!g.ok) held.push(`PO ${used.find((s) => s.orderId === oid)!.poNumber}: ${g.reason}`);
         }
         if (held.length) {
-          if (user.role !== 'Admin' || !overrideReason) throw new UserError(`Cutting held – ${held.join('; ')}${user.role === 'Admin' ? ' Give an override reason to record it anyway.' : ' Until production confirms the drawing (or an Admin overrides with a reason).'}`);
+          if (!isAdminRole(user.role) || !overrideReason) throw new UserError(`Cutting held – ${held.join('; ')}${isAdminRole(user.role) ? ' Give an override reason to record it anyway.' : ' Until production confirms the drawing (or an Admin overrides with a reason).'}`);
           gateNote = `${held.join('; ')} Override: ${overrideReason}`.slice(0, 1000);
         }
       }
@@ -258,7 +259,7 @@ export async function saveAutoEntryIn(tx: Tx, i: Record<string, unknown>, user: 
         if (blocked.length) {
           const why = String(i.firstPieceOverride ?? '').trim() || overrideReason;
           const msg = `FIRST PIECE INSPECTION TO BE ARRANGED for ${blocked.slice(0, 5).join(', ')}${blocked.length > 5 ? ` +${blocked.length - 5}` : ''}: book 1 piece, pass the stage inspection (order → QA records), then the rest.`;
-          if (user.role !== 'Admin' || !why) throw new UserError(`${msg}${user.role === 'Admin' ? ' Give an override reason to record it anyway.' : ''}`);
+          if (!isAdminRole(user.role) || !why) throw new UserError(`${msg}${isAdminRole(user.role) ? ' Give an override reason to record it anyway.' : ''}`);
           firstPieceNote = `${msg} Override: ${why}`.slice(0, 1000);
         }
       }

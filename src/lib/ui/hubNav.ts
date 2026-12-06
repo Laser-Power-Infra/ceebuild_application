@@ -92,8 +92,13 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
       { en: 'Pending Orders', hi: 'Pending Orders', href: '/home/pending-orders' },
       { en: 'Approval Queue', hi: 'Approval Queue', href: '/approvals' },
       { en: 'MIS Dashboard', hi: 'MIS Dashboard', href: '/management' },
-      { en: 'Management Review', hi: 'Management Review', href: '/finance/review' },
+      { en: 'EBITDA, stock & order profit', hi: 'EBITDA, stock & order profit', href: '/finance/review' },
       { en: 'Profitability', hi: 'Profitability', href: '/finance' },
+    ] },
+    // Management login (Puja) – masters and rules inside the Management tab; the Admin section stays Minmoy's.
+    { en: 'Masters & rules', hi: 'मास्टर और नियम', kids: [
+      { en: 'Masters & access', hi: 'मास्टर और एक्सेस', href: '/masters' },
+      { en: 'Rule book', hi: 'नियम', href: '/rules' },
     ] },
   ],
   // Accounts (Puja 06-12-2026: "accounts m only phle tally entries dif types jo bhi h aur unka gap from execution sirf

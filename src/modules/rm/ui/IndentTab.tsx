@@ -1,5 +1,6 @@
 'use client';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { SupplyHoldNote } from '@/modules/assembly/ui/SupplyHoldNote';
 import { useCallback, useEffect, useState } from 'react';
 import { Ban, CheckCircle2, Download, Play, Trash2 } from 'lucide-react';
@@ -50,7 +51,7 @@ function downloadBase64(base64: string, fileName: string, type: string) {
 
 /** Logical RM indent of one order: generate from the ✓ Correct BOM, compare Mixed vs 6 m, issue. */
 export function IndentTab({ orderId, role, onChanged }: { orderId: number; role: string; onChanged?: () => void }) {
-  const canEdit = role === 'Admin' || role === 'User';
+  const canEdit = isAdminRole(role) || role === 'User';
   const [indents, setIndents] = useState<IndentDetail[] | null>(null);
   const [settings, setSettings] = useState<PlanSettingsValues | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
@@ -108,7 +109,7 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
           Made from the order&apos;s ✓ Correct BOM. High-volume marks get custom bars that are an exact multiple of the piece (+ end allowance); the rest is nested on 6 m bars
           (first-fit decreasing). Supply tolerance is +0/+{settings?.tolPlusMm ?? 20} mm only, so plans use the ordered length exactly.
         </p>
-        {settings && <SettingsNote settings={settings} confirmed={settings.confirmed} isAdmin={role === 'Admin'} />}
+        {settings && <SettingsNote settings={settings} confirmed={settings.confirmed} isAdmin={isAdminRole(role)} />}
         <div className="mt-3">
           <FormError error={error} />
         </div>
@@ -202,7 +203,7 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
                 <Ban /> Cancel
               </Button>
             )}
-            {role === 'Admin' && ind.status === 'DRAFT' && (
+            {isAdminRole(role) && ind.status === 'DRAFT' && (
               <Button
                 variant="destructive"
                 disabled={busy}

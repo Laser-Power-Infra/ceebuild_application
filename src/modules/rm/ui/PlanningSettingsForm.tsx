@@ -1,5 +1,6 @@
 'use client';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { useState } from 'react';
 import { Save } from 'lucide-react';
 import { FormError, fieldCls, labelCls } from '@/components/Modal';
@@ -46,7 +47,7 @@ const ALERTS: Field[] = [
 
 /** Admin form for plan_settings; read-only for everyone else. */
 export function PlanningSettingsForm({ initial, role }: { initial: PlanSettingsValues; role: string }) {
-  const isAdmin = role === 'Admin';
+  const isAdmin = isAdminRole(role);
   // Production proposes changes (Puja 28-11): fields open, Admin saves through Approval Requests.
   const canPropose = isAdmin || role === 'Production';
   const [values, setValues] = useState(initial);

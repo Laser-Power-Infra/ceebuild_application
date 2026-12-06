@@ -1,5 +1,6 @@
 'use client';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { useEffect, useMemo, useState } from 'react';
 import { Modal, FormError, fieldCls, labelCls } from '@/components/Modal';
 import { Button } from '@/components/ui/button';
@@ -210,7 +211,7 @@ export function AutoEntryForm({ orderId, role, onClose, onSaved }: { orderId?: n
             {preview.cuttingHeld.length > 0 && (
               <div className="border-t border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800" role="alert">
                 <p className="font-semibold">Cutting held: {preview.cuttingHeld.join('; ')}</p>
-                {role === 'Admin' && (
+                {isAdminRole(role) && (
                   <>
                     <label className="mt-1 block font-semibold" htmlFor="ae-override">Admin override reason (logged)</label>
                     <input id="ae-override" maxLength={500} className={fieldCls} value={v.overrideReason} onChange={set('overrideReason')} />
@@ -222,7 +223,7 @@ export function AutoEntryForm({ orderId, role, onClose, onSaved }: { orderId?: n
         )}
         <LabourPicker value={labour} onChange={setLabour} idPrefix="ae" />
         <FormError error={error} />
-        {/FIRST PIECE INSPECTION/.test(error) && role === 'Admin' && !preview?.cuttingHeld.length && (
+        {/FIRST PIECE INSPECTION/.test(error) && isAdminRole(role) && !preview?.cuttingHeld.length && (
           <div className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900">
             <label className="block font-semibold" htmlFor="ae-fp-override">Admin first-piece override reason (logged)</label>
             <input id="ae-fp-override" maxLength={500} className={fieldCls} value={v.overrideReason} onChange={set('overrideReason')} />

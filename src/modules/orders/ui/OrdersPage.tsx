@@ -1,5 +1,6 @@
 'use client';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { can, isMoneyKey, ordersScopeFor } from '@/lib/auth/permissions';
 import { useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
@@ -101,7 +102,7 @@ export function OrdersPage({ role }: { role: string }) {
               <Button variant="outline" onClick={() => setReworking(true)} title="Rework of an existing order: basis = the client's return / rejection mail">
                 <Plus /> Add rework order
               </Button>
-              {role === 'Admin' && (
+              {isAdminRole(role) && (
                 <Button variant="outline" onClick={() => setCreating(true)}>
                   Manual entry
                 </Button>

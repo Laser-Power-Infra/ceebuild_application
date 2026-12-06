@@ -1,5 +1,6 @@
 'use client';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Plus } from 'lucide-react';
@@ -13,7 +14,7 @@ import { VENDOR_TYPES, VENDOR_TYPE_LABEL, type VendorRow, type VendorType } from
 
 /** Vendor master list (Admin edits; Production read-only without rates / debit values). */
 export function VendorsPage({ role, money }: { role: string; money: boolean }) {
-  const isAdmin = role === 'Admin';
+  const isAdmin = isAdminRole(role);
   const [rows, setRows] = useState<VendorRow[] | null>(null);
   const [error, setError] = useState('');
   const [q, setQ] = useState('');

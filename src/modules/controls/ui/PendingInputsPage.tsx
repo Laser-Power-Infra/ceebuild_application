@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import { hasAnyRole } from '@/lib/auth/session';
 import { listPendingInputs } from '../server/pendingInputs';
 import { lastRemindedByOwner } from '../server/pendingReminder';
@@ -24,7 +25,7 @@ export async function PendingInputsPage({ role, status, mine, msg, err }: { role
     return a === b || a.split(/\s+/)[0] === b.split(/\s+/)[0];
   };
   const rows = mine ? byStatus.filter((p) => isMine(p.ownerName)) : byStatus;
-  const isAdmin = role === 'Admin';
+  const isAdmin = isAdminRole(role);
   const canPost = hasAnyRole(role, ['Admin', 'User', 'Production', 'Execution', 'QC']);
   const here = `/home/pending-inputs${status ? `?status=${st}` : ''}`;
   return (

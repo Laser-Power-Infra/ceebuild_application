@@ -1,5 +1,6 @@
 'use client';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { latestLink } from '@/lib/drawingmap/links';
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
@@ -47,7 +48,7 @@ const levelTone = (l: string | null) => (l === 'UTILITY_ITEM' ? 'green' : l === 
 const today = () => new Date().toISOString().slice(0, 10);
 
 export function ItemCostingPage({ itemId, role }: { itemId: number; role: string }) {
-  const canEdit = role === 'Admin' || role === 'User';
+  const canEdit = isAdminRole(role) || role === 'User';
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState('');
   const [creating, setCreating] = useState<null | 'ENQUIRY' | 'APPROVED'>(null);
@@ -697,7 +698,7 @@ function CostingCard({ data, bom, canEdit, role, reload, onError }: { data: Data
           </div>
         </div>
       </div>
-      {role === 'Admin' && (
+      {isAdminRole(role) && (
         <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
           <div>
             <label className={labelCls} htmlFor="c-dm">Discount (Admin)</label>
@@ -914,7 +915,7 @@ function CostingCard({ data, bom, canEdit, role, reload, onError }: { data: Data
           {canEdit && (
             <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
               <Button variant="outline" disabled={busy} onClick={() => void save(false)}>Save costing</Button>
-              {res.checks.vaNeedsApproval && role === 'Admin' && (
+              {res.checks.vaNeedsApproval && isAdminRole(role) && (
                 <input
                   className={`${fieldCls} w-72`}
                   placeholder={`Approval reason: VA ${res.checks.effectiveVaPct}% below the default`}
@@ -923,14 +924,14 @@ function CostingCard({ data, bom, canEdit, role, reload, onError }: { data: Data
                 />
               )}
               <Button
-                disabled={busy || !res.checks.ok || p?.bomStatus !== 'CONFIRMED' || (res.checks.vaNeedsApproval && (role !== 'Admin' || !vaReason.trim()))}
+                disabled={busy || !res.checks.ok || p?.bomStatus !== 'CONFIRMED' || (res.checks.vaNeedsApproval && (!isAdminRole(role) || !vaReason.trim()))}
                 onClick={() => void save(true)}
                 title={!res.checks.ok ? 'Fix the flagged lines first' : p?.bomStatus !== 'CONFIRMED' ? 'The BOM check must pass (or Puja approve it) first' : ''}
               >
                 <CheckCircle2 /> Save &amp; apply Rs {inr(offer?.rate ?? 0)} {unitLabel} to the quotation
               </Button>
               {res.checks.belowMinVa && <span className="text-xs text-rose-800">Below the minimum VA {res.minVaPct}%: blocked.</span>}
-              {res.checks.vaNeedsApproval && role !== 'Admin' && <span className="text-xs text-amber-800">VA below the default: needs an Admin's approval with a reason.</span>}
+              {res.checks.vaNeedsApproval && !isAdminRole(role) && <span className="text-xs text-amber-800">VA below the default: needs an Admin's approval with a reason.</span>}
               {msg && <span className="text-xs font-semibold text-emerald-800">{msg}</span>}
             </div>
           )}

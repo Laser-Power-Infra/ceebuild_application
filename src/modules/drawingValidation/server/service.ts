@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { featureOps, type PartFeature } from '@/lib/drawingmap/partLayout';
 import { Prisma } from '@prisma/client';
@@ -873,7 +874,7 @@ export async function resolveFromReply(input: { requestId: number; decision: unk
 // ------------------------------------------------------------------ Admin override
 
 export async function setGateOverride(input: { orderId: number; mark: string; reason: unknown; remove?: boolean }, user: AuthUser) {
-  if (user.role !== 'Admin') throw new UserError('Only an Admin can override the drawing validation gate.');
+  if (!isAdminRole(user.role)) throw new UserError('Only an Admin can override the drawing validation gate.');
   const mark = norm(input.mark);
   const reason = String(input.reason ?? '').trim().slice(0, 500);
   if (reason.length < 5) throw new UserError('Give the override reason.');
@@ -1053,7 +1054,7 @@ export interface PartApprovalGroup {
  * the "Drawing editor" tick (Drawing Library → technical users). Other factory users (Kalyan, Avijit) view only.
  */
 export async function canApproveParts(user: { id: number; role: string }): Promise<boolean> {
-  if (user.role === 'Admin') return true;
+  if (isAdminRole(user.role)) return true;
   if (user.role !== 'Production') return false;
   const u = await prisma.user.findUnique({ where: { id: user.id }, select: { drawingEditor: true } });
   return !!u?.drawingEditor;
@@ -1337,5 +1338,5 @@ export async function dvValidationList(user: AuthUser, orderId: number | null): 
     }
   }
   if (!orderId && !groups.length) canValidate = await canApproveParts(user);
-  return { groups, counts, canValidate, isAdmin: user.role === 'Admin', orders: orders.map((o) => ({ id: o.id, poNumber: o.po, client: o.client })) };
+  return { groups, counts, canValidate, isAdmin: isAdminRole(user.role), orders: orders.map((o) => ({ id: o.id, poNumber: o.po, client: o.client })) };
 }

@@ -1,5 +1,6 @@
 'use client';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { can, isMoneyKey } from '@/lib/auth/permissions';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
@@ -190,7 +191,7 @@ export function OverviewPage({ role = 'Guest' }: { role?: string } = {}) {
         )}
       />
 
-      {role === 'Admin' && <PoProfitPanel reloadToken={reload} />}
+      {isAdminRole(role) && <PoProfitPanel reloadToken={reload} />}
 
       <section className="rounded-xl border border-slate-200 bg-white p-4">
         <h2 className="mb-1 text-sm font-semibold text-slate-900">Red flags</h2>

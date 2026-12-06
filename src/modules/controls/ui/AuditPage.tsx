@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import { backdatedEntries, listLocks, listMakerChecker, listSyncAlerts, loggedTables, recordTimeline, searchChangeLog } from '../server/audit';
 import { MAKER_CHECKER_KINDS, MAKER_CHECKER_LABEL, MAKER_CHECKER_TARGETS, TIMELINE_KINDS } from '@/lib/controls/audit';
 import { ackSyncAlertAction, lockRecordAction, proposeChangeAction, requestUnlockAction, withdrawChangeAction } from '@/app/actions/controls';
@@ -64,7 +65,7 @@ function LogTable({ rows }: { rows: { id: number; tableName: string; recordId: n
 /** Masters & Admin › Audit trail & protection. */
 export async function AuditPage({ role, p }: { role: string; p: AuditParams }) {
   const view = TABS.some((t) => t.key === p.view) ? p.view! : 'log';
-  const isAdmin = role === 'Admin';
+  const isAdmin = isAdminRole(role);
   const qs = new URLSearchParams(Object.entries(p).filter(([k, v]) => v && k !== 'msg' && k !== 'err') as [string, string][]).toString();
   const here = `/admin/audit${qs ? `?${qs}` : ''}`;
   return (

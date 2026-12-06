@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import { pageRequires } from '@/lib/useCanEdit';
 import { can } from '@/lib/auth/permissions';
 import { openStockData } from '@/modules/satya/server/openStock';
@@ -20,7 +21,7 @@ export default async function Page() {
     <div className="space-y-4 p-3 sm:p-4">
       {can(role, 'production.view') && <SatyaTabs active="from-stock" />}
       <TemplateHeader screen={S.id} title={S.title} sub="Open (free) stock matched to open orders' uncovered BOM pieces" help={S.help} notes={S.notes} />
-      {role === 'Admin' && <LineWiseApproval lines={data.pending.filter((p) => p.status === 'PENDING')} />}
+      {isAdminRole(role) && <LineWiseApproval lines={data.pending.filter((p) => p.status === 'PENDING')} />}
       <OpenStockPage data={data} canEdit={can(role, 'stock.edit')} />
     </div>
   );

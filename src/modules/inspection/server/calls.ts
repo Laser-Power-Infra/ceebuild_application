@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { partFor } from '@/lib/assembly/partNo';
 import { partIndexFor } from '@/modules/assembly/server/partNos';
@@ -506,7 +507,7 @@ export async function updateCall(id: number, input: Input, user: AuthUser) {
     const call = await lockCall(tx, id);
     mustBe(call.status, ['DRAFT'], 'Editing');
     // The factory (non-Admin) may change only the inspection date, lot qty and contact person; the rest is locked.
-    const allowed = user.role === 'Admin' ? null : new Set<string>(FACTORY_EDITABLE);
+    const allowed = isAdminRole(user.role) ? null : new Set<string>(FACTORY_EDITABLE);
     if (allowed) for (const k of Object.keys(input)) if (!allowed.has(k)) delete input[k];
     const data = headerData(input);
     const changed: string[] = [];
@@ -574,7 +575,7 @@ export async function approveCall(id: number, overrideNote: unknown, user: AuthU
     // QAP not approved by the client = red item: the offer is blocked (Admin override with a remark only).
     const qapCtx = await qapCallContext(tx, call.orderId);
     const items = checklistFor(call, facts, drawingApproved(o), await qapStatusForOrder(call.orderId, tx), qapCtx?.noticeDays);
-    const block = approvalBlock(items, { isAdmin: user.role === 'Admin', note });
+    const block = approvalBlock(items, { isAdmin: isAdminRole(user.role), note });
     if (block) throw new UserError(block);
     await assertNothingToArrange(tx, call.orderId, call.lines.map((l) => l.markNo));
     const red = items.filter((x) => !x.ok);
@@ -599,7 +600,7 @@ export async function moveCall(id: number, to: string, input: Input, user: AuthU
     if (!canMove(call.status, to)) throw new UserError(`A ${call.status} call cannot move to ${to}.`);
     const data: Prisma.InspectionCallUncheckedUpdateInput = { status: to };
     if (to === 'DRAFT') {
-      if (user.role !== 'Admin') throw new UserError('Only an Admin can reopen an approved call.');
+      if (!isAdminRole(user.role)) throw new UserError('Only an Admin can reopen an approved call.');
       data.approvedByName = null;
       data.approvedAt = null;
       data.overrideNote = null;
@@ -636,7 +637,7 @@ export async function cancelCall(id: number, reason: unknown, user: AuthUser) {
   return prisma.$transaction(async (tx) => {
     const call = await lockCall(tx, id);
     if (!canMove(call.status, 'CANCELLED')) throw new UserError(`A ${call.status} call cannot be cancelled.`);
-    if (call.status !== 'DRAFT' && user.role !== 'Admin') throw new UserError('Only an Admin can cancel an approved / sent call.');
+    if (call.status !== 'DRAFT' && !isAdminRole(user.role)) throw new UserError('Only an Admin can cancel an approved / sent call.');
     await tx.inspectionCall.update({ where: { id }, data: { status: 'CANCELLED', cancelReason: why } });
     await audit(tx, user, id, 'status', call.status, 'CANCELLED');
     await audit(tx, user, id, 'cancel_reason', null, why);

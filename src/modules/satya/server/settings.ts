@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
@@ -31,7 +32,7 @@ export async function listSatyaSettings(role: string): Promise<SatyaSettingRow[]
 
 /** Admin: change one interim setting (logged; "pending input" cleared = Puja confirmed it). */
 export async function saveSatyaSetting(keyIn: unknown, valueIn: unknown, confirm: boolean, user: AuthUser) {
-  if (user.role !== 'Admin') throw new UserError('Only an Admin can change these settings.');
+  if (!isAdminRole(user.role)) throw new UserError('Only an Admin can change these settings.');
   if (!isSatyaSettingKey(keyIn)) throw new UserError('Unknown setting.');
   let value: string;
   try {

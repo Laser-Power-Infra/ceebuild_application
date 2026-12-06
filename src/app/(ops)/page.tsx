@@ -1,5 +1,6 @@
 'use client';
 
+import { isAdminRole } from '@/lib/auth/session';
 import React, { useState, useEffect, useRef } from 'react';
 import { autoDetectOurItemNot } from '@/lib/classifier';
 import {
@@ -255,7 +256,7 @@ export default function Dashboard() {
     role: 'Viewer',
   });
   const isLoggedIn = currentUser.username !== '';
-  const canEdit = currentUser.role === 'Admin' || currentUser.role === 'User';
+  const canEdit = isAdminRole(currentUser.role) || currentUser.role === 'User';
 
   // Confirmation dialog for destructive actions
   const [confirmState, setConfirmState] = useState<ConfirmDialogOptions | null>(null);
@@ -1327,7 +1328,7 @@ export default function Dashboard() {
 
   // Delete Docket & all associated items (Admin only)
   const handleDeleteDocket = async (id: number, docketNo: string | null) => {
-    if (currentUser.role !== 'Admin') {
+    if (!isAdminRole(currentUser.role)) {
       showToast('Error: Only Admin users can delete dockets.');
       return;
     }
@@ -1409,7 +1410,7 @@ export default function Dashboard() {
 
   // Delete single Item from DB
   const handleDeleteItem = (id: number, docketNo?: string | null) => {
-    if (currentUser.role !== 'Admin') {
+    if (!isAdminRole(currentUser.role)) {
       showToast('Error: Only Admin users can delete items.');
       return;
     }
@@ -2391,7 +2392,7 @@ export default function Dashboard() {
       <div className="cb">
         <div className="tabs" role="tablist" style={{ marginBottom: 6 }}>
           {([['dockets', 'Dockets & offers'], ['terms', 'Terms & conditions'], ['logs', 'Audit log'], ['master', 'Master dropdowns']] as const)
-            .filter(([k]) => k === 'dockets' || k === 'terms' || currentUser?.role === 'Admin')
+            .filter(([k]) => k === 'dockets' || k === 'terms' || isAdminRole(currentUser?.role))
             .map(([k, label]) => (
               <button key={k} type="button" role="tab" aria-selected={activeTab === k} onClick={() => handleTabSwitch(k)}>
                 {label}
@@ -2521,7 +2522,7 @@ export default function Dashboard() {
             onSort={setDocketSortAndReset}
             itemsByDocket={docketItemsMap}
             canEdit={canEdit}
-            isAdmin={currentUser.role === 'Admin'}
+            isAdmin={isAdminRole(currentUser.role)}
             ourItemNames={ourItemNameOptions}
             statuses={masterSuggestions.STATUS}
             termOptions={termsDropdowns}
@@ -2852,7 +2853,7 @@ export default function Dashboard() {
         )}
 
         {/* TAB 5: ADMIN-ONLY MASTER DROPDOWNS MANAGEMENT */}
-        {activeTab === 'master' && currentUser.role === 'Admin' && (
+        {activeTab === 'master' && isAdminRole(currentUser.role) && (
           <div className="bg-white rounded-xl border border-amber-200 shadow-sm overflow-hidden flex flex-col space-y-4 p-6">
             <div className="flex flex-wrap justify-between items-center gap-4 border-b border-slate-100 pb-4">
               <div>
@@ -3050,7 +3051,7 @@ export default function Dashboard() {
                   <label className="font-semibold text-slate-700 flex items-center justify-between">
                     <span>Docket / Qtn No:</span>
                     <span className="text-[10px] font-bold text-slate-400 flex items-center gap-1">
-                      {currentUser.role === 'Admin' ? (
+                      {isAdminRole(currentUser.role) ? (
                         <>
                           <Unlock className="w-3 h-3 text-amber-500" /> Admin Editable
                         </>
@@ -3064,11 +3065,11 @@ export default function Dashboard() {
                   <input
                     type="text"
                     required
-                    readOnly={currentUser.role !== 'Admin'}
+                    readOnly={!isAdminRole(currentUser.role)}
                     value={newDocketForm.docketNoQtnNo}
                     onChange={(e) => setNewDocketForm((prev) => ({ ...prev, docketNoQtnNo: e.target.value }))}
                     className={`w-full mt-1 p-2.5 border rounded-xl font-semibold text-xs transition-all ${
-                      currentUser.role === 'Admin'
+                      isAdminRole(currentUser.role)
                         ? 'bg-white border-blue-400 text-blue-700 focus:ring-2 focus:ring-blue-500/20'
                         : 'bg-slate-100 border-slate-300 text-slate-600 cursor-not-allowed'
                     }`}

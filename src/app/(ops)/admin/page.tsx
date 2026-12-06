@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import Link from 'next/link';
 import { pageRequires } from '@/lib/useCanEdit';
 import { getSessionUser } from '@/lib/auth/server';
@@ -23,7 +24,7 @@ export default async function AdminIndexPage() {
   const okLink = (href: string) => (href === '/admin/digital-assets' ? owner : (() => { const c = pathCapability(href.split(/[?#]/)[0]); return !c || can(role, c); })());
   const templateLinks = filterLinks(ADMIN_TEMPLATE_LINKS, hidden).filter((l) => okLink(l.href));
   const entries = mergedIndex(filterLinks(visibleEntries((c) => can(role, c), owner), hidden), templateLinks);
-  const pending = role === 'Admin' ? await prisma.adminSetting.findMany({ where: { pending: true }, select: { key: true, label: true } }).catch(() => []) : [];
+  const pending = isAdminRole(role) ? await prisma.adminSetting.findMany({ where: { pending: true }, select: { key: true, label: true } }).catch(() => []) : [];
   return (
     <div className="flex flex-col gap-4">
       <div>

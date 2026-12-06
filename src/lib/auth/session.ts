@@ -55,9 +55,18 @@ export function joinRoles(parts: string[]): string {
   return uniq.sort((a, b) => ROLES.indexOf(a as Role) - ROLES.indexOf(b as Role)).join('+');
 }
 
-/** True when the login holds any of `wanted`. */
+/**
+ * Admin rights (Puja 06-12-2026: "at admin level only Minmoy stays, Puja goes into the mgt access tab … practically Puja
+ * is admin and management"): a Management login holds every Admin right; only its menu differs.
+ */
+export function isAdminRole(role: string | null | undefined): boolean {
+  return roleParts(role).some((r) => r === 'Admin' || r === 'Management');
+}
+
+/** True when the login holds any of `wanted` (Management counts as Admin). */
 export function hasAnyRole(role: string | null | undefined, wanted: readonly string[]): boolean {
-  return roleParts(role).some((r) => wanted.includes(r));
+  const parts = roleParts(role);
+  return parts.some((r) => wanted.includes(r)) || (wanted.includes('Admin') && parts.includes('Management'));
 }
 
 // export interface SessionPayload {

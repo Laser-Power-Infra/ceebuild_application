@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import { can } from '@/lib/auth/permissions';
 import { pageRequires } from '@/lib/useCanEdit';
 import { cockpitData } from '@/modules/cockpit/server/cockpit';
@@ -14,7 +15,7 @@ export const dynamic = 'force-dynamic';
 export default async function Page() {
   const role = await pageRequires('overview.view');
   const money = can(role, 'money.view');
-  const admin = role === 'Admin';
+  const admin = isAdminRole(role);
   const [data, startNow] = await Promise.all([cockpitData({ money, admin }), startNowTile()]);
   return (
     <>

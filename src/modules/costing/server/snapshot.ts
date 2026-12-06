@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -109,7 +110,7 @@ export async function freezeQuotation(
   input: { quotedOn?: unknown; status?: unknown; note?: unknown; sentTo?: unknown; prices?: Record<number, string>; bomOverride?: unknown },
   user: AuthUser,
 ) {
-  if (user.role !== 'Admin') throw new UserError('Only an Admin can freeze a quotation.');
+  if (!isAdminRole(user.role)) throw new UserError('Only an Admin can freeze a quotation.');
   // Puja 01-12: no offer until the docket's BOM check is "Approved – auto" or "Approved – Puja".
   await assertOfferAllowed(docketId);
   const quotedOn = isYmd(input.quotedOn) ? input.quotedOn : ymd(new Date());

@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import { TallyPendingHere } from '@/modules/finance/ui/FlowPending';
 import Link from 'next/link';
 import { currentRole } from '@/lib/useCanEdit';
@@ -30,7 +31,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
   const sp = await searchParams;
   const role = await currentRole();
   const edit = can(role, 'galv.edit');
-  const admin = role === 'Admin';
+  const admin = isAdminRole(role);
   const id = Number(sp.id) || 0;
   if (!id) return <List q={sp.q ?? ''} msg={sp.msg} admin={admin} zg={sp.zg ?? 'all'} />;
   const d = await galvChallanDetail(id, sp.mark ?? '');

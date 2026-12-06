@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -11,7 +12,7 @@ import { manualPrices } from '@/lib/manualPrice';
  * line stays flagged and the offer cannot be frozen until it is re-priced and approved.
  */
 export async function reviewManualPrices(itemIds: number[], decision: 'APPROVED' | 'REJECTED', remarks: string | null, user: AuthUser) {
-  if (user.role !== 'Admin') throw new UserError('Only an Admin can approve or reject a manual price.');
+  if (!isAdminRole(user.role)) throw new UserError('Only an Admin can approve or reject a manual price.');
   const ids = [...new Set(itemIds.filter((n) => Number.isInteger(n) && n > 0))].slice(0, 500);
   if (!ids.length) throw new UserError('Choose the line(s) to approve or reject.');
   const note = remarks?.trim().slice(0, 500) || null;

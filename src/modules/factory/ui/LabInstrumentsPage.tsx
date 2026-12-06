@@ -1,5 +1,6 @@
 'use client';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { useCallback, useEffect, useState } from 'react';
 import { Plus, Printer } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -288,13 +289,13 @@ export function LabInstrumentsPage({ role }: { role: string }) {
               {cert && <span className="text-[11px] text-emerald-700">✓ {cert.name}</span>}
             </label>
             <label className="sm:col-span-2"><span className={labelCls}>Remarks</span><input className={fieldCls} maxLength={1000} value={edit.remarks} onChange={set('remarks')} /></label>
-            {!edit.id && role !== 'Admin' && <label className="sm:col-span-3"><span className={labelCls}>Why is it needed? (for Puja)</span><input className={fieldCls} maxLength={500} value={edit.reason} onChange={set('reason')} /></label>}
+            {!edit.id && !isAdminRole(role) && <label className="sm:col-span-3"><span className={labelCls}>Why is it needed? (for Puja)</span><input className={fieldCls} maxLength={500} value={edit.reason} onChange={set('reason')} /></label>}
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={edit.active} onChange={(e) => setEdit({ ...edit, active: e.target.checked })} /> In use</label>
           </div>
           <div className="mt-3"><FormError error={error} /></div>
           <div className="mt-3 flex justify-end gap-2">
             <Button type="button" variant="outline" onClick={() => setEdit(null)}>Cancel</Button>
-            <Button type="button" disabled={busy} onClick={() => void save()}>{busy ? 'Saving…' : !edit.id && role !== 'Admin' ? 'Send for approval' : 'Save'}</Button>
+            <Button type="button" disabled={busy} onClick={() => void save()}>{busy ? 'Saving…' : !edit.id && !isAdminRole(role) ? 'Send for approval' : 'Save'}</Button>
           </div>
         </Modal>
       )}

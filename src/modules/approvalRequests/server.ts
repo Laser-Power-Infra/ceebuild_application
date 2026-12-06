@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -177,7 +178,7 @@ async function onRejected(type: string, orderId: number | null, p: Record<string
 
 /** Admin: approve (runs the change through the existing action) or reject, with a remark. */
 export async function decideApprovalRequest(id: number, approve: boolean, remarkRaw: unknown, admin: AuthUser) {
-  if (admin.role !== 'Admin') throw new UserError('Only an Admin can decide approval requests.');
+  if (!isAdminRole(admin.role)) throw new UserError('Only an Admin can decide approval requests.');
   const remark = String(remarkRaw ?? '').trim().slice(0, 1000);
   if (!approve && remark.length < 3) throw new UserError('Give the reason for the rejection.');
   // Claim the request first so two Admins cannot apply it twice.
@@ -210,7 +211,7 @@ export async function withdrawApprovalRequest(id: number, user: AuthUser) {
   const r = await prisma.approvalRequest.findUnique({ where: { id } });
   if (!r) throw new UserError('Request not found.');
   if (r.status !== 'PENDING') throw new UserError('Only a pending request can be withdrawn.');
-  if (user.role !== 'Admin' && r.requestedById !== user.id) throw new UserError('Only the requester can withdraw it.');
+  if (!isAdminRole(user.role) && r.requestedById !== user.id) throw new UserError('Only the requester can withdraw it.');
   await prisma.approvalRequest.update({ where: { id }, data: { status: 'WITHDRAWN', decidedById: user.id, decidedByName: user.name, decidedAt: new Date() } });
   await onNotApplied(r.type, r.payload, user);
   await log(prisma, user, id, 'status', 'PENDING', 'WITHDRAWN');

@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -16,7 +17,7 @@ export async function loadTolerances(): Promise<(Tolerance & { responsibleName: 
 
 /** Admin: change a tolerance (threshold, compare, responsible, sample size, confirmed). Logged. */
 export async function saveTolerance(code: string, input: Record<string, unknown>, user: AuthUser) {
-  if (user.role !== 'Admin') throw new UserError('Only an Admin can change tolerances.');
+  if (!isAdminRole(user.role)) throw new UserError('Only an Admin can change tolerances.');
   const before = await prisma.leakageTolerance.findUnique({ where: { code } });
   if (!before) throw new UserError('Unknown check.');
   const data: Record<string, unknown> = {};
@@ -201,7 +202,7 @@ export async function explainFlag(id: number, reasonRaw: unknown, user: AuthUser
 
 /** Puja (Admin) closes or escalates a flag. Escalation goes to the matrix row LEAKAGE_ESCALATION approver. */
 export async function closeOrEscalateFlag(id: number, action: 'CLOSE' | 'ESCALATE', remarkRaw: unknown, user: AuthUser) {
-  if (user.role !== 'Admin') throw new UserError('Only an Admin (Puja) closes or escalates a flag.');
+  if (!isAdminRole(user.role)) throw new UserError('Only an Admin (Puja) closes or escalates a flag.');
   const remark = String(remarkRaw ?? '').trim().slice(0, 1000);
   const f = await prisma.leakageFlag.findUnique({ where: { id } });
   if (!f || f.status === 'CLOSED') throw new UserError('This flag is already closed.');

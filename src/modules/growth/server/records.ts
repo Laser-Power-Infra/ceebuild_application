@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
@@ -170,7 +171,7 @@ const delegate = (model: string) => (prisma as unknown as Record<string, Delegat
 export async function saveRecord(kind: RecordKind, id: number | null, input: Record<string, unknown>, user: AuthUser) {
   const spec: Spec = RECORD_SPECS[kind];
   if (!spec) throw new UserError('Unknown register.');
-  if (spec.admin && user.role !== 'Admin') throw new UserError('Only an Admin can change this.');
+  if (spec.admin && !isAdminRole(user.role)) throw new UserError('Only an Admin can change this.');
   if (kind === 'tenderBid') {
     const s = await prisma.growthSettings.findUnique({ where: { id: 1 } });
     if (!s?.tenderRegisterEnabled) throw new UserError('The tender bid / EMD register is switched off (Growth settings) until direct bidding starts.');
@@ -196,7 +197,7 @@ export async function saveRecord(kind: RecordKind, id: number | null, input: Rec
 export async function deleteRecord(kind: RecordKind, id: number, reason: string, user: AuthUser) {
   const spec: Spec = RECORD_SPECS[kind];
   if (!spec) throw new UserError('Unknown register.');
-  if (spec.admin && user.role !== 'Admin') throw new UserError('Only an Admin can change this.');
+  if (spec.admin && !isAdminRole(user.role)) throw new UserError('Only an Admin can change this.');
   if (!reason.trim()) throw new UserError('Give a reason for removing it.');
   const db = delegate(spec.model);
   const cur = await db.findUnique({ where: { id } });

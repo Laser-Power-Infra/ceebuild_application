@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import { notFound } from 'next/navigation';
 import { currentRole } from '@/lib/useCanEdit';
 import { BomCheckRunPage } from '@/modules/bomCheck/ui/BomCheckPanel';
@@ -12,5 +13,5 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   const r = Number(runId);
   if (!Number.isInteger(d) || d <= 0 || !Number.isInteger(r) || r <= 0) notFound();
   const role = await currentRole();
-  return <BomCheckRunPage runId={r} docketId={d} isAdmin={role === 'Admin'} action={action === 'approve' ? 'approve' : action === 'sendback' ? 'sendback' : null} />;
+  return <BomCheckRunPage runId={r} docketId={d} isAdmin={isAdminRole(role)} action={action === 'approve' ? 'approve' : action === 'sendback' ? 'sendback' : null} />;
 }

@@ -1,5 +1,6 @@
 'use client';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { FormError, fieldCls } from '@/components/Modal';
@@ -282,7 +283,7 @@ function UsersTab() {
                   </select>
                 </td>
                 <td className="px-2 py-1">
-                  {u.role === 'Admin' ? <Badge tone="green">Admin – AI toggle</Badge> : (
+                  {isAdminRole(u.role) ? <Badge tone="green">Admin – AI toggle</Badge> : (
                     <label className="flex items-center gap-1"><input type="checkbox" checked={u.aiEnabled} onChange={(e) => void set(u.userId, { aiEnabled: e.target.checked })} /> AI mode on</label>
                   )}
                 </td>

@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -94,7 +95,7 @@ export async function runPendingInputsReminder(
 
 /** Admin buttons on the page: one owner ("Remind now") or every due owner. */
 export async function remindNow(ownerName: string | null, user: AuthUser) {
-  if (user.role !== 'Admin') throw new UserError('Only an Admin can send reminders.');
+  if (!isAdminRole(user.role)) throw new UserError('Only an Admin can send reminders.');
   const r = await runPendingInputsReminder({ trigger: 'MANUAL', by: user.name, ownerName: ownerName?.trim() || null });
   const parts = [...r.outcomes.map((o) => `${o.name}: ${o.status}${o.detail ? ` (${o.detail})` : ''}`), ...(r.skippedOwners ?? []).map((x) => `${x.owner}: not sent – ${x.reason}`)];
   return parts.join('; ') || (ownerName ? `Nothing to remind for ${ownerName}.` : 'No reminder due.');

@@ -1,5 +1,6 @@
 'use client';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { useMemo, useState } from 'react';
 import { Plus, Trash2, Upload } from 'lucide-react';
 import { ServerTable, Kpi, fmtNum } from '@/components/ServerTable';
@@ -17,7 +18,7 @@ import {
 import { SECTION_COLUMNS, type SectionRow } from '../columns';
 
 export function SectionsPage({ role }: { role: string }) {
-  const isAdmin = role === 'Admin';
+  const isAdmin = isAdminRole(role);
   const [reload, setReload] = useState(0);
   const [adding, setAdding] = useState(false);
   const [form, setForm] = useState({ label: '', kgPerM: '', grade: 'IS 2062 E250A', source: '' });

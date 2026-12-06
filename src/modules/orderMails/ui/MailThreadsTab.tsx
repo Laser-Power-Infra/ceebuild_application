@@ -1,5 +1,6 @@
 'use client';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { MoreList } from '@/components/MoreList';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ExternalLink, Loader2, Plus } from 'lucide-react';
@@ -20,7 +21,7 @@ const FLAG: Record<string, { label: string; cls: string }> = {
 
 /** Order -> Mail threads: every Gmail thread of the order, with the reply flag and a category. */
 export function MailThreadsTab({ orderId, role }: { orderId: number; role: string }) {
-  const canEdit = role === 'Admin' || role === 'User';
+  const canEdit = isAdminRole(role) || role === 'User';
   const [rows, setRows] = useState<OrderMailThreadRow[] | null>(null);
   const [error, setError] = useState('');
   const [showRemoved, setShowRemoved] = useState(false);

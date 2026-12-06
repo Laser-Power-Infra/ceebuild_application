@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -246,7 +247,7 @@ export async function addQaRecord(orderId: number, input: Record<string, unknown
   const instProblems = instrumentProblems(form, header, instruments, ymd(recordDate)!);
   const overrideNote = str(input.instrumentOverride, 500);
   if (instProblems.length) {
-    if (user.role !== 'Admin') throw new UserError(`Instrument not in calibration (F-09): ${instProblems.join('; ')}. Use a calibrated instrument, or ask an Admin to override.`);
+    if (!isAdminRole(user.role)) throw new UserError(`Instrument not in calibration (F-09): ${instProblems.join('; ')}. Use a calibrated instrument, or ask an Admin to override.`);
     if (!overrideNote || overrideNote.length < 5) throw new UserError(`Instrument not in calibration (F-09): ${instProblems.join('; ')}. Give an override remark (5+ characters) to save anyway.`);
   }
 

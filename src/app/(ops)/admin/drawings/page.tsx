@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import Link from 'next/link';
 import { currentRole } from '@/lib/useCanEdit';
 import { DrawingLibraryPage } from '@/modules/costing/ui/DrawingLibraryPage';
@@ -19,7 +20,7 @@ export default async function Page() {
         </p>
         <div className="flex flex-col gap-1">
           {rules.map((r) =>
-            role === 'Admin' ? (
+            isAdminRole(role) ? (
               <UtilityRuleForm key={r.id} rule={r} />
             ) : (
               <div key={r.id} className="text-[12px]">
@@ -28,7 +29,7 @@ export default async function Page() {
             ),
           )}
           {rules.length === 0 && <div className="text-[12px] text-slate-600">No utility marked yet.</div>}
-          {role === 'Admin' && <UtilityRuleForm />}
+          {isAdminRole(role) && <UtilityRuleForm />}
         </div>
       </section>
       <DrawingLibraryPage role={role} />

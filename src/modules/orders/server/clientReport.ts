@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { randomBytes } from 'crypto';
 import { Prisma } from '@prisma/client';
@@ -92,7 +93,7 @@ export async function clientReportSettings(): Promise<{ rows: ClientReportSettin
 }
 
 export async function saveClientReportSetting(i: Record<string, unknown>, user: AuthUser): Promise<string> {
-  if (user.role !== 'Admin') throw new UserError('Only an Admin sets the client report.');
+  if (!isAdminRole(user.role)) throw new UserError('Only an Admin sets the client report.');
   const orderId = Number(i.orderId) || 0;
   const enabled = i.enabled === 'on' || i.enabled === 'true';
   const contacts = String(i.contacts ?? '').split(/[,;\s]+/).filter((x) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x)).join(', ') || null;

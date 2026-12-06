@@ -1,5 +1,6 @@
 'use client';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { useCallback, useEffect, useState } from 'react';
 import { fmtNum } from '@/components/ServerTable';
 import { FormError, fieldCls } from '@/components/Modal';
@@ -16,7 +17,7 @@ const pct = (n: number | null) => (n === null ? '–' : `${fmtNum(n, 2)} %`);
 /** Contractor quality: scrap / rejection allowed vs actual (D29), rework count / kg, rework -> contractor. */
 export function ContractorQualityPage({ role }: { role: string }) {
   const canEdit = can(role, 'orders.edit');
-  const isAdmin = role === 'Admin';
+  const isAdmin = isAdminRole(role);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [data, setData] = useState<Data | null>(null);

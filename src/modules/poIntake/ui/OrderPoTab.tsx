@@ -1,5 +1,6 @@
 'use client';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { useCallback, useEffect, useState } from 'react';
 import { Loader2, PauseCircle, PlayCircle, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -22,7 +23,7 @@ const JOB_LABEL: Record<string, string> = {
 
 /** Order tab "PO details": every field read from the PO, the PO copy, checks, hold and the indent job. */
 export function OrderPoTab({ orderId, role, onChanged }: { orderId: number; role: string; onChanged: () => void }) {
-  const canEdit = role === 'Admin' || role === 'User';
+  const canEdit = isAdminRole(role) || role === 'User';
   const [view, setView] = useState<OrderPoView | null>(null);
   const [values, setValues] = useState<Record<PoFieldKey, string> | null>(null);
   const [error, setError] = useState('');
@@ -208,7 +209,7 @@ export function OrderPoTab({ orderId, role, onChanged }: { orderId: number; role
           </section>
         </div>
       </div>
-      {role === 'Admin' && <PoProgressSection orderId={orderId} />}
+      {isAdminRole(role) && <PoProgressSection orderId={orderId} />}
     </div>
   );
 }

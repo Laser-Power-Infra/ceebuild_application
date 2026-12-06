@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -144,7 +145,7 @@ export async function mapFlag(exceptionId: number, partsIn: unknown, user: AuthU
 
 /** Admin decides a mapping that was outside the rules: Approve = booked on the order; Reject (remark) = pcs back to free. */
 export async function decideAllocation(id: number, approve: boolean, noteIn: unknown, user: AuthUser) {
-  if (user.role !== 'Admin') throw new UserError('Only an Admin decides a mapping outside the rules.');
+  if (!isAdminRole(user.role)) throw new UserError('Only an Admin decides a mapping outside the rules.');
   const note = String(noteIn ?? '').trim().slice(0, 500);
   if (!approve && !note) throw new UserError('Give the reason for rejecting.');
   const rows = await prisma.$queryRaw<{ id: number; exceptionId: number; orderId: number; markNo: string; pieces: number; status: string; sectionKey: string | null; lengthMm: number | null }[]>(sql`

@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import * as XLSX from 'xlsx';
@@ -266,7 +267,7 @@ export async function productionEntryLog(operations: string[] | null, limit = 50
  * entry on a card is refused (its bars left stock – correct it with a correction entry instead).
  */
 export async function deleteTrialEntry(id: number, confirmPcs: unknown, user: import('@/lib/auth/server').AuthUser): Promise<string> {
-  if (user.role !== 'Admin') throw new UserError('Only an Admin can delete an entry.');
+  if (!isAdminRole(user.role)) throw new UserError('Only an Admin can delete an entry.');
   const e = await prisma.cardEntry.findUnique({ where: { id } });
   if (!e) throw new UserError('Entry not found.');
   if (Number(confirmPcs) !== e.qtyMade) throw new UserError(`Type the pieces of the entry (${e.qtyMade}) to confirm.`);

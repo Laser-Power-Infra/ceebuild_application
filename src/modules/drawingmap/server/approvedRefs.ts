@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -232,7 +233,7 @@ export async function cardDrawingGaps(cardIds: number[], db: Db = prisma): Promi
 
 /** Admin (Puja) override: release a card although an item has no approved drawing (who, when, reason logged). */
 export async function overrideCardDrawing(cardId: number, reason: unknown, user: AuthUser) {
-  if (user.role !== 'Admin') throw new UserError('Only an Admin can override the approved-drawing check.');
+  if (!isAdminRole(user.role)) throw new UserError('Only an Admin can override the approved-drawing check.');
   const why = String(reason ?? '').trim().slice(0, 500);
   if (why.length < 5) throw new UserError('Give the reason for the override.');
   return prisma.$transaction(async (tx) => {

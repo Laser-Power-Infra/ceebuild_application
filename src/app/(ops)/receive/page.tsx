@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import { TallyPendingHere } from '@/modules/finance/ui/FlowPending';
 import Link from 'next/link';
 import { prisma } from '@/lib/prisma';
@@ -63,7 +64,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   const user = await getSessionUser().catch(() => null);
   const { lang, role: hubRole } = await hubContext(user);
   const mgmt = hubRole !== 'production';
-  const isAdmin = user?.role === 'Admin';
+  const isAdmin = isAdminRole(user?.role);
   const myRole = await currentRole();
   const edit = can(myRole, 'receipt.edit');
   // Production entries: shop floor only, never at office level (user 05-12-2026).
@@ -97,7 +98,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
     ? await Promise.all(STAGES.filter((x) => x.ops.length).map(async (x) => ({ key: x.key, label: tr(lang, x.en, x.hi), ready: summary.find((y) => y.key === x.key)?.ready ?? 0, fromStock: (await cutWaiting(x.ops).catch(() => [])).reduce((t, w) => t + w.waiting, 0) })))
     : [];
   // User 05-12-2026: "Who entered what" shows each user only their own entries; Admin sees everyone.
-  const auditWho = user?.role === 'Admin' ? (Number(sp.who) || null) : (user?.id ?? -1);
+  const auditWho = isAdminRole(user?.role) ? (Number(sp.who) || null) : (user?.id ?? -1);
   const audit = home === 'audit' ? await whoEnteredWhat({ userId: auditWho, from: sp.from ?? null, to: sp.to ?? null }).catch(() => null) : null;
   const maint = home === 'maint' ? await getJobCard().catch(() => null) : null;
   const tiles = home === 'maint' ? await machineTiles().catch(() => []) : [];
@@ -275,7 +276,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
         <Card title={`${tr(lang, 'Who entered what', 'किसने क्या भरा')} · ${audit.rows.length}`} icon="review">
           <form className="flex flex-wrap items-end gap-2" action="/receive" style={{ marginBottom: 8 }}>
             <input type="hidden" name="home" value="audit" />
-            {user?.role === 'Admin' ? (
+            {isAdminRole(user?.role) ? (
             <select name="who" defaultValue={sp.who ?? ''} className={field}>
               <option value="">{tr(lang, 'Everyone', 'सभी')}</option>
               {audit.people.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
@@ -506,7 +507,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
               empty={tr(lang, 'Nothing released for this stage.', 'इस स्टेज के लिए कुछ नहीं।')}
             />
             <h4 style={{ margin: '16px 0 6px' }}>{tr(lang, 'Entries done and what the app mapped them to', 'की गई एंट्री और ऐप की मैपिंग')}</h4>
-            <EntryLog rows={stageLog} admin={user?.role === 'Admin'} canMap={edit || user?.role === 'Admin'} deletable />
+            <EntryLog rows={stageLog} admin={isAdminRole(user?.role)} canMap={edit || isAdminRole(user?.role)} deletable />
             <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Enter only the pieces done today with the sample check: measured length of the sampled piece (never copied), checked against the cut length (Costing Master tolerance); the weight is calculated from the actual kg/m weighed at incoming. A stage cannot take more than the previous stage has made; the app books it to the order and part. Sample Not OK = NCR to Puja.', 'सिर्फ़ आज के पीस भरें। पिछली स्टेज से ज़्यादा नहीं; ऑर्डर और पार्ट में ऐप ख़ुद जोड़ेगा।')}</p>
           </Card>
         </>

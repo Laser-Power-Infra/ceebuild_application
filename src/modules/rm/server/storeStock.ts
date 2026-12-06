@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { prisma } from '@/lib/prisma';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
@@ -139,7 +140,7 @@ export async function setStoreStockActive(id: number, active: boolean, user: Aut
   const r = await prisma.rmStoreStock.findUnique({ where: { id } });
   if (!r) throw new UserError('Stock row not found.');
   // User 04-12-2026: physical stock is never deleted by the factory – it marks scrap / not available (HO approves).
-  if (!active && user.role !== 'Admin') throw new UserError('Stock cannot be removed here. Mark it Scrap / Rusted / Not physically available – Head Office approves.');
+  if (!active && !isAdminRole(user.role)) throw new UserError('Stock cannot be removed here. Mark it Scrap / Rusted / Not physically available – Head Office approves.');
   await prisma.rmStoreStock.update({ where: { id }, data: { active, updatedByName: user.name } });
   await prisma.editLog.create({ data: { tableName: 'rm_store_stock', recordId: id, fieldName: 'active', oldValue: String(r.active), newValue: String(active), ...auditUser(user) } });
   return { id };

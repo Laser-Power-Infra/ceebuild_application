@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
@@ -178,7 +179,7 @@ export interface BarUseRow {
  * Dry run lists the proposal; apply (Admin) deducts the bars once per card (edit_logs marker "used by card <no>").
  */
 export async function barsUsedByEntries(apply: boolean, user: AuthUser | null): Promise<BarUseRow[]> {
-  if (apply && user?.role !== 'Admin') throw new UserError('Only an Admin marks the bars as used (after checking the list).');
+  if (apply && !isAdminRole(user?.role)) throw new UserError('Only an Admin marks the bars as used (after checking the list).');
   const since = new Date(`${LIVE_FROM_DATE}T00:00:00+05:30`);
   const ents = await prisma.cardEntry.findMany({ where: { operation: { in: ['CROPPING', 'SHEARING'] }, enteredAt: { gte: since }, cardLineId: { not: null } }, select: { cardLineId: true, qtyMade: true } });
   const lines = await prisma.planCardLine.findMany({ where: { id: { in: [...new Set(ents.map((e) => e.cardLineId!))] } }, select: { id: true, cardId: true } });

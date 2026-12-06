@@ -1,5 +1,6 @@
 'use client';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { useCallback, useEffect, useState } from 'react';
 import { CalendarClock, ChevronDown, ChevronRight, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -24,7 +25,7 @@ const STATUS_LABEL: Record<VersionView['status'], string> = { BASELINE: 'before'
  */
 export function MasterVersionsPanel({ table, role, onChanged }: { table: VersionedTable; role: string; onChanged?: () => void }) {
   const spec = VERSIONED[table];
-  const isAdmin = role === 'Admin';
+  const isAdmin = isAdminRole(role);
   const single = table === 'plan_settings';
   const [open, setOpen] = useState(false);
   const [records, setRecords] = useState<{ key: string; label: string }[]>([]);

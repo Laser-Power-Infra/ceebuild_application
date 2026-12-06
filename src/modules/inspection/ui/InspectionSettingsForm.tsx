@@ -1,5 +1,6 @@
 'use client';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { useState } from 'react';
 import { Save } from 'lucide-react';
 import { FormError, fieldCls, labelCls } from '@/components/Modal';
@@ -9,7 +10,7 @@ import type { InspectionSettingsValues } from '../types';
 
 /** Admin form for inspection call defaults and the CCPL running number; read-only for others. */
 export function InspectionSettingsForm({ initial, role }: { initial: InspectionSettingsValues; role: string }) {
-  const isAdmin = role === 'Admin';
+  const isAdmin = isAdminRole(role);
   const [values, setValues] = useState(initial);
   const [d, setD] = useState({
     contactPerson: initial.contactPerson ?? '',

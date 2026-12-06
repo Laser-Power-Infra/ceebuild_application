@@ -1,5 +1,6 @@
 'use client';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { can } from '@/lib/auth/permissions';
 import { dailyOptionsAction, dailyOrderOptionsAction, listDailyAction, mapManualAction, previewDailyAction, saveDailyAction } from '@/app/actions/dailyProduction';
@@ -344,7 +345,7 @@ export function DailyEntryPage({ role }: { role: string }) {
               {preview.cuttingHeld.length > 0 && (
                 <div className="border-t border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800" role="alert">
                   <p className="font-semibold">Cutting held: {preview.cuttingHeld.join('; ')}</p>
-                  {role === 'Admin' && <input aria-label="Admin override reason" placeholder="Admin override reason (logged)" className={`${field} mt-2`} value={v.overrideReason} onChange={(e) => set('overrideReason', e.target.value)} />}
+                  {isAdminRole(role) && <input aria-label="Admin override reason" placeholder="Admin override reason (logged)" className={`${field} mt-2`} value={v.overrideReason} onChange={(e) => set('overrideReason', e.target.value)} />}
                 </div>
               )}
             </div>

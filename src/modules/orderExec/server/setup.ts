@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -179,8 +180,8 @@ async function ensureSetup(orderId: number) {
 
 async function assertEditable(orderId: number, user: AuthUser, what = 'The contract review') {
   const s = await ensureSetup(orderId);
-  if (s.locked && user.role !== 'Admin') throw new UserError(`${what} is locked after approval – only an Admin can unlock it.`);
-  if (s.reviewStatus === 'APPROVED' && user.role !== 'Admin') throw new UserError(`${what} is approved – ask an Admin to reopen it.`);
+  if (s.locked && !isAdminRole(user.role)) throw new UserError(`${what} is locked after approval – only an Admin can unlock it.`);
+  if (s.reviewStatus === 'APPROVED' && !isAdminRole(user.role)) throw new UserError(`${what} is approved – ask an Admin to reopen it.`);
   return s;
 }
 
@@ -304,7 +305,7 @@ const SETTING_FIELDS = ['drawingsNeedClientApproval', 'qapRequired', 'inspection
 /** Order settings (drawings need client approval, QAP required, inspection load MT, LD terms, contract date). Locked after approval. */
 export async function saveOrderSettings(orderId: number, input: Record<string, unknown>, user: AuthUser) {
   const s = await ensureSetup(orderId);
-  if (s.locked && user.role !== 'Admin') throw new UserError('Order settings are locked after the contract review was approved – only an Admin can change them.');
+  if (s.locked && !isAdminRole(user.role)) throw new UserError('Order settings are locked after the contract review was approved – only an Admin can change them.');
   const bool = (v: unknown) => (v === true || v === 'true' || v === 'YES' ? true : v === false || v === 'false' || v === 'NO' ? false : null);
   const data: Record<string, unknown> = {};
   for (const k of SETTING_FIELDS) {

@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
@@ -126,7 +127,7 @@ const FIELDS: Record<string, ['text' | 'num' | 'int' | 'bool' | 'numOrNull', str
 
 /** Admin saves Growth settings (only the fields given); each change in edit_logs. */
 export async function saveGrowthSettings(input: Record<string, unknown>, user: AuthUser) {
-  if (user.role !== 'Admin') throw new UserError('Only an Admin can change Growth settings.');
+  if (!isAdminRole(user.role)) throw new UserError('Only an Admin can change Growth settings.');
   const cur = await prisma.growthSettings.upsert({ where: { id: 1 }, create: { id: 1 }, update: {} });
   const data: Record<string, unknown> = {};
   const logs: { field: string; old: string; now: string }[] = [];
@@ -177,7 +178,7 @@ export async function getBrandTemplate() {
 
 const BRAND_FIELDS = ['companyName', 'tagline', 'phone', 'email', 'website', 'logoKey', 'primaryColor', 'textColor'] as const;
 export async function saveBrandTemplate(input: Record<string, unknown>, user: AuthUser) {
-  if (user.role !== 'Admin') throw new UserError('Only an Admin can change the brand template.');
+  if (!isAdminRole(user.role)) throw new UserError('Only an Admin can change the brand template.');
   const cur = await prisma.brandTemplate.upsert({ where: { id: 1 }, create: { id: 1 }, update: {} });
   const data: Record<string, string | null> = {};
   for (const k of BRAND_FIELDS) {

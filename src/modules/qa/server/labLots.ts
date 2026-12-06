@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -236,7 +237,7 @@ export async function addParamRow(i: Record<string, unknown>, user: AuthUser): P
 }
 
 export async function decideParamRow(id: number, approve: boolean, user: AuthUser): Promise<string> {
-  if (user.role !== 'Admin') throw new UserError('Only an Admin can approve test parameters.');
+  if (!isAdminRole(user.role)) throw new UserError('Only an Admin can approve test parameters.');
   const { rows } = await paramMaster();
   const r = rows.find((x) => x.id === id);
   if (!r) throw new UserError('Row not found.');
@@ -279,7 +280,7 @@ export async function itcLabFeed(orderId: number): Promise<{ rows: { kind: TestK
  * no second call). The result waits for Admin confirmation (Approve on the TC screen; corrections allowed there).
  */
 export async function readAllTcs(user: AuthUser, limit = 40): Promise<{ read: number; failed: string[]; left: number }> {
-  if (user.role !== 'Admin') throw new UserError('Only an Admin can run the TC reading.');
+  if (!isAdminRole(user.role)) throw new UserError('Only an Admin can run the TC reading.');
   const docs = await prisma.rmTcDoc.findMany({ where: { active: true, fileKey: { not: null }, aiExtract: { equals: Prisma.DbNull } }, select: { id: true, fileName: true }, orderBy: { id: 'asc' } });
   const { readTcWithAi } = await import('@/modules/stores/server/inward');
   let read = 0;
@@ -297,7 +298,7 @@ export async function readAllTcs(user: AuthUser, limit = 40): Promise<{ read: nu
 
 /** Admin: set whether the order's QAP accepts the mill TC (No = in-house / NABL tests required). */
 export async function setQapAcceptsMillTc(orderId: number, accepts: boolean, user: AuthUser): Promise<string> {
-  if (user.role !== 'Admin') throw new UserError('Only an Admin sets the QAP mill-TC rule.');
+  if (!isAdminRole(user.role)) throw new UserError('Only an Admin sets the QAP mill-TC rule.');
   try {
     await prisma.$executeRaw(Prisma.sql`UPDATE orders SET qap_accepts_mill_tc = ${accepts} WHERE id = ${orderId}`);
   } catch {

@@ -1,5 +1,6 @@
 'use client';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { FilePlus2, Printer, Lock, Unlock } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -185,7 +186,7 @@ export function QaComplianceTab({ orderId, role }: { orderId: number; role: stri
         <AddRecordModal
           orderId={orderId}
           view={view}
-          isAdmin={role === 'Admin'}
+          isAdmin={isAdminRole(role)}
           initial={adding}
           onClose={() => setAdding(null)}
           onSaved={async () => {

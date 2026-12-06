@@ -1,5 +1,6 @@
 'use client';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, ChevronDown, ChevronRight, Plus, Trash2, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -25,7 +26,7 @@ import { UploadDrawingDialog } from '@/modules/drawingmap/ui/UploadDrawingDialog
 const empty = { utility: '', state: '', itemType: '', drawingNo: '', revision: '0', approvalLetterNo: '', approvalDate: '', remarks: '', supersedePrevious: true };
 
 export function DrawingLibraryPage({ role }: { role: string }) {
-  const isAdmin = role === 'Admin';
+  const isAdmin = isAdminRole(role);
   // Admin or a named technical user may add / edit drawings; only an Admin approves or deletes.
   const [canEdit, setCanEdit] = useState(false);
   const [techUsers, setTechUsers] = useState<null | { id: number; name: string; username: string; role: string; drawingEditor: boolean }[]>(null);
@@ -359,8 +360,8 @@ export function DrawingLibraryPage({ role }: { role: string }) {
               <label key={u.id} className="flex items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-slate-50">
                 <input
                   type="checkbox"
-                  disabled={u.role === 'Admin'}
-                  checked={u.role === 'Admin' || u.drawingEditor}
+                  disabled={isAdminRole(u.role)}
+                  checked={isAdminRole(u.role) || u.drawingEditor}
                   onChange={async (e) => {
                     const r = await setDrawingEditorAction(u.id, e.target.checked);
                     if (!r.success) return setError(r.error);

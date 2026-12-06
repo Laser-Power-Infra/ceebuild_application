@@ -18,7 +18,7 @@ async function expandMail(list: string[]): Promise<string[]> {
   const out = new Set<string>();
   for (const x of list) {
     if (x.toUpperCase() === 'ADMINS') {
-      const admins = await prisma.user.findMany({ where: { role: 'Admin', isActive: true }, select: { email: true, username: true } });
+      const admins = await prisma.user.findMany({ where: { isActive: true, OR: [{ role: 'Admin' }, { role: { contains: 'Management' } }] }, select: { email: true, username: true } });
       admins.forEach((a) => {
         const e = (a.email ?? a.username ?? '').toLowerCase();
         if (/@/.test(e)) out.add(e);

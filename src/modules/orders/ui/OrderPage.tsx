@@ -1,5 +1,6 @@
 'use client';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { SupplyHoldNote } from '@/modules/assembly/ui/SupplyHoldNote';
 import { canViewOrderTab } from '@/lib/auth/permissions';
 import { useCallback, useEffect, useState } from 'react';
@@ -236,9 +237,9 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
             >
               Legacy history
             </a>
-            {role === 'Admin' && <CancelOrder order={order} onChanged={reloadOrder} />}
+            {isAdminRole(role) && <CancelOrder order={order} onChanged={reloadOrder} />}
             {role === 'Production' && !order.cancelStatus && <RequestCancelButtons orderId={order.id} />}
-            {role === 'Admin' && (
+            {isAdminRole(role) && (
               <Button
                 variant="destructive"
                 onClick={async () => {
@@ -374,7 +375,7 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
 
       <div role="tabpanel">
         {tab === 'summary' && <OrderSummaryTab order={order} role={role} onChanged={reloadOrder} />}
-        {tab === 'po' && role === 'Admin' && (
+        {tab === 'po' && isAdminRole(role) && (
           <div className="mb-3">
             <ChangeDocket orderId={order.id} docketNo={order.docketNo} client={order.client} onChanged={reloadOrder} />
           </div>

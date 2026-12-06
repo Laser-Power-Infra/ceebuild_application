@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { repeatMessage, repeatSince } from '@/lib/dedupe';
 import { assertOutsideClearedForEntry } from '@/modules/outsideJob/server/service';
@@ -404,7 +405,7 @@ export async function saveDaily(i: Record<string, unknown>, photo: { key: string
         if (r.excess > 0 && i.confirmExcess !== true) throw new UserError(`${r.excess} piece(s) are beyond the BOM balance ("Excess – not required"). Check the split, then confirm.`);
         if (CUT_OPS.includes(p.operation)) {
           const g = await cuttingGate(p.orderId);
-          if (!g.ok && (user.role !== 'Admin' || !String(i.overrideReason ?? '').trim())) throw new UserError(`Cutting held – ${g.reason}`);
+          if (!g.ok && (!isAdminRole(user.role) || !String(i.overrideReason ?? '').trim())) throw new UserError(`Cutting held – ${g.reason}`);
         }
         const w = await writeBomSplit(tx, p, r, user, { operatorName, remarks, note: basis.planHold.length ? `Daily entry (BOM basis; plan lines on hold: ${basis.planHold.slice(0, 3).join('; ')})` : 'Daily entry (BOM basis, no cutting-plan line)' });
         logId = w.logId;

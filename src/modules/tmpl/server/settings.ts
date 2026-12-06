@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
@@ -72,7 +73,7 @@ function numIn(v: unknown, label: string, min: number, max: number): number {
 
 /** Admin: save the settings (edit_logs per changed field). */
 export async function saveTmplSettings(input: Record<string, unknown>, user: AuthUser) {
-  if (user.role !== 'Admin') throw new UserError('Only an Admin can change these settings.');
+  if (!isAdminRole(user.role)) throw new UserError('Only an Admin can change these settings.');
   const before = await getTmplSettings();
   const from = String(input.galvLotFrom ?? before.galvLotFrom);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(from)) throw new UserError('Lot numbering from: give a date.');

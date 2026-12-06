@@ -1,5 +1,6 @@
 'use client';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { useCallback, useEffect, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -37,7 +38,7 @@ function samplingText(l: CheckLineView) {
 
 /** QA check lines: acceptance limit + sampling rule per reading (editable master, Admin). */
 export function CheckLinesPage({ role }: { role: string }) {
-  const isAdmin = role === 'Admin';
+  const isAdmin = isAdminRole(role);
   const [rows, setRows] = useState<CheckLineView[]>([]);
   const [error, setError] = useState('');
   const [edit, setEdit] = useState<Form | null>(null);

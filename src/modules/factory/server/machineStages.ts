@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -10,7 +11,7 @@ import { moveStage, type StageRow } from '@/lib/factory/machineStages';
 
 /** Admin, or Satya (Production with the drawing-editor tick) – the same people who keep the floor masters. */
 async function canManage(user: AuthUser): Promise<boolean> {
-  if (user.role === 'Admin') return true;
+  if (isAdminRole(user.role)) return true;
   if (String(user.role).split('+').includes('Production')) {
     const u = await prisma.user.findUnique({ where: { id: user.id }, select: { drawingEditor: true } });
     return !!u?.drawingEditor;

@@ -50,7 +50,8 @@ export const ROLES: Record<HubRole, { label: string; screens: HubScreen[]; home:
   // Purchase role (Puja 05-12-2026): the Purchase section only.
   purchase: { label: 'Purchase', screens: ['purchase'], home: 'purchase' },
   // Six roles (Puja 05-12-2026): each opens on its own work, sees only its own menu; the rest via More (view only).
-  management: { label: 'Management', screens: ['home', 'review', 'open'], home: 'home' },
+  // Puja 06-12-2026: management pages grouped first, then every other section with its own information (view; approvals as Admin).
+  management: { label: 'Management', screens: ['home', 'review', 'enquiry', 'order', 'purchase', 'receive', 'plan', 'quality', 'inspection', 'assets', 'dispatch', 'money', 'open'], home: 'home' },
   execution: { label: 'Marketing / Execution', screens: ['enquiry', 'order', 'inspection', 'dispatch'], home: 'order' },
   qc: { label: 'QC', screens: ['quality', 'inspection'], home: 'quality' },
 };

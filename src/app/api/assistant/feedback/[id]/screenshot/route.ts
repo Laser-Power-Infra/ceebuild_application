@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import { NextResponse } from 'next/server';
 import { requireUser } from '@/lib/auth/server';
 import { getObject } from '@/lib/s3';
@@ -12,7 +13,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   const { id } = await params;
   const r = await feedbackScreenshotKey(Number(id));
   if (!r?.screenshotKey) return NextResponse.json({ error: 'No screenshot' }, { status: 404 });
-  if (auth.user.role !== 'Admin' && r.userId !== auth.user.id) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  if (!isAdminRole(auth.user.role) && r.userId !== auth.user.id) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   const obj = await getObject(r.screenshotKey);
   if (!obj) return NextResponse.json({ error: 'Not found' }, { status: 404 });
   const ext = (r.screenshotKey.match(/\.([a-z0-9]+)$/i)?.[1] ?? '').toLowerCase();

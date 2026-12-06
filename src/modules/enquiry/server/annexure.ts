@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import * as XLSX from 'xlsx';
 import { Prisma } from '@prisma/client';
@@ -104,7 +105,7 @@ export async function attachAnnexure(intakeId: number, files: UpFile[], user: Au
       data: { files: filesJson, extracted: { ...e, mailClass: e.mailClass ?? 'ENQUIRY', items } as Prisma.InputJsonValue, ...(items.length && intake.error?.startsWith('No item list') ? { error: null } : {}) },
     });
     added = fresh.length;
-    if (items.length && user.role === 'Admin' && ['BACKLOG', 'ORDER_REQUEST', 'NOT_ENQUIRY', 'FAILED'].includes(intake.status)) {
+    if (items.length && isAdminRole(user.role) && ['BACKLOG', 'ORDER_REQUEST', 'NOT_ENQUIRY', 'FAILED'].includes(intake.status)) {
       if (intake.status !== 'BACKLOG') await prisma.enquiryIntake.update({ where: { id: intakeId }, data: { status: 'BACKLOG', classification: 'ENQUIRY' } });
       const d = await createDocketForIntake(intakeId, user.name);
       docketNo = d.docketNo;
@@ -170,7 +171,7 @@ export async function logEnquiry(i: Record<string, unknown>, files: UpFile[], us
     const r = await attachAnnexure(row.id, files, user);
     if (r.docketNo) return { id: row.id, docketNo: r.docketNo, message: `Enquiry #${row.id} logged. ${r.message}` };
   }
-  if (user.role === 'Admin') {
+  if (isAdminRole(user.role)) {
     const d = await createDocketForIntake(row.id, user.name);
     return { id: row.id, docketNo: d.docketNo, message: `Enquiry #${row.id} logged; docket ${d.docketNo} made with ${typed.length} item(s).` };
   }

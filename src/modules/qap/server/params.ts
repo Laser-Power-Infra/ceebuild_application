@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -211,7 +212,7 @@ export async function saveQapParam(paramId: number, input: Record<string, unknow
   return prisma.$transaction(async (tx) => {
     const p = await tx.qapParam.findUnique({ where: { id: paramId }, include: { line: { include: { set: true } } } });
     if (!p) throw new UserError('Parameter not found.');
-    if (p.line.set.orderId === null && user.role !== 'Admin') throw new UserError('Master template limits are changed by an Admin only (Puja approves template wording).');
+    if (p.line.set.orderId === null && !isAdminRole(user.role)) throw new UserError('Master template limits are changed by an Admin only (Puja approves template wording).');
     const data = {
       minValue: decIn(input.minValue, 'Min'),
       maxValue: decIn(input.maxValue, 'Max'),
@@ -241,7 +242,7 @@ export async function saveQapLineSampling(lineId: number, input: Record<string, 
   return prisma.$transaction(async (tx) => {
     const l = await tx.qapParamLine.findUnique({ where: { id: lineId }, include: { set: true } });
     if (!l) throw new UserError('QAP line not found.');
-    if (l.set.orderId === null && user.role !== 'Admin') throw new UserError('Master template lines are changed by an Admin only.');
+    if (l.set.orderId === null && !isAdminRole(user.role)) throw new UserError('Master template lines are changed by an Admin only.');
     const data = { samplingBasis: basis, samplingMin: min === null ? null : Math.max(1, Math.round(min)) };
     await tx.qapParamLine.update({ where: { id: l.id }, data });
     await audit(tx, user, 'qap_param_lines', l.id, `${l.sl} sampling`, { samplingBasis: l.samplingBasis, samplingMin: l.samplingMin }, data);
@@ -447,7 +448,7 @@ export async function addInspectionEvent(
     const i = await prisma.qaInstrument.findFirst({ where: { instrumentNo: { equals: instrumentNo, mode: 'insensitive' } }, select: { instrumentNo: true, active: true, dueDate: true } });
     const ok = instrumentUsable(i ? { instrumentNo: i.instrumentNo, active: i.active, dueDate: ymd(i.dueDate) } : undefined, eventDateStr);
     if (!ok) {
-      if (user.role !== 'Admin') throw new UserError(`Instrument ${instrumentNo} is not in calibration on ${eventDateStr} (F-09). Use a calibrated instrument, or ask an Admin to override.`);
+      if (!isAdminRole(user.role)) throw new UserError(`Instrument ${instrumentNo} is not in calibration on ${eventDateStr} (F-09). Use a calibrated instrument, or ask an Admin to override.`);
       if (!overrideNote || overrideNote.length < 5) throw new UserError(`Instrument ${instrumentNo} is not in calibration (F-09). Give an override remark (5+ characters) to save anyway.`);
     }
   }

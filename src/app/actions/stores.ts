@@ -1,5 +1,6 @@
 'use server';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { UserError } from '@/lib/actionResult';
 import { redirect } from 'next/navigation';
 import { write } from '@/lib/actionResult';
@@ -534,7 +535,7 @@ export async function orderCloseRequestForm(fd: FormData) {
     const { createApprovalRequest, decideApprovalRequest } = await import('@/modules/approvalRequests/server');
     // Admin (Puja 05-12-2026): her own close / short-close / reopen applies at once – recorded as an approved request
     // (approval_requests + edit_logs); the order status drives every section (cancel_status). Others: sent for approval.
-    const admin = u.role === 'Admin';
+    const admin = isAdminRole(u.role);
     const note = String(i.note ?? '').trim();
     const reason = note.length >= 5 ? note : admin ? `Admin decision${note ? ` – ${note}` : ''}` : note;
     const r = await createApprovalRequest({ type: 'ORDER_CLOSE', orderId: id(i.orderId), reason, payload: { action: i.action, poNumber: i.poNumber, note: i.note } }, u);

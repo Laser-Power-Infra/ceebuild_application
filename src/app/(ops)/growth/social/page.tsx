@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import { can } from '@/lib/auth/permissions';
 import { pageRequires } from '@/lib/useCanEdit';
 import { PLATFORMS, PLATFORM_LABEL, brandOverlaySvg, type ComplianceIssue, type Platform } from '@/lib/growth/social';
@@ -26,7 +27,7 @@ const tone = (s: string) => (s === 'PUBLISHED' || s === 'APPROVED' ? 'green' : s
 export default async function Page() {
   const role = await pageRequires('growth.view');
   const edit = can(role, 'growth.edit');
-  const admin = role === 'Admin';
+  const admin = isAdminRole(role);
   const [d, brand] = await Promise.all([socialData(), getBrandTemplate()]);
   const s = d.settings;
   const overlay = brandOverlaySvg({ companyName: brand.companyName, tagline: brand.tagline, phone: brand.phone, email: brand.email, website: brand.website, primaryColor: brand.primaryColor, textColor: brand.textColor }, 600, 300);

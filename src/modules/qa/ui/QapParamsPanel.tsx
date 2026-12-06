@@ -1,5 +1,6 @@
 'use client';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, ClipboardCheck, Printer } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -217,7 +218,7 @@ export function QapParamsPanel({ orderId, role, instruments, onChanged }: { orde
           line={recording}
           lotOptions={view.lotOptions}
           instruments={instruments}
-          isAdmin={role === 'Admin'}
+          isAdmin={isAdminRole(role)}
           onClose={() => setRecording(null)}
           onSaved={async () => {
             setRecording(null);

@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
@@ -22,7 +23,7 @@ const keyOrUserError = () => {
 
 export async function myTwoStep(user: AuthUser) {
   const [sec, s] = await Promise.all([prisma.userSecurity.findUnique({ where: { userId: user.id } }), getSettings()]);
-  return { enabled: sec?.totpEnabled ?? false, required: (sec?.twoStepRequired ?? false) || (s.TWO_STEP_ENFORCED === 'true' && user.role === 'Admin'), enforced: s.TWO_STEP_ENFORCED === 'true' };
+  return { enabled: sec?.totpEnabled ?? false, required: (sec?.twoStepRequired ?? false) || (s.TWO_STEP_ENFORCED === 'true' && isAdminRole(user.role)), enforced: s.TWO_STEP_ENFORCED === 'true' };
 }
 
 export async function startTwoStep(user: AuthUser) {

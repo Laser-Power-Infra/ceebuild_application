@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -168,7 +169,7 @@ export function lineData(lines: BomLineDraft[]) {
 
 /** Admin, or a named technical user (users.drawing_editor), may add drawings. */
 export async function canAddDrawings(user: AuthUser) {
-  if (user.role === 'Admin') return true;
+  if (isAdminRole(user.role)) return true;
   const u = await prisma.user.findUnique({ where: { id: user.id }, select: { drawingEditor: true } });
   return !!u?.drawingEditor;
 }
@@ -181,7 +182,7 @@ export async function createDrawing(input: Record<string, unknown>, rawLines: un
   if (!(await canAddDrawings(user))) throw new UserError('Only an Admin or a named technical user can add drawings.');
   const h = drawingHeader(input);
   // Admin-added drawings are approved at once; a technical user's addition waits for an Admin.
-  const isAdmin = user.role === 'Admin';
+  const isAdmin = isAdminRole(user.role);
   const lines = cleanLines(Array.isArray(rawLines) ? (rawLines as Record<string, unknown>[]) : []);
   if (lines.length === 0) throw new UserError('Add the BOM lines of the drawing (at least one).');
   const supersede = input.supersedePrevious !== false && input.supersedePrevious !== 'false';
@@ -261,7 +262,7 @@ export async function updateDrawingField(id: number, field: string, value: strin
     const v = value.trim();
     if (field === 'status') {
       if (v !== 'APPROVED' && v !== 'SUPERSEDED') throw new UserError('Status is Approved or Superseded.');
-      if (user.role !== 'Admin') throw new UserError('Only an Admin can approve or supersede a drawing.');
+      if (!isAdminRole(user.role)) throw new UserError('Only an Admin can approve or supersede a drawing.');
       data.status = v;
     } else if (field === 'approvalDate') {
       if (v && (!/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(Date.parse(v)))) throw new UserError('Enter a date.');

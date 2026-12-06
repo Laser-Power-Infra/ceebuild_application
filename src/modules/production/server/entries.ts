@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { repeatMessage, repeatSince } from '@/lib/dedupe';
 import { Prisma } from '@prisma/client';
@@ -164,7 +165,7 @@ export async function addEntry(orderId: number, i: Record<string, unknown>, user
       const gate = await cuttingGate(orderId);
       if (!gate.ok) {
         const why = String(i.overrideReason ?? '').trim();
-        if (user.role !== 'Admin' || !why) throw new UserError(`${gate.reason} Cutting is held${user.role === 'Admin' ? ' – give an override reason to record it anyway' : ' until production confirms the drawing (or an Admin overrides with a reason)'}.`);
+        if (!isAdminRole(user.role) || !why) throw new UserError(`${gate.reason} Cutting is held${isAdminRole(user.role) ? ' – give an override reason to record it anyway' : ' until production confirms the drawing (or an Admin overrides with a reason)'}.`);
         gateOverride = `${gate.reason} Override: ${why}`.slice(0, 1000);
       }
     }
@@ -194,7 +195,7 @@ export async function addEntry(orderId: number, i: Record<string, unknown>, user
       const stageLabel = STAGES.find((x) => x.key === fp.stage)?.label ?? fp.stage;
       const msg = `FIRST PIECE INSPECTION TO BE ARRANGED: mark ${markNo} on ${machine.code} – the first piece must pass the ${stageLabel} inspection (QA records, F-02 / F-03 / F-04 with this mark${fp.alreadyDone ? '' : '; enter 1 piece first'}) before the rest of the batch is entered.`;
       const why = String(i.firstPieceOverride ?? '').trim();
-      if (user.role !== 'Admin' || !why) throw new UserError(`${msg}${user.role === 'Admin' ? ' Give an override reason to record it anyway.' : ''}`);
+      if (!isAdminRole(user.role) || !why) throw new UserError(`${msg}${isAdminRole(user.role) ? ' Give an override reason to record it anyway.' : ''}`);
       firstPieceOverride = `${msg} Override: ${why}`.slice(0, 1000);
     }
     const row = await tx.productionEntry.create({

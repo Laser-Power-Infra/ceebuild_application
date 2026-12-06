@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -86,7 +87,7 @@ export async function saveLabInstrument(raw: unknown, user: AuthUser) {
   const certValues = cleanMap(i.certValues);
   const check = type && Object.keys(certValues).length ? validateCertificate(type.specFields, specs, certValues) : null;
   const certKey = typeof i.certKey === 'string' && i.certKey.startsWith('qa-records/') ? i.certKey : null;
-  const isAdmin = user.role === 'Admin';
+  const isAdmin = isAdminRole(user.role);
   const data = {
     name,
     instrumentNo,

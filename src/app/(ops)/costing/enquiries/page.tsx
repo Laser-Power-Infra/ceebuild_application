@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import Link from 'next/link';
 import { Badge, card, td, th } from '@/modules/costing/ui/shared';
 import { currentRole } from '@/lib/useCanEdit';
@@ -28,7 +29,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ p
   const [role, ai, pipeline, codes] = await Promise.all([currentRole(), readAiServiceStatus().catch(() => null), enquiryPipeline(filter), lostReasonCodes()]);
   const rows = pipeline.rows.map((r) => r.row);
   const pipeOf = new Map(pipeline.rows.map((r) => [r.id, r]));
-  const isAdmin = role === 'Admin';
+  const isAdmin = isAdminRole(role);
   const open = rows.filter((r) => !r.outcome && !r.ordered && !r.sentOn);
   const late = open.filter((r) => r.daysToDue !== null && r.daysToDue <= 2);
   return (

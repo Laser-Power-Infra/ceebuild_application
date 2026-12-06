@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import { autoPriceDocket } from '@/modules/enquiry/server/autoCost';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
@@ -373,7 +374,7 @@ export async function PUT(req: Request) {
     // C6 (Puja 28-11): a typed price is "manual – not system costed" and needs an Admin's approval.
     if ('price' in data) {
       data.priceSource = String(data.price ?? '').trim() ? 'MANUAL' : null;
-      const self = !!data.priceSource && user.role === 'Admin';
+      const self = !!data.priceSource && isAdminRole(user.role);
       data.priceApprovedBy = self ? user.name : null;
       // A new typed price is reviewed again (an Admin typing it approves it).
       data.priceReview = self ? 'APPROVED' : null;
@@ -381,7 +382,7 @@ export async function PUT(req: Request) {
       data.priceApprovedAt = self ? new Date() : null;
     }
     if (body?.approveManualPrice === true) {
-      if (user.role !== 'Admin') return NextResponse.json({ error: 'Only an Admin can approve a manual price.' }, { status: 403 });
+      if (!isAdminRole(user.role)) return NextResponse.json({ error: 'Only an Admin can approve a manual price.' }, { status: 403 });
       data.priceApprovedBy = user.name;
       data.priceReview = 'APPROVED';
       data.priceApprovedAt = new Date();

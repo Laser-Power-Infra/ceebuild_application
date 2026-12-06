@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import { autoPriceDocket, draftPrices } from '@/modules/enquiry/server/autoCost';
 import { manualPrices } from '@/lib/manualPrice';
 import { NextResponse } from 'next/server';
@@ -334,7 +335,7 @@ export async function PUT(req: Request) {
     }
 
     if ('docketNoQtnNo' in data) {
-      if (user.role !== 'Admin') {
+      if (!isAdminRole(user.role)) {
         return NextResponse.json({ error: 'Forbidden: only Admin can change a docket number' }, { status: 403 });
       }
       const dn = normalizeDocketNo(typeof data.docketNoQtnNo === 'string' ? data.docketNoQtnNo : '');

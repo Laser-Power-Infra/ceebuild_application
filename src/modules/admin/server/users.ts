@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
@@ -55,7 +56,7 @@ async function loadUser(id: number) {
 export async function setUserRole(id: number, role: unknown, actor: AuthUser) {
   if (!isRole(role)) throw new UserError('Choose a valid role.');
   const u = await loadUser(id);
-  if (u.id === actor.id && role !== 'Admin') throw new UserError('You cannot remove your own Admin role.');
+  if (u.id === actor.id && !isAdminRole(role)) throw new UserError('You cannot remove your own Admin role.');
   await prisma.$transaction(async (tx) => {
     await tx.user.update({ where: { id }, data: { role, sessionVersion: { increment: 1 } } });
     await logEdit(tx, actor, 'users', id, 'role', u.role, role);
@@ -212,7 +213,7 @@ export async function closeTask(id: number, actor: AuthUser, cancel = false) {
   const t = await prisma.adminTask.findUnique({ where: { id } });
   if (!t) throw new UserError('Task not found.');
   if (t.status !== 'OPEN') throw new UserError('The task is already closed.');
-  if (actor.role !== 'Admin' && t.assignedToUserId !== actor.id) throw new UserError('Only the assignee or an Admin can close this task.');
+  if (!isAdminRole(actor.role) && t.assignedToUserId !== actor.id) throw new UserError('Only the assignee or an Admin can close this task.');
   const status = cancel ? 'CANCELLED' : 'CLOSED';
   await prisma.$transaction(async (tx) => {
     await tx.adminTask.update({ where: { id }, data: { status, closedAt: new Date(), closedByName: actor.name } });

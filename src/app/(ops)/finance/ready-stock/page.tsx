@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import Link from 'next/link';
 import { pageRequires } from '@/lib/useCanEdit';
 import { computeReadyStock, getTakeover } from '@/modules/finance/server/takeover';
@@ -19,7 +20,7 @@ const rs = (n: number | null | undefined) => (n == null ? '–' : `₹${Math.rou
 
 export default async function Page({ searchParams }: { searchParams: Promise<{ msg?: string; err?: string }> }) {
   const role = await pageRequires('money.view');
-  const edit = role === 'Admin' || role === 'Accounts';
+  const edit = isAdminRole(role) || role === 'Accounts';
   const sp = await searchParams;
   let body: React.ReactNode;
   try {

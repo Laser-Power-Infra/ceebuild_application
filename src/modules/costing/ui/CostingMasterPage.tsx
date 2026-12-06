@@ -1,5 +1,6 @@
 'use client';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { MoreList } from '@/components/MoreList';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { History, Plus, Trash2 } from 'lucide-react';
@@ -42,7 +43,7 @@ interface RateForm {
 const blankMeta = { rateType: '', supplier: '', owner: '', updateFreqDays: '', validTo: '' };
 
 export function CostingMasterPage({ role }: { role: string }) {
-  const isAdmin = role === 'Admin';
+  const isAdmin = isAdminRole(role);
   const [items, setItems] = useState<PurchaseItemRow[]>([]);
   const [rates, setRates] = useState<RateListRow[]>([]);
   const [error, setError] = useState('');

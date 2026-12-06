@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -13,7 +14,7 @@ import { ENTRY_RIGHTS, isEntryRight, type EntryRight } from '@/lib/factory/entry
 
 /** Who may assign duties: Admin, Satya (Production with the Drawing editor tick), or a person responsible for PEOPLE_ACCESS. */
 async function canManage(user: AuthUser): Promise<boolean> {
-  if (user.role === 'Admin') return true;
+  if (isAdminRole(user.role)) return true;
   if (user.role === 'Production') {
     const u = await prisma.user.findUnique({ where: { id: user.id }, select: { drawingEditor: true } });
     if (u?.drawingEditor) return true;
@@ -74,7 +75,7 @@ export async function factoryPeople(user: AuthUser): Promise<{ people: FactoryPe
     people: ps.map((p) => ({ id: p.id, name: p.name, designation: p.designation, mobile: p.mobile, email: p.email, reportsToId: p.reportsToId, login: p.userId ? (U.get(p.userId) ?? null) : null, pending: p.approvalStatus === 'PENDING', duties: duties.get(p.id) ?? null })),
     setUp,
     canManage: await canManage(user),
-    loginsWithoutPerson: users.filter((u) => !linked.has(u.id) && u.role !== 'Admin').map((u) => ({ id: u.id, username: u.username, name: u.name ?? null, role: u.role })),
+    loginsWithoutPerson: users.filter((u) => !linked.has(u.id) && !isAdminRole(u.role)).map((u) => ({ id: u.id, username: u.username, name: u.name ?? null, role: u.role })),
   };
 }
 

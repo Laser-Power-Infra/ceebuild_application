@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import { pageRequires } from '@/lib/useCanEdit';
 import { prisma } from '@/lib/prisma';
 import { card } from '@/modules/costing/ui/shared';
@@ -54,7 +55,7 @@ const BRAND_FIELDS: FieldDef[] = [
 /** Growth settings (Admin): targets, thresholds, integration switches, brand template. Every change in the audit log. */
 export default async function Page() {
   const role = await pageRequires('growth.view');
-  const admin = role === 'Admin';
+  const admin = isAdminRole(role);
   const [row, brand] = await Promise.all([prisma.growthSettings.findUnique({ where: { id: 1 } }), getBrandTemplate()]);
   const init = Object.fromEntries(
     GROWTH_FIELDS.map((f) => {

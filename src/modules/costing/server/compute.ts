@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { freightChangeText, freightChanges } from '@/lib/freight/review';
 import { requestBomCheck } from '@/modules/bomCheck/server/trigger';
@@ -424,7 +425,7 @@ export async function saveCosting(
 ) {
   // Rev 2 §7: discount is Admin only and needs a reason.
   if (opts.discount) {
-    if (user.role !== 'Admin') throw new UserError('Only an Admin can give a discount.');
+    if (!isAdminRole(user.role)) throw new UserError('Only an Admin can give a discount.');
     if (!opts.discount.reason?.trim()) throw new UserError('Give the reason for the discount.');
   }
   await syncBomFinish(bomId, user);
@@ -441,7 +442,7 @@ export async function saveCosting(
     if (r.checks.belowMinVa) throw new UserError(`VA ${r.checks.effectiveVaPct}% is below the minimum ${r.minVaPct}%: blocked.`);
     if (!r.checks.ok) throw new UserError(`Cannot apply: ${r.checks.messages.join(' ')}`);
     if (r.checks.vaNeedsApproval) {
-      if (user.role !== 'Admin') throw new UserError(`VA ${r.checks.effectiveVaPct}% is below the default: an Admin must approve it.`);
+      if (!isAdminRole(user.role)) throw new UserError(`VA ${r.checks.effectiveVaPct}% is below the default: an Admin must approve it.`);
       if (!vaApproval) throw new UserError(`VA ${r.checks.effectiveVaPct}% is below the default: give the reason for the approval.`);
     }
   }

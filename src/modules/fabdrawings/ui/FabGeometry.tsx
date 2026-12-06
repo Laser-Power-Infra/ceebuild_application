@@ -1,5 +1,6 @@
 'use client';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, FileText, History, Pencil, Ruler, Send, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -37,7 +38,7 @@ const fmtDt = (s: string | null) => (s ? new Date(s).toLocaleString('en-IN', { d
 /** Part 2 on a confirmed item BOM: geometry per mark, and the drawing revisions (issue / confirm). */
 export function FabGeometryButtons({ bomId, role, onError }: { bomId: number; role: string; onError: (e: string) => void }) {
   const [open, setOpen] = useState<'geo' | 'sets' | null>(null);
-  const canEdit = role === 'Admin' || role === 'User';
+  const canEdit = isAdminRole(role) || role === 'User';
   return (
     <>
       {canEdit && (
@@ -275,7 +276,7 @@ function DrawingSets({ bomId, role, onClose, onError }: { bomId: number; role: s
   const [sent, setSent] = useState(false);
   const [ticked, setTicked] = useState<Set<number>>(new Set());
   const [remarks, setRemarks] = useState('');
-  const isAdmin = role === 'Admin';
+  const isAdmin = isAdminRole(role);
   const canEdit = isAdmin || role === 'User';
 
   const load = useCallback(async () => {

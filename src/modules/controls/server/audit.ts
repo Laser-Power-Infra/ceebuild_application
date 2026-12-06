@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -237,7 +238,7 @@ export async function listMakerChecker(status = 'PENDING') {
 export async function withdrawChange(id: number, user: AuthUser) {
   const c = await prisma.makerCheckerChange.findUnique({ where: { id } });
   if (!c || c.status !== 'PENDING') throw new UserError('Not pending.');
-  if (c.makerId !== user.id && user.role !== 'Admin') throw new UserError('Only the maker can withdraw it.');
+  if (c.makerId !== user.id && !isAdminRole(user.role)) throw new UserError('Only the maker can withdraw it.');
   await prisma.makerCheckerChange.update({ where: { id }, data: { status: 'WITHDRAWN' } });
   await prisma.editLog.create({ data: { tableName: 'maker_checker_changes', recordId: id, fieldName: 'status', oldValue: 'PENDING', newValue: 'WITHDRAWN', ...auditUser(user) } });
 }

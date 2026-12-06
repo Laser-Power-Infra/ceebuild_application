@@ -1,5 +1,6 @@
 'use client';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { useState } from 'react';
 import { FileDown, Lock, Unlock } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -48,7 +49,7 @@ export function FabReleasesPanel({ orderId, view, role, onChanged }: { orderId: 
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState('');
   if (!fr || !fr.hasCheckpoint) return null;
-  const isAdmin = role === 'Admin';
+  const isAdmin = isAdminRole(role);
   return (
     <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">

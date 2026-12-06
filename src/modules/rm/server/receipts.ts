@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -370,12 +371,12 @@ export async function updateLot(lotId: number, i: Input, user: AuthUser) {
     const remark = str(i.remark, 1000);
     if (wanted === 'AUTO' || wanted === lot.decision) {
       const clear = wanted === 'AUTO' && !!lot.overrideRemark;
-      if (clear && user.role !== 'Admin') throw new UserError('Only an Admin can clear an override.');
+      if (clear && !isAdminRole(user.role)) throw new UserError('Only an Admin can clear an override.');
       await tx.rmReceiptLot.update({ where: { id: lotId }, data: { debitNoteNo, ...(clear ? { overrideRemark: null, overrideByName: null, decision: 'PENDING' } : {}) } });
       if (debitNoteNo !== lot.debitNoteNo) await audit(tx, user, 'rm_receipt_lots', lotId, 'debit_note_no', lot.debitNoteNo, debitNoteNo);
       if (clear) await audit(tx, user, 'rm_receipt_lots', lotId, 'override', `${lot.decision}: ${lot.overrideRemark}`, 'cleared (auto decision)');
     } else {
-      if (user.role !== 'Admin') throw new UserError('Only an Admin can override the lot decision.');
+      if (!isAdminRole(user.role)) throw new UserError('Only an Admin can override the lot decision.');
       if (!(OVERRIDE_DECISIONS as readonly string[]).includes(wanted)) throw new UserError('Choose Accept, Accept – re-planned or Reject.');
       if (!remark) throw new UserError('Give the reason for the override (remark).');
       if (lot.lengthStatus === 'SHORT' && wanted === 'ACCEPTED') throw new UserError('A short lot cannot be accepted as is (no negative tolerance). Use Accept – re-planned (debit note) or Reject.');

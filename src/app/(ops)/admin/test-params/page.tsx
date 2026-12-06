@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import { currentRole } from '@/lib/useCanEdit';
 import { paramMaster } from '@/modules/qa/server/labLots';
 import { addParamRowForm, decideParamRowForm } from '@/app/actions/stores';
@@ -13,7 +14,7 @@ export const dynamic = 'force-dynamic';
  */
 export default async function Page({ searchParams }: { searchParams: Promise<{ msg?: string }> }) {
   const sp = await searchParams;
-  const admin = (await currentRole()) === 'Admin';
+  const admin = isAdminRole(await currentRole());
   const { rows, setUp } = await paramMaster();
   const pend = rows.filter((r) => r.status === 'PENDING').length;
   return (

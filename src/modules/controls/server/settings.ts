@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
@@ -72,7 +73,7 @@ const DATE_FIELDS = ['awayFrom', 'awayTo'] as const;
 
 /** Admin: save the control settings (Puja away, switches, defaults). Every changed field in edit_logs. */
 export async function saveControlSettings(input: Record<string, unknown>, user: AuthUser) {
-  if (user.role !== 'Admin') throw new UserError('Only an Admin can change these settings.');
+  if (!isAdminRole(user.role)) throw new UserError('Only an Admin can change these settings.');
   const before = await loadControlSettings();
   const data: Record<string, unknown> = {};
   for (const k of INT_FIELDS) {
@@ -127,7 +128,7 @@ const MATRIX_TEXT = ['approvalType', 'label', 'approverName', 'approverPhone', '
 
 /** Admin: create (id null) or update an approval-matrix row. Changes in edit_logs. */
 export async function saveMatrixRow(id: number | null, input: Record<string, unknown>, user: AuthUser) {
-  if (user.role !== 'Admin') throw new UserError('Only an Admin can change the approval matrix.');
+  if (!isAdminRole(user.role)) throw new UserError('Only an Admin can change the approval matrix.');
   const data: Record<string, unknown> = {};
   for (const k of MATRIX_TEXT) if (k in input) data[k] = String(input[k] ?? '').trim().slice(0, 300) || null;
   if ('approvalType' in data) {

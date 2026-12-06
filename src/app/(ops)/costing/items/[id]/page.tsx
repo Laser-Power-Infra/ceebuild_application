@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { currentRole } from '@/lib/useCanEdit';
@@ -15,7 +16,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   if (!Number.isInteger(n) || n <= 0) notFound();
   const [it, role] = await Promise.all([bomItemDetail(n), currentRole()]);
   if (!it) notFound();
-  const admin = role === 'Admin';
+  const admin = isAdminRole(role);
   const cur = it.revisions.find((r) => r.id === it.currentRevId) ?? it.revisions[0];
   return (
     <div className="flex flex-col gap-4">

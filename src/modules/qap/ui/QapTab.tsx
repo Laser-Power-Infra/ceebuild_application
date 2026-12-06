@@ -1,5 +1,6 @@
 'use client';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, Download, FilePlus2, Loader2, MessageSquare, RefreshCw, Send } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -74,7 +75,7 @@ function editableJson(r: QapRecord) {
 
 /** Order page "QAP" tab: generate / send / comments / revise / approve, and the H/W checkpoints. */
 export function QapTab({ orderId, role }: { orderId: number; role: string }) {
-  const isAdmin = role === 'Admin';
+  const isAdmin = isAdminRole(role);
   const [view, setView] = useState<OrderQapView | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);

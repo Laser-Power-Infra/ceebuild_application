@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import Link from 'next/link';
 import { currentRole } from '@/lib/useCanEdit';
 import { can } from '@/lib/auth/permissions';
@@ -33,7 +34,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
   const sp = await searchParams;
   const role = await currentRole();
   const edit = can(role, 'receipt.edit');
-  const admin = role === 'Admin';
+  const admin = isAdminRole(role);
   const tab = sp.tab ?? 'entry';
   const vendorId = Number(sp.vendor) || 0;
   const back = `/factory/rm-inward?tab=${tab}${vendorId ? `&vendor=${vendorId}` : ''}${sp.receipt ? `&receipt=${sp.receipt}` : ''}`;

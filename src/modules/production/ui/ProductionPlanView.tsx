@@ -1,5 +1,6 @@
 'use client';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { PartMark } from '@/modules/assembly/ui/PartMark';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Plus, Printer, RefreshCw, Trash2 } from 'lucide-react';
@@ -202,13 +203,13 @@ export function ProductionPlanView({ orderId, role, onChanged }: { orderId: numb
                 <RefreshCw /> {busy ? 'Planning…' : plan.jobs.length ? 'Reserve new material' : 'Generate plan'}
               </Button>
             )}
-            {role === 'Admin' && plan.jobs.length > 0 && (
+            {isAdminRole(role) && plan.jobs.length > 0 && (
               <Button variant="outline" onClick={() => void generate(true)} disabled={busy}>
                 Re-plan (Admin)
               </Button>
             )}
-            {role !== 'Admin' && canEdit && plan.jobs.length > 0 && <RequestApprovalButton type="REPLAN" orderId={orderId} label="Request re-plan" size="default" />}
-            {role !== 'Admin' && canEdit && <SubstitutionRequestButton orderId={orderId} />}
+            {!isAdminRole(role) && canEdit && plan.jobs.length > 0 && <RequestApprovalButton type="REPLAN" orderId={orderId} label="Request re-plan" size="default" />}
+            {!isAdminRole(role) && canEdit && <SubstitutionRequestButton orderId={orderId} />}
           </div>
         }
       >
@@ -349,7 +350,7 @@ export function ProductionPlanView({ orderId, role, onChanged }: { orderId: numb
                           Stock short
                         </Button>
                       )}
-                      {role === 'Admin' && line.holdReason && /review/.test(line.holdReason) && (
+                      {isAdminRole(role) && line.holdReason && /review/.test(line.holdReason) && (
                         <Button
                           size="sm"
                           variant="outline"
@@ -421,7 +422,7 @@ export function ProductionPlanView({ orderId, role, onChanged }: { orderId: numb
                     <td className="px-2 py-1">{n.location ?? '–'}</td>
                     <td className="px-2 py-1">{n.reason}</td>
                     <td className="px-2 py-1">
-                      {canEdit && role !== 'Admin' && (
+                      {canEdit && !isAdminRole(role) && (
                         <RequestApprovalButton type="NOT_TO_BE_CUT" orderId={orderId} label="Request use" payload={{ source: n.source, section: n.section, sectionKey: n.sectionKey, lengthMm: n.lengthMm, nos: n.nos }} />
                       )}
                     </td>

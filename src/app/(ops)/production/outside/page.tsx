@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import { TallyPendingHere } from '@/modules/finance/ui/FlowPending';
 import { currentRole } from '@/lib/useCanEdit';
 import { can } from '@/lib/auth/permissions';
@@ -16,7 +17,7 @@ export default async function Page() {
       <div className="flex flex-col gap-2 px-3 pt-3">
         <TallyPendingHere flows={['jwout']} />
       </div>
-      <OutsideJobPage canEdit={can(role, 'production.edit')} admin={role === 'Admin'} />
+      <OutsideJobPage canEdit={can(role, 'production.edit')} admin={isAdminRole(role)} />
       <section className="m-3 rounded-lg border border-slate-200 bg-white p-3">
         <h2 className="mb-2 text-sm font-bold">Entries done and what the app mapped them to – job work</h2>
         <EntryLog rows={rows} admin={false} />

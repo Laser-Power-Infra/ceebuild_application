@@ -1,5 +1,6 @@
 'use client';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { can } from '@/lib/auth/permissions';
 import { useCallback, useEffect, useState } from 'react';
 import { VendorPicker } from '@/modules/vendor/ui/VendorPicker';
@@ -136,7 +137,7 @@ export function ReceiptTab({ orderId, role, onChanged }: { orderId: number; role
                   {` · mill TC ${r.millTc ? '✓' : '✗'}`}
                   {r.photos ? ` · ${r.photos} photo(s)` : ''}
                 </span>
-                {role === 'Admin' && (
+                {isAdminRole(role) && (
                   <button
                     type="button"
                     aria-label={`Delete receipt ${r.receiptNo}`}
@@ -501,7 +502,7 @@ function AddReceiptModal({ orderId, opts, money, onClose, onSaved }: { orderId: 
 }
 
 function LotDecisionModal({ lot, role, onClose, onSaved }: { lot: ReceiptLotView; role: string; onClose: () => void; onSaved: () => void }) {
-  const isAdmin = role === 'Admin';
+  const isAdmin = isAdminRole(role);
   const [decision, setDecision] = useState<string>(lot.overrideRemark ? lot.decision : 'AUTO');
   const [remark, setRemark] = useState(lot.overrideRemark ?? '');
   const [dn, setDn] = useState(lot.debitNoteNo ?? '');

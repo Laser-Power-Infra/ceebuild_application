@@ -1,5 +1,6 @@
 'use client';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { can } from '@/lib/auth/permissions';
 import { useMemo, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
@@ -42,7 +43,7 @@ export function EntriesTable({ orderId, role, onChanged }: { orderId?: number; r
             }
           : c,
     );
-    if (role === 'Admin') {
+    if (isAdminRole(role)) {
       cols.push({
         key: '_delete',
         label: '',

@@ -1,5 +1,6 @@
 'use client';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { FormError, Modal, fieldCls, labelCls } from '@/components/Modal';
@@ -94,7 +95,7 @@ export function NcrRegister({ orderId, role, lotOptions, onChanged }: { orderId?
                   {canEdit && r.status === 'OPEN' && (
                     <button type="button" className="mr-2 font-semibold text-blue-700 hover:underline" onClick={() => { setError(''); setClosing(r); }}>Close</button>
                   )}
-                  {role === 'Admin' && r.status !== 'VOID' && (
+                  {isAdminRole(role) && r.status !== 'VOID' && (
                     <button
                       type="button"
                       className="text-rose-700 hover:underline"

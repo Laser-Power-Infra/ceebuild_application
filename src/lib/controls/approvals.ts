@@ -65,13 +65,16 @@ const matches = (a: Actor, name: string | null, userId: number | null) => (userI
  * backup of the required tier or of a higher tier (or the away delegate while Puja is away). A tier
  * whose approver has no user linked is decided by an Admin. No tier for the type = Admin only.
  */
+/** Admin or Management (Puja 06-12-2026: Management login has Puja's approval access). */
+const approverRole = (role: string | null | undefined) => String(role ?? '').split('+').map((r) => r.trim()).some((r) => r === 'Admin' || r === 'Management');
+
 export function canDecide(rows: MatrixRow[], type: string, amount: number | null, actor: Actor, away?: { on: boolean; s: AwaySettings }): { ok: boolean; reason: string | null } {
   const need = requiredTier(rows, type, amount);
-  if (!need) return actor.role === 'Admin' ? { ok: true, reason: null } : { ok: false, reason: 'Only an Admin can decide this (no approval-matrix row for the type).' };
+  if (!need) return approverRole(actor.role) ? { ok: true, reason: null } : { ok: false, reason: 'Only Admin / Management can decide this (no approval-matrix row for the type).' };
   const tiers = tiersFor(rows, type).filter((t) => tierLimit(t) >= tierLimit(need));
   for (const t of tiers) {
     if (matches(actor, t.approverName, t.approverUserId) || matches(actor, t.backupName, t.backupUserId)) return { ok: true, reason: null };
-    if (!t.approverUserId && actor.role === 'Admin') return { ok: true, reason: null };
+    if (!t.approverUserId && approverRole(actor.role)) return { ok: true, reason: null };
   }
   if (away?.on && matches(actor, away.s.awayDelegateName, away.s.awayDelegateUserId)) return { ok: true, reason: null };
   const lim = need.valueLimit === null ? 'no limit' : `Rs ${need.valueLimit.toLocaleString('en-IN')}`;

@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import * as XLSX from 'xlsx';
 import { prisma } from '@/lib/prisma';
@@ -390,7 +391,7 @@ export async function decideContractorBill(f: Form, user: AuthUser) {
   if (b.status !== 'PENDING') throw new UserError(`The bill is already ${b.status.toLowerCase()}.`);
   if (decision === 'REJECT' && !reason) throw new UserError('A reason is required to reject.');
   if (decision === 'APPROVE' && b.blocked) {
-    if (user.role !== 'Admin') throw new UserError(`Blocked: ${b.problems.join('; ')}.`);
+    if (!isAdminRole(user.role)) throw new UserError(`Blocked: ${b.problems.join('; ')}.`);
     if (!reason) throw new UserError(`Blocked: ${b.problems.join('; ')}. Admin override needs a reason.`);
   }
   const data = { status: decision === 'APPROVE' ? 'APPROVED' : 'REJECTED', decidedByName: user.name, decidedAt: new Date(), overrideReason: decision === 'APPROVE' && b.blocked ? reason : null, remarks: decision === 'REJECT' ? reason : undefined };

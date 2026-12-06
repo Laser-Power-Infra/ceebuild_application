@@ -46,7 +46,7 @@ export default async function Page() {
   const stageBy = new Map((cp?.board ?? []).map((b) => [b.orderId, b.stage]));
   return (
     <Screen>
-      <PageHead eyebrow="Management review · Admin only" title={`${dayDate(today)} · month to date`} action={<Primary href="/management/mis" icon="review">Monthly MIS</Primary>} />
+      <PageHead eyebrow="Management review · Admin / Management" title={`${dayDate(today)} · month to date`} action={<Primary href="/management/mis" icon="review">Monthly MIS</Primary>} />
       <p className="small muted" style={{ marginTop: -6 }}>Each figure comes from one source (Tally or the app). A missing source shows "–" with the reason, never a guess.</p>
       <div className="grid tiles" id="mgmt-strip">
         {strip.map((t) => (

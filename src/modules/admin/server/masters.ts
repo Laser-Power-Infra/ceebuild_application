@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
@@ -131,7 +132,7 @@ export async function savePerson(input: unknown, user: AuthUser) {
   if (!name) throw new UserError('Give the name.');
   const data = personData(o, name);
   if (id && (data.reportsToId === id || data.backupPersonId === id)) throw new UserError('A person cannot report to or back up himself.');
-  const isAdmin = user.role === 'Admin';
+  const isAdmin = isAdminRole(user.role);
   return prisma.$transaction(async (tx) => {
     if (id) {
       const before = await tx.person.findUnique({ where: { id } });
@@ -164,7 +165,7 @@ export async function savePerson(input: unknown, user: AuthUser) {
 
 /** Admin (Puja): approve or reject a new person / the held role changes. */
 export async function approvePersonChanges(id: number, approve: boolean, user: AuthUser) {
-  if (user.role !== 'Admin') throw new UserError('Only an Admin (Puja) approves people / role changes.');
+  if (!isAdminRole(user.role)) throw new UserError('Only an Admin (Puja) approves people / role changes.');
   await prisma.$transaction(async (tx) => {
     const p = await tx.person.findUnique({ where: { id } });
     if (!p || p.deletedAt) throw new UserError('Not found.');

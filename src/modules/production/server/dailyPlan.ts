@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { repeatMessage, repeatSince } from '@/lib/dedupe';
 import { Prisma } from '@prisma/client';
@@ -1068,7 +1069,7 @@ async function bookOnLine(tx: Tx, user: AuthUser, a: BookIn) {
     const fp = await firstPieceState(tx, l.orderId, upper(l.markNo), operation, m);
     if (fp.applies && !firstPieceGate({ operation, alreadyDone: before, pieces: qty, passed: fp.passed }).ok) {
       const msg = `FIRST PIECE INSPECTION TO BE ARRANGED: ${l.markNo} – enter 1 piece, get it passed (order → QA records, stage inspection with this mark), then the rest.`;
-      if (user.role !== 'Admin' || !remark) throw new UserError(`${msg}${user.role === 'Admin' ? ' Admin: type the override reason in the remark and save again.' : ''}`);
+      if (!isAdminRole(user.role) || !remark) throw new UserError(`${msg}${isAdminRole(user.role) ? ' Admin: type the override reason in the remark and save again.' : ''}`);
       firstPieceNote = `${msg} Override: ${remark}`.slice(0, 1000);
     }
   }

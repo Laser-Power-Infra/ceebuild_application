@@ -1,5 +1,6 @@
 'use client';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -48,7 +49,7 @@ const FIELDS: [keyof VendorDetail, string][] = [
 
 /** Vendor detail / edit (Admin); others read-only, rates only with money.view. */
 export function VendorDetailPage({ role, id }: { role: string; id: number | null }) {
-  const isAdmin = role === 'Admin';
+  const isAdmin = isAdminRole(role);
   const router = useRouter();
   const [v, setV] = useState<Partial<VendorDetail> | null>(id === null ? { vendorTypes: ['RM_SUPPLIER'], vendorStatus: 'ACTIVE', aliases: [], rateContracts: [], notices: [] } : null);
   const [error, setError] = useState('');

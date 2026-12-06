@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import Link from 'next/link';
 import { currentRole } from '@/lib/useCanEdit';
 import { clientReportSettings } from '@/modules/orders/server/clientReport';
@@ -10,7 +11,7 @@ export const dynamic = 'force-dynamic';
 /** Weekly client execution report – per order: on / off, client contacts, approve the first mail (Admin). */
 export default async function Page({ searchParams }: { searchParams: Promise<{ msg?: string }> }) {
   const sp = await searchParams;
-  const admin = (await currentRole()) === 'Admin';
+  const admin = isAdminRole(await currentRole());
   const { rows, setUp } = await clientReportSettings();
   const fld = 'h-8 rounded border border-slate-300 bg-white px-1 text-xs';
   return (

@@ -1,5 +1,6 @@
 'use server';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { read, write, toId, UserError } from '@/lib/actionResult';
 import { archiveFile } from '@/lib/s3';
 import { rolesWith } from '@/lib/auth/permissions';
@@ -71,7 +72,7 @@ export async function proposeCapacityBandAction(input: unknown) {
   return write(async (u) => {
     const r = await proposeCapacityBand(input, u);
     // Puja (Admin) is the approver: her own proposal is approved at once, still through the request.
-    if (u.role === 'Admin') await decideApprovalRequest(r.requestId, true, 'Entered by Admin', u);
+    if (isAdminRole(u.role)) await decideApprovalRequest(r.requestId, true, 'Entered by Admin', u);
     return r;
   }, shop);
 }

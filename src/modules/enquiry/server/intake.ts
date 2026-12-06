@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { allItemsDate, stepDays, type Step, type StepDates } from '@/lib/enquiry/tracker';
 import { probeLimit } from '@/lib/ai/budget';
@@ -559,7 +560,7 @@ export interface LostDetail {
 }
 
 export async function setEnquiryOutcome(intakeId: number, outcome: string | null, note: string | null, user: Actor, detail: LostDetail = {}) {
-  if (user.role !== 'Admin') throw new UserError('Only an Admin can close or reopen an enquiry.');
+  if (!isAdminRole(user.role)) throw new UserError('Only an Admin can close or reopen an enquiry.');
   const r = await prisma.enquiryIntake.findUnique({ where: { id: intakeId } });
   if (!r) throw new UserError('Enquiry not found.');
   const o = outcome && (OUTCOMES as readonly string[]).includes(outcome) ? outcome : null;
@@ -589,7 +590,7 @@ export async function setEnquiryOutcome(intakeId: number, outcome: string | null
 
 /** Admin approves a BACKLOG enquiry: it gets its docket (Quotation No.) and draft prices. */
 export async function approveBacklog(intakeId: number, user: Actor) {
-  if (user.role !== 'Admin') throw new UserError('Only an Admin can give an enquiry its docket number.');
+  if (!isAdminRole(user.role)) throw new UserError('Only an Admin can give an enquiry its docket number.');
   const r = await prisma.enquiryIntake.findUnique({ where: { id: intakeId } });
   // ORDER_REQUEST: a mail read as a request on an open order; if it really is a new enquiry, the Admin makes the docket.
   if (!r || (r.status !== 'BACKLOG' && r.status !== 'ORDER_REQUEST')) throw new UserError('Only a backlog enquiry can be approved.');

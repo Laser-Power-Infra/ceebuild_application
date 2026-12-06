@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import { TallyPendingHere } from '@/modules/finance/ui/FlowPending';
 import Link from 'next/link';
 import { currentRole } from '@/lib/useCanEdit';
@@ -56,7 +57,7 @@ export default async function Page() {
         <PageHead
           eyebrow={tr(lang, 'Order', 'ऑर्डर')}
           title={`${tr(lang, 'Live pending orders', 'चालू बाकी ऑर्डर')} · ${open.length}`}
-          action={role === 'Admin' || role === 'User' ? <Primary href="/orders/new" icon="order">New order</Primary> : undefined}
+          action={isAdminRole(role) || role === 'User' ? <Primary href="/orders/new" icon="order">New order</Primary> : undefined}
         />
         <div className="grid" id="order-list" style={{ gridTemplateColumns: 'repeat(auto-fill,minmax(300px,1fr))' }}>
           {open.length ? open.map((o) => <OrderCard key={o.id} o={o} lang={lang} />) : <Empty icon="order" title="No live pending orders." text="When a PO mail arrives the app reads it and the order opens here." />}

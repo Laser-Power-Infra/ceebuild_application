@@ -1,5 +1,6 @@
 'use client';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { useMemo, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { ServerTable, Kpi, fmtNum } from '@/components/ServerTable';
@@ -56,7 +57,7 @@ export function LegacyPage({
   rules: RuleSummaryRow[];
   masters: { items: Record<string, number>; parties: number; aliases: number; machines: Record<string, number>; sections: { rawMaterial: boolean; locked: boolean; n: number }[] };
 }) {
-  const isAdmin = role === 'Admin';
+  const isAdmin = isAdminRole(role);
   const [tab, setTab] = useState<Tab>('counts');
   const [reload, setReload] = useState(0);
   const [error, setError] = useState('');

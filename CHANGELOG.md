@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 06-12-2026 – Management login = all Admin rights (Puja); Management menu
+- A Management login now holds every Admin right (approvals, overrides, masters, settings, users) – `isAdminRole` / `hasAnyRole` / `can()` treat Management as Admin; 230 direct "role is Admin" checks in 141 files now read "Admin or Management"; approval queue and approval-matrix decisions likewise; "notify all admins" mails also reach Management logins. Minmoy stays the only Admin login; Puja's login moves to Management on Admin → Users (not done by the app).
+- Management left panel: Management tab first (Home, Control Tower, Pending orders, Approval queue, MIS, Management review, EBITDA / stock / order profit, Profitability, Masters & rules), then every other section with its own pages (Purchase, Accounts, Sales & Execution, Production); every link once (checked – no duplicate links; "Management Review" finance page renamed "EBITDA, stock & order profit" so it is not confused with the Management review screen).
+- Tests: tests/managementRights.test.ts.
+
 ## 06-12-2026 – Accounts = Tally entries and their gaps; tax portals, bank, checks, LC / BG triggers; login at top right
 - Accounts menu now has one screen, **Tally entries & gaps** (`/accounts/tally`; Accounts login lands here). Other accounts pages are off the menu but still open by URL.
 - **1 · Tally entries by type:** one tile per Tally report (entries, from → to) with a summary under it (this month / last month / total: entries, ₹, MT; latest as-on for snapshots; top 3 parties) and its gap from execution both ways (sales orders, POs, GRN, job work out / bills, delivery notes, e-way, invoices, receipts via the Tally ↔ app check; stock by section; purchases via Reconciliation). A tile opens its gap list.

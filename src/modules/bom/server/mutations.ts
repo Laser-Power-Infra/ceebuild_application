@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -298,7 +299,7 @@ export async function confirmBom(uploadId: number, note: string, user: AuthUser)
       WHERE upload_id = ${uploadId} AND (flag_mark_length OR flag_blank_qty OR flag_kgm OR flag_fractional_sets OR flag_section)`);
     const overrideNote = note.trim().slice(0, 1000);
     if (flagged > 0) {
-      if (user.role !== 'Admin') throw new UserError(`${flagged} row(s) still have issues. Fix them, or ask an Admin to override.`);
+      if (!isAdminRole(user.role)) throw new UserError(`${flagged} row(s) still have issues. Fix them, or ask an Admin to override.`);
       if (!overrideNote) throw new UserError(`${flagged} row(s) still have issues. Add a note explaining the override.`);
     }
     await tx.bomUpload.update({
@@ -326,7 +327,7 @@ export async function reopenBom(uploadId: number, user: AuthUser) {
     const upload = await tx.bomUpload.findUnique({ where: { id: uploadId } });
     if (!upload) throw new UserError('BOM not found.');
     if (upload.status !== 'CORRECT') throw new UserError('This BOM is not marked correct.');
-    if (upload.overrideNote && user.role !== 'Admin') {
+    if (upload.overrideNote && !isAdminRole(user.role)) {
       throw new UserError('An Admin approved this BOM with an override. Only an Admin can reopen it.');
     }
     await tx.bomUpload.update({ where: { id: uploadId }, data: { status: 'DRAFT', confirmedById: null, confirmedByName: null, confirmedAt: null, overrideNote: null } });

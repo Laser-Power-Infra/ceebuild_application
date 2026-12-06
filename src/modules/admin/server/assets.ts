@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -318,7 +319,7 @@ export async function decideCapex(id: number, slot: 1 | 2, approve: boolean, rem
   const s = await getSettings();
   const email = await userEmail(user.id);
   const list = emailList(slot === 1 ? s.CAPEX_APPROVER1_EMAIL : s.CAPEX_APPROVER2_EMAIL);
-  const onBehalf = slot === 2 && list.length === 0 && user.role === 'Admin';
+  const onBehalf = slot === 2 && list.length === 0 && isAdminRole(user.role);
   if (!list.includes(email) && !onBehalf) throw new UserError(slot === 1 ? 'Only Puja can give approval 1.' : 'Only Deepakji can give approval 2.');
   const p = await prisma.capexProposal.findUnique({ where: { id } });
   if (!p || p.status !== 'PENDING') throw new UserError('Only a submitted (pending) proposal can be decided.');

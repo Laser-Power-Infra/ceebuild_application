@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
@@ -12,7 +13,7 @@ import { splitLines } from '@/lib/tmpl/rules';
  * as APPROVED with "line-wise" in its result. Admin only.
  */
 export async function approveAllocationLines(requestId: number, pickedRaw: unknown[], remarkRaw: unknown, admin: AuthUser) {
-  if (admin.role !== 'Admin') throw new UserError('Only Puja (Admin) approves stock allocations.');
+  if (!isAdminRole(admin.role)) throw new UserError('Only Puja (Admin) approves stock allocations.');
   const remark = String(remarkRaw ?? '').trim().slice(0, 500);
   const picked = pickedRaw.map(Number).filter((n) => Number.isInteger(n) && n > 0);
   const claimed = await prisma.approvalRequest.updateMany({ where: { id: requestId, status: 'PENDING', type: 'STOCK_ALLOCATION' }, data: { status: 'APPLYING', decidedById: admin.id, decidedByName: admin.name, decidedAt: new Date(), remark: remark || null } });

@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
@@ -19,7 +20,7 @@ const isMonth = (m: string) => /^\d{4}-(0[1-9]|1[0-2])$/.test(m);
 
 export async function generateMis(month: string, user: Actor | null) {
   if (!isMonth(month)) throw new UserError('Month as yyyy-mm.');
-  if (user && user.role !== 'Admin') throw new UserError('Only an Admin can generate the MIS.');
+  if (user && !isAdminRole(user.role)) throw new UserError('Only an Admin can generate the MIS.');
   const cur = await prisma.misSnapshot.findUnique({ where: { month } });
   if (cur?.status === 'LOCKED') throw new UserError(`MIS ${month} is locked – it is a snapshot and is not regenerated.`);
   const data = await buildManagement(month);
@@ -34,7 +35,7 @@ export async function generateMis(month: string, user: Actor | null) {
 }
 
 export async function saveCommentary(month: string, text: string, user: Actor) {
-  if (user.role !== 'Admin') throw new UserError('Only Puja (Admin) edits the MIS commentary.');
+  if (!isAdminRole(user.role)) throw new UserError('Only Puja (Admin) edits the MIS commentary.');
   const cur = await prisma.misSnapshot.findUnique({ where: { month } });
   if (!cur) throw new UserError('Generate the MIS first.');
   if (cur.commentaryStatus === 'APPROVED') throw new UserError('Commentary is approved – reopen it first.');
@@ -45,7 +46,7 @@ export async function saveCommentary(month: string, text: string, user: Actor) {
 }
 
 export async function setCommentaryApproval(month: string, approve: boolean, user: Actor) {
-  if (user.role !== 'Admin') throw new UserError('Only Puja (Admin) approves the MIS commentary.');
+  if (!isAdminRole(user.role)) throw new UserError('Only Puja (Admin) approves the MIS commentary.');
   const cur = await prisma.misSnapshot.findUnique({ where: { month } });
   if (!cur) throw new UserError('Generate the MIS first.');
   if (approve && !cur.commentary?.trim()) throw new UserError('Write the commentary before approving (the placeholder cannot be approved).');
@@ -57,7 +58,7 @@ export async function setCommentaryApproval(month: string, approve: boolean, use
 
 /** Lock the month: figures frozen; the PDF is stored in S3 (when configured). */
 export async function lockMis(month: string, user: Actor | null) {
-  if (user && user.role !== 'Admin') throw new UserError('Only an Admin can lock the MIS.');
+  if (user && !isAdminRole(user.role)) throw new UserError('Only an Admin can lock the MIS.');
   const cur = await prisma.misSnapshot.findUnique({ where: { month } });
   if (!cur) throw new UserError('Generate the MIS first.');
   if (cur.status === 'LOCKED') return { month, pdfKey: cur.pdfKey };

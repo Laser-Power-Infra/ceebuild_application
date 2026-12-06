@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -85,7 +86,7 @@ export async function addZincSlab(i: Record<string, unknown>, user: AuthUser): P
 
 /** Admin: approve (who / when; previous approved slab of the same range ends the day before) or reject (remark). */
 export async function decideZincSlab(id: number, approve: boolean, remarkIn: unknown, user: AuthUser): Promise<string> {
-  if (user.role !== 'Admin') throw new UserError('Only an Admin can approve or reject a zinc norm.');
+  if (!isAdminRole(user.role)) throw new UserError('Only an Admin can approve or reject a zinc norm.');
   const { slabs, setUp } = await zincSlabs();
   if (!setUp) throw new UserError('The galvaniser-wise zinc norm is not set up on the server yet.');
   const s = slabs.find((x) => x.id === id);

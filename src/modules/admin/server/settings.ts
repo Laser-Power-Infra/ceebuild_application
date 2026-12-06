@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
@@ -54,7 +55,7 @@ export async function userEmail(userId: number): Promise<string> {
 }
 
 export async function isVaultOwner(user: { id: number; role: string } | null): Promise<boolean> {
-  if (!user || user.role !== 'Admin') return false;
+  if (!user || !isAdminRole(user.role)) return false;
   const [s, email] = await Promise.all([getSettings(), userEmail(user.id)]);
   return !!email && emailList(s.VAULT_OWNER_EMAILS).includes(email);
 }

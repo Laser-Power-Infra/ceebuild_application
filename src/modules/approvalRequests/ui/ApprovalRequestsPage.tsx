@@ -1,5 +1,6 @@
 'use client';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { FormError, fieldCls } from '@/components/Modal';
@@ -13,7 +14,7 @@ const dt = (s: string | null) => (s ? new Date(s).toLocaleString('en-IN', { date
 
 /** Approvals that stay with Admin; Production (Satya) requests them. Admin approves = the change is applied. */
 export function ApprovalRequestsPage({ role }: { role: string }) {
-  const isAdmin = role === 'Admin';
+  const isAdmin = isAdminRole(role);
   const [status, setStatus] = useState('PENDING');
   const [rows, setRows] = useState<ApprovalRequestView[] | null>(null);
   const [error, setError] = useState('');

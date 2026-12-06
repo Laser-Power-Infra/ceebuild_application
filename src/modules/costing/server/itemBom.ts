@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -639,7 +640,7 @@ export async function reopenItemBom(bomId: number, user: AuthUser) {
     const bom = await lockBom(tx, bomId);
     if (bom.status !== 'CONFIRMED') throw new UserError('This BOM is not confirmed.');
     const ordered = await tx.bomUpload.count({ where: { source: 'QUOTATION', columnMap: { path: ['itemBomIds'], array_contains: [bomId] } } });
-    if (ordered > 0 && user.role !== 'Admin') throw new UserError('This BOM was copied into an order. Only an Admin can reopen it.');
+    if (ordered > 0 && !isAdminRole(user.role)) throw new UserError('This BOM was copied into an order. Only an Admin can reopen it.');
     await tx.itemBom.update({ where: { id: bomId }, data: { status: 'DRAFT', confirmedByName: null, confirmedAt: null } });
     await tx.editLog.create({ data: { tableName: 'item_boms', recordId: bomId, fieldName: 'status', oldValue: 'CONFIRMED', newValue: 'DRAFT (reopened)', ...auditUser(user) } });
     return { id: bomId };

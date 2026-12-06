@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import { pageRequires } from '@/lib/useCanEdit';
 import { CompanyPage } from '@/modules/admin/ui/MasterPages';
 import { TakeoverCard } from '@/modules/finance/ui/TakeoverCard';
@@ -10,8 +11,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
   const sp = await searchParams;
   return (
     <>
-      <CompanyPage canEdit={role === 'Admin'} />
-      <TakeoverCard canEdit={role === 'Admin'} msg={sp.msg} err={sp.err} />
+      <CompanyPage canEdit={isAdminRole(role)} />
+      <TakeoverCard canEdit={isAdminRole(role)} msg={sp.msg} err={sp.err} />
     </>
   );
 }

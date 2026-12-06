@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import { notFound } from 'next/navigation';
 import { prisma } from '@/lib/prisma';
 import { offerHsn } from '@/lib/po/hsn';
@@ -70,11 +71,11 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           <div className="sm:col-span-2">Subject: {r.subject ?? '–'}</div>
         </div>
       </section>
-      {(staItems.length > 0 || r.outcome === 'REGRET' || role === 'Admin') && (
+      {(staItems.length > 0 || r.outcome === 'REGRET' || isAdminRole(role)) && (
         <section className={`${card} text-[13px]`}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-slate-900">Subject to approval / regret</h2>
-            {role === 'Admin' ? <RegretAction id={n} outcome={r.outcome} suggest={regretSuggest} /> : r.outcome === 'REGRET' ? <RegretAction id={n} outcome="REGRET" suggest="" /> : null}
+            {isAdminRole(role) ? <RegretAction id={n} outcome={r.outcome} suggest={regretSuggest} /> : r.outcome === 'REGRET' ? <RegretAction id={n} outcome="REGRET" suggest="" /> : null}
           </div>
           {staItems.length > 0 ? (
             <p className="mt-1 text-slate-800">

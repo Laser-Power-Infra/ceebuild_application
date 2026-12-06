@@ -1,5 +1,6 @@
 'use client';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { useState } from 'react';
 import { Save } from 'lucide-react';
 import { FormError, fieldCls, labelCls } from '@/components/Modal';
@@ -11,7 +12,7 @@ type NumKey = 'factoryLeadMinDays' | 'factoryLeadMaxDays' | 'snapshotStaleDays' 
 
 /** Admin form: factory lead for the projected inspection readiness + completion history (GAPS_m14 WP1 / WP5). */
 export function CompletionSettingsForm({ initial, role }: { initial: CompletionSettingsView; role: string }) {
-  const isAdmin = role === 'Admin';
+  const isAdmin = isAdminRole(role);
   const [values, setValues] = useState(initial);
   const [d, setD] = useState<Record<NumKey, string>>({
     factoryLeadMinDays: String(initial.factoryLeadMinDays),

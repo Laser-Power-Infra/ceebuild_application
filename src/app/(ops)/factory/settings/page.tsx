@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import { currentRole } from '@/lib/useCanEdit';
 import { FactorySettingsPage } from '@/modules/factory/ui/FactorySettingsPage';
 import { TmplSettingsCard } from '@/modules/tmpl/ui/TmplSettingsCard';
@@ -11,7 +12,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
   return (
     <>
       <FactorySettingsPage role={role} />
-      {role === 'Admin' && (
+      {isAdminRole(role) && (
         <div className="p-4">
           <TmplSettingsCard msg={sp.msg} />
         </div>

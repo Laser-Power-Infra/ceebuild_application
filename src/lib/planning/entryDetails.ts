@@ -1,5 +1,6 @@
 // Production Entry details, split confirmation, "Other / Manual – to be mapped" and Satya's card
 // validation (Puja build guide 01-12-2026, messages 1-4). Pure rules, tested in tests/entryDetails.test.ts.
+import { isAdminRole } from '@/lib/auth/session';
 
 import { normMarkNo, type EntrySource } from './dailyEntry';
 
@@ -188,9 +189,9 @@ export function validationGate(cards: { cardNo: string; validatedAt: Date | stri
   const pending = cards.filter((c) => !c.validatedAt).map((c) => c.cardNo);
   if (!pending.length) return { error: null, override: false, pending };
   const why = String(reason ?? '').trim();
-  if (role === 'Admin' && why.length >= 3) return { error: null, override: true, pending };
+  if (isAdminRole(role) && why.length >= 3) return { error: null, override: true, pending };
   return {
-    error: `Not validated by Satya: ${pending.slice(0, 8).join(', ')}${pending.length > 8 ? ' …' : ''}. Production validates each card before release${role === 'Admin' ? ', or release with an override reason' : ''}.`,
+    error: `Not validated by Satya: ${pending.slice(0, 8).join(', ')}${pending.length > 8 ? ' …' : ''}. Production validates each card before release${isAdminRole(role) ? ', or release with an override reason' : ''}.`,
     override: false,
     pending,
   };

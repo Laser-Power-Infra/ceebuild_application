@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
@@ -122,7 +123,7 @@ export async function runCheckNow(docketId: number, user: AuthUser) {
  * (offer blocked until the BOM is corrected and passes). Admin only; who / when / remarks logged.
  */
 export async function decideBomCheck(runId: number, decision: 'APPROVE' | 'SEND_BACK', remarks: string, user: AuthUser) {
-  if (user.role !== 'Admin') throw new UserError('Only an Admin (Puja) can decide a BOM check.');
+  if (!isAdminRole(user.role)) throw new UserError('Only an Admin (Puja) can decide a BOM check.');
   const rem = remarks.trim().slice(0, 1000);
   if (decision === 'SEND_BACK' && !rem) throw new UserError('Give the remarks for sending the BOM back.');
   const fp = await (async () => {

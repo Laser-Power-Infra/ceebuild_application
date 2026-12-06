@@ -45,12 +45,12 @@ async function run(f: FormData, fallback: string, roles: Role[], fn: (user: Auth
 // ---------------------------------------------------------------- approval queue
 
 export async function decideQueueAction(f: FormData) {
-  await run(f, '/approvals', OFFICE, async (u) => decideQueueItem(str(f, 'key'), str(f, 'decision') === 'APPROVE', str(f, 'remark'), u));
+  await run(f, '/approvals', [...OFFICE, 'Management'], async (u) => decideQueueItem(str(f, 'key'), str(f, 'decision') === 'APPROVE', str(f, 'remark'), u));
 }
 
 /** Send the one-tap approve / return link to the routed approver on WhatsApp (link shown if it cannot be sent). */
 export async function makeLinkAction(f: FormData) {
-  await run(f, '/approvals', ADMIN, async (u) => sendApprovalLink(str(f, 'key'), u));
+  await run(f, '/approvals', [...ADMIN, 'Management'], async (u) => sendApprovalLink(str(f, 'key'), u));
 }
 
 /** WhatsApp link page (no login): the token is the authority for this one item. */

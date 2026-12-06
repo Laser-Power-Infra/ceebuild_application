@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import Link from 'next/link';
 import { can } from '@/lib/auth/permissions';
 import { pageRequires } from '@/lib/useCanEdit';
@@ -58,7 +59,7 @@ export default async function Page() {
   const user = await getSessionUser().catch(() => null);
   const { lang, role: hubRole } = await hubContext(user);
   const money = can(role, 'money.view');
-  const admin = role === 'Admin';
+  const admin = isAdminRole(role);
   const data = await cockpitData({ money, admin });
   const today = data.today;
   const office = hubRole === 'office';

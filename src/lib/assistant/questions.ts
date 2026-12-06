@@ -6,6 +6,7 @@
  * query (src/modules/assistant/server/guided.ts). AI mode reuses exactly the same queries as Claude tools,
  * so the model never writes SQL and never sees more than the user's department / role may see.
  */
+import { isAdminRole } from '@/lib/auth/session';
 import { can } from '@/lib/auth/permissions';
 
 export const DEPTS = ['PRODUCTION', 'ACCOUNTS', 'PURCHASE', 'OFFICE', 'ADMIN'] as const;
@@ -26,13 +27,13 @@ export const isDept = (v: unknown): v is Dept => typeof v === 'string' && (DEPTS
 export function deptFor(role: string | null | undefined, profileDept?: string | null): Dept {
   if (role === 'Production') return 'PRODUCTION';
   if (isDept(profileDept)) return profileDept;
-  return role === 'Admin' ? 'ADMIN' : 'OFFICE';
+  return isAdminRole(role) ? 'ADMIN' : 'OFFICE';
 }
 
 /** AI mode: Admin users, or a user Admin switched on by name (no rebuild). Never guests. */
 export function aiAllowed(role: string | null | undefined, profileAiEnabled?: boolean | null): boolean {
   if (!role || role === 'Guest') return false;
-  return role === 'Admin' || profileAiEnabled === true;
+  return isAdminRole(role) || profileAiEnabled === true;
 }
 
 /** Kind of screen element an "Ask about this" selection is about. */

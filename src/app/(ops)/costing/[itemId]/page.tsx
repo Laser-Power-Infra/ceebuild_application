@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import { notFound } from 'next/navigation';
 import { currentRole } from '@/lib/useCanEdit';
 import { getSessionUser } from '@/lib/auth/server';
@@ -15,7 +16,7 @@ export default async function Page({ params }: { params: Promise<{ itemId: strin
   // Plain section supply (Puja 02-12-2026): opening the BOM of e.g. "GI Flat 65X12 mm" per m makes its BOM,
   // runs the BOM check and costs it automatically – no "Create BOM" click needed. A fabricated item that was
   // made before (same product, e.g. CEE-000542 DTR fencing = CEE-000538) copies that BOM (Puja 03-12-2026).
-  if (role === 'Admin' || role === 'User') {
+  if (isAdminRole(role) || role === 'User') {
     const user = await getSessionUser();
     if (user) await autoItemBom(n, user);
   }

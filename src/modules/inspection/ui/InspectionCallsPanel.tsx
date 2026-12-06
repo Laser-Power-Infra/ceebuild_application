@@ -1,5 +1,6 @@
 'use client';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { PartMark } from '@/modules/assembly/ui/PartMark';
 import { can } from '@/lib/auth/permissions';
 
@@ -50,7 +51,7 @@ const td = 'border-b border-slate-100 px-2 py-1 text-xs text-slate-800';
 /** Inspection calls of one order (Inspection / MC tab, above the MC register). */
 export function InspectionCallsPanel({ orderId, role, onChanged }: { orderId: number; role: string; onChanged?: () => void }) {
   const canEdit = can(role, 'inspectionCall.raise');
-  const isAdmin = role === 'Admin';
+  const isAdmin = isAdminRole(role);
   const [view, setView] = useState<OrderInspectionView | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');

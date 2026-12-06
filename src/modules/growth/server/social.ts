@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
@@ -85,7 +86,7 @@ export async function movePost(id: number, to: PostStatus, note: string, user: A
   const cur = await prisma.socialPost.findUnique({ where: { id } });
   if (!cur || cur.deletedAt) throw new UserError('Post not found.');
   if (!canMove(cur.status, to)) throw new UserError(`A ${cur.status} post cannot move to ${to}.`);
-  if ((to === 'APPROVED' || to === 'REJECTED') && user.role !== 'Admin') throw new UserError('Only Puja (Admin) approves posts.');
+  if ((to === 'APPROVED' || to === 'REJECTED') && !isAdminRole(user.role)) throw new UserError('Only Puja (Admin) approves posts.');
   if (to === 'REJECTED' && !note.trim()) throw new UserError('Give the reason for rejecting.');
   if (to === 'APPROVED') {
     const issues = await runCheck(cur.platform as Platform, cur.body);
@@ -205,7 +206,7 @@ export async function createPosterRequest(input: { purpose?: unknown; brief?: un
  * set and the monthly cap allows it. The cost is reserved in ai_spend_ledger before the call.
  */
 export async function runPosterRequest(id: number, user: AuthUser) {
-  if (user.role !== 'Admin') throw new UserError('Only an Admin can send a poster request (paid API).');
+  if (!isAdminRole(user.role)) throw new UserError('Only an Admin can send a poster request (paid API).');
   const r = await prisma.posterRequest.findUnique({ where: { id } });
   if (!r || r.deletedAt) throw new UserError('Poster request not found.');
   if (r.status !== 'BUILT' && r.status !== 'BLOCKED' && r.status !== 'FAILED') throw new UserError(`Request is ${r.status}.`);
@@ -363,7 +364,7 @@ async function runClaudePoster(
 
 /** Puja picks one of the 2–3 options and approves it. */
 export async function approvePoster(id: number, chosen: number, user: AuthUser) {
-  if (user.role !== 'Admin') throw new UserError('Only Puja (Admin) approves posters.');
+  if (!isAdminRole(user.role)) throw new UserError('Only Puja (Admin) approves posters.');
   const r = await prisma.posterRequest.findUnique({ where: { id } });
   if (!r || r.status !== 'DONE') throw new UserError('Only a finished poster request can be approved.');
   const keys = (r.imageKeys as string[]) ?? [];

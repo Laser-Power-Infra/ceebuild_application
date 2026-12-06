@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import { hasAnyRole } from '@/lib/auth/session';
 // Three-way match (PO <-> GRN <-> bill), maker-checker for the payment plan, bank reconciliation matching,
 // budget variance and group (inter-company) price check. Pure; tolerances come from acc_settings.
@@ -53,7 +54,7 @@ export function planCan(action: 'edit' | 'submit' | 'approve' | 'reopen' | 'mark
       if (!editor) return 'Your account cannot change the payment plan.';
       return plan.status === 'DRAFT' || plan.status === 'REJECTED' ? null : `The plan is ${plan.status.toLowerCase()} – reopen it first.`;
     case 'approve':
-      if (user.role !== 'Admin') return 'Only Puja (Admin) approves the payment plan.';
+      if (!isAdminRole(user.role)) return 'Only Puja (Admin) approves the payment plan.';
       if (plan.status !== 'SUBMITTED') return 'Only a submitted plan can be approved or rejected.';
       if (plan.preparedById !== null && plan.preparedById === user.id) return 'Maker-checker: the preparer cannot approve their own plan.';
       return null;

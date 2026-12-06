@@ -1,5 +1,6 @@
 'use client';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { PartMark } from '@/modules/assembly/ui/PartMark';
 import { NO_FILTERS, PlanFilterBar, PlanTabs, filterDrafts, filterRows, type BoardFilters, type BoardTab } from './PlanBoard';
 import { barsForOrder, nestPieces, planPrefill, scrapTone, type SmRow } from '@/lib/planning/stockMissing';
@@ -45,7 +46,7 @@ const EMPTY: Line = { item: '', sectionKey: '', barLengthMm: '', qtyBars: '', re
 const toSave = (ls: Line[]) => ls.filter((l) => l.sectionKey).map(({ item, sectionKey, barLengthMm, qtyBars, remarks }) => ({ item, sectionKey, barLengthMm, qtyBars, remarks }));
 
 export function DailyPlanPage({ role }: { role: string }) {
-  const admin = role === 'Admin';
+  const admin = isAdminRole(role);
   const shop = can(role, 'production.edit');
   const [qrLine, setQrLine] = useState<number | null>(null);
   const editRoute = (planId: number, orderId: number, markNo: string, current: string[]) => {

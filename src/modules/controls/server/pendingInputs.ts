@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
@@ -35,7 +36,7 @@ export type PendingInputView = Awaited<ReturnType<typeof listPendingInputs>>[num
 
 /** Admin (Puja): set owner / contact / due date / title of a line, or add a new line. */
 export async function savePendingInput(id: number | null, input: Record<string, unknown>, user: AuthUser) {
-  if (user.role !== 'Admin') throw new UserError('Only an Admin (Puja) sets owners and lines.');
+  if (!isAdminRole(user.role)) throw new UserError('Only an Admin (Puja) sets owners and lines.');
   const data: Record<string, unknown> = {};
   for (const k of ['title', 'detail', 'ownerName', 'ownerContact', 'category', 'specRef'] as const) if (k in input) data[k] = String(input[k] ?? '').trim().slice(0, 1000) || null;
   if ('settingKey' in input) {
@@ -71,7 +72,7 @@ export async function savePendingInput(id: number | null, input: Record<string, 
 
 /** Soft delete (Admin). */
 export async function removePendingInput(id: number, user: AuthUser) {
-  if (user.role !== 'Admin') throw new UserError('Only an Admin can remove a line.');
+  if (!isAdminRole(user.role)) throw new UserError('Only an Admin can remove a line.');
   await prisma.pendingInput.update({ where: { id }, data: { deletedAt: new Date() } });
   await prisma.editLog.create({ data: { tableName: 'pending_inputs', recordId: id, fieldName: 'deleted_at', oldValue: null, newValue: 'soft-deleted', ...auditUser(user) } });
 }
@@ -86,7 +87,7 @@ export async function postPendingInput(id: number, action: PiAction, bodyRaw: un
   const body = String(bodyRaw ?? '').trim().slice(0, 4000) || null;
   if ((action === 'COMMENT' || action === 'ANSWER') && !body && !(file && file.size)) throw new UserError('Write a comment or attach a file.');
   if (action === 'RETURN' && !body) throw new UserError('Say why the answer is returned.');
-  const next = piTransition(p.status, action, user.role === 'Admin');
+  const next = piTransition(p.status, action, isAdminRole(user.role));
   if ('error' in next) throw new UserError(next.error);
   let fileKey: string | null = null;
   let fileName: string | null = null;

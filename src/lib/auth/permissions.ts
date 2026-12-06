@@ -33,6 +33,8 @@ const QC_EDIT: readonly AppRole[] = ['Admin', 'User', 'Production', 'Execution',
 // Production entries are made on the shop floor only – not at office level (user 05-12-2026).
 const FLOOR_ENTRY: readonly AppRole[] = ['Admin', 'Production'];
 const ADMIN: readonly AppRole[] = ['Admin'];
+// Approvals (Puja 06-12-2026: "approval accesses with puja will also be available on mgt login"): Admin + Management.
+const APPROVERS: readonly AppRole[] = ['Admin', 'Management'];
 const SIGNED_IN: readonly AppRole[] = ['Admin', 'User', 'Viewer', 'Production', 'Accounts', 'Purchase', 'Management', 'Execution', 'QC'];
 const PURCHASE_VIEW: readonly AppRole[] = ['Admin', 'User', 'Viewer', 'Purchase', 'Management', 'Execution', 'Guest']; // viewing is public, as for every .view
 const PURCHASE_EDIT: readonly AppRole[] = ['Admin', 'User', 'Purchase'];
@@ -97,7 +99,7 @@ export const CAPABILITIES = {
   'costing.edit': EDITORS,
   'billing.edit': ACCOUNTS_EDITORS, // invoices, collections, PBG / LC (Accounts role too)
   'accounts.edit': ACCOUNTS_EDITORS, // Accounts area: banking registers, payment plan (maker), statutory, budget, cash flow, group recon
-  'accounts.approve': ADMIN, // weekly payment plan / budget approval (checker = Puja), Accounts settings
+  'accounts.approve': APPROVERS, // weekly payment plan / budget approval (checker = Puja), Accounts settings
   'setup.edit': EDITORS, // order set-up / contract review rows, order settings, Drive folders (spec 7C)
   'logistics.edit': EDITORS, // transporter quotes, dispatch tracking, vehicle details
   'credit.edit': EDITORS, // client credit master, credit checks, collection reminders, LD events
@@ -112,11 +114,11 @@ export const CAPABILITIES = {
   'orders.cancel': ADMIN, // cancellation / qty reduction
   'sections.substitute': ADMIN,
   'reservedBars.use': ADMIN, // "Not to be cut" bars, re-plan of reserved bars
-  'finish.confirm': ADMIN, // confirm an offer line's finish (MS / painted / HDG) not stated in the enquiry or differing from it
-  'setup.approve': ADMIN, // Puja approves the contract review, locks / unlocks order settings, sets master-plan priority
-  'logistics.approve': ADMIN, // Puja approves the transporter quote
-  'credit.approve': ADMIN, // Puja decides credit holds (offer / acceptance / dispatch)
-  'purchase.approve': ADMIN, // every PO proposed for Puja's approval; alternate sizes; purchase closes outside Puja's rules
+  'finish.confirm': APPROVERS, // confirm an offer line's finish (MS / painted / HDG) not stated in the enquiry or differing from it
+  'setup.approve': APPROVERS, // Puja approves the contract review, locks / unlocks order settings, sets master-plan priority
+  'logistics.approve': APPROVERS, // Puja approves the transporter quote
+  'credit.approve': APPROVERS, // Puja decides credit holds (offer / acceptance / dispatch)
+  'purchase.approve': APPROVERS, // every PO proposed for Puja's approval; alternate sizes; purchase closes outside Puja's rules
   // ---- Purchase section (05-12-2026)
   'purchase.view': PURCHASE_VIEW, // Purchase section: indent groups, enquiries, comparatives, target prices, pending, follow-up
   'purchase.edit': PURCHASE_EDIT, // record Tally PO no., make / send PO annexure + enquiries, enter quotes, propose alternate size, request close
@@ -125,7 +127,7 @@ export const CAPABILITIES = {
   // ---- Growth + management (Puja 01-12-2026, 7D)
   'growth.view': NOT_PRODUCTION, // Growth tab: pipeline, prospects, registrations, credentials, social, tenders, pricing
   'growth.edit': EDITORS, // prospects, registrations, follow-ups, drafts, campaigns
-  'growth.approve': ADMIN, // approve social posts / posters, Growth settings, lock MIS (Puja; backup Devesh Goel)
+  'growth.approve': APPROVERS, // approve social posts / posters, Growth settings, lock MIS (Puja; backup Devesh Goel)
   'management.open': ['Admin', 'Management'], // Management page + monthly MIS (admin users only)
   // ---- admin panel (02-12-2026, src/lib/admin/registry.ts)
   'admin.view': OFFICE_SIGNED_IN, // admin / master panel index (each linked page checks its own capability)
@@ -143,6 +145,8 @@ export type Capability = keyof typeof CAPABILITIES;
 /** A login with several roles ("Accounts+Execution") may do what any of its roles may do. */
 export function can(role: string | null | undefined, cap: Capability): boolean {
   const parts = roleParts(role);
+  // Management holds every Admin right (Puja 06-12-2026).
+  if (parts.includes('Management') && !parts.includes('Admin')) parts.push('Admin');
   return (parts.length ? parts : ['Guest']).some((r) => (CAPABILITIES[cap] as readonly string[]).includes(r));
 }
 
@@ -452,4 +456,9 @@ export function redactMoney<T extends object>(obj: T): T {
   const out: Record<string, unknown> = { ...(obj as Record<string, unknown>) };
   for (const k of Object.keys(out)) if (isMoneyKey(k)) out[k] = null;
   return out as T;
+}
+
+/** Admin or Management (Puja 06-12-2026): may decide the approvals that were Puja's (approval queue, matrix tiers). */
+export function isApprover(role: string | null | undefined): boolean {
+  return roleParts(role).some((r) => r === 'Admin' || r === 'Management');
 }

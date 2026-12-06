@@ -1,5 +1,6 @@
 'use client';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ClipboardCheck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -147,7 +148,7 @@ function Panel({ orderId, stage, role, lots }: { orderId: number; stage: QapWork
           line={recording}
           lotOptions={view.lotOptions}
           instruments={instruments}
-          isAdmin={role === 'Admin'}
+          isAdmin={isAdminRole(role)}
           initial={lot && recording.lotType === lot.lotType ? { lotType: lot.lotType, lotId: lot.id } : null}
           onClose={() => setRecording(null)}
           onSaved={async () => {

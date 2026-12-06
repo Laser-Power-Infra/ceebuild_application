@@ -38,7 +38,7 @@ export async function notify(db: Db, userIds: (number | null | undefined)[], n: 
 }
 
 export async function adminUserIds(): Promise<number[]> {
-  return (await prisma.user.findMany({ where: { role: 'Admin', isActive: true }, select: { id: true } })).map((u) => u.id);
+  return (await prisma.user.findMany({ where: { isActive: true, OR: [{ role: 'Admin' }, { role: { contains: 'Management' } }] }, select: { id: true } })).map((u) => u.id);
 }
 
 /** Full-text search over indexed documents (doc_chunks), limited to the department and money rule. */

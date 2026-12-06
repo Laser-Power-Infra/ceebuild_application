@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import { currentRole } from '@/lib/useCanEdit';
 import { getIntakeReview } from '@/modules/poIntake/server/intake';
 import { PoIntakePage } from '@/modules/poIntake/ui/PoIntakePage';
@@ -7,7 +8,7 @@ export const metadata = { title: 'Add order · Ceebuild' };
 
 export default async function Page({ searchParams }: { searchParams: Promise<{ intake?: string }> }) {
   const [{ intake }, role] = await Promise.all([searchParams, currentRole()]);
-  if (role !== 'Admin' && role !== 'User') {
+  if (!isAdminRole(role) && role !== 'User') {
     return <p className="text-sm text-slate-600">Sign in with an editor account to add orders.</p>;
   }
   let review: IntakeReview | null = null;

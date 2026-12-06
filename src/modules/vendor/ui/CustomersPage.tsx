@@ -1,5 +1,6 @@
 'use client';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { FormError, fieldCls } from '@/components/Modal';
 import { Button } from '@/components/ui/button';
@@ -18,7 +19,7 @@ const blankK = { name: '', designation: '', phone: '', email: '', whatsapp: '', 
 /** Customer master: name, address, GST, PAN, state and contacts; dockets / orders linked by party name. */
 export function CustomersPage({ role }: { role: string }) {
   const canEdit = can(role, 'dockets.edit');
-  const isAdmin = role === 'Admin';
+  const isAdmin = isAdminRole(role);
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState('');
   const [msg, setMsg] = useState('');

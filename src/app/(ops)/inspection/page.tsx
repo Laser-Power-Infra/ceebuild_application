@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import Link from 'next/link';
 import { getSessionUser } from '@/lib/auth/server';
 import { hubContext } from '@/lib/ui/hubServer';
@@ -139,7 +140,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ v
               q.order.poNumber,
               `${q.template.templateId} v${q.template.version}`,
               <Chip key="s" s={q.status === 'APPROVED' ? 'green' : q.status === 'COMMENTS_RECEIVED' ? 'red' : 'amber'}>{q.status.replace(/_/g, ' ')}</Chip>,
-              user?.role === 'Admin' ? (
+              isAdminRole(user?.role) ? (
                 <form key="m" action={setQapMillTcForm} className="flex gap-1">
                   <input type="hidden" name="_back" value="/inspection?view=qap" />
                   <input type="hidden" name="orderId" value={q.orderId} />

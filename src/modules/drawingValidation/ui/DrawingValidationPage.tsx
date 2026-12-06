@@ -1,5 +1,6 @@
 'use client';
 
+import { isAdminRole } from '@/lib/auth/session';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { ActionResult } from '@/lib/actionResult';
@@ -67,8 +68,8 @@ export function DrawingValidationPage({ initialOrderId, role }: { initialOrderId
   const [sel, setSel] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const isAdmin = role === 'Admin';
-  const canValidate = role === 'Admin' || role === 'Production';
+  const isAdmin = isAdminRole(role);
+  const canValidate = isAdminRole(role) || role === 'Production';
   const canShop = canValidate || role === 'User';
 
   useEffect(() => {

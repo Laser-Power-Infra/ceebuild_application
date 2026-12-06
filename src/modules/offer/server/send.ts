@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import fs from 'fs';
 import path from 'path';
@@ -389,7 +390,7 @@ export async function setOfferAutoSend(on: boolean, user: AuthUser) {
 
 /** Puja releases a held offer (Hold for Puja / earlier held): generate + send now on the latest approved check. */
 export async function releaseHeldOffer(docketId: number, user: AuthUser) {
-  if (user.role !== 'Admin') throw new UserError('Only an Admin (Puja) can release an offer.');
+  if (!isAdminRole(user.role)) throw new UserError('Only an Admin (Puja) can release an offer.');
   const latest = await prisma.bomCheckRun.findFirst({ where: { docketId }, orderBy: { id: 'desc' }, select: { id: true, status: true } });
   if (!latest) throw new UserError('No BOM check on this docket yet.');
   if (latest.status !== 'APPROVED_AUTO' && latest.status !== 'APPROVED_PUJA') throw new UserError('The BOM check is not approved: approve the BOM first (Approve also sends the offer).');

@@ -1,4 +1,5 @@
 import { approvalsReport, loadApprovalQueue, poSplittingCheck } from '../server/approvalQueue';
+import { isApprover } from '@/lib/auth/permissions';
 import { decideQueueAction, makeLinkAction, submitApprovalAction } from '@/app/actions/controls';
 import { Back, Badge, btn, btnOutline, Card, field, Flash, fmtDt, fmtRs, PageHead, td, th } from './kit';
 import { TemplateTable } from '@/components/ui/template/TemplateTable';
@@ -20,8 +21,8 @@ export async function ApprovalQueuePage({ role, money, month, msg, err, view }: 
   const [q, split, report] = await Promise.all([loadApprovalQueue(), poSplittingCheck().catch(() => null), approvalsReport(m).catch(() => [])]);
   const here = `/approvals${month ? `?month=${m}` : ''}`;
   const items = !view ? q.items : view === 'escalated' ? q.items.filter((i) => i.escalated) : q.items.filter((i) => i.sourceLabel === view);
-  const isAdmin = role === 'Admin';
-  const canAct = role === 'Admin' || role === 'User';
+  const isAdmin = isApprover(role);
+  const canAct = isApprover(role) || role === 'User';
   return (
     <div className="flex flex-col gap-4">
       <PageHead title="Approval queue">

@@ -1,3 +1,4 @@
+import { isAdminRole } from '@/lib/auth/session';
 import { can } from '@/lib/auth/permissions';
 import { pageRequires } from '@/lib/useCanEdit';
 import { LEAD_SOURCE_LABEL, isLeadSource } from '@/lib/growth/leads';
@@ -17,7 +18,7 @@ const when = (iso: string) => new Date(iso).toLocaleString('en-IN', { dateStyle:
 export default async function Page() {
   const role = await pageRequires('growth.view');
   const edit = can(role, 'growth.edit');
-  const admin = role === 'Admin';
+  const admin = isAdminRole(role);
   const [d, channels] = await Promise.all([leadsData(), socialChannels()]);
   return (
     <div className="flex flex-col gap-4">
