@@ -8,11 +8,12 @@ import { ORDER_METRICS } from '@/modules/overview/server/query';
 import { CLOSED_STATUSES } from '@/modules/orders/columns';
 import { INVOICE_OUTSTANDING } from '@/modules/registers/server/query';
 import { getPayablesSummary, getReceivablesSummary } from '@/modules/finance/server/outstanding';
-import { allocateTally, matchContext, tallyHref } from '@/modules/finance/server/tally';
-import { getFinanceOverview } from '@/modules/finance/server/profit';
+import { tallyHref } from '@/modules/finance/server/tally';
 import { tallyMoney } from '@/modules/overview/server/moneySource';
+import { collectionLinesOf } from '@/modules/finance/server/collections';
 import { stockCheckView } from '@/modules/satya/server/stockCheck';
-import { STOCK_GROUP_LABEL } from '@/lib/satya/stockCheck';
+import { steelStock as steelStockRows } from '@/modules/satya/server/steelStock';
+import { STOCK_GROUPS } from '@/lib/satya/stock';
 import { dayReport } from '@/modules/production/server/dailyPlan';
 import { CUT_OPS, activeAndPastHolds } from '@/modules/cockpit/server/homeTiles';
 import { cockpitData, istToday } from '@/modules/cockpit/server/cockpit';
@@ -374,57 +375,42 @@ async function collected(ctx: DrillCtx): Promise<DrillList> {
   };
 }
 
-/** Home "Collected (<month>)": Tally T09 receipts of this month allocated to an order (the tile's month figure). */
-async function collectedMonth(): Promise<DrillList> {
+/** Home / Money "Collected (<month>)": Tally T09 customer receipts dated this month (same function as the tile). */
+async function collectedMonth(ctx: DrillCtx): Promise<DrillList> {
   const today = istToday();
-  const month = today.slice(0, 7);
-  const base = { tile: `Collected (${new Date(`${today}T00:00:00Z`).toLocaleString('en-IN', { month: 'short', timeZone: 'UTC' })})`, filter: monthName(month), unit: 'inr' as const, noun: ['receipt', 'receipts'] as [string, string], cols: [], asOf: null, whyZero: '', basis: '' };
-  const loaded = await prisma.tlReceipt.count().catch(() => 0);
-  if (!loaded) return notLoaded(base, 'Tally T09 (receipts)');
-  const [ctxM, orders, fo, all] = await Promise.all([
-    matchContext(),
-    prisma.order.findMany({ where: { cancelStatus: null, orderType: { not: 'REWORK' } }, select: { id: true, poNumber: true } }),
-    getFinanceOverview().catch(() => null),
-    prisma.$queryRaw<{ amt: number | null }[]>(sql`SELECT sum(amount)::float AS amt FROM tl_receipts WHERE to_char(voucher_date, 'YYYY-MM') = ${month}`).catch(() => [{ amt: null }]),
-  ]);
-  const alloc = await allocateTally(ctxM);
-  const po = new Map(orders.map((o) => [o.id, o.poNumber]));
-  const rows: DrillRow[] = [];
-  for (const [orderId, t] of alloc) {
-    if (!po.has(orderId)) continue;
-    for (const r of t.receipts) if (r.date.startsWith(month)) rows.push({ href: r.href, cells: { po: po.get(orderId) ?? null, ref: r.ref, d: r.date, party: r.party, amt: r.amount }, value: r.amount });
-  }
-  rows.sort((a, b) => String(b.cells.d).localeCompare(String(a.cells.d)));
-  const tileFig = fo ? (fo.trend.find((t) => t.month.startsWith(month))?.collected ?? 0) : null;
-  const listed = rows.reduce((s, r) => s + r.value, 0);
-  const allMonth = all[0]?.amt ?? 0;
+  const month = ctx.params.m && /^\d{4}-\d{2}$/.test(ctx.params.m) ? ctx.params.m : today.slice(0, 7);
+  const base = { tile: `Collected (${new Date(`${month}-01T00:00:00Z`).toLocaleString('en-IN', { month: 'short', timeZone: 'UTC' })})`, filter: monthName(month), unit: 'inr' as const, noun: ['receipt line', 'receipt lines'] as [string, string], cols: [], asOf: null, whyZero: '', basis: '' };
+  const c = await collectionLinesOf(month).catch(() => null);
+  if (!c) return notLoaded(base, 'Tally T09 (receipts)');
+  const po = new Map((await prisma.order.findMany({ where: { id: { in: [...new Set(c.lines.map((l) => l.orderId).filter((x): x is number => !!x))] } }, select: { id: true, poNumber: true } })).map((o) => [o.id, o.poNumber]));
   return {
     ...base,
     cols: [
-      { key: 'ref', label: 'Receipt' },
-      { key: 'po', label: 'PO no' },
+      { key: 'vno', label: 'Voucher' },
       { key: 'd', label: 'Date', kind: 'date' },
       { key: 'party', label: 'Party' },
+      { key: 'bill', label: 'Against bill' },
+      { key: 'po', label: 'Order' },
       { key: 'amt', label: 'Amount (₹)', kind: 'inr', money: true },
     ],
-    rows,
-    asOf: ymd((await prisma.tlReceipt.aggregate({ _max: { voucherDate: true } }))._max.voucherDate ?? null),
-    whyZero: `no Tally T09 receipt dated in ${monthName(month)} is matched to an order yet (or Tally was last loaded before the first receipt of the month).`,
-    basis: 'Tally T09 receipts dated this month, allocated to app orders (not cancelled, not rework); a receipt split over orders shows its share.',
-    tileFigure: tileFig,
-    notes: Math.abs(allMonth - listed) >= 1 ? [`All Tally receipts this month: ₹${Math.round(allMonth).toLocaleString('en-IN')} – ₹${Math.round(allMonth - listed).toLocaleString('en-IN')} of them is not matched to an order (on account / advance / other parties) and is not in this tile.`] : undefined,
+    rows: c.lines.map((l) => ({ href: tallyHref('tl_receipts', BigInt(l.id)), cells: { vno: l.voucherNo, d: l.date, party: l.party, bill: l.billRef, po: l.orderId ? (po.get(l.orderId) ?? null) : l.state === 'ON_ACCOUNT' ? 'On account' : null, amt: l.amount }, value: l.amount })),
+    asOf: c.asOf,
+    whyZero: `no Tally T09 receipt dated in ${monthName(month)} is loaded (last receipt loaded ${c.asOf ? c.asOf.split('-').reverse().join('-') : '–'}).`,
+    basis: 'Tally T09 receipt lines dated in the month – all customer receipts, matched to an order or not. Receipts marked "not a customer receipt" (OTHER) on Accounts › Receipts → orders are left out.',
+    tileFigure: c.total,
+    notes: c.other ? [`${c.other} receipt line(s) of other parties (not customers) are left out.`] : undefined,
   };
 }
 
 // ------------------------------------------------------------------ factory
 
-/** Home "Steel stock": stock check rows less the scrap yard. */
-async function steelStock(): Promise<DrillList> {
-  const { rows, summary } = await stockCheckView();
-  const kept = rows.filter((r) => r.group !== 'SCRAP');
+/** Home "Steel stock": the Factory › Stock rows (steelStock(), same function as the tile – fix list 12). */
+async function steelStockDrill(): Promise<DrillList> {
+  const [st, chk] = await Promise.all([steelStockRows(), stockCheckView().catch(() => null)]);
+  const label = new Map<string, string>(STOCK_GROUPS.map((g) => [g.key, g.label]));
   return {
     tile: 'Steel stock',
-    filter: 'store, lots, cut pieces, in process, at job workers (scrap left out)',
+    filter: 'Factory › Stock – all stock (free · assigned · on hold)',
     unit: 'mt',
     noun: ['stock line', 'stock lines'],
     cols: [
@@ -432,20 +418,19 @@ async function steelStock(): Promise<DrillList> {
       { key: 'group', label: 'Where' },
       { key: 'len', label: 'Length mm', kind: 'num' },
       { key: 'pcs', label: 'Pcs', kind: 'num' },
-      { key: 'onOrder', label: 'On order' },
-      { key: 'last', label: 'Last count', kind: 'date' },
+      { key: 'onOrder', label: 'Order / status' },
       { key: 'mt', label: 'MT', kind: 'mt' },
     ],
-    rows: kept.map((r) => ({
-      href: r.storeId ? `/receive?home=stock#${encodeURIComponent(r.key)}` : '/receive?home=stock',
-      cells: { section: r.section, group: STOCK_GROUP_LABEL[r.group], len: r.lengthMm, pcs: r.pcs, onOrder: r.onOrder, last: r.lastCount, mt: r.kg / 1000 },
+    rows: st.rows.map((r) => ({
+      href: r.orderId ? `/orders/${r.orderId}` : '/factory/stock',
+      cells: { section: r.section, group: label.get(r.group) ?? r.group, len: r.lengthMm, pcs: r.pcs, onOrder: r.poNumber ? `PO ${r.poNumber}${r.markNo ? ` · ${r.markNo}` : ''}` : (r.hold ?? 'Free'), mt: r.kg / 1000 },
       value: r.kg / 1000,
-      tone: r.verified || !['STORE', 'ON_ORDER', 'CUT'].includes(r.group) ? null : 'amber',
+      tone: r.hold ? 'red' : null,
     })),
-    asOf: summary.lastCount,
-    whyZero: 'the stock check has no steel line (store, lots, cut pieces, fabrication or at job workers).',
-    basis: 'Stock check (Factory → Stock check). Amber = not yet physically counted. Scrap yard is not steel stock and is left out.',
-    tileFigure: (summary.totalKg - summary.groups.SCRAP.kg) / 1000,
+    asOf: chk?.summary.lastCount ?? null,
+    whyZero: 'Factory › Stock has no steel line (store, received uncut, cut pieces, in process / ready).',
+    basis: `Factory › Stock "All stock" (same rows as the tile). Free ${(st.freeKg / 1000).toFixed(1)} MT · assigned ${(st.assignedKg / 1000).toFixed(1)} MT · on hold ${(st.holdKg / 1000).toFixed(1)} MT (red = Not to be cut / to return / proposed for an order – never free).`,
+    tileFigure: st.totalKg / 1000,
   };
 }
 
@@ -546,8 +531,8 @@ export const DRILL_SOURCES: Record<string, DrillSource> = {
   'to-bill': { cap: 'billing.view', load: () => toBillList() },
   billed: { cap: 'money.view', load: () => billed() },
   collected: { cap: 'money.view', load: collected },
-  'collected-month': { cap: 'money.view', load: () => collectedMonth() },
-  'steel-stock': { cap: 'overview.view', load: () => steelStock() },
+  'collected-month': { cap: 'money.view', load: (ctx) => collectedMonth(ctx) },
+  'steel-stock': { cap: 'overview.view', load: () => steelStockDrill() },
   'production-today': { cap: 'overview.view', load: () => productionToday() },
   approve: { cap: 'overview.view', load: approveList },
   'drawings-awaiting': { cap: 'overview.view', load: () => drawingsAwaiting() },

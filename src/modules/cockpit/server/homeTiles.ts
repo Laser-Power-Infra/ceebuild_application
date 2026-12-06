@@ -5,6 +5,7 @@ import { prisma } from '@/lib/prisma';
 import type { HoldRow } from '@/lib/cockpit/homeGroups';
 import { weekStart } from '@/lib/ui/asOf';
 import { stockCheckView } from '@/modules/satya/server/stockCheck';
+import { steelStock } from '@/modules/satya/server/steelStock';
 import { verifiedText } from '@/lib/satya/stockCheck';
 import { dayReport } from '@/modules/production/server/dailyPlan';
 import { gapRegister } from '@/modules/accounts/server/gapRegister';
@@ -30,7 +31,7 @@ export const CUT_OPS = ['CROPPING', 'SHEARING', 'CUTTING'];
 /** Marking / stamping = the last shop stage (pieces made). */
 export const MADE_OPS = ['NUMBERING'];
 
-export interface StockTile { mt: number; verifiedPct: number | null; verifiedText: string; noCheck: boolean; stockFrom: string | null; freeMt: number; assignedMt: number; lastCount: string | null }
+export interface StockTile { mt: number; verifiedPct: number | null; verifiedText: string; noCheck: boolean; stockFrom: string | null; freeMt: number; assignedMt: number; holdMt: number; lastCount: string | null }
 export interface ProdFigures { cutKg: number; cutPlanKg: number; madeKg: number; madePlanKg: number }
 export interface ProdTile { today: ProdFigures | null; week: ProdFigures; weekFrom: string; to: string }
 export interface GapPart { key: string; label: string; open: number | null; escalated: number; href: string; note?: string }
@@ -39,15 +40,13 @@ export interface ApprovalsTile { n: number; escalated: number; bySource: { label
 export interface HealthItem { key: string; label: string; at: string | null; staleDays: number; href: string; note: string }
 
 export async function stockTile(): Promise<StockTile> {
-  const { rows, summary } = await stockCheckView();
-  const store = rows.filter((r) => r.group === 'STORE');
-  const assignedKg = store.filter((r) => r.onOrder || r.assignedLabel).reduce((s, r) => s + r.kg, 0);
-  const storeKg = store.reduce((s, r) => s + r.kg, 0);
-  // Puja 06-12-2026: Home showed 41.7 MT vs 39.1 MT on Stock / Factory Summary – process scrap in the yard is not steel
-  // stock; it is left out here (shown on the stock check under "Scrap").
-  // Puja 06-12-2026: no physical check rows (from the opening-stock date) = "No physical check yet", never "0% verified".
+  // Fix list 12 (Puja 06-12-2026: Home 41.7 MT vs Stock page 39.1 MT): the figure, free / assigned / on hold come from
+  // steelStock() – the same function and rows as Factory › Stock "All stock" and the drill list. Fix 13: rows on hold
+  // (Not to be cut – wrong material / to return, or proposed for an order) are never free.
+  const [st, { summary }] = await Promise.all([steelStock(), stockCheckView()]);
+  // Verified % stays from the stock check (physical counts from the opening-stock date); none = "No physical check yet".
   const v = verifiedText(summary);
-  return { mt: (summary.totalKg - summary.groups.SCRAP.kg) / 1000, verifiedPct: summary.verifiedPct, verifiedText: v.text, noCheck: v.noCheck, stockFrom: summary.stockFrom, freeMt: (storeKg - assignedKg) / 1000, assignedMt: assignedKg / 1000, lastCount: summary.lastCount };
+  return { mt: st.totalKg / 1000, verifiedPct: summary.verifiedPct, verifiedText: v.text, noCheck: v.noCheck, stockFrom: summary.stockFrom, freeMt: st.freeKg / 1000, assignedMt: st.assignedKg / 1000, holdMt: st.holdKg / 1000, lastCount: summary.lastCount };
 }
 
 const figures = (machines: { operation: string; plannedKg: number | null; madeKg: number | null }[]): ProdFigures => {

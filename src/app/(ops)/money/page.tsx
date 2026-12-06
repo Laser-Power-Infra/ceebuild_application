@@ -4,6 +4,7 @@ import { getSessionUser } from '@/lib/auth/server';
 import { pageRequires } from '@/lib/useCanEdit';
 import { getReceivablesSummary } from '@/modules/finance/server/outstanding';
 import { getFinanceOverview } from '@/modules/finance/server/profit';
+import { collectedTile } from '@/modules/finance/server/collections';
 import { listRegister } from '@/modules/registers/server/query';
 import type { RegisterRow } from '@/modules/registers/columns';
 import { hubLang } from '@/lib/ui/hubServer';
@@ -35,7 +36,8 @@ export default async function Page() {
   const nowM = new Date().toISOString().slice(0, 7);
   const fy = fyOf(nowM);
   const billedFy = trend.length ? trend.filter((t) => fyOf(t.month) === fy).reduce((a, t) => a + t.billed, 0) : null;
-  const month = trend.find((t) => t.month.startsWith(nowM)) ?? null;
+  // Collected = Tally T09 customer receipts of this month, same function as Home and the drill (fix list 11, 06-12-2026).
+  const collT = await safe(collectedTile(new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10)), null);
   const loaded = !!rec?.loaded;
   const clients = (rec?.byClient ?? []).slice().sort((a, b) => b.amount - a.amount).slice(0, 8);
   return (
@@ -43,7 +45,7 @@ export default async function Page() {
       <PageHead eyebrow={`Money · ${tr(lang, 'Accounts', 'अकाउंट्स')}`} title="Billed, collected and owed" action={<Primary href="/finance/reconciliation" icon="money">Allocate receipt</Primary>} />
       <div className="grid tiles" id="money-tiles">
         <Tile label={`Billed (FY ${fy}-${String(fy + 1).slice(2)})`} value={inrShort(billedFy)} spark={trend.slice(-8).map((t) => t.billed)} href={drillHref('billed-fy', '/money')} src={billedFy == null ? 'Tally sales (T01) not loaded' : 'Tally sales (T01), linked to orders'} />
-        <Tile label={`Collected (${new Date().toLocaleString('en-IN', { month: 'short' })})`} value={inrShort(month?.collected ?? (trend.length ? 0 : null))} spark={trend.slice(-8).map((t) => t.collected)} href={drillHref('collected-month', '/money')} src={trend.length ? 'Tally receipts (T09), bill-wise' : 'Tally receipts (T09) not loaded'} />
+        <Tile label={`Collected (${new Date().toLocaleString('en-IN', { month: 'short' })})`} value={collT ? inrShort(collT.thisMonth) : '–'} spark={collT?.spark} href={drillHref('collected-month', '/money')} src={collT ? `Tally receipts (T09), customers · last month ${inrShort(collT.lastMonth)}` : 'Tally receipts (T09) not loaded'} />
         <Tile label="Receivable" value={loaded ? inrShort(rec!.ageing.total) : '–'} href={drillHref('receivable', '/money')} src={loaded ? `Tally T10 as on ${shortDate(rec!.asOnDate)}` : rec?.note ?? 'Tally T10 not loaded'} />
         <Tile label="Overdue" value={loaded ? inrShort(rec!.ageing.overdue) : '–'} valueColor="var(--bad)" href={drillHref('overdue', '/money')} src="Due = invoice date + credit days" />
       </div>

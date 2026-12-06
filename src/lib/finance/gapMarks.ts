@@ -59,6 +59,17 @@ export const CHECK_REPORTS: Record<string, string[]> = {
 
 export const markKey = (check: string, key: string) => `${check}|${key}`.slice(0, 241);
 
+/**
+ * Steel stock gaps are compared only from the opening-stock date (Puja 06-12-2026, fix list 14: gaps up to 614 days
+ * old, from before the opening stock, are noise). `steel` = a check comparing steel (steel stock Tally ↔ factory /
+ * store, and the Tally ↔ execution flows counted in kg: receipts, job-work, dispatch, invoices). A steel gap dated
+ * before `from` is dropped; an undated one stays (its age is unknown). Other checks are untouched.
+ */
+export function steelGapsFrom<T extends { date: string | null }>(items: T[], from: string | null, steel: (g: T) => boolean): T[] {
+  if (!from) return items;
+  return items.filter((g) => !steel(g) || !g.date || g.date.slice(0, 10) >= from);
+}
+
 export function ageDays(date: string | null | undefined, today: string): number | null {
   if (!date || !/^\d{4}-\d{2}-\d{2}/.test(date)) return null;
   const d = Math.round((Date.parse(`${today.slice(0, 10)}T00:00:00Z`) - Date.parse(`${date.slice(0, 10)}T00:00:00Z`)) / 86_400_000);
@@ -181,7 +192,7 @@ const dmy = (s: string | null) => (s ? s.slice(0, 10).split('-').reverse().join(
  * The monthly gap mail (plain text, sent by the scheduler job accounts-gaps-monthly behind its auto-send): totals,
  * ageing buckets, per check, then every escalated / still-open gap, largest first.
  */
-export function gapMail(gaps: AgedGap[], o: { month: string; baseUrl: string; escalateDays: number; notLoaded: string[] }) {
+export function gapMail(gaps: AgedGap[], o: { month: string; baseUrl: string; escalateDays: number; notLoaded: string[]; steelFrom?: string | null }) {
   const s = summariseGaps(gaps);
   const hot = gaps.filter((g) => g.state !== 'MARKED' && g.level === 'escalated').sort((a, b) => Math.abs(b.amount ?? 0) - Math.abs(a.amount ?? 0) || (b.days ?? 0) - (a.days ?? 0));
   const url = `${o.baseUrl.replace(/\/$/, '')}/accounts/tally`;
@@ -203,6 +214,7 @@ export function gapMail(gaps: AgedGap[], o: { month: string; baseUrl: string; es
     hot.length ? `Escalated gaps (${hot.length}):` : 'No escalated gap.',
     ...hot.map((g) => `- ${g.checkLabel} | ${dmy(g.date)} | ${g.days ?? '–'} days | ${g.party ?? '–'} | ${g.ref ?? '–'} | ${g.state === 'STILL_OPEN' ? `marked fixed ("${g.mark?.remark ?? ''}") but still in Tally – ` : ''}${g.text}${g.amount !== null ? ` | ${rs(g.amount)}` : ''}`),
     ...(o.notLoaded.length ? ['', `Not checked (data not loaded): ${o.notLoaded.join(' · ')}`] : []),
+    ...(o.steelFrom ? ['', `Steel stock gaps are compared from the opening stock date ${dmy(o.steelFrom)} – older ones are not listed.`] : []),
     '',
     `Open: ${url}`,
     'Entries are corrected in Tally; tick "Fixed in Tally" with a remark on the gap – it clears on the next Tally load.',

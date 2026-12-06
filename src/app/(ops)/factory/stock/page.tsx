@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { currentRole } from '@/lib/useCanEdit';
 import { can } from '@/lib/auth/permissions';
 import { getSessionUser } from '@/lib/auth/server';
-import { summaryData } from '@/modules/satya/server/summary';
+import { steelStock } from '@/modules/satya/server/steelStock';
 import type { SectionListRow } from '@/modules/satya/types';
 import { storePopupData } from '@/modules/satya/server/storePopups';
 import { StorePopups } from '@/modules/satya/ui/StorePopups';
@@ -31,7 +31,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
   const { lang } = await hubContext(user);
   const sel = stockFilterOf(sp.f);
   let readErr: string | null = null;
-  const sum = await summaryData(role).catch((e) => ((readErr = e instanceof Error ? e.message : String(e)), null));
+  // Same rows and figures as the Home "Steel stock" tile (fix list 12, one function).
+  const sum = await steelStock().catch((e) => ((readErr = e instanceof Error ? e.message : String(e)), null));
   const rows = sum?.rows ?? [];
   const pop = await storePopupData().catch(() => null);
   const list = rowsOfFilter(rows, sel).slice().sort((a, b) => a.section.localeCompare(b.section) || (b.lengthMm ?? 0) - (a.lengthMm ?? 0));
@@ -39,6 +40,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
   const back = `${STOCK_PAGE}${sel ? `?f=${sel.key}` : ''}`;
 
   const action = (r: SectionListRow) => {
+    if (r.hold) return <Chip s="red">{r.hold}</Chip>;
     const assign = r.key.startsWith('STORE|') && r.sourceId ? <Lnk href={`/stock/assign?id=${r.sourceId}`}>{tr(lang, 'Assign to order', 'ऑर्डर पर दें')}</Lnk> : null;
     if (r.group === 'UNCUT_FREE') return <span className="flex gap-3">{assign}<Lnk href="/production/plan">{tr(lang, "Add to today's cutting", 'आज की कटिंग में')}</Lnk></span>;
     if (r.group === 'CUT_NOT_ASSIGNED') return r.scrapRequestId ? <Chip s="amber">{tr(lang, 'Scrap – with Puja', 'स्क्रैप – पूजा जी')}</Chip> : <span className="flex gap-3">{assign}<Lnk href="/receive?home=stock&stage=out">{tr(lang, 'Scrap', 'स्क्रैप')}</Lnk></span>;
@@ -98,7 +100,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
                 r.lengthMm != null ? r.lengthMm.toLocaleString('en-IN') : '–',
                 <b key="p">{r.pcs}</b>,
                 r.kg.toLocaleString('en-IN', { maximumFractionDigits: 1 }),
-                r.poNumber ? `${r.poNumber}${r.markNo ? ` · ${r.markNo}` : ''}${r.partCode ? ` · ${r.partCode}` : ''}` : tr(lang, 'free', 'फ्री'),
+                r.poNumber ? `${r.poNumber}${r.markNo ? ` · ${r.markNo}` : ''}${r.partCode ? ` · ${r.partCode}` : ''}` : r.hold ? tr(lang, 'on hold', 'होल्ड') : tr(lang, 'free', 'फ्री'),
                 r.ageDays != null ? <span key="a" style={r.aged ? { color: 'var(--bad)', fontWeight: 700 } : undefined}>{r.ageDays}{r.aged ? ` – ${tr(lang, 'decide', 'फैसला')}` : ''}</span> : '–',
                 action(r),
               ])}

@@ -6,12 +6,13 @@ import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
 import { tableToCode } from '@/lib/finance/tally';
 import { GAP_OF_TABLE } from '@/lib/finance/tallyEntries';
-import { ageGaps, CHECK_REPORTS, GK, gapMail, markKey, summariseGaps, type GapItem, type GapMark, type GapOpts } from '@/lib/finance/gapMarks';
-import { allFlowGaps, stockGaps } from '@/modules/finance/server/flowGaps';
+import { ageGaps, CHECK_REPORTS, GK, gapMail, markKey, steelGapsFrom, summariseGaps, type GapItem, type GapMark, type GapOpts } from '@/lib/finance/gapMarks';
+import { stockFromSetting } from '@/lib/satya/stockCheck';
+import { allFlowGaps, FLOWS, stockGaps } from '@/modules/finance/server/flowGaps';
 import { cashTriggerList, wrongHeadEntries } from './accountChecks';
 import { bankGaps } from './banking';
 import { statChecksView } from './statChecks';
-import { accSettings, Form, logEdit, sNum, today } from './common';
+import { accSettings, Form, logEdit, sNum, sText, today } from './common';
 
 // Accounts gaps: ageing / escalation, "Fixed in Tally" tick with a remark, the register behind the summary strip and
 // the monthly gap mail (Puja 06-12-2026 "include all u suggested"). Rules in src/lib/finance/gapMarks.ts.
@@ -30,7 +31,21 @@ export const cachedChecks = {
 export interface GapCtx extends GapOpts {
   ready: boolean;
   marks: Map<string, GapMark>;
+  settings: Awaited<ReturnType<typeof accSettings>>;
+  /** Steel gaps are compared from this date (acc_settings STEEL_STOCK_FROM, default 24-11-2026). */
+  steelFrom: string;
 }
+
+const FLOW_TABLE = new Map(Object.entries(GAP_OF_TABLE).flatMap(([t, g]) => (g.kind === 'FLOW' ? [[g.flow, t] as const] : [])));
+
+/**
+ * Checks that compare steel (fix list 14): steel stock Tally ↔ factory / store and the Tally ↔ execution flows counted
+ * in kg (steel receipts, job-work out / bills, delivery notes, invoices).
+ */
+export const STEEL_CHECKS = new Set<string>(['steel', 'tl_stock', ...FLOWS.filter((f) => f.unit === 'kg').map((f) => FLOW_TABLE.get(f.key)).filter((t): t is string => !!t)]);
+
+/** A steel gap dated before the opening-stock date: not a gap, not listed (fix list 14). */
+export const beforeSteelFrom = (ctx: Pick<GapCtx, 'steelFrom'>, check: string, date: string | null | undefined) => STEEL_CHECKS.has(check) && !!date && date.slice(0, 10) < ctx.steelFrom;
 
 export const gapCtx = cache(async (): Promise<GapCtx> => {
   const [s, marks, runs] = await Promise.all([
@@ -49,6 +64,9 @@ export const gapCtx = cache(async (): Promise<GapCtx> => {
   };
   return {
     ready: marks.ok,
+    settings: s,
+    // Fix list 14 (Puja 06-12-2026): the same opening-stock date as the stock check.
+    steelFrom: stockFromSetting(sText(s, 'STEEL_STOCK_FROM')),
     marks: new Map(marks.r.map((m) => [markKey(m.checkKey, m.gapKey), { status: m.status, remark: m.remark, markedBy: m.markedByName, markedAt: m.markedAt.toISOString() }])),
     lastLoadOf,
     today: today(),
@@ -86,8 +104,6 @@ export async function unmarkGap(f: Form, user: AuthUser) {
   await prisma.accGapMark.update({ where: { id: old.id }, data: { clearedAt: new Date(), clearedByName: user.name } });
   await logEdit('acc_gap_marks', old.id, 'FIXED_IN_TALLY', { remark: old.remark, by: old.markedByName }, 'UNDONE', user);
 }
-
-const FLOW_TABLE = new Map(Object.entries(GAP_OF_TABLE).flatMap(([t, g]) => (g.kind === 'FLOW' ? [[g.flow, t] as const] : [])));
 
 /** Every open gap of the Accounts page as one list (Tally ↔ execution, stock, tax portals, bank, wrong heads, cash). */
 export const gapRegister = cache(async () => {
@@ -142,8 +158,11 @@ export const gapRegister = cache(async () => {
     cr('as26', '26AS TDS', stat.as26Loaded, stat.tds26);
     cr('tdsret', 'TDS return vs TDS due', stat.tdsReturnLoaded, stat.tdsReturn);
   }
-  const aged = ageGaps(items, ctx.marks, ctx);
-  return { gaps: aged, summary: summariseGaps(aged), notLoaded, ctx };
+  // Fix list 14 (Puja 06-12-2026): steel gaps only from the opening-stock date; older ones are noise – not listed,
+  // not counted, not mailed.
+  const kept = steelGapsFrom(items, ctx.steelFrom, (g) => STEEL_CHECKS.has(g.check));
+  const aged = ageGaps(kept, ctx.marks, ctx);
+  return { gaps: aged, summary: summariseGaps(aged), notLoaded, ctx, steelFrom: ctx.steelFrom, steelOlder: items.length - kept.length };
 });
 
 /** Scheduler job accounts-gaps-monthly (5th): the plain-text mail; sent only when the job's auto-send is ON. */
@@ -153,7 +172,7 @@ export async function gapMonthlyRun(o: { baseUrl: string }) {
   const d = new Date(`${t.slice(0, 7)}-01T00:00:00Z`);
   d.setUTCMonth(d.getUTCMonth() - 1);
   const month = d.toISOString().slice(0, 7);
-  const m = gapMail(r.gaps, { month, baseUrl: o.baseUrl, escalateDays: r.ctx.escalateDays, notLoaded: r.notLoaded });
+  const m = gapMail(r.gaps, { month, baseUrl: o.baseUrl, escalateDays: r.ctx.escalateDays, notLoaded: r.notLoaded, steelFrom: r.steelFrom });
   return { month, subject: m.subject, text: m.text, open: m.open, escalated: m.escalated, marked: m.summary.marked, stillOpen: m.summary.stillOpen };
 }
 

@@ -15,6 +15,8 @@ export interface StockFilter {
   /** Groups of the section list in this filter; null = the store-stock register (Offcut stock, its own list). */
   groups: StockRowGroup[] | null;
   color: string;
+  /** Only rows on hold (src/lib/factory/stockFigures.ts); every other group filter leaves them out. */
+  hold?: boolean;
 }
 
 /** Keys = the old `/purchase?t=` values, so old links map 1:1. */
@@ -25,6 +27,8 @@ export const STOCK_FILTERS: StockFilter[] = [
   { key: 'rd', en: 'Ready', hi: 'तैयार', groups: ['READY'], color: '#0f766e' },
   { key: 'sf', en: 'Semi-finished (cut, in process)', hi: 'अधूरा (कटा, काम चालू)', groups: ['CUT_ASSIGNED', 'FOR_MODIFICATION'], color: '#7e22ce' },
   { key: 'store', en: 'Offcut stock (store register)', hi: 'ऑफकट स्टॉक (स्टोर)', groups: null, color: '#92400e' },
+  // Fix list 13 (Puja 06-12-2026): not to be cut (wrong material / to return) or proposed for an order – never free.
+  { key: 'hold', en: 'On hold (not free)', hi: 'होल्ड (फ्री नहीं)', groups: ['UNCUT_FREE', 'CUT_NOT_ASSIGNED'], color: '#b91c1c', hold: true },
 ];
 
 export const STOCK_PAGE = '/factory/stock';
@@ -55,7 +59,7 @@ export function stockTotals(rows: { kg: number; pcs: number; section: string }[]
 }
 
 /** Rows of a filter (none / the store register = every section-list row). */
-export function rowsOfFilter<R extends { group: string }>(rows: R[], f: StockFilter | null): R[] {
+export function rowsOfFilter<R extends { group: string; hold?: string | null }>(rows: R[], f: StockFilter | null): R[] {
   if (!f || !f.groups) return rows;
-  return rows.filter((r) => (f.groups as string[]).includes(r.group));
+  return rows.filter((r) => (f.groups as string[]).includes(r.group) && !!r.hold === !!f.hold);
 }

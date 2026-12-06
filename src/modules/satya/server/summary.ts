@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { can } from '@/lib/auth/permissions';
 import { agedForDecision, buildStockTree, classifyRow, stockAgeDays, cutDone, markBuckets, orderProgress, stageOf, stockValue, stripTreeMoney, type ReassignTarget, type StockItem } from '@/lib/satya/stock';
 import { isSquareBar } from '@/lib/outsideJob/rules';
+import { stockHoldReason } from '@/lib/factory/stockFigures';
 import { cutKgOf, loadOrderFacts, type OrderFacts } from './facts';
 import { getSatyaSettings, vehicleLoads } from './settings';
 import type { ExecLogRow, ProgressRow, SectionListRow, SummaryData } from '../types';
@@ -40,7 +41,9 @@ export async function summaryData(role: string): Promise<SummaryData> {
     getSatyaSettings(),
     loadOrderFacts(),
     rmRates(),
-    prisma.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, notToCut: null, reservedIndentNo: null } }),
+    // Free store rows incl. those on hold ("Not to be cut" – wrong material / to return): still steel stock, never free
+    // (fix list 13, Puja 06-12-2026).
+    prisma.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, reservedIndentNo: null } }),
     prisma.cutPieceStock.findMany({ where: { active: true, pcs: { gt: 0 } } }),
     prisma.execPlanLog.findMany({ orderBy: { id: 'desc' }, take: 200 }),
     prisma.approvalRequest.count({ where: { type: 'STOCK_REASSIGN', status: 'PENDING' } }),
@@ -49,6 +52,8 @@ export async function summaryData(role: string): Promise<SummaryData> {
   // Pending scrap requests per free stock row (Scrap needs Puja's approval).
   const scrapReqs = await prisma.approvalRequest.findMany({ where: { type: 'STOCK_SCRAP', status: 'PENDING' }, select: { id: true, refTable: true, refId: true } });
   const scrapReq = new Map(scrapReqs.map((r) => [`${r.refTable}:${r.refId}`, r.id]));
+  // Rows held by a pending STOCK_ASSIGN request (same rule as heldStockIds in ./assign).
+  const assignHeld = new Set((await prisma.approvalRequest.findMany({ where: { type: 'STOCK_ASSIGN', status: 'PENDING', refTable: 'rm_store_stock' }, select: { refId: true } })).map((r) => r.refId));
   const todayIst = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
   const kgpm = new Map((await prisma.sectionMaster.findMany({ where: { sectionKey: { in: [...new Set([...freeStock.map((f) => f.sectionKey), ...cutPieces.map((c) => c.sectionKey)])] } }, select: { sectionKey: true, kgPerM: true, label: true, sectionType: true } })).map((m) => [m.sectionKey, m]));
   const secRate = (k: string | null) => (k ? (rates.bySection.get(k.toUpperCase()) ?? rates.fallback) : rates.fallback);
@@ -130,11 +135,13 @@ export async function summaryData(role: string): Promise<SummaryData> {
     const m = kgpm.get(f.sectionKey);
     const kg = m ? r3((f.qty * f.lengthMm * m.kgPerM.toNumber()) / 1000) : 0;
     const group = f.kind === 'OFFCUT' ? 'CUT_NOT_ASSIGNED' : 'UNCUT_FREE';
-    items.push({ group, orderId: null, poNumber: null, party: null, kg, valueRs: stockValue(kg, secRate(f.sectionKey), false, s) });
+    const hold = stockHoldReason({ notToCut: f.notToCut, assignPending: assignHeld.has(f.id) });
+    // On-hold rows are listed (still steel stock) but kept out of the free-stock value tree.
+    if (!hold) items.push({ group, orderId: null, poNumber: null, party: null, kg, valueRs: stockValue(kg, secRate(f.sectionKey), false, s) });
     const cna = group === 'CUT_NOT_ASSIGNED';
     const age = cna ? stockAgeDays(f.createdAt.toISOString(), todayIst) : null;
-    const aged = agedForDecision(age, s.cutUnassignedFlagDays);
-    rows.push({ key: `STORE|${f.id}`, group, orderId: null, poNumber: null, party: null, markNo: null, partCode: null, section: f.section || m?.label || f.sectionKey, lengthMm: f.lengthMm, pcs: f.qty, kg, stage: f.kind === 'OFFCUT' ? 'Offcut' : 'Uncut bar', marking: '–', markedPcs: 0, divertiblePcs: 0, divertibleKg: 0, lockedKg: 0, status: aged ? `Free · over ${s.cutUnassignedFlagDays} d – decide reuse or scrap` : 'Free', canGoTo: [], sourceId: f.id, note: [f.location, f.note].filter(Boolean).join(' · ') || null, ageDays: age, aged, stockSource: cna ? 'STORE_OFFCUT' : null, scrapRequestId: cna ? (scrapReq.get(`rm_store_stock:${f.id}`) ?? null) : null, keyway: isSquareBar(f.sectionKey, m?.sectionType) });
+    const aged = !hold && agedForDecision(age, s.cutUnassignedFlagDays);
+    rows.push({ key: `STORE|${f.id}`, group, hold, orderId: null, poNumber: null, party: null, markNo: null, partCode: null, section: f.section || m?.label || f.sectionKey, lengthMm: f.lengthMm, pcs: f.qty, kg, stage: f.kind === 'OFFCUT' ? 'Offcut' : 'Uncut bar', marking: '–', markedPcs: 0, divertiblePcs: 0, divertibleKg: 0, lockedKg: 0, status: hold ?? (aged ? `Free · over ${s.cutUnassignedFlagDays} d – decide reuse or scrap` : 'Free'), canGoTo: [], sourceId: f.id, note: [f.location, f.note].filter(Boolean).join(' · ') || null, ageDays: age, aged, stockSource: cna ? 'STORE_OFFCUT' : null, scrapRequestId: cna ? (scrapReq.get(`rm_store_stock:${f.id}`) ?? null) : null, keyway: isSquareBar(f.sectionKey, m?.sectionType) });
   }
   for (const c of cutPieces) {
     const m = kgpm.get(c.sectionKey);

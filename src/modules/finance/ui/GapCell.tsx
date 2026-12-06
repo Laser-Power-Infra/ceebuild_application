@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { ageDays, gapLevel, gapState, markKey, AGE_BUCKETS } from '@/lib/finance/gapMarks';
-import { gapCtx, gapRegister } from '@/modules/accounts/server/gapRegister';
+import { beforeSteelFrom, gapCtx, gapRegister } from '@/modules/accounts/server/gapRegister';
 import { AForm } from '@/modules/accounts/ui/kit';
 import { Pill, ds } from '@/components/ui/ds';
 
@@ -18,6 +18,13 @@ export async function GapCell({ check, k, date, text, amount, canEdit, back }: {
   const state = gapState(mark, ctx.lastLoadOf(check));
   const level = gapLevel(days, state, ctx);
   const to = back ?? `/accounts/tally?t=${check}`;
+  // Fix list 14: a steel gap dated before the opening-stock date is not a gap (not ticked, not aged, not mailed).
+  if (beforeSteelFrom(ctx, check, date))
+    return (
+      <td className={`${ds.td} min-w-[11rem]`}>
+        <Pill tone="neutral">Before opening stock {dmy(ctx.steelFrom)} – not a gap</Pill>
+      </td>
+    );
   return (
     <td className={`${ds.td} min-w-[11rem]`}>
       <div className="flex flex-wrap items-center gap-1">
@@ -64,6 +71,7 @@ export async function GapAgeing() {
         <span>{s.stillOpen} marked fixed, still in Tally</span>
         <span className="text-emerald-700">{s.marked} marked fixed – waiting for the next Tally load</span>
         {!r.ctx.ready && <span className="text-amber-800">Tick needs migration 20261207200000_tally_payments_gap_marks</span>}
+        <span className="text-slate-600">Steel gaps from the opening stock {dmy(r.steelFrom)}{r.steelOlder ? ` – ${r.steelOlder} older not listed` : ''} (Accounts setting STEEL_STOCK_FROM)</span>
       </div>
       <div className="flex flex-wrap gap-2 text-[11px]">
         {AGE_BUCKETS.filter((b) => s.buckets[b].n).map((b) => (

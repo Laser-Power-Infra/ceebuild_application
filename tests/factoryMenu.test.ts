@@ -88,7 +88,7 @@ test('stock filters: URL keys = old ?t= values, totals per filter', () => {
   assert.deepEqual(stockTotals(rowsOfFilter(rows, sf)), { kg: 14, pcs: 6, rows: 2, sections: 2 });
   assert.equal(rowsOfFilter(rows, null).length, 3);
   assert.equal(rowsOfFilter(rows, stockFilterOf('store')).length, 3, 'store register has its own list');
-  assert.equal(STOCK_FILTERS.length, 6);
+  assert.equal(STOCK_FILTERS.length, 7, 'six old views + On hold (fix list 13)');
 });
 
 test('section release: three steps, old pages map to their step', () => {

@@ -9,7 +9,7 @@ import { indentLabeller } from '@/modules/orders/server/indentLabel';
 import { normaliseClientName } from '@/lib/orders/clientRef';
 import { countFrom, stockFromSetting, summarise, type StockCheckRow, type StockCheckSummary } from '@/lib/satya/stockCheck';
 import { recordPhysicalCount } from './physicalStock';
-import { summaryData } from './summary';
+import { steelStock } from './steelStock';
 import { scrapYard } from '@/modules/stores/server/scrap';
 import { requestStockScrap } from './scrap';
 
@@ -95,7 +95,7 @@ export const stockCheckView = cache(async (): Promise<{ rows: StockCheckRow[]; s
     rows.push({ group: 'AT_PARTY', key: `PARTY:O:${party}`, section: 'Pieces for outside job work', lengthMm: null, pcs: v.pcs, kg: Math.max(0, Math.round(v.kg)), onOrder: null, location: party, verified: false, pendingOut: false, lastCount: null, since: v.last, note: `Challan balance (OUT − IN)${v.kg <= 0 ? ' – challans without weight' : ''}` });
   }
   // Fabricated pieces (in process / finished, not dispatched) and the scrap yard: still stock in Tally (book figures).
-  const [sum, yard] = await Promise.all([summaryData('Admin').catch(() => null), scrapYard().catch(() => null)]);
+  const [sum, yard] = await Promise.all([steelStock().catch(() => null), scrapYard().catch(() => null)]);
   for (const r of sum?.rows ?? []) {
     if (!['CUT_ASSIGNED', 'READY', 'FOR_MODIFICATION'].includes(r.group) || !(r.kg > 0)) continue;
     rows.push({ group: 'FAB', key: `FAB:${r.key}`, section: r.section, lengthMm: r.lengthMm, pcs: r.pcs, kg: Math.round(r.kg), onOrder: r.poNumber ? `PO ${r.poNumber}${r.party ? ` · ${r.party}` : ''}` : null, location: null, verified: false, pendingOut: false, lastCount: null, since: null, note: [r.markNo && `Mark ${r.markNo}`, r.stage].filter(Boolean).join(' · ') || null });

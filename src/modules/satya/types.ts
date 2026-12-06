@@ -35,6 +35,8 @@ export interface SectionListRow {
   scrapRequestId?: number | null;
   /** Square bar (keyway bin) – never scrap. */
   keyway?: boolean;
+  /** On hold (not free): "Not to be cut" reason (wrong material / to return) or pending stock-assign (src/lib/factory/stockFigures.ts). */
+  hold?: string | null;
 }
 
 export interface ProgressRow {

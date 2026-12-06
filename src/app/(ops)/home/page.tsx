@@ -7,6 +7,7 @@ import { cockpitData } from '@/modules/cockpit/server/cockpit';
 import { unbilledTile } from '@/modules/dispatch/server/unbilled';
 import { activeAndPastHolds, approvalsTile, dataHealth, gapsTile, prodTile, stockTile, type ProdFigures } from '@/modules/cockpit/server/homeTiles';
 import type { CockpitKpi, OrderBoardRow } from '@/modules/cockpit/types';
+import { collectedTile } from '@/modules/finance/server/collections';
 import { GROUP_HINT, groupActions, homeActions, type HomeAction } from '@/lib/cockpit/homeGroups';
 import { holdActionForm } from '@/app/actions/cockpit';
 import { hubContext } from '@/lib/ui/hubServer';
@@ -123,18 +124,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
   const rec = kpi(data.kpis, 'receivable');
   const pay = kpi(data.kpis, 'payable');
   const va = kpi(data.kpis, 'va');
-  const trend = data.trend ?? null;
-  const month = today.slice(0, 7);
-  const thisMonth = trend?.find((t) => t.month.startsWith(month)) ?? null;
-  // Puja 06-12-2026: "Collected (Dec)" is this month only – Tally receipts loaded but none yet this month = 0 (never the
-  // all-time total); last month shown under it.
-  const prevMonth = (() => {
-    const d = new Date(`${month}-01T00:00:00Z`);
-    d.setUTCMonth(d.getUTCMonth() - 1);
-    return d.toISOString().slice(0, 7);
-  })();
-  const lastMonth = trend?.find((t) => t.month.startsWith(prevMonth)) ?? null;
-  const collectedApp = kpi(data.kpis, 'collected');
+  // Puja 06-12-2026 (fix list 11): "Collected (Dec)" = Tally T09 customer receipts dated this month, matched to an
+  // order or not (it read only order-matched receipts and showed ₹0); last month under it. Same function as the drill.
+  const coll = money ? await collectedTile(today).catch(() => null) : null;
   const tallyAt = health.find((h) => h.key === 'tally')?.at?.slice(0, 10) ?? null;
   const split = data.receivableSplit ?? null;
   const lateOrders = data.board.filter((o) => (o.daysLate ?? 0) > 0).length;
@@ -181,16 +173,16 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
           value={stock ? `${stock.mt.toFixed(1)} MT` : '–'}
           drill={drillHref('steel-stock', H)}
           asOf={stock?.lastCount}
-          src={stock ? 'Stock check (store, lots, cut pieces)' : 'Stock check not loaded'}
+          src={stock ? 'Factory › Stock – All stock (same figure)' : 'Stock not loaded'}
           info={
             <>
-              All steel we hold: store bars, receipt lots, cut pieces, at fabrication / galvaniser. Verified % = kg of store bars, lots and cut pieces physically counted since the opening stock{stock?.stockFrom ? ` (${stock.stockFrom.split('-').reverse().join('-')})` : ''}; &quot;No physical check yet&quot; until the first count. Free = store bars not on any order; assigned = on an order. &quot;as of&quot; = last physical count.{' '}
-              <Link href="/receive?home=stock">Physical stock check →</Link>
+              Same figure as Factory › Stock &quot;All stock&quot;: store bars and offcuts, received steel on orders not yet cut, cut pieces, pieces in process / ready not dispatched. Free = bars, offcuts and cut pieces with no order and not on hold; on hold = marked &quot;Not to be cut&quot; (wrong material / to return) or proposed for an order waiting for approval – never free; assigned = on an order. Verified % = kg of store bars, lots and cut pieces physically counted since the opening stock{stock?.stockFrom ? ` (${stock.stockFrom.split('-').reverse().join('-')})` : ''}; &quot;No physical check yet&quot; until the first count. &quot;as of&quot; = last physical count.{' '}
+              <Link href="/factory/stock">Stock →</Link> · <Link href="/receive?home=stock">Physical stock check →</Link>
             </>
           }
         >
           {stock && <span className="delta" style={stock.noCheck ? { color: '#b45309' } : undefined}>{stock.noCheck ? 'No physical check yet – count →' : stock.verifiedText}</span>}
-          {stock && <span className="delta">free {stock.freeMt.toFixed(1)} · assigned {stock.assignedMt.toFixed(1)}</span>}
+          {stock && <span className="delta">free {stock.freeMt.toFixed(1)} · assigned {stock.assignedMt.toFixed(1)}{stock.holdMt > 0 ? ` · on hold ${stock.holdMt.toFixed(1)}` : ''}</span>}
         </DrillTile>
         <DrillTile
           {...t}
@@ -215,14 +207,14 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
           <DrillTile
             {...t}
             label={`Collected (${new Date(today).toLocaleString('en-IN', { month: 'short' })})`}
-            value={trend ? inrShort(thisMonth?.collected ?? 0) : '–'}
-            spark={trend ? trend.slice(-8).map((x) => x.collected) : undefined}
+            value={coll ? inrShort(coll.thisMonth) : '–'}
+            spark={coll ? coll.spark : undefined}
             drill={drillHref('collected-month', H)}
-            asOf={trend ? tallyAt : null}
-            src={trend ? 'Tally receipts (T09) dated this month' : 'Tally receipts (T09) not loaded'}
-            info={<>Receipts dated in {new Date(today).toLocaleString('en-IN', { month: 'long', year: 'numeric' })} only (Tally T09, as of the last Tally load). Not the total since April. {collectedApp?.value != null ? '' : ''}</>}
+            asOf={coll ? (tallyAt ?? coll.asOf) : null}
+            src={coll ? 'Tally receipts (T09) dated this month' : 'Tally receipts (T09) not loaded'}
+            info={<>Customer receipts dated in {new Date(today).toLocaleString('en-IN', { month: 'long', year: 'numeric' })} (Tally T09, as of the last Tally load), matched to an order or not. Receipts of other parties (marked &quot;not a customer receipt&quot; on Receipts → orders) are left out. Not the total since April.</>}
           >
-            {trend && <span className="delta">last month {inrShort(lastMonth?.collected ?? 0)}</span>}
+            {coll && <span className="delta">last month {inrShort(coll.lastMonth)}</span>}
           </DrillTile>
         )}
         {money && (
