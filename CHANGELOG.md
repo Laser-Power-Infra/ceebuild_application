@@ -244,6 +244,32 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 - **Not moved yet:** a file not on Drive yet is served by the app as before.
 - **Code:** `src/lib/fileLink.ts` (`driveRedirect`).
 - **How to test:** with Drive on, open a TC or drawing link: the browser lands on drive.google.com. Then open the same link with `?raw=1`: the app serves the file.
+### Purchase position, PO placed by mail, Aanchal receipts 04/05-12 (Puja 06-12-2026)
+- **Purchase position (`/purchase` card, Purchase home tile)**, per order × section:
+  - Required (Issued + Draft indents)
+  - Not indented (BOM of live orders without an indent; supply-hold lines shown as "BOM on hold")
+  - Ordered (indent lines with a PO, Draft indents too, plus POs placed by mail)
+  - Received (standard kg)
+  - To order = required − ordered, Draft included
+  - Legacy, record only
+- **PO placed by mail (`/purchase/mail-po`, Purchase › Purchase orders):**
+  - Header: PO no., supplier from the vendor master, date, Rs/kg, tolerance.
+  - Lines: order, section, length, bars. Each line is booked on the indent line it covers (Draft too), else an extra indent line is made.
+  - Logged. Nothing is ordered to Sanjay Steel.
+- **Supplier length step:** exec_settings RM_SUPPLY_STEP_MM (100). The ordered length is rounded up to the step before the + tolerance check (5496 → 5500; 5510 = OK).
+- **Receipt lot kg** = measured length × nos × section master kg/m. A typed weighbridge figure is kept in `weighed_kg` and shown with its difference.
+- **Maintenance job AIL_REMAP_0612** (dry run first), for invoices AIL/P/26-27/1340 and 1344:
+  - R-PO-138 line: ISA 75x75x6 × 4700 × 84 for OZ26826-003.
+  - RCV-261205-191833: the 5000 mm × 84 lot moves to that line as "Over length +300 mm". The offcut (25.2 m ≈ 171 kg) stays pending the vendor's reply.
+  - The 4270 mm × 1 lot is accepted and goes to LCC 42008150 mark 4P-6.
+  - RCV-261205-153513: Flat 50x8 5550 mm accepted.
+  - Lengths are re-judged with the step, and weights are set to standard. Vendor checks re-run without messaging the vendor, which removes the false "Excess 154 vs 84".
+  - Anything not found is reported, never guessed.
+- **Migration:** 20261211170000_rm_supply_step_weighed_kg.
+- **How to test:**
+  1. Apply the migration and dry-run AIL_REMAP_0612. Check the Summary sheet: every step should be found.
+  2. Apply.
+  3. Open `/purchase`: Lanarsy, AKS and the Uttarakhand orders show their required / ordered / to-order figures.
 ## Indent job: no new draft when the BOM is already fully dispatched (Puja 06-12-2026)
 - **What the job checks now:** before the indent job makes a draft indent, it compares the current BOM weight with what the order has already dispatched.
 - **Dispatched weight:** the highest of app dispatches, the legacy dispatch register and the Tally sales linked to the order. These are the same sources as Pending orders.
