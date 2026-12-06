@@ -3,7 +3,7 @@
 //     fencing 33 sets (OZ26826-003) – booked as a mail PO line (src/modules/purchase/server/mailPo.ts).
 //  2. RCV-261205-191833, Angle 75x75x6 5000 mm × 84: off Lanarsy IND-2-2 "5496 mm" onto that 4700 mm line (a receipt of
 //     the same no. on OZ26826-003 carries it); status Over length +300 mm; offcut 300 mm/bar = 25.2 m ≈ 171 kg, decision
-//     pending the vendor's reply (accept at scrap value / reject) – recorded as pending, not decided.
+//     pending the vendor's reply (accept at scrap value / reject) – recorded as VENDOR_HOLD, not decided.
 //  3. Lanarsy angle line 5496 mm: lots re-judged with the supplier length step (5500 mm; 5510 = OK); the false
 //     "Excess: 154 received vs 84 ordered" goes because the 84 bars of 5000 mm left the line (vendor checks re-run).
 //  4. RCV-261205-191833, Angle 75x75x6 4270 mm × 1 (not ordered): accepted at actual length, allocated to LCC 42008150
@@ -97,10 +97,11 @@ export async function runAilRemap(ctx: JobCtx): Promise<JobReport> {
       const v = supplyLengthStatus(4700, lot.measuredLengthMm, ps.tolPlusMm, stepMm);
       const off = offcutOf({ orderedMm: 4700, measuredMm: lot.measuredLengthMm, nos: lot.nos, kgPerM: kgm.get(lot.sectionKey) ?? null });
       const remark = `Over length +${v.diffMm} mm on the R-PO-138 4700 mm line: offcut ${off.mm} mm/bar = ${off.metres} m ≈ ${off.kg === null ? '?' : Math.round(off.kg)} kg – decision pending the vendor's reply (accept at scrap value / reject)`;
-      changes.push({ Lot: lot.id, Receipt: RECEIPT_A, From: `${srcA.order.poNumber} · ordered ${lot.orderedLengthMm} mm · ${lot.lengthStatus}`, To: `${BADARPUR} · ordered 4700 mm · ${supplyLengthText(v)}`, Decision: 'PENDING (vendor reply)', Note: remark });
+      // VENDOR_HOLD (Puja 06-12-2026), not PENDING: a later re-mapping keeps it (PENDING was turned into ACCEPTED).
+      changes.push({ Lot: lot.id, Receipt: RECEIPT_A, From: `${srcA.order.poNumber} · ordered ${lot.orderedLengthMm} mm · ${lot.lengthStatus}`, To: `${BADARPUR} · ordered 4700 mm · ${supplyLengthText(v)}`, Decision: 'VENDOR_HOLD (vendor reply)', Note: remark });
       if (apply && line4700) {
         const rid = await receiptOn(badId, { id: srcA.id, receiptNo: srcA.receiptNo }, line4700.indentId);
-        await prisma.rmReceiptLot.update({ where: { id: lot.id }, data: { receiptId: rid!, indentLineId: line4700.id, orderedLengthMm: 4700, lengthStatus: v.status, decision: 'PENDING', remarks: remark.slice(0, 500) } });
+        await prisma.rmReceiptLot.update({ where: { id: lot.id }, data: { receiptId: rid!, indentLineId: line4700.id, orderedLengthMm: 4700, lengthStatus: v.status, decision: 'VENDOR_HOLD', decisionReason: remark.slice(0, 2000), remarks: remark.slice(0, 500) } });
         await log('rm_receipt_lots', lot.id, 'moved to the R-PO-138 4700 mm line', `receipt #${lot.receiptId}, line ${lot.indentLineId ?? '-'}, ordered ${lot.orderedLengthMm} mm, ${lot.lengthStatus}`, `receipt #${rid}, line ${line4700.id}, ordered 4700 mm, ${v.status}`);
         touched.add(lot.receiptId).add(rid!);
       }

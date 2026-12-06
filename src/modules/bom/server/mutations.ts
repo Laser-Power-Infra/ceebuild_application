@@ -287,7 +287,7 @@ export async function updatePiece(pieceId: number, field: string, value: string,
 
 /** "✓ Correct BOM": needs no flags left, or an Admin override with a note. */
 export async function confirmBom(uploadId: number, note: string, user: AuthUser) {
-  return prisma.$transaction(async (tx) => {
+  const done = await prisma.$transaction(async (tx) => {
     const ref = await tx.bomUpload.findUnique({ where: { id: uploadId }, select: { orderId: true } });
     if (!ref) throw new UserError('BOM not found.');
     // Order lock first (same as importBom), so a newer upload can't slip in while this one is confirmed.
@@ -322,8 +322,13 @@ export async function confirmBom(uploadId: number, note: string, user: AuthUser)
         ...auditUser(user),
       },
     });
-    return { id: uploadId };
+    return { id: uploadId, orderId: upload.orderId };
   }, { timeout: 30_000 });
+  // Puja 06-12-2026: RM lots left "Pending – BOM draft" are mapped, allocated and reserved now (never blocks the confirm).
+  const { afterBomCorrect } = await import('@/modules/rm/server/receipts');
+  const rmNote = await afterBomCorrect(done.orderId, user);
+  if (rmNote) console.warn(`[bom] confirm #${uploadId}: ${rmNote}`);
+  return { id: done.id };
 }
 
 /** Reopen a confirmed BOM. One an Admin confirmed with an override note can only be reopened by an Admin. */

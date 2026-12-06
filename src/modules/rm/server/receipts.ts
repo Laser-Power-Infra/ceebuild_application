@@ -34,6 +34,8 @@ import { nablOpenLots } from '@/modules/qa/server/service';
 import { assertPlausibleWeights, hasWeighedKgColumn, kgPerMOf, saveWeighedKg, supplyStepMm } from './receiptWeight';
 import { supplyLengthStatus } from '@/lib/rm/supplyLength';
 import { lotWeights } from '@/lib/stores/inward';
+import { pendingReasonOf } from '@/lib/rm/lotAllocate';
+import { allocateAndReserve, lotAllocationViews, orderLotIds, type LotAllocView } from './lotAllocations';
 
 const yesNo = (v: unknown): boolean | null => (v === true || v === 'YES' || v === 'yes' ? true : v === false || v === 'NO' || v === 'no' ? false : null);
 const sql = Prisma.sql;
@@ -154,8 +156,9 @@ export async function lotInputs(tx: Tx | typeof prisma, orderId: number, input: 
     kgPerM: input.sections[l.sectionKey]?.kgPerM ?? kgm.get(l.sectionKey) ?? null,
     plannedCuts: plannedFor(l.sectionKey, l.orderedLengthMm),
     ratePerKg: rateOf(l.sectionKey),
-    // An Admin override (remark set) keeps its decision; old DEBIT_NOTE entries keep theirs too.
-    overrideDecision: l.overrideRemark || l.decision === 'DEBIT_NOTE' ? (l.decision as LotDecision) : null,
+    // An Admin override (remark set) keeps its decision; old DEBIT_NOTE entries and lots on hold for the vendor's reply
+    // (VENDOR_HOLD, Puja 06-12-2026) keep theirs too.
+    overrideDecision: l.overrideRemark || l.decision === 'DEBIT_NOTE' || l.decision === 'VENDOR_HOLD' ? (l.decision as LotDecision) : null,
   }));
 }
 
@@ -201,7 +204,12 @@ async function computeMapping(tx: Tx | typeof prisma, orderId: number): Promise<
 /** Re-run the mapping and store each lot's decision, reason, mapping and debit note value. */
 export async function remapOrder(tx: Tx, orderId: number) {
   const run = await computeMapping(tx, orderId);
-  if ('error' in run) return run;
+  if ('error' in run) {
+    // Not swallowed (Puja 06-12-2026): the reason is stored on every lot still pending, e.g. "Pending – BOM draft (validate BOM)".
+    const reason = `${pendingReasonOf(run.error)}: ${run.error}`.slice(0, 2000);
+    await tx.rmReceiptLot.updateMany({ where: { receipt: { orderId }, decision: 'PENDING', overrideRemark: null }, data: { decisionReason: reason } });
+    return run;
+  }
   for (const m of run.result.lots) {
     await tx.rmReceiptLot.update({
       where: { id: m.lotId },
@@ -262,7 +270,7 @@ export async function addReceipt(orderId: number, i: Input, user: AuthUser) {
   const [stepMm, weighedCol] = await Promise.all([supplyStepMm().catch(() => 0), hasWeighedKgColumn()]);
   const rawSections = (Array.isArray(i.lots) ? (i.lots as Input[]) : []).map((l) => String(l?.section ?? '').trim()).filter(Boolean);
   const kgm = await kgPerMOf([...rawSections, ...rawSections.map((s) => toSectionKey(s) ?? '')]);
-  return prisma.$transaction(async (tx) => {
+  const saved = await prisma.$transaction(async (tx) => {
     await lockOrder(tx, orderId);
     const receiptNo = str(i.receiptNo, 100)?.toUpperCase();
     if (!receiptNo) throw new UserError('Receipt / GRN no is required.');
@@ -377,6 +385,39 @@ export async function addReceipt(orderId: number, i: Input, user: AuthUser) {
     if (over.length) notes.push(`${over.length} lot(s) longer than ordered + ${settings.tolPlusMm} mm: accepted, check the supplier's invoice weight.`);
     return { id: receipt.id, warning: notes.length ? notes.join(' ') : null };
   });
+  // Lots -> orders (Puja 06-12-2026): indent line's order first, then other orders by priority, the rest Free stock. The
+  // receipt's own order is reserved by the caller.
+  const lotIds = (await prisma.rmReceiptLot.findMany({ where: { receiptId: saved.id }, select: { id: true } })).map((l) => l.id);
+  const a = await allocateAndReserve(lotIds, user, [orderId]);
+  return a ? { ...saved, warning: [saved.warning, a].filter(Boolean).join(' ') } : saved;
+}
+
+/**
+ * BOM marked ✓ Correct (DRAFT -> CORRECT, Puja 06-12-2026): lots left "Pending – BOM draft" are mapped now, allocated,
+ * and the order's bars reserved. Never throws (the BOM confirmation stands); returns a note when a step failed.
+ */
+export async function afterBomCorrect(orderId: number, user: AuthUser): Promise<string | null> {
+  const notes: string[] = [];
+  try {
+    if (!(await prisma.rmReceiptLot.count({ where: { receipt: { orderId } } }))) return null;
+    const run = await prisma.$transaction(async (tx) => {
+      await lockOrder(tx, orderId);
+      return remapOrder(tx, orderId);
+    }, PLAN_TX);
+    if ('error' in run) notes.push(`Lots not mapped: ${run.error}`);
+    const a = await reallocateOrder(orderId, user);
+    if (a) notes.push(a);
+    const { generateProductionPlan } = await import('@/modules/production/server/jobs');
+    await generateProductionPlan(orderId, user, 'INCREMENTAL').catch((e) => notes.push(`Reservation not updated: ${(e as Error).message}`));
+  } catch (e) {
+    notes.push(`RM lots not re-mapped: ${(e as Error).message}`);
+  }
+  return notes.length ? notes.join(' ') : null;
+}
+
+/** Re-run the allocation of the order's lots after a remap (other orders' reservations re-run; this order's by the caller). */
+export async function reallocateOrder(orderId: number, user: AuthUser) {
+  return allocateAndReserve(await orderLotIds(orderId), user, [orderId]);
 }
 
 /**
@@ -384,7 +425,7 @@ export async function addReceipt(orderId: number, i: Input, user: AuthUser) {
  * clears an override. Any other decision is an Admin override of the WHOLE lot with a remark (audited).
  */
 export async function updateLot(lotId: number, i: Input, user: AuthUser) {
-  return prisma.$transaction(async (tx) => {
+  const out = await prisma.$transaction(async (tx) => {
     const lot = await tx.rmReceiptLot.findUnique({ where: { id: lotId }, include: { receipt: { select: { id: true, orderId: true } } } });
     if (!lot) throw new UserError('Lot not found.');
     await lockOrder(tx, lot.receipt.orderId);
@@ -392,7 +433,7 @@ export async function updateLot(lotId: number, i: Input, user: AuthUser) {
     const debitNoteNo = str(i.debitNoteNo, 100);
     const remark = str(i.remark, 1000);
     if (wanted === 'AUTO' || wanted === lot.decision) {
-      const clear = wanted === 'AUTO' && !!lot.overrideRemark;
+      const clear = wanted === 'AUTO' && (!!lot.overrideRemark || lot.decision === 'VENDOR_HOLD');
       if (clear && !isAdminRole(user.role)) throw new UserError('Only an Admin can clear an override.');
       await tx.rmReceiptLot.update({ where: { id: lotId }, data: { debitNoteNo, ...(clear ? { overrideRemark: null, overrideByName: null, decision: 'PENDING' } : {}) } });
       if (debitNoteNo !== lot.debitNoteNo) await audit(tx, user, 'rm_receipt_lots', lotId, 'debit_note_no', lot.debitNoteNo, debitNoteNo);
@@ -409,6 +450,8 @@ export async function updateLot(lotId: number, i: Input, user: AuthUser) {
     await remapOrder(tx, lot.receipt.orderId);
     return { id: lotId, orderId: lot.receipt.orderId };
   }, PLAN_TX);
+  await reallocateOrder(out.orderId, user);
+  return out;
 }
 
 /**
@@ -446,12 +489,12 @@ export async function editReceiptLot(lotId: number, i: Input, user: AuthUser) {
     await remapOrder(tx, lot.receipt.orderId);
     return { orderId: lot.receipt.orderId, receiptNo: lot.receipt.receiptNo, changed: changed.map((k) => names[k]) };
   }, PLAN_TX);
-  let note: string | null = null;
+  let note: string | null = await reallocateOrder(out.orderId, user);
   try {
     const { generateProductionPlan } = await import('@/modules/production/server/jobs');
     await generateProductionPlan(out.orderId, user, 'INCREMENTAL');
   } catch (e) {
-    note = `Reservation not re-run: ${(e as Error).message}`;
+    note = [note, `Reservation not re-run: ${(e as Error).message}`].filter(Boolean).join(' ');
   }
   return { ...out, note };
 }
@@ -580,6 +623,7 @@ export async function listOrderReceipts(orderId: number): Promise<ReceiptView[]>
   const match = await supplierOrderMatch(orderId, rows);
   const nabl = await nablOpenLots(prisma, { rmLotIds: rows.flatMap((r) => r.lots.filter((l) => l.decision !== 'REJECTED').map((l) => l.id)) });
   const weighed = await import('./receiptWeight').then((m) => m.weighedKgOf(rows.flatMap((r) => r.lots.map((l) => l.id)))).catch(() => new Map<number, number>());
+  const allocs = await lotAllocationViews(rows.flatMap((r) => r.lots.map((l) => l.id))).catch(() => new Map<number, LotAllocView[]>());
   return rows.map((r) => ({
     id: r.id,
     receiptNo: r.receiptNo,
@@ -616,6 +660,7 @@ export async function listOrderReceipts(orderId: number): Promise<ReceiptView[]>
       debitNoteNo: l.debitNoteNo,
       remarks: l.remarks,
       orderMatch: match.get(l.id) ?? null,
+      allocations: allocs.get(l.id) ?? [],
     })),
   }));
 }
@@ -697,7 +742,7 @@ function replanFromMapping(run: MappingRun, orderId: number): ReplanResult {
 
 /** Plan the BOM on the RM actually received (accepted lots) and save it as the order's current cutting plan. */
 export async function runReplan(orderId: number, user: AuthUser) {
-  return prisma.$transaction(async (tx) => {
+  const out = await prisma.$transaction(async (tx) => {
     await lockOrder(tx, orderId);
     // Latest receipts and the open demand decide every lot first (Puja 28-11).
     await remapOrder(tx, orderId);
@@ -735,6 +780,8 @@ export async function runReplan(orderId: number, user: AuthUser) {
     });
     return { id: plan.id, piecesPlanned: result.piecesPlanned, piecesShort: result.piecesShort };
   }, PLAN_TX);
+  await reallocateOrder(orderId, user);
+  return out;
 }
 
 export async function latestCuttingPlan(orderId: number): Promise<CuttingPlanView | null> {
@@ -828,8 +875,9 @@ const LOT_SPEC: TableSpec = {
     wtKg: { text: sql`l.wt_kg::text`, raw: sql`l.wt_kg::float`, kind: 'number', searchable: false },
     heatNo: txt(sql`l.heat_no`),
     lengthStatus: txt(sql`(CASE l.length_status WHEN 'SHORT' THEN 'Short' WHEN 'OVER_TOL' THEN 'Over tolerance' ELSE 'OK' END)`),
-    decision: txt(sql`(CASE l.decision WHEN 'REJECTED' THEN 'Reject (whole lot)' WHEN 'DEBIT_NOTE' THEN 'Accepted on debit note' WHEN 'ACCEPTED_REPLANNED' THEN 'Accept – re-planned' WHEN 'PENDING' THEN 'Pending mapping' ELSE 'Accept' END)`),
+    decision: txt(sql`(CASE l.decision WHEN 'REJECTED' THEN 'Reject (whole lot)' WHEN 'DEBIT_NOTE' THEN 'Accepted on debit note' WHEN 'ACCEPTED_REPLANNED' THEN 'Accept – re-planned' WHEN 'PENDING' THEN 'Pending mapping' WHEN 'VENDOR_HOLD' THEN 'Vendor hold' ELSE 'Accept' END)`),
     debitNoteNo: txt(sql`l.debit_note_no`),
+    decisionReason: { text: sql`(CASE WHEN l.decision IN ('PENDING', 'VENDOR_HOLD') THEN coalesce(l.override_remark, l.decision_reason, '') ELSE '' END)`, kind: 'text', searchable: false },
   },
 };
 
@@ -844,6 +892,7 @@ const lotExtra = (q: TableQuery) => (q.extra?.short === '1' ? [sql`l.length_stat
 export async function listLots(query: TableQuery): Promise<TablePage<LotRow, LotsMeta>> {
   const { rows, agg } = await fetchPage<LotRow, LotsMeta & { total: number }>(LOT_SPEC, query, LOT_AGG, lotExtra(query));
   const { total, ...meta } = agg;
-  return { rows: plain(rows), total, meta };
+  const allocs = await lotAllocationViews(rows.map((r) => r.id)).catch(() => new Map<number, LotAllocView[]>());
+  return { rows: plain(rows).map((r) => ({ ...r, allocations: allocs.get(r.id) ?? [] })), total, meta };
 }
 export const listLotsFacet = (key: string, query: TableQuery) => fetchFacet(LOT_SPEC, key, query, lotExtra(query));

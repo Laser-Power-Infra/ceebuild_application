@@ -4,6 +4,8 @@ import { ServerTable, Kpi, fmtNum } from '@/components/ServerTable';
 import { listIndentsAction, listIndentsFacetAction, listLotsAction, listLotsFacetAction } from '@/app/actions/rm';
 import { INDENT_COLUMNS, LOT_COLUMNS, type IndentRow, type IndentsMeta, type LotRow, type LotsMeta } from '../columns';
 import { Badge, type Tone } from './parts';
+import { useState } from 'react';
+import { AllocatedTo, ReallocateButton, canReallocate } from './LotAllocation';
 
 const poLink = <R extends { orderId: number; poNumber: string }>(r: R) => (
   <a href={`/orders/${r.orderId}`} className="font-semibold text-blue-700 hover:underline">
@@ -59,14 +61,34 @@ export function IndentsPage() {
 }
 
 /** /planning/receipt: every RM lot received, with length check and decision. */
-export function LotsPage() {
+export function LotsPage({ role = null }: { role?: string | null }) {
+  const [reload, setReload] = useState(0);
+  const realloc = canReallocate(role);
   const columns = LOT_COLUMNS.map((c) =>
     c.key === 'poNumber'
       ? { ...c, render: poLink<LotRow> }
       : c.key === 'lengthStatus'
         ? { ...c, render: (r: LotRow) => <Badge tone={LEN_TONE[r.lengthStatus] ?? 'slate'}>{r.lengthStatus}</Badge> }
         : c.key === 'decision'
-          ? { ...c, render: (r: LotRow) => <Badge tone={DEC_TONE[r.decision] ?? 'slate'}>{r.decision}</Badge> }
+          ? {
+              ...c,
+              render: (r: LotRow) => (
+                <span className="flex flex-col gap-0.5">
+                  <Badge tone={DEC_TONE[r.decision] ?? 'slate'}>{r.decision}</Badge>
+                  {r.decisionReason ? <span className="text-[11px] text-amber-800" title={r.decisionReason}>{r.decisionReason.split(':')[0]}</span> : null}
+                </span>
+              ),
+            }
+          : c.key === 'allocations'
+            ? {
+                ...c,
+                render: (r: LotRow) => (
+                  <span className="flex flex-col gap-1">
+                    <AllocatedTo allocations={r.allocations} />
+                    {realloc && r.decision !== 'Reject (whole lot)' && <ReallocateButton lotId={r.id} label={`${r.receiptNo} · ${r.section} ${r.measuredLengthMm} mm × ${r.nos}`} onDone={() => setReload((n) => n + 1)} />}
+                  </span>
+                ),
+              }
           : c.key === 'diffMm'
             ? { ...c, render: (r: LotRow) => <span className={r.diffMm < 0 ? 'font-semibold text-rose-700' : ''}>{r.diffMm > 0 ? `+${r.diffMm}` : r.diffMm}</span> }
             : c,
@@ -79,6 +101,7 @@ export function LotsPage() {
       />
       <ServerTable<LotRow, LotsMeta>
         tableId="rm-lots"
+        reloadToken={reload}
         columns={columns}
         rowId={(r) => String(r.id)}
         fetchPage={listLotsAction}

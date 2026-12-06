@@ -145,6 +145,37 @@ export async function runReplanAction(orderId: unknown) {
 export async function createSupplementaryIndentAction(planId: unknown) {
   return write((user) => createSupplementaryIndent(toId(planId, 'plan'), user));
 }
+// ---- lot allocation to orders + lot decisions (Puja 06-12-2026)
+/** Re-allocate modal data: the lot, its shares and the orders it can go to. */
+export async function lotAllocationOptionsAction(lotId: unknown) {
+  const { lotAllocationOptions } = await import('@/modules/rm/server/lotAllocations');
+  return read(() => lotAllocationOptions(toId(lotId, 'lot')));
+}
+/** Bars per order + Free (total = lot bars) with a reason: Admin / Factory. MANUAL rows, kept by the auto allocation. */
+export async function reallocateLotAction(lotId: unknown, shares: unknown, reason: unknown) {
+  const { reallocateLot } = await import('@/modules/rm/server/lotAllocations');
+  const list = (Array.isArray(shares) ? shares : []).map((s) => obj(s)).map((s) => ({ orderId: s.orderId === null || s.orderId === undefined || s.orderId === '' ? null : Number(s.orderId), bars: Number(s.bars) }));
+  return write((user) => reallocateLot(toId(lotId, 'lot'), list, reason, user), { roles: ['Admin', 'Production'] });
+}
+/** Back to the automatic allocation (manual rows off), reason logged. */
+export async function resetLotAllocationAction(lotId: unknown, reason: unknown) {
+  const { resetLotAllocation } = await import('@/modules/rm/server/lotAllocations');
+  return write((user) => resetLotAllocation(toId(lotId, 'lot'), reason, user), { roles: ['Admin', 'Production'] });
+}
+/**
+ * Flag to Puja decided (point 6): USE (accept; short = accept re-planned with a debit note) / DEBIT_NOTE / REJECT, with a
+ * remark. Stored as an override, then the lots are re-mapped, re-allocated and reserved. Admin only.
+ */
+export async function decideLotAction(lotId: unknown, decision: unknown, remark: unknown) {
+  const { decideLot } = await import('@/modules/rm/server/lotDecisions');
+  return write((user) => decideLot(toId(lotId, 'lot'), decision, remark, user), { roles: ADMIN_ROLES });
+}
+/** Lots waiting for a decision: Pending mapping, on hold for the vendor's reply, over / short with no decision. */
+export async function pendingLotFlagsAction() {
+  const { pendingLotFlags } = await import('@/modules/rm/server/lotDecisions');
+  return read(() => pendingLotFlags());
+}
+
 export async function listLotsAction(query: unknown) {
   return read(() => listLots(cleanQuery(query)));
 }
