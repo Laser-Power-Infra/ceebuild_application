@@ -149,7 +149,7 @@ export const STAGES: FlowStage[] = [
     title: 'Production stages',
     who: [{ role: 'production', person: 'Satya' }],
     what: 'Cards are released on the daily plan. Each mark follows its route from the drawing; a stage takes only the pieces done at the stage before. Threading is done outside.',
-    steps: ['Cutting', 'Punching / drilling', 'Notching', 'Bending', 'Welding', 'Threading (outside, G.M. Dalui)', 'Marking'],
+    steps: ['Cutting', 'Punching / drilling', 'Notching', 'Bending', 'Welding', 'Threading (outside, G.M. Dalui)', 'Marking / numbering'],
     rules: [
       'Entry needs only machine, section, cut length and pieces; nothing outside the cutting plan.',
       'Cutting to bending is planned by part code; from marking on, by mark and PO.',

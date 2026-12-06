@@ -88,6 +88,13 @@ async function Items({ edit, admin, money, back }: { edit: boolean; admin: boole
   const items = await storeItems();
   return (
     <>
+      {/* Fix 25 (Puja 06-12-2026): an empty master hides Issue / Inward / Physical count in the menu until items are added. */}
+      {!items.length && (
+        <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          The stores item master is empty. Issue, Inward and Physical count stay hidden in the menu until items are added.
+          {edit ? ' Click "Add items from all indents" to fill it from every indent made so far (items already in the master are skipped).' : ' Admin or Factory can add them from the indents.'}
+        </p>
+      )}
       {edit && <SyncIndentItems back={back} />}
       {edit && (
         <form action={saveStoreItemForm} className="flex flex-wrap gap-2">

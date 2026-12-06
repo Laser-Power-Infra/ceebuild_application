@@ -67,12 +67,30 @@ export interface ToValidateSummary {
   due: string | null;
   /** Orders with marks waiting. */
   orders: number;
+  /** Fix 24: marks not mapped (no approved sheet / no part drawing) – shown with the same count line. */
+  notMapped: number;
 }
 
-export function toValidateSummary(orders: { due: string | null; groups: SheetGroup[] }[]): ToValidateSummary {
+/**
+ * One count with its due date (Fix 24, Puja 06-12-2026): marks to validate + marks not mapped, earliest delivery due of
+ * an order with either (the order's delivery date, not a per-mark date).
+ */
+export function toValidateSummary(orders: { due: string | null; groups: SheetGroup[] }[], notMapped: { orderId?: number; due: string | null; marks: number }[] = []): ToValidateSummary {
   const live = orders.filter((o) => o.groups.length);
   const marks = live.reduce((t, o) => t + o.groups.reduce((s, g) => s + g.matching.length + g.exceptions.length, 0), 0);
   const ready = live.reduce((t, o) => t + o.groups.reduce((s, g) => s + g.matching.length, 0), 0);
-  const due = live.map((o) => o.due).filter((d): d is string => !!d).sort()[0] ?? null;
-  return { marks, sheets: live.reduce((t, o) => t + o.groups.length, 0), ready, due, orders: live.length };
+  const nm = notMapped.filter((x) => x.marks > 0);
+  const due = [...live.map((o) => o.due), ...nm.map((x) => x.due)].filter((d): d is string => !!d).sort()[0] ?? null;
+  return { marks, sheets: live.reduce((t, o) => t + o.groups.length, 0), ready, due, orders: live.length, notMapped: nm.reduce((t, x) => t + x.marks, 0) };
+}
+
+/**
+ * "Validate whole sheet" (Fix 24): every open mark of the sheet that matches it is validated, except the marks the
+ * validator ticked as exceptions; marks that do not match are never validated by the sheet click.
+ */
+export function sheetMarksToValidate(g: Pick<SheetGroup, 'matching' | 'exceptions'>, ticked: string[] = []): { validate: string[]; leftOut: string[]; exceptions: string[] } {
+  const t = new Set(ticked.map((m) => String(m).trim().toUpperCase()).filter(Boolean));
+  const validate = g.matching.filter((m) => !t.has(m.toUpperCase()));
+  const leftOut = g.matching.filter((m) => t.has(m.toUpperCase()));
+  return { validate, leftOut, exceptions: g.exceptions.map((e) => e.mark) };
 }

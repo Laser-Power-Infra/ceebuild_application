@@ -3,6 +3,7 @@ import { cookies } from 'next/headers';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import type { AuthUser } from '@/lib/auth/server';
+import type { MenuData } from './hubNav';
 import { LANG_COOKIE, VIEW_AS_COOKIE, hubRoleOf, hubRolesOf, isLang, ROLES, screensOfRoles, type HubRole, type HubScreen, type Lang } from './hub';
 
 /** The user's saved language (user_ui_prefs), null when not saved or the table is not there yet. */
@@ -39,6 +40,16 @@ export interface HubContext {
   realRole: HubRole;
   /** Screens of the left panel: every role the login holds (several roles = their menus together, each link once). */
   screens: HubScreen[];
+  /** Data sets known to be empty (menu items hidden until there is data, Fix 25). */
+  empty?: MenuData[];
+}
+
+/** Menu data sets that are empty now (Fix 25: stores item master). A failed read = not empty (items shown). */
+export async function emptyMenuData(): Promise<MenuData[]> {
+  const out: MenuData[] = [];
+  const stores = await prisma.storeItem.count().catch(() => null);
+  if (stores === 0) out.push('stores');
+  return out;
 }
 
 /** Language (saved > cookie > role default) and shell role for the current request. */

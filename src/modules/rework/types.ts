@@ -100,7 +100,7 @@ export const REWORK_STAGES = [
   { key: 'BENDING', label: 'Bending', hint: 'incl. straightening' },
   { key: 'WELDING', label: 'Welding', hint: '' },
   { key: 'THREADING', label: 'Threading', hint: 'outside (G.M. Dalui)' },
-  { key: 'MARKING', label: 'Marking', hint: 'stamping / numbering' },
+  { key: 'MARKING', label: 'Marking / numbering', hint: 'stamping' },
   { key: 'DEGALV', label: 'De-galvanising', hint: 'pickling / stripping' },
   { key: 'GALVANISING', label: 'Re-galvanising', hint: '' },
   { key: 'PAINTING', label: 'Painting', hint: 'touch-up / zinc-rich paint' },

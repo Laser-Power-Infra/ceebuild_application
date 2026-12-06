@@ -9,6 +9,7 @@ import { can } from '@/lib/auth/permissions';
 import { instrumentTypesAction, labInstrumentsAction, saveLabInstrumentAction, saveLabInstrumentsBulkAction } from '@/app/actions/factory';
 import { instrumentTags } from '@/lib/factory/instruments';
 import type { LabInstrumentView } from '../server/lab';
+import { InstrumentNeedsCard } from './InstrumentNeedsCard';
 import { StatusPill, TemplateHeader, TemplateTable } from '@/components/ui/templateF';
 import { screenOf } from '@/lib/ui/factoryScreens';
 import type { Tone } from '@/lib/ui/templateF';
@@ -201,6 +202,8 @@ export function LabInstrumentsPage({ role, initialTile = null, backHref = null }
       )}
       {note && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">{note}</p>}
       <FormError error={error && !edit ? error : ''} />
+      {/* Fix 22: required instruments from the QA check lines + post-galvanising tests, marked by Satya. */}
+      <InstrumentNeedsCard canEdit={canEdit} isAdmin={isAdminRole(role)} instruments={rows} onChanged={() => void load()} />
       <TemplateTable
         exportName="lab-instruments"
         searchPlaceholder="Search Sl. No., instrument, make, serial"

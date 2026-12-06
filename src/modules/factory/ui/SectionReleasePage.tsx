@@ -1,4 +1,6 @@
 import { currentRole } from '@/lib/useCanEdit';
+import { getSessionUser } from '@/lib/auth/server';
+import { ToValidateStrip } from '@/modules/drawingValidation/ui/ToValidateStrip';
 import { releaseStepOf } from '@/lib/factory/sectionRelease';
 import { ValidationQueuePage } from '@/modules/drawingmap/ui/ValidationQueuePage';
 import { PartDrawingsPage } from '@/modules/drawingmap/ui/PartDrawingsPage';
@@ -17,7 +19,11 @@ export async function SectionReleasePage({ step: stepKey, order, mark }: { step?
   const orderId = Number.isInteger(id) && id > 0 ? id : null;
   let body: React.ReactNode;
   if (step.key === 'parts') body = <ValidationQueuePage />;
-  else if (step.key === 'drawings') body = orderId && mark ? <DrawingValidationPage initialOrderId={orderId} role={await currentRole()} /> : <ValidationListPage initialOrderId={orderId} />;
+  else if (step.key === 'drawings') {
+    // Fix 24: one count (to validate · not mapped) with the earliest due on top of step 2.
+    const user = await getSessionUser().catch(() => null);
+    body = orderId && mark ? <DrawingValidationPage initialOrderId={orderId} role={await currentRole()} /> : (<><ToValidateStrip user={user} /><ValidationListPage initialOrderId={orderId} /></>);
+  }
   else body = <PartDrawingsPage role={await currentRole()} initialOrderId={orderId} />;
   return (
     <SectionReleaseShell step={step} orderId={orderId}>

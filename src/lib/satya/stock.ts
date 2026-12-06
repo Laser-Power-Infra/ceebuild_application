@@ -85,7 +85,7 @@ export const STAGE_OP_LABEL: Record<string, string> = {
   WELDING: 'Welding',
   ANNEALING: 'Annealing',
   THREADING: 'Threading (outside)',
-  NUMBERING: 'Marking',
+  NUMBERING: 'Marking / numbering',
 };
 
 // ------------------------------------------------------------------ reassignment

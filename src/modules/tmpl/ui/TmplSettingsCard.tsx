@@ -15,7 +15,7 @@ export async function TmplSettingsCard({ msg }: { msg?: string }) {
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-4" id="template-settings">
       <h2 className="mb-1 text-sm font-semibold text-slate-900">Template settings – galvanising, hourly escalation, QC Email PDF</h2>
-      <p className="mb-2 text-xs text-slate-600">Values used by the galvanising out / in flags (FAC-01), the hourly entry escalation (SAT-03) and QC Email PDF (SAT-04). Changes are logged.{s.updatedByName ? ` Last saved by ${s.updatedByName}.` : ''}</p>
+      <p className="mb-2 text-xs text-slate-600">Values used by the galvanising out / in flags, the hourly entry escalation and the QC Email PDF. Changes are logged.{s.updatedByName ? ` Last saved by ${s.updatedByName}.` : ''}</p>
       {msg && <p className={`mb-2 rounded px-2 py-1 text-xs ${msg.startsWith('ERR:') ? 'bg-rose-50 text-rose-800' : 'bg-emerald-50 text-emerald-800'}`}>{msg.replace(/^ERR:/, '')}</p>}
       <form action={saveTmplSettingsForm} className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
         <input type="hidden" name="_back" value="/factory/settings#template-settings" />

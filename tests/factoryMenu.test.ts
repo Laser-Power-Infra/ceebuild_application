@@ -7,6 +7,8 @@ import { ENTRY_STAGES, LOT_STAGES, pickStage, stageHref, STAGE_ENTRY_HREF } from
 import { legacyStockHref, rowsOfFilter, STOCK_FILTERS, stockFilterHref, stockFilterOf, stockTotals } from '../src/lib/factory/stockFilter';
 import { releaseStepHref, releaseStepOf, RELEASE_STEPS } from '../src/lib/factory/sectionRelease';
 import { mergePrefill, normaliseRead, prefillFields, readDate, readSummary } from '../src/lib/factory/photoRead';
+import { stageLabel } from '../src/lib/planning/prodStages';
+import { OPERATION_LABELS } from '../src/lib/planning/machines';
 
 // Factory menu restructure (Puja 06-12-2026).
 const rail = (r: HubRole, adminOnly = false) => railLayout(ROLES[r].screens, (s) => screenHrefFor([r], s), SUB_NAV, { roles: [r], admin: r === 'admin' || r === 'management', adminOnly });
@@ -21,7 +23,7 @@ test('Factory menu starts with My tasks / Today; stage, stock and drawing items 
   const hrefs = leaves('production').map((l) => l.href!);
   // One Stage entry instead of seven stage items.
   assert.ok(hrefs.includes(STAGE_ENTRY_HREF));
-  for (const s of ['cut', 'hole', 'bend', 'weld', 'anneal', 'mark']) assert.ok(!hrefs.includes(`/receive?home=production&stage=${s}`), s);
+  for (const s of ['cut', 'hole', 'notch', 'bend', 'weld', 'anneal', 'mark']) assert.ok(!hrefs.includes(`/receive?home=production&stage=${s}`), s);
   assert.ok(!hrefs.includes('/factory/rework'));
   assert.ok(hrefs.includes('/production/daily/list') && hrefs.includes('/factory/production'), 'stage-wise reports kept');
   // One Stock page instead of six views.
@@ -33,6 +35,11 @@ test('Factory menu starts with My tasks / Today; stage, stock and drawing items 
   // Stores = Issue · Inward · Physical count.
   const stores = nodes.find((n) => n.en === 'Stores')!;
   assert.deepEqual(stores.kids!.map((k) => k.en), ['Issue', 'Inward', 'Physical count']);
+  // Fix 25: an empty stores master hides them; the set-up link (Add items from all indents) shows instead.
+  const emptyRail = railLayout(ROLES.production.screens, (s) => screenHrefFor(['production'], s), SUB_NAV, { roles: ['production'], empty: ['stores'] });
+  const emptyStores = emptyRail.find((s) => s.key === 'production')!.entries.flatMap((e) => e.nodes).find((n) => n.en === 'Stores')!;
+  assert.deepEqual(emptyStores.kids!.map((k) => k.href), ['/factory/stores?tab=items']);
+  assert.ok(pageInRoleMenu('Production', '/factory/stores'), 'the stores page stays reachable');
   // Moved out of the Factory login.
   for (const h of ['/receive?home=indent', '/planning/indent/approve', '/receive?home=audit', '/attendance', '/factory/stores?tab=tally', '/factory/stores']) assert.ok(!hrefs.includes(h), h);
   assert.ok(!nodes.some((n) => n.en === 'Factory records (Admin)'));
@@ -63,7 +70,13 @@ test('moved items: Admin / Management see them, everyone finds them by search, p
 });
 
 test('stage entry: picker over every stage, old stage keys open the same screen', () => {
-  assert.deepEqual(LOT_STAGES.map((s) => s.key), ['cut', 'hole', 'bend', 'weld', 'anneal', 'mark']);
+  assert.deepEqual(LOT_STAGES.map((s) => s.key), ['cut', 'hole', 'notch', 'bend', 'weld', 'anneal', 'mark']);
+  // Fix 23: Notching in the picker, one name "Marking / numbering" everywhere.
+  assert.deepEqual(pickStage('notch').ops, ['NOTCHING']);
+  assert.equal(pickStage('mark').en, 'Marking / numbering');
+  assert.equal(stageLabel('NUMBERING'), 'Marking / numbering');
+  assert.equal(OPERATION_LABELS.NUMBERING, 'Marking / numbering');
+  assert.ok(searchMenu('numbering', SCREENS).some((p) => p.href === STAGE_ENTRY_HREF));
   assert.equal(pickStage('bend').key, 'bend');
   assert.equal(pickStage('nope').key, 'cut');
   assert.equal(pickStage('rework').key, 'cut', 'rework has its own screen');

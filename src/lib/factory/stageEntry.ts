@@ -1,6 +1,6 @@
 /**
  * "Stage entry" (Puja 06-12-2026, Factory menu restructure): one screen replaces the seven stage menu items (Cutting,
- * Holing / punching, Bending, Welding / assembly, Annealing, Marking, Rework). The user picks the stage, then enters
+ * Holing / punching, Notching, Bending, Welding / assembly, Annealing, Marking / numbering, Rework). The user picks the stage, then enters
  * lot by lot (each released card line / cut-stock lot) with the sample check; the first piece of a mark per setup must
  * pass the stage inspection (QA phase 2, enforced in saveEntry). Pure and client-safe.
  */
@@ -18,12 +18,15 @@ export interface EntryStage {
 /** Stages in shop order (cutting -> punching / drilling -> notching -> bending -> welding -> marking), then the rest. */
 export const ENTRY_STAGES: EntryStage[] = [
   { key: 'cut', en: 'Cutting', hi: 'कटिंग', ops: ['CROPPING', 'SHEARING'] },
-  { key: 'hole', en: 'Holing / punching', hi: 'होल / पंचिंग', ops: ['PUNCHING', 'DRILLING', 'NOTCHING'] },
+  { key: 'hole', en: 'Holing / punching', hi: 'होल / पंचिंग', ops: ['PUNCHING', 'DRILLING'] },
+  // Fix 23 (Puja 06-12-2026): Notching is its own stage in the picker (BULL), in shop order after punching / drilling.
+  { key: 'notch', en: 'Notching', hi: 'नॉचिंग', ops: ['NOTCHING'] },
   { key: 'bend', en: 'Bending', hi: 'बेंडिंग', ops: ['BENDING'] },
   { key: 'weld', en: 'Welding / assembly', hi: 'वेल्डिंग', ops: ['WELDING'] },
   // R108 (Puja 05-12-2026): annealing is done in-house – same lot entry as the other stages.
   { key: 'anneal', en: 'Annealing', hi: 'एनीलिंग', ops: ['ANNEALING'] },
-  { key: 'mark', en: 'Marking', hi: 'मार्किंग', ops: ['NUMBERING'] },
+  // One name (Fix 23): "Marking / numbering" – the stage picker, menu and cards use the same label.
+  { key: 'mark', en: 'Marking / numbering', hi: 'मार्किंग / नंबरिंग', ops: ['NUMBERING'] },
   { key: 'rework', en: 'Rework', hi: 'रीवर्क', ops: [], href: '/factory/rework' },
   { key: 'fabjw', en: 'Fabrication job work', hi: 'फैब्रिकेशन जॉब वर्क', ops: [], href: '/production/outside' },
   { key: 'galv', en: 'Galvanising job work', hi: 'गैल्वनाइजिंग जॉब वर्क', ops: [], href: '/factory/galvanising' },

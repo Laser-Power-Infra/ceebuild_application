@@ -24,7 +24,8 @@ export const OPERATION_LABELS: Record<Operation, string> = {
   NOTCHING: 'Notching',
   BENDING: 'Bending',
   WELDING: 'Welding',
-  NUMBERING: 'Numbering',
+  // One name for the stage everywhere (Fix 23, Puja 06-12-2026): "Marking / numbering" (aka Numbering / stamping).
+  NUMBERING: 'Marking / numbering',
   THREADING: 'Threading',
   DRILLING: 'Drilling',
   ANNEALING: 'Annealing',

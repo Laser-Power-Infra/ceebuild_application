@@ -16,7 +16,7 @@ import type { DraftBom, DraftBomLine } from '@/lib/drawingCapture/types';
 import { applyChanges, featureOperations, fieldDiff, sameGeometry, type Bend, type ChangeSet, type DiffRow, type DrawingData, type Hole } from '@/lib/drawingValidation/data';
 import { classifyRoute, ruleChecks, type ApprovedFix, type RuleCheck } from '@/lib/drawingValidation/route';
 import { gateApplies, markGate, MARK_STATUS_LABEL, nextRevisionLetter, OPEN_ROUTE_B, type MarkGate } from '@/lib/drawingValidation/gate';
-import { SHEET_MISMATCH_FLAGS, sheetGroups, toValidateSummary, type SheetGroup, type ToValidateSummary } from '@/lib/drawingValidation/sheet';
+import { SHEET_MISMATCH_FLAGS, sheetGroups, sheetMarksToValidate, toValidateSummary, type SheetGroup, type ToValidateSummary } from '@/lib/drawingValidation/sheet';
 import { applyFactoryStamps, factoryStamp, type FactoryStamp } from '@/lib/drawingValidation/stamp';
 import {
   changeSetFromAi,
@@ -1349,8 +1349,11 @@ export async function dvValidationList(user: AuthUser, orderId: number | null): 
   }
   if (!orderId && !groups.length) canValidate = await canApproveParts(user);
   const sheets = sheetsOf(groups);
-  summaryCache = orderId ? summaryCache : { at: Date.now(), value: toValidateSummary(sheets) };
-  return { groups, counts, canValidate, isAdmin: isAdminRole(user.role), orders: orders.map((o) => ({ id: o.id, poNumber: o.po, client: o.client })), sheets, summary: toValidateSummary(sheets) };
+  // Fix 24: not-mapped marks join the one count line, due = the order's delivery date.
+  const notMapped = groups.map((g) => ({ orderId: g.orderId, due: g.due, marks: g.rows.filter((r) => r.tab === 'NOT_MAPPED').length }));
+  const summary = toValidateSummary(sheets, notMapped);
+  summaryCache = orderId ? summaryCache : { at: Date.now(), value: summary };
+  return { groups, counts, canValidate, isAdmin: isAdminRole(user.role), orders: orders.map((o) => ({ id: o.id, poNumber: o.po, client: o.client })), sheets, summary };
 }
 
 /** Sheet-wise view of the list (Puja 06-12-2026): per order, its approved sheets with marks to validate. */
@@ -1385,12 +1388,21 @@ export async function drawingsToValidate(user: AuthUser): Promise<ToValidateSumm
  * matches it (part drawing generated, no section / length / qty / mapping / revision flag) is validated; the others
  * stay as exceptions with their reasons.
  */
-export async function validateSheet(orderId: number, sheetKey: string, user: AuthUser): Promise<string> {
+export async function validateSheet(orderId: number, sheetKey: string, user: AuthUser, ticked: string[] = []): Promise<string> {
+  // Satya's capability (parts.validate / canApproveParts): Admin and Satya only.
   await assertApprover(user);
   const v = await dvValidationList(user, orderId);
   const g = v.sheets.find((o) => o.orderId === orderId)?.groups.find((x) => x.key === sheetKey);
   if (!g) throw new UserError('Nothing to validate on this sheet.');
   if (!g.matching.length) throw new UserError(`No mark of ${g.label} matches the sheet yet – ${g.exceptions.length} exception(s) to clear first.`);
-  const msg = await approveParts(orderId, g.matching, user);
-  return `${g.label}: ${msg}${g.exceptions.length ? ` ${g.exceptions.length} mark(s) not matching – left as exceptions: ${g.exceptions.map((e) => e.mark).join(', ')}.` : ''}`;
+  // Fix 24 (Puja 06-12-2026): "Validate whole sheet" – all matching parts except the ones ticked as exceptions.
+  const pick = sheetMarksToValidate(g, ticked);
+  if (!pick.validate.length) throw new UserError('Every matching mark is ticked as an exception – nothing to validate on this sheet.');
+  const msg = await approveParts(orderId, pick.validate, user);
+  await prisma.editLog.create({
+    data: { tableName: 'drawing_validations', recordId: orderId, fieldName: 'validate_whole_sheet', oldValue: g.label.slice(0, 200), newValue: JSON.stringify({ sheet: g.label, validated: pick.validate, tickedOut: pick.leftOut, notMatching: pick.exceptions }).slice(0, 4000), ...auditUser(user) },
+  }).catch((e) => console.error('[validate sheet] log', e));
+  summaryCache = null;
+  const out = [...pick.leftOut.map((m) => `${m} (ticked)`), ...pick.exceptions];
+  return `${g.label}: ${msg}${out.length ? ` Left as exceptions: ${out.join(', ')}.` : ''}`;
 }

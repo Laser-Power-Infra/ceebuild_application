@@ -15,7 +15,7 @@ import { TableSort } from './TableSort';
 import { TableSearch } from './TableSearch';
 import { FitView } from './FitView';
 import { GUIDE, type GuideStep } from '@/lib/ui/guide';
-import { activeSubHref, railLayout, SUB_NAV, type NavLeaf } from '@/lib/ui/hubNav';
+import { activeSubHref, railLayout, SUB_NAV, type MenuData, type NavLeaf } from '@/lib/ui/hubNav';
 import {
   LANGS, LANG_COOKIE, ROLES, SCREENS, VIEW_AS_COOKIE, hubRolesOf, mainScreensFor, navSub, screenHrefFor, screenOf,
   type HubRole, type HubScreen, type Lang,
@@ -32,7 +32,7 @@ export const toast = (text: string) => window.dispatchEvent(new CustomEvent('cb:
 /** Check mark pop on a real win (under 1 s). */
 export const popCheck = () => window.dispatchEvent(new Event('cb:pop'));
 
-export function HubShell({ user, role, realRole, screens: screensIn, lang, badge, children }: {
+export function HubShell({ user, role, realRole, screens: screensIn, lang, badge, empty, children }: {
   user: ShellUser;
   /** Shell role shown (Admin may preview another role's menu). */
   role: HubRole;
@@ -43,6 +43,8 @@ export function HubShell({ user, role, realRole, screens: screensIn, lang, badge
   lang: Lang;
   /** Red count on Home (Admin). */
   badge?: number;
+  /** Menu data sets that are empty (their items hidden, set-up links shown). */
+  empty?: MenuData[];
   children: ReactNode;
 }) {
   const pathname = usePathname() ?? '/';
@@ -54,7 +56,7 @@ export function HubShell({ user, role, realRole, screens: screensIn, lang, badge
   // Seven roles (Puja 06-12-2026): per-role items follow the role shown (Admin's view-as shows that role's menu exactly).
   const roles = role === realRole ? hubRolesOf(user?.role) : [role];
   // Management (Puja 06-12-2026): a short main menu, the rest in the collapsible "More (view only)" group.
-  const rail = railLayout(screens, (x) => screenHrefFor(roles, x), SUB_NAV, { admin: realRole === 'admin' || realRole === 'management', adminOnly: realRole === 'admin' && role === 'admin', roles, main: mainScreensFor(roles) });
+  const rail = railLayout(screens, (x) => screenHrefFor(roles, x), SUB_NAV, { admin: realRole === 'admin' || realRole === 'management', adminOnly: realRole === 'admin' && role === 'admin', roles, main: mainScreensFor(roles), empty });
   const railMain = rail.filter((s) => !s.more);
   const railMore = rail.filter((s) => s.more);
   const inMore = railMore.some((sec) => sec.entries.some((e) => e.screen === current && !e.headless));

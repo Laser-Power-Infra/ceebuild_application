@@ -17,6 +17,10 @@ async function onNotApplied(type: string, payload: unknown, user: AuthUser) {
   const p = obj(payload);
   if (type === 'MACHINE_CAPACITY' && Number(p.bandId) > 0) await rejectCapacityBand(Number(p.bandId), user);
   if (type === 'INSTRUMENT_ADD' && Number(p.instrumentId) > 0) await rejectInstrumentAdd(Number(p.instrumentId), user);
+  if (type === 'INSTRUMENT_SPEC' && Number(p.needId) > 0) {
+    const { decideInstrumentSpec } = await import('@/modules/factory/server/instrumentNeeds');
+    await decideInstrumentSpec(p, false, user);
+  }
 }
 
 export interface ApprovalRequestView {
@@ -129,6 +133,10 @@ async function apply(type: RequestType, orderId: number | null, p: Record<string
       return applyInstrumentAdd(Number(p.instrumentId), admin);
     case 'INSTRUMENT_CALIBRATION':
       return applyInstrumentCalibration(p, admin);
+    case 'INSTRUMENT_SPEC': {
+      const { decideInstrumentSpec } = await import('@/modules/factory/server/instrumentNeeds');
+      return decideInstrumentSpec(p, true, admin);
+    }
     case 'STOCK_REASSIGN': {
       const { applyReassign } = await import('@/modules/satya/server/reassign');
       return applyReassign(oid, p, remark, admin);

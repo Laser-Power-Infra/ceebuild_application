@@ -16,8 +16,8 @@ import type { RiskStatus } from '../cockpit/forecast';
 export const STAGE_ORDER: readonly Operation[] = ['CROPPING', 'SHEARING', 'PUNCHING', 'DRILLING', 'NOTCHING', 'BENDING', 'WELDING', 'ANNEALING', 'THREADING', 'NUMBERING', 'OTHER'];
 export const CUT_STAGES: readonly string[] = ['CROPPING', 'SHEARING'];
 
-/** Stage label on cards / entry (numbering is "Marking" on the floor). */
-export const stageLabel = (op: string) => (op === 'NUMBERING' ? 'Marking (numbering)' : isOperation(op) ? OPERATION_LABELS[op] : op);
+/** Stage label on cards / entry (one name per stage: NUMBERING = "Marking / numbering", from OPERATION_LABELS). */
+export const stageLabel = (op: string) => (isOperation(op) ? OPERATION_LABELS[op] : op);
 
 /** Route in stage order, each operation once, exactly one cutting stage first (the given cut op). */
 export function orderRoute(ops: readonly string[], cutOp: Operation): Operation[] {
