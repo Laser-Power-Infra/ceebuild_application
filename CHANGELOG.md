@@ -138,6 +138,24 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
   - Legacy lines are counted whatever the order's state.
 - **Purchase home:** new tile "Raw material on indents (MT)" showing Issued / Draft / Legacy. It opens the card above.
 - **How to test:** open `/purchase/home` and `/purchase`. The tile total must equal the card total.
+### Home fixes 11–14: Collected, steel stock, stock on hold, steel gaps (Puja 06-12-2026)
+- **(11) Collected (month):**
+  - Home and Money show the Tally T09 customer receipts dated this month, whether or not they are matched to an order. Last month shows under the figure.
+  - Receipts marked OTHER on Receipts → orders are left out.
+  - The drill `/drill/collected-month` lists the same lines, so list total = tile. Add `?m=yyyy-mm` for another month.
+- **(12) Steel stock:** the Home tile shows the same figure as Factory › Stock "All stock" (one function, `steelStock()`). The drill lists the same rows.
+- **(13) On hold:**
+  - Store rows marked "Not to be cut" (wrong material / to return), or proposed for an order, are "On hold". They count in total stock but never in Free.
+  - New chip "On hold (not free)" on `/factory/stock`.
+  - Home shows free · assigned · on hold.
+- **(14) Accounts steel gaps:**
+  - Steel stock and kg-flow gaps are compared only from acc_settings STEEL_STOCK_FROM (24-11-2026).
+  - Older gaps are not listed, aged or mailed, and show "Before opening stock – not a gap".
+  - The monthly gap mail stays OFF.
+- **How to test:**
+  - Home Collected = the sum of the Dec T09 receipts on the drill.
+  - Home steel MT = `/factory/stock` "All stock".
+  - Set "Not to be cut" on a free store row: it moves from Free to On hold.
 ## Indent job: no new draft when the BOM is already fully dispatched (Puja 06-12-2026)
 - **What the job checks now:** before the indent job makes a draft indent, it compares the current BOM weight with what the order has already dispatched.
 - **Dispatched weight:** the highest of app dispatches, the legacy dispatch register and the Tally sales linked to the order. These are the same sources as Pending orders.
