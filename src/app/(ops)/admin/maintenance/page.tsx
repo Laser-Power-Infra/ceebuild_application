@@ -73,21 +73,26 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
 
       <section className={card}>
         <h2 className="mb-2 text-sm font-bold">2. Input files (Power BI exports, galvanising masters)</h2>
-        <ul className="mb-2 text-xs">
-          {ALL_FILES.map((f) => {
-            const x = files.find((y) => y.name === f);
-            return (
-              <li key={f}>
-                <span className="font-mono">{f}</span> – {x ? <span className="text-green-700">uploaded {ist(x.at)} by {x.by ?? '–'} ({Math.round(x.size / 1024)} KB)</span> : <span className="text-red-700">not uploaded</span>}
-              </li>
-            );
-          })}
-        </ul>
-        <form method="post" action={ACTION} encType="multipart/form-data" className="flex flex-wrap items-center gap-2">
+        {/* One form: a box next to each expected file (any file name, saved under that name) + the common box. */}
+        <form method="post" action={ACTION} encType="multipart/form-data" className="flex flex-col gap-2">
           <input type="hidden" name="op" value="upload" />
-          <input type="file" name="files" multiple accept=".xlsx" className="text-xs" />
-          <button className={`${btn} bg-blue-600`}>Upload</button>
-          <span className="text-[11px] text-slate-500">File names must stay as above (Power BI: Google Drive folder "Ceebuild Power BI Legacy Data"; galvanising: Satya's mail 01-12-2026).</span>
+          <ul className="flex flex-col gap-1 text-xs">
+            {ALL_FILES.map((f) => {
+              const x = files.find((y) => y.name === f);
+              return (
+                <li key={f} className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono">{f}</span> – {x ? <span className="text-green-700">uploaded {ist(x.at)} by {x.by ?? '–'} ({Math.round(x.size / 1024)} KB)</span> : <span className="text-red-700">not uploaded</span>}
+                  <input type="file" name={`slot:${f}`} accept=".xlsx" className="text-xs" title={`Saved as ${f}, whatever the file is called`} />
+                </li>
+              );
+            })}
+          </ul>
+          <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2">
+            <span className="text-xs text-slate-600">Or several at once:</span>
+            <input type="file" name="files" multiple accept=".xlsx" className="text-xs" />
+            <button className={`${btn} bg-blue-600`}>Upload</button>
+          </div>
+          <span className="text-[11px] text-slate-500">A box next to a file saves under that name. In the common box the name is matched by letters / digits ("GI master (1).xlsx" is fine). Power BI: Google Drive folder "Ceebuild Power BI Legacy Data"; galvanising: Satya's mail 01-12-2026.</span>
         </form>
       </section>
 

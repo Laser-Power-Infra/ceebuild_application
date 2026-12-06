@@ -9,6 +9,7 @@ import { reportBuffer, type JobCtx, type JobReport } from './jobTypes';
 import { PBI_FILES, runPbiImport } from './jobPbi';
 import { runLegacyIndents } from './jobLegacyIndents';
 import { runSuppliedBackfill } from './jobBackfill';
+import { matchMaintFile } from '@/lib/maintenance/fileName';
 import { GALV_FILES, runGalvMasters } from './jobGalvMasters';
 
 /**
@@ -123,13 +124,15 @@ export async function markMigrationApplied(name: string, user: AuthUser): Promis
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
 export const ALL_FILES: string[] = [...new Set(JOB_KEYS.flatMap((k) => [...JOBS[k].files]))];
 
-export async function saveMaintFile(name: string, bytes: Buffer, user: AuthUser): Promise<string> {
+export async function saveMaintFile(uploaded: string, bytes: Buffer, user: AuthUser, slot?: string | null): Promise<string> {
   await ensureMaintTables();
-  if (!ALL_FILES.includes(name)) throw new UserError(`Unexpected file name: ${name}. Expected one of ${ALL_FILES.join(', ')}.`);
+  // The box next to a file saves under that name; the common box matches by letters / digits ("GI master (1).xlsx").
+  const name = slot && ALL_FILES.includes(slot) ? slot : matchMaintFile(uploaded, ALL_FILES);
+  if (!name) throw new UserError(`${uploaded}: not one of the expected files (${ALL_FILES.join(', ')}). Use the upload box next to the file.`);
   if (!bytes.length || bytes.length > MAX_FILE_BYTES) throw new UserError(`${name}: empty or larger than 20 MB.`);
   await withPg((c) => c.query(`INSERT INTO app_maintenance_files (name, bytes, size, uploaded_by) VALUES ($1, $2, $3, $4) ON CONFLICT (name) DO UPDATE SET bytes = EXCLUDED.bytes, size = EXCLUDED.size, uploaded_at = now(), uploaded_by = EXCLUDED.uploaded_by`, [name, bytes, bytes.length, user.name]));
   await log(user, `file ${name}`, null, { uploaded: name, bytes: bytes.length });
-  return `${name} uploaded (${Math.round(bytes.length / 1024)} KB).`;
+  return `${name} uploaded${name === uploaded ? '' : ` (from ${uploaded})`} (${Math.round(bytes.length / 1024)} KB).`;
 }
 
 export async function listMaintFiles(): Promise<{ name: string; size: number; at: string; by: string | null }[]> {
@@ -166,8 +169,19 @@ export interface RunRow {
   undoNote: string | null;
 }
 
+/** The jobs take seconds to a few minutes: a run still RUNNING after this was cut off (app restart / deploy). */
+const STALE_MIN = 30;
+
 export async function listRuns(limit = 30): Promise<RunRow[]> {
   await ensureMaintTables();
+  // A deploy restarts the app; a run cut off that way stayed RUNNING and greyed out every Dry run / Apply button
+  // (user 06-12-2026 "dry run is not working"). Such runs are closed as FAILED – an apply can be undone from its copy.
+  await withPg((c) =>
+    c.query(
+      `UPDATE app_maintenance_runs SET status = 'FAILED', finished_at = now(), error = 'Stopped: the app restarted (deploy) during the run – run it again' WHERE status = 'RUNNING' AND started_at < now() - make_interval(mins => $1)`,
+      [STALE_MIN],
+    ),
+  );
   return withPg(async (c) =>
     (
       await c.query(
@@ -197,7 +211,7 @@ export async function startJob(job: JobKey, mode: 'DRY' | 'APPLY', user: AuthUse
   if (!def) throw new UserError('Unknown job.');
   const files = await loadFiles(def.files);
   const id = await withPg(async (c) => {
-    const busy = (await c.query(`SELECT id FROM app_maintenance_runs WHERE status = 'RUNNING' AND started_at > now() - interval '3 hours'`)).rows[0];
+    const busy = (await c.query(`SELECT id FROM app_maintenance_runs WHERE status = 'RUNNING' AND started_at > now() - make_interval(mins => ${STALE_MIN})`)).rows[0];
     if (busy) throw new UserError(`Run #${busy.id} is still running – wait for it to finish.`);
     return (await c.query<{ id: number }>(`INSERT INTO app_maintenance_runs (job, mode, status, by_name, params) VALUES ($1, $2, 'RUNNING', $3, $4) RETURNING id`, [job, mode, user.name, { from: from ?? null }])).rows[0].id;
   });
