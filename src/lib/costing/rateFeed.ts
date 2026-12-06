@@ -12,9 +12,22 @@ export interface FeedInput {
 }
 
 /** Items the feed may version, and the Costing Master row they go to. */
-export const FEED_ITEMS: { re: RegExp; kind: 'ZINC_RATE'; subject: string; unit: string; min: number; max: number }[] = [
+export type FeedKind = 'ZINC_RATE' | 'RM_INDEX';
+export const FEED_ITEMS: { re: RegExp; kind: FeedKind; subject: string; unit: string; min: number; max: number; label: string }[] = [
   // Rs/kg excl. GST; a value outside the band is refused (e.g. a per-MT figure, a typing slip).
-  { re: /^\s*(SHG\s+)?ZINC(\s+INGOTS?)?\s*$/i, kind: 'ZINC_RATE', subject: 'DEFAULT', unit: 'Rs/kg', min: 100, max: 1500 },
+  { re: /^\s*(SHG\s+)?ZINC(\s+INGOTS?)?\s*$/i, kind: 'ZINC_RATE', subject: 'DEFAULT', unit: 'Rs/kg', min: 100, max: 1500, label: 'Zinc rate' },
+  // Steel rate logic (Puja 06-12-2026): steel market index per family (BigMint daily, else the JPC monthly Kolkata
+  // figure typed by Baptu) – item "RM_INDEX CHANNEL" / "INDEX ANGLE", or kind "RM_INDEX" + item "FLAT". Same band as
+  // the steel quote check (Rs 35–90/kg).
+  ...(['CHANNEL', 'ANGLE', 'FLAT', 'ROD'] as const).map((f) => ({
+    re: new RegExp(`^\\s*(RM[_\\s-]?)?INDEX[\\s_:-]+${f}S?\\s*$`, 'i'),
+    kind: 'RM_INDEX' as const,
+    subject: f,
+    unit: 'Rs/kg',
+    min: 35,
+    max: 90,
+    label: `Steel index ${f}`,
+  })),
 ];
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -52,20 +65,21 @@ export function parseFeedRate(v: unknown): number | null {
   return /^\d+(\.\d+)?$/.test(s) ? Number(s) : null;
 }
 
-export type FeedCheck = { ok: true; kind: 'ZINC_RATE'; subject: string; unit: string; value: number; date: string; source: string } | { ok: false; error: string };
+export type FeedCheck = { ok: true; kind: FeedKind; subject: string; unit: string; value: number; date: string; source: string } | { ok: false; error: string };
 
 /** Validate one posted row against the feed rules (`today` yyyy-mm-dd: no future dates). */
 export function checkFeed(body: Record<string, unknown>, today: string): FeedCheck {
-  const item = String(body.item ?? '').trim();
+  const raw = String(body.item ?? '').trim();
+  const item = String(body.kind ?? '').trim().toUpperCase() === 'RM_INDEX' && !/INDEX/i.test(raw) ? `RM_INDEX ${raw}` : raw;
   const spec = FEED_ITEMS.find((f) => f.re.test(item));
-  if (!spec) return { ok: false, error: `Item "${item}" is not taken from the RM rate sheet (only ZINC).` };
+  if (!spec) return { ok: false, error: `Item "${raw}" is not taken by the RM rate feed (only ZINC, or RM_INDEX CHANNEL / ANGLE / FLAT / ROD).` };
   const value = parseFeedRate(body.rate);
   if (value === null) return { ok: false, error: `Rate "${String(body.rate ?? '')}" is not a number.` };
-  if (value < spec.min || value > spec.max) return { ok: false, error: `Zinc rate ${value} is outside Rs ${spec.min}–${spec.max}/kg (must be Rs/kg excl. GST).` };
+  if (value < spec.min || value > spec.max) return { ok: false, error: `${spec.label} ${value} is outside Rs ${spec.min}–${spec.max}/kg (must be Rs/kg excl. GST).` };
   const date = parseFeedDate(body.date);
   if (!date) return { ok: false, error: `Date "${String(body.date ?? '')}" is not a date.` };
   if (date > today) return { ok: false, error: `Date ${date} is in the future.` };
-  const source = String(body.source ?? '').trim().slice(0, 250) || `UIC RM RATE sheet, ${date.split('-').reverse().join('-')}`;
+  const source = String(body.source ?? '').trim().slice(0, 250) || `${spec.kind === 'RM_INDEX' ? 'Steel index' : 'UIC RM RATE sheet'}, ${date.split('-').reverse().join('-')}`;
   return { ok: true, kind: spec.kind, subject: spec.subject, unit: spec.unit, value: Math.round(value * 100) / 100, date, source };
 }
 

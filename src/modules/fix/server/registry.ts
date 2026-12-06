@@ -7,6 +7,7 @@ import { ssizeProvider } from './saleSize';
 import { smapProvider } from './salesMapProvider';
 import { jwBillProvider } from './jwBillProvider';
 import { jwOrderProvider } from './jwOrderProvider';
+import { rmReplyProvider } from './rmReplyProvider';
 import type { FixProvider } from './types';
 
 // Every list that uses the shared Fix screen (Puja 06-12-2026). Add a provider here to give a list its Fix button.
@@ -18,6 +19,7 @@ export const FIX_PROVIDERS: Record<string, FixProvider> = {
   smap: smapProvider,
   jwbill: jwBillProvider,
   jworder: jwOrderProvider,
+  rmreply: rmReplyProvider,
 };
 
 export const providerOf = (list: string | null | undefined): FixProvider | null => (list ? (FIX_PROVIDERS[list] ?? null) : null);

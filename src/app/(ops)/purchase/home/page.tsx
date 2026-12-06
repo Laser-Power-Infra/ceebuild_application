@@ -1,6 +1,11 @@
 import { Screen, PageHead, Tile } from '@/components/hub/ui';
 import * as ps from '@/modules/purchase/server/section';
 import { purchaseHomeFigures } from '@/lib/purchase/homeTiles';
+import { getSessionUser } from '@/lib/auth/server';
+import { can } from '@/lib/auth/permissions';
+import { rmEnquiryPanel } from '@/modules/costing/server/rmEnquiry';
+import { SteelRatePanel } from '@/modules/costing/ui/SteelRatePanel';
+import { Msg } from '@/modules/stores/ui/kit';
 
 export const metadata = { title: 'Purchase · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -10,15 +15,20 @@ const todayYmd = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice
 
 /**
  * Purchase home (Puja 06-12-2026, seven roles): two tiles – "Indents to place" and "Open POs" – each opening exactly the
- * records behind its number (the list shows the same count), with Back to here.
+ * records behind its number (the list shows the same count), with Back to here. Steel rate logic (Puja 06-12-2026): two
+ * more tiles – open steel rate enquiries and steel offers waiting for Puja – opening their tables below.
  */
-export default async function Page() {
+export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
+  const sp = await searchParams;
   const today = todayYmd();
-  const [lines, pending] = await Promise.all([ps.purchaseLines().catch(() => null), ps.pendingAsOn(today).catch(() => null)]);
+  const [lines, pending, user] = await Promise.all([ps.purchaseLines().catch(() => null), ps.pendingAsOn(today).catch(() => null), getSessionUser().catch(() => null)]);
   const f = purchaseHomeFigures(lines, pending);
+  // Steel rate enquiry (Puja 06-12-2026): open enquiries, Send for drafts, offers waiting for Puja, hand entry.
+  const steel = user && can(user.role, 'purchase.view') ? await rmEnquiryPanel().catch(() => null) : null;
   return (
     <Screen>
       <PageHead eyebrow="Purchase" title="Purchase – today" />
+      <Msg msg={sp.msg ? sp.msg : sp.err ? `ERR:${sp.err}` : undefined} />
       <div className="tiles" style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: 8 }}>
         <Tile
           label="Indents to place"
@@ -42,7 +52,28 @@ export default async function Page() {
         >
           {f.openPos && <span className="delta">{kg(f.openPos.balanceKg)} kg balance</span>}
         </Tile>
+        <Tile
+          label="Steel rate enquiries"
+          value={steel ? String(steel.enquiries.length) : '–'}
+          href="/purchase/home#steel-enquiries"
+          asOf={today}
+          today={today}
+          src={steel ? 'Open steel rate enquiries (draft / waiting for n8n / sent)' : 'Steel enquiries not loaded'}
+          info={<>Enquiries made because a steel family&apos;s firm rate is older than the Costing Master limit (RM_FIRM_MAX_DAYS). The table below lists them, one line per supplier mail.</>}
+        >
+          {steel && steel.mails.some((m) => m.status === 'DRAFT') && <span className="delta">{steel.mails.filter((m) => m.status === 'DRAFT').length} to send</span>}
+        </Tile>
+        <Tile
+          label="Steel offers for Puja"
+          value={steel ? String(steel.pending.length) : '–'}
+          href="/purchase/home#steel-offers"
+          asOf={today}
+          today={today}
+          src={steel ? 'Supplier steel offers that failed a check or moved too much' : 'Steel offers not loaded'}
+          info={<>Offers that failed a check (GST, basis, TC, quantity, validity, band) or moved more than RM_AUTO_MAX_MOVE_PCT from the last firm rate. Puja approves or rejects them in Approvals; the table below lists the same offers.</>}
+        />
       </div>
+      {steel && <SteelRatePanel p={steel} canEdit={!!user && can(user.role, 'purchase.edit')} offerMailId={sp.offer ? Number(sp.offer) || null : null} />}
     </Screen>
   );
 }

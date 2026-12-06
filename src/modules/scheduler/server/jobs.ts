@@ -48,6 +48,9 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
     const orders = await (await import('@/modules/accounts/server/jwOrders')).runJwOrderAutoLink(u).catch((e) => ({ error: String(e) }));
     return { legacy, orders };
   },
+  // Steel rate logic (Puja 06-12-2026): stale firm rate per family -> one enquiry, one mail per regular supplier, queued
+  // for n8n (Laser mailbox) only when RM_ENQUIRY_AUTOSEND is on and the template is approved; else DRAFT.
+  'rm-rate-enquiry': async () => (await import('@/modules/costing/server/rmEnquiry')).runRmRateEnquiry(BY),
   'collection-reminders': async () => {
     const m = await import('@/modules/orderExec/server/credit');
     const { created } = await m.generateReminders();

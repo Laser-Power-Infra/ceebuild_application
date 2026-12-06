@@ -114,9 +114,9 @@ export function DocketCostingPage({ docketId, isAdmin = false, canPdf = false }:
       )}
       {/* C2: zinc / steel rates older than 7 days are red-flagged on the costing screen. */}
       {stale.map((f) => (
-        <div key={f.code} className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-900">
+        <div key={`${f.code}|${f.title}`} className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-900">
           <b>RED FLAG – {f.title}:</b> {f.detail}.{' '}
-          <Link href={f.href} className="font-semibold text-blue-800 hover:underline">Update the Costing Master</Link>
+          <Link href={f.href} className="font-semibold text-blue-800 hover:underline">{f.action ?? 'Update the Costing Master'}</Link>
         </div>
       ))}
       {data.blocked.length > 0 && (

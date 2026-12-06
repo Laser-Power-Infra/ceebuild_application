@@ -166,7 +166,11 @@ export async function addRate(input: Record<string, unknown>, user: AuthUser) {
   // RM rates / wastage are keyed by the purchase item section key.
   // RM rate for a whole section family (CHANNEL / ANGLE / FLAT / ROD): used when the size has no row.
   const isFamily = kind === 'RM_RATE' && (RM_FAMILIES as readonly string[]).includes(subject);
-  if ((kind === 'RM_RATE' || kind === 'WASTAGE_PCT') && subject !== 'DEFAULT' && !isFamily) subject = sectionKey(subject) ?? subject;
+  if ((kind === 'RM_RATE' || kind === 'WASTAGE_PCT' || kind === 'RM_SIZE_EXTRA') && subject !== 'DEFAULT' && !isFamily) subject = sectionKey(subject) ?? subject;
+  if (kind === 'RM_SIZE_EXTRA' && subject === 'DEFAULT') throw new UserError('Give the section of the size extra, e.g. Flat 25x3.');
+  if ((kind === 'RM_LOT_EXTRA' || kind === 'RM_LOT_SLAB_KG') && !['TRUCK_10MT', 'PART_5MT', 'SMALL_1MT', ...(kind === 'RM_LOT_EXTRA' ? ['LOOSE', 'SHORT_CUT_LINE'] : [])].includes(subject))
+    throw new UserError(`Slab must be ${kind === 'RM_LOT_EXTRA' ? 'TRUCK_10MT, PART_5MT, SMALL_1MT, LOOSE or SHORT_CUT_LINE' : 'TRUCK_10MT, PART_5MT or SMALL_1MT'}.`);
+  if (kind === 'RM_INDEX' && !['CHANNEL', 'ANGLE', 'FLAT', 'ROD'].includes(subject)) throw new UserError('Steel index is per family: CHANNEL, ANGLE, FLAT or ROD.');
   if (kind === 'RM_RATE' && !isFamily) {
     const item = await prisma.rmPurchaseItem.findUnique({ where: { sectionKey: subject } });
     if (!item) throw new UserError('RM rate must be for an item on the RM purchase list. Add the item first.');

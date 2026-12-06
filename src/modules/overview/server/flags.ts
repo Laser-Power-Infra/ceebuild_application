@@ -337,7 +337,18 @@ export async function masterFlags(today = new Date().toISOString().slice(0, 10))
       severity: s.base.basis === 'PROVISIONAL' ? 'medium' : 'high',
       title: `Steel rate for ${s.family} is ${s.base.ageDays} days old – ${enq.get(s.family) ?? 'no enquiry yet'}, ${s.base.basis === 'PROVISIONAL' ? `provisional ${s.base.value.toFixed(2)} in use` : `old rate ${s.base.value.toFixed(2)} in use`}`,
       detail: `${s.base.label}; firm rate ${s.base.row.value} (${s.base.row.rateType ?? '–'} ${s.base.row.effectiveFrom}) – limit ${maxDays} days (Costing Master RM_FIRM_MAX_DAYS)`,
-      href: '/admin/costing?kind=RM_RATE',
+      href: `/admin/costing?rm=${s.family}#raw-material`,
+    });
+  // Steel enquiry sent, no offer from a regular supplier within RM_REPLY_WAIT_DAYS – Fix: resend / enter by hand.
+  const overdue = await (await import('@/modules/costing/server/rmEnquiry')).overdueSteelReplies().catch(() => ({ rows: [], waitDays: 0 }));
+  for (const r of overdue.rows)
+    out.push({
+      code: `RM_NO_OFFER_${r.mailId}`,
+      severity: 'medium',
+      title: `No steel offer from ${r.supplier} for ${r.days} days`,
+      detail: `Rate enquiry CB-RATE-${r.enquiryId} sent ${r.sentOn.split('-').reverse().join('-')}; reply expected within ${overdue.waitDays} days (Costing Master RM_REPLY_WAIT_DAYS). Fix: send again or enter the offer by hand.`,
+      href: `/fix?list=rmreply&k=${encodeURIComponent(`${r.mailId}:${r.sentOn}`)}&back=${encodeURIComponent('/purchase/home#steel-rate')}`,
+      action: 'Fix',
     });
   void STALE_RATE_DAYS;
   // 30-11: freight rates older than their update frequency (30 days when none is set).
