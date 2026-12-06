@@ -76,3 +76,6 @@ docker-compose.envprod.yml
 /reports/
 
 .claude/worktrees/
+
+# Power BI legacy files (company data, kept on Drive)
+legacy_import/

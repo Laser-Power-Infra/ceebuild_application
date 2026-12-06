@@ -16,7 +16,7 @@ export type JobReport = Record<string, Record<string, unknown>[]>;
 
 export function reportBuffer(report: JobReport): Buffer {
   const wb = XLSX.utils.book_new();
-  for (const [name, data] of Object.entries(report)) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data.length ? data : [{ note: 'none' }]), name.slice(0, 31));
+  for (const [name, data] of Object.entries(report)) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(data.length ? data : [{ note: 'none' }]), name.replace(/[:\\/?*[\]]/g, '-').slice(0, 31));
   return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
 }
 
