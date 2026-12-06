@@ -14,7 +14,7 @@ import fs from 'fs';
 import path from 'path';
 import * as XLSX from 'xlsx';
 import { Prisma } from '@prisma/client';
-import { BACKFILL_TAG, entriesToBackfill, markStatus, PRODUCTION_DATE_HELD, productionDateOf, purchaseFor, sanityCorrect, type Correction, type ErpPoRow } from '../src/lib/legacy/supplyBackfill';
+import { BACKFILL_BASIS_LABEL, BACKFILL_TAG, backfillDateOf, entriesToBackfill, markStatus, purchaseFor, sanityCorrect, type Correction, type ErpPoRow } from '../src/lib/legacy/supplyBackfill';
 
 const sql = Prisma.sql;
 const argv = process.argv.slice(2);
@@ -63,7 +63,7 @@ async function main() {
   // ---- register marks of those orders (repeated lines ignored)
   const lines = await prisma.registerLine.findMany({
     where: { orderId: { in: orderIds }, duplicateOfId: null },
-    select: { id: true, orderId: true, poNumber: true, sheetRow: true, markNo: true, section: true, sectionKey: true, bomPieceId: true, indentKind: true, indentNo: true, processDone: true, jobActualReturnDate: true, reqNos: true, reqKg: true, unitWtKg: true, lot: { select: { planningDate: true } } },
+    select: { id: true, orderId: true, poNumber: true, sheetRow: true, markNo: true, section: true, sectionKey: true, bomPieceId: true, indentKind: true, indentNo: true, processDone: true, jobAllocatedDate: true, jobActualReturnDate: true, reqNos: true, reqKg: true, unitWtKg: true, lot: { select: { planningDate: true } } },
   });
   const done = await prisma.$queryRaw<{ order_id: number; mark: string; op: string; pcs: number }[]>(sql`SELECT order_id, upper(regexp_replace(mark_no, '\\s+', '', 'g')) AS mark, operation AS op, coalesce(sum(pieces),0)::int AS pcs FROM production_entries WHERE order_id IN (${Prisma.join(orderIds.length ? orderIds : [0])}) GROUP BY 1, 2, 3`);
   const D = new Map<string, Map<string, number>>();
@@ -107,6 +107,9 @@ async function main() {
     marks.push({ line: l, corrections: sc.corrections, flags: sc.flags, status: sc.corrections.length ? [...status, `${sc.corrections.length} absurd figure(s) replaced by the rule figure`] : status, backfill, purchase, appIndent, supplied });
   }
 
+  // Date + labour of the backward entries of a mark (Puja 06-12-2026, backfillDateOf).
+  const dateOf = (m: Mark) => backfillDateOf({ jobAllocatedDate: ymd(m.line.jobAllocatedDate), jobActualReturnDate: ymd(m.line.jobActualReturnDate), firstDispatch: firstDispatch.get(m.line.orderId!) ?? null });
+
   // ---- report
   const sheets: Record<string, Record<string, unknown>[]> = {
     'Orders supplied': orderIds.map((id) => {
@@ -114,9 +117,10 @@ async function main() {
       return { Order: O.get(id)?.poNumber ?? id, Client: O.get(id)?.client ?? '', 'First dispatch': firstDispatch.get(id) ?? '', Marks: m.length, 'Marks with gaps': m.filter((x) => x.status.some((s) => !s.includes('to backfill'))).length, 'Entries to backfill': m.reduce((a, x) => a + x.backfill.entries.length, 0) };
     }),
     'Marks – backward record': marks.map((m) => ({ Order: O.get(m.line.orderId!)?.poNumber ?? m.line.poNumber, 'Register row': m.line.sheetRow, Mark: m.line.markNo, Section: m.line.section, 'Supplied nos': m.supplied.nos ?? '', 'Supplied kg': m.supplied.kg ?? '', 'BOM line': m.line.bomPieceId ?? 'MISSING', Indent: `${m.line.indentKind}${m.line.indentNo ? ` ${m.line.indentNo}` : ''}`, 'App indent': m.appIndent?.indentNo ?? '', 'Purchase in': m.purchase.lines.map((p) => `${p.poNo ?? '–'} ${p.supplier ?? ''} GRN ${p.grnQty ?? '–'}`).join(' | '), 'Purchase note': m.purchase.note ?? '', Gaps: m.status.join('; ') || 'OK' })),
-    'Production to backfill': marks.flatMap((m) => m.backfill.entries.map((e) => ({ Order: O.get(m.line.orderId!)?.poNumber ?? '', Mark: m.line.markNo, Operation: e.operation, 'Register nos': e.registerNos, 'App nos': e.appNos, 'Backfill pcs': e.pcs, Machine: machineFor(e.operation)?.code ?? 'NO MACHINE – skipped', Date: productionDateOf({ jobActualReturnDate: ymd(m.line.jobActualReturnDate) }).date ?? PRODUCTION_DATE_HELD }))),
-    // Puja 05-12-2026: no production date = very old stock, no contractor labour cost; the dispatch date is for reference only.
-    'Old stock – no labour cost': marks.filter((m) => m.backfill.entries.length && !productionDateOf({ jobActualReturnDate: ymd(m.line.jobActualReturnDate) }).date).map((m) => ({ Order: O.get(m.line.orderId!)?.poNumber ?? '', 'Register row': m.line.sheetRow, Mark: m.line.markNo, 'Entries not booked': m.backfill.entries.length, 'Pieces (old stock)': m.backfill.entries.reduce((a, e) => a + e.pcs, 0), 'Planning date (plan, not used)': ymd(m.line.lot.planningDate) ?? '', 'First dispatch (reference)': firstDispatch.get(m.line.orderId!) ?? '', Status: PRODUCTION_DATE_HELD })),
+    'Production to backfill': marks.flatMap((m) => m.backfill.entries.map((e) => ({ Order: O.get(m.line.orderId!)?.poNumber ?? '', Mark: m.line.markNo, Operation: e.operation, 'Register nos': e.registerNos, 'App nos': e.appNos, 'Backfill pcs': e.pcs, Machine: machineFor(e.operation)?.code ?? 'NO MACHINE – skipped', Date: dateOf(m).date ?? '–', Basis: BACKFILL_BASIS_LABEL[dateOf(m).basis], Labour: dateOf(m).labourBy === 'LEGACY' ? 'Legacy – no labour cost' : 'as job card' }))),
+    // Puja 06-12-2026: before job cards = backward entry on the first dispatch date, labour LEGACY (no labour cost), no scrap.
+    'Before job cards – no labour': marks.filter((m) => m.backfill.entries.length && dateOf(m).basis === 'BEFORE_JOB_CARDS').map((m) => ({ Order: O.get(m.line.orderId!)?.poNumber ?? '', 'Register row': m.line.sheetRow, Mark: m.line.markNo, Entries: m.backfill.entries.length, Pieces: m.backfill.entries.reduce((a, e) => a + e.pcs, 0), 'Entry date (first dispatch)': dateOf(m).date ?? '', Status: BACKFILL_BASIS_LABEL.BEFORE_JOB_CARDS })),
+    'Not dated – nothing booked': marks.filter((m) => m.backfill.entries.length && !dateOf(m).date).map((m) => ({ Order: O.get(m.line.orderId!)?.poNumber ?? '', 'Register row': m.line.sheetRow, Mark: m.line.markNo, 'Entries not booked': m.backfill.entries.length, 'Job issue': ymd(m.line.jobAllocatedDate) ?? '', Status: BACKFILL_BASIS_LABEL.NOT_DATED })),
     'Corrected figures (highlight)': marks.flatMap((m) => m.corrections.map((c) => ({ Order: O.get(m.line.orderId!)?.poNumber ?? '', 'Register row': m.line.sheetRow, Mark: m.line.markNo, Field: c.field, 'Legacy figure': c.legacy, 'Rule figure (used)': c.corrected, Rule: c.rule }))),
     'Flags (not corrected)': marks.flatMap((m) => m.flags.map((f) => ({ Order: O.get(m.line.orderId!)?.poNumber ?? '', Mark: m.line.markNo, Flag: f }))),
     'Not backfilled (#N/A in sheet)': marks.filter((m) => m.backfill.tbc.length).map((m) => ({ Order: O.get(m.line.orderId!)?.poNumber ?? '', Mark: m.line.markNo, Processes: m.backfill.tbc.join(', '), Note: 'To be confirmed – never taken as zero or backfilled' })),
@@ -134,7 +138,8 @@ async function main() {
       { Item: 'Marks fully traced (no gap)', Value: marks.filter((m) => !m.status.length).length },
       { Item: 'Production entries to backfill', Value: marks.reduce((a, m) => a + m.backfill.entries.length, 0) },
       { Item: 'Pieces to backfill', Value: marks.reduce((a, m) => a + m.backfill.entries.reduce((b, e) => b + e.pcs, 0), 0) },
-      { Item: 'Marks from very old stock – no production date, no contractor labour cost', Value: marks.filter((m) => m.backfill.entries.length && !productionDateOf({ jobActualReturnDate: ymd(m.line.jobActualReturnDate) }).date).length },
+      { Item: 'Marks before job cards – entries on the first dispatch date, no labour cost, no scrap', Value: marks.filter((m) => m.backfill.entries.length && dateOf(m).basis === 'BEFORE_JOB_CARDS').length },
+      { Item: 'Marks not dated (job card without return date) – nothing booked', Value: marks.filter((m) => m.backfill.entries.length && !dateOf(m).date).length },
     ];
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(summary), 'Summary');
     for (const [k, v] of Object.entries(sheets)) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(v.length ? v : [{ '': 'none' }]), k.slice(0, 31));
@@ -153,22 +158,23 @@ async function main() {
   let skipped = 0;
   let held = 0;
   for (const m of marks) {
-    // Production date = job actual return date only (Puja 05-12-2026); none = very old stock (her fallback): nothing booked, no contractor labour cost.
-    const date = productionDateOf({ jobActualReturnDate: ymd(m.line.jobActualReturnDate) }).date;
+    // Job card = its actual return date; before job cards = first dispatch date, labour LEGACY (Puja 06-12-2026); else not dated.
+    const dt = dateOf(m);
+    const date = dt.date;
     if (!date && m.backfill.entries.length) {
       held += m.backfill.entries.length;
-      m.status.push(PRODUCTION_DATE_HELD);
+      m.status.push(BACKFILL_BASIS_LABEL.NOT_DATED);
     }
     const backfilled: { op: string; pcs: number; id: number }[] = [];
     for (const e of m.backfill.entries) {
       const mc = machineFor(e.operation);
-      if (!date) break; // very old stock: no production entry, no labour cost
+      if (!date) break; // not dated: nothing booked
       if (!mc || !m.line.markNo) {
         skipped++;
         continue;
       }
       const pe = await prisma.productionEntry.create({
-        data: { orderId: m.line.orderId!, entryDate: new Date(`${date}T00:00:00Z`), shift: 'A', machineId: mc.id, operation: e.operation, markNo: m.line.markNo.trim().toUpperCase(), pieces: e.pcs, remarks: `${BACKFILL_TAG}: register line #${m.line.id} (sheet row ${m.line.sheetRow}), register ${e.registerNos} vs app ${e.appNos} – locked, never re-mapped`, createdById: user!.id, createdByName: user!.name, sectionKey: m.line.sectionKey, autoMapped: true },
+        data: { orderId: m.line.orderId!, entryDate: new Date(`${date}T00:00:00Z`), shift: 'A', machineId: mc.id, operation: e.operation, markNo: m.line.markNo.trim().toUpperCase(), pieces: e.pcs, labourBy: dt.labourBy, remarks: `${BACKFILL_TAG}: register line #${m.line.id} (sheet row ${m.line.sheetRow}), register ${e.registerNos} vs app ${e.appNos}; ${BACKFILL_BASIS_LABEL[dt.basis]}; no scrap booked – locked, never re-mapped`, createdById: user!.id, createdByName: user!.name, sectionKey: m.line.sectionKey, autoMapped: true },
       });
       await prisma.editLog.create({ data: { tableName: 'production_entries', recordId: pe.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ backfill: 'supplied', registerLine: m.line.id, op: e.operation, pcs: e.pcs }), userId: user!.id, userName: user!.name } });
       backfilled.push({ op: e.operation, pcs: e.pcs, id: pe.id });
@@ -186,7 +192,7 @@ async function main() {
       ON CONFLICT (register_line_id) DO UPDATE SET purchase = EXCLUDED.purchase, supplied_pcs = EXCLUDED.supplied_pcs, supplied_kg = EXCLUDED.supplied_kg, app_indent_id = EXCLUDED.app_indent_id, bom_piece_id = EXCLUDED.bom_piece_id,
         backfilled = supplied_trace.backfilled || EXCLUDED.backfilled, gaps = EXCLUDED.gaps, corrections = EXCLUDED.corrections, updated_at = now()`);
   }
-  console.log(`APPLIED. ${made} production entries backfilled, ${skipped} skipped (no machine / no mark), ${held} not booked (very old stock – no production date, no contractor labour cost), ${marks.length} marks in supplied_trace. Report: ${write('-apply')}`);
+  console.log(`APPLIED. ${made} production entries backfilled, ${skipped} skipped (no machine / no mark), ${held} not booked (not dated – job card without a return date), ${marks.length} marks in supplied_trace. Report: ${write('-apply')}`);
 }
 
 main()

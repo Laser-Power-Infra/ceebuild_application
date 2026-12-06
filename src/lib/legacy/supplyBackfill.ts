@@ -144,3 +144,29 @@ export function productionDateOf(line: { jobActualReturnDate: string | null }): 
   const d = line.jobActualReturnDate && /^\d{4}-\d{2}-\d{2}/.test(line.jobActualReturnDate) ? line.jobActualReturnDate.slice(0, 10) : null;
   return d ? { date: d, basis: 'JOB_ACTUAL_RETURN' } : { date: null, basis: 'OLD_STOCK' };
 }
+
+/**
+ * Date and labour of a backward production entry (Puja 06-12-2026: "purane kaam ki entry bnani h just backward mapping
+ * logic se, scrap declare ni krenge"; supersedes the 05-12 "very old stock – nothing booked" fallback):
+ *  - job card with its actual return date → that date (labour not stated, as the job card);
+ *  - no job card (before job cards, "random process") → the order's first dispatch date, labour LEGACY (no contractor
+ *    labour cost); no dispatch → not dated;
+ *  - job card without a return date → not dated (listed, nothing booked).
+ * No scrap is booked by a backward entry: RM − pieces made stays as accumulated stock.
+ */
+export type BackfillBasis = 'JOB_ACTUAL_RETURN' | 'BEFORE_JOB_CARDS' | 'NOT_DATED';
+export const BACKFILL_BASIS_LABEL: Record<BackfillBasis, string> = {
+  JOB_ACTUAL_RETURN: 'Job card actual return date',
+  BEFORE_JOB_CARDS: 'Before job cards – first dispatch date of the order, no labour cost (Puja 06-12-2026)',
+  NOT_DATED: 'Not dated – job card without a return date / no dispatch; nothing booked',
+};
+const isoDay = (s: string | null | undefined) => (s && /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : null);
+export function backfillDateOf(line: { jobAllocatedDate: string | null; jobActualReturnDate: string | null; firstDispatch: string | null }): { date: string | null; basis: BackfillBasis; labourBy: 'LEGACY' | null } {
+  const ret = isoDay(line.jobActualReturnDate);
+  if (ret) return { date: ret, basis: 'JOB_ACTUAL_RETURN', labourBy: null };
+  if (!isoDay(line.jobAllocatedDate)) {
+    const d = isoDay(line.firstDispatch);
+    return d ? { date: d, basis: 'BEFORE_JOB_CARDS', labourBy: 'LEGACY' } : { date: null, basis: 'NOT_DATED', labourBy: null };
+  }
+  return { date: null, basis: 'NOT_DATED', labourBy: null };
+}

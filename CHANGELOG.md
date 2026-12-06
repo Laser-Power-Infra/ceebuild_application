@@ -2,6 +2,17 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 06-12-2026 – Supplied backfill follows the old-work rule (no scrap, legacy labour)
+
+- `scripts/backfill_supplied.ts` now dates backward production entries with `backfillDateOf` (`src/lib/legacy/supplyBackfill.ts`):
+  - a job card with an actual return date uses that date;
+  - before job cards, the entry goes on the order's first dispatch date with labour `LEGACY` (no contractor labour cost);
+  - a job card without a return date is not dated, so nothing is booked.
+- This replaces the 05-12 rule "very old stock – nothing booked".
+- No scrap is booked by any backward entry.
+- Report sheets: "Before job cards – no labour" and "Not dated – nothing booked".
+- How to test: run the dry run and check the Summary and those two sheets.
+
 ## 06-12-2026 – Old indents of closed contracts (sale effected), linked to the marks
 
 - Script `scripts/legacy_indents_closed.ts` (rules in `src/lib/legacy/legacyIndent.ts`, tests in `tests/legacyIndent.test.ts`).

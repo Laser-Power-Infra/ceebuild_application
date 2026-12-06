@@ -51,3 +51,11 @@ test('production date: the job actual return date when given, else held for Puja
   assert.deepEqual(productionDateOf({ jobActualReturnDate: null }), { date: null, basis: 'OLD_STOCK' });
   assert.deepEqual(productionDateOf({ jobActualReturnDate: '#N/A' }), { date: null, basis: 'OLD_STOCK' });
 });
+
+test('backward entry date (Puja 06-12-2026): job card return date, before job cards = first dispatch with LEGACY labour, else not dated', async () => {
+  const { backfillDateOf } = await import('../src/lib/legacy/supplyBackfill');
+  assert.deepEqual(backfillDateOf({ jobAllocatedDate: '2025-06-17', jobActualReturnDate: '2025-07-02', firstDispatch: '2025-08-01' }), { date: '2025-07-02', basis: 'JOB_ACTUAL_RETURN', labourBy: null });
+  assert.deepEqual(backfillDateOf({ jobAllocatedDate: null, jobActualReturnDate: null, firstDispatch: '2024-03-05' }), { date: '2024-03-05', basis: 'BEFORE_JOB_CARDS', labourBy: 'LEGACY' });
+  assert.deepEqual(backfillDateOf({ jobAllocatedDate: null, jobActualReturnDate: null, firstDispatch: null }), { date: null, basis: 'NOT_DATED', labourBy: null });
+  assert.deepEqual(backfillDateOf({ jobAllocatedDate: '2025-06-17', jobActualReturnDate: '#N/A', firstDispatch: '2025-08-01' }), { date: null, basis: 'NOT_DATED', labourBy: null });
+});
