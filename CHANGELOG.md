@@ -2,6 +2,17 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 06-12-2026 – Server searches and updates by itself: PO copy finder + job-work bill legacy match (scheduler)
+
+- No connection from a laptop is needed. Two new jobs in the in-app scheduler (`/admin/scheduler`, can also be run by hand there); migration `20261208220000_auto_finders`, applied from `/admin/maintenance`:
+  - **po-copy-finder** (daily 07:15, `src/modules/orders/server/poCopyFinder.ts`, rules `src/lib/orders/poCopyPick.ts`, tests `tests/poCopyPick.test.ts`):
+    - Takes every live order without a PO copy and searches the info@ mailbox by PO no. and its Tally order-ref aliases.
+    - Rules only, no AI. It attaches the file whose name carries the PO no. but is not an inspection call / invoice / DI / MC / challan / drawing. Else it takes a PO mail naming the no. with exactly one PDF. The oldest mail wins (the original copy).
+    - The copy is stored in S3 as the order's PO document (source MAILBOX), with an `edit_logs` line.
+    - Up to 60 searches a day; the start rotates so every order gets its turn.
+    - Example: PO 8100008312 (Universal MEP, 13-08-2026) → "CEEBUILD COMPANY PVT LTD - 8100008312.pdf", not the inspection call letter.
+  - **jw-bill-legacy** (daily 07:45): the Job-work Bill Check legacy match re-run (same as the button), so new Tally bills link by themselves.
+
 ## 06-12-2026 – Job-work Bill Check from legacy records + rate increase tile; galvanising masters on the Maintenance page
 
 **Job-work Bill Check (`/accounts/bill-match`)**

@@ -37,6 +37,13 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   'usage-summary-daily': async () => (await import('@/modules/admin/server/usage')).usageSummary('daily'),
   'usage-summary-weekly': async () => (await import('@/modules/admin/server/usage')).usageSummary('weekly'),
   'cash-alert': async () => (await import('@/modules/accounts/server/cashflow')).cashAlert(),
+  // Puja 06-12-2026 ("backend pr configure kro ki wo auto search krk update kr ske"): no laptop connection – the server
+  // finds missing PO copies in the mailbox and re-runs the job-work bill legacy match by itself.
+  'po-copy-finder': async () => (await import('@/modules/orders/server/poCopyFinder')).runPoCopyFinder(),
+  'jw-bill-legacy': async () => {
+    const { N8N_USER } = await import('@/lib/n8n');
+    return (await import('@/modules/accounts/server/billMatch')).runJwLegacyMatch({ ...N8N_USER, username: 'scheduler', name: BY });
+  },
   'collection-reminders': async () => {
     const m = await import('@/modules/orderExec/server/credit');
     const { created } = await m.generateReminders();
