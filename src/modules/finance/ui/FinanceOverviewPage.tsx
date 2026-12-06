@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Kpi } from '@/components/ServerTable';
 import { financeOverviewAction } from '@/app/actions/finance';
+import { drillHref } from '@/lib/ui/drill';
 import { Card } from '@/modules/rm/ui/parts';
 import type { RollUpRow } from '@/lib/finance/profit';
 import type { FinanceOverview } from '../types';
@@ -50,11 +51,12 @@ export function FinanceOverviewPage({ tallyLine }: { tallyLine?: React.ReactNode
       {header}
       <Missing reports={d.tallyMissing} />
       <div className="flex flex-wrap gap-3">
-        <Kpi label="PO value (open + closed)" value={rs(sum((o) => o.poValue ?? 0))} />
-        <Kpi label="Billed (Tally T01)" value={rs(sum((o) => o.billed))} />
-        <Kpi label="Collected (Tally T09)" value={rs(sum((o) => o.collected))} />
-        <Kpi label="Earned profit" value={rs(company?.profit ?? null)} tone={company && company.profit < 0 ? 'red' : undefined} />
-        <Kpi label="VA % achieved" value={pct(company?.vaPct ?? null)} tone={company?.vaPct !== null && company?.vaPct !== undefined && company.vaPct < d.minVaPct ? 'red' : undefined} />
+        {/* Tile rule (Puja 06-12-2026): each tile opens its orders (/drill/fin-orders, same getFinanceOverview rows). */}
+        <Kpi label="PO value (open + closed)" value={rs(sum((o) => o.poValue ?? 0))} href={drillHref('fin-orders', '/finance', { v: 'poValue' })} />
+        <Kpi label="Billed (Tally T01)" value={rs(sum((o) => o.billed))} href={drillHref('fin-orders', '/finance', { v: 'billed' })} />
+        <Kpi label="Collected (Tally T09)" value={rs(sum((o) => o.collected))} href={drillHref('fin-orders', '/finance', { v: 'collected' })} />
+        <Kpi label="Earned profit" value={rs(company?.profit ?? null)} tone={company && company.profit < 0 ? 'red' : undefined} href={drillHref('fin-orders', '/finance', { v: 'profit' })} />
+        <Kpi label="VA % achieved" value={pct(company?.vaPct ?? null)} tone={company?.vaPct !== null && company?.vaPct !== undefined && company.vaPct < d.minVaPct ? 'red' : undefined} href={drillHref('fin-orders', '/finance', { v: 'va' })} />
       </div>
       <Card title="Tally data loaded">
         <div className="flex flex-wrap gap-2 text-xs">

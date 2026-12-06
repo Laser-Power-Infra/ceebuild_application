@@ -5,6 +5,7 @@ import { Loader2, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Kpi, fmtNum } from '@/components/ServerTable';
 import { poProfitListAction } from '@/app/actions/poProgress';
+import { drillHref } from '@/lib/ui/drill';
 import type { PoProfitRow } from '@/lib/costing/poProgress';
 
 type SortKey = 'net' | 'netPct' | 'variancePct' | 'poValue' | 'costPct';
@@ -74,11 +75,12 @@ export function PoProfitPanel({ reloadToken }: { reloadToken?: number }) {
       ) : (
         <>
           <div className="mb-3 flex flex-wrap gap-3">
-            <Kpi label="Open POs" value={fmtNum(rows.length, 0)} />
-            <Kpi label="PO value (Rs)" value={fmtNum(tot((r) => r.poValue), 0)} />
-            <Kpi label="Cost to date (Rs)" value={fmtNum(tot((r) => r.costToDate), 0)} />
-            <Kpi label="Projected net (Rs)" value={`${fmtNum(netAll, 0)}${baseAll > 0 ? ` · ${fmtNum((netAll / baseAll) * 100, 1)}%` : ''}`} tone={netAll < 0 ? 'red' : 'green'} />
-            <Kpi label="Loss / below margin" value={fmtNum(bad.length, 0)} tone={bad.length ? 'red' : undefined} active={onlyBad} onClick={() => setOnlyBad(!onlyBad)} />
+            {/* Tile rule (Puja 06-12-2026): each tile opens exactly its POs (/drill/po-profit, same listPoProfit rows). */}
+            <Kpi label="Open POs" value={fmtNum(rows.length, 0)} href={drillHref('po-profit', '/overview', { v: 'count' })} />
+            <Kpi label="PO value (Rs)" value={fmtNum(tot((r) => r.poValue), 0)} href={drillHref('po-profit', '/overview', { v: 'poValue' })} />
+            <Kpi label="Cost to date (Rs)" value={fmtNum(tot((r) => r.costToDate), 0)} href={drillHref('po-profit', '/overview', { v: 'costToDate' })} />
+            <Kpi label="Projected net (Rs)" value={`${fmtNum(netAll, 0)}${baseAll > 0 ? ` · ${fmtNum((netAll / baseAll) * 100, 1)}%` : ''}`} tone={netAll < 0 ? 'red' : 'green'} href={drillHref('po-profit', '/overview', { v: 'net' })} />
+            <Kpi label="Loss / below margin" value={fmtNum(bad.length, 0)} tone={bad.length ? 'red' : undefined} href={drillHref('po-profit', '/overview', { v: 'bad' })} />
           </div>
           <div className="max-h-[32rem] overflow-auto rounded-lg border border-slate-200">
             <table className="min-w-full text-[11px]">

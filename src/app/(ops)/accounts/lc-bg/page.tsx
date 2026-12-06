@@ -6,6 +6,7 @@ import { AMENDMENT_KINDS, BG_LABEL, BG_TYPES, LC_BILL_LABEL, bgNext, billNext, t
 import { billableDispatches, lcbgSettings, listBgs, listBills, listContacts, listLcs, listSubmissions, orderDocsFor, syncApprovals } from '@/modules/accounts/server/lcbg';
 import { lcbgFormAction } from '@/app/actions/lcbg';
 import { today } from '@/modules/accounts/server/common';
+import { FilterHead } from '@/components/hub/FilterHead';
 import { AccountsHeader, Add, Badge, F, Hidden, Kpi, Sel, Section, Submit, Tbl, Td, fieldCls, fileHref, lakh, readSP, rs, type SP } from '@/modules/accounts/ui/kit';
 
 export const metadata = { title: 'LC / BG for banker · Accounts' };
@@ -150,18 +151,42 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
   const register = bgs.filter((g) => !['DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'SENT_TO_BANK', 'CANCELLED'].includes(g.state));
   const bgDue = register.filter((g) => g.alert.level === 'red' || g.alert.level === 'amber');
   const noResponse = subs.filter((x) => x.overdue || (x.escalatedOn && !x.respondedOn));
+  // Tile filters (Puja 06-12-2026 tile rule): each tile opens its tab showing exactly the records it counts.
+  const f = get('f');
+  const activeLcs = lcs.filter((l) => l.status === 'ACTIVE');
+  const inProgress = requests.filter((g) => g.state !== 'CANCELLED');
+  const lcsShown = tab === 'lcs' && f === 'active' ? activeLcs : tab === 'lcs' && f === 'blocked' ? blocked : lcs;
+  const billsShown = tab === 'bills' && f === 'open' ? openBills : bills;
+  const requestsShown = tab === 'bg' && f === 'progress' ? inProgress : requests;
+  const registerShown = tab === 'register' && f === 'due' ? bgDue : register;
+  const subsShown = tab === 'log' && f === 'noresp' ? noResponse : subs;
+  const lakhS = (n: number) => lakh(n);
+  const head =
+    tab === 'lcs' && f === 'active'
+      ? { tile: 'Active LCs', figure: `balance ${lakhS(activeLcs.reduce((a, l) => a + (l.balance ?? 0), 0))}`, n: activeLcs.length, noun: ['LC', 'LCs'] as [string, string], filter: 'LC status active' }
+      : tab === 'lcs' && f === 'blocked'
+        ? { tile: 'LC orders – dispatch blocked', figure: null, n: blocked.length, noun: ['LC', 'LCs'] as [string, string], filter: 'expired / past last shipment / no balance' }
+        : tab === 'bills' && f === 'open'
+          ? { tile: 'LC bills open', figure: lakhS(openBills.reduce((a, b) => a + b.amount, 0)), n: openBills.length, noun: ['bill', 'bills'] as [string, string], filter: 'not yet realised' }
+          : tab === 'bg' && f === 'progress'
+            ? { tile: 'BG requests in progress', figure: null, n: inProgress.length, noun: ['request', 'requests'] as [string, string], filter: 'draft → approval → bank, not cancelled' }
+            : tab === 'register' && f === 'due'
+              ? { tile: 'BG actions due', figure: null, n: bgDue.length, noun: ['BG', 'BGs'] as [string, string], filter: `expiry within ${s.bgAlertDays.join(' / ')} days (red / amber)` }
+              : tab === 'log' && f === 'noresp'
+                ? { tile: 'No bank response', figure: null, n: noResponse.length, noun: ['submission', 'submissions'] as [string, string], filter: `no response in ${s.escalateWd} working days` }
+                : null;
 
   return (
     <div className="flex flex-col gap-4">
       <AccountsHeader title="LC / BG documentation for banker" sub={`LC terms read from the LC copy (AI once per file, manual entry always possible), dispatch gate on LC orders, bill pack + discrepancy check, Puja's approval in the approval queue, banker mail (draft only${s.autoSend ? ' – auto-send flag ON: logged as would-send' : ''}), tracking to realisation; BG requests, register with ${s.bgAlertDays.join(' / ')}-day alerts, extension and release. Ceebuild name only; no bank account numbers.`} active="/accounts/lc-bg" msg={msg} />
 
       <div className="grid grid-cols-2 gap-2 md:grid-cols-6">
-        <Kpi label="Active LCs" value={lcs.filter((l) => l.status === 'ACTIVE').length} sub={`balance ${lakh(lcs.filter((l) => l.status === 'ACTIVE').reduce((a, l) => a + (l.balance ?? 0), 0))}`} href={`${BASE}?tab=lcs`} />
-        <Kpi label="LC orders – dispatch blocked" value={blocked.length} tone={blocked.length ? 'red' : 'green'} sub="expired / last shipment / balance" href={`${BASE}?tab=lcs`} />
-        <Kpi label="LC bills open" value={openBills.length} sub={lakh(openBills.reduce((a, b) => a + b.amount, 0))} tone={billAlerts.some((b) => b.alerts.some((a) => a.level === 'red')) ? 'red' : billAlerts.length ? 'amber' : undefined} href={`${BASE}?tab=bills`} />
-        <Kpi label="BG requests in progress" value={requests.filter((g) => g.state !== 'CANCELLED').length} href={`${BASE}?tab=bg`} />
-        <Kpi label="BG actions due" value={bgDue.length} tone={bgDue.some((g) => g.alert.level === 'red') ? 'red' : bgDue.length ? 'amber' : 'green'} sub={`live ${lakh(register.filter((g) => g.live).reduce((a, g) => a + g.amount, 0))}`} href={`${BASE}?tab=register`} />
-        <Kpi label="No bank response" value={noResponse.length} tone={noResponse.length ? 'red' : 'green'} sub={`> ${s.escalateWd} working days → ${s.escalateTo}`} href={`${BASE}?tab=log`} />
+        <Kpi label="Active LCs" value={lcs.filter((l) => l.status === 'ACTIVE').length} sub={`balance ${lakh(lcs.filter((l) => l.status === 'ACTIVE').reduce((a, l) => a + (l.balance ?? 0), 0))}`} href={`${BASE}?tab=lcs&f=active#list`} />
+        <Kpi label="LC orders – dispatch blocked" value={blocked.length} tone={blocked.length ? 'red' : 'green'} sub="expired / last shipment / balance" href={`${BASE}?tab=lcs&f=blocked#list`} />
+        <Kpi label="LC bills open" value={openBills.length} sub={lakh(openBills.reduce((a, b) => a + b.amount, 0))} tone={billAlerts.some((b) => b.alerts.some((a) => a.level === 'red')) ? 'red' : billAlerts.length ? 'amber' : undefined} href={`${BASE}?tab=bills&f=open#list`} />
+        <Kpi label="BG requests in progress" value={requests.filter((g) => g.state !== 'CANCELLED').length} href={`${BASE}?tab=bg&f=progress#list`} />
+        <Kpi label="BG actions due" value={bgDue.length} tone={bgDue.some((g) => g.alert.level === 'red') ? 'red' : bgDue.length ? 'amber' : 'green'} sub={`live ${lakh(register.filter((g) => g.live).reduce((a, g) => a + g.amount, 0))}`} href={`${BASE}?tab=register&f=due#list`} />
+        <Kpi label="No bank response" value={noResponse.length} tone={noResponse.length ? 'red' : 'green'} sub={`> ${s.escalateWd} working days → ${s.escalateTo}`} href={`${BASE}?tab=log&f=noresp#list`} />
       </div>
 
       <nav className="flex flex-wrap gap-2 text-xs">
@@ -170,10 +195,12 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
         <Link href="/home/approvals" className="rounded-md border border-slate-200 px-3 py-1 text-slate-700">Approval queue ↗</Link>
       </nav>
 
+      {head && <FilterHead id="list" back={`${BASE}?tab=${tab}`} tile={head.tile} figure={head.figure} n={head.n} noun={head.noun} filter={head.filter} why0="nothing in this group." />}
+
       {tab === 'lcs' && (
         <Section title="Letters of credit – terms checklist and dispatch gate" tone={blocked.length ? 'red' : undefined}>
           <Tbl head={['LC no.', 'Order', 'Issuing / advising', 'Amount (+tol.)', 'Drawn', 'Balance', 'Expiry', 'Last shipment', 'Pres. / usance', 'Partial', 'Dispatch', 'Read', '']} empty={lcs.length ? false : 'No LC yet – upload the LC copy below.'}>
-            {lcs.map((l) => (
+            {lcsShown.map((l) => (
               <tr key={l.id} id={`lc-${l.id}`} className={l.status === 'ACTIVE' ? '' : 'opacity-60'}>
                 <Td>{l.lcNo ?? <Badge tone="red">LC no. missing</Badge>}</Td>
                 <Td>{l.orderId ? <Link className="text-blue-700 underline" href={`/orders/${l.orderId}?tab=billing`}>{l.po}</Link> : '–'}<div className="text-slate-500">{l.client ?? ''}</div></Td>
@@ -236,7 +263,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
       {tab === 'bills' && (
         <Section title="LC bills – pack, discrepancy check, approval, banker, tracking">
           <Tbl head={['LC no.', 'Bill no.', 'Invoice', 'Amount', 'Submitted', 'Bank scrutiny', 'Discrepancy', 'Accepted (BOE)', 'Due date', 'Realised / discounted', 'Days pending', 'Status / alerts', 'Action']} empty={bills.length ? false : 'No LC bill yet – start one from a dispatch below.'}>
-            {bills.map((b) => {
+            {billsShown.map((b) => {
               const blocks = (b.ruleCheck ?? []).filter((d) => d.severity === 'BLOCK');
               const warns = (b.ruleCheck ?? []).filter((d) => d.severity === 'WARN');
               const editable = b.state === 'DRAFT' || b.state === 'DISCREPANCY';
@@ -378,7 +405,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
       {tab === 'bg' && (
         <Section title="BG requests – client format > banker pack > Puja's approval > banker">
           <Tbl head={['#', 'Type', 'Order', 'Beneficiary', 'Amount', 'Validity', 'Claim', 'Purpose', 'Banker pack', 'Status', 'Action']} empty={requests.length ? false : 'No BG request.'}>
-            {requests.map((g) => (
+            {requestsShown.map((g) => (
               <tr key={g.id} id={`bg-${g.id}`}>
                 <Td>{g.id}</Td>
                 <Td>{g.bgType}</Td>
@@ -462,7 +489,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
       {tab === 'register' && (
         <Section title={`BG register – alerts ${s.bgAlertDays.join(' / ')} days before expiry; release letter and original back to the bank`} tone={bgDue.some((g) => g.alert.level === 'red') ? 'red' : undefined}>
           <Tbl head={['BG no.', 'Type', 'Order', 'Beneficiary', 'Amount', 'Issued', 'Expiry', 'Claim expiry', 'Release date', 'Alert', 'Status', 'Action']} empty={register.length ? false : 'No BG issued yet.'}>
-            {register.map((g) => (
+            {registerShown.map((g) => (
               <tr key={g.id} id={`bg-${g.id}`} className={g.live ? '' : 'opacity-60'}>
                 <Td>{g.bgNo ?? '–'} {g.bgCopyKey && <FileLink k={g.bgCopyKey}>copy</FileLink>}</Td>
                 <Td>{g.bgType}</Td>
@@ -551,7 +578,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
       {tab === 'log' && (
         <Section title={`Submissions to the bank – acknowledgement per submission; no response in ${s.escalateWd} working days → ${s.escalateTo}`}>
           <Tbl head={['Date', 'For', 'Banker', 'How', 'Mail', 'Pending docs', 'Acknowledgement', 'Response', 'Escalated', '']} empty={subs.length ? false : 'Nothing submitted yet.'}>
-            {subs.map((x) => (
+            {subsShown.map((x) => (
               <tr key={x.id}>
                 <Td>{x.submittedOn}</Td>
                 <Td>{x.subjectType.replace(/_/g, ' ').toLowerCase()} #{x.subjectId}</Td>

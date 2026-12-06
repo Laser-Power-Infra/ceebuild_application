@@ -3,6 +3,7 @@ import { can } from '@/lib/auth/permissions';
 import { pageRequires } from '@/lib/useCanEdit';
 import { IMPORT_KIND_LABEL } from '@/lib/accounts/gstChecks';
 import { contractorBillsView, itc04View, statChecksView } from '@/modules/accounts/server/statChecks';
+import { FilterHead } from '@/components/hub/FilterHead';
 import { AForm, AccountsHeader, Add, Badge, F, Hidden, Kpi, Section, Sel, Submit, Tbl, Td, fileHref, readSP, rs, type SP } from '@/modules/accounts/ui/kit';
 
 export const metadata = { title: 'GST / TDS checks · Accounts' };
@@ -19,6 +20,10 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
   const admin = can(role, 'accounts.approve');
   const [v, itc, cb] = await Promise.all([statChecksView({ month: get('month'), fy: get('fy') }), itc04View(), contractorBillsView()]);
   const back = BACK;
+  // Tile filter (Puja 06-12-2026 tile rule): cb=blocked = pending contractor bills held by the PF / ESI check.
+  const cbBlocked = cb.bills.filter((b) => b.status === 'PENDING' && b.blocked);
+  const cbOnly = get('cb') === 'blocked';
+  const cbRows = cbOnly ? cbBlocked : cb.bills;
   const sdBad = v.salesDispatch.filter((r) => !ok(r.status));
   const p2bBad = v.purchases2B.filter((r) => !ok(r.status));
   const tdsBad = v.tds26.filter((r) => !ok(r.status));
@@ -47,7 +52,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
         <Kpi label="Purchases vs 2B – exceptions" value={v.twoBLoaded ? p2bBad.length : '–'} sub={v.twoBLoaded ? undefined : '2B not uploaded'} tone={!v.twoBLoaded ? 'amber' : p2bBad.length ? 'red' : 'green'} href="#gstr2b" />
         <Kpi label="GST-TDS – exceptions" value={v.gstTdsLoaded ? gtBad.length : '–'} tone={!v.gstTdsLoaded ? 'amber' : gtBad.length ? 'red' : 'green'} href="#gsttds" />
         <Kpi label="TDS vs 26AS – exceptions" value={v.as26Loaded ? tdsBad.length : '–'} sub={v.as26Loaded ? undefined : '26AS not uploaded'} tone={!v.as26Loaded ? 'amber' : tdsBad.length ? 'red' : 'green'} href="#tds" />
-        <Kpi label="Contractor bills blocked" value={cb.bills.filter((b) => b.status === 'PENDING' && b.blocked).length} tone={cb.bills.some((b) => b.status === 'PENDING' && b.blocked) ? 'red' : 'green'} href="#contractor" />
+        <Kpi label="Contractor bills blocked" value={cbBlocked.length} tone={cbBlocked.length ? 'red' : 'green'} href={`${BACK}?cb=blocked#contractor`} />
         <Kpi label="ITC-04 1-year – alert / overdue" value={`${itc.counts.alert} / ${itc.counts.overdue}`} tone={itc.counts.overdue ? 'red' : itc.counts.alert ? 'amber' : 'green'} href="#itc04" />
       </div>
 
@@ -161,9 +166,14 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
       </Section>
 
       <Section id="contractor" title="Contractor bills – PF / ESI challans before approval">
+        {cbOnly && (
+          <div className="mb-2">
+            <FilterHead back={`${BACK}#contractor`} tile="Contractor bills blocked" n={cbRows.length} noun={['bill', 'bills']} filter="pending, PF / ESI challan or registration missing" why0="no pending contractor bill is blocked." />
+          </div>
+        )}
         <p className="mb-2 text-[11px] text-slate-500">A bill is approved only when the wage month’s PF{cb.esi ? ' and ESI' : ''} challans are recorded and the contractor’s PF / ESI registration and labour licence are valid (Vendor master › compliance documents). Puja approves; an Admin override needs a reason and is logged.</p>
-        <Tbl head={['Contractor', 'Bill', 'Date', 'Wage month', 'Amount', 'PF challan', 'ESI challan', 'Check', 'Status', '']} empty={cb.bills.length ? false : 'No contractor bill entered.'}>
-          {cb.bills.map((b) => (
+        <Tbl head={['Contractor', 'Bill', 'Date', 'Wage month', 'Amount', 'PF challan', 'ESI challan', 'Check', 'Status', '']} empty={cbRows.length ? false : 'No contractor bill entered.'}>
+          {cbRows.map((b) => (
             <tr key={b.id} className={b.status === 'PENDING' && b.blocked ? 'bg-rose-50' : ''}>
               <Td>{b.party}</Td>
               <Td>{b.fileKey ? <a href={fileHref(b.fileKey)} className="text-blue-700">{b.billNo}</a> : b.billNo}</Td>

@@ -7,6 +7,7 @@ import { TemplateTiles } from '@/components/ui/template/TemplateTiles';
 import { fmtFig, type Fig } from '@/lib/management/kpis';
 import type { MisData } from '@/lib/management/mis';
 import type { TileDef } from '@/lib/ui/template';
+import { drillHref } from '@/lib/ui/drill';
 import { WcTrendChart, wcPointsFromTable } from '@/modules/tmpl/ui/WcTrendChart';
 import { managementEmbeds, type MgmtEmbeds } from '@/modules/tmpl/server/mgmtEmbed';
 import { captureWcSnapshotForm } from '@/app/actions/tmpl';
@@ -41,19 +42,21 @@ export default async function Page() {
   const dispMt = pick(data, 'operations', 'Dispatched in the month (app)');
   const months = bookMt?.value && dispMt?.value ? Math.round((bookMt.value / dispMt.value) * 10) / 10 : null;
   const tone = (f: Fig | null): TileDef['tone'] => (f?.value === null || !f ? 'grey' : f.value < 0 ? 'red' : 'green');
+  // Tile rule (Puja 06-12-2026): each strip tile opens the records behind it (/drill/mis, same Tally / order rows).
+  const M = '/management';
   const strip: TileDef[] = [
-    { key: 'sales', label: 'Sales MTD/YTD', value: `${txt(salesM)} / ${txt(salesY)}`, sub: salesM?.reason ?? null, tone: tone(salesM), href: '/finance/tally?table=tl_sales' },
-    { key: 'contrib', label: 'Contribution', value: txt(contrib), sub: contribPct?.value !== null && contribPct ? `${contribPct.value} % of sales` : (contrib?.reason ?? null), tone: tone(contrib) },
-    { key: 'ebitda', label: 'EBITDA', value: txt(ebitda), sub: ebitda?.reason ?? null, tone: tone(ebitda) },
-    { key: 'net', label: 'Net profit', value: txt(net), sub: net?.reason ?? null, tone: tone(net) },
-    { key: 'cash', label: 'Cash', value: txt(cash), sub: cash?.reason ?? null, tone: tone(cash), href: '/accounts/banking' },
+    { key: 'sales', label: 'Sales MTD/YTD', value: `${txt(salesM)} / ${txt(salesY)}`, sub: salesM?.reason ?? null, tone: tone(salesM), href: drillHref('mis', M, { f: 'sales-mtd' }) },
+    { key: 'contrib', label: 'Contribution', value: txt(contrib), sub: contribPct?.value !== null && contribPct ? `${contribPct.value} % of sales` : (contrib?.reason ?? null), tone: tone(contrib), href: drillHref('mis', M, { f: 'contribution' }) },
+    { key: 'ebitda', label: 'EBITDA', value: txt(ebitda), sub: ebitda?.reason ?? null, tone: tone(ebitda), href: drillHref('mis', M, { f: 'ebitda' }) },
+    { key: 'net', label: 'Net profit', value: txt(net), sub: net?.reason ?? null, tone: tone(net), href: drillHref('mis', M, { f: 'net' }) },
+    { key: 'cash', label: 'Cash', value: txt(cash), sub: cash?.reason ?? null, tone: tone(cash), href: drillHref('mis', M, { f: 'cash' }) },
     {
       key: 'book',
       label: 'Order book MT/Rs/months',
       value: `${txt(bookMt)} / ${txt(bookRs)} / ${months === null ? '–' : `${months} months`}`,
       sub: months === null ? 'months = balance MT ÷ this month’s dispatch MT (no dispatch yet)' : 'months at this month’s dispatch rate',
       tone: 'blue',
-      href: '/home/pending-orders',
+      href: drillHref('mis', M, { f: 'orderbook' }),
     },
   ];
   return (

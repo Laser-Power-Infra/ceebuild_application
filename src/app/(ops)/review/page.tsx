@@ -7,6 +7,7 @@ import { fmtFig, type Fig } from '@/lib/management/kpis';
 import type { MisData } from '@/lib/management/mis';
 import { dayDate, inrShort, shortDate } from '@/lib/ui/format';
 import { stepsDone } from '@/lib/ui/journey';
+import { drillHref } from '@/lib/ui/drill';
 import { Screen, PageHead, Primary, Card, Chip, Tbl, Lnk, SegBar, Sec, RuleTag } from '@/components/hub/ui';
 
 export const metadata = { title: 'Management review · Ceebuild' };
@@ -33,13 +34,15 @@ export default async function Page() {
   const bookRs = pick(mis, 'orderbook', 'Order book value (balance)');
   const dispMt = pick(mis, 'operations', 'Dispatched in the month (app)');
   const months = bookMt?.value && dispMt?.value ? Math.round((bookMt.value / dispMt.value) * 10) / 10 : null;
-  const strip: [string, string, string | null | undefined][] = [
-    ['Sales MTD / YTD', `${txt(salesM)} / ${txt(salesY)}`, salesM?.reason ?? 'Tally sales'],
-    ['Contribution', `${txt(contrib)}${contribPct?.value != null ? ` · ${contribPct.value}%` : ''}`, contrib?.reason ?? 'Sales − RM − job work − freight'],
-    ['EBITDA', txt(ebitda), ebitda?.reason ?? 'After overheads'],
-    ['Net profit', txt(net), net?.reason ?? 'Books'],
-    ['Cash', txt(cash), cash?.reason ?? 'Bank, from Money'],
-    ['Order book', `${txt(bookMt)} / ${txt(bookRs)} / ${months == null ? '–' : `${months} mo`}`, 'Months at this month’s dispatch'],
+  // Tile rule (Puja 06-12-2026): each strip tile opens the records behind it (/drill/mis, same Tally / order rows).
+  const R = '/review';
+  const strip: [string, string, string | null | undefined, string][] = [
+    ['Sales MTD / YTD', `${txt(salesM)} / ${txt(salesY)}`, salesM?.reason ?? 'Tally sales', drillHref('mis', R, { f: 'sales-mtd' })],
+    ['Contribution', `${txt(contrib)}${contribPct?.value != null ? ` · ${contribPct.value}%` : ''}`, contrib?.reason ?? 'Sales − RM − job work − freight', drillHref('mis', R, { f: 'contribution' })],
+    ['EBITDA', txt(ebitda), ebitda?.reason ?? 'After overheads', drillHref('mis', R, { f: 'ebitda' })],
+    ['Net profit', txt(net), net?.reason ?? 'Books', drillHref('mis', R, { f: 'net' })],
+    ['Cash', txt(cash), cash?.reason ?? 'Bank, from Money', drillHref('mis', R, { f: 'cash' })],
+    ['Order book', `${txt(bookMt)} / ${txt(bookRs)} / ${months == null ? '–' : `${months} mo`}`, 'Months at this month’s dispatch', drillHref('mis', R, { f: 'orderbook' })],
   ];
   const orders = (fin?.orders ?? []).slice().sort((a, b) => (b.billed ?? 0) - (a.billed ?? 0)).slice(0, 25);
   const risks = (cp?.deliveries ?? []).slice().sort((a, b) => (b.slipDays ?? -999) - (a.slipDays ?? -999)).slice(0, 15);
@@ -50,7 +53,7 @@ export default async function Page() {
       <p className="small muted" style={{ marginTop: -6 }}>Each figure comes from one source (Tally or the app). A missing source shows "–" with the reason, never a guess.</p>
       <div className="grid tiles" id="mgmt-strip">
         {strip.map((t) => (
-          <div key={t[0]} className="tile"><span className="lab">{t[0]}</span><span className="big" style={{ fontSize: 20 }}>{t[1]}</span><span className="small muted">{t[2]}</span></div>
+          <Link key={t[0]} href={t[3]} className="tile"><span className="lab">{t[0]}</span><span className="big" style={{ fontSize: 20 }}>{t[1]}</span><span className="small muted">{t[2]}</span></Link>
         ))}
       </div>
 

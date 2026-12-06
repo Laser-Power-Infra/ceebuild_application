@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { pageRequires } from '@/lib/useCanEdit';
 import { backwardProfit } from '@/modules/finance/server/backwardProfit';
 import { COST_HEADS, COST_HEAD_LABELS } from '@/lib/finance/backwardProfit';
+import { FilterHead } from '@/components/hub/FilterHead';
 import { DataTable, KpiTile, Notice, PageShell, Panel, Pill, ds } from '@/components/ui/ds';
 
 export const metadata = { title: 'Order Cost Ledger · Ceebuild' };
@@ -16,7 +17,7 @@ const rs = (n: number) => n.toLocaleString('en-IN', { maximumFractionDigits: 0 }
 const lakh = (n: number) => (n / 1e5).toLocaleString('en-IN', { maximumFractionDigits: 2, minimumFractionDigits: 2 });
 const dmy = (s: string | null) => (s ? s.split('-').reverse().join('-') : '–');
 
-export default async function Page({ searchParams }: { searchParams: Promise<{ key?: string; from?: string; to?: string }> }) {
+export default async function Page({ searchParams }: { searchParams: Promise<{ key?: string; from?: string; to?: string; show?: string }> }) {
   await pageRequires('money.view');
   const sp = await searchParams;
   const ok = (s?: string) => (s && /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null);
@@ -86,6 +87,13 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ k
   const directSum = ledger.filter((l) => l.kind === 'COST' && l.how === 'DIRECT').reduce((a, l) => a + l.amount, 0);
   const diff = row ? Math.abs(costSum - row.totalCost) + Math.abs(saleSum - row.sales) : 0;
   const title = row?.info.poNo ?? key;
+  // Tile filters (Puja 06-12-2026 tile rule): each tile opens the ledger lines behind it; profit / VA open all lines (sales + / cost −).
+  const show = ['SALE', 'COST', 'DIRECT', 'ALL'].includes(sp.show ?? '') ? sp.show! : null;
+  const shown = show === 'SALE' ? ledger.filter((l) => l.kind === 'SALE') : show === 'COST' ? ledger.filter((l) => l.kind === 'COST') : show === 'DIRECT' ? ledger.filter((l) => l.kind === 'COST' && l.how === 'DIRECT') : ledger;
+  const shownSum = shown.reduce((a, l) => a + (show === 'ALL' && l.kind === 'COST' ? -l.amount : l.amount), 0);
+  const tileFig = show === 'SALE' ? (row?.sales ?? 0) : show === 'COST' ? (row?.totalCost ?? 0) : show === 'DIRECT' ? directSum : (row?.profit ?? 0);
+  const here = `/finance/review/order?key=${key}&from=${from}&to=${to}`;
+  const tileLink = (x: string) => `${here}&show=${x}#ledger`;
   const byHead = COST_HEADS.filter((h) => h !== 'OVERHEAD').map((h) => ({ h, v: ledger.filter((l) => l.kind === 'COST' && l.head === h).reduce((a, l) => a + l.amount, 0) }));
 
   return (
@@ -113,21 +121,23 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ k
       }
     >
       <div className={ds.tiles}>
-        <KpiTile label="Sales" value={`₹${lakh(row?.sales ?? 0)} L`} />
-        <KpiTile label="Cost" value={`₹${lakh(row?.totalCost ?? 0)} L`} />
-        <KpiTile label="Profit" value={`₹${lakh(row?.profit ?? 0)} L`} tone={(row?.profit ?? 0) < 0 ? 'red' : 'green'} />
-        <KpiTile label="VA %" value={row?.vaPct == null ? '–' : `${row.vaPct.toFixed(1)}%`} />
-        <KpiTile label="Direct cost" value={row?.directPct == null ? '–' : `${row.directPct}%`} title="Cost tied by our PO no. / challan; the rest is the order's share of month costs" />
+        <KpiTile label="Sales" value={`₹${lakh(row?.sales ?? 0)} L`} href={tileLink('SALE')} />
+        <KpiTile label="Cost" value={`₹${lakh(row?.totalCost ?? 0)} L`} href={tileLink('COST')} />
+        <KpiTile label="Profit" value={`₹${lakh(row?.profit ?? 0)} L`} tone={(row?.profit ?? 0) < 0 ? 'red' : 'green'} href={tileLink('ALL')} />
+        <KpiTile label="VA %" value={row?.vaPct == null ? '–' : `${row.vaPct.toFixed(1)}%`} href={tileLink('ALL')} title="VA % = profit ÷ cost – opens its parts: every ledger line (sales +, cost −)" />
+        <KpiTile label="Direct cost" value={row?.directPct == null ? '–' : `${row.directPct}%`} title="Cost tied by our PO no. / challan; the rest is the order's share of month costs" href={tileLink('DIRECT')} />
         <KpiTile label="Out" value={`${((row?.outKg ?? 0) / 1000).toFixed(1)} MT`} />
-        <KpiTile label="Gaps" value={gaps.length} tone={gaps.length ? 'red' : 'green'} />
+        <KpiTile label="Gaps" value={gaps.length} tone={gaps.length ? 'red' : 'green'} href={`${here}#gaps`} />
       </div>
 
       {gaps.length > 0 && (
+        <div id="gaps" className="scroll-mt-20">
         <Panel title="Gaps – data that does not match (fix at the source: Tally or the app entry)">
           <ul className="list-disc space-y-1 pl-5 text-sm text-rose-800">
             {gaps.map((g, i) => <li key={i}>{g}</li>)}
           </ul>
         </Panel>
+        </div>
       )}
 
       <Panel title="Cost by head" pad={false}>
@@ -143,13 +153,26 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ k
         </div>
       </Panel>
 
+      {show && (
+        <FilterHead
+          id="ledger"
+          back={here}
+          tile={show === 'SALE' ? 'Sales' : show === 'COST' ? 'Cost' : show === 'DIRECT' ? 'Direct cost' : 'Profit / VA %'}
+          figure={`₹${rs(shownSum)}`}
+          n={shown.length}
+          noun={['ledger line', 'ledger lines']}
+          filter={show === 'SALE' ? 'sales reaching this order' : show === 'COST' ? 'cost lines (direct + lot-wise)' : show === 'DIRECT' ? 'cost tied by our PO no. / challan' : `all lines: sales − cost${row?.vaPct != null ? ` · VA ${row.vaPct.toFixed(1)}% = profit ÷ cost` : ''}`}
+          check={{ tile: tileFig, list: shownSum, tol: 5, fmt: (n) => `₹${rs(n)}` }}
+          why0="no Tally transaction of this kind reaches this order in the period."
+        />
+      )}
       <DataTable
         head={['Date', 'Type', 'Source', 'Voucher', 'Party', 'Item / process', 'Ref', 'Voucher ₹', 'Share', 'On this order ₹', 'Basis']}
         num={[7, 8, 9]}
         minWidth={1300}
         empty="No Tally transaction reaches this order in the period."
       >
-        {ledger.map((l, i) => (
+        {shown.map((l, i) => (
           <tr key={i} className={ds.trHover}>
             <td className={ds.td}>{dmy(l.date)}</td>
             <td className={ds.td}>{l.kind === 'SALE' ? <Pill tone="green">Sale</Pill> : <Pill tone="neutral">{l.head ? COST_HEAD_LABELS[l.head] : 'Cost'}</Pill>}</td>

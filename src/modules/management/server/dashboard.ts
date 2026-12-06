@@ -20,14 +20,15 @@ import { appSnapshots } from '@/modules/tmpl/server/wc';
 // live page (month to date) and the locked monthly snapshot.
 
 const r0 = (n: number) => Math.round(n);
-const NOT_P_AND_L = 'Not computed: overheads / salaries are not imported (Tally P&L, payroll excluded by rule)';
-const NO_BANK = 'Not in the app: bank balances are not imported (rule); 13-week cash flow not built yet';
+export const NOT_P_AND_L = 'Not computed: overheads / salaries are not imported (Tally P&L, payroll excluded by rule)';
+export const NO_BANK = 'Not in the app: bank balances are not imported (rule); 13-week cash flow not built yet';
 const NO_STOCK_VALUE = 'Stock value not imported (Tally T14 has movements only)';
 const NO_HR = 'HR / attendance module not built yet';
 
 const monthOf = (d: Date) => d.toISOString().slice(0, 7);
 
-async function tallyFlows(months: string[]) {
+/** Tally sales / RM / freight / job work per month (MIS strip; also the drill lists behind it). */
+export async function tallyFlows(months: string[]) {
   const from = new Date(`${months[0]}-01T00:00:00Z`);
   const [sales, purchase, jobwork] = await Promise.all([
     prisma.tlSales.findMany({ where: { voucherDate: { gte: from } }, select: { voucherDate: true, taxableValue: true } }),

@@ -5,6 +5,7 @@ import { Back, Badge, btn, btnOutline, Card, field, Flash, fmtDt, fmtRs, PageHea
 import { TemplateTable } from '@/components/ui/template/TemplateTable';
 import { TemplateTiles } from '@/components/ui/template/TemplateTiles';
 import { ageText, escalatesAt, heldUpFor } from '@/lib/ui/officeTemplates';
+import { filterLine } from '@/lib/ui/drillFilter';
 
 const sumRs = (xs: { amount: number | null }[]) => xs.reduce((a, x) => a + (x.amount ?? 0), 0) || null;
 
@@ -52,7 +53,9 @@ export async function ApprovalQueuePage({ role, money, month, msg, err, view }: 
           <a href="/approvals" className={btnOutline}>
             ← Back
           </a>
-          <span className="text-slate-500">Approval queue › {view === 'escalated' ? 'Escalated' : view}</span>
+          <b className="text-slate-800">
+            {filterLine({ tile: view === 'escalated' ? 'Escalated' : view, figure: money && sumRs(items) ? `₹${Math.round(sumRs(items) ?? 0).toLocaleString('en-IN')}` : null, n: items.length, noun: ['approval', 'approvals'], filter: 'pending in the approval queue' })}
+          </b>
         </div>
       )}
       <Card title={`Pending (${items.length})`}>

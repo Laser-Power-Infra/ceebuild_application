@@ -4,6 +4,7 @@ import { pageRequires } from '@/lib/useCanEdit';
 import { SM_RULE_LABEL, clearBest } from '@/lib/finance/salesOrderMatch';
 import { sameParty } from '@/lib/stores/tallyIncoming';
 import { FixButton } from '@/components/fix/FixCell';
+import { FilterHead } from '@/components/hub/FilterHead';
 import { SALES_MAP_MIGRATION, SMAP_LIST, SM_STATE_LABEL, fifoPreview, orderBalances, ordersBilledInTally, salesMapCounts, salesMapData, smapRowKey, type SmState } from '@/modules/finance/server/salesOrderMap';
 import { AForm, AccountsHeader, Badge, F, Hidden, Kpi, Section, Submit, Tbl, Td, readSP, rs, type SP } from '@/modules/accounts/ui/kit';
 
@@ -37,12 +38,24 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
       />
       {!d.migrated && <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">Migration {SALES_MAP_MIGRATION} is not on the server yet: links work, but order-ref aliases and “No order” marks are not saved.</p>}
       <div className="grid grid-cols-2 gap-2 md:grid-cols-5">
-        <Kpi label="Mapped" value={c.mapped} tone="green" href={`${BACK}?s=MAPPED`} />
-        <Kpi label="Auto-linked" value={c.auto} sub={c.aiAuto ? `${c.aiAuto} by AI – in Puja's review` : undefined} href={`${BACK}?s=AUTO`} />
-        <Kpi label="Pending fix" value={c.pending} sub={`₹${rs(c.pendingAmount)}${c.willAutoLink ? ` · ${c.willAutoLink} link on the next run` : ''}`} tone={c.pending ? 'red' : 'green'} href={`${BACK}?s=PENDING`} />
-        <Kpi label="No order (genuine)" value={c.noOrder} sub="scrap / misc sale" href={`${BACK}?s=NO_ORDER`} />
+        <Kpi label="Mapped" value={c.mapped} tone="green" href={`${BACK}?s=MAPPED#vouchers`} />
+        <Kpi label="Auto-linked" value={c.auto} sub={c.aiAuto ? `${c.aiAuto} by AI – in Puja's review` : undefined} href={`${BACK}?s=AUTO#vouchers`} />
+        <Kpi label="Pending fix" value={c.pending} sub={`₹${rs(c.pendingAmount)}${c.willAutoLink ? ` · ${c.willAutoLink} link on the next run` : ''}`} tone={c.pending ? 'red' : 'green'} href={`${BACK}?s=PENDING#vouchers`} />
+        <Kpi label="No order (genuine)" value={c.noOrder} sub="scrap / misc sale" href={`${BACK}?s=NO_ORDER#vouchers`} />
         <Kpi label="Orders pending but billed in Tally" value={pairs.length} tone={pairs.length ? 'amber' : undefined} href={`${BACK}#reverse`} />
       </div>
+      {/* Tile rule (Puja 06-12-2026): the list below is the tile's vouchers; the line repeats tile + figure. */}
+      <FilterHead
+        id="vouchers"
+        back={BACK}
+        tile={SM_STATE_LABEL[s]}
+        figure={s === 'PENDING' ? `₹${rs(c.pendingAmount)}` : null}
+        n={d.rows.filter((r) => r.state === s).length}
+        noun={['voucher', 'vouchers']}
+        filter={`Tally sales vouchers in this state${d.rows.filter((r) => r.state === s).length > 500 ? ' · first 500 rows shown' : ''}`}
+        check={{ tile: s === 'MAPPED' ? c.mapped : s === 'AUTO' ? c.auto : s === 'PENDING' ? c.pending : s === 'NO_ORDER' ? c.noOrder : null, list: d.rows.filter((r) => r.state === s).length }}
+        why0="no Tally sales voucher in this state."
+      />
 
       <Section
         title={`${SM_STATE_LABEL[s]} – ${d.rows.filter((r) => r.state === s).length} voucher(s)`}

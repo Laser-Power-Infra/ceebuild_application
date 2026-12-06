@@ -3,6 +3,7 @@ import { can } from '@/lib/auth/permissions';
 import { pageRequires } from '@/lib/useCanEdit';
 import { MAP_STATUS_LABEL, type MapStatus } from '@/lib/finance/partyMap';
 import { appPartyNames, partyMapView } from '@/modules/accounts/server/partyMap';
+import { FilterHead } from '@/components/hub/FilterHead';
 import { AForm, AccountsHeader, Badge, Hidden, Kpi, Section, Submit, Tbl, Td, fieldCls, readSP, type SP } from '@/modules/accounts/ui/kit';
 
 export const metadata = { title: 'Tally party names · Accounts' };
@@ -44,9 +45,22 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
       {v.ready && v.total === 0 && <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">No Tally names checked yet – press &quot;Run auto-link&quot; once Tally data is loaded.</div>}
       <div className="grid grid-cols-2 gap-2 md:grid-cols-6">
         {ORDER.map((s) => (
-          <Kpi key={s} label={MAP_STATUS_LABEL[s]} value={v.counts[s] ?? 0} tone={s === 'PENDING' ? (v.counts[s] ? 'amber' : 'green') : undefined} href={link(s)} />
+          <Kpi key={s} label={MAP_STATUS_LABEL[s]} value={v.counts[s] ?? 0} tone={s === 'PENDING' ? (v.counts[s] ? 'amber' : 'green') : undefined} href={`${BACK}?status=${s}#names`} />
         ))}
       </div>
+      {/* Tile rule (Puja 06-12-2026): the list below is the tile's names; the line repeats tile + figure. */}
+      {status && (
+        <FilterHead
+          id="names"
+          back={`${BACK}?status=all`}
+          tile={MAP_STATUS_LABEL[status]}
+          n={v.rows.length}
+          noun={['Tally name', 'Tally names']}
+          filter={`${q ? `search “${q}”` : 'Tally party names in this state'}${v.rows.length > shown.length ? ` · first ${shown.length} shown` : ''}`}
+          check={q ? null : { tile: v.counts[status] ?? 0, list: v.rows.length }}
+          why0="no Tally party name in this state."
+        />
+      )}
       <div className="flex flex-wrap items-end gap-3">
         <form action={BACK} className="flex items-end gap-2">
           <input type="hidden" name="status" value={status ?? 'all'} />

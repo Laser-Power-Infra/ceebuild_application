@@ -3,6 +3,7 @@ import { can } from '@/lib/auth/permissions';
 import { pageRequires } from '@/lib/useCanEdit';
 import { JW_RULE_LABEL } from '@/lib/accounts/jwOrderMatch';
 import { FixButton } from '@/components/fix/FixCell';
+import { FilterHead } from '@/components/hub/FilterHead';
 import { JWO_LIST, jwOrderFigures, jwoCounts, loadJwoData, type JwoRow } from '@/modules/accounts/server/jwOrders';
 import { AForm, AccountsHeader, Kpi, Section, Submit, Tbl, Td, readSP, rs, type SP } from '@/modules/accounts/ui/kit';
 
@@ -25,7 +26,8 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
   const s = (STATES as string[]).includes(get('s') ?? '') ? (get('s') as St) : 'PENDING';
   const d = await loadJwoData();
   const [c, fig] = [jwoCounts(d.rows), await jwOrderFigures(d)];
-  const rows = d.rows.filter((r) => r.state === s);
+  const all = get('s') === 'ALL';
+  const rows = all ? d.rows : d.rows.filter((r) => r.state === s);
   const back = `${BACK}?s=${s}`;
   const po = (id: number | null) => (id ? d.orders.get(id) : null);
   return (
@@ -38,15 +40,26 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
       />
       {d.notLoaded.length > 0 && <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">Not used yet (not loaded): {d.notLoaded.join(', ')}.</p>}
       <div className="grid grid-cols-2 gap-2 md:grid-cols-5">
-        <Kpi label="Bills" value={c.bills} />
-        <Kpi label="Linked" value={c.linked} tone="green" href={`${BACK}?s=LINKED`} />
-        <Kpi label="Auto-linked" value={c.auto} href={`${BACK}?s=AUTO`} />
-        <Kpi label="Pending fix" value={c.pending} sub={c.ready ? `${c.ready} link on the next run` : undefined} tone={c.pending ? 'red' : 'green'} href={`${BACK}?s=PENDING`} />
-        <Kpi label="No order" value={c.noOrder} sub="repairs / trials / own use" href={`${BACK}?s=NO_ORDER`} />
+        <Kpi label="Bills" value={c.bills} href={`${BACK}?s=ALL#bills`} />
+        <Kpi label="Linked" value={c.linked} tone="green" href={`${BACK}?s=LINKED#bills`} />
+        <Kpi label="Auto-linked" value={c.auto} href={`${BACK}?s=AUTO#bills`} />
+        <Kpi label="Pending fix" value={c.pending} sub={c.ready ? `${c.ready} link on the next run` : undefined} tone={c.pending ? 'red' : 'green'} href={`${BACK}?s=PENDING#bills`} />
+        <Kpi label="No order" value={c.noOrder} sub="repairs / trials / own use" href={`${BACK}?s=NO_ORDER#bills`} />
       </div>
+      {/* Tile rule (Puja 06-12-2026): the list below is the tile's bills; the line repeats tile + figure. */}
+      <FilterHead
+        id="bills"
+        back={BACK}
+        tile={all ? 'Bills' : ST_LABEL[s]}
+        n={rows.length}
+        noun={['bill', 'bills']}
+        filter={`${all ? 'every Tally T06 bill' : 'Tally T06 bills in this state'}${rows.length > 500 ? ' · first 500 rows shown' : ''}`}
+        check={{ tile: all ? c.bills : s === 'LINKED' ? c.linked : s === 'AUTO' ? c.auto : s === 'PENDING' ? c.pending : c.noOrder, list: rows.length }}
+        why0="no Tally T06 bill in this state."
+      />
 
       <Section
-        title={`${ST_LABEL[s]} – ${rows.length} bill(s)`}
+        title={`${all ? 'All bills' : ST_LABEL[s]} – ${rows.length} bill(s)`}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {STATES.map((x) => (
@@ -60,7 +73,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
           </div>
         }
       >
-        <Tbl head={['Bill', 'Date', 'Galvaniser / job worker', 'Tally order ref', 'Challans', 'Process', 'kg', '₹', s === 'PENDING' ? 'Rules found' : 'Order', 'Action']} empty={rows.length ? false : 'Nothing here.'}>
+        <Tbl head={['Bill', 'Date', 'Galvaniser / job worker', 'Tally order ref', 'Challans', 'Process', 'kg', '₹', all ? 'Order / rules found' : s === 'PENDING' ? 'Rules found' : 'Order', 'Action']} empty={rows.length ? false : 'Nothing here.'}>
           {await Promise.all(
             rows.slice(0, 500).map(async (r) => {
               const o = po(r.orderId);
@@ -76,12 +89,12 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                   <Td>{kg(r.kg)}</Td>
                   <Td>{rs(r.amount)}</Td>
                   <Td cls="max-w-[300px] text-xs">
-                    {s === 'PENDING' ? (
+                    {r.state === 'PENDING' ? (
                       <>
                         <div>{m?.state === 'LINK' ? `${JW_RULE_LABEL[m.rule!]} – links on the next run` : m?.state === 'UNCLEAR' ? `${m.candidates.length} candidate(s)` : 'No order found'}</div>
                         <div className="text-slate-500">{m?.why}</div>
                       </>
-                    ) : s === 'NO_ORDER' ? (
+                    ) : r.state === 'NO_ORDER' ? (
                       (r.noOrderReason ?? '–')
                     ) : o ? (
                       <>

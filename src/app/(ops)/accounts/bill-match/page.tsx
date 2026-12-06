@@ -3,6 +3,8 @@ import Link from 'next/link';
 import { can } from '@/lib/auth/permissions';
 import { pageRequires } from '@/lib/useCanEdit';
 import { billMatchView } from '@/modules/accounts/server/billMatch';
+import { filterHref } from '@/lib/ui/drillFilter';
+import { FilterHead } from '@/components/hub/FilterHead';
 import { AForm, AccountsHeader, Badge, F, Hidden, Kpi, Section, Sel, Submit, Tbl, Td, readSP, rs, type SP } from '@/modules/accounts/ui/kit';
 
 export const metadata = { title: 'Job-work Bill Check · Accounts' };
@@ -21,6 +23,22 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
   const above = get('above') === '1';
   const v = await billMatchView({ status, kind, above });
   const show = get('show') ?? null;
+  // Tile filters on the bill list (Puja 06-12-2026 tile rule): open = not matched and no action yet; legacy = legacy-receipt state.
+  const open = get('open') === '1';
+  const legacy = get('legacy') === 'linked' || get('legacy') === 'fix' ? get('legacy') : null;
+  const rows = v.rows.filter((r) => (!open || (r.status !== 'MATCHED' && !r.action)) && (!legacy || (legacy === 'linked' ? r.legacy?.state === 'LINKED' : !!r.legacy && (r.legacy.state === 'UNCLEAR' || r.legacy.state === 'NONE'))));
+  const tileOf = open
+    ? { tile: 'Open (no action yet)', n: v.counts.open, filter: 'not matched and no action taken' }
+    : legacy === 'linked'
+      ? { tile: 'Legacy receipts – linked', n: v.legacyCounts.linked, filter: 'bills linked to legacy receipts' }
+      : legacy === 'fix'
+        ? { tile: 'Legacy receipts – to fix', n: v.legacyCounts.toFix, filter: 'bills without an app challan, legacy match unclear / none' }
+        : status
+          ? { tile: status === 'MATCHED' ? 'Matched' : status === 'DIFFERENCE' ? 'Difference – debit note' : 'No receipt', n: v.counts[status as 'MATCHED' | 'DIFFERENCE' | 'NO_RECEIPT'] ?? null, filter: `result = ${status.toLowerCase().replace('_', ' ')}` }
+          : above
+            ? { tile: 'Above GI contract – debit note candidate', n: v.aboveContract, filter: 'bill rate above the GI contract' }
+            : null;
+  const tileHref = (p: Record<string, string>) => filterHref(BACK, p, 'bills');
   const topRise = v.rateUp.overall[0] ?? null;
   const dmy = (d: string) => d.split('-').reverse().join('-');
   const link = (k: string, val: string | null) => {
@@ -41,13 +59,13 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
       <TallyPendingHere flows={['jwbill']} />
       {!v.loaded && <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800">Tally T06 (job work) not loaded – nothing to match yet.</div>}
       <div className="grid grid-cols-2 gap-2 md:grid-cols-7">
-        <Kpi label="Matched" value={v.counts.MATCHED} tone="green" href={link('status', 'MATCHED')} />
-        <Kpi label="Difference – debit note" value={v.counts.DIFFERENCE} tone={v.counts.DIFFERENCE ? 'red' : undefined} href={link('status', 'DIFFERENCE')} />
-        <Kpi label="No receipt" value={v.counts.NO_RECEIPT} tone={v.counts.NO_RECEIPT ? 'amber' : undefined} href={link('status', 'NO_RECEIPT')} />
-        <Kpi label="Open (no action yet)" value={v.counts.open} tone={v.counts.open ? 'amber' : 'green'} />
+        <Kpi label="Matched" value={v.counts.MATCHED} tone="green" href={tileHref({ status: 'MATCHED' })} />
+        <Kpi label="Difference – debit note" value={v.counts.DIFFERENCE} tone={v.counts.DIFFERENCE ? 'red' : undefined} href={tileHref({ status: 'DIFFERENCE' })} />
+        <Kpi label="No receipt" value={v.counts.NO_RECEIPT} tone={v.counts.NO_RECEIPT ? 'amber' : undefined} href={tileHref({ status: 'NO_RECEIPT' })} />
+        <Kpi label="Open (no action yet)" value={v.counts.open} tone={v.counts.open ? 'amber' : 'green'} href={tileHref({ open: '1' })} />
         <Kpi label="Rate increased (party + process line)" value={topRise ? `${v.rateUp.overall.length} · max +${topRise.pct} %` : 0} sub={topRise ? `${topRise.party} ${topRise.process}: Rs ${topRise.fromRate} (${dmy(topRise.fromDate)}) → Rs ${topRise.toRate} (${dmy(topRise.toDate)})` : 'no bill rate rise'} tone={topRise ? 'red' : 'green'} href={`${BACK}?show=rates`} />
-        <Kpi label="Above GI contract – debit note candidate" value={v.aboveContract} sub={`GI master labour Rs/kg, tolerance ${v.giTol} %`} tone={v.aboveContract ? 'red' : 'green'} href={`${BACK}?above=1`} />
-        <Kpi label="Legacy receipts – linked / to fix" value={`${v.legacyCounts.linked} / ${v.legacyCounts.toFix}`} tone={v.legacyCounts.toFix ? 'amber' : 'green'} />
+        <Kpi label="Above GI contract – debit note candidate" value={v.aboveContract} sub={`GI master labour Rs/kg, tolerance ${v.giTol} %`} tone={v.aboveContract ? 'red' : 'green'} href={tileHref({ above: '1' })} />
+        <Kpi label="Legacy receipts – linked / to fix" value={`${v.legacyCounts.linked} / ${v.legacyCounts.toFix}`} tone={v.legacyCounts.toFix ? 'amber' : 'green'} href={tileHref({ legacy: v.legacyCounts.toFix ? 'fix' : 'linked' })} />
       </div>
       <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-600">
         <AForm op="bill.legacyRun" back={BACK} canEdit={edit} className="inline">
@@ -92,9 +110,10 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
         {above && <Link href={BACK} className="rounded-full border border-rose-300 px-2 py-0.5">above contract only – clear</Link>}
         {status && <Link href={link('status', null)} className="rounded-full border border-slate-200 px-2 py-0.5">clear status</Link>}
       </nav>
-      <Section title={`Bills (${v.rows.length})`}>
-        <Tbl head={['Date', 'Type', 'Party', 'Bill', 'Challans', 'Sent', 'Received', 'Billed kg', 'Bill Rs', 'Rate bill / contract', 'Expected Rs', 'Deductions', 'Debit note', 'Result', 'Action']} empty={v.rows.length ? false : 'No bill.'}>
-          {v.rows.map((r) => (
+      {tileOf && <FilterHead id="bills" back={BACK} tile={tileOf.tile} n={rows.length} noun={['bill', 'bills']} filter={`${tileOf.filter}${kind ? ` · ${kind.toLowerCase()} only` : ''}`} check={kind ? null : { tile: tileOf.n, list: rows.length }} why0="no Tally T06 bill in this group." />}
+      <Section title={`Bills (${rows.length})`}>
+        <Tbl head={['Date', 'Type', 'Party', 'Bill', 'Challans', 'Sent', 'Received', 'Billed kg', 'Bill Rs', 'Rate bill / contract', 'Expected Rs', 'Deductions', 'Debit note', 'Result', 'Action']} empty={rows.length ? false : 'No bill.'}>
+          {rows.map((r) => (
             <tr key={r.key} className={r.action ? '' : r.status === 'DIFFERENCE' ? 'bg-rose-50' : r.status === 'NO_RECEIPT' ? 'bg-amber-50' : ''}>
               <Td>{r.date}</Td>
               <Td>{r.kind === 'GALV' ? 'Galvaniser' : r.kind === 'CONTRACTOR' ? 'Contractor' : 'Job work'}</Td>

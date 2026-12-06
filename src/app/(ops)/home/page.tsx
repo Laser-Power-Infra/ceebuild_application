@@ -304,7 +304,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
         )}
         {money && (
           <TileBox info={va?.hint} stale={vaAo?.stale}>
-            <Link href="/money/va-floor" className="tile" style={{ alignItems: 'center', textAlign: 'center' }} title={va?.hint ?? ''}>
+            <Link href={drillHref('va-floor', H)} className="tile" style={{ alignItems: 'center', textAlign: 'center' }} title={va?.hint ?? ''}>
               <span className="lab">VA vs floor – open orders</span>
               <Ring pct={va?.value ?? null} floor={va?.floor ?? 0} label={`VA ${va?.value?.toFixed(1) ?? '–'}%`} />
               {vaAo && <span className="asof">{vaAo.text}</span>}

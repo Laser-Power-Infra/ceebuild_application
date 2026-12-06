@@ -192,8 +192,9 @@ export async function voucherTagView(filter: { state?: string | null; table?: st
   for (const r of rec) push('tl_receipts', r.id, r.voucherDate, r.voucherNo, r.partyName, r.billRef ?? r.orderRef, r.narration, dec(r.amount), one(salesOrder.get(normRef(r.billRef)) ?? ctx.invoiceOrder.get(normRef(r.billRef)) ?? ctx.poOrder(r.orderRef)));
   const counts = { TAGGED: 0, SUGGESTED: 0, UNMAPPED: 0 } as Record<TagState, number>;
   rows.forEach((r) => counts[r.state]++);
-  const list = rows.filter((r) => (!filter.state || r.state === filter.state) && (!filter.table || r.table === filter.table));
-  return { tagFrom, counts, total: rows.length, rows: list.slice(0, 300), more: Math.max(0, list.length - 300), loaded: pur.length + jw.length + sales.length + rec.length > 0 };
+  // NOT_TAGGED = suggested + unmapped (the "not tagged" tile on Order cost mapping).
+  const list = rows.filter((r) => (!filter.state || (filter.state === 'NOT_TAGGED' ? r.state !== 'TAGGED' : r.state === filter.state)) && (!filter.table || r.table === filter.table));
+  return { tagFrom, counts, total: rows.length, listed: list.length, rows: list.slice(0, 300), more: Math.max(0, list.length - 300), loaded: pur.length + jw.length + sales.length + rec.length > 0 };
 }
 
 /** Confirm the suggestion as the tag (same shares). */

@@ -49,7 +49,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
             <Link href="/accounts" className="rounded-md border border-slate-300 px-2 py-0.5 font-semibold text-slate-700">
               ← Back
             </Link>{' '}
-            <span className="text-slate-500">Due dates › {chip}</span>
+            <b className="text-slate-800">{chip} · {d.strip.filter((i) => (accStripKey(i) ?? 'Other') === chip).length} item(s) · due in the next {d.stripDays} days or overdue</b>
           </p>
         )}
         {d.strip.length === 0 ? (
@@ -75,11 +75,11 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
         <Kpi label="To bill (dispatched, no invoice)" value={d.toBill.count} tone={d.toBill.count ? 'red' : 'green'} href={drillHref('to-bill', '/accounts')} />
         <Kpi label="Receivables" value={d.receivables.loaded ? lakh(d.receivables.ageing.total) : '–'} sub={d.receivables.loaded ? `overdue ${lakh(d.receivables.ageing.overdue)}` : d.receivables.note} href={drillHref('receivable', '/accounts')} />
         <Kpi label="Payables" value={d.payables.loaded ? lakh(d.payables.ageing.total) : '–'} sub={d.payables.loaded ? `due ≤ 7 d ${lakh(d.payables.ageing.dueSoon)}` : d.payables.note} href={drillHref('payables', '/accounts')} />
-        <Kpi label="Bank position" value={lakh(d.bank.total)} sub={d.bank.oldest ? `as of ${d.bank.oldest} · headroom ${lakh(d.bank.headroom)}` : 'enter balances'} href="/accounts/banking" />
-        <Kpi label="Cash – red weeks (13)" value={d.cash.minCash === null ? '–' : d.cash.redWeeks.length} sub={d.cash.minCash === null ? 'min. cash pending input' : d.cash.redWeeks.length ? `gap ${lakh(d.cash.maxGap)}` : 'none'} tone={cashTone} href="/accounts/cashflow" />
-        <Kpi label="BG / LC / BOE alerts" value={d.instruments.alerts} sub={`${d.instruments.open} open · ${d.instruments.pendingFollowUps} follow-up overdue`} tone={d.instruments.alerts || d.instruments.pendingFollowUps ? 'amber' : undefined} href="/accounts/banking#instruments" />
-        <Kpi label="Licences / insurance expired" value={d.statutory.expired.length} sub={`${d.statutory.missing} required not on file`} tone={d.statutory.expired.length ? 'red' : undefined} href="/accounts/statutory" />
-        <Kpi label="Payment plan (this week)" value={d.plan === 'NONE' ? 'Not made' : d.plan} tone={d.plan === 'APPROVED' ? 'green' : 'amber'} href="/accounts/payments" />
+        <Kpi label="Bank position" value={lakh(d.bank.total)} sub={d.bank.oldest ? `as of ${d.bank.oldest} · headroom ${lakh(d.bank.headroom)}` : 'enter balances'} href={drillHref('bank-position', '/accounts')} />
+        <Kpi label="Cash – red weeks (13)" value={d.cash.minCash === null ? '–' : d.cash.redWeeks.length} sub={d.cash.minCash === null ? 'min. cash pending input' : d.cash.redWeeks.length ? `gap ${lakh(d.cash.maxGap)}` : 'none'} tone={cashTone} href={drillHref('cash-red-weeks', '/accounts')} />
+        <Kpi label="BG / LC / BOE alerts" value={d.instruments.alerts} sub={`${d.instruments.open} open · ${d.instruments.pendingFollowUps} follow-up overdue`} tone={d.instruments.alerts || d.instruments.pendingFollowUps ? 'amber' : undefined} href={drillHref('instrument-alerts', '/accounts')} />
+        <Kpi label="Licences / insurance expired" value={d.statutory.expired.length} sub={`${d.statutory.missing} required not on file`} tone={d.statutory.expired.length ? 'red' : undefined} href={drillHref('licences-expired', '/accounts')} />
+        <Kpi label="Payment plan (this week)" value={d.plan === 'NONE' ? 'Not made' : d.plan} tone={d.plan === 'APPROVED' ? 'green' : 'amber'} href={drillHref('payment-plan', '/accounts')} />
       </div>
 
       {d.cash.alert && <div className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-800">{d.cash.alert}</div>}

@@ -8,6 +8,7 @@ import { Back, Badge, btn, btnOutline, Card, field, Flash, fmtDt, PageHead, type
 import { TemplateTable } from '@/components/ui/template/TemplateTable';
 import { TemplateTiles } from '@/components/ui/template/TemplateTiles';
 import { pendingInputTone } from '@/lib/ui/officeTemplates';
+import { filterLine } from '@/lib/ui/drillFilter';
 
 const TONE: Record<string, Tone> = { OPEN: 'amber', ANSWERED: 'blue', ACCEPTED: 'green', RETURNED: 'red' };
 
@@ -56,7 +57,7 @@ export async function PendingInputsPage({ role, status, mine, msg, err }: { role
           <a href="/home/pending-inputs" className={btnOutline}>
             ← Back
           </a>
-          <span className="text-slate-500">Pending inputs › {st === 'OVERDUE' ? 'Overdue' : PI_STATUS_LABEL[st as PiStatus]}</span>
+          <b className="text-slate-800">{filterLine({ tile: st === 'OVERDUE' ? 'Overdue' : PI_STATUS_LABEL[st as PiStatus], n: byStatus.length, noun: ['line', 'lines'], filter: st === 'OVERDUE' ? 'open lines past their due date' : 'pending inputs with this status' })}</b>
         </div>
       )}
       <div className="flex flex-wrap items-center gap-2 text-xs">

@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { can } from '@/lib/auth/permissions';
 import { pageRequires } from '@/lib/useCanEdit';
 import { shortPayView } from '@/modules/accounts/server/detail';
+import { FilterHead } from '@/components/hub/FilterHead';
 import { AForm, AccountsHeader, Badge, F, Hidden, Kpi, Section, Submit, Tbl, Td, readSP, rs, type SP } from '@/modules/accounts/ui/kit';
 
 export const metadata = { title: 'Short Payments & Deductions · Accounts' };
@@ -13,10 +14,24 @@ const TONE = { PAID_FULL: 'green', EXPLAINED: 'green', UNEXPLAINED: 'red', OVER_
 /** Receivables detail (Puja 01-12-2026): short-payment split (TDS, GST-TDS, retention, LD, debit notes) + collections due in 7 days. */
 export default async function Page({ searchParams }: { searchParams: SP }) {
   const role = await pageRequires('billing.view');
-  const { msg } = await readSP(searchParams);
+  const { msg, get } = await readSP(searchParams);
   const edit = can(role, 'accounts.edit');
   const v = await shortPayView();
   const unexplained = v.rows.filter((r) => r.result.status === 'UNEXPLAINED');
+  // Tile filters (Puja 06-12-2026 tile rule): all / not explained / one part (TDS, retention …) of the short payments.
+  const f = get('f');
+  const part = f?.startsWith('part:') ? f.slice(5) : null;
+  const rows = f === 'unexplained' ? unexplained : part ? v.rows.filter((r) => r.result.parts.some((p) => p.label === part && p.amount !== 0)) : v.rows;
+  const partSum = part ? rows.reduce((a, r) => a + r.result.parts.filter((p) => p.label === part).reduce((x, p) => x + p.amount, 0), 0) : 0;
+  const head =
+    f === 'all'
+      ? { tile: 'Bills with short payment', figure: null, tileN: v.rows.length as number | null, check: null as null | { tile: number; list: number; tol: number } }
+      : f === 'unexplained'
+        ? { tile: 'Not explained', figure: `Rs ${rs(v.totals.unexplained)}`, tileN: unexplained.length, check: null }
+        : part
+          ? { tile: part, figure: `Rs ${rs(partSum)}`, tileN: null, check: { tile: v.totals.byPart[part] ?? 0, list: partSum, tol: 1 } }
+          : null;
+  const tileHref = (x: string) => `${BACK}?f=${encodeURIComponent(x)}#split`;
   return (
     <div className="flex flex-col gap-4">
       <AccountsHeader tally
@@ -27,10 +42,10 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
       />
       {!v.loaded && <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800">Tally T10 (receivables) not loaded – short payments show once it is.</div>}
       <div className="grid grid-cols-2 gap-2 md:grid-cols-5">
-        <Kpi label="Bills with short payment" value={v.rows.length} />
-        <Kpi label="Not explained" value={unexplained.length} sub={`Rs ${rs(v.totals.unexplained)}`} tone={unexplained.length ? 'red' : 'green'} />
+        <Kpi label="Bills with short payment" value={v.rows.length} href={tileHref('all')} />
+        <Kpi label="Not explained" value={unexplained.length} sub={`Rs ${rs(v.totals.unexplained)}`} tone={unexplained.length ? 'red' : 'green'} href={tileHref('unexplained')} />
         {Object.entries(v.totals.byPart).slice(0, 3).map(([k, a]) => (
-          <Kpi key={k} label={k} value={`Rs ${rs(a)}`} />
+          <Kpi key={k} label={k} value={`Rs ${rs(a)}`} href={tileHref(`part:${k}`)} />
         ))}
       </div>
 
@@ -52,9 +67,22 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
         </p>
       </Section>
 
+      {head && (
+        <FilterHead
+          id="split"
+          back={BACK}
+          tile={head.tile}
+          figure={head.figure}
+          n={rows.length}
+          noun={['bill', 'bills']}
+          filter={f === 'unexplained' ? 'short payment not split into known deductions' : part ? `bills with a ${part} deduction` : 'bill − received ≠ 0'}
+          check={head.check ?? { tile: head.tileN, list: rows.length }}
+          why0={`no short payment in this group (Tally T10 as on ${v.asOn ?? '–'}).`}
+        />
+      )}
       <Section title={`Short-payment split (Tally T10 as on ${v.asOn ?? '–'})`}>
-        <Tbl head={['Client', 'Bill', 'PO', 'Bill amt', 'Received', 'Short', 'TDS', 'GST-TDS', 'Retention', 'LD', 'Debit notes', 'Other', 'Unexplained', 'Status', '']} empty={v.rows.length ? false : 'No short payment.'}>
-          {v.rows.map((r) => (
+        <Tbl head={['Client', 'Bill', 'PO', 'Bill amt', 'Received', 'Short', 'TDS', 'GST-TDS', 'Retention', 'LD', 'Debit notes', 'Other', 'Unexplained', 'Status', '']} empty={rows.length ? false : 'No short payment.'}>
+          {rows.map((r) => (
             <tr key={r.key} className={r.result.status === 'UNEXPLAINED' ? 'bg-rose-50' : ''}>
               <Td><div className="max-w-[10rem] truncate">{r.party}</div></Td>
               <Td>{r.billRef}</Td>

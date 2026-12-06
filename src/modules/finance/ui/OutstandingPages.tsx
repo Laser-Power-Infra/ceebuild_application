@@ -5,16 +5,20 @@ import Link from 'next/link';
 import { Kpi } from '@/components/ServerTable';
 import { payablesAction, receivablesAction } from '@/app/actions/finance';
 import { AGE_BUCKETS } from '@/lib/finance/ageing';
+import { drillHref } from '@/lib/ui/drill';
 import { Card } from '@/modules/rm/ui/parts';
 import type { AgeingView, PayableRow, PayablesSummary, ReceivablesSummary } from '../types';
 import { FinanceHeader, Missing, Table, rs } from './parts';
 
-function Ageing({ a }: { a: AgeingView }) {
+/** Ageing tiles; each opens exactly its bills (/drill/outstanding, same T10 / T11 rows as the summary). */
+function Ageing({ a, side }: { a: AgeingView; side: 'rec' | 'pay' }) {
+  const from = side === 'pay' ? '/finance/payables' : '/finance/receivables';
+  const h = (f: string) => drillHref('outstanding', from, { side, f });
   return (
     <div className="flex flex-wrap gap-3">
-      <Kpi label="Total" value={rs(a.total)} />
-      <Kpi label="Overdue" value={rs(a.overdue)} tone={a.overdue > 0 ? 'red' : undefined} />
-      {AGE_BUCKETS.map((b) => <Kpi key={b} label={`${b} days`} value={rs(a.buckets[b])} tone={b === '>90' && a.buckets[b] > 0 ? 'red' : undefined} />)}
+      <Kpi label="Total" value={rs(a.total)} href={h('total')} />
+      <Kpi label="Overdue" value={rs(a.overdue)} tone={a.overdue > 0 ? 'red' : undefined} href={h('overdue')} />
+      {AGE_BUCKETS.map((b) => <Kpi key={b} label={`${b} days`} value={rs(a.buckets[b])} tone={b === '>90' && a.buckets[b] > 0 ? 'red' : undefined} href={h(b)} />)}
     </div>
   );
 }
@@ -37,7 +41,7 @@ export function ReceivablesPage({ tallyLine }: { tallyLine?: React.ReactNode } =
   return (
     <div className="flex flex-col gap-4">
       {header}
-      <Ageing a={d.ageing} />
+      <Ageing a={d.ageing} side="rec" />
       <Card title="Client-wise">
         <Table head={['Client', 'Outstanding', 'Overdue', 'Retention held', 'Bills']}>
           {d.byClient.map((c) => (
@@ -118,7 +122,7 @@ export function PayablesPage({ tallyLine }: { tallyLine?: React.ReactNode } = {}
   return (
     <div className="flex flex-col gap-4">
       {header}
-      <Ageing a={d.ageing} />
+      <Ageing a={d.ageing} side="pay" />
       <Card title={`Due in the next 7 days (${d.next7.length}, Rs ${rs(d.next7.reduce((a, r) => a + r.amount, 0))})`}>
         {d.next7.length ? <PayTable rows={d.next7} /> : <p className="text-sm text-slate-600">Nothing due in the next 7 days.</p>}
       </Card>

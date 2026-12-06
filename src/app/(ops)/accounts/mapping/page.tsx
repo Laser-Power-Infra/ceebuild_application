@@ -3,6 +3,7 @@ import { can } from '@/lib/auth/permissions';
 import { pageRequires } from '@/lib/useCanEdit';
 import { OPENING_HEAD_LABEL } from '@/lib/accounts/orderMapping';
 import { openingCostView, voucherTagView } from '@/modules/accounts/server/mapping';
+import { FilterHead } from '@/components/hub/FilterHead';
 import { AForm, AccountsHeader, Add, Badge, F, Hidden, Kpi, Section, Submit, Tbl, Td, readSP, rs, type SP } from '@/modules/accounts/ui/kit';
 
 export const metadata = { title: 'Order Cost Mapping · Accounts' };
@@ -20,6 +21,19 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
   const state = get('state') ?? null;
   const table = get('table') ?? null;
   const [oc, tags] = await Promise.all([openingCostView(), voucherTagView({ state, table })]);
+  // Tile filters (Puja 06-12-2026 tile rule): oc = which opening-cost rows the tile counts; state=NOT_TAGGED = suggested + unmapped.
+  const ocF = get('oc');
+  const ocRows = ocF === 'frozen' ? oc.rows.filter((r) => r.frozenTotal !== null) : ocF === 'cc' ? oc.rows.filter((r) => !r.costCentre?.createdOn) : oc.rows;
+  const ocHead =
+    ocF === 'all'
+      ? { tile: 'Open orders', figure: null, tileN: oc.rows.length, filter: 'open orders with their opening cost' }
+      : ocF === 'cost'
+        ? { tile: `Opening cost (app, as on ${oc.asOn})`, figure: `Rs ${rs(oc.totals.calc)}`, tileN: oc.rows.length, filter: 'sum of the opening cost column' }
+        : ocF === 'frozen'
+          ? { tile: 'Orders frozen', figure: null, tileN: oc.totals.frozenOrders, filter: 'opening cost frozen' }
+          : ocF === 'cc'
+            ? { tile: 'Cost centres not created in Tally', figure: null, tileN: oc.totals.ccPending, filter: 'no "created in Tally" date' }
+            : null;
   const q = (k: string, v: string | null) => {
     const p = new URLSearchParams();
     if (k !== 'state' && state) p.set('state', state);
@@ -37,11 +51,11 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
         msg={msg}
       />
       <div className="grid grid-cols-2 gap-2 md:grid-cols-5">
-        <Kpi label="Open orders" value={oc.rows.length} />
-        <Kpi label={`Opening cost (app, as on ${oc.asOn})`} value={`Rs ${rs(oc.totals.calc)}`} />
-        <Kpi label="Orders frozen" value={`${oc.totals.frozenOrders} / ${oc.rows.length}`} tone={oc.totals.frozenOrders < oc.rows.length ? 'amber' : 'green'} />
-        <Kpi label="Cost centres not created in Tally" value={oc.totals.ccPending} tone={oc.totals.ccPending ? 'amber' : 'green'} />
-        <Kpi label={`Vouchers from ${tags.tagFrom} not tagged`} value={tags.counts.SUGGESTED + tags.counts.UNMAPPED} sub={`${tags.counts.UNMAPPED} without suggestion`} tone={tags.counts.UNMAPPED ? 'red' : undefined} />
+        <Kpi label="Open orders" value={oc.rows.length} href={`${BACK}?oc=all#opening`} />
+        <Kpi label={`Opening cost (app, as on ${oc.asOn})`} value={`Rs ${rs(oc.totals.calc)}`} href={`${BACK}?oc=cost#opening`} />
+        <Kpi label="Orders frozen" value={`${oc.totals.frozenOrders} / ${oc.rows.length}`} tone={oc.totals.frozenOrders < oc.rows.length ? 'amber' : 'green'} href={`${BACK}?oc=frozen#opening`} />
+        <Kpi label="Cost centres not created in Tally" value={oc.totals.ccPending} tone={oc.totals.ccPending ? 'amber' : 'green'} href={`${BACK}?oc=cc#opening`} />
+        <Kpi label={`Vouchers from ${tags.tagFrom} not tagged`} value={tags.counts.SUGGESTED + tags.counts.UNMAPPED} sub={`${tags.counts.UNMAPPED} without suggestion`} tone={tags.counts.UNMAPPED ? 'red' : undefined} href={`${BACK}?state=NOT_TAGGED#tags`} />
       </div>
 
       <Section
@@ -60,8 +74,13 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
         }
       >
         <p className="mb-2 text-[11px] text-slate-500">“Freeze” stores the computed heads per order (re-freezing updates them; manual lines stay). Whether the opening cost is also posted as a Tally journal is pending Puja’s decision – the app figure is used either way.</p>
+        {ocHead && (
+          <div className="mb-2">
+            <FilterHead back={BACK} tile={ocHead.tile} figure={ocHead.figure} n={ocRows.length} noun={['order', 'orders']} filter={ocHead.filter} check={{ tile: ocHead.tileN, list: ocRows.length }} why0="no open order in this group." />
+          </div>
+        )}
         <Tbl head={['PO', 'Client', 'Opening cost (app)', 'By head', 'Frozen', 'Cost centre', '']}>
-          {oc.rows.map((r) => (
+          {ocRows.map((r) => (
             <tr key={r.orderId} className={r.changed ? 'bg-amber-50' : ''}>
               <Td>
                 <Link href={`/orders/${r.orderId}?tab=financial`} className="font-semibold text-blue-700">{r.po}</Link>
@@ -129,6 +148,19 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
 
       <Section id="tags" title={`Vouchers from ${tags.tagFrom} → orders (${tags.total})`}>
         {!tags.loaded && <p className="mb-2 text-xs text-slate-500">No Tally voucher (T01 / T05 / T06 / T09) from {tags.tagFrom} loaded yet.</p>}
+        {state === 'NOT_TAGGED' && (
+          <div className="mb-2">
+            <FilterHead
+              back={`${BACK}#tags`}
+              tile={`Vouchers from ${tags.tagFrom} not tagged`}
+              n={tags.listed}
+              noun={['voucher', 'vouchers']}
+              filter={`suggested + unmapped${table ? ` · ${table.replace('tl_', '')} only` : ''}${tags.more ? ' · first 300 shown' : ''}`}
+              check={table ? null : { tile: tags.counts.SUGGESTED + tags.counts.UNMAPPED, list: tags.listed }}
+              why0="every voucher from the tag date is tagged to an order."
+            />
+          </div>
+        )}
         <nav className="mb-2 flex flex-wrap gap-1 text-xs">
           {(['TAGGED', 'SUGGESTED', 'UNMAPPED'] as const).map((s) => (
             <Link key={s} href={q('state', state === s ? null : s)} className={`rounded-full border px-2 py-0.5 ${state === s ? 'border-blue-600 bg-blue-50 font-semibold' : 'border-slate-200'}`}>
