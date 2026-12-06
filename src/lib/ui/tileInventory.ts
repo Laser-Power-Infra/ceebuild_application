@@ -167,6 +167,10 @@ export const TILE_INVENTORY: TileEntry[] = [
     ['Bills', '?s=ALL#bills', 'filter'],
     ['Linked / Auto-linked / Pending fix / No order', '?s=…#bills', 'filter'],
   ]),
+  ...T('/accounts/dn-orders', 'Tally delivery notes → orders', 'src/app/(ops)/accounts/dn-orders/page.tsx', [
+    ['Not in the app / kg differs from the app', '?s=NOT_IN_APP|KG_DIFF#notes', 'filter'],
+    ['Linked / Auto-linked / Pending fix / No order', '?s=…#notes', 'filter'],
+  ]),
   ...T('/accounts/sales-map', 'Tally sales ↔ orders', 'src/app/(ops)/accounts/sales-map/page.tsx', [['Mapped / Auto-linked / Pending fix / No order / Orders pending but billed', '?s=…#vouchers', 'filter']]),
   ...T('/accounts/party-map', 'Party map', 'src/app/(ops)/accounts/party-map/page.tsx', [['Map status tiles', '?status=…#names', 'filter']]),
   ...T('/accounts/lc-bg', 'LC / BG', 'src/app/(ops)/accounts/lc-bg/page.tsx', [

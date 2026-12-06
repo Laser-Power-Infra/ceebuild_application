@@ -17,6 +17,7 @@ import { adjustAdvance, createIntimation, deleteMsmeVendor, holdBill, releaseHol
 import { runJwLegacyMatch, saveBillMatchAction } from '@/modules/accounts/server/billMatch';
 import { runJwOrderAutoLink } from '@/modules/accounts/server/jwOrders';
 import { runUnbilledAutoLink } from '@/modules/dispatch/server/unbilled';
+import { runDnOrderAutoLink } from '@/modules/dispatch/server/dnOrders';
 import { runReceiptAutoLink } from '@/modules/finance/server/receiptMap';
 import { uploadPartyStatement } from '@/modules/accounts/server/accountChecks';
 import { markGap, unmarkGap } from '@/modules/accounts/server/gapRegister';
@@ -83,6 +84,7 @@ const OPS: Record<string, Op> = {
     run: (f, u) => createOrderFromTally({ guid: f.req('key', 'Voucher', 200), poNumber: f.req('po', 'PO no.', 100), poDate: f.req('poDate', 'PO date', 10), docketId: f.id('docket', 'Docket'), state: f.req('state', 'State', 60) }, u),
   },
   'jwo.run': { cap: 'accounts.edit', run: async (_f, u) => { const r = await runJwOrderAutoLink(u); return `Auto-link run – ${r.linked} bill(s) linked by the rules, ${r.unclear} unclear (Fix), ${r.none} with no order found${r.refNotInApp ? `, ${r.refNotInApp} with a Tally ref not in the app` : ''}`; } },
+  'dno.run': { cap: ['accounts.edit', 'billing.edit'], run: async (_f, u) => { const r = await runDnOrderAutoLink(u); return `Delivery notes run – ${r.linked} linked to their order by the rules, ${r.unclear} unclear (Fix), ${r.none} with no order found, ${r.kgDiff} with a kg difference against the app dispatch (shown)`; } },
   'unbilled.run': { cap: 'accounts.edit', run: async (_f, u) => { const r = await runUnbilledAutoLink(u); return `Unbilled dispatch check run – ${r.linked} lot(s) linked to a bill / return by the rules; ${r.open} still unbilled (${r.red} over the wait days).`; } },
   'rcpt.run': {
     cap: 'accounts.edit',
@@ -92,7 +94,7 @@ const OPS: Record<string, Op> = {
       return `Auto-link run – ${r.linked} receipt(s) linked by the rules, ${r.onAccount} advance / on account, ${r.other} not customer receipts, ${r.unclear} unclear (Fix), ${r.none} with no order found`;
     },
   },
-  'smap.run': { cap: 'accounts.edit', run: async (_f, u) => { const r = await runSalesOrderAutoLink(u); return `${r.linked} linked by the rules, ${r.ai} by AI (in Puja's review), ${r.noOrder} scrap = no order`; } },
+  'smap.run': { cap: 'accounts.edit', run: async (_f, u) => { const r = await runSalesOrderAutoLink(u); return `${r.linked} linked by the rules, ${r.ai} by AI (in Puja's review), ${r.noOrder} scrap = no order${r.restored ? `, ${r.restored} lost link(s) put back` : ''}${r.saved ? `, ${r.saved} PO / invoice match(es) saved` : ''}`; } },
   'map.adjust': { cap: 'accounts.approve', run: saveOpeningAdjustment },
   'map.deleteLine': { cap: 'accounts.approve', run: deleteOpeningLine },
   'map.costCentre': { cap: 'accounts.edit', run: saveCostCentre },

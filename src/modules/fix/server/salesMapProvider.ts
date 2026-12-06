@@ -56,13 +56,15 @@ async function load(rowKey: string): Promise<FixModel | null> {
     ],
     suggestions: cands.map((c, n) => {
       const x = d.orderById.get(c.orderId);
-      const ok = AUTO_RULES.includes(c.rule) && !!x && !!r.party && x.parties.some((p) => sameParty(p, r.party));
+      const sameP = !!x && !!r.party && x.parties.some((p) => sameParty(p, r.party));
+      // Same-party, same-state orders (fix list 7) follow the rules once Billing picks one.
+      const ok = (AUTO_RULES.includes(c.rule) || c.rule === 'PARTY_ITEM') && sameP;
       return {
         choice: `o:${c.orderId}`,
         title: x ? `${label(x)}${bal.get(c.orderId) ? ` · balance ${kgTxt(bal.get(c.orderId)!)}` : ''}` : `Order #${c.orderId}`,
         detail: `${ai && n === 0 ? `AI: ${ai.why} · ` : ''}${SM_RULE_LABEL[c.rule]} – ${c.why}${x?.items.length ? ` · items: ${x.items.slice(0, 3).join(', ')}` : ''} · score ${Math.round(c.score * 100)}`,
-        ruleOk: ok || (!!x && !!r.party && x.parties.some((p) => sameParty(p, r.party))),
-        ruleNote: ok ? null : 'The party of the order differs from the Tally party – Admin confirms',
+        ruleOk: ok || sameP,
+        ruleNote: ok || sameP ? null : 'The party of the order differs from the Tally party – Admin confirms',
         score: c.score,
       };
     }),

@@ -35,7 +35,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
       />
       {d.migrationMissing && (
         <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-          Links cannot be saved yet: migration 20261210150000_enquiry_auto_lost_receipts is not applied (Admin › Maintenance). The rules&apos; results below are a preview.
+          Migration 20261210150000_enquiry_auto_lost_receipts is not applied yet (Admin › Maintenance): receipts that find their order are still linked as app collections, but the advance / not-a-customer marks are only shown, not stored.
         </p>
       )}
       <div className="grid grid-cols-2 gap-2 md:grid-cols-6">
@@ -56,7 +56,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                 {ST_LABEL[x]}
               </Link>
             ))}
-            <AForm op="rcpt.run" back={back} canEdit={edit && !d.migrationMissing} className="flex">
+            <AForm op="rcpt.run" back={back} canEdit={edit} className="flex">
               <Submit>Run auto-link now</Submit>
             </AForm>
           </div>

@@ -51,7 +51,11 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   // Puja 06-12-2026: every material OUT against a Tally invoice / return; rule matches recorded, the rest on the list.
   'unbilled-dispatch': async () => {
     const { N8N_USER } = await import('@/lib/n8n');
-    return (await import('@/modules/dispatch/server/unbilled')).runUnbilledAutoLink({ ...N8N_USER, username: 'scheduler', name: BY });
+    const u = { ...N8N_USER, username: 'scheduler', name: BY };
+    const unbilled = await (await import('@/modules/dispatch/server/unbilled')).runUnbilledAutoLink(u);
+    // Fix list 9 (Puja 06-12-2026): Tally delivery notes -> orders (one order by the rules = linked, rest on Fix).
+    const deliveryNotes = await (await import('@/modules/dispatch/server/dnOrders')).runDnOrderAutoLink(u).catch((e) => ({ error: String(e) }));
+    return { ...unbilled, deliveryNotes };
   },
   // Steel rate logic (Puja 06-12-2026): stale firm rate per family -> one enquiry, one mail per regular supplier, queued
   // for n8n (Laser mailbox) only when RM_ENQUIRY_AUTOSEND is on and the template is approved; else DRAFT.

@@ -69,6 +69,29 @@ test('kg far off = nearest hints only (never linked); no qty and no ref = NONE',
   assert.equal(matchJwBill(bill({ kg: null }), [], [], opts()).state, 'NONE');
 });
 
+test('fix list 8: "–" is no ref; sales of an order that sent material to the galvaniser first; no qty = hints only', async () => {
+  const { jwHasRef } = await import('../src/lib/accounts/jwOrderMatch');
+  assert.equal(jwHasRef('–'), false);
+  assert.equal(jwHasRef('NA'), false);
+  assert.equal(jwHasRef('PO-1'), true);
+  // "–" in Tally: the challan rule applies.
+  assert.equal(matchJwBill(bill({ orderRef: '–', refs: ['45'] }), [mv({ challanNo: '45', orderIds: [3] })], [], opts()).orderId, 3);
+  // Two orders sold a similar kg after the bill; only order 4 sent material to this galvaniser before it -> order 4.
+  const sales: JwSale[] = [
+    { orderId: 4, date: '2026-06-20', kg: 1000, items: ['MS Angle'] },
+    { orderId: 5, date: '2026-06-21', kg: 1000, items: ['MS Angle'] },
+  ];
+  const r = matchJwBill(bill({ items: ['Angle'] }), [mv({ orderIds: [4], kg: 300 })], sales, opts());
+  assert.equal(r.state, 'LINK');
+  assert.equal(r.rule, 'SALES');
+  assert.equal(r.orderId, 4);
+  // No qty in the Tally bill: the orders that sent material are listed, never linked.
+  const h = matchJwBill(bill({ kg: null }), [mv({ orderIds: [8], kg: 980 })], [], opts());
+  assert.equal(h.state, 'UNCLEAR');
+  assert.equal(h.orderId, null);
+  assert.deepEqual(h.candidates.map((c) => c.orderId), [8]);
+});
+
 test('item fit ignores process words', () => {
   assert.equal(itemFit(['Galvanising charges'], ['anything']), 1);
   assert.equal(itemFit(['Angle'], ['MS ANGLE 65X65']), 1);

@@ -48,6 +48,11 @@ export async function POST(req: Request) {
         const { runSalesOrderAutoLink } = await import('@/modules/finance/server/salesOrderMap');
         await runSalesOrderAutoLink(N8N_USER).catch((e) => console.error('[n8n tally-import] sales map', e));
       }
+      // Receipts -> orders = app collections (fix list 10), after the sales map so new invoice links are used.
+      if (list.some((r) => ['T01', 'T09'].includes(String(r?.report ?? '').toUpperCase()))) {
+        const { runReceiptAutoLink } = await import('@/modules/finance/server/receiptMap');
+        await runReceiptAutoLink(N8N_USER).catch((e) => console.error('[n8n tally-import] receipts map', e));
+      }
     }
     return Response.json(Array.isArray(body?.reports) ? { results } : results[0], { status: failed === results.length ? 400 : 200 });
   } catch (e) {

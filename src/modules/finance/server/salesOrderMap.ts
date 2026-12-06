@@ -34,6 +34,7 @@ import { reconSettings } from './reconcile';
 import { matchContext, tallyHref } from './tally';
 import { sameParty } from '@/lib/stores/tallyIncoming';
 import { HISTORY_DOCKET_LABEL } from '@/lib/finance/tallyHistory';
+import { SALES_LINK_FIELDS, linkedByHand, linksToRestore } from '@/lib/finance/salesLinkRestore';
 
 // Tally sales <-> app order mapping (Puja 06-12-2026).
 //   * Every Tally sales voucher (T01, from 01-04-2025) is MAPPED (a link made by hand, or the finance module's own
@@ -51,6 +52,8 @@ export const smapRowKey = (guid: string) => `sm:${guid}`;
 const ymd = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : null);
 const AUTO_PREFIX = 'Auto – ';
 const AI_PREFIX = 'AI – ';
+/** Finance-module match (order ref = PO no. / voucher no. = app invoice) saved as a link, shown as Mapped. */
+const RULE_PREFIX = 'Rule – ';
 /** Approval queue source of "ref saved on the wrong order" flags. */
 const ALIAS_FLAG_SOURCE = 'salesref';
 
@@ -80,6 +83,8 @@ export interface SmRow {
   noOrder: { reason: string; remark: string | null; by: string | null } | null;
   /** Rules' result (for pending rows: what the next run does / what the Fix screen offers). */
   match: SmResult;
+  /** Stored link (tl_order_links): made by a person (HAND) or by the rules / AI (RULE); undefined = not stored. */
+  stored?: 'HAND' | 'RULE';
 }
 
 export interface OrderLite {
@@ -192,7 +197,8 @@ export async function salesMapDataFresh() {
       const auto = ls.every((l) => (l.linkedByName ?? '').startsWith(AUTO_PREFIX) || (l.linkedByName ?? '').startsWith(AI_PREFIX));
       const ai = ls.some((l) => (l.linkedByName ?? '').startsWith(AI_PREFIX));
       const orderIds = [...new Set(ls.map((l) => l.orderId))];
-      rows.push({ ...base, state: auto ? 'AUTO' : 'MAPPED', orderId: orderIds[0], how: auto ? by : `Linked by ${by || 'hand'}${orderIds.length > 1 ? ` (split over ${orderIds.length} orders)` : ''}`, ai, noOrder: null, match: none });
+      const hand = ls.some((l) => linkedByHand(l.linkedByName));
+      rows.push({ ...base, state: auto ? 'AUTO' : 'MAPPED', orderId: orderIds[0], how: auto || by.startsWith(RULE_PREFIX) ? by : `Linked by ${by || 'hand'}${orderIds.length > 1 ? ` (split over ${orderIds.length} orders)` : ''}`, ai, noOrder: null, match: none, stored: hand ? 'HAND' : 'RULE' });
       continue;
     }
     const no = noBy.get(guid);
@@ -302,7 +308,8 @@ async function linkVoucherParts(r: SmRow, parts: { orderId: number; share: numbe
 
 /**
  * Maintenance job TALLY_HISTORY (Puja 06-12-2026): link vouchers to orders by their Tally order ref (one fresh load,
- * the ref saved as alias). A voucher linked elsewhere is moved (the old link is in edit_logs).
+ * the ref saved as alias). A voucher linked elsewhere by the rules / AI is moved (the old link is in edit_logs); a
+ * voucher linked by a person or marked "no order" is never moved (fix list 6).
  */
 export async function linkVouchersByRef(pairs: { guid: string; orderId: number }[], by: string, user: AuthUser): Promise<number> {
   if (!pairs.length) return 0;
@@ -311,6 +318,8 @@ export async function linkVouchersByRef(pairs: { guid: string; orderId: number }
   for (const p of pairs) {
     const r = d.rows.find((x) => x.key === p.guid);
     if (!r) continue;
+    // A link made by a person is never moved by a job (Puja 06-12-2026, fix list 6) – it stays, Billing changes it on Fix.
+    if (r.stored === 'HAND' || r.state === 'NO_ORDER' || (r.orderId === p.orderId && r.stored)) continue;
     await linkVoucher(r, p.orderId, by, user, true, d);
     n++;
   }
@@ -377,7 +386,9 @@ Pick the ONE order id this invoice belongs to, or null when you cannot tell. Giv
  */
 export async function runSalesOrderAutoLink(user: AuthUser, opts: { ai?: boolean } = {}) {
   const { saveFix } = await import('@/modules/fix/server/records');
-  const data = await salesMapData();
+  // Saved links first: a link lost without an Undo is put back (fix list 6); the rules then touch only open vouchers.
+  const restored = await restoreLostSalesLinks(user);
+  const data = restored ? await salesMapDataFresh() : await salesMapData();
   const acc = await accSettings();
   const aiMax = opts.ai === false ? 0 : Math.max(0, sNum(acc, 'SALES_MAP_AI_MAX', 20) ?? 0);
   const tables = await needTables();
@@ -385,7 +396,15 @@ export async function runSalesOrderAutoLink(user: AuthUser, opts: { ai?: boolean
   let noOrder = 0;
   let ai = 0;
   let flagged = 0;
+  let saved = 0;
   for (const r of data.rows) {
+    // The finance module's own match (order ref = PO no. / voucher no. = app invoice) is saved as a link, so a later
+    // rule change can never take it away again (fix list 6).
+    if (r.state === 'MAPPED' && !r.stored && r.orderId) {
+      await linkVoucher(r, r.orderId, `${RULE_PREFIX}${r.how}`, user, false, data);
+      saved++;
+      continue;
+    }
     if (r.state !== 'PENDING') continue;
     const m = r.match;
     // Ref saved on the wrong order: flagged once for Admin (Approvals); not followed until an Admin approves it.
@@ -419,15 +438,73 @@ export async function runSalesOrderAutoLink(user: AuthUser, opts: { ai?: boolean
       await markNoOrder(r, 'SCRAP', 'auto – scrap item', user);
       await saveFix({ listKey: SMAP_LIST, rowKey: smapRowKey(r.key), action: 'NOT_APPLICABLE', ruleOk: true, ruleNote: 'Scrap sale – no order', targetLabel: 'No order – scrap', owner: 'Billing' }, user);
       noOrder++;
-    } else if (m.kind === 'SUGGEST' && ai < aiMax && m.candidates.length >= 2 && !m.createRef && m.candidates[0].rule !== 'REF_SIBLING') {
-      const p = await aiPick(r, data.orderById);
+    } else if (m.kind === 'SUGGEST' && ai < aiMax && !m.createRef && m.candidates[0].rule !== 'REF_SIBLING' && m.candidates.filter((c) => c.rule !== 'PARTY_ITEM').length >= 2) {
+      // AI auto-links only among the rules' candidates; same-party-only candidates (fix list 7) wait for Billing.
+      const p = await aiPick({ ...r, match: { ...m, candidates: m.candidates.filter((c) => c.rule !== 'PARTY_ITEM') } }, data.orderById);
       if (!p) continue;
       const o = await linkVoucher(r, p.orderId, `${AI_PREFIX}${p.why}`.slice(0, 200), user, true, data);
       await saveFix({ listKey: SMAP_LIST, rowKey: smapRowKey(r.key), action: 'LINK', ruleOk: true, ruleNote: p.why, targetRef: String(p.orderId), targetLabel: `PO ${o.po}`, owner: 'Billing', ai: true }, user);
       ai++;
     }
   }
-  return { linked, noOrder, ai, flagged };
+  return { linked, noOrder, ai, flagged, restored, saved };
+}
+
+/**
+ * Fix list 6 (Puja 06-12-2026): a saved / confirmed link (by hand, Fix, Link best, split, FIFO, rules or AI) is never
+ * undone by a rule change or a re-run. Vouchers whose last edit_logs event is a link but which have no tl_order_links
+ * row now (and no "no order" mark) get that link back – same orders, shares and "linked by". Idempotent: a restored
+ * voucher has its link again; an Undo is the last event and is never reversed. Logged in edit_logs.
+ */
+export async function restoreLostSalesLinks(user: AuthUser): Promise<number> {
+  const [d, logs] = await Promise.all([
+    salesMapDataFresh(),
+    prisma.editLog
+      .findMany({ where: { tableName: 'tl_order_links', fieldName: { in: [...SALES_LINK_FIELDS] } }, select: { id: true, recordId: true, fieldName: true, newValue: true, userName: true }, orderBy: { id: 'asc' } })
+      .catch(() => []),
+  ]);
+  if (!logs.length) return 0;
+  const storedKeys = new Set(d.rows.filter((r) => r.stored).map((r) => r.key));
+  const poId = new Map<string, number>();
+  for (const o of d.orders) if (!poId.has(normRef(o.po))) poId.set(normRef(o.po), o.id);
+  const todo = linksToRestore(
+    logs,
+    d.rows.map((r) => ({ key: r.key, ids: r.ids, linked: storedKeys.has(r.key), noOrder: r.state === 'NO_ORDER' })),
+    (id) => d.orderById.has(id),
+    (po) => poId.get(normRef(po)) ?? null,
+  );
+  let n = 0;
+  for (const t of todo) {
+    const r = d.rows.find((x) => x.key === t.key)!;
+    // Re-check just before writing: a link made meanwhile is never replaced.
+    const now = await prisma.tlOrderLink.count({ where: { tlTable: 'tl_sales', tlRowId: { in: r.ids.map((x) => BigInt(x)) } } });
+    if (now) continue;
+    await prisma.tlOrderLink.createMany({
+      data: t.rowIds.flatMap((id) => t.parts.map((p) => ({ tlTable: 'tl_sales', tlRowId: BigInt(id), orderId: p.orderId, share: p.share, linkedByName: t.by.slice(0, 200) }))),
+      skipDuplicates: true,
+    });
+    const o = d.orderById.get(t.parts[0].orderId);
+    await prisma.editLog.create({
+      data: {
+        tableName: 'tl_order_links',
+        recordId: Number(r.ids[0]),
+        fieldName: 'tl_sales.order',
+        oldValue: null,
+        newValue: JSON.stringify({
+          voucher: r.voucherNo,
+          date: r.date,
+          orderId: t.parts[0].orderId,
+          po: o?.po,
+          split: t.parts.length > 1 ? t.parts.map((p) => ({ po: d.orderById.get(p.orderId)?.po, share: p.share })) : undefined,
+          by: t.by,
+          restored: `link lost without an Undo – put back from edit_logs #${t.logId}`,
+        }),
+        ...auditUser(user),
+      },
+    });
+    n++;
+  }
+  return n;
 }
 
 // ------------------------------------------------------------------ used by the Fix provider
