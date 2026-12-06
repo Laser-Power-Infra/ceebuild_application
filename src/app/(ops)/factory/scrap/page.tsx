@@ -7,6 +7,7 @@ import { addManualScrapForm, addScrapSaleForm, deleteScrapForm, generateScrapFor
 import { Back, btn, btnGrey, Card, field, kg, Msg } from '@/modules/stores/ui/kit';
 import { StatusPill, TemplateHeader, TemplateTable, TemplateTiles } from '@/components/ui/templateF';
 import { FACTORY_SCREENS } from '@/lib/ui/factoryScreens';
+import { CopiesCell } from '@/modules/registers/ui/CopyUpload';
 
 export const metadata = { title: 'Scrap · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -132,7 +133,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
             { key: 'rate', label: 'Rate (Rs/kg)', align: 'right', money: true },
             { key: 'challan', label: 'Challan' },
           ]}
-          rows={l.sales.map((s) => ({ id: s.id, values: { date: ymd(s.saleDate), buyer: s.buyer, kg: Number(s.kg), rate: money && s.rate !== null ? Number(s.rate) : null, challan: s.challanNo ?? '' } }))}
+          rows={l.sales.map((s) => ({ id: s.id, values: { date: ymd(s.saleDate), buyer: s.buyer, kg: Number(s.kg), rate: money && s.rate !== null ? Number(s.rate) : null, challan: s.challanNo ?? '' }, action: money ? <CopiesCell register="scrap" entryId={s.id} canAttach={edit} /> : undefined }))}
         />
       </Card>
       <Card title="Voice notes to Rakhi ma'am">

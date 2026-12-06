@@ -91,7 +91,7 @@ export async function copiesForAction(register: unknown, ids: unknown) {
   return read(async () => {
     const { isCopyRegister, copiesFor } = await import('@/modules/registers/server/dispatchDocs');
     if (!isCopyRegister(register)) throw new UserError('Unknown register.');
-    if (register === 'invoice' || register === 'dispatch') {
+    if (register === 'invoice' || register === 'dispatch' || register === 'tsale' || register === 'tscrap' || register === 'scrap') {
       if (!can(await currentRole(), 'billing.view')) return [];
     }
     return copiesFor(register, (Array.isArray(ids) ? ids : []).map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 500));

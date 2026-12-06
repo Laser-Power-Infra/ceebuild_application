@@ -71,7 +71,7 @@ export const steelReconView = cache(async (): Promise<SteelRecon> => {
     prisma.scrapSale.findMany({ where: { deletedAt: null, saleDate: range }, select: { id: true, saleDate: true, buyer: true, challanNo: true, kg: true } }).catch(() => []),
     prisma.tlScrapSales.findMany({ where: { voucherDate: range }, select: { id: true, voucherNo: true, voucherDate: true, partyName: true, qty: true, uom: true, weightKg: true } }).catch(() => []),
     reconSettings(),
-    prisma.accSetting.findUnique({ where: { key: 'STEEL_GAP_ESCALATE_PCT' } }).catch(() => null),
+    prisma.accSetting.findMany({ where: { key: { in: ['STEEL_GAP_ESCALATE_PCT', 'BILLING_DIFF_FLAG_PCT'] } } }).catch(() => []),
     partyResolver(),
   ]);
 
@@ -161,7 +161,12 @@ export const steelReconView = cache(async (): Promise<SteelRecon> => {
   }
   for (const t of tScrap) if (!t.used && t.kg > 0) scrap.push({ doc: `Tally scrap ${t.no || t.id}`, date: t.date, party: t.party, appKg: 0, tallyKg: t.kg, href: tallyHref('tl_scrap_sales', t.id), ref: `tsc:${t.id}` });
 
-  const escalatePct = setting?.numValue != null ? Number(setting.numValue) : 2;
+  const accNum = (k: string, dflt: number) => {
+    const v = setting.find((s) => s.key === k)?.numValue;
+    return v != null ? Number(v) : dflt;
+  };
+  const escalatePct = accNum('STEEL_GAP_ESCALATE_PCT', 2);
+  const billingFlagPct = accNum('BILLING_DIFF_FLAG_PCT', 5);
   const res = steelRecon({
     tally: { asOn, kg: tallyKg, lastDataDate: fresh?.to ?? null },
     factory: { kg: factoryKg, parts: factoryParts },
@@ -178,6 +183,7 @@ export const steelReconView = cache(async (): Promise<SteelRecon> => {
     matchDays: rs.poWaitDays,
     qtyTolPct: rs.qtyTolPct,
     escalatePct,
+    billingFlagPct,
     today: new Date().toISOString().slice(0, 10),
     closedKeys: new Set([...states].filter(([, s]) => s.state === 'CLOSED').map(([k]) => k)),
   });

@@ -10,6 +10,7 @@ import { reconSettings } from '@/modules/finance/server/reconcile';
 import { partyResolver } from '@/modules/accounts/server/partyMap';
 import { fixStates, saveFix } from './records';
 import { saveItemMap, sectionOptions, suggestSection } from './itemMap';
+import { copyTargetOf } from '@/lib/registers/copyTarget';
 import type { FixInput, FixProvider } from './types';
 
 // Fix screen for the steel stock gaps a–e (Puja 06-12-2026, Accounts > Tally entries & gaps / Management Review).
@@ -66,9 +67,11 @@ async function load(rowKey: string): Promise<FixModel | null> {
   const { rs, line, open, same, state } = await context(rowKey);
   if (!line) return null;
   const g = STEEL_GAP[line.kind];
+  const ct = copyTargetOf(line.ref);
   const base: FixModel = {
     listKey: 'steel',
     rowKey,
+    copies: ct ? [ct] : undefined,
     title: `${g.letter}. ${g.label}`,
     owner: line.owner,
     whatsWrong: line.note,

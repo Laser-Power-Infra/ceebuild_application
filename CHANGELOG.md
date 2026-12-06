@@ -2,6 +2,38 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## 2026-12-06 – Upload bill / challan / packing list copies against each sale bill, challan and packing list
+
+- Every sale bill, challan and packing list now has "+ attach", with a type choice. The copy is stored in S3, logged in `edit_logs`, and opens from the link.
+- Newly attachable:
+  - **Packing lists** (`/execution/packing`, next to PDF): signed packing list, weighment slip.
+  - **Factory scrap sales** (`/factory/scrap`, row end): scrap bill, scrap challan, weighment slip.
+  - **Tally sales and scrap bills** on the Tally steel gaps (d / e rows): bill copy, weighment slip, delivery challan, packing list.
+  - **Our invoices** (invoice register and steel gap rows): now also take a weighment slip, packing list or delivery challan, not only the invoice copy.
+- The Fix screen for a d / e row has a "Bill / challan copies" box to upload the bill while fixing the billing difference.
+- Copies on packing lists, Tally bills and scrap sales are stored only. There is no OCR, so no AI call.
+- Who can attach:
+  - Packing list: `packing.edit`.
+  - Tally bills: `accounts.edit`.
+  - Scrap sale: `stock.edit`.
+  - Invoice: `billing.edit`.
+- Copies with prices (bills) need `billing.view` to open.
+- Dispatch, galvanising and job-work challan copies work as before.
+- No migration needed (uses `order_documents.ref_table` / `ref_id` from 20261205220000_dispatch_docs).
+- To test: attach a PDF on a packing list, a scrap sale and a steel gap d row, then open it from the link. `tests/copyTarget.test.ts`.
+
+## 2026-12-06 – Billing difference above 5 % flagged
+
+- New Accounts setting `BILLING_DIFF_FLAG_PCT`, 5 %. It is editable on Accounts › Settings.
+- Migration: `20261208120000_billing_diff_flag`. It only inserts the setting. Until it runs, the code uses 5 %.
+- Tally steel gaps d (sales) and e (scrap), when there is a bill on both sides:
+  - If billed kg and actual kg differ by up to 5 %, the difference is a profit adjustment only (monthly auto line).
+  - If they differ by more than 5 %, it is flagged as a gap row with a Fix button: "Billing differs by more than 5 %: sent X kg, billed in Tally Y kg – check the bill / weighment".
+  - A bill on only one side is still a gap, as before.
+- GST check "Sales vs dispatch" (Accounts › Statutory) flags a quantity difference at the same limit. It falls back to `GST_SALES_QTY_TOL_PCT`.
+- Purchases keep the ±1 % recon tolerance (`recon_settings`).
+- To test: `tests/steelRecon.test.ts`. A 6 % difference is flagged; a 3 % difference is a profit adjustment.
+
 ## 2026-12-06 – Tally steel gaps: billed vs actual weight shown as a profit adjustment only
 
 - Example: Tally bills a sale of 5 MT, but 4.98 MT actually left the factory. Stock goes down by 4.98 in the factory and by 5 in Tally.

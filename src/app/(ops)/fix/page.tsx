@@ -7,6 +7,8 @@ import { canFix, providerOf } from '@/modules/fix/server/registry';
 import { fixTableMissing, FIX_MIGRATION_TEXT } from '@/modules/fix/server/records';
 import { prisma } from '@/lib/prisma';
 import { fixFormAction } from '@/app/actions/fix';
+import { CopiesCell, type CopyRegisterKey } from '@/modules/registers/ui/CopyUpload';
+import { can } from '@/lib/auth/permissions';
 
 export const metadata = { title: 'Fix · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -79,6 +81,19 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
               </p>
             )}
           </div>
+
+          {m.copies && m.copies.length > 0 && can(role, 'billing.view') && (
+            <div className={box}>
+              <h2 className="text-sm font-bold">Bill / challan copies</h2>
+              <p className="text-xs text-slate-500">Upload the bill, weighment slip, challan or packing list for this row – it stays with the record.</p>
+              {m.copies.map((c) => (
+                <div key={c.register + c.entryId} className="mt-2 flex flex-wrap items-start gap-2 text-sm">
+                  <span className="w-40 text-slate-600">{c.label}</span>
+                  <CopiesCell register={c.register as CopyRegisterKey} entryId={c.entryId} canAttach={can(role, c.register === 'invoice' ? 'billing.edit' : c.register === 'scrap' ? 'stock.edit' : 'accounts.edit')} />
+                </div>
+              ))}
+            </div>
+          )}
 
           {open && !mayFix && <p className="text-sm text-slate-600">Your login can see this row but not fix it – the owner ({m.owner}) fixes it.</p>}
 

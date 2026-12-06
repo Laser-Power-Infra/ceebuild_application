@@ -22,7 +22,9 @@ export const COPY_LABELS: Record<CopyType, string> = { INVOICE_COPY: 'Invoice co
 const OCR_TYPES: CopyType[] = ['INVOICE_COPY', 'EWAY_BILL', 'LR_COPY', 'WEIGHMENT_SLIP', 'PACKING_LIST', 'CHALLAN_COPY', 'PARTY_CHALLAN'];
 // Dispatch, invoice, galvanising challan (in / out) and outside job-work challan – annealing / threading (in / out), user 05-12-2026.
 // legacy = a dispatch of the old sheets (lg_dispatch, by lg_row_id): scanned back for the 2-year record.
-const REF_TABLE = { dispatch: 'dispatches', invoice: 'invoices', galv: 'galv_challans', outside: 'outside_challans', legacy: 'lg_dispatch' } as const;
+// Packing lists, Tally sales / scrap bills and factory scrap sales (Puja 06-12-2026): the copy is stored only (no OCR call).
+const REF_TABLE = { dispatch: 'dispatches', invoice: 'invoices', galv: 'galv_challans', outside: 'outside_challans', legacy: 'lg_dispatch', packing: 'packing_lists', tsale: 'tl_sales', scrap: 'scrap_sales', tscrap: 'tl_scrap_sales' } as const;
+const STORE_ONLY: string[] = ['packing', 'tsale', 'scrap', 'tscrap'];
 export const isCopyRegister = (v: unknown): v is CopyRegister => typeof v === 'string' && v in REF_TABLE;
 export type CopyRegister = keyof typeof REF_TABLE;
 
@@ -107,7 +109,7 @@ export async function storeCopy(
   } catch {
     note = NOT_SET_UP;
   }
-  if (!ex && OCR_TYPES.includes(docType)) {
+  if (!ex && OCR_TYPES.includes(docType) && !STORE_ONLY.includes(i.register)) {
     if (!geminiConfigured()) note = 'OCR is not set up on the server – the copy is kept; enter the fields by hand.';
     else {
       try {
@@ -210,6 +212,10 @@ async function entryOrder(register: CopyRegister, id: number): Promise<{ orderId
   if (register === 'dispatch') return prisma.dispatch.findUnique({ where: { id }, select: { orderId: true } });
   if (register === 'invoice') return prisma.invoice.findUnique({ where: { id }, select: { orderId: true } });
   if (register === 'galv') return prisma.galvChallan.findUnique({ where: { id }, select: { orderId: true } });
+  if (register === 'packing') return prisma.packingList.findUnique({ where: { id }, select: { orderId: true } });
+  if (register === 'scrap') return (await prisma.scrapSale.findUnique({ where: { id }, select: { id: true } })) ? { orderId: null } : null;
+  if (register === 'tsale') return (await prisma.tlSales.findUnique({ where: { id: BigInt(id) }, select: { id: true } })) ? { orderId: null } : null;
+  if (register === 'tscrap') return (await prisma.tlScrapSales.findUnique({ where: { id: BigInt(id) }, select: { id: true } })) ? { orderId: null } : null;
   if (register === 'legacy') {
     const r = await prisma.$queryRaw<{ order_id: number | null }[]>(sql`SELECT eff_order_id AS order_id FROM lg_v_dispatch WHERE lg_row_id = ${id}`).catch(() => []);
     return r.length ? { orderId: r[0].order_id } : null;

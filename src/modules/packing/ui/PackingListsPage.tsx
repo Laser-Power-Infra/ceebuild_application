@@ -16,6 +16,7 @@ import {
   updatePackingListAction,
 } from '@/app/actions/packing';
 import type { PackingListView } from '../server';
+import { CopiesCell } from '@/modules/registers/ui/CopyUpload';
 
 type Sources = { calls: { id: number; label: string }[]; dis: { id: number; label: string }[]; dispatches: { id: number; label: string }[] };
 
@@ -125,6 +126,8 @@ export function PackingListsPage({ role, initialOrderId }: { role: string; initi
                     {l.totals.pieces} pcs · black {fmtNum(l.totals.blackKg, 1)} kg · galv {l.totals.galvKg === null ? '–' : fmtNum(l.totals.galvKg, 1)} kg · {l.totals.bundles} bundle(s)
                   </span>
                   <Button size="sm" variant="outline" onClick={() => void pdf(l.id)}>PDF</Button>
+                  <span className="text-xs text-slate-500">Copies:</span>
+                  <CopiesCell register="packing" entryId={l.id} canAttach={canEdit} />
                   {canEdit && (
                     <Button size="sm" variant="outline" onClick={async () => {
                       if (!window.confirm(`Delete packing list ${l.listNo}?`)) return;

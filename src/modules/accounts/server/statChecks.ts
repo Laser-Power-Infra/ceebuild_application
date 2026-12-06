@@ -172,7 +172,8 @@ export async function statChecksView(opts: { month?: string | null; fy?: string 
   const sd = salesVsDispatch(
     dispatches.map((d) => ({ id: d.id, orderId: d.orderId, date: ymd(d.dispatchDate)!, kg: dec(d.wtKg), invoiceNos: [...new Set([d.invoiceNo, ...d.invoices.map((i) => i.invoiceNo)].filter((x): x is string => !!x))] })),
     sales.filter((x) => !/credit|debit/i.test(String(x.voucherType ?? ''))).map((x) => ({ voucherNo: x.voucherNo, date: ymd(x.voucherDate)!, party: x.partyName, kg: qtyToKg(dec(x.qty), x.uom), taxable: dec(x.taxableValue) ?? 0 })),
-    sNum(s, 'GST_SALES_QTY_TOL_PCT', 1) ?? 1,
+    // One billing limit (Puja 06-12-2026: billing difference above 5 % is flagged).
+    sNum(s, 'BILLING_DIFF_FLAG_PCT', null) ?? sNum(s, 'GST_SALES_QTY_TOL_PCT', 1) ?? 1,
   );
 
   // GST: purchases (T05 + T06 of the month) vs GSTR-2B of the month.

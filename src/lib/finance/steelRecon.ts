@@ -116,6 +116,9 @@ export interface SteelReconInput {
   matchDays: number;
   qtyTolPct: number;
   escalatePct: number;
+  /** Sales / scrap bills: billed kg vs actual kg up to this % = profit adjustment only; above = flagged gap line
+   *  (Puja 06-12-2026, acc_settings BILLING_DIFF_FLAG_PCT, 5 %). */
+  billingFlagPct: number;
   today: string;
   /** Row keys closed by a Fix (Puja 06-12-2026): shown as closed, not counted. */
   closedKeys?: Set<string>;
@@ -206,6 +209,10 @@ export function steelRecon(i: SteelReconInput): SteelReconResult {
     const key = steelLineKey(l);
     lines.push({ ...l, key, ref: l.ref ?? null, ...(i.closedKeys?.has(key) ? { closed: true } : {}) });
   };
+  // A bill on both sides: up to billingFlagPct = profit adjustment only; one side missing = always a gap.
+  const billPct = (a: number, t: number) => (Math.max(a, t) > 0 ? (Math.abs(a - t) / Math.max(a, t)) * 100 : 0);
+  const billFlag = (a: number, t: number, d: number) => (a > 0 && t > 0 ? billPct(a, t) > i.billingFlagPct && Math.abs(d) > 1 : Math.abs(d) > Math.max(1, (Math.max(a, t) * i.qtyTolPct) / 100));
+  const billNote = (what: string, a: number, t: number) => `Billing differs by more than ${i.billingFlagPct} %: ${what.toLowerCase()} ${r1(a)} kg, billed in Tally ${r1(t)} kg (${Math.round(billPct(a, t) * 10) / 10} %) – check the bill / weighment`;
   const val = (kg: number, rate: number | null) => (rate ?? i.avgRate) != null ? Math.round(kg * (rate ?? i.avgRate)!) : null;
   const m = matchReceipts(i.receipts, i.purchases, i.partyOf, i.matchDays, i.qtyTolPct);
   // a. factory receipts with no Tally purchase (older ones first)
@@ -243,15 +250,15 @@ export function steelRecon(i: SteelReconInput): SteelReconResult {
       continue;
     }
     const d = x.appKg - x.tallyKg;
-    if (Math.abs(d) > Math.max(1, (Math.max(x.appKg, x.tallyKg) * i.qtyTolPct) / 100)) {
-      push({ ref: x.ref, kind: 'DISPATCH_DIFF', ...STEEL_GAP.DISPATCH_DIFF, date: x.date, doc: x.doc, party: x.party, kg: r1(Math.abs(d)), effectKg: r1(d), valueRs: val(Math.abs(d), null), note: x.tallyKg === 0 ? `Dispatched ${r1(x.appKg)} kg in the app, not in Tally sales` : x.appKg === 0 ? `Tally sales ${r1(x.tallyKg)} kg, not in the app` : `App ${r1(x.appKg)} kg, Tally ${r1(x.tallyKg)} kg`, href: x.href });
+    if (billFlag(x.appKg, x.tallyKg, d)) {
+      push({ ref: x.ref, kind: 'DISPATCH_DIFF', ...STEEL_GAP.DISPATCH_DIFF, date: x.date, doc: x.doc, party: x.party, kg: r1(Math.abs(d)), effectKg: r1(d), valueRs: val(Math.abs(d), null), note: x.tallyKg === 0 ? `Dispatched ${r1(x.appKg)} kg in the app, not in Tally sales` : x.appKg === 0 ? `Tally sales ${r1(x.tallyKg)} kg, not in the app` : billNote('Sent', x.appKg, x.tallyKg), href: x.href });
     } else addSmall('DISPATCH_DIFF', x.date, d);
   }
   // e. scrap
   for (const x of i.scrap) {
     const d = x.appKg - x.tallyKg;
-    if (Math.abs(d) > Math.max(1, (Math.max(x.appKg, x.tallyKg) * i.qtyTolPct) / 100)) {
-      push({ ref: x.ref, kind: 'SCRAP_DIFF', ...STEEL_GAP.SCRAP_DIFF, date: x.date, doc: x.doc, party: x.party, kg: r1(Math.abs(d)), effectKg: r1(d), valueRs: val(Math.abs(d), null), note: x.tallyKg === 0 ? `Scrap sold ${r1(x.appKg)} kg in the factory, not in Tally` : x.appKg === 0 ? `Tally scrap sale ${r1(x.tallyKg)} kg, not in the factory register` : `Factory ${r1(x.appKg)} kg, Tally ${r1(x.tallyKg)} kg`, href: x.href });
+    if (billFlag(x.appKg, x.tallyKg, d)) {
+      push({ ref: x.ref, kind: 'SCRAP_DIFF', ...STEEL_GAP.SCRAP_DIFF, date: x.date, doc: x.doc, party: x.party, kg: r1(Math.abs(d)), effectKg: r1(d), valueRs: val(Math.abs(d), null), note: x.tallyKg === 0 ? `Scrap sold ${r1(x.appKg)} kg in the factory, not in Tally` : x.appKg === 0 ? `Tally scrap sale ${r1(x.tallyKg)} kg, not in the factory register` : billNote('Weighed', x.appKg, x.tallyKg), href: x.href });
     } else addSmall('SCRAP_DIFF', x.date, d);
   }
   for (const s of small.values()) {
@@ -261,7 +268,7 @@ export function steelRecon(i: SteelReconInput): SteelReconResult {
     // effect = factory − Tally. Sales billed more than sent (effect < 0) = gain; purchases billed more than received (effect < 0) = loss.
     const v = val(Math.abs(s.effect), null);
     const profitRs = v == null ? null : (sale ? -1 : 1) * Math.sign(s.effect) * v;
-    lines.push({ key: `${s.kind}|SMALL|${s.month}`, ref: null, autoOk: true, profitRs, kind: s.kind, ...STEEL_GAP[s.kind], label: `Profit adjustment – billed vs actual weight (${sale ? (s.kind === 'SCRAP_DIFF' ? 'scrap' : 'sales') : 'purchases'})`, owner: 'Auto', date: `${s.month}-01`, doc: `Billed vs actual – ${s.month}`, party: null, kg: r1(Math.abs(s.effect)), effectKg: r1(s.effect), valueRs: val(Math.abs(s.effect), null), note: `${s.docs} document(s) within ±${i.qtyTolPct} % – ${what}. Stock moves by the actual kg in the factory and the billed kg in Tally; shown only as a profit adjustment, not a stock gap (Auto – within Puja rules).`, href: null });
+    lines.push({ key: `${s.kind}|SMALL|${s.month}`, ref: null, autoOk: true, profitRs, kind: s.kind, ...STEEL_GAP[s.kind], label: `Profit adjustment – billed vs actual weight (${sale ? (s.kind === 'SCRAP_DIFF' ? 'scrap' : 'sales') : 'purchases'})`, owner: 'Auto', date: `${s.month}-01`, doc: `Billed vs actual – ${s.month}`, party: null, kg: r1(Math.abs(s.effect)), effectKg: r1(s.effect), valueRs: val(Math.abs(s.effect), null), note: `${s.docs} document(s) within ±${sale ? i.billingFlagPct : i.qtyTolPct} % – ${what}. Stock moves by the actual kg in the factory and the billed kg in Tally; shown only as a profit adjustment, not a stock gap (Auto – within Puja rules).`, href: null });
   }
   const loaded = i.tally.kg != null;
   const diff = loaded ? r1(i.tally.kg! - i.factory.kg) : null;

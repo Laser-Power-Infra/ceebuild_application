@@ -8,7 +8,7 @@ import type { SectionLine } from '@/lib/registers/dispatchTrace';
 // Invoice / dispatch / galvanising / annealing challan copies (user 05-12-2026): upload → OCR reads it once (cached
 // per file) → the fields and section-wise lines are proposed; the user checks them before saving.
 
-export type CopyRegisterKey = 'dispatch' | 'invoice' | 'galv' | 'outside' | 'legacy';
+export type CopyRegisterKey = 'dispatch' | 'invoice' | 'galv' | 'outside' | 'legacy' | 'packing' | 'tsale' | 'scrap' | 'tscrap';
 export interface CopyResult { docId: number; fileName: string; docType: string; cached: boolean; fields: Record<string, string>; lines: SectionLine[]; note: string | null }
 
 const TYPES: Record<CopyRegisterKey, { value: string; label: string }[]> = {
@@ -21,7 +21,32 @@ const TYPES: Record<CopyRegisterKey, { value: string; label: string }[]> = {
     { value: 'LOADING_PHOTO', label: 'Loading photo' },
     { value: 'POD', label: 'Proof of delivery' },
   ],
-  invoice: [{ value: 'INVOICE_COPY', label: 'Invoice copy' }],
+  invoice: [
+    { value: 'INVOICE_COPY', label: 'Invoice copy' },
+    { value: 'WEIGHMENT_SLIP', label: 'Weighment slip' },
+    { value: 'PACKING_LIST', label: 'Packing list' },
+    { value: 'CHALLAN_COPY', label: 'Delivery challan' },
+  ],
+  packing: [
+    { value: 'PACKING_LIST', label: 'Signed packing list' },
+    { value: 'WEIGHMENT_SLIP', label: 'Weighment slip' },
+  ],
+  tsale: [
+    { value: 'INVOICE_COPY', label: 'Sales bill copy' },
+    { value: 'WEIGHMENT_SLIP', label: 'Weighment slip' },
+    { value: 'CHALLAN_COPY', label: 'Delivery challan' },
+    { value: 'PACKING_LIST', label: 'Packing list' },
+  ],
+  scrap: [
+    { value: 'INVOICE_COPY', label: 'Scrap bill copy' },
+    { value: 'CHALLAN_COPY', label: 'Scrap challan' },
+    { value: 'WEIGHMENT_SLIP', label: 'Weighment slip' },
+  ],
+  tscrap: [
+    { value: 'INVOICE_COPY', label: 'Scrap bill copy' },
+    { value: 'CHALLAN_COPY', label: 'Scrap challan' },
+    { value: 'WEIGHMENT_SLIP', label: 'Weighment slip' },
+  ],
   galv: [
     { value: 'CHALLAN_COPY', label: 'Our challan copy (out)' },
     { value: 'PARTY_CHALLAN', label: "Galvaniser's return challan (in)" },
@@ -116,6 +141,7 @@ export function CopiesCell({ register, entryId, canAttach }: { register: CopyReg
   const [rows, setRows] = useState<{ id: number; kind: string; fileName: string }[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [type, setType] = useState(TYPES[register][0].value);
   const load = () => void copiesForAction(register, [entryId]).then((r) => r.success && setRows(r.data));
   useEffect(load, [register, entryId]); // eslint-disable-line react-hooks/exhaustive-deps
   const attach = async (f: File | undefined) => {
@@ -126,7 +152,7 @@ export function CopiesCell({ register, entryId, canAttach }: { register: CopyReg
       const fd = new FormData();
       fd.set('register', register);
       fd.set('entryId', String(entryId));
-      fd.set('docType', TYPES[register][0].value);
+      fd.set('docType', type);
       fd.set('file', f);
       await post(fd);
       load();
@@ -142,6 +168,11 @@ export function CopiesCell({ register, entryId, canAttach }: { register: CopyReg
         <a key={r.id} className="text-blue-700 hover:underline" href={`/api/register-copies?id=${r.id}`} target="_blank" rel="noreferrer">{r.kind.replace(/_/g, ' ').toLowerCase()}</a>
       ))}
       {rows && !rows.length && !canAttach && <span className="text-slate-400">–</span>}
+      {canAttach && TYPES[register].length > 1 && (
+        <select aria-label="Copy type" className="h-6 rounded border border-slate-300 px-1 text-[11px]" value={type} disabled={busy} onChange={(e) => setType(e.target.value)}>
+          {TYPES[register].map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+        </select>
+      )}
       {canAttach && (
         <label className="cursor-pointer text-slate-600 hover:text-blue-700">
           {busy ? 'Reading…' : '+ attach'}

@@ -153,6 +153,8 @@ export interface FixModel {
   /** "Will book in Tally" style note that keeps the row open until the next data load clears it. */
   note?: { label: string; help: string };
   state?: RowFixState;
+  /** Bill / challan / packing list copies to upload against the row (Puja 06-12-2026). */
+  copies?: { register: string; entryId: number; label: string }[];
   /** Where to go back to. */
   back: string;
 }

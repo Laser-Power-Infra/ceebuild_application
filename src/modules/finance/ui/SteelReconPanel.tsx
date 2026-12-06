@@ -4,6 +4,9 @@ import { steelReconView } from '@/modules/finance/server/steelRecon';
 import { GapCell } from './GapCell';
 import { FixButton } from '@/components/fix/FixCell';
 import { ownsSteelLine } from '@/modules/fix/server/steelProvider';
+import { CopiesCell } from '@/modules/registers/ui/CopyUpload';
+import { copyTargetOf } from '@/lib/registers/copyTarget';
+import { can } from '@/lib/auth/permissions';
 
 // Steel stock: Tally (book) vs Factory with the gap lines a–f (Puja 06-12-2026). Server component; used on Management
 // Review and Accounts > Tally entries & gaps. Never shows "–": a missing figure says why.
@@ -17,6 +20,8 @@ export const steelGapKey = (l: { kind: string; doc: string }) => `${l.kind}|${l.
 
 export async function SteelReconPanel({ gapCells = false, canEdit = false, limit = 200, role = 'Admin', back = '/accounts/tally?t=steel' }: { gapCells?: boolean; canEdit?: boolean; limit?: number; role?: string; back?: string }) {
   const admin = /Admin|Management/.test(role);
+  const attachCap = { invoice: can(role, 'billing.edit'), tsale: can(role, 'accounts.edit'), tscrap: can(role, 'accounts.edit'), scrap: can(role, 'stock.edit') };
+  const showCopies = can(role, 'billing.view');
   let r: Awaited<ReturnType<typeof steelReconView>>;
   try {
     r = await steelReconView();
@@ -73,6 +78,10 @@ export async function SteelReconPanel({ gapCells = false, canEdit = false, limit
                 <td className={`${td} max-w-[28rem] text-xs ${/PAID/.test(l.note) ? 'font-semibold text-red-700' : 'text-slate-700'}`}>{l.note}</td>
                 <td className={`${td} whitespace-nowrap text-xs`}>
                   {l.autoOk ? <span className="text-[11px] text-emerald-700">✓ Auto – within Puja rules</span> : <FixButton list="steel" k={l.key} back={back} />}
+                  {showCopies && !l.autoOk && copyTargetOf(l.ref) && (() => {
+                    const t = copyTargetOf(l.ref)!;
+                    return <div className="mt-1"><span className="text-[11px] text-slate-500">{t.label} copy:</span><CopiesCell register={t.register} entryId={t.entryId} canAttach={attachCap[t.register]} /></div>;
+                  })()}
                   {admin && l.href && <div><Link className="text-[11px] text-slate-500 underline" href={l.href}>record</Link>{l.href2 && <> · <Link className="text-[11px] text-slate-500 underline" href={l.href2}>other side</Link></>}</div>}
                 </td>
                 {gapCells && l.autoOk && <td className={td} />}

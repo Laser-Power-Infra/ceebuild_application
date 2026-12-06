@@ -17,6 +17,7 @@ const base = (o: Partial<SteelReconInput> = {}): SteelReconInput => ({
   matchDays: 15,
   qtyTolPct: 1,
   escalatePct: 2,
+  billingFlagPct: 5,
   today: '2026-12-06',
   ...o,
 });
@@ -74,6 +75,20 @@ test('d: sale 5 MT in Tally, 4.98 MT out of the factory – the 20 kg is explain
   assert.equal(r.byKind.DISPATCH_DIFF.effectKg, 0, 'not a stock gap');
   assert.equal(r.profitAdjLines, 1);
   if (auto.profitRs != null) assert.ok(auto.profitRs > 0, 'billed 20 kg more than sent = profit gain');
+});
+
+test('d: billing differs by more than 5 % – flagged with a Fix, not a profit adjustment', () => {
+  const r = steelRecon(base({ tally: { asOn: '2026-11-30', kg: 99400, lastDataDate: '2026-11-30' }, dispatch: [{ doc: 'Invoice CB/6', date: '2026-11-20', party: 'Laser', appKg: 9400, tallyKg: 10000, href: '/o' }] }));
+  assert.equal(r.byKind.DISPATCH_DIFF.count, 1);
+  assert.equal(r.profitAdjLines, 0);
+  assert.match(r.lines.find((l) => l.kind === 'DISPATCH_DIFF')!.note, /more than 5 %/);
+});
+
+test('d: 3 % billing difference (above qty tolerance, below 5 %) = profit adjustment only', () => {
+  const r = steelRecon(base({ tally: { asOn: '2026-11-30', kg: 99700, lastDataDate: '2026-11-30' }, dispatch: [{ doc: 'Invoice CB/7', date: '2026-11-20', party: 'Laser', appKg: 9700, tallyKg: 10000, href: '/o' }] }));
+  assert.equal(r.byKind.DISPATCH_DIFF.count, 0);
+  assert.equal(r.profitAdjLines, 1);
+  assert.equal(r.unexplainedKg, 0);
 });
 
 test('d: billed in PCS / SET in Tally – listed for the mapping review, no kg effect', () => {
