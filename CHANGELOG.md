@@ -109,6 +109,24 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
   - Use Admin's role buttons to view each role's menu.
   - Open `/rules`.
   - On desktop, click « and », then reload: the panel should stay as you left it.
+### Factory menu restructure (Puja 06-12-2026)
+- **Factory starts with Today** (My tasks, Today on the floor).
+- **One "Stage entry" screen** replaces the 7 stage items. Pick the stage, then enter lot by lot with the sample check. Old stage links open this screen.
+- **One Stock page** (`/factory/stock`) replaces the 6 stock views. It has filter chips with totals, and the filter is kept in the URL. Old `/purchase?t=` links redirect here.
+- **One "Section release" screen** (`/factory/section-release`) has three steps: part list & bar lengths, part drawings to validate, and the production order with both drawings. The old URLs open their step.
+- **Stores** is cut to Issue, Inward and Physical count.
+- **Moved out of the Factory menu:**
+  - Who entered what, Attendance, Tally book stock and the other stores pages are now under "Factory records (Admin)" for Admin / Management, and are found by search.
+  - Indent lines to approve has its own page, `/planning/indent/approve` (Purchase › Indents; Office can open it).
+  - The QC lab belongs to the QC role.
+- **"Add photos"** on RM inward and on galvanising OUT / IN challans. Each photo goes to S3 and gets one lite AI read, cached by the file's hash. The read only pre-fills the form (in yellow) for the user to confirm.
+- **Migration:** 20261210190000_factory_photos.
+- **How to test:**
+  1. Log in as Production and check the menu.
+  2. Open `/receive?home=production&stage=bend`: the stage picker shows with Bending picked.
+  3. Open `/purchase?t=of`: it goes to `/factory/stock?f=of`.
+  4. Open `/planning/validation`: Section release opens on step 1.
+  5. On RM inward, add a slip photo and check the yellow fields.
 ## Indent job: no new draft when the BOM is already fully dispatched (Puja 06-12-2026)
 - **What the job checks now:** before the indent job makes a draft indent, it compares the current BOM weight with what the order has already dispatched.
 - **Dispatched weight:** the highest of app dispatches, the legacy dispatch register and the Tally sales linked to the order. These are the same sources as Pending orders.

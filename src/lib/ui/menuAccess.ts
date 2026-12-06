@@ -22,7 +22,7 @@ export const COMMON_PAGES = [
 export const SCREEN_DETAIL_PAGES: Partial<Record<HubScreen, string[]>> = {
   home: ['/home', '/overview', '/approvals', '/action-plans'],
   enquiry: ['/costing', '/dockets', '/quotation', '/items', '/iteam-table', '/admin/customers', '/drawings'],
-  order: ['/orders', '/drawings', '/planning/approvals', '/home/pending-orders', '/client-reports'],
+  order: ['/orders', '/drawings', '/planning/approvals', '/planning/indent/approve', '/home/pending-orders', '/client-reports'],
   // '/quality/tc': Mill TC upload opened from RM inward (the QC lab menu is the QC role's, Puja 06-12-2026).
   receive: ['/receive', '/factory', '/production', '/planning', '/stores', '/stock', '/purchase', '/attendance', '/admin/people', '/admin/machines', '/drawings', '/plan', '/assets', '/inspection', '/quality/tc'],
   quality: ['/quality', '/factory/lab', '/factory/lot-test-manual', '/production/qa-checks', '/production/ncr', '/production/instruments', '/inspection'],

@@ -43,7 +43,7 @@ test('Factory menu starts with My tasks / Today; stage, stock and drawing items 
 
 test('moved items: Admin / Management see them, everyone finds them by search, pages stay open', () => {
   const adm = leaves('admin').map((l) => l.href!);
-  for (const h of ['/planning/indent/approve', '/receive?home=audit', '/attendance', '/factory/stores?tab=tally']) assert.ok(adm.includes(h), h);
+  for (const h of ['/receive?home=audit', '/attendance', '/factory/stores?tab=tally']) assert.ok(adm.includes(h), h);
   const mg = leaves('management').map((l) => l.href!);
   assert.ok(mg.includes('/attendance') && mg.includes('/receive?home=audit'));
   assert.ok(searchMenu('cutting', SCREENS).some((p) => p.href === STAGE_ENTRY_HREF));
@@ -56,6 +56,7 @@ test('moved items: Admin / Management see them, everyone finds them by search, p
   for (const p of ['/factory/stock', '/factory/section-release', '/planning/validation', '/factory/drawing-validation', '/production/drawings', '/factory/rework', '/receive', '/attendance', '/quality/tc', '/factory/stores']) assert.ok(pageInRoleMenu('Production', p), p);
   // Indent lines to approve: Purchase opens it (released from HO).
   assert.ok(pageInRoleMenu('Purchase', '/planning/indent/approve'));
+  assert.ok(pageInRoleMenu('Office', '/planning/indent/approve'));
   // Stage URLs keep the Stage entry item active.
   const nodes = factory('production').entries.flatMap((e) => e.nodes);
   assert.equal(activeSubHref('/receive', '?home=production&stage=bend', nodes), STAGE_ENTRY_HREF);
