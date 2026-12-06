@@ -7,6 +7,7 @@ import { useRouter } from 'next/navigation';
 import { FormError, fieldCls, labelCls } from '@/components/Modal';
 import { Button } from '@/components/ui/button';
 import { Kpi } from '@/components/ServerTable';
+import { drillHref } from '@/lib/ui/drill';
 import { addRateContractAction, addVendorAliasAction, getVendorAction, saveVendorAction } from '@/app/actions/vendors';
 import { Badge, Card } from '@/modules/rm/ui/parts';
 import { CONTRACT_PROCESSES, RATE_BASES, RATE_BASIS_UNIT } from '@/lib/vendor/contractor';
@@ -78,11 +79,12 @@ export function VendorDetailPage({ role, id }: { role: string; id: number | null
       {p && (
         <div className="flex flex-wrap gap-3">
           <Kpi label="Score" value={p.score ?? '–'} tone={p.score !== null && p.score < 60 ? 'red' : 'green'} />
-          <Kpi label="Receipts" value={p.receipts} />
-          <Kpi label="With discrepancy" value={`${p.receiptsWithDiscrepancy}${p.discrepancyPct !== null ? ` (${p.discrepancyPct} %)` : ''}`} />
-          <Kpi label="Lots rejected" value={p.lotsRejected} />
+          {/* Tile rule (Puja 06-12-2026): count / Rs tiles open their records; Back returns to this vendor. */}
+          <Kpi label="Receipts" value={p.receipts} href={id ? drillHref('vendor-receipts', `/admin/vendors/${id}`, { vendor: id }) : undefined} />
+          <Kpi label="With discrepancy" value={`${p.receiptsWithDiscrepancy}${p.discrepancyPct !== null ? ` (${p.discrepancyPct} %)` : ''}`} href={id ? drillHref('vendor-disc', `/admin/vendors/${id}`, { vendor: id }) : undefined} />
+          <Kpi label="Lots rejected" value={p.lotsRejected} href={id ? drillHref('vendor-rejected', `/admin/vendors/${id}`, { vendor: id }) : undefined} />
           <Kpi label="Avg delay (days)" value={p.avgDelayDays ?? '–'} />
-          {v.money && <Kpi label="Debit value (Rs)" value={p.debitValue ?? '–'} />}
+          {v.money && <Kpi label="Debit value (Rs)" value={p.debitValue ?? '–'} href={id ? drillHref('vendor-debit', `/admin/vendors/${id}`, { vendor: id }) : undefined} />}
           <Kpi label="Avg response (h)" value={p.avgResponseHours ?? '–'} />
         </div>
       )}

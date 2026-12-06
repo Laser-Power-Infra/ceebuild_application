@@ -115,6 +115,31 @@ export function drillHref(key: string, from: string, params: Record<string, stri
   return `/drill/${encodeURIComponent(key)}?${u.toString()}`;
 }
 
+/**
+ * Heading of a tile that filters the list on its own page ("filter" tiles): "Tile · figure · N rows · filter".
+ * `figure` = the tile's own figure when it is not the row count (kg, MT, ₹ …); null = a count tile.
+ */
+export function filterHeading(tile: string, n: number, opts: { figure?: string | null; noun?: [string, string]; filter?: string | null } = {}): string {
+  const noun = opts.noun ?? ['row', 'rows'];
+  const parts = [tile];
+  if (opts.figure) parts.push(opts.figure);
+  parts.push(`${n.toLocaleString('en-IN')} ${n === 1 ? noun[0] : noun[1]}`);
+  if (opts.filter) parts.push(opts.filter);
+  return parts.join(' · ');
+}
+
+/** Link of a "filter" tile: the page with the filter in its query and the list's anchor (Back = browser back). */
+export function filterHref(path: string, params: Record<string, string | number | null | undefined>, anchor?: string): string {
+  const [base, q0] = path.split('?');
+  const u = new URLSearchParams(q0 ?? '');
+  for (const [k, v] of Object.entries(params)) {
+    if (v === null || v === undefined || v === '') u.delete(k);
+    else u.set(k, String(v));
+  }
+  const q = u.toString();
+  return `${base}${q ? `?${q}` : ''}${anchor ? `#${anchor}` : ''}`;
+}
+
 /** A `from` value is only followed when it is a page of this app (no open redirect). */
 export function safeFrom(from: string | null | undefined, fallback = '/home'): string {
   return from && from.startsWith('/') && !from.startsWith('//') ? from : fallback;

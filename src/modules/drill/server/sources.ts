@@ -19,6 +19,7 @@ import { cockpitData, istToday } from '@/modules/cockpit/server/cockpit';
 import { groupActions, homeActions } from '@/lib/cockpit/homeGroups';
 import { AWAITING_APPROVAL_DAYS } from '@/lib/fabdrawing/approvalStatus';
 import { toBill } from '@/modules/accounts/server/dashboard';
+import { OPS_DRILL_SOURCES } from './opsSources';
 
 // Drill-down lists behind the tiles (Puja 06-12-2026 tile rule). Each source returns the rows that make up the tile's
 // figure (value per row) – the tile and the list read the same rows, so the list total is the tile figure. Where the
@@ -549,4 +550,6 @@ export const DRILL_SOURCES: Record<string, DrillSource> = {
   'production-today': { cap: 'overview.view', load: () => productionToday() },
   approve: { cap: 'overview.view', load: approveList },
   'drawings-awaiting': { cap: 'overview.view', load: () => drawingsAwaiting() },
+  // Factory / Quality / Sales / Assets / Admin tiles (opsSources.ts).
+  ...OPS_DRILL_SOURCES,
 };

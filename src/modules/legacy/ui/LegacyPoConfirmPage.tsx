@@ -2,6 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { Kpi, fmtNum } from '@/components/ServerTable';
+import { TileFilterHead, useUrlFilter } from '@/components/hub/TileFilter';
 import { FormError, fieldCls } from '@/components/Modal';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -19,7 +20,9 @@ const gKey = (g: PoGroup) => `${g.customer}|${g.suggestedPo ?? ''}`;
  */
 export function LegacyPoConfirmPage({ role }: { role: string }) {
   const canEdit = can(role, 'orders.edit');
-  const [show, setShow] = useState('pending');
+  // Tile rule (Puja 06-12-2026): the tiles set the list filter (URL ?show=, Back keeps it); default = to confirm.
+  const [showQ, setShow] = useUrlFilter('show');
+  const show = showQ === 'confirmed' || showQ === 'all' ? showQ : 'pending';
   const [q, setQ] = useState('');
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState('');
@@ -81,10 +84,20 @@ export function LegacyPoConfirmPage({ role }: { role: string }) {
         </p>
       </div>
       <div className="flex flex-wrap gap-3">
-        <Kpi label="Lines without PO" value={`${fmtNum(t.lines, 0)} / ${fmtNum(t.mt, 1)} MT`} />
-        <Kpi label="Confirmed" value={`${fmtNum(t.confirmed, 0)} / ${fmtNum(t.confirmedMt, 1)} MT`} tone="green" />
-        <Kpi label="Still to confirm" value={`${fmtNum(t.lines - t.confirmed, 0)} / ${fmtNum(t.mt - t.confirmedMt, 1)} MT`} tone={t.lines > t.confirmed ? 'amber' : 'green'} />
+        <Kpi label="Lines without PO" value={`${fmtNum(t.lines, 0)} / ${fmtNum(t.mt, 1)} MT`} active={show === 'all'} onClick={() => setShow('all')} />
+        <Kpi label="Confirmed" value={`${fmtNum(t.confirmed, 0)} / ${fmtNum(t.confirmedMt, 1)} MT`} tone="green" active={show === 'confirmed'} onClick={() => setShow('confirmed')} />
+        <Kpi label="Still to confirm" value={`${fmtNum(t.lines - t.confirmed, 0)} / ${fmtNum(t.mt - t.confirmedMt, 1)} MT`} tone={t.lines > t.confirmed ? 'amber' : 'green'} active={show === 'pending'} onClick={() => setShow('')} />
       </div>
+      <TileFilterHead
+        id="po-groups"
+        tile={show === 'all' ? 'Lines without PO' : show === 'confirmed' ? 'Confirmed' : 'Still to confirm'}
+        n={data.groups.reduce((s, g) => s + g.lines, 0)}
+        figure={`${fmtNum(data.groups.reduce((s, g) => s + g.mt, 0), 1)} MT`}
+        noun={['line', 'lines']}
+        filter={`${fmtNum(data.groups.length, 0)} groups${q ? ` · search “${q}”` : ''}`}
+        whyZero={show === 'pending' ? 'every legacy dispatch line without a PO is confirmed.' : show === 'confirmed' ? 'no line is confirmed yet.' : 'no legacy dispatch line is without a PO.'}
+        onClear={() => setShow('all')}
+      />
       <FormError error={error} />
       {msg && <p className="text-sm text-emerald-700">{msg}</p>}
       <Card

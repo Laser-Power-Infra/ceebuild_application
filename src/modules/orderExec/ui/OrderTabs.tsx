@@ -144,7 +144,7 @@ export function ExecPlanTab({ orderId }: { orderId: number }) {
         <Kpi label="Priority" value={data.priority ?? 'auto'} />
         <Kpi label="Due" value={dmy(f?.due)} />
         <Kpi label="Forecast" value={dmy(f?.forecast)} tone={f?.status === 'red' ? 'red' : f?.status === 'amber' ? 'amber' : undefined} />
-        <Kpi label="Production cards" value={data.cards} />
+        <Kpi label="Production cards" value={data.cards} href={`/orders/${orderId}?tab=production`} />
       </div>
       <Card title="Weights">
         <div className="flex flex-wrap gap-6 text-sm">
@@ -195,8 +195,8 @@ export function InspPlanTab({ orderId }: { orderId: number }) {
         <Kpi label="QAP required" value={data.qapRequired === null ? 'not set' : data.qapRequired ? 'Yes' : 'No'} tone={data.qapRequired === null ? 'amber' : undefined} />
         <Kpi label="QAP" value={data.qap ? `${data.qap.status} (rev ${data.qap.rev})` : '–'} tone={data.qapRequired && data.qap?.status !== 'APPROVED' ? 'amber' : undefined} />
         <Kpi label="Inspection load" value={data.inspectionLoadMt ? `${data.inspectionLoadMt} MT / call` : 'not set'} />
-        <Kpi label="BOM MT" value={data.bomMt} />
-        <Kpi label="Calls planned / raised" value={`${data.plannedCalls ?? '–'} / ${data.calls.length}`} />
+        <Kpi label="BOM MT" value={data.bomMt} href={`/orders/${orderId}?tab=bom`} />
+        <Kpi label="Calls planned / raised" value={`${data.plannedCalls ?? '–'} / ${data.calls.length}`} href={`/orders/${orderId}?tab=inspection`} />
         <Kpi label="Inspection forecast" value={dmy(data.forecastInspection?.end)} />
       </div>
       <Card title="Inspection calls">

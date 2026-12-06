@@ -4,6 +4,7 @@ import { can, MACHINE_STATUS_FIELDS } from '@/lib/auth/permissions';
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, Pencil, Plus, Trash2 } from 'lucide-react';
 import { Kpi, fmtNum } from '@/components/ServerTable';
+import { TileFilterHead, useUrlFilter } from '@/components/hub/TileFilter';
 import { Modal, FormError, fieldCls, labelCls } from '@/components/Modal';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -101,6 +102,10 @@ export function MachinesPage({ role }: { role: string }) {
   };
 
   const unconfirmed = rows?.filter((m) => m.active && !m.rateConfirmed).length ?? 0;
+  // Tile rule (Puja 06-12-2026): Active / Rates to confirm filter the table (URL ?show=, Back keeps it).
+  const [show, setShow] = useUrlFilter('show');
+  const pickRow = (m: MachineRow) => (show === 'active' ? m.active : show === 'rate' ? m.active && !m.rateConfirmed : true);
+  const showLabel = show === 'active' ? 'Active' : show === 'rate' ? 'Rates to confirm' : '';
   const set = (k: keyof Form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     setEditing((s) => (s ? { ...s, form: { ...s.form, [k]: e.target.type === 'checkbox' ? (e.target as HTMLInputElement).checked : e.target.value } } : s));
 
@@ -129,10 +134,13 @@ export function MachinesPage({ role }: { role: string }) {
       )}
       {rows && (
         <div className="flex flex-wrap gap-3">
-          <Kpi label="Machines" value={fmtNum(rows.length, 0)} />
-          <Kpi label="Active" value={fmtNum(rows.filter((m) => m.active).length, 0)} tone="green" />
-          <Kpi label="Rates to confirm" value={fmtNum(unconfirmed, 0)} tone={unconfirmed ? 'amber' : undefined} />
+          <Kpi label="Machines" value={fmtNum(rows.length, 0)} active={!show} onClick={() => setShow('')} />
+          <Kpi label="Active" value={fmtNum(rows.filter((m) => m.active).length, 0)} tone="green" active={show === 'active'} onClick={() => setShow(show === 'active' ? '' : 'active')} />
+          <Kpi label="Rates to confirm" value={fmtNum(unconfirmed, 0)} tone={unconfirmed ? 'amber' : undefined} active={show === 'rate'} onClick={() => setShow(show === 'rate' ? '' : 'rate')} />
         </div>
+      )}
+      {rows && showLabel && (
+        <TileFilterHead tile={showLabel} n={rows.filter(pickRow).length} noun={['machine', 'machines']} filter="machine master" whyZero={show === 'rate' ? 'every active machine has a confirmed rate.' : 'no machine is active.'} onClear={() => setShow('')} />
       )}
       {!rows ? (
         <Skeleton className="h-64 w-full" />
@@ -158,9 +166,9 @@ export function MachinesPage({ role }: { role: string }) {
             <tbody>
               {OPERATIONS.flatMap((op) =>
                 rows
-                  .filter((m) => m.operation === op)
+                  .filter((m) => m.operation === op && pickRow(m))
                   .map((m, i) => (
-                    <tr key={m.id} className={`border-t ${i === 0 ? 'border-slate-200' : 'border-slate-100'} ${m.active ? '' : 'text-slate-400'}`}>
+                    <tr key={m.id} id={`m-${m.code}`} className={`border-t ${i === 0 ? 'border-slate-200' : 'border-slate-100'} ${m.active ? '' : 'text-slate-400'}`}>
                       <td className="px-3 py-2 font-semibold">{m.code}</td>
                       <td className="px-3 py-2">{m.name}</td>
                       <td className="px-3 py-2">{OPERATION_LABELS[m.operation]}</td>

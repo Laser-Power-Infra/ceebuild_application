@@ -31,9 +31,9 @@ export function Page({ title, sub, children }: { title: string; sub?: string; ch
   );
 }
 
-export function Card({ title, children, tone = '' }: { title?: string; children: ReactNode; tone?: string }) {
+export function Card({ title, children, tone = '', id }: { title?: string; children: ReactNode; tone?: string; id?: string }) {
   return (
-    <section className={`${ds.panel} p-4 ${tone}`}>
+    <section id={id} className={`${ds.panel} p-4 ${tone}`}>
       {title && <h2 className={`mb-3 ${ds.h2}`}>{title}</h2>}
       {children}
     </section>
@@ -41,8 +41,15 @@ export function Card({ title, children, tone = '' }: { title?: string; children:
 }
 
 /** Stores tile as a 1 cm mini tile (Puja 05-12-2026, src/lib/ui/miniTile.ts); the sub-text shows on hover. */
-export function Tile({ label, value, sub, tone = 'bg-white' }: { label: string; value: ReactNode; sub?: ReactNode; tone?: string }) {
+export function Tile({ label, value, sub, tone = 'bg-white', href, active }: { label: string; value: ReactNode; sub?: ReactNode; tone?: string; href?: string; active?: boolean }) {
   const txt = (x: ReactNode) => (typeof x === 'string' || typeof x === 'number' ? String(x) : null);
+  if (href)
+    return (
+      <Link href={href} className={`${MINI_TILE} ${active ? 'border-blue-600 outline outline-2 outline-blue-600' : 'border-slate-200'} ${tone} hover:border-blue-400`} title={miniTitle(label, txt(value), txt(sub ?? null))}>
+        <span className={MINI_LABEL}>{label}</span>
+        <span className={MINI_VALUE}>{value}</span>
+      </Link>
+    );
   return (
     <div className={`${MINI_TILE} border-slate-200 ${tone}`} title={miniTitle(label, txt(value), txt(sub ?? null))}>
       <span className={MINI_LABEL}>{label}</span>

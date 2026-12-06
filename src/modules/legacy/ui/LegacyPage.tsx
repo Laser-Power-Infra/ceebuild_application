@@ -4,6 +4,8 @@ import { isAdminRole } from '@/lib/auth/session';
 import { useMemo, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { ServerTable, Kpi, fmtNum } from '@/components/ServerTable';
+import { useUrlFilter } from '@/components/hub/TileFilter';
+import { filterHeading } from '@/lib/ui/drill';
 import { FormError } from '@/components/Modal';
 import { Button } from '@/components/ui/button';
 import type { DataColumn } from '@/components/data-table/types';
@@ -58,7 +60,10 @@ export function LegacyPage({
   masters: { items: Record<string, number>; parties: number; aliases: number; machines: Record<string, number>; sections: { rawMaterial: boolean; locked: boolean; n: number }[] };
 }) {
   const isAdmin = isAdminRole(role);
-  const [tab, setTab] = useState<Tab>('counts');
+  // Tile rule (Puja 06-12-2026): tiles open the tab that lists their rows; the tab is in the URL (Back keeps it).
+  const [tabQ, setTabQ] = useUrlFilter('tab');
+  const tab: Tab = tabQ || 'counts';
+  const setTab = (k: Tab) => setTabQ(k === 'counts' ? '' : k);
   const [reload, setReload] = useState(0);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -91,19 +96,19 @@ export function LegacyPage({
       {message && <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800">{message}</div>}
       <FormError error={error} />
       <div className="flex flex-wrap gap-3">
-        <Kpi label="Rows in files" value={fmtNum(totalFile, 0)} />
-        <Kpi label="Rows loaded" value={fmtNum(totalLoaded, 0)} tone={totalFile === totalLoaded ? 'green' : 'red'} />
-        <Kpi label="Items (To verify)" value={`${fmtNum(Object.values(masters.items).reduce((a, b) => a + b, 0), 0)} (${fmtNum(masters.items.TO_VERIFY ?? 0, 0)})`} tone={masters.items.TO_VERIFY ? 'amber' : undefined} />
+        <Kpi label="Rows in files" value={fmtNum(totalFile, 0)} onClick={() => setTab('counts')} active={tab === 'counts'} />
+        <Kpi label="Rows loaded" value={fmtNum(totalLoaded, 0)} tone={totalFile === totalLoaded ? 'green' : 'red'} onClick={() => setTab('counts')} active={tab === 'counts'} />
+        <Kpi label="Items (To verify)" value={`${fmtNum(Object.values(masters.items).reduce((a, b) => a + b, 0), 0)} (${fmtNum(masters.items.TO_VERIFY ?? 0, 0)})`} tone={masters.items.TO_VERIFY ? 'amber' : undefined} onClick={() => setTab('items')} active={tab === 'items'} />
         <Kpi label="Parties / aliases" value={`${masters.parties} / ${masters.aliases}`} />
-        <Kpi label="Open differences" value={fmtNum(rules.reduce((a, r) => a + r.open, 0), 0)} tone="amber" />
-        {history?.orders ? <Kpi label="Past orders (linked to app)" value={`${fmtNum(history.orders, 0)} (${fmtNum(history.linked ?? 0, 0)})`} /> : null}
+        <Kpi label="Open differences" value={fmtNum(rules.reduce((a, r) => a + r.open, 0), 0)} tone="amber" onClick={() => setTab('rules')} active={tab === 'rules'} />
+        {history?.orders ? <Kpi label="Past orders (linked to app)" value={`${fmtNum(history.orders, 0)} (${fmtNum(history.linked ?? 0, 0)})`} onClick={() => setTab('orders')} active={tab === 'orders'} /> : null}
         {history?.dispatch ? (
           <a href="/admin/legacy/dispatch-po" title="Confirm the suggested PO or enter the customer PO (bulk)">
             <Kpi label="Dispatch lines – PO to be updated (confirmed)" value={`${fmtNum(history.dispatch, 0)} – ${fmtNum(history.po_to_update ?? 0, 0)} (${fmtNum(history.po_confirmed ?? 0, 0)})`} tone={history.po_to_update ? 'amber' : undefined} />
             <span className="mt-1 block text-[11px] font-semibold text-blue-700 underline">Confirm PO →</span>
           </a>
         ) : null}
-        {history?.ob_provisional ? <Kpi label="JW opening balance provisional" value={fmtNum(history.ob_provisional, 0)} tone="amber" /> : null}
+        {history?.ob_provisional ? <Kpi label="JW opening balance provisional" value={fmtNum(history.ob_provisional, 0)} tone="amber" onClick={() => setTab('jwOpening')} active={tab === 'jwOpening'} /> : null}
       </div>
       <div className="flex flex-wrap gap-1 border-b border-slate-200">
         {tabs.map(([k, label]) => (
@@ -120,6 +125,9 @@ export function LegacyPage({
 
       {tab === 'counts' && (
         <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+          <p className="px-3 pt-2 text-sm font-semibold text-slate-800" data-tile-heading>
+            {filterHeading('Rows loaded', counts.length, { figure: `${fmtNum(totalLoaded, 0)} of ${fmtNum(totalFile, 0)} rows in files`, noun: ['source', 'sources'], filter: 'count report' })}
+          </p>
           <table className="min-w-full text-sm">
             <thead className="bg-slate-50 text-left text-xs font-semibold text-slate-500">
               <tr>
@@ -189,6 +197,9 @@ export function LegacyPage({
               </Button>
             </div>
           )}
+          <p className="text-sm font-semibold text-slate-800" data-tile-heading>
+            {filterHeading('Open differences', rules.length, { figure: `${fmtNum(rules.reduce((a, r) => a + r.open, 0), 0)} open`, noun: ['rule', 'rules'], filter: 'per difference rule (open them under Differences)' })}
+          </p>
           <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
             <table className="min-w-full text-sm">
               <thead className="bg-slate-50 text-left text-xs font-semibold text-slate-500">

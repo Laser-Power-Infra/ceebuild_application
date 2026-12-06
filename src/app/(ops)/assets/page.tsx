@@ -1,4 +1,6 @@
 import Link from 'next/link';
+import { drillHref } from '@/lib/ui/drill';
+import { assetTiles, machineState } from '@/lib/factory/assetTiles';
 import { getSessionUser } from '@/lib/auth/server';
 import { listMachines } from '@/modules/production/server/machines';
 import { listTickets, listPmTemplates } from '@/modules/factory/server/maintenance';
@@ -26,23 +28,23 @@ export default async function Page() {
     safe(listHourlyAlerts(20), []),
     safe(listLabInstruments(), []),
   ]);
-  const open = tickets.filter((t) => t.status !== 'CLOSED');
-  const downCodes = new Set(open.map((t) => t.machine));
-  const stOf = (code: string, ms: string | null, active: boolean): [Status, string] =>
-    !active ? ['grey', 'Inactive'] : downCodes.has(code) ? ['red', 'Breakdown'] : ms === 'Not working' ? ['red', 'Not working'] : ms === 'To confirm' || !ms ? ['amber', 'To confirm'] : ['green', 'Working'];
-  const act = machines.filter((m) => m.active);
-  const working = act.filter((m) => stOf(m.code, m.machineStatus, true)[0] === 'green').length;
-  const down = act.filter((m) => stOf(m.code, m.machineStatus, true)[0] === 'red').length;
-  const instOver = instruments.filter((i) => i.active && i.trigger.state === 'OVERDUE').length;
+  // Tiles and their lists (/drill/assets-*) come from the same function (src/lib/factory/assetTiles.ts).
+  const a = assetTiles(machines, tickets, instruments);
+  const open = a.openTickets;
+  const stOf = (code: string, ms: string | null, active: boolean): [Status, string] => machineState(code, ms, active, a.downCodes);
+  const act = a.active;
+  const working = a.working.length;
+  const down = a.down.length;
+  const instOver = a.instOverdue.length;
   const money = role !== 'production';
   return (
     <Screen>
       <PageHead eyebrow={tr(lang, 'Assets, maintenance & calibration', 'मशीन, मेंटेनेंस और कैलिब्रेशन')} title={tr(lang, 'Machines, upkeep and instrument calibration', 'मशीन, मेंटेनेंस और औज़ार कैलिब्रेशन')} />
       <div className="grid tiles">
-        <Link className="tile" href="#assets"><span className="lab">{tr(lang, 'Machines', 'मशीनें')}</span><span className="big">{act.length}</span><Chip s="green">{working} {tr(lang, 'working', 'चालू')}</Chip></Link>
-        <Link className="tile" href="#breakdowns"><span className="lab">{tr(lang, 'Down', 'बंद')}</span><span className="big">{down}</span><Chip s={down ? 'red' : 'green'}>{tr(lang, 'breakdown / not working', 'ख़राब')}</Chip></Link>
-        <Link className="tile" href="#calib"><span className="lab">{tr(lang, 'Instruments overdue', 'कैलिब्रेशन ख़त्म')}</span><span className="big">{instOver}</span><Chip s={instOver ? 'red' : 'green'}>{instOver ? tr(lang, 'ITR and ITC blocked', 'ITR/ITC रुका') : 'OK'}</Chip></Link>
-        <Link className="tile" href="#breakdowns"><span className="lab">{tr(lang, 'Open breakdown tickets', 'खुले ब्रेकडाउन')}</span><span className="big">{open.length}</span><Chip s={open.length ? 'red' : 'green'}>{open.length ? 'capacity 0 while down' : 'none'}</Chip></Link>
+        <Link className="tile" href={drillHref('assets-machines', '/assets')}><span className="lab">{tr(lang, 'Machines', 'मशीनें')}</span><span className="big">{act.length}</span><Chip s="green">{working} {tr(lang, 'working', 'चालू')}</Chip></Link>
+        <Link className="tile" href={drillHref('assets-down', '/assets')}><span className="lab">{tr(lang, 'Down', 'बंद')}</span><span className="big">{down}</span><Chip s={down ? 'red' : 'green'}>{tr(lang, 'breakdown / not working', 'ख़राब')}</Chip></Link>
+        <Link className="tile" href={drillHref('assets-inst', '/assets')}><span className="lab">{tr(lang, 'Instruments overdue', 'कैलिब्रेशन ख़त्म')}</span><span className="big">{instOver}</span><Chip s={instOver ? 'red' : 'green'}>{instOver ? tr(lang, 'ITR and ITC blocked', 'ITR/ITC रुका') : 'OK'}</Chip></Link>
+        <Link className="tile" href={drillHref('assets-tickets', '/assets')}><span className="lab">{tr(lang, 'Open breakdown tickets', 'खुले ब्रेकडाउन')}</span><span className="big">{open.length}</span><Chip s={open.length ? 'red' : 'green'}>{open.length ? 'capacity 0 while down' : 'none'}</Chip></Link>
       </div>
 
       <div style={{ marginTop: 14 }}><InstrumentsCard rows={instruments} lang={lang} /></div>

@@ -1,4 +1,6 @@
+import Link from 'next/link';
 import { isAdminRole } from '@/lib/auth/session';
+import { filterHeading, filterHref } from '@/lib/ui/drill';
 import { currentRole } from '@/lib/useCanEdit';
 import { can } from '@/lib/auth/permissions';
 import { gradedStock, purchaseRefs, stockTakes } from '@/modules/stores/server/trace';
@@ -15,7 +17,7 @@ export const dynamic = 'force-dynamic';
 
 const GRADE_TONE: Record<string, string> = { A: 'bg-green-100 text-green-800', B: 'bg-amber-100 text-amber-900', C: 'bg-red-100 text-red-800' };
 
-export default async function Page_({ searchParams }: { searchParams: Promise<{ tab?: string; take?: string; msg?: string }> }) {
+export default async function Page_({ searchParams }: { searchParams: Promise<{ tab?: string; take?: string; msg?: string; grade?: string }> }) {
   const sp = await searchParams;
   const role = await currentRole();
   const edit = can(role, 'stock.edit');
@@ -26,22 +28,34 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
     <Page title="Stock traceability & stock take" sub="Grade A = purchase ref + TC clear + verified · B = ref but TC / verification pending · C = no purchase ref">
       <Tabs base="/stores/traceability" active={tab} tabs={[['grades', 'Stock grades'], ['refs', 'Purchase reference (old indent × PO)'], ['take', 'Stock take']]} />
       <Msg msg={sp.msg} />
-      {tab === 'grades' && <Grades edit={edit} back={back} />}
+      {tab === 'grades' && <Grades edit={edit} back={back} grade={sp.grade ?? null} />}
       {tab === 'refs' && <Refs edit={edit} back={back} />}
       {tab === 'take' && <Take edit={edit} office={office} takeId={Number(sp.take) || 0} back={back} />}
     </Page>
   );
 }
 
-async function Grades({ edit, back }: { edit: boolean; back: string }) {
-  const [rows, refs] = await Promise.all([gradedStock(), purchaseRefs()]);
-  const count = (g: string) => rows.filter((r) => r.grade === g).length;
+async function Grades({ edit, back, grade }: { edit: boolean; back: string; grade: string | null }) {
+  const [all, refs] = await Promise.all([gradedStock(), purchaseRefs()]);
+  // Tile rule (Puja 06-12-2026): a tile filters the list below to exactly its rows (heading repeats tile + figure).
+  const pick = (g: string | null) => (g === 'PV' ? all.filter((r) => r.pvPending) : g && ['A', 'B', 'C'].includes(g) ? all.filter((r) => r.grade === g) : all);
+  const sel = grade && (grade === 'PV' || ['A', 'B', 'C'].includes(grade)) ? grade : null;
+  const rows = pick(sel);
+  const label = (g: string) => (g === 'PV' ? 'Physical verification pending' : `Grade ${g}`);
+  const href = (g: string) => filterHref('/stores/traceability', { tab: 'grades', grade: sel === g ? null : g }, 'grades-list');
+  const kg = Math.round(rows.reduce((t, r) => t + r.kg, 0));
   return (
     <>
       <div className="flex flex-wrap gap-2">
-        {['A', 'B', 'C'].map((g) => <Tile key={g} label={`Grade ${g}`} value={count(g)} tone={GRADE_TONE[g]} />)}
-        <Tile label="Physical verification pending" value={rows.filter((r) => r.pvPending).length} />
+        {['A', 'B', 'C', 'PV'].map((g) => <Tile key={g} label={label(g)} value={pick(g).length} tone={GRADE_TONE[g]} href={href(g)} active={sel === g} />)}
       </div>
+      {sel && (
+        <p id="grades-list" className="text-sm font-semibold text-slate-800">
+          <Link className="mr-2 text-blue-700 underline" href="/stores/traceability?tab=grades">← All stock</Link>
+          {filterHeading(label(sel), rows.length, { figure: `${kg.toLocaleString('en-IN')} kg`, noun: ['stock line', 'stock lines'], filter: 'store stock in hand' })}
+          {!rows.length && <span className="ml-2 font-normal text-amber-700">Why 0: no store stock line is {sel === 'PV' ? 'waiting for physical verification' : `graded ${sel}`} today.</span>}
+        </p>
+      )}
       <Table head={['Stock', 'Qty', 'Kg', 'Grade', 'Why', 'Purchase ref / manual grade / verified']} min={1100}>
         {rows.map((r) => (
           <tr key={r.id}>

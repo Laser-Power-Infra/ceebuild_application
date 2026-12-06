@@ -1,5 +1,6 @@
 import { pageRequires } from '@/lib/useCanEdit';
 import { can } from '@/lib/auth/permissions';
+import { drillHref } from '@/lib/ui/drill';
 import { growthHome } from '@/modules/growth/server/home';
 import { GrowthHeader, Pending, Tile, pctTxt, rs } from '@/modules/growth/ui/parts';
 
@@ -47,34 +48,34 @@ export default async function Page() {
           <div>Open orders: {h.states.orders.join(', ') || '–'}</div>
           <div>Enquiries (90 d): {h.states.enquiries.join(', ') || '–'}</div>
         </Tile>
-        <Tile title="Vendor registrations" href="/growth/registrations" value={`${h.registrations.approved} / ${h.registrations.total}`} tone={h.registrations.expired ? 'red' : h.registrations.due ? 'amber' : 'slate'}>
+        <Tile title="Vendor registrations" href={drillHref('growth-regs', '/growth')} value={`${h.registrations.approved} / ${h.registrations.total}`} tone={h.registrations.expired ? 'red' : h.registrations.due ? 'amber' : 'slate'}>
           <div>Approved / registered of all tracked</div>
           <div>Renewal due: {h.registrations.due} · expired: {h.registrations.expired}</div>
         </Tile>
-        <Tile title="New prospects (AI)" href="/growth/prospects" value={h.aiProspects.last30}>
+        <Tile title="New prospects (AI)" href={drillHref('growth-prospects', '/growth')} value={h.aiProspects.last30}>
           <div>Last 30 days (AI / tender scan)</div>
           <div>Total AI / tender prospects: {h.aiProspects.total}</div>
         </Tile>
-        <Tile title="Quote follow-ups due" href="/growth/followups" value={h.quoteFollowups.due} tone={h.quoteFollowups.overdue ? 'amber' : 'slate'}>
+        <Tile title="Quote follow-ups due" href={drillHref('growth-followups', '/growth')} value={h.quoteFollowups.due} tone={h.quoteFollowups.overdue ? 'amber' : 'slate'}>
           <div>Due today or earlier (day 3 / 7 / 15)</div>
           <div>Overdue: {h.quoteFollowups.overdue}</div>
         </Tile>
-        <Tile title="Dormant clients" href="/growth/followups#dormant" value={h.dormant.count}>
+        <Tile title="Dormant clients" href={drillHref('growth-dormant', '/growth')} value={h.dormant.count}>
           <div>No order in the dormant window</div>
           {money && <div>Past order value: {rs(h.dormant.value)}</div>}
         </Tile>
-        <Tile title="Performance certs" href="/growth/credentials" value={h.certificates.toRequest} tone={h.certificates.toRequest ? 'amber' : 'slate'}>
+        <Tile title="Performance certs" href={drillHref('growth-certs', '/growth')} value={h.certificates.toRequest} tone={h.certificates.toRequest ? 'amber' : 'slate'}>
           <div>To request · requested {h.certificates.requested} · received {h.certificates.received}</div>
           <div>References: {h.certificates.references}</div>
         </Tile>
-        <Tile title="Campaigns" href="/growth/social#campaigns" value={h.campaigns.running}>
+        <Tile title="Campaigns" href={drillHref('growth-campaigns', '/growth')} value={h.campaigns.running}>
           <div>Running · planned {h.campaigns.planned}</div>
         </Tile>
-        <Tile title="Posts awaiting approval" href="/growth/social" value={h.posts.awaitingApproval} tone={h.posts.awaitingApproval ? 'amber' : 'slate'}>
+        <Tile title="Posts awaiting approval" href={drillHref('growth-posts', '/growth')} value={h.posts.awaitingApproval} tone={h.posts.awaitingApproval ? 'amber' : 'slate'}>
           <div>LinkedIn: {h.posts.linkedin} · all platforms awaiting Puja</div>
           <div>In publish queue: {h.posts.queued}</div>
         </Tile>
-        <Tile title="Lost enquiries by reason" href="/growth/lost" value={h.lost.thisMonth}>
+        <Tile title="Lost enquiries by reason" href={drillHref('growth-lost', '/growth')} value={h.lost.thisMonth}>
           <div>This month</div>
           <div>Top (3 months): {h.lost.top.map((x) => `${x.code} ${x.count}`).join(' · ') || '–'}</div>
         </Tile>
