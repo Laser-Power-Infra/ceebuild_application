@@ -270,6 +270,13 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
   1. Apply the migration and dry-run AIL_REMAP_0612. Check the Summary sheet: every step should be found.
   2. Apply.
   3. Open `/purchase`: Lanarsy, AKS and the Uttarakhand orders show their required / ordered / to-order figures.
+### Open orders by shop stage – share of open MT (Puja 06-12-2026)
+- **Factory › Production (`/factory/production`)**: new card above the Stage pipeline – one stacked bar + table of stage / MT / % of the open MT.
+  - Open MT = BOM kg − dispatched of live orders with a BOM (orders without a BOM are counted in a note).
+  - Each stage = kg waiting at that stage (same figures as the Stage pipeline; Ready = made, not dispatched); the rest = "Not in production yet (steel to buy / receive / plan)".
+  - If the stages add up to more than the open BOM MT, the shares are of the stages' total and the card says so. With `?order=` it shows that order only.
+- **Code:** `src/lib/satya/stageShare.ts` (pure), `productionData` in `src/modules/satya/server/stages.ts`; test `tests/stageShare.test.ts`.
+- **How to test:** open `/factory/production`; the % column adds to 100 and the heading MT = open BOM MT.
 ## Indent job: no new draft when the BOM is already fully dispatched (Puja 06-12-2026)
 - **What the job checks now:** before the indent job makes a draft indent, it compares the current BOM weight with what the order has already dispatched.
 - **Dispatched weight:** the highest of app dispatches, the legacy dispatch register and the Tally sales linked to the order. These are the same sources as Pending orders.

@@ -16,6 +16,48 @@ const kgf = (kg: number | null) => (kg === null ? '–' : `${Math.round(kg).toLo
 const LEVEL: Record<Level, string> = { green: 'bg-emerald-500', amber: 'bg-amber-500', red: 'bg-rose-600', grey: 'bg-slate-300' };
 const LEVEL_TONE: Record<Level, Tone> = { green: 'ok', amber: 'due', red: 'blocked', grey: 'neutral' };
 
+const SHARE_COLORS = ['#94a3b8', '#2563eb', '#0891b2', '#7c3aed', '#db2777', '#ea580c', '#ca8a04', '#16a34a', '#0d9488', '#4f46e5', '#059669'];
+
+/** Open orders by shop stage – share of the open MT (Puja 06-12-2026): one stacked bar + the figures. */
+function StageShareCard({ share }: { share: ProductionData['share'] }) {
+  const mt = (kg: number) => `${(kg / 1000).toLocaleString('en-IN', { maximumFractionDigits: 1 })} MT`;
+  const rows = share.rows.filter((r) => r.kg > 0);
+  return (
+    <Card title={`Open orders by shop stage – share of ${mt(share.openKg)} open`}>
+      {rows.length === 0 ? (
+        <p className="text-xs text-slate-500">No open MT with a BOM.</p>
+      ) : (
+        <>
+          <div className="flex h-5 w-full overflow-hidden rounded" role="img" aria-label="Share of open MT by stage">
+            {rows.map((r) => (
+              <div key={r.key} title={`${r.label}: ${mt(r.kg)} (${r.pct}%)`} style={{ width: `${r.pct}%`, background: SHARE_COLORS[share.rows.indexOf(r) % SHARE_COLORS.length] }} />
+            ))}
+          </div>
+          <table className="mt-2 w-full text-xs">
+            <tbody>
+              {share.rows.map((r, i) => (
+                <tr key={r.key} className={r.kg ? '' : 'text-slate-400'}>
+                  <td className="py-0.5 pr-2">
+                    <span className="mr-1.5 inline-block h-2.5 w-2.5 rounded-sm align-middle" style={{ background: SHARE_COLORS[i % SHARE_COLORS.length] }} />
+                    {r.label}
+                  </td>
+                  <td className="py-0.5 pr-2 text-right tabular-nums">{mt(r.kg)}</td>
+                  <td className="py-0.5 text-right font-semibold tabular-nums">{r.pct}%</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="mt-1 text-[11px] text-slate-500">
+            Open MT = BOM kg − dispatched of live orders with a BOM. Stage kg = waiting at that stage (Ready = made, not dispatched); the rest is not in production yet.
+            {share.overBom ? ' The stages add up to more than the open BOM MT, so the shares are of the stages’ total.' : ''}
+            {share.noBomOrders ? ` ${share.noBomOrders} open order(s) without a BOM are not in the chart.` : ''}
+          </p>
+        </>
+      )}
+    </Card>
+  );
+}
+
 function Bar({ pct, level }: { pct: number | null; level: Level }) {
   return (
     <div className="h-2 w-24 rounded bg-slate-100" title={pct === null ? 'not set' : `${pct}%`}>
@@ -120,6 +162,7 @@ export function ProductionStagesPage({ data, orderId, initialStage = null }: { d
   return (
     <div className="space-y-4">
       {msg && <div className="rounded-lg bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800">{msg}</div>}
+      <StageShareCard share={data.share} />
       <Card title="Stage pipeline (kg waiting · no. of cards)">
         <div className="flex flex-wrap gap-2">
           {data.pipeline.map((p, i) => {

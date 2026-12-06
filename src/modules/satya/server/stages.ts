@@ -219,7 +219,10 @@ export async function productionData(role: string, orderId: number | null): Prom
     READY: { kg: r3(readyKg), items: facts.length },
   };
   for (const m of machines) if (m.level === 'red') attention.push({ kind: 'Machine behind plan', text: `${m.code} ${m.name}: made ${m.madeKg} kg of ${m.plannedKg} kg planned (${m.pct}%)`, href: '/production/daily/list' });
-  return { pipeline: PIPELINE_STAGES.map((st) => ({ key: st.key, label: st.label, ...by[st.key] })), machines, attention, cards, money, canEdit: can(role, 'production.edit') };
+  const pipeline = PIPELINE_STAGES.map((st) => ({ key: st.key, label: st.label, ...by[st.key] }));
+  const { stageShare } = await import('@/lib/satya/stageShare');
+  const share = stageShare(orderId ? facts.filter((o) => o.orderId === orderId) : facts, pipeline.map((p) => ({ key: p.key, label: p.label, kg: p.kg })));
+  return { pipeline, share, machines, attention, cards, money, canEdit: can(role, 'production.edit') };
 }
 
 async function attentionList(): Promise<AttentionItem[]> {
