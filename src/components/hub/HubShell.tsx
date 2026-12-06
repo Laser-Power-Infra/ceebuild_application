@@ -17,7 +17,7 @@ import { FitView } from './FitView';
 import { GUIDE, type GuideStep } from '@/lib/ui/guide';
 import { activeSubHref, railLayout, SUB_NAV, type NavLeaf } from '@/lib/ui/hubNav';
 import {
-  LANGS, LANG_COOKIE, ROLES, SCREENS, VIEW_AS_COOKIE, navSub, screenOf,
+  LANGS, LANG_COOKIE, ROLES, SCREENS, VIEW_AS_COOKIE, hubRolesOf, navSub, screenHrefFor, screenOf,
   type HubRole, type HubScreen, type Lang,
 } from '@/lib/ui/hub';
 
@@ -51,7 +51,9 @@ export function HubShell({ user, role, realRole, screens: screensIn, lang, badge
   const current = screenOf(pathname, screens);
   // Six sections, every link once (Puja 05-12-2026).
   // Admin-only sub-items for Admin / Management logins (Management holds every Admin right).
-  const rail = railLayout(screens, (x) => SCREENS[x].href, SUB_NAV, { admin: realRole === 'admin' || realRole === 'management' });
+  // Seven roles (Puja 06-12-2026): per-role items follow the role shown (Admin's view-as shows that role's menu exactly).
+  const roles = role === realRole ? hubRolesOf(user?.role) : [role];
+  const rail = railLayout(screens, (x) => screenHrefFor(roles, x), SUB_NAV, { admin: realRole === 'admin' || realRole === 'management', adminOnly: realRole === 'admin' && role === 'admin', roles });
   // Phones: the left panel is the menu drawer (Puja 06-12-2026), closed after each navigation.
   const [menuOpen, setMenuOpen] = useState(false);
   useEffect(() => setMenuOpen(false), [pathname]);
@@ -195,7 +197,7 @@ export function HubShell({ user, role, realRole, screens: screensIn, lang, badge
             const sub = navSub(lang, s);
             return (
               <span key={s} style={{ display: 'contents' }}>
-                <Link className="cb-navbtn" href={m.href} aria-current={current === s ? 'page' : undefined}>
+                <Link className="cb-navbtn" href={screenHrefFor(roles, s)} aria-current={current === s ? 'page' : undefined}>
                   <span className="ic"><Icon k={m.ic} /></span>
                   <span>
                     {m.en}

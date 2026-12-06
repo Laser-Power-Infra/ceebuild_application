@@ -329,7 +329,9 @@ export function splitNavSections<T extends { key: string }>(role: string | null 
 /** Orders list scope: Production sees only orders with production activity or an open plan ("his orders"). */
 export const ordersScopeFor = (role: string | null | undefined): 'production' | 'all' => (roleParts(role).every((r) => r === 'Production' || r === 'QC') && roleParts(role).length ? 'production' : 'all');
 /** Pages outside a strict role view (Production): the Home cockpit and the Control Tower. */
-const ROLE_HIDDEN_PAGES: Record<string, string[]> = { Production: ['/home', '/overview'], Purchase: ['/home', '/overview', '/receive', '/plan'], QC: ['/home', '/overview'] };
+// Puja 06-12-2026: Purchase follows "Material inwards pending" (/receive?home=purchase) – the menu rule
+// (src/lib/ui/menuAccess.ts) keeps every role to its own pages.
+const ROLE_HIDDEN_PAGES: Record<string, string[]> = { Production: ['/home', '/overview'], Purchase: ['/home', '/overview', '/plan'], QC: ['/home', '/overview'] };
 /** False when `pathname` lies outside the role's view (proxy.ts redirects to PRODUCTION_HOME). */
 export function pageInRoleView(role: string | null | undefined, pathname: string): boolean {
   // Several roles: a page is hidden only when every role hides it.
@@ -399,8 +401,10 @@ const PAGE_CAPS: [prefix: string, cap: Capability][] = [
   ['/api/management', 'management.open'],
 ];
 /** Capability a page / API path needs, or null. `/` (the quotation dashboard) needs dockets.view. */
-export function pathCapability(pathname: string): Capability | null {
+export function pathCapability(pathname: string, search?: URLSearchParams | null): Capability | null {
   if (pathname === '/') return 'dockets.view';
+  // Material inwards pending (/receive?home=purchase): Purchase follows it (Puja 06-12-2026); entry stays shop-floor.
+  if (pathname === '/receive' && search?.get('home') === 'purchase') return 'stock.view';
   for (const [prefix, cap] of PAGE_CAPS) {
     if (pathname === prefix || pathname.startsWith(prefix + '/')) return cap;
   }
@@ -409,17 +413,18 @@ export function pathCapability(pathname: string): Capability | null {
 /** Where a Production user lands instead of a page they may not open. */
 // Satya's app Summary (spec 7A): the landing page of the Production role.
 export const PRODUCTION_HOME = '/receive'; // user 04-12-2026: Satya's first tab = material received entry (was /plan)
-/** Landing page of a role that cannot open a page (proxy redirect). */
-export const PURCHASE_HOME = '/purchase/section';
+/** Landing page of a role that cannot open a page (proxy redirect). Puja 06-12-2026: the Purchase home tiles. */
+export const PURCHASE_HOME = '/purchase/home';
 /** Landing page of a role that cannot open a page (proxy redirect); several roles = the first one's. */
 export const homeForRole = (role: string | null | undefined): string => {
   const r = roleParts(role)[0] ?? '';
-  return r === 'Purchase' ? PURCHASE_HOME : r === 'QC' ? '/quality' : r === 'Accounts' ? '/accounts/tally' : r === 'Execution' ? '/orders' : r === 'Management' ? '/home' : PRODUCTION_HOME;
+  // Seven roles (Puja 06-12-2026): Office (User / Viewer / the merged Marketing / Execution) and Management open Today.
+  return r === 'Purchase' ? PURCHASE_HOME : r === 'QC' ? '/quality' : r === 'Accounts' ? '/accounts/tally' : r === 'Production' ? PRODUCTION_HOME : '/home';
 };
 /** First screen after sign-in ("My work" of the role). */
 export const landingFor = (role: string | null | undefined): string => {
   const r = roleParts(role)[0] ?? '';
-  return r === 'Production' || r === 'Purchase' || r === 'QC' || r === 'Accounts' || r === 'Execution' ? homeForRole(r) : '/home';
+  return homeForRole(r);
 };
 
 // ---- machines: fields Production may change (status / availability; rates stay read-only)

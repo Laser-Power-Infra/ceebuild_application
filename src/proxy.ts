@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { getToken } from 'next-auth/jwt';
 import { can, homeForRole, landingFor, pageInRoleView, pathCapability } from '@/lib/auth/permissions';
+import { pageInRoleMenu } from '@/lib/ui/menuAccess';
 import { hiddenModules, isPathHidden } from '@/lib/moduleVisibility';
 
 /**
@@ -61,7 +62,7 @@ export async function proxy(req: NextRequest) {
   // Role rules for whole pages / API reads (src/lib/auth/permissions.ts), e.g. Production has no quotation,
   // costing, billing or audit log. Guests are not limited here: viewing is public.
   if (session?.role) {
-    const cap = pathCapability(pathname);
+    const cap = pathCapability(pathname, req.nextUrl.searchParams);
     if (cap && !can(session.role, cap)) {
       if (pathname.startsWith('/api/')) return jsonError('Forbidden for your role', 403);
       return NextResponse.redirect(new URL(homeForRole(session.role as string), req.url));
@@ -69,6 +70,12 @@ export async function proxy(req: NextRequest) {
     // Role views (Puja 01-12-2026): Production works in Factory + Quality only (no Home cockpit / Control Tower).
     if (!pathname.startsWith('/api/') && SAFE_METHODS.has(method) && !pageInRoleView(session.role as string, pathname)) {
       return NextResponse.redirect(new URL(homeForRole(session.role as string), req.url));
+    }
+    // Seven roles (Puja 06-12-2026): a role opens only the pages of its menu (Admin / Management everything). Pages
+    // only – server actions (next-action) and API reads keep their capability checks.
+    if (!pathname.startsWith('/api/') && SAFE_METHODS.has(method) && !req.headers.get('next-action') && !pageInRoleMenu(session.role as string, pathname)) {
+      const home = homeForRole(session.role as string);
+      if (pathname !== home) return NextResponse.redirect(new URL(`${home}?denied=${encodeURIComponent(pathname)}`, req.url));
     }
   }
 

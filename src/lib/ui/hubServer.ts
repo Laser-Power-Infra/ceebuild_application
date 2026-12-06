@@ -30,7 +30,7 @@ export async function logGuideDone(userId: number | null, screen: string): Promi
 }
 
 /** Default language per role when the user has not picked one (App Preview: Satya's screens in Hindi). */
-const ROLE_LANG: Record<HubRole, Lang> = { admin: 'en', office: 'en', production: 'hi', accounts: 'en', purchase: 'en', management: 'en', execution: 'en', qc: 'hi' };
+const ROLE_LANG: Record<HubRole, Lang> = { admin: 'en', office: 'en', production: 'hi', accounts: 'en', purchase: 'en', management: 'en', qc: 'hi' };
 
 export interface HubContext {
   lang: Lang;

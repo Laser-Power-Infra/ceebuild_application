@@ -6,6 +6,8 @@ import { can } from '@/lib/auth/permissions';
 import { PURCHASE_GROUPS, PURCHASE_GROUP_LABELS, CLOSE_LABELS, type PurchaseGroup } from '@/lib/purchase/section';
 import * as ps from '@/modules/purchase/server/section';
 import * as act from '@/app/actions/purchaseSection';
+import { BackButton } from '@/components/hub/BackButton';
+import { isToPlace } from '@/lib/purchase/homeTiles';
 
 // Purchase section (Puja 05-12-2026): left panel of functions (like Production), the work on the right. The purchase
 // side of the indents – not the sale orders: what to buy, enquiries + quotes + comparative, Tally PO no. + PO annexure,
@@ -53,7 +55,7 @@ export async function PurchaseSection({ sp, role }: { sp: Record<string, string 
   const edit = can(role, 'purchase.edit');
   const admin = can(role, 'purchase.approve');
   const money = edit || can(role, 'money.view');
-  const back = `/purchase/section?${new URLSearchParams(Object.entries({ v: view, g: sp.g, s: sp.s, asOf: sp.asOf }).filter(([, x]) => !!x) as [string, string][]).toString()}`;
+  const back = `/purchase/section?${new URLSearchParams(Object.entries({ v: view, g: sp.g, s: sp.s, asOf: sp.asOf, from: sp.from }).filter(([, x]) => !!x) as [string, string][]).toString()}`;
   const hidden = <input type="hidden" name="back" value={back} />;
 
   let body: ReactNode;
@@ -78,11 +80,13 @@ export async function PurchaseSection({ sp, role }: { sp: Record<string, string 
   // ------------------------------------------------------------ indent lines in 3 groups
   async function linesView() {
     const [lines, vendors] = await Promise.all([ps.purchaseLines(), ps.vendorOptions()]);
-    const g = (PURCHASE_GROUPS as readonly string[]).includes(sp.g ?? '') ? (sp.g as PurchaseGroup) : 'STANDARD';
+    // g=all (Purchase home tile "Indents to place", Puja 06-12-2026): every group, same count as the tile.
+    const g: PurchaseGroup | 'all' = sp.g === 'all' ? 'all' : (PURCHASE_GROUPS as readonly string[]).includes(sp.g ?? '') ? (sp.g as PurchaseGroup) : 'STANDARD';
     const st = sp.s ?? 'open';
-    const inGroup = lines.filter((l) => l.group === g);
-    const shown = inGroup.filter((l) => (st === 'all' ? true : st === 'toorder' ? l.status === 'TO_ORDER' || l.status === 'QUOTE_AWAITED' : st === 'ordered' ? l.status === 'ORDERED' : l.status !== 'RECEIVED'));
-    const count = (x: PurchaseGroup) => lines.filter((l) => l.group === x && (l.status === 'TO_ORDER' || l.status === 'QUOTE_AWAITED')).length;
+    const inGroup = g === 'all' ? lines : lines.filter((l) => l.group === g);
+    const shown = inGroup.filter((l) => (st === 'all' ? true : st === 'toorder' ? isToPlace(l.status) : st === 'ordered' ? l.status === 'ORDERED' : l.status !== 'RECEIVED'));
+    const count = (x: PurchaseGroup) => lines.filter((l) => l.group === x && isToPlace(l.status)).length;
+    const allCount = lines.filter((l) => isToPlace(l.status)).length;
     const tab = (x: PurchaseGroup) => (
       <Link key={x} href={`/purchase/section?v=lines&g=${x}`} className="lnk" style={{ padding: '6px 10px', borderRadius: 8, fontWeight: 600, background: g === x ? 'rgb(var(--cb-blue-100))' : 'transparent' }}>
         {PURCHASE_GROUP_LABELS[x]} <Chip s={count(x) ? 'red' : 'green'}>{count(x)} to order</Chip>
@@ -91,7 +95,12 @@ export async function PurchaseSection({ sp, role }: { sp: Record<string, string 
     const kgSum = shown.reduce((t, l) => t + (l.kg ?? 0), 0);
     return (
       <>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>{PURCHASE_GROUPS.map(tab)}</div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+          {PURCHASE_GROUPS.map(tab)}
+          <Link href="/purchase/section?v=lines&g=all&s=toorder" className="lnk" style={{ padding: '6px 10px', borderRadius: 8, fontWeight: 600, background: g === 'all' ? 'rgb(var(--cb-blue-100))' : 'transparent' }}>
+            All groups <Chip s={allCount ? 'red' : 'green'}>{allCount} to order</Chip>
+          </Link>
+        </div>
         <div style={row}>
           {[['open', 'Open'], ['toorder', 'To order'], ['ordered', 'Ordered (pending)'], ['all', 'All']].map(([k, t]) => (
             <Link key={k} href={`/purchase/section?v=lines&g=${g}&s=${k}`} className="lnk small" style={{ fontWeight: st === k ? 700 : 400 }}>{t}</Link>
@@ -447,6 +456,7 @@ export async function PurchaseSection({ sp, role }: { sp: Record<string, string 
           ))}
         </nav>
         <div style={{ minWidth: 0 }}>
+          {sp.from === 'home' && <div style={{ marginBottom: 6 }}><BackButton fallback="/purchase/home" label="← Back to Purchase home" /></div>}
           <h2 style={{ margin: '0 0 8px', fontSize: 18 }}>{VIEWS.find((v) => v[0] === view)?.[1]}</h2>
           {missing ? <div className="rounded p-2 text-sm bg-red-50 text-red-800">{missing}</div> : body}
         </div>

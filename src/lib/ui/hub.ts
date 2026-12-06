@@ -8,7 +8,8 @@ export type HubScreen =
   | 'home' | 'enquiry' | 'order' | 'receive' | 'purchase' | 'plan' | 'quality' | 'assets'
   | 'dispatch' | 'money' | 'review' | 'masters' | 'open' | 'rules' | 'inspection';
 
-export type HubRole = 'admin' | 'office' | 'production' | 'accounts' | 'purchase' | 'management' | 'execution' | 'qc';
+// Seven roles (Puja 06-12-2026): Marketing / Execution merged into Office (stored "Execution" = Office).
+export type HubRole = 'admin' | 'office' | 'production' | 'qc' | 'purchase' | 'accounts' | 'management';
 export type Lang = 'en' | 'hi' | 'bn' | 'or';
 export const LANGS: Record<Lang, string> = { en: 'English', hi: 'हिन्दी Hindi', bn: 'বাংলা Bengali', or: 'ଓଡ଼ିଆ Odia' };
 export const isLang = (x: unknown): x is Lang => x === 'en' || x === 'hi' || x === 'bn' || x === 'or';
@@ -27,8 +28,8 @@ export const SCREENS: Record<HubScreen, { en: string; hi: string; ic: IconKey; h
   order: { en: 'Orders', hi: 'ऑर्डर', ic: 'order', href: '/orders' },
   // User 04-12-2026: Satya's first tab – only the entry of received material (order -> section dropdown).
   receive: { en: 'Factory entry', hi: 'फैक्ट्री एंट्री', ic: 'stock', href: '/receive' },
-  // Puja 06-12-2026: Purchase opens on purchase work (indents to place, open POs, inwards pending), not on Stock.
-  purchase: { en: 'Purchase', hi: 'ख़रीद', ic: 'purchase', href: '/purchase/section', match: ['/purchase', '/planning/purchase', '/planning/indent', '/planning/store-stock', '/stores'] },
+  // Puja 06-12-2026: Purchase opens on its home tiles "Indents to place" and "Open POs" (not on Stock).
+  purchase: { en: 'Purchase', hi: 'ख़रीद', ic: 'purchase', href: '/purchase/home', match: ['/purchase', '/planning/purchase', '/planning/indent', '/planning/store-stock', '/stores'] },
   plan: { en: 'Daily plan & production', hi: 'दैनिक योजना और उत्पादन', ic: 'plan', href: '/plan', match: ['/production', '/factory', '/planning/production', '/planning/master-plan'] },
   quality: { en: 'Tests & lab', hi: 'टेस्ट और लैब', ic: 'qc', href: '/quality' },
   assets: { en: 'Assets, maintenance & calibration', hi: 'मशीन, मेंटेनेंस और कैलिब्रेशन', ic: 'card', href: '/assets', match: ['/admin/machines', '/admin/assets', '/factory/maintenance'] },
@@ -46,7 +47,9 @@ export const SCREENS: Record<HubScreen, { en: string; hi: string; ic: IconKey; h
 export const ROLES: Record<HubRole, { label: string; screens: HubScreen[]; home: HubScreen }> = {
   // Puja 06-12-2026: "Open items · data pending" is Management's only.
   admin: { label: 'Admin', screens: ['home', 'enquiry', 'order', 'receive', 'purchase', 'plan', 'quality', 'inspection', 'assets', 'dispatch', 'money', 'review', 'masters', 'rules'], home: 'home' },
-  office: { label: 'Office', screens: ['home', 'enquiry', 'order', 'purchase', 'dispatch'], home: 'home' },
+  // Seven roles (Puja 06-12-2026): Office = Today · Sales · Orders · Client inspection · Dispatch (Marketing / Execution
+  // merged in); purchase pages are the Purchase role's.
+  office: { label: 'Office', screens: ['home', 'enquiry', 'order', 'inspection', 'dispatch'], home: 'home' },
   // User 04-12-2026: every function once for Production – stock, maintenance, indents, drawings live in Factory entry.
   // User 04-12-2026: the left panel shows only the 8 main functions (nested under Factory entry, src/lib/ui/hubNav.ts).
   // Puja 06-12-2026: Production sees Factory + Quality (QC) (+ Dispatch); QC pages moved out of Factory entry.
@@ -54,20 +57,30 @@ export const ROLES: Record<HubRole, { label: string; screens: HubScreen[]; home:
   // Puja 06-12-2026: the Accounts tab shows accounts pages only (Tally, billing, payments, receivables).
   accounts: { label: 'Accounts', screens: ['money'], home: 'money' },
   // Purchase role (Puja 05-12-2026): the Purchase section only.
-  purchase: { label: 'Purchase', screens: ['purchase'], home: 'purchase' },
+  // Puja 06-12-2026: Today (My tasks) + Indents · Purchase orders · Inward follow-up.
+  purchase: { label: 'Purchase', screens: ['home', 'purchase'], home: 'purchase' },
   // Six roles (Puja 05-12-2026): each opens on its own work, sees only its own menu; the rest via More (view only).
   // Puja 06-12-2026: management pages grouped first, then every other section with its own information (view; approvals as Admin).
   management: { label: 'Management', screens: ['home', 'review', 'enquiry', 'order', 'purchase', 'receive', 'plan', 'quality', 'inspection', 'assets', 'dispatch', 'money', 'open'], home: 'home' },
-  execution: { label: 'Marketing / Execution', screens: ['enquiry', 'order', 'inspection', 'dispatch'], home: 'order' },
   qc: { label: 'QC', screens: ['quality', 'inspection'], home: 'quality' },
 };
+
+/**
+ * Href of a screen button for the login's shell roles: "Today" opens the Home cockpit for Admin / Office / Management;
+ * for a role without the cockpit (Purchase, Puja 06-12-2026) it opens My tasks.
+ */
+export function screenHrefFor(roles: HubRole[], s: HubScreen): string {
+  if (s === 'home' && !roles.some((r) => r === 'admin' || r === 'office' || r === 'management')) return '/my-tasks';
+  return SCREENS[s].href;
+}
 
 /** App role (users.role) -> shell role. User / Viewer are the office team. */
 export function hubRoleOf(role: string | null | undefined): HubRole {
   return hubRolesOf(role)[0];
 }
 
-const HUB_OF: Record<string, HubRole> = { Admin: 'admin', Production: 'production', Accounts: 'accounts', Purchase: 'purchase', Management: 'management', Execution: 'execution', QC: 'qc' };
+// Puja 06-12-2026: a stored "Execution" (Marketing / Execution, merged) is Office.
+const HUB_OF: Record<string, HubRole> = { Admin: 'admin', Production: 'production', Accounts: 'accounts', Purchase: 'purchase', Management: 'management', Execution: 'office', QC: 'qc' };
 /** Shell roles of a login (several roles "Accounts+Execution" -> both); User / Viewer = office. */
 export function hubRolesOf(role: string | null | undefined): HubRole[] {
   const parts = String(role ?? '').split('+').map((r) => r.trim()).filter(Boolean);

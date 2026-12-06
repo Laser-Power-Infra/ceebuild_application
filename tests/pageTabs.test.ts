@@ -41,7 +41,7 @@ test('Tally figures are Admin > Data imports only; admin-only items hidden from 
   const accLinks = accRail.flatMap((s) => s.entries.flatMap((e) => flat(e.nodes.flatMap((n) => n.kids ?? [n as NavLeaf])))).map((l) => l.href);
   assert.ok(!accLinks.includes('/finance/tally'));
   assert.ok(!accLinks.includes('/finance/tally-coverage'));
-  const adm = railLayout(ROLES.admin.screens, href, SUB_NAV, { admin: true });
+  const adm = railLayout(ROLES.admin.screens, href, SUB_NAV, { admin: true, adminOnly: true });
   const admLinks = adm.flatMap((s) => s.entries.flatMap((e) => flat(e.nodes.flatMap((n) => n.kids ?? [n as NavLeaf])))).map((l) => l.href);
   assert.ok(admLinks.includes('/finance/tally'));
   assert.ok(admLinks.includes('/?tab=master'));

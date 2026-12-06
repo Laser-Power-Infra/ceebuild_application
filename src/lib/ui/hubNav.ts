@@ -1,4 +1,4 @@
-import type { HubScreen } from './hub';
+import type { HubRole, HubScreen } from './hub';
 import { BILLING_KEYS, EXECUTION_KEYS, REGISTER_LABELS } from '@/modules/registers/columns';
 
 /**
@@ -9,7 +9,7 @@ import { BILLING_KEYS, EXECUTION_KEYS, REGISTER_LABELS } from '@/modules/registe
  * under the item, opened by its first sub-item, own URL each). On phones the left panel is the menu drawer with the
  * same nesting.
  */
-export interface NavLeaf { en: string; hi: string; href?: string; head?: boolean; /** Old names (still found by page search). */ aka?: string[]; /** Shown only when the role does not have this screen (its own head). */ unless?: HubScreen; /** Admin / Management only. */ admin?: boolean; /** Page tabs nested under this item (filled by railLayout from PAGE_TABS). */ tabs?: NavLeaf[] }
+export interface NavLeaf { en: string; hi: string; href?: string; head?: boolean; /** Old names (still found by page search). */ aka?: string[]; /** Shown only when the role does not have this screen (its own head). */ unless?: HubScreen; /** Admin / Management only. */ admin?: boolean; /** Admin only (not Management). */ adminOnly?: boolean; /** Shown only to these shell roles (Admin / Management always see it). */ only?: HubRole[]; /** Page tabs nested under this item (filled by railLayout from PAGE_TABS). */ tabs?: NavLeaf[] }
 export interface NavNode { en: string; hi: string; href?: string; kids?: NavLeaf[]; tabs?: NavLeaf[]; aka?: string[] }
 
 const T = (en: string, href?: string, extra: Partial<NavLeaf> = {}): NavLeaf => ({ en, hi: en, href, ...extra });
@@ -105,11 +105,12 @@ const G = (en: string, kids: NavLeaf[], aka: string[] = []): NavNode => ({ en, h
 
 export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
   // HOME – screen button "Today" (/home)
+  // Seven roles (Puja 06-12-2026): Office "Today" = My tasks + Approvals; Purchase "Today" = My tasks.
   home: [
-    L('Orders overview', '/overview', ['Control Tower']),
-    L('Approvals', '/approvals', ['Approval Queue']),
-    L('Things to fix', '/home/gaps', ['Fix lists', 'Gaps to fix']),
-    L('My pending tasks', '/my-tasks'),
+    L('My tasks', '/my-tasks', ['My pending tasks']),
+    L('Approvals', '/approvals', ['Approval Queue'], { only: ['office'] }),
+    L('Orders overview', '/overview', ['Control Tower'], { only: [] }),
+    L('Things to fix', '/home/gaps', ['Fix lists', 'Gaps to fix'], { only: [] }),
   ],
   // HOME – screen button "Business review" (/review)
   review: [
@@ -126,39 +127,44 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
       L('Enquiries', '/costing/enquiries'),
       L('Costing & offers', '/?tab=dockets', ['Costing & Offers']),
       L('Sales pipeline', '/growth', ['Sales Pipeline']),
-      L('Terms & conditions', '/?tab=terms', ['Terms & Conditions']),
-      L('Audit log (costing)', '/?tab=logs', [], { admin: true }),
-      L('Master dropdowns', '/?tab=master', [], { admin: true }),
+      // Puja 06-12-2026: Admin only.
+      L('Terms & conditions', '/?tab=terms', ['Terms & Conditions'], { adminOnly: true }),
+      L('Audit log (costing)', '/?tab=logs', [], { adminOnly: true }),
+      L('Master dropdowns', '/?tab=master', [], { adminOnly: true }),
     ]),
   ],
   // ORDERS (Office) – screen button "Orders" (/orders)
+  // Office (Puja 06-12-2026): Orders · New order · Drawing & QAP approvals · Pending orders · Order trace · Client reports.
   order: [
     L('New order', '/orders/setup', ['Order Set-up', 'Contract Review', 'Order Set-up / Contract Review']),
-    G('Drawings & QAP', [
-      L('Drawing & QAP approvals', '/planning/approvals', ['Drawing & QAP Approvals']),
-      L('QAP', '/inspection?view=qap'),
-    ]),
-    G('Order status', [
-      L('Pending orders', '/home/pending-orders', ['Pending Orders']),
-      L('Order trace', '/execution/order-trace'),
-      L('Action plans', '/action-plans'),
-    ]),
+    L('Drawing & QAP approvals', '/planning/approvals', ['Drawing & QAP Approvals', 'Drawings & QAP']),
+    L('Pending orders', '/home/pending-orders', ['Pending Orders', 'Order status']),
+    L('Order trace', '/execution/order-trace'),
     L('Client reports', '/client-reports', ['Client execution reports']),
+    L('Action plans', '/action-plans', [], { only: [] }),
   ],
   // PURCHASE – screen button "Purchase" (/purchase = indents & stock)
+  // Purchase (Puja 06-12-2026): Indents · Purchase orders · Inward follow-up; the screen opens on /purchase/home.
   purchase: [
     G('Indents', [
       L('RM indent', '/planning/indent', ['RM Indent']),
       L('RM purchase plan', '/planning/purchase', ['RM Purchase Plan']),
+      L('Indents for consumables', '/factory/stores?tab=indents'),
     ]),
-    L('Purchase orders', '/purchase/section', ['Purchase Desk', 'Tally PO link']),
-    L('Suppliers & rates', '/admin/vendors', ['Vendor Master']),
+    G('Purchase orders', [
+      L('Purchase orders', '/purchase/section', ['Purchase Desk', 'Tally PO link']),
+      L('Suppliers & rates', '/admin/vendors', ['Vendor Master']),
+    ]),
+    G('Inward follow-up', [
+      L('Material inwards pending', '/receive?home=purchase&tab=enter'),
+      L('Purchase / fasteners inward', '/factory/stores?tab=inward'),
+    ]),
   ],
   // FACTORY – screen button "Factory entry" (/receive)
   receive: [
     G('Material in', [
       L('RM inward', '/factory/rm-inward', ['RM Inward']),
-      L('Material inwards pending', '/receive?home=purchase&tab=enter'),
+      // Material inwards pending: under Purchase › Inward follow-up (Puja 06-12-2026, one head per page).
       L('Indent lines to approve', '/receive?home=indent'),
     ], ['RM inward']),
     G('Stock', [
@@ -177,9 +183,8 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
       L('Stock other than RM', '/factory/stores?tab=items'),
       L('Common consumables · MOQ', '/factory/stores?tab=reorder'),
       L('Common spares (from purchases)', '/factory/stores?tab=spares'),
-      L('Indents for consumables', '/factory/stores?tab=indents'),
+      // Indents for consumables, Purchase / fasteners inward: under Purchase (Puja 06-12-2026).
       L('Issue', '/factory/stores?tab=issue'),
-      L('Purchase / fasteners inward', '/factory/stores?tab=inward'),
       L('Semi-finished / finished (stores)', '/factory/stores?tab=wip'),
       L('Physical count (stores)', '/factory/stores?tab=count', ['Physical count']),
       L('Complaints register', '/factory/stores?tab=complaints'),
@@ -242,13 +247,16 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
     L('Inspection offer', '/inspection?view=offer'),
     L('Inspection report · signed copy', '/inspection?view=report'),
     L('Internal TC', '/inspection?view=tc'),
-    L('QC (order-wise)', '/factory/qc'),
-    L('Quality registers', '/execution?view=quality', ['Quality Registers']),
-    L('Inspector register', '/quality/inspectors'),
+    // Office sees only the three above ("Client inspection"); the rest is the floor's / QC's.
+    L('QC (order-wise)', '/factory/qc', [], { only: ['production', 'qc'] }),
+    L('Quality registers', '/execution?view=quality', ['Quality Registers'], { only: ['production', 'qc'] }),
+    L('Inspector register', '/quality/inspectors', [], { only: ['production', 'qc'] }),
+    L('QAP', '/inspection?view=qap', [], { only: ['production', 'qc'] }),
   ],
   // DISPATCH – screen button "Dispatch & documents" (/execution)
   dispatch: [
-    L('Dispatch & documents', '/execution', ['Inspection, DI & Dispatch']),
+    // Puja 06-12-2026: "Dispatch & documents" once – the screen button; its registers are listed under it.
+    G('Registers', EXECUTION_KEYS.map((k, i) => L(REGISTER_LABELS[k], i === 0 ? '/execution' : `/execution?reg=${k}`, i === 0 ? ['Inspection, DI & Dispatch'] : []))),
     L('Vehicles', '/logistics', ['Vehicle Indents']),
     L('Packing & weight lists', '/execution/packing', ['Packing & Weight Lists']),
   ],
@@ -330,14 +338,14 @@ export function activeSubHref(pathname: string, search: string, nodes: NavNode[]
  * production" – 6 views; "admin sidebar mein bhi duplicates check kro"). Each role sees only its own screens; a section
  * header shows when the role sees more than one section.
  */
-export const RAIL_SECTIONS: { key: string; en: string; hi: string; screens: HubScreen[] }[] = [
+export const RAIL_SECTIONS: { key: string; en: string; hi: string; screens: HubScreen[]; /** Heading for a role (Puja 06-12-2026 seven roles). */ roleEn?: Partial<Record<HubRole, string>> }[] = [
   // Puja 06-12-2026: one head per page.
-  { key: 'mgt', en: 'Home', hi: 'होम', screens: ['home', 'review', 'open'] },
+  { key: 'mgt', en: 'Home', hi: 'होम', screens: ['home', 'review', 'open'], roleEn: { office: 'Today', purchase: 'Today' } },
   { key: 'sales', en: 'Sales', hi: 'सेल्स', screens: ['enquiry'] },
   { key: 'office', en: 'Orders', hi: 'ऑर्डर', screens: ['order'] },
   { key: 'purchase', en: 'Purchase', hi: 'ख़रीद', screens: ['purchase'] },
   { key: 'production', en: 'Factory', hi: 'फैक्ट्री', screens: ['receive', 'plan', 'assets'] },
-  { key: 'quality', en: 'Quality (QC)', hi: 'क्वालिटी', screens: ['quality', 'inspection'] },
+  { key: 'quality', en: 'Quality (QC)', hi: 'क्वालिटी', screens: ['quality', 'inspection'], roleEn: { office: 'Client inspection' } },
   { key: 'dispatch', en: 'Dispatch', hi: 'डिस्पैच', screens: ['dispatch'] },
   { key: 'accounts', en: 'Accounts', hi: 'अकाउंट्स', screens: ['money'] },
   { key: 'admin', en: 'Admin', hi: 'एडमिन', screens: ['masters', 'rules'] },
@@ -359,8 +367,17 @@ export interface RailSection {
  * dropped, a group left without links is dropped, and a screen whose own link is already shown and has nothing left
  * is dropped (Admin: "Daily plan & production" repeats Factory entry's first links).
  */
-export function railLayout(screens: HubScreen[], screenHref: (s: HubScreen) => string, subNav: Partial<Record<HubScreen, NavNode[]>> = SUB_NAV, opts: { admin?: boolean; pageTabs?: Record<string, NavLeaf[]> } = {}): RailSection[] {
+export function railLayout(screens: HubScreen[], screenHref: (s: HubScreen) => string, subNav: Partial<Record<HubScreen, NavNode[]>> = SUB_NAV, opts: { admin?: boolean; adminOnly?: boolean; roles?: HubRole[]; pageTabs?: Record<string, NavLeaf[]> } = {}): RailSection[] {
   const seen = new Set<string>();
+  // Per-role items (seven roles, Puja 06-12-2026): `only` lists the roles that see an item; Admin / Management see all.
+  // Without roles (old callers) every item shows.
+  const roles = opts.roles;
+  const allItems = !roles || roles.includes('admin') || roles.includes('management');
+  const shown = (k: NavLeaf | NavNode) => {
+    const l = k as NavLeaf;
+    if (l.adminOnly && !opts.adminOnly) return false;
+    return !l.only || allItems || l.only.some((r) => roles!.includes(r));
+  };
   const pageTabs = opts.pageTabs ?? PAGE_TABS;
   const isLink = (k: NavLeaf | undefined) => !!k && !k.head && !!k.href;
   // Page tabs of an item (recursive), each href once; the item's own href is its first tab.
@@ -369,7 +386,7 @@ export function railLayout(screens: HubScreen[], screenHref: (s: HubScreen) => s
     if (!list) return item;
     const kids: NavLeaf[] = [];
     for (const t of list) {
-      if (t.admin && !opts.admin) continue;
+      if ((t.admin && !opts.admin) || !shown(t)) continue;
       if (t.head || !t.href) kids.push(t);
       else if (t.href === item.href) kids.push(t);
       else if (!seen.has(t.href)) {
@@ -393,6 +410,7 @@ export function railLayout(screens: HubScreen[], screenHref: (s: HubScreen) => s
       const nodes: NavNode[] = [];
       for (const n of subNav[s] ?? []) {
         if ((n as NavLeaf).unless && screens.includes((n as NavLeaf).unless!)) continue;
+        if (!shown(n)) continue;
         if (!n.kids) {
           // The screen's own page again only when it has page tabs to nest (Dispatch & documents registers).
           if (n.href && (!seen.has(n.href) || (n.href === own && !!pageTabs[own] && !ownListed))) {
@@ -404,13 +422,14 @@ export function railLayout(screens: HubScreen[], screenHref: (s: HubScreen) => s
         }
         const kids: NavLeaf[] = [];
         for (const k of n.kids) {
-          if (k.admin && !opts.admin) continue;
+          if ((k.admin && !opts.admin) || !shown(k)) continue;
           if (k.head || !k.href) kids.push(k);
           // The screen's own page is listed again only when it has page tabs to nest (e.g. Dispatch registers).
           else if (!seen.has(k.href) || (k.href === own && !!pageTabs[own] && !ownListed)) {
             ownListed ||= k.href === own;
             seen.add(k.href);
-            kids.push(withTabs(k));
+            // The screen's own page inside its registers group: listed plainly (its tabs are the group).
+            kids.push(k.href === own ? k : withTabs(k));
           }
         }
         // Drop sub-heads with no link under them, then the group if no link is left.
@@ -420,7 +439,8 @@ export function railLayout(screens: HubScreen[], screenHref: (s: HubScreen) => s
       if (ownDup && !nodes.length) continue;
       entries.push({ screen: s, nodes });
     }
-    if (entries.length) out.push({ key: sec.key, en: sec.en, hi: sec.hi, entries });
+    const roleEn = roles?.map((r) => sec.roleEn?.[r]).find(Boolean);
+    if (entries.length) out.push({ key: sec.key, en: roleEn ?? sec.en, hi: roleEn ?? sec.hi, entries });
   }
   return out;
 }

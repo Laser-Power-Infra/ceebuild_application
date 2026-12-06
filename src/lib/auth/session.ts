@@ -29,8 +29,16 @@ export const ROLES = ['Admin', 'User', 'Viewer', 'Production', 'Accounts', 'Purc
 export type Role = (typeof ROLES)[number];
 /** Roles a login may hold together (Puja 05-12-2026: "one login can hold more than one role"). */
 export const COMBINABLE_ROLES = ['Management', 'Accounts', 'Execution', 'Production', 'QC', 'Purchase', 'User', 'Viewer'] as const;
-/** Display name of a role (Production = Factory, Execution = Marketing / Execution). */
-export const ROLE_LABEL: Record<string, string> = { Production: 'Factory', Execution: 'Marketing / Execution', User: 'Office (user)', Viewer: 'Office (view only)' };
+/** Display name of a role (Production = Factory; Execution = the old Marketing / Execution, now Office). */
+export const ROLE_LABEL: Record<string, string> = { Production: 'Factory', Execution: 'Office (was Marketing / Execution)', User: 'Office', Viewer: 'Office (view only)' };
+/** Roles offered when giving a login its roles – seven roles (Puja 06-12-2026): Execution is no longer given. */
+export const OFFERED_ROLES = ['Admin', 'User', 'Viewer', 'Production', 'QC', 'Purchase', 'Accounts', 'Management'] as const;
+/** Seven roles (Puja 06-12-2026): Marketing / Execution merged into Office – "Execution" becomes "User". */
+export function mergedOfficeRole(role: string): string {
+  const parts = roleParts(role);
+  if (!parts.includes('Execution')) return role;
+  return joinRoles(parts.map((p) => (p === 'Execution' ? 'User' : p)));
+}
 
 /** The single roles in a role value ("Accounts+Execution" -> ['Accounts', 'Execution']). */
 export function roleParts(role: string | null | undefined): string[] {

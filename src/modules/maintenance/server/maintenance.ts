@@ -12,6 +12,7 @@ import { runSuppliedBackfill } from './jobBackfill';
 import { matchMaintFile } from '@/lib/maintenance/fileName';
 import { GALV_FILES, runGalvMasters } from './jobGalvMasters';
 import { runTallyHistory } from '@/modules/finance/server/tallyHistoryOrders';
+import { runRoles7 } from './jobRoles7';
 
 /**
  * Admin maintenance (Puja 06-12-2026: "maintenance page bana do"): pending DB migrations and the legacy data jobs run
@@ -29,6 +30,7 @@ export const JOBS = {
   SUPPLIED_BACKFILL: { label: 'Supplied backfill (backward production entries, no scrap)', files: [] as string[], run: runSuppliedBackfill, tag: 'supplied-backfill' },
   GALV_MASTERS: { label: 'Galvanising masters – Solitare / Unique / DC Power / Sinha labour, zinc %, GI transport routes, UIC zinc rate (Satya 01-12-2026)', files: Object.values(GALV_FILES), run: runGalvMasters, tag: 'galv-masters' },
   TALLY_HISTORY: { label: 'Tally sales ↔ orders: unlink wrong links, create supply-history orders per Tally order ref (Puja sheet 06-12-2026), re-run auto-link', files: [] as string[], run: runTallyHistory, tag: 'tally-history', backup: ['tl_order_links', 'order_ref_aliases'] },
+  ROLES_7: { label: 'Seven roles: Marketing / Execution logins move to Office (Execution+Purchase -> Office + Purchase)', files: [] as string[], run: runRoles7, tag: 'roles-7', backup: ['users'] },
 } as const;
 export type JobKey = keyof typeof JOBS;
 export const JOB_KEYS = Object.keys(JOBS) as JobKey[];
@@ -298,6 +300,12 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
           const del = await c.query('DELETE FROM orders WHERE id = ANY($1)', [made]);
           done.push(`${del.rowCount} supply-history orders deleted`);
         }
+      }
+      // Seven roles: logins get their old role back from the run's copy (sessions renewed).
+      const bu = bk('users');
+      if (r.job === 'ROLES_7' && bu) {
+        const back = await c.query(`UPDATE users u SET role = b.role, session_version = u.session_version + 1 FROM ${bu} b WHERE u.id = b.id AND u.role IS DISTINCT FROM b.role AND b.role LIKE '%Execution%'`);
+        done.push(`${back.rowCount} logins back to their old role`);
       }
       const bl = bk('register_lines');
       if (r.job === 'PBI' && bl) {

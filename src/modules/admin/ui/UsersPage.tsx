@@ -4,7 +4,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { FormError, fieldCls } from '@/components/Modal';
 import { Badge, Card, SimpleTable } from '@/modules/rm/ui/parts';
-import { COMBINABLE_ROLES, ROLE_LABEL, ROLES, joinRoles, roleParts } from '@/lib/auth/session';
+import { OFFERED_ROLES, ROLE_LABEL, joinRoles, roleParts } from '@/lib/auth/session';
 import { createUserWithTempPasswordAction } from '@/app/actions/account';
 import {
   addTaskAction,
@@ -193,7 +193,8 @@ function RolePicker({ name, value, disabled, onChange }: { name: string; value: 
         {label} ▾
       </summary>
       <div className="absolute z-20 mt-1 flex min-w-48 flex-col gap-1 rounded-lg border border-slate-200 bg-white p-2 shadow-lg">
-        {(['Admin', ...COMBINABLE_ROLES] as string[]).filter((r) => (ROLES as readonly string[]).includes(r)).map((r) => (
+        {/* Seven roles (Puja 06-12-2026); a login still holding the old "Execution" shows it ticked until moved. */}
+        {[...OFFERED_ROLES, ...(parts.includes('Execution') ? ['Execution'] : [])].map((r) => (
           <label key={r} className="flex items-center gap-1.5 whitespace-nowrap">
             <input type="checkbox" disabled={disabled} checked={parts.includes(r)} onChange={(e) => toggle(r, e.target.checked)} />
             {ROLE_LABEL[r] ?? r}

@@ -2,6 +2,44 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+## Seven roles and role menus (Puja 06-12-2026)
+- **Roles:** 8 → 7: Admin, Office, Factory, QC, Purchase, Accounts, Management.
+  - Marketing / Execution is merged into Office. A login still stored as "Execution" already gets the Office menu.
+  - The Users screen no longer offers "Execution".
+  - Maintenance job **ROLES_7** moves those logins to Office ("Execution+Purchase" → Office + Purchase). It has a dry run, a users table copy, edit_logs per login and Undo.
+- **Office menu:**
+  - Today: My tasks, Approvals
+  - Sales: Enquiries, Costing & offers, Sales pipeline
+  - Orders: Orders, New order, Drawing & QAP approvals, Pending orders, Order trace, Client reports
+  - Client inspection: Inspection offer, Inspection report, Internal TC
+  - Dispatch: Dispatch & documents (registers under it), Vehicles, Packing & weight lists
+  - No purchase pages.
+- **Purchase menu:**
+  - Today: My tasks
+  - Indents: RM indent, RM purchase plan, Indents for consumables
+  - Purchase orders: Purchase orders, Suppliers & rates
+  - Inward follow-up: Material inwards pending, Purchase / fasteners inward
+  - Purchase opens on `/purchase/home`, with two tiles:
+    - "Indents to place" opens the indent lines list (all groups, to order) with the same count.
+    - "Open POs" opens Pending as on today with the same count.
+    - Both lists have "← Back" (browser back, so filters and scroll stay).
+- **Admin only:** Terms & conditions, Audit log (costing) and Master dropdowns.
+- **One head per page:**
+  - "Dispatch & documents" shows once (the button); its registers are listed under it.
+  - Material inwards pending, consumable indents and fasteners inward moved from Factory to Purchase.
+  - QAP moved from Orders to Inspections (Factory / QC).
+  - Orders overview, Things to fix and Action plans stay for Admin / Management.
+- **Access follows the menu** (`src/lib/ui/menuAccess.ts`, checked in `src/proxy.ts`):
+  - A role opens only its menu pages, plus the record pages its lists open (order page, docket / costing pages…). Anything else goes to the role's home.
+  - Admin and Management open everything.
+  - API reads and server actions keep their capability checks.
+  - Nothing is deleted: every page is still found by the top search and opens for Admin.
+- **How to test:**
+  1. Admin → view as Office / Purchase: check the menus above.
+  2. As Office, open `/planning/indent`: you land on Today.
+  3. As Purchase, open Purchase: the two tiles; each list count = the tile figure; Back returns to the tiles.
+  4. `/admin/maintenance` → ROLES_7 dry run → check the report → Apply.
+- Tests: `tests/roleMenus7.test.ts`.
 ## Home numbers, Tally sales candidates, Purchase home (Puja 06-12-2026 review)
 - **Home "Collected (Dec)":**
   - Now only receipts dated this month (Tally T09). If there are none yet this month it shows 0; it never falls back to the all-time collection total.

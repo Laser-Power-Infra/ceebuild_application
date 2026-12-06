@@ -27,7 +27,7 @@ test('a combined login may do what any of its roles may do', () => {
 
 test('landing, sections and order scope per role', () => {
   assert.equal(landingFor('QC'), '/quality');
-  assert.equal(landingFor('Execution'), '/orders');
+  assert.equal(landingFor('Execution'), '/home'); // seven roles: the old Marketing / Execution is Office
   assert.equal(landingFor('Management'), '/home');
   assert.equal(ordersScopeFor('Production+QC'), 'production');
   assert.equal(ordersScopeFor('Production+Execution'), 'all');
@@ -37,9 +37,9 @@ test('landing, sections and order scope per role', () => {
 });
 
 test('left panel: screens of every role once', () => {
-  assert.deepEqual(hubRolesOf('Accounts+Execution'), ['accounts', 'execution']);
+  assert.deepEqual(hubRolesOf('Accounts+Execution'), ['accounts', 'office']);
   assert.deepEqual(hubRolesOf('User'), ['office']);
-  const s = screensOfRoles(['execution', 'qc']);
+  const s = screensOfRoles(['office', 'qc']);
   assert.equal(new Set(s).size, s.length);
   assert.ok(s.includes('quality') && s.includes('order'));
 });
