@@ -103,6 +103,11 @@ export const PAGE_TABS: Record<string, NavLeaf[]> = {
 const L = (en: string, href: string, aka: string[] = [], extra: Partial<NavLeaf> = {}): NavLeaf => ({ en, hi: en, href, ...(aka.length ? { aka } : {}), ...extra });
 const G = (en: string, kids: NavLeaf[], aka: string[] = []): NavNode => ({ en, hi: en, kids, ...(aka.length ? { aka } : {}) });
 
+// Puja 06-12-2026: the workflow explainer for every role – under Home; roles without Home see it at the end of their
+// own section (`unless: 'home'`, shown once).
+const WORKFLOW = L('How the app works (workflow)', '/workflow', ['How the app works', 'Workflow', 'Work flow', 'Process flow', 'How Ceebuild works']);
+const WORKFLOW_ELSE = { ...WORKFLOW, unless: 'home' as HubScreen };
+
 export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
   // HOME – screen button "Today" (/home)
   // Seven roles (Puja 06-12-2026): Office "Today" = My tasks + Approvals; Purchase "Today" = My tasks.
@@ -111,6 +116,7 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
     L('Approvals', '/approvals', ['Approval Queue'], { only: ['office'] }),
     L('Orders overview', '/overview', ['Control Tower'], { only: [] }),
     L('Things to fix', '/home/gaps', ['Fix lists', 'Gaps to fix'], { only: [] }),
+    WORKFLOW,
   ],
   // HOME – screen button "Business review" (/review)
   review: [
@@ -230,6 +236,7 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
       L('Fabrication job work', '/production/outside'),
       L('Galvanising job work', '/factory/galvanising'),
     ]),
+    WORKFLOW_ELSE,
   ],
   // QUALITY (QC) – screen buttons "Tests & lab" (/quality) and "Inspections" (/inspection)
   quality: [
@@ -242,6 +249,7 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
     L('Lot test manual', '/factory/lot-test-manual', ['Lot Test Manual']),
     L('QA check lines', '/production/qa-checks', ['QA Check Lines']),
     L('NCR register (F-10)', '/production/ncr', ['NCR Register (F-10)']),
+    WORKFLOW_ELSE,
   ],
   inspection: [
     L('Inspection offer', '/inspection?view=offer'),
@@ -289,6 +297,7 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
       L('Job-work bills → orders', '/accounts/jw-orders', ['Galvanising bills to orders', 'Galvaniser rate / zinc %', 'Job-work cost per order']),
       L('Sales not mapped (Tally sales ↔ orders)', '/accounts/sales-map', ['Tally sales ↔ orders']),
       L('Unbilled dispatch', '/dispatch/unbilled', ['Dispatch not billed', 'Material out without invoice'], { unless: 'dispatch' }),
+      L('Tally receipts → orders (collections)', '/accounts/receipts-map', ['Collections from Tally', 'Receipts to orders', 'Tally receipts']),
       L('Tally reconciliation', '/finance/reconciliation'),
       L('Tally party names', '/accounts/party-map'),
       L('Accounts dashboard', '/accounts', ['Accounts']),
@@ -299,6 +308,7 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
       L('GST / TDS checks', '/accounts/statutory-checks'),
     ]),
     L('Budget', '/accounts/budget'),
+    WORKFLOW_ELSE,
   ],
   // ADMIN – screen buttons "Users & masters" (/masters) and "Rule book" (/rules)
   masters: [

@@ -29,6 +29,14 @@ export async function setEnquiryOutcomeAction(id: unknown, outcome: unknown, not
   );
 }
 
+// Enquiry auto-close as lost (Puja 06-12-2026): Admin sets the days and may run it now (dry run first).
+export async function saveEnquiryAutoLostDaysAction(days: unknown) {
+  return write(async (user) => (await import('@/modules/enquiry/server/autoLost')).saveAutoLostDays(days, user), { roles: ADMIN_ROLES });
+}
+export async function runEnquiryAutoLostAction(dryRun: unknown) {
+  return write(async (user) => (await import('@/modules/enquiry/server/autoLost')).runEnquiryAutoLost({ dryRun: dryRun !== false, by: user.name }), { roles: ADMIN_ROLES });
+}
+
 // Enquiry annexure upload + enquiry logged by hand (user 05-12-2026). FormData: `input` (JSON) and `files` (one or more).
 const ANNEX_MAX = 12 * 1024 * 1024;
 async function upFiles(form: FormData) {

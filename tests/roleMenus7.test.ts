@@ -38,7 +38,7 @@ test('seven roles: Marketing / Execution is Office', () => {
 test('Office menu: Today · Sales · Orders · Client inspection · Dispatch, no purchase', () => {
   const m = Object.fromEntries(labels('office'));
   assert.deepEqual(Object.keys(m), ['Today', 'Sales', 'Orders', 'Client inspection', 'Dispatch']);
-  assert.deepEqual(m.Today, ['My tasks', 'Approvals']);
+  assert.deepEqual(m.Today, ['My tasks', 'Approvals', 'How the app works (workflow)']);
   assert.deepEqual(m.Sales, ['Enquiries', 'Costing & offers', 'Sales pipeline']);
   assert.deepEqual(m.Orders, ['New order', 'Drawing & QAP approvals', 'Pending orders', 'Order trace', 'Client reports']);
   assert.deepEqual(m['Client inspection'], ['Inspection offer', 'Inspection report · signed copy', 'Internal TC']);

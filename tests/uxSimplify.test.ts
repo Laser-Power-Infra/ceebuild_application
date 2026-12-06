@@ -135,5 +135,5 @@ test('hub left panel: six sections, every link once for Admin (Puja 05-12-2026)'
   // Production: Factory (7 functions) + Quality (QC) + Dispatch.
   const prod = railLayout(ROLES.production.screens, (s) => SCREENS[s].href);
   assert.deepEqual(prod.map((s) => s.key), ['production', 'quality', 'dispatch']);
-  assert.deepEqual(prod[0].entries[0].nodes.map((n) => n.en), ['Material in', 'Stock', 'Plan & job cards', 'Production entry', 'Machines & maintenance', 'Scrap', 'Job work & galvanising']);
+  assert.deepEqual(prod[0].entries[0].nodes.map((n) => n.en), ['Material in', 'Stock', 'Plan & job cards', 'Production entry', 'Machines & maintenance', 'Scrap', 'Job work & galvanising', 'How the app works (workflow)']);
 });
