@@ -2,6 +2,12 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Factory: BOM & drawings of the orders (Puja 07-12-2026)
+- What: the Factory menu had no way to an order page, so Satya / Kalyan / Avijit could not see an order's BOM and drawings ("Full mapping: BOM → approved drawing → production drawing → indent / job card, GA and assembly drawings"). New Factory menu item "BOM & drawings (orders)" lists the live orders with a BOM, orders under production (card lines or production entries) first, each with links to the order's Drawings & mapping tab and to Section release step 3. View only – edits on those screens keep their own permission checks.
+- Screens: Factory › Plan & job cards › BOM & drawings (orders) (`/factory/bom-drawings`).
+- Files: `src/app/(ops)/factory/bom-drawings/page.tsx`, `src/lib/ui/hubNav.ts`. No migration.
+- Test: log in as Factory (or Admin → "See the Factory menu"), open the item, open "BOM & drawings" for CEE-000532 – the Drawings & mapping tab opens.
+
 ### 07-12-2026 – Master dropdowns and Audit log open again (were 404)
 
 `src/lib/moduleVisibility.ts`: the dashboard tabs `/?tab=master` (Master Dropdowns – Party names, States, Utilities, Addresses, Statuses) and `/?tab=logs` (Audit log) were still on the spec-only hidden list, so the Admin left-panel links (Settings › Master dropdowns / Audit log (costing)) answered 404. Both rules removed.

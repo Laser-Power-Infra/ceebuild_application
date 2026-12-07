@@ -202,6 +202,8 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
       L('Machine plan – next 5 days', '/factory/machine-plan', ['capacity', '5 day plan', 'Capacity assessment', 'Machine-wise plan', 'Daily capacity']),
       L('Machine plan', '/planning/production', ['Machine Plan']),
       L('Section release', '/factory/section-release', ['Part validation', 'Part Validation', 'Part drawings (validation)', 'Drawings (production drawing approval)', 'Drawing validation', 'Production & approved drawings', 'Production & Approved Drawings', 'Bar lengths']),
+      // Puja 07-12-2026: BOM + drawings of the orders under production, visible to the factory (view only).
+      L('BOM & drawings (orders)', '/factory/bom-drawings', ['BOM', 'Full mapping', 'Drawings & mapping', 'Order drawings', 'Approved drawings']),
       L('RM receipt & cutting plan', '/planning/receipt', ['RM Receipt & Cutting Plan']),
       H('Summary & people'),
       L('Orders progress (graphs)', '/receive?home=summary'),
