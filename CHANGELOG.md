@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Stage entry: no "Draft – to validate" label (07-12-2026, Puja)
+- /receive (Factory stage entry) card list: a card of a plan not yet released shows no status label instead of "Draft – to validate" (draft cards take entries). Test: /receive?home=production.
+
 ### Nuts & bolts quote rate, entry on the production card (07-12-2026, Puja)
 - Nuts & bolts: selling price = Costing Master NB_QUOTE_RATE per kg of the finish (GI 120, MS 100 – add the two rows on the Costing Master); cost stays the purchase cost. An item quoted in kg / MT now carries its nuts & bolts and bought-outs in the rate (CEE-000545 #5817 had no rate).
 - Production card (Daily plan): "Production entry →" on each card and "Entry" on each line open Production Entry pre-filled (who did it + machine as before).

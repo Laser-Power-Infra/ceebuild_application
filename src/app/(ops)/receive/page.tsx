@@ -415,7 +415,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                 head={[tr(lang, 'Card', 'कार्ड'), tr(lang, 'Status', 'स्थिति'), tr(lang, 'Section × bar', 'सेक्शन × बार'), tr(lang, 'Orders · marks', 'ऑर्डर · मार्क'), tr(lang, 'Planned', 'प्लान'), tr(lang, 'Made', 'बना'), tr(lang, 'Machine', 'मशीन'), '']}
                 rows={sCards.cards.map((c) => [
                   <span key="c"><b>{c.cardNo}</b><div className="small muted">{c.planNo} · {c.cardDate.split('-').reverse().join('-')}</div></span>,
-                  c.planStatus === 'RELEASED' ? <Chip key="s" s="green">{tr(lang, 'Released', 'जारी')}</Chip> : c.validated ? <Chip key="s" s="amber">{tr(lang, 'Validated – not released', 'वैलिडेट – जारी नहीं')}</Chip> : <Chip key="s" s="grey">{tr(lang, 'Draft – to validate', 'ड्राफ्ट')}</Chip>,
+                  c.planStatus === 'RELEASED' ? <Chip key="s" s="green">{tr(lang, 'Released', 'जारी')}</Chip> : c.validated ? <Chip key="s" s="amber">{tr(lang, 'Validated – not released', 'वैलिडेट – जारी नहीं')}</Chip> : '',
                   `${c.section} × ${c.barLengthMm} × ${c.bars}`,
                   <span key="l" className="small">{c.lines}</span>,
                   c.plannedPcs,
