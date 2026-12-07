@@ -672,3 +672,14 @@ export async function saveSpareRowForm(fd: FormData) {
 export async function decideSpareMoqForm(fd: FormData) {
   await run(fd, ADMIN, (u, i) => decideSpareMoq(id(i.itemId), String(i.decision) === 'APPROVE', u));
 }
+/** Auto-assign free store stock to the lowest-scrap orders (Puja 07-12-2026) – Admin, after the preview. */
+export async function autoAssignStockForm(fd: FormData) {
+  await run(fd, ['Admin'], async (u, i) => {
+    if (i.checked !== 'on') throw new UserError('Tick "checked the list" first.');
+    const { autoAssignFreeStock } = await import('@/modules/satya/server/assign');
+    const r = await autoAssignFreeStock(u, { dry: false });
+    const ok = r.filter((x) => x.bars > 0 && !x.note.startsWith('Not assigned'));
+    const bad = r.filter((x) => x.note.startsWith('Not assigned'));
+    return `${ok.reduce((t, x) => t + x.bars, 0)} bar(s) from ${new Set(ok.map((x) => x.stockId)).size} stock row(s) assigned to orders.${bad.length ? ` ${bad.length} not assigned: ${bad.map((x) => `#${x.stockId} ${x.note}`).join('; ')}` : ''}`;
+  });
+}

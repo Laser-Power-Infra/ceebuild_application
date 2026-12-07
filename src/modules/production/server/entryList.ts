@@ -121,7 +121,7 @@ export async function unmappedEntries(orderId: number | null): Promise<UnmappedE
   const [orders, lines] = await Promise.all([
     prisma.order.findMany({ where: { id: { in: orderIds } }, select: { id: true, poNumber: true } }),
     prisma.planCardLine.findMany({
-      where: { card: { plan: { status: 'RELEASED' } }, ...(orderIds.length && ents.every((e) => e.orderId) ? { orderId: { in: orderIds } } : {}) },
+      where: { card: { plan: { status: { in: ['DRAFT', 'RELEASED'] } } }, ...(orderIds.length && ents.every((e) => e.orderId) ? { orderId: { in: orderIds } } : {}) },
       include: { card: { select: { cardNo: true, sectionKey: true, sectionLabel: true } } },
       orderBy: { id: 'desc' },
       take: 2000,
@@ -132,13 +132,19 @@ export async function unmappedEntries(orderId: number | null): Promise<UnmappedE
   const boms = new Map<number, Awaited<ReturnType<typeof bomLines>>>();
   for (const oid of orderIds) boms.set(oid, await bomLines(prisma, oid));
   return ents.map((e) => {
-    const ranked = rankCardLines({ orderId: e.orderId, markNo: e.manualMarkNo, lengthMm: e.lengthMm, sectionKey: e.sectionKey, operation: e.operation }, cands).slice(0, 8);
+    // Puja 07-12-2026 ("drop down m options kyun ni arhe"): draft cards count too, and when nothing matches the mark /
+    // length the same order's (or, without an order, the same section's) lines are still offered, best first.
+    const strict = rankCardLines({ orderId: e.orderId, markNo: e.manualMarkNo, lengthMm: e.lengthMm, sectionKey: e.sectionKey, operation: e.operation }, cands);
+    const ranked = (strict.length ? strict : rankCardLines({ orderId: e.orderId, markNo: null, lengthMm: e.lengthMm, sectionKey: e.sectionKey, operation: e.operation }, cands).filter((c) => e.orderId || !e.sectionKey || c.sectionKey === e.sectionKey)).slice(0, 12);
     const bom = e.orderId ? (boms.get(e.orderId)?.lines ?? []).filter((b) => !b.boughtOut) : [];
     const match = e.manualMarkNo && e.lengthMm ? matchManual(e.manualMarkNo, e.lengthMm, bom) : null;
-    const bomCands = bom
+    const close = bom
       .filter((b) => b.id === match?.line?.id || (e.lengthMm && b.lengthMm !== null && Math.abs(b.lengthMm - e.lengthMm) <= 1) || (e.manualMarkNo && b.markNo.toUpperCase().replace(/\s+/g, '') === e.manualMarkNo.replace(/\s+/g, '')))
       .sort((a, b) => Number(b.id === match?.line?.id) - Number(a.id === match?.line?.id))
       .slice(0, 12);
+    // Nothing close: the order's BOM lines of the same section, else all its lines (Puja 07-12-2026).
+    const sameSec = bom.filter((x) => e.sectionKey && x.sectionKey === e.sectionKey);
+    const bomCands = close.length ? close : (sameSec.length ? sameSec : bom).slice(0, 40);
     return {
       id: e.id,
       date: e.entryDate ? e.entryDate.toISOString().slice(0, 10) : e.enteredAt.toISOString().slice(0, 10),

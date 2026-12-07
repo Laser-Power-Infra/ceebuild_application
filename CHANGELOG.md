@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+
+### Auto-assign free stock + mapping dropdown for unmapped entries (07-12-2026, Puja)
+- Factory > Stock: "Auto-assign free stock" (/stock/assign?auto=1) lists every free store row (not assigned, not "Not to be cut", not on hold) with the order that uses it at the lowest scrap and the bars it needs (open pieces / pieces per bar); the rest goes to the next order, else stays free. Admin ticks "I checked the list" and "Assign all as listed" = reserved to the orders (IND-<order>-STOCK, edit_logs, production plan refreshed). Admin applying = approved (no separate STOCK_ASSIGN request).
+- Production entry mapping (/production/daily/map): the dropdown now also offers draft-plan card lines, and when nothing matches the typed mark / length it still lists the order's card lines and BOM lines of the same section (else all of the order's BOM lines). Auto-map stays strict (mark + length only).
+- Code: autoAssignFreeStock in src/modules/satya/server/assign.ts, autoAssignStockForm, src/app/(ops)/stock/assign/page.tsx; unmappedEntries in src/modules/production/server/entryList.ts.
 ### Production cards – entry per step on Stage-wise production (07-12-2026, Puja)
 - /factory/production: "Production cards – entry per step" lists every open card (draft and released plans) by card -> mark (part drawing link) -> every step of its route; a step with pieces ready takes machine + qty right there, with date / shift / Production done by / labour set once on top. Cutting also asks where the material came from: card bar / new bar / old stock / offcut (offcut = old stock, remark "Cut from offcut"). Same saveEntry as Production Entry (same checks, log). Steps not ready show "after <previous step>".
 - Code: src/modules/satya/ui/CardStepEntry.tsx; entryLinesAction takes operations.

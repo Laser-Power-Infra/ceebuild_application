@@ -114,3 +114,55 @@ export async function applyStockAssign(orderId: number, p: Record<string, unknow
   await generateProductionPlan(orderId, admin, 'INCREMENTAL').catch(() => null);
   return `${pcs} bar(s) ${s.section} ${s.lengthMm} mm assigned to the order (${ind}).`;
 }
+
+export interface AutoAssignRow {
+  stockId: number;
+  section: string;
+  lengthMm: number;
+  bars: number;
+  poNumber: string | null;
+  piecesPerBar: number | null;
+  scrapPct: number | null;
+  note: string;
+}
+
+/**
+ * Auto-assign free store stock (Puja 07-12-2026: "kuch naya stock dala h satya ne usko auto assign kro"). Every free
+ * row (active, not assigned, not "Not to be cut", not held by a pending request) goes to the order that uses it with
+ * the lowest scrap, as many bars as that order's open pieces need; the rest of the row goes to the next order, then
+ * stays free. Run by Admin (Puja = the approver), so it applies directly through applyStockAssign (edit_logs, plan
+ * refresh). Dry run = the same list without saving.
+ */
+export async function autoAssignFreeStock(admin: AuthUser, opts: { dry: boolean }): Promise<AutoAssignRow[]> {
+  const held = new Set(await heldStockIds());
+  const rows = await prisma.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, reservedIndentNo: null, notToCut: null }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
+  // Pieces already given in this run per order + section (openDemand does not see this run's assignments yet).
+  const taken = new Map<string, number>();
+  const out: AutoAssignRow[] = [];
+  for (const s of rows) {
+    const base = { stockId: s.id, section: s.section, lengthMm: s.lengthMm };
+    if (held.has(s.id)) {
+      out.push({ ...base, bars: 0, poNumber: null, piecesPerBar: null, scrapPct: null, note: 'On hold – request pending' });
+      continue;
+    }
+    const { candidates } = await assignCandidates(s.id).catch(() => ({ candidates: [] as AssignCandidate[] }));
+    let left = s.qty;
+    for (const c of candidates) {
+      if (left <= 0) break;
+      const k = `${c.orderId}|${s.sectionKey}`;
+      const open = c.openPcs - (taken.get(k) ?? 0);
+      if (open <= 0) continue;
+      const bars = Math.min(left, Math.ceil(open / c.piecesPerBar));
+      taken.set(k, (taken.get(k) ?? 0) + bars * c.piecesPerBar);
+      let note = 'Will assign';
+      if (!opts.dry) {
+        // The row id stays with the unassigned remainder when split, so later bars of the same row keep working.
+        note = await applyStockAssign(c.orderId, { stockId: s.id, fromIndent: null, pcs: bars }, 'Auto-assign of free stock (Puja 07-12-2026, lowest scrap)', admin).catch((e: Error) => `Not assigned: ${e.message}`);
+      }
+      out.push({ ...base, bars, poNumber: c.poNumber, piecesPerBar: c.piecesPerBar, scrapPct: c.scrapPct, note });
+      left -= bars;
+    }
+    if (left === s.qty) out.push({ ...base, bars: 0, poNumber: null, piecesPerBar: null, scrapPct: null, note: 'No open order needs this section at this length – stays free' });
+  }
+  return out;
+}

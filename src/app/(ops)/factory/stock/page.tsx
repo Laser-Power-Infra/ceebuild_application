@@ -80,7 +80,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
 
   return (
     <Screen>
-      <PageHead eyebrow={tr(lang, 'Factory · Stock', 'फैक्ट्री · स्टॉक')} title={tr(lang, 'Stock', 'स्टॉक')} />
+      <PageHead eyebrow={tr(lang, 'Factory · Stock', 'फैक्ट्री · स्टॉक')} title={tr(lang, 'Stock', 'स्टॉक')} action={<Link className="secondary" href="/stock/assign?auto=1">{tr(lang, 'Auto-assign free stock', 'फ्री स्टॉक ऑटो-असाइन')}</Link>} />
       <Msg msg={sp.msg} />
       {pop && <StorePopups sections={pop.sections} lines={pop.lines} back={back} />}
       <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fill,minmax(170px,1fr))', gap: 10, marginBottom: 14 }}>
