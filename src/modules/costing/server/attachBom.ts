@@ -6,7 +6,7 @@ import type { AuthUser } from '@/lib/auth/server';
 import { getObject } from '@/lib/s3';
 import { geminiJson, getGeminiModel, type GeminiFile } from '@/lib/gemini';
 import { sha256, withAiCache, type AiCacheStore } from '@/lib/accounts/aiCache';
-import { attachmentKeys, attachmentName, attachBomLines, ATTACH_BOM_SCHEMA, type AttachBomAnswer } from '@/lib/costing/attachBom';
+import { attachmentKeys, attachmentName, attachBomLines, fabPartOf, ATTACH_BOM_SCHEMA, type AttachBomAnswer, type AttachBomItem } from '@/lib/costing/attachBom';
 import { holdBomChecks, releaseBomChecks } from '@/modules/bomCheck/server/trigger';
 import { createBomFromLines } from './itemBom';
 import { saveCosting } from './compute';
@@ -88,7 +88,7 @@ export async function bomFromAttachments(docketId: number, user: AuthUser, opts:
   const list = targets.map((i) => `#${i.id} | ${(i.itemNameParty ?? '').replace(/\s+/g, ' ').slice(0, 160)} | ${i.qty ?? ''} ${i.uom ?? ''}`).join('\n');
   const prompt = `Enquiry lines (id | description | quantity unit):\n${list}\n${sheets.length ? `\nSheets:\n${sheets.join('\n')}\n` : ''}
 Using the attached enquiry documents and drawings (bill of materials tables, part details), give the BOM of EACH line above.
-- kind: FAB (we fabricate it from steel sections), NUTS_BOLTS, BOUGHT_OUT (danger plate, insulator, stay set, earthing, hardware fittings, barbed wire ...), or NONE (no information).
+- kind: FAB (we fabricate it from steel sections – clamps, cleats, brackets, plates, channels, angles, eye bolts are ALWAYS FAB, never BOUGHT_OUT), NUTS_BOLTS, BOUGHT_OUT (danger plate, insulator, stay set, earthing, hardware fittings, barbed wire ...), or NONE (no information).
 - FAB: the pieces for ONE unit of the line (one No. / one Set) – a line that is itself one piece (e.g. "channel ISMC 200x75, 900 mm") is one piece, qty 1. Do not put pieces of other lines in it.
 - NUTS_BOLTS: one row per bolt size (section e.g. "M16x65"), totalKg for the WHOLE line quantity.
 - BOUGHT_OUT: one row naming the item, qty per unit of the line.
@@ -103,7 +103,10 @@ Using the attached enquiry documents and drawings (bill of materials tables, par
   let released = false;
   try {
     for (const it of targets) {
-      const ans = ai.data.items?.find((x) => Number(x.itemId) === it.id) ?? null;
+      let ans: AttachBomItem | null = ai.data.items?.find((x) => Number(x.itemId) === it.id) ?? null;
+      // A steel part the documents do not detail (e.g. "stay clamps", CEE-000545) is made from the approved drawing
+      // library (our standard piece) instead of an unpriced bought-out line.
+      if (!ans || ans.kind !== 'FAB' || !(ans.rows ?? []).length) ans = (await libraryPart(it.id, it.itemNameParty)) ?? ans;
       const plan = attachBomLines(ans, it.qty, it.itemNameParty);
       const row: AttachBomLineResult = { itemId: it.id, name: it.itemNameParty, bomId: null, kind: ans?.kind ?? null, note: plan.note };
       if (plan.group) {
@@ -139,4 +142,24 @@ Using the attached enquiry documents and drawings (bill of materials tables, par
     check = { runId: run.runId, status: run.status };
   }
   return { files: used, cached: ai.cached, model: ai.model ?? getGeminiModel(), made: made.length, lines, check };
+}
+
+/** Standard piece of a steel part from the approved drawing library (description match), as an AI-style answer. */
+async function libraryPart(itemId: number, lineName: string | null): Promise<AttachBomItem | null> {
+  const part = fabPartOf(lineName);
+  if (!part) return null;
+  const l = await prisma.approvedDrawingLine.findFirst({
+    where: { description: { contains: part.phrase, mode: 'insensitive' }, section: { not: null }, lengthMm: { not: null }, drawing: { status: 'APPROVED' } },
+    include: { drawing: { select: { id: true, drawingNo: true } } },
+    orderBy: { id: 'asc' },
+  });
+  if (!l) return null;
+  const per = Number(l.qtyPerSet ?? 1) || 1;
+  return {
+    itemId,
+    kind: 'FAB',
+    drawingRef: `Library drawing #${l.drawing.id} ${l.drawing.drawingNo} mark ${l.markNo ?? ''}`.trim(),
+    note: `Not detailed in the attachments: Ceebuild standard "${l.description}" (${l.section} x ${l.lengthMm} mm, ${per} per piece) x ${part.perUnit} per unit – confirm the size with the client.`,
+    rows: [{ markNo: l.markNo, description: l.description, section: l.section, lengthMm: Number(l.lengthMm), qty: per * part.perUnit, kgPerM: l.kgPerM ? Number(l.kgPerM) : null, unitWtKg: null }],
+  };
 }

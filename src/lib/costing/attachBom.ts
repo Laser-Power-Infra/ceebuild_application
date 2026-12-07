@@ -109,3 +109,16 @@ export function attachBomLines(a: AttachBomItem | null, lineQty: string | null |
   }));
   return { group: { name, drawingNo, sets: qty, lines }, note };
 }
+
+/** A line that is a steel part (clamp, cleat, bracket ...) is never a bought-out: it is made from the library. */
+export const FAB_PART_RE = /\b(stay clamp|clamp|cleat|bracket|cross ?arm|channel|angle|plate|stiff?ner|eye ?bolt|hook)/i;
+
+/** Library search phrase of a line ("Stay clamps for Stay Set" -> "stay clamp") and the count per unit ("4 stay per pole" -> 4). */
+export function fabPartOf(lineName: string | null | undefined): { phrase: string; perUnit: number } | null {
+  const t = String(lineName ?? '');
+  const m = t.match(FAB_PART_RE);
+  if (!m) return null;
+  const phrase = m[1].toLowerCase().replace(/\s+/g, ' ');
+  const per = t.match(/(\d+)\s*(stays?|nos?\.?|pcs?)\s*(per|\/)\s*(pole|set|structure)/i);
+  return { phrase, perUnit: per ? Number(per[1]) : 1 };
+}

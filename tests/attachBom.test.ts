@@ -15,3 +15,10 @@ test('attachments + AI answer -> BOM group per enquiry line', () => {
   assert.equal(bo.group?.lines[0].qtyPerSet, 4);
   assert.equal(attachBomLines({ itemId: 4, kind: 'NONE' }, '1', 'x').group, null);
 });
+
+test('steel part lines are found in the library, with the count per unit', async () => {
+  const { fabPartOf } = await import('../src/lib/costing/attachBom');
+  assert.deepEqual(fabPartOf('Stay clamps for Stay Set   (4 stay per pole)'), { phrase: 'stay clamp', perUnit: 4 });
+  assert.equal(fabPartOf('Supply of 120kN Tension Insulators'), null);
+  assert.equal(fabPartOf('Stay Cleat for Pole')?.phrase, 'cleat');
+});

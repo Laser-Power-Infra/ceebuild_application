@@ -2,6 +2,9 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### BOM from attachments: steel parts never left as unpriced bought-outs (07-12-2026, CEE-000545)
+- What: a line that is a steel part (clamp, cleat, bracket, cross arm, channel, angle, plate, stiffener, eye bolt, hook) is always a structure BOM. When the attachments do not detail it (CEE-000545 "Stay clamps for Stay Set (4 stay per pole)"), the standard piece from the Approved Drawing Library is used (e.g. stay clamp-A FT 50x8 x 436, 2 per clamp) x the count in the line ("4 stay per pole"), with a "confirm the size with the client" note – instead of a bought-out line with no rate ("no bought-out rate for STAY CLAMP …").
+
 ### Create BOM from attachments (07-12-2026)
 - What: docket costing page "Create BOMs from attachments" (+ "Redo all"), and on the item page "Create BOM from attachments": AI reads ALL docket attachments (mail PDF, drawings, BOQ Excel) in ONE call together with the docket lines, makes a draft BOM per line (structure / nuts & bolts by size / bought-out) with the files as reference, saves draft costings (price shown in grey) and runs ONE BOM check. Prices apply only via the normal check / approval.
 - AI: Gemini (GEMINI_MODEL, default gemini-2.5-flash), thinking off, guard purpose costing_bom_extract; answer cached by file + line hash in drawing_ai_cache (same files never read twice; empty answers not cached). Excel goes as CSV text.
