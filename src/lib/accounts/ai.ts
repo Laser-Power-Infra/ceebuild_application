@@ -24,8 +24,9 @@ const store: AiCacheStore<unknown> = {
   },
 };
 
-export async function accountsAiJson<T>(o: { purpose: string; hash: string; files?: GeminiFile[]; prompt: string; schema: object; lite?: boolean; /** AI guard purpose (allow-list); default = the guard's generic one. */ guardPurpose?: string }): Promise<{ data: T; model: string | null; cached: boolean }> {
+export async function accountsAiJson<T>(o: { purpose: string; hash: string; files?: GeminiFile[]; prompt: string; schema: object; lite?: boolean; /** AI guard purpose (allow-list); default = the guard's generic one. */ guardPurpose?: string; /** Output token cap (default 8192); long statements need more. */ maxOutputTokens?: number; /** Cache the answer only when this returns true (default: always). */ keep?: (data: T) => boolean }): Promise<{ data: T; model: string | null; cached: boolean }> {
   return withAiCache(store as AiCacheStore<T>, o.purpose, o.hash, () =>
-    geminiJson<T>({ files: o.files ?? [], prompt: o.prompt, schema: o.schema, maxOutputTokens: 8192, ...(o.lite ? { model: getGeminiLiteModel() } : {}), ...(o.guardPurpose ? { purpose: o.guardPurpose } : {}) }),
+    geminiJson<T>({ files: o.files ?? [], prompt: o.prompt, schema: o.schema, maxOutputTokens: o.maxOutputTokens ?? 8192, ...(o.lite ? { model: getGeminiLiteModel() } : {}), ...(o.guardPurpose ? { purpose: o.guardPurpose } : {}) }),
+    o.keep,
   );
 }
