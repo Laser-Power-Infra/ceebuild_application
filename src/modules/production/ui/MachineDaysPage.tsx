@@ -3,6 +3,8 @@
 import { useState } from 'react';
 import { cellTone, type CellOrder } from '@/lib/planning/machineDays';
 import type { MachineDayPlan } from '@/modules/production/server/machineDays';
+import { OPERATION_LABELS, isOperation } from '@/lib/planning/machines';
+import { AlertTable, type AlertColumn } from '@/components/ui/AlertTable';
 
 const dmy = (d: string) => `${d.slice(8, 10)}-${d.slice(5, 7)}-${d.slice(0, 4)}`;
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -10,6 +12,12 @@ const dow = (d: string) => DOW[new Date(`${d}T00:00:00Z`).getUTCDay()];
 const n0 = (n: number) => Math.round(n).toLocaleString('en-IN');
 const mt = (kg: number) => `${(Math.round(kg / 100) / 10).toLocaleString('en-IN')} MT`;
 const amt = (v: number, unit: string) => (unit === 'kg' ? mt(v) : `${n0(v)} ${unit}`);
+type NoWeightRow = MachineDayPlan['noWeight'][number];
+const NO_WEIGHT_COLS: AlertColumn<NoWeightRow>[] = [
+  { key: 'po', header: 'PO', sortable: true },
+  { key: 'markNo', header: 'Mark', sortable: true, render: (x) => <span className="font-semibold">{x.markNo}</span> },
+  { key: 'op', header: 'Stage', sortable: true, value: (x) => (isOperation(x.op) ? OPERATION_LABELS[x.op] : x.op) },
+];
 const TONE = { red: 'bg-rose-100 text-rose-900', amber: 'bg-amber-50 text-amber-900', none: '' } as const;
 
 /** Machine plan – next 5 days (Puja 06-12-2026): machines × working days, load vs capacity; click a cell for its orders. */
@@ -143,19 +151,23 @@ export function MachineDaysPage({ data, error }: { data: MachineDayPlan | null; 
           </table>
         </div>
       )}
-      {(data.noCapacity.length > 0 || data.noWeight.length > 0 || data.skipped.length > 0 || data.draftBoms.length > 0) && (
+      {data.noWeight.length > 0 && (
+        <AlertTable
+          tone="amber"
+          title={`No unit weight – not loaded on kg-rated machines: ${data.noWeight.length} mark / stage line${data.noWeight.length === 1 ? '' : 's'}`}
+          rows={data.noWeight}
+          columns={NO_WEIGHT_COLS}
+          defaultSort={{ key: 'po', dir: 'asc' }}
+          exportName="machine_plan_no_unit_weight"
+        />
+      )}
+      {(data.noCapacity.length > 0 || data.skipped.length > 0 || data.draftBoms.length > 0) && (
         <div className="space-y-1 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
           {data.noCapacity.map((x) => (
             <div key={x.op}>
               Not assessed – {x.label}: no working machine and no capacity in Execution settings ({n0(x.pcs)} pcs{x.kg > 0 ? `, ${mt(x.kg)}` : ''}, {x.orders} order(s)).
             </div>
           ))}
-          {data.noWeight.length > 0 && (
-            <div>
-              No unit weight – not loaded on kg-rated machines: {data.noWeight.slice(0, 20).map((x) => `${x.po} ${x.markNo}`).join(', ')}
-              {data.noWeight.length > 20 ? ` … +${data.noWeight.length - 20}` : ''}
-            </div>
-          )}
           {data.skipped.map((x) => (
             <div key={x.code}>
               Left out – {x.code} {x.name}: {x.reason}.

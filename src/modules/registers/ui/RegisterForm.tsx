@@ -11,6 +11,7 @@ import { addRegisterEntryAction, linkCopiesAction, registerOptionsAction } from 
 import { CopyUpload, SectionLinesTable, type CopyResult } from './CopyUpload';
 import type { SectionLine } from '@/lib/registers/dispatchTrace';
 import { HOLD_NOTE, type HoldSummary } from '@/lib/assembly/partNo';
+import { SupplyHoldTable } from '@/modules/assembly/ui/SupplyHoldNote';
 import { COLLECTION_MODES, REGISTER_LABELS, SECURITY_KINDS, SECURITY_STATUSES, STAGE_NAMES, type RegisterKey } from '../columns';
 
 type Opts = {
@@ -136,10 +137,12 @@ export function RegisterForm({ register, orderId, onClose, onSaved }: { register
           {register === 'dispatch' && (
             <>
               {opts.supplyHold && (
-                <div className="col-span-full rounded border border-red-300 bg-red-50 p-2 text-xs text-red-800">
-                  <b>{HOLD_NOTE}</b>: {opts.supplyHold.lines} BOM line(s), {opts.supplyHold.qty} pcs / {opts.supplyHold.kg} kg are excluded from supply – do not load them. Pieces to supply {opts.supplyHold.supplyQty} of {opts.supplyHold.totalQty}.
-                  <div className="mt-1">{opts.supplyHold.items.slice(0, 8).join(' · ')}{opts.supplyHold.items.length > 8 ? ' …' : ''}</div>
-                </div>
+                <SupplyHoldTable
+                  h={opts.supplyHold}
+                  className="col-span-full"
+                  exportName="supply_hold_dispatch"
+                  text={`${opts.supplyHold.lines} BOM line(s), ${opts.supplyHold.qty} pcs / ${opts.supplyHold.kg} kg are excluded from supply – do not load them. Pieces to supply ${opts.supplyHold.supplyQty} of ${opts.supplyHold.totalQty}.`}
+                />
               )}
               <Field id="f-date" label="Dispatch date">{input('date', { type: 'date', required: true })}</Field>
               <Field id="f-diId" label="Against DI">

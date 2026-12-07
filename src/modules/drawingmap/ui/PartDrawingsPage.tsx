@@ -6,6 +6,8 @@ import { boardOrdersAction, markBoardAction, recordFirstOffAction, setNeedsFormi
 import type { MarkBoard, MarkBoardRow } from '../server/approvedRefs';
 import { DrawingLink } from './DrawingLink';
 import { ApprovedDrawingCell } from './ApprovedDrawingCell';
+import Link from 'next/link';
+import { AlertTable, type AlertColumn } from '@/components/ui/AlertTable';
 
 // Production drawing + approved drawing per mark (Puja 01-12-2026, message 7), for Satya's shop floor:
 // angle / channel marks already cut come first (hole making, notching, welding next). Forming items
@@ -74,11 +76,7 @@ export function PartDrawingsPage({ role, initialOrderId }: { role: string | null
       ) : (
         <>
           {board.missing.length > 0 && (
-            <div className="rounded border border-rose-200 bg-rose-50 px-3 py-2 text-sm">
-              <b className="text-rose-700">Approved drawing not available for {board.missing.length} Drawing No(s).</b>{' '}
-              <span className="text-slate-700">{board.missing.map((m) => `${m.drawingNo}${m.state === 'AWAITING_FILE' ? ' (in master, sheet awaited)' : ''} – ${m.marks} mark(s)`).join('; ')}</span>
-              <div className="text-xs text-slate-600">Production cards with these items cannot be released without an Admin override. Upload the sheet in Approved Drawing Library (File → upload).</div>
-            </div>
+            <MissingApprovedAlert missing={board.missing} poNumber={board.poNumber} />
           )}
           <div className="overflow-auto rounded border bg-white">
             <table className="min-w-full text-xs">
@@ -141,5 +139,67 @@ function Row({ r, orderId, edit, busy, run }: { r: MarkBoardRow; orderId: number
       </td>
       <td className={`px-2 py-1 text-right tabular-nums ${r.planCutMm !== r.lengthMm ? 'font-semibold text-blue-700' : ''}`}>{r.planCutMm}</td>
     </tr>
+  );
+}
+
+// ------------------------------------------------------------ approved drawing not available (display only)
+
+type MissingRow = MarkBoard['missing'][number];
+/** Text the server puts on a BOM line without a drawing no. (approvedRefs.markBoard). */
+const NO_DRAWING_NO = '(no drawing no. on the BOM line)';
+const MISSING_STATE: Record<string, { label: string; cls: string }> = {
+  AWAITING_FILE: { label: 'In master – sheet awaited', cls: 'bg-amber-100 text-amber-900' },
+  MISSING: { label: 'Not in master', cls: 'bg-rose-100 text-rose-800' },
+};
+const missingState = (s: string) => MISSING_STATE[s] ?? { label: s, cls: 'bg-slate-100 text-slate-700' };
+const MISSING_COLS: AlertColumn<MissingRow>[] = [
+  {
+    key: 'drawingNo',
+    header: 'Drawing No.',
+    sortable: true,
+    render: (m) => (m.drawingNo === NO_DRAWING_NO ? <span className="italic text-slate-500">{m.drawingNo}</span> : <span className="font-semibold">{m.drawingNo}</span>),
+  },
+  {
+    key: 'state',
+    header: 'Status',
+    value: (m) => missingState(m.state).label,
+    render: (m) => <span className={`inline-block whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-semibold ${missingState(m.state).cls}`}>{missingState(m.state).label}</span>,
+  },
+  { key: 'marks', header: 'Marks', sortable: true, total: true, align: 'right' },
+  {
+    key: 'action',
+    header: 'Action',
+    noExport: true,
+    render: (m) =>
+      m.drawingNo === NO_DRAWING_NO ? (
+        <span className="text-slate-500">Set the drawing no. on the BOM line first</span>
+      ) : (
+        <Link href={`/admin/drawings?upload=${encodeURIComponent(m.drawingNo)}`} className="font-semibold text-blue-700 underline">
+          Upload sheet
+        </Link>
+      ),
+  },
+];
+
+function MissingApprovedAlert({ missing, poNumber }: { missing: MissingRow[]; poNumber: string }) {
+  const marks = missing.reduce((s, m) => s + m.marks, 0);
+  return (
+    <AlertTable
+      tone="red"
+      title={`Approved drawing not available – ${missing.length} drawing${missing.length === 1 ? '' : 's'}, ${marks} mark${marks === 1 ? '' : 's'}`}
+      note={
+        <>
+          Production cards with these items need the approved sheet before release. Upload in{' '}
+          <Link href="/admin/drawings" className="font-semibold text-blue-700 underline">
+            Approved Drawing Library
+          </Link>{' '}
+          (File → Upload).
+        </>
+      }
+      rows={missing}
+      columns={MISSING_COLS}
+      defaultSort={{ key: 'drawingNo', dir: 'asc' }}
+      exportName={`approved_drawing_not_available_${poNumber}`}
+    />
   );
 }

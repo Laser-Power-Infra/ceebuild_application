@@ -20,6 +20,7 @@ import type { BomLineDraft } from '@/lib/costing/drawings';
 import type { DrawingLineRow, DrawingRow } from '../server/drawings';
 import { Badge, DraftLinesEditor, DrawingExtractor, card, inr, td, th } from './shared';
 import { latestLink } from '@/lib/drawingmap/links';
+import { drawingKey } from '@/lib/drawingmap/mapping';
 import { DrawingLink } from '@/modules/drawingmap/ui/DrawingLink';
 import { UploadDrawingDialog } from '@/modules/drawingmap/ui/UploadDrawingDialog';
 
@@ -41,12 +42,15 @@ export function DrawingLibraryPage({ role }: { role: string }) {
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
   const [uploadFor, setUploadFor] = useState<DrawingRow | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [uploadDone, setUploadDone] = useState(false);
 
   const load = useCallback(async () => {
     const r = await listDrawingsAction();
     if (!r.success) return setError(r.error);
     setRows(r.data.drawings);
     setCanEdit(r.data.canAdd);
+    setLoaded(true);
   }, []);
   const openTechUsers = async () => {
     const r = await technicalUsersAction();
@@ -56,6 +60,24 @@ export function DrawingLibraryPage({ role }: { role: string }) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // "Upload sheet" from the part-drawings alert: /admin/drawings?upload=<drawing no.> – search for it and open
+  // the upload for the active drawing, else the Add drawing form pre-filled (once, after the rows load).
+  useEffect(() => {
+    if (uploadDone || !loaded) return;
+    setUploadDone(true);
+    const want = new URLSearchParams(window.location.search).get('upload')?.trim();
+    if (!want) return;
+    setQ(want);
+    if (!canEdit) return;
+    const hit = rows.find((d) => d.status !== 'SUPERSEDED' && drawingKey(d.drawingNo) === drawingKey(want));
+    if (hit) setUploadFor(hit);
+    else {
+      setForm({ ...empty, drawingNo: want });
+      setDraft([]);
+      setNote('');
+    }
+  }, [loaded, uploadDone, rows, canEdit]);
 
   const toggle = async (id: number) => {
     if (open === id) return setOpen(null);
