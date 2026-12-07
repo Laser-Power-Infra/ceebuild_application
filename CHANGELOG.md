@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Offer rate per set / no. / m / sqm includes bolts + bought-outs (07-12-2026, CEE-000545)
+- What: an item quoted in any unit other than kg / MT is supplied complete, so its offer rate = steel kg per unit x Rs/kg + (nuts & bolts + bought-out selling value) / sets (per m: / quantity). Before, the rate was the structure steel only: the anti-climbing barbed wire and bolts were left out, and a pure bought-out item (danger board, earthing pipe) was blocked as "unit mismatch – conversion missing". kg / MT rates are unchanged. The working shows "+ Rs x bolts / bought-out" (`offerRate` otherSell, `src/lib/costing/units.ts`; costing preview / apply and the costing sheet PDF).
+- Test: /costing/5813 (anti-climbing) rate per set now includes the barbed wire; /costing/5812 (danger board, bought-out only) prices Rs per set instead of unit mismatch; tests/costingUnits.test.ts.
+
 ### BOM from attachments: steel parts never left as unpriced bought-outs (07-12-2026, CEE-000545)
 - What: a line that is a steel part (clamp, cleat, bracket, cross arm, channel, angle, plate, stiffener, eye bolt, hook) is always a structure BOM. When the attachments do not detail it (CEE-000545 "Stay clamps for Stay Set (4 stay per pole)"), the standard piece from the Approved Drawing Library is used (e.g. stay clamp-A FT 50x8 x 436, 2 per clamp) x the count in the line ("4 stay per pole"), with a "confirm the size with the client" note – instead of a bought-out line with no rate ("no bought-out rate for STAY CLAMP …").
 

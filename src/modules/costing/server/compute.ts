@@ -371,6 +371,7 @@ export async function previewCosting(bomId: number, opts: { vaPct?: number | nul
     billedWtKg: result.structure.billedWtKg,
     sets: result.sets ?? result.totalSets,
     sqmPerSet,
+    otherSell: (result.nutsBolts.sell + result.boughtOut.sell) * f,
   });
   if (offer.mismatch) {
     result.checks.ok = false;
