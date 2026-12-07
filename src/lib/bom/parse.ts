@@ -96,6 +96,17 @@ const toText = (v: unknown) => {
 /** Flange of the channel used for a depth-only name (IS 808: ISMC 200 = 200x75; "200x100" was a wrong old name, Puja 07-12-2026). */
 const CHANNEL_FLANGE: Record<string, string> = { '75': '40', '100': '50', '125': '65', '150': '75', '200': '75' };
 
+/**
+ * A dot is dropped ("PL.10", "M.S.") except a decimal point between two digits: 1.6 mm stays 1.6, never 16
+ * (Puja 07-12-2026: "FLAT50X1.6" was keyed FLAT50X16, a 16 mm flat). Trailing zeros go: 6.0 = 6, 1.60 = 1.6.
+ */
+function keepDecimals(k: string): string {
+  return k.replace(/\.(?!\d)|(?<!\d)\./g, '').replace(/(\d+)\.(\d+)/g, (_m, a: string, b: string) => {
+    const t = b.replace(/0+$/, '');
+    return t ? `${a}.${t}` : a;
+  });
+}
+
 export function sectionKey(section: string | null | undefined): string | null {
   if (!section) return null;
   let k = section
@@ -105,7 +116,8 @@ export function sectionKey(section: string | null | undefined): string | null {
     // "6MM" / "6 MM" (unit touching a digit) as well as a free-standing "MM".
     .replace(/(\d)\s*MM(?![A-Z])/g, '$1')
     .replace(/\bMM\b/g, '')
-    .replace(/[\s\-_.]/g, '');
+    .replace(/[\s\-_]/g, '');
+  k = keepDecimals(k);
   if (!k) return null;
   // Round bar: any of RB / ROD / ROUNDBAR / ROUND with a diameter, or a bare "16DIA".
   const rb = k.match(/^(?:MS)?(?:ROUNDBAR|ROUND|RODS?|RB|RD|BAR)?(\d+(?:\.\d+)?)DIA$/) ?? k.match(/^(?:MS)?(?:ROUNDBAR|ROUND|RODS?|RB|RD)?DIA(\d+(?:\.\d+)?)$/) ?? k.match(/^(?:MS)?(?:ROUNDBAR|ROUND|RODS?|RB|RD)(\d+(?:\.\d+)?)$/);
@@ -172,7 +184,8 @@ const isFlatRow = (idx: SectionMasterIndex, key: string) => idx.has(key) && (idx
 export function sectionKeyWithMaster(text: string | null | undefined, master: SectionMasterIndex | null | undefined, opts: { storedKey?: boolean } = {}): string | null {
   const base = sectionKey(text);
   if (!base || !master || !master.size || !text) return base;
-  const k = text.toUpperCase().replace(/[×*]/g, 'X').replace(/(\d)\s*MM(?![A-Z])/g, '$1').replace(/[\s\-_.]/g, '');
+  const k0 = text.toUpperCase().replace(/[×*]/g, 'X').replace(/(\d)\s*MM(?![A-Z])/g, '$1').replace(/[\s\-_]/g, '');
+  const k = keepDecimals(k0);
   const prefix = opts.storedKey ? /^(?:MS)?(?:FT|FL|FLAT)(\d+(?:\.\d+)?)X(\d+(?:\.\d+)?)$/ : /^(?:MS)?(?:FT|FL)(\d+(?:\.\d+)?)X(\d+(?:\.\d+)?)$/;
   const m = k.match(prefix);
   if (!m) return base;

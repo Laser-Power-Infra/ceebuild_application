@@ -61,3 +61,13 @@ test('sectionKey: channel by depth only and plate by thickness', () => {
   assert.equal(sectionKey('Plate 25 mm'), 'PLATE25');
   assert.equal(sectionKey('PL 150x608x10'), 'PL150X608X10');
 });
+
+test('sectionKey keeps a decimal point (1.6 mm is never 16 mm)', () => {
+  assert.equal(sectionKey('Flat 50x1.6'), 'FLAT50X1.6');
+  assert.equal(sectionKey('FLAT50X1.6'), 'FLAT50X1.6');
+  assert.equal(sectionKey('Sheet 1219 x 1.6 mm'), 'SHEET1219X1.6');
+  assert.equal(sectionKey('Flat 50x6.0'), 'FLAT50X6');
+  assert.equal(sectionKey('PL.10'), 'PLATE10');
+  assert.equal(sectionKey('ISMC 200x75x6.2'), 'ISMC200X75');
+  assert.equal(sectionKey('M.S. Flat 50x8'), 'FLAT50X8');
+});
