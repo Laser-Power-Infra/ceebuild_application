@@ -183,7 +183,7 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
   // picker, lot by lot with sampling); the 6 stock views are one Stock page with filters; Part validation + Part
   // drawings (validation) + Production & approved drawings are one "Section release"; Stores = Issue · Inward ·
   // Physical count. Moved out (Indent lines to approve -> Purchase / Office; Who entered what, Attendance, Tally book
-  // stock -> Management / Admin; other stores pages) stay under "Factory records (Admin)" – only Admin / Management
+  // stock -> Management / Admin; other stores pages) stay under "Factory records" (Factory too since 07-12-2026)
   // see it, everyone finds them by search (old names in `aka`).
   receive: [
     G('Today', [
@@ -244,18 +244,20 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
     ]),
     // Out of the Factory menu (Puja 06-12-2026) – nothing deleted: Admin / Management see these, everyone finds them by
     // search. Indent lines to approve belongs to Purchase / Office (indents are released from HO).
-    G('Factory records (Admin)', [
-      L('Indent lines to approve', '/planning/indent/approve', ['Approve indent lines', 'Indent lines', 'Approve'], { only: [] }),
-      L('Who entered what', '/receive?home=audit', [], { only: [] }),
-      L('Attendance & overtime', '/attendance', ['Attendance', 'Overtime'], { only: [] }),
-      L('Tally book stock', '/factory/stores?tab=tally', [], { only: [] }),
-      L('Stores (all tabs)', '/factory/stores', ['Stores'], { only: [] }),
-      L('Stock other than RM', '/factory/stores?tab=items', [], { only: [] }),
-      L('Common consumables · MOQ', '/factory/stores?tab=reorder', [], { only: [] }),
-      L('Common spares (from purchases)', '/factory/stores?tab=spares', [], { only: [] }),
-      L('Semi-finished / finished (stores)', '/factory/stores?tab=wip', [], { only: [] }),
-      L('Complaints register', '/factory/stores?tab=complaints', [], { only: [] }),
-      L('Stores settings & WhatsApp outbox', '/factory/stores?tab=settings', [], { only: [], adminOnly: true }),
+    // Puja 07-12-2026 ("practically Satya should get what Puja got on the factory page"): the Factory login sees these
+    // records too (Admin / Management only from 06-12 to 07-12-2026). Store settings stay Admin only.
+    G('Factory records', [
+      L('Indent lines to approve', '/planning/indent/approve', ['Approve indent lines', 'Indent lines', 'Approve']),
+      L('Who entered what', '/receive?home=audit', []),
+      L('Attendance & overtime', '/attendance', ['Attendance', 'Overtime']),
+      L('Tally book stock', '/factory/stores?tab=tally', []),
+      L('Stores (all tabs)', '/factory/stores', ['Stores']),
+      L('Stock other than RM', '/factory/stores?tab=items', []),
+      L('Common consumables · MOQ', '/factory/stores?tab=reorder', []),
+      L('Common spares (from purchases)', '/factory/stores?tab=spares', []),
+      L('Semi-finished / finished (stores)', '/factory/stores?tab=wip', []),
+      L('Complaints register', '/factory/stores?tab=complaints', []),
+      L('Stores settings & WhatsApp outbox', '/factory/stores?tab=settings', [], { adminOnly: true }),
     ]),
     WORKFLOW_ELSE,
   ],

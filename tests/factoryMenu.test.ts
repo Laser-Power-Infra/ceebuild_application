@@ -40,9 +40,10 @@ test('Factory menu starts with My tasks / Today; stage, stock and drawing items 
   const emptyStores = emptyRail.find((s) => s.key === 'production')!.entries.flatMap((e) => e.nodes).find((n) => n.en === 'Stores')!;
   assert.deepEqual(emptyStores.kids!.map((k) => k.href), ['/factory/stores?tab=items']);
   assert.ok(pageInRoleMenu('Production', '/factory/stores'), 'the stores page stays reachable');
-  // Moved out of the Factory login.
-  for (const h of ['/receive?home=indent', '/planning/indent/approve', '/receive?home=audit', '/attendance', '/factory/stores?tab=tally', '/factory/stores']) assert.ok(!hrefs.includes(h), h);
-  assert.ok(!nodes.some((n) => n.en === 'Factory records (Admin)'));
+  // Puja 07-12-2026: the Factory login gets the same Factory records as Admin (store settings stay Admin only).
+  for (const h of ['/planning/indent/approve', '/receive?home=audit', '/attendance', '/factory/stores?tab=tally', '/factory/stores']) assert.ok(hrefs.includes(h), h);
+  assert.ok(!hrefs.includes('/factory/stores?tab=settings'));
+  assert.ok(nodes.some((n) => n.en === 'Factory records'));
   // QC lab is the QC role's: no "Tests & lab" screen for the Factory login.
   assert.ok(!ROLES.production.screens.includes('quality'));
   assert.ok(leaves('production').length < 45, `Factory login links ${leaves('production').length}`);
