@@ -209,6 +209,7 @@ export async function previewCosting(bomId: number, opts: { vaPct?: number | nul
     // Steel rate logic (Puja 06-12-2026): regular suppliers' quotes are firm; another length than the standard bar = cut length.
     rmRegulars: (await rmPlanSettings()).regulars,
     stdBarMm: settings.stdBarMm,
+    quoteUnit: quoteUnit(item.uom),
   };
   const qty = toNum(item.qty);
   const uomU = String(item.uom ?? '').trim().toUpperCase().replace(/[.s]/g, '');

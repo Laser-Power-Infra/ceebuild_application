@@ -61,6 +61,13 @@ export async function rmMasterStatusAction() {
 export async function upsertPurchaseItemAction(input: unknown) {
   return write((user) => upsertPurchaseItem(obj(input), user), { roles: ADMIN_ROLES });
 }
+/** Bought-out rate from the last purchase (Puja 07-12-2026): Tally purchase / PO lines by item name. */
+export async function lastPurchasesAction(term: unknown) {
+  return read(async () => (await assertCan('costing.view'), await (await import('@/modules/costing/server/lastPurchase')).lastPurchases(String(term ?? ''))));
+}
+export async function applyLastPurchaseAction(input: unknown) {
+  return write(async (user) => (await import('@/modules/costing/server/lastPurchase')).applyLastPurchase(obj(input) as { subject: string; src: string; id: string }, user), { roles: ADMIN_ROLES });
+}
 export async function addRateAction(input: unknown) {
   return write((user) => addRate(obj(input), user), { roles: ADMIN_ROLES });
 }

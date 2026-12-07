@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { singlePieceOf, noRuleReason, pieceKg, ASSEMBLY_REASON, BOUGHT_OUT_REASON } from '../src/lib/costing/singlePiece';
-import { generalNoteFinish } from '../src/lib/finish';
+import { generalNoteFinish, offerFinishText } from '../src/lib/finish';
 
 // CEE-000545 (Puja 07-12-2026): the enquiry lines as received.
 test('singlePieceOf: CEE-000545 cut pieces by section + length', () => {
@@ -82,4 +82,11 @@ test('blanket HDG skips items that are never galvanised (Puja 07-12-2026: as per
   assert.match(neverHdg('Single suspension Pilot H/W fittings with clamp &PA rod')!, /aluminium/i);
   assert.equal(neverHdg('Earthing complete with 40mm GI Pipe, 2.5 mts long alongwith Batonite complete with brick masonary.'), null);
   for (const t of ['Cross Arm channel for Single Pole (Section - ISMC 200x75x6.2 and Length - 900mm)', 'Full Threaded 16 MM Eye Bolt', 'Nuts & Bolts', '33KV Stay set Complete (4 stay per pole)', 'Anti-Climbing Device with Barbed Wire']) assert.equal(neverHdg(t), null, t);
+});
+
+test('offer finish text: Other prints its note; HDG prints only a "Remark:" note (never internal notes)', () => {
+  assert.equal(offerFinishText('OTHER', 'GI barbed wire IS 278'), 'Finish: Other (as specified) – GI barbed wire IS 278'.replace('Other (as specified)', offerFinishText('OTHER', null)!.replace('Finish: ', '')));
+  assert.equal(offerFinishText('HDG', 'from enquiry general note'), offerFinishText('HDG', null));
+  assert.match(offerFinishText('HDG', 'Remark: 8 turns assumed')!, /– 8 turns assumed$/);
+  assert.equal(offerFinishText(null, 'Remark: x'), null);
 });

@@ -15,6 +15,7 @@ import { INDEX_FAMILIES, LOT_SLAB_LABEL, type LotSlab } from '@/lib/costing/rmRa
 import type { PurchaseItemRow, RateListRow } from '../server/master';
 import type { RmItemStatus } from '../server/rmEnquiry';
 import { Badge, card, inr, td, th } from './shared';
+import { LastPurchasePanel } from './LastPurchasePanel';
 
 const CATS = ['CHANNEL', 'ANGLE', 'FLAT', 'ROD', 'OTHER'];
 const today = () => new Date().toISOString().slice(0, 10);
@@ -40,7 +41,7 @@ const GROUPS: { title: string; kinds: RateKind[] }[] = [
   { title: 'Galvaniser data for reference (Satya 01-12-2026): contractual zinc consumption % per galvaniser and GI transport chart per route', kinds: ['GALV_ZINC_PCT', 'GALV_TRANSPORT_ROUTE'] },
   { title: 'Freight (FOR, by destination state; no destination = ex-works). Lanes: STATE|truck MT, trip rate = higher of latest / 6-month highest trip; reference shows the source trip date', kinds: ['FREIGHT_LANE', 'FREIGHT_MT', 'FREIGHT_TRIP'] },
   { title: 'Painting (painted finish, e.g. DTR fencing)', kinds: ['PAINT_RATE'] },
-  { title: 'Finance and VA (interest = credit days ÷ 30 × % of selling value)', kinds: ['VA_PCT', 'MIN_VA_PCT', 'INTEREST_PCT', 'CREDIT_DAYS', 'LC_BG_PCT', 'INSPECTION', 'PACKING'] },
+  { title: 'Finance and VA (interest = credit days ÷ 30 × % of selling value)', kinds: ['VA_PCT', 'VA_PCT_NON_KG', 'MIN_VA_PCT', 'INTEREST_PCT', 'CREDIT_DAYS', 'LC_BG_PCT', 'INSPECTION', 'PACKING'] },
   { title: 'Nuts & bolts and bought-out items (separate offer lines; own margin %, else VA %)', kinds: ['NB_RATE', 'NB_SMALL_LOT_KG', 'NB_MARGIN_PCT', 'BOUGHT_OUT', 'BO_MARGIN_PCT'] },
   { title: 'Finance module – actual cost (not used in offers): consumables + factory overhead Rs/kg, one version per month (effective from the 1st)', kinds: ['OVERHEAD_PER_KG'] },
   {
@@ -378,6 +379,8 @@ export function CostingMasterPage({ role, onlyIds = null, backHref = null }: { r
           </table>
         </section>
       </div>
+
+      {!onlyIds && <LastPurchasePanel isAdmin={isAdmin} onSaved={() => void load()} />}
 
       <div className="flex items-center justify-between">
         <h2 className="text-sm font-semibold">Rates</h2>

@@ -664,3 +664,14 @@ test('enquiry intake: internal M14 mails are not enquiries', async () => {
   const { classifyMail } = await import('../src/lib/enquiry/classify');
   assert.equal(classifyMail('Re: M14 – Correction to E5: every enquiry MUST get an offer', 'enquiry'), 'OTHER');
 });
+
+test('Puja 07-12-2026: an item quoted per set / no. / m takes VA_PCT_NON_KG; per kg / MT keeps VA_PCT', () => {
+  const rs = [...baseRates(), rate('VA_PCT', 12, '%'), rate('VA_PCT_NON_KG', 25, '%')];
+  assert.equal(computeCosting(input({ rates: rs, quoteUnit: 'SET' })).vaPct, 25);
+  assert.equal(computeCosting(input({ rates: rs, quoteUnit: 'NOS' })).vaPct, 25);
+  assert.equal(computeCosting(input({ rates: rs, quoteUnit: 'MTR' })).vaPct, 25);
+  assert.equal(computeCosting(input({ rates: rs, quoteUnit: 'KG' })).vaPct, 12);
+  assert.equal(computeCosting(input({ rates: rs, quoteUnit: 'MT' })).vaPct, 12);
+  // No master row for non-kg = the general default.
+  assert.equal(computeCosting(input({ rates: rs.filter((x) => x.kind !== 'VA_PCT_NON_KG'), quoteUnit: 'SET' })).vaPct, 12);
+});
