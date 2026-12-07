@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Stage-wise production: next step per stage (07-12-2026, Puja)
+- /factory/production: every stage tile and the "Open orders by shop stage" table now show what comes next – MT ready now ("Make <stage> card") or MT on cards still to reach the stage and the stage they wait for ("make the <previous stage> card first"); Not in production yet = make the cutting card. Before, a stage showed only pieces ready now, so everything read 0 MT before the first cutting entry. Draft-plan cards count too (entries are allowed on them).
+- Code: src/lib/satya/stageNext.ts (comingByStage), src/modules/satya/server/stages.ts, ProductionStagesPage. Test: tests/stageNext.test.ts.
+
 ### Stage entry: no "Draft – to validate" label (07-12-2026, Puja)
 - /receive (Factory stage entry) card list: a card of a plan not yet released shows no status label instead of "Draft – to validate" (draft cards take entries). Test: /receive?home=production.
 

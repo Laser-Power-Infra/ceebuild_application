@@ -19,7 +19,17 @@ const LEVEL_TONE: Record<Level, Tone> = { green: 'ok', amber: 'due', red: 'block
 const SHARE_COLORS = ['#94a3b8', '#2563eb', '#0891b2', '#7c3aed', '#db2777', '#ea580c', '#ca8a04', '#16a34a', '#0d9488', '#4f46e5', '#059669'];
 
 /** Open orders by shop stage – share of the open MT (Puja 06-12-2026): one stacked bar + the figures. */
-function StageShareCard({ share }: { share: ProductionData['share'] }) {
+function StageShareCard({ share, pipeline }: { share: ProductionData['share']; pipeline: ProductionData['pipeline'] }) {
+  const byKey = new Map(pipeline.map((p) => [p.key as string, p]));
+  // Next step per stage (Puja 07-12-2026): ready now = make this stage's card; else pieces coming = make the card of the stage they wait for.
+  const next = (key: string) => {
+    const p = byKey.get(key);
+    if (key === 'NOT_STARTED') return 'Plan it: click 1. Cutting below to make the cutting card';
+    if (!p || p.key === 'READY') return '';
+    if (p.kg > 0) return `Make ${p.label.toLowerCase()} card – ${mt(p.kg)} ready`;
+    if (p.comingKg > 0) return `${mt(p.comingKg)} coming – make the ${(p.comingAfter ?? 'previous stage').toLowerCase()} card first`;
+    return p.key === 'CUTTING' ? '' : 'Nothing on cards for this stage';
+  };
   const mt = (kg: number) => `${(kg / 1000).toLocaleString('en-IN', { maximumFractionDigits: 1 })} MT`;
   const rows = share.rows.filter((r) => r.kg > 0);
   return (
@@ -43,6 +53,7 @@ function StageShareCard({ share }: { share: ProductionData['share'] }) {
                   </td>
                   <td className="py-0.5 pr-2 text-right tabular-nums">{mt(r.kg)}</td>
                   <td className="py-0.5 text-right font-semibold tabular-nums">{r.pct}%</td>
+                  <td className={`py-0.5 pl-3 ${byKey.get(r.key)?.kg ? 'font-semibold text-blue-800' : 'text-slate-600'}`}>{next(r.key)}</td>
                 </tr>
               ))}
             </tbody>
@@ -162,7 +173,7 @@ export function ProductionStagesPage({ data, orderId, initialStage = null }: { d
   return (
     <div className="space-y-4">
       {msg && <div className="rounded-lg bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800">{msg}</div>}
-      <StageShareCard share={data.share} />
+      <StageShareCard share={data.share} pipeline={data.pipeline} />
       <Card title="Stage pipeline (kg waiting · no. of cards)">
         <div className="flex flex-wrap gap-2">
           {data.pipeline.map((p, i) => {
@@ -180,7 +191,7 @@ export function ProductionStagesPage({ data, orderId, initialStage = null }: { d
                   kg: p.kg,
                   count: n,
                   countLabel: n === 1 ? 'card' : 'cards',
-                  sub: p.key === 'CUTTING' ? `${p.items} section(s)` : p.key === 'READY' ? 'ready, not dispatched' : `${p.items} line(s) ready`,
+                  sub: p.key === 'CUTTING' ? `${p.items} section(s)` : p.key === 'READY' ? 'ready, not dispatched' : `${p.items} line(s) ready${p.comingKg > 0 ? ` · ${(p.comingKg / 1000).toLocaleString('en-IN', { maximumFractionDigits: 2 })} MT coming after ${p.comingAfter ?? 'the previous stage'}` : ''}`,
                   tone: p.key === 'READY' ? 'ok' : p.kg > 0 ? 'info' : 'neutral',
                 }}
               />

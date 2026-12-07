@@ -15,6 +15,7 @@ import { galvaniserList } from '@/modules/vendor/server/galvOptions';
 import { loadOrderFacts, type OrderFacts } from './facts';
 import { getSatyaSettings } from './settings';
 import { computeOpenStock } from './openStock';
+import { comingByStage, type ComingAtStage } from '@/lib/satya/stageNext';
 import type { AttentionItem, MachineTodayRow, ProductionData, ReadyItem, StageCardView, StagePlanData } from '../types';
 
 // Satya's Production tab (spec 7A): stage pipeline (kg), "Plan a stage" (same flow for every stage),
@@ -56,7 +57,8 @@ async function outstanding(stage: PipelineStage): Promise<Outstanding> {
 /** Machine stages: released, open card lines whose route has an operation of the stage, pieces ready. */
 async function machineStageItems(stage: PipelineStage): Promise<ReadyItem[]> {
   const ops = stageDef(stage).ops as readonly string[];
-  const lines = await prisma.planCardLine.findMany({ where: { status: 'OPEN', card: { plan: { status: 'RELEASED' } } }, include: { card: { select: { sectionKey: true, sectionLabel: true } } } });
+  // Draft plans too (Puja 07-12-2026: entry allowed on a card with validation pending).
+  const lines = await prisma.planCardLine.findMany({ where: { status: 'OPEN', card: { plan: { status: { in: ['DRAFT', 'RELEASED'] } } } }, include: { card: { select: { sectionKey: true, sectionLabel: true } } } });
   if (!lines.length) return [];
   const made = await prisma.$queryRaw<{ lineId: number; op: string; n: number }[]>(sql`SELECT card_line_id AS "lineId", operation AS op, coalesce(sum(qty_made), 0)::int AS n FROM production_entry WHERE card_line_id IN (${Prisma.join(lines.map((l) => l.id))}) GROUP BY 1, 2`);
   const madeBy = new Map(made.map((m) => [`${m.lineId}|${m.op}`, m.n]));
@@ -73,6 +75,22 @@ async function machineStageItems(stage: PipelineStage): Promise<ReadyItem[]> {
     });
   }
   return items;
+}
+
+/** Open card lines (draft + released plans) -> pieces still to reach each machine stage (src/lib/satya/stageNext.ts). */
+async function comingOnCards(orderId: number | null): Promise<Map<PipelineStage, ComingAtStage>> {
+  const lines = await prisma.planCardLine.findMany({ where: { status: 'OPEN', ...(orderId ? { orderId } : {}), card: { plan: { status: { in: ['DRAFT', 'RELEASED'] } } } }, select: { id: true, processRoute: true, plannedPcs: true, unitWtKg: true } });
+  if (!lines.length) return new Map();
+  const made = await prisma.$queryRaw<{ lineId: number; op: string; n: number }[]>(sql`SELECT card_line_id AS "lineId", operation AS op, coalesce(sum(qty_made), 0)::int AS n FROM production_entry WHERE card_line_id IN (${Prisma.join(lines.map((l) => l.id))}) GROUP BY 1, 2`);
+  const by = new Map<number, Record<string, number>>();
+  for (const m of made) by.set(m.lineId, { ...(by.get(m.lineId) ?? {}), [m.op]: m.n });
+  return comingByStage(
+    lines.map((l) => ({ route: ((l.processRoute as { op?: string }[]) ?? []).map((r) => String(r.op ?? '')), planned: l.plannedPcs, made: by.get(l.id) ?? {}, unitWtKg: l.unitWtKg?.toNumber() ?? null })),
+    (op) => {
+      const st = stageOfOperation(op);
+      return st && st !== 'CUTTING' ? st : null;
+    },
+  );
 }
 
 /** Mark stages (stage inspection, galvanising, post-galvanising) from the order facts. */
@@ -219,7 +237,21 @@ export async function productionData(role: string, orderId: number | null): Prom
     READY: { kg: r3(readyKg), items: facts.length },
   };
   for (const m of machines) if (m.level === 'red') attention.push({ kind: 'Machine behind plan', text: `${m.code} ${m.name}: made ${m.madeKg} kg of ${m.plannedKg} kg planned (${m.pct}%)`, href: '/production/daily/list' });
-  const pipeline = PIPELINE_STAGES.map((st) => ({ key: st.key, label: st.label, ...by[st.key] }));
+  // What comes next (Puja 07-12-2026): pieces on cards still to reach each stage, and the stage they wait for.
+  const coming = await comingOnCards(orderId).catch(() => new Map<PipelineStage, ComingAtStage>());
+  const prevLabel: Partial<Record<PipelineStage, string>> = { STAGE_INSPECTION: 'fabrication (cutting → marking)', GALVANISING: 'stage inspection', POST_GALV: 'galvanising' };
+  for (const st of ['STAGE_INSPECTION', 'GALVANISING', 'POST_GALV'] as const) {
+    // Mark stages: BOM pieces not yet past the stage (from the order facts) less what is ready now.
+    let kg = 0;
+    for (const o of orderId ? facts.filter((x) => x.orderId === orderId) : facts)
+      for (const m of o.marks) {
+        const past = st === 'POST_GALV' ? m.postChecked : m.galvOut;
+        kg += Math.max(0, m.bomQty - past) * (m.unitWtKg ?? 0);
+      }
+    kg = r3(Math.max(0, kg - by[st].kg));
+    if (kg > 0) coming.set(st, { kg, pcs: 0, waitingFor: [prevLabel[st]!] });
+  }
+  const pipeline = PIPELINE_STAGES.map((st) => ({ key: st.key, label: st.label, ...by[st.key], comingKg: coming.get(st.key)?.kg ?? 0, comingAfter: coming.get(st.key)?.waitingFor[0] ?? null }));
   const { stageShare } = await import('@/lib/satya/stageShare');
   const share = stageShare(orderId ? facts.filter((o) => o.orderId === orderId) : facts, pipeline.map((p) => ({ key: p.key, label: p.label, kg: p.kg })));
   return { pipeline, share, machines, attention, cards, money, canEdit: can(role, 'production.edit') };

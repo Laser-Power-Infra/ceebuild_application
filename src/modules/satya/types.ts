@@ -146,7 +146,8 @@ export interface AttentionItem {
 }
 
 export interface ProductionData {
-  pipeline: { key: PipelineStage; label: string; kg: number; items: number }[];
+  /** comingKg / comingAfter (Puja 07-12-2026): pieces on cards still to reach the stage, and the stage they wait for (the card to make next). */
+  pipeline: { key: PipelineStage; label: string; kg: number; items: number; comingKg: number; comingAfter: string | null }[];
   /** Share of the open MT at each shop stage (Puja 06-12-2026). */
   share: import('@/lib/satya/stageShare').StageShare;
   machines: MachineTodayRow[];
