@@ -14,6 +14,7 @@ import { Badge, card, inr, td, th } from './shared';
 import { FINISH_LABEL, FINISH_NOT_SPECIFIED, isFinish } from '@/lib/finish';
 import { quoteUnit, setsForSqm } from '@/lib/costing/units';
 import { QuotationHistory } from './QuotationHistory';
+import { AttachBomButton } from './AttachBomButton';
 import { BomCheckPanel } from '@/modules/bomCheck/ui/BomCheckPanel';
 import { OfferAutoSendPanel } from '@/modules/offer/ui/OfferAutoSendPanel';
 
@@ -83,7 +84,8 @@ export function DocketCostingPage({ docketId, isAdmin = false, canPdf = false }:
             {manualRows.length ? ` · ${manualRows.length} manual line(s)` : ''}
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-start gap-2">
+          {canPdf && <AttachBomButton docketId={docket.id} onDone={() => void load()} />}
           {canPdf && (
             <a
               href={`/api/costing/docket/${docket.id}/pdf?download=1`}

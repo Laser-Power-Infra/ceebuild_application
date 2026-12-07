@@ -281,3 +281,13 @@ export async function reviewManualPricesAction(itemIds: unknown, decision: unkno
     { roles: ADMIN_ROLES },
   );
 }
+
+/** "Create BOM from attachments": AI reads the docket attachments once and makes a draft BOM + draft price per line. */
+export async function bomFromAttachmentsAction(docketId: unknown, opts: unknown) {
+  const o = obj(opts);
+  return write(async (user) => {
+    await assertCan('costing.edit');
+    const { bomFromAttachments } = await import('@/modules/costing/server/attachBom');
+    return bomFromAttachments(toId(docketId, 'docket'), user, { redo: o.redo === true, itemId: o.itemId ? toId(o.itemId, 'item') : undefined });
+  });
+}

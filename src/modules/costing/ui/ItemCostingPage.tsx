@@ -30,6 +30,7 @@ import {
 import { CATEGORIES, CATEGORY_LABELS, DISCOUNT_LABELS, DISCOUNT_MODES, SCOPES, SCOPE_LABELS, type Category, type Scope } from '@/lib/costing/calc';
 import { FAB_CATS, FAB_CAT_BY_CODE, fabCatLabel } from '@/lib/costing/fab';
 import { MATCH_LABELS, type BomLineDraft, type MatchLevel } from '@/lib/costing/drawings';
+import { AttachBomButton } from './AttachBomButton';
 import type { BomGroupRow, BomLineRow, DocketInfo, DrawingSuggestion, ItemBomInfo, ItemInfo, RefDoc } from '../server/itemBom';
 import type { MixedGroup } from '@/lib/costing/mixedBom';
 import type { DrawingRow } from '../server/drawings';
@@ -217,6 +218,7 @@ function CreateBom({
 
       {tab === 'ENQUIRY' ? (
         <div className="flex flex-col gap-3">
+          {docket && canEdit && <AttachBomButton docketId={docket.id} itemId={item.id} hasBom={!!data.bom} onDone={onDone} />}
           <DrawingExtractor
             disabled={!canEdit}
             onLines={(l, n, f, extra) => {

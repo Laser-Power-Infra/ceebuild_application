@@ -1,0 +1,111 @@
+// BOM from the docket attachments (pure part, tested): attachment keys, the AI answer schema, and the answer of one
+// enquiry line -> the BOM group createBomFromLines() takes.
+
+export interface AttachBomRow {
+  markNo?: string | null;
+  description?: string | null;
+  section?: string | null;
+  lengthMm?: number | null;
+  qty?: number | null;
+  kgPerM?: number | null;
+  unitWtKg?: number | null;
+  totalKg?: number | null;
+}
+export interface AttachBomItem {
+  itemId: number;
+  kind: 'FAB' | 'NUTS_BOLTS' | 'BOUGHT_OUT' | 'NONE';
+  drawingRef?: string | null;
+  note?: string | null;
+  rows?: AttachBomRow[];
+}
+export interface AttachBomAnswer {
+  items: AttachBomItem[];
+}
+
+const n = { type: 'number', nullable: true };
+const s = { type: 'string', nullable: true };
+export const ATTACH_BOM_SCHEMA = {
+  type: 'object',
+  properties: {
+    items: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          itemId: { type: 'integer' },
+          kind: { type: 'string', enum: ['FAB', 'NUTS_BOLTS', 'BOUGHT_OUT', 'NONE'] },
+          drawingRef: s,
+          note: s,
+          rows: { type: 'array', items: { type: 'object', properties: { markNo: s, description: s, section: s, lengthMm: n, qty: n, kgPerM: n, unitWtKg: n, totalKg: n } } },
+        },
+        required: ['itemId', 'kind'],
+      },
+    },
+  },
+  required: ['items'],
+};
+
+/** Docket `attachments` (JSON array or comma list) -> storage keys. */
+export function attachmentKeys(raw: string | null | undefined): string[] {
+  const t = String(raw ?? '').trim();
+  if (!t) return [];
+  try {
+    return (t.startsWith('[') ? (JSON.parse(t) as unknown[]).map(String) : t.split(',')).map((x) => x.trim()).filter(Boolean);
+  } catch {
+    return [t];
+  }
+}
+
+/** Display name of an attachment key ("<hash>_<id>_<name>" -> name). */
+export function attachmentName(key: string): string {
+  const base = decodeURIComponent(key.split('/').pop() ?? key);
+  const parts = base.split('_');
+  return parts.length > 2 ? parts.slice(2).join('_') : base;
+}
+
+const pos = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null);
+const qtyNum = (q: string | null | undefined) => {
+  const m = String(q ?? '').replace(/,/g, '').match(/\d+(\.\d+)?/);
+  return m ? Number(m[0]) : null;
+};
+
+export interface AttachBomPlan {
+  group: { name: string; drawingNo: string | null; sets: number | null; lines: Record<string, unknown>[] } | null;
+  note: string;
+}
+
+/** One line's AI answer -> BOM group (sets = the line quantity; nuts & bolts as kg totals, sets 1). */
+export function attachBomLines(a: AttachBomItem | null, lineQty: string | null | undefined, lineName: string | null | undefined): AttachBomPlan {
+  const note = String(a?.note ?? '').trim().slice(0, 300);
+  const rows = (a?.rows ?? []).filter((r) => r && (r.section || r.description));
+  if (!a || a.kind === 'NONE' || !rows.length) return { group: null, note: note || 'No BOM information for this line in the attachments.' };
+  const qty = qtyNum(lineQty);
+  const name = String(lineName ?? 'Structure').replace(/\s+/g, ' ').trim().slice(0, 120) || 'Structure';
+  const drawingNo = String(a.drawingRef ?? '').trim().slice(0, 200) || null;
+  if (a.kind === 'NUTS_BOLTS') {
+    const lines = rows.map((r, i) => ({
+      markNo: r.markNo || `N&B-${i + 1}`,
+      description: r.description || `Nuts & bolts ${r.section ?? ''}`.trim(),
+      section: r.section ?? null,
+      qtyPerSet: 1,
+      unitWtKg: pos(r.totalKg) ?? (rows.length === 1 ? qty : null),
+      category: 'NUTS_BOLTS',
+    }));
+    return { group: { name, drawingNo, sets: 1, lines }, note };
+  }
+  if (a.kind === 'BOUGHT_OUT') {
+    const lines = rows.map((r) => ({ markNo: r.markNo ?? null, description: r.description || r.section, section: null, qtyPerSet: pos(r.qty) ?? 1, category: 'BOUGHT_OUT' }));
+    return { group: { name, drawingNo, sets: qty, lines }, note };
+  }
+  const lines = rows.map((r) => ({
+    markNo: r.markNo ?? null,
+    description: r.description ?? null,
+    section: r.section ?? null,
+    lengthMm: pos(r.lengthMm),
+    qtyPerSet: pos(r.qty) ?? 1,
+    kgPerM: pos(r.kgPerM),
+    unitWtKg: pos(r.unitWtKg),
+    category: 'STRUCTURE',
+  }));
+  return { group: { name, drawingNo, sets: qty, lines }, note };
+}

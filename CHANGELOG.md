@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Create BOM from attachments (07-12-2026)
+- What: docket costing page "Create BOMs from attachments" (+ "Redo all"), and on the item page "Create BOM from attachments": AI reads ALL docket attachments (mail PDF, drawings, BOQ Excel) in ONE call together with the docket lines, makes a draft BOM per line (structure / nuts & bolts by size / bought-out) with the files as reference, saves draft costings (price shown in grey) and runs ONE BOM check. Prices apply only via the normal check / approval.
+- AI: Gemini (GEMINI_MODEL, default gemini-2.5-flash), thinking off, guard purpose costing_bom_extract; answer cached by file + line hash in drawing_ai_cache (same files never read twice; empty answers not cached). Excel goes as CSV text.
+- Test: /costing/docket/415 → Create BOMs from attachments (lines with a BOM are skipped; Redo all makes new versions).
+
 ### BOM page: reference documents (07-12-2026)
 - What: the item BOM & costing page now lists "Reference documents" – the file the BOM was made from plus every enquiry document on the docket (mail PDF, drawings), each opening in a new tab.
 - Test: open /costing/<itemId> of any CEE-000545 item → links to the 3 enquiry PDFs under the drawing line.
