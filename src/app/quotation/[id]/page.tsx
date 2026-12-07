@@ -4,7 +4,7 @@ import React, { useEffect, useState, use, useRef } from 'react';
 import { Printer, ArrowLeft, Download, FileText, CheckCircle, Sparkles } from 'lucide-react';
 import Link from 'next/link';
 import { offerHsn } from '@/lib/po/hsn';
-import { FINISH_LABEL, FINISH_NOT_SPECIFIED, isFinish } from '@/lib/finish';
+import { FINISH_NOT_SPECIFIED, isFinish, offerFinishText } from '@/lib/finish';
 import { offerUnitOfQtn } from '@/lib/offer/offerUnit';
 
 interface Docket {
@@ -584,7 +584,7 @@ export default function QuotationPage({ params }: { params: Promise<{ id: string
                             {/* Puja 30-11: the offer states the same finish as the enquiry. */}
                             {!item.separateLine && (
                               <div className={`text-[9.5px] font-semibold ${isFinish(item.finish) ? 'text-slate-700' : 'pdf-hide print:hidden text-rose-700'}`}>
-                                {isFinish(item.finish) ? `Finish: ${FINISH_LABEL[item.finish]}${item.finish === 'OTHER' && item.finishNote ? ` – ${item.finishNote}` : ''}` : FINISH_NOT_SPECIFIED}
+                                {offerFinishText(item.finish, item.finishNote) ?? FINISH_NOT_SPECIFIED}
                               </div>
                             )}
                             {item.approval && <div className="text-[9.5px] font-bold text-rose-700">{item.approval.text}</div>}

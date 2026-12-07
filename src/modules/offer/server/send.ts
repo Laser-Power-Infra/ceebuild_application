@@ -7,7 +7,7 @@ import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { callN8n, n8nConfigured } from '@/lib/n8n';
-import { FINISH_LABEL, isFinish } from '@/lib/finish';
+import { isFinish, offerFinishText } from '@/lib/finish';
 import { offerHsn } from '@/lib/po/hsn';
 import { decideOffer, extractEmails, offerBlockers, pickPartyEmails, offerContentHash, partyKey, type OfferDecision, type OfferMode } from '@/lib/offer/autoSend';
 import { offerPdfName, renderOfferPdf, type OfferPdfLine } from '@/lib/offer/offerPdf';
@@ -78,7 +78,7 @@ export function pdfLines(items: OfferLine[]): OfferPdfLine[] {
   return items.map((i) => ({
     partyItem: i.itemNameParty || '-',
     ourItem: i.ourItemName || '-',
-    finishText: !i.separateLine && isFinish(i.finish) ? `Finish: ${FINISH_LABEL[i.finish]}${i.finish === 'OTHER' && i.finishNote ? ` – ${i.finishNote}` : ''}` : null,
+    finishText: !i.separateLine ? offerFinishText(i.finish, i.finishNote) : null,
     hsn: offerHsn(i),
     qty: i.qty || '-',
     uom: i.uom || '-',

@@ -26,6 +26,19 @@ export const FINISH_LABEL: Record<Finish, string> = {
 export const FINISH_SHORT: Record<Finish, string> = { MS_BLACK: 'MS / black', PRIMER_PAINTED: 'Primer / painted', HDG: 'HDG', OTHER: 'Other' };
 
 export const FINISH_NOT_SPECIFIED = 'Finish not specified – confirm with party';
+
+/**
+ * Finish text printed under an offer line (Puja 07-12-2026, CEE-000545 anti-climbing device): Other = the note (what
+ * the finish is); any other finish prints the note only when it starts with "Remark:" (an assumption the party must
+ * see), so internal notes ("from enquiry general note") never reach the offer.
+ */
+export function offerFinishText(finish: string | null | undefined, note: string | null | undefined): string | null {
+  if (!isFinish(finish)) return null;
+  const n = String(note ?? '').trim();
+  const remark = /^remark\s*:/i.test(n) ? n.replace(/^remark\s*:\s*/i, '') : null;
+  const tail = finish === 'OTHER' ? n : remark;
+  return `Finish: ${FINISH_LABEL[finish]}${tail ? ` – ${tail}` : ''}`;
+}
 export const OFFER_DIFFERS = 'Offer differs from enquiry';
 
 export const finishLabel = (f: string | null | undefined) => (isFinish(f) ? FINISH_LABEL[f] : FINISH_NOT_SPECIFIED);
