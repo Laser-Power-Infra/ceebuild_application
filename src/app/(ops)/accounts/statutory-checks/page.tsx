@@ -1,7 +1,8 @@
 import Link from 'next/link';
 import { can } from '@/lib/auth/permissions';
 import { pageRequires } from '@/lib/useCanEdit';
-import { IMPORT_KIND_LABEL } from '@/lib/accounts/gstChecks';
+import { fyChoices } from '@/lib/accounts/gstChecks';
+import { StatementUploadFields } from '@/modules/accounts/ui/StatementUploadFields';
 import { contractorBillsView, itc04View, statChecksView } from '@/modules/accounts/server/statChecks';
 import { FilterHead } from '@/components/hub/FilterHead';
 import { AForm, AccountsHeader, Add, Badge, F, Hidden, Kpi, Section, Sel, Submit, Tbl, Td, fileHref, readSP, rs, type SP } from '@/modules/accounts/ui/kit';
@@ -32,7 +33,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
     <div className="flex flex-col gap-4">
       <AccountsHeader tally
         title="GST / TDS checks, contractor PF-ESI, ITC-04"
-        sub={`Books = Tally (T01 sales, T05 purchase, T06 job work, T09 receipts); portal figures come from the files you download and upload here (GSTR-2B, Form 26AS, GST-TDS credit) – the app never logs in to a portal. Month ${v.month}, FY ${v.fy}.`}
+        sub={`Books = Tally (T01 sales, T05 purchase, T06 job work, T09 receipts); portal figures come from the files you download and upload here (GSTR-2B, GSTR-1, Form 26AS, GST-TDS credit, TDS return – PDF, Excel, CSV or JSON) – the app never logs in to a portal. Month ${v.month}, FY ${v.fy}.`}
         active={BACK}
         msg={msg}
       />
@@ -43,7 +44,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
         </label>
         <label className="flex flex-col text-[11px] text-slate-600">
           FY (TDS)
-          <input name="fy" defaultValue={v.fy} className="w-20 rounded border border-slate-300 px-1" />
+          <select name="fy" defaultValue={v.fy} className="rounded border border-slate-300 px-1">{fyChoices(v.fy).map((f) => <option key={f} value={f}>{f}</option>)}</select>
         </label>
         <button className="rounded border border-slate-300 px-2 py-1">Show</button>
       </form>
@@ -56,21 +57,12 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
         <Kpi label="ITC-04 1-year – alert / overdue" value={`${itc.counts.alert} / ${itc.counts.overdue}`} tone={itc.counts.overdue ? 'red' : itc.counts.alert ? 'amber' : 'green'} href="#itc04" />
       </div>
 
-      <Section id="uploads" title="Uploads (GSTR-2B, Form 26AS, GST-TDS credit)">
+      <Section id="uploads" title="Uploads (GSTR-2B, GSTR-1, Form 26AS, GST-TDS credit, TDS return)">
         <AForm op="stat.import" back={back} canEdit={edit} upload>
-          <Sel label="Statement" name="kind" options={Object.entries(IMPORT_KIND_LABEL) as [string, string][]} w="w-64" />
-          <F label="Period (month 2026-11 / FY 2026-27 for 26AS)" name="period" def={v.month} required w="w-40" />
-          <label className="flex flex-col gap-0.5 text-[11px] text-slate-600">
-            File (Excel / CSV; 2B also JSON)
-            <input type="file" name="file" accept=".xlsx,.xls,.csv,.txt,.json" className="text-xs" />
-          </label>
-          <label className="flex flex-col gap-0.5 text-[11px] text-slate-600">
-            or paste rows (with the header row)
-            <textarea name="text" rows={2} className="w-72 rounded border border-slate-300 px-1 text-xs" />
-          </label>
+          <StatementUploadFields month={v.month} fy={v.fy} />
           <Submit>Import</Submit>
         </AForm>
-        <p className="mt-1 text-[11px] text-slate-500">A new upload for the same statement + period replaces the earlier one (kept in history). Columns are found by their header names (GSTIN / TAN, invoice no., date, taxable value, IGST / CGST / SGST / cess, section, amount paid, tax deducted).</p>
+        <p className="mt-1 text-[11px] text-slate-500">A new upload for the same statement + period replaces the earlier one (kept in history). A PDF is read once by AI into the same rows (check the Rows count against the PDF). Columns are found by their header names (GSTIN / TAN, invoice no., date, taxable value, IGST / CGST / SGST / cess, section, amount paid, tax deducted).</p>
         <Tbl head={['Statement', 'Period', 'Rows', 'File', 'By', 'On']} empty={v.imports.length ? false : 'Nothing uploaded yet.'}>
           {v.imports.map((i) => (
             <tr key={i.id}>

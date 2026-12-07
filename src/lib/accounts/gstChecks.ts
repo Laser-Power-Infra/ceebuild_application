@@ -25,6 +25,26 @@ export const sameParty = (a: string | null | undefined, b: string | null | undef
 // ---------------------------------------------------------------- upload parsing (CSV / TSV / XLSX rows / 2B JSON)
 export type ImportKind = 'GSTR2B' | 'AS26' | 'GST_TDS' | 'GSTR1' | 'TDS_RETURN';
 export const IMPORT_KIND_LABEL: Record<ImportKind, string> = { GSTR2B: 'GSTR-2B (purchases ITC)', AS26: 'Form 26AS (TDS by clients)', GST_TDS: 'GST-TDS credit (GSTR-7 by clients)', GSTR1: 'GSTR-1 (sales filed, B2B)', TDS_RETURN: 'TDS return filed (24Q / 26Q, TDS we deducted)' };
+/** Statements filed per financial year (period "2026-27"); the others are monthly (period "2026-11"). */
+export const FY_IMPORT_KINDS: readonly ImportKind[] = ['AS26', 'TDS_RETURN'];
+export const isFyKind = (k: string) => (FY_IMPORT_KINDS as readonly string[]).includes(k);
+/** Period check per statement: month yyyy-mm, or FY yyyy-yy with yy = next year. Returns an error text or null. */
+export function periodError(kind: ImportKind, period: string): string | null {
+  if (isFyKind(kind)) {
+    const m = period.match(/^(\d{4})-(\d{2})$/);
+    if (!m || (Number(m[1]) + 1) % 100 !== Number(m[2])) return 'Period = financial year, e.g. 2026-27.';
+    return null;
+  }
+  const m = period.match(/^(\d{4})-(\d{2})$/);
+  if (!m || Number(m[2]) < 1 || Number(m[2]) > 12) return 'Period = month, e.g. 2026-11.';
+  return null;
+}
+/** FY choices for the period picker: the given FY and the `back` years before it, newest first. */
+export function fyChoices(fy: string, back = 6): string[] {
+  const y = Number(fy.slice(0, 4)) || new Date().getFullYear();
+  return Array.from({ length: back + 1 }, (_, i) => `${y - i}-${String((y - i + 1) % 100).padStart(2, '0')}`);
+}
+
 export interface ImportLine {
   partyId: string | null; // GSTIN / TAN
   partyName: string | null;
@@ -50,10 +70,10 @@ const HEADS: Record<ImportKind, Record<keyof ImportLine, RegExp>> = {
   GSTR1: {
     partyId: /gstin|uin/i,
     partyName: /receiver|recipient|trade|legal|name/i,
-    docNo: /invoices*(no|number)|notes*(no|number)|documents*(no|number)/i,
-    docDate: /invoices*date|notes*date|documents*date|date/i,
-    section: /invoices*type|type/i,
-    amount: /invoices*value|notes*value|documents*value/i,
+    docNo: /invoice\s*(no|number)|note\s*(no|number)|document\s*(no|number)/i,
+    docDate: /invoice\s*date|note\s*date|document\s*date|date/i,
+    section: /invoice\s*type|type/i,
+    amount: /invoice\s*value|note\s*value|document\s*value/i,
     taxable: /taxable/i,
     tax: /^$/,
   },
@@ -63,9 +83,9 @@ const HEADS: Record<ImportKind, Record<keyof ImportLine, RegExp>> = {
     docNo: /^$/,
     docDate: /date of (payment|credit)|payment date|credit date|date/i,
     section: /section/i,
-    amount: /amounts*(paid|credited)|amount/i,
+    amount: /amount\s*(paid|credited)|amount/i,
     taxable: /^$/,
-    tax: /tds|taxs*deducted|totals*tax/i,
+    tax: /tds|tax\s*deducted|total\s*tax/i,
   },
   AS26: {
     partyId: /tan/i,
@@ -131,7 +151,7 @@ export function parseImportRows(kind: ImportKind, rows: unknown[][]): { lines: I
     taxable: col(map.taxable),
     tax: col(map.tax),
   };
-  const taxCols = kind === 'AS26' ? [] : head.map((h, i) => (/integrated|central|state|ut tax|cess|igst|cgst|sgst/i.test(h) && !/rate/i.test(h) ? i : -1)).filter((i) => i >= 0);
+  const taxCols = kind === 'AS26' ? [] : head.map((h, i) => (/integrated|central|state|ut tax|cess|igst|cgst|sgst/i.test(h) && !/\brate\b/i.test(h) ? i : -1)).filter((i) => i >= 0);
   const lines: ImportLine[] = [];
   rows.slice(hi + 1).forEach((r, k) => {
     const g = (i: number) => (i >= 0 ? r[i] : null);

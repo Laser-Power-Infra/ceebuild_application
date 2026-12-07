@@ -5,6 +5,8 @@ import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
 import { archiveFile, cleanFileName } from '@/lib/s3';
+import { createHash } from 'node:crypto';
+import { accountsAiJson } from '@/lib/accounts/ai';
 import { qtyToKg } from '@/lib/finance/reconcile';
 import { fyOf } from '@/lib/accounts/dates';
 import {
@@ -17,6 +19,8 @@ import {
   normGstin,
   parse2bJson,
   parseImportRows,
+  periodError,
+  toYmd,
   purchasesVs2B,
   SALES_DISPATCH_LABEL,
   salesVsDispatch,
@@ -100,18 +104,72 @@ export function parseUpload(kind: ImportKind, name: string, buf: Buffer): { line
   return parseImportRows(kind, csvRows(buf.toString('utf8')));
 }
 
+/** What each statement's PDF holds, for the reader prompt. */
+const PDF_WHAT: Record<ImportKind, string> = {
+  GSTR2B: 'GSTR-2B (purchases ITC): one row per supplier invoice / credit note in the B2B and B2B-CDNR parts. partyId = supplier GSTIN, docNo = invoice / note no., docDate = its date, section = "B2B" or "CDN" (credit / debit note), amount = invoice value, taxable = taxable value, tax = IGST + CGST + SGST + cess. Credit notes: taxable and tax negative.',
+  GSTR1: 'GSTR-1 (sales filed, B2B): one row per invoice / note to a registered buyer. partyId = receiver GSTIN, docNo = invoice no., docDate = invoice date, section = invoice type, amount = invoice value, taxable = taxable value, tax = IGST + CGST + SGST + cess.',
+  AS26: 'Form 26AS Part I (TDS deducted by clients): one row per transaction line under each deductor. partyId = deductor TAN, partyName = deductor name, docDate = transaction date, section = TDS section (194C, 194Q ...), amount = amount paid / credited, tax = tax deducted.',
+  GST_TDS: 'GST-TDS credit (GSTR-7 by clients, TDS / TCS credit received): one row per deductor entry. partyId = deductor GSTIN, partyName = deductor name, docDate = period / month (first day of the month), taxable = taxable value, tax = IGST + CGST + SGST deducted.',
+  TDS_RETURN: 'TDS return filed (24Q / 26Q deductee details): one row per deductee entry. partyId = deductee PAN, partyName = deductee name, docDate = date of payment / credit, section = TDS section, amount = amount paid / credited, tax = TDS deducted.',
+};
+const PDF_SCHEMA = {
+  type: 'object',
+  properties: {
+    rows: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          partyId: { type: 'string' }, partyName: { type: 'string', nullable: true }, docNo: { type: 'string', nullable: true }, docDate: { type: 'string', nullable: true, description: 'yyyy-mm-dd' },
+          section: { type: 'string', nullable: true }, amount: { type: 'number', nullable: true }, taxable: { type: 'number', nullable: true }, tax: { type: 'number', nullable: true },
+        },
+        required: ['partyId'],
+      },
+    },
+  },
+  required: ['rows'],
+};
+
+/**
+ * PDF statement (portal download): read once by the AI (cached per file hash in acc_ai_cache, never read twice)
+ * into the same lines an Excel upload gives; the AI only copies the table, every check stays rule-based.
+ */
+export async function readStatementPdf(kind: ImportKind, name: string, buf: Buffer): Promise<{ lines: ImportLine[]; errors: string[] }> {
+  const hash = createHash('sha256').update(kind).update(buf).digest('hex');
+  const r = await accountsAiJson<{ rows: Partial<ImportLine>[] }>({
+    purpose: 'stat_pdf_read',
+    guardPurpose: 'stat_pdf_read',
+    hash,
+    files: [{ mimeType: 'application/pdf', data: buf, name }],
+    prompt: `This PDF is an Indian ${IMPORT_KIND_LABEL[kind]} statement downloaded from the portal. ${PDF_WHAT[kind]} Copy every row exactly as printed (all pages); do not add totals or summary rows, do not invent values – leave a field null when it is not printed. Amounts as plain numbers (no commas / Rs).`,
+    schema: PDF_SCHEMA,
+  });
+  const errors: string[] = [];
+  const lines: ImportLine[] = [];
+  for (const [i, x] of (r.data.rows ?? []).entries()) {
+    const pid = normGstin(String(x.partyId ?? ''));
+    if (!pid || /TOTAL/.test(pid)) continue;
+    const line: ImportLine = { partyId: pid, partyName: x.partyName?.trim() || null, docNo: x.docNo?.trim() || null, docDate: toYmd(x.docDate), section: x.section?.trim() || null, amount: num(x.amount), taxable: num(x.taxable), tax: num(x.tax) };
+    if ((kind === 'GSTR2B' || kind === 'GSTR1') && !line.docNo) errors.push(`PDF row ${i + 1}: invoice no. missing`);
+    else lines.push(line);
+  }
+  return { lines, errors: lines.length ? errors.slice(0, 20) : ['No rows could be read from the PDF – upload the Excel / JSON download instead.'] };
+}
+const num = (v: unknown) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+
 /** Upload: replaces the earlier upload of the same kind + period (soft delete, lines kept). */
 export async function importStatement(f: Form, user: AuthUser) {
   const kind = f.oneOf('kind', KINDS);
   const period = f.req('period', 'Period', 10);
-  if (!/^\d{4}-\d{2}$/.test(period)) throw new UserError(kind === 'AS26' || kind === 'TDS_RETURN' ? 'Period = financial year, e.g. 2026-27.' : 'Period = month, e.g. 2026-11.');
+  const perr = periodError(kind, period);
+  if (perr) throw new UserError(perr);
   const file = f.file('file');
   const pasted = f.str('text', 2_000_000);
-  if (!file && !pasted) throw new UserError('Choose the downloaded file (Excel / CSV / JSON) or paste the rows.');
+  if (!file && !pasted) throw new UserError('Choose the downloaded file (PDF / Excel / CSV / JSON) or paste the rows.');
   if (file && file.size > 15 * 1024 * 1024) throw new UserError('File over 15 MB.');
   const buf = file ? Buffer.from(await file.arrayBuffer()) : Buffer.from(pasted!, 'utf8');
   const name = file?.name ?? 'pasted.csv';
-  const { lines, errors } = parseUpload(kind, name, buf);
+  const { lines, errors } = /\.pdf$/i.test(name) ? await readStatementPdf(kind, name, buf) : parseUpload(kind, name, buf);
   if (!lines.length) throw new UserError(`Nothing read. ${errors.slice(0, 3).join(' · ')}`);
   const fileKey = file ? await archiveFile(`accounts/statutory/${kind.toLowerCase()}`, cleanFileName(name), buf, file.type || 'application/octet-stream').catch(() => null) : null;
   const now = new Date();

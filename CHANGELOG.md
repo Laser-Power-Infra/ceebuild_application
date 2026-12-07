@@ -2,7 +2,15 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
-### Job-work bills → orders (Puja 06-12-2026)
+### 07-12-2026 – GST / TDS checks: statement upload with PDF, period picker, GSTR-1 / TDS return fix
+
+**Screen:** Accounts › GST / TDS checks (`/accounts/statutory-checks`), Uploads section (`StatementUploadFields.tsx`).
+- File accepts PDF (plus Excel / CSV, JSON for 2B). A PDF is read once by AI into the same rows (cached per file hash in acc_ai_cache, purpose `stat_pdf_read`, migration `20261212090000_stat_pdf_read` adds it to the AI allow-list); the checks stay rule-based.
+- Period follows the statement: month picker for GSTR-2B / GSTR-1 / GST-TDS, FY dropdown for 26AS / TDS return; checked on the server (month 01-12, FY = yyyy-yy+1). Top FY filter is a dropdown.
+- Statement fixes: GSTR-1 and TDS return header patterns had `s*` for `\s*` (invoice no. / value / amount / TDS columns not found); IGST ("Integrated Tax") was skipped as a "rate" column – now only a "Rate" column is skipped.
+- **Test:** upload a GSTR-2B PDF for a month and a 26AS PDF for FY 2026-27; Rows count = rows in the PDF. `tests/statementUpload.test.ts`.
+
+## Job-work bills → orders (Puja 06-12-2026)
 - What: every galvanising / job-work bill in Tally (T06, `tl_jobwork`) is linked to its order. The rules are tried in order: (1) the Tally order ref on the bill, which is never overridden; a ref that is not in the app is flagged and no order is ever created twice. (2) A challan / DC no. on the bill = our OUT challan (app galvanising challans, gate sheet, Tally job-work movements / delivery notes) → that order. (3) Our sales to the client within JW_ORDER_SALES_DAYS (30) after the bill, with the same item and the kg within JW_ORDER_KG_TOL_PCT (5 %). (4) Galvaniser + kg + JW_LEGACY_WINDOW_DAYS window against the orders running then. One order = auto-linked (`tl_order_links`, "Auto – …", edit_logs). Unclear = Fix list `jworder` with the candidates. "No order – repairs, trials, own use" needs a reason. A linked bill is never re-matched.
 - Back-mapping: galvanising / job-work cost per order; per galvaniser Rs/kg vs today's rate contract ("above contract" in red), weight gain % (galvanised billed vs black sent) and the P10–P90 gain band.
 - Screens: Accounts › Tally checks › Job-work bills → orders (`/accounts/jw-orders`), with a "Run auto-link now" button. The scheduler job `jw-bill-legacy` also runs the auto-link.
