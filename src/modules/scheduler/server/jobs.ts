@@ -47,6 +47,9 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   },
   // Puja 06-12-2026: old uploads move from S3 to Google Drive (Drive only), 300 files per run.
   'drive-move': async () => (await import('@/modules/files/server/driveMove')).runDriveMove(),
+  // Puja 07-12-2026 (CEE-000545): every open enquiry line gets its BOM by rule (plain section / single piece by section +
+  // length / repeat product) without a page visit; one BOM check per docket; our proposal drawing; offer flow when it passes.
+  'auto-bom': async () => (await import('@/modules/costing/server/autoBomDocket')).runAutoBomJob(),
   'po-copy-finder': async () => (await import('@/modules/orders/server/poCopyFinder')).runPoCopyFinder(),
   // Puja 07-12-2026: approved sheets inside the PO documents -> BOM drawing nos. (file name rule, then one cached AI
   // title-block reading per file, capped by exec_settings APPROVED_DWG_AI_MAX; AI links in Puja's AI review).

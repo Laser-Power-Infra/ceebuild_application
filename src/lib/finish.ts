@@ -174,3 +174,52 @@ export function offerLineBlockers(i: OfferCheckInput): string[] {
   }
   return out;
 }
+
+/**
+ * One finish stated for ALL items in the enquiry's general text (Puja 07-12-2026, CEE-000545): the intake notes /
+ * terms / project / subject, read sentence by sentence. Returns the finish only when every sentence that names one
+ * names the same one; mixed finishes or an option ("galvanised vs painted") = null (left unset, never defaulted).
+ * A bare "MS" is the base material, not a finish; MS / black counts only when it says black or not galvanised.
+ */
+export function generalNoteFinish(texts: (string | null | undefined)[]): Finish | null {
+  const seen = new Set<Finish>();
+  for (const t of texts) {
+    for (const seg of String(t ?? '').split(/[.;\n\r]+|,\s*(?=[A-Za-z])/)) {
+      if (!seg.trim()) continue;
+      const raw = solid(seg);
+      const f = detectFinish(seg);
+      if (!f) continue;
+      if (f === 'HDG') {
+        // Galvanised and painted in the same sentence = an option / two finishes.
+        if (PAINT_RE.test(raw.replace(NOT_GALV, ' '))) return null;
+        seen.add('HDG');
+      } else if (f === 'MS_BLACK') {
+        if (/\bBLACK\b|\b(?:NOT|NON|WITHOUT|UN)[\s-]*GALVANI|\bUNGALVANI/.test(raw)) seen.add('MS_BLACK');
+      } else seen.add(f);
+    }
+  }
+  return seen.size === 1 ? [...seen][0] : null;
+}
+
+export const GENERAL_NOTE_FINISH = 'from enquiry general note';
+
+/**
+ * Items that are never hot-dip galvanised (Puja 07-12-2026, CEE-000545: "jo HDG likh rahe ho agar wo kabhi HDG hoga hi
+ * nahi to wo mat karna – as per IS consider karo"). A blanket HDG (general note / bulk set) skips them; their finish is
+ * Other with the IS basis as the note. null = the item can be galvanised.
+ */
+const NEVER_HDG: { re: RegExp; note: string }[] = [
+  { re: /INSULATOR/, note: 'Insulator (IS 731 / IEC 60383): porcelain / polymer – not HDG' },
+  { re: /DANGER[\s-]*(?:BOARD|PLATE|NOTICE)/, note: 'Danger notice plate (IS 2551): vitreous enamelled – not HDG' },
+  { re: /\bPA[\s-]*RODS?\b|ARMOU?R[\s-]*RODS?\b|PREFORMED/, note: 'Armour / PA rods: aluminium alloy – not HDG' },
+  { re: /\bALUMINI?UM\b|\bCONDUCTOR\b|\bACSR\b|\bAAAC\b|\bAECC\b|\bCABLE\b/, note: 'Aluminium / conductor / cable – not HDG' },
+  { re: /\bPORCELAIN\b|\bPOLYMER\b|\bPVC\b|\bHDPE\b|\bFRP\b|\bRUBBER\b|\bNEOPRENE\b/, note: 'Non-metallic – not HDG' },
+  { re: /\bBENTONITE\b|\bBATONITE\b|\bCHARCOAL\b|\bBRICK\b|\bCEMENT\b|\bCONCRETE\b/, note: 'Civil / earthing fill – not HDG' },
+  { re: /\bSTAINLESS\b|\bSS[\s-]*\d{3}\b|\bCOPPER\b|\bBRASS\b|\bBRONZE\b/, note: 'Stainless / copper alloy – not HDG' },
+];
+export function neverHdg(text: string | null | undefined): string | null {
+  const s = String(text ?? '').toUpperCase();
+  // A galvanised steel item that merely mentions earthing fill ("GI pipe … with bentonite") stays galvanisable.
+  if (/\bGI\b|GALVANI[SZ]|\bHDG\b/.test(solid(s)) && !/INSULATOR|DANGER/.test(s)) return null;
+  return NEVER_HDG.find((n) => n.re.test(s))?.note ?? null;
+}

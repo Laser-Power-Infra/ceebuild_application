@@ -7,7 +7,8 @@ import { toNum } from '@/lib/bom/parse';
 import { convertRate, flatKgPerMetre, normUnit } from '@/lib/costing/unitAlias';
 import { createBomFromDrawing } from '@/modules/costing/server/itemBom';
 import { saveCosting } from '@/modules/costing/server/compute';
-import { autoItemBom } from '@/modules/costing/server/autoBom';
+import { autoBomDocket, type AutoBomLine } from '@/modules/costing/server/autoBomDocket';
+import { noRuleReason } from '@/lib/costing/singlePiece';
 import { detectFinish } from '@/lib/finish';
 import { NOT_COSTED_BOM_REQUIRED } from '@/lib/offerBom';
 import { AS_PER_IS_NOTE, isStandardsFor, specAttached } from '@/lib/enquiry/isBasis';
@@ -58,8 +59,37 @@ export async function autoCostEnquiry(intakeId: number): Promise<AutoCostResult 
   if (!intake?.docketId) return null;
   const docket = await prisma.dockerPartyName.findUnique({ where: { id: intake.docketId } });
   if (!docket?.docketNoQtnNo) return null;
-  const items = await prisma.itemTable.findMany({ where: { docketNoQtnNo: normalizeDocketNo(docket.docketNoQtnNo) }, orderBy: { id: 'asc' } });
   const raw = (intake.extracted ?? {}) as { items?: { description?: string; libraryType?: string | null }[]; documents?: { type?: string | null }[] };
+  // Puja 07-12-2026 (CEE-000545): the rule routes (plain section, single piece by section + length, repeat product) make
+  // the BOMs of the whole docket first, inside one BOM-check hold; the draft costing below runs inside the same hold and
+  // the docket is checked ONCE at the end (then prices applied / offer proposed / our drawing made when it passes).
+  // Lines with a library drawing keep that drawing as their BOM source.
+  const preItems = await prisma.itemTable.findMany({ where: { docketNoQtnNo: normalizeDocketNo(docket.docketNoQtnNo) }, orderBy: { id: 'asc' }, select: { id: true } });
+  const skip = new Set<number>();
+  for (const [i, it] of preItems.entries()) {
+    const t = raw.items?.[i]?.libraryType?.trim();
+    if (t && (await prisma.approvedDrawing.findFirst({ where: { status: 'APPROVED', itemType: t }, select: { id: true } }))) skip.add(it.id);
+  }
+  const box: { out: AutoCostResult | null } = { out: null };
+  const batch = await autoBomDocket(intake.docketId, {
+    user: SYSTEM,
+    why: 'enquiry intake',
+    skipItems: skip,
+    work: async (lines) => {
+      box.out = await costEnquiryLines(intakeId, docket.docketNoQtnNo!, raw, lines);
+    },
+  });
+  // Another batch running on the docket, or a failure before the costing: the draft costing still runs.
+  return box.out ?? (await costEnquiryLines(intakeId, docket.docketNoQtnNo, raw, batch?.lines ?? []));
+}
+
+async function costEnquiryLines(
+  intakeId: number,
+  docketNo: string,
+  raw: { items?: { description?: string; libraryType?: string | null }[]; documents?: { type?: string | null }[] },
+  auto: AutoBomLine[],
+): Promise<AutoCostResult> {
+  const items = await prisma.itemTable.findMany({ where: { docketNoQtnNo: normalizeDocketNo(docketNo) }, orderBy: { id: 'asc' } });
   // No technical specification attached: the BOM is listed as per IS (standard sections / weights), and said so.
   const asPerIs = !specAttached(raw.documents);
   const quoteDate = new Date().toISOString().slice(0, 10);
@@ -68,11 +98,11 @@ export async function autoCostEnquiry(intakeId: number): Promise<AutoCostResult 
     const base = { itemId: it.id, description: it.itemNameParty, ourItemName: it.ourItemName, qty: it.qty, uom: it.uom };
     const libraryType = raw.items?.[i]?.libraryType?.trim() || null;
     try {
-      let existing = await prisma.itemBom.findFirst({ where: { itemId: it.id }, orderBy: { id: 'desc' } });
+      const existing = await prisma.itemBom.findFirst({ where: { itemId: it.id }, orderBy: { id: 'desc' } });
       const drawing = !existing && libraryType ? await prisma.approvedDrawing.findFirst({ where: { status: 'APPROVED', itemType: libraryType }, orderBy: { approvalDate: 'desc' } }) : null;
-      // No spec and no library drawing: the standard BOM as per IS – plain section supply with IS 808 / flat weights, or
-      // the same product made before (autoItemBom); never a guess when neither applies.
-      if (!existing && !drawing && asPerIs && (await autoItemBom(it.id, SYSTEM))) existing = await prisma.itemBom.findFirst({ where: { itemId: it.id }, orderBy: { id: 'desc' } });
+      // The standard BOM by rule (plain section / single piece by section + length / same product made before) was made
+      // by autoBomDocket before this loop; never a guess when no rule applies.
+      const ruleNote = auto.find((a) => a.itemId === it.id)?.note ?? noRuleReason(it.itemNameParty);
       const bomId = existing?.id ?? (drawing ? (await createBomFromDrawing(it.id, drawing.id, libraryType, SYSTEM)).id : null);
       const isStd = asPerIs ? isStandardsFor(it.itemNameParty, it.finish) : undefined;
       if (bomId) {
@@ -101,7 +131,7 @@ export async function autoCostEnquiry(intakeId: number): Promise<AutoCostResult 
         lines.push({ ...base, basis: 'LAST_QUOTED', rate: last.value, rateUnit: `Rs/${last.unit.toLowerCase()}`, total: null, ok: false, note: `${NOT_COSTED_BOM_REQUIRED}. Reference only (grey): same item last quoted Rs ${last.value}/${last.unit.toLowerCase()} (${last.ref}) – no current RM rate, zinc / galvanising or freight` });
         continue;
       }
-      lines.push({ ...base, basis: 'NONE', isStandards: isStd, note: asPerIs ? `${AS_PER_IS_NOTE}: no standard BOM for this item yet – make the BOM as per ${(isStd ?? []).join('; ')}` : 'No approved drawing or earlier price: BOM / drawing needed from the party' });
+      lines.push({ ...base, basis: 'NONE', isStandards: isStd, note: `${ruleNote}. ${asPerIs ? `${AS_PER_IS_NOTE}: no standard BOM for this item yet – make the BOM as per ${(isStd ?? []).join('; ')}` : 'No approved drawing or earlier price: BOM / drawing needed from the party'}` });
     } catch (e) {
       lines.push({ ...base, basis: 'NONE', note: `Could not cost: ${(e as Error).message.slice(0, 200)}` });
     }
@@ -131,34 +161,34 @@ export async function autoPriceDocket(docketNo: string | null | undefined, user:
   const no = docketNo ? normalizeDocketNo(docketNo) : null;
   if (!no) return { drafts: 0 };
   const docket = await prisma.dockerPartyName.findUnique({ where: { docketNoQtnNo: no }, select: { id: true } });
-  // Puja 03-12-2026: the BOM is made right after the docket / item is created when it can be (plain section
-  // supply, or the same product made before) – checked and costed, no "Create BOM" click.
-  const autoDone = new Set<number>();
-  const all = await prisma.itemTable.findMany({ where: { docketNoQtnNo: no }, select: { id: true } });
-  const withBom = new Set((await prisma.itemBom.findMany({ where: { itemId: { in: all.map((i) => i.id) } }, select: { itemId: true } })).map((b) => b.itemId));
-  for (const it of all) if (!withBom.has(it.id) && (await autoItemBom(it.id, user))) autoDone.add(it.id);
+  // Puja 03-12-2026 / 07-12-2026: the BOM is made right after the docket / item is created when a rule can make it
+  // (plain section supply, single piece by section + length, the same product made before) – the whole docket in one
+  // batch with ONE BOM check at the end (autoBomDocket), no "Create BOM" click.
   const intake = docket ? await prisma.enquiryIntake.findFirst({ where: { docketId: docket.id }, orderBy: { id: 'desc' }, select: { id: true } }) : null;
   if (intake) {
     const r = await autoCostEnquiry(intake.id);
     return { drafts: r?.lines.filter((l) => l.basis !== 'NONE').length ?? 0 };
   }
-  const items = await prisma.itemTable.findMany({ where: { docketNoQtnNo: no, OR: [{ price: null }, { price: '' }] }, orderBy: { id: 'asc' } });
+  if (!docket) return { drafts: 0 };
   const quoteDate = new Date().toISOString().slice(0, 10);
   let drafts = 0;
-  for (const it of items) {
-    if (autoDone.has(it.id)) {
-      drafts++;
-      continue;
+  let ran = false;
+  const draftAll = async () => {
+    ran = true;
+    const items = await prisma.itemTable.findMany({ where: { docketNoQtnNo: no, OR: [{ price: null }, { price: '' }] }, orderBy: { id: 'asc' } });
+    for (const it of items) {
+      try {
+        const bom = await prisma.itemBom.findFirst({ where: { itemId: it.id }, orderBy: { id: 'desc' } });
+        if (!bom) continue;
+        await saveCosting(bom.id, { quoteDate, apply: false }, user);
+        drafts++;
+      } catch (e) {
+        console.error('[auto price draft]', no, it.id, (e as Error).message);
+      }
     }
-    try {
-      const bom = await prisma.itemBom.findFirst({ where: { itemId: it.id }, orderBy: { id: 'desc' } });
-      if (!bom) continue;
-      await saveCosting(bom.id, { quoteDate, apply: false }, user);
-      drafts++;
-    } catch (e) {
-      console.error('[auto price draft]', no, it.id, (e as Error).message);
-    }
-  }
+  };
+  const batch = await autoBomDocket(docket.id, { user, why: 'docket / items added', work: draftAll });
+  if (!batch && !ran) await draftAll();
   return { drafts };
 }
 
