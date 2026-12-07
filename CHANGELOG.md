@@ -6,6 +6,11 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 - What: the item BOM & costing page now lists "Reference documents" – the file the BOM was made from plus every enquiry document on the docket (mail PDF, drawings), each opening in a new tab.
 - Test: open /costing/<itemId> of any CEE-000545 item → links to the 3 enquiry PDFs under the drawing line.
 
+### Default VA 25 % for items not quoted per kg / MT (Puja 07-12-2026)
+- What: an item quoted per set / pc / no. / m / sqm takes the new Costing Master value VA_PCT_NON_KG ("Default VA % – items quoted per set / pc / no. / m", 25 %) as its default VA; kg / MT quotes keep VA_PCT (12 %). No VA_PCT_NON_KG row = VA_PCT as before. The VA approval band (below the default needs an Admin reason) follows the same default; the minimum VA and the rule-39 floor are unchanged. Docket VA overrides still win.
+- Screens: Admin › Costing Master (Finance and VA: new row), item / docket costing.
+- Test: tests/costing.test.ts. Data: add VA_PCT_NON_KG = 25 % from 07-12-2026 in the Costing Master after deploy.
+
 ### Offer line remark through the finish note (Puja 07-12-2026, CEE-000545 anti-climbing device)
 - What: an assumption the party must see (e.g. anti-climbing device: "8 turns assumed – drawing NTS") now prints under the offer line: finish Other prints its note as before; any other finish (HDG / MS / painted) prints the note only when it starts with "Remark:", so internal notes ("from enquiry general note") never reach the offer (`offerFinishText` in `src/lib/finish.ts`, used by the offer PDF and the quotation page).
 - Screens: Quotation page / offer PDF (line "Finish: … – <remark>"); set the note on the item (finish note).

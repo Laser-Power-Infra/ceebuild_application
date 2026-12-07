@@ -59,6 +59,7 @@ export const RATE_KINDS = [
   'MIN_VA_PCT',
   'VA_FLOOR_PCT',
   'VA_PCT',
+  'VA_PCT_NON_KG',
   'NB_RATE',
   'NB_MARGIN_PCT',
   'BOUGHT_OUT',
@@ -115,6 +116,8 @@ export const RATE_META: Record<RateKind, { label: string; units: string[]; subje
   MIN_VA_PCT: { label: 'Minimum VA %', units: ['%'], subject: 'DEFAULT', perSubject: false },
   VA_FLOOR_PCT: { label: 'VA floor % – per set / no. / m items (rule 39: never under it)', units: ['%'], subject: 'DEFAULT', perSubject: false },
   VA_PCT: { label: 'Default VA % (on full cost base incl. zinc)', units: ['%'], subject: 'DEFAULT', perSubject: false },
+  // Puja 07-12-2026: an item quoted per set / pc / no. / m / sqm (any unit other than kg / MT) takes this default VA (25).
+  VA_PCT_NON_KG: { label: 'Default VA % – items quoted per set / pc / no. / m (not kg / MT)', units: ['%'], subject: 'DEFAULT', perSubject: false },
   NB_RATE: { label: 'Nuts & bolts', units: ['Rs/kg', 'Rs/set'], subject: 'Size (e.g. M16X40), DEFAULT, or SMALL_LOT (Rs/kg when the total bolt kg of the costing is under NB_SMALL_LOT_KG)', perSubject: true },
   NB_MARGIN_PCT: { label: 'Nuts & bolts margin %', units: ['%'], subject: 'DEFAULT', perSubject: false },
   BOUGHT_OUT: { label: 'Bought-out item', units: ['Rs/no'], subject: 'Item name (danger board, stay set ...)', perSubject: true },
@@ -250,6 +253,8 @@ export interface CostLineInput {
 
 export interface CostInput {
   lines: CostLineInput[];
+  /** Unit of the quote (= the enquiry unit, quoteUnit()): any unit other than KG / MT takes VA_PCT_NON_KG as the default VA. */
+  quoteUnit?: string | null;
   galvanised: boolean;
   billingBasis: BillingBasis;
   destState: string | null;
@@ -590,7 +595,8 @@ export function computeCosting(input: CostInput): CostResult {
   const val = (r: RateRow | null) => (r ? r.value : 0);
 
   const minVa = take('MIN_VA_PCT', null);
-  const vaDefault = take('VA_PCT', null);
+  const nonKgQuote = !!input.quoteUnit && input.quoteUnit !== 'KG' && input.quoteUnit !== 'MT';
+  const vaDefault = (nonKgQuote ? take('VA_PCT_NON_KG', null) : null) ?? take('VA_PCT', null);
   const vaPct = input.vaPct ?? (vaDefault ? vaDefault.value : minVa ? minVa.value : 0);
   const va = vaPct / 100;
   const nbMargin = take('NB_MARGIN_PCT', null);
