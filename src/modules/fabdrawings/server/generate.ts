@@ -14,7 +14,7 @@ import { renderFabPdf, sheetPlan } from '@/lib/fabdrawing/render';
 import { ceebuildLogoPng } from '@/lib/ceebuildLogo';
 import { approvedRefs } from '@/modules/drawingmap/server/approvedRefs';
 import { drawingKey } from '@/lib/drawingmap/mapping';
-import { approvalRefText } from '@/lib/drawingmap/approvedRef';
+import { approvalRefText, isApprovedForProduction } from '@/lib/drawingmap/approvedRef';
 import { activeStandards } from './standards';
 import { featuresForBom } from './features';
 import { putObject, s3Configured } from '@/lib/s3';
@@ -89,7 +89,7 @@ export async function modelForBom(bomId: number, opts: { itemCode?: unknown; rev
   const approvedNo = bom.drawing?.drawingNo ?? bom.drawingRef ?? null;
   const ref = approvedNo ? (await approvedRefs([approvedNo])).get(drawingKey(approvedNo)) : undefined;
   const approved = ref
-    ? { drawingNo: ref.drawingNo, revision: ref.revision, approvalRef: approvalRefText(ref), available: ref.state === 'AVAILABLE' }
+    ? { drawingNo: ref.drawingNo, revision: ref.revision, approvalRef: approvalRefText(ref), available: isApprovedForProduction(ref) }
     : { drawingNo: approvedNo, revision: null, approvalRef: null, available: false };
   const project = [docket?.utility, docket?.partyName, item?.itemNameParty ?? structureType].filter(Boolean).join(' – ') || (structureType ?? 'Fabrication');
   const { features, reusedFrom } = await featuresForBom(bom.id);

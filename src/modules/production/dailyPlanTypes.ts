@@ -147,7 +147,7 @@ export interface CardView {
   validated: { by: string | null; at: string; note: string | null } | null;
   lines: CardLineView[];
   ops: CardOpView[];
-  /** Job allocation columns exist on the server (migration 20261212090000_card_job_allocation). */
+  /** Job allocation columns exist on the server (migration 20261212090100_card_job_allocation). */
   jobSetUp: boolean;
 }
 
@@ -196,6 +196,8 @@ export interface EntryLine {
   lastAt: string | null;
   status: string;
   partDrawingFileId: number | null;
+  /** Approved drawing of the line (Puja 07-12-2026: every factory line at every stage gets the link). */
+  approved: { drawingNo: string | null; revision: string | null; ref: string | null; href: string | null; state: 'AVAILABLE' | 'AWAITING_FILE' | 'MISSING' } | null;
   /** First (cutting) operation of the route: offcut / short end can be recorded. */
   isCut: boolean;
   /** Routed to outside job work after cutting (threading at G.M. Dalui): later stages take only cleared pieces. */

@@ -11,7 +11,7 @@ import { archiveFile, s3Configured } from '@/lib/s3';
 import { clientLabel, projectRef } from '@/lib/orders/clientRef';
 import { CLIENT_LABEL_SQL } from '@/modules/orders/server/query';
 import { drawingKey, norm, type MappingRow } from '@/lib/drawingmap/mapping';
-import { approvalRefText } from '@/lib/drawingmap/approvedRef';
+import { approvalRefText, isApprovedForProduction } from '@/lib/drawingmap/approvedRef';
 import { buildPartModels, renderGeneratedDrawingPdf, type DrawingContext, type DrawingRef, type PartDrawingModel } from '@/lib/fabdrawing/partAssembly';
 import type { DraftBom, DraftBomLine } from '@/lib/drawingCapture/types';
 import { applyChanges, featureOperations, fieldDiff, sameGeometry, type Bend, type ChangeSet, type DiffRow, type DrawingData, type Hole } from '@/lib/drawingValidation/data';
@@ -635,7 +635,7 @@ async function markPartModel(orderId: number, mark: string, c: MarkContext, data
     client: clientLabel(order) || order.client,
     projectRef: projectRef(order),
     state: order.state ?? null,
-    parent: pr ? { drawingNo: pr.drawingNo, revision: pr.revision, approvalRef: approvalRefText(pr), available: pr.state === 'AVAILABLE' } : { drawingNo: parentNo, revision: null, approvalRef: null, available: false },
+    parent: pr ? { drawingNo: pr.drawingNo, revision: pr.revision, approvalRef: approvalRefText(pr), available: isApprovedForProduction(pr) } : { drawingNo: parentNo, revision: null, approvalRef: null, available: false },
     finish: order.galvSpec || 'Hot-dip galvanised',
     date: new Date().toISOString().slice(0, 10),
     preparedBy,

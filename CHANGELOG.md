@@ -2,6 +2,29 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Approved by the client's letter = approved; approved drawing link on every factory line (Puja 07-12-2026)
+- What: every Lanarsy part showed red "Approved drawing not available" because the 21 SBPDCL sheets (letter 2333 dt 28-07-2025) are in the master without a PDF. A master row with its approval letter no. / date is now treated as approved: shown as "Approved drawing <no> r<rev> (letter …)" + amber "sheet not uploaded – upload", the part drawing title block prints the approval, and the production card release is no longer held for it (red + Admin override stays only for drawings not approved at all / in the master without a letter). Section release step 3 lists them in an amber table "Approved by the client's letter – sheet to upload".
+- Link on every line: Stage entry lines (all stages), Production Entry lines, Release cards, production plan view and the card PDF carry the part drawing and the approved drawing link. Without a sheet the link opens a page with the drawing no., revision, client, letter no. / date and "Upload the approved sheet"; once uploaded the same link opens the sheet.
+- Process stages on every PART drawing: a PROCESS STAGES table (all stages of the part in shop order) on each part sheet.
+- Files: `src/lib/drawingmap/approvedRef.ts` (approvedByLetter / isApprovedForProduction), `src/modules/drawingmap/ui/ApprovedDrawingCell.tsx`, `src/app/api/drawings/open/route.ts`, `src/modules/production/server/dailyPlan.ts` (entryLines), `src/app/(ops)/receive/page.tsx`, `src/lib/fabdrawing/stageTable.ts`. No migration.
+- Test: CEE-000532 Section release step 3 – amber table, no red; Stage entry › Cutting – each line has Part drawing + Approved drawing link.
+
+### Approved sheets from the PO documents (rules first, AI title read second) (Puja 07-12-2026)
+- What: drawings that came with the PO were linked only when their file name carried a drawing no. of the approved-drawing master, so "CEEBUILD APPROVED DRAWING.pdf" or one combined PDF of 20 sheets never cleared "sheet awaited". Now (1) the file name is matched against the master AND the order's own BOM drawing nos, and old rows stored under their file name are re-checked (relabel logged in edit_logs); (2) files still unmatched get ONE lite AI title-block reading per file (stored by file hash, never read twice; cap exec_settings APPROVED_DWG_AI_MAX, default 20); a page links only on an exact drawing-key match (HT-007A never = HT-007); a combined PDF is split per drawing. Every AI link is applied at once and listed in Puja's AI review (Fix list `aidwg`); "not OK" undoes it (old label back / split sheet superseded, never deleted).
+- Triggers: opening mapping / PO documents (rules only), daily job `approved-drawing-link` (07:30), button "Find sheets in PO documents" above the red alert on Section release step 3.
+- Migration: `20261212090200_approved_drawing_link` (data only: AI purpose, setting, scheduler row). Before it is applied the button works; the daily job does not run.
+- Note for Lanarsy (CEE-000532): the 21 SBPDCL Bihar drawings are in the library but every one is "awaiting file" – there is no PDF anywhere yet; upload them (or they are found automatically once they are in the PO documents).
+
+### Alerts that list drawings / marks / items are tables (Puja 07-12-2026)
+- What: display only. "Approved drawing not available" (Section release step 3) is a table # | Drawing No. | Status badge | Marks | Upload sheet, with total, sort (Drawing No. / Marks), first 10 + Show all, collapsible, Copy table, Download Excel. Upload sheet opens Approved Drawing Library with the drawing no. pre-filled (`/admin/drawings?upload=…`). Same table on the supply-hold notes (indent, dispatch) and the machine plan "No unit weight" list.
+- Files: `src/components/ui/AlertTable.tsx`, `src/lib/ui/alertTable.ts`; test `tests/alertTable.test.ts`.
+
+### Production card: job to In-house / Contractor per stage (Puja 07-12-2026)
+- What: Satya (Production with the Drawing editor tick) or Admin sets per card stage "Job to: In-house / Contractor" (All stages shortcut) before work starts; amber "not set" never blocks release; locked once the card / plan is closed; every change in edit_logs. Printed on the card PDF; Production Entry pre-fills "Production done by" from it, and a different choice is noted in edit_logs.
+- Screens: Release cards (`/production/plan`), card PDF, Production Entry (`/production/daily`).
+- Migration: `20261212090100_card_job_allocation` (4 columns on card_operation). Before it is applied the cards show "Job allocation not set up on the server yet".
+- Test: `tests/jobAllocation.test.ts`.
+
 ### Factory menu: Satya sees what Puja sees (Puja 07-12-2026)
 - What: "practically Satya should get what Puja got on the factory page". The "Factory records" group (Indent lines to approve, Who entered what, Attendance & overtime, Tally book stock, Stores (all tabs), Stock other than RM, Common consumables · MOQ, Common spares, Semi-finished / finished, Complaints register) is back in the Factory login's menu – it was Admin / Management only since 06-12-2026. "Stores settings & WhatsApp outbox" stays Admin only. Each page keeps its own edit rights (e.g. Stock edit, Indent approve).
 - Screens: left panel › Factory › Factory records (Factory login).

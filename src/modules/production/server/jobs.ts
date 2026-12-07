@@ -809,14 +809,16 @@ export async function markStockShort(jobId: number, found: unknown, user: AuthUs
 
 /** Latest (not superseded) auto part drawings of an order by mark, and its assembly drawing. */
 export async function generatedDrawingLinks(orderId: number): Promise<{ parts: Record<string, number>; assembly: number | null; approvedFiles: string[] }> {
-  const [rows, files] = await Promise.all([
+  const [rows, files, letters] = await Promise.all([
     prisma.generatedDrawing.findMany({ where: { orderId, status: { not: 'SUPERSEDED' } }, orderBy: { id: 'desc' }, select: { id: true, kind: true, markNo: true } }),
     // Approved drawings with an uploaded sheet (same lookup as /api/drawings/open): no sheet = red "Approved drawing not available".
     prisma.drawingFile.findMany({ where: { kind: 'APPROVED', status: 'CURRENT', OR: [{ orderId: null }, { orderId }] }, select: { drawingNo: true } }),
+    // Approved by the client's letter (no sheet yet) counts as approved – its link opens the approval page (Puja 07-12-2026).
+    prisma.approvedDrawing.findMany({ where: { status: 'APPROVED', OR: [{ approvalLetterNo: { not: null } }, { approvalDate: { not: null } }] }, select: { drawingNo: true } }),
   ]);
   const parts: Record<string, number> = {};
   for (const r of rows) if (r.kind === 'PART' && r.markNo && !parts[r.markNo.toUpperCase()]) parts[r.markNo.toUpperCase()] = r.id;
-  return { parts, assembly: rows.find((r) => r.kind === 'ASSEMBLY')?.id ?? null, approvedFiles: [...new Set(files.map((f) => drawingKey(f.drawingNo)).filter(Boolean))] };
+  return { parts, assembly: rows.find((r) => r.kind === 'ASSEMBLY')?.id ?? null, approvedFiles: [...new Set([...files, ...letters].map((f) => drawingKey(f.drawingNo)).filter(Boolean))] };
 }
 
 /**

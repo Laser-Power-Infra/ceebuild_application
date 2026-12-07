@@ -13,7 +13,7 @@ import { saveDrawingFile } from './files';
 import { partDrawingGate } from '@/modules/assembly/server/service';
 import { approvedRefs } from './approvedRefs';
 import { drawingKey } from '@/lib/drawingmap/mapping';
-import { approvalRefText } from '@/lib/drawingmap/approvedRef';
+import { approvalRefText, isApprovedForProduction } from '@/lib/drawingmap/approvedRef';
 import { featureOperations, type DrawingData } from '@/lib/drawingValidation/data';
 import { markFeatures, markGeometry } from '@/modules/drawingValidation/server/service';
 import { featureOps, type PartFeature } from '@/lib/drawingmap/partLayout';
@@ -93,7 +93,7 @@ export async function generateMissingPartDrawings(orderId: number, user: AuthUse
   const parentOf = (no: string | null): DrawingContext['parent'] => {
     const r = no ? refs.get(drawingKey(no)) : undefined;
     if (!r) return { drawingNo: no, revision: null, approvalRef: null, available: false };
-    return { drawingNo: r.drawingNo, revision: r.revision, approvalRef: approvalRefText(r), available: r.state === 'AVAILABLE' };
+    return { drawingNo: r.drawingNo, revision: r.revision, approvalRef: approvalRefText(r), available: isApprovedForProduction(r) };
   };
   const ctx = (parent: string | null): DrawingContext => ({
     company: 'Ceebuild Company Pvt. Ltd.',

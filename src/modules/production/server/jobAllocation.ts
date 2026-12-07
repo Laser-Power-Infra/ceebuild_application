@@ -11,7 +11,7 @@ import { contractorNames, fabContractors, type ContractorOption } from './labour
 
 // Job allocation per production card stage (Puja 07-12-2026; rules in src/lib/planning/jobAllocation.ts). Stored on
 // card_operation.job_to / job_contractor_party_id / job_set_by / job_set_at (migration
-// 20261212090000_card_job_allocation), read / written with guarded raw SQL so the app keeps working before the
+// 20261212090100_card_job_allocation), read / written with guarded raw SQL so the app keeps working before the
 // migration is applied (not set up = no allocation shown, "not set up yet" on the card screen). The column check uses
 // information_schema, so it never aborts a running transaction.
 

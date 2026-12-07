@@ -6,6 +6,7 @@ import { boardOrdersAction, findSheetsInPoDocsAction, markBoardAction, recordFir
 import type { MarkBoard, MarkBoardRow } from '../server/approvedRefs';
 import { DrawingLink } from './DrawingLink';
 import { ApprovedDrawingCell } from './ApprovedDrawingCell';
+import { approvedByLetter } from '@/lib/drawingmap/approvedRef';
 import Link from 'next/link';
 import { AlertTable, type AlertColumn } from '@/components/ui/AlertTable';
 
@@ -105,7 +106,7 @@ function Row({ r, orderId, edit, busy, run }: { r: MarkBoardRow; orderId: number
   const [blank, setBlank] = useState('');
   const f = r.firstOff;
   return (
-    <tr className={`border-t align-top ${r.approved?.state !== 'AVAILABLE' ? 'bg-rose-50/40' : ''}`}>
+    <tr className={`border-t align-top ${r.approved?.state === 'AVAILABLE' ? '' : approvedByLetter(r.approved ? { ...r.approved, ref: r.approvalRef } : null) ? 'bg-amber-50/40' : 'bg-rose-50/40'}`}>
       <td className="px-2 py-1 font-semibold">{r.markNo}</td>
       <td className="px-2 py-1">{r.section ?? r.sectionKey}</td>
       <td className="px-2 py-1">{r.description}</td>
@@ -149,7 +150,8 @@ type MissingRow = MarkBoard['missing'][number];
 /** Text the server puts on a BOM line without a drawing no. (approvedRefs.markBoard). */
 const NO_DRAWING_NO = '(no drawing no. on the BOM line)';
 const MISSING_STATE: Record<string, { label: string; cls: string }> = {
-  AWAITING_FILE: { label: 'In master – sheet awaited', cls: 'bg-amber-100 text-amber-900' },
+  APPROVED_LETTER: { label: 'Approved by letter – sheet to upload', cls: 'bg-amber-100 text-amber-900' },
+  AWAITING_FILE: { label: 'In master (no letter) – sheet awaited', cls: 'bg-rose-100 text-rose-800' },
   MISSING: { label: 'Not in master', cls: 'bg-rose-100 text-rose-800' },
 };
 const missingState = (s: string) => MISSING_STATE[s] ?? { label: s, cls: 'bg-slate-100 text-slate-700' };
@@ -182,9 +184,26 @@ const MISSING_COLS: AlertColumn<MissingRow>[] = [
   },
 ];
 
-function MissingApprovedAlert({ missing, poNumber }: { missing: MissingRow[]; poNumber: string }) {
+function MissingApprovedAlert({ missing: all, poNumber }: { missing: MissingRow[]; poNumber: string }) {
+  // Puja 07-12-2026: drawings approved by the client's letter are approved – listed amber "sheet to upload", not red.
+  const letter = all.filter((m) => m.state === 'APPROVED_LETTER');
+  const missing = all.filter((m) => m.state !== 'APPROVED_LETTER');
   const marks = missing.reduce((s, m) => s + m.marks, 0);
+  const lMarks = letter.reduce((s, m) => s + m.marks, 0);
   return (
+    <>
+    {letter.length > 0 && (
+      <AlertTable
+        tone="amber"
+        title={`Approved by the client's letter – sheet to upload: ${letter.length} drawing${letter.length === 1 ? '' : 's'}, ${lMarks} mark${lMarks === 1 ? '' : 's'}`}
+        note={<>These drawings are approved (letter no. / date in the master); production goes ahead. Upload the sheet so the link opens the drawing itself.</>}
+        rows={letter}
+        columns={MISSING_COLS}
+        defaultSort={{ key: 'drawingNo', dir: 'asc' }}
+        exportName={`approved_sheet_to_upload_${poNumber}`}
+      />
+    )}
+    {missing.length > 0 && (
     <AlertTable
       tone="red"
       title={`Approved drawing not available – ${missing.length} drawing${missing.length === 1 ? '' : 's'}, ${marks} mark${marks === 1 ? '' : 's'}`}
@@ -202,5 +221,7 @@ function MissingApprovedAlert({ missing, poNumber }: { missing: MissingRow[]; po
       defaultSort={{ key: 'drawingNo', dir: 'asc' }}
       exportName={`approved_drawing_not_available_${poNumber}`}
     />
+    )}
+    </>
   );
 }

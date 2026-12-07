@@ -37,6 +37,7 @@ import { FOUND_STAGES } from '@/lib/stores/foundStock';
 import { cleanInHandSort, SORT_LABEL, sortInHand } from '@/lib/orders/inHand';
 import { ENTRY_STAGES, pickStage } from '@/lib/factory/stageEntry';
 import { StagePicker } from '@/modules/factory/ui/StagePicker';
+import { ApprovedDrawingCell } from '@/modules/drawingmap/ui/ApprovedDrawingCell';
 
 export const metadata = { title: 'Factory entry · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -475,7 +476,19 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
               head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Part / mark', 'पार्ट / मार्क'), tr(lang, 'Section × length', 'सेक्शन × लंबाई'), tr(lang, 'Planned', 'प्लान'), tr(lang, 'Done', 'हुआ'), tr(lang, 'Ready now', 'अभी तैयार'), tr(lang, 'Pcs today + sample length check', 'आज के पीस + सैंपल लंबाई जाँच')]}
               rows={stageLines.map((l) => [
                 l.poNumber,
-                <span key="m">{l.partCode ? <b>{l.partCode}</b> : null} {l.partNo ?? ''} {l.markNo}<div className="small muted">{l.cardNo}</div></span>,
+                <span key="m">
+                  {l.partCode ? <b>{l.partCode}</b> : null} {l.partNo ?? ''} {l.markNo}
+                  <div className="small muted">{l.cardNo}</div>
+                  {/* Puja 07-12-2026: part drawing + approved drawing link on every line at every stage. */}
+                  <div className="small">
+                    {l.partDrawingFileId ? (
+                      <a className="text-blue-700 underline" href={`/api/drawings/open?id=${l.partDrawingFileId}&mark=${encodeURIComponent(l.markNo)}`} target="_blank" rel="noreferrer">
+                        {tr(lang, 'Part drawing', 'पार्ट ड्रॉइंग')}
+                      </a>
+                    ) : null}
+                    {l.approved ? <div><ApprovedDrawingCell a={l.approved} compact /></div> : null}
+                  </div>
+                </span>,
                 `${l.sectionLabel} × ${l.cutLengthMm}`,
                 l.plannedPcs,
                 l.made,

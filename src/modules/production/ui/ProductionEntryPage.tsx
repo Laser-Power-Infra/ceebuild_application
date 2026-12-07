@@ -10,6 +10,7 @@ import { jobLabel, labourDiffers, labourPrefill } from '@/lib/planning/jobAlloca
 import { recordCardOffcutAction } from '@/app/actions/outsideJob';
 import type { EntryLine, EntryMachine } from '../dailyPlanTypes';
 import { PartMark } from '@/modules/assembly/ui/PartMark';
+import { ApprovedDrawingCell } from '@/modules/drawingmap/ui/ApprovedDrawingCell';
 
 // Production Entry (factory phone, Puja build guide 01-12-2026 step 6): choose the machine (or type /
 // scan the card no.), type the quantity made against a card line; it saves by itself when you leave
@@ -318,7 +319,8 @@ export function ProductionEntryPage({ role, showOldEntries = true }: { role: str
               {l.sectionLabel} · cut <b>{l.cutLengthMm} mm</b> · {l.opLabel}{(qr?.line || !machineId) && l.machineCode ? ` @ ${l.machineCode}` : ''} · {l.poNumber}
               {l.priority && l.priority !== 'NORMAL' && <span className={`ml-1 rounded px-1 text-xs font-semibold ${l.priority === 'HIGH' ? 'bg-red-100 text-red-800' : 'bg-slate-100 text-slate-600'}`}>{l.priority === 'HIGH' ? 'High' : 'Low'}</span>}
               {l.partCode && <> · {l.partCode}</>}
-              {l.partDrawingFileId && <> · <a className="text-blue-700 underline" href={`/api/drawings/open?id=${l.partDrawingFileId}&mark=${encodeURIComponent(l.markNo)}`} target="_blank" rel="noreferrer">drawing</a></>}
+              {l.partDrawingFileId && <> · <a className="text-blue-700 underline" href={`/api/drawings/open?id=${l.partDrawingFileId}&mark=${encodeURIComponent(l.markNo)}`} target="_blank" rel="noreferrer">part drawing</a></>}
+              {l.approved && <> · <ApprovedDrawingCell a={l.approved} compact /></>}
             </div>
             {l.job && (
               <div className="mt-1 text-xs text-slate-600">

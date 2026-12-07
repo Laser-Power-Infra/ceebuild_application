@@ -10,6 +10,7 @@ import { entryUrl } from '@/lib/planning/prodStages';
 import { jobLabel } from '@/lib/planning/jobAllocation';
 import { encodeQr } from '@/lib/qr';
 import { generatedPartPagePdf } from '@/modules/drawingValidation/server/service';
+import { approvedByLetter, isApprovedForProduction } from '@/lib/drawingmap/approvedRef';
 
 // Production card PDF (Puja build guide step 4): card no. (large) + QR (opens Production Entry for the card), date, section, bar length, cutting
 // pattern, then per mark: order, mark, cut length, pieces, operations with machine; a QR sheet (one QR
@@ -85,7 +86,7 @@ async function drawCard(doc: PDFDocument, c: CardView, font: PDFFont, bold: PDFF
   text(`PRODUCTION CARD ${c.cardNo}`, 30, 16, bold);
   y -= 20;
   const red = rgb(0.8, 0, 0);
-  const gaps = c.lines.filter((l) => l.approved.state !== 'AVAILABLE').length;
+  const gaps = c.lines.filter((l) => !isApprovedForProduction(l.approved)).length;
   if (gaps) {
     page.drawText(safe(c.drawingOverride ? `Approved drawing not available for ${gaps} item(s) - released on Admin override by ${c.drawingOverride.by} (${c.drawingOverride.at.slice(0, 10)}): ${c.drawingOverride.reason ?? ''}`.slice(0, 150) : `Approved drawing not available for ${gaps} item(s) - card cannot be released without Admin override`), { x: 30, y, size: 9, font: bold, color: red });
     y -= 14;
@@ -153,7 +154,8 @@ async function drawCard(doc: PDFDocument, c: CardView, font: PDFFont, bold: PDFF
     text(l.partDrawingFileId ? 'attached (after cards)' : 'MISSING', cols[6], 8);
     y -= 11;
     const a = l.approved;
-    if (a.state === 'AVAILABLE') text(`Approved drawing: ${a.drawingNo} rev ${a.revision ?? '-'}${a.ref ? ` | ${a.ref}` : ''} | attached after the part drawings`.slice(0, 160), cols[0] + 6, 7);
+    if (approvedByLetter(a)) page.drawText(safe(`Approved drawing: ${a.drawingNo} rev ${a.revision ?? '-'} | ${a.ref ?? ''} | approved sheet not uploaded yet - open the link / QR for the approval`.slice(0, 160)), { x: cols[0] + 6, y, size: 7, font: bold, color: rgb(0.7, 0.4, 0) });
+    else if (a.state === 'AVAILABLE') text(`Approved drawing: ${a.drawingNo} rev ${a.revision ?? '-'}${a.ref ? ` | ${a.ref}` : ''} | attached after the part drawings`.slice(0, 160), cols[0] + 6, 7);
     else page.drawText(safe(`Approved drawing not available${a.drawingNo ? ` (${a.drawingNo}${a.state === 'AWAITING_FILE' ? `, rev ${a.revision ?? '-'} approved${a.ref ? ` ${a.ref}` : ''} - sheet not uploaded` : ''})` : ' (no drawing no. on the BOM line)'}`.slice(0, 160)), { x: cols[0] + 6, y, size: 7, font: bold, color: red });
     if (l.supplyHold) {
       y -= 11;

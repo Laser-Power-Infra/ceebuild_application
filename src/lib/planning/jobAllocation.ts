@@ -24,7 +24,7 @@ export interface StageJob {
 }
 
 export const JOB_NOT_SET = 'Job to: not set';
-export const JOB_NOT_SET_UP = 'Job allocation is not set up on the server yet (migration 20261212090000_card_job_allocation).';
+export const JOB_NOT_SET_UP = 'Job allocation is not set up on the server yet (migration 20261212090100_card_job_allocation).';
 
 /** Value from a form / action: INHOUSE / CONTRACTOR, '' / NONE / CLEAR = clear; anything else = error. */
 export function parseJobTo(v: unknown): JobTo | null {

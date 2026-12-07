@@ -933,6 +933,16 @@ export async function entryLines(q: { machineId?: number | null; cardNo?: string
   const outside = await outsideInfoForLines(lines.filter((x) => x.l.outsideProcess).map((x) => x.l.id));
   const parts = await partIndexFor(lines.map((x) => x.l.orderId));
   const jobs = await jobAllocationsFor(ops.map((o) => o.id)).catch(() => null);
+  // Approved drawing of every line, per order (Puja 07-12-2026: the link on each factory line at every stage).
+  const nosBy = new Map<number, (string | null)[]>();
+  for (const { l } of lines) nosBy.set(l.orderId, [...(nosBy.get(l.orderId) ?? []), l.approvedDrawingNo]);
+  const refsBy = new Map<number, Awaited<ReturnType<typeof approvedRefs>>>();
+  for (const [oid, nos] of nosBy) refsBy.set(oid, await approvedRefs(nos, oid).catch(() => new Map()));
+  const approvedOf = (l: (typeof lines)[number]['l']): EntryLine['approved'] => {
+    if (!l.approvedDrawingNo) return null;
+    const r = refsBy.get(l.orderId)?.get(drawingKey(l.approvedDrawingNo));
+    return r ? { drawingNo: r.drawingNo, revision: r.revision, ref: approvalRefText(r), href: r.href, state: r.state } : { drawingNo: l.approvedDrawingNo, revision: null, ref: null, href: null, state: 'MISSING' };
+  };
   const today = istToday();
   const out: EntryLine[] = [];
   for (const { o, l } of lines) {
@@ -966,6 +976,7 @@ export async function entryLines(q: { machineId?: number | null; cardNo?: string
       lastAt: m?.lastAt?.toISOString() ?? null,
       status: l.status,
       partDrawingFileId: l.partDrawingFileId,
+      approved: approvedOf(l),
       isCut: idx === 0,
       outside: l.outsideProcess ? { process: l.outsideProcess, label: oi?.processLabel ?? l.outsideProcess, checkLabel: oi?.checkLabel ?? '', cards: oi?.cards ?? [], cleared: oi?.cleared ?? 0 } : null,
       machineId: o.machineId,

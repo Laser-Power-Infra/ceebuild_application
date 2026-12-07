@@ -6,6 +6,16 @@ import { driveRedirect } from '@/lib/fileLink';
 import { resolveDrawing } from '@/modules/drawingmap/server/files';
 import { generatedPartPagePdf, stampDrawingFile } from '@/modules/drawingValidation/server/service';
 import { PDFDocument } from 'pdf-lib';
+import { prisma } from '@/lib/prisma';
+import { cmpRev, drawingKey } from '@/lib/drawingmap/mapping';
+
+/** Latest APPROVED master row of a drawing no. (by key), for the "sheet not uploaded" page. */
+async function approvedMasterFor(no: string) {
+  const k = drawingKey(no);
+  const rows = (await prisma.approvedDrawing.findMany({ where: { status: 'APPROVED' }, select: { drawingNo: true, revision: true, utility: true, itemType: true, approvalLetterNo: true, approvalDate: true } })).filter((r) => drawingKey(r.drawingNo) === k);
+  const r = rows.sort((a, b) => cmpRev(a.revision, b.revision))[0];
+  return r ? { drawingNo: r.drawingNo, revision: r.revision, utility: r.utility, itemType: r.itemType, letterNo: r.approvalLetterNo, letterDate: r.approvalDate ? r.approvalDate.toISOString().slice(0, 10).split('-').reverse().join('-') : null } : null;
+}
 
 export const dynamic = 'force-dynamic';
 
@@ -38,7 +48,13 @@ export async function GET(req: NextRequest) {
     if (!hit) {
       const no = req.nextUrl.searchParams.get('no');
       const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
-      const html = `<!doctype html><meta charset="utf-8"><title>Drawing not uploaded</title><body style="font:14px system-ui;margin:40px;color:#0f172a"><h3 style="color:#b91c1c">Approved drawing not available</h3><p>No file has been uploaded for ${no ? `drawing <b>${esc(no)}</b>` : 'this drawing'} yet.</p><p>Upload the approved sheet in the <a href="/admin/drawings">Approved Drawing Library</a> (the "upload" link beside the drawing no.). Every link to it opens the new file after that.</p></body>`;
+      // Approved by the client's letter, sheet not uploaded yet (Puja 07-12-2026): the link still opens – it shows the
+      // approval (drawing no., revision, letter, date) and the upload link, never a bare "not available".
+      const m = no && (req.nextUrl.searchParams.get('kind') ?? 'APPROVED') === 'APPROVED' ? await approvedMasterFor(no) : null;
+      const upload = `/admin/drawings?upload=${encodeURIComponent(no ?? '')}`;
+      const html = m
+        ? `<!doctype html><meta charset="utf-8"><title>Approved drawing ${esc(m.drawingNo)}</title><body style="font:14px system-ui;margin:40px;color:#0f172a"><h3 style="color:#15803d">Approved drawing ${esc(m.drawingNo)} rev ${esc(m.revision)}</h3><p>Approved by <b>${esc(m.utility)}</b>${m.letterNo ? ` – letter <b>${esc(m.letterNo)}</b>` : ''}${m.letterDate ? ` dt <b>${esc(m.letterDate)}</b>` : ''}${m.itemType ? ` · ${esc(m.itemType)}` : ''}.</p><p style="color:#b45309"><b>Sheet not uploaded yet.</b> Work to the approval above and the production drawing; the sheet opens here once it is uploaded.</p><p><a href="${upload}">Upload the approved sheet</a> (Approved Drawing Library).</p></body>`
+        : `<!doctype html><meta charset="utf-8"><title>Drawing not uploaded</title><body style="font:14px system-ui;margin:40px;color:#0f172a"><h3 style="color:#b91c1c">Approved drawing not available</h3><p>No file has been uploaded for ${no ? `drawing <b>${esc(no)}</b>` : 'this drawing'} yet.</p><p>Upload the approved sheet in the <a href="${upload}">Approved Drawing Library</a> (the "upload" link beside the drawing no.). Every link to it opens the new file after that.</p></body>`;
       return new NextResponse(html, { status: 404, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
     }
     const pageNo = Number(req.nextUrl.searchParams.get('page'));

@@ -28,6 +28,7 @@ import { qrSvg } from '@/lib/qr';
 import { entryUrl } from '@/lib/planning/prodStages';
 import { overrideCardDrawingAction } from '@/app/actions/approvedDrawings';
 import { ApprovedDrawingCell } from '@/modules/drawingmap/ui/ApprovedDrawingCell';
+import { isApprovedForProduction } from '@/lib/drawingmap/approvedRef';
 import { barPatternLines } from '@/lib/planning/dailyPlan';
 import type { DayReport, EntryMachine, ExceptionRow, LotDecisionRow, PlanOptions, PlanView } from '../dailyPlanTypes';
 import { LotDecisions, ReceiptPlanPanel } from './ReceiptPlan';
@@ -363,7 +364,7 @@ export function DailyPlanPage({ role }: { role: string }) {
                         <span className="rounded bg-amber-50 px-2 py-0.5 text-xs text-amber-800">Not validated by Satya</span>
                       )
                     ) : null}
-                    {c.lines.some((l) => l.approved.state !== 'AVAILABLE') &&
+                    {c.lines.some((l) => !isApprovedForProduction(l.approved)) &&
                       (c.drawingOverride ? (
                         <span className="rounded bg-amber-50 px-2 py-0.5 text-xs text-amber-800" title={c.drawingOverride.reason ?? ''}>
                           Approved drawing missing – released on override by {c.drawingOverride.by} ({new Date(c.drawingOverride.at).toLocaleString('en-IN')}): {c.drawingOverride.reason}

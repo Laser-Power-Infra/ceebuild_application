@@ -41,6 +41,20 @@ export interface ApprovedRef {
 
 export const NOT_AVAILABLE = 'Approved drawing not available';
 
+export const SHEET_NOT_UPLOADED = 'sheet not uploaded';
+
+/**
+ * Approved by the client's letter but the sheet is not uploaded yet (Puja 07-12-2026, Lanarsy / SBPDCL letter 2333):
+ * a master row with its approval letter no. / date IS the approval – it is shown as approved (amber "sheet not
+ * uploaded – upload"), never as red "Approved drawing not available", and does not hold the card release.
+ */
+export function approvedByLetter(r: { state: string; letterNo?: string | null; letterDate?: string | null; ref?: string | null } | null | undefined): boolean {
+  return !!r && r.state === 'AWAITING_FILE' && !!(r.letterNo || r.letterDate || r.ref);
+}
+
+/** Approved for production: sheet uploaded, or approved by the client's letter (sheet still to upload). */
+export const isApprovedForProduction = (r: Parameters<typeof approvedByLetter>[0]) => r?.state === 'AVAILABLE' || approvedByLetter(r);
+
 /** Approval reference text: "SBPDCL letter 2333 dt 28-07-2025". */
 export function approvalRefText(r: Pick<ApprovedRef, 'letterNo' | 'letterDate'>) {
   if (!r.letterNo && !r.letterDate) return null;

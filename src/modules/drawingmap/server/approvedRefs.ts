@@ -7,7 +7,7 @@ import type { AuthUser } from '@/lib/auth/server';
 import { drawingKey } from '@/lib/drawingmap/mapping';
 import { fileLink } from '@/lib/drawingmap/links';
 import { splitMark } from '@/lib/planning/jobSteps';
-import { NOT_AVAILABLE, approvalRefText, needsFormingDefault, pickApprovedRef, planCutLength, sortForShop, type ApprovedRef } from '@/lib/drawingmap/approvedRef';
+import { NOT_AVAILABLE, approvalRefText, approvedByLetter, isApprovedForProduction, needsFormingDefault, pickApprovedRef, planCutLength, sortForShop, type ApprovedRef } from '@/lib/drawingmap/approvedRef';
 import { audit, type Tx } from '@/modules/rm/server/common';
 import { orderClientLabel } from '@/lib/orders/clientRef';
 
@@ -151,7 +151,7 @@ export interface MarkBoard {
   client: string | null;
   bomStatus: string | null;
   rows: MarkBoardRow[];
-  /** Drawing nos. of the BOM without an approved sheet. */
+  /** Drawing nos. of the BOM without an approved sheet (state APPROVED_LETTER = approved by the client's letter, sheet to upload). */
   missing: { drawingNo: string; state: string; marks: number }[];
 }
 
@@ -198,7 +198,7 @@ export async function markBoard(orderId: number): Promise<MarkBoard> {
   for (const r of rows) {
     if (r.approved?.state === 'AVAILABLE') continue;
     const k = drawingKey(r.drawingNo) || '(none)';
-    const m = miss.get(k) ?? { drawingNo: r.drawingNo ?? '(no drawing no. on the BOM line)', state: r.approved?.state ?? 'MISSING', marks: 0 };
+    const m = miss.get(k) ?? { drawingNo: r.drawingNo ?? '(no drawing no. on the BOM line)', state: approvedByLetter(r.approved) ? 'APPROVED_LETTER' : (r.approved?.state ?? 'MISSING'), marks: 0 };
     m.marks++;
     miss.set(k, m);
   }
@@ -224,7 +224,7 @@ export async function cardDrawingGaps(cardIds: number[], db: Db = prisma): Promi
     const refs = await approvedRefs(ls.map((l) => l.approvedDrawingNo), oid, db);
     for (const l of ls) {
       const r = l.approvedDrawingNo ? refs.get(drawingKey(l.approvedDrawingNo)) : null;
-      if (r?.state === 'AVAILABLE') continue;
+      if (isApprovedForProduction(r)) continue; // sheet uploaded, or approved by the client's letter (Puja 07-12-2026)
       out.set(l.cardId, [...(out.get(l.cardId) ?? []), `${l.markNo} (${l.approvedDrawingNo ?? 'no drawing no.'})`]);
     }
   }
