@@ -22,3 +22,8 @@ test('steel part lines are found in the library, with the count per unit', async
   assert.equal(fabPartOf('Supply of 120kN Tension Insulators'), null);
   assert.equal(fabPartOf('Stay Cleat for Pole')?.phrase, 'cleat');
 });
+
+test('a plate given only as thickness is flagged', async () => {
+  const { attachBomLines } = await import('../src/lib/costing/attachBom');
+  assert.match(attachBomLines({ itemId: 1, kind: 'FAB', rows: [{ section: 'PL 16', qty: 1 }] }, '100', 'Yoke plate').note, /Plate size missing/);
+});
