@@ -21,6 +21,8 @@ import {
   parseImportRows,
   periodError,
   toYmd,
+  pdfRowsToLines,
+  pdfLooksEncrypted,
   purchasesVs2B,
   SALES_DISPATCH_LABEL,
   salesVsDispatch,
@@ -137,25 +139,19 @@ const PDF_SCHEMA = {
 export async function readStatementPdf(kind: ImportKind, name: string, buf: Buffer): Promise<{ lines: ImportLine[]; errors: string[] }> {
   const hash = createHash('sha256').update(kind).update(buf).digest('hex');
   const r = await accountsAiJson<{ rows: Partial<ImportLine>[] }>({
-    purpose: 'stat_pdf_read',
+    // v2: v1 also cached empty reads, so a failed PDF was never read again.
+    purpose: 'stat_pdf_read_v2',
     guardPurpose: 'stat_pdf_read',
     hash,
     files: [{ mimeType: 'application/pdf', data: buf, name }],
-    prompt: `This PDF is an Indian ${IMPORT_KIND_LABEL[kind]} statement downloaded from the portal. ${PDF_WHAT[kind]} Copy every row exactly as printed (all pages); do not add totals or summary rows, do not invent values – leave a field null when it is not printed. Amounts as plain numbers (no commas / Rs).`,
+    prompt: `This PDF is an Indian ${IMPORT_KIND_LABEL[kind]} statement downloaded from the portal. ${PDF_WHAT[kind]} Read every page and every table. partyId is the GSTIN / TAN / PAN printed for the party; when it is printed once as a heading above several lines (e.g. the deductor in 26AS), repeat it on each of those lines. Copy the values exactly as printed; skip totals, sub-totals and summary rows; do not invent values – leave a field null when it is not printed. Amounts as plain numbers (no commas / Rs). Dates as yyyy-mm-dd.`,
     schema: PDF_SCHEMA,
+    maxOutputTokens: 65536,
+    keep: (d) => (d?.rows?.length ?? 0) > 0,
   });
-  const errors: string[] = [];
-  const lines: ImportLine[] = [];
-  for (const [i, x] of (r.data.rows ?? []).entries()) {
-    const pid = normGstin(String(x.partyId ?? ''));
-    if (!pid || /TOTAL/.test(pid)) continue;
-    const line: ImportLine = { partyId: pid, partyName: x.partyName?.trim() || null, docNo: x.docNo?.trim() || null, docDate: toYmd(x.docDate), section: x.section?.trim() || null, amount: num(x.amount), taxable: num(x.taxable), tax: num(x.tax) };
-    if ((kind === 'GSTR2B' || kind === 'GSTR1') && !line.docNo) errors.push(`PDF row ${i + 1}: invoice no. missing`);
-    else lines.push(line);
-  }
-  return { lines, errors: lines.length ? errors.slice(0, 20) : ['No rows could be read from the PDF – upload the Excel / JSON download instead.'] };
+  return pdfRowsToLines(kind, r.data.rows ?? [], pdfLooksEncrypted(buf));
 }
-const num = (v: unknown) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+
 
 /** Upload: replaces the earlier upload of the same kind + period (soft delete, lines kept). */
 export async function importStatement(f: Form, user: AuthUser) {

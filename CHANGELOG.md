@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### GST / TDS statement PDF upload: "No rows could be read" fixed (07-12-2026)
+- What: a PDF read that came back empty was cached, so the same file never got read again; long statements were cut at 8k output tokens; deductor TAN printed once as a heading (26AS) was dropped. Now empty reads are not cached (new cache key, old empties ignored), the read allows 64k tokens, the prompt repeats the party id per line, and the message says why: password-protected PDF (save without password / upload Excel), wrong statement type, or no rows.
+- Test: Accounts › Statutory checks › Uploads › pick the statement + period › upload the PDF again → rows imported; a TRACES 26AS PDF with password → clear password message.
+
 ### Cost calculation only for Costing access, Management and Admin (Puja 07-12-2026)
 - What: costing (item / docket costing, costing master, costing sheet PDFs, offer working under /costing, BOM check / offer actions that need costing) is now seen only by Admin, Management and logins given the new add-on role "Costing access (cost calculation)" – for Tanmay and Arpan. Other office logins (User / Viewer / Accounts / Office) and guests no longer open it. The enquiry list `/costing/enquiries` stays open to the office; its offer page needs costing access.
 - How to give it: Admin › Users › role picker › tick "Costing access (cost calculation)" next to the person's department role (stored e.g. "User+Costing"; no menu of its own).

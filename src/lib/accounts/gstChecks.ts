@@ -435,3 +435,24 @@ export function zincFifo(issues: { id: number; date: string; kg: number }[], con
       return { ...i, balance: Math.round((i.kg - use) * 1000) / 1000 };
     });
 }
+
+/** A PDF saved with a password (26AS from TRACES, many portal downloads) has an /Encrypt entry in its trailer. */
+export const pdfLooksEncrypted = (buf: Uint8Array) => Buffer.from(buf.buffer, buf.byteOffset, buf.byteLength).includes('/Encrypt');
+
+/** AI rows → import lines (pure, tested). */
+export function pdfRowsToLines(kind: ImportKind, rows: Partial<ImportLine>[], encrypted = false): { lines: ImportLine[]; errors: string[] } {
+  const errors: string[] = [];
+  const lines: ImportLine[] = [];
+  for (const [i, x] of rows.entries()) {
+    const pid = normGstin(String(x.partyId ?? ''));
+    if (!pid || /TOTAL/.test(pid)) continue;
+    const line: ImportLine = { partyId: pid, partyName: x.partyName?.trim() || null, docNo: x.docNo?.trim() || null, docDate: toYmd(x.docDate), section: x.section?.trim() || null, amount: pdfNum(x.amount), taxable: pdfNum(x.taxable), tax: pdfNum(x.tax) };
+    if ((kind === 'GSTR2B' || kind === 'GSTR1') && !line.docNo) errors.push(`PDF row ${i + 1}: invoice no. missing`);
+    else lines.push(line);
+  }
+  if (lines.length) return { lines, errors: errors.slice(0, 20) };
+  if (encrypted) return { lines, errors: ['The PDF is password-protected, so it could not be read. Open it with the password, save / print it as a new PDF without a password and upload that – or upload the Excel / JSON / text download instead.'] };
+  if (errors.length) return { lines, errors: [`Rows were found but none had an invoice no. – check the statement type (${IMPORT_KIND_LABEL[kind]}).`, ...errors.slice(0, 19)] };
+  return { lines, errors: [`No ${IMPORT_KIND_LABEL[kind]} rows were found in the PDF – check that the statement type and file match (a scanned / image-only or summary-only PDF has no rows), or upload the Excel / JSON download instead.`] };
+}
+const pdfNum = (v: unknown) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));

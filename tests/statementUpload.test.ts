@@ -30,3 +30,28 @@ test('a "Rate (%)" column is not summed as tax', () => {
   ]);
   assert.equal(r.lines[0].tax, 180);
 });
+
+test('PDF rows: lines kept, password-protected and empty reads give a clear message', async () => {
+  const { pdfRowsToLines, pdfLooksEncrypted } = await import('../src/lib/accounts/gstChecks');
+  const ok = pdfRowsToLines('AS26', [{ partyId: 'clbe 01234 a', partyName: ' ABC ', docDate: '15-04-2026', section: '194C', amount: 1000, tax: 20 }, { partyId: 'Total' }]);
+  assert.equal(ok.lines.length, 1);
+  assert.equal(ok.lines[0].partyId, 'CLBE01234A');
+  assert.equal(ok.lines[0].docDate, '2026-04-15');
+  assert.match(pdfRowsToLines('AS26', [], true).errors[0], /password/);
+  assert.match(pdfRowsToLines('GSTR2B', []).errors[0], /No GSTR-2B|No .* rows/);
+  assert.match(pdfRowsToLines('GSTR2B', [{ partyId: '19AAACA1234A1Z5' }]).errors[0], /invoice no/);
+  assert.ok(pdfLooksEncrypted(Buffer.from('%PDF-1.7 trailer << /Encrypt 5 0 R >>')));
+  assert.ok(!pdfLooksEncrypted(Buffer.from('%PDF-1.7 trailer << /Root 1 0 R >>')));
+});
+
+test('AI cache: an answer rejected by keep is neither stored nor served', async () => {
+  const { withAiCache } = await import('../src/lib/accounts/aiCache');
+  const m = new Map<string, { result: { rows: number[] }; model: string | null }>();
+  const store = { get: async (p: string, h: string) => m.get(p + h) ?? null, put: async (p: string, h: string, result: { rows: number[] }, model: string | null) => void m.set(p + h, { result, model }) };
+  const keep = (d: { rows: number[] }) => d.rows.length > 0;
+  await withAiCache(store, 'X', 'h', async () => ({ data: { rows: [] }, model: null }), keep);
+  assert.equal(m.size, 0);
+  const r = await withAiCache(store, 'X', 'h', async () => ({ data: { rows: [1] }, model: null }), keep);
+  assert.equal(r.cached, false);
+  assert.equal((await withAiCache(store, 'X', 'h', async () => ({ data: { rows: [] }, model: null }), keep)).cached, true);
+});

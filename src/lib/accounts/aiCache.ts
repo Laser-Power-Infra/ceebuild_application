@@ -9,11 +9,14 @@ export interface AiCacheStore<T> {
   put(purpose: string, hash: string, result: T, model: string | null): Promise<void>;
 }
 
-/** Cached answer when present (cached = true), else one call whose answer is stored. Errors are never cached. */
-export async function withAiCache<T>(store: AiCacheStore<T>, purpose: string, hash: string, call: () => Promise<{ data: T; model: string | null }>): Promise<{ data: T; model: string | null; cached: boolean }> {
+/**
+ * Cached answer when present (cached = true), else one call whose answer is stored. Errors are never cached;
+ * with `keep`, an answer it rejects (e.g. an empty read) is not cached either, so the next upload asks again.
+ */
+export async function withAiCache<T>(store: AiCacheStore<T>, purpose: string, hash: string, call: () => Promise<{ data: T; model: string | null }>, keep?: (data: T) => boolean): Promise<{ data: T; model: string | null; cached: boolean }> {
   const hit = await store.get(purpose, hash);
-  if (hit) return { data: hit.result, model: hit.model, cached: true };
+  if (hit && (!keep || keep(hit.result))) return { data: hit.result, model: hit.model, cached: true };
   const r = await call();
-  await store.put(purpose, hash, r.data, r.model);
+  if (!keep || keep(r.data)) await store.put(purpose, hash, r.data, r.model);
   return { data: r.data, model: r.model, cached: false };
 }
