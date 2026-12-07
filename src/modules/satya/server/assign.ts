@@ -12,9 +12,9 @@ import { getPlanSettings } from '@/modules/settings/server';
 
 type Db = Pick<typeof prisma, 'approvalRequest'>;
 
-/** Store stock rows held by a pending STOCK_ASSIGN request. */
+/** Store stock rows held by a pending STOCK_ASSIGN request or a pending entry delete (Puja 07-12-2026: on hold, never free). */
 export async function heldStockIds(db: Db = prisma): Promise<number[]> {
-  const rs = await db.approvalRequest.findMany({ where: { type: 'STOCK_ASSIGN', status: 'PENDING', refTable: 'rm_store_stock' }, select: { refId: true } });
+  const rs = await db.approvalRequest.findMany({ where: { type: { in: ['STOCK_ASSIGN', 'ENTRY_DELETE'] }, status: { in: ['PENDING', 'APPLYING'] }, refTable: 'rm_store_stock' }, select: { refId: true } });
   return rs.map((r) => r.refId).filter((x): x is number => !!x);
 }
 
@@ -23,6 +23,9 @@ async function freeRow(stockId: number, allowAssigned = false) {
   const s = await prisma.rmStoreStock.findUnique({ where: { id: stockId } });
   if (!s || !s.active || s.qty <= 0) throw new UserError('This stock row is no longer in the store.');
   if (s.reservedIndentNo && !allowAssigned) throw new UserError('This stock is already assigned to an order – use Reassign.');
+  // Puja 07-12-2026: a row waiting for delete approval is on hold – never assigned.
+  const del = await prisma.approvalRequest.findFirst({ where: { type: 'ENTRY_DELETE', status: { in: ['PENDING', 'APPLYING'] }, refTable: 'rm_store_stock', refId: stockId }, select: { id: true } });
+  if (del) throw new UserError(`This stock is on hold – delete pending approval (#${del.id}).`);
   return s;
 }
 const orderOfIndent = (ind: string | null) => {

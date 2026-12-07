@@ -61,12 +61,18 @@ export async function createApprovalRequest(input: Record<string, unknown>, user
   const summary = requestSummary(type, payload);
   const open = await prisma.approvalRequest.findFirst({ where: { type, orderId, status: 'PENDING', summary } });
   if (open) throw new UserError(`The same request is already pending (#${open.id}).`);
-  const refId = type === 'LOT_DECISION' ? Number(payload.lotId) : type === 'STOCK_SCRAP' || type === 'STOCK_ASSIGN' ? Number(payload.stockId) : null;
+  const refId = type === 'LOT_DECISION' ? Number(payload.lotId) : type === 'STOCK_SCRAP' || type === 'STOCK_ASSIGN' ? Number(payload.stockId) : type === 'ENTRY_DELETE' ? Number(payload.refId) : null;
+  const refTable = type === 'ENTRY_DELETE' ? String(payload.refTable ?? '') || null : type === 'LOT_DECISION' ? 'rm_receipt_lots' : type === 'STOCK_ASSIGN' ? 'rm_store_stock' : type === 'STOCK_SCRAP' ? (payload.source === 'CUT_PIECE' ? 'cut_piece_stock' : 'rm_store_stock') : type === 'PLAN_SETTINGS' ? 'plan_settings' : type === 'STOCK_ALLOCATION' ? 'stock_allocations' : type === 'PLAN_EXTRA_ORDERS' ? 'daily_plan' : orderId ? 'orders' : null;
+  // Puja 07-12-2026: an entry waiting for delete approval is on hold – no other request on it meanwhile.
+  if (type !== 'ENTRY_DELETE' && refTable && refId) {
+    const del = await prisma.approvalRequest.findFirst({ where: { type: 'ENTRY_DELETE', status: { in: ['PENDING', 'APPLYING'] }, refTable, refId }, select: { id: true } });
+    if (del) throw new UserError(`This entry is on hold – delete pending approval (#${del.id}).`);
+  }
   const r = await prisma.approvalRequest.create({
     data: {
       type,
       orderId,
-      refTable: type === 'LOT_DECISION' ? 'rm_receipt_lots' : type === 'STOCK_ASSIGN' ? 'rm_store_stock' : type === 'STOCK_SCRAP' ? (payload.source === 'CUT_PIECE' ? 'cut_piece_stock' : 'rm_store_stock') : type === 'PLAN_SETTINGS' ? 'plan_settings' : type === 'STOCK_ALLOCATION' ? 'stock_allocations' : type === 'PLAN_EXTRA_ORDERS' ? 'daily_plan' : orderId ? 'orders' : null,
+      refTable,
       refId,
       summary,
       payload: payload as Prisma.InputJsonValue,
@@ -80,7 +86,7 @@ export async function createApprovalRequest(input: Record<string, unknown>, user
 }
 
 /** Runs the existing Admin action for the request. Returns a short result text. */
-async function apply(type: RequestType, orderId: number | null, p: Record<string, unknown>, remark: string, admin: AuthUser): Promise<string> {
+async function apply(type: RequestType, orderId: number | null, p: Record<string, unknown>, remark: string, admin: AuthUser, requestId: number): Promise<string> {
   const oid = orderId ?? 0;
   switch (type) {
     case 'LOT_DECISION': {
@@ -180,6 +186,11 @@ async function apply(type: RequestType, orderId: number | null, p: Record<string
       const { applyPlanExtra } = await import('@/modules/production/server/receiptPlan');
       return applyPlanExtra(p, admin);
     }
+    case 'ENTRY_DELETE': {
+      // Puja 07-12-2026: soft delete of a stores / production entry (used check again, stock reversed, logged).
+      const { applyEntryDelete } = await import('@/modules/stores/server/entryDelete');
+      return applyEntryDelete(p, remark, admin, requestId);
+    }
   }
 }
 
@@ -188,6 +199,10 @@ async function onRejected(type: string, orderId: number | null, p: Record<string
   if (type === 'STOCK_ALLOCATION' || type === 'STOCK_REASSIGN') {
     const { onSatyaRequestRejected } = await import('@/modules/satya/server/openStock');
     await onSatyaRequestRejected(type, orderId, p, id, remark, admin);
+  }
+  if (type === 'ENTRY_DELETE') {
+    const { onEntryDeleteRejected } = await import('@/modules/stores/server/entryDelete');
+    await onEntryDeleteRejected(p, id, remark, admin);
   }
 }
 
@@ -208,7 +223,7 @@ export async function decideApprovalRequest(id: number, approve: boolean, remark
     return { id, status: 'REJECTED' };
   }
   try {
-    const result = await apply(r.type as RequestType, r.orderId, obj(r.payload), remark || 'approved', admin);
+    const result = await apply(r.type as RequestType, r.orderId, obj(r.payload), remark || 'approved', admin, id);
     await prisma.approvalRequest.update({ where: { id }, data: { status: 'APPROVED', result } });
     await log(prisma, admin, id, 'status', 'PENDING', `APPROVED: ${result}`);
     return { id, status: 'APPROVED', result };
@@ -242,6 +257,13 @@ export async function listApprovalRequests(filter: { status?: string; orderId?: 
   const orderIds = [...new Set(rows.map((r) => r.orderId).filter((x): x is number => !!x))];
   const orders = orderIds.length ? await prisma.order.findMany({ where: { id: { in: orderIds } }, select: { id: true, poNumber: true } }) : [];
   const po = new Map(orders.map((o) => [o.id, o.poNumber]));
+  // Entry delete requests (Puja 07-12-2026): is the entry used anywhere NOW (approve fails if it is)?
+  const usedNow = new Map<number, string>();
+  const delPending = rows.filter((r) => r.type === 'ENTRY_DELETE' && r.status === 'PENDING');
+  if (delPending.length) {
+    const { entryUseText } = await import('@/modules/stores/server/entryDelete');
+    for (const r of delPending.slice(0, 50)) usedNow.set(r.id, await entryUseText(obj(r.payload)).catch((e) => `Used check failed: ${(e as Error).message}`.slice(0, 200)));
+  }
   return rows.map((r) => ({
     id: r.id,
     type: r.type as RequestType,
@@ -257,6 +279,6 @@ export async function listApprovalRequests(filter: { status?: string; orderId?: 
     decidedByName: r.decidedByName,
     decidedAt: r.decidedAt?.toISOString() ?? null,
     remark: r.remark,
-    result: r.result,
+    result: usedNow.has(r.id) ? [usedNow.get(r.id), r.result].filter(Boolean).join(' · ') : r.result,
   }));
 }

@@ -137,15 +137,16 @@ export async function allocateLots(lotIdsIn: number[], user: AllocUser, opts: { 
     (await prisma.$queryRaw<{ lot_id: number }[]>(sql`SELECT DISTINCT lot_id FROM rm_lot_allocations WHERE active AND basis = 'MANUAL' AND lot_id IN (${Prisma.join(lotIds)})`)).map((r) => r.lot_id),
   );
   const lots = all.filter((l) => !manual.has(l.id));
-  const live = lots.filter((l) => l.decision !== 'REJECTED');
-  const rejected = lots.filter((l) => l.decision === 'REJECTED');
+  // A deleted lot (Puja 07-12-2026, entry delete approved) loses its AUTO rows like a rejected one.
+  const live = lots.filter((l) => l.decision !== 'REJECTED' && l.decision !== 'DELETED');
+  const rejected = lots.filter((l) => l.decision === 'REJECTED' || l.decision === 'DELETED');
 
   // (a) open bars per indent line: ordered − bars of other lots of the line already with the line's order.
   const lineIds = [...new Set(live.map((l) => l.indent_line_id).filter((x): x is number => !!x))];
   const lineOpenBars: Record<number, number> = {};
   if (lineIds.length) {
     const others = await prisma.$queryRaw<{ id: number; indent_line_id: number }[]>(sql`
-      SELECT id, indent_line_id FROM rm_receipt_lots WHERE indent_line_id IN (${Prisma.join(lineIds)}) AND decision <> 'REJECTED' AND id NOT IN (${Prisma.join(lotIds)})`);
+      SELECT id, indent_line_id FROM rm_receipt_lots WHERE indent_line_id IN (${Prisma.join(lineIds)}) AND decision NOT IN ('REJECTED', 'DELETED') AND id NOT IN (${Prisma.join(lotIds)})`);
     const shares = await lotShares(others.map((o) => o.id));
     const lineOrder = new Map(live.filter((l) => l.indent_line_id).map((l) => [l.indent_line_id!, { order: l.indent_order_id, ordered: l.line_ordered ?? 0 }]));
     for (const [id, v] of lineOrder) lineOpenBars[id] = v.ordered;

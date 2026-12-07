@@ -6,6 +6,7 @@ import { listStoreStockAction, saveStoreStockAction, setStoreStockActiveAction }
 import type { StoreStockList } from '@/modules/rm/server/storeStock';
 import { Badge, card, cellInput, td, th } from '@/modules/costing/ui/shared';
 import { KeywayBinPanel } from '@/modules/outsideJob/ui/KeywayBinPanel';
+import { EntryDeleteBanner, EntryDeleteCell, useEntryDeleteStates } from '@/modules/stores/ui/EntryDelete';
 
 const EMPTY = { section: '', lengthMm: '', qty: '', kind: 'OFFCUT', forPieceLengthMm: '', location: '', note: '', notToCut: '' };
 
@@ -25,6 +26,8 @@ export function StoreStockPage({ canEdit }: { canEdit: boolean }) {
     void listStoreStockAction().then((r) => (r.success ? setData(r.data) : setErr(r.error)));
   }, []);
   useEffect(load, [load]);
+  // Entry delete with Admin approval (Puja 07-12-2026): per-row state + Request delete / Delete (Admin).
+  const del = useEntryDeleteStates('STORE_STOCK', rows?.map((r) => r.id) ?? []);
 
   const save = async () => {
     setBusy(true);
@@ -79,6 +82,7 @@ export function StoreStockPage({ canEdit }: { canEdit: boolean }) {
           </div>
         </section>
       )}
+      <EntryDeleteBanner states={del.states} />
       {data && <TonnagePanel data={data} />}
       <KeywayBinPanel key={binKey} canEdit={canEdit} />
       <section className={`${card} overflow-x-auto p-0`}>
@@ -124,7 +128,7 @@ export function StoreStockPage({ canEdit }: { canEdit: boolean }) {
                   {r.reservedIndentNo && <div className="text-[11px] text-slate-700">last used: {r.reservedLabel ?? r.reservedIndentNo}</div>}
                 </td>
                 <td className={td}>
-                  {canEdit && (
+                  {canEdit && (del.states?.rows[r.id]?.state ?? 'ACTIVE') === 'ACTIVE' && (
                     <div className="flex gap-1">
                       <button
                         className="text-xs text-blue-800 hover:underline"
@@ -139,6 +143,7 @@ export function StoreStockPage({ canEdit }: { canEdit: boolean }) {
                       </button>
                     </div>
                   )}
+                  <EntryDeleteCell kind="STORE_STOCK" id={r.id} st={del.states?.rows[r.id]} ready={del.states?.ready ?? true} label={`${r.section} ${r.lengthMm} mm × ${r.qty}`} refresh={() => (load(), del.reload())} />
                 </td>
               </tr>
             ))}

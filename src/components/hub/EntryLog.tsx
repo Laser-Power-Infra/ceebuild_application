@@ -2,13 +2,15 @@
 
 import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { deleteTrialEntryAction, mapManualEntryAction } from '@/app/actions/dailyPlan';
+import { mapManualEntryAction } from '@/app/actions/dailyPlan';
+import { EntryDeleteBanner, EntryDeleteCell, useEntryDeleteStates } from '@/modules/stores/ui/EntryDelete';
 import { AddEntryDialog } from './AddEntryDialog';
 import { NO_LOG_FILTER, filterLog, type EntryLogFilter, type EntryLogRow } from '@/lib/ui/entryLog';
 
 // "Entries done and what the app mapped them to" (user 05-12-2026): one row per entry, filters in one row, "x of y
 // entries · pcs · kg", headers re-sort (default newest first). To-be-mapped rows: [Map now] (pick order → part / mark,
-// recorded in the audit trail). Admin: delete a trial entry (production only).
+// recorded in the audit trail). Production entries: Request delete (maker / head / Admin) → Admin approves; Admin's
+// direct delete is a soft delete with a reason (Puja 07-12-2026, src/lib/stores/entryDelete.ts).
 
 const fld = 'h-8 rounded border border-slate-300 bg-white px-1 text-xs';
 const COLS: { key: keyof EntryLogRow | 'act'; label: string }[] = [
@@ -23,6 +25,7 @@ export function EntryLog({ rows, admin, canMap = false, deletable = false }: { r
   const [f, setF] = useState<EntryLogFilter>(NO_LOG_FILTER);
   const [sort, setSort] = useState<{ key: keyof EntryLogRow; dir: 1 | -1 }>({ key: 'at', dir: -1 });
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const del = useEntryDeleteStates('PROD_ENTRY', deletable ? rows.map((r) => r.entryId).filter((x): x is number => !!x) : []);
   const opts = (k: keyof EntryLogRow) => [...new Set(rows.map((r) => r[k]).filter((x): x is string => typeof x === 'string' && !!x))].sort();
   const shown = useMemo(() => {
     const out = filterLog(rows, f);
@@ -56,6 +59,7 @@ export function EntryLog({ rows, admin, canMap = false, deletable = false }: { r
         {JSON.stringify(f) !== JSON.stringify(NO_LOG_FILTER) && <button className="text-xs text-blue-700 underline" onClick={() => setF(NO_LOG_FILTER)}>Clear</button>}
       </div>
       {msg && <p className={`text-xs ${msg.ok ? 'text-green-700' : 'text-rose-700'}`}>{msg.text}</p>}
+      {deletable && <EntryDeleteBanner states={del.states} />}
       <div className="max-h-[60vh] overflow-auto rounded border">
         <table className="w-full text-xs">
           <thead className="sticky top-0 bg-slate-50 text-left text-slate-600">
@@ -97,14 +101,9 @@ export function EntryLog({ rows, admin, canMap = false, deletable = false }: { r
                         </form>
                       </AddEntryDialog>
                     )}
-                    {admin && deletable && r.entryId && (
-                      <AddEntryDialog title={`Delete trial entry #${r.entryId}`} label="Delete" className="ml-1 rounded border border-rose-300 px-2 py-0.5 text-[11px] font-semibold text-rose-700">
-                        <form className="grid gap-2 text-sm" onSubmit={(e) => { e.preventDefault(); void act(deleteTrialEntryAction(r.entryId, new FormData(e.currentTarget).get('pcs')), 'Deleted.'); }}>
-                          <p className="text-xs">{new Date(r.at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} · {r.by} · {r.stage} · {r.pcs} pcs · card {r.cardNo ?? '–'} · {r.remark ?? ''}</p>
-                          <input name="pcs" required placeholder={`Type ${r.pcs} to confirm`} className="h-9 rounded border px-2" />
-                          <button className="h-9 rounded bg-rose-600 px-3 font-semibold text-white">Delete and reverse (cannot be undone – kept in the audit log)</button>
-                        </form>
-                      </AddEntryDialog>
+                    {/* Puja 07-12-2026: Request delete (maker / head / Admin) → Admin approves; Admin's direct delete is a soft delete with a reason. */}
+                    {deletable && r.entryId && (
+                      <EntryDeleteCell kind="PROD_ENTRY" id={r.entryId} st={del.states?.rows[r.entryId]} ready={del.states?.ready ?? true} label={`${r.stage} · ${r.pcs} pcs · card ${r.cardNo ?? '–'}`} refresh={() => (del.reload(), router.refresh())} />
                     )}
                   </td>
                 </tr>

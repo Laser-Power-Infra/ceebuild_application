@@ -4280,7 +4280,36 @@ model ApprovalRequest {
 
   @@index([status])
   @@index([orderId])
+  @@index([refTable, refId], map: "approval_requests_ref_idx")
   @@map("approval_requests")
+}
+
+// Entry-level delete with Admin approval (Puja 07-12-2026, migration 20261212090300_entry_delete_requests): the record of
+// an approved / Admin-direct soft delete of a stores entry (rm_store_stock, rm_receipt_lots) or a production entry
+// (production_entry). The entry row is kept; snapshot = its values before the delete. Read with raw SQL
+// (src/modules/stores/server/entryDelete.ts) so the app runs before the migration is applied.
+model EntryDelete {
+  id              Int       @id @default(autoincrement())
+  refTable        String    @map("ref_table")
+  refId           Int       @map("ref_id")
+  // STORE_STOCK | RM_LOT | PROD_ENTRY
+  kind            String
+  // approval_requests.id; null = Admin direct delete
+  requestId       Int?      @map("request_id")
+  details         String?
+  reason          String
+  requestedById   Int?      @map("requested_by_id")
+  requestedByName String?   @map("requested_by_name")
+  requestedAt     DateTime? @map("requested_at") @db.Timestamptz(6)
+  approvedById    Int?      @map("approved_by_id")
+  approvedByName  String?   @map("approved_by_name")
+  approvedRemark  String?   @map("approved_remark")
+  deletedAt       DateTime  @default(now()) @map("deleted_at") @db.Timestamptz(6)
+  snapshot        Json      @default("{}")
+
+  @@unique([refTable, refId], map: "entry_deletes_ref_uq")
+  @@index([requestId], map: "entry_deletes_request_idx")
+  @@map("entry_deletes")
 }
 
 // Mark-wise packing list + weight list per inspection lot / DI / dispatch (Puja 28-11-2026).

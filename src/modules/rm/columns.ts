@@ -6,7 +6,7 @@ export const INDENT_STATUSES = ['DRAFT', 'ISSUED', 'CANCELLED', 'LEGACY'] as con
 export type IndentStatus = (typeof INDENT_STATUSES)[number];
 /** Lot decision per size lot (Puja 28-11): set by the auto-mapping, Admin can override. DEBIT_NOTE = older entries. */
 // VENDOR_HOLD (Puja 06-12-2026): over-length / short lot waiting for the vendor's reply – kept by the re-mapping like an override.
-export const LOT_DECISIONS = ['PENDING', 'ACCEPTED', 'ACCEPTED_REPLANNED', 'REJECTED', 'DEBIT_NOTE', 'VENDOR_HOLD'] as const;
+export const LOT_DECISIONS = ['PENDING', 'ACCEPTED', 'ACCEPTED_REPLANNED', 'REJECTED', 'DEBIT_NOTE', 'VENDOR_HOLD', 'DELETED'] as const;
 export type LotDecision = (typeof LOT_DECISIONS)[number];
 /** Decisions an Admin can set by override. */
 export const OVERRIDE_DECISIONS = ['ACCEPTED', 'ACCEPTED_REPLANNED', 'REJECTED'] as const;
@@ -17,6 +17,8 @@ export const DECISION_LABELS: Record<LotDecision, string> = {
   REJECTED: 'Reject (whole lot)',
   DEBIT_NOTE: 'Accepted on debit note',
   VENDOR_HOLD: "On hold – vendor's reply",
+  // Puja 07-12-2026: entry delete approved – kept for the audit, 0 bars / kg.
+  DELETED: 'Deleted (approved)',
 };
 /** Share of a received lot per order (rm_lot_allocations; null order = Free stock). */
 export interface LotAllocShare {

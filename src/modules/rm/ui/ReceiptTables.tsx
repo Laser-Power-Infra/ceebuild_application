@@ -9,6 +9,7 @@ import { Badge, type Tone } from './parts';
 import { FilterTable, type FtCol, type FtToggle } from './FilterTable';
 import { DECISION_TONE } from './LotMappingPanel';
 import { AllocatedTo, ReallocateButton } from './LotAllocation';
+import { EntryDeleteCell, useEntryDeleteStates } from '@/modules/stores/ui/EntryDelete';
 
 const LEN_TONE: Record<string, Tone> = { OK: 'green', SHORT: 'red', OVER_TOL: 'amber' };
 const MATCH_TONE: Record<string, Tone> = { OK: 'green', SHORT: 'amber', EXCESS: 'red', NOT_ON_INDENT: 'slate' };
@@ -36,6 +37,8 @@ export function ReceiptLotsTable({
   onChanged?: () => void;
 }) {
   const rows: LotRow[] = receipts.flatMap((r) => r.lots.map((l) => ({ ...l, receipt: r })));
+  // Entry delete with Admin approval (Puja 07-12-2026): Request delete / Delete (Admin) per lot.
+  const del = useEntryDeleteStates('RM_LOT', rows.map((l) => l.id));
   const cols: FtCol<LotRow>[] = [
     { key: 'receiptNo', label: 'Receipt', value: (l) => l.receipt.receiptNo, filter: 'select' },
     { key: 'date', label: 'Date', value: (l) => l.receipt.receiptDate },
@@ -104,7 +107,7 @@ export function ReceiptLotsTable({
       render: (l) => (
         <span className="flex flex-col gap-1">
           <AllocatedTo allocations={l.allocations} />
-          {canRealloc && l.decision !== 'REJECTED' && <ReallocateButton lotId={l.id} label={`${l.receipt.receiptNo} · ${l.sectionLabel ?? l.sectionKey} ${l.measuredLengthMm} mm × ${l.nos}`} onDone={() => onChanged?.()} />}
+          {canRealloc && l.decision !== 'REJECTED' && l.decision !== 'DELETED' && <ReallocateButton lotId={l.id} label={`${l.receipt.receiptNo} · ${l.sectionLabel ?? l.sectionKey} ${l.measuredLengthMm} mm × ${l.nos}`} onDone={() => onChanged?.()} />}
         </span>
       ),
     },
@@ -125,12 +128,21 @@ export function ReceiptLotsTable({
         ),
     },
     {
+      key: 'entryDelete',
+      label: 'Delete',
+      value: (l) => del.states?.rows[l.id]?.note ?? null,
+      noExport: true,
+      render: (l) => (
+        <EntryDeleteCell kind="RM_LOT" id={l.id} st={del.states?.rows[l.id]} ready={del.states?.ready ?? true} label={`${l.receipt.receiptNo} · ${l.sectionLabel ?? l.sectionKey} ${l.measuredLengthMm} mm × ${l.nos}`} refresh={() => (del.reload(), onChanged?.())} />
+      ),
+    },
+    {
       key: 'edit',
       label: '',
       value: () => null,
       noExport: true,
       render: (l) =>
-        canDecide ? (
+        canDecide && l.decision !== 'DELETED' ? (
           <button type="button" aria-label="Change decision" className="rounded p-1 text-slate-400 hover:text-blue-700" onClick={() => onEdit(l)}>
             <Pencil className="h-3.5 w-3.5" />
           </button>

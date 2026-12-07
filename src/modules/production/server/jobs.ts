@@ -99,10 +99,13 @@ export async function generateProductionPlan(orderId: number, user: AuthUser, mo
     const sharedIds = (await prisma.$queryRaw<{ lot_id: number }[]>`SELECT lot_id FROM rm_lot_allocations WHERE active AND order_id = ${orderId}`.catch(() => [] as { lot_id: number }[])).map((r) => r.lot_id);
     // A lot still "pending mapping" only because the receipt's order cannot be planned (e.g. its BOM is a draft) but with
     // the length OK is usable for the shares of other orders.
+    // Puja 07-12-2026: lots waiting for delete approval are on hold – never planned / cut.
+    const delLots = await (await import('@/modules/stores/server/entryDelete')).pendingDeleteIds(prisma, 'RM_LOT');
     const lotWhere = {
       AND: [
         { OR: [{ receipt: { orderId } }, ...(sharedIds.length ? [{ id: { in: sharedIds } }] : [])] },
         { OR: [{ decision: { in: [...USABLE_DECISIONS] } }, { decision: 'PENDING', lengthStatus: 'OK' }] },
+        ...(delLots.length ? [{ id: { notIn: delLots } }] : []),
       ],
     };
     const usableAll = await tx.rmReceiptLot.findMany({ where: lotWhere, select: { id: true } });
