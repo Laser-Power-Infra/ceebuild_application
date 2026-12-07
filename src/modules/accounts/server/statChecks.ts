@@ -166,8 +166,12 @@ export async function importStatement(f: Form, user: AuthUser) {
   const buf = file ? Buffer.from(await file.arrayBuffer()) : Buffer.from(pasted!, 'utf8');
   const name = file?.name ?? 'pasted.csv';
   const { lines, errors } = /\.pdf$/i.test(name) ? await readStatementPdf(kind, name, buf) : parseUpload(kind, name, buf);
-  if (!lines.length) throw new UserError(`Nothing read. ${errors.slice(0, 3).join(' · ')}`);
+  // The file is kept even when nothing could be read, so a failed upload can be checked (and is logged).
   const fileKey = file ? await archiveFile(`accounts/statutory/${kind.toLowerCase()}`, cleanFileName(name), buf, file.type || 'application/octet-stream').catch(() => null) : null;
+  if (!lines.length) {
+    await logCreate('acc_stat_import_failed', 0, { kind, period, file: name, fileKey, errors: errors.slice(0, 5) }, user).catch(() => undefined);
+    throw new UserError(`Nothing read from ${name}. ${errors.slice(0, 3).join(' · ')}`);
+  }
   const now = new Date();
   const imp = await prisma.$transaction(async (tx) => {
     await tx.accStatImport.updateMany({ where: { kind, period, deletedAt: null }, data: { deletedAt: now } });

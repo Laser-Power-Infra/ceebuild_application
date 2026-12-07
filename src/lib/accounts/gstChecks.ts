@@ -139,7 +139,14 @@ export function parseImportRows(kind: ImportKind, rows: unknown[][]): { lines: I
   const map = HEADS[kind];
   const hi = rows.findIndex((r) => r.some((c) => map.partyId.test(String(c ?? ''))));
   if (hi < 0) return { lines: [], errors: [`No header row found (need a ${kind === 'AS26' ? 'TAN' : 'GSTIN'} column).`] };
-  const head = rows[hi].map((c) => String(c ?? '').trim());
+  // Portal Excel (GSTR-2B / GSTR-1): two header rows – "Invoice details" over "Invoice number / Invoice date …",
+  // "Tax Amount" over "Integrated / Central / State …". The sub-header row is joined to the header row.
+  const top = rows[hi].map((c) => String(c ?? '').trim());
+  const next = (rows[hi + 1] ?? []).map((c) => String(c ?? '').trim());
+  const pidCol = top.findIndex((c) => map.partyId.test(c));
+  const isSub = next.length > 0 && !normGstin(next[pidCol] ?? '').match(/^[0-9A-Z]{10,15}$/) && next.filter((c) => c && !/^[\d.,\-₹\s]+$/.test(c)).length >= 2;
+  const head = isSub ? top.map((h, i) => `${h} ${next[i] ?? ''}`.trim()).concat(next.slice(top.length)) : top;
+  const start = isSub ? hi + 2 : hi + 1;
   const col = (re: RegExp, not?: RegExp) => (re.source === '^$' ? -1 : head.findIndex((h) => re.test(h) && !(not && not.test(h))));
   const c = {
     partyId: col(map.partyId),
@@ -153,7 +160,7 @@ export function parseImportRows(kind: ImportKind, rows: unknown[][]): { lines: I
   };
   const taxCols = kind === 'AS26' ? [] : head.map((h, i) => (/integrated|central|state|ut tax|cess|igst|cgst|sgst/i.test(h) && !/\brate\b/i.test(h) ? i : -1)).filter((i) => i >= 0);
   const lines: ImportLine[] = [];
-  rows.slice(hi + 1).forEach((r, k) => {
+  rows.slice(start).forEach((r, k) => {
     const g = (i: number) => (i >= 0 ? r[i] : null);
     const pid = normGstin(String(g(c.partyId) ?? ''));
     if (!pid) return;
@@ -169,7 +176,7 @@ export function parseImportRows(kind: ImportKind, rows: unknown[][]): { lines: I
       taxable: toNum(g(c.taxable)),
       tax,
     };
-    if ((kind === 'GSTR2B' || kind === 'GSTR1') && !line.docNo) errors.push(`Row ${hi + k + 2}: invoice no. missing`);
+    if ((kind === 'GSTR2B' || kind === 'GSTR1') && !line.docNo) errors.push(`Row ${start + k + 1}: invoice no. missing`);
     else lines.push(line);
   });
   return { lines, errors: errors.slice(0, 20) };

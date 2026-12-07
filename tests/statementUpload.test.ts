@@ -55,3 +55,19 @@ test('AI cache: an answer rejected by keep is neither stored nor served', async 
   assert.equal(r.cached, false);
   assert.equal((await withAiCache(store, 'X', 'h', async () => ({ data: { rows: [] }, model: null }), keep)).cached, true);
 });
+
+test('GSTR-2B portal Excel: two header rows (Invoice details / Invoice number …) are joined', async () => {
+  const { parseImportRows } = await import('../src/lib/accounts/gstChecks');
+  const rows = [
+    ['Goods and Services Tax - GSTR 2B'],
+    ['GSTIN of supplier', 'Trade/Legal name', 'Invoice details', '', '', '', 'Place of supply', 'Taxable Value (₹)', 'Tax Amount', '', '', ''],
+    ['', '', 'Invoice number', 'Invoice type', 'Invoice Date', 'Invoice Value(₹)', '', '', 'Integrated Tax(₹)', 'Central Tax(₹)', 'State/UT Tax(₹)', 'Cess(₹)'],
+    ['19AAACA1234A1Z5', 'ABC STEEL', 'INV/101', 'Regular', '05/11/2026', '11800', 'West Bengal', '10000', '0', '900', '900', '0'],
+  ];
+  const r = parseImportRows('GSTR2B', rows);
+  assert.equal(r.lines.length, 1);
+  assert.equal(r.lines[0].docNo, 'INV/101');
+  assert.equal(r.lines[0].amount, 11800);
+  assert.equal(r.lines[0].taxable, 10000);
+  assert.equal(r.lines[0].tax, 1800);
+});

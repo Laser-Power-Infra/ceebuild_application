@@ -96,7 +96,7 @@ Using the attached enquiry documents and drawings (bill of materials tables, par
 - A plate part (yoke plate, gusset, base plate, cleat plate) shown only as a sketch: section = "PL <width>x<thickness>" of the rectangular blank it is cut from (overall size of the shape incl. the edge around the holes, e.g. holes 330 c/c dia 21.5 -> width ~ 385), lengthMm = the other blank side. Never give a plate as thickness only ("PL 16").
 - drawingRef = drawing no. used; note = a short open point (e.g. drawing shows 3 per pole, enquiry 4). Never guess numbers: null when not shown.`;
   const hash = sha256([prompt, ...files.map((f) => sha256(f.data))].join('|'));
-  const ai = await withAiCache(store, PURPOSE, hash, () => geminiJson<AttachBomAnswer>({ files, prompt, schema: ATTACH_BOM_SCHEMA, maxOutputTokens: 16384, purpose: 'costing_bom_extract', refTable: 'docker-party-name', refId: docketId }), (d) => (d?.items?.length ?? 0) > 0);
+  const ai = await withAiCache(store, PURPOSE, hash, () => geminiJson<AttachBomAnswer>({ files, prompt, schema: ATTACH_BOM_SCHEMA, maxOutputTokens: 16384, purpose: 'costing_bom_extract', refTable: 'docker-party-name', refId: docketId, cacheIf: (d) => ((d as AttachBomAnswer)?.items?.length ?? 0) > 0 }), (d) => (d?.items?.length ?? 0) > 0);
 
   const lines: AttachBomLineResult[] = [];
   const made: number[] = [];

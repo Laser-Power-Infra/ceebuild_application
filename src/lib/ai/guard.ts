@@ -263,7 +263,8 @@ export function createAiGuard(deps: AiGuardDeps) {
     const hours = meta.cacheHours ?? s.cacheHours;
     if (cacheKey && hours > 0) {
       const hit = await deps.cacheGet(meta.purpose, cacheKey, now);
-      if (hit) {
+      // A stored answer the caller would not cache now (e.g. an empty read kept before cacheIf existed) is not served.
+      if (hit && (!meta.cacheIf || meta.cacheIf(hit.value))) {
         await deps.logCall(row({ status: 'CACHED' }));
         return hit.value as T;
       }

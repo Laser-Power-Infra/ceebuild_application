@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### GST / TDS uploads: portal Excel read, empty AI reads not cached, failed uploads kept (07-12-2026)
+- What: (1) GSTR-2B / GSTR-1 portal Excel has two header rows ("Invoice details" over "Invoice number / Invoice date", "Tax Amount" over IGST / CGST / SGST / cess) – they are joined, so the invoices are read (before: every row dropped as "invoice no. missing", nothing saved). (2) An empty AI read of a PDF is no longer kept in the AI guard cache (24 h) – the next upload reads again; stored empty answers are not served. (3) The uploaded file is archived and logged (edit_logs acc_stat_import_failed) even when nothing could be read.
+- Note: portal GSTR-2B / GSTR-1 PDFs are summaries without invoice rows – upload the Excel / JSON for those.
+
 ### BOM from attachments: steel parts never left as unpriced bought-outs (07-12-2026, CEE-000545)
 - What: a line that is a steel part (clamp, cleat, bracket, cross arm, channel, angle, plate, stiffener, eye bolt, hook) is always a structure BOM. When the attachments do not detail it (CEE-000545 "Stay clamps for Stay Set (4 stay per pole)"), the standard piece from the Approved Drawing Library is used (e.g. stay clamp-A FT 50x8 x 436, 2 per clamp) x the count in the line ("4 stay per pole"), with a "confirm the size with the client" note – instead of a bought-out line with no rate ("no bought-out rate for STAY CLAMP …").
 

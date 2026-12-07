@@ -51,7 +51,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * One JSON answer from Gemini for the given files + prompt, shaped by `schema` (OpenAPI subset).
  * Retries twice on 429 / 5xx. Errors become UserErrors with a readable reason.
  */
-type GeminiOpts = { files: GeminiFile[]; prompt: string; schema: object; timeoutMs?: number; maxOutputTokens?: number; /** Reasoning tokens (billed as output). 0 = off (default): extraction needs none. */ thinkingBudget?: number; /** Model override, e.g. getGeminiLiteModel() for short text-only answers. */ model?: string; /** AI guard purpose (allow-list in ai_guard_settings). */ purpose?: string; refTable?: string; refId?: number };
+type GeminiOpts = { files: GeminiFile[]; prompt: string; schema: object; timeoutMs?: number; maxOutputTokens?: number; /** Reasoning tokens (billed as output). 0 = off (default): extraction needs none. */ thinkingBudget?: number; /** Model override, e.g. getGeminiLiteModel() for short text-only answers. */ model?: string; /** AI guard purpose (allow-list in ai_guard_settings). */ purpose?: string; refTable?: string; refId?: number; /** Keep the answer in the guard cache only when true (e.g. not an empty read). */ cacheIf?: (result: unknown) => boolean };
 
 /** Token usage of a generateContent answer (usageMetadata), for the AI guard ledger. */
 export function geminiUsage(text: string, model?: string | null): AiUsage | null {
@@ -74,7 +74,7 @@ export async function geminiJson<T>(opts: GeminiOpts): Promise<{ data: T; model:
   if (!via) throw new UserError('PO reading is not set up: set GEMINI_API_KEY, or N8N_WEBHOOK_URL + N8N_WEBHOOK_KEY (Gemini through n8n).');
   const model = opts.model || getGeminiModel();
   const cacheKey = aiCacheKey('gemini', model, opts.prompt, opts.schema, opts.files.map((f) => [f.mimeType, f.data]), opts.thinkingBudget ?? 0, opts.maxOutputTokens ?? 65536);
-  return guardedAiCall({ purpose: opts.purpose ?? 'gemini_other', provider: via === 'n8n' ? 'gemini-n8n' : 'gemini', model, cacheKey, refTable: opts.refTable ?? null, refId: opts.refId ?? null }, (ctx) => geminiJsonCall<T>(opts, model, via, ctx));
+  return guardedAiCall({ purpose: opts.purpose ?? 'gemini_other', provider: via === 'n8n' ? 'gemini-n8n' : 'gemini', model, cacheKey, refTable: opts.refTable ?? null, refId: opts.refId ?? null, ...(opts.cacheIf ? { cacheIf: (r: unknown) => opts.cacheIf!((r as { data?: unknown })?.data ?? r) } : {}) }, (ctx) => geminiJsonCall<T>(opts, model, via, ctx));
 }
 
 async function geminiJsonCall<T>(opts: GeminiOpts, model: string, via: 'key' | 'n8n', ctx: AiCallContext): Promise<{ data: T; model: string }> {
