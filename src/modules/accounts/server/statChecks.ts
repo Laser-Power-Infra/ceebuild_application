@@ -128,9 +128,16 @@ const PDF_SCHEMA = {
         required: ['partyId'],
       },
     },
+    summary: {
+      type: 'object',
+      nullable: true,
+      description: 'Only for a SUMMARY return without invoice rows (portal GSTR-1 / GSTR-2B PDF): totals of the B2B section and the credit / debit notes.',
+      properties: { b2bRecords: { type: 'integer', nullable: true }, b2bValue: { type: 'number', nullable: true }, b2bTax: { type: 'number', nullable: true }, notesValue: { type: 'number', nullable: true }, notesTax: { type: 'number', nullable: true } },
+    },
   },
   required: ['rows'],
 };
+type PdfSummary = { b2bRecords?: number | null; b2bValue?: number | null; b2bTax?: number | null; notesValue?: number | null; notesTax?: number | null };
 
 /**
  * PDF statement (portal download): read once by the AI (cached per file hash in acc_ai_cache, never read twice)
@@ -138,17 +145,24 @@ const PDF_SCHEMA = {
  */
 export async function readStatementPdf(kind: ImportKind, name: string, buf: Buffer): Promise<{ lines: ImportLine[]; errors: string[] }> {
   const hash = createHash('sha256').update(kind).update(buf).digest('hex');
-  const r = await accountsAiJson<{ rows: Partial<ImportLine>[] }>({
+  const r = await accountsAiJson<{ rows: Partial<ImportLine>[]; summary?: PdfSummary | null }>({
     // v2: v1 also cached empty reads, so a failed PDF was never read again.
-    purpose: 'stat_pdf_read_v2',
+    purpose: 'stat_pdf_read_v3',
     guardPurpose: 'stat_pdf_read',
     hash,
     files: [{ mimeType: 'application/pdf', data: buf, name }],
-    prompt: `This PDF is an Indian ${IMPORT_KIND_LABEL[kind]} statement downloaded from the portal. ${PDF_WHAT[kind]} Read every page and every table. partyId is the GSTIN / TAN / PAN printed for the party; when it is printed once as a heading above several lines (e.g. the deductor in 26AS), repeat it on each of those lines. Copy the values exactly as printed; skip totals, sub-totals and summary rows; do not invent values – leave a field null when it is not printed. Amounts as plain numbers (no commas / Rs). Dates as yyyy-mm-dd.`,
+    prompt: `This PDF is an Indian ${IMPORT_KIND_LABEL[kind]} statement downloaded from the portal. ${PDF_WHAT[kind]} Read every page and every table. partyId is the GSTIN / TAN / PAN printed for the party; when it is printed once as a heading above several lines (e.g. the deductor in 26AS), repeat it on each of those lines. Copy the values exactly as printed; skip totals, sub-totals and summary rows; do not invent values – leave a field null when it is not printed. Amounts as plain numbers (no commas / Rs). Dates as yyyy-mm-dd. If the PDF is a SUMMARY return (section totals only, no invoice-wise rows), give rows = [] and fill summary: b2bRecords / b2bValue (taxable value) / b2bTax (IGST + CGST + SGST + cess) of the B2B section (4A for GSTR-1, B2B ITC for GSTR-2B), notesValue / notesTax of the registered credit / debit notes (net, negative for credit).`,
     schema: PDF_SCHEMA,
     maxOutputTokens: 65536,
-    keep: (d) => (d?.rows?.length ?? 0) > 0,
+    keep: (d) => (d?.rows?.length ?? 0) > 0 || !!d?.summary?.b2bValue,
   });
+  const sm = r.data.summary;
+  // Summary return (portal GSTR-1 / GSTR-2B PDF): saved as total lines (party SUMMARY), compared on totals only.
+  if (!(r.data.rows ?? []).length && (kind === 'GSTR1' || kind === 'GSTR2B') && sm?.b2bValue) {
+    const lines: ImportLine[] = [{ partyId: 'SUMMARY', partyName: 'Summary return – B2B total', docNo: `${sm.b2bRecords ?? '?'} invoice(s)`, docDate: null, section: 'SUMMARY_B2B', amount: null, taxable: sm.b2bValue, tax: sm.b2bTax ?? null }];
+    if (sm.notesValue) lines.push({ partyId: 'SUMMARY', partyName: 'Summary return – credit / debit notes (net)', docNo: 'notes', docDate: null, section: 'SUMMARY_NOTES', amount: null, taxable: sm.notesValue, tax: sm.notesTax ?? null });
+    return { lines, errors: ['Summary return (no invoice-wise rows): totals saved and compared with Tally on totals only. For the invoice-wise check upload the Excel / JSON download.'] };
+  }
   return pdfRowsToLines(kind, r.data.rows ?? [], pdfLooksEncrypted(buf));
 }
 
@@ -287,8 +301,20 @@ export async function statChecksView(opts: { month?: string | null; fy?: string 
     b.taxable += dec(x.taxableValue) ?? 0;
     salesBooks.set(k, b);
   }
-  const gstr1Lines: ImportLine[] = gstr1Imp.flatMap((i) => i.lines.map((l) => ({ partyId: l.partyId, partyName: l.partyName, docNo: l.docNo, docDate: ymd(l.docDate), section: l.section, amount: dec(l.amount), taxable: dec(l.taxable), tax: dec(l.tax) })));
-  const s1 = gstr1Imp.length ? purchasesVs2B([...salesBooks.values()], gstr1Lines, gstTol) : [];
+  const gstr1All: ImportLine[] = gstr1Imp.flatMap((i) => i.lines.map((l) => ({ partyId: l.partyId, partyName: l.partyName, docNo: l.docNo, docDate: ymd(l.docDate), section: l.section, amount: dec(l.amount), taxable: dec(l.taxable), tax: dec(l.tax) })));
+  const gstr1Lines = gstr1All.filter((l) => l.partyId !== 'SUMMARY');
+  const g1Sum = gstr1All.filter((l) => l.partyId === 'SUMMARY');
+  const s1 = gstr1Lines.length ? purchasesVs2B([...salesBooks.values()], gstr1Lines, gstTol) : [];
+  // Summary GSTR-1 (portal PDF): filed B2B total vs Tally B2B sales total of the month.
+  const gstr1Summary = g1Sum.length
+    ? (() => {
+        const b2b = g1Sum.find((l) => l.section === 'SUMMARY_B2B');
+        const books = [...salesBooks.values()].filter((b) => b.gstin);
+        const filed = b2b?.taxable ?? 0;
+        const booksTaxable = Math.round(books.reduce((t, b) => t + b.taxable, 0) * 100) / 100;
+        return { filedInvoices: b2b?.docNo ?? null, filedTaxable: filed, filedTax: b2b?.tax ?? null, booksInvoices: books.length, booksTaxable, diff: Math.round((filed - booksTaxable) * 100) / 100, notes: g1Sum.find((l) => l.section === 'SUMMARY_NOTES')?.taxable ?? null };
+      })()
+    : null;
 
   // TDS return filed (FY) vs TDS due on the Tally bills (parties with a section).
   const retLines = tdsRetImp.flatMap((i) => i.lines.map((l) => ({ partyId: l.partyId, party: l.partyName, amount: dec(l.tax) ?? 0 })));
@@ -300,6 +326,7 @@ export async function statChecksView(opts: { month?: string | null; fy?: string 
     gstTol,
     gstr1Loaded: gstr1Imp.length > 0,
     salesGstr1: s1.map((r) => ({ ...r, label: GSTR1_LABEL[r.status] })),
+    gstr1Summary,
     tdsReturnLoaded: tdsRetImp.length > 0,
     tdsReturn: tdsRet.map((r) => ({ ...r, label: TDS_RETURN_LABEL[r.status] })),
     tdsTol,
