@@ -15,6 +15,7 @@ import { INDEX_FAMILIES, LOT_SLAB_LABEL, type LotSlab } from '@/lib/costing/rmRa
 import type { PurchaseItemRow, RateListRow } from '../server/master';
 import type { RmItemStatus } from '../server/rmEnquiry';
 import { Badge, card, inr, td, th } from './shared';
+import { LastPurchasePanel } from './LastPurchasePanel';
 
 const CATS = ['CHANNEL', 'ANGLE', 'FLAT', 'ROD', 'OTHER'];
 const today = () => new Date().toISOString().slice(0, 10);
@@ -378,6 +379,8 @@ export function CostingMasterPage({ role, onlyIds = null, backHref = null }: { r
           </table>
         </section>
       </div>
+
+      {!onlyIds && <LastPurchasePanel isAdmin={isAdmin} onSaved={() => void load()} />}
 
       <div className="flex items-center justify-between">
         <h2 className="text-sm font-semibold">Rates</h2>

@@ -6,6 +6,11 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 - What: the item BOM & costing page now lists "Reference documents" – the file the BOM was made from plus every enquiry document on the docket (mail PDF, drawings), each opening in a new tab.
 - Test: open /costing/<itemId> of any CEE-000545 item → links to the 3 enquiry PDFs under the drawing line.
 
+### Bought-out rate from the last purchase (Puja 07-12-2026, CEE-000545 danger board)
+- What: Admin › Costing Master has a new panel "Bought-out rate from the last purchase": type the item name (e.g. danger) → the latest Tally purchase vouchers (tl_purchase) and Tally purchase orders (tl_po_lines) with that name, newest first (date, voucher, supplier, item, qty, rate or amount / qty). "Use" (Admin) saves the rate as the BOUGHT_OUT rate (Rs/no, from today) of the name typed in "Save as bought-out item", rate type ACTUAL (purchase) / PO, supplier and the voucher in the source; a line not per no. / set cannot be used (type the rate yourself). Normal Costing Master audit (edit_logs).
+- Files: src/lib/costing/lastPurchase.ts, src/modules/costing/server/lastPurchase.ts, src/modules/costing/ui/LastPurchasePanel.tsx, actions lastPurchasesAction / applyLastPurchaseAction.
+- Test: tests/lastPurchase.test.ts. Live: search "danger" on the Costing Master; Tally purchases must be loaded.
+
 ### Default VA 25 % for items not quoted per kg / MT (Puja 07-12-2026)
 - What: an item quoted per set / pc / no. / m / sqm takes the new Costing Master value VA_PCT_NON_KG ("Default VA % – items quoted per set / pc / no. / m", 25 %) as its default VA; kg / MT quotes keep VA_PCT (12 %). No VA_PCT_NON_KG row = VA_PCT as before. The VA approval band (below the default needs an Admin reason) follows the same default; the minimum VA and the rule-39 floor are unchanged. Docket VA overrides still win.
 - Screens: Admin › Costing Master (Finance and VA: new row), item / docket costing.
