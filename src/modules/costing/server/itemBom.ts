@@ -92,6 +92,7 @@ export interface ItemBomInfo {
   drawingRef: string | null;
   matchLevel: string | null;
   fileName: string | null;
+  s3Key: string | null;
   structureType: string | null;
   fabType: string;
   galvanised: boolean;
@@ -150,6 +151,29 @@ export function itemInfo(item: Awaited<ReturnType<typeof loadItem>>['item']): It
   };
 }
 
+export interface RefDoc { name: string; href: string; from: 'BOM' | 'ENQUIRY' }
+
+/** Reference documents of an item BOM: the file it was made from + every enquiry document on the docket (opened via /api/attachments). */
+export function refDocs(bomFile: { fileName: string | null; s3Key: string | null } | null, docketAttachments: string | null | undefined): RefDoc[] {
+  const href = (k: string) => (/^https?:\/\//.test(k) ? k : `/api/attachments/${encodeURIComponent(k)}`);
+  const nameOf = (k: string) => {
+    const base = decodeURIComponent(k.split('/').pop() ?? k);
+    const parts = base.split('_');
+    return parts.length > 2 ? parts.slice(2).join('_') : base;
+  };
+  let keys: string[] = [];
+  const raw = String(docketAttachments ?? '').trim();
+  try {
+    keys = raw.startsWith('[') ? (JSON.parse(raw) as unknown[]).map(String) : raw.split(',');
+  } catch {
+    keys = [raw];
+  }
+  const out: RefDoc[] = [];
+  if (bomFile?.s3Key) out.push({ name: bomFile.fileName || nameOf(bomFile.s3Key), href: href(bomFile.s3Key), from: 'BOM' });
+  for (const k of keys.map((x) => x.trim()).filter(Boolean)) if (k !== bomFile?.s3Key) out.push({ name: nameOf(k), href: href(k), from: 'ENQUIRY' });
+  return out;
+}
+
 export function docketInfo(d: Awaited<ReturnType<typeof loadItem>>['docket']): DocketInfo | null {
   return d ? { id: d.id, docketNo: d.docketNoQtnNo, partyName: d.partyName, utility: d.utility, state: d.state, deliveryLocation: d.deliveryLocation, deliveryState: d.deliveryState, type: d.type } : null;
 }
@@ -167,6 +191,7 @@ export async function currentBom(itemId: number): Promise<ItemBomInfo | null> {
     drawingRef: bom.drawingRef,
     matchLevel: bom.matchLevel,
     fileName: bom.fileName,
+    s3Key: bom.s3Key,
     structureType: bom.structureType,
     fabType: bom.fabType,
     galvanised: bom.galvanised,

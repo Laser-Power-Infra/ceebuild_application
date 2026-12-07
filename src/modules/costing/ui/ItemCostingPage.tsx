@@ -30,7 +30,7 @@ import {
 import { CATEGORIES, CATEGORY_LABELS, DISCOUNT_LABELS, DISCOUNT_MODES, SCOPES, SCOPE_LABELS, type Category, type Scope } from '@/lib/costing/calc';
 import { FAB_CATS, FAB_CAT_BY_CODE, fabCatLabel } from '@/lib/costing/fab';
 import { MATCH_LABELS, type BomLineDraft, type MatchLevel } from '@/lib/costing/drawings';
-import type { BomGroupRow, BomLineRow, DocketInfo, DrawingSuggestion, ItemBomInfo, ItemInfo } from '../server/itemBom';
+import type { BomGroupRow, BomLineRow, DocketInfo, DrawingSuggestion, ItemBomInfo, ItemInfo, RefDoc } from '../server/itemBom';
 import type { MixedGroup } from '@/lib/costing/mixedBom';
 import type { DrawingRow } from '../server/drawings';
 import type { CostingPreview, SavedCosting } from '../server/compute';
@@ -42,7 +42,7 @@ import { FabGeometryButtons } from '@/modules/fabdrawings/ui/FabGeometry';
 import { DrawingCapturePanel } from '@/modules/drawingCapture/ui/DrawingCapturePanel';
 import { bomWtPerSet, isStructureItem, QUOTED_WITHOUT_BOM } from '@/lib/offerBom';
 
-type Data = { item: ItemInfo; docket: DocketInfo | null; bom: ItemBomInfo | null; suggestions: DrawingSuggestion[]; costings: SavedCosting[] };
+type Data = { item: ItemInfo; docket: DocketInfo | null; bom: ItemBomInfo | null; suggestions: DrawingSuggestion[]; costings: SavedCosting[]; refDocs?: RefDoc[] };
 
 const SOURCE_LABELS: Record<string, string> = { ENQUIRY_DRAWING: 'Drawing received with the enquiry', APPROVED_DRAWING: 'Our approved drawing', MANUAL: 'Entered manually' };
 const levelTone = (l: string | null) => (l === 'UTILITY_ITEM' ? 'green' : l === 'STATE_ITEM' ? 'blue' : 'amber');
@@ -384,6 +384,20 @@ function BomCard({ data, bom, canEdit, role, reload, onError, onNew }: { data: D
             )}
             {bom.drawing?.status === 'SUPERSEDED' && <span className="ml-1 font-semibold text-rose-800">(drawing since superseded)</span>} · Structure type: <b>{bom.structureType ?? '–'}</b> · {counts.costed} structure/bought-out, {counts.nb} nuts &amp; bolts, {counts.excluded} excluded
           </p>
+          {(data.refDocs?.length ?? 0) > 0 && (
+            <p className="text-xs text-slate-700">
+              Reference documents:{' '}
+              {data.refDocs!.map((d, i) => (
+                <span key={d.href}>
+                  {i > 0 && ' · '}
+                  <a href={d.href} target="_blank" rel="noreferrer" className="text-blue-800 underline" title={d.from === 'BOM' ? 'File this BOM was made from' : 'Enquiry document (docket attachment)'}>
+                    {d.name}
+                  </a>
+                  {d.from === 'BOM' && <span className="text-slate-500"> (BOM)</span>}
+                </span>
+              ))}
+            </p>
+          )}
           {bom.extractNote && <p className="rounded bg-blue-50 px-2 py-1 text-xs text-blue-900">{bom.extractNote}</p>}
         </div>
         <div className="flex flex-wrap items-start gap-2">
