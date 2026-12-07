@@ -31,6 +31,7 @@ import {
   currentBom,
   deleteBomLine,
   docketInfo,
+  refDocs,
   itemInfo,
   loadItem,
   reopenItemBom,
@@ -149,6 +150,7 @@ export async function itemCostingAction(itemId: unknown) {
       bom,
       suggestions: await suggestDrawings(structureType, d),
       costings: await listCostings(id),
+      refDocs: refDocs(bom, docket?.attachments),
     };
   });
 }
