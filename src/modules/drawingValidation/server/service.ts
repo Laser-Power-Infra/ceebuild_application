@@ -1,6 +1,7 @@
 import { isAdminRole } from '@/lib/auth/session';
 import 'server-only';
 import { featureOps, type PartFeature } from '@/lib/drawingmap/partLayout';
+import { stageInfoFor, withStageInfo } from '@/modules/production/server/markRoutes';
 import { Prisma } from '@prisma/client';
 import { PDFDocument } from 'pdf-lib';
 import { prisma } from '@/lib/prisma';
@@ -669,6 +670,8 @@ async function markPartModel(orderId: number, mark: string, c: MarkContext, data
   model.toConfirm = model.toConfirm.filter((t) => !(data.holes && /hole/i.test(t)) && !(data.bends && /bend/i.test(t)));
   model.holes = data.holes;
   model.bends = data.bends;
+  // Process stages on the sheet (Puja 07-12-2026): the mark's route + kerf.
+  withStageInfo(model, await stageInfoFor(orderId), mark, line.mark);
   return { model, parentNo };
 }
 
@@ -1003,6 +1006,8 @@ export async function generatedPartPagePdf(fileId: number, pageNo: number | null
   }
   if (f.status !== 'CURRENT') model.ref = { ...model.ref, status: 'SUPERSEDED' };
   if (opts.outside) model.ctx = { ...model.ctx, client: null, projectRef: null };
+  // Stored before the process stages (Puja 07-12-2026): the mark's route / kerf at render time (stored meta unchanged).
+  if (model.route == null || model.kerfMm == null) withStageInfo(model, await stageInfoFor(f.orderId), mark, pageMark, model.mark);
   const bytes = await renderGeneratedDrawingPdf(model);
   const vs = (await validationsFor(f.orderId, [ref])).filter((x) => x.unitKind === 'PART');
   const v = vs.find((x) => norm(x.markNo) === mark) ?? vs.find((x) => norm(x.markNo) === pageMark);

@@ -18,6 +18,7 @@ import type { CaptureList, CaptureView, GeneratedDrawingView } from '../types';
 import { cachedReading, sha256, storeReading } from '@/modules/bomCheck/server/extract';
 import { requestBomCheck } from '@/modules/bomCheck/server/trigger';
 import { orderClientLabel } from '@/lib/orders/clientRef';
+import { stageInfoFor, withStageInfo } from '@/modules/production/server/markRoutes';
 
 // Drawing / GTP -> BOM auto-capture and auto production drawings (Puja 28-11-2026, messages 10-11).
 // Flow: upload (linked under PO documents) -> AI capture (Gemini; or dimensions entered by hand when
@@ -426,6 +427,9 @@ export async function generateDrawings(id: number, user: AuthUser) {
   const rev = prev.length ? Math.max(...prev.map((p) => p.rev)) + 1 : 0;
   const status = 'DRAFT';
   const parts: PartDrawingModel[] = buildPartModels(bom, base, (mark) => ({ drawingNo: partDrawingNo(base, mark), rev, status }), ctx).filter((p) => !frozen.has(p.mark.toUpperCase()));
+  // Process stages on each part sheet (Puja 07-12-2026): the mark's route (edited > card > register) + kerf.
+  const stageInfo = await stageInfoFor(orderId);
+  for (const p of parts) withStageInfo(p, stageInfo, p.mark);
   const dims = Object.fromEntries(Object.entries((r.params as unknown as DtrParams) ?? {}).map(([k, v]) => [k, v?.value ?? null]));
   const assy: AssemblyDrawingModel = buildAssemblyModel(bom, base, { drawingNo: assemblyDrawingNo(base), rev, status }, ctx, { title: cap.header.title.value || (r.template === 'DTR_FENCING' ? 'DTR fencing – 1 set' : 'Item'), dims });
   await prisma.$transaction(async (tx) => {
@@ -539,6 +543,8 @@ export async function generatedDrawingPdf(id: number) {
   const model = d.data as unknown as PartDrawingModel | AssemblyDrawingModel;
   // The stored status is shown on the sheet (SUPERSEDED / DRAFT / VALIDATED / RELEASED).
   model.ref = { ...model.ref, status: d.status };
+  // Stored before the process stages: the mark's route / kerf at render time (the stored record is not changed).
+  if (model.kind === 'PART' && (model.route == null || model.kerfMm == null)) withStageInfo(model, await stageInfoFor(d.orderId), d.markNo, model.mark);
   const bytes = await renderGeneratedDrawingPdf(model);
   return { bytes, fileName: `${d.drawingNo.replace(/[^A-Za-z0-9-]+/g, '_')}_Rev${d.rev}.pdf` };
 }

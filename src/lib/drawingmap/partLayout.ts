@@ -61,6 +61,8 @@ export function partPageLayout(page: { w: number; h: number } = PART_PAGE): Part
 export const VIEW_PAD = { left: 26, right: 12, top: 24, bottom: 8 };
 /** Column on the right of the view for the enlarged cross-section. */
 export const SECTION_COL = 64;
+/** Right column of a part drawing with the process-stages table (enlarged section on top, stages below). */
+export const STAGE_COL = 112;
 /** Height above each face strip for its hole chain (two label rows). */
 export const DIM_ABOVE = 15;
 /** Height below the last strip for the overall length. */
@@ -79,6 +81,8 @@ export interface FitInput {
   faces: { label: string; depthMm: number | null }[];
   /** Reserve the right column for the cross-section. */
   section: boolean;
+  /** Width of that right column (mm), default SECTION_COL; the part drawing widens it (STAGE_COL) for the process-stages table under the section. */
+  sideColMm?: number;
 }
 
 export interface FitStrip {
@@ -110,10 +114,10 @@ export function fitPartView(view: Box, input: FitInput): PartFit {
   const zone: Box = {
     x: view.x + VIEW_PAD.left,
     y: view.y + VIEW_PAD.bottom,
-    w: view.w - VIEW_PAD.left - VIEW_PAD.right - (input.section ? SECTION_COL : 0),
+    w: view.w - VIEW_PAD.left - VIEW_PAD.right - (input.section ? (input.sideColMm ?? SECTION_COL) : 0),
     h: view.h - VIEW_PAD.top - VIEW_PAD.bottom,
   };
-  const sectionBox: Box | null = input.section ? { x: zone.x + zone.w + 6, y: zone.y, w: SECTION_COL - 6, h: zone.h } : null;
+  const sectionBox: Box | null = input.section ? { x: zone.x + zone.w + 6, y: zone.y, w: (input.sideColMm ?? SECTION_COL) - 6, h: zone.h } : null;
   const faces = input.faces.length ? input.faces : [{ label: '', depthMm: null }];
   const depthKnown = faces.every((f) => !!f.depthMm && f.depthMm > 0);
   const depths = faces.map((f) => (f.depthMm && f.depthMm > 0 ? f.depthMm : DEFAULT_DEPTH));

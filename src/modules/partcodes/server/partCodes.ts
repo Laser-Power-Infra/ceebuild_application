@@ -1,5 +1,6 @@
 import 'server-only';
 import { PDFDocument } from 'pdf-lib';
+import { planKerfMm } from '@/modules/production/server/markRoutes';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
@@ -411,6 +412,8 @@ export async function generateCodeDrawing(id: number, user: AuthUser | null) {
     assemblyDrawingNo: 'per mark / item (see each PO)',
     // The one dimensioned view of the code (Puja 05-12-2026: one part no. = one drawing, ~70 % of the page).
     partCode: code.code,
+    // Process stages (Puja 07-12-2026): marks of several orders may have different routes – stages from the geometry.
+    kerfMm: await planKerfMm(),
     ...(code.geometryKey.endsWith('|CUT_ONLY') ? { holes: [], bends: [] } : codeGeometry(feats)),
   };
   const out = await PDFDocument.load(await renderGeneratedDrawingPdf(model));

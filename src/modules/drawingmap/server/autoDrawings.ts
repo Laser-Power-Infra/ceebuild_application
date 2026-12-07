@@ -17,6 +17,7 @@ import { approvalRefText } from '@/lib/drawingmap/approvedRef';
 import { featureOperations, type DrawingData } from '@/lib/drawingValidation/data';
 import { markFeatures, markGeometry } from '@/modules/drawingValidation/server/service';
 import { featureOps, type PartFeature } from '@/lib/drawingmap/partLayout';
+import { stageInfoFor, withStageInfo } from '@/modules/production/server/markRoutes';
 
 // Missing drawings (Minmoy 30-11-2026): "if the drawing is not present, generate it, store it and give
 // the link". Only OUR production (part) drawings are generated: one page per BOM mark (section, cut
@@ -113,6 +114,7 @@ export async function generateMissingPartDrawings(orderId: number, user: AuthUse
     return new Map<string, DrawingData>();
   });
   const featuresByMark: Map<string, PartFeature[]> = await markFeatures(orderId).catch(() => new Map());
+  const stageInfo = await stageInfoFor(orderId);
   const out = await PDFDocument.create();
   // Page -> mark (drawing validation stamps each page by its mark's validation, spec section 2); page -> model, so
   // the page is re-drawn with the current part-drawing layout when opened (one part per page, ~70 % view).
@@ -135,6 +137,8 @@ export async function generateMissingPartDrawings(orderId: number, user: AuthUse
       model.operations = [...model.operations, ...featureOperations(geo)];
       model.toConfirm = model.toConfirm.filter((t) => !(geo.holes && /hole/i.test(t)) && !(geo.bends && /bend/i.test(t)));
     }
+    // Process stages on the sheet (Puja 07-12-2026): the mark's route + kerf, stored with the page model.
+    withStageInfo(model, stageInfo, l.mark, ...l.marks);
     const one = await PDFDocument.load(await renderGeneratedDrawingPdf(model));
     for (const p of await out.copyPages(one, one.getPageIndices())) {
       out.addPage(p);

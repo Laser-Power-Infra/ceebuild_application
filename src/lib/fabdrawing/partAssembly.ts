@@ -9,7 +9,8 @@ import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import type { DraftBom, DraftBomLine } from '@/lib/drawingCapture/types';
 import { A3_LANDSCAPE, GREY, LIGHT, MM, RED, Sheet } from './primitives';
 import { sectionGeom } from './standards';
-import { SECTION_COL, faceIndex, featureLabel, fitPartView, holeChain, labelRows, markingSpot, partPageLayout, scaleText, sectionFaces, type Box, type PartFeature } from '../drawingmap/partLayout';
+import { partStages, type PartStageRow } from './stageTable';
+import { STAGE_COL, faceIndex, featureLabel, fitPartView, holeChain, labelRows, markingSpot, partPageLayout, scaleText, sectionFaces, type Box, type PartFeature } from '../drawingmap/partLayout';
 
 export interface DrawingRef {
   drawingNo: string;
@@ -60,6 +61,16 @@ export interface PartDrawingModel {
   features?: PartFeature[] | null;
   /** Common part code (geometry shared across marks / POs), shown in front of the mark. */
   partCode?: string | null;
+  /**
+   * Route of the mark (operation codes, prodStages plannedRoute: edited > drawing steps > register PROCESS ROUTE) when
+   * known; undefined / null = derive the process stages from the geometry. Optional: older stored models have none.
+   */
+  route?: string[] | null;
+  routeSource?: string | null;
+  /** Forming item (first-off sample); undefined = by section / description (needsFormingDefault). */
+  needsForming?: boolean | null;
+  /** Saw kerf per cut (plan_settings.kerf_mm) when known. */
+  kerfMm?: number | null;
 }
 
 export interface PartHole {
@@ -222,7 +233,9 @@ function renderPart(s: Sheet, p: PartDrawingModel) {
   const lay = partPageLayout({ w: W, h: H });
   const g = sectionGeom(p.section);
   const faces = sectionFaces(g);
-  const fit = fitPartView(lay.view, { lengthMm: p.lengthMm, faces, section: true });
+  // Process stages (Puja 07-12-2026): every stage of the part on the same sheet, in the right column under the section.
+  const stages = partStages(p);
+  const fit = fitPartView(lay.view, { lengthMm: p.lengthMm, faces, section: true, sideColMm: STAGE_COL });
   const L = p.lengthMm && p.lengthMm > 0 ? p.lengthMm : null;
   const partNo = p.partCode && p.partCode !== p.mark ? `${p.partCode} · ` : '';
   titleBlock(s, p.ref, p.ctx, `PRODUCTION DRAWING – ${partNo}mark ${p.mark}: ${p.item}`, lay.title, fit.notToScale ? 'NOT TO SCALE – dims in mm' : `Scale ${scaleText(fit.sx)} – dims in mm`);
@@ -237,7 +250,14 @@ function renderPart(s: Sheet, p: PartDrawingModel) {
   s.text(`${p.section} · L ${L ?? 'TO CONFIRM'} mm · ${p.totalQty} nos`, lay.header.x + lay.header.w - 3, hy, { size: 9, bold: true, align: 'right', maxWidth: 110 });
 
   // ---- dimensional view
-  s.text(fit.scaleNote, lay.view.x + 3, lay.view.y + 2.5, { size: fit.notToScale ? 8 : 7, bold: fit.notToScale, color: fit.notToScale ? RED : GREY, maxWidth: lay.view.w - SECTION_COL - 8 });
+  s.text(fit.scaleNote, lay.view.x + 3, lay.view.y + 2.5, { size: fit.notToScale ? 8 : 7, bold: fit.notToScale, color: fit.notToScale ? RED : GREY, maxWidth: lay.view.w - STAGE_COL - 8 });
+  // Callouts never run into the right column (section + process stages): near end B they go left of their point.
+  const rightLimit = fit.zone.x + fit.zone.w + 4;
+  const callout = (t: string, x: number, gap: number, y: number, o: { size: number; bold?: boolean; color?: typeof RED; maxWidth?: number }) => {
+    const w = Math.min(s.textWidth(t, o.size, o.bold), o.maxWidth ?? Infinity);
+    if (x + gap + w > rightLimit) s.text(t, x - gap, y, { ...o, align: 'right' });
+    else s.text(t, x + gap, y, o);
+  };
   const holes = p.holes ?? null;
   const first = fit.strips[0];
   const last = fit.strips[fit.strips.length - 1];
@@ -267,7 +287,7 @@ function renderPart(s: Sheet, p: PartDrawingModel) {
     for (const [dia, hs] of byDia) {
       const h0 = hs.reduce((a, h) => (h.positionMm < a.positionMm ? h : a), hs[0]);
       const cx = b.x + h0.positionMm * fit.sx;
-      s.text(`${hs.length} hole${hs.length > 1 ? 's' : ''} Ø${r1(dia)}`, cx + 2, b.y + 1.2, { size: 6.5, bold: true });
+      callout(`${hs.length} hole${hs.length > 1 ? 's' : ''} Ø${r1(dia)}`, cx, 2, b.y + 1.2, { size: 6.5, bold: true });
     }
     // Chain above the strip: end A – hole – hole – end B (edge, pitch, edge).
     const fx = (p.features ?? []).filter((f) => f.kind !== 'WELD' && f.positionMm != null && faceIndex(f.face ?? null, fit.strips.length) === st.face);
@@ -314,7 +334,7 @@ function renderPart(s: Sheet, p: PartDrawingModel) {
         const nd = Math.min(Math.max((f.sizeMm ?? 10) * fit.sy, 1.2), b.h * 0.6);
         s.poly([[x - nw / 2, b.y + b.h], [x + nw / 2, b.y + b.h], [x + nw / 2, b.y + b.h - nd], [x - nw / 2, b.y + b.h - nd]], { fill: WHITE, w: 0.3 });
       }
-      s.text(featureLabel(f), x + 1.5, b.y - 2.2, { size: 6, bold: true, color: f.toConfirm ? RED : undefined, maxWidth: 60 });
+      callout(featureLabel(f), x, 1.5, b.y - 2.2, { size: 6, bold: true, color: f.toConfirm ? RED : undefined, maxWidth: 60 });
     }
     // Welds: weld symbol (arrow + reference line + fillet triangle) below the strip with size / length / pitch.
     for (const [k, f] of (p.features ?? []).filter((x) => x.kind === 'WELD' && faceIndex(x.face ?? null, fit.strips.length) === st.face).entries()) {
@@ -323,7 +343,7 @@ function renderPart(s: Sheet, p: PartDrawingModel) {
       s.line(x, b.y, x + 5, ry, { w: 0.2 });
       s.line(x + 5, ry, x + 30, ry, { w: 0.2 });
       s.poly([[x + 8, ry], [x + 11, ry], [x + 8, ry - 3]], { w: 0.25 });
-      s.text(featureLabel(f), x + 12, ry + 0.8, { size: 6, bold: true, color: f.toConfirm ? RED : undefined, maxWidth: 90 });
+      s.text(featureLabel(f), x + 12, ry + 0.8, { size: 6, bold: true, color: f.toConfirm ? RED : undefined, maxWidth: Math.max(20, Math.min(90, rightLimit - x - 12)) });
     }
     // Marking (hard-stamp): the part no. / mark in the clearest stretch of face A, kept off holes, slots and bends.
     if (st.face === 0) {
@@ -347,7 +367,12 @@ function renderPart(s: Sheet, p: PartDrawingModel) {
   else s.text('CUT LENGTH TO CONFIRM', last.box.x + last.box.w / 2, last.box.y - 9, { size: 8, bold: true, color: RED, align: 'center' });
 
   // ---- cross-section (own enlarged scale)
-  if (fit.sectionBox) drawSection(s, fit.sectionBox, g, p.section);
+  if (fit.sectionBox) {
+    drawSection(s, fit.sectionBox, g, p.section);
+    const sb = fit.sectionBox;
+    // Below the section drawing (title + 46 mm section + its dims ~ 74 mm from the top of the column).
+    drawStageTable(s, { x: sb.x, y: sb.y, w: sb.w, h: sb.h - SECTION_DRAW_H }, stages);
+  }
 
   // ---- part data (bottom left)
   const holeSummary =
@@ -394,6 +419,76 @@ function renderPart(s: Sheet, p: PartDrawingModel) {
   section('OPERATIONS (shop sequence)', p.operations);
   section('TO BE CONFIRMED BEFORE CUTTING', p.toConfirm.length ? p.toConfirm : ['Nothing open.'], p.toConfirm.length ? RED : undefined);
   section('BASIS', [p.basis, `Assembly drawing ${p.assemblyDrawingNo}`]);
+}
+
+/** Height the enlarged cross-section takes at the top of the right column (title + section + its dims). */
+const SECTION_DRAW_H = 76;
+
+/** Words of `t` wrapped to `width` mm at `size` pt. */
+function wrapLines(s: Sheet, t: string, width: number, size: number, bold = false): string[] {
+  const out: string[] = [];
+  let line = '';
+  for (const w of t.split(/\s+/).filter(Boolean)) {
+    const next = line ? `${line} ${w}` : w;
+    if (line && s.textWidth(next, size, bold) > width) {
+      out.push(line);
+      line = w;
+    } else line = next;
+  }
+  if (line) out.push(line);
+  return out.length ? out : [''];
+}
+
+/**
+ * "PROCESS STAGES" table (# | Stage | What to do | Check) in `box`, top-down from its top edge. Text wraps; the font
+ * shrinks (6.2 -> 4.6 pt) until the table fits the box, then the longest cells are cut with "…" – never over the view.
+ */
+function drawStageTable(s: Sheet, box: Box, rows: PartStageRow[]) {
+  if (!rows.length || box.h < 20) return;
+  const pad = 0.9;
+  const colW = [5, 21, 0, 30];
+  colW[2] = box.w - colW[0] - colW[1] - colW[3];
+  const titleH = 5;
+  let size = 6.2;
+  let lead = 0;
+  let maxLines = 99;
+  let cells: string[][][] = [];
+  const layout = () => {
+    lead = size * 0.42;
+    cells = rows.map((r) => [[String(r.no)], wrapLines(s, r.stage, colW[1] - 2 * pad, size, true), wrapLines(s, r.todo, colW[2] - 2 * pad, size), wrapLines(s, r.hold && !/^HOLD/.test(r.check) ? `HOLD – ${r.check}` : r.check, colW[3] - 2 * pad, size)].map((c) => (c.length > maxLines ? [...c.slice(0, maxLines - 1), `${c[maxLines - 1]} …`] : c)));
+    const headH = lead + 2 * pad + 0.6;
+    return titleH + headH + cells.reduce((t, c) => t + Math.max(...c.map((x) => x.length)) * lead + 2 * pad, 0);
+  };
+  let need = layout();
+  while (need > box.h && size > 4.6) {
+    size = Math.round((size - 0.2) * 10) / 10;
+    need = layout();
+  }
+  while (need > box.h && maxLines > 2) {
+    maxLines -= 1;
+    need = layout();
+  }
+  const top = box.y + box.h;
+  s.text('PROCESS STAGES (shop order – all stages of this part)', box.x, top - 3.6, { size: 7.2, bold: true, maxWidth: box.w });
+  let y = top - titleH;
+  const xs = colW.map((_, i) => box.x + colW.slice(0, i).reduce((t, w) => t + w, 0));
+  const drawRow = (cs: string[][], bold: boolean, fill?: typeof LIGHT, red?: boolean) => {
+    const h = Math.max(...cs.map((x) => x.length)) * lead + 2 * pad;
+    if (fill) s.rect(box.x, y - h, box.w, h, { fill, stroke: null });
+    cs.forEach((lines, i) => {
+      lines.forEach((ln, k) => s.text(ln, xs[i] + pad, y - pad - (k + 1) * lead + lead * 0.22, { size, bold: bold || i === 1, color: red && i === 2 ? RED : undefined }));
+      if (i) s.line(xs[i], y, xs[i], y - h, { w: 0.15 });
+    });
+    s.line(box.x, y - h, box.x + box.w, y - h, { w: 0.15 });
+    y -= h;
+  };
+  s.line(box.x, y, box.x + box.w, y, { w: 0.3 });
+  const yTop = y;
+  drawRow([['#'], ['Stage'], ['What to do'], ['Check']], true, LIGHT);
+  rows.forEach((r, i) => drawRow(cells[i], false, r.hold ? LIGHT : undefined, r.warn));
+  s.line(box.x, yTop, box.x, y, { w: 0.3 });
+  s.line(box.x + box.w, yTop, box.x + box.w, y, { w: 0.3 });
+  s.line(box.x, y, box.x + box.w, y, { w: 0.3 });
 }
 
 /** Cross-section of the member in its own enlarged scale, with its size dims. */

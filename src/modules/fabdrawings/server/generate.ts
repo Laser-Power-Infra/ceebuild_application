@@ -2,6 +2,7 @@ import 'server-only';
 import { PDFDocument } from 'pdf-lib';
 import { renderGeneratedDrawingPdf } from '@/lib/fabdrawing/partAssembly';
 import { memberPartModel } from '@/lib/fabdrawing/memberPart';
+import { planKerfMm } from '@/modules/production/server/markRoutes';
 import { createHash } from 'node:crypto';
 import { prisma } from '@/lib/prisma';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
@@ -123,8 +124,10 @@ export async function generateFabDrawings(bomId: number, opts: { itemCode?: unkn
   const [cover, ...cutting] = await out.copyPages(fab, fab.getPageIndices());
   out.addPage(cover);
   const finish = bom.galvanised ? 'Hot-dip galvanised' : bom.painted ? 'Painted' : 'MS / black';
+  // Process stages on each part sheet (Puja 07-12-2026): item stage, no order route yet – stages from the geometry.
+  const kerfMm = await planKerfMm();
   for (const m of model.members) {
-    const one = await PDFDocument.load(await renderGeneratedDrawingPdf(memberPartModel(model, m, features, { finish, rev, status: model.header.status })));
+    const one = await PDFDocument.load(await renderGeneratedDrawingPdf({ ...memberPartModel(model, m, features, { finish, rev, status: model.header.status }), kerfMm }));
     for (const p of await out.copyPages(one, one.getPageIndices())) out.addPage(p);
   }
   for (const p of cutting) out.addPage(p);
