@@ -1,5 +1,6 @@
 import type { SmRow } from '@/lib/planning/stockMissing';
 import type { CutTag } from '@/lib/planning/dailyPlan';
+import type { JobAllocation } from '@/lib/planning/jobAllocation';
 
 // Client-safe types of Daily Plan -> production card -> entry (Puja build guide 01-12-2026). No money / rates.
 
@@ -89,6 +90,8 @@ export interface CardOpView {
   plannedPcs: number;
   plannedKg: number | null;
   made: number;
+  /** Job allocation of this stage (Puja 07-12-2026): In-house / Contractor; null = not set. */
+  job: JobAllocation | null;
 }
 
 export interface CardLineView {
@@ -144,6 +147,8 @@ export interface CardView {
   validated: { by: string | null; at: string; note: string | null } | null;
   lines: CardLineView[];
   ops: CardOpView[];
+  /** Job allocation columns exist on the server (migration 20261212090000_card_job_allocation). */
+  jobSetUp: boolean;
 }
 
 export interface PlanView {
@@ -201,6 +206,9 @@ export interface EntryLine {
   /** Pieces ready for this stage (previous stage done less made here). */
   ready: number;
   priority: string | null;
+  /** Card operation id + its job allocation (pre-fills "Production done by"). */
+  cardOpId: number;
+  job: JobAllocation | null;
 }
 
 export interface DayReport {

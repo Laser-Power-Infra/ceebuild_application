@@ -95,6 +95,18 @@ export async function releasePlanAction(planId: unknown, overrideReason?: unknow
 export async function validateCardAction(cardId: unknown, undo?: unknown, note?: unknown) {
   return write((user) => validateCard(toId(cardId, 'card'), user, { undo: undo === true, note: typeof note === 'string' ? note : '' }), { roles: rolesWith('production.edit'), fallback: 'Could not validate the card' });
 }
+/** Job allocation per card stage (Puja 07-12-2026): may this login allocate, contractor list, migration applied. */
+export async function cardJobContextAction() {
+  return write(async (user) => (await import('@/modules/production/server/jobAllocation')).jobAllocationContext(user), { roles: rolesWith('production.view'), fallback: 'Could not load the job allocation' });
+}
+/** Set / clear "Job to" of one stage (opId) or of every stage of the card (opId empty = all stages). Admin / Satya. */
+export async function setCardJobAction(input: unknown) {
+  const o = obj(input);
+  return write(
+    async (user) => (await import('@/modules/production/server/jobAllocation')).setCardJob({ cardId: toId(o.cardId, 'card'), opId: Number(o.opId) > 0 ? Number(o.opId) : null, to: o.to, contractorPartyId: o.contractorPartyId }, user),
+    { roles: rolesWith('production.edit'), fallback: 'Could not allocate the job' },
+  );
+}
 export async function closePlanAction(planId: unknown) {
   return write((user) => closePlan(toId(planId, 'plan'), user), { roles: [...ADMIN] });
 }

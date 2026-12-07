@@ -17,6 +17,8 @@ import { generateMissingPartDrawings } from '@/modules/drawingmap/server/autoDra
 import { audit, type Tx } from '@/modules/rm/server/common';
 import { markInfos } from './jobs';
 import { resolveLabour } from './labour';
+import { jobAllocationsFor, noteLabourVsAllocation } from './jobAllocation';
+import type { JobAllocation } from '@/lib/planning/jobAllocation';
 import { firstPieceState } from '@/modules/qa/server/phase2';
 import { firstPieceGate } from '@/lib/qa/limits';
 import { approvedRefs, cardDrawingGaps, firstOffFor, pieceDrawingNo } from '@/modules/drawingmap/server/approvedRefs';
@@ -770,7 +772,10 @@ async function cardRefs(cards: CardRow[]): Promise<Refs> {
   return out;
 }
 
-function cardView(c: CardRow, made: Awaited<ReturnType<typeof madeBy>>, refs: Refs, parts: PartIndex): CardView {
+/** Job allocation per card stage (null = migration not applied yet). */
+type Jobs = Map<number, JobAllocation> | null;
+
+function cardView(c: CardRow, made: Awaited<ReturnType<typeof madeBy>>, refs: Refs, parts: PartIndex, jobs: Jobs): CardView {
   const lineApproved = (l: CardRow['lines'][number]): CardLineView['approved'] => {
     const r = l.approvedDrawingNo ? refs.get(l.orderId)?.get(drawingKey(l.approvedDrawingNo)) : undefined;
     if (!r) return { drawingNo: l.approvedDrawingNo, revision: null, ref: null, href: null, state: 'MISSING' };
@@ -836,7 +841,9 @@ function cardView(c: CardRow, made: Awaited<ReturnType<typeof madeBy>>, refs: Re
         plannedPcs: o.plannedPcs,
         plannedKg: num(o.plannedKg),
         made: c.lines.reduce((a, l) => a + (made.get(`${l.id}|${o.operation}`)?.made ?? 0), 0),
+        job: jobs?.get(o.id) ?? null,
       })),
+    jobSetUp: jobs !== null,
   };
 }
 
@@ -849,8 +856,9 @@ async function plansView(where: Prisma.DailyPlanWhereInput): Promise<PlanView[]>
   const made = await madeBy(prisma, plans.flatMap((p) => p.cards.flatMap((c) => c.lines.map((l) => l.id))));
   const refs = await cardRefs(plans.flatMap((p) => p.cards));
   const parts = await partIndexFor(plans.flatMap((p) => p.cards.flatMap((c) => c.lines.map((l) => l.orderId))));
+  const jobs = await jobAllocationsFor(plans.flatMap((p) => p.cards.flatMap((c) => c.ops.map((o) => o.id)))).catch(() => null);
   return plans.map((p) => {
-    const cards = p.cards.map((c) => cardView(c, made, refs, parts));
+    const cards = p.cards.map((c) => cardView(c, made, refs, parts, jobs));
     return {
       id: p.id,
       planNo: p.planNo,
@@ -880,7 +888,8 @@ export async function printCards(q: { cardId?: number | null; planId?: number | 
   const made = await madeBy(prisma, rows.flatMap((c) => c.lines.map((l) => l.id)));
   const refs = await cardRefs(rows);
   const parts = await partIndexFor(rows.flatMap((c) => c.lines.map((l) => l.orderId)));
-  return rows.map((c) => cardView(c, made, refs, parts));
+  const jobs = await jobAllocationsFor(rows.flatMap((c) => c.ops.map((o) => o.id))).catch(() => null);
+  return rows.map((c) => cardView(c, made, refs, parts, jobs));
 }
 
 // ---------------------------------------------------------------- STEP 6: entry per machine
@@ -923,6 +932,7 @@ export async function entryLines(q: { machineId?: number | null; cardNo?: string
   const made = await madeBy(prisma, lines.map((x) => x.l.id));
   const outside = await outsideInfoForLines(lines.filter((x) => x.l.outsideProcess).map((x) => x.l.id));
   const parts = await partIndexFor(lines.map((x) => x.l.orderId));
+  const jobs = await jobAllocationsFor(ops.map((o) => o.id)).catch(() => null);
   const today = istToday();
   const out: EntryLine[] = [];
   for (const { o, l } of lines) {
@@ -962,6 +972,8 @@ export async function entryLines(q: { machineId?: number | null; cardNo?: string
       machineCode: o.machineCode,
       ready: readyQty({ planned: l.plannedPcs, made: mine, isFirst: idx === 0, prevMade, outsideCleared: l.outsideProcess && idx > 0 ? (oi?.cleared ?? 0) : null }),
       priority: l.priority,
+      cardOpId: o.id,
+      job: jobs?.get(o.id) ?? null,
     });
   }
   const pr = (p: string | null) => (p === 'HIGH' ? 1 : p === 'LOW' ? 3 : 2);
@@ -1251,6 +1263,8 @@ async function bookOnLine(tx: Tx, user: AuthUser, a: BookIn) {
     await audit(tx, user, 'production_entry', e.id, 'ALL_FIELDS', 'NONE (New Record)', { card: l.cardNo, line: l.id, mark: l.markNo, op: operation, machine: m.code, qty, madeAfter: ch.madeAfter, remark: remark || null, date: head.date, shift: head.shift, operator: head.operatorName, labour: head.labourBy, contractor: head.contractorPartyId, source, photo: a.photo?.key ?? null, split: a.splitGroup ?? null });
   }
   if (firstPieceNote) await audit(tx, user, 'production_entry', e.id, 'FIRST_PIECE_OVERRIDE', null, firstPieceNote);
+  // Job allocation of the stage (Puja 07-12-2026): an entry done by someone else than allocated is noted, never blocked.
+  const labourNote = await noteLabourVsAllocation(tx, user, { opId: op.id, entryId: e.id, labourBy: head.labourBy, contractorPartyId: head.contractorPartyId });
   if (ch.excess > 0) {
     const ex = await tx.dailyException.findFirst({ where: { kind: 'OVERRUN', cardLineId: l.id, operation, status: 'OPEN' } });
     const text = `Made ${ch.madeAfter} against ${l.plannedPcs} planned – more than planned (${l.poNumber} / ${l.markNo})`;
@@ -1273,7 +1287,7 @@ async function bookOnLine(tx: Tx, user: AuthUser, a: BookIn) {
     await tx.planCard.update({ where: { id: l.cardId }, data: { status: cardStatus, closedAt: cardStatus === 'CLOSED' ? new Date() : null } });
     await audit(tx, user, 'production_card', l.cardId, 'status', l.card.status, cardStatus);
   }
-  return { entryId: e.id, savedAt: e.enteredAt.toISOString(), made: ch.madeAfter, balance: Math.max(0, l.plannedPcs - ch.madeAfter), warnings: ch.warnings, lineStatus, markNo: l.markNo, cardLineId: l.id, materialSource: source };
+  return { entryId: e.id, savedAt: e.enteredAt.toISOString(), made: ch.madeAfter, balance: Math.max(0, l.plannedPcs - ch.madeAfter), warnings: labourNote ? [...ch.warnings, labourNote] : ch.warnings, lineStatus, markNo: l.markNo, cardLineId: l.id, materialSource: source };
 }
 
 /**

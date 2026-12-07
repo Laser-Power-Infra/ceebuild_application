@@ -6,6 +6,7 @@ import { EMPTY_LABOUR, LabourPicker, labourMissing, type LabourValue } from './L
 import { attachEntryPhotoAction, entryLinesAction, entryMachinesAction, machineLinesAction, saveEntryAction, saveOtherAction, saveSplitAction } from '@/app/actions/dailyPlan';
 import { dailyOptionsAction } from '@/app/actions/dailyProduction';
 import { proposeSplit } from '@/lib/planning/entryDetails';
+import { jobLabel, labourDiffers, labourPrefill } from '@/lib/planning/jobAllocation';
 import { recordCardOffcutAction } from '@/app/actions/outsideJob';
 import type { EntryLine, EntryMachine } from '../dailyPlanTypes';
 import { PartMark } from '@/modules/assembly/ui/PartMark';
@@ -72,6 +73,13 @@ export function ProductionEntryPage({ role, showOldEntries = true }: { role: str
     lsSet('entry.labour', v.labourBy);
     lsSet('entry.contractor', v.contractorPartyId);
   };
+  // Job allocation of the card stage(s) listed (Puja 07-12-2026): pre-fill "Production done by" when the open stages
+  // listed are all allocated the same way (a scanned line: its stage with pieces ready). Not remembered on the phone.
+  const prefillFromCard = useCallback((ls: EntryLine[]) => {
+    const allocs = ls.filter((l) => l.status !== 'CLOSED' && l.job).map((l) => labourPrefill(l.job)!);
+    if (!allocs.length || allocs.some((a) => a.labourBy !== allocs[0].labourBy || a.contractorPartyId !== allocs[0].contractorPartyId)) return;
+    setLabourState(allocs[0]);
+  }, []);
   const [orders, setOrders] = useState<{ id: number; poNumber: string; client: string }[]>([]);
   useEffect(() => void dailyOptionsAction().then((r) => r.success && setOrders(r.data.orders)), []);
   const [split, setSplit] = useState<Record<string, { total: string; pcs: Record<number, string>; msg?: string; ok?: boolean }>>({});
@@ -106,12 +114,18 @@ export function ProductionEntryPage({ role, showOldEntries = true }: { role: str
         // Pre-fill the stage that has pieces ready (first in the route) with the ready quantity.
         const next = r.data.find((l) => l.ready > 0);
         if (next && qr?.line) setVal((v) => (v[`${next.cardLineId}|${next.operation}`] ? v : { ...v, [`${next.cardLineId}|${next.operation}`]: String(next.ready) }));
+        // "Production done by" from the job allocation of that stage (Puja 07-12-2026); the user can still change it.
+        prefillFromCard(next ? [next] : r.data);
       });
       return;
     }
     if (!machineId) return setLines([]);
-    void machineLinesAction(machineId, cardQ).then((r) => (r.success ? setLines(r.data) : setErr(r.error)));
-  }, [machineId, cardQ, qr]);
+    void machineLinesAction(machineId, cardQ).then((r) => {
+      if (!r.success) return setErr(r.error);
+      setLines(r.data);
+      prefillFromCard(r.data);
+    });
+  }, [machineId, cardQ, qr, prefillFromCard]);
   useEffect(load, [load]);
   const pick = (id: string) => {
     setMachineId(id);
@@ -306,6 +320,17 @@ export function ProductionEntryPage({ role, showOldEntries = true }: { role: str
               {l.partCode && <> · {l.partCode}</>}
               {l.partDrawingFileId && <> · <a className="text-blue-700 underline" href={`/api/drawings/open?id=${l.partDrawingFileId}&mark=${encodeURIComponent(l.markNo)}`} target="_blank" rel="noreferrer">drawing</a></>}
             </div>
+            {l.job && (
+              <div className="mt-1 text-xs text-slate-600">
+                Job to (card): <b>{jobLabel(l.job)}</b>
+                {labour.labourBy && labourDiffers(l.job, { labourBy: labour.labourBy, contractorPartyId: Number(labour.contractorPartyId) || null }) && (
+                  <span className="ml-1 font-semibold text-amber-800">
+                    – “Production done by” differs (noted on save){' '}
+                    <button type="button" className="underline" onClick={() => setLabourState(labourPrefill(l.job)!)}>use card</button>
+                  </span>
+                )}
+              </div>
+            )}
             <div className="mt-1 grid grid-cols-3 gap-1 text-center text-sm">
               <div className="rounded bg-slate-100 p-1">Planned<br /><b>{l.plannedPcs}</b></div>
               <div className="rounded bg-slate-100 p-1">Made<br /><b>{l.made}</b></div>

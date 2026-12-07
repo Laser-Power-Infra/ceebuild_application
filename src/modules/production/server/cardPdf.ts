@@ -7,6 +7,7 @@ import { appBaseUrl, printCards } from './dailyPlan';
 import { barPatternLines } from '@/lib/planning/dailyPlan';
 import { HOLD_NOTE, markLabel } from '@/lib/assembly/partNo';
 import { entryUrl } from '@/lib/planning/prodStages';
+import { jobLabel } from '@/lib/planning/jobAllocation';
 import { encodeQr } from '@/lib/qr';
 import { generatedPartPagePdf } from '@/modules/drawingValidation/server/service';
 
@@ -120,8 +121,15 @@ async function drawCard(doc: PDFDocument, c: CardView, font: PDFFont, bold: PDFF
   });
   y -= 16;
   text('Operations:', 30, 10, bold);
-  y -= 13;
-  text(c.ops.map((o) => `${o.sequence}. ${o.opLabel} @ ${o.machineCode ?? '-'} (${o.plannedPcs} pcs)`).join('   '), 40, 9);
+  // One line per stage with its job allocation (Puja 07-12-2026): "Job to: In-house" / "Job to: Contractor - <name>".
+  for (const o of c.ops) {
+    y -= 13;
+    if (y < 40) {
+      page = doc.addPage([842, 595]);
+      y = 560;
+    }
+    text(`${o.sequence}. ${o.opLabel} @ ${o.machineCode ?? '-'} (${o.plannedPcs} pcs)${c.jobSetUp ? `   |   Job to: ${jobLabel(o.job)}` : ''}`, 40, 9);
+  }
   y -= 20;
   const cols = [30, 170, 335, 385, 425, 460, 700];
   const head = ['Order / client', 'Part No | Mark (code)', 'BOM line', 'Cut mm', 'Pcs', 'Route', 'Part drawing'];

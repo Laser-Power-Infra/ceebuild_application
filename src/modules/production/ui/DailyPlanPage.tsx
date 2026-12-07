@@ -33,6 +33,8 @@ import type { DayReport, EntryMachine, ExceptionRow, LotDecisionRow, PlanOptions
 import { LotDecisions, ReceiptPlanPanel } from './ReceiptPlan';
 import { lotsAwaitingDecisionAction } from '@/app/actions/dailyPlan';
 import { nextWorkingDay } from '@/lib/planning/receiptPlan';
+import { cardJobContextAction, setCardJobAction } from '@/app/actions/dailyPlan';
+import { CardJobBar, StageJob, type CardJobContext } from './CardJob';
 
 // Daily Plan (Puja / Admin every morning) -> production cards -> release (Puja build guide 01-12-2026).
 // Production role: view cards, machine plan and reports. No money / rates on this screen.
@@ -127,6 +129,12 @@ export function DailyPlanPage({ role }: { role: string }) {
     load();
     return r.data;
   };
+
+  // Job allocation per card stage (Puja 07-12-2026): who may allocate + contractor list, loaded once.
+  const [jobCtx, setJobCtx] = useState<CardJobContext | null>(null);
+  useEffect(() => void cardJobContextAction().then((r) => r.success && setJobCtx(r.data)), []);
+  const setJob = (cardId: number, opId: number | null, to: string, contractorPartyId: number | null, what: string) =>
+    void run(setCardJobAction({ cardId, opId, to, contractorPartyId }), (x) => (x.changed ? `${what}: job to ${x.label}${opId ? '' : ` (${x.changed} of ${x.stages} stage(s) changed)`}.` : `${what}: already ${x.label}.`));
 
   const setLine = (i: number, k: keyof Line, v: string) =>
     setLines((ls) => ls.map((l, j) => (j !== i ? l : { ...l, [k]: v, ...(k === 'sectionKey' ? { barLengthMm: '', orderId: undefined } : {}) })));
@@ -377,6 +385,7 @@ export function DailyPlanPage({ role }: { role: string }) {
                           )}
                         </span>
                       ))}
+                    <CardJobBar card={c} ctx={jobCtx} editable={!!jobCtx?.canEdit && c.status !== 'CLOSED' && p.status !== 'CLOSED'} busy={busy} onSet={setJob} />
                     <a className="ml-auto text-blue-700 underline" href={`/api/production/cards/pdf?card=${c.id}`} target="_blank" rel="noreferrer">print</a>
                   </div>
                   <div className="mt-1 text-xs text-slate-700">
@@ -434,6 +443,7 @@ export function DailyPlanPage({ role }: { role: string }) {
                           <b>{o.machineCode ?? '–'}</b>
                         )}{' '}
                         {o.made}/{o.plannedPcs} pcs · {kg(o.plannedKg)} kg
+                        <StageJob card={c} op={o} ctx={jobCtx} editable={!!jobCtx?.canEdit && c.status !== 'CLOSED' && p.status !== 'CLOSED'} busy={busy} onSet={setJob} />
                       </span>
                     ))}
                   </div>
