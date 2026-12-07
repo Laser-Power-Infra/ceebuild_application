@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Production cards – entry per step on Stage-wise production (07-12-2026, Puja)
+- /factory/production: "Production cards – entry per step" lists every open card (draft and released plans) by card -> mark (part drawing link) -> every step of its route; a step with pieces ready takes machine + qty right there, with date / shift / Production done by / labour set once on top. Cutting also asks where the material came from: card bar / new bar / old stock / offcut (offcut = old stock, remark "Cut from offcut"). Same saveEntry as Production Entry (same checks, log). Steps not ready show "after <previous step>".
+- Code: src/modules/satya/ui/CardStepEntry.tsx; entryLinesAction takes operations.
+
 ### Stage-wise production: next step per stage (07-12-2026, Puja)
 - /factory/production: every stage tile and the "Open orders by shop stage" table now show what comes next – MT ready now ("Make <stage> card") or MT on cards still to reach the stage and the stage they wait for ("make the <previous stage> card first"); Not in production yet = make the cutting card. Before, a stage showed only pieces ready now, so everything read 0 MT before the first cutting entry. Draft-plan cards count too (entries are allowed on them).
 - Code: src/lib/satya/stageNext.ts (comingByStage), src/modules/satya/server/stages.ts, ProductionStagesPage. Test: tests/stageNext.test.ts.

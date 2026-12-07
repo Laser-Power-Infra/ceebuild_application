@@ -11,6 +11,7 @@ import type { TColumn, Tone } from '@/lib/ui/templateF';
 import { closeStageCardAction, createStageCardAction, recordStageQtyAction, requestAllocationAction, stagePlanAction } from '@/app/actions/satya';
 import { PLANNABLE_STAGES, stageDef, type Level, type PipelineStage } from '@/lib/satya/stages';
 import type { ProductionData, StageCardView, StagePlanData } from '../types';
+import { CardStepEntry } from './CardStepEntry';
 
 const kgf = (kg: number | null) => (kg === null ? '–' : `${Math.round(kg).toLocaleString('en-IN')} kg`);
 const LEVEL: Record<Level, string> = { green: 'bg-emerald-500', amber: 'bg-amber-500', red: 'bg-rose-600', grey: 'bg-slate-300' };
@@ -246,6 +247,8 @@ export function ProductionStagesPage({ data, orderId, initialStage = null }: { d
           <p className="mt-2 text-[11px] text-slate-500">Unvalidated drawings · open flags · reassign requests awaiting Puja · machines behind plan.</p>
         </Card>
       </div>
+
+      <CardStepEntry canEdit={data.canEdit} />
 
       <Card title={`Production cards – all open lines${orderId ? ' (this order)' : ''}`}>
         <TemplateTable columns={CARD_COLS} rows={cardRows} exportName="Production cards" searchPlaceholder="Search card, order, mark, machine, operator" actionLabel="Action" empty="No open stage cards." />

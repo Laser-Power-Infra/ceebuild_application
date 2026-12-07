@@ -200,7 +200,8 @@ async function withPhoto(input: unknown, prefix = 'production/entry'): Promise<{
 // M14 gaps: QR / card entry lines, per-mark route edit, order priority, stage-wise progress per mark.
 export async function entryLinesAction(q: unknown) {
   const o = obj(q);
-  return read(() => entryLines({ machineId: Number(o.machineId) || null, cardNo: typeof o.cardNo === 'string' ? o.cardNo : null, cardLineId: Number(o.cardLineId) || null }));
+  const operations = Array.isArray(o.operations) ? o.operations.map((x) => String(x).toUpperCase()).filter(Boolean).slice(0, 20) : null;
+  return read(() => entryLines({ machineId: Number(o.machineId) || null, cardNo: typeof o.cardNo === 'string' ? o.cardNo : null, cardLineId: Number(o.cardLineId) || null, operations }));
 }
 export async function orderMarkStagesAction(orderId: unknown) {
   return read(() => orderMarkStages(toId(orderId, 'order')));
