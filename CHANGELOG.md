@@ -2,7 +2,15 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
-### 07-12-2026 – GST / TDS checks: statement upload with PDF, period picker, GSTR-1 / TDS return fix
+### 07-12-2026 – Drawing approvals open to Satya (Production)
+
+New capability `drawings.approve` (Admin, User, Execution, Production; `src/lib/auth/permissions.ts`): drawings are approved by Satya.
+- Drawing for approval (order Drawings & mapping tab, PO documents, docket item costing): generate / regenerate, submit to client, record client comments, record client approval with the signed copy.
+- Approval register (QAP / drawing / AD sent): add and update entries.
+- Uploading drawings, BOM edits and assembly drawings stay office-only (`drawings.edit`); Fix line unchanged.
+- **Test:** log in as Satya (Production) → an order's Drawings & mapping tab → Drawings for approval buttons are active; approval register entries can be updated.
+
+## 07-12-2026 – GST / TDS checks: statement upload with PDF, period picker, GSTR-1 / TDS return fix
 
 **Screen:** Accounts › GST / TDS checks (`/accounts/statutory-checks`), Uploads section (`StatementUploadFields.tsx`).
 - File accepts PDF (plus Excel / CSV, JSON for 2B). A PDF is read once by AI into the same rows (cached per file hash in acc_ai_cache, purpose `stat_pdf_read`, migration `20261212090000_stat_pdf_read` adds it to the AI allow-list); the checks stay rule-based.

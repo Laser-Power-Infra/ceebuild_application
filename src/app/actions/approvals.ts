@@ -6,7 +6,7 @@ import { assertCan } from '@/lib/useCanEdit';
 import { addEntry, orderRegister, pendingRegister, updateEntry } from '@/modules/approvals/server/register';
 
 const obj = (v: unknown) => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {});
-const editors = { roles: rolesWith('drawings.edit') };
+const editors = { roles: rolesWith('drawings.approve') };
 
 /** Order -> Documents for approval. */
 export async function orderRegisterAction(orderId: unknown) {

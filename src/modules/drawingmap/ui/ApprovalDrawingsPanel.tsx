@@ -29,7 +29,7 @@ export function ApprovalDrawingsPanel({ orderId, itemId, role, compact = false }
   const [busy, setBusy] = useState('');
   const [history, setHistory] = useState(false);
   const [dialog, setDialog] = useState<Dialog>(null);
-  const edit = can(role, 'drawings.edit');
+  const edit = can(role, 'drawings.approve');
 
   const load = useCallback(async () => {
     const r = await approvalDrawingsAction({ orderId, itemId });

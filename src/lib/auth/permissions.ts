@@ -94,6 +94,9 @@ export const CAPABILITIES = {
   'bom.edit': EDITORS,
   'indent.edit': EDITORS, // generate / issue / cancel indents
   'drawings.edit': EDITORS,
+  // Drawing approvals (user 07-12-2026: drawings are approved by Satya – Production): drawing for approval generate /
+  // submit / client comments / client approval, and the approval register (QAP / drawing / AD sent – approved).
+  'drawings.approve': ['Admin', 'User', 'Execution', 'Production'] as readonly AppRole[],
   'drawingBom.edit': EDITORS, // upload drawing / GTP, AI capture, enter dimensions, BOM draft, release
   'di.edit': EDITORS,
   'dispatch.edit': EDITORS,

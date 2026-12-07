@@ -117,18 +117,18 @@ export async function generateApprovalDrawingAction(input: { orderId?: unknown; 
       }
       return generateApprovalDrawings(scope, user, { onlyMissing: input?.onlyMissing === true });
     },
-    { roles: rolesWith('drawings.edit'), fallback: 'Could not generate the drawing for approval' },
+    { roles: rolesWith('drawings.approve'), fallback: 'Could not generate the drawing for approval' },
   );
 }
 /** DRAFT / COMMENTS -> SUBMITTED: { submittedTo, submittedAt }. */
 export async function submitApprovalDrawingAction(id: unknown, input: unknown) {
   const o = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
-  return write((user) => submitApprovalDrawing(toId(id, 'drawing'), o, user), { roles: rolesWith('drawings.edit') });
+  return write((user) => submitApprovalDrawing(toId(id, 'drawing'), o, user), { roles: rolesWith('drawings.approve') });
 }
 /** Client comments { remarks }: status COMMENTS and the next revision generated with the remarks. */
 export async function clientCommentsAction(id: unknown, input: unknown) {
   const o = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
-  return write((user) => recordClientComments(toId(id, 'drawing'), o, user), { roles: rolesWith('drawings.edit'), fallback: 'Could not record the comments' });
+  return write((user) => recordClientComments(toId(id, 'drawing'), o, user), { roles: rolesWith('drawings.approve'), fallback: 'Could not record the comments' });
 }
 /** FormData: id, approvalRef, approvalDate, remarks?, drawingNo?, file (the client's signed copy -> APPROVED drawing file). */
 export async function clientApprovalAction(form: FormData) {
@@ -137,7 +137,7 @@ export async function clientApprovalAction(form: FormData) {
       if (!(form instanceof FormData)) throw new UserError('No file.');
       return recordClientApproval(form, user);
     },
-    { roles: rolesWith('drawings.edit'), fallback: 'Could not record the approval' },
+    { roles: rolesWith('drawings.approve'), fallback: 'Could not record the approval' },
   );
 }
 

@@ -15,7 +15,7 @@ export function ApprovalRegisterTab({ orderId, role }: { orderId: number; role: 
   const [data, setData] = useState<OrderRegister | null>(null);
   const [error, setError] = useState('');
   const [adding, setAdding] = useState(false);
-  const canEdit = can(role, 'drawings.edit');
+  const canEdit = can(role, 'drawings.approve');
   const load = useCallback(async () => {
     const r = await orderRegisterAction(orderId);
     if (r.success) setData(r.data);
@@ -87,7 +87,7 @@ export function ApprovalsPendingPage({ role }: { role: string }) {
         </label>
       </div>
       {overdue > 0 && <Notice tone="red">{overdue} document(s) pending more than {PENDING_FLAG_WORKING_DAYS} working days – follow up with the client.</Notice>}
-      <Card>{!rows ? <p className="text-sm text-slate-500">{error || 'Loading…'}</p> : <RegisterTable rows={rows} canEdit={can(role, 'drawings.edit')} showOrder onChanged={() => void load()} />}</Card>
+      <Card>{!rows ? <p className="text-sm text-slate-500">{error || 'Loading…'}</p> : <RegisterTable rows={rows} canEdit={can(role, 'drawings.approve')} showOrder onChanged={() => void load()} />}</Card>
     </div>
   );
 }
