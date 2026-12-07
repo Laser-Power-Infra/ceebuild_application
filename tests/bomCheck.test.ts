@@ -189,6 +189,34 @@ test('C4 drawing match: ±2 mm passes, any mark / section / length / qty differe
   assert.equal(c4Drawing(input([item({ drawing: { status: 'NONE', reason: 'typed BOM' } })])).status, 'NA');
 });
 
+test('C4 general arrangement shared by several lines: each line only against its own section, GA qty per set not compared', () => {
+  const ga = drawingOk({ members: [
+    { mark: 'CH-1', name: 'Cross arm', section: 'ISMC 200x75', sectionKey: 'ISMC200X75', lengthMm: 900, qtyPerSet: 6, page: 2 },
+    { mark: 'PL-1', name: 'Plate', section: 'PL 200x12', sectionKey: 'PL200X12', lengthMm: 330, qtyPerSet: 6, page: 2 },
+  ] });
+  const ch = item({ id: 1, drawing: ga, bom: bom({ lines: [line({ rowNo: 1, markNo: 'X1', section: 'ISMC 200x75', sectionKey: 'ISMC200X75', lengthMm: 900, qtyPerSet: 1 })] }) });
+  const pl = item({ id: 2, drawing: ga, bom: bom({ id: 2, itemId: 2, lines: [line({ rowNo: 1, markNo: 'X2', section: 'PL 200x12', sectionKey: 'PL200X12', lengthMm: 340, qtyPerSet: 1 })] }) });
+  const nb = item({ id: 3, drawing: ga, bom: bom({ id: 3, itemId: 3, lines: [line({ rowNo: 1, markNo: 'B1', section: 'Flat 50x6', sectionKey: 'FLAT50X6', lengthMm: 100, qtyPerSet: 1 })] }) });
+  const r = c4Drawing(input([ch, pl, nb]));
+  const by = (id: number) => (r.details.items as { itemId: number; status: string }[]).find((x) => x.itemId === id)!;
+  assert.equal(by(1).status, 'PASS');
+  assert.equal(by(2).status, 'FAIL'); // length 340 vs 330 still a difference
+  assert.ok(r.diffs.length === 1 && /length: drawing 330 mm, BOM 340 mm/.test(r.diffs[0]));
+  assert.equal(by(3).status, 'NA');
+});
+
+test('C6: flats not in the master take W x t x 0.00785; a stored ISMC key with the web thickness finds the master row', () => {
+  const it = item({ drawing: { status: 'NONE', reason: 'typed' }, bom: bom({ lines: [
+    line({ rowNo: 1, markNo: 'PL-1', section: 'FLAT 200x12', sectionKey: 'FLAT200X12', lengthMm: 330, qtyPerSet: 1 }),
+    line({ rowNo: 2, markNo: 'CH-1', section: 'ISMC 200x75x6.2', sectionKey: 'ISMC200X75X6.2', lengthMm: 900, qtyPerSet: 1 }),
+  ] }) });
+  const inp = input([it]);
+  inp.sections = { ...inp.sections, ISMC200X75: { kgPerM: 22.1, locked: true } };
+  const r = c6Weight(inp);
+  assert.equal(r.status, 'PASS', r.reason);
+  assert.match(r.reason, /26\.107 kg per set/); // 18.84 x 0.33 + 22.1 x 0.9 = 6.217 + 19.89
+});
+
 test('C4 without AI: "Pending – AI unavailable" (not a pass, not hard); the rest still run', () => {
   const it = item({ drawing: { status: 'PENDING_AI', reason: 'Gemini monthly spending cap reached (429)', file: 'drg.pdf' } });
   const res = runChecks(input([it]));

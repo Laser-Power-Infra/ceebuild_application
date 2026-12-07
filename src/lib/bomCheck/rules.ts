@@ -5,6 +5,7 @@
 import { bomFinishMismatch, detectFinish, FINISH_LABEL, FINISH_NOT_SPECIFIED, isFinish } from '../finish';
 import { kgPerUnit, parseWeightPer, quoteUnit, type QuoteUnit } from '../costing/units';
 import { sectionKey as toSectionKey } from '../bom/parse';
+import { keyStandard } from '../legacy/sectionWeights';
 import { nbSize } from '../costing/drawings';
 import { zincPickup, type Pickup } from '../costing/zinc';
 import { CHECK_TITLE, type BomIn, type BomLineIn, type CheckCode, type CheckResult, type CheckStatus, type DocketCheckInput, type ItemIn, type SourceRef, type Tolerances } from './types';
@@ -18,7 +19,21 @@ export const normMark = (m: string | null | undefined) => String(m ?? '').toUppe
 /** Lines that are fabricated and in our scope. */
 export const structLines = (b: BomIn | null) => (b ? b.lines.filter((l) => l.category === 'STRUCTURE' && l.scope === 'IN_SCOPE') : []);
 const inScope = (l: BomLineIn) => l.scope !== 'NOT_IN_SCOPE' && l.scope !== 'CLIENT_SUPPLY';
-const keyOf = (l: { sectionKey: string | null; section: string | null }) => l.sectionKey ?? toSectionKey(l.section);
+// A stored key is normalised again ("ISMC200X75X6.2" -> ISMC200X75, web thickness is not part of the key).
+const keyOf = (l: { sectionKey: string | null; section: string | null }) => toSectionKey(l.sectionKey) ?? toSectionKey(l.section);
+/** Master kg/m, else the standard formula for flats / rounds / squares (W x t x 0.00785, d² x 0.00617, a² x 0.00785). */
+const masterOrFormula = (sections: DocketCheckInput['sections'], k: string): { kgPerM: number; locked: boolean } | undefined => {
+  const m = sections[k];
+  if (m) return m;
+  const f = keyStandard(k);
+  return f?.formulaKgm && f.family !== 'PLATE' ? { kgPerM: f.formulaKgm, locked: true } : undefined;
+};
+/** Drawing files shared by several checked lines = general arrangement (each line is one member of it). */
+const sharedDrawings = (inp: DocketCheckInput) => {
+  const n = new Map<string, number>();
+  for (const i of checked(inp)) if (i.drawing.status === 'OK') n.set(i.drawing.file, (n.get(i.drawing.file) ?? 0) + 1);
+  return n;
+};
 
 /** Black weight per set (kg) from the section master only (typed kg/m never used). null when a line cannot be weighed. */
 export function wtPerSet(b: BomIn | null, sections: DocketCheckInput['sections']): number | null {
@@ -27,7 +42,7 @@ export function wtPerSet(b: BomIn | null, sections: DocketCheckInput['sections']
   let sum = 0;
   for (const l of ls) {
     const k = keyOf(l);
-    const kg = k ? sections[k]?.kgPerM : undefined;
+    const kg = k ? masterOrFormula(sections, k)?.kgPerM : undefined;
     if (!kg || !l.lengthMm || !l.qtyPerSet) return null;
     sum += (kg * l.lengthMm * l.qtyPerSet) / 1000;
   }
@@ -183,7 +198,7 @@ export function bomTotals(i: ItemIn, inp: DocketCheckInput): { black: number; gi
   let gi = 0;
   for (const l of ls) {
     const k = keyOf(l);
-    const m = k ? inp.sections[k] : undefined;
+    const m = k ? masterOrFormula(inp.sections, k) : undefined;
     if (!m || !l.lengthMm || !l.qtyPerSet) return null;
     const g = i.bom.groups.find((x) => x.id === l.groupId);
     const sets = single ? (g?.sets ?? i.bom.groups[0]?.sets ?? i.costing?.sets ?? null) : (g?.sets ?? null);
@@ -208,8 +223,9 @@ function billedKgPerSet(i: ItemIn, inp: DocketCheckInput): number | null {
   let gi = 0;
   for (const l of structLines(i.bom)) {
     const k = keyOf(l)!;
-    const z = pickupOfLine(k, inp.sections[k].kgPerM, inp.tol, i.bom.galvSpec);
-    gi += ((inp.sections[k].kgPerM * l.lengthMm! * l.qtyPerSet!) / 1000) * (1 + (z?.pct ?? 0) / 100);
+    const kgm = masterOrFormula(inp.sections, k)!.kgPerM;
+    const z = pickupOfLine(k, kgm, inp.tol, i.bom.galvSpec);
+    gi += ((kgm * l.lengthMm! * l.qtyPerSet!) / 1000) * (1 + (z?.pct ?? 0) / 100);
   }
   return r3(gi);
 }
@@ -277,6 +293,10 @@ export function c4Drawing(inp: DocketCheckInput): CheckResult {
   const tol = inp.tol.lenTolMm;
   if (tol === null) return missingTol('C4', 'Length tolerance (BOM_CHECK LEN_TOL_MM)');
   const parts: Part[] = [];
+  // A drawing shared by several enquiry lines is the general arrangement (e.g. the whole pole top, CEE-000545):
+  // each line is matched only with the drawing members of its own marks / sections; the GA's qty per set is per
+  // structure, not per enquiry line (the enquiry quantity governs, C7), so qty and section-paired marks are not compared.
+  const shareCount = sharedDrawings(inp);
   for (const i of checked(inp)) {
     const dw = i.drawing;
     if (dw.status === 'NONE') {
@@ -291,8 +311,16 @@ export function c4Drawing(inp: DocketCheckInput): CheckResult {
       parts.push({ item: i, status: 'FAIL', hard: true, reason: 'drawing has members but there is no BOM', diffs: ['no BOM against the drawing'] });
       continue;
     }
-    const refs = dw.members.map((m) => ({ ...m, sectionKey: m.sectionKey ?? toSectionKey(m.section) }));
+    const ga = (shareCount.get(dw.file) ?? 0) > 1;
     const bom = structLines(i.bom).map((l) => ({ ...l, sectionKey: keyOf(l) }));
+    const allRefs = dw.members.map((m) => ({ ...m, sectionKey: m.sectionKey ?? toSectionKey(m.section) }));
+    const refs = ga
+      ? allRefs.filter((r) => bom.some((b) => (r.mark && normMark(r.mark) !== '' && normMark(b.markNo) === normMark(r.mark)) || (r.sectionKey && b.sectionKey === r.sectionKey)))
+      : allRefs;
+    if (ga && !refs.length) {
+      parts.push({ item: i, status: 'NA', reason: `not detailed on the general arrangement ${dw.file} (shared by ${shareCount.get(dw.file)} lines)` });
+      continue;
+    }
     const used = new Set<number>();
     const pairs: { r: (typeof refs)[number]; b: (typeof bom)[number] | null; how: string }[] = [];
     const left: typeof refs = [];
@@ -323,11 +351,11 @@ export function c4Drawing(inp: DocketCheckInput): CheckResult {
       if (!b) continue;
       const label = `${r.mark ?? r.name} (${r.section ?? '?'})`;
       const before = d.length;
-      if (r.mark && normMark(b.markNo) !== normMark(r.mark)) d.push(`mark: drawing ${r.mark}, BOM row ${b.rowNo} ${b.markNo ?? '(none)'} [${where(r)}]`);
+      if (r.mark && normMark(b.markNo) !== normMark(r.mark) && !(ga && how === 'section')) d.push(`mark: drawing ${r.mark}, BOM row ${b.rowNo} ${b.markNo ?? '(none)'} [${where(r)}]`);
       if (how === 'mark' && r.sectionKey && b.sectionKey !== r.sectionKey) d.push(`${label} section: drawing ${r.section}, BOM ${b.section ?? b.sectionKey ?? '–'} [${where(r)}]`);
       if (r.lengthMm !== null && b.lengthMm !== null && Math.abs(r.lengthMm - b.lengthMm) > tol) d.push(`${label} length: drawing ${r.lengthMm} mm, BOM ${b.lengthMm} mm (± ${tol} mm) [${where(r)}]`);
       if (r.lengthMm !== null && b.lengthMm === null) d.push(`${label} length: drawing ${r.lengthMm} mm, BOM blank [${where(r)}]`);
-      if (r.qtyPerSet !== null && (b.qtyPerSet ?? 0) !== r.qtyPerSet) d.push(`${label} qty per set: drawing ${r.qtyPerSet}, BOM ${b.qtyPerSet ?? 'blank'} [${where(r)}]`);
+      if (!ga && r.qtyPerSet !== null && (b.qtyPerSet ?? 0) !== r.qtyPerSet) d.push(`${label} qty per set: drawing ${r.qtyPerSet}, BOM ${b.qtyPerSet ?? 'blank'} [${where(r)}]`);
       rows.push({ drawing: { mark: r.mark, section: r.section, lengthMm: r.lengthMm, qtyPerSet: r.qtyPerSet, page: r.page }, bom: { row: b.rowNo, mark: b.markNo, section: b.section, lengthMm: b.lengthMm, qtyPerSet: b.qtyPerSet }, ok: d.length === before });
       src.push({ file: dw.file, page: r.page, what: `${label}: ${r.lengthMm ?? '?'} mm x ${r.qtyPerSet ?? '?'} / set` });
     }
@@ -413,6 +441,7 @@ export function c6Weight(inp: DocketCheckInput): CheckResult {
   if (wtTolPct === null) return missingTol('C6', 'Weight tolerance (BOM_CHECK WT_TOL_PCT)');
   if (kgmTolPct === null) return missingTol('C6', 'kg/m tolerance (BOM_CHECK KGM_TOL_PCT)');
   const parts: Part[] = [];
+  const shared = sharedDrawings(inp);
   for (const i of checked(inp)) {
     if (!i.bom) continue;
     const hard: string[] = [];
@@ -421,7 +450,7 @@ export function c6Weight(inp: DocketCheckInput): CheckResult {
     const rows: Record<string, unknown>[] = [];
     for (const l of structLines(i.bom)) {
       const k = keyOf(l);
-      const m = k ? inp.sections[k] : undefined;
+      const m = k ? masterOrFormula(inp.sections, k) : undefined;
       if (!k) {
         hard.push(`row ${l.rowNo} ${l.markNo ?? ''}: section blank`);
         continue;
@@ -443,7 +472,8 @@ export function c6Weight(inp: DocketCheckInput): CheckResult {
     const perSet = r3(sum);
     const refs: SourceRef[] = [];
     let given: { value: number; from: string } | null = null;
-    if (i.drawing.status === 'OK' && i.drawing.weightKg) {
+    // A general arrangement's weight is the whole structure, not this line.
+    if (i.drawing.status === 'OK' && i.drawing.weightKg && (shared.get(i.drawing.file) ?? 0) <= 1) {
       given = { value: i.drawing.weightKg.value, from: `${i.drawing.file}${i.drawing.weightKg.page ? ` p.${i.drawing.weightKg.page}` : ''}` };
       refs.push({ file: i.drawing.file, page: i.drawing.weightKg.page, what: `weight per set ${i.drawing.weightKg.value} kg` });
     } else {
@@ -578,7 +608,7 @@ export function c9Galv(inp: DocketCheckInput): CheckResult {
     let weighable = true;
     for (const l of structLines(i.bom)) {
       const k = keyOf(l);
-      const m = k ? inp.sections[k] : undefined;
+      const m = k ? masterOrFormula(inp.sections, k) : undefined;
       if (!m || !l.lengthMm || !l.qtyPerSet) {
         weighable = false;
         continue;
