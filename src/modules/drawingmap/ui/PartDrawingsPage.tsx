@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { can } from '@/lib/auth/permissions';
-import { boardOrdersAction, markBoardAction, recordFirstOffAction, setNeedsFormingAction } from '@/app/actions/approvedDrawings';
+import { boardOrdersAction, findSheetsInPoDocsAction, markBoardAction, recordFirstOffAction, setNeedsFormingAction } from '@/app/actions/approvedDrawings';
 import type { MarkBoard, MarkBoardRow } from '../server/approvedRefs';
 import { DrawingLink } from './DrawingLink';
 import { ApprovedDrawingCell } from './ApprovedDrawingCell';
@@ -75,6 +75,7 @@ export function PartDrawingsPage({ role, initialOrderId }: { role: string | null
         <p className="text-sm text-slate-500">Loading…</p>
       ) : (
         <>
+          {board.missing.length > 0 && edit && <button className="rounded border border-slate-300 bg-white px-2 py-1 text-xs disabled:opacity-50" disabled={busy} onClick={() => { setBusy(true); void findSheetsInPoDocsAction(board.orderId).then((r) => { setBusy(false); setMsg(r.success ? r.data.message : r.error); if (r.success) void load(); }); }}>Find sheets in PO documents</button>}
           {board.missing.length > 0 && (
             <MissingApprovedAlert missing={board.missing} poNumber={board.poNumber} />
           )}

@@ -6,6 +6,7 @@ import { archiveFile, s3Configured } from '@/lib/s3';
 import { cmpRev, drawingKey, norm, parseDrawingFileName, parseMarks } from '@/lib/drawingmap/mapping';
 import { fileLink, latestLink, setLink } from '@/lib/drawingmap/links';
 import type { DrawingDocGroup, DrawingDocLink } from '../types';
+import { knownDrawingNosFor, relabelByFileName } from './titleRules';
 
 // Drawing files (MD review 28-11, Puja's mail 9): nobody types or pastes a drawing link. A file is
 // uploaded against an order (or a library drawing) or picked up from the PO mail; the app links it
@@ -18,11 +19,8 @@ const MAX_BYTES = 20 * 1024 * 1024;
 const t = (v: unknown, max = 200) => String(v ?? '').trim().slice(0, max) || null;
 
 
-/** Drawing numbers a file name can be matched against: library + the order's BOM / item BOMs. */
-async function knownDrawingNos() {
-  const lib = await prisma.approvedDrawing.findMany({ select: { drawingNo: true } });
-  return [...new Set(lib.map((d) => d.drawingNo))];
-}
+/** Drawing numbers a file name can be matched against: library + the order's own BOM drawing nos (Puja 07-12-2026). */
+const knownDrawingNos = (orderId: number | null = null) => knownDrawingNosFor(orderId);
 
 /**
  * Upload a drawing file. FormData: file, kind, orderId?, approvedDrawingId?, drawingNo?, basisDrawingNo?,
@@ -41,7 +39,7 @@ export async function uploadDrawingFile(form: FormData, user: AuthUser) {
 
   const lib = approvedDrawingId ? await prisma.approvedDrawing.findUnique({ where: { id: approvedDrawingId }, select: { drawingNo: true, revision: true } }) : null;
   if (approvedDrawingId && !lib) throw new UserError('Library drawing not found.');
-  const parsed = parseDrawingFileName(file.name, await knownDrawingNos());
+  const parsed = parseDrawingFileName(file.name, await knownDrawingNos(orderId));
   const drawingNo = t(form.get('drawingNo'), 150) ?? lib?.drawingNo ?? (kind === 'GTP' ? 'GTP' : parsed.drawingNo);
   if (!drawingNo) throw new UserError('Give the drawing no. (it could not be read from the file name).');
   const revision = t(form.get('revision'), 20) ?? parsed.revision ?? lib?.revision ?? '0';
@@ -154,8 +152,11 @@ export async function syncOrderDocuments(orderId: number) {
   if (docs.length === 0) return 0;
   const done = new Set((await prisma.drawingFile.findMany({ where: { orderDocumentId: { in: docs.map((d) => d.id) } }, select: { orderDocumentId: true } })).map((d) => d.orderDocumentId));
   const todo = docs.filter((d) => !done.has(d.id));
-  if (todo.length === 0) return 0;
-  const known = await knownDrawingNos();
+  const known = await knownDrawingNos(orderId);
+  // Rule step (Puja 07-12-2026): rows stored earlier under their file name are re-checked against the master + the
+  // order's BOM drawing nos. and relabelled when the name now matches (edit_logs).
+  const recheck = async () => (await relabelByFileName(orderId, null, known).catch(() => ({ relabelled: [] }))).relabelled.length;
+  if (todo.length === 0) return recheck();
   let n = 0;
   for (const d of todo) {
     const p = parseDrawingFileName(d.fileName, known);
@@ -173,7 +174,7 @@ export async function syncOrderDocuments(orderId: number) {
       // Unique on order_document_id: another request picked it up first.
     }
   }
-  return n;
+  return n + (await recheck());
 }
 
 /** What /api/drawings/open serves: by file id, fab set id, or the latest revision of a drawing (+ sheet). */

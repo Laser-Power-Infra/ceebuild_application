@@ -18,6 +18,10 @@ export async function setNeedsFormingAction(orderId: unknown, markNo: unknown, o
 export async function recordFirstOffAction(orderId: unknown, markNo: unknown, blankMm: unknown, remarks: unknown) {
   return write((user) => recordFirstOff(toId(orderId, 'order'), String(markNo ?? ''), blankMm, remarks, user), { roles: rolesWith('production.edit'), fallback: 'Could not save the first-off sample' });
 }
+/** "Find sheets in PO documents" (Puja 07-12-2026): file-name rule + one cached AI title-block reading per PO drawing. */
+export async function findSheetsInPoDocsAction(orderId: unknown) {
+  return write(async (user) => (await import('@/modules/drawingmap/server/titleLink')).findSheetsInPoDocs(toId(orderId, 'order'), user), { roles: rolesWith('production.edit'), fallback: 'Could not look for the sheets in the PO documents' });
+}
 export async function overrideCardDrawingAction(cardId: unknown, reason: unknown) {
   return write((user) => overrideCardDrawing(toId(cardId, 'card'), reason, user), { roles: ['Admin'], fallback: 'Could not save the override' });
 }

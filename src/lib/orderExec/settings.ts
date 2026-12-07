@@ -25,6 +25,8 @@ export const EXEC_DEFAULTS: SettingsMap = {
   // Machine plan – next 5 days (Puja 06-12-2026, src/lib/planning/machineDays.ts).
   MACHINE_PLAN_DAYS: '5',
   PLAN_STAGE_LAG_DAYS: '1',
+  // Approved sheets in PO documents (Puja 07-12-2026): AI title-block readings per run (0 = file-name rule only).
+  APPROVED_DWG_AI_MAX: '20',
   CAP_KG_DAY_CUTTING: '5000',
   CAP_KG_DAY_PUNCHING: '3000',
   CAP_KG_DAY_NOTCHING: '2000',
