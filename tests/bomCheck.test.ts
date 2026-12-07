@@ -203,6 +203,15 @@ test('C4 general arrangement shared by several lines: each line only against its
   assert.equal(by(2).status, 'FAIL'); // length 340 vs 330 still a difference
   assert.ok(r.diffs.length === 1 && /length: drawing 330 mm, BOM 340 mm/.test(r.diffs[0]));
   assert.equal(by(3).status, 'NA');
+  // Same file stored with spaces / underscores = the same GA; a drawing "PL 200x12" is the BOM's FLAT200X12 (mark pair).
+  const ga2 = drawingOk({ file: 'HERO PROJECT 13M (2).pdf', members: [{ mark: 'WPB-PL-1', name: 'Plate', section: 'PL 200x12', sectionKey: null, lengthMm: 330, qtyPerSet: 6, page: 2 }, { mark: 'CH-1', name: 'Cross arm', section: 'ISMC 200x75', sectionKey: 'ISMC200X75', lengthMm: 900, qtyPerSet: 6, page: 2 }] });
+  const ga2u = { ...ga2, file: 'HERO_PROJECT_13M__2_.pdf' } as DrawingIn;
+  const plate = item({ id: 4, drawing: ga2u, bom: bom({ id: 4, itemId: 4, lines: [line({ rowNo: 1, markNo: 'WPB-PL-1', section: 'FLAT 200x12', sectionKey: 'FLAT200X12', lengthMm: 330, qtyPerSet: 1 })] }) });
+  const board = item({ id: 5, drawing: ga2, bom: bom({ id: 5, itemId: 5, lines: [] }) });
+  const r2 = c4Drawing(input([plate, board]));
+  const by2 = (id: number) => (r2.details.items as { itemId: number; status: string }[]).find((x) => x.itemId === id)!;
+  assert.equal(by2(4).status, 'PASS', r2.reason);
+  assert.equal(by2(5).status, 'NA', r2.reason);
 });
 
 test('C6: flats not in the master take W x t x 0.00785; a stored ISMC key with the web thickness finds the master row', () => {

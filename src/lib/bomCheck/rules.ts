@@ -20,7 +20,16 @@ export const normMark = (m: string | null | undefined) => String(m ?? '').toUppe
 export const structLines = (b: BomIn | null) => (b ? b.lines.filter((l) => l.category === 'STRUCTURE' && l.scope === 'IN_SCOPE') : []);
 const inScope = (l: BomLineIn) => l.scope !== 'NOT_IN_SCOPE' && l.scope !== 'CLIENT_SUPPLY';
 // A stored key is normalised again ("ISMC200X75X6.2" -> ISMC200X75, web thickness is not part of the key).
-const keyOf = (l: { sectionKey: string | null; section: string | null }) => toSectionKey(l.sectionKey) ?? toSectionKey(l.section);
+// A plate given as W x t ("PL 200x12" on a drawing) is the flat key FLAT200X12 (same as the single-piece BOM).
+const plateAsFlat = (k: string | null) => {
+  const m = k?.match(/^(?:PL|PLATE)(\d+(?:\.\d+)?)X(\d+(?:\.\d+)?)$/);
+  if (!m) return k;
+  return Number(m[1]) >= Number(m[2]) ? `FLAT${m[1]}X${m[2]}` : `FLAT${m[2]}X${m[1]}`;
+};
+const toKey = (s: string | null | undefined) => plateAsFlat(toSectionKey(s));
+const keyOf = (l: { sectionKey: string | null; section: string | null }) => toKey(l.sectionKey) ?? toKey(l.section);
+/** Same drawing file whether stored with spaces or underscores ("HERO PROJECT … (2).pdf" = "HERO_PROJECT_…_2_.pdf"). */
+const fileKey = (f: string) => f.toLowerCase().replace(/[^a-z0-9]/g, '');
 /** Master kg/m, else the standard formula for flats / rounds / squares (W x t x 0.00785, d² x 0.00617, a² x 0.00785). */
 const masterOrFormula = (sections: DocketCheckInput['sections'], k: string): { kgPerM: number; locked: boolean } | undefined => {
   const m = sections[k];
@@ -31,7 +40,7 @@ const masterOrFormula = (sections: DocketCheckInput['sections'], k: string): { k
 /** Drawing files shared by several checked lines = general arrangement (each line is one member of it). */
 const sharedDrawings = (inp: DocketCheckInput) => {
   const n = new Map<string, number>();
-  for (const i of checked(inp)) if (i.drawing.status === 'OK') n.set(i.drawing.file, (n.get(i.drawing.file) ?? 0) + 1);
+  for (const i of checked(inp)) if (i.drawing.status === 'OK') n.set(fileKey(i.drawing.file), (n.get(fileKey(i.drawing.file)) ?? 0) + 1);
   return n;
 };
 
@@ -311,14 +320,14 @@ export function c4Drawing(inp: DocketCheckInput): CheckResult {
       parts.push({ item: i, status: 'FAIL', hard: true, reason: 'drawing has members but there is no BOM', diffs: ['no BOM against the drawing'] });
       continue;
     }
-    const ga = (shareCount.get(dw.file) ?? 0) > 1;
+    const ga = (shareCount.get(fileKey(dw.file)) ?? 0) > 1;
     const bom = structLines(i.bom).map((l) => ({ ...l, sectionKey: keyOf(l) }));
-    const allRefs = dw.members.map((m) => ({ ...m, sectionKey: m.sectionKey ?? toSectionKey(m.section) }));
+    const allRefs = dw.members.map((m) => ({ ...m, sectionKey: toKey(m.sectionKey) ?? toKey(m.section) }));
     const refs = ga
       ? allRefs.filter((r) => bom.some((b) => (r.mark && normMark(r.mark) !== '' && normMark(b.markNo) === normMark(r.mark)) || (r.sectionKey && b.sectionKey === r.sectionKey)))
       : allRefs;
     if (ga && !refs.length) {
-      parts.push({ item: i, status: 'NA', reason: `not detailed on the general arrangement ${dw.file} (shared by ${shareCount.get(dw.file)} lines)` });
+      parts.push({ item: i, status: 'NA', reason: `not detailed on the general arrangement ${dw.file} (shared by ${shareCount.get(fileKey(dw.file))} lines)` });
       continue;
     }
     const used = new Set<number>();
@@ -473,7 +482,7 @@ export function c6Weight(inp: DocketCheckInput): CheckResult {
     const refs: SourceRef[] = [];
     let given: { value: number; from: string } | null = null;
     // A general arrangement's weight is the whole structure, not this line.
-    if (i.drawing.status === 'OK' && i.drawing.weightKg && (shared.get(i.drawing.file) ?? 0) <= 1) {
+    if (i.drawing.status === 'OK' && i.drawing.weightKg && (shared.get(fileKey(i.drawing.file)) ?? 0) <= 1) {
       given = { value: i.drawing.weightKg.value, from: `${i.drawing.file}${i.drawing.weightKg.page ? ` p.${i.drawing.weightKg.page}` : ''}` };
       refs.push({ file: i.drawing.file, page: i.drawing.weightKg.page, what: `weight per set ${i.drawing.weightKg.value} kg` });
     } else {
