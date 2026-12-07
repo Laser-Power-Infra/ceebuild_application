@@ -34,6 +34,7 @@ import { markGates } from '@/modules/drawingValidation/server/service';
 import { stockMissingRows, type SmLot } from './stockMissing';
 import { USABLE_DECISIONS } from '@/modules/rm/columns';
 import { parseReceiptMarker, tagsOf } from '@/lib/planning/receiptPlan';
+import { readyAfterPendingDeletes } from '@/lib/stores/entryDelete';
 import type { BarStock, BomIssueRow, CardLineView, CardView, DayReport, DraftBomInfo, EntryLine, EntryMachine, ExceptionRow, MarkStageRow, PlanOptions, PlanSection, PlanView } from '../dailyPlanTypes';
 
 // Daily Plan -> production card -> entry per machine (Puja's build guide 01-12-2026).
@@ -184,11 +185,13 @@ async function heldIds(): Promise<number[]> {
 }
 
 export async function barStock(db: Db, keys: string[], excludePlanId: number | null = null): Promise<Map<string, BarStock[]>> {
+  // Puja 07-12-2026: RM lots waiting for delete approval are on hold – never planned (store rows: heldIds()).
+  const delLots = await (await import('@/modules/stores/server/entryDelete')).pendingDeleteIds(prisma, 'RM_LOT');
   const [stock, lots, planned, cutClosed] = await Promise.all([
     // Rows held by a pending STOCK_ASSIGN request (user 04-12-2026) are never planned until Puja approves.
     db.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, notToCut: null, sectionKey: { in: keys }, id: { notIn: await heldIds() } }, select: { sectionKey: true, lengthMm: true, qty: true, kind: true, reservedIndentNo: true } }),
     // Usable decisions (Puja 06-12-2026): accepted, accepted – re-planned and accepted on debit note.
-    db.rmReceiptLot.findMany({ where: { sectionKey: { in: keys }, decision: { in: [...USABLE_DECISIONS] } }, select: { sectionKey: true, measuredLengthMm: true, nos: true } }),
+    db.rmReceiptLot.findMany({ where: { sectionKey: { in: keys }, decision: { in: [...USABLE_DECISIONS] }, ...(delLots.length ? { id: { notIn: delLots } } : {}) }, select: { sectionKey: true, measuredLengthMm: true, nos: true } }),
     db.$queryRaw<{ sectionKey: string; len: number; bars: number }[]>(sql`SELECT l.section_key AS "sectionKey", l.bar_length_mm AS len, sum(l.qty_bars)::int AS bars
       FROM daily_plan_line l JOIN daily_plan p ON p.plan_id = l.plan_id WHERE p.status IN ('DRAFT', 'RELEASED') ${excludePlanId ? sql`AND p.plan_id <> ${excludePlanId}` : sql``} GROUP BY 1, 2`),
     // Bars of received lots already cut on CLOSED plans (pieces cut / pieces per bar of the card) – they are gone.
@@ -1182,7 +1185,9 @@ async function bookOnLine(tx: Tx, user: AuthUser, a: BookIn) {
   }
   let ch;
   try {
-    ch = checkEntry({ planned: l.plannedPcs, madeBefore: before, qty, remark, prevOpMade: prev ? (made.get(`${l.id}|${prev}`)?.made ?? 0) : null, prevOpLabel: prev ? opLabel(prev) : undefined, isLastOp: operation === lastOp, lastOpMadeAfter: made.get(`${l.id}|${lastOp}`)?.made ?? 0 });
+    // Puja 07-12-2026: pieces of previous-stage entries waiting for delete approval are on hold – the next stage cannot take them.
+    const prevHeld = prev && qty > 0 ? await (await import('@/modules/stores/server/entryDelete')).pendingDeleteQty(tx, l.id, prev) : 0;
+    ch = checkEntry({ planned: l.plannedPcs, madeBefore: before, qty, remark, prevOpMade: prev ? readyAfterPendingDeletes(made.get(`${l.id}|${prev}`)?.made ?? 0, prevHeld) : null, prevOpLabel: prev ? opLabel(prev) : undefined, isLastOp: operation === lastOp, lastOpMadeAfter: made.get(`${l.id}|${lastOp}`)?.made ?? 0 });
   } catch (e) {
     throw new UserError((e as Error).message);
   }

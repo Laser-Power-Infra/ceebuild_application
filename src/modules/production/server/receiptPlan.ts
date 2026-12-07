@@ -130,8 +130,10 @@ async function compute(p: ReceiptPlanParams, o: { forCards: boolean; excludePlan
     select: { id: true, receiptNo: true, receiptDate: true, supplier: true, orderId: true, order: { select: { poNumber: true } }, lots: { orderBy: { id: 'asc' } } },
     orderBy: [{ receiptDate: 'asc' }, { id: 'asc' }],
   });
-  const lotRows = receipts.flatMap((r) => r.lots.map((l) => ({ r, l, cls: lotClass(l.decision, l.lengthStatus) as LotClass })));
-  const usable = lotRows.filter((x) => x.cls === 'OK' || x.cls === 'DECIDED');
+  // Puja 07-12-2026: deleted lots are gone; lots waiting for delete approval are on hold (never planned).
+  const delHeld = new Set(await (await import('@/modules/stores/server/entryDelete')).pendingDeleteIds(prisma, 'RM_LOT'));
+  const lotRows = receipts.flatMap((r) => r.lots.filter((l) => l.decision !== 'DELETED').map((l) => ({ r, l, cls: lotClass(l.decision, l.lengthStatus) as LotClass })));
+  const usable = lotRows.filter((x) => (x.cls === 'OK' || x.cls === 'DECIDED') && !delHeld.has(x.l.id));
   const shares = await lotShares(usable.map((x) => x.l.id));
   const groupsIn = groupReceiptBars(usable.map((x) => ({ lotId: x.l.id, sectionKey: x.l.sectionKey, measuredLengthMm: x.l.measuredLengthMm, cls: x.cls, shares: (shares.get(x.l.id) ?? []).map((sh) => ({ orderId: sh.orderId, bars: sh.bars })) })));
   const sections = [...new Set(groupsIn.map((g) => g.sectionKey))];
@@ -512,7 +514,7 @@ export async function lotsAwaitingDecision(): Promise<LotDecisionRow[]> {
   const s = await getPlanSettings();
   const lots = await prisma.rmReceiptLot
     .findMany({
-      where: { decision: { notIn: ['ACCEPTED', 'ACCEPTED_REPLANNED', 'DEBIT_NOTE', 'REJECTED'] } },
+      where: { decision: { notIn: ['ACCEPTED', 'ACCEPTED_REPLANNED', 'DEBIT_NOTE', 'REJECTED', 'DELETED'] } },
       select: { id: true, sectionKey: true, sectionLabel: true, orderedLengthMm: true, measuredLengthMm: true, nos: true, wtKg: true, lengthStatus: true, decision: true, decisionReason: true, receipt: { select: { receiptNo: true, receiptDate: true, supplier: true, orderId: true, order: { select: { poNumber: true, cancelStatus: true } } } } },
       orderBy: { id: 'desc' },
       take: 200,

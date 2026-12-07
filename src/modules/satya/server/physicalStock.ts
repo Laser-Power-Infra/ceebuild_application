@@ -249,7 +249,9 @@ export async function consumeBarsForCard(tx: Tx, cardId: number, byName: string)
   if (todo <= 0) return 0;
   const orderIds = [...new Set(c.lines.map((l) => l.orderId))];
   const po = [...new Set(c.lines.map((l) => l.poNumber))].join(', ');
-  const rows = await tx.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, sectionKey: c.sectionKey, lengthMm: c.barLengthMm }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
+  // Puja 07-12-2026: rows waiting for delete approval are on hold – never cut.
+  const delHeld = await (await import('@/modules/stores/server/entryDelete')).pendingDeleteIds(tx, 'STORE_STOCK');
+  const rows = await tx.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, sectionKey: c.sectionKey, lengthMm: c.barLengthMm, ...(delHeld.length ? { id: { notIn: delHeld } } : {}) }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
   const mine = (r: (typeof rows)[number]) => orderIds.some((o) => String(r.reservedIndentNo ?? '').startsWith(`IND-${o}-`));
   const ordered = [...rows.filter(mine), ...rows.filter((r) => !r.reservedIndentNo)];
   let taken = 0;

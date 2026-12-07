@@ -5,6 +5,7 @@ import { entryMachinesAction, listEntriesAction } from '@/app/actions/dailyPlan'
 import { dailyOptionsAction } from '@/app/actions/dailyProduction';
 import { MANUAL_LABEL, SOURCE_LABELS, type EntrySource } from '@/lib/planning/dailyEntry';
 import type { EntryList, EntryMachine } from '../dailyPlanTypes';
+import { EntryDeleteCell, useEntryDeleteStates } from '@/modules/stores/ui/EntryDelete';
 
 // Production entry list (Puja build guide 01-12-2026 msg 3, outputs): filter by date range, machine and
 // order; pieces + MT per machine per day; done vs pending per mark of the order; Excel export. Reads the
@@ -27,6 +28,8 @@ export function EntryListPage() {
   }, []);
   const load = useCallback(() => void listEntriesAction(f).then((r) => (r.success ? (setData(r.data), setErr(null)) : setErr(r.error))), [f]);
   useEffect(load, [load]);
+  // Entry delete with Admin approval (Puja 07-12-2026): card-based entries only.
+  const del = useEntryDeleteStates('PROD_ENTRY', data ? data.rows.filter((r) => r.origin === 'CARD').map((r) => r.id) : []);
   const qs = new URLSearchParams({ from: f.from, to: f.to, ...(f.machineId ? { machineId: f.machineId } : {}), ...(f.orderId ? { orderId: f.orderId } : {}) }).toString();
   const total = data ? { pcs: data.rows.reduce((a, r) => a + r.qty, 0), mt: data.totals.reduce((a, t) => a + t.mt, 0) } : null;
 
@@ -85,7 +88,7 @@ export function EntryListPage() {
           )}
           <section className="overflow-x-auto rounded border bg-white p-2">
             <table className="w-full text-xs">
-              <thead className="bg-slate-50 text-left"><tr><th className="p-1">Date</th><th>Shift</th><th>Machine</th><th>Op.</th><th>Card</th><th>PO</th><th>Mark</th><th>Section</th><th>mm</th><th>Pcs</th><th>Kg</th><th>Source</th><th>Operator</th><th>Status</th><th>Remark</th><th>By</th><th>Photo</th></tr></thead>
+              <thead className="bg-slate-50 text-left"><tr><th className="p-1">Date</th><th>Shift</th><th>Machine</th><th>Op.</th><th>Card</th><th>PO</th><th>Mark</th><th>Section</th><th>mm</th><th>Pcs</th><th>Kg</th><th>Source</th><th>Operator</th><th>Status</th><th>Remark</th><th>By</th><th>Photo</th><th>Delete</th></tr></thead>
               <tbody>
                 {data.rows.map((r) => (
                   <tr key={`${r.origin}${r.id}`} className={`border-t align-top ${r.status === 'MANUAL' ? 'bg-amber-50' : r.status === 'OTHER' ? 'bg-orange-50' : ''}`}>
@@ -106,6 +109,7 @@ export function EntryListPage() {
                     <td>{r.remark}</td>
                     <td>{r.enteredBy}</td>
                     <td>{r.photoKey && <a className="text-blue-700 underline" href={`/api/attachments/${encodeURIComponent(r.photoKey)}`} target="_blank" rel="noreferrer">photo</a>}</td>
+                    <td>{r.origin === 'CARD' && <EntryDeleteCell kind="PROD_ENTRY" id={r.id} st={del.states?.rows[r.id]} ready={del.states?.ready ?? true} label={`${r.operation} · ${r.qty} pcs`} refresh={() => (del.reload(), load())} />}</td>
                   </tr>
                 ))}
               </tbody>

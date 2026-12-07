@@ -27,6 +27,8 @@ import { barsUsedForm } from '@/app/actions/stores';
 import { btn, field, Msg } from '@/modules/stores/ui/kit';
 import { AddEntryDialog } from '@/components/hub/AddEntryDialog';
 import { EntryLog } from '@/components/hub/EntryLog';
+import { entryDeleteStates } from '@/modules/stores/server/entryDelete';
+import { EntryDeleteCell } from '@/modules/stores/ui/EntryDelete';
 import { ApprovalQueue } from '@/modules/drawingmap/ui/ApprovalQueue';
 import { approvalQueue } from '@/modules/drawingmap/server/validation';
 import { productionEntryLog } from '@/modules/production/server/entryList';
@@ -72,6 +74,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   const home = sp.home === 'audit' ? 'audit' : sp.home === 'maint' ? 'maint' : sp.home === 'people' ? 'people' : sp.home === 'summary' ? 'summary' : sp.home === 'stock' ? 'stock' : sp.home === 'indent' ? 'indent' : sp.home === 'purchase' || sp.tab ? 'purchase' : 'production'; // user 04-12-2026: Production entry is function 1
   const stockTab = sp.stage === 'found' || sp.stage === 'out' || sp.stage === 'used' ? sp.stage : 'count';
   const [phys, hoOrders] = home === 'stock' || home === 'summary' ? await Promise.all([physicalStockView().catch(() => null), hoOrderList().catch(() => [])] as const) : ([null, []] as const);
+  // Wrong stock entry: Request delete / Delete (Admin) per free store row (Puja 07-12-2026, entry delete with approval).
+  const outDel = home === 'stock' && stockTab === 'out' && phys && user ? await entryDeleteStates('STORE_STOCK', phys.rows.filter((r) => !r.assignedTo).map((r) => r.id), user).catch(() => null) : null;
   // Stock check over everything Management Review counts (Puja 06-12-2026).
   const chk = (home === 'stock' && (sp.stage ?? 'count') === 'count') || home === 'summary' ? await stockCheckView().catch(() => null) : null;
   const stage = pickStage(sp.stage);
@@ -625,7 +629,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
           {stockTab === 'out' && (
             <Card title={tr(lang, 'Scrap / rusted / wrong stock', 'स्क्रैप / जंग / गलत स्टॉक')} icon="stock">
               <Tbl
-                head={[tr(lang, 'Section', 'सेक्शन'), tr(lang, 'Length', 'लंबाई'), tr(lang, 'Book pcs', 'बुक पीस'), tr(lang, 'Send out', 'बाहर करें')]}
+                head={[tr(lang, 'Section', 'सेक्शन'), tr(lang, 'Length', 'लंबाई'), tr(lang, 'Book pcs', 'बुक पीस'), tr(lang, 'Send out', 'बाहर करें'), tr(lang, 'Wrong entry', 'गलत एंट्री')]}
                 rows={phys.rows.filter((r) => !r.assignedTo).map((r) => [
                   r.section,
                   r.lengthMm,
@@ -647,6 +651,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                       <button className={btn}>{tr(lang, 'Send to HO', 'HO को भेजें')}</button>
                     </form>
                   ),
+                  outDel ? <EntryDeleteCell key="d" kind="STORE_STOCK" id={r.id} st={outDel.rows[r.id]} ready={outDel.ready} label={`${r.section} ${r.lengthMm} mm × ${r.bookQty}`} /> : '–',
                 ])}
                 empty={tr(lang, 'No free stock.', 'कोई फ्री स्टॉक नहीं।')}
               />

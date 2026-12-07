@@ -7,6 +7,8 @@ import type { SectionListRow } from '@/modules/satya/types';
 import { storePopupData } from '@/modules/satya/server/storePopups';
 import { StorePopups } from '@/modules/satya/ui/StorePopups';
 import { StoreStockPage } from '@/modules/rm/ui/StoreStockPage';
+import { entryDeleteStates } from '@/modules/stores/server/entryDelete';
+import { EntryDeleteCell } from '@/modules/stores/ui/EntryDelete';
 import { StockPending } from '@/modules/finance/ui/FlowPending';
 import { Msg } from '@/modules/stores/ui/kit';
 import { hubContext } from '@/lib/ui/hubServer';
@@ -39,7 +41,19 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
   const tot = stockTotals(list);
   const back = `${STOCK_PAGE}${sel ? `?f=${sel.key}` : ''}`;
 
+  // Entry delete with Admin approval (Puja 07-12-2026): store rows get Request delete / Delete (Admin) + their state.
+  const storeIds = list.slice(0, 300).filter((r) => r.key.startsWith('STORE|') && r.sourceId).map((r) => r.sourceId!);
+  const delStates = user && storeIds.length ? await entryDeleteStates('STORE_STOCK', storeIds, user).catch(() => null) : null;
+  const delCell = (r: SectionListRow) =>
+    delStates && r.key.startsWith('STORE|') && r.sourceId ? (
+      <EntryDeleteCell kind="STORE_STOCK" id={r.sourceId} st={delStates.rows[r.sourceId]} ready={delStates.ready} label={`${r.section} ${r.lengthMm ?? ''} mm × ${r.pcs}`} />
+    ) : null;
   const action = (r: SectionListRow) => {
+    const d = delCell(r);
+    const a = baseAction(r);
+    return d ? <span className="flex flex-col gap-1">{a}{d}</span> : a;
+  };
+  const baseAction = (r: SectionListRow) => {
     if (r.hold) return <Chip s="red">{r.hold}</Chip>;
     const assign = r.key.startsWith('STORE|') && r.sourceId ? <Lnk href={`/stock/assign?id=${r.sourceId}`}>{tr(lang, 'Assign to order', 'ऑर्डर पर दें')}</Lnk> : null;
     if (r.group === 'UNCUT_FREE') return <span className="flex gap-3">{assign}<Lnk href="/production/plan">{tr(lang, "Add to today's cutting", 'आज की कटिंग में')}</Lnk></span>;

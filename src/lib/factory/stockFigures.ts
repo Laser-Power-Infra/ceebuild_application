@@ -34,7 +34,9 @@ export const isHeld = (r: Pick<StockFigureRow, 'hold'>) => !!(r.hold && r.hold.t
 export const isFree = (r: StockFigureRow) => !isHeld(r) && (FREE_GROUPS as readonly string[]).includes(r.group);
 
 /** Reason a free store row is on hold, from its stored status fields; null = free. */
-export function stockHoldReason(s: { notToCut?: string | null; assignPending?: boolean }): string | null {
+export function stockHoldReason(s: { notToCut?: string | null; assignPending?: boolean; deletePending?: boolean }): string | null {
+  // Puja 07-12-2026: an entry waiting for delete approval is on hold – never free, assigned, cut or issued.
+  if (s.deletePending) return 'On hold – delete pending approval';
   const n = String(s.notToCut ?? '').trim();
   if (n) return `On hold – not to be cut: ${n}`;
   if (s.assignPending) return 'On hold – proposed for an order, waiting for approval';

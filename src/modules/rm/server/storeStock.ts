@@ -132,6 +132,9 @@ export async function saveStoreStock(input: Record<string, unknown>, user: AuthU
   return prisma.$transaction(async (tx) => {
     const before = id ? await tx.rmStoreStock.findUnique({ where: { id } }) : null;
     if (id && !before) throw new UserError('Stock row not found.');
+    // Puja 07-12-2026: no edit while a delete waits for approval (the row is on hold).
+    if (id && (await tx.approvalRequest.findFirst({ where: { type: 'ENTRY_DELETE', status: { in: ['PENDING', 'APPLYING'] }, refTable: 'rm_store_stock', refId: id }, select: { id: true } })))
+      throw new UserError('This stock entry is on hold – delete pending approval. Withdraw the request or wait for Admin.');
     const row = id ? await tx.rmStoreStock.update({ where: { id }, data }) : await tx.rmStoreStock.create({ data: { ...data, createdByName: user.name } });
     await tx.editLog.create({
       data: { tableName: 'rm_store_stock', recordId: row.id, fieldName: id ? 'UPDATE' : 'ALL_FIELDS', oldValue: before ? JSON.stringify({ ...before, createdAt: undefined, updatedAt: undefined }) : 'NONE (New Record)', newValue: JSON.stringify(data), ...auditUser(user) },
@@ -145,6 +148,11 @@ export async function setStoreStockActive(id: number, active: boolean, user: Aut
   if (!r) throw new UserError('Stock row not found.');
   // User 04-12-2026: physical stock is never deleted by the factory – it marks scrap / not available (HO approves).
   if (!active && !isAdminRole(user.role)) throw new UserError('Stock cannot be removed here. Mark it Scrap / Rusted / Not physically available – Head Office approves.');
+  // Puja 07-12-2026: a deleted entry stays deleted (kept for the audit), it is never put back from here.
+  if (active) {
+    const gone = await prisma.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM entry_deletes WHERE ref_table = 'rm_store_stock' AND ref_id = ${id}`.catch(() => [{ n: 0 }]);
+    if (gone[0]?.n) throw new UserError('This stock entry was deleted (approved) – it cannot be put back. Add a new entry if the material is there.');
+  }
   await prisma.rmStoreStock.update({ where: { id }, data: { active, updatedByName: user.name } });
   await prisma.editLog.create({ data: { tableName: 'rm_store_stock', recordId: id, fieldName: 'active', oldValue: String(r.active), newValue: String(active), ...auditUser(user) } });
   return { id };
@@ -156,7 +164,9 @@ export const PLANNABLE_STOCK = { active: true, qty: { gt: 0 }, notToCut: null } 
 /** Active, unreserved stock of these sections, as planner lots (the note carries store#id for the deduction on issue). */
 export async function stockLotsFor(tx: Tx, sectionKeys: string[]): Promise<StockLot[]> {
   if (!sectionKeys.length) return [];
-  const rows = await tx.rmStoreStock.findMany({ where: { ...PLANNABLE_STOCK, sectionKey: { in: sectionKeys } }, orderBy: [{ lengthMm: 'desc' }] });
+  // Puja 07-12-2026: rows waiting for delete approval are on hold – never planned / issued.
+  const held = await (await import('@/modules/stores/server/entryDelete')).pendingDeleteIds(tx, 'STORE_STOCK');
+  const rows = await tx.rmStoreStock.findMany({ where: { ...PLANNABLE_STOCK, sectionKey: { in: sectionKeys }, ...(held.length ? { id: { notIn: held } } : {}) }, orderBy: [{ lengthMm: 'desc' }] });
   return rows.map((r) => ({
     sectionKey: r.sectionKey,
     lengthMm: r.lengthMm,
@@ -168,9 +178,11 @@ export async function stockLotsFor(tx: Tx, sectionKeys: string[]): Promise<Stock
 
 /** On issue: take the bars the plan used out of the register (reserved for this indent). */
 export async function reserveStockForIndent(tx: Tx, uses: StockUse[] | undefined, indentNo: string, user: AuthUser) {
+  const held = new Set(uses?.length ? await (await import('@/modules/stores/server/entryDelete')).pendingDeleteIds(tx, 'STORE_STOCK') : []);
   for (const u of uses ?? []) {
     const id = Number(String(u.note ?? '').match(TAG)?.[1]);
     if (!id || !(u.barsUsed > 0)) continue;
+    if (held.has(id)) throw new UserError(`Store stock #${id} is on hold – delete pending approval. Re-plan the indent without it, or decide the delete first.`);
     const r = await tx.rmStoreStock.findUnique({ where: { id } });
     if (!r) continue;
     const left = Math.max(0, r.qty - u.barsUsed);

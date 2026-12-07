@@ -158,7 +158,7 @@ export async function lotInputs(tx: Tx | typeof prisma, orderId: number, input: 
     ratePerKg: rateOf(l.sectionKey),
     // An Admin override (remark set) keeps its decision; old DEBIT_NOTE entries and lots on hold for the vendor's reply
     // (VENDOR_HOLD, Puja 06-12-2026) keep theirs too.
-    overrideDecision: l.overrideRemark || l.decision === 'DEBIT_NOTE' || l.decision === 'VENDOR_HOLD' ? (l.decision as LotDecision) : null,
+    overrideDecision: l.overrideRemark || l.decision === 'DEBIT_NOTE' || l.decision === 'VENDOR_HOLD' ? (l.decision as Exclude<LotDecision, 'DELETED'>) : null,
   }));
 }
 
@@ -168,7 +168,8 @@ export async function lotInputs(tx: Tx | typeof prisma, orderId: number, input: 
  * an error text instead when the order cannot be planned yet (no / draft BOM).
  */
 async function computeMapping(tx: Tx | typeof prisma, orderId: number): Promise<MappingRun | { error: string }> {
-  const lots = await tx.rmReceiptLot.findMany({ where: { receipt: { orderId } }, orderBy: { id: 'asc' } });
+  // Deleted lots (entry delete approved, Puja 07-12-2026) are never mapped / re-decided again.
+  const lots = await tx.rmReceiptLot.findMany({ where: { receipt: { orderId }, decision: { not: 'DELETED' } }, orderBy: { id: 'asc' } });
   let input: PlanningInput;
   try {
     input = await loadPlanningInput(tx, orderId);
@@ -428,6 +429,7 @@ export async function updateLot(lotId: number, i: Input, user: AuthUser) {
   const out = await prisma.$transaction(async (tx) => {
     const lot = await tx.rmReceiptLot.findUnique({ where: { id: lotId }, include: { receipt: { select: { id: true, orderId: true } } } });
     if (!lot) throw new UserError('Lot not found.');
+    if (lot.decision === 'DELETED') throw new UserError('This lot was deleted (approved) – it is kept only for the audit.');
     await lockOrder(tx, lot.receipt.orderId);
     const wanted = String(i.decision ?? 'AUTO').toUpperCase();
     const debitNoteNo = str(i.debitNoteNo, 100);
