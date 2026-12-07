@@ -107,7 +107,9 @@ export function attachBomLines(a: AttachBomItem | null, lineQty: string | null |
     unitWtKg: pos(r.unitWtKg),
     category: 'STRUCTURE',
   }));
-  return { group: { name, drawingNo, sets: qty, lines }, note };
+  const thinOnly = rows.filter((r) => /^\s*(PL|PLATE)\.?\s*\d+(\.\d+)?\s*(MM)?\s*$/i.test(String(r.section ?? '')));
+  const warn = thinOnly.length ? ` Plate size missing (only thickness "${thinOnly[0].section}"): give the blank W x T and length on the BOM line.` : '';
+  return { group: { name, drawingNo, sets: qty, lines }, note: (note + warn).trim() };
 }
 
 /** A line that is a steel part (clamp, cleat, bracket ...) is never a bought-out: it is made from the library. */
