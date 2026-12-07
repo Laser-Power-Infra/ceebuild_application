@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Section keys keep the decimal point (07-12-2026)
+- What: the section key dropped every dot, so "Flat 50x1.6" / "Sheet 1219x1.6" became FLAT50X16 / SHEET1219X16 (a 16 mm size, ten times the weight by formula). A decimal point between two digits is now kept (1.6 stays 1.6, 6.0 = 6); other dots ("PL.10", "M.S.") still go (`keepDecimals`, `src/lib/bom/parse.ts`). Found in the SECTION_REKEY_0612 dry run, which would have renamed FLAT50X1.6 to FLAT50X16: run the dry run again before applying.
+- Test: tests/supplierComparative.test.ts.
+
 ### GST / TDS uploads: portal Excel read, empty AI reads not cached, failed uploads kept (07-12-2026)
 - What: (1) GSTR-2B / GSTR-1 portal Excel has two header rows ("Invoice details" over "Invoice number / Invoice date", "Tax Amount" over IGST / CGST / SGST / cess) – they are joined, so the invoices are read (before: every row dropped as "invoice no. missing", nothing saved). (2) An empty AI read of a PDF is no longer kept in the AI guard cache (24 h) – the next upload reads again; stored empty answers are not served. (3) The uploaded file is archived and logged (edit_logs acc_stat_import_failed) even when nothing could be read.
 - Note: portal GSTR-2B / GSTR-1 PDFs are summaries without invoice rows – upload the Excel / JSON for those.
