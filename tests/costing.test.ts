@@ -675,3 +675,17 @@ test('Puja 07-12-2026: an item quoted per set / no. / m takes VA_PCT_NON_KG; per
   // No master row for non-kg = the general default.
   assert.equal(computeCosting(input({ rates: rs.filter((x) => x.kind !== 'VA_PCT_NON_KG'), quoteUnit: 'SET' })).vaPct, 12);
 });
+
+test('Puja 07-12-2026: nuts & bolts sold at NB_QUOTE_RATE per kg (GI 120 / MS 100); cost stays the purchase cost', () => {
+  const nb = line({ rowNo: 3, markNo: null, description: 'Hex bolt M16x40', section: null, sectionKey: null, lengthMm: null, qtyPerSet: 8, unitWtKg: 0.12, category: 'NUTS_BOLTS', rateKey: 'M16X40' });
+  const rs = [...baseRates(), rate('NB_QUOTE_RATE', 120, 'Rs/kg', 'GI'), rate('NB_QUOTE_RATE', 100, 'Rs/kg', 'MS')];
+  const gi = computeCosting(input({ rates: rs, lines: [line(), nb] })).lines[1];
+  assert.equal(gi.sell, Math.round(8 * 0.12 * 120 * 100) / 100);
+  assert.equal(gi.rm, Math.round(8 * 0.12 * 110 * 100) / 100);
+  assert.match(gi.note ?? '', /Rs 120\/kg \(GI/);
+  const ms = computeCosting(input({ rates: rs, galvanised: false, lines: [line(), nb] })).lines[1];
+  assert.equal(ms.sell, Math.round(8 * 0.12 * 100 * 100) / 100);
+  // No quote rate in the master = cost + margin as before.
+  const old = computeCosting(input({ lines: [line(), nb] })).lines[1];
+  assert.equal(old.sell, Math.round(8 * 0.12 * 110 * 1.05 * 100) / 100);
+});

@@ -177,7 +177,7 @@ export function legacyOffer(d: SheetDetail, h: Pick<SheetHeader, 'qty' | 'uom'>,
   return offerRate({
     qty,
     enquiryUom: uom,
-    ratePerKg: qKg ? (res.structure.sell * factor) / qKg : res.structure.sellPerKg * factor,
+    ratePerKg: qKg ? ((res.structure.sell + (res.nutsBolts?.sell ?? 0) + (res.boughtOut?.sell ?? 0)) * factor) / qKg : res.structure.sellPerKg * factor,
     billedWtKg: res.structure.billedWtKg,
     sets: res.sets ?? res.totalSets,
     otherSell: ((res.nutsBolts?.sell ?? 0) + (res.boughtOut?.sell ?? 0)) * factor,

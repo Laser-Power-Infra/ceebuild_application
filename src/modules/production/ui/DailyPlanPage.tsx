@@ -387,7 +387,9 @@ export function DailyPlanPage({ role }: { role: string }) {
                         </span>
                       ))}
                     <CardJobBar card={c} ctx={jobCtx} editable={!!jobCtx?.canEdit && c.status !== 'CLOSED' && p.status !== 'CLOSED'} busy={busy} onSet={setJob} />
-                    <a className="ml-auto text-blue-700 underline" href={`/api/production/cards/pdf?card=${c.id}`} target="_blank" rel="noreferrer">print</a>
+                    {/* Puja 07-12-2026: entry against the card right where it is shown (pre-filled Production Entry). */}
+                    <a className="ml-auto font-semibold text-blue-700 underline" href={entryUrl('', { card: c.cardNo })}>Production entry →</a>
+                    <a className="text-blue-700 underline" href={`/api/production/cards/pdf?card=${c.id}`} target="_blank" rel="noreferrer">print</a>
                   </div>
                   <div className="mt-1 text-xs text-slate-700">
                     Pattern (order tag [PO mark] per cut):
@@ -398,7 +400,7 @@ export function DailyPlanPage({ role }: { role: string }) {
                     ))}
                   </div>
                   <table className="mt-2 w-full text-xs">
-                    <thead className="bg-slate-50 text-left text-slate-600"><tr><th className="p-1">PO / client</th><th>Mark</th><th>Part code</th><th>BOM line</th><th>Cut mm</th><th>Pcs</th><th>Kg</th><th>Route</th><th>Drawing</th><th>Priority</th><th>QR</th></tr></thead>
+                    <thead className="bg-slate-50 text-left text-slate-600"><tr><th className="p-1">PO / client</th><th>Mark</th><th>Part code</th><th>BOM line</th><th>Cut mm</th><th>Pcs</th><th>Kg</th><th>Route</th><th>Drawing</th><th>Priority</th><th>Entry / QR</th></tr></thead>
                     <tbody>
                       {c.lines.map((l) => (
                         <tr key={l.id} className="border-t align-top">
@@ -420,6 +422,7 @@ export function DailyPlanPage({ role }: { role: string }) {
                           </td>
                           <td className="text-slate-500">{l.priority === 'HIGH' && <b className="text-red-700">High · </b>}{l.priorityNote}</td>
                           <td>
+                            <a className="mr-2 font-semibold text-blue-700 underline" href={entryUrl('', { card: c.cardNo, line: l.id })} title="Production Entry for this line (pre-filled)">Entry</a>
                             <button className="text-blue-700 underline" onClick={() => setQrLine(qrLine === l.id ? null : l.id)}>{qrLine === l.id ? 'hide' : 'QR'}</button>
                             {qrLine === l.id && (
                               <a href={entryUrl(window.location.origin, { card: c.cardNo, line: l.id })} target="_blank" rel="noreferrer" className="mt-1 block" title="Production Entry for this line">

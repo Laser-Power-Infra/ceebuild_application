@@ -2,6 +2,12 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Nuts & bolts quote rate, entry on the production card (07-12-2026, Puja)
+- Nuts & bolts: selling price = Costing Master NB_QUOTE_RATE per kg of the finish (GI 120, MS 100 – add the two rows on the Costing Master); cost stays the purchase cost. An item quoted in kg / MT now carries its nuts & bolts and bought-outs in the rate (CEE-000545 #5817 had no rate).
+- Production card (Daily plan): "Production entry →" on each card and "Entry" on each line open Production Entry pre-filled (who did it + machine as before).
+- A draft plan's card (drawing / card validation pending, not released) also takes entries, noted "before release – validation pending"; its cards can no longer be regenerated once production is entered.
+- Test: tests/costing.test.ts; /production/plan → card → Entry.
+
 ### Section keys keep the decimal point (07-12-2026)
 - What: the section key dropped every dot, so "Flat 50x1.6" / "Sheet 1219x1.6" became FLAT50X16 / SHEET1219X16 (a 16 mm size, ten times the weight by formula). A decimal point between two digits is now kept (1.6 stays 1.6, 6.0 = 6); other dots ("PL.10", "M.S.") still go (`keepDecimals`, `src/lib/bom/parse.ts`). Found in the SECTION_REKEY_0612 dry run, which would have renamed FLAT50X1.6 to FLAT50X16: run the dry run again before applying.
 - Test: tests/supplierComparative.test.ts.

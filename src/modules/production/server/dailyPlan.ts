@@ -445,6 +445,10 @@ export interface CardCtx {
 
 /** Card writer of a draft plan: removes its cards, then cards are numbered PC-YYMMDD-NNN. */
 export async function cardContext(tx: Tx, plan: { id: number; planNo: string; planDate: Date }, user: AuthUser, prio: Map<number, OrderPriority>): Promise<CardCtx> {
+  // A draft card can now take entries (Puja 07-12-2026): never regenerate (delete) cards that have production on them.
+  const planCardIds = (await tx.planCard.findMany({ where: { planId: plan.id }, select: { id: true } })).map((c) => c.id);
+  const booked = planCardIds.length ? await tx.cardEntry.findFirst({ where: { cardId: { in: planCardIds } }, select: { cardNo: true } }) : null;
+  if (booked) throw new UserError(`Plan ${plan.planNo}: production is already entered on card ${booked.cardNo} – the cards cannot be regenerated. Make a new plan for the rest.`);
   await tx.planCard.deleteMany({ where: { planId: plan.id } });
   const overrides = new Map((await tx.markRouteOverride.findMany()).map((r) => [`${r.orderId}|${upper(r.markNo)}`, r.route]));
   const machines = await tx.machine.findMany({ where: { active: true }, orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }], select: { id: true, code: true, operation: true } });
@@ -926,7 +930,8 @@ export async function entryLines(q: { machineId?: number | null; cardNo?: string
       ...(q.machineId ? { machineId: q.machineId } : {}),
       // Factory entry stage tabs (user 04-12-2026): every released line of these stages, any machine.
       ...(q.operations?.length ? { operation: { in: q.operations } } : {}),
-      card: { plan: { status: 'RELEASED' }, ...(cardNo ? { cardNo } : {}), ...(q.cardLineId ? { lines: { some: { id: q.cardLineId } } } : {}) },
+      // Puja 07-12-2026: entry also on a draft plan's card (validation / release pending) – the entry is noted "before release".
+      card: { plan: { status: { in: ['DRAFT', 'RELEASED'] } }, ...(cardNo ? { cardNo } : {}), ...(q.cardLineId ? { lines: { some: { id: q.cardLineId } } } : {}) },
     },
     include: { card: { include: { lines: true } } },
     orderBy: [{ card: { cardDate: 'asc' } }, { cardId: 'asc' }, { sequence: 'asc' }],
@@ -1174,7 +1179,9 @@ async function bookOnLine(tx: Tx, user: AuthUser, a: BookIn) {
   await tx.$queryRaw(sql`SELECT card_line_id FROM production_card_line WHERE card_line_id = ${cardLineId} FOR UPDATE`);
   const l = await tx.planCardLine.findUnique({ where: { id: cardLineId }, include: { card: { include: { plan: { select: { status: true } }, ops: true, planLine: { select: { source: true } } } } } });
   if (!l) throw new UserError('Card line not found.');
-  if (l.card.plan.status !== 'RELEASED') throw new UserError(`Card ${l.cardNo} is not released.`);
+  // Puja 07-12-2026: "drawing validation pending" must not stop the entry – a draft (not yet released) card takes it too.
+  if (l.card.plan.status !== 'RELEASED' && l.card.plan.status !== 'DRAFT') throw new UserError(`Card ${l.cardNo} is ${l.card.plan.status.toLowerCase()}.`);
+  const beforeRelease = l.card.plan.status === 'DRAFT' ? ' (before release – validation pending)' : '';
   const op = l.card.ops.find((o) => o.operation === operation);
   if (!op) throw new UserError(`${opLabel(operation)} is not on card ${l.cardNo}.`);
   const m = await tx.machine.findUnique({ where: { id: machineId } });
@@ -1228,7 +1235,7 @@ async function bookOnLine(tx: Tx, user: AuthUser, a: BookIn) {
         markNo: upper(l.markNo),
         pieces: ch.booked,
         operatorName: head.operatorName, labourBy: head.labourBy, contractorPartyId: head.contractorPartyId,
-        remarks: `Card ${l.cardNo}${a.mapEntryId ? ` (mapped from manual entry #${a.mapEntryId})` : ''}${ch.booked < 0 ? ` (correction: ${remark})` : ''}`,
+        remarks: `Card ${l.cardNo}${beforeRelease}${a.mapEntryId ? ` (mapped from manual entry #${a.mapEntryId})` : ''}${ch.booked < 0 ? ` (correction: ${remark})` : ''}`,
         createdById: user.id,
         createdByName: user.name,
         sectionKey: l.card.sectionKey,

@@ -62,6 +62,7 @@ export const RATE_KINDS = [
   'VA_PCT_NON_KG',
   'NB_RATE',
   'NB_MARGIN_PCT',
+  'NB_QUOTE_RATE',
   'BOUGHT_OUT',
   'BO_MARGIN_PCT',
   'SCRAP_RATE',
@@ -120,6 +121,8 @@ export const RATE_META: Record<RateKind, { label: string; units: string[]; subje
   VA_PCT_NON_KG: { label: 'Default VA % – items quoted per set / pc / no. / m (not kg / MT)', units: ['%'], subject: 'DEFAULT', perSubject: false },
   NB_RATE: { label: 'Nuts & bolts', units: ['Rs/kg', 'Rs/set'], subject: 'Size (e.g. M16X40), DEFAULT, or SMALL_LOT (Rs/kg when the total bolt kg of the costing is under NB_SMALL_LOT_KG)', perSubject: true },
   NB_MARGIN_PCT: { label: 'Nuts & bolts margin %', units: ['%'], subject: 'DEFAULT', perSubject: false },
+  // Puja 07-12-2026: nuts & bolts are quoted at a fixed selling rate per kg by finish (GI 120, MS 100), not cost + margin.
+  NB_QUOTE_RATE: { label: 'Nuts & bolts quote rate (selling Rs/kg)', units: ['Rs/kg'], subject: 'GI (galvanised) or MS (black / painted)', perSubject: true },
   BOUGHT_OUT: { label: 'Bought-out item', units: ['Rs/no'], subject: 'Item name (danger board, stay set ...)', perSubject: true },
   BO_MARGIN_PCT: { label: 'Bought-out margin %', units: ['%'], subject: 'DEFAULT', perSubject: false },
   // BOM auto-check tolerances (Puja 01-12-2026): LEN_TOL_MM, WT_TOL_PCT, HIST_WT_PCT, KGM_TOL_PCT, RATE_BAND_PCT, RATE_BAND_MONTHS.
@@ -846,7 +849,17 @@ export function computeCosting(input: CostInput): CostResult {
       const lc = purchase * lcbg;
       const m = nbMargin ? nbMargin.value : vaPct;
       const p = price(purchase + lc, m / 100);
-      return { ...base, status: 'COSTED', note: small ? `Small-lot rate (bolts ${nbLot!.totalKg} kg < ${nbLot!.thresholdKg} kg)` : null, blackWtKg: r3(wt), galvWtKg: r3(wt), rmRate: rate.value, rm: r2(purchase), commercial: r2(lc + p.interest), interest: r2(p.interest), cost: r2(p.cost), sell: r2(p.sell), marginPct: m };
+      const lotNote = small ? `Small-lot rate (bolts ${nbLot!.totalKg} kg < ${nbLot!.thresholdKg} kg)` : null;
+      // Puja 07-12-2026: selling price = quote rate per kg of the finish (NB_QUOTE_RATE GI / MS) when the master has it;
+      // the cost stays the purchase cost, the margin shown is what the quote rate leaves.
+      const qWt = wt > 0 ? wt : l.unitWtKg && l.unitWtKg > 0 ? qty * l.unitWtKg : 0;
+      const quote = qWt > 0 ? take('NB_QUOTE_RATE', input.galvanised ? 'GI' : 'MS', false) : null;
+      if (quote) {
+        const sell = qWt * quote.value;
+        const note = [lotNote, `Quoted at Rs ${quote.value}/kg (${input.galvanised ? 'GI' : 'MS'} nuts & bolts rate)`].filter(Boolean).join('; ');
+        return { ...base, status: 'COSTED', note, blackWtKg: r3(qWt), galvWtKg: r3(qWt), rmRate: rate.value, rm: r2(purchase), commercial: r2(lc + p.interest), interest: r2(p.interest), cost: r2(p.cost), sell: r2(sell), marginPct: p.cost > 0 ? r2(((sell - p.cost) / p.cost) * 100) : m };
+      }
+      return { ...base, status: 'COSTED', note: lotNote, blackWtKg: r3(wt), galvWtKg: r3(wt), rmRate: rate.value, rm: r2(purchase), commercial: r2(lc + p.interest), interest: r2(p.interest), cost: r2(p.cost), sell: r2(p.sell), marginPct: m };
     }
 
     // Structure.

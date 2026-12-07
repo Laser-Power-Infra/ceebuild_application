@@ -367,7 +367,9 @@ export async function previewCosting(bomId: number, opts: { vaPct?: number | nul
   const offer = offerRate({
     qty,
     enquiryUom: item.uom,
-    ratePerKg: qKg ? (result.structure.sell * f) / qKg : result.structure.sellPerKg * f,
+    // Item total / quoted kg: nuts & bolts and bought-outs of the item included (Puja 07-12-2026, CEE-000545 #5817:
+    // a nuts & bolts item in kg had no rate – the structure part was 0).
+    ratePerKg: qKg ? ((result.structure.sell + result.nutsBolts.sell + result.boughtOut.sell) * f) / qKg : result.structure.sellPerKg * f,
     billedWtKg: result.structure.billedWtKg,
     sets: result.sets ?? result.totalSets,
     sqmPerSet,
