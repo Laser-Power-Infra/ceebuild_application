@@ -2,7 +2,12 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
-### 07-12-2026 – Drawing approvals open to Satya (Production)
+### 07-12-2026 – Master dropdowns and Audit log open again (were 404)
+
+`src/lib/moduleVisibility.ts`: the dashboard tabs `/?tab=master` (Master Dropdowns – Party names, States, Utilities, Addresses, Statuses) and `/?tab=logs` (Audit log) were still on the spec-only hidden list, so the Admin left-panel links (Settings › Master dropdowns / Audit log (costing)) answered 404. Both rules removed.
+- **Test:** Admin › Settings › Master dropdowns opens the option manager; add / enable / disable an option.
+
+## 07-12-2026 – Drawing approvals open to Satya (Production)
 
 New capability `drawings.approve` (Admin, User, Execution, Production; `src/lib/auth/permissions.ts`): drawings are approved by Satya.
 - Drawing for approval (order Drawings & mapping tab, PO documents, docket item costing): generate / regenerate, submit to client, record client comments, record client approval with the signed copy.

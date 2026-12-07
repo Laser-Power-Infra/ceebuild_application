@@ -62,8 +62,8 @@ export const HIDDEN_MODULES: HiddenModule[] = [
   { path: '/finance/tally-coverage', label: 'Tally data coverage', reason: 'Not in UI templates rev 1 (ACC-01 Tally reconciliation is kept).' },
   { path: '/growth/pricing', label: 'Growth – pricing', reason: 'Not a GRO-01 tile.' },
   { path: '/growth/tenders', label: 'Growth – tenders', reason: 'Not a GRO-01 tile.' },
-  { path: '/', tab: 'logs', label: 'Audit Log (dashboard tab)', reason: 'Not in UI templates rev 1.' },
-  { path: '/', tab: 'master', label: 'Master Dropdowns (dashboard tab)', reason: 'Not in UI templates rev 1 (ADM-00 masters).' },
+  // '/?tab=logs' (Audit log) and '/?tab=master' (Master dropdowns) are shown again (07-12-2026): the Admin left panel
+  // links to both (Settings › Audit log (costing) / Master dropdowns) and they answered 404 on the spec-only server.
 ];
 
 const OFF_VALUES = new Set(['false', '0', 'off', 'no']);

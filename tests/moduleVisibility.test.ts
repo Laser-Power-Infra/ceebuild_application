@@ -104,10 +104,10 @@ test('strict pass 2: wildcard and tab rules', () => {
   const rules = hiddenModules({});
   assert.equal(isPathHidden('/orders/12/legacy', rules), true);
   assert.equal(isPathHidden('/orders/12', rules), false);
-  assert.equal(isPathHidden('/', rules, 'logs'), true);
+  assert.equal(isPathHidden('/', rules, 'logs'), false); // shown again 07-12-2026 (Admin left panel links)
   assert.equal(isPathHidden('/', rules, 'dockets'), false);
   assert.equal(isPathHidden('/', rules), false);
-  assert.equal(isHrefHidden('/?tab=master', rules), true);
+  assert.equal(isHrefHidden('/?tab=master', rules), false); // Master dropdowns shown again 07-12-2026
   assert.equal(isHrefHidden('/?tab=terms', rules), false);
   assert.equal(isPathHidden('/', hiddenModules({ CEEBUILD_SHOW_MODULES: '/?tab=logs' }), 'logs'), false);
 });
