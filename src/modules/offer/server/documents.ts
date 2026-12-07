@@ -50,6 +50,16 @@ export async function offerDocuments(docketId: number): Promise<OfferDoc[]> {
     out.push({ name: b.fileName ?? nameOfKey(b.s3Key!), kind: 'BOM', s3Key: b.s3Key });
   }
   for (const c of caps) out.push({ name: c.fileName, kind: 'Drawing / GTP', s3Key: c.s3Key });
+  // Our own drawing proposed with the offer (Puja 07-12-2026): the latest Ceebuild drawing set of each item's BOM.
+  const sets = itemIds.length
+    ? await prisma.fabDrawingSet.findMany({ where: { itemId: { in: itemIds }, s3Key: { not: null } }, orderBy: { id: 'desc' }, select: { itemId: true, drawingNo: true, rev: true, s3Key: true } }).catch(() => [])
+    : [];
+  const seenSet = new Set<number>();
+  for (const s of sets) {
+    if (s.itemId === null || seenSet.has(s.itemId)) continue;
+    seenSet.add(s.itemId);
+    out.push({ name: `${s.drawingNo.replace(/\//g, '_')}_Rev${s.rev}.pdf`, kind: 'Our drawing (proposal)', s3Key: s.s3Key });
+  }
   for (const it of intakes) {
     // Mail link only for mailed enquiries (logged by hand = "manual:…", leads = "lead:…" have no mail thread).
     if (/^(puja:)?thread:/.test(it.threadRef)) {

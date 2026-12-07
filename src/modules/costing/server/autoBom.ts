@@ -1,17 +1,25 @@
 import 'server-only';
 import { prisma } from '@/lib/prisma';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
-import { familyOf } from '@/lib/costing/calc';
+import { familyOf, SECTION_NOT_IN_RM_LIST } from '@/lib/costing/calc';
 import { plainSectionOf } from '@/lib/costing/plainSection';
+import { pieceKg, singlePieceOf, type SinglePiece } from '@/lib/costing/singlePiece';
 import { createBomFromLines } from './itemBom';
 import { previewCosting, saveCosting } from './compute';
 import { productWords, sameProduct, unitFamily } from '@/lib/costing/productMatch';
 
 export interface AutoBomResult {
+  /** 0 = no BOM made (the route applies but is blocked: see note). */
   bomId: number;
   section: string;
   applied: boolean;
   note: string;
+  route?: 'PLAIN' | 'SINGLE_PIECE' | 'REPEAT' | 'RECOST';
+}
+
+export interface AutoBomOpts {
+  /** Part of a docket batch (autoBomDocket): only make the BOM – the batch checks once and costs afterwards. */
+  batch?: boolean;
 }
 
 /**
@@ -22,7 +30,7 @@ export interface AutoBomResult {
  * A section with a standard kg/m but not yet on the RM purchase list is added to it (its family RM rate
  * applies), logged in edit_logs. Returns null when nothing was done.
  */
-export async function autoPlainSectionBom(itemId: number, user: AuthUser): Promise<AutoBomResult | null> {
+export async function autoPlainSectionBom(itemId: number, user: AuthUser, o: AutoBomOpts = {}): Promise<AutoBomResult | null> {
   const item = await prisma.itemTable.findUnique({ where: { id: itemId }, select: { id: true, itemNameParty: true, uom: true, docketNoQtnNo: true } });
   if (!item) return null;
   const plain = plainSectionOf(item.itemNameParty, item.uom);
@@ -59,6 +67,7 @@ export async function autoPlainSectionBom(itemId: number, user: AuthUser): Promi
     },
     user,
   );
+  if (o.batch) return { bomId: bom.id, section: plain.section, applied: false, route: 'PLAIN', note: 'Plain section supply: 1 m of the section.' };
 
   // Run the BOM check now (not after the debounce) so the price can be applied in the same visit.
   const docket = item.docketNoQtnNo ? await prisma.dockerPartyName.findFirst({ where: { docketNoQtnNo: item.docketNoQtnNo }, select: { id: true } }) : null;
@@ -185,7 +194,7 @@ async function checkAndCost(itemId: number, bomId: number, docketNo: string | nu
   return { apply, messages: pv.result.checks.messages };
 }
 
-export async function autoRepeatBom(itemId: number, user: AuthUser): Promise<AutoBomResult | null> {
+export async function autoRepeatBom(itemId: number, user: AuthUser, o: AutoBomOpts = {}): Promise<AutoBomResult | null> {
   const item = await prisma.itemTable.findUnique({ where: { id: itemId }, select: { id: true, itemNameParty: true, uom: true, finish: true, docketNoQtnNo: true } });
   if (!item) return null;
   if (await prisma.itemBom.findFirst({ where: { itemId }, select: { id: true } })) return null;
@@ -201,6 +210,7 @@ export async function autoRepeatBom(itemId: number, user: AuthUser): Promise<Aut
     data: { tableName: 'item_boms', recordId: bom.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ itemId, auto: 'repeat product', from: src.label, lines: src.lines.length }), ...auditUser(user) },
   });
   await addMissingRmSections(bom.id, `auto: repeat-product BOM #${bom.id} of item #${itemId}`, user);
+  if (o.batch) return { bomId: bom.id, section: src.label, applied: false, route: 'REPEAT', note: `BOM copied from ${src.label}.` };
   const r = await checkAndCost(itemId, bom.id, item.docketNoQtnNo, 'repeat product', user);
   return {
     bomId: bom.id,
@@ -252,13 +262,103 @@ async function recostAutoBom(itemId: number, user: AuthUser): Promise<AutoBomRes
   return { bomId: bom.id, section: added.join(', '), applied: r.apply, note: r.apply ? 'Re-costed; price applied.' : `Re-costed; price not applied yet: ${r.messages.slice(0, 2).join(' ')}` };
 }
 
+// ---------------------------------------------------------------------------------------------------------
+// Single piece by section + length (Puja 07-12-2026, CEE-000545): "Cross Arm channel ... (Section - ISMC 200x75x6.2
+// and Length - 900mm)" per No. = one cut piece; BOM of one line by rule (src/lib/costing/singlePiece.ts).
+
+export const SINGLE_PIECE_NOTE = 'Made automatically: single piece by section + length (enquiry wording, IS standard weight).';
+
+/**
+ * The section-master key of the piece with its standard kg/m. Channels: one ISMC per depth in IS 808, so a master row
+ * of the same depth is the section ("ISMC 200x75x6.2" = the master's ISMC 200). A formula section (flat / plate / round /
+ * square) missing from the master is added with its formula weight (locked, logged); an IS 808 / IS 1239 section
+ * missing from the master is never given a weight – the line stays "Section not in RM list – cannot cost".
+ */
+async function pieceSection(piece: SinglePiece, itemId: number, user: AuthUser): Promise<{ key: string; section: string; kgPerM: number } | { blocked: string }> {
+  let row = await prisma.sectionMaster.findUnique({ where: { sectionKey: piece.key }, select: { sectionKey: true, kgPerM: true } });
+  if (!row && piece.family === 'CHANNEL') {
+    const depth = piece.key.match(/^ISMC(\d+(?:\.\d+)?)/)?.[1];
+    const same = depth ? await prisma.sectionMaster.findMany({ where: { sectionKey: { startsWith: `ISMC${depth}X` } }, select: { sectionKey: true, kgPerM: true } }) : [];
+    if (same.length === 1) row = same[0];
+  }
+  if (!row && piece.formulaKgm) {
+    const sectionType = piece.family === 'PLATE' ? 'FLAT' : piece.family;
+    const made = await prisma.sectionMaster.create({
+      data: { sectionKey: piece.key, label: piece.family === 'PLATE' ? `Flat / plate ${piece.key.replace(/^FLAT/, '').toLowerCase()}` : piece.section, kgPerM: piece.formulaKgm, approved: true, sectionType, stdBasis: piece.basis, kgLocked: true, isRawMaterial: true, source: 'auto: single-piece BOM (formula weight)' },
+      select: { id: true, sectionKey: true, kgPerM: true },
+    });
+    row = made;
+    await prisma.editLog.create({
+      data: {
+        tableName: 'section_master',
+        recordId: made.id,
+        fieldName: 'ALL_FIELDS',
+        oldValue: 'NONE (New Record)',
+        newValue: JSON.stringify({ sectionKey: piece.key, kgPerM: piece.formulaKgm, basis: piece.basis, reason: `auto: single-piece BOM of item #${itemId} (${piece.asWritten})` }),
+        ...auditUser(user),
+      },
+    });
+  }
+  if (!row) return { blocked: `${SECTION_NOT_IN_RM_LIST}: ${piece.asWritten} is not in the section master (IS 808 / IS 1239 standard weight needed – add the section first)` };
+  const key = row.sectionKey;
+  const onList = await prisma.rmPurchaseItem.findUnique({ where: { sectionKey: key } });
+  if (!onList) {
+    const fam = familyOf(key);
+    if (!fam) return { blocked: `${SECTION_NOT_IN_RM_LIST}: ${piece.asWritten} (no RM family for ${key})` };
+    const label = piece.family === 'PLATE' ? `Flat / plate ${key.replace(/^FLAT/, '').toLowerCase()}` : piece.section;
+    const r = await prisma.rmPurchaseItem.create({ data: { sectionKey: key, label, category: fam, active: true, sortOrder: 0 } });
+    await prisma.editLog.create({
+      data: { tableName: 'rm_purchase_items', recordId: r.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ sectionKey: key, label, category: fam, reason: `auto: single-piece BOM of item #${itemId}` }), ...auditUser(user) },
+    });
+  } else if (!onList.active) return { blocked: `${SECTION_NOT_IN_RM_LIST}: ${key} is inactive on the RM purchase list` };
+  // Section text whose sectionKey() is the master key ("ISMC 200x75" / "FLAT 200x12").
+  const section = key === piece.key ? piece.section : key.replace(/^([A-Z]+)/, '$1 ').toLowerCase().replace(/^([a-z]+)/, (m) => m.toUpperCase());
+  return { key, section, kgPerM: row.kgPerM.toNumber() };
+}
+
+export async function autoSinglePieceBom(itemId: number, user: AuthUser, o: AutoBomOpts = {}): Promise<AutoBomResult | null> {
+  const item = await prisma.itemTable.findUnique({ where: { id: itemId }, select: { id: true, itemNameParty: true, uom: true, docketNoQtnNo: true } });
+  if (!item) return null;
+  const piece = singlePieceOf(item.itemNameParty, item.uom);
+  if (!piece) return null;
+  if (await prisma.itemBom.findFirst({ where: { itemId }, select: { id: true } })) return null;
+  const sec = await pieceSection(piece, itemId, user);
+  if ('blocked' in sec) return { bomId: 0, section: piece.section, applied: false, route: 'SINGLE_PIECE', note: sec.blocked };
+  const kg = pieceKg(sec.kgPerM, piece.lengthMm);
+  const name = String(item.itemNameParty ?? '').replace(/\s*\(.*$/, '').trim() || 'Piece';
+  const bom = await createBomFromLines(
+    itemId,
+    {
+      source: 'MANUAL',
+      structureType: `${name} – single piece`.slice(0, 200),
+      note: `${SINGLE_PIECE_NOTE} ${piece.asWritten} x ${piece.lengthMm} mm = ${kg} kg (${sec.kgPerM} kg/m${piece.formulaKgm ? `, ${piece.basis}` : ', section master'}).`,
+      lines: [{ description: `${name} – ${piece.asWritten} x ${piece.lengthMm} mm (one piece)`.slice(0, 500), section: sec.section, lengthMm: piece.lengthMm, qtyPerSet: 1, category: 'STRUCTURE', scope: 'IN_SCOPE' }],
+    },
+    user,
+  );
+  await prisma.editLog.create({
+    data: { tableName: 'item_boms', recordId: bom.id, fieldName: 'AUTO_SINGLE_PIECE', oldValue: null, newValue: JSON.stringify({ itemId, section: sec.key, asWritten: piece.asWritten, lengthMm: piece.lengthMm, kgPerM: sec.kgPerM, kg }), ...auditUser(user) },
+  });
+  if (o.batch) return { bomId: bom.id, section: sec.section, applied: false, route: 'SINGLE_PIECE', note: `Single piece ${piece.asWritten} x ${piece.lengthMm} mm (${kg} kg).` };
+  const r = await checkAndCost(itemId, bom.id, item.docketNoQtnNo, 'single piece by section + length', user);
+  return { bomId: bom.id, section: sec.section, applied: r.apply, route: 'SINGLE_PIECE', note: r.apply ? 'BOM made by rule, checked and costed; price applied.' : `BOM made by rule and costed; price not applied yet: ${r.messages.slice(0, 2).join(' ')}` };
+}
+
 const running = new Set<number>();
-/** Every automatic BOM route for one item (plain section, then repeat product). Never throws; one run per item at a time. */
-export async function autoItemBom(itemId: number, user: AuthUser): Promise<AutoBomResult | null> {
+/**
+ * Every automatic BOM route for one item: plain section (per m / kg / MT), single piece by section + length (per No. /
+ * Set), repeat product. Never throws; one run per item at a time. `batch` = only make the BOM (autoBomDocket checks
+ * and costs the docket once).
+ */
+export async function autoItemBom(itemId: number, user: AuthUser, o: AutoBomOpts = {}): Promise<AutoBomResult | null> {
   if (running.has(itemId)) return null;
   running.add(itemId);
   try {
-    return (await autoPlainSectionBom(itemId, user)) ?? (await autoRepeatBom(itemId, user)) ?? (await recostAutoBom(itemId, user));
+    // The line names its section and length: that piece or nothing (a blocked piece – section not in the master – is
+    // never replaced by a "same product" BOM of another section).
+    const single = await autoSinglePieceBom(itemId, user, o);
+    if (single) return single;
+    return (await autoPlainSectionBom(itemId, user, o)) ?? (await autoRepeatBom(itemId, user, o)) ?? (o.batch ? null : await recostAutoBom(itemId, user));
   } catch (e) {
     console.error(`auto BOM for item ${itemId} failed`, e);
     return null;

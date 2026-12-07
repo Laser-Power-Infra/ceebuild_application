@@ -174,3 +174,31 @@ export function offerLineBlockers(i: OfferCheckInput): string[] {
   }
   return out;
 }
+
+/**
+ * One finish stated for ALL items in the enquiry's general text (Puja 07-12-2026, CEE-000545): the intake notes /
+ * terms / project / subject, read sentence by sentence. Returns the finish only when every sentence that names one
+ * names the same one; mixed finishes or an option ("galvanised vs painted") = null (left unset, never defaulted).
+ * A bare "MS" is the base material, not a finish; MS / black counts only when it says black or not galvanised.
+ */
+export function generalNoteFinish(texts: (string | null | undefined)[]): Finish | null {
+  const seen = new Set<Finish>();
+  for (const t of texts) {
+    for (const seg of String(t ?? '').split(/[.;\n\r]+|,\s*(?=[A-Za-z])/)) {
+      if (!seg.trim()) continue;
+      const raw = solid(seg);
+      const f = detectFinish(seg);
+      if (!f) continue;
+      if (f === 'HDG') {
+        // Galvanised and painted in the same sentence = an option / two finishes.
+        if (PAINT_RE.test(raw.replace(NOT_GALV, ' '))) return null;
+        seen.add('HDG');
+      } else if (f === 'MS_BLACK') {
+        if (/\bBLACK\b|\b(?:NOT|NON|WITHOUT|UN)[\s-]*GALVANI|\bUNGALVANI/.test(raw)) seen.add('MS_BLACK');
+      } else seen.add(f);
+    }
+  }
+  return seen.size === 1 ? [...seen][0] : null;
+}
+
+export const GENERAL_NOTE_FINISH = 'from enquiry general note';

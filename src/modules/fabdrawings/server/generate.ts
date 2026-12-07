@@ -41,13 +41,15 @@ export function cuttingHash(model: FabModel) {
  * "to be confirmed by production".
  */
 /** The drawing model of an item BOM (BOM + standards + geometry entered), with its drawing no. */
-export async function modelForBom(bomId: number, opts: { itemCode?: unknown; rev?: number; preparedBy: string; status?: string }) {
+export async function modelForBom(bomId: number, opts: { itemCode?: unknown; rev?: number; preparedBy: string; status?: string; allowDraft?: boolean }) {
   const bom = await prisma.itemBom.findUnique({
     where: { id: bomId },
     include: { lines: { orderBy: { rowNo: 'asc' } }, groups: { orderBy: { seq: 'asc' } }, drawing: true },
   });
   if (!bom) throw new UserError('BOM not found.');
-  if (bom.status !== 'CONFIRMED') throw new UserError('Confirm the BOM first: fabrication drawings are made from a confirmed BOM only.');
+  // A proposal drawing of an automatic (rule-made) BOM may be drawn from the DRAFT BOM (Puja 07-12-2026: the offer carries
+  // our drawing); production drawings stay confirmed-BOM only.
+  if (bom.status !== 'CONFIRMED' && !opts.allowDraft) throw new UserError('Confirm the BOM first: fabrication drawings are made from a confirmed BOM only.');
   const item = await prisma.itemTable.findUnique({ where: { id: bom.itemId } });
   const docket = bom.docketId ? await prisma.dockerPartyName.findUnique({ where: { id: bom.docketId } }) : null;
 
@@ -108,8 +110,8 @@ export async function currentCuttingHash(bomId: number, itemCode: string) {
   return cuttingHash(model);
 }
 
-export async function generateFabDrawings(bomId: number, opts: { itemCode?: unknown; changeNote?: unknown }, user: AuthUser) {
-  const first = await modelForBom(bomId, { itemCode: opts.itemCode, preparedBy: user.name });
+export async function generateFabDrawings(bomId: number, opts: { itemCode?: unknown; changeNote?: unknown; allowDraft?: boolean; status?: string }, user: AuthUser) {
+  const first = await modelForBom(bomId, { itemCode: opts.itemCode, preparedBy: user.name, allowDraft: opts.allowDraft, status: opts.status });
   const { bom, standards, features, reusedFrom, clientCode, itemCode, drawingNoBase, basis } = first;
   const latest = await prisma.fabDrawingSet.findFirst({ where: { drawingNo: drawingNoBase }, orderBy: { rev: 'desc' } });
   const reuse = latest && latest.status === 'DRAFT' ? latest : null;
