@@ -93,8 +93,8 @@ const toText = (v: unknown) => {
  * one way however the BOM spells it (M14, SBPDCL BOM): L / ANGLE -> ISA, FL / FT / FLAT / MS FLAT
  * -> FLAT, MC / CHANNEL -> ISMC, "16 Dia" / "Round bar 16" / "RB 16" / "Rod 16" -> RB16.
  */
-/** Flange of the channel used for a depth-only name (ISMC 200 is named 200x100 in Ceebuild BOMs). */
-const CHANNEL_FLANGE: Record<string, string> = { '75': '40', '100': '50', '125': '65', '150': '75', '200': '100' };
+/** Flange of the channel used for a depth-only name (IS 808: ISMC 200 = 200x75; "200x100" was a wrong old name, Puja 07-12-2026). */
+const CHANNEL_FLANGE: Record<string, string> = { '75': '40', '100': '50', '125': '65', '150': '75', '200': '75' };
 
 export function sectionKey(section: string | null | undefined): string | null {
   if (!section) return null;
@@ -131,6 +131,8 @@ export function sectionKey(section: string | null | undefined): string | null {
   k = k.replace(/^FLAT(\d+)X(\d+)$/, (m, a, b) => (Number(b) >= 30 && Number(a) > Number(b) ? `ISMC${a}X${b}` : m));
   // A channel is named depth x flange; a third figure is the web thickness ("ISMC 75X40X6").
   k = k.replace(/^(ISMC\d+(?:\.\d+)?X\d+(?:\.\d+)?)X\d+(?:\.\d+)?$/, '$1');
+  // No ISMC 200x100 in IS 808: the old Ceebuild name of ISMC 200 (200x75) – Puja 07-12-2026.
+  if (k === 'ISMC200X100') return 'ISMC200X75';
   // Channel given by depth only ("ISMC 125"): the standard flange, as keyed in the section master.
   const bare = k.match(/^ISMC(\d+)$/);
   if (bare && CHANNEL_FLANGE[bare[1]]) return `ISMC${bare[1]}X${CHANNEL_FLANGE[bare[1]]}`;
