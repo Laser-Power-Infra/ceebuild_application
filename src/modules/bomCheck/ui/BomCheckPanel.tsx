@@ -26,10 +26,10 @@ export function BomCheckReport({ run, isAdmin, preset, onChanged }: { run: BomCh
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [open, setOpen] = useState<string | null>(null);
-  const decide = async (d: 'APPROVE' | 'SEND_BACK') => {
+  const decide = async (d: 'APPROVE' | 'SEND_BACK', override = false) => {
     setBusy(true);
     setError('');
-    const r = await decideBomCheckAction(run.id, d, remarks);
+    const r = await decideBomCheckAction(run.id, d, remarks, override);
     setBusy(false);
     if (!r.success) return setError(r.error);
     // Puja 01-12: Approve also generates the offer and sends it to the party.
@@ -111,7 +111,7 @@ export function BomCheckReport({ run, isAdmin, preset, onChanged }: { run: BomCh
       {pending && isAdmin && (
         <div className={`flex flex-wrap items-end gap-2 rounded-lg border p-3 ${preset === 'sendback' ? 'border-rose-300 bg-rose-50' : preset === 'approve' ? 'border-emerald-300 bg-emerald-50' : 'border-slate-200'}`}>
           <label className="flex grow flex-col text-xs text-slate-800">
-            Remarks {run.hardFail ? '' : '(needed to send back)'}
+            Remarks {run.canOverride ? '(needed to send back or approve by hand)' : run.hardFail ? '' : '(needed to send back)'}
             <input className="mt-1 h-8 rounded border border-slate-300 px-2 text-sm" value={remarks} onChange={(e) => setRemarks(e.target.value)} />
           </label>
           <Button size="sm" disabled={busy || !!run.approveBlocker} title={run.approveBlocker ?? ''} onClick={() => void decide('APPROVE')}>
@@ -120,6 +120,11 @@ export function BomCheckReport({ run, isAdmin, preset, onChanged }: { run: BomCh
           <Button size="sm" variant="outline" disabled={busy || !remarks.trim()} onClick={() => void decide('SEND_BACK')}>
             <Undo2 /> Send back
           </Button>
+          {run.canOverride && (
+            <Button size="sm" variant="outline" className="border-amber-500 text-amber-900" disabled={busy || !remarks.trim()} title="Approve the hard fail by hand – give the reason in Remarks (logged)" onClick={() => void decide('APPROVE', true)}>
+              <CheckCircle2 /> Approve anyway (manual override)
+            </Button>
+          )}
           {run.approveBlocker && <span className="w-full text-xs text-rose-800">{run.approveBlocker}</span>}
         </div>
       )}

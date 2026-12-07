@@ -29,12 +29,12 @@ export async function runBomCheckForBomAction(bomId: unknown) {
   });
 }
 
-export async function decideBomCheckAction(runId: unknown, decision: unknown, remarks: unknown) {
+export async function decideBomCheckAction(runId: unknown, decision: unknown, remarks: unknown, override?: unknown) {
   const d = decision === 'APPROVE' ? 'APPROVE' : decision === 'SEND_BACK' ? 'SEND_BACK' : null;
   return write(
     (user) => {
       if (!d) throw new UserError('Approve or send back?');
-      return decideBomCheck(toId(runId, 'check'), d, String(remarks ?? ''), user);
+      return decideBomCheck(toId(runId, 'check'), d, String(remarks ?? ''), user, { override: override === true });
     },
     { roles: ADMIN_ROLES },
   );

@@ -33,6 +33,8 @@ export interface BomCheckRunView {
   stale: boolean;
   createdAt: string;
   approveBlocker: string | null;
+  /** Hard fail is the only blocker: an Admin may approve it as a manual override (remarks required). */
+  canOverride: boolean;
   results: { code: string; title: string; status: string; hardFail: boolean; reason: string; explanation: string | null; details: unknown; sourceRefs: unknown }[];
 }
 
@@ -64,6 +66,7 @@ function view(r: RunRow, fp: string | null): BomCheckRunView {
     stale,
     createdAt: r.createdAt.toISOString(),
     approveBlocker: approveBlocker({ status: r.status, hardFail: r.hardFail, stale, superseded }),
+    canOverride: r.hardFail && !approveBlocker({ status: r.status, hardFail: false, stale, superseded }),
     results: (r.results ?? []).map((x) => ({ code: x.checkCode, title: x.title, status: x.status, hardFail: x.hardFail, reason: x.reason, explanation: x.explanation, details: x.details, sourceRefs: x.sourceRefs })),
   };
 }
@@ -122,9 +125,12 @@ export async function runCheckNow(docketId: number, user: AuthUser) {
  * Puja's decision on a failed check: Approve (soft fails only) = "Approved – Puja"; Send back = "Sent back"
  * (offer blocked until the BOM is corrected and passes). Admin only; who / when / remarks logged.
  */
-export async function decideBomCheck(runId: number, decision: 'APPROVE' | 'SEND_BACK', remarks: string, user: AuthUser) {
-  if (!isAdminRole(user.role)) throw new UserError('Only an Admin (Puja) can decide a BOM check.');
-  const rem = remarks.trim().slice(0, 1000);
+export async function decideBomCheck(runId: number, decision: 'APPROVE' | 'SEND_BACK', remarks: string, user: AuthUser, opts: { override?: boolean } = {}) {
+  if (!isAdminRole(user.role)) throw new UserError('Only an Admin (Puja / Minmoy) can decide a BOM check.');
+  // Minmoy 07-12-2026: an Admin may approve a HARD-fail check by hand (manual override) – remarks required, logged.
+  const override = decision === 'APPROVE' && !!opts.override;
+  if (override && !remarks.trim()) throw new UserError('Give the reason for approving the hard fail by hand (manual override).');
+  const rem = `${override ? 'MANUAL OVERRIDE (hard fail): ' : ''}${remarks.trim()}`.slice(0, 1000);
   if (decision === 'SEND_BACK' && !rem) throw new UserError('Give the remarks for sending the BOM back.');
   const fp = await (async () => {
     const r = await prisma.bomCheckRun.findUnique({ where: { id: runId }, select: { docketId: true } });
@@ -134,7 +140,7 @@ export async function decideBomCheck(runId: number, decision: 'APPROVE' | 'SEND_
   const decided = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM bom_check_runs WHERE id = ${runId} FOR UPDATE`;
     const r = (await tx.bomCheckRun.findUnique({ where: { id: runId } }))!;
-    const block = approveBlocker({ status: r.status, hardFail: decision === 'APPROVE' ? r.hardFail : false, stale: fp !== null && fp !== r.fingerprint, superseded: r.supersededById !== null });
+    const block = approveBlocker({ status: r.status, hardFail: decision === 'APPROVE' && !override ? r.hardFail : false, stale: fp !== null && fp !== r.fingerprint, superseded: r.supersededById !== null });
     if (block) throw new UserError(block);
     const status: RunStatus = decision === 'APPROVE' ? 'APPROVED_PUJA' : 'SENT_BACK';
     await tx.bomCheckRun.update({ where: { id: runId }, data: { status, decidedByName: user.name, decidedAt: new Date(), decisionRemarks: rem || null } });
