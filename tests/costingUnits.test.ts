@@ -196,3 +196,21 @@ test('quote unit SQM: per set <-> per sqm via sqm per set (KESCo DTR fencing 28.
   assert.equal(a.offerValue, 7452320);
   assert.match(a.working ?? '', /Rs 28,540.8\/set ÷ 28.8 sqm\/set = Rs 991\/sqm/);
 });
+
+test('CEE-000545: an item quoted per set carries its bolts / bought-out; a pure bought-out set is priced too', () => {
+  // Anti-climbing: 202.806 kg steel for 18 sets at Rs 109.46/kg + barbed wire / bolts sell Rs 6,000.
+  const a = offerRate({ qty: 18, enquiryUom: 'SET', ratePerKg: 109.46, billedWtKg: 202.806, sets: 18, otherSell: 6000 });
+  assert.equal(a.kgPerUnit, 11.267);
+  assert.equal(a.rate, 1566.62); // 1,233.29 steel + 333.33 bolts / bought-out
+  assert.match(a.working ?? '', /11\.267 kg\/set x Rs 109\.46\/kg = Rs 1,233\.29 \+ Rs 333\.33 bolts \/ bought-out = Rs 1,566\.62\/set/);
+  // Danger board: bought-out only, no steel -> no unit mismatch.
+  const d = offerRate({ qty: 18, enquiryUom: 'Sets', ratePerKg: 0, billedWtKg: 0, sets: 18, otherSell: 6337.26 });
+  assert.equal(d.mismatch, null);
+  assert.equal(d.kgPerUnit, null);
+  assert.equal(d.rate, 352.07);
+  assert.equal(d.value, 6337.26);
+  // kg / MT stay the structure rate.
+  assert.equal(offerRate({ qty: 2.5, enquiryUom: 'MT', ratePerKg: 80, billedWtKg: 2500, sets: 1, otherSell: 9999 }).rate, 80000);
+  // Nothing at all: still blocked.
+  assert.match(offerRate({ qty: 18, enquiryUom: 'SET', ratePerKg: 0, billedWtKg: 0, sets: 18, otherSell: 0 }).mismatch ?? '', /conversion missing/);
+});

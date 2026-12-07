@@ -53,7 +53,9 @@ test('supplier names are grouped', () => {
 test('sectionKey: channel by depth only and plate by thickness', () => {
   assert.equal(sectionKey('ISMC 125'), 'ISMC125X65');
   assert.equal(sectionKey('ISMC 150'), 'ISMC150X75');
-  assert.equal(sectionKey('ISMC 200'), 'ISMC200X100');
+  assert.equal(sectionKey('ISMC 200'), 'ISMC200X75');
+  assert.equal(sectionKey('ISMC 200x100'), 'ISMC200X75'); // wrong old name (IS 808: ISMC 200 = 200x75)
+  assert.equal(sectionKey('ISMC 200x75x6'), 'ISMC200X75');
   assert.equal(sectionKey('ISMC 125x65x6'), 'ISMC125X65');
   assert.equal(sectionKey('PL 6'), 'PLATE6');
   assert.equal(sectionKey('Plate 25 mm'), 'PLATE25');

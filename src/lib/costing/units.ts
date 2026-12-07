@@ -177,6 +177,12 @@ export interface OfferRateInput {
   sets: number;
   /** sqm per set (enclosure) of the item: an enquiry per sqm is priced per set / sqm per set. */
   sqmPerSet?: number | null;
+  /**
+   * Nuts & bolts + bought-out selling value of all sets (after any discount). Puja 07-12-2026 (CEE-000545): an
+   * item quoted per set / no. / m / sqm is supplied complete, so its rate carries these too (was structure only:
+   * barbed wire, danger board, earthing pipe, bolts were left out); a kg / MT rate stays the structure rate.
+   */
+  otherSell?: number | null;
 }
 
 export interface OfferRate {
@@ -204,36 +210,49 @@ export interface OfferRate {
 export function offerRate(i: OfferRateInput): OfferRate {
   const unit = quoteUnit(i.enquiryUom);
   const ratePerKg = r2(i.ratePerKg);
+  const other = i.otherSell && i.otherSell > 0 ? i.otherSell : 0;
+  const otherTxt = (v: number, lead: boolean) => (v > 0 ? `${lead ? ' + ' : ''}Rs ${fmt(v)} bolts / bought-out` : '');
   let kgPerUnit: number | null = null;
+  let otherPerUnit = 0;
   let mismatch: string | null = null;
   if (!unit) mismatch = `unit mismatch – conversion missing (enquiry unit "${String(i.enquiryUom ?? '').trim() || 'blank'}" is not set / no. / kg / MT / m / sqm)`;
   else if (unit === 'SQM') {
     const s = i.sqmPerSet && i.sqmPerSet > 0 ? i.sqmPerSet : null;
     if (!s) mismatch = 'unit mismatch – conversion missing (enquiry in sqm: sqm per set not set on the item)';
-    else if (i.sets > 0 && i.billedWtKg > 0) kgPerUnit = r3(i.billedWtKg / i.sets / s);
-    else mismatch = 'unit mismatch – conversion missing (enquiry in sqm: no kg per set – BOM set count or weight is blank)';
-    if (kgPerUnit !== null && ratePerKg > 0) {
-      const kgSet = r3(i.billedWtKg / i.sets);
-      const perSet = r2(ratePerKg * kgSet);
-      const rate = r2(perSet / s!);
-      const value = i.qty !== null ? r2(i.qty * rate) : null;
-      const working = `${fmtKg(kgSet)} kg/set x Rs ${fmt(ratePerKg)}/kg = Rs ${fmt(perSet)}/set ÷ ${fmtKg(s!)} sqm/set = Rs ${fmt(rate)}/sqm${value !== null ? `; ${fmt(i.qty!)} sqm x Rs ${fmt(rate)} = Rs ${fmt(value)}` : ''}`;
-      return { unit, kgPerUnit, ratePerKg, rate, value, mismatch: null, working, ratePerSet: perSet };
-    }
+    else if (i.sets > 0 && (i.billedWtKg > 0 || other > 0)) {
+      const kgSet = i.billedWtKg > 0 ? r3(i.billedWtKg / i.sets) : 0;
+      const steelSet = ratePerKg > 0 && kgSet > 0 ? r2(ratePerKg * kgSet) : 0;
+      const otherSet = r2(other / i.sets);
+      const perSet = r2(steelSet + otherSet);
+      if (perSet > 0) {
+        kgPerUnit = kgSet > 0 ? r3(i.billedWtKg / i.sets / s) : null;
+        const rate = r2(perSet / s);
+        const value = i.qty !== null ? r2(i.qty * rate) : null;
+        const steelTxt = steelSet > 0 ? `${fmtKg(kgSet)} kg/set x Rs ${fmt(ratePerKg)}/kg${otherSet > 0 ? ` = Rs ${fmt(steelSet)}` : ''}` : '';
+        const working = `${steelTxt}${otherTxt(otherSet, !!steelTxt)} = Rs ${fmt(perSet)}/set ÷ ${fmtKg(s)} sqm/set = Rs ${fmt(rate)}/sqm${value !== null ? `; ${fmt(i.qty!)} sqm x Rs ${fmt(rate)} = Rs ${fmt(value)}` : ''}`;
+        return { unit, kgPerUnit, ratePerKg, rate, value, mismatch: null, working, ratePerSet: perSet };
+      }
+    } else mismatch = 'unit mismatch – conversion missing (enquiry in sqm: no kg per set – BOM set count or weight is blank)';
   } else if (unit === 'KG') kgPerUnit = 1;
   else if (unit === 'MT') kgPerUnit = 1000;
-  else if (unit === 'SET' || unit === 'NOS') {
-    if (i.sets > 0 && i.billedWtKg > 0) kgPerUnit = r3(i.billedWtKg / i.sets);
+  else {
+    // Set / no.: per set of the BOM; metre: per metre of the item quantity.
+    const per = unit === 'SET' || unit === 'NOS' ? i.sets : i.qty;
+    if (per !== null && per > 0 && (i.billedWtKg > 0 || other > 0)) {
+      if (i.billedWtKg > 0) kgPerUnit = r3(i.billedWtKg / per);
+      otherPerUnit = r2(other / per);
+    } else if (unit === 'MTR') mismatch = 'unit mismatch – conversion missing (enquiry in m: no kg per m – quantity or BOM weight is blank)';
     else mismatch = `unit mismatch – conversion missing (enquiry in ${LABEL[unit]}: no kg per ${LABEL[unit]} – BOM set count or weight is blank)`;
-  } else if (i.qty !== null && i.qty > 0 && i.billedWtKg > 0) kgPerUnit = r3(i.billedWtKg / i.qty);
-  else mismatch = 'unit mismatch – conversion missing (enquiry in m: no kg per m – quantity or BOM weight is blank)';
-  const rate = kgPerUnit !== null && ratePerKg > 0 ? r2(ratePerKg * kgPerUnit) : null;
+  }
+  const steel = kgPerUnit !== null && ratePerKg > 0 ? r2(ratePerKg * kgPerUnit) : null;
+  const rate = mismatch ? null : steel === null && otherPerUnit === 0 ? null : r2((steel ?? 0) + otherPerUnit);
   const value = rate !== null && i.qty !== null ? r2(i.qty * rate) : null;
   const L = unit ? LABEL[unit] : '';
+  const steelTxt = steel !== null ? `${fmtKg(kgPerUnit!)} kg/${L} x Rs ${fmt(ratePerKg)}/kg${otherPerUnit > 0 ? ` = Rs ${fmt(steel)}` : ''}` : '';
   const working =
     rate === null || unit === 'KG'
       ? null
-      : `${fmtKg(kgPerUnit!)} kg/${L} x Rs ${fmt(ratePerKg)}/kg = Rs ${fmt(rate)}/${L}${value !== null ? `; ${fmt(i.qty!)} ${L} x Rs ${fmt(rate)} = Rs ${fmt(value)}` : ''}`;
+      : `${steelTxt}${otherTxt(otherPerUnit, !!steelTxt)} = Rs ${fmt(rate)}/${L}${value !== null ? `; ${fmt(i.qty!)} ${L} x Rs ${fmt(rate)} = Rs ${fmt(value)}` : ''}`;
   return { unit, kgPerUnit, ratePerKg, rate, value, mismatch, working };
 }
 

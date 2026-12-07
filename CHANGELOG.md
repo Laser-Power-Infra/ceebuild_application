@@ -6,6 +6,15 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 - What: (1) GSTR-2B / GSTR-1 portal Excel has two header rows ("Invoice details" over "Invoice number / Invoice date", "Tax Amount" over IGST / CGST / SGST / cess) – they are joined, so the invoices are read (before: every row dropped as "invoice no. missing", nothing saved). (2) An empty AI read of a PDF is no longer kept in the AI guard cache (24 h) – the next upload reads again; stored empty answers are not served. (3) The uploaded file is archived and logged (edit_logs acc_stat_import_failed) even when nothing could be read.
 - Note: portal GSTR-2B / GSTR-1 PDFs are summaries without invoice rows – upload the Excel / JSON for those.
 
+### ISMC 200 = 200x75 (07-12-2026, Puja)
+- What: the section key of ISMC 200 is ISMC200X75 (IS 808). "ISMC 200x100" was a wrong old name: "ISMC 200", "ISMC 200x100" and "ISMC 200x75x6" all key to ISMC200X75 (`sectionKey`, `src/lib/bom/parse.ts`).
+- Old stored keys: run Admin > Maintenance job SECTION_REKEY_0612 (dry run, then apply). It re-keys ISMC200X100 everywhere and merges the section master row into ISMC 200x75x6 (22.3 kg/m). Costing Master rates on ISMC200X100 (RM_RATE / RM_SIZE_EXTRA) are only listed: add them again under ISMC 200x75.
+- Test: tests/supplierComparative.test.ts; /admin/sections shows one ISMC 200 row after the job.
+
+### Offer rate per set / no. / m / sqm includes bolts + bought-outs (07-12-2026, CEE-000545)
+- What: an item quoted in any unit other than kg / MT is supplied complete, so its offer rate = steel kg per unit x Rs/kg + (nuts & bolts + bought-out selling value) / sets (per m: / quantity). Before, the rate was the structure steel only: the anti-climbing barbed wire and bolts were left out, and a pure bought-out item (danger board, earthing pipe) was blocked as "unit mismatch – conversion missing". kg / MT rates are unchanged. The working shows "+ Rs x bolts / bought-out" (`offerRate` otherSell, `src/lib/costing/units.ts`; costing preview / apply and the costing sheet PDF).
+- Test: /costing/5813 (anti-climbing) rate per set now includes the barbed wire; /costing/5812 (danger board, bought-out only) prices Rs per set instead of unit mismatch; tests/costingUnits.test.ts.
+
 ### BOM from attachments: steel parts never left as unpriced bought-outs (07-12-2026, CEE-000545)
 - What: a line that is a steel part (clamp, cleat, bracket, cross arm, channel, angle, plate, stiffener, eye bolt, hook) is always a structure BOM. When the attachments do not detail it (CEE-000545 "Stay clamps for Stay Set (4 stay per pole)"), the standard piece from the Approved Drawing Library is used (e.g. stay clamp-A FT 50x8 x 436, 2 per clamp) x the count in the line ("4 stay per pole"), with a "confirm the size with the client" note – instead of a bought-out line with no rate ("no bought-out rate for STAY CLAMP …").
 
