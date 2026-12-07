@@ -1,4 +1,4 @@
-import { isAdminRole } from '@/lib/auth/session';
+import { hasAnyRole, isAdminRole } from '@/lib/auth/session';
 import { drillHref } from '@/lib/ui/drill';
 import { currentRole } from '@/lib/useCanEdit';
 import { can } from '@/lib/auth/permissions';
@@ -23,7 +23,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
   const sp = await searchParams;
   const role = await currentRole();
   const edit = can(role, 'stock.edit');
-  const office = isAdminRole(role) || role === 'User';
+  const office = isAdminRole(role) || hasAnyRole(role, ['User']);
   // User 04-12-2026: no account figures on factory screens, whoever opens them (money stays on the office / accounts pages).
   const money = false as boolean;
   const back = '/factory/scrap';

@@ -152,5 +152,10 @@ test('costing PDF route: costing.view only (Production refused by the proxy rule
   assert.equal(pathCapability('/api/costing/5758/pdf'), 'costing.view');
   assert.equal(pathCapability('/api/costing/docket/395/pdf'), 'costing.view');
   assert.ok(!can('Production', 'costing.view'));
-  for (const r of ['Admin', 'User', 'Viewer']) assert.ok(can(r, 'costing.view'), r);
+  // Puja 07-12-2026: cost calculation only Admin / Management / logins with Costing access (Tanmay, Arpan).
+  for (const r of ['Admin', 'Management', 'User+Costing', 'Costing']) assert.ok(can(r, 'costing.view'), r);
+  for (const r of ['User', 'Viewer', 'Accounts', 'Execution', 'Guest']) assert.ok(!can(r, 'costing.view'), r);
+  assert.ok(can('User+Costing', 'costing.edit') && !can('User', 'costing.edit'));
+  assert.equal(pathCapability('/costing/enquiries'), 'dockets.view');
+  assert.equal(pathCapability('/costing/enquiries/12/offer'), 'costing.view');
 });

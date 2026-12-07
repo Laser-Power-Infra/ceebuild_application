@@ -69,6 +69,9 @@ test('existing roles keep their access', () => {
     } else if (ADMIN_PANEL_CAPS.includes(cap)) {
       // Admin panel (02-12-2026): signed-in office roles only, never guests; rules in tests/adminPanel.test.ts.
       assert.ok(!can('Guest', cap) && !can('Production', cap), cap);
+    } else if (cap === 'costing.view' || cap === 'costing.edit') {
+      // Puja 07-12-2026: cost calculation only Admin / Management and logins with Costing access (Tanmay, Arpan).
+      assert.ok(can('Costing', cap) && can('User+Costing', cap) && !can('User', cap) && !can('Viewer', cap) && !can('Guest', cap), cap);
     } else if (cap === 'vendors.view') {
       // Vendor master (contacts, GSTIN) for signed-in users only (Puja 01-12-2026); Production read-only.
       assert.ok(can('User', cap) && can('Viewer', cap) && can('Production', cap) && !can('Guest', cap), cap);
@@ -123,7 +126,7 @@ test('page routes Production cannot open', () => {
   for (const p of blocked) {
     const cap = pathCapability(p);
     assert.ok(cap && !can('Production', cap), p);
-    assert.ok(cap && can('User', cap), p);
+    assert.ok(cap && can(cap === 'costing.view' ? 'User+Costing' : 'User', cap), p);
   }
   for (const p of ['/production', '/orders', '/orders/7', '/overview', '/planning/store-stock', '/admin/machines', '/admin/drawings', '/execution', '/change-password', '/billingx']) {
     const cap = pathCapability(p);

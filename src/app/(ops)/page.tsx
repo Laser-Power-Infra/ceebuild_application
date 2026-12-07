@@ -1,6 +1,6 @@
 'use client';
 
-import { isAdminRole } from '@/lib/auth/session';
+import { hasAnyRole, isAdminRole } from '@/lib/auth/session';
 import React, { useState, useEffect, useRef } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { autoDetectOurItemNot } from '@/lib/classifier';
@@ -263,7 +263,7 @@ export default function Dashboard() {
     role: 'Viewer',
   });
   const isLoggedIn = currentUser.username !== '';
-  const canEdit = isAdminRole(currentUser.role) || currentUser.role === 'User';
+  const canEdit = isAdminRole(currentUser.role) || hasAnyRole(currentUser.role, ['User']);
 
   // Confirmation dialog for destructive actions
   const [confirmState, setConfirmState] = useState<ConfirmDialogOptions | null>(null);

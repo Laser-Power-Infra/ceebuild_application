@@ -95,7 +95,8 @@ const HUB_OF: Record<string, HubRole> = { Admin: 'admin', Production: 'productio
 /** Shell roles of a login (several roles "Accounts+Execution" -> both); User / Viewer = office. */
 export function hubRolesOf(role: string | null | undefined): HubRole[] {
   const parts = String(role ?? '').split('+').map((r) => r.trim()).filter(Boolean);
-  const out = [...new Set(parts.map((p) => HUB_OF[p] ?? 'office'))];
+  // "Costing" is an add-on right, not a department: it adds no menu of its own.
+  const out = [...new Set(parts.filter((p) => p !== 'Costing').map((p) => HUB_OF[p] ?? 'office'))];
   return out.length ? out : ['office'];
 }
 /** Screens of several shell roles together (each once, in the six-section order of the left panel). */

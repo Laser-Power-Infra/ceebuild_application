@@ -1,4 +1,4 @@
-import { isAdminRole } from '@/lib/auth/session';
+import { hasAnyRole, isAdminRole } from '@/lib/auth/session';
 import Link from 'next/link';
 import { getSessionUser } from '@/lib/auth/server';
 import { pageRequires } from '@/lib/useCanEdit';
@@ -29,7 +29,7 @@ export default async function Page() {
   const lang = await hubLang(user);
   const [rec, fin, coll] = await Promise.all([
     safe(getReceivablesSummary(), null),
-    isAdminRole(user?.role) || user?.role === 'Accounts' || user?.role === 'User' ? safe(getFinanceOverview(), null) : Promise.resolve(null),
+    isAdminRole(user?.role) || hasAnyRole(user?.role, ['Accounts', 'User']) ? safe(getFinanceOverview(), null) : Promise.resolve(null),
     safe(listRegister('collection', null, { page: 1, pageSize: 15, sort: { key: 'receiptDate', dir: 'desc' }, search: '', filters: {} }).then((p) => p.rows), [] as RegisterRow[]),
   ]);
   const trend = fin?.trend ?? [];

@@ -1,4 +1,4 @@
-import { isAdminRole } from '@/lib/auth/session';
+import { hasAnyRole, isAdminRole } from '@/lib/auth/session';
 import { TallyPendingHere } from '@/modules/finance/ui/FlowPending';
 import Link from 'next/link';
 import { currentRole } from '@/lib/useCanEdit';
@@ -60,7 +60,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ p
         <PageHead
           eyebrow={tr(lang, 'Order', 'ऑर्डर')}
           title={`${tr(lang, 'Live pending orders', 'चालू बाकी ऑर्डर')} · ${open.length}`}
-          action={isAdminRole(role) || role === 'User' ? <Primary href="/orders/new" icon="order">New order</Primary> : undefined}
+          action={isAdminRole(role) || hasAnyRole(role, ['User']) ? <Primary href="/orders/new" icon="order">New order</Primary> : undefined}
         />
         {role !== 'Production' && <PoChecksBox canDecide={can(role, 'orders.cancel')} back="/orders" ok={sp.pocheck} err={sp.pocheckErr} />}
         <div className="grid" id="order-list" style={{ gridTemplateColumns: 'repeat(auto-fill,minmax(300px,1fr))' }}>

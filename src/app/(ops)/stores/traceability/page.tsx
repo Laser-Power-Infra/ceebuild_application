@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { isAdminRole } from '@/lib/auth/session';
+import { hasAnyRole, isAdminRole } from '@/lib/auth/session';
 import { filterHeading, filterHref } from '@/lib/ui/drill';
 import { currentRole } from '@/lib/useCanEdit';
 import { can } from '@/lib/auth/permissions';
@@ -21,7 +21,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
   const sp = await searchParams;
   const role = await currentRole();
   const edit = can(role, 'stock.edit');
-  const office = isAdminRole(role) || role === 'User';
+  const office = isAdminRole(role) || hasAnyRole(role, ['User']);
   const tab = sp.tab ?? 'grades';
   const back = `/stores/traceability?tab=${tab}${sp.take ? `&take=${sp.take}` : ''}`;
   return (

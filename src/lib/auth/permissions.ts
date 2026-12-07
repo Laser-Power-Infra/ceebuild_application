@@ -28,6 +28,8 @@ const ALL: readonly AppRole[] = ['Admin', 'User', 'Viewer', 'Production', 'Accou
 const NOT_PRODUCTION: readonly AppRole[] = ['Admin', 'User', 'Viewer', 'Accounts', 'Management', 'Execution', 'Guest'];
 const EDITORS: readonly AppRole[] = ['Admin', 'User', 'Execution'];
 const SHOP_FLOOR: readonly AppRole[] = ['Admin', 'User', 'Production', 'Execution'];
+const COSTING: readonly AppRole[] = ['Admin', 'Management', 'Costing'];
+const COSTING_EDITORS: readonly AppRole[] = ['Admin', 'Costing'];
 // Quality records: the floor + QC.
 const QC_EDIT: readonly AppRole[] = ['Admin', 'User', 'Production', 'Execution', 'QC'];
 // Production entries are made on the shop floor only – not at office level (user 05-12-2026).
@@ -60,7 +62,8 @@ export const CAPABILITIES = {
   'money.view': NOT_PRODUCTION, // PO value, rates, prices, billed / collected / outstanding
   'po.view': NOT_PRODUCTION, // PO details tab, PO intake, received POs (values and rates)
   'dockets.view': NOT_PRODUCTION, // dockets, items, enquiries, offers, quotation lines, terms & conditions
-  'costing.view': NOT_PRODUCTION, // costing master, item / docket costing, rates
+  // Puja 07-12-2026: cost calculation only for Admin / Management and the logins with "Costing access" (Tanmay, Arpan).
+  'costing.view': COSTING, // costing master, item / docket costing, rates, offer working
   'billing.view': NOT_PRODUCTION, // billing & collection (invoices, collections, PBG / LC)
   'logs.view': NOT_PRODUCTION, // audit log
   'vendors.view': SIGNED_IN, // vendor master (contacts; rates follow money.view – Production read-only, no rates)
@@ -101,7 +104,7 @@ export const CAPABILITIES = {
   'di.edit': EDITORS,
   'dispatch.edit': EDITORS,
   'dockets.edit': EDITORS,
-  'costing.edit': EDITORS,
+  'costing.edit': COSTING_EDITORS,
   'billing.edit': ACCOUNTS_EDITORS, // invoices, collections, PBG / LC (Accounts role too)
   'accounts.edit': ACCOUNTS_EDITORS, // Accounts area: banking registers, payment plan (maker), statutory, budget, cash flow, group recon
   'accounts.approve': APPROVERS, // weekly payment plan / budget approval (checker = Puja), Accounts settings
@@ -410,6 +413,8 @@ export function pathCapability(pathname: string, search?: URLSearchParams | null
   if (pathname === '/') return 'dockets.view';
   // Material inwards pending (/receive?home=purchase): Purchase follows it (Puja 06-12-2026); entry stays shop-floor.
   if (pathname === '/receive' && search?.get('home') === 'purchase') return 'stock.view';
+  // The enquiry list stays with the office (the offer / costing pages under it need costing.view).
+  if (pathname === '/costing/enquiries') return 'dockets.view';
   for (const [prefix, cap] of PAGE_CAPS) {
     if (pathname === prefix || pathname.startsWith(prefix + '/')) return cap;
   }

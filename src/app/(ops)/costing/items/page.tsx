@@ -1,4 +1,5 @@
 import { isAdminRole } from '@/lib/auth/session';
+import { can } from '@/lib/auth/permissions';
 import Link from 'next/link';
 import { currentRole } from '@/lib/useCanEdit';
 import { Badge, card, td, th } from '@/modules/costing/ui/shared';
@@ -16,7 +17,7 @@ export const dynamic = 'force-dynamic';
 export default async function Page({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
   const { q } = await searchParams;
   const [items, cands, role, s] = await Promise.all([listBomItems(q ?? null), candidateBoms(), currentRole(), itemSettings()]);
-  const editor = isAdminRole(role) || role === 'User';
+  const editor = can(role, 'costing.edit');
   return (
     <div className="flex flex-col gap-4">
       <div>

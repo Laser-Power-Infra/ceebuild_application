@@ -1,4 +1,4 @@
-import { isAdminRole } from '@/lib/auth/session';
+import { hasAnyRole, isAdminRole } from '@/lib/auth/session';
 import Link from 'next/link';
 import { currentRole } from '@/lib/useCanEdit';
 import { can } from '@/lib/auth/permissions';
@@ -29,7 +29,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
   const edit = can(role, 'production.edit');
   // User 04-12-2026: no account figures on factory screens, whoever opens them (money stays on the office / accounts pages).
   const money = false as boolean;
-  const office = isAdminRole(role) || role === 'User';
+  const office = isAdminRole(role) || hasAnyRole(role, ['User']);
   const admin = isAdminRole(role);
   const tab = (REWORK_KINDS as readonly string[]).includes(sp.tab ?? '') ? (sp.tab as ReworkKind) : 'REASSIGN_MODIFY';
   const back = `/factory/rework?tab=${tab}`;
