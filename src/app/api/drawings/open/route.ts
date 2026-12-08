@@ -77,7 +77,18 @@ export async function GET(req: NextRequest) {
     // Drive store: open the Drive link directly (anyone with the link), the app only checks access.
     const toDrive = await driveRedirect(hit.s3Key, req);
     if (toDrive) return toDrive;
-    const object = await getObject(hit.s3Key);
+    // A storage failure (file store not reachable / file not copied there) is not a database restart (08-12-2026).
+    let object: Awaited<ReturnType<typeof getObject>>;
+    try {
+      object = await getObject(hit.s3Key);
+    } catch (e) {
+      console.error('drawings/open storage:', hit.s3Key, e);
+      const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+      return new NextResponse(`<!doctype html><meta charset="utf-8"><title>File not in storage</title><body style="font:14px system-ui;margin:40px"><h3 style="color:#b45309">The drawing file could not be read from the file store</h3><p>${esc(hit.fileName)} is listed, but the file store did not return it. Upload the sheet again in the <a href="/admin/drawings">Approved Drawing Library</a>, or tell the admin.</p></body>`, {
+        status: 503,
+        headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+      });
+    }
     if (!object) {
       // The row points to a file that is not in the file store (Puja 08-12-2026): say so with the upload link.
       const no = req.nextUrl.searchParams.get('no') ?? '';
