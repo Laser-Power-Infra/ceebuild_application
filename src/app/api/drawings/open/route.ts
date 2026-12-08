@@ -8,6 +8,7 @@ import { generatedPartPagePdf, stampDrawingFile } from '@/modules/drawingValidat
 import { PDFDocument } from 'pdf-lib';
 import { prisma } from '@/lib/prisma';
 import { cmpRev, drawingKey } from '@/lib/drawingmap/mapping';
+import { isTransientDbError } from '@/lib/db/transient';
 
 /** Latest APPROVED master row of a drawing no. (by key), for the "sheet not uploaded" page. */
 async function approvedMasterFor(no: string) {
@@ -77,7 +78,13 @@ export async function GET(req: NextRequest) {
     const toDrive = await driveRedirect(hit.s3Key, req);
     if (toDrive) return toDrive;
     const object = await getObject(hit.s3Key);
-    if (!object) return NextResponse.json({ error: 'File not found' }, { status: 404 });
+    if (!object) {
+      // The row points to a file that is not in the file store (Puja 08-12-2026): say so with the upload link.
+      const no = req.nextUrl.searchParams.get('no') ?? '';
+      const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+      const html = `<!doctype html><meta charset="utf-8"><title>File missing</title><body style="font:14px system-ui;margin:40px;color:#0f172a"><h3 style="color:#b91c1c">File missing</h3><p>The drawing record${no ? ` <b>${esc(no)}</b>` : ''} points to <b>${esc(hit.fileName)}</b>, but that file is not in the file store.</p><p><a href="/admin/drawings?upload=${encodeURIComponent(no)}">Upload the sheet again</a> (Approved Drawing Library) – every link opens the new file after that.</p></body>`;
+      return new NextResponse(html, { status: 404, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
+    }
     const ext = (hit.fileName.match(/\.([a-z0-9]+)$/i)?.[1] || '').toLowerCase();
     const type = INLINE[ext];
     const safeName = hit.fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
@@ -111,6 +118,13 @@ export async function GET(req: NextRequest) {
     });
   } catch (error) {
     console.error('drawings/open:', error);
-    return NextResponse.json({ error: 'Failed to open the drawing' }, { status: 500 });
+    // Database restarting (Puja 08-12-2026: drawings "failed to open" while the DB was restarting): say so, retry.
+    if (isTransientDbError(error)) {
+      return new NextResponse('<!doctype html><meta charset="utf-8"><title>Try again</title><body style="font:14px system-ui;margin:40px"><h3 style="color:#b45309">The database is restarting</h3><p>Open the drawing again in a minute.</p></body>', {
+        status: 503,
+        headers: { 'Content-Type': 'text/html; charset=utf-8', 'Retry-After': '30', 'Cache-Control': 'no-store' },
+      });
+    }
+    return NextResponse.json({ error: `Failed to open the drawing: ${(error as Error)?.message ?? 'unknown error'}`.slice(0, 300) }, { status: 500 });
   }
 }

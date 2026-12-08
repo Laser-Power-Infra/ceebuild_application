@@ -292,3 +292,64 @@ export async function deleteDrawing(id: number, user: AuthUser) {
     return { id };
   });
 }
+
+// ---------------------------------------------------------------- file missing / needs check (Puja 08-12-2026, Lanarsy)
+
+export interface DrawingCheckRow {
+  recordId: number;
+  drawingNo: string;
+  fileName: string;
+  fileId: number | null;
+  orderId: number | null;
+  why: string;
+  at: string;
+}
+
+/**
+ * Files read as a library drawing no. but NOT linked because the revision differs (fix_records list dwgcheck, open =
+ * the latest record of the file + drawing is NOTED). A drawing that has its sheet meanwhile drops out.
+ */
+export async function drawingChecks(): Promise<DrawingCheckRow[]> {
+  const { DWG_CHECK_LIST } = await import('@/lib/drawingmap/titleLink');
+  const { drawingKey } = await import('@/lib/drawingmap/mapping');
+  const recs = await prisma.fixRecord.findMany({ where: { listKey: DWG_CHECK_LIST }, orderBy: { id: 'desc' }, take: 500 }).catch(() => []);
+  const latest = new Map<string, (typeof recs)[number]>();
+  for (const r of recs) if (!latest.has(r.rowKey)) latest.set(r.rowKey, r);
+  const withSheet = new Set((await prisma.drawingFile.findMany({ where: { kind: 'APPROVED', status: 'CURRENT' }, select: { drawingNo: true } })).map((f) => drawingKey(f.drawingNo)));
+  const out: DrawingCheckRow[] = [];
+  for (const r of latest.values()) {
+    if (r.status !== 'NOTED') continue;
+    let t: { fileId?: number; orderId?: number | null; drawingNo?: string } = {};
+    try {
+      t = JSON.parse(r.targetRef ?? '{}');
+    } catch {
+      /* label only */
+    }
+    const no = t.drawingNo ?? String(r.targetLabel ?? '').split(' ← ')[0];
+    if (withSheet.has(drawingKey(no))) continue;
+    out.push({ recordId: r.id, drawingNo: no, fileName: String(r.targetLabel ?? '').split(' ← ')[1] ?? '', fileId: t.fileId ?? null, orderId: t.orderId ?? null, why: r.ruleNote ?? 'does not match the library row', at: r.fixedAt ? r.fixedAt.toISOString().slice(0, 10) : '' });
+  }
+  return out.sort((a, b) => a.drawingNo.localeCompare(b.drawingNo));
+}
+
+/**
+ * "Link from mail" (Fix on a "File missing" row): the live orders whose BOM uses the drawing no. get their PO / mail
+ * documents searched for the sheet (same rules as Find sheets in PO docs: file name, then the title block read once;
+ * exact drawing no. and matching revision only – a mismatch goes to Needs check, never linked).
+ */
+export async function linkDrawingFromMail(drawingNo: string, user: AuthUser): Promise<string> {
+  const no = drawingNo.trim();
+  if (!no) throw new UserError('Drawing no. missing.');
+  const orders = await prisma.$queryRaw<{ id: number; po: string }[]>`
+    SELECT DISTINCT o.id, o.po_number AS po FROM bom_pieces p JOIN bom_uploads u ON u.id = p.upload_id JOIN orders o ON o.id = u.order_id
+    WHERE o.cancel_status IS NULL AND (upper(p.mark_no) LIKE upper(${no}) || '/%' OR upper(coalesce(p.raw->>'Drawing', p.raw->>'Drawing No', '')) = upper(${no}))
+    ORDER BY o.id`;
+  if (!orders.length) return `No live order uses ${no} – upload the sheet instead.`;
+  const { findSheetsInPoDocs } = await import('@/modules/drawingmap/server/titleLink');
+  const msgs: string[] = [];
+  for (const o of orders) {
+    const r = await findSheetsInPoDocs(o.id, user).catch((e: Error) => ({ message: e.message }));
+    msgs.push(`${o.po}: ${r.message}`);
+  }
+  return msgs.join(' ');
+}

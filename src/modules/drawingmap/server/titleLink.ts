@@ -6,7 +6,7 @@ import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { UserError } from '@/lib/actionResult';
 import { archiveFile, getObject, s3Configured } from '@/lib/s3';
 import { geminiJson, geminiMimeOf, getGeminiLiteModel, N8N_MAX_INLINE_BYTES } from '@/lib/gemini';
-import { drawingKey } from '@/lib/drawingmap/mapping';
+import { cmpRev, drawingKey } from '@/lib/drawingmap/mapping';
 import { normaliseCapture } from '@/lib/drawingCapture/capture';
 import {
   AIDWG_LIST,
@@ -18,6 +18,7 @@ import {
   cleanRevision,
   cleanSheet,
   normaliseTitleReading,
+  linkProblem,
   planTitleLinks,
   splitFileName,
   titleReadKey,
@@ -30,7 +31,7 @@ import { aiAvailable, sha256 } from '@/modules/bomCheck/server/extract';
 import { saveFix } from '@/modules/fix/server/records';
 import { approvedRefs } from './approvedRefs';
 import { saveDrawingFile } from './files';
-import { fallbackOrderDocFiles, knownDrawingNosFor, orderBomDrawingNos, relabelByFileName } from './titleRules';
+import { fallbackOrderDocFiles, knownDrawingNosFor, orderBomDrawingNos, recordDwgCheck, relabelByFileName } from './titleRules';
 
 // Approved sheets inside the PO documents (Puja 07-12-2026). After the file-name rule step, a PO-document drawing still
 // stored under its file name is read ONCE (title block per page, lite model, thinking off, cached per file hash in
@@ -72,6 +73,27 @@ async function pdfPageCount(bytes: Uint8Array): Promise<number | null> {
   }
 }
 
+/** Library (approved_drawings, APPROVED) latest revision per drawing key – a file is linked only when its revision matches. */
+async function libraryRevisions(): Promise<Map<string, { drawingNo: string; revision: string | null }>> {
+  const rows = await prisma.approvedDrawing.findMany({ where: { status: 'APPROVED' }, select: { drawingNo: true, revision: true } }).catch(() => []);
+  const out = new Map<string, { drawingNo: string; revision: string | null }>();
+  for (const r of rows.sort((a, b) => cmpRev(a.revision, b.revision))) if (!out.has(drawingKey(r.drawingNo))) out.set(drawingKey(r.drawingNo), r);
+  return out;
+}
+
+/**
+ * Validate before linking (Puja 08-12-2026, Lanarsy): a file read as a library drawing whose revision does not match
+ * the library row is NOT linked – it goes to "Needs check" (fix_records list dwgcheck, NOTED = open; shown on the
+ * Approved Drawing Library with a Fix button). null = OK to link.
+ */
+async function needsCheck(f: { id: number; fileName: string; orderId: number | null }, g: { drawingNo: string; revision: string | null; pages: number[] }, lib: Map<string, { drawingNo: string; revision: string | null }>, user: AuthUser, notes: string[]): Promise<boolean> {
+  const why = linkProblem({ drawingNo: g.drawingNo, revision: g.revision }, lib.get(drawingKey(g.drawingNo)) ?? null);
+  if (!why) return false;
+  notes.push(`Needs check – ${f.fileName} → ${g.drawingNo}: ${why}. Not linked.`);
+  await recordDwgCheck({ fileId: f.id, fileName: f.fileName, orderId: f.orderId, drawingNo: g.drawingNo, revision: g.revision, pages: g.pages, why }, user).catch((e) => notes.push(`Needs-check record not saved (${(e as Error).message})`));
+  return true;
+}
+
 /** Ids of rows whose AI link Puja undid (not OK / Admin undo): never linked again by the job. */
 async function undoneRows(): Promise<Set<string>> {
   const rows = await prisma.fixRecord.findMany({ where: { listKey: AIDWG_LIST, status: 'UNDONE' }, select: { rowKey: true } }).catch(() => []);
@@ -108,6 +130,7 @@ export async function linkSheetsForOrder(orderId: number, user: AuthUser | null,
     return res;
   }
   const undone = await undoneRows();
+  const libRev = await libraryRevisions();
   const ai = opts.allowAi === false ? { ok: false, reason: 'AI not used in this run' } : await aiAvailable();
 
   for (const f of files) {
@@ -178,6 +201,7 @@ export async function linkSheetsForOrder(orderId: number, user: AuthUser | null,
       const g = plan.group;
       const rowKey = aidwgRowKey(f.id, g.drawingNo);
       if (undone.has(rowKey)) continue;
+      if (await needsCheck(f, g, libRev, by, res.notes)) continue;
       const old = { drawingNo: f.drawingNo, revision: f.revision, sheet: f.sheet };
       const next = { drawingNo: g.drawingNo, revision: g.revision ?? f.revision, sheet: g.sheet ?? f.sheet };
       await prisma.$transaction(async (tx) => {
@@ -201,6 +225,7 @@ export async function linkSheetsForOrder(orderId: number, user: AuthUser | null,
     for (const g of plan.groups) {
       const rowKey = aidwgRowKey(f.id, g.drawingNo);
       if (undone.has(rowKey) || !wanted.has(g.key)) continue;
+      if (await needsCheck(f, g, libRev, by, res.notes)) continue;
       const made = await splitOut(src, g, f, orderId, by).catch((e: Error) => {
         res.notes.push(`${f.fileName} → ${g.drawingNo}: split failed (${e.message})`);
         return null;
