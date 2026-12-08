@@ -169,7 +169,7 @@ jobs:
 
             # Key check (yes / no only – values are never printed): is each key in .env.production, and does the
             # running container see it? Shows in the run summary.
-            $keys = @('CLAUDE_API_KEY', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'EVOLUTION_API_KEY', 'VENDOR_NOTIFY', 'WHATSAPP_BUSINESS_TOKEN')
+            $keys = @('CLAUDE_API_KEY', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'EVOLUTION_API_KEY', 'VENDOR_NOTIFY', 'WHATSAPP_BUSINESS_TOKEN', 'FILE_DB_URL')
             $envFile = Join-Path $env:APP_DIR '.env.production'
             $fileLines = if (Test-Path $envFile) { Get-Content $envFile } else { @() }
             $inside = (docker exec ceebuild-dashboard printenv 2>$null | Out-String) -split "`r?`n"

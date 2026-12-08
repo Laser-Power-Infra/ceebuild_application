@@ -47,6 +47,8 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   },
   // Puja 06-12-2026: old uploads move from S3 to Google Drive (Drive only), 300 files per run.
   'drive-move': async () => (await import('@/modules/files/server/driveMove')).runDriveMove(),
+  // Minmoy 08-12-2026: old uploads move from MinIO to Neon (FILE_DB_URL), 300 files per run; MinIO never deleted by the app.
+  'neon-move': async () => (await import('@/modules/files/server/neonMove')).runNeonMove(),
   // Puja 07-12-2026 (CEE-000545): every open enquiry line gets its BOM by rule (plain section / single piece by section +
   // length / repeat product) without a page visit; one BOM check per docket; our proposal drawing; offer flow when it passes.
   'auto-bom': async () => (await import('@/modules/costing/server/autoBomDocket')).runAutoBomJob(),
