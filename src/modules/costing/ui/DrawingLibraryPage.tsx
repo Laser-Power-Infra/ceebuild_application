@@ -218,6 +218,7 @@ export function DrawingLibraryPage({ role }: { role: string }) {
               <th className={th}>Drawing no.</th>
               <th className={th}>Rev</th>
               <th className={th}>Approval letter</th>
+              <th className={th}>Approved via (item)</th>
               <th className={th}>Status</th>
               <th className={`${th} text-right`}>Lines</th>
               <th className={`${th} text-right`}>Set wt (kg)</th>
@@ -229,7 +230,7 @@ export function DrawingLibraryPage({ role }: { role: string }) {
           <tbody>
             {filtered.length === 0 && (
               <tr>
-                <td className={`${td} py-6 text-center text-slate-700`} colSpan={13}>No drawings yet. Add the approved drawings (e.g. SBPDCL letter 2333 dt 28-07-2025) with their BOM.</td>
+                <td className={`${td} py-6 text-center text-slate-700`} colSpan={14}>No drawings yet. Add the approved drawings (e.g. SBPDCL letter 2333 dt 28-07-2025) with their BOM.</td>
               </tr>
             )}
             {filtered.map((d) => (
@@ -249,6 +250,15 @@ export function DrawingLibraryPage({ role }: { role: string }) {
                     {[d.approvalLetterNo, d.approvalDate && `dt ${d.approvalDate}`].filter(Boolean).join(' ') || '–'}
                     {canEdit && (
                       <button type="button" className="ml-1 text-xs text-blue-800 hover:underline" onClick={() => void edit(d, 'approvalLetterNo', d.approvalLetterNo, 'Approval letter no.')}>
+                        edit
+                      </button>
+                    )}
+                  </td>
+                  {/* Puja 08-12-2026: the approval reference shown apart from the drawing no. (letter 2333 approves the item drawing). */}
+                  <td className={td}>
+                    {d.approvedVia ?? '–'}
+                    {isAdmin && (
+                      <button type="button" className="ml-1 text-xs text-blue-800 hover:underline" onClick={() => void edit(d, 'approvedVia', d.approvedVia, 'Approved via (item) – drawing no. of the approved item drawing (blank = none)')}>
                         edit
                       </button>
                     )}
@@ -302,9 +312,22 @@ export function DrawingLibraryPage({ role }: { role: string }) {
                           </button>
                         )}
                       </span>
+                    ) : d.status === 'APPROVED' && (d.approvedVia || /^https?:\/\//i.test(d.fileLink ?? '')) ? (
+                      // Approved via (item) / the approval's Drive copy: Open shows that sheet (Puja 08-12-2026).
+                      <span className="inline-flex items-center gap-1">
+                        <a className="inline-flex h-6 items-center rounded bg-blue-700 px-2 text-xs font-semibold text-white hover:bg-blue-800" href={latestLink('APPROVED', d.drawingNo)} target="_blank" rel="noreferrer">
+                          Open
+                        </a>
+                        <span className="text-[11px] text-slate-500">{d.approvedVia ? `via ${d.approvedVia}` : 'Drive copy'}</span>
+                        {canEdit && (
+                          <button type="button" className="text-[11px] text-blue-800 hover:underline" onClick={() => setUploadFor(d)}>
+                            upload own sheet
+                          </button>
+                        )}
+                      </span>
                     ) : d.status === 'APPROVED' ? (
                       <span className="inline-flex flex-wrap items-center gap-1">
-                        <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[11px] font-semibold text-rose-800">File missing</span>
+                        <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[11px] font-semibold text-rose-800">{/letter 375 sheet awaited/i.test(d.remarks ?? '') ? 'File missing – letter 375 sheet awaited' : 'File missing'}</span>
                         {canEdit && (
                           <>
                             <button type="button" className="rounded bg-amber-600 px-1.5 py-0.5 text-[11px] font-semibold text-white hover:bg-amber-700" onClick={() => setUploadFor(d)}>
@@ -340,7 +363,7 @@ export function DrawingLibraryPage({ role }: { role: string }) {
                 </tr>
                 {open === d.id && (
                   <tr>
-                    <td colSpan={13} className="bg-slate-50 p-3">
+                    <td colSpan={14} className="bg-slate-50 p-3">
                       {d.remarks && <p className="mb-2 text-xs text-slate-700">{d.remarks}</p>}
                       <table className="w-full border-collapse bg-white">
                         <thead>

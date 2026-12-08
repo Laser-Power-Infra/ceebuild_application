@@ -1,4 +1,5 @@
 import { isAdminRole } from '@/lib/auth/session';
+import { approvedViaMap } from '@/modules/drawingmap/server/approvedRefs';
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -22,6 +23,8 @@ export interface DrawingRow {
   approvalDate: string | null;
   status: string;
   fileLink: string | null;
+  /** Approved via (item) (Puja 08-12-2026): the approved item drawing whose sheet is this row's approval. */
+  approvedVia: string | null;
   /** Uploaded drawing files (current revisions, all sheets) and the latest revision among them. */
   fileCount: number;
   fileRev: string | null;
@@ -70,10 +73,11 @@ async function gtpMap() {
 }
 
 export async function listDrawings(): Promise<DrawingRow[]> {
-  const [rows, gtp, files] = await Promise.all([
+  const [rows, gtp, files, via] = await Promise.all([
     prisma.approvedDrawing.findMany({ include: { lines: true, _count: { select: { itemBoms: true } } }, orderBy: [{ status: 'asc' }, { itemType: 'asc' }, { approvalDate: 'desc' }] }),
     gtpMap(),
     prisma.drawingFile.findMany({ where: { kind: 'APPROVED', status: 'CURRENT' }, select: { drawingNo: true, revision: true } }),
+    approvedViaMap(),
   ]);
   const fkey = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
   const filesOf = (no: string) => files.filter((f) => fkey(f.drawingNo) === fkey(no));
@@ -88,6 +92,7 @@ export async function listDrawings(): Promise<DrawingRow[]> {
     approvalDate: ymd(d.approvalDate),
     status: d.status,
     fileLink: d.fileLink,
+    approvedVia: via.get(d.id) ?? null,
     fileCount: filesOf(d.drawingNo).length,
     fileRev: filesOf(d.drawingNo).map((f) => f.revision).sort((a, b) => (Number(b) || 0) - (Number(a) || 0))[0] ?? null,
     remarks: d.remarks,
@@ -253,6 +258,7 @@ export async function setDrawingEditor(userId: number, on: boolean, user: AuthUs
 const EDITABLE = ['utility', 'state', 'itemType', 'approvalLetterNo', 'approvalDate', 'remarks', 'status'] as const;
 
 export async function updateDrawingField(id: number, field: string, value: string, user: AuthUser) {
+  if (field === 'approvedVia') return updateApprovedVia(id, value, user);
   if (!(EDITABLE as readonly string[]).includes(field)) throw new UserError('This field cannot be edited.');
   if (!(await canAddDrawings(user))) throw new UserError('Only an Admin or a named technical user can edit drawings.');
   return prisma.$transaction(async (tx) => {
@@ -281,6 +287,25 @@ export async function updateDrawingField(id: number, field: string, value: strin
     });
     return { id };
   });
+}
+
+/**
+ * Approved via (item) (Puja 08-12-2026): the approved item drawing (in this library) whose sheet is this row's approval –
+ * the drawing no. stays the row's own. Admin only; blank clears it. Raw SQL (column not in the generated client).
+ */
+async function updateApprovedVia(id: number, value: string, user: AuthUser) {
+  if (!isAdminRole(user.role)) throw new UserError('Only an Admin can set "Approved via (item)".');
+  const v = value.trim().slice(0, 100);
+  const [d, all, via] = await Promise.all([prisma.approvedDrawing.findUnique({ where: { id }, select: { drawingNo: true } }), prisma.approvedDrawing.findMany({ where: { status: 'APPROVED' }, select: { drawingNo: true } }), approvedViaMap()]);
+  if (!d) throw new UserError('Drawing not found.');
+  const key = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (v && key(v) === key(d.drawingNo)) throw new UserError('A drawing cannot be approved via itself.');
+  const target = v ? all.find((x) => key(x.drawingNo) === key(v)) : null;
+  if (v && !target) throw new UserError(`${v} is not an approved drawing in the library – add it first.`);
+  const n = await prisma.$executeRawUnsafe(`UPDATE approved_drawings SET approved_via = $1, updated_at = now() WHERE id = $2`, target?.drawingNo ?? null, id).catch(() => -1);
+  if (n < 0) throw new UserError('Apply migration 20261213100000_approved_via_item first (Admin › Maintenance).');
+  await prisma.editLog.create({ data: { tableName: 'approved_drawings', recordId: id, fieldName: 'approved_via', oldValue: via.get(id) ?? '', newValue: target?.drawingNo ?? '', ...auditUser(user) } });
+  return { id };
 }
 
 export async function deleteDrawing(id: number, user: AuthUser) {

@@ -49,3 +49,25 @@ test('cut angle / channel marks first', () => {
   ]);
   assert.deepEqual(s.map((x) => x.markNo), ['R1', 'R2', 'F1']);
 });
+
+// Approved via (item) (Puja 08-12-2026): SBPDCL letter 2333 approves the item drawing CB/2025/CHN-ANG-FLT-24; the Lanarsy
+// drawing nos. differ, so a row without its own sheet shows the item drawing's sheet, else the approval's Drive copy.
+test('approved via (item): own sheet first, then the item drawing sheet, then the Drive copy; never a non-http link', () => {
+  const ht = { ...m(5, '0'), drawingNo: 'EPC-PD-2023-HT-015', approvedVia: 'CB/2025/CHN-ANG-FLT-24' };
+  const item: MasterRow = { id: 6, drawingNo: 'CB/2025/CHN-ANG-FLT-24', revision: '0', status: 'APPROVED', utility: 'SBPDCL', approvalLetterNo: 'SBPDCL letter 2333', approvalDate: '2025-07-28', fileLink: 'https://drive.google.com/file/d/x/view' };
+  const itemFile = { id: 40, drawingNo: 'CB-2025-CHN-ANG-FLT-24', revision: '0', status: 'CURRENT', orderId: null };
+  const viaSheet = pickApprovedRef('EPC-PD-2023-HT-015', [ht, item], [itemFile]);
+  assert.equal(viaSheet.state, 'AVAILABLE');
+  assert.equal(viaSheet.fileId, 40);
+  assert.equal(viaSheet.via, 'CB/2025/CHN-ANG-FLT-24');
+  assert.equal(viaSheet.drawingNo, 'EPC-PD-2023-HT-015');
+  const drive = pickApprovedRef('EPC-PD-2023-HT-015', [ht, item], []);
+  assert.equal(drive.state, 'AVAILABLE');
+  assert.equal(drive.fileId, null);
+  assert.match(String(drive.href), /kind=APPROVED&no=EPC-PD-2023-HT-015/);
+  const own = pickApprovedRef('EPC-PD-2023-HT-015', [ht, item], [itemFile, { id: 41, drawingNo: 'EPC-PD-2023-HT-015', revision: '0', status: 'CURRENT', orderId: null }]);
+  assert.equal(own.fileId, 41);
+  assert.equal(own.via, undefined);
+  const noLink = pickApprovedRef('EPC-PD-2023-HT-015', [{ ...ht, approvedVia: null, fileLink: 'drawings/x.pdf' }], []);
+  assert.equal(noLink.state, 'AWAITING_FILE');
+});

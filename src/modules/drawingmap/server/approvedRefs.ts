@@ -26,6 +26,20 @@ export function pieceDrawingNo(markNo: string | null, raw: unknown, lengthMm: nu
   return markNo ? splitMark(markNo, lengthMm).drawingNo : null;
 }
 
+/**
+ * approved_drawings.approved_via by row id (Puja 08-12-2026). Raw SQL: the column comes with migration
+ * 20261213100000_approved_via_item and is not in the generated client; before the migration = none.
+ */
+export async function approvedViaMap(db: Db = prisma): Promise<Map<number, string>> {
+  // Checked first: a failing query inside a transaction would abort it.
+  const has = await db.$queryRawUnsafe<{ n: number }[]>(`SELECT 1 AS n FROM information_schema.columns WHERE table_name = 'approved_drawings' AND column_name = 'approved_via' LIMIT 1`).catch(() => []);
+  if (!has.length) return new Map();
+  const rows = await db.$queryRawUnsafe<{ id: number; approved_via: string }[]>(
+    `SELECT id, approved_via FROM approved_drawings WHERE approved_via IS NOT NULL AND approved_via <> ''`,
+  ).catch(() => [] as { id: number; approved_via: string }[]);
+  return new Map(rows.map((r) => [Number(r.id), r.approved_via]));
+}
+
 /** Latest approved drawing (master row + sheet) for each drawing no.; keyed by drawingKey. */
 export async function approvedRefs(nos: (string | null | undefined)[], orderId: number | null = null, db: Db = prisma): Promise<Map<string, ApprovedRef>> {
   const list = [...new Set(nos.filter((n): n is string => !!n && !!n.trim()))];
@@ -33,11 +47,14 @@ export async function approvedRefs(nos: (string | null | undefined)[], orderId: 
   if (!list.length) return out;
   const keys = new Set(list.map(drawingKey));
   // Drawing nos. differ in spacing / punctuation: compare by key in memory (the master is small).
-  const [masters, files] = await Promise.all([
-    db.approvedDrawing.findMany({ where: { status: { in: ['APPROVED', 'SUPERSEDED'] } }, select: { id: true, drawingNo: true, revision: true, status: true, utility: true, approvalLetterNo: true, approvalDate: true } }),
+  const [masters, files, via] = await Promise.all([
+    db.approvedDrawing.findMany({ where: { status: { in: ['APPROVED', 'SUPERSEDED'] } }, select: { id: true, drawingNo: true, revision: true, status: true, utility: true, approvalLetterNo: true, approvalDate: true, fileLink: true } }),
     db.drawingFile.findMany({ where: { kind: 'APPROVED', status: 'CURRENT', OR: [{ orderId: null }, ...(orderId ? [{ orderId }] : [])] }, select: { id: true, drawingNo: true, revision: true, status: true, orderId: true } }),
+    approvedViaMap(db),
   ]);
-  const ms = masters.filter((m) => keys.has(drawingKey(m.drawingNo))).map((m) => ({ ...m, approvalDate: ymd(m.approvalDate) }));
+  // Approved via (item): the item drawings' rows and sheets are needed too.
+  for (const m of masters) if (keys.has(drawingKey(m.drawingNo)) && via.get(m.id)) keys.add(drawingKey(via.get(m.id)));
+  const ms = masters.filter((m) => keys.has(drawingKey(m.drawingNo))).map((m) => ({ ...m, approvalDate: ymd(m.approvalDate), approvedVia: via.get(m.id) ?? null }));
   const fs = files.filter((f) => keys.has(drawingKey(f.drawingNo)));
   for (const n of list) out.set(drawingKey(n), pickApprovedRef(n, ms, fs, orderId));
   return out;
