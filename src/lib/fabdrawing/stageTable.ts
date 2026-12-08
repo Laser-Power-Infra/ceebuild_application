@@ -48,6 +48,8 @@ export interface StagePartInput {
   route?: string[] | null;
   needsForming?: boolean | null;
   kerfMm?: number | null;
+  /** Values not all from this order's approved sheet (featureBasis.partBasis): released, first-off checked by QC. */
+  forApproval?: boolean | null;
   ctx?: { finish?: string | null; parent?: { drawingNo?: string | null; available?: boolean; sheet?: boolean } | null } | null;
 }
 
@@ -57,7 +59,11 @@ export interface StageOpts {
   finish?: string | null;
   needsForming?: boolean | null;
   kerfMm?: number | null;
+  forApproval?: boolean | null;
 }
+
+/** Check added to a geometry stage whose values are FOR APPROVAL (Puja 08-12-2026: never on hold). */
+export const FIRST_OFF_CHECK = 'first-off piece checked by QC against this drawing before the batch (values For approval)';
 
 const ROUTE_KEY: Record<string, StageKey> = {
   CROPPING: 'CUT',
@@ -79,12 +85,14 @@ export function isGalvanisedFinish(finish: string | null | undefined): boolean {
   return /galv|\bHDG\b|hot[\s-]*dip/i.test(f);
 }
 
+const FIRST_OFF_KEYS = new Set<StageKey>(['HOLES', 'NOTCH', 'BEND', 'WELD']);
 const r1 = (v: number) => Math.round(v * 10) / 10;
 const list = (xs: number[], max = 8) => (xs.length > max ? `${xs.slice(0, max).map(r1).join(' / ')} … (see view)` : xs.map(r1).join(' / '));
 
 /** Lanarsy 08-12-2026: approved sheet not on file = nothing to take a feature from; never assume a dimension. */
 export const FEATURE_MISSING = 'Feature data missing – sheet needed';
-const missingText = (no: string | null | undefined) => `${FEATURE_MISSING}${no ? ` (approved drawing ${no} not on file)` : ''} – no dimension assumed.`;
+// Puja 08-12-2026: never a hold – the values go in from the earlier approved drawing (Drawing features, source Reference).
+const missingText = (no: string | null | undefined) => `${FEATURE_MISSING}${no ? ` (approved drawing ${no} not on file)` : ''} – no dimension assumed; not on hold: enter the values from the earlier approved drawing (Drawing features, source "Reference").`;
 
 /** Which end(s) a notch / end cut is at: end A, end B or "@ x from A". */
 function notchWhere(f: PartFeature, L: number | null): string {
@@ -107,6 +115,7 @@ export function partStages(p: StagePartInput, opts: StageOpts = {}): PartStageRo
   const onRoute = new Set<StageKey>(routeKnown ? route!.map((o) => ROUTE_KEY[o]).filter((k): k is StageKey => !!k) : []);
   const finish = opts.finish !== undefined ? opts.finish : (p.ctx?.finish ?? null);
   const kerf = opts.kerfMm !== undefined ? opts.kerfMm : (p.kerfMm ?? null);
+  const forApproval = !!(opts.forApproval ?? p.forApproval);
   const text = `${p.member ?? ''} ${p.item ?? ''}`;
   const forming = opts.needsForming ?? p.needsForming ?? needsFormingDefault(null, p.section, text);
   const ops = (p.operations ?? []).join(' | ');
@@ -255,7 +264,7 @@ export function partStages(p: StagePartInput, opts: StageOpts = {}): PartStageRo
         key: d.key,
         stage: d.stage,
         todo: missing ? `${d.todo} NOT ON THE MARK'S ROUTE – add it to the route.` : d.todo,
-        check: d.check,
+        check: forApproval && d.geo && FIRST_OFF_KEYS.has(d.key) ? `${d.check}; ${FIRST_OFF_CHECK}` : d.check,
         hold: !!d.hold,
         source: d.finish ? 'FINISH' : d.always && !inRoute ? 'ALWAYS' : inRoute && d.geo ? 'ROUTE+GEOMETRY' : inRoute ? 'ROUTE' : 'GEOMETRY',
         warn: !!d.warn || missing,

@@ -126,6 +126,8 @@ export async function generateMissingPartDrawings(orderId: number, user: AuthUse
     if (!model) continue;
     // Order BOM lines have no item / assembly drawing here: say so instead of naming one that does not exist.
     model.assemblyDrawingNo = 'none (order BOM, no item drawing yet)';
+    // Rule checks on the sheet (Puja 08-12-2026): the part against its order BOM line.
+    model.bom = { section: l.section || null, lengthMm: l.lengthMm };
     const geo = l.marks.map((m) => geometry.get(m)).find((g) => g && (g.holes !== null || g.bends !== null));
     model.holes = geo?.holes ?? null;
     model.bends = geo?.bends ?? null;

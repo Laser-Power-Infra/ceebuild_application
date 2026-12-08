@@ -198,7 +198,7 @@ const nums = (s: string | null) =>
 function holesFrom(fs: Feature[]): Hole[] | null {
   const hs = fs.filter((f) => f.kind === 'HOLE');
   if (!hs.length) return null;
-  return hs.flatMap((f) => nums(f.positions).map((p) => ({ diaMm: f.diaMm?.toNumber() ?? 0, positionMm: p, gaugeMm: f.offsetMm?.toNumber() ?? null }))).filter((h) => h.diaMm > 0);
+  return hs.flatMap((f) => nums(f.positions).map((p) => ({ diaMm: f.diaMm?.toNumber() ?? 0, positionMm: p, gaugeMm: f.offsetMm?.toNumber() ?? null, source: f.source, note: f.note ?? null }))).filter((h) => h.diaMm > 0);
 }
 function bendsFrom(fs: Feature[]): Bend[] | null {
   const bs = fs.filter((f) => f.kind === 'BEND');
@@ -216,7 +216,7 @@ export function partFeaturesFrom(fs: Feature[]): PartFeature[] {
   for (const f of fs) {
     if (f.kind !== 'SLOT' && f.kind !== 'NOTCH' && f.kind !== 'WELD') continue;
     const ps = nums(f.positions);
-    const base = { kind: f.kind as PartFeature['kind'], gaugeMm: d(f.offsetMm), face: f.face ?? null, note: f.note ?? null, toConfirm: !!f.toConfirm };
+    const base = { kind: f.kind as PartFeature['kind'], gaugeMm: d(f.offsetMm), face: f.face ?? null, note: f.note ?? null, toConfirm: !!f.toConfirm, source: f.source };
     const one = f.kind === 'WELD'
       ? { ...base, sizeMm: d(f.weldSize), lengthMm: d(f.weldLength), weldType: f.weldType ?? 'FILLET', weldPitchMm: d(f.weldPitch) }
       : { ...base, sizeMm: d(f.diaMm), lengthMm: d(f.weldLength) };

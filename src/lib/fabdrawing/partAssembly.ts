@@ -10,6 +10,9 @@ import type { DraftBom, DraftBomLine } from '@/lib/drawingCapture/types';
 import { A3_LANDSCAPE, GREY, LIGHT, MM, RED, Sheet } from './primitives';
 import { sectionGeom } from './standards';
 import { FEATURE_MISSING, partStages, type PartStageRow } from './stageTable';
+import { checksLine, partBasis, partChecks, sourceText, standardHoles } from './featureBasis';
+import { finalView } from './finalView';
+import { sameSection } from '../drawingValidation/data';
 import { STAGE_COL, faceIndex, featureLabel, fitPartView, holeChain, labelRows, markingSpot, partPageLayout, scaleText, sectionFaces, type Box, type PartFeature } from '../drawingmap/partLayout';
 
 export interface DrawingRef {
@@ -71,6 +74,10 @@ export interface PartDrawingModel {
   needsForming?: boolean | null;
   /** Saw kerf per cut (plan_settings.kerf_mm) when known. */
   kerfMm?: number | null;
+  /** The order BOM line of the mark (section, cut length) for the rule checks; undefined on older models. */
+  bom?: { section: string | null; lengthMm: number | null } | null;
+  /** Production card no(s). of the mark, filled at print time (card PDF); shown in the part data. */
+  cards?: string[] | null;
 }
 
 export interface PartHole {
@@ -81,6 +88,10 @@ export interface PartHole {
   gaugeMm?: number | null;
   /** Face: 0 = leg A / web / face, 1 = leg B / flange (or the captured text, e.g. "LEG B"). */
   face?: number | string | null;
+  /** Source of the hole (featureBasis.ValueSource); old models have none (= the drawing behind the part). */
+  source?: string | null;
+  /** Reference drawing no. (source REFERENCE) / rule note (STANDARD). */
+  note?: string | null;
 }
 
 export interface AssemblyDrawingModel {
@@ -229,13 +240,22 @@ function bullet(s: Sheet, title: string, items: string[], x: number, y: number, 
  * fitPartView (aspect kept, slender members: length to scale, depth enlarged and the sheet marked NOT TO SCALE –
  * the figures are always the true mm). Holes are dimensioned edge – pitch – edge from end A with their gauge.
  */
-function renderPart(s: Sheet, p: PartDrawingModel) {
+function renderPart(s: Sheet, p0: PartDrawingModel) {
   const lay = partPageLayout({ w: W, h: H });
-  const g = sectionGeom(p.section);
+  const g = sectionGeom(p0.section);
   const faces = sectionFaces(g);
+  // Puja 08-12-2026 (Lanarsy annexure format): a bolted part with no captured holes gets the standard end holes
+  // (source STANDARD) instead of a blank view; every value carries its source and the sheet says FOR APPROVAL
+  // unless all values are from this order's approved sheet – never a hold.
+  const std = p0.holes == null ? standardHoles(p0) : null;
+  const p: PartDrawingModel = std ? { ...p0, holes: std } : p0;
+  const basis = partBasis(p);
+  const checks = checksLine(partChecks(p, p.bom ?? null, undefined, (a, b) => sameSection(a, b)));
   // Process stages (Puja 07-12-2026): every stage of the part on the same sheet, in the right column under the section.
-  const stages = partStages(p);
-  const fit = fitPartView(lay.view, { lengthMm: p.lengthMm, faces, section: true, sideColMm: STAGE_COL });
+  const stages = partStages({ ...p, forApproval: basis.forApproval });
+  // The bottom FINAL_H of the view is the final view (the part as finished); the right column keeps its full height.
+  const fit0 = fitPartView({ ...lay.view, y: lay.view.y + FINAL_H, h: lay.view.h - FINAL_H }, { lengthMm: p.lengthMm, faces, section: true, sideColMm: STAGE_COL });
+  const fit = fit0.sectionBox ? { ...fit0, sectionBox: { ...fit0.sectionBox, y: fit0.sectionBox.y - FINAL_H, h: fit0.sectionBox.h + FINAL_H } } : fit0;
   const L = p.lengthMm && p.lengthMm > 0 ? p.lengthMm : null;
   const partNo = p.partCode && p.partCode !== p.mark ? `${p.partCode} · ` : '';
   titleBlock(s, p.ref, p.ctx, `PRODUCTION DRAWING – ${partNo}mark ${p.mark}: ${p.item}`, lay.title, fit.notToScale ? 'NOT TO SCALE – dims in mm' : `Scale ${scaleText(fit.sx)} – dims in mm`);
@@ -248,6 +268,13 @@ function renderPart(s: Sheet, p: PartDrawingModel) {
   s.text(head, lay.header.x + 3, hy, { size: 13, bold: true, maxWidth: 70 });
   s.text(`${p.member} – ${p.item}`, lay.header.x + 6 + Math.min(70, s.textWidth(head, 13, true)), hy, { size: 8, maxWidth: 110 - Math.min(70, s.textWidth(head, 13, true)) });
   s.text(`${p.section} · L ${L ?? 'TO CONFIRM'} mm · ${p.totalQty} nos`, lay.header.x + lay.header.w - 3, hy, { size: 9, bold: true, align: 'right', maxWidth: 110 });
+  if (basis.forApproval) {
+    const tag = 'FOR APPROVAL';
+    const tw = s.textWidth(tag, 9, true) + 6;
+    const tx = lay.header.x + lay.header.w / 2 - tw / 2 + 20;
+    s.rect(tx, lay.header.y + 1, tw, lay.header.h - 2, { w: 0.5, stroke: RED });
+    s.text(tag, tx + tw / 2, hy, { size: 9, bold: true, color: RED, align: 'center' });
+  }
 
   // ---- dimensional view
   s.text(fit.scaleNote, lay.view.x + 3, lay.view.y + 2.5, { size: fit.notToScale ? 8 : 7, bold: fit.notToScale, color: fit.notToScale ? RED : GREY, maxWidth: lay.view.w - STAGE_COL - 8 });
@@ -358,13 +385,16 @@ function renderPart(s: Sheet, p: PartDrawingModel) {
     }
   }
   if (holes === null) {
-    s.text(p.ctx.parent.sheet === false || p.ctx.parent.available === false ? `${FEATURE_MISSING} – approved drawing ${p.ctx.parent.drawingNo ?? ''} not on file: no hole / notch / bend dimension assumed` : 'Holes / notches / slots NOT CAPTURED – take them from the approved drawing (TO CONFIRM before cutting)', first.box.x + first.box.w / 2, first.box.y + first.box.h + 5, { size: 8, bold: true, color: RED, align: 'center', maxWidth: Math.max(first.box.w, 120) });
+    s.text(p.ctx.parent.sheet === false || p.ctx.parent.available === false ? `${FEATURE_MISSING} – approved drawing ${p.ctx.parent.drawingNo ?? ''} not on file: enter the holes from the earlier approved drawing (source Reference) – not on hold` : 'Holes / notches / slots NOT CAPTURED – take them from the approved drawing (TO CONFIRM before cutting)', first.box.x + first.box.w / 2, first.box.y + first.box.h + 5, { size: 8, bold: true, color: RED, align: 'center', maxWidth: Math.max(first.box.w, 120) });
   } else if (!holes.length) {
     s.text('No holes', first.box.x + first.box.w / 2, first.box.y + first.box.h + 5, { size: 7, color: GREY, align: 'center' });
   }
   // Overall cut length.
   if (L) s.dimH(last.box.x, last.box.x + last.box.w, last.box.y - 9, `${r1(L)}`, last.box.y, 8);
   else s.text('CUT LENGTH TO CONFIRM', last.box.x + last.box.w / 2, last.box.y - 9, { size: 8, bold: true, color: RED, align: 'center' });
+
+  // ---- final view (the part as finished: bends, holes, welded pieces, mark) across the bottom of the view
+  drawFinalView(s, { x: fit.zone.x, y: lay.view.y + 6, w: fit.zone.w, h: FINAL_H - 9 }, p);
 
   // ---- cross-section (own enlarged scale)
   if (fit.sectionBox) {
@@ -392,6 +422,7 @@ function renderPart(s: Sheet, p: PartDrawingModel) {
     ['Bends', p.bends === undefined || p.bends === null ? '–' : p.bends.length ? p.bends.map((b) => `${r1(b.angleDeg)}° @ ${r1(b.positionMm)}`).join(', ') : 'none'],
     ['Slots / notches', (p.features ?? []).filter((f) => f.kind !== 'WELD').map(featureLabel).join(', ') || (p.features ? 'none' : '–')],
     ['Welds', (p.features ?? []).filter((f) => f.kind === 'WELD').map(featureLabel).join(', ') || (p.features ? 'none' : '–')],
+    ['Production card', p.cards && p.cards.length ? p.cards.join(', ') : '– (shown when printed with the card)'],
     ['Marking', `hard-stamp ${p.partCode && p.partCode !== p.mark ? `${p.partCode} / ` : ''}${p.mark} on face A (position on the view)`],
     ['Finish', p.ctx.finish],
   ];
@@ -416,9 +447,71 @@ function renderPart(s: Sheet, p: PartDrawingModel) {
     }
     y -= 1.2;
   };
-  section('OPERATIONS (shop sequence)', p.operations);
-  section('TO BE CONFIRMED BEFORE CUTTING', p.toConfirm.length ? p.toConfirm : ['Nothing open.'], p.toConfirm.length ? RED : undefined);
+  // Hole / feature schedule with the source of every value (the operations are in the process stages table).
+  const sched = featureSchedule(p);
+  section('HOLE / FEATURE SCHEDULE (from end A, mm · source)', sched.length ? sched : [holes === null ? 'No holes captured' : 'No holes / slots / notches / welds']);
+  section(basis.forApproval ? 'FOR APPROVAL – NOT ON HOLD' : 'BASIS', [basis.text], basis.forApproval ? RED : undefined);
+  section('RULE CHECKS (section, length, holes, edge, gauge)', [checks.text], checks.ok ? undefined : RED);
+  const open = p.toConfirm.filter((t) => !(p.holes && /hole/i.test(t)));
+  if (open.length) section('TO BE CONFIRMED', open, RED);
   section('BASIS', [p.basis, `Assembly drawing ${p.assemblyDrawingNo}`]);
+}
+
+/** Height of the final-view band at the bottom of the dimensional view (mm). */
+const FINAL_H = 40;
+
+/** Schedule rows: "Ø18 · face 0 · @ 40, 2470 · g 40 · Earlier approved drg 351DM". */
+function featureSchedule(p: PartDrawingModel): string[] {
+  const rows = new Map<string, number[]>();
+  for (const h of p.holes ?? []) {
+    const k = `Ø${r1(h.diaMm)}|${h.face ?? 0}|${h.gaugeMm != null ? r1(h.gaugeMm) : '–'}|${sourceText(h.source ?? (p.ctx.parent.sheet === false ? 'MANUAL' : 'DRAWING'), h.note)}`;
+    rows.set(k, [...(rows.get(k) ?? []), h.positionMm]);
+  }
+  const out = [...rows].map(([k, ps]) => {
+    const [d, face, gg, src] = k.split('|');
+    return `${ps.length} × ${d} · ${face === '1' ? 'leg B / flange' : 'leg A / web'} · @ ${[...ps].sort((a, b) => a - b).map(r1).join(', ')} · g ${gg} · ${src}`;
+  });
+  for (const f of p.features ?? []) out.push(`${featureLabel(f)}${f.positionMm != null ? ` @ ${r1(f.positionMm)}` : ''} · ${sourceText(f.source ?? 'MANUAL', f.note)}`);
+  for (const b of p.bends ?? []) out.push(`Bend ${r1(b.angleDeg)}° @ ${r1(b.positionMm)}`);
+  return out;
+}
+
+/** FINAL VIEW box: the finished part in elevation (finalView.ts), fitted with its aspect kept. */
+function drawFinalView(s: Sheet, box: Box, p: PartDrawingModel) {
+  s.text('FINAL VIEW – part as finished (after bending / welding / marking), not to scale', box.x, box.y + box.h + 1.5, { size: 7, bold: true, maxWidth: box.w });
+  const v = finalView({ lengthMm: p.lengthMm, bends: p.bends ?? null, holes: p.holes ?? null, welds: (p.features ?? []).filter((f) => f.kind === 'WELD') });
+  if (!v) {
+    s.text('Cut length not known – no final view', box.x + box.w / 2, box.y + box.h / 2, { size: 7, color: RED, align: 'center' });
+    return;
+  }
+  const g = sectionGeom(p.section);
+  const bw = v.bounds.maxX - v.bounds.minX;
+  const bh = v.bounds.maxY - v.bounds.minY;
+  // Member drawn as a band of its face depth (2.4–6 mm on the sheet) along the centre line, kept inside the box.
+  const depth = Math.max(Math.min((g.a ?? 40) * Math.min((box.w - 20) / Math.max(bw, 1), 1), 6), 2.4);
+  const k = Math.min((box.w - 20) / Math.max(bw, 1), (box.h - 10 - depth) / Math.max(bh, 1));
+  const ox = box.x + 10 + (box.w - 20 - bw * k) / 2 - v.bounds.minX * k;
+  const oy = box.y + 6 + depth / 2 + (box.h - 10 - depth - bh * k) / 2 - v.bounds.minY * k;
+  const X = (x: number) => ox + x * k;
+  const Y = (y: number) => oy + y * k;
+  for (let i = 1; i < v.line.length; i++) {
+    const [x1, y1] = v.line[i - 1];
+    const [x2, y2] = v.line[i];
+    const a = Math.atan2(y2 - y1, x2 - x1) + Math.PI / 2;
+    const dx = (Math.cos(a) * depth) / 2;
+    const dy = (Math.sin(a) * depth) / 2;
+    s.poly([[X(x1) - dx, Y(y1) - dy], [X(x2) - dx, Y(y2) - dy], [X(x2) + dx, Y(y2) + dy], [X(x1) + dx, Y(y1) + dy]], { fill: LIGHT, w: 0.35 });
+  }
+  for (const w of v.welds) {
+    s.line(X(w.x1), Y(w.y1), X(w.x2), Y(w.y2), { w: 1.6 });
+    s.poly([[X(w.x1) - 1.2, Y(w.y1)], [X(w.x1) + 1.2, Y(w.y1)], [X(w.x1), Y(w.y1) + 1.6]], { fill: rgbDark(), w: 0.1 });
+  }
+  for (const h of v.holes) s.circle(X(h.x), Y(h.y), Math.max(Math.min((h.diaMm * k) / 2, depth / 2.2), 0.7), { w: 0.3, fill: WHITE });
+  const [ax, ay] = v.line[0];
+  const [bx, by] = v.line[v.line.length - 1];
+  s.text('A', X(ax) - 5, Y(ay) - 1.2, { size: 8, bold: true });
+  s.text('B', X(bx) + 2.5, Y(by) - 1.2, { size: 8, bold: true });
+  s.text(`${v.caption} · mark ${p.partCode && p.partCode !== p.mark ? `${p.partCode} / ` : ''}${p.mark} stamped on face A · ${p.ctx.finish}`, box.x + box.w / 2, box.y + 0.5, { size: 6.5, align: 'center', color: GREY, maxWidth: box.w });
 }
 
 /** Height the enlarged cross-section takes at the top of the right column (title + section + its dims). */

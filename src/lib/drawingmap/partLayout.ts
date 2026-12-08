@@ -278,6 +278,8 @@ export interface PartFeature {
   weldPitchMm?: number | null;
   note?: string | null;
   toConfirm?: boolean;
+  /** Where the value comes from (featureBasis.ValueSource: DRAWING | REFERENCE | STANDARD | MANUAL); the reference drawing no. is in the note. */
+  source?: string | null;
 }
 
 /** Short callout of a feature, e.g. "SLOT 18 x 40", "NOTCH 20 x 30", "FILLET 6 x 50 @ 150". */
