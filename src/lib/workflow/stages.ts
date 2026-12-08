@@ -105,7 +105,7 @@ export const STAGES: FlowStage[] = [
     ],
     links: [
       { label: 'Drawing & QAP approvals', href: '/planning/approvals' },
-      { label: 'Section release (part list, bar lengths, both drawings)', href: '/factory/section-release' },
+      { label: 'Section release (part list, bar lengths, both drawings)', href: '/factory/production-plan?tab=bom' },
     ],
   },
   {
@@ -139,7 +139,7 @@ export const STAGES: FlowStage[] = [
     ],
     links: [
       { label: 'RM inward', href: '/factory/rm-inward' },
-      { label: 'RM receipt & cutting plan', href: '/planning/receipt' },
+      { label: 'RM receipt & cutting plan', href: '/factory/production-plan?tab=rm' },
       { label: 'Material inwards pending', href: '/receive?home=purchase&tab=enter' },
       { label: 'Mill TCs (RM inward)', href: '/quality/tc' },
     ],
@@ -157,9 +157,9 @@ export const STAGES: FlowStage[] = [
       'Square bar cut pieces are never scrap – they go to G.M. Dalui on a challan.',
     ],
     links: [
-      { label: 'Release cards (daily plan)', href: '/production/plan' },
+      { label: 'Release cards (daily plan)', href: '/factory/production-plan' },
       { label: 'Stage entry (cutting, holing, bending …)', href: '/receive?home=production' },
-      { label: 'Production entries list', href: '/production/daily/list' },
+      { label: 'Stage entry (entries per section)', href: '/receive?home=production' },
       { label: 'Fabrication job work', href: '/production/outside' },
     ],
   },

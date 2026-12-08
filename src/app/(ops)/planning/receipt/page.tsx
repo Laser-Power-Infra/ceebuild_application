@@ -1,8 +1,8 @@
-import { LotsPage } from '@/modules/rm/ui/CrossOrderPages';
-import { currentRole } from '@/lib/useCanEdit';
+import { redirect } from 'next/navigation';
+import { queryOf } from '@/lib/ui/factoryScreens';
+import { productionPlanHref } from '@/lib/factory/productionPlanTabs';
 
-export const metadata = { title: 'RM Receipt (lengths) & Cutting Plan · Ceebuild' };
-
-export default async function Page() {
-  return <LotsPage role={await currentRole()} />;
+// Moved into Production plan & machines (Puja 08-12-2026, Factory menu): old links keep working (query kept).
+export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  redirect(productionPlanHref('/planning/receipt', queryOf(await searchParams)));
 }
