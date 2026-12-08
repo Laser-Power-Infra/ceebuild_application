@@ -92,8 +92,8 @@ export async function generateMissingPartDrawings(orderId: number, user: AuthUse
   const refs = await approvedRefs(lines.map((l) => l.parent), orderId);
   const parentOf = (no: string | null): DrawingContext['parent'] => {
     const r = no ? refs.get(drawingKey(no)) : undefined;
-    if (!r) return { drawingNo: no, revision: null, approvalRef: null, available: false };
-    return { drawingNo: r.drawingNo, revision: r.revision, approvalRef: approvalRefText(r), available: isApprovedForProduction(r) };
+    if (!r) return { drawingNo: no, revision: null, approvalRef: null, available: false, sheet: false };
+    return { drawingNo: r.drawingNo, revision: r.revision, approvalRef: approvalRefText(r), available: isApprovedForProduction(r), sheet: r.state === 'AVAILABLE' };
   };
   const ctx = (parent: string | null): DrawingContext => ({
     company: 'Ceebuild Company Pvt. Ltd.',

@@ -112,3 +112,19 @@ test('holes not captured: punching from the operations is listed in red "take fr
   // part code shown in front of the mark at marking
   assert.match(partStages(base({ partCode: 'P-0231', mark: 'SC-1' })).at(-1)!.todo, /P-0231 \/ SC-1/);
 });
+
+test('approved sheet not on file: stages without geometry say "Feature data missing – sheet needed" in red (Lanarsy 08-12-2026)', () => {
+  const rows = partStages({ mark: 'EPC-PD-2023-HT-010/R14', member: 'DUMMY CLAMP', section: 'FL 50x8', lengthMm: 437, holes: null, bends: [], features: [], route: ['CROPPING', 'PUNCHING', 'BENDING'], ctx: { finish: 'HDG', parent: { drawingNo: 'EPC-PD-2023-HT-010', available: true, sheet: false } } });
+  const holes = rows.find((r) => r.key === 'HOLES')!;
+  const bend = rows.find((r) => r.key === 'BEND')!;
+  assert.match(holes.todo, /Feature data missing – sheet needed \(approved drawing EPC-PD-2023-HT-010 not on file\)/);
+  assert.equal(holes.warn, true);
+  assert.match(bend.todo, /Feature data missing/);
+  assert.equal(bend.warn, true);
+  assert.doesNotMatch(holes.todo, /\d+ × Ø/);
+});
+
+test('approved sheet on file: captured holes are listed as the instruction', () => {
+  const rows = partStages({ mark: 'R14', section: 'FL 50x8', lengthMm: 437, holes: [{ diaMm: 18, positionMm: 40 }, { diaMm: 18, positionMm: 397 }], bends: [], features: [], route: ['CROPPING', 'PUNCHING'], ctx: { parent: { drawingNo: 'X', available: true } } });
+  assert.match(rows.find((r) => r.key === 'HOLES')!.todo, /2 × Ø18 @ 40 \/ 397 from end A/);
+});

@@ -48,7 +48,7 @@ export interface StagePartInput {
   route?: string[] | null;
   needsForming?: boolean | null;
   kerfMm?: number | null;
-  ctx?: { finish?: string | null } | null;
+  ctx?: { finish?: string | null; parent?: { drawingNo?: string | null; available?: boolean; sheet?: boolean } | null } | null;
 }
 
 export interface StageOpts {
@@ -82,6 +82,10 @@ export function isGalvanisedFinish(finish: string | null | undefined): boolean {
 const r1 = (v: number) => Math.round(v * 10) / 10;
 const list = (xs: number[], max = 8) => (xs.length > max ? `${xs.slice(0, max).map(r1).join(' / ')} … (see view)` : xs.map(r1).join(' / '));
 
+/** Lanarsy 08-12-2026: approved sheet not on file = nothing to take a feature from; never assume a dimension. */
+export const FEATURE_MISSING = 'Feature data missing – sheet needed';
+const missingText = (no: string | null | undefined) => `${FEATURE_MISSING}${no ? ` (approved drawing ${no} not on file)` : ''} – no dimension assumed.`;
+
 /** Which end(s) a notch / end cut is at: end A, end B or "@ x from A". */
 function notchWhere(f: PartFeature, L: number | null): string {
   const p = f.positionMm;
@@ -109,6 +113,9 @@ export function partStages(p: StagePartInput, opts: StageOpts = {}): PartStageRo
   const L = p.lengthMm && p.lengthMm > 0 ? p.lengthMm : null;
   const holes = p.holes ?? null;
   const feats = p.features ?? [];
+  // No approved sheet on file: a stage without captured geometry says so in red (Puja 08-12-2026, Lanarsy).
+  const noSheet = p.ctx?.parent?.sheet === false || p.ctx?.parent?.available === false;
+  const miss = missingText(p.ctx?.parent?.drawingNo);
   const slots = feats.filter((f) => f.kind === 'SLOT');
   const notches = feats.filter((f) => f.kind === 'NOTCH');
   const welds = feats.filter((f) => f.kind === 'WELD');
@@ -148,10 +155,10 @@ export function partStages(p: StagePartInput, opts: StageOpts = {}): PartStageRo
     drafts.push({
       key: 'HOLES',
       stage: label,
-      todo: geo ? `${parts.join('; ')}.` : holes === null ? `${onRoute.has('HOLES') ? 'As per route – ' : ''}holes NOT CAPTURED: take them from the approved drawing (to confirm).` : 'As per route.',
+      todo: geo ? `${parts.join('; ')}.` : noSheet ? miss : holes === null ? `${onRoute.has('HOLES') ? 'As per route – ' : ''}holes NOT CAPTURED: take them from the approved drawing (to confirm).` : 'As per route.',
       check: 'F-02 (QAP 2.4): hole dia, pitch, edge distance vs drawing',
       geo,
-      warn: !geo && holes === null,
+      warn: !geo && (holes === null || noSheet),
     });
   }
 
@@ -161,7 +168,8 @@ export function partStages(p: StagePartInput, opts: StageOpts = {}): PartStageRo
     drafts.push({
       key: 'NOTCH',
       stage: 'Notching',
-      todo: geo ? `${notches.map((n) => `${featureLabel(n)} at ${notchWhere(n, L)}`).join('; ')}.` : 'As per route / approved drawing.',
+      todo: geo ? `${notches.map((n) => `${featureLabel(n)} at ${notchWhere(n, L)}`).join('; ')}.` : noSheet ? miss : 'As per route / approved drawing.',
+      warn: !geo && noSheet,
       check: 'F-02 (QAP 2.4): notch size and position',
       geo,
     });
@@ -171,12 +179,13 @@ export function partStages(p: StagePartInput, opts: StageOpts = {}): PartStageRo
   const bendOps = /\bbend/i.test(ops);
   if (bends.length || onRoute.has('BEND') || bendOps) {
     const geo = bends.length > 0;
-    const what = geo ? `${bends.map((b) => `${r1(b.angleDeg)}° @ ${r1(b.positionMm)}`).join(', ')} mm from end A` : 'As per route / approved drawing';
+    const what = geo ? `${bends.map((b) => `${r1(b.angleDeg)}° @ ${r1(b.positionMm)}`).join(', ')} mm from end A` : noSheet ? miss.replace(/.$/, '') : 'As per route / approved drawing';
     drafts.push({
       key: 'BEND',
       stage: 'Bending',
       todo: `${what}${forming ? '; first-off sample – verify blank length, then the batch (verified length = cut length)' : ''}.`,
       check: forming ? 'F-02 (QAP 2.4): first-off sample verified before the batch' : 'F-02 (QAP 2.4): bend angle and position',
+      warn: !geo && noSheet,
       geo,
     });
   }
@@ -188,7 +197,8 @@ export function partStages(p: StagePartInput, opts: StageOpts = {}): PartStageRo
     drafts.push({
       key: 'WELD',
       stage: 'Welding',
-      todo: welds.length ? `${welds.map((w) => `${featureLabel(w)}${w.weldType && !featureLabel(w).toUpperCase().includes(w.weldType.toUpperCase()) ? ` (${w.weldType})` : ''}`).join('; ')}.` : weldOps.length ? `${weldOps.join('; ')}.` : 'As per route / approved drawing.',
+      todo: welds.length ? `${welds.map((w) => `${featureLabel(w)}${w.weldType && !featureLabel(w).toUpperCase().includes(w.weldType.toUpperCase()) ? ` (${w.weldType})` : ''}`).join('; ')}.` : weldOps.length ? `${weldOps.join('; ')}.` : noSheet ? miss : 'As per route / approved drawing.',
+      warn: !geo && noSheet,
       check: 'F-04 (QAP 3.1): weld length and fillet size',
       geo,
     });

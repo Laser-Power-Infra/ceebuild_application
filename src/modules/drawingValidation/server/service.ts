@@ -635,7 +635,7 @@ async function markPartModel(orderId: number, mark: string, c: MarkContext, data
     client: clientLabel(order) || order.client,
     projectRef: projectRef(order),
     state: order.state ?? null,
-    parent: pr ? { drawingNo: pr.drawingNo, revision: pr.revision, approvalRef: approvalRefText(pr), available: isApprovedForProduction(pr) } : { drawingNo: parentNo, revision: null, approvalRef: null, available: false },
+    parent: pr ? { drawingNo: pr.drawingNo, revision: pr.revision, approvalRef: approvalRefText(pr), available: isApprovedForProduction(pr), sheet: pr.state === 'AVAILABLE' } : { drawingNo: parentNo, revision: null, approvalRef: null, available: false, sheet: false },
     finish: order.galvSpec || 'Hot-dip galvanised',
     date: new Date().toISOString().slice(0, 10),
     preparedBy,

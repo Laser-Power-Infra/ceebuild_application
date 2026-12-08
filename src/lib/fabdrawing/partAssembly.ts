@@ -9,7 +9,7 @@ import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import type { DraftBom, DraftBomLine } from '@/lib/drawingCapture/types';
 import { A3_LANDSCAPE, GREY, LIGHT, MM, RED, Sheet } from './primitives';
 import { sectionGeom } from './standards';
-import { partStages, type PartStageRow } from './stageTable';
+import { FEATURE_MISSING, partStages, type PartStageRow } from './stageTable';
 import { STAGE_COL, faceIndex, featureLabel, fitPartView, holeChain, labelRows, markingSpot, partPageLayout, scaleText, sectionFaces, type Box, type PartFeature } from '../drawingmap/partLayout';
 
 export interface DrawingRef {
@@ -28,7 +28,7 @@ export interface DrawingContext {
    * Approved (client) drawing behind the part. available: true = approved sheet on file, false = not
    * available (title block says "Approved drawing not available" in red), undefined = not checked.
    */
-  parent: { drawingNo: string | null; revision: string | null; approvalRef: string | null; available?: boolean };
+  parent: { drawingNo: string | null; revision: string | null; approvalRef: string | null; available?: boolean; /** Approved sheet on file (features can be read from it); false = approved by letter only or missing. */ sheet?: boolean };
   finish: string;
   date: string;
   preparedBy: string;
@@ -358,7 +358,7 @@ function renderPart(s: Sheet, p: PartDrawingModel) {
     }
   }
   if (holes === null) {
-    s.text('Holes / notches / slots NOT CAPTURED – take them from the approved drawing (TO CONFIRM before cutting)', first.box.x + first.box.w / 2, first.box.y + first.box.h + 5, { size: 8, bold: true, color: RED, align: 'center', maxWidth: Math.max(first.box.w, 120) });
+    s.text(p.ctx.parent.sheet === false || p.ctx.parent.available === false ? `${FEATURE_MISSING} – approved drawing ${p.ctx.parent.drawingNo ?? ''} not on file: no hole / notch / bend dimension assumed` : 'Holes / notches / slots NOT CAPTURED – take them from the approved drawing (TO CONFIRM before cutting)', first.box.x + first.box.w / 2, first.box.y + first.box.h + 5, { size: 8, bold: true, color: RED, align: 'center', maxWidth: Math.max(first.box.w, 120) });
   } else if (!holes.length) {
     s.text('No holes', first.box.x + first.box.w / 2, first.box.y + first.box.h + 5, { size: 7, color: GREY, align: 'center' });
   }

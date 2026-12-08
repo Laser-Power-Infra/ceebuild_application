@@ -91,8 +91,8 @@ export async function modelForBom(bomId: number, opts: { itemCode?: unknown; rev
   const approvedNo = bom.drawing?.drawingNo ?? bom.drawingRef ?? null;
   const ref = approvedNo ? (await approvedRefs([approvedNo])).get(drawingKey(approvedNo)) : undefined;
   const approved = ref
-    ? { drawingNo: ref.drawingNo, revision: ref.revision, approvalRef: approvalRefText(ref), available: isApprovedForProduction(ref) }
-    : { drawingNo: approvedNo, revision: null, approvalRef: null, available: false };
+    ? { drawingNo: ref.drawingNo, revision: ref.revision, approvalRef: approvalRefText(ref), available: isApprovedForProduction(ref), sheet: ref.state === 'AVAILABLE' }
+    : { drawingNo: approvedNo, revision: null, approvalRef: null, available: false, sheet: false };
   const project = [docket?.utility, docket?.partyName, item?.itemNameParty ?? structureType].filter(Boolean).join(' – ') || (structureType ?? 'Fabrication');
   const { features, reusedFrom } = await featuresForBom(bom.id);
   const model = buildFabModel({

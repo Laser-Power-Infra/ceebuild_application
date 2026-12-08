@@ -3,6 +3,11 @@
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
 
+### Part drawing stage instructions: "Feature data missing – sheet needed" (08-12-2026, Puja, Lanarsy)
+- Part drawings: the Process stages table gives each stage its instruction (holes Ø × count @ positions + gauge, notches, bends with angle / position and the first-off sample, welds, threading at G.M. Dalui, marking, galvanising). When the approved sheet is not on file (approved by letter only, or missing), a stage without captured geometry now says in red "Feature data missing – sheet needed (approved drawing <no> not on file) – no dimension assumed", and so does the part view; before it read "As per route / approved drawing". New part-model flag ctx.parent.sheet (sheet on file).
+- Lanarsy order 2: 19 of the 20 approved drawings have no sheet (only EPC-PD-2023-HT-015); none are in the mailbox (letter 2333 mail = 33 kV GTPs).
+- Code: src/lib/fabdrawing/stageTable.ts (FEATURE_MISSING), partAssembly.ts; parent.sheet in drawingValidation service, fabdrawings generate, autoDrawings. Test: tests/stageTable.test.ts.
+
 ### Auto-assign free stock + mapping dropdown for unmapped entries (07-12-2026, Puja)
 - Factory > Stock: "Auto-assign free stock" (/stock/assign?auto=1) lists every free store row (not assigned, not "Not to be cut", not on hold) with the order that uses it at the lowest scrap and the bars it needs (open pieces / pieces per bar); the rest goes to the next order, else stays free. Admin ticks "I checked the list" and "Assign all as listed" = reserved to the orders (IND-<order>-STOCK, edit_logs, production plan refreshed). Admin applying = approved (no separate STOCK_ASSIGN request).
 - Production entry mapping (/production/daily/map): the dropdown now also offers draft-plan card lines, and when nothing matches the typed mark / length it still lists the order's card lines and BOM lines of the same section (else all of the order's BOM lines). Auto-map stays strict (mark + length only).
