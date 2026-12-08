@@ -104,13 +104,15 @@ export async function loadOfferData(docketId: number) {
       };
       // Minmoy 08-12-2026 (CEE-000542: one enquiry line, the offer showed two): nuts & bolts and bought-out items of a
       // line quoted per set go INTO that line's rate (rate + their cost per set, same total). Only a line in another
-      // unit (kg / MT …) or with a unit mismatch keeps them as separate lines; a manual price gets them added too (same total).
+      // unit (kg / MT …) or with a unit mismatch keeps them as separate lines. A manual price is final: nothing is added.
       const main = items[items.length - 1];
       const perSet = main?.id === item.id && !!main.offer && main.offer.rate !== null && main.offer.value !== null && !main.offer.mismatch && sQty !== null && Math.abs(sQty - setsShown) < 1e-9;
       const parts: [string, string, number][] = [
         ['nb', 'Nuts & Bolts (separate item)', c.nbSellTotal.toNumber()],
         ['bo', 'Bought-out items', c.boSellTotal.toNumber()],
       ];
+      // Minmoy 08-12-2026: a manual price is the final all-in price – kept as typed, no N&B / bought-out added or listed.
+      if (manual[item.id]) continue;
       if (perSet && main.offer) {
         let rate = main.offer.rate!;
         const add: string[] = [];
