@@ -62,13 +62,18 @@ export async function approvedRefs(nos: (string | null | undefined)[], orderId: 
 
 /** Current production (part) drawing file per order + mark (latest CURRENT file listing the mark). */
 export async function partDrawingFilesFor(orderIds: number[], db: Db = prisma) {
-  const files = orderIds.length ? await db.drawingFile.findMany({ where: { orderId: { in: orderIds }, kind: 'PRODUCTION', status: 'CURRENT' }, orderBy: { id: 'desc' }, select: { id: true, orderId: true, marks: true, drawingNo: true, revision: true } }) : [];
-  const out = new Map<string, { id: number; drawingNo: string; revision: string }>();
-  for (const f of files)
+  const files = orderIds.length ? await db.drawingFile.findMany({ where: { orderId: { in: orderIds }, kind: 'PRODUCTION', status: 'CURRENT' }, orderBy: { id: 'desc' }, select: { id: true, orderId: true, marks: true, drawingNo: true, revision: true, meta: true } }) : [];
+  const out = new Map<string, { id: number; drawingNo: string; revision: string; page: number | null }>();
+  for (const f of files) {
+    // One PDF holding several marks with a page map (meta.pageMarks): the mark opens its own page (Puja 09-12-2026).
+    const pm = (f.meta as { pageMarks?: unknown } | null)?.pageMarks;
+    const pages = Array.isArray(pm) ? pm.map((x) => upper(String(x))) : null;
     for (const m of String(f.marks ?? '').split(',').map(upper).filter(Boolean)) {
       const k = `${f.orderId}|${m}`;
-      if (!out.has(k)) out.set(k, { id: f.id, drawingNo: f.drawingNo, revision: f.revision });
+      const idx = pages ? pages.indexOf(m) : -1;
+      if (!out.has(k)) out.set(k, { id: f.id, drawingNo: f.drawingNo, revision: f.revision, page: idx >= 0 ? idx + 1 : null });
     }
+  }
   return out;
 }
 
@@ -241,7 +246,7 @@ export async function markBoard(orderId: number): Promise<MarkBoard> {
       drawingNo: no,
       approved: a,
       approvalRef: a ? approvalRefText(a) : null,
-      partDrawing: pd ? { href: fileLink(pd.id), drawingNo: pd.drawingNo, revision: pd.revision } : null,
+      partDrawing: pd ? { href: pd.page ? `${fileLink(pd.id)}&page=${pd.page}` : fileLink(pd.id), drawingNo: pd.drawingNo, revision: pd.revision } : null,
       firstOff: f,
       planCutMm: p.lengthMm ? planCutLength(p.lengthMm, f) : null,
     };
