@@ -99,3 +99,19 @@ test('fix target round-trips for undo; keys', () => {
   assert.equal(aidwgRowKey(5, 'EPC-PD-2023-HT-008'), '5:EPCPD2023HT008');
   assert.equal(titleReadKey('abc'), 'title1:abc');
 });
+
+// Validate before linking (Puja 08-12-2026, Lanarsy): revision on the file must match the library row.
+import { linkProblem, normRevision } from '../src/lib/drawingmap/titleLink';
+test('revision forms compare equal: Rev R0 = R0 = 0 = 00; letters kept', () => {
+  assert.equal(normRevision('Rev R0'), '0');
+  assert.equal(normRevision('R0'), '0');
+  assert.equal(normRevision('00'), '0');
+  assert.equal(normRevision('a'), 'A');
+  assert.equal(normRevision(''), null);
+});
+test('a file whose revision differs from the library row is not linked (Needs check)', () => {
+  assert.equal(linkProblem({ drawingNo: 'EPC-PD-2023-HT-015', revision: 'R0' }, { drawingNo: 'EPC-PD-2023-HT-015', revision: '0' }), null);
+  assert.match(String(linkProblem({ drawingNo: 'EPC-PD-2023-HT-015', revision: 'R1' }, { drawingNo: 'EPC-PD-2023-HT-015', revision: '0' })), /revision on the file is R1, the library has rev 0/);
+  assert.equal(linkProblem({ drawingNo: 'X', revision: null }, { drawingNo: 'X', revision: '0' }), null);
+  assert.equal(linkProblem({ drawingNo: 'X', revision: '2' }, null), null);
+});

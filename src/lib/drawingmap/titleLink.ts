@@ -183,3 +183,26 @@ export function parseAidwgTarget(s: string | null | undefined): AidwgTarget | nu
 
 /** File name of a split-out drawing: "<drawing no> (from <source file>).pdf". */
 export const splitFileName = (drawingNo: string, sourceFileName: string) => `${norm(drawingNo).replace(/[^A-Z0-9._-]+/g, '_')}_from_${sourceFileName.replace(/\.[a-z0-9]+$/i, '').replace(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 60)}.pdf`;
+
+// ---------------------------------------------------------------- validate before linking (Puja 08-12-2026, Lanarsy)
+
+/** Revision text for comparison: "Rev R0" = "R0" = "0" = "00"; "A" stays "A". */
+export function normRevision(r: string | null | undefined): string | null {
+  const t = String(r ?? '').trim().toUpperCase().replace(/^REV(ISION)?\.?\s*/, '').replace(/^R(?=\d)/, '');
+  if (!t) return null;
+  return /^\d+$/.test(t) ? String(Number(t)) : t;
+}
+
+export const DWG_CHECK_LIST = 'dwgcheck';
+
+/**
+ * A file read as drawing X may be linked to the library row X only when its revision matches the row's (when both are
+ * known). Mismatch = "Needs check" (not linked). null = OK to link.
+ */
+export function linkProblem(file: { drawingNo: string; revision: string | null }, library: { drawingNo: string; revision: string | null } | null): string | null {
+  if (!library) return null;
+  const a = normRevision(file.revision);
+  const b = normRevision(library.revision);
+  if (a !== null && b !== null && a !== b) return `revision on the file is ${file.revision}, the library has rev ${library.revision}`;
+  return null;
+}

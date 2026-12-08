@@ -46,9 +46,17 @@ export async function putObject(key: string, body: Buffer, contentType: string):
   await client.send(new PutObjectCommand({ Bucket: S3_BUCKET, Key: key, Body: body, ContentType: contentType || 'application/octet-stream' }));
 }
 
+/** S3 read; a key that is not in the bucket (NoSuchKey / 404) = null, not an error (Puja 08-12-2026: "Failed to open the drawing"). */
 async function s3Get(key: string): Promise<{ body: Uint8Array; contentType: string } | null> {
   if (!client) return null;
-  const res = await client.send(new GetObjectCommand({ Bucket: S3_BUCKET, Key: key }));
+  let res;
+  try {
+    res = await client.send(new GetObjectCommand({ Bucket: S3_BUCKET, Key: key }));
+  } catch (e) {
+    const x = e as { name?: string; $metadata?: { httpStatusCode?: number } };
+    if (x?.name === 'NoSuchKey' || x?.name === 'NotFound' || x?.$metadata?.httpStatusCode === 404) return null;
+    throw e;
+  }
   if (!res.Body) return null;
   return { body: await res.Body.transformToByteArray(), contentType: res.ContentType || 'application/octet-stream' };
 }

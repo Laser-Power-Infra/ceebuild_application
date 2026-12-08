@@ -114,10 +114,22 @@ export async function driveGet(key: string): Promise<{ body: Uint8Array; content
   const id = await driveIdOf(key);
   if (!id) return null;
   const d = drive();
-  const [meta, data] = await Promise.all([
+  // A Drive file deleted / not shared with the app account (404 / 403) = not found here, so the S3 copy is tried and the
+  // drawing page says "file missing" instead of failing (Puja 08-12-2026).
+  let meta, data;
+  try {
+    [meta, data] = await Promise.all([
     d.files.get({ ...ALL, fileId: id, fields: 'mimeType' }),
     d.files.get({ ...ALL, fileId: id, alt: 'media' }, { responseType: 'arraybuffer' }),
-  ]);
+    ]);
+  } catch (e) {
+    const code = Number((e as { code?: unknown; status?: unknown }).code ?? (e as { status?: unknown }).status);
+    if (code === 404 || code === 403) {
+      console.error(`[drive] ${key}: ${code} – treated as missing`);
+      return null;
+    }
+    throw e;
+  }
   return { body: new Uint8Array(data.data as ArrayBuffer), contentType: meta.data.mimeType || 'application/octet-stream' };
 }
 
