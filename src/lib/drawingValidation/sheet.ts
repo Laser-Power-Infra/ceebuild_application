@@ -69,6 +69,8 @@ export interface ToValidateSummary {
   orders: number;
   /** Fix 24: marks not mapped (no approved sheet / no part drawing) – shown with the same count line. */
   notMapped: number;
+  /** Marks validated via the item sheet whose own client sheet is still awaited (Puja 09-12-2026). */
+  ownSheetAwaited?: number;
 }
 
 /**

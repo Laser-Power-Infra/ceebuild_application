@@ -16,6 +16,7 @@ import {
   type ValidationRef,
 } from '@/lib/drawingmap/mapping';
 import { syncOrderDocuments } from './files';
+import { approvedViaMap } from './approvedRefs';
 import { activeCodesFor } from '@/modules/partcodes/server/partCodes';
 import { refId } from '@/lib/planning/partCodes';
 
@@ -74,6 +75,8 @@ export async function loadMapping(orderId: number, opts: { uploadId?: number; in
   const library = await db.approvedDrawing.findMany({
     select: { id: true, drawingNo: true, revision: true, status: true, itemType: true, lines: { select: { markNo: true, sectionKey: true, section: true, lengthMm: true, qtyPerSet: true } } },
   });
+  // Approved via (item) per library drawing (Puja 08-12-2026; raw SQL, migration 20261213100000_approved_via_item).
+  const viaMap = await approvedViaMap(db).catch(() => new Map<number, string>());
   const libByKey = new Map<string, (typeof library)[number]>();
   for (const d of library) if (!libByKey.has(drawingKey(d.drawingNo)) || d.status === 'APPROVED') libByKey.set(drawingKey(d.drawingNo), d);
   // Item BOM of the docket made from an approved drawing (production drawings of client-BOM lines).
@@ -192,7 +195,7 @@ export async function loadMapping(orderId: number, opts: { uploadId?: number; in
   const result = buildMapping({
     orderId,
     pieces: mapPieces,
-    library: library.map((d) => ({ id: d.id, drawingNo: d.drawingNo, revision: d.revision, status: d.status, lines: d.lines.map((l) => ({ ...l, qtyPerSet: dec(l.qtyPerSet) })) })),
+    library: library.map((d) => ({ id: d.id, drawingNo: d.drawingNo, revision: d.revision, status: d.status, approvedVia: viaMap.get(d.id) ?? null, lines: d.lines.map((l) => ({ ...l, qtyPerSet: dec(l.qtyPerSet) })) })),
     files: fileRefs,
     fabSets: fabRefs,
     features,
