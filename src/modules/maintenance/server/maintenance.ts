@@ -14,6 +14,7 @@ import { GALV_FILES, runGalvMasters } from './jobGalvMasters';
 import { runTallyHistory } from '@/modules/finance/server/tallyHistoryOrders';
 import { runRoles7 } from './jobRoles7';
 import { runOrderReport } from './jobOrderReport';
+import { runOz26826Split } from './jobOz26826Split';
 import { JW_LEGACY_FILES, runJwLegacyLoad } from './jobJwLegacy';
 import { runRmFix } from './jobRmFix';
 import { runAilRemap } from './jobAilRemap';
@@ -44,6 +45,7 @@ export const JOBS = {
   SECTION_REKEY_0612: { label: 'Section names the same everywhere: every stored section key re-keyed with the current key function (FT / FL decided by the section master), section master duplicates listed / merged, then receipt lot weights typed in MT -> standard kg; report of changed keys and sections that cannot be mapped', files: [] as string[], run: runSectionRekey, tag: 'section-rekey-0612', backup: REKEY_BACKUP },
   LOT_ALLOC_0612: { label: 'RM lots -> orders: every received lot (not rejected, no allocation yet) split over the indent line\'s order, then other live orders by priority (High > Normal > Low, due date), the rest Free stock – needs migration 20261211230000_rm_lot_allocations', files: [] as string[], run: runLotAlloc, tag: 'lot-alloc-0612', backup: ['rm_lot_allocations'] },
   ORDER9_REPORT_0912: { label: 'Order 9 (OZ26826-003, Assam DTR fencing) – REPORT ONLY (Dry run): every table row of order 9, rows anywhere naming OZ26826-003 / CEE-000538 / CEE-000542 / M926Y-101 / 133 set / LG-9-CIND164, BOM pieces (M1/M2), indent lines, stock-assign approvals, production entry #10, and what makes up the 36,220 kg "dispatched" (old dispatch register / Tally / app). Apply is refused.', files: [] as string[], run: runOrderReport, tag: 'order9-report' },
+  OZ26826_SPLIT_0912: { label: 'Badarpur DTR fencing (Tally order OZ26826-003) – Puja 09-12-2026: Cachar / Rangia challans off OZ26826-003; OZ26826-003 = 100 sets (M1 / M2 short supply); 33-set revision rejected; new order "PO AWAITED – ADV-33SETS" for 33 sets @ Rs 25,500 (offer CEE-000542, BOM Rev 2 × 33, fresh PO applied there); pending stock-assign requests + allocated bars moved to it (not approved); Satya entry #10 split 20 M1 + 8 M2 and mapped. Cutting jobs of 08-12 listed for re-planning.', files: [] as string[], run: runOz26826Split, tag: 'oz26826-split', backup: ['orders', 'order_po_lines', 'order_lines', 'order_awaited_revisions', 'bom_uploads', 'bom_pieces', 'lg_dispatch', 'approval_requests', 'rm_lot_allocations', 'production_entry', 'production_entries'] },
   ROLES_7: { label: 'Seven roles: Marketing / Execution logins move to Office (Execution+Purchase -> Office + Purchase)', files: [] as string[], run: runRoles7, tag: 'roles-7', backup: ['users'] },
 } as const;
 export type JobKey = keyof typeof JOBS;
