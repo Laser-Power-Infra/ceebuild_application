@@ -3,6 +3,10 @@
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
 
+### File store: Neon unreachable no longer blocks uploads / opening files (09-12-2026, Puja)
+- Uploads failed with "Could not store the drawing" and stored drawings did not open ("could not be read from the file store") while the Neon file database (FILE_DB_URL) was unreachable. Now a failed Neon write stores the file in Google Drive (service account, anyone with the link) – else MinIO – under the same key, and a failed Neon read looks in Drive, then MinIO. Errors are logged "[file store] …" for Minmoy to fix the Neon connection.
+- Code: src/lib/s3.ts (putObject, getObject). How to test: upload a drawing in the Approved Drawing Library / order Drawings & mapping – it saves; Open works.
+
 ### Factory menu: Production plan & machines (one page with tabs), Scrap under Production entry (08-12-2026, Puja – Part A)
 - Factory › Plan & job cards: Release cards (daily plan), Master production plan, Machine plan – next 5 days, Machine plan, Section release, BOM & drawings (orders) and RM receipt & cutting plan are one item "Production plan & machines" (/factory/production-plan) with tabs Orders on machines (release cards) · Master plan · Next 5 days (machine × 5 days + machine plan) · BOM & drawings (Section release steps + orders' BOM) · RM receipt & cutting plan. The existing screens are reused as the tabs; the old routes redirect to their tab with their query (?step=order&order=2 …); old names found by search.
 - Production entry: "Production entries list" and "Stage-wise production" removed (redirect to Stage entry /receive?home=production); "Scrap" moved there after Stage entry (out of Machines & maintenance).
