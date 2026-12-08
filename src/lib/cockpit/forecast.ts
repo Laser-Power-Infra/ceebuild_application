@@ -51,6 +51,8 @@ export interface ForecastInput {
   rmPendingKg: number;
   /** Supplier's promised date for the pending RM (yyyy-mm-dd), if known. */
   rmPromisedDate: string | null;
+  /** Rolling plan (Puja 08-12-2026): the step note when the RM date comes from the mill plan (RM expected / earliest start). */
+  rmNote?: string | null;
   /** Balance kg still to cut / fabricate. */
   fabBalanceKg: number;
   /** Actual average daily output (kg/day) from production entries; null/0 = use the default. */
@@ -137,7 +139,7 @@ export function forecastCompletion(input: ForecastInput, today: string, cfg: For
   // 1. RM
   if (input.rmPendingKg > 0.5) {
     const promised = input.rmPromisedDate;
-    push('RM', promised ? max(promised, today) : addDays(today, cfg.rmDefaultDays), promised ? `${kg(input.rmPendingKg)} RM promised ${promised}` : `${kg(input.rmPendingKg)} RM pending, no promised date (default ${cfg.rmDefaultDays} d)`);
+    push('RM', promised ? max(promised, today) : addDays(today, cfg.rmDefaultDays), promised ? (input.rmNote ? `${kg(input.rmPendingKg)} ${input.rmNote}` : `${kg(input.rmPendingKg)} RM promised ${promised}`) : `${kg(input.rmPendingKg)} RM pending, no promised date (default ${cfg.rmDefaultDays} d)`);
   }
   // 2. Cutting / fabrication of the balance kg
   if (input.fabBalanceKg > 0.5) {

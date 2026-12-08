@@ -5,6 +5,7 @@ import { pageRequires } from '@/lib/useCanEdit';
 import { getSessionUser } from '@/lib/auth/server';
 import { cockpitData } from '@/modules/cockpit/server/cockpit';
 import { unbilledTile } from '@/modules/dispatch/server/unbilled';
+import { rollingTile } from '@/modules/purchase/server/rolling';
 import { activeAndPastHolds, approvalsTile, dataHealth, gapsTile, prodTile, stockTile, type ProdFigures } from '@/modules/cockpit/server/homeTiles';
 import type { CockpitKpi, OrderBoardRow } from '@/modules/cockpit/types';
 import { collectedTile } from '@/modules/finance/server/collections';
@@ -109,13 +110,14 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
   const office = hubRole === 'office';
   const staleDays = data.settings.dataStaleDays;
 
-  const [stock, prod, gaps, appr, holds, unb] = await Promise.all([
+  const [stock, prod, gaps, appr, holds, unb, roll] = await Promise.all([
     safe(stockTile(), 'Steel stock', warn),
     safe(prodTile(today), 'Production', warn),
     money ? safe(gapsTile(warn), 'Gaps to fix', warn) : Promise.resolve(null),
     admin ? safe(approvalsTile(), 'Approvals', warn) : Promise.resolve(null),
     activeAndPastHolds(),
     money ? safe(unbilledTile(), 'Unbilled dispatch', warn) : Promise.resolve(null),
+    safe(rollingTile(), 'RM due this week', warn),
   ]);
   const health = await dataHealth(staleDays, stock?.lastCount ?? null).catch(() => []);
 
@@ -278,6 +280,20 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
           >
             {unb?.summary && <span className="delta">{(unb.summary.kg / 1000).toFixed(1)} MT · {inrShort(unb.summary.value)}{unb.summary.noValue ? ` (+${unb.summary.noValue} without value)` : ''}</span>}
             {unb?.summary && unb.summary.red > 0 && <Chip s="red">{unb.summary.red} to check</Chip>}
+          </DrillTile>
+        )}
+        {roll?.ready && (
+          <DrillTile
+            {...t}
+            label="RM due this week"
+            value={`${roll.sections} section${roll.sections === 1 ? '' : 's'}`}
+            drill="/purchase/rolling?f=week&from=/home"
+            asOf={today}
+            src="Rolling, delivery & unloading plan (Purchase): rows still planned, arrival by Sunday"
+            info={<>The mill plan Purchase entered for placed RM orders: sections whose expected arrival is this week (or overdue and not received yet). A rolling date passed with no RM inward is &quot;Rolling delayed&quot; – amber, red after the set days – with New date / Mark received / Cancel on the list.</>}
+          >
+            <span className="delta">{roll.mt.toFixed(1)} MT</span>
+            {roll.delayed > 0 && <Chip s={roll.red ? 'red' : 'amber'}>{roll.delayed} rolling delayed</Chip>}
           </DrillTile>
         )}
         {appr && (

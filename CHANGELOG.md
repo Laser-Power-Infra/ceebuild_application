@@ -2,6 +2,15 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+
+### Rolling, delivery & unloading plan (08-12-2026, Puja)
+- Purchase > Purchase orders > "Rolling, delivery & unloading plan" (/purchase/rolling): Purchase enters the mill's expected rolling of placed RM orders – supplier (default Aanchal), section & size, rolling date, expected dispatch (rolling + ROLL_DISPATCH_DAYS), delivery / arrival (rolling + the supplier's transit days, else ROLL_TRANSIT_DAYS), unloading date + unloading plan note, Qty MT, note; every date editable. First entries (migration): Flat 100x5 rolls 09-12, Flat 50x6 / 50x8 10-12, Channel 100x50 11-12-2026.
+- Each row links to that supplier's open PO lines of the section (same lines and supplier-name matching as RM inward, "Aanchal" = "Aanchal Ispat Limited"); the orders waiting on them are listed with RM expected = arrival and earliest start = the day after unloading. Purchase home > Inwards pending shows "Expected on <date>" instead of "Pending".
+- Production forecast: those orders take the plan as their RM date (a later indent promised date still wins), so the completion forecast, the order page and the Inspection offer readiness (e.g. Lanarsy PO 112 Lot 2) move with it; saving a row re-takes today's forecast snapshot.
+- RM inward: when the RM of a planned supplier + section comes in, the row is marked received and the draft cards from received material are made for today's receipts (OK lots first, measured bars, order priority) – Draft, for approval / release.
+- Home tile "RM due this week: N sections · X MT" -> the list filtered (?f=week, Back). Rolling date passed with no inward = "Rolling delayed" (amber, red after ROLL_DELAY_RED_DAYS) with New date / Mark received / Cancel. Every change in edit_logs.
+- DB: migration 20261213090000_rm_rolling_plan (table rm_rolling_plan, party_master.transit_days, exec_settings ROLL_*; additive, idempotent – apply on Admin > Maintenance after a backup). Plain SQL in the module (guarded: nothing shows until the migration is applied).
+- Code: src/lib/rm/rolling.ts (pure), src/modules/purchase/server/rolling.ts, src/app/actions/rolling.ts, src/app/(ops)/purchase/rolling/page.tsx; hooks in cockpit/server/deliveries.ts, lib/cockpit/forecast.ts (rmNote), stores/server/inward.ts (inwardsPending expected, saveInward), home page tile, hubNav, tileInventory. Test: tests/rolling.test.ts.
 ### RM inward – Aanchal showed "No open PO lines" (08-12-2026, Puja)
 - Factory > RM inward: lines routed to a supplier by its short name ("Aanchal" from the supplier routing setting) now show under the vendor master name ("Aanchal Ispat Limited"); the name is matched by party key, one name the start of the other, never a guess (same for the "issue the indent first" check on Purchase entry).
 - When a vendor still has nothing to receive, the page says why in plain words, each with a Fix button: indent still Draft (Fix – issue indent), lines already received in full (See receipts), same sections with no supplier / PO no. yet (Fix – record Tally PO), nothing ordered at all (Fix – purchase entry, open market).

@@ -27,6 +27,10 @@ export const EXEC_DEFAULTS: SettingsMap = {
   PLAN_STAGE_LAG_DAYS: '1',
   // Approved sheets in PO documents (Puja 07-12-2026): AI title-block readings per run (0 = file-name rule only).
   APPROVED_DWG_AI_MAX: '20',
+  // Rolling, delivery & unloading plan (Puja 08-12-2026): default transit when the supplier has none, dispatch after rolling, red after.
+  ROLL_TRANSIT_DAYS: '2',
+  ROLL_DISPATCH_DAYS: '1',
+  ROLL_DELAY_RED_DAYS: '3',
   CAP_KG_DAY_CUTTING: '5000',
   CAP_KG_DAY_PUNCHING: '3000',
   CAP_KG_DAY_NOTCHING: '2000',

@@ -180,6 +180,8 @@ export interface InwardPendingRow {
   balance: number;
   balanceKg: number | null;
   basis: string;
+  /** Rolling plan (Puja 08-12-2026): expected arrival of the mill plan row covering the line; null = Pending. */
+  expected: string | null;
 }
 
 /**
@@ -207,9 +209,12 @@ export async function inwardsPending(): Promise<InwardPendingRow[]> {
         balance,
         balanceKg: l.kgPerM ? Math.round((l.barLengthMm / 1000) * balance * l.kgPerM) : null,
         basis: l.basis ?? '–',
+        expected: null,
       });
     }
   }
+  const exp = await import('@/modules/purchase/server/rolling').then((m) => m.expectedByLine()).catch(() => new Map<number, string>());
+  for (const r of out.values()) r.expected = exp.get(r.lineId) ?? null;
   return [...out.values()].sort((a, b) => a.vendor.localeCompare(b.vendor) || a.section.localeCompare(b.section) || a.lengthMm - b.lengthMm);
 }
 
@@ -273,6 +278,15 @@ export async function saveInward(input: { vendorId: number; date: string; receip
     await addCompanionLines(null, user);
   } catch (e) {
     console.error('[inward] companion sections', e);
+  }
+  // Rolling plan (Puja 08-12-2026): the plan row of this supplier + section is received; draft cards for approval.
+  try {
+    const { onRollingReceived } = await import('@/modules/purchase/server/rolling');
+    const keys = [...new Set([...byOrder.values()].flat().map((r) => r.line.sectionKey))];
+    const note = await onRollingReceived(input.vendorId, keys, input.date, user);
+    if (note && done.length) done[0].warning = [done[0].warning, note].filter(Boolean).join(' ');
+  } catch (e) {
+    console.error('[inward] rolling plan', e);
   }
   return done;
 }
