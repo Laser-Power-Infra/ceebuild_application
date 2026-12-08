@@ -40,6 +40,7 @@ import { cleanInHandSort, SORT_LABEL, sortInHand } from '@/lib/orders/inHand';
 import { ENTRY_STAGES, pickStage } from '@/lib/factory/stageEntry';
 import { StagePicker } from '@/modules/factory/ui/StagePicker';
 import { CardEntryTable } from '@/modules/factory/ui/CardEntryTable';
+import { LineItemTable } from '@/modules/factory/ui/LineItemTable';
 import { entryPeopleLists } from '@/modules/production/server/entryPeople';
 import { ApprovedDrawingCell } from '@/modules/drawingmap/ui/ApprovedDrawingCell';
 
@@ -414,9 +415,14 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
             </div>
           )}
           {stage.ops.length > 0 && (
-            <Card title={`${tr(lang, 'Cards for this stage', 'इस स्टेज के कार्ड')} · ${sCards.cards.length}${sCards.cards.some((c) => !c.machineId) ? ` · ${sCards.cards.filter((c) => !c.machineId).length} ${tr(lang, 'without a machine', 'बिना मशीन')}` : ''}`} icon="card">
+            <Card title={stage.key !== 'cut' ? `${tr(lang, 'Line items at this stage (order · mark)', 'इस स्टेज की लाइन (ऑर्डर · मार्क)')} · ${stageLines.filter((l) => l.balance > 0).length}` : `${tr(lang, 'Cards for this stage', 'इस स्टेज के कार्ड')} · ${sCards.cards.length}${sCards.cards.some((c) => !c.machineId) ? ` · ${sCards.cards.filter((c) => !c.machineId).length} ${tr(lang, 'without a machine', 'बिना मशीन')}` : ''}`} icon="card">
               {/* Puja 09-12-2026: inline "+ Entry" under every card row (one save for all marks of the card). */}
-              <CardEntryTable cards={sCards.cards} machines={sCards.machines} stageKey={stage.key} stageLabel={tr(lang, stage.en, stage.hi)} canEntry={canEntry} canEdit={!!edit} contractors={entryPeople.contractors} employees={entryPeople.employees} />
+              {/* Puja 09-12-2026: cutting stays bar-wise; after cutting every stage works on order · mark line items. */}
+              {stage.key === 'cut' ? (
+                <CardEntryTable cards={sCards.cards} machines={sCards.machines} stageKey={stage.key} stageLabel={tr(lang, stage.en, stage.hi)} canEntry={canEntry} canEdit={!!edit} contractors={entryPeople.contractors} employees={entryPeople.employees} />
+              ) : (
+                <LineItemTable lines={stageLines} machines={sCards.machines} stageKey={stage.key} stageLabel={tr(lang, stage.en, stage.hi)} canEntry={canEntry} contractors={entryPeople.contractors} employees={entryPeople.employees} />
+              )}
               {sCards.machines.length > 0 && (
                 <p className="small" style={{ margin: '6px 0 0' }}>{tr(lang, 'Job card per machine (print):', 'मशीन जॉब कार्ड (प्रिंट):')} {sCards.machines.map((m) => <Link key={m.id} className="lnk" style={{ marginRight: 10 }} href={`/machine-card?m=${m.id}`} target="_blank">{m.code}</Link>)}</p>
               )}
