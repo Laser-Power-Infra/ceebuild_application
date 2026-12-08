@@ -38,7 +38,7 @@ export function StatementUploadFields({ month, fy }: { month: string; fy: string
         </label>
       )}
       <label className="flex flex-col gap-0.5 text-[11px] text-slate-600">
-        File (PDF / Excel / CSV{kind === 'GSTR2B' ? ' / JSON' : ''})
+        File (PDF / Excel / CSV{kind === 'GSTR2B' || kind === 'GSTR3B' ? ' / JSON' : ''})
         <input type="file" name="file" accept=".pdf,.xlsx,.xls,.csv,.txt,.json,application/pdf" onChange={(e) => setFile(e.target.files?.[0]?.name ?? '')} className="text-xs" />
         {pdf && <span className="text-[10px] text-amber-700">PDF is read once by AI (copied as printed) – check the row count after import.</span>}
       </label>

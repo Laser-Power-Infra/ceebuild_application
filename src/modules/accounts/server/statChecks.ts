@@ -31,6 +31,8 @@ import {
   GSTR1_LABEL,
   TDS_RETURN_LABEL,
   zincFifo,
+  parse3bJson,
+  threeBCheck,
   type ImportKind,
   type ImportLine,
   type TdsRule,
@@ -43,7 +45,7 @@ import { accSettings, asDate, dec, Form, logCreate, logEdit, sNum, today, ymd, t
 // the GST / TRACES portals). Contractor bills are approved only with the wage month's PF / ESI challans.
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
-const KINDS: ImportKind[] = ['GSTR2B', 'AS26', 'GST_TDS', 'GSTR1', 'TDS_RETURN'];
+const KINDS: ImportKind[] = ['GSTR2B', 'AS26', 'GST_TDS', 'GSTR1', 'GSTR3B', 'TDS_RETURN'];
 
 // ---------------------------------------------------------------- file import
 /** Split CSV / TSV text into rows (quotes respected). */
@@ -79,13 +81,19 @@ export function csvRows(text: string): string[][] {
 export function parseUpload(kind: ImportKind, name: string, buf: Buffer): { lines: ImportLine[]; errors: string[] } {
   const lower = name.toLowerCase();
   if (lower.endsWith('.json')) {
-    if (kind !== 'GSTR2B') throw new UserError('JSON is read for GSTR-2B only – upload Excel / CSV for this statement.');
+    if (kind !== 'GSTR2B' && kind !== 'GSTR3B') throw new UserError('JSON is read for GSTR-2B and GSTR-3B only – upload Excel / CSV for this statement.');
     try {
-      return { lines: parse2bJson(JSON.parse(buf.toString('utf8'))), errors: [] };
+      const j = JSON.parse(buf.toString('utf8'));
+      if (kind === 'GSTR3B') {
+        const lines = parse3bJson(j);
+        return { lines, errors: lines.length ? [] : ['No sup_details / itc_elg in the GSTR-3B JSON.'] };
+      }
+      return { lines: parse2bJson(j), errors: [] };
     } catch {
       throw new UserError('The JSON file could not be read.');
     }
   }
+  if (kind === 'GSTR3B') throw new UserError('GSTR-3B: upload the PDF or JSON downloaded from the GST portal.');
   if (/\.(xlsx|xls)$/.test(lower)) {
     const wb = XLSX.read(buf, { type: 'buffer', cellDates: false });
     const lines: ImportLine[] = [];
@@ -112,6 +120,7 @@ const PDF_WHAT: Record<ImportKind, string> = {
   GSTR1: 'GSTR-1 (sales filed, B2B): one row per invoice / note to a registered buyer. partyId = receiver GSTIN, docNo = invoice no., docDate = invoice date, section = invoice type, amount = invoice value, taxable = taxable value, tax = IGST + CGST + SGST + cess.',
   AS26: 'Form 26AS Part I (TDS deducted by clients): one row per transaction line under each deductor. partyId = deductor TAN, partyName = deductor name, docDate = transaction date, section = TDS section (194C, 194Q ...), amount = amount paid / credited, tax = tax deducted.',
   GST_TDS: 'GST-TDS credit (GSTR-7 by clients, TDS / TCS credit received): one row per deductor entry. partyId = deductor GSTIN, partyName = deductor name, docDate = period / month (first day of the month), taxable = taxable value, tax = IGST + CGST + SGST deducted.',
+  GSTR3B: 'GSTR-3B (monthly summary return): one row per table line. partyId = the code of the row: T31A = 3.1(a) outward taxable supplies, T31B = 3.1(b) zero rated, T31C = 3.1(c) nil rated / exempted, T31D = 3.1(d) inward supplies liable to reverse charge, T31E = 3.1(e) non-GST outward, T4A = table 4(A) ITC available (total of rows 1-5), T4B = 4(B) ITC reversed (total), T4C = 4(C) net ITC available. taxable = total taxable value (table 3.1 only), tax = integrated + central + state/UT tax + cess of that row. Skip any other table.',
   TDS_RETURN: 'TDS return filed (24Q / 26Q deductee details): one row per deductee entry. partyId = deductee PAN, partyName = deductee name, docDate = date of payment / credit, section = TDS section, amount = amount paid / credited, tax = TDS deducted.',
 };
 const PDF_SCHEMA = {
@@ -237,7 +246,7 @@ export async function statChecksView(opts: { month?: string | null; fy?: string 
     prisma.accTdsPartySection.findMany({ where: { deletedAt: null }, orderBy: { partyName: 'asc' } }),
     prisma.accStatImport.findMany({ where: { deletedAt: null }, orderBy: [{ kind: 'asc' }, { period: 'desc' }], take: 60 }),
   ]);
-  const [gstr1Imp, tdsRetImp] = await Promise.all([importLines('GSTR1', [month]), importLines('TDS_RETURN', [fy])]);
+  const [gstr1Imp, tdsRetImp, gstr3bImp] = await Promise.all([importLines('GSTR1', [month]), importLines('TDS_RETURN', [fy]), importLines('GSTR3B', [month])]);
   const gstinOf = new Map(ledgers.map((l) => [l.ledgerName.toUpperCase(), normGstin(l.gstin)]));
 
   // GST: sales vs dispatches (only sales vouchers, not credit notes).
@@ -316,6 +325,23 @@ export async function statChecksView(opts: { month?: string | null; fy?: string 
       })()
     : null;
 
+  // GSTR-3B (month, summary): 3.1(a) vs GSTR-1 and Tally sales; 4(A) ITC vs GSTR-2B tax.
+  const g3 = new Map(gstr3bImp.flatMap((i) => i.lines).map((l) => [l.partyId ?? '', { taxable: dec(l.taxable), tax: dec(l.tax) }]));
+  const sumOf = (ls: ImportLine[], k: 'taxable' | 'tax') => (ls.length ? r2(ls.reduce((t, l) => t + (l[k] ?? 0), 0)) : null);
+  const t31a = g3.get('T31A');
+  const salesTaxable = sales.length ? r2(sales.filter((x) => !/credit|debit/i.test(String(x.voucherType ?? ''))).reduce((t, x) => t + (dec(x.taxableValue) ?? 0), 0)) : null;
+  const gstr3b = gstr3bImp.length
+    ? {
+        rows: [...g3].map(([code, v]) => ({ code, label: gstr3bImp[0].lines.find((l) => l.partyId === code)?.partyName ?? code, taxable: v.taxable, tax: v.tax })),
+        checks: [
+          threeBCheck('t31a_g1_taxable', '3.1(a) taxable value', t31a?.taxable ?? null, 'GSTR-1 filed (taxable)', sumOf(gstr1All, 'taxable'), gstTol),
+          threeBCheck('t31a_g1_tax', '3.1(a) tax', t31a?.tax ?? null, 'GSTR-1 filed (tax)', sumOf(gstr1All, 'tax'), gstTol),
+          threeBCheck('t31a_tally', '3.1(a) taxable value', t31a?.taxable ?? null, 'Tally T01 sales (invoices, notes left out)', salesTaxable, gstTol),
+          threeBCheck('t4a_2b', '4(A) ITC available', g3.get('T4A')?.tax ?? null, 'GSTR-2B ITC (tax)', sumOf(twoBLines, 'tax'), gstTol),
+        ],
+      }
+    : null;
+
   // TDS return filed (FY) vs TDS due on the Tally bills (parties with a section).
   const retLines = tdsRetImp.flatMap((i) => i.lines.map((l) => ({ partyId: l.partyId, party: l.partyName, amount: dec(l.tax) ?? 0 })));
   const tdsRet = tdsRetImp.length ? creditVsBooks(tdsDue.filter((x) => x.applies).map((x) => ({ party: x.party, amount: x.tds })), retLines, tdsTol) : [];
@@ -327,6 +353,8 @@ export async function statChecksView(opts: { month?: string | null; fy?: string 
     gstr1Loaded: gstr1Imp.length > 0,
     salesGstr1: s1.map((r) => ({ ...r, label: GSTR1_LABEL[r.status] })),
     gstr1Summary,
+    gstr3bLoaded: gstr3bImp.length > 0,
+    gstr3b,
     tdsReturnLoaded: tdsRetImp.length > 0,
     tdsReturn: tdsRet.map((r) => ({ ...r, label: TDS_RETURN_LABEL[r.status] })),
     tdsTol,

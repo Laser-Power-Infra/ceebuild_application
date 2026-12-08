@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fyChoices, isFyKind, parseImportRows, periodError } from '../src/lib/accounts/gstChecks';
+import { fyChoices, isFyKind, parse3bJson, parseImportRows, periodError, pdfRowsToLines, threeBCheck } from '../src/lib/accounts/gstChecks';
 
 test('period per statement: month for GST returns, FY for 26AS / TDS return', () => {
   assert.equal(periodError('GSTR2B', '2026-11'), null);
@@ -70,4 +70,24 @@ test('GSTR-2B portal Excel: two header rows (Invoice details / Invoice number â€
   assert.equal(r.lines[0].amount, 11800);
   assert.equal(r.lines[0].taxable, 10000);
   assert.equal(r.lines[0].tax, 1800);
+});
+
+test('GSTR-3B JSON: 3.1 rows and table 4 ITC totals', () => {
+  const l = parse3bJson({ sup_details: { osup_det: { txval: 1000, iamt: 180, camt: 0, samt: 0, csamt: 0 }, osup_nil_exmp: { txval: 50 } }, itc_elg: { itc_avl: [{ ty: 'OTH', iamt: 100, camt: 10, samt: 10, csamt: 0 }, { ty: 'IMPG', iamt: 5 }], itc_rev: [{ ty: 'OTH', iamt: 2 }], itc_net: { iamt: 103, camt: 10, samt: 10 } } });
+  const by = Object.fromEntries(l.map((x) => [x.partyId, x]));
+  assert.equal(by.T31A.taxable, 1000);
+  assert.equal(by.T31A.tax, 180);
+  assert.equal(by.T31C.taxable, 50);
+  assert.equal(by.T4A.tax, 125);
+  assert.equal(by.T4B.tax, 2);
+  assert.equal(by.T4C.tax, 123);
+});
+
+test('GSTR-3B PDF rows: only known table codes kept; check within tolerance', () => {
+  const r = pdfRowsToLines('GSTR3B', [{ partyId: 'T3.1A', taxable: 10, tax: 1.8 }, { partyId: '5.1', taxable: 3 }]);
+  assert.equal(r.lines.length, 1);
+  assert.equal(r.lines[0].partyId, 'T31A');
+  assert.equal(threeBCheck('k', 'x', 100, 'y', 95, 10).status, 'MATCHED');
+  assert.equal(threeBCheck('k', 'x', 100, 'y', 80, 10).status, 'DIFF');
+  assert.equal(threeBCheck('k', 'x', 100, 'y', null, 10).status, 'NOT_LOADED');
 });
