@@ -10,11 +10,12 @@ import { hubLang } from '@/lib/ui/hubServer';
 import { OrderJourney } from '@/components/hub/OrderJourney';
 import { PoChecksBox } from '@/modules/orders/ui/PoChecksBox';
 import { AwaitedRevisionBox } from '@/modules/orders/ui/AwaitedRevisionBox';
+import { MarkPriorityBox } from '@/modules/orders/ui/MarkPriorityBox';
 import { orderExecuted } from '@/modules/dispatch/server/executed';
 
 export const metadata = { title: 'Order · Ceebuild' };
 
-export default async function Page({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ pocheck?: string; pocheckErr?: string; revok?: string; reverr?: string }> }) {
+export default async function Page({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ pocheck?: string; pocheckErr?: string; revok?: string; reverr?: string; mpok?: string; mperr?: string }> }) {
   const { id } = await params;
   const sp = await searchParams;
   const n = Number(id);
@@ -53,6 +54,8 @@ export default async function Page({ params, searchParams }: { params: Promise<{
         />
         {role !== 'Production' && <PoChecksBox orderId={n} canDecide={can(role, 'orders.cancel')} back={`/orders/${n}`} ok={sp.pocheck} err={sp.pocheckErr} />}
         {role !== 'Production' && <AwaitedRevisionBox orderId={n} canDecide={can(role, 'orders.cancel')} money={money} ok={sp.revok} err={sp.reverr} />}
+        {/* Mark priority (backlog 3.9): Admin sets P1 … per mark / stage, or P1 for an inspection call's marks. */}
+        <MarkPriorityBox orderId={n} canEdit={role === 'Admin'} ok={sp.mpok} err={sp.mperr} />
       </div>
       <OrderPage initial={await moneySafeOrder(order)} role={role} />
     </>
