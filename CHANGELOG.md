@@ -3,6 +3,12 @@
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
 
+### Factory menu: Production plan & machines (one page with tabs), Scrap under Production entry (08-12-2026, Puja – Part A)
+- Factory › Plan & job cards: Release cards (daily plan), Master production plan, Machine plan – next 5 days, Machine plan, Section release, BOM & drawings (orders) and RM receipt & cutting plan are one item "Production plan & machines" (/factory/production-plan) with tabs Orders on machines (release cards) · Master plan · Next 5 days (machine × 5 days + machine plan) · BOM & drawings (Section release steps + orders' BOM) · RM receipt & cutting plan. The existing screens are reused as the tabs; the old routes redirect to their tab with their query (?step=order&order=2 …); old names found by search.
+- Production entry: "Production entries list" and "Stage-wise production" removed (redirect to Stage entry /receive?home=production); "Scrap" moved there after Stage entry (out of Machines & maintenance).
+- Still to come (Parts B–F): machine-type tiles + section → machine mapping, Stage entry redesign with per-entry tests, "lot" removed everywhere (survey docs/lot-survey-2026-12-08.md), scrap from stage entries (cutting, holing, notching, rejects), Traceability / Audit trail 404.
+- Code: src/app/(ops)/factory/production-plan/page.tsx, src/lib/factory/productionPlanTabs.ts, src/modules/factory/ui/BomDrawingsView.tsx, old page files (redirects), src/lib/ui/hubNav.ts (menu + PAGE_TABS), src/lib/workflow/stages.ts. Tests: factoryMenu, uxSimplify.
+
 ### Order: Revision awaited – fresh PO / MC (08-12-2026, Puja, Laser DTR fencing Badarpur 33 sets)
 - Assam DTR fencing: PO OZ26826-003 = 133 sets (100 + amendment / MC M926Y-101 for 33); 100 sets supplied (DN 167 / 168 dt 18-11-2026, billed Rs 19,01,240 = 75.2 %); the balance 33 sets are the sets of offer CEE-000542 – processed as order 9, never a second order.
 - New provision on the order page (Admin / orders.cancel): "Revision awaited – fresh PO / MC" – balance qty, revised rate, basis (offer / rate mail), counter-offers with their decision; work goes ahead before the client's fresh PO. "Apply fresh PO to this order": same PO no. = amendment no. / date on the order; another PO no. = saved on the order (order_ref_aliases source FRESH_PO, refused when it is already another order); the revised line is added to the PO lines, the order remark notes it, edit_logs. "Cancel revision" needs a reason.

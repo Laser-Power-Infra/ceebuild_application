@@ -1,8 +1,6 @@
-import { EntryListPage } from '@/modules/production/ui/EntryListPage';
+import { redirect } from 'next/navigation';
 
-// Production entry list: date range / machine / order filters, per machine per day, done vs pending, Excel.
-export const metadata = { title: 'Production Entries · Ceebuild' };
-
+// Folded into Stage entry (Puja 08-12-2026, Factory menu): the section-wise entries are under each line's "+ Entry".
 export default function Page() {
-  return <EntryListPage />;
+  redirect('/receive?home=production');
 }

@@ -1,7 +1,8 @@
-import { ShopPlanPage } from '@/modules/production/ui/ShopPlanPage';
+import { redirect } from 'next/navigation';
+import { queryOf } from '@/lib/ui/factoryScreens';
+import { productionPlanHref } from '@/lib/factory/productionPlanTabs';
 
-export const metadata = { title: 'Machine plan · Ceebuild' };
-
-export default function Page() {
-  return <ShopPlanPage />;
+// Moved into Production plan & machines (Puja 08-12-2026, Factory menu): old links keep working (query kept).
+export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  redirect(productionPlanHref('/planning/production', queryOf(await searchParams)));
 }

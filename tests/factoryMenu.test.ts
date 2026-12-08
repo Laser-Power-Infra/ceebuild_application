@@ -25,12 +25,15 @@ test('Factory menu starts with My tasks / Today; stage, stock and drawing items 
   assert.ok(hrefs.includes(STAGE_ENTRY_HREF));
   for (const s of ['cut', 'hole', 'notch', 'bend', 'weld', 'anneal', 'mark']) assert.ok(!hrefs.includes(`/receive?home=production&stage=${s}`), s);
   assert.ok(!hrefs.includes('/factory/rework'));
-  assert.ok(hrefs.includes('/production/daily/list') && hrefs.includes('/factory/production'), 'stage-wise reports kept');
+  // Puja 08-12-2026: Production entries list + Stage-wise production folded into Stage entry; Scrap right after it.
+  assert.ok(!hrefs.includes('/production/daily/list') && !hrefs.includes('/factory/production'), 'folded into Stage entry');
+  assert.ok(hrefs.includes('/factory/scrap'));
   // One Stock page instead of six views.
   assert.ok(hrefs.includes('/factory/stock'));
   for (const h of ['/purchase?t=as', '/purchase?t=un', '/purchase?t=of', '/purchase?t=rd', '/purchase?t=sf', '/planning/store-stock']) assert.ok(!hrefs.includes(h), h);
-  // One Section release instead of three.
-  assert.ok(hrefs.includes('/factory/section-release'));
+  // One Production plan & machines page (tabs) instead of seven plan items (Section release is its BOM & drawings tab).
+  assert.ok(hrefs.includes('/factory/production-plan'));
+  for (const h of ['/production/plan', '/planning/master-plan', '/factory/machine-plan', '/planning/production', '/factory/section-release', '/factory/bom-drawings', '/planning/receipt']) assert.ok(!hrefs.includes(h), h);
   for (const h of ['/planning/validation', '/factory/drawing-validation', '/production/drawings']) assert.ok(!hrefs.includes(h), h);
   // Stores = Issue · Inward · Physical count.
   const stores = nodes.find((n) => n.en === 'Stores')!;
@@ -56,7 +59,7 @@ test('moved items: Admin / Management see them, everyone finds them by search, p
   assert.ok(mg.includes('/attendance') && mg.includes('/receive?home=audit'));
   assert.ok(searchMenu('cutting', SCREENS).some((p) => p.href === STAGE_ENTRY_HREF));
   assert.ok(searchMenu('offcut stock', SCREENS).some((p) => p.href === '/factory/stock'));
-  assert.ok(searchMenu('part validation', SCREENS).some((p) => p.href === '/factory/section-release'));
+  assert.ok(searchMenu('part validation', SCREENS).some((p) => p.href === '/factory/production-plan'));
   assert.ok(searchMenu('attendance', SCREENS).some((p) => p.href === '/attendance'));
   assert.ok(searchMenu('indent lines to approve', SCREENS).some((p) => p.href === '/planning/indent/approve'));
   assert.ok(searchMenu('tally book stock', SCREENS).some((p) => p.href === '/factory/stores?tab=tally'));

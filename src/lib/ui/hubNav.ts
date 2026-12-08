@@ -23,6 +23,14 @@ const H = (en: string): NavLeaf => ({ en, hi: en, head: true });
  * page's default (its href = the page itself), so clicking the head opens it. Long lists have small sub-headings.
  */
 export const PAGE_TABS: Record<string, NavLeaf[]> = {
+  // Production plan & machines (Puja 08-12-2026): the seven former plan pages are its tabs.
+  '/factory/production-plan': [
+    T('Orders on machines', '/factory/production-plan'),
+    T('Master plan', '/factory/production-plan?tab=master'),
+    T('Next 5 days', '/factory/production-plan?tab=next5'),
+    T('BOM & drawings', '/factory/production-plan?tab=bom'),
+    T('RM receipt & cutting plan', '/factory/production-plan?tab=rm'),
+  ],
   '/accounts/lc-bg': [
     T('LCs', '/accounts/lc-bg'),
     T('LC bills', '/accounts/lc-bg?tab=bills'),
@@ -193,20 +201,19 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
       L('Today on the floor (machines)', '/plan', ['Daily plan & production']),
     ]),
     G('Production entry', [
-      L('Stage entry', '/receive?home=production', ['Production entry', 'Cutting', 'Holing / punching', 'Punching', 'Drilling', 'Bending', 'Welding / assembly', 'Annealing', 'Marking / numbering', 'Marking', 'Numbering', 'Stamping', 'Notching', 'Rework', 'Lot entry', 'Sample check']),
-      L('Production entries list', '/production/daily/list', ['Production Entries list']),
-      L('Stage-wise production', '/factory/production', ['Stage-wise Production']),
+      L('Stage entry', '/receive?home=production', ['Production entry', 'Cutting', 'Holing / punching', 'Punching', 'Drilling', 'Bending', 'Welding / assembly', 'Annealing', 'Marking / numbering', 'Marking', 'Numbering', 'Stamping', 'Notching', 'Rework', 'Sample check', 'Production entries list', 'Production Entries list', 'Stage-wise production', 'Stage-wise Production']),
+      // Puja 08-12-2026: scrap is made by the stage entries (cutting, holing, notching, rejects) – listed right after them.
+      L('Scrap', '/factory/scrap', ['Scrap stock', 'Scrap sale']),
     ]),
     G('Plan & job cards', [
-      L('Release cards (daily plan)', '/production/plan', ['Release cards']),
-      L('Master production plan', '/planning/master-plan', ['Master Production Plan']),
-      // Puja 06-12-2026: machine-wise daily capacity assessment for the next 5 working days (assessment only).
-      L('Machine plan – next 5 days', '/factory/machine-plan', ['capacity', '5 day plan', 'Capacity assessment', 'Machine-wise plan', 'Daily capacity']),
-      L('Machine plan', '/planning/production', ['Machine Plan']),
-      L('Section release', '/factory/section-release', ['Part validation', 'Part Validation', 'Part drawings (validation)', 'Drawings (production drawing approval)', 'Drawing validation', 'Production & approved drawings', 'Production & Approved Drawings', 'Bar lengths']),
-      // Puja 07-12-2026: BOM + drawings of the orders under production, visible to the factory (view only).
-      L('BOM & drawings (orders)', '/factory/bom-drawings', ['BOM', 'Full mapping', 'Drawings & mapping', 'Order drawings', 'Approved drawings']),
-      L('RM receipt & cutting plan', '/planning/receipt', ['RM Receipt & Cutting Plan']),
+      // Puja 08-12-2026: one page with tabs instead of Release cards, Master production plan, Machine plan – next 5 days,
+      // Machine plan, Section release, BOM & drawings (orders) and RM receipt & cutting plan (old routes redirect to the tab).
+      L('Production plan & machines', '/factory/production-plan', [
+        'Release cards', 'Release cards (daily plan)', 'Master production plan', 'Master Production Plan', 'Machine plan – next 5 days', 'capacity', '5 day plan', 'Capacity assessment',
+        'Machine-wise plan', 'Daily capacity', 'Machine plan', 'Machine Plan', 'Section release', 'Part validation', 'Part Validation', 'Part drawings (validation)',
+        'Drawings (production drawing approval)', 'Drawing validation', 'Production & approved drawings', 'Production & Approved Drawings', 'Bar lengths',
+        'BOM & drawings (orders)', 'BOM', 'Full mapping', 'Drawings & mapping', 'Order drawings', 'Approved drawings', 'RM receipt & cutting plan', 'RM Receipt & Cutting Plan',
+      ]),
       H('Summary & people'),
       L('Orders progress (graphs)', '/receive?home=summary'),
       L('Factory summary', '/factory/summary', ['Factory Summary']),
@@ -239,7 +246,6 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
       L('Machine capacity', '/factory/capacity', ['Machine Capacity']),
       L('Machine stages (workflow order)', '/factory/machine-stages'),
     ], ['Maintenance']),
-    L('Scrap', '/factory/scrap'),
     G('Job work & galvanising', [
       L('Fabrication job work', '/production/outside'),
       L('Galvanising job work', '/factory/galvanising', ['Galvanising challans', 'Galvanising OUT / IN']),
