@@ -37,6 +37,7 @@ import { stockMissingRows, type SmLot } from './stockMissing';
 import { USABLE_DECISIONS } from '@/modules/rm/columns';
 import { parseReceiptMarker, tagsOf } from '@/lib/planning/receiptPlan';
 import { readyAfterPendingDeletes } from '@/lib/stores/entryDelete';
+import type { StageScrapIn } from './stageScrap';
 import type { BarStock, BomIssueRow, CardLineView, CardView, DayReport, DraftBomInfo, EntryLine, EntryMachine, ExceptionRow, MarkStageRow, PlanOptions, PlanSection, PlanView } from '../dailyPlanTypes';
 
 // Daily Plan -> production card -> entry per machine (Puja's build guide 01-12-2026).
@@ -1095,7 +1096,7 @@ export async function orderMarkStages(orderId: number): Promise<MarkStageRow[]> 
  * Date (default today, back-entry allowed) + shift, operator, material source (default from the bar
  * of the card) and an optional photo are stored on the entry (Puja build guide 01-12-2026 msg 3).
  */
-export async function saveEntry(i: Record<string, unknown>, user: AuthUser, photo: EntryPhoto | null = null) {
+export async function saveEntry(i: Record<string, unknown>, user: AuthUser, photo: EntryPhoto | null = null, scrap: StageScrapExtra | null = null) {
   const cardLineId = Number(i.cardLineId);
   if (!Number.isSafeInteger(cardLineId) || cardLineId <= 0) throw new UserError('Card line missing.');
   const head = await resolveLabour(header(i));
@@ -1120,7 +1121,22 @@ export async function saveEntry(i: Record<string, unknown>, user: AuthUser, phot
     { timeout: 30_000, maxWait: 10_000 },
   );
   await fillEntryKg().catch(() => 0);
-  return out;
+  // Scrap auto from the stage entry (backlog 3.5): one scrap row right after the entry is booked.
+  const scrapNote = await bookEntryScrap(out.entryId, { cardLineId, machineId: Number(i.machineId), operation: String(i.operation ?? '').toUpperCase(), qty: Number(String(i.qty ?? '').trim()), head }, user, scrap);
+  return { ...out, scrapNote };
+}
+
+/** Server-side scrap details of an entry (never from the browser): rejected pcs + reason, bars used / the mark's share of a save. */
+export type StageScrapExtra = Partial<Pick<StageScrapIn, 'rejectedPcs' | 'rejectReason' | 'barsUsed' | 'share' | 'group' | 'groupBars' | 'groupBasis'>>;
+
+async function bookEntryScrap(entryId: number, e: { cardLineId: number; machineId: number; operation: string; qty: number; head: EntryHeader }, user: AuthUser, extra: StageScrapExtra | null): Promise<string> {
+  if (!(e.qty > 0)) return '';
+  try {
+    const { bookStageScrap } = await import('./stageScrap');
+    return await bookStageScrap({ entryId, cardLineId: e.cardLineId, operation: e.operation, qty: e.qty, machineId: e.machineId, date: e.head.date, labourBy: e.head.labourBy, operatorName: e.head.operatorName, contractorPartyId: e.head.contractorPartyId, ...(extra ?? {}) }, user);
+  } catch (err) {
+    return `Scrap not booked: ${(err as Error).message}`;
+  }
 }
 
 /** Actual average kg/m of an order's received section (weighed at incoming), else the standard; null when unknown. */
@@ -1329,7 +1345,7 @@ export async function saveSplit(i: Record<string, unknown>, user: AuthUser, phot
   const err = checkSplit(total, alloc, lines.map((l) => ({ key: String(l.id), markNo: l.markNo, balance: l.plannedPcs, ready: null })));
   if (err) throw new UserError(err);
   const group = `S${Date.now().toString(36)}-${user.id}`;
-  return prisma.$transaction(
+  const saved = await prisma.$transaction(
     async (tx) => {
       const out: Awaited<ReturnType<typeof bookOnLine>>[] = [];
       for (const a of alloc.filter((x) => x.pieces > 0))
@@ -1339,6 +1355,17 @@ export async function saveSplit(i: Record<string, unknown>, user: AuthUser, phot
     },
     { timeout: 60_000, maxWait: 10_000 },
   );
+  // Scrap auto (backlog 3.5): a cutting split is one save on the bar card – split by pcs × length over its marks.
+  const booked = alloc.filter((x) => x.pieces > 0);
+  const { cuttingSplitForCard } = await import('./stageScrap');
+  const cut = operation === 'CROPPING' || operation === 'SHEARING' ? await cuttingSplitForCard(lines[0].cardId, booked.map((a) => ({ cardLineId: Number(a.key), pcs: a.pieces })), null).catch(() => null) : null;
+  const notes: string[] = [];
+  for (let k = 0; k < saved.lines.length; k++) {
+    const a = booked[k];
+    const n = await bookEntryScrap(saved.lines[k].entryId, { cardLineId: Number(a.key), machineId, operation, qty: a.pieces, head }, user, cut ? { share: cut.shares.get(Number(a.key)) ?? null, group, groupBars: cut.totals.bars, groupBasis: cut.basis } : null);
+    if (n) notes.push(n);
+  }
+  return { ...saved, scrapNote: [...new Set(notes)].join(' ') };
 }
 
 /** Attach a photo to an entry already saved (Production Entry saves on leaving the field). */
@@ -1423,7 +1450,8 @@ export async function mapManualEntry(i: Record<string, unknown>, user: AuthUser)
   const bomLineId = Number(i.bomLineId) > 0 ? Number(i.bomLineId) : null;
   if (!Number.isSafeInteger(entryId) || entryId <= 0) throw new UserError('Entry missing.');
   if (!cardLineId && !bomLineId) throw new UserError('Choose the card line or the BOM mark.');
-  return prisma.$transaction(
+  const scrapFor: { v: { cardLineId: number; machineId: number; operation: string; qty: number; head: EntryHeader } | null } = { v: null };
+  const mapped = await prisma.$transaction(
     async (tx) => {
       await tx.$queryRaw(sql`SELECT entry_id FROM production_entry WHERE entry_id = ${entryId} FOR UPDATE`);
       const e = await tx.cardEntry.findUnique({ where: { id: entryId } });
@@ -1434,6 +1462,7 @@ export async function mapManualEntry(i: Record<string, unknown>, user: AuthUser)
       if (cardLineId) {
         const r = await bookOnLine(tx, user, { cardLineId, machineId: e.machineId, operation: e.operation, qty: e.qtyMade, remark: `mapped from manual entry #${e.id}`, device: null, head, mapEntryId: e.id });
         note = `mapped to card line ${r.markNo} (#${cardLineId})`;
+        scrapFor.v = { cardLineId, machineId: e.machineId, operation: e.operation, qty: e.qtyMade, head };
       } else {
         const p = await tx.bomPiece.findUnique({ where: { id: bomLineId! }, select: { id: true, markNo: true, sectionKey: true, lengthMm: true, upload: { select: { orderId: true } } } });
         if (!p || !p.markNo?.trim()) throw new UserError('BOM line not found.');
@@ -1452,6 +1481,16 @@ export async function mapManualEntry(i: Record<string, unknown>, user: AuthUser)
     },
     { timeout: 30_000, maxWait: 10_000 },
   );
+  // Scrap auto (backlog 3.5): a manual entry mapped onto a card line gets its scrap row now (once per entry).
+  if (scrapFor.v) {
+    const { scrapBookedFor } = await import('./stageScrap');
+    const done = await scrapBookedFor([mapped.entryId]).catch(() => new Set<number>());
+    if (!done.has(mapped.entryId)) {
+      const n = await bookEntryScrap(mapped.entryId, scrapFor.v, user, null);
+      if (n) return { ...mapped, note: `${mapped.note}. ${n}` };
+    }
+  }
+  return mapped;
 }
 
 export async function listExceptions(all = false): Promise<ExceptionRow[]> {

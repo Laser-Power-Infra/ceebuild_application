@@ -404,6 +404,12 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                         <option value="FAIL">{tr(lang, 'Not OK (NCR to Puja)', 'ठीक नहीं (NCR)')}</option>
                       </select>
                     </label>
+                    <label className="text-sm">{tr(lang, 'Rejected pcs (optional)', 'रिजेक्ट पीस (वैकल्पिक)')}
+                      <input name="rejectedPcs" type="number" min={0} className={`${field} w-full`} />
+                    </label>
+                    <label className="text-sm">{tr(lang, 'Reason for rejected pcs', 'रिजेक्ट का कारण')}
+                      <input name="rejectReason" className={`${field} w-full`} />
+                    </label>
                     <button className={btn}>{tr(lang, 'Save entry', 'एंट्री सेव करें')}</button>
                     <p className="small muted" style={{ margin: 0 }}>{tr(lang, 'Not more than the pieces ready at this stage; the app books it to the order and part.', 'तैयार पीस से ज़्यादा नहीं।')}</p>
                   </form>
