@@ -240,6 +240,10 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 `src/lib/moduleVisibility.ts`: the dashboard tabs `/?tab=master` (Master Dropdowns – Party names, States, Utilities, Addresses, Statuses) and `/?tab=logs` (Audit log) were still on the spec-only hidden list, so the Admin left-panel links (Settings › Master dropdowns / Audit log (costing)) answered 404. Both rules removed.
 - **Test:** Admin › Settings › Master dropdowns opens the option manager; add / enable / disable an option.
 
+## 2026-12-09 – Stage entry: entries shown under their own line
+- Stage entry (Cutting cards and later-stage line items): every saved entry (date, shift, pcs, machine, name) is listed right under its own order · mark line; a finished line stays in its place marked "Done ✓" instead of moving to a separate Completed list.
+- Test: Factory › Stage entry › any stage › + Entry on a line, save – the entry appears under that same line.
+
 ## 07-12-2026 – Drawing approvals open to Satya (Production)
 
 New capability `drawings.approve` (Admin, User, Execution, Production; `src/lib/auth/permissions.ts`): drawings are approved by Satya.
