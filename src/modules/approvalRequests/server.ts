@@ -186,6 +186,10 @@ async function apply(type: RequestType, orderId: number | null, p: Record<string
       const { applyPlanExtra } = await import('@/modules/production/server/receiptPlan');
       return applyPlanExtra(p, admin);
     }
+    case 'FIRST_OFF_BLANK': {
+      const { applyFirstOffBlank } = await import('@/modules/drawingmap/server/approvedRefs');
+      return applyFirstOffBlank(oid, p, remark, admin);
+    }
     case 'ENTRY_DELETE': {
       // Puja 07-12-2026: soft delete of a stores / production entry (used check again, stock reversed, logged).
       const { applyEntryDelete } = await import('@/modules/stores/server/entryDelete');

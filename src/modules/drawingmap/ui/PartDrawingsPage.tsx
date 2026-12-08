@@ -50,11 +50,11 @@ export function PartDrawingsPage({ role, initialOrderId }: { role: string | null
     return (board?.rows ?? []).filter((r) => !k || [r.markNo, r.section, r.drawingNo, r.description].some((v) => String(v ?? '').toUpperCase().includes(k)));
   }, [board, q]);
 
-  const run = async (p: Promise<{ success: boolean; error?: string }>, ok: string) => {
+  const run = async <T,>(p: Promise<{ success: boolean; error?: string; data?: T }>, ok: string | ((d: T | undefined) => string)) => {
     setBusy(true);
     const r = await p;
     setBusy(false);
-    setMsg(r.success ? ok : (r.error ?? 'Failed'));
+    setMsg(r.success ? (typeof ok === 'function' ? ok(r.data) : ok) : (r.error ?? 'Failed'));
     if (r.success) void load();
   };
 
@@ -102,7 +102,7 @@ export function PartDrawingsPage({ role, initialOrderId }: { role: string | null
   );
 }
 
-function Row({ r, orderId, edit, busy, run }: { r: MarkBoardRow; orderId: number; edit: boolean; busy: boolean; run: (p: Promise<{ success: boolean; error?: string }>, ok: string) => Promise<void> }) {
+function Row({ r, orderId, edit, busy, run }: { r: MarkBoardRow; orderId: number; edit: boolean; busy: boolean; run: <T,>(p: Promise<{ success: boolean; error?: string; data?: T }>, ok: string | ((d: T | undefined) => string)) => Promise<void> }) {
   const [blank, setBlank] = useState('');
   const f = r.firstOff;
   return (
@@ -128,13 +128,17 @@ function Row({ r, orderId, edit, busy, run }: { r: MarkBoardRow; orderId: number
               first-off OK: blank {f.verifiedBlankMm} mm ({f.sampleBy}, {f.sampleAt ? new Date(f.sampleAt).toLocaleDateString('en-IN') : ''})
             </span>
           ) : (
-            <span className="text-amber-700">first-off sample pending – batch locked (1 piece planned)</span>
+            <span className="text-amber-700">first-off sample pending – batch locked (1 piece planned; HO approves the sample blank length)</span>
           ))}
         {f.needsForming && edit && (
           <span className="ml-2 inline-flex items-center gap-1">
             <input className="h-7 w-20 rounded border px-1" placeholder="blank mm" inputMode="numeric" value={blank} onChange={(e) => setBlank(e.target.value)} />
-            <button className="rounded bg-blue-600 px-2 py-0.5 text-white disabled:opacity-50" disabled={busy || !blank} onClick={() => run(recordFirstOffAction(orderId, r.markNo, Number(blank), ''), `${r.markNo}: verified blank length ${blank} mm – batch unlocked.`)}>
-              {f.verifiedBlankMm ? 'Re-verify' : 'Verify sample'}
+            <button className="rounded bg-blue-600 px-2 py-0.5 text-white disabled:opacity-50" disabled={busy || !blank} onClick={() =>
+                run(recordFirstOffAction(orderId, r.markNo, Number(blank), ''), (d: { pendingRequestId: number | null } | undefined) =>
+                  d?.pendingRequestId ? `${r.markNo}: sample blank ${blank} mm sent to HO for approval (request ${d.pendingRequestId}) – batch stays locked until approved.` : `${r.markNo}: blank length ${blank} mm approved – batch unlocked.`,
+                )
+              }>
+              {f.verifiedBlankMm ? 'Re-verify' : 'Enter sample blank'}
             </button>
           </span>
         )}

@@ -3,6 +3,11 @@
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
 
+### First-off sample: HO approves the blank length before the batch (08-12-2026, Puja, Lanarsy)
+- Part & approved drawings: for a forming item (bent / large-radius clamp) the factory enters the actual blank length of the one sample piece; it goes to Approvals as "First-off sample: blank length for the batch" (FIRST_OFF_BLANK) and the batch stays locked until HO (Admin) approves. On approval the length is the verified blank = the cut length on the production card. Admin entering it applies at once. Logged in edit_logs.
+- Handover for Minmoy: docs/handover-minmoy-2026-12-08.md (pending items).
+- Code: src/lib/approvalRequests.ts, src/modules/approvalRequests/server.ts, recordFirstOff / applyFirstOffBlank in src/modules/drawingmap/server/approvedRefs.ts, PartDrawingsPage. Test: tests/firstOffBlank.test.ts.
+
 ### Part drawing stage instructions: "Feature data missing – sheet needed" (08-12-2026, Puja, Lanarsy)
 - Part drawings: the Process stages table gives each stage its instruction (holes Ø × count @ positions + gauge, notches, bends with angle / position and the first-off sample, welds, threading at G.M. Dalui, marking, galvanising). When the approved sheet is not on file (approved by letter only, or missing), a stage without captured geometry now says in red "Feature data missing – sheet needed (approved drawing <no> not on file) – no dimension assumed", and so does the part view; before it read "As per route / approved drawing". New part-model flag ctx.parent.sheet (sheet on file).
 - Lanarsy order 2: 19 of the 20 approved drawings have no sheet (only EPC-PD-2023-HT-015); none are in the mailbox (letter 2333 mail = 33 kV GTPs).

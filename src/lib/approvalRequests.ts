@@ -1,7 +1,7 @@
 // Production approval requests (Puja 28-11-2026, Satya's Production role): the approvals that stay with
 // Admin; Production can only request them. Pure: types, labels and payload validation.
 
-export const REQUEST_TYPES = ['LOT_DECISION', 'NOT_TO_BE_CUT', 'REPLAN', 'SECTION_SUBSTITUTION', 'ORDER_CANCEL', 'QTY_CUT', 'PLAN_SETTINGS', 'MACHINE_CAPACITY', 'INSTRUMENT_ADD', 'INSTRUMENT_CALIBRATION', 'INSTRUMENT_SPEC', 'STOCK_REASSIGN', 'STOCK_ALLOCATION', 'STOCK_SCRAP', 'STOCK_ASSIGN', 'ORDER_CLOSE', 'ENTRY_MAPPING', 'INDENT_CHECK', 'PLAN_EXTRA_ORDERS', 'ENTRY_DELETE'] as const;
+export const REQUEST_TYPES = ['LOT_DECISION', 'NOT_TO_BE_CUT', 'REPLAN', 'SECTION_SUBSTITUTION', 'ORDER_CANCEL', 'QTY_CUT', 'PLAN_SETTINGS', 'MACHINE_CAPACITY', 'INSTRUMENT_ADD', 'INSTRUMENT_CALIBRATION', 'INSTRUMENT_SPEC', 'STOCK_REASSIGN', 'STOCK_ALLOCATION', 'STOCK_SCRAP', 'STOCK_ASSIGN', 'ORDER_CLOSE', 'ENTRY_MAPPING', 'INDENT_CHECK', 'PLAN_EXTRA_ORDERS', 'ENTRY_DELETE', 'FIRST_OFF_BLANK'] as const;
 export type RequestType = (typeof REQUEST_TYPES)[number];
 
 export const REQUEST_LABELS: Record<RequestType, string> = {
@@ -34,6 +34,8 @@ export const REQUEST_LABELS: Record<RequestType, string> = {
   PLAN_EXTRA_ORDERS: 'Plan other orders from received material',
   // Puja 07-12-2026: a stores / production entry is deleted only with Admin's approval (soft delete, stock reversed).
   ENTRY_DELETE: 'Delete a stores / production entry',
+  // Lanarsy 08-12-2026: bent / large-radius clamps – Satya's sample blank length is the cut length only after HO approves.
+  FIRST_OFF_BLANK: 'First-off sample: blank length for the batch',
 };
 
 export const REQUEST_STATUS = ['PENDING', 'APPROVED', 'REJECTED', 'WITHDRAWN', 'FAILED'] as const;
@@ -113,6 +115,9 @@ export function payloadProblem(type: RequestType, p: P, orderId: number | null):
       if (!/^\d{4}-\d{2}-\d{2}$/.test(txt(p.planDate))) return 'The plan date is missing.';
       if (!Array.isArray(p.items) || !p.items.length) return 'No piece to approve.';
       return null;
+    case 'FIRST_OFF_BLANK':
+      if (!txt(p.markNo) || !posInt(p.blankMm)) return 'The mark and the sample blank length are missing.';
+      return null;
     case 'ENTRY_DELETE':
       if (!['STORE_STOCK', 'RM_LOT', 'PROD_ENTRY'].includes(txt(p.kind)) || !posInt(p.refId)) return 'The entry to delete is missing.';
       return null;
@@ -165,6 +170,8 @@ export function requestSummary(type: RequestType, p: P): string {
       const pos = [...new Set(items.map((i) => txt(i.poNumber)))];
       return `Plan ${txt(p.planDate)}: ${items.reduce((a, i) => a + (Number(i.pcs) || 0), 0)} pcs / ${txt(p.kg)} kg of ${pos.slice(0, 3).join(', ')}${pos.length > 3 ? ' …' : ''} from received material (${txt(p.bars)} bar(s))`.slice(0, 300);
     }
+    case 'FIRST_OFF_BLANK':
+      return `${txt(p.markNo)}: first-off sample blank ${txt(p.blankMm)} mm (BOM ${txt(p.bomLengthMm) || '–'} mm) by ${txt(p.sampleBy) || 'factory'} – approve = cut length for the batch`.slice(0, 300);
     case 'ENTRY_DELETE':
       return `Delete #${txt(p.refId)} – ${txt(p.details)} · ${txt(p.uses) || 'not used anywhere (checked at request)'}`.slice(0, 300);
   }

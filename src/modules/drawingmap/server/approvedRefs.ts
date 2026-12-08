@@ -110,19 +110,54 @@ export async function setNeedsForming(orderId: number, markNo: string, on: boole
  * First-off sample: Satya made one sample, formed it and measured the blank length. The batch of the
  * mark unlocks and the verified blank length becomes its cut length in the cutting (daily) plan.
  */
-export async function recordFirstOff(orderId: number, markNo: string, blankMm: unknown, remarks: unknown, user: AuthUser) {
+/**
+ * First-off sample of a forming item (bent / large-radius clamp). Lanarsy 08-12-2026: the factory enters the actual
+ * blank length of the one sample; HO approves it before the batch is cut (approval request FIRST_OFF_BLANK – the batch
+ * stays locked meanwhile). An Admin (HO) entering it applies it at once. The approved length = the cut length on the
+ * production card (planCutLength).
+ */
+export async function recordFirstOff(orderId: number, markNo: string, blankMm: unknown, remarks: unknown, user: AuthUser): Promise<{ id: number | null; cutLengthMm: number | null; pendingRequestId: number | null }> {
   const mm = Number(blankMm);
-  if (!Number.isInteger(mm) || mm < 10 || mm > 20000) throw new UserError('Enter the verified blank length in whole mm.');
+  if (!Number.isInteger(mm) || mm < 10 || mm > 20000) throw new UserError('Enter the sample blank length in whole mm.');
   const p = await bomPieceOf(orderId, markNo);
   const mark = p.markNo!.trim();
   const note = String(remarks ?? '').trim().slice(0, 500) || null;
+  if (isAdminRole(user.role)) {
+    const r = await saveVerifiedBlank(orderId, mark, mm, p.lengthMm, user.name, note, user);
+    return { ...r, pendingRequestId: null };
+  }
+  const { createApprovalRequest } = await import('@/modules/approvalRequests/server');
+  const req = (await createApprovalRequest(
+    {
+      type: 'FIRST_OFF_BLANK',
+      orderId,
+      reason: `First-off sample of ${mark}: actual blank ${mm} mm (BOM cut length ${p.lengthMm ?? '–'} mm)${note ? ` – ${note}` : ''}. Approve = cut length for the batch.`,
+      payload: { markNo: mark, blankMm: mm, bomLengthMm: p.lengthMm, sampleBy: user.name, sampleAt: new Date().toISOString(), remarks: note },
+    },
+    user,
+  )) as { id?: number } | null;
+  return { id: null, cutLengthMm: null, pendingRequestId: req?.id ?? null };
+}
+
+async function saveVerifiedBlank(orderId: number, mark: string, mm: number, bomLengthMm: number | null, sampleBy: string, note: string | null, user: AuthUser) {
   return prisma.$transaction(async (tx) => {
     const old = await tx.markFirstOff.findUnique({ where: { orderId_markNo: { orderId, markNo: mark } } });
-    const data = { verifiedBlankMm: mm, bomLengthMm: p.lengthMm, sampleBy: user.name, sampleAt: new Date(), remarks: note, updatedBy: user.name, updatedAt: new Date() };
+    const data = { verifiedBlankMm: mm, bomLengthMm, sampleBy, sampleAt: new Date(), remarks: note, updatedBy: user.name, updatedAt: new Date() };
     const row = await tx.markFirstOff.upsert({ where: { orderId_markNo: { orderId, markNo: mark } }, create: { orderId, markNo: mark, needsForming: true, ...data }, update: { needsForming: true, ...data } });
-    await audit(tx, user, 'mark_first_off', row.id, 'verified_blank_mm', old?.verifiedBlankMm ?? null, { mm, bomLengthMm: p.lengthMm, remarks: note });
+    await audit(tx, user, 'mark_first_off', row.id, 'verified_blank_mm', old?.verifiedBlankMm ?? null, { mm, bomLengthMm, sampleBy, approvedBy: user.name, remarks: note });
     return { id: row.id, cutLengthMm: mm };
   });
+}
+
+/** HO approved the FIRST_OFF_BLANK request: the sample blank becomes the verified blank (= batch cut length). */
+export async function applyFirstOffBlank(orderId: number, p: Record<string, unknown>, remark: string, admin: AuthUser): Promise<string> {
+  const mark = String(p.markNo ?? '').trim();
+  const mm = Number(p.blankMm);
+  if (!mark || !Number.isInteger(mm) || mm <= 0) throw new UserError('The mark / blank length of the request is missing.');
+  const piece = await bomPieceOf(orderId, mark);
+  const note = [String(p.remarks ?? '').trim(), remark ? `HO: ${remark}` : ''].filter(Boolean).join(' · ').slice(0, 500) || null;
+  await saveVerifiedBlank(orderId, piece.markNo!.trim(), mm, piece.lengthMm, String(p.sampleBy ?? admin.name), note, admin);
+  return `${mark}: blank ${mm} mm approved – it is the cut length for the batch now.`;
 }
 
 // ---------------------------------------------------------------- production / drawing screen
