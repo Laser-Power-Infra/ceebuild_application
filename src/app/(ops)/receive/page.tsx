@@ -43,6 +43,7 @@ import { CardEntryTable } from '@/modules/factory/ui/CardEntryTable';
 import { LineItemTable } from '@/modules/factory/ui/LineItemTable';
 import { PriorityBadge } from '@/modules/production/ui/MarkPriorityBadge';
 import { entryPeopleLists } from '@/modules/production/server/entryPeople';
+import { entriesByLine } from '@/modules/production/server/lineEntries';
 import { ApprovedDrawingCell } from '@/modules/drawingmap/ui/ApprovedDrawingCell';
 
 export const metadata = { title: 'Factory entry · Ceebuild' };
@@ -89,6 +90,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   const sCards = home === 'production' ? await stageCards(stage.ops).catch(() => ({ cards: [], machines: [] })) : { cards: [], machines: [] };
   // Done-by names for the inline entry: fabrication contractors (party master) and active users.
   const entryPeople = home === 'production' ? await entryPeopleLists().catch(() => ({ contractors: [], employees: [] })) : { contractors: [], employees: [] };
+  const lineEntries = home === 'production' ? await entriesByLine([...stageLines.map((l) => l.cardLineId), ...sCards.cards.flatMap((c) => c.lineItems.map((l) => l.id))], [...new Set<string>(stage.ops)]).catch(() => ({})) : {};
   const waitingCut = home === 'production' ? await cutWaiting(stage.ops).catch(() => []) : [];
   const aq = home === 'indent' ? await approvalQueue().catch(() => ({ lines: [], orders: 0 })) : { lines: [], orders: 0 };
   const stageLog = home === 'production' ? await productionEntryLog(stage.ops.length ? stage.ops : null).catch(() => []) : [];
@@ -406,6 +408,12 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                         <option value="FAIL">{tr(lang, 'Not OK (NCR to Puja)', 'ठीक नहीं (NCR)')}</option>
                       </select>
                     </label>
+                    <label className="text-sm">{tr(lang, 'Rejected pcs (optional)', 'रिजेक्ट पीस (वैकल्पिक)')}
+                      <input name="rejectedPcs" type="number" min={0} className={`${field} w-full`} />
+                    </label>
+                    <label className="text-sm">{tr(lang, 'Reason for rejected pcs', 'रिजेक्ट का कारण')}
+                      <input name="rejectReason" className={`${field} w-full`} />
+                    </label>
                     <button className={btn}>{tr(lang, 'Save entry', 'एंट्री सेव करें')}</button>
                     <p className="small muted" style={{ margin: 0 }}>{tr(lang, 'Not more than the pieces ready at this stage; the app books it to the order and part.', 'तैयार पीस से ज़्यादा नहीं।')}</p>
                   </form>
@@ -420,9 +428,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
               {/* Puja 09-12-2026: inline "+ Entry" under every card row (one save for all marks of the card). */}
               {/* Puja 09-12-2026: cutting stays bar-wise; after cutting every stage works on order · mark line items. */}
               {stage.key === 'cut' ? (
-                <CardEntryTable cards={sCards.cards} machines={sCards.machines} stageKey={stage.key} stageLabel={tr(lang, stage.en, stage.hi)} canEntry={canEntry} canEdit={!!edit} contractors={entryPeople.contractors} employees={entryPeople.employees} />
+                <CardEntryTable cards={sCards.cards} machines={sCards.machines} stageKey={stage.key} stageLabel={tr(lang, stage.en, stage.hi)} canEntry={canEntry} canEdit={!!edit} contractors={entryPeople.contractors} employees={entryPeople.employees} entries={lineEntries} />
               ) : (
-                <LineItemTable lines={stageLines} machines={sCards.machines} stageKey={stage.key} stageLabel={tr(lang, stage.en, stage.hi)} canEntry={canEntry} contractors={entryPeople.contractors} employees={entryPeople.employees} />
+                <LineItemTable lines={stageLines} machines={sCards.machines} stageKey={stage.key} stageLabel={tr(lang, stage.en, stage.hi)} canEntry={canEntry} contractors={entryPeople.contractors} employees={entryPeople.employees} entries={lineEntries} />
               )}
               {sCards.machines.length > 0 && (
                 <p className="small" style={{ margin: '6px 0 0' }}>{tr(lang, 'Job card per machine (print):', 'मशीन जॉब कार्ड (प्रिंट):')} {sCards.machines.map((m) => <Link key={m.id} className="lnk" style={{ marginRight: 10 }} href={`/machine-card?m=${m.id}`} target="_blank">{m.code}</Link>)}</p>

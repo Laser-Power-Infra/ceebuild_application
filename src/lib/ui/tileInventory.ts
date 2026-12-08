@@ -110,7 +110,9 @@ export const TILE_INVENTORY: TileEntry[] = [
   ...T('/factory/scrap', 'Scrap', 'src/app/(ops)/factory/scrap/page.tsx', [
     ['Scrap ready (yard)', '/drill/scrap-yard', 'list', 'entries (+) less sales (−) = yard kg'],
     ['Booked', '/drill/scrap-booked', 'list'],
-    ['Auto from cuts', '/drill/scrap-auto', 'list'],
+    ['Auto from entries', '/drill/scrap-auto', 'list'],
+    ['Scrap % of input', '#scrap-totals', 'filter', 'ratio – opens its parts: totals by stage / section / order / machine / date with input kg'],
+    ['Size missing', '#scrap-entries', 'filter', 'count of entries whose hole / notch size or thickness is not on the drawing – Size missing chip in the list'],
     ['Sold', '/drill/scrap-sold', 'list'],
     ["Voice note to Rakhi ma'am", '#scrap-voice', 'filter', 'status, not a count – opens the voice-note log'],
   ]),

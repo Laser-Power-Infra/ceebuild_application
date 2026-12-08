@@ -15,6 +15,7 @@ import { listTickets } from '@/modules/factory/server/maintenance';
 import { listLabInstruments } from '@/modules/factory/server/lab';
 import { assetTiles } from '@/lib/factory/assetTiles';
 import { yardBalance } from '@/lib/stores/scrap';
+import { scrapSourceLabel } from '@/lib/production/stageScrap';
 import { istToday } from '@/modules/cockpit/server/cockpit';
 
 // Drill-down lists of the Factory / Quality / Sales / Assets tiles (Puja 06-12-2026 tile rule). Each list is built by
@@ -403,17 +404,17 @@ type ScrapKey = 'yard' | 'booked' | 'auto' | 'sold';
 
 async function scrapList(key: ScrapKey): Promise<DrillList> {
   const [entries, sales] = await Promise.all([
-    prisma.scrapEntry.findMany({ where: { deletedAt: null, ...(key === 'auto' ? { source: 'CUT_AUTO' } : {}) }, orderBy: [{ entryDate: 'desc' }, { id: 'desc' }], select: { id: true, entryDate: true, source: true, sectionKey: true, sectionLabel: true, ref: true, kg: true } }),
+    prisma.scrapEntry.findMany({ where: { deletedAt: null, ...(key === 'auto' ? { source: { in: ['CUT_AUTO', 'STAGE_AUTO'] } } : {}) }, orderBy: [{ entryDate: 'desc' }, { id: 'desc' }], select: { id: true, entryDate: true, source: true, sectionKey: true, sectionLabel: true, ref: true, kg: true } }),
     key === 'yard' || key === 'sold' ? prisma.scrapSale.findMany({ where: { deletedAt: null }, orderBy: { saleDate: 'desc' }, select: { id: true, saleDate: true, buyer: true, challanNo: true, kg: true } }) : Promise.resolve([]),
   ]);
-  const eRows: DrillRow[] = key === 'sold' ? [] : entries.map((e) => ({ href: '/factory/scrap#scrap-entries', cells: { d: ymd(e.entryDate), what: e.source === 'CUT_AUTO' ? 'Auto from cuts' : 'Manual', sec: e.sectionLabel ?? e.sectionKey, ref: e.ref, kg: Number(e.kg) }, value: Number(e.kg) }));
+  const eRows: DrillRow[] = key === 'sold' ? [] : entries.map((e) => ({ href: '/factory/scrap#scrap-entries', cells: { d: ymd(e.entryDate), what: scrapSourceLabel(e.source), sec: e.sectionLabel ?? e.sectionKey, ref: e.ref, kg: Number(e.kg) }, value: Number(e.kg) }));
   const sRows: DrillRow[] = sales.map((s) => ({ href: '/factory/scrap#scrap-sales', cells: { d: ymd(s.saleDate), what: `Sale – ${s.buyer}`, sec: null, ref: s.challanNo, kg: key === 'yard' ? -Number(s.kg) : Number(s.kg) }, value: key === 'yard' ? -Number(s.kg) : Number(s.kg) }));
   const booked = entries.reduce((t, e) => t + Number(e.kg), 0);
   const sold = sales.reduce((t, s) => t + Number(s.kg), 0);
   const meta: Record<ScrapKey, { tile: string; filter: string; whyZero: string; basis: string }> = {
     yard: { tile: 'Scrap ready (yard)', filter: 'booked scrap less sold', whyZero: 'all booked scrap is sold (or nothing is booked).', basis: 'Scrap entries (+ kg) less scrap sales (− kg); never below 0.' },
-    booked: { tile: 'Booked', filter: 'all scrap entries', whyZero: 'no scrap is booked yet (book it from the cuts or add a manual entry).', basis: 'Scrap entries (auto from cuts + manual).' },
-    auto: { tile: 'Auto from cuts', filter: 'end pieces below the minimum usable offcut', whyZero: 'no scrap was booked from the cuts yet.', basis: 'Scrap entries with source Auto from cuts.' },
+    booked: { tile: 'Booked', filter: 'all scrap entries', whyZero: 'no scrap is booked yet (it is booked from the stage entries).', basis: 'Scrap entries (auto from stage entries and cuts + Admin corrections).' },
+    auto: { tile: 'Auto from entries', filter: 'scrap booked from the stage entries (cutting, holing, notching, rejected pcs) and the cards', whyZero: 'no scrap was booked from the entries yet.', basis: 'Scrap entries with source Auto from stage entry or Auto from cuts (card).' },
     sold: { tile: 'Sold', filter: 'scrap sales', whyZero: 'no scrap sale is entered.', basis: 'Scrap sales (kg).' },
   };
   return {

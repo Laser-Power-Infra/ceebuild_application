@@ -1,0 +1,35 @@
+import { prisma } from '@/lib/prisma';
+
+/** One saved entry shown directly under its order · mark line on Stage entry (Puja 09-12-2026). */
+export type LineEntry = { id: number; date: string; shift: string | null; qty: number; machine: string; by: string | null; enteredBy: string | null };
+
+/** Key of a card line at a stage: `${cardLineId}|${operation}`. */
+export const lineKey = (cardLineId: number, operation: string) => `${cardLineId}|${operation}`;
+
+/**
+ * Entries already saved on the given card lines at the given operations, newest first, grouped per line. Deleted entries
+ * (qty set to 0 by the delete path) are left out.
+ */
+export async function entriesByLine(cardLineIds: number[], operations: string[]): Promise<Record<string, LineEntry[]>> {
+  const ids = [...new Set(cardLineIds.filter((n) => Number.isFinite(n) && n > 0))];
+  if (!ids.length || !operations.length) return {};
+  const rows = await prisma.cardEntry.findMany({
+    where: { cardLineId: { in: ids }, operation: { in: operations }, qtyMade: { gt: 0 } },
+    select: { id: true, cardLineId: true, operation: true, entryDate: true, enteredAt: true, shift: true, qtyMade: true, machineCode: true, operatorName: true, enteredBy: true },
+    orderBy: [{ entryDate: 'desc' }, { id: 'desc' }],
+  });
+  const out: Record<string, LineEntry[]> = {};
+  for (const r of rows) {
+    const k = lineKey(r.cardLineId!, r.operation);
+    (out[k] ??= []).push({
+      id: r.id,
+      date: (r.entryDate ?? r.enteredAt).toISOString().slice(0, 10).split('-').reverse().join('-'),
+      shift: r.shift,
+      qty: r.qtyMade,
+      machine: r.machineCode,
+      by: r.operatorName,
+      enteredBy: r.enteredBy,
+    });
+  }
+  return out;
+}

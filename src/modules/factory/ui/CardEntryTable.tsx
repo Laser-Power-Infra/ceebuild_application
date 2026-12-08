@@ -2,6 +2,8 @@ import Link from 'next/link';
 import type { StageCardRow } from '@/modules/production/server/dailyPlan';
 import { saveCardEntryForm, setCardMachineForm } from '@/app/actions/stores';
 import { PriorityBadge } from '@/modules/production/ui/MarkPriorityBadge';
+import type { LineEntry } from '@/modules/production/server/lineEntries';
+import { LineEntryList } from './LineEntryList';
 
 /**
  * "Cards for this stage" with an inline "+ Entry" per card row (Puja 09-12-2026): the panel opens directly under the row
@@ -18,8 +20,10 @@ export function CardEntryTable({
   canEdit,
   contractors,
   employees,
+  entries,
 }: {
   cards: StageCardRow[];
+  entries: Record<string, LineEntry[]>;
   machines: { id: number; code: string; operation: string }[];
   stageKey: string;
   stageLabel: string;
@@ -59,6 +63,9 @@ export function CardEntryTable({
                 <td style={cell}>{`${c.section} × ${c.barLengthMm} × ${c.bars}`}</td>
                 <td style={cell} className="small">
                   {c.lines}
+                  {c.lineItems.map((l) => (
+                    <LineEntryList key={l.id} entries={entries[`${l.id}|${c.operation}`]} label={`${l.markNo}${l.balance <= 0 ? ' ✓ done' : ''}`} />
+                  ))}
                 </td>
                 <td style={cell}>{c.plannedPcs}</td>
                 <td style={cell}>{c.madePcs}</td>
@@ -111,7 +118,7 @@ export function CardEntryTable({
                         <table style={{ width: '100%', fontSize: 13 }}>
                           <thead>
                             <tr>
-                              {['Order · mark', 'Cut length', 'Planned', 'Made', 'Balance', 'Pcs done', 'Sample length (mm)'].map((h) => (
+                              {['Order · mark', 'Cut length', 'Planned', 'Made', 'Balance', 'Pcs done', 'Rejected pcs', 'Sample length (mm)'].map((h) => (
                                 <th key={h} style={{ textAlign: 'left' }}>
                                   {h}
                                 </th>
@@ -133,6 +140,9 @@ export function CardEntryTable({
                                 </td>
                                 <td>
                                   <input name={`qty_${l.id}`} type="number" min={0} max={l.balance} inputMode="numeric" style={{ ...box, width: 90 }} />
+                                </td>
+                                <td>
+                                  <input name={`rej_${l.id}`} type="number" min={0} inputMode="numeric" style={{ ...box, width: 70 }} />
                                 </td>
                                 <td>
                                   <input name={`sample_${l.id}`} type="number" min={1} step="1" placeholder={String(l.cutLengthMm)} style={{ ...box, width: 110 }} />
@@ -225,12 +235,7 @@ export function CardEntryTable({
                             <input name="sampleOther" placeholder="hole 18.1, pitch 60 …" style={{ ...box, width: 180 }} />
                           </label>
                           <label className="small">
-                            Rejected pcs
-                            <br />
-                            <input name="rejectedPcs" type="number" min={0} style={{ ...box, width: 80 }} />
-                          </label>
-                          <label className="small">
-                            Reason
+                            Reason for rejected pcs
                             <br />
                             <input name="rejectReason" style={{ ...box, width: 160 }} />
                           </label>
@@ -242,7 +247,7 @@ export function CardEntryTable({
                           <button className="btn">Save entry</button>
                         </div>
                         <p className="small muted" style={{ margin: 0 }}>
-                          Each mark is booked to its order · mark (pcs ≤ balance on the card and ≤ pieces ready from the previous stage). Measure one sampled piece per mark; Not OK raises an NCR to Puja.
+                          Each mark is booked to its order · mark (pcs ≤ balance on the card and ≤ pieces ready from the previous stage). Measure one sampled piece per mark; Not OK raises an NCR to Puja. Scrap is booked from the entry by itself: cutting = bars in − pieces out (offcuts of the minimum usable length go back to stock), holing / notching from the drawing sizes, rejected pcs × piece weight with the reason; the bars used are split over the order · marks by pcs × length.
                         </p>
                       </form>
                     </details>

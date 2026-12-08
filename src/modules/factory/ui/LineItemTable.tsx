@@ -1,12 +1,15 @@
 import type { EntryLine } from '@/modules/production/dailyPlanTypes';
 import { saveCardEntryForm } from '@/app/actions/stores';
+import type { LineEntry } from '@/modules/production/server/lineEntries';
+import { LineEntryList } from './LineEntryList';
 
 /**
  * Later stages (holing / punching, notching, bending, welding, marking …) after cutting (Puja 09-12-2026): the unit of
  * work is the order · mark LINE ITEM, not the bar card. Each line shows the pieces available here (done at the previous
  * stage of that mark's route, less made here), done here, balance, machine and the source bar card (traceability), with
  * its own inline "+ Entry". A mark whose route skips this stage never appears here; pieces flow on as soon as they are
- * done; a line with balance 0 moves to "Completed". Saved through the same entry path (order · mark).
+ * done. Every saved entry is listed right under its own line; a finished line stays in its place marked "Done"
+ * (Puja 09-12-2026: not moved to a separate Completed list). Saved through the same entry path (order · mark).
  */
 export function LineItemTable({
   lines,
@@ -16,8 +19,10 @@ export function LineItemTable({
   canEntry,
   contractors,
   employees,
+  entries,
 }: {
   lines: EntryLine[];
+  entries: Record<string, LineEntry[]>;
   machines: { id: number; code: string; operation: string }[];
   stageKey: string;
   stageLabel: string;
@@ -29,14 +34,15 @@ export function LineItemTable({
   const today = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
   const cell = { padding: '6px 8px', borderTop: '1px solid #e5e7eb', verticalAlign: 'top' } as const;
   const box = { border: '1px solid #cbd5e1', borderRadius: 6, padding: '3px 6px', fontSize: 13 } as const;
-  const active = lines.filter((l) => l.balance > 0).sort((a, b) => b.ready - a.ready);
+  const active = lines.filter((l) => l.balance > 0);
   const done = lines.filter((l) => l.balance <= 0);
+  const shown = [...active.sort((a, b) => b.ready - a.ready), ...done];
   const waiting = active.reduce((t, l) => t + l.ready, 0);
   const head = ['Order · mark', 'Section × length', 'Available here', 'Done here', 'Balance', 'Machine', 'Source bar card', 'Entry'];
   return (
     <div>
       <p className="small" style={{ margin: '0 0 6px' }}>
-        <b>{active.length}</b> line item(s) · <b>{waiting}</b> pcs waiting at {stageLabel}
+        <b>{active.length}</b> line item(s) open · <b>{waiting}</b> pcs waiting at {stageLabel}{done.length ? ` · ${done.length} done` : ''}
       </p>
       <div className="tw">
         <table>
@@ -48,20 +54,23 @@ export function LineItemTable({
             </tr>
           </thead>
           <tbody>
-            {!active.length && (
+            {!shown.length && (
               <tr>
                 <td colSpan={head.length} className="muted" style={{ textAlign: 'center', padding: 18 }}>
                   No line item at this stage – pieces arrive here when the previous stage of their route is entered.
                 </td>
               </tr>
             )}
-            {active.map((l) => {
+            {shown.map((l) => {
               const opMachines = machines.filter((m) => m.operation === l.operation);
-              const can = canEntry && l.ready > 0;
+              const can = canEntry && l.ready > 0 && l.balance > 0;
+              const finished = l.balance <= 0;
+              const ents = entries[`${l.cardLineId}|${l.operation}`];
               return [
-                <tr key={`r${l.cardLineId}-${l.operation}`}>
+                <tr key={`r${l.cardLineId}-${l.operation}`} style={finished ? { background: '#f0fdf4' } : undefined}>
                   <td style={cell}>
                     {l.poNumber} · <b>{l.partCode ? `${l.partCode} ` : ''}{l.markNo}</b>
+                    <LineEntryList entries={ents} />
                   </td>
                   <td style={cell}>
                     {l.sectionLabel} × {l.cutLengthMm}
@@ -76,7 +85,7 @@ export function LineItemTable({
                   <td style={cell} className="small muted">
                     {l.cardNo}
                   </td>
-                  <td style={cell}>{can ? <span className="small muted">▼ below</span> : <span className="small muted">waiting</span>}</td>
+                  <td style={cell}>{finished ? <b style={{ color: '#15803d' }}>Done ✓</b> : can ? <span className="small muted">▼ below</span> : <span className="small muted">waiting</span>}</td>
                 </tr>,
                 can ? (
                   <tr key={`e${l.cardLineId}-${l.operation}`}>
@@ -204,20 +213,6 @@ export function LineItemTable({
           </tbody>
         </table>
       </div>
-      {done.length > 0 && (
-        <details style={{ marginTop: 8 }}>
-          <summary className="small" style={{ cursor: 'pointer' }}>
-            Completed at this stage · {done.length} line item(s) (moved on to the next stage of their route)
-          </summary>
-          <ul className="small muted" style={{ margin: '6px 0 0 18px' }}>
-            {done.map((l) => (
-              <li key={`d${l.cardLineId}-${l.operation}`}>
-                {l.poNumber} · {l.markNo} · {l.sectionLabel} × {l.cutLengthMm} · {l.made} pcs · {l.cardNo}
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
     </div>
   );
 }
