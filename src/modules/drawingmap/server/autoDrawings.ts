@@ -28,7 +28,7 @@ import { stageInfoFor, withStageInfo } from '@/modules/production/server/markRou
 const MAX_PAGES = 400;
 
 /** Production part drawings for every BOM line of the order that has none; one PDF, stored in S3, linked per mark. */
-export async function generateMissingPartDrawings(orderId: number, user: AuthUser | null) {
+export async function generateMissingPartDrawings(orderId: number, user: AuthUser | null, opts: { marks?: string[] } = {}) {
   if (!s3Configured) throw new UserError('File storage (S3) is not configured on the server.');
   const order = await prisma.order.findUnique({
     where: { id: orderId },
@@ -36,7 +36,10 @@ export async function generateMissingPartDrawings(orderId: number, user: AuthUse
   });
   if (!order) throw new UserError('Order not found.');
   const m = await loadMapping(orderId);
-  let todo = m.rows.filter((r) => !r.production && r.section);
+  // opts.marks (Puja 09-12-2026, OZ26826-003 M1 / M2): those marks get their own part drawing even when an
+  // assembly-level production sheet already lists them.
+  const only = opts.marks?.length ? new Set(opts.marks.map((x) => norm(x))) : null;
+  let todo = only ? m.rows.filter((r) => r.section && only.has(norm(r.markNo))) : m.rows.filter((r) => !r.production && r.section);
   if (!todo.length) return { orderId, generated: 0, fileId: null as number | null, note: 'Every BOM line already has a production drawing.' };
   // Puja 01-12-2026 (message 8): with item-wise assembly drawings, part drawings are made only after the
   // client has approved the line's assembly drawing (AD-<prefix>); lines on a disclaimer hold wait too.
