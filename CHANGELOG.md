@@ -2799,3 +2799,5 @@ Migration `20261203220000_purchase_vendor_inspector` (additive): `vendor_rating_
 - RM receipt auto-mapping per size lot, bar reservation, Not-to-be-cut, Start production + job cards; inspection call process with factory raise and auto-send; QAP per order; PO cost progress and net profit; Production role; order cancellation; costing review C1–C6.
 
 - 07-12-2026 (Minmoy): BOM check – an Admin can approve a hard-fail check by hand ("Approve anyway (manual override)"); remarks required, saved as "MANUAL OVERRIDE (hard fail): ..." in the decision and edit log.
+
+- 08-12-2026 (Minmoy): BOM check – no mail to Puja for a hard-fail check (approve by hand / correct on the page). Order documents kept only on Drive (Mail Documents mapping) now show in the order repository with their Drive link.

@@ -149,7 +149,11 @@ export async function runBomCheck(docketId: number, o: RunOptions): Promise<RunS
   });
 
   let mail: string | null = null;
-  if (outcome.status === 'PENDING_PUJA') {
+  // Minmoy 08-12-2026: no mail for a HARD-fail check (the BOM must be corrected / approved by hand on the page).
+  if (outcome.status === 'PENDING_PUJA' && outcome.hardFail) {
+    mail = 'OFF_HARD_FAIL';
+    await prisma.bomCheckRun.update({ where: { id: run.id }, data: { mailStatus: 'NOT_NEEDED', mailError: 'Hard fail – mail off' } });
+  } else if (outcome.status === 'PENDING_PUJA') {
     const m = await mailPuja(run.id).catch((e: Error) => ({ status: 'FAILED', error: e.message }));
     mail = m.status;
     await prisma.bomCheckRun.update({ where: { id: run.id }, data: { mailStatus: m.status, mailError: 'error' in m ? (m.error ?? null) : null } });

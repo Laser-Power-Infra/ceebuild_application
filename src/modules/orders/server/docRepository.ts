@@ -43,6 +43,25 @@ const COLLECTORS: Record<string, Collector> = {
         href: fileHref(orderId, 'od', d.id),
       };
     }),
+  // Mail documents mapped by Puja's "Mail Documents" sheet (Minmoy 08-12-2026): kept on Drive only (no app copy),
+  // so the row has drive_url and no s3_key – listed with the Drive link.
+  'Mail documents (Drive)': async (orderId) =>
+    (
+      await prisma.$queryRaw<{ id: number; kind: string; file_name: string; drive_url: string; created_at: Date }[]>`
+        SELECT id, kind, file_name, drive_url, created_at FROM order_documents WHERE order_id = ${orderId} AND s3_key IS NULL AND drive_url IS NOT NULL ORDER BY id`
+    ).map((d) => ({
+      src: 'odd',
+      id: d.id,
+      folder: folderForOrderDocKind(d.kind),
+      path: ['Mail documents (Drive)'],
+      title: d.file_name,
+      fileName: d.file_name,
+      date: ymd(d.created_at),
+      rev: null,
+      status: null,
+      href: d.drive_url,
+      external: true,
+    })),
   'Our offers sent': async (orderId, docketId) =>
     (await prisma.offerSend.findMany({ where: { docketId, s3Key: { not: null } }, orderBy: { id: 'asc' } })).map((o) => ({
       src: 'off',
