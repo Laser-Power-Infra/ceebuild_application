@@ -102,8 +102,26 @@ export async function loadOfferData(docketId: number) {
           offer: { same: true, rate: Math.round((total / setsShown) * 100) / 100, value: Math.round(Math.round((total / setsShown) * 100) * setsShown) / 100, working: null, mismatch: null },
         });
       };
-      extra('nb', 'Nuts & Bolts (separate item)', c.nbSellTotal.toNumber());
-      extra('bo', 'Bought-out items', c.boSellTotal.toNumber());
+      // Minmoy 08-12-2026 (CEE-000542: one enquiry line, the offer showed two): nuts & bolts and bought-out items of a
+      // line quoted per set go INTO that line's rate (rate + their cost per set, same total). Only a line in another
+      // unit (kg / MT …), with a manual price or a unit mismatch keeps them as separate lines.
+      const main = items[items.length - 1];
+      const perSet = main?.id === item.id && !manual[item.id] && !!main.offer && main.offer.rate !== null && main.offer.value !== null && !main.offer.mismatch && sQty !== null && Math.abs(sQty - setsShown) < 1e-9;
+      const parts: [string, string, number][] = [
+        ['nb', 'Nuts & Bolts (separate item)', c.nbSellTotal.toNumber()],
+        ['bo', 'Bought-out items', c.boSellTotal.toNumber()],
+      ];
+      if (perSet && main.offer) {
+        let rate = main.offer.rate!;
+        const add: string[] = [];
+        for (const [, label, total] of parts) {
+          if (!(total > 0)) continue;
+          const r = Math.round((total / setsShown) * 100) / 100;
+          rate = Math.round((rate + r) * 100) / 100;
+          add.push(`${label.replace(' (separate item)', '').toLowerCase()} Rs ${r.toLocaleString('en-IN')}/set`);
+        }
+        if (add.length) main.offer = { ...main.offer, rate, value: Math.round(rate * sQty! * 100) / 100, working: `${main.offer.working ? `${main.offer.working} + ` : ''}${add.join(' + ')} = Rs ${rate.toLocaleString('en-IN')}/set` };
+      } else for (const [key, label, total] of parts) extra(key, label, total);
     }
   }
   // Welding content (Puja 06-12-2026): Assumptions clause + variation per extra weld-m when the costing carries welding.
