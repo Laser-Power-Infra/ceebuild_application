@@ -39,6 +39,8 @@ import { FOUND_STAGES } from '@/lib/stores/foundStock';
 import { cleanInHandSort, SORT_LABEL, sortInHand } from '@/lib/orders/inHand';
 import { ENTRY_STAGES, pickStage } from '@/lib/factory/stageEntry';
 import { StagePicker } from '@/modules/factory/ui/StagePicker';
+import { CardEntryTable } from '@/modules/factory/ui/CardEntryTable';
+import { entryPeopleLists } from '@/modules/production/server/entryPeople';
 import { ApprovedDrawingCell } from '@/modules/drawingmap/ui/ApprovedDrawingCell';
 
 export const metadata = { title: 'Factory entry · Ceebuild' };
@@ -83,6 +85,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   const stageLines = home === 'production' ? await entryLines({ operations: stage.ops }).catch(() => []) : [];
   const rLog = home === 'purchase' && sp.tab === 'history' ? await (await import('@/modules/stores/server/inward')).receiptLog().catch(() => []) : [];
   const sCards = home === 'production' ? await stageCards(stage.ops).catch(() => ({ cards: [], machines: [] })) : { cards: [], machines: [] };
+  // Done-by names for the inline entry: fabrication contractors (party master) and active users.
+  const entryPeople = home === 'production' ? await entryPeopleLists().catch(() => ({ contractors: [], employees: [] })) : { contractors: [], employees: [] };
   const waitingCut = home === 'production' ? await cutWaiting(stage.ops).catch(() => []) : [];
   const aq = home === 'indent' ? await approvalQueue().catch(() => ({ lines: [], orders: 0 })) : { lines: [], orders: 0 };
   const stageLog = home === 'production' ? await productionEntryLog(stage.ops.length ? stage.ops : null).catch(() => []) : [];
@@ -411,34 +415,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
           )}
           {stage.ops.length > 0 && (
             <Card title={`${tr(lang, 'Cards for this stage', 'इस स्टेज के कार्ड')} · ${sCards.cards.length}${sCards.cards.some((c) => !c.machineId) ? ` · ${sCards.cards.filter((c) => !c.machineId).length} ${tr(lang, 'without a machine', 'बिना मशीन')}` : ''}`} icon="card">
-              <Tbl
-                head={[tr(lang, 'Card', 'कार्ड'), tr(lang, 'Status', 'स्थिति'), tr(lang, 'Section × bar', 'सेक्शन × बार'), tr(lang, 'Orders · marks', 'ऑर्डर · मार्क'), tr(lang, 'Planned', 'प्लान'), tr(lang, 'Made', 'बना'), tr(lang, 'Machine', 'मशीन'), '']}
-                rows={sCards.cards.map((c) => [
-                  <span key="c"><b>{c.cardNo}</b><div className="small muted">{c.planNo} · {c.cardDate.split('-').reverse().join('-')}</div></span>,
-                  c.planStatus === 'RELEASED' ? <Chip key="s" s="green">{tr(lang, 'Released', 'जारी')}</Chip> : c.validated ? <Chip key="s" s="amber">{tr(lang, 'Validated – not released', 'वैलिडेट – जारी नहीं')}</Chip> : '',
-                  `${c.section} × ${c.barLengthMm} × ${c.bars}`,
-                  <span key="l" className="small">{c.lines}</span>,
-                  c.plannedPcs,
-                  c.madePcs,
-                  c.machineId ? (
-                    <span key="m"><b>{c.machineCode}</b> <Link className="lnk small" href={`/machine-card?m=${c.machineId}`} target="_blank">{tr(lang, 'job card', 'जॉब कार्ड')}</Link></span>
-                  ) : edit ? (
-                    <form key="m" action={setCardMachineForm} className="flex gap-1">
-                      <input type="hidden" name="_back" value={`/receive?home=production&stage=${stage.key}`} />
-                      <input type="hidden" name="opId" value={c.opId} />
-                      <select name="machineId" required defaultValue="" className={field}>
-                        <option value="" disabled>{tr(lang, 'No machine – pick', 'मशीन चुनें')}</option>
-                        {sCards.machines.filter((m) => m.operation === c.operation).map((m) => <option key={m.id} value={m.id}>{m.code}</option>)}
-                      </select>
-                      <button className={btn}>{tr(lang, 'Set', 'सेट')}</button>
-                    </form>
-                  ) : (
-                    <span key="m" style={{ color: 'var(--bad)', fontWeight: 700 }}>{tr(lang, 'No machine', 'मशीन नहीं')}</span>
-                  ),
-                  <Link key="p" className="lnk small" href={`/api/production/cards/pdf?card=${c.cardId}`} target="_blank">{tr(lang, 'Print / QR', 'प्रिंट / QR')}</Link>,
-                ])}
-                empty={tr(lang, 'No card for this stage. Cards come from the Daily plan (Generate cards), are validated by Satya and released.', 'इस स्टेज का कोई कार्ड नहीं।')}
-              />
+              {/* Puja 09-12-2026: inline "+ Entry" under every card row (one save for all marks of the card). */}
+              <CardEntryTable cards={sCards.cards} machines={sCards.machines} stageKey={stage.key} stageLabel={tr(lang, stage.en, stage.hi)} canEntry={canEntry} canEdit={!!edit} contractors={entryPeople.contractors} employees={entryPeople.employees} />
               {sCards.machines.length > 0 && (
                 <p className="small" style={{ margin: '6px 0 0' }}>{tr(lang, 'Job card per machine (print):', 'मशीन जॉब कार्ड (प्रिंट):')} {sCards.machines.map((m) => <Link key={m.id} className="lnk" style={{ marginRight: 10 }} href={`/machine-card?m=${m.id}`} target="_blank">{m.code}</Link>)}</p>
               )}

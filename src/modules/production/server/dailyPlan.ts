@@ -1967,6 +1967,8 @@ export interface StageCardRow {
   plannedPcs: number;
   madePcs: number;
   lines: string;
+  /** Order · mark lines of the card with planned / made / balance at this operation (inline "+ Entry", Puja 09-12-2026). */
+  lineItems: { id: number; poNumber: string; markNo: string; cutLengthMm: number; planned: number; made: number; balance: number }[];
 }
 
 /** Cards that carry an operation of this stage (user 05-12-2026: cards shown on every stage, with their machine). */
@@ -1975,13 +1977,14 @@ export async function stageCards(operations: string[]): Promise<{ cards: StageCa
   const [ops, machines] = await Promise.all([
     prisma.cardOperation.findMany({
       where: { operation: { in: operations }, card: { status: { not: 'CLOSED' }, plan: { status: { in: ['DRAFT', 'RELEASED'] } } } },
-      include: { card: { include: { plan: { select: { planNo: true, status: true } }, lines: { select: { id: true, poNumber: true, markNo: true, plannedPcs: true } } } } },
+      include: { card: { include: { plan: { select: { planNo: true, status: true } }, lines: { select: { id: true, poNumber: true, markNo: true, plannedPcs: true, cutLengthMm: true } } } } },
       orderBy: [{ card: { cardDate: 'desc' } }, { cardNo: 'asc' }],
       take: 200,
     }),
     prisma.machine.findMany({ where: { active: true, operation: { in: operations } }, select: { id: true, code: true, operation: true }, orderBy: { code: 'asc' } }),
   ]);
   const made = await madeBy(prisma, ops.flatMap((o) => o.card.lines.map((l) => l.id)));
+  const made2 = (lineId: number, op: string) => made.get(`${lineId}|${op}`)?.made ?? 0;
   return {
     machines,
     cards: ops.map((o) => ({
@@ -2001,6 +2004,10 @@ export async function stageCards(operations: string[]): Promise<{ cards: StageCa
       plannedPcs: o.plannedPcs,
       madePcs: o.card.lines.reduce((t, l) => t + (made.get(`${l.id}|${o.operation}`)?.made ?? 0), 0),
       lines: o.card.lines.map((l) => `${l.poNumber} ${l.markNo} ×${l.plannedPcs}`).join(' · '),
+      lineItems: o.card.lines.map((l) => {
+        const made = made2(l.id, o.operation);
+        return { id: l.id, poNumber: l.poNumber, markNo: l.markNo, cutLengthMm: l.cutLengthMm, planned: l.plannedPcs, made, balance: Math.max(0, l.plannedPcs - made) };
+      }),
     })),
   };
 }

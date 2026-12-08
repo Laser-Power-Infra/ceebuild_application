@@ -96,8 +96,8 @@ export async function editReceiptLotForm(fd: FormData) {
   });
 }
 /** Factory entry stage tab: pcs done today on one card line + stage (production_entries through saveEntry). */
-export async function saveStageEntryForm(fd: FormData) {
-  await run(fd, rolesWith('production.edit'), async (u, i) => {
+/** One stage entry on a card line with its sample check (shared by the stage form and the inline "+ Entry"). */
+async function stageLineEntry(u: Parameters<Parameters<typeof run>[2]>[0], i: Record<string, unknown>): Promise<string> {
     // User 04-12-2026: a sample check is mandatory with every stage entry – the sampled piece's measured LENGTH (never
     // auto-filled) against the cut length (Costing Master BOM_CHECK LEN_TOL_MM) + OK / Not OK; the piece weight is
     // calculated from the actual kg/m weighed at incoming (05-12). Not OK or out of tolerance raises an NCR to Puja.
@@ -132,6 +132,56 @@ export async function saveStageEntryForm(fd: FormData) {
       return `Saved ${i.qty} pcs. ${sc.text} – NCR raised to Puja.`;
     }
     return `Saved ${i.qty} pcs. ${sc.text}`;
+}
+
+export async function saveStageEntryForm(fd: FormData) {
+  await run(fd, rolesWith('production.edit'), (u, i) => stageLineEntry(u, i));
+}
+
+/**
+ * Inline "+ Entry" on a card row of Stage entry (Puja 09-12-2026): one save for every order · mark line of the card –
+ * pcs per mark (each ≤ its balance on the card), machine, date / shift, done by (in-house / employee / contractor),
+ * measured sample length per mark + OK / Not OK (Not OK = NCR to Puja), rejected pcs + reason, remarks. Each mark is
+ * booked through the same entry path as the stage form (order · mark, never "to be mapped").
+ */
+export async function saveCardEntryForm(fd: FormData) {
+  await run(fd, rolesWith('production.edit'), async (u, i) => {
+    const lineIds = String(i.lineIds ?? '').split(',').map(Number).filter((x) => Number.isSafeInteger(x) && x > 0);
+    const rows = lineIds.map((id) => ({ id, qty: Number(String(i[`qty_${id}`] ?? '').trim() || 0), sample: i[`sample_${id}`], balance: Number(i[`bal_${id}`] ?? 0) })).filter((r) => r.qty > 0);
+    if (!rows.length) throw new UserError('Enter the pieces done for at least one mark.');
+    for (const r of rows) {
+      if (!Number.isInteger(r.qty) || r.qty < 0) throw new UserError('Pieces must be whole numbers.');
+      if (r.qty > r.balance) throw new UserError(`Line ${r.id}: ${r.qty} pcs is more than the balance ${r.balance} on the card.`);
+    }
+    const doneBy = String(i.doneBy ?? 'INHOUSE');
+    if (doneBy === 'CONTRACTOR' && !(Number(i.contractorPartyId) > 0)) throw new UserError('Choose the contractor.');
+    const rejected = Number(i.rejectedPcs || 0);
+    if (rejected > 0 && !String(i.rejectReason ?? '').trim()) throw new UserError('Give the reason for the rejected pieces.');
+    const extra = [
+      i.barsUsed ? `bars used ${String(i.barsUsed).slice(0, 10)}` : '',
+      rejected > 0 ? `rejected ${rejected} pcs – ${String(i.rejectReason).trim().slice(0, 200)}` : '',
+      doneBy === 'EMPLOYEE' ? 'done by employee' : '',
+      String(i.remarks ?? '').trim().slice(0, 300),
+    ].filter(Boolean).join(' · ');
+    const out: string[] = [];
+    for (const r of rows) {
+      const msg = await stageLineEntry(u, {
+        cardLineId: r.id,
+        machineId: i.machineId,
+        operation: i.operation,
+        qty: r.qty,
+        sampleLengthMm: r.sample,
+        sampleResult: i.sampleResult,
+        sampleOther: [String(i.sampleOther ?? ''), extra].filter(Boolean).join(' · '),
+        date: i.date,
+        shift: i.shift,
+        operatorName: i.operatorName,
+        labourBy: doneBy === 'CONTRACTOR' ? 'CONTRACTOR' : 'INHOUSE',
+        contractorPartyId: doneBy === 'CONTRACTOR' ? i.contractorPartyId : null,
+      });
+      out.push(msg);
+    }
+    return `${rows.length} mark(s): ${out.join(' | ')}`.slice(0, 900);
   });
 }
 // ---------------------------------------------------------------- physical stock (factory, user 04-12-2026)
