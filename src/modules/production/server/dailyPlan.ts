@@ -32,6 +32,8 @@ import { checkOther, checkSplit, parseEntryHeader, sourceFromBar, validationGate
 import { MANUAL_LABEL } from '@/lib/planning/dailyEntry';
 import { CUT_STAGES, entryUrl, markStages, orderRoute, parseRouteEdit, plannedRoute, PRIORITY_LABEL, readyQty, stageLabel, STAGE_ORDER, stockMissing } from '@/lib/planning/prodStages';
 import { orderPriorities, priorityRows, type OrderPriority } from './priority';
+import { sectionMachineMap } from './sectionMachines';
+import { mappedMachine } from '@/lib/factory/machineTypeBoard';
 import { markGates } from '@/modules/drawingValidation/server/service';
 import { stockMissingRows, type SmLot } from './stockMissing';
 import { USABLE_DECISIONS } from '@/modules/rm/columns';
@@ -441,6 +443,8 @@ export interface CardCtx {
   warnings: string[];
   cardIds: number[];
   orderIds: Set<number>;
+  /** Section -> machine per machine type (Orders on machines); the default machine of a card operation when set. */
+  sectionMachines?: Map<string, number>;
 }
 
 /** Card writer of a draft plan: removes its cards, then cards are numbered PC-YYMMDD-NNN. */
@@ -455,7 +459,8 @@ export async function cardContext(tx: Tx, plan: { id: number; planNo: string; pl
   const date = day(plan.planDate);
   const prefix = `PC-${date.slice(2, 4)}${date.slice(5, 7)}${date.slice(8, 10)}-`;
   const n = await tx.planCard.count({ where: { cardNo: { startsWith: prefix } } });
-  return { tx, plan, user, prio, overrides, machines, date, n, machineLoad: new Map(), infoCache: new Map(), regRoutes: new Map(), outsideCache: new Map(), taken: new Map(), warnings: [], cardIds: [], orderIds: new Set() };
+  const sectionMachines = await sectionMachineMap(tx);
+  return { tx, plan, user, prio, overrides, machines, sectionMachines, date, n, machineLoad: new Map(), infoCache: new Map(), regRoutes: new Map(), outsideCache: new Map(), taken: new Map(), warnings: [], cardIds: [], orderIds: new Set() };
 }
 
 /**
@@ -560,8 +565,10 @@ export async function writeCard(ctx: CardCtx, pl: { id: number; sectionKey: stri
   for (const [k, op] of ops.entries()) {
     // User 05-12-2026: every card operation gets a machine – the machine of that stage with the fewest pieces
     // already planned on it in this plan (first in the master when equal).
+    // Backlog 3.3: the machine mapped to the section for this stage (Orders on machines) comes first.
     const cands = ctx.machines.filter((m) => m.operation === op);
-    const mch = cands.length ? cands.reduce((best, m) => ((ctx.machineLoad.get(m.id) ?? 0) < (ctx.machineLoad.get(best.id) ?? 0) ? m : best), cands[0]) : defaultMachine(op, ctx.machines);
+    const mapped = ctx.sectionMachines ? mappedMachine(pl.sectionKey, op, ctx.sectionMachines, ctx.machines) : null;
+    const mch = mapped ? mapped : cands.length ? cands.reduce((best, m) => ((ctx.machineLoad.get(m.id) ?? 0) < (ctx.machineLoad.get(best.id) ?? 0) ? m : best), cands[0]) : defaultMachine(op, ctx.machines);
     if (mch) ctx.machineLoad.set(mch.id, (ctx.machineLoad.get(mch.id) ?? 0) + opTotals.get(op)!.pcs);
     if (!mch) ctx.warnings.push(`${card.cardNo}: no working machine for ${OPERATION_LABELS[op]} – choose one before release.`);
     await tx.cardOperation.create({ data: { cardId: card.id, cardNo: card.cardNo, operation: op, machineId: mch?.id ?? null, machineCode: mch?.code ?? null, sequence: k + 1, plannedPcs: opTotals.get(op)!.pcs, plannedKg: opTotals.get(op)!.kg } });

@@ -58,6 +58,8 @@ export interface MachineDayPlan extends MachineDayResult {
   /** Machines left out: not working, or no capacity anywhere. */
   skipped: { code: string; name: string; reason: string }[];
   draftBoms: string[];
+  /** Sections with open work and the stages (machine types) they still need (Orders on machines: section -> machine). */
+  openSections: { sectionKey: string; ops: Operation[]; pcs: number }[];
 }
 
 export async function machineDayPlan(): Promise<MachineDayPlan> {
@@ -82,7 +84,7 @@ export async function machineDayPlan(): Promise<MachineDayPlan> {
     return u?.status === 'CORRECT';
   });
   const ids = live.map((o) => o.id);
-  const empty: MachineDayPlan = { today, stageLagDays, days, machines: [], noCapacity: [], noWeight: [], totals: { items: 0, openKg: 0 }, skipped: [], draftBoms };
+  const empty: MachineDayPlan = { today, stageLagDays, days, machines: [], noCapacity: [], noWeight: [], totals: { items: 0, openKg: 0 }, skipped: [], draftBoms, openSections: [] };
   const machineRows = await prisma.machine.findMany({ where: { active: true }, orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }] });
   if (!ids.length) return empty;
 
@@ -127,6 +129,7 @@ export async function machineDayPlan(): Promise<MachineDayPlan> {
   }
 
   const items: DayItem[] = [];
+  const secBy = new Map<string, { sectionKey: string; ops: Set<Operation>; pcs: number }>();
   const liveBy = new Map(live.map((o) => [o.id, o]));
   for (const [k, m] of marks) {
     const o = liveBy.get(m.orderId)!;
@@ -156,6 +159,13 @@ export async function machineDayPlan(): Promise<MachineDayPlan> {
       return { op, pending, ready: i === 0 ? pending : Math.max(0, Math.min(pending, prevDone - done)), perPiece: perPiece(op) };
     });
     if (!stages.some((x) => x.pending > 0)) continue;
+    if (m.sectionKey?.trim()) {
+      const sk = upper(m.sectionKey);
+      const sec = secBy.get(sk) ?? { sectionKey: sk, ops: new Set<Operation>(), pcs: 0 };
+      for (const x of stages) if (x.pending > 0) sec.ops.add(x.op);
+      sec.pcs += Math.max(...stages.map((x) => x.pending));
+      secBy.set(sk, sec);
+    }
     const state = o.state ?? o.docket?.deliveryState ?? o.docket?.state ?? null;
     items.push({
       orderId: o.id,
@@ -207,5 +217,6 @@ export async function machineDayPlan(): Promise<MachineDayPlan> {
   machines.push(...virtualBy.values());
 
   const res = machineDays({ days, machines, items, stageLagDays });
-  return { ...res, today, stageLagDays, skipped, draftBoms };
+  const openSections = [...secBy.values()].map((x) => ({ sectionKey: x.sectionKey, ops: [...x.ops], pcs: x.pcs })).sort((a, b) => a.sectionKey.localeCompare(b.sectionKey));
+  return { ...res, today, stageLagDays, skipped, draftBoms, openSections };
 }
