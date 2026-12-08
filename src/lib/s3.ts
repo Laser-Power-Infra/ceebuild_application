@@ -1,6 +1,7 @@
 import 'server-only';
 import { S3Client, PutObjectCommand, GetObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
 import { driveConfigured, driveGet, drivePut } from '@/lib/driveStore';
+import { fileDbConfigured, fileDbGet, fileDbPut } from '@/lib/fileDb';
 
 // The app's file store. Credentials come from the environment only (no fallback secrets).
 //
@@ -8,13 +9,18 @@ import { driveConfigured, driveGet, drivePut } from '@/lib/driveStore';
 // FILE_STORE=drive (with GOOGLE_DRIVE_SA_KEY + DRIVE_ROOT_FOLDER_ID) sends every upload to Drive; a read looks in Drive
 // first and, while the old S3 files are being moved (job `drive-move`), falls back to S3. After the move S3_* can be
 // removed from the environment and the app runs on Drive alone. Without FILE_STORE=drive the S3 store is used as before.
+//
+// Minmoy 08-12-2026: Neon instead of MinIO. With FILE_DB_URL set every upload goes to Neon (table app_files) and a
+// read looks in Neon first; MinIO (S3_*) is only read for old files until the job `neon-move` has copied them all,
+// then S3_* is removed from the server environment and MinIO is not used at all. A missing file = null (404), not 500.
 
 const env = process.env;
 export const S3_BUCKET = env.S3_BUCKET || 'ceebuild-docket';
 const s3Ready = !!(env.S3_ACCESS_KEY && env.S3_SECRET_KEY);
-export const useDrive = env.FILE_STORE === 'drive' && driveConfigured;
-/** True when uploads can be stored (Drive or S3). Name kept: 64 callers check it. */
-export const s3Configured = useDrive || s3Ready;
+export const useNeon = fileDbConfigured;
+export const useDrive = !useNeon && env.FILE_STORE === 'drive' && driveConfigured;
+/** True when uploads can be stored (Neon, Drive or S3). Name kept: 64 callers check it. */
+export const s3Configured = useNeon || useDrive || s3Ready;
 
 const client = s3Ready
   ? new S3Client({
@@ -38,6 +44,10 @@ export async function archiveFile(prefix: string, fileName: string, body: Buffer
 
 /** Uploads under an exact key. Throws when no store is configured. */
 export async function putObject(key: string, body: Buffer, contentType: string): Promise<void> {
+  if (useNeon) {
+    await fileDbPut(key, body, contentType);
+    return;
+  }
   if (useDrive) {
     await drivePut(key, body, contentType);
     return;
@@ -48,13 +58,22 @@ export async function putObject(key: string, body: Buffer, contentType: string):
 
 async function s3Get(key: string): Promise<{ body: Uint8Array; contentType: string } | null> {
   if (!client) return null;
-  const res = await client.send(new GetObjectCommand({ Bucket: S3_BUCKET, Key: key }));
-  if (!res.Body) return null;
+  const res = await client.send(new GetObjectCommand({ Bucket: S3_BUCKET, Key: key })).catch((e: { name?: string; $metadata?: { httpStatusCode?: number } }) => {
+    if (e?.name === 'NoSuchKey' || e?.name === 'NotFound' || e?.$metadata?.httpStatusCode === 404) return null;
+    throw e;
+  });
+  if (!res?.Body) return null;
   return { body: await res.Body.transformToByteArray(), contentType: res.ContentType || 'application/octet-stream' };
 }
 
-/** Reads a file; returns null when it has no body. Drive first, then S3 for files not moved yet. */
+/** Reads a file; null when it is not stored. Neon (or Drive) first, then S3 for files not moved yet. */
 export async function getObject(key: string): Promise<{ body: Uint8Array; contentType: string } | null> {
+  if (useNeon) {
+    const f = await fileDbGet(key);
+    if (f) return f;
+    if (client) return s3Get(key).catch(() => null);
+    return null;
+  }
   if (useDrive) {
     const d = await driveGet(key);
     if (d) return d;
