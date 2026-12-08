@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### RM inward – Aanchal showed "No open PO lines" (08-12-2026, Puja)
+- Factory > RM inward: lines routed to a supplier by its short name ("Aanchal" from the supplier routing setting) now show under the vendor master name ("Aanchal Ispat Limited"); the name is matched by party key, one name the start of the other, never a guess (same for the "issue the indent first" check on Purchase entry).
+- When a vendor still has nothing to receive, the page says why in plain words, each with a Fix button: indent still Draft (Fix – issue indent), lines already received in full (See receipts), same sections with no supplier / PO no. yet (Fix – record Tally PO), nothing ordered at all (Fix – purchase entry, open market).
+- Code: vendorNameMatches in src/lib/stores/inward.ts; vendorLineOr / keepVendorLine / inwardEmptyReason in src/modules/stores/server/inward.ts; WhyEmpty in src/app/(ops)/factory/rm-inward/page.tsx. Test: RM inward, vendor Aanchal Ispat Limited, Show open POs.
 
 ### First-off sample: HO approves the blank length before the batch (08-12-2026, Puja, Lanarsy)
 - Part & approved drawings: for a forming item (bent / large-radius clamp) the factory enters the actual blank length of the one sample piece; it goes to Approvals as "First-off sample: blank length for the batch" (FIRST_OFF_BLANK) and the batch stays locked until HO (Admin) approves. On approval the length is the verified blank = the cut length on the production card. Admin entering it applies at once. Logged in edit_logs.
