@@ -13,6 +13,8 @@ import { CUT_STAGES, orderRoute, plannedRoute } from '@/lib/planning/prodStages'
 import { getPlanSettings } from '@/modules/settings/server';
 import { execSettings, istToday, openOrders } from '@/modules/orderExec/server/common';
 import { orderPriorities } from './priority';
+import { markPriorityMap } from './markPriority';
+import { markPriorityAt } from '@/lib/planning/markPriority';
 
 // Machine plan – next 5 days (Puja 06-12-2026, point 8 + "plan machine-wise first, daily capacity assessment for 5
 // days"). Assessment only: nothing is saved, production cards still come from the daily plan.
@@ -89,7 +91,7 @@ export async function machineDayPlan(): Promise<MachineDayPlan> {
   if (!ids.length) return empty;
 
   const orderOf = new Map(live.map((o) => [upBy.get(o.id)!.id, o]));
-  const [pieces, made, cardRoutes, overrides, regRoutes, routings, prio] = await Promise.all([
+  const [pieces, made, cardRoutes, overrides, regRoutes, routings, prio, markPrio] = await Promise.all([
     prisma.bomPiece.findMany({
       where: { uploadId: { in: live.map((o) => upBy.get(o.id)!.id) }, lengthMm: { gt: 0 } },
       select: { uploadId: true, markNo: true, sectionKey: true, lengthMm: true, totalQty: true, kgPerM: true, unitWtKg: true, raw: true },
@@ -102,6 +104,8 @@ export async function machineDayPlan(): Promise<MachineDayPlan> {
     prisma.registerLine.findMany({ where: { orderId: { in: ids }, duplicateOfId: null }, select: { orderId: true, markNo: true, route: true } }).catch(() => []),
     prisma.pieceRouting.findMany({ where: { orderId: { in: ids } } }).catch(() => []),
     orderPriorities(ids),
+    // Mark priority per stage (backlog 3.9): P1 marks take the machines first.
+    markPriorityMap(ids),
   ]);
   const madeBy = new Map<string, number>();
   for (const m of made) madeBy.set(`${m.orderId}|${m.mark}|${m.op}`, (madeBy.get(`${m.orderId}|${m.mark}|${m.op}`) ?? 0) + m.pieces);
@@ -156,7 +160,7 @@ export async function machineDayPlan(): Promise<MachineDayPlan> {
       const done = Math.min(m.qty, doneAt(op));
       const prevDone = i === 0 ? m.qty : Math.min(m.qty, doneAt(route[i - 1]));
       const pending = Math.max(0, m.qty - done);
-      return { op, pending, ready: i === 0 ? pending : Math.max(0, Math.min(pending, prevDone - done)), perPiece: perPiece(op) };
+      return { op, pending, ready: i === 0 ? pending : Math.max(0, Math.min(pending, prevDone - done)), perPiece: perPiece(op), markPriority: markPriorityAt(markPrio, o.id, m.markNo, op) };
     });
     if (!stages.some((x) => x.pending > 0)) continue;
     if (m.sectionKey?.trim()) {
@@ -173,6 +177,7 @@ export async function machineDayPlan(): Promise<MachineDayPlan> {
       client: clientLabel({ client: o.client || o.docket?.partyName, state, project: o.project, endClient: o.endClient, scheme: o.scheme, poDate: o.poDate }) || null,
       markNo: m.markNo,
       priority: prio.get(o.id)?.rank ?? 2,
+      markPriority: markPriorityAt(markPrio, o.id, m.markNo),
       due: o.deliveryDue ? o.deliveryDue.toISOString().slice(0, 10) : null,
       unitKg: m.qty > 0 && m.kg > 0 ? m.kg / m.qty : null,
       stages,

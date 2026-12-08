@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import type { StageCardRow } from '@/modules/production/server/dailyPlan';
 import { saveCardEntryForm, setCardMachineForm } from '@/app/actions/stores';
+import { PriorityBadge } from '@/modules/production/ui/MarkPriorityBadge';
 
 /**
  * "Cards for this stage" with an inline "+ Entry" per card row (Puja 09-12-2026): the panel opens directly under the row
@@ -49,7 +50,7 @@ export function CardEntryTable({
             return [
               <tr key={`r${c.opId}`}>
                 <td style={cell}>
-                  <b>{c.cardNo}</b>
+                  <PriorityBadge p={c.markPriority} /> <b>{c.cardNo}</b>
                   <div className="small muted">
                     {c.planNo} · {c.cardDate.split('-').reverse().join('-')}
                   </div>
@@ -121,7 +122,7 @@ export function CardEntryTable({
                             {open.map((l) => (
                               <tr key={l.id}>
                                 <td>
-                                  {l.poNumber} · <b>{l.markNo}</b>
+                                  <PriorityBadge p={l.markPriority} /> {l.poNumber} · <b>{l.markNo}</b>
                                 </td>
                                 <td>{l.cutLengthMm}</td>
                                 <td>{l.planned}</td>

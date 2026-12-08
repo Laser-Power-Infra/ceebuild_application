@@ -41,6 +41,7 @@ import { ENTRY_STAGES, pickStage } from '@/lib/factory/stageEntry';
 import { StagePicker } from '@/modules/factory/ui/StagePicker';
 import { CardEntryTable } from '@/modules/factory/ui/CardEntryTable';
 import { LineItemTable } from '@/modules/factory/ui/LineItemTable';
+import { PriorityBadge } from '@/modules/production/ui/MarkPriorityBadge';
 import { entryPeopleLists } from '@/modules/production/server/entryPeople';
 import { ApprovedDrawingCell } from '@/modules/drawingmap/ui/ApprovedDrawingCell';
 
@@ -384,7 +385,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                         <option value="" disabled>{tr(lang, 'Pick the line', 'लाइन चुनें')}</option>
                         {stageLines.filter((l) => l.ready > 0).map((l) => (
                           <option key={`${l.cardLineId}-${l.operation}`} value={`${l.cardLineId}|${l.machineId ?? ''}|${l.operation}`}>
-                            {l.poNumber} · {l.partCode ? `${l.partCode} ` : ''}{l.markNo} · {l.sectionLabel} × {l.cutLengthMm} · {tr(lang, 'ready', 'तैयार')} {l.ready} ({l.cardNo})
+                            {l.markPriority ? `[P${l.markPriority}] ` : ''}{l.poNumber} · {l.partCode ? `${l.partCode} ` : ''}{l.markNo} · {l.sectionLabel} × {l.cutLengthMm} · {tr(lang, 'ready', 'तैयार')} {l.ready} ({l.cardNo})
                           </option>
                         ))}
                       </select>
@@ -465,7 +466,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
               rows={stageLines.map((l) => [
                 l.poNumber,
                 <span key="m">
-                  {l.partCode ? <b>{l.partCode}</b> : null} {l.partNo ?? ''} {l.markNo}
+                  <PriorityBadge p={l.markPriority} /> {l.partCode ? <b>{l.partCode}</b> : null} {l.partNo ?? ''} {l.markNo}
                   <div className="small muted">{l.cardNo}</div>
                   {/* Puja 07-12-2026: part drawing + approved drawing link on every line at every stage. */}
                   <div className="small">

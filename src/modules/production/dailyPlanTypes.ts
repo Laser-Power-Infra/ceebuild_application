@@ -208,6 +208,8 @@ export interface EntryLine {
   /** Pieces ready for this stage (previous stage done less made here). */
   ready: number;
   priority: string | null;
+  /** Mark priority at this stage (mark_stage_priority, 1 = highest), null = none – "P1" badge, listed first. */
+  markPriority: number | null;
   /** Card operation id + its job allocation (pre-fills "Production done by"). */
   cardOpId: number;
   job: JobAllocation | null;

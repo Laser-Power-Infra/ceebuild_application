@@ -34,6 +34,8 @@ import { CUT_STAGES, entryUrl, markStages, orderRoute, parseRouteEdit, plannedRo
 import { orderPriorities, priorityRows, type OrderPriority } from './priority';
 import { sectionMachineMap } from './sectionMachines';
 import { mappedMachine } from '@/lib/factory/machineTypeBoard';
+import { markPriorityMap } from './markPriority';
+import { compareMarkPriority, markPriorityAt, sortByMarkPriority } from '@/lib/planning/markPriority';
 import { markGates } from '@/modules/drawingValidation/server/service';
 import { stockMissingRows, type SmLot } from './stockMissing';
 import { USABLE_DECISIONS } from '@/modules/rm/columns';
@@ -115,6 +117,8 @@ export async function openDemand(db: Db, sectionKey: string | null, barLengthMm:
     barLengthMm && sectionKey ? db.rmStoreStock.findMany({ where: { active: true, sectionKey, lengthMm: barLengthMm, reservedIndentNo: { not: null } }, select: { reservedIndentNo: true } }) : Promise.resolve([]),
     db.sectionMaster.findMany({ where: { sectionKey: { in: [...new Set(pieces.map((p) => p.sectionKey!))] } }, select: { sectionKey: true, kgPerM: true } }),
   ]);
+  // Mark priority at cutting (backlog 3.9): P1 marks (e.g. offered in an inspection call) are planned first.
+  const markPrio = await markPriorityMap(ids, db);
   const cutLeft = new Map(cut.map((c) => [`${c.orderId}|${c.mark}`, c.pieces]));
   const cutTotal = new Map(cutLeft);
   // First-off sample gate (forming items): one sample until the verified blank length is entered.
@@ -165,6 +169,7 @@ export async function openDemand(db: Db, sectionKey: string | null, barLengthMm:
       reservedRank: rank.get(`${o.id}|${mark}|${p.lengthMm}`) ?? (stockOrders.has(o.id) ? 0 : 2),
       // Production priority of the order (Admin, else due date + forecast slip): 1 High, 2 Normal, 3 Low.
       priority: prio?.get(o.id)?.rank ?? null,
+      markPriority: markPriorityAt(markPrio, o.id, p.markNo, 'CUTTING'),
       deliveryDue: o.deliveryDue ? day(o.deliveryDue) : null,
       planDate: planBy.get(o.id) ?? day(o.createdAt),
       partCode: codes.get(refId(o.id, p.markNo, p.lengthMm))?.code ?? null,
@@ -959,6 +964,8 @@ export async function entryLines(q: { machineId?: number | null; cardNo?: string
     return r ? { drawingNo: r.drawingNo, revision: r.revision, ref: approvalRefText(r), href: r.href, state: r.state } : { drawingNo: l.approvedDrawingNo, revision: null, ref: null, href: null, state: 'MISSING' };
   };
   const today = istToday();
+  // Mark priority at this stage (backlog 3.9): P1 lines first, with a "P1" badge.
+  const markPrio = await markPriorityMap([...new Set(lines.map((x) => x.l.orderId))]);
   const out: EntryLine[] = [];
   for (const { o, l } of lines) {
     const route = (l.processRoute as { op: string; label: string }[]) ?? [];
@@ -998,13 +1005,14 @@ export async function entryLines(q: { machineId?: number | null; cardNo?: string
       machineCode: o.machineCode,
       ready: readyQty({ planned: l.plannedPcs, made: mine, isFirst: idx === 0, prevMade, outsideCleared: l.outsideProcess && idx > 0 ? (oi?.cleared ?? 0) : null }),
       priority: l.priority,
+      markPriority: markPriorityAt(markPrio, l.orderId, l.markNo, o.operation),
       cardOpId: o.id,
       job: jobs?.get(o.id) ?? null,
     });
   }
   const pr = (p: string | null) => (p === 'HIGH' ? 1 : p === 'LOW' ? 3 : 2);
-  // Ready work first (in order priority), then waiting lines; a card / QR view keeps the stage order.
-  if (!cardNo && !q.cardLineId) return out.sort((a, b) => Number(b.ready > 0) - Number(a.ready > 0) || pr(a.priority) - pr(b.priority));
+  // Ready work first (mark priority P1 first, then order priority), then waiting lines; a card / QR view keeps the stage order.
+  if (!cardNo && !q.cardLineId) return out.sort((a, b) => Number(b.ready > 0) - Number(a.ready > 0) || compareMarkPriority(a.markPriority, b.markPriority) || pr(a.priority) - pr(b.priority));
   return out;
 }
 
@@ -1975,7 +1983,9 @@ export interface StageCardRow {
   madePcs: number;
   lines: string;
   /** Order · mark lines of the card with planned / made / balance at this operation (inline "+ Entry", Puja 09-12-2026). */
-  lineItems: { id: number; poNumber: string; markNo: string; cutLengthMm: number; planned: number; made: number; balance: number }[];
+  lineItems: { id: number; poNumber: string; markNo: string; cutLengthMm: number; planned: number; made: number; balance: number; markPriority: number | null }[];
+  /** Highest mark priority of the card's open lines at this stage (null = none): cards with P1 marks come first. */
+  markPriority: number | null;
 }
 
 /** Cards that carry an operation of this stage (user 05-12-2026: cards shown on every stage, with their machine). */
@@ -1984,7 +1994,7 @@ export async function stageCards(operations: string[]): Promise<{ cards: StageCa
   const [ops, machines] = await Promise.all([
     prisma.cardOperation.findMany({
       where: { operation: { in: operations }, card: { status: { not: 'CLOSED' }, plan: { status: { in: ['DRAFT', 'RELEASED'] } } } },
-      include: { card: { include: { plan: { select: { planNo: true, status: true } }, lines: { select: { id: true, poNumber: true, markNo: true, plannedPcs: true, cutLengthMm: true } } } } },
+      include: { card: { include: { plan: { select: { planNo: true, status: true } }, lines: { select: { id: true, orderId: true, poNumber: true, markNo: true, plannedPcs: true, cutLengthMm: true } } } } },
       orderBy: [{ card: { cardDate: 'desc' } }, { cardNo: 'asc' }],
       take: 200,
     }),
@@ -1992,9 +2002,18 @@ export async function stageCards(operations: string[]): Promise<{ cards: StageCa
   ]);
   const made = await madeBy(prisma, ops.flatMap((o) => o.card.lines.map((l) => l.id)));
   const made2 = (lineId: number, op: string) => made.get(`${lineId}|${op}`)?.made ?? 0;
-  return {
-    machines,
-    cards: ops.map((o) => ({
+  // Mark priority at this stage (backlog 3.9): P1 marks first on the card and cards with P1 marks first.
+  const markPrio = await markPriorityMap([...new Set(ops.flatMap((o) => o.card.lines.map((l) => l.orderId)))]);
+  const cards: StageCardRow[] = ops.map((o) => {
+    const lineItems = sortByMarkPriority(
+      o.card.lines.map((l) => {
+        const made = made2(l.id, o.operation);
+        return { id: l.id, poNumber: l.poNumber, markNo: l.markNo, cutLengthMm: l.cutLengthMm, planned: l.plannedPcs, made, balance: Math.max(0, l.plannedPcs - made), markPriority: markPriorityAt(markPrio, l.orderId, l.markNo, o.operation) };
+      }),
+      (l) => l.markPriority,
+    );
+    const best = lineItems.filter((l) => l.balance > 0 && l.markPriority !== null).map((l) => l.markPriority!);
+    return {
       cardId: o.cardId,
       cardNo: o.cardNo,
       cardDate: o.card.cardDate.toISOString().slice(0, 10),
@@ -2010,13 +2029,12 @@ export async function stageCards(operations: string[]): Promise<{ cards: StageCa
       machineCode: o.machineCode,
       plannedPcs: o.plannedPcs,
       madePcs: o.card.lines.reduce((t, l) => t + (made.get(`${l.id}|${o.operation}`)?.made ?? 0), 0),
-      lines: o.card.lines.map((l) => `${l.poNumber} ${l.markNo} ×${l.plannedPcs}`).join(' · '),
-      lineItems: o.card.lines.map((l) => {
-        const made = made2(l.id, o.operation);
-        return { id: l.id, poNumber: l.poNumber, markNo: l.markNo, cutLengthMm: l.cutLengthMm, planned: l.plannedPcs, made, balance: Math.max(0, l.plannedPcs - made) };
-      }),
-    })),
-  };
+      lines: lineItems.map((l) => `${l.markPriority ? `[P${l.markPriority}] ` : ''}${l.poNumber} ${l.markNo} ×${l.planned}`).join(' · '),
+      lineItems,
+      markPriority: best.length ? Math.min(...best) : null,
+    };
+  });
+  return { machines, cards: sortByMarkPriority(cards, (c) => c.markPriority) };
 }
 
 export interface CutWaitingRow { orderId: number; poNumber: string; markNo: string; sectionKey: string | null; section: string; lengthMm: number | null; cutPcs: number; doneHere: number; waiting: number; routeKnown: boolean }
