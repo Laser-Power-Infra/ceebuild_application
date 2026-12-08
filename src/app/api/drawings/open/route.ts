@@ -9,13 +9,28 @@ import { PDFDocument } from 'pdf-lib';
 import { prisma } from '@/lib/prisma';
 import { cmpRev, drawingKey } from '@/lib/drawingmap/mapping';
 import { isTransientDbError } from '@/lib/db/transient';
+import { isOutsideLink } from '@/lib/drawingmap/approvedRef';
+import { approvedViaMap } from '@/modules/drawingmap/server/approvedRefs';
 
 /** Latest APPROVED master row of a drawing no. (by key), for the "sheet not uploaded" page. */
 async function approvedMasterFor(no: string) {
   const k = drawingKey(no);
-  const rows = (await prisma.approvedDrawing.findMany({ where: { status: 'APPROVED' }, select: { drawingNo: true, revision: true, utility: true, itemType: true, approvalLetterNo: true, approvalDate: true } })).filter((r) => drawingKey(r.drawingNo) === k);
-  const r = rows.sort((a, b) => cmpRev(a.revision, b.revision))[0];
-  return r ? { drawingNo: r.drawingNo, revision: r.revision, utility: r.utility, itemType: r.itemType, letterNo: r.approvalLetterNo, letterDate: r.approvalDate ? r.approvalDate.toISOString().slice(0, 10).split('-').reverse().join('-') : null } : null;
+  const all = await prisma.approvedDrawing.findMany({ where: { status: 'APPROVED' }, select: { id: true, drawingNo: true, revision: true, utility: true, itemType: true, approvalLetterNo: true, approvalDate: true, fileLink: true } });
+  const r = all.filter((x) => drawingKey(x.drawingNo) === k).sort((a, b) => cmpRev(a.revision, b.revision))[0];
+  if (!r) return null;
+  // Approved via (item) + the approval's Drive copy (Puja 08-12-2026): own link first, else the item drawing's.
+  const via = (await approvedViaMap()).get(r.id) ?? null;
+  const viaRow = via ? all.filter((x) => drawingKey(x.drawingNo) === drawingKey(via)).sort((a, b) => cmpRev(a.revision, b.revision))[0] : null;
+  const outside = isOutsideLink(r.fileLink) ? r.fileLink.trim() : isOutsideLink(viaRow?.fileLink) ? viaRow!.fileLink!.trim() : null;
+  return { drawingNo: r.drawingNo, revision: r.revision, utility: r.utility, itemType: r.itemType, letterNo: r.approvalLetterNo, letterDate: r.approvalDate ? r.approvalDate.toISOString().slice(0, 10).split('-').reverse().join('-') : null, via, outside };
+}
+
+/** The approval's outside copy (Drive) of an APPROVED drawing link, opened when the file store has no sheet. */
+async function outsideFallback(req: NextRequest): Promise<Response | null> {
+  const no = req.nextUrl.searchParams.get('no');
+  if (!no || (req.nextUrl.searchParams.get('kind') ?? 'APPROVED') !== 'APPROVED') return null;
+  const m = await approvedMasterFor(no).catch(() => null);
+  return m?.outside ? NextResponse.redirect(m.outside, { status: 302, headers: { 'Cache-Control': 'no-store' } }) : null;
 }
 
 export const dynamic = 'force-dynamic';
@@ -45,7 +60,13 @@ export async function GET(req: NextRequest) {
   if (auth.error) return auth.error;
   if (!s3Configured) return NextResponse.json({ error: 'File storage is not configured on the server.' }, { status: 503 });
   try {
-    const hit = await resolveDrawing(req.nextUrl.searchParams);
+    let hit = await resolveDrawing(req.nextUrl.searchParams);
+    // Approved via (item) (Puja 08-12-2026): no own sheet = the item drawing's sheet, else the approval's Drive copy.
+    if (!hit && (req.nextUrl.searchParams.get('kind') ?? '') === 'APPROVED' && req.nextUrl.searchParams.get('no')) {
+      const m = await approvedMasterFor(req.nextUrl.searchParams.get('no')!);
+      if (m?.via) hit = await resolveDrawing(new URLSearchParams({ kind: 'APPROVED', no: m.via }));
+      if (!hit && m?.outside) return NextResponse.redirect(m.outside, { status: 302, headers: { 'Cache-Control': 'no-store' } });
+    }
     if (!hit) {
       const no = req.nextUrl.searchParams.get('no');
       const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -83,6 +104,8 @@ export async function GET(req: NextRequest) {
       object = await getObject(hit.s3Key);
     } catch (e) {
       console.error('drawings/open storage:', hit.s3Key, e);
+      const fb = await outsideFallback(req);
+      if (fb) return fb;
       const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
       return new NextResponse(`<!doctype html><meta charset="utf-8"><title>File not in storage</title><body style="font:14px system-ui;margin:40px"><h3 style="color:#b45309">The drawing file could not be read from the file store</h3><p>${esc(hit.fileName)} is listed, but the file store did not return it. Upload the sheet again in the <a href="/admin/drawings">Approved Drawing Library</a>, or tell the admin.</p></body>`, {
         status: 503,
@@ -90,6 +113,8 @@ export async function GET(req: NextRequest) {
       });
     }
     if (!object) {
+      const fb = await outsideFallback(req);
+      if (fb) return fb;
       // The row points to a file that is not in the file store (Puja 08-12-2026): say so with the upload link.
       const no = req.nextUrl.searchParams.get('no') ?? '';
       const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);

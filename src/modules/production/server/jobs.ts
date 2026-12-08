@@ -817,7 +817,8 @@ export async function generatedDrawingLinks(orderId: number): Promise<{ parts: R
     // Approved drawings with an uploaded sheet (same lookup as /api/drawings/open): no sheet = red "Approved drawing not available".
     prisma.drawingFile.findMany({ where: { kind: 'APPROVED', status: 'CURRENT', OR: [{ orderId: null }, { orderId }] }, select: { drawingNo: true } }),
     // Approved by the client's letter (no sheet yet) counts as approved – its link opens the approval page (Puja 07-12-2026).
-    prisma.approvedDrawing.findMany({ where: { status: 'APPROVED', OR: [{ approvalLetterNo: { not: null } }, { approvalDate: { not: null } }] }, select: { drawingNo: true } }),
+    // Approved via (item) / with the approval's Drive copy count too (Puja 08-12-2026).
+    prisma.approvedDrawing.findMany({ where: { status: 'APPROVED', OR: [{ approvalLetterNo: { not: null } }, { approvalDate: { not: null } }, { fileLink: { startsWith: 'http' } }] }, select: { drawingNo: true } }),
   ]);
   const parts: Record<string, number> = {};
   for (const r of rows) if (r.kind === 'PART' && r.markNo && !parts[r.markNo.toUpperCase()]) parts[r.markNo.toUpperCase()] = r.id;

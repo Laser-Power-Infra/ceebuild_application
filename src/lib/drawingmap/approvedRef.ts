@@ -1,5 +1,5 @@
 import { cmpRev, drawingKey } from './mapping';
-import { fileLink } from './links';
+import { fileLink, latestLink } from './links';
 
 // Approved drawing behind a part drawing (Puja's mail 01-12-2026, message 7). Link key = the Drawing
 // No. of the BOM line; nothing is linked by hand per part. The approved drawing master is
@@ -14,6 +14,10 @@ export interface MasterRow {
   utility: string;
   approvalLetterNo: string | null;
   approvalDate: string | null;
+  /** Approved via (item) (Puja 08-12-2026): drawing no. of the approved item drawing whose sheet is this row's approval. */
+  approvedVia?: string | null;
+  /** Fallback link (Drive copy of the approval) opened when the file store has no sheet. */
+  fileLink?: string | null;
 }
 
 export interface ApprovedFileRow {
@@ -37,7 +41,12 @@ export interface ApprovedRef {
   href: string | null;
   fileId: number | null;
   state: ApprovedState;
+  /** Approved via (item): the item drawing whose sheet / approval link is shown (null = the drawing's own sheet). */
+  via?: string | null;
 }
+
+/** An outside fallback link (Drive) – only http(s), never a storage key. */
+export const isOutsideLink = (s: string | null | undefined): s is string => !!s && /^https?:\/\//i.test(s.trim());
 
 export const NOT_AVAILABLE = 'Approved drawing not available';
 
@@ -75,6 +84,30 @@ export function pickApprovedRef(drawingNo: string, masters: MasterRow[], files: 
   const m = ms[0] ?? null;
   // A sheet older than the approved master revision is not the approved drawing.
   const f = fs.find((x) => !m || cmpRev(x.revision, m.revision) <= 0) ?? null;
+  // No own sheet: approved via (item) – the item drawing's sheet, else the approval's Drive copy (Puja 08-12-2026,
+  // SBPDCL letter 2333 approves the items; the Lanarsy drawing nos. differ). Followed one step only.
+  if (!f && m && (m.approvedVia || isOutsideLink(m.fileLink))) {
+    const via = m.approvedVia?.trim() || null;
+    const vk = via ? drawingKey(via) : null;
+    const vm = vk ? (masters.filter((x) => drawingKey(x.drawingNo) === vk && x.status === 'APPROVED').sort((a, b) => cmpRev(a.revision, b.revision))[0] ?? null) : null;
+    const vf = vk
+      ? (files.filter((x) => drawingKey(x.drawingNo) === vk && x.status === 'CURRENT' && (x.orderId === null || x.orderId === orderId)).sort((a, b) => cmpRev(a.revision, b.revision) || b.id - a.id)[0] ?? null)
+      : null;
+    const outside = isOutsideLink(m.fileLink) || isOutsideLink(vm?.fileLink);
+    if (vf || outside) {
+      return {
+        drawingNo: m.drawingNo,
+        revision: m.revision,
+        client: m.utility,
+        letterNo: m.approvalLetterNo ?? vm?.approvalLetterNo ?? null,
+        letterDate: m.approvalDate ?? vm?.approvalDate ?? null,
+        href: vf ? fileLink(vf.id) : latestLink('APPROVED', m.drawingNo),
+        fileId: vf?.id ?? null,
+        state: 'AVAILABLE',
+        via,
+      };
+    }
+  }
   return {
     drawingNo: m?.drawingNo ?? f?.drawingNo ?? drawingNo,
     revision: m?.revision ?? f?.revision ?? null,
