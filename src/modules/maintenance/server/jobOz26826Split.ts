@@ -128,7 +128,7 @@ export async function runOz26826Split(ctx: JobCtx): Promise<JobReport> {
       }
       const note = `09-12-2026 (Puja): ${KEEP_SETS} sets only – the 33 sets of the amendment are the new order ${NEW_PO} (offer ${OFFER} @ Rs ${NEW_RATE}); M1 / M2 = short supply.`;
       await tx.$executeRawUnsafe(
-        `UPDATE orders SET basic_value = $2, contract_value = $3, total_value = CASE WHEN total_value IS NULL THEN NULL ELSE $3 END, gst_amount = CASE WHEN gst_amount IS NULL THEN NULL ELSE $3 - $2 END, remarks = concat_ws(' | ', nullif(remarks, ''), $4::text), updated_at = now() WHERE id = $1`,
+        `UPDATE orders SET basic_value = $2::numeric, contract_value = $3::numeric, total_value = CASE WHEN total_value IS NULL THEN NULL ELSE $3::numeric END, gst_amount = CASE WHEN gst_amount IS NULL THEN NULL ELSE $3::numeric - $2::numeric END, remarks = concat_ws(' | ', nullif(remarks, ''), $4::text), updated_at = now() WHERE id = $1`,
         orderId, keepValue, keepContract, note,
       );
       await log(t, 'orders', orderId, 'basic_value / contract_value', `${num(o.basic_value)} / ${num(o.contract_value)}`, `${keepValue} / ${keepContract}`);
@@ -148,7 +148,7 @@ export async function runOz26826Split(ctx: JobCtx): Promise<JobReport> {
       const docketId = docket ? Number(docket.id) : Number(o.docket_id);
       const [created] = await tx.$queryRawUnsafe<{ id: number }[]>(
         `INSERT INTO orders (docket_id, docket_no, po_number, po_date, client, remarks, contract_value, created_by_name, updated_at, po_source, customer_gstin, billing_address, delivery_address, end_client, state, project, scheme, contact_person, contact_email, contact_phone, basic_value, gst_pct, gst_amount, total_value, price_basis, freight, payment_terms, advance_pct, credit_days, delivery_schedule, ld_penalty, pbg_pct, sd_pct, warranty, inspection, test_certificates, galv_spec, bom_ref, drawing_ref, approval_letter_no, drawing_status)
-         SELECT $2, $3, $4, DATE '2026-12-05', client, $5, $6, $7, now(), 'ADVANCE (offer ${OFFER})', customer_gstin, billing_address, delivery_address, end_client, state, project, scheme, contact_person, contact_email, contact_phone, $8, gst_pct, CASE WHEN gst_pct IS NULL THEN NULL ELSE $6 - $8 END, $6, price_basis, freight, payment_terms, advance_pct, credit_days, NULL, ld_penalty, pbg_pct, sd_pct, warranty, inspection, test_certificates, galv_spec, 'CPL0000108 Rev 2 (28-11-2026)', 'RDSS/ASSAM/22', approval_letter_no, drawing_status
+         SELECT $2::int, $3::text, $4::text, DATE '2026-12-05', client, $5::text, $6::numeric, $7::text, now(), 'ADVANCE (offer ${OFFER})', customer_gstin, billing_address, delivery_address, end_client, state, project, scheme, contact_person, contact_email, contact_phone, $8::numeric, gst_pct, CASE WHEN gst_pct IS NULL THEN NULL ELSE $6::numeric - $8::numeric END, $6::numeric, price_basis, freight, payment_terms, advance_pct, credit_days, NULL, ld_penalty, pbg_pct, sd_pct, warranty, inspection, test_certificates, galv_spec, 'CPL0000108 Rev 2 (28-11-2026)', 'RDSS/ASSAM/22', approval_letter_no, drawing_status
          FROM orders WHERE id = $1 RETURNING id`,
         orderId, docketId, docket ? OFFER : o.docket_no, NEW_PO,
         `PO awaited – advance processing. Balance 33 sets of ${PO} (MC M926Y-101), booked 09-12-2026 against offer ${OFFER} dt 03-12-2026 + rate revision mail 05-12-2026 @ Rs ${NEW_RATE}/set; Laser counter-offer Rs 22,500 FORD (Dipjoy Saha, 07-12-2026) rejected 08-12-2026. Follow-on of ${PO}.`,
@@ -164,14 +164,14 @@ export async function runOz26826Split(ctx: JobCtx): Promise<JobReport> {
       for (const l of ordLines.slice(0, 1))
         await tx.$executeRawUnsafe(`INSERT INTO order_lines (order_id, source_item_id, item_name, our_item_name, uom, qty, price, weight_per_piece) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, newOrderId, l.source_item_id ?? null, `Goat proof security GI fencing for DTR (MCS040056, BOM CPL0000108 Rev 2, drg RDSS/ASSAM/22) – Badarpur balance 33 sets`, l.our_item_name ?? null, l.uom ?? 'SETS', String(NEW_SETS), String(NEW_RATE), l.weight_per_piece ?? null);
       const [nu] = await tx.$queryRawUnsafe<{ id: number }[]>(
-        `INSERT INTO bom_uploads (order_id, file_name, s3_key, sheet_name, column_map, row_count, status, uploaded_by_name, source, created_at) SELECT $2, file_name, s3_key, sheet_name, column_map, row_count, status, $3, source, now() FROM bom_uploads WHERE id = $1 RETURNING id`,
+        `INSERT INTO bom_uploads (order_id, file_name, s3_key, sheet_name, column_map, row_count, status, uploaded_by_name, source, created_at) SELECT $2::int, file_name, s3_key, sheet_name, column_map, row_count, status, $3::text, source, now() FROM bom_uploads WHERE id = $1 RETURNING id`,
         upload.id, newOrderId, by,
       );
       for (const p of pieces) {
         const sets = num(p.sets) || OLD_SETS;
         await tx.$executeRawUnsafe(
           `INSERT INTO bom_pieces (upload_id, order_id, row_no, mark_no, description, section, section_key, length_mm, qty_per_set, sets, total_qty, kg_per_m, total_wt_kg, raw, flag_mark_length, flag_blank_qty, flag_kgm, flag_fractional_sets, flag_section, supply_hold)
-           SELECT $2, $3, row_no, mark_no, description, section, section_key, length_mm, qty_per_set, $4, $5, kg_per_m, $6, raw, flag_mark_length, flag_blank_qty, flag_kgm, flag_fractional_sets, flag_section, supply_hold FROM bom_pieces WHERE id = $1`,
+           SELECT $2::int, $3::int, row_no, mark_no, description, section, section_key, length_mm, qty_per_set, $4::numeric, $5::numeric, kg_per_m, $6::numeric, raw, flag_mark_length, flag_blank_qty, flag_kgm, flag_fractional_sets, flag_section, supply_hold FROM bom_pieces WHERE id = $1`,
           p.id, nu.id, newOrderId, NEW_SETS, num(p.qty_per_set) * NEW_SETS, r3((num(p.total_wt_kg) * NEW_SETS) / sets),
         );
       }
@@ -185,7 +185,7 @@ export async function runOz26826Split(ctx: JobCtx): Promise<JobReport> {
       // 5. 33-set work moved to the new order (requests stay PENDING)
       for (const a of approvals) {
         await tx.$executeRawUnsafe(
-          `UPDATE approval_requests SET order_id = $2, summary = replace(summary, $3, $4), reason = replace(coalesce(reason, ''), $3, $4), payload = jsonb_set(coalesce(payload::jsonb, '{}'::jsonb), '{poNumber}', to_jsonb($4::text)) WHERE id = $1 AND status = 'PENDING'`,
+          `UPDATE approval_requests SET order_id = $2::int, summary = replace(summary, $3::text, $4::text), reason = replace(coalesce(reason, ''), $3::text, $4::text), payload = jsonb_set(coalesce(payload::jsonb, '{}'::jsonb), '{poNumber}', to_jsonb($4::text)) WHERE id = $1 AND status = 'PENDING'`,
           a.id, newOrderId, PO, NEW_PO,
         );
         await log(t, 'approval_requests', Number(a.id), 'order', PO, `${NEW_PO} (still pending)`);
@@ -200,7 +200,7 @@ export async function runOz26826Split(ctx: JobCtx): Promise<JobReport> {
         await tx.$executeRawUnsafe(`UPDATE production_entry SET qty_made = $2, split_group = $3, order_id = $4, manual_mark_no = 'M1', remark = concat_ws(' | ', remark, $5::text) WHERE entry_id = $1`, ENTRY_ID, SPLIT.M1, g, orderId, `Split 09-12-2026 (Puja): ${SPLIT.M1} M1 + ${SPLIT.M2} M2, ${PO} short supply`);
         await tx.$executeRawUnsafe(
           `INSERT INTO production_entry (card_id, card_no, card_line_id, operation, machine_id, machine_code, qty_made, remark, unplanned, section_key, length_mm, entered_by, entered_by_id, entered_at, device, entry_date, shift, operator_name, labour_by, contractor_party_id, material_source, order_id, manual_mark_no, map_status, split_group)
-           SELECT card_id, card_no, card_line_id, operation, machine_id, machine_code, $2, remark, unplanned, section_key, length_mm, entered_by, entered_by_id, entered_at, device, entry_date, shift, operator_name, labour_by, contractor_party_id, material_source, $3, 'M2', 'MANUAL', split_group FROM production_entry WHERE entry_id = $1`,
+           SELECT card_id, card_no, card_line_id, operation, machine_id, machine_code, $2::int, remark, unplanned, section_key, length_mm, entered_by, entered_by_id, entered_at, device, entry_date, shift, operator_name, labour_by, contractor_party_id, material_source, $3::int, 'M2', 'MANUAL', split_group FROM production_entry WHERE entry_id = $1`,
           ENTRY_ID, SPLIT.M2, orderId,
         );
         await log(t, 'production_entry', ENTRY_ID, 'qty_made (split)', SPLIT.M1 + SPLIT.M2, `${SPLIT.M1} (M1) + new entry ${SPLIT.M2} (M2)`);
