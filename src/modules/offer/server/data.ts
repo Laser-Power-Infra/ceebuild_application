@@ -104,9 +104,9 @@ export async function loadOfferData(docketId: number) {
       };
       // Minmoy 08-12-2026 (CEE-000542: one enquiry line, the offer showed two): nuts & bolts and bought-out items of a
       // line quoted per set go INTO that line's rate (rate + their cost per set, same total). Only a line in another
-      // unit (kg / MT …), with a manual price or a unit mismatch keeps them as separate lines.
+      // unit (kg / MT …) or with a unit mismatch keeps them as separate lines; a manual price gets them added too (same total).
       const main = items[items.length - 1];
-      const perSet = main?.id === item.id && !manual[item.id] && !!main.offer && main.offer.rate !== null && main.offer.value !== null && !main.offer.mismatch && sQty !== null && Math.abs(sQty - setsShown) < 1e-9;
+      const perSet = main?.id === item.id && !!main.offer && main.offer.rate !== null && main.offer.value !== null && !main.offer.mismatch && sQty !== null && Math.abs(sQty - setsShown) < 1e-9;
       const parts: [string, string, number][] = [
         ['nb', 'Nuts & Bolts (separate item)', c.nbSellTotal.toNumber()],
         ['bo', 'Bought-out items', c.boSellTotal.toNumber()],
@@ -120,6 +120,7 @@ export async function loadOfferData(docketId: number) {
           rate = Math.round((rate + r) * 100) / 100;
           add.push(`${label.replace(' (separate item)', '').toLowerCase()} Rs ${r.toLocaleString('en-IN')}/set`);
         }
+        if (add.length) (main as { price: string | null }).price = rate.toFixed(2);
         if (add.length) main.offer = { ...main.offer, rate, value: Math.round(rate * sQty! * 100) / 100, working: `${main.offer.working ? `${main.offer.working} + ` : ''}${add.join(' + ')} = Rs ${rate.toLocaleString('en-IN')}/set` };
       } else for (const [key, label, total] of parts) extra(key, label, total);
     }
