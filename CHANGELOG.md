@@ -2,6 +2,11 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Traceability / Audit trail open again + part drawings after RM receipt (09-12-2026, backlog 3.2 / 1.9)
+- Left panel Factory › Traceability (/stores/traceability) and Admin › Audit trail (/admin/audit) answered 404: both were on the spec-only HIDE list (src/lib/moduleVisibility.ts, CEEBUILD_SPEC_ONLY on by default), so src/proxy.ts rewrote every visit to the hidden-page 404. Both removed from the list (docs/module-visibility.md updated). Still hidden but linked from the left panel: /admin/legacy, /finance/tally-coverage, /growth/pricing, /growth/tenders (listed in tests/railHidden.test.ts).
+- RM receipt (order RM receipt form and Stores › Inward): when the order has an issued indent, its missing part drawings are generated automatically after the receipt is saved (once per order per save; a failure is logged and the receipt stands). The note "N part drawing(s) generated automatically (material received)" shows with the receipt. The manual "Generate missing production drawings" button stays. Rule book 177.
+- How to test: open both left-panel links (no 404). Enter an RM receipt on an order with an issued indent and BOM lines without part drawings – the order's Drawings tab lists the new part drawing sheet.
+
 
 ### Badarpur OZ26826-003 split job + one-file part drawings (09-12-2026, Puja)
 - Admin › Maintenance: ORDER9_REPORT_0912 (read-only report, run #21) and OZ26826_SPLIT_0912 (dry run, then apply with table copies): Cachar MTOUTNO1273 / Rangia MTOUTNO1270 old-register challans off OZ26826-003 (dispatched = real 21,951 kg); OZ26826-003 = 100 sets (Tally order 100 SET @ 19,012.40), M1 / M2 "Added later – short supply"; 33-set revision rejected; new order "PO AWAITED – ADV-33SETS" 33 sets @ Rs 25,500 (offer CEE-000542, BOM Rev 2 × 33, fresh PO applied there); pending stock-assign requests (not approved) and allocated bars moved to it; Satya's entry #10 split 20 M1 + 8 M2 and mapped; part drawings generated for OZ26826-003 (M1 / M2). The 13 cutting jobs of 08-12 are listed for re-planning.

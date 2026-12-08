@@ -7,6 +7,8 @@ import type { AuthUser } from '@/lib/auth/server';
 import { archiveFile, s3Configured } from '@/lib/s3';
 import { geminiConfigured, geminiJson, geminiMimeOf } from '@/lib/gemini';
 import { addReceipt } from '@/modules/rm/server/receipts';
+import { autoPartDrawingsAfterReceipt } from '@/modules/rm/server/receiptDrawings';
+import { ordersForPartDrawings } from '@/lib/rm/receiptDrawings';
 import { setReceiptNabl } from '@/modules/tmpl/server/rm';
 import { generateProductionPlan } from '@/modules/production/server/jobs';
 import { checkReceiptAndNotify } from '@/modules/vendor/server/notices';
@@ -249,6 +251,7 @@ export async function saveInward(input: { vendorId: number; date: string; receip
           lots: rs.map(({ line, row }) => ({ section: line.sectionKey, orderedLengthMm: line.barLengthMm, measuredLengthMm: row.measuredLengthMm, nos: row.nos, wtKg: row.wtKg ?? null, heatNo: row.heatNo ?? null, indentLineId: line.lineId })),
         },
         user,
+        { partDrawings: false },
       );
       const notes: string[] = [];
       if (r.warning) notes.push(r.warning);
@@ -271,6 +274,12 @@ export async function saveInward(input: { vendorId: number; date: string; receip
       }
       done.push({ receiptId: r.id, orderId, warning: notes.join(' ') || null });
     }
+  }
+  // Backlog 1.9: material received on an issued indent = the order's missing part drawings, once per order.
+  for (const orderId of ordersForPartDrawings(done.map((d) => d.orderId))) {
+    const note = await autoPartDrawingsAfterReceipt(orderId, user);
+    const row = note ? done.find((d) => d.orderId === orderId) : null;
+    if (row) row.warning = [row.warning, note].filter(Boolean).join(' ');
   }
   // User 04-12-2026: material in = the waiting companion sections of planned items are added to the draft plans.
   try {
