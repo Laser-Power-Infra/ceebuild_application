@@ -3,6 +3,12 @@
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
 
+### Order: Revision awaited – fresh PO / MC (08-12-2026, Puja, Laser DTR fencing Badarpur 33 sets)
+- Assam DTR fencing: PO OZ26826-003 = 133 sets (100 + amendment / MC M926Y-101 for 33); 100 sets supplied (DN 167 / 168 dt 18-11-2026, billed Rs 19,01,240 = 75.2 %); the balance 33 sets are the sets of offer CEE-000542 – processed as order 9, never a second order.
+- New provision on the order page (Admin / orders.cancel): "Revision awaited – fresh PO / MC" – balance qty, revised rate, basis (offer / rate mail), counter-offers with their decision; work goes ahead before the client's fresh PO. "Apply fresh PO to this order": same PO no. = amendment no. / date on the order; another PO no. = saved on the order (order_ref_aliases source FRESH_PO, refused when it is already another order); the revised line is added to the PO lines, the order remark notes it, edit_logs. "Cancel revision" needs a reason.
+- Migration 20261213110000_order_awaited_revision (table order_awaited_revisions + seed for OZ26826-003: 33 sets @ Rs 25,500, basis offer CEE-000542 dt 03-12-2026 + rate mail 05-12-2026, Laser counter-offer Rs 22,500/set FORD 07-12-2026 (Dipjoy Saha) REJECTED 08-12-2026).
+- Code: src/lib/orders/awaitedRevision.ts, src/modules/orders/server/awaitedRevision.ts, src/app/actions/awaitedRevision.ts, src/modules/orders/ui/AwaitedRevisionBox.tsx, orders/[id]/page.tsx. Test: tests/awaitedRevision.test.ts. How to test: apply the migration, open order 9 – amber box under the journey card.
+
 ### Part drawing format = Lanarsy annexure format (08-12-2026, Puja)
 - Every generated part drawing (one A3 page per mark, also inside the production card PDF) now has: the front / top face views with each hole, slot and notch dimensioned from end A and its gauge, the enlarged section (end view), a FINAL VIEW of the part as finished (bends, holes, welded pieces, mark on face A) across the bottom of the view, the process stages, and in the notes a HOLE / FEATURE SCHEDULE that names the source of every value.
 - Sources: Approved drg (this order) / Earlier approved drg <no.> / IS / drawing standard / Typed. Drawing features (Fabrication geometry) take a new source "Earlier approved drawing" – write its no. in the note (e.g. 351DM).
