@@ -46,6 +46,8 @@ export interface LibDrawing {
   revision: string;
   status: string;
   lines: LibLine[];
+  /** Approved via (item) (Puja 08-12-2026): the item drawing whose sheet is this drawing's approval. */
+  approvedVia?: string | null;
 }
 export interface DrawingFileRef {
   id: number;
@@ -127,6 +129,7 @@ export type FlagCode =
   | 'QTY_MISMATCH'
   | 'FILE_MISSING'
   | 'ORDER_LEVEL'
+  | 'OWN_SHEET_AWAITED'
   | 'REVISED';
 export interface MapFlag {
   code: FlagCode;
@@ -146,6 +149,8 @@ export interface ApprovedSide {
   qtyPerSet: number | null;
   /** Latest file of the drawing (sheet showing the mark first). */
   file: { id: number; revision: string; sheet: string | null; fileName: string } | null;
+  /** The file is the sheet of the item drawing the drawing is approved via (own sheet still awaited). */
+  via?: string | null;
 }
 export interface ProductionSide {
   source: 'GENERATED' | 'UPLOADED';
@@ -330,7 +335,19 @@ export function buildMapping(input: MappingInput): MappingResult {
         const files = approvedFiles
           .filter((f) => drawingKey(f.drawingNo) === drawingKey(d.drawingNo))
           .sort((a, b) => cmpRev(a.revision, b.revision) || (a.orderId ? 0 : 1) - (b.orderId ? 0 : 1));
-        const file = files.find((f) => f.marks.includes(dmark)) ?? files.find((f) => f.marks.length === 0) ?? null;
+        let file = files.find((f) => f.marks.includes(dmark)) ?? files.find((f) => f.marks.length === 0) ?? null;
+        // Own sheet missing, drawing approved via an item (letter 2333 / 375): validate against the item sheet, and say
+        // the own sheet is still awaited (Puja 09-12-2026) – same rule as the Approved Drawing Library.
+        let via: string | null = null;
+        if (!file && d.approvedVia) {
+          const vf = approvedFiles
+            .filter((f) => drawingKey(f.drawingNo) === drawingKey(d.approvedVia))
+            .sort((a, b) => cmpRev(a.revision, b.revision) || (a.orderId ? 0 : 1) - (b.orderId ? 0 : 1))[0];
+          if (vf) {
+            file = vf;
+            via = d.approvedVia;
+          }
+        }
         approved = {
           drawingId: d.id,
           drawingNo: d.drawingNo,
@@ -341,9 +358,11 @@ export function buildMapping(input: MappingInput): MappingResult {
           lengthMm: line.lengthMm,
           qtyPerSet: line.qtyPerSet,
           file: file ? { id: file.id, revision: file.revision, sheet: file.sheet, fileName: file.fileName } : null,
+          via,
         };
         flags.push(...compare('approved', `drawing ${d.drawingNo}`, p, line, input.substitutions));
         if (!file) flags.push({ code: 'FILE_MISSING', blocking: false, text: `Approved drawing ${d.drawingNo} file not uploaded` });
+        else if (via) flags.push({ code: 'OWN_SHEET_AWAITED', blocking: false, text: `Validated via item ${via} – own sheet ${d.drawingNo} awaited` });
         else if (cmpRev(file.revision, d.revision) < 0)
           flags.push({ code: 'REVISED', blocking: true, text: `Drawing ${d.drawingNo} revised to Rev ${file.revision} (library BOM is Rev ${d.revision}): re-check the BOM line` });
       }
