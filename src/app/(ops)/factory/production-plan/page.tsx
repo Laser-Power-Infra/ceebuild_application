@@ -9,6 +9,8 @@ import { SectionReleasePage } from '@/modules/factory/ui/SectionReleasePage';
 import { BomDrawingsView } from '@/modules/factory/ui/BomDrawingsView';
 import { LotsPage } from '@/modules/rm/ui/CrossOrderPages';
 import { PRODUCTION_PLAN_TABS, productionPlanTab } from '@/lib/factory/productionPlanTabs';
+import { boardFilter, boardType } from '@/lib/factory/machineTypeBoard';
+import { MachineTypeBoard } from '@/modules/production/ui/MachineTypeBoard';
 
 export const metadata = { title: 'Production plan & machines · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -18,7 +20,7 @@ export const dynamic = 'force-dynamic';
  * production plan, Machine plan – next 5 days, Machine plan, Section release, BOM & drawings (orders) and RM receipt &
  * cutting plan. The old routes redirect here with their tab; the existing screens are reused as the tabs.
  */
-export default async function Page({ searchParams }: { searchParams: Promise<{ tab?: string; step?: string; order?: string; mark?: string }> }) {
+export default async function Page({ searchParams }: { searchParams: Promise<{ tab?: string; step?: string; order?: string; mark?: string; type?: string; f?: string; ok?: string; err?: string }> }) {
   await pageRequires('production.view');
   const sp = await searchParams;
   const tab = productionPlanTab(sp.tab);
@@ -48,7 +50,14 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
       </>
     );
   else if (tab === 'rm') body = <LotsPage role={role} />;
-  else body = <DailyPlanPage role={role} />;
+  else
+    // Backlog 3.3: machine-type tiles, section -> machine mapping and "Release selected cards" above the release-cards screen.
+    body = (
+      <>
+        <MachineTypeBoard role={role} type={boardType(sp.type)} f={boardFilter(sp.f)} ok={sp.ok} err={sp.err} />
+        <DailyPlanPage role={role} />
+      </>
+    );
   return (
     <div className="space-y-3 p-3 sm:p-4">
       <div>

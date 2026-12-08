@@ -105,6 +105,7 @@ export const TILE_INVENTORY: TileEntry[] = [
     ['RM to order (MT, incl. Draft)', '/purchase?pos=toorder#pend-ind-orders', 'list', 'order × section rows with To order; heading shows the list total next to the tile figure'],
   ]),
   ...T('/factory/summary', 'Factory summary', 'src/modules/satya/ui/SummaryPage.tsx', [['Stock tile tree (total → group → party → order)', null, 'filter', 'filters the stock list below']]),
+  ...T('/factory/production-plan', 'Production plan & machines', 'src/modules/production/ui/MachineTypeBoard.tsx', [['Machine type tiles (machines · production orders · pcs open · load next 5 days)', '/factory/production-plan?tab=orders&type=<type>#machine-types', 'filter', 'lists the open card lines of the type below the tiles']]),
   ...T('/factory/stores', 'Stock other than RM', 'src/app/(ops)/factory/stores/page.tsx', [['Store tiles', null, 'filter']]),
   ...T('/factory/scrap', 'Scrap', 'src/app/(ops)/factory/scrap/page.tsx', [
     ['Scrap ready (yard)', '/drill/scrap-yard', 'list', 'entries (+) less sales (−) = yard kg'],
