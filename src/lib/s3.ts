@@ -47,8 +47,23 @@ export async function archiveFile(prefix: string, fileName: string, body: Buffer
 /** Uploads under an exact key. Throws when no store is configured. */
 export async function putObject(key: string, body: Buffer, contentType: string): Promise<void> {
   if (useNeon) {
-    await fileDbPut(key, body, contentType);
-    return;
+    try {
+      await fileDbPut(key, body, contentType);
+      return;
+    } catch (e) {
+      // Puja 09-12-2026 (uploads failing "Could not store the drawing" while Neon is unreachable): the file goes to Google
+      // Drive (service account, anyone with the link), else MinIO, under the same key – reads look there too.
+      console.error('[file store] Neon write failed, falling back:', key, (e as Error)?.message);
+      if (driveConfigured) {
+        await drivePut(key, body, contentType);
+        return;
+      }
+      if (client) {
+        await client.send(new PutObjectCommand({ Bucket: S3_BUCKET, Key: key, Body: body, ContentType: contentType || 'application/octet-stream' }));
+        return;
+      }
+      throw e;
+    }
   }
   if (useDrive) {
     await drivePut(key, body, contentType);
@@ -76,7 +91,8 @@ async function s3Get(key: string): Promise<{ body: Uint8Array; contentType: stri
 /** Reads a file; null when it is not stored. Neon (or Drive) first, then S3 for files not moved yet. */
 export async function getObject(key: string): Promise<{ body: Uint8Array; contentType: string } | null> {
   if (useNeon) {
-    const f = await fileDbGet(key);
+    // Neon unreachable = look in Drive / MinIO (a fallback write may have put the file there), never a hard failure.
+    const f = await fileDbGet(key).catch((e) => (console.error('[file store] Neon read failed:', key, (e as Error)?.message), null));
     if (f) return f;
     // Files moved to Google Drive before Neon (Puja 06-12-2026) are still read from Drive (Minmoy 08-12-2026: docs not opening).
     if (driveConfigured) {
