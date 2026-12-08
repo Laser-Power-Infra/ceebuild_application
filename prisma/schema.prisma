@@ -2795,6 +2795,8 @@ model PartyMaster {
   tolPlusMinMm        Int?                   @map("tol_plus_min_mm")
   tolPlusMaxMm        Int?                   @map("tol_plus_max_mm")
   vendorRemarks       String?                @map("vendor_remarks")
+  // Rolling plan (Puja 08-12-2026): days from rolling at the mill to arrival at our factory; null = exec setting ROLL_TRANSIT_DAYS.
+  transitDays         Int?                   @map("transit_days")
   rateContracts       VendorRateContract[]
   // Contractor billing (Puja 01-12-2026): FORTNIGHTLY | MONTHLY, deductions agreed (rejects, rework, scrap, advances, consumables).
   billCycle           String?                @map("bill_cycle")
@@ -9848,4 +9850,32 @@ model ApprovedDrawingLineHistory {
 
   @@index([drawingId], map: "approved_drawing_line_history_drawing_idx")
   @@map("approved_drawing_line_history")
+}
+
+// Rolling, delivery & unloading plan (Puja 08-12-2026): Purchase enters the mill's expected rolling of placed RM orders
+// per supplier + section; feeds the forecast RM date and the draft cards when the RM arrives.
+model RmRollingPlan {
+  id            Int       @id @default(autoincrement())
+  vendorId      Int?      @map("vendor_id")
+  vendorName    String    @map("vendor_name")
+  section       String
+  sectionKey    String    @map("section_key")
+  rollingDate   DateTime  @map("rolling_date") @db.Date
+  dispatchDate  DateTime? @map("dispatch_date") @db.Date
+  arrivalDate   DateTime  @map("arrival_date") @db.Date
+  unloadingDate DateTime? @map("unloading_date") @db.Date
+  unloadingNote String?   @map("unloading_note")
+  qtyMt         Decimal?  @map("qty_mt") @db.Decimal(12, 3)
+  note          String?
+  // PLANNED | RECEIVED | CANCELLED
+  status        String    @default("PLANNED")
+  receivedAt    DateTime? @map("received_at") @db.Timestamptz(6)
+  statusReason  String?   @map("status_reason")
+  createdByName String?   @map("created_by_name")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedByName String?   @map("updated_by_name")
+  updatedAt     DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@index([status, sectionKey, arrivalDate], map: "rm_rolling_plan_open_idx")
+  @@map("rm_rolling_plan")
 }

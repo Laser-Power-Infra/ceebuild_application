@@ -120,8 +120,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
       {inw && (
         <Card id="inwards-pending" title={`Inwards pending · ${inw.length} line(s) · ${kg(inwKg)} kg`} right={<Lnk href="/receive?home=purchase&tab=enter">Material inwards pending →</Lnk>}>
           <Tbl
-            head={['Party', 'Indent', 'Order PO', 'Section', 'Bar mm', 'Ordered', 'Received', 'Balance', 'Balance kg', 'Order placed (basis)']}
-            rows={inw.map((r) => [r.vendor, r.indentNo, <Lnk key="o" href={`/orders/${r.orderId}?tab=indent`}>{r.poRef ?? 'order'}</Lnk>, r.section, r.lengthMm, r.ordered, r.received, <b key="b">{r.balance}</b>, r.balanceKg === null ? '–' : kg(r.balanceKg), <span key="s" className="small">{r.basis}</span>])}
+            head={['Party', 'Indent', 'Order PO', 'Section', 'Bar mm', 'Ordered', 'Received', 'Balance', 'Balance kg', 'Order placed (basis)', 'Status']}
+            rows={inw.map((r) => [r.vendor, r.indentNo, <Lnk key="o" href={`/orders/${r.orderId}?tab=indent`}>{r.poRef ?? 'order'}</Lnk>, r.section, r.lengthMm, r.ordered, r.received, <b key="b">{r.balance}</b>, r.balanceKg === null ? '–' : kg(r.balanceKg), <span key="s" className="small">{r.basis}</span>, r.expected ? <Lnk key="e" href="/purchase/rolling">Expected on {r.expected.split('-').reverse().join('-')}</Lnk> : <span key="e" className="muted">Pending</span>])}
             empty="Nothing pending to receive."
           />
         </Card>

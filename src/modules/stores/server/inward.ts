@@ -11,7 +11,7 @@ import { setReceiptNabl } from '@/modules/tmpl/server/rm';
 import { generateProductionPlan } from '@/modules/production/server/jobs';
 import { checkReceiptAndNotify } from '@/modules/vendor/server/notices';
 import { getNotifySettings } from '@/modules/vendor/server/master';
-import { checklistFor, checklistState, factoryLotState, groupInwardRows, lotKgShown, mapReceivedRows, weighCheck, openPoGroups, receiptNoteText, vendorMessagesFor, type CheckResult, type InwardRow, type OpenPoLine } from '@/lib/stores/inward';
+import { checklistFor, checklistState, factoryLotState, groupInwardRows, vendorNameMatches, lotKgShown, mapReceivedRows, weighCheck, openPoGroups, receiptNoteText, vendorMessagesFor, type CheckResult, type InwardRow, type OpenPoLine } from '@/lib/stores/inward';
 import { heatClear, heatFlags, itcAllowed, parseHeatNos, tcDiff, type TcHeat, type TcLimit } from '@/lib/stores/tc';
 import { audit, forbiddenNames, getStoresSettings, num, optDate, optNum, queueWa, reqDate, reqStr, str, ymd } from './common';
 
@@ -35,14 +35,13 @@ export async function openPoLines(vendorId: number): Promise<OpenPoLine[]> {
   const placed = { OR: [{ orderRef: { not: null } }, { orderedByName: { not: null } }] };
   // Fix 18 (Puja 06-12-2026): only ISSUED indents take a receipt – a Draft indent is issued first (receipts were
   // entered on Draft IND-2-2 / IND-2-3); a LEGACY indent is a record only.
-  const lines = await prisma.rmIndentLine.findMany({
-    where: {
-      indent: { status: 'ISSUED' },
-      OR: [{ vendorId }, { vendorId: null, orderedToName: { equals: v.name, mode: 'insensitive' } }, { orderedToKind: 'LOCAL_PURCHASE', ...placed }],
-    },
-    include: { indent: { select: { id: true, indentNo: true, orderId: true, erpIndentNo: true } } },
-    orderBy: [{ indentId: 'asc' }, { sectionKey: 'asc' }, { barLengthMm: 'asc' }],
-  });
+  const lines = (
+    await prisma.rmIndentLine.findMany({
+      where: { indent: { status: 'ISSUED' }, OR: [...vendorLineOr(vendorId, v.name), { orderedToKind: 'LOCAL_PURCHASE', ...placed }] },
+      include: { indent: { select: { id: true, indentNo: true, orderId: true, erpIndentNo: true } } },
+      orderBy: [{ indentId: 'asc' }, { sectionKey: 'asc' }, { barLengthMm: 'asc' }],
+    })
+  ).filter((l) => keepVendorLine(l, vendorId, v.name));
   const recd = await prisma.rmReceiptLot.groupBy({ by: ['indentLineId'], where: { indentLineId: { in: lines.map((l) => l.id) } }, _sum: { nos: true } });
   const got = new Map(recd.map((r) => [r.indentLineId, r._sum.nos ?? 0]));
   // Order mails naming the indent (order mail threads of the order).
@@ -85,11 +84,87 @@ export async function openPoView(vendorId: number) {
 export async function draftIndentsFor(vendorId: number, sectionKey?: string | null): Promise<string[]> {
   const v = await prisma.partyMaster.findUnique({ where: { id: vendorId }, select: { name: true } });
   if (!v) return [];
-  const rows = await prisma.rmIndentLine.findMany({
-    where: { indent: { status: 'DRAFT' }, ...(sectionKey ? { sectionKey } : {}), OR: [{ vendorId }, { vendorId: null, orderedToName: { equals: v.name, mode: 'insensitive' } }, { orderedToKind: 'LOCAL_PURCHASE' }] },
-    select: { indent: { select: { indentNo: true } } },
-  });
+  const rows = (
+    await prisma.rmIndentLine.findMany({
+      where: { indent: { status: 'DRAFT' }, ...(sectionKey ? { sectionKey } : {}), OR: [...vendorLineOr(vendorId, v.name), { orderedToKind: 'LOCAL_PURCHASE' }] },
+      select: { vendorId: true, orderedToKind: true, orderedToName: true, indent: { select: { indentNo: true } } },
+    })
+  ).filter((l) => keepVendorLine(l, vendorId, v.name));
   return [...new Set(rows.map((r) => r.indent.indentNo))].sort();
+}
+
+/**
+ * Lines "ordered to" a vendor: the vendor id on the line, else the supplier name typed / routed on it. The routing
+ * rule writes the short name from Planning Settings ("Aanchal") – it must still find "Aanchal Ispat Limited"
+ * (RM inward showed "No open PO lines" for Aanchal, Puja 08-12-2026). The name is matched by the party key, one
+ * name the start of the other (same rule as resolveVendorByName), never a guess between two vendors.
+ */
+function vendorLineOr(vendorId: number, vendorName: string) {
+  const first = vendorName.trim().split(/\s+/)[0] ?? '';
+  return [{ vendorId }, { vendorId: null, orderedToName: { equals: vendorName, mode: 'insensitive' as const } }, ...(first.length >= 3 ? [{ vendorId: null, orderedToName: { startsWith: first, mode: 'insensitive' as const } }] : [])];
+}
+function keepVendorLine(l: { vendorId: number | null; orderedToKind: string; orderedToName: string | null }, vendorId: number, vendorName: string) {
+  if (l.vendorId === vendorId) return true;
+  if (l.orderedToKind === 'LOCAL_PURCHASE') return true; // the LOCAL_PURCHASE branch of the query decided it
+  if (l.vendorId !== null) return false;
+  return vendorNameMatches(vendorName, l.orderedToName);
+}
+
+export interface InwardEmptyReason {
+  /** Issued lines of this vendor already received in full. */
+  received: { lines: number; lastDate: string | null };
+  /** Draft indents holding lines of this vendor: issue the indent first (Fix 18). */
+  drafts: { indentId: number; indentNo: string; orderId: number; poNumber: string; lines: number; withPo: number }[];
+  /** Issued lines of this vendor's sections still "Not ordered" (no PO no. / not marked ordered). */
+  notOrdered: { orderId: number; poNumber: string; indentNo: string; lines: number }[];
+}
+
+/**
+ * Why the RM inward shows no open PO lines for a vendor – in plain words, each with a Fix link (Puja 06-12-2026:
+ * every gap gets a Fix button). Read only.
+ */
+export async function inwardEmptyReason(vendorId: number): Promise<InwardEmptyReason> {
+  const v = await prisma.partyMaster.findUnique({ where: { id: vendorId }, select: { name: true } });
+  const out: InwardEmptyReason = { received: { lines: 0, lastDate: null }, drafts: [], notOrdered: [] };
+  if (!v) return out;
+  const mine = (
+    await prisma.rmIndentLine.findMany({
+      where: { indent: { status: { in: ['ISSUED', 'DRAFT'] } }, OR: vendorLineOr(vendorId, v.name) },
+      select: { id: true, sectionKey: true, vendorId: true, orderedToKind: true, orderedToName: true, orderRef: true, bars: true, bufferBars: true, orderedBars: true, indent: { select: { id: true, indentNo: true, status: true, orderId: true, order: { select: { poNumber: true } } } } },
+    })
+  ).filter((l) => keepVendorLine(l, vendorId, v.name));
+  const issued = mine.filter((l) => l.indent.status === 'ISSUED');
+  if (issued.length) {
+    const recd = await prisma.rmReceiptLot.groupBy({ by: ['indentLineId'], where: { indentLineId: { in: issued.map((l) => l.id) } }, _sum: { nos: true } });
+    const got = new Map(recd.map((r) => [r.indentLineId, r._sum.nos ?? 0]));
+    out.received.lines = issued.filter((l) => (got.get(l.id) ?? 0) >= (l.orderedBars ?? l.bars + l.bufferBars)).length;
+    const last = await prisma.rmReceipt.findFirst({ where: { vendorId }, orderBy: { receiptDate: 'desc' }, select: { receiptDate: true } }).catch(() => null);
+    out.received.lastDate = last?.receiptDate ? last.receiptDate.toISOString().slice(0, 10) : null;
+  }
+  const byDraft = new Map<number, InwardEmptyReason['drafts'][number]>();
+  for (const l of mine.filter((x) => x.indent.status === 'DRAFT')) {
+    const d = byDraft.get(l.indent.id) ?? { indentId: l.indent.id, indentNo: l.indent.indentNo, orderId: l.indent.orderId, poNumber: l.indent.order.poNumber, lines: 0, withPo: 0 };
+    d.lines++;
+    if (l.orderRef) d.withPo++;
+    byDraft.set(l.indent.id, d);
+  }
+  out.drafts = [...byDraft.values()].sort((a, b) => a.indentNo.localeCompare(b.indentNo));
+  // Sections this vendor supplied before, sitting on issued indents with nobody named yet.
+  const sections = [...new Set(mine.map((l) => l.sectionKey))];
+  if (sections.length) {
+    const open = await prisma.rmIndentLine.findMany({
+      where: { indent: { status: 'ISSUED' }, orderedToKind: 'NOT_ORDERED', lineType: { not: 'STOCK' }, sectionKey: { in: sections } },
+      select: { indent: { select: { indentNo: true, orderId: true, order: { select: { poNumber: true } } } } },
+    });
+    const byInd = new Map<string, InwardEmptyReason['notOrdered'][number]>();
+    for (const l of open) {
+      const r = byInd.get(l.indent.indentNo) ?? { orderId: l.indent.orderId, poNumber: l.indent.order.poNumber, indentNo: l.indent.indentNo, lines: 0 };
+      r.lines++;
+      byInd.set(l.indent.indentNo, r);
+    }
+    out.notOrdered = [...byInd.values()].sort((a, b) => a.indentNo.localeCompare(b.indentNo));
+  }
+  return out;
 }
 
 export interface InwardPendingRow {
@@ -105,6 +180,8 @@ export interface InwardPendingRow {
   balance: number;
   balanceKg: number | null;
   basis: string;
+  /** Rolling plan (Puja 08-12-2026): expected arrival of the mill plan row covering the line; null = Pending. */
+  expected: string | null;
 }
 
 /**
@@ -132,9 +209,12 @@ export async function inwardsPending(): Promise<InwardPendingRow[]> {
         balance,
         balanceKg: l.kgPerM ? Math.round((l.barLengthMm / 1000) * balance * l.kgPerM) : null,
         basis: l.basis ?? '–',
+        expected: null,
       });
     }
   }
+  const exp = await import('@/modules/purchase/server/rolling').then((m) => m.expectedByLine()).catch(() => new Map<number, string>());
+  for (const r of out.values()) r.expected = exp.get(r.lineId) ?? null;
   return [...out.values()].sort((a, b) => a.vendor.localeCompare(b.vendor) || a.section.localeCompare(b.section) || a.lengthMm - b.lengthMm);
 }
 
@@ -198,6 +278,15 @@ export async function saveInward(input: { vendorId: number; date: string; receip
     await addCompanionLines(null, user);
   } catch (e) {
     console.error('[inward] companion sections', e);
+  }
+  // Rolling plan (Puja 08-12-2026): the plan row of this supplier + section is received; draft cards for approval.
+  try {
+    const { onRollingReceived } = await import('@/modules/purchase/server/rolling');
+    const keys = [...new Set([...byOrder.values()].flat().map((r) => r.line.sectionKey))];
+    const note = await onRollingReceived(input.vendorId, keys, input.date, user);
+    if (note && done.length) done[0].warning = [done[0].warning, note].filter(Boolean).join(' ');
+  } catch (e) {
+    console.error('[inward] rolling plan', e);
   }
   return done;
 }

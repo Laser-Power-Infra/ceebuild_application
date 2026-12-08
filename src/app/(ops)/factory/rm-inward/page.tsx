@@ -2,7 +2,7 @@ import { isAdminRole } from '@/lib/auth/session';
 import Link from 'next/link';
 import { currentRole } from '@/lib/useCanEdit';
 import { can } from '@/lib/auth/permissions';
-import { checklistOf, openPoView, pendingLotReviews, recentReceipts, rmVendors } from '@/modules/stores/server/inward';
+import { checklistOf, inwardEmptyReason, openPoView, pendingLotReviews, recentReceipts, rmVendors, type InwardEmptyReason } from '@/modules/stores/server/inward';
 import { todayIst } from '@/modules/stores/server/common';
 import { decideLotForm, requeueNoteForm, saveChecklistForm, saveInwardForm } from '@/app/actions/stores';
 import { Back, btn, btnGrey, Card, field, Msg, Table, Tabs, td } from '@/modules/stores/ui/kit';
@@ -73,7 +73,7 @@ async function Entry({ vendorId, edit, back }: { vendorId: number; edit: boolean
         </label>
         <button className={btnGrey}>Show open POs</button>
       </form>
-      {vendorId > 0 && !groups.length && <p className="text-sm text-slate-600">No open PO lines for this vendor (issued indent lines ordered to it with a balance).</p>}
+      {vendorId > 0 && !groups.length && <WhyEmpty why={await inwardEmptyReason(vendorId)} vendor={vendors.find((v) => v.id === vendorId)?.name ?? 'this vendor'} />}
       {groups.length > 0 && (
         <form id="rm-inward-form" action={saveInwardForm} className="space-y-3">
           <Back to={back} />
@@ -111,6 +111,54 @@ async function Entry({ vendorId, edit, back }: { vendorId: number; edit: boolean
         </form>
       )}
     </>
+  );
+}
+
+/**
+ * "No open PO" explained in plain words, each reason with a Fix button (Puja 08-12-2026: Aanchal showed "No open PO
+ * lines" with live orders). Draft indent = issue it first (Fix 18); all received = nothing left to receive;
+ * nothing ordered yet = mark the line ordered / enter the Tally PO no. on the indent.
+ */
+function WhyEmpty({ why, vendor }: { why: InwardEmptyReason; vendor: string }) {
+  const fix = 'inline-flex h-7 items-center rounded bg-amber-600 px-2 text-xs font-semibold text-white hover:bg-amber-700';
+  const none = !why.drafts.length && !why.received.lines && !why.notOrdered.length;
+  return (
+    <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+      <p className="font-semibold">Nothing to receive from {vendor} right now. Why:</p>
+      <ul className="space-y-2">
+        {why.drafts.map((d) => (
+          <li key={d.indentId} className="flex flex-wrap items-center gap-2">
+            <span>
+              Indent <b>{d.indentNo}</b> (order {d.poNumber}) has {d.lines} line{d.lines === 1 ? '' : 's'} for {vendor}
+              {d.withPo ? ` (${d.withPo} with PO no.)` : ''} but is still a <b>Draft</b>. Issue the indent, then come back here.
+            </span>
+            <Link href={`/orders/${d.orderId}?tab=indent`} className={fix}>Fix – issue indent</Link>
+          </li>
+        ))}
+        {why.received.lines > 0 && (
+          <li className="flex flex-wrap items-center gap-2">
+            <span>
+              {why.received.lines} line{why.received.lines === 1 ? ' is' : 's are'} already received in full{why.received.lastDate ? ` (last receipt ${why.received.lastDate.split('-').reverse().join('-')})` : ''}.
+            </span>
+            <Link href="/factory/rm-inward?tab=receipts" className={fix}>See receipts</Link>
+          </li>
+        )}
+        {why.notOrdered.map((r) => (
+          <li key={r.indentNo} className="flex flex-wrap items-center gap-2">
+            <span>
+              Indent <b>{r.indentNo}</b> (order {r.poNumber}) has {r.lines} line{r.lines === 1 ? '' : 's'} of the same sections with no supplier / PO no. yet. Record the Tally PO no. and supplier on Purchase.
+            </span>
+            <Link href="/purchase/section" className={fix}>Fix – record Tally PO</Link>
+          </li>
+        ))}
+        {none && (
+          <li className="flex flex-wrap items-center gap-2">
+            <span>No indent line is ordered to {vendor}. If this truck has no indent, enter it as an open-market purchase.</span>
+            <Link href="/receive?home=purchase&tab=enter" className={fix}>Fix – purchase entry</Link>
+          </li>
+        )}
+      </ul>
+    </div>
   );
 }
 

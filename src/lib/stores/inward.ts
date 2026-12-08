@@ -30,6 +30,25 @@ export interface OpenPoLine {
   basis?: string;
 }
 
+/** Party key for vendor names: upper case, letters / digits only, "M/s" and company words dropped. */
+const vendorKey = (n: string | null | undefined) =>
+  String(n ?? '')
+    .toUpperCase()
+    .replace(/^\s*M\s*\/\s*S\.?\s+/, '')
+    .replace(/\b(PVT|PRIVATE|LTD|LIMITED|CO|COMPANY|INDIA|AND)\b/g, ' ')
+    .replace(/[^A-Z0-9]/g, '');
+
+/**
+ * A supplier name on an indent line belongs to a vendor when one key is the start of the other ("Aanchal" =
+ * "Aanchal Ispat Limited", "AANCHAL ISPAT LTD" = "Aanchal Ispat Limited"); at least 4 letters, never a guess.
+ */
+export function vendorNameMatches(vendorName: string, lineName: string | null | undefined): boolean {
+  const a = vendorKey(vendorName);
+  const b = vendorKey(lineName);
+  if (a.length < 4 || b.length < 4) return a.length > 0 && a === b;
+  return a.startsWith(b) || b.startsWith(a);
+}
+
 /** Balance bars of a PO line (never negative). */
 export const poBalance = (l: Pick<OpenPoLine, 'orderedBars' | 'receivedBars'>) => Math.max(0, l.orderedBars - l.receivedBars);
 

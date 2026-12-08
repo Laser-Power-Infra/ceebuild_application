@@ -171,6 +171,8 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
     G('Purchase orders', [
       L('Purchase orders', '/purchase/section', ['Purchase Desk', 'Tally PO link']),
       L('PO placed by mail', '/purchase/mail-po', ['Record PO placed by mail', 'Mail PO', 'R-PO amendment']),
+      // Puja 08-12-2026: the mill's expected rolling of placed RM orders -> RM expected / earliest start / ready for inspection.
+      L('Rolling, delivery & unloading plan', '/purchase/rolling', ['Rolling schedule', 'Mill rolling schedule', 'Delivery plan', 'Unloading plan', 'RM due this week']),
       L('Suppliers & rates', '/admin/vendors', ['Vendor Master']),
     ]),
     G('Inward follow-up', [

@@ -40,6 +40,7 @@ export const TILE_INVENTORY: TileEntry[] = [
     ['Payables due this week', '/drill/payables-week', 'list'],
     ['Gaps to fix', '/home/gaps', 'list'],
     ['Approvals waiting', '/drill/approve', 'list'],
+    ['RM due this week', '/purchase/rolling?f=week', 'filter', 'rolling plan rows still planned with arrival by Sunday (overdue included): figure = sections · MT of those rows (Puja 08-12-2026)'],
     ['VA vs floor – open orders', '/drill/va-floor', 'list', 'ratio: opens its parts – net (numerator) per counted order; basis line explains'],
     ['Data-health chips (Tally, gate sheet, mail, stock count)', '/accounts/tally …', 'page', 'status chips, not counts'],
   ]),
