@@ -2811,3 +2811,5 @@ Migration `20261203220000_purchase_vendor_inspector` (additive): `vendor_rating_
 - 07-12-2026 (Minmoy): BOM check – an Admin can approve a hard-fail check by hand ("Approve anyway (manual override)"); remarks required, saved as "MANUAL OVERRIDE (hard fail): ..." in the decision and edit log.
 
 - 08-12-2026 (Minmoy): BOM check – no mail to Puja for a hard-fail check (approve by hand / correct on the page). Order documents kept only on Drive (Mail Documents mapping) now show in the order repository with their Drive link.
+
+- 08-12-2026 (Minmoy, T8): maintenance job AIL_REMAP_0612 – the 1 x 4270 mm angle (RCV-261205-191833) stays on Lanarsy (no longer moved to LCC 4P-6); new report "Lot -> line (T8)" lists every lot of RCV-261205-192052 / -153714 / -191833 / -153513 and invoice AIL/P/26-27/1340 against its Lanarsy indent line.
