@@ -178,6 +178,8 @@ export interface MarkBoardRow {
   firstOff: FirstOff;
   /** Cut length the cutting plan uses (verified blank length for a verified forming item). */
   planCutMm: number | null;
+  /** T2: features captured for the mark (approved drawing + mark): count, to-confirm count, kinds. */
+  features: { count: number; toConfirm: number; kinds: string[] };
 }
 
 export interface MarkBoard {
@@ -207,6 +209,20 @@ export async function markBoard(orderId: number): Promise<MarkBoard> {
     partDrawingFilesFor([orderId]),
     firstOffFor(ps.map((p) => ({ orderId, markNo: p.markNo!, sectionKey: p.sectionKey, section: p.section, description: p.description }))),
   ]);
+  // T2 (08-12-2026): features per approved drawing + mark (drawing mark = part after the last "/").
+  const libIds = await prisma.approvedDrawing.findMany({ where: { status: { in: ['APPROVED', 'SUPERSEDED'] } }, select: { id: true, drawingNo: true } });
+  const wantKeys = new Set(nos.filter(Boolean).map((n) => drawingKey(n)));
+  const libOf = new Map<number, string>(libIds.filter((d) => wantKeys.has(drawingKey(d.drawingNo))).map((d) => [d.id, drawingKey(d.drawingNo)]));
+  const feats = libOf.size ? await prisma.drawingFeature.findMany({ where: { drawingId: { in: [...libOf.keys()] } }, select: { drawingId: true, markNo: true, kind: true, toConfirm: true } }) : [];
+  const featBy = new Map<string, { count: number; toConfirm: number; kinds: string[] }>();
+  for (const f of feats) {
+    const k = `${libOf.get(f.drawingId!)}|${f.markNo.trim().toUpperCase()}`;
+    const c = featBy.get(k) ?? { count: 0, toConfirm: 0, kinds: [] };
+    c.count++;
+    if (f.toConfirm) c.toConfirm++;
+    if (!c.kinds.includes(f.kind)) c.kinds.push(f.kind);
+    featBy.set(k, c);
+  }
   const rows: MarkBoardRow[] = ps.map((p, i) => {
     const no = nos[i];
     const a = no ? (refs.get(drawingKey(no)) ?? null) : null;
@@ -227,6 +243,7 @@ export async function markBoard(orderId: number): Promise<MarkBoard> {
       partDrawing: pd ? { href: fileLink(pd.id), drawingNo: pd.drawingNo, revision: pd.revision } : null,
       firstOff: f,
       planCutMm: p.lengthMm ? planCutLength(p.lengthMm, f) : null,
+      features: featBy.get(`${drawingKey(no)}|${splitMark(p.markNo!, p.lengthMm, no).mark}`) ?? { count: 0, toConfirm: 0, kinds: [] },
     };
   });
   const miss = new Map<string, { drawingNo: string; state: string; marks: number }>();
