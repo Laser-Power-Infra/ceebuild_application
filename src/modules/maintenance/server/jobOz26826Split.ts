@@ -59,7 +59,7 @@ export async function runOz26826Split(ctx: JobCtx): Promise<JobReport> {
   const m1 = pieces.find((p) => String(p.mark_no).trim().toUpperCase() === 'M1');
   const m2 = pieces.find((p) => String(p.mark_no).trim().toUpperCase() === 'M2');
   const entryOk =
-    !!entry && entry.map_status === 'MANUAL' && Number(entry.qty_made) === SPLIT.M1 + SPLIT.M2 && Number(entry.length_mm) === 1450 && /FLAT75X6|FL75X6/i.test(String(entry.section_key ?? '').replace(/\s/g, ''));
+    !!entry && entry.map_status === 'MANUAL' && Number(entry.qty_made) === SPLIT.M1 + SPLIT.M2 && Number(entry.length_mm) === 1450 && /75X6/.test(String(entry.section_key ?? '').toUpperCase().replace(/[^0-9X]/g, '')); // stored as "75x6" (Satya's typed section)
 
   // ---------------------------------------------------------------- plan
   const poLine = poLines[0];
