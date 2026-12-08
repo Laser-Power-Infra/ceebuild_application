@@ -9,11 +9,12 @@ import { orderCompletionView } from '@/modules/cockpit/server/completionHistory'
 import { hubLang } from '@/lib/ui/hubServer';
 import { OrderJourney } from '@/components/hub/OrderJourney';
 import { PoChecksBox } from '@/modules/orders/ui/PoChecksBox';
+import { AwaitedRevisionBox } from '@/modules/orders/ui/AwaitedRevisionBox';
 import { orderExecuted } from '@/modules/dispatch/server/executed';
 
 export const metadata = { title: 'Order · Ceebuild' };
 
-export default async function Page({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ pocheck?: string; pocheckErr?: string }> }) {
+export default async function Page({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ pocheck?: string; pocheckErr?: string; revok?: string; reverr?: string }> }) {
   const { id } = await params;
   const sp = await searchParams;
   const n = Number(id);
@@ -51,6 +52,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
           }}
         />
         {role !== 'Production' && <PoChecksBox orderId={n} canDecide={can(role, 'orders.cancel')} back={`/orders/${n}`} ok={sp.pocheck} err={sp.pocheckErr} />}
+        {role !== 'Production' && <AwaitedRevisionBox orderId={n} canDecide={can(role, 'orders.cancel')} money={money} ok={sp.revok} err={sp.reverr} />}
       </div>
       <OrderPage initial={await moneySafeOrder(order)} role={role} />
     </>
