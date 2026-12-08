@@ -51,19 +51,19 @@ export const HIDDEN_MODULES: HiddenModule[] = [
   { path: '/orders/dormant', label: 'Dormant Open Orders', reason: 'Not in UI templates rev 1 (orders list / ORD-01 only).' },
   { path: '/orders/*/legacy', label: 'Order legacy history', reason: 'Not one of the 9 ORD-01 order tabs.' },
   { path: '/orders/*/register', label: 'Order planning register (migrated)', reason: 'Not one of the 9 ORD-01 order tabs.' },
-  { path: '/stores/traceability', label: 'Stock Traceability & Stock Take', reason: 'Not in UI templates rev 1 (FAC-03 Stores is /factory/stores).' },
   { path: '/factory/dimension-checks', label: 'Random Dimension Checks', reason: 'SAT-03 hourly entry carries the sampling readings; separate page not in UI templates rev 1.' },
   { path: '/admin/capex', label: 'Capex Proposals', reason: 'Not in the ADM-00 admin index list.' },
   { path: '/admin/contractor-quality', label: 'Contractor Quality', reason: 'Not in the ADM-00 admin index list.' },
   { path: '/admin/setup', label: 'Pending setup (M-list)', reason: 'Replaced by PIN-01 Pending inputs (/home/pending-inputs).' },
   { path: '/admin/leakage', label: 'Leakage & Control Checks', reason: 'MGT-01 shows leakage flags on the Management page; separate page not in UI templates rev 1.' },
-  { path: '/admin/audit', label: 'Audit Trail & Protection', reason: 'Not in the ADM-00 admin index list.' },
   { path: '/admin/drawing-standards', label: 'Drawing Standards', reason: 'Not in the ADM-00 admin index list.' },
   { path: '/finance/tally-coverage', label: 'Tally data coverage', reason: 'Not in UI templates rev 1 (ACC-01 Tally reconciliation is kept).' },
   { path: '/growth/pricing', label: 'Growth – pricing', reason: 'Not a GRO-01 tile.' },
   { path: '/growth/tenders', label: 'Growth – tenders', reason: 'Not a GRO-01 tile.' },
   // '/?tab=logs' (Audit log) and '/?tab=master' (Master dropdowns) are shown again (07-12-2026): the Admin left panel
   // links to both (Settings › Audit log (costing) / Master dropdowns) and they answered 404 on the spec-only server.
+  // '/stores/traceability' (Factory › Traceability) and '/admin/audit' (Admin › Audit trail) shown again (09-12-2026,
+  // backlog 3.2): the left panel links to both and the proxy answered 404 for them on the spec-only server.
 ];
 
 const OFF_VALUES = new Set(['false', '0', 'off', 'no']);
