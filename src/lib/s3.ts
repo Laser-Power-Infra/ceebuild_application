@@ -19,6 +19,8 @@ export const S3_BUCKET = env.S3_BUCKET || 'ceebuild-docket';
 const s3Ready = !!(env.S3_ACCESS_KEY && env.S3_SECRET_KEY);
 export const useNeon = fileDbConfigured;
 export const useDrive = !useNeon && env.FILE_STORE === 'drive' && driveConfigured;
+/** Old files on Drive are still opened (Drive link / read) when Neon is the upload store. */
+export const driveFiles = env.FILE_STORE === 'drive' && driveConfigured;
 /** True when uploads can be stored (Neon, Drive or S3). Name kept: 64 callers check it. */
 export const s3Configured = useNeon || useDrive || s3Ready;
 
@@ -76,6 +78,11 @@ export async function getObject(key: string): Promise<{ body: Uint8Array; conten
   if (useNeon) {
     const f = await fileDbGet(key);
     if (f) return f;
+    // Files moved to Google Drive before Neon (Puja 06-12-2026) are still read from Drive (Minmoy 08-12-2026: docs not opening).
+    if (driveConfigured) {
+      const d = await driveGet(key).catch((e) => (console.error('drive read', key, e), null));
+      if (d) return d;
+    }
     if (client) return s3Get(key).catch(() => null);
     return null;
   }
