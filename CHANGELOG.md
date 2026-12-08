@@ -3,6 +3,10 @@
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
 
+### Badarpur OZ26826-003 split job + one-file part drawings (09-12-2026, Puja)
+- Admin › Maintenance: ORDER9_REPORT_0912 (read-only report, run #21) and OZ26826_SPLIT_0912 (dry run, then apply with table copies): Cachar MTOUTNO1273 / Rangia MTOUTNO1270 old-register challans off OZ26826-003 (dispatched = real 21,951 kg); OZ26826-003 = 100 sets (Tally order 100 SET @ 19,012.40), M1 / M2 "Added later – short supply"; 33-set revision rejected; new order "PO AWAITED – ADV-33SETS" 33 sets @ Rs 25,500 (offer CEE-000542, BOM Rev 2 × 33, fresh PO applied there); pending stock-assign requests (not approved) and allocated bars moved to it; Satya's entry #10 split 20 M1 + 8 M2 and mapped; part drawings generated for OZ26826-003 (M1 / M2). The 13 cutting jobs of 08-12 are listed for re-planning.
+- Part drawings: one uploaded PDF holding several marks with as many pages as marks typed = page n is mark n; each mark opens its own page (Lanarsy PO 112 annexure, 58 part drawings).
+
 ### File store: Neon unreachable no longer blocks uploads / opening files (09-12-2026, Puja)
 - Uploads failed with "Could not store the drawing" and stored drawings did not open ("could not be read from the file store") while the Neon file database (FILE_DB_URL) was unreachable. Now a failed Neon write stores the file in Google Drive (service account, anyone with the link) – else MinIO – under the same key, and a failed Neon read looks in Drive, then MinIO. Errors are logged "[file store] …" for Minmoy to fix the Neon connection.
 - Code: src/lib/s3.ts (putObject, getObject). How to test: upload a drawing in the Approved Drawing Library / order Drawings & mapping – it saves; Open works.
