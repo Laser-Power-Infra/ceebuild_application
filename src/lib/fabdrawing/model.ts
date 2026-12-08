@@ -52,7 +52,7 @@ export interface FabHoleFeature {
   diaMm?: number | null;
   /** Gauge / offset from the heel or edge, mm; null = standard gauge. */
   offsetMm?: number | null;
-  source: 'DRAWING' | 'STANDARD' | 'MANUAL';
+  source: 'DRAWING' | 'REFERENCE' | 'STANDARD' | 'MANUAL';
   toConfirm: boolean;
   note?: string | null;
 }
@@ -231,7 +231,7 @@ export function buildFabModel(input: { bom: FabBom; header: FabHeader; standards
     if (m.holes && m.holes.positionsMm.length === 0) {
       m.notes.unshift(`${gm?.holeCount ?? '?'} holes ${m.holeDiaMm ?? '?'} dia – positions TO CONFIRM.`);
     } else if (m.holes) {
-      const src = m.holes.source === 'DRAWING' ? 'from the approved drawing' : m.holes.source === 'MANUAL' ? 'entered by hand' : 'from the drawing standards';
+      const src = m.holes.source === 'DRAWING' ? 'from the approved drawing' : m.holes.source === 'REFERENCE' ? `from the earlier approved drawing${m.holes.note ? ` ${m.holes.note}` : ''} (for approval)` : m.holes.source === 'MANUAL' ? 'entered by hand' : 'from the drawing standards';
       m.notes.unshift(`${m.holes.positionsMm.length} holes ${m.holeDiaMm ?? '?'} dia at ${m.holes.positionsMm.join(' / ')} from end A (${src})${m.holes.toConfirm ? ' – TO CONFIRM' : ''}.`);
       if (m.holes.note) m.notes.push(m.holes.note);
     } else {
