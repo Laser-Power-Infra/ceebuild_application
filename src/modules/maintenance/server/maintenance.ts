@@ -426,7 +426,26 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
                 `UPDATE rm_indent_lines x SET bars = b.bars, wt_kg = b.wt_kg, ordered_to_kind = b.ordered_to_kind, order_note = b.order_note FROM ${bil} b WHERE x.id = b.id AND coalesce(x.order_note, '') LIKE '%LCC_PLATES_STOCK_0912%' AND (x.bars IS DISTINCT FROM b.bars OR x.ordered_to_kind IS DISTINCT FROM b.ordered_to_kind OR x.order_note IS DISTINCT FROM b.order_note)`,
               )
             ).rowCount ?? 0;
-        done.push(`${ar.rowCount} pending stock-assign request(s) deleted, ${subs} substitution(s) deleted, ${lines} IND-5-1 line(s) restored`);
+        // Plans of an earlier run whose cards this run updated (re-apply): lines / cards / operations back from the copy.
+        let back = 0;
+        const [bp, bpl, bc, bcl, bco] = ['daily_plan', 'daily_plan_line', 'production_card', 'production_card_line', 'card_operation'].map(bk);
+        if (bp && bpl && bc && bcl && bco) {
+          const ids = (await c.query<{ id: number }>(`SELECT DISTINCT record_id AS id FROM "edit-logs" WHERE table_name = 'daily_plan' AND field_name = 'cards updated (LCC_PLATES_STOCK_0912)' AND strpos(user_name, $1) = 1`, [r.run_user])).rows.map((x) => x.id);
+          if (ids.length) {
+            const booked = (await c.query(`SELECT 1 FROM production_entry e JOIN production_card k ON k.card_id = e.card_id WHERE k.plan_id = ANY($1::int[]) LIMIT 1`, [ids])).rowCount;
+            if (booked) done.push('updated plan(s) kept – production entered on their cards');
+            else {
+              await c.query('DELETE FROM daily_plan_line WHERE plan_id = ANY($1::int[])', [ids]);
+              await c.query(`UPDATE daily_plan x SET status = b.status, note = b.note, released_by = b.released_by, released_at = b.released_at FROM ${bp} b WHERE x.plan_id = b.plan_id AND x.plan_id = ANY($1::int[])`, [ids]);
+              await c.query(`INSERT INTO daily_plan_line SELECT * FROM ${bpl} WHERE plan_id = ANY($1::int[])`, [ids]);
+              await c.query(`INSERT INTO production_card SELECT * FROM ${bc} WHERE plan_id = ANY($1::int[])`, [ids]);
+              await c.query(`INSERT INTO production_card_line SELECT * FROM ${bcl} WHERE card_id IN (SELECT card_id FROM ${bc} WHERE plan_id = ANY($1::int[]))`, [ids]);
+              await c.query(`INSERT INTO card_operation SELECT * FROM ${bco} WHERE card_id IN (SELECT card_id FROM ${bc} WHERE plan_id = ANY($1::int[]))`, [ids]);
+              back = ids.length;
+            }
+          }
+        }
+        done.push(`${ar.rowCount} pending stock-assign request(s) deleted, ${subs} substitution(s) deleted, ${lines} IND-5-1 line(s) restored, ${back} updated plan(s) restored with their earlier cards`);
       }
       // Aanchal invoice 1340: allocations of the run go (rows it switched off come back), the lots / receipts it made go,
       // lots of the touched orders (length, kg, decision, mapping) and the GRN headers / indent lines it changed come
