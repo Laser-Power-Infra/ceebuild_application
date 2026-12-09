@@ -42,9 +42,48 @@ export interface StockAutoDecision extends StockAssignAutoOut {
 
 /** Decision for one request (reads only). */
 export async function decideStockAssignRequest(requestId: number, settings?: StockAssignAutoSettings): Promise<StockAutoDecision> {
-  const st = settings ?? (await stockAssignAutoSettings());
   const r = await prisma.approvalRequest.findUnique({ where: { id: requestId } });
   if (!r || r.type !== 'STOCK_ASSIGN') throw new UserError('Not a stock-assign request.');
+  return decideStockAssignFor({ id: r.id, orderId: r.orderId, payload: r.payload, refId: r.refId }, settings);
+}
+
+/**
+ * Substitution approved by Puja (payload.substitutionApproved + needKeys + lines, e.g. LCC_PLATES_STOCK_0912): counted
+ * only when every needed section → the bar's section is on record for the order in section_substitutions; the open
+ * pieces of the named marks = BOM qty (latest BOM) − pieces cut (cards are not netted: the request's own card may exist).
+ */
+async function approvedSubstitution(orderId: number | null, p: Record<string, unknown>, rowKey: string | null, assumeRecorded = false): Promise<{ note: string; askedPcs: number; openPcs: number } | null> {
+  if (!orderId || !rowKey || !p.substitutionApproved || !Array.isArray(p.needKeys) || !p.needKeys.length) return null;
+  const ok = await prisma.$queryRawUnsafe<{ ok: boolean }[]>(`SELECT to_regclass('section_substitutions') IS NOT NULL AS ok`).then((x) => !!x[0]?.ok).catch(() => false);
+  if (!ok && !assumeRecorded) return null;
+  const k = (s: unknown) => String(s ?? '').toUpperCase().replace(/[^A-Z0-9.]/g, '');
+  const subs = ok ? await prisma.$queryRawUnsafe<{ f: string; t: string }[]>(`SELECT from_key AS f, to_key AS t FROM section_substitutions WHERE order_id = $1`, orderId) : [];
+  const needKeys = [...new Set((p.needKeys as unknown[]).map(k))];
+  if (!assumeRecorded && !needKeys.every((n) => n === k(rowKey) || subs.some((s) => k(s.f) === n && k(s.t) === k(rowKey)))) return null;
+  const lines = (Array.isArray(p.lines) ? p.lines : []) as Record<string, unknown>[];
+  const asked = new Map<string, number>();
+  for (const l of lines) asked.set(k(l.markNo), (asked.get(k(l.markNo)) ?? 0) + (Number(l.pcs) || 0));
+  const marks = [...asked.keys()];
+  if (!marks.length) return { note: String(p.substitutionApproved), askedPcs: 0, openPcs: 0 };
+  const bom = await prisma.$queryRawUnsafe<{ mark: string; qty: unknown }[]>(
+    `SELECT regexp_replace(upper(p.mark_no), '[^A-Z0-9.]', '', 'g') AS mark, sum(coalesce(p.total_qty, p.qty_per_set * coalesce(p.sets, 1)))::float AS qty
+       FROM bom_pieces p WHERE p.upload_id = (SELECT max(id) FROM bom_uploads WHERE order_id = $1) AND regexp_replace(upper(p.mark_no), '[^A-Z0-9.]', '', 'g') = ANY($2::text[]) GROUP BY 1`,
+    orderId,
+    marks,
+  );
+  const cut = await prisma.$queryRawUnsafe<{ mark: string; pcs: number }[]>(
+    `SELECT regexp_replace(upper(mark_no), '[^A-Z0-9.]', '', 'g') AS mark, coalesce(sum(pieces), 0)::int AS pcs FROM production_entries WHERE order_id = $1 AND operation IN ('CROPPING', 'SHEARING') AND regexp_replace(upper(mark_no), '[^A-Z0-9.]', '', 'g') = ANY($2::text[]) GROUP BY 1`,
+    orderId,
+    marks,
+  );
+  let open = 0;
+  for (const m of marks) open += Math.max(0, Math.floor(Number(bom.find((b) => b.mark === m)?.qty ?? 0)) - (cut.find((c) => c.mark === m)?.pcs ?? 0));
+  return { note: String(p.substitutionApproved), askedPcs: [...asked.values()].reduce((a, n) => a + n, 0), openPcs: open };
+}
+
+/** Decision for a request (saved, or one still to be raised: id 0 – the dry run of a job). Reads only. */
+export async function decideStockAssignFor(r: { id: number; orderId: number | null; payload: unknown; refId?: number | null }, settings?: StockAssignAutoSettings, opts: { assumeSubRecorded?: boolean } = {}): Promise<StockAutoDecision> {
+  const st = settings ?? (await stockAssignAutoSettings());
   const p = obj(r.payload);
   const stockId = Number(p.stockId ?? r.refId);
   const row = stockId > 0 ? await prisma.rmStoreStock.findUnique({ where: { id: stockId } }) : null;
@@ -54,7 +93,7 @@ export async function decideStockAssignRequest(requestId: number, settings?: Sto
   const upload = orderId ? await prisma.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true, status: true } }) : null;
   const holds =
     upload && row
-      ? await prisma.bomPiece.findMany({ where: { uploadId: upload.id, sectionKey: row.sectionKey, supplyHold: true, supplyConfirmedAt: null }, select: { markNo: true } }).catch(() => [])
+      ? await prisma.bomPiece.findMany({ where: { uploadId: upload.id, sectionKey: { in: [row.sectionKey, ...(Array.isArray(p.needKeys) ? (p.needKeys as unknown[]).map(String) : [])] }, supplyHold: true, supplyConfirmedAt: null }, select: { markNo: true } }).catch(() => [])
       : [];
 
   // Candidates (ungated open demand of validated BOMs of live orders), net of bars already reserved / asked for each order.
@@ -98,8 +137,12 @@ export async function decideStockAssignRequest(requestId: number, settings?: Sto
     if (row.lengthMm === KEEP.lengthMm && norm(row.sectionKey) === norm(KEEP.sectionText)) kept = KEEP.note;
   }
 
+  const subApproved = p.substitution ? await approvedSubstitution(orderId, p, row?.sectionKey ?? null, !!opts.assumeSubRecorded).catch(() => null) : null;
+  const orderRank = subApproved && orderId ? ((await import('@/modules/production/server/priority').then((m) => m.orderPriorities([orderId])).catch(() => new Map())) as Map<number, { rank: number }>).get(orderId)?.rank ?? null : null;
   const d = decideStockAssign(
     {
+      substitutionApproved: subApproved,
+      orderRank,
       requestId: r.id,
       orderId,
       bars,
