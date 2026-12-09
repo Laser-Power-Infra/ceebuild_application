@@ -9,7 +9,8 @@ import { actualZincPct, buildPackingLines, lineWeights, packingTotals, renderPac
 import { saleItemsToPack } from '@/lib/bom/saleItems';
 import { saleBomMarksOfOrder, saleMarksOfOrder, saleMarksOfOrders } from '@/modules/bom/server/saleItems';
 
-export type PackingSource = 'CALL' | 'DI' | 'DISPATCH';
+/** GALV_OUT = galvanising OUT lot saved with kanta slips (Puja 09-12-2026), made by saveGalvOutLot. */
+export type PackingSource = 'CALL' | 'DI' | 'DISPATCH' | 'GALV_OUT';
 
 export interface PackingListView {
   id: number;
@@ -173,12 +174,18 @@ export async function deletePackingList(id: number, user: AuthUser) {
   return { id };
 }
 
-async function sourceLabels(rows: { callId: number | null; diId: number | null; dispatchId: number | null; sourceType: string }[]) {
+async function sourceLabels(rows: { id?: number; callId: number | null; diId: number | null; dispatchId: number | null; sourceType: string }[]) {
+  const galvIds = rows.filter((r) => r.sourceType === 'GALV_OUT' && r.id).map((r) => r.id!);
+  const galv = galvIds.length ? await (await import('@/modules/registers/server/galvOutLots')).galvOutLots({ packingListIds: galvIds }).catch(() => []) : [];
   const calls = await prisma.inspectionCall.findMany({ where: { id: { in: rows.map((r) => r.callId).filter((x): x is number => !!x) } }, select: { id: true, callNo: true } });
   const dis = await prisma.dispatchInstruction.findMany({ where: { id: { in: rows.map((r) => r.diId).filter((x): x is number => !!x) } }, select: { id: true, diNo: true } });
   const ds = await prisma.dispatch.findMany({ where: { id: { in: rows.map((r) => r.dispatchId).filter((x): x is number => !!x) } }, select: { id: true, invoiceNo: true, dispatchDate: true, vehicleNo: true } });
-  return (r: { callId: number | null; diId: number | null; dispatchId: number | null; sourceType: string }) => {
+  return (r: { id?: number; callId: number | null; diId: number | null; dispatchId: number | null; sourceType: string }) => {
     if (r.sourceType === 'CALL') return `Inspection lot ${calls.find((c) => c.id === r.callId)?.callNo ?? `call #${r.callId}`}`;
+    if (r.sourceType === 'GALV_OUT') {
+      const g = galv.find((x) => r.id && x.packingListIds.includes(r.id));
+      return g ? `Galvanising OUT ${g.tallyChallanNo ? `challan ${g.tallyChallanNo}` : `lot TP-G${g.id} (challan pending – from Tally)`} to ${g.galvaniser} dt ${g.date}${g.vehicleNo ? ` (${g.vehicleNo})` : ''}` : 'Galvanising OUT';
+    }
     if (r.sourceType === 'DI') return `DI ${dis.find((d) => d.id === r.diId)?.diNo ?? `#${r.diId}`}`;
     const d = ds.find((x) => x.id === r.dispatchId);
     return `Dispatch ${d?.invoiceNo ? `inv ${d.invoiceNo}` : `#${r.dispatchId}`}${d ? ` dt ${ymd(d.dispatchDate)}` : ''}${d?.vehicleNo ? ` (${d.vehicleNo})` : ''}`;

@@ -52,6 +52,12 @@ export async function saveGalvEntries(input: Record<string, unknown>, user: Auth
   const lines = (Array.isArray(input.lines) ? input.lines : []) as { orderId: unknown; markNo: unknown; pieces: unknown }[];
   const clean = lines.map((l) => ({ orderId: Number(l.orderId), markNo: String(l.markNo ?? '').trim(), pieces: Math.floor(Number(l.pieces)) })).filter((l) => l.orderId && l.markNo && l.pieces > 0);
   if (!clean.length) throw new UserError('Tick at least one mark and enter its pieces.');
+  // Puja 09-12-2026: OUT needs no challan no. – kanta slips + RM-trail kg, lot "Challan pending – from Tally".
+  if (direction === 'OUT' && !String(input.challanNo ?? '').trim()) {
+    const { saveGalvOutLot } = await import('./galvOutLots');
+    return saveGalvOutLot(input, clean, user);
+  }
+  if (!String(input.challanNo ?? '').trim()) throw new UserError('Challan no. is required for a receipt IN.');
   const byOrder = new Map<number, typeof clean>();
   for (const l of clean) byOrder.set(l.orderId, [...(byOrder.get(l.orderId) ?? []), l]);
   for (const [orderId, ls] of byOrder) {

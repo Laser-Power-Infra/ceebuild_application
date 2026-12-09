@@ -5,6 +5,10 @@ import { galvReadyAction, saveGalvEntriesAction } from '@/app/actions/registers'
 import { AddEntryDialog } from '@/components/hub/AddEntryDialog';
 import { MaterialPicker, type PickRow } from '@/components/hub/MaterialPicker';
 import type { GalvReadyRow } from '@/modules/registers/server/galvReady';
+import { galvOutPreviewAction } from '@/app/actions/kantaSlips';
+import { KantaSlips, newMoveKey } from '@/modules/factory/ui/KantaSlips';
+import type { MovementView } from '@/modules/factory/server/kantaSlips';
+import type { GalvOutPreview } from '@/modules/registers/server/galvOutLots';
 
 const field = 'h-9 rounded border border-slate-300 bg-white px-2 text-sm';
 const today = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
@@ -48,15 +52,37 @@ function GalvEntryForm({ data, onSaved, readOnly }: { data: GalvData | null; onS
     search: `${r.poNumber} ${r.markNo} ${r.section ?? ''} ${r.with ?? ''}`,
     available: direction === 'OUT' ? r.readyOut : r.pendingIn,
   }));
+  // Puja 09-12-2026: OUT = kanta slips (empty / loaded) instead of a challan no.; black kg by RM inward backward mapping.
+  const [moveKey, setMoveKey] = useState(() => newMoveKey());
+  const [mv, setMv] = useState<MovementView | null>(null);
+  const [pv, setPv] = useState<GalvOutPreview | null>(null);
+  const [basis, setBasis] = useState<'RM_TRAIL' | 'KANTA'>('RM_TRAIL');
+  const [vehicleNo, setVehicleNo] = useState('');
+  const lines = Object.entries(pick).map(([k, v]) => ({ orderId: Number(k.split('|')[0]), markNo: k.split('|').slice(1).join('|'), pieces: Number(v) })).filter((l) => l.pieces > 0);
+  const linesKey = JSON.stringify(lines);
+  const netKg = mv?.net.state === 'COMPLETE' ? mv.net.netKg : null;
+  useEffect(() => {
+    if (direction !== 'OUT' || readOnly) return;
+    const ls = JSON.parse(linesKey) as typeof lines;
+    if (!ls.length) return setPv(null);
+    const t = setTimeout(() => void galvOutPreviewAction(ls, moveKey).then((r) => r.success && setPv(r.data)), 300);
+    return () => clearTimeout(t);
+  }, [direction, readOnly, linesKey, moveKey, netKg]);
   const save = async () => {
     setBusy(true);
     setMsg(null);
-    const lines = Object.entries(pick).map(([k, v]) => ({ orderId: Number(k.split('|')[0]), markNo: k.split('|').slice(1).join('|'), pieces: Number(v) }));
-    const r = await saveGalvEntriesAction({ direction, ...h, lines });
+    const r = await saveGalvEntriesAction(direction === 'OUT' ? { direction, date: h.date, vendorId: h.vendorId, remarks: h.remarks, vehicleNo, moveKey, blackBasis: basis, lines } : { direction, ...h, lines });
     setBusy(false);
     if (!r.success) return setMsg({ ok: false, text: r.error });
     setMsg({ ok: true, text: r.data });
     setPick({});
+    if (direction === 'OUT') {
+      setMoveKey(newMoveKey());
+      setMv(null);
+      setPv(null);
+      setVehicleNo('');
+      setBasis('RM_TRAIL');
+    }
     onSaved?.();
   };
   return (
@@ -66,7 +92,28 @@ function GalvEntryForm({ data, onSaved, readOnly }: { data: GalvData | null; onS
         <label><input type="radio" checked={direction === 'IN'} onChange={() => (setDirection('IN'), setPick({}))} /> Receive IN (sent, not back)</label>
       </div>
       <MaterialPicker rows={pickRows} value={pick} onChange={setPick} availableLabel={direction === 'OUT' ? 'Ready to send' : 'With galvaniser'} />
-      {!readOnly && (
+      {!readOnly && direction === 'OUT' && (
+        <>
+          <div className="flex flex-wrap gap-2">
+            <input type="date" className={field} value={h.date} onChange={(e) => setH({ ...h, date: e.target.value })} />
+            <select className={field} value={h.vendorId} onChange={(e) => setH({ ...h, vendorId: e.target.value })}>
+              <option value="">Galvaniser (rate contract)</option>
+              {(data?.vendors ?? []).map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+            </select>
+            <input className={`${field} w-36`} placeholder="Vehicle no. (optional)" value={vehicleNo} onChange={(e) => setVehicleNo(e.target.value)} />
+            <input className={field} placeholder="Remarks" value={h.remarks} onChange={(e) => setH({ ...h, remarks: e.target.value })} />
+          </div>
+          <KantaSlips stage="GALV_OUT" moveKey={moveKey} onChange={setMv} />
+          {pv && <OutWeights pv={pv} basis={basis} setBasis={setBasis} />}
+          <div className="flex flex-wrap items-center gap-2">
+            <button className="h-9 rounded bg-blue-600 px-3 font-semibold text-white disabled:opacity-50" disabled={busy || !lines.length || !h.vendorId || (basis === 'KANTA' && netKg === null)} onClick={() => void save()}>
+              Save OUT – challan from Tally
+            </button>
+            <span className="text-xs text-slate-500">No challan no. here: the lot shows “Challan pending – from Tally” until the Tally job-work OUT / delivery note is linked. A packing list is made for each order. OUT only after release 4.1.</span>
+          </div>
+        </>
+      )}
+      {!readOnly && direction === 'IN' && (
         <>
           <div className="flex flex-wrap gap-2">
             <input className={field} placeholder="Challan no." value={h.challanNo} onChange={(e) => setH({ ...h, challanNo: e.target.value })} />
@@ -76,16 +123,58 @@ function GalvEntryForm({ data, onSaved, readOnly }: { data: GalvData | null; onS
               {((direction === 'IN' ? data?.vendorsIn : data?.vendors) ?? data?.vendors ?? []).map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
             </select>
             <input className={`${field} w-28`} placeholder="Black kg" inputMode="decimal" value={h.blackWtKg} onChange={(e) => setH({ ...h, blackWtKg: e.target.value })} />
-            {direction === 'IN' && <input className={`${field} w-28`} placeholder="Galv kg" inputMode="decimal" value={h.galvWtKg} onChange={(e) => setH({ ...h, galvWtKg: e.target.value })} />}
+            <input className={`${field} w-28`} placeholder="Galv kg" inputMode="decimal" value={h.galvWtKg} onChange={(e) => setH({ ...h, galvWtKg: e.target.value })} />
             <input className={field} placeholder="Remarks" value={h.remarks} onChange={(e) => setH({ ...h, remarks: e.target.value })} />
             <button className="h-9 rounded bg-blue-600 px-3 font-semibold text-white disabled:opacity-50" disabled={busy || !Object.keys(pick).length || !h.challanNo || !h.vendorId} onClick={() => void save()}>
-              Save {direction === 'OUT' ? 'OUT challan' : 'IN challan'}
+              Save IN challan
             </button>
           </div>
-          <p className="text-xs text-slate-500">One challan per order for the ticked marks (same challan no.). OUT only after release 4.1; IN never more than sent. Weights are taken on the challan when one order is ticked.</p>
+          <p className="text-xs text-slate-500">One challan per order for the ticked marks (same challan no.). IN never more than sent. Weights are taken on the challan when one order is ticked.</p>
         </>
       )}
       {msg && <p className={`text-xs ${msg.ok ? 'text-green-700' : 'text-rose-700'}`}>{msg.text}</p>}
+    </div>
+  );
+}
+
+const kgTxt = (n: number | null | undefined) => (n === null || n === undefined ? '–' : n.toLocaleString('en-IN', { maximumFractionDigits: 3 }));
+
+/** Per mark: pcs, black kg by RM inward backward mapping (or std), source lots; total vs kanta net (Puja 09-12-2026). */
+function OutWeights({ pv, basis, setBasis }: { pv: GalvOutPreview; basis: 'RM_TRAIL' | 'KANTA'; setBasis: (b: 'RM_TRAIL' | 'KANTA') => void }) {
+  const w = pv.weights;
+  const net = pv.movement?.net.state === 'COMPLETE' ? pv.movement.net.netKg : null;
+  return (
+    <div className="rounded-lg border border-slate-200 p-2 text-xs">
+      <b className="text-sm">Black kg of the picked pieces – RM inward backward mapping</b>
+      <table className="mt-1 w-full">
+        <thead className="bg-slate-50 text-left">
+          <tr><th className="p-1">PO</th><th className="p-1">Mark</th><th className="p-1 text-right">Pcs</th><th className="p-1 text-right">Length mm</th><th className="p-1 text-right">kg/m</th><th className="p-1 text-right">Kg</th><th className="p-1">Source</th></tr>
+        </thead>
+        <tbody>
+          {w.marks.map((m) => (
+            <tr key={`${m.orderId}|${m.markNo}`} className="border-t">
+              <td className="p-1">{m.poNumber}</td>
+              <td className="p-1">{m.markNo}</td>
+              <td className="p-1 text-right">{m.pieces}</td>
+              <td className="p-1 text-right">{m.lengthMm ?? '–'}</td>
+              <td className="p-1 text-right">{kgTxt(m.kgPerM)}</td>
+              <td className="p-1 text-right font-semibold">{kgTxt(m.kg)}</td>
+              <td className={`p-1 ${m.basis === 'RM_TRAIL' ? 'text-slate-700' : 'text-amber-800'}`}>{m.sources}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="mt-1 flex flex-wrap gap-2">
+        <span className="rounded bg-slate-100 px-2 py-1">Computed <b>{kgTxt(w.kg)} kg</b>{w.stdOnlyKg ? ` (RM trail ${kgTxt(w.trailKg)} + std ${kgTxt(w.stdOnlyKg)})` : ''}{w.marksWithoutWeight ? ` – ${w.marksWithoutWeight} mark(s) without weight` : ''}</span>
+        <span className="rounded bg-slate-100 px-2 py-1">Kanta net <b>{net === null ? 'slip pending' : `${kgTxt(net)} kg`}</b></span>
+        <span className={`rounded px-2 py-1 ${pv.check.over ? 'bg-rose-100 text-rose-800' : 'bg-green-50 text-green-800'}`}>{pv.check.text}</span>
+      </div>
+      <div className="mt-1 flex flex-wrap gap-3">
+        <span className="font-semibold">Lot black kg:</span>
+        <label><input type="radio" checked={basis === 'RM_TRAIL'} onChange={() => setBasis('RM_TRAIL')} /> Computed (RM trail) {kgTxt(w.kg)} kg</label>
+        <label className={net === null ? 'text-slate-400' : ''}><input type="radio" disabled={net === null} checked={basis === 'KANTA'} onChange={() => setBasis('KANTA')} /> Kanta net {net === null ? '(both slips needed)' : `${kgTxt(net)} kg`}</label>
+        <span className="text-slate-500">Both are kept on the lot.</span>
+      </div>
     </div>
   );
 }

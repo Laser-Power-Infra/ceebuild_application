@@ -40,10 +40,21 @@ export async function registerOptionsAction(orderId: unknown) {
 export async function addRegisterEntryAction(register: unknown, orderId: unknown, input: unknown) {
   // Shop-floor registers (stage, galvanising, inspection) are open to Production; DI, dispatch and billing are not.
   return write(
-    (user) => {
+    async (user) => {
       const key = keyOf(register);
       if (!can(user.role, registerEditCap(key))) throw new UserError('Your account cannot make this change.');
-      return addRegisterEntry(key, toId(orderId, 'order'), (input && typeof input === 'object' ? input : {}) as Record<string, unknown>, user);
+      const i = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+      const oid = toId(orderId, 'order');
+      // Puja 09-12-2026: galvanising OUT without a challan no. = kanta slip lot, challan pending from Tally.
+      if (key === 'galv' && i.direction !== 'IN' && !String(i.challanNo ?? '').trim()) {
+        const lines = (Array.isArray(i.lines) ? i.lines : []) as { markNo?: unknown; pieces?: unknown }[];
+        const { saveGalvOutLot } = await import('@/modules/registers/server/galvOutLots');
+        const clean = lines.map((l) => ({ orderId: oid, markNo: String(l.markNo ?? '').trim(), pieces: Math.floor(Number(l.pieces)) })).filter((l) => l.markNo && l.pieces > 0);
+        if (!clean.length) throw new UserError('Each line needs a mark no and pieces.');
+        const msg = await saveGalvOutLot(i, clean, user);
+        return { id: 0, warning: msg };
+      }
+      return addRegisterEntry(key, oid, i, user);
     },
     { roles: [...new Set([...rolesWith('stage.edit'), ...rolesWith('billing.edit')])] }, // + Accounts for invoice / collection / PBG-LC
   );

@@ -83,7 +83,7 @@ export function RegisterForm({ register, orderId, onClose, onSaved }: { register
     setError('');
     const payload = register === 'galv' ? { ...v, lines } : v;
     const r = await addRegisterEntryAction(register, orderId, payload);
-    if (r.success && copyRegister && (docIds.length || secLines.length)) {
+    if (r.success && r.data.id && copyRegister && (docIds.length || secLines.length)) {
       const l = await linkCopiesAction(copyRegister, r.data.id, docIds, secLines);
       if (!l.success) {
         setSaving(false);
@@ -102,7 +102,8 @@ export function RegisterForm({ register, orderId, onClose, onSaved }: { register
           {copyRegister && <CopyUpload register={copyRegister} orderId={orderId} onRead={onRead} />}
           {register === 'galv' && (
             <>
-              <Field id="f-challanNo" label="Challan no">{input('challanNo', { required: true, maxLength: 100 })}</Field>
+              {/* Puja 09-12-2026: OUT without challan no. = kanta slip lot, challan pending from Tally (Galvanising page). */}
+              <Field id="f-challanNo" label={v.direction === 'IN' ? 'Challan no' : 'Challan no (blank = from Tally later)'}>{input('challanNo', { required: v.direction === 'IN', maxLength: 100 })}</Field>
               <Field id="f-direction" label="Out / In">
                 <select id="f-direction" className={fieldCls} value={v.direction} onChange={(e) => setV((s) => ({ ...s, direction: e.target.value }))}>
                   <option value="OUT">Out to galvaniser</option>
