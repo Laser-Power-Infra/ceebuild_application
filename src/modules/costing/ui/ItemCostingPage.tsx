@@ -770,7 +770,7 @@ function CostingCard({ data, bom, canEdit, role, reload, onError }: { data: Data
           )}
           {/* Puja 30-11: the offer in the enquiry's unit, with the kg working beside it. */}
           {offer && (
-            <div className={`mt-3 rounded border px-3 py-2 text-xs ${offer.mismatch ? 'border-rose-300 bg-rose-50 text-rose-800' : 'border-slate-200 bg-slate-50 text-slate-700'}`}>
+            <div className={`mt-3 rounded border px-3 py-2 text-xs ${offer.mismatch ? 'border-rose-300 bg-rose-50 text-rose-800' : offer.warning ? 'border-amber-300 bg-amber-50 text-amber-800' : 'border-slate-200 bg-slate-50 text-slate-700'}`}>
               {offer.mismatch ? (
                 <span className="font-semibold">{offer.mismatch.replace(/^unit/, 'Unit')} – offer blocked</span>
               ) : (
@@ -780,6 +780,7 @@ function CostingCard({ data, bom, canEdit, role, reload, onError }: { data: Data
                     {offer.value !== null && <> · value Rs {inr(offer.value, 0)}</>}
                   </span>
                   {offer.working && <div>{offer.working}</div>}
+                  {offer.warning && <div className="font-semibold">Warning: {offer.warning.replace(/^unit/, 'Unit')} – rate taken as item total / quantity; check it.</div>}
                 </>
               )}
             </div>

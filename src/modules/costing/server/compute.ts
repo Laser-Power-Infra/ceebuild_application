@@ -384,7 +384,8 @@ export async function previewCosting(bomId: number, opts: { vaPct?: number | nul
   if (offer.mismatch) {
     result.checks.ok = false;
     result.checks.messages.unshift(`BLOCKED – ${offer.mismatch.replace(/^unit/, 'Unit')}: set the enquiry unit / BOM set count before applying the price.`);
-  } else if (offer.working) result.checks.messages.push(`Offer in the enquiry unit: ${offer.working}.`);
+  } else if (offer.warning) result.checks.messages.push(`Warning – ${offer.warning.replace(/^unit/, 'Unit')}: offer rate = ${offer.working}.`);
+  else if (offer.working) result.checks.messages.push(`Offer in the enquiry unit: ${offer.working}.`);
   return { bomId, bomStatus: bom.status, quoteDate, itemQty: qty, itemUom: item.uom, setsBasis, destState: base.destState, destination, planNote, sectionWeights, netKg, result, offer, rateAge, weldBasis };
 }
 
@@ -478,11 +479,11 @@ export async function saveCosting(
     // per no. / per metre – with the rate converted through kg per unit (p.offer). Never per kg for an
     // enquiry in sets. No conversion = blocked (checks.ok is false, so Apply was refused above).
     const o = p.offer;
-    if (o.mismatch || o.rate === null || !o.unit) throw new UserError(`Cannot apply: ${o.mismatch ?? 'no rate in the enquiry unit'}.`);
-    const billed = o.unit === 'KG' || o.unit === 'MT' ? (r.perSet ? (r.groups[0]?.billedWtPerSet ?? 0) : r.structure.billedWtKg) : o.unit === 'MTR' ? `${o.kgPerUnit} KG/MTR` : o.unit === 'SQM' ? `${o.kgPerUnit} KG/SQM` : o.kgPerUnit;
+    if (o.mismatch || o.rate === null) throw new UserError(`Cannot apply: ${o.mismatch ?? 'no rate in the enquiry unit'}.`);
+    const billed = o.unit === 'KG' || o.unit === 'MT' ? (r.perSet ? (r.groups[0]?.billedWtPerSet ?? 0) : r.structure.billedWtKg) : o.unit === 'MTR' ? `${o.kgPerUnit} KG/MTR` : o.unit === 'SQM' ? `${o.kgPerUnit} KG/SQM` : o.kgPerUnit ?? '';
     return {
       price: String(o.rate),
-      uomOfQtn: o.unit,
+      uomOfQtn: o.unit ?? (String(p.itemUom ?? '').trim() || null),
       weightPerPiece: String(billed),
       priceSource: 'COSTING',
       priceApprovedBy: null as string | null,
