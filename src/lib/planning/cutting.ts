@@ -65,6 +65,11 @@ export interface StockLot {
   forLengthMm?: number | null;
   /** e.g. "Satya 23-11-2026"; shown on the indent. */
   note?: string | null;
+  /**
+   * Puja 09-12-2026: store bars assigned to this order by Puja (IND-<order>-STOCK). Put first in the lot list so
+   * they are filled before any other bar, and used whatever the yield (her decision) – never the min-yield rule.
+   */
+  assigned?: boolean;
 }
 
 export interface StockUse extends StockLot {
@@ -434,6 +439,8 @@ export function planIndent(
         const lowLengths = new Set<number>();
         stockBars.forEach((sb, i) => {
           const b = all[i];
+          // Assigned bars (Puja's approval) are never dropped for low yield.
+          if (sb.lot.assigned) return;
           if (b.cuts.length && barYieldPct(sb.lengthMm, b.cuts.map((c) => c.lengthMm)) < minYield) {
             low.add(i);
             lowLengths.add(sb.lengthMm);
@@ -553,7 +560,8 @@ function deductStock(pieces: PlanPiece[], lots: StockLot[], sections: Record<str
     }
     let take = Math.min(need, per * lot.nos);
     // Offcut rule (Puja 09-12-2026): a store bar only when its pieces use >= stockMinYieldPct of it.
-    const minYield = settings.stockMinYieldPct ?? 0;
+    // Assigned bars (Puja's approval) are used whatever the yield.
+    const minYield = lot.assigned ? 0 : (settings.stockMinYieldPct ?? 0);
     if (minYield > 0) {
       const lastPcs = take % per;
       if (barYieldPct(lot.lengthMm, Array(per).fill(lot.forLengthMm)) < minYield) {

@@ -168,8 +168,9 @@ export async function generateIndent(orderId: number, strategyIn: unknown, remar
     const rule: SupplierRule = { stepMm: ps.supplierStepMm, maxBarMm: ps.supplierMaxBarMm };
     let result;
     try {
-      // Store stock of the order's sections first (Rev 2 §10); deducted from the register on issue.
-      const stock = await stockLotsFor(tx, Object.keys(input.sections));
+      // Store stock of the order's sections first (Rev 2 §10); deducted from the register on issue. Puja 09-12-2026:
+      // bars assigned to this order (IND-<order>-STOCK) come first, whatever the yield, and stay reserved on issue.
+      const stock = await stockLotsFor(tx, Object.keys(input.sections), orderId);
       // Multi-piece custom bars never longer than the max bar (7 m).
       result = planWithComparison(input.pieces, capSectionsToMaxBar(input.sections, input.settings.maxCustomMm, rule), input.settings, strategy, stock);
     } catch (e) {
