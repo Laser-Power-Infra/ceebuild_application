@@ -10,6 +10,7 @@ import { splitMark } from '@/lib/planning/jobSteps';
 import { NOT_AVAILABLE, approvalRefText, approvedByLetter, isApprovedForProduction, needsFormingDefault, pickApprovedRef, planCutLength, sortForShop, type ApprovedRef } from '@/lib/drawingmap/approvedRef';
 import { audit, type Tx } from '@/modules/rm/server/common';
 import { orderClientLabel } from '@/lib/orders/clientRef';
+import { drawingRefLabel, ourDrawingNo } from '@/lib/drawings/drawingRef';
 
 // Approved drawing behind every part drawing / production card line (Puja 01-12-2026, message 7).
 // Link key = Drawing No. of the BOM line, resolved here; nothing is linked by hand per part.
@@ -62,8 +63,8 @@ export async function approvedRefs(nos: (string | null | undefined)[], orderId: 
 
 /** Current production (part) drawing file per order + mark (latest CURRENT file listing the mark). */
 export async function partDrawingFilesFor(orderIds: number[], db: Db = prisma) {
-  const files = orderIds.length ? await db.drawingFile.findMany({ where: { orderId: { in: orderIds }, kind: 'PRODUCTION', status: 'CURRENT' }, orderBy: { id: 'desc' }, select: { id: true, orderId: true, marks: true, drawingNo: true, revision: true, meta: true } }) : [];
-  const out = new Map<string, { id: number; drawingNo: string; revision: string; page: number | null }>();
+  const files = orderIds.length ? await db.drawingFile.findMany({ where: { orderId: { in: orderIds }, kind: 'PRODUCTION', status: 'CURRENT' }, orderBy: { id: 'desc' }, select: { id: true, orderId: true, marks: true, drawingNo: true, revision: true, sheet: true, meta: true } }) : [];
+  const out = new Map<string, { id: number; drawingNo: string; revision: string; sheet: string | null; page: number | null }>();
   for (const f of files) {
     // One PDF holding several marks with a page map (meta.pageMarks): the mark opens its own page (Puja 09-12-2026).
     const pm = (f.meta as { pageMarks?: unknown } | null)?.pageMarks;
@@ -71,7 +72,7 @@ export async function partDrawingFilesFor(orderIds: number[], db: Db = prisma) {
     for (const m of String(f.marks ?? '').split(',').map(upper).filter(Boolean)) {
       const k = `${f.orderId}|${m}`;
       const idx = pages ? pages.indexOf(m) : -1;
-      if (!out.has(k)) out.set(k, { id: f.id, drawingNo: f.drawingNo, revision: f.revision, page: idx >= 0 ? idx + 1 : null });
+      if (!out.has(k)) out.set(k, { id: f.id, drawingNo: f.drawingNo, revision: f.revision, sheet: f.sheet ?? null, page: idx >= 0 ? idx + 1 : null });
     }
   }
   return out;
@@ -197,6 +198,8 @@ export interface MarkBoardRow {
   approved: ApprovedRef | null;
   approvalRef: string | null;
   partDrawing: { href: string; drawingNo: string; revision: string } | null;
+  /** Printed drawing no.: client's approved no. with our part drawing no. (+ sheet) in brackets (Puja 09-12-2026); '' = none. */
+  drawingRef: string;
   firstOff: FirstOff;
   /** Cut length the cutting plan uses (verified blank length for a verified forming item). */
   planCutMm: number | null;
@@ -246,6 +249,7 @@ export async function markBoard(orderId: number): Promise<MarkBoard> {
       drawingNo: no,
       approved: a,
       approvalRef: a ? approvalRefText(a) : null,
+      drawingRef: drawingRefLabel(a?.drawingNo ?? no, pd ? ourDrawingNo(pd.drawingNo, pd.sheet) : null),
       partDrawing: pd ? { href: pd.page ? `${fileLink(pd.id)}&page=${pd.page}` : fileLink(pd.id), drawingNo: pd.drawingNo, revision: pd.revision } : null,
       firstOff: f,
       planCutMm: p.lengthMm ? planCutLength(p.lengthMm, f) : null,

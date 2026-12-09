@@ -7,6 +7,7 @@ import { toNum } from '@/lib/bom/parse';
 import { offerApprovalMarks } from './approvalWording';
 import { isServiceLine, SERVICE_SAC } from '@/lib/offer/serviceLine';
 import { weldTermsForOffer } from '@/modules/costing/server/weld';
+import { offerDrawingRefs } from './drawingRefs';
 
 // The offer (quotation) content of a docket: the docket header / terms and the priced lines exactly as
 // the quotation page shows them. Shared by /api/quotation/[id] (the page) and the server-side offer
@@ -31,6 +32,8 @@ export interface OfferLine {
   offer?: { same: boolean; rate: number | null; value: number | null; working: string | null; mismatch: string | null };
   /** 03-12-2026 r4: "Subject to approval of drawing / QAP by <utility>" or "Regret" (enquiry drawing options). */
   approval?: { mark: 'SUBJECT_TO_APPROVAL' | 'REGRET'; text: string } | null;
+  /** Puja 09-12-2026: drawing no. printed under the item – client's approved drawing with ours in brackets. */
+  drawingRef?: string | null;
   [k: string]: unknown;
 }
 
@@ -60,6 +63,8 @@ export async function loadOfferData(docketId: number) {
       return null;
     });
     approvalTerm = appr?.term ?? null;
+    // Puja 09-12-2026: "client drawing no. (our drawing no.)" under each item (never breaks the offer).
+    const drgRefs = await offerDrawingRefs(docket.id, quoted.map((i) => i.id));
     // Puja 30-11 (CEE-000533): the offer is in the enquiry's unit, with the kg working beside the rate.
     const latest = await prisma.itemCosting.findMany({
       where: { itemId: { in: quoted.map((i) => i.id) } },
@@ -81,7 +86,7 @@ export async function loadOfferData(docketId: number) {
         ? { same: true, rate: sPrice, value: sPrice !== null && sQty !== null ? Math.round(sPrice * sQty * 100) / 100 : null, working: null, mismatch: null }
         : { same: u.same, rate: u.rateInEnquiryUnit, value: a?.mark === 'REGRET' ? null : u.offerValue, working: u.working, mismatch: u.mismatch };
       const approval = a ? { mark: a.mark, text: a.text } : null;
-      const extraFlags = service ? { separateLine: true, serviceLine: true, hsn: item.hsn?.trim() || SERVICE_SAC } : {};
+      const extraFlags = service ? { separateLine: true, serviceLine: true, hsn: item.hsn?.trim() || SERVICE_SAC } : { drawingRef: drgRefs.get(item.id) ?? null };
       items.push(manual[item.id] ? { ...item, ...extraFlags, manualPrice: manual[item.id], offer, approval } : { ...item, ...extraFlags, offer, approval });
       const c = costings.find((x) => x.itemId === item.id);
       if (!c) continue;
