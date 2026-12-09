@@ -33,6 +33,8 @@ export function DrawingLibraryPage({ role }: { role: string }) {
   const [canEdit, setCanEdit] = useState(false);
   const [techUsers, setTechUsers] = useState<null | { id: number; name: string; username: string; role: string; drawingEditor: boolean }[]>(null);
   const [rows, setRows] = useState<DrawingRow[]>([]);
+  // Remarks edited on the screen (Puja 09-12-2026): text box per row, no browser prompt; saved with user + date (edit_logs).
+  const [remEdit, setRemEdit] = useState<null | { id: number; text: string; saving: boolean }>(null);
   const [error, setError] = useState('');
   const [q, setQ] = useState('');
   const [showSuperseded, setShowSuperseded] = useState(false);
@@ -243,8 +245,72 @@ export function DrawingLibraryPage({ role }: { role: string }) {
                   </td>
                   <td className={td}>{d.utility}</td>
                   <td className={td}>{d.state ?? '–'}</td>
-                  <td className={`${td} font-semibold`}>{d.itemType}</td>
-                  <td className={td}>{d.drawingNo}</td>
+                  <td className={`${td} font-semibold`}>
+                    {d.itemType}
+                    {d.saleUnit ? <span className="ml-1 rounded bg-indigo-100 px-1.5 py-0.5 text-[11px] font-semibold text-indigo-800" title="Per-piece sale item: indent and offer in sets / nos, never bars / kg">PC / set item ({d.saleUnit === 'SET' ? 'set' : 'nos'})</span> : null}
+                    {canEdit && (
+                      <select
+                        aria-label="Sale unit"
+                        className="ml-1 rounded border border-slate-300 px-1 text-[11px] font-normal"
+                        value={d.saleUnit ?? ''}
+                        onChange={async (e) => {
+                          const r = await updateDrawingFieldAction(d.id, 'saleUnit', e.target.value);
+                          if (!r.success) return setError(r.error);
+                          void load();
+                        }}
+                      >
+                        <option value="">kg / structure</option>
+                        <option value="SET">PC / set item – set</option>
+                        <option value="NOS">PC / set item – nos</option>
+                      </select>
+                    )}
+                  </td>
+                  <td className={td}>
+                    {d.drawingNo}
+                    {remEdit?.id === d.id ? (
+                      <div className="mt-1 flex flex-col gap-1">
+                        <textarea
+                          className="w-72 rounded border border-slate-300 p-1 text-xs"
+                          rows={3}
+                          maxLength={1000}
+                          value={remEdit.text}
+                          onChange={(e) => setRemEdit({ ...remEdit, text: e.target.value })}
+                        />
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            disabled={remEdit.saving}
+                            className="rounded bg-blue-700 px-2 py-0.5 text-xs font-semibold text-white disabled:opacity-50"
+                            onClick={async () => {
+                              setRemEdit({ ...remEdit, saving: true });
+                              const r = await updateDrawingFieldAction(d.id, 'remarks', remEdit.text);
+                              if (!r.success) {
+                                setRemEdit({ ...remEdit, saving: false });
+                                return setError(r.error);
+                              }
+                              setRemEdit(null);
+                              void load();
+                            }}
+                          >
+                            Save remark
+                          </button>
+                          <button type="button" className="text-xs text-slate-600 hover:underline" onClick={() => setRemEdit(null)}>
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="mt-0.5 max-w-xs text-[11px] text-slate-600">
+                        {d.remarks ? <span title={d.remarks}>{d.remarks.length > 90 ? `${d.remarks.slice(0, 90)}…` : d.remarks}</span> : null}
+                        {d.remarks && d.remarksBy ? <span className="text-slate-400"> – {d.remarksBy}, {d.remarksAt?.split('-').reverse().join('-')}</span> : null}
+                        {canEdit && (
+                          <button type="button" className="ml-1 text-xs text-blue-800 hover:underline" onClick={() => setRemEdit({ id: d.id, text: d.remarks ?? '', saving: false })}>
+                            {d.remarks ? 'edit remark' : '+ remark'}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </td>
                   <td className={td}>{d.revision}</td>
                   <td className={td}>
                     {[d.approvalLetterNo, d.approvalDate && `dt ${d.approvalDate}`].filter(Boolean).join(' ') || '–'}

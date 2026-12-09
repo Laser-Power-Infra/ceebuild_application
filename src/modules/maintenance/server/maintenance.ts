@@ -20,6 +20,7 @@ import { runNotMapped } from './jobNotMapped';
 import { runBarSplitCheck } from './jobBarSplitCheck';
 import { runSectionMachineHistory } from './jobSectionMachineHistory';
 import { runLot1Priority } from './jobLot1Priority';
+import { runPcSetItems } from './jobPcSetItems';
 import { runHingeParts } from './jobHingeParts';
 import { JW_LEGACY_FILES, runJwLegacyLoad } from './jobJwLegacy';
 import { runRmFix } from './jobRmFix';
@@ -57,6 +58,7 @@ export const JOBS = {
   BAR_SPLIT_CHECK_0912: { label: 'Bar card → orders split (backlog 3.4(d)) – REPORT ONLY (Dry run): every cutting save on a bar card – bars, input kg and pieces kg of the order · mark scrap rows must add up to the card; MISMATCH / NOT BOOKED / OVER CARD flagged. Apply is refused.', files: [] as string[], run: runBarSplitCheck, tag: 'bar-split-check' },
   SECTION_MACHINE_FROM_ENTRIES: { label: 'Section → machine from the work done (Puja 09-12-2026): for each section + machine type, the machine on which most pieces were entered (tie = latest); fills only sections without a mapping, never changes one set by hand; dry run = proposal, apply = mapping (edit_logs)', files: [] as string[], run: runSectionMachineHistory, tag: 'section-machine-history' },
   LOT1_PRIORITY_PO112: { label: 'Lanarsy PO 112 – Lot 1: inspection call recorded (sent by hand 08-12-2026, no mail / reminders) + its marks = Priority 1, all stages (Puja 09-12-2026): the 58 lines of the inspection call letter of 08-12-2026 (drawing no. + mark + length) matched to the BOM marks; dry run = match list, apply = P1 (edit_logs); unmatched lines listed, never guessed', files: [] as string[], run: runLot1Priority, tag: 'lot1-priority' },
+  PC_SET_ITEMS_0912: { label: 'Approved Drawing Library – per-piece sale items (Puja 09-12-2026): remark on CCPL/ES/01, CB/2025/COIL-ER-24, CCPL/EP/01 (+ letter 375 PDF awaited) and CB/2025/GI-PIP-ER-40x3M-24, and flag them PC / set item (set / nos – never bars / kg); existing remarks kept; needs migration 20261214160000', files: [] as string[], run: runPcSetItems, tag: 'pc-set-items' },
   HINGE_PARTS_OZ26826: { label: 'Assam DTR fencing – hinge parts added to the BOM (Satya planning 65, mail 03-12-2026): OZ26826-003 (100 sets, short supply) and "PO AWAITED – ADV-33SETS" (33 sets) get BOM Rev 3 = Rev 2 lines + A1-KIT2 (RD 20 × 90, 2/set), A1-KIT (Flat 50x6 × 50, 2/set), K1 (Flat 50x6 × 300, 2/set, length TO CONFIRM); standard weights, Rev 2 kept as history, Rev 3 DRAFT for Satya; then part drawings for the 3 marks (unvalidated, hinge hole Ø21–22 TO CONFIRM). No indent / card.', files: [] as string[], run: runHingeParts, tag: 'hinge-parts', backup: ['bom_uploads', 'bom_pieces', 'part_validations', 'drawing_files'] },
   ROLES_7: { label: 'Seven roles: Marketing / Execution logins move to Office (Execution+Purchase -> Office + Purchase)', files: [] as string[], run: runRoles7, tag: 'roles-7', backup: ['users'] },
 } as const;

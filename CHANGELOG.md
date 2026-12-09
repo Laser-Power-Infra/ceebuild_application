@@ -247,6 +247,11 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 `src/lib/moduleVisibility.ts`: the dashboard tabs `/?tab=master` (Master Dropdowns – Party names, States, Utilities, Addresses, Statuses) and `/?tab=logs` (Audit log) were still on the spec-only hidden list, so the Admin left-panel links (Settings › Master dropdowns / Audit log (costing)) answered 404. Both rules removed.
 - **Test:** Admin › Settings › Master dropdowns opens the option manager; add / enable / disable an option.
 
+## 2026-12-09 – Approved Drawing Library: remarks on screen, PC / set items
+- Every library row: "+ remark" / "edit remark" opens a text box (no browser prompt); the remark shows who changed it and when (edit_logs).
+- New flag per row: PC / set item (set / nos) – badge + dropdown; migration 20261214160000_approved_drawing_sale_unit (sale_unit).
+- Maintenance job PC_SET_ITEMS_0912: remark on CCPL/ES/01, CB/2025/COIL-ER-24, CCPL/EP/01 (+ letter 375 PDF awaited) and CB/2025/GI-PIP-ER-40x3M-24, unit set / nos; existing remarks kept.
+
 ## 2026-12-09 – Lanarsy PO 112 Lot 1 call in the app, sent copy, P1; section → machine from entries
 - Maintenance job LOT1_PRIORITY_PO112: records the Lot 1 inspection call (letter CCPL/LANARSY-SBPDCL/2026-27 of 08-12-2026, 58 lines, 7868 nos, 31958.9 kg, ready 18-12-2026) as Sent by hand – no mail, reminders marked done; links the letter on the order as the call's "Sent copy"; sets Priority 1 (all stages) on every matched BOM mark (drawing no. + mark + length; unmatched listed, never guessed).
 - Migration 20261214150000_inspection_call_sent_copy: inspection_calls.sent_copy_key / sent_copy_name; the call shows "Sent copy" (link).
