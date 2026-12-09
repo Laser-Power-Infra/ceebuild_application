@@ -65,8 +65,7 @@ export async function decideStockAssignRequest(requestId: number, settings?: Sto
     const ps = await getPlanSettings();
     const c = await assignCandidates(row.id).catch(() => ({ candidates: [] as Awaited<ReturnType<typeof assignCandidates>>['candidates'] }));
     const ids = c.candidates.map((x) => x.orderId);
-    const [reserved, pending, prio] = await Promise.all([
-      ids.length ? prisma.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, sectionKey: row.sectionKey, reservedIndentNo: { in: ids.map((i) => `IND-${i}-STOCK`) } }, select: { reservedIndentNo: true, lengthMm: true, qty: true } }) : Promise.resolve([]),
+    const [pending, prio] = await Promise.all([
       ids.length ? prisma.approvalRequest.findMany({ where: { type: 'STOCK_ASSIGN', status: { in: ['PENDING', 'APPLYING'] }, orderId: { in: ids }, id: { not: r.id } }, select: { orderId: true, refId: true, payload: true } }) : Promise.resolve([]),
       ids.length ? import('@/modules/production/server/priority').then((m) => m.orderPriorities(ids)).catch(() => new Map()) : Promise.resolve(new Map()),
     ]);
@@ -74,12 +73,8 @@ export async function decideStockAssignRequest(requestId: number, settings?: Sto
     const pendingStock = pendingRows.size ? await prisma.rmStoreStock.findMany({ where: { id: { in: [...pendingRows] } }, select: { id: true, sectionKey: true } }) : [];
     const sameSection = new Set(pendingStock.filter((s) => s.sectionKey === row.sectionKey).map((s) => s.id));
     candidates = c.candidates.map((x) => {
-      // Pieces already on bars reserved to the order (same length = its pieces per bar, else longest pieces first).
+      // Bars already reserved to the order are netted inside assignCandidates (netOpenByBars) – not again here.
       let taken = 0;
-      for (const s of reserved.filter((y) => y.reservedIndentNo === `IND-${x.orderId}-STOCK`)) {
-        const per = s.lengthMm === row.lengthMm ? x.piecesPerBar : fitPieces(s.lengthMm - ps.endAllowanceMm, x.lengths.map((l) => ({ lengthMm: l, open: 1e6 })), ps.kerfMm).pcs;
-        taken += s.qty * per;
-      }
       for (const q of pending.filter((y) => y.orderId === x.orderId && y.refId && sameSection.has(y.refId))) {
         const qp = obj(q.payload);
         taken += (Number(qp.pcs) || 0) * (Number(qp.piecesPerBar) || x.piecesPerBar);
