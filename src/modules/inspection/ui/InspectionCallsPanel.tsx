@@ -488,6 +488,7 @@ function CallCard({ call: c, orderId, canEdit, isAdmin, n8n, run }: { call: Call
                   <tr key={l.id}>
                     <td className={`${td} font-semibold`}>
                       <PartMark markNo={l.markNo} partNo={l.partNo} />
+                      {l.exMark && <span className="ml-1 text-[11px] font-normal text-slate-500" title="Galvanised parts reused from store (old mark)">({l.exMark})</span>}
                       {l.saleItem && <span className="ml-1 rounded bg-amber-100 px-1 text-[10px] font-semibold text-amber-900" title={l.saleItem}>Sale item – supplied separately</span>}
                     </td>
                     <td className={td}>

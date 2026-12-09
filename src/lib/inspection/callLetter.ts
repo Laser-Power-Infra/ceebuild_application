@@ -32,6 +32,8 @@ export interface CallLetterLine {
   inspKg: number | null;
   /** Per-piece sale item (supplied separately): printed "(sale item)" after the mark, its kg never in the structure total. */
   saleItem?: boolean;
+  /** Galvanised parts reused from store (Puja 09-12-2026): "ex 108-B2 x10", printed after the mark. */
+  exMark?: string | null;
 }
 
 export interface CallLetterData {
@@ -91,7 +93,7 @@ export function annexureRows(d: CallLetterData): { head: string[]; rows: (string
     d.poNo,
     d.planningNo ?? '',
     drg(l),
-    (l.partNo?.trim() && l.partNo.trim().toUpperCase() !== l.markNo.trim().toUpperCase() ? `${l.partNo.trim()} / ${l.markNo}` : l.markNo) + (l.saleItem ? ' (sale item)' : ''),
+    (l.partNo?.trim() && l.partNo.trim().toUpperCase() !== l.markNo.trim().toUpperCase() ? `${l.partNo.trim()} / ${l.markNo}` : l.markNo) + (l.exMark ? ` (${l.exMark})` : '') + (l.saleItem ? ' (sale item)' : ''),
     l.rmType ?? '',
     l.section ?? '',
     l.lengthMm ?? '',
