@@ -2,6 +2,8 @@ import 'server-only';
 import { Prisma } from '@prisma/client';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { checkPieces, type SectionStd } from '@/lib/bom/checks';
+import { tagSalePieces } from '@/lib/bom/saleItems';
+import { loadSaleItemRules } from '@/modules/bom/server/saleItems';
 
 type Tx = Prisma.TransactionClient;
 const dec = (d: Prisma.Decimal | null) => (d === null ? null : d.toNumber());
@@ -74,9 +76,16 @@ export async function copyQuotationBomToOrder(tx: Tx, orderId: number, itemIds: 
     }
   });
   if (pieces.length === 0) return null;
+  // Sale items clubbed in the structure BOM (Puja 09-12-2026; normally already Not in scope on the item BOM, so not copied):
+  // a line still In scope gets the badge and structure weight 0. The mail went per docket from the BOM check.
+  const tagged = tagSalePieces(
+    pieces.map((p) => ({ ...p, markNo: p.markNo ?? null, description: p.description ?? null, lengthMm: p.lengthMm ?? null, totalQty: (p.totalQty as number | null) ?? null, totalWtKg: (p.totalWtKg as number | null) ?? null })),
+    await loadSaleItemRules(tx),
+  );
+  pieces.splice(0, pieces.length, ...tagged.pieces.map((p) => ({ ...p, raw: p.raw as Prisma.InputJsonValue })));
 
   const flags = checkPieces(
-    pieces.map((p) => ({ markNo: p.markNo ?? null, sectionKey: p.sectionKey ?? null, lengthMm: p.lengthMm ?? null, qtyPerSet: p.qtyPerSet as number | null, sets: p.sets as number | null, totalQty: p.totalQty as number | null, kgPerM: p.kgPerM as number | null, unitWtKg: p.unitWtKg as number | null })),
+    pieces.map((p) => ({ markNo: p.markNo ?? null, sectionKey: p.sectionKey ?? null, lengthMm: p.lengthMm ?? null, qtyPerSet: p.qtyPerSet as number | null, sets: p.sets as number | null, totalQty: p.totalQty as number | null, kgPerM: p.kgPerM as number | null, unitWtKg: p.unitWtKg as number | null, raw: p.raw })),
     master,
   );
   const upload = await tx.bomUpload.create({
@@ -97,7 +106,7 @@ export async function copyQuotationBomToOrder(tx: Tx, orderId: number, itemIds: 
       recordId: upload.id,
       fieldName: 'ALL_FIELDS',
       oldValue: 'NONE (New Record)',
-      newValue: JSON.stringify({ orderId, source: 'QUOTATION', rows: pieces.length, itemBoms: used }),
+      newValue: JSON.stringify({ orderId, source: 'QUOTATION', rows: pieces.length, itemBoms: used, saleItems: tagged.lines.map((l) => l.markNo ?? l.description) }),
       ...auditUser(user),
     },
   });

@@ -91,6 +91,8 @@ export interface BomLineIn {
   scope: string;
   rateKey: string | null;
   groupId: number | null;
+  /** Per-piece sale item clubbed in the structure BOM (Puja 09-12-2026): why (badge + reason); its scope is NOT_IN_SCOPE here. */
+  saleItem?: string | null;
 }
 
 export interface BomIn {

@@ -152,7 +152,12 @@ export function c1Scope(inp: DocketCheckInput): CheckResult {
     if (!i.structure && !i.bom) continue;
     if (!i.bom) parts.push({ item: i, status: 'FAIL', reason: 'enquiry line has no BOM', diffs: ['no BOM for this enquiry line'] });
     else if (!i.bom.lines.some(inScope)) parts.push({ item: i, status: 'FAIL', reason: `BOM #${i.bom.id} has no line in scope` });
-    else parts.push({ item: i, status: 'PASS', reason: `BOM #${i.bom.id} (${i.bom.lines.length} lines)` });
+    else {
+      // Sale items clubbed in the structure BOM (Puja 09-12-2026): a note on the scope, never a fail.
+      const sale = i.bom.lines.filter((l) => l.saleItem);
+      const note = sale.length ? `; ${sale.length} sale item line(s) – not part of fabricated structure, quote / supply separately per set / nos: ${sale.map((l) => `${l.markNo ?? `row ${l.rowNo}`} ${l.description ?? ''} (${l.saleItem})`.trim()).join('; ')}` : '';
+      parts.push({ item: i, status: 'PASS', reason: `BOM #${i.bom.id} (${i.bom.lines.length} lines)${note}`, details: sale.length ? { saleItems: sale.map((l) => ({ markNo: l.markNo, description: l.description, qtyPerSet: l.qtyPerSet, note: l.saleItem })) } : undefined });
+    }
   }
   for (const o of inp.orphanBoms)
     parts.push({ item: null, status: 'FAIL', reason: `BOM #${o.bomId} (${o.lines} lines) belongs to item #${o.itemId}, which is not an enquiry line of this docket`, diffs: [`BOM #${o.bomId} without an enquiry line`] });

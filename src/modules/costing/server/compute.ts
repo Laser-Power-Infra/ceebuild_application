@@ -24,6 +24,8 @@ import { weldBasisForBom } from './weld';
 import { docketRateAge, type DocketRateAge } from './rateAge';
 import { rateAgeLimits, rateAgeReport, type RateAgeReport } from '@/lib/costing/rateAge';
 import { loadItem } from './itemBom';
+import { itemBomSaleItems } from '@/lib/bom/saleItems';
+import { loadSaleItemRules } from '@/modules/bom/server/saleItems';
 import { NOT_COSTED_BOM_REQUIRED, BOM_BASIS_LABEL, bomBasis, bomWtPerSet, isStructureItem, offerBomBlocker, type BomBasis } from '@/lib/offerBom';
 import { bomFinishMismatch, bomFlagsFor, detectFinish, FINISH_LABEL, FINISH_NOT_SPECIFIED, isFinish, matchEnquiryLine, offerLineBlockers, type Finish } from '@/lib/finish';
 
@@ -149,6 +151,10 @@ export async function previewCosting(bomId: number, opts: { vaPct?: number | nul
   const quoteDate = opts.quoteDate && /^\d{4}-\d{2}-\d{2}$/.test(opts.quoteDate) ? opts.quoteDate : today();
 
   const keys = [...new Set(bom.lines.map((l) => l.sectionKey).filter((k): k is string => !!k))];
+  // Sale items clubbed in the structure BOM (Puja 09-12-2026) are never costed with it – RM, VA, zinc, freight –
+  // whatever scope the line was given: one central rule for every costing path below.
+  const saleHits = itemBomSaleItems(bom, await loadSaleItemRules());
+  const saleIds = new Set([...saleHits.keys()].map((i) => bom.lines[i].id));
   const [sections, purchase, rates, settingsToday] = await Promise.all([
     prisma.sectionMaster.findMany({ where: { sectionKey: { in: keys } }, select: { sectionKey: true, label: true, kgPerM: true, maxBarMm: true, approved: true } }),
     prisma.rmPurchaseItem.findMany({ where: { active: true }, select: { sectionKey: true, label: true } }),
@@ -179,7 +185,7 @@ export async function previewCosting(bomId: number, opts: { vaPct?: number | nul
       kgPerM: dec(l.kgPerM),
       unitWtKg: dec(l.unitWtKg),
       category: l.category,
-      scope: l.scope,
+      scope: saleIds.has(l.id) ? 'NOT_IN_SCOPE' : l.scope,
       nonBillable: l.nonBillable,
       rateKey: l.rateKey,
       sets,

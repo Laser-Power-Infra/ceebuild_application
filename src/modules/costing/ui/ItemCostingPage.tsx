@@ -489,7 +489,10 @@ function BomCard({ data, bom, canEdit, role, reload, onError, onNew }: { data: D
                 <tr key={l.id} className={out ? 'bg-slate-50 text-slate-600' : l.category === 'NUTS_BOLTS' ? 'bg-violet-50/40' : ''}>
                   <td className={`${td} text-slate-700`}>{l.rowNo}</td>
                   <td className={`${td} w-20`}><EditCell line={l} field="markNo" disabled={locked} onSaved={reload} onError={onError} /></td>
-                  <td className={td}><EditCell line={l} field="description" disabled={locked} onSaved={reload} onError={onError} /></td>
+                  <td className={td}>
+                    <EditCell line={l} field="description" disabled={locked} onSaved={reload} onError={onError} />
+                    {l.saleItem ? <span className="mt-0.5 inline-block rounded bg-indigo-100 px-1.5 py-0.5 text-[11px] font-semibold text-indigo-800" title="Per-piece sale item clubbed in the structure BOM (Puja 09-12-2026): not costed with the structure – quote / supply separately">{l.saleItem}</span> : null}
+                  </td>
                   <td className={`${td} w-36`}><EditCell line={l} field="section" disabled={locked} onSaved={reload} onError={onError} /></td>
                   <td className={`${td} w-24`}><EditCell line={l} field="lengthMm" numeric disabled={locked} onSaved={reload} onError={onError} /></td>
                   <td className={`${td} w-20`}><EditCell line={l} field="qtyPerSet" numeric disabled={locked} onSaved={reload} onError={onError} /></td>

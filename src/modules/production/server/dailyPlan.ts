@@ -5,7 +5,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
-import { isBoughtOut } from '@/lib/bom/checks';
+import { isBoughtOut, isNotFabricated } from '@/lib/bom/checks';
 import { clientLabel, orderClientLabel } from '@/lib/orders/clientRef';
 import { cutStep } from '@/lib/planning/jobSteps';
 import { isOperation, OPERATION_LABELS, type Operation } from '@/lib/planning/machines';
@@ -139,7 +139,7 @@ export async function openDemand(db: Db, sectionKey: string | null, barLengthMm:
   const orderOf = new Map(live.map((o) => [upBy.get(o.id)!.id, o]));
   const lines: Demand[] = [];
   for (const p of pieces) {
-    if (!p.markNo?.trim() || isBoughtOut(p.raw)) continue;
+    if (!p.markNo?.trim() || isNotFabricated(p.raw)) continue;
     const o = orderOf.get(p.uploadId)!;
     const qty = Math.floor(num(p.totalQty) ?? 0);
     if (qty <= 0) continue;
@@ -1836,7 +1836,7 @@ export async function orderStageProgress(): Promise<OrderProgressRow[]> {
     const u = U.get(o.id);
     const prog = pp.get(o.id)?.progress;
     const mine = u ? pieces.filter((p) => p.uploadId === u.id) : [];
-    const fab = mine.filter((p) => !isBoughtOut(p.raw));
+    const fab = mine.filter((p) => !isNotFabricated(p.raw));
     const bo = mine.filter((p) => isBoughtOut(p.raw));
     const wt = (p: { totalQty: Prisma.Decimal | null; unitWtKg: Prisma.Decimal | null }) => Number(p.totalQty ?? 0) * Number(p.unitWtKg ?? 0);
     const bomFab = fab.reduce((t, p) => t + wt(p), 0);
