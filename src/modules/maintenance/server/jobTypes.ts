@@ -9,6 +9,8 @@ export interface JobCtx {
   files: Record<string, Buffer>;
   /** Supplied backfill window start (YYYY-MM-DD). */
   from?: string;
+  /** Optional JSON input typed on the maintenance page (jobs with `input` in JOBS, e.g. counts from the factory). */
+  input?: Record<string, unknown> | null;
 }
 
 /** Report sheets; the first sheet "Summary" is shown on the page. */

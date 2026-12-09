@@ -116,6 +116,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                     <input type="hidden" name="job" value={k} />
                     <input type="hidden" name="mode" value="DRY" />
                     {k === 'SUPPLIED_BACKFILL' && <input type="date" name="from" className="rounded border px-1 text-xs" title="Window from (default: 2 years back)" />}
+                    {(j as { input?: string }).input && <textarea name="input" rows={2} className="w-72 rounded border px-1 font-mono text-xs" placeholder={(j as { input?: string }).input} title={(j as { input?: string }).input} />}
                     <button className={`${btn} bg-slate-700`} disabled={running || missing.length > 0}>Dry run</button>
                   </form>
                   <form method="post" action={ACTION} className="flex items-center gap-2">
@@ -123,6 +124,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                     <input type="hidden" name="job" value={k} />
                     <input type="hidden" name="mode" value="APPLY" />
                     {k === 'SUPPLIED_BACKFILL' && <input type="date" name="from" className="rounded border px-1 text-xs" title="Window from (default: 2 years back)" />}
+                    {(j as { input?: string }).input && <textarea name="input" rows={2} className="w-72 rounded border px-1 font-mono text-xs" placeholder={(j as { input?: string }).input} title={(j as { input?: string }).input} />}
                     <label className="flex items-center gap-1 text-xs">
                       <input type="checkbox" name="confirm" value="yes" /> I have checked the dry-run report{lastDry ? ` (#${lastDry.id})` : ''}
                     </label>

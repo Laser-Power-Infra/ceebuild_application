@@ -34,6 +34,7 @@ import { runStockAssignAuto } from './jobStockAssignAuto';
 import { runFencingReady65 } from './jobFencingReady65';
 import { FLAT50X6_SURPLUS_LABEL, runFlat50x6Surplus } from './jobFlat50x6Surplus';
 import { LCC_PLATES_LABEL, runLccPlatesStock, undoLccPlatesStock } from './jobLccPlatesStock';
+import { AIL1340_INPUT_HELP, AIL1340_LABEL, runAil1340 } from './jobAil1340';
 
 /**
  * Admin maintenance (Puja 06-12-2026: "maintenance page bana do"): pending DB migrations and the legacy data jobs run
@@ -74,6 +75,7 @@ export const JOBS = {
   ROLES_7: { label: 'Seven roles: Marketing / Execution logins move to Office (Execution+Purchase -> Office + Purchase)', files: [] as string[], run: runRoles7, tag: 'roles-7', backup: ['users'] },
   FLAT50X6_SURPLUS_0912: { label: FLAT50X6_SURPLUS_LABEL, files: [] as string[], run: runFlat50x6Surplus, tag: 'flat50x6-surplus', backup: ['approval_requests', 'rm_store_stock'] },
   LCC_PLATES_STOCK_0912: { label: LCC_PLATES_LABEL, files: [] as string[], run: runLccPlatesStock, tag: 'lcc-plates-stock', backup: ['approval_requests', 'rm_store_stock', 'section_substitutions', 'daily_plan', 'daily_plan_line', 'production_card', 'production_card_line', 'card_operation'] },
+  AANCHAL_1340_0912: { label: AIL1340_LABEL, files: [] as string[], input: AIL1340_INPUT_HELP, run: runAil1340, tag: 'aanchal-1340', backup: ['rm_receipt_lots', 'rm_receipts', 'rm_indent_lines', 'rm_lot_allocations'] },
 } as const;
 export type JobKey = keyof typeof JOBS;
 export const JOB_KEYS = Object.keys(JOBS) as JobKey[];
@@ -253,15 +255,26 @@ export async function runReport(id: number): Promise<{ name: string; bytes: Buff
 }
 
 /** Starts a job in the background (one at a time); the page shows its status. Apply copies the tables first. */
-export async function startJob(job: JobKey, mode: 'DRY' | 'APPLY', user: AuthUser, from?: string | null): Promise<string> {
+export async function startJob(job: JobKey, mode: 'DRY' | 'APPLY', user: AuthUser, from?: string | null, inputText?: string | null): Promise<string> {
   await ensureMaintTables();
   const def = JOBS[job];
   if (!def) throw new UserError('Unknown job.');
+  // Optional JSON input (jobs with `input`): parsed here so a typing mistake is shown before the run starts.
+  let input: Record<string, unknown> | null = null;
+  if ((def as { input?: string }).input && inputText && inputText.trim()) {
+    try {
+      const v = JSON.parse(inputText) as unknown;
+      if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('not an object');
+      input = v as Record<string, unknown>;
+    } catch (e) {
+      throw new UserError(`Input is not valid JSON ({ "name": value, … }): ${(e as Error).message}`);
+    }
+  }
   const files = await loadFiles(def.files, (def as { optional?: boolean }).optional === true);
   const id = await withPg(async (c) => {
     const busy = (await c.query(`SELECT id FROM app_maintenance_runs WHERE status = 'RUNNING' AND started_at > now() - make_interval(mins => ${STALE_MIN})`)).rows[0];
     if (busy) throw new UserError(`Run #${busy.id} is still running – wait for it to finish.`);
-    return (await c.query<{ id: number }>(`INSERT INTO app_maintenance_runs (job, mode, status, by_name, params) VALUES ($1, $2, 'RUNNING', $3, $4) RETURNING id`, [job, mode, user.name, { from: from ?? null }])).rows[0].id;
+    return (await c.query<{ id: number }>(`INSERT INTO app_maintenance_runs (job, mode, status, by_name, params) VALUES ($1, $2, 'RUNNING', $3, $4) RETURNING id`, [job, mode, user.name, { from: from ?? null, input }])).rows[0].id;
   });
   const runUser = mode === 'APPLY' ? { id: user.id, name: `system:maint#${id} ${def.tag} (${user.name})` } : null;
   await log(user, `run #${id} ${job} ${mode}`, null, { job, mode });
@@ -282,7 +295,7 @@ export async function startJob(job: JobKey, mode: 'DRY' | 'APPLY', user: AuthUse
           await c.query('UPDATE app_maintenance_runs SET backup_tables = $2 WHERE id = $1', [id, backups]);
         });
       }
-      const ctx: JobCtx = { apply: mode === 'APPLY', user: runUser, files, from: from ?? undefined };
+      const ctx: JobCtx = { apply: mode === 'APPLY', user: runUser, files, from: from ?? undefined, input };
       const report: JobReport = await def.run(ctx);
       await withPg((c) => c.query(`UPDATE app_maintenance_runs SET status = 'OK', finished_at = now(), summary = $2, report = $3 WHERE id = $1`, [id, JSON.stringify(report.Summary ?? []), reportBuffer(report)]));
     } catch (e) {
@@ -412,6 +425,49 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
               )
             ).rowCount ?? 0;
         done.push(`${ar.rowCount} pending stock-assign request(s) deleted, ${subs} substitution(s) deleted, ${lines} IND-5-1 line(s) restored`);
+      }
+      // Aanchal invoice 1340: allocations of the run go (rows it switched off come back), the lots / receipts it made go,
+      // lots of the touched orders (length, kg, decision, mapping) and the GRN headers / indent lines it changed come
+      // back from the run's copy. Reservation: press Re-plan on the orders (listed in the note).
+      if (r.job === 'AANCHAL_1340_0912') {
+        const logged = async (table: string, like = '%') =>
+          (await c.query<{ id: number }>("SELECT DISTINCT record_id AS id FROM edit_logs WHERE table_name = $1 AND field_name LIKE $2 AND strpos(user_name, $3) = 1", [table, like, r.run_user])).rows.map((x) => x.id);
+        const touched = (await c.query<{ v: string }>("SELECT new_value AS v FROM edit_logs WHERE table_name = 'app_maintenance' AND field_name = 'AANCHAL_1340_0912 orders touched' AND user_name = $1", [r.run_user])).rows.flatMap((x) => (JSON.parse(x.v || '[]') as number[]));
+        const bal = bk('rm_lot_allocations');
+        if ((await c.query("SELECT to_regclass('rm_lot_allocations') AS t")).rows[0]?.t) {
+          const del = await c.query('DELETE FROM rm_lot_allocations WHERE created_by_name = $1', [r.run_user]);
+          const back = bal ? await c.query(`UPDATE rm_lot_allocations x SET active = b.active FROM ${bal} b WHERE x.id = b.id AND x.active IS DISTINCT FROM b.active`) : { rowCount: 0 };
+          done.push(`${del.rowCount} lot allocation rows deleted, ${back.rowCount} restored`);
+        }
+        const madeLots = await logged('rm_receipt_lots', 'created (AIL 1340%');
+        const bl = bk('rm_receipt_lots');
+        const dl = madeLots.length ? await c.query(`DELETE FROM rm_receipt_lots WHERE id = ANY($1::int[])${bl ? ` AND id NOT IN (SELECT id FROM ${bl})` : ''}`, [madeLots]) : { rowCount: 0 };
+        const dr = await c.query('DELETE FROM rm_receipts WHERE created_by_name = $1', [r.run_user]);
+        done.push(`${dl.rowCount} added lots and ${dr.rowCount} added receipts deleted`);
+        if (bl && touched.length) {
+          const cols = ['ordered_length_mm', 'measured_length_mm', 'nos', 'wt_kg', 'length_status', 'decision', 'auto_decision', 'decision_reason', 'override_remark', 'override_by_name', 'mapping', 'debit_kg', 'debit_amount', 'remarks', 'indent_line_id', 'heat_no'];
+          if ((await c.query(`SELECT 1 FROM information_schema.columns WHERE table_name = $1 AND column_name = 'weighed_kg'`, [bl])).rowCount) cols.push('weighed_kg');
+          const lr = await c.query(
+            `UPDATE rm_receipt_lots x SET ${cols.map((k) => `${k} = b.${k}`).join(', ')} FROM ${bl} b WHERE x.id = b.id AND x.receipt_id IN (SELECT id FROM rm_receipts WHERE order_id = ANY($1::int[])) AND (${cols.map((k) => `x.${k}::text IS DISTINCT FROM b.${k}::text`).join(' OR ')})`,
+            [touched],
+          );
+          done.push(`${lr.rowCount} lots restored (length / kg / decision / mapping)`);
+        }
+        const br = bk('rm_receipts');
+        const recIds = await logged('rm_receipts');
+        if (br && recIds.length) {
+          const rr = await c.query(`UPDATE rm_receipts x SET invoice_no = b.invoice_no, vehicle_no = b.vehicle_no, invoice_rate = b.invoice_rate, remarks = b.remarks, receipt_date = b.receipt_date FROM ${br} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [recIds]);
+          done.push(`${rr.rowCount} GRN headers restored`);
+        }
+        const bil = bk('rm_indent_lines');
+        const lineIds = await logged('rm_indent_lines');
+        if (bil && lineIds.length) {
+          const il = await c.query(
+            `UPDATE rm_indent_lines x SET order_ref = b.order_ref, ordered_to_kind = b.ordered_to_kind, ordered_to_name = b.ordered_to_name, vendor_id = b.vendor_id, order_date = b.order_date, ordered_bars = b.ordered_bars, order_note = b.order_note, ordered_by_name = b.ordered_by_name, ordered_at = b.ordered_at FROM ${bil} b WHERE x.id = b.id AND x.id = ANY($1::int[])`,
+            [lineIds],
+          );
+          done.push(`${il.rowCount} indent lines back to not placed / old PO (orders ${touched.join(', ') || '–'}: press Re-plan for the bar reservation)`);
+        }
       }
       // Indent balance: the lines it changed come back from the run's copy.
       if (r.job === 'INDENT_BALANCE_0912') {

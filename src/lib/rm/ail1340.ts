@@ -1,0 +1,222 @@
+/**
+ * Aanchal Ispat invoice AIL/P/26-27/1340 (04-12-2026, PO CB-PO/128/2026-27) – incomplete RM inward (Puja 09-12-2026).
+ * Pure rules for the maintenance job AANCHAL_1340_0912 (src/modules/maintenance/server/jobAil1340.ts):
+ *  - invoice lines vs what is already entered on the GRN (booked length may be the indent length, not the actual),
+ *  - cuts per bar + remnant (kerf per cut, end trim),
+ *  - Puja's PO revision spread over the indent lines of a length,
+ *  - receipt bars spread over the PO lines (over-supply = Puja decides),
+ *  - PO balance in kg / bars after a delivery in another length.
+ * Tests: tests/ail1340.test.ts.
+ */
+
+export interface InvLine {
+  no: number;
+  /** Section key (normalised with the section master). */
+  sectionKey: string;
+  label: string;
+  lengthMm: number;
+  /** Pieces on the invoice; null = not on the invoice (factory count is an input). */
+  pcs: number | null;
+  kg: number;
+}
+
+/** Where an entered lot sits: on the GRN of this invoice, on another receipt with this invoice no., on a receipt without
+ *  an invoice no., or on a receipt of another invoice (never matched). */
+export type LotTag = 'GRN' | 'THIS' | 'NONE' | 'OTHER';
+
+export interface EnteredLot {
+  lotId: number;
+  receiptNo: string;
+  sectionKey: string;
+  orderedLengthMm: number;
+  measuredLengthMm: number;
+  nos: number;
+  tag: LotTag;
+}
+
+export interface InvMatch {
+  line: InvLine;
+  status: 'ENTERED' | 'MISSING' | 'UNCLEAR';
+  lots: EnteredLot[];
+  /** Entered lots booked at another length than the invoice (actual) length. */
+  lengthToCorrect: EnteredLot[];
+  note: string;
+}
+
+const RANK: Record<LotTag, number> = { GRN: 0, THIS: 1, NONE: 2, OTHER: 9 };
+
+/**
+ * Invoice line -> entered lot(s). Same section, booked length within `tolMm` of the invoice length (a lot booked at the
+ * indent length still matches), never a lot of another invoice. Pass 1: one lot with exactly the invoice pieces (GRN
+ * first, then this invoice elsewhere, then receipts without an invoice no.; nearest length). Pass 2 (lines still open):
+ * no candidate lot at all = MISSING; candidates with other pieces = UNCLEAR (e.g. 545 entered vs 227 on the invoice –
+ * cannot tell whether the 227 are inside). Pieces unknown on the invoice: a candidate lot = ENTERED, else MISSING.
+ * Each lot is used once.
+ */
+export function invoiceVsEntered(lines: InvLine[], lots: EnteredLot[], tolMm: number): InvMatch[] {
+  const used = new Set<number>();
+  const out = new Map<number, InvMatch>();
+  const cands = (l: InvLine) =>
+    lots
+      .filter((x) => x.tag !== 'OTHER' && !used.has(x.lotId) && x.sectionKey === l.sectionKey && Math.abs(x.measuredLengthMm - l.lengthMm) <= tolMm)
+      .sort((a, b) => RANK[a.tag] - RANK[b.tag] || Math.abs(a.measuredLengthMm - l.lengthMm) - Math.abs(b.measuredLengthMm - l.lengthMm) || a.lotId - b.lotId);
+  const done = (l: InvLine, ls: EnteredLot[], note: string): InvMatch => {
+    for (const x of ls) used.add(x.lotId);
+    return { line: l, status: 'ENTERED', lots: ls, lengthToCorrect: ls.filter((x) => x.measuredLengthMm !== l.lengthMm), note };
+  };
+  // Pass 1: exact pieces.
+  for (const l of lines) {
+    if (l.pcs === null) continue;
+    const hit = cands(l).find((x) => x.nos === l.pcs);
+    if (hit) out.set(l.no, done(l, [hit], `entered on ${hit.receiptNo} at ${hit.measuredLengthMm} mm × ${hit.nos}`));
+  }
+  // Pass 2.
+  for (const l of lines) {
+    if (out.has(l.no)) continue;
+    const c = cands(l);
+    if (!c.length) {
+      out.set(l.no, { line: l, status: 'MISSING', lots: [], lengthToCorrect: [], note: 'not entered' });
+      continue;
+    }
+    if (l.pcs === null) {
+      out.set(l.no, done(l, [c[0]], `a lot is entered on ${c[0].receiptNo} (${c[0].measuredLengthMm} mm × ${c[0].nos}) – pieces not on the invoice`));
+      continue;
+    }
+    out.set(l.no, {
+      line: l,
+      status: 'UNCLEAR',
+      lots: c,
+      lengthToCorrect: [],
+      note: `entered lot(s) of this section with other pieces: ${c.map((x) => `${x.receiptNo} ${x.measuredLengthMm} mm × ${x.nos}`).join(', ')} – cannot tell whether the ${l.pcs} pcs are inside`,
+    });
+  }
+  return lines.map((l) => out.get(l.no)!);
+}
+
+/**
+ * Pieces of one length per bar and the remnant (same arithmetic as lotMapping.barWaste): n pieces need n − 1 kerfs
+ * between them, plus the kerf of the last cut when a remnant is left, plus the end trim.
+ */
+export function cutsPerBar(barMm: number, pieceMm: number, kerfMm: number, endAllowanceMm = 0): { cuts: number; remnantMm: number } {
+  if (pieceMm <= 0 || barMm <= 0) return { cuts: 0, remnantMm: Math.max(0, barMm) };
+  const usable = barMm - endAllowanceMm;
+  let n = 0;
+  while ((n + 1) * pieceMm + n * kerfMm <= usable) n++;
+  const consumed = n ? n * pieceMm + (n - 1) * kerfMm : 0;
+  const left = usable - consumed;
+  return { cuts: n, remnantMm: Math.max(0, n && left > 0 ? left - kerfMm : left) };
+}
+
+export interface RevLine {
+  id: number;
+  lengthMm: number;
+  /** Indented bars (bars + buffer). */
+  bars: number;
+}
+
+/**
+ * Puja's PO revision (bars per length) spread over the indent lines of that length in line order (each line at most
+ * its indented bars, the rest on the last line of the length). A length not in the revision = 0 (cancelled).
+ */
+export function applyRevision(lines: RevLine[], revised: Record<string, number>): { id: number; orderedBars: number; note: string }[] {
+  const left = new Map(Object.entries(revised).map(([k, v]) => [Number(k), Math.max(0, Math.round(Number(v) || 0))]));
+  const byLen = new Map<number, RevLine[]>();
+  for (const l of [...lines].sort((a, b) => a.id - b.id)) byLen.set(l.lengthMm, [...(byLen.get(l.lengthMm) ?? []), l]);
+  const out: { id: number; orderedBars: number; note: string }[] = [];
+  for (const [len, ls] of byLen) {
+    if (!left.has(len)) {
+      for (const l of ls) out.push({ id: l.id, orderedBars: 0, note: `${len} mm cancelled in the revision` });
+      continue;
+    }
+    ls.forEach((l, i) => {
+      const have = left.get(len)!;
+      const take = i === ls.length - 1 ? have : Math.min(have, l.bars);
+      left.set(len, have - take);
+      out.push({ id: l.id, orderedBars: take, note: `${len} mm revised ${revised[String(len)]} bars` });
+    });
+  }
+  return out.sort((a, b) => a.id - b.id);
+}
+
+/** Revised lengths without any indent line of that length (listed, never booked). */
+export function revisionWithoutLine(lines: RevLine[], revised: Record<string, number>): number[] {
+  const have = new Set(lines.map((l) => l.lengthMm));
+  return Object.keys(revised).map(Number).filter((len) => (Number(revised[String(len)]) || 0) > 0 && !have.has(len));
+}
+
+/**
+ * Received bars spread over the PO lines in the given order (each up to its open bars); bars beyond every open balance
+ * go on the last line as over-supply (Puja decides, never rejected).
+ */
+export function spreadBars(bars: number, lines: { id: number; open: number }[]): { id: number; nos: number; over: number }[] {
+  if (!lines.length || bars <= 0) return [];
+  let left = bars;
+  const out = lines.map((l) => {
+    const n = Math.min(left, Math.max(0, l.open));
+    left -= n;
+    return { id: l.id, nos: n, over: 0 };
+  });
+  if (left > 0) {
+    out[out.length - 1].nos += left;
+    out[out.length - 1].over = left;
+  }
+  return out.filter((x) => x.nos > 0);
+}
+
+/** PO balance after a delivery (kg decides – the delivery came in another length): due kg / bars-equivalent. */
+export function poBalance(o: { revised: { lengthMm: number; bars: number }[]; kgPerM: number; receivedBefore: { lengthMm: number; bars: number }[]; delivery: { lengthMm: number; bars: number } | null; deliveryKg: number | null }) {
+  const kg = (len: number, n: number) => Math.round((len / 1000) * n * o.kgPerM * 1000) / 1000;
+  const orderedKg = o.revised.reduce((a, r) => a + kg(r.lengthMm, r.bars), 0);
+  const orderedBars = o.revised.reduce((a, r) => a + r.bars, 0);
+  const beforeKg = o.receivedBefore.reduce((a, r) => a + kg(r.lengthMm, r.bars), 0);
+  const delKg = o.delivery ? kg(o.delivery.lengthMm, o.delivery.bars) : (o.deliveryKg ?? 0);
+  const dueKg = Math.round((orderedKg - beforeKg - delKg) * 1000) / 1000;
+  const avgBarKg = orderedBars ? orderedKg / orderedBars : 0;
+  return {
+    orderedKg: Math.round(orderedKg * 1000) / 1000,
+    orderedBars,
+    receivedBeforeKg: Math.round(beforeKg * 1000) / 1000,
+    deliveryKg: Math.round(delKg * 1000) / 1000,
+    dueKg,
+    /** Bars-equivalent of the balance at the PO's average bar weight (negative = delivered more than ordered). */
+    dueBarsEq: avgBarKg ? Math.round((dueKg / avgBarKg) * 10) / 10 : null,
+    verdict: dueKg > 0.5 ? 'STILL DUE' : dueKg < -0.5 ? 'EXCEEDS PO' : 'COVERED',
+  };
+}
+
+/** Bars of a cutting plan per order: a bar goes to the order with most cut length on it; idle bars = free stock. */
+export function barsByOrder(patterns: { bars: number; tags?: { orderId: number; lengthMm: number }[] | null }[], idleBars: number): { orderId: number | null; bars: number }[] {
+  const m = new Map<number | null, number>();
+  for (const p of patterns) {
+    const len = new Map<number, number>();
+    for (const t of p.tags ?? []) len.set(t.orderId, (len.get(t.orderId) ?? 0) + t.lengthMm);
+    const best = [...len].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0];
+    const k = best ? best[0] : null;
+    m.set(k, (m.get(k) ?? 0) + p.bars);
+  }
+  if (idleBars > 0) m.set(null, (m.get(null) ?? 0) + idleBars);
+  return [...m].map(([orderId, bars]) => ({ orderId, bars }));
+}
+
+/** Allocation shares per lot: the order shares (in order) laid over the lots in order; total of each lot = its bars. */
+export function sharesOverLots(lots: { lotId: number; nos: number }[], shares: { orderId: number | null; bars: number }[]): Map<number, { orderId: number | null; bars: number }[]> {
+  const out = new Map<number, { orderId: number | null; bars: number }[]>();
+  const q = shares.filter((s) => s.bars > 0).map((s) => ({ ...s }));
+  for (const l of lots) {
+    let need = l.nos;
+    const list: { orderId: number | null; bars: number }[] = [];
+    while (need > 0 && q.length) {
+      const s = q[0];
+      const n = Math.min(need, s.bars);
+      const prev = list.find((x) => x.orderId === s.orderId);
+      if (prev) prev.bars += n;
+      else list.push({ orderId: s.orderId, bars: n });
+      s.bars -= n;
+      need -= n;
+      if (s.bars === 0) q.shift();
+    }
+    if (need > 0) list.push({ orderId: null, bars: need });
+    out.set(l.lotId, list);
+  }
+  return out;
+}
