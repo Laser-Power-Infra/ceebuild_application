@@ -98,7 +98,7 @@ function Settings({ d, isAdmin, onSaved, onError }: { d: ReconView; isAdmin: boo
           {([['qtyTolPct', 'Qty tol %'], ['rateTolPct', 'Rate tol %'], ['poWaitDays', 'PO wait days'], ['jwWaitDays', 'Job-work wait days']] as const).map(([k, l]) => (
             <label key={k} className="flex items-center gap-1">
               {l}
-              <input aria-label={l} type="number" step="any" className={`${fieldCls} w-20`} value={s[k]} onChange={(e) => setS({ ...s, [k]: Number(e.target.value) })} />
+              <input aria-label={l} type="number" step="any" className={`${fieldCls} w-20`} required defaultValue={s[k]} onChange={(e) => e.target.value !== '' && setS({ ...s, [k]: Number(e.target.value) })} />
             </label>
           ))}
           <Button type="submit" variant="outline">Save</Button>

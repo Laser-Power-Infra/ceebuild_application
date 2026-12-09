@@ -3,6 +3,7 @@ import './cb-ui.css';
 import { ReactNode } from 'react';
 import CloudflareAutoLogin from '@/components/CloudflareAutoLogin';
 import ActivityTracker from '@/components/ActivityTracker';
+import InputGuard from '@/components/InputGuard';
 
 export const metadata = {
   title: 'Ceebuild Items & Docket Dashboard',
@@ -26,6 +27,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <CloudflareAutoLogin />
         {/* Usage beacon + 30-min auto logout for non-admin users (admin panel 02-12-2026). */}
         <ActivityTracker />
+        <InputGuard />
         {children}
       </body>
     </html>
