@@ -20,7 +20,7 @@
 // Nothing is mailed (Puja mails Aanchal herself), no vendor message. Undo (maintenance page) reverses every write.
 import type { AuthUser } from '@/lib/auth/server';
 import { needUser, type JobCtx, type JobReport } from './jobTypes';
-import { PROVISIONAL_STATUS, applyRevision, barsByOrder, cutsPerBar, invoiceVsEntered, ismcInside, poBalance, provisionalBars, relotPlan, revisionWithoutLine, sharesOverLots, spreadBars, type EnteredLot, type InvLine, type LotTag } from '@/lib/rm/ail1340';
+import { PROVISIONAL_STATUS, splitRevisionByNeed, applyRevision, barsByOrder, cutsPerBar, invoiceVsEntered, ismcInside, poBalance, provisionalBars, relotPlan, revisionWithoutLine, sharesOverLots, spreadBars, type EnteredLot, type InvLine, type LotTag } from '@/lib/rm/ail1340';
 import { barPatternLines, planBars, type OpenLine } from '@/lib/planning/dailyPlan';
 
 export const AIL1340_JOB = 'AANCHAL_1340_0912';
@@ -49,6 +49,8 @@ const M1M2 = ['M1', 'M2'];
 /** Puja 09-12-2026: M1 / M2 cut length. */
 const M1M2_MM = 1450;
 const M1M2_SRC = 'BOM CPL0000108 Rev 2 / drg RDSS/ASSAM/22';
+/** Puja 09-12-2026: OZ26826-003 short supply to make – M1 225 pcs (without hole), M2 90 pcs (with hole). */
+const M1M2_SHORT: Record<string, number> = { M1: 225, M2: 90 };
 const ADV_MARKS = ['B1', 'B2', 'B3', 'G-1', 'G-1 KIT-2', 'M1', 'M2'];
 /** Factory task (My tasks, Puja 09-12-2026) while the 6100 bars are provisional. */
 export const TASK_SOURCE = 'AIL1340_COUNT';
@@ -160,19 +162,27 @@ export async function runAil1340(ctx: JobCtx): Promise<JobReport> {
   });
   const isThisInv = (s: string | null) => !!s && normNo(s) === normNo(INVOICE.no);
   const baseNo = (n: string) => n.replace(/-\d+$/, '');
+  // Puja 09-12-2026 (dry run #54): every receipt carrying invoice 1340 (or its vehicle on 04-12-2026) is the GRN of this
+  // invoice – lines 1 / 2-3 / 5 sit on different receipt nos.; the receiptNo input only overrides.
+  void baseNo;
   let grnNo: string | null = grnIn;
-  if (!grnNo) {
-    const byDoc = [...new Set(recs.filter((r) => isThisInv(r.invoiceNo) || normNo(r.vehicleNo) === INVOICE.vehicle).map((r) => baseNo(r.receiptNo)))];
-    const byInd = [...new Set(recs.filter((r) => ymd(r.receiptDate) === INVOICE.date && r.indent?.indentNo === LANARSY_INDENT).map((r) => baseNo(r.receiptNo)))];
-    const pick = byDoc.length ? byDoc : byInd;
-    if (pick.length === 1) grnNo = pick[0];
-    else flag(pick.length ? `More than one GRN could be invoice 1340 (${pick.join(', ')}) – give "receiptNo" in the input; nothing booked` : 'No GRN of invoice 1340 found (invoice no. / vehicle / IND-2-4 receipt of 04-12-2026) – give "receiptNo" in the input; nothing booked');
+  let grnRecs: typeof recs;
+  if (grnIn) {
+    grnRecs = await prisma.rmReceipt.findMany({ where: { OR: [{ receiptNo: grnIn }, { receiptNo: { startsWith: `${grnIn}-` } }] }, include: { lots: true, order: { select: { poNumber: true } }, indent: { select: { indentNo: true } } }, orderBy: { id: 'asc' } });
+    grnRecs = grnRecs.filter((r) => r.receiptNo === grnIn || /^-\d+$/.test(r.receiptNo.slice(grnIn.length)));
+    if (!grnRecs.length) flag(`GRN ${grnIn} not found – a new receipt of that no. is made for the missing lines`);
+  } else {
+    // Same vehicle, no other invoice no., entered 04–06-12 (the receipt date may be the entry day – set to 04-12 in step 6).
+    grnRecs = recs.filter((r) => isThisInv(r.invoiceNo) || (!r.invoiceNo && normNo(r.vehicleNo) === INVOICE.vehicle && ymd(r.receiptDate) >= INVOICE.date && ymd(r.receiptDate) <= '2026-12-06'));
+    if (!grnRecs.length) grnRecs = recs.filter((r) => ymd(r.receiptDate) === INVOICE.date && r.indent?.indentNo === LANARSY_INDENT && !r.invoiceNo);
+    grnNo = (grnRecs.find((r) => normNo(r.receiptNo) === normNo(INVOICE.no)) ?? grnRecs[0])?.receiptNo ?? null;
+    if (!grnNo) {
+      grnNo = INVOICE.no;
+      flag(`No receipt of invoice 1340 found (invoice no. / vehicle WB19J5093 on 04-12-2026 / IND-2-4 receipt of 04-12-2026) – missing lines go on a new receipt no. ${grnNo}`);
+    }
   }
-  const grn = grnNo ? await prisma.rmReceipt.findMany({ where: { OR: [{ receiptNo: grnNo }, { receiptNo: { startsWith: `${grnNo}-` } }] }, include: { lots: true, order: { select: { poNumber: true } }, indent: { select: { indentNo: true } } }, orderBy: { id: 'asc' } }) : [];
-  const grnRecs = grn.filter((r) => r.receiptNo === grnNo || /^-\d+$/.test(r.receiptNo.slice(grnNo!.length)));
-  if (grnNo && !grnRecs.length) flag(`GRN ${grnNo} not found – a new receipt of that no. is made for the missing lines`);
   for (const r of grnRecs) if (r.invoiceNo && !isThisInv(r.invoiceNo)) flag(`GRN ${r.receiptNo} carries invoice ${r.invoiceNo} (not 1340) – check the GRN no.`);
-  note('2 GRN', grnNo ? `${grnNo}: ${grnRecs.map((r) => `${r.receiptNo} (order ${r.order.poNumber}, indent ${r.indent?.indentNo ?? '–'}, dt ${dmy(ymd(r.receiptDate))}, invoice ${r.invoiceNo ?? '–'})`).join('; ') || 'not on file yet'}` : 'not identified');
+  note('2 GRN (all receipts of invoice 1340)', grnNo ? `${grnRecs.length} receipt(s): ${grnRecs.map((r) => `${r.receiptNo} (order ${r.order.poNumber}, indent ${r.indent?.indentNo ?? '–'}, dt ${dmy(ymd(r.receiptDate))}, invoice ${r.invoiceNo ?? '–'})`).join('; ') || 'not on file yet'}` : 'not identified');
 
   const grnIds = new Set(grnRecs.map((r) => r.id));
   const recById = new Map([...recs, ...grnRecs].map((r) => [r.id, r]));
@@ -235,6 +245,95 @@ export async function runAil1340(ctx: JobCtx): Promise<JobReport> {
     };
   });
 
+  // ---------------------------------------------------------------- 4. Flat 75x6 6100 bars: M1 / M2 first, ADV-33SETS, free
+  const cut = { kerfMm: st.kerfMm, endAllowanceMm: st.endAllowanceMm };
+  async function bomOf(orderId: number, marks: string[]) {
+    const ups = await q<{ id: number; status: string; file_name: string | null }>(`SELECT id, status, file_name FROM bom_uploads WHERE order_id = $1 ORDER BY id DESC`, orderId);
+    const u = ups.find((x) => x.status === 'CORRECT') ?? ups[0];
+    if (!u) return { lines: [] as Row[], bom: 'no BOM' };
+    const ps = await q(`SELECT id, mark_no, section, section_key, length_mm, total_qty, qty_per_set, sets, supply_hold, raw FROM bom_pieces WHERE upload_id = $1 ORDER BY row_no, id`, u.id);
+    const lines = ps.filter((p) => num(p.length_mm) > 0 && (norm((p.section_key as string) ?? (p.section as string)) === K75 || norm(p.section as string) === K75) && !isNotFabricated(p.raw) && marks.some((m) => markMatch(String(p.mark_no ?? ''), m)));
+    return { lines, bom: `${u.status === 'CORRECT' ? 'validated BOM' : `latest BOM (${String(u.status).toLowerCase()})`}${u.file_name ? ` ${u.file_name}` : ''}` };
+  }
+  function num(v: unknown) { return nz(v); }
+  const pcsOf = (p: Row) => num(p.total_qty) || num(p.qty_per_set) * (num(p.sets) || 1);
+  /** Pieces cut (cutting entries, optionally only before a date) + pending / approved allocations (planning 65 etc.) per mark. */
+  async function doneOf(orderId: number, cutsBefore: string | null) {
+    const done = new Map<string, number>();
+    const cuts = await q<{ mark: string; pcs: number }>(`SELECT upper(btrim(mark_no)) AS mark, coalesce(sum(pieces), 0)::int AS pcs FROM production_entries WHERE order_id = $1 AND operation IN ('CROPPING', 'SHEARING') AND ($2::date IS NULL OR entry_date < $2::date) GROUP BY 1`, orderId, cutsBefore);
+    const allocs = await q<{ mark: string; pcs: number }>(`SELECT upper(btrim(mark_no)) AS mark, coalesce(sum(pcs), 0)::int AS pcs FROM stock_allocations WHERE order_id = $1 AND status IN ('PENDING', 'APPROVED') AND NOT (status = 'APPROVED' AND source_kind = 'CUT_PIECE') GROUP BY 1`, orderId).catch(() => [] as { mark: string; pcs: number }[]);
+    for (const r of [...cuts, ...allocs]) done.set(loose(r.mark), (done.get(loose(r.mark)) ?? 0) + Number(r.pcs));
+    return done;
+  }
+  const needRows: Row[] = [];
+  const openLines: OpenLine[] = [];
+  let m1Len: number | null = null;
+  if (oz) {
+    const b = await bomOf(oz.id, M1M2);
+    // Puja 09-12-2026: the M1 / M2 need is the short-supply qty she confirmed (M1 225 without hole, M2 90 with hole –
+    // not the BOM total), less pieces already cut.
+    const done = await doneOf(oz.id, null);
+    for (const mk of M1M2) {
+      const ls = b.lines.filter((p) => markMatch(String(p.mark_no ?? ''), mk));
+      // M1 / M2 = 1450 mm (BOM CPL0000108 Rev 2 / drg RDSS/ASSAM/22); a BOM line of another length is shown, never changed.
+      if (!ls.length) flag(`${OZ_PO} mark ${mk}: no Flat 75x6 line on the ${b.bom} – ${M1M2_MM} mm (Puja) used`);
+      const bomLen = ls.length ? num(ls[0].length_mm) : M1M2_MM;
+      if (bomLen !== M1M2_MM) flag(`${OZ_PO} ${mk}: the ${b.bom} has ${bomLen} mm – Puja: ${M1M2_MM} mm (${M1M2_SRC}); ${M1M2_MM} mm used here, BOM not changed`);
+      const len = M1M2_MM;
+      m1Len ??= len;
+      const short = M1M2_SHORT[mk];
+      const d = Math.min(short, done.get(loose(mk)) ?? 0);
+      const given = m1m2In && m1m2In[mk] !== undefined ? Number(m1m2In[mk]) : null;
+      const open = given !== null && Number.isFinite(given) && given >= 0 ? Math.round(given) : Math.max(0, short - d);
+      needRows.push({ Order: oz.poNumber, Mark: mk, 'Length mm': len, 'Short-supply pcs (Puja)': short, 'Already cut / allocated': d, 'To cut from 6100': open, Basis: given !== null ? 'input m1m2Pcs' : `short-supply qty confirmed by Puja less pieces cut (BOM total ${ls.reduce((a, p) => a + pcsOf(p), 0)} not used)` });
+      if (open > 0) openLines.push({ key: `${oz.id}|${mk}`, orderId: oz.id, poNumber: oz.poNumber, markNo: mk, lengthMm: len, open, reservedRank: 0, priority: null, deliveryDue: null, planDate: null, partCode: null });
+    }
+    const keepRows = (await prisma.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, lengthMm: 6000 } })).filter((s) => norm(s.sectionKey) === K75);
+    const keepReq = await q<{ id: number; status: string; ref_id: number | null; payload: Row }>(`SELECT id, status, ref_id, payload FROM approval_requests WHERE type = 'STOCK_ASSIGN' AND status IN ('PENDING', 'APPLYING', 'APPROVED') AND order_id = $1`, oz.id);
+    const keep75 = keepReq.filter((r) => norm(String(r.payload.section ?? '')) === K75);
+    // Store row #27 (Flat 75x6 6000 × 7) stays KEPT for M1 / M2 (Puja 09-12-2026) – reported only.
+    const per = cutsPerBar(6000, M1M2_MM, cut.kerfMm, cut.endAllowanceMm).cuts;
+    note('4 Flat 75x6 6000 kept for M1 / M2', `${keepRows.map((s) => `store row #${s.id} × ${s.qty}${s.reservedIndentNo ? ` (${s.reservedIndentNo})` : ''}`).join(', ') || 'no 6000 row found'}; stock-assign requests ${keep75.map((r) => `#${r.id} ${r.status}`).join(', ') || '–'} (${per} × ${M1M2_MM} mm per 6000 bar) – stays KEPT for M1 / M2 (Puja 09-12-2026), not changed`);
+    // Factory cutting entries of OZ26826-003 Flat 75x6 at another length than 1450 mm (shown only).
+    const odd = [
+      ...(await q<{ id: number; d: unknown; mark: string; len: number; pcs: number; sk: string | null }>(`SELECT id, entry_date AS d, mark_no AS mark, length_mm AS len, pieces AS pcs, section_key AS sk FROM production_entries WHERE order_id = $1 AND length_mm IS NOT NULL AND length_mm <> $2 ORDER BY id`, oz.id, M1M2_MM).catch(() => [])).map((r) => ({ ...r, t: 'production_entries' })),
+      ...(await q<{ id: number; d: unknown; mark: string; len: number; pcs: number; sk: string | null }>(`SELECT entry_id AS id, entry_date AS d, coalesce(manual_mark_no, '') AS mark, length_mm AS len, qty_made AS pcs, section_key AS sk FROM production_entry WHERE order_id = $1 AND length_mm IS NOT NULL AND length_mm <> $2 ORDER BY entry_id`, oz.id, M1M2_MM).catch(() => [])).map((r) => ({ ...r, t: 'production_entry' })),
+    ].filter((r) => norm(r.sk) === K75);
+    for (const r of odd) flag(`${OZ_PO} Flat 75x6 cutting entry at another length than ${M1M2_MM} mm: ${r.t} #${r.id} dt ${dmy(ymd(r.d))} mark ${r.mark || '–'} ${r.len} mm × ${r.pcs} – shown only (BOM / entry not changed)`);
+    if (!odd.length) note('4 OZ26826-003 Flat 75x6 entries at another length', `none (all at ${M1M2_MM} mm)`);
+  }
+  if (adv) {
+    const b = await bomOf(adv.id, ADV_MARKS);
+    const done = await doneOf(adv.id, null);
+    const byLen = new Map<number, number>();
+    const advNeeds: { mark: string; len: number; open: number; qps: number | null; bomPcs: number; d: number }[] = [];
+    for (const mk of ADV_MARKS) {
+      const ls = b.lines.filter((p) => loose(String(p.mark_no ?? '')) === loose(mk) || markMatch(String(p.mark_no ?? ''), mk)).filter((p) => !(mk === 'G-1' && /KIT/i.test(String(p.mark_no ?? ''))));
+      if (!ls.length) { flag(`ADV-33SETS mark ${mk}: no Flat 75x6 line on the ${b.bom}`); continue; }
+      const len = num(ls[0].length_mm);
+      const bomPcs = ls.reduce((a, p) => a + pcsOf(p), 0);
+      const d = Math.min(bomPcs, done.get(loose(mk)) ?? 0);
+      advNeeds.push({ mark: mk, len, open: Math.max(0, bomPcs - d), qps: num(ls[0].qty_per_set) || null, bomPcs, d });
+      byLen.set(len, (byLen.get(len) ?? 0) + Math.max(0, bomPcs - d));
+    }
+    // Stock already given to it (assigned rows + pending stock-assign requests of 75x6) is netted first.
+    const own = (await prisma.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, reservedIndentNo: assignedIndentNo(adv.id) } })).filter((s) => norm(s.sectionKey) === K75);
+    let pieces = [...byLen].map(([len, open]) => ({ len, open }));
+    if (own.length) pieces = netOpenByBars(pieces, own.map((r) => ({ lengthMm: r.lengthMm, qty: r.qty })), st.endAllowanceMm, st.kerfMm);
+    const pend = (await q<{ id: number; payload: Row }>(`SELECT id, payload FROM approval_requests WHERE type = 'STOCK_ASSIGN' AND status IN ('PENDING', 'APPLYING') AND order_id = $1`, adv.id)).filter((r) => norm(String(r.payload.section ?? '')) === K75);
+    for (const r of pend) {
+      let pc = (Number(r.payload.piecesPerBar) || 1) * (Number(r.payload.pcs) || 0);
+      for (const p of pieces.sort((a, b2) => b2.len - a.len)) { const c = Math.min(pc, p.open); p.open -= c; pc -= c; }
+    }
+    if (own.length || pend.length) flag(`ADV-33SETS Flat 75x6 already covered and netted: ${own.map((s) => `store row #${s.id} × ${s.qty}`).join(', ') || '–'}; pending requests ${pend.map((r) => `#${r.id}`).join(', ') || '–'}`);
+    const left = new Map(pieces.map((p) => [p.len, p.open]));
+    for (const n of advNeeds) {
+      const open = Math.min(n.open, left.get(n.len) ?? 0);
+      left.set(n.len, (left.get(n.len) ?? 0) - open);
+      needRows.push({ Order: adv.po_number, Mark: n.mark, 'Length mm': n.len, 'BOM pcs': n.bomPcs, 'Done before 04-12 / allocated': n.d, 'To cut from 6100': open, Basis: `${b.bom} less cut / allocated (planning 65 incl.) less stock already given` });
+      if (open > 0) openLines.push({ key: `${adv.id}|${n.mark}`, orderId: adv.id, poNumber: adv.po_number, markNo: n.mark, lengthMm: n.len, open, reservedRank: 1, priority: null, deliveryDue: null, planDate: null, partCode: null, qtyPerSet: n.qps });
+    }
+  }
   // ---------------------------------------------------------------- 1. PO CB-PO/128/2026-27 placed (75x6 lines)
   const orderIds75 = [oz?.id, adv?.id].filter((x): x is number => !!x);
   const l75all = orderIds75.length
@@ -242,13 +341,54 @@ export async function runAil1340(ctx: JobCtx): Promise<JobReport> {
     : [];
   const mine = l75all.filter((l) => !l.orderRef || samePoNo(l.orderRef, PO.no));
   for (const l of l75all.filter((x) => !mine.includes(x))) flag(`${l.indent.indentNo} Flat 75x6 ${l.barLengthMm} mm × ${l.bars} is on PO ${l.orderRef} – not taken over`);
-  if (!mine.length) flag('No Flat 75x6 indent line of OZ26826-003 / ADV-33SETS to book CB-PO/128/2026-27 on');
+  // Puja 09-12-2026 (dry run #54): CB-PO/128 has no Flat 75x6 indent line on these orders – a new ISSUED indent "by mail"
+  // per order (as R-PO-138 in AIL_REMAP_0612) with the revision split by the orders' open 75x6 need; 6000 cancelled = none.
+  const newIndentLines: typeof mine = [];
+  if (!mine.length && orderIds75.length) {
+    const needKg = orderIds75.map((oid) => ({ orderId: oid, kg: openLines.filter((l) => l.orderId === oid).reduce((a, l) => a + (l.open * l.lengthMm * kgpm75) / 1000, 0) }));
+    const rawKey = (await q<{ k: string; label: string | null }>(`SELECT section_key AS k, label FROM section_master`)).find((x) => norm(x.k) === K75);
+    let tmp = 0;
+    for (const sl of splitRevisionByNeed(revised, needKg)) {
+      tmp--;
+      newIndentLines.push({ id: tmp, indentId: -sl.orderId, sectionKey: rawKey?.k ?? K75, sectionLabel: rawKey?.label ?? 'Flat 75x6', barLengthMm: sl.lengthMm, lineType: 'CUSTOM', forMark: null, piecesPerBar: null, bars: sl.bars, bufferBars: 0, kgPerM: null, wtKg: null, orderedToKind: 'NOT_ORDERED', orderedToName: null, orderRef: null, orderDate: null, orderRate: null, orderedBars: null, orderRev: null, orderNote: null, orderedByName: null, orderedAt: null, vendorId: null, deliveryDate: null, indent: { indentNo: `new ISSUED indent "by mail" of ${poOf.get(sl.orderId) ?? sl.orderId}`, status: 'ISSUED', orderId: sl.orderId } } as unknown as (typeof mine)[number]);
+    }
+    note('1 CB-PO/128 75x6 indent lines', `none on ${OZ_PO} / ADV-33SETS – new ISSUED indent "by mail" per order: ${newIndentLines.map((l) => `${poOf.get(l.indent.orderId)} ${l.barLengthMm} × ${l.bars}`).join(', ')} (split by open need ${needKg.map((n) => `${poOf.get(n.orderId)} ${Math.round(n.kg)} kg`).join(', ')}; 6000 × 34 cancelled = not created)`);
+    mine.push(...newIndentLines);
+  } else if (!mine.length) flag('No Flat 75x6 indent line and no order to book CB-PO/128/2026-27 on');
   const rev = applyRevision(mine.map((l) => ({ id: l.id, lengthMm: l.barLengthMm, bars: l.bars + l.bufferBars })), revised);
   for (const len of revisionWithoutLine(mine.map((l) => ({ id: l.id, lengthMm: l.barLengthMm, bars: l.bars })), revised)) flag(`Revision has ${len} mm × ${revised[String(len)]} but no Flat 75x6 indent line of ${len} mm – not booked`);
   const revOf = new Map(rev.map((r) => [r.id, r]));
   const poSheet: Row[] = [];
   const now = new Date();
+  // Apply: the new indents / lines are made first (PO no. on them), then they are real lines for the receipt.
+  if (apply && newIndentLines.length) {
+    const { nextIndentNo } = await import('@/modules/rm/server/common');
+    for (const oid of [...new Set(newIndentLines.map((l) => l.indent.orderId))]) {
+      const ls = newIndentLines.filter((l) => l.indent.orderId === oid);
+      await prisma.$transaction(async (tx) => {
+        const indentNo = await nextIndentNo(tx, oid);
+        const kgOf = (l: (typeof ls)[number]) => r3((l.barLengthMm / 1000) * l.bars * kgpm75);
+        const ind = await tx.rmIndent.create({ data: { orderId: oid, indentNo, kind: 'SUPPLEMENTARY', strategy: 'MIXED', status: 'ISSUED', settings: { source: 'MAIL_PO', poNo: PO.no, job: AIL1340_JOB }, totalBars: ls.reduce((a, l) => a + l.bars, 0), totalWtKg: ls.reduce((a, l) => a + kgOf(l), 0), remarks: `Indented by mail – ${PO.no} dt ${dmy(PO.date)} (Aanchal), amended for Assam, revision 09-12-2026 (${AIL1340_JOB})`, createdById: user!.id, createdByName: user!.name, issuedByName: user!.name, issuedAt: now }, select: { id: true } });
+        await tx.editLog.create({ data: { tableName: 'rm_indents', recordId: ind.id, fieldName: 'created (AIL 1340 indent by mail)', oldValue: null, newValue: `${indentNo} on ${poOf.get(oid)} – ${PO.no}`, userId: user!.id, userName: user!.name } });
+        for (const l of ls) {
+          const r = revOf.get(l.id)!;
+          const noteText = `${PO.no} dt ${dmy(PO.date)} (amended for Assam: ${OZ_PO} M1 / M2 short supply + ADV-33SETS) – revision 09-12-2026: ${r.note}`.slice(0, 500);
+          const made = await tx.rmIndentLine.create({ data: { indentId: ind.id, sectionKey: l.sectionKey, sectionLabel: l.sectionLabel, barLengthMm: l.barLengthMm, lineType: 'CUSTOM', bars: l.bars, kgPerM: kgpm75, wtKg: kgOf(l), orderRef: PO.no, orderedToKind: 'SUPPLIER', orderedToName: v.name, vendorId: v.id, orderDate: D(PO.date), orderedBars: r.orderedBars, orderNote: noteText, orderedByName: user!.name, orderedAt: now }, select: { id: true } });
+          await tx.editLog.create({ data: { tableName: 'rm_indent_lines', recordId: made.id, fieldName: 'created (AIL 1340 indent by mail)', oldValue: null, newValue: `${indentNo} Flat 75x6 ${l.barLengthMm} mm × ${l.bars} – ${PO.no}`, userId: user!.id, userName: user!.name } });
+          revOf.set(made.id, { ...r, id: made.id });
+          Object.assign(l, { id: made.id, indentId: ind.id, orderRef: PO.no, orderedBars: r.orderedBars, vendorId: v.id, indent: { ...l.indent, indentNo } });
+        }
+      });
+      ordersTouched.add(oid);
+    }
+  }
   for (const l of mine) {
+    if (newIndentLines.includes(l)) {
+      const r = revOf.get(l.id)!;
+      poSheet.push({ PO: PO.no, Order: poOf.get(l.indent.orderId) ?? l.indent.orderId, Indent: `${l.indent.indentNo} (ISSUED, new)`, Line: l.id > 0 ? l.id : 'new', Mark: '', 'Length mm': l.barLengthMm, 'Indented bars': l.bars, OLD: 'no line', NEW: `${PO.no} · ${v.name} · ordered ${r.orderedBars} bars`, Action: apply ? 'CREATED' : 'WILL CREATE' });
+      change('1 PO placed – new indent line', `${l.indent.indentNo} Flat 75x6 ${l.barLengthMm} mm`, 'no indent line', `${PO.no} dt ${dmy(PO.date)} · ${v.name} · ${r.orderedBars} bars`, r.note);
+      continue;
+    }
     const r = revOf.get(l.id)!;
     const was = `${l.orderRef ?? 'not placed'} · ${l.orderedToName ?? l.orderedToKind} · ordered ${l.orderedBars ?? l.bars + l.bufferBars} bars`;
     const noteText = `${PO.no} dt ${dmy(PO.date)} (amended for Assam: ${OZ_PO} M1 / M2 short supply + ADV-33SETS) – revision 09-12-2026: ${r.note}`.slice(0, 500);
@@ -366,94 +506,6 @@ export async function runAil1340(ctx: JobCtx): Promise<JobReport> {
     change('3 GRN completed', `${grnNo ?? 'GRN?'} · ${poOf.get(n.orderId) ?? n.orderId} · line ${n.line.id}`, 'not entered', `${n.line.sectionLabel ?? n.line.sectionKey} ${n.measuredMm} mm × ${n.nos} (ordered ${n.line.barLengthMm} mm), ${kg.wtKg ?? '?'} kg standard`, n.remarks);
   }
 
-  // ---------------------------------------------------------------- 4. Flat 75x6 6100 bars: M1 / M2 first, ADV-33SETS, free
-  const cut = { kerfMm: st.kerfMm, endAllowanceMm: st.endAllowanceMm };
-  async function bomOf(orderId: number, marks: string[]) {
-    const ups = await q<{ id: number; status: string; file_name: string | null }>(`SELECT id, status, file_name FROM bom_uploads WHERE order_id = $1 ORDER BY id DESC`, orderId);
-    const u = ups.find((x) => x.status === 'CORRECT') ?? ups[0];
-    if (!u) return { lines: [] as Row[], bom: 'no BOM' };
-    const ps = await q(`SELECT id, mark_no, section, section_key, length_mm, total_qty, qty_per_set, sets, supply_hold, raw FROM bom_pieces WHERE upload_id = $1 ORDER BY row_no, id`, u.id);
-    const lines = ps.filter((p) => num(p.length_mm) > 0 && (norm((p.section_key as string) ?? (p.section as string)) === K75 || norm(p.section as string) === K75) && !isNotFabricated(p.raw) && marks.some((m) => markMatch(String(p.mark_no ?? ''), m)));
-    return { lines, bom: `${u.status === 'CORRECT' ? 'validated BOM' : `latest BOM (${String(u.status).toLowerCase()})`}${u.file_name ? ` ${u.file_name}` : ''}` };
-  }
-  function num(v: unknown) { return nz(v); }
-  const pcsOf = (p: Row) => num(p.total_qty) || num(p.qty_per_set) * (num(p.sets) || 1);
-  /** Pieces cut (cutting entries, optionally only before a date) + pending / approved allocations (planning 65 etc.) per mark. */
-  async function doneOf(orderId: number, cutsBefore: string | null) {
-    const done = new Map<string, number>();
-    const cuts = await q<{ mark: string; pcs: number }>(`SELECT upper(btrim(mark_no)) AS mark, coalesce(sum(pieces), 0)::int AS pcs FROM production_entries WHERE order_id = $1 AND operation IN ('CROPPING', 'SHEARING') AND ($2::date IS NULL OR entry_date < $2::date) GROUP BY 1`, orderId, cutsBefore);
-    const allocs = await q<{ mark: string; pcs: number }>(`SELECT upper(btrim(mark_no)) AS mark, coalesce(sum(pcs), 0)::int AS pcs FROM stock_allocations WHERE order_id = $1 AND status IN ('PENDING', 'APPROVED') AND NOT (status = 'APPROVED' AND source_kind = 'CUT_PIECE') GROUP BY 1`, orderId).catch(() => [] as { mark: string; pcs: number }[]);
-    for (const r of [...cuts, ...allocs]) done.set(loose(r.mark), (done.get(loose(r.mark)) ?? 0) + Number(r.pcs));
-    return done;
-  }
-  const needRows: Row[] = [];
-  const openLines: OpenLine[] = [];
-  let m1Len: number | null = null;
-  if (oz) {
-    const b = await bomOf(oz.id, M1M2);
-    const done = await doneOf(oz.id, INVOICE.date);
-    for (const mk of M1M2) {
-      const ls = b.lines.filter((p) => markMatch(String(p.mark_no ?? ''), mk));
-      if (!ls.length) { flag(`${OZ_PO} mark ${mk}: no Flat 75x6 line on the ${b.bom} – nothing allocated for it`); continue; }
-      // Puja 09-12-2026: M1 / M2 = 1450 mm (BOM CPL0000108 Rev 2 / drg RDSS/ASSAM/22). A BOM line of another length is
-      // shown, never changed.
-      const bomLen = num(ls[0].length_mm);
-      if (bomLen !== M1M2_MM) flag(`${OZ_PO} ${mk}: the ${b.bom} has ${bomLen} mm – Puja: ${M1M2_MM} mm (${M1M2_SRC}); ${M1M2_MM} mm used here, BOM not changed`);
-      const len = M1M2_MM;
-      m1Len ??= len;
-      const bomPcs = ls.reduce((a, p) => a + pcsOf(p), 0);
-      const d = Math.min(bomPcs, done.get(loose(mk)) ?? 0);
-      const given = m1m2In && m1m2In[mk] !== undefined ? Number(m1m2In[mk]) : null;
-      const open = given !== null && Number.isFinite(given) && given >= 0 ? Math.round(given) : Math.max(0, bomPcs - d);
-      needRows.push({ Order: oz.poNumber, Mark: mk, 'Length mm': len, 'BOM pcs': bomPcs, 'Done before 04-12 / allocated': d, 'To cut from 6100': open, Basis: given !== null ? 'input m1m2Pcs' : `${b.bom} less pieces cut before the receipt day and allocated (pieces cut on/after 04-12 are from these bars – Puja)` });
-      if (open > 0) openLines.push({ key: `${oz.id}|${mk}`, orderId: oz.id, poNumber: oz.poNumber, markNo: mk, lengthMm: len, open, reservedRank: 0, priority: null, deliveryDue: null, planDate: null, partCode: null });
-    }
-    const keepRows = (await prisma.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, lengthMm: 6000 } })).filter((s) => norm(s.sectionKey) === K75);
-    const keepReq = await q<{ id: number; status: string; ref_id: number | null; payload: Row }>(`SELECT id, status, ref_id, payload FROM approval_requests WHERE type = 'STOCK_ASSIGN' AND status IN ('PENDING', 'APPLYING', 'APPROVED') AND order_id = $1`, oz.id);
-    const keep75 = keepReq.filter((r) => norm(String(r.payload.section ?? '')) === K75);
-    // Store row #27 (Flat 75x6 6000 × 7) stays KEPT for M1 / M2 (Puja 09-12-2026) – reported only.
-    const per = cutsPerBar(6000, M1M2_MM, cut.kerfMm, cut.endAllowanceMm).cuts;
-    note('4 Flat 75x6 6000 kept for M1 / M2', `${keepRows.map((s) => `store row #${s.id} × ${s.qty}${s.reservedIndentNo ? ` (${s.reservedIndentNo})` : ''}`).join(', ') || 'no 6000 row found'}; stock-assign requests ${keep75.map((r) => `#${r.id} ${r.status}`).join(', ') || '–'} (${per} × ${M1M2_MM} mm per 6000 bar) – stays KEPT for M1 / M2 (Puja 09-12-2026), not changed`);
-    // Factory cutting entries of OZ26826-003 Flat 75x6 at another length than 1450 mm (shown only).
-    const odd = [
-      ...(await q<{ id: number; d: unknown; mark: string; len: number; pcs: number; sk: string | null }>(`SELECT id, entry_date AS d, mark_no AS mark, length_mm AS len, pieces AS pcs, section_key AS sk FROM production_entries WHERE order_id = $1 AND length_mm IS NOT NULL AND length_mm <> $2 ORDER BY id`, oz.id, M1M2_MM).catch(() => [])).map((r) => ({ ...r, t: 'production_entries' })),
-      ...(await q<{ id: number; d: unknown; mark: string; len: number; pcs: number; sk: string | null }>(`SELECT entry_id AS id, entry_date AS d, coalesce(manual_mark_no, '') AS mark, length_mm AS len, qty_made AS pcs, section_key AS sk FROM production_entry WHERE order_id = $1 AND length_mm IS NOT NULL AND length_mm <> $2 ORDER BY entry_id`, oz.id, M1M2_MM).catch(() => [])).map((r) => ({ ...r, t: 'production_entry' })),
-    ].filter((r) => norm(r.sk) === K75);
-    for (const r of odd) flag(`${OZ_PO} Flat 75x6 cutting entry at another length than ${M1M2_MM} mm: ${r.t} #${r.id} dt ${dmy(ymd(r.d))} mark ${r.mark || '–'} ${r.len} mm × ${r.pcs} – shown only (BOM / entry not changed)`);
-    if (!odd.length) note('4 OZ26826-003 Flat 75x6 entries at another length', `none (all at ${M1M2_MM} mm)`);
-  }
-  if (adv) {
-    const b = await bomOf(adv.id, ADV_MARKS);
-    const done = await doneOf(adv.id, null);
-    const byLen = new Map<number, number>();
-    const advNeeds: { mark: string; len: number; open: number; qps: number | null; bomPcs: number; d: number }[] = [];
-    for (const mk of ADV_MARKS) {
-      const ls = b.lines.filter((p) => loose(String(p.mark_no ?? '')) === loose(mk) || markMatch(String(p.mark_no ?? ''), mk)).filter((p) => !(mk === 'G-1' && /KIT/i.test(String(p.mark_no ?? ''))));
-      if (!ls.length) { flag(`ADV-33SETS mark ${mk}: no Flat 75x6 line on the ${b.bom}`); continue; }
-      const len = num(ls[0].length_mm);
-      const bomPcs = ls.reduce((a, p) => a + pcsOf(p), 0);
-      const d = Math.min(bomPcs, done.get(loose(mk)) ?? 0);
-      advNeeds.push({ mark: mk, len, open: Math.max(0, bomPcs - d), qps: num(ls[0].qty_per_set) || null, bomPcs, d });
-      byLen.set(len, (byLen.get(len) ?? 0) + Math.max(0, bomPcs - d));
-    }
-    // Stock already given to it (assigned rows + pending stock-assign requests of 75x6) is netted first.
-    const own = (await prisma.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, reservedIndentNo: assignedIndentNo(adv.id) } })).filter((s) => norm(s.sectionKey) === K75);
-    let pieces = [...byLen].map(([len, open]) => ({ len, open }));
-    if (own.length) pieces = netOpenByBars(pieces, own.map((r) => ({ lengthMm: r.lengthMm, qty: r.qty })), st.endAllowanceMm, st.kerfMm);
-    const pend = (await q<{ id: number; payload: Row }>(`SELECT id, payload FROM approval_requests WHERE type = 'STOCK_ASSIGN' AND status IN ('PENDING', 'APPLYING') AND order_id = $1`, adv.id)).filter((r) => norm(String(r.payload.section ?? '')) === K75);
-    for (const r of pend) {
-      let pc = (Number(r.payload.piecesPerBar) || 1) * (Number(r.payload.pcs) || 0);
-      for (const p of pieces.sort((a, b2) => b2.len - a.len)) { const c = Math.min(pc, p.open); p.open -= c; pc -= c; }
-    }
-    if (own.length || pend.length) flag(`ADV-33SETS Flat 75x6 already covered and netted: ${own.map((s) => `store row #${s.id} × ${s.qty}`).join(', ') || '–'}; pending requests ${pend.map((r) => `#${r.id}`).join(', ') || '–'}`);
-    const left = new Map(pieces.map((p) => [p.len, p.open]));
-    for (const n of advNeeds) {
-      const open = Math.min(n.open, left.get(n.len) ?? 0);
-      left.set(n.len, (left.get(n.len) ?? 0) - open);
-      needRows.push({ Order: adv.po_number, Mark: n.mark, 'Length mm': n.len, 'BOM pcs': n.bomPcs, 'Done before 04-12 / allocated': n.d, 'To cut from 6100': open, Basis: `${b.bom} less cut / allocated (planning 65 incl.) less stock already given` });
-      if (open > 0) openLines.push({ key: `${adv.id}|${n.mark}`, orderId: adv.id, poNumber: adv.po_number, markNo: n.mark, lengthMm: n.len, open, reservedRank: 1, priority: null, deliveryDue: null, planDate: null, partCode: null, qtyPerSet: n.qps });
-    }
-  }
   const barsFor = bars75 ?? (m75.status === 'ENTERED' ? null : estBars);
   const barsNote = mode75 === 'NONE' ? ' (estimate on the invoice weight – nothing booked)' : provisional || (mode75 === 'KEEP' && isProv) ? ' (provisional – count to confirm)' : '';
   const plan = barsFor ? planBars(6100, barsFor, openLines, cut) : null;
@@ -466,7 +518,9 @@ export async function runAil1340(ctx: JobCtx): Promise<JobReport> {
     if (plan.barsIdle) allocSheet.push({ Pattern: `${plan.barsIdle} bars uncut`, Bars: plan.barsIdle, 'Goes to': 'Free stock' });
     for (const o of byOrder) note(`4 6100 bars → ${nameOf(o.orderId)}`, `${o.bars} bars${barsNote}`);
     const mmBars = plan.patterns.filter((p) => (p.tags ?? []).some((t) => t.orderId === oz?.id && M1M2.includes(up(t.markNo)))).reduce((a, p) => a + p.bars, 0);
-    note('4 6100 bars taken by M1 / M2 (OZ26826-003)', `${mmBars} bars`);
+    const mmOpen = openLines.filter((l) => l.orderId === oz?.id).reduce((a, l) => a + l.open, 0);
+    const per = cutsPerBar(6100, M1M2_MM, cut.kerfMm, cut.endAllowanceMm).cuts;
+    note('4 6100 bars taken by M1 / M2 (OZ26826-003)', `${mmBars} bars = ceil((M1 ${M1M2_SHORT.M1} + M2 ${M1M2_SHORT.M2} − cut) ${mmOpen} pcs ÷ ${per} per bar) = ${per ? Math.ceil(mmOpen / per) : '–'}; the rest of the ${barsFor} bars → ADV-33SETS (least wastage, priority), balance free stock`);
     for (const [k, n] of plan.alloc) note(`4 pieces ${k.split('|')[1]} (${nameOf(Number(k.split('|')[0]))})`, `${n} pcs`);
     const short = openLines.filter((l) => (plan.alloc.get(l.key) ?? 0) < l.open);
     for (const l of short) flag(`${nameOf(l.orderId)} ${l.markNo} ${l.lengthMm} mm: ${l.open - (plan.alloc.get(l.key) ?? 0)} pcs not covered by the 6100 bars`);
@@ -478,8 +532,9 @@ export async function runAil1340(ctx: JobCtx): Promise<JobReport> {
 
   // ---------------------------------------------------------------- 5. PO balance (75x6)
   const revByLen = new Map<number, number>();
-  for (const l of mine) revByLen.set(l.barLengthMm, (revByLen.get(l.barLengthMm) ?? 0) + (revOf.get(l.id)?.orderedBars ?? 0));
-  const before75 = await q<{ len: number; nos: number }>(`SELECT measured_length_mm AS len, sum(nos)::int AS nos FROM rm_receipt_lots WHERE decision NOT IN ('REJECTED', 'DELETED') AND indent_line_id = ANY($1::int[]) AND coalesce(remarks, '') NOT LIKE '%' || $2 || '%' GROUP BY 1`, mine.map((l) => l.id), AIL1340_LOT_TAG);
+  // Puja's revision (51 bars: 5500 × 15, 5700 × 31, 5900 × 5) vs what is received.
+  for (const [k, n] of Object.entries(revised)) if (Number(n) > 0) revByLen.set(Number(k), Number(n));
+  const before75 = await q<{ len: number; nos: number }>(`SELECT measured_length_mm AS len, sum(nos)::int AS nos FROM rm_receipt_lots WHERE decision NOT IN ('REJECTED', 'DELETED') AND indent_line_id = ANY($1::int[]) AND coalesce(remarks, '') NOT LIKE '%' || $2 || '%' GROUP BY 1`, mine.map((l) => l.id).filter((id) => id > 0), AIL1340_LOT_TAG);
   const enteredByOther = m75.status === 'ENTERED' && !tagged.length;
   const bal = poBalance({ revised: [...revByLen].map(([lengthMm, bars]) => ({ lengthMm, bars })), kgPerM: kgpm75, receivedBefore: before75.map((r) => ({ lengthMm: r.len, bars: r.nos })), delivery: !enteredByOther && bars75 !== null ? { lengthMm: 6100, bars: bars75 } : null, deliveryKg: enteredByOther ? 0 : 4250 });
   const balSheet: Row[] = [
@@ -530,7 +585,7 @@ export async function runAil1340(ctx: JobCtx): Promise<JobReport> {
         const mineLots = newLots.filter((n) => n.orderId === orderId);
         await prisma.$transaction(async (tx) => {
           await lockOrder(tx, orderId);
-          let rec = mineLots[0].receiptId ? await tx.rmReceipt.findUnique({ where: { id: mineLots[0].receiptId }, select: { id: true, receiptNo: true, indentId: true } }) : await tx.rmReceipt.findFirst({ where: { orderId, OR: [{ receiptNo: grnNo! }, { receiptNo: { startsWith: `${grnNo}-` } }] }, orderBy: { id: 'asc' }, select: { id: true, receiptNo: true, indentId: true } });
+          let rec = mineLots[0].receiptId ? await tx.rmReceipt.findUnique({ where: { id: mineLots[0].receiptId }, select: { id: true, receiptNo: true, indentId: true } }) : await tx.rmReceipt.findFirst({ where: { orderId, OR: [{ id: { in: [...grnIds] } }, { invoiceNo: INVOICE.no }, { receiptNo: grnNo! }] }, orderBy: { id: 'asc' }, select: { id: true, receiptNo: true, indentId: true } });
           if (!rec) {
             rec = await tx.rmReceipt.create({
               data: { orderId, indentId: mineLots[0].indentId, receiptNo: grnNo!, receiptDate: D(INVOICE.date), supplier: v.name, vendorId: v.id, invoiceNo: INVOICE.no, invoiceRate: rate, vehicleNo: INVOICE.vehicle, millTcKey: head?.millTcKey ?? null, millTcName: head?.millTcName ?? null, millTcMake: head?.millTcMake ?? null, remarks: `${BILL_NOTE} · same GRN as ${grnNo} (lines of this order) – ${AIL1340_JOB}`, createdById: user!.id, createdByName: user!.name },

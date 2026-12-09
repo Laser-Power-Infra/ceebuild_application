@@ -1,6 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyRevision, barsByOrder, cutsPerBar, invoiceVsEntered, ismcInside, poBalance, provisionalBars, relotPlan, revisionWithoutLine, sharesOverLots, spreadBars, type EnteredLot, type InvLine } from '../src/lib/rm/ail1340';
+import { applyRevision, barsByOrder, cutsPerBar, invoiceVsEntered, ismcInside, poBalance, provisionalBars, relotPlan, revisionWithoutLine, sharesOverLots, splitRevisionByNeed, spreadBars, type EnteredLot, type InvLine } from '../src/lib/rm/ail1340';
+
+test('revision 5500 × 15, 5700 × 31, 5900 × 5 split over two orders by need, totals kept', () => {
+  const r = splitRevisionByNeed({ 5500: 15, 5700: 31, 5900: 5, 6000: 0 }, [{ orderId: 9, kg: 1000 }, { orderId: 12, kg: 3000 }]);
+  const sum = (len: number) => r.filter((x) => x.lengthMm === len).reduce((a, x) => a + x.bars, 0);
+  assert.equal(sum(5500), 15);
+  assert.equal(sum(5700), 31);
+  assert.equal(sum(5900), 5);
+  assert.equal(sum(6000), 0);
+  assert.deepEqual(r.filter((x) => x.lengthMm === 5700), [{ orderId: 9, lengthMm: 5700, bars: 8 }, { orderId: 12, lengthMm: 5700, bars: 23 }]);
+  assert.deepEqual(splitRevisionByNeed({ 5500: 3 }, [{ orderId: 9, kg: 0 }, { orderId: 12, kg: 0 }]), [{ orderId: 9, lengthMm: 5500, bars: 3 }]);
+});
 
 test('provisional bars on the invoice weight: 4250 kg ≈ 197 bars of 21.55 kg', () => {
   assert.equal(provisionalBars(4250, 6100, 3.5325), 197);
