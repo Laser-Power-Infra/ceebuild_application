@@ -76,7 +76,8 @@ export function ApprovalRequestsPage({ role }: { role: string }) {
         <h1 className="text-xl font-semibold text-slate-900">Approval requests</h1>
         <p className="text-xs text-slate-500">
           Approvals that stay with Admin (Puja 28-11): RM lot rejection / acceptance above the scrap limit, use of &quot;Not to be cut&quot; bars or re-plan of reserved bars, section
-          substitution, order cancellation / quantity reduction, Planning Settings changes. Production requests them; Approve applies the change through the same action as the Admin
+          substitution, order cancellation / quantity reduction, Planning Settings changes. Stock assign requests are approved by rule when clear (wastage within the limit, same
+          section, no other order as good, within the order&apos;s open need – shown &quot;Auto&quot; under Approved, Puja reviews them); the rest stay here with the reason. Production requests them; Approve applies the change through the same action as the Admin
           button. Everything is in the Audit Log.
         </p>
       </div>
@@ -120,6 +121,10 @@ export function ApprovalRequestsPage({ role }: { role: string }) {
                     <td className="px-2 py-1">{r.requestedByName ?? '–'}<br /><span className="text-slate-400">{dt(r.requestedAt)}</span></td>
                     <td className="px-2 py-1">
                       <Badge tone={TONE[r.status] ?? 'slate'}>{r.status}</Badge>
+                      {r.auto && <> <Badge tone="blue">Auto</Badge></>}
+                      {r.auto && r.status === 'APPROVED' && isAdmin && (
+                        <div><Link className="text-blue-700 hover:underline" href={`/fix?list=stockauto&k=${encodeURIComponent(`req:${r.id}`)}&back=${encodeURIComponent('/production/approval-requests')}`}>Review (not OK = bars back to free)</Link></div>
+                      )}
                       {r.decidedByName && <div className="text-slate-500">{r.decidedByName}, {dt(r.decidedAt)}</div>}
                       {r.remark && <div className="text-slate-500">Remark: {r.remark}</div>}
                       {r.result && <div className="text-slate-500">{r.result}</div>}

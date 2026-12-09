@@ -21,7 +21,7 @@ export const BALANCE_JOB_TAG = 'INDENT_BALANCE_0912';
 /** Brief 09-12-2026: GI pipe 40 NB × 1200 mm – 248 pcs at store Q, free stock. */
 const GI_PIPE = { section: 'GI Pipe 40 NB', lengthMm: 1200, qty: 248, location: 'Q' };
 /** Brief 09-12-2026: Flat 75x6 6000 × 7 kept for the old Assam order OZ26826-003 (M1 / M2) – never used elsewhere. */
-const KEEP = { sectionText: 'Flat 75x6', lengthMm: 6000, bars: 7, poKey: 'OZ26826003', note: 'Kept for OZ26826-003 (M1 / M2) – never used elsewhere' };
+export const KEEP = { sectionText: 'Flat 75x6', lengthMm: 6000, bars: 7, poKey: 'OZ26826003', note: 'Kept for OZ26826-003 (M1 / M2) – never used elsewhere' };
 
 const up = (s: unknown) => String(s ?? '').trim().toUpperCase();
 const num = (v: unknown) => (v === null || v === undefined || v === '' ? null : Number(v));
@@ -448,7 +448,7 @@ export async function runStockToIndents(ctx: JobCtx): Promise<JobReport> {
           },
           au,
         );
-        applied.push({ Action: 'Stock-assign request', Stock: q.ref, Order: q.poNumber, Bars: q.bars, Pcs: pcs, Result: `request #${r.id} (pending Puja)` });
+        applied.push({ Action: 'Stock-assign request', Stock: q.ref, Order: q.poNumber, Bars: q.bars, Pcs: pcs, Result: `request #${r.id} ${'auto' in r && r.auto ? '– auto-approved (rule), in Puja\'s review' : `(pending Puja${'rule' in r && r.rule ? ` – ${r.rule}` : ''})`}` });
       } catch (e) {
         applied.push({ Action: 'Stock-assign request', Stock: q.ref, Order: q.poNumber, Bars: q.bars, Pcs: pcs, Result: `NOT raised: ${(e as Error).message}` });
       }
