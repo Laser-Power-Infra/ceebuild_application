@@ -2,7 +2,7 @@ import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { callN8n } from '@/lib/n8n';
-import { itemBomSaleItems, saleItemBadge, saleItemMail, type SaleCategory, type SaleItemRules, type SaleLibraryRow, type SaleLine, type SaleUnit } from '@/lib/bom/saleItems';
+import { itemBomSaleItems, SALE_ITEM_RAW_KEY, saleItemBadge, saleItemMail, saleItemOfRaw, saleItemUnitKg, type SaleBomMark, type SaleCategory, type SaleItemRules, type SaleLibraryRow, type SaleLine, type SaleUnit } from '@/lib/bom/saleItems';
 
 // Sale items clubbed in a structure BOM (Puja 09-12-2026): the masters for the matcher and the one
 // mail per BOM to the BOM-check approver (plan_settings.bom_check_approver_email – Puja), never the
@@ -15,6 +15,52 @@ const tableExists = async (db: Db, table: string) =>
 const columnExists = async (db: Db, table: string, column: string) =>
   ((await db.$queryRawUnsafe<{ n: number }[]>(`SELECT 1 AS n FROM information_schema.columns WHERE table_name = $1 AND column_name = $2 LIMIT 1`, table, column).catch(() => [])) as unknown[]).length > 0;
 const asUnit = (u: unknown): SaleUnit => (String(u ?? '').toUpperCase() === 'SET' ? 'SET' : 'NOS');
+
+/**
+ * Sale-item marks of an order's latest BOM (the 'Sale item' tag on bom_pieces.raw – the one shared filter for
+ * inspection, packing and dispatch screens): upper-case mark -> BOM qty, section, length, unit kg and tag text.
+ */
+export async function saleBomMarksOfOrder(orderId: number, db: Db = prisma): Promise<Map<string, SaleBomMark>> {
+  const up = await db.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true } });
+  if (!up) return new Map();
+  const pieces = await db.bomPiece.findMany({ where: { uploadId: up.id }, orderBy: { rowNo: 'asc' }, select: { markNo: true, section: true, lengthMm: true, totalQty: true, unitWtKg: true, raw: true } });
+  const out = new Map<string, SaleBomMark>();
+  for (const p of pieces) {
+    const tag = saleItemOfRaw(p.raw);
+    const k = String(p.markNo ?? '').trim().toUpperCase();
+    if (!tag || !k) continue;
+    const qty = p.totalQty ? p.totalQty.toNumber() : 0;
+    const cur = out.get(k);
+    if (cur) cur.qty += qty;
+    else out.set(k, { markNo: k, qty, tag, section: p.section, lengthMm: p.lengthMm, unitWtKg: p.unitWtKg ? p.unitWtKg.toNumber() : saleItemUnitKg(p.raw, qty) });
+  }
+  return out;
+}
+
+/** Sale-item marks of several orders' latest BOMs in one query: order id -> (upper-case mark -> tag text). */
+export async function saleMarksOfOrders(orderIds: number[], db: Db = prisma): Promise<Map<number, Map<string, string>>> {
+  const out = new Map<number, Map<string, string>>();
+  const ids = [...new Set(orderIds)].filter((x) => Number.isInteger(x) && x > 0);
+  if (!ids.length) return out;
+  const rows = await db
+    .$queryRaw<{ order_id: number; mark: string; tag: string }[]>(Prisma.sql`
+      SELECT u.order_id, upper(btrim(p.mark_no)) AS mark, p.raw->>${SALE_ITEM_RAW_KEY} AS tag
+      FROM bom_pieces p JOIN bom_uploads u ON u.id = p.upload_id
+      WHERE u.id IN (SELECT max(id) FROM bom_uploads WHERE order_id IN (${Prisma.join(ids)}) GROUP BY order_id)
+        AND btrim(coalesce(p.mark_no, '')) <> '' AND btrim(coalesce(p.raw->>${SALE_ITEM_RAW_KEY}, '')) <> ''`)
+    .catch(() => []);
+  for (const r of rows) {
+    const m = out.get(Number(r.order_id)) ?? new Map<string, string>();
+    if (!m.has(r.mark)) m.set(r.mark, r.tag);
+    out.set(Number(r.order_id), m);
+  }
+  return out;
+}
+
+/** Sale-item marks of an order's latest BOM: upper-case mark -> tag text. */
+export async function saleMarksOfOrder(orderId: number, db: Db = prisma): Promise<Map<string, string>> {
+  return new Map([...(await saleBomMarksOfOrder(orderId, db))].map(([k, v]) => [k, v.tag]));
+}
 
 /** Categories (sale_item_categories, active), library rows with sale_unit, and the length setting. Missing tables = that part off. */
 export async function loadSaleItemRules(db: Db = prisma): Promise<SaleItemRules> {

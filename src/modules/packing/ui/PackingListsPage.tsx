@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
+import { SALE_ITEMS_HEADING, splitSaleItems } from '@/lib/bom/saleItems';
 import { FormError, fieldCls, labelCls } from '@/components/Modal';
 import { Button } from '@/components/ui/button';
 import { fmtNum } from '@/components/ServerTable';
@@ -83,7 +84,8 @@ export function PackingListsPage({ role, initialOrderId }: { role: string; initi
         <h1 className="text-xl font-semibold text-slate-900">Packing &amp; weight lists</h1>
         <p className="text-xs text-slate-500">
           Mark-wise packing list per inspection lot, DI or dispatch: Part No + mark, pieces, black / galvanised kg and bundle no. Weights from the unit weight of the mark; galvanised kg =
-          black x (1 + zinc %), zinc % measured on the order&apos;s galvanising IN challans (editable). A list made for an inspection lot ticks the call&apos;s &quot;Packing list&quot; checklist item.
+          black x (1 + zinc %), zinc % measured on the order&apos;s galvanising IN challans (editable). A list made for an inspection lot ticks the call&apos;s &quot;Packing list&quot; checklist item. Sale items of the BOM (GI pipe, stay set,
+          danger board …) are listed apart, never in the structure kg; a DI / dispatch list takes them at BOM qty (less what was packed) without an inspection.
         </p>
       </div>
       <div className="flex flex-wrap items-end gap-2">
@@ -123,7 +125,8 @@ export function PackingListsPage({ role, initialOrderId }: { role: string; initi
                   <button type="button" className="font-semibold text-blue-700 hover:underline" onClick={() => setOpen(open === l.id ? null : l.id)}>{l.listNo}</button>
                   <span className="text-slate-600">PO {l.poNumber} · {l.sourceLabel} · {l.listDate}</span>
                   <span className="text-slate-600">
-                    {l.totals.pieces} pcs · black {fmtNum(l.totals.blackKg, 1)} kg · galv {l.totals.galvKg === null ? '–' : fmtNum(l.totals.galvKg, 1)} kg · {l.totals.bundles} bundle(s)
+                    {l.totals.pieces} pcs · structure black {fmtNum(l.totals.blackKg, 1)} kg · galv {l.totals.galvKg === null ? '–' : fmtNum(l.totals.galvKg, 1)} kg · {l.totals.bundles} bundle(s)
+                    {l.totals.saleItemLines > 0 && ` · sale items ${l.totals.saleItemPieces} pcs (supplied separately, not in structure kg)`}
                   </span>
                   <Button size="sm" variant="outline" onClick={() => void pdf(l.id)}>PDF</Button>
                   <span className="text-xs text-slate-500">Copies:</span>
@@ -161,10 +164,20 @@ function PackingEditor({ list, canEdit, onSaved, onError }: { list: PackingListV
             <tr>{['Sl', 'Part No', 'Mark', 'Drawing', 'Section', 'Length', 'Pieces', 'Unit kg', 'Black kg', 'Galv kg', 'Bundle'].map((h) => <th key={h} className="px-2 py-1">{h}</th>)}</tr>
           </thead>
           <tbody>
-            {list.lines.map((l) => {
+            {(() => {
+              const { structure, saleItems } = splitSaleItems(list.lines, (l) => l.saleItem);
+              return [...structure, ...saleItems];
+            })().map((l, i, all) => {
               const r = rows.find((x) => x.id === l.id)!;
+              const firstSale = !!l.saleItem && !all[i - 1]?.saleItem;
               return (
-                <tr key={l.id} className="border-t border-slate-100">
+                <Fragment key={l.id}>
+                {firstSale && (
+                  <tr className="border-t border-slate-200 bg-amber-50">
+                    <td colSpan={11} className="px-2 py-1 font-semibold text-amber-900">{SALE_ITEMS_HEADING} – not part of the fabricated structure, not in the structure kg; dispatched as their own lines.</td>
+                  </tr>
+                )}
+                <tr className="border-t border-slate-100" title={l.saleItem ?? undefined}>
                   <td className="px-2 py-1">{l.slNo}</td>
                   <td className="px-2 py-1">{l.partNo ?? ''}</td>
                   <td className="px-2 py-1 font-medium">{l.markNo}</td>
@@ -177,6 +190,7 @@ function PackingEditor({ list, canEdit, onSaved, onError }: { list: PackingListV
                   <td className="px-2 py-1 text-right">{l.galvKg === null ? '–' : fmtNum(l.galvKg, 2)}</td>
                   <td className="px-2 py-1">{canEdit ? <input aria-label="Bundle no" className={`${fieldCls} w-24`} value={r.bundleNo} onChange={(e) => set(l.id, 'bundleNo', e.target.value)} /> : l.bundleNo}</td>
                 </tr>
+                </Fragment>
               );
             })}
           </tbody>

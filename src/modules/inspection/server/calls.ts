@@ -28,6 +28,8 @@ import {
   reminderDue,
 } from '@/lib/inspection/core';
 import { annexureXlsx, renderCallLetterPdf, type CallLetterData } from '@/lib/inspection/callLetter';
+import { structureKg } from '@/lib/bom/saleItems';
+import { saleMarksOfOrder } from '@/modules/bom/server/saleItems';
 import { getInspectionSettings, todayIst } from './settings';
 import { noticeShortfall } from '@/lib/qap/rules';
 import { qapCallContext, syncCheckpointFromCall } from '@/modules/qap/server/callLink';
@@ -100,7 +102,7 @@ async function loadOrderFacts(db: Db, orderId: number) {
     ? await db.bomPiece.findMany({
         where: { uploadId: upload.id },
         orderBy: { rowNo: 'asc' },
-        select: { markNo: true, section: true, sectionKey: true, lengthMm: true, totalQty: true, unitWtKg: true, kgPerM: true, totalWtKg: true },
+        select: { markNo: true, section: true, sectionKey: true, lengthMm: true, totalQty: true, unitWtKg: true, kgPerM: true, totalWtKg: true, raw: true },
       })
     : [];
   const bom = bomMarks(
@@ -128,6 +130,8 @@ async function loadOrderFacts(db: Db, orderId: number) {
     orderId,
     hasBom: !!upload,
     bom,
+    /** Sale-item marks (supplied separately, never structure kg): mark -> tag text. */
+    saleMarks: new Map(bom.filter((b) => b.saleItem).map((b) => [b.markNo, b.saleItem as string])),
     parts,
     stage: stage.map((s) => ({ stage: s.stage, markNo: s.markNo, accepted: s.piecesAccepted })),
     galvIn: new Map(galv.map((g) => [g.mark, g.pcs])),
@@ -179,7 +183,7 @@ function checklistFor(
   for (const c of calledRows(facts, call.id)) other.set(up(c.markNo), (other.get(up(c.markNo)) ?? 0) + (c.acceptedQty ?? c.inspQty));
   const less = (m: Map<string, number>) => new Map([...m].map(([k, v]) => [k, Math.max(0, v - (other.get(k) ?? 0))]));
   return evaluateChecklist({
-    lines: call.lines,
+    lines: call.lines.map((l) => ({ ...l, saleItem: facts.saleMarks.has(up(l.markNo)) })),
     orderDrawingApproved,
     stageAccepted: less(stageAcceptedByMark(facts.stage)),
     galvanised: less(facts.galvIn),
@@ -216,6 +220,7 @@ function toView(c: CallRow, facts: Facts, orderDrawingApproved: boolean, qapAppr
     acceptedQty: l.acceptedQty,
     reworkQty: l.reworkQty,
     reworkReason: l.reworkReason,
+    saleItem: facts.saleMarks.get(up(l.markNo)) ?? null,
   }));
   const checklist = checklistFor(c, facts, orderDrawingApproved, qapApproval, noticeDays);
   return {
@@ -259,7 +264,9 @@ function toView(c: CallRow, facts: Facts, orderDrawingApproved: boolean, qapAppr
     createdAt: c.createdAt.toISOString(),
     lines,
     totalQty: lines.reduce((s, l) => s + l.inspQty, 0),
-    totalKg: r3(lines.reduce((s, l) => s + (l.inspKg ?? 0), 0)),
+    // Structure kg only: sale-item lines (supplied separately) never count in it.
+    totalKg: structureKg(lines, (l) => l.inspKg, (l) => l.saleItem),
+    saleItemQty: lines.reduce((s, l) => s + (l.saleItem ? l.inspQty : 0), 0),
     checklist,
     allGreen: checklist.every((x) => x.ok),
   };
@@ -752,7 +759,7 @@ async function letterData(id: number): Promise<{ data: CallLetterData; call: Cal
   const call = await prisma.inspectionCall.findUnique({ where: { id }, include: { lines: { orderBy: { id: 'asc' } } } });
   if (!call) throw new UserError('Inspection call not found.');
   const o = await loadOrder(call.orderId);
-  const parts = await partIndexFor([call.orderId]);
+  const [parts, sale] = await Promise.all([partIndexFor([call.orderId]), saleMarksOfOrder(call.orderId)]);
   const data: CallLetterData = {
     callNo: call.callNo ?? `DRAFT (number on approval)`,
     callDate: ymd(call.callDate) ?? todayIst(),
@@ -781,6 +788,7 @@ async function letterData(id: number): Promise<{ data: CallLetterData; call: Cal
       bomKg: num(l.bomKg),
       inspQty: l.inspQty,
       inspKg: num(l.inspKg),
+      saleItem: sale.has(up(l.markNo)),
     })),
   };
   return { data, call, order: o };

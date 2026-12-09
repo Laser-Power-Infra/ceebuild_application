@@ -25,6 +25,7 @@ import {
 } from '@/app/actions/inspectionCalls';
 import { CALL_STATUS_LABEL, type CallStatus } from '@/lib/inspection/core';
 import type { CallView, OrderInspectionView } from '../types';
+import { SALE_ITEMS_HEADING, splitSaleItems, structureKg } from '@/lib/bom/saleItems';
 import { ToBeArrangedList } from '@/modules/qa/ui/ToBeArrangedList';
 
 type Result<T> = { success: true; data: T } | { success: false; error: string };
@@ -179,7 +180,39 @@ function NewCallDialog({ view, onClose, onSave }: { view: OrderInspectionView; o
   const [qapSl, setQapSl] = useState(cps.find((c) => c.kind === 'H' && !c.releasedDate)?.sl ?? '');
   const [saving, setSaving] = useState(false);
   const lines = view.marks.filter((m) => picked[m.markNo] && Number(qty[m.markNo]) > 0).map((m) => ({ markNo: m.markNo, inspQty: Number(qty[m.markNo]) }));
-  const kg = view.marks.reduce((s, m) => s + (picked[m.markNo] ? (m.unitWtKg ?? 0) * (Number(qty[m.markNo]) || 0) : 0), 0);
+  // Structure kg only: sale items (supplied separately per set / nos) are listed apart and never counted in it.
+  const kg = structureKg(view.marks, (m) => (picked[m.markNo] ? (m.unitWtKg ?? 0) * (Number(qty[m.markNo]) || 0) : 0), (m) => m.saleItem);
+  const { structure, saleItems } = splitSaleItems(view.marks, (m) => m.saleItem);
+  const markRow = (m: OrderInspectionView['marks'][number]) => (
+    <tr key={m.markNo} className={m.available > 0 ? '' : 'text-slate-400'}>
+      <td className={td}>
+        <input type="checkbox" aria-label={`Pick ${m.markNo}`} checked={!!picked[m.markNo]} onChange={(e) => setPicked((p) => ({ ...p, [m.markNo]: e.target.checked }))} />
+      </td>
+      <td className={`${td} font-semibold`} title={m.saleItem ?? undefined}><PartMark markNo={m.markNo} partNo={m.partNo} hold={m.supplyHold} /></td>
+      <td className={td}>{m.section ?? '–'}</td>
+      <td className={td}>{m.lengthMm ?? '–'}</td>
+      <td className={td}>{fmt(m.bomQty)}</td>
+      <td className={td}>{m.saleItem ? '–' : fmt(m.fabricated)}</td>
+      <td className={td}>{m.saleItem ? '–' : fmt(m.stageAccepted)}</td>
+      <td className={td}>{m.saleItem ? '–' : fmt(m.galvanised)}</td>
+      <td className={`${td} font-semibold`}>{m.saleItem ? '–' : fmt(m.ready)}</td>
+      <td className={td}>{fmt(m.alreadyCalled)}</td>
+      <td className={`${td} font-semibold ${m.available > 0 ? 'text-emerald-700' : ''}`}>{m.saleItem ? fmt(Math.max(0, m.bomQty - m.alreadyCalled)) : fmt(m.available)}</td>
+      <td className={td}>
+        <input
+          type="number"
+          min={0}
+          aria-label={`Inspection qty of ${m.markNo}`}
+          className="w-20 rounded border border-slate-200 px-1 py-0.5 text-xs"
+          value={qty[m.markNo] ?? ''}
+          onChange={(e) => {
+            setQty((q) => ({ ...q, [m.markNo]: e.target.value }));
+            if (Number(e.target.value) > 0) setPicked((p) => ({ ...p, [m.markNo]: true }));
+          }}
+        />
+      </td>
+    </tr>
+  );
 
   return (
     <Modal title="New inspection call (draft)" onClose={onClose} wide>
@@ -207,36 +240,15 @@ function NewCallDialog({ view, onClose, onSave }: { view: OrderInspectionView; o
               </tr>
             </thead>
             <tbody>
-              {view.marks.map((m) => (
-                <tr key={m.markNo} className={m.available > 0 ? '' : 'text-slate-400'}>
-                  <td className={td}>
-                    <input type="checkbox" aria-label={`Pick ${m.markNo}`} checked={!!picked[m.markNo]} onChange={(e) => setPicked((p) => ({ ...p, [m.markNo]: e.target.checked }))} />
-                  </td>
-                  <td className={`${td} font-semibold`}><PartMark markNo={m.markNo} partNo={m.partNo} hold={m.supplyHold} /></td>
-                  <td className={td}>{m.section ?? '–'}</td>
-                  <td className={td}>{m.lengthMm ?? '–'}</td>
-                  <td className={td}>{fmt(m.bomQty)}</td>
-                  <td className={td}>{fmt(m.fabricated)}</td>
-                  <td className={td}>{fmt(m.stageAccepted)}</td>
-                  <td className={td}>{fmt(m.galvanised)}</td>
-                  <td className={`${td} font-semibold`}>{fmt(m.ready)}</td>
-                  <td className={td}>{fmt(m.alreadyCalled)}</td>
-                  <td className={`${td} font-semibold ${m.available > 0 ? 'text-emerald-700' : ''}`}>{fmt(m.available)}</td>
-                  <td className={td}>
-                    <input
-                      type="number"
-                      min={0}
-                      aria-label={`Inspection qty of ${m.markNo}`}
-                      className="w-20 rounded border border-slate-200 px-1 py-0.5 text-xs"
-                      value={qty[m.markNo] ?? ''}
-                      onChange={(e) => {
-                        setQty((q) => ({ ...q, [m.markNo]: e.target.value }));
-                        if (Number(e.target.value) > 0) setPicked((p) => ({ ...p, [m.markNo]: true }));
-                      }}
-                    />
+              {structure.map(markRow)}
+              {saleItems.length > 0 && (
+                <tr className="bg-amber-50">
+                  <td className={`${td} font-semibold text-amber-900`} colSpan={12}>
+                    {SALE_ITEMS_HEADING} – not fabricated or galvanised here, not in the structure kg; offer a qty only if the inspector checks them.
                   </td>
                 </tr>
-              ))}
+              )}
+              {saleItems.map(markRow)}
             </tbody>
           </table>
         </div>
@@ -347,7 +359,7 @@ function CallCard({ call: c, orderId, canEdit, isAdmin, n8n, run }: { call: Call
         <span className="text-sm font-semibold text-slate-900">{c.callNo ?? `Draft #${c.id}`}</span>
         <span className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${STATUS_TONE[c.status] ?? ''}`}>{CALL_STATUS_LABEL[c.status as CallStatus] ?? c.status}</span>
         <span className="text-xs text-slate-600">
-          {c.lines.length} mark(s) · {fmt(c.totalQty)} pcs · {fmt(c.totalKg, 1)} kg · ready {dmy(c.readinessDate)} · proposed {dmy(c.proposedDate)}
+          {c.lines.length} mark(s) · {fmt(c.totalQty)} pcs · {fmt(c.totalKg, 1)} kg structure{c.saleItemQty ? ` · ${fmt(c.saleItemQty)} pcs sale items (supplied separately)` : ''} · ready {dmy(c.readinessDate)} · proposed {dmy(c.proposedDate)}
           {c.qapSl ? ` · QAP ${c.qapSl}` : ''}
           {c.scheduledDate ? ` · confirmed ${dmy(c.scheduledDate)}` : ''}
           {c.sentDate ? ` · sent ${dmy(c.sentDate)} (${c.sentMode === 'N8N' ? 'mail' : 'by hand'})` : ''}
@@ -473,7 +485,10 @@ function CallCard({ call: c, orderId, canEdit, isAdmin, n8n, run }: { call: Call
               <tbody>
                 {c.lines.map((l) => (
                   <tr key={l.id}>
-                    <td className={`${td} font-semibold`}><PartMark markNo={l.markNo} partNo={l.partNo} /></td>
+                    <td className={`${td} font-semibold`}>
+                      <PartMark markNo={l.markNo} partNo={l.partNo} />
+                      {l.saleItem && <span className="ml-1 rounded bg-amber-100 px-1 text-[10px] font-semibold text-amber-900" title={l.saleItem}>Sale item – supplied separately</span>}
+                    </td>
                     <td className={td}>
                       {canEdit && draft ? (
                         <button

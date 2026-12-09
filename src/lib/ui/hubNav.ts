@@ -370,6 +370,7 @@ export const SUB_NAV: Partial<Record<HubScreen, NavNode[]>> = {
       L('GTP sections', '/admin/sections', ['Section master']),
       L('Machines', '/admin/machines', ['Machine master']),
       L('Approved drawing library', '/admin/drawings', ['Approved Drawing Library']),
+      L('Sale items master', '/admin/sale-items', ['Sale item categories', 'GI pipe / stay set / danger board'], { adminOnly: true }),
       L('Approval matrix', '/admin/approval-matrix'),
       L('Test parameter master', '/admin/test-params', ['Test parameters']),
     ]),

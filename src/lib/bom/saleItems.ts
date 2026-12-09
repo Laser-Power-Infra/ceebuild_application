@@ -236,3 +236,78 @@ export function itemBomSaleItems(bom: { drawingRef?: string | null; quoteUnit?: 
   const dwg = new Map(bom.groups.map((g) => [g.id, g.drawingNo]));
   return saleItemsInBom(bom.lines, (l) => ({ drawingNo: (l.groupId !== null ? dwg.get(l.groupId) : null) ?? bom.drawingRef ?? null, description: l.description, itemType: l.rateKey ?? null, lengthMm: l.lengthMm }), rules);
 }
+
+// ------------------------------------------------------------------ inspection / packing / dispatch (Puja 09-12-2026)
+// One shared filter for every screen that lists the BOM marks of an order: the 'Sale item' tag on
+// bom_pieces.raw (saleItemOfRaw). Sale-item marks are listed apart under SALE_ITEMS_HEADING, never in
+// the structure kg totals, and are dispatched as their own lines (no fabrication / galvanising needed).
+
+/** Heading of the separate list on inspection, packing and dispatch screens. */
+export const SALE_ITEMS_HEADING = 'Sale items – supplied separately (per set / nos)';
+
+/** Mark key: upper case, spaces dropped at the ends. */
+const markKey = (s: string | null | undefined) => String(s ?? '').trim().toUpperCase();
+
+/** Unit of a stored sale-item tag ("Sale item – … (per set) – …"); NOS when the tag does not say set. */
+export function saleUnitOfText(text: string | null | undefined): SaleUnit {
+  return /\(per set\)/i.test(String(text ?? '')) ? 'SET' : 'NOS';
+}
+
+/** Sale-item marks of one BOM (latest upload): upper-case mark -> the stored tag text. */
+export function saleMarkTags(pieces: { markNo: string | null; raw?: unknown }[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const p of pieces) {
+    const k = markKey(p.markNo);
+    const t = saleItemOfRaw(p.raw);
+    if (k && t && !out.has(k)) out.set(k, t);
+  }
+  return out;
+}
+
+/** Rows split into fabricated-structure rows and sale-item rows, order kept. */
+export function splitSaleItems<T>(rows: T[], saleOf: (r: T) => string | boolean | null | undefined): { structure: T[]; saleItems: T[] } {
+  const structure: T[] = [];
+  const saleItems: T[] = [];
+  for (const r of rows) (saleOf(r) ? saleItems : structure).push(r);
+  return { structure, saleItems };
+}
+
+/** Kg of the structure rows only (sale-item rows never count in the structure weight). */
+export function structureKg<T>(rows: T[], kgOf: (r: T) => number | null | undefined, saleOf: (r: T) => string | boolean | null | undefined): number {
+  return Math.round(rows.reduce((s, r) => s + (saleOf(r) ? 0 : (kgOf(r) ?? 0)), 0) * 1000) / 1000;
+}
+
+/** Weight of one sale-item piece from the weight kept in raw (SALE_ITEM_WT_KEY) / qty; null when not known. */
+export function saleItemUnitKg(raw: unknown, qty: number | null | undefined): number | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const kg = Number((raw as Record<string, unknown>)[SALE_ITEM_WT_KEY]);
+  return Number.isFinite(kg) && kg > 0 && qty && qty > 0 ? Math.round((kg / qty) * 1000) / 1000 : null;
+}
+
+export interface SaleBomMark {
+  markNo: string;
+  qty: number;
+  tag: string;
+  section?: string | null;
+  lengthMm?: number | null;
+  unitWtKg?: number | null;
+}
+
+/**
+ * Sale-item lines a DI / dispatch packing list adds on its own (never fabricated, galvanised or offered at a
+ * stage inspection, so the "inspected pieces only" rule does not hold them back): BOM qty per mark less what
+ * earlier DI / dispatch lists packed. Marks already in `have` (e.g. called and accepted) are left alone.
+ */
+export function saleItemsToPack(bom: SaleBomMark[], packed: { markNo: string; pieces: number }[], have: Set<string>) {
+  const done = new Map<string, number>();
+  for (const p of packed) done.set(markKey(p.markNo), (done.get(markKey(p.markNo)) ?? 0) + p.pieces);
+  const by = new Map<string, { markNo: string; section: string | null; lengthMm: number | null; unitWtKg: number | null; pieces: number; saleItem: string }>();
+  for (const b of bom) {
+    const k = markKey(b.markNo);
+    if (!k || have.has(k)) continue;
+    const cur = by.get(k) ?? { markNo: b.markNo.trim(), section: b.section ?? null, lengthMm: b.lengthMm ?? null, unitWtKg: b.unitWtKg ?? null, pieces: 0, saleItem: b.tag };
+    cur.pieces += Math.max(0, Math.round(b.qty));
+    by.set(k, cur);
+  }
+  return [...by.entries()].map(([k, v]) => ({ ...v, pieces: Math.max(0, v.pieces - (done.get(k) ?? 0)) })).filter((v) => v.pieces > 0);
+}
