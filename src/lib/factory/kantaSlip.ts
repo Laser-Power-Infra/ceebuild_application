@@ -118,13 +118,13 @@ export interface WeightCheck {
 }
 
 /** Slip net kg vs the standard black kg of the picked pieces (BOM length × kg/m); over tolPct = flagged. */
-export function weightCheck(netKg: number | null, stdKg: number | null, tolPct: number): WeightCheck {
+export function weightCheck(netKg: number | null, stdKg: number | null, tolPct: number, label = "computed"): WeightCheck {
   if (netKg === null || netKg <= 0) return { diffKg: null, diffPct: null, over: false, text: 'Slip net not yet known' };
-  if (stdKg === null || stdKg <= 0) return { diffKg: null, diffPct: null, over: false, text: 'Standard kg not known (no unit weight on the marks)' };
+  if (stdKg === null || stdKg <= 0) return { diffKg: null, diffPct: null, over: false, text: `${label[0].toUpperCase()}${label.slice(1)} kg not known` };
   const diffKg = r3(netKg - stdKg);
   const diffPct = r2((diffKg / stdKg) * 100);
   const over = Math.abs(diffPct) > tolPct;
-  return { diffKg, diffPct, over, text: `Slip net ${netKg.toLocaleString('en-IN')} kg vs standard ${stdKg.toLocaleString('en-IN')} kg: ${diffPct > 0 ? '+' : ''}${diffPct} %${over ? ` – outside ±${tolPct} %` : ` (within ±${tolPct} %)`}` };
+  return { diffKg, diffPct, over, text: `Slip net ${netKg.toLocaleString('en-IN')} kg vs ${label} ${stdKg.toLocaleString('en-IN')} kg: ${diffPct > 0 ? '+' : ''}${diffPct} %${over ? ` – outside ±${tolPct} %` : ` (within ±${tolPct} %)`}` };
 }
 
 /** Standard black kg of picked pieces: Σ unit kg × pieces; null when any picked mark has no unit weight. */
@@ -141,4 +141,11 @@ export function splitKg(total: number, shares: number[]): number[] {
   const out = shares.map((s) => r3((total * Math.max(0, s)) / sum));
   out[out.length - 1] = r3(total - out.slice(0, -1).reduce((t, x) => t + x, 0));
   return out;
+}
+
+/** One line for packing lists / challans: "Kanta: empty … kg, loaded … kg, net … kg, slip …" (pending said so). */
+export function kantaText(n: Pick<MovementNet, 'state' | 'emptyKg' | 'loadedKg' | 'netKg' | 'slipNos'> | null): string {
+  if (!n || n.state === 'NONE') return 'Kanta slip pending';
+  const f = (x: number | null) => (x === null ? '–' : x.toLocaleString('en-IN'));
+  return `Kanta: empty ${f(n.emptyKg)} kg, loaded ${f(n.loadedKg)} kg, net ${n.state === 'COMPLETE' ? f(n.netKg) : '– (slip pending)'} kg${n.slipNos.length ? `, slip ${n.slipNos.join(' / ')}` : ''}`;
 }

@@ -14,6 +14,7 @@ import {
   updateOutsideCardAction,
 } from '@/app/actions/outsideJob';
 import { AddEntryDialog } from '@/components/hub/AddEntryDialog';
+import { KantaSlips, newMoveKey } from '@/modules/factory/ui/KantaSlips';
 import { CopiesCell } from '@/modules/registers/ui/CopyUpload';
 import { MaterialPicker, type PickRow } from '@/components/hub/MaterialPicker';
 import type { ChallanView, MarkOutsideRow, OutsideCardView, PartyBalance, ProcessRow } from '../types';
@@ -58,10 +59,15 @@ export function OutsideJobPage({ canEdit, admin }: { canEdit: boolean; admin: bo
     return r.data;
   };
 
+  // Kanta slips of the vehicle (Puja 09-12-2026): one movement key per entry; linked to the challan on save.
+  const [slipDir, setSlipDir] = useState<'OUT' | 'IN'>('OUT');
+  const [jwMove, setJwMove] = useState(() => newMoveKey());
+  const [popMove, setPopMove] = useState(() => newMoveKey());
   const challan = async (direction: 'OUT' | 'IN') => {
     const lines = Object.entries(qty).filter(([, v]) => Number(v) > 0).map(([cardId, v]) => ({ cardId: Number(cardId), qty: Number(v) }));
-    const d = await run(saveJobChallanAction({ direction, ...ch, lines }), (x) => `Challan ${x.challanNo} saved.`);
+    const d = await run(saveJobChallanAction({ direction, ...ch, moveKey: jwMove, lines }), (x) => `Challan ${x.challanNo} saved.`);
     if (d) {
+      setJwMove(newMoveKey());
       setQty({});
       window.open(`/api/production/outside/pdf?challan=${d.id}`, '_blank');
     }
@@ -74,8 +80,9 @@ export function OutsideJobPage({ canEdit, admin }: { canEdit: boolean; admin: bo
   const [pick, setPick] = useState<Record<string, string>>({});
   const popSave = async () => {
     const lines = Object.entries(pick).map(([cardId, v]) => ({ cardId: Number(cardId), qty: Number(v) })).filter((l) => l.qty > 0);
-    const d = await run(saveJobChallanAction({ direction: popDir, ...ch, lines }), (x) => `Challan ${x.challanNo} saved.`);
+    const d = await run(saveJobChallanAction({ direction: popDir, ...ch, moveKey: popMove, lines }), (x) => `Challan ${x.challanNo} saved.`);
     if (d) {
+      setPopMove(newMoveKey());
       setPick({});
       window.open(`/api/production/outside/pdf?challan=${d.id}`, '_blank');
     }
@@ -94,10 +101,11 @@ export function OutsideJobPage({ canEdit, admin }: { canEdit: boolean; admin: bo
   const entryForm = (
     <div className="grid gap-3 text-sm">
       <div className="flex flex-wrap gap-4">
-        <label><input type="radio" checked={popDir === 'OUT'} onChange={() => (setPopDir('OUT'), setPick({}))} /> Send out (cut, not yet sent)</label>
-        <label><input type="radio" checked={popDir === 'IN'} onChange={() => (setPopDir('IN'), setPick({}))} /> Received back (with the party)</label>
+        <label><input type="radio" checked={popDir === 'OUT'} onChange={() => (setPopDir('OUT'), setPick({}), setPopMove(newMoveKey()))} /> Send out (cut, not yet sent)</label>
+        <label><input type="radio" checked={popDir === 'IN'} onChange={() => (setPopDir('IN'), setPick({}), setPopMove(newMoveKey()))} /> Received back (with the party)</label>
       </div>
       <MaterialPicker rows={pickRows} value={pick} onChange={setPick} availableLabel={popDir === 'OUT' ? 'Ready to send' : 'With party'} />
+      {canEdit && <KantaSlips key={popMove} stage={popDir === 'IN' ? 'OUTSIDE_IN' : 'OUTSIDE_OUT'} moveKey={popMove} onChange={(m) => m.net.vehicleNos[0] && setCh((c) => ({ ...c, vehicleNo: c.vehicleNo || m.net.vehicleNos[0] }))} />}
       {canEdit && (
         <div className="flex flex-wrap gap-2">
           <input type="date" className={field} value={ch.date} onChange={(e) => setCh({ ...ch, date: e.target.value })} />
@@ -229,8 +237,18 @@ export function OutsideJobPage({ canEdit, admin }: { canEdit: boolean; admin: bo
                 <input className={field} placeholder="Party challan no. (on return)" value={ch.partyRef} onChange={(e) => setCh({ ...ch, partyRef: e.target.value })} />
                 <input className={field} placeholder="Vehicle no." value={ch.vehicleNo} onChange={(e) => setCh({ ...ch, vehicleNo: e.target.value })} />
                 <input className={field} placeholder="Remarks" value={ch.remarks} onChange={(e) => setCh({ ...ch, remarks: e.target.value })} />
-                <button className={`${btn} bg-blue-600 text-white`} disabled={busy || !Object.values(qty).some((v) => Number(v) > 0)} onClick={() => void challan('OUT')}>Send out (challan)</button>
-                <button className={`${btn} bg-green-600 text-white`} disabled={busy || !Object.values(qty).some((v) => Number(v) > 0)} onClick={() => void challan('IN')}>Received back (count)</button>
+                <button className={`${btn} bg-blue-600 text-white`} disabled={busy || !Object.values(qty).some((v) => Number(v) > 0) || slipDir !== 'OUT'} onClick={() => void challan('OUT')}>Send out (challan)</button>
+                <button className={`${btn} bg-green-600 text-white`} disabled={busy || !Object.values(qty).some((v) => Number(v) > 0) || slipDir !== 'IN'} onClick={() => void challan('IN')}>Received back (count)</button>
+              </div>
+              {/* Puja 09-12-2026: kanta slips (empty / loaded vehicle) for this movement; the net is kept with the challan. */}
+              <div className="mt-2 space-y-1">
+                <label className="text-xs">This entry is{' '}
+                  <select className="h-7 rounded border px-1 text-xs" value={slipDir} onChange={(e) => (setSlipDir(e.target.value === 'IN' ? 'IN' : 'OUT'), setJwMove(newMoveKey()))}>
+                    <option value="OUT">Send out</option>
+                    <option value="IN">Received back</option>
+                  </select>
+                </label>
+                <KantaSlips key={jwMove} stage={slipDir === 'IN' ? 'OUTSIDE_IN' : 'OUTSIDE_OUT'} moveKey={jwMove} onChange={(m) => !ch.vehicleNo && m.net.vehicleNos[0] && setCh((c) => ({ ...c, vehicleNo: c.vehicleNo || m.net.vehicleNos[0] }))} />
               </div>
               <p className="mt-1 text-xs text-slate-600">Send out: not more than cut on the production card. Received back: counted against the card; then tick “{ov?.processes.find((p) => p.code === 'THREADING')?.checkLabel ?? 'Thread fit checked (nut runs freely)'}” on the return line – until then the next stage of the mark is blocked.</p>
             </div>

@@ -28,6 +28,8 @@ export interface PackingListView {
   createdByName: string | null;
   lines: (PackingLine & { id: number })[];
   totals: ReturnType<typeof packingTotals>;
+  /** Kanta slips of the dispatch vehicle (Puja 09-12-2026): empty / loaded / net + slip nos.; null = none attached. */
+  kanta: string | null;
 }
 
 const num = (v: { toNumber(): number } | number | null | undefined) => (v === null || v === undefined ? null : typeof v === 'number' ? v : v.toNumber());
@@ -197,6 +199,9 @@ export async function listPackingLists(filter: { orderId?: number } = {}): Promi
   const orderIds = [...new Set(rows.map((r) => r.orderId))];
   const [orders, sale] = await Promise.all([prisma.order.findMany({ where: { id: { in: orderIds } }, select: { id: true, poNumber: true } }), saleMarksOfOrders(orderIds)]);
   const label = await sourceLabels(rows);
+  const { movementsOf } = await import('@/modules/factory/server/kantaSlips');
+  const { kantaText } = await import('@/lib/factory/kantaSlip');
+  const dispMoves = await movementsOf('DISPATCH', rows.map((r) => r.dispatchId).filter((x): x is number => !!x)).catch(() => new Map());
   return rows.map((r) => {
     const sm = sale.get(r.orderId);
     const lines = r.lines.map((l) => ({ id: l.id, slNo: l.slNo, partNo: l.partNo, markNo: l.markNo, drawingNo: l.drawingNo, section: l.section, lengthMm: l.lengthMm, pieces: l.pieces, unitWtKg: num(l.unitWtKg), blackKg: num(l.blackKg), galvKg: num(l.galvKg), bundleNo: l.bundleNo, saleItem: sm?.get(up(l.markNo)) ?? null }));
@@ -216,6 +221,7 @@ export async function listPackingLists(filter: { orderId?: number } = {}): Promi
       createdByName: r.createdByName,
       lines,
       totals: packingTotals(lines),
+      kanta: r.sourceType === 'DISPATCH' && r.dispatchId ? ((dispMoves.get(r.dispatchId) ?? []) as { net: Parameters<typeof kantaText>[0] }[]).map((m) => kantaText(m.net)).join(' | ') || null : null,
     };
   });
 }
@@ -254,7 +260,7 @@ export async function packingListPdf(id: number) {
     client: clientLabel({ ...o, client: o.client || o.docket.partyName }),
     project: projectRef(o) || o.docket.utility || null,
     zincPct: view.zincPct,
-    remarks: view.remarks,
+    remarks: [view.remarks, view.kanta].filter(Boolean).join(' · ') || null,
     lines: view.lines,
   });
   return { fileName: `${view.listNo.replace(/[^A-Za-z0-9-]+/g, '_')}.pdf`, base64: Buffer.from(bytes).toString('base64') };

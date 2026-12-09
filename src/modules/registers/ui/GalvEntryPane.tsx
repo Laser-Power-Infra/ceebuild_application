@@ -71,13 +71,13 @@ function GalvEntryForm({ data, onSaved, readOnly }: { data: GalvData | null; onS
   const save = async () => {
     setBusy(true);
     setMsg(null);
-    const r = await saveGalvEntriesAction(direction === 'OUT' ? { direction, date: h.date, vendorId: h.vendorId, remarks: h.remarks, vehicleNo, moveKey, blackBasis: basis, lines } : { direction, ...h, lines });
+    const r = await saveGalvEntriesAction(direction === 'OUT' ? { direction, date: h.date, vendorId: h.vendorId, remarks: h.remarks, vehicleNo, moveKey, blackBasis: basis, lines } : { direction, ...h, moveKey, lines });
     setBusy(false);
     if (!r.success) return setMsg({ ok: false, text: r.error });
     setMsg({ ok: true, text: r.data });
     setPick({});
+    setMoveKey(newMoveKey());
     if (direction === 'OUT') {
-      setMoveKey(newMoveKey());
       setMv(null);
       setPv(null);
       setVehicleNo('');
@@ -88,8 +88,8 @@ function GalvEntryForm({ data, onSaved, readOnly }: { data: GalvData | null; onS
   return (
     <div className="grid gap-3 text-sm">
       <div className="flex flex-wrap gap-4">
-        <label><input type="radio" checked={direction === 'OUT'} onChange={() => (setDirection('OUT'), setPick({}))} /> Send OUT (ready, cleared 4.1)</label>
-        <label><input type="radio" checked={direction === 'IN'} onChange={() => (setDirection('IN'), setPick({}))} /> Receive IN (sent, not back)</label>
+        <label><input type="radio" checked={direction === 'OUT'} onChange={() => (setDirection('OUT'), setPick({}), setMoveKey(newMoveKey()))} /> Send OUT (ready, cleared 4.1)</label>
+        <label><input type="radio" checked={direction === 'IN'} onChange={() => (setDirection('IN'), setPick({}), setMoveKey(newMoveKey()))} /> Receive IN (sent, not back)</label>
       </div>
       <MaterialPicker rows={pickRows} value={pick} onChange={setPick} availableLabel={direction === 'OUT' ? 'Ready to send' : 'With galvaniser'} />
       {!readOnly && direction === 'OUT' && (
@@ -115,6 +115,8 @@ function GalvEntryForm({ data, onSaved, readOnly }: { data: GalvData | null; onS
       )}
       {!readOnly && direction === 'IN' && (
         <>
+          {/* Puja 09-12-2026: kanta slips on the return too – the net fills Galv kg (check it before saving). */}
+          <KantaSlips stage="GALV_IN" moveKey={moveKey} onChange={(m) => m.net.state === 'COMPLETE' && m.net.netKg !== null && setH((x) => ({ ...x, galvWtKg: String(m.net.netKg) }))} />
           <div className="flex flex-wrap gap-2">
             <input className={field} placeholder="Challan no." value={h.challanNo} onChange={(e) => setH({ ...h, challanNo: e.target.value })} />
             <input type="date" className={field} value={h.date} onChange={(e) => setH({ ...h, date: e.target.value })} />

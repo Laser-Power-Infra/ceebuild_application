@@ -12,6 +12,7 @@ import { receiptNablMap } from '@/modules/tmpl/server/rm';
 import { fillReceiptHeatsForm, setReceiptNablForm } from '@/app/actions/tmpl';
 import { QapStageChecks } from '@/modules/qa/ui/QapStageChecks';
 import { AddPhotosButton } from '@/modules/factory/ui/AddPhotosButton';
+import { KantaSlipsFormField } from '@/modules/factory/ui/KantaSlips';
 
 const S = FACTORY_SCREENS['FAC-02'];
 /** Rules of the UI template FAC-02, shown on the page. */
@@ -79,6 +80,8 @@ async function Entry({ vendorId, edit, back }: { vendorId: number; edit: boolean
           <Back to={back} />
           {/* Puja 06-12-2026: one Add photos button – challan / weighbridge slip read by the app, the form pre-filled. */}
           <AddPhotosButton kind="RM_INWARD" refKey={`vendor:${vendorId}`} formId="rm-inward-form" canEdit={edit} />
+          {/* Puja 09-12-2026: kanta slips of the vehicle with load and without load; net goes into the remarks, vehicle when empty. */}
+          <KantaSlipsFormField stage="RM_INWARD" formId="rm-inward-form" vehicleField="vehicleNo" noteField="remarks" canEdit={edit} />
           <input type="hidden" name="vendorId" value={vendorId} />
           <div className="flex flex-wrap gap-2">
             <input name="receiptNo" placeholder="GRN / receipt no." className={field} required />

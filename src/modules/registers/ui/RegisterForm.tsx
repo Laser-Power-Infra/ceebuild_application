@@ -12,6 +12,9 @@ import { CopyUpload, SectionLinesTable, type CopyResult } from './CopyUpload';
 import type { SectionLine } from '@/lib/registers/dispatchTrace';
 import { HOLD_NOTE, type HoldSummary } from '@/lib/assembly/partNo';
 import { SupplyHoldTable } from '@/modules/assembly/ui/SupplyHoldNote';
+import { KantaSlips, newMoveKey } from '@/modules/factory/ui/KantaSlips';
+import type { KantaStage } from '@/lib/factory/kantaSlip';
+import type { MovementView } from '@/modules/factory/server/kantaSlips';
 import { COLLECTION_MODES, REGISTER_LABELS, SECURITY_KINDS, SECURITY_STATUSES, STAGE_NAMES, type RegisterKey } from '../columns';
 
 type Opts = {
@@ -51,6 +54,14 @@ export function RegisterForm({ register, orderId, onClose, onSaved }: { register
   const [docIds, setDocIds] = useState<number[]>([]);
   const [secLines, setSecLines] = useState<SectionLine[]>([]);
   const copyRegister = register === 'dispatch' || register === 'invoice' || register === 'galv' ? register : null;
+  // Kanta slips (Puja 09-12-2026) on dispatch and galvanising: net fills the weight field (check it), vehicle when empty.
+  const [moveKey] = useState(() => newMoveKey());
+  const slipStage: KantaStage | null = register === 'dispatch' ? 'DISPATCH' : register === 'galv' ? (v.direction === 'IN' ? 'GALV_IN' : 'GALV_OUT') : null;
+  const onSlips = (m: MovementView) => {
+    if (m.net.state !== 'COMPLETE' || m.net.netKg === null) return;
+    const wt = register === 'dispatch' ? 'wtKg' : v.direction === 'IN' ? 'galvWtKg' : 'blackWtKg';
+    setV((s) => ({ ...s, [wt]: String(m.net.netKg), ...(register === 'dispatch' && !s.vehicleNo && m.net.vehicleNos[0] ? { vehicleNo: m.net.vehicleNos[0] } : {}) }));
+  };
   const onRead = (c: CopyResult) => {
     setDocIds((d) => [...d, c.docId]);
     setV((s) => ({ ...s, ...c.fields }));
@@ -81,7 +92,7 @@ export function RegisterForm({ register, orderId, onClose, onSaved }: { register
     e.preventDefault();
     setSaving(true);
     setError('');
-    const payload = register === 'galv' ? { ...v, lines } : v;
+    const payload = register === 'galv' ? { ...v, lines, moveKey } : register === 'dispatch' ? { ...v, moveKey } : v;
     const r = await addRegisterEntryAction(register, orderId, payload);
     if (r.success && r.data.id && copyRegister && (docIds.length || secLines.length)) {
       const l = await linkCopiesAction(copyRegister, r.data.id, docIds, secLines);
@@ -100,6 +111,11 @@ export function RegisterForm({ register, orderId, onClose, onSaved }: { register
       <form onSubmit={submit} className="flex flex-col gap-3">
         <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
           {copyRegister && <CopyUpload register={copyRegister} orderId={orderId} onRead={onRead} />}
+          {slipStage && (
+            <div className="col-span-full">
+              <KantaSlips key={moveKey} stage={slipStage} moveKey={moveKey} onChange={onSlips} />
+            </div>
+          )}
           {register === 'galv' && (
             <>
               {/* Puja 09-12-2026: OUT without challan no. = kanta slip lot, challan pending from Tally (Galvanising page). */}

@@ -60,8 +60,13 @@ export async function saveGalvEntries(input: Record<string, unknown>, user: Auth
   if (!String(input.challanNo ?? '').trim()) throw new UserError('Challan no. is required for a receipt IN.');
   const byOrder = new Map<number, typeof clean>();
   for (const l of clean) byOrder.set(l.orderId, [...(byOrder.get(l.orderId) ?? []), l]);
+  const ids: number[] = [];
   for (const [orderId, ls] of byOrder) {
-    await addRegisterEntry('galv', orderId, { direction, challanNo: input.challanNo, date: input.date, vendorId: input.vendorId, blackWtKg: byOrder.size === 1 ? input.blackWtKg : undefined, galvWtKg: byOrder.size === 1 ? input.galvWtKg : undefined, remarks: input.remarks, lines: ls.map((l) => ({ markNo: l.markNo, pieces: l.pieces })) }, user);
+    const r = await addRegisterEntry('galv', orderId, { direction, challanNo: input.challanNo, date: input.date, vendorId: input.vendorId, blackWtKg: byOrder.size === 1 ? input.blackWtKg : undefined, galvWtKg: byOrder.size === 1 ? input.galvWtKg : undefined, remarks: input.remarks, lines: ls.map((l) => ({ markNo: l.markNo, pieces: l.pieces })) }, user);
+    ids.push(r.id);
   }
+  // Kanta slips of the return vehicle (Puja 09-12-2026) go with the IN challan(s).
+  const { linkMovement } = await import('@/modules/factory/server/kantaSlips');
+  await linkMovement(input.moveKey, 'GALV_CHALLAN', ids, user).catch(() => 0);
   return `Challan ${String(input.challanNo ?? '')} ${direction}: ${byOrder.size} order(s), ${clean.reduce((t, l) => t + l.pieces, 0)} pcs saved.`;
 }

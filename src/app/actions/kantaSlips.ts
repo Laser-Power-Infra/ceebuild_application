@@ -64,6 +64,37 @@ export async function kantaMovementAction(moveKey: unknown) {
   });
 }
 
+/** "Match Tally now" on the galvanising page (same as the scheduler job). */
+export async function galvTallyMatchAction() {
+  return write(
+    async (u) => {
+      if (!can(u.role, 'galv.edit') && !can(u.role, 'billing.edit')) throw new UserError('Your account cannot make this change.');
+      const { runGalvTallyChallanMatch } = await import('@/modules/registers/server/galvTallyLink');
+      const r = await runGalvTallyChallanMatch(u);
+      return r.tallyLoaded ? `${r.linked} lot(s) linked to their Tally challan; ${r.unclear} with several fits (Fix); ${r.none} not in Tally yet.` : 'Tally job-work / delivery notes are not loaded – lots stay "Challan pending – from Tally".';
+    },
+    { fallback: 'Could not match the Tally challans' },
+  );
+}
+
+/** Admin override: challan no. typed by hand (reason required). */
+export async function galvLotTypedChallanAction(lotId: unknown, input: unknown) {
+  return write(
+    async (u) => {
+      const { isAdminRole } = await import('@/lib/auth/session');
+      if (!isAdminRole(u.role)) throw new UserError('Only an Admin can type the challan no. – it normally comes from Tally.');
+      const i = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+      const reason = String(i.reason ?? '').trim();
+      if (reason.length < 4) throw new UserError('Give the reason for typing the challan no.');
+      const kg = String(i.kg ?? '').trim() ? Number(String(i.kg).replace(/,/g, '')) : null;
+      if (kg !== null && !(Number.isFinite(kg) && kg > 0)) throw new UserError('Challan kg must be a weight.');
+      const { linkLotChallan } = await import('@/modules/registers/server/galvTallyLink');
+      return linkLotChallan(Number(lotId), { key: null, no: String(i.challanNo ?? ''), date: String(i.date ?? ''), kg }, { status: 'MANUAL', source: `Admin – typed (${u.name})`, reason: reason.slice(0, 300) }, u);
+    },
+    { fallback: 'Could not save the challan' },
+  );
+}
+
 /** Galvanising OUT screen: RM-trail kg per mark + kanta net + difference vs the receipt weight tolerance. */
 export async function galvOutPreviewAction(lines: unknown, moveKey: unknown) {
   return read<GalvOutPreview>(async () => {

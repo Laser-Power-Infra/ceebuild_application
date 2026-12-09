@@ -54,7 +54,13 @@ export async function addRegisterEntryAction(register: unknown, orderId: unknown
         const msg = await saveGalvOutLot(i, clean, user);
         return { id: 0, warning: msg };
       }
-      return addRegisterEntry(key, oid, i, user);
+      const r = await addRegisterEntry(key, oid, i, user);
+      // Kanta slips (Puja 09-12-2026) attached in the form go with the saved dispatch / galvanising challan.
+      if (i.moveKey && (key === 'dispatch' || key === 'galv')) {
+        const { linkMovement } = await import('@/modules/factory/server/kantaSlips');
+        await linkMovement(i.moveKey, key === 'dispatch' ? 'DISPATCH' : 'GALV_CHALLAN', [r.id], user).catch(() => 0);
+      }
+      return r;
     },
     { roles: [...new Set([...rolesWith('stage.edit'), ...rolesWith('billing.edit')])] }, // + Accounts for invoice / collection / PBG-LC
   );
