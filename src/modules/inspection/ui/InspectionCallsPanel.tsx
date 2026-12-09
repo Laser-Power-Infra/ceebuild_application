@@ -426,6 +426,15 @@ function CallCard({ call: c, orderId, canEdit, isAdmin, n8n, run }: { call: Call
             {c.inspector && <div><b>Inspector:</b> {c.inspector}</div>}
             {c.inspectedDate && <div><b>Inspected:</b> {dmy(c.inspectedDate)}{c.resultRemarks ? ` · ${c.resultRemarks}` : ''}</div>}
             {c.miccNo && <div><b>MICC:</b> {c.miccNo} dt {dmy(c.miccDate)}</div>}
+            {c.sentCopy && (
+              <div>
+                <b>Sent copy:</b>{' '}
+                <a className="text-blue-700 underline" href={`/api/attachments/${encodeURIComponent(c.sentCopy.key)}`} target="_blank" rel="noreferrer">
+                  {c.sentCopy.name}
+                </a>
+                {c.sentMode === 'MANUAL' ? ' (mailed by hand)' : ''}
+              </div>
+            )}
             {c.cancelReason && <div className="text-rose-700"><b>Cancelled:</b> {c.cancelReason}</div>}
           </div>
 

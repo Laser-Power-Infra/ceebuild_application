@@ -240,6 +240,12 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 `src/lib/moduleVisibility.ts`: the dashboard tabs `/?tab=master` (Master Dropdowns – Party names, States, Utilities, Addresses, Statuses) and `/?tab=logs` (Audit log) were still on the spec-only hidden list, so the Admin left-panel links (Settings › Master dropdowns / Audit log (costing)) answered 404. Both rules removed.
 - **Test:** Admin › Settings › Master dropdowns opens the option manager; add / enable / disable an option.
 
+## 2026-12-09 – Lanarsy PO 112 Lot 1 call in the app, sent copy, P1; section → machine from entries
+- Maintenance job LOT1_PRIORITY_PO112: records the Lot 1 inspection call (letter CCPL/LANARSY-SBPDCL/2026-27 of 08-12-2026, 58 lines, 7868 nos, 31958.9 kg, ready 18-12-2026) as Sent by hand – no mail, reminders marked done; links the letter on the order as the call's "Sent copy"; sets Priority 1 (all stages) on every matched BOM mark (drawing no. + mark + length; unmatched listed, never guessed).
+- Migration 20261214150000_inspection_call_sent_copy: inspection_calls.sent_copy_key / sent_copy_name; the call shows "Sent copy" (link).
+- Maintenance job SECTION_MACHINE_FROM_ENTRIES: section → machine from the machine most pieces were entered on; fills only unmapped sections.
+- Test: Admin › Maintenance – apply the migration, dry run the jobs, check, apply; order PO 112 › Inspection plan shows the call with Sent copy; Mark priority lists the P1 marks.
+
 ## 2026-12-09 – Stage entry: entries shown under their own line
 - Stage entry (Cutting cards and later-stage line items): every saved entry (date, shift, pcs, machine, name) is listed right under its own order · mark line; a finished line stays in its place marked "Done ✓" instead of moving to a separate Completed list.
 - Test: Factory › Stage entry › any stage › + Entry on a line, save – the entry appears under that same line.

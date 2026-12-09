@@ -84,6 +84,8 @@ export interface CallView {
   inspectionId: number | null;
   miccNo: string | null;
   miccDate: string | null;
+  /** Copy of the letter as sent (mailed by hand), link /api/attachments/<key>; null = none / column not there yet. */
+  sentCopy?: { key: string; name: string } | null;
   cancelReason: string | null;
   /** QAP checkpoint offered by the call (4.1 / 7.1 / witness point). */
   qapSl: string | null;

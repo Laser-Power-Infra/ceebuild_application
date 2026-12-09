@@ -287,6 +287,22 @@ async function assertNothingToArrange(db: Db, orderId: number, marks: string[]) 
   );
 }
 
+/** Sent copy per call (column sent_copy_key, migration 20261214150000); nothing before the migration. */
+async function withSentCopies(calls: CallView[]): Promise<CallView[]> {
+  if (!calls.length) return calls;
+  try {
+    const col = await prisma.$queryRaw<{ n: number }[]>(Prisma.sql`SELECT count(*)::int AS n FROM information_schema.columns WHERE table_name = 'inspection_calls' AND column_name = 'sent_copy_key'`);
+    if (!col[0]?.n) return calls;
+    const rows = await prisma.$queryRaw<{ id: number; key: string; name: string | null }[]>(
+      Prisma.sql`SELECT id, sent_copy_key AS key, sent_copy_name AS name FROM inspection_calls WHERE id IN (${Prisma.join(calls.map((c) => c.id))}) AND sent_copy_key IS NOT NULL`,
+    );
+    const m = new Map(rows.map((r) => [r.id, { key: r.key, name: r.name ?? r.key }]));
+    return calls.map((c) => ({ ...c, sentCopy: m.get(c.id) ?? null }));
+  } catch {
+    return calls;
+  }
+}
+
 export async function getOrderInspection(orderId: number): Promise<OrderInspectionView> {
   const [o, settings, facts, planningNo, qa, qap, qapCtx, projected] = await Promise.all([
     loadOrder(orderId),
@@ -337,7 +353,7 @@ export async function getOrderInspection(orderId: number): Promise<OrderInspecti
     marks,
     clearedOutsideCalls: facts.clearedOutsideCalls,
     bomMissing: !facts.hasBom,
-    calls: facts.calls.map((c) => toView(c, facts, approved, qap, qapCtx?.noticeDays)),
+    calls: await withSentCopies(facts.calls.map((c) => toView(c, facts, approved, qap, qapCtx?.noticeDays))),
     qapApproval: qap,
     qapCheckpoints: qapCtx ? qapCtx.checkpoints.map((c) => ({ sl: c.sl, kind: c.kind, title: c.title, releasedDate: c.releasedDate })) : [],
     qapNoticeDays: qapCtx?.noticeDays ?? null,
