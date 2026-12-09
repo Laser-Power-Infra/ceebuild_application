@@ -227,7 +227,7 @@ export interface StockRowIn {
 }
 
 export interface Substitution {
-  orderId: number;
+  orderId: number | null;
   /** Section the order needs (e.g. FLAT40X5). */
   needKey: string;
   /** Section that may be used for it (e.g. FLAT45X5). */
@@ -246,7 +246,7 @@ export interface MatchSettings {
 /** 'SAME' = same section, 'SUB' = an approved substitution of the order (need -> use, never the reverse), null = no. */
 export function canSupply(needKey: string, useKey: string, orderId: number, subs: Substitution[]): 'SAME' | 'SUB' | null {
   if (up(needKey) === up(useKey)) return 'SAME';
-  return subs.some((s) => s.orderId === orderId && up(s.needKey) === up(needKey) && up(s.useKey) === up(useKey)) ? 'SUB' : null;
+  return subs.some((s) => (s.orderId === null || s.orderId === orderId) && up(s.needKey) === up(needKey) && up(s.useKey) === up(useKey)) ? 'SUB' : null;
 }
 
 export interface BarUse {

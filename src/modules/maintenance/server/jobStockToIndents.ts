@@ -235,7 +235,7 @@ async function load(): Promise<Ctx> {
   let subs: Substitution[] = [];
   let subsNote = 'section_substitutions not created – apply migration 20261214200000_stock_to_indents (no substitution used)';
   if (await exists('section_substitutions')) {
-    subs = (await q<{ order_id: number; need: string; use: string; note: string | null }>(`SELECT order_id, need_section_key AS need, use_section_key AS use, note FROM section_substitutions WHERE active`)).map((s) => ({ orderId: s.order_id, needKey: norm(s.need), useKey: norm(s.use), note: s.note }));
+    subs = (await q<{ order_id: number | null; need: string; use: string; note: string | null }>(`SELECT order_id, from_key AS need, to_key AS use, note FROM section_substitutions`)).map((s) => ({ orderId: s.order_id, needKey: norm(s.need), useKey: norm(s.use), note: s.note }));
     subsNote = `${subs.length} active`;
   }
   return { prisma, st, maxScrapPct, norm, kgpm, label, lines, orders, subs, subsNote, pending };
