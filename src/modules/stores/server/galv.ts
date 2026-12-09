@@ -139,6 +139,8 @@ export async function saveChallanExt(id: number, input: Record<string, unknown>,
     await tx.galvChallanExt.upsert({ where: { challanId: id }, create: { challanId: id, ...data }, update: data });
     await audit(tx, user, 'galv_challan_ext', id, before ? 'details' : 'ALL_FIELDS', before ?? 'NONE (New Record)', data);
   });
+  // Zinc sent on the OUT challan is a zinc issue: re-map the galvaniser's zinc to its lots (09-12-2026).
+  if (c.direction === 'OUT' && zincSent !== null) await import('@/modules/registers/server/zincMap').then((m) => m.remapZincQuiet(c.vendorId, user.name)).catch(() => undefined);
 }
 
 /**

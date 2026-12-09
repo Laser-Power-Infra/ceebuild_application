@@ -39,6 +39,7 @@ import { ORDER9_M1M2_LABEL, runOrder9M1M2 } from './jobOrder9M1M2';
 import { BOM_TASKS_LABEL, runBomValidateTasks } from './jobBomValidateTasks';
 import { MAIL_JOBCARDS_33_INPUT_HELP, MAIL_JOBCARDS_33_LABEL, runMailJobCards33 } from './jobMailJobCards33';
 import { ORDER29_LABEL, runOrder29Drawings } from './jobOrder29Drawings';
+import { ZINC_MAP_LABEL, runZincMap } from './jobZincMap';
 import { parseJobInput } from '@/lib/maintenance/jobInput';
 
 /** Format of ORDER9_M1M2_0912's box (key=value). */
@@ -86,6 +87,7 @@ export const JOBS = {
   AANCHAL_1340_0912: { label: AIL1340_LABEL, files: [] as string[], input: AIL1340_INPUT_HELP, run: runAil1340, tag: 'aanchal-1340', backup: ['rm_receipt_lots', 'rm_receipts', 'rm_indent_lines', 'rm_lot_allocations'] },
   BOM_VALIDATE_TASKS_0912: { label: BOM_TASKS_LABEL, files: [] as string[], run: runBomValidateTasks, tag: 'bom-validate-tasks', backup: ['admin_tasks', 'approval_requests', 'rm_store_stock'] },
   ORDER9_M1M2_0912: { label: ORDER9_M1M2_LABEL, files: [] as string[], run: runOrder9M1M2, tag: 'order9-m1m2', input: ORDER9_M1M2_INPUT_HELP, backup: ['bom_pieces', 'rm_store_stock', 'production_job_lines', 'daily_plan', 'daily_plan_line', 'production_card', 'production_card_line', 'card_operation', 'production_entry', 'scrap_entries', 'qa_fab_lot_releases'] },
+  ZINC_MAP_0912: { label: ZINC_MAP_LABEL, files: [] as string[], run: runZincMap, tag: 'zinc-map', backup: ['zinc_issue_allocations'] },
   MAIL_JOBCARDS_33SETS_0912: { label: MAIL_JOBCARDS_33_LABEL, files: [] as string[], run: runMailJobCards33, tag: 'mail-jobcards-33sets', input: MAIL_JOBCARDS_33_INPUT_HELP },
   ORDER29_DRAWINGS_0912: {
     label: ORDER29_LABEL,
@@ -413,6 +415,20 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
       if (r.job === 'LOT_ALLOC_0612' && (await c.query("SELECT to_regclass('rm_lot_allocations') AS t")).rows[0]?.t) {
         const la = await c.query('DELETE FROM rm_lot_allocations WHERE created_by_name = $1', [r.run_user]);
         done.push(`${la.rowCount} lot allocation rows deleted`);
+      }
+      // Zinc issued -> lots (ZINC_MAP_0912): the run's AUTO rows go, the rows from before the run come back from the copy.
+      if (r.job === 'ZINC_MAP_0912' && (await c.query("SELECT to_regclass('zinc_issue_allocations') AS t")).rows[0]?.t) {
+        const za = await c.query('DELETE FROM zinc_issue_allocations WHERE created_by_name = $1', [r.run_user]);
+        const bz = bk('zinc_issue_allocations');
+        const back = bz
+          ? await c.query(
+              `INSERT INTO zinc_issue_allocations (id, zinc_issue_id, out_challan_id, party_id, kg, basis, reason, created_by_name, created_at)
+               SELECT b.id, b.zinc_issue_id, b.out_challan_id, b.party_id, b.kg, b.basis, b.reason, b.created_by_name, b.created_at FROM ${bz} b
+               WHERE NOT EXISTS (SELECT 1 FROM zinc_issue_allocations x WHERE x.id = b.id)
+                 AND EXISTS (SELECT 1 FROM zinc_issues z WHERE z.id = b.zinc_issue_id) AND EXISTS (SELECT 1 FROM galv_challans g WHERE g.id = b.out_challan_id)`,
+            )
+          : { rowCount: 0 };
+        done.push(`${za.rowCount} zinc allocation row(s) of the run deleted, ${back.rowCount} row(s) from before the run restored (the next zinc issue / OUT lot save re-maps that galvaniser again)`);
       }
       // Stock to indents: the run's pending requests go, the GI pipe row it added goes when nothing was assigned from it.
       // BOM tasks for Satya: the run's open tasks and the pending requests of its stock re-match go (closed ones kept).

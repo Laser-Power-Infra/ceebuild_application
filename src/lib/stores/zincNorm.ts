@@ -82,9 +82,13 @@ export function zincSentCheck(sentKg: number | null, requiredKg: number | null, 
   return { diffKg, diffPct, kind: diffKg < 0 ? 'SHORT' : diffKg > 0 ? 'EXCESS' : 'OK', flag };
 }
 
-/** Zinc lying with the galvaniser, unadjusted = issued so far − required on its lots (never below 0 shown as due). */
-export function zincWithGalvaniser(b: { zincIssuedKg: number; zincRequiredKg: number } | null): { lyingKg: number; dueKg: number } {
+/**
+ * Zinc lying with the galvaniser. With the lot mapping (09-12-2026, zincAdvanceKg given): lying = issued not on any lot
+ * yet, due = short on the lots. Without it: issued so far − required on its lots (never below 0 shown as due).
+ */
+export function zincWithGalvaniser(b: { zincIssuedKg: number; zincRequiredKg: number; zincAdvanceKg?: number | null; zincDueKg?: number } | null): { lyingKg: number; dueKg: number } {
   if (!b) return { lyingKg: 0, dueKg: 0 };
+  if (b.zincAdvanceKg !== null && b.zincAdvanceKg !== undefined) return { lyingKg: r3(Math.max(0, b.zincAdvanceKg)), dueKg: r3(Math.max(0, b.zincDueKg ?? 0)) };
   const d = r3(b.zincIssuedKg - b.zincRequiredKg);
   return { lyingKg: Math.max(0, d), dueKg: Math.max(0, -d) };
 }

@@ -5,9 +5,10 @@
 // the black kg returned and the galvanised kg received on each link.
 //   balance black kg   = black sent − Σ black returned on its links
 //   actual zinc %      = (Σ galv kg − Σ black kg) / Σ black kg × 100, over links that carry a galv kg
-//   zinc required      = black sent × contract zinc % (the galvaniser's quotation: zinc % by thickness /
-//                        length, Costing Master GALV_ZINC_PCT or the % typed on the lot)
-//   zinc due (by us)   = zinc required − zinc issued (negative = excess zinc lying with the galvaniser)
+//   zinc required      = black sent × zinc ratio of the lot (09-12-2026: decided on the lot > GI rate contract line on
+//                        the OUT date > % stored on the lot > Costing Master GALV_ZINC_PCT – src/lib/registers/zincMap.ts)
+//   zinc due (by us)   = Σ short on the lots after the zinc issues are mapped to them (zincMap.ts allocateZinc);
+//                        issued but not on a lot = advance with the galvaniser. Without a mapping: required − issued.
 
 import { partyKey } from '@/lib/legacy/masters';
 
@@ -177,15 +178,29 @@ export interface GalvaniserBalance {
   lotsWithoutPct: number;
   zincIssuedKg: number;
   zincIssuedRs: number | null;
-  /** Zinc still to be issued by us (negative = excess zinc with the galvaniser). */
+  /**
+   * Zinc still to be issued by us. With the lot mapping (09-12-2026) = Σ short on the lots (excess issued =
+   * zincAdvanceKg); without it = required − issued (negative = excess zinc with the galvaniser).
+   */
   zincDueKg: number;
+  /** Zinc of the issues mapped to lots (null = no mapping given). */
+  zincMappedKg: number | null;
+  /** Issued but not on any lot yet = advance lying with the galvaniser (null = no mapping given). */
+  zincAdvanceKg: number | null;
   actualZincPct: number | null;
   /** Weighted average contract % over lots with a %. */
   contractZincPct: number | null;
 }
 
-/** Per galvaniser: black due and zinc due from the lots and the zinc issued. */
-export function galvaniserBalances(lots: GalvaniserLot[], issues: ZincIssueFig[], names: Map<number, string> = new Map()): GalvaniserBalance[] {
+/** Zinc mapping figures of one galvaniser (src/lib/registers/zincMap.ts allocateZinc). */
+export interface GalvaniserZincMap {
+  mappedKg: number;
+  advanceKg: number;
+  dueKg: number;
+}
+
+/** Per galvaniser: black due and zinc due from the lots and the zinc issued (and the lot mapping, when given). */
+export function galvaniserBalances(lots: GalvaniserLot[], issues: ZincIssueFig[], names: Map<number, string> = new Map(), maps?: Map<number, GalvaniserZincMap>): GalvaniserBalance[] {
   const map = new Map<string, GalvaniserBalance & { _bGalv: number; _bBlackOfGalv: number; _pctBlack: number }>();
   const keyOf = (id: number | null, name: string) => (id !== null ? `#${id}` : `N:${partyKey(name)}`);
   const get = (id: number | null, name: string) => {
@@ -194,7 +209,7 @@ export function galvaniserBalances(lots: GalvaniserLot[], issues: ZincIssueFig[]
     if (!b) {
       b = {
         partyId: id, party: name, lots: 0, openLots: 0, blackSentKg: 0, blackReturnedKg: 0, galvReceivedKg: 0, blackDueKg: 0,
-        zincRequiredKg: 0, lotsWithoutPct: 0, zincIssuedKg: 0, zincIssuedRs: null, zincDueKg: 0, actualZincPct: null, contractZincPct: null,
+        zincRequiredKg: 0, lotsWithoutPct: 0, zincIssuedKg: 0, zincIssuedRs: null, zincDueKg: 0, zincMappedKg: null, zincAdvanceKg: null, actualZincPct: null, contractZincPct: null,
         _bGalv: 0, _bBlackOfGalv: 0, _pctBlack: 0,
       };
       map.set(k, b);
@@ -227,7 +242,9 @@ export function galvaniserBalances(lots: GalvaniserLot[], issues: ZincIssueFig[]
     if (z.rate !== null) b.zincIssuedRs = (b.zincIssuedRs ?? 0) + z.kg * z.rate;
   }
   return [...map.values()]
-    .map(({ _bGalv, _bBlackOfGalv, _pctBlack, ...b }) => ({
+    .map(({ _bGalv, _bBlackOfGalv, _pctBlack, ...b }) => {
+      const m = maps && b.partyId !== null ? maps.get(b.partyId) : undefined;
+      return {
       ...b,
       blackSentKg: r3(b.blackSentKg),
       blackReturnedKg: r3(b.blackReturnedKg),
@@ -236,9 +253,12 @@ export function galvaniserBalances(lots: GalvaniserLot[], issues: ZincIssueFig[]
       zincRequiredKg: r3(b.zincRequiredKg),
       zincIssuedKg: r3(b.zincIssuedKg),
       zincIssuedRs: b.zincIssuedRs === null ? null : r2(b.zincIssuedRs),
-      zincDueKg: r3(b.zincRequiredKg - b.zincIssuedKg),
+      zincDueKg: m ? r3(m.dueKg) : r3(b.zincRequiredKg - b.zincIssuedKg),
+      zincMappedKg: m ? r3(m.mappedKg) : null,
+      zincAdvanceKg: m ? r3(m.advanceKg) : null,
       actualZincPct: _bBlackOfGalv > EPS_KG ? r2(((_bGalv - _bBlackOfGalv) / _bBlackOfGalv) * 100) : null,
       contractZincPct: _pctBlack > EPS_KG ? r2((b.zincRequiredKg / _pctBlack) * 100) : null,
-    }))
+      };
+    })
     .sort((a, b) => a.party.localeCompare(b.party));
 }
