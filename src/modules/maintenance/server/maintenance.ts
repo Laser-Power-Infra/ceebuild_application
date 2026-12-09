@@ -31,6 +31,7 @@ import { REKEY_BACKUP, runSectionRekey } from './jobSectionRekey';
 import { runLotAlloc } from './jobLotAlloc';
 import { runIndentBalance, runStockToIndents } from './jobStockToIndents';
 import { runStockAssignAuto } from './jobStockAssignAuto';
+import { runFencingReady65 } from './jobFencingReady65';
 
 /**
  * Admin maintenance (Puja 06-12-2026: "maintenance page bana do"): pending DB migrations and the legacy data jobs run
@@ -67,6 +68,7 @@ export const JOBS = {
   STOCK_TO_INDENTS_0912: { label: 'Free stock against open indents (Puja 09-12-2026): open demand = indent lines of live orders not on a PO (app / Tally / ERP / mail POs incl. R-PO-138), supplied from offcuts, then free stock, then GI pipe 40 NB × 1200 × 248 (store Q) – same section or the order\'s approved substitution (section_substitutions), nested with the cutting optimizer, scrap above plan_settings.stock_match_max_scrap_pct (15 %) = option only; Flat 75x6 6000 × 7 kept for OZ26826-003. Dry run = report (per line, final indent to buy with supplier split, stock used / left, options, substitutions, legacy lines); apply = one stock-assign request per stock row → order (pending Puja) + the GI pipe row. Indents / POs not changed – needs migration 20261214200000_stock_to_indents for substitutions', files: [] as string[], run: runStockToIndents, tag: 'stock-to-indents', backup: ['approval_requests', 'rm_store_stock'] },
   INDENT_BALANCE_0912: { label: 'After Puja approves the STOCK_TO_INDENTS_0912 requests: new balance per indent line + PO amendments needed (per supplier, listed only – no mail); apply reduces only Draft / not-ordered indent lines to the balance (fully covered = From stock), edit_logs; Undo restores the lines', files: [] as string[], run: runIndentBalance, tag: 'indent-balance', backup: ['rm_indent_lines'] },
   STOCK_ASSIGN_AUTO_0912: { label: 'Stock assign requests – auto rule over the requests already pending (Puja 09-12-2026): dry run = decision per pending request with reasons (wastage > plan_settings.stock_assign_auto_max_scrap_pct (5 %), confusion – another order within stock_assign_tie_pct (1 pt) or another request on the row, over-assignment, substitution, kept row, draft BOM / not live / supply hold); apply = the clear ones approved through the same approve path by "Auto (rule)" (edit_logs, Puja\'s review: not OK = bars back to free), the rest stay pending with the reasons – needs migration 20261214210000_stock_assign_auto for the settings (else 5 % / 1 pt)', files: [] as string[], run: runStockAssignAuto, tag: 'stock-assign-auto', backup: ['approval_requests', 'rm_store_stock'] },
+  FENCING_READY_65_0912: { label: 'Assam DTR fencing – Satya "Fencing - planning 65" finished parts (Cachar planning CPL0000065, PO OZ25120-001, mail 03-12-2026; Puja 09-12-2026): loaded mark-wise as finished-part stock (standard kg from the BOM line), allocated to "PO AWAITED – ADV-33SETS" through ONE stock-allocation request for Puja (B1 +14 free, L2 on hold – cut 50 mm vs BOM 65 mm, above the open qty = free + flagged; mark not on the BOM = not loaded); on approval the pieces count as done (daily plan, RM indent From stock). Dry run also compares Satya\'s "BOM Rev1 (2)" with the order\'s BOM Rev 2 mark by mark – flag only, not applied.', files: [] as string[], run: runFencingReady65, tag: 'fencing-ready-65', backup: ['cut_piece_stock', 'stock_allocations', 'approval_requests'] },
   ROLES_7: { label: 'Seven roles: Marketing / Execution logins move to Office (Execution+Purchase -> Office + Purchase)', files: [] as string[], run: runRoles7, tag: 'roles-7', backup: ['users'] },
 } as const;
 export type JobKey = keyof typeof JOBS;
@@ -361,6 +363,14 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
         const ar = await c.query("DELETE FROM approval_requests WHERE type = 'STOCK_ASSIGN' AND status = 'PENDING' AND requested_by_name = $1", [r.run_user]);
         const sr = await c.query("DELETE FROM rm_store_stock s WHERE s.created_by_name = $1 AND s.reserved_indent_no IS NULL AND NOT EXISTS (SELECT 1 FROM approval_requests a WHERE a.ref_table = 'rm_store_stock' AND a.ref_id = s.id AND a.status <> 'PENDING')", [r.run_user]);
         done.push(`${ar.rowCount} pending stock-assign requests and ${sr.rowCount} added store row(s) deleted (approved / decided ones kept)`);
+      }
+      // Planning 65 finished parts: the pending request, its allocations and the stock rows go (an approved one is kept).
+      if (r.job === 'FENCING_READY_65_0912') {
+        const ar = await c.query("DELETE FROM approval_requests WHERE type = 'STOCK_ALLOCATION' AND status = 'PENDING' AND requested_by_name = $1", [r.run_user]);
+        const sa = await c.query("DELETE FROM stock_allocations WHERE created_by_name = $1 AND status IN ('PENDING', 'WITHDRAWN', 'REJECTED')", [r.run_user]);
+        const cp = await c.query("DELETE FROM cut_piece_stock p WHERE p.created_by_name = $1 AND NOT EXISTS (SELECT 1 FROM stock_allocations a WHERE a.source_kind = 'CUT_PIECE' AND a.source_id = p.id)", [r.run_user]);
+        const el = await c.query("DELETE FROM exec_plan_log WHERE created_by_name = $1 AND status = 'REQUESTED'", [r.run_user]);
+        done.push(`${ar.rowCount} pending request(s), ${sa.rowCount} allocation(s), ${cp.rowCount} finished-part stock row(s), ${el.rowCount} plan log row(s) deleted (approved ones kept)`);
       }
       // Indent balance: the lines it changed come back from the run's copy.
       if (r.job === 'INDENT_BALANCE_0912') {
