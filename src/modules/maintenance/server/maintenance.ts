@@ -441,6 +441,10 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
           const back = bal ? await c.query(`UPDATE rm_lot_allocations x SET active = b.active FROM ${bal} b WHERE x.id = b.id AND x.active IS DISTINCT FROM b.active`) : { rowCount: 0 };
           done.push(`${del.rowCount} lot allocation rows deleted, ${back.rowCount} restored`);
         }
+        // Factory count task: made by the run = deleted, closed by the run = open again.
+        const tk = await c.query('DELETE FROM admin_tasks WHERE created_by_name = $1', [r.run_user]);
+        const tr = await c.query("UPDATE admin_tasks SET status = 'OPEN', closed_at = NULL, closed_by_name = NULL WHERE closed_by_name = $1", [r.run_user]);
+        if (tk.rowCount || tr.rowCount) done.push(`${tk.rowCount} factory task(s) deleted, ${tr.rowCount} reopened`);
         const madeLots = await logged('rm_receipt_lots', 'created (AIL 1340%');
         const bl = bk('rm_receipt_lots');
         const dl = madeLots.length ? await c.query(`DELETE FROM rm_receipt_lots WHERE id = ANY($1::int[])${bl ? ` AND id NOT IN (SELECT id FROM ${bl})` : ''}`, [madeLots]) : { rowCount: 0 };

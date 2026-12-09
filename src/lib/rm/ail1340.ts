@@ -220,3 +220,48 @@ export function sharesOverLots(lots: { lotId: number; nos: number }[], shares: {
   }
   return out;
 }
+
+/** Status kept on lots / GRN booked before the count (Puja 09-12-2026). */
+export const PROVISIONAL_STATUS = 'COUNT TO CONFIRM – provisional on invoice weight (Puja 09-12-2026)';
+
+/** Bars booked provisionally on the invoice weight: invoice kg ÷ standard kg of one bar, rounded. */
+export function provisionalBars(invoiceKg: number, barMm: number, kgPerM: number): number {
+  const perBar = (barMm / 1000) * kgPerM;
+  return perBar > 0 ? Math.round(invoiceKg / perBar) : 0;
+}
+
+/**
+ * Re-spread of lots already booked (same lots, never a duplicate): target bars per indent line vs the lots on file –
+ * the first lot of a line gets the line's new nos, other lots of that line go, a line that gets no bars loses its lots,
+ * a line without a lot gets a new one.
+ */
+export function relotPlan(existing: { lotId: number; lineId: number; nos: number }[], target: { id: number; nos: number }[]): { updates: { lotId: number; from: number; nos: number }[]; deletes: number[]; creates: { lineId: number; nos: number }[] } {
+  const want = new Map(target.filter((t) => t.nos > 0).map((t) => [t.id, t.nos]));
+  const updates: { lotId: number; from: number; nos: number }[] = [];
+  const deletes: number[] = [];
+  const seen = new Set<number>();
+  for (const l of [...existing].sort((a, b) => a.lotId - b.lotId)) {
+    const n = want.get(l.lineId);
+    if (n === undefined || seen.has(l.lineId)) {
+      deletes.push(l.lotId);
+      continue;
+    }
+    seen.add(l.lineId);
+    if (n !== l.nos) updates.push({ lotId: l.lotId, from: l.nos, nos: n });
+  }
+  const creates = [...want].filter(([id]) => !seen.has(id)).map(([lineId, nos]) => ({ lineId, nos }));
+  return { updates, deletes, creates };
+}
+
+/**
+ * ISMC 75x40 5910 × 227 vs the 545 received at 5920 (Puja 09-12-2026): the 227 are already inside when one of the
+ * receipts behind the 545 carries this invoice, or the vehicle of this invoice on the invoice date.
+ */
+export function ismcInside(receipts: { receiptNo: string; invoiceNo: string | null; vehicleNo: string | null; date: string }[], inv: { no: string; vehicle: string; date: string }): { inside: boolean; by: string | null } {
+  const k = (s: string | null | undefined) => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const a = receipts.find((r) => k(r.invoiceNo) === k(inv.no));
+  if (a) return { inside: true, by: `${a.receiptNo} carries invoice ${a.invoiceNo}` };
+  const b = receipts.find((r) => k(r.vehicleNo) === k(inv.vehicle) && r.date === inv.date);
+  if (b) return { inside: true, by: `${b.receiptNo}: vehicle ${b.vehicleNo} on ${inv.date}` };
+  return { inside: false, by: null };
+}

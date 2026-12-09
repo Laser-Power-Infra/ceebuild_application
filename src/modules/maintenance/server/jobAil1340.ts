@@ -20,13 +20,13 @@
 // Nothing is mailed (Puja mails Aanchal herself), no vendor message. Undo (maintenance page) reverses every write.
 import type { AuthUser } from '@/lib/auth/server';
 import { needUser, type JobCtx, type JobReport } from './jobTypes';
-import { applyRevision, barsByOrder, cutsPerBar, invoiceVsEntered, poBalance, revisionWithoutLine, sharesOverLots, spreadBars, type EnteredLot, type InvLine, type LotTag } from '@/lib/rm/ail1340';
+import { PROVISIONAL_STATUS, applyRevision, barsByOrder, cutsPerBar, invoiceVsEntered, ismcInside, poBalance, provisionalBars, relotPlan, revisionWithoutLine, sharesOverLots, spreadBars, type EnteredLot, type InvLine, type LotTag } from '@/lib/rm/ail1340';
 import { barPatternLines, planBars, type OpenLine } from '@/lib/planning/dailyPlan';
 
 export const AIL1340_JOB = 'AANCHAL_1340_0912';
 export const AIL1340_LABEL =
-  'Aanchal invoice AIL/P/26-27/1340 dt 04-12-2026 (PO CB-PO/128/2026-27, 17.460 MT, vehicle WB19J5093) – incomplete RM inward (Puja 09-12-2026): PO marked placed on the Flat 75x6 lines of OZ26826-003 / ADV-33SETS (revision 5500 × 15, 5700 × 31, 5900 × 5, 6000 cancelled), invoice lines vs entered, SAME GRN completed (Flat 50x8 5770 × 106 on IND-2-4 5760 – over-supply Puja decides; Flat 75x6 × 6100 × counted pcs, length substitution approved; ISMC only if surely not entered), booked lengths corrected to actual, 6100 bars → M1 / M2 first, ADV-33SETS, rest free, PO balance, bill on the GRN. No mail. Input: counted Flat 75x6 pcs.';
-export const AIL1340_INPUT_HELP = '{"flat75x6Pcs": <counted bars>, "receiptNo": "<GRN no. if not found>", "ismcAlreadyEntered": true|false, "m1m2Pcs": {"M1": n, "M2": n}, "lengthTolMm": 100}';
+  'Aanchal invoice AIL/P/26-27/1340 dt 04-12-2026 (PO CB-PO/128/2026-27, 17.460 MT, vehicle WB19J5093) – incomplete RM inward (Puja 09-12-2026): PO marked placed on the Flat 75x6 lines of OZ26826-003 / ADV-33SETS (revision 5500 × 15, 5700 × 31, 5900 × 5, 6000 cancelled), invoice lines vs entered, SAME GRN completed (Flat 50x8 5770 × 106 on IND-2-4 5760 – over-supply Puja decides; Flat 75x6 × 6100 × counted pcs, or provisional on the invoice weight ≈ 197 bars "COUNT TO CONFIRM" + factory task, re-run with the count corrects the same lots; length substitution approved; ISMC decided from the receipts behind the 545 at 5920), booked lengths corrected to actual, 6100 bars → M1 / M2 (1450 mm) first, ADV-33SETS, rest free, PO balance, bill on the GRN. No mail.';
+export const AIL1340_INPUT_HELP = 'flat75x6Provisional=true (book ≈ 197 bars on the invoice weight, count to confirm) or flat75x6Pcs=<counted bars>; optional receiptNo=<GRN no.>, ismcAlreadyEntered=true|false (override), m1m2Pcs.M1=n, m1m2Pcs.M2=n, lengthTolMm=100 – or the same as JSON';
 /** Kept in the remarks of every Flat 75x6 × 6100 lot of this invoice (found again by ail1340Flat75x6Lots). */
 export const AIL1340_LOT_TAG = 'AIL/P/26-27/1340 Flat 75x6 6100';
 
@@ -46,7 +46,13 @@ const LANARSY_INDENT = 'IND-2-4';
 const OZ_PO = 'OZ26826-003';
 const ADV_PO = 'PO AWAITED – ADV-33SETS';
 const M1M2 = ['M1', 'M2'];
+/** Puja 09-12-2026: M1 / M2 cut length. */
+const M1M2_MM = 1450;
+const M1M2_SRC = 'BOM CPL0000108 Rev 2 / drg RDSS/ASSAM/22';
 const ADV_MARKS = ['B1', 'B2', 'B3', 'G-1', 'G-1 KIT-2', 'M1', 'M2'];
+/** Factory task (My tasks, Puja 09-12-2026) while the 6100 bars are provisional. */
+export const TASK_SOURCE = 'AIL1340_COUNT';
+const TASK_TITLE = 'Physical count Flat 75x6 × 6100 – Aanchal inv AIL/P/26-27/1340 – enter count; GRN corrected';
 const SUBST = 'Length substitution approved by Puja 09-12-2026: 6100 mm supplied in place of the indented 5500–6000 mm (CB-PO/128/2026-27 75x6)';
 const BILL_NOTE = `Bill ${INVOICE.no} dt 04-12-2026 · e-way ${INVOICE.eway} · taxable Rs 8,69,508 · GST Rs 1,56,511.44 · total Rs 10,26,019 (17.460 MT)`;
 
@@ -113,6 +119,11 @@ export async function runAil1340(ctx: JobCtx): Promise<JobReport> {
   const K75 = norm('Flat 75x6');
   // Flat kg/m = width × thickness × 0.00785 (CLAUDE.md weights rule) when the master has no row.
   const kgpm75 = kgpmMap.get(K75) ?? 75 * 6 * 0.00785;
+  // Puja 09-12-2026: the 6100 bars are not counted yet – with flat75x6Provisional=true they are booked on the invoice
+  // weight (4250 kg ÷ standard kg per 6100 bar), marked COUNT TO CONFIRM; a later run with flat75x6Pcs corrects them.
+  const provisionalIn = inp.flat75x6Provisional === true || String(inp.flat75x6Provisional ?? '').toLowerCase() === 'true';
+  const kgPerBar75 = r3((6100 / 1000) * kgpm75);
+  const estBars = provisionalBars(INV_TEXT[3].kg, 6100, kgpm75);
   const inv: InvLine[] = INV_TEXT.map((l) => ({ no: l.no, sectionKey: norm(l.section), label: l.section, lengthMm: l.lengthMm, pcs: l.no === 4 ? (pcs75 as number | null) : l.pcs, kg: l.kg }));
 
   const summary: Row[] = [];
@@ -173,13 +184,47 @@ export async function runAil1340(ctx: JobCtx): Promise<JobReport> {
   const lotRec = new Map<number, number>();
   for (const r of recById.values()) for (const l of r.lots) lotRec.set(l.id, r.id);
   const match = invoiceVsEntered(inv, entered, tolMm);
-  // ISMC: the job input decides when the data cannot (545 at 5920 vs 227 on the invoice).
+  // ISMC 75x40 5910 × 227 (Puja 09-12-2026: decide from the data): the receipts behind the ISMC received on IND-2-4
+  // (545 at 5920) are listed; invoice 1340 / vehicle WB19J5093 on 04-12-2026 among them = the 227 are inside (only the
+  // length 5920 -> 5910 is corrected for those 227, a bigger lot is split), else 227 at 5910 are added to the GRN.
+  // ismcAlreadyEntered only overrides.
   const ismc = match.find((m) => m.line.no === 5)!;
-  if (ismc.status === 'UNCLEAR') {
-    if (ismcIn === true) Object.assign(ismc, { status: 'ENTERED', lengthToCorrect: [], note: `${ismc.note} – input: already entered (not added)` });
-    else if (ismcIn === false) Object.assign(ismc, { status: 'MISSING', lots: [], note: `${ismc.note} – input: NOT entered (added)` });
-    else flag(`ISMC 75x40 5910 × 227: ${ismc.note}. Not added – give "ismcAlreadyEntered": true / false in the input after checking the gate entry / receipts`);
-  } else if (ismcIn !== null && (ismc.status === 'ENTERED') !== ismcIn) flag(`ISMC 75x40: input says ${ismcIn ? 'entered' : 'not entered'} but the receipts show ${ismc.status} – the receipts are followed`);
+  const ismcEvidence: Row[] = [];
+  let ismcSplit: { lotId: number; receiptId: number; receiptNo: string; nos: number; measuredMm: number; heatNo: string | null; lineId: number | null } | null = null;
+  if (ismc.status !== 'ENTERED') {
+    const KC = ismc.line.sectionKey;
+    const icLines = ind24 ? (await prisma.rmIndentLine.findMany({ where: { indentId: ind24.id }, select: { id: true, sectionKey: true, barLengthMm: true } })).filter((l) => norm(l.sectionKey) === KC) : [];
+    const icLots = icLines.length
+      ? await prisma.rmReceiptLot.findMany({ where: { indentLineId: { in: icLines.map((l) => l.id) }, decision: { not: 'DELETED' } }, orderBy: { id: 'asc' }, include: { receipt: { select: { id: true, receiptNo: true, invoiceNo: true, vehicleNo: true, receiptDate: true, supplier: true } } } })
+      : [];
+    for (const l of icLots) ismcEvidence.push({ Receipt: l.receipt.receiptNo, Date: dmy(ymd(l.receipt.receiptDate)), Supplier: l.receipt.supplier ?? '', Invoice: l.receipt.invoiceNo ?? '–', Vehicle: l.receipt.vehicleNo ?? '–', Lot: l.id, 'Length mm': l.measuredLengthMm, Nos: l.nos, Decision: l.decision });
+    ismcEvidence.push({ Receipt: 'TOTAL on IND-2-4 ISMC lines', Nos: icLots.reduce((a, l) => a + l.nos, 0) });
+    const recsBehind = [...new Map(icLots.map((l) => [l.receipt.id, l.receipt])).values()];
+    const ev = ismcInside(recsBehind.map((r) => ({ receiptNo: r.receiptNo, invoiceNo: r.invoiceNo, vehicleNo: r.vehicleNo, date: ymd(r.receiptDate) })), INVOICE);
+    const inside = ismcIn !== null ? ismcIn : ev.inside;
+    const basis = ismcIn !== null ? `input ismcAlreadyEntered=${ismcIn}${ismcIn !== ev.inside ? ` (data says ${ev.inside ? 'inside' : 'not inside'}${ev.by ? `: ${ev.by}` : ''})` : ''}` : ev.inside ? `data: ${ev.by}` : 'data: no receipt behind the ISMC on IND-2-4 carries invoice 1340 or vehicle WB19J5093 on 04-12-2026';
+    note('2 ISMC 75x40 5910 × 227', `${inside ? 'already inside the ISMC received' : 'NOT entered – added at 5910'} (${basis})`);
+    if (!inside) Object.assign(ismc, { status: 'MISSING', lots: [], lengthToCorrect: [], note: `not inside (${basis})` });
+    else {
+      const recIds = new Set(recsBehind.filter((r) => isThisInv(r.invoiceNo) || (normNo(r.vehicleNo) === INVOICE.vehicle && ymd(r.receiptDate) === INVOICE.date)).map((r) => r.id));
+      const cands = icLots.filter((l) => recIds.has(l.receipt.id) && l.nos >= 227 && Math.abs(l.measuredLengthMm - 5910) <= tolMm);
+      const exact = cands.find((l) => l.nos === 227);
+      const pick = exact ?? cands[0];
+      if (!pick) {
+        Object.assign(ismc, { status: 'ENTERED', lots: [], lengthToCorrect: [], note: `inside (${basis}) – no single lot of ≥ 227 on that receipt; length not corrected` });
+        flag(`ISMC 75x40 227: inside the ISMC received (${basis}) but no lot of ≥ 227 bars on that receipt – length 5920 → 5910 not corrected`);
+      } else {
+        const lot: EnteredLot = { lotId: pick.id, receiptNo: pick.receipt.receiptNo, sectionKey: KC, orderedLengthMm: pick.orderedLengthMm, measuredLengthMm: pick.measuredLengthMm, nos: pick.nos, tag: 'GRN' };
+        if (!entered.some((e) => e.lotId === pick.id)) entered.push({ ...lot, indentLineId: pick.indentLineId, heatNo: pick.heatNo, decision: pick.decision });
+        lotRec.set(pick.id, pick.receipt.id);
+        if (pick.nos === 227) Object.assign(ismc, { status: 'ENTERED', lots: [lot], lengthToCorrect: pick.measuredLengthMm !== 5910 ? [lot] : [], note: `inside (${basis}): ${pick.receipt.receiptNo} lot ${pick.id}` });
+        else {
+          Object.assign(ismc, { status: 'ENTERED', lots: [lot], lengthToCorrect: [], note: `inside (${basis}): 227 of ${pick.nos} on ${pick.receipt.receiptNo} lot ${pick.id} – split, 227 at 5910` });
+          if (pick.measuredLengthMm !== 5910) ismcSplit = { lotId: pick.id, receiptId: pick.receipt.id, receiptNo: pick.receipt.receiptNo, nos: pick.nos, measuredMm: pick.measuredLengthMm, heatNo: pick.heatNo, lineId: pick.indentLineId };
+        }
+      }
+    }
+  } else if (ismcIn === false) flag(`ISMC 75x40: input says not entered, but a lot of exactly 227 is entered (${ismc.note}) – the receipts are followed`);
   const invSheet: Row[] = match.map((m) => {
     const got = m.status === 'ENTERED' ? m.lots.reduce((a, x) => a + x.nos, 0) : 0;
     return {
@@ -228,8 +273,9 @@ export async function runAil1340(ctx: JobCtx): Promise<JobReport> {
   const recd24 = await recdOn(lines24.map((l) => l.id));
 
   // ---------------------------------------------------------------- 3. complete the GRN – plan the new lots
-  type NewLot = { orderId: number; indentId: number; line: { id: number; barLengthMm: number; sectionKey: string; sectionLabel: string | null }; measuredMm: number; nos: number; typedKg: number | null; decision: 'PENDING' | 'ACCEPTED'; override: string | null; remarks: string; inv: number };
+  type NewLot = { orderId: number; indentId: number; line: { id: number; barLengthMm: number; sectionKey: string; sectionLabel: string | null }; measuredMm: number; nos: number; typedKg: number | null; decision: 'PENDING' | 'ACCEPTED'; override: string | null; remarks: string; inv: number; receiptId?: number; splitFrom?: { lotId: number; nos: number }; heatNo?: string | null };
   const newLots: NewLot[] = [];
+  let recount: { rp: ReturnType<typeof relotPlan>; remark: (lineId: number) => string } | null = null;
   const grnSheet: Row[] = [];
   const kgm = (k: string) => kgpmMap.get(norm(k)) ?? null;
   for (const m of match.filter((x) => x.status === 'MISSING')) {
@@ -249,26 +295,63 @@ export async function runAil1340(ctx: JobCtx): Promise<JobReport> {
     if (over) flag(`${L.label} ${L.lengthMm} × ${L.pcs} on ${LANARSY_INDENT} ${t.barLengthMm} mm line: ordered ${ordered}, received before ${before} → over-supply ${over} bars – Puja decides (not rejected)`);
     newLots.push({ orderId: ind24.orderId, indentId: ind24.id, line: t, measuredMm: L.lengthMm, nos: L.pcs ?? 0, typedKg: L.kg, decision: 'PENDING', override: null, remarks: remark, inv: L.no });
   }
-  // Flat 75x6 × 6100
+  // ISMC inside a bigger lot: 227 split off at the actual 5910 mm on the same receipt (the rest keeps its length).
+  if (ismcSplit) {
+    const t = lines24.find((l) => l.id === ismcSplit!.lineId);
+    if (!t || !ind24) flag(`ISMC split: lot ${ismcSplit.lotId} has no ${LANARSY_INDENT} line – not split`);
+    else newLots.push({ orderId: ind24.orderId, indentId: ind24.id, line: t, measuredMm: 5910, nos: 227, typedKg: INV_TEXT[4].kg, decision: 'PENDING', override: null, remarks: `${INVOICE.no} line 5: ISMC 75x40 5910 mm × 227 split from lot ${ismcSplit.lotId} (${ismcSplit.nos} at ${ismcSplit.measuredMm} mm) – actual length (${AIL1340_JOB})`, inv: 5, receiptId: ismcSplit.receiptId, splitFrom: { lotId: ismcSplit.lotId, nos: ismcSplit.nos }, heatNo: ismcSplit.heatNo });
+  }
+  // Flat 75x6 × 6100 (Puja 09-12-2026): not counted yet – provisional on the invoice weight with the flag; the count
+  // later corrects the SAME lots (relotPlan) and clears the status.
   const m75 = match.find((x) => x.line.no === 4)!;
-  const estBars = Math.round(4250 / ((6100 / 1000) * kgpm75));
-  if (m75.status === 'ENTERED') note('3 Flat 75x6 × 6100', `already entered (${m75.note}) – not added`);
-  else if (pcs75 === null) flag(`Flat 75x6 × 6100 (4.250 MT): pcs are not on the invoice – give "flat75x6Pcs" (factory count / weighbridge) in the input. Hint only, never booked: 4250 kg ÷ (6.1 m × ${kgpm75} kg/m) ≈ ${estBars} bars`);
+  const tagged = await prisma.rmReceiptLot.findMany({ where: { remarks: { contains: AIL1340_LOT_TAG }, decision: { not: 'DELETED' } }, orderBy: { id: 'asc' }, include: { receipt: { select: { id: true, receiptNo: true, orderId: true, remarks: true } } } });
+  const taggedTotal = tagged.reduce((a, l) => a + l.nos, 0);
+  const isProv = tagged.some((l) => (l.remarks ?? '').includes(PROVISIONAL_STATUS));
+  let mode75: 'NONE' | 'NEW' | 'RECOUNT' | 'KEEP' = 'NONE';
+  let bars75: number | null = null;
+  let provisional = false;
+  if (!tagged.length) {
+    if (m75.status === 'ENTERED') { mode75 = 'KEEP'; note('3 Flat 75x6 × 6100', `already entered (${m75.note}) – not added`); }
+    else if (pcs75 !== null) { mode75 = 'NEW'; bars75 = pcs75; }
+    else if (provisionalIn) { mode75 = 'NEW'; bars75 = estBars; provisional = true; }
+    else flag(`Flat 75x6 × 6100 (4.250 MT): not counted yet – give "flat75x6Pcs" (factory count), or "flat75x6Provisional": true to book provisionally on the invoice weight: 4250 kg ÷ ${kgPerBar75} kg/bar (6.1 m × ${kgpm75} kg/m) ≈ ${estBars} bars`);
+  } else if (isProv && pcs75 !== null) { mode75 = 'RECOUNT'; bars75 = pcs75; }
   else {
+    mode75 = 'KEEP';
+    bars75 = taggedTotal;
+    if (isProv) note('3 Flat 75x6 × 6100', `${taggedTotal} bars booked provisionally – ${PROVISIONAL_STATUS}; count awaited (re-run with flat75x6Pcs = count)`);
+    else if (pcs75 !== null && pcs75 !== taggedTotal) flag(`Flat 75x6 × 6100: already counted ${taggedTotal} bars – input ${pcs75} not applied (correct the lots on the receipt)`);
+  }
+  if (mode75 === 'NEW' || mode75 === 'RECOUNT') {
     const issued = mine.filter((l) => l.indent.status === 'ISSUED' && (revOf.get(l.id)?.orderedBars ?? 0) > 0);
     const recd75 = await recdOn(issued.map((l) => l.id));
+    for (const l of tagged) if (l.indentLineId && recd75.has(l.indentLineId)) recd75.set(l.indentLineId, recd75.get(l.indentLineId)! - l.nos);
     const ordered = [...issued].sort((a, b) => Number(b.indent.orderId === oz?.id) - Number(a.indent.orderId === oz?.id) || a.barLengthMm - b.barLengthMm || a.id - b.id);
-    const spread = spreadBars(pcs75, ordered.map((l) => ({ id: l.id, open: (revOf.get(l.id)?.orderedBars ?? 0) - (recd75.get(l.id) ?? 0) })));
+    const spread = spreadBars(bars75!, ordered.map((l) => ({ id: l.id, open: (revOf.get(l.id)?.orderedBars ?? 0) - (recd75.get(l.id) ?? 0) })));
     if (!spread.length) flag('Flat 75x6 × 6100: no ISSUED CB-PO/128 75x6 line to receive on – not booked (issue the indent first)');
-    const wt = receiptWtCheck({ actualKg: 4250, lengthMm: 6100, nos: pcs75, kgPerM: kgpm75, limitPct: wtLimit });
-    note('3 Flat 75x6 × 6100 weight', `${pcs75} bars × 6.1 m × ${kgpm75} kg/m = ${wt.stdKg} kg standard vs invoice 4250 kg (${wt.devPct ?? 0} %)${wt.ok ? '' : ` – ${wt.message}`}`);
-    for (const s of spread) {
-      const l = issued.find((x) => x.id === s.id)!;
-      const remark = `${AIL1340_LOT_TAG} (${INVOICE.no} line 4) on ${PO.no} ${l.barLengthMm} mm line${s.over ? ` – over-supply ${s.over} bars beyond the revised PO: Puja decides` : ''}`;
-      if (s.over) flag(`Flat 75x6 × 6100: ${s.over} bars beyond the revised CB-PO/128 75x6 bars – Puja decides (not rejected)`);
-      newLots.push({ orderId: l.indent.orderId, indentId: l.indentId, line: l, measuredMm: 6100, nos: s.nos, typedKg: null, decision: 'ACCEPTED', override: SUBST, remarks: remark, inv: 4 });
+    const wt = receiptWtCheck({ actualKg: 4250, lengthMm: 6100, nos: bars75!, kgPerM: kgpm75, limitPct: wtLimit });
+    note('3 Flat 75x6 × 6100 weight', `${bars75} bars${provisional ? ' (PROVISIONAL on the invoice weight)' : ' (counted)'} × ${kgPerBar75} kg/bar (6.1 m × ${kgpm75} kg/m) = ${wt.stdKg} kg standard vs invoice 4250 kg (${wt.devPct ?? 0} %)${wt.ok ? '' : ` – ${wt.message}`}`);
+    for (const s of spread) if (s.over) flag(`Flat 75x6 × 6100: ${s.over} bars beyond the revised CB-PO/128 75x6 bars – Puja decides (not rejected)`);
+    const remarkOf = (l: { barLengthMm: number }, over: number) => `${AIL1340_LOT_TAG} (${INVOICE.no} line 4) on ${PO.no} ${l.barLengthMm} mm line${provisional ? ` – ${PROVISIONAL_STATUS}` : mode75 === 'RECOUNT' ? ` – counted ${bars75} bars (provisional ${taggedTotal} on invoice weight)` : ''}${over ? ` – over-supply ${over} bars beyond the revised PO: Puja decides` : ''}`;
+    if (mode75 === 'NEW') {
+      for (const s of spread) {
+        const l = issued.find((x) => x.id === s.id)!;
+        newLots.push({ orderId: l.indent.orderId, indentId: l.indentId, line: l, measuredMm: 6100, nos: s.nos, typedKg: null, decision: 'ACCEPTED', override: SUBST, remarks: remarkOf(l, s.over), inv: 4 });
+      }
+    } else {
+      const rp = relotPlan(tagged.map((l) => ({ lotId: l.id, lineId: l.indentLineId ?? 0, nos: l.nos })), spread.map((s) => ({ id: s.id, nos: s.nos })));
+      recount = { rp, remark: (lineId: number) => { const l = issued.find((x) => x.id === lineId); const s = spread.find((x) => x.id === lineId); return l ? remarkOf(l, s?.over ?? 0) : `${AIL1340_LOT_TAG} – counted ${bars75} bars` } };
+      for (const u of rp.updates) change('3 Flat 75x6 count', `lot ${u.lotId}`, `${u.from} bars (provisional)`, `${u.nos} bars (counted)`);
+      for (const d of rp.deletes) change('3 Flat 75x6 count', `lot ${d}`, `${tagged.find((l) => l.id === d)?.nos} bars (provisional)`, '0 – lot marked DELETED (kept for audit)');
+      for (const c of rp.creates) {
+        const l = issued.find((x) => x.id === c.lineId)!;
+        newLots.push({ orderId: l.indent.orderId, indentId: l.indentId, line: l, measuredMm: 6100, nos: c.nos, typedKg: null, decision: 'ACCEPTED', override: SUBST, remarks: remarkOf(l, 0), inv: 4 });
+      }
+      for (const l of tagged) change('3 Flat 75x6 status', `lot ${l.id} (${l.receipt.receiptNo})`, PROVISIONAL_STATUS, `counted ${bars75} bars – status cleared`);
     }
   }
+  if (provisional) note('3 Flat 75x6 × 6100 status', `${PROVISIONAL_STATUS}: ${estBars} bars × ${kgPerBar75} kg/bar ≈ 4250 kg; factory task on My tasks "${TASK_TITLE}"; no vendor checks / claim / debit note until counted`);
+  if (mode75 === 'RECOUNT') note('3 Flat 75x6 × 6100 status', `counted ${bars75} bars (provisional ${taggedTotal}) – same lots corrected, status cleared, factory task closed`);
   // Lots booked at the indent length: the actual (invoice) length.
   const corrections = match.filter((m) => m.status === 'ENTERED').flatMap((m) => m.lengthToCorrect.map((x) => ({ m, x })));
   const weighedOld = await weighedKgOf(corrections.map((c) => c.x.lotId));
@@ -312,7 +395,11 @@ export async function runAil1340(ctx: JobCtx): Promise<JobReport> {
     for (const mk of M1M2) {
       const ls = b.lines.filter((p) => markMatch(String(p.mark_no ?? ''), mk));
       if (!ls.length) { flag(`${OZ_PO} mark ${mk}: no Flat 75x6 line on the ${b.bom} – nothing allocated for it`); continue; }
-      const len = num(ls[0].length_mm);
+      // Puja 09-12-2026: M1 / M2 = 1450 mm (BOM CPL0000108 Rev 2 / drg RDSS/ASSAM/22). A BOM line of another length is
+      // shown, never changed.
+      const bomLen = num(ls[0].length_mm);
+      if (bomLen !== M1M2_MM) flag(`${OZ_PO} ${mk}: the ${b.bom} has ${bomLen} mm – Puja: ${M1M2_MM} mm (${M1M2_SRC}); ${M1M2_MM} mm used here, BOM not changed`);
+      const len = M1M2_MM;
       m1Len ??= len;
       const bomPcs = ls.reduce((a, p) => a + pcsOf(p), 0);
       const d = Math.min(bomPcs, done.get(loose(mk)) ?? 0);
@@ -324,10 +411,16 @@ export async function runAil1340(ctx: JobCtx): Promise<JobReport> {
     const keepRows = (await prisma.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, lengthMm: 6000 } })).filter((s) => norm(s.sectionKey) === K75);
     const keepReq = await q<{ id: number; status: string; ref_id: number | null; payload: Row }>(`SELECT id, status, ref_id, payload FROM approval_requests WHERE type = 'STOCK_ASSIGN' AND status IN ('PENDING', 'APPLYING', 'APPROVED') AND order_id = $1`, oz.id);
     const keep75 = keepReq.filter((r) => norm(String(r.payload.section ?? '')) === K75);
-    if (keepRows.length || keep75.length) {
-      const per = m1Len ? cutsPerBar(6000, m1Len, cut.kerfMm, cut.endAllowanceMm).cuts : 0;
-      flag(`Double cover check – Flat 75x6 6000 kept / assigned for ${OZ_PO} M1 / M2 by another job: ${keepRows.map((s) => `store row #${s.id} × ${s.qty}${s.reservedIndentNo ? ` (${s.reservedIndentNo})` : ''}`).join(', ') || '–'}; stock-assign requests ${keep75.map((r) => `#${r.id} ${r.status} ${r.payload.pcs ?? '?'} bars`).join(', ') || '–'} (${per} × ${m1Len ?? '?'} mm per 6000 bar). The 6100 bars now cover M1 / M2 first (Puja) – these 6000 bars would cover the same pieces twice: Puja decides whether to release them (not changed here)`);
-    }
+    // Store row #27 (Flat 75x6 6000 × 7) stays KEPT for M1 / M2 (Puja 09-12-2026) – reported only.
+    const per = cutsPerBar(6000, M1M2_MM, cut.kerfMm, cut.endAllowanceMm).cuts;
+    note('4 Flat 75x6 6000 kept for M1 / M2', `${keepRows.map((s) => `store row #${s.id} × ${s.qty}${s.reservedIndentNo ? ` (${s.reservedIndentNo})` : ''}`).join(', ') || 'no 6000 row found'}; stock-assign requests ${keep75.map((r) => `#${r.id} ${r.status}`).join(', ') || '–'} (${per} × ${M1M2_MM} mm per 6000 bar) – stays KEPT for M1 / M2 (Puja 09-12-2026), not changed`);
+    // Factory cutting entries of OZ26826-003 Flat 75x6 at another length than 1450 mm (shown only).
+    const odd = [
+      ...(await q<{ id: number; d: unknown; mark: string; len: number; pcs: number; sk: string | null }>(`SELECT id, entry_date AS d, mark_no AS mark, length_mm AS len, pieces AS pcs, section_key AS sk FROM production_entries WHERE order_id = $1 AND length_mm IS NOT NULL AND length_mm <> $2 ORDER BY id`, oz.id, M1M2_MM).catch(() => [])).map((r) => ({ ...r, t: 'production_entries' })),
+      ...(await q<{ id: number; d: unknown; mark: string; len: number; pcs: number; sk: string | null }>(`SELECT entry_id AS id, entry_date AS d, coalesce(manual_mark_no, '') AS mark, length_mm AS len, qty_made AS pcs, section_key AS sk FROM production_entry WHERE order_id = $1 AND length_mm IS NOT NULL AND length_mm <> $2 ORDER BY entry_id`, oz.id, M1M2_MM).catch(() => [])).map((r) => ({ ...r, t: 'production_entry' })),
+    ].filter((r) => norm(r.sk) === K75);
+    for (const r of odd) flag(`${OZ_PO} Flat 75x6 cutting entry at another length than ${M1M2_MM} mm: ${r.t} #${r.id} dt ${dmy(ymd(r.d))} mark ${r.mark || '–'} ${r.len} mm × ${r.pcs} – shown only (BOM / entry not changed)`);
+    if (!odd.length) note('4 OZ26826-003 Flat 75x6 entries at another length', `none (all at ${M1M2_MM} mm)`);
   }
   if (adv) {
     const b = await bomOf(adv.id, ADV_MARKS);
@@ -361,7 +454,8 @@ export async function runAil1340(ctx: JobCtx): Promise<JobReport> {
       if (open > 0) openLines.push({ key: `${adv.id}|${n.mark}`, orderId: adv.id, poNumber: adv.po_number, markNo: n.mark, lengthMm: n.len, open, reservedRank: 1, priority: null, deliveryDue: null, planDate: null, partCode: null, qtyPerSet: n.qps });
     }
   }
-  const barsFor = m75.status === 'ENTERED' ? null : pcs75 ?? estBars;
+  const barsFor = bars75 ?? (m75.status === 'ENTERED' ? null : estBars);
+  const barsNote = mode75 === 'NONE' ? ' (estimate on the invoice weight – nothing booked)' : provisional || (mode75 === 'KEEP' && isProv) ? ' (provisional – count to confirm)' : '';
   const plan = barsFor ? planBars(6100, barsFor, openLines, cut) : null;
   const byOrder = plan ? barsByOrder(plan.patterns, plan.barsIdle) : [];
   const nameOf = (id: number | null) => (id === null ? 'Free stock' : (poOf.get(id) ?? `order #${id}`));
@@ -370,7 +464,9 @@ export async function runAil1340(ctx: JobCtx): Promise<JobReport> {
     const lines = barPatternLines(plan.patterns, 6100);
     plan.patterns.forEach((p, i) => allocSheet.push({ Pattern: lines[i], Bars: p.bars, 'Remnant mm / bar': p.scrapMm, 'Scrap %': p.scrapPct, 'Goes to': nameOf(barsByOrder([p], 0)[0]?.orderId ?? null) }));
     if (plan.barsIdle) allocSheet.push({ Pattern: `${plan.barsIdle} bars uncut`, Bars: plan.barsIdle, 'Goes to': 'Free stock' });
-    for (const o of byOrder) note(`4 6100 bars → ${nameOf(o.orderId)}`, `${o.bars} bars${pcs75 === null ? ' (estimate – count not given)' : ''}`);
+    for (const o of byOrder) note(`4 6100 bars → ${nameOf(o.orderId)}`, `${o.bars} bars${barsNote}`);
+    const mmBars = plan.patterns.filter((p) => (p.tags ?? []).some((t) => t.orderId === oz?.id && M1M2.includes(up(t.markNo)))).reduce((a, p) => a + p.bars, 0);
+    note('4 6100 bars taken by M1 / M2 (OZ26826-003)', `${mmBars} bars`);
     for (const [k, n] of plan.alloc) note(`4 pieces ${k.split('|')[1]} (${nameOf(Number(k.split('|')[0]))})`, `${n} pcs`);
     const short = openLines.filter((l) => (plan.alloc.get(l.key) ?? 0) < l.open);
     for (const l of short) flag(`${nameOf(l.orderId)} ${l.markNo} ${l.lengthMm} mm: ${l.open - (plan.alloc.get(l.key) ?? 0)} pcs not covered by the 6100 bars`);
@@ -378,20 +474,19 @@ export async function runAil1340(ctx: JobCtx): Promise<JobReport> {
   if (m1Len) {
     const c = cutsPerBar(6100, m1Len, cut.kerfMm, cut.endAllowanceMm);
     note('4 M1 / M2 per 6100 bar', `${c.cuts} × ${m1Len} mm + kerf ${cut.kerfMm} mm per cut${cut.endAllowanceMm ? ` + end trim ${cut.endAllowanceMm} mm` : ''} → remnant ${c.remnantMm} mm`);
-    if (c.cuts !== 5) flag(`Brief "5 cuts / bar, 350 mm remnant": at ${m1Len} mm only ${c.cuts} cuts fit a 6100 bar (5 × ${m1Len} = ${5 * m1Len} mm), remnant ${c.remnantMm} mm. 6100 − 5 × 1150 = 350 mm, so the brief's figure fits a 1150 mm piece (M1 length in Satya's BOM Rev1) – check the M1 / M2 length`);
   }
 
   // ---------------------------------------------------------------- 5. PO balance (75x6)
   const revByLen = new Map<number, number>();
   for (const l of mine) revByLen.set(l.barLengthMm, (revByLen.get(l.barLengthMm) ?? 0) + (revOf.get(l.id)?.orderedBars ?? 0));
   const before75 = await q<{ len: number; nos: number }>(`SELECT measured_length_mm AS len, sum(nos)::int AS nos FROM rm_receipt_lots WHERE decision NOT IN ('REJECTED', 'DELETED') AND indent_line_id = ANY($1::int[]) AND coalesce(remarks, '') NOT LIKE '%' || $2 || '%' GROUP BY 1`, mine.map((l) => l.id), AIL1340_LOT_TAG);
-  const already75 = m75.status === 'ENTERED';
-  const bal = poBalance({ revised: [...revByLen].map(([lengthMm, bars]) => ({ lengthMm, bars })), kgPerM: kgpm75, receivedBefore: before75.map((r) => ({ lengthMm: r.len, bars: r.nos })), delivery: already75 ? null : pcs75 !== null ? { lengthMm: 6100, bars: pcs75 } : null, deliveryKg: already75 ? 0 : 4250 });
+  const enteredByOther = m75.status === 'ENTERED' && !tagged.length;
+  const bal = poBalance({ revised: [...revByLen].map(([lengthMm, bars]) => ({ lengthMm, bars })), kgPerM: kgpm75, receivedBefore: before75.map((r) => ({ lengthMm: r.len, bars: r.nos })), delivery: !enteredByOther && bars75 !== null ? { lengthMm: 6100, bars: bars75 } : null, deliveryKg: enteredByOther ? 0 : 4250 });
   const balSheet: Row[] = [
     ...[...revByLen].map(([len, bars]) => ({ Item: `Revised CB-PO/128 75x6 ${len} mm`, Bars: bars, Kg: r3((len / 1000) * bars * kgpm75) })),
     { Item: 'Revised total', Bars: bal.orderedBars, Kg: bal.orderedKg },
     { Item: 'Received before on these lines', Bars: before75.reduce((a, r) => a + r.nos, 0), Kg: bal.receivedBeforeKg },
-    { Item: `This delivery Flat 75x6 × 6100${pcs75 === null ? ' (invoice kg – count not given)' : ''}`, Bars: pcs75 ?? `≈ ${estBars}`, Kg: bal.deliveryKg },
+    { Item: `This delivery Flat 75x6 × 6100${barsNote}`, Bars: bars75 ?? `≈ ${estBars}`, Kg: bal.deliveryKg },
     { Item: bal.verdict === 'STILL DUE' ? 'Still due from Aanchal' : bal.verdict === 'EXCEEDS PO' ? 'Delivered beyond the revised PO (Puja decides)' : 'Covered', Bars: bal.dueBarsEq === null ? '–' : `${Math.abs(bal.dueBarsEq)} bar-equivalents`, Kg: Math.abs(bal.dueKg) },
   ];
   note('5 CB-PO/128 75x6 balance', `${bal.verdict}: revised ${bal.orderedBars} bars / ${bal.orderedKg} kg, received ${bal.receivedBeforeKg + bal.deliveryKg} kg → ${bal.dueKg > 0 ? `${bal.dueKg} kg still due` : `${Math.abs(bal.dueKg)} kg beyond the PO`}`);
@@ -412,7 +507,8 @@ export async function runAil1340(ctx: JobCtx): Promise<JobReport> {
   for (const { r, data } of billPlan) if (Object.keys(data).length) change('6 Bill / GRN header', `${r.receiptNo} (${r.order.poNumber})`, `invoice ${r.invoiceNo ?? '–'} · vehicle ${r.vehicleNo ?? '–'} · Rs/kg ${r.invoiceRate ?? '–'} · date ${dmy(ymd(r.receiptDate))}`, `invoice ${data.invoiceNo ?? r.invoiceNo} · vehicle ${data.vehicleNo ?? r.vehicleNo} · Rs/kg ${data.invoiceRate ?? r.invoiceRate} · date ${dmy(INVOICE.date)} · ${BILL_NOTE}`, 'amounts in the remark (no amount column on a GRN); Tally T05 matches by invoice no.');
 
   // ---------------------------------------------------------------- APPLY
-  const lots75: { lotId: number; nos: number; orderId: number; lineId: number; kgb: number }[] = [];
+  const lots75: { lotId: number; nos: number; orderId: number; lineId: number; kgb: number; receiptId: number }[] = [];
+  const kgb75 = (6100 / 1000) * kgpm75;
   if (apply && au) {
     const { editReceiptLot, remapOrder } = await import('@/modules/rm/server/receipts');
     const { lockOrder } = await import('@/modules/rm/server/common');
@@ -434,7 +530,7 @@ export async function runAil1340(ctx: JobCtx): Promise<JobReport> {
         const mineLots = newLots.filter((n) => n.orderId === orderId);
         await prisma.$transaction(async (tx) => {
           await lockOrder(tx, orderId);
-          let rec = await tx.rmReceipt.findFirst({ where: { orderId, OR: [{ receiptNo: grnNo! }, { receiptNo: { startsWith: `${grnNo}-` } }] }, orderBy: { id: 'asc' }, select: { id: true, receiptNo: true, indentId: true } });
+          let rec = mineLots[0].receiptId ? await tx.rmReceipt.findUnique({ where: { id: mineLots[0].receiptId }, select: { id: true, receiptNo: true, indentId: true } }) : await tx.rmReceipt.findFirst({ where: { orderId, OR: [{ receiptNo: grnNo! }, { receiptNo: { startsWith: `${grnNo}-` } }] }, orderBy: { id: 'asc' }, select: { id: true, receiptNo: true, indentId: true } });
           if (!rec) {
             rec = await tx.rmReceipt.create({
               data: { orderId, indentId: mineLots[0].indentId, receiptNo: grnNo!, receiptDate: D(INVOICE.date), supplier: v.name, vendorId: v.id, invoiceNo: INVOICE.no, invoiceRate: rate, vehicleNo: INVOICE.vehicle, millTcKey: head?.millTcKey ?? null, millTcName: head?.millTcName ?? null, millTcMake: head?.millTcMake ?? null, remarks: `${BILL_NOTE} · same GRN as ${grnNo} (lines of this order) – ${AIL1340_JOB}`, createdById: user!.id, createdByName: user!.name },
@@ -443,21 +539,75 @@ export async function runAil1340(ctx: JobCtx): Promise<JobReport> {
             await tx.editLog.create({ data: { tableName: 'rm_receipts', recordId: rec.id, fieldName: 'created (AIL 1340 – same GRN no.)', oldValue: null, newValue: `${grnNo} on ${poOf.get(orderId) ?? orderId}`, userId: user!.id, userName: user!.name } });
           }
           for (const n of mineLots) {
+            // ISMC split: the 227 go on the receipt of the lot they are split from; that lot keeps the rest.
+            if (n.receiptId) rec = (await tx.rmReceipt.findUnique({ where: { id: n.receiptId }, select: { id: true, receiptNo: true, indentId: true } })) ?? rec;
+            if (n.splitFrom) {
+              const src = await tx.rmReceiptLot.findUnique({ where: { id: n.splitFrom.lotId }, select: { nos: true, measuredLengthMm: true, sectionKey: true } });
+              if (!src || src.nos !== n.splitFrom.nos) throw new Error(`ISMC lot ${n.splitFrom.lotId} changed since the dry run – run again`);
+              const left = src.nos - n.nos;
+              await tx.rmReceiptLot.update({ where: { id: n.splitFrom.lotId }, data: { nos: left, wtKg: lotWeights({ typedKg: null, lengthMm: src.measuredLengthMm, nos: left, kgPerM: kgm(src.sectionKey) }).wtKg } });
+              await tx.editLog.create({ data: { tableName: 'rm_receipt_lots', recordId: n.splitFrom.lotId, fieldName: 'split (AIL 1340 ISMC 227 at 5910)', oldValue: `${src.nos} at ${src.measuredLengthMm} mm`, newValue: `${left} at ${src.measuredLengthMm} mm + 227 at 5910 mm (new lot)`, userId: user!.id, userName: user!.name } });
+            }
             const w = lotWeights({ typedKg: n.typedKg, lengthMm: n.measuredMm, nos: n.nos, kgPerM: kgm(n.line.sectionKey) });
             const plaus = receiptWtCheck({ actualKg: n.typedKg, lengthMm: n.measuredMm, nos: n.nos, kgPerM: kgm(n.line.sectionKey), limitPct: wtLimit });
             // Length substitution approved by Puja = OK (as AIL_REMAP_0612 for a length accepted at actual).
             const status = n.override ? 'OK' : supplyLengthStatus(n.line.barLengthMm, n.measuredMm, st.tolPlusMm, stepMm).status;
             const lot = await tx.rmReceiptLot.create({
-              data: { receiptId: rec.id, indentLineId: n.line.id, sectionKey: n.line.sectionKey, sectionLabel: n.line.sectionLabel ?? n.line.sectionKey, orderedLengthMm: n.line.barLengthMm, measuredLengthMm: n.measuredMm, nos: n.nos, wtKg: w.wtKg, lengthStatus: status, decision: n.decision, ...(n.override ? { overrideRemark: n.override, overrideByName: user!.name, decisionReason: n.override } : {}), remarks: n.remarks.slice(0, 500) },
+              data: { receiptId: rec.id, indentLineId: n.line.id, sectionKey: n.line.sectionKey, sectionLabel: n.line.sectionLabel ?? n.line.sectionKey, orderedLengthMm: n.line.barLengthMm, measuredLengthMm: n.measuredMm, nos: n.nos, wtKg: w.wtKg, lengthStatus: status, decision: n.decision, ...(n.override ? { overrideRemark: n.override, overrideByName: user!.name, decisionReason: n.override } : {}), heatNo: n.heatNo ?? null, remarks: n.remarks.slice(0, 500) },
               select: { id: true },
             });
             if (weighCol && plaus.ok && w.weighedKg !== null) await saveWeighedKg(tx, [{ lotId: lot.id, kg: w.weighedKg }]);
             await tx.editLog.create({ data: { tableName: 'rm_receipt_lots', recordId: lot.id, fieldName: 'created (AIL 1340 inward completed)', oldValue: null, newValue: `${rec.receiptNo}: ${n.line.sectionLabel ?? n.line.sectionKey} ${n.measuredMm} mm × ${n.nos} on line ${n.line.id} (ordered ${n.line.barLengthMm} mm), ${w.wtKg} kg std${n.override ? `, ACCEPTED – ${n.override}` : ''}`, userId: user!.id, userName: user!.name } });
-            if (n.inv === 4) lots75.push({ lotId: lot.id, nos: n.nos, orderId, lineId: n.line.id, kgb: (6100 / 1000) * kgpm75 });
+            if (n.inv === 4) lots75.push({ lotId: lot.id, nos: n.nos, orderId, lineId: n.line.id, kgb: kgb75, receiptId: rec.id });
           }
           await remapOrder(tx, orderId);
         }, { timeout: 60_000, maxWait: 10_000 });
         ordersTouched.add(orderId);
+      }
+    }
+    // 3c. count of the 6100 bars: the SAME lots corrected (relotPlan), status cleared on lots and receipts, task closed.
+    if (mode75 === 'RECOUNT' && recount) {
+      for (const u of recount.rp.updates) {
+        await prisma.rmReceiptLot.update({ where: { id: u.lotId }, data: { nos: u.nos, wtKg: r3(u.nos * kgb75) } });
+        await log('rm_receipt_lots', u.lotId, 'count of the 6100 bars', `${u.from} bars (provisional)`, `${u.nos} bars (counted)`);
+      }
+      for (const d of recount.rp.deletes) {
+        await prisma.rmReceiptLot.update({ where: { id: d }, data: { decision: 'DELETED', remarks: `${AIL1340_LOT_TAG} – 0 bars after the count of ${bars75} (kept for audit)` } });
+        await log('rm_receipt_lots', d, 'count of the 6100 bars', 'provisional lot', 'DELETED – 0 bars after the count');
+      }
+      for (const l of tagged) {
+        if (recount.rp.deletes.includes(l.id)) continue;
+        const nos = recount.rp.updates.find((u) => u.lotId === l.id)?.nos ?? l.nos;
+        await prisma.rmReceiptLot.update({ where: { id: l.id }, data: { remarks: recount.remark(l.indentLineId ?? 0).slice(0, 500) } });
+        await log('rm_receipt_lots', l.id, 'status COUNT TO CONFIRM cleared', l.remarks, recount.remark(l.indentLineId ?? 0));
+        lots75.push({ lotId: l.id, nos, orderId: l.receipt.orderId, lineId: l.indentLineId ?? 0, kgb: kgb75, receiptId: l.receipt.id });
+        ordersTouched.add(l.receipt.orderId);
+      }
+      for (const r of [...new Map(tagged.map((l) => [l.receipt.id, l.receipt])).values()]) {
+        if (!(r.remarks ?? '').includes(PROVISIONAL_STATUS)) continue;
+        const nr = (r.remarks ?? '').replace(`Flat 75x6 6100: ${PROVISIONAL_STATUS}`, `Flat 75x6 6100 counted ${bars75} bars`).slice(0, 1000);
+        await prisma.rmReceipt.update({ where: { id: r.id }, data: { remarks: nr } });
+        await log('rm_receipts', r.id, 'status COUNT TO CONFIRM cleared', r.remarks, nr);
+      }
+      for (const t of await prisma.adminTask.findMany({ where: { source: TASK_SOURCE, status: 'OPEN' }, select: { id: true } })) {
+        await prisma.adminTask.update({ where: { id: t.id }, data: { status: 'CLOSED', closedAt: new Date(), closedByName: user!.name } });
+        await log('admin_tasks', t.id, 'closed – count entered', 'OPEN', `CLOSED: counted ${bars75} bars`);
+      }
+    }
+    // Provisional: status on the receipts of the 6100 lots + one factory task on My tasks (no mail / WhatsApp).
+    if (provisional || (mode75 === 'KEEP' && isProv)) {
+      for (const rid of provisional ? [...new Set(lots75.map((l) => l.receiptId))] : []) {
+        const r = await prisma.rmReceipt.findUnique({ where: { id: rid }, select: { remarks: true } });
+        if ((r?.remarks ?? '').includes(PROVISIONAL_STATUS)) continue;
+        const nr = [r?.remarks, `Flat 75x6 6100: ${PROVISIONAL_STATUS}`].filter(Boolean).join(' · ').slice(0, 1000);
+        await prisma.rmReceipt.update({ where: { id: rid }, data: { remarks: nr } });
+        await log('rm_receipts', rid, 'status COUNT TO CONFIRM', r?.remarks ?? null, nr);
+      }
+      if (!(await prisma.adminTask.count({ where: { source: TASK_SOURCE, status: 'OPEN' } }))) {
+        const sat = await prisma.$queryRawUnsafe<{ id: number; name: string }[]>(`SELECT id, name FROM users WHERE name ILIKE 'Satya%' AND coalesce(active, true) ORDER BY id`).catch(() => [] as { id: number; name: string }[]);
+        const who = sat.length === 1 ? sat[0] : null;
+        const t = await prisma.adminTask.create({ data: { title: TASK_TITLE, details: `${bars75 ?? taggedTotal} bars booked provisionally on the invoice weight (4250 kg ÷ ${kgPerBar75} kg/bar). Count the Flat 75x6 × 6100 bars of Aanchal invoice ${INVOICE.no} (04-12-2026) and give the count to the office – the GRN is corrected by Maintenance job ${AIL1340_JOB} with flat75x6Pcs = count.`, assignedToUserId: who?.id ?? null, assignedToName: who?.name ?? 'Satya / Stores', dueDate: D(ymd(new Date())), source: TASK_SOURCE, refTable: 'rm_receipt_lots', refId: lots75[0]?.lotId ?? tagged[0]?.id ?? null, createdByName: user!.name } });
+        await log('admin_tasks', t.id, 'created (count Flat 75x6 6100)', null, `${TASK_TITLE} → ${who?.name ?? 'Satya / Stores (factory)'}`);
       }
     }
     // 4. allocation of the 6100 lots (MANUAL, Puja's order) – the other new lots through the app's automatic allocation
@@ -497,7 +647,10 @@ export async function runAil1340(ctx: JobCtx): Promise<JobReport> {
     const { checkReceiptAndNotify } = await import('@/modules/vendor/server/notices');
     const { proposeReviews } = await import('@/modules/stores/server/inward');
     const rids = (await prisma.rmReceipt.findMany({ where: { orderId: { in: [...ordersTouched] }, OR: [{ receiptNo: grnNo ?? '-' }, { receiptNo: { startsWith: `${grnNo ?? '-'}-` } }] }, select: { id: true } })).map((r) => r.id);
+    const provRids = new Set((await prisma.rmReceiptLot.findMany({ where: { remarks: { contains: PROVISIONAL_STATUS }, decision: { not: 'DELETED' } }, select: { receiptId: true } })).map((l) => l.receiptId));
     for (const rid of rids) {
+      // No vendor claim / debit note / vendor notice until the 6100 bars are counted (Puja 09-12-2026).
+      if (provRids.has(rid)) { flag(`Vendor checks not run on receipt #${rid} – Flat 75x6 6100 count to confirm`); continue; }
       await checkReceiptAndNotify(rid, user!.name, { notify: false }).catch((e) => flag(`Vendor checks receipt #${rid}: ${(e as Error).message}`));
       await proposeReviews(rid).catch(() => undefined);
     }
