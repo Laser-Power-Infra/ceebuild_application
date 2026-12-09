@@ -20,6 +20,7 @@ import { partIndexFor } from '@/modules/assembly/server/partNos';
 import { drawingKey } from '@/lib/drawingmap/mapping';
 import { parseLabour } from '@/lib/planning/entryDetails';
 import { resolveLabour } from './labour';
+import { reservedToOther } from '@/lib/stores/stockReservation';
 import type { FeatureInput, JobCardPrint, JobLineView, JobStatus, JobView, NotToBeCut, PlanSummary, ProductionPlanView, StartOption, StepProgress } from '../jobTypes';
 
 // Stock-based production plan (Puja 28-11-2026): store stock first, then accepted receipt lots,
@@ -210,7 +211,8 @@ export async function generateProductionPlan(orderId: number, user: AuthUser, mo
         already.set(k, already.get(k)! - covered);
         let need = u.barsUsed - covered;
         if (need <= 0) continue;
-        for (const s of stock.filter((x) => x.sectionKey === u.sectionKey && x.lengthMm === u.lengthMm)) {
+        // Puja 09-12-2026: never a row reserved to another order (IND-<other>-…).
+        for (const s of stock.filter((x) => x.sectionKey === u.sectionKey && x.lengthMm === u.lengthMm && !reservedToOther(x.reservedIndentNo, orderId))) {
           const n = Math.min(need, left.get(s.id) ?? 0);
           if (n <= 0) continue;
           left.set(s.id, left.get(s.id)! - n);

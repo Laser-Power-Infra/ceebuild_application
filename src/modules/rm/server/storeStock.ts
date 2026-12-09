@@ -8,6 +8,7 @@ import type { StockLot, StockUse } from '@/lib/planning/cutting';
 import { stockLineKg, stockTonnage } from '@/lib/planning/indentView';
 import { nablOpenLots } from '@/modules/qa/server/service';
 import { addToBin, isSquareSection } from '@/modules/outsideJob/server/service';
+import { assignedOrderId, reservationOrderId, rowsForIndent } from '@/lib/stores/stockReservation';
 
 // Rev 2 §10 "offcut / stock first": the store's usable offcuts and spare full bars. The indent plan
 // takes active stock of the order's sections before ordering new bars (Excel sheet OFFCUT USED).
@@ -161,19 +162,34 @@ export async function setStoreStockActive(id: number, active: boolean, user: Aut
 /** Prisma filter: stock the planner may use ("Not to be cut" rows never). */
 export const PLANNABLE_STOCK = { active: true, qty: { gt: 0 }, notToCut: null } as const;
 
-/** Active, unreserved stock of these sections, as planner lots (the note carries store#id for the deduction on issue). */
-export async function stockLotsFor(tx: Tx, sectionKeys: string[]): Promise<StockLot[]> {
+/**
+ * Store stock of these sections for the indent of `orderId`, as planner lots (the note carries store#id for the
+ * deduction on issue). Puja 09-12-2026: the order's own assigned bars (IND-<order>-STOCK, approved stock assign) come
+ * FIRST, flagged `assigned` (used whatever the yield); then free unreserved rows. Rows reserved to another order or
+ * kept for an issued indent are never offered; assigned rows that are approved open-stock allocations are left out
+ * (their pieces are already netted through fromStockForOrder). Rows on hold (delete / assign pending) never.
+ */
+export async function stockLotsFor(tx: Tx, sectionKeys: string[], orderId?: number): Promise<StockLot[]> {
   if (!sectionKeys.length) return [];
-  // Puja 07-12-2026: rows waiting for delete approval are on hold – never planned / issued.
-  const held = await (await import('@/modules/stores/server/entryDelete')).pendingDeleteIds(tx, 'STORE_STOCK');
-  const rows = await tx.rmStoreStock.findMany({ where: { ...PLANNABLE_STOCK, sectionKey: { in: sectionKeys }, ...(held.length ? { id: { notIn: held } } : {}) }, orderBy: [{ lengthMm: 'desc' }] });
-  return rows.map((r) => ({
+  // Puja 07-12-2026: rows waiting for delete approval are on hold – never planned / issued; same for a pending assign.
+  const held = [
+    ...(await (await import('@/modules/stores/server/entryDelete')).pendingDeleteIds(tx, 'STORE_STOCK')),
+    ...(await (await import('@/modules/satya/server/assign')).heldStockIds(tx)),
+  ];
+  const rows = await tx.rmStoreStock.findMany({ where: { ...PLANNABLE_STOCK, sectionKey: { in: sectionKeys }, ...(held.length ? { id: { notIn: held } } : {}) }, orderBy: [{ lengthMm: 'desc' }, { id: 'asc' }] });
+  const allocated = orderId
+    ? (await tx.stockAllocation.findMany({ where: { orderId, status: 'APPROVED', reservedStockId: { not: null } }, select: { reservedStockId: true } })).map((a) => a.reservedStockId!)
+    : [];
+  const { assigned, own, free } = rowsForIndent(rows, orderId ?? 0, allocated);
+  const lot = (r: (typeof rows)[number], mine: boolean): StockLot => ({
     sectionKey: r.sectionKey,
     lengthMm: r.lengthMm,
     nos: r.qty,
     forLengthMm: r.forPieceLengthMm,
-    note: `store#${r.id}${r.location ? ` ${r.location}` : ''}${r.kind === 'FULL' ? ' (full bars)' : ' (offcuts)'}`,
-  }));
+    note: `store#${r.id}${r.location ? ` ${r.location}` : ''}${r.kind === 'FULL' ? ' (full bars)' : ' (offcuts)'}${mine ? ' (assigned)' : ''}`,
+    ...(mine ? { assigned: true } : {}),
+  });
+  return [...(orderId ? [...assigned.map((r) => lot(r, true)), ...own.map((r) => lot(r, false))] : []), ...free.map((r) => lot(r, false))];
 }
 
 /** On issue: take the bars the plan used out of the register (reserved for this indent). */
@@ -185,6 +201,13 @@ export async function reserveStockForIndent(tx: Tx, uses: StockUse[] | undefined
     if (held.has(id)) throw new UserError(`Store stock #${id} is on hold – delete pending approval. Re-plan the indent without it, or decide the delete first.`);
     const r = await tx.rmStoreStock.findUnique({ where: { id } });
     if (!r) continue;
+    // Puja 09-12-2026: bars already assigned to this order (IND-<order>-STOCK) stay reserved to it as they are –
+    // never reserved a second time; bars reserved to another order meanwhile cannot be used.
+    const orderId = reservationOrderId(indentNo);
+    if (r.reservedIndentNo) {
+      if (orderId && assignedOrderId(r.reservedIndentNo) === orderId) continue;
+      if (!orderId || reservationOrderId(r.reservedIndentNo) !== orderId) throw new UserError(`Store stock #${id} (${r.section} ${r.lengthMm} mm) is now reserved for ${r.reservedIndentNo}. Generate the indent again.`);
+    }
     const left = Math.max(0, r.qty - u.barsUsed);
     await tx.rmStoreStock.update({ where: { id }, data: { qty: left, active: left > 0 ? r.active : false, reservedIndentNo: indentNo, updatedByName: user.name } });
     await tx.editLog.create({ data: { tableName: 'rm_store_stock', recordId: id, fieldName: 'qty', oldValue: String(r.qty), newValue: `${left} (${u.barsUsed} used by indent ${indentNo})`, ...auditUser(user) } });
