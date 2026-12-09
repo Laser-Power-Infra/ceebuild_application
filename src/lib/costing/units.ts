@@ -183,6 +183,8 @@ export interface OfferRateInput {
    * barbed wire, danger board, earthing pipe, bolts were left out); a kg / MT rate stays the structure rate.
    */
   otherSell?: number | null;
+  /** The item's whole price (all sets, after discount): the fallback when the kg per unit is missing. */
+  totalSell?: number | null;
 }
 
 export interface OfferRate {
@@ -249,7 +251,8 @@ export function offerRate(i: OfferRateInput): OfferRate {
   if (mismatch) {
     // User 09-12-2026: a missing conversion is generic – not a block. Quote the item total in the enquiry unit
     // (total / enquiry qty; no qty = one lump) and show the mismatch as a warning.
-    const total = r2((ratePerKg > 0 && i.billedWtKg > 0 ? ratePerKg * i.billedWtKg : 0) + other);
+    const parts = r2((ratePerKg > 0 && i.billedWtKg > 0 ? ratePerKg * i.billedWtKg : 0) + other);
+    const total = i.totalSell && i.totalSell > parts ? r2(i.totalSell) : parts;
     if (total > 0) {
       const q = i.qty !== null && i.qty > 0 ? i.qty : null;
       const rate = q ? r2(total / q) : total;
@@ -258,6 +261,8 @@ export function offerRate(i: OfferRateInput): OfferRate {
       const working = q ? `item total Rs ${fmt(total)} ÷ ${fmt(q)} ${L} = Rs ${fmt(rate)}/${L}` : `item total Rs ${fmt(total)} (lump)`;
       return { unit, kgPerUnit: null, ratePerKg, rate, value, mismatch: null, warning: mismatch, working };
     }
+    // Nothing priced yet (no BOM weight / rates): still only a warning – Apply asks for a price.
+    return { unit, kgPerUnit: null, ratePerKg, rate: null, value: null, mismatch: null, warning: mismatch, working: null };
   }
   const steel = kgPerUnit !== null && ratePerKg > 0 ? r2(ratePerKg * kgPerUnit) : null;
   const rate = mismatch ? null : steel === null && otherPerUnit === 0 ? null : r2((steel ?? 0) + otherPerUnit);

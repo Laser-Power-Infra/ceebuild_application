@@ -780,7 +780,7 @@ function CostingCard({ data, bom, canEdit, role, reload, onError }: { data: Data
                     {offer.value !== null && <> · value Rs {inr(offer.value, 0)}</>}
                   </span>
                   {offer.working && <div>{offer.working}</div>}
-                  {offer.warning && <div className="font-semibold">Warning: {offer.warning.replace(/^unit/, 'Unit')} – rate taken as item total / quantity; check it.</div>}
+                  {offer.warning && <div className="font-semibold">Warning: {offer.warning.replace(/^unit/, 'Unit')}{offer.rate !== null ? ' – rate taken as item total / quantity; check it.' : ' – no price yet.'}</div>}
                 </>
               )}
             </div>

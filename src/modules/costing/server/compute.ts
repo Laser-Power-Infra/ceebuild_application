@@ -380,11 +380,17 @@ export async function previewCosting(bomId: number, opts: { vaPct?: number | nul
     sets: result.sets ?? result.totalSets,
     sqmPerSet,
     otherSell: (result.nutsBolts.sell + result.boughtOut.sell) * f,
+    totalSell: result.discount ? result.discount.finalPrice : result.grandSell,
   });
   if (offer.mismatch) {
     result.checks.ok = false;
     result.checks.messages.unshift(`BLOCKED – ${offer.mismatch.replace(/^unit/, 'Unit')}: set the enquiry unit / BOM set count before applying the price.`);
-  } else if (offer.warning) result.checks.messages.push(`Warning – ${offer.warning.replace(/^unit/, 'Unit')}: offer rate = ${offer.working}.`);
+  } else if (offer.warning)
+    result.checks.messages.push(
+      offer.working
+        ? `Warning – ${offer.warning.replace(/^unit/, 'Unit')}: offer rate = ${offer.working}.`
+        : `Warning – ${offer.warning.replace(/^unit/, 'Unit')}: the costing has no price yet (BOM weight / rates blank).`,
+    );
   else if (offer.working) result.checks.messages.push(`Offer in the enquiry unit: ${offer.working}.`);
   return { bomId, bomStatus: bom.status, quoteDate, itemQty: qty, itemUom: item.uom, setsBasis, destState: base.destState, destination, planNote, sectionWeights, netKg, result, offer, rateAge, weldBasis };
 }
@@ -479,7 +485,7 @@ export async function saveCosting(
     // per no. / per metre – with the rate converted through kg per unit (p.offer). Never per kg for an
     // enquiry in sets. No conversion = blocked (checks.ok is false, so Apply was refused above).
     const o = p.offer;
-    if (o.mismatch || o.rate === null) throw new UserError(`Cannot apply: ${o.mismatch ?? 'no rate in the enquiry unit'}.`);
+    if (o.mismatch || o.rate === null) throw new UserError(`Cannot apply: ${o.mismatch ?? 'the costing has no price yet (BOM weight / rates are blank)'}.`);
     const billed = o.unit === 'KG' || o.unit === 'MT' ? (r.perSet ? (r.groups[0]?.billedWtPerSet ?? 0) : r.structure.billedWtKg) : o.unit === 'MTR' ? `${o.kgPerUnit} KG/MTR` : o.unit === 'SQM' ? `${o.kgPerUnit} KG/SQM` : o.kgPerUnit ?? '';
     return {
       price: String(o.rate),
@@ -709,11 +715,9 @@ export async function docketCosting(docketId: number) {
       uomRevision: refs[i.id]?.uomRevision ?? null,
       // Puja 30-11 (CEE-000533): never quote per kg when the enquiry is per set – a priced line whose
       // quote unit is not the enquiry unit is blocked even when it can be converted (re-apply the costing).
-      unitMismatch:
-        unit.mismatch ??
-        (toNum(i.price) !== null && unit.enquiryUnit && unit.quoteUnit && !unit.same
-          ? `quoted per ${unit.quoteUnit.toLowerCase()}, enquiry in ${unit.enquiryUnit.toLowerCase()} – quote in the enquiry unit${unit.rateInEnquiryUnit !== null ? ` (Rs ${unit.rateInEnquiryUnit}/${unit.enquiryUnit.toLowerCase()})` : ''}: re-apply the costing`
-          : null),
+      // User 09-12-2026: a unit mismatch is a soft warning, never an offer blocker (the docket costing
+      // page still shows it as an amber badge from row.unit.mismatch).
+      unitMismatch: null,
     });
     blockers.push(...finishBlockers);
     // Item 25: no price yet (an estimate is only a reference) = not costed, blocks the offer.

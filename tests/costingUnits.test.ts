@@ -217,6 +217,13 @@ test('CEE-000545: an item quoted per set carries its bolts / bought-out; a pure 
   assert.equal(d.value, 6337.26);
   // kg / MT stay the structure rate.
   assert.equal(offerRate({ qty: 2.5, enquiryUom: 'MT', ratePerKg: 80, billedWtKg: 2500, sets: 1, otherSell: 9999 }).rate, 80000);
-  // Nothing at all: still blocked.
-  assert.match(offerRate({ qty: 18, enquiryUom: 'SET', ratePerKg: 0, billedWtKg: 0, sets: 18, otherSell: 0 }).mismatch ?? '', /conversion missing/);
+  // Nothing at all: a warning only (user 09-12-2026), no rate.
+  const none = offerRate({ qty: 18, enquiryUom: 'SET', ratePerKg: 0, billedWtKg: 0, sets: 18, otherSell: 0 });
+  assert.equal(none.mismatch, null);
+  assert.match(none.warning ?? '', /conversion missing/);
+  assert.equal(none.rate, null);
+  // No kg per no. but the item has a total: rate = total / qty.
+  const nos = offerRate({ qty: 426, enquiryUom: 'NOS', ratePerKg: 0, billedWtKg: 0, sets: 0, otherSell: 0, totalSell: 42600 });
+  assert.equal(nos.mismatch, null);
+  assert.equal(nos.rate, 100);
 });

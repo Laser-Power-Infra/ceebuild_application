@@ -331,7 +331,7 @@ export function DocketCostingPage({ docketId, isAdmin = false, canPdf = false }:
                   </td>
                   <td className={`${td} text-right text-xs`}>
                     {r.unit.mismatch ? (
-                      <Badge tone="red">{r.unit.mismatch}</Badge>
+                      <Badge tone="amber">{r.unit.mismatch}</Badge>
                     ) : r.unit.rateInEnquiryUnit === null ? (
                       '–'
                     ) : (
