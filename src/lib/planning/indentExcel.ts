@@ -84,6 +84,7 @@ export function defaultIndentNotes(settings: CutSettings): string[] {
   return [
     `Standard length ${settings.stdBarMm} mm. Custom lengths = exact multiple of one piece length, max ${settings.maxCustomMm} mm unless the section allows longer.`,
     `Custom lengths: tolerance +0 / +${settings.tolPlusMm} mm only. No negative tolerance accepted – any bar below ordered length to be rejected / debit note.`,
+    ...((settings.nestPlusMm ?? 0) > 0 ? [`Pieces per bar are planned on the ordered length + ${settings.nestPlusMm} mm (plus supply tolerance): every bar to be supplied at least +${settings.nestPlusMm} mm over the ordered length. Never a negative tolerance.`] : []),
     settings.endAllowanceMm === 0
       ? `No own cutting margin added (the supplier gives +20 to +30 mm); saw kerf ${settings.kerfMm} mm per cut.`
       : `End allowance ${settings.endAllowanceMm} mm per bar, cutting allowance ${settings.kerfMm} mm per cut.`,
