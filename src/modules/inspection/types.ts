@@ -37,6 +37,8 @@ export interface CallLineView {
   partNo: string | null;
   drawingNo: string | null;
   drawingRev: string | null;
+  /** Our production / part drawing no. of the mark ("CB/CEE-000532/PD-2"), printed in brackets after the client's (Puja 09-12-2026). */
+  ourDrawingNo: string | null;
   section: string | null;
   rmType: string | null;
   lengthMm: number | null;

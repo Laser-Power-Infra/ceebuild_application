@@ -52,6 +52,8 @@ export function BomTab({ orderId, role, quotedMt, onChanged }: { orderId: number
         if (!d) return <span className="text-slate-400">–</span>;
         return (
           <div className="flex flex-col gap-0.5 text-[11px]">
+            {/* Puja 09-12-2026: the drawing no. as printed for the client – approved no. with ours in brackets. */}
+            {d.drawingRef && <span className="font-semibold text-slate-800" title="Client's approved drawing no. (our part drawing no.)">{d.drawingRef}</span>}
             {d.partDrawing ? <DrawingLink href={d.partDrawing.href} title="Generated production drawing">{`Production drawing ${d.partDrawing.drawingNo} r${d.partDrawing.revision}`}</DrawingLink> : <span className="text-amber-700">Production drawing not generated</span>}
             <ApprovedDrawingCell a={d.approved ? { ...d.approved, ref: d.approvalRef } : { drawingNo: d.drawingNo, revision: null, ref: null, href: null, state: 'MISSING' }} />
           </div>

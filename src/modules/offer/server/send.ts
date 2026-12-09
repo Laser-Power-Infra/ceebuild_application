@@ -11,6 +11,7 @@ import { isFinish, offerFinishText } from '@/lib/finish';
 import { offerHsn } from '@/lib/po/hsn';
 import { decideOffer, extractEmails, offerBlockers, pickPartyEmails, offerContentHash, partyKey, type OfferDecision, type OfferMode } from '@/lib/offer/autoSend';
 import { offerPdfName, renderOfferPdf, type OfferPdfLine } from '@/lib/offer/offerPdf';
+import { offerDrawingText } from '@/lib/drawings/drawingRef';
 import { currentFingerprint } from '@/modules/bomCheck/server/load';
 import { MAIL_FROM } from '@/modules/inspection/server/calls';
 import { loadOfferData, type OfferLine } from './data';
@@ -79,6 +80,7 @@ export function pdfLines(items: OfferLine[]): OfferPdfLine[] {
     partyItem: i.itemNameParty || '-',
     ourItem: i.ourItemName || '-',
     finishText: !i.separateLine ? offerFinishText(i.finish, i.finishNote) : null,
+    drawingText: !i.separateLine ? offerDrawingText(i.drawingRef) : null,
     hsn: offerHsn(i),
     qty: i.qty || '-',
     uom: i.uom || '-',
@@ -163,7 +165,9 @@ export async function processOffer(docketId: number, runId: number, mode: OfferM
   });
   const value = Math.round(data.items.reduce((a, i) => a + (i.offer?.value ?? 0), 0) * 100) / 100;
   const lines = pdfLines(data.items);
-  const hash = offerContentHash({ docket: [d.partyName, d.address, d.utility, d.deliveryLocation, d.price, d.payment, d.delivery, d.warranty, d.approval, d.inspection], lines, to: emails.to, ...(data.weldTerms.length ? { terms: data.weldTerms } : {}) });
+  // The printed drawing no. (Puja 09-12-2026) is left out of the hash: adding it does not make already-sent offers "changed".
+  const hashLines = lines.map(({ drawingText: _drg, ...l }) => l);
+  const hash = offerContentHash({ docket: [d.partyName, d.address, d.utility, d.deliveryLocation, d.price, d.payment, d.delivery, d.warranty, d.approval, d.inspection], lines: hashLines, to: emails.to, ...(data.weldTerms.length ? { terms: data.weldTerms } : {}) });
   const report = {
     runId: run.id,
     status: run.status,

@@ -36,6 +36,7 @@ import { blockingFlagsForCall, groupByLot } from '@/lib/qa/flags';
 import type { CallLineView, CallView, OrderInspectionFields, OrderInspectionView } from '../types';
 import { latestSnapshotReadiness, projectedReadinessForOrder } from '@/modules/cockpit/server/completionHistory';
 import { callDueDate } from '@/lib/cockpit/readiness';
+import { drawingRefsForMarks, type MarkDrawingRef } from '@/modules/drawingmap/server/drawingRefs';
 
 type Tx = Prisma.TransactionClient;
 type Db = Tx | typeof prisma;
@@ -198,13 +199,14 @@ function checklistFor(
 
 type CallRow = Facts['calls'][number];
 
-function toView(c: CallRow, facts: Facts, orderDrawingApproved: boolean, qapApproval?: { approved: boolean; detail: string }, noticeDays?: number | null): CallView {
+function toView(c: CallRow, facts: Facts, orderDrawingApproved: boolean, qapApproval?: { approved: boolean; detail: string }, noticeDays?: number | null, refs?: Map<string, MarkDrawingRef>): CallView {
   const lines: CallLineView[] = c.lines.map((l) => ({
     id: l.id,
     markNo: l.markNo,
     partNo: partFor(facts.parts, facts.orderId, l.markNo)?.partNo ?? null,
     drawingNo: l.drawingNo,
     drawingRev: l.drawingRev,
+    ourDrawingNo: refs?.get(up(l.markNo))?.ours ?? null,
     section: l.section,
     rmType: l.rmType,
     lengthMm: l.lengthMm,
@@ -322,6 +324,8 @@ export async function getOrderInspection(orderId: number): Promise<OrderInspecti
     return { ...m, partNo: pi?.partNo ?? null, supplyHold: pi?.hold ?? false };
   });
   const approved = drawingApproved(o);
+  // Our part drawing no. per called mark, printed in brackets after the client's (Puja 09-12-2026).
+  const refs = await drawingRefsForMarks(orderId, facts.calls.flatMap((c) => c.lines.map((l) => ({ markNo: l.markNo, clientNo: l.drawingNo }))));
   return {
     orderId: o.id,
     poNumber: o.poNumber,
@@ -353,7 +357,7 @@ export async function getOrderInspection(orderId: number): Promise<OrderInspecti
     marks,
     clearedOutsideCalls: facts.clearedOutsideCalls,
     bomMissing: !facts.hasBom,
-    calls: await withSentCopies(facts.calls.map((c) => toView(c, facts, approved, qap, qapCtx?.noticeDays))),
+    calls: await withSentCopies(facts.calls.map((c) => toView(c, facts, approved, qap, qapCtx?.noticeDays, refs))),
     qapApproval: qap,
     qapCheckpoints: qapCtx ? qapCtx.checkpoints.map((c) => ({ sl: c.sl, kind: c.kind, title: c.title, releasedDate: c.releasedDate })) : [],
     qapNoticeDays: qapCtx?.noticeDays ?? null,
@@ -753,6 +757,8 @@ async function letterData(id: number): Promise<{ data: CallLetterData; call: Cal
   if (!call) throw new UserError('Inspection call not found.');
   const o = await loadOrder(call.orderId);
   const parts = await partIndexFor([call.orderId]);
+  // Drawing no. printed = client's (approved) no. with our part drawing no. in brackets (Puja 09-12-2026).
+  const refs = await drawingRefsForMarks(call.orderId, call.lines.map((l) => ({ markNo: l.markNo, clientNo: l.drawingNo })));
   const data: CallLetterData = {
     callNo: call.callNo ?? `DRAFT (number on approval)`,
     callDate: ymd(call.callDate) ?? todayIst(),
@@ -771,6 +777,7 @@ async function letterData(id: number): Promise<{ data: CallLetterData; call: Cal
     lines: call.lines.map((l) => ({
       drawingNo: l.drawingNo,
       drawingRev: l.drawingRev,
+      ourDrawingNo: refs.get(up(l.markNo))?.ours ?? null,
       markNo: l.markNo,
       partNo: partFor(parts, call.orderId, l.markNo)?.partNo ?? null,
       rmType: l.rmType,

@@ -24,6 +24,7 @@ import {
   updateOrderInspectionFieldsAction,
 } from '@/app/actions/inspectionCalls';
 import { CALL_STATUS_LABEL, type CallStatus } from '@/lib/inspection/core';
+import { drawingRefLabel } from '@/lib/drawings/drawingRef';
 import type { CallView, OrderInspectionView } from '../types';
 import { ToBeArrangedList } from '@/modules/qa/ui/ToBeArrangedList';
 
@@ -457,7 +458,7 @@ function CallCard({ call: c, orderId, canEdit, isAdmin, n8n, run }: { call: Call
               <thead className="bg-slate-50">
                 <tr>
                   <th className={th}>Mark</th>
-                  <th className={th}>Drg no / rev</th>
+                  <th className={th} title="Client's approved drawing no. / rev, our part drawing no. in brackets">Drg no / rev (ours)</th>
                   <th className={th}>Section</th>
                   <th className={th}>RM type</th>
                   <th className={th}>L mm</th>
@@ -486,10 +487,10 @@ function CallCard({ call: c, orderId, canEdit, isAdmin, n8n, run }: { call: Call
                             run(updateInspectionCallLineAction(l.id, { drawingNo: no ?? '', drawingRev: rev ?? '' }));
                           }}
                         >
-                          {[l.drawingNo, l.drawingRev].filter(Boolean).join(' / ') || 'add'}
+                          {drawingRefLabel([l.drawingNo, l.drawingRev].filter(Boolean).join(' / '), l.ourDrawingNo) || 'add'}
                         </button>
                       ) : (
-                        [l.drawingNo, l.drawingRev].filter(Boolean).join(' / ') || '–'
+                        drawingRefLabel([l.drawingNo, l.drawingRev].filter(Boolean).join(' / '), l.ourDrawingNo) || '–'
                       )}
                     </td>
                     <td className={td}>{l.section ?? '–'}</td>

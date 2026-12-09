@@ -26,6 +26,8 @@ export interface OfferPdfLine {
   ourItem: string;
   /** "Finish: Hot-dip galvanised" (only when the finish is stated – never the internal flag). */
   finishText: string | null;
+  /** Puja 09-12-2026: "Drg: <client's approved drawing no.> (<our drawing no.>)", printed under the item; null = none. */
+  drawingText?: string | null;
   hsn: string;
   qty: string;
   uom: string;
@@ -287,8 +289,10 @@ export async function renderOfferPdf(input: OfferPdfInput): Promise<Uint8Array> 
       if (col.key === 'ourItem') {
         const main = wrap(a!, ln.ourItem || '-', w, size, true);
         const fin = ln.finishText ? wrap(a!, ln.finishText, w, size - 0.6) : [];
+        const drg = ln.drawingText ? wrap(a!, ln.drawingText, w, size - 0.6) : [];
         const appr = ln.approvalText ? wrap(a!, ln.approvalText, w, size - 0.6, true) : [];
-        return { lines: [...main, ...fin, ...appr], bold: [...main.map(() => true), ...fin.map(() => false), ...appr.map(() => true)], red: [...main.map(() => false), ...fin.map(() => false), ...appr.map(() => true)] };
+        const info = [...fin, ...drg];
+        return { lines: [...main, ...info, ...appr], bold: [...main.map(() => true), ...info.map(() => false), ...appr.map(() => true)], red: [...main.map(() => false), ...info.map(() => false), ...appr.map(() => true)] };
       }
       if (col.key === 'rate') {
         const main = wrap(a!, ln.rate || '-', w, size, true);
