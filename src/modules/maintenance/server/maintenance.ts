@@ -33,6 +33,7 @@ import { runIndentBalance, runStockToIndents } from './jobStockToIndents';
 import { runStockAssignAuto } from './jobStockAssignAuto';
 import { runFencingReady65 } from './jobFencingReady65';
 import { FLAT50X6_SURPLUS_LABEL, runFlat50x6Surplus } from './jobFlat50x6Surplus';
+import { LCC_PLATES_LABEL, runLccPlatesStock, undoLccPlatesStock } from './jobLccPlatesStock';
 
 /**
  * Admin maintenance (Puja 06-12-2026: "maintenance page bana do"): pending DB migrations and the legacy data jobs run
@@ -72,6 +73,7 @@ export const JOBS = {
   FENCING_READY_65_0912: { label: 'Assam DTR fencing – Satya "Fencing - planning 65" finished parts (Cachar planning CPL0000065, PO OZ25120-001, mail 03-12-2026; Puja 09-12-2026): loaded mark-wise as finished-part stock (standard kg from the BOM line), allocated to "PO AWAITED – ADV-33SETS" through ONE stock-allocation request for Puja (B1 +14 free, L2 on hold – cut 50 mm vs BOM 65 mm, above the open qty = free + flagged; mark not on the BOM = not loaded); on approval the pieces count as done (daily plan, RM indent From stock). Dry run also compares Satya\'s "BOM Rev1 (2)" with the order\'s BOM Rev 2 mark by mark – flag only, not applied.', files: [] as string[], run: runFencingReady65, tag: 'fencing-ready-65', backup: ['cut_piece_stock', 'stock_allocations', 'approval_requests'] },
   ROLES_7: { label: 'Seven roles: Marketing / Execution logins move to Office (Execution+Purchase -> Office + Purchase)', files: [] as string[], run: runRoles7, tag: 'roles-7', backup: ['users'] },
   FLAT50X6_SURPLUS_0912: { label: FLAT50X6_SURPLUS_LABEL, files: [] as string[], run: runFlat50x6Surplus, tag: 'flat50x6-surplus', backup: ['approval_requests', 'rm_store_stock'] },
+  LCC_PLATES_STOCK_0912: { label: LCC_PLATES_LABEL, files: [] as string[], run: runLccPlatesStock, tag: 'lcc-plates-stock', backup: ['approval_requests', 'rm_store_stock', 'section_substitutions', 'daily_plan', 'daily_plan_line', 'production_card', 'production_card_line', 'card_operation'] },
 } as const;
 export type JobKey = keyof typeof JOBS;
 export const JOB_KEYS = Object.keys(JOBS) as JobKey[];
@@ -303,6 +305,9 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
     if (!r.run_user) throw new UserError('The run made no changes (it failed before starting).');
     const bk = (t: string) => (r.backup_tables as string[]).find((x) => x === `bk_maint${id}_${t}`);
     const done: string[] = [];
+    // LCC plates from stock: auto-approved bars back to free and the run's plans / cards deleted go through the app
+    // first (same path as Puja's "not OK"); the rest below in the transaction.
+    if (r.job === 'LCC_PLATES_STOCK_0912') done.push(...(await undoLccPlatesStock(r.run_user, user)));
     await c.query('BEGIN');
     try {
       const cr = await c.query('DELETE FROM cost_rates WHERE created_by_name = $1', [r.run_user]);
@@ -391,6 +396,22 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
           }
         }
         done.push(`${ar.rowCount} pending stock-assign request(s) deleted (decided ones kept), ${ni.rowCount} regenerated draft indent(s) deleted, ${back} old draft(s) restored from the copy`);
+      }
+      // LCC plates from stock: pending requests and the substitutions of the run go; IND-5-1 lines back from the copy.
+      if (r.job === 'LCC_PLATES_STOCK_0912') {
+        const ar = await c.query("DELETE FROM approval_requests WHERE type = 'STOCK_ASSIGN' AND status = 'PENDING' AND requested_by_name = $1", [r.run_user]);
+        let subs = 0;
+        if ((await c.query("SELECT to_regclass('section_substitutions') AS t")).rows[0]?.t) subs = (await c.query('DELETE FROM section_substitutions WHERE created_by_name = $1', [r.run_user])).rowCount ?? 0;
+        const bil = bk('rm_indent_lines');
+        let lines = 0;
+        if (bil)
+          lines =
+            (
+              await c.query(
+                `UPDATE rm_indent_lines x SET bars = b.bars, wt_kg = b.wt_kg, ordered_to_kind = b.ordered_to_kind, order_note = b.order_note FROM ${bil} b WHERE x.id = b.id AND coalesce(x.order_note, '') LIKE '%LCC_PLATES_STOCK_0912%' AND (x.bars IS DISTINCT FROM b.bars OR x.ordered_to_kind IS DISTINCT FROM b.ordered_to_kind OR x.order_note IS DISTINCT FROM b.order_note)`,
+              )
+            ).rowCount ?? 0;
+        done.push(`${ar.rowCount} pending stock-assign request(s) deleted, ${subs} substitution(s) deleted, ${lines} IND-5-1 line(s) restored`);
       }
       // Indent balance: the lines it changed come back from the run's copy.
       if (r.job === 'INDENT_BALANCE_0912') {

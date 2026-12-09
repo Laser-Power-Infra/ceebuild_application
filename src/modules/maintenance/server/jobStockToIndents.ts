@@ -75,7 +75,7 @@ interface Ctx {
 }
 
 /** Everything both jobs read: settings, live orders, indent lines with pieces, PO coverage and open pieces. */
-async function load(): Promise<Ctx> {
+export async function load(): Promise<Ctx> {
   const { prisma } = await import('@/lib/prisma');
   const { getPlanSettings } = await import('@/modules/settings/server');
   const { loadSectionMasterIndex } = await import('@/modules/sections/server/keys');

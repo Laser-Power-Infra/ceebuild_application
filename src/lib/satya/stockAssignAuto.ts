@@ -7,7 +7,9 @@
  *
  * AUTO only when ALL hold:
  *  - wastage (scrap %) of the request <= STOCK_ASSIGN_AUTO_MAX_SCRAP_PCT (plan_settings, default 5);
- *  - same section (no substitution);
+ *  - same section (no substitution) – or a substitution Puja approved for the order (payload.substitutionApproved, on
+ *    record in section_substitutions; LCC_PLATES_STOCK_0912): then the pieces asked must not exceed the order's open
+ *    pieces of the needed section(s); every other check still applies (wastage of a rip / trim included);
  *  - the order is live (not cancelled / closed), its latest BOM is validated (CORRECT) and no BOM line of the section
  *    is on supply hold (client confirmation awaited);
  *  - the requested bars <= the bars the order's open pieces still need (no over-assignment);
@@ -62,6 +64,14 @@ export interface StockAssignAutoIn {
    * reserved stock – Puja decides"): never auto-approved, whatever the other rules say. null / absent = not marked.
    */
   pujaOnly?: string | null;
+  /**
+   * Substitution approved by Puja for this order (payload.substitutionApproved, found in section_substitutions):
+   * the substitution is then no reason; the need check compares the pieces asked with the order's open pieces of the
+   * needed section(s) (the bar's own section is not the order's). null / absent = not approved.
+   */
+  substitutionApproved?: { note: string; askedPcs: number; openPcs: number } | null;
+  /** Priority rank of the order (1 High, 2 Normal, 3 Low) when it is not among the candidates (substitution). */
+  orderRank?: number | null;
 }
 
 export interface StockAssignAutoOut {
@@ -124,7 +134,13 @@ export function decideStockAssign(x: StockAssignAutoIn, s: StockAssignAutoSettin
     if (x.order.bomStatus !== 'CORRECT') reasons.push(x.order.bomStatus ? 'BOM not validated (draft)' : 'No BOM');
     if (x.order.supplyHoldMarks.length) reasons.push(`Supply hold – client confirmation awaited (${x.order.supplyHoldMarks.slice(0, 5).join(', ')})`);
   }
-  if (x.substitution) reasons.push(`Substitution: ${x.substitution}`);
+  const subOk = !!x.substitution && !!x.substitutionApproved;
+  if (x.substitution && !subOk) reasons.push(`Substitution: ${x.substitution}`);
+  if (subOk && x.orderId && x.order.exists) {
+    const a = x.substitutionApproved!;
+    if (!(a.askedPcs > 0)) reasons.push('Substitution request names no piece');
+    else if (a.askedPcs > a.openPcs) reasons.push(`Over-assignment: ${a.askedPcs} pcs asked, open pieces of the needed section ${a.openPcs}`);
+  }
 
   // Wastage
   if (scrap === null) reasons.push('Wastage not known');
@@ -141,14 +157,14 @@ export function decideStockAssign(x: StockAssignAutoIn, s: StockAssignAutoSettin
 
   // Confusion: another order fits the same bars as well (scrap within the tie) at an equal or higher priority.
   if (scrap !== null) {
-    const myRank = rk(me?.rank ?? null);
+    const myRank = rk(me?.rank ?? x.orderRank ?? null);
     const rivals = x.candidates.filter((c) => c.orderId !== x.orderId && c.openPcs > 0 && c.scrapPct <= scrap + s.tiePct && rk(c.rank) <= myRank);
     for (const c of rivals.slice(0, 3)) reasons.push(`Confusion: ${c.poNumber} also fits at ${r1(c.scrapPct)} %`);
   }
 
   const auto = reasons.length === 0;
   const rule = auto
-    ? `Auto-approved (rule, Puja 09-12-2026): wastage ${r1(scrap!)} % ≤ ${s.maxScrapPct} %, same section, live order with validated BOM, bars within open need, row free, no other order within ${s.tiePct} pt`
+    ? `Auto-approved (rule, Puja 09-12-2026): wastage ${r1(scrap!)} % ≤ ${s.maxScrapPct} %, ${subOk ? `substitution approved (${x.substitutionApproved!.note}), pieces within open need` : 'same section'}, live order with validated BOM, bars within open need, row free, no other order within ${s.tiePct} pt`
     : `To Puja: ${reasons.join('; ')}`;
   return { auto, reasons, rule, scrapPct: scrap };
 }

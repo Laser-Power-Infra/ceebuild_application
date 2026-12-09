@@ -62,6 +62,22 @@ test('substitution -> Puja', () => {
   assert.ok(d.reasons.some((r) => r.startsWith('Substitution')));
 });
 
+test('substitution approved by Puja: not a reason; pieces asked within the open need; wastage still checked', () => {
+  const base = { substitution: 'Flat 150x10 for FLAT120X10 (rip)', candidates: [] as AutoCandidate[], orderRank: 1 };
+  const ok = decideStockAssign(req({ ...base, scrapPct: 4, substitutionApproved: { note: 'approved by Puja 09-12-2026', askedPcs: 6, openPcs: 6 } }), S);
+  assert.equal(ok.auto, true);
+  assert.match(ok.rule, /substitution approved/);
+  const over = decideStockAssign(req({ ...base, scrapPct: 4, substitutionApproved: { note: 'x', askedPcs: 7, openPcs: 6 } }), S);
+  assert.ok(over.reasons.some((r) => r.startsWith('Over-assignment: 7 pcs asked')));
+  const waste = decideStockAssign(req({ ...base, scrapPct: 6.7, substitutionApproved: { note: 'x', askedPcs: 6, openPcs: 6 } }), S);
+  assert.deepEqual(waste.reasons, ['Wastage 6.7 % > 5 %']);
+  const notApproved = decideStockAssign(req({ ...base, scrapPct: 4 }), S);
+  assert.ok(notApproved.reasons.some((r) => r.startsWith('Substitution:')));
+  // another order needing the bar's own section at a higher priority than ours = confusion
+  const rival = decideStockAssign(req({ ...base, orderRank: 2, scrapPct: 4, candidates: [cand({ orderId: 2, poNumber: 'X-2', scrapPct: 4.5, rank: 1 })], substitutionApproved: { note: 'x', askedPcs: 6, openPcs: 6 } }), S);
+  assert.ok(rival.reasons.some((r) => r.startsWith('Confusion: X-2')));
+});
+
 test('kept row -> Puja', () => {
   const d = decideStockAssign(req({ kept: 'Kept for OZ26826-003 (M1 / M2) – never used elsewhere' }), S);
   assert.equal(d.auto, false);
