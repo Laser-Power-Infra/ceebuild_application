@@ -406,6 +406,8 @@ export async function addRegisterEntry(key: RegisterKey, orderId: number, input:
     });
     return r;
   });
+  // Zinc issued -> lots (Puja 09-12-2026): a new OUT lot takes the galvaniser's advance zinc (re-map, never fails the save).
+  if (key === 'galv') await import('./galvLots').then((m) => m.remapZincForChallan(row.id, user.name)).catch(() => undefined);
   return { id: row.id, warning: key === 'dispatch' ? await dispatchWarning(orderId) : null };
 }
 
@@ -455,7 +457,8 @@ async function deleteGalv(tx: Tx, id: number) {
 
 /** Admin only (checked by the action). Delete and audit row (with a snapshot) in one transaction. */
 export async function deleteRegisterEntry(key: RegisterKey, id: number, user: AuthUser) {
-  return prisma.$transaction(async (tx) => {
+  const galvVendor = key === 'galv' ? ((await prisma.galvChallan.findUnique({ where: { id }, select: { vendorId: true } }).catch(() => null))?.vendorId ?? null) : null;
+  const out = await prisma.$transaction(async (tx) => {
     const row =
       key === 'galv' ? await deleteGalv(tx, id)
       : key === 'inspection' ? await tx.inspection.delete({ where: { id } }).catch(notFound)
@@ -470,4 +473,7 @@ export async function deleteRegisterEntry(key: RegisterKey, id: number, user: Au
     });
     return { id };
   });
+  // A deleted OUT lot gives its zinc back to the galvaniser's other lots (re-map).
+  if (galvVendor !== null) await import('./zincMap').then((m) => m.remapZincQuiet(galvVendor, user.name)).catch(() => undefined);
+  return out;
 }

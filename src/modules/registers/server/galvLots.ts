@@ -5,21 +5,43 @@ import type { AuthUser } from '@/lib/auth/server';
 import { UserError } from '@/lib/actionResult';
 import { partyKey } from '@/lib/legacy/masters';
 import {
-  contractZincPct,
   galvaniserBalances,
   linkProblems,
   lotFigures,
   proposeSplit,
   type GalvaniserBalance,
+  type GalvaniserZincMap,
   type LotFigures,
   type ZincRateRow,
 } from '@/lib/registers/galvLots';
+import { allocateZinc, autoRowsDiffer, type ZincRatio } from '@/lib/registers/zincMap';
 import { requireVendor } from '@/modules/vendor/server/master';
 import { assertGalvaniserAllowed } from '@/modules/vendor/server/galvOptions';
 import { d10, logEdit, numOf, obj, optNum, reqDate, reqNum, str, type Input } from './parse';
+import { lotRatios, remapZincQuiet, storedAllocations, zincMapTables } from './zincMap';
 
 // Galvanising lots (OUT challan = lot, IN challans linked with black / galv kg) and zinc issued by us,
 // per galvaniser (Puja / Satya 01-12-2026). Logic in src/lib/registers/galvLots.ts.
+// Zinc ratio per lot + zinc issues mapped to the lots (Puja 09-12-2026): src/lib/registers/zincMap.ts, ./zincMap.ts.
+// galvOverview is the one place the zinc figures are built (galvanising page, job-worker stock, zinc stock, bill check).
+
+/** One zinc issue on one lot (stored row id when the mapping is stored; MANUAL rows can be removed by Admin). */
+export interface ZincAllocView {
+  issueId: number;
+  lotId: number;
+  partyId: number;
+  kg: number;
+  basis: 'AUTO' | 'MANUAL';
+  allocId: number | null;
+  reason: string | null;
+}
+export interface LotZincView {
+  requiredKg: number | null;
+  mappedKg: number;
+  shortKg: number;
+  excessKg: number;
+  allocs: (ZincAllocView & { issueLabel: string })[];
+}
 
 export interface LotLinkView {
   id: number;
@@ -39,11 +61,12 @@ export interface LotView {
   date: string;
   partyId: number | null;
   party: string;
+  /** % stored on the lot (typed before 09-12-2026 or stamped from the contract at OUT). */
   lotZincPct: number | null;
-  /** LOT (typed on the lot) | MASTER (Costing Master GALV_ZINC_PCT) | null */
-  pctSource: 'LOT' | 'MASTER' | null;
-  pctNote: string | null;
+  /** Zinc ratio used (figures.contractZincPct = ratio.pct) and its source. */
+  ratio: ZincRatio;
   figures: LotFigures;
+  zinc: LotZincView;
   links: LotLinkView[];
 }
 export interface InChallanView {
@@ -73,6 +96,10 @@ export interface ZincIssueView {
   docNo: string | null;
   remarks: string | null;
   createdByName: string | null;
+  mappedKg: number;
+  /** Not on any lot yet = advance with the galvaniser. */
+  advanceKg: number;
+  allocs: (ZincAllocView & { lotLabel: string })[];
 }
 export interface GalvOverview {
   lots: LotView[];
@@ -80,6 +107,16 @@ export interface GalvOverview {
   balances: GalvaniserBalance[];
   zincIssues: ZincIssueView[];
   galvanisers: { id: number; name: string }[];
+  zincMap: {
+    /** zinc_issue_allocations exists (migration 20261215100000); false = figures computed, not stored. */
+    stored: boolean;
+    /** Every allocation of the mapping now (MANUAL from the table + AUTO by the rule). */
+    allocations: ZincAllocView[];
+    /** Galvanisers whose stored AUTO rows differ from the mapping now (re-map pending). */
+    staleParties: number[];
+    /** Lots whose galvaniser is not in the vendor master (zinc cannot be mapped). */
+    lotsWithoutParty: number;
+  };
 }
 
 async function zincRates(): Promise<ZincRateRow[]> {
@@ -104,33 +141,94 @@ export async function galvOverview(money: boolean): Promise<GalvOverview> {
   const partyOf = (c: { vendorId: number | null; jobWorker: string | null }) => (c.vendorId !== null ? names.get(c.vendorId) ?? c.jobWorker ?? '' : c.jobWorker ?? '');
   const byId = new Map(challans.map((c) => [c.id, c]));
 
-  const lots: LotView[] = challans
-    .filter((c) => c.direction === 'OUT')
-    .map((c) => {
-      const my = links.filter((l) => l.outChallanId === c.id);
-      const party = partyOf(c);
-      const typed = numOf(c.contractZincPct);
-      const master = typed === null ? contractZincPct(party, rates, d10(c.challanDate)!) : null;
-      const pct = typed ?? master?.pct ?? null;
-      const figures = lotFigures(numOf(c.blackWtKg) ?? 0, pct, my.map((l) => ({ outId: l.outChallanId, inId: l.inChallanId, blackKg: l.blackKg.toNumber(), galvKg: numOf(l.galvKg) })));
-      return {
-        id: c.id,
-        orderId: c.orderId,
-        poNumber: c.order.poNumber,
-        challanNo: c.challanNo,
-        date: d10(c.challanDate)!,
-        partyId: c.vendorId,
-        party,
-        lotZincPct: typed,
-        pctSource: typed !== null ? 'LOT' : master?.pct !== null && master?.pct !== undefined ? 'MASTER' : null,
-        pctNote: typed === null ? (master?.note ?? null) : null,
-        figures,
-        links: my.map((l) => {
-          const i = byId.get(l.inChallanId);
-          return { id: l.id, inId: l.inChallanId, inChallanNo: i?.challanNo ?? '?', inDate: d10(i?.challanDate) ?? '', blackKg: l.blackKg.toNumber(), galvKg: numOf(l.galvKg), pieces: l.pieces, remarks: l.remarks };
-        }),
-      } satisfies LotView;
-    });
+  // A lot without a vendor id (old entries) belongs to the master galvaniser of the same name, when there is one.
+  const idByKey = new Map<string, number>();
+  for (const [id, n] of names) if (partyKey(n) && !idByKey.has(partyKey(n))) idByKey.set(partyKey(n), id);
+  const outs = challans.filter((c) => c.direction === 'OUT');
+  const ratioLots = outs.map((c) => ({
+    id: c.id,
+    orderId: c.orderId,
+    date: d10(c.challanDate)!,
+    partyId: c.vendorId ?? idByKey.get(partyKey(c.jobWorker)) ?? null,
+    party: partyOf(c),
+    typedPct: numOf(c.contractZincPct),
+  }));
+  const [ratios, stored, tables] = await Promise.all([lotRatios(ratioLots, rates), storedAllocations(), zincMapTables()]);
+
+  const lotsBase = ratioLots.map((rl) => {
+    const c = byId.get(rl.id)!;
+    const my = links.filter((l) => l.outChallanId === c.id);
+    const ratio = ratios.get(c.id) ?? { pct: null, source: null, label: 'No zinc ratio', note: null };
+    const figures = lotFigures(numOf(c.blackWtKg) ?? 0, ratio.pct, my.map((l) => ({ outId: l.outChallanId, inId: l.inChallanId, blackKg: l.blackKg.toNumber(), galvKg: numOf(l.galvKg) })));
+    return {
+      id: c.id,
+      orderId: c.orderId,
+      poNumber: c.order.poNumber,
+      challanNo: c.challanNo,
+      date: rl.date,
+      partyId: rl.partyId,
+      party: rl.party,
+      lotZincPct: rl.typedPct,
+      ratio,
+      figures,
+      links: my.map((l) => {
+        const i = byId.get(l.inChallanId);
+        return { id: l.id, inId: l.inChallanId, inChallanNo: i?.challanNo ?? '?', inDate: d10(i?.challanDate) ?? '', blackKg: l.blackKg.toNumber(), galvKg: numOf(l.galvKg), pieces: l.pieces, remarks: l.remarks };
+      }),
+    };
+  });
+
+  // Zinc issues -> lots per galvaniser (MANUAL rows kept, the rest AUTO: named lot first, then oldest OUT first).
+  const partyIds = [...new Set([...issues.map((z) => z.partyId), ...lotsBase.map((l) => l.partyId).filter((p): p is number => p !== null)])];
+  const allocations: ZincAllocView[] = [];
+  const maps = new Map<number, GalvaniserZincMap>();
+  const lotZ = new Map<number, { requiredKg: number | null; mappedKg: number; shortKg: number; excessKg: number }>();
+  const issueZ = new Map<number, { mappedKg: number; advanceKg: number }>();
+  const staleParties: number[] = [];
+  for (const pid of partyIds) {
+    const pl = lotsBase.filter((l) => l.partyId === pid);
+    const pi = issues.filter((z) => z.partyId === pid);
+    const manual = stored.filter((a) => a.basis === 'MANUAL' && pi.some((z) => z.id === a.issueId));
+    const res = allocateZinc(
+      pi.map((z) => ({ id: z.id, date: d10(z.issueDate)!, kg: z.kg.toNumber(), lotId: z.outChallanId })),
+      pl.map((l) => ({ id: l.id, date: l.date, requiredKg: l.figures.zincRequiredKg })),
+      manual.map((a) => ({ issueId: a.issueId, lotId: a.lotId, kg: a.kg })),
+    );
+    maps.set(pid, { mappedKg: res.mappedKg, advanceKg: res.advanceKg, dueKg: res.dueKg });
+    for (const [id, v] of res.lots) lotZ.set(id, v);
+    for (const [id, v] of res.issues) issueZ.set(id, v);
+    const manualLeft = [...manual];
+    for (const a of res.allocations) {
+      let allocId: number | null = null;
+      let reason: string | null = null;
+      if (a.basis === 'MANUAL') {
+        const k = manualLeft.findIndex((m) => m.issueId === a.issueId && m.lotId === a.lotId);
+        if (k >= 0) {
+          allocId = manualLeft[k].id;
+          reason = manualLeft[k].reason;
+          manualLeft.splice(k, 1);
+        }
+      } else allocId = stored.find((s) => s.basis === 'AUTO' && s.issueId === a.issueId && s.lotId === a.lotId)?.id ?? null;
+      allocations.push({ ...a, partyId: pid, allocId, reason });
+    }
+    const storedAuto = stored.filter((s) => s.basis === 'AUTO' && (s.partyId === pid || pi.some((z) => z.id === s.issueId)));
+    if (tables.alloc && autoRowsDiffer(storedAuto, res.allocations)) staleParties.push(pid);
+  }
+  const lotLabel = new Map(lotsBase.map((l) => [l.id, `${l.challanNo} (${l.date}, PO ${l.poNumber})`]));
+  const issueLabel = new Map(issues.map((z) => [z.id, `${z.docNo ?? z.lotRef ?? `#${z.id}`} (${d10(z.issueDate)})`]));
+  const lots: LotView[] = lotsBase.map((l) => {
+    const z = lotZ.get(l.id);
+    return {
+      ...l,
+      zinc: {
+        requiredKg: l.figures.zincRequiredKg,
+        mappedKg: z?.mappedKg ?? 0,
+        shortKg: z?.shortKg ?? l.figures.zincRequiredKg ?? 0,
+        excessKg: z?.excessKg ?? 0,
+        allocs: allocations.filter((a) => a.lotId === l.id).map((a) => ({ ...a, issueLabel: issueLabel.get(a.issueId) ?? `#${a.issueId}` })),
+      },
+    } satisfies LotView;
+  });
 
   const ins: InChallanView[] = challans
     .filter((c) => c.direction === 'IN')
@@ -152,11 +250,11 @@ export async function galvOverview(money: boolean): Promise<GalvOverview> {
       };
     });
 
-  const lotLabel = new Map(lots.map((l) => [l.id, `${l.challanNo} (${l.date}, PO ${l.poNumber})`]));
   const balances = galvaniserBalances(
     lots.map((l) => ({ partyId: l.partyId, party: l.party, figures: l.figures })),
     issues.map((z) => ({ partyId: z.partyId, kg: z.kg.toNumber(), rate: numOf(z.rate) })),
     names,
+    maps,
   ).map((b) => (money ? b : { ...b, zincIssuedRs: null }));
   return {
     lots: lots.reverse(),
@@ -175,8 +273,12 @@ export async function galvOverview(money: boolean): Promise<GalvOverview> {
       docNo: z.docNo,
       remarks: z.remarks,
       createdByName: z.createdByName,
+      mappedKg: issueZ.get(z.id)?.mappedKg ?? 0,
+      advanceKg: issueZ.get(z.id)?.advanceKg ?? 0,
+      allocs: allocations.filter((a) => a.issueId === z.id).map((a) => ({ ...a, lotLabel: lotLabel.get(a.lotId) ?? `#${a.lotId}` })),
     })),
     galvanisers: parties,
+    zincMap: { stored: tables.alloc, allocations, staleParties, lotsWithoutParty: lotsBase.filter((l) => l.partyId === null).length },
   };
 }
 
@@ -244,17 +346,7 @@ export async function deleteLotLink(id: number, user: AuthUser) {
   });
 }
 
-/** Contract zinc % typed on a lot (blank = Costing Master GALV_ZINC_PCT of the galvaniser). */
-export async function setLotZincPct(outId: number, raw: unknown, user: AuthUser) {
-  const pct = optNum(raw, 'Contract zinc %', { max: 30 });
-  return prisma.$transaction(async (tx) => {
-    const c = await tx.galvChallan.findUnique({ where: { id: outId }, select: { direction: true, contractZincPct: true } });
-    if (!c || c.direction !== 'OUT') throw new UserError('Lot (OUT challan) not found.');
-    await tx.galvChallan.update({ where: { id: outId }, data: { contractZincPct: pct } });
-    await logEdit(tx, user, 'galv_challans', outId, 'contract_zinc_pct', numOf(c.contractZincPct), pct);
-    return { id: outId };
-  });
-}
+// The lot's zinc ratio is decided by Admin with a reason (09-12-2026): setLotZincRatio in ./zincMap.ts.
 
 /** Zinc issued by us to a galvaniser (kg; rate Rs/kg optional; against a lot or a reference). */
 export async function addZincIssue(raw: unknown, user: AuthUser) {
@@ -264,7 +356,7 @@ export async function addZincIssue(raw: unknown, user: AuthUser) {
   if (kg === 0) throw new UserError('Zinc kg cannot be 0 (use a negative kg for zinc returned).');
   const rate = optNum(i.rate, 'Zinc rate (Rs/kg)', { max: 10000 });
   const outChallanId = i.outChallanId === null || i.outChallanId === undefined || i.outChallanId === '' ? null : Number(i.outChallanId);
-  return prisma.$transaction(async (tx) => {
+  const saved = await prisma.$transaction(async (tx) => {
     const vendor = await requireVendor(tx, i.partyId, ['GALVANISER', 'JOB_WORKER'], 'Galvaniser');
     // Fix 20: zinc goes only to a galvaniser with a GI master contract (Admin: any). Returns (negative kg) always allowed.
     if (kg > 0) await assertGalvaniserAllowed(vendor.id, user.role, issueDate.toISOString().slice(0, 10), tx);
@@ -282,17 +374,29 @@ export async function addZincIssue(raw: unknown, user: AuthUser) {
       data: { issueDate, partyId: vendor.id, kg, rate, outChallanId, lotRef: str(i.lotRef, 100), docNo: str(i.docNo, 100), remarks: str(i.remarks, 300), createdByName: user.name },
     });
     await logEdit(tx, user, 'zinc_issues', row.id, 'CREATED', null, { date: d10(issueDate), party: vendor.id, kg, rate, outChallanId });
-    return { id: row.id };
+    return { id: row.id, partyId: vendor.id };
   });
+  // Zinc issued -> lots (09-12-2026): the galvaniser's mapping is rebuilt after every issue.
+  await remapZincQuiet(saved.partyId, user.name);
+  return { id: saved.id };
 }
 
 export async function deleteZincIssue(id: number, user: AuthUser) {
-  return prisma.$transaction(async (tx) => {
+  const partyId = await prisma.$transaction(async (tx) => {
     const row = await tx.zincIssue.findUnique({ where: { id } });
     if (!row) throw new UserError('Zinc issue not found.');
+    // Its allocations go with it (FK cascade); the galvaniser's mapping is rebuilt below.
     await tx.zincIssue.delete({ where: { id } });
     await logEdit(tx, user, 'zinc_issues', id, 'DELETED', { date: d10(row.issueDate), party: row.partyId, kg: row.kg.toNumber(), rate: numOf(row.rate) }, null);
-    return { id };
+    return row.partyId;
   });
+  await remapZincQuiet(partyId, user.name);
+  return { id };
+}
+
+/** After an OUT lot / zinc issue saved elsewhere (register entry, challan details, legacy import): re-map its galvaniser. */
+export async function remapZincForChallan(challanId: number, byName: string) {
+  const c = await prisma.galvChallan.findUnique({ where: { id: challanId }, select: { vendorId: true } }).catch(() => null);
+  await remapZincQuiet(c?.vendorId ?? null, byName);
 }
 

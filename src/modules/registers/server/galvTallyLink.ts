@@ -93,6 +93,8 @@ export async function linkLotChallan(lotId: number, c: { key: string | null; no:
     await tx.$executeRaw(sql`UPDATE galv_out_lots SET status = ${how.status}, tally_key = ${c.key}, tally_challan_no = ${no}, tally_challan_date = ${new Date(`${c.date}T00:00:00Z`)}, tally_kg = ${c.kg}, link_source = ${how.source}, link_reason = ${how.reason}, linked_by = ${user.name}, linked_at = now() WHERE id = ${lotId}`);
     await tx.editLog.create({ data: { tableName: 'galv_out_lots', recordId: lotId, fieldName: 'challan', oldValue: `TP-G${lotId} (challan pending – from Tally)`, newValue: `${no} dt ${c.date}${c.kg !== null ? `, Tally ${c.kg} kg (kanta ${lot.slipNetKg ?? '–'} kg, RM trail ${lot.rmTrailKg ?? '–'} kg)` : ''} · ${how.source}${how.reason ? ` · ${how.reason}` : ''}`, ...auditUser(user) } });
   });
+  // Zinc issued -> lots (09-12-2026): black kg / OUT date of the lot changed – the galvaniser's zinc mapping follows.
+  if (chs.length) await import('./galvLots').then((m) => m.remapZincForChallan(chs[0].id, user.name)).catch(() => undefined);
   if (lot.packingListIds.length) {
     const mv = lot.moveKey ? await movementView(lot.moveKey) : null;
     await prisma.packingList.updateMany({ where: { id: { in: lot.packingListIds } }, data: { remarks: packingRemarks({ galvaniser: lot.galvaniser, vehicle: lot.vehicleNo, date: lot.date, net: mv?.net ?? null, challanNo: no }) } }).catch(() => null);
