@@ -221,6 +221,28 @@ export function sharesOverLots(lots: { lotId: number; nos: number }[], shares: {
   return out;
 }
 
+/**
+ * The supplier's revision (bars per length) split over the orders by their open need (kg) – largest remainder per
+ * length, so every length keeps its total; no need anywhere = all on the first order. Lengths with 0 bars are left out.
+ */
+export function splitRevisionByNeed(revised: Record<string, number>, needs: { orderId: number; kg: number }[]): { orderId: number; lengthMm: number; bars: number }[] {
+  const out: { orderId: number; lengthMm: number; bars: number }[] = [];
+  if (!needs.length) return out;
+  const total = needs.reduce((a, n) => a + Math.max(0, n.kg), 0);
+  const share = needs.map((n) => (total > 0 ? Math.max(0, n.kg) / total : n === needs[0] ? 1 : 0));
+  for (const [k, v] of Object.entries(revised)) {
+    const bars = Math.max(0, Math.round(Number(v) || 0));
+    if (!bars) continue;
+    const raw = share.map((s) => s * bars);
+    const got = raw.map(Math.floor);
+    let left = bars - got.reduce((a, b) => a + b, 0);
+    const order = raw.map((r, i) => ({ i, f: r - Math.floor(r) })).sort((a, b) => b.f - a.f || a.i - b.i);
+    for (const o of order) { if (left <= 0) break; got[o.i]++; left--; }
+    needs.forEach((n, i) => { if (got[i] > 0) out.push({ orderId: n.orderId, lengthMm: Number(k), bars: got[i] }); });
+  }
+  return out;
+}
+
 /** Status kept on lots / GRN booked before the count (Puja 09-12-2026). */
 export const PROVISIONAL_STATUS = 'COUNT TO CONFIRM – provisional on invoice weight (Puja 09-12-2026)';
 
