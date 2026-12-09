@@ -11,6 +11,7 @@ import { createApprovalRequest } from '@/modules/approvalRequests/server';
 import { nablOpenLots } from '@/modules/qa/server/service';
 import { getPlanSettings } from '@/modules/settings/server';
 import { getSatyaSettings } from './settings';
+import { cutPieceUse } from '@/lib/factory/readyParts';
 import type { OpenStockData } from '../types';
 
 // Open stock for immediate start (spec 7D, Puja 02-12-2026). The match is computed live on every view
@@ -46,8 +47,10 @@ async function loadSources(): Promise<(StockSource & { label: string })[]> {
   }
   for (const c of cut) {
     const nos = c.pcs - (heldBy.get(`C|${c.id}`) ?? 0);
-    if (nos <= 0) continue;
-    out.push({ kind: 'CUT_PIECE', id: c.id, sectionKey: c.sectionKey, grade: c.grade, lengthMm: c.lengthMm, nos, partCode: c.partCode, heatNo: c.heatNo, nablOpen: c.nablOpen, verificationPending: c.physicalVerificationPending, label: `Cut piece #${c.id} ${c.sectionLabel ?? c.sectionKey} ${c.lengthMm} mm${c.partCode ? ` ${c.partCode}` : ''}` });
+    // Finished parts ([FINISHED]) only for the same mark, [ON HOLD] rows never (Puja 09-12-2026, readyParts.ts).
+    const use = cutPieceUse(c.note);
+    if (nos <= 0 || use === 'HOLD') continue;
+    out.push({ kind: 'CUT_PIECE', id: c.id, sectionKey: c.sectionKey, grade: c.grade, lengthMm: c.lengthMm, nos, partCode: c.partCode, heatNo: c.heatNo, nablOpen: c.nablOpen, verificationPending: c.physicalVerificationPending, markNo: c.markNo, use, label: `${use === 'SAME_MARK' ? 'Finished part' : 'Cut piece'} #${c.id} ${c.sectionLabel ?? c.sectionKey} ${c.lengthMm} mm${c.markNo ? ` ${c.markNo}` : ''}${c.partCode ? ` ${c.partCode}` : ''}` });
   }
   return out;
 }
@@ -67,7 +70,9 @@ async function loadNeeds(): Promise<UncoveredNeed[]> {
     prisma.$queryRaw<{ orderId: number; mark: string; pcs: number }[]>(sql`
       SELECT order_id AS "orderId", upper(btrim(mark_no)) AS mark, coalesce(sum(pieces), 0)::int AS pcs FROM production_entries
       WHERE operation IN ('CROPPING', 'SHEARING') AND order_id IN (${Prisma.join(ids)}) GROUP BY 1, 2`),
-    prisma.stockAllocation.groupBy({ by: ['orderId', 'bomPieceId'], where: { status: { in: TAKEN }, orderId: { in: ids } }, _sum: { pcs: true } }),
+    // An approved cut-piece / finished-part allocation is already a "from stock" cutting entry, so openDemand has taken
+    // it off – counted once (Puja 09-12-2026, finished parts of planning 65).
+    prisma.stockAllocation.groupBy({ by: ['orderId', 'bomPieceId'], where: { status: { in: TAKEN }, orderId: { in: ids }, NOT: { status: 'APPROVED', sourceKind: 'CUT_PIECE' } }, _sum: { pcs: true } }),
     prisma.sectionMaster.findMany({ where: { sectionKey: { in: [...new Set(lines.map((l) => l.sectionKey))] } }, select: { sectionKey: true, grade: true } }),
   ]);
   // Reserved bars still to be cut, per order + mark (planned on reserved bars - already cut).
@@ -188,10 +193,11 @@ export async function applyAllocation(orderId: number, p: Record<string, unknown
           await tx.cutPieceStock.update({ where: { id: c.id }, data: { pcs: left, active: left > 0, updatedAt: new Date() } });
           await tx.editLog.create({ data: { tableName: 'cut_piece_stock', recordId: c.id, fieldName: 'pcs', oldValue: String(c.pcs), newValue: `${left} (${a.pcs} allocated to order ${orderId} mark ${a.markNo}, allocation #${a.id})`, ...auditUser(admin) } });
           const m = await cuttingMachine(tx, a.sectionKey);
+          const finished = cutPieceUse(c.note) === 'SAME_MARK';
           if (m) {
-            const pe = await tx.productionEntry.create({ data: { orderId, entryDate: new Date(new Date().toISOString().slice(0, 10) + 'T00:00:00Z'), machineId: m.id, operation: m.operation, markNo: up(a.markNo), pieces: a.pcs, remarks: `From stock (cut piece #${c.id}, allocation #${a.id}) – no cutting done; physical verification pending`, createdById: admin.id, createdByName: admin.name, sectionKey: a.sectionKey, lengthMm: a.cutLengthMm } });
+            const pe = await tx.productionEntry.create({ data: { orderId, entryDate: new Date(new Date().toISOString().slice(0, 10) + 'T00:00:00Z'), machineId: m.id, operation: m.operation, markNo: up(a.markNo), pieces: a.pcs, remarks: `From stock (${finished ? 'finished part' : 'cut piece'} #${c.id}, allocation #${a.id}) – no cutting done; physical verification pending`, createdById: admin.id, createdByName: admin.name, sectionKey: a.sectionKey, lengthMm: a.cutLengthMm } });
             await tx.editLog.create({ data: { tableName: 'production_entries', recordId: pe.id, fieldName: 'FROM_STOCK', oldValue: null, newValue: `allocation #${a.id}`, ...auditUser(admin) } });
-          }
+          } else skipped.push(`#${a.id} ${a.markNo}: no active cutting machine in the machine master – pieces reserved and netted off the RM indent, but not yet counted as cut in the daily plan`);
         } else {
           const s = await tx.rmStoreStock.findUnique({ where: { id: a.sourceId } });
           if (!s || !s.active || s.qty < a.bars || s.reservedIndentNo || s.notToCut) {
