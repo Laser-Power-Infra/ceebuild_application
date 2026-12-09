@@ -110,7 +110,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
 
       <Card title="Bar card → orders split (check)" id="bar-split">
         <p className="mb-2 text-xs text-slate-600">
-          Every cutting save on a bar card: bars, input kg and pieces kg of its order · mark rows must add up to the card. {chk ? `${chk.summary.saves ?? 0} save(s) checked – OK ${chk.summary.OK ?? 0}, mismatch ${chk.summary.MISMATCH ?? 0}, not booked ${chk.summary['NOT BOOKED'] ?? 0}, over card ${chk.summary['OVER CARD'] ?? 0}.` : 'Check could not run.'} Full report: Admin › Maintenance › BAR_SPLIT_CHECK_0912.
+          Every cutting save on a bar card: bars, input kg and pieces kg of its order · mark rows must add up to the card. {chk ? `${chk.summary.saves ?? 0} save(s) checked – OK ${chk.summary.OK ?? 0}, mismatch ${chk.summary.MISMATCH ?? 0}, not booked ${chk.summary['NOT BOOKED'] ?? 0}, over card ${chk.summary['OVER CARD'] ?? 0}.` : 'Check could not run.'} Full report: Admin › Maintenance › BAR_SPLIT_CHECK_0912; entries saved before the auto-scrap: SCRAP_REBOOK_0912.
         </p>
         {bad.length > 0 && (
           <TemplateTable

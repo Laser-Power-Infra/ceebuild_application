@@ -18,6 +18,7 @@ import { runOz26826Split } from './jobOz26826Split';
 import { runPartDrawingsMarks } from './jobPartDrawingsMarks';
 import { runNotMapped } from './jobNotMapped';
 import { runBarSplitCheck } from './jobBarSplitCheck';
+import { runScrapRebook } from './jobScrapRebook';
 import { runSectionMachineHistory } from './jobSectionMachineHistory';
 import { runLot1Priority } from './jobLot1Priority';
 import { runPcSetItems } from './jobPcSetItems';
@@ -56,6 +57,7 @@ export const JOBS = {
   OZ26826_M1M2_DRAWINGS: { label: 'Part drawings for OZ26826-003 M1 / M2 (mesh clamp strips, Flat 75x6 × 1450, short supply) – own part drawing per mark although the assembly-level sheet CB/CEE-000538/PD lists them; holes not captured = standard IS end holes, FOR APPROVAL (Puja 09-12-2026)', files: [] as string[], run: runPartDrawingsMarks, tag: 'm1m2-drawings' },
   NOT_MAPPED_0912: { label: 'Drawings not mapped (backlog 1.6): every not-mapped mark by order and reason – approved sheet known (apply = generate the part drawing), sheet not on file (upload / chase), no drawing no. on the BOM line (tag manually); dry run = the list only', files: [] as string[], run: runNotMapped, tag: 'not-mapped' },
   BAR_SPLIT_CHECK_0912: { label: 'Bar card → orders split (backlog 3.4(d)) – REPORT ONLY (Dry run): every cutting save on a bar card – bars, input kg and pieces kg of the order · mark scrap rows must add up to the card; MISMATCH / NOT BOOKED / OVER CARD flagged. Apply is refused.', files: [] as string[], run: runBarSplitCheck, tag: 'bar-split-check' },
+  SCRAP_REBOOK_0912: { label: 'Scrap for older stage entries (Puja 09-12-2026): every entry saved before the auto-scrap went live without a scrap row gets its row through the live entry path – cutting split per bar card save over order · marks, holing / notching from the drawing features (size missing never guessed), rejected pcs only if recorded; an entry already in a manual / "Book scrap from older cuts" row is reported and skipped (never two rows); dry run = report per entry + totals by stage / order, apply = rows (edit_logs), Undo deletes them; then BAR_SPLIT_CHECK_0912 shows them OK', files: [] as string[], run: runScrapRebook, tag: 'scrap-rebook', backup: ['scrap_entries'] },
   SECTION_MACHINE_FROM_ENTRIES: { label: 'Section → machine from the work done (Puja 09-12-2026): for each section + machine type, the machine on which most pieces were entered (tie = latest); fills only sections without a mapping, never changes one set by hand; dry run = proposal, apply = mapping (edit_logs)', files: [] as string[], run: runSectionMachineHistory, tag: 'section-machine-history' },
   LOT1_PRIORITY_PO112: { label: 'Lanarsy PO 112 – Lot 1: inspection call recorded (sent by hand 08-12-2026, no mail / reminders) + its marks = Priority 1, all stages (Puja 09-12-2026): the 58 lines of the inspection call letter of 08-12-2026 (drawing no. + mark + length) matched to the BOM marks; dry run = match list, apply = P1 (edit_logs); unmatched lines listed, never guessed', files: [] as string[], run: runLot1Priority, tag: 'lot1-priority' },
   PC_SET_ITEMS_0912: { label: 'Approved Drawing Library – per-piece sale items (Puja 09-12-2026): remark on CCPL/ES/01, CB/2025/COIL-ER-24, CCPL/EP/01 (+ letter 375 PDF awaited) and CB/2025/GI-PIP-ER-40x3M-24, and flag them PC / set item (set / nos – never bars / kg); existing remarks kept; needs migration 20261214160000', files: [] as string[], run: runPcSetItems, tag: 'pc-set-items' },
@@ -348,6 +350,11 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
       if (r.job === 'LOT_ALLOC_0612' && (await c.query("SELECT to_regclass('rm_lot_allocations') AS t")).rows[0]?.t) {
         const la = await c.query('DELETE FROM rm_lot_allocations WHERE created_by_name = $1', [r.run_user]);
         done.push(`${la.rowCount} lot allocation rows deleted`);
+      }
+      // Scrap re-booked for older entries (SCRAP_REBOOK_0912): the run's STAGE_AUTO rows go (the entries show NOT BOOKED again).
+      if (r.job === 'SCRAP_REBOOK_0912') {
+        const sr = await c.query("DELETE FROM scrap_entries WHERE source = 'STAGE_AUTO' AND created_by_name = $1", [r.run_user]);
+        done.push(`${sr.rowCount} re-booked scrap rows deleted`);
       }
       const pe = await c.query('DELETE FROM production_entries WHERE created_by_name = $1', [r.run_user]);
       done.push(`${pe.rowCount} production entries deleted`);
