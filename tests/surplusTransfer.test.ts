@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nestOnBars, pickRows, serveSurplus, splitHeld, surplusBars, type HeldRow } from '../src/lib/rm/surplusTransfer';
+import { markMatch, nestOnBars, pickRows, serveSurplus, splitHeld, surplusBars, type HeldRow } from '../src/lib/rm/surplusTransfer';
 import type { OpenLine } from '../src/lib/planning/dailyPlan';
 
 const S = { kerfMm: 3, endAllowanceMm: 10 };
@@ -19,6 +19,14 @@ test('held bars split by source with their store rows', () => {
     { source: 'Kept for IND-2-4', bars: 154, rows: [5, 6] },
     { source: 'Assigned – approval #14', bars: 17, rows: [9] },
   ]);
+});
+
+test('marks match loosely (case, spaces, hyphens; drawing/mark), never a longer number', () => {
+  assert.equal(markMatch('FH 1', 'FH-1'), true);
+  assert.equal(markMatch('fh1', 'FH-1'), true);
+  assert.equal(markMatch('CB/KESCO/FLP-2', 'FLP-2'), true);
+  assert.equal(markMatch('FH-10', 'FH-1'), false);
+  assert.equal(markMatch('A1-KIT2', 'A1-KIT'), false);
 });
 
 test('surplus never negative', () => {
