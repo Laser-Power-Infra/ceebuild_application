@@ -37,6 +37,7 @@ import { LCC_PLATES_LABEL, runLccPlatesStock, undoLccPlatesStock } from './jobLc
 import { AIL1340_INPUT_HELP, AIL1340_LABEL, runAil1340 } from './jobAil1340';
 import { ORDER9_M1M2_LABEL, runOrder9M1M2 } from './jobOrder9M1M2';
 import { BOM_TASKS_LABEL, runBomValidateTasks } from './jobBomValidateTasks';
+import { MAIL_JOBCARDS_33_INPUT_HELP, MAIL_JOBCARDS_33_LABEL, runMailJobCards33 } from './jobMailJobCards33';
 import { parseJobInput } from '@/lib/maintenance/jobInput';
 
 /** Format of ORDER9_M1M2_0912's box (key=value). */
@@ -84,6 +85,7 @@ export const JOBS = {
   AANCHAL_1340_0912: { label: AIL1340_LABEL, files: [] as string[], input: AIL1340_INPUT_HELP, run: runAil1340, tag: 'aanchal-1340', backup: ['rm_receipt_lots', 'rm_receipts', 'rm_indent_lines', 'rm_lot_allocations'] },
   BOM_VALIDATE_TASKS_0912: { label: BOM_TASKS_LABEL, files: [] as string[], run: runBomValidateTasks, tag: 'bom-validate-tasks', backup: ['admin_tasks', 'approval_requests', 'rm_store_stock'] },
   ORDER9_M1M2_0912: { label: ORDER9_M1M2_LABEL, files: [] as string[], run: runOrder9M1M2, tag: 'order9-m1m2', input: ORDER9_M1M2_INPUT_HELP, backup: ['bom_pieces', 'rm_store_stock', 'production_job_lines', 'daily_plan', 'daily_plan_line', 'production_card', 'production_card_line', 'card_operation', 'production_entry', 'scrap_entries', 'qa_fab_lot_releases'] },
+  MAIL_JOBCARDS_33SETS_0912: { label: MAIL_JOBCARDS_33_LABEL, files: [] as string[], run: runMailJobCards33, tag: 'mail-jobcards-33sets', input: MAIL_JOBCARDS_33_INPUT_HELP },
 } as const;
 export type JobKey = keyof typeof JOBS;
 export const JOB_KEYS = Object.keys(JOBS) as JobKey[];
