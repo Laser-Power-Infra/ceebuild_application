@@ -50,6 +50,9 @@ export function cutSettingsOf(s: PlanSettingsValues): CutSettings {
     customMinBars: s.customMinBars,
     // Rev 2 §10 (Puja's Rev 3 indent): custom bar per piece length; 0 keeps the per-mark rule.
     customMinMetres: s.customMinMetres > 0 ? s.customMinMetres : undefined,
+    // Puja 09-12-2026: pieces per bar on ordered length + the plus supply allowance; store bars only at >= min yield.
+    nestPlusMm: s.nestPlusMm,
+    stockMinYieldPct: s.stockMinYieldPct,
   };
 }
 

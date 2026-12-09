@@ -20,6 +20,8 @@ const CUTTING: Field[] = [
   { key: 'endAllowanceMm', label: 'Own cutting margin per bar', unit: 'mm', help: 'Trim per bar added to k × piece length. Puja 30-11: none (0) – the supplier gives +20 to +30 mm.' },
   { key: 'kerfMm', label: 'Kerf per cut', unit: 'mm', help: 'Saw kerf per cut (Puja 30-11: 3 mm).' },
   { key: 'tolPlusMm', label: 'Supply tolerance', unit: '+mm', help: 'Supply tolerance is +0 / +this. No negative tolerance: shorter bars are short.' },
+  { key: 'nestPlusMm', label: 'Bar plus allowance used for nesting', unit: '+mm', help: 'Puja 09-12-2026: pieces per bar (standard and custom) are decided on the ordered length + this (the supplier gives +20 to +30 mm): 2 × 3000 + 3 kerf fits a 6000 bar. A custom bar is never ordered above the max length. 0 = ordered length exactly.' },
+  { key: 'stockMinYieldPct', label: 'Store stock used from yield', unit: '%', help: 'Puja 09-12-2026: a store / offcut bar is used on an indent only when the pieces placed on it use at least this much of its length; below it the bar stays free and the pieces go to new bars. 0 = any yield.' },
   { key: 'bufferPct', label: 'Buffer', unit: '%', help: 'Extra bars per indent line, rounded up. Plant to confirm.', placeholder: true, step: '0.01' },
   { key: 'customMinBars', label: 'Custom length from', unit: 'bars', help: 'A mark gets its own exact-multiple length only if it fills at least this many bars.', placeholder: true },
   { key: 'customMinMetres', label: 'Custom length (Rev 2 rule) from', unit: 'm', help: 'Rev 2 rule: all marks of one piece length together get a custom bar when they need at least this many metres and 2+ pieces fit (Puja: 300). 0 = per-mark rule above.' },

@@ -1,8 +1,13 @@
 // RM indent + cutting plan (A15 steps 2 and 3). Pure functions: no I/O, all lengths in whole mm.
 //
 // Rules (from the tracker, SBPDCL 100 MT order):
-//  - Standard bar = stdBarMm (6000). Supply tolerance is +0 / +tolPlusMm only: never negative, so
-//    plans are made on the ORDERED length exactly; the extra up to +tol is never counted on.
+//  - Standard bar = stdBarMm (6000). Supply tolerance is plus only, never negative. Puja 09-12-2026:
+//    pieces per bar (standard and custom) are decided on the ordered length + nestPlusMm, the plus
+//    allowance the supplier always gives (plan_settings.nest_supply_plus_mm, 20; 0 = ordered length
+//    exactly). 2 x 3000 + 3 kerf = 6003 fits a 6000 bar (6020 guaranteed). A custom bar is ordered at
+//    most at the max bar; its pieces may need up to nestPlusMm more than that.
+//  - Store stock / offcuts (Puja 09-12-2026): a store bar is used only when the pieces placed on it
+//    use at least stockMinYieldPct of its length (60); else it stays free, the pieces go to new bars.
 //  - MIXED: a high-volume mark gets its own custom bar = k x piece (+ kerf between cuts) + end
 //    allowance, k as large as the section's max bar allows (ISMC 100x50: 6600 = 3 x 2200).
 //    The rest of the pieces are nested on standard bars, first-fit decreasing.
@@ -34,6 +39,17 @@ export interface CutSettings {
    * 0 / unset = the per-mark rule with customMinBars.
    */
   customMinMetres?: number;
+  /**
+   * Puja 09-12-2026: plus supply allowance counted on when fitting pieces on a NEW bar (standard or
+   * custom): usable = ordered length − end allowance + this. Never applied to store bars (measured).
+   * 0 / unset = the ordered length exactly (old plans).
+   */
+  nestPlusMm?: number;
+  /**
+   * Puja 09-12-2026: a store stock / offcut bar is used only when the pieces placed on it use at
+   * least this % of its length; lower = not taken (stays free stock). 0 / unset = any yield.
+   */
+  stockMinYieldPct?: number;
 }
 
 /**
@@ -137,6 +153,8 @@ export interface IndentPlan {
   warnings: string[];
   /** Store material deducted (absent on plans made without stock). */
   stock?: StockUse[];
+  /** New bars whose pieces need more than the ordered length (rely on the + supply allowance). Absent = none. */
+  plusRelied?: { allowanceMm: number; bars: number };
 }
 
 export interface PlanComparison {
@@ -152,14 +170,29 @@ const r1 = (n: number) => Math.round(n * 10) / 10;
 const kg = (lengthMm: number, kgPerM: number) => (lengthMm / 1000) * kgPerM;
 
 function assertSettings(s: CutSettings) {
-  const ints: Exclude<keyof CutSettings, 'customMinMetres'>[] = ['stdBarMm', 'maxCustomMm', 'endAllowanceMm', 'kerfMm', 'tolPlusMm', 'minOffcutMm', 'customMinBars'];
+  const ints: Exclude<keyof CutSettings, 'customMinMetres' | 'nestPlusMm' | 'stockMinYieldPct'>[] =['stdBarMm', 'maxCustomMm', 'endAllowanceMm', 'kerfMm', 'tolPlusMm', 'minOffcutMm', 'customMinBars'];
   for (const k of ints) {
     if (!Number.isInteger(s[k]) || s[k] < 0) throw new Error(`Setting ${k} must be a whole number >= 0`);
   }
   if (s.stdBarMm <= s.endAllowanceMm) throw new Error('Standard bar must be longer than the end allowance');
   if (!(s.bufferPct >= 0)) throw new Error('Buffer % must be >= 0');
   if (s.customMinMetres !== undefined && !(s.customMinMetres >= 0)) throw new Error('Custom length min metres must be >= 0');
+  if (s.nestPlusMm !== undefined && !(Number.isInteger(s.nestPlusMm) && s.nestPlusMm >= 0)) throw new Error('Setting nestPlusMm must be a whole number >= 0');
+  if (s.stockMinYieldPct !== undefined && !(s.stockMinYieldPct >= 0 && s.stockMinYieldPct <= 100)) throw new Error('Stock minimum yield % must be from 0 to 100');
 }
+
+/**
+ * Ordered length of a custom bar whose pieces need `needMm` (k pieces + kerf + end allowance):
+ * the need itself up to the max bar; above it (by at most the plus allowance) the max bar, the
+ * pieces relying on the + supply allowance. null = does not fit even with the allowance.
+ */
+export function customOrderLength(needMm: number, maxBarMm: number, plusMm: number): number | null {
+  if (needMm <= maxBarMm) return needMm;
+  return needMm - maxBarMm <= plusMm ? maxBarMm : null;
+}
+
+/** % of a bar's length the pieces on it use (store bar yield). */
+export const barYieldPct = (barLengthMm: number, pieceLengthsMm: number[]) => (barLengthMm > 0 ? (pieceLengthsMm.reduce((a, b) => a + b, 0) / barLengthMm) * 100 : 0);
 
 /** Same mark + section + length appearing on several rows -> one entry with the summed qty. */
 export function mergePieces(pieces: PlanPiece[]): PlanPiece[] {
@@ -193,7 +226,10 @@ const consumed = (lengths: number[], kerf: number) => (lengths.length ? lengths.
 
 interface OpenBar {
   barLengthMm: number;
+  /** Length the cuts may take: ordered − end allowance (+ the plus supply allowance on new bars). */
   usable: number;
+  /** Ordered − end allowance (the offcut is counted on this; usable − nominal = plus allowance). */
+  nominal?: number;
   cuts: Cut[];
   used: number; // consumed() of cuts
   /** Store bar / offcut (already in hand). */
@@ -217,8 +253,11 @@ export function ffd(
   kerfMm: number,
   /** Store bars (lengths) opened before any new bar, so they are filled first. */
   stockBarsMm: number[] = [],
+  /** Plus supply allowance counted on new bars (never on store bars, which are measured). */
+  plusMm = 0,
 ): OpenBar[] {
-  const usable = barLengthMm - endAllowanceMm;
+  const nominal = barLengthMm - endAllowanceMm;
+  const usable = nominal + plusMm;
   const sorted = [...pieces].filter((p) => p.qty > 0).sort((a, b) => b.lengthMm - a.lengthMm || a.markNo.localeCompare(b.markNo));
   const bars: OpenBar[] = stockBarsMm.map((len) => ({ barLengthMm: len, usable: len - endAllowanceMm, cuts: [], used: 0, stock: true }));
   for (const p of sorted) {
@@ -233,7 +272,7 @@ export function ffd(
     }
     const per = piecesPerBar(usable, p.lengthMm, kerfMm);
     while (left > 0) {
-      const bar: OpenBar = { barLengthMm, usable, cuts: [], used: 0 };
+      const bar: OpenBar = { barLengthMm, usable, nominal, cuts: [], used: 0 };
       for (let i = 0; i < per && left > 0; i++, left--) place(bar, { markNo: p.markNo, lengthMm: p.lengthMm }, kerfMm);
       bars.push(bar);
     }
@@ -249,7 +288,7 @@ function toPatterns(bars: OpenBar[], sectionKey: string, sectionLabel: string, l
     const key = `${b.barLengthMm}|${cuts.map((c) => `${c.markNo}:${c.lengthMm}`).join(',')}`;
     const cur = map.get(key);
     if (cur) cur.count++;
-    else map.set(key, { sectionKey, sectionLabel, barLengthMm: b.barLengthMm, lineType, cuts, count: 1, offcutMm: b.usable - b.used });
+    else map.set(key, { sectionKey, sectionLabel, barLengthMm: b.barLengthMm, lineType, cuts, count: 1, offcutMm: Math.max(0, (b.nominal ?? b.usable) - b.used) });
   }
   return [...map.values()];
 }
@@ -275,7 +314,12 @@ export function planIndent(
   const { stdBarMm, endAllowanceMm: allow, kerfMm: kerf } = settings;
   const stock = deductStock(mergePieces(input), stockIn, sections, settings);
   const pieces = stock.pieces;
-  const stdUsable = stdBarMm - allow;
+  const plus = settings.nestPlusMm ?? 0;
+  const minYield = settings.stockMinYieldPct ?? 0;
+  // Pieces longer than this cannot go on a standard bar even with the plus allowance.
+  const stdUsable = stdBarMm - allow + plus;
+  let plusBars = 0;
+  const lowYieldLots = new Set<StockUse>();
   const lines: IndentLine[] = [];
   const patterns: BarPattern[] = [];
   const sectionSummaries: SectionSummary[] = [];
@@ -297,8 +341,9 @@ export function planIndent(
       for (const p of sortedMarks) byLength.set(p.lengthMm, [...(byLength.get(p.lengthMm) ?? []), p]);
       for (const [len, marks] of byLength) {
         const qty = marks.reduce((a, p) => a + p.qty, 0);
-        const k = piecesPerBar(maxBar - allow, len, kerf);
-        const customLen = k * len + (k - 1) * kerf + allow;
+        const k = piecesPerBar(maxBar - allow + plus, len, kerf);
+        const need = k * len + (k - 1) * kerf + allow;
+        const customLen = customOrderLength(need, maxBar, plus) ?? need;
         const fullBars = k > 0 ? Math.floor(qty / k) : 0;
         if (len > stdUsable || k < 2 || fullBars < 1 || (len * qty) / 1000 < settings.customMinMetres!) {
           for (const p of marks) (len > stdUsable ? overlength : pool).push(p);
@@ -315,11 +360,12 @@ export function planIndent(
               rest.set(p.markNo, (rest.get(p.markNo) ?? 0) + 1);
               continue;
             }
-            if (!bar || bar.cuts.length === k) bars.push((bar = { barLengthMm: customLen, usable: customLen - allow, cuts: [], used: 0 }));
+            if (!bar || bar.cuts.length === k) bars.push((bar = { barLengthMm: customLen, usable: customLen - allow + plus, nominal: customLen - allow, cuts: [], used: 0 }));
             place(bar, { markNo: p.markNo, lengthMm: len }, kerf);
             placed++;
           }
         }
+        if (need > customLen) plusBars += fullBars;
         for (const p of marks) if (rest.get(p.markNo)) pool.push({ ...p, qty: rest.get(p.markNo)! });
         const markNos = marks.map((m) => m.markNo);
         sectionLines.push({
@@ -339,10 +385,12 @@ export function planIndent(
     }
     for (const p of strategy === 'MIXED' && lengthRule ? [] : sortedMarks) {
       if (strategy === 'MIXED') {
-        const k = Math.min(p.qty, piecesPerBar(maxBar - allow, p.lengthMm, kerf));
-        const customLen = k * p.lengthMm + (k - 1) * kerf + allow;
+        const k = Math.min(p.qty, piecesPerBar(maxBar - allow + plus, p.lengthMm, kerf));
+        const need = k * p.lengthMm + (k - 1) * kerf + allow;
+        const customLen = customOrderLength(need, maxBar, plus) ?? need;
         const fullBars = k > 0 ? Math.floor(p.qty / k) : 0;
         if (k >= 1 && fullBars >= settings.customMinBars && customLen !== stdBarMm && customLen <= maxBar) {
+          if (need > customLen) plusBars += fullBars;
           sectionLines.push({
             sectionKey: key,
             sectionLabel: info.label,
@@ -374,20 +422,44 @@ export function planIndent(
 
     const nestStock = stock.uses.filter((s) => s.sectionKey === key && !s.forLengthMm);
     if (pool.length) {
-      const stockBars = nestStock.flatMap((s) => Array.from({ length: s.nos }, () => s.lengthMm));
-      const all = ffd(pool, stdBarMm, allow, kerf, stockBars);
-      const bars = all.filter((b) => !b.stock);
-      // Store bars that took pieces: count them per lot (lots are opened in order) and take their pieces off the net.
-      let i = 0;
-      for (const s of nestStock) {
-        for (let n = 0; n < s.nos; n++, i++) {
+      // Store bars in lot order; each remembers its lot so the bars used are counted per lot.
+      let stockBars = nestStock.flatMap((s) => Array.from({ length: s.nos }, () => ({ lot: s, lengthMm: s.lengthMm })));
+      let all = ffd(pool, stdBarMm, allow, kerf, stockBars.map((b) => b.lengthMm), plus);
+      // Offcut rule (Puja 09-12-2026): a store bar whose pieces use less than stockMinYieldPct of it is
+      // not taken (stays free); the plan is redone without it. Later empty store bars of the same length
+      // would only get the same pieces, so they are left out with it. Each round drops >= 1 bar.
+      const lowYield = new Map<StockUse, number>();
+      while (minYield > 0) {
+        const low = new Set<number>();
+        const lowLengths = new Set<number>();
+        stockBars.forEach((sb, i) => {
           const b = all[i];
-          if (!b.cuts.length) continue;
-          s.barsUsed++;
-          s.pieces += b.cuts.length;
-          netKg -= kg(b.cuts.reduce((a, c) => a + c.lengthMm, 0), info.kgPerM);
+          if (b.cuts.length && barYieldPct(sb.lengthMm, b.cuts.map((c) => c.lengthMm)) < minYield) {
+            low.add(i);
+            lowLengths.add(sb.lengthMm);
+          } else if (!b.cuts.length && lowLengths.has(sb.lengthMm)) low.add(i);
+        });
+        if (!low.size) break;
+        for (const i of low) {
+          lowYield.set(stockBars[i].lot, (lowYield.get(stockBars[i].lot) ?? 0) + 1);
+          lowYieldLots.add(stockBars[i].lot);
         }
+        stockBars = stockBars.filter((_, i) => !low.has(i));
+        all = ffd(pool, stdBarMm, allow, kerf, stockBars.map((b) => b.lengthMm), plus);
       }
+      for (const [s, n] of lowYield) {
+        warnings.push(`Store ${s.sectionLabel} ${s.lengthMm} mm: ${n} bar(s) not used – the pieces that fit would use less than ${minYield}% of the bar; they stay free stock.`);
+      }
+      const bars = all.filter((b) => !b.stock);
+      plusBars += bars.filter((b) => b.used > (b.nominal ?? b.usable)).length;
+      // Store bars that took pieces: count them per lot and take their pieces off the net.
+      stockBars.forEach((sb, i) => {
+        const b = all[i];
+        if (!b.cuts.length) return;
+        sb.lot.barsUsed++;
+        sb.lot.pieces += b.cuts.length;
+        netKg -= kg(b.cuts.reduce((a, c) => a + c.lengthMm, 0), info.kgPerM);
+      });
       patterns.push(...toPatterns(all.filter((b) => b.stock && b.cuts.length), key, info.label, 'STOCK'));
       if (bars.length) sectionLines.push({
         sectionKey: key,
@@ -445,10 +517,14 @@ export function planIndent(
   }
 
   for (const s of stock.uses) {
-    if (!s.forLengthMm && s.barsUsed === 0) warnings.push(`Store ${s.sectionLabel} ${s.nos} × ${s.lengthMm} mm: no piece nested on it, not used.`);
+    if (!s.forLengthMm && s.barsUsed === 0 && !lowYieldLots.has(s)) warnings.push(`Store ${s.sectionLabel} ${s.nos} × ${s.lengthMm} mm: no piece nested on it, not used.`);
+  }
+  if (plusBars > 0) {
+    warnings.push(`${plusBars} bar(s) are cut on the + supply tolerance: their pieces need up to ${plus} mm more than the ordered length (bars are supplied +${plus} mm or more; never a negative tolerance).`);
   }
   const plan: IndentPlan = { strategy, lines, patterns: sortPatterns(patterns), sections: sectionSummaries, totals: sumTotals(sectionSummaries), warnings };
   if (stockIn.length) plan.stock = stock.uses;
+  if (plusBars > 0) plan.plusRelied = { allowanceMm: plus, bars: plusBars };
   return plan;
 }
 
@@ -476,6 +552,20 @@ function deductStock(pieces: PlanPiece[], lots: StockLot[], sections: Record<str
       continue;
     }
     let take = Math.min(need, per * lot.nos);
+    // Offcut rule (Puja 09-12-2026): a store bar only when its pieces use >= stockMinYieldPct of it.
+    const minYield = settings.stockMinYieldPct ?? 0;
+    if (minYield > 0) {
+      const lastPcs = take % per;
+      if (barYieldPct(lot.lengthMm, Array(per).fill(lot.forLengthMm)) < minYield) {
+        warnings.push(`Store ${label} ${lot.nos} × ${lot.lengthMm} mm: ${lot.forLengthMm} mm pieces would use less than ${minYield}% of a bar, not used (stays free stock).`);
+        continue;
+      }
+      if (lastPcs > 0 && barYieldPct(lot.lengthMm, Array(lastPcs).fill(lot.forLengthMm)) < minYield) take -= lastPcs;
+      if (take === 0) {
+        warnings.push(`Store ${label} ${lot.nos} × ${lot.lengthMm} mm: the ${lastPcs} piece(s) of ${lot.forLengthMm} mm left would use less than ${minYield}% of a bar, not used (stays free stock).`);
+        continue;
+      }
+    }
     use.pieces = take;
     use.barsUsed = Math.ceil(take / per);
     for (const p of marks) {

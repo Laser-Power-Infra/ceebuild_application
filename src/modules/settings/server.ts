@@ -18,6 +18,8 @@ const DEFAULTS: PlanSettingsValues = {
   minOffcutMm: 300,
   customMinBars: 5,
   customMinMetres: 0,
+  nestPlusMm: 20,
+  stockMinYieldPct: 60,
   bomDueDays: 7,
   galvAlertDays: 7,
   diAlertDays: 7,
@@ -42,7 +44,9 @@ export async function getPlanSettings(): Promise<PlanSettingsValues> {
   await applyDueVersions(); // Rev 2 §6: future-dated values whose date has come
   const row = await prisma.planSettings.findUnique({ where: { id: 1 } });
   if (!row) return DEFAULTS;
+  const nest = await readNestSettings();
   return {
+    ...nest,
     stdBarMm: row.stdBarMm,
     maxCustomMm: row.maxCustomMm,
     endAllowanceMm: row.endAllowanceMm,
@@ -70,6 +74,24 @@ export async function getPlanSettings(): Promise<PlanSettingsValues> {
     confirmed: row.confirmed,
     updatedByName: row.updatedByName,
     updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+/**
+ * Puja 09-12-2026 nesting settings (migration 20261214190000_nest_plus_stock_yield, raw SQL so the app
+ * runs before it is applied): the defaults (20 mm, 60 %) while the columns are missing / empty.
+ */
+async function readNestSettings(): Promise<Pick<PlanSettingsValues, 'nestPlusMm' | 'stockMinYieldPct'>> {
+  const has = await prisma
+    .$queryRawUnsafe<{ c: string }[]>(`SELECT column_name AS c FROM information_schema.columns WHERE table_name = 'plan_settings' AND column_name IN ('nest_supply_plus_mm', 'stock_min_yield_pct')`)
+    .catch(() => []);
+  if (has.length < 2) return { nestPlusMm: DEFAULTS.nestPlusMm, stockMinYieldPct: DEFAULTS.stockMinYieldPct };
+  const r = await prisma.$queryRawUnsafe<{ p: number | null; y: unknown }[]>(`SELECT nest_supply_plus_mm AS p, stock_min_yield_pct AS y FROM plan_settings WHERE id = 1`).catch(() => []);
+  const p = r[0]?.p;
+  const y = r[0]?.y;
+  return {
+    nestPlusMm: p === null || p === undefined ? DEFAULTS.nestPlusMm : Number(p),
+    stockMinYieldPct: y === null || y === undefined ? DEFAULTS.stockMinYieldPct : Number(String(y)),
   };
 }
 
@@ -124,6 +146,25 @@ export async function updatePlanSettings(input: Record<string, unknown>, user: A
   if (merged.maxCustomMm < merged.stdBarMm) throw new UserError('Max custom length cannot be below the standard bar length.');
 
   const before = await getPlanSettings();
+  // Puja 09-12-2026 nesting settings: own columns (raw SQL), changed only when the value differs.
+  const nest: { col: string; key: 'nestPlusMm' | 'stockMinYieldPct'; v: number }[] = [];
+  if ('nestPlusMm' in input) {
+    const n = Number(input.nestPlusMm);
+    if (!Number.isInteger(n) || n < 0 || n > 100) throw new UserError('Plus allowance used for nesting must be a whole number from 0 to 100 mm.');
+    if (n !== before.nestPlusMm) nest.push({ col: 'nest_supply_plus_mm', key: 'nestPlusMm', v: n });
+  }
+  if ('stockMinYieldPct' in input) {
+    const n = Number(input.stockMinYieldPct);
+    if (!Number.isFinite(n) || n < 0 || n > 100) throw new UserError('Store stock minimum yield % must be between 0 and 100.');
+    const v = Math.round(n * 100) / 100;
+    if (v !== before.stockMinYieldPct) nest.push({ col: 'stock_min_yield_pct', key: 'stockMinYieldPct', v });
+  }
+  if (nest.length) {
+    const cols = await prisma
+      .$queryRawUnsafe<{ c: string }[]>(`SELECT column_name AS c FROM information_schema.columns WHERE table_name = 'plan_settings' AND column_name IN ('nest_supply_plus_mm', 'stock_min_yield_pct')`)
+      .catch(() => []);
+    if (cols.length < 2) throw new UserError('Nesting settings cannot be saved yet: apply migration 20261214190000_nest_plus_stock_yield (Admin › Maintenance). The defaults (20 mm, 60 %) are used meanwhile.');
+  }
   await prisma.$transaction(async (tx) => {
     await tx.planSettings.upsert({
       where: { id: 1 },
@@ -143,6 +184,11 @@ export async function updatePlanSettings(input: Record<string, unknown>, user: A
           ...auditUser(user),
         })),
       });
+    }
+    for (const n of nest) {
+      // Column names are from the fixed list above, never from input.
+      await tx.$executeRawUnsafe(`UPDATE plan_settings SET ${n.col} = $1 WHERE id = 1`, n.v);
+      await tx.editLog.create({ data: { tableName: 'plan_settings', recordId: 1, fieldName: n.col, oldValue: String(before[n.key]), newValue: String(n.v), ...auditUser(user) } });
     }
   });
   return getPlanSettings();
