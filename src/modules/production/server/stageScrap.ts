@@ -28,7 +28,7 @@ export async function stageScrapColumns(): Promise<boolean> {
   return colsReady;
 }
 
-interface CardInfo {
+export interface CardInfo {
   cardId: number;
   cardNo: string;
   sectionKey: string;
@@ -123,18 +123,36 @@ export interface StageScrapIn {
   groupBasis?: string | null;
 }
 
+/** The scrap row of a stage entry, worked out but not written (one calculation – the live entry and the re-booking job). */
+export interface StageScrapCalc {
+  c: CardInfo;
+  l: NonNullable<ReturnType<CardInfo['lines']['get']>>;
+  stage: ReturnType<typeof scrapStageOf>;
+  rej: number;
+  reason: string | null;
+  kg: number;
+  inputKg: number | null;
+  outputKg: number | null;
+  rejKg: number | null;
+  offcutKg: number | null;
+  endLossKg: number | null;
+  bars: number | null;
+  missing: string | null;
+  basis: string;
+}
+
 /**
- * Write the scrap row of a stage entry. Returns a short note for the user ("scrap 1.2 kg booked", "size missing – …",
- * "square bar – keyway bin"). Never throws for missing data; nothing is guessed.
+ * Work out the scrap row of a stage entry (reads only). `{ note }` = no row for this entry (nothing done, no card line,
+ * square bar → keyway bin, other stage without rejected pcs). Never throws for missing data; nothing is guessed.
  */
-export async function bookStageScrap(a: StageScrapIn, user: AuthUser | { name: string }): Promise<string> {
-  if (!(a.qty > 0) && !((a.rejectedPcs ?? 0) > 0)) return '';
+export async function stageScrapCalc(a: StageScrapIn): Promise<StageScrapCalc | { note: string }> {
+  if (!(a.qty > 0) && !((a.rejectedPcs ?? 0) > 0)) return { note: '' };
   const line = await prisma.planCardLine.findUnique({ where: { id: a.cardLineId }, select: { cardId: true } });
-  if (!line) return '';
+  if (!line) return { note: '' };
   const c = await cardInfo(line.cardId);
   const l = c.lines.get(a.cardLineId);
-  if (!l) return '';
-  if (!scrapAllowed(c.sectionKey, c.sectionType)) return 'Square bar – pieces go to the keyway bin (G.M. Dalui), no scrap.';
+  if (!l) return { note: '' };
+  if (!scrapAllowed(c.sectionKey, c.sectionType)) return { note: 'Square bar – pieces go to the keyway bin (G.M. Dalui), no scrap.' };
   const stage = scrapStageOf(a.operation);
   const rej = Math.max(0, Math.floor(a.rejectedPcs ?? 0));
   const reason = rej > 0 ? String(a.rejectReason ?? '').trim().slice(0, 300) || null : null;
@@ -184,8 +202,24 @@ export async function bookStageScrap(a: StageScrapIn, user: AuthUser | { name: s
     missing = part.missing ?? rk.missing;
     outputKg = one ? r3(a.qty * one) : null;
     basis = [part.basis, rej > 0 ? rk.basis : ''].filter(Boolean).join(' · ');
-    if (stage === 'OTHER' && rej === 0) return '';
+    if (stage === 'OTHER' && rej === 0) return { note: '' };
   }
+  return { c, l, stage, rej, reason, kg, inputKg, outputKg, rejKg, offcutKg, endLossKg, bars, missing, basis };
+}
+
+/**
+ * Write the scrap row of a stage entry. Returns a short note for the user ("scrap 1.2 kg booked", "size missing – …",
+ * "square bar – keyway bin"). Never throws for missing data; nothing is guessed.
+ */
+export async function bookStageScrap(a: StageScrapIn, user: AuthUser | { name: string }): Promise<string> {
+  const calc = await stageScrapCalc(a);
+  if ('note' in calc) return calc.note;
+  return (await writeStageScrap(a, calc, user)).note;
+}
+
+/** Write a worked-out scrap row (scrap_entries STAGE_AUTO + edit_logs). Returns the row id and the user note. */
+export async function writeStageScrap(a: StageScrapIn, calc: StageScrapCalc, user: AuthUser | { name: string }): Promise<{ id: number; note: string }> {
+  const { c, l, stage, rej, reason, kg, inputKg, outputKg, rejKg, offcutKg, endLossKg, bars, missing, basis } = calc;
   const doneBy = await doneByText(a);
   const entry = await prisma.cardEntry.findUnique({ where: { id: a.entryId }, select: { machineCode: true } });
   const ref = `Card ${c.cardNo} · entry #${a.entryId}`;
@@ -206,8 +240,8 @@ export async function bookStageScrap(a: StageScrapIn, user: AuthUser | { name: s
     id = row.id;
   }
   await audit(prisma, user, 'scrap_entries', id, 'ALL_FIELDS', 'NONE (New Record)', { entry: a.entryId, card: c.cardNo, mark: l.markNo, stage, kg, inputKg, outputKg, offcutKg, endLossKg, bars, rejectedPcs: rej, reason, missing, group: a.group ?? null });
-  if (missing) return `Scrap: ${missing}${rej > 0 && rejKg ? ` (rejected ${rejKg} kg booked)` : ''}.`;
-  return kg > 0 ? `Scrap ${kg} kg booked (${stage.toLowerCase()}${offcutKg ? `, offcut ${offcutKg} kg to stock` : ''}).` : '';
+  if (missing) return { id, note: `Scrap: ${missing}${rej > 0 && rejKg ? ` (rejected ${rejKg} kg booked)` : ''}.` };
+  return { id, note: kg > 0 ? `Scrap ${kg} kg booked (${stage.toLowerCase()}${offcutKg ? `, offcut ${offcutKg} kg to stock` : ''}).` : '' };
 }
 
 async function doneByText(a: StageScrapIn): Promise<string | null> {
