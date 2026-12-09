@@ -57,7 +57,10 @@ test('matcher: library drawing no. (normalised) > category term > library item t
   assert.equal(matchSaleItem({ drawingNo: 'ccpl es 01', description: 'Assembly' }, rules)?.unit, 'SET');
   assert.equal(matchSaleItem({ description: 'Danger board 200x150' }, rules)?.code, 'DANGER_BOARD');
   assert.equal(matchSaleItem({ description: 'Earthing coil 115 turns' }, rules)?.code, 'EARTHING_COIL');
-  assert.equal(matchSaleItem({ description: 'Pole', lengthMm: 9000 }, rules)?.code, 'LENGTH');
+  assert.equal(matchSaleItem({ description: 'Pole', lengthMm: 9000, quoteUnit: 'Nos' }, rules)?.code, 'LENGTH');
+  // Length rule only for items quoted per nos / set (Puja 09-12-2026): a long member of a kg / MT structure stays in.
+  assert.equal(matchSaleItem({ description: 'Pole', lengthMm: 9000, quoteUnit: 'MT' }, rules), null);
+  assert.equal(matchSaleItem({ description: 'Pole', lengthMm: 9000 }, rules), null);
   assert.equal(matchSaleItem({ description: 'Pole', lengthMm: 6000 }, rules), null);
   assert.equal(matchSaleItem({ description: 'Pole', lengthMm: 9000 }, { ...rules, maxLenMm: null }), null);
   assert.equal(matchSaleItem({ description: 'Cross arm ISMC 100' }, rules), null);

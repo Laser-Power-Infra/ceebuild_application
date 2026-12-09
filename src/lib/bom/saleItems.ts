@@ -41,6 +41,8 @@ export interface SaleLineIn {
   /** Item / structure type text of the line (bought-out name, rate key) – matched like the description. */
   itemType?: string | null;
   lengthMm?: number | null;
+  /** Unit the item is quoted / ordered in (set, nos, kg …). The length rule applies only to per-nos / set items (Puja 09-12-2026). */
+  quoteUnit?: string | null;
 }
 
 export interface SaleItemHit {
@@ -50,6 +52,11 @@ export interface SaleItemHit {
   unit: SaleUnit;
   /** Why it matched (shown on the BOM / check report / mail). */
   reason: string;
+}
+
+/** Quoted per nos / set / pc (not kg, MT, m, sqm). Unknown unit = not per piece: the length rule stays off. */
+export function perPiece(u: string | null | undefined): boolean {
+  return /^(SET|SETS|NO|NOS|NUMBERS?|PC|PCS|PIECES?|EA|EACH)$/.test(String(u ?? '').trim().toUpperCase().replace(/[.s]/g, ''));
 }
 
 export const unitWord = (u: SaleUnit) => (u === 'SET' ? 'set' : 'nos');
@@ -121,7 +128,7 @@ export function matchSaleItem(line: SaleLineIn, rules: SaleItemRules): SaleItemH
     const term = libraryTerm(r.itemType);
     if (term && texts.some((x) => phraseIn(x, term))) return { code: 'LIBRARY', label: r.itemType, unit: r.unit, reason: `"${term}" = library item ${r.drawingNo} (per ${unitWord(r.unit)})` };
   }
-  if (rules.maxLenMm && rules.maxLenMm > 0 && line.lengthMm && line.lengthMm > rules.maxLenMm)
+  if (rules.maxLenMm && rules.maxLenMm > 0 && line.lengthMm && line.lengthMm > rules.maxLenMm && perPiece(line.quoteUnit))
     return { code: 'LENGTH', label: `Single piece above ${rules.maxLenMm} mm`, unit: 'NOS', reason: `single piece ${line.lengthMm} mm is longer than ${rules.maxLenMm} mm` };
   return null;
 }
@@ -225,7 +232,7 @@ export interface ItemBomLineSale {
  * Sale items of a docket item BOM, by line index: the structure's drawing no. (group, else the BOM's
  * drawing), the description / bought-out name and the length. A BOM that is only the sale item is left alone.
  */
-export function itemBomSaleItems(bom: { drawingRef?: string | null; lines: ItemBomLineSale[]; groups: { id: number; drawingNo: string | null }[] }, rules: SaleItemRules): Map<number, SaleItemHit> {
+export function itemBomSaleItems(bom: { drawingRef?: string | null; quoteUnit?: string | null; lines: ItemBomLineSale[]; groups: { id: number; drawingNo: string | null }[] }, rules: SaleItemRules): Map<number, SaleItemHit> {
   const dwg = new Map(bom.groups.map((g) => [g.id, g.drawingNo]));
   return saleItemsInBom(bom.lines, (l) => ({ drawingNo: (l.groupId !== null ? dwg.get(l.groupId) : null) ?? bom.drawingRef ?? null, description: l.description, itemType: l.rateKey ?? null, lengthMm: l.lengthMm }), rules);
 }

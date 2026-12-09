@@ -91,9 +91,10 @@ export async function notifySaleItems(ctx: { refKey: string; refLabel: string; o
  */
 export async function applyItemBomSaleScope(tx: Prisma.TransactionClient, bomId: number, rules?: SaleItemRules): Promise<number> {
   const r = rules ?? (await loadSaleItemRules(tx));
-  const bom = await tx.itemBom.findUnique({ where: { id: bomId }, select: { drawingRef: true, lines: { orderBy: { rowNo: 'asc' } }, groups: { select: { id: true, drawingNo: true } } } });
+  const bom = await tx.itemBom.findUnique({ where: { id: bomId }, select: { drawingRef: true, itemId: true, lines: { orderBy: { rowNo: 'asc' } }, groups: { select: { id: true, drawingNo: true } } } });
   if (!bom) return 0;
-  const hits = itemBomSaleItems(bom, r);
+  const uom = (await tx.itemTable.findUnique({ where: { id: bom.itemId }, select: { uom: true } }))?.uom ?? null;
+  const hits = itemBomSaleItems({ ...bom, quoteUnit: uom }, r);
   let n = 0;
   for (const [i, h] of hits) {
     const l = bom.lines[i];

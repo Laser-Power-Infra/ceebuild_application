@@ -153,7 +153,7 @@ export async function previewCosting(bomId: number, opts: { vaPct?: number | nul
   const keys = [...new Set(bom.lines.map((l) => l.sectionKey).filter((k): k is string => !!k))];
   // Sale items clubbed in the structure BOM (Puja 09-12-2026) are never costed with it – RM, VA, zinc, freight –
   // whatever scope the line was given: one central rule for every costing path below.
-  const saleHits = itemBomSaleItems(bom, await loadSaleItemRules());
+  const saleHits = itemBomSaleItems({ ...bom, quoteUnit: item.uom }, await loadSaleItemRules());
   const saleIds = new Set([...saleHits.keys()].map((i) => bom.lines[i].id));
   const [sections, purchase, rates, settingsToday] = await Promise.all([
     prisma.sectionMaster.findMany({ where: { sectionKey: { in: keys } }, select: { sectionKey: true, label: true, kgPerM: true, maxBarMm: true, approved: true } }),

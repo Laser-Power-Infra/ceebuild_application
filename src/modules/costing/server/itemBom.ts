@@ -189,7 +189,8 @@ export async function currentBom(itemId: number): Promise<ItemBomInfo | null> {
     loadSaleItemRules(),
   ]);
   if (!bom) return null;
-  const sale = itemBomSaleItems(bom, saleRules);
+  const uom = (await prisma.itemTable.findUnique({ where: { id: itemId }, select: { uom: true } }))?.uom ?? null;
+  const sale = itemBomSaleItems({ ...bom, quoteUnit: uom }, saleRules);
   return {
     id: bom.id,
     source: bom.source,
@@ -569,8 +570,9 @@ export async function updateBomLine(lineId: number, field: string, value: string
       if (!(SCOPES as readonly string[]).includes(v)) throw new UserError('Unknown scope.');
       if (v === 'IN_SCOPE' || v === 'BOUGHT_OUT') {
         // A sale item clubbed in the structure BOM is never costed with the structure (Puja 09-12-2026).
-        const full = await tx.itemBom.findUnique({ where: { id: ref.bomId }, select: { drawingRef: true, lines: { orderBy: { rowNo: 'asc' } }, groups: { select: { id: true, drawingNo: true } } } });
-        const h = full ? itemBomSaleItems(full, await loadSaleItemRules(tx)).get(full.lines.findIndex((x) => x.id === lineId)) : undefined;
+        const full = await tx.itemBom.findUnique({ where: { id: ref.bomId }, select: { drawingRef: true, itemId: true, lines: { orderBy: { rowNo: 'asc' } }, groups: { select: { id: true, drawingNo: true } } } });
+        const fu = full ? ((await tx.itemTable.findUnique({ where: { id: full.itemId }, select: { uom: true } }))?.uom ?? null) : null;
+        const h = full ? itemBomSaleItems({ ...full, quoteUnit: fu }, await loadSaleItemRules(tx)).get(full.lines.findIndex((x) => x.id === lineId)) : undefined;
         if (h) throw new UserError(`${saleItemBadge(h.unit)} (${h.reason}): it stays Not in scope – quote / supply it separately per set / nos.`);
       }
       data.scope = v;

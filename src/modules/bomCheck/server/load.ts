@@ -138,7 +138,7 @@ export async function loadDocket(docketId: number, opts: { allowAi: boolean; by:
   for (const i of items) {
     const b = latestBom.get(i.id) ?? null;
     // Sale items clubbed in the structure BOM: Not in scope for every rule, noted on C1 (Puja 09-12-2026).
-    const sale = b ? itemBomSaleItems(b, saleRules) : new Map<number, never>();
+    const sale = b ? itemBomSaleItems({ ...b, quoteUnit: (i as { uom?: string | null }).uom ?? null }, saleRules) : new Map<number, never>();
     if (b) for (const [k, h] of sale) saleLines.push({ rowNo: b.lines[k].rowNo, markNo: b.lines[k].markNo, description: b.lines[k].description, qty: dec(b.lines[k].qtyPerSet), unit: h.unit, reason: `${i.itemNameParty ?? `item #${i.id}`}: ${h.reason} (qty per set)` });
     const bom: BomIn | null = b
       ? {
