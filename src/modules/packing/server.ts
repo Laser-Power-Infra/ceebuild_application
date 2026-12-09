@@ -197,14 +197,16 @@ async function sourceLabels(rows: { id?: number; callId: number | null; diId: nu
 export async function listPackingLists(filter: { orderId?: number } = {}): Promise<PackingListView[]> {
   const rows = await prisma.packingList.findMany({ where: filter.orderId ? { orderId: filter.orderId } : {}, include: { lines: { orderBy: { slNo: 'asc' } } }, orderBy: { id: 'desc' }, take: 300 });
   const orderIds = [...new Set(rows.map((r) => r.orderId))];
-  const [orders, sale] = await Promise.all([prisma.order.findMany({ where: { id: { in: orderIds } }, select: { id: true, poNumber: true } }), saleMarksOfOrders(orderIds)]);
+  const { reuseExMarks } = await import('@/modules/satya/server/exMarks');
+  const [orders, sale, exMarks] = await Promise.all([prisma.order.findMany({ where: { id: { in: orderIds } }, select: { id: true, poNumber: true } }), saleMarksOfOrders(orderIds), reuseExMarks(orderIds)]);
   const label = await sourceLabels(rows);
   const { movementsOf } = await import('@/modules/factory/server/kantaSlips');
   const { kantaText } = await import('@/lib/factory/kantaSlip');
   const dispMoves = await movementsOf('DISPATCH', rows.map((r) => r.dispatchId).filter((x): x is number => !!x)).catch(() => new Map());
   return rows.map((r) => {
     const sm = sale.get(r.orderId);
-    const lines = r.lines.map((l) => ({ id: l.id, slNo: l.slNo, partNo: l.partNo, markNo: l.markNo, drawingNo: l.drawingNo, section: l.section, lengthMm: l.lengthMm, pieces: l.pieces, unitWtKg: num(l.unitWtKg), blackKg: num(l.blackKg), galvKg: num(l.galvKg), bundleNo: l.bundleNo, saleItem: sm?.get(up(l.markNo)) ?? null }));
+    const em = exMarks.get(r.orderId);
+    const lines = r.lines.map((l) => ({ id: l.id, slNo: l.slNo, partNo: l.partNo, markNo: l.markNo, drawingNo: l.drawingNo, section: l.section, lengthMm: l.lengthMm, pieces: l.pieces, unitWtKg: num(l.unitWtKg), blackKg: num(l.blackKg), galvKg: num(l.galvKg), bundleNo: l.bundleNo, saleItem: sm?.get(up(l.markNo)) ?? null, exMark: em?.get(up(l.markNo))?.ex || null }));
     return {
       id: r.id,
       listNo: r.listNo,

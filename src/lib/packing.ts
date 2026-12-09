@@ -15,6 +15,8 @@ export interface PackingSourceLine {
   pieces: number;
   /** Per-piece sale item of the BOM (tag text): listed under "Sale items – supplied separately", never in the structure kg. */
   saleItem?: string | null;
+  /** Galvanised parts reused from store (Puja 09-12-2026): "ex 108-B2 x10" – shown as "new mark (ex old mark)". */
+  exMark?: string | null;
 }
 
 export interface PackingLine extends PackingSourceLine {
@@ -99,7 +101,7 @@ export async function renderPackingListPdf(d: PackingPdfData): Promise<Uint8Arra
   const cols: { h: string; w: number; right?: boolean; get: (l: PackingLine) => string }[] = [
     { h: 'Sl', w: 28, get: (l) => String(l.slNo) },
     { h: 'Part No', w: 70, get: (l) => l.partNo ?? '' },
-    { h: 'Mark', w: 80, get: (l) => l.markNo },
+    { h: 'Mark', w: 80, get: (l) => (l.exMark ? `${l.markNo} *` : l.markNo) },
     { h: 'Drawing', w: 120, get: (l) => l.drawingNo ?? '' },
     { h: 'Section', w: 110, get: (l) => l.section ?? '' },
     { h: 'Length mm', w: 60, right: true, get: (l) => (l.lengthMm ? String(l.lengthMm) : '') },
@@ -170,6 +172,31 @@ export async function renderPackingListPdf(d: PackingPdfData): Promise<Uint8Arra
   if (t.missingWeight) {
     text(page, `${t.missingWeight} mark(s) without unit weight: weight not included.`, M, y, 8);
     y -= 12;
+  }
+  // Galvanised parts reused from store: "* new mark (ex old mark)" – wrapped over as many lines as needed.
+  const ex = d.lines.filter((l) => l.exMark).map((l) => `${l.markNo} (${l.exMark})`);
+  if (ex.length) {
+    const words = safe(`* Galvanised parts reused from store - new mark (ex old mark): ${ex.join('; ')}`).split(' ');
+    let line = '';
+    for (const w of words) {
+      if (line && font.widthOfTextAtSize(`${line} ${w}`, 8) > W - 2 * M) {
+        if (y < M + 24) {
+          page = pdf.addPage([W, H]);
+          y = H - M;
+        }
+        text(page, line, M, y, 8);
+        y -= 11;
+        line = w;
+      } else line = line ? `${line} ${w}` : w;
+    }
+    if (line) {
+      if (y < M + 24) {
+        page = pdf.addPage([W, H]);
+        y = H - M;
+      }
+      text(page, line, M, y, 8);
+      y -= 12;
+    }
   }
   if (d.remarks) text(page, `Remarks: ${d.remarks}`, M, y, 8);
   text(page, 'Prepared by', M, M, 8);

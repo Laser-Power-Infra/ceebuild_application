@@ -109,7 +109,8 @@ async function loadOrderFacts(db: Db, orderId: number) {
   const bom = bomMarks(
     pieces.map((p) => ({ ...p, totalQty: num(p.totalQty), unitWtKg: num(p.unitWtKg), kgPerM: num(p.kgPerM), totalWtKg: num(p.totalWtKg) })),
   );
-  const [parts, stage, galv, prod, calls, lots, legacy, packing] = await Promise.all([
+  const { reuseExMarks } = await import('@/modules/satya/server/exMarks');
+  const [parts, stage, galv, prod, calls, lots, legacy, packing, reuse] = await Promise.all([
     partIndexFor([orderId], db),
     db.stageInspection.findMany({ where: { orderId }, select: { stage: true, markNo: true, piecesAccepted: true } }),
     db.$queryRaw<{ mark: string; pcs: number }[]>(sql`SELECT upper(l.mark_no) AS mark, sum(l.pieces)::int AS pcs
@@ -126,7 +127,12 @@ async function loadOrderFacts(db: Db, orderId: number) {
       WHERE i.order_id = ${orderId} AND NOT EXISTS (SELECT 1 FROM inspection_calls c WHERE c.inspection_id = i.id)`),
     // Packing / weight list made for a call (Puja 28-11): the checklist item turns green on its own.
     db.packingList.findMany({ where: { orderId, callId: { not: null } }, select: { callId: true, listNo: true }, orderBy: { id: 'desc' } }),
+    reuseExMarks([orderId]),
   ]);
+  // Galvanised parts reused from store (Puja 09-12-2026): already galvanised – they count with the galvanising IN pieces.
+  const exMarks = reuse.get(orderId) ?? new Map<string, { ex: string; pcs: number }>();
+  const galvIn = new Map(galv.map((g) => [up(g.mark), g.pcs]));
+  for (const [mark, r] of exMarks) galvIn.set(mark, (galvIn.get(mark) ?? 0) + r.pcs);
   return {
     orderId,
     hasBom: !!upload,
@@ -135,7 +141,9 @@ async function loadOrderFacts(db: Db, orderId: number) {
     saleMarks: new Map(bom.filter((b) => b.saleItem).map((b) => [b.markNo, b.saleItem as string])),
     parts,
     stage: stage.map((s) => ({ stage: s.stage, markNo: s.markNo, accepted: s.piecesAccepted })),
-    galvIn: new Map(galv.map((g) => [g.mark, g.pcs])),
+    galvIn,
+    /** Old mark of galvanised parts reused from store per mark: "ex 108-B2 x10". */
+    exMarks: new Map([...exMarks].filter(([, r]) => !!r.ex).map(([m, r]) => [m, r.ex])),
     fabricated: new Map(prod.map((g) => [g.mark, g.pcs])),
     calls,
     lots,
@@ -223,6 +231,7 @@ function toView(c: CallRow, facts: Facts, orderDrawingApproved: boolean, qapAppr
     reworkQty: l.reworkQty,
     reworkReason: l.reworkReason,
     saleItem: facts.saleMarks.get(up(l.markNo)) ?? null,
+    exMark: facts.exMarks.get(up(l.markNo)) ?? null,
   }));
   const checklist = checklistFor(c, facts, orderDrawingApproved, qapApproval, noticeDays);
   return {
@@ -765,7 +774,9 @@ async function letterData(id: number): Promise<{ data: CallLetterData; call: Cal
   const o = await loadOrder(call.orderId);
   // Drawing no. printed = client's (approved) no. with our part drawing no. in brackets (Puja 09-12-2026).
   const refs = await drawingRefsForMarks(call.orderId, call.lines.map((l) => ({ markNo: l.markNo, clientNo: l.drawingNo })));
-  const [parts, sale] = await Promise.all([partIndexFor([call.orderId]), saleMarksOfOrder(call.orderId)]);
+  const { reuseExMarks } = await import('@/modules/satya/server/exMarks');
+  const [parts, sale, reuse] = await Promise.all([partIndexFor([call.orderId]), saleMarksOfOrder(call.orderId), reuseExMarks([call.orderId])]);
+  const exOf = reuse.get(call.orderId);
   const data: CallLetterData = {
     callNo: call.callNo ?? `DRAFT (number on approval)`,
     callDate: ymd(call.callDate) ?? todayIst(),
@@ -796,6 +807,7 @@ async function letterData(id: number): Promise<{ data: CallLetterData; call: Cal
       inspQty: l.inspQty,
       inspKg: num(l.inspKg),
       saleItem: sale.has(up(l.markNo)),
+      exMark: exOf?.get(up(l.markNo))?.ex || null,
     })),
   };
   return { data, call, order: o };

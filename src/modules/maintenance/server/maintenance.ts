@@ -40,6 +40,7 @@ import { BOM_TASKS_LABEL, runBomValidateTasks } from './jobBomValidateTasks';
 import { MAIL_JOBCARDS_33_INPUT_HELP, MAIL_JOBCARDS_33_LABEL, runMailJobCards33 } from './jobMailJobCards33';
 import { ORDER29_LABEL, runOrder29Drawings } from './jobOrder29Drawings';
 import { ZINC_MAP_LABEL, runZincMap } from './jobZincMap';
+import { ABS_PARTS_INPUT_HELP, ABS_PARTS_LABEL, runAbsPartsReuse } from './jobAbsPartsReuse';
 import { parseJobInput } from '@/lib/maintenance/jobInput';
 
 /** Format of ORDER9_M1M2_0912's box (key=value). */
@@ -88,6 +89,14 @@ export const JOBS = {
   BOM_VALIDATE_TASKS_0912: { label: BOM_TASKS_LABEL, files: [] as string[], run: runBomValidateTasks, tag: 'bom-validate-tasks', backup: ['admin_tasks', 'approval_requests', 'rm_store_stock'] },
   ORDER9_M1M2_0912: { label: ORDER9_M1M2_LABEL, files: [] as string[], run: runOrder9M1M2, tag: 'order9-m1m2', input: ORDER9_M1M2_INPUT_HELP, backup: ['bom_pieces', 'rm_store_stock', 'production_job_lines', 'daily_plan', 'daily_plan_line', 'production_card', 'production_card_line', 'card_operation', 'production_entry', 'scrap_entries', 'qa_fab_lot_releases'] },
   ZINC_MAP_0912: { label: ZINC_MAP_LABEL, files: [] as string[], run: runZincMap, tag: 'zinc-map', backup: ['zinc_issue_allocations'] },
+  ABS_PARTS_REUSE_0912: {
+    label: ABS_PARTS_LABEL,
+    files: [] as string[],
+    run: runAbsPartsReuse,
+    tag: 'abs-parts-reuse',
+    input: ABS_PARTS_INPUT_HELP,
+    backup: ['cut_piece_stock', 'stock_allocations', 'approval_requests', 'exec_plan_log', 'rework_items', 'production_job_lines', 'production_card_line', 'card_operation', 'production_card', 'qa_fab_lot_releases'],
+  },
   MAIL_JOBCARDS_33SETS_0912: { label: MAIL_JOBCARDS_33_LABEL, files: [] as string[], run: runMailJobCards33, tag: 'mail-jobcards-33sets', input: MAIL_JOBCARDS_33_INPUT_HELP },
   ORDER29_DRAWINGS_0912: {
     label: ORDER29_LABEL,
@@ -449,6 +458,38 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
         const cp = await c.query("DELETE FROM cut_piece_stock p WHERE p.created_by_name = $1 AND NOT EXISTS (SELECT 1 FROM stock_allocations a WHERE a.source_kind = 'CUT_PIECE' AND a.source_id = p.id)", [r.run_user]);
         const el = await c.query("DELETE FROM exec_plan_log WHERE created_by_name = $1 AND status = 'REQUESTED'", [r.run_user]);
         done.push(`${ar.rowCount} pending request(s), ${sa.rowCount} allocation(s), ${cp.rowCount} finished-part stock row(s), ${el.rowCount} plan log row(s) deleted (approved ones kept)`);
+      }
+      // Galvanised parts reuse (ABS_PARTS_REUSE_0912). First run: pending requests, their allocations, the store rows no
+      // approved allocation uses, the plan log and the rework items of requests not approved go (an approved request =
+      // Puja's decision, kept). Later run: job / card / Draft indent lines, card operations, cards and rework items it
+      // changed come back from the run's copy; its 4.1 releases go.
+      if (r.job === 'ABS_PARTS_REUSE_0912') {
+        const ar = await c.query("DELETE FROM approval_requests WHERE type = 'STOCK_ALLOCATION' AND status = 'PENDING' AND requested_by_name = $1", [r.run_user]);
+        const sa = await c.query("DELETE FROM stock_allocations WHERE created_by_name = $1 AND status IN ('PENDING', 'WITHDRAWN', 'REJECTED')", [r.run_user]);
+        const cp = await c.query("DELETE FROM cut_piece_stock p WHERE p.created_by_name = $1 AND NOT EXISTS (SELECT 1 FROM stock_allocations a WHERE a.source_kind = 'CUT_PIECE' AND a.source_id = p.id)", [r.run_user]);
+        const el = await c.query("DELETE FROM exec_plan_log WHERE created_by_name = $1 AND status = 'REQUESTED'", [r.run_user]);
+        const rw = await c.query(
+          "DELETE FROM rework_items w WHERE w.created_by_name = $1 AND NOT EXISTS (SELECT 1 FROM approval_requests a WHERE a.type = 'STOCK_ALLOCATION' AND a.status = 'APPROVED' AND strpos(w.description, 'request #' || a.id || '.') > 0)",
+          [r.run_user],
+        );
+        const logged = async (t: string) => (await c.query<{ id: number }>(`SELECT DISTINCT record_id AS id FROM "edit-logs" WHERE table_name = $1 AND user_name = $2 AND old_value IS DISTINCT FROM 'NONE (New Record)'`, [t, r.run_user])).rows.map((x) => x.id);
+        let back = 0;
+        const restore = async (t: string, key: string, cols: string[]) => {
+          const b = bk(t);
+          const ids = await logged(t);
+          if (!b || !ids.length) return;
+          back += (await c.query(`UPDATE ${t} x SET ${cols.map((k) => `${k} = b.${k}`).join(', ')} FROM ${b} b WHERE x.${key} = b.${key} AND x.${key} = ANY($1::int[])`, [ids])).rowCount ?? 0;
+        };
+        await restore('production_job_lines', 'id', ['pieces_planned', 'hold_reason']);
+        await restore('production_card_line', 'card_line_id', ['planned_pcs', 'priority_note', 'status', 'closed_at']);
+        await restore('card_operation', 'id', ['planned_pcs', 'planned_kg']);
+        await restore('production_card', 'card_id', ['pieces']);
+        await restore('rework_items', 'id', ['status', 'approved_by_name']);
+        await restore('rm_indent_lines', 'id', ['bars', 'wt_kg', 'ordered_to_kind', 'order_note']);
+        const fr = (await c.query("SELECT to_regclass('qa_fab_lot_releases') AS t")).rows[0]?.t ? await c.query('DELETE FROM qa_fab_lot_releases WHERE released_by_name = $1', [r.run_user]) : { rowCount: 0 };
+        done.push(
+          `${ar.rowCount} pending request(s), ${sa.rowCount} allocation(s), ${cp.rowCount} galvanised store row(s), ${el.rowCount} plan log row(s), ${rw.rowCount} rework item(s) deleted (approved ones kept); ${back} job / card / operation / indent / rework row(s) restored from the copy; ${fr.rowCount} 4.1 release(s) deleted`,
+        );
       }
       // Flat 50x6 surplus: the run's pending requests go (approved / decided ones kept); the regenerated KESCo draft goes
       // and the draft it replaced comes back from the run's copy (same id / number; line approvals of the old draft are

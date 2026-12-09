@@ -180,7 +180,10 @@ function PackingEditor({ list, canEdit, onSaved, onError }: { list: PackingListV
                 <tr className="border-t border-slate-100" title={l.saleItem ?? undefined}>
                   <td className="px-2 py-1">{l.slNo}</td>
                   <td className="px-2 py-1">{l.partNo ?? ''}</td>
-                  <td className="px-2 py-1 font-medium">{l.markNo}</td>
+                  <td className="px-2 py-1 font-medium">
+                    {l.markNo}
+                    {l.exMark && <span className="ml-1 text-[11px] font-normal text-slate-500" title="Galvanised parts reused from store (old mark)">({l.exMark})</span>}
+                  </td>
                   <td className="px-2 py-1">{l.drawingNo ?? ''}</td>
                   <td className="px-2 py-1">{l.section ?? ''}</td>
                   <td className="px-2 py-1 text-right">{l.lengthMm ?? ''}</td>
