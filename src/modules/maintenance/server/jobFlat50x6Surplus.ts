@@ -232,6 +232,8 @@ export async function runFlat50x6Surplus(ctx: JobCtx): Promise<JobReport> {
       g.pcs += p.count;
       fromDraft.set(k, g);
     }
+    // Which source was tried and what it gave (Puja asked why the BOM was used).
+    flags.push({ Flag: `KESCo indent planner: ${planNow ? `${fromPlanner.length} ${SECTION} piece line(s) of ${KESCO_MARKS.join(' / ')} (${fromPlanner.map((p) => `${p.markNo} ${p.qty} × ${p.lengthMm}`).join(', ') || 'none'})` : `not run – ${planErr ?? (oldIndent ? 'failed' : 'no draft indent')}`}; draft cut plan: ${fromDraft.size} piece line(s)` });
     if (fromPlanner.length) {
       kesNeeds = needsOf(kes.id, fromPlanner.map((p, i) => ({ id: `plan${i}`, markNo: p.markNo, lengthMm: p.lengthMm, pcs: p.qty, hold: false })), done);
       kesBasis = `indent planner (pieces of ${oldIndent?.indent_no ?? KESCO_INDENT} regenerated)`;

@@ -23,10 +23,15 @@ export interface HeldRow {
 /** Loose mark key: case, spaces, hyphens and other symbols ignored ("FH 1" = "FH-1" = "fh1"). */
 export const looseMark = (s: unknown) => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 
-/** Same mark, loosely – also the last part of a "<drawing>/<mark>" mark. "FH-1" never matches "FH-10". */
+/**
+ * Same mark, loosely – also the last part of a "<drawing>/<mark>" mark, and a mark with a leading assembly prefix
+ * "<digits>-" (KESCo "1-FH-1", "3-FH-1" = FH-1). "FH-1" never matches "FH-10" / "1-FH-10", "A1-KIT" never "A1-KIT2".
+ */
 export function markMatch(stored: string, want: string): boolean {
   const w = looseMark(want);
-  return !!w && (looseMark(stored) === w || String(stored ?? '').split(/[/\\|]/).some((seg) => looseMark(seg) === w));
+  if (!w) return false;
+  const segs = String(stored ?? '').split(/[/\\|]/);
+  return [String(stored ?? ''), ...segs].some((s) => looseMark(s) === w || looseMark(s.trim().replace(/^\d+\s*[-_ ]\s*/, '')) === w);
 }
 
 /** Held bars per source with their store rows. */

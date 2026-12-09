@@ -29,6 +29,17 @@ test('marks match loosely (case, spaces, hyphens; drawing/mark), never a longer 
   assert.equal(markMatch('A1-KIT2', 'A1-KIT'), false);
 });
 
+test('assembly prefix "<digits>-" (KESCo 1-FH-1, 3-FH-1) matches; FCH / longer numbers never', () => {
+  for (const m of ['1-FH-1', '3-FH-1', '1 - FH-1']) assert.equal(markMatch(m, 'FH-1'), true, m);
+  assert.equal(markMatch('3-FTB-1', 'FTB-1'), true);
+  assert.equal(markMatch('1-FH-10', 'FH-1'), false);
+  assert.equal(markMatch('1-FCH-1', 'FH-1'), false);
+  assert.equal(markMatch('1-A1-KIT2', 'A1-KIT'), false);
+  assert.equal(markMatch('FH-1', '1-FH-1'), false);
+  const marks = ['1-FH-1', '1-FLP-1', '1-FLP-2', '1-FTB-1', '3-FH-1', '3-FLP-1', '3-FLP-2', '3-FTB-1', '1-FCH-1', '3-FCH-2'];
+  assert.deepEqual(marks.filter((s) => ['FH-1', 'FLP-1', 'FLP-2', 'FTB-1'].some((w) => markMatch(s, w))), marks.slice(0, 8));
+});
+
 test('surplus never negative', () => {
   assert.equal(surplusBars(171, 120), 51);
   assert.equal(surplusBars(171, 171), 0);
