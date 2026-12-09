@@ -18,6 +18,7 @@ import { runOz26826Split } from './jobOz26826Split';
 import { runPartDrawingsMarks } from './jobPartDrawingsMarks';
 import { runNotMapped } from './jobNotMapped';
 import { runBarSplitCheck } from './jobBarSplitCheck';
+import { runSectionMachineHistory } from './jobSectionMachineHistory';
 import { JW_LEGACY_FILES, runJwLegacyLoad } from './jobJwLegacy';
 import { runRmFix } from './jobRmFix';
 import { runAilRemap } from './jobAilRemap';
@@ -52,6 +53,7 @@ export const JOBS = {
   OZ26826_M1M2_DRAWINGS: { label: 'Part drawings for OZ26826-003 M1 / M2 (mesh clamp strips, Flat 75x6 × 1450, short supply) – own part drawing per mark although the assembly-level sheet CB/CEE-000538/PD lists them; holes not captured = standard IS end holes, FOR APPROVAL (Puja 09-12-2026)', files: [] as string[], run: runPartDrawingsMarks, tag: 'm1m2-drawings' },
   NOT_MAPPED_0912: { label: 'Drawings not mapped (backlog 1.6): every not-mapped mark by order and reason – approved sheet known (apply = generate the part drawing), sheet not on file (upload / chase), no drawing no. on the BOM line (tag manually); dry run = the list only', files: [] as string[], run: runNotMapped, tag: 'not-mapped' },
   BAR_SPLIT_CHECK_0912: { label: 'Bar card → orders split (backlog 3.4(d)) – REPORT ONLY (Dry run): every cutting save on a bar card – bars, input kg and pieces kg of the order · mark scrap rows must add up to the card; MISMATCH / NOT BOOKED / OVER CARD flagged. Apply is refused.', files: [] as string[], run: runBarSplitCheck, tag: 'bar-split-check' },
+  SECTION_MACHINE_FROM_ENTRIES: { label: 'Section → machine from the work done (Puja 09-12-2026): for each section + machine type, the machine on which most pieces were entered (tie = latest); fills only sections without a mapping, never changes one set by hand; dry run = proposal, apply = mapping (edit_logs)', files: [] as string[], run: runSectionMachineHistory, tag: 'section-machine-history' },
   ROLES_7: { label: 'Seven roles: Marketing / Execution logins move to Office (Execution+Purchase -> Office + Purchase)', files: [] as string[], run: runRoles7, tag: 'roles-7', backup: ['users'] },
 } as const;
 export type JobKey = keyof typeof JOBS;
