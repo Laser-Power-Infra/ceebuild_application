@@ -116,7 +116,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                     <input type="hidden" name="job" value={k} />
                     <input type="hidden" name="mode" value="DRY" />
                     {k === 'SUPPLIED_BACKFILL' && <input type="date" name="from" className="rounded border px-1 text-xs" title="Window from (default: 2 years back)" />}
-                    {(j as { input?: boolean }).input && <input type="text" name="from" placeholder="date=2026-12-09; M1=20; M2=8" className="w-64 rounded border px-1 text-xs" title="Optional inputs (key=value; …): date = cutting date, M1 / M2 = pieces cut on the new card, shift, operator, labour=inhouse, M1short / M2short = short-supply qty. Empty = dry run lists what is missing." />}
+                    {(j as { input?: boolean }).input && <input type="text" name="from" placeholder="row27=used; E123=M2" className="w-64 rounded border px-1 text-xs" title="Optional inputs (key=value; …): row27=used / free (was entry #10 cut from store row #27), E<entry no.>=M1 / M2 (mark of a found entry), date + M1 / M2 = pcs of a new back-dated cutting entry (only when none is found), shift, operator, labour=inhouse, M1short / M2short. Empty = the dry run lists what is missing." />}
                     <button className={`${btn} bg-slate-700`} disabled={running || missing.length > 0}>Dry run</button>
                   </form>
                   <form method="post" action={ACTION} className="flex items-center gap-2">
@@ -124,7 +124,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
                     <input type="hidden" name="job" value={k} />
                     <input type="hidden" name="mode" value="APPLY" />
                     {k === 'SUPPLIED_BACKFILL' && <input type="date" name="from" className="rounded border px-1 text-xs" title="Window from (default: 2 years back)" />}
-                    {(j as { input?: boolean }).input && <input type="text" name="from" placeholder="date=2026-12-09; M1=20; M2=8" className="w-64 rounded border px-1 text-xs" title="Optional inputs (key=value; …): date = cutting date, M1 / M2 = pieces cut on the new card, shift, operator, labour=inhouse, M1short / M2short = short-supply qty. Empty = dry run lists what is missing." />}
+                    {(j as { input?: boolean }).input && <input type="text" name="from" placeholder="row27=used; E123=M2" className="w-64 rounded border px-1 text-xs" title="Optional inputs (key=value; …): row27=used / free (was entry #10 cut from store row #27), E<entry no.>=M1 / M2 (mark of a found entry), date + M1 / M2 = pcs of a new back-dated cutting entry (only when none is found), shift, operator, labour=inhouse, M1short / M2short. Empty = the dry run lists what is missing." />}
                     <label className="flex items-center gap-1 text-xs">
                       <input type="checkbox" name="confirm" value="yes" /> I have checked the dry-run report{lastDry ? ` (#${lastDry.id})` : ''}
                     </label>
