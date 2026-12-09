@@ -1,6 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { barFit, openShort, parseM1M2Input, piecesPerBar, rowEvidence } from '../src/lib/orders/m1m2Short';
+import { barFit, openShort, parseM1M2Input, piecesPerBar, rowEvidence, splitByLots } from '../src/lib/orders/m1m2Short';
+
+test('balance pieces split over the Aanchal 1340 lots by allocated bars × 4', () => {
+  const r = splitByLots([{ lotId: 13, bars: 6 }, { lotId: 14, bars: 66 }], 4, [{ id: 101, pcs: 205 }, { id: 102, pcs: 82 }]);
+  assert.deepEqual(r.byEntry.get(101), [{ lotId: 13, pcs: 24 }, { lotId: 14, pcs: 181 }]);
+  assert.deepEqual(r.byEntry.get(102), [{ lotId: 14, pcs: 82 }]);
+  assert.equal(r.over, 0);
+  const short = splitByLots([{ lotId: 13, bars: 6 }, { lotId: 14, bars: 65 }], 4, [{ id: 101, pcs: 205 }, { id: 102, pcs: 82 }]);
+  assert.deepEqual(short.byEntry.get(102), [{ lotId: 14, pcs: 79 }]);
+  assert.equal(short.over, 3);
+  assert.equal(splitByLots([], 4, [{ id: 1, pcs: 5 }]).over, 5);
+});
 import { markStages, offCardStageInput } from '../src/lib/planning/prodStages';
 
 test('Flat 75x6 6000 mm: 4 × 1450 + kerf fits, 5 do not', () => {
