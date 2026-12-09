@@ -5,7 +5,7 @@ import { can } from '@/lib/auth/permissions';
 import { agedForDecision, buildStockTree, classifyRow, stockAgeDays, cutDone, markBuckets, orderProgress, stageOf, stockValue, stripTreeMoney, type ReassignTarget, type StockItem } from '@/lib/satya/stock';
 import { isSquareBar } from '@/lib/outsideJob/rules';
 import { stockHoldReason } from '@/lib/factory/stockFigures';
-import { cutPieceUse, holdReasonOf } from '@/lib/factory/readyParts';
+import { cutPieceUse, holdReasonOf, isGalvanisedPiece } from '@/lib/factory/readyParts';
 import { cutKgOf, loadOrderFacts, type OrderFacts } from './facts';
 import { assignedOrderId, reservationOrderId, uncutLotKg } from '@/lib/stores/stockReservation';
 import { normaliseClientName } from '@/lib/orders/clientRef';
@@ -189,7 +189,7 @@ export async function summaryData(role: string): Promise<SummaryData> {
     const age = stockAgeDays(c.createdAt.toISOString(), todayIst);
     const aged = !hold && agedForDecision(age, s.cutUnassignedFlagDays);
     const freeTxt = [held > 0 && held < c.pcs ? `${held} pcs allocation pending Puja` : null, c.physicalVerificationPending ? 'Free · physical verification pending' : 'Free'].filter(Boolean).join(' · ');
-    rows.push({ key: `CUTPIECE|${c.id}`, group: 'CUT_NOT_ASSIGNED', hold, orderId: null, poNumber: null, party: null, markNo: c.markNo, partCode: c.partCode, section: c.sectionLabel || m?.label || c.sectionKey, lengthMm: c.lengthMm, pcs: c.pcs, kg, stage: use === 'SAME_MARK' ? 'Finished part' : use === 'HOLD' ? 'Finished part (on hold)' : 'Cut piece', marking: c.markNo ? `Marked ${c.markNo}` : 'Not marked', markedPcs: c.markNo ? c.pcs : 0, divertiblePcs: 0, divertibleKg: 0, lockedKg: 0, status: hold ?? [freeTxt, aged && `over ${s.cutUnassignedFlagDays} d – decide reuse or scrap`].filter(Boolean).join(' · '), canGoTo: [], sourceId: c.id, note: [c.grade, c.heatNo && `heat ${c.heatNo}`, c.nablOpen && 'NABL to be arranged', c.location, use !== 'ANY' ? c.note : null].filter(Boolean).join(' · ') || null, ageDays: age, aged, stockSource: 'CUT_PIECE', scrapRequestId: scrapReq.get(`cut_piece_stock:${c.id}`) ?? null, keyway: isSquareBar(c.sectionKey, m?.sectionType) });
+    rows.push({ key: `CUTPIECE|${c.id}`, group: 'CUT_NOT_ASSIGNED', hold, orderId: null, poNumber: null, party: null, markNo: c.markNo, partCode: c.partCode, section: c.sectionLabel || m?.label || c.sectionKey, lengthMm: c.lengthMm, pcs: c.pcs, kg, stage: use === 'SAME_MARK' ? (isGalvanisedPiece(c.note) ? 'Finished part (galvanised)' : 'Finished part') : use === 'HOLD' ? 'Finished part (on hold)' : 'Cut piece', marking: c.markNo ? `Marked ${c.markNo}` : 'Not marked', markedPcs: c.markNo ? c.pcs : 0, divertiblePcs: 0, divertibleKg: 0, lockedKg: 0, status: hold ?? [freeTxt, aged && `over ${s.cutUnassignedFlagDays} d – decide reuse or scrap`].filter(Boolean).join(' · '), canGoTo: [], sourceId: c.id, note: [c.grade, c.heatNo && `heat ${c.heatNo}`, c.nablOpen && 'NABL to be arranged', c.location, use !== 'ANY' ? c.note : null].filter(Boolean).join(' · ') || null, ageDays: age, aged, stockSource: 'CUT_PIECE', scrapRequestId: scrapReq.get(`cut_piece_stock:${c.id}`) ?? null, keyway: isSquareBar(c.sectionKey, m?.sectionType) });
   }
 
   const tree = buildStockTree(items);

@@ -52,6 +52,8 @@ export interface CallLineView {
   reworkReason: string | null;
   /** Per-piece sale item (supplied separately, tag text from the BOM); null = structure mark. Never in the structure kg. */
   saleItem: string | null;
+  /** Galvanised parts reused from store (Puja 09-12-2026): "ex 108-B2 x10" – shown as "new mark (ex old mark)". */
+  exMark?: string | null;
 }
 
 export interface CallView {

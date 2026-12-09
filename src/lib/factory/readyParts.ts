@@ -9,15 +9,24 @@
 
 export const FINISHED_TAG = '[FINISHED]';
 export const HOLD_TAG = '[ON HOLD]';
+/**
+ * Already galvanised made parts in store (Puja 09-12-2026, "absolute parts" reuse – src/lib/factory/absPartsReuse.ts):
+ * like [FINISHED] they are never re-cut or matched to another mark by the open-stock match – they go to a new mark only
+ * through an allocation Puja approves (old mark → new mark), with a QC / rework item.
+ */
+export const GALV_TAG = '[GALVANISED]';
 
 /** How a cut-piece stock row may be used by the open-stock match. */
 export type CutPieceUse = 'ANY' | 'SAME_MARK' | 'HOLD';
 export function cutPieceUse(note: string | null | undefined): CutPieceUse {
   const t = String(note ?? '').toUpperCase();
   if (t.includes(HOLD_TAG)) return 'HOLD';
-  if (t.includes(FINISHED_TAG)) return 'SAME_MARK';
+  if (t.includes(FINISHED_TAG) || t.includes(GALV_TAG)) return 'SAME_MARK';
   return 'ANY';
 }
+
+/** A galvanised (already zinc-coated) piece row. */
+export const isGalvanisedPiece = (note: string | null | undefined) => String(note ?? '').toUpperCase().includes(GALV_TAG);
 
 /** Reason written after the hold tag ("[ON HOLD] cut 50 mm, BOM 65 mm | source …" -> "cut 50 mm, BOM 65 mm"). */
 export function holdReasonOf(note: string | null | undefined): string {
