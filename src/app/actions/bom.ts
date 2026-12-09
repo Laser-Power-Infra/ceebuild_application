@@ -4,6 +4,7 @@ import { read, write, cleanQuery, toId, UserError } from '@/lib/actionResult';
 import { currentUpload, listPieces, listPiecesFacet } from '@/modules/bom/server/query';
 import { confirmBom, importBom, previewBom, reopenBom, updatePiece } from '@/modules/bom/server/mutations';
 import { fileBytes } from '@/modules/bom/server/workbook';
+import { rolesWith } from '@/lib/auth/permissions';
 
 export async function currentUploadAction(orderId: unknown) {
   return read(() => currentUpload(toId(orderId, 'order')));
@@ -50,7 +51,7 @@ export async function updatePieceAction(pieceId: unknown, field: unknown, value:
 }
 
 export async function confirmBomAction(uploadId: unknown, note: unknown) {
-  return write((user) => confirmBom(toId(uploadId, 'BOM'), String(note ?? ''), user));
+  return write((user) => confirmBom(toId(uploadId, 'BOM'), String(note ?? ''), user), { roles: rolesWith('bom.validate') });
 }
 
 export async function reopenBomAction(uploadId: unknown) {

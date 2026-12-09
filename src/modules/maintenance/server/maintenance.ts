@@ -38,6 +38,7 @@ import { AIL1340_INPUT_HELP, AIL1340_LABEL, runAil1340 } from './jobAil1340';
 import { ORDER9_M1M2_LABEL, runOrder9M1M2 } from './jobOrder9M1M2';
 import { BOM_TASKS_LABEL, runBomValidateTasks } from './jobBomValidateTasks';
 import { MAIL_JOBCARDS_33_INPUT_HELP, MAIL_JOBCARDS_33_LABEL, runMailJobCards33 } from './jobMailJobCards33';
+import { ORDER29_LABEL, runOrder29Drawings } from './jobOrder29Drawings';
 import { parseJobInput } from '@/lib/maintenance/jobInput';
 
 /** Format of ORDER9_M1M2_0912's box (key=value). */
@@ -86,6 +87,14 @@ export const JOBS = {
   BOM_VALIDATE_TASKS_0912: { label: BOM_TASKS_LABEL, files: [] as string[], run: runBomValidateTasks, tag: 'bom-validate-tasks', backup: ['admin_tasks', 'approval_requests', 'rm_store_stock'] },
   ORDER9_M1M2_0912: { label: ORDER9_M1M2_LABEL, files: [] as string[], run: runOrder9M1M2, tag: 'order9-m1m2', input: ORDER9_M1M2_INPUT_HELP, backup: ['bom_pieces', 'rm_store_stock', 'production_job_lines', 'daily_plan', 'daily_plan_line', 'production_card', 'production_card_line', 'card_operation', 'production_entry', 'scrap_entries', 'qa_fab_lot_releases'] },
   MAIL_JOBCARDS_33SETS_0912: { label: MAIL_JOBCARDS_33_LABEL, files: [] as string[], run: runMailJobCards33, tag: 'mail-jobcards-33sets', input: MAIL_JOBCARDS_33_INPUT_HELP },
+  ORDER29_DRAWINGS_0912: {
+    label: ORDER29_LABEL,
+    files: [] as string[],
+    run: runOrder29Drawings,
+    tag: 'order29-drawings',
+    input: 'library=create – also make the Approved Drawing Library row RDSS/ASSAM/22 (APPROVED, sheet = the file found; only when the file is found; its line list / hole details are then entered from the sheet). Empty = file linked to both orders at order level only.',
+    backup: ['drawing_files', 'bom_pieces', 'section_master', 'item_master', 'approved_drawings'],
+  },
 } as const;
 export type JobKey = keyof typeof JOBS;
 export const JOB_KEYS = Object.keys(JOBS) as JobKey[];
@@ -378,6 +387,27 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
           const du = await c.query('DELETE FROM bom_uploads WHERE id = ANY($1::int[])', [ups]);
           done.push(`${du.rowCount} BOM Rev 3 upload(s) (with their pieces) and ${pv.rowCount} carried line validation(s) deleted`);
         }
+      }
+      // Order 29 drawings (ORDER29_DRAWINGS_0912): linked drawing rows / library row go; BOM lines, section master rows
+      // and items it changed come back from the run's copy (ids from its edit-logs).
+      if (r.job === 'ORDER29_DRAWINGS_0912') {
+        const ids = async (t: string) => (await c.query<{ id: number }>(`SELECT DISTINCT record_id AS id FROM "edit-logs" WHERE table_name = $1 AND user_name = $2 AND old_value IS DISTINCT FROM 'NONE (New Record)'`, [t, r.run_user])).rows.map((x) => x.id);
+        const df = await c.query('DELETE FROM drawing_files WHERE uploaded_by_name = $1', [r.run_user]);
+        const ad = await c.query('DELETE FROM approved_drawings WHERE created_by_name = $1', [r.run_user]);
+        const sn = await c.query('DELETE FROM section_master WHERE source = $1', [r.run_user]);
+        let bp = 0;
+        let sm = 0;
+        let im = 0;
+        const bbp = bk('bom_pieces');
+        const pids = await ids('bom_pieces');
+        if (bbp && pids.length) bp = (await c.query(`UPDATE bom_pieces x SET raw = b.raw, kg_per_m = b.kg_per_m, unit_wt_kg = b.unit_wt_kg, total_wt_kg = b.total_wt_kg FROM ${bbp} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [pids])).rowCount ?? 0;
+        const bsm = bk('section_master');
+        const sids = await ids('section_master');
+        if (bsm && sids.length) sm = (await c.query(`UPDATE section_master x SET kg_per_m = b.kg_per_m, std_basis = b.std_basis, kg_locked = b.kg_locked, updated_at = now() FROM ${bsm} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [sids])).rowCount ?? 0;
+        const bim = bk('item_master');
+        const iids = await ids('item_master');
+        if (bim && iids.length) im = (await c.query(`UPDATE item_master x SET status = b.status, section_key = b.section_key, confirmed_by = b.confirmed_by, confirmed_at = b.confirmed_at, updated_at = now() FROM ${bim} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [iids])).rowCount ?? 0;
+        done.push(`${df.rowCount} linked drawing row(s) and ${ad.rowCount} library row(s) deleted; ${bp} BOM line(s), ${sm + (sn.rowCount ?? 0)} section master row(s) (${sn.rowCount} added deleted) and ${im} item(s) restored (BOM issue flags refresh on the next re-check / Correct BOM)`);
       }
       // RM lot allocation (LOT_ALLOC_0612): the rows the run wrote go (the lots fall back to their receipt's order).
       if (r.job === 'LOT_ALLOC_0612' && (await c.query("SELECT to_regclass('rm_lot_allocations') AS t")).rows[0]?.t) {

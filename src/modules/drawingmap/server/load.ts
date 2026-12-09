@@ -30,7 +30,9 @@ export interface OrderMapping extends MappingResult {
   indent: { id: number; indentNo: string; status: string; createdAt: string; validation: ReturnType<typeof indentValidation> } | null;
 }
 
-const FEATURE_FIELD: Record<string, keyof FeatureCount> = { HOLE: 'holes', SLOT: 'slots', NOTCH: 'notches', BEND: 'bends', WELD: 'welds' };
+const SYNC_BUDGET_MS = 10_000;
+
+const FEATURE_FIELD:Record<string, keyof FeatureCount> = { HOLE: 'holes', SLOT: 'slots', NOTCH: 'notches', BEND: 'bends', WELD: 'welds' };
 
 /**
  * Item mapping of an order's BOM (the latest upload, or `uploadId`): every BOM line with its
@@ -39,7 +41,13 @@ const FEATURE_FIELD: Record<string, keyof FeatureCount> = { HOLE: 'holes', SLOT:
  */
 export async function loadMapping(orderId: number, opts: { uploadId?: number; indentId?: number; db?: Db; sync?: boolean } = {}): Promise<OrderMapping> {
   const db = opts.db ?? prisma;
-  if (opts.sync !== false) await syncOrderDocuments(orderId).catch(() => null);
+  // Picking up PO-document drawings is a side step: it never holds the mapping longer than SYNC_BUDGET_MS (the
+  // sync goes on in the background) and never fails it (Puja 09-12-2026, the tab stayed at "Loading…").
+  if (opts.sync !== false) {
+    let t: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([syncOrderDocuments(orderId).catch(() => null), new Promise((r) => (t = setTimeout(r, SYNC_BUDGET_MS)))]);
+    if (t) clearTimeout(t);
+  }
   const order = await db.order.findUnique({ where: { id: orderId }, select: { id: true, docketId: true } });
   if (!order) throw new Error('Order not found');
 
