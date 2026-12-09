@@ -115,7 +115,8 @@ export function DataTable<Row>({
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.target !== e.currentTarget && (e.target as HTMLElement).tagName === "INPUT") return;
+    const t = e.target as HTMLElement;
+    if (e.target !== e.currentTarget && (["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName) || t.isContentEditable)) return;
     const index = rows.findIndex((r) => rowId(r) === selectedId);
     let next: number | null = null;
     if (e.key === "ArrowDown") next = Math.min(rows.length - 1, index + 1);
