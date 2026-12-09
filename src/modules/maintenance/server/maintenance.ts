@@ -29,6 +29,7 @@ import { runAilRemap } from './jobAilRemap';
 import { runBomBackfill } from './jobBomBackfill';
 import { REKEY_BACKUP, runSectionRekey } from './jobSectionRekey';
 import { runLotAlloc } from './jobLotAlloc';
+import { runIndentBalance, runStockToIndents } from './jobStockToIndents';
 
 /**
  * Admin maintenance (Puja 06-12-2026: "maintenance page bana do"): pending DB migrations and the legacy data jobs run
@@ -62,6 +63,8 @@ export const JOBS = {
   LOT1_PRIORITY_PO112: { label: 'Lanarsy PO 112 – Lot 1: inspection call recorded (sent by hand 08-12-2026, no mail / reminders) + its marks = Priority 1, all stages (Puja 09-12-2026): the 58 lines of the inspection call letter of 08-12-2026 (drawing no. + mark + length) matched to the BOM marks; dry run = match list, apply = P1 (edit_logs); unmatched lines listed, never guessed', files: [] as string[], run: runLot1Priority, tag: 'lot1-priority' },
   PC_SET_ITEMS_0912: { label: 'Approved Drawing Library – per-piece sale items (Puja 09-12-2026): remark on CCPL/ES/01, CB/2025/COIL-ER-24, CCPL/EP/01 (+ letter 375 PDF awaited) and CB/2025/GI-PIP-ER-40x3M-24, and flag them PC / set item (set / nos – never bars / kg); existing remarks kept; needs migration 20261214160000', files: [] as string[], run: runPcSetItems, tag: 'pc-set-items' },
   HINGE_PARTS_OZ26826: { label: 'Assam DTR fencing – hinge parts added to the BOM (Satya planning 65, mail 03-12-2026): OZ26826-003 (100 sets, short supply) and "PO AWAITED – ADV-33SETS" (33 sets) get BOM Rev 3 = Rev 2 lines + A1-KIT2 (RD 20 × 90, 2/set), A1-KIT (Flat 50x6 × 50, 2/set), K1 (Flat 50x6 × 300, 2/set, length TO CONFIRM); standard weights, Rev 2 kept as history, Rev 3 DRAFT for Satya; then part drawings for the 3 marks (unvalidated, hinge hole Ø21–22 TO CONFIRM). No indent / card.', files: [] as string[], run: runHingeParts, tag: 'hinge-parts', backup: ['bom_uploads', 'bom_pieces', 'part_validations', 'drawing_files'] },
+  STOCK_TO_INDENTS_0912: { label: 'Free stock against open indents (Puja 09-12-2026): open demand = indent lines of live orders not on a PO (app / Tally / ERP / mail POs incl. R-PO-138), supplied from offcuts, then free stock, then GI pipe 40 NB × 1200 × 248 (store Q) – same section or the order\'s approved substitution (section_substitutions), nested with the cutting optimizer, scrap above plan_settings.stock_match_max_scrap_pct (15 %) = option only; Flat 75x6 6000 × 7 kept for OZ26826-003. Dry run = report (per line, final indent to buy with supplier split, stock used / left, options, substitutions, legacy lines); apply = one stock-assign request per stock row → order (pending Puja) + the GI pipe row. Indents / POs not changed – needs migration 20261214200000_stock_to_indents for substitutions', files: [] as string[], run: runStockToIndents, tag: 'stock-to-indents', backup: ['approval_requests', 'rm_store_stock'] },
+  INDENT_BALANCE_0912: { label: 'After Puja approves the STOCK_TO_INDENTS_0912 requests: new balance per indent line + PO amendments needed (per supplier, listed only – no mail); apply reduces only Draft / not-ordered indent lines to the balance (fully covered = From stock), edit_logs; Undo restores the lines', files: [] as string[], run: runIndentBalance, tag: 'indent-balance', backup: ['rm_indent_lines'] },
   ROLES_7: { label: 'Seven roles: Marketing / Execution logins move to Office (Execution+Purchase -> Office + Purchase)', files: [] as string[], run: runRoles7, tag: 'roles-7', backup: ['users'] },
 } as const;
 export type JobKey = keyof typeof JOBS;
@@ -350,6 +353,22 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
       if (r.job === 'LOT_ALLOC_0612' && (await c.query("SELECT to_regclass('rm_lot_allocations') AS t")).rows[0]?.t) {
         const la = await c.query('DELETE FROM rm_lot_allocations WHERE created_by_name = $1', [r.run_user]);
         done.push(`${la.rowCount} lot allocation rows deleted`);
+      }
+      // Stock to indents: the run's pending requests go, the GI pipe row it added goes when nothing was assigned from it.
+      if (r.job === 'STOCK_TO_INDENTS_0912') {
+        const ar = await c.query("DELETE FROM approval_requests WHERE type = 'STOCK_ASSIGN' AND status = 'PENDING' AND requested_by_name = $1", [r.run_user]);
+        const sr = await c.query("DELETE FROM rm_store_stock s WHERE s.created_by_name = $1 AND s.reserved_indent_no IS NULL AND NOT EXISTS (SELECT 1 FROM approval_requests a WHERE a.ref_table = 'rm_store_stock' AND a.ref_id = s.id AND a.status <> 'PENDING')", [r.run_user]);
+        done.push(`${ar.rowCount} pending stock-assign requests and ${sr.rowCount} added store row(s) deleted (approved / decided ones kept)`);
+      }
+      // Indent balance: the lines it changed come back from the run's copy.
+      if (r.job === 'INDENT_BALANCE_0912') {
+        const bil = bk('rm_indent_lines');
+        if (bil) {
+          const w = await c.query(
+            `UPDATE rm_indent_lines x SET bars = b.bars, wt_kg = b.wt_kg, ordered_to_kind = b.ordered_to_kind, order_note = b.order_note FROM ${bil} b WHERE x.id = b.id AND coalesce(x.order_note, '') LIKE '%INDENT_BALANCE_0912%' AND (x.bars IS DISTINCT FROM b.bars OR x.ordered_to_kind IS DISTINCT FROM b.ordered_to_kind OR x.order_note IS DISTINCT FROM b.order_note)`,
+          );
+          done.push(`${w.rowCount} indent lines restored`);
+        }
       }
       // Scrap re-booked for older entries (SCRAP_REBOOK_0912): the run's STAGE_AUTO rows go (the entries show NOT BOOKED again).
       if (r.job === 'SCRAP_REBOOK_0912') {
