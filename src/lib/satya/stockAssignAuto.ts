@@ -13,6 +13,7 @@
  *  - the requested bars <= the bars the order's open pieces still need (no over-assignment);
  *  - the row is still free (active, not assigned, not "Not to be cut", enough bars) – a reassignment always goes to Puja;
  *  - the row is not a kept row (e.g. Flat 75x6 6000 × 7 kept for OZ26826-003);
+ *  - the request is not marked "Puja decides" (payload.pujaDecides – e.g. surplus of another order's reserved stock);
  *  - no confusion: no other pending request on the same row, and no other order fits the same bars within
  *    STOCK_ASSIGN_TIE_PCT (default 1) percentage points of scrap with an equal or higher priority.
  */
@@ -56,6 +57,11 @@ export interface StockAssignAutoIn {
   otherPendingIds: number[];
   /** Kept row note (null = not kept). */
   kept: string | null;
+  /**
+   * Request marked for Puja only (payload.pujaDecides, e.g. FLAT50X6_SURPLUS_0912 "transfer from another order's
+   * reserved stock – Puja decides"): never auto-approved, whatever the other rules say. null / absent = not marked.
+   */
+  pujaOnly?: string | null;
 }
 
 export interface StockAssignAutoOut {
@@ -108,6 +114,7 @@ export function decideStockAssign(x: StockAssignAutoIn, s: StockAssignAutoSettin
     if (x.bars > x.row.qty) reasons.push(`Asks ${x.bars} bars, the row has ${x.row.qty}`);
   }
   if (x.kept) reasons.push(`Kept row: ${x.kept}`);
+  if (x.pujaOnly) reasons.push(`Puja decides: ${x.pujaOnly}`);
   if (x.otherPendingIds.length) reasons.push(`Confusion: another request pending on the same row (${x.otherPendingIds.map((i) => `#${i}`).join(', ')})`);
 
   // The order

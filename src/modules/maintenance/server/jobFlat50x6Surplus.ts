@@ -1,0 +1,418 @@
+// FLAT50X6_SURPLUS_0912 (Puja 09-12-2026): Flat 50x6 bars held for Lanarsy PO 112 (171 = 154 kept for IND-2-4 +
+// 17 assigned through approval #14) – Lanarsy is served first (open pieces nested with the cutting optimizer), the
+// surplus is proposed to KESCo PO N926Y-00023 (FH-1, FLP-1, FLP-2, FTB-1 – the pieces that lost store row #23), then to
+// the Badarpur order "PO AWAITED – ADV-33SETS" (A1-KIT, L3; K1 held back until its length is confirmed).
+//  Dry run = report: held bars by source, Lanarsy's open need + nesting, surplus, proposed requests, store row #23
+//            history, KESCo IND-26-1 Flat 50x6 to buy now / if the requests are approved.
+//  Apply   = (1) one STOCK_ASSIGN request per store row → order, PENDING for Puja (payload.pujaDecides – the stock-assign
+//            auto rule never approves them; no stock moves until she approves); (2) KESCo's DRAFT indent regenerated
+//            through the indent planner without store row #23 (issued indents never touched).
+//  Undo    = the pending requests go, the regenerated draft goes and the old draft comes back from the run's copy.
+// Pure rules in src/lib/rm/surplusTransfer.ts (tests/surplusTransfer.test.ts).
+import type { AuthUser } from '@/lib/auth/server';
+import { needUser, type JobCtx, type JobReport } from './jobTypes';
+import { pickRows, serveSurplus, splitHeld, type BarGroup, type HeldRow } from '@/lib/rm/surplusTransfer';
+import { barPatternLines, type OpenLine } from '@/lib/planning/dailyPlan';
+import type { StockLot } from '@/lib/planning/cutting';
+
+export const SURPLUS_JOB_TAG = 'FLAT50X6_SURPLUS_0912';
+export const PUJA_DECIDES = "Transfer from another order's reserved stock (Lanarsy PO 112 surplus) – Puja decides";
+const SECTION = 'Flat 50x6';
+const LANARSY_KEY = 'LILSBPDCLRDSSGIFABRICATIONMATERIAL202627112';
+const KESCO_KEY = 'N926Y00023';
+const KESCO_INDENT = 'IND-26-1';
+const LOST_ROW = 23;
+const APPROVAL_14 = 14;
+const BADARPUR_PO = 'PO AWAITED – ADV-33SETS';
+/** Puja's brief: the held split and the pieces asked for (checked against the BOM; differences flagged). */
+const BRIEF = { kept: 154, approval: 17, keptFor: 'IND-2-4' };
+const KESCO_MARKS = ['FH-1', 'FLP-1', 'FLP-2', 'FTB-1'];
+const BADARPUR_MARKS: { mark: string; pcs: number; lengthMm: number; heldBack?: string }[] = [
+  { mark: 'A1-KIT', pcs: 17, lengthMm: 50 },
+  { mark: 'L3', pcs: 8, lengthMm: 150 },
+  { mark: 'K1', pcs: 66, lengthMm: 300, heldBack: 'after K1 length confirmation – not raised' },
+];
+
+type Row = Record<string, unknown>;
+const up = (s: unknown) => String(s ?? '').trim().toUpperCase();
+const mk = (s: unknown) => up(s).replace(/\s+/g, '');
+const num = (v: unknown) => (v === null || v === undefined || v === '' ? 0 : Number(v) || 0);
+const r3 = (n: number) => Math.round(n * 1000) / 1000;
+
+interface Need {
+  key: string;
+  markNo: string;
+  lengthMm: number;
+  bomPcs: number;
+  done: number;
+  open: number;
+  hold: boolean;
+}
+
+export async function runFlat50x6Surplus(ctx: JobCtx): Promise<JobReport> {
+  const user = needUser(ctx);
+  const apply = ctx.apply && !!user;
+  const { prisma } = await import('@/lib/prisma');
+  const { getPlanSettings } = await import('@/modules/settings/server');
+  const { loadSectionMasterIndex } = await import('@/modules/sections/server/keys');
+  const { sectionKeyWithMaster } = await import('@/lib/bom/parse');
+  const { isNotFabricated } = await import('@/lib/bom/checks');
+  const { reservationOrderId, assignedOrderId, netOpenByBars, assignedIndentNo } = await import('@/lib/stores/stockReservation');
+  const q = <T = Row>(s: string, ...p: unknown[]) => prisma.$queryRawUnsafe<T[]>(s, ...p);
+  const st = await getPlanSettings();
+  const cut = { kerfMm: st.kerfMm, endAllowanceMm: st.endAllowanceMm };
+  const idx = await loadSectionMasterIndex();
+  const norm = (k: string | null | undefined) => sectionKeyWithMaster(k ?? '', idx, { storedKey: true }) ?? up(k);
+  const key = norm(SECTION);
+  const kgpmRows = await q<{ k: string; kgpm: unknown }>(`SELECT section_key AS k, kg_per_m AS kgpm FROM section_master WHERE kg_per_m > 0`);
+  const kgpm = Number(kgpmRows.find((r) => norm(r.k) === key)?.kgpm ?? 0) || 2.355; // 50 × 6 × 0.00785 when the master has no row
+  const kgOf = (mm: number, pcs: number) => r3((mm / 1000) * kgpm * pcs);
+
+  const flags: Row[] = [];
+
+  // ---------------------------------------------------------------- orders
+  const findOrder = async (where: string, ...p: unknown[]) => (await q<{ id: number; po_number: string; docket_no: string | null; cancel_status: string | null }>(`SELECT id, po_number, docket_no, cancel_status FROM orders WHERE ${where} ORDER BY id LIMIT 1`, ...p))[0] ?? null;
+  const lan = await findOrder(`regexp_replace(upper(po_number), '[^A-Z0-9]', '', 'g') = $1`, LANARSY_KEY);
+  if (!lan) throw new Error('Lanarsy PO 112 not found.');
+  const kes = await findOrder(`regexp_replace(upper(po_number), '[^A-Z0-9]', '', 'g') LIKE '%' || $1 || '%'`, KESCO_KEY);
+  const bad = await findOrder(`po_number = $1 OR (upper(po_number) LIKE 'PO AWAITED%' AND upper(po_number) LIKE '%ADV-33SETS%')`, BADARPUR_PO);
+  if (!kes) flags.push({ Flag: 'KESCo order PO N926Y-00023 not found – nothing proposed to it' });
+  if (!bad) flags.push({ Flag: `Badarpur order "${BADARPUR_PO}" not found – nothing proposed to it` });
+  const ref = (o: { po_number: string; docket_no: string | null }) => `${o.po_number}${o.docket_no ? ` (docket ${o.docket_no})` : ''}`;
+
+  // ---------------------------------------------------------------- open pieces of an order (Flat 50x6)
+  async function openOf(orderId: number, marks: string[] | null): Promise<{ needs: Need[]; bom: string }> {
+    const ups = await q<{ id: number; status: string; file_name: string | null }>(`SELECT id, status, file_name FROM bom_uploads WHERE order_id = $1 ORDER BY id DESC`, orderId);
+    const u = ups.find((x) => x.status === 'CORRECT') ?? ups[0];
+    if (!u) return { needs: [], bom: 'no BOM' };
+    const ps = await q(`SELECT id, mark_no, section, section_key, length_mm, total_qty, qty_per_set, sets, supply_hold, raw FROM bom_pieces WHERE upload_id = $1 ORDER BY row_no, id`, u.id);
+    const want = marks ? new Set(marks.map(mk)) : null;
+    const lines = ps.filter((p) => String(p.mark_no ?? '').trim() && num(p.length_mm) > 0 && norm((p.section_key as string) ?? (p.section as string)) === key && !isNotFabricated(p.raw) && (!want || want.has(mk(p.mark_no))));
+    const done = new Map<string, number>();
+    const cuts = await q<{ mark: string; pcs: number }>(`SELECT upper(btrim(mark_no)) AS mark, coalesce(sum(pieces), 0)::int AS pcs FROM production_entries WHERE order_id = $1 AND operation IN ('CROPPING', 'SHEARING') GROUP BY 1`, orderId);
+    const allocs = await q<{ mark: string; pcs: number }>(
+      `SELECT upper(btrim(mark_no)) AS mark, coalesce(sum(pcs), 0)::int AS pcs FROM stock_allocations WHERE order_id = $1 AND status IN ('PENDING', 'APPROVED') AND NOT (status = 'APPROVED' AND source_kind = 'CUT_PIECE') GROUP BY 1`,
+      orderId,
+    ).catch(() => [] as { mark: string; pcs: number }[]);
+    for (const r of [...cuts, ...allocs]) done.set(mk(r.mark), (done.get(mk(r.mark)) ?? 0) + Number(r.pcs));
+    const needs: Need[] = [];
+    for (const p of lines) {
+      const m = String(p.mark_no).trim();
+      const total = num(p.total_qty) || num(p.qty_per_set) * (num(p.sets) || 1);
+      const d = Math.min(total, done.get(mk(m)) ?? 0);
+      done.set(mk(m), (done.get(mk(m)) ?? 0) - d);
+      needs.push({ key: `${orderId}|${p.id}`, markNo: m, lengthMm: num(p.length_mm), bomPcs: total, done: d, open: Math.max(0, Math.round(total - d)), hold: !!p.supply_hold });
+    }
+    return { needs, bom: `${u.status === 'CORRECT' ? 'validated BOM' : `latest BOM (${String(u.status).toLowerCase()} – not validated)`}${u.file_name ? ` ${u.file_name}` : ''}` };
+  }
+  const toLines = (orderId: number, po: string, needs: Need[]): OpenLine[] =>
+    needs.filter((n) => n.open > 0).map((n) => ({ key: n.key, orderId, poNumber: po, markNo: n.markNo, lengthMm: n.lengthMm, open: n.open, reservedRank: 2, priority: null, deliveryDue: null, planDate: null, partCode: null }));
+
+  /** Pieces already covered for a receiving order: its own assigned bars of the section + pending requests (not this job). */
+  async function netCovered(orderId: number, lines: OpenLine[], note: string[]): Promise<OpenLine[]> {
+    const rows = await prisma.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, reservedIndentNo: assignedIndentNo(orderId) } });
+    const mine = rows.filter((r) => norm(r.sectionKey) === key);
+    const byLen = new Map<number, number>();
+    for (const l of lines) byLen.set(l.lengthMm, (byLen.get(l.lengthMm) ?? 0) + l.open);
+    let pieces = [...byLen].map(([len, open]) => ({ len, open }));
+    if (mine.length) {
+      pieces = netOpenByBars(pieces, mine.map((r) => ({ lengthMm: r.lengthMm, qty: r.qty })), st.endAllowanceMm, st.kerfMm);
+      note.push(`own assigned bars of ${SECTION} netted first: ${mine.map((r) => `store row #${r.id} × ${r.qty}`).join(', ')}`);
+    }
+    const pend = await q<{ id: number; payload: Row }>(`SELECT id, payload FROM approval_requests WHERE type = 'STOCK_ASSIGN' AND status IN ('PENDING', 'APPLYING') AND order_id = $1 AND coalesce(payload->>'job', '') <> $2`, orderId, SURPLUS_JOB_TAG);
+    for (const r of pend) {
+      if (norm(String(r.payload.section ?? '')) !== key) continue;
+      let pcs = (Number(r.payload.piecesPerBar) || 1) * (Number(r.payload.pcs) || 0);
+      for (const p of pieces.sort((a, b) => b.len - a.len)) {
+        const c = Math.min(pcs, p.open);
+        p.open -= c;
+        pcs -= c;
+      }
+      note.push(`pending stock-assign request #${r.id} for this order netted`);
+    }
+    const left = new Map(pieces.map((p) => [p.len, p.open]));
+    return lines.map((l) => {
+      const n = Math.min(l.open, left.get(l.lengthMm) ?? 0);
+      left.set(l.lengthMm, (left.get(l.lengthMm) ?? 0) - n);
+      return { ...l, open: n };
+    });
+  }
+
+  // ---------------------------------------------------------------- 1. bars held for Lanarsy
+  const store = await prisma.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, reservedIndentNo: { not: null } }, orderBy: { id: 'asc' } });
+  const heldRows = store.filter((s) => norm(s.sectionKey) === key && reservationOrderId(s.reservedIndentNo) === lan.id);
+  const assignReqs = await q<{ id: number; status: string; ref_id: number | null; decided_by_name: string | null; decided_at: Date | null; payload: Row }>(
+    `SELECT id, status, ref_id, decided_by_name, decided_at, payload FROM approval_requests WHERE type = 'STOCK_ASSIGN' AND order_id = $1 ORDER BY id`,
+    lan.id,
+  );
+  const sourceOf = (s: (typeof heldRows)[number]): string => {
+    if (assignedOrderId(s.reservedIndentNo) !== lan.id) return `Kept for ${s.reservedIndentNo}`;
+    const from = Number(/Assigned from stock row #(\d+)/.exec(s.note ?? '')?.[1]) || s.id;
+    const a = assignReqs.find((r) => r.status === 'APPROVED' && (r.ref_id === from || r.ref_id === s.id));
+    return a ? `Assigned – approval #${a.id}` : 'Assigned to the order (approval not found)';
+  };
+  // Preferred order for the transfer: rows kept for the indent first, then assigned rows (Puja's own approval).
+  const held: (HeldRow & { code: string; location: string | null; section: string })[] = heldRows
+    .map((s) => ({ id: s.id, lengthMm: s.lengthMm, qty: s.qty, source: sourceOf(s), code: s.reservedIndentNo ?? '', location: s.location, section: s.section }))
+    .sort((a, b) => Number(a.source.startsWith('Assigned')) - Number(b.source.startsWith('Assigned')) || b.qty - a.qty || a.id - b.id);
+  const split = splitHeld(held);
+  const heldTotal = held.reduce((a, r) => a + r.qty, 0);
+  const keptBars = held.filter((r) => r.source === `Kept for ${BRIEF.keptFor}`).reduce((a, r) => a + r.qty, 0);
+  const apprBars = held.filter((r) => r.source === `Assigned – approval #${APPROVAL_14}`).reduce((a, r) => a + r.qty, 0);
+  if (keptBars !== BRIEF.kept || apprBars !== BRIEF.approval)
+    flags.push({ Flag: `Held bars found differ from the brief: kept for ${BRIEF.keptFor} ${keptBars} (brief ${BRIEF.kept}), approval #${APPROVAL_14} ${apprBars} (brief ${BRIEF.approval}); total held ${heldTotal} – the job works on what is in the store` });
+  const groups: BarGroup[] = [...new Set(held.map((r) => r.lengthMm))].map((len) => ({ lengthMm: len, bars: held.filter((r) => r.lengthMm === len).reduce((a, r) => a + r.qty, 0) }));
+  const heldSheet: Row[] = held.map((r) => ({ 'Store row': `#${r.id}`, Section: r.section, 'Length mm': r.lengthMm, Bars: r.qty, Kg: kgOf(r.lengthMm, r.qty), 'Held as': r.source, Location: r.location ?? '' }));
+  const a14 = (await q(`SELECT id, type, status, order_id, ref_id, payload, decided_by_name, decided_at FROM approval_requests WHERE id = $1`, APPROVAL_14))[0];
+  if (a14 && (a14.type !== 'STOCK_ASSIGN' || Number(a14.order_id) !== lan.id)) flags.push({ Flag: `Approval #${APPROVAL_14} is ${a14.type} for another order – not the Lanarsy stock assign of the brief` });
+
+  // ---------------------------------------------------------------- 2. Lanarsy's open need + nesting
+  const lanOpen = await openOf(lan.id, null);
+  if (lanOpen.needs.some((n) => n.hold)) flags.push({ Flag: `Lanarsy marks on supply hold kept in its need (served first): ${[...new Set(lanOpen.needs.filter((n) => n.hold).map((n) => n.markNo))].join(', ')}` });
+  const lanLines = toLines(lan.id, lan.po_number, lanOpen.needs);
+
+  // ---------------------------------------------------------------- 4. receiving orders' pieces
+  const kesNote: string[] = [];
+  const kesOpen = kes ? await openOf(kes.id, KESCO_MARKS) : { needs: [] as Need[], bom: '–' };
+  const kesLines = kes ? await netCovered(kes.id, toLines(kes.id, kes.po_number, kesOpen.needs.filter((n) => !n.hold)), kesNote) : [];
+  if (kesOpen.needs.some((n) => n.hold)) flags.push({ Flag: `KESCo marks on supply hold left out: ${kesOpen.needs.filter((n) => n.hold).map((n) => n.markNo).join(', ')}` });
+  for (const m of KESCO_MARKS) if (kes && !kesOpen.needs.some((n) => mk(n.markNo) === mk(m))) flags.push({ Flag: `KESCo mark ${m}: no ${SECTION} line on the ${kesOpen.bom}` });
+
+  const badNote: string[] = [];
+  const badOpen = bad ? await openOf(bad.id, BADARPUR_MARKS.map((b) => b.mark)) : { needs: [] as Need[], bom: '–' };
+  const badBrief: Row[] = [];
+  const badLinesAll: OpenLine[] = [];
+  const k1Lines: OpenLine[] = [];
+  if (bad) {
+    for (const b of BADARPUR_MARKS) {
+      const onBom = badOpen.needs.filter((n) => mk(n.markNo) === mk(b.mark));
+      let ls: OpenLine[];
+      let basis: string;
+      if (onBom.length) {
+        ls = toLines(bad.id, bad.po_number, onBom.filter((n) => !n.hold));
+        const open = ls.reduce((a, l) => a + l.open, 0);
+        basis = `${badOpen.bom}: open ${open} pcs × ${[...new Set(onBom.map((n) => n.lengthMm))].join(' / ')} mm`;
+        if (open !== b.pcs || onBom.some((n) => n.lengthMm !== b.lengthMm)) flags.push({ Flag: `Badarpur ${b.mark}: BOM open ${open} pcs × ${[...new Set(onBom.map((n) => n.lengthMm))].join(' / ')} mm, brief ${b.pcs} × ${b.lengthMm} – the BOM figure is used` });
+      } else {
+        ls = [{ key: `${bad.id}|brief|${b.mark}`, orderId: bad.id, poNumber: bad.po_number, markNo: b.mark, lengthMm: b.lengthMm, open: b.pcs, reservedRank: 2, priority: null, deliveryDue: null, planDate: null, partCode: null }];
+        basis = `not a ${SECTION} line on the ${badOpen.bom} – Puja's brief used (${b.pcs} × ${b.lengthMm} mm)`;
+        flags.push({ Flag: `Badarpur ${b.mark}: ${basis}` });
+      }
+      if (b.heldBack) k1Lines.push(...ls);
+      else badLinesAll.push(...ls);
+      badBrief.push({ Mark: b.mark, 'Brief pcs × mm': `${b.pcs} × ${b.lengthMm}`, Basis: basis, Status: b.heldBack ? `HELD BACK – ${b.heldBack}` : 'Proposed' });
+    }
+  }
+  const badLines = bad ? await netCovered(bad.id, badLinesAll, badNote) : [];
+
+  // ---------------------------------------------------------------- 3. surplus (Lanarsy first, then KESCo, then Badarpur)
+  const takers = [
+    ...(kes ? [{ key: 'KESCO', label: ref(kes), lines: kesLines }] : []),
+    ...(bad ? [{ key: 'BADARPUR', label: ref(bad), lines: badLines }] : []),
+    ...(bad && k1Lines.length ? [{ key: 'K1', label: `${ref(bad)} – K1 (held back)`, lines: k1Lines }] : []),
+  ];
+  const res = serveSurplus(groups, lanLines, takers, cut);
+  const lanNeed = res.holder.barsUsed;
+
+  const needSheet: Row[] = lanOpen.needs.map((n) => ({ Mark: n.markNo, 'Cut length mm': n.lengthMm, 'BOM pcs': n.bomPcs, 'Cut / allocated pcs': n.done, 'Open pcs': n.open, 'Open kg': kgOf(n.lengthMm, n.open), 'Supply hold': n.hold ? 'yes' : '' }));
+  needSheet.push({ Mark: 'TOTAL', 'BOM pcs': lanOpen.needs.reduce((a, n) => a + n.bomPcs, 0), 'Cut / allocated pcs': lanOpen.needs.reduce((a, n) => a + n.done, 0), 'Open pcs': lanOpen.needs.reduce((a, n) => a + n.open, 0), 'Open kg': r3(lanOpen.needs.reduce((a, n) => a + kgOf(n.lengthMm, n.open), 0)) });
+  const nestRows = (who: string, plans: { lengthMm: number; plan: { patterns: Parameters<typeof barPatternLines>[0]; barsUsed: number; scrapPct: number } }[]) =>
+    plans.flatMap((p) => barPatternLines(p.plan.patterns, p.lengthMm).map((t, i) => ({ For: who, 'Bar mm': p.lengthMm, 'Bars used': i === 0 ? p.plan.barsUsed : '', 'Scrap % (avg)': i === 0 ? p.plan.scrapPct : '', Pattern: t })));
+  const nestSheet: Row[] = [
+    ...nestRows(`Lanarsy ${lan.po_number}`, res.holder.plans),
+    ...res.holder.unplaced.map((u) => ({ For: `Lanarsy ${lan.po_number}`, 'Bar mm': '', 'Bars used': '', 'Scrap % (avg)': '', Pattern: `NOT PLACED on the held bars: ${u.markNo} ${u.pcs} pcs × ${u.lengthMm} mm` })),
+    ...res.takers.flatMap((t) => nestRows(t.label, t.nest.plans)),
+    ...res.takers.flatMap((t) => t.nest.unplaced.map((u) => ({ For: t.label, 'Bar mm': '', 'Bars used': '', 'Scrap % (avg)': '', Pattern: `Not covered by the surplus: ${u.markNo} ${u.pcs} pcs × ${u.lengthMm} mm` }))),
+  ];
+
+  // ---------------------------------------------------------------- proposed requests
+  const raise = res.takers.filter((t) => t.key !== 'K1' && t.nest.barsUsed > 0);
+  const picks = pickRows(held, raise.flatMap((t) => t.nest.used.map((u) => ({ key: t.key, lengthMm: u.lengthMm, bars: u.bars }))));
+  const rowById = new Map(held.map((r) => [r.id, r]));
+  const takerOf = new Map(res.takers.map((t) => [t.key, t]));
+  const orderOfKey = (k: string) => (k === 'KESCO' ? kes! : bad!);
+  const proposals = picks.map((p) => {
+    const t = takerOf.get(p.key)!;
+    const o = orderOfKey(p.key);
+    const lines = (p.key === 'KESCO' ? kesLines : badLines).map((l) => ({ markNo: l.markNo, lengthMm: l.lengthMm, pcs: t.nest.placed.get(l.key) ?? 0 })).filter((l) => l.pcs > 0);
+    const pcs = lines.reduce((a, l) => a + l.pcs, 0);
+    const barsOrder = t.nest.used.filter((u) => u.lengthMm === p.lengthMm).reduce((a, u) => a + u.bars, 0) || 1;
+    const scrap = t.nest.plans.find((x) => x.lengthMm === p.lengthMm)?.plan.scrapPct ?? 0;
+    return { ...p, order: o, label: t.label, lines, pcs, piecesPerBar: Math.max(1, Math.round(pcs / barsOrder)), scrapPct: scrap, row: rowById.get(p.rowId)! };
+  });
+  const surplusSheet: Row[] = [
+    ...res.takers.map((t) => ({
+      Order: t.label,
+      Marks: (t.key === 'KESCO' ? kesLines : t.key === 'BADARPUR' ? badLines : k1Lines).map((l) => `${l.markNo} ${l.open} × ${l.lengthMm}`).join(', ') || '–',
+      'Open pcs': (t.key === 'KESCO' ? kesLines : t.key === 'BADARPUR' ? badLines : k1Lines).reduce((a, l) => a + l.open, 0),
+      'Bars (nested)': t.nest.barsUsed,
+      'Pcs placed': [...t.nest.placed.values()].reduce((a, n) => a + n, 0),
+      'Not covered pcs': t.nest.unplaced.reduce((a, u) => a + u.pcs, 0),
+      'Surplus bars left after': t.left.reduce((a, g) => a + g.bars, 0),
+      Status: t.key === 'K1' ? 'HELD BACK – after K1 length confirmation (not raised)' : t.nest.barsUsed ? 'Request(s) to Puja' : 'Nothing to raise',
+    })),
+  ];
+  const reqSheet: Row[] = proposals.map((p) => ({
+    'From store row': `#${p.rowId}`, 'Held as': p.row.source, To: p.label, Section: p.row.section, 'Length mm': p.lengthMm, Bars: p.bars, Kg: kgOf(p.lengthMm, p.bars),
+    Pieces: p.lines.map((l) => `${l.markNo} ${l.pcs} × ${l.lengthMm}`).join(', '), 'Pcs / bar': p.piecesPerBar, 'Scrap %': p.scrapPct, Decision: 'Puja decides (never auto-approved)',
+  }));
+
+  // ---------------------------------------------------------------- store row #23
+  const r23 = await prisma.rmStoreStock.findUnique({ where: { id: LOST_ROW } });
+  const r23Sheet: Row[] = [];
+  if (!r23) r23Sheet.push({ What: `Store row #${LOST_ROW}`, Detail: 'not in the store register' });
+  else {
+    const holder = reservationOrderId(r23.reservedIndentNo);
+    const ho = holder ? await findOrder('id = $1', holder) : null;
+    r23Sheet.push({ What: `Store row #${LOST_ROW} now`, Detail: `${r23.section} ${r23.lengthMm} mm × ${r23.qty} bars, ${r23.active ? 'in the store' : 'not active'}, ${r23.reservedIndentNo ? `reserved: ${r23.reservedIndentNo}${ho ? ` (${ho.po_number})` : ''}` : 'free'}${r23.notToCut ? `, not to be cut: ${r23.notToCut}` : ''}${r23.note ? `, note: ${r23.note}` : ''}` });
+  }
+  const split23 = await prisma.rmStoreStock.findMany({ where: { note: `Assigned from stock row #${LOST_ROW}` }, orderBy: { id: 'asc' } });
+  for (const s of split23) r23Sheet.push({ What: `Split row #${s.id}`, Detail: `${s.section} ${s.lengthMm} mm × ${s.qty}, ${s.active ? 'in the store' : 'not active'}, reserved ${s.reservedIndentNo ?? '– (free)'} by ${s.createdByName ?? '–'} on ${s.createdAt.toISOString().slice(0, 10)}` });
+  const req23 = await q<{ id: number; type: string; status: string; order_id: number | null; summary: string; decided_by_name: string | null; decided_at: Date | null }>(`SELECT id, type, status, order_id, summary, decided_by_name, decided_at FROM approval_requests WHERE ref_table = 'rm_store_stock' AND ref_id = $1 ORDER BY id`, LOST_ROW);
+  for (const r of req23) r23Sheet.push({ What: `Approval #${r.id} (${r.type})`, Detail: `${r.status}: ${r.summary}${r.decided_by_name ? ` – by ${r.decided_by_name} ${r.decided_at?.toISOString().slice(0, 10) ?? ''}` : ''}` });
+  const log23 = await q<{ field_name: string; old_value: string | null; new_value: string | null; user_name: string | null; at: Date }>(`SELECT field_name, old_value, new_value, user_name, created_at AS at FROM edit_logs WHERE table_name = 'rm_store_stock' AND record_id = $1 ORDER BY id`, LOST_ROW).catch(() => []);
+  for (const l of log23) r23Sheet.push({ What: `Log ${l.at instanceof Date ? l.at.toISOString().slice(0, 16).replace('T', ' ') : ''} ${l.field_name}`, Detail: `${l.old_value ?? '–'} → ${l.new_value ?? '–'} (${l.user_name ?? '–'})`.slice(0, 500) });
+  const r23Text = !r23 ? 'not in the store register' : r23.reservedIndentNo && reservationOrderId(r23.reservedIndentNo) !== kes?.id ? `now reserved ${r23.reservedIndentNo} (another order)` : !r23.active || r23.qty <= 0 ? 'used / not active' : r23.reservedIndentNo ? `reserved ${r23.reservedIndentNo}` : 'free';
+
+  // ---------------------------------------------------------------- 5. KESCo IND-26-1
+  const indentSheet: Row[] = [];
+  let indentOk = false;
+  let oldIndent: { id: number; indent_no: string; status: string; strategy: string; plan: Row | null; order_id: number } | null = null;
+  const kesBars = proposals.filter((p) => p.key === 'KESCO').reduce((a, p) => a + p.bars, 0);
+  if (kes) {
+    oldIndent = (await q<{ id: number; indent_no: string; status: string; strategy: string; plan: Row | null; order_id: number }>(`SELECT id, indent_no, status, strategy, plan, order_id FROM rm_indents WHERE indent_no = $1`, KESCO_INDENT))[0] ?? null;
+    if (oldIndent && oldIndent.order_id !== kes.id) {
+      flags.push({ Flag: `${KESCO_INDENT} belongs to another order – KESCo's latest draft used instead` });
+      oldIndent = null;
+    }
+    oldIndent ??= (await q<{ id: number; indent_no: string; status: string; strategy: string; plan: Row | null; order_id: number }>(`SELECT id, indent_no, status, strategy, plan, order_id FROM rm_indents WHERE order_id = $1 AND kind = 'PRIMARY' AND status = 'DRAFT' ORDER BY id DESC LIMIT 1`, kes.id))[0] ?? null;
+  }
+  const sec = (pl: { lines: { sectionKey: string; lineType: string; bars: number; bufferBars: number; wtKg: number; barLengthMm: number }[]; stock?: { sectionKey: string; pieces: number; barsUsed: number; lengthMm: number; note?: string | null }[] }) => {
+    const ls = pl.lines.filter((l) => norm(l.sectionKey) === key && l.lineType !== 'STOCK');
+    const ss = (pl.stock ?? []).filter((s) => norm(s.sectionKey) === key && s.barsUsed > 0);
+    return {
+      buyBars: ls.reduce((a, l) => a + l.bars + l.bufferBars, 0),
+      buyKg: r3(ls.reduce((a, l) => a + Number(l.wtKg || 0), 0)),
+      buyLines: ls.map((l) => `${l.bars + l.bufferBars} × ${l.barLengthMm}`).join(', ') || '–',
+      stockPcs: ss.reduce((a, s) => a + s.pieces, 0),
+      stockBars: ss.reduce((a, s) => a + s.barsUsed, 0),
+      stockText: ss.map((s) => `${String(s.note ?? '').replace(/store#(\d+)/, 'store row #$1')} ${s.barsUsed} × ${s.lengthMm} (${s.pieces} pcs)`).join('; ') || '–',
+    };
+  };
+  let planNow: Awaited<ReturnType<(typeof import('@/modules/rm/server/indents'))['planOrderIndent']>> | null = null;
+  if (kes && !oldIndent) flags.push({ Flag: `KESCo has no draft indent (${KESCO_INDENT} not found) – nothing regenerated` });
+  if (kes && oldIndent) {
+    const { planOrderIndent } = await import('@/modules/rm/server/indents');
+    type Tx = Parameters<typeof planOrderIndent>[0];
+    const strategy = oldIndent.strategy === 'STANDARD' ? 'STANDARD' : 'MIXED';
+    const oldLines = await q<{ section_key: string; line_type: string; bars: number; buffer_bars: number; wt_kg: unknown; bar_length_mm: number }>(`SELECT section_key, line_type, bars, buffer_bars, wt_kg, bar_length_mm FROM rm_indent_lines WHERE indent_id = $1`, oldIndent.id);
+    const oldSec = sec({ lines: oldLines.map((l) => ({ sectionKey: l.section_key, lineType: l.line_type, bars: l.bars, bufferBars: l.buffer_bars, wtKg: Number(l.wt_kg) || 0, barLengthMm: l.bar_length_mm })), stock: ((oldIndent.plan as { stock?: [] } | null)?.stock ?? []) as never });
+    const used23 = /store#23\b/.test(JSON.stringify((oldIndent.plan as { stock?: unknown } | null)?.stock ?? []));
+    indentSheet.push({ Indent: `${oldIndent.indent_no} as it is (${oldIndent.status})`, 'Requirement pcs / kg': '', 'From stock': oldSec.stockText, 'Stock pcs': oldSec.stockPcs, 'Stock bars': oldSec.stockBars, 'To buy bars': oldSec.buyBars, 'To buy kg': oldSec.buyKg, 'To buy lines': oldSec.buyLines, Note: used23 ? `planned on store row #${LOST_ROW} (no longer available)` : `store row #${LOST_ROW} not in this plan` });
+    try {
+      planNow = await planOrderIndent(prisma as unknown as Tx, kes.id, strategy, { excludeStockIds: [LOST_ROW] });
+      const req = planNow.input.pieces.filter((p) => norm(p.sectionKey) === key);
+      const reqText = `${req.reduce((a, p) => a + p.qty, 0)} pcs / ${r3(req.reduce((a, p) => a + kgOf(p.lengthMm, p.qty), 0))} kg`;
+      const now = sec(planNow.plan);
+      indentSheet.push({ Indent: `Regenerated now (without store row #${LOST_ROW})`, 'Requirement pcs / kg': reqText, 'From stock': now.stockText, 'Stock pcs': now.stockPcs, 'Stock bars': now.stockBars, 'To buy bars': now.buyBars, 'To buy kg': now.buyKg, 'To buy lines': now.buyLines, Note: apply ? 'applied – new draft' : 'apply = this draft' });
+      const lot0 = held.find((h) => proposals.some((p) => p.key === 'KESCO' && p.rowId === h.id));
+      const planKey = Object.keys(planNow.input.sections).find((k) => norm(k) === key) ?? heldRows.find((h) => h.id === lot0?.id)?.sectionKey;
+      if (kesBars > 0 && lot0 && planKey) {
+        const extra: StockLot[] = [{ sectionKey: planKey, lengthMm: lot0.lengthMm, nos: kesBars, note: 'Lanarsy surplus (if Puja approves)', assigned: true }];
+        const ifApp = await planOrderIndent(prisma as unknown as Tx, kes.id, strategy, { excludeStockIds: [LOST_ROW], extraLots: extra });
+        const a = sec(ifApp.plan);
+        indentSheet.push({ Indent: 'If Puja approves the requests', 'Requirement pcs / kg': reqText, 'From stock': a.stockText, 'Stock pcs': a.stockPcs, 'Stock bars': a.stockBars, 'To buy bars': a.buyBars, 'To buy kg': a.buyKg, 'To buy lines': a.buyLines, Note: 'not applied – after approval, Generate indent again (assigned bars are used first)' });
+      } else indentSheet.push({ Indent: 'If Puja approves the requests', Note: 'no request for KESCo – same as now' });
+      indentOk = oldIndent.status === 'DRAFT';
+      if (!indentOk) flags.push({ Flag: `${oldIndent.indent_no} is ${oldIndent.status} – only a draft is regenerated; not changed` });
+    } catch (e) {
+      flags.push({ Flag: `KESCo indent plan failed: ${(e as Error).message} – not regenerated` });
+    }
+  }
+
+  const prior = await q<{ id: number }>(`SELECT id FROM approval_requests WHERE type = 'STOCK_ASSIGN' AND status IN ('PENDING', 'APPLYING') AND payload->>'job' = $1`, SURPLUS_JOB_TAG);
+  if (prior.length) flags.push({ Flag: `Requests of an earlier run still pending (${prior.map((p) => `#${p.id}`).join(', ')}) – apply refused (decide or Undo them first)` });
+
+  // ---------------------------------------------------------------- summary
+  const summary: Row[] = [
+    { Item: 'Mode', Value: apply ? 'APPLY – requests raised (pending Puja, never auto-approved), KESCo draft indent regenerated' : 'DRY RUN – nothing written' },
+    { Item: '1. Held for Lanarsy (Flat 50x6)', Value: `${heldTotal} bars: ${split.map((s) => `${s.source} ${s.bars} (store rows ${s.rows.map((r) => `#${r}`).join(', ')})`).join('; ') || 'none found'}` },
+    { Item: '2. Lanarsy open need', Value: `${lanOpen.needs.reduce((a, n) => a + n.open, 0)} pcs (${lanOpen.bom}) → ${lanNeed} bars by the cutting optimizer (kerf ${st.kerfMm} mm, end trim ${st.endAllowanceMm} mm; store bars are measured – the +${st.nestPlusMm} mm supply allowance is for new bars only)${res.shortForHolder ? ` – SHORT: ${res.holder.unplaced.reduce((a, u) => a + u.pcs, 0)} pcs do not fit on the held bars` : ''}` },
+    { Item: '3. Surplus', Value: res.surplusBars > 0 ? `${res.surplusBars} bars (${heldTotal} held − ${lanNeed} needed)` : `none – ${res.shortForHolder ? 'Lanarsy needs more than it holds' : 'Lanarsy needs all its bars'}; nothing raised` },
+    ...res.takers.map((t) => ({ Item: `4. ${t.key === 'K1' ? 'Held back' : 'To'} ${t.label}`, Value: `${t.nest.barsUsed} bars for ${[...t.nest.placed.values()].reduce((a, n) => a + n, 0)} pcs${t.nest.unplaced.length ? `, ${t.nest.unplaced.reduce((a, u) => a + u.pcs, 0)} pcs not covered (to buy)` : ''}${t.key === 'K1' ? ' – NOT raised (after K1 length confirmation)' : ''}` })),
+    { Item: '   Requests', Value: `${proposals.length} stock-assign request(s), ${proposals.reduce((a, p) => a + p.bars, 0)} bars – Puja decides (never auto-approved); no stock moves until she approves` },
+    { Item: `Store row #${LOST_ROW}`, Value: r23Text },
+    ...indentSheet.filter((x) => x['To buy bars'] !== undefined).map((x) => ({ Item: `5. KESCo ${SECTION} – ${x.Indent}`, Value: `to buy ${x['To buy bars']} bars / ${x['To buy kg']} kg; from stock ${x['Stock bars']} bars (${x['Stock pcs']} pcs)` })),
+    { Item: 'Flags', Value: flags.length },
+  ];
+  const report: JobReport = {
+    Summary: summary,
+    'Held for Lanarsy': heldSheet,
+    'Lanarsy open need': needSheet,
+    Nesting: nestSheet,
+    'Surplus to orders': surplusSheet,
+    'Badarpur marks': badBrief,
+    'Requests proposed': reqSheet,
+    [`Store row ${LOST_ROW}`]: r23Sheet,
+    'KESCo indent Flat 50x6': indentSheet,
+    Flags: [...flags, ...kesNote.map((n) => ({ Flag: `KESCo: ${n}` })), ...badNote.map((n) => ({ Flag: `Badarpur: ${n}` }))],
+  };
+  if (!apply) return report;
+
+  // ---------------------------------------------------------------- apply
+  if (prior.length) throw new Error(`Requests of an earlier run are still pending (${prior.map((p) => `#${p.id}`).join(', ')}) – decide or Undo them first.`);
+  const applied: Row[] = [];
+  const au = { id: user!.id, name: user!.name, username: 'maintenance', role: 'Admin' } as AuthUser;
+  const { createApprovalRequest } = await import('@/modules/approvalRequests/server');
+  for (const p of proposals) {
+    try {
+      const r = await createApprovalRequest(
+        {
+          type: 'STOCK_ASSIGN',
+          orderId: p.order.id,
+          reason: `Surplus of Lanarsy PO 112 (${SECTION} held ${heldTotal} bars, needed ${lanNeed}; Puja 09-12-2026): store row #${p.rowId} (${p.row.source}) ${p.bars} bar(s) × ${p.lengthMm} mm to ${p.order.po_number} – ${p.lines.map((l) => `${l.markNo} ${l.pcs} × ${l.lengthMm}`).join(', ')}. ${PUJA_DECIDES}.`.slice(0, 1000),
+          payload: { source: 'STORE_OFFCUT', stockId: p.rowId, fromIndent: p.row.code || null, pcs: p.bars, section: p.row.section, lengthMm: p.lengthMm, poNumber: p.order.po_number, piecesPerBar: p.piecesPerBar, scrapPct: p.scrapPct, job: SURPLUS_JOB_TAG, lines: p.lines, fromOrder: lan.po_number, pujaDecides: PUJA_DECIDES },
+        },
+        au,
+      );
+      const auto = 'auto' in r && r.auto;
+      applied.push({ Step: 'Stock-assign request', 'Store row': `#${p.rowId}`, To: p.label, Bars: p.bars, Result: auto ? `request #${r.id} – AUTO-APPROVED (unexpected – check the Approvals list)` : `request #${r.id} pending Puja` });
+    } catch (e) {
+      applied.push({ Step: 'Stock-assign request', 'Store row': `#${p.rowId}`, To: p.label, Bars: p.bars, Result: `NOT raised: ${(e as Error).message}` });
+    }
+  }
+  if (kes && oldIndent && indentOk && planNow) {
+    try {
+      const { planOrderIndent, saveIndent } = await import('@/modules/rm/server/indents');
+      const { lockOrder, audit } = await import('@/modules/rm/server/common');
+      const strategy = oldIndent.strategy === 'STANDARD' ? 'STANDARD' : 'MIXED';
+      const old = oldIndent;
+      const made = await prisma.$transaction(
+        async (tx) => {
+          await lockOrder(tx, kes.id);
+          const cur = await tx.rmIndent.findUnique({ where: { id: old.id }, include: { lines: true } });
+          if (!cur || cur.status !== 'DRAFT') throw new Error(`${old.indent_no} is no longer a draft`);
+          await tx.cuttingPlan.updateMany({ where: { supplementaryIndentId: old.id }, data: { supplementaryIndentId: null } });
+          await tx.rmIndent.delete({ where: { id: old.id } });
+          await audit(tx, au, 'rm_indents', old.id, 'DELETED', { ...cur, settings: undefined, comparison: undefined, plan: undefined, note: `regenerated by ${SURPLUS_JOB_TAG} without store row #${LOST_ROW}` }, null);
+          const { input, plan, comparison } = await planOrderIndent(tx, kes.id, strategy, { excludeStockIds: [LOST_ROW] });
+          return saveIndent(
+            tx,
+            kes.id,
+            plan,
+            { kind: 'PRIMARY', settings: { ...input.settings, confirmed: input.settingsConfirmed }, comparison, bomUploadId: input.uploadId, remarks: `Regenerated ${new Date().toISOString().slice(0, 10)} (${SURPLUS_JOB_TAG}, Puja 09-12-2026): replaces draft ${old.indent_no}; store row #${LOST_ROW} no longer available to this order. Lanarsy surplus bars are netted only after Puja approves the stock-assign requests (then Generate indent again).` },
+            au,
+          );
+        },
+        { timeout: 60_000, maxWait: 10_000 },
+      );
+      await (await import('@/modules/drawingmap/server/autoApprove')).runIndentAutoApprove({ orderIds: [kes.id] }).catch(() => null);
+      applied.push({ Step: 'KESCo indent', 'Store row': `#${LOST_ROW} left out`, To: ref(kes), Result: `draft ${old.indent_no} replaced by draft ${made.indentNo}` });
+    } catch (e) {
+      applied.push({ Step: 'KESCo indent', To: ref(kes), Result: `NOT regenerated: ${(e as Error).message} – the old draft is unchanged` });
+    }
+  } else applied.push({ Step: 'KESCo indent', Result: 'not regenerated – see Flags' });
+  return { ...report, Applied: applied };
+}
+
+export const FLAT50X6_SURPLUS_LABEL = `Flat 50x6 surplus of Lanarsy PO 112 (Puja 09-12-2026): bars held for Lanarsy (kept for IND-2-4 + approval #14) by store row; Lanarsy's open Flat 50x6 pieces (validated BOM, else latest, less cut / allocated) nested with the cutting optimizer – Lanarsy first, surplus = held − needed (never negative); surplus proposed FIRST to KESCo PO N926Y-00023 (FH-1, FLP-1, FLP-2, FTB-1 – the pieces that lost store row #23), THEN to Badarpur "PO AWAITED – ADV-33SETS" (A1-KIT, L3; K1 held back until its length is confirmed); store row #23 history. Apply = stock-assign requests PENDING for Puja (marked "Puja decides" – never auto-approved, no stock moves until she approves) + KESCo's DRAFT indent ${KESCO_INDENT} regenerated without store row #23 (to buy now and if approved shown in the dry run). Undo = pending requests deleted, the old draft back`;

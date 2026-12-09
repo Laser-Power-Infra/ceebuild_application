@@ -68,6 +68,12 @@ test('kept row -> Puja', () => {
   assert.ok(d.reasons.some((r) => r.startsWith('Kept row')));
 });
 
+test('request marked "Puja decides" (surplus of another order\'s reserved stock) -> never auto', () => {
+  const d = decideStockAssign(req({ pujaOnly: "transfer from another order's reserved stock – Puja decides" }), S);
+  assert.equal(d.auto, false);
+  assert.ok(d.reasons.some((r) => r.startsWith('Puja decides: transfer from another order')));
+});
+
 test('another pending request on the same row -> Puja', () => {
   const d = decideStockAssign(req({ otherPendingIds: [44] }), S);
   assert.equal(d.auto, false);

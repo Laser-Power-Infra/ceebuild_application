@@ -1,0 +1,81 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { nestOnBars, pickRows, serveSurplus, splitHeld, surplusBars, type HeldRow } from '../src/lib/rm/surplusTransfer';
+import type { OpenLine } from '../src/lib/planning/dailyPlan';
+
+const S = { kerfMm: 3, endAllowanceMm: 10 };
+const line = (orderId: number, markNo: string, lengthMm: number, open: number): OpenLine => ({
+  key: `${orderId}|${markNo}|${lengthMm}`, orderId, poNumber: `PO-${orderId}`, markNo, lengthMm, open, reservedRank: 2, priority: null, deliveryDue: null, planDate: null, partCode: null,
+});
+
+test('held bars split by source with their store rows', () => {
+  const rows: HeldRow[] = [
+    { id: 5, lengthMm: 6000, qty: 100, source: 'Kept for IND-2-4' },
+    { id: 6, lengthMm: 6000, qty: 54, source: 'Kept for IND-2-4' },
+    { id: 9, lengthMm: 6000, qty: 17, source: 'Assigned – approval #14' },
+    { id: 10, lengthMm: 6000, qty: 0, source: 'Assigned – approval #14' },
+  ];
+  assert.deepEqual(splitHeld(rows), [
+    { source: 'Kept for IND-2-4', bars: 154, rows: [5, 6] },
+    { source: 'Assigned – approval #14', bars: 17, rows: [9] },
+  ]);
+});
+
+test('surplus never negative', () => {
+  assert.equal(surplusBars(171, 120), 51);
+  assert.equal(surplusBars(171, 171), 0);
+  assert.equal(surplusBars(10, 25), 0);
+});
+
+test('nesting: 50 mm pieces, 6000 bar, kerf 3, end trim 10 -> 113 per bar', () => {
+  // 112 × 50 + 111 × 3 = 5933 <= 5990; 113 × 50 + 112 × 3 = 5986 <= 5990 -> 113 per bar.
+  const r = nestOnBars([{ lengthMm: 6000, bars: 10 }], [line(1, 'R04', 50, 226)], S);
+  assert.equal(r.barsUsed, 2);
+  assert.equal(r.unplaced.length, 0);
+  assert.equal(r.placed.get('1|R04|50'), 226);
+});
+
+test('holder served first; surplus to the next orders one after the other; never the holder\'s bars', () => {
+  const held = [{ lengthMm: 6000, bars: 10 }];
+  // Holder needs 3 bars (2 × 2900 per bar -> 6 pcs = 3 bars).
+  const res = serveSurplus(
+    held,
+    [line(2, 'A', 2900, 6)],
+    [
+      { key: 'K', label: 'KESCo', lines: [line(26, 'FH-1', 1450, 16)] }, // 4 per bar -> 4 bars
+      { key: 'B', label: 'Badarpur', lines: [line(30, 'L3', 150, 8), line(30, 'A1-KIT', 50, 17)] }, // 1 bar
+    ],
+    S,
+  );
+  assert.equal(res.shortForHolder, false);
+  assert.equal(res.holder.barsUsed, 3);
+  assert.equal(res.surplusBars, 7);
+  assert.equal(res.takers[0].nest.barsUsed, 4);
+  assert.equal(res.takers[1].nest.barsUsed, 1);
+  assert.deepEqual(res.takers[1].left, [{ lengthMm: 6000, bars: 2 }]);
+});
+
+test('holder short -> no surplus, nothing offered', () => {
+  const res = serveSurplus([{ lengthMm: 6000, bars: 2 }], [line(2, 'A', 2900, 6)], [{ key: 'K', label: 'KESCo', lines: [line(26, 'FH-1', 1450, 4)] }], S);
+  assert.equal(res.shortForHolder, true);
+  assert.equal(res.surplusBars, 0);
+  assert.equal(res.takers[0].nest.barsUsed, 0);
+  assert.equal(res.takers[0].nest.unplaced[0].pcs, 4);
+});
+
+test('rows: one row when it holds all the bars, else in the order given', () => {
+  const rows: HeldRow[] = [
+    { id: 1, lengthMm: 6000, qty: 10, source: 'Kept' },
+    { id: 2, lengthMm: 6000, qty: 30, source: 'Kept' },
+    { id: 3, lengthMm: 6000, qty: 17, source: 'Approval' },
+  ];
+  assert.deepEqual(pickRows(rows, [{ key: 'K', lengthMm: 6000, bars: 17 }, { key: 'B', lengthMm: 6000, bars: 2 }]), [
+    { key: 'K', rowId: 2, lengthMm: 6000, bars: 17, source: 'Kept' },
+    { key: 'B', rowId: 1, lengthMm: 6000, bars: 2, source: 'Kept' },
+  ]);
+  assert.deepEqual(pickRows(rows, [{ key: 'K', lengthMm: 6000, bars: 45 }]), [
+    { key: 'K', rowId: 1, lengthMm: 6000, bars: 10, source: 'Kept' },
+    { key: 'K', rowId: 2, lengthMm: 6000, bars: 30, source: 'Kept' },
+    { key: 'K', rowId: 3, lengthMm: 6000, bars: 5, source: 'Approval' },
+  ]);
+});

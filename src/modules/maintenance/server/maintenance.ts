@@ -32,6 +32,7 @@ import { runLotAlloc } from './jobLotAlloc';
 import { runIndentBalance, runStockToIndents } from './jobStockToIndents';
 import { runStockAssignAuto } from './jobStockAssignAuto';
 import { runFencingReady65 } from './jobFencingReady65';
+import { FLAT50X6_SURPLUS_LABEL, runFlat50x6Surplus } from './jobFlat50x6Surplus';
 
 /**
  * Admin maintenance (Puja 06-12-2026: "maintenance page bana do"): pending DB migrations and the legacy data jobs run
@@ -70,6 +71,7 @@ export const JOBS = {
   STOCK_ASSIGN_AUTO_0912: { label: 'Stock assign requests – auto rule over the requests already pending (Puja 09-12-2026): dry run = decision per pending request with reasons (wastage > plan_settings.stock_assign_auto_max_scrap_pct (5 %), confusion – another order within stock_assign_tie_pct (1 pt) or another request on the row, over-assignment, substitution, kept row, draft BOM / not live / supply hold); apply = the clear ones approved through the same approve path by "Auto (rule)" (edit_logs, Puja\'s review: not OK = bars back to free), the rest stay pending with the reasons – needs migration 20261214210000_stock_assign_auto for the settings (else 5 % / 1 pt)', files: [] as string[], run: runStockAssignAuto, tag: 'stock-assign-auto', backup: ['approval_requests', 'rm_store_stock'] },
   FENCING_READY_65_0912: { label: 'Assam DTR fencing – Satya "Fencing - planning 65" finished parts (Cachar planning CPL0000065, PO OZ25120-001, mail 03-12-2026; Puja 09-12-2026): loaded mark-wise as finished-part stock (standard kg from the BOM line), allocated to "PO AWAITED – ADV-33SETS" through ONE stock-allocation request for Puja (B1 +14 free, L2 on hold – cut 50 mm vs BOM 65 mm, above the open qty = free + flagged; mark not on the BOM = not loaded); on approval the pieces count as done (daily plan, RM indent From stock). Dry run also compares Satya\'s "BOM Rev1 (2)" with the order\'s BOM Rev 2 mark by mark – flag only, not applied.', files: [] as string[], run: runFencingReady65, tag: 'fencing-ready-65', backup: ['cut_piece_stock', 'stock_allocations', 'approval_requests'] },
   ROLES_7: { label: 'Seven roles: Marketing / Execution logins move to Office (Execution+Purchase -> Office + Purchase)', files: [] as string[], run: runRoles7, tag: 'roles-7', backup: ['users'] },
+  FLAT50X6_SURPLUS_0912: { label: FLAT50X6_SURPLUS_LABEL, files: [] as string[], run: runFlat50x6Surplus, tag: 'flat50x6-surplus', backup: ['approval_requests', 'rm_store_stock'] },
 } as const;
 export type JobKey = keyof typeof JOBS;
 export const JOB_KEYS = Object.keys(JOBS) as JobKey[];
@@ -371,6 +373,24 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
         const cp = await c.query("DELETE FROM cut_piece_stock p WHERE p.created_by_name = $1 AND NOT EXISTS (SELECT 1 FROM stock_allocations a WHERE a.source_kind = 'CUT_PIECE' AND a.source_id = p.id)", [r.run_user]);
         const el = await c.query("DELETE FROM exec_plan_log WHERE created_by_name = $1 AND status = 'REQUESTED'", [r.run_user]);
         done.push(`${ar.rowCount} pending request(s), ${sa.rowCount} allocation(s), ${cp.rowCount} finished-part stock row(s), ${el.rowCount} plan log row(s) deleted (approved ones kept)`);
+      }
+      // Flat 50x6 surplus: the run's pending requests go (approved / decided ones kept); the regenerated KESCo draft goes
+      // and the draft it replaced comes back from the run's copy (same id / number; line approvals of the old draft are
+      // not restored – press Generate / approve again if needed).
+      if (r.job === 'FLAT50X6_SURPLUS_0912') {
+        const ar = await c.query("DELETE FROM approval_requests WHERE type = 'STOCK_ASSIGN' AND status = 'PENDING' AND requested_by_name = $1", [r.run_user]);
+        const ni = await c.query("DELETE FROM rm_indents WHERE created_by_name = $1 AND status = 'DRAFT'", [r.run_user]);
+        const bi = bk('rm_indents');
+        const bl = bk('rm_indent_lines');
+        let back = 0;
+        if (bi && bl) {
+          const ids = (await c.query<{ id: number }>("SELECT DISTINCT record_id AS id FROM edit_logs WHERE table_name = 'rm_indents' AND field_name = 'DELETED' AND strpos(user_name, $1) = 1", [r.run_user])).rows.map((x) => x.id);
+          if (ids.length) {
+            back = (await c.query(`INSERT INTO rm_indents SELECT b.* FROM ${bi} b WHERE b.id = ANY($1::int[]) AND NOT EXISTS (SELECT 1 FROM rm_indents x WHERE x.id = b.id OR x.indent_no = b.indent_no)`, [ids])).rowCount ?? 0;
+            await c.query(`INSERT INTO rm_indent_lines SELECT b.* FROM ${bl} b WHERE b.indent_id = ANY($1::int[]) AND EXISTS (SELECT 1 FROM rm_indents x WHERE x.id = b.indent_id) AND NOT EXISTS (SELECT 1 FROM rm_indent_lines x WHERE x.id = b.id)`, [ids]);
+          }
+        }
+        done.push(`${ar.rowCount} pending stock-assign request(s) deleted (decided ones kept), ${ni.rowCount} regenerated draft indent(s) deleted, ${back} old draft(s) restored from the copy`);
       }
       // Indent balance: the lines it changed come back from the run's copy.
       if (r.job === 'INDENT_BALANCE_0912') {

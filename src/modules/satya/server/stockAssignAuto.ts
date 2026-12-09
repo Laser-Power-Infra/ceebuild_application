@@ -111,6 +111,8 @@ export async function decideStockAssignRequest(requestId: number, settings?: Sto
       candidates,
       otherPendingIds: others.map((o) => o.id),
       kept,
+      // FLAT50X6_SURPLUS_0912 and any other transfer proposal marked for Puja: never auto-approved.
+      pujaOnly: p.pujaDecides ? String(p.pujaDecides) : null,
     },
     st,
   );
