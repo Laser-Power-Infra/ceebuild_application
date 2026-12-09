@@ -6,6 +6,8 @@ import { partFor } from '@/lib/assembly/partNo';
 import { partIndexFor } from '@/modules/assembly/server/partNos';
 import { clientLabel, projectRef } from '@/lib/orders/clientRef';
 import { actualZincPct, buildPackingLines, lineWeights, packingTotals, renderPackingListPdf, type PackingLine, type PackingSourceLine } from '@/lib/packing';
+import { saleItemsToPack } from '@/lib/bom/saleItems';
+import { saleBomMarksOfOrder, saleMarksOfOrder, saleMarksOfOrders } from '@/modules/bom/server/saleItems';
 
 export type PackingSource = 'CALL' | 'DI' | 'DISPATCH';
 
@@ -59,7 +61,11 @@ async function inspectedMarks(orderId: number, exceptListId?: number): Promise<P
     const m = by.get(up(p.markNo));
     if (m) m.pieces = Math.max(0, m.pieces - p.pieces);
   }
-  return [...by.values()].filter((m) => m.pieces > 0);
+  // Sale items of the BOM (supplied separately per set / nos, never fabricated or galvanised here) are not held back
+  // by the "inspected pieces" rule: BOM qty less what earlier DI / dispatch lists packed, as their own lines.
+  const saleBom = await saleBomMarksOfOrder(orderId);
+  const extra = saleItemsToPack([...saleBom.values()], packed, new Set(by.keys()));
+  return [...[...by.values()].filter((m) => m.pieces > 0), ...extra];
 }
 
 async function nextListNo(orderId: number, po: string) {
@@ -104,8 +110,11 @@ export async function createPackingList(input: Record<string, unknown>, user: Au
   if (dup) throw new UserError(`Packing list ${dup.listNo} already exists for this ${source === 'CALL' ? 'inspection lot' : source === 'DI' ? 'DI' : 'dispatch'}.`);
   if (!src.length) throw new UserError(source === 'CALL' ? 'The call has no marks.' : 'No inspected (accepted) pieces left to pack on this order: make the list from the inspection lot, or record the inspection result first.');
   const order = await prisma.order.findUniqueOrThrow({ where: { id: orderId }, select: { poNumber: true } });
-  const parts = await partIndexFor([orderId]);
-  for (const l of src) l.partNo = partFor(parts, orderId, l.markNo)?.partNo ?? null;
+  const [parts, sale] = await Promise.all([partIndexFor([orderId]), saleMarksOfOrder(orderId)]);
+  for (const l of src) {
+    l.partNo = partFor(parts, orderId, l.markNo)?.partNo ?? null;
+    l.saleItem = sale.get(up(l.markNo)) ?? null;
+  }
   const zincPct = await orderZincPct(orderId);
   const lines = buildPackingLines(src, zincPct);
   const listNo = await nextListNo(orderId, order.poNumber);
@@ -139,13 +148,15 @@ export async function updatePackingList(id: number, input: Record<string, unknow
   }
   const given = new Map<number, Record<string, unknown>>();
   for (const l of Array.isArray(input.lines) ? input.lines : []) given.set(Number((l as Record<string, unknown>)?.id), l as Record<string, unknown>);
+  const sale = await saleMarksOfOrder(pl.orderId);
   await prisma.$transaction(async (tx) => {
     for (const l of pl.lines) {
       const g = given.get(l.id);
       const pieces = g && 'pieces' in g ? Number(g.pieces) : l.pieces;
       if (!Number.isInteger(pieces) || pieces < 0) throw new UserError(`${l.markNo}: pieces must be a whole number.`);
       const bundleNo = g && 'bundleNo' in g ? String(g.bundleNo ?? '').trim().slice(0, 40) || null : l.bundleNo;
-      const w = lineWeights(num(l.unitWtKg), pieces, zinc);
+      // Sale items are supplied as they are: no zinc added to their weight.
+      const w = lineWeights(num(l.unitWtKg), pieces, sale.has(up(l.markNo)) ? null : zinc);
       await tx.packingListLine.update({ where: { id: l.id }, data: { pieces, bundleNo, blackKg: w.black, galvKg: w.galv } });
     }
     await tx.packingList.update({ where: { id }, data: { zincPct: zinc, ...('remarks' in input ? { remarks: String(input.remarks ?? '').trim().slice(0, 1000) || null } : {}) } });
@@ -176,10 +187,12 @@ async function sourceLabels(rows: { callId: number | null; diId: number | null; 
 
 export async function listPackingLists(filter: { orderId?: number } = {}): Promise<PackingListView[]> {
   const rows = await prisma.packingList.findMany({ where: filter.orderId ? { orderId: filter.orderId } : {}, include: { lines: { orderBy: { slNo: 'asc' } } }, orderBy: { id: 'desc' }, take: 300 });
-  const orders = await prisma.order.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.orderId))] } }, select: { id: true, poNumber: true } });
+  const orderIds = [...new Set(rows.map((r) => r.orderId))];
+  const [orders, sale] = await Promise.all([prisma.order.findMany({ where: { id: { in: orderIds } }, select: { id: true, poNumber: true } }), saleMarksOfOrders(orderIds)]);
   const label = await sourceLabels(rows);
   return rows.map((r) => {
-    const lines = r.lines.map((l) => ({ id: l.id, slNo: l.slNo, partNo: l.partNo, markNo: l.markNo, drawingNo: l.drawingNo, section: l.section, lengthMm: l.lengthMm, pieces: l.pieces, unitWtKg: num(l.unitWtKg), blackKg: num(l.blackKg), galvKg: num(l.galvKg), bundleNo: l.bundleNo }));
+    const sm = sale.get(r.orderId);
+    const lines = r.lines.map((l) => ({ id: l.id, slNo: l.slNo, partNo: l.partNo, markNo: l.markNo, drawingNo: l.drawingNo, section: l.section, lengthMm: l.lengthMm, pieces: l.pieces, unitWtKg: num(l.unitWtKg), blackKg: num(l.blackKg), galvKg: num(l.galvKg), bundleNo: l.bundleNo, saleItem: sm?.get(up(l.markNo)) ?? null }));
     return {
       id: r.id,
       listNo: r.listNo,

@@ -30,6 +30,8 @@ export interface CallLetterLine {
   bomKg: number | null;
   inspQty: number;
   inspKg: number | null;
+  /** Per-piece sale item (supplied separately): printed "(sale item)" after the mark, its kg never in the structure total. */
+  saleItem?: boolean;
 }
 
 export interface CallLetterData {
@@ -71,9 +73,10 @@ const fixed2 = (n: number) => (Math.round(n * 100) / 100).toFixed(2);
 export function callTotals(lines: CallLetterLine[]) {
   return {
     bomQty: lines.reduce((s, l) => s + (l.bomQty ?? 0), 0),
-    bomKg: lines.reduce((s, l) => s + (l.bomKg ?? 0), 0),
+    // Structure kg: sale-item lines (supplied separately) never count in it.
+    bomKg: lines.reduce((s, l) => s + (l.saleItem ? 0 : (l.bomKg ?? 0)), 0),
     inspQty: lines.reduce((s, l) => s + l.inspQty, 0),
-    inspKg: lines.reduce((s, l) => s + (l.inspKg ?? 0), 0),
+    inspKg: lines.reduce((s, l) => s + (l.saleItem ? 0 : (l.inspKg ?? 0)), 0),
   };
 }
 
@@ -88,7 +91,7 @@ export function annexureRows(d: CallLetterData): { head: string[]; rows: (string
     d.poNo,
     d.planningNo ?? '',
     drg(l),
-    l.partNo?.trim() && l.partNo.trim().toUpperCase() !== l.markNo.trim().toUpperCase() ? `${l.partNo.trim()} / ${l.markNo}` : l.markNo,
+    (l.partNo?.trim() && l.partNo.trim().toUpperCase() !== l.markNo.trim().toUpperCase() ? `${l.partNo.trim()} / ${l.markNo}` : l.markNo) + (l.saleItem ? ' (sale item)' : ''),
     l.rmType ?? '',
     l.section ?? '',
     l.lengthMm ?? '',

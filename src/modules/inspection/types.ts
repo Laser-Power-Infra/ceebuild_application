@@ -50,6 +50,8 @@ export interface CallLineView {
   acceptedQty: number | null;
   reworkQty: number | null;
   reworkReason: string | null;
+  /** Per-piece sale item (supplied separately, tag text from the BOM); null = structure mark. Never in the structure kg. */
+  saleItem: string | null;
 }
 
 export interface CallView {
@@ -96,7 +98,10 @@ export interface CallView {
   createdAt: string;
   lines: CallLineView[];
   totalQty: number;
+  /** Structure kg (sale-item lines left out). */
   totalKg: number;
+  /** Pieces of sale-item lines in the call (supplied separately). */
+  saleItemQty: number;
   /** Checklist with today's data (only meaningful before SENT). */
   checklist: CheckItem[];
   allGreen: boolean;
