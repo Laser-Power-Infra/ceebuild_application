@@ -7,7 +7,7 @@ export interface JobCtx {
   /** Required for apply: the name written as created_by_name on every row the run makes (used by Undo). */
   user: { id: number; name: string } | null;
   files: Record<string, Buffer>;
-  /** Supplied backfill window start (YYYY-MM-DD). */
+  /** Supplied backfill window start (YYYY-MM-DD); for a job with `input: true` the text typed in its box (key=value; …). */
   from?: string;
 }
 
