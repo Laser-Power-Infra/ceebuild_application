@@ -5,7 +5,7 @@ import { hiddenModules, isHrefHidden } from '../src/lib/moduleVisibility';
 
 // Backlog 3.2 (09-12-2026): Traceability and Audit trail are left-panel links and must not answer 404.
 // Other left-panel links still on the spec-only HIDE list are listed here so a new one is noticed.
-const KNOWN_HIDDEN_RAIL_LINKS = ['/admin/legacy', '/finance/tally-coverage', '/growth/pricing', '/growth/tenders'];
+const KNOWN_HIDDEN_RAIL_LINKS: string[] = [];
 
 test('left-panel links: Traceability and Audit trail open (not hidden by the spec-only view)', () => {
   const rules = hiddenModules({});
