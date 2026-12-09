@@ -36,6 +36,8 @@ export interface M1M2Input {
   pcs: Record<string, number>;
   /** Satya's / Puja's word on store row #27: USED = entry #10 was cut from it, FREE = not from it, null = not given. */
   row27: 'USED' | 'FREE' | null;
+  /** fill=true: post exactly the balance to reach the short-supply qty (date = given date, else today). */
+  fill: boolean;
   /** Short-supply quantity per mark, when Puja corrects the recorded figure. */
   short: Record<string, number>;
   /** Mark of a found entry with no M1 / M2 on it: "E123=M1" (entry no. -> mark). */
@@ -49,7 +51,7 @@ export interface M1M2Input {
  * Nothing is guessed: a value that cannot be read is an error and the job refuses to apply.
  */
 export function parseM1M2Input(text: string | null | undefined, marks: readonly string[] = ['M1', 'M2'], today?: string): M1M2Input {
-  const out: M1M2Input = { date: null, shift: null, operator: null, labourBy: null, pcs: {}, row27: null, short: {}, entryMark: {}, errors: [] };
+  const out: M1M2Input = { date: null, shift: null, operator: null, labourBy: null, pcs: {}, row27: null, fill: false, short: {}, entryMark: {}, errors: [] };
   const known = new Set(marks.map((m) => m.toUpperCase()));
   for (const part of String(text ?? '').split(/[;,\n]+/)) {
     const p = part.trim();
@@ -82,6 +84,10 @@ export function parseM1M2Input(text: string | null | undefined, marks: readonly 
       const v = val.toUpperCase().replace(/[\s-]+/g, '');
       if (v !== 'INHOUSE' && v !== 'CONTRACTOR') out.errors.push(`labour: "${val}" – inhouse or contractor`);
       else out.labourBy = v;
+    } else if (key === 'FILL') {
+      const v = val.toUpperCase();
+      if (!['TRUE', 'YES', '1', 'FALSE', 'NO', '0'].includes(v)) out.errors.push(`fill: "${val}" – true or false`);
+      else out.fill = ['TRUE', 'YES', '1'].includes(v);
     } else if (key === 'ROW27') {
       const v = val.toUpperCase();
       if (v !== 'USED' && v !== 'FREE') out.errors.push(`row27: "${val}" – used or free`);

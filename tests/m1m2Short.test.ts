@@ -41,6 +41,11 @@ test('job input: values read, nothing guessed', () => {
   assert.equal(parseM1M2Input('row27=maybe; X=1; M1short=2.5').errors.length, 3);
   assert.deepEqual(parseM1M2Input('E123=m2; E7 = M1').entryMark, { 123: 'M2', 7: 'M1' });
   assert.equal(parseM1M2Input('E5=B1').errors.length, 1);
+  assert.equal(parseM1M2Input('fill=true').fill, true);
+  assert.equal(parseM1M2Input('fill=maybe').errors.length, 1);
+  // Balance to the short supply: 225 / 90 less the pieces found (entry #10 20 / 8).
+  assert.equal(openShort(225, 20), 205);
+  assert.equal(openShort(90, 8), 82);
 });
 
 test('manual entry mapped to the BOM counts at the route cutting stage (galvanising OUT list)', () => {

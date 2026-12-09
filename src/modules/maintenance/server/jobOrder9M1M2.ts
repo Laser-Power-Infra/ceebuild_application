@@ -9,8 +9,9 @@
 //     No second cut: no new M1 / M2 cut is planned, the short-supply balance stays open (old 133-set job lines -> 0).
 //  3. Bars: entry #10 on a card from store row #27 only when records (or row27=used) show it was cut from it – then the
 //     row is consumed through the card (normal path); unproven = row untouched, "Satya to confirm". The other pieces on a
-//     card from the Aanchal Flat 75x6 × 6100 lot of invoice AIL/P/26-27/1340 (material source set to it); a new
-//     back-dated entry (date=; M1=; M2=) only when nothing was found and the lot is on record ("Aanchal 1340 inward first").
+//     card from the Aanchal Flat 75x6 × 6100 lot of invoice AIL/P/26-27/1340 (material source set to it). Balance to the short
+//     supply 225 M1 / 90 M2 (Puja 09-12-2026, all go to Unique today): fill=true or date=; M1=; M2= posts new cutting entries
+//     (material: the 1340 lot, else store row #27 when proven, else "source to confirm" – flagged, never refused).
 //  4. Punching (Puja: "do the punching entry against M1/M2 as applicable"): punching stage entries through the normal
 //     entry path for the cut pieces on card lines whose route has punching, dated as each cutting entry, never more than
 //     cut; M1 (Rangia record "without holes") notes "punching not required – passed (Puja 09-12-2026)". The pieces then sit
@@ -25,7 +26,7 @@ import { needUser, type JobCtx, type JobReport } from './jobTypes';
 import { barFit, openShort, parseM1M2Input, piecesPerBar, rowEvidence } from '@/lib/orders/m1m2Short';
 
 export const ORDER9_M1M2_LABEL =
-  'OZ26826-003 (Assam DTR fencing, 100 sets) – M1 / M2 short supply only (Puja 09-12-2026): approved drawing RDSS/ASSAM/22 on M1 / M2; entry #10 (20 M1 + 8 M2) and the other Flat 75x6 × 1450 entries of OZ26826-003 brought onto M1 / M2 card lines (mapping path), no second cut; store row #27 consumed only if entry #10 is shown to be cut from it (else Satya to confirm); other pieces on the Aanchal 1340 6100 lot; punching entries for the cut pieces (M1: not required – passed) so they are ready for galvanising OUT; 4.1 released. Box: row27=used/free; E<no>=M1/M2; date=; M1=; M2= (only if nothing found). Other 13 marks listed only. Refused while approval #27 is pending.';
+  'OZ26826-003 (Assam DTR fencing, 100 sets) – M1 / M2 short supply only (Puja 09-12-2026): approved drawing RDSS/ASSAM/22 on M1 / M2; entry #10 (20 M1 + 8 M2) and the other Flat 75x6 × 1450 entries of OZ26826-003 brought onto M1 / M2 card lines (mapping path), no second cut; store row #27 consumed only if entry #10 is shown to be cut from it (else Satya to confirm); other pieces on the Aanchal 1340 6100 lot; punching entries for the cut pieces (M1: not required – passed) so they are ready for galvanising OUT; balance to 225 M1 / 90 M2 posted as cutting entries (fill=true, dated today); 4.1 released; Unique on the OUT galvaniser list checked. Box: fill=true; date=; M1=; M2=; row27=used/free; E<no>=M1/M2. Other 13 marks listed only. Refused while approval #27 is pending.';
 
 const PO_KEY = 'OZ26826003';
 const DRG = 'RDSS/ASSAM/22';
@@ -216,14 +217,39 @@ export async function runOrder9M1M2(ctx: JobCtx): Promise<JobReport> {
   const alreadyBy = sumBy(already, (e) => String(e.mark));
   const moveBy = sumBy(moves, markFor);
   const offCardBom = await q<{ mark: string; pcs: number }>(`SELECT upper(btrim(p.mark_no)) AS mark, coalesce(sum(pe.pieces), 0)::int AS pcs FROM production_entries pe JOIN bom_pieces p ON upper(btrim(p.mark_no)) = upper(btrim(pe.mark_no)) AND p.upload_id = $2 WHERE pe.order_id = $1 AND pe.operation = ANY($3::text[]) GROUP BY 1`, orderId, Number(latest.id), CUT_OPS).catch(() => [] as { mark: string; pcs: number }[]);
-  if (moves.length && MARKS.some((m) => (input.pcs[m] ?? 0) > 0)) input.errors.push(`${moves.length} cutting entr${moves.length === 1 ? 'y' : 'ies'} of Flat 75x6 × 1450 already on ${PO} – they are brought onto M1 / M2; a new entry (M1= / M2=) would count the pieces twice`);
-  if (MARKS.some((m) => (input.pcs[m] ?? 0) > 0) && !lot) input.errors.push('Aanchal 1340 inward first – the Flat 75x6 × 6100 lot of invoice AIL/P/26-27/1340 is not on record (AANCHAL_1340_0912)');
+  // Balance to the short supply (Puja 09-12-2026: all 225 M1 + 90 M2 go to Unique today): the entries found count first;
+  // fill=true posts exactly the balance (date = given, else today), or M1= / M2= as typed (flagged when not the balance).
+  const foundBy = new Map(MARKS.map((m) => [m, (e10By.get(m) ?? 0) + (alreadyBy.get(m) ?? 0) + (moveBy.get(m) ?? 0)]));
+  const balanceBy = new Map(MARKS.map((m) => [m, openShort(shortOf(m), foundBy.get(m)!)]));
+  if (input.fill) {
+    for (const m of MARKS) {
+      if (input.pcs[m] !== undefined && input.pcs[m] !== balanceBy.get(m)) input.errors.push(`fill=true and ${m}=${input.pcs[m]} differ (balance ${balanceBy.get(m)}) – give one of them`);
+      input.pcs[m] = balanceBy.get(m)!;
+    }
+    if (!input.date) input.date = today;
+  }
+  const flags: string[] = [];
+  for (const m of MARKS) if (input.pcs[m] !== undefined && input.pcs[m] !== balanceBy.get(m)) flags.push(`${m}=${input.pcs[m]} is not the balance ${balanceBy.get(m)} (short ${shortOf(m)} − found ${foundBy.get(m)})`);
   const newPcs = MARKS.reduce((a, m) => a + (input.pcs[m] ?? 0), 0);
+  // Material of the new pieces: the Aanchal 1340 6100 lot when on record, else store row #27 when proven, else to confirm.
+  const newSource: 'LOT' | 'ROW27' | 'TO_CONFIRM' = lot ? 'LOT' : rowUsed === 'PROVEN' ? 'ROW27' : 'TO_CONFIRM';
+  if (newPcs && newSource !== 'LOT') flags.push(`new pieces: Aanchal 1340 Flat 75x6 × 6100 lot not on record – material ${newSource === 'ROW27' ? `store row #${ROW} (as entry #10)` : 'source to confirm (Satya)'}`);
   if (newPcs && lot) {
     const allocated = lotAlloc.filter((a) => Number(a.order_id) === orderId).reduce((s, a) => s + num(a.bars), 0);
     const need = Math.ceil(newPcs / Math.max(1, ppbLot));
-    if (lotAlloc.length && need > allocated) input.errors.push(`${newPcs} pcs need ${need} bar(s) of the 6100 lot, only ${allocated} allocated to ${PO}`);
+    if (lotAlloc.length && need > allocated) flags.push(`${newPcs} new pcs need ${need} bar(s) of the 6100 lot, ${allocated} allocated to ${PO}`);
   }
+  // Galvaniser Unique on the OUT challan list (GALVANISING rate contract in force; Admin may also pick "other").
+  const { galvaniserOptions } = await import('@/modules/vendor/server/galvOptions');
+  const gUser = await galvaniserOptions('Office').catch(() => []);
+  const gAdmin = await galvaniserOptions('Admin').catch(() => []);
+  const uniq = (l: { name: string }[]) => l.filter((x) => /UNIQUE/i.test(x.name));
+  const unique = uniq(gUser).length
+    ? `selectable by everyone: ${uniq(gUser).map((x) => `${x.name}${(x as { contract?: string | null }).contract ? ` · ${(x as { contract?: string | null }).contract}` : ''}`).join(', ')}`
+    : uniq(gAdmin).length
+      ? `NO GALVANISING rate contract in force – only Admin can pick ${uniq(gAdmin).map((x) => x.name).join(', ')} as "other – no GI contract"`
+      : 'NOT in the galvaniser list (no galvaniser / job-worker vendor named Unique) – add Unique in the vendor master with its GI rate contract';
+  if (!/^selectable/.test(unique)) flags.push(`Galvaniser Unique: ${unique}`);
   const doneBy = new Map(MARKS.map((m) => [m, (e10By.get(m) ?? 0) + (alreadyBy.get(m) ?? 0) + (moveBy.get(m) ?? 0) + (input.pcs[m] ?? 0)]));
   const overShort = MARKS.filter((m) => doneBy.get(m)! > shortOf(m));
 
@@ -369,15 +395,13 @@ export async function runOrder9M1M2(ctx: JobCtx): Promise<JobReport> {
     { Input: 'Box text', Value: ctx.inputText ?? ctx.from ?? '(empty)' },
     { Input: 'Store row #27 used by entry #10 (row27=used / free)', Value: input.row27 ?? 'not given' },
     ...needMark.map((e) => ({ Input: `Mark of entry #${e.entry_id} (${e.qty_made} pcs, booked ${e.mark || 'unmapped'})`, Value: `MISSING – E${e.entry_id}=M1 or E${e.entry_id}=M2` })),
-    ...(moves.length || already.length
-      ? [{ Input: 'New cutting entry', Value: 'not needed – the pieces are already entered (listed in "Entries found")' }]
-      : [
-          { Input: 'New cutting entry (balance cut from the Aanchal 6100 bars)', Value: input.date ? `${input.date}: ${MARKS.map((m) => `${m} ${input.pcs[m] ?? 0}`).join(', ')}` : 'no cutting entry found besides entry #10 – give date=yyyy-mm-dd; M1=pcs; M2=pcs if more were cut' },
-          { Input: 'Aanchal 1340 lot', Value: lot ? `lot #${lot.id} ${lot.measured_length_mm} mm × ${lot.nos} (${lot.receipt_no}, ${lot.rdate})` : 'Aanchal 1340 inward first (not on record)' },
-        ]),
-    ...MARKS.map((m) => ({ Input: `${m} short-supply qty`, Value: input.short[m] ?? `${SHORT_RECORDED[m]} (Rangia record, not overridden)` })),
+    ...MARKS.map((m) => ({ Input: `${m} balance to post`, Value: `short ${shortOf(m)} − found ${foundBy.get(m)} (entry #10 ${e10By.get(m) ?? 0} + on M1 / M2 ${alreadyBy.get(m) ?? 0} + brought over ${moveBy.get(m) ?? 0}) = ${balanceBy.get(m)}; to post: ${input.pcs[m] ?? 'not given'}` })),
+    { Input: 'New cutting entries', Value: newPcs ? `${input.date}: ${MARKS.map((m) => `${m} ${input.pcs[m] ?? 0}`).join(', ')} – material ${newSource === 'LOT' ? `Aanchal 1340 lot #${lot!.id}` : newSource === 'ROW27' ? `store row #${ROW}` : 'source to confirm'}` : `none – give fill=true (posts ${MARKS.map((m) => `${m} ${balanceBy.get(m)}`).join(', ')} dated ${input.date ?? today}) or date=${today}; ${MARKS.map((m) => `${m}=${balanceBy.get(m)}`).join('; ')}` },
+    { Input: 'Aanchal 1340 lot', Value: lot ? `lot #${lot.id} ${lot.measured_length_mm} mm × ${lot.nos} (${lot.receipt_no}, ${lot.rdate})` : 'not on record (flag – entries not refused)' },
+    ...MARKS.map((m) => ({ Input: `${m} short-supply qty`, Value: input.short[m] ?? `${SHORT_RECORDED[m]} (Puja 09-12-2026)` })),
+    { Input: 'Flags', Value: flags.join('; ') || 'none' },
     { Input: 'Errors', Value: input.errors.join('; ') || 'none' },
-    { Input: 'How to give them', Value: 'Admin › Maintenance, box next to ORDER9_M1M2_0912, e.g. "row27=used; E123=M1" or "date=2026-12-08; M1=180; M2=70" (optional shift=A; operator=Name; labour=inhouse; M1short / M2short)' },
+    { Input: 'How to give them', Value: `Admin › Maintenance, box next to ORDER9_M1M2_0912, e.g. "fill=true" (balance dated today) or "date=${today}; M1=…; M2=…", plus "row27=used / free", "E123=M2" for a found entry without a mark (optional shift=A; operator=Name; labour=inhouse; M1short / M2short)` },
   ];
 
   const summary: Row[] = [
@@ -388,7 +412,10 @@ export async function runOrder9M1M2(ctx: JobCtx): Promise<JobReport> {
     { item: `Store row #${ROW}`, value: `${row ? `${row.section} ${row.length_mm} × ${row.qty}, reserved ${row.reserved_indent_no ?? 'none'}` : 'not found'} – ${rowUsed === 'PROVEN' ? `USED by entry #10 (${input.row27 === 'USED' ? 'Satya / Puja input' : evidence.join('; ')}): consumed through the card (${Math.ceil(MARKS.reduce((a, m) => a + (e10By.get(m) ?? 0), 0) / Math.max(1, ppbRow))} bar(s)); left per bar ${fitRow.leftMm} mm ${fitRow.leftMm >= minOffcut && minOffcut > 0 ? '= offcut' : '= scrap (per the scrap rule)'}` : rowUsed === 'FREE' ? 'NOT used by entry #10 (input) – left as it is' : 'NOT PROVEN that entry #10 was cut from it (28 pcs = 7 bars × 4, "assigned 75x6 off-cut bars") – row left as it is; Satya to confirm (row27=used / free)'}${rowProblems.length ? `; PROBLEM: ${rowProblems.join('; ')}` : ''}` },
     { item: 'Bar fit', value: `6000: 4 × ${PIECE_MM} + 4 × ${kerf} = ${fitRow.usedMm} (${fitRow.fits ? 'fits' : 'NO'}); ${lotBarMm}: ${fitLot.usedMm} (${fitLot.fits ? 'fits' : 'NO'}), left ${fitLot.leftMm} mm` },
     { item: `Approval #${APPROVAL}`, value: appr ? `${appr.status}${apprPending ? ' – APPLY REFUSED until rejected' : ''}` : 'not found' },
-    { item: 'Aanchal 1340 Flat 75x6 × 6100 lot', value: lot ? `lot #${lot.id} (${lot.receipt_no} ${lot.rdate}, ${lot.nos} bars, ${lot.decision}); allocated: ${lotAlloc.map((a) => `order #${a.order_id} ${a.bars}`).join(', ') || 'none'}` : 'not on record – Aanchal 1340 inward first (AANCHAL_1340_0912)' },
+    { item: 'Aanchal 1340 Flat 75x6 × 6100 lot', value: lot ? `lot #${lot.id} (${lot.receipt_no} ${lot.rdate}, ${lot.nos} bars, ${lot.decision}); allocated: ${lotAlloc.map((a) => `order #${a.order_id} ${a.bars}`).join(', ') || 'none'}` : 'not on record – new pieces flagged "source to confirm" (AANCHAL_1340_0912 not applied yet)' },
+    ...MARKS.map((m) => ({ item: `${m} to reach the short supply`, value: `${shortOf(m)} − found ${foundBy.get(m)} = balance ${balanceBy.get(m)}; new entry ${input.pcs[m] ?? 0} pcs${input.date ? ` dated ${input.date}` : ''}` })),
+    { item: 'Galvaniser Unique (OUT challan list)', value: unique },
+    { item: 'Flags', value: flags.join('; ') || 'none' },
     { item: 'Entries found (Flat 75x6 × ~1450)', value: `entry #10: ${e10All.length}, already on M1 / M2: ${already.length}, to bring onto M1 / M2: ${moves.length}${needMark.length ? ` (${needMark.length} need the mark)` : ''}, other orders (listed only): ${others.length}` },
     ...MARKS.map((m) => ({ item: `${m} pieces`, value: `short supply ${shortOf(m)}; done after ${doneBy.get(m)}; balance open ${openShort(shortOf(m), doneBy.get(m)!)}${doneBy.get(m)! > shortOf(m) ? ' – FLAG: above the short supply' : ''}` })),
     { item: 'M1 / M2 route', value: MARKS.map((m) => `${m}: ${routeFor(m, routeCut).map((r) => r.label).join(' > ')} (${baseOps.get(m)!.from}); punching to post ${punchBy.get(m) ?? 0} pcs${NO_HOLES.has(m) ? ` – ${PASS_NOTE}` : ''}`).join('; ') },
@@ -496,7 +523,12 @@ export async function runOrder9M1M2(ctx: JobCtx): Promise<JobReport> {
     const k = `${m}|${routeCut}`;
     moveParts.set(k, { mark: m, op: routeCut, pcs: (moveParts.get(k)?.pcs ?? 0) + input.pcs[m] });
   }
-  const lotSource = lot ? `reserved new bar (Aanchal ${lot.invoice_no ?? '1340'} lot #${lot.id})` : 'RM inward – Aanchal 1340 lot not on record';
+  // Card B material (never "old stock" text unless consumed through it: the cutting path would take store bars).
+  const lotSource = lot ? `reserved new bar (Aanchal ${lot.invoice_no ?? '1340'} lot #${lot.id})` : newSource === 'ROW27' ? `store row #${ROW} as entry #10 – bars already taken there` : 'source to confirm (Satya) – Aanchal 1340 lot not on record';
+  const bBarMm = lot ? lotBarMm : newSource === 'ROW27' ? rowMm : LOT_MM;
+  const bPpb = lot ? ppbLot : newSource === 'ROW27' ? ppbRow : ppbLot;
+  const newMaterial = newSource === 'LOT' ? 'NEW_BAR' : newSource === 'ROW27' ? 'OLD_STOCK' : '';
+  const newMaterialText = lot ? `Aanchal ${lot.invoice_no ?? '1340'} Flat 75x6 × ${lotBarMm} lot #${lot.id}` : newSource === 'ROW27' ? `store row #${ROW}` : 'material source to confirm (Satya)';
   const cards = await prisma.$transaction(
     async (tx) => {
       const t = tx as unknown as typeof prisma;
@@ -544,9 +576,9 @@ export async function runOrder9M1M2(ctx: JobCtx): Promise<JobReport> {
       if (moveParts.size) {
         const dates = moves.map((e) => String(e.day)).sort();
         out.b = await makeCard(tx, {
-          date: input.date ?? dates[0] ?? today, sk: String(lot?.section_key ?? sk), label, barMm: lotBarMm, ppb: ppbLot, source: lotSource,
+          date: [input.date, ...dates].filter((x): x is string => !!x).sort()[0] ?? today, sk: String(lot?.section_key ?? sk), label, barMm: bBarMm, ppb: bPpb, source: lotSource,
           qtyBars: lot ? Math.ceil([...moveParts.values()].reduce((s, p) => s + p.pcs, 0) / Math.max(1, ppbLot)) : 0,
-          note: lot ? `Aanchal ${lot.invoice_no ?? '1340'} Flat 75x6 × ${lotBarMm} (lot #${lot.id})` : 'RM inward (Aanchal 1340 lot not on record)', parts: [...moveParts.values()],
+          note: newMaterialText, parts: [...moveParts.values()],
         });
       }
       return out;
@@ -586,8 +618,8 @@ export async function runOrder9M1M2(ctx: JobCtx): Promise<JobReport> {
   };
   if (cards.a) for (const e of e10All.filter((x) => !x.card_line_id)) await mapOne(cards.a, Number(e.entry_id), up(e.manual_mark_no), e10Op);
   for (const e of moves) await mapOne(cards.b, Number(e.entry_id), markFor(e)!, String(e.operation));
-  // New back-dated entries (only when nothing was found and the Aanchal lot is on record).
-  if (cards.b && lot) {
+  // New entries for the balance to the short supply (Puja 09-12-2026: the pieces exist and go to Unique today).
+  if (cards.b) {
     for (const m of MARKS) {
       const pcs = input.pcs[m] ?? 0;
       if (!pcs) continue;
@@ -598,8 +630,8 @@ export async function runOrder9M1M2(ctx: JobCtx): Promise<JobReport> {
         continue;
       }
       try {
-        const r = await saveEntry({ cardLineId: lineId, machineId: mch.id, operation: routeCut, qty: String(pcs), remark: `Back-dated cutting from Aanchal ${lot.invoice_no ?? '1340'} lot #${lot.id} – Puja's instruction 09-12-2026 (${NOTE})`, date: input.date, shift: input.shift ?? 'A', operatorName: input.operator ?? '', labourBy: input.labourBy ?? '', materialSource: 'NEW_BAR', confirmRepeat: true }, admin);
-        add('4 New cutting entry (back-dated)', PO, m, drawingNo, '', cards.b.card.cardNo, '–', `${pcs} pcs cut on ${input.date} from the Aanchal 6100 bars (${mch.code})`, `entry #${(r as { entryId?: number }).entryId ?? '?'}`);
+        const r = await saveEntry({ cardLineId: lineId, machineId: mch.id, operation: routeCut, qty: String(pcs), remark: `Cutting – balance to the short supply, ${newMaterialText} – Puja's instruction 09-12-2026 (${NOTE})`, date: input.date, shift: input.shift ?? 'A', operatorName: input.operator ?? '', labourBy: input.labourBy ?? '', materialSource: newMaterial, confirmRepeat: true }, admin);
+        add('4 New cutting entry', PO, m, drawingNo, newSource === 'ROW27' ? `#${ROW}` : '', cards.b.card.cardNo, `found ${foundBy.get(m)} of ${shortOf(m)}`, `${pcs} pcs cut on ${input.date} – ${newMaterialText} (${mch.code})`, `entry #${(r as { entryId?: number }).entryId ?? '?'}${newSource === 'TO_CONFIRM' ? ' – FLAG: material source to confirm' : ''}`);
       } catch (e) {
         done.push({ item: `New cutting ${m}`, value: `NOT posted: ${(e as Error).message}` });
       }

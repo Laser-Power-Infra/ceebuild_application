@@ -40,7 +40,7 @@ import { BOM_TASKS_LABEL, runBomValidateTasks } from './jobBomValidateTasks';
 import { parseJobInput } from '@/lib/maintenance/jobInput';
 
 /** Format of ORDER9_M1M2_0912's box (key=value). */
-const ORDER9_M1M2_INPUT_HELP = 'row27=used; E123=M2 – row27=used / free (was entry #10 cut from store row #27), E<entry no.>=M1 / M2 (mark of a found entry), date + M1 / M2 = pcs of a new back-dated cutting entry (only when none is found), shift, operator, labour=inhouse, M1short / M2short. Empty = the dry run lists what is missing.';
+const ORDER9_M1M2_INPUT_HELP = 'fill=true – posts the balance to 225 M1 / 90 M2 dated today (or date=yyyy-mm-dd; M1=pcs; M2=pcs), row27=used / free (was entry #10 cut from store row #27), E<entry no.>=M1 / M2 (mark of a found entry), shift, operator, labour=inhouse, M1short / M2short. Empty = the dry run lists the balance and what is missing.';
 
 /**
  * Admin maintenance (Puja 06-12-2026: "maintenance page bana do"): pending DB migrations and the legacy data jobs run
