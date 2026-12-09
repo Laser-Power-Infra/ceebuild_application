@@ -9,6 +9,11 @@
 //    nearest the BOM length (longer = trim) first, a piece SHORTER than the BOM length only with a flag (QC check vs
 //    the drawing) – or kept free (short=free). Pieces not needed stay free galvanised offcut.
 //  - reducePlanned: cutting job / card quantities come down by the assigned pieces, never below what is already cut.
+//  - BOM qty (fix 09-12-2026, dry run #67): total qty, else qty/set × sets; a blank / 0 is UNKNOWN, never 1 – a line
+//    without a quantity takes nothing (flagged "BOM quantity not set"), its pieces stay free in store.
+//  - Later runs: only the pieces still free in the job's store rows (store pcs − pieces held by pending requests) are
+//    assigned, to open marks only (pending / approved allocations already count as done); a PO + mark Puja rejected is
+//    not proposed again.
 import { markKey } from './readyParts';
 
 export const ABS_JOB_TAG = 'ABS_PARTS_REUSE_0912';
@@ -110,6 +115,100 @@ export const ABS_GROUPS: AbsGroup[] = [
 
 export const groupPcs = (g: AbsGroup) => g.pieces.reduce((a, p) => a + p.pcs, 0);
 
+// ------------------------------------------------------------------ BOM line quantity
+
+const qn = (v: unknown) => (v === null || v === undefined || v === '' ? 0 : Number(v) || 0);
+/** A BOM figure as written: blank = null (never 0 / 1). */
+export const bomFigure = (v: unknown): number | null => (v === null || v === undefined || String(v).trim() === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+
+/**
+ * Quantity of a BOM line: the total qty, else qty/set × sets. A blank (or 0) total with blank (or 0) sets / qty per
+ * set is UNKNOWN = null – never taken as 1 set (Puja: never invent a quantity).
+ */
+export function bomLineQty(total: unknown, perSet: unknown, sets: unknown): number | null {
+  const t = Math.floor(qn(total));
+  if (t > 0) return t;
+  const q = Math.floor(qn(perSet) * qn(sets));
+  return q > 0 ? q : null;
+}
+
+// ------------------------------------------------------------------ store rows of the job (later runs)
+
+/** A cut-piece store row the first apply wrote (note carries the job tag). */
+export interface AbsStoreRow {
+  id: number;
+  lengthMm: number;
+  pcs: number;
+  active: boolean;
+  note: string | null;
+}
+
+/** The part of the store row note that ties it to its brief line ("old mark <old> – for <new> (PO …)"). */
+export const absRowNoteKey = (newMark: string, oldMark: string) => `old mark ${oldMark} – for ${newMark} (`;
+
+export interface StorePieces {
+  /** Pieces still free per brief line (`<groupKey>|<pieceIdx>`): active store pcs − pieces held by pending requests. */
+  free: Map<string, number>;
+  /** Store rows of each brief line with their free pcs (id order) – the source rows of new allocations. */
+  rows: Map<string, { id: number; free: number }[]>;
+  flags: { group: string; mark: string; flag: string }[];
+}
+
+/**
+ * The job's store rows matched to the brief lines (old mark + new mark in the note, same length); free = active row
+ * pcs − `held` (pieces of the row in pending allocations). A brief line without a row has none in store (flagged).
+ */
+export function absStorePieces(groups: AbsGroup[], rows: AbsStoreRow[], held: Map<number, number>): StorePieces {
+  const free = new Map<string, number>();
+  const out = new Map<string, { id: number; free: number }[]>();
+  const flags: StorePieces['flags'] = [];
+  const used = new Set<number>();
+  const sorted = [...rows].sort((a, b) => a.id - b.id);
+  for (const g of groups)
+    g.pieces.forEach((p, idx) => {
+      const k = `${g.key}|${idx}`;
+      const key = absRowNoteKey(g.newMark, p.oldMark);
+      const mine = sorted.filter((r) => !used.has(r.id) && String(r.note ?? '').includes(key) && Math.round(Number(r.lengthMm)) === Math.round(p.lengthMm));
+      for (const r of mine) used.add(r.id);
+      const list = mine.map((r) => ({ id: r.id, free: r.active ? Math.max(0, Math.floor(Number(r.pcs) || 0) - Math.max(0, Math.floor(held.get(r.id) ?? 0))) : 0 }));
+      out.set(k, list);
+      free.set(k, list.reduce((s, r) => s + r.free, 0));
+      if (!mine.length) flags.push({ group: g.key, mark: g.newMark, flag: `${g.newMark}: no store row for old mark ${p.oldMark} ${p.lengthMm} mm – not in store, nothing assigned from it` });
+      else if (mine.length > 1) flags.push({ group: g.key, mark: g.newMark, flag: `${g.newMark}: ${mine.length} store rows for old mark ${p.oldMark} ${p.lengthMm} mm (#${mine.map((r) => r.id).join(', #')}) – counted together` });
+    });
+  for (const r of sorted) if (!used.has(r.id)) flags.push({ group: '–', mark: '–', flag: `Store row #${r.id} of the job not matched to a brief line – left out` });
+  return { free, rows: out, flags };
+}
+
+/** `pcs` taken from the store rows of a brief line, lowest row first; the rows' free pcs go down (in place). */
+export function takeFromRows(rows: { id: number; free: number }[], pcs: number): { id: number; pcs: number }[] {
+  let left = Math.max(0, Math.floor(pcs));
+  const out: { id: number; pcs: number }[] = [];
+  for (const r of rows) {
+    if (left <= 0) break;
+    const n = Math.min(left, Math.max(0, r.free));
+    if (n <= 0) continue;
+    r.free -= n;
+    left -= n;
+    out.push({ id: r.id, pcs: n });
+  }
+  return out;
+}
+
+/** PO + mark keys (`<orderId>|<markKey>`) of requests Puja REJECTED – not proposed again by a later run. */
+export function rejectedMarks(
+  requests: { id: number; status: string; remark?: string | null }[],
+  allocs: { approvalRequestId: number | null; orderId: number; markNo: string | null }[],
+): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const r of requests.filter((x) => x.status === 'REJECTED'))
+    for (const a of allocs.filter((x) => x.approvalRequestId === r.id)) {
+      const k = `${a.orderId}|${markKey(a.markNo)}`;
+      if (!out.has(k)) out.set(k, `Puja rejected request #${r.id}${r.remark ? ` (${r.remark})` : ''} – not proposed again`);
+    }
+  return out;
+}
+
 // ------------------------------------------------------------------ allocation
 
 /** One BOM line of a receiving order that can take the pieces of a group. */
@@ -125,9 +224,15 @@ export interface ReuseTarget {
   /** Section key (same key function as the group's). */
   sectionKey: string | null;
   bomLengthMm: number;
-  bomQty: number;
+  /** BOM qty of the line (bomLineQty); null = not set on the BOM – nothing assigned (flagged). */
+  bomQty: number | null;
+  /** Qty / set and sets as written on the BOM (flag text); null = blank. */
+  qtyPerSet?: number | null;
+  sets?: number | null;
   /** Pieces of the mark already cut or allocated (pending / approved) on this line. */
   done: number;
+  /** Why this line takes nothing (e.g. Puja rejected an earlier request for it); null = open. */
+  blocked?: string | null;
 }
 
 export interface GroupIn extends AbsGroup {
@@ -167,11 +272,12 @@ export interface ReuseBalance {
   mark: string;
   bomPieceId: number;
   bomLengthMm: number;
-  bomQty: number;
+  /** null = BOM qty not set (open qty unknown). */
+  bomQty: number | null;
   done: number;
-  openBefore: number;
+  openBefore: number | null;
   assigned: number;
-  openAfter: number;
+  openAfter: number | null;
   why: string;
 }
 
@@ -196,7 +302,17 @@ export interface ReusePlan {
 export interface ReuseOpts {
   /** Shorter-than-BOM pieces: assigned with a QC flag (default) or kept free. */
   short?: 'allocate' | 'free';
+  /**
+   * Later runs: pieces still free in store per brief line (`<groupKey>|<pieceIdx>`, absStorePieces) – used instead
+   * of the brief pcs (never more than the brief); a line without an entry has none free.
+   */
+  free?: Map<string, number>;
 }
+
+/** "Qty/set 1, Sets blank" for the flag. */
+const figText = (v: number | null | undefined) => (v === null || v === undefined ? 'blank' : String(v));
+export const bomQtyNotSetFlag = (po: string, mark: string, qtyPerSet: number | null | undefined, sets: number | null | undefined) =>
+  `${po} ${mark}: BOM quantity not set (Qty/set ${figText(qtyPerSet)}, Sets ${figText(sets)}) – nothing assigned; set the sets / total qty on the BOM tab and validate, then run this job again`;
 
 const byPriority = (a: ReuseTarget, b: ReuseTarget) =>
   (a.rank ?? 2) - (b.rank ?? 2) || (a.due ?? '9999-99-99').localeCompare(b.due ?? '9999-99-99') || a.orderId - b.orderId || b.bomLengthMm - a.bomLengthMm || a.bomPieceId - b.bomPieceId;
@@ -204,7 +320,8 @@ const byPriority = (a: ReuseTarget, b: ReuseTarget) =>
 /**
  * Pieces of each group to its receiving BOM lines: orders by priority / due date, each line up to its open qty
  * (BOM qty − done); pieces of the BOM length or longer first (least trim), then shorter ones (flagged) unless
- * short = 'free'. A line of another section takes nothing (flagged). Never more than the pieces in the brief.
+ * short = 'free'. A line of another section, without a length, without a BOM qty (not set) or blocked takes nothing
+ * (flagged). Never more than the pieces in the brief (later runs: than the pieces still free in store).
  */
 export function planAbsReuse(groups: GroupIn[], targets: Map<string, ReuseTarget[]>, opts: ReuseOpts = {}): ReusePlan {
   const allocs: ReuseAlloc[] = [];
@@ -213,13 +330,23 @@ export function planAbsReuse(groups: GroupIn[], targets: Map<string, ReuseTarget
   const flags: ReusePlan['flags'] = [];
   const shortMode = opts.short ?? 'allocate';
   for (const g of groups) {
-    const avail = g.pieces.map((p, idx) => ({ ...p, idx, left: Math.max(0, Math.floor(p.pcs)) }));
+    const avail = g.pieces.map((p, idx) => {
+      const brief = Math.max(0, Math.floor(p.pcs));
+      const pcs = opts.free ? Math.min(brief, Math.max(0, Math.floor(opts.free.get(`${g.key}|${idx}`) ?? 0))) : brief;
+      return { ...p, idx, pcs, left: pcs };
+    });
+    const availPcs = avail.reduce((s, p) => s + p.pcs, 0);
     const ts = [...(targets.get(g.key) ?? [])].sort(byPriority);
-    if (!ts.length) flags.push({ group: g.key, mark: g.newMark, flag: `${g.newMark}: no BOM line of this mark on the receiving PO(s) – the ${groupPcs(g)} pcs stay free galvanised offcut` });
+    /** Lines of the group skipped because the BOM qty is not set (pieces kept free for them). */
+    const notSet: string[] = [];
+    /** Lines of the group that take nothing by decision (e.g. Puja rejected an earlier request). */
+    const blockedTxt: string[] = [];
+    if (!ts.length) flags.push({ group: g.key, mark: g.newMark, flag: `${g.newMark}: no BOM line of this mark on the receiving PO(s) – the ${availPcs} pcs stay free galvanised offcut` });
     for (const t of ts) {
       const L = Math.round(t.bomLengthMm);
-      const openBefore = Math.max(0, Math.floor(t.bomQty) - Math.max(0, Math.floor(t.done)));
-      const base = { groupKey: g.key, orderId: t.orderId, poNumber: t.poNumber, mark: t.mark, bomPieceId: t.bomPieceId, bomLengthMm: L, bomQty: Math.floor(t.bomQty), done: Math.floor(t.done), openBefore };
+      const qty = t.bomQty === null ? null : Math.floor(t.bomQty);
+      const openBefore = qty === null ? null : Math.max(0, qty - Math.max(0, Math.floor(t.done)));
+      const base = { groupKey: g.key, orderId: t.orderId, poNumber: t.poNumber, mark: t.mark, bomPieceId: t.bomPieceId, bomLengthMm: L, bomQty: qty, done: Math.floor(t.done), openBefore };
       if (g.briefBomLengthMm && g.briefBomLengthMm !== L) flags.push({ group: g.key, mark: t.mark, flag: `${t.poNumber} ${t.mark}: BOM length ${L} mm, brief ${g.briefBomLengthMm} mm – the BOM length is used` });
       if (t.sectionKey && g.sectionKey && t.sectionKey !== g.sectionKey) {
         flags.push({ group: g.key, mark: t.mark, flag: `${t.poNumber} ${t.mark}: BOM section ${t.sectionKey}, pieces ${g.sectionKey} – nothing assigned (other section)` });
@@ -229,6 +356,19 @@ export function planAbsReuse(groups: GroupIn[], targets: Map<string, ReuseTarget
       if (!(L > 0)) {
         flags.push({ group: g.key, mark: t.mark, flag: `${t.poNumber} ${t.mark}: BOM line has no length – nothing assigned` });
         balance.push({ ...base, assigned: 0, openAfter: openBefore, why: 'no BOM length – nothing assigned' });
+        continue;
+      }
+      if (openBefore === null) {
+        // A blank quantity is unknown, never 1 (dry run #67: UPCL lines with Qty/set 1, Sets / Total blank).
+        flags.push({ group: g.key, mark: t.mark, flag: bomQtyNotSetFlag(t.poNumber, t.mark, t.qtyPerSet, t.sets) });
+        balance.push({ ...base, assigned: 0, openAfter: null, why: 'BOM qty not set' });
+        notSet.push(`${t.poNumber} ${t.mark}`);
+        continue;
+      }
+      if (t.blocked) {
+        flags.push({ group: g.key, mark: t.mark, flag: `${t.poNumber} ${t.mark}: ${t.blocked} – nothing assigned` });
+        balance.push({ ...base, assigned: 0, openAfter: openBefore, why: t.blocked });
+        blockedTxt.push(`${t.poNumber} ${t.mark}: ${t.blocked}`);
         continue;
       }
       let need = openBefore;
@@ -252,7 +392,21 @@ export function planAbsReuse(groups: GroupIn[], targets: Map<string, ReuseTarget
     }
     for (const p of avail) {
       const assigned = p.pcs - p.left;
-      const why = !p.left ? 'all assigned' : shortMode === 'free' && ts.length && p.lengthMm < Math.min(...ts.map((t) => t.bomLengthMm)) ? 'kept free – shorter than the BOM length (short=free)' : ts.length ? 'not needed (open qty covered) – free galvanised offcut' : 'no receiving BOM line – free galvanised offcut';
+      const why = !p.left
+        ? p.pcs
+          ? 'all assigned'
+          : opts.free
+            ? 'none free in store (requested / used earlier)'
+            : 'none in the brief'
+        : shortMode === 'free' && ts.length && p.lengthMm < Math.min(...ts.map((t) => t.bomLengthMm))
+          ? 'kept free – shorter than the BOM length (short=free)'
+          : notSet.length
+            ? `kept free – BOM qty not set (${notSet.join(', ')}); run this job again after the BOM is set`
+            : blockedTxt.length
+              ? `kept free – ${blockedTxt.join('; ')}`
+              : ts.length
+                ? 'not needed (open qty covered) – free galvanised offcut'
+                : 'no receiving BOM line – free galvanised offcut';
       left.push({ groupKey: g.key, pieceIdx: p.idx, oldMark: p.oldMark, pieceLengthMm: p.lengthMm, pcs: p.pcs, assigned, free: p.left, why });
     }
   }

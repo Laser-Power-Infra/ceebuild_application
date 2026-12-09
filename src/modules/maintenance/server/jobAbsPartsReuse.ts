@@ -9,7 +9,9 @@
 //   2. Assignment: old mark → new mark (substitution approved by Puja) up to the OPEN qty of the mark (BOM qty − cut −
 //      allocated), UPCL split by priority / due date, least wastage (BOM length first, longer = trim, shorter = QC flag
 //      or free with short=free); one STOCK_ALLOCATION request per order – Puja only (that request type has no auto
-//      rule; payload.pujaDecides as well). Pieces not needed stay free galvanised offcut.
+//      rule; payload.pujaDecides as well). Pieces not needed stay free galvanised offcut. BOM qty = total qty, else
+//      qty/set × sets; blank = NOT SET (never 1 set – dry run #67 gave UPCL 1 pc per mark that way): nothing assigned,
+//      flagged "BOM quantity not set", the pieces stay free.
 //   3. Rework items (Factory › Rework, "Reassign · modify") per order + mark: QC hole pattern vs the new drawing →
 //      re-drill if modified → zinc-rich touch-up → marking by metal tag / paint (no punching on galvanised surface).
 //  Next apply (after Puja decides; repeat as often as needed – each step is done once per request):
@@ -17,7 +19,10 @@
 //      down by the pieces, never below what is already cut / entered (released cards too); Draft indent lines of the
 //      order come down (issued / on a PO = flagged, not changed); hold point 4.1 released for the pieces (already
 //      galvanised; only where the order has a QAP 4.1 hold) as Puja's instruction; rework items marked approved.
-//      Rejected: rework items cancelled.
+//      Rejected: rework items cancelled (that PO + mark is not proposed again).
+//   4b. Still-free pieces (store row pcs − pieces of pending requests; approved ones are already off the row): assigned
+//      to the open qty like step 2 (pending / approved allocations count as done) – e.g. after a BOM qty is set – with
+//      a new request per PO + rework items for those pieces only; no second store row. Decided requests are not touched.
 //   5. Old mark → new mark: the approved allocation (store row = old mark, allocation = new mark) – packing lists and
 //      inspection calls show "new mark (ex old mark)" (src/modules/satya/server/exMarks.ts).
 //  Undo (maintenance.ts): pending requests / allocations / store rows / open rework items of the run go; job, card and
@@ -33,6 +38,10 @@ import {
   ABS_SOURCE,
   ABS_STOCK_TEXT,
   ABS_WEIGHT_NOTE,
+  absRowNoteKey,
+  absStorePieces,
+  bomFigure,
+  bomLineQty,
   exMarkText,
   groupPcs,
   markWithEx,
@@ -40,8 +49,10 @@ import {
   reduceNote,
   reducePlanned,
   reducedBefore,
+  rejectedMarks,
   reworkDescription,
   reworkSteps,
+  takeFromRows,
   type GroupIn,
   type ReuseAlloc,
   type ReuseTarget,
@@ -51,7 +62,7 @@ import { standardKgm } from '@/lib/bom/revisionAdd';
 import { poNoKey, poNoKeySql } from '@/lib/orders/poNumber';
 
 export const ABS_PARTS_LABEL =
-  'Galvanised "absolute parts" from store reused (Puja 09-12-2026, approved; figures from her brief – the GALV sheet "Absolute Parts Details" is scrambled, its row nos. reference only): OZ26826-003 108-B2 → B2 (Flat 75x6 × 1870 × 10), 108 A3 / 108A3 → A3, 65A1 → A1 (Angle 75x75x6 2340 / 2324 – 16 mm short, QC vs RDSS/ASSAM/22); UPCL NC26Y-00008 / NC26Y-00016 ISMC 100x50 × 2200 × 28 → TOP-CHNL-11KV, Angle 50x50x6 × 1780 × 11 → BELTING-ANGLE, 2380 × 1 / 2370 × 2 → BRACING-ANGLE (BOM length checked: longer = trim, shorter = flag). First apply = store rows "OFFCUT – ready, galvanised, unallocated" (location / weight to verify at count) + one stock allocation request per PO for Puja (up to the open qty of each mark, UPCL by priority / due date) + a rework / QC item per PO + mark. Apply again after Puja decides = cutting jobs (J-9-10, J-9-7 / J-9-9) / cards and Draft indent lines reduced by the pieces (never below what is cut; issued = flagged), hold point 4.1 released for them (already galvanised), packing list / inspection show "new mark (ex old mark)". Undo reverses the run.';
+  'Galvanised "absolute parts" from store reused (Puja 09-12-2026, approved; figures from her brief – the GALV sheet "Absolute Parts Details" is scrambled, its row nos. reference only): OZ26826-003 108-B2 → B2 (Flat 75x6 × 1870 × 10), 108 A3 / 108A3 → A3, 65A1 → A1 (Angle 75x75x6 2340 / 2324 – 16 mm short, QC vs RDSS/ASSAM/22); UPCL NC26Y-00008 / NC26Y-00016 ISMC 100x50 × 2200 × 28 → TOP-CHNL-11KV, Angle 50x50x6 × 1780 × 11 → BELTING-ANGLE, 2380 × 1 / 2370 × 2 → BRACING-ANGLE (BOM length checked: longer = trim, shorter = flag). First apply = store rows "OFFCUT – ready, galvanised, unallocated" (location / weight to verify at count) + one stock allocation request per PO for Puja (up to the open qty of each mark, UPCL by priority / due date) + a rework / QC item per PO + mark. A BOM line with Qty/set but no Sets / Total qty = quantity NOT SET: nothing assigned (flagged), its pieces stay free. Apply again after Puja decides = cutting jobs (J-9-10, J-9-7 / J-9-9) / cards and Draft indent lines reduced by the pieces (never below what is cut; issued = flagged), hold point 4.1 released for them (already galvanised), packing list / inspection show "new mark (ex old mark)"; pieces still free in store go to marks still open (e.g. after the BOM qty is set) with a new request for those pieces only (a PO + mark Puja rejected is not proposed again). Undo reverses the run.';
 export const ABS_PARTS_INPUT_HELP = 'short=free – keep the pieces SHORTER than the BOM length (A3 / A1 2324 mm, BRACING-ANGLE 2370 mm) free in store instead of assigning them with the QC flag. Empty = assign them with the flag (QC checks against the drawing before use).';
 
 type Row = Record<string, unknown>;
@@ -150,6 +161,43 @@ export async function runAbsPartsReuse(ctx: JobCtx): Promise<JobReport> {
   const allocBy = new Map<string, number>();
   for (const r of allocRows) if (!(r.status === 'APPROVED' && r.source_kind === 'CUT_PIECE')) allocBy.set(`${r.order_id}|${markKey(r.mark)}`, (allocBy.get(`${r.order_id}|${markKey(r.mark)}`) ?? 0) + Number(r.pcs));
 
+  // ---------------------------------------------------------------- earlier runs of this job
+  const prior = await q<{ id: number; status: string; order_id: number | null; payload: Row; decided_by_name: string | null; decided_at: Date | null; remark: string | null }>(
+    `SELECT id, status, order_id, payload, decided_by_name, decided_at, remark FROM approval_requests WHERE type = 'STOCK_ALLOCATION' AND payload->>'job' = $1 ORDER BY id`,
+    ABS_JOB_TAG,
+  );
+  const stockRows = await q<{ id: number; mark_no: string | null; section_label: string | null; section_key: string; length_mm: number; pcs: number; active: boolean; note: string | null }>(
+    `SELECT id, mark_no, section_label, section_key, length_mm, pcs, active, note FROM cut_piece_stock WHERE strpos(coalesce(note, ''), $1) > 0 ORDER BY id`,
+    ABS_JOB_TAG,
+  );
+  const second = prior.length > 0 || stockRows.length > 0;
+  const rwRows = await q<{ id: number; item_no: string; order_id: number; mark_no: string | null; pieces: number | null; status: string; approved_by_name: string | null; description: string }>(
+    `SELECT id, item_no, order_id, mark_no, pieces, status, approved_by_name, description FROM rework_items WHERE deleted_at IS NULL AND strpos(description, $1) > 0 ORDER BY id`,
+    `[${ABS_JOB_TAG}]`,
+  );
+  const reqIds = prior.map((p) => p.id);
+  const allocs = reqIds.length
+    ? await q<{ id: number; order_id: number; mark_no: string; pcs: number; status: string; source_id: number; approval_request_id: number; cut_length_mm: number }>(
+        `SELECT id, order_id, mark_no, pcs, status, source_id, approval_request_id, cut_length_mm FROM stock_allocations WHERE approval_request_id = ANY($1::int[]) ORDER BY id`,
+        reqIds,
+      )
+    : [];
+  // Later runs: pieces of the job's store rows held by a pending request (any request – approved ones are already off
+  // the row's pcs; rejected / withdrawn ones hold nothing) are not free.
+  const heldRows = stockRows.length
+    ? await q<{ source_id: number; pcs: number }>(
+        `SELECT a.source_id, coalesce(sum(a.pcs), 0)::int AS pcs FROM stock_allocations a LEFT JOIN approval_requests r ON r.id = a.approval_request_id
+          WHERE a.source_kind = 'CUT_PIECE' AND a.source_id = ANY($1::int[]) AND a.status = 'PENDING' AND (r.id IS NULL OR r.status IN ('PENDING', 'APPLYING')) GROUP BY 1`,
+        stockRows.map((s) => s.id),
+      )
+    : [];
+  const heldOfRow = new Map(heldRows.map((h) => [Number(h.source_id), Number(h.pcs)]));
+  // A PO + mark Puja rejected is never proposed again by a later run.
+  const blocked = rejectedMarks(
+    prior.map((p) => ({ id: p.id, status: p.status, remark: p.remark })),
+    allocs.map((a) => ({ approvalRequestId: a.approval_request_id, orderId: a.order_id, markNo: a.mark_no })),
+  );
+
   const groupsIn: GroupIn[] = ABS_GROUPS.map((g) => ({ ...g, sectionKey: norm(g.section) }));
   for (const g of groupsIn) if (!g.sectionKey || !kgpmOf(g.sectionKey)) flag('–', g.newMark, `${g.section}: no standard kg/m in the section master – weight not shown`);
   const targets = new Map<string, ReuseTarget[]>();
@@ -183,17 +231,38 @@ export async function runAbsPartsReuse(ctx: JobCtx): Promise<JobReport> {
       // Cut / allocated pieces are booked under the BOM line's own mark (it may differ in writing when found by description).
       const mk = markKey(lines[0].mark_no ?? g.newMark);
       let doneLeft = (cutBy.get(`${o.id}|${mk}`) ?? 0) + (allocBy.get(`${o.id}|${mk}`) ?? 0);
-      for (const p of lines.filter((x) => !x.supply_hold)) {
-        const total = Math.floor(num(p.total_qty) || num(p.qty_per_set) * (num(p.sets) || 1));
+      const open = lines.filter((x) => !x.supply_hold);
+      // BOM qty = total, else qty/set × sets; blank = NOT SET (null), never 1 set (dry run #67, UPCL lines).
+      const qtyOf = new Map(open.map((p) => [Number(p.id), bomLineQty(p.total_qty, p.qty_per_set, p.sets)]));
+      // Cut / allocated pieces go on the lines with a quantity (row order); a line without one only shows what is left.
+      const doneOf = new Map<number, number>();
+      for (const p of open) {
+        const total = qtyOf.get(Number(p.id)) ?? null;
+        if (total === null) continue;
         const d = Math.min(total, doneLeft);
         doneLeft -= d;
+        doneOf.set(Number(p.id), d);
+      }
+      for (const p of open)
+        if (qtyOf.get(Number(p.id)) === null) {
+          doneOf.set(Number(p.id), doneLeft);
+          doneLeft = 0;
+        }
+      for (const p of open) {
         drawingOf.set(Number(p.id), p.drawing ?? null);
-        list.push({ orderId: o.id, poNumber: o.po, rank: o.rank, due: o.due, bomPieceId: Number(p.id), mark: String(p.mark_no ?? g.newMark).trim(), sectionKey: norm(p.section_key ?? p.section), bomLengthMm: num(p.length_mm), bomQty: total, done: d });
+        list.push({
+          orderId: o.id, poNumber: o.po, rank: o.rank, due: o.due, bomPieceId: Number(p.id), mark: String(p.mark_no ?? g.newMark).trim(), sectionKey: norm(p.section_key ?? p.section), bomLengthMm: num(p.length_mm),
+          bomQty: qtyOf.get(Number(p.id)) ?? null, qtyPerSet: bomFigure(p.qty_per_set), sets: bomFigure(p.sets), done: doneOf.get(Number(p.id)) ?? 0, blocked: blocked.get(`${o.id}|${markKey(p.mark_no ?? g.newMark)}`) ?? null,
+        });
       }
     }
     targets.set(g.key, list);
   }
-  const plan = planAbsReuse(groupsIn, targets, { short: shortMode });
+  // Later runs: only the pieces still free in the job's store rows are assigned (no second store row / request for a
+  // piece already requested or used); first run: the brief pieces (store rows made on apply).
+  const store = second ? absStorePieces(groupsIn, stockRows.map((s) => ({ id: Number(s.id), lengthMm: Number(s.length_mm), pcs: Number(s.pcs), active: !!s.active, note: s.note })), heldOfRow) : null;
+  for (const f of store?.flags ?? []) flag('–', f.mark, f.flag);
+  const plan = planAbsReuse(groupsIn, targets, { short: shortMode, ...(store ? { free: store.free } : {}) });
   for (const f of plan.flags) flag([...orders.values()].find((o) => f.flag.startsWith(o.po))?.po ?? '–', f.mark, f.flag);
   const groupOf = new Map(groupsIn.map((g) => [g.key, g]));
   const prioText = (orderId: number) => {
@@ -201,20 +270,105 @@ export async function runAbsPartsReuse(ctx: JobCtx): Promise<JobReport> {
     return o ? `${PRIO[(o.rank ?? 2) - 1] ?? 'Normal'} priority, due ${o.due ?? '–'}` : '–';
   };
 
-  // ---------------------------------------------------------------- earlier runs of this job
-  const prior = await q<{ id: number; status: string; order_id: number | null; payload: Row; decided_by_name: string | null; decided_at: Date | null; remark: string | null }>(
-    `SELECT id, status, order_id, payload, decided_by_name, decided_at, remark FROM approval_requests WHERE type = 'STOCK_ALLOCATION' AND payload->>'job' = $1 ORDER BY id`,
-    ABS_JOB_TAG,
+  // ---------------------------------------------------------------- assignment sheets (first run; new pieces in a later run)
+  const byOrder = new Map<number, ReuseAlloc[]>();
+  for (const a of plan.allocs) byOrder.set(a.orderId, [...(byOrder.get(a.orderId) ?? []), a]);
+  const takesKg = (a: ReuseAlloc) => a.takes.reduce((t, x) => t + (kgOf(groupOf.get(a.groupKey)?.sectionKey ?? null, x.pieceLengthMm, x.pcs) ?? 0), 0);
+  const assignSheet: Row[] = plan.allocs.flatMap((a) =>
+    a.takes.map((t) => ({
+      'PO no.': a.poNumber, Priority: prioText(a.orderId), 'New mark (ex old mark)': markWithEx(a.newMark, exMarkText([t])), Section: groupOf.get(a.groupKey)?.section ?? '', Pcs: t.pcs, 'Piece mm': t.pieceLengthMm, 'BOM mm': a.bomLengthMm,
+      Length: t.trimMm ? `trim ${t.trimMm} mm` : t.shortMm ? `${t.shortMm} mm SHORT – QC check vs the drawing before use` : 'as BOM', 'Kg (presumptive)': kgOf(groupOf.get(a.groupKey)?.sectionKey ?? null, t.pieceLengthMm, t.pcs) ?? '–',
+      Old: `free galvanised piece (${t.oldMark})`, New: `assigned to ${a.poNumber} ${a.newMark} – request to Puja (pending)`,
+    })),
   );
-  const stockRows = await q<{ id: number; mark_no: string | null; section_label: string | null; section_key: string; length_mm: number; pcs: number; active: boolean; note: string | null }>(
-    `SELECT id, mark_no, section_label, section_key, length_mm, pcs, active, note FROM cut_piece_stock WHERE strpos(coalesce(note, ''), $1) > 0 ORDER BY id`,
-    ABS_JOB_TAG,
-  );
-  const second = prior.length > 0 || stockRows.length > 0;
-  const rwRows = await q<{ id: number; item_no: string; order_id: number; mark_no: string | null; pieces: number | null; status: string; approved_by_name: string | null; description: string }>(
-    `SELECT id, item_no, order_id, mark_no, pieces, status, approved_by_name, description FROM rework_items WHERE deleted_at IS NULL AND strpos(description, $1) > 0 ORDER BY id`,
-    `[${ABS_JOB_TAG}]`,
-  );
+  const balSheet: Row[] = plan.balance.map((b) => ({
+    'PO no.': b.poNumber, Priority: prioText(b.orderId), Mark: b.mark, 'BOM length mm': b.bomLengthMm, 'BOM qty': b.bomQty ?? 'not set', 'Cut / allocated before': b.done, 'Open (old)': b.openBefore ?? '–', 'Assigned now': b.assigned, 'Open after approval (new)': b.openAfter ?? '–', Note: b.why,
+  }));
+  const leftSheet: Row[] = plan.left.map((l) => ({ 'New mark': groupOf.get(l.groupKey)?.newMark ?? '', 'Old mark': l.oldMark, 'Length mm': l.pieceLengthMm, [second ? 'Free in store before this run' : 'Pcs in store']: l.pcs, Assigned: l.assigned, 'Free galvanised offcut (left)': l.free, Note: l.why }));
+  const newReqSheet: Row[] = [...byOrder.entries()].map(([orderId, as]) => ({
+    'PO no.': poOf.get(orderId), Lines: as.map((a) => `${markWithEx(a.newMark, exMarkText(a.takes))} = ${a.pcs}`).join('; '), Pcs: as.reduce((s, a) => s + a.pcs, 0), 'Kg (presumptive)': r3(as.reduce((s, a) => s + takesKg(a), 0)), Request: 'STOCK_ALLOCATION – Puja approves (no auto rule)', Status: apply ? 'raised' : 'to raise',
+  }));
+  const newRwSheet: Row[] = plan.allocs.map((a) => ({ 'PO no.': a.poNumber, Mark: markWithEx(a.newMark, exMarkText(a.takes)), Pcs: a.pcs, Steps: reworkSteps(groupOf.get(a.groupKey)?.drawing ?? drawingOf.get(a.bomPieceId) ?? null).join(' → '), Old: 'none', New: 'rework item (Factory › Rework, Reassign · modify), OPEN – starts when Puja approves' }));
+  const assignedPcs = plan.allocs.reduce((s, a) => s + a.pcs, 0);
+  const assignedText = `${assignedPcs} pcs – ${[...byOrder.entries()].map(([id, as]) => `${poOf.get(id)}: ${as.map((a) => `${a.newMark} ${a.pcs}`).join(', ')}`).join('; ') || 'none'}`;
+  const notSetBy = new Map<string, string[]>();
+  for (const b of plan.balance.filter((x) => x.bomQty === null)) notSetBy.set(b.poNumber, [...(notSetBy.get(b.poNumber) ?? []), b.mark]);
+  const notSetText = notSetBy.size
+    ? `${[...notSetBy.entries()].map(([po, ms]) => `${po}: ${[...new Set(ms)].join(', ')}`).join('; ')} – 0 assigned (Qty/set without Sets / Total qty on the BOM: unknown, never taken as 1); their pieces stay free – set the sets / total qty on the BOM tab and validate, then run this job again`
+    : 'none';
+
+  // ---------------------------------------------------------------- requests + rework items for plan.allocs (apply)
+  /** One stock allocation request per order (+ one rework item per PO + mark) for the plan's pieces, taken from `rowsOf` (store rows of each brief line). */
+  async function raiseRequests(rowsOf: Map<string, { id: number; free: number }[]>, applied: Row[]) {
+    const by = user!.name;
+    const { createApprovalRequest } = await import('@/modules/approvalRequests/server');
+    const nextNo = async () => Number((await q<{ n: number | null }>(`SELECT max(substring(item_no from '[0-9]+$')::int) AS n FROM rework_items WHERE item_no ~ '^RWK-[0-9]+$'`))[0]?.n ?? 0) + 1;
+    for (const [orderId, as] of byOrder) {
+      const po = poOf.get(orderId)!;
+      const ids: number[] = [];
+      const lines: Row[] = [];
+      try {
+        await prisma.$transaction(
+          async (tx) => {
+            for (const a of as) {
+              const g = groupOf.get(a.groupKey)!;
+              const m = g.sectionKey ? master.get(g.sectionKey) : undefined;
+              for (const t of a.takes) {
+                const splits = takeFromRows(rowsOf.get(`${a.groupKey}|${t.pieceIdx}`) ?? [], t.pcs);
+                if (splits.reduce((s, x) => s + x.pcs, 0) < t.pcs) throw new Error(`${a.newMark} ex ${t.oldMark}: the store row(s) do not hold ${t.pcs} free pcs`);
+                for (const sp of splits) {
+                  const kg = kgOf(g.sectionKey, t.pieceLengthMm, sp.pcs);
+                  const r = await tx.stockAllocation.create({
+                    data: { orderId, sourceKind: 'CUT_PIECE', sourceId: sp.id, sectionKey: g.sectionKey ?? up(g.section).replace(/\s+/g, ''), sourceLengthMm: t.pieceLengthMm, bars: sp.pcs, bomPieceId: a.bomPieceId, markNo: a.newMark, cutLengthMm: a.bomLengthMm, pcs: sp.pcs, kg, grade: m?.grade ?? null, physicalVerificationPending: true, createdByName: by },
+                  });
+                  await log(tx, 'stock_allocations', r.id, 'ALL_FIELDS', 'NONE (New Record)', JSON.stringify({ orderId, po, source: `galvanised piece #${sp.id} (old mark ${t.oldMark})`, mark: a.newMark, pcs: sp.pcs, pieceMm: t.pieceLengthMm, bomMm: a.bomLengthMm, trimMm: t.trimMm, shortMm: t.shortMm, kg, job: ABS_JOB_TAG }));
+                  ids.push(r.id);
+                }
+              }
+              lines.push({ mark: a.newMark, bomPieceId: a.bomPieceId, lengthMm: a.bomLengthMm, pcs: a.pcs, ex: a.takes.map((t) => ({ oldMark: t.oldMark, pcs: t.pcs, pieceLengthMm: t.pieceLengthMm, trimMm: t.trimMm, shortMm: t.shortMm })), exText: exMarkText(a.takes) });
+            }
+          },
+          { timeout: 60_000 },
+        );
+      } catch (e) {
+        applied.push({ Step: '2 Request', 'PO no.': po, Mark: as.map((a) => a.newMark).join(', '), Result: `NOT raised: ${(e as Error).message} – nothing allocated, the pieces stay free` });
+        continue;
+      }
+      const pcs = as.reduce((s, a) => s + a.pcs, 0);
+      const kg = r3(as.reduce((s, a) => s + takesKg(a), 0));
+      const shortTxt = as.flatMap((a) => a.takes.filter((t) => t.shortMm).map((t) => `${a.newMark} ex ${t.oldMark} ${t.shortMm} mm SHORT – QC check vs drawing`));
+      let reqId: number | null = null;
+      try {
+        const r = await createApprovalRequest(
+          {
+            type: 'STOCK_ALLOCATION',
+            orderId,
+            reason: `Galvanised parts from store for ${po} (${ABS_APPROVED}): ${as.map((a) => `${markWithEx(a.newMark, exMarkText(a.takes))}`).join('; ')} = ${pcs} pcs / ${kg} kg (${ABS_WEIGHT_NOTE}).${shortTxt.length ? ` ${shortTxt.join('; ')}.` : ''} On approval they count as cut for these marks; then Admin › Maintenance ${ABS_JOB_TAG} again: cutting jobs / cards and Draft indent reduced, hold point 4.1 released, rework items started.`.slice(0, 1000),
+            payload: { allocationIds: ids, pcs, kg, job: ABS_JOB_TAG, source: ABS_SOURCE, pujaDecides: `Puja decides – galvanised parts reuse (${ABS_APPROVED})`, lines },
+          },
+          au!,
+        );
+        reqId = r.id;
+        await prisma.stockAllocation.updateMany({ where: { id: { in: ids } }, data: { approvalRequestId: r.id } });
+        await prisma.execPlanLog.create({ data: { orderId, kind: 'ALLOCATION', status: 'REQUESTED', recipient: 'Puja', refId: r.id, message: `Galvanised parts from store: ${pcs} pcs / ${kg} kg (${as.map((a) => `${a.newMark} ${a.pcs}`).join(', ')}) – physical verification pending`.slice(0, 1000), createdByName: by } });
+        applied.push({ Step: '2 Request', 'PO no.': po, Mark: as.map((a) => a.newMark).join(', '), Result: `stock allocation request #${r.id} pending Puja (${pcs} pcs, ${ids.length} line(s))` });
+      } catch (e) {
+        await prisma.stockAllocation.updateMany({ where: { id: { in: ids } }, data: { status: 'WITHDRAWN' } });
+        applied.push({ Step: '2 Request', 'PO no.': po, Mark: as.map((a) => a.newMark).join(', '), Result: `NOT raised: ${(e as Error).message} – allocations withdrawn, the pieces stay free` });
+        continue;
+      }
+      for (const a of as) {
+        const g = groupOf.get(a.groupKey)!;
+        const drawing = g.drawing ?? drawingOf.get(a.bomPieceId) ?? null;
+        const n = await nextNo();
+        const w = await prisma.reworkItem.create({
+          data: { itemNo: `RWK-${String(n).padStart(4, '0')}`, kind: 'REASSIGN_MODIFY', orderId, markNo: up(a.newMark).slice(0, 40), pieces: a.pcs, weightKg: r3(takesKg(a)) || null, description: reworkDescription(a, g.section, drawing, reqId), createdByName: by },
+        });
+        await log(prisma, 'rework_items', w.id, 'ALL_FIELDS', 'NONE (New Record)', JSON.stringify({ itemNo: w.itemNo, kind: 'REASSIGN_MODIFY', po, mark: a.newMark, pieces: a.pcs, request: reqId }));
+        applied.push({ Step: '3 Rework / QC item', 'PO no.': po, Mark: markWithEx(a.newMark, exMarkText(a.takes)), Result: `${w.itemNo} OPEN (Factory › Rework) – ${reworkSteps(drawing).join(' → ')}` });
+      }
+    }
+  }
 
   // ---------------------------------------------------------------- after-approval steps (preview or apply)
   const today = istToday();
@@ -405,26 +559,6 @@ export async function runAbsPartsReuse(ctx: JobCtx): Promise<JobReport> {
           'GALV sheet row(s) – reference only': p.rows.join(', '), Location: ABS_LOCATION, Old: 'not in store stock', New: `store stock – ${ABS_STOCK_TEXT}`, Note: p.note ?? '',
         });
       });
-    const assignSheet: Row[] = plan.allocs.flatMap((a) =>
-      a.takes.map((t) => ({
-        'PO no.': a.poNumber, Priority: prioText(a.orderId), 'New mark (ex old mark)': markWithEx(a.newMark, exMarkText([t])), Section: groupOf.get(a.groupKey)?.section ?? '', Pcs: t.pcs, 'Piece mm': t.pieceLengthMm, 'BOM mm': a.bomLengthMm,
-        Length: t.trimMm ? `trim ${t.trimMm} mm` : t.shortMm ? `${t.shortMm} mm SHORT – QC check vs the drawing before use` : 'as BOM', 'Kg (presumptive)': kgOf(groupOf.get(a.groupKey)?.sectionKey ?? null, t.pieceLengthMm, t.pcs) ?? '–',
-        Old: `free galvanised piece (${t.oldMark})`, New: `assigned to ${a.poNumber} ${a.newMark} – request to Puja (pending)`,
-      })),
-    );
-    const balSheet: Row[] = plan.balance.map((b) => ({
-      'PO no.': b.poNumber, Priority: prioText(b.orderId), Mark: b.mark, 'BOM length mm': b.bomLengthMm, 'BOM qty': b.bomQty, 'Cut / allocated before': b.done, 'Open (old)': b.openBefore, 'Assigned now': b.assigned, 'Open after approval (new)': b.openAfter, Note: b.why,
-    }));
-    const leftSheet: Row[] = plan.left.map((l) => ({ 'New mark': groupOf.get(l.groupKey)?.newMark ?? '', 'Old mark': l.oldMark, 'Length mm': l.pieceLengthMm, 'Pcs in store': l.pcs, Assigned: l.assigned, 'Free galvanised offcut (left)': l.free, Note: l.why }));
-    // Requests: one per order.
-    const byOrder = new Map<number, ReuseAlloc[]>();
-    for (const a of plan.allocs) byOrder.set(a.orderId, [...(byOrder.get(a.orderId) ?? []), a]);
-    const reqSheet: Row[] = [...byOrder.entries()].map(([orderId, as]) => {
-      const pcs = as.reduce((s, a) => s + a.pcs, 0);
-      const kg = r3(as.reduce((s, a) => s + a.takes.reduce((t, x) => t + (kgOf(groupOf.get(a.groupKey)?.sectionKey ?? null, x.pieceLengthMm, x.pcs) ?? 0), 0), 0));
-      return { 'PO no.': poOf.get(orderId), Lines: as.map((a) => `${markWithEx(a.newMark, exMarkText(a.takes))} = ${a.pcs}`).join('; '), Pcs: pcs, 'Kg (presumptive)': kg, Request: 'STOCK_ALLOCATION – Puja approves (no auto rule)', Status: apply ? 'raised' : 'to raise' };
-    });
-    const rwSheet: Row[] = plan.allocs.map((a) => ({ 'PO no.': a.poNumber, Mark: markWithEx(a.newMark, exMarkText(a.takes)), Pcs: a.pcs, Steps: reworkSteps(groupOf.get(a.groupKey)?.drawing ?? drawingOf.get(a.bomPieceId) ?? null).join(' → '), Old: 'none', New: 'rework item (Factory › Rework, Reassign · modify), OPEN – starts when Puja approves' }));
     // Preview of the steps after Puja's approval.
     // One item per PO + mark (several BOM lines of a mark are one mark on the jobs / cards / indent).
     const pv = new Map<string, ApprovedMark & { takes: ReuseAlloc['takes'] }>();
@@ -439,21 +573,22 @@ export async function runAbsPartsReuse(ctx: JobCtx): Promise<JobReport> {
     const preview: ApprovedMark[] = [...pv.values()];
     await afterApproval(preview, false);
     const totalPcs = groupsIn.reduce((s, g) => s + groupPcs(g), 0);
-    const assigned = plan.allocs.reduce((s, a) => s + a.pcs, 0);
     const summary: Row[] = [
       { Item: 'Mode', Value: apply ? 'APPLY – first run (store rows, requests to Puja, rework items)' : 'DRY RUN – nothing written' },
       { Item: 'Source', Value: `${ABS_SOURCE}; ${ABS_WEIGHT_NOTE}; location "${ABS_LOCATION}"` },
       { Item: 'Store stock added', Value: `${totalPcs} galvanised pieces in ${groupsIn.reduce((s, g) => s + g.pieces.length, 0)} lines (${ABS_STOCK_TEXT})` },
-      { Item: 'Assigned (pending Puja)', Value: `${assigned} pcs – ${[...byOrder.entries()].map(([id, as]) => `${poOf.get(id)}: ${as.map((a) => `${a.newMark} ${a.pcs}`).join(', ')}`).join('; ') || 'none'}` },
-      { Item: 'Left free in store', Value: `${totalPcs - assigned} pcs (sheet "Free offcut left")` },
+      { Item: 'Assigned (pending Puja)', Value: `${assignedText} (only marks whose BOM qty is set)` },
+      { Item: 'Not assigned – BOM qty not set', Value: notSetText },
+      { Item: 'Left free in store', Value: `${totalPcs - assignedPcs} pcs (sheet "Free offcut left")` },
       { Item: 'Shorter pieces', Value: shortMode === 'free' ? 'kept free (short=free)' : 'assigned with a QC flag (check vs the drawing before use)' },
       { Item: 'Requests', Value: `${byOrder.size} stock allocation request(s), one per PO – Puja approves (Approvals); payload marked "Puja decides"` },
       { Item: 'Rework / QC items', Value: `${plan.allocs.length} (one per PO + mark)` },
       { Item: 'After Puja approves', Value: 'run this job again: cutting jobs / cards and Draft indent lines reduced (sheets "After approval – …" show the preview now), hold point 4.1 released, rework items marked approved' },
+      { Item: 'After a BOM qty is set', Value: 'run this job again: only the pieces still free in store are assigned to the open qty (a new request for those pieces only – no second store row, request or rework item for pieces already requested)' },
       { Item: 'Flags', Value: flags.length },
     ];
     const report: JobReport = {
-      Summary: summary, 'Store stock (new)': stockSheet, 'Assignment (request)': assignSheet, 'Balance per mark': balSheet, 'Free offcut left': leftSheet, Requests: reqSheet, 'Rework - QC items': rwSheet,
+      Summary: summary, 'Store stock (new)': stockSheet, 'Assignment (request)': assignSheet, 'Balance per mark': balSheet, 'Free offcut left': leftSheet, Requests: newReqSheet, 'Rework - QC items': newRwSheet,
       'After approval - jobs': jobRows, 'After approval - cards': cardRows, 'After approval - indent': indentRows, 'After approval - 4.1': relRows, Flags: flags,
     };
     if (!apply) return report;
@@ -461,92 +596,28 @@ export async function runAbsPartsReuse(ctx: JobCtx): Promise<JobReport> {
     // ---------------------------------------------------------------- apply (first run)
     const by = user!.name;
     const applied: Row[] = [];
-    const rowOf = new Map<string, number>();
+    const rowOf = new Map<string, { id: number; free: number }[]>();
     await prisma.$transaction(
       async (tx) => {
         for (const g of groupsIn)
           for (const [i, p] of g.pieces.entries()) {
             const m = g.sectionKey ? master.get(g.sectionKey) : undefined;
             const kg = kgOf(g.sectionKey, p.lengthMm, p.pcs);
-            const note = `${GALV_TAG} ${ABS_STOCK_TEXT} | old mark ${p.oldMark} – for ${g.newMark} (${g.poKeys.join(' / ')}) | GALV sheet row(s) ${p.rows.join(', ')} – reference only | ${ABS_WEIGHT_NOTE}${p.note ? ` | ${p.note}` : ''} | ${ABS_JOB_TAG}`.slice(0, 500);
+            // absRowNoteKey ties the row to its brief line for later runs (absStorePieces).
+            const note = `${GALV_TAG} ${ABS_STOCK_TEXT} | ${absRowNoteKey(g.newMark, p.oldMark)}${g.poKeys.join(' / ')}) | GALV sheet row(s) ${p.rows.join(', ')} – reference only | ${ABS_WEIGHT_NOTE}${p.note ? ` | ${p.note}` : ''} | ${ABS_JOB_TAG}`.slice(0, 500);
             const c = await tx.cutPieceStock.create({ data: { sectionKey: g.sectionKey ?? up(g.section).replace(/\s+/g, ''), sectionLabel: m?.label ?? g.section, grade: m?.grade ?? null, lengthMm: p.lengthMm, pcs: p.pcs, markNo: up(p.oldMark), physicalVerificationPending: true, location: ABS_LOCATION, note, createdByName: by } });
             await log(tx, 'cut_piece_stock', c.id, 'ALL_FIELDS', 'NONE (New Record)', JSON.stringify({ oldMark: p.oldMark, newMark: g.newMark, section: g.section, lengthMm: p.lengthMm, pcs: p.pcs, kg, location: ABS_LOCATION, note }));
-            rowOf.set(`${g.key}|${i}`, c.id);
+            rowOf.set(`${g.key}|${i}`, [{ id: c.id, free: p.pcs }]);
             applied.push({ Step: '1 Store stock', 'PO no.': g.poKeys.join(' / '), Mark: p.oldMark, Result: `cut piece row #${c.id}: ${p.pcs} pcs ${g.section} × ${p.lengthMm} – ${ABS_STOCK_TEXT}` });
           }
       },
       { timeout: 60_000 },
     );
-    const { createApprovalRequest } = await import('@/modules/approvalRequests/server');
-    const nextNo = async () => Number((await q<{ n: number | null }>(`SELECT max(substring(item_no from '[0-9]+$')::int) AS n FROM rework_items WHERE item_no ~ '^RWK-[0-9]+$'`))[0]?.n ?? 0) + 1;
-    for (const [orderId, as] of byOrder) {
-      const po = poOf.get(orderId)!;
-      const ids: number[] = [];
-      const lines: Row[] = [];
-      await prisma.$transaction(
-        async (tx) => {
-          for (const a of as) {
-            const g = groupOf.get(a.groupKey)!;
-            const m = g.sectionKey ? master.get(g.sectionKey) : undefined;
-            for (const t of a.takes) {
-              const sourceId = rowOf.get(`${a.groupKey}|${t.pieceIdx}`)!;
-              const kg = kgOf(g.sectionKey, t.pieceLengthMm, t.pcs);
-              const r = await tx.stockAllocation.create({
-                data: { orderId, sourceKind: 'CUT_PIECE', sourceId, sectionKey: g.sectionKey ?? up(g.section).replace(/\s+/g, ''), sourceLengthMm: t.pieceLengthMm, bars: t.pcs, bomPieceId: a.bomPieceId, markNo: a.newMark, cutLengthMm: a.bomLengthMm, pcs: t.pcs, kg, grade: m?.grade ?? null, physicalVerificationPending: true, createdByName: by },
-              });
-              await log(tx, 'stock_allocations', r.id, 'ALL_FIELDS', 'NONE (New Record)', JSON.stringify({ orderId, po, source: `galvanised piece #${sourceId} (old mark ${t.oldMark})`, mark: a.newMark, pcs: t.pcs, pieceMm: t.pieceLengthMm, bomMm: a.bomLengthMm, trimMm: t.trimMm, shortMm: t.shortMm, kg, job: ABS_JOB_TAG }));
-              ids.push(r.id);
-            }
-            lines.push({ mark: a.newMark, bomPieceId: a.bomPieceId, lengthMm: a.bomLengthMm, pcs: a.pcs, ex: a.takes.map((t) => ({ oldMark: t.oldMark, pcs: t.pcs, pieceLengthMm: t.pieceLengthMm, trimMm: t.trimMm, shortMm: t.shortMm })), exText: exMarkText(a.takes) });
-          }
-        },
-        { timeout: 60_000 },
-      );
-      const pcs = as.reduce((s, a) => s + a.pcs, 0);
-      const kg = r3(as.reduce((s, a) => s + a.takes.reduce((t, x) => t + (kgOf(groupOf.get(a.groupKey)?.sectionKey ?? null, x.pieceLengthMm, x.pcs) ?? 0), 0), 0));
-      const shortTxt = as.flatMap((a) => a.takes.filter((t) => t.shortMm).map((t) => `${a.newMark} ex ${t.oldMark} ${t.shortMm} mm SHORT – QC check vs drawing`));
-      let reqId: number | null = null;
-      try {
-        const r = await createApprovalRequest(
-          {
-            type: 'STOCK_ALLOCATION',
-            orderId,
-            reason: `Galvanised parts from store for ${po} (${ABS_APPROVED}): ${as.map((a) => `${markWithEx(a.newMark, exMarkText(a.takes))}`).join('; ')} = ${pcs} pcs / ${kg} kg (${ABS_WEIGHT_NOTE}).${shortTxt.length ? ` ${shortTxt.join('; ')}.` : ''} On approval they count as cut for these marks; then Admin › Maintenance ${ABS_JOB_TAG} again: cutting jobs / cards and Draft indent reduced, hold point 4.1 released, rework items started.`.slice(0, 1000),
-            payload: { allocationIds: ids, pcs, kg, job: ABS_JOB_TAG, source: ABS_SOURCE, pujaDecides: `Puja decides – galvanised parts reuse (${ABS_APPROVED})`, lines },
-          },
-          au!,
-        );
-        reqId = r.id;
-        await prisma.stockAllocation.updateMany({ where: { id: { in: ids } }, data: { approvalRequestId: r.id } });
-        await prisma.execPlanLog.create({ data: { orderId, kind: 'ALLOCATION', status: 'REQUESTED', recipient: 'Puja', refId: r.id, message: `Galvanised parts from store: ${pcs} pcs / ${kg} kg (${as.map((a) => `${a.newMark} ${a.pcs}`).join(', ')}) – physical verification pending`.slice(0, 1000), createdByName: by } });
-        applied.push({ Step: '2 Request', 'PO no.': po, Mark: as.map((a) => a.newMark).join(', '), Result: `stock allocation request #${r.id} pending Puja (${pcs} pcs, ${ids.length} line(s))` });
-      } catch (e) {
-        await prisma.stockAllocation.updateMany({ where: { id: { in: ids } }, data: { status: 'WITHDRAWN' } });
-        applied.push({ Step: '2 Request', 'PO no.': po, Mark: as.map((a) => a.newMark).join(', '), Result: `NOT raised: ${(e as Error).message} – allocations withdrawn, the pieces stay free` });
-        continue;
-      }
-      for (const a of as) {
-        const g = groupOf.get(a.groupKey)!;
-        const drawing = g.drawing ?? drawingOf.get(a.bomPieceId) ?? null;
-        const n = await nextNo();
-        const w = await prisma.reworkItem.create({
-          data: { itemNo: `RWK-${String(n).padStart(4, '0')}`, kind: 'REASSIGN_MODIFY', orderId, markNo: up(a.newMark).slice(0, 40), pieces: a.pcs, weightKg: r3(a.takes.reduce((t, x) => t + (kgOf(g.sectionKey, x.pieceLengthMm, x.pcs) ?? 0), 0)) || null, description: reworkDescription(a, g.section, drawing, reqId), createdByName: by },
-        });
-        await log(prisma, 'rework_items', w.id, 'ALL_FIELDS', 'NONE (New Record)', JSON.stringify({ itemNo: w.itemNo, kind: 'REASSIGN_MODIFY', po, mark: a.newMark, pieces: a.pcs, request: reqId }));
-        applied.push({ Step: '3 Rework / QC item', 'PO no.': po, Mark: markWithEx(a.newMark, exMarkText(a.takes)), Result: `${w.itemNo} OPEN (Factory › Rework) – ${reworkSteps(drawing).join(' → ')}` });
-      }
-    }
+    await raiseRequests(rowOf, applied);
     return { ...report, Applied: applied };
   }
 
-  // ================================================================ LATER RUN: after Puja's decision
-  const reqIds = prior.map((p) => p.id);
-  const allocs = reqIds.length
-    ? await q<{ id: number; order_id: number; mark_no: string; pcs: number; status: string; source_id: number; approval_request_id: number; cut_length_mm: number }>(
-        `SELECT id, order_id, mark_no, pcs, status, source_id, approval_request_id, cut_length_mm FROM stock_allocations WHERE approval_request_id = ANY($1::int[]) ORDER BY id`,
-        reqIds,
-      )
-    : [];
+  // ================================================================ LATER RUN: after Puja's decision + still-free pieces
   const oldMarkOf = new Map(stockRows.map((s) => [s.id, s.mark_no ?? '']));
   const reqSheet: Row[] = prior.map((p) => {
     const as = allocs.filter((a) => a.approval_request_id === p.id);
@@ -594,21 +665,46 @@ export async function runAbsPartsReuse(ctx: JobCtx): Promise<JobReport> {
       await log(prisma, 'rework_items', x.id, x.field, x.old, `${x.new} (${ABS_JOB_TAG})`);
     }
 
+  // Still-free pieces (e.g. a BOM qty set after the first apply): new allocations + one new request per PO + rework
+  // items, for those pieces only (pieces of pending / approved requests are not free; done counts them already).
+  const applied: Row[] = [];
+  if (apply && store && plan.allocs.length) await raiseRequests(store.rows, applied);
+  // New assignment text on the (first) store row of the brief line.
+  const newOf = new Map<number, string[]>();
+  for (const a of plan.allocs)
+    for (const t of a.takes) {
+      const first = store?.rows.get(`${a.groupKey}|${t.pieceIdx}`)?.[0];
+      if (first) newOf.set(first.id, [...(newOf.get(first.id) ?? []), `${t.pcs} → ${a.poNumber} ${a.newMark} (${apply ? 'requested now' : 'to request'})`]);
+    }
+
+  const freeOfRow = new Map<number, number>();
+  for (const s of stockRows) freeOfRow.set(Number(s.id), s.active ? Math.max(0, Number(s.pcs) - (heldOfRow.get(Number(s.id)) ?? 0)) : 0);
   const stockSheet: Row[] = stockRows.map((s) => {
     const as = allocs.filter((a) => a.source_id === s.id);
-    return { 'Old mark': s.mark_no, Section: s.section_label ?? s.section_key, 'Length mm': s.length_mm, 'Pcs in store now': s.active ? s.pcs : 0, Assigned: as.map((a) => `${a.pcs} → ${poOf.get(a.order_id) ?? a.order_id} ${a.mark_no} (${a.status.toLowerCase()})`).join('; ') || 'none – free galvanised offcut', Location: ABS_LOCATION };
+    return {
+      'Old mark': s.mark_no, Section: s.section_label ?? s.section_key, 'Length mm': s.length_mm, 'Pcs in store now': s.active ? s.pcs : 0, 'Free before this run': freeOfRow.get(Number(s.id)) ?? 0,
+      Assigned: as.map((a) => `${a.pcs} → ${poOf.get(a.order_id) ?? a.order_id} ${a.mark_no} (${a.status.toLowerCase()})`).join('; ') || 'none – free galvanised offcut', 'New assignment (this run)': (newOf.get(Number(s.id)) ?? []).join('; ') || '–', Location: ABS_LOCATION,
+    };
   });
   const pending = prior.filter((p) => p.status === 'PENDING' || p.status === 'APPLYING');
+  const freeBefore = [...(store?.free.values() ?? [])].reduce((s, n) => s + n, 0);
   const summary: Row[] = [
-    { Item: 'Mode', Value: apply ? 'APPLY – after Puja\'s decision' : 'DRY RUN – nothing written' },
+    { Item: 'Mode', Value: apply ? 'APPLY – after Puja\'s decision + still-free pieces' : 'DRY RUN – nothing written' },
     { Item: 'Requests', Value: prior.map((p) => `#${p.id} ${poOf.get(p.order_id ?? 0) ?? ''} ${p.status.toLowerCase()}`).join('; ') || 'none raised' },
     { Item: 'Approved marks', Value: items.map((i) => `${i.po} ${markWithEx(i.mark, i.ex)} = ${i.pcs}`).join('; ') || 'none yet' },
     { Item: 'Waiting for Puja', Value: pending.length ? `${pending.map((p) => `#${p.id}`).join(', ')} – run again after her decision` : 'none' },
+    { Item: 'Free in store before this run', Value: `${freeBefore} pcs (job store rows − pieces of pending / approved requests)` },
+    { Item: 'Assigned now (new request, pending Puja)', Value: `${assignedText}${plan.allocs.length ? (apply ? ' – sheet "Applied"' : ' – raised on apply') : ''}` },
+    { Item: 'Not assigned – BOM qty not set', Value: notSetText },
+    { Item: 'Left free in store', Value: `${freeBefore - assignedPcs} pcs (sheet "Free offcut left")` },
     { Item: 'Cutting jobs / cards', Value: `${jobRows.filter((r) => typeof r['New planned'] === 'number' && r['New planned'] !== r['Old planned']).length} job line(s), ${cardRows.filter((r) => typeof r['New planned'] === 'number' && r['New planned'] !== r['Old planned']).length} card line(s) reduced` },
     { Item: 'Indent lines', Value: `${indentRows.filter((r) => typeof r['New bars'] === 'number' && r['New bars'] !== r['Old bars']).length} Draft line(s) reduced; issued / on a PO = flagged` },
     { Item: 'Hold point 4.1', Value: relRows.map((r) => `${r['PO no.']} ${r.Mark}: ${r.Note}`).join('; ') || '–' },
     { Item: 'Rework / QC items', Value: `${rwApply.filter((x) => x.field === 'approved_by_name').length} marked approved, ${rwApply.filter((x) => x.field === 'status').length} cancelled` },
     { Item: 'Flags', Value: flags.length },
   ];
-  return { Summary: summary, Requests: reqSheet, 'Store stock (job rows)': stockSheet, 'Cutting jobs': jobRows, Cards: cardRows, Indent: indentRows, 'Hold point 4.1': relRows, 'Rework - QC items': rwSheet, Flags: flags };
+  return {
+    Summary: summary, Requests: reqSheet, 'Store stock (job rows)': stockSheet, 'New assignment (request)': assignSheet, 'Balance per mark': balSheet, 'Free offcut left': leftSheet, 'New requests': newReqSheet, 'New rework - QC items': newRwSheet,
+    'Cutting jobs': jobRows, Cards: cardRows, Indent: indentRows, 'Hold point 4.1': relRows, 'Rework - QC items': rwSheet, Flags: flags, ...(apply ? { Applied: applied } : {}),
+  };
 }
