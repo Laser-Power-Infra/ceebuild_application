@@ -35,6 +35,11 @@ import { runFencingReady65 } from './jobFencingReady65';
 import { FLAT50X6_SURPLUS_LABEL, runFlat50x6Surplus } from './jobFlat50x6Surplus';
 import { LCC_PLATES_LABEL, runLccPlatesStock, undoLccPlatesStock } from './jobLccPlatesStock';
 import { AIL1340_INPUT_HELP, AIL1340_LABEL, runAil1340 } from './jobAil1340';
+import { ORDER9_M1M2_LABEL, runOrder9M1M2 } from './jobOrder9M1M2';
+import { parseJobInput } from '@/lib/maintenance/jobInput';
+
+/** Format of ORDER9_M1M2_0912's box (key=value). */
+const ORDER9_M1M2_INPUT_HELP = 'date=2026-12-09; M1=20; M2=8 – date = cutting date, M1 / M2 = pieces cut on the new card, shift, operator, labour=inhouse, M1short / M2short = short-supply qty. Empty = dry run lists what is missing.';
 
 /**
  * Admin maintenance (Puja 06-12-2026: "maintenance page bana do"): pending DB migrations and the legacy data jobs run
@@ -76,6 +81,7 @@ export const JOBS = {
   FLAT50X6_SURPLUS_0912: { label: FLAT50X6_SURPLUS_LABEL, files: [] as string[], run: runFlat50x6Surplus, tag: 'flat50x6-surplus', backup: ['approval_requests', 'rm_store_stock'] },
   LCC_PLATES_STOCK_0912: { label: LCC_PLATES_LABEL, files: [] as string[], run: runLccPlatesStock, tag: 'lcc-plates-stock', backup: ['approval_requests', 'rm_store_stock', 'section_substitutions', 'daily_plan', 'daily_plan_line', 'production_card', 'production_card_line', 'card_operation'] },
   AANCHAL_1340_0912: { label: AIL1340_LABEL, files: [] as string[], input: AIL1340_INPUT_HELP, run: runAil1340, tag: 'aanchal-1340', backup: ['rm_receipt_lots', 'rm_receipts', 'rm_indent_lines', 'rm_lot_allocations'] },
+  ORDER9_M1M2_0912: { label: ORDER9_M1M2_LABEL, files: [] as string[], run: runOrder9M1M2, tag: 'order9-m1m2', input: ORDER9_M1M2_INPUT_HELP, backup: ['bom_pieces', 'rm_store_stock', 'production_job_lines', 'daily_plan', 'daily_plan_line', 'production_card', 'production_card_line', 'card_operation', 'production_entry', 'scrap_entries', 'qa_fab_lot_releases', 'mark_route_override'] },
 } as const;
 export type JobKey = keyof typeof JOBS;
 export const JOB_KEYS = Object.keys(JOBS) as JobKey[];
@@ -259,22 +265,18 @@ export async function startJob(job: JobKey, mode: 'DRY' | 'APPLY', user: AuthUse
   await ensureMaintTables();
   const def = JOBS[job];
   if (!def) throw new UserError('Unknown job.');
-  // Optional JSON input (jobs with `input`): parsed here so a typing mistake is shown before the run starts.
-  let input: Record<string, unknown> | null = null;
-  if ((def as { input?: string }).input && inputText && inputText.trim()) {
-    try {
-      const v = JSON.parse(inputText) as unknown;
-      if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('not an object');
-      input = v as Record<string, unknown>;
-    } catch (e) {
-      throw new UserError(`Input is not valid JSON ({ "name": value, … }): ${(e as Error).message}`);
-    }
-  }
+  // One optional input box per job that declares `input` (its format text): JSON when it starts with "{", else
+  // key=value; … – checked here so a typing mistake is shown before the run starts; raw text + parsed value saved.
+  const hasInput = !!(def as { input?: string }).input;
+  const raw = hasInput ? String(inputText ?? '').trim() || null : null;
+  const parsed = parseJobInput(raw);
+  if (parsed.error) throw new UserError(parsed.error);
+  const input = parsed.value;
   const files = await loadFiles(def.files, (def as { optional?: boolean }).optional === true);
   const id = await withPg(async (c) => {
     const busy = (await c.query(`SELECT id FROM app_maintenance_runs WHERE status = 'RUNNING' AND started_at > now() - make_interval(mins => ${STALE_MIN})`)).rows[0];
     if (busy) throw new UserError(`Run #${busy.id} is still running – wait for it to finish.`);
-    return (await c.query<{ id: number }>(`INSERT INTO app_maintenance_runs (job, mode, status, by_name, params) VALUES ($1, $2, 'RUNNING', $3, $4) RETURNING id`, [job, mode, user.name, { from: from ?? null, input }])).rows[0].id;
+    return (await c.query<{ id: number }>(`INSERT INTO app_maintenance_runs (job, mode, status, by_name, params) VALUES ($1, $2, 'RUNNING', $3, $4) RETURNING id`, [job, mode, user.name, { from: from ?? null, input, inputText: raw }])).rows[0].id;
   });
   const runUser = mode === 'APPLY' ? { id: user.id, name: `system:maint#${id} ${def.tag} (${user.name})` } : null;
   await log(user, `run #${id} ${job} ${mode}`, null, { job, mode });
@@ -295,7 +297,7 @@ export async function startJob(job: JobKey, mode: 'DRY' | 'APPLY', user: AuthUse
           await c.query('UPDATE app_maintenance_runs SET backup_tables = $2 WHERE id = $1', [id, backups]);
         });
       }
-      const ctx: JobCtx = { apply: mode === 'APPLY', user: runUser, files, from: from ?? undefined, input };
+      const ctx: JobCtx = { apply: mode === 'APPLY', user: runUser, files, from: from ?? undefined, input, inputText: raw ?? undefined };
       const report: JobReport = await def.run(ctx);
       await withPg((c) => c.query(`UPDATE app_maintenance_runs SET status = 'OK', finished_at = now(), summary = $2, report = $3 WHERE id = $1`, [id, JSON.stringify(report.Summary ?? []), reportBuffer(report)]));
     } catch (e) {
@@ -483,6 +485,39 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
       if (r.job === 'SCRAP_REBOOK_0912') {
         const sr = await c.query("DELETE FROM scrap_entries WHERE source = 'STAGE_AUTO' AND created_by_name = $1", [r.run_user]);
         done.push(`${sr.rowCount} re-booked scrap rows deleted`);
+      }
+      // OZ26826-003 M1 / M2 (ORDER9_M1M2_0912): the run's entries + scrap rows, its plan (card, lines, operations with
+      // it), its 4.1 release go; store row #27, the M1 / M2 BOM drawing nos. and the old job lines come back from the copy.
+      if (r.job === 'ORDER9_M1M2_0912') {
+        const plans = (await c.query<{ id: number }>('SELECT plan_id AS id FROM daily_plan WHERE created_by = $1', [r.run_user])).rows.map((x) => x.id);
+        const se = await c.query('DELETE FROM scrap_entries WHERE created_by_name = $1', [r.run_user]);
+        const ce = await c.query('DELETE FROM production_entry WHERE entered_by = $1 OR card_id IN (SELECT card_id FROM production_card WHERE plan_id = ANY($2::int[]))', [r.run_user, plans]);
+        const pe2 = await c.query('DELETE FROM production_entries WHERE created_by_name = $1', [r.run_user]);
+        const dp = await c.query('DELETE FROM daily_plan WHERE plan_id = ANY($1::int[])', [plans]);
+        const fr = (await c.query("SELECT to_regclass('qa_fab_lot_releases') AS t")).rows[0]?.t ? await c.query('DELETE FROM qa_fab_lot_releases WHERE released_by_name = $1', [r.run_user]) : { rowCount: 0 };
+        const logged = async (table: string) => (await c.query<{ id: number }>('SELECT DISTINCT record_id AS id FROM edit_logs WHERE table_name = $1 AND user_name = $2', [table, r.run_user])).rows.map((x) => x.id);
+        let back = 0;
+        const bs = bk('rm_store_stock');
+        if (bs) back += (await c.query(`UPDATE rm_store_stock x SET reserved_indent_no = b.reserved_indent_no, for_piece_length_mm = b.for_piece_length_mm, note = b.note, updated_by_name = b.updated_by_name FROM ${bs} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [await logged('rm_store_stock')])).rowCount ?? 0;
+        const bp = bk('bom_pieces');
+        if (bp) back += (await c.query(`UPDATE bom_pieces x SET raw = b.raw FROM ${bp} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [await logged('bom_pieces')])).rowCount ?? 0;
+        const bj = bk('production_job_lines');
+        if (bj) back += (await c.query(`UPDATE production_job_lines x SET pieces_planned = b.pieces_planned, hold_reason = b.hold_reason FROM ${bj} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [await logged('production_job_lines')])).rowCount ?? 0;
+        // M1 / M2 without punching: card-line routes and card operation pieces back; the edited route back to the copy
+        // (or removed when the run made it).
+        const bl = bk('production_card_line');
+        if (bl) back += (await c.query(`UPDATE production_card_line x SET process_route = b.process_route, route_source = b.route_source FROM ${bl} b WHERE x.card_line_id = b.card_line_id AND x.card_line_id = ANY($1::int[])`, [await logged('production_card_line')])).rowCount ?? 0;
+        const bo = bk('card_operation');
+        if (bo) back += (await c.query(`UPDATE card_operation x SET planned_pcs = b.planned_pcs FROM ${bo} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [await logged('card_operation')])).rowCount ?? 0;
+        const bm = bk('mark_route_override');
+        const mine = (await c.query<{ id: number; order_id: number; mark_no: string }>('SELECT id, order_id, mark_no FROM mark_route_override WHERE set_by = $1', [r.run_user])).rows;
+        for (const m of mine) {
+          const old = bm ? (await c.query(`SELECT route, reason, set_by, set_by_id, set_at FROM ${bm} WHERE order_id = $1 AND mark_no = $2`, [m.order_id, m.mark_no])).rows[0] : null;
+          if (old) await c.query('UPDATE mark_route_override SET route = $2, reason = $3, set_by = $4, set_by_id = $5, set_at = $6 WHERE id = $1', [m.id, old.route, old.reason, old.set_by, old.set_by_id, old.set_at]);
+          else await c.query('DELETE FROM mark_route_override WHERE id = $1', [m.id]);
+          back += 1;
+        }
+        done.push(`${ce.rowCount} card entries, ${pe2.rowCount} production entries, ${se.rowCount} scrap rows, ${dp.rowCount} plan(s) with their card, ${fr.rowCount} 4.1 release(s) deleted; ${back} store / BOM / job-line / card-route / edited-route row(s) restored from the copy`);
       }
       const pe = await c.query('DELETE FROM production_entries WHERE created_by_name = $1', [r.run_user]);
       done.push(`${pe.rowCount} production entries deleted`);

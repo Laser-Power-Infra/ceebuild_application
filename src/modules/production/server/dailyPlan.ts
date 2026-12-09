@@ -30,7 +30,7 @@ import { partIndexFor } from '@/modules/assembly/server/partNos';
 import { clearedForLine, createCardsForPlan, marksNeedingOutside, outsideInfoForLines, type MarkOutside } from '@/modules/outsideJob/server/service';
 import { checkOther, checkSplit, parseEntryHeader, sourceFromBar, validationGate, cleanListFilters, type EntryHeader } from '@/lib/planning/entryDetails';
 import { MANUAL_LABEL } from '@/lib/planning/dailyEntry';
-import { CUT_STAGES, entryUrl, markStages, orderRoute, parseRouteEdit, plannedRoute, PRIORITY_LABEL, readyQty, stageLabel, STAGE_ORDER, stockMissing } from '@/lib/planning/prodStages';
+import { CUT_STAGES, entryUrl, markStages, offCardStageInput, orderRoute, parseRouteEdit, plannedRoute, PRIORITY_LABEL, readyQty, stageLabel, STAGE_ORDER, stockMissing } from '@/lib/planning/prodStages';
 import { orderPriorities, priorityRows, type OrderPriority } from './priority';
 import { sectionMachineMap } from './sectionMachines';
 import { mappedMachine } from '@/lib/factory/machineTypeBoard';
@@ -1072,11 +1072,28 @@ export async function setMarkRoute(i: Record<string, unknown>, user: AuthUser) {
 
 // ---------------------------------------------------------------- stage-wise per mark (order)
 
-/** Per mark of an order: stage-wise done / balance (nos, kg) over all its released production cards. */
-export async function orderMarkStages(orderId: number): Promise<MarkStageRow[]> {
-  const lines = await prisma.planCardLine.findMany({ where: { orderId, card: { plan: { status: { in: ['RELEASED', 'CLOSED'] } } } }, include: { card: { select: { cardNo: true, sectionLabel: true, sectionKey: true } } }, orderBy: { id: 'asc' } });
+/**
+ * Per mark of an order: stage-wise done / balance (nos, kg) over all its released production cards.
+ * `forGalv` (galvanising OUT pick list, Puja 09-12-2026 "M1/M2 galvanising OUT is not showing"): pieces made count
+ * wherever they were booked – card lines of a DRAFT plan too (a draft card takes entries since 07-12-2026), and
+ * "Other / Manual" entries mapped straight to a BOM mark (no card line, e.g. Satya's entry #10) are added to the mark's
+ * stages (a cut entry counts at the route's cutting stage). Marks without any card line stay out (no route known).
+ */
+export async function orderMarkStages(orderId: number, opts: { forGalv?: boolean } = {}): Promise<MarkStageRow[]> {
+  const statuses = opts.forGalv ? ['DRAFT', 'RELEASED', 'CLOSED'] : ['RELEASED', 'CLOSED'];
+  const lines = await prisma.planCardLine.findMany({ where: { orderId, card: { plan: { status: { in: statuses } } } }, include: { card: { select: { cardNo: true, sectionLabel: true, sectionKey: true } } }, orderBy: { id: 'asc' } });
   if (!lines.length) return [];
   const made = await madeBy(prisma, lines.map((l) => l.id));
+  const offCard = new Map<string, Record<string, number>>();
+  if (opts.forGalv) {
+    type OffRow = { mark: string; op: string; qty: number };
+    const rows = await prisma
+      .$queryRaw<OffRow[]>(sql`SELECT upper(btrim(p.mark_no)) AS mark, e.operation AS op, coalesce(sum(e.qty_made), 0)::int AS qty
+        FROM production_entry e JOIN bom_pieces p ON p.id = e.mapped_bom_line_id
+        WHERE e.order_id = ${orderId} AND e.card_line_id IS NULL AND e.map_status = 'MAPPED' AND btrim(coalesce(p.mark_no, '')) <> '' GROUP BY 1, 2`)
+      .catch(() => [] as OffRow[]);
+    for (const r of rows) offCard.set(r.mark, { ...(offCard.get(r.mark) ?? {}), [r.op]: (offCard.get(r.mark)?.[r.op] ?? 0) + Number(r.qty) });
+  }
   const outside = await outsideInfoForLines(lines.filter((l) => l.outsideProcess).map((l) => l.id));
   const bom = await prisma.$queryRaw<{ mark: string; qty: number; wt: number | null }[]>(sql`SELECT upper(btrim(p.mark_no)) AS mark, coalesce(sum(p.total_qty), 0)::float AS qty, max(p.unit_wt_kg)::float AS wt
     FROM bom_pieces p WHERE p.upload_id = (SELECT max(u.id) FROM bom_uploads u WHERE u.order_id = ${orderId}) AND btrim(coalesce(p.mark_no, '')) <> '' GROUP BY 1`);
@@ -1092,6 +1109,8 @@ export async function orderMarkStages(orderId: number): Promise<MarkStageRow[]> 
         const route = ((l.processRoute as { op: string }[]) ?? []).map((r) => r.op);
         return { route, made: Object.fromEntries(route.map((op) => [op, made.get(`${l.id}|${op}`)?.made ?? 0])), outsideCleared: l.outsideProcess ? (outside.get(l.id)?.cleared ?? 0) : null };
       });
+      const off = offCard.get(mark);
+      if (off) input.push({ ...offCardStageInput(((ls[ls.length - 1].processRoute as { op: string }[]) ?? []).map((r) => r.op), off), outsideCleared: null });
       const lastLine = ls[ls.length - 1];
       return {
         markNo: ls[0].markNo,

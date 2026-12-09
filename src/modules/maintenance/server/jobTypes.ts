@@ -9,7 +9,9 @@ export interface JobCtx {
   files: Record<string, Buffer>;
   /** Supplied backfill window start (YYYY-MM-DD). */
   from?: string;
-  /** Optional JSON input typed on the maintenance page (jobs with `input` in JOBS, e.g. counts from the factory). */
+  /** Jobs with `input` in JOBS: the text typed in the job's box, as typed (JSON or key=value; …). */
+  inputText?: string;
+  /** The same box parsed (src/lib/maintenance/jobInput.ts): JSON object, or key=value pairs as an object. */
   input?: Record<string, unknown> | null;
 }
 
