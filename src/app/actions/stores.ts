@@ -70,7 +70,21 @@ export async function saveInwardForm(fd: FormData) {
       })
       .filter((r) => r.nos > 0);
     const done = await saveInward({ vendorId: id(i.vendorId), date: String(i.date ?? ''), receiptNo: String(i.receiptNo ?? ''), vehicleNo: String(i.vehicleNo ?? '') || null, invoiceNo: String(i.invoiceNo ?? '') || null, remarks: String(i.remarks ?? '') || null, rows }, u);
-    return `Saved ${done.length} receipt(s). ${done.map((d) => d.warning).filter(Boolean).join(' ')}`.trim();
+    // Kanta slips (Puja 09-12-2026): the vehicle's empty / loaded slips go with the receipt(s).
+    const { linkMovement } = await import('@/modules/factory/server/kantaSlips');
+    const linked = await linkMovement(i.moveKey, 'RM_RECEIPT', done.map((d) => d.receiptId), u).catch(() => 0);
+    let kanta = '';
+    if (linked) {
+      const { movementNetKg } = await import('@/modules/factory/server/kantaSlips');
+      const mv = await movementNetKg(i.moveKey);
+      const typedKg = rows.every((r) => r.wtKg) ? rows.reduce((t, r) => t + (r.wtKg ?? 0), 0) : null;
+      if (mv?.net.state === 'COMPLETE') {
+        const { weightCheck } = await import('@/lib/factory/kantaSlip');
+        const { receiptWtLimitPct } = await import('@/modules/rm/server/receiptWeight');
+        kanta = ` Kanta: ${weightCheck(mv.net.netKg, typedKg, await receiptWtLimitPct(), 'lot weights typed').text}.`;
+      } else kanta = ' Kanta slip pending – add the other slip on the receipt.';
+    }
+    return `Saved ${done.length} receipt(s). ${done.map((d) => d.warning).filter(Boolean).join(' ')}${kanta}`.trim();
   });
 }
 /** Factory purchase entry (FAC-PUR): vendorId, sectionKey, rows len_n / pcs_n, tc file or tcNot. */

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isMoveKey, movementNet, slipFromRead, splitKg, standardKg, weightCheck, type SlipLite } from '../src/lib/factory/kantaSlip';
+import { isMoveKey, kantaText, movementNet, slipFromRead, splitKg, standardKg, weightCheck, type SlipLite } from '../src/lib/factory/kantaSlip';
 import { normaliseRead } from '../src/lib/factory/photoRead';
 
 const slip = (s: Partial<SlipLite>): SlipLite => ({ kind: 'EMPTY', weightKg: null, printedNetKg: null, slipNo: null, vehicleNo: null, confirmed: true, ...s });
@@ -58,6 +58,13 @@ test('standard kg and kg split over orders', () => {
   assert.deepEqual(splitKg(1000, [300, 100]), [750, 250]);
   assert.deepEqual(splitKg(100, [1, 1, 1]), [33.333, 33.333, 33.334]);
   assert.deepEqual(splitKg(50, [0, 0]), [50, 0]);
+});
+
+test('kanta line for packing lists', () => {
+  assert.equal(kantaText(null), 'Kanta slip pending');
+  const n = movementNet([slip({ kind: 'EMPTY', weightKg: 8200, slipNo: '76' }), slip({ kind: 'LOADED', weightKg: 18450, slipNo: '77' })]);
+  assert.match(kantaText(n), /empty 8,200 kg, loaded 18,450 kg, net 10,250 kg, slip 76 \/ 77/);
+  assert.match(kantaText(movementNet([slip({ kind: 'LOADED', weightKg: 18450 })])), /net – \(slip pending\)/);
 });
 
 test('movement keys', () => {

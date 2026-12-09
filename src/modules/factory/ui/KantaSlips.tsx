@@ -53,6 +53,38 @@ export function KantaSlips({ stage, moveKey, canEdit = true, onChange, title = '
   );
 }
 
+/**
+ * For plain server forms: the slip box + a hidden "moveKey" input (the action links the slips to the saved record).
+ * When both slips are confirmed the net kg is put into the form field `netField` (yellow – check it) and the vehicle
+ * into `vehicleField` when empty; `noteField` gets "Kanta net … kg (slip …)" added.
+ */
+export function KantaSlipsFormField({ stage, formId, netField, vehicleField, noteField, canEdit = true }: { stage: KantaStage; formId: string; netField?: string; vehicleField?: string; noteField?: string; canEdit?: boolean }) {
+  const [moveKey] = useState(() => newMoveKey());
+  const onChange = (m: MovementView) => {
+    const form = document.getElementById(formId) as HTMLFormElement | null;
+    if (!form || m.net.state !== 'COMPLETE' || m.net.netKg === null) return;
+    const set = (name: string | undefined, v: (cur: string) => string) => {
+      const el = name ? form.elements.namedItem(name) : null;
+      if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) return;
+      const next = v(el.value);
+      if (next === el.value) return;
+      el.value = next;
+      el.style.background = '#fef9c3';
+      el.title = 'Filled from the kanta slips – check it';
+    };
+    set(netField, () => String(m.net.netKg));
+    set(vehicleField, (cur) => cur || m.net.vehicleNos[0] || '');
+    const note = `Kanta net ${m.net.netKg} kg (loaded ${m.net.loadedKg} − empty ${m.net.emptyKg}${m.net.slipNos.length ? `, slip ${m.net.slipNos.join(' / ')}` : ''})`;
+    set(noteField, (cur) => (cur.includes('Kanta net') ? cur.replace(/Kanta net [^)]*\)/, note) : [cur, note].filter(Boolean).join(' · ')));
+  };
+  return (
+    <>
+      <input type="hidden" name="moveKey" value={moveKey} form={formId} />
+      <KantaSlips stage={stage} moveKey={moveKey} canEdit={canEdit} onChange={onChange} />
+    </>
+  );
+}
+
 function SlipSlot({ kind, stage, moveKey, slip, canEdit, onDone, onError }: { kind: SlipKind; stage: KantaStage; moveKey: string; slip: SlipView | null; canEdit: boolean; onDone: (m: MovementView, text?: string) => void; onError: (t: string) => void }) {
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);

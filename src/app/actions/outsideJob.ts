@@ -65,7 +65,17 @@ export async function closeOutsideCardAction(input: unknown) {
   return write((user) => closeCard(obj(input), user), EDIT());
 }
 export async function saveJobChallanAction(input: unknown) {
-  return write((user) => saveJobChallan(obj(input), user), { ...EDIT(), fallback: 'Could not save the challan' });
+  return write(
+    async (user) => {
+      const i = obj(input);
+      const r = await saveJobChallan(i, user);
+      // Kanta slips of the vehicle (Puja 09-12-2026) go with the outside job-work challan.
+      const { linkMovement } = await import('@/modules/factory/server/kantaSlips');
+      await linkMovement(i.moveKey, 'OUTSIDE_CHALLAN', [r.id], user).catch(() => 0);
+      return r;
+    },
+    { ...EDIT(), fallback: 'Could not save the challan' },
+  );
 }
 export async function recordCheckAction(input: unknown) {
   return write((user) => recordCheck(obj(input), user), EDIT());

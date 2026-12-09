@@ -7,6 +7,9 @@ import { zincStock } from '@/modules/stores/server/zincStock';
 import { addZincReceiptForm } from '@/app/actions/stores';
 import { can } from '@/lib/auth/permissions';
 import { ensureGalvLotNos } from '@/modules/tmpl/server/galv';
+import { isAdminRole } from '@/lib/auth/session';
+import { galvOutLotRows } from '@/modules/registers/server/galvOutLotRows';
+import { GalvOutLotsCard } from '@/modules/registers/ui/GalvOutLotsCard';
 
 export const metadata = { title: 'Galvanising lots & zinc · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -21,9 +24,12 @@ export default async function Page() {
   const money = can(role, 'money.view');
   const canGalv = can(role, 'galv.edit');
   const zs = await zincStock(money).catch(() => ({ setUp: false, receivedKg: 0, issuedKg: 0, stockKg: 0, receipts: [], withGalvanisers: [] }));
+  // Puja 09-12-2026: OUT lots saved with kanta slips – challan pending from Tally / linked / typed by Admin.
+  const outLots = await galvOutLotRows().catch(() => ({ rows: [], tallyNote: 'Could not load the OUT lots.', ready: false }));
   return (
     <>
       <GalvLotsPage role={role} lotNos={lotNos} />
+      {outLots.ready && <GalvOutLotsCard rows={outLots.rows} canEdit={canGalv} admin={isAdminRole(role)} tallyNote={outLots.tallyNote} />}
       {/* User 05-12-2026: zinc stock – received, issued to galvanisers, in stock; zinc lying with each galvaniser. */}
       <section className="m-3 rounded-lg border border-slate-200 bg-white p-3">
         <h2 className="mb-2 text-sm font-bold">Zinc stock</h2>

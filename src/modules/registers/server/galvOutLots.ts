@@ -5,7 +5,7 @@ import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { lotIdsInText, sameSectionKey, trailTotal, type TrailMarkInput, type TrailTotal } from '@/lib/registers/galvRmTrail';
 import { placeholderChallanNo } from '@/lib/registers/galvTallyChallan';
-import { splitKg, weightCheck, type WeightCheck } from '@/lib/factory/kantaSlip';
+import { kantaText, splitKg, weightCheck, type WeightCheck } from '@/lib/factory/kantaSlip';
 import { receiptWtLimitPct } from '@/modules/rm/server/receiptWeight';
 import { linkMovement, movementView, type MovementView } from '@/modules/factory/server/kantaSlips';
 import { addRegisterEntry } from './mutations';
@@ -171,8 +171,8 @@ export async function saveGalvOutLot(input: Record<string, unknown>, lines: Pick
 
 type LotHead = { galvaniser: string; vehicle: string | null; date: string; net: MovementView['net'] | null; challanNo: string };
 /** Packing list remarks of a galvanising OUT lot: galvaniser, vehicle, kanta empty / loaded / net + slip nos. */
-function packingRemarks(h: LotHead) {
-  const slipText = h.net && h.net.state !== 'NONE' ? `Kanta: empty ${h.net.emptyKg ?? '–'} kg, loaded ${h.net.loadedKg ?? '–'} kg, net ${h.net.state === 'COMPLETE' ? (h.net.netKg ?? '–') : '– (slip pending)'} kg${h.net.slipNos.length ? `, slip ${h.net.slipNos.join(' / ')}` : ''}` : 'Kanta slip pending';
+export function packingRemarks(h: LotHead) {
+  const slipText = kantaText(h.net);
   return `Galvanising OUT ${h.challanNo}${/^TP-G/i.test(h.challanNo) ? ' (challan pending – from Tally)' : ''} to ${h.galvaniser}${h.vehicle ? `, vehicle ${h.vehicle}` : ''}. ${slipText}. Black kg = RM inward trail (std where no trail).`.slice(0, 1000);
 }
 
