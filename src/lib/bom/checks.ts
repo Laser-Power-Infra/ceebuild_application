@@ -1,4 +1,5 @@
 // BOM check gate (A15 step 1). Pure: works on piece values plus the section master.
+import { saleItemOfRaw } from './saleItems';
 
 export interface CheckPiece {
   markNo: string | null;
@@ -24,6 +25,14 @@ export function isBoughtOut(raw: unknown): boolean {
     if (/^(category|type|item ?type|kind)$/i.test(k.trim()) && /bought|non[- ]?fab|^bo$/i.test(String(v ?? '').trim())) return true;
   }
   return false;
+}
+
+/**
+ * Not a fabricated structure line: a bought-out, or a per-piece sale item clubbed in the structure BOM
+ * (Puja 09-12-2026, src/lib/bom/saleItems.ts – badge in raw). No RM, indent, cutting, plan or production.
+ */
+export function isNotFabricated(raw: unknown): boolean {
+  return isBoughtOut(raw) || saleItemOfRaw(raw) !== null;
 }
 
 export interface SectionStd {
@@ -87,7 +96,7 @@ export function checkPieces(pieces: CheckPiece[], master: Map<string, SectionStd
 
     let flagKgm = false;
     let flagSection = false;
-    if (masterFilled && !isBoughtOut(p.raw)) {
+    if (masterFilled && !isNotFabricated(p.raw)) {
       const std = p.sectionKey ? master.get(p.sectionKey) : undefined;
       if (!p.sectionKey) {
         flagSection = true;

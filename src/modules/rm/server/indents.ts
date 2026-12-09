@@ -29,7 +29,7 @@ import { netFromStock } from '@/lib/satya/openStock';
 import { fromStockForOrder } from '@/modules/satya/server/openStock';
 import { capSectionsToMaxBar } from '@/lib/planning/indentView';
 import { checkIndent, cutsFromPatterns, type IndentMiss } from '@/lib/rm/indentCheck';
-import { isBoughtOut } from '@/lib/bom/checks';
+import { isNotFabricated } from '@/lib/bom/checks';
 import { requireVendor, resolveVendorByName } from '@/modules/vendor/server/master';
 import { orderClientLabel } from '@/lib/orders/clientRef';
 
@@ -222,7 +222,7 @@ export async function indentCheckFor(indentId: number): Promise<{ misses: Indent
     fromStockForOrder(prisma, ind.orderId),
   ]);
   const n = (d: Prisma.Decimal | null) => (d === null ? null : d.toNumber());
-  const bom = pieces.filter((p) => p.markNo?.trim()).map((p) => ({ markNo: p.markNo!.trim(), sectionKey: p.sectionKey, lengthMm: p.lengthMm, qtyPerSet: n(p.qtyPerSet), sets: n(p.sets), totalQty: n(p.totalQty), boughtOut: isBoughtOut((p.raw ?? null) as Record<string, unknown> | null) }));
+  const bom = pieces.filter((p) => p.markNo?.trim()).map((p) => ({ markNo: p.markNo!.trim(), sectionKey: p.sectionKey, lengthMm: p.lengthMm, qtyPerSet: n(p.qtyPerSet), sets: n(p.sets), totalQty: n(p.totalQty), boughtOut: isNotFabricated((p.raw ?? null) as Record<string, unknown> | null) }));
   const capLines = caps.flatMap((c) => (((c.bom as { lines?: { mark?: string; category?: string }[] } | null)?.lines ?? []).filter((l) => l.category !== 'BOUGHT_OUT').map((l) => String(l.mark ?? '').trim()).filter(Boolean)));
   const fromStock = new Map<string, number>();
   for (const s of stock) fromStock.set(s.markNo.toUpperCase().replace(/\s+/g, ''), (fromStock.get(s.markNo.toUpperCase().replace(/\s+/g, '')) ?? 0) + s.pcs);

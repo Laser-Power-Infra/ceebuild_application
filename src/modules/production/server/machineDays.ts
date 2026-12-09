@@ -1,7 +1,7 @@
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { isBoughtOut } from '@/lib/bom/checks';
+import { isNotFabricated } from '@/lib/bom/checks';
 import { clientLabel } from '@/lib/orders/clientRef';
 import { processOfOperation } from '@/lib/orderExec/capacity';
 import { numSetting } from '@/lib/orderExec/settings';
@@ -118,7 +118,7 @@ export async function machineDayPlan(): Promise<MachineDayPlan> {
   // Per order + mark: pieces and kg (BOM lines of one mark added up).
   const marks = new Map<string, { orderId: number; markNo: string; sectionKey: string | null; qty: number; kg: number }>();
   for (const p of pieces) {
-    if (!p.markNo?.trim() || isBoughtOut(p.raw)) continue;
+    if (!p.markNo?.trim() || isNotFabricated(p.raw)) continue;
     const o = orderOf.get(p.uploadId);
     if (!o) continue;
     const qty = Math.floor(num(p.totalQty) ?? 0);

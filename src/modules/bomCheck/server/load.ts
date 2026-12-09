@@ -13,6 +13,8 @@ import type { BomIn, CostingIn, DocketCheckInput, DrawingIn, ItemIn, Tolerances 
 import { allRates } from '@/modules/costing/server/master';
 import { docketCosting, enquiryRefs } from '@/modules/costing/server/compute';
 import { aiAvailable, cachedReading, readDrawing } from './extract';
+import { itemBomSaleItems, saleItemBadge, type SaleLine } from '@/lib/bom/saleItems';
+import { loadSaleItemRules } from '@/modules/bom/server/saleItems';
 
 const dec = (d: { toNumber(): number } | null) => (d === null ? null : d.toNumber());
 const ymd = (d: Date) => d.toISOString().slice(0, 10);
@@ -26,6 +28,8 @@ export interface LoadedDocket {
   aiCalls: number;
   aiModel: string | null;
   aiDown: string | null;
+  /** Sale items clubbed in the structure BOMs of the docket (Puja 09-12-2026) – for the one mail per docket. */
+  saleLines: SaleLine[];
 }
 
 /** Tolerances in force today (Costing Master, plan settings). */
@@ -67,6 +71,8 @@ export async function loadDocket(docketId: number, opts: { allowAi: boolean; by:
     ids.length ? prisma.drawingCapture.findMany({ where: { itemId: { in: ids }, status: { not: 'SUPERSEDED' } }, orderBy: { id: 'desc' } }) : Promise.resolve([]),
     enquiryRefs(docket.id, items),
   ]);
+  const saleRules = await loadSaleItemRules();
+  const saleLines: SaleLine[] = [];
   const sections = Object.fromEntries(sectionRows.map((s) => [s.sectionKey, { kgPerM: s.kgPerM.toNumber(), locked: s.kgLocked }]));
   const tol = await tolerances(rates, date);
   const latestBom = new Map<number, (typeof allBoms)[number]>();
@@ -131,6 +137,9 @@ export async function loadDocket(docketId: number, opts: { allowAi: boolean; by:
   const outItems: ItemIn[] = [];
   for (const i of items) {
     const b = latestBom.get(i.id) ?? null;
+    // Sale items clubbed in the structure BOM: Not in scope for every rule, noted on C1 (Puja 09-12-2026).
+    const sale = b ? itemBomSaleItems(b, saleRules) : new Map<number, never>();
+    if (b) for (const [k, h] of sale) saleLines.push({ rowNo: b.lines[k].rowNo, markNo: b.lines[k].markNo, description: b.lines[k].description, qty: dec(b.lines[k].qtyPerSet), unit: h.unit, reason: `${i.itemNameParty ?? `item #${i.id}`}: ${h.reason} (qty per set)` });
     const bom: BomIn | null = b
       ? {
           id: b.id,
@@ -143,7 +152,10 @@ export async function loadDocket(docketId: number, opts: { allowAi: boolean; by:
           billingBasis: b.billingBasis,
           galvSpec: b.galvSpec,
           status: b.status,
-          lines: b.lines.map((l) => ({ id: l.id, rowNo: l.rowNo, markNo: l.markNo, description: l.description, section: l.section, sectionKey: l.sectionKey, lengthMm: l.lengthMm, qtyPerSet: dec(l.qtyPerSet), kgPerM: dec(l.kgPerM), unitWtKg: dec(l.unitWtKg), category: l.category, scope: l.scope, rateKey: l.rateKey, groupId: l.groupId })),
+          lines: b.lines.map((l, k) => {
+            const h = sale.get(k);
+            return { id: l.id, rowNo: l.rowNo, markNo: l.markNo, description: l.description, section: l.section, sectionKey: l.sectionKey, lengthMm: l.lengthMm, qtyPerSet: dec(l.qtyPerSet), kgPerM: dec(l.kgPerM), unitWtKg: dec(l.unitWtKg), category: l.category, scope: h ? 'NOT_IN_SCOPE' : l.scope, rateKey: l.rateKey, groupId: l.groupId, saleItem: h ? `${saleItemBadge(h.unit)} – ${h.reason}` : null };
+          }),
           groups: b.groups.map((g) => ({ id: g.id, name: g.name, sets: dec(g.sets), siteSets: (g.siteSets as Record<string, number> | null) ?? null })),
         }
       : null;
@@ -210,7 +222,7 @@ export async function loadDocket(docketId: number, opts: { allowAi: boolean; by:
 
   const input: DocketCheckInput = { docketId, docketNo: docket.docketNoQtnNo, items: outItems, orphanBoms, sections, tol };
   const fingerprint = fingerprintFrom(items, [...latestBom.values()], captures, costings);
-  return { input, fingerprint, bomIds: [...latestBom.values()].filter((b) => ids.includes(b.itemId)).map((b) => b.id), aiCalls, aiModel, aiDown: ai.ok ? null : ai.reason };
+  return { input, fingerprint, bomIds: [...latestBom.values()].filter((b) => ids.includes(b.itemId)).map((b) => b.id), aiCalls, aiModel, aiDown: ai.ok ? null : ai.reason, saleLines };
 }
 
 type FpItem = { id: number; itemNameParty: string | null; ourItemName: string | null; ourItemNot: string | null; hsn: string | null; size: string | null; qty: string | null; uom: string | null; price: string | null; uomOfQtn: string | null; finish: string | null; finishSource: string | null; weightPerPiece: string | null };

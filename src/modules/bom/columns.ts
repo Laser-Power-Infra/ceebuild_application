@@ -15,6 +15,8 @@ export interface PieceRow {
   totalWtKg: number | null;
   flagged: boolean;
   issues: string | null;
+  /** Per-piece sale item clubbed in the structure BOM (Puja 09-12-2026): badge + reason; not in structure weight / indent / plan. */
+  saleItem: string | null;
 }
 
 export const FLAGS = [
@@ -48,5 +50,6 @@ export const PIECE_COLUMNS: DataColumn<PieceRow>[] = [
   { key: 'unitWtKg', label: 'Unit wt (kg)', kind: 'number', sortable: true, align: 'right', width: 110, edit: 'text' },
   { key: 'totalWtKg', label: 'Total wt (kg)', kind: 'number', sortable: true, align: 'right', width: 120 },
   { key: 'description', label: 'Description', kind: 'text', sortable: true, width: 220 },
+  { key: 'saleItem', label: 'Sale item (not in structure)', kind: 'text', filter: true, width: 260 },
   { key: 'issues', label: 'Issues', kind: 'text', width: 340 },
 ];

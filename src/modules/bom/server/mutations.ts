@@ -8,6 +8,8 @@ import { archiveFile } from '@/lib/s3';
 import { autoMapHeaders, findHeaderRow, parsePieces, sectionKeyWithMaster, sectionMasterIndex, toNum, PIECE_FIELDS, type ColumnMap } from '@/lib/bom/parse';
 import { checkPieces, type SectionStd } from '@/lib/bom/checks';
 import { readWorkbook, sheetCells } from './workbook';
+import { saleItemOfRaw, tagSalePieces } from '@/lib/bom/saleItems';
+import { afterOrderBomSaved, loadSaleItemRules } from './saleItems';
 import { EDITABLE_PIECE_FIELDS, type EditablePieceField } from '../columns';
 
 const sql = Prisma.sql;
@@ -74,7 +76,9 @@ export async function importBom(
 
   const { cells } = sheetCells(readWorkbook(file.buffer), preview.sheetName);
   const idx = await masterIndex(prisma);
-  const pieces = parsePieces(cells, preview.headerRow, map).map((p) => ({ ...p, sectionKey: sectionKeyWithMaster(p.section, idx) }));
+  // Per-piece sale items clubbed in the structure BOM (Puja 09-12-2026): badge in raw, structure weight 0, mail once.
+  const sale = tagSalePieces(parsePieces(cells, preview.headerRow, map).map((p) => ({ ...p, sectionKey: sectionKeyWithMaster(p.section, idx) })), await loadSaleItemRules());
+  const pieces = sale.pieces;
   if (pieces.length === 0) throw new UserError('No data rows found under the header row.');
   const negativeRows = pieces.filter((p) => p.negative.length > 0);
   if (negativeRows.length) {
@@ -139,6 +143,7 @@ export async function importBom(
     },
     { timeout: 60_000 },
   );
+  void afterOrderBomSaved(res.uploadId, orderId, sale.lines, user.name);
   // Daily production entries typed by hand before the BOM was loaded ("Manual – to be mapped").
   const mapped = await (await import('@/modules/production/server/dailyEntry')).mapAfterBomUpload(orderId, user);
   return { ...res, manualMapped: mapped?.mapped ?? 0, manualLeft: mapped?.left ?? 0 };
@@ -267,6 +272,9 @@ export async function updatePiece(pieceId: number, field: string, value: string,
           : cur.kgPerM !== null && cur.lengthMm !== null
             ? round3((cur.kgPerM * cur.lengthMm * cur.totalQty) / 1000)
             : null;
+
+    // A sale item is never in the structure weight (Puja 09-12-2026).
+    if (saleItemOfRaw(piece.raw) && data.totalWtKg !== null) data.totalWtKg = 0;
 
     const oldVal = f === 'lengthMm' ? piece.lengthMm : (piece[f] as unknown);
     await tx.bomPiece.update({ where: { id: pieceId }, data });
