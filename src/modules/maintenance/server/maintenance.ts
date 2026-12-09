@@ -412,7 +412,7 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
         const bl = bk('rm_indent_lines');
         let back = 0;
         if (bi && bl) {
-          const ids = (await c.query<{ id: number }>("SELECT DISTINCT record_id AS id FROM edit_logs WHERE table_name = 'rm_indents' AND field_name = 'DELETED' AND strpos(user_name, $1) = 1", [r.run_user])).rows.map((x) => x.id);
+          const ids = (await c.query<{ id: number }>("SELECT DISTINCT record_id AS id FROM \"edit-logs\" WHERE table_name = 'rm_indents' AND field_name = 'DELETED' AND strpos(user_name, $1) = 1", [r.run_user])).rows.map((x) => x.id);
           if (ids.length) {
             back = (await c.query(`INSERT INTO rm_indents SELECT b.* FROM ${bi} b WHERE b.id = ANY($1::int[]) AND NOT EXISTS (SELECT 1 FROM rm_indents x WHERE x.id = b.id OR x.indent_no = b.indent_no)`, [ids])).rowCount ?? 0;
             await c.query(`INSERT INTO rm_indent_lines SELECT b.* FROM ${bl} b WHERE b.indent_id = ANY($1::int[]) AND EXISTS (SELECT 1 FROM rm_indents x WHERE x.id = b.indent_id) AND NOT EXISTS (SELECT 1 FROM rm_indent_lines x WHERE x.id = b.id)`, [ids]);
@@ -434,21 +434,44 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
                 `UPDATE rm_indent_lines x SET bars = b.bars, wt_kg = b.wt_kg, ordered_to_kind = b.ordered_to_kind, order_note = b.order_note FROM ${bil} b WHERE x.id = b.id AND coalesce(x.order_note, '') LIKE '%LCC_PLATES_STOCK_0912%' AND (x.bars IS DISTINCT FROM b.bars OR x.ordered_to_kind IS DISTINCT FROM b.ordered_to_kind OR x.order_note IS DISTINCT FROM b.order_note)`,
               )
             ).rowCount ?? 0;
-        done.push(`${ar.rowCount} pending stock-assign request(s) deleted, ${subs} substitution(s) deleted, ${lines} IND-5-1 line(s) restored`);
+        // Plans of an earlier run whose cards this run updated (re-apply): lines / cards / operations back from the copy.
+        let back = 0;
+        const [bp, bpl, bc, bcl, bco] = ['daily_plan', 'daily_plan_line', 'production_card', 'production_card_line', 'card_operation'].map(bk);
+        if (bp && bpl && bc && bcl && bco) {
+          const ids = (await c.query<{ id: number }>(`SELECT DISTINCT record_id AS id FROM "edit-logs" WHERE table_name = 'daily_plan' AND field_name = 'cards updated (LCC_PLATES_STOCK_0912)' AND strpos(user_name, $1) = 1`, [r.run_user])).rows.map((x) => x.id);
+          if (ids.length) {
+            const booked = (await c.query(`SELECT 1 FROM production_entry e JOIN production_card k ON k.card_id = e.card_id WHERE k.plan_id = ANY($1::int[]) LIMIT 1`, [ids])).rowCount;
+            if (booked) done.push('updated plan(s) kept – production entered on their cards');
+            else {
+              await c.query('DELETE FROM daily_plan_line WHERE plan_id = ANY($1::int[])', [ids]);
+              await c.query(`UPDATE daily_plan x SET status = b.status, note = b.note, released_by = b.released_by, released_at = b.released_at FROM ${bp} b WHERE x.plan_id = b.plan_id AND x.plan_id = ANY($1::int[])`, [ids]);
+              await c.query(`INSERT INTO daily_plan_line SELECT * FROM ${bpl} WHERE plan_id = ANY($1::int[])`, [ids]);
+              await c.query(`INSERT INTO production_card SELECT * FROM ${bc} WHERE plan_id = ANY($1::int[])`, [ids]);
+              await c.query(`INSERT INTO production_card_line SELECT * FROM ${bcl} WHERE card_id IN (SELECT card_id FROM ${bc} WHERE plan_id = ANY($1::int[]))`, [ids]);
+              await c.query(`INSERT INTO card_operation SELECT * FROM ${bco} WHERE card_id IN (SELECT card_id FROM ${bc} WHERE plan_id = ANY($1::int[]))`, [ids]);
+              back = ids.length;
+            }
+          }
+        }
+        done.push(`${ar.rowCount} pending stock-assign request(s) deleted, ${subs} substitution(s) deleted, ${lines} IND-5-1 line(s) restored, ${back} updated plan(s) restored with their earlier cards`);
       }
       // Aanchal invoice 1340: allocations of the run go (rows it switched off come back), the lots / receipts it made go,
       // lots of the touched orders (length, kg, decision, mapping) and the GRN headers / indent lines it changed come
       // back from the run's copy. Reservation: press Re-plan on the orders (listed in the note).
       if (r.job === 'AANCHAL_1340_0912') {
         const logged = async (table: string, like = '%') =>
-          (await c.query<{ id: number }>("SELECT DISTINCT record_id AS id FROM edit_logs WHERE table_name = $1 AND field_name LIKE $2 AND strpos(user_name, $3) = 1", [table, like, r.run_user])).rows.map((x) => x.id);
-        const touched = (await c.query<{ v: string }>("SELECT new_value AS v FROM edit_logs WHERE table_name = 'app_maintenance' AND field_name = 'AANCHAL_1340_0912 orders touched' AND user_name = $1", [r.run_user])).rows.flatMap((x) => (JSON.parse(x.v || '[]') as number[]));
+          (await c.query<{ id: number }>("SELECT DISTINCT record_id AS id FROM \"edit-logs\" WHERE table_name = $1 AND field_name LIKE $2 AND strpos(user_name, $3) = 1", [table, like, r.run_user])).rows.map((x) => x.id);
+        const touched = (await c.query<{ v: string }>("SELECT new_value AS v FROM \"edit-logs\" WHERE table_name = 'app_maintenance' AND field_name = 'AANCHAL_1340_0912 orders touched' AND user_name = $1", [r.run_user])).rows.flatMap((x) => (JSON.parse(x.v || '[]') as number[]));
         const bal = bk('rm_lot_allocations');
         if ((await c.query("SELECT to_regclass('rm_lot_allocations') AS t")).rows[0]?.t) {
           const del = await c.query('DELETE FROM rm_lot_allocations WHERE created_by_name = $1', [r.run_user]);
           const back = bal ? await c.query(`UPDATE rm_lot_allocations x SET active = b.active FROM ${bal} b WHERE x.id = b.id AND x.active IS DISTINCT FROM b.active`) : { rowCount: 0 };
           done.push(`${del.rowCount} lot allocation rows deleted, ${back.rowCount} restored`);
         }
+        // Factory count task: made by the run = deleted, closed by the run = open again.
+        const tk = await c.query('DELETE FROM admin_tasks WHERE created_by_name = $1', [r.run_user]);
+        const tr = await c.query("UPDATE admin_tasks SET status = 'OPEN', closed_at = NULL, closed_by_name = NULL WHERE closed_by_name = $1", [r.run_user]);
+        if (tk.rowCount || tr.rowCount) done.push(`${tk.rowCount} factory task(s) deleted, ${tr.rowCount} reopened`);
         const madeLots = await logged('rm_receipt_lots', 'created (AIL 1340%');
         const bl = bk('rm_receipt_lots');
         const dl = madeLots.length ? await c.query(`DELETE FROM rm_receipt_lots WHERE id = ANY($1::int[])${bl ? ` AND id NOT IN (SELECT id FROM ${bl})` : ''}`, [madeLots]) : { rowCount: 0 };
@@ -498,7 +521,7 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
       // it), its 4.1 release go; store row #27, the M1 / M2 BOM drawing nos. and the old job lines come back from the copy.
       if (r.job === 'ORDER9_M1M2_0912') {
         const plans = (await c.query<{ id: number }>('SELECT plan_id AS id FROM daily_plan WHERE created_by = $1', [r.run_user])).rows.map((x) => x.id);
-        const logged = async (table: string) => (await c.query<{ id: number }>('SELECT DISTINCT record_id AS id FROM edit_logs WHERE table_name = $1 AND user_name = $2', [table, r.run_user])).rows.map((x) => x.id);
+        const logged = async (table: string) => (await c.query<{ id: number }>('SELECT DISTINCT record_id AS id FROM "edit-logs" WHERE table_name = $1 AND user_name = $2', [table, r.run_user])).rows.map((x) => x.id);
         const se = await c.query('DELETE FROM scrap_entries WHERE created_by_name = $1', [r.run_user]);
         // Entries that existed before the run (entry #10, entries moved onto M1 / M2): every field back from the copy,
         // with the production rows the run removed; entries the run made (new cutting, punching) go.

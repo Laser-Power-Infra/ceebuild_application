@@ -1,6 +1,25 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyRevision, barsByOrder, cutsPerBar, invoiceVsEntered, poBalance, revisionWithoutLine, sharesOverLots, spreadBars, type EnteredLot, type InvLine } from '../src/lib/rm/ail1340';
+import { applyRevision, barsByOrder, cutsPerBar, invoiceVsEntered, ismcInside, poBalance, provisionalBars, relotPlan, revisionWithoutLine, sharesOverLots, spreadBars, type EnteredLot, type InvLine } from '../src/lib/rm/ail1340';
+
+test('provisional bars on the invoice weight: 4250 kg ≈ 197 bars of 21.55 kg', () => {
+  assert.equal(provisionalBars(4250, 6100, 3.5325), 197);
+  assert.equal(Math.round(6.1 * 3.5325 * 100) / 100, 21.55);
+});
+
+test('count re-spread corrects the same lots (no duplicate)', () => {
+  const r = relotPlan([{ lotId: 10, lineId: 1, nos: 15 }, { lotId: 11, lineId: 2, nos: 31 }, { lotId: 12, lineId: 3, nos: 151 }], [{ id: 1, nos: 15 }, { id: 2, nos: 31 }, { id: 3, nos: 140 }]);
+  assert.deepEqual(r, { updates: [{ lotId: 12, from: 151, nos: 140 }], deletes: [], creates: [] });
+  const s = relotPlan([{ lotId: 10, lineId: 1, nos: 15 }, { lotId: 11, lineId: 2, nos: 5 }], [{ id: 1, nos: 12 }, { id: 3, nos: 2 }]);
+  assert.deepEqual(s, { updates: [{ lotId: 10, from: 15, nos: 12 }], deletes: [11], creates: [{ lineId: 3, nos: 2 }] });
+});
+
+test('ISMC 227 inside the 545 when a receipt behind it carries invoice 1340 or its vehicle on 04-12', () => {
+  const inv = { no: 'AIL/P/26-27/1340', vehicle: 'WB19J5093', date: '2026-12-04' };
+  assert.equal(ismcInside([{ receiptNo: 'R1', invoiceNo: 'AIL/P/26-27/1344', vehicleNo: 'WB11', date: '2026-12-05' }, { receiptNo: 'R2', invoiceNo: 'ail-p-26-27-1340', vehicleNo: null, date: '2026-12-04' }], inv).inside, true);
+  assert.equal(ismcInside([{ receiptNo: 'R2', invoiceNo: null, vehicleNo: 'WB 19 J 5093', date: '2026-12-04' }], inv).inside, true);
+  assert.equal(ismcInside([{ receiptNo: 'R2', invoiceNo: null, vehicleNo: 'WB 19 J 5093', date: '2026-12-05' }], inv).inside, false);
+});
 
 const INV: InvLine[] = [
   { no: 1, sectionKey: 'FL50X8', label: 'Flat 50x8', lengthMm: 5770, pcs: 106, kg: 1920 },
