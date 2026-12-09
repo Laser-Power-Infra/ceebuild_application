@@ -9,6 +9,8 @@ import { addRegisterEntry } from './mutations';
 // list instead of typed – OUT = pieces made at the last in-house stage of the mark less pieces already sent; IN =
 // pieces sent and not yet back. Saving makes one galvanising challan per order (same challan no., register 'galv';
 // hold point 4.1 and "IN never more than OUT" are checked there as before).
+// Puja 09-12-2026 (OZ26826-003 M1 / M2 not offered): pieces made on DRAFT-plan cards and manual entries mapped to a BOM
+// mark count as made too (orderMarkStages forGalv) – only the pieces made, never planned ones.
 
 export interface GalvReadyRow { orderId: number; poNumber: string; markNo: string; section: string | null; unitWtKg: number | null; readyOut: number; pendingIn: number; with: string | null }
 
@@ -16,7 +18,7 @@ export async function galvReady(): Promise<{ rows: GalvReadyRow[]; vendors: { id
   const [orders, vendors] = await Promise.all([
     prisma.$queryRaw<{ orderId: number; poNumber: string }[]>(Prisma.sql`SELECT DISTINCT l.order_id AS "orderId", o.po_number AS "poNumber"
       FROM production_card_line l JOIN production_card c ON c.card_id = l.card_id JOIN daily_plan p ON p.plan_id = c.plan_id JOIN orders o ON o.id = l.order_id
-      WHERE p.status IN ('RELEASED', 'CLOSED') AND o.cancel_status IS NULL`),
+      WHERE p.status IN ('DRAFT', 'RELEASED', 'CLOSED') AND o.cancel_status IS NULL`),
     prisma.partyMaster.findMany({ where: { vendorCode: { not: null }, vendorTypes: { hasSome: ['GALVANISER', 'JOB_WORKER'] } }, select: { id: true, name: true }, orderBy: { name: 'asc' } }),
   ]);
   if (!orders.length) return { rows: [], vendors };
@@ -30,7 +32,7 @@ export async function galvReady(): Promise<{ rows: GalvReadyRow[]; vendors: { id
   const { orderMarkStages } = await import('@/modules/production/server/dailyPlan');
   const rows: GalvReadyRow[] = [];
   for (const o of orders) {
-    const marks = await orderMarkStages(o.orderId).catch(() => []);
+    const marks = await orderMarkStages(o.orderId, { forGalv: true }).catch(() => []);
     for (const m of marks) {
       const last = m.stages[m.stages.length - 1];
       const made = last?.doneNos ?? 0;
