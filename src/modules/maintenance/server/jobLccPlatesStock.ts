@@ -118,13 +118,15 @@ export async function runLccPlatesStock(ctx: JobCtx): Promise<JobReport> {
   const alloc = new Map(
     (await q<{ mark: string; pcs: number }>(`SELECT regexp_replace(upper(mark_no), '[^A-Z0-9.]', '', 'g') AS mark, coalesce(sum(pcs), 0)::int AS pcs FROM stock_allocations WHERE order_id = $1 AND status IN ('PENDING', 'APPROVED') GROUP BY 1`, order.id).catch(() => [] as { mark: string; pcs: number }[])).map((r) => [r.mark, Number(r.pcs)]),
   );
-  // Pieces still to cut on open cards (draft / released plans) – never carded twice.
+  // Pieces still to cut on OTHER open cards (draft / released plans) – never carded twice. This job's own plans
+  // (Provisional / its cards) are not netted: they are the pieces this job covers and are updated by it.
   const carded = new Map(
     (await q<{ id: number; pcs: number }>(
       `SELECT l.bom_line_id AS id, coalesce(sum(greatest(l.planned_pcs - coalesce((SELECT sum(e.qty_made) FROM production_entry e WHERE e.card_line_id = l.card_line_id AND e.operation IN ('CROPPING', 'SHEARING')), 0), 0)), 0)::int AS pcs
          FROM production_card_line l JOIN production_card c ON c.card_id = l.card_id JOIN daily_plan p ON p.plan_id = c.plan_id
-        WHERE l.status = 'OPEN' AND l.order_id = $1 AND p.status IN ('DRAFT', 'RELEASED') AND l.bom_line_id IS NOT NULL GROUP BY 1`,
+        WHERE l.status = 'OPEN' AND l.order_id = $1 AND p.status IN ('DRAFT', 'RELEASED') AND l.bom_line_id IS NOT NULL AND strpos(coalesce(p.note, ''), $2) = 0 GROUP BY 1`,
       order.id,
+      LCC_JOB_TAG,
     )).map((r) => [Number(r.id), Number(r.pcs)]),
   );
   const needs: MarkNeed[] = [];
@@ -175,6 +177,22 @@ export async function runLccPlatesStock(ctx: JobCtx): Promise<JobReport> {
     }
   }
 
+  // ---------------------------------------------------------------- requests of an earlier run (re-apply)
+  // Requests already raised by this job: nothing is nested or raised again – the approved bars (reserved to the
+  // order) cover the marks; this run finishes the indent and the job's own cards.
+  const prior = await q<{ id: number; status: string; decided_by_name: string | null; payload: Row }>(`SELECT id, status, decided_by_name, payload FROM approval_requests WHERE type = 'STOCK_ASSIGN' AND payload->>'job' = $1 AND status IN ('PENDING', 'APPLYING', 'APPROVED') ORDER BY id`, LCC_JOB_TAG);
+  const reuse = prior.length > 0;
+  const priorLines = prior.flatMap((r) => ((r.payload.lines ?? []) as Proposal['lines']).map((l) => ({ ...l, req: r })));
+  if (reuse) {
+    flags.push({ Flag: `Requests of an earlier run: ${prior.map((p) => `#${p.id} ${p.status === 'APPROVED' ? 'approved' : 'pending Puja'}`).join(', ')} – no new nesting / bars / request; this run finishes ${INDENT_NO} and the job's cards` });
+    for (const n of needs) {
+      const covered = priorLines.filter((l) => Number(l.bomPieceId) === n.bomPieceId).reduce((a, l) => a + (Number(l.pcs) || 0), 0);
+      const appr = priorLines.filter((l) => Number(l.bomPieceId) === n.bomPieceId && l.req.status === 'APPROVED').reduce((a, l) => a + (Number(l.pcs) || 0), 0);
+      if (covered < n.pcs) flags.push({ Flag: `${n.markNo}: the earlier requests cover ${covered} of ${n.pcs} open pcs – the rest is not covered from stock (stays to buy)` });
+      else if (appr < covered) flags.push({ Flag: `${n.markNo}: ${covered - appr} pcs on a request still pending Puja` });
+    }
+  }
+
   // ---------------------------------------------------------------- store rows
   const held = new Set(await heldStockIds());
   const store = await prisma.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 } }, orderBy: { id: 'asc' } });
@@ -191,11 +209,15 @@ export async function runLccPlatesStock(ctx: JobCtx): Promise<JobReport> {
     const at = rows.filter((r) => r.lengthMm === want.lengthMm).reduce((a, r) => a + r.bars, 0);
     if (at !== want.bars) flags.push({ Flag: `${label} × ${want.lengthMm}: ${at} bar(s) free in the store, brief ${want.bars} – the store is used (${rows.map((r) => `store row #${r.rowId} ${r.lengthMm} × ${r.bars}`).join(', ') || 'none free'})` });
   };
-  check('Flat/plate 150x10', rows150, STOCK_150);
-  check('Flat/plate 100x10', rows100x10, STOCK_100x10);
-  check('Flat/plate 100x6', rows100x6, STOCK_100x6);
+  if (!reuse) {
+    check('Flat/plate 150x10', rows150, STOCK_150);
+    check('Flat/plate 100x10', rows100x10, STOCK_100x10);
+    check('Flat/plate 100x6', rows100x6, STOCK_100x6);
+  }
+  // Pieces to nest now: none on a re-apply (the earlier requests' bars cover them).
+  const nestNeeds = reuse ? [] : needs;
   const ls = BRIEF[3];
-  const lsNeed = needs.filter((n) => mk(n.markNo) === mk(ls.mark));
+  const lsNeed = nestNeeds.filter((n) => mk(n.markNo) === mk(ls.mark));
   const lsW = lsNeed[0]?.widthMm ?? ls.widthMm;
   const lsT = lsNeed[0]?.thkMm ?? ls.thkMm;
   const lsL = lsNeed[0]?.lengthMm ?? ls.lengthMm;
@@ -206,7 +228,7 @@ export async function runLccPlatesStock(ctx: JobCtx): Promise<JobReport> {
     .sort((a, b) => a.widthMm - b.widthMm || a.lengthMm - b.lengthMm || a.rowId - b.rowId);
 
   // ---------------------------------------------------------------- nesting
-  const byMark = (m: string) => needs.filter((n) => mk(n.markNo) === mk(m));
+  const byMark = (m: string) => nestNeeds.filter((n) => mk(n.markNo) === mk(m));
   const groupA = [...byMark('4P-32'), ...byMark('4P-26')];
   const base = nestGroup(rows150, groupA, s);
   for (const u of base.unplaced) flags.push({ Flag: `${u.markNo}: ${u.pcs} pcs × ${u.lengthMm} not covered by free 150x10 bars – stays to buy` });
@@ -229,21 +251,22 @@ export async function runLccPlatesStock(ctx: JobCtx): Promise<JobReport> {
   const offOk = offEval.evals.filter((e) => e.unplacedPcs === 0).sort((a, b) => a.scrapKg - b.scrapKg || a.newBars - b.newBars)[0] ?? null;
   const barEval = chooseOption([{ key: '100x6', label: `100x6 (rip 100 → ${lsW})`, rows: rows100x6 }], lsNeed, s, isSection);
   const choiceLs: OptionEval | null = lsNeed.length ? (offOk ?? barEval.chosen) : null;
-  const optSheet: Row[] = [
+  const optSheet: Row[] = reuse ? [{ Mark: 'all', Option: 'stock of the earlier requests (approved / pending)', Chosen: 'no new choice' }] : [
     ...opt42.evals.map((e) => ({ Mark: '4P-42', Option: e.label, 'New bars': e.newBars, 'Scrap kg added': e.scrapKg, 'Pcs not placed': e.unplacedPcs, Chosen: choice42?.key === e.key ? 'YES' : '' })),
     ...offEval.evals.map((e) => ({ Mark: 'LS-20', Option: e.label, 'New bars': e.newBars, 'Scrap kg added': e.scrapKg, 'Pcs not placed': e.unplacedPcs, Chosen: choiceLs?.key === e.key ? 'YES (offcut preferred)' : '' })),
     ...barEval.evals.map((e) => ({ Mark: 'LS-20', Option: e.label, 'New bars': e.newBars, 'Scrap kg added': e.scrapKg, 'Pcs not placed': e.unplacedPcs, Chosen: choiceLs?.key === e.key ? (offcuts6.length ? 'YES (no offcut fits all)' : 'YES (no 6 mm offcut ≥ size in the store)') : '' })),
   ];
-  if (!offcuts6.length) optSheet.push({ Mark: 'LS-20', Option: `6 mm offcut ≥ ${lsW} × ${lsL}`, Chosen: 'none free in the store' });
+  if (!reuse && !offcuts6.length) optSheet.push({ Mark: 'LS-20', Option: `6 mm offcut ≥ ${lsW} × ${lsL}`, Chosen: 'none free in the store' });
   for (const c of [choice42, choiceLs]) for (const u of c?.nest.unplaced ?? []) flags.push({ Flag: `${u.markNo}: ${u.pcs} pcs × ${u.lengthMm} not covered from stock – stays to buy` });
   const allBars: BarPlan[] = [...bars150, ...bars100x10, ...(choiceLs?.nest.bars ?? [])].filter((b) => b.placed.length);
-  const results = allBars.map((b) => barResult(b, s, isSection));
+  // Re-apply: the bars are those of the earlier requests (their cutting plan, as approved).
+  const results = reuse ? prior.flatMap((r) => (r.payload.bars ?? []) as BarResult[]) : allBars.map((b) => barResult(b, s, isSection));
 
   // ---------------------------------------------------------------- proposals (one request per store row)
   const rowOf = new Map(store.map((r) => [r.id, r]));
   const needOf = new Map(needs.map((n) => [n.key, n]));
   const proposals: Proposal[] = [];
-  for (const rowId of [...new Set(results.map((r) => r.rowId))]) {
+  for (const rowId of reuse ? [] : [...new Set(results.map((r) => r.rowId))]) {
     const rr = results.filter((r) => r.rowId === rowId);
     const row = rowOf.get(rowId)!;
     const lines = new Map<string, Proposal['lines'][number]>();
@@ -290,11 +313,6 @@ export async function runLccPlatesStock(ctx: JobCtx): Promise<JobReport> {
   });
   if (!subTable && subPairs.size) flags.push({ Flag: 'section_substitutions table not there – substitutions not recorded; the requests then go to Puja for the substitution' });
 
-  // ---------------------------------------------------------------- requests of an earlier run (re-run after approval)
-  const prior = await q<{ id: number; status: string; decided_by_name: string | null; payload: Row }>(`SELECT id, status, decided_by_name, payload FROM approval_requests WHERE type = 'STOCK_ASSIGN' AND payload->>'job' = $1 AND status IN ('PENDING', 'APPLYING', 'APPROVED') ORDER BY id`, LCC_JOB_TAG);
-  const reuse = prior.length > 0;
-  if (reuse) flags.push({ Flag: `Requests of an earlier run: ${prior.map((p) => `#${p.id} ${p.status.toLowerCase()}`).join(', ')} – no new request; this run finishes the indent and the cards for the approved ones` });
-
   // Dry-run decision of each proposal (as the auto rule would decide it once raised; substitutions taken as recorded).
   const { decideStockAssignFor } = await import('@/modules/satya/server/stockAssignAuto');
   const decisions = new Map<number, { auto: boolean; rule: string }>();
@@ -307,7 +325,20 @@ export async function runLccPlatesStock(ctx: JobCtx): Promise<JobReport> {
       });
 
   // ---------------------------------------------------------------- report sheets
-  const stockSheet: Row[] = [
+  // Re-apply: the store rows of the earlier requests and where their bars are now (reserved to the order or not).
+  const priorStockSheet = (): Row[] =>
+    prior.map((r) => {
+      const sid = Number(r.payload.stockId);
+      const orig = store.find((x) => x.id === sid);
+      const split = store.filter((x) => x.note === `Assigned from stock row #${sid}`);
+      const mine = [orig, ...split].filter((x): x is (typeof store)[number] => !!x && x.reservedIndentNo === `IND-${order!.id}-STOCK`);
+      return {
+        'Store row': `#${sid}`, Size: `${r.payload.section} × ${r.payload.lengthMm}`, 'Bars of the request': r.payload.pcs, Request: `#${r.id} ${r.status === 'APPROVED' ? 'approved' : 'pending Puja'}`,
+        'Reserved to the order now': mine.length ? mine.map((x) => `store row #${x.id} × ${x.qty} (${x.reservedIndentNo})`).join(', ') : r.status === 'APPROVED' ? '– not found reserved (used / moved?)' : '– (on hold until Puja approves)',
+        Pieces: ((r.payload.lines ?? []) as Row[]).map((l) => `${l.markNo} ${l.pcs} × ${l.lengthMm}`).join(', '),
+      };
+    });
+  const stockSheet: Row[] = reuse ? priorStockSheet() : [
     ...[...rows150, ...rows100x10, ...rows100x6, ...offcuts6].filter((r, i, a) => a.findIndex((x) => x.rowId === r.rowId) === i).map((r) => {
       const used = results.filter((x) => x.rowId === r.rowId).length;
       return { 'Store row': `#${r.rowId}`, Size: r.label, 'Width × thk': `${r.widthMm} × ${r.thkMm}`, 'Bars free': r.bars, 'Bars used': used, 'Kg used': r3(results.filter((x) => x.rowId === r.rowId).reduce((a, x) => a + x.barKg, 0)), Note: used ? 'used' : 'not needed' };
@@ -354,25 +385,60 @@ export async function runLccPlatesStock(ctx: JobCtx): Promise<JobReport> {
       const needBars = barsToBuy(bal, l.barLengthMm, { kerfMm: st.kerfMm, endAllowanceMm: st.endAllowanceMm, nestPlusMm: st.nestPlusMm });
       const onPo = l.coverage.fraction > 0;
       const legacy = l.indentStatus === 'LEGACY';
-      const action = legacy ? 'Legacy – not changed' : onPo ? `ON A PO (${l.coverage.basis}) – not changed, amend with the supplier` : !stockPcs ? 'No change' : needBars >= l.bars ? 'No change (bars still needed)' : needBars === 0 ? 'From stock (off the To order list)' : `Reduce to ${needBars} bars`;
-      return { l, bal, stockPcs, needBars, onPo, legacy, action };
+      const offList = l.orderedToKind === 'STOCK' || /from stock/i.test(l.coverage.basis);
+      const action = legacy ? 'Legacy – not changed' : offList ? 'Already From stock – off the To order list (nothing to change)' : onPo ? `ON A PO (${l.coverage.basis}) – not changed; to take these marks off "To order" amend the PO with the supplier` : !stockPcs ? 'No change' : needBars >= l.bars ? 'No change (bars still needed)' : needBars === 0 ? 'From stock (off the To order list)' : `Reduce to ${needBars} bars`;
+      return { l, bal, stockPcs, needBars, onPo: onPo && !offList, fromStock: offList, legacy, action };
     });
-  const allPlanned = planned(proposals.map((p) => ({ lines: p.lines })));
+  const allPlanned = reuse ? planned(prior.filter((r) => r.status === 'APPROVED').map((r) => ({ lines: (r.payload.lines ?? []) as Proposal['lines'] }))) : planned(proposals.map((p) => ({ lines: p.lines })));
   const indentSheet: Row[] = indentPlan(allPlanned).map((x) => ({
     Indent: `${x.l.indentNo} (${x.l.indentStatus.toLowerCase()})`, Line: `${x.l.section} × ${x.l.barLengthMm}`, Marks: x.l.pieces.map((p) => `${p.markNo} ${p.pcs} × ${p.lengthMm}`).join(', '),
     'Old pcs': x.l.pieces.reduce((a, p) => a + p.pcs, 0), 'Old bars': x.l.bars, 'Old kg': x.l.wtKg, 'Old status': x.l.orderedToKind === 'STOCK' ? 'From stock' : x.l.orderRef ? `PO ${x.l.orderRef}` : x.l.orderedToKind.replace('_', ' ').toLowerCase(),
-    'From stock pcs': x.stockPcs, 'New pcs to buy': x.bal.reduce((a, b) => a + b.qty, 0), 'New bars': x.onPo || x.legacy ? x.l.bars : Math.min(x.l.bars, x.needBars), 'New kg': x.onPo || x.legacy ? x.l.wtKg : x.needBars === 0 ? 0 : (lineKg(Math.min(x.l.bars, x.needBars) + x.l.bufferBars, x.l.barLengthMm, x.l.kgPerM) ?? x.l.wtKg),
-    'New status': x.action.startsWith('From stock') ? 'From stock' : x.action.startsWith('Reduce') ? 'To order (reduced)' : 'unchanged', Action: x.action,
+    'From stock pcs': x.stockPcs, 'New pcs to buy': x.bal.reduce((a, b) => a + b.qty, 0), 'New bars': x.onPo || x.legacy || x.fromStock ? x.l.bars : Math.min(x.l.bars, x.needBars), 'New kg': x.onPo || x.legacy || x.fromStock ? x.l.wtKg : x.needBars === 0 ? 0 : (lineKg(Math.min(x.l.bars, x.needBars) + x.l.bufferBars, x.l.barLengthMm, x.l.kgPerM) ?? x.l.wtKg),
+    'New status': x.fromStock ? 'From stock (already)' : x.onPo ? 'on a PO – amend with the supplier' : x.action.startsWith('From stock') ? 'From stock' : x.action.startsWith('Reduce') ? 'To order (reduced)' : 'unchanged', Action: x.action,
   }));
-  for (const x of indentPlan(allPlanned).filter((y) => y.onPo && y.stockPcs)) flags.push({ Flag: `${INDENT_NO} ${x.l.section} × ${x.l.barLengthMm} is on a PO (${x.l.coverage.basis}) – not changed; amend the PO with the supplier` });
+  for (const x of indentPlan(allPlanned).filter((y) => y.onPo && y.stockPcs)) flags.push({ Flag: `${INDENT_NO} ${x.l.section} × ${x.l.barLengthMm} (${x.l.pieces.map((p) => p.markNo).join(', ')}) is on a PO (${x.l.coverage.basis}) – not changed; to take ${x.stockPcs} pcs from stock off "To order", amend the PO with the supplier` });
+  for (const x of indentPlan(allPlanned).filter((y) => y.fromStock && y.stockPcs)) flags.push({ Flag: `${INDENT_NO} ${x.l.section} × ${x.l.barLengthMm} (${x.l.pieces.map((p) => p.markNo).join(", ")}) is already From stock – already off the To order list` });
+
+  // Re-apply: the job's own plan / cards and what they will carry (full pcs; first-off sample limit shown per mark).
+  const cardPreview: Row[] = [];
+  if (reuse) {
+    const { openDemand } = await import('@/modules/production/server/dailyPlan');
+    const plans = await prisma.dailyPlan.findMany({ where: { note: { contains: LCC_JOB_TAG } }, include: { cards: { include: { lines: { select: { markNo: true, plannedPcs: true } } } } }, orderBy: { id: 'desc' } });
+    const own = plans.find((p) => p.status === 'DRAFT') ?? null;
+    const sks = [...new Set(prior.flatMap((r) => ((r.payload.needKeys ?? []) as unknown[]).map(String)).filter(Boolean))];
+    const gated = (await Promise.all(sks.map((sk) => openDemand(prisma, sk, null, own?.id ?? null, undefined, { orderIds: [order.id] })))).flatMap((d) => d.lines);
+    const full = (await Promise.all(sks.map((sk) => openDemand(prisma, sk, null, own?.id ?? null, undefined, { orderIds: [order.id], ungated: true })))).flatMap((d) => d.lines);
+    for (const p of plans.filter((x) => x !== own)) cardPreview.push({ Plan: p.planNo, Status: p.status.toLowerCase(), Cards: p.cards.map((c) => c.cardNo).join(', '), Note: p.status === 'DRAFT' ? 'another draft of this job – not changed' : 'released / closed – cards fixed, not changed' });
+    for (const l of priorLines) {
+      const g = gated.find((d) => d.bomPieceId === Number(l.bomPieceId));
+      const f = full.find((d) => d.bomPieceId === Number(l.bomPieceId));
+      const now = own ? own.cards.flatMap((c) => c.lines.filter((x) => mk(x.markNo) === mk(l.markNo)).map((x) => ({ card: c.cardNo, pcs: x.plannedPcs }))) : [];
+      const onCard = Math.min(Number(l.pcs) || 0, g?.open ?? 0);
+      const sample = (g?.open ?? 0) < (f?.open ?? 0) && onCard < (Number(l.pcs) || 0);
+      cardPreview.push({
+        Plan: own ? `${own.planNo} (${own.status.toLowerCase()})` : 'new plan', Mark: l.markNo, 'Covered by': `request #${l.req.id} (${l.req.status === 'APPROVED' ? 'approved' : 'pending Puja'}), store row #${l.req.payload.stockId}`,
+        'Pcs from stock': l.pcs, 'On the card now': now.map((x) => `${x.card}: ${x.pcs}`).join(', ') || '–', 'On the card after': onCard,
+        Note: sample
+          ? `FIRST-OFF SAMPLE: forming item – ${onCard} sample piece until its verified blank length is entered; the other ${(Number(l.pcs) || 0) - onCard} pcs stay on the approved bar reserved to the order and go on the next card after verification (Factory › first-off sample of ${l.markNo})`
+          : onCard < (Number(l.pcs) || 0) ? `only ${g?.open ?? 0} open for cutting (cut / on another card)` : 'full pcs',
+      });
+    }
+    if (own) cardPreview.push({ Plan: own.planNo, Note: `apply: cards ${own.cards.map((c) => c.cardNo).join(', ') || '–'} are rebuilt with these pcs (new card nos. possible; Satya validates the new cards), then release is tried without override${prior.every((r) => r.status === 'APPROVED') ? '' : ' – only once every request is approved'}` });
+  }
 
   const autoN = [...decisions.values()].filter((d) => d.auto).length;
   const summary: Row[] = [
     { Item: 'Mode', Value: apply ? 'APPLY' : 'DRY RUN – nothing written' },
     { Item: 'Order', Value: `${ref} – ${upl.status === 'CORRECT' ? 'validated BOM' : `BOM ${upl.status.toLowerCase()} (not validated)`}${upl.file_name ? ` ${upl.file_name}` : ''}` },
     { Item: 'Marks covered', Value: needs.map((n) => `${n.markNo} ${n.pcs} × (${n.thkMm} × ${n.widthMm} × ${n.lengthMm})`).join('; ') || 'none open' },
-    { Item: '4P-42 stock', Value: choice42 ? `${choice42.label} – ${choice42.scrapKg} kg scrap${opt42.evals.length > 1 ? ` (other: ${opt42.evals.filter((e) => e.key !== choice42.key).map((e) => `${e.label} ${e.scrapKg} kg`).join(', ')})` : ''}` : 'not open / no stock' },
-    { Item: 'LS-20 stock', Value: choiceLs ? choiceLs.label : 'not open / no stock' },
+    ...(reuse
+      ? [
+          { Item: 'Re-apply', Value: `earlier requests ${prior.map((p) => `#${p.id} ${p.status === 'APPROVED' ? 'approved' : 'pending Puja'}`).join(', ')} cover the marks with store rows ${[...new Set(prior.map((p) => `#${p.payload.stockId}`))].join(', ')} – NO new nesting, NO new bars, NO new request` },
+          { Item: 'Cards', Value: cardPreview.filter((r) => r.Mark).map((r) => `${r.Mark} ${r['On the card after']} of ${r['Pcs from stock']}${String(r.Note).startsWith('FIRST-OFF') ? ' (first-off sample)' : ''}`).join('; ') || '–' },
+        ]
+      : []),
+    { Item: '4P-42 stock', Value: reuse ? 'as the earlier request' : choice42 ? `${choice42.label} – ${choice42.scrapKg} kg scrap${opt42.evals.length > 1 ? ` (other: ${opt42.evals.filter((e) => e.key !== choice42.key).map((e) => `${e.label} ${e.scrapKg} kg`).join(', ')})` : ''}` : 'not open / no stock' },
+    { Item: 'LS-20 stock', Value: reuse ? 'as the earlier request' : choiceLs ? choiceLs.label : 'not open / no stock' },
     { Item: 'Bars from stock', Value: proposals.map((p) => `store row #${p.rowId} ${p.row.section} × ${p.row.lengthMm}: ${p.bars.length} bar(s), wastage ${p.scrapPct} %`).join('; ') || 'none' },
     { Item: 'Kerf / end trim / minimum offcut', Value: `${s.kerfMm} mm / ${s.endAllowanceMm} mm / ${s.minOffcutMm} mm (Planning Settings)` },
     { Item: 'Requests', Value: reuse ? `earlier run: ${prior.map((p) => `#${p.id} ${p.status.toLowerCase()}`).join(', ')}` : `${proposals.length} stock-assign request(s): ${autoN} would auto-approve, ${proposals.length - autoN} go to Puja` },
@@ -380,7 +446,7 @@ export async function runLccPlatesStock(ctx: JobCtx): Promise<JobReport> {
     { Item: `Kept for ${KEEP_INDENT}`, Value: keptRows.length ? keptRows.map((x) => `store row #${x.r.id} ${x.r.section} × ${x.r.lengthMm} × ${x.r.qty} – not used`).join('; ') : 'no row found with this mark (only free rows are used anyway)' },
     { Item: 'Flags', Value: flags.length },
   ];
-  const report: JobReport = { Summary: summary, 'Marks brief vs BOM': markSheet, 'Store stock': stockSheet, 'Cutting plan': planSheet, 'Stock choice': optSheet, Substitutions: subSheet, 'Stock-assign requests': reqSheet, [`${INDENT_NO} lines`]: indentSheet, Flags: flags };
+  const report: JobReport = { Summary: summary, 'Marks brief vs BOM': markSheet, 'Store stock': stockSheet, 'Cutting plan': planSheet, 'Stock choice': optSheet, Substitutions: subSheet, 'Stock-assign requests': reqSheet, [`${INDENT_NO} lines`]: indentSheet, ...(reuse ? { 'Cards (job plan)': cardPreview } : {}), Flags: flags };
   if (!apply) return report;
 
   // ================================================================ apply
@@ -431,7 +497,7 @@ export async function runLccPlatesStock(ctx: JobCtx): Promise<JobReport> {
     const { prisma: db } = await import('@/lib/prisma');
     const ids = approvedReqs.map((r) => `#${r.id}`).join(', ');
     for (const x of indentPlan(planned(approvedReqs))) {
-      if (x.legacy || x.onPo || !x.stockPcs || x.needBars >= x.l.bars) {
+      if (x.legacy || x.onPo || x.fromStock || !x.stockPcs || x.needBars >= x.l.bars) {
         if (x.stockPcs) applied.push({ Step: `3. ${INDENT_NO}`, What: `${x.l.section} × ${x.l.barLengthMm}`, Result: x.action });
         continue;
       }
@@ -454,20 +520,22 @@ export async function runLccPlatesStock(ctx: JobCtx): Promise<JobReport> {
       { approved: true, reqs: approvedReqs },
       { approved: false, reqs: pendingReqs },
     ].filter((g) => g.reqs.length);
+    // The job's own draft plans (Provisional of an earlier run): updated in place to the full pieces, never a second plan.
+    const ownDrafts = reuse ? await prisma.dailyPlan.findMany({ where: { status: 'DRAFT', note: { contains: LCC_JOB_TAG } }, include: { cards: { select: { cardNo: true } } }, orderBy: { id: 'desc' } }) : [];
+    const ownReleased = reuse ? await prisma.dailyPlan.findMany({ where: { status: { in: ['RELEASED', 'CLOSED'] }, note: { contains: LCC_JOB_TAG } }, select: { planNo: true, status: true } }) : [];
+    for (const p of ownReleased) applied.push({ Step: '4. Cards', What: p.planNo, Result: `already ${p.status.toLowerCase()} – its cards are fixed (not changed)` });
     for (const g of groups) {
       const rowIds = [...reqOf.entries()].filter(([, r]) => g.reqs.includes(r)).map(([k]) => k);
-      const made = await makeCards(rowIds.map((id) => ({ rowId: id, req: reqOf.get(id)! })), g.approved);
-      cardRows.push(...made.rows);
-      applied.push({ Step: `4. Cards (${g.approved ? 'stock assigned' : 'PROVISIONAL – stock waiting for Puja'})`, Result: made.text });
+      const own = ownDrafts.shift() ?? null;
+      try {
+        const made = await makeCards(rowIds.map((id) => ({ rowId: id, req: reqOf.get(id)! })), g.approved, own ? { id: own.id, planNo: own.planNo, cardNos: own.cards.map((c) => c.cardNo) } : null);
+        cardRows.push(...made.rows);
+        applied.push({ Step: `4. Cards (${g.approved ? 'stock assigned' : 'PROVISIONAL – stock waiting for Puja'})`, What: own ? `${own.planNo} updated (was ${own.cards.map((c) => c.cardNo).join(', ') || 'no card'})` : 'new plan', Result: made.text });
+      } catch (e) {
+        applied.push({ Step: '4. Cards', What: own?.planNo ?? 'new plan', Result: `NOT changed: ${(e as Error).message}` });
+      }
     }
-    // Plans of an earlier run left Provisional: released now when all their requests are approved.
-    const olds = await prisma.dailyPlan.findMany({ where: { status: 'DRAFT', note: { contains: LCC_JOB_TAG } }, orderBy: { id: 'asc' } });
-    for (const pl of olds) {
-      const ids = [...String(pl.note ?? '').matchAll(/#(\d+)/g)].map((m) => Number(m[1]));
-      if (!ids.length || cardRows.some((c) => c.Plan === pl.planNo)) continue;
-      const st2 = await prisma.approvalRequest.findMany({ where: { id: { in: ids } }, select: { status: true } });
-      if (st2.length && st2.every((x) => x.status === 'APPROVED')) applied.push({ Step: '4. Release', What: pl.planNo, Result: await tryRelease(pl.id) });
-    }
+    for (const p of ownDrafts) applied.push({ Step: '4. Cards', What: p.planNo, Result: `another draft plan of this job (${p.cards.map((c) => c.cardNo).join(', ') || 'no card'}) – not changed; discard it on Daily plan if not needed` });
   }
 
   async function tryRelease(planId: number): Promise<string> {
@@ -480,7 +548,7 @@ export async function runLccPlatesStock(ctx: JobCtx): Promise<JobReport> {
     }
   }
 
-  async function makeCards(items: { rowId: number; req: ReqSrc }[], approved: boolean): Promise<{ rows: Row[]; text: string }> {
+  async function makeCards(items: { rowId: number; req: ReqSrc }[], approved: boolean, existing: { id: number; planNo: string; cardNos: string[] } | null = null): Promise<{ rows: Row[]; text: string }> {
     const { lockPlans, cardContext, writeCard, openDemand, attachPartDrawings } = await import('@/modules/production/server/dailyPlan');
     const { markGates } = await import('@/modules/drawingValidation/server/service');
     const { orderPriorities } = await import('@/modules/production/server/priority');
@@ -489,17 +557,32 @@ export async function runLccPlatesStock(ctx: JobCtx): Promise<JobReport> {
     const date = istToday();
     const reqIds = items.map((i) => `#${i.req.id}`).join(', ');
     const warnings: string[] = [];
+    const firstOff = new Map<string, string>();
     const rows: Row[] = [];
     const res = await prisma.$transaction(
       async (tx) => {
         await lockPlans(tx);
         const sks = [...new Set(items.flatMap((i) => i.req.needKeys).filter(Boolean))];
-        const dem = (await Promise.all(sks.map((sk) => openDemand(tx, sk, null, null, prio, { orderIds: [order!.id] })))).flatMap((d) => d.lines);
+        // The job's own plan being updated: its cards are not counted as "already carded".
+        const excl = existing?.id ?? null;
+        const dem = (await Promise.all(sks.map((sk) => openDemand(tx, sk, null, excl, prio, { orderIds: [order!.id] })))).flatMap((d) => d.lines);
+        const demFull = (await Promise.all(sks.map((sk) => openDemand(tx, sk, null, excl, prio, { orderIds: [order!.id], ungated: true })))).flatMap((d) => d.lines);
         const gates = await markGates(dem.map((d) => ({ orderId: d.orderId, markNo: d.markNo })), tx);
-        const n = await tx.dailyPlan.count({ where: { planDate: new Date(`${date}T00:00:00Z`) } });
-        const note = `${LCC_JOB_TAG} (Puja 09-12-2026): ${ref} ${INDENT_NO} plates from stock – ${approved ? 'stock assigned' : 'PROVISIONAL – stock-assign waiting for Puja, not released'} [requests ${reqIds}]. Cards made by the job – do not regenerate.`;
-        const plan = await tx.dailyPlan.create({ data: { planNo: `DP-${date.replace(/-/g, '').slice(2)}-${n + 1}`, planDate: new Date(`${date}T00:00:00Z`), note, createdBy: user!.name, createdById: user!.id } });
-        await audit(tx, au!, 'daily_plan', plan.id, 'ALL_FIELDS', 'NONE (New Record)', { planNo: plan.planNo, date, source: LCC_JOB_TAG, requests: reqIds });
+        const note = `${LCC_JOB_TAG} (Puja 09-12-2026): ${ref} ${INDENT_NO} plates from stock – ${approved ? 'stock assigned (requests approved)' : 'PROVISIONAL – stock-assign waiting for Puja, not released'} [requests ${reqIds}]. Cards made by the job – do not regenerate.`;
+        let plan: { id: number; planNo: string; planDate: Date };
+        if (existing) {
+          const cur = await tx.dailyPlan.findUnique({ where: { id: existing.id }, include: { cards: { select: { id: true } } } });
+          if (!cur || cur.status !== 'DRAFT') throw new Error(`plan ${existing.planNo} is no longer a draft – not changed`);
+          const booked = cur.cards.length ? await tx.cardEntry.findFirst({ where: { cardId: { in: cur.cards.map((c) => c.id) } }, select: { cardNo: true } }) : null;
+          if (booked) throw new Error(`production is entered on ${booked.cardNo} – plan ${existing.planNo} not changed`);
+          await tx.dailyPlanLine.deleteMany({ where: { planId: cur.id } });
+          plan = await tx.dailyPlan.update({ where: { id: cur.id }, data: { note } });
+          await audit(tx, au!, 'daily_plan', plan.id, `cards updated (${LCC_JOB_TAG})`, `${existing.cardNos.join(', ')} – ${cur.note ?? ''}`.slice(0, 500), note);
+        } else {
+          const n = await tx.dailyPlan.count({ where: { planDate: new Date(`${date}T00:00:00Z`) } });
+          plan = await tx.dailyPlan.create({ data: { planNo: `DP-${date.replace(/-/g, '').slice(2)}-${n + 1}`, planDate: new Date(`${date}T00:00:00Z`), note, createdBy: user!.name, createdById: user!.id } });
+          await audit(tx, au!, 'daily_plan', plan.id, 'ALL_FIELDS', 'NONE (New Record)', { planNo: plan.planNo, date, source: LCC_JOB_TAG, requests: reqIds });
+        }
         const cctx = await cardContext(tx, plan, au!, prio);
         let lineNo = 0;
         for (const it of items) {
@@ -524,7 +607,15 @@ export async function runLccPlatesStock(ctx: JobCtx): Promise<JobReport> {
               continue;
             }
             const pcs = Math.min(Number(l.pcs) || 0, d.open);
-            if (pcs < (Number(l.pcs) || 0)) warnings.push(`${l.markNo}: ${pcs} of ${l.pcs} pcs on the card (open for cutting ${d.open}${d.lengthMm !== d.bomLengthMm ? `, verified blank ${d.lengthMm} mm` : ''})`);
+            const full = demFull.find((x) => x.bomPieceId === d.bomPieceId)?.open ?? d.open;
+            if (pcs < (Number(l.pcs) || 0)) {
+              const sample = d.open < full;
+              const msg = sample
+                ? `${l.markNo}: FIRST-OFF SAMPLE – ${pcs} of ${l.pcs} pcs on the card (forming item: one sample piece until its verified blank length is entered). The other ${(Number(l.pcs) || 0) - pcs} pcs stay on the approved bar reserved to the order (store row #${row.id}) and go on the next card once the sample is verified (Factory › first-off sample of ${l.markNo})`
+                : `${l.markNo}: ${pcs} of ${l.pcs} pcs on the card (open for cutting ${d.open}${d.lengthMm !== d.bomLengthMm ? `, verified blank ${d.lengthMm} mm` : ''})`;
+              warnings.push(msg);
+              firstOff.set(l.markNo, msg);
+            }
             if (pcs <= 0) continue;
             take.set(d.key, pcs);
             avail.push(d);
@@ -572,7 +663,7 @@ export async function runLccPlatesStock(ctx: JobCtx): Promise<JobReport> {
               mText = `${ops[0].operation.toLowerCase()} ${g2.code} (gas cutting)${ops.length > 1 ? `, ${ops.slice(1).map((o) => `${o.operation.toLowerCase()} ${o.machineCode ?? '–'}`).join(', ')}` : ''}`;
             } else if (!g2) warnings.push(`${card.cardNo}: rip 10 mm – ${gas.length ? `gas cutting ${gas.map((m) => m.code).join(', ')} is not a ${ops[0].operation.toLowerCase()} machine in the master` : 'no gas cutting machine in the master'}; the cut stays on ${ops[0].machineCode ?? '– (choose)'} – rip noted on the card line`);
           }
-          rows.push({ Plan: plan.planNo, Card: card.cardNo, Status: approved ? 'stock assigned' : 'PROVISIONAL – not released', 'Store row': `#${row.id}`, Bar: `${row.section} × ${row.lengthMm}`, Bars: patterns.length, Pieces: avail.map((d) => `${d.markNo} ${alloc.get(d.key)} × ${d.lengthMm}`).join(', '), 'Rip / trim': pr.lines.filter((l) => l.rip).map((l) => `${l.markNo} ${pr.row.widthMm} → ${l.widthMm}`).join(', ') || 'none', Machines: mText, Request: `#${it.req.id}` });
+          rows.push({ Plan: plan.planNo, Card: card.cardNo, Status: approved ? 'stock assigned' : 'PROVISIONAL – not released', 'Store row': `#${row.id}`, Bar: `${row.section} × ${row.lengthMm}`, Bars: patterns.length, Pieces: avail.map((d) => `${d.markNo} ${alloc.get(d.key)} × ${d.lengthMm}`).join(', '), 'Rip / trim': pr.lines.filter((l) => l.rip).map((l) => `${l.markNo} ${pr.row.widthMm} → ${l.widthMm}`).join(', ') || 'none', Machines: mText, Request: `#${it.req.id}`, 'First-off sample': pr.lines.map((l) => firstOff.get(l.markNo)).filter(Boolean).join(' · ') || 'full pcs on the card', ...(existing ? { Replaces: existing.cardNos.join(', ') } : {}) });
         }
         if (!cctx.cardIds.length) await tx.dailyPlan.delete({ where: { id: plan.id } });
         warnings.push(...cctx.warnings);
