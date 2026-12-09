@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { markMatch, nestOnBars, pickRows, serveSurplus, splitHeld, surplusBars, type HeldRow } from '../src/lib/rm/surplusTransfer';
+import { barOwner, markMatch, nestOnBars, ownedBars, pickShare, pickRows, shareMixed, shareSeparate, serveSurplus, splitHeld, surplusBars, type HeldRow } from '../src/lib/rm/surplusTransfer';
 import type { OpenLine } from '../src/lib/planning/dailyPlan';
 
 const S = { kerfMm: 3, endAllowanceMm: 10 };
@@ -38,6 +38,26 @@ test('assembly prefix "<digits>-" (KESCo 1-FH-1, 3-FH-1) matches; FCH / longer n
   assert.equal(markMatch('FH-1', '1-FH-1'), false);
   const marks = ['1-FH-1', '1-FLP-1', '1-FLP-2', '1-FTB-1', '3-FH-1', '3-FLP-1', '3-FLP-2', '3-FTB-1', '1-FCH-1', '3-FCH-2'];
   assert.deepEqual(marks.filter((s) => ['FH-1', 'FLP-1', 'FLP-2', 'FTB-1'].some((w) => markMatch(s, w))), marks.slice(0, 8));
+});
+
+test('mixed sharing: small pieces of another order fill the left-over of long cuts; owner = most steel', () => {
+  // KESCo FTB-1 1000 × 10 (5 per bar, left-over 5990 − 5012 = 978), Badarpur A1-KIT 50 × 17.
+  const k = { ...line(26, 'FTB-1', 1000, 10), priority: 2 };
+  const b = { ...line(30, 'A1-KIT', 50, 17), priority: 2 };
+  const mixed = shareMixed([{ lengthMm: 6000, bars: 5 }], [k, b], S);
+  assert.equal(mixed.unplaced.length, 0);
+  assert.equal(mixed.barsUsed, 2);
+  assert.ok(mixed.bars.every((x) => x.ownerOrderId === 26));
+  assert.ok(mixed.bars.some((x) => x.cuts.some((c) => c.orderId === 30)), 'A1-KIT on a KESCo bar (shared)');
+  const sep = shareSeparate(ownedBars(mixed), [k, b], S);
+  assert.equal(sep.unplaced.reduce((a, u) => a + u.pcs, 0), 17, 'own bars only: Badarpur has no bar');
+  assert.equal(pickShare(mixed, sep), 'MIXED');
+});
+
+test('bar owner: most mm, tie -> higher priority', () => {
+  const rank = new Map([[1, 0], [2, 1]]);
+  assert.equal(barOwner([{ orderId: 1, lengthMm: 100 }, { orderId: 2, lengthMm: 300 }], rank), 2);
+  assert.equal(barOwner([{ orderId: 2, lengthMm: 200 }, { orderId: 1, lengthMm: 200 }], rank), 1);
 });
 
 test('surplus never negative', () => {
