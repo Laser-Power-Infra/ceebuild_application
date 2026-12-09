@@ -112,7 +112,9 @@ export async function deleteMove(id: number, user: AuthUser) {
 }
 
 export async function recentMoves(kind?: string) {
-  const rows = await prisma.storeMove.findMany({ where: { deletedAt: null, ...(kind ? { kind } : {}) }, orderBy: [{ moveDate: 'desc' }, { id: 'desc' }], take: 100, include: { item: { select: { name: true, uom: true } } } });
+  // The 100 last ENTERED (a back-dated / imported entry still shows right after saving), listed newest date first.
+  const rows = await prisma.storeMove.findMany({ where: { deletedAt: null, ...(kind ? { kind } : {}) }, orderBy: { id: 'desc' }, take: 100, include: { item: { select: { name: true, uom: true } } } });
+  rows.sort((a, b) => b.moveDate.getTime() - a.moveDate.getTime() || b.id - a.id);
   return rows.map((r) => ({ ...r, qty: Number(r.qty), rate: num(r.rate), date: ymd(r.moveDate) }));
 }
 

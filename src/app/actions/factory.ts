@@ -21,7 +21,7 @@ const admin = { roles: rolesWith('settings.edit') };
 
 // ---- settings
 export async function factorySettingsAction() {
-  return read(() => getFactorySettings());
+  return read(() => getFactorySettings(true));
 }
 export async function updateFactorySettingsAction(input: unknown) {
   return write((u) => updateFactorySettings(input, u), admin);

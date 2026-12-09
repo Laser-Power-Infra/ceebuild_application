@@ -1,12 +1,13 @@
 'use client';
 
 import { isAdminRole } from '@/lib/auth/session';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
+import { errOf, okOr, useLoadEffect } from '@/lib/ui/initial';
 import { Plus, Printer } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { FormError, Modal, fieldCls, labelCls } from '@/components/Modal';
 import { can } from '@/lib/auth/permissions';
-import { instrumentTypesAction, labInstrumentsAction, saveLabInstrumentAction, saveLabInstrumentsBulkAction } from '@/app/actions/factory';
+import { type instrumentNeedsAction, instrumentTypesAction, labInstrumentsAction, saveLabInstrumentAction, saveLabInstrumentsBulkAction } from '@/app/actions/factory';
 import { instrumentTags } from '@/lib/factory/instruments';
 import type { LabInstrumentView } from '../server/lab';
 import { InstrumentNeedsCard } from './InstrumentNeedsCard';
@@ -57,11 +58,21 @@ const CERT: Record<string, [string, string]> = {
  * serial, type-specific specs, certificate values checked against the specs, due trigger with lead time, and
  * Puja's approval for a new instrument.
  */
-export function LabInstrumentsPage({ role, initialTile = null, backHref = null }: { role: string; initialTile?: string | null; backHref?: string | null }) {
+export function LabInstrumentsPage({
+  role,
+  initialTile = null,
+  backHref = null,
+  initial,
+}: {
+  role: string;
+  initialTile?: string | null;
+  backHref?: string | null;
+  initial?: { rows: Awaited<ReturnType<typeof labInstrumentsAction>>; types: Awaited<ReturnType<typeof instrumentTypesAction>>; needs: Awaited<ReturnType<typeof instrumentNeedsAction>> };
+}) {
   const canEdit = can(role, 'qa.edit');
-  const [rows, setRows] = useState<LabInstrumentView[]>([]);
-  const [types, setTypes] = useState<Types>([]);
-  const [error, setError] = useState('');
+  const [rows, setRows] = useState<LabInstrumentView[]>(okOr(initial?.rows, []));
+  const [types, setTypes] = useState<Types>(okOr(initial?.types, []));
+  const [error, setError] = useState(errOf(initial?.rows));
   const [edit, setEdit] = useState<Form | null>(null);
   const [cert, setCert] = useState<{ key: string; name: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -76,9 +87,7 @@ export function LabInstrumentsPage({ role, initialTile = null, backHref = null }
     setRows(r.data);
     if (t.success) setTypes(t.data);
   }, []);
-  useEffect(() => {
-    void load();
-  }, [load]);
+  useLoadEffect(load, initial);
 
   const open = (r?: LabInstrumentView) => {
     setError('');
@@ -203,7 +212,7 @@ export function LabInstrumentsPage({ role, initialTile = null, backHref = null }
       {note && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">{note}</p>}
       <FormError error={error && !edit ? error : ''} />
       {/* Fix 22: required instruments from the QA check lines + post-galvanising tests, marked by Satya. */}
-      <InstrumentNeedsCard canEdit={canEdit} isAdmin={isAdminRole(role)} instruments={rows} onChanged={() => void load()} />
+      <InstrumentNeedsCard initial={initial?.needs} canEdit={canEdit} isAdmin={isAdminRole(role)} instruments={rows} onChanged={() => void load()} />
       <TemplateTable
         exportName="lab-instruments"
         searchPlaceholder="Search Sl. No., instrument, make, serial"

@@ -66,32 +66,30 @@ export async function saveDimensionCheck(raw: unknown, user: AuthUser) {
   const result = checkResult(samples, plan.sampleSize);
   const orderId = optInt(i.orderId, 'Order');
   const machineId = optInt(i.machineId, 'Machine');
-  return prisma.$transaction(async (tx) => {
-    const c = await tx.dimensionCheck.create({
-      data: {
-        checkDate: day(checkDate),
-        orderId: orderId || null,
-        machineId: machineId || null,
-        stage,
-        markNo: str(i.markNo, 60),
-        partCode: str(i.partCode, 60),
-        section: str(i.section, 60),
-        pcsProcessed,
-        sampleSize: plan.sampleSize,
-        sampleBasis: plan.basis,
-        codeLetter: plan.codeLetter,
-        qapSampleQty,
-        qapPerPcs,
-        instrumentNo,
-        result,
-        remarks: str(i.remarks, 500),
-        createdByName: user.name,
-        samples: { create: samples.map((s) => ({ ...s, readings: s.readings.map((r) => ({ ...r, ok: null })) as unknown as Prisma.InputJsonValue })) },
-      },
-    });
-    await logEdit(tx, user, 'dimension_checks', c.id, 'CREATED', null, { stage, pcsProcessed, sampleSize: plan.sampleSize, basis: plan.basis, result, samples: samples.length });
-    return { id: c.id, result, sampleSize: plan.sampleSize };
+  const c = await prisma.dimensionCheck.create({
+    data: {
+      checkDate: day(checkDate),
+      orderId: orderId || null,
+      machineId: machineId || null,
+      stage,
+      markNo: str(i.markNo, 60),
+      partCode: str(i.partCode, 60),
+      section: str(i.section, 60),
+      pcsProcessed,
+      sampleSize: plan.sampleSize,
+      sampleBasis: plan.basis,
+      codeLetter: plan.codeLetter,
+      qapSampleQty,
+      qapPerPcs,
+      instrumentNo,
+      result,
+      remarks: str(i.remarks, 500),
+      createdByName: user.name,
+      samples: { create: samples.map((s) => ({ ...s, readings: s.readings.map((r) => ({ ...r, ok: null })) as unknown as Prisma.InputJsonValue })) },
+    },
   });
+  await logEdit(prisma, user, 'dimension_checks', c.id, 'CREATED', null, { stage, pcsProcessed, sampleSize: plan.sampleSize, basis: plan.basis, result, samples: samples.length });
+  return { id: c.id, result, sampleSize: plan.sampleSize };
 }
 
 export async function listDimensionChecks(filter: { from?: string; to?: string; orderId?: number } = {}) {
@@ -137,13 +135,11 @@ export async function listDimensionChecks(filter: { from?: string; to?: string; 
 export async function deleteDimensionCheck(id: number, reasonRaw: unknown, user: AuthUser) {
   const reason = str(reasonRaw, 300);
   if (!reason) throw new UserError('Give the reason.');
-  return prisma.$transaction(async (tx) => {
-    const c = await tx.dimensionCheck.findUnique({ where: { id } });
-    if (!c || c.deletedAt) throw new UserError('Check not found.');
-    await tx.dimensionCheck.update({ where: { id }, data: { deletedAt: new Date() } });
-    await logEdit(tx, user, 'dimension_checks', id, 'DELETED', { result: c.result }, reason);
-    return { id };
-  });
+  const c = await prisma.dimensionCheck.findUnique({ where: { id } });
+  if (!c || c.deletedAt) throw new UserError('Check not found.');
+  await prisma.dimensionCheck.update({ where: { id }, data: { deletedAt: new Date() } });
+  await logEdit(prisma, user, 'dimension_checks', id, 'DELETED', { result: c.result }, reason);
+  return { id };
 }
 
 /** Options for the form: live orders and active machines. */

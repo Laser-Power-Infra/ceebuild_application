@@ -1,6 +1,10 @@
 import Link from 'next/link';
 import { currentRole, pageRequires } from '@/lib/useCanEdit';
 import { DailyPlanPage } from '@/modules/production/ui/DailyPlanPage';
+import { cardJobContextAction, entryMachinesAction, listExceptionsAction, listPlansAction, lotsAwaitingDecisionAction, planOptionsAction } from '@/app/actions/dailyPlan';
+import { masterPlanAction } from '@/app/actions/orderExec';
+import { shopMachinePlanAction } from '@/app/actions/production';
+import { nextWorkingDay } from '@/lib/planning/receiptPlan';
 import { ShopPlanPage } from '@/modules/production/ui/ShopPlanPage';
 import { MasterPlanPage } from '@/modules/orderExec/ui/Pages';
 import { machineDayPlan } from '@/modules/production/server/machineDays';
@@ -26,10 +30,12 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
   const tab = productionPlanTab(sp.tab);
   const role = await currentRole();
   let body: React.ReactNode;
-  if (tab === 'master') body = <MasterPlanPage role={role} />;
+  // The first data of every tab is read here on the server (the same read actions the screens reload with).
+  if (tab === 'master') body = <MasterPlanPage role={role} initial={await masterPlanAction()} />;
   else if (tab === 'next5') {
     let data: Awaited<ReturnType<typeof machineDayPlan>> | null = null;
     let error = '';
+    const shop = shopMachinePlanAction(); // never rejects (read() returns the error)
     try {
       data = await machineDayPlan();
     } catch (e) {
@@ -39,7 +45,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
     body = (
       <>
         <MachineDaysPage data={data} error={error} />
-        <ShopPlanPage />
+        <ShopPlanPage initial={await shop} />
       </>
     );
   } else if (tab === 'bom')
@@ -50,14 +56,18 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
       </>
     );
   else if (tab === 'rm') body = <LotsPage role={role} />;
-  else
+  else {
+    // Plans are made for the next working day (same date the screen opens on).
+    const date = nextWorkingDay(new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10));
+    const [opts, plans, machines, flags, lotFlags, jobCtx] = await Promise.all([planOptionsAction(), listPlansAction(date), entryMachinesAction(), listExceptionsAction(false), lotsAwaitingDecisionAction(), cardJobContextAction()]);
     // Backlog 3.3: machine-type tiles, section -> machine mapping and "Release selected cards" above the release-cards screen.
     body = (
       <>
         <MachineTypeBoard role={role} type={boardType(sp.type)} f={boardFilter(sp.f)} ok={sp.ok} err={sp.err} />
-        <DailyPlanPage role={role} />
+        <DailyPlanPage role={role} initial={{ date, opts, plans, machines, flags, lotFlags, jobCtx }} />
       </>
     );
+  }
   return (
     <div className="space-y-3 p-3 sm:p-4">
       <div>

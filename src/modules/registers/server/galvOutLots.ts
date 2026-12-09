@@ -146,7 +146,7 @@ export async function saveGalvOutLot(input: Record<string, unknown>, lines: Pick
   const remarks = `Kanta slips – challan from Tally (lot ${challanNo})${net?.slipNos.length ? `; slip ${net.slipNos.join(', ')}` : ''}${input.remarks ? `; ${String(input.remarks).slice(0, 300)}` : ''}`;
   try {
     for (const [i, orderId] of orderIds.entries()) {
-      const r = await addRegisterEntry('galv', orderId, { direction: 'OUT', challanNo, date, vendorId: vendor.id, blackWtKg: split[i], remarks, lines: byOrder.get(orderId)!.map((l) => ({ markNo: l.markNo, pieces: l.pieces })) }, user);
+      const r = await addRegisterEntry('galv', orderId, { direction: 'OUT', challanNo, date, vendorId: vendor.id, blackWtKg: split[i], remarks, lines: byOrder.get(orderId)!.map((l) => ({ markNo: l.markNo, pieces: l.pieces })) }, user, i > 0); // later orders of the lot: checked against their own order only
       challanIds.push(r.id);
     }
   } catch (e) {

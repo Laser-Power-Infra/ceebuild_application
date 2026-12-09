@@ -392,6 +392,13 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                         ))}
                       </select>
                     </label>
+                    {/* A card operation without a machine cannot be booked: pick the machine that did it. */}
+                    <label className="text-sm">{tr(lang, 'Machine (only when the card has none)', 'मशीन (कार्ड में न हो तो)')}
+                      <select name="machinePick" defaultValue="" className={`${field} w-full`}>
+                        <option value="">{tr(lang, 'Machine on the card', 'कार्ड की मशीन')}</option>
+                        {sCards.machines.map((m) => <option key={m.id} value={m.id}>{m.code}</option>)}
+                      </select>
+                    </label>
                     <label className="text-sm">{tr(lang, 'Pieces done', 'पीस हुए')}
                       <input name="qty" type="number" min={1} required className={`${field} w-full`} />
                     </label>
@@ -494,7 +501,14 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                   <form key="f" action={saveStageEntryForm} className="flex gap-1">
                     <input type="hidden" name="_back" value={`/receive?home=production&stage=${stage.key}`} />
                     <input type="hidden" name="cardLineId" value={l.cardLineId} />
-                    <input type="hidden" name="machineId" value={l.machineId ?? ''} />
+                    {l.machineId ? (
+                      <input type="hidden" name="machineId" value={l.machineId} />
+                    ) : (
+                      <select name="machineId" required defaultValue="" className={field}>
+                        <option value="" disabled>{tr(lang, 'Machine', 'मशीन')}</option>
+                        {sCards.machines.map((m) => <option key={m.id} value={m.id}>{m.code}</option>)}
+                      </select>
+                    )}
                     <input type="hidden" name="operation" value={l.operation} />
                     <input name="qty" type="number" min={1} max={l.ready} required placeholder={tr(lang, 'pcs', 'पीस')} className={`${field} w-20`} />
                     <input name="sampleLengthMm" type="number" min={1} step="1" required placeholder={tr(lang, `Sample length mm (std ${l.cutLengthMm})`, `सैंपल लंबाई (${l.cutLengthMm})`)} className={`${field} w-40`} />

@@ -406,7 +406,7 @@ export async function createStageCard(input: Record<string, unknown>, user: Auth
     const byOrder = new Map<number, { markNo: string; pieces: number }[]>();
     for (const c of chosen) byOrder.set(c.item!.orderId, [...(byOrder.get(c.item!.orderId) ?? []), { markNo: c.item!.markNo, pieces: c.pcs }]);
     for (const [oid, lines] of byOrder) {
-      const r = await addRegisterEntry('galv', oid, { direction: 'OUT', challanNo, date, vendorId: contractorPartyId, lines, blackWtKg: r3(chosen.filter((c) => c.item!.orderId === oid).reduce((a, c) => a + c.pcs * (c.item!.unitWtKg ?? 0), 0)) || null, remarks: `Plan a stage – galvanising (${user.name})` }, user);
+      const r = await addRegisterEntry('galv', oid, { direction: 'OUT', challanNo, date, vendorId: contractorPartyId, lines, blackWtKg: r3(chosen.filter((c) => c.item!.orderId === oid).reduce((a, c) => a + c.pcs * (c.item!.unitWtKg ?? 0), 0)) || null, remarks: `Plan a stage – galvanising (${user.name})` }, user, challans.length > 0);
       challans.push(r.id);
     }
   }

@@ -63,63 +63,54 @@ export async function proposeCapacityBand(raw: unknown, user: AuthUser) {
   if (reason.length < 5) throw new UserError('Give the reason / basis (5+ characters), e.g. measured output.');
   const replacesId = i.replacesId ? Number(i.replacesId) : null;
 
-  const created = await prisma.$transaction(async (tx) => {
-    const m = await tx.machine.findUnique({ where: { id: machineId }, select: { code: true } });
-    if (!m) throw new UserError('Machine not found.');
-    let previous: string | null = null;
-    if (replacesId) {
-      const old = await tx.machineCapacityBand.findUnique({ where: { id: replacesId } });
-      if (!old || old.machineId !== machineId || old.status !== 'ACTIVE') throw new UserError('The band to change is not an active band of this machine.');
-      previous = `${numOf(old.capacityQty)} ${old.capacityUnit}`;
-    }
-    const band = await tx.machineCapacityBand.create({
-      data: { machineId, sectionFamily, sizeFromMm, sizeToMm, thicknessMaxMm, capacityQty, capacityUnit, replacesId, remarks: reason, proposedByName: user.name },
-    });
-    const payload = { bandId: band.id, machine: m.code, band: label(band), capacity: `${capacityQty} ${capacityUnit}`, previous };
-    const req = await tx.approvalRequest.create({
-      data: { type: 'MACHINE_CAPACITY', refTable: 'machine_capacity_bands', refId: band.id, summary: requestSummary('MACHINE_CAPACITY', payload), payload: payload as Prisma.InputJsonValue, reason, requestedById: user.id, requestedByName: user.name },
-    });
-    await tx.machineCapacityBand.update({ where: { id: band.id }, data: { approvalRequestId: req.id } });
-    await logEdit(tx, user, 'machine_capacity_bands', band.id, 'PROPOSED', null, payload);
-    await tx.editLog.create({ data: { tableName: 'approval_requests', recordId: req.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ type: 'MACHINE_CAPACITY', ...payload }), ...auditUser(user) } });
-    return { bandId: band.id, requestId: req.id };
+  const m = await prisma.machine.findUnique({ where: { id: machineId }, select: { code: true } });
+  if (!m) throw new UserError('Machine not found.');
+  let previous: string | null = null;
+  if (replacesId) {
+    const old = await prisma.machineCapacityBand.findUnique({ where: { id: replacesId } });
+    if (!old || old.machineId !== machineId || old.status !== 'ACTIVE') throw new UserError('The band to change is not an active band of this machine.');
+    previous = `${numOf(old.capacityQty)} ${old.capacityUnit}`;
+  }
+  const band = await prisma.machineCapacityBand.create({
+    data: { machineId, sectionFamily, sizeFromMm, sizeToMm, thicknessMaxMm, capacityQty, capacityUnit, replacesId, remarks: reason, proposedByName: user.name },
   });
-  return created;
+  const payload = { bandId: band.id, machine: m.code, band: label(band), capacity: `${capacityQty} ${capacityUnit}`, previous };
+  const req = await prisma.approvalRequest.create({
+    data: { type: 'MACHINE_CAPACITY', refTable: 'machine_capacity_bands', refId: band.id, summary: requestSummary('MACHINE_CAPACITY', payload), payload: payload as Prisma.InputJsonValue, reason, requestedById: user.id, requestedByName: user.name },
+  });
+  await prisma.machineCapacityBand.update({ where: { id: band.id }, data: { approvalRequestId: req.id } });
+  await logEdit(prisma, user, 'machine_capacity_bands', band.id, 'PROPOSED', null, payload);
+  await prisma.editLog.create({ data: { tableName: 'approval_requests', recordId: req.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ type: 'MACHINE_CAPACITY', ...payload }), ...auditUser(user) } });
+  return { bandId: band.id, requestId: req.id };
 }
 
 /** Applied by the approval request (Admin approve): band ACTIVE, replaced band SUPERSEDED. */
 export async function applyCapacityBand(bandId: number, admin: AuthUser): Promise<string> {
-  return prisma.$transaction(async (tx) => {
-    const b = await tx.machineCapacityBand.findUnique({ where: { id: bandId } });
-    if (!b || b.deletedAt) throw new UserError('Proposed band not found.');
-    if (b.status !== 'PROPOSED') throw new UserError(`Band is ${b.status.toLowerCase()}, not proposed.`);
-    if (b.replacesId) {
-      await tx.machineCapacityBand.updateMany({ where: { id: b.replacesId, status: 'ACTIVE' }, data: { status: 'SUPERSEDED' } });
-      await logEdit(tx, admin, 'machine_capacity_bands', b.replacesId, 'status', 'ACTIVE', `SUPERSEDED by #${b.id}`);
-    }
-    await tx.machineCapacityBand.update({ where: { id: b.id }, data: { status: 'ACTIVE', approvedByName: admin.name, approvedAt: new Date() } });
-    await logEdit(tx, admin, 'machine_capacity_bands', b.id, 'status', 'PROPOSED', 'ACTIVE');
-    return `Capacity band active: ${label(b)} = ${numOf(b.capacityQty)} ${b.capacityUnit}.`;
-  });
+  const b = await prisma.machineCapacityBand.findUnique({ where: { id: bandId } });
+  if (!b || b.deletedAt) throw new UserError('Proposed band not found.');
+  if (b.status !== 'PROPOSED') throw new UserError(`Band is ${b.status.toLowerCase()}, not proposed.`);
+  if (b.replacesId) {
+    await prisma.machineCapacityBand.updateMany({ where: { id: b.replacesId, status: 'ACTIVE' }, data: { status: 'SUPERSEDED' } });
+    await logEdit(prisma, admin, 'machine_capacity_bands', b.replacesId, 'status', 'ACTIVE', `SUPERSEDED by #${b.id}`);
+  }
+  await prisma.machineCapacityBand.update({ where: { id: b.id }, data: { status: 'ACTIVE', approvedByName: admin.name, approvedAt: new Date() } });
+  await logEdit(prisma, admin, 'machine_capacity_bands', b.id, 'status', 'PROPOSED', 'ACTIVE');
+  return `Capacity band active: ${label(b)} = ${numOf(b.capacityQty)} ${b.capacityUnit}.`;
 }
 
 /** Approval request rejected / withdrawn: band REJECTED. */
 export async function rejectCapacityBand(bandId: number, user: AuthUser) {
-  await prisma.$transaction(async (tx) => {
-    const b = await tx.machineCapacityBand.findUnique({ where: { id: bandId } });
-    if (!b || b.status !== 'PROPOSED') return;
-    await tx.machineCapacityBand.update({ where: { id: bandId }, data: { status: 'REJECTED' } });
-    await logEdit(tx, user, 'machine_capacity_bands', bandId, 'status', 'PROPOSED', 'REJECTED');
-  });
+  const b = await prisma.machineCapacityBand.findUnique({ where: { id: bandId } });
+  if (!b || b.status !== 'PROPOSED') return;
+  await prisma.machineCapacityBand.update({ where: { id: bandId }, data: { status: 'REJECTED' } });
+  await logEdit(prisma, user, 'machine_capacity_bands', bandId, 'status', 'PROPOSED', 'REJECTED');
 }
 
 /** Soft delete of an active band (Admin): kept with deleted_at. */
 export async function deleteCapacityBand(id: number, user: AuthUser) {
-  return prisma.$transaction(async (tx) => {
-    const b = await tx.machineCapacityBand.findUnique({ where: { id } });
-    if (!b || b.deletedAt) throw new UserError('Band not found.');
-    await tx.machineCapacityBand.update({ where: { id }, data: { deletedAt: new Date() } });
-    await logEdit(tx, user, 'machine_capacity_bands', id, 'DELETED', { status: b.status, band: label(b) }, null);
-    return { id };
-  });
+  const b = await prisma.machineCapacityBand.findUnique({ where: { id } });
+  if (!b || b.deletedAt) throw new UserError('Band not found.');
+  await prisma.machineCapacityBand.update({ where: { id }, data: { deletedAt: new Date() } });
+  await logEdit(prisma, user, 'machine_capacity_bands', id, 'DELETED', { status: b.status, band: label(b) }, null);
+  return { id };
 }

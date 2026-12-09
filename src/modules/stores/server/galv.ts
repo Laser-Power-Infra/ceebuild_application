@@ -119,8 +119,9 @@ export async function saveChallanExt(id: number, input: Record<string, unknown>,
     let zincIssueId = before?.zincIssueId ?? null;
     if (c.direction === 'OUT' && zincSent !== null) {
       if (!c.vendorId) throw new UserError('Pick the galvaniser (vendor master) on the challan before booking zinc sent.');
-      if (zincIssueId) await tx.zincIssue.update({ where: { id: zincIssueId }, data: { kg: zincSent, issueDate: c.challanDate } });
-      else zincIssueId = (await tx.zincIssue.create({ data: { issueDate: c.challanDate, partyId: c.vendorId, kg: zincSent, outChallanId: id, lotRef: c.challanNo, docNo: c.challanNo, remarks: 'Sent with material on the same challan', createdByName: user.name } })).id;
+      // The linked zinc issue may have been deleted on the lots page since: then a new one is booked.
+      const updated = zincIssueId ? (await tx.zincIssue.updateMany({ where: { id: zincIssueId }, data: { kg: zincSent, issueDate: c.challanDate } })).count : 0;
+      if (!updated) zincIssueId = (await tx.zincIssue.create({ data: { issueDate: c.challanDate, partyId: c.vendorId, kg: zincSent, outChallanId: id, lotRef: c.challanNo, docNo: c.challanNo, remarks: 'Sent with material on the same challan', createdByName: user.name } })).id;
     }
     const data = {
       zincSentKg: zincSent,

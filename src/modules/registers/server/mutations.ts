@@ -75,7 +75,7 @@ async function refuseDup(tx: Tx, q: Prisma.Sql, what: string) {
 }
 const N = (col: string) => Prisma.raw(normSql(col));
 
-async function addGalv(tx: Tx, orderId: number, i: Input, user: AuthUser) {
+async function addGalv(tx: Tx, orderId: number, i: Input, user: AuthUser, batch = false) {
   const direction = i.direction === 'IN' ? 'IN' : i.direction === 'OUT' ? 'OUT' : null;
   if (!direction) throw new UserError('Choose Out or In.');
   const lines = (Array.isArray(i.lines) ? i.lines : [])
@@ -105,7 +105,9 @@ async function addGalv(tx: Tx, orderId: number, i: Input, user: AuthUser) {
   // the lot takes the contract zinc % when the contract has one.
   const challanDate = reqDate(i.date, 'Date');
   const contract = direction === 'OUT' ? await assertGalvaniserAllowed(vendor.id, user.role, challanDate.toISOString().slice(0, 10), tx) : null;
-  await refuseDup(tx, sql`SELECT id FROM galv_challans WHERE ${N('challan_no')} = ${normNo(String(i.challanNo ?? ''))} AND direction = ${direction} AND (order_id = ${orderId} OR vendor_id = ${vendor.id})`, `Galvanising ${direction} challan ${String(i.challanNo ?? '')}`);
+  // One challan over several orders is saved as one row per order: the later orders of that same save (batch) are
+  // checked against their own order only, else the first order's row would refuse them as a duplicate.
+  await refuseDup(tx, batch ? sql`SELECT id FROM galv_challans WHERE ${N('challan_no')} = ${normNo(String(i.challanNo ?? ''))} AND direction = ${direction} AND order_id = ${orderId}` : sql`SELECT id FROM galv_challans WHERE ${N('challan_no')} = ${normNo(String(i.challanNo ?? ''))} AND direction = ${direction} AND (order_id = ${orderId} OR vendor_id = ${vendor.id})`, `Galvanising ${direction} challan ${String(i.challanNo ?? '')}`);
   return tx.galvChallan.create({
     data: {
       orderId,
@@ -382,11 +384,12 @@ const TABLE: Record<RegisterKey, string> = {
 };
 
 /** Entry and its audit row are saved in one transaction: a failed log write saves nothing (no duplicate on retry). */
-export async function addRegisterEntry(key: RegisterKey, orderId: number, input: Input, user: AuthUser) {
+/** `galvBatch`: a later order of one galvanising challan saved for several orders (server callers only). */
+export async function addRegisterEntry(key: RegisterKey, orderId: number, input: Input, user: AuthUser, galvBatch = false) {
   const row = await prisma.$transaction(async (tx) => {
     await lockOrder(tx, orderId);
     const r =
-      key === 'galv' ? await addGalv(tx, orderId, input, user)
+      key === 'galv' ? await addGalv(tx, orderId, input, user, galvBatch)
       : key === 'inspection' ? await addInspection(tx, orderId, input, user)
       : key === 'di' ? await addDi(tx, orderId, input, user)
       : key === 'stage' ? await addStage(tx, orderId, input, user)

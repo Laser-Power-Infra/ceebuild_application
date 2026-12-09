@@ -6,7 +6,8 @@ import { NO_FILTERS, PlanFilterBar, PlanTabs, filterDrafts, filterRows, type Boa
 import { barsForOrder, nestPieces, planPrefill, scrapTone, type SmRow } from '@/lib/planning/stockMissing';
 import { MoreList } from '@/components/MoreList';
 import { FreeCutPanel, MapToOrderButton } from './MapToOrder';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   clearExceptionAction,
   closePlanAction,
@@ -34,6 +35,7 @@ import type { DayReport, EntryMachine, ExceptionRow, LotDecisionRow, PlanOptions
 import { LotDecisions, ReceiptPlanPanel } from './ReceiptPlan';
 import { lotsAwaitingDecisionAction } from '@/app/actions/dailyPlan';
 import { nextWorkingDay } from '@/lib/planning/receiptPlan';
+import { errOf, isFresh, okOr, useLoadEffect } from '@/lib/ui/initial';
 import { cardJobContextAction, setCardJobAction } from '@/app/actions/dailyPlan';
 import { CardJobBar, StageJob, type CardJobContext } from './CardJob';
 
@@ -51,7 +53,10 @@ const EMPTY: Line = { item: '', sectionKey: '', barLengthMm: '', qtyBars: '', re
 /** Only the saved fields go to the server (orderId only narrows the bar choice on screen). */
 const toSave = (ls: Line[]) => ls.filter((l) => l.sectionKey).map(({ item, sectionKey, barLengthMm, qtyBars, remarks }) => ({ item, sectionKey, barLengthMm, qtyBars, remarks }));
 
-export function DailyPlanPage({ role }: { role: string }) {
+/** First data of the screen, read by the server page for `date` (the plan date the screen opens on). */
+export type DailyPlanInitial = { date: string; opts: Awaited<ReturnType<typeof planOptionsAction>>; plans: Awaited<ReturnType<typeof listPlansAction>>; machines: Awaited<ReturnType<typeof entryMachinesAction>>; flags: Awaited<ReturnType<typeof listExceptionsAction>>; lotFlags: Awaited<ReturnType<typeof lotsAwaitingDecisionAction>>; jobCtx: Awaited<ReturnType<typeof cardJobContextAction>> };
+
+export function DailyPlanPage({ role, initial }: { role: string; initial?: DailyPlanInitial }) {
   const admin = isAdminRole(role);
   const shop = can(role, 'production.edit');
   const [qrLine, setQrLine] = useState<number | null>(null);
@@ -66,19 +71,22 @@ export function DailyPlanPage({ role }: { role: string }) {
   };
   const [tab, setTab] = useState<'plan' | 'report' | 'flags'>('plan');
   // Puja 06-12-2026: plans are made for tomorrow (next working day, Sunday off).
-  const [date, setDate] = useState(() => nextWorkingDay(today()));
+  const [date, setDate] = useState(() => initial?.date ?? nextWorkingDay(today()));
   const [mode, setMode] = useState<'normal' | 'receipts'>('normal');
-  const [lotFlags, setLotFlags] = useState<LotDecisionRow[]>([]);
+  const [lotFlags, setLotFlags] = useState<LotDecisionRow[]>(okOr(initial?.lotFlags, []));
   const say = useCallback((tone: 'red' | 'green' | 'amber', text: string) => setMsg({ tone, text }), []);
-  const [opts, setOpts] = useState<PlanOptions | null>(null);
-  const [plans, setPlans] = useState<PlanView[]>([]);
-  const [machines, setMachines] = useState<EntryMachine[]>([]);
+  const [opts, setOpts] = useState<PlanOptions | null>(okOr(initial?.opts, null));
+  const [plans, setPlans] = useState<PlanView[]>(okOr(initial?.plans, []));
+  const [machines, setMachines] = useState<EntryMachine[]>(okOr(initial?.machines, []));
   const [lines, setLines] = useState<Line[]>([{ ...EMPTY }]);
   const [editing, setEditing] = useState<number | null>(null);
-  const [msg, setMsg] = useState<{ tone: 'red' | 'green' | 'amber'; text: string } | null>(null);
+  const [msg, setMsg] = useState<{ tone: 'red' | 'green' | 'amber'; text: string } | null>(() => {
+    const text = errOf(initial?.plans) || errOf(initial?.opts);
+    return text ? { tone: 'red', text } : null;
+  });
   const [busy, setBusy] = useState(false);
   const [report, setReport] = useState<DayReport | null>(null);
-  const [flags, setFlags] = useState<ExceptionRow[]>([]);
+  const [flags, setFlags] = useState<ExceptionRow[]>(okOr(initial?.flags, []));
   // Report range + order filter (default: the plan date only).
   const [rTo, setRTo] = useState('');
   const [rOrder, setROrder] = useState('');
@@ -105,7 +113,20 @@ export function DailyPlanPage({ role }: { role: string }) {
     void listExceptionsAction(false).then((r) => r.success && setFlags(r.data));
     void lotsAwaitingDecisionAction().then((r) => r.success && setLotFlags(r.data));
   }, [date]);
-  useEffect(load, [load]);
+  useLoadEffect(load, initial);
+  // The machine-type board above is drawn on the server; its forms (release selected cards, section → machine) redirect
+  // back here with fresh `initial` data: take it when it is for the date on screen (the first render already used it).
+  const firstInitial = useRef(initial);
+  useEffect(() => {
+    if (!initial || initial === firstInitial.current || initial.date !== date) return;
+    if (initial.opts.success) setOpts(initial.opts.data);
+    if (initial.plans.success) setPlans(initial.plans.data);
+    if (initial.machines.success) setMachines(initial.machines.data);
+    if (initial.flags.success) setFlags(initial.flags.data);
+    if (initial.lotFlags.success) setLotFlags(initial.lotFlags.data);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initial]);
+  const router = useRouter();
   useEffect(() => {
     if (tab === 'report') void dayReportAction({ from: date, to: rTo || date, orderId: rOrder || null }).then((r) => (r.success ? setReport(r.data) : setMsg({ tone: 'red', text: r.error })));
   }, [tab, date, rTo, rOrder]);
@@ -128,12 +149,16 @@ export function DailyPlanPage({ role }: { role: string }) {
     if (!r.success) return setMsg({ tone: 'red', text: r.error }), null;
     setMsg({ tone: 'green', text: ok(r.data) });
     load();
+    router.refresh(); // the server-drawn machine-type board above shows the new card / plan state too
     return r.data;
   };
 
   // Job allocation per card stage (Puja 07-12-2026): who may allocate + contractor list, loaded once.
-  const [jobCtx, setJobCtx] = useState<CardJobContext | null>(null);
-  useEffect(() => void cardJobContextAction().then((r) => r.success && setJobCtx(r.data)), []);
+  const [jobCtx, setJobCtx] = useState<CardJobContext | null>(okOr(initial?.jobCtx, null));
+  useEffect(() => {
+    if (!isFresh(initial)) void cardJobContextAction().then((r) => r.success && setJobCtx(r.data));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const setJob = (cardId: number, opId: number | null, to: string, contractorPartyId: number | null, what: string) =>
     void run(setCardJobAction({ cardId, opId, to, contractorPartyId }), (x) => (x.changed ? `${what}: job to ${x.label}${opId ? '' : ` (${x.changed} of ${x.stages} stage(s) changed)`}.` : `${what}: already ${x.label}.`));
 
@@ -185,7 +210,7 @@ export function DailyPlanPage({ role }: { role: string }) {
           <button className={`${btn} ${mode === 'receipts' ? 'bg-slate-700 text-white' : 'bg-slate-100'}`} onClick={() => setMode('receipts')}>Plan from received material</button>
         </div>
       )}
-      {tab === 'plan' && mode === 'receipts' && <ReceiptPlanPanel admin={admin} msg={say} onCards={(d) => (setDate(d), setMode('normal'))} />}
+      {tab === 'plan' && mode === 'receipts' && <ReceiptPlanPanel admin={admin} msg={say} onCards={(d) => (setDate(d), setMode('normal'), load(), router.refresh())} />}
 
       {tab === 'plan' && mode === 'normal' && (
         <>

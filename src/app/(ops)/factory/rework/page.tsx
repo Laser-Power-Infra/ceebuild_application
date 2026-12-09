@@ -27,9 +27,10 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
   const sp = await searchParams;
   const role = await currentRole();
   const edit = can(role, 'production.edit');
-  // User 04-12-2026: no account figures on factory screens, whoever opens them (money stays on the office / accounts pages).
-  const money = false as boolean;
-  const office = isAdminRole(role) || hasAnyRole(role, ['User']);
+  // User 04-12-2026: no account figures on factory screens. Rework cost (09-12-2026): Admin / Management / Office see
+  // the cost column and book the cost to the order here; Factory logins still see no money.
+  const office = isAdminRole(role) || hasAnyRole(role, ['User', 'Execution']);
+  const money = office && can(role, 'money.view');
   const admin = isAdminRole(role);
   const tab = (REWORK_KINDS as readonly string[]).includes(sp.tab ?? '') ? (sp.tab as ReworkKind) : 'REASSIGN_MODIFY';
   const back = `/factory/rework?tab=${tab}`;
@@ -218,7 +219,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
                       <button className={btn}>Approve reassignment</button>
                     </form>
                   )}
-                  {office && (
+                  {(isAdminRole(role) || hasAnyRole(role, ['User'])) && (
                     <form action={deleteReworkItemForm}>
                       <Back to={back} />
                       <input type="hidden" name="itemId" value={i.id} />

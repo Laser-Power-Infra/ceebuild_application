@@ -37,9 +37,9 @@ export async function storesIndents(filter: { open?: boolean } = {}): Promise<St
   const rows = await prisma.storesIndent.findMany({ where: { deletedAt: null, ...(filter.open ? { status: { in: OPEN_INDENT } } : {}) }, orderBy: { id: 'desc' }, take: 300 });
   const items = await prisma.storeItem.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.itemId))] } }, select: { id: true, name: true, uom: true, lastRate: true } });
   const im = new Map(items.map((i) => [i.id, i]));
-  // Received = PURCHASE inward of the item since the indent was raised (open indents only; closed keep their figure).
+  // Received = PURCHASE / fasteners inward of the item since the indent was raised (open indents only; closed keep their figure).
   const open = rows.filter((r) => OPEN_INDENT.includes(r.status as never));
-  const moves = open.length ? await prisma.storeMove.findMany({ where: { deletedAt: null, direction: 'IN', kind: 'PURCHASE', itemId: { in: open.map((r) => r.itemId) } }, select: { itemId: true, qty: true, createdAt: true } }) : [];
+  const moves = open.length ? await prisma.storeMove.findMany({ where: { deletedAt: null, direction: 'IN', kind: { in: ['PURCHASE', 'FASTENER_INWARD'] }, itemId: { in: open.map((r) => r.itemId) } }, select: { itemId: true, qty: true, createdAt: true } }) : [];
   const today = todayIst();
   return rows.map((r) => {
     const it = im.get(r.itemId);

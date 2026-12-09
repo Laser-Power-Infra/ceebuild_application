@@ -2108,7 +2108,7 @@ export interface CutWaitingRow { orderId: number; poNumber: string; markNo: stri
  */
 export async function cutWaiting(operations: string[]): Promise<CutWaitingRow[]> {
   if (!operations.length || operations.some((o) => CUT_STAGES.includes(o as never))) return [];
-  const [pe, onCards, routes, orders, machines] = await Promise.all([
+  const [pe, onCards, routes, orders, machines, unmapped] = await Promise.all([
     prisma.$queryRaw<{ orderId: number; mark: string; op: string; pcs: number; sectionKey: string | null; lengthMm: number | null }[]>(sql`SELECT order_id AS "orderId", upper(btrim(mark_no)) AS mark, operation AS op, sum(pieces)::int AS pcs, max(section_key) AS "sectionKey", max(length_mm) AS "lengthMm"
       FROM production_entries GROUP BY 1, 2, 3`),
     // Pieces cut on card lines (those reach the later stages through their own card).
@@ -2117,6 +2117,10 @@ export async function cutWaiting(operations: string[]): Promise<CutWaitingRow[]>
     prisma.planCardLine.findMany({ select: { orderId: true, markNo: true, processRoute: true } }),
     prisma.order.findMany({ where: { cancelStatus: null }, select: { id: true, poNumber: true } }),
     prisma.machine.findMany({ where: { active: true }, select: { operation: true } }),
+    // Entries saved here but not yet mapped to the BOM ("to be mapped") reach production_entries only when mapped:
+    // counted as done already, else the same pieces stay "waiting" and are entered twice.
+    prisma.$queryRaw<{ orderId: number; mark: string; op: string; pcs: number }[]>(sql`SELECT order_id AS "orderId", upper(btrim(manual_mark_no)) AS mark, operation AS op, sum(qty_made)::int AS pcs
+      FROM production_entry WHERE map_status = 'MANUAL' AND order_id IS NOT NULL AND manual_mark_no IS NOT NULL GROUP BY 1, 2, 3`),
   ]);
   // Stage groups in shop order (user 05-12-2026: pieces move on their own to the NEXT stage they need).
   const GROUPS: string[][] = [['CROPPING', 'SHEARING'], ['PUNCHING', 'DRILLING', 'NOTCHING'], ['BENDING'], ['WELDING'], ['NUMBERING']];
@@ -2144,6 +2148,11 @@ export async function cutWaiting(operations: string[]): Promise<CutWaitingRow[]>
       e.lengthMm = e.lengthMm ?? p.lengthMm;
     }
     by.set(k, e);
+  }
+  for (const u of unmapped) {
+    const e = by.get(`${u.orderId}|${u.mark}`);
+    const g = GROUPS.findIndex((x) => x.includes(u.op));
+    if (e && g > 0) e.done[g] += u.pcs;
   }
   const keys = [...new Set([...by.values()].map((v) => v.sectionKey).filter((x): x is string => !!x))];
   const sm = new Map((await prisma.sectionMaster.findMany({ where: { sectionKey: { in: keys } }, select: { sectionKey: true, label: true } })).map((x) => [x.sectionKey, x.label]));

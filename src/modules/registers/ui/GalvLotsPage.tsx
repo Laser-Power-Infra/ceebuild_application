@@ -1,7 +1,9 @@
 'use client';
 
 import { GalvEntryPane } from './GalvEntryPane';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { errOf, okOr, useLoadEffect } from '@/lib/ui/initial';
 import { fmtNum } from '@/components/ServerTable';
 import { FormError, fieldCls } from '@/components/Modal';
 import { Button } from '@/components/ui/button';
@@ -28,31 +30,35 @@ const S = FACTORY_SCREENS['FAC-01'];
 const STATUS_TONE: Record<LotStatus, 'amber' | 'blue' | 'green' | 'red'> = { AT_GALVANISER: 'amber', PART_RETURNED: 'blue', RETURNED: 'green', OVER_RETURNED: 'red' };
 const kg = (n: number | null | undefined) => (n === null || n === undefined ? '–' : fmtNum(n, 0));
 const pct = (n: number | null | undefined) => (n === null || n === undefined ? '–' : `${fmtNum(n, 2)} %`);
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10); // IST date
 
 /** Galvanising out / in (UI template FAC-01): lots (OUT challan = lot, IN trips linked), black due / zinc due per galvaniser, zinc issued. */
-export function GalvLotsPage({ role, lotNos = {} }: { role: string; /** challan id -> G-nn lot no. (tmpl_settings series) */ lotNos?: Record<number, string> }) {
+export function GalvLotsPage({ role, lotNos = {}, initial }: { role: string; /** challan id -> G-nn lot no. (tmpl_settings series) */ lotNos?: Record<number, string>; initial?: Awaited<ReturnType<typeof galvOverviewAction>> }) {
   const canEdit = can(role, 'galv.edit');
   const money = can(role, 'money.view');
   const isAdmin = isAdminRole(role);
-  const [data, setData] = useState<GalvOverview | null>(null);
-  const [error, setError] = useState('');
+  const [data, setData] = useState<GalvOverview | null>(okOr(initial, null));
+  const [error, setError] = useState(errOf(initial));
   const [openLot, setOpenLot] = useState<number | null>(null);
 
+  const router = useRouter();
   const load = useCallback(async () => {
     const r = await galvOverviewAction();
     if (r.success) setData(r.data);
     else setError(r.error);
   }, []);
-  useEffect(() => {
-    void load();
-  }, [load]);
+  useLoadEffect(load, initial);
+  // After a save: this list, and the server-drawn parts of the page (entries log, zinc stock, G-nn lot nos.).
+  const reload = useCallback(async () => {
+    await load();
+    router.refresh();
+  }, [load, router]);
   const run = async (p: Promise<{ success: boolean; error?: string }>) => {
     const r = await p;
     if (!r.success) setError(r.error ?? 'Failed');
     else {
       setError('');
-      await load();
+      await reload();
     }
     return r.success;
   };
@@ -82,7 +88,7 @@ export function GalvLotsPage({ role, lotNos = {} }: { role: string; /** challan 
       </p>
       <FormError error={error} />
       {/* User 04-12-2026: add entry pane + pop-up – material live picked from a searchable multi-select list. */}
-      <GalvEntryPane canEdit={canEdit} onSaved={() => void load()} />
+      <GalvEntryPane canEdit={canEdit} onSaved={() => void reload()} />
 
       <Card title="Black due and zinc due per galvaniser">
         <SimpleTable
@@ -236,7 +242,7 @@ export function GalvLotsPage({ role, lotNos = {} }: { role: string; /** challan 
         )}
       </Card>
 
-      {canEdit && <LinkTrip data={data} onDone={load} onError={setError} />}
+      {canEdit && <LinkTrip data={data} onDone={reload} onError={setError} />}
 
       <ZincIssues data={data} canEdit={canEdit} money={money} run={run} />
     </div>

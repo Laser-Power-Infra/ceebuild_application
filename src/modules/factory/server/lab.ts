@@ -194,14 +194,12 @@ export async function saveLabInstrument(raw: unknown, user: AuthUser) {
 
 /** Applied by the approval request (Puja approves): instrument APPROVED and in use. */
 export async function applyInstrumentAdd(instrumentId: number, admin: AuthUser): Promise<string> {
-  return prisma.$transaction(async (tx) => {
-    const r = await tx.qaInstrument.findUnique({ where: { id: instrumentId } });
-    if (!r) throw new UserError('Instrument not found.');
-    if (r.approvalStatus === 'APPROVED') return `${r.instrumentNo} is already approved.`;
-    await tx.qaInstrument.update({ where: { id: instrumentId }, data: { approvalStatus: 'APPROVED', active: true, updatedByName: admin.name } });
-    await logEdit(tx, admin, 'qa_instruments', instrumentId, 'approval_status', r.approvalStatus, 'APPROVED');
-    return `Instrument ${r.instrumentNo} approved and in use.`;
-  });
+  const r = await prisma.qaInstrument.findUnique({ where: { id: instrumentId } });
+  if (!r) throw new UserError('Instrument not found.');
+  if (r.approvalStatus === 'APPROVED') return `${r.instrumentNo} is already approved.`;
+  await prisma.qaInstrument.update({ where: { id: instrumentId }, data: { approvalStatus: 'APPROVED', active: true, updatedByName: admin.name } });
+  await logEdit(prisma, admin, 'qa_instruments', instrumentId, 'approval_status', r.approvalStatus, 'APPROVED');
+  return `Instrument ${r.instrumentNo} approved and in use.`;
 }
 
 /** Applied by the approval request (Puja approves a new calibration): dates, agency, certificate on the instrument, in use. */
@@ -210,36 +208,34 @@ export async function applyInstrumentCalibration(p: Record<string, unknown>, adm
   const calibrationDate = isoDate(p.calibrationDate);
   const dueDate = isoDate(p.dueDate);
   if (!calibrationDate || !dueDate) throw new UserError('Calibration date / due date missing on the request.');
-  return prisma.$transaction(async (tx) => {
-    const r = await tx.qaInstrument.findUnique({ where: { id: instrumentId } });
-    if (!r) throw new UserError('Instrument not found.');
-    const certKey = typeof p.certKey === 'string' && p.certKey.startsWith('qa-records/') ? p.certKey : r.certKey;
-    const data = {
-      calibrationDate: day(calibrationDate),
-      dueDate: day(dueDate),
-      agency: str(p.agency, 200),
-      certKey,
-      certName: certKey === r.certKey ? r.certName : str(p.certName, 200),
-      certValues: cleanMap(p.certValues) as Prisma.InputJsonValue,
-      certCheck: str(p.certCheck, 20),
-      certCheckNotes: str(p.certCheckNotes, 1000),
-      active: true,
-      approvalStatus: 'APPROVED',
-      dueAlertSentFor: null,
-      updatedByName: admin.name,
-    };
-    await tx.qaInstrument.update({ where: { id: instrumentId }, data });
-    await logEdit(
-      tx,
-      admin,
-      'qa_instruments',
-      instrumentId,
-      'calibration',
-      { calibrationDate: d10(r.calibrationDate), dueDate: d10(r.dueDate), agency: r.agency, certName: r.certName, active: r.active },
-      { calibrationDate, dueDate, agency: data.agency, certName: data.certName, active: true },
-    );
-    return `Calibration of ${r.instrumentNo} approved: due ${dueDate}, in use.`;
-  });
+  const r = await prisma.qaInstrument.findUnique({ where: { id: instrumentId } });
+  if (!r) throw new UserError('Instrument not found.');
+  const certKey = typeof p.certKey === 'string' && p.certKey.startsWith('qa-records/') ? p.certKey : r.certKey;
+  const data = {
+    calibrationDate: day(calibrationDate),
+    dueDate: day(dueDate),
+    agency: str(p.agency, 200),
+    certKey,
+    certName: certKey === r.certKey ? r.certName : str(p.certName, 200),
+    certValues: cleanMap(p.certValues) as Prisma.InputJsonValue,
+    certCheck: str(p.certCheck, 20),
+    certCheckNotes: str(p.certCheckNotes, 1000),
+    active: true,
+    approvalStatus: 'APPROVED',
+    dueAlertSentFor: null,
+    updatedByName: admin.name,
+  };
+  await prisma.qaInstrument.update({ where: { id: instrumentId }, data });
+  await logEdit(
+    prisma,
+    admin,
+    'qa_instruments',
+    instrumentId,
+    'calibration',
+    { calibrationDate: d10(r.calibrationDate), dueDate: d10(r.dueDate), agency: r.agency, certName: r.certName, active: r.active },
+    { calibrationDate, dueDate, agency: data.agency, certName: data.certName, active: true },
+  );
+  return `Calibration of ${r.instrumentNo} approved: due ${dueDate}, in use.`;
 }
 
 /**
@@ -273,12 +269,10 @@ export async function saveLabInstrumentsBulk(raw: unknown, user: AuthUser) {
 }
 
 export async function rejectInstrumentAdd(instrumentId: number, user: AuthUser) {
-  await prisma.$transaction(async (tx) => {
-    const r = await tx.qaInstrument.findUnique({ where: { id: instrumentId } });
-    if (!r || r.approvalStatus !== 'PENDING') return;
-    await tx.qaInstrument.update({ where: { id: instrumentId }, data: { approvalStatus: 'REJECTED', active: false } });
-    await logEdit(tx, user, 'qa_instruments', instrumentId, 'approval_status', 'PENDING', 'REJECTED');
-  });
+  const r = await prisma.qaInstrument.findUnique({ where: { id: instrumentId } });
+  if (!r || r.approvalStatus !== 'PENDING') return;
+  await prisma.qaInstrument.update({ where: { id: instrumentId }, data: { approvalStatus: 'REJECTED', active: false } });
+  await logEdit(prisma, user, 'qa_instruments', instrumentId, 'approval_status', 'PENDING', 'REJECTED');
 }
 
 /** Calibrated instrument list for a test report on `onDate` (approved, in use, due date not passed). */
@@ -336,30 +330,28 @@ export async function saveLabChecklistItem(raw: unknown, user: AuthUser) {
   const id = i.id ? Number(i.id) : null;
   const status = String(i.status ?? 'TO_CHECK').toUpperCase();
   if (!CHECK_STATUS.includes(status)) throw new UserError('Unknown status.');
-  return prisma.$transaction(async (tx) => {
-    if (id) {
-      const before = await tx.labChecklistItem.findUnique({ where: { id } });
-      if (!before) throw new UserError('Item not found.');
-      const data = {
-        status,
-        checkedOn: status !== before.status ? day(today()) : before.checkedOn,
-        remarks: 'remarks' in i ? str(i.remarks, 300) : before.remarks,
-        item: str(i.item, 300) ?? before.item,
-        category: 'category' in i ? str(i.category, 60) : before.category,
-        active: 'active' in i ? !(i.active === false || i.active === 'false') : before.active,
-        updatedByName: user.name,
-      };
-      await tx.labChecklistItem.update({ where: { id }, data });
-      await logEdit(tx, user, 'lab_checklist_items', id, 'ALL_FIELDS', { status: before.status, item: before.item, remarks: before.remarks, active: before.active }, { status, item: data.item, remarks: data.remarks, active: data.active });
-      return { id };
-    }
-    const item = str(i.item, 300);
-    if (!item) throw new UserError('Item text is required.');
-    const max = await tx.labChecklistItem.aggregate({ _max: { slNo: true } });
-    const row = await tx.labChecklistItem.create({ data: { slNo: (max._max.slNo ?? 0) + 1, item, category: str(i.category, 60), updatedByName: user.name } });
-    await logEdit(tx, user, 'lab_checklist_items', row.id, 'ALL_FIELDS', 'NONE (New Record)', { item, slNo: row.slNo });
-    return { id: row.id };
-  });
+  if (id) {
+    const before = await prisma.labChecklistItem.findUnique({ where: { id } });
+    if (!before) throw new UserError('Item not found.');
+    const data = {
+      status,
+      checkedOn: status !== before.status ? day(today()) : before.checkedOn,
+      remarks: 'remarks' in i ? str(i.remarks, 300) : before.remarks,
+      item: str(i.item, 300) ?? before.item,
+      category: 'category' in i ? str(i.category, 60) : before.category,
+      active: 'active' in i ? !(i.active === false || i.active === 'false') : before.active,
+      updatedByName: user.name,
+    };
+    await prisma.labChecklistItem.update({ where: { id }, data });
+    await logEdit(prisma, user, 'lab_checklist_items', id, 'ALL_FIELDS', { status: before.status, item: before.item, remarks: before.remarks, active: before.active }, { status, item: data.item, remarks: data.remarks, active: data.active });
+    return { id };
+  }
+  const item = str(i.item, 300);
+  if (!item) throw new UserError('Item text is required.');
+  const max = await prisma.labChecklistItem.aggregate({ _max: { slNo: true } });
+  const row = await prisma.labChecklistItem.create({ data: { slNo: (max._max.slNo ?? 0) + 1, item, category: str(i.category, 60), updatedByName: user.name } });
+  await logEdit(prisma, user, 'lab_checklist_items', row.id, 'ALL_FIELDS', 'NONE (New Record)', { item, slNo: row.slNo });
+  return { id: row.id };
 }
 
 // ---------------------------------------------------------------- lot test manual (EN / BN / HI)
@@ -377,17 +369,15 @@ export async function saveLotTestManual(raw: unknown, user: AuthUser) {
   const textEn = String(i.textEn ?? '').trim().slice(0, 3000);
   if (!topic || !textEn) throw new UserError('Topic and English text are required.');
   const data = { topic, textEn, textBn: String(i.textBn ?? '').trim().slice(0, 3000) || null, textHi: String(i.textHi ?? '').trim().slice(0, 3000) || null, active: !(i.active === false || i.active === 'false'), updatedByName: user.name };
-  return prisma.$transaction(async (tx) => {
-    if (id) {
-      const before = await tx.lotTestManual.findUnique({ where: { id } });
-      if (!before) throw new UserError('Step not found.');
-      await tx.lotTestManual.update({ where: { id }, data });
-      await logEdit(tx, user, 'lot_test_manual', id, 'ALL_FIELDS', { topic: before.topic, textEn: before.textEn, textBn: before.textBn, textHi: before.textHi, active: before.active }, data);
-      return { id };
-    }
-    const max = await tx.lotTestManual.aggregate({ _max: { slNo: true } });
-    const row = await tx.lotTestManual.create({ data: { ...data, slNo: (max._max.slNo ?? 0) + 1 } });
-    await logEdit(tx, user, 'lot_test_manual', row.id, 'ALL_FIELDS', 'NONE (New Record)', data);
-    return { id: row.id };
-  });
+  if (id) {
+    const before = await prisma.lotTestManual.findUnique({ where: { id } });
+    if (!before) throw new UserError('Step not found.');
+    await prisma.lotTestManual.update({ where: { id }, data });
+    await logEdit(prisma, user, 'lot_test_manual', id, 'ALL_FIELDS', { topic: before.topic, textEn: before.textEn, textBn: before.textBn, textHi: before.textHi, active: before.active }, data);
+    return { id };
+  }
+  const max = await prisma.lotTestManual.aggregate({ _max: { slNo: true } });
+  const row = await prisma.lotTestManual.create({ data: { ...data, slNo: (max._max.slNo ?? 0) + 1 } });
+  await logEdit(prisma, user, 'lot_test_manual', row.id, 'ALL_FIELDS', 'NONE (New Record)', data);
+  return { id: row.id };
 }

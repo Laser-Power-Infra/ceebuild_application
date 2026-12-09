@@ -7,14 +7,16 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { OPERATION_LABELS } from '@/lib/planning/machines';
 import { shopMachinePlanAction } from '@/app/actions/production';
 import type { ShopPlan } from '../columns';
+import { errOf, isFresh, okOr } from '@/lib/ui/initial';
 import { PlanResultView } from './PlanResultView';
 
 /** Shop load across all open orders (remaining work) and each order's own bottleneck. */
-export function ShopPlanPage() {
-  const [data, setData] = useState<ShopPlan | null>(null);
-  const [error, setError] = useState('');
+export function ShopPlanPage({ initial }: { initial?: Awaited<ReturnType<typeof shopMachinePlanAction>> }) {
+  const [data, setData] = useState<ShopPlan | null>(okOr(initial, null));
+  const [error, setError] = useState(errOf(initial));
 
   useEffect(() => {
+    if (isFresh(initial)) return; // the server page just read it
     void shopMachinePlanAction().then((r) => (r.success ? setData(r.data) : setError(r.error)));
   }, []);
 

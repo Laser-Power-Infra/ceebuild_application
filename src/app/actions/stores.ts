@@ -25,6 +25,8 @@ type Fn = (user: AuthUser, input: Input, fd: FormData) => Promise<string | void>
 
 const ADMIN: Role[] = ['Admin'];
 const EDITORS: Role[] = ['Admin', 'User'];
+// Rework cost booked to the order (Admin / Management / Office, same as the Rework page shows it).
+const REWORK_COST: Role[] = ['Admin', 'User', 'Execution'];
 
 function backOf(fd: FormData) {
   const b = String(fd.get('_back') ?? '/factory/stores');
@@ -124,6 +126,8 @@ async function stageLineEntry(u: Parameters<Parameters<typeof run>[2]>[0], i: Re
       const [cl, m, op] = String(i.line).split('|');
       Object.assign(i, { cardLineId: cl, machineId: m, operation: op });
     }
+    // Card operation without a machine: the machine picked on the form.
+    if (!(Number(i.machineId) > 0) && Number(i.machinePick) > 0) i.machineId = i.machinePick;
     const { prisma } = await import('@/lib/prisma');
     const { sampleCheck } = await import('@/lib/planning/sampleCheck');
     const { pickRate } = await import('@/lib/costing/calc');
@@ -186,7 +190,10 @@ export async function saveCardEntryForm(fd: FormData) {
       if (!Number.isInteger(r.qty) || r.qty < 0) throw new UserError('Pieces must be whole numbers.');
       if (!Number.isInteger(r.rej) || r.rej < 0) throw new UserError('Rejected pcs must be whole numbers.');
       if (r.qty > r.balance) throw new UserError(`Line ${r.id}: ${r.qty} pcs is more than the balance ${r.balance} on the card.`);
+      // Checked for every mark before any is booked: else the first marks save and a later one stops the rest.
+      if (!(Number(r.sample) > 0)) throw new UserError(`Line ${r.id}: enter the sample check (measured length in mm) of this mark too.`);
     }
+    if (i.sampleResult !== 'OK' && i.sampleResult !== 'FAIL') throw new UserError('Choose the sample result: OK or Not OK.');
     const doneBy = String(i.doneBy ?? 'INHOUSE');
     if (doneBy === 'CONTRACTOR' && !(Number(i.contractorPartyId) > 0)) throw new UserError('Choose the contractor.');
     const rejected = rows.reduce((t, r) => t + r.rej, 0);
@@ -229,7 +236,11 @@ export async function saveCardEntryForm(fd: FormData) {
         operatorName: i.operatorName,
         labourBy: doneBy === 'CONTRACTOR' ? 'CONTRACTOR' : 'INHOUSE',
         contractorPartyId: doneBy === 'CONTRACTOR' ? i.contractorPartyId : null,
-      }, scrap);
+      }, scrap).catch((e: unknown) => {
+        // Marks booked before this one stay booked: say so, so they are not entered again.
+        if (out.length) throw new UserError(`${e instanceof UserError ? e.message : 'Save failed'} – already saved: ${out.length} mark(s) before this one (${out.join(' | ')}); enter only the remaining marks again.`.slice(0, 900));
+        throw e;
+      });
       out.push(msg);
     }
     return `${rows.length} mark(s): ${out.join(' | ')}`.slice(0, 900);
@@ -357,7 +368,8 @@ export async function saveHeatForm(fd: FormData) {
   });
 }
 export async function reviewTcForm(fd: FormData) {
-  await run(fd, EDITORS, async (u, i) => {
+  // Same roles as the Approve / Reject buttons on /quality/tc (lot.decide).
+  await run(fd, rolesWith('lot.decide'), async (u, i) => {
     await reviewTc(id(i.tcId), String(i.status) === 'REJECTED' ? 'REJECTED' : 'APPROVED', u);
     return 'TC review saved.';
   });
@@ -477,7 +489,8 @@ export async function receiveItemForm(fd: FormData) {
   });
 }
 export async function deleteMoveForm(fd: FormData) {
-  await run(fd, EDITORS, async (u, i) => {
+  // Same roles as the "remove" link on the stores Inward / Issue lists (stock.edit).
+  await run(fd, rolesWith('stock.edit'), async (u, i) => {
     await deleteMove(id(i.moveId), u);
     return 'Entry removed.';
   });
@@ -565,13 +578,13 @@ export async function deleteReworkItemForm(fd: FormData) {
   });
 }
 export async function addReworkCostForm(fd: FormData) {
-  await run(fd, EDITORS, async (u, i) => {
+  await run(fd, REWORK_COST, async (u, i) => {
     await addReworkItemCost(id(i.itemId), i, u);
     return 'Cost booked to the order.';
   });
 }
 export async function deleteReworkCostForm(fd: FormData) {
-  await run(fd, EDITORS, async (u, i) => {
+  await run(fd, REWORK_COST, async (u, i) => {
     await deleteReworkItemCost(id(i.costId), u);
     return 'Cost removed.';
   });
