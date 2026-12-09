@@ -56,12 +56,26 @@ export default async function Page() {
   const requests = user
     ? await prisma.approvalRequest.findMany({ where: { status: 'PENDING', requestedById: { in: [user.id, ...under.userIds] } }, orderBy: { requestedAt: 'desc' }, take: 200, select: { id: true, type: true, summary: true, requestedAt: true, requestedByName: true } }).catch(() => [])
     : [];
+  // Tasks given to me / my team (admin_tasks, e.g. "Validate the BOM" – Puja 09-12-2026; closed by itself on ✓ Correct BOM).
+  const given = user
+    ? await prisma.adminTask.findMany({ where: { status: 'OPEN', assignedToUserId: { in: [user.id, ...under.userIds] } }, orderBy: [{ dueDate: 'asc' }, { id: 'asc' }], take: 200, select: { id: true, title: true, details: true, assignedToName: true, dueDate: true, refTable: true, refId: true, source: true } }).catch(() => [])
+    : [];
+  const taskHref = (t: (typeof given)[number]) => (t.refTable === 'orders' && t.refId ? (t.source === 'BOM_VALIDATE' ? `/orders/${t.refId}?tab=bom` : `/orders/${t.refId}`) : null);
   // Fix 31 (Puja 06-12-2026): approved offers not yet sent to the party, with Send (Admin; auto-send off = "would send").
   const offerRole = can(user?.role, 'costing.view');
   const [notSent, autoSendOn] = offerRole ? await Promise.all([approvedNotSentList().catch(() => []), offerAutoSendOn().catch(() => false)]) : [[], false];
   return (
     <Screen>
-      <PageHead eyebrow={tr(lang, 'My pending tasks', 'मेरे बाकी काम')} title={`${user?.name ?? ''} · ${mine.length + requests.length + notSent.length} ${tr(lang, 'pending', 'बाकी')}`} />
+      <PageHead eyebrow={tr(lang, 'My pending tasks', 'मेरे बाकी काम')} title={`${user?.name ?? ''} · ${mine.length + requests.length + notSent.length + given.length} ${tr(lang, 'pending', 'बाकी')}`} />
+      {given.length > 0 && (
+        <Card icon="review" title={`${tr(lang, 'Tasks given to me', 'मुझे दिए गए काम')} · ${given.length}`} style={{ marginBottom: 14 }}>
+          <Tbl
+            head={[tr(lang, 'Task', 'काम'), tr(lang, 'Note', 'नोट'), tr(lang, 'For', 'किसके लिए'), tr(lang, 'Due', 'कब तक'), '']}
+            rows={given.map((t) => [<b key="t">{t.title}</b>, t.details ?? '–', t.assignedToName ?? '–', t.dueDate ? t.dueDate.toISOString().slice(0, 10).split('-').reverse().join('-') : '–', taskHref(t) ? <Lnk key="o" href={taskHref(t)!}>{tr(lang, 'Open', 'खोलें')} →</Lnk> : '–'])}
+            empty={tr(lang, 'No task given.', 'कोई काम नहीं।')}
+          />
+        </Card>
+      )}
       {notSent.length > 0 && (
         <div style={{ marginBottom: 14 }}>
           <ApprovedNotSentPanel rows={notSent} isAdmin={isAdminRole(user?.role)} autoSendOn={autoSendOn} />

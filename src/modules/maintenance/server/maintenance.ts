@@ -36,6 +36,7 @@ import { FLAT50X6_SURPLUS_LABEL, runFlat50x6Surplus } from './jobFlat50x6Surplus
 import { LCC_PLATES_LABEL, runLccPlatesStock, undoLccPlatesStock } from './jobLccPlatesStock';
 import { AIL1340_INPUT_HELP, AIL1340_LABEL, runAil1340 } from './jobAil1340';
 import { ORDER9_M1M2_LABEL, runOrder9M1M2 } from './jobOrder9M1M2';
+import { BOM_TASKS_LABEL, runBomValidateTasks } from './jobBomValidateTasks';
 import { parseJobInput } from '@/lib/maintenance/jobInput';
 
 /** Format of ORDER9_M1M2_0912's box (key=value). */
@@ -81,6 +82,7 @@ export const JOBS = {
   FLAT50X6_SURPLUS_0912: { label: FLAT50X6_SURPLUS_LABEL, files: [] as string[], run: runFlat50x6Surplus, tag: 'flat50x6-surplus', backup: ['approval_requests', 'rm_store_stock'] },
   LCC_PLATES_STOCK_0912: { label: LCC_PLATES_LABEL, files: [] as string[], run: runLccPlatesStock, tag: 'lcc-plates-stock', backup: ['approval_requests', 'rm_store_stock', 'section_substitutions', 'daily_plan', 'daily_plan_line', 'production_card', 'production_card_line', 'card_operation'] },
   AANCHAL_1340_0912: { label: AIL1340_LABEL, files: [] as string[], input: AIL1340_INPUT_HELP, run: runAil1340, tag: 'aanchal-1340', backup: ['rm_receipt_lots', 'rm_receipts', 'rm_indent_lines', 'rm_lot_allocations'] },
+  BOM_VALIDATE_TASKS_0912: { label: BOM_TASKS_LABEL, files: [] as string[], run: runBomValidateTasks, tag: 'bom-validate-tasks', backup: ['admin_tasks', 'approval_requests', 'rm_store_stock'] },
   ORDER9_M1M2_0912: { label: ORDER9_M1M2_LABEL, files: [] as string[], run: runOrder9M1M2, tag: 'order9-m1m2', input: ORDER9_M1M2_INPUT_HELP, backup: ['bom_pieces', 'rm_store_stock', 'production_job_lines', 'daily_plan', 'daily_plan_line', 'production_card', 'production_card_line', 'card_operation', 'production_entry', 'scrap_entries', 'qa_fab_lot_releases'] },
 } as const;
 export type JobKey = keyof typeof JOBS;
@@ -381,6 +383,12 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
         done.push(`${la.rowCount} lot allocation rows deleted`);
       }
       // Stock to indents: the run's pending requests go, the GI pipe row it added goes when nothing was assigned from it.
+      // BOM tasks for Satya: the run's open tasks and the pending requests of its stock re-match go (closed ones kept).
+      if (r.job === 'BOM_VALIDATE_TASKS_0912') {
+        const tk = await c.query("DELETE FROM admin_tasks WHERE created_by_name = $1 AND status = 'OPEN' AND source = 'BOM_VALIDATE'", [r.run_user]);
+        const ar = await c.query("DELETE FROM approval_requests WHERE type = 'STOCK_ASSIGN' AND status = 'PENDING' AND requested_by_name = $1", [r.run_user]);
+        done.push(`${tk.rowCount} open BOM task(s) and ${ar.rowCount} pending stock-assign request(s) deleted (closed tasks / decided requests kept; the re-match is not re-fired – run STOCK_TO_INDENTS_0912 if needed)`);
+      }
       if (r.job === 'STOCK_TO_INDENTS_0912') {
         const ar = await c.query("DELETE FROM approval_requests WHERE type = 'STOCK_ASSIGN' AND status = 'PENDING' AND requested_by_name = $1", [r.run_user]);
         const sr = await c.query("DELETE FROM rm_store_stock s WHERE s.created_by_name = $1 AND s.reserved_indent_no IS NULL AND NOT EXISTS (SELECT 1 FROM approval_requests a WHERE a.ref_table = 'rm_store_stock' AND a.ref_id = s.id AND a.status <> 'PENDING')", [r.run_user]);

@@ -265,7 +265,21 @@ function demandOf(c: Ctx, prio: Map<number, { rank: number }>): DemandPiece[] {
 }
 
 // ======================================================================== STOCK_TO_INDENTS_0912
-export async function runStockToIndents(ctx: JobCtx): Promise<JobReport> {
+export interface StockToIndentsOpts {
+  /**
+   * Re-match for ONE order (BOM validated after a request was rejected for the draft BOM – src/modules/satya/server/
+   * bomValidatedRematch.ts): the whole matching runs as usual (priority + least wastage over every order's demand), but
+   * requests are raised only for the uses that fell to this order; the GI pipe row is not added.
+   */
+  onlyOrderId?: number;
+  /** Words put in front of the request reason (why it was raised). */
+  reasonPrefix?: string;
+  /** Extra payload fields on the raised requests. */
+  payloadExtra?: Record<string, unknown>;
+}
+
+export async function runStockToIndents(ctx: JobCtx, opts: StockToIndentsOpts = {}): Promise<JobReport> {
+  const only = opts.onlyOrderId ?? null;
   const user = needUser(ctx);
   const apply = ctx.apply && !!user;
   const c = await load();
@@ -305,7 +319,7 @@ export async function runStockToIndents(ctx: JobCtx): Promise<JobReport> {
   const pipeKey = norm(GI_PIPE.section);
   const pipeRow = store.find((s) => norm(s.sectionKey) === pipeKey && s.lengthMm === GI_PIPE.lengthMm);
   const PIPE_REF = `GI pipe 40 NB × ${GI_PIPE.lengthMm} (store ${GI_PIPE.location}, to be added)`;
-  if (!pipeRow) rows.push({ stockId: null, ref: PIPE_REF, source: 'NEW', sectionKey: pipeKey, section: GI_PIPE.section, lengthMm: GI_PIPE.lengthMm, qty: GI_PIPE.qty });
+  if (!pipeRow && !only) rows.push({ stockId: null, ref: PIPE_REF, source: 'NEW', sectionKey: pipeKey, section: GI_PIPE.section, lengthMm: GI_PIPE.lengthMm, qty: GI_PIPE.qty });
 
   const res = matchStock(demand, rows, c.subs, { kerfMm: st.kerfMm, endAllowanceMm: st.endAllowanceMm, minOffcutMm: st.minOffcutMm, maxScrapPct: c.maxScrapPct });
   const dKey = new Map(demand.map((d) => [d.key, d]));
@@ -393,6 +407,7 @@ export async function runStockToIndents(ctx: JobCtx): Promise<JobReport> {
 
   // ---------------------------------------------------------------- stock used / options / left / substitutions
   const reqs = requestsOf(res.uses);
+  const raise = only ? reqs.filter((q) => q.orderId === only) : reqs;
   const stockUsed: Row[] = [];
   for (const u of res.uses) {
     const kgm = c.kgpm.get(u.sectionKey) ?? null;
@@ -420,14 +435,14 @@ export async function runStockToIndents(ctx: JobCtx): Promise<JobReport> {
   if (apply) {
     const au = { id: user!.id, name: user!.name, username: 'maintenance', role: 'Admin' } as AuthUser;
     let pipeId: number | null = pipeRow?.id ?? null;
-    if (!pipeRow) {
+    if (!pipeRow && !only) {
       const r = await prisma.rmStoreStock.create({ data: { section: GI_PIPE.section, sectionKey: pipeKey, lengthMm: GI_PIPE.lengthMm, qty: GI_PIPE.qty, kind: 'FULL', location: GI_PIPE.location, note: `Added by ${STOCK_JOB_TAG} (Puja 09-12-2026) – store ${GI_PIPE.location}`, createdByName: user!.name, updatedByName: user!.name } });
       await prisma.editLog.create({ data: { tableName: 'rm_store_stock', recordId: r.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: `${GI_PIPE.section} ${GI_PIPE.lengthMm} mm × ${GI_PIPE.qty}, store ${GI_PIPE.location} (free stock, ${STOCK_JOB_TAG})`, userId: user!.id, userName: user!.name } });
       pipeId = r.id;
       applied.push({ Action: 'GI pipe store row added', Stock: `#${r.id}`, Result: `${GI_PIPE.qty} pcs × ${GI_PIPE.lengthMm} mm at store ${GI_PIPE.location}` });
     }
     const { createApprovalRequest } = await import('@/modules/approvalRequests/server');
-    for (const q of reqs) {
+    for (const q of raise) {
       const stockId = q.stockId ?? (q.ref === PIPE_REF ? pipeId : null);
       const u0 = q.uses[0];
       const pcs = Object.values(q.pieces).reduce((a, n) => a + n, 0);
@@ -443,8 +458,8 @@ export async function runStockToIndents(ctx: JobCtx): Promise<JobReport> {
           {
             type: 'STOCK_ASSIGN',
             orderId: q.orderId,
-            reason: `Stock to indents (Puja 09-12-2026): ${u0.section} ${u0.stockLengthMm} mm × ${q.bars} for ${q.poNumber} – ${pcs} pcs (${lines.map((l) => `${l.markNo} ${l.lengthMm}×${l.pcs}`).join(', ')}), scrap up to ${scrap} %${subst ? `, substitution ${subst}` : ''}. Indent reduced after approval (${BALANCE_JOB_TAG}).`.slice(0, 1000),
-            payload: { source: 'STORE_OFFCUT', stockId, fromIndent: null, pcs: q.bars, section: u0.section, lengthMm: u0.stockLengthMm, poNumber: q.poNumber, piecesPerBar: Math.max(1, Math.round(pcs / q.bars)), scrapPct: scrap, job: STOCK_JOB_TAG, lines, substitution: subst },
+            reason: `${opts.reasonPrefix ? `${opts.reasonPrefix} ` : ''}Stock to indents (Puja 09-12-2026): ${u0.section} ${u0.stockLengthMm} mm × ${q.bars} for ${q.poNumber} – ${pcs} pcs (${lines.map((l) => `${l.markNo} ${l.lengthMm}×${l.pcs}`).join(', ')}), scrap up to ${scrap} %${subst ? `, substitution ${subst}` : ''}. Indent reduced after approval (${BALANCE_JOB_TAG}).`.slice(0, 1000),
+            payload: { source: 'STORE_OFFCUT', stockId, fromIndent: null, pcs: q.bars, section: u0.section, lengthMm: u0.stockLengthMm, poNumber: q.poNumber, piecesPerBar: Math.max(1, Math.round(pcs / q.bars)), scrapPct: scrap, job: STOCK_JOB_TAG, lines, substitution: subst, ...(opts.payloadExtra ?? {}) },
           },
           au,
         );
@@ -464,6 +479,7 @@ export async function runStockToIndents(ctx: JobCtx): Promise<JobReport> {
       { Item: 'PO coverage rule', Value: 'PO no. on the line (app / Tally / mail PO incl. R-PO-138 + amendments) at ordered bars; ordered / local purchase marked by a person; From stock; purchase desk closed / received; bars received; ERP PO kg of the CIND indent. Routed by rule only / Held / Quote awaited / Not ordered = open' },
       { Item: 'Stock offered', Value: `${rows.length} rows (offcuts first, then free stock${pipeRow ? '' : ', then the GI pipe to be added'}); ${notOffered.length} rows not offered (reserved / on hold / pending request / kept)` },
       { Item: 'Stock bars used', Value: `${usedBars} bars in ${reqs.length} stock row → order request(s)` },
+      ...(only ? [{ Item: 'Requests for this order only', Value: `${raise.length} of ${reqs.length} (order #${only}; uses that fell to other orders are not raised)` }] : []),
       { Item: 'Options not taken (scrap above limit)', Value: `${options.length} (limit ${c.maxScrapPct} % – plan_settings.stock_match_max_scrap_pct)` },
       { Item: 'Final indent to buy', Value: `${groups.reduce((a, g) => a + g.bars, 0)} bars, ${r3(groups.reduce((a, g) => a + g.kg, 0) / 1000)} MT` },
       ...[...bySection].map(([s, v]) => ({ Item: `  to buy – ${s}`, Value: `${v.bars} bars, ${r3(v.kg / 1000)} MT` })),

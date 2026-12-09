@@ -336,6 +336,12 @@ export async function confirmBom(uploadId: number, note: string, user: AuthUser)
   const { afterBomCorrect } = await import('@/modules/rm/server/receipts');
   const rmNote = await afterBomCorrect(done.orderId, user);
   if (rmNote) console.warn(`[bom] confirm #${uploadId}: ${rmNote}`);
+  // Puja 09-12-2026: Satya's BOM task closed, and stock re-matched for the order when an earlier stock-assign request
+  // was rejected for the draft BOM – in the background, never blocking the confirm (failures in edit_logs).
+  void import('@/modules/satya/server/bomValidatedRematch')
+    .then(({ afterBomValidated }) => afterBomValidated(done.orderId, done.id, user))
+    .then((n) => { if (n) console.warn(`[bom] confirm #${uploadId}: ${n}`); })
+    .catch((e) => console.warn(`[bom] confirm #${uploadId}: stock re-match failed: ${(e as Error).message}`));
   return { id: done.id };
 }
 
