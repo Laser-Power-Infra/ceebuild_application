@@ -107,3 +107,29 @@ export function parseM1M2Input(text: string | null | undefined, marks: readonly 
   if (Object.values(out.pcs).some((n) => n > 0) && !out.date) out.errors.push('pieces given without the cutting date (date=yyyy-mm-dd)');
   return out;
 }
+
+/**
+ * Material of the balance pieces by lot (Puja 09-12-2026): the lots' bars allocated to the order give `ppb` pieces each,
+ * taken lot by lot in the given order; entries (in entry order) take their pieces from them. Pieces beyond the lots'
+ * bars stay unassigned (`over`).
+ */
+export function splitByLots(lots: { lotId: number; bars: number }[], ppb: number, entries: { id: number; pcs: number }[]): { byEntry: Map<number, { lotId: number; pcs: number }[]>; over: number } {
+  const cap = lots.map((l) => ({ lotId: l.lotId, left: Math.max(0, Math.floor(l.bars)) * Math.max(0, Math.floor(ppb)) }));
+  const byEntry = new Map<number, { lotId: number; pcs: number }[]>();
+  let over = 0;
+  let k = 0;
+  for (const e of entries) {
+    let need = Math.max(0, Math.floor(e.pcs));
+    const parts: { lotId: number; pcs: number }[] = [];
+    while (need > 0 && k < cap.length) {
+      const take = Math.min(need, cap[k].left);
+      if (take > 0) parts.push({ lotId: cap[k].lotId, pcs: take });
+      cap[k].left -= take;
+      need -= take;
+      if (cap[k].left <= 0) k += 1;
+    }
+    over += need;
+    byEntry.set(e.id, parts);
+  }
+  return { byEntry, over };
+}
