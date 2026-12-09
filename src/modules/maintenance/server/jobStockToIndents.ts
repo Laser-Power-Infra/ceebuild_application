@@ -528,12 +528,18 @@ export async function runIndentBalance(ctx: JobCtx): Promise<JobReport> {
     const needBars = barsToBuy(bal, l.barLengthMm, { kerfMm: st.kerfMm, endAllowanceMm: st.endAllowanceMm, nestPlusMm: st.nestPlusMm });
     const onPo = l.coverage.fraction > 0;
     const legacy = l.indentStatus === 'LEGACY';
-    const action = legacy ? 'Legacy – record only, not changed' : onPo ? 'PO amendment (listed only)' : needBars < l.bars ? (needBars === 0 ? 'Line from stock (no purchase)' : `Reduce to ${needBars} bars`) : 'No change';
+    // Only DRAFT lines are reduced (Puja 09-12-2026); an ISSUED line with no PO yet is listed for a manual amendment.
+    const issuedNoPo = !onPo && l.indentStatus === 'ISSUED' && needBars < l.bars;
+    const action = legacy ? 'Legacy – record only, not changed' : onPo ? 'PO amendment (listed only)' : issuedNoPo ? `Issued indent – amend by hand to ${needBars} bars (not changed)` : needBars < l.bars ? (needBars === 0 ? 'Line from stock (no purchase)' : `Reduce to ${needBars} bars`) : 'No change';
     balance.push({ Order: l.poNumber, Indent: l.indentNo, 'Indent status': l.indentStatus, Line: l.id, Section: l.section, 'Bar mm': l.barLengthMm, 'Line bars': l.bars, 'Pcs': l.pieces.reduce((a, p) => a + p.pcs, 0), 'From stock pcs (approved)': stockPcs, 'Balance pcs': balPcs, 'Balance bars': needBars, 'Balance kg': barKg(needBars, l.barLengthMm, l.kgPerM) ?? '', 'PO coverage': l.coverage.basis, Requests: (reqOf.get(l.id) ?? []).map((x) => `#${x}`).join(', '), Action: action });
     if (legacy) continue;
     if (onPo) {
       const ordered = l.orderedBars ?? l.bars + l.bufferBars;
       amend.push({ Supplier: l.orderedToName ?? '–', 'PO no.': l.orderRef ?? l.coverage.basis, Order: l.poNumber, Indent: l.indentNo, Line: l.id, Section: l.section, 'Bar mm': l.barLengthMm, 'Ordered bars': ordered, 'Needed bars': needBars, 'Bars to cancel': Math.max(0, ordered - needBars), Action: needBars === 0 ? 'Cancel the line' : ordered > needBars ? `Reduce to ${needBars} bars` : 'No change', Note: 'Listed only – amend with the supplier (no mail from the app)' });
+      continue;
+    }
+    if (issuedNoPo) {
+      amend.push({ Supplier: l.orderedToName ?? '–', 'PO no.': '– (issued, no PO yet)', Order: l.poNumber, Indent: l.indentNo, Line: l.id, Section: l.section, 'Bar mm': l.barLengthMm, 'Ordered bars': l.bars, 'Needed bars': needBars, 'Bars to cancel': l.bars - needBars, Action: needBars === 0 ? 'Remove the line from the issued indent' : `Reduce to ${needBars} bars`, Note: 'Issued indent – not changed by the job; amend by hand' });
       continue;
     }
     if (!apply || needBars >= l.bars) continue;
@@ -551,7 +557,7 @@ export async function runIndentBalance(ctx: JobCtx): Promise<JobReport> {
   }
   const report: JobReport = {
     Summary: [
-      { Item: 'Mode', Value: apply ? 'APPLY – Draft / not-ordered lines reduced (edit_logs); PO lines listed only' : 'Dry run – report only' },
+      { Item: 'Mode', Value: apply ? 'APPLY – Draft lines reduced (edit_logs); issued and PO lines listed only' : 'Dry run – report only' },
       { Item: 'Requests of STOCK_TO_INDENTS_0912', Value: `${reqs.length}: ${['APPROVED', 'PENDING', 'REJECTED'].map((s) => `${reqs.filter((r) => r.status === s).length} ${s.toLowerCase()}`).join(', ')}` },
       { Item: 'Indent lines with approved stock', Value: balance.length },
       { Item: 'PO amendments needed', Value: amend.filter((a) => a.Action !== 'No change').length },
