@@ -763,7 +763,6 @@ async function letterData(id: number): Promise<{ data: CallLetterData; call: Cal
   const call = await prisma.inspectionCall.findUnique({ where: { id }, include: { lines: { orderBy: { id: 'asc' } } } });
   if (!call) throw new UserError('Inspection call not found.');
   const o = await loadOrder(call.orderId);
-  const parts = await partIndexFor([call.orderId]);
   // Drawing no. printed = client's (approved) no. with our part drawing no. in brackets (Puja 09-12-2026).
   const refs = await drawingRefsForMarks(call.orderId, call.lines.map((l) => ({ markNo: l.markNo, clientNo: l.drawingNo })));
   const [parts, sale] = await Promise.all([partIndexFor([call.orderId]), saleMarksOfOrder(call.orderId)]);
