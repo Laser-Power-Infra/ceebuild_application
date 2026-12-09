@@ -7,6 +7,7 @@ import { Kpi, fmtNum } from '@/components/ServerTable';
 import { FormError, Modal, fieldCls, labelCls } from '@/components/Modal';
 import { can } from '@/lib/auth/permissions';
 import { latestLink } from '@/lib/drawingmap/links';
+import { guardedLoad } from '@/lib/ui/loadGuard';
 import { acceptPartLinesAction, correctPartLineAction, generateMissingDrawingsAction, orderMappingAction, resetPartLineAction } from '@/app/actions/drawingmap';
 import { Badge, Card, LINE_TYPE_LABEL, Notice, type Tone } from '@/modules/rm/ui/parts';
 import type { OrderMapping } from '../server/load';
@@ -62,9 +63,12 @@ export function MappingTab({ orderId, role, onChanged }: { orderId: number; role
   const canValidate = can(role, 'parts.validate');
   const canUpload = can(role, 'drawings.edit');
 
+  const [loadError, setLoadError] = useState('');
+  // Never an endless "Loading…" (Puja 09-12-2026, PO AWAITED – ADV-33SETS): a thrown / timed-out call shows why + Retry.
   const load = useCallback(async () => {
-    const r = await orderMappingAction(orderId);
-    if (!r.success) return setError(r.error);
+    setLoadError('');
+    const r = await guardedLoad(() => orderMappingAction(orderId), { what: 'the item mapping' });
+    if (!r.ok) return setLoadError(r.error);
     setM(r.data);
     setPicked(new Set());
   }, [orderId]);
@@ -108,7 +112,17 @@ export function MappingTab({ orderId, role, onChanged }: { orderId: number; role
     onChanged?.();
   };
 
-  if (!m) return <p className="text-sm text-slate-500">{error || 'Loading the item mapping…'}</p>;
+  if (!m)
+    return loadError ? (
+      <div className="flex flex-col items-start gap-2">
+        <Notice tone="red">{loadError}</Notice>
+        <Button size="sm" variant="outline" onClick={() => void load()}>
+          <RotateCcw /> Retry
+        </Button>
+      </div>
+    ) : (
+      <p className="text-sm text-slate-500">{error || 'Loading the item mapping…'}</p>
+    );
   if (!m.bomUploadId) return <Notice tone="amber">No BOM yet: the production drawings start from the order&apos;s BOM lines.</Notice>;
   const acceptable = rows.filter((r) => !r.blocking && r.validationState !== 'ACCEPTED' && r.validationState !== 'CORRECTED');
   const drawingNos = [...new Set(m.rows.map((r) => r.approvedNo).filter((x): x is string => !!x))];
@@ -246,7 +260,7 @@ export function MappingTab({ orderId, role, onChanged }: { orderId: number; role
           </>
         )}
       </div>
-      <FormError error={error} />
+      <FormError error={error || loadError} />
       {msg && <p role="status" className="text-xs font-bold text-emerald-700">{msg}</p>}
 
       <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
