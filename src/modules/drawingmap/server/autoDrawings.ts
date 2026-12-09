@@ -28,7 +28,7 @@ import { stageInfoFor, withStageInfo } from '@/modules/production/server/markRou
 const MAX_PAGES = 400;
 
 /** Production part drawings for every BOM line of the order that has none; one PDF, stored in S3, linked per mark. */
-export async function generateMissingPartDrawings(orderId: number, user: AuthUser | null, opts: { marks?: string[] } = {}) {
+export async function generateMissingPartDrawings(orderId: number, user: AuthUser | null, opts: { marks?: string[]; toConfirm?: Record<string, string[]> } = {}) {
   if (!s3Configured) throw new UserError('File storage (S3) is not configured on the server.');
   const order = await prisma.order.findUnique({
     where: { id: orderId },
@@ -38,6 +38,9 @@ export async function generateMissingPartDrawings(orderId: number, user: AuthUse
   const m = await loadMapping(orderId);
   // opts.marks (Puja 09-12-2026, OZ26826-003 M1 / M2): those marks get their own part drawing even when an
   // assembly-level production sheet already lists them.
+  // opts.toConfirm (Puja 09-12-2026, HINGE_PARTS_OZ26826): per mark, values not on the approved sheet are printed in
+  // the TO CONFIRM list (e.g. the hinge hole dia), never as a firm dimension.
+  const extra = (mk: string) => (opts.toConfirm ? Object.entries(opts.toConfirm).filter(([k]) => norm(k) === mk).flatMap(([, v]) => v) : []);
   const only = opts.marks?.length ? new Set(opts.marks.map((x) => norm(x))) : null;
   let todo = only ? m.rows.filter((r) => r.section && only.has(norm(r.markNo))) : m.rows.filter((r) => !r.production && r.section);
   if (!todo.length) return { orderId, generated: 0, fileId: null as number | null, note: 'Every BOM line already has a production drawing.' };
@@ -79,6 +82,8 @@ export async function generateMissingPartDrawings(orderId: number, user: AuthUse
       confidence: 1,
       flags: [
         r.production ? '' : `Holes / notches / bends: take from the approved drawing${parent ? ` ${parent}` : ''} (not captured yet) – production to confirm`,
+        ...extra(mk),
+        ...(norm(r.markNo) !== mk ? extra(norm(r.markNo)) : []),
       ].filter(Boolean),
       marks: [...new Set([norm(r.markNo), mk].filter(Boolean))],
       parent,
