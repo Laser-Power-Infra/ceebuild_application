@@ -85,7 +85,7 @@ export function ZincMapAdmin({ data, isAdmin, run }: { data: GalvOverview; isAdm
         Every zinc issue is put on the galvaniser&apos;s lots automatically: the lot it was entered against first, then oldest OUT first, each lot up to its zinc required (black kg × zinc ratio); the rest
         stays as advance with the galvaniser for the next lots. Manual re-allocations (Admin, reason) are kept.
       </p>
-      {!zm.stored && <p className="mt-1 text-xs font-semibold text-amber-700">Mapping shown as computed – not stored yet (migration 20261214223000_zinc_issue_allocations, then Maintenance job ZINC_MAP_0912).</p>}
+      {!zm.stored && <p className="mt-1 text-xs font-semibold text-amber-700">Mapping shown as computed – not stored yet (migration 20261215100000_zinc_issue_allocations, then Maintenance job ZINC_MAP_0912).</p>}
       {stale.length > 0 && <p className="mt-1 text-xs text-amber-700">Stored mapping differs from the rule now for: {stale.join(', ')} – Re-map now.</p>}
       {zm.lotsWithoutParty > 0 && <p className="mt-1 text-xs text-amber-700">{zm.lotsWithoutParty} lot(s) without a galvaniser in the vendor master – zinc cannot be mapped to them.</p>}
       {isAdmin && zm.stored && (

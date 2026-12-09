@@ -52,10 +52,21 @@ export async function saveGalvEntries(input: Record<string, unknown>, user: Auth
   const lines = (Array.isArray(input.lines) ? input.lines : []) as { orderId: unknown; markNo: unknown; pieces: unknown }[];
   const clean = lines.map((l) => ({ orderId: Number(l.orderId), markNo: String(l.markNo ?? '').trim(), pieces: Math.floor(Number(l.pieces)) })).filter((l) => l.orderId && l.markNo && l.pieces > 0);
   if (!clean.length) throw new UserError('Tick at least one mark and enter its pieces.');
+  // Puja 09-12-2026: OUT needs no challan no. – kanta slips + RM-trail kg, lot "Challan pending – from Tally".
+  if (direction === 'OUT' && !String(input.challanNo ?? '').trim()) {
+    const { saveGalvOutLot } = await import('./galvOutLots');
+    return saveGalvOutLot(input, clean, user);
+  }
+  if (!String(input.challanNo ?? '').trim()) throw new UserError('Challan no. is required for a receipt IN.');
   const byOrder = new Map<number, typeof clean>();
   for (const l of clean) byOrder.set(l.orderId, [...(byOrder.get(l.orderId) ?? []), l]);
+  const ids: number[] = [];
   for (const [orderId, ls] of byOrder) {
-    await addRegisterEntry('galv', orderId, { direction, challanNo: input.challanNo, date: input.date, vendorId: input.vendorId, blackWtKg: byOrder.size === 1 ? input.blackWtKg : undefined, galvWtKg: byOrder.size === 1 ? input.galvWtKg : undefined, remarks: input.remarks, lines: ls.map((l) => ({ markNo: l.markNo, pieces: l.pieces })) }, user);
+    const r = await addRegisterEntry('galv', orderId, { direction, challanNo: input.challanNo, date: input.date, vendorId: input.vendorId, blackWtKg: byOrder.size === 1 ? input.blackWtKg : undefined, galvWtKg: byOrder.size === 1 ? input.galvWtKg : undefined, remarks: input.remarks, lines: ls.map((l) => ({ markNo: l.markNo, pieces: l.pieces })) }, user);
+    ids.push(r.id);
   }
+  // Kanta slips of the return vehicle (Puja 09-12-2026) go with the IN challan(s).
+  const { linkMovement } = await import('@/modules/factory/server/kantaSlips');
+  await linkMovement(input.moveKey, 'GALV_CHALLAN', ids, user).catch(() => 0);
   return `Challan ${String(input.challanNo ?? '')} ${direction}: ${byOrder.size} order(s), ${clean.reduce((t, l) => t + l.pieces, 0)} pcs saved.`;
 }

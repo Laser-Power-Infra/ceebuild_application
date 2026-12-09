@@ -14,6 +14,7 @@ import { draftReceiptProvider } from './draftReceiptProvider';
 import { dnOrderProvider } from './dnOrderProvider';
 import { aiDrawingProvider } from './aiDrawingProvider';
 import { stockAutoProvider } from './stockAutoProvider';
+import { galvChallanProvider } from './galvChallanProvider';
 import type { FixProvider } from './types';
 
 // Every list that uses the shared Fix screen (Puja 06-12-2026). Add a provider here to give a list its Fix button.
@@ -32,6 +33,7 @@ export const FIX_PROVIDERS: Record<string, FixProvider> = {
   dnorder: dnOrderProvider,
   aidwg: aiDrawingProvider,
   stockauto: stockAutoProvider,
+  galvchallan: galvChallanProvider,
 };
 
 export const providerOf = (list: string | null | undefined): FixProvider | null => (list ? (FIX_PROVIDERS[list] ?? null) : null);

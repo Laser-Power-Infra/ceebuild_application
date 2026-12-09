@@ -8,7 +8,7 @@ import { needUser, type JobCtx, type JobReport } from './jobTypes';
 import { ZINC_RATIO_SOURCE_LABEL } from '@/lib/registers/zincMap';
 
 export const ZINC_MAP_LABEL =
-  'Zinc issued -> lots (Puja 09-12-2026): zinc ratio per lot (decided on the lot by Admin > galvaniser\'s GI rate contract on the OUT date – item line, else default line > % stored on the lot > Costing Master GALV_ZINC_PCT), zinc required = black kg × ratio; every zinc issue mapped to the galvaniser\'s lots – lot named on the issue first, then oldest OUT first, each up to required − mapped, rest = advance with the galvaniser; manual re-allocations kept. Dry run = report per galvaniser / lot / allocation; apply = AUTO allocations written (edit_logs); Undo = back to the rows before the run – needs migration 20261214223000_zinc_issue_allocations';
+  'Zinc issued -> lots (Puja 09-12-2026): zinc ratio per lot (decided on the lot by Admin > galvaniser\'s GI rate contract on the OUT date – item line, else default line > % stored on the lot > Costing Master GALV_ZINC_PCT), zinc required = black kg × ratio; every zinc issue mapped to the galvaniser\'s lots – lot named on the issue first, then oldest OUT first, each up to required − mapped, rest = advance with the galvaniser; manual re-allocations kept. Dry run = report per galvaniser / lot / allocation; apply = AUTO allocations written (edit_logs); Undo = back to the rows before the run – needs migration 20261215100000_zinc_issue_allocations';
 
 const r3 = (n: number | null | undefined) => (n === null || n === undefined ? null : Math.round(n * 1000) / 1000);
 
@@ -19,7 +19,7 @@ export async function runZincMap(ctx: JobCtx): Promise<JobReport> {
   const { remapZinc, zincMapTables } = await import('@/modules/registers/server/zincMap');
   const tables = await zincMapTables();
   if (apply && !tables.alloc) {
-    return { Summary: [{ Item: 'zinc_issue_allocations', Value: 'NOT CREATED – apply migration 20261214223000_zinc_issue_allocations first (Pending migrations above)' }] };
+    return { Summary: [{ Item: 'zinc_issue_allocations', Value: 'NOT CREATED – apply migration 20261215100000_zinc_issue_allocations first (Pending migrations above)' }] };
   }
   const ov = await galvOverview(true);
   let written: { deleted: number; written: number } | null = null;
@@ -41,7 +41,7 @@ export async function runZincMap(ctx: JobCtx): Promise<JobReport> {
   return {
     Summary: [
       { Item: 'Mode', Value: apply ? 'APPLY' : 'DRY RUN – nothing written' },
-      { Item: 'Mapping table', Value: tables.alloc ? 'zinc_issue_allocations present' : 'NOT CREATED – migration 20261214223000_zinc_issue_allocations pending (dry run computes only)' },
+      { Item: 'Mapping table', Value: tables.alloc ? 'zinc_issue_allocations present' : 'NOT CREATED – migration 20261215100000_zinc_issue_allocations pending (dry run computes only)' },
       { Item: 'Lots (OUT challans)', Value: ov.lots.length },
       ...[...bySource].map(([k, n]) => ({ Item: `Ratio source: ${k}`, Value: n })),
       { Item: 'Lots without a galvaniser in the vendor master', Value: ov.zincMap.lotsWithoutParty },

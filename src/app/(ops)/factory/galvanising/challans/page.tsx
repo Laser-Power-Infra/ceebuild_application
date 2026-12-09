@@ -16,6 +16,7 @@ import { saveSampleMarkerForm } from '@/app/actions/tmpl';
 import { QapStageChecks } from '@/modules/qa/ui/QapStageChecks';
 import { AddPhotosButton } from '@/modules/factory/ui/AddPhotosButton';
 import { listFactoryPhotos } from '@/modules/factory/server/photos';
+import { challanLabel } from '@/lib/registers/galvTallyChallan';
 
 const S = FACTORY_SCREENS['FAC-01'];
 
@@ -51,7 +52,7 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
   const shortPcs = c.direction === 'IN' ? (d.tree ?? []).reduce((t, g) => t + g.balancePcs, 0) : 0;
   return (
     <div className="space-y-3 p-3 text-slate-900">
-      <TemplateHeader screen="FAC-01" title={`${c.direction === 'OUT' ? `Galvanising out – lot ${f.lotNo ?? '(not numbered)'} · challan` : 'Galvanising in – challan'} ${c.challanNo}`} sub={`${c.date} · ${c.jobWorker ?? ''} · ${c.poNumber}`} help={S.help}>
+      <TemplateHeader screen="FAC-01" title={`${c.direction === 'OUT' ? `Galvanising out – lot ${f.lotNo ?? '(not numbered)'} · challan` : 'Galvanising in – challan'} ${challanLabel(c.challanNo)}`} sub={`${c.date} · ${c.jobWorker ?? ''} · ${c.poNumber}`} help={S.help}>
         {c.direction === 'OUT' && (
           <ChallanPrintButton
             data={{ challanNo: c.challanNo, date: c.date ?? '', galvaniser: c.jobWorker, vehicleNo: e?.vehicleNo ?? null, ownVehicle: e?.ownVehicle ?? false, weighbridgeKg: num(e?.weighbridgeKg), weighbridgeSlip: e?.weighbridgeSlip ?? null, blackKg: c.blackKg, zincKg: zincSent, zincCalc: lz ? { lines: lz.lines, zincKg: lz.zincKg, warning: lz.warning, withGalvaniserKg: lz.withGalvaniser.lyingKg || null } : null, items: d.items.map((i) => ({ sectionType: i.sectionType, size: i.size, lengthMm: i.lengthMm, markNo: i.markNo, pieces: i.pieces, weightKg: i.weightKg })) }}

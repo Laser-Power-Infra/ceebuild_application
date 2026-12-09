@@ -108,7 +108,7 @@ export interface GalvOverview {
   zincIssues: ZincIssueView[];
   galvanisers: { id: number; name: string }[];
   zincMap: {
-    /** zinc_issue_allocations exists (migration 20261214223000); false = figures computed, not stored. */
+    /** zinc_issue_allocations exists (migration 20261215100000); false = figures computed, not stored. */
     stored: boolean;
     /** Every allocation of the mapping now (MANUAL from the table + AUTO by the rule). */
     allocations: ZincAllocView[];
