@@ -241,6 +241,12 @@ export async function previewCosting(bomId: number, opts: { vaPct?: number | nul
       const oneSet = computeCosting({ ...base, lines: bom.lines.map((l) => toLine(l, 1)), vaPct: opts.vaPct ?? null, planWastagePct: {} });
       // Enquiry / PO quantities are theoretical black weights of every supplied piece.
       const setWt = oneSet.structure.blackWtKg;
+      // No structure at all (a nuts & bolts / bought-out item in kg, CEE-000548 #5841: 553 kg N&B): the BOM line
+      // carries the kg itself, there is no structure weight to compare – no quantity check, the BOM's set count.
+      if (!(setWt > 0)) {
+        setsBasis = 'SETS';
+        lines = bom.lines.map((l) => toLine(l, given));
+      } else {
       const bomKg = given * setWt;
       const pct = qtyKgOf > 0 ? ((bomKg - qtyKgOf) / qtyKgOf) * 100 : 0;
       if (Math.abs(pct) > QTY_TOLERANCE_PCT)
@@ -248,6 +254,7 @@ export async function previewCosting(bomId: number, opts: { vaPct?: number | nul
       const d = setsFromItem(qty, item.uom, setWt);
       setsBasis = qtyMismatch ? 'SETS' : d.basis;
       lines = bom.lines.map((l) => toLine(l, qtyMismatch ? given : d.sets));
+      }
     } else if (given !== null) {
       setsBasis = 'SETS';
       if (sqmSets !== null && Math.abs(sqmSets - given) > 1e-6) qtyMismatch = `BOM set count ${given} vs item quantity ${qty} sqm / ${sqmPerSet} sqm per set = ${sqmSets} sets`;
