@@ -404,7 +404,7 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
         const bl = bk('rm_indent_lines');
         let back = 0;
         if (bi && bl) {
-          const ids = (await c.query<{ id: number }>("SELECT DISTINCT record_id AS id FROM edit_logs WHERE table_name = 'rm_indents' AND field_name = 'DELETED' AND strpos(user_name, $1) = 1", [r.run_user])).rows.map((x) => x.id);
+          const ids = (await c.query<{ id: number }>("SELECT DISTINCT record_id AS id FROM \"edit-logs\" WHERE table_name = 'rm_indents' AND field_name = 'DELETED' AND strpos(user_name, $1) = 1", [r.run_user])).rows.map((x) => x.id);
           if (ids.length) {
             back = (await c.query(`INSERT INTO rm_indents SELECT b.* FROM ${bi} b WHERE b.id = ANY($1::int[]) AND NOT EXISTS (SELECT 1 FROM rm_indents x WHERE x.id = b.id OR x.indent_no = b.indent_no)`, [ids])).rowCount ?? 0;
             await c.query(`INSERT INTO rm_indent_lines SELECT b.* FROM ${bl} b WHERE b.indent_id = ANY($1::int[]) AND EXISTS (SELECT 1 FROM rm_indents x WHERE x.id = b.indent_id) AND NOT EXISTS (SELECT 1 FROM rm_indent_lines x WHERE x.id = b.id)`, [ids]);
@@ -433,8 +433,8 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
       // back from the run's copy. Reservation: press Re-plan on the orders (listed in the note).
       if (r.job === 'AANCHAL_1340_0912') {
         const logged = async (table: string, like = '%') =>
-          (await c.query<{ id: number }>("SELECT DISTINCT record_id AS id FROM edit_logs WHERE table_name = $1 AND field_name LIKE $2 AND strpos(user_name, $3) = 1", [table, like, r.run_user])).rows.map((x) => x.id);
-        const touched = (await c.query<{ v: string }>("SELECT new_value AS v FROM edit_logs WHERE table_name = 'app_maintenance' AND field_name = 'AANCHAL_1340_0912 orders touched' AND user_name = $1", [r.run_user])).rows.flatMap((x) => (JSON.parse(x.v || '[]') as number[]));
+          (await c.query<{ id: number }>("SELECT DISTINCT record_id AS id FROM \"edit-logs\" WHERE table_name = $1 AND field_name LIKE $2 AND strpos(user_name, $3) = 1", [table, like, r.run_user])).rows.map((x) => x.id);
+        const touched = (await c.query<{ v: string }>("SELECT new_value AS v FROM \"edit-logs\" WHERE table_name = 'app_maintenance' AND field_name = 'AANCHAL_1340_0912 orders touched' AND user_name = $1", [r.run_user])).rows.flatMap((x) => (JSON.parse(x.v || '[]') as number[]));
         const bal = bk('rm_lot_allocations');
         if ((await c.query("SELECT to_regclass('rm_lot_allocations') AS t")).rows[0]?.t) {
           const del = await c.query('DELETE FROM rm_lot_allocations WHERE created_by_name = $1', [r.run_user]);
@@ -494,7 +494,7 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
       // it), its 4.1 release go; store row #27, the M1 / M2 BOM drawing nos. and the old job lines come back from the copy.
       if (r.job === 'ORDER9_M1M2_0912') {
         const plans = (await c.query<{ id: number }>('SELECT plan_id AS id FROM daily_plan WHERE created_by = $1', [r.run_user])).rows.map((x) => x.id);
-        const logged = async (table: string) => (await c.query<{ id: number }>('SELECT DISTINCT record_id AS id FROM edit_logs WHERE table_name = $1 AND user_name = $2', [table, r.run_user])).rows.map((x) => x.id);
+        const logged = async (table: string) => (await c.query<{ id: number }>('SELECT DISTINCT record_id AS id FROM "edit-logs" WHERE table_name = $1 AND user_name = $2', [table, r.run_user])).rows.map((x) => x.id);
         const se = await c.query('DELETE FROM scrap_entries WHERE created_by_name = $1', [r.run_user]);
         // Entries that existed before the run (entry #10, entries moved onto M1 / M2): every field back from the copy,
         // with the production rows the run removed; entries the run made (new cutting, punching) go.

@@ -168,7 +168,7 @@ export async function runOrder9M1M2(ctx: JobCtx): Promise<JobReport> {
      FROM rm_receipt_lots l JOIN rm_receipts r ON r.id = l.receipt_id WHERE regexp_replace(coalesce(r.invoice_no, ''), '[^0-9]', '', 'g') LIKE '%1340%' ORDER BY l.id`,
   );
   const lot = lots.find((l) => isFlat75x6(l.section_key) && Math.abs(num(l.measured_length_mm) - LOT_MM) <= 50 && (USABLE_DECISIONS as readonly string[]).includes(String(l.decision))) ?? null;
-  const lotAlloc = lot ? await q(`SELECT order_id, bars, kind FROM rm_lot_allocations WHERE lot_id = $1 AND active`, lot.id).catch(() => [] as Row[]) : [];
+  const lotAlloc = lot ? await q(`SELECT order_id, bars, basis FROM rm_lot_allocations WHERE lot_id = $1 AND active`, lot.id).catch(() => [] as Row[]) : [];
   const lotBarMm = lot ? num(lot.measured_length_mm) : LOT_MM;
 
   // Store row #27 – was it the bars of entry #10? Proof only from records (or Satya's / Puja's word in the input).
@@ -176,7 +176,7 @@ export async function runOrder9M1M2(ctx: JobCtx): Promise<JobReport> {
   const [appr] = await q(`SELECT id, type, status, summary FROM approval_requests WHERE id = $1`, APPROVAL);
   const otherHolds = await q(`SELECT id, type, status FROM approval_requests WHERE ref_table = 'rm_store_stock' AND ref_id = $1 AND status IN ('PENDING', 'APPLYING') AND id <> $2`, ROW, APPROVAL);
   const scrapTexts = await q<{ t: string }>(`SELECT to_jsonb(s)::text AS t FROM scrap_entries s WHERE to_jsonb(s)->>'entry_id' = ANY($1::text[])`, e10All.map((e) => String(e.entry_id))).catch(() => [] as { t: string }[]);
-  const rowLogs = await q<{ t: string }>(`SELECT concat_ws(' ', field_name, old_value, new_value) AS t FROM edit_logs WHERE table_name = 'rm_store_stock' AND record_id = $1 ORDER BY id`, ROW);
+  const rowLogs = await q<{ t: string }>(`SELECT concat_ws(' ', field_name, old_value, new_value) AS t FROM "edit-logs" WHERE table_name = 'rm_store_stock' AND record_id = $1 ORDER BY id`, ROW);
   const evidence = [
     ...rowEvidence([...e10All.flatMap((e) => [{ source: `entry #${e.entry_id} remark`, text: e.remark as string }, { source: `entry #${e.entry_id} material source`, text: e.material_source as string }]), ...scrapTexts.map((s) => ({ source: 'scrap row', text: s.t }))], ROW),
     ...rowLogs.filter((l) => /entry\s*#?\s*10(?!\d)/i.test(l.t)).map((l) => `store row #${ROW} log: "${l.t.slice(0, 120)}"`),
