@@ -49,7 +49,8 @@ export async function assignCandidates(stockId: number): Promise<{ row: { id: nu
   const current = orderOfIndent(s.reservedIndentNo);
   const st = await getPlanSettings();
   const { openDemand } = await import('@/modules/production/server/dailyPlan');
-  const { lines } = await openDemand(prisma, s.sectionKey, null);
+  // Full open quantity (Puja 09-12-2026): the forming first-off limit is for cutting, not for reserving bars.
+  const { lines } = await openDemand(prisma, s.sectionKey, null, null, undefined, { ungated: true });
   const usable = s.lengthMm - st.endAllowanceMm;
   const by = new Map<number, { poNumber: string; client: string | null; pieces: { len: number; open: number }[] }>();
   for (const d of lines) {

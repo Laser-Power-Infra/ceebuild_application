@@ -80,6 +80,9 @@ export interface DemandOpts {
   orderIds?: number[];
   /** Also orders whose latest BOM is still a draft (plan from received material: "Provisional"). */
   includeDraft?: boolean;
+  /** Stock assignment (Puja 09-12-2026): the full open quantity – the first-off sample limit of forming items applies to
+   *  the cutting plan, not to reserving bars for an order. */
+  ungated?: boolean;
 }
 
 /** Open BOM lines (validated BOMs of open orders), one section or all; reserved rank for a bar length. */
@@ -151,7 +154,7 @@ export async function openDemand(db: Db, sectionKey: string | null, barLengthMm:
     const fo = firstOff.get(ck);
     const carded = cardedByMark.get(ck) ?? 0;
     cardedByMark.set(ck, carded + (cardBy.get(p.id) ?? 0));
-    const open = gatedOpen(qty - done - (cardBy.get(p.id) ?? 0), fo, (cutTotal.get(ck) ?? 0) + carded + (cardBy.get(p.id) ?? 0));
+    const open = dopts.ungated ? qty - done - (cardBy.get(p.id) ?? 0) : gatedOpen(qty - done - (cardBy.get(p.id) ?? 0), fo, (cutTotal.get(ck) ?? 0) + carded + (cardBy.get(p.id) ?? 0));
     if (fo?.needsForming && !fo.verifiedBlankMm) cardedByMark.set(ck, (cardedByMark.get(ck) ?? 0) + Math.max(0, open));
     if (open <= 0) continue;
     const planLen = planCutLength(p.lengthMm!, fo);

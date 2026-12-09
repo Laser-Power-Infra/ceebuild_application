@@ -69,7 +69,7 @@ export async function orderExecutionPlan(orderId: number) {
     prisma.orderSetup.findUnique({ where: { orderId } }),
     prisma.productionPriority.findUnique({ where: { orderId } }),
     prisma.$queryRaw<{ bom: number | null; cut: number | null; galv_out: number | null; galv_in: number | null; disp: number | null; cards: number }[]>(sql`
-      SELECT (SELECT sum(p.total_wt_kg) FROM bom_pieces p WHERE p.order_id = ${orderId})::float AS bom,
+      SELECT (SELECT sum(p.total_wt_kg) FROM bom_pieces p WHERE p.order_id = ${orderId} AND p.upload_id = (SELECT max(b.id) FROM bom_uploads b WHERE b.order_id = ${orderId}))::float AS bom,
         (SELECT sum(pe.pieces * (SELECT sum(p.total_wt_kg) / nullif(sum(p.total_qty), 0) FROM bom_pieces p WHERE p.order_id = pe.order_id AND upper(p.mark_no) = upper(pe.mark_no)))
            FROM production_entries pe WHERE pe.order_id = ${orderId} AND pe.operation IN ('CROPPING', 'SHEARING'))::float AS cut,
         (SELECT sum(g.black_wt_kg) FROM galv_challans g WHERE g.order_id = ${orderId} AND g.direction = 'OUT')::float AS galv_out,
@@ -179,7 +179,7 @@ export async function execSettingsView() {
 // ------------------------------------------------------------------ stage tiles (Puja 05-12-2026)
 type StageRow = {
   po_date: Date | null; due: Date | null; ordered_kg: number | null; cut_kg: number | null; galv_kg: number | null; insp_kg: number | null; disp_kg: number | null;
-  galv: boolean; insp_required: boolean; indent_kg: number | null; received_kg: number | null; rm_received: boolean | null;
+  galv: boolean; insp_required: boolean; indent_kg: number | null; received_kg: number | null; rm_received: boolean | null; app_bom: boolean | null;
   rm_first: Date | null; rm_last: Date | null; cut_first: Date | null; cut_last: Date | null; galv_first: Date | null; galv_last: Date | null;
   insp_first: Date | null; insp_last: Date | null; disp_first: Date | null; disp_last: Date | null;
 };
@@ -193,6 +193,7 @@ export async function orderStageTiles(orderId: number) {
           OR EXISTS (SELECT 1 FROM order_po_lines pl WHERE pl.order_id = o.id AND pl.description ~* '(galv|hdg|\\mGI\\M)')) AS galv,
         NOT (coalesce(o.inspection, '') ~* '^\\s*(no|nil|not required|none)') AS insp_required,
         s.rm_received,
+        EXISTS (SELECT 1 FROM bom_uploads b WHERE b.order_id = o.id AND b.status = 'CORRECT') AS app_bom,
         (SELECT r.total_wt_kg FROM rm_indents r WHERE r.order_id = o.id AND r.status = 'ISSUED' ORDER BY r.id DESC LIMIT 1)::float AS indent_kg,
         (SELECT sum(coalesce(l.wt_kg, 0)) FROM rm_receipts rr JOIN rm_receipt_lots l ON l.receipt_id = rr.id WHERE rr.order_id = o.id)::float AS received_kg,
         (SELECT min(rr.receipt_date) FROM rm_receipts rr WHERE rr.order_id = o.id) AS rm_first,
@@ -222,7 +223,9 @@ export async function orderStageTiles(orderId: number) {
     orderedKg: r.ordered_kg ?? 0,
     rmRequiredKg: r.indent_kg,
     rmReceivedKg: r.received_kg ?? 0,
-    rmTakenAsAvailable: !r.indent_kg && (!!r.rm_received || cut > 0.5 || disp > 0.5),
+    // Old orders only (work started without an app indent): an order with a validated app BOM and no issued indent
+    // has no RM yet – cut / dispatch entries never make its RM "received" (Puja 09-12-2026, KESCo N926Y-00023).
+    rmTakenAsAvailable: !r.indent_kg && (!!r.rm_received || (!r.app_bom && (cut > 0.5 || disp > 0.5))),
     cutKg: cut,
     galvRequired: r.galv,
     galvKg: r.galv_kg ?? 0,
