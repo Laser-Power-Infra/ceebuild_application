@@ -15,6 +15,7 @@ import {
   listDrawingsAction,
   updateGroupAction,
   addBomToLibraryAction,
+  addRateAction,
   archiveDrawingAction,
   createBomFromDrawingAction,
   createBomFromLinesAction,
@@ -898,6 +899,7 @@ function CostingCard({ data, bom, canEdit, role, reload, onError }: { data: Data
                       ) : (
                         <span title={l.note ?? ''}><Badge tone={l.status === 'FLAGGED' ? 'red' : 'slate'}>{l.note ?? l.status}</Badge></span>
                       )}
+                      {l.missingRate && isAdminRole(role) && <SetMasterRate subject={l.missingRate.subject} onSaved={() => void run()} onError={onError} />}
                     </td>
                     <td className={`${td} text-right`}>{l.qtyPerSet}</td>
                     <td className={`${td} text-right`} title={l.kgPerMSource ?? ''}>{l.kgPerM ?? '–'}{l.kgPerMSource === 'DRAWING' ? '*' : ''}</td>
@@ -1047,6 +1049,47 @@ function CostingPdfButton({ itemId, role, costings }: { itemId: number; role: st
     >
       <FileDown /> Download costing PDF
     </Button>
+  );
+}
+
+/**
+ * A bought-out line without a Costing Master rate (user 09-12-2026, CEE-000548 "EARTHING SET COMPLETE FOR PCC /
+ * S/T POLE"): Admin types the purchase rate per no. here; it is added to the Costing Master (BOUGHT_OUT, the line's
+ * item name, today, with the source) and the costing is worked out again with it.
+ */
+function SetMasterRate({ subject, onSaved, onError }: { subject: string; onSaved: () => void; onError: (e: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [value, setValue] = useState('');
+  const [source, setSource] = useState('');
+  const [saving, setSaving] = useState(false);
+  if (!open)
+    return (
+      <button type="button" className="ml-1 rounded border border-blue-300 bg-white px-1.5 py-0.5 text-[11px] font-semibold text-blue-700 hover:bg-blue-50" onClick={() => setOpen(true)}>
+        Set rate
+      </button>
+    );
+  const save = async () => {
+    setSaving(true);
+    const r = await addRateAction({ kind: 'BOUGHT_OUT', subject, unit: 'Rs/no', value, source: source.trim() || 'Set from item costing (bought-out rate missing)' });
+    setSaving(false);
+    if (!r.success) return onError(r.error);
+    setOpen(false);
+    setValue('');
+    setSource('');
+    onSaved();
+  };
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-1 text-[11px]">
+      <span className="font-semibold text-slate-700">Rs/no for {subject}:</span>
+      <input aria-label="Rate per no." inputMode="decimal" className="h-6 w-20 rounded border border-slate-300 px-1" value={value} onChange={(e) => setValue(e.target.value)} placeholder="rate" />
+      <input aria-label="Source" className="h-6 w-40 rounded border border-slate-300 px-1" value={source} onChange={(e) => setSource(e.target.value)} placeholder="source (PO / quote)" />
+      <button type="button" disabled={saving || !value.trim()} className="rounded bg-blue-600 px-2 py-0.5 font-semibold text-white disabled:opacity-50" onClick={() => void save()}>
+        {saving ? 'Saving…' : 'Save to Costing Master'}
+      </button>
+      <button type="button" className="underline" onClick={() => setOpen(false)}>
+        Cancel
+      </button>
+    </div>
   );
 }
 
