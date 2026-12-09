@@ -11,7 +11,7 @@
 // Pure rules in src/lib/rm/surplusTransfer.ts (tests/surplusTransfer.test.ts).
 import type { AuthUser } from '@/lib/auth/server';
 import { needUser, type JobCtx, type JobReport } from './jobTypes';
-import { looseMark as loose, markMatch, pickRows, serveSurplus, splitHeld, type BarGroup, type HeldRow } from '@/lib/rm/surplusTransfer';
+import { looseMark as loose, markMatch, nestOnBars, ownedBars, pickRows, pickShare, serveSurplus, shareMixed, shareSeparate, splitHeld, type BarGroup, type HeldRow } from '@/lib/rm/surplusTransfer';
 import { barPatternLines, type OpenLine } from '@/lib/planning/dailyPlan';
 import type { StockLot } from '@/lib/planning/cutting';
 
@@ -296,56 +296,140 @@ export async function runFlat50x6Surplus(ctx: JobCtx): Promise<JobReport> {
   }
   const badLines = bad ? await netCovered(bad.id, badLinesAll, badNote) : [];
 
-  // ---------------------------------------------------------------- 3. surplus (Lanarsy first, then KESCo, then Badarpur)
+  // ---------------------------------------------------------------- 3. surplus: Lanarsy first, then shared by priority + least wastage
+  // Priority of the receiving orders (production priority / cockpit forecast High > Normal > Low, then due date) on
+  // every open line, as the daily plan sorts them.
+  const takerIds = [kes?.id, bad?.id].filter((x): x is number => !!x);
+  const { orderPriorities } = await import('@/modules/production/server/priority');
+  const prio = (await orderPriorities(takerIds).catch(() => new Map())) as Map<number, { rank: number; priority: string }>;
+  const dues = new Map((takerIds.length ? await q<{ id: number; due: Date | null }>(`SELECT id, delivery_due AS due FROM orders WHERE id = ANY($1::int[])`, takerIds) : []).map((o) => [o.id, o.due instanceof Date ? o.due.toISOString().slice(0, 10) : null]));
+  const withPrio = (ls: OpenLine[]) => ls.map((l) => ({ ...l, priority: prio.get(l.orderId)?.rank ?? null, deliveryDue: dues.get(l.orderId) ?? null }));
+  const takerLines = withPrio([...kesLines, ...badLines]);
+  // Old way (KESCo fills its bars first, then Badarpur) – kept for the comparison only.
   const takers = [
     ...(kes ? [{ key: 'KESCO', label: ref(kes), lines: kesLines }] : []),
     ...(bad ? [{ key: 'BADARPUR', label: ref(bad), lines: badLines }] : []),
-    ...(bad && k1Lines.length ? [{ key: 'K1', label: `${ref(bad)} – K1 (held back)`, lines: k1Lines }] : []),
   ];
   const res = serveSurplus(groups, lanLines, takers, cut);
   const lanNeed = res.holder.barsUsed;
+  const mixed = shareMixed(res.surplus, takerLines, cut);
+  const separate = shareSeparate(ownedBars(mixed), takerLines, cut);
+  const choice = pickShare(mixed, separate);
+  const share = choice === 'MIXED' ? mixed : separate;
+  const owned = ownedBars(share);
+  const leftAfter = res.surplus.map((g) => ({ lengthMm: g.lengthMm, bars: g.bars - share.bars.filter((b) => b.lengthMm === g.lengthMm).length }));
+  // K1 (held back): nested on what is left, for information only.
+  const k1Nest = k1Lines.length ? nestOnBars(leftAfter, k1Lines, cut) : null;
+
+  const orderName = new Map<number, string>([...(kes ? [[kes.id, ref(kes)] as [number, string]] : []), ...(bad ? [[bad.id, ref(bad)] as [number, string]] : [])]);
+  const prioText = (id: number) => `${prio.get(id)?.priority ?? 'Normal'}${dues.get(id) ? `, due ${dues.get(id)}` : ''}`;
+  const scrapKg = (mm: number) => kgOf(mm, 1);
+  const usedMm = (r: { bars: { lengthMm: number }[] }) => r.bars.reduce((a, b) => a + b.lengthMm, 0);
+  const pct = (scrap: number, total: number) => (total > 0 ? Math.round((scrap / total) * 1000) / 10 : 0);
+  const oldScrapMm = res.takers.reduce((a, t) => a + t.nest.plans.reduce((x, p) => x + p.plan.patterns.reduce((y, pt) => y + pt.scrapMm * pt.bars, 0), 0), 0);
+  const oldBarMm = res.takers.reduce((a, t) => a + t.nest.used.reduce((x, u) => x + u.lengthMm * u.bars, 0), 0);
 
   const needSheet: Row[] = lanOpen.needs.map((n) => ({ Mark: n.markNo, 'Cut length mm': n.lengthMm, 'BOM pcs': n.bomPcs, 'Cut / allocated pcs': n.done, 'Open pcs': n.open, 'Open kg': kgOf(n.lengthMm, n.open), 'Supply hold': n.hold ? 'yes' : '' }));
   needSheet.push({ Mark: 'TOTAL', 'BOM pcs': lanOpen.needs.reduce((a, n) => a + n.bomPcs, 0), 'Cut / allocated pcs': lanOpen.needs.reduce((a, n) => a + n.done, 0), 'Open pcs': lanOpen.needs.reduce((a, n) => a + n.open, 0), 'Open kg': r3(lanOpen.needs.reduce((a, n) => a + kgOf(n.lengthMm, n.open), 0)) });
   const nestRows = (who: string, plans: { lengthMm: number; plan: { patterns: Parameters<typeof barPatternLines>[0]; barsUsed: number; scrapPct: number } }[]) =>
     plans.flatMap((p) => barPatternLines(p.plan.patterns, p.lengthMm).map((t, i) => ({ For: who, 'Bar mm': p.lengthMm, 'Bars used': i === 0 ? p.plan.barsUsed : '', 'Scrap % (avg)': i === 0 ? p.plan.scrapPct : '', Pattern: t })));
+  // Surplus bars as cut (same bars grouped), the order tag on every cut, the owner and "shared bar" when mixed.
+  const tagOf = (c: { orderId: number; markNo: string }) => `[${(orderName.get(c.orderId) ?? '').split(' (')[0]} ${c.markNo}]`;
+  const barGroups = new Map<string, { bar: (typeof share.bars)[number]; n: number }>();
+  for (const b of share.bars) {
+    const k = `${b.lengthMm}|${b.ownerOrderId}|${b.cuts.map((c) => `${c.key}:${c.lengthMm}`).join(',')}`;
+    const g = barGroups.get(k);
+    if (g) g.n++;
+    else barGroups.set(k, { bar: b, n: 1 });
+  }
   const nestSheet: Row[] = [
     ...nestRows(`Lanarsy ${lan.po_number}`, res.holder.plans),
     ...res.holder.unplaced.map((u) => ({ For: `Lanarsy ${lan.po_number}`, 'Bar mm': '', 'Bars used': '', 'Scrap % (avg)': '', Pattern: `NOT PLACED on the held bars: ${u.markNo} ${u.pcs} pcs × ${u.lengthMm} mm` })),
-    ...res.takers.flatMap((t) => nestRows(t.label, t.nest.plans)),
-    ...res.takers.flatMap((t) => t.nest.unplaced.map((u) => ({ For: t.label, 'Bar mm': '', 'Bars used': '', 'Scrap % (avg)': '', Pattern: `Not covered by the surplus: ${u.markNo} ${u.pcs} pcs × ${u.lengthMm} mm` }))),
+    ...[...barGroups.values()].map(({ bar, n }) => {
+      const parts: { t: string; q: number }[] = [];
+      for (const c of [...bar.cuts].sort((a, b) => b.lengthMm - a.lengthMm)) {
+        const t = `${c.lengthMm} ${tagOf(c)}`;
+        const last = parts[parts.length - 1];
+        if (last && last.t === t) last.q++;
+        else parts.push({ t, q: 1 });
+      }
+      const shared = new Set(bar.cuts.map((c) => c.orderId)).size > 1;
+      return { For: `Surplus (${choice === 'MIXED' ? 'mixed' : 'own bars only'}) – bar of ${orderName.get(bar.ownerOrderId) ?? '–'}${shared ? ' – SHARED BAR' : ''}`, 'Bar mm': bar.lengthMm, 'Bars used': n, 'Scrap % (avg)': pct(bar.scrapMm, bar.lengthMm), Pattern: `${n} × (${bar.lengthMm}): ${parts.map((p) => `${p.t}${p.q > 1 ? ` ×${p.q}` : ''}`).join(' + ')}` };
+    }),
+    ...share.unplaced.map((u) => ({ For: orderName.get(u.orderId) ?? '–', 'Bar mm': '', 'Bars used': '', 'Scrap % (avg)': '', Pattern: `Not covered by the surplus (to buy): ${u.markNo} ${u.pcs} pcs × ${u.lengthMm} mm` })),
+    ...(k1Nest ? nestRows(`${bad ? ref(bad) : ''} – K1 HELD BACK (information only)`, k1Nest.plans) : []),
   ];
 
-  // ---------------------------------------------------------------- proposed requests
-  const raise = res.takers.filter((t) => t.key !== 'K1' && t.nest.barsUsed > 0);
-  const picks = pickRows(held, raise.flatMap((t) => t.nest.used.map((u) => ({ key: t.key, lengthMm: u.lengthMm, bars: u.bars }))));
+  // ---------------------------------------------------------------- proposed requests (one per store row → owning order)
+  const ownerIds = [...owned.keys()].sort((a, b) => (prio.get(a)?.rank ?? 2) - (prio.get(b)?.rank ?? 2) || a - b);
+  const picks = pickRows(held, ownerIds.flatMap((o) => owned.get(o)!.map((g) => ({ key: String(o), lengthMm: g.lengthMm, bars: g.bars }))));
   const rowById = new Map(held.map((r) => [r.id, r]));
-  const takerOf = new Map(res.takers.map((t) => [t.key, t]));
-  const orderOfKey = (k: string) => (k === 'KESCO' ? kes! : bad!);
+  const orderById = new Map([...(kes ? [[kes.id, kes] as const] : []), ...(bad ? [[bad.id, bad] as const] : [])]);
+  const cursor = new Map<string, number>();
+  const piecesOn = (bars: typeof share.bars) => {
+    const m = new Map<string, { markNo: string; lengthMm: number; pcs: number; orderId: number }>();
+    for (const b of bars)
+      for (const c of b.cuts) {
+        const k = `${c.orderId}|${c.markNo}|${c.lengthMm}`;
+        const g = m.get(k) ?? { markNo: c.markNo, lengthMm: c.lengthMm, pcs: 0, orderId: c.orderId };
+        g.pcs++;
+        m.set(k, g);
+      }
+    return [...m.values()];
+  };
   const proposals = picks.map((p) => {
-    const t = takerOf.get(p.key)!;
-    const o = orderOfKey(p.key);
-    const lines = (p.key === 'KESCO' ? kesLines : badLines).map((l) => ({ markNo: l.markNo, lengthMm: l.lengthMm, pcs: t.nest.placed.get(l.key) ?? 0 })).filter((l) => l.pcs > 0);
-    const pcs = lines.reduce((a, l) => a + l.pcs, 0);
-    const barsOrder = t.nest.used.filter((u) => u.lengthMm === p.lengthMm).reduce((a, u) => a + u.bars, 0) || 1;
-    const scrap = t.nest.plans.find((x) => x.lengthMm === p.lengthMm)?.plan.scrapPct ?? 0;
-    return { ...p, order: o, label: t.label, lines, pcs, piecesPerBar: Math.max(1, Math.round(pcs / barsOrder)), scrapPct: scrap, row: rowById.get(p.rowId)! };
+    const oid = Number(p.key);
+    const o = orderById.get(oid)!;
+    // This row's share of the order's bars of this length (an order split over two rows: first bars to the first row).
+    const ck = `${oid}|${p.lengthMm}`;
+    const from = cursor.get(ck) ?? 0;
+    cursor.set(ck, from + p.bars);
+    const ownBars = share.bars.filter((b) => b.ownerOrderId === oid && b.lengthMm === p.lengthMm).slice(from, from + p.bars);
+    const onOwn = piecesOn(ownBars);
+    const lines = onOwn.filter((x) => x.orderId === oid).map(({ markNo, lengthMm, pcs }) => ({ markNo, lengthMm, pcs }));
+    const others = onOwn.filter((x) => x.orderId !== oid).map((x) => ({ order: orderById.get(x.orderId)?.po_number ?? '', markNo: x.markNo, lengthMm: x.lengthMm, pcs: x.pcs }));
+    const pcs = onOwn.reduce((a, l) => a + l.pcs, 0);
+    const scrap = ownBars.length ? pct(ownBars.reduce((a, b) => a + b.scrapMm, 0), ownBars.length * p.lengthMm) : 0;
+    return { ...p, order: o, label: ref(o), lines, others, pcs, piecesPerBar: Math.max(1, Math.round(pcs / Math.max(1, ownBars.length))), scrapPct: scrap, row: rowById.get(p.rowId)! };
   });
+  const perOrder = (r: typeof share, oid: number) => {
+    const mine = takerLines.filter((l) => l.orderId === oid);
+    const own = r.bars.filter((b) => b.ownerOrderId === oid);
+    return {
+      open: mine.reduce((a, l) => a + l.open, 0),
+      placed: mine.reduce((a, l) => a + (r.placed.get(l.key) ?? 0), 0),
+      notCovered: r.unplaced.filter((u) => u.orderId === oid).reduce((a, u) => a + u.pcs, 0),
+      bars: own.length,
+      scrapMm: own.reduce((a, b) => a + b.scrapMm, 0),
+      barMm: own.reduce((a, b) => a + b.lengthMm, 0),
+      onOthers: r.bars.filter((b) => b.ownerOrderId !== oid).reduce((a, b) => a + b.cuts.filter((c) => c.orderId === oid).length, 0),
+    };
+  };
   const surplusSheet: Row[] = [
-    ...res.takers.map((t) => ({
-      Order: t.label,
-      Marks: (t.key === 'KESCO' ? kesLines : t.key === 'BADARPUR' ? badLines : k1Lines).map((l) => `${l.markNo} ${l.open} × ${l.lengthMm}`).join(', ') || '–',
-      'Open pcs': (t.key === 'KESCO' ? kesLines : t.key === 'BADARPUR' ? badLines : k1Lines).reduce((a, l) => a + l.open, 0),
-      'Bars (nested)': t.nest.barsUsed,
-      'Pcs placed': [...t.nest.placed.values()].reduce((a, n) => a + n, 0),
-      'Not covered pcs': t.nest.unplaced.reduce((a, u) => a + u.pcs, 0),
-      'Surplus bars left after': t.left.reduce((a, g) => a + g.bars, 0),
-      Status: t.key === 'K1' ? 'HELD BACK – after K1 length confirmation (not raised)' : t.nest.barsUsed ? 'Request(s) to Puja' : 'Nothing to raise',
-    })),
+    ...takerIds.map((oid) => {
+      const x = perOrder(share, oid);
+      const old = res.takers.find((t) => t.key === (oid === kes?.id ? 'KESCO' : 'BADARPUR'));
+      return {
+        Order: orderName.get(oid), Priority: prioText(oid),
+        Marks: takerLines.filter((l) => l.orderId === oid).map((l) => `${l.markNo} ${l.open} × ${l.lengthMm}`).join(', ') || '–',
+        'Open pcs': x.open, 'Pcs placed': x.placed, 'Not covered pcs (to buy)': x.notCovered, 'Bars (requested)': x.bars,
+        'Own pcs on another order\'s bar (shared)': x.onOthers, 'Scrap kg': scrapKg(x.scrapMm), 'Scrap %': pct(x.scrapMm, x.barMm),
+        'Old way (KESCo first): bars / pcs placed': old ? `${old.nest.barsUsed} / ${[...old.nest.placed.values()].reduce((a, n) => a + n, 0)}` : '–',
+        Status: x.bars ? 'Request(s) to Puja' : x.placed ? 'Pieces on a shared bar only' : 'Nothing to raise',
+      };
+    }),
+    ...(bad && k1Lines.length ? [{ Order: `${ref(bad)} – K1`, Marks: k1Lines.map((l) => `${l.markNo} ${l.open} × ${l.lengthMm}`).join(', '), 'Open pcs': k1Lines.reduce((a, l) => a + l.open, 0), 'Bars (requested)': 0, Status: `HELD BACK – after K1 length confirmation (not raised; ${k1Nest?.barsUsed ?? 0} bar(s) of what is left would cover ${[...(k1Nest?.placed.values() ?? [])].reduce((a, n) => a + n, 0)} pcs)` }] : []),
+  ];
+  const compareSheet: Row[] = [
+    { Way: 'Mixed – all orders nested together (priority + least wastage), bar owned by the order with most steel', 'Bars used': mixed.barsUsed, 'Pcs placed': [...mixed.placed.values()].reduce((a, n) => a + n, 0), 'Pcs not covered': mixed.unplaced.reduce((a, u) => a + u.pcs, 0), 'Scrap kg': scrapKg(mixed.scrapMm), 'Scrap %': pct(mixed.scrapMm, usedMm(mixed)), 'Shared bars': mixed.bars.filter((b) => new Set(b.cuts.map((c) => c.orderId)).size > 1).length, Chosen: choice === 'MIXED' ? 'YES' : '' },
+    { Way: 'Own bars only – each order gets whole bars (same count), left-overs filled only within the order', 'Bars used': separate.barsUsed, 'Pcs placed': [...separate.placed.values()].reduce((a, n) => a + n, 0), 'Pcs not covered': separate.unplaced.reduce((a, u) => a + u.pcs, 0), 'Scrap kg': scrapKg(separate.scrapMm), 'Scrap %': pct(separate.scrapMm, usedMm(separate)), 'Shared bars': 0, Chosen: choice === 'SEPARATE' ? 'YES' : '' },
+    { Way: 'Old – KESCo fills its bars first, then Badarpur (run #48)', 'Bars used': res.takers.reduce((a, t) => a + t.nest.barsUsed, 0), 'Pcs placed': res.takers.reduce((a, t) => a + [...t.nest.placed.values()].reduce((x, n) => x + n, 0), 0), 'Pcs not covered': res.takers.reduce((a, t) => a + t.nest.unplaced.reduce((x, u) => x + u.pcs, 0), 0), 'Scrap kg': scrapKg(oldScrapMm), 'Scrap %': pct(oldScrapMm, oldBarMm), 'Shared bars': 0, Chosen: '' },
   ];
   const reqSheet: Row[] = proposals.map((p) => ({
     'From store row': `#${p.rowId}`, 'Held as': p.row.source, To: p.label, Section: p.row.section, 'Length mm': p.lengthMm, Bars: p.bars, Kg: kgOf(p.lengthMm, p.bars),
-    Pieces: p.lines.map((l) => `${l.markNo} ${l.pcs} × ${l.lengthMm}`).join(', '), 'Pcs / bar': p.piecesPerBar, 'Scrap %': p.scrapPct, Decision: 'Puja decides (never auto-approved)',
+    Pieces: p.lines.map((l) => `${l.markNo} ${l.pcs} × ${l.lengthMm}`).join(', '),
+    'Shared bar – pieces of another order': p.others.map((x) => `${x.order} ${x.markNo} ${x.pcs} × ${x.lengthMm}`).join(', ') || '–',
+    'Pcs / bar': p.piecesPerBar, 'Scrap %': p.scrapPct, Decision: 'Puja decides (never auto-approved)',
   }));
 
   // ---------------------------------------------------------------- store row #23
@@ -368,7 +452,7 @@ export async function runFlat50x6Surplus(ctx: JobCtx): Promise<JobReport> {
   // ---------------------------------------------------------------- 5. KESCo IND-26-1
   const indentSheet: Row[] = [];
   let indentOk = false;
-  const kesBars = proposals.filter((p) => p.key === 'KESCO').reduce((a, p) => a + p.bars, 0);
+  const kesBars = proposals.filter((p) => p.order.id === kes?.id).reduce((a, p) => a + p.bars, 0);
   const sec = (pl: { lines: { sectionKey: string; lineType: string; bars: number; bufferBars: number; wtKg: number; barLengthMm: number }[]; stock?: { sectionKey: string; pieces: number; barsUsed: number; lengthMm: number; note?: string | null }[] }) => {
     const ls = pl.lines.filter((l) => norm(l.sectionKey) === key && l.lineType !== 'STOCK');
     const ss = (pl.stock ?? []).filter((s) => norm(s.sectionKey) === key && s.barsUsed > 0);
@@ -395,7 +479,7 @@ export async function runFlat50x6Surplus(ctx: JobCtx): Promise<JobReport> {
         const reqText = `${req.reduce((a, p) => a + p.qty, 0)} pcs / ${r3(req.reduce((a, p) => a + kgOf(p.lengthMm, p.qty), 0))} kg`;
         const now = sec(planNow.plan);
         indentSheet.push({ Indent: `Regenerated now (without store row #${LOST_ROW})`, 'Requirement pcs / kg': reqText, 'From stock': now.stockText, 'Stock pcs': now.stockPcs, 'Stock bars': now.stockBars, 'To buy bars': now.buyBars, 'To buy kg': now.buyKg, 'To buy lines': now.buyLines, Note: apply ? 'applied – new draft' : 'apply = this draft' });
-        const lot0 = held.find((h) => proposals.some((p) => p.key === 'KESCO' && p.rowId === h.id));
+        const lot0 = held.find((h) => proposals.some((p) => p.order.id === kes?.id && p.rowId === h.id));
         const planKey = Object.keys(planNow.input.sections).find((k) => norm(k) === key) ?? heldRows.find((h) => h.id === lot0?.id)?.sectionKey;
         if (kesBars > 0 && lot0 && planKey) {
           const extra: StockLot[] = [{ sectionKey: planKey, lengthMm: lot0.lengthMm, nos: kesBars, note: 'Lanarsy surplus (if Puja approves)', assigned: true }];
@@ -419,7 +503,12 @@ export async function runFlat50x6Surplus(ctx: JobCtx): Promise<JobReport> {
     { Item: '1. Held for Lanarsy (Flat 50x6)', Value: `${heldTotal} bars: ${split.map((s) => `${s.source} ${s.bars} (store rows ${s.rows.map((r) => `#${r}`).join(', ')})`).join('; ') || 'none found'}` },
     { Item: '2. Lanarsy open need', Value: `${lanOpen.needs.reduce((a, n) => a + n.open, 0)} pcs (${lanOpen.bom}) → ${lanNeed} bars by the cutting optimizer (kerf ${st.kerfMm} mm, end trim ${st.endAllowanceMm} mm; store bars are measured – the +${st.nestPlusMm} mm supply allowance is for new bars only)${res.shortForHolder ? ` – SHORT: ${res.holder.unplaced.reduce((a, u) => a + u.pcs, 0)} pcs do not fit on the held bars` : ''}` },
     { Item: '3. Surplus', Value: res.surplusBars > 0 ? `${res.surplusBars} bars (${heldTotal} held − ${lanNeed} needed)` : `none – ${res.shortForHolder ? 'Lanarsy needs more than it holds' : 'Lanarsy needs all its bars'}; nothing raised` },
-    ...res.takers.map((t) => ({ Item: `4. ${t.key === 'K1' ? 'Held back' : 'To'} ${t.label}`, Value: `${t.nest.barsUsed} bars for ${[...t.nest.placed.values()].reduce((a, n) => a + n, 0)} pcs${t.nest.unplaced.length ? `, ${t.nest.unplaced.reduce((a, u) => a + u.pcs, 0)} pcs not covered (to buy)` : ''}${t.key === 'K1' ? ' – NOT raised (after K1 length confirmation)' : ''}` })),
+    { Item: '4. Surplus shared', Value: `${choice === 'MIXED' ? 'Mixed – all orders nested together (priority, then least wastage; bar owned by the order with the most steel)' : 'Own bars only (less scrap than mixed)'}: ${share.barsUsed} bars, scrap ${scrapKg(share.scrapMm)} kg (${pct(share.scrapMm, usedMm(share))} %); old KESCo-first way: ${res.takers.reduce((a, t) => a + t.nest.barsUsed, 0)} bars, scrap ${scrapKg(oldScrapMm)} kg (${pct(oldScrapMm, oldBarMm)} %)` },
+    ...takerIds.map((oid) => {
+      const x = perOrder(share, oid);
+      return { Item: `   To ${orderName.get(oid)} (${prioText(oid)})`, Value: `${x.bars} bars, ${x.placed} of ${x.open} pcs placed${x.onOthers ? ` (${x.onOthers} on another order's shared bar)` : ''}${x.notCovered ? `, ${x.notCovered} pcs not covered (to buy)` : ''}` };
+    }),
+    ...(bad && k1Lines.length ? [{ Item: `   Held back – ${ref(bad)} K1`, Value: `${k1Lines.reduce((a, l) => a + l.open, 0)} pcs – NOT raised (after K1 length confirmation)` }] : []),
     { Item: '   Requests', Value: `${proposals.length} stock-assign request(s), ${proposals.reduce((a, p) => a + p.bars, 0)} bars – Puja decides (never auto-approved); no stock moves until she approves` },
     { Item: `Store row #${LOST_ROW}`, Value: r23Text },
     ...indentSheet.filter((x) => x['To buy bars'] !== undefined).map((x) => ({ Item: `5. KESCo ${SECTION} – ${x.Indent}`, Value: `to buy ${x['To buy bars']} bars / ${x['To buy kg']} kg; from stock ${x['Stock bars']} bars (${x['Stock pcs']} pcs)` })),
@@ -431,6 +520,7 @@ export async function runFlat50x6Surplus(ctx: JobCtx): Promise<JobReport> {
     'Lanarsy open need': needSheet,
     Nesting: nestSheet,
     'Surplus to orders': surplusSheet,
+    'Mixed vs own bars vs old': compareSheet,
     'Badarpur marks': badBrief,
     'Requests proposed': reqSheet,
     [`Store row ${LOST_ROW}`]: r23Sheet,
@@ -451,7 +541,7 @@ export async function runFlat50x6Surplus(ctx: JobCtx): Promise<JobReport> {
           type: 'STOCK_ASSIGN',
           orderId: p.order.id,
           reason: `Surplus of Lanarsy PO 112 (${SECTION} held ${heldTotal} bars, needed ${lanNeed}; Puja 09-12-2026): store row #${p.rowId} (${p.row.source}) ${p.bars} bar(s) × ${p.lengthMm} mm to ${p.order.po_number} – ${p.lines.map((l) => `${l.markNo} ${l.pcs} × ${l.lengthMm}`).join(', ')}. ${PUJA_DECIDES}.`.slice(0, 1000),
-          payload: { source: 'STORE_OFFCUT', stockId: p.rowId, fromIndent: p.row.code || null, pcs: p.bars, section: p.row.section, lengthMm: p.lengthMm, poNumber: p.order.po_number, piecesPerBar: p.piecesPerBar, scrapPct: p.scrapPct, job: SURPLUS_JOB_TAG, lines: p.lines, fromOrder: lan.po_number, pujaDecides: PUJA_DECIDES },
+          payload: { source: 'STORE_OFFCUT', stockId: p.rowId, fromIndent: p.row.code || null, pcs: p.bars, section: p.row.section, lengthMm: p.lengthMm, poNumber: p.order.po_number, piecesPerBar: p.piecesPerBar, scrapPct: p.scrapPct, job: SURPLUS_JOB_TAG, lines: p.lines, sharedPieces: p.others, fromOrder: lan.po_number, pujaDecides: PUJA_DECIDES },
         },
         au,
       );
