@@ -20,7 +20,7 @@
 // Nothing is mailed (Puja mails Aanchal herself), no vendor message. Undo (maintenance page) reverses every write.
 import type { AuthUser } from '@/lib/auth/server';
 import { needUser, type JobCtx, type JobReport } from './jobTypes';
-import { PROVISIONAL_STATUS, splitRevisionByNeed, applyRevision, barsByOrder, cutsPerBar, invoiceVsEntered, ismcInside, poBalance, provisionalBars, relotPlan, revisionWithoutLine, sharesOverLots, spreadBars, type EnteredLot, type InvLine, type LotTag } from '@/lib/rm/ail1340';
+import { PROVISIONAL_STATUS, sameAllocation, sharesOverLotsOwnFirst, splitRevisionByNeed, typedWeightFix, applyRevision, barsByOrder, cutsPerBar, invoiceVsEntered, ismcInside, poBalance, provisionalBars, relotPlan, revisionWithoutLine, spreadBars, type EnteredLot, type InvLine, type LotTag } from '@/lib/rm/ail1340';
 import { barPatternLines, planBars, type OpenLine } from '@/lib/planning/dailyPlan';
 
 export const AIL1340_JOB = 'AANCHAL_1340_0912';
@@ -97,10 +97,11 @@ export async function runAil1340(ctx: JobCtx): Promise<JobReport> {
   const { markMatch, looseMark: loose } = await import('@/lib/rm/surplusTransfer');
   const { orderByPo } = await import('@/modules/purchase/server/mailPo');
   const { samePoNo } = await import('@/lib/purchase/mailPo');
-  const { supplyStepMm, receiptWtLimitPct, hasWeighedKgColumn, saveWeighedKg, weighedKgOf } = await import('@/modules/rm/server/receiptWeight');
+  const { supplyStepMm, receiptWtLimitPct, hasWeighedKgColumn, saveWeighedKg, weighedKgOf, kgPerMOf } = await import('@/modules/rm/server/receiptWeight');
   const { supplyLengthStatus } = await import('@/lib/rm/supplyLength');
   const { lotWeights, receiptWtCheck } = await import('@/lib/stores/inward');
   const { assignedIndentNo, netOpenByBars } = await import('@/lib/stores/stockReservation');
+  const { lotAllocTable } = await import('@/modules/rm/server/lotAllocations');
   const q = <T = Row>(s: string, ...p: unknown[]) => prisma.$queryRawUnsafe<T[]>(s, ...p);
 
   const inp = ctx.input ?? {};
@@ -260,7 +261,9 @@ export async function runAil1340(ctx: JobCtx): Promise<JobReport> {
   /** Pieces cut (cutting entries, optionally only before a date) + pending / approved allocations (planning 65 etc.) per mark. */
   async function doneOf(orderId: number, cutsBefore: string | null) {
     const done = new Map<string, number>();
-    const cuts = await q<{ mark: string; pcs: number }>(`SELECT upper(btrim(mark_no)) AS mark, coalesce(sum(pieces), 0)::int AS pcs FROM production_entries WHERE order_id = $1 AND operation IN ('CROPPING', 'SHEARING') AND ($2::date IS NULL OR entry_date < $2::date) GROUP BY 1`, orderId, cutsBefore);
+    // Entries posted by ORDER9_M1M2_0912 are the M1 / M2 pieces cut FROM these 6100 bars – not netted again (a re-run
+    // keeps the 6100 plan stable after those entries are in).
+    const cuts = await q<{ mark: string; pcs: number }>(`SELECT upper(btrim(mark_no)) AS mark, coalesce(sum(pieces), 0)::int AS pcs FROM production_entries WHERE order_id = $1 AND operation IN ('CROPPING', 'SHEARING') AND ($2::date IS NULL OR entry_date < $2::date) AND coalesce(created_by_name, '') NOT LIKE '%order9-m1m2%' GROUP BY 1`, orderId, cutsBefore);
     const allocs = await q<{ mark: string; pcs: number }>(`SELECT upper(btrim(mark_no)) AS mark, coalesce(sum(pcs), 0)::int AS pcs FROM stock_allocations WHERE order_id = $1 AND status IN ('PENDING', 'APPROVED') AND NOT (status = 'APPROVED' AND source_kind = 'CUT_PIECE') GROUP BY 1`, orderId).catch(() => [] as { mark: string; pcs: number }[]);
     for (const r of [...cuts, ...allocs]) done.set(loose(r.mark), (done.get(loose(r.mark)) ?? 0) + Number(r.pcs));
     return done;
@@ -495,9 +498,20 @@ export async function runAil1340(ctx: JobCtx): Promise<JobReport> {
   // Lots booked at the indent length: the actual (invoice) length.
   const corrections = match.filter((m) => m.status === 'ENTERED').flatMap((m) => m.lengthToCorrect.map((x) => ({ m, x })));
   const weighedOld = await weighedKgOf(corrections.map((c) => c.x.lotId));
+  // Run #58: the lot edit refuses a typed weight outside the receipt weight limit – a weight typed in MT (1.25 for
+  // 1,250 kg) goes in ×1000 in the same edit (same rule as SECTION_REKEY / RM_FIX_0612), anything else is dropped.
+  const storedKg = new Map((corrections.length ? await prisma.rmReceiptLot.findMany({ where: { id: { in: corrections.map((c) => c.x.lotId) } }, select: { id: true, wtKg: true, sectionKey: true } }) : []).map((l) => [l.id, l]));
+  const corrKgm = await kgPerMOf([...storedKg.values()].map((l) => l.sectionKey));
+  const corrWeight = new Map<number, ReturnType<typeof typedWeightFix>>();
+  for (const { m, x } of corrections) {
+    const sl = storedKg.get(x.lotId);
+    const typed = weighedOld.get(x.lotId) ?? (sl?.wtKg == null ? null : Number(sl.wtKg));
+    corrWeight.set(x.lotId, typedWeightFix(typed, m.line.lengthMm, x.nos, sl ? (corrKgm.get(sl.sectionKey) ?? null) : null, wtLimit));
+  }
   for (const { m, x } of corrections) {
     const s = supplyLengthStatus(x.orderedLengthMm, m.line.lengthMm, st.tolPlusMm, stepMm);
-    change('3 Length corrected (actual governs cutting)', `${x.receiptNo} lot ${x.lotId} ${m.line.label} × ${x.nos}`, `${x.measuredLengthMm} mm (booked at the indent length)`, `${m.line.lengthMm} mm (invoice / actual) · ${s.status}${s.status === 'SHORT' ? ' – below the ordered length: mapping decides, Puja decides on a proposed reject' : ''} · standard kg`);
+    const w = corrWeight.get(x.lotId)!;
+    change('3 Length corrected (actual governs cutting)', `${x.receiptNo} lot ${x.lotId} ${m.line.label} × ${x.nos}`, `${x.measuredLengthMm} mm (booked at the indent length)${w.how === 'MT' || w.how === 'DROPPED' ? ` · weight ${w.typed}` : ''}`, `${m.line.lengthMm} mm (invoice / actual) · ${s.status}${s.status === 'SHORT' ? ' – below the ordered length: mapping decides, Puja decides on a proposed reject' : ''} · standard kg${w.how === 'MT' ? ` · weight was typed in MT: ${w.typed} → ${w.kg} kg` : w.how === 'DROPPED' ? ` · typed weight ${w.typed} outside ±${wtLimit} % – dropped (standard kg)` : ''}`);
     grnSheet.push({ GRN: x.receiptNo, Lot: x.lotId, Section: m.line.label, Nos: x.nos, 'OLD length mm': x.measuredLengthMm, 'NEW length mm': m.line.lengthMm, Action: apply ? 'CORRECTED' : 'WILL CORRECT' });
   }
   for (const n of newLots) {
@@ -564,13 +578,46 @@ export async function runAil1340(ctx: JobCtx): Promise<JobReport> {
   // ---------------------------------------------------------------- APPLY
   const lots75: { lotId: number; nos: number; orderId: number; lineId: number; kgb: number; receiptId: number }[] = [];
   const kgb75 = (6100 / 1000) * kgpm75;
+  // 4b. The 6100 lots' allocation = the plan (M1 / M2 bars → OZ26826-003, ADV-33SETS by need, rest free) as MANUAL rows,
+  // own order first on each lot (run #59: lot #13 showed only 6 bars for OZ26826-003). Lots already allocated exactly
+  // so are left alone (a re-run writes nothing); before / after per lot in the report.
+  const alloc75Sheet: Row[] = [];
+  async function allocate75(write: boolean) {
+    const lots = lots75.length
+      ? lots75.map((l) => ({ lotId: l.lotId, nos: l.nos, orderId: l.orderId, lineId: l.lineId }))
+      : mode75 === 'KEEP' ? tagged.map((l) => ({ lotId: l.id, nos: l.nos, orderId: l.receipt.orderId, lineId: l.indentLineId ?? 0 })) : [];
+    if (!lots.length || !byOrder.length) return;
+    const planTotal = byOrder.reduce((a, s) => a + s.bars, 0);
+    const lotTotal = lots.reduce((a, l) => a + l.nos, 0);
+    if (planTotal !== lotTotal) flag(`6100 plan ${planTotal} bars vs lots ${lotTotal} bars – difference goes to free stock`);
+    const want = sharesOverLotsOwnFirst(lots, byOrder);
+    const haveRows = (await lotAllocTable()) ? await q<{ lot_id: number; order_id: number | null; bars: number; basis: string }>(`SELECT lot_id, order_id, bars, basis FROM rm_lot_allocations WHERE active AND lot_id = ANY($1::int[]) ORDER BY id`, lots.map((l) => l.lotId)) : [];
+    const reason = `Puja 09-12-2026 (${INVOICE.no}): ${OZ_PO} M1 / M2 first, then ADV-33SETS (cutting optimizer on 6100), rest free stock`;
+    for (const l of lots) {
+      const have = haveRows.filter((h) => h.lot_id === l.lotId).map((h) => ({ orderId: h.order_id, bars: Number(h.bars), basis: h.basis }));
+      const list = want.get(l.lotId) ?? [{ orderId: null, bars: l.nos }];
+      const same = sameAllocation(have, list);
+      const txt = (xs: { orderId: number | null; bars: number; basis?: string }[]) => xs.map((x) => `${nameOf(x.orderId)}: ${x.bars}${x.basis ? ` (${x.basis})` : ''}`).join(', ') || 'none';
+      alloc75Sheet.push({ Lot: l.lotId, 'On order': nameOf(l.orderId), Bars: l.nos, Before: txt(have), After: txt(list.map((x) => ({ ...x, basis: 'MANUAL' }))), Action: same ? 'ALREADY' : write ? 'RE-ALLOCATED' : 'WILL RE-ALLOCATE' });
+      if (same) continue;
+      change('4 6100 allocation', `lot ${l.lotId} (${l.nos} bars on ${nameOf(l.orderId)})`, txt(have), txt(list), 'MANUAL – the automatic rebuild never touches it');
+      if (!write) continue;
+      await prisma.$executeRawUnsafe(`UPDATE rm_lot_allocations SET active = false WHERE lot_id = $1 AND active`, l.lotId);
+      for (const s of list) await prisma.$executeRawUnsafe(`INSERT INTO rm_lot_allocations (lot_id, order_id, indent_line_id, bars, kg, basis, reason, created_by_name) VALUES ($1, $2, $3, $4, $5, 'MANUAL', $6, $7)`, l.lotId, s.orderId, s.orderId === l.orderId ? l.lineId : null, s.bars, r3(s.bars * kgb75), reason, user!.name);
+      await log('rm_receipt_lots', l.lotId, 'allocation (Puja 09-12-2026)', txt(have), txt(list));
+      for (const s of [...list, ...have]) if (s.orderId) ordersTouched.add(s.orderId);
+    }
+  }
   if (apply && au) {
     const { editReceiptLot, remapOrder } = await import('@/modules/rm/server/receipts');
     const { lockOrder } = await import('@/modules/rm/server/common');
     // 3a. lengths
     for (const { m, x } of corrections) {
       try {
-        await editReceiptLot(x.lotId, { measuredLengthMm: m.line.lengthMm, nos: x.nos, wtKg: weighedOld.get(x.lotId) ?? null, heatNo: entered.find((e) => e.lotId === x.lotId)?.heatNo ?? null }, au);
+        const w = corrWeight.get(x.lotId)!;
+        await editReceiptLot(x.lotId, { measuredLengthMm: m.line.lengthMm, nos: x.nos, wtKg: w.kg, heatNo: entered.find((e) => e.lotId === x.lotId)?.heatNo ?? null }, au);
+        if (w.how === 'MT') await log('rm_receipt_lots', x.lotId, 'weight was typed in MT', w.typed, `${w.kg} kg`);
+        if (w.how === 'DROPPED') await log('rm_receipt_lots', x.lotId, 'typed weight outside the receipt limit – dropped', w.typed, 'standard kg');
         const r = recById.get(lotRec.get(x.lotId)!);
         if (r) ordersTouched.add(r.orderId);
       } catch (e) {
@@ -667,21 +714,9 @@ export async function runAil1340(ctx: JobCtx): Promise<JobReport> {
     }
     // 4. allocation of the 6100 lots (MANUAL, Puja's order) – the other new lots through the app's automatic allocation
     const { lotAllocTable, allocateAndReserve, reserveOrders } = await import('@/modules/rm/server/lotAllocations');
-    if (lots75.length) {
-      if (!(await lotAllocTable())) flag('rm_lot_allocations missing (migration 20261211230000) – 6100 bars not allocated');
-      else {
-        const shares = sharesOverLots(lots75.map((l) => ({ lotId: l.lotId, nos: l.nos })), byOrder);
-        const reason = `Puja 09-12-2026 (${INVOICE.no}): ${OZ_PO} M1 / M2 first, then ADV-33SETS (cutting optimizer on 6100), rest free stock`;
-        for (const l of lots75) {
-          const list = shares.get(l.lotId) ?? [{ orderId: null, bars: l.nos }];
-          await prisma.$executeRawUnsafe(`UPDATE rm_lot_allocations SET active = false WHERE lot_id = $1 AND active`, l.lotId);
-          for (const s of list) await prisma.$executeRawUnsafe(`INSERT INTO rm_lot_allocations (lot_id, order_id, indent_line_id, bars, kg, basis, reason, created_by_name) VALUES ($1, $2, $3, $4, $5, 'MANUAL', $6, $7)`, l.lotId, s.orderId, s.orderId === l.orderId ? l.lineId : null, s.bars, r3(s.bars * l.kgb), reason, user!.name);
-          await log('rm_receipt_lots', l.lotId, 'allocation (Puja 09-12-2026)', null, list.map((s) => `${nameOf(s.orderId)}: ${s.bars}`).join(', '));
-          for (const s of list) if (s.orderId) ordersTouched.add(s.orderId);
-        }
-      }
-    }
-    const own75 = new Set(lots75.map((l) => l.lotId));
+    if (!(await lotAllocTable())) { if (lots75.length || tagged.length) flag('rm_lot_allocations missing (migration 20261211230000) – 6100 bars not allocated'); }
+    else await allocate75(true);
+    const own75 = new Set([...lots75.map((l) => l.lotId), ...tagged.map((l) => l.id)]);
     const otherLots = (await prisma.rmReceiptLot.findMany({ where: { receipt: { orderId: { in: [...ordersTouched] } }, remarks: { contains: `${INVOICE.no} line` } }, select: { id: true } })).map((l) => l.id).filter((id) => !own75.has(id));
     if (otherLots.length) { const a = await allocateAndReserve(otherLots, au, []); if (a) flag(a); }
     for (const n of await reserveOrders([...ordersTouched], au)) flag(`Reservation: ${n}`);
@@ -711,6 +746,7 @@ export async function runAil1340(ctx: JobCtx): Promise<JobReport> {
     }
     await prisma.editLog.create({ data: { tableName: 'app_maintenance', recordId: 0, fieldName: `${AIL1340_JOB} orders touched`, oldValue: null, newValue: JSON.stringify([...ordersTouched]), userId: user!.id, userName: user!.name } });
   }
+  if (!apply) await allocate75(false);
   // 1b (dry run view)
   for (const l of lines24.filter((x) => !x.orderRef && (match.some((m) => m.status === 'ENTERED' && m.lots.some((y) => entered.find((e) => e.lotId === y.lotId)?.indentLineId === x.id)) || newLots.some((n) => n.inv !== 4 && n.line.id === x.id))))
     change('1 PO placed', `${LANARSY_INDENT} line ${l.id} ${l.sectionLabel ?? l.sectionKey} ${l.barLengthMm} mm`, `${l.orderedToKind} ${l.orderedToName ?? ''} – no PO no.`, PO.no, 'line carries invoice 1340');
@@ -729,6 +765,7 @@ export async function runAil1340(ctx: JobCtx): Promise<JobReport> {
     '4 Need from 6100': needRows,
     '4 Bars per mark': allocSheet,
     '4 6100 lots': lotsSheet,
+    '4 6100 allocation per lot': alloc75Sheet,
     '5 PO balance 75x6': balSheet,
   };
 }

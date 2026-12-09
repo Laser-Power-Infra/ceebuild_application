@@ -1,6 +1,29 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyRevision, barsByOrder, cutsPerBar, invoiceVsEntered, ismcInside, poBalance, provisionalBars, relotPlan, revisionWithoutLine, sharesOverLots, splitRevisionByNeed, spreadBars, type EnteredLot, type InvLine } from '../src/lib/rm/ail1340';
+import { applyRevision, barsByOrder, cutsPerBar, invoiceVsEntered, ismcInside, poBalance, provisionalBars, relotPlan, revisionWithoutLine, sameAllocation, sharesOverLots, sharesOverLotsOwnFirst, splitRevisionByNeed, spreadBars, typedWeightFix, type EnteredLot, type InvLine } from '../src/lib/rm/ail1340';
+
+test('6100 plan 72 OZ / 124 ADV / 1 free over lots per indent line: own order first, totals kept', () => {
+  const lots = [
+    { lotId: 13, nos: 6, orderId: 9 }, { lotId: 14, nos: 12, orderId: 9 }, { lotId: 15, nos: 2, orderId: 9 },
+    { lotId: 16, nos: 9, orderId: 12 }, { lotId: 17, nos: 19, orderId: 12 }, { lotId: 18, nos: 149, orderId: 12 },
+  ];
+  const m = sharesOverLotsOwnFirst(lots, [{ orderId: 9, bars: 72 }, { orderId: 12, bars: 124 }, { orderId: null, bars: 1 }]);
+  const tot = (o: number | null) => [...m.values()].flat().filter((x) => x.orderId === o).reduce((a, x) => a + x.bars, 0);
+  assert.equal(tot(9), 72);
+  assert.equal(tot(12), 124);
+  assert.equal(tot(null), 1);
+  assert.deepEqual(m.get(13), [{ orderId: 9, bars: 6 }]);
+  for (const l of lots) assert.equal(m.get(l.lotId)!.reduce((a, x) => a + x.bars, 0), l.nos);
+  assert.equal(sameAllocation([{ orderId: 9, bars: 6, basis: 'MANUAL' }], [{ orderId: 9, bars: 6 }]), true);
+  assert.equal(sameAllocation([{ orderId: 9, bars: 6, basis: 'INDENT' }], [{ orderId: 9, bars: 6 }]), false);
+});
+
+test('length correction weight: typed in MT → kg, plausible kept, other dropped', () => {
+  assert.deepEqual(typedWeightFix(1.25, 5680, 70, 3.14, 25), { kg: 1250, typed: 1.25, how: 'MT' });
+  assert.equal(typedWeightFix(1250, 5680, 70, 3.14, 25).how, 'OK');
+  assert.equal(typedWeightFix(50, 5680, 70, 3.14, 25).how, 'DROPPED');
+  assert.equal(typedWeightFix(null, 5680, 70, 3.14, 25).how, 'NONE');
+});
 
 test('revision 5500 × 15, 5700 × 31, 5900 × 5 split over two orders by need, totals kept', () => {
   const r = splitRevisionByNeed({ 5500: 15, 5700: 31, 5900: 5, 6000: 0 }, [{ orderId: 9, kg: 1000 }, { orderId: 12, kg: 3000 }]);

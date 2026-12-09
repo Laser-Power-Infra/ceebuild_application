@@ -8,6 +8,47 @@
  *  - PO balance in kg / bars after a delivery in another length.
  * Tests: tests/ail1340.test.ts.
  */
+import { receiptWtCheck } from '@/lib/stores/inward';
+
+/**
+ * Plan shares (bars per order, null = free) laid over the received lots: a lot first takes the share of its own
+ * receipt's order, then the lots' spare bars take the remaining shares in plan order (orders first, free last).
+ * Every lot's total = its bars; bars beyond the shares are free.
+ */
+export function sharesOverLotsOwnFirst(lots: { lotId: number; nos: number; orderId: number }[], shares: { orderId: number | null; bars: number }[]): Map<number, { orderId: number | null; bars: number }[]> {
+  const left = shares.filter((s) => s.bars > 0).map((s) => ({ ...s }));
+  const out = new Map<number, { orderId: number | null; bars: number }[]>(lots.map((l) => [l.lotId, []]));
+  const cap = new Map(lots.map((l) => [l.lotId, l.nos]));
+  const add = (lotId: number, orderId: number | null, n: number) => {
+    const list = out.get(lotId)!;
+    const prev = list.find((x) => x.orderId === orderId);
+    if (prev) prev.bars += n;
+    else list.push({ orderId, bars: n });
+    cap.set(lotId, cap.get(lotId)! - n);
+  };
+  for (const l of lots) {
+    const s = left.find((x) => x.orderId === l.orderId);
+    if (!s) continue;
+    const n = Math.min(s.bars, cap.get(l.lotId)!);
+    if (n > 0) { add(l.lotId, s.orderId, n); s.bars -= n; }
+  }
+  const order = [...left.filter((s) => s.orderId !== null), ...left.filter((s) => s.orderId === null)];
+  for (const l of lots) {
+    for (const s of order) {
+      const n = Math.min(s.bars, cap.get(l.lotId)!);
+      if (n > 0) { add(l.lotId, s.orderId, n); s.bars -= n; }
+    }
+    if (cap.get(l.lotId)! > 0) add(l.lotId, null, cap.get(l.lotId)!);
+  }
+  return out;
+}
+
+/** Same allocation (order → bars, MANUAL only) as wanted? */
+export function sameAllocation(have: { orderId: number | null; bars: number; basis: string }[], want: { orderId: number | null; bars: number }[]): boolean {
+  if (have.some((h) => h.basis !== 'MANUAL')) return false;
+  const k = (xs: { orderId: number | null; bars: number }[]) => xs.filter((x) => x.bars > 0).map((x) => `${x.orderId ?? 'F'}:${x.bars}`).sort().join(',');
+  return k(have) === k(want);
+}
 
 export interface InvLine {
   no: number;
@@ -241,6 +282,18 @@ export function splitRevisionByNeed(revised: Record<string, number>, needs: { or
     needs.forEach((n, i) => { if (got[i] > 0) out.push({ orderId: n.orderId, lengthMm: Number(k), bars: got[i] }); });
   }
   return out;
+}
+
+/**
+ * Typed (weighbridge) weight carried into a lot length correction (run #58): within the receipt limit of the standard
+ * at the new length = kept; × 1000 within the limit = typed in MT (1.25 for 1,250 kg) → kg; else dropped (standard kg).
+ */
+export function typedWeightFix(typedKg: number | null, lengthMm: number, nos: number, kgPerM: number | null, limitPct: number): { kg: number | null; typed: number | null; how: 'NONE' | 'OK' | 'MT' | 'DROPPED' } {
+  if (typedKg === null || !(typedKg > 0)) return { kg: null, typed: null, how: 'NONE' };
+  const v = receiptWtCheck({ actualKg: typedKg, lengthMm, nos, kgPerM, limitPct });
+  if (v.ok) return { kg: typedKg, typed: typedKg, how: 'OK' };
+  if (v.likelyMt) return { kg: Math.round(typedKg * 1000 * 1000) / 1000, typed: typedKg, how: 'MT' };
+  return { kg: null, typed: typedKg, how: 'DROPPED' };
 }
 
 /** Status kept on lots / GRN booked before the count (Puja 09-12-2026). */
