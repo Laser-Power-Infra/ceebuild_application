@@ -13,8 +13,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ x
   return (
     <div className="flex flex-col gap-4">
       <PurchasePage role={role} />
-      {can(role, 'po.view') && <PurchaseExtras key={x ?? 'deliveries'} role={role} tab={x ?? null} />}
-      {can(role, 'po.view') && <TallyPoOutstandingCard money={can(role, 'money.view')} />}
+      {can(role, 'purchasePlan.view') && <PurchaseExtras key={x ?? 'deliveries'} role={role} tab={x ?? null} />}
+      {can(role, 'purchasePlan.view') && <TallyPoOutstandingCard money={can(role, 'money.view')} />}
     </div>
   );
 }
