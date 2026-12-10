@@ -4,20 +4,69 @@ import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { cleanFileName, putObject, s3Configured } from '@/lib/s3';
-import { geminiConfigured, geminiMimeOf } from '@/lib/gemini';
+import { GEMINI_MAX_INLINE_BYTES, geminiConfigured, geminiVia, N8N_MAX_INLINE_BYTES } from '@/lib/gemini';
 import { sha256 } from '@/lib/accounts/aiCache';
 import { accountsAiJson } from '@/lib/accounts/ai';
 import { mergePrefill, normaliseRead, PHOTO_READ_PROMPT, PHOTO_READ_SCHEMA, prefillFields, readSummary, type PhotoKind, type PhotoRead, type PhotoReadRaw } from '@/lib/factory/photoRead';
+import { AI_READ_TIMEOUT_MS, aiReadPlan, checkUpload, readFailNote, SAVED_NOT_READ, withTimeLimit } from '@/lib/factory/uploadFile';
 
 /**
  * "Add photos" (Puja 06-12-2026) on RM inward and galvanising OUT / IN challans: each photo goes to S3, is read once
  * (one lite AI call per file, cached by its sha256 in acc_ai_cache – the same photo is never read twice) and the read
  * values come back as a form pre-fill for the user to confirm. The photo row is kept in factory_photos (migration
  * 20261210190000; before it is applied the upload and read still work, the row is skipped) and logged in edit_logs.
+ * Puja 10-12-2026 (factory could not upload PDFs / kanta slips): PDF or photo up to 20 MB; the AI read never stops the
+ * upload – not set up / failed / n8n down / no answer within 20 s = the file is still stored and "Saved – could not read
+ * automatically, enter the values" (src/lib/factory/uploadFile.ts).
  */
 
-const MAX_BYTES = 12 * 1024 * 1024;
 const READ_PURPOSE = 'factory_photo_read';
+
+/** Checked upload (type + size) as a buffer; a UserError with the plain reason otherwise. */
+export async function uploadBuffer(f: File): Promise<{ buf: Buffer; hash: string; mime: string }> {
+  const c = checkUpload(f);
+  if (!c.ok) throw new UserError(c.error);
+  const buf = Buffer.from(await f.arrayBuffer());
+  return { buf, hash: sha256(buf), mime: c.mime };
+}
+
+/**
+ * The file in the file store under `prefix/<hash>.<ext>` (content-addressed: the same file is stored once). null key =
+ * no store set up on this server (dev); a store that is set up but fails is a UserError (the user must try again).
+ */
+export async function storeFactoryFile(prefix: string, f: { name: string; buf: Buffer; hash: string; mime: string }): Promise<string | null> {
+  if (!s3Configured) return null;
+  const ext = (f.name.match(/\.([a-z0-9]+)$/i)?.[1] ?? f.mime.split('/')[1] ?? 'bin').toLowerCase().replace(/[^a-z0-9]/g, '') || 'bin';
+  const key = `${prefix}/${f.hash.slice(0, 24)}.${ext}`;
+  try {
+    await putObject(key, f.buf, f.mime);
+  } catch (e) {
+    console.error('[factory upload] store failed', key, (e as Error)?.message);
+    throw new UserError(`${f.name}: the file could not be stored (file store not reachable) – try again in a minute.`);
+  }
+  return key;
+}
+
+/**
+ * One cached lite AI read of a stored file, never longer than AI_READ_TIMEOUT_MS and never throwing: no read = a note
+ * "Saved – could not read automatically, enter the values (…)". A read that finishes after the time limit is still
+ * cached by file hash, so the same file attached again is filled at once.
+ */
+export async function readFactoryFile(f: { name: string; buf: Buffer; hash: string; mime: string }): Promise<{ read: PhotoRead | null; cached: boolean; note: string | null }> {
+  const via = geminiVia();
+  const plan = aiReadPlan({ mime: f.mime, sizeBytes: f.buf.length, aiConfigured: geminiConfigured(), maxReadBytes: via === 'key' ? GEMINI_MAX_INLINE_BYTES : N8N_MAX_INLINE_BYTES });
+  if (!plan.read) return { read: null, cached: false, note: plan.note };
+  const r = await withTimeLimit(
+    accountsAiJson<PhotoReadRaw>({ purpose: READ_PURPOSE, hash: f.hash, files: [{ name: f.name, mimeType: f.mime, data: f.buf }], prompt: PHOTO_READ_PROMPT, schema: PHOTO_READ_SCHEMA, lite: true, guardPurpose: READ_PURPOSE, timeoutMs: AI_READ_TIMEOUT_MS - 2_000 }),
+    AI_READ_TIMEOUT_MS,
+  );
+  if (!r.ok) return { read: null, cached: false, note: readFailNote(r) };
+  try {
+    return { read: normaliseRead(r.value.data), cached: r.value.cached, note: null };
+  } catch (e) {
+    return { read: null, cached: false, note: readFailNote({ timedOut: false, error: (e as Error)?.message ?? 'unreadable answer' }) };
+  }
+}
 
 export interface PhotoResult {
   fileName: string;
@@ -41,40 +90,23 @@ async function tableReady(): Promise<boolean> {
 
 export async function addFactoryPhotos(kind: PhotoKind, refKey: string, files: File[], user: AuthUser): Promise<AddPhotosResult> {
   const list = files.filter((f) => f && f.size > 0);
-  if (!list.length) throw new UserError('Choose a photo of the challan or weighbridge slip.');
-  if (list.length > 6) throw new UserError('Up to 6 photos at a time.');
+  if (!list.length) throw new UserError('Choose a photo or PDF of the challan or weighbridge slip.');
+  if (list.length > 6) throw new UserError('Up to 6 files at a time.');
   const ref = refKey.slice(0, 60);
+  // Every file is checked (type + size) before any is stored, so a bad one never leaves half a batch saved.
+  for (const f of list) {
+    const c = checkUpload(f);
+    if (!c.ok) throw new UserError(c.error);
+  }
   const canStore = await tableReady();
   const out: PhotoResult[] = [];
   for (const f of list) {
-    if (f.size > MAX_BYTES) throw new UserError(`${f.name}: the photo is over 12 MB – take it again at a lower size.`);
-    const buf = Buffer.from(await f.arrayBuffer());
-    const hash = sha256(buf);
-    const mime = geminiMimeOf(f.name) ?? (f.type.startsWith('image/') || f.type === 'application/pdf' ? f.type : null);
-    // 1. File to S3 (content-addressed: the same photo is stored once).
-    let key: string | null = null;
-    if (s3Configured) {
-      const ext = (f.name.match(/\.([a-z0-9]+)$/i)?.[1] ?? (mime?.split('/')[1] ?? 'bin')).toLowerCase();
-      key = `factory-photos/${kind.toLowerCase()}/${hash.slice(0, 24)}.${ext}`;
-      await putObject(key, buf, mime ?? 'application/octet-stream').catch(() => {
-        key = null;
-      });
-    }
-    // 2. One lite AI read per file, cached by hash.
-    let read: PhotoRead | null = null;
-    let cached = false;
-    let note: string | null = null;
-    if (!mime) note = 'not an image / PDF – not read';
-    else if (!geminiConfigured()) note = 'AI reading is not set up – enter the values by hand';
-    else {
-      try {
-        const r = await accountsAiJson<PhotoReadRaw>({ purpose: READ_PURPOSE, hash, files: [{ name: f.name, mimeType: mime, data: buf }], prompt: PHOTO_READ_PROMPT, schema: PHOTO_READ_SCHEMA, lite: true, guardPurpose: READ_PURPOSE });
-        read = normaliseRead(r.data);
-        cached = r.cached;
-      } catch (e) {
-        note = `could not be read: ${e instanceof Error ? e.message : String(e)}`.slice(0, 300);
-      }
-    }
+    const up = { name: f.name, ...(await uploadBuffer(f)) };
+    const hash = up.hash;
+    // 1. File to the file store (content-addressed: the same photo is stored once).
+    const key = await storeFactoryFile(`factory-photos/${kind.toLowerCase()}`, up);
+    // 2. One lite AI read per file, cached by hash – never stops the upload (time limit 20 s).
+    const { read, cached, note } = await readFactoryFile(up);
     const summary = read ? readSummary(read) : note ?? '–';
     // 3. Photo row + edit log.
     let rowId = 0;
@@ -95,7 +127,7 @@ export async function addFactoryPhotos(kind: PhotoKind, refKey: string, files: F
   return {
     photos: out,
     prefill,
-    message: `${out.length} photo(s) added${out.some((p) => !p.url) ? ' (file storage not set up – not kept)' : ''}. ${n ? `${n} field(s) read – check them against the photo, then save.` : 'Nothing could be filled – enter the values by hand.'}`,
+    message: `${out.length} file(s) added${out.some((p) => !p.url) ? ' (file storage not set up on this server – not kept)' : ''}. ${n ? `${n} field(s) read – check them against the photo, then save.` : `${SAVED_NOT_READ} below, then save.`}`,
   };
 }
 

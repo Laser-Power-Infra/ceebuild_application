@@ -1,8 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { addKantaSlipAction, confirmKantaSlipAction, kantaMovementAction, kantaRecordsAction, linkKantaRecordAction } from '@/app/actions/kantaSlips';
+import { addKantaSlipAction, addManualKantaSlipAction, confirmKantaSlipAction, kantaMovementAction, kantaRecordsAction, linkKantaRecordAction } from '@/app/actions/kantaSlips';
 import { isKantaStage, kantaBrief, kantaFill, kantaText, SLIP_KIND_LABEL, type KantaFillFields, type KantaStage, type SlipKind, type SlipRefKind } from '@/lib/factory/kantaSlip';
+import { checkUpload, SAVED_NOT_READ, UPLOAD_ACCEPT, uploadFailText } from '@/lib/factory/uploadFile';
 import type { MovementView, SlipView } from '@/modules/factory/server/kantaSlips';
 import { Modal } from '@/components/Modal';
 
@@ -46,7 +47,7 @@ export function KantaSlips({ stage, moveKey, canEdit = true, onChange, title = '
       </div>
       <div className="grid gap-2 md:grid-cols-2">
         {(['EMPTY', 'LOADED'] as const).map((k) => (
-          <SlipSlot key={k} kind={k} stage={stage} moveKey={moveKey} slip={slipOf(k)} canEdit={canEdit} onDone={(m, text) => (update(m), setMsg(text ? { ok: true, text } : null))} onError={(text) => setMsg({ ok: false, text })} />
+          <SlipSlot key={k} kind={k} stage={stage} moveKey={moveKey} slip={slipOf(k)} canEdit={canEdit} onDone={(m, text) => (update(m), setMsg(text ? { ok: true, text } : null))} onError={() => setMsg(null)} />
         ))}
       </div>
       {msg && <p className={`mt-1 ${msg.ok ? 'text-green-700' : 'text-rose-700'}`}>{msg.text}</p>}
@@ -243,9 +244,18 @@ export function KantaRecordCell({ stage, refKind, refId, canEdit = false, title 
   );
 }
 
+/**
+ * One slip (empty or loaded vehicle). Puja 10-12-2026 (factory could not attach kanta slips / PDFs): "Take photo" opens
+ * the camera, "Photo / PDF" the phone's files (the old single input had capture="environment" = camera only, no PDF);
+ * "Type slip (no file)" saves slip no., vehicle and kg typed by hand; a slip the app could not read is still saved and the
+ * fields open to type; every error shows here, next to the buttons.
+ */
 function SlipSlot({ kind, stage, moveKey, slip, canEdit, onDone, onError }: { kind: SlipKind; stage: KantaStage; moveKey: string; slip: SlipView | null; canEdit: boolean; onDone: (m: MovementView, text?: string) => void; onError: (t: string) => void }) {
-  const input = useRef<HTMLInputElement>(null);
-  const [busy, setBusy] = useState(false);
+  const camera = useRef<HTMLInputElement>(null);
+  const files = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState('');
+  const [err, setErr] = useState('');
+  const [typing, setTyping] = useState(false);
   const [f, setF] = useState({ weightKg: '', printedNetKg: '', slipNo: '', vehicleNo: '', slipTime: '' });
   useEffect(() => {
     setF({
@@ -256,57 +266,99 @@ function SlipSlot({ kind, stage, moveKey, slip, canEdit, onDone, onError }: { ki
       slipTime: slip?.slipTime ? new Date(new Date(slip.slipTime).getTime() + 5.5 * 3600_000).toISOString().slice(0, 16) : '',
     });
   }, [slip]);
-  const upload = async (files: FileList | null) => {
-    const file = files?.[0];
+  const fail = (text: string) => {
+    setErr(text);
+    onError(text);
+  };
+  const upload = async (list: FileList | null) => {
+    const file = list?.[0];
+    if (camera.current) camera.current.value = '';
+    if (files.current) files.current.value = '';
     if (!file) return;
-    setBusy(true);
+    const c = checkUpload(file);
+    if (!c.ok) return fail(c.error);
+    setErr('');
+    setBusy('Uploading…');
     const fd = new FormData();
     fd.set('moveKey', moveKey);
     fd.set('stage', stage);
     fd.set('kind', kind);
     fd.set('file', file);
-    const r = await addKantaSlipAction(fd);
-    setBusy(false);
-    if (input.current) input.current.value = '';
-    if (!r.success) return onError(r.error);
-    onDone(r.data.movement, r.data.message);
+    try {
+      const r = await addKantaSlipAction(fd);
+      if (!r.success) return fail(r.error);
+      setTyping(false);
+      onDone(r.data.movement, r.data.message);
+    } catch (e) {
+      fail(uploadFailText(e));
+    } finally {
+      setBusy('');
+    }
   };
-  const confirm = async () => {
-    if (!slip) return;
-    setBusy(true);
-    const r = await confirmKantaSlipAction(stage, slip.id, f);
-    setBusy(false);
-    if (!r.success) return onError(r.error);
-    onDone(r.data, `${kind === 'EMPTY' ? 'Empty' : 'Loaded'} vehicle slip confirmed.`);
+  const save = async () => {
+    setErr('');
+    setBusy('Saving…');
+    try {
+      // A slip on screen not yet confirmed = confirm / correct it; none (or confirmed) + "Type slip" = a new typed slip.
+      const r = slip && !slip.confirmed && !typing ? await confirmKantaSlipAction(stage, slip.id, f) : await addManualKantaSlipAction(stage, moveKey, kind, f);
+      if (!r.success) return fail(r.error);
+      setTyping(false);
+      onDone(r.data, `${kind === 'EMPTY' ? 'Empty' : 'Loaded'} vehicle slip ${slip && !slip.confirmed && !typing ? 'confirmed' : 'saved (typed by hand)'}.`);
+    } catch (e) {
+      fail(uploadFailText(e));
+    } finally {
+      setBusy('');
+    }
   };
-  const read = slip && !slip.confirmed;
+  const startTyping = () => {
+    setErr('');
+    setF({ weightKg: '', printedNetKg: '', slipNo: slip?.slipNo ?? '', vehicleNo: slip?.vehicleNo ?? '', slipTime: '' });
+    setTyping(true);
+  };
+  const open = (slip && !slip.confirmed) || typing;
+  const btn = 'h-7 rounded px-2 font-semibold disabled:opacity-60';
   return (
     <div className={`rounded border bg-white p-2 ${slip?.confirmed ? 'border-green-300' : 'border-slate-200'}`}>
       <div className="mb-1 flex flex-wrap items-center gap-2">
         <b>{SLIP_KIND_LABEL[kind]}</b>
-        {slip?.confirmed && <span className="text-green-700">✓ {kg(slip.weightKg)}{slip.slipNo ? ` · slip ${slip.slipNo}` : ''} · confirmed by {slip.confirmedBy}</span>}
-        {slip?.url && <a href={slip.url} target="_blank" rel="noreferrer" className="text-blue-700 underline">{slip.fileName}</a>}
+        {slip?.confirmed && <span className="text-green-700">✓ {kg(slip.weightKg)}{slip.slipNo ? ` · slip ${slip.slipNo}` : ''}{slip.typed ? ' · typed by hand' : ''} · confirmed by {slip.confirmedBy}</span>}
+        {slip?.url ? <a href={slip.url} target="_blank" rel="noreferrer" className="text-blue-700 underline">{slip.fileName}</a> : slip?.typed ? <span className="text-slate-500">no slip file</span> : null}
         {canEdit && (
-          <button type="button" disabled={busy} onClick={() => input.current?.click()} className="ml-auto h-7 rounded bg-blue-600 px-2 font-semibold text-white disabled:opacity-60">
-            {busy ? 'Reading…' : slip ? 'Replace slip' : 'Attach slip'}
-          </button>
+          <span className="ml-auto flex flex-wrap gap-1">
+            <button type="button" disabled={!!busy} onClick={() => camera.current?.click()} className={`${btn} bg-blue-600 text-white`}>
+              {busy || (slip ? 'Replace – photo' : 'Take photo')}
+            </button>
+            <button type="button" disabled={!!busy} onClick={() => files.current?.click()} className={`${btn} border border-blue-600 bg-white text-blue-700`}>
+              Photo / PDF
+            </button>
+            {!open && (
+              <button type="button" disabled={!!busy} onClick={startTyping} className={`${btn} border border-slate-400 bg-white text-slate-700`}>
+                Type slip (no file)
+              </button>
+            )}
+          </span>
         )}
-        <input ref={input} type="file" accept="image/*,application/pdf" capture="environment" hidden onChange={(e) => void upload(e.target.files)} />
+        <input ref={camera} type="file" accept="image/*" capture="environment" hidden onChange={(e) => void upload(e.target.files)} />
+        <input ref={files} type="file" accept={UPLOAD_ACCEPT} hidden onChange={(e) => void upload(e.target.files)} />
       </div>
-      {read && (
+      {err && <p role="alert" className="mb-1 rounded bg-rose-50 px-2 py-1 font-semibold text-rose-800">{err}</p>}
+      {open && (
         <>
-          <p className="mb-1 text-slate-600">Read from the slip: {slip.aiSummary}. Check against the slip, correct, then confirm.</p>
+          <p className={`mb-1 ${typing ? 'text-slate-600' : slip?.readOk ? 'text-slate-600' : 'font-semibold text-amber-800'}`}>
+            {typing ? 'Type the values from the kanta slip (no file needed), then save.' : slip?.readOk ? `Read from the slip: ${slip.aiSummary}. Check against the slip, correct, then confirm.` : `${(slip?.aiSummary && slip.aiSummary !== '–' ? slip.aiSummary : SAVED_NOT_READ).replace(/\.$/, '')}. Type the kg, slip no. and vehicle from the slip, then confirm.`}
+          </p>
           <div className="flex flex-wrap gap-1">
             <input className={`${field} w-28`} placeholder={kind === 'EMPTY' ? 'Empty kg (tare)' : 'Loaded kg (gross)'} inputMode="decimal" value={f.weightKg} onChange={(e) => setF({ ...f, weightKg: e.target.value })} />
             <input className={`${field} w-24`} placeholder="Slip no." value={f.slipNo} onChange={(e) => setF({ ...f, slipNo: e.target.value })} />
             <input className={`${field} w-28`} placeholder="Vehicle no." value={f.vehicleNo} onChange={(e) => setF({ ...f, vehicleNo: e.target.value })} />
             <input className={`${field} w-40`} type="datetime-local" value={f.slipTime} onChange={(e) => setF({ ...f, slipTime: e.target.value })} />
             <input className={`${field} w-28`} placeholder="Net on slip (if any)" inputMode="decimal" value={f.printedNetKg} onChange={(e) => setF({ ...f, printedNetKg: e.target.value })} />
-            {canEdit && <button type="button" disabled={busy || !f.weightKg} onClick={() => void confirm()} className="h-8 rounded bg-green-700 px-2 font-semibold text-white disabled:opacity-50">Confirm</button>}
+            {canEdit && <button type="button" disabled={!!busy || !f.weightKg} onClick={() => void save()} className="h-8 rounded bg-green-700 px-2 font-semibold text-white disabled:opacity-50">{typing ? 'Save slip' : 'Confirm'}</button>}
+            {typing && <button type="button" disabled={!!busy} onClick={() => setTyping(false)} className="h-8 rounded border border-slate-300 bg-white px-2">Cancel</button>}
           </div>
         </>
       )}
-      {!slip && <p className="text-slate-500">Not attached yet.</p>}
+      {!slip && !typing && <p className="text-slate-500">Not attached yet – take a photo, pick a photo / PDF, or type the slip.</p>}
     </div>
   );
 }

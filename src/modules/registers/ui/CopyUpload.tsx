@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { fieldCls, labelCls } from '@/components/Modal';
 import { copiesForAction } from '@/app/actions/registers';
 import type { SectionLine } from '@/lib/registers/dispatchTrace';
+import { checkUpload, UPLOAD_ACCEPT, uploadFailText } from '@/lib/factory/uploadFile';
 
 // Invoice / dispatch / galvanising / annealing challan copies (user 05-12-2026): upload → OCR reads it once (cached
 // per file) → the fields and section-wise lines are proposed; the user checks them before saving.
@@ -65,9 +66,20 @@ const TYPES: Record<CopyRegisterKey, { value: string; label: string }[]> = {
 };
 
 async function post(form: FormData): Promise<CopyResult> {
-  const res = await fetch('/api/register-copies', { method: 'POST', body: form });
+  // Puja 10-12-2026: type / size checked before sending (20 MB, PDF or photo); a failed request says why in plain words.
+  const f = form.get('file');
+  if (f instanceof File) {
+    const c = checkUpload(f);
+    if (!c.ok) throw new Error(c.error);
+  }
+  let res: Response;
+  try {
+    res = await fetch('/api/register-copies', { method: 'POST', body: form });
+  } catch (e) {
+    throw new Error(uploadFailText(e));
+  }
   const j = (await res.json().catch(() => ({}))) as CopyResult & { error?: string };
-  if (!res.ok || j.error) throw new Error(j.error || 'Could not upload the copy.');
+  if (!res.ok || j.error) throw new Error(j.error || uploadFailText(null, res.status));
   return j;
 }
 
@@ -104,7 +116,7 @@ export function CopyUpload({ register, orderId, onRead }: { register: CopyRegist
             <option key={t.value} value={t.value}>{t.label}</option>
           ))}
         </select>
-        <input aria-label="Copy file" type="file" accept="application/pdf,image/*" disabled={busy} onChange={(e) => void pick(e.target.files?.[0])} className="text-xs" />
+        <input aria-label="Copy file" type="file" accept={UPLOAD_ACCEPT} disabled={busy} onChange={(e) => void pick(e.target.files?.[0])} className="text-xs" />
       </div>
       {msg && <p className="mt-1 text-xs text-slate-700">{msg}</p>}
     </div>
@@ -176,7 +188,7 @@ export function CopiesCell({ register, entryId, canAttach }: { register: CopyReg
       {canAttach && (
         <label className="cursor-pointer text-slate-600 hover:text-blue-700">
           {busy ? 'Reading…' : '+ attach'}
-          <input type="file" accept="application/pdf,image/*" className="hidden" disabled={busy} onChange={(e) => void attach(e.target.files?.[0])} />
+          <input type="file" accept={UPLOAD_ACCEPT} className="hidden" disabled={busy} onChange={(e) => void attach(e.target.files?.[0])} />
         </label>
       )}
       {err && <span className="text-rose-700">{err}</span>}
