@@ -16,6 +16,8 @@ import { saveSampleMarkerForm } from '@/app/actions/tmpl';
 import { QapStageChecks } from '@/modules/qa/ui/QapStageChecks';
 import { AddPhotosButton } from '@/modules/factory/ui/AddPhotosButton';
 import { listFactoryPhotos } from '@/modules/factory/server/photos';
+import { KantaRecordBox, KantaRecordCell } from '@/modules/factory/ui/KantaSlips';
+import { kantaTextsByRef } from '@/modules/factory/server/kantaSlips';
 import { challanLabel } from '@/lib/registers/galvTallyChallan';
 
 const S = FACTORY_SCREENS['FAC-01'];
@@ -97,6 +99,11 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
         {photos.length > 0 && (
           <p className="mb-2 text-xs text-slate-600">Photos: {photos.map((p, i) => <span key={p.id}>{i ? ' · ' : ''}{p.url ? <a className="text-blue-700 underline" href={p.url} target="_blank" rel="noreferrer">{p.fileName}</a> : p.fileName} ({p.summary})</span>)}</p>
         )}
+        {/* Rule 218 (Puja 10-12-2026): kanta slips (empty / loaded vehicle) of this challan next to the photos – the ones
+            attached when it was saved, or new ones linked at once; the net fills Weighbridge kg (yellow – check, then Save). */}
+        <div className="mb-2">
+          <KantaRecordBox stage={c.direction === 'OUT' ? 'GALV_OUT' : 'GALV_IN'} refKind="GALV_CHALLAN" refId={c.id} canEdit={edit} fill={{ formId: 'galv-ext-form', netField: 'weighbridgeKg', slipNoField: 'weighbridgeSlip', vehicleField: 'vehicleNo', noteField: 'remarks' }} />
+        </div>
         <form id="galv-ext-form" action={saveChallanExtForm} className="flex flex-wrap items-end gap-2 text-sm">
           <Back to={back} />
           <input type="hidden" name="challanId" value={c.id} />
@@ -262,6 +269,8 @@ async function List({ q, msg, admin, zg }: { q: string; msg?: string; admin: boo
   await ensureGalvLotNos();
   const [rows, zs] = await Promise.all([galvChallanList(q), zincSlabs()]);
   const lots = await lotNoMap(rows.map((r) => r.id));
+  // Rule 218: each challan's kanta slips (attach / complete them on the challan page, next to its photos).
+  const kanta = await kantaTextsByRef('GALV_CHALLAN', rows.map((r) => r.id));
   return (
     <div className="space-y-3 p-3 text-slate-900">
       <TallyPendingHere flows={['jwout']} />
@@ -294,6 +303,7 @@ async function List({ q, msg, admin, zg }: { q: string; msg?: string; admin: boo
           { key: 'order', label: 'Order', filter: true },
           { key: 'kg', label: 'Black / galv kg', align: 'right' },
           { key: 'wb', label: 'Weighbridge kg', align: 'right' },
+          { key: 'kanta', label: 'Kanta slips' },
           { key: 'zinc', label: 'Zinc issued kg', align: 'right' },
           { key: 'vehicle', label: 'Vehicle', filter: true },
           { key: 'mixed', label: 'Mixed', filter: true },
@@ -309,6 +319,7 @@ async function List({ q, msg, admin, zg }: { q: string; msg?: string; admin: boo
             order: r.poNumber,
             kg: r.direction === 'OUT' ? r.blackKg : r.galvKg,
             wb: num(r.ext?.weighbridgeKg),
+            kanta: kanta.get(r.id) ?? '',
             zinc: r.direction === 'OUT' ? num(r.ext?.zincSentKg) : null,
             vehicle: r.ext?.ownVehicle ? 'Own (V-01)' : r.ext?.vehicleNo ? 'Hired' : '',
             mixed: r.ext?.mixed ? 'Yes' : '',
@@ -320,6 +331,7 @@ async function List({ q, msg, admin, zg }: { q: string; msg?: string; admin: boo
                 {r.challanNo}
               </Link>
             ),
+            kanta: kanta.has(r.id) ? <KantaRecordCell stage={r.direction === 'IN' ? 'GALV_IN' : 'GALV_OUT'} refKind="GALV_CHALLAN" refId={r.id} /> : '–',
           },
           action: (
             <Link className="text-xs font-semibold text-blue-700 underline" href={`/factory/galvanising/challans?id=${r.id}`}>

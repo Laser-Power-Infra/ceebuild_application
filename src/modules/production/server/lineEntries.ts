@@ -1,7 +1,7 @@
 import { prisma } from '@/lib/prisma';
 
 /** One saved entry shown directly under its order · mark line on Stage entry (Puja 09-12-2026). */
-export type LineEntry = { id: number; date: string; shift: string | null; qty: number; machine: string; by: string | null; enteredBy: string | null; enteredById: number | null; /** IST day the entry was made (Undo: same day only). */ enteredDay: string; remark: string | null };
+export type LineEntry = { id: number; date: string; shift: string | null; qty: number; machine: string; by: string | null; enteredBy: string | null; enteredById: number | null; /** IST day the entry was made (Undo: same day only). */ enteredDay: string; remark: string | null; /** Kanta slips of the entry (rule 218), "Net … kg" / "Slip pending – …". */ kanta?: string | null };
 
 /** Key of a card line at a stage: `${cardLineId}|${operation}`. */
 export const lineKey = (cardLineId: number, operation: string) => `${cardLineId}|${operation}`;
@@ -19,6 +19,9 @@ export async function entriesByLine(cardLineIds: number[], operations: string[])
     orderBy: [{ entryDate: 'desc' }, { id: 'desc' }],
   });
   const out: Record<string, LineEntry[]> = {};
+  // Rule 218: kanta slips attached to an entry ("+ kanta slip" on Production Entry) show with it.
+  const { kantaTextsByRef } = await import('@/modules/factory/server/kantaSlips');
+  const K = rows.length ? await kantaTextsByRef('PRODUCTION_ENTRY', rows.map((r) => r.id)) : new Map<number, string>();
   for (const r of rows) {
     const k = lineKey(r.cardLineId!, r.operation);
     (out[k] ??= []).push({
@@ -32,6 +35,7 @@ export async function entriesByLine(cardLineIds: number[], operations: string[])
       enteredById: r.enteredById,
       enteredDay: new Date(r.enteredAt.getTime() + 5.5 * 3600_000).toISOString().slice(0, 10),
       remark: r.remark,
+      kanta: K.get(r.id) ?? null,
     });
   }
   return out;

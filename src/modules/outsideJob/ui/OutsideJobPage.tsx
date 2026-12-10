@@ -15,7 +15,7 @@ import {
   updateOutsideCardAction,
 } from '@/app/actions/outsideJob';
 import { AddEntryDialog } from '@/components/hub/AddEntryDialog';
-import { KantaSlips, newMoveKey } from '@/modules/factory/ui/KantaSlips';
+import { KantaRecordCell, KantaSlips, newMoveKey } from '@/modules/factory/ui/KantaSlips';
 import { CopiesCell } from '@/modules/registers/ui/CopyUpload';
 import { MaterialPicker, type PickRow } from '@/components/hub/MaterialPicker';
 import type { ChallanView, MarkOutsideRow, OutsideCardView, PartyBalance, ProcessRow } from '../types';
@@ -405,7 +405,7 @@ function ChallansTab({ canEdit }: { canEdit: boolean }) {
   return (
     <table className="w-full border-collapse bg-white">
       <thead>
-        <tr>{['Challan', 'Date', 'Kind', 'Out / in', 'Party', 'Lines', 'By', 'Copies (OCR)'].map((h) => <th key={h} className={th}>{h}</th>)}</tr>
+        <tr>{['Challan', 'Date', 'Kind', 'Out / in', 'Party', 'Lines', 'By', 'Copies (OCR)', 'Kanta slips'].map((h) => <th key={h} className={th}>{h}</th>)}</tr>
       </thead>
       <tbody>
         {rows.map((c) => (
@@ -419,6 +419,8 @@ function ChallansTab({ canEdit }: { canEdit: boolean }) {
             <td className={td}>{c.createdBy}</td>
             {/* Annealing / threading challan copies, out and party's return (user 05-12-2026: "ANIL in / out" = annealing). */}
             <td className={td}><CopiesCell register="outside" entryId={c.id} canAttach={canEdit} /></td>
+            {/* Rule 218: the challan's kanta slips (attached when saved, or later here). */}
+            <td className={td}><KantaRecordCell stage={c.direction === 'IN' ? 'OUTSIDE_IN' : 'OUTSIDE_OUT'} refKind="OUTSIDE_CHALLAN" refId={c.id} canEdit={canEdit} title={`Kanta slips – challan ${c.challanNo}`} /></td>
           </tr>
         ))}
       </tbody>

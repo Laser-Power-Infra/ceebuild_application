@@ -13,7 +13,9 @@ import { receiptNablMap } from '@/modules/tmpl/server/rm';
 import { fillReceiptHeatsForm, setReceiptNablForm } from '@/app/actions/tmpl';
 import { QapStageChecks } from '@/modules/qa/ui/QapStageChecks';
 import { AddPhotosButton } from '@/modules/factory/ui/AddPhotosButton';
-import { KantaSlipsFormField } from '@/modules/factory/ui/KantaSlips';
+import { KantaRecordCell, KantaSlipsFormField } from '@/modules/factory/ui/KantaSlips';
+import { movementsByRef } from '@/modules/factory/server/kantaSlips';
+import { kantaBrief } from '@/lib/factory/kantaSlip';
 
 const S = FACTORY_SCREENS['FAC-02'];
 /** Rules of the UI template FAC-02, shown on the page. */
@@ -169,7 +171,7 @@ function WhyEmpty({ why, vendor }: { why: InwardEmptyReason; vendor: string }) {
 
 async function Receipts({ edit, back, role }: { edit: boolean; back: string; role: string }) {
   const rs = await recentReceipts();
-  const nabl = await receiptNablMap(rs.map((r) => r.id));
+  const [nabl, kanta] = await Promise.all([receiptNablMap(rs.map((r) => r.id)), movementsByRef('RM_RECEIPT', rs.map((r) => r.id)).catch(() => ({}) as Awaited<ReturnType<typeof movementsByRef>>)]);
   return (
     <TemplateTable
       exportName="rm-inward-receipts"
@@ -191,6 +193,7 @@ async function Receipts({ edit, back, role }: { edit: boolean; back: string; rol
         { key: 'order', label: 'PO / order', filter: true },
         { key: 'lots', label: 'Section × length × pcs' },
         { key: 'kg', label: 'Weight kg', align: 'right' },
+        { key: 'kanta', label: 'Kanta slips' },
         { key: 'heat', label: 'Heat no.' },
         { key: 'note', label: 'Receipt note (vendor WhatsApp)', filter: true },
         { key: 'complaint', label: 'Complaint (outside tolerance)' },
@@ -216,6 +219,7 @@ async function Receipts({ edit, back, role }: { edit: boolean; back: string; rol
             order: r.poNumber,
             lots: r.lots.map((l) => `${l.sectionLabel ?? l.sectionKey} × ${l.measuredLengthMm} × ${l.nos}`).join('; '),
             kg: kg || null,
+            kanta: (kanta[r.id] ?? []).map((m) => kantaBrief(m.net)).join(' | ') || 'No kanta slip',
             heat: [...new Set(r.lots.map((l) => l.heatNo).filter(Boolean))].join(', '),
             note: r.note ? (NOTE_LABEL[r.note] ?? r.note) : '',
             complaint: r.complaint ? `${r.complaint.noticeNo} (${r.complaint.status})` : 'none',
@@ -226,6 +230,8 @@ async function Receipts({ edit, back, role }: { edit: boolean; back: string; rol
           },
           cells: {
             receipt: <b>{r.receiptNo}</b>,
+            // Rule 218: the receipt's kanta slips (from any receipt screen) + attach later.
+            kanta: <KantaRecordCell stage="RM_INWARD" refKind="RM_RECEIPT" refId={r.id} canEdit={edit} title={`Kanta slips – receipt ${r.receiptNo}`} />,
             order: <><Link className="text-blue-700 underline" href={`/orders/${r.orderId}`}>{r.poNumber}</Link> <BomChip orderId={r.orderId} /></>,
             lots: (
               <>

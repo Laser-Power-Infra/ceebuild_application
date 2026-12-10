@@ -100,7 +100,12 @@ export async function savePurchaseEntryForm(fd: FormData) {
     const tc = f.get('tc');
     const inv = f.get('invoice');
     const r = await savePurchaseEntry({ vendorId: id(i.vendorId), sectionKey: String(i.sectionKey ?? ''), date: String(i.recvDate ?? '') || null, rows, tcNotReceived: i.tcNot === 'on', tcFile: tc instanceof File && tc.size > 0 ? tc : null, invoiceFile: inv instanceof File && inv.size > 0 ? inv : null }, u);
-    return `Saved ${r.receiptNo} (${r.receipts} GRN).${r.outOfTol ? ` ${r.outOfTol} row(s) outside the length tolerance – sent to Puja.` : ''}${r.notes ? ` ${r.notes}` : ''}`;
+    // Rule 218 (Puja 10-12-2026): kanta slips attached next to the TC / bill photos go with the receipt(s).
+    const { linkMovement, movementNetKg } = await import('@/modules/factory/server/kantaSlips');
+    const linked = await linkMovement(i.moveKey, 'RM_RECEIPT', r.receiptIds, u).catch(() => 0);
+    const mv = linked ? await movementNetKg(i.moveKey).catch(() => null) : null;
+    const kanta = !linked ? '' : mv?.net.state === 'COMPLETE' ? ` Kanta net ${mv.net.netKg} kg kept with the receipt.` : ' Kanta slip pending – add the other slip on the receipt.';
+    return `Saved ${r.receiptNo} (${r.receipts} GRN).${r.outOfTol ? ` ${r.outOfTol} row(s) outside the length tolerance – sent to Puja.` : ''}${r.notes ? ` ${r.notes}` : ''}${kanta}`;
   });
 }
 /** Edit a received lot from "Entries done" (user 05-12-2026): length, pcs, actual kg, heat no – logged with the editor. */
@@ -503,8 +508,12 @@ export async function deleteScrapForm(fd: FormData) {
 }
 export async function addScrapSaleForm(fd: FormData) {
   await run(fd, EDITORS, async (u, i) => {
-    await addScrapSale(i, u);
-    return 'Scrap sale saved.';
+    const s = await addScrapSale(i, u);
+    // Rule 218 (Puja 10-12-2026): the buyer's vehicle kanta slips attached in the form go with the sale.
+    const { linkMovement, movementNetKg } = await import('@/modules/factory/server/kantaSlips');
+    const linked = await linkMovement(i.moveKey, 'SCRAP_SALE', [s.id], u).catch(() => 0);
+    const mv = linked ? await movementNetKg(i.moveKey).catch(() => null) : null;
+    return `Scrap sale saved.${!linked ? '' : mv?.net.state === 'COMPLETE' ? ` Kanta net ${mv.net.netKg} kg kept with the sale.` : ' Kanta slip pending – add the other slip on the sale.'}`;
   });
 }
 

@@ -24,6 +24,7 @@ import {
 import { CATEGORY_LABEL, PURCHASE_CATEGORIES } from '@/lib/orderExec/purchase';
 import { RATING_FACTORS, RATING_FACTOR_LABEL } from '@/lib/purchase/extras';
 import { Badge, Card, dmy, inputCls, rs, run, td, th, useLoad } from '@/modules/orderExec/ui/shared';
+import { KantaRecordCell } from '@/modules/factory/ui/KantaSlips';
 
 type Act = <T>(p: Promise<import('@/lib/actionResult').ActionResult<T>>) => Promise<void>;
 
@@ -196,7 +197,7 @@ function CashBuys({ data, canPropose, admin, act, setError }: { data: Data['cash
       )}
       <div className="overflow-x-auto">
         <table className="min-w-full">
-          <thead><tr>{['No.', 'Kind', 'Date', 'Vendor', 'Items', 'Amount', 'Reason', 'Bill', 'Status'].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
+          <thead><tr>{['No.', 'Kind', 'Date', 'Vendor', 'Items', 'Amount', 'Reason', 'Bill / kanta slip', 'Status'].map((h) => <th key={h} className={th}>{h}</th>)}</tr></thead>
           <tbody>
             {data.rows.map((r) => (
               <tr key={r.id} className={`border-t border-slate-100 ${r.overdue ? 'bg-rose-50' : ''}`}>
@@ -211,6 +212,10 @@ function CashBuys({ data, canPropose, admin, act, setError }: { data: Data['cash
                   {r.hasBill ? <a className="text-blue-700 underline" href={`/api/record-files/bill?id=${r.id}`} target="_blank" rel="noreferrer">bill</a> : canPropose ? (
                     <input type="file" accept="image/*,application/pdf" className="w-32 text-xs" onChange={async (e) => { const file = e.target.files?.[0]; if (file) { const u = await upload('bill', file).catch((er: Error) => (setError(er.message), null)); if (u) await act(attachCashBillAction(r.id, u.key, u.name)); } }} />
                   ) : <span className="text-rose-700">missing</span>}
+                  {/* Rule 218 (Puja 10-12-2026): kanta slips (empty / loaded vehicle) next to the bill photo. */}
+                  <div className="mt-0.5">
+                    <KantaRecordCell stage="CASH_PURCHASE" refKind="CASH_PURCHASE" refId={r.id} canEdit={canPropose} title={`Kanta slips – ${r.buyNo}`} />
+                  </div>
                 </td>
                 <td className={td}>
                   <Badge tone={r.status === 'APPROVED' ? 'green' : r.status === 'REJECTED' ? 'red' : 'amber'}>{r.status}</Badge>

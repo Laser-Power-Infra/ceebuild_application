@@ -36,6 +36,9 @@ import { DECISION_TONE, LotMappingPanel } from './LotMappingPanel';
 import { CuttingPlanTables, ReceiptLotsTable } from './ReceiptTables';
 import { canReallocate } from './LotAllocation';
 import { MarkDrawingIndex } from '@/modules/drawingmap/ui/MarkDrawingIndex';
+import { KantaRecordCell, KantaSlips, newMoveKey } from '@/modules/factory/ui/KantaSlips';
+import { kantaFill } from '@/lib/factory/kantaSlip';
+import type { MovementView } from '@/modules/factory/server/kantaSlips';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const LEN_TONE: Record<string, Tone> = { OK: 'green', SHORT: 'red', OVER_TOL: 'amber' };
@@ -138,6 +141,7 @@ export function ReceiptTab({ orderId, role, onChanged }: { orderId: number; role
                   {` · mill TC ${r.millTc ? '✓' : '✗'}`}
                   {r.photos ? ` · ${r.photos} photo(s)` : ''}
                 </span>
+                <KantaRecordCell stage="RM_INWARD" refKind="RM_RECEIPT" refId={r.id} canEdit={canEdit} title={`Kanta slips – receipt ${r.receiptNo}`} />
                 {isAdminRole(role) && (
                   <button
                     type="button"
@@ -293,6 +297,13 @@ function AddReceiptModal({ orderId, opts, money, onClose, onSaved }: { orderId: 
   const [photos, setPhotos] = useState<{ key: string; name: string }[]>([]);
   const [millTc, setMillTc] = useState<{ key: string; name: string } | null>(null);
   const [uploading, setUploading] = useState(false);
+  // Rule 218 (Puja 10-12-2026): kanta slips next to the photos; net goes into the remarks, vehicle when empty – check it.
+  const [moveKey] = useState(() => newMoveKey());
+  const onSlips = (m: MovementView) =>
+    setV((s) => {
+      const f = kantaFill(m.net, { vehicle: s.vehicleNo, note: s.remarks });
+      return f ? { ...s, vehicleNo: f.vehicle ?? s.vehicleNo, remarks: (f.note ?? s.remarks).slice(0, 1000) } : s;
+    });
   const [lots, setLots] = useState<LotDraft[]>([emptyLot()]);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -319,7 +330,7 @@ function AddReceiptModal({ orderId, opts, money, onClose, onSaved }: { orderId: 
     e.preventDefault();
     setSaving(true);
     setError('');
-    const r = await addReceiptAction(orderId, { ...v, vendorId, photos, millTcKey: millTc?.key ?? '', millTcName: millTc?.name ?? '', invoiceRate: money ? v.invoiceRate : '', lots });
+    const r = await addReceiptAction(orderId, { ...v, vendorId, photos, millTcKey: millTc?.key ?? '', millTcName: millTc?.name ?? '', invoiceRate: money ? v.invoiceRate : '', lots, moveKey });
     setSaving(false);
     if (r.success) onSaved(r.data.warning);
     else setError(r.error);
@@ -404,6 +415,9 @@ function AddReceiptModal({ orderId, opts, money, onClose, onSaved }: { orderId: 
           <div>
             <label className={labelCls} htmlFor="rc-rem">Remarks</label>
             <input id="rc-rem" maxLength={1000} className={fieldCls} value={v.remarks} onChange={set('remarks')} />
+          </div>
+          <div className="col-span-full">
+            <KantaSlips stage="RM_INWARD" moveKey={moveKey} onChange={onSlips} />
           </div>
         </div>
 

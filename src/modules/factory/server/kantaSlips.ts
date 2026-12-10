@@ -8,7 +8,7 @@ import { geminiConfigured, geminiMimeOf } from '@/lib/gemini';
 import { sha256 } from '@/lib/accounts/aiCache';
 import { accountsAiJson } from '@/lib/accounts/ai';
 import { normaliseRead, PHOTO_READ_PROMPT, PHOTO_READ_SCHEMA, readSummary, type PhotoRead, type PhotoReadRaw } from '@/lib/factory/photoRead';
-import { isKantaStage, isMoveKey, movementNet, slipFromRead, SLIP_REF_KINDS, type KantaStage, type MovementNet, type SlipKind, type SlipRefKind } from '@/lib/factory/kantaSlip';
+import { isKantaStage, isMoveKey, kantaBrief, movementNet, refKindTakesStage, slipFromRead, SLIP_REF_KINDS, SLIP_REF_TABLE, type KantaStage, type MovementNet, type SlipKind, type SlipRefKind } from '@/lib/factory/kantaSlip';
 
 /**
  * Kanta slips (Puja 09-12-2026): one table for every stage where material moves by vehicle. The screen makes a movement
@@ -170,6 +170,57 @@ export async function linkMovement(moveKey: unknown, refKind: SlipRefKind, refId
     n += await db.$executeRaw(sql`INSERT INTO weighbridge_slip_refs (move_key, ref_kind, ref_id, created_by) VALUES (${moveKey}, ${refKind}, ${id}, ${user.name}) ON CONFLICT DO NOTHING`).catch(() => 0);
   }
   return n;
+}
+
+const toMovement = (moveKey: string, slips: SlipView[]): MovementView => ({
+  moveKey,
+  slips,
+  net: movementNet(slips.map((s) => ({ kind: s.kind, weightKg: s.weightKg, printedNetKg: s.printedNetKg, slipNo: s.slipNo, vehicleNo: s.vehicleNo, confirmed: s.confirmed }))),
+});
+
+/**
+ * Movements of many records of one kind in two queries (lists and record pages, rule 218): refId → its movements,
+ * in the order they were linked. Records without slips are left out. Empty before the migration.
+ */
+export async function movementsByRef(refKind: SlipRefKind, refIds: number[]): Promise<Record<number, MovementView[]>> {
+  const ids = [...new Set(refIds.filter((n) => Number.isInteger(n) && n > 0))].slice(0, 1000);
+  const out: Record<number, MovementView[]> = {};
+  if (!ids.length || !(SLIP_REF_KINDS as readonly string[]).includes(refKind) || !(await slipsReady())) return out;
+  const refs = await prisma.$queryRaw<{ move_key: string; ref_id: number }[]>(sql`SELECT move_key, ref_id FROM weighbridge_slip_refs WHERE ref_kind = ${refKind} AND ref_id IN (${Prisma.join(ids)}) ORDER BY id`).catch(() => []);
+  if (!refs.length) return out;
+  const keys = [...new Set(refs.map((r) => r.move_key))];
+  const rows = await prisma.$queryRaw<Row[]>(sql`SELECT ${COLS} FROM weighbridge_slips WHERE move_key IN (${Prisma.join(keys)}) AND superseded_at IS NULL ORDER BY id DESC`).catch(() => []);
+  const byKey = new Map<string, SlipView[]>();
+  for (const r of rows) byKey.set(r.move_key, [...(byKey.get(r.move_key) ?? []), view(r)]);
+  const mv = new Map(keys.map((k) => [k, toMovement(k, byKey.get(k) ?? [])]));
+  for (const r of refs) (out[r.ref_id] ??= []).push(mv.get(r.move_key)!);
+  return out;
+}
+
+/** Short kanta text per record for logs / server lists ("Net 10,250 kg" | "Slip pending – …"); records without slips left out. */
+export async function kantaTextsByRef(refKind: SlipRefKind, refIds: number[]): Promise<Map<number, string>> {
+  const m = await movementsByRef(refKind, refIds).catch(() => ({}) as Record<number, MovementView[]>);
+  return new Map(Object.entries(m).map(([id, ms]) => [Number(id), ms.map((x) => kantaBrief(x.net)).join(' | ')]));
+}
+
+/**
+ * Rule 218: slips attached on a saved record (a list row / record page – "+ kanta slip") are linked to it at once. The
+ * record must exist, the ref kind must take the stage, and the movement's slips must be of a stage the record takes.
+ * Logged in edit_logs.
+ */
+export async function linkRecordMovement(stage: KantaStage, moveKey: string, refKind: SlipRefKind, refId: number, user: AuthUser): Promise<MovementView[]> {
+  if (!(await slipsReady())) throw new UserError(MIGRATION);
+  if (!isMoveKey(moveKey)) throw new UserError('Open the slip box again – it lost its key.');
+  if (!refKindTakesStage(refKind, stage)) throw new UserError('These kanta slips cannot be linked to this record.');
+  if (!Number.isInteger(refId) || refId <= 0) throw new UserError('Record not found.');
+  const t = SLIP_REF_TABLE[refKind];
+  const exists = await prisma.$queryRaw<{ ok: number }[]>(sql`SELECT 1 AS ok FROM ${Prisma.raw(`"${t.table}"`)} WHERE ${Prisma.raw(`"${t.id}"`)} = ${refId} LIMIT 1`);
+  if (!exists.length) throw new UserError('Record not found – it may have been removed.');
+  const stages = await prisma.$queryRaw<{ stage: string }[]>(sql`SELECT DISTINCT stage FROM weighbridge_slips WHERE move_key = ${moveKey}`);
+  if (stages.some((s) => !refKindTakesStage(refKind, s.stage))) throw new UserError('These slips were attached for another stage – attach the slips again here.');
+  const n = await linkMovement(moveKey, refKind, [refId], user);
+  if (n) await prisma.editLog.create({ data: { tableName: 'weighbridge_slip_refs', recordId: refId, fieldName: `${refKind} kanta slips linked (${stage})`, oldValue: null, newValue: moveKey, ...auditUser(user) } }).catch(() => null);
+  return (await movementsByRef(refKind, [refId]))[refId] ?? [];
 }
 
 /** Net kg of a movement for a save (null = slips not complete). */

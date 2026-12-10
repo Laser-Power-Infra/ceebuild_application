@@ -29,6 +29,7 @@ export function LineEntryList({ entries, label, undo }: { entries: LineEntry[] |
             {e.date}
             {e.shift ? ` ${e.shift}` : ''} · <b>{e.qty}</b> pcs · {e.machine}
             {e.by ? ` · ${e.by}` : ''}
+            {e.kanta ? ` · Kanta ${e.kanta}` : ''}
             {undo && mayShowUndo(e, last, undo.user, undo.today) ? (
               <form action={undoStageEntryForm} style={{ display: 'inline', marginLeft: 4 }}>
                 <input type="hidden" name="_back" value={undo.back} />

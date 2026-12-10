@@ -1,6 +1,7 @@
 import 'server-only';
 import { prisma } from '@/lib/prisma';
 import type { EntryLogRow } from '@/lib/ui/entryLog';
+import { kantaTextsByRef } from '@/modules/factory/server/kantaSlips';
 
 // Galvanising out / in, job work and inspection logs (user 05-12-2026) in the same columns as the production log.
 
@@ -17,8 +18,10 @@ async function bomMarks(orderIds: number[]) {
 }
 
 export async function galvLog(limit = 500): Promise<EntryLogRow[]> {
-  const ls = await prisma.galvChallanLine.findMany({ orderBy: { id: 'desc' }, take: limit, select: { id: true, markNo: true, pieces: true, challan: { select: { challanNo: true, direction: true, challanDate: true, createdAt: true, createdByName: true, jobWorker: true, orderId: true, order: { select: { poNumber: true } } } } } });
+  const ls = await prisma.galvChallanLine.findMany({ orderBy: { id: 'desc' }, take: limit, select: { id: true, challanId: true, markNo: true, pieces: true, challan: { select: { challanNo: true, direction: true, challanDate: true, createdAt: true, createdByName: true, jobWorker: true, orderId: true, order: { select: { poNumber: true } } } } } });
   const B = await bomMarks([...new Set(ls.map((l) => l.challan.orderId))]);
+  // Rule 218: the challan's kanta slips (empty / loaded vehicle) with every line of it.
+  const K = await kantaTextsByRef('GALV_CHALLAN', [...new Set(ls.map((l) => l.challanId))]);
   return ls.map((l) => {
     const b = B.get(`${l.challan.orderId}|${(l.markNo ?? '').trim().toUpperCase()}`);
     return {
@@ -37,13 +40,15 @@ export async function galvLog(limit = 500): Promise<EntryLogRow[]> {
       cardNo: l.challan.challanNo,
       mappedTo: b ? `${l.challan.order.poNumber} · mark ${l.markNo}` : null,
       remark: [l.challan.jobWorker, l.challan.challanDate.toISOString().slice(0, 10)].filter(Boolean).join(' · '),
+      kanta: K.get(l.challanId) ?? null,
       status: b ? ('MAPPED' as const) : ('TO_BE_MAPPED' as const),
     };
   });
 }
 
 export async function jobWorkLog(limit = 500): Promise<EntryLogRow[]> {
-  const ls = await prisma.outsideChallanLine.findMany({ orderBy: { id: 'desc' }, take: limit, select: { id: true, qty: true, weightKg: true, sectionLabel: true, lengthMm: true, qtyRejected: true, checkOk: true, checkNote: true, challan: { select: { challanNo: true, direction: true, createdAt: true, createdByName: true, partyName: true } }, card: { select: { cardNo: true, orderId: true, poNumber: true, markNo: true, process: true, sectionLabel: true, cutLengthMm: true, unitWtKg: true } } } });
+  const ls = await prisma.outsideChallanLine.findMany({ orderBy: { id: 'desc' }, take: limit, select: { id: true, challanId: true, qty: true, weightKg: true, sectionLabel: true, lengthMm: true, qtyRejected: true, checkOk: true, checkNote: true, challan: { select: { challanNo: true, direction: true, createdAt: true, createdByName: true, partyName: true } }, card: { select: { cardNo: true, orderId: true, poNumber: true, markNo: true, process: true, sectionLabel: true, cutLengthMm: true, unitWtKg: true } } } });
+  const K = await kantaTextsByRef('OUTSIDE_CHALLAN', [...new Set(ls.map((l) => l.challanId))]);
   return ls.map((l) => ({
     id: `JW-${l.id}`,
     at: l.challan.createdAt.toISOString(),
@@ -60,6 +65,7 @@ export async function jobWorkLog(limit = 500): Promise<EntryLogRow[]> {
     cardNo: `${l.challan.challanNo}${l.card ? ` / ${l.card.cardNo}` : ''}`,
     mappedTo: l.card ? `${l.card.poNumber} · mark ${l.card.markNo}` : null,
     remark: [l.challan.partyName, l.qtyRejected ? `${l.qtyRejected} rejected` : null, l.checkOk === true ? 'check OK' : l.checkOk === false ? 'check not OK' : null, l.checkNote].filter(Boolean).join(' · ') || null,
+    kanta: K.get(l.challanId) ?? null,
     status: l.card ? ('MAPPED' as const) : ('TO_BE_MAPPED' as const),
   }));
 }

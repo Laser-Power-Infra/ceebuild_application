@@ -21,6 +21,7 @@ import {
 } from '@/app/actions/logisticsExtras';
 import { Badge, Card, dmy, inputCls, rs, run, useLoad } from './shared';
 import type { TrackingExtView, TripLogView } from '../server/logisticsExtras';
+import { KantaRecordCell } from '@/modules/factory/ui/KantaSlips';
 
 // WP11 r3 (Puja 01-12-2026 mail D): gate arrival / detention + truck photo, delay / POD shortfall, transporter bills trip-wise.
 
@@ -163,6 +164,8 @@ function TripRow({ v, log, canEdit, canApprove, money, onSave, onPhoto, onApprov
             photo {i + 1}
           </a>
         ))}
+        {/* Rule 218 (Puja 10-12-2026): kanta slips of this vehicle (empty / loaded) next to the truck photos. */}
+        <KantaRecordCell stage="VEHICLE_TRIP" refKind="VEHICLE_INDENT" refId={v.id} canEdit={canEdit} title={`Kanta slips – ${v.indentNo}${v.vehicleNo ? ` · ${v.vehicleNo}` : ''}`} />
       </div>
       {canEdit ? (
         <div className="mt-1 flex flex-wrap items-end gap-1">
@@ -209,6 +212,8 @@ function PodRow({ d, ext, canEdit, onSave }: { d: DispatchLite; ext: Ext | null;
             POD copy
           </a>
         )}
+        {/* Rule 218: the dispatch's kanta slips (from the dispatch entry, or attached here) next to the POD copy. */}
+        <KantaRecordCell stage="DISPATCH" refKind="DISPATCH" refId={d.dispatchId} canEdit={canEdit} title={`Kanta slips – dispatch ${d.poNumber}`} />
       </div>
       {canEdit && !ext?.podReceivedOn && (
         <div className="mt-1 flex flex-wrap items-center gap-1">

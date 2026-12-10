@@ -112,7 +112,11 @@ async function reserve(orderId: number, user: Parameters<typeof generateProducti
 export async function addReceiptAction(orderId: unknown, input: unknown) {
   return write(async (user) => {
     const id = toId(orderId, 'order');
-    const r = await addReceipt(id, obj(input), user);
+    const i = obj(input);
+    const r = await addReceipt(id, i, user);
+    // Rule 218 (Puja 10-12-2026): kanta slips attached in the form go with the receipt (same ref kind as Factory › RM inward).
+    const { linkMovement } = await import('@/modules/factory/server/kantaSlips');
+    await linkMovement(i.moveKey, 'RM_RECEIPT', [r.id], user).catch(() => 0);
     const w = await reserve(id, user);
     // Puja 01-12-2026: the 7 receipt checks against the PO line run at once; any failure notifies the vendor.
     let v: string | null = null;

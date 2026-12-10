@@ -230,6 +230,9 @@ export async function productionEntryLog(operations: string[] | null, limit = 50
     return hit ? `indent ${hit.indent.indentNo} · ${hit.barLengthMm} mm${hit.indent.status === 'DRAFT' ? ' (draft)' : ''}` : null;
   };
   const manual = es.some((e) => e.mapStatus === 'MANUAL') ? await unmappedEntries(null).catch(() => []) : [];
+  // Rule 218: kanta slips attached to a production entry (Production Entry "+ kanta slip").
+  const { kantaTextsByRef } = await import('@/modules/factory/server/kantaSlips');
+  const KS = await kantaTextsByRef('PRODUCTION_ENTRY', es.map((e) => e.id));
   const C = new Map(manual.map((m) => [m.id, [...m.cardLines.map((c) => ({ value: `C${c.cardLineId}`, label: `${c.poNumber} · ${c.markNo} · ${c.sectionLabel} × ${c.cutLengthMm} (${c.cardNo}) – ${c.why}` })), ...m.bomLines.map((b) => ({ value: `B${b.bomLineId}`, label: `BOM ${b.markNo} · ${b.section ?? ''} × ${b.lengthMm ?? '–'}${b.suggested ? ' (suggested)' : ''}` }))]]));
   return es.map((e) => {
     const l = e.cardLineId ? L.get(e.cardLineId) : undefined;
@@ -261,6 +264,7 @@ export async function productionEntryLog(operations: string[] | null, limit = 50
         return base ? `${base}${ind ? ` · ${ind}` : ' · no open indent line'}` : null;
       })(),
       remark: e.remark,
+      kanta: KS.get(e.id) ?? null,
       status,
       candidates: status === 'TO_BE_MAPPED' ? (C.get(e.id) ?? []) : undefined,
     };

@@ -21,6 +21,8 @@ export interface EntryLogRow {
   status: EntryStatus;
   /** Production manual entries: the card-entry id (for Map now / Delete). */
   entryId?: number | null;
+  /** Kanta slips of the record (rule 218): "Net 10,250 kg" / "Slip pending – …"; absent = none attached. */
+  kanta?: string | null;
   candidates?: { value: string; label: string }[];
 }
 

@@ -11,6 +11,8 @@ import { Back, btn, btnGrey, Card, field, kg, Msg } from '@/modules/stores/ui/ki
 import { StatusPill, TemplateHeader, TemplateTable, TemplateTiles } from '@/components/ui/templateF';
 import { FACTORY_SCREENS } from '@/lib/ui/factoryScreens';
 import { CopiesCell } from '@/modules/registers/ui/CopyUpload';
+import { KantaRecordCell, KantaSlipsFormField } from '@/modules/factory/ui/KantaSlips';
+import { kantaTextsByRef } from '@/modules/factory/server/kantaSlips';
 
 export const metadata = { title: 'Scrap · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -53,7 +55,8 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
   const money = false as boolean;
   const back = '/factory/scrap';
   const [y, l, t, chk] = await Promise.all([scrapYard(), scrapLists(), scrapTotals(), barSplitCheck().catch(() => null)]);
-  const auto = t.rows.filter((e) => AUTO.has(e.source));
+  const saleKanta = await kantaTextsByRef('SCRAP_SALE', l.sales.map((s) => s.id));
+  const auto =t.rows.filter((e) => AUTO.has(e.source));
   const by = (['stage', 'section', 'order', 'machine', 'date'] as const).includes(sp.by as never) ? (sp.by as 'stage') : 'stage';
   const byRows = { stage: t.byStage, section: t.bySection, order: t.byOrder, machine: t.byMachine, date: t.byDate }[by];
   const byLabel = { stage: 'Stage', section: 'Section', order: 'Order', machine: 'Machine', date: 'Date' }[by];
@@ -151,8 +154,12 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
       )}
       {office && (
         <Card title="Scrap sale">
-          <form action={addScrapSaleForm} className="flex flex-wrap gap-2">
+          <form id="scrap-sale-form" action={addScrapSaleForm} className="flex flex-wrap gap-2">
             <Back to={back} />
+            {/* Rule 218 (Puja 10-12-2026): kanta slips of the buyer's vehicle (empty / loaded) – net fills kg, slip no. fills Weighbridge slip (check, then save). */}
+            <div className="w-full">
+              <KantaSlipsFormField stage="SCRAP_SALE" formId="scrap-sale-form" netField="kg" slipNoField="weighbridgeSlip" />
+            </div>
             <input name="date" type="date" defaultValue={todayIst()} className={field} required />
             <input name="buyer" placeholder="Buyer" className={`${field} w-40`} required />
             <input name="kg" type="number" step="0.001" placeholder="kg" className={`${field} w-24`} required />
@@ -226,8 +233,15 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
             { key: 'kg', label: 'Kg', align: 'right' },
             { key: 'rate', label: 'Rate (Rs/kg)', align: 'right', money: true },
             { key: 'challan', label: 'Challan' },
+            { key: 'kanta', label: 'Kanta slips' },
           ]}
-          rows={l.sales.map((s) => ({ id: s.id, values: { date: ymd(s.saleDate), buyer: s.buyer, kg: Number(s.kg), rate: money && s.rate !== null ? Number(s.rate) : null, challan: s.challanNo ?? '' }, action: money ? <CopiesCell register="scrap" entryId={s.id} canAttach={edit} /> : undefined }))}
+          rows={l.sales.map((s) => ({
+            id: s.id,
+            values: { date: ymd(s.saleDate), buyer: s.buyer, kg: Number(s.kg), rate: money && s.rate !== null ? Number(s.rate) : null, challan: s.challanNo ?? '', kanta: saleKanta.get(s.id) ?? '' },
+            // Rule 218: the sale's kanta slips (+ attach later).
+            cells: { kanta: <KantaRecordCell stage="SCRAP_SALE" refKind="SCRAP_SALE" refId={s.id} canEdit={edit} title={`Kanta slips – scrap sale ${s.challanNo ?? s.buyer}`} /> },
+            action: money ? <CopiesCell register="scrap" entryId={s.id} canAttach={edit} /> : undefined,
+          }))}
         />
       </Card>
       <Card title="Voice notes to Rakhi ma'am" id="scrap-voice">

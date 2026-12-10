@@ -123,6 +123,9 @@ export async function saveOtherAction(input: unknown) {
     async (user) => {
       const { data, photo } = await withPhoto(input);
       const r = await saveOther(data, user, photo);
+      // Rule 218 (Puja 10-12-2026): kanta slips attached next to the photo go with the entry.
+      const { linkMovement } = await import('@/modules/factory/server/kantaSlips');
+      await linkMovement(data.moveKey, 'PRODUCTION_ENTRY', [r.entryId], user).catch(() => 0);
       // Mapped in the backend straight away when there is one confident match (user 04-12-2026).
       const { autoMapManualEntries } = await import('@/modules/production/server/entryList');
       await autoMapManualEntries(user).catch(() => null);

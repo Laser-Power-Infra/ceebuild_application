@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { autoMapEntriesAction, mapManualEntryAction, unmappedEntriesAction } from '@/app/actions/dailyPlan';
 import { can } from '@/lib/auth/permissions';
 import type { UnmappedEntry } from '../dailyPlanTypes';
+import { KantaRecordCell } from '@/modules/factory/ui/KantaSlips';
 
 // "Other / Manual – to be mapped" (Puja 30-11 msg 3, interim rule): entries typed with order + mark +
 // length before the order's BOM / card was in the app. Each is assigned to a released card line (booked
@@ -65,6 +66,8 @@ export function MapEntriesPage({ role, showOldEntries = true }: { role: string; 
             <span><b>{e.qty}</b> pcs</span>
             <span className="text-slate-500">{e.operatorName ? `operator ${e.operatorName} · ` : ''}by {e.enteredBy}</span>
             {e.photoKey && <a className="text-blue-700 underline" href={`/api/attachments/${encodeURIComponent(e.photoKey)}`} target="_blank" rel="noreferrer">photo</a>}
+            {/* Rule 218: the entry's kanta slips next to its photo (+ attach later). */}
+            <KantaRecordCell stage="PRODUCTION" refKind="PRODUCTION_ENTRY" refId={e.id} canEdit={can(role, 'productionEntry.edit')} title={`Kanta slips – entry #${e.id}`} />
           </div>
           {e.remark && <div className="text-xs text-slate-600">{e.remark}</div>}
           {e.suggestion && <div className="text-xs text-blue-800">BOM: {e.suggestion}</div>}

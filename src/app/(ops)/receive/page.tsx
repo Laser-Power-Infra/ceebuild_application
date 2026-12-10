@@ -48,6 +48,7 @@ import { istDay } from '@/lib/factory/stageFlow';
 import { PriorityBadge } from '@/modules/production/ui/MarkPriorityBadge';
 import { entryPeopleLists } from '@/modules/production/server/entryPeople';
 import { entriesByLine } from '@/modules/production/server/lineEntries';
+import { KantaRecordCell, KantaSlipsFormField } from '@/modules/factory/ui/KantaSlips';
 import { ApprovedDrawingCell } from '@/modules/drawingmap/ui/ApprovedDrawingCell';
 
 export const metadata = { title: 'Factory entry · Ceebuild' };
@@ -1007,7 +1008,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
           {!vendors.length && <p className="small muted">{tr(lang, 'No party has an open PO now.', 'अभी किसी पार्टी का खुला PO नहीं है।')}</p>}
 
           {vendor && section && edit && (
-            <form action={savePurchaseEntryForm} className="space-y-3" style={{ marginTop: 12 }}>
+            <form id="purchase-entry-form" action={savePurchaseEntryForm} className="space-y-3" style={{ marginTop: 12 }}>
               <input type="hidden" name="_back" value={back} />
               <input type="hidden" name="vendorId" value={vendor.id} />
               <input type="hidden" name="sectionKey" value={section.sectionKey} />
@@ -1028,6 +1029,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                 <label className="text-sm"><input type="checkbox" name="tcNot" /> {tr(lang, 'TC not received', 'TC नहीं आया')}</label>
                 <label className="text-sm">{tr(lang, '5. Invoice / e-way bill (photo / PDF)', '5. बिल / ई-वे बिल (फोटो / PDF)')} <input type="file" name="invoice" accept="image/*,application/pdf" /></label>
               </div>
+              {/* Rule 218 (Puja 10-12-2026): kanta slips of the vehicle with / without load next to the photos – kept with the GRN(s). */}
+              <KantaSlipsFormField stage="RM_INWARD" formId="purchase-entry-form" title={tr(lang, '6. Kanta slips (empty / loaded vehicle)', '6. कांटा पर्ची (खाली / भरी गाड़ी)')} />
               <button className={btn}>{tr(lang, 'Save', 'सेव करें')}</button>
               <p className="small muted">{tr(lang, 'GRN no. is made by the app; invoice, e-way bill and vehicle nos are read from the uploaded bill. No PO or order to pick: the app matches each row to the open PO line with the same indented length (oldest first), works out the weight, checks length and pieces, and sends the vendor note. Rows outside the tolerance go to Puja – the factory never rejects.', 'PO / ऑर्डर नहीं चुनना है – ऐप ख़ुद मिलाएगा। टॉलरेंस से बाहर वाली लाइन पूजा जी के पास जाएगी।')}</p>
             </form>
@@ -1035,8 +1038,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
           <h4 style={{ margin: '16px 0 6px' }}>{tr(lang, 'Entries done and what the app mapped them to', 'की गई एंट्री और ऐप की मैपिंग')}</h4>
           <Tbl
             head={[tr(lang, 'GRN', 'GRN'), tr(lang, 'Party', 'पार्टी'), tr(lang, 'Section × length × pcs', 'सेक्शन × लंबाई × पीस'), tr(lang, 'Mapped to order', 'ऑर्डर पर मैप'), tr(lang, 'Indented length', 'इंडेंट लंबाई'), tr(lang, 'State', 'स्थिति'), tr(lang, 'Last edit', 'आख़िरी बदलाव'), ...(edit ? [''] : [])]}
-            rows={recent.slice(0, 20).flatMap((r) => r.lots.map((l) => [
-              r.receiptNo,
+            rows={recent.slice(0, 20).flatMap((r) => r.lots.map((l, li) => [
+              // Rule 218: the GRN's kanta slips (+ attach later) on its first lot row.
+              li === 0 ? <span key="g">{r.receiptNo}<br /><KantaRecordCell stage="RM_INWARD" refKind="RM_RECEIPT" refId={r.id} canEdit={edit} title={`Kanta slips – GRN ${r.receiptNo}`} /></span> : r.receiptNo,
               r.supplier ?? '–',
               `${l.sectionLabel ?? l.sectionKey} × ${l.measuredLengthMm} × ${l.nos}${l.wtKg !== null ? ` · ${Number(l.wtKg)} kg` : ''}`,
               r.poNumber,

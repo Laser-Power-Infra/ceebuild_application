@@ -89,7 +89,10 @@ export function EntryLog({ rows, admin, canMap = false, deletable = false }: { r
                   <td className="p-1 text-right">{r.kg !== null ? r.kg.toLocaleString('en-IN', { maximumFractionDigits: 1 }) : '–'}</td>
                   <td className="p-1">{r.cardNo ?? '–'}</td>
                   <td className="p-1">{r.mappedTo ?? (notMapped ? red : '–')}</td>
-                  <td className="max-w-[16rem] p-1">{r.remark ?? '–'}</td>
+                  <td className="max-w-[16rem] p-1">
+                    {r.remark ?? '–'}
+                    {r.kanta ? <div className="text-[11px] font-semibold text-green-800">Kanta: {r.kanta}</div> : null}
+                  </td>
                   <td className="p-1">{STATUS_LABEL[r.status]}</td>
                   <td className="whitespace-nowrap p-1">
                     {notMapped && canMap && r.entryId && (

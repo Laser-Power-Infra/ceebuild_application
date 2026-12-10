@@ -2,6 +2,24 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Kanta weight slip in every photos / notes section (rule 218, 10-12-2026, Puja)
+- "In the pictures and notes section add the kanta weight slip – add this provision" – all screens that have pictures / photos and notes. The same kanta slip box as galvanising OUT / IN, RM inward, dispatch and outside job work: slip of the vehicle without load (empty) and with load (loaded), photo / PDF, read once by AI (cached per file, pre-fill only), the user confirms slip no., vehicle, date / time and weight; net = loaded − empty.
+- Screens covered (new box next to the photos / notes):
+  - Order › RM receipt › Add receipt (next to "Photos of the material"): net into the remarks, vehicle when empty; linked to the receipt on save.
+  - Factory purchase entry (Receive › purchase, next to the TC and invoice photos, "6. Kanta slips"): linked to the GRN(s) on save; the save message says the net or "slip pending".
+  - Galvanising challan page (/factory/galvanising/challans?id=, next to Add photos): shows the slips attached when the challan was saved, or attaches new ones (linked at once); the net fills Weighbridge kg, slip no., vehicle and remarks (yellow – check, then Save).
+  - Scrap sale (Factory › Scrap): net fills kg, slip no. fills Weighbridge slip; linked to the sale on save.
+  - Production Entry (/production/daily): "+ kanta slip" next to "+ photo" of an entry just saved; Other / Manual next to its photo (net into the remark).
+  - Vehicle trips (Logistics › gate arrival / truck photo) and the dispatch POD row (next to the POD copy).
+  - Small cash / emergency purchase (Purchase extras, next to the bill photo).
+  - Dispatch and galvanising registers (order / all orders, next to Copies) and the outside job-work Challans tab (next to Copies OCR): attach later on an existing entry.
+- Shown wherever the record is viewed later (net kg + empty / loaded slip links): order RM receipts, Factory › RM inward › Receipts & notes (new "Kanta slips" column), purchase "Entries done", receipt / production / galvanising / job-work entry logs (under the remark), stage-entry lines, production "To be mapped", galvanising challan list, scrap sales, registers, trips, POD, cash purchases.
+- Skipped (reason): old daily entry page /production/daily/old (retired, entries before 01-12-2026); stage entry (+ Entry form has remarks but no photo section – its entries show their slips); stores inward / issue and client inspection (no photo / notes section); packing list and invoice register (documents of a dispatch – the dispatch's slips show there); maintenance job, asset, people photos (no material weighed); QA evidence / TC / LC / statutory uploads (documents); vendor acknowledgement page (vendor link, no login to confirm a slip).
+- The first kanta screens behave as before (KantaSlipsFormField only gained an optional slip-no. field).
+- Storage: weighbridge_slips.stage and weighbridge_slip_refs.ref_kind are free text – no migration. New stages PRODUCTION, SCRAP_SALE, VEHICLE_TRIP, CASH_PURCHASE (rights: production entry, stock edit, vehicle indent, purchase propose); new ref kinds PRODUCTION_ENTRY (production_entry), SCRAP_SALE, VEHICLE_INDENT, CASH_PURCHASE; RM receipts from any screen use RM_RECEIPT. A slip box on a saved record links its movement at once (record must exist, slips of the record's own stage only, edit_logs).
+- Code: src/lib/factory/kantaSlip.ts, src/modules/factory/server/kantaSlips.ts, src/app/actions/kantaSlips.ts, src/modules/factory/ui/KantaSlips.tsx (KantaRecordBox, KantaRecordCell, batched loads), the screens above. Rule book 218. Tests: tests/kantaSlipScreens.test.ts.
+- How to test: Order › RM receipt › Add receipt → attach an empty and a loaded slip, confirm both → remarks get "Kanta net … kg (…)"; save → the receipt chip shows "Kanta Net … kg" with the slip links, and the same receipt shows it on Factory › RM inward › Receipts & notes. Galvanising challan page → attach slips → Weighbridge kg turns yellow with the net. Production Entry → save an entry → "+ kanta slip".
+
 ### Stage entry: the Save result shows inside the + Entry form (10-12-2026, fix – factory could not see why an entry was not saved)
 - Factory › Stage entry (cutting card and later-stage lines): after Save the page comes back to the same + Entry form, opened, with "Not saved – <reason>" (red) or the saved message (green) inside it, instead of only a banner at the top of the page. Form actions keep the #anchor of their back link.
 - Cutting card "Print" link is a plain link (it was prefetched as a page and answered 400 in the browser console).

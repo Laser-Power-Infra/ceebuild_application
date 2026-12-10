@@ -12,6 +12,8 @@ import { recordCardOffcutAction } from '@/app/actions/outsideJob';
 import type { EntryLine, EntryMachine } from '../dailyPlanTypes';
 import { PartMark } from '@/modules/assembly/ui/PartMark';
 import { ApprovedDrawingCell } from '@/modules/drawingmap/ui/ApprovedDrawingCell';
+import { KantaRecordCell, KantaSlips, newMoveKey } from '@/modules/factory/ui/KantaSlips';
+import { kantaFill } from '@/lib/factory/kantaSlip';
 
 // Production Entry (factory phone, Puja build guide 01-12-2026 step 6): choose the machine (or type /
 // scan the card no.), type the quantity made against a card line; it saves by itself when you leave
@@ -92,6 +94,8 @@ export function ProductionEntryPage({ role, showOldEntries = true }: { role: str
   const [err, setErr] = useState<string | null>(null);
   const [other, setOther] = useState({ open: false, operation: '', orderId: '', manualMarkNo: '', sectionKey: '', lengthMm: '', pieces: '', remark: '' });
   const [otherPhoto, setOtherPhoto] = useState<File | null>(null);
+  // Rule 218 (Puja 10-12-2026): kanta slips next to the photo; net into the remark (check it). New key per record.
+  const [otherMove, setOtherMove] = useState(() => newMoveKey());
   const [otherMsg, setOtherMsg] = useState<string | null>(null);
   const [off, setOff] = useState<Record<number, { pieces: string; lengthMm: string; msg?: string }>>({});
   // QR / link: ?card=PC-..&line=123 (card line) or ?card=PC-.. (whole card).
@@ -214,13 +218,14 @@ export function ProductionEntryPage({ role, showOldEntries = true }: { role: str
     const lm = labourMissing(labour);
     if (lm) return setOtherMsg(lm);
     const fd = new FormData();
-    fd.set('input', JSON.stringify({ machineId, operation: other.operation || machine?.operation, orderId: other.orderId, manualMarkNo: other.manualMarkNo, sectionKey: other.sectionKey, lengthMm: other.lengthMm, pieces: other.pieces, remark: other.remark, device: navigator.userAgent, ...head, ...labour }));
+    fd.set('input', JSON.stringify({ machineId, operation: other.operation || machine?.operation, orderId: other.orderId, manualMarkNo: other.manualMarkNo, sectionKey: other.sectionKey, lengthMm: other.lengthMm, pieces: other.pieces, remark: other.remark, device: navigator.userAgent, ...head, ...labour, moveKey: otherMove }));
     if (otherPhoto) fd.set('photo', otherPhoto);
     const r = await saveOtherAction(fd);
     if (!r.success) return setOtherMsg(r.error);
     setOtherMsg(`Saved ${tm(r.data.savedAt)} – ${'autoMapped' in r.data && r.data.autoMapped ? `booked on ${r.data.autoMapped} (Auto – within Puja rules), no flag` : other.orderId ? 'does not fit the order line – map it on the mapping screen / Flags to Puja' : 'flagged to Puja (map it to its order)'}.`);
     setOther({ open: false, operation: '', orderId: '', manualMarkNo: '', sectionKey: '', lengthMm: '', pieces: '', remark: '' });
     setOtherPhoto(null);
+    setOtherMove(newMoveKey());
   };
 
   return (
@@ -376,6 +381,12 @@ export function ProductionEntryPage({ role, showOldEntries = true }: { role: str
                   <input type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => void addPhoto(k, s.entryId!, e.target.files?.[0])} />
                 </label>
               )}
+              {/* Rule 218: kanta slips of the entry just saved, next to its photo. */}
+              {canEdit && s?.entryId ? (
+                <span className="ml-2">
+                  <KantaRecordCell stage="PRODUCTION" refKind="PRODUCTION_ENTRY" refId={s.entryId} canEdit title={`Kanta slips – entry ${l.markNo}`} />
+                </span>
+              ) : null}
               {s?.warn?.map((w, i) => <div key={i} className="font-semibold text-amber-700">⚠ {w}</div>)}
             </div>
           </div>
@@ -406,6 +417,18 @@ export function ProductionEntryPage({ role, showOldEntries = true }: { role: str
                 Photo (optional)
                 <input type="file" accept="image/*" capture="environment" className="block w-full text-sm" onChange={(e) => setOtherPhoto(e.target.files?.[0] ?? null)} />
               </label>
+              <KantaSlips
+                key={otherMove}
+                stage="PRODUCTION"
+                moveKey={otherMove}
+                title="Kanta slips (optional – empty / loaded vehicle)"
+                onChange={(m) =>
+                  setOther((o) => {
+                    const f = kantaFill(m.net, { note: o.remark });
+                    return f?.note !== undefined ? { ...o, remark: f.note.slice(0, 1000) } : o;
+                  })
+                }
+              />
               <div className="grid grid-cols-2 gap-2">
                 <button className="h-12 rounded-lg bg-slate-200 font-semibold" onClick={() => setOther((o) => ({ ...o, open: false }))}>Cancel</button>
                 <button className="h-12 rounded-lg bg-amber-600 font-semibold text-white" onClick={saveOther}>Record</button>

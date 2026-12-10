@@ -1,9 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { addKantaSlipAction, confirmKantaSlipAction, kantaMovementAction } from '@/app/actions/kantaSlips';
-import { SLIP_KIND_LABEL, type KantaStage, type SlipKind } from '@/lib/factory/kantaSlip';
+import { addKantaSlipAction, confirmKantaSlipAction, kantaMovementAction, kantaRecordsAction, linkKantaRecordAction } from '@/app/actions/kantaSlips';
+import { isKantaStage, kantaBrief, kantaFill, kantaText, SLIP_KIND_LABEL, type KantaFillFields, type KantaStage, type SlipKind, type SlipRefKind } from '@/lib/factory/kantaSlip';
 import type { MovementView, SlipView } from '@/modules/factory/server/kantaSlips';
+import { Modal } from '@/components/Modal';
 
 /** New movement key for a vehicle movement (one per entry form). */
 export const newMoveKey = () => `mv:${(typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now()}${Math.random()}`).replace(/[^A-Za-z0-9]/g, '').slice(0, 24)}`;
@@ -58,30 +59,187 @@ export function KantaSlips({ stage, moveKey, canEdit = true, onChange, title = '
  * When both slips are confirmed the net kg is put into the form field `netField` (yellow – check it) and the vehicle
  * into `vehicleField` when empty; `noteField` gets "Kanta net … kg (slip …)" added.
  */
-export function KantaSlipsFormField({ stage, formId, netField, vehicleField, noteField, canEdit = true }: { stage: KantaStage; formId: string; netField?: string; vehicleField?: string; noteField?: string; canEdit?: boolean }) {
+export function KantaSlipsFormField({ stage, formId, netField, vehicleField, noteField, slipNoField, canEdit = true, title }: { stage: KantaStage; formId: string; netField?: string; vehicleField?: string; noteField?: string; slipNoField?: string; canEdit?: boolean; title?: string }) {
   const [moveKey] = useState(() => newMoveKey());
-  const onChange = (m: MovementView) => {
-    const form = document.getElementById(formId) as HTMLFormElement | null;
-    if (!form || m.net.state !== 'COMPLETE' || m.net.netKg === null) return;
-    const set = (name: string | undefined, v: (cur: string) => string) => {
-      const el = name ? form.elements.namedItem(name) : null;
-      if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) return;
-      const next = v(el.value);
-      if (next === el.value) return;
-      el.value = next;
-      el.style.background = '#fef9c3';
-      el.title = 'Filled from the kanta slips – check it';
-    };
-    set(netField, () => String(m.net.netKg));
-    set(vehicleField, (cur) => cur || m.net.vehicleNos[0] || '');
-    const note = `Kanta net ${m.net.netKg} kg (loaded ${m.net.loadedKg} − empty ${m.net.emptyKg}${m.net.slipNos.length ? `, slip ${m.net.slipNos.join(' / ')}` : ''})`;
-    set(noteField, (cur) => (cur.includes('Kanta net') ? cur.replace(/Kanta net [^)]*\)/, note) : [cur, note].filter(Boolean).join(' · ')));
-  };
+  const onChange = (m: MovementView) => fillFormFromKanta(formId, m, { netField, vehicleField, noteField, slipNoField });
   return (
     <>
       <input type="hidden" name="moveKey" value={moveKey} form={formId} />
-      <KantaSlips stage={stage} moveKey={moveKey} canEdit={canEdit} onChange={onChange} />
+      <KantaSlips stage={stage} moveKey={moveKey} canEdit={canEdit} onChange={onChange} title={title} />
     </>
+  );
+}
+
+export interface KantaFormFields {
+  netField?: string;
+  vehicleField?: string;
+  noteField?: string;
+  slipNoField?: string;
+}
+
+/**
+ * Put a complete movement into a plain form's fields (yellow – check it): weight = net, vehicle / slip no. when empty,
+ * "Kanta net … kg (…)" into the notes (kantaFill). Nothing happens while the slips are not complete.
+ */
+export function fillFormFromKanta(formId: string, m: MovementView, f: KantaFormFields) {
+  const form = document.getElementById(formId) as HTMLFormElement | null;
+  if (!form) return;
+  const el = (name: string | undefined) => {
+    const e = name ? form.elements.namedItem(name) : null;
+    return e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement ? e : null;
+  };
+  const els = { net: el(f.netField), vehicle: el(f.vehicleField), note: el(f.noteField), slipNo: el(f.slipNoField) };
+  const cur: KantaFillFields = {};
+  for (const k of Object.keys(els) as (keyof typeof els)[]) if (els[k]) cur[k] = els[k]!.value;
+  const next = kantaFill(m.net, cur);
+  if (!next) return;
+  for (const k of Object.keys(next) as (keyof typeof els)[]) {
+    const e = els[k];
+    const v = next[k];
+    if (!e || v === undefined || v === e.value) continue;
+    e.value = v;
+    e.style.background = '#fef9c3';
+    e.title = 'Filled from the kanta slips – check it';
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Rule 218 (Puja 10-12-2026): "in the pictures and notes section add the kanta weight slip" on every screen with photos /
+// notes. A saved record (list row, record page) gets the same box: "+ kanta slip" files the slips under a new movement
+// and links it to the record at once (weighbridge_slip_refs, ref kind per record table); the record's slips show next to
+// its photos wherever it is listed. Loads are batched per ref kind (one call for a whole list).
+
+type Waiter = { ids: Set<number>; done: ((m: Record<number, MovementView[]>) => void)[] };
+const pendingLoads = new Map<SlipRefKind, Waiter>();
+/** Movements of one record; calls made in the same moment (a list of rows) go to the server as one batch. */
+export function loadRecordMovements(refKind: SlipRefKind, refId: number): Promise<MovementView[]> {
+  return new Promise((resolve) => {
+    let w = pendingLoads.get(refKind);
+    if (!w) {
+      const batch: Waiter = { ids: new Set(), done: [] };
+      w = batch;
+      pendingLoads.set(refKind, batch);
+      setTimeout(() => {
+        pendingLoads.delete(refKind);
+        void kantaRecordsAction(refKind, [...batch.ids]).then((r) => batch.done.forEach((d) => d(r.success ? r.data : {})));
+      }, 25);
+    }
+    w.ids.add(refId);
+    w.done.push((d) => resolve(d[refId] ?? []));
+  });
+}
+
+/** One movement as a chip: net (green) / slip pending (amber) + links to the empty / loaded slip files. */
+export function KantaMoveChip({ m }: { m: MovementView }) {
+  const done = m.net.state === 'COMPLETE';
+  const file = (k: SlipKind) => m.slips.find((s) => s.kind === k && s.confirmed) ?? m.slips.find((s) => s.kind === k) ?? null;
+  return (
+    <span className={`inline-flex flex-wrap items-center gap-1 rounded px-1.5 py-0.5 ${done ? 'bg-green-50 text-green-800' : 'bg-amber-50 text-amber-900'}`} title={kantaText(m.net)}>
+      <b>Kanta</b> {kantaBrief(m.net)}
+      {(['EMPTY', 'LOADED'] as const).map((k) => {
+        const s = file(k);
+        return s?.url ? (
+          <a key={k} className="text-blue-700 underline" href={s.url} target="_blank" rel="noreferrer">
+            {k === 'EMPTY' ? 'empty slip' : 'loaded slip'}
+          </a>
+        ) : null;
+      })}
+    </span>
+  );
+}
+
+/**
+ * The slip box of a saved record: its linked movements (complete / replace / confirm), or a new one that is linked to the
+ * record with the first slip. `fill` puts the net into the record page's form (as KantaSlipsFormField) after an upload /
+ * confirm – never on opening the page.
+ */
+export function KantaRecordBox({ stage, refKind, refId, canEdit = true, fill, onChange }: { stage: KantaStage; refKind: SlipRefKind; refId: number; canEdit?: boolean; fill?: KantaFormFields & { formId: string }; onChange?: (moves: MovementView[]) => void }) {
+  const [moves, setMoves] = useState<MovementView[] | null>(null);
+  const [fresh, setFresh] = useState<string[]>([]);
+  const [err, setErr] = useState('');
+  const linked = useRef(new Set<string>());
+  const seen = useRef(new Set<string>());
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  const load = useCallback(() => {
+    void loadRecordMovements(refKind, refId).then((ms) => {
+      ms.forEach((m) => linked.current.add(m.moveKey));
+      setMoves(ms);
+      onChangeRef.current?.(ms);
+      if (!ms.length && canEdit) setFresh((f) => (f.length ? f : [newMoveKey()]));
+    });
+  }, [refKind, refId, canEdit]);
+  useEffect(load, [load]);
+  const onMove = async (m: MovementView) => {
+    const first = !seen.current.has(m.moveKey);
+    seen.current.add(m.moveKey);
+    if (fill && !first) fillFormFromKanta(fill.formId, m, fill);
+    if (!m.slips.length || linked.current.has(m.moveKey)) return;
+    linked.current.add(m.moveKey);
+    const r = await linkKantaRecordAction(stage, m.moveKey, refKind, refId);
+    if (!r.success) {
+      linked.current.delete(m.moveKey);
+      return setErr(r.error);
+    }
+    setErr('');
+    onChangeRef.current?.(r.data);
+  };
+  if (moves === null) return <p className="text-xs text-slate-500">Loading kanta slips…</p>;
+  const stageOf = (m: MovementView): KantaStage => {
+    const st = m.slips[0]?.stage;
+    return isKantaStage(st) ? st : stage;
+  };
+  const boxes = [...moves.map((m) => ({ key: m.moveKey, stage: stageOf(m) })), ...fresh.filter((k) => !moves.some((m) => m.moveKey === k)).map((k) => ({ key: k, stage }))];
+  return (
+    <div className="flex flex-col gap-1 text-xs">
+      {!boxes.length && <p className="text-slate-500">No kanta slip attached.</p>}
+      {boxes.map((b, i) => (
+        <KantaSlips key={b.key} stage={b.stage} moveKey={b.key} canEdit={canEdit} onChange={(m) => void onMove(m)} title={boxes.length > 1 ? `Kanta slips – vehicle ${i + 1} (empty / loaded)` : undefined} />
+      ))}
+      {canEdit && boxes.length > 0 && (
+        <button type="button" className="self-start text-blue-700 underline" onClick={() => setFresh((f) => [...f, newMoveKey()])}>
+          + slips of another vehicle
+        </button>
+      )}
+      {err && <p className="text-rose-700">{err}</p>}
+    </div>
+  );
+}
+
+/**
+ * List cell (next to a row's photos / copies): the record's kanta slips as chips, and "+ kanta slip" opening the slip
+ * box for that record (rule 218). Read-only users see the chips only.
+ */
+export function KantaRecordCell({ stage, refKind, refId, canEdit = false, title = 'Kanta slips (empty / loaded vehicle)' }: { stage: KantaStage; refKind: SlipRefKind; refId: number; canEdit?: boolean; title?: string }) {
+  const [moves, setMoves] = useState<MovementView[] | null>(null);
+  const [open, setOpen] = useState(false);
+  const load = useCallback(() => void loadRecordMovements(refKind, refId).then(setMoves), [refKind, refId]);
+  useEffect(load, [load]);
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1 text-xs" onClick={(e) => e.stopPropagation()}>
+      {(moves ?? []).map((m) => (
+        <KantaMoveChip key={m.moveKey} m={m} />
+      ))}
+      {canEdit ? (
+        <button type="button" className="text-blue-700 underline" onClick={() => setOpen(true)}>
+          {moves?.length ? 'kanta slips' : '+ kanta slip'}
+        </button>
+      ) : moves && !moves.length ? (
+        <span className="text-slate-400">–</span>
+      ) : null}
+      {open && (
+        <Modal
+          title={title}
+          wide
+          onClose={() => {
+            setOpen(false);
+            load();
+          }}
+        >
+          <KantaRecordBox stage={stage} refKind={refKind} refId={refId} canEdit={canEdit} onChange={(ms) => setMoves(ms)} />
+        </Modal>
+      )}
+    </span>
   );
 }
 

@@ -3,7 +3,7 @@
 import { read, write, UserError } from '@/lib/actionResult';
 import { can, type Capability } from '@/lib/auth/permissions';
 import { getSessionUser } from '@/lib/auth/server';
-import { isKantaStage, isMoveKey, type KantaStage } from '@/lib/factory/kantaSlip';
+import { isKantaStage, isMoveKey, isSlipRefKind, type KantaStage } from '@/lib/factory/kantaSlip';
 import type { MovementView } from '@/modules/factory/server/kantaSlips';
 import type { GalvOutPreview } from '@/modules/registers/server/galvOutLots';
 
@@ -15,6 +15,11 @@ const STAGE_CAP: Record<KantaStage, Capability> = {
   DISPATCH: 'dispatch.edit',
   OUTSIDE_OUT: 'production.edit',
   OUTSIDE_IN: 'production.edit',
+  // Rule 218 (Puja 10-12-2026): every screen with photos and notes – same capability as the screen's own entry.
+  PRODUCTION: 'productionEntry.edit',
+  SCRAP_SALE: 'stock.edit',
+  VEHICLE_TRIP: 'vehicle.indent',
+  CASH_PURCHASE: 'purchase.propose',
 };
 const check = (role: string | null | undefined, stage: unknown) => {
   if (!isKantaStage(stage)) throw new UserError('Unknown stage for the kanta slip.');
@@ -62,6 +67,31 @@ export async function kantaMovementAction(moveKey: unknown) {
     const { movementView } = await import('@/modules/factory/server/kantaSlips');
     return movementView(moveKey);
   });
+}
+
+/** Rule 218: kanta slips linked to saved records (list cells, record pages) – refId → movements. */
+export async function kantaRecordsAction(refKind: unknown, ids: unknown) {
+  return read(async () => {
+    if (!(await getSessionUser().catch(() => null))) throw new UserError('Sign in again.');
+    if (!isSlipRefKind(refKind)) throw new UserError('Unknown record kind.');
+    const list = (Array.isArray(ids) ? ids : []).map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 500);
+    const { movementsByRef } = await import('@/modules/factory/server/kantaSlips');
+    return movementsByRef(refKind, list);
+  });
+}
+
+/** Rule 218: slips attached on a saved record ("+ kanta slip") are linked to it at once. */
+export async function linkKantaRecordAction(stage: unknown, moveKey: unknown, refKind: unknown, refId: unknown) {
+  return write<MovementView[]>(
+    async (u) => {
+      const st = check(u.role, stage);
+      if (!isSlipRefKind(refKind)) throw new UserError('Unknown record kind.');
+      if (!isMoveKey(moveKey)) throw new UserError('Open the slip box again – it lost its key.');
+      const { linkRecordMovement } = await import('@/modules/factory/server/kantaSlips');
+      return linkRecordMovement(st, moveKey, refKind, Number(refId), u);
+    },
+    { fallback: 'Could not link the kanta slips' },
+  );
 }
 
 /** "Match Tally now" on the galvanising page (same as the scheduler job). */

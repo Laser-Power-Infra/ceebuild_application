@@ -8,7 +8,12 @@
 
 import type { PhotoRead } from './photoRead';
 
-export const KANTA_STAGES = ['GALV_OUT', 'GALV_IN', 'RM_INWARD', 'DISPATCH', 'OUTSIDE_OUT', 'OUTSIDE_IN'] as const;
+/**
+ * Stages of a slip (weighbridge_slips.stage, free text). Rule 218 (Puja 10-12-2026, "in the pictures and notes section add
+ * the kanta weight slip" – every screen with photos and notes): + production entry, scrap sale, vehicle trip (gate in /
+ * out), small cash / emergency purchase.
+ */
+export const KANTA_STAGES = ['GALV_OUT', 'GALV_IN', 'RM_INWARD', 'DISPATCH', 'OUTSIDE_OUT', 'OUTSIDE_IN', 'PRODUCTION', 'SCRAP_SALE', 'VEHICLE_TRIP', 'CASH_PURCHASE'] as const;
 export type KantaStage = (typeof KANTA_STAGES)[number];
 export const isKantaStage = (s: unknown): s is KantaStage => typeof s === 'string' && (KANTA_STAGES as readonly string[]).includes(s);
 export const KANTA_STAGE_LABEL: Record<KantaStage, string> = {
@@ -18,14 +23,53 @@ export const KANTA_STAGE_LABEL: Record<KantaStage, string> = {
   DISPATCH: 'Dispatch / material out',
   OUTSIDE_OUT: 'Outside job work OUT',
   OUTSIDE_IN: 'Outside job work IN',
+  PRODUCTION: 'Production entry',
+  SCRAP_SALE: 'Scrap sale',
+  VEHICLE_TRIP: 'Vehicle trip (gate in / out)',
+  CASH_PURCHASE: 'Small cash / emergency purchase',
 };
 
 export type SlipKind = 'EMPTY' | 'LOADED';
 export const SLIP_KIND_LABEL: Record<SlipKind, string> = { EMPTY: 'Empty vehicle (without load)', LOADED: 'Loaded vehicle (with load)' };
 
-/** Records a movement's slips can be linked to (weighbridge_slip_refs.ref_kind). */
-export const SLIP_REF_KINDS = ['GALV_OUT_LOT', 'GALV_CHALLAN', 'RM_RECEIPT', 'DISPATCH', 'OUTSIDE_CHALLAN'] as const;
+/**
+ * Records a movement's slips can be linked to (weighbridge_slip_refs.ref_kind, free text – a new kind needs no migration).
+ * One kind per record table, whichever screen made the record (an RM receipt from Factory › RM inward, the order's RM
+ * receipt tab or the purchase entry is always RM_RECEIPT), so the slips show wherever that record is viewed.
+ */
+export const SLIP_REF_KINDS = ['GALV_OUT_LOT', 'GALV_CHALLAN', 'RM_RECEIPT', 'DISPATCH', 'OUTSIDE_CHALLAN', 'PRODUCTION_ENTRY', 'SCRAP_SALE', 'VEHICLE_INDENT', 'CASH_PURCHASE'] as const;
 export type SlipRefKind = (typeof SLIP_REF_KINDS)[number];
+export const isSlipRefKind = (k: unknown): k is SlipRefKind => typeof k === 'string' && (SLIP_REF_KINDS as readonly string[]).includes(k);
+
+/**
+ * The record table (+ its id column) behind each ref kind (rule 218: a slip is linked to a saved record only).
+ * PRODUCTION_ENTRY = the card / stage / other production entries (production_entry.entry_id).
+ */
+export const SLIP_REF_TABLE: Record<SlipRefKind, { table: string; id: string }> = {
+  GALV_OUT_LOT: { table: 'galv_out_lots', id: 'id' },
+  GALV_CHALLAN: { table: 'galv_challans', id: 'id' },
+  RM_RECEIPT: { table: 'rm_receipts', id: 'id' },
+  DISPATCH: { table: 'dispatches', id: 'id' },
+  OUTSIDE_CHALLAN: { table: 'outside_challans', id: 'id' },
+  PRODUCTION_ENTRY: { table: 'production_entry', id: 'entry_id' },
+  SCRAP_SALE: { table: 'scrap_sales', id: 'id' },
+  VEHICLE_INDENT: { table: 'vehicle_indents', id: 'id' },
+  CASH_PURCHASE: { table: 'purchase_cash_buys', id: 'id' },
+};
+
+/** Stages whose slips may be linked to a record of each kind (an OUT / IN challan takes the slips of its direction). */
+export const SLIP_REF_STAGES: Record<SlipRefKind, readonly KantaStage[]> = {
+  GALV_OUT_LOT: ['GALV_OUT'],
+  GALV_CHALLAN: ['GALV_OUT', 'GALV_IN'],
+  RM_RECEIPT: ['RM_INWARD'],
+  DISPATCH: ['DISPATCH'],
+  OUTSIDE_CHALLAN: ['OUTSIDE_OUT', 'OUTSIDE_IN'],
+  PRODUCTION_ENTRY: ['PRODUCTION'],
+  SCRAP_SALE: ['SCRAP_SALE'],
+  VEHICLE_INDENT: ['VEHICLE_TRIP'],
+  CASH_PURCHASE: ['CASH_PURCHASE'],
+};
+export const refKindTakesStage = (refKind: unknown, stage: unknown): boolean => isSlipRefKind(refKind) && isKantaStage(stage) && SLIP_REF_STAGES[refKind].includes(stage);
 
 /** Movement key made by the screen before the entry exists ("mv:" + random); slips are filed under it. */
 export const isMoveKey = (k: unknown): k is string => typeof k === 'string' && /^mv:[A-Za-z0-9_-]{6,60}$/.test(k);
@@ -148,4 +192,44 @@ export function kantaText(n: Pick<MovementNet, 'state' | 'emptyKg' | 'loadedKg' 
   if (!n || n.state === 'NONE') return 'Kanta slip pending';
   const f = (x: number | null) => (x === null ? '–' : x.toLocaleString('en-IN'));
   return `Kanta: empty ${f(n.emptyKg)} kg, loaded ${f(n.loadedKg)} kg, net ${n.state === 'COMPLETE' ? f(n.netKg) : '– (slip pending)'} kg${n.slipNos.length ? `, slip ${n.slipNos.join(' / ')}` : ''}`;
+}
+
+/** "Kanta net … kg (loaded … − empty …, slip …)" – the line a screen adds to its notes / remarks. */
+export function kantaNote(n: Pick<MovementNet, 'netKg' | 'loadedKg' | 'emptyKg' | 'slipNos'>): string {
+  return `Kanta net ${n.netKg} kg (loaded ${n.loadedKg} − empty ${n.emptyKg}${n.slipNos.length ? `, slip ${n.slipNos.join(' / ')}` : ''})`;
+}
+
+/** Put the kanta line into a note: replaces an earlier kanta line, else appended with " · ". */
+export function mergeKantaNote(cur: string, note: string): string {
+  return cur.includes('Kanta net') ? cur.replace(/Kanta net [^)]*\)/, note) : [cur, note].filter(Boolean).join(' · ');
+}
+
+export interface KantaFillFields {
+  /** The screen's weight field (kg). */
+  net?: string;
+  vehicle?: string;
+  note?: string;
+  slipNo?: string;
+}
+
+/**
+ * Values a screen's fields take from a complete movement (rule 218, same as the first kanta screens): weight = net (shown
+ * yellow for the user to check), vehicle / slip no. only when empty, the kanta line merged into the note. Only the keys
+ * present in `cur` are returned; null = slips not complete (nothing is filled).
+ */
+export function kantaFill(n: Pick<MovementNet, 'state' | 'netKg' | 'loadedKg' | 'emptyKg' | 'slipNos' | 'vehicleNos'>, cur: KantaFillFields): KantaFillFields | null {
+  if (n.state !== 'COMPLETE' || n.netKg === null) return null;
+  const out: KantaFillFields = {};
+  if (cur.net !== undefined) out.net = String(n.netKg);
+  if (cur.vehicle !== undefined) out.vehicle = cur.vehicle || n.vehicleNos[0] || '';
+  if (cur.slipNo !== undefined) out.slipNo = cur.slipNo || n.slipNos.join(' / ');
+  if (cur.note !== undefined) out.note = mergeKantaNote(cur.note, kantaNote(n));
+  return out;
+}
+
+/** Short status of a movement for a list cell: "Net 10,250 kg" / "Slip pending – empty vehicle slip". */
+export function kantaBrief(n: Pick<MovementNet, 'state' | 'netKg' | 'missing'> | null): string {
+  if (!n || n.state === 'NONE') return 'No kanta slip';
+  if (n.state === 'COMPLETE' && n.netKg !== null) return `Net ${n.netKg.toLocaleString('en-IN')} kg`;
+  return `Slip pending${n.missing.length ? ` – ${n.missing.join(', ')}` : ''}`;
 }

@@ -12,6 +12,7 @@ import { deleteRegisterEntryAction, listRegisterAction, listRegisterFacetAction,
 import { REGISTER_KPIS, REGISTER_LABELS, registerColumns, type RegisterKey, type RegisterRow } from '../columns';
 import { RegisterForm } from './RegisterForm';
 import { CopiesCell } from './CopyUpload';
+import { KantaRecordCell } from '@/modules/factory/ui/KantaSlips';
 
 /** One register as a server-paged table: per order (orderId) or across all orders. */
 export function RegisterTable({ register, orderId, role, onChanged }: { register: RegisterKey; orderId?: number; role: string; onChanged?: () => void }) {
@@ -44,6 +45,21 @@ export function RegisterTable({ register, orderId, role, onChanged }: { register
     if (register === 'dispatch' || register === 'invoice' || register === 'galv') {
       // Invoice / dispatch / galvanising challan copies (user 05-12-2026): open, or attach one (OCR read kept on the copy).
       cols.push({ key: '_copies', label: 'Copies', kind: 'text', width: 130, render: (r) => <CopiesCell register={register} entryId={r.id} canAttach={canEdit} /> });
+    }
+    if (register === 'dispatch' || register === 'galv') {
+      // Rule 218 (Puja 10-12-2026): the entry's kanta slips (empty / loaded vehicle) next to its copies / loading photo; attach later.
+      cols.push({
+        key: '_kanta',
+        label: 'Kanta slips',
+        kind: 'text',
+        width: 170,
+        render: (r) =>
+          register === 'dispatch' ? (
+            <KantaRecordCell stage="DISPATCH" refKind="DISPATCH" refId={r.id} canEdit={canEdit} title="Kanta slips – dispatch" />
+          ) : (
+            <KantaRecordCell stage={r.direction === 'IN' ? 'GALV_IN' : 'GALV_OUT'} refKind="GALV_CHALLAN" refId={r.id} canEdit={canEdit} title={`Kanta slips – challan ${r.challanNo ?? ''}`} />
+          ),
+      });
     }
     if (register === 'dispatch' || register === 'invoice') {
       cols.push({ key: '_trace', label: 'Trace', kind: 'text', width: 90, render: (r) => <a className="text-xs font-semibold text-blue-700 hover:underline" href={`/execution/order-trace?order=${r.orderId}`} onClick={(e) => e.stopPropagation()}>BOM → dispatch</a> });

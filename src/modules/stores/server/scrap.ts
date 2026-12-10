@@ -90,6 +90,7 @@ export async function addScrapSale(input: Record<string, unknown>, user: AuthUse
   }
   const row = await prisma.scrapSale.create({ data: { saleDate: reqDate(input.date, 'Date'), buyer: reqStr(input.buyer, 'Buyer', 120), challanNo: str(input.challanNo, 60), kg, rate: optNum(input.rate, 'Rate', 0, 1e6), weighbridgeSlip: str(input.weighbridgeSlip, 60), remarks: str(input.remarks, 300), createdByName: user.name } });
   await audit(prisma, user, 'scrap_sales', row.id, 'ALL_FIELDS', 'NONE (New Record)', input);
+  return { id: row.id };
 }
 
 /** Yard tile: booked − sold, by section, threshold and the next voice note. */

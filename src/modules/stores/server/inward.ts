@@ -735,7 +735,7 @@ export async function savePurchaseEntry(input: { vendorId: number; sectionKey: s
   if (input.invoiceFile && input.invoiceFile.size > 0) notes.push(doc?.invoiceNo || doc?.ewayBillNo ? `Read from the document: invoice ${doc?.invoiceNo ?? '–'}, e-way bill ${doc?.ewayBillNo ?? '–'}, vehicle ${doc?.vehicleNo ?? '–'}.` : 'Invoice / e-way bill could not be read – the file is kept with the receipt.');
   notes.unshift(`Weight check: ${wc.text}.`);
   if (dupNote) notes.push(dupNote);
-  return { receiptNo, receipts: done.length, outOfTol: m.outOfTol, notes: notes.join(' ') || null };
+  return { receiptNo, receipts: done.length, receiptIds: done.map((d) => d.receiptId), outOfTol: m.outOfTol, notes: notes.join(' ') || null };
 }
 
 /** Receipts whose TC was not received: "NABL test to be arranged" (closed by a TC / NABL upload). */
@@ -750,10 +750,13 @@ export async function receiptLog(limit = 500): Promise<import('@/lib/ui/entryLog
   const lots = await prisma.rmReceiptLot.findMany({
     orderBy: { id: 'desc' },
     take: limit,
-    select: { id: true, sectionKey: true, sectionLabel: true, measuredLengthMm: true, nos: true, wtKg: true, heatNo: true, decision: true, decisionReason: true, indentLineId: true, receipt: { select: { receiptNo: true, createdAt: true, createdByName: true, supplier: true, orderId: true, order: { select: { poNumber: true } } } } },
+    select: { id: true, receiptId: true, sectionKey: true, sectionLabel: true, measuredLengthMm: true, nos: true, wtKg: true, heatNo: true, decision: true, decisionReason: true, indentLineId: true, receipt: { select: { receiptNo: true, createdAt: true, createdByName: true, supplier: true, orderId: true, order: { select: { poNumber: true } } } } },
   });
   const lines = await prisma.rmIndentLine.findMany({ where: { id: { in: lots.map((l) => l.indentLineId).filter((x): x is number => !!x) } }, select: { id: true, barLengthMm: true, indent: { select: { indentNo: true } } } });
   const L = new Map(lines.map((l) => [l.id, l]));
+  // Rule 218: the receipt's kanta slips shown with every lot of it.
+  const { kantaTextsByRef } = await import('@/modules/factory/server/kantaSlips');
+  const K = await kantaTextsByRef('RM_RECEIPT', [...new Set(lots.map((l) => l.receiptId))]);
   return lots.map((l) => {
     const il = l.indentLineId ? L.get(l.indentLineId) : undefined;
     return {
@@ -772,6 +775,7 @@ export async function receiptLog(limit = 500): Promise<import('@/lib/ui/entryLog
       cardNo: l.receipt.receiptNo,
       mappedTo: il ? `${l.receipt.order.poNumber} · indent ${il.indent.indentNo} (${il.barLengthMm} mm)` : null,
       remark: [l.receipt.supplier, l.heatNo ? `heat ${l.heatNo}` : null, l.decision !== 'ACCEPTED' ? `${l.decision}${l.decisionReason ? ` – ${l.decisionReason}` : ''}` : null].filter(Boolean).join(' · ') || null,
+      kanta: K.get(l.receiptId) ?? null,
       status: il ? ('MAPPED' as const) : ('TO_BE_MAPPED' as const),
     };
   });
