@@ -10,6 +10,7 @@ import { ApprovedDrawingCell } from './ApprovedDrawingCell';
 import { approvedByLetter } from '@/lib/drawingmap/approvedRef';
 import Link from 'next/link';
 import { AlertTable, type AlertColumn } from '@/components/ui/AlertTable';
+import { AnnexLink } from '@/modules/assembly/ui/AnnexLink';
 
 // Production drawing + approved drawing per mark (Puja 01-12-2026, message 7), for Satya's shop floor:
 // angle / channel marks already cut come first (hole making, notching, welding next). Forming items
@@ -73,6 +74,8 @@ export function PartDrawingsPage({ role, initialOrderId }: { role: string | null
         {orderId ? <BomChip orderId={orderId} /> : null}
         <input className={field} placeholder="Filter mark / section / drawing" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
+      {/* Rule 217: the order's assembly & part drawing annexure (one PDF, latest revisions). */}
+      {orderId ? <AnnexLink key={orderId} orderId={orderId} /> : null}
       {msg && <p className="rounded bg-slate-100 px-3 py-2 text-sm">{msg}</p>}
       {!board ? (
         <p className="text-sm text-slate-500">Loading…</p>

@@ -12,14 +12,16 @@ import { offerAutoSendOn } from '@/modules/offer/server/send';
 import { ApprovedNotSentPanel } from '@/modules/enquiry/ui/OfferQueuePanels';
 
 /** admin_tasks sources that are factory to-dos without a login (shown to Factory / Admin). */
-const FACTORY_TASK_SOURCES = ['AIL1340_COUNT', 'BOM_VALIDATE', 'PART_DRAWING_VALIDATE'] as const;
+const FACTORY_TASK_SOURCES = ['AIL1340_COUNT', 'BOM_VALIDATE', 'PART_DRAWING_VALIDATE', 'ASSEMBLY_DRAWING_VALIDATE'] as const;
 
 /**
  * Where a to-do task is done: the order's BOM tab for a BOM task, the order's part drawings to validate for a part
- * drawing task (PART_DRAWINGS_1012), the order page, else the task's own screen.
+ * drawing task (PART_DRAWINGS_1012), the order's Drawings & mapping tab (assembly drawings, rule 217) for an assembly
+ * drawing task, the order page, else the task's own screen.
  */
 function taskHref(t: { refTable: string | null; refId: number | null; source: string | null }): string | null {
   if (t.refTable === 'orders' && t.refId && t.source === 'PART_DRAWING_VALIDATE') return `/factory/drawing-validation?order=${t.refId}`;
+  if (t.refTable === 'orders' && t.refId && t.source === 'ASSEMBLY_DRAWING_VALIDATE') return `/orders/${t.refId}?tab=mapping`;
   if (t.refTable === 'orders' && t.refId) return t.source === 'BOM_VALIDATE' ? `/orders/${t.refId}?tab=bom` : `/orders/${t.refId}`;
   if (t.refTable === 'rm_receipt_lots') return '/factory/rm-inward?tab=receipts';
   return null;

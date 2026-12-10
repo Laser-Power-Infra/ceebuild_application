@@ -17,6 +17,7 @@ import 'server-only';
 import { prisma } from '@/lib/prisma';
 import type { AuthUser } from '@/lib/auth/server';
 import { suggestPrefix, AD_INDEX } from '@/lib/assembly/core';
+import { isDrawnAd } from '@/lib/assembly/annex';
 import { norm } from '@/lib/drawingmap/mapping';
 import { rmScopeWhy, type RmScopeOrder } from '@/lib/bom/rmScope';
 import { PART_DRG_TASK_SOURCE, adPlan, gateReason, isBoughtOutLine, validationLabel, type MarkFacts } from '@/lib/drawingmap/partDrawingsJob';
@@ -127,6 +128,16 @@ export async function autoPartDrawingsForOrder(orderId: number, trigger: AutoPdT
     r.error = (e as Error).message ?? String(e);
     console.error('[auto part drawings]', orderId, trigger, e);
   }
+  // Rule 217: the order's assembly drawing annexure follows the BOM / part drawings (new revision of a parts-list sheet
+  // and AD-00 only when their content changed; Satya's single task) – any order with a BOM, also outside the RM scope
+  // (BOM confirmed), once the annexure is switched on (ASSEMBLY_ANNEX_1012 applied). Never throws.
+  const { annexAutoSync } = await import('@/modules/assembly/server/annex');
+  const ax = await annexAutoSync(orderId, AUTO_PD_USER);
+  if (ax) {
+    r.adsGenerated += ax.made;
+    if (ax.made || ax.task === 'CREATE' || ax.task === 'REFRESH') r.changed = true;
+    if (ax.note) r.note = [r.note, ax.note].filter(Boolean).join('; ');
+  }
   await saveStatus(r).catch((e) => console.error('[auto part drawings] status', orderId, e));
   return r;
 }
@@ -169,12 +180,13 @@ async function runOrder(r: AutoPdOrderResult, scopeIn: RmScopeOrder<RmScopeOrder
   // ---- item-wise assembly drawings: only where views are tagged on the client's approved sheets
   const { approvedAdDocNos } = await import('@/modules/approvals/server/register');
   const loadAds = async () => {
-    const files = await prisma.drawingFile.findMany({ where: { orderId, kind: 'ASSEMBLY', status: 'CURRENT' }, select: { itemKey: true, drawingNo: true, revision: true } });
+    const files = await prisma.drawingFile.findMany({ where: { orderId, kind: 'ASSEMBLY', status: 'CURRENT' }, select: { itemKey: true, drawingNo: true, revision: true, meta: true } });
     const approved = await approvedAdDocNos(orderId);
     const byPrefix = new Map<string, { drawingNo: string; revision: string; approved: boolean }>();
     for (const f of files) {
       const p = String(f.itemKey ?? '').replace(/^AD:/, '');
-      if (p && p !== AD_INDEX) byPrefix.set(p, { drawingNo: f.drawingNo, revision: f.revision, approved: approved.has(f.drawingNo) });
+      // Drawn ADs only (rule 217: a parts-list sheet never gates the part drawings and is no drawn AD for adPlan).
+      if (p && p !== AD_INDEX && isDrawnAd(f.meta, f.itemKey)) byPrefix.set(p, { drawingNo: f.drawingNo, revision: f.revision, approved: approved.has(f.drawingNo) });
     }
     return byPrefix;
   };

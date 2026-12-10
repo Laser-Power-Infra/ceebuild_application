@@ -940,7 +940,9 @@ const vInfo = (v: { status: string; validatedByName: string | null; validatedAt:
 
 /** Factory stamp on a generated drawing file (part batch / per-mark revision / GA). Other files unchanged. */
 export async function stampDrawingFile(fileId: number, bytes: Uint8Array): Promise<Uint8Array> {
-  const f = await prisma.drawingFile.findUnique({ where: { id: fileId }, select: { id: true, kind: true, source: true, orderId: true, marks: true, meta: true, approvalStatus: true, status: true } });
+  const f = await prisma.drawingFile.findUnique({ where: { id: fileId }, select: { id: true, kind: true, source: true, orderId: true, marks: true, meta: true, approvalStatus: true, status: true, drawingNo: true } });
+  // Rule 217: parts-list assembly sheets / annexure AD-00 carry their status (DRAFT until validated, superseded).
+  if (f && f.kind === 'ASSEMBLY' && f.orderId && f.source === 'GENERATED') return (await import('@/modules/assembly/server/annex')).stampAdFile(f, bytes);
   if (!f || !f.orderId || f.source !== 'GENERATED' || !['PRODUCTION', 'FOR_APPROVAL'].includes(f.kind)) return bytes;
   const ref = `DF:${f.id}`;
   const vals = await validationsFor(f.orderId, [ref]);

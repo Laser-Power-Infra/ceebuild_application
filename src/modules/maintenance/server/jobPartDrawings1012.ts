@@ -23,6 +23,7 @@
 import type { AuthUser } from '@/lib/auth/server';
 import { needUser, type JobCtx, type JobReport } from './jobTypes';
 import { adDrawingNo, AD_INDEX, suggestPrefix } from '@/lib/assembly/core';
+import { isDrawnAd } from '@/lib/assembly/annex';
 import { drawingKey, norm } from '@/lib/drawingmap/mapping';
 import { poNoKey } from '@/lib/orders/poNumber';
 import {
@@ -151,12 +152,13 @@ export async function runPartDrawings1012(ctx: JobCtx): Promise<JobReport> {
 
       // ---- assembly drawings (item-wise, AD-<prefix>)
       const loadAds = async () => {
-        const files = await prisma.drawingFile.findMany({ where: { orderId: o.id, kind: 'ASSEMBLY', status: 'CURRENT' }, select: { itemKey: true, drawingNo: true, revision: true } });
+        const files = await prisma.drawingFile.findMany({ where: { orderId: o.id, kind: 'ASSEMBLY', status: 'CURRENT' }, select: { itemKey: true, drawingNo: true, revision: true, meta: true } });
         const approved = await approvedAdDocNos(o.id);
         const byPrefix = new Map<string, { drawingNo: string; revision: string; approved: boolean }>();
         for (const f of files) {
           const p = String(f.itemKey ?? '').replace(/^AD:/, '');
-          if (p && p !== AD_INDEX) byPrefix.set(p, { drawingNo: f.drawingNo, revision: f.revision, approved: approved.has(f.drawingNo) });
+          // Drawn ADs only (rule 217: parts-list sheets never gate the part drawings).
+          if (p && p !== AD_INDEX && isDrawnAd(f.meta, f.itemKey)) byPrefix.set(p, { drawingNo: f.drawingNo, revision: f.revision, approved: approved.has(f.drawingNo) });
         }
         return byPrefix;
       };

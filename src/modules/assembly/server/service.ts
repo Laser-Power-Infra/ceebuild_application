@@ -9,7 +9,9 @@ import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { archiveFile, getObject, putObject, s3Configured } from '@/lib/s3';
 import { fileLink } from '@/lib/drawingmap/links';
-import { clientLabel } from '@/lib/orders/clientRef';
+import { clientLabel, projectRef } from '@/lib/orders/clientRef';
+import { drawingKey, norm } from '@/lib/drawingmap/mapping';
+import { approvedByLetter } from '@/lib/drawingmap/approvedRef';
 import {
   AD_INDEX,
   BOUGHT_OUT_PREFIXES,
@@ -27,7 +29,25 @@ import {
   type AdLine,
   type Disclaimer,
 } from '@/lib/assembly/core';
-import { renderAdIndexPdf, renderAssemblyDrawingPdf, type AdIndexRow, type AdView } from '@/lib/assembly/render';
+import { renderAssemblyDrawingPdf, type AdView } from '@/lib/assembly/render';
+import {
+  AD_UNIT_KIND,
+  INDEX_NOTES,
+  adAction,
+  adTypeOf,
+  compareAdKeys,
+  groupAnnex,
+  indexCheck,
+  indexHash,
+  isDrawnAd,
+  partsListHash,
+  partsListModel,
+  type AdType,
+  type AnnexHeader,
+  type AnnexIndexRow,
+  type AnnexLine,
+} from '@/lib/assembly/annex';
+import { renderAnnexIndexPdf, renderPartsListAdPdf } from '@/lib/assembly/annexRender';
 import { approvedAdDocNos, logSent, setStatusBySource } from '@/modules/approvals/server/register';
 
 // Item-wise assembly drawings (Puja Agarwal, mail 01-12-2026, message 8). The user tags boxes on the
@@ -270,6 +290,10 @@ export async function saveSheetRegions(form: FormData, user: AuthUser) {
 // ------------------------------------------------------------------ workspace (screen)
 
 export interface AdFileView {
+  /** DRAWN (views of the approved sheets) | PARTS_LIST (parts-list sheet, rule 217) | INDEX (AD-00). */
+  type: AdType;
+  /** Factory validation of this revision (drawing_validations unit AD), null = DRAFT. */
+  validated: { by: string | null; at: string | null } | null;
   id: number;
   drawingNo: string;
   revision: string;
@@ -287,6 +311,8 @@ export interface AdFileView {
 }
 export interface PrefixView {
   prefix: string;
+  /** Item group IT<n> / parts-list sheet: the item label(s). */
+  label: string | null;
   lines: number;
   weightKg: number;
   views: number;
@@ -309,6 +335,10 @@ export interface PartLineView {
 export interface AssemblyWorkspace {
   orderId: number;
   docketNo: string | null;
+  poNumber: string | null;
+  /** Annexure PDF (AD-00 + ADs, latest revisions) and the same with the per-mark part drawings (rule 217). */
+  annexHref: string;
+  annexPartsHref: string;
   approvedFiles: { id: number; drawingNo: string; revision: string; fileName: string; mimeType: string | null; href: string; sizeBytes: number | null }[];
   sheets: SheetView[];
   prefixes: PrefixView[];
@@ -321,7 +351,7 @@ export interface AssemblyWorkspace {
 }
 
 type FileRow = Awaited<ReturnType<typeof prisma.drawingFile.findMany>>[number];
-interface AdMeta {
+export interface AdMeta {
   prefix?: string;
   liteFileId?: number | null;
   liteSizeBytes?: number | null;
@@ -330,11 +360,22 @@ interface AdMeta {
   disclaimers?: string[];
   unchecked?: string[];
   hash?: string;
+  /** Rule 217: PARTS_LIST (parts-list assembly sheet, no views) | INDEX (annexure AD-00); absent = drawn AD. */
+  adType?: AdType;
+  /** Parts-list sheet: assembly prefix or item group IT<n> and its item label(s). */
+  group?: { kind: 'PREFIX' | 'ITEM'; label: string };
+  parts?: number;
+  heldKg?: number;
+  /** AD-00 of the annexure: BOM weight and the check. */
+  bomKg?: number;
+  ok?: boolean;
 }
 
-function fileView(f: FileRow, reg: Map<string, { status: string; dateSent: string | null }>): AdFileView {
+function fileView(f: FileRow, reg: Map<string, { status: string; dateSent: string | null }>, vals?: Map<string, { by: string | null; at: string | null }>): AdFileView {
   const m = (f.meta ?? {}) as AdMeta;
   return {
+    type: adTypeOf(f.meta, f.itemKey),
+    validated: vals?.get(`DF:${f.id}`) ?? null,
     id: f.id,
     drawingNo: f.drawingNo,
     revision: f.revision,
@@ -353,7 +394,7 @@ function fileView(f: FileRow, reg: Map<string, { status: string; dateSent: strin
 }
 
 export async function assemblyWorkspace(orderId: number): Promise<AssemblyWorkspace> {
-  const order = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, docketNo: true } });
+  const order = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, docketNo: true, poNumber: true } });
   if (!order) throw new UserError('Order not found.');
   const [files, sheets, pieces, regs, approved] = await Promise.all([
     prisma.drawingFile.findMany({ where: { orderId, kind: { in: ['APPROVED', ASSEMBLY] } }, orderBy: { id: 'desc' } }),
@@ -364,36 +405,46 @@ export async function assemblyWorkspace(orderId: number): Promise<AssemblyWorksp
   ]);
   const reg = new Map(regs.map((r) => [`${r.docNo}|${r.rev}`, { status: r.status, dateSent: r.dateSent?.toISOString().slice(0, 10) ?? null }]));
   const ads = files.filter((f) => f.kind === ASSEMBLY);
+  const vals = await adValidations(orderId, ads.map((f) => f.id));
   const regions = sheets.flatMap((s) => s.regions);
   const prefixes = new Set<string>();
   for (const r of regions) if (r.prefix !== EXCLUDE) prefixes.add(r.prefix);
   for (const p of pieces) if (p.assemblyPrefix) prefixes.add(p.assemblyPrefix);
+  // Rule 217: parts-list sheets of item groups (IT<n>) have no prefix on the BOM lines – listed from their files.
+  for (const f of ads) if (f.status === 'CURRENT' && f.itemKey && f.itemKey !== `AD:${AD_INDEX}`) prefixes.add(f.itemKey.replace(/^AD:/, ''));
   const docket = order.docketNo;
   const list: PrefixView[] = [...prefixes].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).map((prefix) => {
     const mine = ads.filter((f) => f.itemKey === `AD:${prefix}`);
     const lines = pieces.filter((p) => p.assemblyPrefix === prefix);
     const cur = mine.find((f) => f.status === 'CURRENT');
+    const cm = (cur?.meta ?? {}) as AdMeta;
+    const pl = cur ? adTypeOf(cur.meta, cur.itemKey) === 'PARTS_LIST' : false;
     return {
       prefix,
-      lines: lines.length,
-      weightKg: r3(lines.reduce((s, p) => s + weightOf(p), 0)),
+      label: cm.group?.label ?? null,
+      lines: pl && cm.parts != null ? cm.parts : lines.length,
+      weightKg: pl && cm.weightKg != null ? cm.weightKg : r3(lines.reduce((s, p) => s + weightOf(p), 0)),
       views: regions.filter((r) => r.prefix === prefix).length,
-      current: cur ? fileView(cur, reg) : null,
-      history: mine.filter((f) => f.status !== 'CURRENT').map((f) => fileView(f, reg)),
+      current: cur ? fileView(cur, reg, vals) : null,
+      history: mine.filter((f) => f.status !== 'CURRENT').map((f) => fileView(f, reg, vals)),
       approved: approved.has(adDrawingNo(docket, prefix)),
     };
   });
   const idx = ads.filter((f) => f.itemKey === `AD:${AD_INDEX}`);
   const bomKg = r3(pieces.reduce((s, p) => s + weightOf(p), 0));
-  const adKg = r3(pieces.filter((p) => p.assemblyPrefix && p.assemblyPrefix !== EXCLUDE).reduce((s, p) => s + weightOf(p), 0));
+  // In assemblies: drawn ADs by their lines, parts-list sheets by their own weight (lines without a prefix included).
+  const adKg = r3(list.reduce((s, p) => s + (p.prefix !== EXCLUDE && !(BOUGHT_OUT_PREFIXES as readonly string[]).includes(p.prefix) ? p.weightKg : 0), 0));
   return {
     orderId,
     docketNo: docket,
+    poNumber: order.poNumber,
+    annexHref: `/api/assembly/annex?order=${orderId}`,
+    annexPartsHref: `/api/assembly/annex?order=${orderId}&parts=1`,
     approvedFiles: files.filter((f) => f.kind === 'APPROVED').map((f) => ({ id: f.id, drawingNo: f.drawingNo, revision: f.revision, fileName: f.fileName, mimeType: f.mimeType, href: fileLink(f.id), sizeBytes: f.sizeBytes, status: f.status })).filter((f) => f.status === 'CURRENT'),
     sheets: sheets.map((s) => ({ id: s.id, drawingFileId: s.drawingFileId, pageNo: s.pageNo, sheetLabel: s.sheetLabel, hasSnapshot: !!s.snapshotS3Key, regions: s.regions.map((r) => ({ id: r.id, prefix: r.prefix, x: num(r.x)!, y: num(r.y)!, w: num(r.w)!, h: num(r.h)!, viewTitle: r.viewTitle, itemNos: r.itemNos })) })),
     prefixes: list,
-    index: idx.find((f) => f.status === 'CURRENT') ? fileView(idx.find((f) => f.status === 'CURRENT')!, reg) : null,
-    indexHistory: idx.filter((f) => f.status !== 'CURRENT').map((f) => fileView(f, reg)),
+    index: idx.find((f) => f.status === 'CURRENT') ? fileView(idx.find((f) => f.status === 'CURRENT')!, reg, vals) : null,
+    indexHistory: idx.filter((f) => f.status !== 'CURRENT').map((f) => fileView(f, reg, vals)),
     bomKg,
     adKg,
     weightOk: weightCheck([adKg], bomKg).ok,
@@ -432,11 +483,85 @@ async function supersede(orderId: number, itemKey: string, newId: number, revisi
   }
 }
 
+/** Factory validations (unit AD) of assembly drawing files, by "DF:<id>" (newest VALIDATED wins). */
+export async function adValidations(orderId: number, fileIds: number[]): Promise<Map<string, { by: string | null; at: string | null }>> {
+  if (!fileIds.length) return new Map();
+  const rows = await prisma.drawingValidation.findMany({
+    where: { orderId, unitKind: AD_UNIT_KIND, status: 'VALIDATED', deletedAt: null, drawingRef: { in: fileIds.map((id) => `DF:${id}`) } },
+    orderBy: { id: 'asc' },
+    select: { drawingRef: true, validatedByName: true, validatedAt: true },
+  });
+  return new Map(rows.map((r) => [r.drawingRef, { by: r.validatedByName, at: r.validatedAt?.toISOString() ?? null }]));
+}
+
 /**
- * Generate the assembly drawings of the order: one per prefix whose inputs (views, lines, holds)
- * changed since its current revision (or `force`), then AD-00. Applies the disclaimer holds.
+ * Rule 217: the order's BOM lines with what the annexure needs – item (PO item / structure / approved drawing) from the
+ * drawing mapping, the mark's current part drawing (per-mark sheet; combined = reference only), the approved drawing no.
+ * and whether its sheet / approval letter is on file. Read only.
  */
-export async function generateAssemblyDrawings(orderId: number, user: AuthUser | null, opts: { force?: boolean; prefixes?: string[] } = {}) {
+export async function annexLinesFor(orderId: number, piecesIn?: Piece[]): Promise<AnnexLine[]> {
+  const pieces = piecesIn ?? (await currentPieces(orderId));
+  if (!pieces.length) return [];
+  const { loadMapping } = await import('@/modules/drawingmap/server/load');
+  const { approvedRefs, partDrawingFilesFor } = await import('@/modules/drawingmap/server/approvedRefs');
+  const m = await loadMapping(orderId, { sync: false });
+  const rowOf = new Map(m.rows.map((r) => [r.pieceId, r]));
+  const [files, refs] = await Promise.all([partDrawingFilesFor([orderId]), approvedRefs(m.rows.map((r) => r.approved?.drawingNo ?? r.approvedNo), orderId)]);
+  return pieces.map((p) => {
+    const r = rowOf.get(p.id);
+    const mk = norm(p.markNo);
+    const dmk = norm(r?.approved?.mark);
+    const f = (mk ? files.get(`${orderId}|${mk}`) : undefined) ?? (dmk ? files.get(`${orderId}|${dmk}`) : undefined);
+    const prod = f ? { drawingNo: f.drawingNo, revision: f.revision, ...(f.combined ? { combined: true } : {}) } : r?.production ? { drawingNo: r.production.drawingNo, revision: r.production.rev, ...(r.production.combined ? { combined: true } : {}) } : null;
+    const no = r?.approved?.drawingNo ?? r?.approvedNo ?? null;
+    const ref = no ? refs.get(drawingKey(no)) : undefined;
+    const qty = num(p.totalQty);
+    const tot = num(p.totalWtKg);
+    return {
+      pieceId: p.id,
+      rowNo: p.rowNo,
+      markNo: p.markNo,
+      partNo: p.partNo,
+      prefix: p.assemblyPrefix,
+      text: textOf(p),
+      description: p.description,
+      section: p.section,
+      lengthMm: p.lengthMm,
+      qtyPerSet: num(p.qtyPerSet),
+      sets: num(p.sets),
+      totalQty: qty,
+      unitWtKg: num(p.unitWtKg) ?? (tot !== null && qty ? r3(tot / qty) : null),
+      totalWtKg: tot,
+      boughtOut: isBoughtOut(p),
+      supplyHold: p.supplyHold,
+      supplyHoldReason: p.supplyHoldReason,
+      itemKey: r?.itemKey ?? 'NONE',
+      itemLabel: r?.itemLabel ?? 'No item',
+      partDrawing: prod,
+      approvedNo: no,
+      approvedRev: ref?.revision ?? r?.approved?.revision ?? null,
+      approvedState: !no ? null : ref?.state === 'AVAILABLE' ? 'AVAILABLE' : approvedByLetter(ref) ? 'LETTER' : 'MISSING',
+      approvedLetter: ref ? [ref.letterNo, ref.letterDate].filter(Boolean).join(' dt ') || null : null,
+    };
+  });
+}
+
+/** Order header of the annexure sheets (party label, project, state, FOR APPROVAL from the order setting). */
+export async function annexHeaderFor(orderId: number): Promise<AnnexHeader & { orderId: number }> {
+  const order = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, poNumber: true, docketNo: true, client: true, state: true, project: true, endClient: true, scheme: true, poDate: true } });
+  if (!order) throw new UserError('Order not found.');
+  const setup = await prisma.orderSetup.findUnique({ where: { orderId }, select: { drawingsNeedClientApproval: true } });
+  return { orderId, company: COMPANY, client: clientLabel(order) || order.client, poNumber: order.poNumber, docketNo: order.docketNo, project: projectRef(order), state: order.state, forApproval: setup?.drawingsNeedClientApproval !== false };
+}
+
+/**
+ * Generate the assembly drawings of the order (rule 217: every assembly of every order). Prefixes whose views are tagged
+ * on the client's approved sheets get the drawn AD (inputs changed since the current revision, or `force`; disclaimer
+ * holds applied) – with drawn: 'missing' only those without a current drawn AD; every other assembly (prefix without
+ * views, item group IT<n> of lines without a prefix) gets a parts-list assembly sheet, re-made as a new revision only
+ * when its content changed. Then AD-00 (all assemblies, total vs BOM weight) when its content changed.
+ */
+export async function generateAssemblyDrawings(orderId: number, user: AuthUser | null, opts: { force?: boolean; prefixes?: string[]; drawn?: 'all' | 'missing' } = {}) {
   if (!s3Configured) throw new UserError('File storage (S3) is not configured on the server.');
   const order = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true, poNumber: true, docketNo: true, client: true, state: true, project: true, endClient: true, scheme: true, poDate: true } });
   if (!order) throw new UserError('Order not found.');
@@ -445,15 +570,22 @@ export async function generateAssemblyDrawings(orderId: number, user: AuthUser |
   const regions = sheets.flatMap((s) => s.regions.map((r) => ({ ...r, sheet: s })));
   let pieces = await currentPieces(orderId);
   if (!pieces.length) throw new UserError('The order has no BOM yet.');
-  const prefixes = [...new Set([...regions.map((r) => r.prefix), ...pieces.map((p) => p.assemblyPrefix).filter((x): x is string => !!x)])]
-    .filter((p) => p !== EXCLUDE && !(BOUGHT_OUT_PREFIXES as readonly string[]).includes(p))
-    .filter((p) => !opts.prefixes?.length || opts.prefixes.includes(p))
-    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-  if (!prefixes.length) throw new UserError('Tag boxes on the approved sheets (or set the assembly of the BOM lines) first.');
+  const want = (k: string) => !opts.prefixes?.length || opts.prefixes.includes(k);
+  // Drawn ADs: only where views are tagged (an assembly without views gets a parts-list sheet – rule 217).
+  const tagged = [...new Set(regions.map((r) => r.prefix))].filter((p) => p !== EXCLUDE && !(BOUGHT_OUT_PREFIXES as readonly string[]).includes(p)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const currentAds = await prisma.drawingFile.findMany({ where: { orderId, kind: ASSEMBLY, status: 'CURRENT' }, orderBy: { id: 'desc' } });
+  const curDrawn = new Map(currentAds.filter((f) => f.itemKey && isDrawnAd(f.meta, f.itemKey)).map((f) => [String(f.itemKey).replace(/^AD:/, ''), f]));
+  const prefixes = tagged.filter(want).filter((p) => opts.drawn !== 'missing' || !curDrawn.has(p));
+  // The item mapping is read only when a parts-list sheet / AD-00 can be made (not for a call for drawn ADs only).
+  const needGroups = !opts.prefixes?.length || opts.prefixes.some((p) => !tagged.includes(p));
+  const grouping = needGroups ? groupAnnex(await annexLinesFor(orderId, pieces), { drawn: tagged }) : groupAnnex([], { drawn: tagged });
+  const listGroups = grouping.groups.filter((g) => !g.drawn && want(g.key));
+  if (!prefixes.length && !listGroups.length && opts.prefixes?.length) throw new UserError('Nothing to generate for the assemblies chosen.');
+  if (!tagged.length && !grouping.groups.length) throw new UserError('No assembly to draw: every BOM line is set to EXCLUDE.');
 
   // Source sheets.
   const srcFiles = new Map<number, SourceFile>();
-  for (const fid of new Set(sheets.map((s) => s.drawingFileId))) {
+  for (const fid of prefixes.length ? new Set(sheets.map((s) => s.drawingFileId)) : new Set<number>()) {
     const f = await prisma.drawingFile.findUnique({ where: { id: fid } });
     if (!f) continue;
     const obj = await getObject(f.s3Key);
@@ -483,8 +615,9 @@ export async function generateAssemblyDrawings(orderId: number, user: AuthUser |
     'Part drawings are released only after this assembly drawing is approved by the client.',
   ];
 
-  const done: { prefix: string; drawingNo: string; revision: string; disclaimers: number; skipped?: string }[] = [];
-  const indexRows: AdIndexRow[] = [];
+  const done: { prefix: string; drawingNo: string; revision: string; disclaimers: number; skipped?: string; type?: AdType }[] = [];
+  const indexRows: AnnexIndexRow[] = [];
+  const heldKgOf = (prefix: string) => r3(pieces.filter((p) => p.assemblyPrefix === prefix && p.supplyHold).reduce((s, p) => s + weightOf(p), 0));
   for (const prefix of prefixes) {
     const drawingNo = adDrawingNo(order.docketNo, prefix);
     const itemKey = `AD:${prefix}`;
@@ -519,8 +652,8 @@ export async function generateAssemblyDrawings(orderId: number, user: AuthUser |
     const discTexts = disclaimers.map((d) => d.text);
     if (current && !opts.force && ((current.meta ?? {}) as AdMeta).hash === hash) {
       const m = (current.meta ?? {}) as AdMeta;
-      indexRows.push({ drawingNo, revision: current.revision, title: `${prefix} – item-wise assembly drawing`, sheets: m.sheets ?? 0, parts: lines.length, weightKg, disclaimers: discTexts.length });
-      done.push({ prefix, drawingNo, revision: current.revision, disclaimers: discTexts.length, skipped: 'unchanged' });
+      indexRows.push({ key: prefix, type: 'DRAWN', drawingNo, revision: current.revision, title: `${prefix} – item-wise assembly drawing`, sheets: m.sheets ?? 0, parts: lines.length, weightKg, heldKg: heldKgOf(prefix), disclaimers: discTexts.length });
+      done.push({ prefix, drawingNo, revision: current.revision, disclaimers: discTexts.length, skipped: 'unchanged', type: 'DRAWN' });
       continue;
     }
     // Revisions continue after the ones already sent (also those made outside the app, in the register).
@@ -591,48 +724,90 @@ export async function generateAssemblyDrawings(orderId: number, user: AuthUser |
       const oldLite = await prisma.drawingFile.findMany({ where: { orderId, itemKey, kind: ASSEMBLY_LITE, status: 'CURRENT', id: { not: liteRow.id } } });
       for (const o of oldLite) await prisma.drawingFile.update({ where: { id: o.id }, data: { status: 'SUPERSEDED', supersededById: liteRow.id } });
     }
-    indexRows.push({ drawingNo, revision, title: `${prefix} – item-wise assembly drawing`, sheets: out.sheets, parts: lines.length, weightKg, disclaimers: discTexts.length });
-    done.push({ prefix, drawingNo, revision, disclaimers: discTexts.length });
+    indexRows.push({ key: prefix, type: 'DRAWN', drawingNo, revision, title: `${prefix} – item-wise assembly drawing`, sheets: out.sheets, parts: lines.length, weightKg, heldKg: heldKgOf(prefix), disclaimers: discTexts.length });
+    done.push({ prefix, drawingNo, revision, disclaimers: discTexts.length, type: 'DRAWN' });
+  }
+  // Drawn ADs kept as they are (drawn: 'missing'): their row from the current revision (weight as drawn – a BOM change
+  // since then shows as a weight mismatch on AD-00 until the drawn AD is regenerated).
+  for (const prefix of tagged.filter(want).filter((p) => !prefixes.includes(p))) {
+    const f = curDrawn.get(prefix);
+    if (!f) continue;
+    const m = (f.meta ?? {}) as AdMeta;
+    const lines = pieces.filter((p) => p.assemblyPrefix === prefix);
+    indexRows.push({ key: prefix, type: 'DRAWN', drawingNo: f.drawingNo, revision: f.revision, title: `${prefix} – item-wise assembly drawing`, sheets: m.sheets ?? 0, parts: lines.length, weightKg: m.weightKg ?? r3(lines.reduce((s, p) => s + weightOf(p), 0)), heldKg: heldKgOf(prefix), disclaimers: m.disclaimers?.length ?? 0 });
+    done.push({ prefix, drawingNo: f.drawingNo, revision: f.revision, disclaimers: m.disclaimers?.length ?? 0, skipped: 'drawn AD kept', type: 'DRAWN' });
   }
 
-  // AD-00 index (always regenerated when an AD changed or it does not exist).
-  const allPrefixes = opts.prefixes?.length ? null : prefixes;
-  const changed = done.some((d) => !d.skipped);
-  const idxKey = `AD:${AD_INDEX}`;
-  const idxExisting = await prisma.drawingFile.findMany({ where: { orderId, itemKey: idxKey, kind: ASSEMBLY }, orderBy: { id: 'desc' } });
-  let index: { drawingNo: string; revision: string; ok: boolean; totalKg: number; bomKg: number; diffKg: number } | null = null;
-  if (allPrefixes && (changed || !idxExisting.some((f) => f.status === 'CURRENT') || opts.force)) {
-    const bomKg = r3(pieces.reduce((s, p) => s + weightOf(p), 0));
-    const w = weightCheck(indexRows.map((r) => r.weightKg), bomKg);
-    const unassigned = pieces.filter((p) => !p.assemblyPrefix || !prefixes.includes(p.assemblyPrefix)).filter((p) => weightOf(p) > 0 || !isBoughtOut(p));
-    const drawingNo = adDrawingNo(order.docketNo, AD_INDEX);
-    const idxSent = (await prisma.approvalRegister.findMany({ where: { orderId, docType: 'AD', docNo: drawingNo }, select: { rev: true } })).map((r) => r.rev);
-    const revision = nextAdRevision([...idxExisting.map((f) => f.revision), ...idxSent]);
-    const bytes = await renderAdIndexPdf(
-      {
-        ...header,
-        drawingNo,
-        revision,
-        title: 'INDEX – ITEM-WISE ASSEMBLY DRAWINGS',
-        basis: 'Order BOM + assembly drawings AD-*',
-        revNote: idxExisting.length ? `supersedes ${idxExisting[0].revision}` : null,
-        rows: indexRows,
-        bomKg: w.bomKg,
-        totalKg: w.total,
-        diffKg: w.diff,
-        ok: w.ok,
-        unassigned: unassigned.map((p) => ({ partNo: p.partNo ?? p.markNo ?? `row ${p.rowNo}`, description: p.description, weightKg: weightOf(p) })),
-        notes: ['The total of the assembly drawings must equal the order BOM weight.', 'Each assembly drawing is approved by the client separately; part drawings are released per approved assembly.'],
-      },
-      logo(),
-    );
-    const meta: AdMeta = { prefix: AD_INDEX, sheets: 1, weightKg: w.total, disclaimers: w.ok ? [] : [`Weight mismatch: ADs ${w.total} kg vs BOM ${w.bomKg} kg (diff ${w.diff} kg)`], hash: '' };
-    const row = await storeFile(orderId, ASSEMBLY, idxKey, drawingNo, revision, `${drawingNo.replace(/[\\/]/g, '_')}_${revision}.pdf`, bytes, meta, user);
-    await audit(user, 'drawing_files', row.id, 'ALL_FIELDS', 'NONE (New Record)', { kind: ASSEMBLY, drawingNo, revision, totalKg: w.total, bomKg: w.bomKg, diffKg: w.diff, ok: w.ok });
-    await supersede(orderId, idxKey, row.id, revision, user);
-    index = { drawingNo, revision, ok: w.ok, totalKg: w.total, bomKg: w.bomKg, diffKg: w.diff };
+  // Parts-list assembly sheets (rule 217): assemblies without tagged views and item groups – tables and text only.
+  const ah = await annexHeaderFor(orderId);
+  for (const g of listGroups) {
+    const drawingNo = adDrawingNo(order.docketNo, g.key);
+    const itemKey = `AD:${g.key}`;
+    const existing = await prisma.drawingFile.findMany({ where: { orderId, itemKey, kind: ASSEMBLY }, orderBy: { id: 'desc' } });
+    const current = existing.find((f) => f.status === 'CURRENT') ?? null;
+    const base = partsListModel(g, { ...ah, drawingNo, revision: '', date: '', preparedBy: '', revNote: null }, grouping.how);
+    const hash = partsListHash(base);
+    const held = [...base.parts, ...base.boughtOut].filter((r) => r.held).map((r) => `${r.partNo || r.mark}: DISCLAIMER – excluded from supply until the client confirms in writing`);
+    const act = adAction(false, current, hash, opts.force);
+    if (act === 'UNCHANGED' && current) {
+      const m = (current.meta ?? {}) as AdMeta;
+      indexRows.push({ key: g.key, type: 'PARTS_LIST', drawingNo, revision: current.revision, title: base.title.replace(/^ASSEMBLY |^ITEM /, '') + (g.label ? ` (${g.label})` : ''), sheets: m.sheets ?? 1, parts: g.lines.length, weightKg: base.orderKg, heldKg: base.heldKg, disclaimers: held.length });
+      done.push({ prefix: g.key, drawingNo, revision: current.revision, disclaimers: held.length, skipped: 'unchanged', type: 'PARTS_LIST' });
+      continue;
+    }
+    const sentRevs = (await prisma.approvalRegister.findMany({ where: { orderId, docType: 'AD', docNo: drawingNo }, select: { rev: true } })).map((r) => r.rev);
+    const revision = nextAdRevision([...existing.map((f) => f.revision), ...sentRevs]);
+    const wasDrawn = current ? adTypeOf(current.meta, current.itemKey) === 'DRAWN' : false;
+    const model = { ...base, revision, date: header.date, preparedBy: header.preparedBy, revNote: current ? `supersedes ${current.revision}${wasDrawn ? ' (no views tagged now)' : ' – BOM / part drawings / approved drawing changed'}` : null };
+    const out = await renderPartsListAdPdf(model);
+    const meta: AdMeta = { prefix: g.key, adType: 'PARTS_LIST', group: { kind: g.kind, label: g.label }, sheets: out.sheets, weightKg: base.orderKg, heldKg: base.heldKg, parts: g.lines.length, disclaimers: held, unchecked: [], hash };
+    const row = await storeFile(orderId, ASSEMBLY, itemKey, drawingNo, revision, `${drawingNo.replace(/[\\/]/g, '_')}_${revision}.pdf`, out.bytes, meta, user);
+    await audit(user, 'drawing_files', row.id, 'ALL_FIELDS', 'NONE (New Record)', { kind: ASSEMBLY, adType: 'PARTS_LIST', drawingNo, revision, group: g.key, groupKind: g.kind, lines: g.lines.length, weightKg: base.orderKg, heldKg: base.heldKg, supersedes: current ? `${current.revision} (file #${current.id})` : null, sizeBytes: out.bytes.length });
+    await supersede(orderId, itemKey, row.id, revision, user);
+    // A drawn AD's compressed copy goes with it.
+    const oldLite = await prisma.drawingFile.findMany({ where: { orderId, itemKey, kind: ASSEMBLY_LITE, status: 'CURRENT' } });
+    for (const o of oldLite) await prisma.drawingFile.update({ where: { id: o.id }, data: { status: 'SUPERSEDED', supersededById: row.id } });
+    indexRows.push({ key: g.key, type: 'PARTS_LIST', drawingNo, revision, title: base.title.replace(/^ASSEMBLY |^ITEM /, '') + (g.label ? ` (${g.label})` : ''), sheets: out.sheets, parts: g.lines.length, weightKg: base.orderKg, heldKg: base.heldKg, disclaimers: held.length });
+    done.push({ prefix: g.key, drawingNo, revision, disclaimers: held.length, type: 'PARTS_LIST' });
   }
-  return { drawings: done, index };
+
+  // AD-00 index of the annexure: every assembly (drawn + parts-list), total vs BOM weight; re-made when its content changed.
+  if (!opts.prefixes?.length) {
+    // Parts-list sheets of groups that no longer exist (their lines got an assembly / views were tagged) are withdrawn.
+    const live = new Set([...tagged, ...grouping.groups.map((g) => g.key)]);
+    for (const f of currentAds) {
+      const k = String(f.itemKey ?? '').replace(/^AD:/, '');
+      if (!k || k === AD_INDEX || live.has(k) || adTypeOf(f.meta, f.itemKey) !== 'PARTS_LIST') continue;
+      await prisma.drawingFile.update({ where: { id: f.id }, data: { status: 'SUPERSEDED' } });
+      await audit(user, 'drawing_files', f.id, 'status', `CURRENT (${f.revision})`, `SUPERSEDED – withdrawn: no BOM line in assembly ${k} any more`);
+      await setStatusBySource(`drawing_file:${f.id}`, 'Superseded', {}, user);
+    }
+    const rows = indexRows.sort((a, b) => compareAdKeys(a.key, b.key));
+    const bomKg = r3(pieces.reduce((s, p) => s + weightOf(p), 0));
+    const w = indexCheck(rows, bomKg);
+    const unassigned = grouping.excluded.map((l) => ({ partNo: l.partNo ?? l.markNo ?? `row ${l.rowNo}`, description: l.description, weightKg: l.totalWtKg ?? 0 }));
+    const idxBase = { ...ah, rows, bomKg: w.bomKg, totalKg: w.total, diffKg: w.diff, ok: w.ok, unassigned, notes: INDEX_NOTES };
+    const hash = indexHash(idxBase);
+    const idxKey = `AD:${AD_INDEX}`;
+    const idxExisting = await prisma.drawingFile.findMany({ where: { orderId, itemKey: idxKey, kind: ASSEMBLY }, orderBy: { id: 'desc' } });
+    const curIdx = idxExisting.find((f) => f.status === 'CURRENT');
+    let index: { drawingNo: string; revision: string; ok: boolean; totalKg: number; bomKg: number; diffKg: number; skipped?: string } | null = null;
+    const drawingNo = adDrawingNo(order.docketNo, AD_INDEX);
+    if (curIdx && !opts.force && ((curIdx.meta ?? {}) as AdMeta).hash === hash) {
+      index = { drawingNo, revision: curIdx.revision, ok: w.ok, totalKg: w.total, bomKg: w.bomKg, diffKg: w.diff, skipped: 'unchanged' };
+    } else {
+      const idxSent = (await prisma.approvalRegister.findMany({ where: { orderId, docType: 'AD', docNo: drawingNo }, select: { rev: true } })).map((r) => r.rev);
+      const revision = nextAdRevision([...idxExisting.map((f) => f.revision), ...idxSent]);
+      const out = await renderAnnexIndexPdf({ ...idxBase, drawingNo, revision, date: header.date, preparedBy: header.preparedBy, revNote: curIdx ? `supersedes ${curIdx.revision}` : null });
+      const meta: AdMeta = { prefix: AD_INDEX, adType: 'INDEX', sheets: out.sheets, weightKg: w.total, bomKg: w.bomKg, ok: w.ok, parts: rows.reduce((s, r) => s + r.parts, 0), disclaimers: w.ok ? [] : [`Weight mismatch: ADs ${w.total} kg vs BOM ${w.bomKg} kg (diff ${w.diff} kg)`], hash };
+      const row = await storeFile(orderId, ASSEMBLY, idxKey, drawingNo, revision, `${drawingNo.replace(/[\\/]/g, '_')}_${revision}.pdf`, out.bytes, meta, user);
+      await audit(user, 'drawing_files', row.id, 'ALL_FIELDS', 'NONE (New Record)', { kind: ASSEMBLY, adType: 'INDEX', drawingNo, revision, assemblies: rows.length, totalKg: w.total, bomKg: w.bomKg, diffKg: w.diff, ok: w.ok });
+      await supersede(orderId, idxKey, row.id, revision, user);
+      index = { drawingNo, revision, ok: w.ok, totalKg: w.total, bomKg: w.bomKg, diffKg: w.diff };
+    }
+    return { drawings: done, index, problems: grouping.problems };
+  }
+  return { drawings: done, index: null, problems: grouping.problems };
 }
 
 // ------------------------------------------------------------------ sent to the client
@@ -660,7 +835,7 @@ export async function markAdsSent(orderId: number, input: Record<string, unknown
         docType: 'AD',
         docNo: f.drawingNo,
         rev: f.revision,
-        title: `${m.prefix === AD_INDEX ? 'Index of assembly drawings' : `Assembly drawing ${m.prefix}`}`,
+        title: `${m.prefix === AD_INDEX ? 'Index of assembly drawings' : `Assembly drawing ${m.prefix}${m.adType === 'PARTS_LIST' ? ' (parts-list sheet)' : ''}`}`,
         sheets: m.sheets ?? null,
         dateSent: d,
         sentTo: to,
@@ -680,10 +855,12 @@ export async function markAdsSent(orderId: number, input: Record<string, unknown
 /**
  * Part-drawing gate (Puja 01-12-2026): when the order has assembly drawings, part drawings are made
  * only for lines whose AD is approved by the client. Returns null when the order has no ADs (no gate).
+ * Only drawn ADs (views of the client's approved sheets) gate: a parts-list sheet (rule 217) is made FROM the part
+ * drawings and never holds them.
  */
 export async function partDrawingGate(orderId: number): Promise<{ allowed: (pieceId: number) => boolean; blocked: string[] } | null> {
-  const ads = await prisma.drawingFile.findMany({ where: { orderId, kind: ASSEMBLY, status: 'CURRENT' }, select: { itemKey: true, drawingNo: true } });
-  const prefixAds = ads.filter((a) => a.itemKey && a.itemKey !== `AD:${AD_INDEX}`);
+  const ads = await prisma.drawingFile.findMany({ where: { orderId, kind: ASSEMBLY, status: 'CURRENT' }, select: { itemKey: true, drawingNo: true, meta: true } });
+  const prefixAds = ads.filter((a) => a.itemKey && a.itemKey !== `AD:${AD_INDEX}` && isDrawnAd(a.meta, a.itemKey));
   if (!prefixAds.length) return null;
   const approved = await approvedAdDocNos(orderId);
   const pieces = await currentPieces(orderId);

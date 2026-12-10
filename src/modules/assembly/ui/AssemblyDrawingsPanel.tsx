@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { FormError, Modal, fieldCls, labelCls } from '@/components/Modal';
 import { can } from '@/lib/auth/permissions';
 import { todayYmd } from '@/lib/approvals/register';
-import { assemblyWorkspaceAction, confirmSupplyAction, generateAssemblyDrawingsAction, markAdsSentAction, setLinesPrefixAction } from '@/app/actions/assembly';
+import { assemblyWorkspaceAction, confirmSupplyAction, generateAssemblyDrawingsAction, markAdsSentAction, setLinesPrefixAction, validateAssemblyDrawingAction } from '@/app/actions/assembly';
 import { Badge } from '@/modules/rm/ui/parts';
 import type { AdFileView, AssemblyWorkspace } from '../server/service';
 import { SheetTagger } from './SheetTagger';
@@ -15,12 +15,41 @@ import { AdDrivePanel } from './AdDrivePanel';
 const kg = (n: number | null | undefined) => (n === null || n === undefined ? '–' : n.toLocaleString('en-IN', { maximumFractionDigits: 1 }));
 const mb = (b: number | null | undefined) => (b ? `${(b / 1048576).toFixed(b < 1048576 ? 2 : 1)} MB` : '');
 
+/** Factory validation of an AD revision (rule 217): parts-list sheets / AD-00 start DRAFT until Satya validates them. */
+function AdValidation({ f, canValidate, onDone }: { f: AdFileView; canValidate: boolean; onDone: (msg: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  if (f.validated) return <Badge tone="green">Validated – {f.validated.by}{f.validated.at ? ` ${f.validated.at.slice(0, 10)}` : ''}</Badge>;
+  return (
+    <span className="flex flex-col gap-0.5">
+      <Badge tone={f.type === 'DRAWN' ? 'slate' : 'amber'}>{f.type === 'DRAWN' ? 'Not validated' : 'DRAFT – to validate'}</Badge>
+      {canValidate && (
+        <button
+          type="button"
+          disabled={busy}
+          className="self-start text-[11px] text-blue-700 underline disabled:opacity-50"
+          onClick={async () => {
+            const remarks = prompt(`Validate ${f.drawingNo} ${f.revision} (checked against the BOM / part drawings / approved drawing). Remarks (optional):`, '');
+            if (remarks === null) return;
+            setBusy(true);
+            const r = await validateAssemblyDrawingAction(f.id, remarks);
+            setBusy(false);
+            onDone(r.success ? `${r.data.drawingNo} ${r.data.revision} validated by ${r.data.by}.${r.data.taskClosed ? ' Every assembly drawing validated – task closed.' : r.data.left ? ` ${r.data.left} still to validate.` : ''}` : r.error);
+          }}
+        >
+          {busy ? 'Validating…' : 'Validate'}
+        </button>
+      )}
+    </span>
+  );
+}
+
 function AdLinks({ f }: { f: AdFileView }) {
   return (
     <span className="flex flex-col">
       <a href={f.href} target="_blank" rel="noreferrer" className="font-medium text-blue-700 underline">
         {f.drawingNo} {f.revision}
       </a>
+      <span className="text-[10px] text-slate-500">{f.type === 'PARTS_LIST' ? 'parts-list sheet (views not tagged)' : f.type === 'INDEX' ? 'index' : 'drawn from the approved-sheet views'}</span>
       <span className="text-[11px] text-slate-500">
         PDF {mb(f.sizeBytes)}
         {f.liteHref && (
@@ -52,6 +81,7 @@ export function AssemblyDrawingsPanel({ orderId, role }: { orderId: number; role
   const [showLines, setShowLines] = useState(false);
   const [tick, setTick] = useState(0);
   const edit = can(role, 'drawings.edit');
+  const canValidate = can(role, 'parts.validate');
 
   const load = useCallback(async () => {
     const r = await assemblyWorkspaceAction(orderId);
@@ -86,8 +116,18 @@ export function AssemblyDrawingsPanel({ orderId, role }: { orderId: number; role
     <div className="flex flex-col gap-2 rounded-xl border border-slate-200 bg-white p-4">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="text-sm font-bold text-slate-800">Item-wise assembly drawings (AD)</h3>
-        <span className="text-[11px] text-slate-500">views tagged on the client&apos;s approved sheets · one drawing per assembly + index AD-00</span>
+        <span className="text-[11px] text-slate-500">one drawing per assembly + index AD-00 · views tagged on the client&apos;s approved sheets = drawn AD, no views = parts-list sheet (nothing drawn)</span>
         <div className="flex-1" />
+        {(ws.index || ws.prefixes.some((p) => p.current)) && (
+          <span className="flex items-center gap-2 text-xs">
+            <a href={ws.annexPartsHref} target="_blank" rel="noreferrer" className="font-semibold text-blue-700 underline" title="AD-00 + every assembly drawing + every per-mark part drawing in mark order (latest revisions)">
+              Assembly &amp; part drawing annexure{ws.poNumber ? ` – ${ws.poNumber}` : ''}
+            </a>
+            <a href={ws.annexHref} target="_blank" rel="noreferrer" className="text-blue-700 underline">
+              (ADs only)
+            </a>
+          </span>
+        )}
         {edit && (
           <>
             <Button size="sm" variant="outline" onClick={() => setTagging(true)} disabled={!ws.approvedFiles.length}>
@@ -116,7 +156,8 @@ export function AssemblyDrawingsPanel({ orderId, role }: { orderId: number; role
         {ws.index && (
           <span className="flex items-center gap-1">
             Index: <AdLinks f={ws.index} />
-            {ws.index.disclaimers.length > 0 && <Badge tone="red">{ws.index.disclaimers[0]}</Badge>}
+            {ws.index.disclaimers.length > 0 ? <Badge tone="red">{ws.index.disclaimers[0]}</Badge> : <Badge tone="green">total = BOM weight ✓</Badge>}
+            <AdValidation f={ws.index} canValidate={canValidate} onDone={(m) => { setMsg(m); void load(); }} />
           </span>
         )}
       </div>
@@ -130,6 +171,7 @@ export function AssemblyDrawingsPanel({ orderId, role }: { orderId: number; role
                 <th className="py-1 pr-2 text-right">Lines</th>
                 <th className="py-1 pr-2 text-right">kg</th>
                 <th className="py-1 pr-2">Assembly drawing</th>
+                <th className="py-1 pr-2">Factory</th>
                 <th className="py-1 pr-2">Register</th>
                 <th className="py-1 pr-2">Disclaimers</th>
               </tr>
@@ -137,16 +179,32 @@ export function AssemblyDrawingsPanel({ orderId, role }: { orderId: number; role
             <tbody>
               {ws.prefixes.map((p) => (
                 <tr key={p.prefix} className="border-b border-slate-100 align-top">
-                  <td className="py-1.5 pr-2 font-bold">{p.prefix}</td>
+                  <td className="py-1.5 pr-2">
+                    <span className="font-bold">{p.prefix}</span>
+                    {p.label && <div className="max-w-[180px] text-[10px] text-slate-500">{p.label}</div>}
+                  </td>
                   <td className="py-1.5 pr-2 text-right tabular-nums">{p.views}</td>
                   <td className="py-1.5 pr-2 text-right tabular-nums">{p.lines}</td>
                   <td className="py-1.5 pr-2 text-right tabular-nums">{kg(p.weightKg)}</td>
                   <td className="py-1.5 pr-2">
                     {p.current ? <AdLinks f={p.current} /> : <span className="text-slate-400">not generated</span>}
-                    {p.history.length > 0 && <div className="text-[10px] text-slate-400">superseded: {p.history.map((h) => h.revision).join(', ')}</div>}
+                    {p.history.length > 0 && (
+                      <div className="text-[10px] text-slate-400">
+                        superseded:{' '}
+                        {p.history.map((h, i) => (
+                          <span key={h.id}>
+                            {i ? ', ' : ''}
+                            <a href={h.href} target="_blank" rel="noreferrer" className="underline">
+                              {h.revision}
+                            </a>
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </td>
+                  <td className="py-1.5 pr-2">{p.current ? <AdValidation f={p.current} canValidate={canValidate} onDone={(m) => { setMsg(m); void load(); }} /> : ''}</td>
                   <td className="py-1.5 pr-2">
-                    {p.approved ? <Badge tone="green">Approved – production drawings released</Badge> : p.current?.register ? <Badge tone="blue">{p.current.register.status}{p.current.register.dateSent ? ` ${p.current.register.dateSent}` : ''}</Badge> : <Badge>Not sent</Badge>}
+                    {p.approved ? <Badge tone="green">{p.current?.type === 'PARTS_LIST' ? 'Approved by client' : 'Approved – production drawings released'}</Badge> :p.current?.register ? <Badge tone="blue">{p.current.register.status}{p.current.register.dateSent ? ` ${p.current.register.dateSent}` : ''}</Badge> : <Badge>Not sent</Badge>}
                   </td>
                   <td className="max-w-[340px] py-1.5 pr-2">
                     {p.current?.disclaimers.map((d, i) => (
