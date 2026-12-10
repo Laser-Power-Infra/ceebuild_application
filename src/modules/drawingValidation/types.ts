@@ -36,7 +36,10 @@ export interface DvMarkRow {
   description: string | null;
   state: MarkState;
   stateLabel: string;
-  drawing: { ref: string; drawingNo: string; revision: string; url: string } | null;
+  /** combined = the mark is only on a combined / multi-mark drawing (rule 216: reference only, per-mark sheet to make). */
+  drawing: { ref: string; drawingNo: string; revision: string; url: string; combined?: boolean } | null;
+  /** "Reference: combined drawing <no.>" shown beside the mark's own per-mark sheet (rule 216). */
+  reference?: { label: string; url: string } | null;
   approved: { drawingNo: string | null; revision: string | null; url: string | null };
   approvedFix: ApprovedFix | null;
   data: DrawingData;

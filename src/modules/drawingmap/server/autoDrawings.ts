@@ -43,7 +43,18 @@ export async function generateMissingPartDrawings(orderId: number, user: AuthUse
   const extra = (mk: string) => (opts.toConfirm ? Object.entries(opts.toConfirm).filter(([k]) => norm(k) === mk).flatMap(([, v]) => v) : []);
   const only = opts.marks?.length ? new Set(opts.marks.map((x) => norm(x))) : null;
   let todo = only ? m.rows.filter((r) => r.section && only.has(norm(r.markNo))) : m.rows.filter((r) => !r.production && r.section);
-  if (!todo.length) return { orderId, generated: 0, fileId: null as number | null, note: 'Every BOM line already has a production drawing.' };
+  // Rule 216 (Puja 10-12-2026): a mark listed only on a combined / multi-mark drawing has no part drawing of its own – it
+  // gets its per-mark sheet (validated data carried over when identical, holes never assumed). Default path only: the
+  // jobs / automatic path call perMarkSheetsForOrder themselves.
+  let perMark = '';
+  let perMarkMade = 0;
+  if (!only && m.rows.some((r) => r.production?.combined)) {
+    const { perMarkSheetsForOrder, perMarkNote } = await import('./perMarkSheets');
+    const pm = await perMarkSheetsForOrder(orderId, user ? { id: user.id, name: user.name } : { id: null, name: 'system' }, { apply: true });
+    perMarkMade = pm.made;
+    perMark = pm.combinedOnly ? ` ${perMarkNote(pm, true)}.${pm.errors.length ? ` Errors: ${pm.errors.slice(0, 3).join('; ')}` : ''}` : '';
+  }
+  if (!todo.length) return { orderId, generated: perMarkMade, fileId: null as number | null, note: perMark ? perMark.trim() : 'Every BOM line already has a production drawing.' };
   // Puja 01-12-2026 (message 8): with item-wise assembly drawings, part drawings are made only after the
   // client has approved the line's assembly drawing (AD-<prefix>); lines on a disclaimer hold wait too.
   const gate = await partDrawingGate(orderId);
@@ -52,7 +63,7 @@ export async function generateMissingPartDrawings(orderId: number, user: AuthUse
     const before = todo.length;
     todo = todo.filter((r) => gate.allowed(r.pieceId));
     if (before > todo.length) gateNote = ` ${before - todo.length} line(s) wait for the assembly drawing approval (${gate.blocked.slice(0, 6).join('; ')}${gate.blocked.length > 6 ? ' …' : ''}).`;
-    if (!todo.length) return { orderId, generated: 0, fileId: null as number | null, note: `No part drawing made: part drawings are generated only after the assembly drawing is approved by the client.${gateNote}` };
+    if (!todo.length) return { orderId, generated: perMarkMade, fileId: null as number | null, note: `No part drawing made: part drawings are generated only after the assembly drawing is approved by the client.${gateNote}${perMark}` };
   }
 
   // One part drawing per mark (repeated marks across items share it).
@@ -180,5 +191,5 @@ export async function generateMissingPartDrawings(orderId: number, user: AuthUse
     user,
   );
   await prisma.drawingFile.update({ where: { id: saved.id }, data: { meta: JSON.parse(JSON.stringify({ pageMarks, pageModels })) } });
-  return { orderId, generated: lines.length, fileId: saved.id, note: `${lines.length} part drawing(s) generated as ${base} sheet ${batch} (${lines.length} page(s)).${gateNote}` };
+  return { orderId, generated: lines.length + perMarkMade, fileId: saved.id, note: `${lines.length} part drawing(s) generated as ${base} sheet ${batch} (${lines.length} page(s)).${gateNote}${perMark}` };
 }

@@ -13,6 +13,7 @@ import { CLIENT_LABEL_SQL } from '@/modules/orders/server/query';
 import { drawingKey, norm, type MappingRow } from '@/lib/drawingmap/mapping';
 import { approvalRefText, isApprovedForProduction } from '@/lib/drawingmap/approvedRef';
 import { toConfirmForMark, type ToConfirmFile } from '@/lib/drawingmap/toConfirm';
+import { isCombinedFor, referenceLabel, sheetFileFacts } from '@/lib/drawingmap/sheetKind';
 import { buildPartModels, renderGeneratedDrawingPdf, type DrawingContext, type DrawingRef, type PartDrawingModel } from '@/lib/fabdrawing/partAssembly';
 import type { DraftBom, DraftBomLine } from '@/lib/drawingCapture/types';
 import { applyChanges, featureOperations, fieldDiff, sameGeometry, type Bend, type ChangeSet, type DiffRow, type DrawingData, type Hole } from '@/lib/drawingValidation/data';
@@ -102,6 +103,14 @@ export interface CurrentDrawing {
    * a sheet of many parts is never cropped – it stays linked as it is).
    */
   multiPart?: boolean;
+  /**
+   * A combined / multi-mark production drawing for this mark (rule 216, Puja 10-12-2026: LCC "CB/CEE-000523/PD r0" with
+   * 109 marks, no page per mark): a REFERENCE only, never the mark's part drawing – the generators make the mark's
+   * per-mark sheet. Kept here (date ranking unchanged) only while no per-mark sheet is newer, so its validation stands.
+   */
+  combined?: boolean;
+  /** The combined drawing that also lists the mark (shown "Reference: combined drawing <no.>"), when the current one is the mark's own sheet. */
+  reference?: { ref: string; id: number; drawingNo: string; revision: string } | null;
 }
 
 const pageMarksOf = (meta: unknown): string[] | null => {
@@ -129,15 +138,20 @@ export async function currentPartDrawings(orderIds: number[], db: Db = prisma, o
     const rank = (x: CurrentDrawing) => (x.multiPart ? 0 : 1);
     if (!cur || rank(d) > rank(cur) || (rank(d) === rank(cur) && d.createdAt > cur.createdAt)) out.set(k, d);
   };
+  // Newest combined drawing per mark (the reference shown beside the mark's own sheet).
+  const combinedOf = new Map<string, NonNullable<CurrentDrawing['reference']>>();
   for (const f of files) {
     const pm = pageMarksOf(f.meta);
-    const fileMarks = [...new Set(String(f.marks ?? '').split(',').map(norm).filter(Boolean))];
+    const facts = sheetFileFacts({ marks: f.marks, meta: f.meta, source: f.source, drawingNo: f.drawingNo });
+    const fileMarks = facts.marks;
     for (const m of fileMarks) {
       const k = `${f.orderId}|${m}`;
-      if (out.has(k) && out.get(k)!.kind === 'DF' && !out.get(k)!.multiPart) continue; // newest file first
+      const combined = isCombinedFor(facts, m);
+      if (combined && !combinedOf.has(k)) combinedOf.set(k, { ref: `DF:${f.id}`, id: f.id, drawingNo: f.drawingNo, revision: f.revision });
+      if (out.has(k) && out.get(k)!.kind === 'DF' && !out.get(k)!.multiPart && !out.get(k)!.combined) continue; // newest file first
       const idx = pm ? pm.indexOf(m) : -1;
       const multiPart = f.source !== 'GENERATED' && idx < 0 && fileMarks.length > 1;
-      put(k, { ref: `DF:${f.id}`, kind: 'DF', id: f.id, drawingNo: f.drawingNo, revision: f.revision, page: idx >= 0 ? idx : null, createdAt: f.createdAt, model: null, multiPart });
+      put(k, { ref: `DF:${f.id}`, kind: 'DF', id: f.id, drawingNo: f.drawingNo, revision: f.revision, page: idx >= 0 ? idx : null, createdAt: f.createdAt, model: null, multiPart, combined });
     }
   }
   for (const g of gens) {
@@ -145,10 +159,19 @@ export async function currentPartDrawings(orderIds: number[], db: Db = prisma, o
     const k = `${g.orderId}|${norm(g.markNo)}`;
     put(k, { ref: `GD:${g.id}`, kind: 'GD', id: g.id, drawingNo: g.drawingNo, revision: String(g.rev), page: null, createdAt: g.createdAt, model: (g.data ?? null) as unknown as PartDrawingModel | null });
   }
+  // Rule 216: the mark's own sheet shows the combined drawing it was on as "Reference: combined drawing <no.>".
+  for (const [k, d] of out) if (!d.combined && combinedOf.has(k)) out.set(k, { ...d, reference: combinedOf.get(k)! });
   return out;
 }
 
 const drawingUrl = (d: { kind: 'DF' | 'GD'; id: number; page: number | null }) => (d.kind === 'DF' ? `/api/drawings/open?id=${d.id}${d.page !== null ? `&page=${d.page + 1}` : ''}` : `/api/generated-drawings/${d.id}`); // single page per part (Puja 05-12-2026)
+
+/**
+ * Rule 216: the combined drawing of a mark as "Reference: combined drawing <no.>" – the current drawing itself when the
+ * mark has only the combined one (its per-mark sheet is still to make), else the combined drawing beside its own sheet.
+ */
+const referenceOf = (cur: CurrentDrawing | null | undefined): { label: string; url: string } | null =>
+  !cur ? null : cur.combined ? { label: `${referenceLabel(cur)} – per-mark sheet not made yet`, url: `/api/drawings/open?id=${cur.id}` } : cur.reference ? { label: referenceLabel(cur.reference), url: `/api/drawings/open?id=${cur.reference.id}` } : null;
 
 // ------------------------------------------------------------------ gate (daily plan)
 
@@ -241,6 +264,8 @@ interface MarkContext {
   row: MappingRow | null;
   current: CurrentDrawing | null;
   data: DrawingData;
+  /** Captured geometry, never the validated data (per-mark sheets: the source after the validated data). */
+  captured: DrawingData;
   approved: ApprovedFix | null;
   approvedUrl: string | null;
   approvedRevision: string | null;
@@ -267,9 +292,10 @@ async function markContexts(orderId: number): Promise<{ marks: Map<string, MarkC
     const apprFeats = row?.approved?.drawingId ? feats.filter((f) => f.drawingId === row.approved!.drawingId && norm(f.markNo) === dmark && f.source === 'DRAWING') : [];
     const ownFeats = feats.filter((f) => norm(f.markNo) === dmark && ((row?.approved?.drawingId && f.drawingId === row.approved.drawingId) || (row?.itemBomId && f.itemBomId === row.itemBomId)));
     const val = lastVals.find((v) => norm(v.markNo) === m && cur && v.drawingRef === cur.ref && v.data);
-    const data: DrawingData = val?.data
-      ? (val.data as unknown as DrawingData)
-      : { section: cur?.model?.section ?? row?.section ?? null, lengthMm: cur?.model?.lengthMm ?? row?.lengthMm ?? null, holes: holesFrom(ownFeats), bends: bendsFrom(ownFeats) };
+    // Captured geometry (capture model of the mark / BOM line + its drawing features – approved-sheet features T2 incl.),
+    // independent of any validation (per-mark sheets, rule 216).
+    const captured: DrawingData = { section: cur?.model?.section ?? row?.section ?? null, lengthMm: cur?.model?.lengthMm ?? row?.lengthMm ?? null, holes: holesFrom(ownFeats), bends: bendsFrom(ownFeats) };
+    const data: DrawingData = val?.data ? (val.data as unknown as DrawingData) : captured;
     const approvedNo = row?.approved?.drawingNo ?? row?.approvedNo ?? null;
     const approved: ApprovedFix | null = row?.approved
       ? { drawingNo: row.approved.drawingNo, section: row.approved.section, lengthMm: row.approved.lengthMm, holeCount: countOf(apprFeats, 'HOLE'), bendCount: countOf(apprFeats, 'BEND') }
@@ -277,7 +303,7 @@ async function markContexts(orderId: number): Promise<{ marks: Map<string, MarkC
         ? { drawingNo: approvedNo, section: null, lengthMm: null, holeCount: null, bendCount: null }
         : null;
     const approvedUrl = row?.approved?.file ? `/api/drawings/open?id=${row.approved.file.id}` : approvedNo ? `/api/drawings/open?kind=APPROVED&no=${encodeURIComponent(approvedNo)}&order=${orderId}` : null;
-    marks.set(m, { features: partFeaturesFrom(ownFeats), row, current: cur, data, approved, approvedUrl, approvedRevision: row?.approved?.file?.revision ?? row?.approved?.revision ?? null });
+    marks.set(m, { features: partFeaturesFrom(ownFeats), row, current: cur, data, captured, approved, approvedUrl, approvedRevision: row?.approved?.file?.revision ?? row?.approved?.revision ?? null });
   }
   return { marks, mapping };
 }
@@ -351,7 +377,8 @@ export async function orderValidationView(orderId: number): Promise<DvOrderView>
         description: c.row?.description ?? c.current?.model?.member ?? null,
         state: gate.state,
         stateLabel: MARK_STATUS_LABEL[gate.state] + (gate.overridden ? ' (Admin override)' : ''),
-        drawing: c.current ? { ref: c.current.ref, drawingNo: c.current.drawingNo, revision: c.current.revision, url: drawingUrl(c.current) } : null,
+        drawing: c.current ? { ref: c.current.ref, drawingNo: c.current.drawingNo, revision: c.current.revision, url: drawingUrl(c.current), ...(c.current.combined ? { combined: true } : {}) } : null,
+        reference: referenceOf(c.current),
         approved: { drawingNo: c.approved?.drawingNo ?? null, revision: c.approvedRevision, url: c.approvedUrl },
         approvedFix: c.approved,
         data: c.data,
@@ -936,6 +963,19 @@ export async function stampDrawingFile(fileId: number, bytes: Uint8Array): Promi
 
 // ------------------------------------------------------------------ one part = one page (Puja 05-12-2026)
 
+/** Current drawings of an order for the combined-drawing redirect, kept 20 s (a card PDF asks once per mark). */
+const OWN_TTL_MS = 20_000;
+const ownCache = new Map<number, { at: number; v: Promise<Map<string, CurrentDrawing>> }>();
+function ownSheetsOf(orderId: number): Promise<Map<string, CurrentDrawing>> {
+  const hit = ownCache.get(orderId);
+  if (hit && Date.now() - hit.at < OWN_TTL_MS) return hit.v;
+  const v = currentPartDrawings([orderId], prisma, { light: true });
+  ownCache.set(orderId, { at: Date.now(), v });
+  v.catch(() => ownCache.delete(orderId));
+  if (ownCache.size > 50) for (const [k, x] of ownCache) if (Date.now() - x.at >= OWN_TTL_MS) ownCache.delete(k);
+  return v;
+}
+
 /** Stored model of a generated part drawing page (meta.pageModels by page, or meta.partModel for a one-part file). */
 function storedPartModel(meta: unknown, page: number): PartDrawingModel | null {
   const m = meta as { pageModels?: unknown; partModel?: unknown } | null;
@@ -953,6 +993,14 @@ export async function markFeatures(orderId: number): Promise<Map<string, PartFea
   const { marks } = await markContexts(orderId);
   return new Map([...marks].map(([m, c]) => [m, c.features]));
 }
+/**
+ * Per mark: captured geometry (holes / bends from the drawing features – approved-sheet features first-hand, never the
+ * validated data), slots / notches / welds and the mapping row (per-mark sheets, rule 216).
+ */
+export async function markCaptured(orderId: number): Promise<Map<string, { captured: DrawingData; features: PartFeature[]; row: MappingRow | null }>> {
+  const { marks } = await markContexts(orderId);
+  return new Map([...marks].map(([m, c]) => [m, { captured: c.captured, features: c.features, row: c.row }]));
+}
 
 /**
  * One page of a GENERATED production (part) drawing file, re-drawn with the current part-drawing layout
@@ -963,8 +1011,14 @@ export async function markFeatures(orderId: number): Promise<Map<string, PartFea
  * drawing (uploaded sheets are never re-drawn or cropped). outside: a copy that goes outside (job-work party) –
  * no client / project name on it.
  */
-export async function generatedPartPagePdf(fileId: number, pageNo: number | null, markIn: string | null, opts: { outside?: boolean } = {}): Promise<Uint8Array | null> {
+export async function generatedPartPagePdf(fileId: number, pageNo: number | null, markIn: string | null, opts: { outside?: boolean; noRedirect?: boolean } = {}): Promise<Uint8Array | null> {
   const f = await prisma.drawingFile.findUnique({ where: { id: fileId }, select: { id: true, kind: true, source: true, orderId: true, marks: true, meta: true, drawingNo: true, revision: true, status: true } });
+  // Rule 216 (Puja 10-12-2026): a combined / multi-mark drawing is a reference only. A link to it for a mark (production
+  // card, job card, stage entry: ?id=<combined>&mark=<mark>) opens the mark's own per-mark sheet once it exists.
+  if (f && f.kind === 'PRODUCTION' && f.orderId && markIn && !opts.noRedirect && isCombinedFor(sheetFileFacts(f), markIn)) {
+    const own = (await ownSheetsOf(f.orderId)).get(`${f.orderId}|${norm(markIn)}`);
+    if (own && !own.combined && own.kind === 'DF' && own.id !== f.id) return generatedPartPagePdf(own.id, own.page, markIn, { ...opts, noRedirect: true });
+  }
   if (!f || f.kind !== 'PRODUCTION' || f.source !== 'GENERATED' || !f.orderId) return null;
   const pm = pageMarksOf(f.meta);
   const marks = [...new Set(String(f.marks ?? '').split(',').map(norm).filter(Boolean))];
@@ -1039,7 +1093,10 @@ export interface PartApprovalRow {
   partCode: string | null;
   member: string | null;
   qty: number | null;
-  partDrawing: { label: string; url: string } | null;
+  /** combined = only a combined / multi-mark drawing (rule 216: reference only, per-mark sheet to make). */
+  partDrawing: { label: string; url: string; combined?: boolean } | null;
+  /** "Reference: combined drawing <no.>" (rule 216). */
+  reference?: { label: string; url: string } | null;
   approvedDrawing: { label: string; url: string } | null;
   /** Client files attached "to confirm" (unclear drawing no. / revision) for this mark or order-level (Puja 10-12-2026). */
   approvedToConfirm?: ToConfirmFile[];
@@ -1132,7 +1189,8 @@ export async function partApprovalView(orderId: number, user: AuthUser): Promise
       partCode: rows.find((r) => r.partCode)?.partCode ?? null,
       member: r0.description,
       qty: rows.reduce((t, r) => t + (r.totalQty ?? 0), 0) || null,
-      partDrawing: cur ? { label: `${cur.drawingNo} r${cur.revision}`, url: drawingUrl(cur) } : null,
+      partDrawing: cur ? { label: `${cur.drawingNo} r${cur.revision}`, url: drawingUrl(cur), ...(cur.combined ? { combined: true } : {}) } : null,
+      reference: referenceOf(cur),
       approvedDrawing,
       // Client files attached to this mark / the order "to confirm" (Puja 10-12-2026) – shown amber, never approved.
       approvedToConfirm: toConfirmForMark(mapping.toConfirm ?? [], r0.markNo),

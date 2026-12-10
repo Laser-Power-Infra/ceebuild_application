@@ -20,6 +20,7 @@ import { suggestPrefix, AD_INDEX } from '@/lib/assembly/core';
 import { norm } from '@/lib/drawingmap/mapping';
 import { rmScopeWhy, type RmScopeOrder } from '@/lib/bom/rmScope';
 import { PART_DRG_TASK_SOURCE, adPlan, gateReason, isBoughtOutLine, validationLabel, type MarkFacts } from '@/lib/drawingmap/partDrawingsJob';
+import { hasOwnPartSheet, keptTaskLines } from '@/lib/drawingmap/perMarkSheets';
 import {
   AUTO_PD_BY,
   AUTO_PD_TABLE,
@@ -54,6 +55,8 @@ export interface AutoPdOrderResult {
   taskId: number | null;
   /** Something written (drawing made, task created / refreshed); a repeat run = false. */
   changed: boolean;
+  /** Per-mark sheets made from a combined drawing (rule 216). */
+  perMarkMade: number;
   note: string | null;
   error: string | null;
 }
@@ -117,7 +120,7 @@ export async function autoPartDrawingsStatus(orderId: number): Promise<{ text: s
  * it (daily job); else it is loaded. Never throws: an error is kept in the result and the status.
  */
 export async function autoPartDrawingsForOrder(orderId: number, trigger: AutoPdTrigger, opts: { scope?: RmScopeOrder<RmScopeOrderRow> | null } = {}): Promise<AutoPdOrderResult> {
-  const r: AutoPdOrderResult = { orderId, po: null, trigger, inScope: false, why: '', generated: [], adsGenerated: 0, cannot: [], waits: 0, toValidate: 0, task: null, taskId: null, changed: false, note: null, error: null };
+  const r: AutoPdOrderResult = { orderId, po: null, trigger, inScope: false, why: '', generated: [], adsGenerated: 0, cannot: [], waits: 0, toValidate: 0, task: null, taskId: null, changed: false, perMarkMade: 0, note: null, error: null };
   try {
     await runOrder(r, opts.scope);
   } catch (e) {
@@ -217,7 +220,9 @@ async function runOrder(r: AutoPdOrderResult, scopeIn: RmScopeOrder<RmScopeOrder
       member: row.description ?? row.markNo,
       item: row.itemLabel,
       boughtOut: isBoughtOutLine({ markNo: piece?.mark_no ?? row.markNo, section: row.section, totalWtKg: row.totalWtKg, category: piece?.category }),
-      hasPartDrawing: !!cur || !!row.production,
+      // Rule 216: a combined / multi-mark drawing is not the mark's part drawing (per-mark sheet made below).
+      hasPartDrawing: hasOwnPartSheet(cur) || (!!row.production && !row.production.combined),
+      combinedOnly: !!cur?.combined || (!cur && !!row.production?.combined),
       holesCaptured: !!geo,
       features: feats,
       gate: gateReason({ prefix: hp ? hp.assemblyPrefix : (piece?.assembly_prefix ?? null), supplyHold: hp ? hp.supplyHold : !!piece?.supply_hold }, gateAds),
@@ -246,6 +251,23 @@ async function runOrder(r: AutoPdOrderResult, scopeIn: RmScopeOrder<RmScopeOrder
       if (fileId && now?.kind === 'DF' && now.id === fileId) r.generated.push(mk);
       else r.cannot.push({ mark: mk, reason: `not generated – ${genNote || 'the generator made no page for this mark'}` });
     }
+  }
+
+  // ---- rule 216: marks only on a combined drawing get their per-mark sheet (validated data carried over when identical)
+  let carried: string[] = [];
+  let combinedNos: string[] = [];
+  if (mp.perMark.length) {
+    const { perMarkSheetsForOrder } = await import('./perMarkSheets');
+    const pm = await perMarkSheetsForOrder(orderId, { id: null, name: AUTO_PD_BY }, { apply: true, marks: mp.perMark, task: false, current: after });
+    r.perMarkMade = pm.made;
+    // Counted with the generated part drawings on the status line.
+    r.generated.push(...pm.carried, ...pm.waiting);
+    carried = pm.carried;
+    combinedNos = pm.combinedFiles.map((f) => `${f.drawingNo} r${f.revision}`);
+    for (const x of pm.rows) if (x.action === 'CANNOT') r.cannot.push({ mark: x.mark, reason: x.reason });
+    r.waits += pm.waits;
+    for (const e of pm.errors) notes.push(`per-mark sheet ${e}`);
+    if (pm.made) after = await currentPartDrawings([orderId]);
   }
 
   // ---- marks to validate (current drawing not validated by the factory), as the job counts them
@@ -279,20 +301,29 @@ async function runOrder(r: AutoPdOrderResult, scopeIn: RmScopeOrder<RmScopeOrder
     r.taskId = task.id;
     await prisma.editLog.create({ data: { tableName: 'admin_tasks', recordId: task.id, fieldName: 'ALL_FIELDS', oldValue: 'NONE (New Record)', newValue: JSON.stringify({ title: ta.title, assignedTo: owner?.name ?? 'Satya', order: po, marks: toValidate.length, trigger: r.trigger }).slice(0, 4000), userId: null, userName: AUTO_PD_BY } });
   } else if (ta.action === 'REFRESH' && open) {
-    await prisma.adminTask.update({ where: { id: open.id }, data: { title: ta.title, details } });
+    // The job lines ("Confirm per-mark sheets …", "Confirm copies …") stay on a refreshed task.
+    const kept = keptTaskLines((await prisma.adminTask.findUnique({ where: { id: open.id }, select: { details: true } }))?.details);
+    const text = [details, ...kept].join('\n').slice(0, 4000);
+    await prisma.adminTask.update({ where: { id: open.id }, data: { title: ta.title, details: text } });
     await prisma.editLog.create({ data: { tableName: 'admin_tasks', recordId: open.id, fieldName: 'title', oldValue: open.title, newValue: `${ta.title} (refreshed – ${AUTO_PD_TRIGGER_LABEL[r.trigger]})`, userId: null, userName: AUTO_PD_BY } });
+  }
+  // Rule 216: the per-mark sheets validated via the combined drawing go into the same task as "confirm per-mark sheets".
+  if (carried.length) {
+    const { notePerMarkTask } = await import('./perMarkSheets');
+    const t = await notePerMarkTask({ id: orderId, poNumber: po, docketNo: scope.docketNo ?? null }, carried, [], combinedNos, { id: null, name: AUTO_PD_BY }, true);
+    if (t?.id) r.taskId = t.id;
   }
 
   // ---- what the run made (edit_logs only when something changed: a repeat run writes nothing)
-  r.changed = autoRunChanged({ partsGenerated: r.generated.length, adsGenerated: r.adsGenerated, task: ta.action });
-  if (r.generated.length || r.adsGenerated) {
+  r.changed = autoRunChanged({ partsGenerated: r.generated.length, adsGenerated: r.adsGenerated, task: ta.action, perMarkMade: r.perMarkMade });
+  if (r.generated.length || r.adsGenerated || r.perMarkMade) {
     await prisma.editLog.create({
       data: {
         tableName: 'orders',
         recordId: orderId,
         fieldName: 'auto_part_drawings',
         oldValue: null,
-        newValue: JSON.stringify({ trigger: r.trigger, po, partDrawings: r.generated, assemblyDrawings: r.adsGenerated, cannotGenerate: r.cannot.length, waits: r.waits, why: r.why }).slice(0, 4000),
+        newValue: JSON.stringify({ trigger: r.trigger, po, partDrawings: r.generated, perMarkSheets: r.perMarkMade, validatedViaCombined: carried, assemblyDrawings: r.adsGenerated, cannotGenerate: r.cannot.length, waits: r.waits, why: r.why }).slice(0, 4000),
         userId: null,
         userName: AUTO_PD_BY,
       },

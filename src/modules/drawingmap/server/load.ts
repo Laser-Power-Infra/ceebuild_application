@@ -21,6 +21,7 @@ import { approvedNosFor, toConfirmFiles } from './approvedLink';
 import { clientNo, type ToConfirmFile } from '@/lib/drawingmap/approvedLink';
 import { activeCodesFor } from '@/modules/partcodes/server/partCodes';
 import { refId } from '@/lib/planning/partCodes';
+import { sheetFileFacts } from '@/lib/drawingmap/sheetKind';
 
 type Db = Prisma.TransactionClient | typeof prisma;
 const dec = (d: Prisma.Decimal | null) => (d === null ? null : d.toNumber());
@@ -193,6 +194,9 @@ export async function loadMapping(orderId: number, opts: { uploadId?: number; in
     status: f.status,
     fileName: f.fileName,
     createdAt: f.createdAt.toISOString(),
+    // Rule 216: page map / one-part file / source tell a per-mark sheet from a combined (multi-mark) drawing.
+    ...(f.kind === 'PRODUCTION' ? (({ pageMarks, onePart }) => ({ pageMarks, onePart }))(sheetFileFacts({ marks: f.marks, meta: f.meta, source: f.source, drawingNo: f.drawingNo })) : {}),
+    source: f.source,
   }));
   const fabRefs: FabSetRef[] = sets.map((s) => {
     const snap = (s.snapshot ?? {}) as { marks?: string[]; cutting?: FabSetRef['cutting'] };

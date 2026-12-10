@@ -122,6 +122,8 @@ export function CardStepEntry({ canEdit }: { canEdit: boolean }) {
                         ) : (
                           <span className="text-amber-700">no part drawing</span>
                         )}
+                        {/* Rule 216: the combined drawing is a reference only – the link above opens the mark's per-mark sheet. */}
+                        {steps[0].partDrawingRef && <div className="text-[11px] text-slate-500">{steps[0].partDrawingRef}</div>}
                       </td>
                       <td className="p-1">
                         <div className="flex flex-wrap gap-2">

@@ -460,6 +460,8 @@ export function DailyPlanPage({ role, initial }: { role: string; initial?: Daily
                             {l.outsideProcess && <div className="font-semibold text-violet-700">→ outside job work after cutting: {l.outsideProcess} (<a className="underline" href="/production/outside">card at release</a>)</div>}{l.routeHold && <div className="text-amber-700">{l.routeHold}</div>}</td>
                           <td>
                             {l.partDrawingFileId ? <a className="text-blue-700 underline" href={`/api/drawings/open?id=${l.partDrawingFileId}&mark=${encodeURIComponent(l.markNo)}`} target="_blank" rel="noreferrer">part drg</a> : <span className="text-amber-700">no part drg</span>}
+                            {/* Rule 216: the mark's link opens its per-mark sheet; the combined drawing is a reference only. */}
+                            {l.partDrawingRef && <div className="text-[11px] text-slate-500">{l.partDrawingRef}</div>}
                             <ApprovedDrawingCell a={l.approved} />
                           </td>
                           <td className="text-slate-500">{l.priority === 'HIGH' && <b className="text-red-700">High · </b>}{l.priorityNote}</td>

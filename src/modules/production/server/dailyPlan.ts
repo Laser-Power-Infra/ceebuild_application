@@ -24,7 +24,7 @@ import { jobAllocationsFor, noteLabourVsAllocation } from './jobAllocation';
 import type { JobAllocation } from '@/lib/planning/jobAllocation';
 import { firstPieceState } from '@/modules/qa/server/phase2';
 import { firstPieceGate } from '@/lib/qa/limits';
-import { cardDrawingGaps, cardLinesApproved, firstOffFor, pieceDrawingNo } from '@/modules/drawingmap/server/approvedRefs';
+import { cardDrawingGaps, cardLinesApproved, combinedRefLabels, firstOffFor, partDrawingFilesFor, pieceDrawingNo } from '@/modules/drawingmap/server/approvedRefs';
 import { NOT_AVAILABLE, approvalRefText, gatedOpen, planCutLength, type ApprovedRef } from '@/lib/drawingmap/approvedRef';
 import { checkNextStage } from '@/lib/outsideJob/rules';
 import { partFor, type PartIndex } from '@/lib/assembly/partNo';
@@ -641,16 +641,13 @@ export async function generateCards(planId: number, user: AuthUser, opts: { gene
   return { planNo: res.planNo, cards: res.cardIds.length, warnings: res.warnings, notes };
 }
 
-/** Current production (part) drawing file per order + mark (latest CURRENT file listing the mark). */
+/**
+ * Current production (part) drawing file per order + mark: the latest CURRENT file that is the mark's own sheet; a
+ * combined / multi-mark drawing only while the mark has none (rule 216 – its link opens the per-mark sheet once made).
+ */
 async function partDrawingFiles(orderIds: number[]) {
-  const files = orderIds.length ? await prisma.drawingFile.findMany({ where: { orderId: { in: orderIds }, kind: 'PRODUCTION', status: 'CURRENT' }, orderBy: { id: 'desc' }, select: { id: true, orderId: true, marks: true } }) : [];
-  const out = new Map<string, number>();
-  for (const f of files)
-    for (const m of String(f.marks ?? '').split(',').map(upper).filter(Boolean)) {
-      const k = `${f.orderId}|${m}`;
-      if (!out.has(k)) out.set(k, f.id);
-    }
-  return out;
+  const files = await partDrawingFilesFor(orderIds);
+  return new Map([...files].map(([k, f]) => [k, f.id]));
 }
 
 /** Attach the current part drawing to each card line; generate the missing ones first (never fails the plan). */
@@ -808,7 +805,11 @@ type Jobs = Map<number, JobAllocation> | null;
 /** Hole data of every card line's mark (next step against each cut on the card, Puja 10-12-2026). */
 const cardHoles = (cards: CardRow[]) => markHoleSources(cards.flatMap((c) => c.lines.map((l) => ({ orderId: l.orderId, markNo: l.markNo, drawingNo: l.approvedDrawingNo, lengthMm: l.cutLengthMm }))));
 
-function cardView(c: CardRow, made: Awaited<ReturnType<typeof madeBy>>, refs: Refs, parts: PartIndex, jobs: Jobs, holes: Map<string, HoleSources> = new Map()): CardView {
+/** Rule 216: "Reference: combined drawing <no.>" of a card line whose part drawing file is a combined drawing. */
+type CombinedRef = (fileId: number | null | undefined, mark: string) => string | null;
+const cardCombinedRefs = (cards: CardRow[]) => combinedRefLabels(cards.flatMap((c) => c.lines.map((l) => l.partDrawingFileId))).catch((): CombinedRef => () => null);
+
+function cardView(c: CardRow, made: Awaited<ReturnType<typeof madeBy>>, refs: Refs, parts: PartIndex, jobs: Jobs, holes: Map<string, HoleSources> = new Map(), combinedRef: CombinedRef = () => null): CardView {
   const lineApproved = (l: CardRow['lines'][number]): CardLineView['approved'] =>
     lineApprovedView(refs({ orderId: l.orderId, markNo: l.markNo, approvedDrawingNo: l.approvedDrawingNo, cardNo: c.cardNo, plan: c.plan }), l.approvedDrawingNo);
   return {
@@ -847,6 +848,7 @@ function cardView(c: CardRow, made: Awaited<ReturnType<typeof madeBy>>, refs: Re
           plannedPcs: l.plannedPcs,
           kg: l.unitWtKg ? r3(l.unitWtKg.toNumber() * l.plannedPcs) : null,
           partDrawingFileId: l.partDrawingFileId,
+          partDrawingRef: combinedRef(l.partDrawingFileId, l.markNo),
           approvedDrawingNo: l.approvedDrawingNo,
           approved: lineApproved(l),
           route,
@@ -889,8 +891,9 @@ async function plansView(where: Prisma.DailyPlanWhereInput): Promise<PlanView[]>
   const parts = await partIndexFor(plans.flatMap((p) => p.cards.flatMap((c) => c.lines.map((l) => l.orderId))));
   const jobs = await jobAllocationsFor(plans.flatMap((p) => p.cards.flatMap((c) => c.ops.map((o) => o.id)))).catch(() => null);
   const holes = await cardHoles(plans.flatMap((p) => p.cards));
+  const combinedRef = await cardCombinedRefs(plans.flatMap((p) => p.cards));
   return plans.map((p) => {
-    const cards = p.cards.map((c) => cardView(c, made, refs, parts, jobs, holes));
+    const cards = p.cards.map((c) => cardView(c, made, refs, parts, jobs, holes, combinedRef));
     return {
       id: p.id,
       planNo: p.planNo,
@@ -922,7 +925,8 @@ export async function printCards(q: { cardId?: number | null; planId?: number | 
   const parts = await partIndexFor(rows.flatMap((c) => c.lines.map((l) => l.orderId)));
   const jobs = await jobAllocationsFor(rows.flatMap((c) => c.ops.map((o) => o.id))).catch(() => null);
   const holes = await cardHoles(rows);
-  return rows.map((c) => cardView(c, made, refs, parts, jobs, holes));
+  const combinedRef = await cardCombinedRefs(rows);
+  return rows.map((c) => cardView(c, made, refs, parts, jobs, holes, combinedRef));
 }
 
 // ---------------------------------------------------------------- STEP 6: entry per machine
@@ -977,6 +981,7 @@ export async function entryLines(q: { machineId?: number | null; cardNo?: string
     return lineApprovedView(r, x.l.approvedDrawingNo);
   };
   const today = istToday();
+  const combinedRef = await combinedRefLabels(lines.map((x) => x.l.partDrawingFileId)).catch((): CombinedRef => () => null);
   // Mark priority at this stage (backlog 3.9): P1 lines first, with a "P1" badge.
   const markPrio = await markPriorityMap([...new Set(lines.map((x) => x.l.orderId))]);
   const out: EntryLine[] = [];
@@ -1019,6 +1024,7 @@ export async function entryLines(q: { machineId?: number | null; cardNo?: string
       lastAt: m?.lastAt?.toISOString() ?? null,
       status: l.status,
       partDrawingFileId: l.partDrawingFileId,
+      partDrawingRef: combinedRef(l.partDrawingFileId, l.markNo),
       approved: approvedOf({ o, l }),
       isCut: idx === 0,
       outside: l.outsideProcess ? { process: l.outsideProcess, label: oi?.processLabel ?? l.outsideProcess, checkLabel: oi?.checkLabel ?? '', cards: oi?.cards ?? [], cleared: oi?.cleared ?? 0 } : null,

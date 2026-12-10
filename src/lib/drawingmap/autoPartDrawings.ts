@@ -99,6 +99,8 @@ export interface AutoMarkPlan {
   waits: { mark: string; reason: string }[];
   has: string[];
   boughtOut: string[];
+  /** Marks on a combined drawing only (rule 216): per-mark sheets made by perMarkSheetsForOrder. */
+  perMark: string[];
 }
 
 /**
@@ -107,10 +109,11 @@ export interface AutoMarkPlan {
  * assembly-drawing gate = waits.
  */
 export function planAutoMarks(marks: MarkFacts[]): AutoMarkPlan {
-  const out: AutoMarkPlan = { generate: [], cannot: [], waits: [], has: [], boughtOut: [] };
+  const out: AutoMarkPlan = { generate: [], cannot: [], waits: [], has: [], boughtOut: [], perMark: [] };
   for (const f of marks) {
     const a = markAction(f, { standardHoles: false });
     if (a.action === 'GENERATE') out.generate.push(f.mark);
+    else if (a.action === 'PER_MARK') out.perMark.push(f.mark);
     else if (a.action === 'CANNOT') out.cannot.push({ mark: f.mark, reason: a.reason });
     else if (a.action === 'WAIT') out.waits.push({ mark: f.mark, reason: a.reason });
     else if (a.action === 'HAS') out.has.push(f.mark);
@@ -164,11 +167,13 @@ export interface AutoRunFacts {
   partsGenerated: number;
   adsGenerated: number;
   task: AutoTaskAction;
+  /** Per-mark sheets made from a combined drawing (rule 216). */
+  perMarkMade?: number;
 }
 
 /** Something was written (edit_logs) by the run: a drawing made or the task created / refreshed. A repeat run writes nothing. */
 export function autoRunChanged(r: AutoRunFacts): boolean {
-  return r.partsGenerated > 0 || r.adsGenerated > 0 || r.task === 'CREATE' || r.task === 'REFRESH';
+  return r.partsGenerated > 0 || r.adsGenerated > 0 || r.task === 'CREATE' || r.task === 'REFRESH' || (r.perMarkMade ?? 0) > 0;
 }
 
 export interface AutoPdStatus {

@@ -65,17 +65,19 @@ export async function cardPdf(q: { cardId?: number | null; planId?: number | nul
     for (const f of files) {
       if (!/\.pdf$/i.test(f.fileName)) continue;
       const own: Uint8Array[] = [];
+      let without = 0;
+      // Rule 216: a combined drawing gives each card mark its own per-mark sheet (once made); a mark still without one
+      // keeps the combined file attached as it is.
       for (const mark of partMarks.get(f.id) ?? []) {
         const one = await generatedPartPagePdf(f.id, null, mark).catch(() => null);
         if (one) own.push(one);
+        else without++;
       }
-      if (own.length) {
-        for (const b of own) {
-          const src = await PDFDocument.load(b);
-          for (const p of await doc.copyPages(src, src.getPageIndices())) doc.addPage(p);
-        }
-        continue;
+      for (const b of own) {
+        const src = await PDFDocument.load(b);
+        for (const p of await doc.copyPages(src, src.getPageIndices())) doc.addPage(p);
       }
+      if (own.length && !without) continue;
       const obj = await getObject(f.s3Key).catch(() => null);
       if (!obj) continue;
       try {

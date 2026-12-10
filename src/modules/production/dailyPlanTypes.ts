@@ -112,6 +112,8 @@ export interface CardLineView {
   plannedPcs: number;
   kg: number | null;
   partDrawingFileId: number | null;
+  /** Rule 216: "Reference: combined drawing <no.>" when the line's part drawing file is a combined drawing (its link opens the mark's per-mark sheet). */
+  partDrawingRef?: string | null;
   approvedDrawingNo: string | null;
   /** Approved drawing of the line's Drawing No. (latest approved revision); state != AVAILABLE = "Approved drawing not available". */
   approved: { drawingNo: string | null; revision: string | null; ref: string | null; href: string | null; state: 'AVAILABLE' | 'AWAITING_FILE' | 'MISSING'; /** Grandfather of rule 210: "confirmed by validation: …" / "approved reference of released card …". */ confirmed?: string | null };
@@ -204,6 +206,8 @@ export interface EntryLine {
   lastAt: string | null;
   status: string;
   partDrawingFileId: number | null;
+  /** Rule 216: "Reference: combined drawing <no.>" when the line's part drawing file is a combined drawing (its link opens the mark's per-mark sheet). */
+  partDrawingRef?: string | null;
   /** Approved drawing of the line (Puja 07-12-2026: every factory line at every stage gets the link). */
   approved: { drawingNo: string | null; revision: string | null; ref: string | null; href: string | null; state: 'AVAILABLE' | 'AWAITING_FILE' | 'MISSING'; /** Grandfather of rule 210: "confirmed by validation: …" / "approved reference of released card …". */ confirmed?: string | null } | null;
   /** First (cutting) operation of the route: offcut / short end can be recorded. */

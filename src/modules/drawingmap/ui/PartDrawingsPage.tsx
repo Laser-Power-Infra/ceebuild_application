@@ -116,7 +116,15 @@ function Row({ r, orderId, edit, busy, run }: { r: MarkBoardRow; orderId: number
       <td className="px-2 py-1 text-right tabular-nums">{r.lengthMm}</td>
       <td className="px-2 py-1 text-right tabular-nums">{r.totalQty}</td>
       <td className={`px-2 py-1 text-right tabular-nums ${r.cutPcs > 0 ? 'font-semibold text-green-700' : 'text-slate-400'}`}>{r.cutPcs}</td>
-      <td className="px-2 py-1">{r.partDrawing ? <DrawingLink href={r.partDrawing.href} title="Generated production drawing">{`${r.partDrawing.drawingNo} r${r.partDrawing.revision}`}</DrawingLink> : <span className="text-amber-700">not generated</span>}</td>
+      <td className="px-2 py-1">
+        {/* Rule 216: each mark opens its own per-mark sheet; a combined drawing is only a reference. */}
+        {r.partDrawing && !r.partDrawing.combined ? <DrawingLink href={r.partDrawing.href} title="Per-mark part drawing">{`${r.partDrawing.drawingNo} r${r.partDrawing.revision}`}</DrawingLink> : r.partDrawing ? <span className="text-amber-700">per-mark sheet not made yet</span> : <span className="text-amber-700">not generated</span>}
+        {r.reference && (
+          <div className="text-[11px] text-slate-500">
+            <a className="underline" href={r.reference.href} target="_blank" rel="noreferrer">{r.reference.label}</a>
+          </div>
+        )}
+      </td>
       <td className="px-2 py-1">
         <ApprovedDrawingCell a={r.approved ? { ...r.approved, ref: r.approvalRef } : { drawingNo: r.drawingNo, revision: null, ref: null, href: null, state: 'MISSING' }} />
       </td>

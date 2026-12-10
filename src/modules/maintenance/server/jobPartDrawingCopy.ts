@@ -198,7 +198,8 @@ export async function runPartDrawingCopy(ctx: JobCtx): Promise<JobReport> {
       const linked = meta?.linkedFrom?.orderId;
       // Another PO's sheet = linked from another order (same stored file), or its stored title block names the source PO.
       const foreignPo = linked && linked !== tgt.id ? (linked === src.id ? src.poNumber : `order #${linked}`) : tm?.ctx?.poNumber && poNoKey(tm.ctx.poNumber) === poNoKey(src.poNumber) ? src.poNumber : null;
-      tFact = { ref: tCur.ref, drawingNo: tCur.drawingNo, revision: tCur.revision, validated: !!tv && tv.drawingRef === tCur.ref && tv.status === 'VALIDATED', foreignPo };
+      // Rule 216: a combined / multi-mark drawing is a reference only – never "own validated", the copy may replace it.
+      tFact = { ref: tCur.ref, drawingNo: tCur.drawingNo, revision: tCur.revision, validated: !!tv && tv.drawingRef === tCur.ref && tv.status === 'VALIDATED', foreignPo, ...(tCur.combined ? { combined: true } : {}) };
     }
     // Source verdict.
     let verdict: SourceVerdict | null = null;

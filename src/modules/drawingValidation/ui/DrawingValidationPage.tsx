@@ -233,9 +233,15 @@ function MarkPanel({ m, orderId, busy, run, canValidate, isAdmin }: { m: DvMarkR
           <b>{m.mark}</b>
           <Badge tone={STATE_TONE[m.state] ?? 'bg-slate-100'}>{m.stateLabel}</Badge>
           <span className="text-xs text-slate-500">
-            {m.drawing ? `${m.drawing.drawingNo} Rev ${m.drawing.revision}` : 'no production drawing'} · approved {m.approved.drawingNo ?? '–'}
+            {m.drawing && !m.drawing.combined ? `${m.drawing.drawingNo} Rev ${m.drawing.revision}` : m.drawing ? 'per-mark sheet not made yet' : 'no production drawing'} · approved {m.approved.drawingNo ?? '–'}
             {m.approved.revision ? ` Rev ${m.approved.revision}` : ''}
           </span>
+          {/* Rule 216: the combined / multi-mark drawing is a reference only. */}
+          {m.reference && (
+            <a className="text-xs text-slate-500 underline" href={m.reference.url} target="_blank" rel="noreferrer">
+              {m.reference.label}
+            </a>
+          )}
           {m.validation?.status === 'VALIDATED' && (
             <span className="text-xs text-emerald-700">
               validated by {m.validation.by}, {dt(m.validation.at)}
@@ -245,7 +251,7 @@ function MarkPanel({ m, orderId, busy, run, canValidate, isAdmin }: { m: DvMarkR
         </div>
         <div className="grid gap-2 md:grid-cols-2">
           <div>
-            <div className="mb-1 text-[11px] font-semibold uppercase text-slate-500">Generated drawing (stamped)</div>
+            <div className="mb-1 text-[11px] font-semibold uppercase text-slate-500">{m.drawing?.combined ? 'Reference: combined drawing (per-mark sheet not made yet)' : 'Generated drawing (stamped)'}</div>
             {m.drawing ? <iframe title="generated" src={m.drawing.url} className="h-[520px] w-full rounded border" /> : <p className="text-xs text-slate-500">No production drawing generated yet – use "Generate missing production drawings".</p>}
           </div>
           <div>

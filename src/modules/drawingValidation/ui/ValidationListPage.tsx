@@ -164,7 +164,11 @@ export function ValidationListPage({ initialOrderId }: { initialOrderId: number 
                         <td className="max-w-[16rem] px-2 py-2">{r.member ?? '–'}</td>
                         <td className="px-2 py-2 tabular-nums">{r.qty ?? '–'}</td>
                         <td className="px-2 py-2">{r.approvedDrawing ? <DrawingLink href={r.approvedDrawing.url}>{r.approvedDrawing.label}</DrawingLink> : <span className="font-semibold text-rose-700">Approved drawing not available – <a href={uploadHref(null)} className="underline">upload</a> <span className="font-normal">(not mapped)</span></span>}<ToConfirmLinks files={r.approvedToConfirm} /></td>
-                        <td className="px-2 py-2">{r.partDrawing ? <DrawingLink href={r.partDrawing.url}>{r.partDrawing.label}</DrawingLink> : <span className="text-amber-700">Not generated yet</span>}</td>
+                        <td className="px-2 py-2">
+                          {/* Rule 216: a combined drawing is a reference only – the mark opens its own per-mark sheet. */}
+                          {r.partDrawing && !r.partDrawing.combined ? <DrawingLink href={r.partDrawing.url}>{r.partDrawing.label}</DrawingLink> : !r.partDrawing ? <span className="text-amber-700">Not generated yet</span> : <span className="text-amber-700">Per-mark sheet not made yet</span>}
+                          {r.reference && <div className="text-slate-500"><a className="underline" href={r.reference.url} target="_blank" rel="noreferrer">{r.reference.label}</a></div>}
+                        </td>
                         <td className="px-2 py-2"><Badge tone={TONE[r.tab]}>{statusOf(r)}</Badge>{r.comment && (r.tab === 'COMMENTS' || r.tab === 'QUERY') && <div className="mt-1 max-w-[16rem] text-slate-600">“{r.comment}”</div>}</td>
                         <td className="whitespace-nowrap px-2 py-2">
                           {r.tab === 'NOT_MAPPED' ? (

@@ -78,6 +78,11 @@ export interface PartDrawingModel {
   bom?: { section: string | null; lengthMm: number | null } | null;
   /** Production card no(s). of the mark, filled at print time (card PDF); shown in the part data. */
   cards?: string[] | null;
+  /**
+   * Holes are never assumed on this sheet (per-mark sheets, PER_MARK_DRAWINGS_1012, Puja 10-12-2026): no standard IS end
+   * holes for a bolted part – holes not captured print "Holes not captured – see approved drawing" in red.
+   */
+  holesNeverAssumed?: boolean | null;
 }
 
 export interface PartHole {
@@ -195,6 +200,8 @@ const TBX = 250;
 const WHITE = rgb(1, 1, 1);
 
 export const APPROVED_NOT_AVAILABLE = 'Approved drawing not available';
+/** Red text of a per-mark sheet whose holes are not captured (never assumed). */
+export const HOLES_NOT_CAPTURED = 'Holes not captured – see approved drawing';
 
 /** Title-block line of the approved drawing: "Approved drg X Rev R · letter …", or the red "not available" text. */
 export function approvedDrawingLine(p: DrawingContext['parent']): { text: string; red: boolean } {
@@ -247,7 +254,8 @@ function renderPart(s: Sheet, p0: PartDrawingModel) {
   // Puja 08-12-2026 (Lanarsy annexure format): a bolted part with no captured holes gets the standard end holes
   // (source STANDARD) instead of a blank view; every value carries its source and the sheet says FOR APPROVAL
   // unless all values are from this order's approved sheet – never a hold.
-  const std = p0.holes == null ? standardHoles(p0) : null;
+  // Per-mark sheets (PER_MARK_DRAWINGS_1012): holes are never assumed – the standard-holes option stays OFF.
+  const std = p0.holes == null && !p0.holesNeverAssumed ? standardHoles(p0) : null;
   const p: PartDrawingModel = std ? { ...p0, holes: std } : p0;
   const basis = partBasis(p);
   const checks = checksLine(partChecks(p, p.bom ?? null, undefined, (a, b) => sameSection(a, b)));
@@ -384,7 +392,9 @@ function renderPart(s: Sheet, p0: PartDrawingModel) {
       s.text(`STAMP MARK HERE${spot != null ? ` (@ ${r1(spot)} from A)` : ''}`, x, b.y + b.h + (b.h > 8 ? 1.5 : 9), { size: 5.5, align: 'center', color: GREY });
     }
   }
-  if (holes === null) {
+  if (holes === null && p.holesNeverAssumed) {
+    s.text(`${HOLES_NOT_CAPTURED}${p.ctx.parent.drawingNo ? ` ${p.ctx.parent.drawingNo}` : ''} (never assumed – TO CONFIRM before cutting)`, first.box.x + first.box.w / 2, first.box.y + first.box.h + 5, { size: 8, bold: true, color: RED, align: 'center', maxWidth: Math.max(first.box.w, 120) });
+  } else if (holes === null) {
     s.text(p.ctx.parent.sheet === false || p.ctx.parent.available === false ? `${FEATURE_MISSING} – approved drawing ${p.ctx.parent.drawingNo ?? ''} not on file: enter the holes from the earlier approved drawing (source Reference) – not on hold` : 'Holes / notches / slots NOT CAPTURED – take them from the approved drawing (TO CONFIRM before cutting)', first.box.x + first.box.w / 2, first.box.y + first.box.h + 5, { size: 8, bold: true, color: RED, align: 'center', maxWidth: Math.max(first.box.w, 120) });
   } else if (!holes.length) {
     s.text('No holes', first.box.x + first.box.w / 2, first.box.y + first.box.h + 5, { size: 7, color: GREY, align: 'center' });

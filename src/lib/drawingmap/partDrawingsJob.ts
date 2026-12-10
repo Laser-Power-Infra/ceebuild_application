@@ -106,7 +106,7 @@ export function wouldAssumeHoles(l: { mark: string; member: string | null; item:
   return standardHoles({ ...model, holes: null, operations }) !== null;
 }
 
-export type MarkAction = 'HAS' | 'GENERATE' | 'CANNOT' | 'WAIT' | 'BOUGHT_OUT';
+export type MarkAction = 'HAS' | 'GENERATE' | 'CANNOT' | 'WAIT' | 'BOUGHT_OUT' | 'PER_MARK';
 
 export interface MarkFacts {
   mark: string;
@@ -117,8 +117,13 @@ export interface MarkFacts {
   member: string | null;
   item: string | null;
   boughtOut: boolean;
-  /** A current part drawing (drawing file listing the mark, or a generated part drawing) exists. */
+  /**
+   * The mark's own part drawing exists (a per-mark sheet: page of its own / one part / one mark, or a generated part
+   * drawing). A combined / multi-mark drawing does NOT count (rule 216) – see combinedOnly.
+   */
   hasPartDrawing: boolean;
+  /** Only a combined / multi-mark drawing lists the mark (rule 216): its per-mark sheet is made by perMarkSheetsForOrder. */
+  combinedOnly?: boolean;
   /** Holes of the mark captured (validated drawing data / drawing features; [] = captured, none). */
   holesCaptured: boolean;
   features?: PartFeature[];
@@ -134,6 +139,9 @@ export interface MarkFacts {
 export function markAction(f: MarkFacts, opts: { standardHoles?: boolean } = {}): { action: MarkAction; reason: string } {
   if (f.boughtOut) return { action: 'BOUGHT_OUT', reason: 'Bought-out / fastener – no part drawing' };
   if (f.hasPartDrawing) return { action: 'HAS', reason: 'Part drawing on file' };
+  // Rule 216 (Puja 10-12-2026): a combined drawing is a reference only – the mark gets its per-mark sheet (validated data
+  // carried over when identical; holes never assumed), decided per mark by src/lib/drawingmap/perMarkSheets.ts.
+  if (f.combinedOnly) return { action: 'PER_MARK', reason: 'only a combined drawing (reference) – per-mark sheet to make' };
   const missing: string[] = [];
   if (f.markMissing) missing.push('mark no. missing on the BOM line');
   const section = String(f.section ?? '').trim();

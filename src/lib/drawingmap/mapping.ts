@@ -5,6 +5,7 @@
  * drawing -> indent line / job card, with the mismatch and "Drawing mapping missing" flags that gate
  * the indent, and the drawing stage per item. Pure: the server loads the rows, this decides.
  */
+import { isCombinedFor, sheetFileFacts } from './sheetKind';
 
 export const norm = (s: string | null | undefined) => String(s ?? '').trim().toUpperCase();
 /** Drawing numbers compared without spaces / punctuation ("EPC-PD-2023-HT-015" = "EPC PD 2023 HT 015"). */
@@ -62,6 +63,11 @@ export interface DrawingFileRef {
   status: string;
   fileName: string;
   createdAt: string;
+  /** Page map (meta.pageMarks, upper case): page n = mark n; null / undefined = none. */
+  pageMarks?: string[] | null;
+  /** One part on the file (part code drawing, meta.partModel). */
+  onePart?: boolean;
+  source?: string | null;
 }
 export interface FabSetRef {
   id: number;
@@ -167,6 +173,10 @@ export interface ProductionSide {
   lengthMm: number | null;
   qtyPerSet: number | null;
   features: FeatureCount | null;
+  /** Rule 216: only a combined / multi-mark drawing lists the mark – a reference, not its part drawing (per-mark sheet to make). */
+  combined?: boolean;
+  /** The combined drawing that also lists the mark, beside its own sheet ("Reference: combined drawing <no.>"). */
+  reference?: { fileId: number; drawingNo: string; rev: string } | null;
 }
 export interface IndentSide {
   lineType: string;
@@ -418,9 +428,31 @@ export function buildMapping(input: MappingInput): MappingResult {
       };
     } else {
       const basis = drawingKey(approved?.drawingNo ?? p.drawingNo);
-      const f = prodFiles.find((x) => x.marks.some((m) => m === dmark || m === mark) && (!basis || drawingKey(x.basisDrawingNo) === basis || drawingKey(x.drawingNo) === basis || x.orderId === input.orderId));
+      const cands = prodFiles.filter((x) => x.marks.some((m) => m === dmark || m === mark) && (!basis || drawingKey(x.basisDrawingNo) === basis || drawingKey(x.drawingNo) === basis || x.orderId === input.orderId));
+      // Rule 216 (Puja 10-12-2026): the mark's own sheet (page / one part / one mark) wins; a combined / multi-mark drawing
+      // is a reference only – kept as the production side only while no own sheet exists (flagged combined).
+      const combinedFile = (x: DrawingFileRef) => isCombinedFor(sheetFileFacts({ marks: x.marks, meta: { pageMarks: x.pageMarks ?? undefined, partModel: x.onePart ? true : undefined }, source: x.source ?? null, drawingNo: x.drawingNo }), x.marks.includes(dmark) ? dmark : mark);
+      // First match as before among the own sheets (BOM-line validations keep their drawing refs).
+      const own = cands.find((x) => !combinedFile(x));
+      const comb = cands.find((x) => combinedFile(x));
+      const f = own ?? comb;
       if (f)
-        production = { source: 'UPLOADED', drawingNo: f.drawingNo, rev: f.revision, status: f.status, sheet: f.sheet, setId: null, fileId: f.id, hasFile: true, sectionKey: null, section: null, lengthMm: null, qtyPerSet: null, features: feats };
+        production = {
+          source: 'UPLOADED',
+          drawingNo: f.drawingNo,
+          rev: f.revision,
+          status: f.status,
+          sheet: f.sheet,
+          setId: null,
+          fileId: f.id,
+          hasFile: true,
+          sectionKey: null,
+          section: null,
+          lengthMm: null,
+          qtyPerSet: null,
+          features: feats,
+          ...(own ? (comb ? { reference: { fileId: comb.id, drawingNo: comb.drawingNo, rev: comb.revision } } : {}) : { combined: true }),
+        };
     }
     if (production && (production.lengthMm !== null || production.sectionKey !== null)) flags.push(...compare('production', `part drawing ${production.drawingNo}`, p, production, input.substitutions));
 
@@ -469,7 +501,8 @@ export function buildMapping(input: MappingInput): MappingResult {
     const itemDrawing =
       [...boms].some((b) => (fabByBom.get(b) ?? []).length > 0) || prodFiles.some((f) => f.marks.length === 0 && (nos.has(drawingKey(f.basisDrawingNo)) || nos.has(drawingKey(f.drawingNo))));
     const approvedLinked = list.filter((r) => r.approved?.file).length;
-    const partDrawings = list.filter((r) => r.production).length;
+    // Rule 216: a combined drawing does not count as the mark's part drawing.
+  const partDrawings = list.filter((r) => r.production && !r.production.combined).length;
     const validated = list.filter((r) => r.validationState === 'ACCEPTED' || r.validationState === 'CORRECTED').length;
     const reached = [approvedLinked === list.length, itemDrawing, partDrawings === list.length, validated === list.length];
     let stage = 0;

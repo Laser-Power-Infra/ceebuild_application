@@ -41,6 +41,7 @@ import {
   type MarkAction,
   type ScopeFacts,
 } from '@/lib/drawingmap/partDrawingsJob';
+import { hasOwnPartSheet } from '@/lib/drawingmap/sheetKind';
 
 export const PART_DRAWINGS_LABEL =
   'Part drawings for every order with RM ordered / in stock (Puja 10-12-2026): live orders with an issued indent or a PO on an indent line, received lots allocated, or stock reserved / allocated (reason per order). Dry run = per mark: part drawing on file (superseded marked), validated vs the approved sheet, approved drawing link, assembly drawing, common part code. Apply = the app\'s own generators: item-wise assembly drawings where views are tagged on the approved sheets, then the missing part drawings (one per mark; assembly-drawing approval gate respected; section / cut length / hole pattern missing = "cannot generate", never guessed; never a second drawing for a mark), and one "Validate part drawings of <PO>: N marks" task per order for Satya (no duplicates). No AI. Undo = drawings and open tasks of the run deleted.';
@@ -48,7 +49,7 @@ export const PART_DRAWINGS_INPUT_HELP =
   'po=<PO no.>|<PO no.> – only these orders (any spelling); standardHoles=true – also draw bolted marks whose holes are not captured, with the standard IS end holes printed FOR APPROVAL (Puja 08-12-2026). Empty = every order in scope; such marks are listed "cannot generate".';
 
 type Row = Record<string, unknown>;
-const ACTION_TEXT: Record<MarkAction, string> = { HAS: 'On file', GENERATE: 'Generate', CANNOT: 'Cannot generate', WAIT: 'Waits (assembly drawing)', BOUGHT_OUT: 'Bought-out' };
+const ACTION_TEXT: Record<MarkAction, string> = { HAS: 'On file', GENERATE: 'Generate', CANNOT: 'Cannot generate', WAIT: 'Waits (assembly drawing)', BOUGHT_OUT: 'Bought-out', PER_MARK: 'Per-mark sheet (only a combined drawing)' };
 
 export async function runPartDrawings1012(ctx: JobCtx): Promise<JobReport> {
   const user = needUser(ctx);
@@ -236,7 +237,9 @@ export async function runPartDrawings1012(ctx: JobCtx): Promise<JobReport> {
             member: r.description ?? r.markNo,
             item: r.itemLabel,
             boughtOut: isBoughtOutLine({ markNo: piece?.mark_no ?? r.markNo, section: r.section, totalWtKg: r.totalWtKg, category: piece?.category }),
-            hasPartDrawing: !!cur || !!r.production,
+            // Rule 216: a combined / multi-mark drawing is not the mark's part drawing – its per-mark sheet is made.
+            hasPartDrawing: hasOwnPartSheet(cur) || (!!r.production && !r.production.combined),
+            combinedOnly: !!cur?.combined || (!cur && !!r.production?.combined),
             holesCaptured: !!geo,
             features: feats,
             gate,
@@ -259,6 +262,21 @@ export async function runPartDrawings1012(ctx: JobCtx): Promise<JobReport> {
           errors.push({ PO: po, Step: 'Part drawings', Error: (e as Error).message });
         }
         after = await currentPartDrawings([o.id]);
+      }
+      // ---- rule 216: marks only on a combined drawing – per-mark sheets (validated data carried over when identical)
+      const perMarkMarks = plans.filter((p) => p.action === 'PER_MARK').map((p) => p.mark);
+      const pm = perMarkMarks.length
+        ? await (await import('@/modules/drawingmap/server/perMarkSheets')).perMarkSheetsForOrder(o.id, { id: user?.id ?? null, name: user?.name ?? 'dry run' }, { apply, marks: perMarkMarks, task: false, current: after }).catch((e) => {
+            errors.push({ PO: po, Step: 'Per-mark sheets', Error: (e as Error).message });
+            return null;
+          })
+        : null;
+      const pmRow = new Map((pm?.rows ?? []).map((x) => [x.mark, x]));
+      for (const e of pm?.errors ?? []) errors.push({ PO: po, Step: 'Per-mark sheets', Error: e });
+      let valsNow = vals;
+      if (apply && pm?.made) {
+        after = await currentPartDrawings([o.id]);
+        valsNow = await prisma.drawingValidation.findMany({ where: { orderId: o.id, unitKind: 'PART', deletedAt: null }, orderBy: { id: 'desc' }, select: { markNo: true, drawingRef: true, status: true, validatedByName: true, validatedAt: true } });
       }
       const newFiles = apply && toGen.length
         ? new Map(
@@ -301,8 +319,25 @@ export async function runPartDrawings1012(ctx: JobCtx): Promise<JobReport> {
             note = `not generated – ${genNote || 'the generator made no page for this mark'}`;
           }
         } else if (!apply && action === 'GENERATE') genNow++;
+        let pmText: string | null = null;
+        if (action === 'PER_MARK') {
+          // Rule 216: the per-mark sheet's own decision (carry-over / waits / cannot / assembly gate).
+          const x = pmRow.get(p.mark);
+          note = x ? `${x.combined ? `combined ${x.combined} (reference) – ` : ''}${x.reason}` : `${note}${pm ? '' : ' (not checked)'}`;
+          if (x?.action === 'CANNOT') action = 'CANNOT';
+          else if (x?.action === 'WAIT') action = 'WAIT';
+          else if (x?.action === 'MAKE') {
+            pmText = apply ? (x.fileId ? `Per-mark sheet made${x.carryOver ? ' – validated via the combined drawing (same data)' : ' – to validate'}` : 'Per-mark sheet not made') : `Per-mark sheet to make${x.carryOver ? ' – validation carries over (same data)' : ' – waits for validation'}`;
+            if (apply && x.fileId) {
+              cur = after.get(`${o.id}|${p.mark}`) ?? cur;
+              generatedRows.push({ PO: po, Mark: p.mark, 'Drawing no.': x.sheet ?? '', File: `per-mark sheet (file #${x.fileId})`, 'Approved drawing': r.approved?.drawingNo ?? r.approvedNo ?? '–' });
+              genNow++;
+              generatedParts++;
+            } else if (!apply) genNow++;
+          }
+        }
         const older = allFiles.filter((f) => String(f.marks ?? '').split(',').map(norm).includes(p.mark) && `DF:${f.id}` !== cur?.ref).length + allGen.filter((g) => norm(g.markNo) === p.mark && `GD:${g.id}` !== cur?.ref).length;
-        const v = cur ? validationLabel(cur.ref, vals.filter((x) => norm(x.markNo) === p.mark).map((x) => ({ drawingRef: x.drawingRef, status: x.status, by: x.validatedByName, at: x.validatedAt?.toISOString() ?? null }))) : r.production ? { validated: r.validationState === 'ACCEPTED' || r.validationState === 'CORRECTED', text: `Fabrication set – BOM line check ${r.validationState}` } : { validated: false, text: '–' };
+        const v = cur ? validationLabel(cur.ref, valsNow.filter((x) => norm(x.markNo) === p.mark).map((x) => ({ drawingRef: x.drawingRef, status: x.status, by: x.validatedByName, at: x.validatedAt?.toISOString() ?? null }))) : r.production ? { validated: r.validationState === 'ACCEPTED' || r.validationState === 'CORRECTED', text: `Fabrication set – BOM line check ${r.validationState}` } : { validated: false, text: '–' };
         const no = r.approved?.drawingNo ?? r.approvedNo ?? null;
         const tcFile = r.approved?.file ? tcById.get(r.approved.file.id) : undefined;
         const conf = tcs.confirms.get(p.mark) ?? null;
@@ -319,7 +354,7 @@ export async function runPartDrawings1012(ctx: JobCtx): Promise<JobReport> {
               : itemDrawing.get(r.itemKey)
                 ? 'Item drawing (fabrication set)'
                 : 'none';
-        const drgText = cur ? `${cur.drawingNo} rev ${cur.revision}${cur.page != null ? ` page ${cur.page + 1}` : ''}${cur.kind === 'GD' ? ' (drawing capture)' : ''}` : r.production ? `${r.production.drawingNo} rev ${r.production.rev} (${r.production.source === 'GENERATED' ? 'fabrication set' : 'uploaded'})` : action === 'GENERATE' ? 'none – to generate' : 'none';
+        const drgText = cur ? `${cur.combined ? 'Reference only – combined drawing ' : ''}${cur.drawingNo} rev ${cur.revision}${cur.page != null ? ` page ${cur.page + 1}` : ''}${cur.kind === 'GD' ? ' (drawing capture)' : ''}` : r.production ? `${r.production.drawingNo} rev ${r.production.rev} (${r.production.source === 'GENERATED' ? 'fabrication set' : 'uploaded'})` : action === 'GENERATE' ? 'none – to generate' : 'none';
         if (action !== 'BOUGHT_OUT') {
           if (cur || r.production) withDrg++;
           if (action === 'CANNOT') cannot++;
@@ -344,10 +379,12 @@ export async function runPartDrawings1012(ctx: JobCtx): Promise<JobReport> {
           'Approved drawing': action === 'BOUGHT_OUT' ? '' : ap.text,
           'Assembly drawing': action === 'BOUGHT_OUT' ? '' : adText,
           'Common part code': r.partCode ? (/suggested/i.test(r.partCode) ? `${r.partCode} – Satya to confirm (never merged here)` : r.partCode) : '',
-          Action: apply && action === 'GENERATE' ? 'Generated' : ACTION_TEXT[action],
+          Action: pmText ?? (apply && action === 'GENERATE' ? 'Generated' : ACTION_TEXT[action]),
           Note: note,
         });
       }
+      // Rule 216: the marks validated via the combined drawing go into Satya's task as "confirm per-mark sheets" (below).
+      const perMarkCarried = pm?.carried ?? [];
 
       // ---- task for Satya
       const count = apply ? toValidate.length : toValidate.length + plans.filter((p) => p.action === 'GENERATE').length;
@@ -366,6 +403,10 @@ export async function runPartDrawings1012(ctx: JobCtx): Promise<JobReport> {
         } else taskText = `Would add: "${tp.title}" for ${owner?.name ?? 'Satya (login not found)'}`;
         taskRows.push({ PO: po, Task: tp.title, 'Assigned to': owner?.name ?? 'Satya (login not found)', Result: taskText });
       } else if (tp.why.startsWith('Already open')) taskRows.push({ PO: po, Task: tp.title, 'Assigned to': '', Result: tp.why });
+      if (perMarkCarried.length) {
+        const t = await (await import('@/modules/drawingmap/server/perMarkSheets')).notePerMarkTask({ id: o.id, poNumber: po, docketNo: o.docket_no }, perMarkCarried, [], (pm?.combinedFiles ?? []).map((f) => `${f.drawingNo} r${f.revision}`), { id: user?.id ?? null, name: user?.name ?? 'dry run' }, apply);
+        if (t) taskRows.push({ PO: po, Task: t.title, 'Assigned to': '', Result: `confirm per-mark sheets (${perMarkCarried.length}) – ${t.action}` });
+      }
 
       orderRows.push({
         PO: po,

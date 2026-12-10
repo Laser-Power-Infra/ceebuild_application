@@ -13,6 +13,7 @@ import { audit, type Tx } from '@/modules/rm/server/common';
 import { orderClientLabel } from '@/lib/orders/clientRef';
 import { drawingRefLabel, ourDrawingNo } from '@/lib/drawings/drawingRef';
 import { splitMark } from '@/lib/planning/jobSteps';
+import { isCombinedFor, referenceLabel, sheetFileFacts } from '@/lib/drawingmap/sheetKind';
 
 // Approved drawing behind every part drawing / production card line (Puja 01-12-2026, message 7).
 // Link key = Drawing No. of the BOM line, resolved here; nothing is linked by hand per part.
@@ -65,21 +66,58 @@ export async function approvedRefs(nos: (string | null | undefined)[], orderId: 
   return out;
 }
 
-/** Current production (part) drawing file per order + mark (latest CURRENT file listing the mark). */
+type PartFileRef = { id: number; drawingNo: string; revision: string; sheet: string | null; page: number | null };
+
+/**
+ * Current production (part) drawing file per order + mark: the latest CURRENT file that is the mark's own sheet (page /
+ * one part / one mark); a combined / multi-mark drawing only when the mark has no own sheet (combined = true, rule 216),
+ * else it rides along as `reference` ("Reference: combined drawing <no.>").
+ */
 export async function partDrawingFilesFor(orderIds: number[], db: Db = prisma) {
-  const files = orderIds.length ? await db.drawingFile.findMany({ where: { orderId: { in: orderIds }, kind: 'PRODUCTION', status: 'CURRENT' }, orderBy: { id: 'desc' }, select: { id: true, orderId: true, marks: true, drawingNo: true, revision: true, sheet: true, meta: true } }) : [];
-  const out = new Map<string, { id: number; drawingNo: string; revision: string; sheet: string | null; page: number | null }>();
+  const files = orderIds.length ? await db.drawingFile.findMany({ where: { orderId: { in: orderIds }, kind: 'PRODUCTION', status: 'CURRENT' }, orderBy: { id: 'desc' }, select: { id: true, orderId: true, marks: true, drawingNo: true, revision: true, sheet: true, meta: true, source: true } }) : [];
+  const out = new Map<string, PartFileRef & { combined?: boolean; reference?: PartFileRef | null }>();
+  const comb = new Map<string, PartFileRef>();
   for (const f of files) {
     // One PDF holding several marks with a page map (meta.pageMarks): the mark opens its own page (Puja 09-12-2026).
     const pm = (f.meta as { pageMarks?: unknown } | null)?.pageMarks;
     const pages = Array.isArray(pm) ? pm.map((x) => upper(String(x))) : null;
-    for (const m of String(f.marks ?? '').split(',').map(upper).filter(Boolean)) {
+    const facts = sheetFileFacts({ marks: f.marks, meta: f.meta, source: f.source, drawingNo: f.drawingNo });
+    for (const m of facts.marks) {
       const k = `${f.orderId}|${m}`;
       const idx = pages ? pages.indexOf(m) : -1;
-      if (!out.has(k)) out.set(k, { id: f.id, drawingNo: f.drawingNo, revision: f.revision, sheet: f.sheet ?? null, page: idx >= 0 ? idx + 1 : null });
+      const ref: PartFileRef = { id: f.id, drawingNo: f.drawingNo, revision: f.revision, sheet: f.sheet ?? null, page: idx >= 0 ? idx + 1 : null };
+      if (isCombinedFor(facts, m)) {
+        if (!comb.has(k)) comb.set(k, ref);
+      } else if (!out.has(k)) out.set(k, ref);
     }
   }
+  for (const [k, c] of comb) {
+    const own = out.get(k);
+    if (own) out.set(k, { ...own, reference: c });
+    else out.set(k, { ...c, combined: true });
+  }
   return out;
+}
+
+/**
+ * Rule 216 on production / job cards: "Reference: combined drawing <no.>" for a card line whose part drawing file is a
+ * combined / multi-mark drawing (its link opens the mark's own per-mark sheet once made – drawings/open ?mark=). One
+ * light read of the files (no page models).
+ */
+export async function combinedRefLabels(fileIds: (number | null | undefined)[], db: Db = prisma): Promise<(fileId: number | null | undefined, mark: string) => string | null> {
+  const ids = [...new Set(fileIds.filter((x): x is number => !!x))];
+  const rows = ids.length
+    ? await db.$queryRaw<{ id: number; drawing_no: string; revision: string; marks: string | null; source: string | null; page_marks: unknown; one_part: boolean }[]>(
+        Prisma.sql`SELECT id, drawing_no, revision, marks, source, meta->'pageMarks' AS page_marks, coalesce(meta ? 'partModel', false) AS one_part FROM drawing_files WHERE id IN (${Prisma.join(ids)})`,
+      ).catch(() => [])
+    : [];
+  const by = new Map(rows.map((r) => [Number(r.id), r]));
+  return (fileId, mark) => {
+    const r = fileId ? by.get(fileId) : undefined;
+    if (!r) return null;
+    const facts = sheetFileFacts({ marks: r.marks, meta: { pageMarks: r.page_marks ?? undefined, partModel: r.one_part ? true : undefined }, source: r.source, drawingNo: r.drawing_no });
+    return isCombinedFor(facts, mark) ? referenceLabel({ drawingNo: r.drawing_no, revision: r.revision }) : null;
+  };
 }
 
 // ---------------------------------------------------------------- first-off sample (forming items)
@@ -201,7 +239,10 @@ export interface MarkBoardRow {
   drawingNo: string | null;
   approved: ApprovedRef | null;
   approvalRef: string | null;
-  partDrawing: { href: string; drawingNo: string; revision: string } | null;
+  /** combined = the mark is only on a combined / multi-mark drawing (rule 216: reference only, per-mark sheet to make). */
+  partDrawing: { href: string; drawingNo: string; revision: string; combined?: boolean } | null;
+  /** "Reference: combined drawing <no.>" (rule 216). */
+  reference?: { href: string; label: string } | null;
   /** Printed drawing no.: client's approved no. with our part drawing no. (+ sheet) in brackets (Puja 09-12-2026); '' = none. */
   drawingRef: string;
   firstOff: FirstOff;
@@ -283,7 +324,9 @@ export async function markBoard(orderId: number): Promise<MarkBoard> {
       approved: a,
       approvalRef: a ? approvalRefText(a) : null,
       drawingRef: drawingRefLabel(a?.drawingNo ?? no, pd ? ourDrawingNo(pd.drawingNo, pd.sheet) : null),
-      partDrawing: pd ? { href: pd.page ? `${fileLink(pd.id)}&page=${pd.page}` : fileLink(pd.id), drawingNo: pd.drawingNo, revision: pd.revision } : null,
+      partDrawing: pd ? { href: pd.page ? `${fileLink(pd.id)}&page=${pd.page}` : fileLink(pd.id), drawingNo: pd.drawingNo, revision: pd.revision, ...(pd.combined ? { combined: true } : {}) } : null,
+      // Rule 216: the combined / multi-mark drawing of the mark, a reference only.
+      reference: pd?.combined ? { href: fileLink(pd.id), label: `${referenceLabel(pd)} – per-mark sheet not made yet` } : pd?.reference ? { href: fileLink(pd.reference.id), label: referenceLabel(pd.reference) } : null,
       firstOff: f,
       planCutMm: p.lengthMm ? planCutLength(p.lengthMm, f) : null,
       features: featBy.get(`${drawingKey(no)}|${splitMark(p.markNo!, p.lengthMm, no).mark}`) ?? { count: 0, toConfirm: 0, kinds: [] },

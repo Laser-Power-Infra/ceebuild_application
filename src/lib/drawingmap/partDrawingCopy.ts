@@ -176,6 +176,8 @@ export interface TargetDrawingFact {
   validated: boolean;
   /** Not the target's own drawing: a sheet linked from another order, or a stored title block naming another PO. */
   foreignPo: string | null;
+  /** A combined / multi-mark drawing (rule 216): a reference only, never the mark's own drawing – a copy may replace it. */
+  combined?: boolean;
 }
 
 export interface MatchFacts {
@@ -191,7 +193,8 @@ export interface MatchFacts {
 export function matchMark(f: MatchFacts): { action: CopyAction; reason: string } {
   const t = f.target;
   const tc = f.targetCurrent;
-  if (tc && tc.validated && !tc.foreignPo) return { action: 'OWN_VALIDATED', reason: `own validated drawing ${tc.drawingNo} rev ${tc.revision} – never overwritten` };
+  // Rule 216: a combined drawing (validated or not) is never the mark's own drawing – it is not protected here.
+  if (tc && tc.validated && !tc.foreignPo && !tc.combined) return { action: 'OWN_VALIDATED', reason: `own validated drawing ${tc.drawingNo} rev ${tc.revision} – never overwritten` };
   const s = f.source;
   if (!s) return { action: 'NO_SOURCE', reason: 'no source – generate / capture holes' };
   if (f.targetOpenRequests > 0) return { action: 'NOT_COPIED', reason: 'change request / client query open on the target mark – resolve it first' };
@@ -202,7 +205,9 @@ export function matchMark(f: MatchFacts): { action: CopyAction; reason: string }
   if (s.drawingNo && t.drawingNo && drgKey(s.drawingNo) !== drgKey(t.drawingNo)) return { action: 'NOT_COPIED', reason: `drawing no. differs: source ${s.drawingNo} / target ${t.drawingNo}` };
   if (!f.verdict?.final) return { action: 'SOURCE_NOT_FINAL', reason: f.verdict?.reason ?? 'source drawing not checked' };
   if (f.gate) return { action: 'NOT_COPIED', reason: f.gate };
-  const sup = tc ? (tc.foreignPo ? `; replaces ${tc.drawingNo} rev ${tc.revision} (sheet of PO ${tc.foreignPo}${tc.validated ? ', validated' : ''} – kept, superseded)` : `; supersedes the draft ${tc.drawingNo} rev ${tc.revision} (kept, superseded)`) : '';
+  const sup = tc?.combined
+    ? `; the combined drawing ${tc.drawingNo} rev ${tc.revision} stays as the reference${tc.validated ? ' (validated – history kept)' : ''}`
+    : tc ? (tc.foreignPo ? `; replaces ${tc.drawingNo} rev ${tc.revision} (sheet of PO ${tc.foreignPo}${tc.validated ? ', validated' : ''} – kept, superseded)` : `; supersedes the draft ${tc.drawingNo} rev ${tc.revision} (kept, superseded)`) : '';
   return { action: 'COPY', reason: `same mark, section ${t.sectionKey}, length ${t.lengthMm}${s.drawingNo || t.drawingNo ? `, drawing ${s.drawingNo ?? t.drawingNo}` : ''}${sup}` };
 }
 

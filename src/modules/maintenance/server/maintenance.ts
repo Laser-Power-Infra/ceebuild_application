@@ -49,6 +49,7 @@ import { STOCK_FIRST_LABEL, runStockFirst1012, undoStockFirst } from './jobStock
 import { STAGE_REBOOK_LABEL, runStageRebook } from './jobStageRebook';
 import { PART_DRG_COPY_INPUT_HELP, PART_DRG_COPY_LABEL, runPartDrawingCopy } from './jobPartDrawingCopy';
 import { ASSAM_PIPE_INPUT_HELP, ASSAM_PIPE_LABEL, runAssamPipe1012 } from './jobAssamPipe1012';
+import { PER_MARK_INPUT_HELP, PER_MARK_LABEL, runPerMarkDrawings } from './jobPerMarkDrawings';
 import { parseJobInput } from '@/lib/maintenance/jobInput';
 
 /** Format of ORDER9_M1M2_0912's box (key=value). */
@@ -130,7 +131,8 @@ export const JOBS = {
     run: runPartDrawings1012,
     tag: 'part-drawings-1012',
     input: PART_DRAWINGS_INPUT_HELP,
-    backup: ['drawing_files', 'bom_pieces', 'admin_tasks'],
+    // drawing_validations / part_validations: per-mark sheets of marks on a combined drawing (rule 216) and their validations.
+    backup: ['drawing_files', 'bom_pieces', 'admin_tasks', 'drawing_validations', 'part_validations'],
   },
   BOM_UPDATE_1012: { label: BOM_UPDATE_LABEL, files: [] as string[], run: runBomUpdate1012, tag: 'bom-update-1012', input: BOM_UPDATE_INPUT_HELP, backup: ['bom_uploads', 'bom_pieces', 'admin_tasks', 'register_lines'] },
   STOCK_FIRST_1012: {
@@ -147,6 +149,14 @@ export const JOBS = {
     tag: 'part-drg-copy',
     input: PART_DRG_COPY_INPUT_HELP,
     backup: ['drawing_files', 'generated_drawings', 'drawing_validations', 'drawing_features', 'bom_pieces', 'admin_tasks'],
+  },
+  PER_MARK_DRAWINGS_1012: {
+    label: PER_MARK_LABEL,
+    files: [] as string[],
+    run: runPerMarkDrawings,
+    tag: 'per-mark-drawings',
+    input: PER_MARK_INPUT_HELP,
+    backup: ['drawing_files', 'drawing_validations', 'part_validations', 'admin_tasks'],
   },
   ASSAM_PIPE_REPORT_1012: { label: ASSAM_PIPE_LABEL, files: [] as string[], run: runAssamPipe1012, tag: 'assam-pipe-1012', input: ASSAM_PIPE_INPUT_HELP, backup: ['stock_allocations', 'approval_requests', 'enquiry_intakes'] },
 } as const;
@@ -375,6 +385,24 @@ export async function startJob(job: JobKey, mode: 'DRY' | 'APPLY', user: AuthUse
   return `Run #${id} started (${def.label}, ${mode === 'APPLY' ? 'APPLY' : 'dry run'}). Refresh to see the result.`;
 }
 
+/**
+ * Rule 216 undo (PER_MARK_DRAWINGS_1012, PART_DRAWINGS_1012): the validations the run made on its per-mark sheets go;
+ * BOM-line checks (part_validations drawing refs) and task texts it changed come back from the run's copy (ids from
+ * its edit-logs).
+ */
+async function undoPerMarkRows(c: Client, runUser: string, bk: (t: string) => string | undefined): Promise<string> {
+  const logged = async (t: string, field: string) =>
+    (await c.query<{ id: number }>(`SELECT DISTINCT record_id AS id FROM "edit-logs" WHERE table_name = $1 AND user_name = $2 AND field_name = $3 AND old_value IS DISTINCT FROM 'NONE (New Record)'`, [t, runUser, field])).rows.map((x) => x.id);
+  const dv = await c.query('DELETE FROM drawing_validations WHERE created_by_name = $1', [runUser]);
+  const bpv = bk('part_validations');
+  const pids = await logged('part_validations', 'drawing_refs');
+  const pv = bpv && pids.length ? ((await c.query(`UPDATE part_validations x SET drawing_refs = b.drawing_refs FROM ${bpv} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [pids])).rowCount ?? 0) : 0;
+  const bt = bk('admin_tasks');
+  const tids = await logged('admin_tasks', 'details');
+  const tr = bt && tids.length ? ((await c.query(`UPDATE admin_tasks x SET details = b.details FROM ${bt} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [tids])).rowCount ?? 0) : 0;
+  return `${dv.rowCount ?? 0} validation(s) of the run deleted, ${pv} BOM-line check(s) back to their drawing refs, ${tr} task text(s) restored`;
+}
+
 /** Undo of an apply run: rows made by the run are deleted, register lines it completed are restored from its copy. */
 export async function undoRun(id: number, user: AuthUser): Promise<string> {
   await ensureMaintTables();
@@ -506,6 +534,17 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
         const bp = bbp && pids.length ? ((await c.query(`UPDATE bom_pieces x SET assembly_prefix = b.assembly_prefix, part_no = b.part_no, supply_hold = b.supply_hold, supply_hold_reason = b.supply_hold_reason FROM ${bbp} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [pids])).rowCount ?? 0) : 0;
         const tk = await c.query("DELETE FROM admin_tasks WHERE created_by_name = $1 AND status = 'OPEN' AND source = 'PART_DRAWING_VALIDATE'", [r.run_user]);
         done.push(`${df.rowCount} generated drawing file(s) deleted (${back} superseded row(s) current again), ${bp} BOM line(s) back to their assembly prefix / part no. / supply hold, ${tk.rowCount} open validation task(s) deleted (closed ones kept)`);
+        // Rule 216: validations of the run's per-mark sheets, BOM-line checks moved to them, task lines added.
+        done.push(await undoPerMarkRows(c, r.run_user, bk));
+      }
+      // Per-mark sheets (PER_MARK_DRAWINGS_1012, rule 216): the run's sheets and their validations go; BOM-line checks
+      // get their drawing refs back, the run's open task goes or the task text it extended comes back. The combined
+      // drawing and its validations were never changed. PDFs stay in S3 (unlinked).
+      if (r.job === 'PER_MARK_DRAWINGS_1012') {
+        const tk = await c.query("DELETE FROM admin_tasks WHERE created_by_name = $1 AND status = 'OPEN' AND source = 'PART_DRAWING_VALIDATE'", [r.run_user]);
+        const rest = await undoPerMarkRows(c, r.run_user, bk);
+        const df = await c.query("DELETE FROM drawing_files WHERE uploaded_by_name = $1 AND source = 'GENERATED' AND kind = 'PRODUCTION'", [r.run_user]);
+        done.push(`${df.rowCount} per-mark sheet(s) deleted; ${rest}; ${tk.rowCount} task(s) of the run deleted`);
       }
       // Part drawing copies (PART_DRG_COPY_1012): drawing files / generated drawings / validations the run superseded
       // come back from its copy (ids from its edit-logs), then its validations, feature rows and copied drawing files go;
