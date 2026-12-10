@@ -9,28 +9,34 @@
 //  new order "PO AWAITED – ADV-300NB-38" on the offer docket (party / state / item / rate from the docket and the PO refs,
 //  never invented; rate blank when the offer line has none – Puja 09-12-2026) + ONE STOCK_ALLOCATION request for the 38
 //  pipes marked "Puja decides" (never auto-approved; Puja's Approve reserves them to IND-<order>-STOCK). Anything
-//  unclear goes to "To confirm" with nothing written for it. Undo: the run's pending request / allocations / plan log and
+//  unclear goes to "To confirm" with nothing written for it. Puja 10-12-2026 ("assam 38"): balance=<nos> in the box is her
+//  confirmed balance – it replaces a worked-out figure that differs (Tally 40 vs 38: both shown, hers booked), never above
+//  the free pipes (then To confirm); state= is taken only when the docket's delivery state / site / lines name none. Undo: the run's pending request / allocations / plan log and
 //  the order it booked (unless Puja approved the allocation since).
 import type { AuthUser } from '@/lib/auth/server';
 import { needUser, type JobCtx, type JobReport } from './jobTypes';
 import {
   BRIEF_SOURCE,
   DUPLICATE_DOCKET,
-  NEW_PO_NO,
   PIPE_BALANCE_NOS,
   PIPE_LENGTH_MM,
   PIPE_MARK,
   PIPE_REFS,
   PIPE_SECTION_KEY,
   balanceCheck,
+  capToFreeStock,
   classifyOrder,
   decideTarget,
+  deliveryStateOf,
   isAwaitedPo,
   isEarthPipe,
   isGiPipe,
   isPipe300,
+  newPoNo,
   openNos,
+  parseBalanceInput,
   parseRate,
+  parseStateInput,
   pickDocket,
   pickPipeStock,
   pipeKg,
@@ -47,7 +53,7 @@ export const ASSAM_PIPE_JOB = 'ASSAM_PIPE_REPORT_1012';
 export const ASSAM_PIPE_LABEL =
   'Assam 300 NB pipe order (backlog 4.1, Puja 08/09-12-2026: AIIB BA26Y-00001 / BD26Y-00001, balance 38 nos, 38 pipes 300 NB × 5,500 mm in store) – DRY RUN = search report only: app orders (PO no. / ref saved / Tally link / PO AWAITED / Laser · Assam 300 NB pipe line), Tally sales invoices (Nos / kg billed), delivery notes, receipts, sales orders, PO copies, mail threads, enquiries, dockets / offers with a GI pipe line, supplied so far + the 38 nos balance with its working, the pipes in store (free / reserved) and what "book" would create. APPLY only with book=true and one clear target: the existing order, or a new order "PO AWAITED – ADV-300NB-38" on the offer docket, + ONE stock-allocation request for the 38 pipes marked "Puja decides" (never auto-approved). Unclear = "To confirm", nothing written.';
 export const ASSAM_PIPE_INPUT_HELP =
-  'book=true – apply books the order (or uses the existing one) and raises the stock-allocation request; docket=CEE-xxxxxx – the docket of the GI pipe offer when the search does not find exactly one. Empty = the report only (Apply refused without book=true).';
+  'book=true – apply books the order (or uses the existing one) and raises the stock-allocation request; docket=CEE-xxxxxx – the docket of the GI pipe offer when the search does not find exactly one; balance=38 – the balance Puja confirmed (books that many nos even when the Tally worked-out figure differs – both shown; never more than the free pipes in store); state=Assam – delivery state, used only when the docket\'s delivery state / site / lines name none (a different state on the docket = To confirm). Example: book=true; docket=CEE-000368; balance=38; state=Assam. Empty = the report only (Apply refused without book=true).';
 
 type Row = Record<string, unknown>;
 const num = (v: unknown) => (v == null || v === '' ? null : Number.isFinite(Number(v)) ? Number(v) : null);
@@ -65,6 +71,11 @@ export async function runAssamPipe1012(ctx: JobCtx): Promise<JobReport> {
   const user = needUser(ctx);
   const book = ctx.input?.book === true || String(ctx.input?.book ?? '').toLowerCase() === 'true';
   const namedDocket = typeof ctx.input?.docket === 'string' && ctx.input.docket.trim() ? ctx.input.docket.trim().toUpperCase() : null;
+  // Puja 10-12-2026 ("assam 38"): her confirmed balance and, when the docket names none, the delivery state.
+  const bal = parseBalanceInput(ctx.input?.balance);
+  if (bal.error) throw new Error(bal.error);
+  const typedState = parseStateInput(ctx.input?.state);
+  if (typedState.error) throw new Error(typedState.error);
   if (ctx.apply && !book) throw new Error('Apply books only with book=true in the box – run the dry run first and read "To confirm".');
   const { prisma } = await import('@/lib/prisma');
   const { normaliseClientName } = await import('@/lib/orders/clientRef');
@@ -241,7 +252,10 @@ export async function runAssamPipe1012(ctx: JobCtx): Promise<JobReport> {
   if ((loaded.sales ?? 0) > 0)
     for (const r of PIPE_REFS)
       if (ordered.some((f) => f.ref === r) && !supplied.some((f) => f.ref === r)) supplied.unshift({ ref: r, source: 'Tally sales invoices', nos: 0, detail: 'no 300 NB pipe invoice with this ref' });
-  const balance = balanceCheck({ ordered, supplied, pending });
+  const balance = balanceCheck({ ordered, supplied, pending, confirmed: bal.nos });
+  /** Nos to book: Puja's confirmed balance (balance=) / her 38 on a match; the preview of a differing balance shows 38. */
+  const need = balance.nos ?? PIPE_BALANCE_NOS;
+  const poNo = newPoNo(need);
 
   // ---------------------------------------------------------------- legacy, documents, mail, dockets
   const lgOrders = (await tq('Past register orders (lg_order)', `SELECT id, po_no, client, state, project, tally_so_no, order_id, link_status FROM lg_order WHERE ${K('po_key')} ~ $1 OR ${K('po_no')} ~ $1 ORDER BY id`, REF_RE)) ?? [];
@@ -271,7 +285,7 @@ export async function runAssamPipe1012(ctx: JobCtx): Promise<JobReport> {
     e.lines.push(l);
     docketMap.set(Number(l.id), e);
   }
-  const dockets: (DocketCand & { row: Row; pipeLine: Row | null })[] = [];
+  const dockets: (DocketCand & { row: Row; pipeLine: Row | null; lines: Row[] })[] = [];
   for (const { d, lines } of docketMap.values()) {
     const pipeLines = lines.filter((l) => !isEarthPipe(lineText(l)) && /PIPE/i.test(lineText(l)));
     const size = pipeLines.find((l) => isPipe300(lineText(l)));
@@ -288,6 +302,7 @@ export async function runAssamPipe1012(ctx: JobCtx): Promise<JobReport> {
       laserAssam: LASER.test(str(d.party_name)) && ASSAMISH.test(place),
       row: d,
       pipeLine: size ?? plain ?? pipeLines[0] ?? null,
+      lines,
     });
   }
   const docketIds = dockets.map((d) => d.id);
@@ -350,7 +365,7 @@ export async function runAssamPipe1012(ctx: JobCtx): Promise<JobReport> {
     orderRows.push({
       po_no: facts.po, party: facts.client ?? '–', state: facts.state ?? '–', project: facts.project ?? '–', docket: str(o.docket_no) || '–', po_date: ymd(o.po_date),
       status: facts.cancelStatus ? (facts.cancelStatus === 'SUPPLY_HISTORY' ? 'Supply history (from Tally) – closed' : facts.cancelStatus) : 'live',
-      found_by: c.how.join('; ') || '–', role: c.role === 'CANDIDATE' ? 'could take the 38 nos' : c.role === 'NEAR' ? 'near match (Laser · Assam, 300 NB pipe)' : 'named only',
+      found_by: c.how.join('; ') || '–', role: c.role === 'CANDIDATE' ? `could take the ${need} nos` : c.role === 'NEAR' ? 'near match (Laser · Assam, 300 NB pipe)' : 'named only',
       pipe_lines: pipeLines.map((l) => `${str(l.kind)}: ${str(l.text).trim().slice(0, 70)} – ${str(l.qty)} ${str(l.uom)}`).join(' | ') || '–',
       ordered_nos: orderedNos ?? '–', billed_nos_tally: billed, open_nos: open ?? '–',
       app_dispatch: d ? `${d.n} dispatch(es), ${d.pcs} pcs, ${d.kg} kg` : '–', supply_history: h ? `ref ${str(h.tally_ref)}, sheet ${str(h.sheet_status) || '–'}${h.po_copy_pending ? ', PO copy pending' : ''}` : '–',
@@ -360,19 +375,29 @@ export async function runAssamPipe1012(ctx: JobCtx): Promise<JobReport> {
   const pickedDocket = pickDocket(dockets, namedDocket);
   const dk = pickedDocket.docket ? dockets.find((d) => d.id === pickedDocket.docket!.id)! : null;
   const party = dk ? normaliseClientName(dk.party) : null;
-  const refState = [...new Set(refOrders.map((o) => str(o.state)).filter(Boolean))];
-  const docketState = dk ? str(dk.row.delivery_state) || str(dk.row.state) : '';
-  const state = /ASSAM/i.test(docketState) ? 'Assam' : refState.length === 1 ? refState[0] : docketState && !/BENGAL/i.test(docketState) ? docketState : null;
-  const stateSource = /ASSAM/i.test(docketState) ? `docket ${dk?.docketNo}` : refState.length === 1 ? `order ${refOrders.map((o) => str(o.po_number)).join(' / ')}` : state ? `docket ${dk?.docketNo}` : '–';
+  // Delivery state (Puja 10-12-2026): the docket's delivery state / site / lines > state= in the box > the ref orders;
+  // never the docket's billing (party) state, never guessed.
+  const stateFind = deliveryStateOf({
+    docketNo: dk?.docketNo ?? null,
+    deliveryState: dk ? str(dk.row.delivery_state) : null,
+    deliveryLocation: dk ? str(dk.row.delivery_location) : null,
+    billingState: dk ? str(dk.row.state) : null,
+    lines: dk ? dk.lines.map(lineText) : [],
+    typed: typedState.state,
+    refStates: refOrders.map((o) => ({ po: str(o.po_number), state: str(o.state) || null })),
+  });
+  const state = stateFind.state;
+  const stateSource = stateFind.source;
   const refProject = [...new Set(refOrders.map((o) => str(o.project)).filter(Boolean))];
   const project = refProject.length === 1 ? refProject[0] : dk ? [str(dk.row.utility), str(dk.row.delivery_location)].filter(Boolean).join(' · ') || null : null;
-  const target = decideTarget({ orders: cands, dockets, namedDocket, balance, party, state });
-  const need = PIPE_BALANCE_NOS;
-  const targetIndent = target.kind === 'EXISTING' ? `IND-${target.orderId}-STOCK` : null;
+  const firstTarget = decideTarget({ orders: cands, dockets, namedDocket, balance, party, state, stateWhy: stateFind.why, need });
+  const targetIndent = firstTarget.kind === 'EXISTING' ? `IND-${firstTarget.orderId}-STOCK` : null;
   const stockRows: PipeStockRow[] = store
     .filter((s) => str(s.section_key) === PIPE_SECTION_KEY || isPipe300(str(s.section)))
     .map((s) => ({ id: Number(s.id), section: str(s.section), sectionKey: str(s.section_key), lengthMm: Number(s.length_mm), qty: Number(s.qty), location: str(s.location) || null, kind: str(s.kind) || 'FULL', active: s.active !== false, reservedIndentNo: str(s.reserved_indent_no) || null, notToCut: str(s.not_to_cut) || null, heldBy: heldText(Number(s.id)) }));
   const pick = pickPipeStock(stockRows, { need, targetIndent });
+  // Never book more than the free pipes: Puja's confirmed balance above them = To confirm, nothing written.
+  const target = capToFreeStock(firstTarget, balance, pick);
   const offerLine = dk?.pipeLine ?? null;
   const rate = parseRate(offerLine ? str(offerLine.price) : null);
   const itemName = offerLine ? str(offerLine.item_name_party).trim() || str(offerLine.our_item_name).trim() || 'GI Pipe' : 'GI Pipe';
@@ -385,7 +410,8 @@ export async function runAssamPipe1012(ctx: JobCtx): Promise<JobReport> {
 
   // ---------------------------------------------------------------- report sheets
   if (target.kind === 'CONFIRM') for (const r of target.reasons) toConfirm.push({ item: 'Booking target', question: r, written: 'nothing – no order booked, no request' });
-  if (balance.verdict === 'NOT_COMPUTABLE') toConfirm.push({ item: 'Balance 38 nos', question: `${balance.basis}; check against the PO copy / Tally (sheet "Supplied & balance")`, written: target.kind === 'NEW' ? 'booked with 38 nos (Puja\'s figure)' : 'nothing' });
+  if (balance.verdict === 'NOT_COMPUTABLE') toConfirm.push({ item: `Balance ${need} nos`, question: `${balance.basis}; check against the PO copy / Tally (sheet "Supplied & balance")`, written: target.kind === 'NEW' ? `booked with ${need} nos (Puja's figure)` : 'nothing' });
+  if (state && stateFind.notes.length) toConfirm.push({ item: 'State', question: `${state} from ${stateSource}; ${stateFind.notes.join('; ')}`, written: target.kind === 'NEW' ? `booked with ${state}` : 'nothing' });
   for (const r of balance.noPipeRefs) toConfirm.push({ item: `PO ${r}`, question: 'no 300 NB pipe figure in any source (PO copy, Tally sales / SO, register) – left out of the sums', written: 'nothing' });
   if (pick.verdict === 'SHORT' || pick.verdict === 'NONE')
     toConfirm.push({ item: 'Store stock', question: `${pick.free} free 300 NB pipe(s) of ${PIPE_LENGTH_MM} mm against ${need} needed (${pick.reserved} reserved elsewhere) – see sheet "Store stock"`, written: 'no stock-allocation request' });
@@ -404,6 +430,14 @@ export async function runAssamPipe1012(ctx: JobCtx): Promise<JobReport> {
     ...pending.map((f) => ({ step: 'Pending (Tally)', ref: f.ref, source: f.source, nos: f.nos, detail: f.detail ?? '' })),
     ...balance.methods.map((m) => ({ step: `Balance – ${m.method}`, ref: PIPE_REFS.join(' + '), source: m.working, nos: m.balance ?? 'not workable', detail: '' })),
     { step: 'Puja\'s balance', ref: PIPE_REFS.join(' + '), source: BRIEF_SOURCE, nos: PIPE_BALANCE_NOS, detail: '' },
+    ...(balance.verdict === 'CONFIRMED'
+      ? [
+          { step: 'Puja confirmed (balance= in the job box)', ref: PIPE_REFS.join(' + '), source: 'Puja 10-12-2026 – booked as she confirmed', nos: need, detail: '' },
+          ...balance.methods
+            .filter((m) => m.balance != null)
+            .map((m) => ({ step: `Difference – ${m.method} − Puja`, ref: PIPE_REFS.join(' + '), source: `${m.balance} − ${need}`, nos: r3(Number(m.balance) - need), detail: m.balance === need ? 'same' : 'Tally figure differs – kept for the record, Puja\'s figure booked' })),
+        ]
+      : []),
     { step: 'Verdict', ref: '–', source: balance.basis, nos: balance.nos ?? 'to confirm', detail: balance.verdict },
   ];
   const stockSheet: Row[] = [
@@ -444,7 +478,7 @@ export async function runAssamPipe1012(ctx: JobCtx): Promise<JobReport> {
   const preview: Row[] =
     target.kind === 'NEW'
       ? [
-          { step: 'Order', what: `${NEW_PO_NO} – PO awaited (fresh PO asked in inspection call CCPL/0002/2026-27)`, source: 'job (same convention as PO AWAITED – ADV-33SETS)' },
+          { step: 'Order', what: `${poNo} – PO awaited (fresh PO asked in inspection call CCPL/0002/2026-27)`, source: 'job (same convention as PO AWAITED – ADV-33SETS)' },
           { step: 'Docket / offer', what: `${dk?.docketNo}${lastOffer ? ` – offer ${str(lastOffer.status)} ${ymd(lastOffer.sent_at ?? lastOffer.created_at)}` : ' – no offer row in the app (sent outside the app)'}`, source: pickedDocket.why },
           { step: 'Party', what: party ?? '–', source: `docket ${dk?.docketNo}` },
           { step: 'State · project', what: `${state ?? '–'} · ${project ?? '–'}`, source: stateSource },
@@ -467,10 +501,12 @@ export async function runAssamPipe1012(ctx: JobCtx): Promise<JobReport> {
   const summary: Row[] = [
     { item: ctx.apply ? 'APPLY (book=true)' : 'DRY RUN – search report only, nothing written', value: `${PIPE_REFS.join(' / ')} – GI pipe 300 NB × ${PIPE_LENGTH_MM} mm, balance ${need} nos` },
     { item: 'Brief', value: BRIEF_SOURCE },
+    { item: 'Box', value: `book=${book}; docket=${namedDocket ?? '–'}; balance=${bal.nos ?? '–'}; state=${typedState.state ?? '–'}` },
     { item: 'Orders found', value: `${orderRows.length} (${cands.filter((c) => c.role === 'CANDIDATE').length} could take the balance, ${cands.filter((c) => c.role === 'NEAR').length} near match)` },
     { item: 'Tally', value: `sales ${loadedTxt(loaded.sales)} – ${salesRows.filter((s) => s.refs !== '–').length} invoice line(s) with the refs; delivery notes ${loadedTxt(loaded.dn)} (${dns.length}); receipts ${loadedTxt(loaded.receipts)} (${receipts.length}); sales orders ${loadedTxt(loaded.so)} (${soLines.length}); SO outstanding ${loadedTxt(loaded.soOut)} (${soOut.length})` },
     { item: 'Documents and mail', value: `${docs.length} order document(s), ${intakes.length} PO intake(s), ${threads.length} mail thread(s), ${enquiries.length} enquiry(ies), ${dockets.length} docket(s) with a GI pipe line, ${offers.length} offer(s) sent` },
-    { item: 'Supplied & balance', value: `${balance.verdict}: ${balance.basis}` },
+    { item: 'Supplied & balance', value: balance.verdict === 'CONFIRMED' ? balance.basis : `${balance.verdict}: ${balance.basis}` },
+    { item: 'State', value: state ? `${state} (${stateSource})${stateFind.notes.length ? ` – ${stateFind.notes.join('; ')}` : ''}` : stateFind.why ?? 'not found' },
     { item: 'Store stock', value: `${stockRows.length} row(s) 300 NB pipe; free ${pick.free} nos of ${PIPE_LENGTH_MM} mm, reserved elsewhere ${pick.reserved}, already to the target ${pick.alreadyTarget} – ${pick.verdict}` },
     { item: 'Target', value: target.kind === 'CONFIRM' ? `TO CONFIRM – ${target.reasons.join(' | ')}` : target.why },
     { item: 'Not read', value: notRead.length ? notRead.map((n) => n.source).join(', ') : 'none' },
@@ -507,10 +543,10 @@ export async function runAssamPipe1012(ctx: JobCtx): Promise<JobReport> {
           tx,
           {
             docketId: target.docketId,
-            poNumber: NEW_PO_NO,
+            poNumber: poNo,
             poDate,
             client: party ?? undefined,
-            remarks: `PO awaited – advance booking (Puja 08/09-12-2026). Balance ${need} nos GI pipe 300 NB × ${PIPE_LENGTH_MM} mm of ${PIPE_REFS.join(' / ')} (AIIB Assam), against offer ${target.docketNo}; inspection call CCPL/0002/2026-27 asks the fresh PO. ${balance.basis}. Rate ${rate ?? 'blank – as per offer'}.`,
+            remarks: `PO awaited – advance booking (Puja 08/09-12-2026${balance.verdict === 'CONFIRMED' ? `; balance confirmed by Puja 10-12-2026` : ''}). Balance ${need} nos GI pipe 300 NB × ${PIPE_LENGTH_MM} mm of ${PIPE_REFS.join(' / ')} (AIIB Assam), against offer ${target.docketNo}; inspection call CCPL/0002/2026-27 asks the fresh PO. ${balance.basis}. Rate ${rate ?? 'blank – as per offer'}.`,
             poSource: `ADVANCE (offer ${target.docketNo})`,
             tallyLines: [{ item: itemName, uom: 'NOS', qty: need, rate }],
           },
@@ -523,8 +559,8 @@ export async function runAssamPipe1012(ctx: JobCtx): Promise<JobReport> {
       { timeout: 60_000 },
     );
     orderId = made;
-    po = NEW_PO_NO;
-    applied.push({ step: 'Order', result: `${NEW_PO_NO} booked (#${orderId}) on ${target.docketNo}: ${itemName} ${need} NOS @ ${rate ?? 'blank'}, ${state} · ${project ?? '–'}` });
+    po = poNo;
+    applied.push({ step: 'Order', result: `${poNo} booked (#${orderId}) on ${target.docketNo}: ${itemName} ${need} NOS @ ${rate ?? 'blank'}, ${state} · ${project ?? '–'}` });
   } else {
     orderId = target.orderId;
     po = target.po;
