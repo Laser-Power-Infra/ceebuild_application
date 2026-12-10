@@ -4,6 +4,7 @@ import { filterHeading, filterHref } from '@/lib/ui/drill';
 import { currentRole } from '@/lib/useCanEdit';
 import { can } from '@/lib/auth/permissions';
 import { gradedStock, purchaseRefs, stockTakes } from '@/modules/stores/server/trace';
+import { materialTrail } from '@/modules/stores/server/materialTrail';
 import { ymd } from '@/modules/stores/server/common';
 import { addPurchaseRefForm, autoMatchRefsForm, closeTakeForm, confirmRefForm, countTakeForm, setGradeForm, startTakeForm } from '@/app/actions/stores';
 import { Back, btn, btnGrey, field, Msg, Page, Table, Tabs, td, Tile } from '@/modules/stores/ui/kit';
@@ -17,21 +18,160 @@ export const dynamic = 'force-dynamic';
 
 const GRADE_TONE: Record<string, string> = { A: 'bg-green-100 text-green-800', B: 'bg-amber-100 text-amber-900', C: 'bg-red-100 text-red-800' };
 
-export default async function Page_({ searchParams }: { searchParams: Promise<{ tab?: string; take?: string; msg?: string; grade?: string }> }) {
+export default async function Page_({ searchParams }: { searchParams: Promise<{ tab?: string; take?: string; msg?: string; grade?: string; q?: string }> }) {
   const sp = await searchParams;
   const role = await currentRole();
   const edit = can(role, 'stock.edit');
   const office = isAdminRole(role) || hasAnyRole(role, ['User']);
-  const tab = sp.tab ?? 'grades';
+  // Backlog 3.2: a search (heat no. from the top search, ?q=) opens the material trail.
+  const tab = sp.tab ?? (sp.q ? 'trail' : 'grades');
   const back = `/stores/traceability?tab=${tab}${sp.take ? `&take=${sp.take}` : ''}`;
   return (
-    <Page title="Stock traceability & stock take" sub="Grade A = purchase ref + TC clear + verified · B = ref but TC / verification pending · C = no purchase ref">
-      <Tabs base="/stores/traceability" active={tab} tabs={[['grades', 'Stock grades'], ['refs', 'Purchase reference (old indent × PO)'], ['take', 'Stock take']]} />
+    <Page title="Stock traceability & stock take" sub="Material trail: heat no. / RM lot / mark / PO → receipt → bars → cutting & stages → galvanising → inspection → dispatch · Grade A = purchase ref + TC clear + verified · B = ref but TC / verification pending · C = no purchase ref">
+      <Tabs base="/stores/traceability" active={tab} tabs={[['grades', 'Stock grades'], ['refs', 'Purchase reference (old indent × PO)'], ['take', 'Stock take'], ['trail', 'Material trail (heat no. / lot / mark / PO)']]} />
       <Msg msg={sp.msg} />
+      {tab === 'trail' && <Trail q={sp.q ?? ''} />}
       {tab === 'grades' && <Grades edit={edit} back={back} grade={sp.grade ?? null} />}
       {tab === 'refs' && <Refs edit={edit} back={back} />}
       {tab === 'take' && <Take edit={edit} office={office} takeId={Number(sp.take) || 0} back={back} />}
     </Page>
+  );
+}
+
+const TRAIL_TONE: Record<string, string> = { LOT_ON_ENTRY: 'bg-green-100 text-green-800', MARK: 'bg-slate-100 text-slate-700', PO: 'bg-slate-100 text-slate-700', LOT_ALLOCATED: 'bg-amber-100 text-amber-900', LOT_RECEIVED: 'bg-amber-100 text-amber-900' };
+
+/** Material trail (backlog 3.2): one search box, then the trail of the material in the order it moved. */
+async function Trail({ q }: { q: string }) {
+  const t = q ? await materialTrail(q).catch((e: unknown) => ({ error: e instanceof Error ? e.message : String(e) })) : null;
+  const h3 = 'mt-2 text-sm font-semibold text-slate-800';
+  const orderLink = (id: number | null, po: string | null) => (id ? <Link className="text-blue-700 underline" href={`/orders/${id}`}>{po ?? `#${id}`}</Link> : '–');
+  return (
+    <>
+      <form method="get" action="/stores/traceability" className="flex flex-wrap items-end gap-2">
+        <input type="hidden" name="tab" value="trail" />
+        <input name="q" defaultValue={q} placeholder="Heat no., lot #, receipt / invoice no., mark or PO no." className={`${field} w-96`} autoFocus />
+        <button className={btn}>Show trail</button>
+      </form>
+      {!q && <p className="text-sm text-slate-600">Type a heat no. (from the mill TC), an RM lot (“lot #12”), a receipt / invoice no., a mark no. or a PO no.</p>}
+      {t && 'error' in t && <p className="text-sm text-red-700">Trail could not be read: {t.error}</p>}
+      {q && !t && <p className="text-sm text-slate-600">Type at least two characters.</p>}
+      {t && !('error' in t) && (
+        <>
+          {t.notes.map((n) => <p key={n} className="text-xs text-amber-800">{n}</p>)}
+          {!t.lots.length && !t.marks.length && <p className="text-sm text-slate-600">Nothing found for “{t.query.text}”: no RM lot with that heat / receipt / invoice no., no mark and no PO with it.</p>}
+
+          {t.lots.length > 0 && (
+            <>
+              <h3 className={h3}>1 · RM received – {t.lots.length} lot(s)</h3>
+              <Table head={['Lot', 'Receipt · date', 'Supplier · invoice', 'Received on order', 'Section', 'Heat no.', 'Bars × length', 'Kg', 'Decision', 'Mill TC']} min={1100}>
+                {t.lots.map((l) => (
+                  <tr key={l.id}>
+                    <td className={td}>lot #{l.id}</td>
+                    <td className={td}>{l.receiptNo}<div className="text-xs text-slate-500">{l.receiptDate ?? '–'}</div></td>
+                    <td className={td}>{l.supplier ?? '–'}<div className="text-xs text-slate-500">{l.invoiceNo ?? ''}</div></td>
+                    <td className={td}>{orderLink(l.orderId, l.poNumber)}</td>
+                    <td className={td}>{l.sectionLabel ?? l.sectionKey}</td>
+                    <td className={td}>{l.heatNo ?? <span className="text-amber-800">not entered</span>}</td>
+                    <td className={td}>{l.bars} × {l.lengthMm} mm</td>
+                    <td className={td}>{l.kg ?? '–'}</td>
+                    <td className={td}>{l.decision}</td>
+                    <td className={td}>{l.tc ? 'on file' : <span className="text-amber-800">TO BE ARRANGED</span>}</td>
+                  </tr>
+                ))}
+              </Table>
+              <h3 className={h3}>2 · Bars to orders</h3>
+              {t.allocations.length ? (
+                <Table head={['Lot', 'Order', 'Bars', 'Kg', 'Basis']} min={600}>
+                  {t.allocations.map((a, i) => (
+                    <tr key={i}>
+                      <td className={td}>lot #{a.lotId}</td>
+                      <td className={td}>{a.orderId ? orderLink(a.orderId, a.poNumber) : 'Free stock'}</td>
+                      <td className={td}>{a.bars}</td>
+                      <td className={td}>{Math.round(a.kg * 10) / 10}</td>
+                      <td className={td}>{a.basis}</td>
+                    </tr>
+                  ))}
+                </Table>
+              ) : <p className="text-sm text-slate-600">No bar allocation recorded for these lots (lot allocation runs after every receipt).</p>}
+            </>
+          )}
+
+          {t.marks.length > 0 && (
+            <>
+              <h3 className={h3}>3 · Cutting and later stages – {t.marks.length} mark(s), pieces made per stage</h3>
+              <Table head={['Order', 'Mark', 'Section · cut length', 'Card(s)', ...t.stages.map((s) => s.label), 'Entries', 'How found']} min={1100}>
+                {t.marks.map((m) => (
+                  <tr key={`${m.orderId}|${m.mark}`}>
+                    <td className={td}>{orderLink(m.orderId, m.poNumber)}</td>
+                    <td className={td}>{m.mark}</td>
+                    <td className={td}>{m.section ?? '–'}{m.cutLengthMm ? ` · ${m.cutLengthMm} mm` : ''}</td>
+                    <td className={td}>{m.cards.join(', ') || '–'}</td>
+                    {t.stages.map((s) => <td key={s.op} className={td}>{m.made[s.op] ?? '–'}</td>)}
+                    <td className={td}>{m.firstDate ? `${m.firstDate}${m.lastDate && m.lastDate !== m.firstDate ? ` → ${m.lastDate}` : ''}` : 'no entry yet'}</td>
+                    <td className={td}><span className={`rounded px-2 py-0.5 text-xs ${TRAIL_TONE[m.basis] ?? ''}`}>{m.basisLabel}</span></td>
+                  </tr>
+                ))}
+              </Table>
+
+              <h3 className={h3}>4 · Galvanising</h3>
+              {t.galv.length ? (
+                <Table head={['Order', 'Mark', 'Challan', 'Out / in', 'Date', 'Galvaniser', 'Pieces', 'Challan black kg', 'Challan galv kg']} min={1000}>
+                  {t.galv.map((g, i) => (
+                    <tr key={i}>
+                      <td className={td}>{orderLink(g.orderId, g.poNumber)}</td>
+                      <td className={td}>{g.mark}</td>
+                      <td className={td}>{g.challanNo}</td>
+                      <td className={td}>{g.direction}</td>
+                      <td className={td}>{g.date ?? '–'}</td>
+                      <td className={td}>{g.galvaniser ?? '–'}</td>
+                      <td className={td}>{g.pieces}</td>
+                      <td className={td}>{g.blackKg ?? '–'}</td>
+                      <td className={td}>{g.galvKg ?? '–'}</td>
+                    </tr>
+                  ))}
+                </Table>
+              ) : <p className="text-sm text-slate-600">No galvanising challan line for these marks.</p>}
+
+              <h3 className={h3}>5 · Inspection</h3>
+              {t.inspection.length ? (
+                <Table head={['Order', 'Mark', 'Call no.', 'Date', 'Status', 'Offered', 'Accepted', 'MICC']} min={900}>
+                  {t.inspection.map((c, i) => (
+                    <tr key={i}>
+                      <td className={td}>{orderLink(c.orderId, c.poNumber)}</td>
+                      <td className={td}>{c.mark}</td>
+                      <td className={td}>{c.callNo ?? 'draft'}</td>
+                      <td className={td}>{c.date ?? '–'}</td>
+                      <td className={td}>{c.status}</td>
+                      <td className={td}>{c.offered}</td>
+                      <td className={td}>{c.accepted ?? '–'}</td>
+                      <td className={td}>{c.miccNo ?? '–'}</td>
+                    </tr>
+                  ))}
+                </Table>
+              ) : <p className="text-sm text-slate-600">No inspection call line for these marks.</p>}
+
+              <h3 className={h3}>6 · Dispatch</h3>
+              {t.dispatch.length ? (
+                <Table head={['Order', 'Mark', 'Date', 'Invoice', 'Vehicle', 'Packing list', 'Pieces', 'Kg']} min={900}>
+                  {t.dispatch.map((d, i) => (
+                    <tr key={i}>
+                      <td className={td}>{orderLink(d.orderId, d.poNumber)}</td>
+                      <td className={td}>{d.mark}</td>
+                      <td className={td}>{d.date ?? '–'}</td>
+                      <td className={td}>{d.invoiceNo ?? '–'}</td>
+                      <td className={td}>{d.vehicleNo ?? '–'}</td>
+                      <td className={td}>{d.listNo}</td>
+                      <td className={td}>{d.pieces}</td>
+                      <td className={td}>{d.kg ?? '–'}</td>
+                    </tr>
+                  ))}
+                </Table>
+              ) : <p className="text-sm text-slate-600">Not dispatched yet (no dispatch packing list with these marks).</p>}
+            </>
+          )}
+        </>
+      )}
+    </>
   );
 }
 

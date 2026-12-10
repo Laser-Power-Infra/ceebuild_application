@@ -56,6 +56,12 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   // Puja 07-12-2026: approved sheets inside the PO documents -> BOM drawing nos. (file name rule, then one cached AI
   // title-block reading per file, capped by exec_settings APPROVED_DWG_AI_MAX; AI links in Puja's AI review).
   'approved-drawing-link': async () => (await import('@/modules/drawingmap/server/titleLink')).runApprovedDrawingLink(),
+  // Puja 10-12-2026: follow-up mails to the client – approved drawings not available / files to confirm; rows due daily at
+  // DRAWING_FOLLOWUP_SEND_TIME (10:00 IST), queued for n8n only with DRAWING_FOLLOWUP_AUTO_SEND on + text approved.
+  'drawing-followups': async () => (await import('@/modules/drawingmap/server/drawingFollowups')).runDrawingFollowups(BY),
+  // Backlog 1.9 (Puja 08/09-12-2026): daily safety net of the automatic part drawings – every order with RM ordered /
+  // received / allocated / in stock, same run as the triggers (PART_DRAWINGS_1012 rules, standard holes off, no AI).
+  'part-drawings-auto': async () => (await import('@/modules/drawingmap/server/autoPartDrawings')).runAutoPartDrawingsDaily(),
   'jw-bill-legacy': async () => {
     const { N8N_USER } = await import('@/lib/n8n');
     const u = { ...N8N_USER, username: 'scheduler', name: BY };

@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import { BomChip } from '@/components/BomChip';
 import { can } from '@/lib/auth/permissions';
 import { currentRole } from '@/lib/useCanEdit';
 import { recordsWithoutCopy, suppliedRecord, traceOrder, unmatchedCopies } from '@/modules/registers/server/dispatchDocs';
@@ -43,6 +44,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ o
           <input type="date" name="from" defaultValue={from} className="rounded border border-slate-300 px-2 py-1 text-sm" />
         </label>
         <button className="rounded bg-slate-800 px-3 py-1 text-white">Show</button>
+        {orderId ? <BomChip orderId={orderId} className="self-center" /> : null}
       </form>
       {t && (
         <>

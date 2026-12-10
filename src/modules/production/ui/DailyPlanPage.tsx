@@ -1,6 +1,7 @@
 'use client';
 
 import { isAdminRole } from '@/lib/auth/session';
+import { BomChip, BomChips } from '@/components/BomChip';
 import { PartMark } from '@/modules/assembly/ui/PartMark';
 import { NO_FILTERS, PlanFilterBar, PlanTabs, filterDrafts, filterRows, type BoardFilters, type BoardTab } from './PlanBoard';
 import { barsForOrder, nestPieces, planPrefill, scrapTone, type SmRow } from '@/lib/planning/stockMissing';
@@ -316,7 +317,7 @@ export function DailyPlanPage({ role, initial }: { role: string; initial?: Daily
                 <tbody>
                   {opts.priorities.map((p) => (
                     <tr key={p.orderId} className="border-t align-top">
-                      <td className="p-1"><a className="text-blue-700 underline" href={`/orders/${p.orderId}`}>{p.poNumber}</a><div className="text-slate-500">{p.client}</div><McTag mc={mc.get(p.orderId)} orderId={p.orderId} /></td>
+                      <td className="p-1"><a className="text-blue-700 underline" href={`/orders/${p.orderId}`}>{p.poNumber}</a><div className="text-slate-500">{p.client}</div><McTag mc={mc.get(p.orderId)} orderId={p.orderId} /> <BomChip orderId={p.orderId} /></td>
                       <td>{p.deliveryDue ?? '–'}</td>
                       <td>{p.openPieces}</td>
                       <td>{kg(p.openKg)}</td>
@@ -384,6 +385,8 @@ export function DailyPlanPage({ role, initial }: { role: string; initial?: Daily
                     <b className="text-base">{c.cardNo}</b>
                     <span>{c.sectionLabel} · bar {c.barLengthMm} mm · {c.barsUsed} bar(s) · {c.pieces} pcs · scrap {c.scrapPct}% ({c.scrapMm} mm/bar)</span>
                     <span className="text-xs text-slate-500">{c.status}</span>
+                    {/* Puja 10-12-2026: BOM of every order on the card (status + link). */}
+                    <BomChips orders={c.lines.map((l) => ({ orderId: l.orderId, poNumber: l.poNumber }))} />
                     {c.validated ? (
                       <span className="rounded bg-green-50 px-2 py-0.5 text-xs text-green-800" title={c.validated.note ?? ''}>
                         Validated by {c.validated.by} · {new Date(c.validated.at).toLocaleString('en-IN')}

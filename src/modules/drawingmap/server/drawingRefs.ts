@@ -23,10 +23,13 @@ async function bomClientNos(orderId: number): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   const u = await prisma.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true } });
   if (!u) return out;
-  const ps = await prisma.bomPiece.findMany({ where: { uploadId: u.id }, select: { markNo: true, raw: true, lengthMm: true } });
+  const ps = await prisma.bomPiece.findMany({ where: { uploadId: u.id }, select: { id: true, markNo: true, raw: true, lengthMm: true, assemblyPrefix: true } });
+  // Linking rule (Puja 10-12-2026): approved no. on the line > assembly sheet > the order's only approved drawing set;
+  // our production drawing no. is never printed as the client's.
+  const links = await (await import('./approvedLink')).approvedNosFor(orderId, ps).catch(() => null);
   for (const p of ps) {
     if (!p.markNo?.trim()) continue;
-    const no = pieceDrawingNo(p.markNo, p.raw, p.lengthMm);
+    const no = links ? (links.get(p.id)?.drawingNo ?? null) : pieceDrawingNo(p.markNo, p.raw, p.lengthMm);
     if (no && !out.has(up(p.markNo))) out.set(up(p.markNo), no);
   }
   return out;

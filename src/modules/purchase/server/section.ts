@@ -18,6 +18,7 @@ import {
   ADMIN_BASIS, AUTO_BASIS, CLOSE_KINDS, allocateReceived, altWeight, annexureNo, autoCloseReason, comparative, enquiryNo, followUpDue,
   groupOf, itemText, pendingState, purchaseSection, recKey, targetPrice, type CloseKind, type CompareRow, type LineSrc, type PendingState, type PurchaseGroup,
 } from '@/lib/purchase/section';
+import { autoPartDrawingsOnEvent } from '@/modules/drawingmap/server/autoPartDrawingsHook';
 
 // Purchase section (Puja Agarwal, GM, 05-12-2026). The purchaser's side of the indents: what is to be bought, from whom,
 // at what price, what is pending. Tally makes the PO (its number is recorded here); the supplier gets the app's PO
@@ -334,6 +335,7 @@ export async function recordTallyPo(input: Record<string, unknown>, user: AuthUs
         }
       }
     });
+    autoPartDrawingsOnEvent({ kind: 'PO_PLACED_LINES', indentLineIds: refs.filter((r) => r.src === 'RM').map((r) => r.id) }); // backlog 1.9
     return `Tally PO ${po} recorded on ${refs.length} line(s) – ${v.name}. Make the PO annexure next.`;
   });
 }

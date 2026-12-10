@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import { BomChip } from '@/components/BomChip';
 import { useRouter } from 'next/navigation';
 import { acceptQueueLinesAction, runIndentAutoApproveAction } from '@/app/actions/drawingmap';
 import { FixLineDialog } from './FixLineDialog';
@@ -113,7 +114,7 @@ export function ApprovalQueue({ lines, canApprove }: { lines: ApprovalLine[]; ca
             {shown.map((l) => (
               <tr key={l.pieceId} className={`border-t align-top ${l.blocking ? 'bg-rose-50' : l.stockBars > 0 ? 'bg-green-50' : ''}`}>
                 <td className="p-1">{canApprove && !l.blocking && <input type="checkbox" checked={pick.has(l.pieceId)} onChange={(e) => { const n = new Set(pick); if (e.target.checked) n.add(l.pieceId); else n.delete(l.pieceId); setPick(n); }} />}</td>
-                <td className="p-1"><b>{l.poNumber}</b><div className="text-slate-500">{l.indentNo}{l.deliveryDue ? ` · due ${l.deliveryDue.split('-').reverse().join('-')}` : ''}</div></td>
+                <td className="p-1"><b>{l.poNumber}</b> <BomChip orderId={l.orderId} /><div className="text-slate-500">{l.indentNo}{l.deliveryDue ? ` · due ${l.deliveryDue.split('-').reverse().join('-')}` : ''}</div></td>
                 <td className="p-1">{l.partCode ? <b>{l.partCode} </b> : null}{l.markNo}{l.state === 'RECHECK' && <div className="text-amber-700">re-check</div>}</td>
                 <td className="max-w-[12rem] p-1">{l.item}</td>
                 <td className="p-1">{l.section}</td>

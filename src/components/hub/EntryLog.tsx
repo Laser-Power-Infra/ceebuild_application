@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import { BomChip } from '@/components/BomChip';
 import { useRouter } from 'next/navigation';
 import { mapManualEntryAction } from '@/app/actions/dailyPlan';
 import { EntryDeleteBanner, EntryDeleteCell, useEntryDeleteStates } from '@/modules/stores/ui/EntryDelete';
@@ -79,7 +80,7 @@ export function EntryLog({ rows, admin, canMap = false, deletable = false }: { r
                 <tr key={r.id} className={`border-t align-top ${notMapped ? 'bg-rose-50' : ''}`}>
                   <td className="whitespace-nowrap p-1">{new Date(r.at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</td>
                   <td className="p-1">{r.by ?? '–'}</td>
-                  <td className="p-1">{r.order ?? (notMapped ? red : '–')}</td>
+                  <td className="p-1">{r.order ?? (notMapped ? red : '–')}{r.orderId ? <div><BomChip orderId={r.orderId} /></div> : null}</td>
                   <td className="p-1">{r.section ?? red}</td>
                   <td className="p-1">{r.lengthMm ?? '–'}</td>
                   <td className="p-1">{r.mark || r.partCode ? <>{r.partCode ? <b>{r.partCode} </b> : null}{r.mark}</> : red}</td>

@@ -27,6 +27,10 @@ export const EXEC_DEFAULTS: SettingsMap = {
   PLAN_STAGE_LAG_DAYS: '1',
   // Approved sheets in PO documents (Puja 07-12-2026): AI title-block readings per run (0 = file-name rule only).
   APPROVED_DWG_AI_MAX: '20',
+  // Drawing follow-ups to clients (Puja 10-12-2026, src/lib/drawingmap/drawingFollowup.ts): OFF = DRAFT / "would send";
+  // reminders every day at the send time (IST) until the drawings are received / confirmed.
+  DRAWING_FOLLOWUP_AUTO_SEND: 'false',
+  DRAWING_FOLLOWUP_SEND_TIME: '10:00',
   // Rolling, delivery & unloading plan (Puja 08-12-2026): default transit when the supplier has none, dispatch after rolling, red after.
   ROLL_TRANSIT_DAYS: '2',
   ROLL_DISPATCH_DAYS: '1',
@@ -69,6 +73,7 @@ export function settingProblem(key: string, value: string): string | null {
   if (def === undefined) return null;
   if (def === 'true' || def === 'false') return value === 'true' || value === 'false' ? null : 'Use true or false.';
   if (/^-?\d+(\.\d+)?$/.test(def)) return Number.isFinite(Number(value)) && value.trim() !== '' && Number(value) >= 0 ? null : 'Give a number (0 or more).';
+  if (key === 'DRAWING_FOLLOWUP_SEND_TIME') return /^([01]?\d|2[0-3]):([0-5]\d)$/.test(value.trim()) ? null : 'Give the time as HH:MM (24 h, IST), e.g. 10:00.';
   if (key === 'REMINDER_DAYS') return /^\s*\d+(\s*,\s*\d+)*\s*$/.test(value) ? null : 'Give days separated by commas, e.g. 0,7,15,30.';
   return value.trim() ? null : 'Value required.';
 }

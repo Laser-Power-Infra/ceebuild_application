@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { BomChip } from '@/components/BomChip';
 import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { FormError, Modal, fieldCls, labelCls } from '@/components/Modal';
@@ -77,6 +78,7 @@ export function RegisterTable({ rows, canEdit, showOrder, onChanged }: { rows: R
                       {r.poNumber ?? `#${r.orderId}`}
                     </Link>
                     <div className="text-[11px] text-slate-500">{r.client}</div>
+                    <BomChip orderId={r.orderId} />
                   </td>
                 )}
                 <td className="py-1.5 pr-2">{r.docType}</td>

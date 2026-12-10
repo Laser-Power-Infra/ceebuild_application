@@ -43,6 +43,7 @@ import { RequestCancelButtons } from '@/modules/approvalRequests/ui/RequestCance
 import { SetupTab } from '@/modules/orderExec/ui/SetupTab';
 import { OrderOverviewTiles } from './OrderOverviewTiles';
 import { RepositoryTab } from './RepositoryTab';
+import { BomChip, refreshBomStatus } from '@/components/BomChip';
 import { dmy } from '@/modules/orderExec/ui/shared';
 import { DriveTab, ExecPlanTab, FinancialTab, InspPlanTab, LdCreditTab, OrderIndentTiles, OrderLogisticsTab, PendingTab } from '@/modules/orderExec/ui/OrderTabs';
 
@@ -118,6 +119,7 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
     if (r.success && r.data) setOrder(r.data);
     const c = await orderSectionCountsAction(order.id);
     if (c.success) setCounts(c.data);
+    refreshBomStatus(order.id);
   }, [order.id]);
 
   useEffect(() => {
@@ -214,6 +216,9 @@ export function OrderPage({ initial, role }: { initial: OrderDetail; role: strin
             State: {order.state ?? <span className="rounded bg-rose-100 px-1.5 font-semibold text-rose-800">State missing</span>}
             {' · '}Project ref.:{' '}
             {refFlags.projectMissing ? <span className="rounded bg-rose-100 px-1.5 font-semibold text-rose-800">Project ref. missing</span> : (projectRef(order) ?? '–')}
+            {/* Puja 10-12-2026: the order's latest BOM (status + link) in the header. */}
+            {' · '}
+            <BomChip orderId={order.id} />
           </p>
           <p className="text-xs text-slate-500">
             PO date {dmy(order.poDate)}

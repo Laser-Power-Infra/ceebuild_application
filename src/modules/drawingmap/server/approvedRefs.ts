@@ -6,7 +6,7 @@ import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
 import { drawingKey } from '@/lib/drawingmap/mapping';
 import { fileLink } from '@/lib/drawingmap/links';
-import { splitMark } from '@/lib/planning/jobSteps';
+import { lineApprovedNo, toConfirmForMark, type LinkSource } from '@/lib/drawingmap/approvedLink';
 import { NOT_AVAILABLE, approvalRefText, approvedByLetter, isApprovedForProduction, needsFormingDefault, pickApprovedRef, planCutLength, sortForShop, type ApprovedRef } from '@/lib/drawingmap/approvedRef';
 import { audit, type Tx } from '@/modules/rm/server/common';
 import { orderClientLabel } from '@/lib/orders/clientRef';
@@ -19,12 +19,13 @@ type Db = Tx | typeof prisma;
 const ymd = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
 const upper = (s: string) => s.trim().toUpperCase();
 
-/** Drawing No. of a BOM line: the Drawing column of the BOM, else the drawing prefix of the mark ("EPC-PD-2023-HT-011/R01"). */
+/**
+ * Client-approved Drawing No. of a BOM line (Puja 10-12-2026): the approved drawing no. stored on the line, else the
+ * Drawing column of the BOM, else the drawing prefix of the mark ("EPC-PD-2023-HT-011/R01"). Our production / part
+ * drawing no. (CB/<docket>/PD-n …) is never returned: it is the production reference only (src/lib/drawingmap/approvedLink.ts).
+ */
 export function pieceDrawingNo(markNo: string | null, raw: unknown, lengthMm: number | null = null): string | null {
-  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
-  const hint = [r.Drawing, r.drawing, r['Drawing No'], r['Drawing no'], r.drawingNo].find((v) => typeof v === 'string' && v.trim()) as string | undefined;
-  if (hint) return hint.trim();
-  return markNo ? splitMark(markNo, lengthMm).drawingNo : null;
+  return lineApprovedNo(markNo, raw, lengthMm);
 }
 
 /**
@@ -50,7 +51,8 @@ export async function approvedRefs(nos: (string | null | undefined)[], orderId: 
   // Drawing nos. differ in spacing / punctuation: compare by key in memory (the master is small).
   const [masters, files, via] = await Promise.all([
     db.approvedDrawing.findMany({ where: { status: { in: ['APPROVED', 'SUPERSEDED'] } }, select: { id: true, drawingNo: true, revision: true, status: true, utility: true, approvalLetterNo: true, approvalDate: true, fileLink: true } }),
-    db.drawingFile.findMany({ where: { kind: 'APPROVED', status: 'CURRENT', OR: [{ orderId: null }, ...(orderId ? [{ orderId }] : [])] }, select: { id: true, drawingNo: true, revision: true, status: true, orderId: true } }),
+    // Superseded sheets too: older revisions are listed "Superseded" next to the latest (Puja 10-12-2026).
+    db.drawingFile.findMany({ where: { kind: 'APPROVED', status: { in: ['CURRENT', 'SUPERSEDED'] }, OR: [{ orderId: null }, ...(orderId ? [{ orderId }] : [])] }, select: { id: true, drawingNo: true, revision: true, status: true, orderId: true } }),
     approvedViaMap(db),
   ]);
   // Approved via (item): the item drawings' rows and sheets are needed too.
@@ -221,12 +223,15 @@ export async function markBoard(orderId: number): Promise<MarkBoard> {
   if (!order) throw new UserError('Order not found.');
   const u = await prisma.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true, status: true } });
   if (!u) return { orderId, poNumber: order.poNumber, client: orderClientLabel(order), bomStatus: null, rows: [], missing: [] };
-  const pieces = await prisma.bomPiece.findMany({ where: { uploadId: u.id }, orderBy: { rowNo: 'asc' }, select: { id: true, markNo: true, section: true, sectionKey: true, description: true, lengthMm: true, totalQty: true, raw: true } });
+  const pieces = await prisma.bomPiece.findMany({ where: { uploadId: u.id }, orderBy: { rowNo: 'asc' }, select: { id: true, markNo: true, section: true, sectionKey: true, description: true, lengthMm: true, totalQty: true, raw: true, assemblyPrefix: true } });
   const ps = pieces.filter((p) => p.markNo?.trim());
   const cut = await prisma.$queryRaw<{ mark: string; pieces: number }[]>(Prisma.sql`SELECT upper(btrim(mark_no)) AS mark, coalesce(sum(pieces), 0)::int AS pieces
     FROM production_entries WHERE operation IN ('CROPPING', 'SHEARING') AND order_id = ${orderId} GROUP BY 1`);
   const cutBy = new Map(cut.map((c) => [c.mark, c.pieces]));
-  const nos = ps.map((p) => pieceDrawingNo(p.markNo, p.raw, p.lengthMm));
+  // Linking rule (Puja 10-12-2026): approved no. on the line > assembly sheet > the order's only approved drawing set.
+  const { approvedNosFor, toConfirmFiles } = await import('./approvedLink');
+  const [links, tcf] = await Promise.all([approvedNosFor(orderId, ps), toConfirmFiles(orderId).catch(() => [])]);
+  const nos = ps.map((p) => links.get(p.id)?.drawingNo ?? null);
   const [refs, parts, fo] = await Promise.all([
     approvedRefs(nos, orderId),
     partDrawingFilesFor([orderId]),
@@ -234,7 +239,15 @@ export async function markBoard(orderId: number): Promise<MarkBoard> {
   ]);
   const rows: MarkBoardRow[] = ps.map((p, i) => {
     const no = nos[i];
-    const a = no ? (refs.get(drawingKey(no)) ?? null) : null;
+    const a0 = no ? (refs.get(drawingKey(no)) ?? null) : null;
+    // Files attached "to confirm" (unclear no. / rev) ride along – shown amber, never counted as the approved drawing.
+    const tc = toConfirmForMark(tcf, p.markNo);
+    const source: LinkSource | null = links.get(p.id)?.source ?? null;
+    const a: ApprovedRef | null = a0
+      ? { ...a0, source, ...(tc.length ? { toConfirm: tc } : {}) }
+      : tc.length
+        ? { drawingNo: '', revision: null, client: null, letterNo: null, letterDate: null, href: null, fileId: null, state: 'MISSING', toConfirm: tc }
+        : null;
     const pd = parts.get(`${orderId}|${upper(p.markNo!)}`);
     const f = fo.get(`${orderId}|${upper(p.markNo!)}`)!;
     return {

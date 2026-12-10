@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { BomChip, BomChips } from '@/components/BomChip';
 import { currentRole } from '@/lib/useCanEdit';
 import { getSessionUser } from '@/lib/auth/server';
 import { listMachines } from '@/modules/production/server/machines';
@@ -28,7 +29,7 @@ function CardBlock({ c, lang }: { c: StageCardView; lang: Lang }) {
   return (
     <div className="card" id="pc-card">
       <div className="card-head">
-        <h3><Lnk href={`/factory/production?card=${c.id}`}>{c.cardNo}</Lnk> · {c.lines.map((l) => `${l.poNumber} ${l.markNo}`).slice(0, 3).join(', ')}{c.lines.length > 3 ? ' …' : ''}</h3>
+        <h3><Lnk href={`/factory/production?card=${c.id}`}>{c.cardNo}</Lnk> · {c.lines.map((l) => `${l.poNumber} ${l.markNo}`).slice(0, 3).join(', ')}{c.lines.length > 3 ? ' …' : ''} <BomChips orders={c.lines.map((l) => ({ orderId: l.orderId, poNumber: l.poNumber }))} /></h3>
         <Chip s={pct >= 100 ? 'green' : c.status === 'OPEN' ? 'amber' : 'green'}>{pct >= 100 ? tr(lang, 'Done', 'पूरा') : tr(lang, 'In progress', 'चालू')}</Chip>
       </div>
       {l0 && (
@@ -149,7 +150,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
       <Tbl
         head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Indent', 'इंडेंट'), tr(lang, 'Validated', 'जाँचा गया'), '']}
         rows={vq.map((v) => [
-          v.poNumber, // user 04-12-2026: factory screens do not open the order (office) page
+          // user 04-12-2026: factory screens do not open the order (office) page – only its BOM (Puja 10-12-2026, chip).
+          <span key="o">{v.poNumber} <BomChip orderId={v.orderId} /></span>,
           v.state === 'NONE' ? <Chip key="i" s="grey">{tr(lang, 'Not made yet', 'अभी नहीं बना')}</Chip> : <span key="i">{v.indentNo} <Chip s={v.state === 'ISSUED' ? 'green' : 'amber'}>{v.state === 'ISSUED' ? tr(lang, 'Issued', 'जारी') : tr(lang, 'Draft', 'ड्राफ्ट')}</Chip></span>,
           v.state === 'DRAFT' && v.lines ? <span key="p" style={{ minWidth: 120, display: 'block' }}><PBar pct={(100 * v.done) / v.lines} /><span className="small muted num">{v.done} / {v.lines}</span></span> : v.state === 'ISSUED' ? '✓' : '–',
           v.state === 'DRAFT' ? <Lnk key="g" href="/receive?home=indent">{tr(lang, 'Approve', 'अप्रूव')} →</Lnk> : '',

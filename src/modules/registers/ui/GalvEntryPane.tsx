@@ -5,10 +5,12 @@ import { galvReadyAction, saveGalvEntriesAction } from '@/app/actions/registers'
 import { AddEntryDialog } from '@/components/hub/AddEntryDialog';
 import { MaterialPicker, type PickRow } from '@/components/hub/MaterialPicker';
 import type { GalvReadyRow } from '@/modules/registers/server/galvReady';
+import { ProvisionalTag } from '@/modules/orders/ui/ProvisionalTag';
 import { galvOutPreviewAction } from '@/app/actions/kantaSlips';
 import { KantaSlips, newMoveKey } from '@/modules/factory/ui/KantaSlips';
 import type { MovementView } from '@/modules/factory/server/kantaSlips';
 import type { GalvOutPreview } from '@/modules/registers/server/galvOutLots';
+import { PriorityBadge } from '@/modules/production/ui/MarkPriorityBadge';
 
 const field = 'h-9 rounded border border-slate-300 bg-white px-2 text-sm';
 const today = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
@@ -48,7 +50,8 @@ function GalvEntryForm({ data, onSaved, readOnly }: { data: GalvData | null; onS
   const held = (data?.rows ?? []).filter((r) => r.reasons?.length);
   const pickRows: PickRow[] = rows.map((r) => ({
     key: `${r.orderId}|${r.markNo}`,
-    label: <><b>{r.poNumber}</b> · {r.markNo}</>,
+    // Rows come in galvanising OUT priority (P1 marks first, backlog 3.9) with the badge; PO-awaited orders tagged (3.10).
+    label: <>{r.markPriority ? <><PriorityBadge p={r.markPriority} title={r.priorityWhy} />{' '}</> : null}<b>{r.poNumber}</b><ProvisionalTag po={r.poNumber} /> · {r.markNo}</>,
     detail: [
       r.section,
       r.unitWtKg ? `${r.unitWtKg} kg/pc` : null,

@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { BomChip } from '@/components/BomChip';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { FormError, Modal, fieldCls } from '@/components/Modal';
@@ -8,6 +9,7 @@ import { approvePartsAction, askClientPartAction, commentPartAction, dvGenerateP
 import type { DvListGroup, DvListTab, dvValidationList } from '@/modules/drawingValidation/server/service';
 import { Badge, type Tone } from '@/modules/rm/ui/parts';
 import { DrawingLink } from '@/modules/drawingmap/ui/DrawingLink';
+import { ToConfirmLinks, uploadHref } from '@/modules/drawingmap/ui/ApprovedDrawingCell';
 
 type View = Awaited<ReturnType<typeof dvValidationList>>;
 
@@ -131,6 +133,7 @@ export function ValidationListPage({ initialOrderId }: { initialOrderId: number 
                           {isOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                           {g.poNumber}
                         </button>
+                        <BomChip orderId={g.orderId} />
                         {g.client && <span className="text-slate-600">{short(g.client)}</span>}
                         <span className="font-semibold">{g.itemLabel}</span>
                         {g.qty !== null && <span className="text-slate-500">Qty {g.qty}</span>}
@@ -160,7 +163,7 @@ export function ValidationListPage({ initialOrderId }: { initialOrderId: number 
                         <td className="whitespace-nowrap px-2 py-2"><div className="font-semibold">{r.partCode ?? r.mark}</div>{r.partCode && <div className="text-slate-500">mark {r.mark}</div>}</td>
                         <td className="max-w-[16rem] px-2 py-2">{r.member ?? '–'}</td>
                         <td className="px-2 py-2 tabular-nums">{r.qty ?? '–'}</td>
-                        <td className="px-2 py-2">{r.approvedDrawing ? <DrawingLink href={r.approvedDrawing.url}>{r.approvedDrawing.label}</DrawingLink> : <span className="font-semibold text-rose-700">Not mapped</span>}</td>
+                        <td className="px-2 py-2">{r.approvedDrawing ? <DrawingLink href={r.approvedDrawing.url}>{r.approvedDrawing.label}</DrawingLink> : <span className="font-semibold text-rose-700">Approved drawing not available – <a href={uploadHref(null)} className="underline">upload</a> <span className="font-normal">(not mapped)</span></span>}<ToConfirmLinks files={r.approvedToConfirm} /></td>
                         <td className="px-2 py-2">{r.partDrawing ? <DrawingLink href={r.partDrawing.url}>{r.partDrawing.label}</DrawingLink> : <span className="text-amber-700">Not generated yet</span>}</td>
                         <td className="px-2 py-2"><Badge tone={TONE[r.tab]}>{statusOf(r)}</Badge>{r.comment && (r.tab === 'COMMENTS' || r.tab === 'QUERY') && <div className="mt-1 max-w-[16rem] text-slate-600">“{r.comment}”</div>}</td>
                         <td className="whitespace-nowrap px-2 py-2">
@@ -234,6 +237,7 @@ function SheetList({ v, q, busy, onSheet, onMark }: { v: View; q: string; busy: 
         <div key={o.orderId} className="rounded-xl border border-slate-200 bg-white">
           <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 bg-slate-50/70 px-3 py-2 text-xs">
             <b className="text-slate-800">{o.poNumber}</b>
+            <BomChip orderId={o.orderId} />
             {o.client && <span className="text-slate-600">{short(o.client)}</span>}
             <span className="text-slate-500">Due {dmy(o.due)}</span>
           </div>

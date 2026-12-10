@@ -1,6 +1,7 @@
 'use client';
 
 import { isAdminRole } from '@/lib/auth/session';
+import { BomChip } from '@/components/BomChip';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { ActionResult } from '@/lib/actionResult';
@@ -141,6 +142,7 @@ export function DrawingValidationPage({ initialOrderId, role }: { initialOrderId
             <span>
               <b>PO</b> {view.order.poNumber}
             </span>
+            <BomChip orderId={view.order.id} />
             <span>{view.order.client}{view.order.project ? ` (${view.order.project})` : ''}</span>
             <span>
               <b>Our drawings need client approval:</b> {view.order.needsClientApproval === null ? 'not set (order set-up) – printed for approval' : view.order.needsClientApproval ? 'Yes' : 'No – internal production drawings'}

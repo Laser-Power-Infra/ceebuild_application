@@ -5,6 +5,7 @@ import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { createApprovalRequest } from '@/modules/approvalRequests/server';
 import { getPlanSettings } from '@/modules/settings/server';
 import { assignedIndentNo, assignedOrderId, netOpenByBars, reservationOrderId } from '@/lib/stores/stockReservation';
+import { autoPartDrawingsOnEvent } from '@/modules/drawingmap/server/autoPartDrawingsHook';
 
 // Assign a free / unassigned stock row to an order (user 04-12-2026). The factory picks the order from the orders that
 // can use the piece (with pieces per bar and scrap %, higher scrap allowed); Puja approves first (approval_requests
@@ -124,6 +125,7 @@ export async function applyStockAssign(orderId: number, p: Record<string, unknow
       splitNote = await applyIndentLineSplit(tx, Number(p.indentLineId), pcs, `Store row #${s.id} (${ind})`, admin);
     }
   });
+  autoPartDrawingsOnEvent({ kind: 'STOCK_ALLOCATED', orderId, status: 'RESERVED' }); // backlog 1.9: after the commit
   const { generateProductionPlan } = await import('@/modules/production/server/jobs');
   await generateProductionPlan(orderId, admin, 'INCREMENTAL').catch(() => null);
   return `${pcs} bar(s) ${s.section} ${s.lengthMm} mm assigned to the order (${ind}).${splitNote ? ` ${splitNote}` : ''}`;

@@ -1,16 +1,21 @@
 'use client';
 
 import { ServerTable, Kpi, fmtNum } from '@/components/ServerTable';
+import { BomChip } from '@/components/BomChip';
 import { listIndentsAction, listIndentsFacetAction, listLotsAction, listLotsFacetAction } from '@/app/actions/rm';
 import { INDENT_COLUMNS, LOT_COLUMNS, type IndentRow, type IndentsMeta, type LotRow, type LotsMeta } from '../columns';
 import { Badge, type Tone } from './parts';
 import { useState } from 'react';
 import { AllocatedTo, ReallocateButton, canReallocate } from './LotAllocation';
 
+// Puja 10-12-2026: PO + BOM chip (status + link to the latest BOM) on indent and RM lot lines.
 const poLink = <R extends { orderId: number; poNumber: string }>(r: R) => (
-  <a href={`/orders/${r.orderId}`} className="font-semibold text-blue-700 hover:underline">
-    {r.poNumber}
-  </a>
+  <span className="flex flex-col items-start gap-0.5">
+    <a href={`/orders/${r.orderId}`} className="font-semibold text-blue-700 hover:underline">
+      {r.poNumber}
+    </a>
+    <BomChip orderId={r.orderId} />
+  </span>
 );
 const STATUS_TONE: Record<string, Tone> = { Draft: 'amber', Issued: 'green', Cancelled: 'slate', Legacy: 'slate' };
 const LEN_TONE: Record<string, Tone> = { OK: 'green', Short: 'red', 'Over tolerance': 'amber' };

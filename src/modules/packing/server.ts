@@ -8,6 +8,8 @@ import { clientLabel, projectRef } from '@/lib/orders/clientRef';
 import { actualZincPct, buildPackingLines, lineWeights, packingTotals, renderPackingListPdf, type PackingLine, type PackingSourceLine } from '@/lib/packing';
 import { saleItemsToPack } from '@/lib/bom/saleItems';
 import { saleBomMarksOfOrder, saleMarksOfOrder, saleMarksOfOrders } from '@/modules/bom/server/saleItems';
+import { sortStageRows, stagePriority } from '@/lib/planning/stagePriority';
+import { stagePriorityCtx } from '@/modules/production/server/stagePriority';
 
 /** GALV_OUT = galvanising OUT lot saved with kanta slips (Puja 09-12-2026), made by saveGalvOutLot. */
 export type PackingSource = 'CALL' | 'DI' | 'DISPATCH' | 'GALV_OUT';
@@ -26,7 +28,8 @@ export interface PackingListView {
   zincPct: number | null;
   remarks: string | null;
   createdByName: string | null;
-  lines: (PackingLine & { id: number })[];
+  /** markPriority / priorityWhy: the mark's priority at packing (dispatch list: dispatch) for the "P1" badge (backlog 3.9). */
+  lines: (PackingLine & { id: number; markPriority?: number | null; priorityWhy?: string })[];
   totals: ReturnType<typeof packingTotals>;
   /** Kanta slips of the dispatch vehicle (Puja 09-12-2026): empty / loaded / net + slip nos.; null = none attached. */
   kanta: string | null;
@@ -108,6 +111,11 @@ export async function createPackingList(input: Record<string, unknown>, user: Au
     orderId = d.orderId;
     link = { dispatchId: d.id, ...(d.diId ? { diId: d.diId } : {}) };
     src = await inspectedMarks(orderId);
+  }
+  // DI / dispatch lists: the inspected marks in packing / dispatch priority (P1 first, backlog 3.9); a call's list keeps the call's order.
+  if (source !== 'CALL') {
+    const oid = orderId;
+    src = sortStageRows(src, await stagePriorityCtx<PackingSourceLine>([oid], source === 'DI' ? 'PACKING' : 'DISPATCH', { orders: false, key: (l) => ({ orderId: oid, markNo: l.markNo }) }));
   }
   const dup = await prisma.packingList.findFirst({ where: { sourceType: source, ...(source === 'CALL' ? { callId: sourceId } : source === 'DI' ? { diId: sourceId, sourceType: 'DI' } : { dispatchId: sourceId }) }, select: { id: true, listNo: true } });
   if (dup) throw new UserError(`Packing list ${dup.listNo} already exists for this ${source === 'CALL' ? 'inspection lot' : source === 'DI' ? 'DI' : 'dispatch'}.`);
@@ -198,7 +206,7 @@ export async function listPackingLists(filter: { orderId?: number } = {}): Promi
   const rows = await prisma.packingList.findMany({ where: filter.orderId ? { orderId: filter.orderId } : {}, include: { lines: { orderBy: { slNo: 'asc' } } }, orderBy: { id: 'desc' }, take: 300 });
   const orderIds = [...new Set(rows.map((r) => r.orderId))];
   const { reuseExMarks } = await import('@/modules/satya/server/exMarks');
-  const [orders, sale, exMarks] = await Promise.all([prisma.order.findMany({ where: { id: { in: orderIds } }, select: { id: true, poNumber: true } }), saleMarksOfOrders(orderIds), reuseExMarks(orderIds)]);
+  const [orders, sale, exMarks, prio] = await Promise.all([prisma.order.findMany({ where: { id: { in: orderIds } }, select: { id: true, poNumber: true } }), saleMarksOfOrders(orderIds), reuseExMarks(orderIds), stagePriorityCtx(orderIds, null, { orders: false })]);
   const label = await sourceLabels(rows);
   const { movementsOf } = await import('@/modules/factory/server/kantaSlips');
   const { kantaText } = await import('@/lib/factory/kantaSlip');
@@ -206,7 +214,12 @@ export async function listPackingLists(filter: { orderId?: number } = {}): Promi
   return rows.map((r) => {
     const sm = sale.get(r.orderId);
     const em = exMarks.get(r.orderId);
-    const lines = r.lines.map((l) => ({ id: l.id, slNo: l.slNo, partNo: l.partNo, markNo: l.markNo, drawingNo: l.drawingNo, section: l.section, lengthMm: l.lengthMm, pieces: l.pieces, unitWtKg: num(l.unitWtKg), blackKg: num(l.blackKg), galvKg: num(l.galvKg), bundleNo: l.bundleNo, saleItem: sm?.get(up(l.markNo)) ?? null, exMark: em?.get(up(l.markNo))?.ex || null }));
+    // Mark priority at packing (dispatch list: at dispatch) – "P1" badge on the line (backlog 3.9); the list keeps its sl. no. order.
+    const stage = r.sourceType === 'DISPATCH' ? 'DISPATCH' : 'PACKING';
+    const lines = r.lines.map((l) => {
+      const p = stagePriority({ orderId: r.orderId, markNo: l.markNo, stage }, prio);
+      return { id: l.id, slNo: l.slNo, partNo: l.partNo, markNo: l.markNo, drawingNo: l.drawingNo, section: l.section, lengthMm: l.lengthMm, pieces: l.pieces, unitWtKg: num(l.unitWtKg), blackKg: num(l.blackKg), galvKg: num(l.galvKg), bundleNo: l.bundleNo, saleItem: sm?.get(up(l.markNo)) ?? null, exMark: em?.get(up(l.markNo))?.ex || null, markPriority: p.markPriority, priorityWhy: p.why };
+    });
     return {
       id: r.id,
       listNo: r.listNo,

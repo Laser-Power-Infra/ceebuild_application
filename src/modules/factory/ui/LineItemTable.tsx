@@ -1,4 +1,5 @@
 import type { EntryLine } from '@/modules/production/dailyPlanTypes';
+import { BomChip } from '@/components/BomChip';
 import { saveCardEntryForm } from '@/app/actions/stores';
 import type { LineEntry } from '@/modules/production/server/lineEntries';
 import { LineEntryList } from './LineEntryList';
@@ -70,6 +71,7 @@ export function LineItemTable({
                 <tr key={`r${l.cardLineId}-${l.operation}`} style={finished ? { background: '#f0fdf4' } : undefined}>
                   <td style={cell}>
                     {l.poNumber} · <b>{l.partCode ? `${l.partCode} ` : ''}{l.markNo}</b>
+                    {l.orderId ? <div><BomChip orderId={l.orderId} /></div> : null}
                     <LineEntryList entries={ents} />
                   </td>
                   <td style={cell}>

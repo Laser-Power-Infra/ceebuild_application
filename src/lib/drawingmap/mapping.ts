@@ -368,6 +368,19 @@ export function buildMapping(input: MappingInput): MappingResult {
       }
     }
 
+    // In the library without a line list yet (a row made from the client's sheet / letter, Puja 10-12-2026): the mark
+    // is linked to the drawing and its sheet, not checked against it (same as an order-level approved drawing).
+    if (!approved && d && d.lines.length === 0) {
+      const file =
+        approvedFiles
+          .filter((f) => drawingKey(f.drawingNo) === drawingKey(d.drawingNo))
+          .sort((a, b) => cmpRev(a.revision, b.revision) || (a.orderId ? 0 : 1) - (b.orderId ? 0 : 1))
+          .find((f) => f.marks.length === 0 || f.marks.includes(dmark)) ?? null;
+      approved = { drawingId: d.id, drawingNo: d.drawingNo, revision: d.revision, mark: dmark, section: null, sectionKey: null, lengthMm: null, qtyPerSet: null, file: file ? { id: file.id, revision: file.revision, sheet: file.sheet, fileName: file.fileName } : null };
+      flags.push({ code: 'ORDER_LEVEL', blocking: false, text: `Approved drawing ${d.drawingNo} has no line list yet: mark ${dmark} not checked against it` });
+      if (!file) flags.push({ code: 'FILE_MISSING', blocking: false, text: `Approved drawing ${d.drawingNo} file not uploaded` });
+    }
+
     // Not in the library: the approved drawing that came with the PO (order level, no marks on file),
     // PDFs first. Linked, but the mark is not checked against it (30-11-2026).
     if (!approved && !d) {

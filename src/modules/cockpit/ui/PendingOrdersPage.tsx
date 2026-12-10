@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { PendingOrderRow } from '../types';
+import { BomChip } from '@/components/BomChip';
 
 const mt = (n: number) => n.toLocaleString('en-IN', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 const fmtDate = (s: string | null) => (s ? new Date(`${s}T00:00:00Z`).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: '2-digit', timeZone: 'UTC' }) : '–');
@@ -95,6 +96,8 @@ export function PendingOrdersPage({ rows, asOn, all }: { rows: PendingOrderRow[]
                   ) : (
                     r.po
                   )}
+                  {/* Puja 10-12-2026: BOM status + link to the latest BOM. */}
+                  {r.orderId ? <div className="mt-0.5"><BomChip orderId={r.orderId} /></div> : null}
                 </td>
                 <td className={td}>
                   <div>{r.client ?? '–'}</div>

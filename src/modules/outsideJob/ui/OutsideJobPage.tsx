@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { BomChip } from '@/components/BomChip';
 import {
   closeOutsideCardAction,
   createOutsideCardAction,
@@ -179,7 +180,7 @@ export function OutsideJobPage({ canEdit, admin }: { canEdit: boolean; admin: bo
                       {c.prodCardNo && <div className="text-xs text-slate-500">from {c.prodCardNo}</div>}
                     </td>
                     <td className={td}>{c.processLabel}<div className="text-xs text-slate-600">{c.partyName}{c.contactPerson ? ` · ${c.contactPerson}` : ''}</div></td>
-                    <td className={td}>{c.poNumber}<div className="font-semibold">{c.markNo}</div><div className="text-xs text-slate-500">{c.sectionLabel} {c.cutLengthMm ? `${c.cutLengthMm} mm` : ''}</div></td>
+                    <td className={td}>{c.poNumber} <BomChip orderId={c.orderId} /><div className="font-semibold">{c.markNo}</div><div className="text-xs text-slate-500">{c.sectionLabel} {c.cutLengthMm ? `${c.cutLengthMm} mm` : ''}</div></td>
                     <td className={td}>{c.process === 'THREADING' ? `${c.threadSize ?? '?'} × ${c.threadPitchMm ?? '?'} · ${c.threadLengthMm ?? '?'} mm` : '–'}{!c.partDrawingFileId && <div className="text-xs text-amber-700">no production drawing</div>}</td>
                     <td className={td}>{c.qty}</td>
                     <td className={td}>{c.cut ?? '–'}</td>
