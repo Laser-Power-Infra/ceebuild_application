@@ -7,15 +7,18 @@ import { machineTypeBoard, type BoardMachine, type MachineTypeBoardData } from '
 import { releaseSelectedCardsFormAction, sectionMachineFormAction } from '@/app/actions/machineTypes';
 import { orderMcMap } from '@/modules/orders/server/mfgClearance';
 import { McTag } from '@/modules/orders/ui/McTag';
+import { NO_CUT_FILTER, cutFilterOn, cutMatch, sectionOnly, shownOf, withCutFilter, type CutFilter } from '@/lib/factory/cutFilter';
 
 // Orders on machines (backlog 3.3, Puja 08-12-2026): tiles per machine type above the release-cards screen; a tile
 // lists its open card lines with the section -> machine mapping, badges and "Release selected cards".
+// Section filter (Puja 10-12-2026): the fsec of the daily plan's filter bar narrows the card lines and the unmapped
+// sections (in memory); every tile / badge link and the forms' back link keep fsec / flen.
 
-const href = (type: string | null, f: BoardFilter) => {
+const href = (type: string | null, f: BoardFilter, cut: CutFilter = NO_CUT_FILTER) => {
   const q = new URLSearchParams({ tab: 'orders' });
   if (type) q.set('type', type.toLowerCase());
   if (f !== 'all') q.set('f', f);
-  return `/factory/production-plan?${q.toString()}#machine-types`;
+  return withCutFilter(`/factory/production-plan?${q.toString()}#machine-types`, cut);
 };
 const toneCls = { red: 'text-red-700', amber: 'text-amber-700', green: 'text-green-700', slate: 'text-slate-500' } as const;
 const btn = 'rounded px-2 py-1 text-xs font-semibold';
@@ -29,23 +32,25 @@ function Badges({ awaited, short }: { awaited: boolean; short: boolean }) {
   );
 }
 
-function Back({ type, f }: { type: string | null; f: BoardFilter }) {
+function Back({ type, f, cut }: { type: string | null; f: BoardFilter; cut: CutFilter }) {
   return (
     <>
       <input type="hidden" name="back_type" value={type ?? ''} />
       <input type="hidden" name="back_f" value={f} />
+      {cut.sec && <input type="hidden" name="back_fsec" value={cut.sec} />}
+      {cut.len != null && <input type="hidden" name="back_flen" value={cut.len} />}
     </>
   );
 }
 
-function MachinePick({ sectionKey, type, f, machines, current, disabled }: { sectionKey: string; type: string; f: BoardFilter; machines: BoardMachine[]; current: number | null; disabled: boolean }) {
+function MachinePick({ sectionKey, type, f, cut, machines, current, disabled }: { sectionKey: string; type: string; f: BoardFilter; cut: CutFilter; machines: BoardMachine[]; current: number | null; disabled: boolean }) {
   const own = machines.filter((m) => m.type === type);
   if (!own.length) return <span className="text-slate-500">no {typeLabel(type).toLowerCase()} machine in the master</span>;
   return (
     <form action={sectionMachineFormAction} className="flex items-center gap-1">
       <input type="hidden" name="sectionKey" value={sectionKey} />
       <input type="hidden" name="type" value={type} />
-      <Back type={type} f={f} />
+      <Back type={type} f={f} cut={cut} />
       <select name="machineId" defaultValue={current ?? ''} disabled={disabled} className="rounded border border-slate-300 px-1 py-0.5 text-xs" aria-label={`Machine for ${sectionKey}`}>
         <option value="">not mapped</option>
         {own.map((m) => (
@@ -59,18 +64,42 @@ function MachinePick({ sectionKey, type, f, machines, current, disabled }: { sec
   );
 }
 
-export async function MachineTypeBoard({ role, type, f, ok, err }: { role: string; type: string | null; f: BoardFilter; ok?: string; err?: string }) {
-  let data: MachineTypeBoardData | null = null;
-  try {
-    data = await machineTypeBoard();
-  } catch (e) {
-    console.error('[orders on machines]', e);
+export async function MachineTypeBoard({
+  role,
+  type,
+  f,
+  ok,
+  err,
+  data: given,
+  cut = NO_CUT_FILTER,
+}: {
+  role: string;
+  type: string | null;
+  f: BoardFilter;
+  ok?: string;
+  err?: string;
+  /** Read by the page already (null = it failed); undefined = read here. */
+  data?: MachineTypeBoardData | null;
+  /** fsec / flen from the URL – the board lists sections only, so the length is not looked at (kept on its links). */
+  cut?: CutFilter;
+}) {
+  let data: MachineTypeBoardData | null = given ?? null;
+  if (given === undefined) {
+    try {
+      data = await machineTypeBoard();
+    } catch (e) {
+      console.error('[orders on machines]', e);
+    }
   }
   const admin = isAdminRole(role);
   const canMap = can(role, 'production.edit');
   if (!data) return <section id="machine-types" className="rounded border bg-white p-3 text-sm text-red-700">Machine types could not be loaded – try again.</section>;
-  const { tiles, machines, mapping, mapReady, unmapped, loadError } = data;
-  const typeRows = type ? data.rows.filter((r) => r.type === type) : [];
+  const { tiles, machines, mapping, mapReady, loadError } = data;
+  const secF = sectionOnly(cut);
+  const cutOn = cutFilterOn(secF);
+  const allTypeRows = type ? data.rows.filter((r) => r.type === type) : [];
+  const typeRows = cutOn ? allTypeRows.filter((r) => cutMatch(secF, r.sectionLabel || r.sectionKey, null)) : allTypeRows;
+  const unmapped = cutOn ? data.unmapped.filter((s) => cutMatch(secF, s.sectionKey, null)) : data.unmapped;
   const rows = filterRows(typeRows, f);
   const nAwaited = typeRows.filter((r) => r.poAwaited).length;
   const nShort = typeRows.filter((r) => r.shortSupply).length;
@@ -81,7 +110,7 @@ export async function MachineTypeBoard({ role, type, f, ok, err }: { role: strin
     <section id="machine-types" className="space-y-3 rounded border bg-white p-3 text-sm">
       <div className="flex flex-wrap items-baseline gap-2">
         <h2 className="mr-auto font-semibold">Machine types – open production orders</h2>
-        {type && <Link className="text-xs text-blue-700 underline" href={href(null, 'all')}>All types</Link>}
+        {type && <Link className="text-xs text-blue-700 underline" href={href(null, 'all', cut)}>All types</Link>}
       </div>
       {ok && <div className="rounded bg-green-50 p-2 text-green-800">{ok}</div>}
       {err && <div className="rounded bg-red-50 p-2 text-red-800">{err}</div>}
@@ -91,7 +120,7 @@ export async function MachineTypeBoard({ role, type, f, ok, err }: { role: strin
         {tiles.map((t) => (
           <Link
             key={t.type}
-            href={href(t.type === type ? null : t.type, 'all')}
+            href={href(t.type === type ? null : t.type, 'all', cut)}
             aria-current={t.type === type ? 'true' : undefined}
             className={`rounded border p-2 hover:bg-slate-50 ${t.type === type ? 'border-orange-700 ring-1 ring-orange-700' : 'border-slate-200'}`}
           >
@@ -110,7 +139,9 @@ export async function MachineTypeBoard({ role, type, f, ok, err }: { role: strin
       {type && (
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-1">
-            <h3 className="mr-2 font-semibold">{typeLabel(type)} – {typeRows.length} card line{typeRows.length === 1 ? '' : 's'}</h3>
+            <h3 className="mr-2 font-semibold">
+              {typeLabel(type)} – {cutOn ? `${shownOf(typeRows.length, allTypeRows.length, 'card lines')} (section filter)` : `${typeRows.length} card line${typeRows.length === 1 ? '' : 's'}`}
+            </h3>
             {(
               [
                 ['all', `All (${typeRows.length})`],
@@ -118,14 +149,14 @@ export async function MachineTypeBoard({ role, type, f, ok, err }: { role: strin
                 ['short', `${SHORT_SUPPLY_BADGE} (${nShort})`],
               ] as const
             ).map(([k, label]) => (
-              <Link key={k} href={href(type, k)} aria-current={f === k ? 'true' : undefined} className={`rounded-full border px-2 py-0.5 text-xs ${f === k ? 'border-slate-700 bg-slate-700 text-white' : 'border-slate-300 bg-white text-slate-700'}`}>
+              <Link key={k} href={href(type, k, cut)} aria-current={f === k ? 'true' : undefined} className={`rounded-full border px-2 py-0.5 text-xs ${f === k ? 'border-slate-700 bg-slate-700 text-white' : 'border-slate-300 bg-white text-slate-700'}`}>
                 {label}
               </Link>
             ))}
           </div>
           {!mapReady && <p className="text-xs text-amber-800">Section → machine mapping is not set up yet (migration 20261214120000_section_machine_map pending – Admin › Maintenance).</p>}
           {rows.length === 0 ? (
-            <p className="text-slate-500">No open card line{f !== 'all' ? ' with this badge' : ''} for {typeLabel(type).toLowerCase()}.</p>
+            <p className="text-slate-500">No open card line{f !== 'all' ? ' with this badge' : ''}{cutOn ? ' of this section' : ''} for {typeLabel(type).toLowerCase()}.</p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-xs">
@@ -169,7 +200,7 @@ export async function MachineTypeBoard({ role, type, f, ok, err }: { role: strin
                       </td>
                       <td>{r.machineCode ?? '–'}</td>
                       <td>
-                        <MachinePick sectionKey={r.sectionKey} type={type} f={f} machines={machines} current={mapping[mapKey(r.sectionKey, type)] ?? null} disabled={!mapEdit} />
+                        <MachinePick sectionKey={r.sectionKey} type={type} f={f} cut={cut} machines={machines} current={mapping[mapKey(r.sectionKey, type)] ?? null} disabled={!mapEdit} />
                       </td>
                     </tr>
                   ))}
@@ -179,7 +210,7 @@ export async function MachineTypeBoard({ role, type, f, ok, err }: { role: strin
           )}
           {admin && rows.some((r) => r.planStatus === 'DRAFT') && (
             <form id="release-selected" action={releaseSelectedCardsFormAction} className="flex flex-wrap items-center gap-2 rounded bg-slate-50 p-2 text-xs">
-              <Back type={type} f={f} />
+              <Back type={type} f={f} cut={cut} />
               <input name="reason" placeholder="Reason – only if a card is not validated by Satya (override, logged)" className="h-8 min-w-72 flex-1 rounded border border-slate-300 bg-white px-2" />
               <button className={`${btn} bg-green-600 text-white`}>Release selected cards</button>
               <span className="w-full text-slate-500">A plan is released as a whole: the other cards of the same plan go with it (named in the message). Same checks as Release on the plan below (machines, approved drawings, Satya&apos;s validation).</span>
@@ -190,7 +221,7 @@ export async function MachineTypeBoard({ role, type, f, ok, err }: { role: strin
 
       {mapReady && unmapped.length > 0 && (
         <details className="rounded border border-amber-200 bg-amber-50/40 p-2" open={!type}>
-          <summary className="cursor-pointer font-semibold text-amber-900">Sections not mapped to a machine ({unmapped.length})</summary>
+          <summary className="cursor-pointer font-semibold text-amber-900">Sections not mapped to a machine ({cutOn ? shownOf(unmapped.length, data.unmapped.length, '– section filter') : unmapped.length})</summary>
           <table className="mt-2 w-full text-xs">
             <thead className="text-left text-slate-600">
               <tr>
@@ -210,7 +241,7 @@ export async function MachineTypeBoard({ role, type, f, ok, err }: { role: strin
                     {canMap ? (
                       <form action={sectionMachineFormAction} className="flex items-center gap-1">
                         <input type="hidden" name="sectionKey" value={s.sectionKey} />
-                        <Back type={type} f={f} />
+                        <Back type={type} f={f} cut={cut} />
                         <select name="pick" defaultValue="" className="rounded border border-slate-300 px-1 py-0.5 text-xs" aria-label={`Machine for ${s.sectionKey}`}>
                           <option value="">choose</option>
                           {s.missing.map((t) => (

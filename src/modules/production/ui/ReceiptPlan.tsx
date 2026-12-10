@@ -10,6 +10,7 @@ import { patternText } from '@/lib/planning/dailyPlan';
 import type { BomIssueRow, LotDecisionRow, ReceiptPlanPreview } from '../dailyPlanTypes';
 import { McTag } from '@/modules/orders/ui/McTag';
 import { useOrderMc } from '@/modules/orders/ui/useOrderMc';
+import { NO_CUT_FILTER, cutFilterOn, cutMatch, cutMatchAny, sectionOnly, shownOf, type CutFilter, type CutRow } from '@/lib/factory/cutFilter';
 
 // Plan from received material (Puja 06-12-2026): vendor + receipt dates -> one combined plan, order-wise cards for
 // the next working day; Draft-BOM orders are "Provisional" with their BOM issues and "Validate BOM" right here.
@@ -80,7 +81,21 @@ export function ValidateBom({ orderId, uploadId, flaggedRows, admin, onDone }: {
   );
 }
 
-export function ReceiptPlanPanel({ admin, msg, onCards }: { admin: boolean; msg: Msg; onCards: (planDate: string) => void }) {
+export function ReceiptPlanPanel({
+  admin,
+  msg,
+  onCards,
+  cut = NO_CUT_FILTER,
+  onCutRows,
+}: {
+  admin: boolean;
+  msg: Msg;
+  onCards: (planDate: string) => void;
+  /** Section / cut-length filter of the daily plan (Puja 10-12-2026): narrows the groups, lots and spare-bar rows shown. */
+  cut?: CutFilter;
+  /** Sections / cut lengths of this preview, for the filter's dropdown and count. */
+  onCutRows?: (x: { rows: CutRow[]; groups: { section: string; lengths: number[] }[] }) => void;
+}) {
   const w = defaultWindow(today(), 2);
   const [vendorId, setVendorId] = useState('');
   const [from, setFrom] = useState(w.from);
@@ -100,6 +115,19 @@ export function ReceiptPlanPanel({ admin, msg, onCards }: { admin: boolean; msg:
     });
   }, [vendorId, from, to, msg]);
   useEffect(load, [load]);
+  useEffect(() => {
+    if (!onCutRows) return;
+    const groups = (pv?.groups ?? []).map((g) => ({ section: g.sectionLabel, lengths: g.lines.map((l) => l.lengthMm) }));
+    onCutRows({
+      rows: [...groups.flatMap((g) => g.lengths.map((lengthMm) => ({ section: g.section, lengthMm }))), ...(pv?.lots ?? []).map((l) => ({ section: l.section, lengthMm: null })), ...(pv?.needsApproval ?? []).map((n) => ({ section: n.sectionLabel, lengthMm: null }))],
+      groups,
+    });
+  }, [pv, onCutRows]);
+  const cutOn = cutFilterOn(cut);
+  const secOnly = sectionOnly(cut);
+  const shownGroups = (pv?.groups ?? []).filter((g) => cutMatchAny(cut, g.sectionLabel, g.lines.map((l) => l.lengthMm)));
+  const shownLots = (pv?.lots ?? []).filter((l) => cutMatch(secOnly, l.section, null));
+  const shownNeeds = (pv?.needsApproval ?? []).filter((n) => cutMatch(secOnly, n.sectionLabel, null));
 
   const generate = async () => {
     setBusy(true);
@@ -142,11 +170,11 @@ export function ReceiptPlanPanel({ admin, msg, onCards }: { admin: boolean; msg:
 
       {pv && (
         <details>
-          <summary className="cursor-pointer text-xs font-semibold">Lots received ({pv.lots.length}{waiting.length ? ` · ${waiting.length} waiting for a decision` : ''})</summary>
+          <summary className="cursor-pointer text-xs font-semibold">Lots received ({cutOn ? shownOf(shownLots.length, pv.lots.length, '– section filter') : pv.lots.length}{waiting.length ? ` · ${waiting.length} waiting for a decision` : ''})</summary>
           <table className="mt-1 w-full text-xs">
             <thead className="bg-slate-50 text-left text-slate-600"><tr><th className="p-1">Receipt</th><th>Date</th><th>Order</th><th>Section</th><th>Ordered / measured mm</th><th>Nos</th><th>Length</th><th>Decision</th><th>Shares</th></tr></thead>
             <tbody>
-              {pv.lots.map((l) => (
+              {shownLots.map((l) => (
                 <tr key={l.lotId} className={`border-t ${l.cls === 'WAITING' ? 'bg-amber-50' : l.cls === 'REJECTED' ? 'bg-rose-50 text-slate-500' : ''}`}>
                   <td className="p-1">{l.receiptNo}</td><td>{dmy(l.receiptDate)}</td><td>{l.poNumber}</td><td>{l.section}</td><td>{l.orderedLengthMm} / {l.measuredLengthMm}</td><td>{l.nos}</td><td>{l.lengthStatus}</td>
                   <td>{l.cls === 'WAITING' ? <span className="font-semibold text-amber-800">{l.decision} – decide in Flags to Puja</span> : l.decision}</td><td>{l.shares}</td>
@@ -192,8 +220,11 @@ export function ReceiptPlanPanel({ admin, msg, onCards }: { admin: boolean; msg:
 
       {pv && pv.groups.length > 0 && (
         <div className="space-y-2">
-          <h3 className="font-semibold">Combined cutting plan – one card per order + section + bar length</h3>
-          {pv.groups.map((g) => (
+          <h3 className="font-semibold">
+            Combined cutting plan – one card per order + section + bar length
+            {cutOn && <span className="ml-2 text-xs font-normal text-amber-800">{shownOf(shownGroups.length, pv.groups.length, 'groups')} (section filter) – Generate cards still makes the cards of all groups</span>}
+          </h3>
+          {shownGroups.map((g) => (
             <div key={g.key} className={`rounded border p-2 ${g.provisional ? 'border-amber-300 bg-amber-50' : 'border-slate-200'}`}>
               <div className="text-xs">
                 <b>{g.poNumber}</b> · {g.sectionLabel} · bar {g.barLengthMm} mm · {g.bars} bar(s) · {g.pieces} pcs · {kg(g.kg)} kg · scrap {g.scrapPct}%
@@ -224,7 +255,7 @@ export function ReceiptPlanPanel({ admin, msg, onCards }: { admin: boolean; msg:
           <table className="mt-1 w-full text-xs">
             <thead className="text-left text-slate-600"><tr><th className="p-1">Order</th><th>Section / bar</th><th>Bars</th><th>Marks</th><th>Pcs</th><th>Kg</th></tr></thead>
             <tbody>
-              {pv.needsApproval.map((n, k) => (
+              {shownNeeds.map((n, k) => (
                 <tr key={k} className="border-t align-top">
                   <td className="p-1">{n.poNumber}</td><td>{n.sectionLabel} · {n.barLengthMm} mm</td><td>{n.bars}</td>
                   <td>{n.marks.map((m) => `${m.markNo} × ${m.pcs}`).join(', ')}</td><td>{n.pcs}</td><td>{kg(n.kg)}</td>

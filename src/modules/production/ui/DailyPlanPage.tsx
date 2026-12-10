@@ -42,6 +42,9 @@ import { CardJobBar, StageJob, type CardJobContext } from './CardJob';
 import { McTag } from '@/modules/orders/ui/McTag';
 import { ProvisionalTag } from '@/modules/orders/ui/ProvisionalTag';
 import { useOrderMc } from '@/modules/orders/ui/useOrderMc';
+import { cutFilterOn, cutFilterOptions, cutMatch, cutMatchAny, resolveCutFilter, sectionOnly, shownOf, withCutFilter, type CutFilter, type CutRow } from '@/lib/factory/cutFilter';
+import { CutFilterBar } from '@/modules/factory/ui/CutFilterBar';
+import { useCutFilter } from '@/modules/factory/ui/useCutFilter';
 
 // Daily Plan (Puja / Admin every morning) -> production cards -> release (Puja build guide 01-12-2026).
 // Production role: view cards, machine plan and reports. No money / rates on this screen.
@@ -60,8 +63,26 @@ const toSave = (ls: Line[]) => ls.filter((l) => l.sectionKey).map(({ item, secti
 /** First data of the screen, read by the server page for `date` (the plan date the screen opens on). */
 export type DailyPlanInitial = { date: string; opts: Awaited<ReturnType<typeof planOptionsAction>>; plans: Awaited<ReturnType<typeof listPlansAction>>; machines: Awaited<ReturnType<typeof entryMachinesAction>>; flags: Awaited<ReturnType<typeof listExceptionsAction>>; lotFlags: Awaited<ReturnType<typeof lotsAwaitingDecisionAction>>; jobCtx: Awaited<ReturnType<typeof cardJobContextAction>> };
 
-export function DailyPlanPage({ role, initial }: { role: string; initial?: DailyPlanInitial }) {
+export function DailyPlanPage({
+  role,
+  initial,
+  cut: cutInitial,
+  board,
+  boardRows,
+}: {
+  role: string;
+  initial?: DailyPlanInitial;
+  /** Section / cut-length filter from the URL (fsec / flen, Puja 10-12-2026). */
+  cut?: CutFilter;
+  /** The server-drawn machine-type board, shown under the filter bar (it filters by the same fsec). */
+  board?: React.ReactNode;
+  /** Sections of the board's card lines (for the dropdown). */
+  boardRows?: CutRow[];
+}) {
   const admin = isAdminRole(role);
+  // One section filter for the tab: the client lists below filter at once; the URL change redraws the board too.
+  const [cut, setCut] = useCutFilter(cutInitial ?? null, true);
+  const [receiptRows, setReceiptRows] = useState<{ rows: CutRow[]; groups: { section: string; lengths: number[] }[] }>({ rows: [], groups: [] });
   const shop = can(role, 'production.edit');
   const [qrLine, setQrLine] = useState<number | null>(null);
   const editRoute = (planId: number, orderId: number, markNo: string, current: string[]) => {
@@ -106,7 +127,45 @@ export function DailyPlanPage({ role, initial }: { role: string; initial?: Daily
     for (const p of plans) if (p.status === 'DRAFT') for (const l of p.lines) if (l.item) k.add(`${l.item}|${l.sectionKey}`);
     return k;
   }, [lines, plans]);
-  const lots = useMemo(() => filterRows(allLots, bf).filter((r) => !(r.tab === 'PLAN' && planned.has(`${r.poNumber}|${r.sectionKey}`))), [allLots, bf, planned]);
+  // Section / cut-length filter (Puja 10-12-2026): options = the sections and cut lengths on this tab (board card lines,
+  // section rows to plan, the plan's cards, the receipt plan's groups); filtered in memory.
+  const openLengths = (r: SmRow) => (r.pieces ?? []).filter((p) => p.open > 0).map((p) => p.lengthMm);
+  const cutRows = useMemo<CutRow[]>(
+    () => [
+      ...(boardRows ?? []),
+      ...allLots.flatMap((r): CutRow[] => (openLengths(r).length ? openLengths(r).map((lengthMm) => ({ section: r.section || r.sectionKey, lengthMm })) : [{ section: r.section || r.sectionKey, lengthMm: null }])),
+      ...plans.flatMap((p): CutRow[] => [
+        ...p.cards.flatMap((c): CutRow[] => (c.lines.length ? c.lines.map((l) => ({ section: c.sectionLabel, lengthMm: l.cutLengthMm })) : [{ section: c.sectionLabel, lengthMm: null }])),
+        ...p.lines.map((l) => ({ section: l.sectionLabel, lengthMm: null })),
+      ]),
+      ...(mode === 'receipts' ? receiptRows.rows : []),
+    ],
+    [boardRows, allLots, plans, mode, receiptRows],
+  );
+  const cutF = useMemo(() => resolveCutFilter(cut, cutRows), [cut, cutRows]);
+  const cutOn = cutFilterOn(cutF);
+  const cutOpts = useMemo(() => cutFilterOptions(cutRows, cutF), [cutRows, cutF]);
+  const lotsBase = useMemo(() => filterRows(allLots, bf).filter((r) => !(r.tab === 'PLAN' && planned.has(`${r.poNumber}|${r.sectionKey}`))), [allLots, bf, planned]);
+  const lots = useMemo(() => (cutOn ? lotsBase.filter((r) => cutMatchAny(cutF, r.section || r.sectionKey, openLengths(r))) : lotsBase), [lotsBase, cutOn, cutF]);
+  // Cards of each plan with an open line of the section / length; plan lines (bars) by section only.
+  const shownPlans = useMemo(
+    () =>
+      plans.map((p) => {
+        const cards = cutOn ? p.cards.filter((c) => cutMatchAny(cutF, c.sectionLabel, c.lines.map((l) => l.cutLengthMm))) : p.cards;
+        const lines = cutOn ? p.lines.filter((l) => cutMatch(sectionOnly(cutF), l.sectionLabel, null)) : p.lines;
+        const cardNos = new Set(cards.map((c) => c.cardNo));
+        return { p, cards, lines, machinePlan: cutOn ? p.machinePlan.filter((m) => cardNos.has(m.cardNo)) : p.machinePlan };
+      }),
+    [plans, cutOn, cutF],
+  );
+  const visiblePlans = cutOn ? shownPlans.filter((x) => x.cards.length || x.lines.length) : shownPlans;
+  const nCards = plans.reduce((t, p) => t + p.cards.length, 0);
+  const nCardsShown = shownPlans.reduce((t, x) => t + x.cards.length, 0);
+  const nGroupsShown = receiptRows.groups.filter((g) => cutMatchAny(cutF, g.section, g.lengths)).length;
+  const cutCount =
+    mode === 'receipts'
+      ? shownOf(nGroupsShown, receiptRows.groups.length, 'cutting groups (received material)')
+      : `${shownOf(nCardsShown, nCards, 'cards')} (${date.split('-').reverse().join('-')}) · ${shownOf(lots.length, lotsBase.length, 'section rows to plan')}`;
   const drafts = useMemo(() => filterDrafts(opts?.draftBomRows ?? [], bf), [opts, bf]);
   const planKeys = useMemo(() => new Set(lots.filter((r) => r.tab === 'PLAN').map((r) => r.sectionKey)), [lots]);
   // Manufacturing clearance per order (Puja 10-12-2026): shown on the priority list and the card lines, never a block.
@@ -196,6 +255,13 @@ export function DailyPlanPage({ role, initial }: { role: string; initial?: Daily
   };
 
   return (
+    <>
+    {(cutRows.length > 0 || cutOn) && (
+      <section className="rounded border bg-white px-3 pt-2" aria-label="Section filter">
+        <CutFilterBar sections={cutOpts.sections} lengths={cutOpts.lengths} sec={cutF.sec} len={cutF.len} count={cutCount} onPick={setCut} textClass="text-xs" />
+      </section>
+    )}
+    {board}
     <div className="mx-auto max-w-6xl space-y-4 p-3 text-slate-900">
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="mr-auto text-xl font-bold">Daily Plan &amp; Production Cards</h1>
@@ -205,7 +271,7 @@ export function DailyPlanPage({ role, initial }: { role: string; initial?: Daily
             {t === 'plan' ? 'Plan & cards' : t === 'report' ? 'Machine day report' : `Flags to Puja (${flags.length + lotFlags.length})`}
           </button>
         ))}
-        <a className="text-sm text-blue-700 underline" href="/factory/machine-plan">Machine plan – next 5 days →</a>
+        <a className="text-sm text-blue-700 underline" href={withCutFilter('/factory/machine-plan', cutF)}>Machine plan – next 5 days →</a>
         <a className="text-sm text-blue-700 underline" href="/production/daily">Production Entry →</a>
       </div>
       {msg && <div className={`rounded p-2 text-sm ${msg.tone === 'red' ? 'bg-red-50 text-red-800' : msg.tone === 'amber' ? 'bg-amber-50 text-amber-900' : 'bg-green-50 text-green-800'}`}>{msg.text}</div>}
@@ -216,7 +282,7 @@ export function DailyPlanPage({ role, initial }: { role: string; initial?: Daily
           <button className={`${btn} ${mode === 'receipts' ? 'bg-slate-700 text-white' : 'bg-slate-100'}`} onClick={() => setMode('receipts')}>Plan from received material</button>
         </div>
       )}
-      {tab === 'plan' && mode === 'receipts' && <ReceiptPlanPanel admin={admin} msg={say} onCards={(d) => (setDate(d), setMode('normal'), load(), router.refresh())} />}
+      {tab === 'plan' && mode === 'receipts' && <ReceiptPlanPanel admin={admin} msg={say} cut={cutF} onCutRows={setReceiptRows} onCards={(d) => (setDate(d), setMode('normal'), load(), router.refresh())} />}
 
       {tab === 'plan' && mode === 'normal' && (
         <>
@@ -352,7 +418,8 @@ export function DailyPlanPage({ role, initial }: { role: string; initial?: Daily
           )}
 
           {plans.length === 0 && <p className="text-sm text-slate-500">No plan for {date}.</p>}
-          {plans.map((p) => (
+          {cutOn && plans.length > visiblePlans.length && <p className="text-sm text-slate-500">{plans.length - visiblePlans.length} plan(s) for {date} have no card of this section / cut length (section filter).</p>}
+          {visiblePlans.map(({ p, cards: pCards, lines: pLines, machinePlan: pMachinePlan }) => (
             <section key={p.id} className="space-y-3 rounded border bg-white p-3">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="mr-auto font-semibold">
@@ -375,11 +442,16 @@ export function DailyPlanPage({ role, initial }: { role: string; initial?: Daily
                 {admin && p.status === 'RELEASED' && <button className={`${btn} bg-slate-100`} disabled={busy} onClick={() => confirm('Close the plan? Open card lines go back to open BOM balance.') && run(closePlanAction(p.id), () => 'Plan closed.')}>Close plan</button>}
                 {p.cards.length > 0 && <a className={`${btn} inline-flex items-center bg-slate-100`} href={`/api/production/cards/pdf?plan=${p.id}`} target="_blank" rel="noreferrer">Print cards</a>}
               </div>
+              {cutOn && pCards.length < p.cards.length && (
+                <p className="text-xs text-amber-800">
+                  Section filter: {shownOf(pCards.length, p.cards.length, 'cards')} shown. Release / Print cards still act on the whole plan (all {p.cards.length} cards); use each card&apos;s print link for one card.
+                </p>
+              )}
               <table className="w-full text-sm">
                 <thead className="bg-slate-50 text-left text-xs text-slate-600"><tr><th className="p-1">#</th><th>Item</th><th>Section</th><th>Bar mm</th><th>Bars</th><th>Kg</th><th>Source</th><th>Remarks</th></tr></thead>
-                <tbody>{p.lines.map((l) => <tr key={l.id} className="border-t"><td className="p-1">{l.lineNo}</td><td>{l.item ?? ''}</td><td>{l.sectionLabel}</td><td>{l.barLengthMm}</td><td>{l.qtyBars}</td><td>{kg(l.qtyKg)}</td><td className="text-xs">{l.source}</td><td className="text-xs">{l.remarks}</td></tr>)}</tbody>
+                <tbody>{pLines.map((l) => <tr key={l.id} className="border-t"><td className="p-1">{l.lineNo}</td><td>{l.item ?? ''}</td><td>{l.sectionLabel}</td><td>{l.barLengthMm}</td><td>{l.qtyBars}</td><td>{kg(l.qtyKg)}</td><td className="text-xs">{l.source}</td><td className="text-xs">{l.remarks}</td></tr>)}</tbody>
               </table>
-              {p.cards.map((c) => (
+              {pCards.map((c) => (
                 <div key={c.id} className="rounded border border-slate-200 p-2">
                   <div className="flex flex-wrap items-center gap-3 text-sm">
                     <b className="text-base">{c.cardNo}</b>
@@ -497,12 +569,12 @@ export function DailyPlanPage({ role, initial }: { role: string; initial?: Daily
                   </div>
                 </div>
               ))}
-              {p.machinePlan.length > 0 && (
+              {pMachinePlan.length > 0 && (
                 <details>
-                  <summary className="cursor-pointer text-sm font-semibold">Machine plan ({p.machinePlan.length})</summary>
+                  <summary className="cursor-pointer text-sm font-semibold">Machine plan ({pMachinePlan.length})</summary>
                   <table className="mt-1 w-full text-xs">
                     <thead className="bg-slate-50 text-left"><tr><th className="p-1">Machine</th><th>Card</th><th>Seq</th><th>Operation</th><th>Planned pcs</th><th>Planned kg</th></tr></thead>
-                    <tbody>{p.machinePlan.map((m, k) => <tr key={k} className="border-t"><td className="p-1 font-semibold">{m.machineCode}</td><td>{m.cardNo}</td><td>{m.sequence}</td><td>{m.opLabel}</td><td>{m.plannedPcs}</td><td>{kg(m.plannedKg)}</td></tr>)}</tbody>
+                    <tbody>{pMachinePlan.map((m, k) => <tr key={k} className="border-t"><td className="p-1 font-semibold">{m.machineCode}</td><td>{m.cardNo}</td><td>{m.sequence}</td><td>{m.opLabel}</td><td>{m.plannedPcs}</td><td>{kg(m.plannedKg)}</td></tr>)}</tbody>
                   </table>
                 </details>
               )}
@@ -574,5 +646,6 @@ export function DailyPlanPage({ role, initial }: { role: string; initial?: Daily
         </section>
       )}
     </div>
+    </>
   );
 }

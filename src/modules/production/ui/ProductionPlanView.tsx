@@ -33,6 +33,9 @@ import { Badge, Card, Notice, type Tone } from '@/modules/rm/ui/parts';
 import { JOB_STATUS_LABELS, type JobLineView, type JobStatus, type JobView, type ProductionPlanView as PlanView } from '../jobTypes';
 import { McTag } from '@/modules/orders/ui/McTag';
 import { useOrderMc } from '@/modules/orders/ui/useOrderMc';
+import { cutFilterOn, cutFilterOptions, cutMatch, cutMatchAny, cutSecKey, resolveCutFilter, sectionOnly, shownOf, type CutRow } from '@/lib/factory/cutFilter';
+import { CutFilterBar } from '@/modules/factory/ui/CutFilterBar';
+import { useCutFilter } from '@/modules/factory/ui/useCutFilter';
 
 const TONE: Record<JobStatus, Tone> = { NOT_STARTED: 'slate', IN_PROGRESS: 'blue', DONE: 'green', ON_HOLD: 'amber' };
 const SRC: Record<JobView['sourceType'], string> = { STOCK: 'Store stock', RECEIPT: 'RM receipt', NEW_RM: 'New RM' };
@@ -107,21 +110,47 @@ export function ProductionPlanView({ orderId, role, onChanged }: { orderId: numb
     onChanged?.();
   };
 
-  const rows = useMemo(() => {
-    if (!plan) return [];
+  // Section / cut-length filter (Puja 10-12-2026): same fsec / flen as the other cutting lists, in memory on the plan.
+  const [cutRaw, setCut] = useCutFilter();
+  const jobSec = (j: JobView) => j.sectionLabel || j.sectionKey;
+  const cutRows = useMemo<CutRow[]>(
+    () =>
+      plan
+        ? [
+            ...plan.jobs.flatMap((j) => (j.lines.length ? j.lines.map((l) => ({ section: jobSec(j), lengthMm: l.lengthMm })) : [{ section: jobSec(j), lengthMm: null }])),
+            ...plan.coverage.map((c) => ({ section: c.sectionLabel, lengthMm: c.lengthMm })),
+            ...plan.notToBeCut.map((n) => ({ section: n.section || n.sectionKey, lengthMm: null })),
+          ]
+        : [],
+    [plan],
+  );
+  const cut = useMemo(() => resolveCutFilter(cutRaw, cutRows), [cutRaw, cutRows]);
+  const cutOn = cutFilterOn(cut);
+
+  const [rows, rowsBeforeCut] = useMemo(() => {
+    if (!plan) return [[], []];
     const flat = plan.jobs.flatMap((j) => j.lines.map((l) => ({ job: j, line: l })));
     const byMark = markFilter ? flat.filter((x) => x.line.markNo.toUpperCase().includes(markFilter)) : flat;
-    const shown = showDone || markFilter ? byMark : byMark.filter((x) => x.line.status !== 'DONE');
+    const base = showDone || markFilter ? byMark : byMark.filter((x) => x.line.status !== 'DONE');
+    const shown = cutOn ? base.filter((x) => cutMatch(cut, jobSec(x.job), x.line.lengthMm)) : base;
     // Pending first; done at the bottom.
     const rank = (s: JobStatus) => (s === 'DONE' ? 2 : s === 'ON_HOLD' ? 1 : 0);
-    return [...shown].sort((a, b) => {
+    const sorted = [...shown].sort((a, b) => {
       if (group === 'drawing') return (a.line.drawingNo ?? '').localeCompare(b.line.drawingNo ?? '') || a.line.markNo.localeCompare(b.line.markNo) || rank(a.line.status) - rank(b.line.status);
       return rank(a.line.status) - rank(b.line.status) || a.job.id - b.job.id;
     });
-  }, [plan, group, showDone, markFilter]);
+    return [sorted, base];
+  }, [plan, group, showDone, markFilter, cutOn, cut]);
 
   if (!plan) return <p className="text-sm text-slate-500">{error || 'Loading production plan…'}</p>;
   const s = plan.summary;
+  const jobMatches = (j: JobView) => cutMatchAny(cut, jobSec(j), j.lines.map((l) => l.lengthMm));
+  const jobById = new Map(plan.jobs.map((j) => [j.id, j]));
+  const shownJobs = cutOn ? plan.jobs.filter(jobMatches) : plan.jobs;
+  const shownCards = cutOn ? plan.cards.filter((c) => { const j = jobById.get(c.jobId); return !!j && jobMatches(j); }) : plan.cards;
+  const shownCoverage = cutOn ? plan.coverage.filter((c) => cutMatch(cut, c.sectionLabel, c.lengthMm)) : plan.coverage;
+  const shownNotCut = cutOn ? plan.notToBeCut.filter((n) => cutMatch(sectionOnly(cut), n.section || n.sectionKey, null)) : plan.notToBeCut;
+  const cutOpts = cutFilterOptions(cutRows, cut);
 
   return (
     <div className="flex flex-col gap-4">
@@ -144,11 +173,25 @@ export function ProductionPlanView({ orderId, role, onChanged }: { orderId: numb
       <FormError error={error} />
       {notice && <Notice tone="green">{notice}</Notice>}
 
-      {canEdit && <StartProductionCard onStarted={async (msg) => { setNotice(msg); await load(); onChanged?.(); }} />}
+      {(cutRows.length > 0 || cutOn) && (
+        <div className="rounded-lg border border-slate-200 bg-white px-3 pt-2">
+          <CutFilterBar
+            sections={cutOpts.sections}
+            lengths={cutOpts.lengths}
+            sec={cut.sec}
+            len={cut.len}
+            count={`${shownOf(rows.length, rowsBeforeCut.length, 'job lines')} · ${shownOf(shownCards.length, plan.cards.length, 'job cards')}`}
+            onPick={setCut}
+            textClass="text-xs"
+          />
+        </div>
+      )}
 
-      <Card title={`Job cards (${plan.cards.filter((c) => c.status === 'IN_PROGRESS').length} in progress)`}>
-        {plan.cards.length === 0 ? (
-          <p className="text-sm text-slate-600">No job card yet. Start production on reserved bars above.</p>
+      {canEdit && <StartProductionCard sec={cut.sec} onStarted={async (msg) => { setNotice(msg); await load(); onChanged?.(); }} />}
+
+      <Card title={`Job cards (${shownCards.filter((c) => c.status === 'IN_PROGRESS').length} in progress${cutOn ? ` · ${shownOf(shownCards.length, plan.cards.length, 'cards')} – section filter` : ''})`}>
+        {shownCards.length === 0 ? (
+          <p className="text-sm text-slate-600">{cutOn && plan.cards.length ? 'No job card of this section / cut length.' : 'No job card yet. Start production on reserved bars above.'}</p>
         ) : (
           <table className="min-w-full text-xs">
             <thead className="text-left text-slate-500">
@@ -159,7 +202,7 @@ export function ProductionPlanView({ orderId, role, onChanged }: { orderId: numb
               </tr>
             </thead>
             <tbody>
-              {plan.cards.map((c) => (
+              {shownCards.map((c) => (
                 <tr key={c.id} className="border-t border-slate-100">
                   <td className="px-2 py-1">
                     <a className="font-semibold text-blue-700 underline" href={`/job-card/${c.id}`} target="_blank" rel="noreferrer">
@@ -204,8 +247,9 @@ export function ProductionPlanView({ orderId, role, onChanged }: { orderId: numb
         title="Production plan (stock → member, cuts and drawing operations)"
         actions={
           <div className="flex flex-wrap gap-2">
-            <Button variant="outline" onClick={() => printJobCard(plan, plan.jobs)} disabled={!plan.jobs.length}>
-              <Printer /> Print plan
+            {/* With the section filter on, the jobs shown are printed (each job with all its bar's cuts). */}
+            <Button variant="outline" onClick={() => printJobCard(plan, shownJobs)} disabled={!shownJobs.length}>
+              <Printer /> {cutOn ? 'Print plan (this section)' : 'Print plan'}
             </Button>
             {canEdit && (
               <Button onClick={() => void generate(false)} disabled={busy}>
@@ -386,7 +430,7 @@ export function ProductionPlanView({ orderId, role, onChanged }: { orderId: numb
       <Card title="BOM items: reserved bars vs balance">
         <details>
           <summary className="cursor-pointer text-xs text-slate-600">
-            {plan.coverage.filter((c) => c.balance > 0).length} of {plan.coverage.length} BOM items not fully covered by reserved bars (show)
+            {shownCoverage.filter((c) => c.balance > 0).length} of {shownCoverage.length} BOM items not fully covered by reserved bars{cutOn ? ' (section filter)' : ''} (show)
           </summary>
           <div className="mt-2 max-h-96 overflow-auto">
             <table className="min-w-full text-xs">
@@ -394,7 +438,7 @@ export function ProductionPlanView({ orderId, role, onChanged }: { orderId: numb
                 <tr>{['Mark', 'Section', 'Length', 'Required', 'Covered', 'Balance', 'Reserved on'].map((h) => <th key={h} className="px-2 py-1">{h}</th>)}</tr>
               </thead>
               <tbody>
-                {plan.coverage.map((c) => (
+                {shownCoverage.map((c) => (
                   <tr key={`${c.markNo}|${c.lengthMm}`} className="border-t border-slate-100">
                     <td className="px-2 py-1">{c.markNo}</td>
                     <td className="px-2 py-1">{c.sectionLabel}</td>
@@ -411,8 +455,8 @@ export function ProductionPlanView({ orderId, role, onChanged }: { orderId: numb
         </details>
       </Card>
 
-      <Card title={`Not to be cut (${plan.notToBeCut.reduce((a, n) => a + n.nos, 0)} bars with no planned job)`}>
-        {plan.notToBeCut.length === 0 ? (
+      <Card title={`Not to be cut (${shownNotCut.reduce((a, n) => a + n.nos, 0)} bars with no planned job${cutOn ? ' – section filter' : ''})`}>
+        {shownNotCut.length === 0 ? (
           <p className="text-sm text-slate-600">All material of these sections is reserved.</p>
         ) : (
           <>
@@ -422,7 +466,7 @@ export function ProductionPlanView({ orderId, role, onChanged }: { orderId: numb
                 <tr>{['Source', 'Section', 'Length (mm)', 'Nos', 'Location', 'Why', ''].map((h) => <th key={h} className="px-2 py-1">{h}</th>)}</tr>
               </thead>
               <tbody>
-                {plan.notToBeCut.map((n) => (
+                {shownNotCut.map((n) => (
                   <tr key={`${n.source}|${n.lengthMm}`} className="border-t border-slate-100">
                     <td className="px-2 py-1">{n.source}</td>
                     <td className="px-2 py-1">{n.section}</td>
@@ -472,7 +516,7 @@ export function ProductionPlanView({ orderId, role, onChanged }: { orderId: numb
 }
 
 /** Start production: section → bar length (reserved bars only) → nos; shows every job of that length, then makes the job card(s). */
-function StartProductionCard({ onStarted }: { onStarted: (msg: string) => void }) {
+function StartProductionCard({ sec, onStarted }: { sec?: string | null; onStarted: (msg: string) => void }) {
   const [opts, setOpts] = useState<StartOption[] | null>(null);
   const [section, setSection] = useState('');
   const [len, setLen] = useState('');
@@ -483,6 +527,13 @@ function StartProductionCard({ onStarted }: { onStarted: (msg: string) => void }
   useEffect(() => {
     void startOptionsAction().then((r) => (r.success ? setOpts(r.data) : setError(r.error)));
   }, []);
+  // Section filter of the cutting lists (Puja 10-12-2026): its section is picked here too (a free choice after that).
+  useEffect(() => {
+    if (!opts) return;
+    const hit = sec ? opts.find((o) => cutSecKey(o.sectionLabel || o.sectionKey) === sec) : null;
+    setSection(hit ? hit.sectionKey : '');
+    setLen('');
+  }, [sec, opts]);
   const sections = [...new Map((opts ?? []).map((o) => [o.sectionKey, o.sectionLabel])).entries()];
   const lengths = (opts ?? []).filter((o) => o.sectionKey === section);
   const chosen = lengths.find((o) => String(o.barLengthMm) === len);

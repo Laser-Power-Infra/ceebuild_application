@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { cardCutRows, cardMatchesCut, cutFilterOn, cutFilterOptions, cutFilterQs, cutMatch, cutSecKey, readCutFilter, resolveCutFilter, type CutRow } from '../src/lib/factory/cutFilter';
+import { NO_CUT_FILTER, cardCutRows, cardMatchesCut, cutFilterFields, cutFilterOn, cutFilterOptions, cutFilterQs, cutMatch, cutMatchAny, cutSecKey, readCutFilter, resolveCutFilter, sectionOnly, shownOf, withCutFilter, type CutRow } from '../src/lib/factory/cutFilter';
 
 // Stage entry › Cutting – section + cut-length filter (Puja 10-12-2026).
 const rows: CutRow[] = [
@@ -92,5 +92,40 @@ describe('cutFilter – dropdown options', () => {
     assert.equal(u.searchParams.get('fsec'), 'ISA50X50X6');
     assert.equal(u.searchParams.get('flen'), '1476');
     assert.equal(u.hash, '#entry-12');
+  });
+});
+
+describe('cutFilter – every cutting list (production plan, order Production tab, Today on the floor)', () => {
+  it('a card / job / group with several cut lengths: section by key, a chosen length on any of its lines', () => {
+    const f = { sec: 'ISA50X50X6', len: 860 };
+    assert.equal(cutMatchAny(f, 'Angle 50x50x6', [1476, 860]), true);
+    assert.equal(cutMatchAny(f, 'ISA 50 × 50 × 6', [1476]), false);
+    assert.equal(cutMatchAny(f, 'ISMC 75x40', [860]), false);
+    assert.equal(cutMatchAny({ sec: 'ISA50X50X6', len: null }, 'Angle 50x50x6', []), true, 'no length chosen: the section alone');
+    assert.equal(cutMatchAny({ sec: null, len: 860 }, 'Flat 50x8', []), false, 'no line, a length chosen: not shown');
+    assert.equal(cutMatchAny(NO_CUT_FILTER, null, []), true);
+  });
+
+  it('a list without cut lengths looks at the section only', () => {
+    assert.deepEqual(sectionOnly({ sec: 'FLAT50X8', len: 420 }), { sec: 'FLAT50X8', len: null });
+    assert.equal(cutMatch(sectionOnly({ sec: 'FLAT50X8', len: 420 }), 'Flat 50x8', null), true);
+  });
+
+  it('links keep the other values and the #anchor; the filter off removes fsec / flen', () => {
+    const f = { sec: 'ISA50X50X6', len: 1476 };
+    assert.equal(withCutFilter('/factory/production-plan?tab=orders&type=cropping#machine-types', f), '/factory/production-plan?tab=orders&type=cropping&fsec=ISA50X50X6&flen=1476#machine-types');
+    assert.equal(withCutFilter('/plan?m=UP-1', { sec: 'FLAT50X8', len: null }), '/plan?m=UP-1&fsec=FLAT50X8');
+    assert.equal(withCutFilter('/orders/12?tab=production&fsec=FLAT50X8&flen=420', NO_CUT_FILTER), '/orders/12?tab=production');
+    assert.equal(withCutFilter('/factory/machine-plan', f), '/factory/machine-plan?fsec=ISA50X50X6&flen=1476');
+    // A filter picked on one screen carries over: the next screen reads the same values back.
+    const u = new URL(withCutFilter('/factory/production-plan?tab=next5', f), 'http://x');
+    assert.deepEqual(readCutFilter({ fsec: u.searchParams.get('fsec'), flen: u.searchParams.get('flen') }), f);
+  });
+
+  it('form fields for a back link, and the "N of M" count', () => {
+    assert.deepEqual(cutFilterFields(NO_CUT_FILTER), {});
+    assert.deepEqual(cutFilterFields({ sec: 'ISMC75X40', len: 2440 }), { fsec: 'ISMC75X40', flen: '2440' });
+    assert.equal(shownOf(3, 9, 'cards'), '3 of 9 cards');
+    assert.equal(shownOf(9, 9, 'cards'), '9 cards');
   });
 });

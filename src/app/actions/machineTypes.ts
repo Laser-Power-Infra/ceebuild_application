@@ -5,6 +5,7 @@ import { redirect } from 'next/navigation';
 import { UserError, write } from '@/lib/actionResult';
 import { rolesWith } from '@/lib/auth/permissions';
 import { boardFilter, boardType } from '@/lib/factory/machineTypeBoard';
+import { cutFilterFields, readCutFilter } from '@/lib/factory/cutFilter';
 
 // Orders on machines (backlog 3.3): section -> machine mapping, release selected cards. Form actions, back to the tab.
 
@@ -17,6 +18,8 @@ function back(fd: FormData, r: { success: true; data: string } | { success: fals
   if (t) q.set('type', t.toLowerCase());
   const f = boardFilter(str(fd, 'back_f', 10));
   if (f !== 'all') q.set('f', f);
+  // Section filter of the cutting lists (Puja 10-12-2026) stays on after Save / Release.
+  for (const [k, v] of Object.entries(cutFilterFields(readCutFilter({ fsec: str(fd, 'back_fsec', 80), flen: str(fd, 'back_flen', 10) })))) q.set(k, v);
   q.set(r.success ? 'ok' : 'err', r.success ? r.data : r.error);
   revalidatePath(PAGE);
   redirect(`${PAGE}?${q.toString()}#machine-types`);
