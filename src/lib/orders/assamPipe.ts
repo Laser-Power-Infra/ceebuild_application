@@ -9,8 +9,12 @@
  *
  * Here: which text names the refs / a 300 NB pipe, Nos from Tally units, the balance arithmetic, the booking target
  * (existing order / new order on the offer docket / to confirm) and which store rows give the 38 pipes.
+ * Puja 10-12-2026 ("assam 38"): balance= in the job box = her confirmed balance (replaces a Tally figure that differs,
+ * never above the free pipes); the delivery state comes from the docket (delivery state / site / lines), else state=.
  * No DB, no I/O – tests/assamPipe.test.ts.
  */
+import { stateOfPin } from '../freight/lanes';
+import { INDIAN_STATES, canonicalState, deriveState } from './clientRef';
 import { poNoKey } from './poNumber';
 
 export const PIPE_REFS = ['BA26Y-00001', 'BD26Y-00001'] as const;
@@ -20,7 +24,8 @@ export const PIPE_SECTION_KEY = 'PIPE300NB';
 /** Docket made by mistake on 08-12-2026 (Puja: "the docket already exists") – never picked by the search. */
 export const DUPLICATE_DOCKET = 'CEE-000547';
 /** PO no. of a new order until the client's fresh PO comes (same convention as "PO AWAITED – ADV-33SETS"). */
-export const NEW_PO_NO = 'PO AWAITED – ADV-300NB-38';
+export const newPoNo = (nos: number = PIPE_BALANCE_NOS) => `PO AWAITED – ADV-300NB-${nos}`;
+export const NEW_PO_NO = newPoNo();
 /** Mark the allocation is booked under when the order has no BOM line for the pipe (the offer's item name). */
 export const PIPE_MARK = 'GI PIPE';
 export const BRIEF_SOURCE =
@@ -90,9 +95,12 @@ export interface BalanceMethod {
 }
 export interface BalanceResult {
   methods: BalanceMethod[];
-  /** MATCH = every method that can be worked out gives the expected Nos; DIFFERS = one gives another figure. */
-  verdict: 'MATCH' | 'DIFFERS' | 'NOT_COMPUTABLE';
-  /** Nos to book: the expected figure on MATCH / NOT_COMPUTABLE (Puja's figure), null on DIFFERS. */
+  /**
+   * MATCH = every method that can be worked out gives the expected Nos; DIFFERS = one gives another figure;
+   * CONFIRMED = Puja typed the balance (balance= in the job box) – booked as she says, the worked-out figures still shown.
+   */
+  verdict: 'MATCH' | 'DIFFERS' | 'NOT_COMPUTABLE' | 'CONFIRMED';
+  /** Nos to book: the expected figure on MATCH / NOT_COMPUTABLE (Puja's figure), Puja's typed figure on CONFIRMED, null on DIFFERS. */
   nos: number | null;
   basis: string;
   /** Refs without any pipe figure in any source (left out of the sums). */
@@ -110,9 +118,10 @@ function firstSource(facts: QtyFact[], ref: string): { nos: number; source: stri
 /**
  * Balance of the pipes against the refs, two ways: (A) PO qty − supplied (Tally invoices), (B) Tally sales-order pending.
  * A ref with no pipe figure anywhere is left out (listed); a ref with a supplied / pending figure but no PO qty makes
- * method A not workable. Expected = Puja's 38.
+ * method A not workable. Expected = Puja's 38. `confirmed` = Puja's balance typed in the job box (balance=): it decides
+ * (verdict CONFIRMED, "Puja confirmed 38 nos (Tally worked-out 40)"), the methods are still worked out and shown.
  */
-export function balanceCheck(input: { ordered: QtyFact[]; supplied: QtyFact[]; pending: QtyFact[]; refs?: readonly string[]; expected?: number }): BalanceResult {
+export function balanceCheck(input: { ordered: QtyFact[]; supplied: QtyFact[]; pending: QtyFact[]; refs?: readonly string[]; expected?: number; confirmed?: number | null }): BalanceResult {
   const refs = input.refs ?? PIPE_REFS;
   const expected = input.expected ?? PIPE_BALANCE_NOS;
   const all = [...input.ordered, ...input.supplied, ...input.pending];
@@ -143,6 +152,12 @@ export function balanceCheck(input: { ordered: QtyFact[]; supplied: QtyFact[]; p
       });
   }
   const worked = methods.filter((m) => m.balance != null);
+  if (input.confirmed != null) {
+    const n = input.confirmed;
+    const tally = worked.length ? worked.map((m) => (worked.length > 1 ? `${m.balance} (${m.method})` : String(m.balance))).join(' / ') : 'not workable';
+    const diff = worked.filter((m) => m.balance !== n).map((m) => `${m.balance} − ${n} = ${r3(Number(m.balance) - n)} nos${worked.length > 1 ? ` (${m.method})` : ''}`);
+    return { methods, verdict: 'CONFIRMED', nos: n, basis: `Puja confirmed ${n} nos (Tally worked-out ${tally})${diff.length ? `; difference ${diff.join(' / ')}` : ''}`, noPipeRefs };
+  }
   if (worked.some((m) => m.balance !== expected))
     return { methods, verdict: 'DIFFERS', nos: null, basis: `Worked-out balance ${worked.map((m) => `${m.balance} (${m.method})`).join(' / ')} ≠ ${expected} nos of Puja's inspection call`, noPipeRefs };
   if (worked.length) return { methods, verdict: 'MATCH', nos: expected, basis: `${expected} nos = ${worked.map((m) => m.method).join(' and ')}`, noPipeRefs };
@@ -253,10 +268,10 @@ export function pickDocket(dockets: DocketCand[], named?: string | null): { dock
  * One clear target or "to confirm" (nothing written). Live candidate orders with pipes open (or open unknown): one =
  * that order (enough open; open unknown only for a PO AWAITED order), several = confirm. None: a live near-match order
  * with pipes open = confirm (the 38 may be on it); else a NEW order needs the offer docket, the party, the state and a
- * balance that does not differ from 38.
+ * balance that does not differ from 38 (or Puja's confirmed balance). Need = the balance's Nos (Puja's figure).
  */
-export function decideTarget(a: { orders: OrderCand[]; dockets: DocketCand[]; namedDocket?: string | null; balance: BalanceResult; party: string | null; state: string | null; need?: number }): Target {
-  const need = a.need ?? PIPE_BALANCE_NOS;
+export function decideTarget(a: { orders: OrderCand[]; dockets: DocketCand[]; namedDocket?: string | null; balance: BalanceResult; party: string | null; state: string | null; stateWhy?: string | null; need?: number }): Target {
+  const need = a.need ?? a.balance.nos ?? PIPE_BALANCE_NOS;
   const open = (o: OrderCand) => o.live && (o.openNos == null || o.openNos > 0);
   const cands = a.orders.filter((o) => o.role === 'CANDIDATE' && open(o));
   if (cands.length > 1) return { kind: 'CONFIRM', reasons: [`${cands.length} live orders could take the balance: ${cands.map((o) => `${o.po} (${o.openNos ?? 'open qty unknown'})`).join(', ')} – say which`] };
@@ -269,14 +284,129 @@ export function decideTarget(a: { orders: OrderCand[]; dockets: DocketCand[]; na
   }
   const reasons: string[] = [];
   const near = a.orders.filter((o) => o.role === 'NEAR' && open(o));
-  if (near.length) reasons.push(`live Laser · Assam order(s) with a 300 NB pipe line: ${near.map((o) => `${o.po} (${o.openNos ?? 'open qty unknown'})`).join(', ')} – is the 38 nos on it?`);
+  if (near.length) reasons.push(`live Laser · Assam order(s) with a 300 NB pipe line: ${near.map((o) => `${o.po} (${o.openNos ?? 'open qty unknown'})`).join(', ')} – is the ${need} nos on it?`);
   if (a.balance.verdict === 'DIFFERS') reasons.push(a.balance.basis);
   const d = pickDocket(a.dockets, a.namedDocket);
   if (!d.docket) reasons.push(d.why);
   if (!a.party) reasons.push('party not found on the docket');
-  if (!a.state) reasons.push('state not found (docket delivery state / the PO refs) – state is mandatory on every PO');
+  if (!a.state) reasons.push(a.stateWhy || 'state not found (docket delivery state / site / lines) – give state=<State> in the box; state is mandatory on every PO');
   if (reasons.length || !d.docket) return { kind: 'CONFIRM', reasons };
-  return { kind: 'NEW', docketId: d.docket.id, docketNo: d.docket.docketNo, why: `new order ${NEW_PO_NO} on ${d.docket.docketNo} (${d.why}); no live order holds the balance` };
+  return { kind: 'NEW', docketId: d.docket.id, docketNo: d.docket.docketNo, why: `new order ${newPoNo(need)} on ${d.docket.docketNo} (${d.why}); no live order holds the balance` };
+}
+
+/**
+ * Never book more than the free pipes (Puja 10-12-2026): with a balance Puja confirmed (balance=), a target whose pipes
+ * are not all in store (free + already reserved to it) turns into "to confirm" – no order booked, no request.
+ */
+export function capToFreeStock(target: Target, balance: BalanceResult, pick: Pick<StockPick, 'verdict' | 'free' | 'alreadyTarget' | 'reserved'>): Target {
+  if (target.kind === 'CONFIRM' || balance.verdict !== 'CONFIRMED') return target;
+  if (pick.verdict === 'CLEAR' || pick.verdict === 'ALREADY') return target;
+  return {
+    kind: 'CONFIRM',
+    reasons: [
+      `Puja confirmed ${balance.nos} nos but only ${pick.free} free pipe(s) 300 NB × ${PIPE_LENGTH_MM} mm in store${pick.alreadyTarget ? ` (+ ${pick.alreadyTarget} already reserved to the order)` : ''}${pick.reserved ? `, ${pick.reserved} reserved elsewhere` : ''} – never booked above the free pipes; nothing written`,
+    ],
+  };
+}
+
+// ------------------------------------------------------------------ job box inputs
+
+/** balance=<nos> (Puja's confirmed balance): a whole number > 0 ("38", "38 nos"); blank = null; anything else = error text. */
+export function parseBalanceInput(v: unknown): { nos: number | null; error: string | null } {
+  if (v == null || String(v).trim() === '') return { nos: null, error: null };
+  const n = Number(String(v).trim().replace(/\s*nos?\.?$/i, ''));
+  return Number.isInteger(n) && n > 0 ? { nos: n, error: null } : { nos: null, error: `balance=${String(v).trim()} – write the pipes as a whole number, e.g. balance=38` };
+}
+
+/** state=<State> typed in the box: an Indian state name ("assam" -> "Assam"); blank = null; anything else = error text. */
+export function parseStateInput(v: unknown): { state: string | null; error: string | null } {
+  if (v == null || String(v).trim() === '') return { state: null, error: null };
+  const st = canonicalState(String(v));
+  return st ? { state: st, error: null } : { state: null, error: `state=${String(v).trim()} is not a state name – write e.g. state=Assam` };
+}
+
+// ------------------------------------------------------------------ delivery state
+
+export interface StateFind {
+  state: string | null;
+  /** Where it came from ("docket CEE-000368 delivery state", "state= typed in the box", …); '–' when none. */
+  source: string;
+  /** What was seen but not used (billing state, two states named, …). */
+  notes: string[];
+  /** Reason for "To confirm" when the state is null. */
+  why: string | null;
+}
+
+const asState = (s: string | null | undefined) => (s ? (canonicalState(s) ?? s) : null);
+/** States written in full in a text (never towns / utilities: an item line naming "APDCL spec" is not a site). */
+const statesNamed = (text: string) => {
+  const s = ` ${text.toUpperCase().replace(/[^A-Z0-9&]+/g, ' ')} `;
+  return INDIAN_STATES.filter((st) => s.includes(` ${st.toUpperCase()} `)) as string[];
+};
+const pinState = (text: string) => {
+  const m = text.match(/(?<!\d)(\d{3})\s?(\d{3})(?!\d)/);
+  return m ? asState(stateOfPin(`${m[1]}${m[2]}`)) : null;
+};
+
+/**
+ * Delivery state of the booking (Puja 10-12-2026; state mandatory on every PO, never the party's state, never guessed):
+ * the docket's delivery state > its delivery location / site (a state named, else a PIN, else a town) > a state named in
+ * full in its item lines > state= typed in the box > the one state of the ref orders. The docket's billing
+ * (party) state is never used (listed). A typed state= that differs from the docket's = to confirm (state null); two
+ * states in the site / lines = not used.
+ */
+export function deliveryStateOf(a: {
+  docketNo?: string | null;
+  deliveryState?: string | null;
+  deliveryLocation?: string | null;
+  billingState?: string | null;
+  lines?: (string | null | undefined)[];
+  typed?: string | null;
+  refStates?: { po: string; state: string | null }[];
+}): StateFind {
+  const notes: string[] = [];
+  const dn = a.docketNo ? `docket ${a.docketNo}` : 'docket';
+  let found: { state: string; source: string } | null = null;
+  const ds = String(a.deliveryState ?? '').trim();
+  const dsState = ds ? (canonicalState(ds) ?? deriveState(ds)) : null;
+  if (dsState) found = { state: dsState, source: `${dn} delivery state` };
+  else if (ds) notes.push(`${dn} delivery state "${ds}" is not a state name – not used`);
+  const loc = String(a.deliveryLocation ?? '').trim();
+  if (!found && loc) {
+    const named = statesNamed(loc);
+    if (named.length > 1) notes.push(`${dn} delivery location "${loc}" names ${named.join(' and ')} – not used`);
+    const st = named.length === 1 ? named[0] : named.length > 1 ? null : (pinState(loc) ?? deriveState(loc));
+    if (st) found = { state: st, source: `${dn} delivery location / site "${loc}"` };
+  }
+  if (!found && a.lines?.length) {
+    const st = [...new Set(a.lines.flatMap((l) => statesNamed(String(l ?? ''))))];
+    if (st.length === 1) found = { state: st[0], source: `${dn} item line(s)` };
+    else if (st.length > 1) notes.push(`${dn} item lines name ${st.join(' and ')} – not used`);
+  }
+  const bill = asState(String(a.billingState ?? '').trim() || null);
+  if (bill && (!found || found.state !== bill)) notes.push(`${dn} billing (party) state ${bill} – never taken as the delivery state`);
+  const typed = asState(a.typed);
+  if (found) {
+    if (typed && typed !== found.state) {
+      const why = `state=${typed} typed in the box differs from ${found.source} (${found.state}) – correct the docket's delivery state or the box`;
+      return { state: null, source: '–', notes: [...notes, why], why };
+    }
+    return { state: found.state, source: found.source, notes, why: null };
+  }
+  const refs = [...new Set((a.refStates ?? []).map((r) => asState(r.state)).filter((x): x is string => !!x))];
+  const refPos = (st: string) => (a.refStates ?? []).filter((r) => asState(r.state) === st).map((r) => r.po).join(' / ');
+  if (typed) {
+    for (const st of refs.filter((x) => x !== typed)) notes.push(`order ${refPos(st)} has state ${st} – state= ${typed} used`);
+    return { state: typed, source: 'state= typed in the box', notes, why: null };
+  }
+  if (refs.length === 1) return { state: refs[0], source: `order ${refPos(refs[0])}`, notes, why: null };
+  if (refs.length > 1) notes.push(`ref orders name ${refs.join(' and ')} – not used`);
+  return {
+    state: null,
+    source: '–',
+    notes,
+    why: `state not found (${a.docketNo ? `${dn}: delivery state / site / lines` : 'no offer docket picked'}${notes.length ? `; ${notes.join('; ')}` : ''}) – give state=<State> in the box; state is mandatory on every PO`,
+  };
 }
 
 /** Rate on the offer line ("1,23,456.50" -> 123456.5); blank / zero / text = null (Puja 09-12-2026: leave blank). */
