@@ -2,8 +2,9 @@ import { currentRole } from '@/lib/useCanEdit';
 import { can } from '@/lib/auth/permissions';
 import { itcStatus, ordersWithReceipts, tcRegister } from '@/modules/stores/server/inward';
 import { getStoresSettings, ymd } from '@/modules/stores/server/common';
-import { readTcAiForm, reviewTcForm, saveHeatForm, uploadTcForm } from '@/app/actions/stores';
+import { readTcAiForm, reviewTcForm, saveHeatForm } from '@/app/actions/stores';
 import { Back, btn, btnGrey, Card, field, Msg, Page, Table, td } from '@/modules/stores/ui/kit';
+import { TcUploadBox } from '@/modules/stores/ui/TcUploadBox';
 
 export const metadata = { title: 'Mill TCs · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -112,25 +113,11 @@ export default async function Page_({ searchParams }: { searchParams: Promise<{ 
               )}
             </div>
           ))}
+          {/* Puja 10-12-2026 ("TC not added"): one TC box – photo / PDF up to 20 MB saved when picked, error shown here. */}
           {edit && (
-            <form action={uploadTcForm} className="flex flex-wrap items-end gap-2 border-t pt-2">
-              <Back to={back} />
-              <input type="hidden" name="receiptId" value={r.id} />
-              <input type="file" name="file" accept=".pdf,.png,.jpg,.jpeg" className="text-sm" />
-              <input name="tcNo" placeholder="TC no." className={`${field} w-28`} />
-              <input name="tcDate" type="date" className={field} />
-              <input name="mill" placeholder="Mill / make" className={`${field} w-32`} />
-              <input name="grade" placeholder="Grade (E250)" className={`${field} w-24`} />
-              <input name="poRef" placeholder="PO ref on TC" className={`${field} w-28`} />
-              <input name="invoiceNo" placeholder="Invoice no." className={`${field} w-28`} />
-              <input name="consignee" placeholder="Consignee" className={`${field} w-28`} />
-              <input name="heats" placeholder="Heat nos (comma separated)" className={`${field} w-56`} />
-              <select name="supersedesId" className={field} defaultValue="">
-                <option value="">New TC</option>
-                {r.tcs.filter((t) => t.active).map((t) => <option key={t.id} value={t.id}>Corrected TC of v{t.version} {t.tcNo ?? ''}</option>)}
-              </select>
-              <button className={btn}>Add TC</button>
-            </form>
+            <div className="border-t pt-2">
+              <TcUploadBox receiptId={r.id} receiptNo={r.receiptNo} supersedes={r.tcs.filter((t) => t.active).map((t) => ({ id: t.id, label: `v${t.version} ${t.tcNo ?? ''}`.trim() }))} />
+            </div>
           )}
         </Card>
       ))}

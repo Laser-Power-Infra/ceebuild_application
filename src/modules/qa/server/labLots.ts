@@ -294,7 +294,11 @@ export const TC_READ_MAX_FAILS = 3;
  * same file is never read twice), `limit` per run; results wait for Admin confirmation on Mill TCs. A file that failed
  * TC_READ_MAX_FAILS times is skipped (logged in edit_logs); AI reading off in Stores settings = nothing is read.
  */
-export async function readPendingTcs(user: AuthUser, limit = 40): Promise<{ read: number; failed: string[]; left: number; added: number; skipped: number }> {
+export async function readPendingTcs(user: AuthUser, limit = 40): Promise<{ read: number; failed: string[]; left: number; added: number; skipped: number; linked: number; closed: number }> {
+  // (0) Puja 10-12-2026 ("TC not added"): TC files uploaded on Mill TCs / purchase entry go on their receipt and close
+  // its "TC not received" flag (uploads before the fix made only the TC record).
+  const { linkStoredTcs } = await import('@/modules/stores/server/inward');
+  const { linked, closed } = await linkStoredTcs(user).catch((e) => (console.error('[tc-read] link stored TCs', (e as Error)?.message), { linked: 0, closed: 0 }));
   // (1) receipt-level mill TCs without a TC record
   const loose = await prisma.$queryRaw<{ id: number; key: string; name: string | null; make: string | null }[]>(Prisma.sql`
     SELECT r.id, r.mill_tc_key AS key, r.mill_tc_name AS name, r.mill_tc_make AS make FROM rm_receipts r
@@ -325,7 +329,7 @@ export async function readPendingTcs(user: AuthUser, limit = 40): Promise<{ read
       await prisma.editLog.create({ data: { tableName: 'rm_tc_docs', recordId: d.id, fieldName: 'ai_read_failed', oldValue: null, newValue: msg.slice(0, 500), ...auditUser(user) } });
     }
   }
-  return { read, failed, left: Math.max(0, docs.length - limit), added, skipped: all.length - docs.length };
+  return { read, failed, left: Math.max(0, docs.length - limit), added, skipped: all.length - docs.length, linked, closed };
 }
 
 /** Admin: set whether the order's QAP accepts the mill TC (No = in-house / NABL tests required). */

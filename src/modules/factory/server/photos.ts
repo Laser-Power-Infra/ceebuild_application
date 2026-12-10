@@ -1,4 +1,5 @@
 import 'server-only';
+import { randomBytes } from 'crypto';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
@@ -8,7 +9,7 @@ import { GEMINI_MAX_INLINE_BYTES, geminiConfigured, geminiVia, N8N_MAX_INLINE_BY
 import { sha256 } from '@/lib/accounts/aiCache';
 import { accountsAiJson } from '@/lib/accounts/ai';
 import { mergePrefill, normaliseRead, PHOTO_READ_PROMPT, PHOTO_READ_SCHEMA, prefillFields, readSummary, type PhotoKind, type PhotoRead, type PhotoReadRaw } from '@/lib/factory/photoRead';
-import { AI_READ_TIMEOUT_MS, aiReadPlan, checkUpload, readFailNote, SAVED_NOT_READ, withTimeLimit } from '@/lib/factory/uploadFile';
+import { AI_READ_TIMEOUT_MS, aiReadPlan, checkUpload, readFailNote, SAVED_NOT_READ, UPLOAD_MAX_BYTES, withTimeLimit } from '@/lib/factory/uploadFile';
 
 /**
  * "Add photos" (Puja 06-12-2026) on RM inward and galvanising OUT / IN challans: each photo goes to S3, is read once
@@ -28,6 +29,28 @@ export async function uploadBuffer(f: File): Promise<{ buf: Buffer; hash: string
   if (!c.ok) throw new UserError(c.error);
   const buf = Buffer.from(await f.arrayBuffer());
   return { buf, hash: sha256(buf), mime: c.mime };
+}
+
+/**
+ * Upload routes that stage one file and return its key (RM receipt files: mill TC, invoice, material photos; QA
+ * records – Puja 10-12-2026 "TC not added"): the same rules as the factory boxes – PDF or photo up to 20 MB (type by
+ * extension, else by the browser), a plain sentence on every failure (store down included) for the box to show.
+ */
+export async function storeStagedUpload(form: FormData | null, prefix: string): Promise<{ status: number; body: { key?: string; name?: string; error?: string } }> {
+  if (!s3Configured) return { status: 503, body: { error: 'File storage is not set up on this server – the file cannot be kept.' } };
+  const file = form?.get('file');
+  if (!file || typeof file === 'string') return { status: 400, body: { error: 'No file was received – choose it again.' } };
+  const c = checkUpload(file);
+  if (!c.ok) return { status: file.size > UPLOAD_MAX_BYTES ? 413 : 415, body: { error: c.error } };
+  const name = (file.name || 'file').slice(0, 200);
+  const key = `${prefix}/${randomBytes(8).toString('hex')}_${Date.now().toString(36)}_${cleanFileName(name)}`;
+  try {
+    await putObject(key, Buffer.from(await file.arrayBuffer()), c.mime);
+  } catch (e) {
+    console.error('[upload] store failed', key, (e as Error)?.message);
+    return { status: 502, body: { error: `${name}: the file could not be stored (file store not reachable) – try again in a minute.` } };
+  }
+  return { status: 200, body: { key, name } };
 }
 
 /**

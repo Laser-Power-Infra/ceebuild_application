@@ -8,7 +8,8 @@ import { rolesWith } from '@/lib/auth/permissions';
 import type { Role } from '@/lib/auth/session';
 import type { AuthUser } from '@/lib/auth/server';
 import { flushOutbox, updateStoresSettings } from '@/modules/stores/server/common';
-import { decideLotReview, queueReceiptNote, readTcWithAi, reviewTc, saveChecklist, saveHeat, saveInward, savePurchaseEntry, uploadTc } from '@/modules/stores/server/inward';
+import { addTcToReceipt, decideLotReview, queueReceiptNote, readTcCapped, reviewTc, saveChecklist, saveHeat, saveInward, savePurchaseEntry } from '@/modules/stores/server/inward';
+import { isRmReceiptFileKey, TC_UPLOAD_CAP } from '@/lib/stores/tc';
 import { addChallanItems, saveChallanExt, saveSample } from '@/modules/stores/server/galv';
 import { addScrapSale, deleteScrapEntry, generateScrapFromCuts } from '@/modules/stores/server/scrap';
 import { addComplaint, decideMinStock, deleteMove, issueItem, proposeMinStock, receiveItem, saveStoreItem, updateComplaint } from '@/modules/stores/server/storesMaster';
@@ -89,9 +90,13 @@ export async function saveInwardForm(fd: FormData) {
     return `Saved ${done.length} receipt(s). ${done.map((d) => d.warning).filter(Boolean).join(' ')}${kanta}`.trim();
   });
 }
-/** Factory purchase entry (FAC-PUR): vendorId, sectionKey, rows len_n / pcs_n, tc file or tcNot. */
+/**
+ * Factory purchase entry (FAC-PUR): vendorId, sectionKey, rows len_n / pcs_n, TC or tcNot. Puja 10-12-2026: the TC and the
+ * invoice are uploaded on their own when picked (one file per request, /api/rm-receipts/upload) and come here as
+ * tcKey / tcName, invoiceKey / invoiceName; a file posted with the form (old page) is still taken.
+ */
 export async function savePurchaseEntryForm(fd: FormData) {
-  await run(fd, rolesWith('receipt.edit'), async (u, i, f) => {
+  await run(fd, rolesWith(TC_UPLOAD_CAP), async (u, i, f) => {
     const n = (v: unknown) => Number(String(v ?? '').replace(/,/g, '')) || 0;
     const rows = Object.keys(i)
       .filter((k) => k.startsWith('pcs_'))
@@ -99,7 +104,8 @@ export async function savePurchaseEntryForm(fd: FormData) {
       .filter((r) => r.lengthMm || r.pcs);
     const tc = f.get('tc');
     const inv = f.get('invoice');
-    const r = await savePurchaseEntry({ vendorId: id(i.vendorId), sectionKey: String(i.sectionKey ?? ''), date: String(i.recvDate ?? '') || null, rows, tcNotReceived: i.tcNot === 'on', tcFile: tc instanceof File && tc.size > 0 ? tc : null, invoiceFile: inv instanceof File && inv.size > 0 ? inv : null }, u);
+    const staged = (k: string) => (isRmReceiptFileKey(i[`${k}Key`]) ? { key: String(i[`${k}Key`]), name: String(i[`${k}Name`] ?? '') } : null);
+    const r = await savePurchaseEntry({ vendorId: id(i.vendorId), sectionKey: String(i.sectionKey ?? ''), date: String(i.recvDate ?? '') || null, rows, tcNotReceived: i.tcNot === 'on', tcFile: tc instanceof File && tc.size > 0 ? tc : null, tcStored: staged('tc'), invoiceFile: inv instanceof File && inv.size > 0 ? inv : null, invoiceStored: staged('invoice') }, u);
     // Rule 218 (Puja 10-12-2026): kanta slips attached next to the TC / bill photos go with the receipt(s).
     const { linkMovement, movementNetKg } = await import('@/modules/factory/server/kantaSlips');
     const linked = await linkMovement(i.moveKey, 'RM_RECEIPT', r.receiptIds, u).catch(() => 0);
@@ -406,12 +412,27 @@ export async function saveChecklistForm(fd: FormData) {
     return 'Incoming checklist saved.';
   });
 }
+/** Plain-form TC upload (kept for pages opened before 10-12-2026; the TC box uses uploadTcAction). */
 export async function uploadTcForm(fd: FormData) {
-  await run(fd, rolesWith('receipt.edit'), async (u, i, f) => {
+  await run(fd, rolesWith(TC_UPLOAD_CAP), async (u, i, f) => {
     const file = f.get('file');
-    await uploadTc(id(i.receiptId), file instanceof File ? file : null, i, u);
-    return 'TC saved.';
+    return (await addTcToReceipt(id(i.receiptId), file instanceof File ? file : null, i, u)).message;
   });
+}
+/**
+ * TC box (Mill TCs, RM inward "TC pending" – Puja 10-12-2026 "when the factory person adds the TC, it is not added"):
+ * one file (PDF / photo, 20 MB) + the typed TC fields. The Factory login (Production) holds receipt.edit; the gate is
+ * passed explicitly (write() without roles = Admin / User / Execution only). The file is stored, becomes the receipt's
+ * mill TC and closes "TC not received"; the AI read waits at most 20 s and never stops the save.
+ */
+export async function uploadTcAction(fd: FormData) {
+  return write(
+    async (u) => {
+      const file = fd.get('file');
+      return addTcToReceipt(id(fd.get('receiptId')), file instanceof File && file.size > 0 ? file : null, inputOf(fd), u);
+    },
+    { roles: rolesWith(TC_UPLOAD_CAP), fallback: 'Could not save the TC – try again; the TC no. and heat nos can also be typed without a file' },
+  );
 }
 export async function saveHeatForm(fd: FormData) {
   await run(fd, rolesWith('receipt.edit'), async (u, i) => {
@@ -427,8 +448,10 @@ export async function reviewTcForm(fd: FormData) {
   });
 }
 export async function readTcAiForm(fd: FormData) {
-  await run(fd, rolesWith('receipt.edit'), async (u, i) => {
-    const r = await readTcWithAi(id(i.tcId), u);
+  await run(fd, rolesWith(TC_UPLOAD_CAP), async (u, i) => {
+    // Puja 10-12-2026: at most 20 s – no answer = type the heat nos (the hourly TC reading tries the file again).
+    const r = await readTcCapped(id(i.tcId), u);
+    if (!r.heats) return r.note ?? 'No heat no. found on the TC – type the heat nos.';
     return `${r.heats} heat(s) read${r.cached ? " (from cache – file not sent again)" : ""}${r.lotsFilled ? `; heat no. filled on ${r.lotsFilled} inward lot(s)` : ""}.`;
   });
 }

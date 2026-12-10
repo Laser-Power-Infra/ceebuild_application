@@ -14,6 +14,8 @@ import { recentReceipts, tcPendingReceipts, vendorsWithOpenPo } from '@/modules/
 import { tallyIncoming } from '@/modules/stores/server/tallyIncoming';
 import { getNotifySettings } from '@/modules/vendor/server/master';
 import { savePurchaseEntryForm } from '@/app/actions/stores';
+import { StagedFileField } from '@/modules/factory/ui/StagedFileField';
+import { TcUploadBox } from '@/modules/stores/ui/TcUploadBox';
 import { orderIndentStatus } from '@/modules/drawingmap/server/validation';
 import { cutWaiting, entryLines, orderStageProgress, sectionShare, stageCards, unmappedCount, stageSummary } from '@/modules/production/server/dailyPlan';
 import { addFactoryPersonForm, addFoundStockForm, importFoundStockForm, physicalCountForm, saveStageEntryForm, setDutiesForm, stockCountForm, stockOutForm } from '@/app/actions/stores';
@@ -1060,9 +1062,11 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
               />
               <div className="flex flex-wrap items-center gap-3">
                 <label className="text-sm">{tr(lang, 'Material received on', 'माल आने की तारीख')} <input type="date" name="recvDate" defaultValue={new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10)} max={new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10)} className={field} required /></label>
-                <label className="text-sm">{tr(lang, '4. TC (photo / PDF)', '4. TC (फोटो / PDF)')} <input type="file" name="tc" accept="image/*,application/pdf" /></label>
+                {/* Puja 10-12-2026 ("TC not added"): TC and invoice upload on their own when picked (camera or phone files,
+                    PDF / photo up to 20 MB, error shown here); Save sends only their keys. */}
+                <StagedFileField name="tc" label={tr(lang, '4. TC (photo / PDF)', '4. TC (फोटो / PDF)')} />
                 <label className="text-sm"><input type="checkbox" name="tcNot" /> {tr(lang, 'TC not received', 'TC नहीं आया')}</label>
-                <label className="text-sm">{tr(lang, '5. Invoice / e-way bill (photo / PDF)', '5. बिल / ई-वे बिल (फोटो / PDF)')} <input type="file" name="invoice" accept="image/*,application/pdf" /></label>
+                <StagedFileField name="invoice" label={tr(lang, '5. Invoice / e-way bill (photo / PDF)', '5. बिल / ई-वे बिल (फोटो / PDF)')} />
               </div>
               {/* Rule 218 (Puja 10-12-2026): kanta slips of the vehicle with / without load next to the photos – kept with the GRN(s). */}
               <KantaSlipsFormField stage="RM_INWARD" formId="purchase-entry-form" title={tr(lang, '6. Kanta slips (empty / loaded vehicle)', '6. कांटा पर्ची (खाली / भरी गाड़ी)')} />
@@ -1131,8 +1135,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
       {tab === 'tc' && (
         <Card title={tr(lang, 'TC pending – NABL test to be arranged', 'TC बाकी – NABL टेस्ट')} icon="tc" right={<Link className="lnk small" href="/quality/tc">{tr(lang, 'Upload TC', 'TC अपलोड')} →</Link>}>
           <Tbl
-            head={[tr(lang, 'Receipt', 'रसीद'), tr(lang, 'Date', 'तारीख'), tr(lang, 'Party', 'पार्टी'), tr(lang, 'Section × length × pcs', 'सेक्शन × लंबाई × पीस')]}
-            rows={tcPending.map((r) => [r.receiptNo, r.date ?? '–', r.supplier ?? '–', r.lots])}
+            head={[tr(lang, 'Receipt', 'रसीद'), tr(lang, 'Date', 'तारीख'), tr(lang, 'Party', 'पार्टी'), tr(lang, 'Section × length × pcs', 'सेक्शन × लंबाई × पीस'), ...(edit ? [tr(lang, 'Attach TC', 'TC लगाएँ')] : [])]}
+            // Puja 10-12-2026 ("TC not added"): attach the TC right here – photo / PDF saved when picked; closes "TC not received".
+            rows={tcPending.map((r) => [r.receiptNo, r.date ?? '–', r.supplier ?? '–', r.lots, ...(edit ? [<TcUploadBox key="tc" receiptId={r.id} receiptNo={r.receiptNo} compact />] : [])])}
             empty={tr(lang, 'No TC pending.', 'कोई TC बाकी नहीं।')}
           />
           <p className="small muted" style={{ margin: '8px 0 0' }}>{tr(lang, 'Material may go to production; the flag must be closed before the inspection offer.', 'माल उत्पादन में जा सकता है; इंस्पेक्शन से पहले TC/NABL ज़रूरी।')}</p>

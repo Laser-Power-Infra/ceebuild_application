@@ -17,19 +17,14 @@ import { can } from '@/lib/auth/permissions';
 import { LOT_TYPE_LABEL, instrumentUsable, type QaLotType } from '@/lib/qa/forms';
 import { RULE_SUFFIX, SAMPLING_BASIS_LABEL, isRuleOnly, limitLabel, lotTypesFor, optionsOf, type QapParamDef, type SamplingBasis } from '@/lib/qa/qapParams';
 import type { OrderParamsView } from '@/modules/qap/server/params';
+import { postUpload } from '@/lib/factory/uploadFile';
 
 export type Line = OrderParamsView['lines'][number];
 export type Instrument = { instrumentNo: string; name: string; dueDate: string | null; active: boolean };
 const today = () => new Date().toISOString().slice(0, 10);
 
-async function upload(file: File): Promise<{ key: string; name: string }> {
-  const fd = new FormData();
-  fd.append('file', file);
-  const res = await fetch('/api/qa/upload', { method: 'POST', body: fd });
-  const j = (await res.json().catch(() => ({}))) as { key?: string; name?: string; error?: string };
-  if (!res.ok || !j.key) throw new Error(j.error ?? 'Upload failed');
-  return { key: j.key, name: j.name ?? file.name };
-}
+/** Puja 10-12-2026: one checked file per request (PDF / photo, 20 MB), the plain reason on failure. */
+const upload = (file: File) => postUpload('/api/qa/upload', file);
 
 /**
  * QAP parameters (Puja 01-12-2026): every QAP line of the order's parameter set with its sampling

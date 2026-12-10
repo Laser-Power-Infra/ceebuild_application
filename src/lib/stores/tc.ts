@@ -114,3 +114,23 @@ export function parseHeatNos(text: string | null | undefined): string[] {
   }
   return [...out];
 }
+
+/**
+ * Who may upload / attach a mill TC (Puja 10-12-2026 "when the factory person adds the TC, it is not added"): the RM
+ * receipt right – Factory (Production) included. Used by the TC actions and the receipt upload route.
+ */
+export const TC_UPLOAD_CAP = 'receipt.edit' as const;
+/** Staged receipt files (TC, invoice, material photos) live under this prefix; a key from anywhere else is refused. */
+export const RM_RECEIPT_FILE_PREFIX = 'rm-receipts/';
+export const isRmReceiptFileKey = (k: unknown): k is string => typeof k === 'string' && k.startsWith(RM_RECEIPT_FILE_PREFIX) && !k.includes('..') && k.length <= 400;
+
+/**
+ * Puja 10-12-2026: a stored mill TC on a receipt closes its "TC not received" flag (rm_receipt_nabl TO_BE_ARRANGED, set
+ * by the purchase entry). Before, the TC record was made but the flag, the receipt's mill TC (rm_receipts.mill_tc_key)
+ * and the QA "TO BE ARRANGED" item stayed open, so the TC looked "not added". An open-market receipt needs the NABL
+ * report – a mill TC does not close it. null = nothing to change.
+ */
+export function nablAfterTc(nabl: { openMarket: boolean; nablStatus: string } | null | undefined, tcRef: string | null | undefined): { nablStatus: 'ATTACHED'; nablRef: string } | null {
+  if (!nabl || nabl.openMarket || nabl.nablStatus !== 'TO_BE_ARRANGED') return null;
+  return { nablStatus: 'ATTACHED', nablRef: `Mill TC ${String(tcRef ?? '').trim() || 'attached'}`.slice(0, 120) };
+}

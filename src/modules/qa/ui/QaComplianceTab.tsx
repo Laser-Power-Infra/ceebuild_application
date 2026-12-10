@@ -14,17 +14,15 @@ import { NcrRegister } from './NcrRegister';
 import { DossierLinks, FabReleasesPanel, SamplingTable } from './QaPhase2Panels';
 import { QapParamsPanel } from './QapParamsPanel';
 import { OutsideCutPanel } from './OutsideCutPanel';
+import { postUpload } from '@/lib/factory/uploadFile';
+import { FilePickButtons } from '@/modules/factory/ui/FilePickButtons';
 
 const today = () => new Date().toISOString().slice(0, 10);
 type Row = Record<string, string>;
 
+/** Puja 10-12-2026 ("TC not added"): one checked file per request (PDF / photo, 20 MB), the plain reason on failure. */
 export async function uploadQaFile(file: File): Promise<{ key: string; name: string }> {
-  const fd = new FormData();
-  fd.append('file', file);
-  const res = await fetch('/api/qa/upload', { method: 'POST', body: fd });
-  const j = (await res.json().catch(() => ({}))) as { key?: string; name?: string; error?: string };
-  if (!res.ok || !j.key) throw new Error(j.error ?? 'Upload failed');
-  return { key: j.key, name: j.name ?? file.name };
+  return postUpload('/api/qa/upload', file);
 }
 
 /**
@@ -228,6 +226,7 @@ function AddRecordModal({
   const [header, setHeader] = useState<Row>({});
   const [rows, setRows] = useState<Row[]>([{}, {}, {}]);
   const [file, setFile] = useState<{ key: string; name: string } | null>(null);
+  const [fileErr, setFileErr] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -381,26 +380,29 @@ function AddRecordModal({
         )}
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <label>
-            <span className={labelCls}>File {form.fileRequired ? '(required)' : '(optional: signed / scanned format)'}</span>
-            <input
-              type="file"
-              accept="application/pdf,image/*"
-              className="text-xs"
-              onChange={async (e) => {
-                const f = e.target.files?.[0];
+          <div>
+            <span className={labelCls}>File {form.fileRequired ? '(required)' : '(optional: signed / scanned format)'} – PDF / photo up to 20 MB</span>
+            {/* Puja 10-12-2026 ("TC not added"): camera or phone files (mill TC / NABL report as PDF), error shown here. */}
+            <FilePickButtons
+              size="xs"
+              busy={busy ? 'Uploading…' : ''}
+              onError={setFileErr}
+              onFiles={async (fs) => {
+                const f = fs[0];
                 if (!f) return;
                 setBusy(true);
+                setFileErr('');
                 try {
                   setFile(await uploadQaFile(f));
                 } catch (err) {
-                  setError(err instanceof Error ? err.message : 'Upload failed');
+                  setFileErr(err instanceof Error ? err.message : 'Upload failed');
                 }
                 setBusy(false);
               }}
             />
-            {file && <span className="text-[11px] text-emerald-700">✓ {file.name}</span>}
-          </label>
+            {file && <span className="ml-1 text-[11px] text-emerald-700">✓ {file.name}</span>}
+            {fileErr && <p role="alert" className="mt-1 rounded bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-800">{fileErr}</p>}
+          </div>
           <label>
             <span className={labelCls}>Result</span>
             <select className={fieldCls} value={v.result} onChange={(e) => setV({ ...v, result: e.target.value })}>

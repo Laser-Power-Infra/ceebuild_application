@@ -38,6 +38,8 @@ import { canReallocate } from './LotAllocation';
 import { MarkDrawingIndex } from '@/modules/drawingmap/ui/MarkDrawingIndex';
 import { KantaRecordCell, KantaSlips, newMoveKey } from '@/modules/factory/ui/KantaSlips';
 import { kantaFill } from '@/lib/factory/kantaSlip';
+import { postUpload } from '@/lib/factory/uploadFile';
+import { FilePickButtons } from '@/modules/factory/ui/FilePickButtons';
 import type { MovementView } from '@/modules/factory/server/kantaSlips';
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -281,14 +283,8 @@ export function ReceiptTab({ orderId, role, onChanged }: { orderId: number; role
   );
 }
 
-async function uploadReceiptFile(file: File): Promise<{ key: string; name: string }> {
-  const fd = new FormData();
-  fd.append('file', file);
-  const res = await fetch('/api/rm-receipts/upload', { method: 'POST', body: fd });
-  const body = (await res.json().catch(() => ({}))) as { key?: string; name?: string; error?: string };
-  if (!res.ok || !body.key) throw new Error(body.error ?? 'Upload failed');
-  return { key: body.key, name: body.name ?? file.name };
-}
+/** Puja 10-12-2026 ("TC not added"): one checked file per request (PDF / photo, 20 MB), the plain reason on failure. */
+const uploadReceiptFile = (file: File) => postUpload('/api/rm-receipts/upload', file);
 
 function AddReceiptModal({ orderId, opts, money, onClose, onSaved }: { orderId: number; opts: ReceiptOptions; money: boolean; onClose: () => void; onSaved: (warning: string | null) => void }) {
   const [v, setV] = useState({ receiptNo: '', date: today(), vehicleNo: '', invoiceNo: '', invoiceRate: '', millTcMake: '', bundlingOk: '', spacersOk: '', handlingRemarks: '', indentId: opts.indents.find((i) => i.status === 'ISSUED')?.id ? String(opts.indents.find((i) => i.status === 'ISSUED')!.id) : '', remarks: '' });
@@ -310,19 +306,23 @@ function AddReceiptModal({ orderId, opts, money, onClose, onSaved }: { orderId: 
   const set = (k: keyof typeof v) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setV((s) => ({ ...s, [k]: e.target.value }));
   const setLot = (i: number, k: keyof LotDraft, value: string) => setLots((ls) => ls.map((l, j) => (j === i ? { ...l, [k]: value } : l)));
   const poLines = opts.poLines.filter((p) => !v.indentId || String(p.indentId) === v.indentId);
-  const upload = async (files: FileList | null, kind: 'photo' | 'tc') => {
-    if (!files?.length) return;
+  // Puja 10-12-2026: each file on its own request; a failure is shown next to its own box (TC / photos), never lost.
+  const [fileErr, setFileErr] = useState<{ tc: string; photo: string }>({ tc: '', photo: '' });
+  const upload = async (files: File[], kind: 'photo' | 'tc') => {
+    if (!files.length) return;
     setUploading(true);
-    setError('');
-    try {
-      for (const f of Array.from(files)) {
+    setFileErr((s) => ({ ...s, [kind]: '' }));
+    const bad: string[] = [];
+    for (const f of files) {
+      try {
         const u = await uploadReceiptFile(f);
         if (kind === 'tc') setMillTc(u);
         else setPhotos((p) => [...p, u]);
+      } catch (e) {
+        bad.push((e as Error).message);
       }
-    } catch (e) {
-      setError((e as Error).message);
     }
+    if (bad.length) setFileErr((s) => ({ ...s, [kind]: bad.join(' ') }));
     setUploading(false);
   };
 
@@ -367,9 +367,10 @@ function AddReceiptModal({ orderId, opts, money, onClose, onSaved }: { orderId: 
             </div>
           )}
           <div>
-            <label className={labelCls} htmlFor="rc-tc">Mill TC (PDF / photo)</label>
-            <input id="rc-tc" type="file" accept="application/pdf,image/*" className="text-xs" onChange={(e) => void upload(e.target.files, 'tc')} />
-            {millTc && <span className="text-[11px] text-emerald-700">✓ {millTc.name}</span>}
+            <span className={labelCls}>Mill TC (PDF / photo, up to 20 MB)</span>
+            <FilePickButtons size="xs" busy={uploading ? 'Uploading…' : ''} takeLabel={millTc ? 'Replace – photo' : 'Take photo of TC'} onFiles={(fs) => void upload(fs.slice(0, 1), 'tc')} onError={(t) => setFileErr((s) => ({ ...s, tc: t }))} />
+            {millTc && <span className="ml-1 text-[11px] text-emerald-700">✓ {millTc.name}</span>}
+            {fileErr.tc && <p role="alert" className="mt-1 rounded bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-800">{fileErr.tc}</p>}
           </div>
           <div>
             <label className={labelCls} htmlFor="rc-make">Make on mill TC</label>
@@ -397,9 +398,10 @@ function AddReceiptModal({ orderId, opts, money, onClose, onSaved }: { orderId: 
             <input id="rc-hr" maxLength={500} className={fieldCls} value={v.handlingRemarks} onChange={set('handlingRemarks')} />
           </div>
           <div>
-            <label className={labelCls} htmlFor="rc-ph">Photos of the material</label>
-            <input id="rc-ph" type="file" multiple accept="image/*" capture="environment" className="text-xs" onChange={(e) => void upload(e.target.files, 'photo')} />
-            {photos.length > 0 && <span className="text-[11px] text-emerald-700">{photos.length} photo(s)</span>}
+            <span className={labelCls}>Photos of the material</span>
+            <FilePickButtons size="xs" multiple busy={uploading ? 'Uploading…' : ''} onFiles={(fs) => void upload(fs, 'photo')} onError={(t) => setFileErr((s) => ({ ...s, photo: t }))} />
+            {photos.length > 0 && <span className="ml-1 text-[11px] text-emerald-700">{photos.length} photo(s)</span>}
+            {fileErr.photo && <p role="alert" className="mt-1 rounded bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-800">{fileErr.photo}</p>}
           </div>
           <div>
             <label className={labelCls} htmlFor="rc-ind">Against indent</label>

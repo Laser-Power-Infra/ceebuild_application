@@ -115,3 +115,24 @@ export function uploadFailText(e: unknown, status?: number): string {
   if (status === 401 || status === 403) return 'Upload failed – sign in again (your session may have ended).';
   return 'Upload failed – the connection dropped or the server did not answer. Check the network and try again; the values can also be typed by hand.';
 }
+
+/**
+ * Browser: one checked file to an upload route (POST form-data { file } -> { key, name }) – mill TC, invoice, receipt
+ * photos and QA records (Puja 10-12-2026). Throws an Error whose message is the plain sentence for the screen: size /
+ * type first (nothing sent), then the server's reason, else why the request failed.
+ */
+export async function postUpload(url: string, file: File): Promise<{ key: string; name: string }> {
+  const c = checkUpload(file);
+  if (!c.ok) throw new Error(c.error);
+  const fd = new FormData();
+  fd.append('file', file);
+  let res: Response;
+  try {
+    res = await fetch(url, { method: 'POST', body: fd });
+  } catch (e) {
+    throw new Error(uploadFailText(e));
+  }
+  const j = (await res.json().catch(() => ({}))) as { key?: string; name?: string; error?: string };
+  if (!res.ok || !j.key) throw new Error(j.error || uploadFailText(null, res.status));
+  return { key: j.key, name: j.name ?? file.name };
+}

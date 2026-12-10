@@ -5,7 +5,9 @@ import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
 import { archiveFile, s3Configured } from '@/lib/s3';
-import { geminiConfigured, geminiJson, geminiMimeOf } from '@/lib/gemini';
+import { GEMINI_MAX_INLINE_BYTES, geminiConfigured, geminiJson, geminiMimeOf, geminiVia, N8N_MAX_INLINE_BYTES } from '@/lib/gemini';
+import { AI_READ_TIMEOUT_MS, AI_READABLE_MIME, aiReadPlan, notReadNote, readFailNote, uploadMime, withTimeLimit } from '@/lib/factory/uploadFile';
+import { storeFactoryFile, uploadBuffer } from '@/modules/factory/server/photos';
 import { addReceipt } from '@/modules/rm/server/receipts';
 import { autoPartDrawingsAfterReceipt } from '@/modules/rm/server/receiptDrawings';
 import { ordersForPartDrawings } from '@/lib/rm/receiptDrawings';
@@ -14,7 +16,7 @@ import { generateProductionPlan } from '@/modules/production/server/jobs';
 import { checkReceiptAndNotify } from '@/modules/vendor/server/notices';
 import { getNotifySettings } from '@/modules/vendor/server/master';
 import { checklistFor, checklistState, factoryLotState, groupInwardRows, vendorNameMatches, lotKgShown, mapReceivedRows, weighCheck, openPoGroups, receiptNoteText, vendorMessagesFor, type CheckResult, type InwardRow, type OpenPoLine } from '@/lib/stores/inward';
-import { heatClear, heatFlags, itcAllowed, parseHeatNos, tcDiff, type TcHeat, type TcLimit } from '@/lib/stores/tc';
+import { heatClear, heatFlags, isRmReceiptFileKey, itcAllowed, nablAfterTc, parseHeatNos, tcDiff, type TcHeat, type TcLimit } from '@/lib/stores/tc';
 import { audit, forbiddenNames, getStoresSettings, num, optDate, optNum, queueWa, reqDate, reqStr, str, ymd } from './common';
 
 const COMPANY = 'Ceebuild Company Private Limited';
@@ -449,22 +451,63 @@ const heatOf = (h: { heatNo: string; grade: string | null; sectionLabel: string 
   mech: (h.mech ?? {}) as TcHeat['mech'],
 });
 
-/** Upload a TC (or a corrected TC = new version of an earlier one) for a receipt. File in S3, hash kept for the AI cache. */
-export async function uploadTc(receiptId: number, file: File | null, input: Record<string, unknown>, user: AuthUser) {
-  const r = await prisma.rmReceipt.findUnique({ where: { id: receiptId }, select: { id: true, receiptNo: true } });
-  if (!r) throw new UserError('Receipt not found.');
-  let fileKey: string | null = null;
-  let fileName: string | null = null;
-  let fileHash: string | null = null;
-  if (file && file.size > 0) {
-    if (file.size > 15 * 1024 * 1024) throw new UserError('TC file is larger than 15 MB.');
-    const buf = Buffer.from(await file.arrayBuffer());
-    fileHash = createHash('sha256').update(buf).digest('hex');
-    fileName = file.name.slice(0, 200);
-    if (s3Configured) fileKey = await archiveFile(`rm-tc/${receiptId}`, fileName, buf, file.type || 'application/octet-stream');
+/** A TC file checked once and stored once – for one receipt, or every GRN of one purchase entry (one GRN per indent). */
+export interface TcFile {
+  fileKey: string | null;
+  fileName: string;
+  fileHash: string | null;
+  mime: string | null;
+  buf: Buffer | null;
+}
+
+/**
+ * Puja 10-12-2026 ("when the factory person adds the TC, it is not added"): the TC file is a PDF or a photo up to 20 MB
+ * (src/lib/factory/uploadFile.ts), stored content-addressed under rm-tc/ – or a file already staged under rm-receipts/
+ * by the upload route (one file per request; the form then sends only its key). No file store on this server = kept
+ * nowhere (fileKey null), never an error.
+ */
+export async function prepareTcFile(src: File | { key: string; name: string }): Promise<TcFile> {
+  if ('arrayBuffer' in src) {
+    const up = await uploadBuffer(src);
+    const fileName = (src.name || 'mill-tc').slice(0, 200);
+    const fileKey = await storeFactoryFile('rm-tc', { name: fileName, ...up });
+    return { fileKey, fileName, fileHash: up.hash, mime: up.mime, buf: up.buf };
   }
+  if (!isRmReceiptFileKey(src.key)) throw new UserError('The TC file reference is not valid – attach the file again.');
+  const fileName = (String(src.name ?? '').trim() || src.key.split('/').pop() || 'mill-tc').slice(0, 200);
+  const { getObject } = await import('@/lib/s3');
+  const obj = await getObject(src.key).catch(() => null);
+  const buf = obj ? Buffer.from(obj.body) : null;
+  return { fileKey: src.key, fileName, fileHash: buf ? createHash('sha256').update(buf).digest('hex') : null, mime: uploadMime(fileName, obj?.contentType), buf };
+}
+
+export interface UploadTcResult {
+  docId: number;
+  receiptNo: string;
+  /** The file is stored and is now the receipt's mill TC (rm_receipts.mill_tc_key). */
+  linked: boolean;
+  /** "TC not received" (rm_receipt_nabl TO_BE_ARRANGED) closed by this TC. */
+  nablClosed: boolean;
+  /** Open-market receipt: the NABL report is still to be arranged (a mill TC does not close it). */
+  nablStillOpen: boolean;
+}
+
+/**
+ * Upload a TC (or a corrected TC = new version of an earlier one) for a receipt. File in S3, hash kept for the AI cache.
+ * Puja 10-12-2026: the stored file becomes the receipt's mill TC (rm_receipts.mill_tc_key – what the order's RM receipts,
+ * the QA "TO BE ARRANGED" list, the Tally TC status, the material trail and the QA dossier read) and closes the receipt's
+ * "TC not received" flag (nablAfterTc); before, only the TC record was made and every screen still said "TC pending".
+ */
+export async function uploadTc(receiptId: number, file: File | TcFile | null, input: Record<string, unknown>, user: AuthUser): Promise<UploadTcResult> {
+  const r = await prisma.rmReceipt.findUnique({ where: { id: receiptId }, select: { id: true, receiptNo: true, millTcKey: true, millTcMake: true } });
+  if (!r) throw new UserError('Receipt not found.');
+  const f: TcFile | null = !file ? null : 'arrayBuffer' in file ? (file.size > 0 ? await prepareTcFile(file) : null) : file;
+  const fileKey = f?.fileKey ?? null;
+  const fileName = f?.fileName ?? null;
+  const fileHash = f?.fileHash ?? null;
   const supersedesId = Number(input.supersedesId) || null;
   const header = { tcNo: str(input.tcNo, 60), tcDate: str(input.tcDate, 10), customerName: str(input.customerName, 120), consignee: str(input.consignee, 120), poRef: str(input.poRef, 60), invoiceNo: str(input.invoiceNo, 60), vehicleNo: str(input.vehicleNo, 30), grade: str(input.grade, 20), mill: str(input.mill, 100) };
+  if (!f && !header.tcNo && !parseHeatNos(String(input.heats ?? '')).length && !supersedesId) throw new UserError('Choose the TC file (photo / PDF), or type the TC no. / heat nos.');
   return prisma.$transaction(async (tx) => {
     let version = 1;
     if (supersedesId) {
@@ -485,8 +528,110 @@ export async function uploadTc(receiptId: number, file: File | null, input: Reco
     }
     await audit(tx, user, 'rm_tc_docs', doc.id, 'ALL_FIELDS', 'NONE (New Record)', { receiptId, version, supersedesId, header, heats: typed, file: fileName });
     if (supersedesId) await settleCorrectedTc(tx, doc.id, user);
-    return doc.id;
+    // The stored file is the receipt's mill TC (the latest TC wins; the make stays as typed on the receipt).
+    let linked = false;
+    if (fileKey) {
+      const make = r.millTcMake ?? header.mill ?? null;
+      await tx.rmReceipt.update({ where: { id: receiptId }, data: { millTcKey: fileKey, millTcName: fileName, millTcMake: make } });
+      await audit(tx, user, 'rm_receipts', receiptId, 'mill_tc_key', r.millTcKey, { key: fileKey, name: fileName, tcDoc: doc.id });
+      linked = true;
+    }
+    // "TC not received" closes once the TC file is on the receipt (open market: the NABL report is still needed).
+    let nablClosed = false;
+    let nablStillOpen = false;
+    const nb = await tx.rmReceiptNabl.findUnique({ where: { receiptId } });
+    if (linked && nb) {
+      const next = nablAfterTc(nb, header.tcNo ?? fileName);
+      if (next) {
+        await tx.rmReceiptNabl.update({ where: { receiptId }, data: { ...next, updatedByName: user.name, updatedAt: new Date() } });
+        await audit(tx, user, 'rm_receipt_nabl', receiptId, 'nabl', { openMarket: nb.openMarket, nablStatus: nb.nablStatus, nablRef: nb.nablRef }, { openMarket: nb.openMarket, ...next, by: `TC upload (TC record ${doc.id})` });
+        nablClosed = true;
+      } else nablStillOpen = nb.openMarket && nb.nablStatus === 'TO_BE_ARRANGED';
+    }
+    return { docId: doc.id, receiptNo: r.receiptNo, linked, nablClosed, nablStillOpen };
   });
+}
+
+/**
+ * The TC's AI read right after the upload (heat nos, grade, chemistry / mechanical): at most AI_READ_TIMEOUT_MS (20 s),
+ * never throwing and never undoing the upload – AI off / not set up / file it cannot read / failed / no answer in time =
+ * the note "Saved – could not read automatically, enter the values (…)". A read that times out is picked up again by the
+ * hourly `tc-read` job (the TC stays "not read"); a file read before is never sent again (cache by file hash).
+ */
+export async function readTcCapped(tcId: number, user: AuthUser, file?: Pick<TcFile, 'buf' | 'mime'> | null): Promise<{ heats: number; lotsFilled: number; cached: boolean; note: string | null }> {
+  const none = (note: string) => ({ heats: 0, lotsFilled: 0, cached: false, note });
+  const s = await getStoresSettings().catch(() => null);
+  if (!s?.tcAiEnabled) return none(notReadNote('AI reading of TCs is off'));
+  if (file?.buf) {
+    const via = geminiVia();
+    const plan = aiReadPlan({ mime: file.mime, sizeBytes: file.buf.length, aiConfigured: geminiConfigured(), maxReadBytes: via === 'key' ? GEMINI_MAX_INLINE_BYTES : N8N_MAX_INLINE_BYTES });
+    if (!plan.read) {
+      // a file read before (same hash) still fills at once from the cache
+      const d = await prisma.rmTcDoc.findUnique({ where: { id: tcId }, select: { fileHash: true } });
+      const hit = d?.fileHash ? await prisma.rmTcDoc.findFirst({ where: { fileHash: d.fileHash, aiExtract: { not: Prisma.DbNull } }, select: { id: true } }) : null;
+      if (!hit) return none(plan.note);
+    }
+  }
+  const r = await withTimeLimit(readTcWithAi(tcId, user, { file: file?.buf ? { buf: file.buf, mime: file.mime } : null, timeoutMs: AI_READ_TIMEOUT_MS - 2_000 }), AI_READ_TIMEOUT_MS);
+  if (!r.ok) return none(readFailNote(r));
+  return { heats: r.value.heats, lotsFilled: r.value.lotsFilled, cached: r.value.cached, note: r.value.heats ? null : notReadNote('no heat no. found on the TC') };
+}
+
+/**
+ * Puja 10-12-2026: TCs uploaded before this fix made only the TC record – the receipt kept "no mill TC" and "TC not
+ * received". Run by the hourly `tc-read` job (no laptop step): the latest active TC record with a stored file is put on
+ * its receipt when the receipt has no mill TC, and a (non open-market) "TC not received" flag of a receipt that has a
+ * mill TC file is closed – the same rule as a new upload (nablAfterTc). Every change in edit_logs.
+ */
+export async function linkStoredTcs(user: AuthUser): Promise<{ linked: number; closed: number }> {
+  const docs = await prisma.$queryRaw<{ id: number; receiptId: number; fileKey: string; fileName: string | null; mill: string | null }[]>(Prisma.sql`
+    SELECT DISTINCT ON (d.receipt_id) d.id, d.receipt_id AS "receiptId", d.file_key AS "fileKey", d.file_name AS "fileName", d.mill
+    FROM rm_tc_docs d JOIN rm_receipts r ON r.id = d.receipt_id
+    WHERE d.active AND d.file_key IS NOT NULL AND r.mill_tc_key IS NULL
+    ORDER BY d.receipt_id, d.version DESC, d.id DESC`);
+  let linked = 0;
+  for (const d of docs) {
+    await prisma.$transaction(async (tx) => {
+      const r = await tx.rmReceipt.findUnique({ where: { id: d.receiptId }, select: { millTcKey: true, millTcMake: true } });
+      if (!r || r.millTcKey) return;
+      await tx.rmReceipt.update({ where: { id: d.receiptId }, data: { millTcKey: d.fileKey, millTcName: d.fileName, millTcMake: r.millTcMake ?? d.mill } });
+      await audit(tx, user, 'rm_receipts', d.receiptId, 'mill_tc_key', null, { key: d.fileKey, name: d.fileName, tcDoc: d.id, by: 'TC uploaded on Mill TCs / purchase entry – put on the receipt (tc-read job)' });
+      linked++;
+    });
+  }
+  const open = await prisma.$queryRaw<{ receiptId: number; openMarket: boolean; nablStatus: string; nablRef: string | null; tcRef: string | null }[]>(Prisma.sql`
+    SELECT n.receipt_id AS "receiptId", n.open_market AS "openMarket", n.nabl_status AS "nablStatus", n.nabl_ref AS "nablRef",
+           coalesce((SELECT d.tc_no FROM rm_tc_docs d WHERE d.receipt_id = r.id AND d.active AND d.tc_no IS NOT NULL ORDER BY d.version DESC, d.id DESC LIMIT 1), r.mill_tc_name) AS "tcRef"
+    FROM rm_receipt_nabl n JOIN rm_receipts r ON r.id = n.receipt_id
+    WHERE n.nabl_status = 'TO_BE_ARRANGED' AND NOT n.open_market AND r.mill_tc_key IS NOT NULL`);
+  let closed = 0;
+  for (const n of open) {
+    const next = nablAfterTc(n, n.tcRef);
+    if (!next) continue;
+    await prisma.$transaction(async (tx) => {
+      await tx.rmReceiptNabl.update({ where: { receiptId: n.receiptId }, data: { ...next, updatedByName: user.name, updatedAt: new Date() } });
+      await audit(tx, user, 'rm_receipt_nabl', n.receiptId, 'nabl', { openMarket: n.openMarket, nablStatus: n.nablStatus, nablRef: n.nablRef }, { openMarket: n.openMarket, ...next, by: 'mill TC on the receipt (tc-read job)' });
+    });
+    closed++;
+  }
+  return { linked, closed };
+}
+
+/** Screen sentence after a TC upload (+ its capped read). */
+export function tcSavedText(u: UploadTcResult, read: { heats: number; lotsFilled: number; cached: boolean; note: string | null } | null): string {
+  const parts = [`TC saved on ${u.receiptNo}${u.linked ? ' – attached as the receipt’s mill TC' : ' (no file kept – file storage not set up on this server)'}.`];
+  if (u.nablClosed) parts.push('"TC not received" is closed.');
+  if (u.nablStillOpen) parts.push('Open-market purchase – the NABL report is still to be arranged.');
+  if (read) parts.push(read.heats ? `${read.heats} heat(s) read${read.cached ? ' (from cache)' : ''}${read.lotsFilled ? `, heat no. filled on ${read.lotsFilled} lot(s)` : ''} – check them against the TC.` : read.note ?? '');
+  return parts.filter(Boolean).join(' ');
+}
+
+/** One TC on one receipt (TC box on Mill TCs / RM inward "TC pending"): store + link + close the flag, then the capped read. */
+export async function addTcToReceipt(receiptId: number, file: File | null, input: Record<string, unknown>, user: AuthUser): Promise<{ message: string; docId: number; read: boolean }> {
+  const f = file && file.size > 0 ? await prepareTcFile(file) : null;
+  const u = await uploadTc(receiptId, f, input, user);
+  const read = f?.fileKey ? await readTcCapped(u.docId, user, f) : null;
+  return { message: tcSavedText(u, read), docId: u.docId, read: !!read?.heats };
 }
 
 /** Corrected TC: auto-approve when only clerical fields changed; the earlier version is superseded either way. */
@@ -536,8 +681,10 @@ export async function reviewTc(tcId: number, status: 'APPROVED' | 'REJECTED', us
 /**
  * Read heat nos (+ chemistry / mechanical) from the TC file with the existing Gemini helper. Optional
  * (stores_settings.tc_ai_enabled), cached per file hash: a file already read is never sent again.
+ * Puja 10-12-2026: `opts.file` = the bytes just uploaded (not fetched again); `opts.timeoutMs` = per-try limit of the
+ * AI call (the upload / button use readTcCapped – 20 s in all; the hourly job keeps the long default).
  */
-export async function readTcWithAi(tcId: number, user: AuthUser) {
+export async function readTcWithAi(tcId: number, user: AuthUser, opts: { file?: { buf: Buffer; mime: string | null } | null; timeoutMs?: number } = {}) {
   const s = await getStoresSettings();
   if (!s.tcAiEnabled) throw new UserError('AI reading of TCs is off (Stores settings). Type the heat nos.');
   const d = await prisma.rmTcDoc.findUnique({ where: { id: tcId } });
@@ -549,13 +696,19 @@ export async function readTcWithAi(tcId: number, user: AuthUser) {
   if (cached?.aiExtract) ex = cached.aiExtract as unknown as Ex;
   else {
     if (!geminiConfigured()) throw new UserError('AI is not set up on this server.');
-    const mime = geminiMimeOf(d.fileName);
-    if (!mime) throw new UserError('TC file type cannot be read (PDF / image only).');
-    const { getObject } = await import('@/lib/s3');
-    const obj = await getObject(d.fileKey);
-    if (!obj) throw new UserError('TC file not found in storage.');
+    let data = opts.file?.buf ?? null;
+    let mime = opts.file?.mime ?? geminiMimeOf(d.fileName);
+    if (!data) {
+      const { getObject } = await import('@/lib/s3');
+      const obj = await getObject(d.fileKey);
+      if (!obj) throw new UserError('TC file not found in storage.');
+      data = Buffer.from(obj.body);
+      mime = mime ?? uploadMime(d.fileName, obj.contentType);
+    }
+    if (!mime || !AI_READABLE_MIME.includes(mime)) throw new UserError('TC file type cannot be read (PDF / image only).');
     const r = await geminiJson<Ex>({
-      files: [{ name: d.fileName, mimeType: mime, data: Buffer.from(obj.body) }],
+      ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
+      files: [{ name: d.fileName, mimeType: mime, data }],
       prompt: 'This is a steel mill test certificate. Return the TC number, the mill name and every heat / cast number with its grade, section and the chemical (C, Mn, S, P, Si, CE in %) and mechanical (YS, UTS in MPa, EL in %) values exactly as printed. Leave a value out when it is not printed.',
       schema: { type: 'object', properties: { tcNo: { type: 'string' }, mill: { type: 'string' }, heats: { type: 'array', items: { type: 'object', properties: { heatNo: { type: 'string' }, grade: { type: 'string' }, section: { type: 'string' }, C: { type: 'number' }, Mn: { type: 'number' }, S: { type: 'number' }, P: { type: 'number' }, Si: { type: 'number' }, CE: { type: 'number' }, YS: { type: 'number' }, UTS: { type: 'number' }, EL: { type: 'number' } }, required: ['heatNo'] } } }, required: ['heats'] },
       purpose: 'tc_read',
@@ -663,27 +816,59 @@ export async function vendorsWithOpenPo() {
  * (mapReceivedRows), then saved through saveInward (one GRN per indent, reservation, vendor checks, receipt
  * note; out-of-tolerance lots = "Proposed reject – Puja decides"). No TC = NABL test to be arranged (not blocked).
  */
-/** Invoice / e-way bill photo or PDF read by AI (user 04-12-2026: picked by OCR, never typed). One cached call per file. */
-async function readInvoiceDoc(file: File): Promise<{ invoiceNo: string | null; invoiceDate: string | null; ewayBillNo: string | null; vehicleNo: string | null; fileKey: string | null }> {
-  const buf = Buffer.from(await file.arrayBuffer());
-  const mime = geminiMimeOf(file.name);
-  const fileKey = s3Configured ? await archiveFile('rm-receipts/invoice', file.name.slice(0, 200), buf, file.type || 'application/octet-stream').catch(() => null) : null;
-  if (!mime || !geminiConfigured()) return { invoiceNo: null, invoiceDate: null, ewayBillNo: null, vehicleNo: null, fileKey };
+/**
+ * Invoice / e-way bill photo or PDF read by AI (user 04-12-2026: picked by OCR, never typed). One cached call per file.
+ * Puja 10-12-2026: the file may come staged (rm-receipts/ key, one file per request); the read waits at most 20 s and
+ * never stops the entry – `reason` says why nothing was read (the file is kept with the receipt either way).
+ */
+async function readInvoiceDoc(src: File | { key: string; name: string }): Promise<{ invoiceNo: string | null; invoiceDate: string | null; ewayBillNo: string | null; vehicleNo: string | null; fileKey: string | null; reason: string | null }> {
+  let name: string;
+  let buf: Buffer | null;
+  let mime: string | null;
+  let fileKey: string | null;
+  if ('arrayBuffer' in src) {
+    const up = await uploadBuffer(src);
+    name = (src.name || 'invoice').slice(0, 200);
+    buf = up.buf;
+    mime = up.mime;
+    fileKey = s3Configured ? await archiveFile('rm-receipts/invoice', name, buf, mime).catch(() => null) : null;
+  } else {
+    if (!isRmReceiptFileKey(src.key)) throw new UserError('The invoice file reference is not valid – attach the file again.');
+    name = (String(src.name ?? '').trim() || 'invoice').slice(0, 200);
+    fileKey = src.key;
+    const { getObject } = await import('@/lib/s3');
+    const obj = await getObject(src.key).catch(() => null);
+    buf = obj ? Buffer.from(obj.body) : null;
+    mime = uploadMime(name, obj?.contentType);
+  }
+  const none = (reason: string) => ({ invoiceNo: null, invoiceDate: null, ewayBillNo: null, vehicleNo: null, fileKey, reason });
+  if (!buf) return none('file not found in storage');
+  const plan = aiReadPlan({ mime, sizeBytes: buf.length, aiConfigured: geminiConfigured(), maxReadBytes: geminiVia() === 'key' ? GEMINI_MAX_INLINE_BYTES : N8N_MAX_INLINE_BYTES });
+  if (!plan.read) return none(plan.note.replace(/^.*\((.*)\)\.?$/, '$1'));
   type Ex = { invoiceNo?: string; invoiceDate?: string; ewayBillNo?: string; vehicleNo?: string };
-  const r = await geminiJson<Ex>({
-    files: [{ name: file.name, mimeType: mime, data: buf }],
-    prompt: 'This is a supplier tax invoice and / or an e-way bill for steel delivered to our factory. Return the invoice number, the invoice date (YYYY-MM-DD), the e-way bill number (12 digits) and the vehicle number exactly as printed. Leave a field out when it is not printed.',
-    schema: { type: 'object', properties: { invoiceNo: { type: 'string' }, invoiceDate: { type: 'string' }, ewayBillNo: { type: 'string' }, vehicleNo: { type: 'string' } } },
-    purpose: 'invoice_read',
-  });
+  const r = await withTimeLimit(
+    geminiJson<Ex>({
+      files: [{ name, mimeType: mime!, data: buf }],
+      prompt: 'This is a supplier tax invoice and / or an e-way bill for steel delivered to our factory. Return the invoice number, the invoice date (YYYY-MM-DD), the e-way bill number (12 digits) and the vehicle number exactly as printed. Leave a field out when it is not printed.',
+      schema: { type: 'object', properties: { invoiceNo: { type: 'string' }, invoiceDate: { type: 'string' }, ewayBillNo: { type: 'string' }, vehicleNo: { type: 'string' } } },
+      purpose: 'invoice_read',
+      timeoutMs: AI_READ_TIMEOUT_MS - 2_000,
+    }),
+    AI_READ_TIMEOUT_MS,
+  );
+  if (!r.ok) return none(r.timedOut ? 'reading took too long' : `reading failed: ${r.error}`);
   const t = (v: string | undefined, n: number) => (String(v ?? '').trim() ? String(v).trim().slice(0, n) : null);
-  return { invoiceNo: t(r.data.invoiceNo, 100), invoiceDate: t(r.data.invoiceDate, 10), ewayBillNo: t(r.data.ewayBillNo, 20), vehicleNo: t(r.data.vehicleNo, 30)?.toUpperCase() ?? null, fileKey };
+  return { invoiceNo: t(r.value.data.invoiceNo, 100), invoiceDate: t(r.value.data.invoiceDate, 10), ewayBillNo: t(r.value.data.ewayBillNo, 20), vehicleNo: t(r.value.data.vehicleNo, 30)?.toUpperCase() ?? null, fileKey, reason: null };
 }
 
-export async function savePurchaseEntry(input: { vendorId: number; sectionKey: string; date?: string | null; rows: { lengthMm: number; pcs: number; actualKg?: number | null }[]; tcNotReceived: boolean; tcFile: File | null; invoiceFile?: File | null }, user: AuthUser) {
+type StagedFile = { key: string; name: string };
+
+export async function savePurchaseEntry(input: { vendorId: number; sectionKey: string; date?: string | null; rows: { lengthMm: number; pcs: number; actualKg?: number | null }[]; tcNotReceived: boolean; tcFile: File | null; tcStored?: StagedFile | null; invoiceFile?: File | null; invoiceStored?: StagedFile | null }, user: AuthUser) {
   if (!input.vendorId) throw new UserError('Pick the party.');
   if (!input.sectionKey) throw new UserError('Pick the section.');
-  const hasTc = !!input.tcFile && input.tcFile.size > 0;
+  // Puja 10-12-2026: the TC comes staged (uploaded on its own when picked, the form sends its key) or as a form file.
+  const tcSrc: File | StagedFile | null = input.tcStored ?? (input.tcFile && input.tcFile.size > 0 ? input.tcFile : null);
+  const hasTc = !!tcSrc;
   if (!hasTc && !input.tcNotReceived) throw new UserError('Upload the TC, or tick "TC not received".');
   const ist = new Date(Date.now() + 5.5 * 3600_000).toISOString();
   // Material received date (Puja 06-12-2026: "all 101.7 MT received on 04–05 Dec"): the day the material came, typed
@@ -704,8 +889,19 @@ export async function savePurchaseEntry(input: { vendorId: number; sectionKey: s
   const { assertPlausibleWeights } = await import('@/modules/rm/server/receiptWeight');
   await assertPlausibleWeights(input.rows.filter((r) => r.pcs > 0).map((r, n) => ({ label: `Row ${n + 1} (${r.pcs} nos × ${r.lengthMm} mm)`, sectionKey: input.sectionKey, lengthMm: r.lengthMm, nos: r.pcs, wtKg: r.actualKg ?? null })));
   const receiptNo = `RCV-${ist.slice(2, 10).replace(/-/g, '')}-${ist.slice(11, 19).replace(/:/g, '')}`;
+  // Actual weight averaged to kg/m against the section standard (user 05-12-2026) – checked before any file is read.
+  if (input.rows.some((r) => r.pcs > 0 && !(r.actualKg && r.actualKg > 0))) throw new UserError('Enter the actual weight (kg) of every row – weighed at incoming.');
+  // The TC file is checked and stored once, before anything is saved: a bad file is refused with its reason (the entry
+  // is never saved with the TC silently dropped); all GRNs of the entry link the same stored file.
+  const tc = tcSrc ? await prepareTcFile(tcSrc) : null;
   // GRN no. is generated (above); invoice / e-way bill / vehicle nos are read from the uploaded document, never typed.
-  const doc = input.invoiceFile && input.invoiceFile.size > 0 ? await readInvoiceDoc(input.invoiceFile).catch((e) => { console.error('[purchase entry] invoice read', e); return null; }) : null;
+  const invSrc: File | StagedFile | null = input.invoiceStored ?? (input.invoiceFile && input.invoiceFile.size > 0 ? input.invoiceFile : null);
+  const doc = invSrc
+    ? await readInvoiceDoc(invSrc).catch((e) => {
+        console.error('[purchase entry] invoice', e);
+        return { invoiceNo: null, invoiceDate: null, ewayBillNo: null, vehicleNo: null, fileKey: null, reason: (e as Error)?.message ?? 'not kept' };
+      })
+    : null;
   // Same invoice may be entered more than once (user 05-12-2026: several entries per invoice) – not blocked, only noted.
   let dupNote: string | null = null;
   if (doc?.invoiceNo) {
@@ -715,24 +911,34 @@ export async function savePurchaseEntry(input: { vendorId: number; sectionKey: s
     if (d.length) dupNote = `Invoice ${doc.invoiceNo} also has earlier entry ${d[0].receipt_no}.`;
   }
   // Actual weight averaged to kg/m against the section standard (user 05-12-2026) – goes on the receipt and the internal TC.
-  const missingKg = input.rows.filter((r) => r.pcs > 0 && !(r.actualKg && r.actualKg > 0)).length;
-  if (missingKg) throw new UserError('Enter the actual weight (kg) of every row – weighed at incoming.');
   const [sm, rates] = await Promise.all([prisma.sectionMaster.findUnique({ where: { sectionKey: input.sectionKey }, select: { kgPerM: true } }), import('@/modules/costing/server/master').then((x) => x.allRates()).catch(() => [])]);
   const { pickRate } = await import('@/lib/costing/calc');
   const wc = weighCheck(input.rows, sm ? Number(sm.kgPerM) : null, pickRate(rates, 'BOM_CHECK', 'KGM_TOL_PCT', ist.slice(0, 10), false)?.value ?? null);
   const remarks = ['Factory purchase entry', `Weight check: ${wc.text}`, doc?.ewayBillNo ? `E-way bill ${doc.ewayBillNo}` : null, doc?.invoiceDate ? `invoice date ${doc.invoiceDate}` : null, doc?.fileKey ? `invoice file ${doc.fileKey}` : null].filter(Boolean).join(' · ');
   const done = await saveInward({ vendorId: input.vendorId, date: recvDate, receiptNo, invoiceNo: doc?.invoiceNo ?? null, vehicleNo: doc?.vehicleNo ?? null, remarks: remarks.slice(0, 1000), rows: m.rows }, user);
   const notes: string[] = [];
+  const tcDocs: number[] = [];
   for (const d of done) {
     try {
-      if (hasTc) await uploadTc(d.receiptId, input.tcFile, {}, user);
+      if (tc) tcDocs.push((await uploadTc(d.receiptId, tc, {}, user)).docId);
       else await setReceiptNabl(d.receiptId, { openMarket: false, nablStatus: 'TO_BE_ARRANGED' }, user);
     } catch (e) {
       notes.push(`TC step: ${(e as Error).message}`);
+      // Never lost: a TC that could not be put on the GRN leaves it under "TC pending" (attach it there).
+      if (tc) await setReceiptNabl(d.receiptId, { openMarket: false, nablStatus: 'TO_BE_ARRANGED' }, user).catch(() => null);
     }
     if (d.warning) notes.push(d.warning);
   }
-  if (input.invoiceFile && input.invoiceFile.size > 0) notes.push(doc?.invoiceNo || doc?.ewayBillNo ? `Read from the document: invoice ${doc?.invoiceNo ?? '–'}, e-way bill ${doc?.ewayBillNo ?? '–'}, vehicle ${doc?.vehicleNo ?? '–'}.` : 'Invoice / e-way bill could not be read – the file is kept with the receipt.');
+  if (tc && !tc.fileKey) notes.push('TC: file storage is not set up on this server – the TC file was not kept.');
+  // One capped AI read of the TC (first GRN); the other GRNs of the entry fill from the cache (same file, no second call).
+  if (tc?.fileKey && tcDocs.length) {
+    const rd = await readTcCapped(tcDocs[0], user, tc);
+    if (rd.heats) {
+      for (const id of tcDocs.slice(1)) await withTimeLimit(readTcWithAi(id, user), 5_000);
+      notes.push(`TC attached: ${rd.heats} heat(s) read – check them on Mill TCs.`);
+    } else notes.push(`TC attached. ${rd.note ?? ''} Type the heat nos on Mill TCs.`.trim());
+  }
+  if (invSrc) notes.push(doc?.invoiceNo || doc?.ewayBillNo ? `Read from the document: invoice ${doc?.invoiceNo ?? '–'}, e-way bill ${doc?.ewayBillNo ?? '–'}, vehicle ${doc?.vehicleNo ?? '–'}.` : doc?.fileKey ? `Invoice / e-way bill kept with the receipt – not read automatically (${doc.reason ?? 'nothing found'}).` : `Invoice / e-way bill not kept: ${doc?.reason ?? 'file storage not set up on this server'}.`);
   notes.unshift(`Weight check: ${wc.text}.`);
   if (dupNote) notes.push(dupNote);
   return { receiptNo, receipts: done.length, receiptIds: done.map((d) => d.receiptId), outOfTol: m.outOfTol, notes: notes.join(' ') || null };
