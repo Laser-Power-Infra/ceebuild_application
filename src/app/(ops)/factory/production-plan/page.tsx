@@ -15,6 +15,8 @@ import { LotsPage } from '@/modules/rm/ui/CrossOrderPages';
 import { PRODUCTION_PLAN_TABS, productionPlanTab } from '@/lib/factory/productionPlanTabs';
 import { boardFilter, boardType } from '@/lib/factory/machineTypeBoard';
 import { MachineTypeBoard } from '@/modules/production/ui/MachineTypeBoard';
+import { machineTypeBoard } from '@/modules/production/server/machineTypes';
+import { readCutFilter, withCutFilter } from '@/lib/factory/cutFilter';
 
 export const metadata = { title: 'Production plan & machines · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -24,11 +26,13 @@ export const dynamic = 'force-dynamic';
  * production plan, Machine plan – next 5 days, Machine plan, Section release, BOM & drawings (orders) and RM receipt &
  * cutting plan. The old routes redirect here with their tab; the existing screens are reused as the tabs.
  */
-export default async function Page({ searchParams }: { searchParams: Promise<{ tab?: string; step?: string; order?: string; mark?: string; type?: string; f?: string; ok?: string; err?: string }> }) {
+export default async function Page({ searchParams }: { searchParams: Promise<{ tab?: string; step?: string; order?: string; mark?: string; type?: string; f?: string; ok?: string; err?: string; fsec?: string; flen?: string }> }) {
   await pageRequires('production.view');
   const sp = await searchParams;
   const tab = productionPlanTab(sp.tab);
   const role = await currentRole();
+  // Section / cut-length filter of every cutting list (Puja 10-12-2026): fsec / flen, kept on the tab links below.
+  const cut = readCutFilter(sp);
   let body: React.ReactNode;
   // The first data of every tab is read here on the server (the same read actions the screens reload with).
   if (tab === 'master') body = <MasterPlanPage role={role} initial={await masterPlanAction()} />;
@@ -59,13 +63,26 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
   else {
     // Plans are made for the next working day (same date the screen opens on).
     const date = nextWorkingDay(new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10));
-    const [opts, plans, machines, flags, lotFlags, jobCtx] = await Promise.all([planOptionsAction(), listPlansAction(date), entryMachinesAction(), listExceptionsAction(false), lotsAwaitingDecisionAction(), cardJobContextAction()]);
-    // Backlog 3.3: machine-type tiles, section -> machine mapping and "Release selected cards" above the release-cards screen.
+    const [opts, plans, machines, flags, lotFlags, jobCtx, board] = await Promise.all([
+      planOptionsAction(),
+      listPlansAction(date),
+      entryMachinesAction(),
+      listExceptionsAction(false),
+      lotsAwaitingDecisionAction(),
+      cardJobContextAction(),
+      machineTypeBoard().catch((e) => (console.error('[orders on machines]', e), null)),
+    ]);
+    // Backlog 3.3: machine-type tiles, section -> machine mapping and "Release selected cards" above the release-cards
+    // screen. The section filter on top of the daily plan filters the board too (its sections are in the dropdown).
+    const boardRows = board ? [...board.rows.map((r) => ({ section: r.sectionLabel || r.sectionKey, lengthMm: null })), ...board.unmapped.map((u) => ({ section: u.sectionKey, lengthMm: null }))] : [];
     body = (
-      <>
-        <MachineTypeBoard role={role} type={boardType(sp.type)} f={boardFilter(sp.f)} ok={sp.ok} err={sp.err} />
-        <DailyPlanPage role={role} initial={{ date, opts, plans, machines, flags, lotFlags, jobCtx }} />
-      </>
+      <DailyPlanPage
+        role={role}
+        initial={{ date, opts, plans, machines, flags, lotFlags, jobCtx }}
+        cut={cut}
+        boardRows={boardRows}
+        board={<MachineTypeBoard role={role} type={boardType(sp.type)} f={boardFilter(sp.f)} ok={sp.ok} err={sp.err} data={board} cut={cut} />}
+      />
     );
   }
   return (
@@ -76,7 +93,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
           {PRODUCTION_PLAN_TABS.map((t) => (
             <Link
               key={t.key}
-              href={`/factory/production-plan?tab=${t.key}`}
+              href={withCutFilter(`/factory/production-plan?tab=${t.key}`, cut)}
               aria-current={t.key === tab ? 'page' : undefined}
               className={`rounded-full border px-3 py-1 text-xs font-semibold ${t.key === tab ? 'border-orange-700 bg-orange-700 text-white' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}
             >

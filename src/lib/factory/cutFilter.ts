@@ -1,6 +1,6 @@
 // Stage entry › Cutting – section and cut-length filter (Puja 10-12-2026). Pure and client-safe: it works in memory on
 // the bar cards and "pcs done today" lines the page has already loaded (no extra query). URL params: fsec = the section
-// key, flen = the cut length in mm (exact).
+// key, flen = the cut length in mm (exact). Since 10-12-2026 every cutting list uses it (see cutMatchAny below).
 import { sectionKey } from '../bom/parse';
 
 export interface CutFilter {
@@ -96,3 +96,44 @@ export function cutFilterQs(f: CutFilter): string {
 }
 
 export const cutFilterOn = (f: CutFilter): boolean => !!f.sec || f.len != null;
+
+// ---- Every cutting list (Puja 10-12-2026, "Cutting per job section – add the filter"): the same fsec / flen on the
+// production plan, the order's Production tab, Today on the floor and Stage entry, so a filter carries between them.
+
+export const NO_CUT_FILTER: CutFilter = { sec: null, len: null };
+
+/**
+ * A row with several cut lengths (a production card, a cutting job, a combined-plan group): its section matches and –
+ * with a length chosen – one of its lengths is that length. A row without lengths passes on its section alone only when
+ * no length is chosen.
+ */
+export function cutMatchAny(f: CutFilter, section: string | null | undefined, lengths: readonly (number | null | undefined)[]): boolean {
+  if (f.sec && cutSecKey(section) !== f.sec) return false;
+  if (f.len == null) return true;
+  return lengths.some((l) => l === f.len);
+}
+
+/** The filter for a list that shows no cut length (sections only): the length is not looked at. */
+export const sectionOnly = (f: CutFilter): CutFilter => (f.len == null ? f : { sec: f.sec, len: null });
+
+/** fsec / flen as form fields (hidden inputs of a GET form or an action's back link); empty when off. */
+export function cutFilterFields(f: CutFilter): Record<string, string> {
+  const o: Record<string, string> = {};
+  if (f.sec) o.fsec = f.sec;
+  if (f.len != null) o.flen = String(f.len);
+  return o;
+}
+
+/** A link with fsec / flen set (removed when the filter is off), keeping its other values and #anchor. */
+export function withCutFilter(href: string, f: CutFilter): string {
+  const abs = /^[a-z][a-z0-9+.-]*:/i.test(href);
+  const u = new URL(href, 'http://local.invalid');
+  if (f.sec) u.searchParams.set('fsec', f.sec);
+  else u.searchParams.delete('fsec');
+  if (f.len != null) u.searchParams.set('flen', String(f.len));
+  else u.searchParams.delete('flen');
+  return abs ? u.toString() : `${u.pathname}${u.search}${u.hash}`;
+}
+
+/** "3 of 9 cards" – the count next to the filter (the total alone when the filter is off). */
+export const shownOf = (shown: number, total: number, noun: string): string => (shown === total ? `${total} ${noun}` : `${shown} of ${total} ${noun}`);

@@ -14,6 +14,9 @@ import { hubContext } from '@/lib/ui/hubServer';
 import { tr, type Lang } from '@/lib/ui/hub';
 import { dayDate, mt } from '@/lib/ui/format';
 import { SectionIcon } from '@/components/hub/Icon';
+import { cutFilterOn, cutFilterOptions, cutMatch, readCutFilter, resolveCutFilter, shownOf, withCutFilter } from '@/lib/factory/cutFilter';
+import { CutFilterBar } from '@/modules/factory/ui/CutFilterBar';
+import { btn, field } from '@/modules/stores/ui/kit';
 import { Screen, PageHead, Primary, Card, Chip, Tbl, Lnk, PBar, ProgressRing, Empty, RuleTag, TodoRow, Mod } from '@/components/hub/ui';
 
 export const metadata = { title: 'Daily plan & production · Ceebuild' };
@@ -54,7 +57,8 @@ function CardBlock({ c, lang }: { c: StageCardView; lang: Lang }) {
 }
 
 /** Daily plan & production (App Preview): machine tiles, the card on the picked machine, checks due, production drawings to validate. */
-export default async function Page({ searchParams }: { searchParams: Promise<{ m?: string }> }) {
+export default async function Page({ searchParams }: { searchParams: Promise<{ m?: string; fsec?: string; flen?: string }> }) {
+  const sp = await searchParams;
   const role = await currentRole();
   const user = await getSessionUser().catch(() => null);
   const { lang, role: hubRole } = await hubContext(user);
@@ -72,9 +76,32 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
   const openCards = (pd?.cards ?? []).filter((c) => c.status !== 'CLOSED' && c.status !== 'DONE');
   const busy = new Set(openCards.map((c) => c.machineCode).filter(Boolean) as string[]);
   const active = machines.filter((m) => m.active);
-  const wanted = (await searchParams).m ?? null;
+  const wanted = sp.m ?? null;
   const sel = wanted ?? active.find((m) => busy.has(m.code))?.code ?? active[0]?.code ?? null;
-  const selCards = openCards.filter((c) => c.machineCode === sel);
+  // Section / cut-length filter (Puja 10-12-2026, same fsec / flen as every cutting list): in memory on the released
+  // cards; machine tiles keep it. Machine state (running / idle) is from all cards.
+  const cutRows = openCards.flatMap((c) => c.lines.map((l) => ({ section: l.section, lengthMm: l.lengthMm })));
+  const cutF = resolveCutFilter(readCutFilter(sp), cutRows);
+  const cutOn = cutFilterOn(cutF);
+  const cutOpts = cutFilterOptions(cutRows, cutF);
+  const shownCards = cutOn ? openCards.filter((c) => c.lines.some((l) => cutMatch(cutF, l.section, l.lengthMm))) : openCards;
+  const selCards = shownCards.filter((c) => c.machineCode === sel);
+  const cutBar =
+    cutRows.length > 0 || cutOn ? (
+      <CutFilterBar
+        action="/plan"
+        hidden={{ m: wanted }}
+        sections={cutOpts.sections}
+        lengths={cutOpts.lengths}
+        sec={cutF.sec}
+        len={cutF.len}
+        count={shownOf(shownCards.length, openCards.length, tr(lang, 'released cards', 'जारी कार्ड'))}
+        clearHref={wanted ? `/plan?m=${encodeURIComponent(wanted)}` : '/plan'}
+        fieldClass={field}
+        btnClass={btn}
+        t={{ section: tr(lang, 'Section', 'सेक्शन'), length: tr(lang, 'Cut length (mm)', 'कट लंबाई (mm)'), all: tr(lang, 'All', 'सभी'), show: tr(lang, 'Show', 'दिखाएँ'), clear: tr(lang, 'Clear', 'हटाएँ') }}
+      />
+    ) : null;
   const state = (code: string, status: string | null) =>
     down.has(code) || status === 'Not working' ? 'down' : busy.has(code) || (today.get(code)?.madeKg ?? 0) > 0 ? 'run' : 'idle';
 
@@ -100,7 +127,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
                 const st = state(m.code, m.machineStatus);
                 const t = today.get(m.code);
                 return (
-                  <Link key={m.id} className={`mtile ${st === 'run' ? 'run' : st === 'down' ? 'down' : ''} ${sel === m.code ? 'sel' : ''}`} href={`/plan?m=${encodeURIComponent(m.code)}`}>
+                  <Link key={m.id} className={`mtile ${st === 'run' ? 'run' : st === 'down' ? 'down' : ''} ${sel === m.code ? 'sel' : ''}`} href={withCutFilter(`/plan?m=${encodeURIComponent(m.code)}`, cutF)}>
                     <span className="mn">{m.code}</span>
                     <span className="small muted">{m.operation}</span>
                     <span className="st" style={{ color: st === 'run' ? 'var(--ok)' : st === 'down' ? 'var(--bad)' : 'var(--idle)' }}>
@@ -122,7 +149,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
   ) : (
     <Empty
       icon="card"
-      title={tr(lang, 'No card released for this machine.', 'इस मशीन के लिए कोई कार्ड नहीं।')}
+      title={cutOn ? tr(lang, 'No released card of this section / cut length on this machine.', 'इस मशीन पर इस सेक्शन का कोई कार्ड नहीं।') : tr(lang, 'No card released for this machine.', 'इस मशीन के लिए कोई कार्ड नहीं।')}
       text="Release cards from the Daily Plan."
       action={<Link className="secondary" href="/production/plan">Daily Plan →</Link>}
     />
@@ -188,6 +215,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
       <Screen>
         <PageHead eyebrow={`${dayDate(new Date())}`} title={tr(lang, `${user?.name ?? 'Satya'} · pick your machine`, `${user?.name ?? 'सत्या'} · अपनी मशीन चुनें`)} />
         {tiles}
+        {cutBar && <div style={{ marginTop: 16 }}>{cutBar}</div>}
         <div style={{ marginTop: 16 }}>{cardArea}</div>
         {/* User 04-12-2026: Production sees each function once – indents, maintenance, stock live in Factory entry;
             sample checks are in each stage entry; inspection offers on the Inspection tab. */}
@@ -215,14 +243,15 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ m
       <PageHead eyebrow="Daily plan & production" title="Today on the floor" action={<Primary href="/production/plan" icon="card">Release cards</Primary>} />
       <div className="grid two">
         <Card id="cards" title="Released cards">
+          {cutBar}
           <Tbl
             head={['Machine', 'Card', 'Section', 'Done']}
-            rows={openCards.slice(0, 15).map((c) => {
+            rows={shownCards.slice(0, 15).map((c) => {
               const pl = c.lines.reduce((a, l) => a + l.planned, 0);
               const dn = c.lines.reduce((a, l) => a + l.done, 0);
               return [<span key="m" className="mono">{c.machineCode ?? c.operatorName}</span>, <Lnk key="c" href={`/factory/production?card=${c.id}`}>{c.cardNo} {c.lines[0] ? `· ${c.lines[0].poNumber} ${c.lines[0].markNo}` : ''}</Lnk>, c.lines[0]?.section ?? '–', <span key="p" style={{ minWidth: 120, display: 'block' }}><PBar pct={pl ? (100 * dn) / pl : 0} /><span className="small muted num">{dn} / {pl}</span></span>];
             })}
-            empty="No cards released. Release cards from the Daily Plan."
+            empty={cutOn ? 'No released card of this section / cut length.' : 'No cards released. Release cards from the Daily Plan.'}
           />
           <p className="small muted" style={{ margin: '8px 0 0' }}>A card is released only after its production drawing is validated <RuleTag n={36} /></p>
         </Card>
