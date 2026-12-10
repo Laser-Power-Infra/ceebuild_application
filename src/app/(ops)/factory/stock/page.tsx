@@ -9,6 +9,7 @@ import { StorePopups } from '@/modules/satya/ui/StorePopups';
 import { StoreStockPage } from '@/modules/rm/ui/StoreStockPage';
 import { listStoreStockAction } from '@/app/actions/storeStock';
 import { entryDeleteStates } from '@/modules/stores/server/entryDelete';
+import { stockRowRefs } from '@/modules/production/server/stockPlanReduce';
 import { EntryDeleteCell } from '@/modules/stores/ui/EntryDelete';
 import { StockPending } from '@/modules/finance/ui/FlowPending';
 import { Msg } from '@/modules/stores/ui/kit';
@@ -47,6 +48,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
   // Entry delete with Admin approval (Puja 07-12-2026): store rows get Request delete / Delete (Admin) + their state.
   const storeIds = list.slice(0, 300).filter((r) => r.key.startsWith('STORE|') && r.sourceId).map((r) => r.sourceId!);
   const delStates = user && storeIds.length ? await entryDeleteStates('STORE_STOCK', storeIds, user).catch(() => null) : null;
+  // Stock first (Puja 10-12-2026): a row reserved / allocated to an order shows the PO + mark (allocation / cutting job).
+  const cutIds = list.slice(0, 300).filter((r) => r.key.startsWith('CUTPIECE|') && r.sourceId).map((r) => r.sourceId!);
+  const refs = storeIds.length || cutIds.length ? await stockRowRefs(storeIds, cutIds).catch(() => null) : null;
+  const refsOf = (r: SectionListRow) => (r.sourceId ? (refs?.get(`${r.key.startsWith('STORE|') ? 'STORE' : 'CUTPIECE'}|${r.sourceId}`) ?? []) : []);
   const delCell = (r: SectionListRow) =>
     delStates && r.key.startsWith('STORE|') && r.sourceId ? (
       <EntryDeleteCell kind="STORE_STOCK" id={r.sourceId} st={delStates.rows[r.sourceId]} ready={delStates.ready} label={`${r.section} ${r.lengthMm ?? ''} mm × ${r.pcs}`} />
@@ -119,7 +124,12 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
                 r.lengthMm != null ? r.lengthMm.toLocaleString('en-IN') : '–',
                 <b key="p">{r.pcs}</b>,
                 r.kg.toLocaleString('en-IN', { maximumFractionDigits: 1 }),
-                r.poNumber ? `${r.poNumber}${r.markNo ? ` · ${r.markNo}` : ''}${r.partCode ? ` · ${r.partCode}` : ''}` : r.hold ? tr(lang, 'on hold', 'होल्ड') : tr(lang, 'free', 'फ्री'),
+                <span key="o" className="flex flex-col">
+                  <span>{r.poNumber ? `${r.poNumber}${r.markNo ? ` · ${r.markNo}` : ''}${r.partCode ? ` · ${r.partCode}` : ''}` : r.hold ? tr(lang, 'on hold', 'होल्ड') : tr(lang, 'free', 'फ्री')}</span>
+                  {refsOf(r).map((t) => (
+                    <span key={t} className="small muted">{t}</span>
+                  ))}
+                </span>,
                 r.ageDays != null ? <span key="a" style={r.aged ? { color: 'var(--bad)', fontWeight: 700 } : undefined}>{r.ageDays}{r.aged ? ` – ${tr(lang, 'decide', 'फैसला')}` : ''}</span> : '–',
                 action(r),
               ])}

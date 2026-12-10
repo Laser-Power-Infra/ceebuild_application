@@ -8,6 +8,7 @@ import { ProgressView } from './ProgressView';
 import { MarkStagesView } from './MarkStagesView';
 import { RoutingEditor } from './RoutingEditor';
 import { ProductionPlanView } from './ProductionPlanView';
+import { StockCoverPanel } from './StockCoverPanel';
 
 type Sub = 'jobs' | 'progress' | 'routing' | 'plan' | 'entries';
 const SUBS: { key: Sub; label: string }[] = [
@@ -46,7 +47,13 @@ export function OrderProductionTab({ orderId, role, onChanged }: { orderId: numb
         ))}
       </div>
       <div role="tabpanel">
-        {sub === 'jobs' && <ProductionPlanView orderId={orderId} role={role} onChanged={bump} />}
+        {sub === 'jobs' && (
+          <div className="flex flex-col gap-4">
+            {/* Stock first (Puja 10-12-2026): pieces from stock per mark and the plan left to cut. */}
+            <StockCoverPanel orderId={orderId} reloadToken={token} />
+            <ProductionPlanView orderId={orderId} role={role} onChanged={bump} />
+          </div>
+        )}
         {sub === 'progress' && (
           <div className="flex flex-col gap-4">
             <MarkStagesView orderId={orderId} reloadToken={token} />

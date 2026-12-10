@@ -128,12 +128,21 @@ export async function generateProductionPlan(orderId: number, user: AuthUser, mo
     // Open demand = BOM pieces less pieces in kept jobs.
     const kept = new Map<string, number>();
     for (const j of keep) for (const l of j.lines) kept.set(`${l.markNo}|${l.lengthMm}`, (kept.get(`${l.markNo}|${l.lengthMm}`) ?? 0) + l.piecesPlanned);
+    // Stock first (Puja 10-12-2026): pieces approved from stock as cut pieces / finished / galvanised parts need no
+    // cutting – netted after the kept jobs (those were reduced by the same pieces on approval). Bars / offcuts reserved
+    // to the order are planned below as store stock.
+    const stockPcs = new Map<string, number>();
+    for (const a of await tx.stockAllocation.groupBy({ by: ['markNo', 'cutLengthMm'], where: { orderId, status: 'APPROVED', sourceKind: 'CUT_PIECE' }, _sum: { pcs: true } }))
+      stockPcs.set(`${a.markNo.trim().toUpperCase()}|${a.cutLengthMm}`, (stockPcs.get(`${a.markNo.trim().toUpperCase()}|${a.cutLengthMm}`) ?? 0) + (a._sum.pcs ?? 0));
     let demand: Record<string, DemandPiece[]> = {};
     for (const p of input.pieces) {
       const k = `${p.markNo}|${p.lengthMm}`;
       const used = Math.min(p.qty, kept.get(k) ?? 0);
       kept.set(k, (kept.get(k) ?? 0) - used);
-      if (p.qty - used > 0) (demand[p.sectionKey] ??= []).push({ orderId, poNumber: order?.poNumber ?? '', markNo: p.markNo, lengthMm: p.lengthMm, qty: p.qty - used, sectionKey: p.sectionKey });
+      const sk = `${p.markNo.trim().toUpperCase()}|${p.lengthMm}`;
+      const stocked = Math.min(p.qty - used, stockPcs.get(sk) ?? 0);
+      stockPcs.set(sk, (stockPcs.get(sk) ?? 0) - stocked);
+      if (p.qty - used - stocked > 0) (demand[p.sectionKey] ??= []).push({ orderId, poNumber: order?.poNumber ?? '', markNo: p.markNo, lengthMm: p.lengthMm, qty: p.qty - used - stocked, sectionKey: p.sectionKey });
     }
     const regroup = (pieces: DemandPiece[]) => {
       const d: Record<string, DemandPiece[]> = {};

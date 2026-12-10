@@ -115,6 +115,14 @@ export async function saveAutoEntryAction(input: unknown) {
 export async function orderProductionPlanAction(orderId: unknown) {
   return read(() => orderProductionPlan(toId(orderId, 'order')));
 }
+/** Stock first (Puja 10-12-2026): per mark – pieces from stock (allocation, source row, approved by / on) and the plan left to cut. */
+export async function orderStockCoverAction(orderId: unknown) {
+  return read(async () => {
+    const id = toId(orderId, 'order');
+    const { orderStockCover } = await import('@/modules/production/server/stockPlanReduce');
+    return (await orderStockCover([id])).get(id) ?? { orderId: id, marks: [], excess: [] };
+  });
+}
 /** Reserve new material to uncovered BOM items (existing reservations stay). */
 export async function generateProductionPlanAction(orderId: unknown) {
   return write((user) => generateProductionPlan(toId(orderId, 'order'), user, 'INCREMENTAL'), { roles: rolesWith('production.edit'), fallback: 'Could not make the production plan' });

@@ -74,8 +74,11 @@ interface Ctx {
   pending: { id: number; orderId: number | null; stockId: number | null; payload: Row }[];
 }
 
-/** Everything both jobs read: settings, live orders, indent lines with pieces, PO coverage and open pieces. */
-export async function load(): Promise<Ctx> {
+/**
+ * Everything both jobs read: settings, live orders, indent lines with pieces, PO coverage and open pieces. `orderIds`
+ * (stock first, Puja 10-12-2026): only these orders' indents / BOMs are read (the approval hook reads one order).
+ */
+export async function load(opts: { orderIds?: number[] } = {}): Promise<Ctx> {
   const { prisma } = await import('@/lib/prisma');
   const { getPlanSettings } = await import('@/modules/settings/server');
   const { loadSectionMasterIndex } = await import('@/modules/sections/server/keys');
@@ -105,7 +108,8 @@ export async function load(): Promise<Ctx> {
   const orders = new Map(ord.map((o) => [o.id, { id: o.id, poNumber: o.po_number, live: !o.cancel_status, due: ymd(o.delivery_due) }]));
 
   const inds = await q<{ id: number; order_id: number; indent_no: string; status: string; plan: unknown; erp_indent_no: string | null }>(
-    `SELECT id, order_id, indent_no, status, plan, erp_indent_no FROM rm_indents WHERE status IN ('ISSUED', 'DRAFT', 'LEGACY')`,
+    `SELECT id, order_id, indent_no, status, plan, erp_indent_no FROM rm_indents WHERE status IN ('ISSUED', 'DRAFT', 'LEGACY') AND ($1::int[] IS NULL OR order_id = ANY($1::int[]))`,
+    opts.orderIds ?? null,
   );
   const indById = new Map(inds.map((i) => [i.id, i]));
   const raw = inds.length
@@ -152,7 +156,8 @@ export async function load(): Promise<Ctx> {
   const bomRows = await q<{ order_id: number; mark: string | null; len: number | null; qty: unknown }>(
     `SELECT u.order_id, p.mark_no AS mark, p.length_mm AS len, coalesce(p.total_qty, p.qty_per_set)::float AS qty
        FROM bom_pieces p JOIN bom_uploads u ON u.id = p.upload_id
-      WHERE u.id = (SELECT max(x.id) FROM bom_uploads x WHERE x.order_id = u.order_id) AND p.length_mm > 0`,
+      WHERE u.id = (SELECT max(x.id) FROM bom_uploads x WHERE x.order_id = u.order_id) AND p.length_mm > 0 AND ($1::int[] IS NULL OR u.order_id = ANY($1::int[]))`,
+    opts.orderIds ?? null,
   );
   const bom = new Map<number, BomPieceIn[]>();
   for (const b of bomRows) if (b.mark) (bom.get(b.order_id) ?? bom.set(b.order_id, []).get(b.order_id)!).push({ markNo: b.mark, lengthMm: Number(b.len), qty: Number(b.qty) || 0 });

@@ -29,18 +29,23 @@ export async function approveAllocationLines(requestId: number, pickedRaw: unkno
     await prisma.approvalRequest.update({ where: { id: requestId }, data: { status: 'PENDING', decidedById: null, decidedByName: null, decidedAt: null } });
     throw new UserError('Give the reason for the lines not approved.');
   }
+  let result: string;
   try {
     const msg = await applyAllocation(req.orderId!, { allocationIds: approve }, remark || 'approved line-wise', admin);
     if (reject.length) {
       await prisma.stockAllocation.updateMany({ where: { id: { in: reject }, status: 'PENDING' }, data: { status: 'REJECTED', decidedAt: new Date() } });
       await prisma.editLog.createMany({ data: reject.map((id) => ({ tableName: 'stock_allocations', recordId: id, fieldName: 'status', oldValue: 'PENDING', newValue: `REJECTED (line-wise): ${remark}`, ...auditUser(admin) })) });
     }
-    const result = `Line-wise: ${approve.length} line(s) approved, ${reject.length} rejected. ${msg}`.slice(0, 1000);
+    result = `Line-wise: ${approve.length} line(s) approved, ${reject.length} rejected. ${msg}`.slice(0, 1000);
     await prisma.approvalRequest.update({ where: { id: requestId }, data: { status: 'APPROVED', result } });
     await prisma.editLog.create({ data: { tableName: 'approval_requests', recordId: requestId, fieldName: 'status', oldValue: 'PENDING', newValue: `APPROVED: ${result}`, ...auditUser(admin) } });
-    return result;
   } catch (e) {
     await prisma.approvalRequest.update({ where: { id: requestId }, data: { status: 'PENDING', decidedById: null, decidedByName: null, decidedAt: null, result: `Last line-wise approve failed: ${(e as Error).message.slice(0, 300)}` } });
     throw e;
   }
+  // Stock first (Puja 10-12-2026): the approved lines' uncut plan comes down, after the approval committed (never throws).
+  const plan = await import('@/modules/production/server/stockPlanReduce')
+    .then((m) => m.afterStockApproval(requestId, { id: admin.id, name: admin.name }))
+    .catch(() => null);
+  return plan ? `${result} · ${plan}`.slice(0, 1000) : result;
 }

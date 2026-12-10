@@ -415,32 +415,8 @@ export function planAbsReuse(groups: GroupIn[], targets: Map<string, ReuseTarget
 
 // ------------------------------------------------------------------ cutting jobs / cards after approval
 
-export interface PlannedLine {
-  id: number;
-  /** Job / card no. for the report. */
-  ref: string;
-  planned: number;
-  /** Pieces already cut / entered on the line – never gone below. */
-  floor: number;
-  /** Named by Puja (reduced first). */
-  preferred?: boolean;
-}
-
-/** Planned quantities reduced by `pcs` in total: Puja's named lines first, then in the order given; never below the floor. */
-export function reducePlanned(lines: PlannedLine[], pcs: number): { changes: { id: number; ref: string; oldPlanned: number; newPlanned: number; floor: number }[]; left: number } {
-  let left = Math.max(0, Math.floor(pcs));
-  const order = [...lines.filter((l) => l.preferred), ...lines.filter((l) => !l.preferred)];
-  const changes: { id: number; ref: string; oldPlanned: number; newPlanned: number; floor: number }[] = [];
-  for (const l of order) {
-    if (left <= 0) break;
-    const room = Math.max(0, l.planned - Math.max(0, l.floor));
-    const n = Math.min(room, left);
-    if (n <= 0) continue;
-    left -= n;
-    changes.push({ id: l.id, ref: l.ref, oldPlanned: l.planned, newPlanned: l.planned - n, floor: l.floor });
-  }
-  return { changes, left };
-}
+// Shared with every stock allocation (Puja 10-12-2026, src/lib/production/stockPlanReduce.ts – "stock first").
+export { reducePlanned, type PlannedLine } from '@/lib/production/stockPlanReduce';
 
 /** Pieces already taken off for request #req by earlier runs, read from the "[ABS_PARTS_REUSE_0912 #req −n]" notes. */
 export function reducedBefore(notes: (string | null | undefined)[], req: number): number {

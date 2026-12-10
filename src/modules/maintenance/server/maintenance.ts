@@ -44,6 +44,7 @@ import { ABS_PARTS_INPUT_HELP, ABS_PARTS_LABEL, runAbsPartsReuse } from './jobAb
 import { PART_DRAWINGS_INPUT_HELP, PART_DRAWINGS_LABEL, runPartDrawings1012 } from './jobPartDrawings1012';
 import { BOM_UPDATE_INPUT_HELP, BOM_UPDATE_LABEL, runBomUpdate1012 } from './jobBomUpdate1012';
 import { MC_BACKFILL_LABEL, runMcBackfill } from './jobMcBackfill';
+import { STOCK_FIRST_LABEL, runStockFirst1012, undoStockFirst } from './jobStockFirst1012';
 import { parseJobInput } from '@/lib/maintenance/jobInput';
 
 /** Format of ORDER9_M1M2_0912's box (key=value). */
@@ -119,6 +120,13 @@ export const JOBS = {
     backup: ['drawing_files', 'bom_pieces', 'admin_tasks'],
   },
   BOM_UPDATE_1012: { label: BOM_UPDATE_LABEL, files: [] as string[], run: runBomUpdate1012, tag: 'bom-update-1012', input: BOM_UPDATE_INPUT_HELP, backup: ['bom_uploads', 'bom_pieces', 'admin_tasks', 'register_lines'] },
+  STOCK_FIRST_1012: {
+    label: STOCK_FIRST_LABEL,
+    files: [] as string[],
+    run: runStockFirst1012,
+    tag: 'stock-first-1012',
+    backup: ['stock_allocations', 'approval_requests', 'exec_plan_log', 'production_job_lines', 'production_card_line', 'card_operation', 'production_card', 'rm_indent_lines'],
+  },
 } as const;
 export type JobKey = keyof typeof JOBS;
 export const JOB_KEYS = Object.keys(JOBS) as JobKey[];
@@ -360,6 +368,8 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
     // LCC plates from stock: auto-approved bars back to free and the run's plans / cards deleted go through the app
     // first (same path as Puja's "not OK"); the rest below in the transaction.
     if (r.job === 'LCC_PLATES_STOCK_0912') done.push(...(await undoLccPlatesStock(r.run_user, user)));
+    // Stock first (STOCK_FIRST_1012): plan reductions reversed from edit_logs, pending requests of the run deleted (app code).
+    if (r.job === 'STOCK_FIRST_1012') done.push(...(await undoStockFirst(r.run_user, user)));
     await c.query('BEGIN');
     try {
       const cr = await c.query('DELETE FROM cost_rates WHERE created_by_name = $1', [r.run_user]);
@@ -551,7 +561,13 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
         await restore('production_card', 'card_id', ['pieces']);
         await restore('rework_items', 'id', ['status', 'approved_by_name']);
         await restore('rm_indent_lines', 'id', ['bars', 'wt_kg', 'ordered_to_kind', 'order_note']);
-        const fr = (await c.query("SELECT to_regclass('qa_fab_lot_releases') AS t")).rows[0]?.t ? await c.query('DELETE FROM qa_fab_lot_releases WHERE released_by_name = $1', [r.run_user]) : { rowCount: 0 };
+        // Stock first markers the run wrote (its allocations' plan reduced) are undone with the lines.
+        await c.query(
+          `INSERT INTO "edit-logs" (table_name, record_id, field_name, old_value, new_value, user_id, user_name)
+           SELECT table_name, record_id, 'plan_reduce_undone', 'plan_reduced', $2, $3, $4 FROM "edit-logs" WHERE field_name = 'plan_reduced' AND user_name = $1`,
+          [r.run_user, `Undo of run #${id} (lines restored from the copy)`, user.id, user.name],
+        );
+        const fr =(await c.query("SELECT to_regclass('qa_fab_lot_releases') AS t")).rows[0]?.t ? await c.query('DELETE FROM qa_fab_lot_releases WHERE released_by_name = $1', [r.run_user]) : { rowCount: 0 };
         done.push(
           `${ar.rowCount} pending request(s), ${sa.rowCount} allocation(s), ${cp.rowCount} galvanised store row(s), ${el.rowCount} plan log row(s), ${rw.rowCount} rework item(s) deleted (approved ones kept); ${back} job / card / operation / indent / rework row(s) restored from the copy; ${fr.rowCount} 4.1 release(s) deleted`,
         );

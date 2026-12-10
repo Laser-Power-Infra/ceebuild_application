@@ -240,6 +240,11 @@ export async function undoStockAutoAssign(requestId: number, user: AuthUser, why
     await tx.approvalRequest.update({ where: { id: requestId }, data: { status: 'REJECTED', remark: tag, result: `${r.result ?? ''} · UNDONE: ${text!}`.slice(0, 1000) } });
     await tx.editLog.create({ data: { tableName: 'approval_requests', recordId: requestId, fieldName: 'status', oldValue: 'APPROVED (auto)', newValue: `REJECTED – ${tag}`.slice(0, 500), ...auditUser(user) } });
   });
+  // Stock first (Puja 10-12-2026): the Draft indent / plan lines reduced on the approval come back.
+  const back = await import('@/modules/production/server/stockPlanReduce')
+    .then((m) => m.reverseCover('approval_requests', requestId, { id: user.id, name: user.name }))
+    .catch((e: Error) => `plan reduction not undone: ${e.message}`);
+  text = `${text!} ${back}`;
   if (r.orderId) {
     const { generateProductionPlan } = await import('@/modules/production/server/jobs');
     await generateProductionPlan(r.orderId, user, 'INCREMENTAL').catch(() => null);

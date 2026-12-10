@@ -94,6 +94,10 @@ interface ApprovedMark {
   req: number | null;
   /** Jobs / cards made before this time carry these pieces (made later = already without them). */
   before: Date;
+  /** Approved allocation lines of the mark (stock first marker, Puja 10-12-2026). */
+  allocIds?: number[];
+  /** Every allocation's plan already reduced on approval (src/modules/production/server/stockPlanReduce.ts) – jobs / cards / indent not touched again. */
+  reducedAtApproval?: boolean;
 }
 
 export async function runAbsPartsReuse(ctx: JobCtx): Promise<JobReport> {
@@ -383,11 +387,22 @@ export async function runAbsPartsReuse(ctx: JobCtx): Promise<JobReport> {
     const { getPlanSettings } = await import('@/modules/settings/server');
     const st = await getPlanSettings();
     const { load } = await import('./jobStockToIndents');
-    const { barKg, barsToBuy, lineBalance } = await import('@/lib/rm/stockToIndents');
+    const { lineBalance } = await import('@/lib/rm/stockToIndents');
+    const { indentLineAfterTake, planCardReduction, takenFromNote, COVER_DONE } = await import('@/lib/production/stockPlanReduce');
+    const { applyCardReduction, applyIndentTake, applyJobLineCut, loadCardOps } = await import('@/modules/production/server/stockPlanReduce');
+    const actor = user ? { id: user.id, name: user.name } : { id: null, name: 'maintenance' };
     const ic = items.length ? await load() : null;
     const tag = (it: ApprovedMark) => (it.req ? `request #${it.req}` : 'after approval');
     for (const it of items) {
       const lead = { 'PO no.': it.po, Mark: markWithEx(it.mark, it.ex), 'Pcs from stock': it.pcs };
+      // Stock first (Puja 10-12-2026): the plan of these allocations was reduced when Puja approved – not again here.
+      if (it.reducedAtApproval) {
+        const t = `plan already reduced at the approval (stock first – allocation #${(it.allocIds ?? []).join(', #')})`;
+        jobRows.push({ ...lead, 'Job / card': 'cutting jobs', Note: t });
+        cardRows.push({ ...lead, 'Job / card': 'cards', Note: t });
+        indentRows.push({ ...lead, Indent: '–', Note: t });
+        continue;
+      }
       // (a) cutting jobs J-<order>-n
       const jl = await q<{ id: number; mark_no: string; pieces_planned: number; hold_reason: string | null; job_no: string; created_at: Date; cut: number }>(
         `SELECT l.id, l.mark_no, l.pieces_planned, l.hold_reason, j.job_no, j.created_at, coalesce((SELECT sum(b.pieces_cut) FROM production_job_bookings b WHERE b.job_line_id = l.id), 0)::int AS cut
@@ -410,8 +425,7 @@ export async function runAbsPartsReuse(ctx: JobCtx): Promise<JobReport> {
         await prisma.$transaction(async (tx) => {
           for (const c of jr.changes) {
             const n = c.oldPlanned - c.newPlanned;
-            await tx.$executeRawUnsafe(`UPDATE production_job_lines SET pieces_planned = $2, hold_reason = concat_ws(' | ', nullif(hold_reason, ''), $3::text) WHERE id = $1`, c.id, c.newPlanned, reduceNote(it.req!, n));
-            await log(tx, 'production_job_lines', c.id, 'pieces_planned', c.oldPlanned, `${c.newPlanned} – ${n} pcs ${it.mark} from galvanised store parts (${ABS_JOB_TAG}, request #${it.req} approved)`);
+            await applyJobLineCut(tx, c, actor, `${c.newPlanned} – ${n} pcs ${it.mark} from galvanised store parts (${ABS_JOB_TAG}, request #${it.req} approved)`, reduceNote(it.req!, n));
           }
         });
       }
@@ -427,39 +441,24 @@ export async function runAbsPartsReuse(ctx: JobCtx): Promise<JobReport> {
       const cMine = cl.filter((l) => markKey(l.mark_no) === markKey(it.mark));
       const cDone = it.req ? reducedBefore(cMine.map((l) => l.priority_note), it.req) : 0;
       const cCand = cMine.filter((l) => l.status === 'OPEN' && ['DRAFT', 'RELEASED'].includes(l.plan_status) && new Date(l.created_at) < it.before);
-      const cr = reducePlanned(cCand.map((l) => ({ id: l.id, ref: l.card_no, planned: Number(l.planned_pcs), floor: Math.max(0, Number(l.made)) })), it.pcs - cDone);
+      // Shared with every stock allocation (stock first, src/lib/production/stockPlanReduce.ts): lines never below what is
+      // entered, the card's operations never below what is entered at them (combined cards: only this order's line).
+      const cardOps = await loadCardOps([...new Set(cCand.map((l) => Number(l.card_id)))]);
+      const cr = planCardReduction(
+        cCand.map((l) => ({ id: Number(l.id), cardId: Number(l.card_id), cardNo: l.card_no, planned: Number(l.planned_pcs), made: Math.max(0, Number(l.made)), ops: (Array.isArray(l.process_route) ? (l.process_route as { op?: string }[]) : []).map((r) => String(r.op ?? '')).filter(Boolean), unitKg: num(l.unit_wt_kg) || null })),
+        cardOps,
+        it.pcs - cDone,
+      );
       for (const l of cMine.filter((x) => x.status === 'OPEN' && ['DRAFT', 'RELEASED'].includes(x.plan_status))) {
-        const c = cr.changes.find((x) => x.id === l.id);
+        const c = cr.lines.find((x) => x.id === Number(l.id));
         cardRows.push({ ...lead, 'Job / card': `card ${l.card_no} (plan ${l.plan_no}, ${l.plan_status.toLowerCase()})`, 'Old planned': Number(l.planned_pcs), 'Cut / entered on it': Number(l.made), 'New planned': c ? c.newPlanned : Number(l.planned_pcs), Note: c ? `−${c.oldPlanned - c.newPlanned} (${tag(it)})${c.newPlanned === 0 ? ' – line closed' : ''}; bars on the card not re-nested (the pieces not cut stay on the bar)` : new Date(l.created_at) >= it.before ? 'made after the approval – already without these pieces' : Number(l.planned_pcs) <= Number(l.made) ? 'all planned pieces cut / entered – not changed' : 'not needed' });
       }
       if (cDone) cardRows.push({ ...lead, 'Job / card': 'cards', Note: `${cDone} pcs already taken off in an earlier run` });
       if (cr.left > 0 && cCand.length) cardRows.push({ ...lead, 'Job / card': 'cards', Note: `${cr.left} pcs not taken off – no uncut pieces left on open cards` });
       if (!cCand.length && !cDone) cardRows.push({ ...lead, 'Job / card': 'cards', Note: `no open card line for ${it.mark} made before the approval – nothing to change` });
-      if (doApply && cr.changes.length && it.req) {
+      if (doApply && cr.lines.length && it.req) {
         await prisma.$transaction(async (tx) => {
-          for (const c of cr.changes) {
-            const l = cCand.find((x) => x.id === c.id)!;
-            const n = c.oldPlanned - c.newPlanned;
-            await tx.$executeRawUnsafe(
-              `UPDATE production_card_line SET planned_pcs = $2, priority_note = concat_ws(' · ', nullif(priority_note, ''), $3::text), status = CASE WHEN $2 = 0 THEN 'CLOSED' ELSE status END, closed_at = CASE WHEN $2 = 0 THEN now() ELSE closed_at END WHERE card_line_id = $1`,
-              c.id,
-              c.newPlanned,
-              reduceNote(it.req!, n),
-            );
-            await log(tx, 'production_card_line', c.id, 'planned_pcs', c.oldPlanned, `${c.newPlanned} – ${n} pcs ${it.mark} from galvanised store parts (${ABS_JOB_TAG}, request #${it.req} approved)`);
-            const ops = (Array.isArray(l.process_route) ? (l.process_route as { op?: string }[]) : []).map((r) => String(r.op ?? '')).filter(Boolean);
-            const unit = num(l.unit_wt_kg);
-            const changed = await tx.$queryRawUnsafe<{ id: number; planned_pcs: number }[]>(
-              `UPDATE card_operation SET planned_pcs = greatest(0, planned_pcs - $2), planned_kg = CASE WHEN planned_kg IS NULL OR $3::numeric = 0 THEN planned_kg ELSE greatest(0, planned_kg - $3::numeric) END WHERE card_id = $1 AND operation = ANY($4::text[]) RETURNING id, planned_pcs`,
-              l.card_id,
-              n,
-              r3(unit * n),
-              ops,
-            );
-            for (const o of changed) await log(tx, 'card_operation', o.id, 'planned_pcs', Number(o.planned_pcs) + n, `${o.planned_pcs} (${ABS_JOB_TAG} #${it.req}, card ${l.card_no} ${it.mark})`);
-            await tx.$executeRawUnsafe(`UPDATE production_card SET pieces = greatest(0, pieces - $2) WHERE card_id = $1`, l.card_id, n);
-            await log(tx, 'production_card', l.card_id, 'pieces', null, `−${n} (${ABS_JOB_TAG} #${it.req}, ${it.mark})`);
-          }
+          await applyCardReduction(tx, cr, `${ABS_JOB_TAG} request #${it.req}`, it.mark, actor, [], (n) => reduceNote(it.req!, n));
         });
       }
 
@@ -497,29 +496,40 @@ export async function runAbsPartsReuse(ctx: JobCtx): Promise<JobReport> {
             flag(it.po, it.mark, `${l.indentNo} ${l.section} × ${l.barLengthMm} is on a PO (${l.coverage.basis}) – not changed; ${take} pcs ${it.mark} from galvanised stock`);
             continue;
           }
-          let left = take;
-          const bal = l.pieces.map((p) => {
-            if (markKey(p.markNo) !== markKey(it.mark) || left <= 0) return { markNo: p.markNo, lengthMm: p.lengthMm, qty: p.pcs };
-            const n = Math.min(left, p.pcs);
-            left -= n;
-            return { markNo: p.markNo, lengthMm: p.lengthMm, qty: p.pcs - n };
-          });
-          const newBars = Math.min(l.bars, barsToBuy(bal, l.barLengthMm, { kerfMm: st.kerfMm, endAllowanceMm: st.endAllowanceMm, nestPlusMm: st.nestPlusMm }));
+          // Shared with every stock allocation (stock first): bars re-nested on the pieces left after every earlier take
+          // noted on the line (this job's notes and "[FROM STOCK …]").
+          const after = indentLineAfterTake(
+            { id: l.id, indentNo: l.indentNo, status: l.indentStatus, orderedToKind: l.orderedToKind, onPo: null, bars: l.bars, bufferBars: l.bufferBars, barLengthMm: l.barLengthMm, kgPerM: l.kgPerM, wtKg: l.wtKg, pieces: l.pieces, taken: takenFromNote(l.orderNote) },
+            it.mark,
+            take,
+            { kerfMm: st.kerfMm, endAllowanceMm: st.endAllowanceMm, nestPlusMm: st.nestPlusMm },
+          );
+          const newBars = after.newBars;
           if (newBars >= l.bars) {
             indentRows.push({ ...base, 'New bars': l.bars, 'New kg': l.wtKg, Note: `${take} pcs from stock – the same bars are still needed (no change)` });
             continue;
           }
-          const newKg = newBars === 0 ? 0 : (barKg(newBars + l.bufferBars, l.barLengthMm, l.kgPerM) ?? l.wtKg);
+          const newKg = after.newKg;
           indentRows.push({ ...base, 'New bars': newBars, 'New kg': newKg, Note: `${take} pcs from stock (${tag(it)})${newBars === 0 ? ' – line From stock (off the To order list)' : ''}` });
           if (doApply && it.req) {
-            const note = `${l.orderNote ? `${l.orderNote} · ` : ''}${reduceNote(it.req, take)} (${it.mark})`.slice(0, 1000);
-            const data = newBars === 0 ? { orderedToKind: 'STOCK', orderNote: note } : { bars: newBars, wtKg: newKg, orderNote: note };
+            const note = `${reduceNote(it.req, take)} (${it.mark})`;
             await prisma.$transaction(async (tx) => {
-              await tx.rmIndentLine.update({ where: { id: l.id }, data });
-              await log(tx, 'rm_indent_lines', l.id, newBars === 0 ? 'ordered_to_kind' : 'bars', newBars === 0 ? l.orderedToKind : l.bars, `${newBars === 0 ? 'STOCK' : newBars} – ${take} pcs ${it.mark} from galvanised store parts (${ABS_JOB_TAG}, request #${it.req} approved)`);
+              await applyIndentTake(tx, { id: l.id, indentNo: l.indentNo, bars: l.bars, wtKg: l.wtKg, orderedToKind: l.orderedToKind, note: l.orderNote }, after, note, `${newBars === 0 ? 'STOCK' : newBars} – ${take} pcs ${it.mark} from galvanised store parts (${ABS_JOB_TAG}, request #${it.req} approved)`, actor);
             });
+            l.orderNote = `${l.orderNote ? `${l.orderNote} · ` : ''}${note}`.slice(0, 1000);
+            if (after.toStock) l.orderedToKind = 'STOCK';
+            else {
+              l.bars = newBars;
+              l.wtKg = newKg;
+            }
           }
         }
+      }
+      // Stock first marker (Puja 10-12-2026): these allocations' plan is reduced – the approval hook / daily job
+      // stock-first-plan never take them off again.
+      if (doApply && it.req && it.allocIds?.length) {
+        const text = `reduced by the galvanised parts job ${ABS_JOB_TAG} (request #${it.req}, ${it.mark})`;
+        await prisma.editLog.createMany({ data: it.allocIds.map((id) => ({ tableName: 'stock_allocations', recordId: id, fieldName: COVER_DONE, oldValue: null, newValue: text, userId: actor.id, userName: actor.name })) });
       }
     }
 
@@ -627,6 +637,11 @@ export async function runAbsPartsReuse(ctx: JobCtx): Promise<JobReport> {
     };
   });
   const items: ApprovedMark[] = [];
+  // Stock first (Puja 10-12-2026): allocations whose plan was reduced on Puja's approval (marker not written by this job).
+  const { coverStates } = await import('@/modules/production/server/stockPlanReduce');
+  const { COVER_DONE: DONE } = await import('@/lib/production/stockPlanReduce');
+  const marks = await coverStates('stock_allocations', allocs.filter((a) => a.status === 'APPROVED').map((a) => Number(a.id)));
+  const atApproval = (id: number) => marks.get(id)?.field === DONE && !String(marks.get(id)?.text ?? '').startsWith('reduced by the galvanised parts job');
   for (const p of prior.filter((x) => x.status === 'APPROVED' && x.order_id)) {
     const as = allocs.filter((a) => a.approval_request_id === p.id && a.status === 'APPROVED');
     const byMark = new Map<string, typeof as>();
@@ -635,7 +650,8 @@ export async function runAbsPartsReuse(ctx: JobCtx): Promise<JobReport> {
     for (const list of byMark.values()) {
       const mark = list[0].mark_no;
       const g = ABS_GROUPS.find((x) => markKey(x.newMark) === markKey(mark) && x.poKeys.includes(poNoKey(po)));
-      items.push({ orderId: p.order_id!, po, mark, pcs: list.reduce((s, a) => s + a.pcs, 0), ex: exMarkText(list.map((a) => ({ oldMark: oldMarkOf.get(a.source_id) ?? '', pcs: a.pcs }))), jobs: g?.jobs ?? [], req: p.id, before: p.decided_at ?? new Date() });
+      const allocIds = list.map((a) => Number(a.id));
+      items.push({ orderId: p.order_id!, po, mark, pcs: list.reduce((s, a) => s + a.pcs, 0), ex: exMarkText(list.map((a) => ({ oldMark: oldMarkOf.get(a.source_id) ?? '', pcs: a.pcs }))), jobs: g?.jobs ?? [], req: p.id, before: p.decided_at ?? new Date(), allocIds, reducedAtApproval: allocIds.every(atApproval) });
     }
   }
   await afterApproval(items, apply);

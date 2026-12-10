@@ -53,6 +53,9 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   // length / repeat product) without a page visit; one BOM check per docket; our proposal drawing; offer flow when it passes.
   'auto-bom': async () => (await import('@/modules/costing/server/autoBomDocket')).runAutoBomJob(),
   'po-copy-finder': async () => (await import('@/modules/orders/server/poCopyFinder')).runPoCopyFinder(),
+  // Stock first (Puja 10-12-2026): safety net – stock allocations / stock assigns approved since exec_settings
+  // STOCK_FIRST_FROM whose uncut plan was not reduced on approval (failed / missed) get it now. Never raises a request.
+  'stock-first-plan': async () => (await import('@/modules/production/server/stockPlanReduce')).runStockFirstPlan(),
   // Puja 07-12-2026: approved sheets inside the PO documents -> BOM drawing nos. (file name rule, then one cached AI
   // title-block reading per file, capped by exec_settings APPROVED_DWG_AI_MAX; AI links in Puja's AI review).
   'approved-drawing-link': async () => (await import('@/modules/drawingmap/server/titleLink')).runApprovedDrawingLink(),

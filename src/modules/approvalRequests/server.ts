@@ -241,11 +241,11 @@ export async function decideApprovalRequest(id: number, approve: boolean, remark
     await onRejected(r.type, r.orderId, obj(r.payload), id, remark, admin);
     return { id, status: 'REJECTED' };
   }
+  let result: string;
   try {
-    const result = await apply(r.type as RequestType, r.orderId, obj(r.payload), remark || 'approved', admin, id);
+    result = await apply(r.type as RequestType, r.orderId, obj(r.payload), remark || 'approved', admin, id);
     await prisma.approvalRequest.update({ where: { id }, data: { status: 'APPROVED', result } });
     await log(prisma, admin, id, 'status', 'PENDING', `APPROVED: ${result}`);
-    return { id, status: 'APPROVED', result };
   } catch (e) {
     const msg = (e as Error).message.slice(0, 500);
     await prisma.approvalRequest.update({ where: { id }, data: { status: 'PENDING', decidedById: null, decidedByName: null, decidedAt: null, result: `Last approve failed: ${msg}` } });
@@ -253,6 +253,15 @@ export async function decideApprovalRequest(id: number, approve: boolean, remark
     if (e instanceof UserError) throw new UserError(`Could not apply: ${msg}`);
     throw e;
   }
+  // Stock first (Puja 10-12-2026): stock now covers the order's marks – its uncut plan (cutting jobs, cards, Draft
+  // indent) comes down, after the approval committed; never throws (failures logged, retried by stock-first-plan).
+  if (r.type === 'STOCK_ALLOCATION' || r.type === 'STOCK_ASSIGN') {
+    const plan = await import('@/modules/production/server/stockPlanReduce')
+      .then((m) => m.afterStockApproval(id, { id: admin.id, name: admin.name }))
+      .catch(() => null);
+    if (plan) return { id, status: 'APPROVED', result: `${result} · ${plan}`.slice(0, 1000) };
+  }
+  return { id, status: 'APPROVED', result };
 }
 
 /** The requester (or Admin) withdraws a pending request. */

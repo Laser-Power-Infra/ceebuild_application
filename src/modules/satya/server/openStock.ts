@@ -97,6 +97,12 @@ async function loadNeeds(): Promise<UncoveredNeed[]> {
   return out;
 }
 
+/** Inputs of the open-stock match (free sources, uncovered needs, settings) – also read by STOCK_FIRST_1012. */
+export async function openStockInputs(): Promise<{ sources: (StockSource & { label: string })[]; needs: UncoveredNeed[]; settings: { allowanceMm: number; sameGrade: boolean } }> {
+  const [s, sources, needs] = await Promise.all([getSatyaSettings(), loadSources(), loadNeeds()]);
+  return { sources, needs, settings: { allowanceMm: s.cutAllowanceMm, sameGrade: s.sameGrade } };
+}
+
 /** Current match (sources x uncovered needs). */
 export async function computeOpenStock(): Promise<{ allocations: (Allocation & { sourceLabel: string; priorityRank: number })[]; summary: { mt: number; orders: number; kg: number }; allowanceMm: number }> {
   const [s, sources, needs] = await Promise.all([getSatyaSettings(), loadSources(), loadNeeds()]);
@@ -140,6 +146,14 @@ export async function requestAllocation(orderId: number, reasonIn: unknown, user
   const { allocations } = await computeOpenStock();
   const mine = allocations.filter((a) => a.orderId === orderId);
   if (!mine.length) throw new UserError('No open stock matches this order now.');
+  return raiseAllocationRequest(orderId, mine, reasonIn, user);
+}
+
+/**
+ * Allocation lines (PENDING) + one STOCK_ALLOCATION request for Puja for one order – the Start-from-stock request, also
+ * raised by Maintenance STOCK_FIRST_1012 (extra payload: job tag + "Puja decides"; no auto rule for this type).
+ */
+export async function raiseAllocationRequest(orderId: number, mine: (Allocation & { sourceLabel: string })[], reasonIn: unknown, user: AuthUser, extra: Record<string, unknown> = {}) {
   const rows = await prisma.$transaction(async (tx) => {
     const out = [];
     for (const a of mine) {
@@ -156,7 +170,7 @@ export async function requestAllocation(orderId: number, reasonIn: unknown, user
   const reason = String(reasonIn ?? '').trim() || `Start now from open stock: ${pcs} pcs / ${kg} kg`;
   let req: { id: number };
   try {
-    req = await createApprovalRequest({ type: 'STOCK_ALLOCATION', orderId, reason, payload: { allocationIds: rows.map((r) => r.id), pcs, kg } }, user);
+    req = await createApprovalRequest({ type: 'STOCK_ALLOCATION', orderId, reason, payload: { ...extra, allocationIds: rows.map((r) => r.id), pcs, kg } }, user);
   } catch (e) {
     await prisma.stockAllocation.updateMany({ where: { id: { in: rows.map((r) => r.id) } }, data: { status: 'WITHDRAWN' } });
     throw e;
