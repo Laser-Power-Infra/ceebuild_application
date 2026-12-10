@@ -53,6 +53,7 @@ import { PER_MARK_INPUT_HELP, PER_MARK_LABEL, runPerMarkDrawings } from './jobPe
 import { ASSEMBLY_ANNEX_INPUT_HELP, ASSEMBLY_ANNEX_LABEL, runAssemblyAnnex1012 } from './jobAssemblyAnnex1012';
 import { MAP_UNMAPPED_INPUT_HELP, MAP_UNMAPPED_LABEL, runMapUnmapped1012 } from './jobMapUnmapped1012';
 import { HOLES_CAPTURE_INPUT_HELP, HOLES_CAPTURE_LABEL, runHolesCapture1012 } from './jobHolesCapture1012';
+import { WELD_ROUTE_INPUT_HELP, WELD_ROUTE_LABEL, runWeldRoute1012, undoWeldRoute } from './jobWeldRoute1012';
 import { parseJobInput } from '@/lib/maintenance/jobInput';
 
 /** Format of ORDER9_M1M2_0912's box (key=value). */
@@ -184,6 +185,15 @@ export const JOBS = {
     // drawing_files: captured features on the client files (meta) + superseded per-mark sheets come back;
     // drawing_features: library-row features of the run; drawing_validations / part_validations / admin_tasks as rule 216.
     backup: ['drawing_files', 'drawing_features', 'drawing_validations', 'part_validations', 'admin_tasks'],
+  },
+  // Rule 221 (Puja 10-12-2026 "Welding stage data – why not showing?"): welded marks by rules -> WELDING on their route.
+  WELD_ROUTE_1012: {
+    label: WELD_ROUTE_LABEL,
+    files: [] as string[],
+    run: runWeldRoute1012,
+    tag: 'weld-route-1012',
+    input: WELD_ROUTE_INPUT_HELP,
+    backup: ['mark_route_override', 'production_card_line', 'card_operation'],
   },
 } as const;
 export type JobKey = keyof typeof JOBS;
@@ -913,6 +923,8 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
         const sr = await c.query("DELETE FROM scrap_entries WHERE source = 'STAGE_AUTO' AND created_by_name = $1", [r.run_user]);
         done.push(`${sr.rowCount} re-booked scrap rows deleted`);
       }
+      // Welding on the route (WELD_ROUTE_1012, rule 221): routes, card-line routes and card operations of the run back.
+      if (r.job === 'WELD_ROUTE_1012') done.push(await undoWeldRoute(c, r.run_user, bk));
       // Stage entry re-booking (STAGE_REBOOK_1012): its correction entries + scrap re-split rows go (their order / mark
       // bookings with the production_entries delete below); line / card status and OVERRUN flags back from the run's copy.
       if (r.job === 'STAGE_REBOOK_1012') {

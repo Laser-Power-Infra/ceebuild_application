@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { tr, type Lang } from '@/lib/ui/hub';
-import { ENTRY_STAGES, stageHref } from '@/lib/factory/stageEntry';
+import { ENTRY_STAGES, FIRST_PIECE_NOTE, stageHref } from '@/lib/factory/stageEntry';
 
 /**
  * Stage picker of the "Stage entry" screen (Puja 06-12-2026): pick the stage, then enter lot by lot with the sample
@@ -26,10 +26,11 @@ export function StagePicker({ active, lang = 'en' }: { active: string; lang?: La
         })}
       </nav>
       <p className="text-xs text-slate-500" style={{ margin: '6px 0 0' }}>
+        {/* 10-12-2026: the first-piece check stopped blocking entries – the note says so (FIRST_PIECE_NOTE). */}
         {tr(
           lang,
-          'Enter lot by lot: each card line (or cut-stock lot) with the pieces done and the sample check. The first piece of a mark on each setup must pass the stage inspection before the rest is entered (QA).',
-          'लॉट दर लॉट भरें: हर कार्ड लाइन के पीस और सैंपल जाँच। हर सेटअप पर मार्क का पहला पीस जाँच में पास होना चाहिए।',
+          `Enter lot by lot: each card line (or cut-stock lot) with the pieces done and the sample check. ${FIRST_PIECE_NOTE}.`,
+          'लॉट दर लॉट भरें: हर कार्ड लाइन के पीस और सैंपल जाँच। हर सेटअप पर पहले पीस की जाँच की व्यवस्था करें (एंट्री कभी नहीं रुकती)।',
         )}
       </p>
     </div>
