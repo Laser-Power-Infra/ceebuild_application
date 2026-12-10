@@ -69,6 +69,7 @@ export async function runBomUpdate1012(ctx: JobCtx): Promise<JobReport> {
   const { checkPieces, isNotFabricated } = await import('@/lib/bom/checks');
   const { saleItemOfRaw } = await import('@/lib/bom/saleItems');
   const { pieceDrawingNo } = await import('@/modules/drawingmap/server/approvedRefs');
+  const { toConfirmState, EMPTY_TO_CONFIRM } = await import('@/modules/drawingmap/server/approvedLink');
   const { recheckUpload, lockUpload } = await import('@/modules/bom/server/mutations');
   const { BOM_TASK_SOURCE, bomOwnerUser } = await import('@/modules/satya/server/bomValidatedRematch');
   const authUser = user ? ({ id: user.id, name: user.name, username: 'maintenance', role: 'Admin' } as AuthUser) : null;
@@ -217,6 +218,15 @@ export async function runBomUpdate1012(ctx: JobCtx): Promise<JobReport> {
     const madeNow = !!(m?.made && up);
     const ps = up ? (piecesOf.get(up.id) ?? []) : [];
     const label = (p: P) => p.markNo?.trim() || `row ${p.rowNo}`;
+    // Drawing no. of a line: the client no. on it, else – rule 210 grandfather (fix 10-12-2026, as APPROVED_DRG_1012 /
+    // PART_DRAWINGS_1012) – the client file the mark's current part drawing was validated against.
+    const confirms = ps.length ? (await toConfirmState(o.id).catch(() => EMPTY_TO_CONFIRM)).confirms : EMPTY_TO_CONFIRM.confirms;
+    const drgNo = (p: P): string | null => {
+      const no = pieceDrawingNo(p.markNo, p.raw, p.lengthMm);
+      if (no) return no;
+      const c = p.markNo ? confirms.get(p.markNo.trim().toUpperCase()) : undefined;
+      return c ? `${c.drawingNo}${c.revision ? ` r${c.revision}` : ''} (confirmed by validation)` : null;
+    };
 
     // Sets fill (never on a BOM marked correct, never on a mark whose part drawing is validated).
     const valid = new Map((validOf.get(o.id) ?? []).filter((v) => v.markNo).map((v) => [markKey(v.markNo), v.validatedByName ?? 'the factory']));
@@ -275,7 +285,7 @@ export async function runBomUpdate1012(ctx: JobCtx): Promise<JobReport> {
         else t.filled2++;
       }
       filledRows.push({
-        'PO no.': o.poNumber, 'BOM file': up?.fileName ?? '', Row: p.rowNo, Mark: p.markNo ?? '', 'Drawing no.': pieceDrawingNo(p.markNo, p.raw, p.lengthMm) ?? '', Section: p.section ?? '', 'Length mm': p.lengthMm ?? '',
+        'PO no.': o.poNumber, 'BOM file': up?.fileName ?? '', Row: p.rowNo, Mark: p.markNo ?? '', 'Drawing no.': drgNo(p) ?? '', Section: p.section ?? '', 'Length mm': p.lengthMm ?? '',
         'Qty/set': f.qtyPerSet, Sets: `blank → ${f.sets}`, 'Total qty': `blank → ${f.totalQty}`, Rule: FILL_RULE_LABEL[f.rule], Basis: f.basis, Result: res,
       });
     }
@@ -296,13 +306,13 @@ export async function runBomUpdate1012(ctx: JobCtx): Promise<JobReport> {
     for (const i of notSetIdx) {
       const p = post[i];
       notSetRows.push({
-        'PO no.': o.poNumber, 'BOM file': up?.fileName ?? '', 'BOM status': up?.status ?? '', Row: p.rowNo, Mark: p.markNo ?? '', 'Drawing no.': pieceDrawingNo(p.markNo, p.raw, p.lengthMm) ?? '', Section: p.section ?? '', 'Length mm': p.lengthMm ?? '',
+        'PO no.': o.poNumber, 'BOM file': up?.fileName ?? '', 'BOM status': up?.status ?? '', Row: p.rowNo, Mark: p.markNo ?? '', 'Drawing no.': drgNo(p) ?? '', Section: p.section ?? '', 'Length mm': p.lengthMm ?? '',
         'Qty/set': p.qtyPerSet, 'Why not filled': skipped.get(p.id) ?? unfilledWhy.get(p.id) ?? (apply ? 'not filled' : 'filled on apply'),
       });
     }
     // In the dry run the planned fills are already in `post`: what stays not set is what Satya gets.
     t.notSetAfter += notSetIdx.length;
-    const noDrawing = post.filter((p) => !isNotFabricated(p.raw) && !pieceDrawingNo(p.markNo, p.raw, p.lengthMm));
+    const noDrawing = post.filter((p) => !isNotFabricated(p.raw) && !drgNo(p));
     t.noDrawing += noDrawing.length;
 
     // Marks on cutting jobs / indents not in the latest BOM.
@@ -337,10 +347,10 @@ export async function runBomUpdate1012(ctx: JobCtx): Promise<JobReport> {
       'No drawing no.': noDrawing.length, 'Marks on jobs / indents not in BOM': missingMarks.map((x) => `${x.mark} (${x.where.join(', ')})`).join('; '), 'Newer BOM source': newer.length,
     });
     post.forEach((p, i) => {
-      const extra = [qtyNotSet(p) ? 'Quantity not set (Qty/set given, Sets and Total qty blank)' : null, !isNotFabricated(p.raw) && !pieceDrawingNo(p.markNo, p.raw, p.lengthMm) ? 'No drawing no.' : null].filter(Boolean);
+      const extra = [qtyNotSet(p) ? 'Quantity not set (Qty/set given, Sets and Total qty blank)' : null, !isNotFabricated(p.raw) && !drgNo(p) ? 'No drawing no.' : null].filter(Boolean);
       if (!flags[i].issues && !extra.length) return;
       issueLines.push({
-        'PO no.': o.poNumber, 'BOM file': up?.fileName ?? '', Row: p.rowNo, Mark: p.markNo ?? '', 'Drawing no.': pieceDrawingNo(p.markNo, p.raw, p.lengthMm) ?? '', Section: p.section ?? '', 'Length mm': p.lengthMm ?? '',
+        'PO no.': o.poNumber, 'BOM file': up?.fileName ?? '', Row: p.rowNo, Mark: p.markNo ?? '', 'Drawing no.': drgNo(p) ?? '', Section: p.section ?? '', 'Length mm': p.lengthMm ?? '',
         'Qty/set': p.qtyPerSet ?? '', Sets: p.sets ?? '', 'Total qty': p.totalQty ?? '', Issues: [flags[i].issues, ...extra].filter(Boolean).join('; '),
       });
     });

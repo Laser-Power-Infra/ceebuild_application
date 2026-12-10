@@ -8,6 +8,7 @@ import { drawingKey } from '@/lib/drawingmap/mapping';
 import { fileLink } from '@/lib/drawingmap/links';
 import { lineApprovedNo, toConfirmForMark, type LinkSource } from '@/lib/drawingmap/approvedLink';
 import { NOT_AVAILABLE, approvalRefText, approvedByLetter, isApprovedForProduction, needsFormingDefault, pickApprovedRef, planCutLength, sortForShop, type ApprovedRef } from '@/lib/drawingmap/approvedRef';
+import { cardLineRef, withValidationConfirm, type CardLineRefIn } from '@/lib/drawingmap/validatedConfirm';
 import { audit, type Tx } from '@/modules/rm/server/common';
 import { orderClientLabel } from '@/lib/orders/clientRef';
 import { drawingRefLabel, ourDrawingNo } from '@/lib/drawings/drawingRef';
@@ -229,8 +230,8 @@ export async function markBoard(orderId: number): Promise<MarkBoard> {
     FROM production_entries WHERE operation IN ('CROPPING', 'SHEARING') AND order_id = ${orderId} GROUP BY 1`);
   const cutBy = new Map(cut.map((c) => [c.mark, c.pieces]));
   // Linking rule (Puja 10-12-2026): approved no. on the line > assembly sheet > the order's only approved drawing set.
-  const { approvedNosFor, toConfirmFiles } = await import('./approvedLink');
-  const [links, tcf] = await Promise.all([approvedNosFor(orderId, ps), toConfirmFiles(orderId).catch(() => [])]);
+  const { approvedNosFor, toConfirmState, EMPTY_TO_CONFIRM } = await import('./approvedLink');
+  const [links, tcs] = await Promise.all([approvedNosFor(orderId, ps), toConfirmState(orderId).catch(() => EMPTY_TO_CONFIRM)]);
   const nos = ps.map((p) => links.get(p.id)?.drawingNo ?? null);
   const [refs, parts, fo] = await Promise.all([
     approvedRefs(nos, orderId),
@@ -239,12 +240,14 @@ export async function markBoard(orderId: number): Promise<MarkBoard> {
   ]);
   const rows: MarkBoardRow[] = ps.map((p, i) => {
     const no = nos[i];
-    const a0 = no ? (refs.get(drawingKey(no)) ?? null) : null;
-    // Files attached "to confirm" (unclear no. / rev) ride along – shown amber, never counted as the approved drawing.
-    const tc = toConfirmForMark(tcf, p.markNo);
     const source: LinkSource | null = links.get(p.id)?.source ?? null;
+    // Grandfather (fix 10-12-2026): a mark validated against a file "to confirm" has that file as its approved drawing.
+    const ra = no ? (refs.get(drawingKey(no)) ?? null) : null;
+    const a0 = withValidationConfirm(ra ? { ...ra, source } : null, tcs.confirms.get(upper(p.markNo!)));
+    // Files attached "to confirm" (unclear no. / rev) ride along – shown amber, never counted as the approved drawing.
+    const tc = toConfirmForMark(tcs.files, p.markNo);
     const a: ApprovedRef | null = a0
-      ? { ...a0, source, ...(tc.length ? { toConfirm: tc } : {}) }
+      ? { ...a0, ...(tc.length ? { toConfirm: tc } : {}) }
       : tc.length
         ? { drawingNo: '', revision: null, client: null, letterNo: null, letterDate: null, href: null, fileId: null, state: 'MISSING', toConfirm: tc }
         : null;
@@ -288,19 +291,47 @@ export async function boardOrders() {
 
 // ---------------------------------------------------------------- production card release gate
 
-/** Card lines whose approved drawing is not available (no sheet), per card id. */
+/** A production card line as the approved-drawing check reads it (plan = its plan's status / release time). */
+export interface CardLineApprovedIn extends CardLineRefIn {
+  orderId: number;
+  markNo: string;
+}
+
+/**
+ * Approved drawing of production card lines (release gate, card views, stage entry): the line's drawing no. (latest
+ * approved revision: sheet, or approval letter); else – grandfather of rule 210, fix 10-12-2026 – the client file the
+ * mark's current part drawing was validated against ("confirmed by validation"), else the file named on a card released
+ * before rule 210; else as it is. Returns a lookup per line.
+ */
+export async function cardLinesApproved(lines: CardLineApprovedIn[], db: Db = prisma): Promise<(l: CardLineApprovedIn) => ApprovedRef | null> {
+  const byOrder = new Map<number, (string | null)[]>();
+  for (const l of lines) byOrder.set(l.orderId, [...(byOrder.get(l.orderId) ?? []), l.approvedDrawingNo]);
+  const { toConfirmState, EMPTY_TO_CONFIRM } = await import('./approvedLink');
+  const refs = new Map<number, Map<string, ApprovedRef>>();
+  const states = new Map<number, Awaited<ReturnType<typeof toConfirmState>>>();
+  for (const [oid, nos] of byOrder) {
+    refs.set(oid, await approvedRefs(nos, oid, db));
+    states.set(oid, await toConfirmState(oid, db).catch(() => EMPTY_TO_CONFIRM));
+  }
+  return (l) => {
+    const r = l.approvedDrawingNo ? (refs.get(l.orderId)?.get(drawingKey(l.approvedDrawingNo)) ?? null) : null;
+    const st = states.get(l.orderId);
+    return cardLineRef(l, r, st?.confirms.get(upper(l.markNo)), st?.orderFiles ?? []);
+  };
+}
+
+/** Card lines whose approved drawing is not available (no sheet / letter / validation against the file), per card id. */
 export async function cardDrawingGaps(cardIds: number[], db: Db = prisma): Promise<Map<number, string[]>> {
-  const lines = cardIds.length ? await db.planCardLine.findMany({ where: { cardId: { in: cardIds } }, select: { cardId: true, orderId: true, markNo: true, approvedDrawingNo: true } }) : [];
+  const rows = cardIds.length
+    ? await db.planCardLine.findMany({ where: { cardId: { in: cardIds } }, select: { cardId: true, cardNo: true, orderId: true, markNo: true, approvedDrawingNo: true, card: { select: { plan: { select: { status: true, releasedAt: true } } } } } })
+    : [];
+  const lines = rows.map((l) => ({ cardId: l.cardId, cardNo: l.cardNo, orderId: l.orderId, markNo: l.markNo, approvedDrawingNo: l.approvedDrawingNo, plan: l.card.plan }));
+  const approvedOf = await cardLinesApproved(lines, db);
   const out = new Map<number, string[]>();
-  const byOrder = new Map<number, typeof lines>();
-  for (const l of lines) byOrder.set(l.orderId, [...(byOrder.get(l.orderId) ?? []), l]);
-  for (const [oid, ls] of byOrder) {
-    const refs = await approvedRefs(ls.map((l) => l.approvedDrawingNo), oid, db);
-    for (const l of ls) {
-      const r = l.approvedDrawingNo ? refs.get(drawingKey(l.approvedDrawingNo)) : null;
-      if (isApprovedForProduction(r)) continue; // sheet uploaded, or approved by the client's letter (Puja 07-12-2026)
-      out.set(l.cardId, [...(out.get(l.cardId) ?? []), `${l.markNo} (${l.approvedDrawingNo ?? 'no drawing no.'})`]);
-    }
+  for (const l of lines) {
+    // Sheet uploaded, approved by the client's letter (Puja 07-12-2026), or validated against the client's file (fix 10-12-2026).
+    if (isApprovedForProduction(approvedOf(l))) continue;
+    out.set(l.cardId, [...(out.get(l.cardId) ?? []), `${l.markNo} (${l.approvedDrawingNo ?? 'no drawing no.'})`]);
   }
   return out;
 }

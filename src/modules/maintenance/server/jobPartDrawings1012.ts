@@ -60,6 +60,7 @@ export async function runPartDrawings1012(ctx: JobCtx): Promise<JobReport> {
   const { CLOSED_STATUSES } = await import('@/modules/orders/columns');
   const { loadMapping } = await import('@/modules/drawingmap/server/load');
   const { approvedRefs } = await import('@/modules/drawingmap/server/approvedRefs');
+  const { toConfirmState, EMPTY_TO_CONFIRM } = await import('@/modules/drawingmap/server/approvedLink');
   const { currentPartDrawings, markGeometry, markFeatures } = await import('@/modules/drawingValidation/server/service');
   const { approvedAdDocNos } = await import('@/modules/approvals/server/register');
   const { bomOwnerUser } = await import('@/modules/satya/server/bomValidatedRematch');
@@ -206,6 +207,10 @@ export async function runPartDrawings1012(ctx: JobCtx): Promise<JobReport> {
         prisma.generatedDrawing.findFirst({ where: { orderId: o.id, kind: 'ASSEMBLY', status: { not: 'SUPERSEDED' } }, orderBy: { id: 'desc' }, select: { drawingNo: true, rev: true } }),
       ]);
       const refs = await approvedRefs(m.rows.map((r) => r.approved?.drawingNo ?? r.approvedNo), o.id);
+      // Rule 210 as APPROVED_DRG_1012 counts it: an approved sheet whose drawing no. is not clear is "to confirm", except
+      // for the marks whose current part drawing was validated against it (grandfather, fix 10-12-2026).
+      const tcs = await toConfirmState(o.id).catch(() => EMPTY_TO_CONFIRM);
+      const tcById = new Map(tcs.files.map((f) => [f.fileId, f]));
       const itemDrawing = new Map(m.items.map((i) => [i.itemKey, i.itemDrawing]));
 
       // One mark = one part drawing (first BOM line of the mark, as the generator takes it).
@@ -273,6 +278,7 @@ export async function runPartDrawings1012(ctx: JobCtx): Promise<JobReport> {
       let waits = 0;
       let validated = 0;
       let apprMissing = 0;
+      let confirmedByValidation = 0;
       const toValidate: string[] = [];
       for (const p of plans) {
         const r = p.row;
@@ -298,7 +304,9 @@ export async function runPartDrawings1012(ctx: JobCtx): Promise<JobReport> {
         const older = allFiles.filter((f) => String(f.marks ?? '').split(',').map(norm).includes(p.mark) && `DF:${f.id}` !== cur?.ref).length + allGen.filter((g) => norm(g.markNo) === p.mark && `GD:${g.id}` !== cur?.ref).length;
         const v = cur ? validationLabel(cur.ref, vals.filter((x) => norm(x.markNo) === p.mark).map((x) => ({ drawingRef: x.drawingRef, status: x.status, by: x.validatedByName, at: x.validatedAt?.toISOString() ?? null }))) : r.production ? { validated: r.validationState === 'ACCEPTED' || r.validationState === 'CORRECTED', text: `Fabrication set – BOM line check ${r.validationState}` } : { validated: false, text: '–' };
         const no = r.approved?.drawingNo ?? r.approvedNo ?? null;
-        const ap = approvedLabel(no, no ? refs.get(drawingKey(no)) : null);
+        const tcFile = r.approved?.file ? tcById.get(r.approved.file.id) : undefined;
+        const conf = tcs.confirms.get(p.mark) ?? null;
+        const ap = approvedLabel(no, no ? refs.get(drawingKey(no)) : null, { confirmed: conf, toConfirm: tcFile ? { fileName: tcFile.fileName, why: tcFile.why } : null });
         const piece = pieceById.get(r.pieceId);
         const prefix = holdNow?.get(r.pieceId)?.assemblyPrefix ?? prefixOf(piece);
         const ad = prefix ? ads.get(prefix) : undefined;
@@ -318,6 +326,7 @@ export async function runPartDrawings1012(ctx: JobCtx): Promise<JobReport> {
           if (action === 'WAIT') waits++;
           if ((cur || r.production) && v.validated) validated++;
           if ((cur || r.production) && !v.validated) toValidate.push(p.mark);
+          if (ap.ok && conf && ap.text.startsWith('Approved drawing – ')) confirmedByValidation++;
           if (!ap.ok) {
             apprMissing++;
             approvedMissing.push({ PO: po, Mark: p.mark, 'Approved drawing no.': no ?? '–', Status: ap.text });
@@ -369,6 +378,7 @@ export async function runPartDrawings1012(ctx: JobCtx): Promise<JobReport> {
         Validated: validated,
         'To validate': apply ? toValidate.length : count,
         'Approved drg missing': apprMissing,
+        'Approved drg confirmed by validation': confirmedByValidation,
         'Assembly drawings': [plan.have.length ? `on file ${plan.have.join(', ')}` : '', plan.generate.length ? `${apply ? 'generated' : 'to generate'} ${plan.generate.join(', ')}` : '', plan.noViews.length ? `no views ${plan.noViews.join(', ')}` : ''].filter(Boolean).join(' · ') || (capAssy ? `${capAssy.drawingNo} (drawing capture)` : 'none'),
         Task: taskText,
         Note: withDrg === 0 && !genNow ? 'no part drawing yet' : genNote,
@@ -392,7 +402,8 @@ export async function runPartDrawings1012(ctx: JobCtx): Promise<JobReport> {
       { Item: 'Cannot generate (data missing)', Value: cannotRows.length },
       { Item: 'Waiting for the assembly drawing approval', Value: sum('Waits (assembly drg)') },
       { Item: 'Validated vs the approved sheet', Value: sum('Validated') },
-      { Item: 'Approved drawing missing (marks)', Value: approvedMissing.length },
+      { Item: 'Approved drawing missing (marks) – incl. client files "to confirm" not validated against', Value: approvedMissing.length },
+      { Item: 'Approved drawing confirmed by validation (marks whose part drawing was validated against a client file to confirm)', Value: sum('Approved drg confirmed by validation') },
       { Item: apply ? 'Assembly drawings generated now' : 'Assembly drawings to generate (views tagged)', Value: apply ? generatedAds : adRows.filter((r) => String(r.Result).startsWith('Would')).length },
       { Item: 'Assembly drawings that cannot be made (no views tagged)', Value: adRows.filter((r) => String(r.Result).startsWith('Cannot')).length },
       { Item: apply ? 'Tasks added for Satya' : 'Tasks to add for Satya', Value: taskRows.filter((r) => /^Task #|^Would add/.test(String(r.Result))).length },

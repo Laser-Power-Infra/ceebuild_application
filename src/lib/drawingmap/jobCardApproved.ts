@@ -12,6 +12,9 @@ export function jobCardApproved(m: { drawingNo: string | null; ref: ApprovedRef 
   const r = m.ref;
   const toConfirm = m.toConfirm.map((f) => ({ fileName: f.fileName, href: f.href, orderLevel: f.scope === 'ORDER' }));
   const superseded = r?.superseded ?? [];
+  // A client file confirmed for the mark by the validation of its part drawing (grandfather of rule 210, fix 10-12-2026).
+  if (r && r.state === 'AVAILABLE' && r.href && r.confirmed)
+    return { label: `Approved drawing – ${r.drawingNo} r${r.revision ?? '0'} (${r.confirmed})`, href: r.href, state: 'AVAILABLE', uploadHref: upload(r.drawingNo), superseded, toConfirm };
   if (r && r.state === 'AVAILABLE' && r.href) {
     const ref = approvalRefText(r);
     return { label: `Approved drawing ${r.drawingNo} r${r.revision ?? '0'}${ref ? ` (${ref})` : ''}`, href: r.href, state: 'AVAILABLE', uploadHref: upload(r.drawingNo), superseded, toConfirm };

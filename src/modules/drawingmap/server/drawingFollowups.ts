@@ -107,10 +107,13 @@ export async function orderFollowupGaps(orderId: number): Promise<{ notAvailable
     g.marks.push(m.markNo);
     groups.set(k, g);
   }
-  const sizes = tcf.length ? new Map((await prisma.drawingFile.findMany({ where: { id: { in: tcf.map((t) => t.fileId) } }, select: { id: true, sizeBytes: true } })).map((f) => [f.id, f.sizeBytes])) : new Map<number, number | null>();
+  // A file validated against for some marks (grandfather of rule 210) is asked only while a mark of the BOM still needs it.
+  const stillNeeded = new Set([...marks.values()].flatMap((m) => m.toConfirm.map((f) => f.fileId)));
+  const asked = tcf.filter((t) => !t.confirmedMarks?.length || !marks.size || stillNeeded.has(t.fileId));
+  const sizes = asked.length ? new Map((await prisma.drawingFile.findMany({ where: { id: { in: asked.map((t) => t.fileId) } }, select: { id: true, sizeBytes: true } })).map((f) => [f.id, f.sizeBytes])) : new Map<number, number | null>();
   return {
     notAvailable: [...groups.values()].sort((a, b) => (a.drawingNo ?? '~').localeCompare(b.drawingNo ?? '~', undefined, { numeric: true })),
-    toConfirm: tcf.map((t) => ({ fileId: t.fileId, fileName: t.fileName, sizeBytes: sizes.get(t.fileId) ?? null, marks: t.scope === 'ORDER' ? [] : t.marks })),
+    toConfirm: asked.map((t) => ({ fileId: t.fileId, fileName: t.fileName, sizeBytes: sizes.get(t.fileId) ?? null, marks: t.scope === 'ORDER' ? [] : t.marks.filter((mk) => !(t.confirmedMarks ?? []).includes(mk)) })),
   };
 }
 
