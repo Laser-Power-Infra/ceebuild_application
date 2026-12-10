@@ -19,6 +19,7 @@ import type { DrawingContext, DrawingRef, PartDrawingModel } from '@/lib/fabdraw
 import type { PartFeature } from './partLayout';
 import { copyDrawingNo, copyPartModel, nextCopyRevision, type CopyLine } from './partDrawingCopy';
 import { poNoKey } from '@/lib/orders/poNumber';
+import { withCapturedHoles } from './holesCapture';
 
 export const PER_MARK_JOB = 'PER_MARK_DRAWINGS_1012';
 /** LCC PO 42008150 (docket CEE-000523): run first. */
@@ -49,6 +50,11 @@ export interface PerMarkFacts {
   validations: ValidationFact[];
   /** Captured features of the mark (approved-sheet features, item BOM features): holes / bends; null = not captured. */
   captured: { holes: DrawingData['holes']; bends: DrawingData['bends'] } | null;
+  /**
+   * HOLES_CAPTURE_1012: holes / bends read from the client's approved sheet (source DRAWING only – library row, item
+   * BOM or the order's approved file). Validated data without holes + these = no carry-over (the holes are new).
+   */
+  sheet?: { holes: DrawingData['holes']; bends: DrawingData['bends'] } | null;
   /** Change requests / client queries open on the mark. */
   openRequests: number;
   /** Assembly-drawing gate of the line (part drawings wait for the client's AD approval), null = free. */
@@ -97,6 +103,13 @@ export function perMarkDecision(f: PerMarkFacts): PerMarkDecision {
     const secOk = !!String(d.section ?? '').trim() && (!f.bom.section || sameSection(d.section, f.bom.section));
     const lenOk = L(d.lengthMm) !== null && (L(f.bom.lengthMm) === null || Number(d.lengthMm) === Number(f.bom.lengthMm));
     if (secOk && lenOk) {
+      // HOLES_CAPTURE_1012: validated without holes / bends while the approved sheet (captured) shows them – the sheet
+      // gets them and waits for validation (never "same data").
+      const cap = withCapturedHoles(d, f.sheet);
+      if (cap.holes || cap.bends) {
+        if (f.gate) return { ...none('WAIT', f.gate), data: cap.data, dataFrom: 'CAPTURED' };
+        return { action: 'MAKE', reason: `waits for validation – holes captured from the approved sheet (validated on ${label} without ${cap.holes ? 'holes' : 'bends'})`, data: cap.data, dataFrom: 'CAPTURED', carryOver: false, by: null, at: null };
+      }
       if (f.gate) return { ...none('WAIT', f.gate), data: d, dataFrom: 'VALIDATED' };
       return { action: 'MAKE', reason: `validated on ${label} by ${last.by ?? '?'}${last.at ? ` ${day(last.at)}` : ''} – same data carried over`, data: d, dataFrom: 'VALIDATED', carryOver: true, by: last.by, at: last.at };
     }
@@ -180,7 +193,7 @@ export function validateSheetsText(i: { marks: string[]; combined: string[] }): 
 export function keptTaskLines(details: string | null | undefined): string[] {
   return String(details ?? '')
     .split('\n')
-    .filter((l) => /^(Confirm per-mark sheets|Confirm copies|Validate per-mark sheets)/.test(l.trim()));
+    .filter((l) => /^(Confirm per-mark sheets|Confirm copies|Validate per-mark sheets|Holes captured)/.test(l.trim()));
 }
 
 /** Title of a new task when none is open. */

@@ -51,6 +51,7 @@ import { PART_DRG_COPY_INPUT_HELP, PART_DRG_COPY_LABEL, runPartDrawingCopy } fro
 import { ASSAM_PIPE_INPUT_HELP, ASSAM_PIPE_LABEL, runAssamPipe1012 } from './jobAssamPipe1012';
 import { PER_MARK_INPUT_HELP, PER_MARK_LABEL, runPerMarkDrawings } from './jobPerMarkDrawings';
 import { ASSEMBLY_ANNEX_INPUT_HELP, ASSEMBLY_ANNEX_LABEL, runAssemblyAnnex1012 } from './jobAssemblyAnnex1012';
+import { HOLES_CAPTURE_INPUT_HELP, HOLES_CAPTURE_LABEL, runHolesCapture1012 } from './jobHolesCapture1012';
 import { parseJobInput } from '@/lib/maintenance/jobInput';
 
 /** Format of ORDER9_M1M2_0912's box (key=value). */
@@ -169,6 +170,16 @@ export const JOBS = {
     // drawing_files: ADs superseded by the run come back; bom_pieces: assembly prefix / part no. set by the run;
     // approval_register: entries of superseded ADs set "Superseded" come back.
     backup: ['drawing_files', 'bom_pieces', 'admin_tasks', 'approval_register'],
+  },
+  HOLES_CAPTURE_1012: {
+    label: HOLES_CAPTURE_LABEL,
+    files: [] as string[],
+    run: runHolesCapture1012,
+    tag: 'holes-capture',
+    input: HOLES_CAPTURE_INPUT_HELP,
+    // drawing_files: captured features on the client files (meta) + superseded per-mark sheets come back;
+    // drawing_features: library-row features of the run; drawing_validations / part_validations / admin_tasks as rule 216.
+    backup: ['drawing_files', 'drawing_features', 'drawing_validations', 'part_validations', 'admin_tasks'],
   },
 } as const;
 export type JobKey = keyof typeof JOBS;
@@ -414,6 +425,15 @@ async function undoPerMarkRows(c: Client, runUser: string, bk: (t: string) => st
   return `${dv.rowCount ?? 0} validation(s) of the run deleted, ${pv} BOM-line check(s) back to their drawing refs, ${tr} task text(s) restored`;
 }
 
+/** Drawing files the run superseded (field status logged by the run user) get status / superseded-by back from its copy. */
+async function undoSupersededSheets(c: Client, runUser: string, bk: (t: string) => string | undefined): Promise<number> {
+  const bdf = bk('drawing_files');
+  if (!bdf) return 0;
+  const ids = (await c.query<{ id: number }>(`SELECT DISTINCT record_id AS id FROM "edit-logs" WHERE table_name = 'drawing_files' AND field_name = 'status' AND user_name = $1`, [runUser])).rows.map((x) => x.id);
+  if (!ids.length) return 0;
+  return (await c.query(`UPDATE drawing_files x SET status = b.status, superseded_by_id = b.superseded_by_id FROM ${bdf} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [ids])).rowCount ?? 0;
+}
+
 /** Undo of an apply run: rows made by the run are deleted, register lines it completed are restored from its copy. */
 export async function undoRun(id: number, user: AuthUser): Promise<string> {
   await ensureMaintTables();
@@ -580,8 +600,25 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
       if (r.job === 'PER_MARK_DRAWINGS_1012') {
         const tk = await c.query("DELETE FROM admin_tasks WHERE created_by_name = $1 AND status = 'OPEN' AND source = 'PART_DRAWING_VALIDATE'", [r.run_user]);
         const rest = await undoPerMarkRows(c, r.run_user, bk);
+        // HOLES_CAPTURE_1012 re-makes of the run: the per-mark sheets they superseded are current again.
+        const back = await undoSupersededSheets(c, r.run_user, bk);
         const df = await c.query("DELETE FROM drawing_files WHERE uploaded_by_name = $1 AND source = 'GENERATED' AND kind = 'PRODUCTION'", [r.run_user]);
-        done.push(`${df.rowCount} per-mark sheet(s) deleted; ${rest}; ${tk.rowCount} task(s) of the run deleted`);
+        done.push(`${df.rowCount} per-mark sheet(s) deleted (${back} superseded sheet(s) current again); ${rest}; ${tk.rowCount} task(s) of the run deleted`);
+      }
+      // Holes from the approved sheets (HOLES_CAPTURE_1012): the features the run captured go (library-row feature rows,
+      // the client files' meta.sheetFeatures back from the copy), the re-made sheets and their validations go, the
+      // sheets they superseded are current again, the run's task goes or the task text it extended comes back. The AI
+      // readings stay cached (drawing_ai_extracts) and the PDFs stay in S3 (unlinked).
+      if (r.job === 'HOLES_CAPTURE_1012') {
+        const fe = await c.query('DELETE FROM drawing_features WHERE strpos(created_by_name, $1) = 1', [r.run_user]);
+        const bdf = bk('drawing_files');
+        const mids = (await c.query<{ id: number }>(`SELECT DISTINCT record_id AS id FROM "edit-logs" WHERE table_name = 'drawing_files' AND field_name = 'meta.sheetFeatures' AND user_name = $1`, [r.run_user])).rows.map((x) => x.id);
+        const mt = bdf && mids.length ? ((await c.query(`UPDATE drawing_files x SET meta = b.meta FROM ${bdf} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [mids])).rowCount ?? 0) : 0;
+        const tk = await c.query("DELETE FROM admin_tasks WHERE created_by_name = $1 AND status = 'OPEN' AND source = 'PART_DRAWING_VALIDATE'", [r.run_user]);
+        const rest = await undoPerMarkRows(c, r.run_user, bk);
+        const back = await undoSupersededSheets(c, r.run_user, bk);
+        const df = await c.query("DELETE FROM drawing_files WHERE uploaded_by_name = $1 AND source = 'GENERATED' AND kind = 'PRODUCTION'", [r.run_user]);
+        done.push(`${fe.rowCount} feature row(s) and the captured features of ${mt} approved file(s) removed; ${df.rowCount} re-made sheet(s) deleted (${back} superseded sheet(s) current again); ${rest}; ${tk.rowCount} task(s) of the run deleted`);
       }
       // Part drawing copies (PART_DRG_COPY_1012): drawing files / generated drawings / validations the run superseded
       // come back from its copy (ids from its edit-logs), then its validations, feature rows and copied drawing files go;

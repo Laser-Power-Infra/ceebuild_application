@@ -12,6 +12,9 @@
 //    drawing ref; the marks go into Satya's single open "Validate part drawings of <PO>" task ("confirm per-mark
 //    sheets"). Else a PENDING row (waits for validation as normal). The combined drawing and its validations stay as
 //    they are (history).
+//  - HOLES_CAPTURE_1012: validated on the combined drawing without holes while the approved sheet (captured) shows
+//    holes / bends = the sheet gets them and waits for validation (no carry-over); per-mark sheets already made are
+//    re-made as a new revision by holesRemake.ts.
 // Pure rules: src/lib/drawingmap/perMarkSheets.ts (tests/perMarkSheets.test.ts). No AI call.
 import 'server-only';
 import { prisma } from '@/lib/prisma';
@@ -180,6 +183,8 @@ export async function perMarkSheetsForOrder(orderId: number, user: PerMarkUser, 
       combined: { ref: cur.ref, drawingNo: cur.drawingNo, revision: cur.revision },
       validations: vs.map((v) => ({ drawingRef: v.drawingRef, status: v.status, by: v.validatedByName, at: v.validatedAt ? v.validatedAt.toISOString() : null, data: (v.data as DrawingData | null) ?? null })),
       captured: cap ? { holes: cap.captured.holes, bends: cap.captured.bends } : null,
+      // HOLES_CAPTURE_1012: approved-sheet holes (source DRAWING) – validated data without holes is not carried over.
+      sheet: cap?.sheet ? { holes: cap.sheet.holes, bends: cap.sheet.bends } : null,
       openRequests: reqs.filter((q) => [mk, dmark].includes(norm(q.markNo))).length,
       gate: gate && !gate.allowed(r.pieceId) ? 'waits – the assembly drawing of this line is not approved by the client (or the line is on supply hold); part drawings follow its approval' : null,
     });

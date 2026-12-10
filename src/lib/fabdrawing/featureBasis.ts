@@ -31,6 +31,8 @@ export function sourceOf(v: string | null | undefined): ValueSource {
 /** "Earlier approved drg 351DM" – the reference drawing no. is kept in the feature note ("ref 351DM" / "351DM"). */
 export function sourceText(source: string | null | undefined, note?: string | null): string {
   const s = sourceOf(source);
+  // HOLES_CAPTURE_1012 / rule 214: read from the client's approved sheet by the feature capture.
+  if (s === 'DRAWING' && /approved sheet \(captured\)|read from the approved sheet/i.test(String(note ?? ''))) return 'Approved sheet (captured)';
   const ref = s === 'REFERENCE' ? String(note ?? '').replace(/^\s*ref(erence)?\s*(drg|drawing)?\s*[:\-–]?\s*/i, '').trim() : '';
   return ref ? `${SOURCE_LABEL[s]} ${ref}` : SOURCE_LABEL[s];
 }
