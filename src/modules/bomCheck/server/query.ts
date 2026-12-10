@@ -40,7 +40,17 @@ export interface BomCheckRunView {
 
 type RunRow = NonNullable<Awaited<ReturnType<typeof prisma.bomCheckRun.findUnique>>> & { results?: { checkCode: string; title: string; status: string; hardFail: boolean; reason: string; explanation: string | null; details: unknown; sourceRefs: unknown }[] };
 
+/**
+ * Hard fail of a stored run with today's rules: C3 (unit) is soft since 10-12-2026 (Minmoy), so a run stored as hard only
+ * because of C3 can be approved by Puja without the manual override.
+ */
+function stillHard(hardFail: boolean, results: { checkCode: string; status: string; hardFail: boolean }[] | undefined): boolean {
+  if (!hardFail || !results) return hardFail;
+  return results.some((x) => x.status === 'FAIL' && x.hardFail && x.checkCode !== 'C3');
+}
+
 function view(r: RunRow, fp: string | null): BomCheckRunView {
+  const hard = stillHard(r.hardFail, r.results);
   const stale = fp !== null && r.fingerprint !== fp;
   const superseded = r.supersededById !== null;
   return {
@@ -49,7 +59,7 @@ function view(r: RunRow, fp: string | null): BomCheckRunView {
     docketNo: r.docketNo,
     status: r.status,
     statusLabel: RUN_STATUS_LABEL[r.status as RunStatus] ?? r.status,
-    hardFail: r.hardFail,
+    hardFail: hard,
     trigger: r.trigger,
     triggerDetail: r.triggerDetail,
     triggeredBy: r.triggeredByName,
@@ -65,8 +75,8 @@ function view(r: RunRow, fp: string | null): BomCheckRunView {
     superseded,
     stale,
     createdAt: r.createdAt.toISOString(),
-    approveBlocker: approveBlocker({ status: r.status, hardFail: r.hardFail, stale, superseded }),
-    canOverride: r.hardFail && !approveBlocker({ status: r.status, hardFail: false, stale, superseded }),
+    approveBlocker: approveBlocker({ status: r.status, hardFail: hard, stale, superseded }),
+    canOverride: hard && !approveBlocker({ status: r.status, hardFail: false, stale, superseded }),
     results: (r.results ?? []).map((x) => ({ code: x.checkCode, title: x.title, status: x.status, hardFail: x.hardFail, reason: x.reason, explanation: x.explanation, details: x.details, sourceRefs: x.sourceRefs })),
   };
 }
@@ -139,8 +149,8 @@ export async function decideBomCheck(runId: number, decision: 'APPROVE' | 'SEND_
   })();
   const decided = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM bom_check_runs WHERE id = ${runId} FOR UPDATE`;
-    const r = (await tx.bomCheckRun.findUnique({ where: { id: runId } }))!;
-    const block = approveBlocker({ status: r.status, hardFail: decision === 'APPROVE' && !override ? r.hardFail : false, stale: fp !== null && fp !== r.fingerprint, superseded: r.supersededById !== null });
+    const r = (await tx.bomCheckRun.findUnique({ where: { id: runId }, include: { results: { select: { checkCode: true, status: true, hardFail: true } } } }))!;
+    const block = approveBlocker({ status: r.status, hardFail: decision === 'APPROVE' && !override ? stillHard(r.hardFail, r.results) : false, stale: fp !== null && fp !== r.fingerprint, superseded: r.supersededById !== null });
     if (block) throw new UserError(block);
     const status: RunStatus = decision === 'APPROVE' ? 'APPROVED_PUJA' : 'SENT_BACK';
     await tx.bomCheckRun.update({ where: { id: runId }, data: { status, decidedByName: user.name, decidedAt: new Date(), decisionRemarks: rem || null } });
