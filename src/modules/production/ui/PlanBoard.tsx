@@ -4,6 +4,7 @@ import { Fragment, useMemo, useState } from 'react';
 import { setProposedVendorAction } from '@/app/actions/dailyPlan';
 import type { DraftBomInfo } from '../dailyPlanTypes';
 import { BomIssueTable, ValidateBom } from './ReceiptPlan';
+import { ProvisionalTag } from '@/modules/orders/ui/ProvisionalTag';
 import {
   SECTION_TYPES, SM_NO_FILTERS, SM_STATUS_LABEL, scrapTone, smFilter, smTotals, vendorOf,
   type PlanTab, type SectionType, type SmFilters, type SmRow,
@@ -109,7 +110,7 @@ export function PlanTabs({ rows, drafts, tab, setTab, admin, vendorChoices, onAd
 
   const base: Col[] = [
     { key: 'section', label: 'Section', sort: (a, b) => a.section.localeCompare(b.section), cell: (r) => <><b>{r.section}</b><div className="text-slate-500">{r.type}</div></> },
-    { key: 'order', label: 'Order', sort: (a, b) => a.poNumber.localeCompare(b.poNumber), cell: (r) => <><a className="text-blue-700 underline" href={`/orders/${r.orderId}`}>{r.poNumber}</a>{r.client && <div className="max-w-[12rem] truncate text-slate-500">{r.client}</div>}</> },
+    { key: 'order', label: 'Order', sort: (a, b) => a.poNumber.localeCompare(b.poNumber), cell: (r) => <><a className="text-blue-700 underline" href={`/orders/${r.orderId}`}>{r.poNumber}</a><ProvisionalTag po={r.poNumber} />{r.client && <div className="max-w-[12rem] truncate text-slate-500">{r.client}</div>}</> },
     { key: 'due', label: 'Due', sort: byDue, cell: (r) => dmy(r.deliveryDue) },
     { key: 'pcs', label: 'Open pcs', sort: (a, b) => a.openPieces - b.openPieces, cell: (r) => r.openPieces },
     { key: 'kg', label: 'Open kg', sort: (a, b) => (a.openKg ?? 0) - (b.openKg ?? 0), cell: (r) => kg(r.openKg) },

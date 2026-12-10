@@ -17,6 +17,9 @@ import { can } from '@/lib/auth/permissions';
 import { IndentSummaryView } from './IndentSummary';
 import { IndentLinesTable } from './IndentLinesTable';
 import { ErpIndentPanel } from './ErpIndentPanel';
+import { IndentSplitPanel } from './IndentSplitPanel';
+import { ProvisionalTag } from '@/modules/orders/ui/ProvisionalTag';
+import { isPoAwaitedNo } from '@/lib/orders/poAwaited';
 import { IndentDrawingPanel } from '@/modules/drawingmap/ui/IndentDrawingPanel';
 
 export const STATUS_TONE: Record<string, Tone> = { DRAFT: 'amber', ISSUED: 'green', CANCELLED: 'slate', LEGACY: 'slate' };
@@ -248,7 +251,14 @@ export function IndentTab({ orderId, role, onChanged }: { orderId: number; role:
           )}
 
           <Card title="Indent lines – Ordered to">
+            {isPoAwaitedNo(ind.order.poNumber) && (
+              <p className="mb-2 text-xs text-violet-900">
+                <ProvisionalTag po={ind.order.poNumber} /> These lines are for an order whose client PO has not come yet; they may be ordered / taken from stock now (backlog 3.10).
+              </p>
+            )}
             <IndentLinesTable ind={ind} canOrder={can(role, 'indent.order')} onSaved={() => void load()} />
+            {/* Backlog 3.10: part of a line from store stock (same section + bar length) – a stock-assign request Puja approves. */}
+            <IndentSplitPanel indentId={ind.id} canAsk={can(role, 'stock.edit') || can(role, 'indent.order')} onSaved={() => void load()} />
           </Card>
 
           {ind.status === 'ISSUED' && <ErpIndentPanel indentId={ind.id} canEdit={can(role, 'indent.order')} />}

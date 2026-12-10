@@ -44,7 +44,13 @@ export interface StockAutoDecision extends StockAssignAutoOut {
 export async function decideStockAssignRequest(requestId: number, settings?: StockAssignAutoSettings): Promise<StockAutoDecision> {
   const r = await prisma.approvalRequest.findUnique({ where: { id: requestId } });
   if (!r || r.type !== 'STOCK_ASSIGN') throw new UserError('Not a stock-assign request.');
-  return decideStockAssignFor({ id: r.id, orderId: r.orderId, payload: r.payload, refId: r.refId }, settings);
+  const d = await decideStockAssignFor({ id: r.id, orderId: r.orderId, payload: r.payload, refId: r.refId }, settings);
+  // Backlog 3.10 (Puja 08-12-2026): a request that splits an indent line is never auto-approved (any run, any job).
+  if (Number((r.payload as Record<string, unknown> | null)?.indentLineId) > 0) {
+    const why = 'Indent line split (part of the line from stock) – Puja decides, never auto-approved.';
+    return { ...d, auto: false, reasons: [why, ...d.reasons], rule: `To Puja: ${why}` };
+  }
+  return d;
 }
 
 /**
