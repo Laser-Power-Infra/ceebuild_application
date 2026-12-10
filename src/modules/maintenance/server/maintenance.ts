@@ -44,6 +44,7 @@ import { ABS_PARTS_INPUT_HELP, ABS_PARTS_LABEL, runAbsPartsReuse } from './jobAb
 import { PART_DRAWINGS_INPUT_HELP, PART_DRAWINGS_LABEL, runPartDrawings1012 } from './jobPartDrawings1012';
 import { BOM_UPDATE_INPUT_HELP, BOM_UPDATE_LABEL, runBomUpdate1012 } from './jobBomUpdate1012';
 import { MC_BACKFILL_LABEL, runMcBackfill } from './jobMcBackfill';
+import { ASSAM_PIPE_INPUT_HELP, ASSAM_PIPE_LABEL, runAssamPipe1012 } from './jobAssamPipe1012';
 import { parseJobInput } from '@/lib/maintenance/jobInput';
 
 /** Format of ORDER9_M1M2_0912's box (key=value). */
@@ -119,6 +120,7 @@ export const JOBS = {
     backup: ['drawing_files', 'bom_pieces', 'admin_tasks'],
   },
   BOM_UPDATE_1012: { label: BOM_UPDATE_LABEL, files: [] as string[], run: runBomUpdate1012, tag: 'bom-update-1012', input: BOM_UPDATE_INPUT_HELP, backup: ['bom_uploads', 'bom_pieces', 'admin_tasks', 'register_lines'] },
+  ASSAM_PIPE_REPORT_1012: { label: ASSAM_PIPE_LABEL, files: [] as string[], run: runAssamPipe1012, tag: 'assam-pipe-1012', input: ASSAM_PIPE_INPUT_HELP, backup: ['stock_allocations', 'approval_requests', 'enquiry_intakes'] },
 } as const;
 export type JobKey = keyof typeof JOBS;
 export const JOB_KEYS = Object.keys(JOBS) as JobKey[];
@@ -523,6 +525,28 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
         const cp = await c.query("DELETE FROM cut_piece_stock p WHERE p.created_by_name = $1 AND NOT EXISTS (SELECT 1 FROM stock_allocations a WHERE a.source_kind = 'CUT_PIECE' AND a.source_id = p.id)", [r.run_user]);
         const el = await c.query("DELETE FROM exec_plan_log WHERE created_by_name = $1 AND status = 'REQUESTED'", [r.run_user]);
         done.push(`${ar.rowCount} pending request(s), ${sa.rowCount} allocation(s), ${cp.rowCount} finished-part stock row(s), ${el.rowCount} plan log row(s) deleted (approved ones kept)`);
+      }
+      // Assam 300 NB pipe (ASSAM_PIPE_REPORT_1012): the pending "Puja decides" request, its allocation lines and plan log
+      // go; the order the run booked goes too unless Puja approved the allocation since (or it has dispatches / other
+      // requests) – then it is kept. An enquiry marked Won by the booking stays (logged; reopen by hand).
+      if (r.job === 'ASSAM_PIPE_REPORT_1012') {
+        const ar = await c.query("DELETE FROM approval_requests WHERE type = 'STOCK_ALLOCATION' AND status = 'PENDING' AND requested_by_name = $1", [r.run_user]);
+        const sa = await c.query("DELETE FROM stock_allocations WHERE created_by_name = $1 AND status IN ('PENDING', 'WITHDRAWN', 'REJECTED')", [r.run_user]);
+        const el = await c.query("DELETE FROM exec_plan_log WHERE created_by_name = $1 AND status = 'REQUESTED'", [r.run_user]);
+        const made = (await c.query<{ id: number }>('SELECT id FROM orders WHERE created_by_name = $1', [r.run_user])).rows.map((x) => x.id);
+        let del = 0;
+        const kept: number[] = [];
+        for (const oid of made) {
+          const busy = (
+            await c.query(
+              `SELECT 1 FROM stock_allocations WHERE order_id = $1 UNION ALL SELECT 1 FROM dispatches WHERE order_id = $1 UNION ALL SELECT 1 FROM approval_requests WHERE order_id = $1 LIMIT 1`,
+              [oid],
+            )
+          ).rowCount;
+          if (busy) kept.push(oid);
+          else del += (await c.query('DELETE FROM orders WHERE id = $1', [oid])).rowCount ?? 0;
+        }
+        done.push(`${ar.rowCount} pending stock-allocation request(s), ${sa.rowCount} allocation line(s), ${el.rowCount} plan log row(s) and ${del} booked order(s) deleted${kept.length ? `; order(s) #${kept.join(', #')} kept (allocation decided / dispatches / other requests)` : ''}; an enquiry marked Won by the booking stays`);
       }
       // Galvanised parts reuse (ABS_PARTS_REUSE_0912). First run: pending requests, their allocations, the store rows no
       // approved allocation uses, the plan log and the rework items of requests not approved go (an approved request =

@@ -2,6 +2,14 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### Assam 300 NB pipe order – search report, then book (10-12-2026, Puja 08/09-12-2026, backlog 4.1)
+- Admin › Maintenance job ASSAM_PIPE_REPORT_1012 (AIIB BA26Y-00001 / BD26Y-00001, balance 38 nos GI pipe 300 NB × 5,500 mm, 38 pipes in store).
+- Dry run = search report only, nothing written. Sheets: Summary · Orders (PO no., party, state, project, docket, status, how found, 300 NB pipe lines, ordered / billed / open Nos) · Tally sales (invoice no., date, ref, item, qty, unit, Nos, kg billed or standard kg, rate, value, linked order) · Tally DN SO receipts · Documents and mail (PO copies, PO intakes, order mail threads, enquiries, dockets with a GI pipe line, offers sent, past register orders / dispatches, planning register lines) · Supplied & balance (PO qty − Tally invoices, Tally SO pending, Puja's 38, verdict) · Store stock (300 NB rows: free / reserved / held / other length, what would be allocated) · Book preview · To confirm.
+- Apply only with `book=true` in the box and one clear target: the live order holding the balance, else a new order "PO AWAITED – ADV-300NB-38" on the offer docket (the one Laser · Assam docket with a GI pipe line, or `docket=CEE-…` in the box; CEE-000547 is the duplicate draft of 08-12 and is never picked) – item / rate from the offer line (rate blank when none), state Assam from the docket / the ref orders, qty 38 – plus ONE STOCK_ALLOCATION request for the 38 pipes, reason "Puja decides – …" (never auto-approved; her Approve reserves the pipes to IND-<order>-STOCK). Several orders / dockets, a balance other than 38, no state, fewer than 38 free pipes = "To confirm", nothing written for it. Inspection offered / ready is not marked by the job.
+- Undo: the pending request, its allocation lines and plan log, and the booked order (kept if Puja decided the allocation since); an enquiry marked Won by the booking stays.
+- Code: src/lib/orders/assamPipe.ts (pure), src/modules/maintenance/server/jobAssamPipe1012.ts, JOBS + Undo in src/modules/maintenance/server/maintenance.ts. Tests: tests/assamPipe.test.ts. Rule book 203. No migration.
+- How to test: Admin › Maintenance › ASSAM_PIPE_REPORT_1012 › Dry run → read Orders / Supplied & balance / Store stock / To confirm; if the offer docket is not found, type `docket=CEE-…`; then Apply with `book=true` → the order (or the existing one) and Approvals shows "Allocate open stock to an order" for 38 pipes, "Puja decides".
+
 ### Production card: no QR codes on the printed card (10-12-2026, Puja)
 - Card PDF (Factory › Daily Plan › print / Print cards): the card QR next to the card no. and the QR sheet (one QR per mark) are removed; the card no. stays in large type. Approved-by-letter note now says "see the approval register".
 - Code: src/modules/production/server/cardPdf.ts. The on-screen card keeps its per-line QR button.
