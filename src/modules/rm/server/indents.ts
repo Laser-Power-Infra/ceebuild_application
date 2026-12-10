@@ -32,6 +32,7 @@ import { checkIndent, cutsFromPatterns, type IndentMiss } from '@/lib/rm/indentC
 import { isNotFabricated } from '@/lib/bom/checks';
 import { requireVendor, resolveVendorByName } from '@/modules/vendor/server/master';
 import { orderClientLabel } from '@/lib/orders/clientRef';
+import { autoPartDrawingsOnEvent } from '@/modules/drawingmap/server/autoPartDrawingsHook';
 
 const sql = Prisma.sql;
 /** Planning a large BOM can take longer than Prisma's 5 s default. */
@@ -252,8 +253,10 @@ export async function issueIndent(id: number, user: AuthUser, opts: { override?:
     await createApprovalRequest({ type: 'INDENT_CHECK', orderId: chk.orderId, reason: `R96 indent check: ${chk.misses.length} miss(es) on ${chk.indentNo}`, payload: { indentId: id, indentNo: chk.indentNo, misses: chk.misses.map((m) => m.detail), notes: chk.notes } }, user).catch(() => null);
     throw new UserError(`Indent check (R96) failed – sent to Puja for approval: ${chk.misses.slice(0, 4).map((m) => m.detail).join('; ')}${chk.misses.length > 4 ? ` … (+${chk.misses.length - 4})` : ''}`);
   }
-  return prisma.$transaction(async (tx) => {
+  let orderId = 0;
+  const out = await prisma.$transaction(async (tx) => {
     const ind = await lockIndent(tx, id);
+    orderId = ind.orderId;
     if (ind.status !== 'DRAFT') throw new UserError(`Indent ${ind.indentNo} is ${ind.status.toLowerCase()}; only drafts can be issued.`);
     if (ind.kind === 'PRIMARY') {
       const other = await tx.rmIndent.findFirst({ where: { orderId: ind.orderId, kind: 'PRIMARY', status: 'ISSUED' }, select: { indentNo: true } });
@@ -270,6 +273,8 @@ export async function issueIndent(id: number, user: AuthUser, opts: { override?:
     await audit(tx, user, 'rm_indents', id, 'status', 'DRAFT', opts.override ? `ISSUED – ${opts.override}`.slice(0, 1000) : chk?.notes.length ? `ISSUED (R96: ${chk.notes.join(' ')})` : 'ISSUED');
     return { id };
   });
+  autoPartDrawingsOnEvent({ kind: 'INDENT_ISSUED', orderId }); // backlog 1.9: after the commit, in the background
+  return out;
 }
 
 export async function cancelIndent(id: number, reason: unknown, user: AuthUser) {
@@ -487,7 +492,7 @@ export async function setIndentLinesOrdered(lineIds: number[], input: Record<str
   const parsed = parseOrderedTo(input);
   const dd = String(input.deliveryDate ?? '').trim();
   if (dd && !/^\d{4}-\d{2}-\d{2}$/.test(dd)) throw new UserError('Delivery date must be a date.');
-  return prisma.$transaction(async (tx) => {
+  const out = await prisma.$transaction(async (tx) => {
     // Vendor master (Puja 01-12-2026): a PO / quote line names a vendor from the master – no free text.
     // Local purchase keeps the purchaser's name (e.g. Avirup); the vendor is optional there.
     let vendorId: number | null = null;
@@ -530,6 +535,8 @@ export async function setIndentLinesOrdered(lineIds: number[], input: Record<str
     }
     return { updated: lines.length };
   });
+  autoPartDrawingsOnEvent({ kind: 'PO_PLACED_LINES', indentLineIds: ids }); // backlog 1.9: after the commit, in the background
+  return out;
 }
 
 // ------------------------------------------------------------- cross-order list

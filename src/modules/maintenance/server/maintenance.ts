@@ -45,6 +45,8 @@ import { PART_DRAWINGS_INPUT_HELP, PART_DRAWINGS_LABEL, runPartDrawings1012 } fr
 import { BOM_UPDATE_INPUT_HELP, BOM_UPDATE_LABEL, runBomUpdate1012 } from './jobBomUpdate1012';
 import { MC_BACKFILL_LABEL, runMcBackfill } from './jobMcBackfill';
 import { STAGE_REBOOK_LABEL, runStageRebook } from './jobStageRebook';
+import { PART_DRG_COPY_INPUT_HELP, PART_DRG_COPY_LABEL, runPartDrawingCopy } from './jobPartDrawingCopy';
+import { ASSAM_PIPE_INPUT_HELP, ASSAM_PIPE_LABEL, runAssamPipe1012 } from './jobAssamPipe1012';
 import { parseJobInput } from '@/lib/maintenance/jobInput';
 
 /** Format of ORDER9_M1M2_0912's box (key=value). */
@@ -121,6 +123,15 @@ export const JOBS = {
     backup: ['drawing_files', 'bom_pieces', 'admin_tasks'],
   },
   BOM_UPDATE_1012: { label: BOM_UPDATE_LABEL, files: [] as string[], run: runBomUpdate1012, tag: 'bom-update-1012', input: BOM_UPDATE_INPUT_HELP, backup: ['bom_uploads', 'bom_pieces', 'admin_tasks', 'register_lines'] },
+  PART_DRG_COPY_1012: {
+    label: PART_DRG_COPY_LABEL,
+    files: [] as string[],
+    run: runPartDrawingCopy,
+    tag: 'part-drg-copy',
+    input: PART_DRG_COPY_INPUT_HELP,
+    backup: ['drawing_files', 'generated_drawings', 'drawing_validations', 'drawing_features', 'bom_pieces', 'admin_tasks'],
+  },
+  ASSAM_PIPE_REPORT_1012: { label: ASSAM_PIPE_LABEL, files: [] as string[], run: runAssamPipe1012, tag: 'assam-pipe-1012', input: ASSAM_PIPE_INPUT_HELP, backup: ['stock_allocations', 'approval_requests', 'enquiry_intakes'] },
 } as const;
 export type JobKey = keyof typeof JOBS;
 export const JOB_KEYS = Object.keys(JOBS) as JobKey[];
@@ -452,6 +463,38 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
         const tk = await c.query("DELETE FROM admin_tasks WHERE created_by_name = $1 AND status = 'OPEN' AND source = 'PART_DRAWING_VALIDATE'", [r.run_user]);
         done.push(`${df.rowCount} generated drawing file(s) deleted (${back} superseded row(s) current again), ${bp} BOM line(s) back to their assembly prefix / part no. / supply hold, ${tk.rowCount} open validation task(s) deleted (closed ones kept)`);
       }
+      // Part drawing copies (PART_DRG_COPY_1012): drawing files / generated drawings / validations the run superseded
+      // come back from its copy (ids from its edit-logs), then its validations, feature rows and copied drawing files go;
+      // BOM lines it linked to the approved drawing get their raw back; its task goes, or the task text it extended
+      // comes back. The copies' PDFs stay in S3 (unlinked).
+      if (r.job === 'PART_DRG_COPY_1012') {
+        const logged = async (t: string, field?: string) =>
+          (await c.query<{ id: number }>(`SELECT DISTINCT record_id AS id FROM "edit-logs" WHERE table_name = $1 AND user_name = $2 AND ($3::text IS NULL OR field_name = $3) AND old_value IS DISTINCT FROM 'NONE (New Record)'`, [t, r.run_user, field ?? null])).rows.map((x) => x.id);
+        const made = (await c.query<{ id: number }>("SELECT id FROM drawing_files WHERE uploaded_by_name = $1 AND source = 'GENERATED' AND kind = 'PRODUCTION'", [r.run_user])).rows.map((x) => x.id);
+        let back = 0;
+        const bdf = bk('drawing_files');
+        const fids = await logged('drawing_files', 'status');
+        if (bdf && fids.length) back += (await c.query(`UPDATE drawing_files x SET status = b.status, superseded_by_id = b.superseded_by_id FROM ${bdf} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [fids])).rowCount ?? 0;
+        const bgd = bk('generated_drawings');
+        const gids = await logged('generated_drawings', 'status');
+        if (bgd && gids.length) back += (await c.query(`UPDATE generated_drawings x SET status = b.status, superseded_at = b.superseded_at FROM ${bgd} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [gids])).rowCount ?? 0;
+        const dv = await c.query('DELETE FROM drawing_validations WHERE created_by_name = $1', [r.run_user]);
+        const bdv = bk('drawing_validations');
+        const vids = await logged('drawing_validations', 'status');
+        if (bdv && vids.length) back += (await c.query(`UPDATE drawing_validations x SET status = b.status, updated_at = now() FROM ${bdv} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [vids])).rowCount ?? 0;
+        const fe = await c.query('DELETE FROM drawing_features WHERE created_by_name = $1', [r.run_user]);
+        const df = made.length ? await c.query('DELETE FROM drawing_files WHERE id = ANY($1::int[])', [made]) : { rowCount: 0 };
+        const bbp = bk('bom_pieces');
+        const pids = await logged('bom_pieces', 'raw.Drawing');
+        const bp = bbp && pids.length ? ((await c.query(`UPDATE bom_pieces x SET raw = b.raw FROM ${bbp} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [pids])).rowCount ?? 0) : 0;
+        const tk = await c.query("DELETE FROM admin_tasks WHERE created_by_name = $1 AND status = 'OPEN' AND source = 'PART_DRAWING_VALIDATE'", [r.run_user]);
+        const bt = bk('admin_tasks');
+        const tids = await logged('admin_tasks', 'details');
+        const tr = bt && tids.length ? await c.query(`UPDATE admin_tasks x SET details = b.details FROM ${bt} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [tids]) : { rowCount: 0 };
+        done.push(
+          `${df.rowCount} copied part drawing(s), ${dv.rowCount} copy validation(s) and ${fe.rowCount} copied feature row(s) deleted; ${back} superseded drawing / validation row(s) current again; ${bp} BOM line(s) back to their drawing no.; ${tk.rowCount} task(s) deleted, ${tr.rowCount} task text(s) restored`,
+        );
+      }
       // RM lot allocation (LOT_ALLOC_0612): the rows the run wrote go (the lots fall back to their receipt's order).
       if (r.job === 'LOT_ALLOC_0612' && (await c.query("SELECT to_regclass('rm_lot_allocations') AS t")).rows[0]?.t) {
         const la = await c.query('DELETE FROM rm_lot_allocations WHERE created_by_name = $1', [r.run_user]);
@@ -525,6 +568,28 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
         const cp = await c.query("DELETE FROM cut_piece_stock p WHERE p.created_by_name = $1 AND NOT EXISTS (SELECT 1 FROM stock_allocations a WHERE a.source_kind = 'CUT_PIECE' AND a.source_id = p.id)", [r.run_user]);
         const el = await c.query("DELETE FROM exec_plan_log WHERE created_by_name = $1 AND status = 'REQUESTED'", [r.run_user]);
         done.push(`${ar.rowCount} pending request(s), ${sa.rowCount} allocation(s), ${cp.rowCount} finished-part stock row(s), ${el.rowCount} plan log row(s) deleted (approved ones kept)`);
+      }
+      // Assam 300 NB pipe (ASSAM_PIPE_REPORT_1012): the pending "Puja decides" request, its allocation lines and plan log
+      // go; the order the run booked goes too unless Puja approved the allocation since (or it has dispatches / other
+      // requests) – then it is kept. An enquiry marked Won by the booking stays (logged; reopen by hand).
+      if (r.job === 'ASSAM_PIPE_REPORT_1012') {
+        const ar = await c.query("DELETE FROM approval_requests WHERE type = 'STOCK_ALLOCATION' AND status = 'PENDING' AND requested_by_name = $1", [r.run_user]);
+        const sa = await c.query("DELETE FROM stock_allocations WHERE created_by_name = $1 AND status IN ('PENDING', 'WITHDRAWN', 'REJECTED')", [r.run_user]);
+        const el = await c.query("DELETE FROM exec_plan_log WHERE created_by_name = $1 AND status = 'REQUESTED'", [r.run_user]);
+        const made = (await c.query<{ id: number }>('SELECT id FROM orders WHERE created_by_name = $1', [r.run_user])).rows.map((x) => x.id);
+        let del = 0;
+        const kept: number[] = [];
+        for (const oid of made) {
+          const busy = (
+            await c.query(
+              `SELECT 1 FROM stock_allocations WHERE order_id = $1 UNION ALL SELECT 1 FROM dispatches WHERE order_id = $1 UNION ALL SELECT 1 FROM approval_requests WHERE order_id = $1 LIMIT 1`,
+              [oid],
+            )
+          ).rowCount;
+          if (busy) kept.push(oid);
+          else del += (await c.query('DELETE FROM orders WHERE id = $1', [oid])).rowCount ?? 0;
+        }
+        done.push(`${ar.rowCount} pending stock-allocation request(s), ${sa.rowCount} allocation line(s), ${el.rowCount} plan log row(s) and ${del} booked order(s) deleted${kept.length ? `; order(s) #${kept.join(', #')} kept (allocation decided / dispatches / other requests)` : ''}; an enquiry marked Won by the booking stays`);
       }
       // Galvanised parts reuse (ABS_PARTS_REUSE_0912). First run: pending requests, their allocations, the store rows no
       // approved allocation uses, the plan log and the rework items of requests not approved go (an approved request =

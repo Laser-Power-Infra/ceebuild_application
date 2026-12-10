@@ -1,4 +1,5 @@
 import { ToValidateStrip } from '@/modules/drawingValidation/ui/ToValidateStrip';
+import { BomChip } from '@/components/BomChip';
 import { isAdminRole } from '@/lib/auth/session';
 import { TallyPendingHere } from '@/modules/finance/ui/FlowPending';
 import Link from 'next/link';
@@ -464,8 +465,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
               <Tbl
                 head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Mark', 'मार्क'), tr(lang, 'Section × length', 'सेक्शन × लंबाई'), tr(lang, 'Cut', 'कटे'), tr(lang, 'Done here', 'यहाँ हुए'), tr(lang, 'Waiting', 'बाकी'), tr(lang, 'Enter pcs + sample check', 'पीस + सैंपल')]}
                 rows={waitingCut.map((w) => [
-                  w.poNumber,
-                  <span key="m">{w.markNo}{!w.routeKnown && <div className="small muted">{tr(lang, 'route not defined', 'रूट तय नहीं')}</div>}</span>,
+                  <span key="o">{w.poNumber} <BomChip orderId={w.orderId} /></span>,
+                  <span key="m"><PriorityBadge p={w.markPriority} title={w.priorityWhy} /> {w.markNo}{!w.routeKnown && <div className="small muted">{tr(lang, 'route not defined', 'रूट तय नहीं')}</div>}</span>,
                   `${w.section} × ${w.lengthMm ?? '–'}`,
                   w.cutPcs,
                   w.doneHere,
@@ -494,7 +495,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
             <Tbl
               head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Part / mark', 'पार्ट / मार्क'), tr(lang, 'Section × length', 'सेक्शन × लंबाई'), tr(lang, 'Planned', 'प्लान'), tr(lang, 'Done', 'हुआ'), tr(lang, 'Ready now', 'अभी तैयार'), tr(lang, 'Pcs today + sample length check', 'आज के पीस + सैंपल लंबाई जाँच')]}
               rows={stageLines.filter((l) => l.balance > 0 || (!!l.lastAt && istDay(l.lastAt) === todayIst)).map((l) => [
-                l.poNumber,
+                <span key="o">{l.poNumber} <BomChip orderId={l.orderId} /></span>,
                 <span key="m">
                   <PriorityBadge p={l.markPriority} /> {l.partCode ? <b>{l.partCode}</b> : null} {l.partNo ?? ''} {l.markNo}
                   <div className="small muted">{l.cardNo}</div>

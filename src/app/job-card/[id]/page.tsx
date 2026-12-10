@@ -5,6 +5,9 @@ import { PrintButton } from './PrintButton';
 import { markLabel } from '@/lib/assembly/partNo';
 import { PartMark } from '@/modules/assembly/ui/PartMark';
 import { orderMcHeader } from '@/modules/orders/server/mfgClearance';
+import { BomChip } from '@/components/BomChip';
+import { bomStatusFor } from '@/lib/bom/statusDb';
+import { bomPrintText, type BomStatus } from '@/lib/bom/chip';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Job card · Ceebuild' };
@@ -20,6 +23,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   if (!Number.isInteger(n) || n <= 0) notFound();
   const c = await jobCardPrint(n).catch(() => null);
   if (!c) notFound();
+  const bom = await bomStatusFor(c.orders.map((o) => o.id)).catch(() => new Map<number, BomStatus>());
   const bc = code39Bars(c.cardNo);
   const cell = 'border border-black px-1.5 py-1 align-top';
   return (
@@ -35,6 +39,20 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
             PO <b>{c.poNumber}</b> · {c.client ?? ''} · Job {c.jobNo}
           </div>
           <div className="font-bold">{await orderMcHeader({ poNumbers: c.orders.map((o) => o.poNumber) })}</div>
+          {/* Puja 10-12-2026: BOM of the order(s) right after the MC line – text in print, the link on screen only. */}
+          {c.orders.map((o) => {
+            const s = bom.get(o.id);
+            if (!s) return null;
+            const po = c.orders.length > 1 ? o.poNumber : null;
+            return (
+              <div key={`bom-${o.id}`}>
+                <span className="hidden print:inline">{bomPrintText(s, { po })}</span>
+                <span className="no-print">
+                  <BomChip orderId={o.id} status={s} po={po} />
+                </span>
+              </div>
+            );
+          })}
           {c.orders.length > 1 && <div className="font-bold">COMBINED CARD – {c.section} @ {c.barLengthMm} mm for {c.orders.length} orders (each piece tagged with its PO and mark)</div>}
           {c.orders.map((o) => (
             <div key={o.poNumber}>

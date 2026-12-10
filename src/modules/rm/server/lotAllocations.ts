@@ -6,6 +6,7 @@ import type { AuthUser } from '@/lib/auth/server';
 import { hasAnyRole } from '@/lib/auth/session';
 import { allocateLots as allocatePure, checkManualShares, sameShares, type AllocDemand, type AllocLot, type AllocShare } from '@/lib/rm/lotAllocate';
 import { lotShares } from './lotAllocationRead';
+import { autoPartDrawingsOnEvent } from '@/modules/drawingmap/server/autoPartDrawingsHook';
 
 // Received lot -> orders (Puja 06-12-2026, Aanchal 4-5 Dec): every lot's bars are split over the orders that need them
 // (indent line's order first, then other live orders by priority, the rest Free stock) in rm_lot_allocations.
@@ -247,6 +248,7 @@ export async function allocateAndReserve(lotIds: number[], user: AuthUser, skipR
   try {
     const run = await allocateLots(lotIds, user);
     if (run.skipped || !run.changed) return null;
+    autoPartDrawingsOnEvent({ kind: 'LOT_ALLOCATED', shares: run.rows.flatMap((r) => r.shares), changedOrders: run.orders }); // backlog 1.9
     const notes = await reserveOrders(run.orders, user, skipReserve);
     return notes.length ? `Lot allocation saved; reservation not updated for ${notes.join('; ')}` : null;
   } catch (e) {
@@ -297,6 +299,7 @@ export async function reallocateLot(lotId: number, sharesIn: { orderId: number |
     });
   });
   const touched = [...was.map((x) => x.orderId), ...ids].filter((x): x is number => x !== null);
+  autoPartDrawingsOnEvent({ kind: 'LOT_ALLOCATED', shares }); // backlog 1.9
   const notes = await reserveOrders(touched, user);
   return { lotId, note: notes.length ? `Re-allocated; reservation not updated for ${notes.join('; ')}` : null };
 }

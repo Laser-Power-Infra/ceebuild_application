@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { BomChip } from '@/components/BomChip';
 import { currentRole } from '@/lib/useCanEdit';
 import { can } from '@/lib/auth/permissions';
 import { getSessionUser } from '@/lib/auth/server';
@@ -119,7 +120,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
                 r.lengthMm != null ? r.lengthMm.toLocaleString('en-IN') : '–',
                 <b key="p">{r.pcs}</b>,
                 r.kg.toLocaleString('en-IN', { maximumFractionDigits: 1 }),
-                r.poNumber ? `${r.poNumber}${r.markNo ? ` · ${r.markNo}` : ''}${r.partCode ? ` · ${r.partCode}` : ''}` : r.hold ? tr(lang, 'on hold', 'होल्ड') : tr(lang, 'free', 'फ्री'),
+                r.poNumber ? <span key="o">{`${r.poNumber}${r.markNo ? ` · ${r.markNo}` : ''}${r.partCode ? ` · ${r.partCode}` : ''}`}{r.orderId ? <> <BomChip orderId={r.orderId} /></> : null}</span> : r.hold ? tr(lang, 'on hold', 'होल्ड') : tr(lang, 'free', 'फ्री'),
                 r.ageDays != null ? <span key="a" style={r.aged ? { color: 'var(--bad)', fontWeight: 700 } : undefined}>{r.ageDays}{r.aged ? ` – ${tr(lang, 'decide', 'फैसला')}` : ''}</span> : '–',
                 action(r),
               ])}

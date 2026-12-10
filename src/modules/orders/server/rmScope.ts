@@ -20,14 +20,16 @@ export interface RmScopeLoad {
   notChecked: RmScopeReason[];
 }
 
-export async function loadRmScope(): Promise<RmScopeLoad> {
+/** opts.orderIds: only those orders (the automatic part drawings run one order at a time); empty = every order. */
+export async function loadRmScope(opts: { orderIds?: number[] } = {}): Promise<RmScopeLoad> {
   const present = new Set(
     (await prisma.$queryRawUnsafe<{ n: string }[]>(`SELECT relname AS n FROM pg_class WHERE relkind = 'r' AND relname = ANY($1::text[])`, [...RM_SCOPE_TABLES])).map((r) => r.n),
   );
   const notChecked = RM_SCOPE_REASONS.filter((r) => !RM_SCOPE_SQL[r].tables.every((t) => present.has(t)));
   const q = rmScopeFactsSql(present);
   const raw = q ? await prisma.$queryRawUnsafe<{ order_id: number; reason: RmScopeReason; detail: string | null }[]>(q) : [];
-  const facts: RmScopeFact[] = raw.filter((r) => r.order_id !== null).map((r) => ({ orderId: Number(r.order_id), reason: r.reason, detail: r.detail }));
+  const only = opts.orderIds?.length ? new Set(opts.orderIds) : null;
+  const facts: RmScopeFact[] = raw.filter((r) => r.order_id !== null && (!only || only.has(Number(r.order_id)))).map((r) => ({ orderId: Number(r.order_id), reason: r.reason, detail: r.detail }));
   const ids = [...new Set(facts.map((f) => f.orderId))];
   const orders = ids.length
     ? await prisma.$queryRaw<{ id: number; po_number: string; client: string | null; state: string | null; docket_no: string | null; cancel_status: string | null; stage: string | null }[]>(Prisma.sql`

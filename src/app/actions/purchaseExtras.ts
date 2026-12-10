@@ -18,7 +18,7 @@ const s = (v: unknown) => (v === null || v === undefined ? '' : String(v));
 // ---- WP7 purchase extras
 export async function purchaseExtrasAction(month: unknown) {
   return read(async () => {
-    await assertCan('po.view');
+    await assertCan('purchasePlan.view');
     const m = /^\d{4}-\d{2}$/.test(s(month)) ? s(month) : new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 7);
     const [deliveries, cash, mis, rules] = await Promise.all([x.deliveries(), x.listCashBuys(), x.monthlyMis(m), x.acceptanceRules()]);
     return { deliveries, cash, mis, rules };
@@ -26,7 +26,7 @@ export async function purchaseExtrasAction(month: unknown) {
 }
 export async function vendorRatingsAction() {
   return read(async () => {
-    await assertCan('po.view');
+    await assertCan('purchasePlan.view');
     return x.vendorRatings();
   });
 }

@@ -920,7 +920,7 @@ export async function jobCardPrint(cardId: number): Promise<JobCardPrint> {
     remnantMm: j.remnantMm,
     scrapMm: j.scrapMm,
     combinedNo: c.combinedNo,
-    orders: orders.map((o) => ({ poNumber: o.poNumber, client: clientLabel(o), projectRef: projectRef(o), state: o.state })),
+    orders: orders.map((o) => ({ id: o.id, poNumber: o.poNumber, client: clientLabel(o), projectRef: projectRef(o), state: o.state })),
     lines,
     partCodes: [...byCode.values()],
     jobs: jobsOut,

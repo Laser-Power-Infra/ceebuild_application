@@ -1,4 +1,5 @@
 import type { EntryLine } from '@/modules/production/dailyPlanTypes';
+import { BomChip } from '@/components/BomChip';
 import { saveCardEntryForm } from '@/app/actions/stores';
 import type { LineEntry } from '@/modules/production/server/lineEntries';
 import { istDay, stageBuckets, testSpec } from '@/lib/factory/stageFlow';
@@ -47,7 +48,9 @@ export function LineItemTable({
   const cell = { padding: '6px 8px', borderTop: '1px solid #e5e7eb', verticalAlign: 'top' } as const;
   const box = { border: '1px solid #cbd5e1', borderRadius: 6, padding: '3px 6px', fontSize: 13 } as const;
   const { active, completed } = stageBuckets(lines, (l) => ({ balance: l.balance, doneDay: l.lastAt ? istDay(l.lastAt) : null }), today);
-  const shown = sortRows(active);
+  // Same order as the server (entryLines): the stage-wise priority (mark at this stage, all stages, order priority of the
+  // card line), then lines with pieces ready first.
+  const shown = sortRows(active, { key: (l) => ({ markPriority: l.markPriority, orderPriority: l.priority }) }).sort((a, b) => Number(b.ready > 0) - Number(a.ready > 0));
   const open = active.filter((l) => l.balance > 0);
   const waiting = open.reduce((t, l) => t + l.ready, 0);
   const head = ['Order · mark · route', 'Section × length', 'Available here', 'Done here', 'Balance', 'Machine', 'Source bar card', 'Entry'];
@@ -85,6 +88,7 @@ export function LineItemTable({
                 <tr key={`r${l.cardLineId}-${l.operation}`} style={finished ? { background: '#f0fdf4' } : undefined}>
                   <td style={cell}>
                     <PriorityBadge p={l.markPriority} /> {l.poNumber} · <b>{l.partCode ? `${l.partCode} ` : ''}{l.markNo}</b>
+                    {l.orderId ? <div><BomChip orderId={l.orderId} /></div> : null}
                     <Route line={l} />
                     <LineEntryList entries={ents} undo={undoCtx} />
                   </td>

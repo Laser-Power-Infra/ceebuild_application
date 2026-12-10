@@ -23,8 +23,21 @@ export interface OrderPriority {
   why: string;
 }
 
+type Forecasts = { byOrder: Map<number, { status: RiskStatus; slipDays: number | null; forecastDate: string; due: string | null }>; lowSlack: number };
+/** Forecast kept for a few minutes: the stage lists (galvanising OUT, Stage entry …) read the order priority on every load. */
+const FORECAST_TTL_MS = 5 * 60_000;
+let forecastMemo: { at: number; value: Promise<Forecasts> } | null = null;
+
+function forecasts(): Promise<Forecasts> {
+  if (forecastMemo && Date.now() - forecastMemo.at < FORECAST_TTL_MS) return forecastMemo.value;
+  const value = computeForecasts();
+  forecastMemo = { at: Date.now(), value };
+  value.catch(() => (forecastMemo = null));
+  return value;
+}
+
 /** Forecast (worst lot) per order from the cockpit's delivery forecast; empty map when it cannot be computed. */
-async function forecasts(): Promise<{ byOrder: Map<number, { status: RiskStatus; slipDays: number | null; forecastDate: string; due: string | null }>; lowSlack: number }> {
+async function computeForecasts(): Promise<Forecasts> {
   // Loaded lazily: the cockpit's factory panel imports the daily plan server module.
   const [{ deliveriesAtRisk }, { avgDailyOutputKg, avgGalvTurnaroundDays }, { forecastSettings, getCockpitSettings }, { getPlanSettings }] = await Promise.all([
     import('@/modules/cockpit/server/deliveries'),

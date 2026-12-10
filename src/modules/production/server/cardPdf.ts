@@ -10,6 +10,8 @@ import { jobLabel } from '@/lib/planning/jobAllocation';
 import { generatedPartPagePdf } from '@/modules/drawingValidation/server/service';
 import { approvedByLetter, isApprovedForProduction } from '@/lib/drawingmap/approvedRef';
 import { orderMcHeader } from '@/modules/orders/server/mfgClearance';
+import { bomStatusFor } from '@/lib/bom/statusDb';
+import { bomPrintText, type BomStatus } from '@/lib/bom/chip';
 
 // Production card PDF (Puja build guide step 4; no QR on the printed card – Puja 10-12-2026): card no. (large), date, section, bar length, cutting
 // pattern bar by bar (each cut: length x pcs, PO + mark, next step with hole count / dia – Puja 10-12-2026,
@@ -48,7 +50,9 @@ export async function cardPdf(q: { cardId?: number | null; planId?: number | nul
   const font = await doc.embedFont(StandardFonts.Helvetica);
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
   const machineCodes = new Map<string, string>();
-  for (const c of cards) await drawCard(doc, c, font, bold, machineCodes);
+  // Puja 10-12-2026: BOM status of the cards' orders (one read for all cards), one text line per card.
+  const bom = await bomStatusFor(cards.flatMap((c) => c.lines.map((l) => l.orderId))).catch(() => new Map<number, BomStatus>());
+  for (const c of cards) await drawCard(doc, c, font, bold, machineCodes, bom);
   // Part drawings, then the approved drawings (each file once), after the cards.
   const approvedIds = cards.flatMap((c) => c.lines.map((l) => (l.approved.state === 'AVAILABLE' && l.approved.href ? Number(new URLSearchParams(l.approved.href.split('?')[1]).get('id')) : 0)));
   const fileIds = [...new Set([...cards.flatMap((c) => c.lines.map((l) => l.partDrawingFileId)), ...approvedIds].filter((x): x is number => !!x))];
@@ -86,7 +90,7 @@ export async function cardPdf(q: { cardId?: number | null; planId?: number | nul
   return { bytes: await doc.save(), fileName: `${name}.pdf` };
 }
 
-async function drawCard(doc: PDFDocument, c: CardView, font: PDFFont, bold: PDFFont, _m: Map<string, string>) {
+async function drawCard(doc: PDFDocument, c: CardView, font: PDFFont, bold: PDFFont, _m: Map<string, string>, bom?: Map<number, BomStatus>) {
   let page: PDFPage = doc.addPage([842, 595]); // A4 landscape
   let y = 560;
   const text = (s: string, x: number, size = 9, f = font) => page.drawText(safe(s), { x, y, size, font: f, color: rgb(0, 0, 0) });
@@ -105,6 +109,19 @@ async function drawCard(doc: PDFDocument, c: CardView, font: PDFFont, bold: PDFF
   y -= 14;
   text(await orderMcHeader({ orderIds: c.lines.map((l) => l.orderId) }), 30, 9, bold); // "MC: <no> dt <date>" / "MC pending" (Puja 10-12-2026)
   y -= 14;
+  // BOM line right after the MC line, text only: "BOM: OK validated by Satya 09-12-2026 (R0 | file.xlsx)", per order
+  // on the card (Puja 10-12-2026); full width (no QR on the card), wrapped when several orders share the card.
+  const boms = [...new Map(c.lines.map((l) => [l.orderId, l.poNumber])).entries()].flatMap(([id, po], _i, all) => {
+    const s = bom?.get(id);
+    return s ? [bomPrintText(s, { ascii: true, po: all.length > 1 ? po : null })] : [];
+  });
+  if (boms.length) {
+    for (const row of wrapRows(safe(boms.join('  |  ')), font, 9, 782).slice(0, 3)) {
+      text(row, 30, 9);
+      y -= 12;
+    }
+    y -= 2;
+  }
   text(`Date ${c.cardDate} | Plan ${c.planNo} (${c.planStatus}) | Section ${c.sectionLabel} | Bar ${c.barLengthMm} mm | Bars ${c.barsUsed} | Pieces ${c.pieces} | Scrap ${c.scrapPct}% (${c.scrapMm} mm/bar)`, 30, 10);
   y -= 18;
   text('Cutting pattern - bar by bar: cut length x pcs per bar [PO mark] > next step after cutting', 30, 10, bold);
