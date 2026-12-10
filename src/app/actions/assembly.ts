@@ -62,6 +62,22 @@ export async function supplyHoldAction(orderId: unknown) {
   });
 }
 
+// ---- Rule 217: assembly drawing annexure (every order) – factory validation of an AD, annexure links
+/** Satya validates one assembly drawing revision (parts-list sheet / AD-00 / drawn AD). */
+export async function validateAssemblyDrawingAction(fileId: unknown, remarks: unknown) {
+  const { validateAssemblyDrawing } = await import('@/modules/assembly/server/annex');
+  return write((user) => validateAssemblyDrawing(toId(fileId, 'drawing'), remarks, user), { roles: rolesWith('parts.validate'), fallback: 'Could not validate the assembly drawing' });
+}
+
+/** Annexure link of the order ("Assembly & part drawing annexure – <PO>") with its counts. */
+export async function annexLinkStateAction(orderId: unknown) {
+  return read(async () => {
+    await assertCan('orders.view');
+    const { annexLinkState } = await import('@/modules/assembly/server/annex');
+    return annexLinkState(toId(orderId, 'order'));
+  });
+}
+
 // ---- WP4: ADs to Drive (n8n) + link mail on the order's Drawings thread
 export async function adDriveStateAction(orderId: unknown) {
   return read(async () => {

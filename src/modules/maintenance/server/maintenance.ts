@@ -50,6 +50,7 @@ import { STAGE_REBOOK_LABEL, runStageRebook } from './jobStageRebook';
 import { PART_DRG_COPY_INPUT_HELP, PART_DRG_COPY_LABEL, runPartDrawingCopy } from './jobPartDrawingCopy';
 import { ASSAM_PIPE_INPUT_HELP, ASSAM_PIPE_LABEL, runAssamPipe1012 } from './jobAssamPipe1012';
 import { PER_MARK_INPUT_HELP, PER_MARK_LABEL, runPerMarkDrawings } from './jobPerMarkDrawings';
+import { ASSEMBLY_ANNEX_INPUT_HELP, ASSEMBLY_ANNEX_LABEL, runAssemblyAnnex1012 } from './jobAssemblyAnnex1012';
 import { parseJobInput } from '@/lib/maintenance/jobInput';
 
 /** Format of ORDER9_M1M2_0912's box (key=value). */
@@ -159,6 +160,16 @@ export const JOBS = {
     backup: ['drawing_files', 'drawing_validations', 'part_validations', 'admin_tasks'],
   },
   ASSAM_PIPE_REPORT_1012: { label: ASSAM_PIPE_LABEL, files: [] as string[], run: runAssamPipe1012, tag: 'assam-pipe-1012', input: ASSAM_PIPE_INPUT_HELP, backup: ['stock_allocations', 'approval_requests', 'enquiry_intakes'] },
+  ASSEMBLY_ANNEX_1012: {
+    label: ASSEMBLY_ANNEX_LABEL,
+    files: [] as string[],
+    run: runAssemblyAnnex1012,
+    tag: 'assembly-annex',
+    input: ASSEMBLY_ANNEX_INPUT_HELP,
+    // drawing_files: ADs superseded by the run come back; bom_pieces: assembly prefix / part no. set by the run;
+    // approval_register: entries of superseded ADs set "Superseded" come back.
+    backup: ['drawing_files', 'bom_pieces', 'admin_tasks', 'approval_register'],
+  },
 } as const;
 export type JobKey = keyof typeof JOBS;
 export const JOB_KEYS = Object.keys(JOBS) as JobKey[];
@@ -536,6 +547,32 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
         done.push(`${df.rowCount} generated drawing file(s) deleted (${back} superseded row(s) current again), ${bp} BOM line(s) back to their assembly prefix / part no. / supply hold, ${tk.rowCount} open validation task(s) deleted (closed ones kept)`);
         // Rule 216: validations of the run's per-mark sheets, BOM-line checks moved to them, task lines added.
         done.push(await undoPerMarkRows(c, r.run_user, bk));
+      }
+      // Assembly drawing annexure (ASSEMBLY_ANNEX_1012, rule 217): the ADs the run made go (drawn / parts-list / AD-00 and
+      // compressed copies; rows they superseded are CURRENT again from the run's copy, their register entries get their
+      // status back); BOM line assembly prefix / part no. set by the run come back; the run's open AD tasks go, task texts
+      // it refreshed come back. PDFs stay in S3 (unlinked).
+      if (r.job === 'ASSEMBLY_ANNEX_1012') {
+        const made = (await c.query<{ id: number }>("SELECT id FROM drawing_files WHERE uploaded_by_name = $1 AND source = 'GENERATED' AND kind IN ('ASSEMBLY', 'ASSEMBLY_LITE')", [r.run_user])).rows.map((x) => x.id);
+        const bdf = bk('drawing_files');
+        let back = 0;
+        if (bdf) {
+          // Superseded by a new row of the run, or withdrawn by the run (status changed, logged by the run user).
+          const withdrawn = (await c.query<{ id: number }>(`SELECT DISTINCT record_id AS id FROM "edit-logs" WHERE table_name = 'drawing_files' AND field_name = 'status' AND strpos(user_name, $1) = 1`, [r.run_user])).rows.map((x) => x.id);
+          back = (await c.query(`UPDATE drawing_files x SET status = b.status, superseded_by_id = b.superseded_by_id FROM ${bdf} b WHERE x.id = b.id AND (x.superseded_by_id = ANY($1::int[]) OR x.id = ANY($2::int[]))`, [made, withdrawn])).rowCount ?? 0;
+        }
+        const bar = bk('approval_register');
+        const rids = (await c.query<{ id: number }>(`SELECT DISTINCT record_id AS id FROM "edit-logs" WHERE table_name = 'approval_register' AND field_name = 'status' AND strpos(user_name, $1) = 1`, [r.run_user])).rows.map((x) => x.id);
+        const ar = bar && rids.length ? ((await c.query(`UPDATE approval_register x SET status = b.status, superseded_by_id = b.superseded_by_id FROM ${bar} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [rids])).rowCount ?? 0) : 0;
+        const df = made.length ? await c.query('DELETE FROM drawing_files WHERE id = ANY($1::int[])', [made]) : { rowCount: 0 };
+        const bbp = bk('bom_pieces');
+        const pids = (await c.query<{ id: number }>(`SELECT DISTINCT record_id AS id FROM "edit-logs" WHERE table_name = 'bom_pieces' AND strpos(user_name, $1) = 1`, [r.run_user])).rows.map((x) => x.id);
+        const bp = bbp && pids.length ? ((await c.query(`UPDATE bom_pieces x SET assembly_prefix = b.assembly_prefix, part_no = b.part_no, supply_hold = b.supply_hold, supply_hold_reason = b.supply_hold_reason FROM ${bbp} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [pids])).rowCount ?? 0) : 0;
+        const tk = await c.query("DELETE FROM admin_tasks WHERE created_by_name = $1 AND status = 'OPEN' AND source = 'ASSEMBLY_DRAWING_VALIDATE'", [r.run_user]);
+        const bt = bk('admin_tasks');
+        const tids = (await c.query<{ id: number }>(`SELECT DISTINCT record_id AS id FROM "edit-logs" WHERE table_name = 'admin_tasks' AND field_name = 'details' AND strpos(user_name, $1) = 1`, [r.run_user])).rows.map((x) => x.id);
+        const tr = bt && tids.length ? ((await c.query(`UPDATE admin_tasks x SET title = b.title, details = b.details FROM ${bt} b WHERE x.id = b.id AND x.id = ANY($1::int[])`, [tids])).rowCount ?? 0) : 0;
+        done.push(`${df.rowCount} assembly drawing file(s) of the run deleted (${back} earlier revision(s) current again, ${ar} register entr(ies) back to their status), ${bp} BOM line(s) back to their assembly prefix / part no., ${tk.rowCount} open task(s) deleted, ${tr} task text(s) restored`);
       }
       // Per-mark sheets (PER_MARK_DRAWINGS_1012, rule 216): the run's sheets and their validations go; BOM-line checks
       // get their drawing refs back, the run's open task goes or the task text it extended comes back. The combined

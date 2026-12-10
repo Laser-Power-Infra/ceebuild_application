@@ -10,6 +10,7 @@ import type { DrawingDocGroup } from '../types';
 import { DrawingLink } from './DrawingLink';
 import { UploadDrawingDialog } from './UploadDrawingDialog';
 import { ApprovalDrawingsPanel } from './ApprovalDrawingsPanel';
+import { AnnexLink } from '@/modules/assembly/ui/AnnexLink';
 
 /**
  * "PO documents" (Puja's mail 9, point 3): PO copy, GTP, approved drawings and production drawings,
@@ -50,6 +51,11 @@ export function PoDocumentsList({ orderId, role }: { orderId: number; role: stri
         )}
       </div>
       {msg && <p className="text-[11px] font-bold text-emerald-700">{msg}</p>}
+      {/* Rule 217: every order's assembly drawing annexure (AD-00 + ADs + part drawings, latest revisions). */}
+      <div>
+        <p className="text-[11px] font-semibold text-slate-500">Assembly drawing annexure</p>
+        <AnnexLink orderId={orderId} compact />
+      </div>
       {groups.map((g) => {
         const docs = g.docs.filter((d) => history || !d.superseded);
         return (
