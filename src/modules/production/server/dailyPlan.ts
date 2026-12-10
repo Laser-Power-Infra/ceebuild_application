@@ -17,7 +17,8 @@ import { generateMissingPartDrawings } from '@/modules/drawingmap/server/autoDra
 import { audit, type Tx } from '@/modules/rm/server/common';
 import { markInfos } from './jobs';
 import { holeKey, markHoleSources } from './cutHoles';
-import type { HoleSources } from '@/lib/planning/cutNextStep';
+import { cardBarGroups, type BarGroupRow, type CardLineLite, type CardTagLite, type HoleSources } from '@/lib/planning/cutNextStep';
+import { cardSplitCheck, istDay, type CardSplitResult } from '@/lib/factory/stageFlow';
 import { resolveLabour } from './labour';
 import { jobAllocationsFor, noteLabourVsAllocation } from './jobAllocation';
 import type { JobAllocation } from '@/lib/planning/jobAllocation';
@@ -946,7 +947,7 @@ export async function machineLines(machineId: number, cardNoQ?: string | null): 
  * the line). `ready` = pieces done at the previous stage (or back from outside job work) not yet
  * made here; lines with work ready come first, in order priority.
  */
-export async function entryLines(q: { machineId?: number | null; cardNo?: string | null; cardLineId?: number | null; operations?: string[] | null }): Promise<EntryLine[]> {
+export async function entryLines(q: { machineId?: number | null; cardNo?: string | null; cardLineId?: number | null; operations?: string[] | null; completedDays?: number }): Promise<EntryLine[]> {
   if (!q.machineId && !q.cardNo && !q.cardLineId && !q.operations?.length) return [];
   const cardNo = q.cardNo?.trim().toUpperCase() || null;
   const ops = await prisma.cardOperation.findMany({
@@ -985,8 +986,13 @@ export async function entryLines(q: { machineId?: number | null; cardNo?: string
     if (idx < 0) continue;
     const m = made.get(`${l.id}|${o.operation}`);
     const mine = m?.made ?? 0;
-    // Closed lines stay listed on the day they closed only (a QR scan always shows its line).
-    if (!q.cardLineId && l.status === 'CLOSED' && (!l.closedAt || day(new Date(l.closedAt.getTime() + 5.5 * 3600_000)) !== today)) continue;
+    // Closed lines stay listed on the day they closed only (a QR scan always shows its line); Stage entry keeps them
+    // for its Completed section (last q.completedDays days, backlog 3.4).
+    if (!q.cardLineId && l.status === 'CLOSED') {
+      const closedDay = l.closedAt ? day(new Date(l.closedAt.getTime() + 5.5 * 3600_000)) : null;
+      const keep = closedDay === today || (!!q.completedDays && !!l.closedAt && Date.now() - l.closedAt.getTime() <= (q.completedDays + 1) * 86_400_000);
+      if (!keep) continue;
+    }
     const prev = idx > 0 ? route[idx - 1].op : null;
     const prevMade = prev ? (made.get(`${l.id}|${prev}`)?.made ?? 0) : null;
     const oi = l.outsideProcess ? outside.get(l.id) : undefined;
@@ -1002,6 +1008,8 @@ export async function entryLines(q: { machineId?: number | null; cardNo?: string
       cutLengthMm: l.cutLengthMm,
       operation: o.operation,
       opLabel: route[idx]?.label ?? opLabel(o.operation),
+      route: route.map((r) => ({ op: r.op, label: r.label ?? opLabel(r.op) })),
+      routeSource: l.routeSource,
       plannedPcs: l.plannedPcs,
       made: mine,
       balance: Math.max(0, l.plannedPcs - mine),
@@ -2034,6 +2042,20 @@ export async function sectionShare(): Promise<{ section: string; kg: number }[]>
   return rows.map((r) => ({ section: r.section, kg: Math.round(r.kg) }));
 }
 
+export interface StageCardLineItem {
+  id: number;
+  orderId: number;
+  poNumber: string;
+  markNo: string;
+  cutLengthMm: number;
+  planned: number;
+  made: number;
+  balance: number;
+  markPriority: number | null;
+  /** Last entry at this operation (ISO), null = none. */
+  lastAt: string | null;
+}
+
 export interface StageCardRow {
   cardId: number;
   cardNo: string;
@@ -2052,20 +2074,44 @@ export interface StageCardRow {
   madePcs: number;
   lines: string;
   /** Order · mark lines of the card with planned / made / balance at this operation (inline "+ Entry", Puja 09-12-2026). */
-  lineItems: { id: number; poNumber: string; markNo: string; cutLengthMm: number; planned: number; made: number; balance: number; markPriority: number | null }[];
-  /** Highest mark priority of the card's open lines at this stage (null = none): cards with P1 marks come first. */
+  lineItems: StageCardLineItem[];
+  /** Highest mark priority of the card's open lines at this stage (null = none): cards with P1 marks first. */
   markPriority: number | null;
+  /** Every mark of the card done at this operation; `doneDay` = IST day of its last entry (Completed section, backlog 3.4). */
+  completed: boolean;
+  doneDay: string | null;
+  /** Cutting: the bar card bar by bar – cut length × pcs per bar, PO + mark, next step (src/lib/planning/cutNextStep.ts). */
+  barRows: BarGroupRow[];
+  /** Cutting: pieces booked per order vs the card plan ("Bar card → orders split" check). */
+  split: CardSplitResult | null;
+  /** Cutting: the card's planned pieces per bar (order-wise booking by bars cut). */
+  perBar: number | null;
 }
 
-/** Cards that carry an operation of this stage (user 05-12-2026: cards shown on every stage, with their machine). */
+/**
+ * Cards that carry an operation of this stage (user 05-12-2026: cards shown on every stage, with their machine). Cards
+ * closed in the last 7 days come too (Completed section, backlog 3.4); cutting cards carry the bar-by-bar card and the
+ * "Bar card → orders split" check.
+ */
 export async function stageCards(operations: string[]): Promise<{ cards: StageCardRow[]; machines: { id: number; code: string; operation: string }[] }> {
   if (!operations.length) return { cards: [], machines: [] };
+  const since = new Date(Date.now() - 8 * 86_400_000);
   const [ops, machines] = await Promise.all([
     prisma.cardOperation.findMany({
-      where: { operation: { in: operations }, card: { status: { not: 'CLOSED' }, plan: { status: { in: ['DRAFT', 'RELEASED'] } } } },
-      include: { card: { include: { plan: { select: { planNo: true, status: true } }, lines: { select: { id: true, orderId: true, poNumber: true, markNo: true, plannedPcs: true, cutLengthMm: true } } } } },
+      where: {
+        operation: { in: operations },
+        OR: [{ card: { status: { not: 'CLOSED' }, plan: { status: { in: ['DRAFT', 'RELEASED'] } } } }, { card: { status: 'CLOSED', closedAt: { gte: since } } }],
+      },
+      include: {
+        card: {
+          include: {
+            plan: { select: { planNo: true, status: true } },
+            lines: { select: { id: true, orderId: true, poNumber: true, markNo: true, plannedPcs: true, cutLengthMm: true, processRoute: true, routeSource: true, outsideProcess: true, bomLineId: true, approvedDrawingNo: true } },
+          },
+        },
+      },
       orderBy: [{ card: { cardDate: 'desc' } }, { cardNo: 'asc' }],
-      take: 200,
+      take: 250,
     }),
     prisma.machine.findMany({ where: { active: true, operation: { in: operations } }, select: { id: true, code: true, operation: true }, orderBy: { code: 'asc' } }),
   ]);
@@ -2073,15 +2119,43 @@ export async function stageCards(operations: string[]): Promise<{ cards: StageCa
   const made2 = (lineId: number, op: string) => made.get(`${lineId}|${op}`)?.made ?? 0;
   // Mark priority at this stage (backlog 3.9): P1 marks first on the card and cards with P1 marks first.
   const markPrio = await markPriorityMap([...new Set(ops.flatMap((o) => o.card.lines.map((l) => l.orderId)))]);
+  // Bar card bar by bar with the next step against every cut (cutting only; hole data read once for all cards).
+  const cutOps = ops.filter((o) => CUT_STAGES.includes(o.operation));
+  const allLines = cutOps.flatMap((o) => o.card.lines);
+  const [holes, parts] = cutOps.length
+    ? await Promise.all([
+        markHoleSources(allLines.map((l) => ({ orderId: l.orderId, markNo: l.markNo, drawingNo: l.approvedDrawingNo, lengthMm: l.cutLengthMm }))).catch(() => new Map<string, HoleSources>()),
+        partIndexFor([...new Set(allLines.map((l) => l.orderId))]).catch(() => null),
+      ])
+    : [new Map<string, HoleSources>(), null];
   const cards: StageCardRow[] = ops.map((o) => {
     const lineItems = sortByMarkPriority(
-      o.card.lines.map((l) => {
-        const made = made2(l.id, o.operation);
-        return { id: l.id, poNumber: l.poNumber, markNo: l.markNo, cutLengthMm: l.cutLengthMm, planned: l.plannedPcs, made, balance: Math.max(0, l.plannedPcs - made), markPriority: markPriorityAt(markPrio, l.orderId, l.markNo, o.operation) };
+      o.card.lines.map((l): StageCardLineItem => {
+        const m = made.get(`${l.id}|${o.operation}`);
+        const mine = m?.made ?? 0;
+        return { id: l.id, orderId: l.orderId, poNumber: l.poNumber, markNo: l.markNo, cutLengthMm: l.cutLengthMm, planned: l.plannedPcs, made: mine, balance: Math.max(0, l.plannedPcs - mine), markPriority: markPriorityAt(markPrio, l.orderId, l.markNo, o.operation), lastAt: m?.lastAt?.toISOString() ?? null };
       }),
       (l) => l.markPriority,
     );
     const best = lineItems.filter((l) => l.balance > 0 && l.markPriority !== null).map((l) => l.markPriority!);
+    const completed = lineItems.length > 0 && lineItems.every((l) => l.balance <= 0);
+    const last = lineItems.map((l) => l.lastAt).filter((x): x is string => !!x).sort().pop() ?? null;
+    const cut = CUT_STAGES.includes(o.operation);
+    const lite: CardLineLite[] = cut
+      ? o.card.lines.map((l) => ({
+          orderId: l.orderId,
+          poNumber: l.poNumber,
+          markNo: l.markNo,
+          partNo: parts ? (partFor(parts, l.orderId, l.markNo, l.bomLineId)?.partNo ?? null) : null,
+          bomLineId: l.bomLineId,
+          cutLengthMm: l.cutLengthMm,
+          route: (l.processRoute as { op: string; label?: string }[]) ?? [],
+          routeSource: l.routeSource,
+          outsideProcess: l.outsideProcess,
+          holeSources: holes.get(holeKey(l.orderId, l.markNo)) ?? null,
+        }))
+      : [];
+    const plannedPcs = o.card.lines.reduce((t, l) => t + l.plannedPcs, 0);
     return {
       cardId: o.cardId,
       cardNo: o.cardNo,
@@ -2097,10 +2171,17 @@ export async function stageCards(operations: string[]): Promise<{ cards: StageCa
       machineId: o.machineId,
       machineCode: o.machineCode,
       plannedPcs: o.plannedPcs,
-      madePcs: o.card.lines.reduce((t, l) => t + (made.get(`${l.id}|${o.operation}`)?.made ?? 0), 0),
+      madePcs: o.card.lines.reduce((t, l) => t + made2(l.id, o.operation), 0),
       lines: lineItems.map((l) => `${l.markPriority ? `[P${l.markPriority}] ` : ''}${l.poNumber} ${l.markNo} ×${l.planned}`).join(' · '),
       lineItems,
       markPriority: best.length ? Math.min(...best) : null,
+      completed,
+      doneDay: completed && last ? istDay(last) : null,
+      barRows: cut ? cardBarGroups({ barLengthMm: o.card.barLengthMm, pattern: (o.card.cuttingPattern as { cuts: number[]; tags?: CardTagLite[] | null; bars: number; scrapMm?: number | null; scrapPct?: number | null }[]) ?? [], lines: lite }) : [],
+      split: cut
+        ? cardSplitCheck(lineItems.map((l) => ({ key: String(l.id), orderId: l.orderId, poNumber: l.poNumber, markNo: l.markNo, lengthMm: l.cutLengthMm, planned: l.planned, booked: l.made })))
+        : null,
+      perBar: cut && o.card.barsUsed > 0 ? Math.round((plannedPcs / o.card.barsUsed) * 1000) / 1000 : null,
     };
   });
   return { machines, cards: sortByMarkPriority(cards, (c) => c.markPriority) };
