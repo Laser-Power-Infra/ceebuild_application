@@ -141,7 +141,7 @@ export function LineItemTable({
                             <label className="small">
                               Sample length (mm)
                               <br />
-                              <input name={`sample_${l.cardLineId}`} type="number" min={1} required placeholder={String(l.cutLengthMm)} style={{ ...box, width: 100 }} />
+                              <input name={`sample_${l.cardLineId}`} type="number" min={1} placeholder={String(l.cutLengthMm)} style={{ ...box, width: 100 }} />
                             </label>
                             <label className="small">
                               Machine
@@ -232,7 +232,7 @@ export function LineItemTable({
                             <label className="small">
                               Sample result
                               <br />
-                              <select name="sampleResult" required defaultValue="" style={box}>
+                              <select name="sampleResult" defaultValue="" style={box}>
                                 <option value="" disabled>
                                   Choose
                                 </option>
