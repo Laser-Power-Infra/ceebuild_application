@@ -476,6 +476,68 @@ export async function cardContext(tx: Tx, plan: { id: number; planNo: string; pl
   return { tx, plan, user, prio, overrides, machines, sectionMachines, date, n, machineLoad: new Map(), infoCache: new Map(), regRoutes: new Map(), outsideCache: new Map(), taken: new Map(), warnings: [], cardIds: [], orderIds: new Set() };
 }
 
+/** What the route of a card line needs (a slice of CardCtx; also built alone by routeContext for lines added later). */
+export type RouteCtx = Pick<CardCtx, 'tx' | 'overrides' | 'infoCache' | 'regRoutes' | 'outsideCache'>;
+
+/** Route context for card lines added to an existing card (6 am cutting review, backlog 3.7) – removes nothing. */
+export async function routeContext(tx: Tx): Promise<RouteCtx> {
+  const overrides = new Map((await tx.markRouteOverride.findMany()).map((r) => [`${r.orderId}|${upper(r.markNo)}`, r.route]));
+  return { tx, overrides, infoCache: new Map(), regRoutes: new Map(), outsideCache: new Map() };
+}
+
+/**
+ * Route of one card line: edited route > approved drawing steps > register "INVOLVE PROCESS" > cutting only (flagged),
+ * in shop stage order; threading at G.M. Dalui leaves the in-house route (outside job work after cutting).
+ */
+export async function lineRoute(ctx: RouteCtx, d: Demand, dem: Demand[]) {
+  const tx = ctx.tx;
+  if (!ctx.infoCache.has(d.orderId)) ctx.infoCache.set(d.orderId, await markInfos(tx, d.orderId, d.uploadId));
+  const mi = ctx.infoCache.get(d.orderId)!.get(`${upper(d.markNo)}|${d.bomLengthMm}`);
+  // Route: approved drawing steps; else the register "INVOLVE PROCESS"; else cutting only (flagged).
+  let route: RouteStep[];
+  let routeSource: string;
+  let hold: string | null = null;
+  const edited = ctx.overrides.get(`${d.orderId}|${upper(d.markNo)}`);
+  if (edited?.length) {
+    // Route edited by hand for this mark (Daily Plan / order): wins over drawing and register.
+    const cutOp = (edited.find((o) => CUT_STAGES.includes(o)) ?? cutStep(d.sectionKey).op) as Operation;
+    route = orderRoute(edited, cutOp).map((op) => ({ op, label: stageLabel(op) }));
+    routeSource = 'EDITED';
+  } else if (mi && !mi.hold && mi.steps.length) {
+    route = [];
+    for (const st of mi.steps) if (!route.some((r) => r.op === st.op)) route.push({ op: st.op, label: st.label });
+    routeSource = 'DRAWING';
+  } else {
+    const rk = `${d.orderId}|${upper(d.markNo)}`;
+    if (!ctx.regRoutes.has(rk)) {
+      const rr = await tx.registerLine.findMany({ where: { orderId: d.orderId, duplicateOfId: null }, select: { markNo: true, route: true } });
+      for (const r of rr) if (r.markNo && r.route.length) ctx.regRoutes.set(`${d.orderId}|${upper(r.markNo)}`, r.route);
+      if (!ctx.regRoutes.has(rk)) ctx.regRoutes.set(rk, []);
+    }
+    const reg = routeFromRegister(ctx.regRoutes.get(rk)!);
+    const c0 = cutStep(d.sectionKey);
+    route = [{ op: c0.op, label: c0.label }, ...reg.map((op) => ({ op, label: OPERATION_LABELS[op] }))];
+    routeSource = reg.length ? 'REGISTER' : 'CUT_ONLY';
+    hold = mi?.hold ?? 'Drawing missing – link the approved drawing for this mark';
+    if (!reg.length) hold = `${hold}; no process route in the planning register – cutting only`;
+  }
+  // Threading is not done at Ceebuild (Puja 01-12-2026): threaded marks go to the outside job-work
+  // card (G.M. Dalui) after cutting; THREADING leaves the in-house route, later stages wait for the fit check.
+  if (!ctx.outsideCache.has(d.orderId)) {
+    const ms = dem.filter((x) => x.orderId === d.orderId).map((x) => ({ markNo: x.markNo, description: x.member }));
+    ctx.outsideCache.set(d.orderId, await marksNeedingOutside(tx, d.orderId, ms));
+  }
+  const outside = ctx.outsideCache.get(d.orderId)!.get(upper(d.markNo)) ?? null;
+  // Shop stage order: cutting -> punching / drilling -> notching -> bending -> welding -> threading -> marking.
+  {
+    const cutOp = (route.find((r) => CUT_STAGES.includes(r.op))?.op ?? cutStep(d.sectionKey).op) as Operation;
+    const labels = new Map(route.map((r) => [r.op, r.label]));
+    route = orderRoute(route.map((r) => r.op), cutOp).map((op) => ({ op, label: labels.get(op) ?? stageLabel(op) }));
+  }
+  if (outside) route = route.filter((r, k) => k === 0 || r.op !== 'THREADING');
+  return { route, routeSource, hold, outside, mi };
+}
+
 /**
  * One production card for a plan line: pattern, card lines (route, drawing, priority) and machine operations.
  * `avail` = the demand lines planned (pieces in cut.alloc), `dem` = the section's demand (outside-job marks),
@@ -495,50 +557,7 @@ export async function writeCard(ctx: CardCtx, pl: { id: number; sectionKey: stri
     if (pcs <= 0) continue;
     ctx.taken.set(d.key, (ctx.taken.get(d.key) ?? 0) + pcs);
     ctx.orderIds.add(d.orderId);
-    if (!ctx.infoCache.has(d.orderId)) ctx.infoCache.set(d.orderId, await markInfos(tx, d.orderId, d.uploadId));
-    const mi = ctx.infoCache.get(d.orderId)!.get(`${upper(d.markNo)}|${d.bomLengthMm}`);
-    // Route: approved drawing steps; else the register "INVOLVE PROCESS"; else cutting only (flagged).
-    let route: RouteStep[];
-    let routeSource: string;
-    let hold: string | null = null;
-    const edited = ctx.overrides.get(`${d.orderId}|${upper(d.markNo)}`);
-    if (edited?.length) {
-      // Route edited by hand for this mark (Daily Plan / order): wins over drawing and register.
-      const cutOp = (edited.find((o) => CUT_STAGES.includes(o)) ?? cutStep(d.sectionKey).op) as Operation;
-      route = orderRoute(edited, cutOp).map((op) => ({ op, label: stageLabel(op) }));
-      routeSource = 'EDITED';
-    } else if (mi && !mi.hold && mi.steps.length) {
-      route = [];
-      for (const st of mi.steps) if (!route.some((r) => r.op === st.op)) route.push({ op: st.op, label: st.label });
-      routeSource = 'DRAWING';
-    } else {
-      const rk = `${d.orderId}|${upper(d.markNo)}`;
-      if (!ctx.regRoutes.has(rk)) {
-        const rr = await tx.registerLine.findMany({ where: { orderId: d.orderId, duplicateOfId: null }, select: { markNo: true, route: true } });
-        for (const r of rr) if (r.markNo && r.route.length) ctx.regRoutes.set(`${d.orderId}|${upper(r.markNo)}`, r.route);
-        if (!ctx.regRoutes.has(rk)) ctx.regRoutes.set(rk, []);
-      }
-      const reg = routeFromRegister(ctx.regRoutes.get(rk)!);
-      const c0 = cutStep(d.sectionKey);
-      route = [{ op: c0.op, label: c0.label }, ...reg.map((op) => ({ op, label: OPERATION_LABELS[op] }))];
-      routeSource = reg.length ? 'REGISTER' : 'CUT_ONLY';
-      hold = mi?.hold ?? 'Drawing missing – link the approved drawing for this mark';
-      if (!reg.length) hold = `${hold}; no process route in the planning register – cutting only`;
-    }
-    // Threading is not done at Ceebuild (Puja 01-12-2026): threaded marks go to the outside job-work
-    // card (G.M. Dalui) after cutting; THREADING leaves the in-house route, later stages wait for the fit check.
-    if (!ctx.outsideCache.has(d.orderId)) {
-      const ms = dem.filter((x) => x.orderId === d.orderId).map((x) => ({ markNo: x.markNo, description: x.member }));
-      ctx.outsideCache.set(d.orderId, await marksNeedingOutside(tx, d.orderId, ms));
-    }
-    const outside = ctx.outsideCache.get(d.orderId)!.get(upper(d.markNo)) ?? null;
-    // Shop stage order: cutting -> punching / drilling -> notching -> bending -> welding -> threading -> marking.
-    {
-      const cutOp = (route.find((r) => CUT_STAGES.includes(r.op))?.op ?? cutStep(d.sectionKey).op) as Operation;
-      const labels = new Map(route.map((r) => [r.op, r.label]));
-      route = orderRoute(route.map((r) => r.op), cutOp).map((op) => ({ op, label: labels.get(op) ?? stageLabel(op) }));
-    }
-    if (outside) route = route.filter((r, k) => k === 0 || r.op !== 'THREADING');
+    const { route, routeSource, hold, outside, mi } = await lineRoute(ctx, d, dem);
     const kg = d.unitWtKg !== null ? r3(d.unitWtKg * pcs) : null;
     if (d.lengthMm !== d.bomLengthMm) ctx.warnings.push(`${card.cardNo} ${d.markNo}: cut at the verified blank length ${d.lengthMm} mm (BOM ${d.bomLengthMm} mm).`);
     for (const r of route) {

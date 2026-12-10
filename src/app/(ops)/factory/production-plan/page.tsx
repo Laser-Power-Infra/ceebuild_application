@@ -17,6 +17,10 @@ import { boardFilter, boardType } from '@/lib/factory/machineTypeBoard';
 import { MachineTypeBoard } from '@/modules/production/ui/MachineTypeBoard';
 import { machineTypeBoard } from '@/modules/production/server/machineTypes';
 import { readCutFilter, withCutFilter } from '@/lib/factory/cutFilter';
+import { CuttingReviewPage } from '@/modules/production/ui/CuttingReviewPage';
+import { cuttingReviewDataAction } from '@/app/actions/cuttingReview';
+import { rolesWith } from '@/lib/auth/permissions';
+import { isAdminRole } from '@/lib/auth/session';
 
 export const metadata = { title: 'Production plan & machines · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -60,6 +64,15 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
       </>
     );
   else if (tab === 'rm') body = <LotsPage role={role} />;
+  else if (tab === 'review') {
+    // Backlog 3.7: the 6 am cutting review (latest run, proposals waiting, drawing tolerance per mark).
+    const r = await cuttingReviewDataAction();
+    body = r.success ? (
+      <CuttingReviewPage initial={r.data} canRun={(rolesWith('production.edit') as string[]).includes(role)} isAdmin={isAdminRole(role)} />
+    ) : (
+      <p className="text-sm text-red-700">Could not load the cutting review: {r.error}</p>
+    );
+  }
   else {
     // Plans are made for the next working day (same date the screen opens on).
     const date = nextWorkingDay(new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10));

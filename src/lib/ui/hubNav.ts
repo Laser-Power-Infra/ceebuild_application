@@ -30,6 +30,7 @@ export const PAGE_TABS: Record<string, NavLeaf[]> = {
     T('Next 5 days', '/factory/production-plan?tab=next5'),
     T('BOM & drawings', '/factory/production-plan?tab=bom'),
     T('RM receipt & cutting plan', '/factory/production-plan?tab=rm'),
+    T('6 am cutting review', '/factory/production-plan?tab=review'),
   ],
   '/accounts/lc-bg': [
     T('LCs', '/accounts/lc-bg'),
