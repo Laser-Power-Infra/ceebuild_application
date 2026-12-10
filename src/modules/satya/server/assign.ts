@@ -4,6 +4,7 @@ import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { createApprovalRequest } from '@/modules/approvalRequests/server';
 import { getPlanSettings } from '@/modules/settings/server';
+import { assignedIndentNo, assignedOrderId, netOpenByBars, reservationOrderId } from '@/lib/stores/stockReservation';
 
 // Assign a free / unassigned stock row to an order (user 04-12-2026). The factory picks the order from the orders that
 // can use the piece (with pieces per bar and scrap %, higher scrap allowed); Puja approves first (approval_requests
@@ -28,10 +29,7 @@ async function freeRow(stockId: number, allowAssigned = false) {
   if (del) throw new UserError(`This stock is on hold – delete pending approval (#${del.id}).`);
   return s;
 }
-const orderOfIndent = (ind: string | null) => {
-  const n = Number(String(ind ?? '').split('-')[1]);
-  return Number.isInteger(n) && n > 0 ? n : null;
-};
+const orderOfIndent = reservationOrderId;
 
 export interface AssignCandidate {
   orderId: number;
@@ -49,7 +47,8 @@ export async function assignCandidates(stockId: number): Promise<{ row: { id: nu
   const current = orderOfIndent(s.reservedIndentNo);
   const st = await getPlanSettings();
   const { openDemand } = await import('@/modules/production/server/dailyPlan');
-  const { lines } = await openDemand(prisma, s.sectionKey, null);
+  // Full open quantity (Puja 09-12-2026): the forming first-off limit is for cutting, not for reserving bars.
+  const { lines } = await openDemand(prisma, s.sectionKey, null, null, undefined, { ungated: true });
   const usable = s.lengthMm - st.endAllowanceMm;
   const by = new Map<number, { poNumber: string; client: string | null; pieces: { len: number; open: number }[] }>();
   for (const d of lines) {
@@ -58,9 +57,18 @@ export async function assignCandidates(stockId: number): Promise<{ row: { id: nu
     c.pieces.push({ len: d.lengthMm, open: d.open });
     by.set(d.orderId, c);
   }
+  // Puja 09-12-2026: bars of this section already assigned to an order (IND-<order>-STOCK, not yet cut) cover its
+  // open pieces first – openDemand does not see them, so without this the same pieces were covered twice.
+  const assignedRows = await prisma.rmStoreStock.findMany({ where: { active: true, qty: { gt: 0 }, sectionKey: s.sectionKey, reservedIndentNo: { endsWith: '-STOCK' }, id: { not: s.id } }, select: { reservedIndentNo: true, lengthMm: true, qty: true } });
+  const barsOf = new Map<number, { lengthMm: number; qty: number }[]>();
+  for (const r of assignedRows) {
+    const o = assignedOrderId(r.reservedIndentNo);
+    if (o) barsOf.set(o, [...(barsOf.get(o) ?? []), { lengthMm: r.lengthMm, qty: r.qty }]);
+  }
   const candidates: AssignCandidate[] = [];
   for (const [orderId, c] of by) {
-    const left = c.pieces.map((p) => ({ ...p })).sort((a, b) => b.len - a.len);
+    const left = netOpenByBars(c.pieces, barsOf.get(orderId) ?? [], st.endAllowanceMm, st.kerfMm);
+    c.pieces = left.map((p) => ({ ...p }));
     let rem = usable;
     let n = 0;
     for (const p of left) {
@@ -100,7 +108,7 @@ export async function applyStockAssign(orderId: number, p: Record<string, unknow
   const s = await freeRow(Number(p.stockId), true);
   if ((s.reservedIndentNo ?? null) !== ((p.fromIndent as string | null) ?? null)) throw new UserError('The stock changed since the request (assigned / reassigned meanwhile) – ask again.');
   const pcs = Math.min(Number(p.pcs) || s.qty, s.qty);
-  const ind = `IND-${orderId}-STOCK`;
+  const ind = assignedIndentNo(orderId);
   await prisma.$transaction(async (tx) => {
     if (pcs === s.qty) {
       await tx.rmStoreStock.update({ where: { id: s.id }, data: { reservedIndentNo: ind, updatedByName: admin.name } });
@@ -153,7 +161,8 @@ export async function autoAssignFreeStock(admin: AuthUser, opts: { dry: boolean 
       const open = c.openPcs - (taken.get(k) ?? 0);
       if (open <= 0) continue;
       const bars = Math.min(left, Math.ceil(open / c.piecesPerBar));
-      taken.set(k, (taken.get(k) ?? 0) + bars * c.piecesPerBar);
+      // Applied bars are seen by assignCandidates (assigned rows net the open pieces); a dry run counts them here.
+      if (opts.dry) taken.set(k, (taken.get(k) ?? 0) + bars * c.piecesPerBar);
       let note = 'Will assign';
       if (!opts.dry) {
         // The row id stays with the unassigned remainder when split, so later bars of the same row keep working.

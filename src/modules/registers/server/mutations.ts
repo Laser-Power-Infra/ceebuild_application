@@ -75,7 +75,7 @@ async function refuseDup(tx: Tx, q: Prisma.Sql, what: string) {
 }
 const N = (col: string) => Prisma.raw(normSql(col));
 
-async function addGalv(tx: Tx, orderId: number, i: Input, user: AuthUser) {
+async function addGalv(tx: Tx, orderId: number, i: Input, user: AuthUser, batch = false) {
   const direction = i.direction === 'IN' ? 'IN' : i.direction === 'OUT' ? 'OUT' : null;
   if (!direction) throw new UserError('Choose Out or In.');
   const lines = (Array.isArray(i.lines) ? i.lines : [])
@@ -105,7 +105,9 @@ async function addGalv(tx: Tx, orderId: number, i: Input, user: AuthUser) {
   // the lot takes the contract zinc % when the contract has one.
   const challanDate = reqDate(i.date, 'Date');
   const contract = direction === 'OUT' ? await assertGalvaniserAllowed(vendor.id, user.role, challanDate.toISOString().slice(0, 10), tx) : null;
-  await refuseDup(tx, sql`SELECT id FROM galv_challans WHERE ${N('challan_no')} = ${normNo(String(i.challanNo ?? ''))} AND direction = ${direction} AND (order_id = ${orderId} OR vendor_id = ${vendor.id})`, `Galvanising ${direction} challan ${String(i.challanNo ?? '')}`);
+  // One challan over several orders is saved as one row per order: the later orders of that same save (batch) are
+  // checked against their own order only, else the first order's row would refuse them as a duplicate.
+  await refuseDup(tx, batch ? sql`SELECT id FROM galv_challans WHERE ${N('challan_no')} = ${normNo(String(i.challanNo ?? ''))} AND direction = ${direction} AND order_id = ${orderId}` : sql`SELECT id FROM galv_challans WHERE ${N('challan_no')} = ${normNo(String(i.challanNo ?? ''))} AND direction = ${direction} AND (order_id = ${orderId} OR vendor_id = ${vendor.id})`, `Galvanising ${direction} challan ${String(i.challanNo ?? '')}`);
   return tx.galvChallan.create({
     data: {
       orderId,
@@ -382,11 +384,12 @@ const TABLE: Record<RegisterKey, string> = {
 };
 
 /** Entry and its audit row are saved in one transaction: a failed log write saves nothing (no duplicate on retry). */
-export async function addRegisterEntry(key: RegisterKey, orderId: number, input: Input, user: AuthUser) {
+/** `galvBatch`: a later order of one galvanising challan saved for several orders (server callers only). */
+export async function addRegisterEntry(key: RegisterKey, orderId: number, input: Input, user: AuthUser, galvBatch = false) {
   const row = await prisma.$transaction(async (tx) => {
     await lockOrder(tx, orderId);
     const r =
-      key === 'galv' ? await addGalv(tx, orderId, input, user)
+      key === 'galv' ? await addGalv(tx, orderId, input, user, galvBatch)
       : key === 'inspection' ? await addInspection(tx, orderId, input, user)
       : key === 'di' ? await addDi(tx, orderId, input, user)
       : key === 'stage' ? await addStage(tx, orderId, input, user)
@@ -406,6 +409,8 @@ export async function addRegisterEntry(key: RegisterKey, orderId: number, input:
     });
     return r;
   });
+  // Zinc issued -> lots (Puja 09-12-2026): a new OUT lot takes the galvaniser's advance zinc (re-map, never fails the save).
+  if (key === 'galv') await import('./galvLots').then((m) => m.remapZincForChallan(row.id, user.name)).catch(() => undefined);
   return { id: row.id, warning: key === 'dispatch' ? await dispatchWarning(orderId) : null };
 }
 
@@ -455,7 +460,8 @@ async function deleteGalv(tx: Tx, id: number) {
 
 /** Admin only (checked by the action). Delete and audit row (with a snapshot) in one transaction. */
 export async function deleteRegisterEntry(key: RegisterKey, id: number, user: AuthUser) {
-  return prisma.$transaction(async (tx) => {
+  const galvVendor = key === 'galv' ? ((await prisma.galvChallan.findUnique({ where: { id }, select: { vendorId: true } }).catch(() => null))?.vendorId ?? null) : null;
+  const out = await prisma.$transaction(async (tx) => {
     const row =
       key === 'galv' ? await deleteGalv(tx, id)
       : key === 'inspection' ? await tx.inspection.delete({ where: { id } }).catch(notFound)
@@ -470,4 +476,7 @@ export async function deleteRegisterEntry(key: RegisterKey, id: number, user: Au
     });
     return { id };
   });
+  // A deleted OUT lot gives its zinc back to the galvaniser's other lots (re-map).
+  if (galvVendor !== null) await import('./zincMap').then((m) => m.remapZincQuiet(galvVendor, user.name)).catch(() => undefined);
+  return out;
 }

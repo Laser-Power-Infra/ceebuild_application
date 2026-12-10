@@ -219,7 +219,8 @@ export const authOptions: NextAuthOptions = {
   // NEXTAUTH_URL is https, which would make next-auth use __Secure-/__Host- cookies that a browser drops
   // over http, so LAN login failed. Plain cookie names work on both (src/proxy.ts reads the same name).
   useSecureCookies: false,
-  session: { strategy: 'jwt', maxAge: 12 * 60 * 60 },
+  // Minmoy 08-12-2026: stay signed in until Logout – 30-day session, renewed while the app is used.
+  session: { strategy: 'jwt', maxAge: 30 * 24 * 60 * 60, updateAge: 60 * 60 },
   pages: { signIn: '/login', error: '/login' },
   providers,
   callbacks: {

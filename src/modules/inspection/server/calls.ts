@@ -28,6 +28,8 @@ import {
   reminderDue,
 } from '@/lib/inspection/core';
 import { annexureXlsx, renderCallLetterPdf, type CallLetterData } from '@/lib/inspection/callLetter';
+import { structureKg } from '@/lib/bom/saleItems';
+import { saleMarksOfOrder } from '@/modules/bom/server/saleItems';
 import { getInspectionSettings, todayIst } from './settings';
 import { noticeShortfall } from '@/lib/qap/rules';
 import { qapCallContext, syncCheckpointFromCall } from '@/modules/qap/server/callLink';
@@ -36,6 +38,7 @@ import { blockingFlagsForCall, groupByLot } from '@/lib/qa/flags';
 import type { CallLineView, CallView, OrderInspectionFields, OrderInspectionView } from '../types';
 import { latestSnapshotReadiness, projectedReadinessForOrder } from '@/modules/cockpit/server/completionHistory';
 import { callDueDate } from '@/lib/cockpit/readiness';
+import { drawingRefsForMarks, type MarkDrawingRef } from '@/modules/drawingmap/server/drawingRefs';
 
 type Tx = Prisma.TransactionClient;
 type Db = Tx | typeof prisma;
@@ -100,13 +103,14 @@ async function loadOrderFacts(db: Db, orderId: number) {
     ? await db.bomPiece.findMany({
         where: { uploadId: upload.id },
         orderBy: { rowNo: 'asc' },
-        select: { markNo: true, section: true, sectionKey: true, lengthMm: true, totalQty: true, unitWtKg: true, kgPerM: true, totalWtKg: true },
+        select: { markNo: true, section: true, sectionKey: true, lengthMm: true, totalQty: true, unitWtKg: true, kgPerM: true, totalWtKg: true, raw: true },
       })
     : [];
   const bom = bomMarks(
     pieces.map((p) => ({ ...p, totalQty: num(p.totalQty), unitWtKg: num(p.unitWtKg), kgPerM: num(p.kgPerM), totalWtKg: num(p.totalWtKg) })),
   );
-  const [parts, stage, galv, prod, calls, lots, legacy, packing] = await Promise.all([
+  const { reuseExMarks } = await import('@/modules/satya/server/exMarks');
+  const [parts, stage, galv, prod, calls, lots, legacy, packing, reuse] = await Promise.all([
     partIndexFor([orderId], db),
     db.stageInspection.findMany({ where: { orderId }, select: { stage: true, markNo: true, piecesAccepted: true } }),
     db.$queryRaw<{ mark: string; pcs: number }[]>(sql`SELECT upper(l.mark_no) AS mark, sum(l.pieces)::int AS pcs
@@ -123,14 +127,23 @@ async function loadOrderFacts(db: Db, orderId: number) {
       WHERE i.order_id = ${orderId} AND NOT EXISTS (SELECT 1 FROM inspection_calls c WHERE c.inspection_id = i.id)`),
     // Packing / weight list made for a call (Puja 28-11): the checklist item turns green on its own.
     db.packingList.findMany({ where: { orderId, callId: { not: null } }, select: { callId: true, listNo: true }, orderBy: { id: 'desc' } }),
+    reuseExMarks([orderId]),
   ]);
+  // Galvanised parts reused from store (Puja 09-12-2026): already galvanised – they count with the galvanising IN pieces.
+  const exMarks = reuse.get(orderId) ?? new Map<string, { ex: string; pcs: number }>();
+  const galvIn = new Map(galv.map((g) => [up(g.mark), g.pcs]));
+  for (const [mark, r] of exMarks) galvIn.set(mark, (galvIn.get(mark) ?? 0) + r.pcs);
   return {
     orderId,
     hasBom: !!upload,
     bom,
+    /** Sale-item marks (supplied separately, never structure kg): mark -> tag text. */
+    saleMarks: new Map(bom.filter((b) => b.saleItem).map((b) => [b.markNo, b.saleItem as string])),
     parts,
     stage: stage.map((s) => ({ stage: s.stage, markNo: s.markNo, accepted: s.piecesAccepted })),
-    galvIn: new Map(galv.map((g) => [g.mark, g.pcs])),
+    galvIn,
+    /** Old mark of galvanised parts reused from store per mark: "ex 108-B2 x10". */
+    exMarks: new Map([...exMarks].filter(([, r]) => !!r.ex).map(([m, r]) => [m, r.ex])),
     fabricated: new Map(prod.map((g) => [g.mark, g.pcs])),
     calls,
     lots,
@@ -179,7 +192,7 @@ function checklistFor(
   for (const c of calledRows(facts, call.id)) other.set(up(c.markNo), (other.get(up(c.markNo)) ?? 0) + (c.acceptedQty ?? c.inspQty));
   const less = (m: Map<string, number>) => new Map([...m].map(([k, v]) => [k, Math.max(0, v - (other.get(k) ?? 0))]));
   return evaluateChecklist({
-    lines: call.lines,
+    lines: call.lines.map((l) => ({ ...l, saleItem: facts.saleMarks.has(up(l.markNo)) })),
     orderDrawingApproved,
     stageAccepted: less(stageAcceptedByMark(facts.stage)),
     galvanised: less(facts.galvIn),
@@ -198,13 +211,14 @@ function checklistFor(
 
 type CallRow = Facts['calls'][number];
 
-function toView(c: CallRow, facts: Facts, orderDrawingApproved: boolean, qapApproval?: { approved: boolean; detail: string }, noticeDays?: number | null): CallView {
+function toView(c: CallRow, facts: Facts, orderDrawingApproved: boolean, qapApproval?: { approved: boolean; detail: string }, noticeDays?: number | null, refs?: Map<string, MarkDrawingRef>): CallView {
   const lines: CallLineView[] = c.lines.map((l) => ({
     id: l.id,
     markNo: l.markNo,
     partNo: partFor(facts.parts, facts.orderId, l.markNo)?.partNo ?? null,
     drawingNo: l.drawingNo,
     drawingRev: l.drawingRev,
+    ourDrawingNo: refs?.get(up(l.markNo))?.ours ?? null,
     section: l.section,
     rmType: l.rmType,
     lengthMm: l.lengthMm,
@@ -216,6 +230,8 @@ function toView(c: CallRow, facts: Facts, orderDrawingApproved: boolean, qapAppr
     acceptedQty: l.acceptedQty,
     reworkQty: l.reworkQty,
     reworkReason: l.reworkReason,
+    saleItem: facts.saleMarks.get(up(l.markNo)) ?? null,
+    exMark: facts.exMarks.get(up(l.markNo)) ?? null,
   }));
   const checklist = checklistFor(c, facts, orderDrawingApproved, qapApproval, noticeDays);
   return {
@@ -259,7 +275,9 @@ function toView(c: CallRow, facts: Facts, orderDrawingApproved: boolean, qapAppr
     createdAt: c.createdAt.toISOString(),
     lines,
     totalQty: lines.reduce((s, l) => s + l.inspQty, 0),
-    totalKg: r3(lines.reduce((s, l) => s + (l.inspKg ?? 0), 0)),
+    // Structure kg only: sale-item lines (supplied separately) never count in it.
+    totalKg: structureKg(lines, (l) => l.inspKg, (l) => l.saleItem),
+    saleItemQty: lines.reduce((s, l) => s + (l.saleItem ? l.inspQty : 0), 0),
     checklist,
     allGreen: checklist.every((x) => x.ok),
   };
@@ -287,6 +305,22 @@ async function assertNothingToArrange(db: Db, orderId: number, marks: string[]) 
   );
 }
 
+/** Sent copy per call (column sent_copy_key, migration 20261214150000); nothing before the migration. */
+async function withSentCopies(calls: CallView[]): Promise<CallView[]> {
+  if (!calls.length) return calls;
+  try {
+    const col = await prisma.$queryRaw<{ n: number }[]>(Prisma.sql`SELECT count(*)::int AS n FROM information_schema.columns WHERE table_name = 'inspection_calls' AND column_name = 'sent_copy_key'`);
+    if (!col[0]?.n) return calls;
+    const rows = await prisma.$queryRaw<{ id: number; key: string; name: string | null }[]>(
+      Prisma.sql`SELECT id, sent_copy_key AS key, sent_copy_name AS name FROM inspection_calls WHERE id IN (${Prisma.join(calls.map((c) => c.id))}) AND sent_copy_key IS NOT NULL`,
+    );
+    const m = new Map(rows.map((r) => [r.id, { key: r.key, name: r.name ?? r.key }]));
+    return calls.map((c) => ({ ...c, sentCopy: m.get(c.id) ?? null }));
+  } catch {
+    return calls;
+  }
+}
+
 export async function getOrderInspection(orderId: number): Promise<OrderInspectionView> {
   const [o, settings, facts, planningNo, qa, qap, qapCtx, projected] = await Promise.all([
     loadOrder(orderId),
@@ -306,6 +340,8 @@ export async function getOrderInspection(orderId: number): Promise<OrderInspecti
     return { ...m, partNo: pi?.partNo ?? null, supplyHold: pi?.hold ?? false };
   });
   const approved = drawingApproved(o);
+  // Our part drawing no. per called mark, printed in brackets after the client's (Puja 09-12-2026).
+  const refs = await drawingRefsForMarks(orderId, facts.calls.flatMap((c) => c.lines.map((l) => ({ markNo: l.markNo, clientNo: l.drawingNo }))));
   return {
     orderId: o.id,
     poNumber: o.poNumber,
@@ -337,7 +373,7 @@ export async function getOrderInspection(orderId: number): Promise<OrderInspecti
     marks,
     clearedOutsideCalls: facts.clearedOutsideCalls,
     bomMissing: !facts.hasBom,
-    calls: facts.calls.map((c) => toView(c, facts, approved, qap, qapCtx?.noticeDays)),
+    calls: await withSentCopies(facts.calls.map((c) => toView(c, facts, approved, qap, qapCtx?.noticeDays, refs))),
     qapApproval: qap,
     qapCheckpoints: qapCtx ? qapCtx.checkpoints.map((c) => ({ sl: c.sl, kind: c.kind, title: c.title, releasedDate: c.releasedDate })) : [],
     qapNoticeDays: qapCtx?.noticeDays ?? null,
@@ -736,7 +772,11 @@ async function letterData(id: number): Promise<{ data: CallLetterData; call: Cal
   const call = await prisma.inspectionCall.findUnique({ where: { id }, include: { lines: { orderBy: { id: 'asc' } } } });
   if (!call) throw new UserError('Inspection call not found.');
   const o = await loadOrder(call.orderId);
-  const parts = await partIndexFor([call.orderId]);
+  // Drawing no. printed = client's (approved) no. with our part drawing no. in brackets (Puja 09-12-2026).
+  const refs = await drawingRefsForMarks(call.orderId, call.lines.map((l) => ({ markNo: l.markNo, clientNo: l.drawingNo })));
+  const { reuseExMarks } = await import('@/modules/satya/server/exMarks');
+  const [parts, sale, reuse] = await Promise.all([partIndexFor([call.orderId]), saleMarksOfOrder(call.orderId), reuseExMarks([call.orderId])]);
+  const exOf = reuse.get(call.orderId);
   const data: CallLetterData = {
     callNo: call.callNo ?? `DRAFT (number on approval)`,
     callDate: ymd(call.callDate) ?? todayIst(),
@@ -755,6 +795,7 @@ async function letterData(id: number): Promise<{ data: CallLetterData; call: Cal
     lines: call.lines.map((l) => ({
       drawingNo: l.drawingNo,
       drawingRev: l.drawingRev,
+      ourDrawingNo: refs.get(up(l.markNo))?.ours ?? null,
       markNo: l.markNo,
       partNo: partFor(parts, call.orderId, l.markNo)?.partNo ?? null,
       rmType: l.rmType,
@@ -765,6 +806,8 @@ async function letterData(id: number): Promise<{ data: CallLetterData; call: Cal
       bomKg: num(l.bomKg),
       inspQty: l.inspQty,
       inspKg: num(l.inspKg),
+      saleItem: sale.has(up(l.markNo)),
+      exMark: exOf?.get(up(l.markNo))?.ex || null,
     })),
   };
   return { data, call, order: o };

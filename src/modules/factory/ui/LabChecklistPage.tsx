@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
+import { errOf, okOr, useLoadEffect } from '@/lib/ui/initial';
 import { Button } from '@/components/ui/button';
 import { FormError } from '@/components/Modal';
 import { can } from '@/lib/auth/permissions';
@@ -17,10 +18,10 @@ const STATUS: [string, string, string][] = [
 ];
 
 /** Lab basics checklist (31 items sent to Satya 01-12-2026) – editable master with status per item. */
-export function LabChecklistPage({ role }: { role: string }) {
+export function LabChecklistPage({ role, initial }: { role: string; initial?: Awaited<ReturnType<typeof labChecklistAction>> }) {
   const canEdit = can(role, 'qa.edit');
-  const [items, setItems] = useState<Item[]>([]);
-  const [error, setError] = useState('');
+  const [items, setItems] = useState<Item[]>(okOr(initial, []));
+  const [error, setError] = useState(errOf(initial));
   const [newItem, setNewItem] = useState({ item: '', category: '' });
 
   const load = useCallback(async () => {
@@ -28,9 +29,7 @@ export function LabChecklistPage({ role }: { role: string }) {
     if (!r.success) return setError(r.error);
     setItems(r.data);
   }, []);
-  useEffect(() => {
-    void load();
-  }, [load]);
+  useLoadEffect(load, initial);
 
   const save = async (input: Record<string, unknown>) => {
     const r = await saveLabChecklistItemAction(input);

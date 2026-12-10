@@ -19,8 +19,12 @@ export async function generateScrapFromCuts(byName: string) {
   const ps = await getPlanSettings();
   const cards = await prisma.planCard.findMany({ where: { status: { in: ['IN_PROGRESS', 'CLOSED', 'OPEN'] } }, select: { id: true, cardNo: true, cardDate: true, sectionKey: true, sectionLabel: true, cuttingPattern: true, pieces: true } });
   if (!cards.length) return { cards: 0, kg: 0, skippedSquare: 0 };
-  const made = await prisma.cardEntry.groupBy({ by: ['cardId'], where: { cardId: { in: cards.map((c) => c.id) }, operation: { in: CUT_OPS } }, _sum: { qtyMade: true } });
-  const cut = new Map(made.map((m) => [m.cardId, m._sum.qtyMade ?? 0]));
+  // Entries that already have their own scrap row (scrap auto from stage entries, backlog 3.5) are left out – never twice.
+  const made = await prisma.cardEntry.findMany({ where: { cardId: { in: cards.map((c) => c.id) }, operation: { in: CUT_OPS } }, select: { id: true, cardId: true, qtyMade: true } });
+  const { scrapBookedFor } = await import('@/modules/production/server/stageScrap');
+  const own = await scrapBookedFor(made.map((m) => m.id)).catch(() => new Set<number>());
+  const cut = new Map<number | null, number>();
+  for (const m of made) if (!own.has(m.id)) cut.set(m.cardId, (cut.get(m.cardId) ?? 0) + m.qtyMade);
   const sections = await prisma.sectionMaster.findMany({ where: { sectionKey: { in: [...new Set(cards.map((c) => c.sectionKey))] } }, select: { sectionKey: true, kgPerM: true, sectionType: true } });
   const sm = new Map(sections.map((s) => [s.sectionKey, s]));
   let n = 0;
@@ -64,9 +68,12 @@ export async function addManualScrap(input: Record<string, unknown>, user: AuthU
   await audit(prisma, user, 'scrap_entries', row.id, 'ALL_FIELDS', 'NONE (New Record)', input);
 }
 
-export async function deleteScrapEntry(id: number, user: AuthUser) {
+/** Remove a scrap row – an Admin correction, the reason is logged (Puja 08-12-2026). */
+export async function deleteScrapEntry(id: number, user: AuthUser, reason: string) {
+  const why = reason.trim().slice(0, 300);
+  if (why.length < 5) throw new UserError('Give the reason for removing the scrap entry.');
   const r = await prisma.scrapEntry.update({ where: { id }, data: { deletedAt: new Date() } });
-  await audit(prisma, user, 'scrap_entries', id, 'deleted_at', null, r.deletedAt);
+  await audit(prisma, user, 'scrap_entries', id, 'deleted_at', null, { at: r.deletedAt, kg: Number(r.kg), reason: why });
 }
 
 /** Scrap sale (office). The sale is mixed MS scrap: square bar pieces are never in it (keyway bin). */

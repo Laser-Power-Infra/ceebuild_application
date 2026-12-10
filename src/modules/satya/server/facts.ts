@@ -53,7 +53,7 @@ export async function loadOrderFacts(orderIds?: number[]): Promise<OrderFacts[]>
         (sum(p.total_wt_kg) / nullif(sum(p.total_qty), 0))::float AS wt, min(p.section_key) AS "sectionKey", min(p.section) AS section,
         max(p.length_mm)::int AS len, max(coalesce(s.kg_per_m, p.kg_per_m))::float AS kgpm
       FROM bom_pieces p JOIN bom_uploads b ON b.id = p.upload_id LEFT JOIN section_master s ON s.section_key = p.section_key
-      WHERE p.upload_id IN (${Prisma.join(uploadIds)}) AND coalesce(btrim(p.mark_no), '') <> '' AND NOT coalesce(p.supply_hold, false)
+      WHERE p.upload_id IN (${Prisma.join(uploadIds)}) AND coalesce(btrim(p.mark_no), '') <> '' AND NOT coalesce(p.supply_hold, false) AND (p.raw ->> 'Sale item') IS NULL
       GROUP BY 1, 2`),
     prisma.$queryRaw<{ orderId: number; mark: string; op: string; pcs: number }[]>(sql`
       SELECT order_id AS "orderId", upper(btrim(mark_no)) AS mark, operation AS op, coalesce(sum(pieces), 0)::int AS pcs

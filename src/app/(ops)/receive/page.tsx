@@ -39,6 +39,11 @@ import { FOUND_STAGES } from '@/lib/stores/foundStock';
 import { cleanInHandSort, SORT_LABEL, sortInHand } from '@/lib/orders/inHand';
 import { ENTRY_STAGES, pickStage } from '@/lib/factory/stageEntry';
 import { StagePicker } from '@/modules/factory/ui/StagePicker';
+import { CardEntryTable } from '@/modules/factory/ui/CardEntryTable';
+import { LineItemTable } from '@/modules/factory/ui/LineItemTable';
+import { PriorityBadge } from '@/modules/production/ui/MarkPriorityBadge';
+import { entryPeopleLists } from '@/modules/production/server/entryPeople';
+import { entriesByLine } from '@/modules/production/server/lineEntries';
 import { ApprovedDrawingCell } from '@/modules/drawingmap/ui/ApprovedDrawingCell';
 
 export const metadata = { title: 'Factory entry · Ceebuild' };
@@ -83,6 +88,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   const stageLines = home === 'production' ? await entryLines({ operations: stage.ops }).catch(() => []) : [];
   const rLog = home === 'purchase' && sp.tab === 'history' ? await (await import('@/modules/stores/server/inward')).receiptLog().catch(() => []) : [];
   const sCards = home === 'production' ? await stageCards(stage.ops).catch(() => ({ cards: [], machines: [] })) : { cards: [], machines: [] };
+  // Done-by names for the inline entry: fabrication contractors (party master) and active users.
+  const entryPeople = home === 'production' ? await entryPeopleLists().catch(() => ({ contractors: [], employees: [] })) : { contractors: [], employees: [] };
+  const lineEntries = home === 'production' ? await entriesByLine([...stageLines.map((l) => l.cardLineId), ...sCards.cards.flatMap((c) => c.lineItems.map((l) => l.id))], [...new Set<string>(stage.ops)]).catch(() => ({})) : {};
   const waitingCut = home === 'production' ? await cutWaiting(stage.ops).catch(() => []) : [];
   const aq = home === 'indent' ? await approvalQueue().catch(() => ({ lines: [], orders: 0 })) : { lines: [], orders: 0 };
   const stageLog = home === 'production' ? await productionEntryLog(stage.ops.length ? stage.ops : null).catch(() => []) : [];
@@ -379,9 +387,16 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                         <option value="" disabled>{tr(lang, 'Pick the line', 'लाइन चुनें')}</option>
                         {stageLines.filter((l) => l.ready > 0).map((l) => (
                           <option key={`${l.cardLineId}-${l.operation}`} value={`${l.cardLineId}|${l.machineId ?? ''}|${l.operation}`}>
-                            {l.poNumber} · {l.partCode ? `${l.partCode} ` : ''}{l.markNo} · {l.sectionLabel} × {l.cutLengthMm} · {tr(lang, 'ready', 'तैयार')} {l.ready} ({l.cardNo})
+                            {l.markPriority ? `[P${l.markPriority}] ` : ''}{l.poNumber} · {l.partCode ? `${l.partCode} ` : ''}{l.markNo} · {l.sectionLabel} × {l.cutLengthMm} · {tr(lang, 'ready', 'तैयार')} {l.ready} ({l.cardNo})
                           </option>
                         ))}
+                      </select>
+                    </label>
+                    {/* A card operation without a machine cannot be booked: pick the machine that did it. */}
+                    <label className="text-sm">{tr(lang, 'Machine (only when the card has none)', 'मशीन (कार्ड में न हो तो)')}
+                      <select name="machinePick" defaultValue="" className={`${field} w-full`}>
+                        <option value="">{tr(lang, 'Machine on the card', 'कार्ड की मशीन')}</option>
+                        {sCards.machines.map((m) => <option key={m.id} value={m.id}>{m.code}</option>)}
                       </select>
                     </label>
                     <label className="text-sm">{tr(lang, 'Pieces done', 'पीस हुए')}
@@ -400,6 +415,12 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                         <option value="FAIL">{tr(lang, 'Not OK (NCR to Puja)', 'ठीक नहीं (NCR)')}</option>
                       </select>
                     </label>
+                    <label className="text-sm">{tr(lang, 'Rejected pcs (optional)', 'रिजेक्ट पीस (वैकल्पिक)')}
+                      <input name="rejectedPcs" type="number" min={0} className={`${field} w-full`} />
+                    </label>
+                    <label className="text-sm">{tr(lang, 'Reason for rejected pcs', 'रिजेक्ट का कारण')}
+                      <input name="rejectReason" className={`${field} w-full`} />
+                    </label>
                     <button className={btn}>{tr(lang, 'Save entry', 'एंट्री सेव करें')}</button>
                     <p className="small muted" style={{ margin: 0 }}>{tr(lang, 'Not more than the pieces ready at this stage; the app books it to the order and part.', 'तैयार पीस से ज़्यादा नहीं।')}</p>
                   </form>
@@ -410,35 +431,14 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
             </div>
           )}
           {stage.ops.length > 0 && (
-            <Card title={`${tr(lang, 'Cards for this stage', 'इस स्टेज के कार्ड')} · ${sCards.cards.length}${sCards.cards.some((c) => !c.machineId) ? ` · ${sCards.cards.filter((c) => !c.machineId).length} ${tr(lang, 'without a machine', 'बिना मशीन')}` : ''}`} icon="card">
-              <Tbl
-                head={[tr(lang, 'Card', 'कार्ड'), tr(lang, 'Status', 'स्थिति'), tr(lang, 'Section × bar', 'सेक्शन × बार'), tr(lang, 'Orders · marks', 'ऑर्डर · मार्क'), tr(lang, 'Planned', 'प्लान'), tr(lang, 'Made', 'बना'), tr(lang, 'Machine', 'मशीन'), '']}
-                rows={sCards.cards.map((c) => [
-                  <span key="c"><b>{c.cardNo}</b><div className="small muted">{c.planNo} · {c.cardDate.split('-').reverse().join('-')}</div></span>,
-                  c.planStatus === 'RELEASED' ? <Chip key="s" s="green">{tr(lang, 'Released', 'जारी')}</Chip> : c.validated ? <Chip key="s" s="amber">{tr(lang, 'Validated – not released', 'वैलिडेट – जारी नहीं')}</Chip> : '',
-                  `${c.section} × ${c.barLengthMm} × ${c.bars}`,
-                  <span key="l" className="small">{c.lines}</span>,
-                  c.plannedPcs,
-                  c.madePcs,
-                  c.machineId ? (
-                    <span key="m"><b>{c.machineCode}</b> <Link className="lnk small" href={`/machine-card?m=${c.machineId}`} target="_blank">{tr(lang, 'job card', 'जॉब कार्ड')}</Link></span>
-                  ) : edit ? (
-                    <form key="m" action={setCardMachineForm} className="flex gap-1">
-                      <input type="hidden" name="_back" value={`/receive?home=production&stage=${stage.key}`} />
-                      <input type="hidden" name="opId" value={c.opId} />
-                      <select name="machineId" required defaultValue="" className={field}>
-                        <option value="" disabled>{tr(lang, 'No machine – pick', 'मशीन चुनें')}</option>
-                        {sCards.machines.filter((m) => m.operation === c.operation).map((m) => <option key={m.id} value={m.id}>{m.code}</option>)}
-                      </select>
-                      <button className={btn}>{tr(lang, 'Set', 'सेट')}</button>
-                    </form>
-                  ) : (
-                    <span key="m" style={{ color: 'var(--bad)', fontWeight: 700 }}>{tr(lang, 'No machine', 'मशीन नहीं')}</span>
-                  ),
-                  <Link key="p" className="lnk small" href={`/api/production/cards/pdf?card=${c.cardId}`} target="_blank">{tr(lang, 'Print / QR', 'प्रिंट / QR')}</Link>,
-                ])}
-                empty={tr(lang, 'No card for this stage. Cards come from the Daily plan (Generate cards), are validated by Satya and released.', 'इस स्टेज का कोई कार्ड नहीं।')}
-              />
+            <Card title={stage.key !== 'cut' ? `${tr(lang, 'Line items at this stage (order · mark)', 'इस स्टेज की लाइन (ऑर्डर · मार्क)')} · ${stageLines.filter((l) => l.balance > 0).length}` : `${tr(lang, 'Cards for this stage', 'इस स्टेज के कार्ड')} · ${sCards.cards.length}${sCards.cards.some((c) => !c.machineId) ? ` · ${sCards.cards.filter((c) => !c.machineId).length} ${tr(lang, 'without a machine', 'बिना मशीन')}` : ''}`} icon="card">
+              {/* Puja 09-12-2026: inline "+ Entry" under every card row (one save for all marks of the card). */}
+              {/* Puja 09-12-2026: cutting stays bar-wise; after cutting every stage works on order · mark line items. */}
+              {stage.key === 'cut' ? (
+                <CardEntryTable cards={sCards.cards} machines={sCards.machines} stageKey={stage.key} stageLabel={tr(lang, stage.en, stage.hi)} canEntry={canEntry} canEdit={!!edit} contractors={entryPeople.contractors} employees={entryPeople.employees} entries={lineEntries} />
+              ) : (
+                <LineItemTable lines={stageLines} machines={sCards.machines} stageKey={stage.key} stageLabel={tr(lang, stage.en, stage.hi)} canEntry={canEntry} contractors={entryPeople.contractors} employees={entryPeople.employees} entries={lineEntries} />
+              )}
               {sCards.machines.length > 0 && (
                 <p className="small" style={{ margin: '6px 0 0' }}>{tr(lang, 'Job card per machine (print):', 'मशीन जॉब कार्ड (प्रिंट):')} {sCards.machines.map((m) => <Link key={m.id} className="lnk" style={{ marginRight: 10 }} href={`/machine-card?m=${m.id}`} target="_blank">{m.code}</Link>)}</p>
               )}
@@ -481,7 +481,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
               rows={stageLines.map((l) => [
                 l.poNumber,
                 <span key="m">
-                  {l.partCode ? <b>{l.partCode}</b> : null} {l.partNo ?? ''} {l.markNo}
+                  <PriorityBadge p={l.markPriority} /> {l.partCode ? <b>{l.partCode}</b> : null} {l.partNo ?? ''} {l.markNo}
                   <div className="small muted">{l.cardNo}</div>
                   {/* Puja 07-12-2026: part drawing + approved drawing link on every line at every stage. */}
                   <div className="small">
@@ -501,7 +501,14 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                   <form key="f" action={saveStageEntryForm} className="flex gap-1">
                     <input type="hidden" name="_back" value={`/receive?home=production&stage=${stage.key}`} />
                     <input type="hidden" name="cardLineId" value={l.cardLineId} />
-                    <input type="hidden" name="machineId" value={l.machineId ?? ''} />
+                    {l.machineId ? (
+                      <input type="hidden" name="machineId" value={l.machineId} />
+                    ) : (
+                      <select name="machineId" required defaultValue="" className={field}>
+                        <option value="" disabled>{tr(lang, 'Machine', 'मशीन')}</option>
+                        {sCards.machines.map((m) => <option key={m.id} value={m.id}>{m.code}</option>)}
+                      </select>
+                    )}
                     <input type="hidden" name="operation" value={l.operation} />
                     <input name="qty" type="number" min={1} max={l.ready} required placeholder={tr(lang, 'pcs', 'पीस')} className={`${field} w-20`} />
                     <input name="sampleLengthMm" type="number" min={1} step="1" required placeholder={tr(lang, `Sample length mm (std ${l.cutLengthMm})`, `सैंपल लंबाई (${l.cutLengthMm})`)} className={`${field} w-40`} />

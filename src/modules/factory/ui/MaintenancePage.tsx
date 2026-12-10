@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
+import { errOf, okOr, useLoadEffect } from '@/lib/ui/initial';
 import { Button } from '@/components/ui/button';
 import { FormError, Modal, fieldCls, labelCls } from '@/components/Modal';
 import { can } from '@/lib/auth/permissions';
@@ -32,16 +33,22 @@ const time = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString('en
 const SCREEN = screenOf('FAC-04');
 
 /** Maintenance (spec 7B; template FAC-04 /factory/maintenance): daily job card to one maintenance person (time per task = efficiency), breakdown tickets, PM templates. */
-export function MaintenancePage({ role }: { role: string }) {
+export function MaintenancePage({
+  role,
+  initial,
+}: {
+  role: string;
+  initial?: { date: string; card: Awaited<ReturnType<typeof jobCardAction>>; tickets: Awaited<ReturnType<typeof ticketsAction>>; tpls: Awaited<ReturnType<typeof pmTemplatesAction>>; eff: Awaited<ReturnType<typeof maintenanceEfficiencyAction>>; opts: Awaited<ReturnType<typeof dimensionFormOptionsAction>> };
+}) {
   const canEdit = can(role, 'machines.status');
-  const [date, setDate] = useState(today());
-  const [card, setCard] = useState<Card | null>(null);
-  const [tickets, setTickets] = useState<Ticket[]>([]);
+  const [date, setDate] = useState(initial?.date ?? today());
+  const [card, setCard] = useState<Card | null>(okOr(initial?.card, null));
+  const [tickets, setTickets] = useState<Ticket[]>(okOr(initial?.tickets, []));
   const [allTickets, setAllTickets] = useState(false);
-  const [tpls, setTpls] = useState<Tpl[]>([]);
-  const [eff, setEff] = useState<Eff>([]);
-  const [machines, setMachines] = useState<{ id: number; code: string }[]>([]);
-  const [error, setError] = useState('');
+  const [tpls, setTpls] = useState<Tpl[]>(okOr(initial?.tpls, []));
+  const [eff, setEff] = useState<Eff>(okOr(initial?.eff, []));
+  const [machines, setMachines] = useState<{ id: number; code: string }[]>(initial?.opts.success ? initial.opts.data.machines : []);
+  const [error, setError] = useState(errOf(initial?.card));
   const [assignee, setAssignee] = useState('');
   const [currentMachine, setCurrentMachine] = useState('');
   const [ticketForm, setTicketForm] = useState<{ machineId: string; reason: string; priority: string; assignedTo: string } | null>(null);
@@ -57,9 +64,7 @@ export function MaintenancePage({ role }: { role: string }) {
     if (e.success) setEff(e.data);
     if (o.success) setMachines(o.data.machines);
   }, [date, allTickets]);
-  useEffect(() => {
-    void load();
-  }, [load]);
+  useLoadEffect(load, initial);
 
   const run = async (p: Promise<{ success: boolean; error?: string }>) => {
     const r = await p;

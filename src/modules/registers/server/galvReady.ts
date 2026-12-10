@@ -9,6 +9,8 @@ import { addRegisterEntry } from './mutations';
 // list instead of typed – OUT = pieces made at the last in-house stage of the mark less pieces already sent; IN =
 // pieces sent and not yet back. Saving makes one galvanising challan per order (same challan no., register 'galv';
 // hold point 4.1 and "IN never more than OUT" are checked there as before).
+// Puja 09-12-2026 (OZ26826-003 M1 / M2 not offered): pieces made on DRAFT-plan cards and manual entries mapped to a BOM
+// mark count as made too (orderMarkStages forGalv) – only the pieces made, never planned ones.
 
 export interface GalvReadyRow { orderId: number; poNumber: string; markNo: string; section: string | null; unitWtKg: number | null; readyOut: number; pendingIn: number; with: string | null }
 
@@ -16,7 +18,7 @@ export async function galvReady(): Promise<{ rows: GalvReadyRow[]; vendors: { id
   const [orders, vendors] = await Promise.all([
     prisma.$queryRaw<{ orderId: number; poNumber: string }[]>(Prisma.sql`SELECT DISTINCT l.order_id AS "orderId", o.po_number AS "poNumber"
       FROM production_card_line l JOIN production_card c ON c.card_id = l.card_id JOIN daily_plan p ON p.plan_id = c.plan_id JOIN orders o ON o.id = l.order_id
-      WHERE p.status IN ('RELEASED', 'CLOSED') AND o.cancel_status IS NULL`),
+      WHERE p.status IN ('DRAFT', 'RELEASED', 'CLOSED') AND o.cancel_status IS NULL`),
     prisma.partyMaster.findMany({ where: { vendorCode: { not: null }, vendorTypes: { hasSome: ['GALVANISER', 'JOB_WORKER'] } }, select: { id: true, name: true }, orderBy: { name: 'asc' } }),
   ]);
   if (!orders.length) return { rows: [], vendors };
@@ -30,7 +32,7 @@ export async function galvReady(): Promise<{ rows: GalvReadyRow[]; vendors: { id
   const { orderMarkStages } = await import('@/modules/production/server/dailyPlan');
   const rows: GalvReadyRow[] = [];
   for (const o of orders) {
-    const marks = await orderMarkStages(o.orderId).catch(() => []);
+    const marks = await orderMarkStages(o.orderId, { forGalv: true }).catch(() => []);
     for (const m of marks) {
       const last = m.stages[m.stages.length - 1];
       const made = last?.doneNos ?? 0;
@@ -50,10 +52,22 @@ export async function saveGalvEntries(input: Record<string, unknown>, user: Auth
   const lines = (Array.isArray(input.lines) ? input.lines : []) as { orderId: unknown; markNo: unknown; pieces: unknown }[];
   const clean = lines.map((l) => ({ orderId: Number(l.orderId), markNo: String(l.markNo ?? '').trim(), pieces: Math.floor(Number(l.pieces)) })).filter((l) => l.orderId && l.markNo && l.pieces > 0);
   if (!clean.length) throw new UserError('Tick at least one mark and enter its pieces.');
+  // Puja 09-12-2026: OUT needs no challan no. – kanta slips + RM-trail kg, lot "Challan pending – from Tally".
+  if (direction === 'OUT' && !String(input.challanNo ?? '').trim()) {
+    const { saveGalvOutLot } = await import('./galvOutLots');
+    return saveGalvOutLot(input, clean, user);
+  }
+  if (!String(input.challanNo ?? '').trim()) throw new UserError('Challan no. is required for a receipt IN.');
   const byOrder = new Map<number, typeof clean>();
   for (const l of clean) byOrder.set(l.orderId, [...(byOrder.get(l.orderId) ?? []), l]);
+  const ids: number[] = [];
+  let n = 0;
   for (const [orderId, ls] of byOrder) {
-    await addRegisterEntry('galv', orderId, { direction, challanNo: input.challanNo, date: input.date, vendorId: input.vendorId, blackWtKg: byOrder.size === 1 ? input.blackWtKg : undefined, galvWtKg: byOrder.size === 1 ? input.galvWtKg : undefined, remarks: input.remarks, lines: ls.map((l) => ({ markNo: l.markNo, pieces: l.pieces })) }, user);
+    const r = await addRegisterEntry('galv', orderId, { direction, challanNo: input.challanNo, date: input.date, vendorId: input.vendorId, blackWtKg: byOrder.size === 1 ? input.blackWtKg : undefined, galvWtKg: byOrder.size === 1 ? input.galvWtKg : undefined, remarks: input.remarks, lines: ls.map((l) => ({ markNo: l.markNo, pieces: l.pieces })) }, user, n++ > 0);
+    ids.push(r.id);
   }
+  // Kanta slips of the return vehicle (Puja 09-12-2026) go with the IN challan(s).
+  const { linkMovement } = await import('@/modules/factory/server/kantaSlips');
+  await linkMovement(input.moveKey, 'GALV_CHALLAN', ids, user).catch(() => 0);
   return `Challan ${String(input.challanNo ?? '')} ${direction}: ${byOrder.size} order(s), ${clean.reduce((t, l) => t + l.pieces, 0)} pcs saved.`;
 }

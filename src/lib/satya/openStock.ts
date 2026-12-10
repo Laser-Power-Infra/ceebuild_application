@@ -19,6 +19,10 @@ export interface StockSource {
   nablOpen?: boolean;
   verificationPending?: boolean;
   label?: string;
+  /** Cut pieces: mark stamped on them and how they may be used (src/lib/factory/readyParts.ts cutPieceUse). */
+  markNo?: string | null;
+  /** ANY (default) | SAME_MARK = finished part, only the same mark at the same length (never re-cut) | HOLD = never matched. */
+  use?: 'ANY' | 'SAME_MARK' | 'HOLD';
 }
 
 export interface UncoveredNeed {
@@ -81,7 +85,9 @@ export function sortNeeds(needs: UncoveredNeed[]): UncoveredNeed[] {
  * then the shortest bar so long bars stay free). Sources are consumed as they are used.
  */
 export function matchOpenStock(sourcesIn: StockSource[], needsIn: UncoveredNeed[], s: MatchSettings): Allocation[] {
-  const sources = sourcesIn.filter((x) => x.nos > 0 && x.lengthMm > 0).map((x) => ({ ...x }));
+  const sources = sourcesIn.filter((x) => x.nos > 0 && x.lengthMm > 0 && x.use !== 'HOLD').map((x) => ({ ...x }));
+  // Finished parts (Puja 09-12-2026): only for the same mark at the same length – never re-cut to another piece.
+  const sameMarkOk = (x: StockSource, need: UncoveredNeed) => x.use !== 'SAME_MARK' || (norm(x.markNo) === norm(need.markNo) && x.lengthMm === need.cutLengthMm);
   const out: Allocation[] = [];
   for (const need of sortNeeds(needsIn)) {
     let open = need.openPcs;
@@ -112,14 +118,14 @@ export function matchOpenStock(sourcesIn: StockSource[], needsIn: UncoveredNeed[
     };
     // 1. cut pieces of the same common part code (exact part).
     if (need.partCode)
-      for (const src of sources.filter((x) => x.kind === 'CUT_PIECE' && x.nos > 0 && norm(x.partCode) === norm(need.partCode))) {
+      for (const src of sources.filter((x) => x.kind === 'CUT_PIECE' && x.nos > 0 && norm(x.partCode) === norm(need.partCode) && sameMarkOk(x, need))) {
         if (open <= 0) break;
         const n = Math.min(open, src.nos);
         take(src, n, n, 1);
       }
     // 2. cut pieces of the same section / grade that are long enough (one piece each, re-cut to length).
     const pieceFits = sources
-      .filter((x) => x.kind === 'CUT_PIECE' && x.nos > 0 && x.sectionKey === need.sectionKey && gradeOk(x.grade, need.grade, s.sameGrade) && x.lengthMm >= need.cutLengthMm + (x.lengthMm === need.cutLengthMm ? 0 : s.allowanceMm))
+      .filter((x) => x.kind === 'CUT_PIECE' && x.nos > 0 && sameMarkOk(x, need) && x.sectionKey === need.sectionKey && gradeOk(x.grade, need.grade, s.sameGrade) && x.lengthMm >= need.cutLengthMm + (x.lengthMm === need.cutLengthMm ? 0 : s.allowanceMm))
       .sort((a, b) => a.lengthMm - b.lengthMm);
     for (const src of pieceFits) {
       if (open <= 0) break;

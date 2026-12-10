@@ -5,7 +5,8 @@ import type { FabHoleFeature } from './model';
 
 export const FEATURE_KINDS = ['HOLE', 'SLOT', 'BEND', 'WELD', 'NOTCH'] as const;
 export type FeatureKind = (typeof FEATURE_KINDS)[number];
-export const FEATURE_SOURCES = ['DRAWING', 'STANDARD', 'MANUAL'] as const;
+// REFERENCE (Puja 08-12-2026): taken from an earlier approved drawing of the same item / client; its no. goes in the note.
+export const FEATURE_SOURCES = ['DRAWING', 'REFERENCE', 'STANDARD', 'MANUAL'] as const;
 export type FeatureSource = (typeof FEATURE_SOURCES)[number];
 export const WELD_TYPES = ['FILLET', 'BUTT', 'TACK', 'PLUG'] as const;
 
@@ -53,7 +54,7 @@ export function parseFeature(i: Record<string, unknown>, lengthMm: number | null
   const kind = String(i.kind ?? '').toUpperCase() as FeatureKind;
   if (!(FEATURE_KINDS as readonly string[]).includes(kind)) return { error: 'Choose holes, slot, bend, weld or notch.' };
   const source = (String(i.source ?? 'MANUAL').toUpperCase() || 'MANUAL') as FeatureSource;
-  if (!(FEATURE_SOURCES as readonly string[]).includes(source)) return { error: 'Source must be drawing, standard or manual.' };
+  if (!(FEATURE_SOURCES as readonly string[]).includes(source)) return { error: 'Source must be drawing, reference (earlier approved drawing), standard or manual.' };
   const positionsMm = parsePositions(i.positions);
   if (positionsMm.some((p) => !Number.isFinite(p) || p < 0)) return { error: `${markNo}: positions must be numbers in mm from end A, e.g. "50, 475, 1600".` };
   if (lengthMm && positionsMm.some((p) => p > lengthMm)) return { error: `${markNo}: a position is beyond the cut length ${lengthMm} mm.` };

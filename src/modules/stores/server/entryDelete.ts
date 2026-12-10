@@ -379,6 +379,11 @@ async function softDelete(kind: EntryKind, id: number, meta: DeleteMeta, admin: 
     { timeout: 30_000, maxWait: 10_000 },
   );
   // Follow-ups outside the transaction: allocations and cutting jobs drop the deleted material.
+  // Scrap auto (backlog 3.5): the deleted entry's own scrap row goes with it (soft, logged).
+  if (kind === 'PROD_ENTRY') {
+    const { dropEntryScrap } = await import('@/modules/production/server/stageScrap');
+    await dropEntryScrap(id, admin, tag).catch(() => 0);
+  }
   if (kind === 'RM_LOT') {
     const { allocateLots } = await import('@/modules/rm/server/lotAllocations');
     await allocateLots([id], { id: admin.id, name: admin.name, username: admin.username, role: admin.role }).catch(() => null);

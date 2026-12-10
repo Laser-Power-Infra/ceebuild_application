@@ -45,6 +45,21 @@ export function readyQty(a: { planned: number; made: number; isFirst: boolean; p
   return Math.max(0, Math.min(prev, a.planned) - a.made);
 }
 
+/**
+ * Pieces of a mark booked without a card line ("Other / Manual" entry mapped to the BOM mark) as one more markStages
+ * input on the mark's route: a cut entry (cropping or shearing, as typed) counts at the route's cutting stage, other
+ * operations at the same stage when it is on the route; operations not on the route are left out (Puja 09-12-2026).
+ */
+export function offCardStageInput(route: readonly string[], made: Record<string, number>): { route: string[]; made: Record<string, number> } {
+  const cutOp = route.find((o) => CUT_STAGES.includes(o)) ?? null;
+  const out: Record<string, number> = {};
+  for (const [op, n] of Object.entries(made)) {
+    const at = CUT_STAGES.includes(op) ? cutOp : route.includes(op) ? op : null;
+    if (at && n > 0) out[at] = (out[at] ?? 0) + n;
+  }
+  return { route: [...route], made: out };
+}
+
 export interface StageCell {
   op: string;
   label: string;

@@ -1,4 +1,5 @@
 import { isAdminRole } from '@/lib/auth/session';
+import { approvedViaMap } from '@/modules/drawingmap/server/approvedRefs';
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -22,10 +23,17 @@ export interface DrawingRow {
   approvalDate: string | null;
   status: string;
   fileLink: string | null;
+  /** Approved via (item) (Puja 08-12-2026): the approved item drawing whose sheet is this row's approval. */
+  approvedVia: string | null;
+  /** Per-piece sale item (Puja 09-12-2026): SET | NOS = indent / offer in sets / nos, never bars / kg; null = normal item. */
+  saleUnit: string | null;
   /** Uploaded drawing files (current revisions, all sheets) and the latest revision among them. */
   fileCount: number;
   fileRev: string | null;
   remarks: string | null;
+  /** Who last changed the remark and when (edit_logs). */
+  remarksBy: string | null;
+  remarksAt: string | null;
   lineCount: number;
   setWtKg: number;
   usedBy: number;
@@ -70,11 +78,16 @@ async function gtpMap() {
 }
 
 export async function listDrawings(): Promise<DrawingRow[]> {
-  const [rows, gtp, files] = await Promise.all([
+  const [rows, gtp, files, via, remLogs, units] = await Promise.all([
     prisma.approvedDrawing.findMany({ include: { lines: true, _count: { select: { itemBoms: true } } }, orderBy: [{ status: 'asc' }, { itemType: 'asc' }, { approvalDate: 'desc' }] }),
     gtpMap(),
     prisma.drawingFile.findMany({ where: { kind: 'APPROVED', status: 'CURRENT' }, select: { drawingNo: true, revision: true } }),
+    approvedViaMap(),
+    prisma.editLog.findMany({ where: { tableName: 'approved_drawings', fieldName: 'remarks' }, orderBy: { createdAt: 'desc' }, select: { recordId: true, userName: true, createdAt: true } }),
+    saleUnitMap(),
   ]);
+  const remBy = new Map<number, { by: string | null; at: string }>();
+  for (const l of remLogs) if (!remBy.has(l.recordId)) remBy.set(l.recordId, { by: l.userName, at: l.createdAt.toISOString().slice(0, 10) });
   const fkey = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
   const filesOf = (no: string) => files.filter((f) => fkey(f.drawingNo) === fkey(no));
   return rows.map((d) => ({
@@ -88,9 +101,13 @@ export async function listDrawings(): Promise<DrawingRow[]> {
     approvalDate: ymd(d.approvalDate),
     status: d.status,
     fileLink: d.fileLink,
+    approvedVia: via.get(d.id) ?? null,
+    saleUnit: units.get(d.id) ?? null,
     fileCount: filesOf(d.drawingNo).length,
     fileRev: filesOf(d.drawingNo).map((f) => f.revision).sort((a, b) => (Number(b) || 0) - (Number(a) || 0))[0] ?? null,
     remarks: d.remarks,
+    remarksBy: remBy.get(d.id)?.by ?? null,
+    remarksAt: remBy.get(d.id)?.at ?? null,
     lineCount: d.lines.length,
     setWtKg: r3(
       d.lines
@@ -253,6 +270,8 @@ export async function setDrawingEditor(userId: number, on: boolean, user: AuthUs
 const EDITABLE = ['utility', 'state', 'itemType', 'approvalLetterNo', 'approvalDate', 'remarks', 'status'] as const;
 
 export async function updateDrawingField(id: number, field: string, value: string, user: AuthUser) {
+  if (field === 'approvedVia') return updateApprovedVia(id, value, user);
+  if (field === 'saleUnit') return updateSaleUnit(id, value, user);
   if (!(EDITABLE as readonly string[]).includes(field)) throw new UserError('This field cannot be edited.');
   if (!(await canAddDrawings(user))) throw new UserError('Only an Admin or a named technical user can edit drawings.');
   return prisma.$transaction(async (tx) => {
@@ -283,6 +302,25 @@ export async function updateDrawingField(id: number, field: string, value: strin
   });
 }
 
+/**
+ * Approved via (item) (Puja 08-12-2026): the approved item drawing (in this library) whose sheet is this row's approval –
+ * the drawing no. stays the row's own. Admin only; blank clears it. Raw SQL (column not in the generated client).
+ */
+async function updateApprovedVia(id: number, value: string, user: AuthUser) {
+  if (!isAdminRole(user.role)) throw new UserError('Only an Admin can set "Approved via (item)".');
+  const v = value.trim().slice(0, 100);
+  const [d, all, via] = await Promise.all([prisma.approvedDrawing.findUnique({ where: { id }, select: { drawingNo: true } }), prisma.approvedDrawing.findMany({ where: { status: 'APPROVED' }, select: { drawingNo: true } }), approvedViaMap()]);
+  if (!d) throw new UserError('Drawing not found.');
+  const key = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (v && key(v) === key(d.drawingNo)) throw new UserError('A drawing cannot be approved via itself.');
+  const target = v ? all.find((x) => key(x.drawingNo) === key(v)) : null;
+  if (v && !target) throw new UserError(`${v} is not an approved drawing in the library – add it first.`);
+  const n = await prisma.$executeRawUnsafe(`UPDATE approved_drawings SET approved_via = $1, updated_at = now() WHERE id = $2`, target?.drawingNo ?? null, id).catch(() => -1);
+  if (n < 0) throw new UserError('Apply migration 20261213100000_approved_via_item first (Admin › Maintenance).');
+  await prisma.editLog.create({ data: { tableName: 'approved_drawings', recordId: id, fieldName: 'approved_via', oldValue: via.get(id) ?? '', newValue: target?.drawingNo ?? '', ...auditUser(user) } });
+  return { id };
+}
+
 export async function deleteDrawing(id: number, user: AuthUser) {
   return prisma.$transaction(async (tx) => {
     const d = await tx.approvedDrawing.findUnique({ where: { id }, include: { lines: true } });
@@ -291,4 +329,88 @@ export async function deleteDrawing(id: number, user: AuthUser) {
     await tx.editLog.create({ data: { tableName: 'approved_drawings', recordId: id, fieldName: 'DELETED', oldValue: JSON.stringify(d), newValue: null, ...auditUser(user) } });
     return { id };
   });
+}
+
+// ---------------------------------------------------------------- file missing / needs check (Puja 08-12-2026, Lanarsy)
+
+export interface DrawingCheckRow {
+  recordId: number;
+  drawingNo: string;
+  fileName: string;
+  fileId: number | null;
+  orderId: number | null;
+  why: string;
+  at: string;
+}
+
+/**
+ * Files read as a library drawing no. but NOT linked because the revision differs (fix_records list dwgcheck, open =
+ * the latest record of the file + drawing is NOTED). A drawing that has its sheet meanwhile drops out.
+ */
+export async function drawingChecks(): Promise<DrawingCheckRow[]> {
+  const { DWG_CHECK_LIST } = await import('@/lib/drawingmap/titleLink');
+  const { drawingKey } = await import('@/lib/drawingmap/mapping');
+  const recs = await prisma.fixRecord.findMany({ where: { listKey: DWG_CHECK_LIST }, orderBy: { id: 'desc' }, take: 500 }).catch(() => []);
+  const latest = new Map<string, (typeof recs)[number]>();
+  for (const r of recs) if (!latest.has(r.rowKey)) latest.set(r.rowKey, r);
+  const withSheet = new Set((await prisma.drawingFile.findMany({ where: { kind: 'APPROVED', status: 'CURRENT' }, select: { drawingNo: true } })).map((f) => drawingKey(f.drawingNo)));
+  const out: DrawingCheckRow[] = [];
+  for (const r of latest.values()) {
+    if (r.status !== 'NOTED') continue;
+    let t: { fileId?: number; orderId?: number | null; drawingNo?: string } = {};
+    try {
+      t = JSON.parse(r.targetRef ?? '{}');
+    } catch {
+      /* label only */
+    }
+    const no = t.drawingNo ?? String(r.targetLabel ?? '').split(' ← ')[0];
+    if (withSheet.has(drawingKey(no))) continue;
+    out.push({ recordId: r.id, drawingNo: no, fileName: String(r.targetLabel ?? '').split(' ← ')[1] ?? '', fileId: t.fileId ?? null, orderId: t.orderId ?? null, why: r.ruleNote ?? 'does not match the library row', at: r.fixedAt ? r.fixedAt.toISOString().slice(0, 10) : '' });
+  }
+  return out.sort((a, b) => a.drawingNo.localeCompare(b.drawingNo));
+}
+
+/**
+ * "Link from mail" (Fix on a "File missing" row): the live orders whose BOM uses the drawing no. get their PO / mail
+ * documents searched for the sheet (same rules as Find sheets in PO docs: file name, then the title block read once;
+ * exact drawing no. and matching revision only – a mismatch goes to Needs check, never linked).
+ */
+export async function linkDrawingFromMail(drawingNo: string, user: AuthUser): Promise<string> {
+  const no = drawingNo.trim();
+  if (!no) throw new UserError('Drawing no. missing.');
+  const orders = await prisma.$queryRaw<{ id: number; po: string }[]>`
+    SELECT DISTINCT o.id, o.po_number AS po FROM bom_pieces p JOIN bom_uploads u ON u.id = p.upload_id JOIN orders o ON o.id = u.order_id
+    WHERE o.cancel_status IS NULL AND (upper(p.mark_no) LIKE upper(${no}) || '/%' OR upper(coalesce(p.raw->>'Drawing', p.raw->>'Drawing No', '')) = upper(${no}))
+    ORDER BY o.id`;
+  if (!orders.length) return `No live order uses ${no} – upload the sheet instead.`;
+  const { findSheetsInPoDocs } = await import('@/modules/drawingmap/server/titleLink');
+  const msgs: string[] = [];
+  for (const o of orders) {
+    const r = await findSheetsInPoDocs(o.id, user).catch((e: Error) => ({ message: e.message }));
+    msgs.push(`${o.po}: ${r.message}`);
+  }
+  return msgs.join(' ');
+}
+
+/** sale_unit per library row (migration 20261214160000); empty before the migration. */
+export async function saleUnitMap(): Promise<Map<number, string>> {
+  const has = await prisma.$queryRawUnsafe<{ n: number }[]>(`SELECT 1 AS n FROM information_schema.columns WHERE table_name = 'approved_drawings' AND column_name = 'sale_unit' LIMIT 1`).catch(() => []);
+  if (!has.length) return new Map();
+  const rows = await prisma.$queryRawUnsafe<{ id: number; sale_unit: string }[]>(`SELECT id, sale_unit FROM approved_drawings WHERE sale_unit IS NOT NULL`).catch(() => [] as { id: number; sale_unit: string }[]);
+  return new Map(rows.map((r) => [Number(r.id), r.sale_unit]));
+}
+
+/** Per-piece sale item flag: SET | NOS | blank (normal item). Admin / technical user; logged in edit_logs. */
+export async function updateSaleUnit(id: number, value: string, user: AuthUser) {
+  if (!(await canAddDrawings(user))) throw new UserError('Only an Admin or a named technical user can edit drawings.');
+  const v = value.trim().toUpperCase();
+  if (v && v !== 'SET' && v !== 'NOS') throw new UserError('Unit is Set or Nos (blank = normal kg / structure item).');
+  const has = await prisma.$queryRawUnsafe<{ n: number }[]>(`SELECT 1 AS n FROM information_schema.columns WHERE table_name = 'approved_drawings' AND column_name = 'sale_unit' LIMIT 1`);
+  if (!has.length) throw new UserError('Apply migration 20261214160000_approved_drawing_sale_unit first (Admin › Maintenance).');
+  const old = (await saleUnitMap()).get(id) ?? '';
+  await prisma.$transaction(async (tx) => {
+    await tx.$executeRawUnsafe(`UPDATE approved_drawings SET sale_unit = $1 WHERE id = $2::int`, v || null, id);
+    await tx.editLog.create({ data: { tableName: 'approved_drawings', recordId: id, fieldName: 'sale_unit', oldValue: old, newValue: v || '(normal item)', ...auditUser(user) } });
+  });
+  return { id };
 }

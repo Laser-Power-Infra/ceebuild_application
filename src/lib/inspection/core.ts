@@ -5,6 +5,8 @@
 // The SQL flag "Inspection call due" (src/modules/overview/server/flags.ts) repeats readyByMark's
 // rule; keep the two in step.
 
+import { saleItemOfRaw, saleItemUnitKg } from '../bom/saleItems';
+
 export const CALL_STATUSES = ['DRAFT', 'APPROVED', 'SENT', 'SCHEDULED', 'INSPECTED', 'ACCEPTED', 'REWORK', 'MICC_RECEIVED', 'CANCELLED'] as const;
 export type CallStatus = (typeof CALL_STATUSES)[number];
 
@@ -73,6 +75,8 @@ export interface BomMark {
   unitWtKg: number | null;
   bomQty: number;
   bomKg: number;
+  /** Per-piece sale item clubbed in the structure BOM (tag text from bom_pieces.raw); null / absent = structure mark. */
+  saleItem?: string | null;
 }
 
 export interface StageRow {
@@ -148,24 +152,29 @@ export function readyByMark(input: {
   });
 }
 
-/** BOM rows -> one row per mark (qty and weight summed; unit weight = kg / qty when not given). */
+/**
+ * BOM rows -> one row per mark (qty and weight summed; unit weight = kg / qty when not given). A sale-item
+ * row (tag in raw, src/lib/bom/saleItems.ts) keeps its tag and never adds to the structure kg (bomKg 0).
+ */
 export function bomMarks(
-  rows: { markNo: string | null; section: string | null; sectionKey: string | null; lengthMm: number | null; totalQty: number | null; unitWtKg: number | null; kgPerM: number | null; totalWtKg: number | null }[],
+  rows: { markNo: string | null; section: string | null; sectionKey: string | null; lengthMm: number | null; totalQty: number | null; unitWtKg: number | null; kgPerM: number | null; totalWtKg: number | null; raw?: unknown }[],
 ): BomMark[] {
   const map = new Map<string, BomMark>();
   for (const r of rows) {
     const k = up(r.markNo);
     if (!k) continue;
+    const sale = saleItemOfRaw(r.raw);
     const qty = r.totalQty ?? 0;
-    const unit = r.unitWtKg ?? (r.kgPerM && r.lengthMm ? (r.kgPerM * r.lengthMm) / 1000 : null);
-    const kg = r.totalWtKg ?? (unit !== null ? unit * qty : 0);
+    const unit = r.unitWtKg ?? (sale ? saleItemUnitKg(r.raw, qty) : null) ?? (r.kgPerM && r.lengthMm ? (r.kgPerM * r.lengthMm) / 1000 : null);
+    const kg = sale ? 0 : (r.totalWtKg ?? (unit !== null ? unit * qty : 0));
     const cur = map.get(k);
     if (cur) {
       cur.bomQty += qty;
       cur.bomKg += kg;
       cur.unitWtKg ??= unit;
+      if (sale) cur.saleItem ??= sale;
     } else {
-      map.set(k, { markNo: k, section: r.section, sectionKey: r.sectionKey, lengthMm: r.lengthMm, unitWtKg: unit, bomQty: qty, bomKg: kg });
+      map.set(k, { markNo: k, section: r.section, sectionKey: r.sectionKey, lengthMm: r.lengthMm, unitWtKg: unit, bomQty: qty, bomKg: kg, ...(sale ? { saleItem: sale } : {}) });
     }
   }
   for (const m of map.values()) if (m.unitWtKg === null && m.bomQty > 0 && m.bomKg > 0) m.unitWtKg = m.bomKg / m.bomQty;
@@ -203,7 +212,8 @@ export interface CheckItem {
 }
 
 export interface ChecklistInput {
-  lines: { markNo: string; inspQty: number; drawingNo: string | null; sectionKey: string | null }[];
+  /** saleItem = per-piece sale item (supplied separately): not fabricated, so no stage / heat / galvanising check. */
+  lines: { markNo: string; inspQty: number; drawingNo: string | null; sectionKey: string | null; saleItem?: boolean }[];
   /** Order-level drawing approval: PO says approved, or approval letter on the PO. */
   orderDrawingApproved: boolean;
   stageAccepted: Map<string, number>;
@@ -240,14 +250,17 @@ export function evaluateChecklist(i: ChecklistInput): CheckItem[] {
     detail: i.orderDrawingApproved ? 'Drawing approved per PO / approval letter.' : noDrg.length ? `No approved drawing for ${list(noDrg)}.` : 'Every mark has an approved drawing no.',
   });
 
-  const short = (m: Map<string, number>) => lines.filter((l) => (m.get(up(l.markNo)) ?? 0) < l.inspQty).map((l) => `${l.markNo} (${m.get(up(l.markNo)) ?? 0}/${l.inspQty})`);
+  // Sale items (supplied separately, never fabricated / galvanised here) are left out of the stage, heat and galvanising checks.
+  const fab = lines.filter((l) => !l.saleItem);
+  const saleNote = fab.length < lines.length ? ` Sale item(s) ${list(lines.filter((l) => l.saleItem).map((l) => l.markNo))} not checked here (supplied separately).` : '';
+  const short = (m: Map<string, number>) => fab.filter((l) => (m.get(up(l.markNo)) ?? 0) < l.inspQty).map((l) => `${l.markNo} (${m.get(up(l.markNo)) ?? 0}/${l.inspQty})`);
   const stageShort = short(i.stageAccepted);
-  items.push({ key: 'stage', label: 'Stage inspection done for the lot qty', ok: lines.length > 0 && stageShort.length === 0, manual: false, detail: stageShort.length ? `Stage-accepted below lot qty: ${list(stageShort)}.` : 'Stage inspection covers every mark.' });
+  items.push({ key: 'stage', label: 'Stage inspection done for the lot qty', ok: lines.length > 0 && stageShort.length === 0, manual: false, detail: (stageShort.length ? `Stage-accepted below lot qty: ${list(stageShort)}.` : 'Stage inspection covers every mark.') + saleNote });
 
-  const keys = [...new Set(lines.map((l) => l.sectionKey).filter((k): k is string => !!k))];
+  const keys = [...new Set(fab.map((l) => l.sectionKey).filter((k): k is string => !!k))];
   const noLot = keys.filter((k) => !i.rmLots.some((r) => r.sectionKey === k));
   const noHeat = keys.filter((k) => i.rmLots.some((r) => r.sectionKey === k && !r.heatNo?.trim()));
-  const noKey = lines.filter((l) => !l.sectionKey).map((l) => l.markNo);
+  const noKey = fab.filter((l) => !l.sectionKey).map((l) => l.markNo);
   items.push({
     key: 'heat',
     label: 'Mill TC / heat no on RM receipts',
@@ -261,7 +274,7 @@ export function evaluateChecklist(i: ChecklistInput): CheckItem[] {
   });
 
   const galvShort = short(i.galvanised);
-  items.push({ key: 'galv', label: 'Galvanising record', ok: lines.length > 0 && galvShort.length === 0, manual: false, detail: galvShort.length ? `Galvanised (IN) below lot qty: ${list(galvShort)}.` : 'Galvanising IN covers every mark.' });
+  items.push({ key: 'galv', label: 'Galvanising record', ok: lines.length > 0 && galvShort.length === 0, manual: false, detail: (galvShort.length ? `Galvanised (IN) below lot qty: ${list(galvShort)}.` : 'Galvanising IN covers every mark.') + saleNote });
 
   if (i.qapApproval) items.push({ key: 'qapApproval', label: 'QAP approved by the client', ok: i.qapApproval.approved, manual: false, detail: i.qapApproval.detail });
   items.push({ key: 'qap', label: 'QAP / type test', ok: i.checkQap, manual: true, detail: i.checkQap ? 'Ticked.' : 'Tick when the QAP / type test reports are ready.' });

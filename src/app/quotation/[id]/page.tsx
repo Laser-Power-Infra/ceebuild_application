@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { offerHsn } from '@/lib/po/hsn';
 import { FINISH_NOT_SPECIFIED, isFinish, offerFinishText } from '@/lib/finish';
 import { offerUnitOfQtn } from '@/lib/offer/offerUnit';
+import { offerDrawingText } from '@/lib/drawings/drawingRef';
 
 interface Docket {
   id: number;
@@ -44,6 +45,8 @@ interface Item {
   offer?: { same: boolean; rate: number | null; value: number | null; working: string | null; mismatch: string | null };
   /** r4: "Subject to approval of drawing / QAP by <utility>" / "Regret - not quoted" (printed). */
   approval?: { mark: 'SUBJECT_TO_APPROVAL' | 'REGRET'; text: string } | null;
+  /** Puja 09-12-2026: client's approved drawing no. with ours in brackets (printed under the item). */
+  drawingRef?: string | null;
 }
 
 const inr = (n: number) => n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -587,6 +590,7 @@ export default function QuotationPage({ params }: { params: Promise<{ id: string
                                 {offerFinishText(item.finish, item.finishNote) ?? FINISH_NOT_SPECIFIED}
                               </div>
                             )}
+                            {!item.separateLine && offerDrawingText(item.drawingRef) && <div className="text-[9.5px] font-semibold text-slate-700">{offerDrawingText(item.drawingRef)}</div>}
                             {item.approval && <div className="text-[9.5px] font-bold text-rose-700">{item.approval.text}</div>}
                           </td>
                           <td className="p-1.5 border border-blue-300 text-center text-slate-700 whitespace-nowrap">{offerHsn(item)}</td>

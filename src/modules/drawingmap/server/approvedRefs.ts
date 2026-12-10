@@ -10,6 +10,7 @@ import { splitMark } from '@/lib/planning/jobSteps';
 import { NOT_AVAILABLE, approvalRefText, approvedByLetter, isApprovedForProduction, needsFormingDefault, pickApprovedRef, planCutLength, sortForShop, type ApprovedRef } from '@/lib/drawingmap/approvedRef';
 import { audit, type Tx } from '@/modules/rm/server/common';
 import { orderClientLabel } from '@/lib/orders/clientRef';
+import { drawingRefLabel, ourDrawingNo } from '@/lib/drawings/drawingRef';
 
 // Approved drawing behind every part drawing / production card line (Puja 01-12-2026, message 7).
 // Link key = Drawing No. of the BOM line, resolved here; nothing is linked by hand per part.
@@ -26,6 +27,20 @@ export function pieceDrawingNo(markNo: string | null, raw: unknown, lengthMm: nu
   return markNo ? splitMark(markNo, lengthMm).drawingNo : null;
 }
 
+/**
+ * approved_drawings.approved_via by row id (Puja 08-12-2026). Raw SQL: the column comes with migration
+ * 20261213100000_approved_via_item and is not in the generated client; before the migration = none.
+ */
+export async function approvedViaMap(db: Db = prisma): Promise<Map<number, string>> {
+  // Checked first: a failing query inside a transaction would abort it.
+  const has = await db.$queryRawUnsafe<{ n: number }[]>(`SELECT 1 AS n FROM information_schema.columns WHERE table_name = 'approved_drawings' AND column_name = 'approved_via' LIMIT 1`).catch(() => []);
+  if (!has.length) return new Map();
+  const rows = await db.$queryRawUnsafe<{ id: number; approved_via: string }[]>(
+    `SELECT id, approved_via FROM approved_drawings WHERE approved_via IS NOT NULL AND approved_via <> ''`,
+  ).catch(() => [] as { id: number; approved_via: string }[]);
+  return new Map(rows.map((r) => [Number(r.id), r.approved_via]));
+}
+
 /** Latest approved drawing (master row + sheet) for each drawing no.; keyed by drawingKey. */
 export async function approvedRefs(nos: (string | null | undefined)[], orderId: number | null = null, db: Db = prisma): Promise<Map<string, ApprovedRef>> {
   const list = [...new Set(nos.filter((n): n is string => !!n && !!n.trim()))];
@@ -33,11 +48,14 @@ export async function approvedRefs(nos: (string | null | undefined)[], orderId: 
   if (!list.length) return out;
   const keys = new Set(list.map(drawingKey));
   // Drawing nos. differ in spacing / punctuation: compare by key in memory (the master is small).
-  const [masters, files] = await Promise.all([
-    db.approvedDrawing.findMany({ where: { status: { in: ['APPROVED', 'SUPERSEDED'] } }, select: { id: true, drawingNo: true, revision: true, status: true, utility: true, approvalLetterNo: true, approvalDate: true } }),
+  const [masters, files, via] = await Promise.all([
+    db.approvedDrawing.findMany({ where: { status: { in: ['APPROVED', 'SUPERSEDED'] } }, select: { id: true, drawingNo: true, revision: true, status: true, utility: true, approvalLetterNo: true, approvalDate: true, fileLink: true } }),
     db.drawingFile.findMany({ where: { kind: 'APPROVED', status: 'CURRENT', OR: [{ orderId: null }, ...(orderId ? [{ orderId }] : [])] }, select: { id: true, drawingNo: true, revision: true, status: true, orderId: true } }),
+    approvedViaMap(db),
   ]);
-  const ms = masters.filter((m) => keys.has(drawingKey(m.drawingNo))).map((m) => ({ ...m, approvalDate: ymd(m.approvalDate) }));
+  // Approved via (item): the item drawings' rows and sheets are needed too.
+  for (const m of masters) if (keys.has(drawingKey(m.drawingNo)) && via.get(m.id)) keys.add(drawingKey(via.get(m.id)));
+  const ms = masters.filter((m) => keys.has(drawingKey(m.drawingNo))).map((m) => ({ ...m, approvalDate: ymd(m.approvalDate), approvedVia: via.get(m.id) ?? null }));
   const fs = files.filter((f) => keys.has(drawingKey(f.drawingNo)));
   for (const n of list) out.set(drawingKey(n), pickApprovedRef(n, ms, fs, orderId));
   return out;
@@ -45,13 +63,18 @@ export async function approvedRefs(nos: (string | null | undefined)[], orderId: 
 
 /** Current production (part) drawing file per order + mark (latest CURRENT file listing the mark). */
 export async function partDrawingFilesFor(orderIds: number[], db: Db = prisma) {
-  const files = orderIds.length ? await db.drawingFile.findMany({ where: { orderId: { in: orderIds }, kind: 'PRODUCTION', status: 'CURRENT' }, orderBy: { id: 'desc' }, select: { id: true, orderId: true, marks: true, drawingNo: true, revision: true } }) : [];
-  const out = new Map<string, { id: number; drawingNo: string; revision: string }>();
-  for (const f of files)
+  const files = orderIds.length ? await db.drawingFile.findMany({ where: { orderId: { in: orderIds }, kind: 'PRODUCTION', status: 'CURRENT' }, orderBy: { id: 'desc' }, select: { id: true, orderId: true, marks: true, drawingNo: true, revision: true, sheet: true, meta: true } }) : [];
+  const out = new Map<string, { id: number; drawingNo: string; revision: string; sheet: string | null; page: number | null }>();
+  for (const f of files) {
+    // One PDF holding several marks with a page map (meta.pageMarks): the mark opens its own page (Puja 09-12-2026).
+    const pm = (f.meta as { pageMarks?: unknown } | null)?.pageMarks;
+    const pages = Array.isArray(pm) ? pm.map((x) => upper(String(x))) : null;
     for (const m of String(f.marks ?? '').split(',').map(upper).filter(Boolean)) {
       const k = `${f.orderId}|${m}`;
-      if (!out.has(k)) out.set(k, { id: f.id, drawingNo: f.drawingNo, revision: f.revision });
+      const idx = pages ? pages.indexOf(m) : -1;
+      if (!out.has(k)) out.set(k, { id: f.id, drawingNo: f.drawingNo, revision: f.revision, sheet: f.sheet ?? null, page: idx >= 0 ? idx + 1 : null });
     }
+  }
   return out;
 }
 
@@ -175,6 +198,8 @@ export interface MarkBoardRow {
   approved: ApprovedRef | null;
   approvalRef: string | null;
   partDrawing: { href: string; drawingNo: string; revision: string } | null;
+  /** Printed drawing no.: client's approved no. with our part drawing no. (+ sheet) in brackets (Puja 09-12-2026); '' = none. */
+  drawingRef: string;
   firstOff: FirstOff;
   /** Cut length the cutting plan uses (verified blank length for a verified forming item). */
   planCutMm: number | null;
@@ -240,7 +265,8 @@ export async function markBoard(orderId: number): Promise<MarkBoard> {
       drawingNo: no,
       approved: a,
       approvalRef: a ? approvalRefText(a) : null,
-      partDrawing: pd ? { href: fileLink(pd.id), drawingNo: pd.drawingNo, revision: pd.revision } : null,
+      drawingRef: drawingRefLabel(a?.drawingNo ?? no, pd ? ourDrawingNo(pd.drawingNo, pd.sheet) : null),
+      partDrawing: pd ? { href: pd.page ? `${fileLink(pd.id)}&page=${pd.page}` : fileLink(pd.id), drawingNo: pd.drawingNo, revision: pd.revision } : null,
       firstOff: f,
       planCutMm: p.lengthMm ? planCutLength(p.lengthMm, f) : null,
       features: featBy.get(`${drawingKey(no)}|${splitMark(p.markNo!, p.lengthMm, no).mark}`) ?? { count: 0, toConfirm: 0, kinds: [] },

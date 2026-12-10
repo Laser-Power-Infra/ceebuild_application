@@ -298,3 +298,21 @@ export async function bomFromAttachmentsAction(docketId: unknown, opts: unknown)
     return bomFromAttachments(toId(docketId, 'docket'), user, { redo: o.redo === true, itemId: o.itemId ? toId(o.itemId, 'item') : undefined });
   });
 }
+
+// Approved Drawing Library – file missing / needs check (Puja 08-12-2026, Lanarsy).
+export async function drawingChecksAction() {
+  return read(async () => {
+    const { drawingChecks } = await import('@/modules/costing/server/drawings');
+    return drawingChecks();
+  });
+}
+export async function linkDrawingFromMailAction(drawingNo: unknown) {
+  return write(
+    async (user) => {
+      await assertCan('drawings.edit');
+      const { linkDrawingFromMail } = await import('@/modules/costing/server/drawings');
+      return linkDrawingFromMail(String(drawingNo ?? ''), user);
+    },
+    { fallback: 'Could not search the mail documents' },
+  );
+}

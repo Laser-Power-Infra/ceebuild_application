@@ -6,6 +6,8 @@ import { auditUser, type AuthUser } from '@/lib/auth/server';
 import { getObject } from '@/lib/s3';
 import { sectionKey } from '@/lib/bom/parse';
 import { checkPieces, type SectionStd } from '@/lib/bom/checks';
+import { tagSalePieces } from '@/lib/bom/saleItems';
+import { afterOrderBomSaved, loadSaleItemRules } from '@/modules/bom/server/saleItems';
 import { resolveSection } from '@/lib/costing/mixedBom';
 import type { PoBomPiece, PoExtraction } from '@/lib/po/fields';
 import { extractFromSheet } from '@/modules/costing/server/extract';
@@ -62,7 +64,7 @@ async function saveBomPieces(orderId: number, pieces: PieceIn[], meta: { fileNam
   const master = new Map<string, SectionStd>(sectionRows.map((s) => [s.sectionKey, { kgPerM: s.kgPerM.toNumber(), approved: s.approved }]));
   const gtp = Object.fromEntries(sectionRows.map((s) => [s.sectionKey, s.kgPerM.toNumber()]));
   let rowNo = 0;
-  const rows = pieces.map((p) => {
+  const built = pieces.map((p) => {
     const unitKgm = p.unitWtKg && p.lengthMm ? p.unitWtKg / (p.lengthMm / 1000) : null;
     const key = resolveSection(sectionKey(p.section), unitKgm, gtp).key;
     const kgm = (key ? master.get(key)?.kgPerM : undefined) ?? (unitKgm ? r3(unitKgm) : null);
@@ -80,9 +82,12 @@ async function saveBomPieces(orderId: number, pieces: PieceIn[], meta: { fileNam
       kgPerM: kgm,
       unitWtKg: kgm && p.lengthMm ? r3((kgm * p.lengthMm) / 1000) : p.unitWtKg,
       totalWtKg: kgm && p.lengthMm && total !== null ? r3((kgm * p.lengthMm * total) / 1000) : null,
-      raw: { structure: p.structure, source: meta.source } as Prisma.InputJsonValue,
+      raw: { structure: p.structure, source: meta.source } as Record<string, unknown>,
     };
   });
+  // Sale items clubbed in the structure BOM (Puja 09-12-2026): badge in raw, structure weight 0, one mail.
+  const sale = tagSalePieces(built, await loadSaleItemRules());
+  const rows = sale.pieces.map((r) => ({ ...r, raw: r.raw as Prisma.InputJsonValue }));
   const flags = checkPieces(rows, master);
   const res = await prisma.$transaction(async (tx) => {
     await tx.$queryRaw(Prisma.sql`SELECT id FROM orders WHERE id = ${orderId} FOR UPDATE`);
@@ -104,6 +109,7 @@ async function saveBomPieces(orderId: number, pieces: PieceIn[], meta: { fileNam
     });
     return { uploadId: upload.id, rows: rows.length, flagged: flags.filter((f) => f.issues).length };
   }, { timeout: 60_000 });
+  void afterOrderBomSaved(res.uploadId, orderId, sale.lines, user.name);
   // Daily production entries typed by hand before the BOM was loaded ("Manual – to be mapped").
   await (await import('@/modules/production/server/dailyEntry')).mapAfterBomUpload(orderId, user);
   return res;

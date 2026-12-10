@@ -11,6 +11,7 @@ import { DTR_PARAMS, dtrFencingBom, dtrParamsFromCapture, dtrSectionsFromGtp, Mi
 import { HEADER_FIELDS, LOW_CONFIDENCE, type Captured, type CaptureResult, type DraftBom } from '@/lib/drawingCapture/types';
 import { assemblyDrawingNo, buildAssemblyModel, buildPartModels, partDrawingNo, renderGeneratedDrawingPdf, type AssemblyDrawingModel, type DrawingContext, type PartDrawingModel } from '@/lib/fabdrawing/partAssembly';
 import { recheckUpload } from '@/modules/bom/server/mutations';
+import { tagSalePieces } from '@/lib/bom/saleItems';
 import { createBomFromLines } from '@/modules/costing/server/itemBom';
 import { normalizeDocketNo } from '@/lib/dockets';
 import { audit } from '@/modules/rm/server/common';
@@ -499,13 +500,16 @@ export async function releaseCapture(id: number, replaceBom: boolean, user: Auth
   const current = await prisma.bomUpload.findFirst({ where: { orderId }, orderBy: { id: 'desc' }, select: { id: true, status: true, fileName: true } });
   if (current && !replaceBom) throw new UserError(`The order already has a BOM (${current.fileName}, ${current.status}). Confirm to replace it with this drawing BOM as the new version.`);
   const dws = await prisma.generatedDrawing.findMany({ where: { captureId: id, kind: 'PART', status: { not: 'SUPERSEDED' } }, select: { markNo: true, drawingNo: true } });
+  const saleRules = await (await import('@/modules/bom/server/saleItems')).loadSaleItemRules();
+  let saleLines: import('@/lib/bom/saleItems').SaleLine[] = [];
   const res = await prisma.$transaction(
     async (tx) => {
       const up = await tx.bomUpload.create({
         data: { orderId, fileName: `Drawing BOM – ${r.fileName}`.slice(0, 255), sheetName: null, columnMap: json({}), rowCount: bom.lines.length, uploadedById: user.id, uploadedByName: user.name, source: 'DRAWING_CAPTURE' },
       });
-      await tx.bomPiece.createMany({
-        data: bom.lines.map((l, i) => ({
+      // Per-piece sale items clubbed in the structure BOM (Puja 09-12-2026): badge in raw, structure weight 0.
+      const tagged = tagSalePieces(
+        bom.lines.map((l, i) => ({
           uploadId: up.id,
           orderId,
           rowNo: i + 1,
@@ -520,9 +524,12 @@ export async function releaseCapture(id: number, replaceBom: boolean, user: Auth
           kgPerM: l.kgPerM,
           unitWtKg: l.unitWtKg,
           totalWtKg: l.totalWtKg,
-          raw: json({ Drawing: dws.find((d) => d.markNo === l.mark.toUpperCase())?.drawingNo ?? null, source: `drawing capture #${id}`, basis: l.basis }),
+          raw: { Drawing: dws.find((d) => d.markNo === l.mark.toUpperCase())?.drawingNo ?? null, source: `drawing capture #${id}`, basis: l.basis } as Record<string, unknown>,
         })),
-      });
+        saleRules,
+      );
+      saleLines = tagged.lines;
+      await tx.bomPiece.createMany({ data: tagged.pieces.map((p) => ({ ...p, raw: json(p.raw) })) });
       await recheckUpload(tx, up.id);
       await tx.drawingCapture.update({ where: { id }, data: { status: 'RELEASED', releasedByName: user.name, releasedAt: new Date(), bomUploadId: up.id } });
       await tx.generatedDrawing.updateMany({ where: { captureId: id, status: 'VALIDATED' }, data: { status: 'RELEASED' } });
@@ -531,6 +538,7 @@ export async function releaseCapture(id: number, replaceBom: boolean, user: Auth
     },
     { timeout: 60_000 },
   );
+  void (await import('@/modules/bom/server/saleItems')).afterOrderBomSaved(res.bomUploadId, orderId, saleLines, user.name);
   // Daily production entries typed by hand before the BOM was loaded ("Manual – to be mapped").
   await (await import('@/modules/production/server/dailyEntry')).mapAfterBomUpload(orderId, user);
   return res;

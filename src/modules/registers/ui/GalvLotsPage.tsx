@@ -1,7 +1,9 @@
 'use client';
 
 import { GalvEntryPane } from './GalvEntryPane';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { errOf, okOr, useLoadEffect } from '@/lib/ui/initial';
 import { fmtNum } from '@/components/ServerTable';
 import { FormError, fieldCls } from '@/components/Modal';
 import { Button } from '@/components/ui/button';
@@ -16,9 +18,10 @@ import {
   deleteZincIssueAction,
   galvOverviewAction,
   proposeLotSplitAction,
-  setLotZincPctAction,
 } from '@/app/actions/galvLots';
 import type { GalvOverview } from '../server/galvLots';
+import { isAdminRole } from '@/lib/auth/session';
+import { LotZincList, ZincMapAdmin, ZincRatioCell } from './ZincMapParts';
 import { TemplateHeader, TemplateTable } from '@/components/ui/templateF';
 import { FACTORY_SCREENS } from '@/lib/ui/factoryScreens';
 
@@ -27,30 +30,35 @@ const S = FACTORY_SCREENS['FAC-01'];
 const STATUS_TONE: Record<LotStatus, 'amber' | 'blue' | 'green' | 'red'> = { AT_GALVANISER: 'amber', PART_RETURNED: 'blue', RETURNED: 'green', OVER_RETURNED: 'red' };
 const kg = (n: number | null | undefined) => (n === null || n === undefined ? '–' : fmtNum(n, 0));
 const pct = (n: number | null | undefined) => (n === null || n === undefined ? '–' : `${fmtNum(n, 2)} %`);
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10); // IST date
 
 /** Galvanising out / in (UI template FAC-01): lots (OUT challan = lot, IN trips linked), black due / zinc due per galvaniser, zinc issued. */
-export function GalvLotsPage({ role, lotNos = {} }: { role: string; /** challan id -> G-nn lot no. (tmpl_settings series) */ lotNos?: Record<number, string> }) {
+export function GalvLotsPage({ role, lotNos = {}, initial }: { role: string; /** challan id -> G-nn lot no. (tmpl_settings series) */ lotNos?: Record<number, string>; initial?: Awaited<ReturnType<typeof galvOverviewAction>> }) {
   const canEdit = can(role, 'galv.edit');
   const money = can(role, 'money.view');
-  const [data, setData] = useState<GalvOverview | null>(null);
-  const [error, setError] = useState('');
+  const isAdmin = isAdminRole(role);
+  const [data, setData] = useState<GalvOverview | null>(okOr(initial, null));
+  const [error, setError] = useState(errOf(initial));
   const [openLot, setOpenLot] = useState<number | null>(null);
 
+  const router = useRouter();
   const load = useCallback(async () => {
     const r = await galvOverviewAction();
     if (r.success) setData(r.data);
     else setError(r.error);
   }, []);
-  useEffect(() => {
-    void load();
-  }, [load]);
+  useLoadEffect(load, initial);
+  // After a save: this list, and the server-drawn parts of the page (entries log, zinc stock, G-nn lot nos.).
+  const reload = useCallback(async () => {
+    await load();
+    router.refresh();
+  }, [load, router]);
   const run = async (p: Promise<{ success: boolean; error?: string }>) => {
     const r = await p;
     if (!r.success) setError(r.error ?? 'Failed');
     else {
       setError('');
-      await load();
+      await reload();
     }
     return r.success;
   };
@@ -74,17 +82,18 @@ export function GalvLotsPage({ role, lotNos = {} }: { role: string; /** challan 
         </a>
       </TemplateHeader>
       <p className="text-xs text-slate-500">
-        Zinc required = black sent × contract zinc % (typed on the lot, else Costing Master GALV_ZINC_PCT of the galvaniser). Flags: piece short and weight outside the pick-up band are on the challan page; zinc above the
-        contract % is flagged red here.
+        Zinc required = black sent × zinc ratio of the lot (decided on the lot by Admin, else the galvaniser&apos;s GI rate contract on the OUT date – item line, else default line – else the % stored on the lot, else Costing
+        Master GALV_ZINC_PCT). Zinc issued is mapped to the lots automatically (oldest OUT first); the rest is advance with the galvaniser. Flags: piece short and weight outside the pick-up band are on the challan
+        page; zinc above the ratio is flagged red here.
       </p>
       <FormError error={error} />
       {/* User 04-12-2026: add entry pane + pop-up – material live picked from a searchable multi-select list. */}
-      <GalvEntryPane canEdit={canEdit} onSaved={() => void load()} />
+      <GalvEntryPane canEdit={canEdit} onSaved={() => void reload()} />
 
       <Card title="Black due and zinc due per galvaniser">
         <SimpleTable
-          head={['Galvaniser', 'Lots (open)', 'Black sent kg', 'Black returned kg', 'Black due kg', 'Galv received kg', 'Actual zinc %', 'Contract zinc %', 'Zinc required kg', 'Zinc issued kg', ...(money ? ['Zinc issued Rs'] : []), 'Zinc due kg']}
-          align={['left', 'right', 'right', 'right', 'right', 'right', 'right', 'right', 'right', 'right', 'right', 'right']}
+          head={['Galvaniser', 'Lots (open)', 'Black sent kg', 'Black returned kg', 'Black due kg', 'Galv received kg', 'Actual zinc %', 'Zinc ratio % (avg)', 'Zinc required kg', 'Zinc issued kg', ...(money ? ['Zinc issued Rs'] : []), 'Mapped to lots kg', 'Advance with galvaniser kg', 'Zinc due kg']}
+          align={['left', 'right', 'right', 'right', 'right', 'right', 'right', 'right', 'right', 'right', 'right', 'right', 'right', 'right']}
           empty="No galvanising challans or zinc issues yet."
           rows={data.balances.map((b) => [
             b.party || '(no galvaniser)',
@@ -98,11 +107,15 @@ export function GalvLotsPage({ role, lotNos = {} }: { role: string; /** challan 
             <span key="r">{kg(b.zincRequiredKg)}{b.lotsWithoutPct > 0 && <span className="block text-[10px] text-amber-700">{b.lotsWithoutPct} lot(s) without %</span>}</span>,
             kg(b.zincIssuedKg),
             ...(money ? [b.zincIssuedRs === null ? '–' : fmtNum(b.zincIssuedRs, 0)] : []),
-            <span key="z" className={b.zincDueKg < 0 ? 'font-semibold text-amber-700' : 'font-semibold'} title={b.zincDueKg < 0 ? 'Excess zinc lying with the galvaniser' : 'Zinc still to be issued by us'}>{kg(b.zincDueKg)}</span>,
+            kg(b.zincMappedKg),
+            <span key="adv" className={(b.zincAdvanceKg ?? 0) > 0 ? 'font-semibold text-amber-700' : ''} title="Zinc issued but not on any lot yet – goes to the next lots as they go OUT">{kg(b.zincAdvanceKg)}</span>,
+            <span key="z" className={b.zincDueKg < 0 ? 'font-semibold text-amber-700' : 'font-semibold'} title={b.zincDueKg < 0 ? 'Excess zinc lying with the galvaniser' : 'Zinc still to be issued by us (short on the lots)'}>{kg(b.zincDueKg)}</span>,
           ])}
         />
-        <p className="mt-2 text-[11px] text-slate-500">Zinc due &gt; 0 = still to be issued by us; &lt; 0 = excess zinc lying with the galvaniser. Actual zinc % in red when above the contract %.</p>
+        <p className="mt-2 text-[11px] text-slate-500">Zinc due = short on the lots after the mapping (still to be issued by us); advance = issued but not on any lot yet (lying with the galvaniser). Actual zinc % in red when above the ratio.</p>
       </Card>
+
+      <ZincMapAdmin data={data} isAdmin={isAdmin} run={run} />
 
       <Card title="Lots (OUT challans)">
         <TemplateTable
@@ -130,7 +143,10 @@ export function GalvLotsPage({ role, lotNos = {} }: { role: string; /** challan 
             { key: 'galv', label: 'Galv received kg', align: 'right' },
             { key: 'trips', label: 'Trips', align: 'right' },
             { key: 'actual', label: 'Actual zinc %', align: 'right' },
-            { key: 'contract', label: 'Contract zinc %', align: 'right' },
+            { key: 'contract', label: 'Zinc ratio % (source)', align: 'right' },
+            { key: 'zreq', label: 'Zinc required kg', align: 'right' },
+            { key: 'zmap', label: 'Zinc mapped kg', align: 'right' },
+            { key: 'zshort', label: 'Zinc short (−) / excess kg', align: 'right' },
             { key: 'status', label: 'Status', filter: true },
           ]}
           rows={data.lots.map((l) => {
@@ -152,6 +168,9 @@ export function GalvLotsPage({ role, lotNos = {} }: { role: string; /** challan 
                 trips: l.figures.trips,
                 actual: l.figures.actualZincPct,
                 contract: l.figures.contractZincPct,
+                zreq: l.zinc.requiredKg,
+                zmap: l.zinc.mappedKg,
+                zshort: l.zinc.excessKg > 0 ? l.zinc.excessKg : -l.zinc.shortKg,
                 status: LOT_STATUS_LABEL[l.figures.status],
               },
               cells: {
@@ -166,12 +185,20 @@ export function GalvLotsPage({ role, lotNos = {} }: { role: string; /** challan 
                 balance: <b>{kg(l.figures.balanceBlackKg)}</b>,
                 galv: kg(l.figures.galvReceivedKg),
                 actual: <span className={zincHigh ? 'font-semibold text-rose-700' : ''}>{pct(l.figures.actualZincPct)}</span>,
-                contract: <ZincPctCell lot={l} canEdit={canEdit} onSave={(v) => run(setLotZincPctAction(l.id, v))} />,
+                contract: <ZincRatioCell lot={l} isAdmin={isAdmin} run={run} />,
+                zreq: kg(l.zinc.requiredKg),
+                zmap: (
+                  <span title={l.zinc.allocs.map((a) => `${a.issueLabel}: ${a.kg} kg (${a.basis === 'AUTO' ? 'auto' : 'manual'})`).join('\n') || 'No zinc issue mapped'}>
+                    {kg(l.zinc.mappedKg)}
+                    {l.zinc.allocs.length > 0 && <span className="block text-[10px] text-slate-500">{l.zinc.allocs.length} issue(s)</span>}
+                  </span>
+                ),
+                zshort: l.zinc.excessKg > 0 ? <span className="font-semibold text-rose-700">+{kg(l.zinc.excessKg)}</span> : l.zinc.shortKg > 0 ? <span className="font-semibold text-amber-700">−{kg(l.zinc.shortKg)}</span> : '0',
                 status: <Badge tone={STATUS_TONE[l.figures.status]}>{LOT_STATUS_LABEL[l.figures.status]}</Badge>,
               },
               action: (
                 <button type="button" className="text-xs font-semibold text-blue-700 underline" onClick={() => setOpenLot(openLot === l.id ? null : l.id)}>
-                  {openLot === l.id ? 'Hide trips' : `Trips (${l.links.length})`}
+                  {openLot === l.id ? 'Hide trips / zinc' : `Trips (${l.links.length}) / zinc`}
                 </button>
               ),
             };
@@ -210,40 +237,15 @@ export function GalvLotsPage({ role, lotNos = {} }: { role: string; /** challan 
                 </table>
               </div>
             )}
+            <LotZincList lot={lotOpen} isAdmin={isAdmin} run={run} />
           </div>
         )}
       </Card>
 
-      {canEdit && <LinkTrip data={data} onDone={load} onError={setError} />}
+      {canEdit && <LinkTrip data={data} onDone={reload} onError={setError} />}
 
       <ZincIssues data={data} canEdit={canEdit} money={money} run={run} />
     </div>
-  );
-}
-
-function ZincPctCell({ lot, canEdit, onSave }: { lot: GalvOverview['lots'][number]; canEdit: boolean; onSave: (v: string) => Promise<boolean> }) {
-  const [v, setV] = useState(lot.lotZincPct === null ? '' : String(lot.lotZincPct));
-  const shown = lot.figures.contractZincPct;
-  if (!canEdit)
-    return (
-      <span title={lot.pctNote ?? undefined}>
-        {pct(shown)}
-        {lot.pctSource === 'MASTER' && <span className="ml-1 text-[10px] text-slate-400">master</span>}
-      </span>
-    );
-  return (
-    <span className="inline-flex items-center gap-1" title={lot.pctNote ?? (lot.pctSource === 'MASTER' ? 'From Costing Master – type to override for this lot' : undefined)}>
-      <input
-        aria-label={`Contract zinc % of lot ${lot.challanNo}`}
-        className="w-16 rounded border border-slate-300 px-1 py-0.5 text-right"
-        placeholder={shown !== null ? String(shown) : '%'}
-        value={v}
-        onChange={(e) => setV(e.target.value)}
-        onBlur={() => { if (v !== (lot.lotZincPct === null ? '' : String(lot.lotZincPct))) void onSave(v); }}
-      />
-      {lot.pctSource === 'MASTER' && !v && <span className="text-[10px] text-slate-400">master</span>}
-      {lot.pctNote && !v && <span className="text-[10px] text-amber-700">!</span>}
-    </span>
   );
 }
 
@@ -357,8 +359,8 @@ function ZincIssues({ data, canEdit, money, run }: { data: GalvOverview; canEdit
         </form>
       )}
       <SimpleTable
-        head={['Date', 'Galvaniser', 'Kg', ...(money ? ['Rate Rs/kg'] : []), 'Against lot', 'Ref', 'Doc no.', 'By', '']}
-        align={['left', 'left', 'right', ...(money ? ['right' as const] : []), 'left', 'left', 'left', 'left', 'left']}
+        head={['Date', 'Galvaniser', 'Kg', ...(money ? ['Rate Rs/kg'] : []), 'Against lot', 'Mapped to lots', 'Advance kg', 'Ref', 'Doc no.', 'By', '']}
+        align={['left', 'left', 'right', ...(money ? ['right' as const] : []), 'left', 'left', 'right', 'left', 'left', 'left', 'left']}
         empty="No zinc issued yet."
         rows={data.zincIssues.map((z) => [
           z.date,
@@ -366,6 +368,10 @@ function ZincIssues({ data, canEdit, money, run }: { data: GalvOverview; canEdit
           fmtNum(z.kg, 3),
           ...(money ? [z.rate === null ? '–' : fmtNum(z.rate, 2)] : []),
           z.lotLabel ?? '',
+          <span key="m" className="text-xs">
+            {z.kg < 0 ? 'Return – reduces the advance' : z.allocs.length ? z.allocs.map((a) => `${a.lotLabel.split(' (')[0]} ${fmtNum(a.kg, 1)} kg${a.basis === 'MANUAL' ? ' (manual)' : ''}`).join(' · ') : '–'}
+          </span>,
+          <span key="a" className={z.advanceKg > 0 ? 'font-semibold text-amber-700' : ''}>{z.kg > 0 ? fmtNum(z.advanceKg, 1) : '–'}</span>,
           z.lotRef ?? '',
           z.docNo ?? '',
           z.createdByName ?? '',

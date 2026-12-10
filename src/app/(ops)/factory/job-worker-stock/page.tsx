@@ -20,7 +20,7 @@ export default async function Page() {
     galvOverview(false).catch(() => null),
     prisma.outsideChallan.findMany({ select: { id: true, challanNo: true, direction: true, partyName: true, challanDate: true, lines: { select: { sectionKey: true, sectionLabel: true, lengthMm: true, qty: true, qtyRejected: true, weightKg: true } } } }).catch(() => []),
   ]);
-  const gb = (galv?.balances ?? []).filter((b) => Math.abs(b.blackDueKg) >= 1 || Math.abs(b.zincDueKg) >= 1);
+  const gb = (galv?.balances ?? []).filter((b) => Math.abs(b.blackDueKg) >= 1 || Math.abs(b.zincDueKg) >= 1 || (b.zincAdvanceKg ?? 0) >= 1);
   // Outside job workers: per party + section + length, OUT − IN (rejected pieces stay with us after return).
   const ob = new Map<string, { party: string; section: string; lengthMm: number | null; outPcs: number; inPcs: number; outKg: number; inKg: number; lastOut: string; challans: Set<string> }>();
   for (const c of outside) {
@@ -56,12 +56,12 @@ export default async function Page() {
       {galv ? (
         <div className="overflow-x-auto">
           <table className={ds.table}>
-            <thead><tr>{['Galvaniser', 'Lots (open)', 'Black sent kg', 'Black returned kg', 'GI received kg', 'Black due kg', 'Zinc required kg', 'Zinc issued kg', 'Zinc due kg', 'Actual zinc %'].map((h) => <th key={h} className={ds.th}>{h}</th>)}</tr></thead>
+            <thead><tr>{['Galvaniser', 'Lots (open)', 'Black sent kg', 'Black returned kg', 'GI received kg', 'Black due kg', 'Zinc required kg', 'Zinc issued kg', 'Zinc advance kg', 'Zinc due kg', 'Actual zinc %'].map((h) => <th key={h} className={ds.th}>{h}</th>)}</tr></thead>
             <tbody>
               {gb.map((b) => (
                 <tr key={b.party}>
                   <td className={ds.td}>{b.party}</td><td className={ds.td}>{b.lots} ({b.openLots})</td><td className={ds.td}>{kg(b.blackSentKg)}</td><td className={ds.td}>{kg(b.blackReturnedKg)}</td><td className={ds.td}>{kg(b.galvReceivedKg)}</td>
-                  <td className={`${ds.td} font-semibold`}>{kg(b.blackDueKg)}</td><td className={ds.td}>{kg(b.zincRequiredKg)}</td><td className={ds.td}>{kg(b.zincIssuedKg)}</td><td className={ds.td}>{kg(b.zincDueKg)}</td><td className={ds.td}>{b.actualZincPct != null ? `${b.actualZincPct}%` : 'no linked return yet'}</td>
+                  <td className={`${ds.td} font-semibold`}>{kg(b.blackDueKg)}</td><td className={ds.td}>{kg(b.zincRequiredKg)}</td><td className={ds.td}>{kg(b.zincIssuedKg)}</td><td className={ds.td}>{b.zincAdvanceKg === null ? '–' : kg(b.zincAdvanceKg)}</td><td className={ds.td}>{kg(b.zincDueKg)}</td><td className={ds.td}>{b.actualZincPct != null ? `${b.actualZincPct}%` : 'no linked return yet'}</td>
                 </tr>
               ))}
             </tbody>

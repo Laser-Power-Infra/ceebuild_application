@@ -33,7 +33,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
     <div className="flex flex-col gap-4">
       <AccountsHeader tally
         title="GST / TDS checks, contractor PF-ESI, ITC-04"
-        sub={`Books = Tally (T01 sales, T05 purchase, T06 job work, T09 receipts); portal figures come from the files you download and upload here (GSTR-2B, GSTR-1, Form 26AS, GST-TDS credit, TDS return – PDF, Excel, CSV or JSON) – the app never logs in to a portal. Month ${v.month}, FY ${v.fy}.`}
+        sub={`Books = Tally (T01 sales, T05 purchase, T06 job work, T09 receipts); portal figures come from the files you download and upload here (GSTR-2B, GSTR-1, GSTR-3B, Form 26AS, GST-TDS credit, TDS return – PDF, Excel, CSV or JSON) – the app never logs in to a portal. Month ${v.month}, FY ${v.fy}.`}
         active={BACK}
         msg={msg}
       />
@@ -57,7 +57,7 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
         <Kpi label="ITC-04 1-year – alert / overdue" value={`${itc.counts.alert} / ${itc.counts.overdue}`} tone={itc.counts.overdue ? 'red' : itc.counts.alert ? 'amber' : 'green'} href="#itc04" />
       </div>
 
-      <Section id="uploads" title="Uploads (GSTR-2B, GSTR-1, Form 26AS, GST-TDS credit, TDS return)">
+      <Section id="uploads" title="Uploads (GSTR-2B, GSTR-1, GSTR-3B, Form 26AS, GST-TDS credit, TDS return)">
         <AForm op="stat.import" back={back} canEdit={edit} upload>
           <StatementUploadFields month={v.month} fy={v.fy} />
           <Submit>Import</Submit>
@@ -116,6 +116,38 @@ export default async function Page({ searchParams }: { searchParams: SP }) {
               ))}
             </Tbl>
             <p className="mt-1 text-[11px] text-slate-500">{v.purchases2B.filter((r) => ok(r.status)).length} matched (tolerance Rs {v.gstTol}).</p>
+          </>
+        )}
+      </Section>
+
+      <Section id="gstr3b" title={`GSTR-3B (summary return filed) vs GSTR-1 / GSTR-2B / Tally, ${v.month}`} tone={v.gstr3b?.checks.some((c) => c.status === 'DIFF') ? 'red' : undefined}>
+        {!v.gstr3b ? (
+          <p className="text-xs text-amber-700">GSTR-3B for {v.month} not uploaded – download the filed GSTR-3B (PDF or JSON) from the GST portal and import it above (Statement = GSTR-3B).</p>
+        ) : (
+          <>
+            <Tbl head={['Table', 'Taxable value', 'Tax (IGST + CGST + SGST + cess)']} empty={v.gstr3b.rows.length ? false : 'No rows.'}>
+              {v.gstr3b.rows.map((r) => (
+                <tr key={r.code}>
+                  <Td>{r.label}</Td>
+                  <Td r>{rs(r.taxable)}</Td>
+                  <Td r>{rs(r.tax)}</Td>
+                </tr>
+              ))}
+            </Tbl>
+            <div className="mt-2" />
+            <Tbl head={['GSTR-3B figure', 'Filed in 3B', 'Compared with', 'Other side', 'Diff', 'Result']} empty={false}>
+              {v.gstr3b.checks.map((c) => (
+                <tr key={c.key} className={c.status === 'DIFF' ? 'bg-rose-50' : ''}>
+                  <Td>{c.label}</Td>
+                  <Td r>{rs(c.filed)}</Td>
+                  <Td>{c.against}</Td>
+                  <Td r>{c.other === null ? 'not uploaded' : rs(c.other)}</Td>
+                  <Td r>{rs(c.diff)}</Td>
+                  <Td><Badge tone={c.status === 'MATCHED' ? 'green' : c.status === 'DIFF' ? 'red' : 'amber'}>{c.status === 'MATCHED' ? 'Matched' : c.status === 'DIFF' ? 'Differs' : 'Not loaded'}</Badge></Td>
+                </tr>
+              ))}
+            </Tbl>
+            <p className="mt-1 text-[11px] text-slate-500">Tolerance Rs {v.gstTol}. 3.1(a) should equal GSTR-1 of the month; 4(A) ITC should not be more than GSTR-2B.</p>
           </>
         )}
       </Section>

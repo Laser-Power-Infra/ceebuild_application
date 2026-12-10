@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import { auditUser, type AuthUser } from '@/lib/auth/server';
+import { zincWithGalvaniser } from '@/lib/stores/zincNorm';
 
 // Zinc stock (user 05-12-2026): received at the factory (zinc_receipts, migration 20261205170000 – guarded raw SQL)
 // less issued to galvanisers (zinc_issues) = zinc in stock; plus the zinc lying with each galvaniser (issued −
@@ -22,7 +23,8 @@ export async function zincStock(money: boolean): Promise<{ setUp: boolean; recei
     prisma.zincIssue.aggregate({ _sum: { kg: true } }).then((x) => Number(x._sum.kg ?? 0)),
     import('@/modules/registers/server/galvLots').then((m) => m.galvOverview(false)).catch(() => null),
   ]);
-  const withGalvanisers = (ov?.balances ?? []).map((b) => ({ party: b.party || '(no galvaniser)', lyingKg: Math.max(0, Math.round((b.zincIssuedKg - b.zincRequiredKg) * 1000) / 1000), dueKg: Math.max(0, Math.round((b.zincRequiredKg - b.zincIssuedKg) * 1000) / 1000) }));
+  // Lying = zinc issued not on any lot yet (advance), due = short on the lots – from the lot mapping (09-12-2026).
+  const withGalvanisers = (ov?.balances ?? []).map((b) => ({ party: b.party || '(no galvaniser)', ...zincWithGalvaniser(b) }));
   return { setUp, receivedKg: recTot, issuedKg: issued, stockKg: Math.round((recTot - issued) * 1000) / 1000, receipts, withGalvanisers };
 }
 

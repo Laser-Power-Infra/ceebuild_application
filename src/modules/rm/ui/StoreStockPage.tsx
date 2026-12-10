@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { errOf, okOr, useLoadEffect } from '@/lib/ui/initial';
 import { Button } from '@/components/ui/button';
 import { listStoreStockAction, saveStoreStockAction, setStoreStockActiveAction } from '@/app/actions/storeStock';
 import type { StoreStockList } from '@/modules/rm/server/storeStock';
@@ -14,18 +15,22 @@ const EMPTY = { section: '', lengthMm: '', qty: '', kind: 'OFFCUT', forPieceLeng
  * Rev 2 §10: store stock used before new bars are ordered. A new indent plan takes the active rows of
  * its sections (OFFCUT USED sheet of the Excel indent); the rows are deducted when the indent is issued.
  */
-export function StoreStockPage({ canEdit }: { canEdit: boolean }) {
-  const [data, setData] = useState<StoreStockList | null>(null);
+export function StoreStockPage({ canEdit, initial }: { canEdit: boolean; initial?: Awaited<ReturnType<typeof listStoreStockAction>> }) {
+  const [data, setData] = useState<StoreStockList | null>(okOr(initial, null));
   const rows = data?.rows ?? null;
   const [form, setForm] = useState<typeof EMPTY & { id?: number }>(EMPTY);
-  const [err, setErr] = useState('');
+  const [err, setErr] = useState(errOf(initial));
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
   const [binKey, setBinKey] = useState(0);
   const load = useCallback(() => {
     void listStoreStockAction().then((r) => (r.success ? setData(r.data) : setErr(r.error)));
   }, []);
-  useEffect(load, [load]);
+  useLoadEffect(load, initial);
+  // A form elsewhere on the page (e.g. "found" stock) redirects back here: take the fresh server data.
+  useEffect(() => {
+    if (initial?.success) setData(initial.data);
+  }, [initial]);
   // Entry delete with Admin approval (Puja 07-12-2026): per-row state + Request delete / Delete (Admin).
   const del = useEntryDeleteStates('STORE_STOCK', rows?.map((r) => r.id) ?? []);
 

@@ -9,7 +9,8 @@ import { REMINDER_SETTING_DEFAULTS, validSendTime } from '@/lib/controls/pending
 
 /** Defaults used only while the admin_settings row is missing (migration not applied); the migration seeds the same. */
 const DEFAULTS: Record<string, string> = {
-  IDLE_LOGOUT_MIN: '30',
+  // Minmoy 08-12-2026: no automatic logout – a user stays signed in until they log out (0 = off).
+  IDLE_LOGOUT_MIN: '0',
   IDLE_WARN_MIN: '25',
   USAGE_IDLE_AFTER_MIN: '2',
   USAGE_HEARTBEAT_SEC: '60',
@@ -70,7 +71,7 @@ export async function setSetting(key: string, value: unknown, user: AuthUser) {
   if (/_MIN$|_SEC$|_DAYS$|_PCT$|_RS$|_FLAG$/.test(k) && v && !Number.isFinite(Number(v))) throw new UserError('This setting must be a number.');
   if (k === 'PENDING_REMIND_SEND_TIME' && !validSendTime(v)) throw new UserError('Send time as HH:MM (24 h, IST).');
   if (k === 'PENDING_REMIND_ENABLED' && !/^(true|false)$/i.test(v)) throw new UserError('Give true or false.');
-  if (k === 'IDLE_LOGOUT_MIN' && v && Number(v) < 5) throw new UserError('Auto logout must be at least 5 minutes.');
+  if (k === 'IDLE_LOGOUT_MIN' && v && Number(v) !== 0 && Number(v) < 5) throw new UserError('Auto logout: 0 (off) or at least 5 minutes.');
   await prisma.$transaction(async (tx) => {
     await tx.adminSetting.update({ where: { key: k }, data: { value: v, pending: false, updatedByName: user.name } });
     await logEdit(tx, user, 'admin_settings', 0, k, row.value, v);

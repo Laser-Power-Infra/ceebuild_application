@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { UserError } from '@/lib/actionResult';
 import type { AuthUser } from '@/lib/auth/server';
-import { isBoughtOut } from '@/lib/bom/checks';
+import { isNotFabricated } from '@/lib/bom/checks';
 import { sectionKey as toSectionKey } from '@/lib/bom/parse';
 import { binBalance, cardState, checkOrderMarkStage, checkReceive, checkSend, coarsePitch, detectThreading, isOutsideProcess, isSquareBar, KEYWAY_BIN, outsideNo, parseThreadSize, requiredBy } from '@/lib/outsideJob/rules';
 import { getPlanSettings } from '@/modules/settings/server';
@@ -124,7 +124,7 @@ export async function listMarkOutside(orderId: number): Promise<MarkOutsideRow[]
   const seen = new Set<string>();
   const rows: MarkOutsideRow[] = [];
   for (const p of pieces) {
-    if (!p.markNo?.trim() || isBoughtOut(p.raw)) continue;
+    if (!p.markNo?.trim() || isNotFabricated(p.raw)) continue;
     const k = upper(p.markNo);
     if (seen.has(k)) continue;
     seen.add(k);

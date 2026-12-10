@@ -70,12 +70,12 @@ async function openDemand(keys: string[], lotIds: number[]): Promise<{ demand: A
     JOIN bom_uploads u ON u.id = (SELECT max(x.id) FROM bom_uploads x WHERE x.order_id = o.id) AND u.status = 'CORRECT'
     JOIN bom_pieces p ON p.upload_id = u.id
     LEFT JOIN section_master s ON s.section_key = p.section_key
-    WHERE o.cancel_status IS NULL AND p.section_key IN (${Prisma.join(keys)}) AND p.length_mm > 0 AND p.total_qty > 0 AND NOT p.supply_hold
+    WHERE o.cancel_status IS NULL AND p.section_key IN (${Prisma.join(keys)}) AND p.length_mm > 0 AND p.total_qty > 0 AND NOT p.supply_hold AND (p.raw ->> 'Sale item') IS NULL
     GROUP BY o.id, p.section_key, o.delivery_due`);
   const orderIds = [...new Set(bom.map((b) => b.order_id))];
   if (!orderIds.length) return { demand: [], correct: new Set() };
   const notLots = lotIds.length ? lotIds : [0];
-  const [jobs, allocs, pr] = await Promise.all([
+  const [jobs, allocs, pr, assigned] = await Promise.all([
     prisma.$queryRaw<{ order_id: number; section_key: string; source_type: string; kg: number }[]>(sql`
       SELECT j.order_id, j.section_key, j.source_type, sum(jl.pieces_planned * coalesce(jl.length_mm, 0) / 1000.0 * coalesce(s.kg_per_m, 0))::float AS kg
       FROM production_jobs j JOIN production_job_lines jl ON jl.job_id = j.id LEFT JOIN section_master s ON s.section_key = j.section_key
@@ -90,15 +90,22 @@ async function openDemand(keys: string[], lotIds: number[]): Promise<{ demand: A
         GROUP BY 1, 2`)
       .catch(() => [] as { order_id: number; section_key: string; kg: number }[]),
     import('@/modules/production/server/priority').then((m) => m.orderPriorities(orderIds)).catch(() => new Map<number, { rank: number }>()),
+    // Puja 09-12-2026: store bars assigned to the order (IND-<order>-STOCK) cover its demand like stock jobs do.
+    prisma.$queryRaw<{ order_id: number; section_key: string; kg: number }[]>(sql`
+      SELECT split_part(st.reserved_indent_no, '-', 2)::int AS order_id, st.section_key, coalesce(sum(st.qty * st.length_mm / 1000.0 * s.kg_per_m), 0)::float AS kg
+      FROM rm_store_stock st LEFT JOIN section_master s ON s.section_key = st.section_key
+      WHERE st.active AND st.qty > 0 AND st.reserved_indent_no ~ '^IND-[0-9]+-STOCK$' AND st.section_key IN (${Prisma.join(keys)}) GROUP BY 1, 2`),
   ]);
   const k = (o: number, s: string) => `${o}|${s}`;
   const stockKg = new Map<string, number>();
   const rcptKg = new Map<string, number>();
   for (const j of jobs) (j.source_type === 'STOCK' ? stockKg : rcptKg).set(k(j.order_id, j.section_key), j.kg);
   const allocKg = new Map(allocs.map((a) => [k(a.order_id, a.section_key), a.kg]));
+  const assignedKg = new Map(assigned.map((a) => [k(a.order_id, a.section_key), a.kg]));
   const demand = bom.map((b) => {
     const key = k(b.order_id, b.section_key);
-    const covered = (stockKg.get(key) ?? 0) + Math.max(rcptKg.get(key) ?? 0, allocKg.get(key) ?? 0);
+    // Stock jobs are planned on the assigned bars, so the larger of the two (never both).
+    const covered = Math.max(stockKg.get(key) ?? 0, assignedKg.get(key) ?? 0) + Math.max(rcptKg.get(key) ?? 0, allocKg.get(key) ?? 0);
     return { orderId: b.order_id, sectionKey: b.section_key, openKg: Math.max(0, b.kg - covered), minPieceMm: b.min_len, rank: pr.get(b.order_id)?.rank ?? 2, due: b.due ? b.due.toISOString().slice(0, 10) : null };
   });
   return { demand, correct: new Set(orderIds) };

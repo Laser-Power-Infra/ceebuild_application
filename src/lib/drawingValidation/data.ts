@@ -10,6 +10,10 @@ export interface Hole {
   positionMm: number;
   /** Gauge / distance from the edge (mm), when shown. */
   gaugeMm?: number | null;
+  /** Source of the value (DRAWING | REFERENCE | STANDARD | MANUAL, drawing_features.source); undefined = the drawing read. */
+  source?: string | null;
+  /** Reference drawing no. / note of the feature row. */
+  note?: string | null;
 }
 
 export interface Bend {

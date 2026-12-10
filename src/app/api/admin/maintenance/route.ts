@@ -42,7 +42,8 @@ export async function POST(req: Request) {
       const mode = fd.get('mode') === 'APPLY' ? 'APPLY' : 'DRY';
       if (mode === 'APPLY' && fd.get('confirm') !== 'yes') throw new UserError('Tick "I have checked the dry-run report" to apply.');
       const from = String(fd.get('from') ?? '').trim() || null;
-      return back(req, await startJob(job, mode, user, from));
+      const input = String(fd.get('input') ?? '').trim() || null;
+      return back(req, await startJob(job, mode, user, from, input));
     }
     if (op === 'undo') {
       if (fd.get('confirm') !== 'yes') throw new UserError('Tick the confirmation to undo.');

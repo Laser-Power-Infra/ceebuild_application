@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
+import { errOf, okOr, useLoadEffect } from '@/lib/ui/initial';
 import { Button } from '@/components/ui/button';
 import { FormError, fieldCls, labelCls } from '@/components/Modal';
 import { can } from '@/lib/auth/permissions';
@@ -26,23 +27,23 @@ const FIELDS: [keyof S, string, string][] = [
 ];
 
 /** Factory Settings (Admin): shift hours, hourly check recipients / escalation, calibration lead, maintenance person, idle reasons. */
-export function FactorySettingsPage({ role }: { role: string }) {
+const asText = (d: S) => Object.fromEntries(Object.entries(d).map(([k, v]) => [k, typeof v === 'boolean' ? v : Array.isArray(v) ? v.join(', ') : (v ?? '').toString()]));
+
+export function FactorySettingsPage({ role, initial }: { role: string; initial?: { s: Awaited<ReturnType<typeof factorySettingsAction>>; reasons: Awaited<ReturnType<typeof idleReasonsAction>> } }) {
   const canEdit = can(role, 'settings.edit');
-  const [s, setS] = useState<Record<string, string | boolean>>({});
-  const [reasons, setReasons] = useState<Reason[]>([]);
-  const [error, setError] = useState('');
+  const [s, setS] = useState<Record<string, string | boolean>>(initial?.s.success ? asText(initial.s.data) : {});
+  const [reasons, setReasons] = useState<Reason[]>(okOr(initial?.reasons, []));
+  const [error, setError] = useState(errOf(initial?.s));
   const [saved, setSaved] = useState('');
   const [nr, setNr] = useState({ code: '', label: '' });
 
   const load = useCallback(async () => {
     const [r, x] = await Promise.all([factorySettingsAction(), idleReasonsAction()]);
     if (!r.success) return setError(r.error);
-    setS(Object.fromEntries(Object.entries(r.data).map(([k, v]) => [k, typeof v === 'boolean' ? v : Array.isArray(v) ? v.join(', ') : (v ?? '').toString()])));
+    setS(asText(r.data));
     if (x.success) setReasons(x.data);
   }, []);
-  useEffect(() => {
-    void load();
-  }, [load]);
+  useLoadEffect(load, initial);
 
   const save = async () => {
     const { updatedByName: _u, ...rest } = s;
@@ -72,7 +73,8 @@ export function FactorySettingsPage({ role }: { role: string }) {
           <input type="checkbox" disabled={!canEdit} checked={s.hourlyAutoSend === true} onChange={(e) => setS({ ...s, hourlyAutoSend: e.target.checked })} />
           <span><b>Send WhatsApp automatically</b> (hourly check, escalation, calibration due). OFF = messages are only logged as &quot;would send&quot;. Keep OFF during development / tests.</span>
         </label>
-        {canEdit && (
+        {/* No Save until the settings were read (a failed read must not save blanks / defaults over them). */}
+        {canEdit && Object.keys(s).length > 0 && (
           <div className="flex items-center gap-2 sm:col-span-3">
             <Button type="button" onClick={() => void save()}>Save settings</Button>
             {saved && <span className="text-xs text-emerald-700">{saved}</span>}

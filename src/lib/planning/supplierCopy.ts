@@ -15,7 +15,8 @@ export interface SupplierCopyInput {
   lines: IndentLine[];
   sections: Record<string, SectionInfo>;
   rule: SupplierRule;
-  settings: { stdBarMm: number; tolPlusMm: number };
+  /** nestPlusMm > 0: the cut plan relies on the bars being at least this much over the ordered length (Puja 09-12-2026). */
+  settings: { stdBarMm: number; tolPlusMm: number; nestPlusMm?: number };
   /** Approved sources / makes of the vendor(s) the lines are ordered to (vendor master). */
   approvedSources?: ApprovedSource[];
 }
@@ -64,6 +65,7 @@ export function buildSupplierIndentWorkbook(input: SupplierCopyInput): IndentWor
     [],
     ['Terms'],
     [`Lengths are exact, in whole 10 mm steps as listed. Tolerance +0 / +${settings.tolPlusMm} mm only: no negative tolerance on any size; bars below the ordered length are rejected.`],
+    ...((settings.nestPlusMm ?? 0) > 0 ? [[`Our cutting plan uses the plus supply tolerance: every bar to be at least ${settings.nestPlusMm} mm over the ordered length. No negative tolerance.`] as XCell[]] : []),
     [`Standard length ${settings.stdBarMm} mm.${rule.maxBarMm > 0 ? ` No bar longer than ${rule.maxBarMm} mm, except lines marked "${fullLengthFlag(rule.maxBarMm)}": one piece of the listed length, no joints.` : ''}`],
     ['Weights are approximate (nominal kg/m); billing on weighment.'],
     [],

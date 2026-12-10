@@ -7,6 +7,7 @@ import { toNum } from '@/lib/bom/parse';
 import { offerApprovalMarks } from './approvalWording';
 import { isServiceLine, SERVICE_SAC } from '@/lib/offer/serviceLine';
 import { weldTermsForOffer } from '@/modules/costing/server/weld';
+import { offerDrawingRefs } from './drawingRefs';
 
 // The offer (quotation) content of a docket: the docket header / terms and the priced lines exactly as
 // the quotation page shows them. Shared by /api/quotation/[id] (the page) and the server-side offer
@@ -31,6 +32,8 @@ export interface OfferLine {
   offer?: { same: boolean; rate: number | null; value: number | null; working: string | null; mismatch: string | null };
   /** 03-12-2026 r4: "Subject to approval of drawing / QAP by <utility>" or "Regret" (enquiry drawing options). */
   approval?: { mark: 'SUBJECT_TO_APPROVAL' | 'REGRET'; text: string } | null;
+  /** Puja 09-12-2026: drawing no. printed under the item – client's approved drawing with ours in brackets. */
+  drawingRef?: string | null;
   [k: string]: unknown;
 }
 
@@ -60,6 +63,8 @@ export async function loadOfferData(docketId: number) {
       return null;
     });
     approvalTerm = appr?.term ?? null;
+    // Puja 09-12-2026: "client drawing no. (our drawing no.)" under each item (never breaks the offer).
+    const drgRefs = await offerDrawingRefs(docket.id, quoted.map((i) => i.id));
     // Puja 30-11 (CEE-000533): the offer is in the enquiry's unit, with the kg working beside the rate.
     const latest = await prisma.itemCosting.findMany({
       where: { itemId: { in: quoted.map((i) => i.id) } },
@@ -81,7 +86,7 @@ export async function loadOfferData(docketId: number) {
         ? { same: true, rate: sPrice, value: sPrice !== null && sQty !== null ? Math.round(sPrice * sQty * 100) / 100 : null, working: null, mismatch: null }
         : { same: u.same, rate: u.rateInEnquiryUnit, value: a?.mark === 'REGRET' ? null : u.offerValue, working: u.working, mismatch: u.mismatch };
       const approval = a ? { mark: a.mark, text: a.text } : null;
-      const extraFlags = service ? { separateLine: true, serviceLine: true, hsn: item.hsn?.trim() || SERVICE_SAC } : {};
+      const extraFlags = service ? { separateLine: true, serviceLine: true, hsn: item.hsn?.trim() || SERVICE_SAC } : { drawingRef: drgRefs.get(item.id) ?? null };
       items.push(manual[item.id] ? { ...item, ...extraFlags, manualPrice: manual[item.id], offer, approval } : { ...item, ...extraFlags, offer, approval });
       const c = costings.find((x) => x.itemId === item.id);
       if (!c) continue;
@@ -102,8 +107,29 @@ export async function loadOfferData(docketId: number) {
           offer: { same: true, rate: Math.round((total / setsShown) * 100) / 100, value: Math.round(Math.round((total / setsShown) * 100) * setsShown) / 100, working: null, mismatch: null },
         });
       };
-      extra('nb', 'Nuts & Bolts (separate item)', c.nbSellTotal.toNumber());
-      extra('bo', 'Bought-out items', c.boSellTotal.toNumber());
+      // Minmoy 08-12-2026 (CEE-000542: one enquiry line, the offer showed two): nuts & bolts and bought-out items of a
+      // line quoted per set go INTO that line's rate (rate + their cost per set, same total). Only a line in another
+      // unit (kg / MT …) or with a unit mismatch keeps them as separate lines. A manual price is final: nothing is added.
+      const main = items[items.length - 1];
+      const perSet = main?.id === item.id && !!main.offer && main.offer.rate !== null && main.offer.value !== null && !main.offer.mismatch && sQty !== null && Math.abs(sQty - setsShown) < 1e-9;
+      const parts: [string, string, number][] = [
+        ['nb', 'Nuts & Bolts (separate item)', c.nbSellTotal.toNumber()],
+        ['bo', 'Bought-out items', c.boSellTotal.toNumber()],
+      ];
+      // Minmoy 08-12-2026: a manual price is the final all-in price – kept as typed, no N&B / bought-out added or listed.
+      if (manual[item.id]) continue;
+      if (perSet && main.offer) {
+        let rate = main.offer.rate!;
+        const add: string[] = [];
+        for (const [, label, total] of parts) {
+          if (!(total > 0)) continue;
+          const r = Math.round((total / setsShown) * 100) / 100;
+          rate = Math.round((rate + r) * 100) / 100;
+          add.push(`${label.replace(' (separate item)', '').toLowerCase()} Rs ${r.toLocaleString('en-IN')}/set`);
+        }
+        if (add.length) (main as { price: string | null }).price = rate.toFixed(2);
+        if (add.length) main.offer = { ...main.offer, rate, value: Math.round(rate * sQty! * 100) / 100, working: `${main.offer.working ? `${main.offer.working} + ` : ''}${add.join(' + ')} = Rs ${rate.toLocaleString('en-IN')}/set` };
+      } else for (const [key, label, total] of parts) extra(key, label, total);
     }
   }
   // Welding content (Puja 06-12-2026): Assumptions clause + variation per extra weld-m when the costing carries welding.

@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
+import { errOf, okOr, useLoadEffect } from '@/lib/ui/initial';
 import { Square, Volume2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { FormError, Modal, fieldCls, labelCls } from '@/components/Modal';
@@ -27,11 +28,11 @@ function SpeakButton({ id, text, lang, label }: { id: string; text: string; lang
 }
 
 /** Lot test manual (spec 7B) in English / Bengali / Hindi with read-aloud (the app's existing speech reader). */
-export function LotTestManualPage({ role }: { role: string }) {
+export function LotTestManualPage({ role, initial }: { role: string; initial?: Awaited<ReturnType<typeof lotTestManualAction>> }) {
   const canEdit = can(role, 'settings.edit');
-  const [steps, setSteps] = useState<Step[]>([]);
+  const [steps, setSteps] = useState<Step[]>(okOr(initial, []));
   const [lang, setLang] = useState<Lang>('en');
-  const [error, setError] = useState('');
+  const [error, setError] = useState(errOf(initial));
   const [edit, setEdit] = useState<{ id?: number; topic: string; textEn: string; textBn: string; textHi: string; active: boolean } | null>(null);
 
   const load = useCallback(async () => {
@@ -39,9 +40,7 @@ export function LotTestManualPage({ role }: { role: string }) {
     if (!r.success) return setError(r.error);
     setSteps(r.data);
   }, [canEdit]);
-  useEffect(() => {
-    void load();
-  }, [load]);
+  useLoadEffect(load, initial);
 
   const speechLang = LANGS.find((l) => l[0] === lang)![2];
   const all = steps.filter((s) => s.active).map((s) => `${s.slNo}. ${s.topic}. ${textOf(s, lang)}`).join('\n');
