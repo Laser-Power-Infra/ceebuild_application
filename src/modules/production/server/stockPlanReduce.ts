@@ -69,6 +69,8 @@ export interface StockCover {
   wait?: string | null;
   /** Nothing will ever be reduced (marker written with this text). */
   nothing?: string | null;
+  /** The indent was already handled on approval (stock assign that splits an indent line, backlog 3.10) – not reduced again. */
+  skipIndent?: string | null;
 }
 
 export interface CoverResult {
@@ -202,6 +204,8 @@ async function assignCover(r: { id: number; order_id: number; po_number: string;
     preferredJobs: [],
     absReq: null,
     nothing: !rows.length ? `the bars of stock assign #${r.id} are no longer reserved to ${r.po_number} (used / moved) – nothing to map` : null,
+    // Backlog 3.10: a request that splits an indent line set those bars From stock on approval – the indent is done.
+    skipIndent: Number(p.indentLineId) > 0 ? `indent line #${Number(p.indentLineId)} split on approval (bars From stock) – not reduced again` : null,
     wait: rows.length && !marks.length ? `no cutting job on the assigned bars yet (BOM not validated / not planned) – Re-plan ${r.po_number}; retried daily` : null,
   };
 }
@@ -380,13 +384,19 @@ export async function loadCardOps(cardIds: number[], db: Db = prisma): Promise<C
   return rows.map((o) => ({ id: Number(o.id), cardId: Number(o.card_id), operation: o.operation, sequence: Number(o.sequence), planned: Number(o.planned_pcs), plannedKg: numOrNull(o.planned_kg), done: Number(o.done) }));
 }
 
-/** One cutting job line down (only if nobody changed it meanwhile). `holdNote`: the galvanised parts job's own note. */
-export async function applyJobLineCut(tx: Tx, c: { id: number; oldPlanned: number; newPlanned: number }, actor: Actor, logText: string, holdNote?: string | null) {
-  const u = holdNote
-    ? await tx.$executeRawUnsafe(`UPDATE production_job_lines SET pieces_planned = $2, hold_reason = concat_ws(' | ', nullif(hold_reason, ''), $4::text) WHERE id = $1 AND pieces_planned = $3`, c.id, c.newPlanned, c.oldPlanned, holdNote)
-    : await tx.$executeRawUnsafe(`UPDATE production_job_lines SET pieces_planned = $2 WHERE id = $1 AND pieces_planned = $3`, c.id, c.newPlanned, c.oldPlanned);
+/**
+ * One cutting job line down (only if nobody changed it meanwhile). Never puts the line on hold (Puja 10-12-2026): the
+ * "covered from stock" note goes to edit_logs and the order's execution plan log only – the rest stays bookable.
+ */
+export async function applyJobLineCut(tx: Tx, c: { id: number; oldPlanned: number; newPlanned: number }, actor: Actor, logText: string) {
+  const u = await tx.$executeRawUnsafe(`UPDATE production_job_lines SET pieces_planned = $2 WHERE id = $1 AND pieces_planned = $3`, c.id, c.newPlanned, c.oldPlanned);
   if (!u) throw new Error(`cutting job line #${c.id} changed meanwhile – retried`);
   await log(tx, actor, 'production_job_lines', c.id, 'pieces_planned', c.oldPlanned, logText);
+}
+
+/** The order's execution plan log: one non-blocking "covered from stock" line per reduction (Satya / Puja see it there). */
+export function planReducedLog(tx: Db, orderId: number, refId: number | null, message: string, actor: Actor) {
+  return tx.execPlanLog.create({ data: { orderId, kind: 'ALLOCATION', status: 'PLAN_REDUCED', recipient: 'Satya', refId, message: message.slice(0, 1000), createdByName: actor.name } });
 }
 
 const routeOps = (v: unknown) => (Array.isArray(v) ? (v as { op?: string }[]) : []).map((r) => String(r?.op ?? '')).filter(Boolean);
@@ -470,6 +480,10 @@ function planCover(c: StockCover, p: OrderPlan): CoverPlan {
     }
 
     // (c) RM indent lines of indents made before the approval (later ones were netted of the stock)
+    if (c.skipIndent) {
+      out.rows.indent.push({ ...lead, Indent: '–', Note: c.skipIndent });
+      continue;
+    }
     const il = indent.filter((l) => l.createdAt.getTime() < c.before.getTime() && l.pieces.some((x) => markKey(x.markNo) === mk));
     const ir = planIndentReduction(il, m.mark, m.pcs, p.cutSet);
     for (const ch of ir.changes) {
@@ -525,6 +539,7 @@ async function applyCover(c: StockCover, cp: CoverPlan, p: OrderPlan, actor: Act
           parts.push(`${e.indentNo}: ${excessText(e)}`);
         }
       }
+      if (parts.length) await planReducedLog(tx, c.orderId, c.id, `${COVERED_TEXT} – ${label} (${c.source}): ${parts.join('; ')}`, actor);
       await log(tx, actor, c.table, c.id, COVER_DONE, null, (parts.length ? `${COVERED_TEXT}: ${parts.join('; ')}` : `nothing to reduce (${COVERED_TEXT})`).slice(0, 4000));
     },
     { timeout: 60_000 },
@@ -753,6 +768,8 @@ export async function reverseCover(table: CoverTable, id: number, actor: Actor, 
         await tx.$executeRawUnsafe(`UPDATE rm_indent_lines SET wt_kg = coalesce(wt_kg, 0) + $2 WHERE id = $1`, Number(k.record_id), r3(o - nw));
         await log(tx, actor, 'rm_indent_lines', Number(k.record_id), 'wt_kg', nw, `+${r3(o - nw)} undone – ${label} (${actor.name})`);
       }
+      // The plan log lines of this reduction (covered from stock / issued indent excess) are marked undone.
+      await tx.$executeRawUnsafe(`UPDATE exec_plan_log SET status = status || '_UNDONE', updated_at = now() WHERE ref_id = $1 AND status IN ('PLAN_REDUCED', 'INDENT_EXCESS') AND strpos(coalesce(message, ''), $2) > 0`, id, label);
       await log(tx, actor, table, id, COVER_UNDONE, COVER_DONE, `plan reduction undone by ${actor.name} (${n} change(s) reversed)`);
     },
     { timeout: 60_000 },

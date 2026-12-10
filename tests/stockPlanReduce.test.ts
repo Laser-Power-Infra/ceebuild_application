@@ -12,6 +12,7 @@ import {
   planIndentReduction,
   proposalScrap,
   reducePlanned,
+  stripAbsHoldNote,
   takenFromNote,
   whyNotMatched,
   type CardLineIn,
@@ -160,6 +161,18 @@ test('indent: pieces taken before (notes) count – no double take, bars follow 
   const fs = planIndentReduction([line({ id: 5, orderedToKind: 'STOCK' })], 'B2', 2, CUT);
   assert.equal(fs.changes.length + fs.excess.length, 0);
   assert.equal(fs.same.length, 1);
+});
+
+test('a reduced job line is never on hold: the galvanised parts note comes off hold_reason, a real hold stays', () => {
+  const only = stripAbsHoldNote(`${reduceNote(31, 4)} | ${reduceNote(31, 2)}`);
+  assert.deepEqual(only, { hold: null, notes: [reduceNote(31, 4), reduceNote(31, 2)], reqs: [31] });
+  const mixed = stripAbsHoldNote(`Drawing detail missing | ${reduceNote(32, 3)}`);
+  assert.equal(mixed.hold, 'Drawing detail missing');
+  assert.deepEqual(mixed.reqs, [32]);
+  assert.deepEqual(stripAbsHoldNote('Material to come (new RM)'), { hold: 'Material to come (new RM)', notes: [], reqs: [] });
+  assert.deepEqual(stripAbsHoldNote(null), { hold: null, notes: [], reqs: [] });
+  // Card / indent notes of the same job keep counting (nothing reduced twice).
+  assert.equal(takenFromNote(`${reduceNote(31, 4)} (B2)`).get('B2'), 4);
 });
 
 test('texts: edit_logs value and note', () => {

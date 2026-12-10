@@ -643,7 +643,7 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
         const ar = await c.query("DELETE FROM approval_requests WHERE type = 'STOCK_ALLOCATION' AND status = 'PENDING' AND requested_by_name = $1", [r.run_user]);
         const sa = await c.query("DELETE FROM stock_allocations WHERE created_by_name = $1 AND status IN ('PENDING', 'WITHDRAWN', 'REJECTED')", [r.run_user]);
         const cp = await c.query("DELETE FROM cut_piece_stock p WHERE p.created_by_name = $1 AND NOT EXISTS (SELECT 1 FROM stock_allocations a WHERE a.source_kind = 'CUT_PIECE' AND a.source_id = p.id)", [r.run_user]);
-        const el = await c.query("DELETE FROM exec_plan_log WHERE created_by_name = $1 AND status = 'REQUESTED'", [r.run_user]);
+        const el = await c.query("DELETE FROM exec_plan_log WHERE created_by_name = $1 AND status IN ('REQUESTED', 'PLAN_REDUCED')", [r.run_user]);
         const rw = await c.query(
           "DELETE FROM rework_items w WHERE w.created_by_name = $1 AND NOT EXISTS (SELECT 1 FROM approval_requests a WHERE a.type = 'STOCK_ALLOCATION' AND a.status = 'APPROVED' AND strpos(w.description, 'request #' || a.id || '.') > 0)",
           [r.run_user],

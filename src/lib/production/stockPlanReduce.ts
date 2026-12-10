@@ -86,6 +86,25 @@ export function jobCandidates(lines: JobLineIn[], kind: CoverKind, before: Date,
     .map((l) => ({ id: l.id, ref: l.jobNo, planned: l.planned, floor: l.cut, preferred: pref.has(l.jobNo.trim().toUpperCase()) }));
 }
 
+/**
+ * A reduced job line is never put on hold (Puja 10-12-2026): the galvanised parts job used to write its note
+ * "[ABS_PARTS_REUSE_0912 #req −n] galvanised parts from store" into production_job_lines.hold_reason, which blocks
+ * booking. Returns the hold without those notes (null = no hold left), the notes taken out and their request nos.
+ */
+export function stripAbsHoldNote(hold: string | null | undefined): { hold: string | null; notes: string[]; reqs: number[] } {
+  const re = /\[ABS_PARTS_REUSE_0912 #(\d+) [−-]\d+\] galvanised parts from store( covered from stock)?/g;
+  const t = String(hold ?? '');
+  const notes = [...t.matchAll(re)].map((m) => m[0]);
+  const reqs = [...new Set([...t.matchAll(re)].map((m) => Number(m[1])))];
+  const rest = t
+    .replace(re, '')
+    .split('|')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .join(' | ');
+  return { hold: rest || null, notes, reqs };
+}
+
 // ------------------------------------------------------------------ daily-plan cards
 
 export interface CardLineIn {

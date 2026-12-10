@@ -8,12 +8,14 @@
 //      Start-from-stock request); never approved by the job (stock allocations have no auto rule).
 //  (b) Allocations / stock assigns ALREADY approved whose uncut plan was never reduced: the plan reduction of
 //      src/modules/production/server/stockPlanReduce.ts (jobs, cards, Draft indent; issued = excess listed).
-//  Undo: the run's pending requests / allocations / plan log rows go; its plan reductions are reversed from edit_logs.
+//  (c) Job lines on hold only because the galvanised parts job wrote its stock note into hold_reason: the note moves to
+//      edit_logs + the execution plan log, the hold is cleared (a real hold reason stays) – a reduced line is never held.
+//  Undo: the run's pending requests / allocations / plan log rows go; its plan reductions are reversed from edit_logs; holds back.
 import type { AuthUser } from '@/lib/auth/server';
 import { needUser, type JobCtx, type JobReport } from './jobTypes';
 
 export const STOCK_FIRST_LABEL =
-  'Stock first (Puja 10-12-2026: "mapping of order to stock and uncut production plan also to be removed if stock available"): (a) every live order with an uncut plan (cutting job not cut, open card line, Draft indent line) – free stock for its open marks (cut pieces, offcuts, free bars of the section / length, finished / galvanised parts of the same mark) by the open-stock match rules (same section / grade, length ≥ cut + allowance, least leftover, priority High > Normal > Low then due date across all orders); apply = one stock allocation request per order for Puja ("Puja decides", never approved by the job); (b) allocations / stock assigns already approved whose plan was never reduced: cutting jobs, card lines and Draft indent lines come down by the pieces (never below cut; issued indent = excess listed for Puja / Purchase). Sheets: Summary, Proposed from stock, Plan reduced, Issued indent excess, Not matched. Undo: the run\'s pending requests go, its plan reductions are reversed.';
+  'Stock first (Puja 10-12-2026: "mapping of order to stock and uncut production plan also to be removed if stock available"): (a) every live order with an uncut plan (cutting job not cut, open card line, Draft indent line) – free stock for its open marks (cut pieces, offcuts, free bars of the section / length, finished / galvanised parts of the same mark) by the open-stock match rules (same section / grade, length ≥ cut + allowance, least leftover, priority High > Normal > Low then due date across all orders); apply = one stock allocation request per order for Puja ("Puja decides", never approved by the job); (b) allocations / stock assigns already approved whose plan was never reduced: cutting jobs, card lines and Draft indent lines come down by the pieces (never below cut; issued indent = excess listed for Puja / Purchase); (c) job lines put on hold only by the galvanised parts job\'s "from store" note: the note moves to the execution plan log and the line is bookable again (a real hold reason stays). Sheets: Summary, Proposed from stock, Plan reduced, Issued indent excess, Not matched, Hold cleared. Undo: the run\'s pending requests go, its plan reductions are reversed, the holds come back.';
 
 type Row = Record<string, unknown>;
 const PRIO = ['High', 'Normal', 'Low'];
@@ -90,6 +92,46 @@ export async function runStockFirst1012(ctx: JobCtx): Promise<JobReport> {
     for (const e of r.excess) excessRows.push({ Status: r.status, ...e });
   }
 
+  // ---------------------------------------------------------------- (c) job lines on hold only for a stock note
+  // Puja 10-12-2026: a reduced job line is never on hold. The galvanised parts job wrote its "covered from stock" note
+  // into production_job_lines.hold_reason – it moves to edit_logs + the order's execution plan log; a line whose hold
+  // was only that note is bookable again (a real hold reason stays). The job's requests get the stock-first marker so
+  // nothing reduces them again (its card / indent notes stay and are still read).
+  const { stripAbsHoldNote, COVER_DONE } = await import('@/lib/production/stockPlanReduce');
+  const { coverStates, planReducedLog } = await import('@/modules/production/server/stockPlanReduce');
+  const held = await q<{ id: number; hold_reason: string; mark_no: string; job_no: string; order_id: number; po_number: string }>(
+    `SELECT l.id, l.hold_reason, l.mark_no, j.job_no, j.order_id, o.po_number FROM production_job_lines l JOIN production_jobs j ON j.id = l.job_id JOIN orders o ON o.id = j.order_id
+      WHERE strpos(coalesce(l.hold_reason, ''), '[ABS_PARTS_REUSE_0912 #') > 0 ORDER BY l.id`,
+  );
+  const holdRows: Row[] = [];
+  const absReqs = new Set<number>();
+  for (const h of held) {
+    const s = stripAbsHoldNote(h.hold_reason);
+    s.reqs.forEach((x) => absReqs.add(x));
+    holdRows.push({ 'PO no.': h.po_number, Job: h.job_no, Mark: h.mark_no, Line: h.id, 'Old hold': h.hold_reason, 'New hold': s.hold ?? '– (none – bookable)', Note: s.hold ? 'real hold reason kept; stock note moved to the execution plan log' : 'hold was only the stock note – cleared; note moved to the execution plan log', Status: apply ? 'done' : 'on apply' });
+  }
+  const absAllocs = absReqs.size
+    ? await q<{ id: number; req: number; mark_no: string }>(`SELECT id, approval_request_id AS req, mark_no FROM stock_allocations WHERE status = 'APPROVED' AND approval_request_id = ANY($1::int[])`, [...absReqs])
+    : [];
+  const absState = await coverStates('stock_allocations', absAllocs.map((a) => Number(a.id)));
+  const absToMark = absAllocs.filter((a) => absState.get(Number(a.id))?.field !== COVER_DONE);
+  if (apply && (held.length || absToMark.length)) {
+    await prisma.$transaction(
+      async (tx) => {
+        for (const h of held) {
+          const s = stripAbsHoldNote(h.hold_reason);
+          const u = await tx.$executeRawUnsafe(`UPDATE production_job_lines SET hold_reason = $2 WHERE id = $1 AND hold_reason = $3`, h.id, s.hold, h.hold_reason);
+          if (!u) continue;
+          await tx.editLog.create({ data: { tableName: 'production_job_lines', recordId: h.id, fieldName: 'hold_reason', oldValue: h.hold_reason.slice(0, 4000), newValue: `${s.hold ?? 'NULL (bookable)'} – stock note moved to the execution plan log (${STOCK_FIRST_JOB}): ${s.notes.join(' | ')}`.slice(0, 4000), userId: actor.id, userName: actor.name } });
+          await planReducedLog(tx, h.order_id, s.reqs[0] ?? null, `${h.job_no} ${h.mark_no}: ${s.notes.join(' | ')} (note moved off the hold – the line stays bookable)`, actor);
+        }
+        for (const a of absToMark)
+          await tx.editLog.create({ data: { tableName: 'stock_allocations', recordId: Number(a.id), fieldName: COVER_DONE, oldValue: null, newValue: `reduced by the galvanised parts job ABS_PARTS_REUSE_0912 (request #${a.req}, ${a.mark_no}) – job-line hold note moved (${STOCK_FIRST_JOB})`, userId: actor.id, userName: actor.name } });
+      },
+      { timeout: 60_000 },
+    );
+  }
+
   // ---------------------------------------------------------------- apply (a): one request per order, Puja decides
   const applied: Row[] = [];
   if (apply) {
@@ -124,9 +166,10 @@ export async function runStockFirst1012(ctx: JobCtx): Promise<JobReport> {
     { Item: 'Approved, plan not reduced', Value: `${covers.length} allocation(s) / stock assign(s): ${apply ? `${count('REDUCED')} reduced, ${count('NOTHING')} nothing to reduce, ${count('WAIT')} waiting, ${count('FAILED')} failed` : `${count('PREVIEW')} previewed, ${count('NOTHING')} already done, ${count('WAIT')} waiting`}` },
     { Item: 'Issued indent excess', Value: `${excessRows.length} line(s) – not changed; for Puja / Purchase (amend with the supplier if still to buy)` },
     { Item: 'Not matched', Value: `${notMatched.length} row(s) (why per mark / order)` },
+    { Item: 'Job lines on hold for a stock note', Value: `${held.length} line(s) – the galvanised parts job's "from store" note ${apply ? 'moved' : 'moves'} off production_job_lines.hold_reason to the execution plan log (${holdRows.filter((r) => String(r.Note).startsWith('hold was only')).length} bookable again; a real hold reason stays); ${absToMark.length} allocation(s) of its requests ${apply ? 'marked' : 'to mark'} "plan reduced" (sheet Hold cleared)` },
     { Item: 'Daily job', Value: 'stock-first-plan reduces the plan of every new approval (since exec_settings STOCK_FIRST_FROM) the approval hook could not; it never raises a request' },
   ];
-  return { Summary: summary, 'Proposed from stock': proposed, 'Plan reduced': planRows, 'Issued indent excess': excessRows, 'Not matched': notMatched, ...(apply ? { Applied: applied } : {}) };
+  return { Summary: summary, 'Proposed from stock': proposed, 'Plan reduced': planRows, 'Issued indent excess': excessRows, 'Not matched': notMatched, 'Hold cleared': holdRows, ...(apply ? { Applied: applied } : {}) };
 }
 
 /** Undo of an apply run: plan reductions written by the run reversed from edit_logs; its pending requests / lines / log rows deleted. */
@@ -143,8 +186,19 @@ export async function undoStockFirst(runUser: string, user: { id: number; name: 
     if (!t.includes('nothing to undo')) n++;
     done.push(t);
   }
+  // Job-line holds the run cleared come back from its edit_logs (only where nobody changed the hold since).
+  const holds = await prisma.$queryRawUnsafe<{ record_id: number; old_value: string | null; new_value: string | null }[]>(
+    `SELECT record_id, old_value, new_value FROM "edit-logs" WHERE table_name = 'production_job_lines' AND field_name = 'hold_reason' AND user_name = $1 ORDER BY id DESC`,
+    runUser,
+  );
+  const { stripAbsHoldNote } = await import('@/lib/production/stockPlanReduce');
+  let hb = 0;
+  for (const h of holds) {
+    const now = stripAbsHoldNote(h.old_value).hold;
+    hb += await prisma.$executeRawUnsafe(`UPDATE production_job_lines SET hold_reason = $2 WHERE id = $1 AND hold_reason IS NOT DISTINCT FROM $3`, Number(h.record_id), h.old_value, now);
+  }
   const ar = await prisma.$executeRawUnsafe(`DELETE FROM approval_requests WHERE type = 'STOCK_ALLOCATION' AND status = 'PENDING' AND requested_by_name = $1`, runUser);
   const sa = await prisma.$executeRawUnsafe(`DELETE FROM stock_allocations WHERE created_by_name = $1 AND status IN ('PENDING', 'WITHDRAWN', 'REJECTED')`, runUser);
-  const el = await prisma.$executeRawUnsafe(`DELETE FROM exec_plan_log WHERE created_by_name = $1 AND status IN ('REQUESTED', 'INDENT_EXCESS')`, runUser);
-  return [`${n} plan reduction(s) reversed`, ...done.slice(0, 50), `${ar} pending request(s), ${sa} allocation line(s), ${el} plan log row(s) of the run deleted (approved / decided ones kept)`];
+  const el = await prisma.$executeRawUnsafe(`DELETE FROM exec_plan_log WHERE created_by_name = $1 AND status IN ('REQUESTED', 'INDENT_EXCESS', 'PLAN_REDUCED', 'PLAN_REDUCED_UNDONE', 'INDENT_EXCESS_UNDONE')`, runUser);
+  return [`${n} plan reduction(s) reversed`, `${hb} job-line hold note(s) put back`, ...done.slice(0, 50), `${ar} pending request(s), ${sa} allocation line(s), ${el} plan log row(s) of the run deleted (approved / decided ones kept)`];
 }

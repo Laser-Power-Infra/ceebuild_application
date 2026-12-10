@@ -96,8 +96,13 @@ interface ApprovedMark {
   before: Date;
   /** Approved allocation lines of the mark (stock first marker, Puja 10-12-2026). */
   allocIds?: number[];
-  /** Every allocation's plan already reduced on approval (src/modules/production/server/stockPlanReduce.ts) – jobs / cards / indent not touched again. */
+  /**
+   * Every allocation's plan already reduced – on approval (src/modules/production/server/stockPlanReduce.ts) or by an
+   * earlier run of this job (its marker; job lines no longer carry a hold note) – jobs / cards / indent not touched again.
+   */
   reducedAtApproval?: boolean;
+  /** Where it was reduced ("at the approval (stock first)" / "in an earlier run of this job"). */
+  reducedNote?: string;
 }
 
 export async function runAbsPartsReuse(ctx: JobCtx): Promise<JobReport> {
@@ -389,7 +394,7 @@ export async function runAbsPartsReuse(ctx: JobCtx): Promise<JobReport> {
     const { load } = await import('./jobStockToIndents');
     const { lineBalance } = await import('@/lib/rm/stockToIndents');
     const { indentLineAfterTake, planCardReduction, takenFromNote, COVER_DONE } = await import('@/lib/production/stockPlanReduce');
-    const { applyCardReduction, applyIndentTake, applyJobLineCut, loadCardOps } = await import('@/modules/production/server/stockPlanReduce');
+    const { applyCardReduction, applyIndentTake, applyJobLineCut, loadCardOps, planReducedLog } = await import('@/modules/production/server/stockPlanReduce');
     const actor = user ? { id: user.id, name: user.name } : { id: null, name: 'maintenance' };
     const ic = items.length ? await load() : null;
     const tag = (it: ApprovedMark) => (it.req ? `request #${it.req}` : 'after approval');
@@ -397,7 +402,7 @@ export async function runAbsPartsReuse(ctx: JobCtx): Promise<JobReport> {
       const lead = { 'PO no.': it.po, Mark: markWithEx(it.mark, it.ex), 'Pcs from stock': it.pcs };
       // Stock first (Puja 10-12-2026): the plan of these allocations was reduced when Puja approved – not again here.
       if (it.reducedAtApproval) {
-        const t = `plan already reduced at the approval (stock first – allocation #${(it.allocIds ?? []).join(', #')})`;
+        const t = `plan already reduced ${it.reducedNote ?? 'at the approval (stock first)'} – allocation #${(it.allocIds ?? []).join(', #')}`;
         jobRows.push({ ...lead, 'Job / card': 'cutting jobs', Note: t });
         cardRows.push({ ...lead, 'Job / card': 'cards', Note: t });
         indentRows.push({ ...lead, Indent: '–', Note: t });
@@ -422,11 +427,14 @@ export async function runAbsPartsReuse(ctx: JobCtx): Promise<JobReport> {
       if (jr.left > 0 && jMine.length) jobRows.push({ ...lead, 'Job / card': 'cutting jobs', Note: `${jr.left} pcs not taken off – no uncut pieces left on the jobs` });
       if (!jMine.length) jobRows.push({ ...lead, 'Job / card': 'cutting jobs', Note: `no cutting job line for ${it.mark} – nothing to change` });
       if (doApply && jr.changes.length && it.req) {
+        // Never on hold (Puja 10-12-2026): the note goes to edit_logs + the order's execution plan log, not hold_reason –
+        // the factory books the remaining pieces on the line.
         await prisma.$transaction(async (tx) => {
           for (const c of jr.changes) {
             const n = c.oldPlanned - c.newPlanned;
-            await applyJobLineCut(tx, c, actor, `${c.newPlanned} – ${n} pcs ${it.mark} from galvanised store parts (${ABS_JOB_TAG}, request #${it.req} approved)`, reduceNote(it.req!, n));
+            await applyJobLineCut(tx, c, actor, `${c.newPlanned} – ${n} pcs ${it.mark} from galvanised store parts (${ABS_JOB_TAG}, request #${it.req} approved)`);
           }
+          await planReducedLog(tx, it.orderId, it.req, `${reduceNote(it.req!, jr.changes.reduce((a, c) => a + c.oldPlanned - c.newPlanned, 0))} (${it.mark}): ${jr.changes.map((c) => `${c.ref} ${c.oldPlanned}→${c.newPlanned}`).join(', ')}`, actor);
         });
       }
 
@@ -641,7 +649,9 @@ export async function runAbsPartsReuse(ctx: JobCtx): Promise<JobReport> {
   const { coverStates } = await import('@/modules/production/server/stockPlanReduce');
   const { COVER_DONE: DONE } = await import('@/lib/production/stockPlanReduce');
   const marks = await coverStates('stock_allocations', allocs.filter((a) => a.status === 'APPROVED').map((a) => Number(a.id)));
-  const atApproval = (id: number) => marks.get(id)?.field === DONE && !String(marks.get(id)?.text ?? '').startsWith('reduced by the galvanised parts job');
+  // Any marker counts (since 10-12-2026 this job writes no hold note on job lines, so its own notes no longer tell).
+  const reduced = (id: number) => marks.get(id)?.field === DONE;
+  const byJob = (id: number) => String(marks.get(id)?.text ?? '').startsWith('reduced by the galvanised parts job');
   for (const p of prior.filter((x) => x.status === 'APPROVED' && x.order_id)) {
     const as = allocs.filter((a) => a.approval_request_id === p.id && a.status === 'APPROVED');
     const byMark = new Map<string, typeof as>();
@@ -651,7 +661,7 @@ export async function runAbsPartsReuse(ctx: JobCtx): Promise<JobReport> {
       const mark = list[0].mark_no;
       const g = ABS_GROUPS.find((x) => markKey(x.newMark) === markKey(mark) && x.poKeys.includes(poNoKey(po)));
       const allocIds = list.map((a) => Number(a.id));
-      items.push({ orderId: p.order_id!, po, mark, pcs: list.reduce((s, a) => s + a.pcs, 0), ex: exMarkText(list.map((a) => ({ oldMark: oldMarkOf.get(a.source_id) ?? '', pcs: a.pcs }))), jobs: g?.jobs ?? [], req: p.id, before: p.decided_at ?? new Date(), allocIds, reducedAtApproval: allocIds.every(atApproval) });
+      items.push({ orderId: p.order_id!, po, mark, pcs: list.reduce((s, a) => s + a.pcs, 0), ex: exMarkText(list.map((a) => ({ oldMark: oldMarkOf.get(a.source_id) ?? '', pcs: a.pcs }))), jobs: g?.jobs ?? [], req: p.id, before: p.decided_at ?? new Date(), allocIds, reducedAtApproval: allocIds.every(reduced), reducedNote: allocIds.every(byJob) ? 'in an earlier run of this job' : 'at the approval (stock first)' });
     }
   }
   await afterApproval(items, apply);
