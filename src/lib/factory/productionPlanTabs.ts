@@ -6,6 +6,8 @@ export const PRODUCTION_PLAN_TABS = [
   { key: 'next5', label: 'Next 5 days' },
   { key: 'bom', label: 'BOM & drawings' },
   { key: 'rm', label: 'RM receipt & cutting plan' },
+  // Backlog 3.7 (Puja 08-12-2026): the daily 6 am cutting-plan review and the drawing tolerance per mark.
+  { key: 'review', label: '6 am cutting review' },
 ] as const;
 
 export type ProductionPlanTab = (typeof PRODUCTION_PLAN_TABS)[number]['key'];

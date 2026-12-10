@@ -56,6 +56,10 @@ export const JOB_RUNNERS: Record<string, () => Promise<unknown>> = {
   // Stock first (Puja 10-12-2026): safety net – stock allocations / stock assigns approved since exec_settings
   // STOCK_FIRST_FROM whose uncut plan was not reduced on approval (failed / missed) get it now. Never raises a request.
   'stock-first-plan': async () => (await import('@/modules/production/server/stockPlanReduce')).runStockFirstPlan(),
+  // Backlog 3.7 (Puja 08-12-2026): daily 6 am cutting-plan review – remnant fill, free offcuts, drawing-tolerance fill
+  // (approved drawing only); every proposal is an approval request for Puja; WhatsApp summary only with the job's
+  // auto-send ON (default OFF = "would send" logged); Sundays / CUTTING_REVIEW_HOLIDAYS skipped.
+  'cutting-review-6am': async () => (await import('@/modules/production/server/cuttingReview')).runCuttingReviewJob(),
   // Puja 07-12-2026: approved sheets inside the PO documents -> BOM drawing nos. (file name rule, then one cached AI
   // title-block reading per file, capped by exec_settings APPROVED_DWG_AI_MAX; AI links in Puja's AI review).
   'approved-drawing-link': async () => (await import('@/modules/drawingmap/server/titleLink')).runApprovedDrawingLink(),

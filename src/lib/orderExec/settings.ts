@@ -31,6 +31,13 @@ export const EXEC_DEFAULTS: SettingsMap = {
   // reminders every day at the send time (IST) until the drawings are received / confirmed.
   DRAWING_FOLLOWUP_AUTO_SEND: 'false',
   DRAWING_FOLLOWUP_SEND_TIME: '10:00',
+  // 6 am cutting review (backlog 3.7, Puja 08-12-2026): max pieces per bar (0 = no limit), machine setting step the
+  // drawing tolerance is rounded down to, company holidays (YYYY-MM-DD list, skipped like Sundays) and the WhatsApp
+  // sending number that is never a recipient ("never message yourself").
+  CUTTING_REVIEW_MAX_PCS_PER_BAR: '0',
+  CUTTING_REVIEW_STEP_MM: '1',
+  CUTTING_REVIEW_HOLIDAYS: '',
+  CUTTING_REVIEW_WA_FROM: '9674755238',
   // Rolling, delivery & unloading plan (Puja 08-12-2026): default transit when the supplier has none, dispatch after rolling, red after.
   ROLL_TRANSIT_DAYS: '2',
   ROLL_DISPATCH_DAYS: '1',

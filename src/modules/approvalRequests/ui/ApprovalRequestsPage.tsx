@@ -114,7 +114,10 @@ export function ApprovalRequestsPage({ role }: { role: string }) {
                   <tr key={r.id} className="border-t border-slate-100 align-top">
                     <td className="px-2 py-1">{isAdmin && r.status === 'PENDING' && <input type="checkbox" aria-label={`Select request ${r.id}`} checked={picked.has(r.id)} onChange={(e) => { const n = new Set(picked); if (e.target.checked) n.add(r.id); else n.delete(r.id); setPicked(n); }} />}</td>
                     <td className="px-2 py-1">{r.id}</td>
-                    <td className="px-2 py-1">{r.typeLabel}</td>
+                    <td className="px-2 py-1">
+                      {r.typeLabel}
+                      {r.type === 'CUTTING_REVIEW' && <div><Link className="text-blue-700 hover:underline" href="/factory/production-plan?tab=review">Review report (before / after per bar)</Link></div>}
+                    </td>
                     <td className="px-2 py-1">{r.orderId ? <Link className="text-blue-700 hover:underline" href={`/orders/${r.orderId}`}>{r.order}</Link> : '–'}</td>
                     <td className="max-w-xs px-2 py-1">{r.summary}</td>
                     <td className="max-w-xs px-2 py-1">{r.reason}</td>

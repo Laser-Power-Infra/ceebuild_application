@@ -156,7 +156,7 @@ export async function listActions(
       const rows = await prisma.$queryRaw<{ id: number; type: string; order_id: number | null; summary: string | null; requested_by_name: string | null; requested_at: Date; po: string | null; client: string | null }[]>(sql`
         SELECT a.id, a.type, a.order_id, a.summary, a.requested_by_name, a.requested_at, o.po_number AS po, ${CLIENT_LABEL_SQL} AS client
         FROM approval_requests a LEFT JOIN orders o ON o.id = a.order_id
-        WHERE a.status = 'PENDING'`);
+        WHERE a.status = 'PENDING' AND a.type <> 'CUTTING_REVIEW'`);
       return rows.map<Base>((r) => ({
         key: `apprreq:${r.id}`,
         orderId: r.order_id,
@@ -169,6 +169,27 @@ export async function listActions(
         button: 'Decide',
         source: 'Approval request',
       }));
+    }),
+    // Backlog 3.7 (Puja 08-12-2026): the 6 am cutting review – one row with its summary while proposals wait for Puja
+    // (the proposals themselves are approval requests, listed on the review tab / Requests to Admin).
+    safe('Cutting review', warnings, async () => {
+      const { cuttingReviewAction } = await import('@/modules/production/server/cuttingReview');
+      const r = await cuttingReviewAction(today);
+      if (!r) return [];
+      return [
+        {
+          key: `cutreview:${r.reviewDate ?? today}`,
+          orderId: null,
+          order: '–',
+          client: null,
+          action: `Decide 6 am cutting review – ${r.pending} proposal(s)`,
+          detail: `${r.text} · owner Puja`,
+          due: r.reviewDate ?? today,
+          href: '/factory/production-plan?tab=review',
+          button: 'Decide',
+          source: 'Cutting review',
+        },
+      ];
     }),
     // "Cut – not assigned" stock older than CUT_UNASSIGNED_FLAG_DAYS (satya_settings, default 30): Puja decides reuse or scrap
     // (stock mail 01-12-2026 19:45). Rows with a pending scrap request are already an approval request above.

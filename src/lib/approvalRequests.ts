@@ -1,7 +1,7 @@
 // Production approval requests (Puja 28-11-2026, Satya's Production role): the approvals that stay with
 // Admin; Production can only request them. Pure: types, labels and payload validation.
 
-export const REQUEST_TYPES = ['LOT_DECISION', 'NOT_TO_BE_CUT', 'REPLAN', 'SECTION_SUBSTITUTION', 'ORDER_CANCEL', 'QTY_CUT', 'PLAN_SETTINGS', 'MACHINE_CAPACITY', 'INSTRUMENT_ADD', 'INSTRUMENT_CALIBRATION', 'INSTRUMENT_SPEC', 'STOCK_REASSIGN', 'STOCK_ALLOCATION', 'STOCK_SCRAP', 'STOCK_ASSIGN', 'ORDER_CLOSE', 'ENTRY_MAPPING', 'INDENT_CHECK', 'PLAN_EXTRA_ORDERS', 'ENTRY_DELETE', 'FIRST_OFF_BLANK'] as const;
+export const REQUEST_TYPES = ['LOT_DECISION', 'NOT_TO_BE_CUT', 'REPLAN', 'SECTION_SUBSTITUTION', 'ORDER_CANCEL', 'QTY_CUT', 'PLAN_SETTINGS', 'MACHINE_CAPACITY', 'INSTRUMENT_ADD', 'INSTRUMENT_CALIBRATION', 'INSTRUMENT_SPEC', 'STOCK_REASSIGN', 'STOCK_ALLOCATION', 'STOCK_SCRAP', 'STOCK_ASSIGN', 'ORDER_CLOSE', 'ENTRY_MAPPING', 'INDENT_CHECK', 'PLAN_EXTRA_ORDERS', 'ENTRY_DELETE', 'FIRST_OFF_BLANK', 'CUTTING_REVIEW'] as const;
 export type RequestType = (typeof REQUEST_TYPES)[number];
 
 export const REQUEST_LABELS: Record<RequestType, string> = {
@@ -36,6 +36,8 @@ export const REQUEST_LABELS: Record<RequestType, string> = {
   ENTRY_DELETE: 'Delete a stores / production entry',
   // Lanarsy 08-12-2026: bent / large-radius clamps – Satya's sample blank length is the cut length only after HO approves.
   FIRST_OFF_BLANK: 'First-off sample: blank length for the batch',
+  // Backlog 3.7 (Puja 08-12-2026): the 6 am cutting review proposes, Puja decides – remnant fill / drawing-tolerance fill per card.
+  CUTTING_REVIEW: '6 am cutting review: remnant / drawing-tolerance fill',
 };
 
 export const REQUEST_STATUS = ['PENDING', 'APPROVED', 'REJECTED', 'WITHDRAWN', 'FAILED'] as const;
@@ -48,7 +50,7 @@ const txt = (v: unknown) => String(v ?? '').trim();
 
 /** Problem with a request's payload, or null. Every type that changes an order needs orderId. */
 export function payloadProblem(type: RequestType, p: P, orderId: number | null): string | null {
-  const needOrder = type !== 'PLAN_SETTINGS' && type !== 'MACHINE_CAPACITY' && type !== 'INSTRUMENT_ADD' && type !== 'INSTRUMENT_CALIBRATION' && type !== 'INSTRUMENT_SPEC' && type !== 'STOCK_SCRAP' && type !== 'ENTRY_MAPPING' && type !== 'PLAN_EXTRA_ORDERS' && type !== 'ENTRY_DELETE';
+  const needOrder = type !== 'PLAN_SETTINGS' && type !== 'MACHINE_CAPACITY' && type !== 'INSTRUMENT_ADD' && type !== 'INSTRUMENT_CALIBRATION' && type !== 'INSTRUMENT_SPEC' && type !== 'STOCK_SCRAP' && type !== 'ENTRY_MAPPING' && type !== 'PLAN_EXTRA_ORDERS' && type !== 'ENTRY_DELETE' && type !== 'CUTTING_REVIEW';
   if (needOrder && !orderId) return 'The order is missing.';
   switch (type) {
     case 'LOT_DECISION':
@@ -121,6 +123,12 @@ export function payloadProblem(type: RequestType, p: P, orderId: number | null):
     case 'ENTRY_DELETE':
       if (!['STORE_STOCK', 'RM_LOT', 'PROD_ENTRY'].includes(txt(p.kind)) || !posInt(p.refId)) return 'The entry to delete is missing.';
       return null;
+    case 'CUTTING_REVIEW':
+      if (!['REMNANT_FILL', 'TOLERANCE_FILL'].includes(txt(p.kind))) return 'Remnant fill or drawing-tolerance fill?';
+      if (!posInt(p.cardId)) return 'The production card is missing.';
+      if (p.kind === 'REMNANT_FILL' && (!Array.isArray(p.changes) || !p.changes.length)) return 'No piece to add.';
+      if (p.kind === 'TOLERANCE_FILL' && (!Array.isArray(p.tolerance) || !p.tolerance.length)) return 'No mark to lengthen.';
+      return null;
   }
 }
 
@@ -176,5 +184,15 @@ export function requestSummary(type: RequestType, p: P): string {
       return `${txt(p.markNo)}: first-off sample blank ${txt(p.blankMm)} mm (BOM ${txt(p.bomLengthMm) || '–'} mm) by ${txt(p.sampleBy) || 'factory'} – approve = cut length for the batch`.slice(0, 300);
     case 'ENTRY_DELETE':
       return `Delete #${txt(p.refId)} – ${txt(p.details)} · ${txt(p.uses) || 'not used anywhere (checked at request)'}`.slice(0, 300);
+    case 'CUTTING_REVIEW': {
+      const head = `${txt(p.cardNo)} (${txt(p.planNo)}) ${txt(p.section)} × ${txt(p.barLengthMm)}`;
+      if (p.kind === 'TOLERANCE_FILL') {
+        const rows = Array.isArray(p.tolerance) ? (p.tolerance as P[]) : [];
+        return `${head}: drawing tolerance fill – ${rows.map((r) => `${txt(r.poNumber)} ${txt(r.markNo)} ${txt(r.nominalMm)}→${txt(r.cutMm)}`).join(', ')} – ${txt(p.kg)} kg billable`.slice(0, 300);
+      }
+      const pcs = Array.isArray(p.pieces) ? (p.pieces as P[]) : [];
+      const pos = [...new Set(pcs.map((x) => txt(x.poNumber)))];
+      return `${head}: +${pcs.reduce((a, x) => a + (Number(x.pcs) || 0), 0)} pcs on ${txt(p.bars)} bar(s) from remnants – ${pcs.slice(0, 3).map((x) => `${txt(x.markNo)} ${txt(x.lengthMm)} ×${txt(x.pcs)}`).join(', ')}${pcs.length > 3 ? ' …' : ''} (${pos.slice(0, 2).join(', ')}${pos.length > 2 ? ' …' : ''}) – ${txt(p.kg)} kg saved`.slice(0, 300);
+    }
   }
 }
