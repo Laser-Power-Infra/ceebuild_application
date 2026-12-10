@@ -52,8 +52,10 @@ import { entryPeopleLists } from '@/modules/production/server/entryPeople';
 import { entriesByLine } from '@/modules/production/server/lineEntries';
 import { KantaRecordCell, KantaSlipsFormField } from '@/modules/factory/ui/KantaSlips';
 import { ApprovedDrawingCell } from '@/modules/drawingmap/ui/ApprovedDrawingCell';
-import { cardCutRows, cardMatchesCut, cutFilterOn, cutFilterOptions, cutFilterQs, cutMatch, readCutFilter, resolveCutFilter } from '@/lib/factory/cutFilter';
+import { NO_CUT_FILTER, cardCutRows, cardMatchesCut, cutFilterOn, cutFilterOptions, cutFilterQs, cutMatch, readCutFilter, resolveCutFilter, shownOf } from '@/lib/factory/cutFilter';
 import { CutFilterBar } from '@/modules/factory/ui/CutFilterBar';
+import { comingLines, type ComingRow } from '@/modules/production/server/stageComing';
+import { comingPcs, nothingYetNote, pickStageView } from '@/lib/factory/stageComing';
 
 export const metadata = { title: 'Factory entry · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -73,7 +75,7 @@ type Tab = 'enter' | 'check' | 'tc' | 'history';
  * PO / indent lines in the background and shows the result back (length check, balance, TC pending).
  * Layout rule: one table per tab, never stacked.
  */
-export default async function Page({ searchParams }: { searchParams: Promise<{ sb?: string; home?: string; stage?: string; who?: string; from?: string; to?: string; tab?: string; vendor?: string; section?: string; msg?: string; op?: string; ln?: string; osort?: string; odir?: string; fsec?: string; flen?: string }> }) {
+export default async function Page({ searchParams }: { searchParams: Promise<{ sb?: string; home?: string; stage?: string; who?: string; from?: string; to?: string; tab?: string; vendor?: string; section?: string; msg?: string; op?: string; ln?: string; osort?: string; odir?: string; fsec?: string; flen?: string; view?: string }> }) {
   const sp = await searchParams;
   const user = await getSessionUser().catch(() => null);
   const { lang, role: hubRole } = await hubContext(user);
@@ -96,8 +98,21 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   const stage = pickStage(sp.stage);
   // Backlog 3.4: lines finished on the last 7 days come too (Completed section of the stage).
   const stageLines = home === 'production' ? await entryLines({ operations: stage.ops, completedDays: 7 }).catch(() => []) : [];
+  // Rule 221 (Puja 10-12-2026: "when no job is available … add one more tab: pending / coming to the stage"): every later
+  // stage has a read-only "Coming to <stage>" tab – open card lines whose route has the stage while pieces are still at
+  // an earlier stage (batched read). It opens by default when no line item has pieces ready here.
+  const hasComing = home === 'production' && stage.ops.length > 0 && stage.key !== 'cut';
+  const coming = hasComing ? await comingLines(stage.ops).catch((e) => (console.error('[stage entry] coming', e), [] as ComingRow[])) : [];
+  const readyLines = stageLines.filter((l) => l.balance > 0 && l.ready > 0).length;
+  const view = hasComing ? pickStageView(sp.view, { stageKey: stage.key, readyLines }) : 'lines';
+  const comingTotal = comingPcs(coming);
+  const comingCut = coming.map((r) => ({ section: r.sectionLabel, lengthMm: r.cutLengthMm }));
+  const comF = view === 'coming' ? resolveCutFilter(readCutFilter(sp), comingCut) : NO_CUT_FILTER;
+  const comOpts = cutFilterOptions(comingCut, comF);
+  const comShown = cutFilterOn(comF) ? coming.filter((r) => cutMatch(comF, r.sectionLabel, r.cutLengthMm)) : coming;
+  const stageHome = `/receive?home=production&stage=${stage.key}`;
   // Rule 221: a later stage with no card line at all (none has it in its route) says why, with the route editor link.
-  const emptyHelp = home === 'production' && stageLines.length === 0 ? emptyStageHelp(stage) : null;
+  const emptyHelp = home === 'production' && stageLines.length === 0 && coming.length === 0 ? emptyStageHelp(stage) : null;
   const todayIst = istDay(new Date());
   // Ready for galvanising (4.1) list and the stage's QA check lines (test grid on + Entry).
   const galvView = home === 'production' && stage.view === 'galvReady' ? await galvReadyView().catch(() => null) : null;
@@ -406,7 +421,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
       {home === 'production' && (
         <>
           <StagePicker active={stage.key} lang={lang} />
-          {stage.ops.length > 0 && canEntry && (
+          {stage.ops.length > 0 && canEntry && view === 'lines' && (
             <div style={{ marginBottom: 10 }}>
               <AddEntryDialog title={`${tr(lang, stage.en, stage.hi)} – ${tr(lang, 'add entry', 'एंट्री जोड़ें')}`} label={`+ ${tr(lang, 'Add entry', 'एंट्री जोड़ें')} – ${tr(lang, stage.en, stage.hi)}`}>
                 {stageLines.some((l) => l.ready > 0) ? (
@@ -474,26 +489,107 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
               t={{ section: tr(lang, 'Section', 'सेक्शन'), length: tr(lang, 'Cut length (mm)', 'कट लंबाई (mm)'), all: tr(lang, 'All', 'सभी'), show: tr(lang, 'Show', 'दिखाएँ'), clear: tr(lang, 'Clear', 'हटाएँ') }}
             />
           )}
-          {stage.ops.length > 0 && (
+          {/* Rule 221 (Puja 10-12-2026 "Welding stage data – why not showing?"): no card line has this stage in its route. */}
+          {emptyHelp && (
+            <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm" style={{ marginBottom: 10 }}>
+              <b>{tr(lang, 'Why nothing shows here', 'यहाँ कुछ क्यों नहीं')}:</b> {emptyHelp.text}
+              <div className="small" style={{ marginTop: 4 }}>
+                {emptyHelp.links
+                  .filter((l) => l.href !== MAINTENANCE_HREF || isAdmin)
+                  .map((l) => (
+                    <Link key={l.href} className="lnk" style={{ marginRight: 12 }} href={l.href}>
+                      {l.label}
+                    </Link>
+                  ))}
+                {!isAdmin && emptyHelp.links.some((l) => l.href === MAINTENANCE_HREF) ? <span className="muted">{tr(lang, '(WELD_ROUTE_1012 is run by the Admin)', '(WELD_ROUTE_1012 एडमिन चलाते हैं)')}</span> : null}
+              </div>
+            </div>
+          )}
+          {/* Rule 221 (Puja 10-12-2026): two tabs on every stage after cutting – line items (entry) and "Coming to <stage>" (read-only). */}
+          {hasComing && (
+            <nav className="flex flex-wrap gap-2" style={{ marginBottom: 10 }} aria-label={tr(lang, 'Stage view', 'स्टेज व्यू')}>
+              {(
+                [
+                  ['lines', `${tr(lang, 'Line items at', 'लाइन –')} ${tr(lang, stage.en, stage.hi)} · ${stageLines.filter((l) => l.balance > 0).length}`],
+                  ['coming', `${tr(lang, 'Coming to', 'आने वाले –')} ${tr(lang, stage.en, stage.hi)} · ${comingTotal} ${tr(lang, 'pcs', 'पीस')}`],
+                ] as const
+              ).map(([v, label]) => (
+                <Link
+                  key={v}
+                  href={`${stageHome}&view=${v}`}
+                  aria-current={view === v ? 'page' : undefined}
+                  className={`rounded-lg border px-3 py-1.5 text-sm font-semibold ${view === v ? 'border-slate-800 bg-slate-800 text-white' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}
+                >
+                  {label}
+                </Link>
+              ))}
+            </nav>
+          )}
+          {hasComing && view === 'coming' && (
+            <Card title={`${tr(lang, 'Coming to', 'आने वाले –')} ${tr(lang, stage.en, stage.hi)} · ${shownOf(comShown.length, coming.length, tr(lang, 'line items', 'लाइन'))} · ${comingPcs(comShown)} ${tr(lang, 'pcs', 'पीस')}`} icon="plan">
+              {readyLines === 0 && comingTotal > 0 && (
+                <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm" style={{ margin: '0 0 8px' }}>
+                  <b>{tr(lang, nothingYetNote(stage.en, comingTotal), `${stage.hi} पर अभी कुछ नहीं – ${comingTotal} पीस आ रहे हैं (नीचे देखें)`)}</b>
+                </p>
+              )}
+              {coming.length > 0 && (
+                <CutFilterBar
+                  stage={stage.key}
+                  hidden={{ home: 'production', stage: stage.key, view: 'coming' }}
+                  sections={comOpts.sections}
+                  lengths={comOpts.lengths}
+                  sec={comF.sec}
+                  len={comF.len}
+                  count={shownOf(comShown.length, coming.length, tr(lang, 'lines', 'लाइन'))}
+                  clearHref={`${stageHome}&view=coming`}
+                  fieldClass={field}
+                  btnClass={btn}
+                  t={{ section: tr(lang, 'Section', 'सेक्शन'), length: tr(lang, 'Cut length (mm)', 'कट लंबाई (mm)'), all: tr(lang, 'All', 'सभी'), show: tr(lang, 'Show', 'दिखाएँ'), clear: tr(lang, 'Clear', 'हटाएँ') }}
+                />
+              )}
+              <Tbl
+                head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Part / mark', 'पार्ट / मार्क'), tr(lang, 'Section × length', 'सेक्शन × लंबाई'), tr(lang, 'Pcs for this stage', 'इस स्टेज के पीस'), tr(lang, 'Passed so far', 'अब तक'), tr(lang, 'Now at', 'अभी कहाँ'), tr(lang, 'Coming', 'आने वाले'), tr(lang, 'Card', 'कार्ड')]}
+                rows={comShown.map((r) => [
+                  <span key="o">{r.poNumber} <BomChip orderId={r.orderId} /></span>,
+                  <span key="m">
+                    <PriorityBadge p={r.markPriority} /> {r.partCode ? <b>{r.partCode}</b> : null} {r.partNo ?? ''} {r.markNo}
+                  </span>,
+                  `${r.sectionLabel} × ${r.cutLengthMm}`,
+                  <span key="t">
+                    {r.total}
+                    {r.madeHere > 0 ? <div className="small muted">{tr(lang, `${r.madeHere} done here`, `${r.madeHere} यहाँ हुए`)}</div> : null}
+                    {r.ready > 0 ? <div className="small muted">{tr(lang, `${r.ready} ready now (Line items tab)`, `${r.ready} अभी तैयार`)}</div> : null}
+                  </span>,
+                  r.passedText,
+                  r.nowText || '–',
+                  <b key="c">{r.coming}</b>,
+                  <span key="k">
+                    {r.cardNo}
+                    <div className="small muted">
+                      {r.planNo}
+                      {r.planStatus === 'DRAFT' ? ` · ${tr(lang, 'draft plan', 'ड्राफ्ट प्लान')}` : ''}
+                    </div>
+                  </span>,
+                ])}
+                empty={
+                  cutFilterOn(comF) && coming.length
+                    ? tr(lang, 'No line for this section / cut length – Clear the filter.', 'इस सेक्शन / लंबाई की कोई लाइन नहीं।')
+                    : tr(lang, `Nothing is coming to ${stage.en.toLowerCase()}: no open card line with this stage in its route has pieces at an earlier stage.`, 'इस स्टेज पर कुछ नहीं आ रहा।')
+                }
+              />
+              <p className="small muted" style={{ margin: '8px 0 0' }}>
+                {tr(
+                  lang,
+                  'Read-only. Open card lines (draft / released plans) whose route has this stage while pieces are still at an earlier stage: "Passed so far" = pieces done at each earlier stage of the line\'s route, "Now at" = where the rest are waiting. They move to the Line items tab as soon as the previous stage is entered. Marks not on a production card yet are not listed (not cut yet – see Production plan).',
+                  'सिर्फ़ देखने के लिए। जिन लाइनों के रूट में यह स्टेज है पर पीस अभी पिछली स्टेज पर हैं।',
+                )}
+              </p>
+            </Card>
+          )}
+          {stage.ops.length > 0 && view === 'lines' && (
             <Card title={stage.key !== 'cut' ? `${tr(lang, 'Line items at this stage (order · mark)', 'इस स्टेज की लाइन (ऑर्डर · मार्क)')} · ${stageLines.filter((l) => l.balance > 0).length}` : `${tr(lang, 'Bar cards for this stage', 'इस स्टेज के बार कार्ड')} · ${shownCards.filter((c) => !c.completed).length}${shownCards.some((c) => !c.machineId && !c.completed) ? ` · ${shownCards.filter((c) => !c.machineId && !c.completed).length} ${tr(lang, 'without a machine', 'बिना मशीन')}` : ''}`} icon="card">
               {/* Puja 09-12-2026: inline "+ Entry" under every card row (one save for all marks of the card). */}
               {/* Puja 09-12-2026: cutting stays bar-wise; after cutting every stage works on order · mark line items. */}
-              {/* Rule 221 (Puja 10-12-2026 "Welding stage data – why not showing?"): no card line has this stage in its route. */}
-              {emptyHelp && (
-                <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm" style={{ marginBottom: 8 }}>
-                  <b>{tr(lang, 'Why nothing shows here', 'यहाँ कुछ क्यों नहीं')}:</b> {emptyHelp.text}
-                  <div className="small" style={{ marginTop: 4 }}>
-                    {emptyHelp.links
-                      .filter((l) => l.href !== MAINTENANCE_HREF || isAdmin)
-                      .map((l) => (
-                        <Link key={l.href} className="lnk" style={{ marginRight: 12 }} href={l.href}>
-                          {l.label}
-                        </Link>
-                      ))}
-                    {!isAdmin && emptyHelp.links.some((l) => l.href === MAINTENANCE_HREF) ? <span className="muted">{tr(lang, '(WELD_ROUTE_1012 is run by the Admin)', '(WELD_ROUTE_1012 एडमिन चलाते हैं)')}</span> : null}
-                  </div>
-                </div>
-              )}
               {stage.key === 'cut' ? (
                 <CardEntryTable cards={shownCards} filterQs={cutQs} filtered={cutOn && sCards.cards.length > 0} machines={sCards.machines} stageKey={stage.key} stageLabel={tr(lang, stage.en, stage.hi)} canEntry={canEntry} canEdit={!!edit} contractors={entryPeople.contractors} employees={entryPeople.employees} entries={lineEntries} undo={undoCtx} msg={sp.msg ?? null} openOp={Number(sp.op) || null} />
               ) : (
@@ -510,7 +606,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
               {galvView ? <GalvReadyTable rows={galvView.rows} atGalvaniser={galvView.atGalvaniser} isAdmin={isAdmin} today={todayIst} back={`/receive?home=production&stage=${stage.key}`} /> : <p className="small" style={{ color: 'var(--bad)' }}>{tr(lang, 'The list could not be read – reload the page.', 'सूची नहीं पढ़ी जा सकी।')}</p>}
             </Card>
           )}
-          {waitingCut.length > 0 && (
+          {waitingCut.length > 0 && view === 'lines' && (
             <Card title={`${tr(lang, 'Cut pieces in stock waiting for this stage (not on a card)', 'स्टॉक में कटे पीस – इस स्टेज के लिए')} · ${waitingCut.reduce((t, r) => t + r.waiting, 0)} pcs`} icon="stock">
               <Tbl
                 head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Mark', 'मार्क'), tr(lang, 'Section × length', 'सेक्शन × लंबाई'), tr(lang, 'Cut', 'कटे'), tr(lang, 'Done here', 'यहाँ हुए'), tr(lang, 'Waiting', 'बाकी'), tr(lang, 'Enter pcs + sample check', 'पीस + सैंपल')]}
@@ -540,7 +636,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
               <p className="small muted" style={{ margin: '6px 0 0' }}>{tr(lang, 'Pieces cut outside a production card (old stock / catch-up) and assigned to the order. Each entry is booked to the order + mark (its BOM line) and shows in the log; never more than the pieces cut and waiting.', 'कार्ड के बाहर कटे पीस; ऑर्डर + मार्क पर बुक।')}</p>
             </Card>
           )}
-          {stage.ops.length > 0 && (
+          {stage.ops.length > 0 && view === 'lines' && (
           <Card title={`${tr(lang, stage.en, stage.hi)} · ${tr(lang, 'pcs done today', 'आज के पीस')}`} icon="plan">
             {cutOn && (
               <p className="small" style={{ margin: '0 0 6px' }}>
