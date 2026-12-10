@@ -259,8 +259,8 @@ export async function saveAutoEntryIn(tx: Tx, i: Record<string, unknown>, user: 
         if (blocked.length) {
           const why = String(i.firstPieceOverride ?? '').trim() || overrideReason;
           const msg = `FIRST PIECE INSPECTION TO BE ARRANGED for ${blocked.slice(0, 5).join(', ')}${blocked.length > 5 ? ` +${blocked.length - 5}` : ''}: book 1 piece, pass the stage inspection (order → QA records), then the rest.`;
-          if (!isAdminRole(user.role) || !why) throw new UserError(`${msg}${isAdminRole(user.role) ? ' Give an override reason to record it anyway.' : ''}`);
-          firstPieceNote = `${msg} Override: ${why}`.slice(0, 1000);
+          // Puja 10-12-2026: never a block – the entry saves, the first-piece inspection stays "to be arranged" (logged).
+          firstPieceNote = `${msg} Not blocking (Puja 10-12-2026)${why ? ` – reason: ${why}` : ''}`.slice(0, 1000);
         }
       }
       const entryDate = new Date(`${p.date}T00:00:00Z`);

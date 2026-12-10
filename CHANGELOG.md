@@ -2,6 +2,10 @@
 
 Short change notes per task: what changed, which screens, how to test. Newest first.
 
+### First piece inspection never blocks an entry (10-12-2026, Puja)
+- Stage entry (cutting card / later stages), Production entry and auto entry: the "FIRST PIECE INSPECTION TO BE ARRANGED" check no longer stops the save for any role. The entry saves; the note is logged on the entry (edit_logs) as "to be arranged – not blocking". The first-piece rule itself (src/lib/qa/limits.ts firstPieceGate) is unchanged.
+- Code: src/modules/production/server/dailyPlan.ts, entries.ts, autoEntry.ts; CLAUDE.md QA phase 2 line.
+
 ### Stage entry › Cutting: column "Remaining balance" (10-12-2026, Puja)
 - Factory › Stage entry › Cutting, table "pcs done today": the column "Ready now" is renamed "Remaining balance" and shows planned − done of the card line. Later stages keep "Ready now" (pieces ready from the previous stage).
 - Code: src/app/(ops)/receive/page.tsx.

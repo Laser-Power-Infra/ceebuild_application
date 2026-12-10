@@ -195,8 +195,8 @@ export async function addEntry(orderId: number, i: Record<string, unknown>, user
       const stageLabel = STAGES.find((x) => x.key === fp.stage)?.label ?? fp.stage;
       const msg = `FIRST PIECE INSPECTION TO BE ARRANGED: mark ${markNo} on ${machine.code} – the first piece must pass the ${stageLabel} inspection (QA records, F-02 / F-03 / F-04 with this mark${fp.alreadyDone ? '' : '; enter 1 piece first'}) before the rest of the batch is entered.`;
       const why = String(i.firstPieceOverride ?? '').trim();
-      if (!isAdminRole(user.role) || !why) throw new UserError(`${msg}${isAdminRole(user.role) ? ' Give an override reason to record it anyway.' : ''}`);
-      firstPieceOverride = `${msg} Override: ${why}`.slice(0, 1000);
+      // Puja 10-12-2026: never a block – the entry saves, the first-piece inspection stays "to be arranged" (logged).
+      firstPieceOverride = `${msg} Not blocking (Puja 10-12-2026)${why ? ` – reason: ${why}` : ''}`.slice(0, 1000);
     }
     const row = await tx.productionEntry.create({
       data: {
