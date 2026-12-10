@@ -8,7 +8,11 @@ import { PartMark } from '@/modules/assembly/ui/PartMark';
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Job card · Ceebuild' };
 
-/** Printable factory job card (Puja 28-11-2026): one page, hand-fill columns, card no as barcode. */
+/**
+ * Printable factory job card (Puja 28-11-2026): one page, hand-fill columns, card no as barcode. Bar by bar with the
+ * PO + mark and the next step (hole count / dia) against every cut; a combined card prints every job's own pattern
+ * and bars (Puja 10-12-2026).
+ */
 export default async function Page({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const n = Number(id);
@@ -60,27 +64,71 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           <div className="text-[10px] font-normal">Production may go on. Keep the pieces identified: they are not offered for inspection until the NABL report (QAP 1.2) is uploaded.</div>
         </div>
       )}
+      {/* Every job portion with its own pattern and bars (a combined card has one per order / job, Puja 10-12-2026). */}
       <table className="mt-2 w-full border-collapse">
-        <tbody>
-          <tr>
-            <td className={cell}><b>Bars to pull</b></td>
-            <td className={cell}>
-              {c.source} · {c.section} · <b>{c.barLengthMm} mm × {c.bars} nos</b>
-              {c.location ? ` · location ${c.location}` : ''}
-            </td>
-            <td className={cell}><b>Cutting pattern / bar</b></td>
-            <td className={cell}>
-              <b>{c.pattern.join(' + ')}</b> · {c.cutsPerBar} cut(s)/bar = {c.cutsPerBar * c.bars} cuts · {c.cutMethod}
-            </td>
+        <thead>
+          <tr className="bg-gray-100">
+            {['Job / PO', 'Bars to pull', 'Cutting pattern / bar', 'Remnant / scrap'].map((h) => (
+              <th key={h} className={`${cell} text-left`}>{h}</th>
+            ))}
           </tr>
+        </thead>
+        <tbody>
+          {c.jobs.map((j) => (
+            <tr key={j.cardNo}>
+              <td className={cell}>
+                <b>{j.jobNo}</b> · PO {j.poNumber}
+                {c.jobs.length > 1 && <div>card {j.cardNo}</div>}
+              </td>
+              <td className={cell}>
+                {j.source} · {c.section} · <b>{j.barLengthMm} mm × {j.bars} nos</b>
+                {j.location ? ` · location ${j.location}` : ''}
+              </td>
+              <td className={cell}>
+                <b>{j.pattern.join(' + ') || '–'}</b> · {j.cutsPerBar} cut(s)/bar = {j.cutsPerBar * j.bars} cuts · {j.cutMethod}
+              </td>
+              <td className={cell}>{j.remnantMm >= 300 ? `Return ${j.remnantMm} mm × ${j.bars} to store` : `Scrap ${j.scrapMm} mm per bar`}</td>
+            </tr>
+          ))}
+          {c.jobs.length > 1 && (
+            <tr>
+              <td className={cell} colSpan={4}>
+                <b>Total bars to pull: {c.bars}</b> ({c.jobs.map((j) => `${j.jobNo} ${j.bars}`).join(' + ')})
+              </td>
+            </tr>
+          )}
           <tr>
-            <td className={cell}><b>Remnant / scrap</b></td>
-            <td className={cell}>{c.remnantMm >= 300 ? `Return ${c.remnantMm} mm × ${c.bars} to store` : `Scrap ${c.scrapMm} mm per bar`}</td>
             <td className={cell}><b>Sequence</b></td>
-            <td className={cell}>As per drawing: cutting → holes → notch / bend → weld → numbering</td>
+            <td className={cell} colSpan={3}>As per drawing: cutting → holes → notch / bend → weld → numbering (next step of every cut below)</td>
           </tr>
         </tbody>
       </table>
+
+      {/* Bar by bar: every cut with its PO + mark and the next step after cutting (hole count / dia from the records). */}
+      <div className="mt-2 border border-black px-2 py-1">
+        <div className="font-bold">Bar by bar – cut length × pcs per bar [PO mark] → next step after cutting</div>
+        {c.jobs.map((j) => (
+          <div key={j.cardNo} className="mt-1">
+            {c.jobs.length > 1 && (
+              <div className="font-semibold">
+                {j.jobNo} · PO {j.poNumber} · {j.bars} bar(s)
+              </div>
+            )}
+            {j.barGroups.map((g) => (
+              <div key={g.firstBar} className="ml-2 break-inside-avoid">
+                <b>{g.head}</b>
+                {g.cuts.length === 0 && <span> – no cut pattern recorded</span>}
+                {g.cuts.map((x, k) => (
+                  <div key={k} className="ml-4">
+                    {x.lengthMm} × {x.qty} {x.tag}
+                    {x.next && <b> → {x.next}</b>}
+                  </div>
+                ))}
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
 
       {c.partCodes.length > 0 && (
         <table className="mt-2 w-full border-collapse">
