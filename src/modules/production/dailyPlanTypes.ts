@@ -1,5 +1,6 @@
 import type { SmRow } from '@/lib/planning/stockMissing';
 import type { CutTag } from '@/lib/planning/dailyPlan';
+import type { HoleSources } from '@/lib/planning/cutNextStep';
 import type { JobAllocation } from '@/lib/planning/jobAllocation';
 
 // Client-safe types of Daily Plan -> production card -> entry (Puja build guide 01-12-2026). No money / rates.
@@ -119,6 +120,8 @@ export interface CardLineView {
   routeHold: string | null;
   /** THREADING = outside job-work card (G.M. Dalui) after cutting. */
   outsideProcess: string | null;
+  /** Hole data of the mark on record (part drawing / drawing features / routing) for the next step against each cut (Puja 10-12-2026). */
+  holeSources: HoleSources | null;
   priorityNote: string | null;
   /** HIGH / NORMAL / LOW at generation. */
   priority: string | null;

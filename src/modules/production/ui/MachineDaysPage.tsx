@@ -6,6 +6,8 @@ import { cellTone, type CellOrder } from '@/lib/planning/machineDays';
 import type { MachineDayPlan } from '@/modules/production/server/machineDays';
 import { OPERATION_LABELS, isOperation } from '@/lib/planning/machines';
 import { AlertTable, type AlertColumn } from '@/components/ui/AlertTable';
+import { McTag } from '@/modules/orders/ui/McTag';
+import { useOrderMc } from '@/modules/orders/ui/useOrderMc';
 
 const dmy = (d: string) => `${d.slice(8, 10)}-${d.slice(5, 7)}-${d.slice(0, 4)}`;
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -24,8 +26,12 @@ const TONE = { red: 'bg-rose-100 text-rose-900', amber: 'bg-amber-50 text-amber-
 /** Machine plan – next 5 days (Puja 06-12-2026): machines × working days, load vs capacity; click a cell for its orders. */
 export function MachineDaysPage({ data, error }: { data: MachineDayPlan | null; error: string }) {
   const [open, setOpen] = useState<{ title: string; orders: CellOrder[] } | null>(null);
+  // Manufacturing clearance (Puja 10-12-2026): every order in the 5-day load, MC shown – never taken out of the load.
+  const planOrders = new Map((data?.machines ?? []).flatMap((m) => [...m.cells.flatMap((c) => c.orders), ...m.after.orders]).map((o) => [o.orderId, o.po]));
+  const mc = useOrderMc([...planOrders.keys()]);
   if (!data) return <div className="p-4 text-sm text-rose-700">{error || 'Loading…'}</div>;
   const n = data.days.length;
+  const noMc = [...planOrders].filter(([id]) => mc.has(id) && mc.get(id)!.state !== 'MC');
   return (
     <div className="mx-auto max-w-7xl space-y-4 p-3 text-slate-900">
       <div className="flex flex-wrap items-center gap-2">
@@ -38,6 +44,16 @@ export function MachineDaysPage({ data, error }: { data: MachineDayPlan | null; 
         (High first, then due date); what does not fit a machine on a day waits for the next day; a stage takes the previous stage&apos;s pieces {data.stageLagDays === 0 ? 'the same day' : `${data.stageLagDays} working day(s) later`}.
         Red = over 100 % (work rolls to the next day), amber = over 85 %.
       </p>
+      {noMc.length > 0 && (
+        <p className="text-xs text-rose-800">
+          In this load without a manufacturing clearance (shown only, not held back):{' '}
+          {noMc.map(([id, po]) => (
+            <span key={id} className="mr-2 whitespace-nowrap">
+              <a className="text-blue-700 underline" href={`/orders/${id}`}>{po}</a> <McTag mc={mc.get(id)} orderId={id} />
+            </span>
+          ))}
+        </p>
+      )}
       {!data.machines.length ? (
         <p className="rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-600">No machine with a capacity and no open work to assess.</p>
       ) : (
@@ -141,6 +157,7 @@ export function MachineDaysPage({ data, error }: { data: MachineDayPlan | null; 
                     <a className="text-blue-700 underline" href={`/orders/${o.orderId}`}>
                       {o.po}
                     </a>
+                    <div><McTag mc={mc.get(o.orderId)} orderId={o.orderId} /></div>
                     <div className="mt-0.5"><BomChip orderId={o.orderId} /></div>
                   </td>
                   <td className="p-1">{o.client ?? '–'}</td>

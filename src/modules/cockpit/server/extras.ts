@@ -79,6 +79,13 @@ export interface ExtrasData {
   contacts: Map<number, { email: string | null; phone: string | null }>;
   /** M21 / M22 data still owed by the handover owner / Souvik (Pending setup M-list). */
   setup: { id: number; code: string; title: string; owner: string | null; requestedOn: Date | null; targetDate: Date | null }[];
+  /** Live orders planned (cards / cutting jobs / entries) without a recorded manufacturing clearance (Puja 10-12-2026). */
+  noMc: { orderId: number; po: string; client: string | null; planned: string; shows: string }[];
+}
+
+async function plannedNoMc(): Promise<ExtrasData['noMc']> {
+  const { plannedWithoutMc } = await import('@/modules/orders/server/mfgClearance');
+  return (await plannedWithoutMc()).map((r) => ({ orderId: r.orderId, po: r.poNumber, client: r.client, planned: r.planned, shows: r.view.text }));
 }
 
 async function qaBlocking(): Promise<ExtrasData['qa']> {
@@ -114,7 +121,7 @@ async function compliance(today: string): Promise<ExtrasData['compliance']> {
 /** All non-finance sources of the new items, in parallel; a failing source only adds a warning. */
 export async function loadExtras(today: string, warnings: string[]): Promise<ExtrasData> {
   const one = <T>(label: string, fn: () => Promise<T[]>) => safe<T>(label, warnings, fn);
-  const [mails, register, answerRows, qa, instruments, outside, comp, setup] = await Promise.all([
+  const [mails, register, answerRows, qa, instruments, outside, comp, setup, noMc] = await Promise.all([
     one('Mails awaiting reply', () => awaitingReplyThreads({ limit: 300 })),
     one('Approval register', () => pendingRegister()),
     one('Approval comments', () =>
@@ -128,6 +135,7 @@ export async function loadExtras(today: string, warnings: string[]): Promise<Ext
     one('Outside job work', () => listCards({ status: 'OPEN' })),
     one('Contractor compliance', () => compliance(today)),
     one('Pending setup data requests', () => openDataRequests()),
+    one('Manufacturing clearance', plannedNoMc),
   ]);
   const answer = registerToAnswer(answerRows, compareRev);
   const ids = [...new Set([...register.map((r) => r.orderId), ...outside.map((c) => c.orderId), ...answer.map((r) => r.orderId)])];
@@ -146,7 +154,7 @@ export async function loadExtras(today: string, warnings: string[]): Promise<Ext
     const ps = await prisma.partyMaster.findMany({ where: { id: { in: partyIds } }, select: { id: true, emailPo: true, whatsapp: true, mobile: true } }).catch(() => []);
     for (const p of ps) contacts.set(-p.id, { email: p.emailPo, phone: p.whatsapp ?? p.mobile });
   }
-  return { mails, register, toAnswer, qa, instruments, outside, compliance: comp, contacts, setup };
+  return { mails, register, toAnswer, qa, instruments, outside, compliance: comp, contacts, setup, noMc };
 }
 
 // ------------------------------------------------------------------ panel items
@@ -196,6 +204,21 @@ export function extraActions(x: ExtrasData, fin: FinanceData, today: string): Ac
       href: orderHref(q.orderId, 'qa'),
       button: 'Arrange',
       source: 'QA – TO BE ARRANGED',
+    });
+  }
+  // Production planned without a manufacturing clearance (Puja 10-12-2026): shown, never a block – get / record the MC.
+  for (const m of x.noMc) {
+    out.push({
+      key: `mc:${m.orderId}`,
+      orderId: m.orderId,
+      order: m.po,
+      client: m.client,
+      action: 'Get / record the manufacturing clearance (MC) – production planned without it',
+      detail: `${m.shows} · planned: ${m.planned}`,
+      due: today,
+      href: `/orders/${m.orderId}#mfg-clearance`,
+      button: 'Open',
+      source: 'Manufacturing clearance',
     });
   }
   for (const i of x.instruments.filter((v) => v.status === 'OVERDUE')) {

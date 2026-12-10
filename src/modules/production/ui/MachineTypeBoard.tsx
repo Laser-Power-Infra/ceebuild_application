@@ -5,6 +5,8 @@ import { can } from '@/lib/auth/permissions';
 import { PO_AWAITED_BADGE, SHORT_SUPPLY_BADGE, filterRows, loadTone, mapKey, typeLabel, type BoardFilter } from '@/lib/factory/machineTypeBoard';
 import { machineTypeBoard, type BoardMachine, type MachineTypeBoardData } from '@/modules/production/server/machineTypes';
 import { releaseSelectedCardsFormAction, sectionMachineFormAction } from '@/app/actions/machineTypes';
+import { orderMcMap } from '@/modules/orders/server/mfgClearance';
+import { McTag } from '@/modules/orders/ui/McTag';
 
 // Orders on machines (backlog 3.3, Puja 08-12-2026): tiles per machine type above the release-cards screen; a tile
 // lists its open card lines with the section -> machine mapping, badges and "Release selected cards".
@@ -73,6 +75,8 @@ export async function MachineTypeBoard({ role, type, f, ok, err }: { role: strin
   const nAwaited = typeRows.filter((r) => r.poAwaited).length;
   const nShort = typeRows.filter((r) => r.shortSupply).length;
   const mapEdit = canMap && mapReady;
+  // Manufacturing clearance per order (Puja 10-12-2026) – one batch read for the tile's rows.
+  const mc = await orderMcMap(rows.map((r) => r.orderId));
   return (
     <section id="machine-types" className="space-y-3 rounded border bg-white p-3 text-sm">
       <div className="flex flex-wrap items-baseline gap-2">
@@ -151,6 +155,7 @@ export async function MachineTypeBoard({ role, type, f, ok, err }: { role: strin
                         <Badges awaited={r.poAwaited} short={r.shortSupply} />
                         <div className="mt-0.5"><BomChip orderId={r.orderId} /></div>
                         <div className="text-slate-500">{r.client ?? ''}</div>
+                        <McTag mc={mc.get(r.orderId)} orderId={r.orderId} />
                       </td>
                       <td>{r.sectionLabel}</td>
                       <td>{r.marks.join(', ')}</td>

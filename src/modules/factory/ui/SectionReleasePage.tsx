@@ -7,6 +7,41 @@ import { PartDrawingsPage } from '@/modules/drawingmap/ui/PartDrawingsPage';
 import { DrawingValidationPage } from '@/modules/drawingValidation/ui/DrawingValidationPage';
 import { ValidationListPage } from '@/modules/drawingValidation/ui/ValidationListPage';
 import { SectionReleaseShell } from './SectionReleaseShell';
+import { prisma } from '@/lib/prisma';
+import { orderMcMap } from '@/modules/orders/server/mfgClearance';
+import { McTag } from '@/modules/orders/ui/McTag';
+
+/** Manufacturing clearance (Puja 10-12-2026): the picked order's MC, else every live order with a BOM (MC pending first). */
+async function McBlock({ orderId }: { orderId: number | null }) {
+  const orders = await prisma.order
+    .findMany({ where: orderId ? { id: orderId } : { cancelStatus: null, bomUploads: { some: {} } }, select: { id: true, poNumber: true }, orderBy: { id: 'desc' } })
+    .catch(() => [] as { id: number; poNumber: string }[]);
+  if (!orders.length) return null;
+  const mc = await orderMcMap(orders.map((o) => o.id));
+  if (orderId)
+    return (
+      <p className="mb-2 text-xs">
+        Manufacturing clearance – {orders[0].poNumber}: <McTag mc={mc.get(orderId)} orderId={orderId} />
+      </p>
+    );
+  const rank = (id: number) => (mc.get(id)?.state === 'PENDING' ? 0 : mc.get(id)?.state === 'TO_CONFIRM' ? 1 : 2);
+  const sorted = [...orders].sort((a, b) => rank(a.id) - rank(b.id));
+  const pending = orders.filter((o) => mc.get(o.id)?.state !== 'MC').length;
+  return (
+    <details className="mb-2 rounded border border-slate-200 bg-white p-2 text-xs">
+      <summary className="cursor-pointer font-semibold">
+        Manufacturing clearance – {pending} of {orders.length} live order(s) with a BOM without a recorded MC (shown only, release is not held)
+      </summary>
+      <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+        {sorted.map((o) => (
+          <span key={o.id} className="whitespace-nowrap">
+            <a className="text-blue-700 underline" href={`/orders/${o.id}`}>{o.poNumber}</a> <McTag mc={mc.get(o.id)} orderId={o.id} />
+          </span>
+        ))}
+      </div>
+    </details>
+  );
+}
 
 /**
  * Section release screen (Puja 06-12-2026): /factory/section-release?step=… and the three old URLs
@@ -27,6 +62,7 @@ export async function SectionReleasePage({ step: stepKey, order, mark }: { step?
   else body = <PartDrawingsPage role={await currentRole()} initialOrderId={orderId} />;
   return (
     <SectionReleaseShell step={step} orderId={orderId}>
+      <McBlock orderId={orderId} />
       {body}
     </SectionReleaseShell>
   );

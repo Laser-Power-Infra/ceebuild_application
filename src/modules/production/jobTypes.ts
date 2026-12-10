@@ -1,5 +1,6 @@
 // Client-safe types of the stock-based production plan (Puja 28-11-2026).
 import type { JobStep } from '@/lib/planning/jobSteps';
+import type { BarGroupRow } from '@/lib/planning/cutNextStep';
 
 export type JobStatus = 'NOT_STARTED' | 'IN_PROGRESS' | 'DONE' | 'ON_HOLD';
 export const JOB_STATUS_LABELS: Record<JobStatus, string> = { NOT_STARTED: 'Not started', IN_PROGRESS: 'In progress', DONE: 'Done', ON_HOLD: 'On hold' };
@@ -155,6 +156,11 @@ export interface JobCardPrint {
   lines: { poNumber: string; jobNo: string; cardNo: string; partDrawingId: number | null; assemblyDrawingId: number | null; markNo: string; partNo: string | null; drawingNo: string | null; drawingRev: string | null; memberName: string | null; lengthMm: number | null; pieces: number; steps: JobStep[]; holdReason: string | null; partCode: string | null }[];
   /** Confirmed part codes on the card (cutting / punching / drilling / bending by part code), with the mark / PO split. */
   partCodes: { code: string; lengthMm: number | null; pieces: number; split: { poNumber: string; markNo: string; partNo: string | null; pieces: number }[] }[];
+  /**
+   * Every job portion of the card with its own pattern and bars (a combined card has one per order / job, Puja
+   * 10-12-2026), bar by bar: each cut with PO + mark and the next step after cutting (src/lib/planning/cutNextStep.ts).
+   */
+  jobs: { jobNo: string; cardNo: string; poNumber: string; source: string | null; location: string | null; barLengthMm: number | null; bars: number; pattern: number[]; cutsPerBar: number; cutMethod: string | null; remnantMm: number; scrapMm: number; barGroups: BarGroupRow[] }[];
 }
 
 export interface FeatureInput {

@@ -1,5 +1,5 @@
 import 'server-only';
-import { addToBin, isSquareSection } from '@/modules/outsideJob/server/service';
+import { addToBin, isSquareSection, marksNeedingOutside } from '@/modules/outsideJob/server/service';
 import { clientLabel, projectRef } from '@/lib/orders/clientRef';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
@@ -21,6 +21,10 @@ import { drawingKey } from '@/lib/drawingmap/mapping';
 import { parseLabour } from '@/lib/planning/entryDetails';
 import { resolveLabour } from './labour';
 import { reservedToOther } from '@/lib/stores/stockReservation';
+import { holesFromSteps, jobCardBarGroups, nextStep, pickHoles, type JobLineLite } from '@/lib/planning/cutNextStep';
+import { plannedRoute } from '@/lib/planning/prodStages';
+import { routeFromRegister } from '@/lib/planning/dailyPlan';
+import { holeKey, markHoleSources } from './cutHoles';
 import type { FeatureInput, JobCardPrint, JobLineView, JobStatus, JobView, NotToBeCut, PlanSummary, ProductionPlanView, StartOption, StepProgress } from '../jobTypes';
 
 // Stock-based production plan (Puja 28-11-2026): store stock first, then accepted receipt lots,
@@ -891,6 +895,7 @@ export async function jobCardPrint(cardId: number): Promise<JobCardPrint> {
   const qaFlags = cards
     .filter((x) => x.job.sourceId && ((x.job.sourceType === 'STOCK' && nabl.stock.has(x.job.sourceId)) || (x.job.sourceType === 'RECEIPT' && nabl.rmLots.has(x.job.sourceId))))
     .map((x) => `NABL TEST TO BE ARRANGED – ${x.job.sourceRef ?? `${x.job.sourceType.toLowerCase()} lot ${x.job.sourceId}`} (${x.job.order.poNumber})`);
+  const jobsOut = await jobCardBars(cards, parts);
   return {
     qaFlags: [...new Set(qaFlags)],
     cardNo: c.combinedNo ?? c.cardNo,
@@ -918,5 +923,55 @@ export async function jobCardPrint(cardId: number): Promise<JobCardPrint> {
     orders: orders.map((o) => ({ id: o.id, poNumber: o.poNumber, client: clientLabel(o), projectRef: projectRef(o), state: o.state })),
     lines,
     partCodes: [...byCode.values()],
+    jobs: jobsOut,
   };
+}
+
+type PrintCardRow = Prisma.ProductionCardGetPayload<{ include: { job: { include: { order: { select: { id: true; poNumber: true } }; lines: true } } } }>;
+
+/**
+ * Bar by bar of every job portion of a (combined) job card (Puja 10-12-2026): each card's own job pattern and bars,
+ * each cut with its PO + mark and the next step after cutting – route: edited > drawing steps (job line) > register
+ * PROCESS ROUTE > cutting only; holes: part drawing > drawing features > job line steps > routing (cutNextStep.ts).
+ */
+async function jobCardBars(cards: PrintCardRow[], parts: Awaited<ReturnType<typeof partIndexFor>>): Promise<JobCardPrint['jobs']> {
+  const orderIds = [...new Set(cards.map((x) => x.job.orderId))];
+  const allLines = cards.flatMap((x) => x.job.lines.map((l) => ({ x, l })));
+  const [overrides, register, holes] = await Promise.all([
+    prisma.markRouteOverride.findMany({ where: { orderId: { in: orderIds } }, select: { orderId: true, markNo: true, route: true } }).catch(() => []),
+    prisma.registerLine.findMany({ where: { orderId: { in: orderIds }, duplicateOfId: null }, select: { orderId: true, markNo: true, route: true } }).catch(() => []),
+    markHoleSources(allLines.map(({ x, l }) => ({ orderId: x.job.orderId, markNo: l.markNo, drawingNo: l.drawingNo, drawingMark: l.drawingMark, lengthMm: l.lengthMm }))),
+  ]);
+  const mk = (orderId: number, markNo: string | null) => `${orderId}|${String(markNo ?? '').trim().toUpperCase()}`;
+  const edited = new Map(overrides.filter((r) => r.route.length).map((r) => [mk(r.orderId, r.markNo), r.route]));
+  const reg = new Map<string, string[]>();
+  for (const r of register) if (r.orderId !== null && r.markNo && r.route.length && !reg.has(mk(r.orderId, r.markNo))) reg.set(mk(r.orderId, r.markNo), r.route);
+  const outside = new Map<number, Map<string, { process: string }>>();
+  for (const oid of orderIds) {
+    const ms = allLines.filter(({ x }) => x.job.orderId === oid).map(({ l }) => ({ markNo: l.markNo, description: l.memberName }));
+    outside.set(oid, await marksNeedingOutside(prisma, oid, ms).catch(() => new Map()));
+  }
+  const jobs = cards.map((x) => {
+    const j = x.job;
+    const share = j.bars ? x.bars / j.bars : 0;
+    const cutOp = cutStep(j.sectionKey).op;
+    const lines: JobLineLite[] = j.lines.map((l) => {
+      const steps = (l.steps as unknown as JobStep[]) ?? [];
+      // A line held for a missing drawing / drawing detail has no drawing steps (cutting only by default).
+      const drawingKnown = !(l.holdReason && /Drawing (detail )?missing/i.test(l.holdReason));
+      const k = mk(j.orderId, l.markNo);
+      const route = plannedRoute({ cutOp, edited: edited.get(k) ?? null, drawingOps: drawingKnown && steps.length ? steps.map((s) => s.op) : null, registerOps: routeFromRegister(reg.get(k) ?? []) });
+      const src = holes.get(holeKey(j.orderId, l.markNo));
+      const h = pickHoles(src?.partDrawing, src?.features, holesFromSteps(steps, drawingKnown ? null : l.holdReason), src?.routing);
+      const next = nextStep({ route: route.ops, routeSource: route.source, outsideProcess: outside.get(j.orderId)?.get(l.markNo.trim().toUpperCase())?.process ?? null, holes: h }).text;
+      return { key: `${x.id}|${l.id}`, poNumber: j.order.poNumber, markNo: l.markNo, partNo: partFor(parts, j.orderId, l.markNo)?.partNo ?? null, lengthMm: l.lengthMm, pieces: Math.round(l.piecesPlanned * share), next };
+    });
+    return { jobNo: j.jobNo, barLengthMm: j.barLengthMm, bars: x.bars, pattern: (j.pattern as number[] | null) ?? [], lines };
+  });
+  // Bars numbered on across the portions of a combined card (one start = one bar count).
+  const groups = jobCardBarGroups(jobs);
+  return cards.map((x, k) => {
+    const j = x.job;
+    return { jobNo: j.jobNo, cardNo: x.cardNo, poNumber: j.order.poNumber, source: j.sourceRef, location: j.location, barLengthMm: j.barLengthMm, bars: x.bars, pattern: jobs[k].pattern, cutsPerBar: j.cutsPerBar, cutMethod: j.cutMethod, remnantMm: j.remnantMm, scrapMm: j.scrapMm, barGroups: groups[k].groups };
+  });
 }
