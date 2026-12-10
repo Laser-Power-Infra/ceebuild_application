@@ -6,8 +6,10 @@
 //     pending the vendor's reply (accept at scrap value / reject) – recorded as VENDOR_HOLD, not decided.
 //  3. Lanarsy angle line 5496 mm: lots re-judged with the supplier length step (5500 mm; 5510 = OK); the false
 //     "Excess: 154 received vs 84 ordered" goes because the 84 bars of 5000 mm left the line (vendor checks re-run).
-//  4. RCV-261205-191833, Angle 75x75x6 4270 mm × 1 (not ordered): accepted at actual length, allocated to LCC 42008150
-//     mark 4P-6 (4250 mm) – a receipt of the same no. on that order carries it.
+//  4. RCV-261205-191833, Angle 75x75x6 4270 mm × 1 (not ordered): accepted at actual length. Puja 08-12-2026 (T8):
+//     it is LANARSY – it stays on the Lanarsy receipt / angle line (no longer moved to LCC 42008150 4P-6).
+//  7. Puja 08-12-2026 (T8): every lot of RCV-261205-192052, -153714, -191833 (69 × 5510 + 1 × 4270), -153513 and
+//     invoice AIL/P/26-27/1340 is listed lot → Lanarsy indent line (by receipt no. / section / length only).
 //  5. RCV-261205-153513, Flat 50x8 5550 mm × 27 (ordered 5522): accepted at the supplied length 5550 mm.
 //  6. Weights of every lot on these receipts / invoices = measured length × nos × section master kg/m; a typed figure
 //     stays in weighed_kg.
@@ -20,6 +22,9 @@ const RECEIPT_B = 'RCV-261205-153513';
 const INVOICES = ['AIL/P/26-27/1340', 'AIL/P/26-27/1344'];
 const BADARPUR = 'OZ26826-003';
 const LCC = '42008150';
+// Lanarsy order 2: PO LIL/SBPDCL/RDSS/GI Fabrication Material/2026-27/112.
+const LANARSY_ORDER_ID = 2;
+const MAP_RECEIPTS = ['RCV-261205-192052', 'RCV-261205-153714', RECEIPT_A, RECEIPT_B];
 
 type Row = Record<string, unknown>;
 
@@ -107,20 +112,20 @@ export async function runAilRemap(ctx: JobCtx): Promise<JobReport> {
       }
       note('2 lot 5000 mm × 84 → 4700 mm line', apply ? (line4700 ? 'MOVED' : 'NOT MOVED – target line missing') : 'WILL MOVE', remark);
     }
-    // 4: 4270 mm × 1 → LCC 42008150 mark 4P-6
+    // 4 (Puja 08-12-2026): 4270 mm × 1 stays on LANARSY (its receipt / angle line), accepted at actual length.
     const l4270 = angleLots.filter((l) => l.measuredLengthMm === 4270 && l.nos === 1);
     if (l4270.length !== 1) note('4 lot 4270 mm × 1', l4270.length ? 'MORE THAN ONE – not guessed' : 'NOT FOUND', RECEIPT_A);
-    else if (lccId) {
+    else {
       const lot = l4270[0];
-      const remark = 'Not ordered – accepted at actual length 4270 mm, allocated to LCC 42008150 mark 4P-6 (4250 mm)';
-      changes.push({ Lot: lot.id, Receipt: RECEIPT_A, From: `${srcA.order.poNumber} · ${lot.decision}`, To: `${LCC} · ACCEPTED · for mark 4P-6`, Decision: 'ACCEPTED', Note: remark });
-      if (apply) {
-        const rid = await receiptOn(lccId, { id: srcA.id, receiptNo: srcA.receiptNo }, null);
-        await prisma.rmReceiptLot.update({ where: { id: lot.id }, data: { receiptId: rid!, indentLineId: null, orderedLengthMm: 4270, lengthStatus: 'OK', decision: 'ACCEPTED', decisionReason: 'Puja 06-12-2026: accepted at actual length for 4P-6', remarks: remark } });
-        await log('rm_receipt_lots', lot.id, 'accepted, allocated to LCC 4P-6', `receipt #${lot.receiptId}, ${lot.decision}`, `receipt #${rid}, ACCEPTED, ordered = actual 4270 mm`);
-        touched.add(lot.receiptId).add(rid!);
+      const onLanarsy = lot.receiptId === srcA.id && srcA.orderId === LANARSY_ORDER_ID;
+      const remark = 'Not ordered – accepted at actual length 4270 mm, kept for Lanarsy (Puja 08-12-2026)';
+      changes.push({ Lot: lot.id, Receipt: RECEIPT_A, From: `${srcA.order.poNumber} · ${lot.decision}`, To: `${srcA.order.poNumber} · ACCEPTED · line ${lot.indentLineId ?? '-'}`, Decision: 'ACCEPTED', Note: onLanarsy ? remark : `${remark} – NOT on the Lanarsy receipt, not moved` });
+      if (apply && onLanarsy && lot.decision !== 'ACCEPTED') {
+        await prisma.rmReceiptLot.update({ where: { id: lot.id }, data: { decision: 'ACCEPTED', decisionReason: 'Puja 08-12-2026: accepted at actual length, Lanarsy', remarks: remark } });
+        await log('rm_receipt_lots', lot.id, 'accepted for Lanarsy', `${lot.decision}`, 'ACCEPTED (4270 mm, Lanarsy)');
+        touched.add(lot.receiptId);
       }
-      note('4 lot 4270 mm × 1 → LCC 42008150 4P-6', apply ? 'DONE' : 'WILL DO', remark);
+      note('4 lot 4270 mm × 1 → Lanarsy (stays)', onLanarsy ? (apply ? 'DONE' : 'WILL DO') : 'NOT ON LANARSY – check', remark);
     }
   }
 
@@ -178,7 +183,26 @@ export async function runAilRemap(ctx: JobCtx): Promise<JobReport> {
     note('vendor checks re-run (no message to the vendor)', 'DONE', `${touched.size} receipt(s)`);
   }
 
+  // ---------------------------------------------------------------- 7. lot → Lanarsy indent line (report)
+  const mapRows: Row[] = [];
+  const mapRecs = await prisma.rmReceipt.findMany({ where: { OR: [{ receiptNo: { in: MAP_RECEIPTS } }, { invoiceNo: { not: null } }] }, select: { id: true, receiptNo: true, invoiceNo: true, orderId: true } });
+  const inv1340 = normNo('AIL/P/26-27/1340');
+  const mapMine = mapRecs.filter((r) => MAP_RECEIPTS.includes(r.receiptNo) || (r.invoiceNo && normNo(r.invoiceNo) === inv1340));
+  for (const no of MAP_RECEIPTS) if (!mapMine.some((r) => r.receiptNo === no)) note('7 receipt', 'NOT FOUND', no);
+  const mapLots = await prisma.rmReceiptLot.findMany({ where: { receiptId: { in: mapMine.map((r) => r.id) } }, select: { id: true, receiptId: true, sectionKey: true, measuredLengthMm: true, orderedLengthMm: true, nos: true, indentLineId: true, decision: true }, orderBy: { id: 'asc' } });
+  const lineIds = [...new Set(mapLots.map((l) => l.indentLineId).filter((x): x is number => !!x))];
+  const lines = new Map((await prisma.rmIndentLine.findMany({ where: { id: { in: lineIds } }, select: { id: true, sectionKey: true, barLengthMm: true, indent: { select: { orderId: true, indentNo: true } } } })).map((l) => [l.id, l]));
+  for (const l of mapLots) {
+    const rec = mapMine.find((r) => r.id === l.receiptId)!;
+    const ln = l.indentLineId ? lines.get(l.indentLineId) : null;
+    const lanarsy = ln?.indent.orderId === LANARSY_ORDER_ID;
+    const sameSec = ln ? ln.sectionKey.replace(/^(ISA|ANGLE|L)/i, '') === l.sectionKey.replace(/^(ISA|ANGLE|L)/i, '') : false;
+    mapRows.push({ Lot: l.id, Receipt: rec.receiptNo, Invoice: rec.invoiceNo, Section: l.sectionKey, 'Measured mm': l.measuredLengthMm, Nos: l.nos, Line: ln ? `#${ln.id} ${ln.indent.indentNo} ${ln.sectionKey} ${ln.barLengthMm} mm` : '–', Order: ln ? (lanarsy ? 'Lanarsy (order 2)' : `order ${ln.indent.orderId}`) : '–', Check: !ln ? 'NO LINE' : !sameSec ? 'SECTION DIFFERS' : 'OK', Decision: l.decision });
+  }
+  note('7 lot → indent line (Lanarsy)', `${mapRows.filter((r) => r.Check === 'OK').length} of ${mapRows.length} lots OK`, `${mapMine.length} receipts`);
+
   return {
+    'Lot → line (T8)': mapRows,
     Summary: [{ Item: 'Mode', Value: apply ? 'APPLY' : 'DRY RUN – nothing written' }, ...steps.map((s) => ({ Item: `${s.Step}: ${s.Result}`, Value: s.Detail }))],
     'Lots moved / decided': changes,
     'Weights and lengths': wtRows,
