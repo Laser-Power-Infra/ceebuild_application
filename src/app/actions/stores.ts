@@ -123,9 +123,10 @@ async function stageLineEntry(u: Parameters<Parameters<typeof run>[2]>[0], i: Re
     // auto-filled) against the cut length (Costing Master BOM_CHECK LEN_TOL_MM) + OK / Not OK; the piece weight is
     // calculated from the actual kg/m weighed at incoming (05-12). Not OK or out of tolerance raises an NCR to Puja.
     const lengthMm = Number(i.sampleLengthMm);
-    const userResult = String(i.sampleResult ?? '');
-    if (!(lengthMm > 0)) throw new UserError('Enter the sample check: measured length (mm) of the sampled piece.');
-    if (userResult !== 'OK' && userResult !== 'FAIL') throw new UserError('Choose the sample result: OK or Not OK.');
+    // Puja 10-12-2026: never a block – no sample typed = saved, "sample check to be arranged"; no result picked = OK
+    // unless the typed length is out of tolerance (sampleCheck decides).
+    const sampleGiven = lengthMm > 0;
+    const userResult = String(i.sampleResult ?? '') === 'FAIL' ? 'FAIL' : 'OK';
     // Pop-up form (user 04-12-2026) sends one "line" value: cardLineId|machineId|operation.
     if (i.line && !i.cardLineId) {
       const [cl, m, op] = String(i.line).split('|');
@@ -146,7 +147,9 @@ async function stageLineEntry(u: Parameters<Parameters<typeof run>[2]>[0], i: Re
     const today = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
     const rates = await allRates().catch(() => []);
     const tol = (subject: string) => pickRate(rates, 'BOM_CHECK', subject, today, false)?.value ?? null;
-    const sc = sampleCheck({ lengthMm, weightKg: null, weightBasis: kpm.basis === 'ACTUAL' ? `actual ${kpm.kgPerM} kg/m at incoming` : kpm.basis === 'STANDARD' ? `standard ${kpm.kgPerM} kg/m` : null, stdLengthMm: line.cutLengthMm || null, stdWeightKg: pieceKg, lenTolMm: tol('LEN_TOL_MM'), wtTolPct: tol('WT_TOL_PCT'), userResult, other: String(i.sampleOther ?? '').slice(0, 200) });
+    const sc = !sampleGiven
+      ? { result: 'OK' as const, text: 'Sample check not entered – to be arranged' }
+      : sampleCheck({ lengthMm, weightKg: null, weightBasis: kpm.basis === 'ACTUAL' ? `actual ${kpm.kgPerM} kg/m at incoming` : kpm.basis === 'STANDARD' ? `standard ${kpm.kgPerM} kg/m` : null, stdLengthMm: line.cutLengthMm || null, stdWeightKg: pieceKg, lenTolMm: tol('LEN_TOL_MM'), wtTolPct: tol('WT_TOL_PCT'), userResult, other: String(i.sampleOther ?? '').slice(0, 200) });
     // Stage tests (backlog 3.4): readings of the stage's QA check lines typed on "+ Entry" (test_<CODE>, "req / act" or the
     // actual value) against the check line limits; out of limits = Not OK = NCR to Puja, like a failed sample.
     const testIn = Object.fromEntries(Object.entries(i).filter(([k, v]) => k.startsWith('test_') && String(v ?? '').trim()).map(([k, v]) => [k.slice(5), v]));
@@ -205,13 +208,7 @@ export async function saveCardEntryForm(fd: FormData) {
       const sp = await splitBarsOnCard(lineIds[0], String(i.operation ?? '').toUpperCase(), bars);
       splitNote = sp.text;
       all = [...sp.pcs].map(([id, pcs]) => ({ id, qty: pcs, rej: Number(String(i[`rej_${id}`] ?? '').trim() || 0), sample: i[`sample_${id}`], balance: pcs }));
-      const noSample = all.filter((r) => !(Number(r.sample) > 0));
-      if (noSample.length) {
-        const { prisma } = await import('@/lib/prisma');
-        const ls = await prisma.planCardLine.findMany({ where: { id: { in: all.map((r) => r.id) } }, select: { id: true, poNumber: true, markNo: true } });
-        const name = (id: number) => { const l = ls.find((x) => x.id === id); return l ? `${l.poNumber} ${l.markNo}` : `line ${id}`; };
-        throw new UserError(`${sp.text}: ${all.map((r) => `${name(r.id)} ${r.qty} pcs`).join(', ')}. Enter the measured sample length of ${noSample.map((r) => name(r.id)).join(', ')} too – nothing saved yet.`.slice(0, 900));
-      }
+      // Puja 10-12-2026: a missing sample length never stops the save (sample check to be arranged).
     }
     // Rejected pcs are entered per mark (backlog 3.5); the old single box counts only when one mark is saved.
     const rows = all.filter((r) => r.qty > 0);
@@ -227,9 +224,7 @@ export async function saveCardEntryForm(fd: FormData) {
       if (!Number.isInteger(r.rej) || r.rej < 0) throw new UserError('Rejected pcs must be whole numbers.');
       if (r.qty > r.balance) throw new UserError(`Line ${r.id}: ${r.qty} pcs is more than the balance ${r.balance} on the card.`);
       // Checked for every mark before any is booked: else the first marks save and a later one stops the rest.
-      if (!(Number(r.sample) > 0)) throw new UserError(`Line ${r.id}: enter the sample check (measured length in mm) of this mark too.`);
     }
-    if (i.sampleResult !== 'OK' && i.sampleResult !== 'FAIL') throw new UserError('Choose the sample result: OK or Not OK.');
     const doneBy = String(i.doneBy ?? 'INHOUSE');
     if (doneBy === 'CONTRACTOR' && !(Number(i.contractorPartyId) > 0)) throw new UserError('Choose the contractor.');
     const rejected = rows.reduce((t, r) => t + r.rej, 0);

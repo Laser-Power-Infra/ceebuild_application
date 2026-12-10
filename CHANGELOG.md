@@ -20,6 +20,26 @@ Short change notes per task: what changed, which screens, how to test. Newest fi
 - Code: src/lib/factory/kantaSlip.ts, src/modules/factory/server/kantaSlips.ts, src/app/actions/kantaSlips.ts, src/modules/factory/ui/KantaSlips.tsx (KantaRecordBox, KantaRecordCell, batched loads), the screens above. Rule book 218. Tests: tests/kantaSlipScreens.test.ts.
 - How to test: Order › RM receipt › Add receipt → attach an empty and a loaded slip, confirm both → remarks get "Kanta net … kg (…)"; save → the receipt chip shows "Kanta Net … kg" with the slip links, and the same receipt shows it on Factory › RM inward › Receipts & notes. Galvanising challan page → attach slips → Weighbridge kg turns yellow with the net. Production Entry → save an entry → "+ kanta slip".
 
+### Cutting / stage entry never blocked for the factory (10-12-2026, Puja)
+- Stage entry › "Cutting · pcs done today": the Save form shows on every line with a remaining balance (planned − done), max = that balance; sample length and sample result are optional.
+- Same on the inline + Entry of cards and later-stage lines, and "Split by the card": a missing sample length / result never stops the save – the entry is saved with "Sample check not entered – to be arranged"; a typed Not OK or a length out of tolerance still raises the NCR to Puja. Planned-quantity limits stay (never more than the card balance).
+- Code: src/app/actions/stores.ts (stageLineEntry, saveCardEntryForm), src/app/(ops)/receive/page.tsx, src/modules/factory/ui/CardEntryTable.tsx, LineItemTable.tsx.
+
+### First piece inspection never blocks an entry (10-12-2026, Puja)
+- Stage entry (cutting card / later stages), Production entry and auto entry: the "FIRST PIECE INSPECTION TO BE ARRANGED" check no longer stops the save for any role. The entry saves; the note is logged on the entry (edit_logs) as "to be arranged – not blocking". The first-piece rule itself (src/lib/qa/limits.ts firstPieceGate) is unchanged.
+- Code: src/modules/production/server/dailyPlan.ts, entries.ts, autoEntry.ts; CLAUDE.md QA phase 2 line.
+
+### Stage entry › Cutting: section and cut-length filter (10-12-2026, Puja)
+- Factory › Stage entry › Cutting: a filter bar at the top of the cutting lists – Section (sections present on the cards / lines, "All" by default) and Cut length (mm) (lengths present, of the chosen section when one is chosen), with "N of M lines · n of m bar cards" and Clear. URL `fsec` / `flen` (keeps home / stage); a new section clears the length.
+- Applies to the bar cards (section matches and an open line has the cut length; a card finished today by any of its lines) and the "pcs done today" table (section + cut length of the line). Sections match by section key (case, spaces, "x" / "×", Angle = ISA …), lengths exact mm. In memory on the rows already loaded – no extra query.
+- Every Save / machine / undo form keeps the filter in its back link (also the card `&op=…#entry-…` link), so after Save the same filter stays on.
+- Code: src/lib/factory/cutFilter.ts (pure helper), src/modules/factory/ui/CutFilterBar.tsx, src/modules/factory/ui/CardEntryTable.tsx, src/app/(ops)/receive/page.tsx; test tests/cutFilter.test.ts.
+- How to test: Stage entry › Cutting, pick a section → only its cards / lines, the length list shows its cut lengths; pick a length → only cards with an open line of that length; + Entry on a card and Save → back on the same card with the filter still on; Clear → all.
+
+### Stage entry › Cutting: column "Remaining balance" (10-12-2026, Puja)
+- Factory › Stage entry › Cutting, table "pcs done today": the column "Ready now" is renamed "Remaining balance" and shows planned − done of the card line. Later stages keep "Ready now" (pieces ready from the previous stage).
+- Code: src/app/(ops)/receive/page.tsx.
+
 ### Stage entry: the Save result shows inside the + Entry form (10-12-2026, fix – factory could not see why an entry was not saved)
 - Factory › Stage entry (cutting card and later-stage lines): after Save the page comes back to the same + Entry form, opened, with "Not saved – <reason>" (red) or the saved message (green) inside it, instead of only a banner at the top of the page. Form actions keep the #anchor of their back link.
 - Cutting card "Print" link is a plain link (it was prefetched as a page and answered 400 in the browser console).

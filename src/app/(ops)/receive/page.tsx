@@ -50,6 +50,8 @@ import { entryPeopleLists } from '@/modules/production/server/entryPeople';
 import { entriesByLine } from '@/modules/production/server/lineEntries';
 import { KantaRecordCell, KantaSlipsFormField } from '@/modules/factory/ui/KantaSlips';
 import { ApprovedDrawingCell } from '@/modules/drawingmap/ui/ApprovedDrawingCell';
+import { cardCutRows, cardMatchesCut, cutFilterOn, cutFilterOptions, cutFilterQs, cutMatch, readCutFilter, resolveCutFilter } from '@/lib/factory/cutFilter';
+import { CutFilterBar } from '@/modules/factory/ui/CutFilterBar';
 
 export const metadata = { title: 'Factory entry · Ceebuild' };
 export const dynamic = 'force-dynamic';
@@ -69,7 +71,7 @@ type Tab = 'enter' | 'check' | 'tc' | 'history';
  * PO / indent lines in the background and shows the result back (length check, balance, TC pending).
  * Layout rule: one table per tab, never stacked.
  */
-export default async function Page({ searchParams }: { searchParams: Promise<{ sb?: string; home?: string; stage?: string; who?: string; from?: string; to?: string; tab?: string; vendor?: string; section?: string; msg?: string; op?: string; ln?: string; osort?: string; odir?: string }> }) {
+export default async function Page({ searchParams }: { searchParams: Promise<{ sb?: string; home?: string; stage?: string; who?: string; from?: string; to?: string; tab?: string; vendor?: string; section?: string; msg?: string; op?: string; ln?: string; osort?: string; odir?: string; fsec?: string; flen?: string }> }) {
   const sp = await searchParams;
   const user = await getSessionUser().catch(() => null);
   const { lang, role: hubRole } = await hubContext(user);
@@ -103,6 +105,19 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
   const entryPeople = home === 'production' ? await entryPeopleLists().catch(() => ({ contractors: [], employees: [] })) : { contractors: [], employees: [] };
   const lineEntries = home === 'production' ? await entriesByLine([...stageLines.map((l) => l.cardLineId), ...sCards.cards.flatMap((c) => c.lineItems.map((l) => l.id))], [...new Set<string>(stage.ops)]).catch(() => ({})) : {};
   const waitingCut = home === 'production' ? await cutWaiting(stage.ops).catch(() => []) : [];
+  // Cutting: section + cut-length filter (Puja 10-12-2026) – in memory on the cards / lines above, no extra query. The
+  // forms' _back keeps fsec / flen so the filter stays on after Save.
+  const isCut = home === 'production' && stage.key === 'cut';
+  const todayLines = stageLines.filter((l) => l.balance > 0 || (!!l.lastAt && istDay(l.lastAt) === todayIst));
+  const cutRows = isCut ? [...todayLines.map((l) => ({ section: l.sectionLabel, lengthMm: l.cutLengthMm })), ...sCards.cards.flatMap(cardCutRows)] : [];
+  const cutF = isCut ? resolveCutFilter(readCutFilter(sp), cutRows) : { sec: null, len: null };
+  const cutOn = cutFilterOn(cutF);
+  const cutOpts = cutFilterOptions(cutRows, cutF);
+  const shownLines = cutOn ? todayLines.filter((l) => cutMatch(cutF, l.sectionLabel, l.cutLengthMm)) : todayLines;
+  const shownCards = cutOn ? sCards.cards.filter((c) => cardMatchesCut(cutF, c)) : sCards.cards;
+  const cutQs = cutFilterQs(cutF);
+  const stageBack = `/receive?home=production&stage=${stage.key}${cutQs}`;
+  const cutCount = `${shownLines.length} ${tr(lang, 'of', 'में से')} ${todayLines.length} ${tr(lang, 'lines', 'लाइन')} · ${shownCards.filter((c) => !c.completed).length} ${tr(lang, 'of', 'में से')} ${sCards.cards.filter((c) => !c.completed).length} ${tr(lang, 'bar cards', 'बार कार्ड')}`;
   const aq = home === 'indent' ? await approvalQueue().catch(() => ({ lines: [], orders: 0 })) : { lines: [], orders: 0 };
   const stageLog = home === 'production' && stage.ops.length ? await productionEntryLog(stage.ops).catch(() => []) : [];
   const progress = home === 'summary' ? await orderStageProgress().catch(() => []) : [];
@@ -392,7 +407,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
               <AddEntryDialog title={`${tr(lang, stage.en, stage.hi)} – ${tr(lang, 'add entry', 'एंट्री जोड़ें')}`} label={`+ ${tr(lang, 'Add entry', 'एंट्री जोड़ें')} – ${tr(lang, stage.en, stage.hi)}`}>
                 {stageLines.some((l) => l.ready > 0) ? (
                   <form action={saveStageEntryForm} className="grid gap-3">
-                    <input type="hidden" name="_back" value={`/receive?home=production&stage=${stage.key}`} />
+                    <input type="hidden" name="_back" value={stageBack} />
                     <label className="text-sm">{tr(lang, 'Order · mark · section × length (pieces ready)', 'ऑर्डर · मार्क · सेक्शन (तैयार पीस)')}
                       <select name="line" required defaultValue="" className={`${field} w-full`}>
                         <option value="" disabled>{tr(lang, 'Pick the line', 'लाइन चुनें')}</option>
@@ -414,7 +429,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                       <input name="qty" type="number" min={1} required className={`${field} w-full`} />
                     </label>
                     <label className="text-sm">{tr(lang, 'Sample length – measured (mm)', 'सैंपल लंबाई – नापी (mm)')}
-                      <input name="sampleLengthMm" type="number" min={1} step="1" required className={`${field} w-full`} />
+                      <input name="sampleLengthMm" type="number" min={1} step="1" className={`${field} w-full`} />
                     </label>
                     <label className="text-sm">{tr(lang, 'Other checks (optional: hole dia, pitch, bend …)', 'अन्य जाँच (वैकल्पिक)')}
                       <input name="sampleOther" className={`${field} w-full`} placeholder={tr(lang, 'e.g. hole 18.1 mm, pitch 60', 'जैसे होल 18.1 mm')} />
@@ -441,12 +456,26 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
               </AddEntryDialog>
             </div>
           )}
+          {isCut && (cutRows.length > 0 || cutOn) && (
+            <CutFilterBar
+              stage={stage.key}
+              sections={cutOpts.sections}
+              lengths={cutOpts.lengths}
+              sec={cutF.sec}
+              len={cutF.len}
+              count={cutCount}
+              clearHref={`/receive?home=production&stage=${stage.key}`}
+              fieldClass={field}
+              btnClass={btn}
+              t={{ section: tr(lang, 'Section', 'सेक्शन'), length: tr(lang, 'Cut length (mm)', 'कट लंबाई (mm)'), all: tr(lang, 'All', 'सभी'), show: tr(lang, 'Show', 'दिखाएँ'), clear: tr(lang, 'Clear', 'हटाएँ') }}
+            />
+          )}
           {stage.ops.length > 0 && (
-            <Card title={stage.key !== 'cut' ? `${tr(lang, 'Line items at this stage (order · mark)', 'इस स्टेज की लाइन (ऑर्डर · मार्क)')} · ${stageLines.filter((l) => l.balance > 0).length}` : `${tr(lang, 'Bar cards for this stage', 'इस स्टेज के बार कार्ड')} · ${sCards.cards.filter((c) => !c.completed).length}${sCards.cards.some((c) => !c.machineId && !c.completed) ? ` · ${sCards.cards.filter((c) => !c.machineId && !c.completed).length} ${tr(lang, 'without a machine', 'बिना मशीन')}` : ''}`} icon="card">
+            <Card title={stage.key !== 'cut' ? `${tr(lang, 'Line items at this stage (order · mark)', 'इस स्टेज की लाइन (ऑर्डर · मार्क)')} · ${stageLines.filter((l) => l.balance > 0).length}` : `${tr(lang, 'Bar cards for this stage', 'इस स्टेज के बार कार्ड')} · ${shownCards.filter((c) => !c.completed).length}${shownCards.some((c) => !c.machineId && !c.completed) ? ` · ${shownCards.filter((c) => !c.machineId && !c.completed).length} ${tr(lang, 'without a machine', 'बिना मशीन')}` : ''}`} icon="card">
               {/* Puja 09-12-2026: inline "+ Entry" under every card row (one save for all marks of the card). */}
               {/* Puja 09-12-2026: cutting stays bar-wise; after cutting every stage works on order · mark line items. */}
               {stage.key === 'cut' ? (
-                <CardEntryTable cards={sCards.cards} machines={sCards.machines} stageKey={stage.key} stageLabel={tr(lang, stage.en, stage.hi)} canEntry={canEntry} canEdit={!!edit} contractors={entryPeople.contractors} employees={entryPeople.employees} entries={lineEntries} undo={undoCtx} msg={sp.msg ?? null} openOp={Number(sp.op) || null} />
+                <CardEntryTable cards={shownCards} filterQs={cutQs} filtered={cutOn && sCards.cards.length > 0} machines={sCards.machines} stageKey={stage.key} stageLabel={tr(lang, stage.en, stage.hi)} canEntry={canEntry} canEdit={!!edit} contractors={entryPeople.contractors} employees={entryPeople.employees} entries={lineEntries} undo={undoCtx} msg={sp.msg ?? null} openOp={Number(sp.op) || null} />
               ) : (
                 <LineItemTable lines={stageLines} machines={sCards.machines} stageKey={stage.key} stageLabel={tr(lang, stage.en, stage.hi)} canEntry={canEntry} contractors={entryPeople.contractors} employees={entryPeople.employees} entries={lineEntries} tests={stageTestLines} undo={undoCtx} msg={sp.msg ?? null} openLine={sp.ln ?? null} />
               )}
@@ -474,7 +503,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                   <b key="w">{w.waiting}</b>,
                   canEntry ? (
                     <form key="f" action={stageFromStockForm} className="flex flex-wrap gap-1">
-                      <input type="hidden" name="_back" value={`/receive?home=production&stage=${stage.key}`} />
+                      <input type="hidden" name="_back" value={stageBack} />
                       <input type="hidden" name="ops" value={stage.ops.join(',')} />
                       <input type="hidden" name="orderId" value={w.orderId} />
                       <input type="hidden" name="markNo" value={w.markNo} />
@@ -493,9 +522,15 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
           )}
           {stage.ops.length > 0 && (
           <Card title={`${tr(lang, stage.en, stage.hi)} · ${tr(lang, 'pcs done today', 'आज के पीस')}`} icon="plan">
+            {cutOn && (
+              <p className="small" style={{ margin: '0 0 6px' }}>
+                {tr(lang, 'Filter', 'फ़िल्टर')}: <b>{[cutF.sec ? (cutOpts.sections.find((s) => s.key === cutF.sec)?.label ?? cutF.sec) : null, cutF.len != null ? `${cutF.len} mm` : null].filter(Boolean).join(' × ')}</b> · {cutCount} ·{' '}
+                <Link className="lnk" href={`/receive?home=production&stage=${stage.key}`}>{tr(lang, 'Clear', 'हटाएँ')}</Link>
+              </p>
+            )}
             <Tbl
-              head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Part / mark', 'पार्ट / मार्क'), tr(lang, 'Section × length', 'सेक्शन × लंबाई'), tr(lang, 'Planned', 'प्लान'), tr(lang, 'Done', 'हुआ'), tr(lang, 'Ready now', 'अभी तैयार'), tr(lang, 'Pcs today + sample length check', 'आज के पीस + सैंपल लंबाई जाँच')]}
-              rows={stageLines.filter((l) => l.balance > 0 || (!!l.lastAt && istDay(l.lastAt) === todayIst)).map((l) => [
+              head={[tr(lang, 'Order', 'ऑर्डर'), tr(lang, 'Part / mark', 'पार्ट / मार्क'), tr(lang, 'Section × length', 'सेक्शन × लंबाई'), tr(lang, 'Planned', 'प्लान'), tr(lang, 'Done', 'हुआ'), stage.key === 'cut' ? tr(lang, 'Remaining balance', 'बाकी बैलेंस') : tr(lang, 'Ready now', 'अभी तैयार'), tr(lang, 'Pcs today + sample length check', 'आज के पीस + सैंपल लंबाई जाँच')]}
+              rows={shownLines.map((l) => [
                 <span key="o">{l.poNumber} <BomChip orderId={l.orderId} /></span>,
                 <span key="m">
                   <PriorityBadge p={l.markPriority} /> {l.partCode ? <b>{l.partCode}</b> : null} {l.partNo ?? ''} {l.markNo}
@@ -513,10 +548,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                 `${l.sectionLabel} × ${l.cutLengthMm}`,
                 l.plannedPcs,
                 l.made,
-                <b key="r">{l.ready}</b>,
-                l.ready > 0 ? (
+                <b key="r">{stage.key === 'cut' ? l.balance : l.ready}</b>,
+                (stage.key === 'cut' ? l.balance : l.ready) > 0 ? (
                   <form key="f" action={saveStageEntryForm} className="flex gap-1">
-                    <input type="hidden" name="_back" value={`/receive?home=production&stage=${stage.key}`} />
+                    <input type="hidden" name="_back" value={stageBack} />
                     <input type="hidden" name="cardLineId" value={l.cardLineId} />
                     {l.machineId ? (
                       <input type="hidden" name="machineId" value={l.machineId} />
@@ -527,10 +562,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                       </select>
                     )}
                     <input type="hidden" name="operation" value={l.operation} />
-                    <input name="qty" type="number" min={1} max={l.ready} required placeholder={tr(lang, 'pcs', 'पीस')} className={`${field} w-20`} />
+                    <input name="qty" type="number" min={1} max={stage.key === 'cut' ? l.balance : l.ready} required placeholder={tr(lang, 'pcs', 'पीस')} className={`${field} w-20`} />
                     <input name="sampleLengthMm" type="number" min={1} step="1" required placeholder={tr(lang, `Sample length mm (std ${l.cutLengthMm})`, `सैंपल लंबाई (${l.cutLengthMm})`)} className={`${field} w-40`} />
-                    <select name="sampleResult" required defaultValue="" className={field}>
-                      <option value="" disabled>{tr(lang, 'Sample result', 'सैंपल रिज़ल्ट')}</option>
+                    <select name="sampleResult" defaultValue="" className={field}>
+                      <option value="">{tr(lang, 'Sample result', 'सैंपल रिज़ल्ट')}</option>
                       <option value="OK">OK</option>
                       <option value="FAIL">{tr(lang, 'Not OK', 'ठीक नहीं')}</option>
                     </select>
@@ -540,7 +575,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ s
                   <span key="f" className="small muted">{l.prevOp ? tr(lang, `waiting for ${l.prevOp}`, `${l.prevOp} बाकी`) : '–'}</span>
                 ),
               ])}
-              empty={tr(lang, 'Nothing released for this stage.', 'इस स्टेज के लिए कुछ नहीं।')}
+              empty={cutOn && todayLines.length ? tr(lang, 'No line for this section / cut length – Clear the filter.', 'इस सेक्शन / लंबाई की कोई लाइन नहीं।') : tr(lang, 'Nothing released for this stage.', 'इस स्टेज के लिए कुछ नहीं।')}
             />
             <h4 style={{ margin: '16px 0 6px' }}>{tr(lang, 'Entries done and what the app mapped them to', 'की गई एंट्री और ऐप की मैपिंग')}</h4>
             <EntryLog rows={stageLog} admin={isAdminRole(user?.role)} canMap={edit || isAdminRole(user?.role)} deletable />

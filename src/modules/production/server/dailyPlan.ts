@@ -1285,8 +1285,8 @@ async function bookOnLine(tx: Tx, user: AuthUser, a: BookIn) {
     const fp = await firstPieceState(tx, l.orderId, upper(l.markNo), operation, m);
     if (fp.applies && !firstPieceGate({ operation, alreadyDone: before, pieces: qty, passed: fp.passed }).ok) {
       const msg = `FIRST PIECE INSPECTION TO BE ARRANGED: ${l.markNo} – enter 1 piece, get it passed (order → QA records, stage inspection with this mark), then the rest.`;
-      if (!isAdminRole(user.role) || !remark) throw new UserError(`${msg}${isAdminRole(user.role) ? ' Admin: type the override reason in the remark and save again.' : ''}`);
-      firstPieceNote = `${msg} Override: ${remark}`.slice(0, 1000);
+      // Puja 10-12-2026: never a block – the entry saves, the first-piece inspection stays "to be arranged" (logged).
+      firstPieceNote = `${msg} Not blocking (Puja 10-12-2026)${remark ? ` – remark: ${remark}` : ''}`.slice(0, 1000);
     }
   }
   let ch;
