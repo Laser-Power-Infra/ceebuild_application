@@ -45,6 +45,7 @@ import { ABS_PARTS_INPUT_HELP, ABS_PARTS_LABEL, runAbsPartsReuse } from './jobAb
 import { PART_DRAWINGS_INPUT_HELP, PART_DRAWINGS_LABEL, runPartDrawings1012 } from './jobPartDrawings1012';
 import { BOM_UPDATE_INPUT_HELP, BOM_UPDATE_LABEL, runBomUpdate1012 } from './jobBomUpdate1012';
 import { MC_BACKFILL_LABEL, runMcBackfill } from './jobMcBackfill';
+import { STAGE_REBOOK_LABEL, runStageRebook } from './jobStageRebook';
 import { PART_DRG_COPY_INPUT_HELP, PART_DRG_COPY_LABEL, runPartDrawingCopy } from './jobPartDrawingCopy';
 import { ASSAM_PIPE_INPUT_HELP, ASSAM_PIPE_LABEL, runAssamPipe1012 } from './jobAssamPipe1012';
 import { parseJobInput } from '@/lib/maintenance/jobInput';
@@ -96,6 +97,7 @@ export const JOBS = {
   ORDER9_M1M2_0912: { label: ORDER9_M1M2_LABEL, files: [] as string[], run: runOrder9M1M2, tag: 'order9-m1m2', input: ORDER9_M1M2_INPUT_HELP, backup: ['bom_pieces', 'rm_store_stock', 'production_job_lines', 'daily_plan', 'daily_plan_line', 'production_card', 'production_card_line', 'card_operation', 'production_entry', 'scrap_entries', 'qa_fab_lot_releases'] },
   ZINC_MAP_0912: { label: ZINC_MAP_LABEL, files: [] as string[], run: runZincMap, tag: 'zinc-map', backup: ['zinc_issue_allocations'] },
   MC_BACKFILL_1012: { label: MC_BACKFILL_LABEL, files: [] as string[], run: runMcBackfill, tag: 'mc-backfill', backup: ['order_mfg_clearances'] },
+  STAGE_REBOOK_1012: { label: STAGE_REBOOK_LABEL, files: [] as string[], run: runStageRebook, tag: 'stage-rebook', backup: ['production_entry', 'production_card_line', 'production_card', 'scrap_entries', 'daily_exceptions'] },
   ABS_PARTS_REUSE_0912: {
     label: ABS_PARTS_LABEL,
     files: [] as string[],
@@ -769,6 +771,21 @@ export async function undoRun(id: number, user: AuthUser): Promise<string> {
       if (r.job === 'SCRAP_REBOOK_0912') {
         const sr = await c.query("DELETE FROM scrap_entries WHERE source = 'STAGE_AUTO' AND created_by_name = $1", [r.run_user]);
         done.push(`${sr.rowCount} re-booked scrap rows deleted`);
+      }
+      // Stage entry re-booking (STAGE_REBOOK_1012): its correction entries + scrap re-split rows go (their order / mark
+      // bookings with the production_entries delete below); line / card status and OVERRUN flags back from the run's copy.
+      if (r.job === 'STAGE_REBOOK_1012') {
+        const se = await c.query('DELETE FROM scrap_entries WHERE created_by_name = $1', [r.run_user]);
+        const ce = await c.query('DELETE FROM production_entry WHERE entered_by = $1', [r.run_user]);
+        const ids = async (t: string) => (await c.query<{ id: number }>('SELECT DISTINCT record_id AS id FROM "edit-logs" WHERE table_name = $1 AND field_name = $2 AND user_name = $3', [t, 'status', r.run_user])).rows.map((x) => x.id);
+        let back = 0;
+        const bl = bk('production_card_line');
+        if (bl) back += (await c.query(`UPDATE production_card_line x SET status = b.status, closed_at = b.closed_at FROM ${bl} b WHERE x.card_line_id = b.card_line_id AND x.card_line_id = ANY($1::int[])`, [await ids('production_card_line')])).rowCount ?? 0;
+        const bc = bk('production_card');
+        if (bc) back += (await c.query(`UPDATE production_card x SET status = b.status, closed_at = b.closed_at FROM ${bc} b WHERE x.card_id = b.card_id AND x.card_id = ANY($1::int[])`, [await ids('production_card')])).rowCount ?? 0;
+        const bx = bk('daily_exceptions');
+        if (bx) back += (await c.query(`UPDATE daily_exceptions x SET status = b.status, pieces = b.pieces, cleared_by_name = b.cleared_by_name, cleared_at = b.cleared_at, clear_note = b.clear_note FROM ${bx} b WHERE x.id = b.id AND x.cleared_by_name = $1`, [r.run_user])).rowCount ?? 0;
+        done.push(`${ce.rowCount} correction entries and ${se.rowCount} scrap re-split rows deleted, ${back} line / card status / OVERRUN flag(s) restored`);
       }
       // OZ26826-003 M1 / M2 (ORDER9_M1M2_0912): entries the run made (new cutting / punching) + scrap rows, its plans (cards with
       // it), its 4.1 release go; store row #27, the M1 / M2 BOM drawing nos. and the old job lines come back from the copy.

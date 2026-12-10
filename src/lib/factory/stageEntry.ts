@@ -13,6 +13,8 @@ export interface EntryStage {
   ops: string[];
   /** Stage with its own screen (Rework, job work). */
   href?: string;
+  /** A list on the Stage entry screen without plan-card operations: 'galvReady' = pieces ready for galvanising OUT (4.1). */
+  view?: 'galvReady';
 }
 
 /** Stages in shop order (cutting -> punching / drilling -> notching -> bending -> welding -> marking), then the rest. */
@@ -27,6 +29,9 @@ export const ENTRY_STAGES: EntryStage[] = [
   { key: 'anneal', en: 'Annealing', hi: 'एनीलिंग', ops: ['ANNEALING'] },
   // One name (Fix 23): "Marking / numbering" – the stage picker, menu and cards use the same label.
   { key: 'mark', en: 'Marking / numbering', hi: 'मार्किंग / नंबरिंग', ops: ['NUMBERING'] },
+  // Backlog 3.4 (Puja 08-12-2026): after the last in-house stage the order · mark line items wait for galvanising OUT –
+  // hold point 4.1 shown inline ("Waiting 4.1" until released); the OUT challan is made on Galvanising job work.
+  { key: 'galvout', en: 'Ready for galvanising (4.1)', hi: 'गैल्वनाइजिंग के लिए तैयार (4.1)', ops: [], view: 'galvReady' },
   { key: 'rework', en: 'Rework', hi: 'रीवर्क', ops: [], href: '/factory/rework' },
   { key: 'fabjw', en: 'Fabrication job work', hi: 'फैब्रिकेशन जॉब वर्क', ops: [], href: '/production/outside' },
   { key: 'galv', en: 'Galvanising job work', hi: 'गैल्वनाइजिंग जॉब वर्क', ops: [], href: '/factory/galvanising' },

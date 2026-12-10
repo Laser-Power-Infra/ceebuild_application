@@ -320,6 +320,8 @@ interface DeleteMeta {
   requestedByName: string | null;
   requestedAt: Date | null;
   remark: string;
+  /** Text put on the entry / logs (default "Deleted (Admin): …" / "Deleted (request #n): …"). */
+  tag?: string;
 }
 
 /** Soft delete (after the used check): row kept, its pcs / kg off stock, entry_deletes + edit_logs. */
@@ -330,7 +332,7 @@ async function softDelete(kind: EntryKind, id: number, meta: DeleteMeta, admin: 
   const used = usedMessage(await entryUses(kind, id));
   if (used) throw new UserError(used);
   const planOrders = kind === 'STORE_STOCK' ? (await busyJobs('STOCK', id)).planOrders : [];
-  const tag = `Deleted${meta.requestId ? ` (request #${meta.requestId})` : ' (Admin)'}: ${meta.reason}`;
+  const tag = meta.tag ?? `Deleted${meta.requestId ? ` (request #${meta.requestId})` : ' (Admin)'}: ${meta.reason}`;
   await prisma.$transaction(
     async (tx) => {
       if (kind === 'STORE_STOCK') {
@@ -424,6 +426,16 @@ export async function adminDeleteEntry(kindIn: unknown, idIn: unknown, reasonIn:
   }
   const result = await softDelete(kind, id, { reason, requestId: null, requestedById: admin.id, requestedByName: admin.name, requestedAt: new Date(), remark: 'Admin direct delete' }, admin);
   return { id, result };
+}
+
+/**
+ * Stage entry "Undo" of the last entry of a line (backlog 3.4, brief 08-12-2026: same day, the maker or Admin, only when
+ * nothing later depends on it – the caller checked undoCheck). Same soft delete as an approved delete: the entry and its
+ * order / mark booking go to 0 pcs, the card line reopens, its scrap row goes; entry_deletes + edit_logs keep the original.
+ */
+export async function undoOwnEntry(id: number, reason: string, user: AuthUser): Promise<string> {
+  await needReady();
+  return softDelete('PROD_ENTRY', id, { reason, requestId: null, requestedById: user.id, requestedByName: user.name, requestedAt: new Date(), remark: 'Undo on Stage entry (same day)', tag: `Undone (Stage entry, ${user.name}): ${reason}` }, user);
 }
 
 /** Reject: the row is back to normal; the rejection (remark) shows on the row and is logged on the entry. */

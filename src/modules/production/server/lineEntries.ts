@@ -1,7 +1,7 @@
 import { prisma } from '@/lib/prisma';
 
 /** One saved entry shown directly under its order · mark line on Stage entry (Puja 09-12-2026). */
-export type LineEntry = { id: number; date: string; shift: string | null; qty: number; machine: string; by: string | null; enteredBy: string | null };
+export type LineEntry = { id: number; date: string; shift: string | null; qty: number; machine: string; by: string | null; enteredBy: string | null; enteredById: number | null; /** IST day the entry was made (Undo: same day only). */ enteredDay: string; remark: string | null };
 
 /** Key of a card line at a stage: `${cardLineId}|${operation}`. */
 export const lineKey = (cardLineId: number, operation: string) => `${cardLineId}|${operation}`;
@@ -15,7 +15,7 @@ export async function entriesByLine(cardLineIds: number[], operations: string[])
   if (!ids.length || !operations.length) return {};
   const rows = await prisma.cardEntry.findMany({
     where: { cardLineId: { in: ids }, operation: { in: operations }, qtyMade: { gt: 0 } },
-    select: { id: true, cardLineId: true, operation: true, entryDate: true, enteredAt: true, shift: true, qtyMade: true, machineCode: true, operatorName: true, enteredBy: true },
+    select: { id: true, cardLineId: true, operation: true, entryDate: true, enteredAt: true, shift: true, qtyMade: true, machineCode: true, operatorName: true, enteredBy: true, enteredById: true, remark: true },
     orderBy: [{ entryDate: 'desc' }, { id: 'desc' }],
   });
   const out: Record<string, LineEntry[]> = {};
@@ -29,6 +29,9 @@ export async function entriesByLine(cardLineIds: number[], operations: string[])
       machine: r.machineCode,
       by: r.operatorName,
       enteredBy: r.enteredBy,
+      enteredById: r.enteredById,
+      enteredDay: new Date(r.enteredAt.getTime() + 5.5 * 3600_000).toISOString().slice(0, 10),
+      remark: r.remark,
     });
   }
   return out;

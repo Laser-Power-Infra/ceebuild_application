@@ -8,6 +8,7 @@ import { splitMark } from '@/lib/planning/jobSteps';
 import { checkCardSplit, estimateBars, offcutPerBar, splitBarCard, SPLIT_FIELD_LABEL, type BarCardTotals, type BarShare } from '@/lib/production/barSplit';
 import { holeSlugKg, holesBookedHere, notchKg, pieceKg, rejectedKg, scrapAllowed, scrapStageOf, scrapTotalsBy, thicknessOfSection, type FeatureRow, type PartScrap, type ScrapRowLite } from '@/lib/production/stageScrap';
 import { getPlanSettings } from '@/modules/settings/server';
+import { REBOOK_TAG } from '@/lib/factory/stageFlow';
 import { audit } from '@/modules/stores/server/common';
 
 // Scrap auto from stage entries (backlog 3.5 + 3.4(d), Puja 08/09-12-2026): every stage entry booked on a card line writes
@@ -379,21 +380,24 @@ export interface SplitCheckRow {
 export async function barSplitCheck(opts: { from?: string | null } = {}): Promise<{ rows: SplitCheckRow[]; summary: Record<string, number>; columns: boolean }> {
   const columns = await stageScrapColumns();
   const from = opts.from && /^\d{4}-\d{2}-\d{2}$/.test(opts.from) ? new Date(`${opts.from}T00:00:00Z`) : null;
-  const entries = await prisma.cardEntry.findMany({
+  const allEntries = await prisma.cardEntry.findMany({
     where: { operation: { in: ['CROPPING', 'SHEARING'] }, cardId: { not: null }, cardLineId: { not: null }, qtyMade: { gt: 0 }, ...(from ? { entryDate: { gte: from } } : {}) },
-    select: { id: true, cardId: true, cardNo: true, cardLineId: true, qtyMade: true, entryDate: true },
+    select: { id: true, cardId: true, cardNo: true, cardLineId: true, qtyMade: true, entryDate: true, remark: true },
     orderBy: { id: 'asc' },
   });
+  // Re-booking corrections (STAGE_REBOOK_1012, backlog 3.4) are no cutting save: their scrap rows (group "RB…") re-split
+  // the card's figures between order · marks and must add up to 0 – checked below as their own group.
+  const entries = allEntries.filter((e) => !String(e.remark ?? '').startsWith(REBOOK_TAG));
   const rows: SplitCheckRow[] = [];
   if (!entries.length) return { rows, summary: { saves: 0 }, columns };
   type S = { id: number; pe: number | null; card_id: number | null; grp: string | null; gbars: number | null; bars: number | null; input_kg: number | null; output_kg: number | null; rejected_kg: number | null; offcut_kg: number | null; end_loss_kg: number | null; kg: number; order_id: number | null; mark_no: string | null };
   const scrap: S[] = columns
     ? await prisma.$queryRaw<S[]>(sql`SELECT id, production_entry_id AS pe, card_id, entry_group AS grp, group_bars_used::float AS gbars, bars_used::float AS bars, input_kg::float AS input_kg, output_kg::float AS output_kg, rejected_kg::float AS rejected_kg, offcut_kg::float AS offcut_kg, end_loss_kg::float AS end_loss_kg, kg::float AS kg, order_id, mark_no
-        FROM scrap_entries WHERE deleted_at IS NULL AND source = 'STAGE_AUTO' AND stage = 'CUTTING' AND card_id IN (${Prisma.join([...new Set(entries.map((e) => e.cardId!))])})`)
+        FROM scrap_entries WHERE deleted_at IS NULL AND source = 'STAGE_AUTO' AND stage = 'CUTTING' AND card_id IN (${Prisma.join([...new Set(allEntries.map((e) => e.cardId!))])})`)
     : [];
   const byEntry = new Map(scrap.filter((s) => s.pe).map((s) => [s.pe!, s]));
   const cards = new Map<number, CardInfo>();
-  for (const id of new Set(entries.map((e) => e.cardId!))) cards.set(id, await cardInfo(id).catch(() => null as never));
+  for (const id of new Set(allEntries.map((e) => e.cardId!))) cards.set(id, await cardInfo(id).catch(() => null as never));
   const orderNos = new Map((await prisma.order.findMany({ where: { id: { in: [...new Set(scrap.map((s) => s.order_id ?? 0))] } }, select: { id: true, poNumber: true } })).map((o) => [o.id, o.poNumber]));
   // One save = the scrap group (inline "+ Entry"), else the entry alone.
   const saves = new Map<string, { cardId: number; cardNo: string; date: string; entries: typeof entries; scrap: S[] }>();
@@ -431,6 +435,17 @@ export async function barSplitCheck(opts: { from?: string | null } = {}): Promis
   for (const [cardId, bars] of barsPerCard) {
     const c = cards.get(cardId);
     if (c && c.plannedBars > 0 && bars > c.plannedBars + 0.001) rows.push({ card: c.cardNo, cardId, save: 'card', date: '', barsEntered: r3(bars), orders: '', status: 'OVER CARD', detail: `${r3(bars)} bars booked against ${c.plannedBars} bars on the card` });
+  }
+  // Re-split groups of the re-booking (moves between order · marks only): every figure adds up to 0 over the group.
+  const rb = new Map<string, S[]>();
+  for (const s of scrap) if (s.grp?.startsWith('RB')) rb.set(s.grp, [...(rb.get(s.grp) ?? []), s]);
+  for (const [grp, ss] of rb) {
+    const c = cards.get(ss[0].card_id ?? 0);
+    const tol = 0.001 * (ss.length + 1);
+    const sums = { bars: r3(ss.reduce((t, s) => t + (s.bars ?? 0), 0)), inputKg: r3(ss.reduce((t, s) => t + (s.input_kg ?? 0), 0)), outputKg: r3(ss.reduce((t, s) => t + (s.output_kg ?? 0), 0)), endLossKg: r3(ss.reduce((t, s) => t + (s.end_loss_kg ?? 0), 0)) };
+    const off = Object.entries(sums).filter(([, v]) => Math.abs(v) > tol);
+    const orders = [...new Set(ss.map((s) => `${orderNos.get(s.order_id ?? 0) ?? '–'} · ${s.mark_no ?? '–'}`))].join(', ');
+    rows.push({ card: c?.cardNo ?? `#${ss[0].card_id}`, cardId: ss[0].card_id ?? 0, save: `${grp} (re-booking)`, date: '', barsEntered: 0, orders, status: off.length ? 'MISMATCH' : 'OK', detail: off.length ? `re-split does not add up to 0: ${off.map(([k, v]) => `${k} ${v}`).join(', ')}` : `re-split between order · marks, adds up to 0 (${ss.length} rows)` });
   }
   const summary: Record<string, number> = { saves: saves.size };
   for (const r of rows) summary[r.status] = (summary[r.status] ?? 0) + 1;
